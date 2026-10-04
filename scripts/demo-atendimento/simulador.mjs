@@ -196,12 +196,13 @@ async function estadoAtual() {
 }
 
 // ---------- Servidor da interface (127.0.0.1) ----------
-const PAGINA = readFileSync(path.join(raiz, 'scripts/demo-atendimento/simulador.html'), 'utf8');
+// Lida a cada pedido (arquivo local fixo): ajustes de interface valem sem reiniciar o simulador nem pedir a chave de novo.
+const PAGINA = path.join(raiz, 'scripts/demo-atendimento/simulador.html');
 async function corpo(req) { let s = ''; for await (const c of req) { s += c; if (s.length > 8192) throw new Error('corpo grande'); } return s ? JSON.parse(s) : {}; }
 const servidor = http.createServer(async (req, res) => {
   const responder = (st, dados) => { res.writeHead(st, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(dados)); };
   try {
-    if (req.method === 'GET' && req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PAGINA); }
+    if (req.method === 'GET' && req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(readFileSync(PAGINA, 'utf8')); }
     if (req.method === 'GET' && req.url === '/api/estado') return responder(200, await estadoAtual());
     if (req.method !== 'POST' || req.headers.origin && req.headers.origin !== `http://127.0.0.1:${PORTA_UI}`) return responder(405, { erro: 'não permitido' });
     const b = await corpo(req);

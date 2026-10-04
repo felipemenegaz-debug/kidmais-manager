@@ -7,6 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao iniciar    # Next (tela) + simulador; pede a chave mascarada
 #        (-SemSimulador: só a tela, sem chave; depois -Acao simulador acrescenta o simulador à mesma execução)
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao parar      # para só os processos da execução; mantém o cluster
+#        (-SoSimulador: para só o simulador e mantém o Next; depois -Acao simulador o sobe de novo)
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao encerrar   # para os processos DESTA demo e remove só o que ela criou
 #
 # Origem administrativa: o `next dev` monta request.nextUrl com "localhost" mesmo ligado em 127.0.0.1 (conferido em
@@ -26,7 +27,8 @@
 param(
   [Parameter(Mandatory = $true)][ValidateSet('verificar', 'subir', 'preparar', 'iniciar', 'simulador', 'parar', 'encerrar')][string]$Acao,
   [string]$Cluster,
-  [switch]$SemSimulador
+  [switch]$SemSimulador,
+  [switch]$SoSimulador
 )
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -235,6 +237,19 @@ try {
     }
     'parar' {
       # Só os processos da execução (mesma limpeza conferida do encerrar); cluster, dados e credenciais ficam.
+      # -SoSimulador: para só o simulador (identidade conferida) e mantém o Next, o build e o registro da execução.
+      if ($SoSimulador) {
+        if (-not (Test-Path $registro)) { throw 'PARAR: nenhuma execução registrada.' }
+        $estado = Get-Content $registro -Raw | ConvertFrom-Json
+        $procs = @($estado.processos | Where-Object { $_ })
+        $sims = @($procs | Where-Object { $_.papel -eq 'simulador' })
+        if (-not $sims.Count) { Write-Host 'Nenhum simulador registrado nesta execução.' }
+        $resultados = @($sims | ForEach-Object { Parar-Filho $_ })
+        if (@($resultados | Where-Object { $_ -in 'recusado', 'falhou' }).Count) { throw 'PARAR: simulador não confirmado como encerrado; registro mantido para inspeção.' }
+        $estado.processos = @($procs | Where-Object { $_.papel -ne 'simulador' }); $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
+        Write-Host "Simulador parado; Next e cluster mantidos. Para subir de novo: -Acao simulador."
+        return
+      }
       if (Test-Path $registro) {
         $estado = Get-Content $registro -Raw | ConvertFrom-Json
         Write-Host "Parando a execução $($estado.execucao) (cluster mantido):"

@@ -38,6 +38,16 @@
   .evento.falha_modelo b, .evento.erro b { color:var(--laranja); }
   pre { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; background:#121329; padding:6px 8px; border-radius:8px; font-size:12px; }
   a { color:#c4b5fd; }
+  /* Faixa de situação no celular: explica o silêncio quando a IA não responde por desenho (não é falha). */
+  .situacao { border-radius:10px; padding:10px 12px; margin:0 0 8px; font-size:14px; border:1px solid var(--borda); }
+  .situacao[hidden] { display:none; }
+  .situacao strong { display:block; margin-bottom:2px; }
+  .situacao.pausada { background:rgba(251,146,60,.12); border-color:var(--laranja); }
+  .situacao.pausada strong { color:var(--laranja); }
+  .situacao.humano { background:rgba(45,212,191,.10); border-color:var(--teal); }
+  .situacao.humano strong { color:var(--teal); }
+  .situacao.neutra { background:var(--cartao2); }
+  .situacao p { margin:4px 0 0; color:var(--texto); }
   .grade { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
   @media (max-width:1100px) { .grade { grid-template-columns:1fr; } }
 </style>
@@ -54,6 +64,7 @@
       <label for="contato">Contato sintético</label>
       <select id="contato"></select>
     </div>
+    <div class="situacao" id="situacao" role="status" hidden></div>
     <div class="conversa" id="conversa" aria-live="polite" aria-label="Conversa no celular simulado"></div>
     <form id="form">
       <label for="texto" class="sr" style="position:absolute;left:-9999px">Mensagem do cliente</label>
@@ -118,12 +129,28 @@ function desenharEvento(e) {
   return `<div class="evento ${e.tipo}"><b>${t}</b> · ${hora(e.em)}<div>${d}</div></div>`;
 }
 let ultimo = '';
+// Situação da conversa em linguagem direta. Só os estados em que a IA não responde (por desenho) ganham faixa.
+function situacao(c, controles) {
+  const outro = 'Para continuar testando a IA, escolha outro contato sintético acima (por exemplo, final 0003).';
+  if (controles?.pausado) return { classe: 'neutra', titulo: 'Worker pausado (cenário de teste)', texto: 'As mensagens ficam na fila e serão processadas quando você desligar “Pausar worker”.' };
+  if (!c) return null;
+  if (c.nao_contatar) return { classe: 'pausada', titulo: 'Contato pediu PARAR · nada mais é enviado', texto: 'Este contato bloqueou novas mensagens. Isso não é falha. ' + outro };
+  if (c.estado === 'AGUARDANDO_HUMANO') return { classe: 'pausada', titulo: 'IA pausada · aguardando atendente', texto: 'A conversa foi encaminhada para a equipe. Novas mensagens são registradas, mas a IA não responde: o silêncio é esperado, não é falha. Na tela de Atendimento, o atendente pode “Assumir e pausar IA” para responder ou “Retomar IA”. ' + outro };
+  if (c.estado === 'HUMANO') return { classe: 'humano', titulo: 'Atendente assumiu · IA pausada', texto: 'As respostas agora vêm do atendente, pela tela de Atendimento. A IA só volta se ele escolher “Retomar IA”.' };
+  if (c.estado === 'ENCERRADA') return { classe: 'neutra', titulo: 'Conversa encerrada pela equipe', texto: 'Uma nova mensagem do cliente reabre a conversa.' };
+  return null;
+}
+let ultimaSituacao = '';
 async function atualizar() {
   const s = await api('/api/estado');
   $('contato').innerHTML = s.contatos.map((c) => `<option value="${c.id}" ${c.atual ? 'selected' : ''}>final ${c.final}</option>`).join('');
   const html = s.celular.map((m) => `<div class="msg ${m.de}">${esc(m.texto)}<small>${m.de === 'cliente' ? 'você' : 'Kidmais'} · ${hora(m.em)}</small></div>`).join('') || '<p style="color:var(--suave)">Nenhuma mensagem ainda. Escreva como cliente.</p>';
   if (html !== ultimo) { $('conversa').innerHTML = html; $('conversa').scrollTop = $('conversa').scrollHeight; ultimo = html; }
   const c = s.conversa;
+  const sit = situacao(c, s.controles);
+  const htmlSit = sit ? `<strong>${esc(sit.titulo)}</strong><p>${esc(sit.texto)}</p>` : '';
+  // Só reescreve quando muda: role="status" anuncia a mudança uma vez, não a cada atualização.
+  if (htmlSit !== ultimaSituacao) { $('situacao').className = 'situacao ' + (sit?.classe || ''); $('situacao').innerHTML = htmlSit; $('situacao').hidden = !sit; ultimaSituacao = htmlSit; }
   $('estado').innerHTML = c ? `<dt>Conversa</dt><dd>${nomes[c.estado] || c.estado}${c.nao_contatar ? ' · contato pediu PARAR (bloqueado)' : ''}</dd>
     <dt>Responsável</dt><dd>${esc(c.responsavel || 'sem responsável')}</dd><dt>Interesse</dt><dd>${esc(c.interesse?.data || 'data pendente')} · ${esc(c.interesse?.convidados || 'convidados pendentes')}</dd>
     <dt>Versão</dt><dd>${c.versao}</dd><dt>Mensagens</dt><dd>${s.mensagens.map((m) => (m.direcao === 'ENTRADA' ? 'C' : m.humana ? 'A' : 'IA') + ':' + m.estado).join(' · ') || '—'}</dd>
