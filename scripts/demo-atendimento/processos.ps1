@@ -64,6 +64,16 @@ function Invocar-Taskkill([int]$Alvo) {
   [pscustomobject]@{ codigo = $k.ExitCode; saida = (($out.Result + ' ' + $err.Result) -replace '\s+', ' ').Trim() }
 }
 
+# Só confere (não encerra): 'vivo' se PID, criação, executável e marcador conferem; 'ausente'; ou 'recusado'.
+function Get-EstadoFilho($r) {
+  if (-not $r.criado) { return 'ausente' }
+  $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($r.pid)" -ErrorAction SilentlyContinue
+  if (-not $info) { return 'ausente' }
+  $ok = ([Math]::Abs(($info.CreationDate.ToUniversalTime() - [datetime]::Parse($r.criado).ToUniversalTime()).TotalMilliseconds) -lt 10) -and
+        ($info.ExecutablePath -eq $r.executavel) -and "$($info.CommandLine)".Contains($r.marcador)
+  $(if ($ok) { 'vivo' } else { 'recusado' })
+}
+
 # Encerra só se PID, horário de criação, executável e marcador conferirem; depois exige taskkill com código 0 E a árvore
 # inteira (processo e descendentes) terminada dentro do prazo.
 # Devolve 'encerrado', 'ausente', 'recusado' (identidade não confere) ou 'falhou' (taskkill falhou ou algo segue vivo).

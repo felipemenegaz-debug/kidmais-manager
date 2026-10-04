@@ -24,8 +24,16 @@ powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao iniciar    # pede a chave da OpenAI (mascarada)
 ```
 
+Variantes de `iniciar` e de parada:
+
+- `-Acao iniciar -SemSimulador`: sobe só a tela, sem pedir chave.
+- `-Acao simulador`: acrescenta o simulador (pede a chave) à execução em curso, se o Next registrado estiver vivo com a identidade conferida.
+- `-Acao parar`: para só os processos e mantém o cluster e os dados.
+
 1. **Cliente:** abra `http://127.0.0.1:3041` e escreva como cliente, ou use os botões "usar" do roteiro.
-2. **Atendente:** abra `http://127.0.0.1:3040/admin/atendimento` e entre com um dos logins sintéticos de `.local-ux/demo-atendimento/credenciais-locais.json`.
+2. **Atendente:** abra `http://localhost:3040/admin/atendimento` (**localhost**, não 127.0.0.1) e entre com um dos logins sintéticos de `.local-ux/demo-atendimento/credenciais-locais.json`.
+   - O `next dev` monta `request.nextUrl` com `localhost` mesmo ligado em 127.0.0.1 (conferido no Next 16.3.4). Por isso a origem administrativa configurada é `http://localhost:3040`.
+   - A proteção de origem do app não muda; o servidor continua ouvindo só em 127.0.0.1.
    - o **representante** configura respostas e limites;
    - o **atendente** assume e responde.
 3. **Bastidores:** no simulador aparecem, para cada mensagem:

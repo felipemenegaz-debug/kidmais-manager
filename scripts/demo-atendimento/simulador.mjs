@@ -23,6 +23,8 @@ const raiz = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const imp = (rel) => import(pathToFileURL(path.join(raiz, rel)).href);
 const PORTA_UI = Number(process.env.DEMO_SIMULADOR_PORTA ?? 3041);
 const PORTA_NEXT = Number(process.env.DEMO_NEXT_PORTA ?? 3040);
+// Origem administrativa configurada no Next (o `next dev` percebe "localhost"; veja demo.ps1).
+const ORIGEM_ADMIN = process.env.DEMO_ADMIN_ORIGEM ?? `http://localhost:${PORTA_NEXT}`;
 const CONTATOS = (process.env.WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS ?? '').split(',').map((v) => v.trim()).filter(Boolean);
 
 // ---------- Guardas antes de qualquer conexão ----------
@@ -189,7 +191,7 @@ async function estadoAtual() {
     consumo: { ...totais, custoUsd: Number(totais.micros) / 1e6 }, orcamento: estadoIaAtendimento(), ia: configuracaoIaVisivel(),
     controles: { pausado, falhaModelo, orcamentoEsgotado, limite: cfg?.limites?.respostasPor24h ?? null, automacaoEmpresa: !!cfg?.ativo },
     textos: { faq: 'demonstração (marcadas, não aprovadas)', fixos: 'atuais do código (propostas de revisão aguardam aprovação)' },
-    tela: `http://127.0.0.1:${PORTA_NEXT}/admin/atendimento`,
+    tela: `${ORIGEM_ADMIN}/admin/atendimento`,
   };
 }
 
@@ -229,6 +231,6 @@ const servidor = http.createServer(async (req, res) => {
 });
 servidor.listen(PORTA_UI, '127.0.0.1', () => {
   console.log(`Simulador do cliente: http://127.0.0.1:${PORTA_UI}`);
-  console.log(`Tela de Atendimento (atendente): http://127.0.0.1:${PORTA_NEXT}/admin/atendimento`);
+  console.log(`Tela de Atendimento (atendente): ${ORIGEM_ADMIN}/admin/atendimento`);
   console.log('Transporte WhatsApp SIMULADO; IA, fila, worker, recepção e banco descartável REAIS. Ctrl+C encerra.');
 });

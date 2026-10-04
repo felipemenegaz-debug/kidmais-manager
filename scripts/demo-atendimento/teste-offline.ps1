@@ -67,6 +67,11 @@ try {
   $a = Dormir 'alvo'
   Start-Sleep -Milliseconds 500
   Conferir 'registro tem PID, criação, executável e marcador' ($a.pid -and $a.criado -and $a.executavel -and $a.marcador)
+  Conferir 'Get-EstadoFilho: identidade completa → vivo' ((Get-EstadoFilho $a) -eq 'vivo')
+  Conferir 'Get-EstadoFilho: marcador diferente → recusado' ((Get-EstadoFilho (Copia $a @{ marcador = 'outra-execucao' })) -eq 'recusado')
+  Conferir 'Get-EstadoFilho: PID reaproveitado → recusado' ((Get-EstadoFilho (Copia $a @{ pid = $PID })) -eq 'recusado')
+  Conferir 'Get-EstadoFilho: sem identidade registrada → ausente' ((Get-EstadoFilho (Copia $a @{ criado = $null })) -eq 'ausente')
+  Conferir 'Get-EstadoFilho não encerra nada' (Vivo $a)
   Conferir 'horário de criação diferente → recusado' ((Parar-Filho (Copia $a @{ criado = ([datetime]::Parse($a.criado).AddSeconds(-30).ToString('o')) })) -eq 'recusado')
   Conferir 'executável diferente → recusado' ((Parar-Filho (Copia $a @{ executavel = "$env:SystemRoot\System32\notepad.exe" })) -eq 'recusado')
   Conferir 'marcador diferente → recusado' ((Parar-Filho (Copia $a @{ marcador = 'outra-execucao-qualquer' })) -eq 'recusado')
@@ -153,7 +158,9 @@ try {
   $pai = Join-Path $pasta 'pai'; New-Item -ItemType Directory $pai | Out-Null
   $novoOk = Join-Path $pai 'kidmais-demo-atendimento-20261004-abc123'
   Conferir 'caminho novo no padrão, dentro do pai e inexistente → aceito' ($null -eq (Get-RecusaNovoCluster $novoOk $pai))
-  Conferir 'caminho escolhido para a execução (...-20261004-4b6271) → aceito' ($null -eq (Get-RecusaNovoCluster 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271'))
+  $escolhido = 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271'
+  if (Test-Path -LiteralPath $escolhido) { Conferir 'caminho da execução (...-20261004-4b6271) já em uso → recusado para novo subir' ((Get-RecusaNovoCluster $escolhido) -like '*já existe*') }
+  else { Conferir 'caminho escolhido para a execução (...-20261004-4b6271) → aceito' ($null -eq (Get-RecusaNovoCluster $escolhido)) }
   Conferir 'diretório preservado → recusado' ((Get-RecusaNovoCluster $CLUSTER_PRESERVADO) -like '*preservado*')
   Conferir 'data do preservado → recusado' ((Get-RecusaNovoCluster "$CLUSTER_PRESERVADO\data") -like '*preservado*')
   Conferir 'pai do preservado (Temp) → recusado' ((Get-RecusaNovoCluster $CLUSTER_PAI) -like '*preservado*')

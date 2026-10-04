@@ -12,6 +12,11 @@ $log = Join-Path $dirLog ("offline-{0}-{1}.log" -f (Get-Date -Format 'yyyyMMdd-H
 function Registrar([string[]]$linhas) { foreach ($l in $linhas) { Write-Host $l; Add-Content -LiteralPath $log -Value $l -Encoding UTF8 } }
 
 $statusAntes = @(git -C $raiz status --porcelain)
+# Com uma demonstração ativa (cluster ou execução registrados), as recusas reais do demo.ps1 NÃO rodam: preparar,
+# iniciar e encerrar agiriam sobre a demo em uso. A etapa é marcada como PULADA (código 2), nunca como aprovada.
+$dirDemo = Join-Path (Join-Path $raiz '.local-ux') 'demo-atendimento'
+$demoAtiva = (Test-Path (Join-Path $dirDemo 'cluster.json')) -or (Test-Path (Join-Path $dirDemo 'processos.json'))
+$buildAntes = Test-Path (Join-Path $raiz '.next-demo-atendimento')
 Registrar @(
   "Verificação offline da demonstração do atendimento — $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz'))",
   "Branch: $((git -C $raiz branch --show-current).Trim())   HEAD: $((git -C $raiz rev-parse HEAD).Trim())",
@@ -44,6 +49,7 @@ try {
   }
   Etapa 'demo.ps1 -Acao verificar (com o caminho exclusivo da execução)' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'demo.ps1') -Acao verificar -Cluster 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271' }
   Etapa 'Recusas do demo.ps1 sem banco (nada é criado)' {
+    if ($demoAtiva) { 'PULADA: há demonstração registrada (cluster.json/processos.json); preparar/iniciar/encerrar não são chamados.'; cmd /c 'exit 2'; return }
     . (Join-Path $PSScriptRoot 'cluster.ps1')
     $escolhido = 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271'
     $retrato = { if (Test-Path $CLUSTER_PRESERVADO) { (@(Get-ChildItem $CLUSTER_PRESERVADO -Recurse -Force | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n") } else { 'ausente' } }
@@ -84,14 +90,15 @@ try {
     $depois = @(git -C $raiz status --porcelain)
     $iguais = -not (Compare-Object $statusAntes $depois)
     "git status antes: $($statusAntes.Count) linha(s); depois: $($depois.Count) linha(s); iguais: $iguais"
-    "build .next-demo-atendimento presente: $(Test-Path (Join-Path $raiz '.next-demo-atendimento'))"
+    "build .next-demo-atendimento presente antes: $buildAntes; depois: $(Test-Path (Join-Path $raiz '.next-demo-atendimento'))"
     "registro de processos presente: $(Test-Path (Join-Path $raiz '.local-ux\demo-atendimento\processos.json'))"
-    cmd /c "exit $(if ($iguais -and -not (Test-Path (Join-Path $raiz '.next-demo-atendimento'))) { 0 } else { 1 })"
+    cmd /c "exit $(if ($iguais -and ($buildAntes -or -not (Test-Path (Join-Path $raiz '.next-demo-atendimento')))) { 0 } else { 1 })"
   }
 } finally { Pop-Location }
 
 Registrar @('', '=== Resumo ===')
-foreach ($k in $resultados.Keys) { Registrar ("  {0,-4} {1}" -f $(if ($resultados[$k] -eq 0) { 'ok' } else { 'FALHA' }), $k) }
-$falhou = @($resultados.Values | Where-Object { $_ -ne 0 }).Count
-Registrar @("Resultado: $(if ($falhou) { "$falhou etapa(s) falharam" } else { 'todas as etapas passaram' }). Nada foi conectado a banco ou modelo.", "Log: $log")
+foreach ($k in $resultados.Keys) { Registrar ("  {0,-6} {1}" -f $(if ($resultados[$k] -eq 0) { 'ok' } elseif ($resultados[$k] -eq 2) { 'PULADA' } else { 'FALHA' }), $k) }
+$falhou = @($resultados.Values | Where-Object { $_ -ne 0 -and $_ -ne 2 }).Count
+$puladas = @($resultados.Values | Where-Object { $_ -eq 2 }).Count
+Registrar @("Resultado: $(if ($falhou) { "$falhou etapa(s) falharam" } elseif ($puladas) { "as etapas executadas passaram; $puladas PULADA(s) (demonstração ativa)" } else { 'todas as etapas passaram' }). Nada foi conectado a banco ou modelo.", "Log: $log")
 exit $(if ($falhou) { 1 } else { 0 })

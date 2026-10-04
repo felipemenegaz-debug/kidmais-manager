@@ -5,7 +5,13 @@
 #                                                                                                # cluster descartável NOVO, num caminho exclusivo
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao preparar   # schema (062, com a 060) + dados sintéticos
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao iniciar    # Next (tela) + simulador; pede a chave mascarada
+#        (-SemSimulador: só a tela, sem chave; depois -Acao simulador acrescenta o simulador à mesma execução)
+#   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao parar      # para só os processos da execução; mantém o cluster
 #   powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao encerrar   # para os processos DESTA demo e remove só o que ela criou
+#
+# Origem administrativa: o `next dev` monta request.nextUrl com "localhost" mesmo ligado em 127.0.0.1 (conferido em
+# 04/10/2026, Next 16.3.4); por isso ADMIN_AUTH_ORIGIN é http://localhost:3040 e a tela é aberta por esse endereço.
+# A política de origem do app não muda; o servidor continua ligado só em 127.0.0.1.
 #
 # Ambiente: os processos filhos NÃO herdam o ambiente de quem chama. Cada um recebe só as variáveis essenciais do
 # sistema (lista fixa) mais as variáveis explícitas da demonstração; AI_*, OPENAI_*, DEEPSEEK_*, GUPSHUP_*, WHATSAPP_*,
@@ -18,14 +24,17 @@
 # somente se esta execução o criou. A chave de IA é digitada mascarada, só entra no simulador e nunca é gravada.
 # Registro: cada ação grava a transcrição em .local-ux\demo-atendimento\logs\<ação>-<data>.log.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('verificar', 'subir', 'preparar', 'iniciar', 'encerrar')][string]$Acao,
-  [string]$Cluster
+  [Parameter(Mandatory = $true)][ValidateSet('verificar', 'subir', 'preparar', 'iniciar', 'simulador', 'parar', 'encerrar')][string]$Acao,
+  [string]$Cluster,
+  [switch]$SemSimulador
 )
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $bin = 'C:\Program Files\PostgreSQL\18\bin'
 $PORTA = 55498
 $PORTA_NEXT = 3040; $PORTA_SIM = 3041
+# Origem que o `next dev` percebe em request.nextUrl (veja o cabeçalho): é a configurada e a usada no navegador.
+$ORIGEM_ADMIN = "http://localhost:$PORTA_NEXT"
 $DIST = Join-Path $raiz '.next-demo-atendimento'
 # Node 22.23.2 (versão declarada do projeto): DEMO_NODE, ou o executável já usado nos gates desta máquina.
 $node = $env:DEMO_NODE
@@ -61,7 +70,7 @@ function Get-AmbienteDemo([string]$empresaId, [string]$clusterId) {
     AI_BUDGET_JSON = '{"moeda":"USD","porEmpresa":{"tokensDiario":300000,"custoDiario":0.20,"tokensMensal":300000,"custoMensal":0.20}}'
     IDENTIDADE_OTP_PROVIDER = 'console'
     NEXT_TELEMETRY_DISABLED = '1'
-    DEMO_SIMULADOR_PORTA = "$PORTA_SIM"; DEMO_NEXT_PORTA = "$PORTA_NEXT"
+    DEMO_SIMULADOR_PORTA = "$PORTA_SIM"; DEMO_NEXT_PORTA = "$PORTA_NEXT"; DEMO_ADMIN_ORIGEM = $ORIGEM_ADMIN
   }
 }
 function Mascarar([string]$nome, [string]$valor) { if ($nome -match 'KEY|SECRET|SENHA|TOKEN') { '<definido, oculto>' } else { $valor } }
@@ -84,6 +93,15 @@ function ClusterAtual {
 # O next dev reescreve estes arquivos versionados para apontar ao distDir ativo: guardados ao iniciar, devolvidos na limpeza.
 $GERADOS = 'next-env.d.ts', 'tsconfig.json'
 function PortaLivre([int]$p) { -not (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue) }
+# Pede a chave (mascarada) e inicia o simulador com o marcador da execução; a chave vive só no ambiente desse filho.
+function Iniciar-Simulador([string]$pasta, $c, $cred) {
+  $seguro = Read-Host -AsSecureString 'Chave da API OpenAI para a demonstração (mascarada)'
+  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
+  $ambSim = Get-AmbienteDemo $cred.empresa_id $c.id
+  try { $ambSim.OPENAI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+  try { Iniciar-Filho -Papel 'simulador' -Marcador $pasta -Executavel $node -Argumentos '--experimental-strip-types --no-warnings --import ./scripts/demo-atendimento/registrar.mjs scripts/demo-atendimento/simulador.mjs' -Ambiente $ambSim -LogBase (Join-Path $pasta 'simulador') -Diretorio $raiz }
+  finally { $ambSim.OPENAI_API_KEY = $null; $ambSim = $null; $seguro.Dispose() }
+}
 
 if ($Acao -ne 'verificar') { Start-Transcript -Path (Join-Path $logs ("{0}-{1}.log" -f $Acao, (Get-Date -Format 'yyyyMMdd-HHmmss'))) | Out-Null }
 try {
@@ -138,12 +156,12 @@ try {
       if ($LASTEXITCODE -ne 0) { throw 'Preparação falhou.' }
     }
     'iniciar' {
-      if (Test-Path $registro) { throw 'PARAR: já há uma execução registrada; rode -Acao encerrar antes.' }
+      if (Test-Path $registro) { throw 'PARAR: já há uma execução registrada; rode -Acao parar (mantém o cluster) ou -Acao encerrar antes.' }
       $c = ClusterAtual
       Identidade $c 'postgres'
       if (Get-ChildItem $raiz -Filter '.env*' -Force -File -ErrorAction SilentlyContinue) { throw 'PARAR: existe .env* no checkout; o Next o carregaria. Nada foi iniciado.' }
       if (Test-Path $DIST) { throw "PARAR: o build $DIST já existe (não é apagado por esta demonstração). Nada foi iniciado." }
-      foreach ($p in $PORTA_NEXT, $PORTA_SIM) { if (-not (PortaLivre $p)) { throw "PARAR: porta $p ocupada." } }
+      foreach ($p in @($PORTA_NEXT) + $(if ($SemSimulador) { @() } else { @($PORTA_SIM) })) { if (-not (PortaLivre $p)) { throw "PARAR: porta $p ocupada." } }
       $cred = Get-Content (Join-Path $saida 'credenciais-locais.json') -Raw | ConvertFrom-Json
       $execucao = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
       $pasta = Join-Path $saida $execucao; New-Item -ItemType Directory $pasta | Out-Null
@@ -156,21 +174,18 @@ try {
         $amb = Get-AmbienteDemo $cred.empresa_id $c.id
         $bytes = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
         $amb.ADMIN_AUTH_SECRET = [Convert]::ToBase64String($bytes); $bytes = $null
-        $amb.ADMIN_AUTH_ORIGIN = "http://127.0.0.1:$PORTA_NEXT"
+        $amb.ADMIN_AUTH_ORIGIN = $ORIGEM_ADMIN
         $amb.KIDMAIS_FESTA_ISOLADO = 'true'; $amb.KIDMAIS_FESTA_AMBIENTE = 'demo-atendimento'
         $next = Iniciar-Filho -Papel 'next' -Marcador $pasta -Executavel $node -Argumentos "node_modules\next\dist\bin\next dev -p $PORTA_NEXT --hostname 127.0.0.1" -Ambiente $amb -LogBase (Join-Path $pasta 'next') -Diretorio $raiz
         $amb.ADMIN_AUTH_SECRET = $null
         $iniciados += $next; $estado.processos = $iniciados; $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
         Esperar-Porta $PORTA_NEXT $next 180
-        # 2) Simulador: com a chave digitada mascarada; ela vive só no ambiente desse filho.
-        $seguro = Read-Host -AsSecureString 'Chave da API OpenAI para a demonstração (mascarada)'
-        $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
-        $ambSim = Get-AmbienteDemo $cred.empresa_id $c.id
-        try { $ambSim.OPENAI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
-        try { $sim = Iniciar-Filho -Papel 'simulador' -Marcador $pasta -Executavel $node -Argumentos '--experimental-strip-types --no-warnings --import ./scripts/demo-atendimento/registrar.mjs scripts/demo-atendimento/simulador.mjs' -Ambiente $ambSim -LogBase (Join-Path $pasta 'simulador') -Diretorio $raiz }
-        finally { $ambSim.OPENAI_API_KEY = $null; $ambSim = $null }
-        $iniciados += $sim; $estado.processos = $iniciados; $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
-        Esperar-Porta $PORTA_SIM $sim 60
+        # 2) Simulador (a menos de -SemSimulador): pede a chave mascarada; ela vive só no ambiente desse filho.
+        if (-not $SemSimulador) {
+          $sim = Iniciar-Simulador $pasta $c $cred
+          $iniciados += $sim; $estado.processos = $iniciados; $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
+          Esperar-Porta $PORTA_SIM $sim 60
+        }
         $concluido = $true
       } finally {
         if (-not $concluido) {
@@ -181,9 +196,52 @@ try {
         }
       }
       Write-Host "Iniciado (execução $execucao; logs em $pasta)."
-      Write-Host "Cliente (simulador):  http://127.0.0.1:$PORTA_SIM"
-      Write-Host "Atendente (tela):     http://127.0.0.1:$PORTA_NEXT/admin/atendimento"
+      if ($SemSimulador) { Write-Host "Simulador não iniciado (-SemSimulador); para acrescentá-lo: -Acao simulador." }
+      else { Write-Host "Cliente (simulador):  http://127.0.0.1:$PORTA_SIM" }
+      Write-Host "Atendente (tela):     $ORIGEM_ADMIN/admin/atendimento   (use este endereço: é a origem administrativa configurada)"
       Write-Host "Logins sintéticos:    .local-ux\demo-atendimento\credenciais-locais.json"
+    }
+    'simulador' {
+      # Acrescenta o simulador à execução registrada, cujo Next precisa estar vivo com identidade conferida.
+      if (-not (Test-Path $registro)) { throw 'PARAR: nenhuma execução registrada; rode -Acao iniciar -SemSimulador antes.' }
+      $c = ClusterAtual
+      Identidade $c 'postgres'
+      $estado = Get-Content $registro -Raw | ConvertFrom-Json
+      if ($estado.cluster -ne $c.id) { throw 'PARAR: a execução registrada pertence a outro cluster.' }
+      $procs = @($estado.processos | Where-Object { $_ })
+      $next = @($procs | Where-Object { $_.papel -eq 'next' })[0]
+      if (-not $next -or (Get-EstadoFilho $next) -ne 'vivo') { throw 'PARAR: o Next registrado não está em execução com a identidade conferida.' }
+      if (@($procs | Where-Object { $_.papel -eq 'simulador' -and (Get-EstadoFilho $_) -ne 'ausente' }).Count) { throw 'PARAR: já há um simulador registrado em execução (ou com identidade divergente).' }
+      if (-not (PortaLivre $PORTA_SIM)) { throw "PARAR: porta $PORTA_SIM ocupada." }
+      $cred = Get-Content (Join-Path $saida 'credenciais-locais.json') -Raw | ConvertFrom-Json
+      $sim = $null; $ok = $false
+      try {
+        $sim = Iniciar-Simulador $estado.pasta $c $cred
+        $estado.processos = @($procs | Where-Object { $_.papel -ne 'simulador' }) + $sim
+        $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
+        Esperar-Porta $PORTA_SIM $sim 60
+        $ok = $true
+      } finally {
+        if (-not $ok -and $sim) {
+          Write-Host 'Simulador não subiu; encerrando só ele (identidade conferida)...'
+          if ((Parar-Filho $sim) -in 'encerrado', 'ausente') {
+            $estado.processos = @($procs | Where-Object { $_.papel -ne 'simulador' }); $estado | ConvertTo-Json -Depth 4 | Set-Content $registro
+          } else { Write-Host '  simulador não confirmado como encerrado: mantido no registro para inspeção.' }
+        }
+      }
+      Write-Host "Simulador acrescentado à execução $($estado.execucao)."
+      Write-Host "Cliente (simulador):  http://127.0.0.1:$PORTA_SIM"
+      Write-Host "Atendente (tela):     $ORIGEM_ADMIN/admin/atendimento"
+    }
+    'parar' {
+      # Só os processos da execução (mesma limpeza conferida do encerrar); cluster, dados e credenciais ficam.
+      if (Test-Path $registro) {
+        $estado = Get-Content $registro -Raw | ConvertFrom-Json
+        Write-Host "Parando a execução $($estado.execucao) (cluster mantido):"
+        $ok = Limpar-Execucao -Processos $estado.processos -Build $DIST -BuildCriado ([bool]$estado.buildCriadoPorEstaExecucao -and $estado.build -eq $DIST) -Pasta $estado.pasta -Raiz $raiz -Gerados $GERADOS -Registro $registro
+        if (-not $ok) { throw 'PARAR: encerramento não confirmado; build, arquivos gerados e registro mantidos para inspeção.' }
+      } else { Write-Host 'Nenhuma execução registrada; nenhum processo foi encerrado e nenhum build foi apagado.' }
+      if (Test-Path $estadoCluster) { $c = ClusterAtual; Write-Host "Cluster mantido: $($c.base) (id $($c.id))." }
     }
     'encerrar' {
       # 1) Processos da execução (identidade, taskkill 0 e término confirmado); falha preserva tudo, inclusive o cluster.
