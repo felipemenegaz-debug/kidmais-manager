@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador WhatsApp — demonstração local</title>
+<style>
+  :root { --fundo:#0f1020; --cartao:#1a1b33; --cartao2:#22244a; --texto:#eceaf7; --suave:#a9a6c9; --violeta:#8b5cf6; --teal:#2dd4bf; --laranja:#fb923c; --borda:#34365e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--fundo); color:var(--texto); }
+  header { padding:14px 20px; border-bottom:1px solid var(--borda); display:flex; flex-wrap:wrap; gap:8px 20px; align-items:baseline; }
+  header h1 { font-size:18px; margin:0; }
+  .aviso { color:var(--laranja); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(300px,420px) 1fr; gap:18px; padding:18px; }
+  @media (max-width:860px) { main { grid-template-columns:1fr; } }
+  section { background:var(--cartao); border:1px solid var(--borda); border-radius:14px; padding:14px; min-width:0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .celular { display:flex; flex-direction:column; height:70vh; min-height:420px; }
+  .conversa { flex:1; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:6px; background:#121329; border-radius:10px; }
+  .msg { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.cliente { align-self:flex-end; background:#1f4d45; }
+  .msg.empresa { align-self:flex-start; background:var(--cartao2); border-left:3px solid var(--teal); }
+  .msg small { display:block; color:var(--suave); font-size:11px; margin-top:4px; }
+  form { display:flex; gap:8px; margin-top:10px; }
+  textarea { flex:1; min-height:44px; max-height:120px; resize:vertical; font:inherit; color:var(--texto); background:#121329; border:1px solid var(--borda); border-radius:10px; padding:10px; }
+  button, select { font:inherit; color:var(--texto); background:var(--cartao2); border:1px solid var(--suave); border-radius:10px; padding:9px 12px; min-height:44px; cursor:pointer; }
+  button.primario { background:linear-gradient(90deg,var(--violeta),#6366f1); border-color:var(--violeta); font-weight:600; }
+  button[aria-pressed="true"] { border-color:var(--laranja); box-shadow:0 0 0 1px var(--laranja) inset; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline:2px solid #c4b5fd; outline-offset:2px; }
+  .linha { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
+  .roteiro li { margin:4px 0; }
+  .roteiro button { min-height:32px; padding:4px 8px; font-size:13px; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:14px; }
+  dt { color:var(--suave); }
+  .eventos { max-height:48vh; overflow:auto; font-size:13px; }
+  .evento { border-top:1px solid var(--borda); padding:8px 2px; }
+  .evento b { color:#c4b5fd; }
+  .evento.falha_modelo b, .evento.erro b { color:var(--laranja); }
+  pre { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; background:#121329; padding:6px 8px; border-radius:8px; font-size:12px; }
+  a { color:#c4b5fd; }
+  .grade { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:1100px) { .grade { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador do cliente — atendimento WhatsApp (demonstração local)</h1>
+  <span class="aviso">Transporte WhatsApp SIMULADO. IA, fila, worker, recepção e banco descartável são o código real. Nenhuma mensagem real é enviada.</span>
+</header>
+<main>
+  <section class="celular" aria-labelledby="t-celular">
+    <h2 id="t-celular">Celular do cliente</h2>
+    <div class="linha">
+      <label for="contato">Contato sintético</label>
+      <select id="contato"></select>
+    </div>
+    <div class="conversa" id="conversa" aria-live="polite" aria-label="Conversa no celular simulado"></div>
+    <form id="form">
+      <label for="texto" class="sr" style="position:absolute;left:-9999px">Mensagem do cliente</label>
+      <textarea id="texto" placeholder="Escreva como cliente…" maxlength="4000"></textarea>
+      <button class="primario" type="submit">Enviar</button>
+    </form>
+    <div class="linha"><button type="button" id="midia">Enviar imagem (simulada)</button></div>
+  </section>
+
+  <div>
+    <div class="grade">
+      <section aria-labelledby="t-estado">
+        <h2 id="t-estado">Estado no sistema</h2>
+        <dl id="estado"></dl>
+        <p><a id="tela" target="_blank" rel="noopener">Abrir a tela de Atendimento (atendente)</a></p>
+      </section>
+      <section aria-labelledby="t-controles">
+        <h2 id="t-controles">Cenários de falha e limites</h2>
+        <div class="linha"><button type="button" id="b-falha" aria-pressed="false">Falha do modelo</button><button type="button" id="b-orc" aria-pressed="false">Orçamento esgotado</button><button type="button" id="b-pausa" aria-pressed="false">Pausar worker</button></div>
+        <p style="font-size:13px;color:var(--suave)">A falha do modelo chama de verdade um modelo inexistente, e o provedor recusa. O orçamento esgotado aplica um teto real de 1 token por dia. O limite de respostas por conversa é ajustado na tela de Atendimento, em Configurar.</p>
+        <dl id="consumo"></dl>
+      </section>
+    </div>
+    <section aria-labelledby="t-roteiro" style="margin-top:14px">
+      <h2 id="t-roteiro">Roteiro sugerido</h2>
+      <ol class="roteiro" id="roteiro"></ol>
+    </section>
+    <section aria-labelledby="t-bastidores" style="margin-top:14px">
+      <h2 id="t-bastidores">Bastidores (mais recente primeiro)</h2>
+      <div class="eventos" id="eventos"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const nomes = { IA: 'IA atendendo', AGUARDANDO_HUMANO: 'Aguardando atendente', HUMANO: 'Atendente assumiu', ENCERRADA: 'Encerrada' };
+const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR');
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const roteiro = [
+  ['FAQ', 'Qual é o horário de vocês?'], ['FAQ', 'Onde fica a Kidmais?'],
+  ['Qualificação', 'Quero fazer a festa do meu filho'], ['Qualificação', 'Dia 14/11/2027'], ['Qualificação', 'Umas 60 pessoas'],
+  ['Data inválida', 'Pode ser 30/02/2027?'], ['Dúvida desconhecida', 'Vocês aceitam pet na festa?'],
+  ['Desconto (vai para humano)', 'Consegue um desconto se eu fechar hoje?'],
+  ['Tomada humana', 'Assuma pela tela de Atendimento e responda como atendente'],
+  ['Atendente', 'Quero falar com um atendente'], ['PARAR', 'PARAR'],
+];
+async function api(rota, corpo) { const r = await fetch(rota, corpo ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo) } : {}); return r.json(); }
+function desenharEvento(e) {
+  const t = { entrada: 'Cliente enviou', saida: 'Empresa enviou (transporte simulado)', status: 'Status do provedor (simulado)', classificacao: 'Classificação do modelo (real)', falha_modelo: 'Falha do modelo', lote: 'Worker', controle: 'Controle', erro: 'Erro' }[e.tipo] || e.tipo;
+  let d = '';
+  if (e.tipo === 'entrada') d = `final ${e.contato}: “${esc(e.texto)}” · webhook ${e.webhook}`;
+  if (e.tipo === 'saida') d = `final ${e.contato}${e.fixa ? ' · texto fixo de encaminhamento' : ''}<pre>${esc(e.texto)}</pre>`;
+  if (e.tipo === 'status') d = `${e.status} · webhook ${e.webhook}`;
+  if (e.tipo === 'classificacao' || e.tipo === 'falha_modelo') {
+    const u = (e.uso || [])[0];
+    d = `modelo ${esc(e.modelo)} · ${e.ms} ms` + (e.plano ? `<pre>${esc(JSON.stringify(e.plano, null, 1))}</pre>` : ` · código ${esc(e.codigo)}`) +
+      (u ? `<pre>uso: entrada ${u.tokens_entrada ?? '?'} · saída ${u.tokens_saida ?? '?'} · cache ${u.tokens_cache ?? 0} · ${u.custo_estimado_micros == null ? 'custo desconhecido' : 'US$ ' + (Number(u.custo_estimado_micros) / 1e6).toFixed(6)} · ${u.sucesso ? 'sucesso' : 'falhou (' + esc(u.erro) + ')'}</pre>` : '<pre>sem registro de uso (chamada não feita, por exemplo recusada pelo orçamento)</pre>');
+  }
+  if (e.tipo === 'lote') d = `${e.tarefas} tarefa(s) · ${e.estado}`;
+  if (e.tipo === 'controle') d = esc(e.acao);
+  if (e.tipo === 'erro') d = `${esc(e.etapa)} · ${esc(e.codigo)}`;
+  return `<div class="evento ${e.tipo}"><b>${t}</b> · ${hora(e.em)}<div>${d}</div></div>`;
+}
+let ultimo = '';
+async function atualizar() {
+  const s = await api('/api/estado');
+  $('contato').innerHTML = s.contatos.map((c) => `<option value="${c.id}" ${c.atual ? 'selected' : ''}>final ${c.final}</option>`).join('');
+  const html = s.celular.map((m) => `<div class="msg ${m.de}">${esc(m.texto)}<small>${m.de === 'cliente' ? 'você' : 'Kidmais'} · ${hora(m.em)}</small></div>`).join('') || '<p style="color:var(--suave)">Nenhuma mensagem ainda. Escreva como cliente.</p>';
+  if (html !== ultimo) { $('conversa').innerHTML = html; $('conversa').scrollTop = $('conversa').scrollHeight; ultimo = html; }
+  const c = s.conversa;
+  $('estado').innerHTML = c ? `<dt>Conversa</dt><dd>${nomes[c.estado] || c.estado}${c.nao_contatar ? ' · contato pediu PARAR (bloqueado)' : ''}</dd>
+    <dt>Responsável</dt><dd>${esc(c.responsavel || 'sem responsável')}</dd><dt>Interesse</dt><dd>${esc(c.interesse?.data || 'data pendente')} · ${esc(c.interesse?.convidados || 'convidados pendentes')}</dd>
+    <dt>Versão</dt><dd>${c.versao}</dd><dt>Mensagens</dt><dd>${s.mensagens.map((m) => (m.direcao === 'ENTRADA' ? 'C' : m.humana ? 'A' : 'IA') + ':' + m.estado).join(' · ') || '—'}</dd>
+    <dt>Textos</dt><dd>FAQ ${esc(s.textos.faq)}; fixos ${esc(s.textos.fixos)}</dd>` : '<dt>Conversa</dt><dd>ainda não existe para este contato</dd>';
+  $('consumo').innerHTML = `<dt>Chamadas ao modelo</dt><dd>${s.consumo.chamadas} (falhas ${s.consumo.falhas})</dd><dt>Tokens</dt><dd>entrada ${s.consumo.entrada} · saída ${s.consumo.saida}</dd>
+    <dt>Custo estimado</dt><dd>US$ ${s.consumo.custoUsd.toFixed(6)}</dd><dt>Teto de orçamento</dt><dd>${s.orcamento.orcamento ? 'definido' : 'sem teto aplicável (a IA não é chamada)'}</dd>
+    <dt>Limite por conversa</dt><dd>${s.controles.limite ?? '—'} respostas em 24 h</dd>`;
+  $('b-falha').setAttribute('aria-pressed', s.controles.falhaModelo); $('b-orc').setAttribute('aria-pressed', s.controles.orcamentoEsgotado); $('b-pausa').setAttribute('aria-pressed', s.controles.pausado);
+  $('tela').href = s.tela;
+  $('eventos').innerHTML = s.linha.map(desenharEvento).join('');
+}
+$('roteiro').innerHTML = roteiro.map(([n, t], i) => `<li><b>${n}:</b> ${esc(t)} ${t.startsWith('Assuma') ? '' : `<button type="button" data-i="${i}">usar</button>`}</li>`).join('');
+$('roteiro').addEventListener('click', (e) => { const i = e.target.dataset?.i; if (i !== undefined) { $('texto').value = roteiro[i][1]; $('texto').focus(); } });
+$('form').addEventListener('submit', async (e) => { e.preventDefault(); const t = $('texto').value; if (!t.trim()) return; $('texto').value = ''; await api('/api/enviar', { texto: t }); atualizar(); });
+$('texto').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
+$('midia').addEventListener('click', async () => { await api('/api/enviar', { texto: '', midia: true }); atualizar(); });
+$('contato').addEventListener('change', async (e) => { await api('/api/contato', { contato: e.target.value }); ultimo = ''; atualizar(); });
+for (const [b, rota] of [['b-falha', '/api/falha-modelo'], ['b-orc', '/api/orcamento-esgotado'], ['b-pausa', '/api/pausar']]) {
+  $(b).addEventListener('click', async () => { await api(rota, { ligado: $(b).getAttribute('aria-pressed') !== 'true' }); atualizar(); });
+}
+atualizar(); setInterval(atualizar, 1500);
+</script>
+</body>
+</html>
