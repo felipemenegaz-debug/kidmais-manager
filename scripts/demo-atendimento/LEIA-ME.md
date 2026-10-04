@@ -9,7 +9,7 @@ Para testar como **cliente** (simulador de celular) e acompanhar como **atendent
 | Recepção do webhook (`receiveGupshupWebhook`, cabeçalho secreto, `receberEntrada` e `receberStatus`) | **Real.** Pula-se só o salto HTTP até a rota do Next, porque a rota exige HTTPS |
 | Fila, worker, tomada humana, PARAR, janela, limites, revogação | **Real** (`lib/whatsapp/atendimento`) |
 | Classificação (`interpretarMensagem` → roteador existente → `gpt-6-luna`, orçamento, registro de consumo) | **Real.** Nada é pré-programado |
-| Tela de Atendimento (atendente) | **Real** (`next dev` local) |
+| Tela de Atendimento (atendente) | **Real** (`next dev` local, build exclusivo `.next-demo-atendimento`) |
 | Banco | **Descartável**: 127.0.0.1:55498, `kidmais_descartavel`, schema do inventário inteiro (com a 060), dados sintéticos |
 | Celular do cliente e envio WhatsApp | **Simulados.** O envio grava no celular simulado e devolve um status "delivered" pelo receptor real |
 | Respostas publicadas (FAQ) | De **demonstração**, marcadas "[TEXTO DE DEMONSTRAÇÃO …]", sem fatos inventados |
@@ -18,6 +18,7 @@ Para testar como **cliente** (simulador de celular) e acompanhar como **atendent
 ## Uso (PowerShell, na raiz do checkout)
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao verificar  # offline: ambiente, portas, build; não inicia nada
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao subir      # cluster descartável novo
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao preparar   # schema + empresa e usuários sintéticos
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao iniciar    # pede a chave da OpenAI (mascarada)
@@ -32,7 +33,8 @@ powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao
    - o texto que saiu;
    - se a conversa foi encaminhada;
    - o estado da conversa;
-   - os tokens e o custo, lidos de `ia_uso_modelo`.
+   - os tokens e o custo, lidos de `ia_uso_modelo`;
+   - a configuração de IA fixada (endpoint, tier, modelo), sem a chave.
 4. **Falhas e limites:**
    - **"Falha do modelo"** chama de verdade um modelo inexistente;
    - **"Orçamento esgotado"** aplica um teto real de 1 token por dia;
@@ -45,15 +47,54 @@ Para terminar:
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao encerrar
 ```
 
-Ele para os processos, remove **somente** o diretório descartável, o build de desenvolvimento e as credenciais sintéticas.
+Ele encerra só os processos registrados desta execução, depois de conferir a identidade de cada um. Em seguida remove **somente**:
+
+- o build `.next-demo-atendimento`, e só se esta execução o criou;
+- o diretório descartável, depois de conferir a identidade do cluster;
+- as credenciais sintéticas.
+
+Também devolve `next-env.d.ts` e `tsconfig.json` ao conteúdo de antes da execução, porque o `next dev` os reescreve para o build ativo.
+
+Se algum processo não conferir, nada mais é encerrado ou apagado.
 
 ## Segurança
 
+- **Ambiente isolado:** os processos filhos **não herdam** o ambiente de quem chama. Cada um recebe:
+  - as variáveis essenciais do Windows (lista fixa);
+  - as variáveis explícitas da demonstração (`-Acao verificar` mostra todas, com segredos mascarados).
+
+  Assim, `AI_*`, `OPENAI_*`, `DEEPSEEK_*`, `GUPSHUP_*`, `DATABASE_*`, `PG*`, `NODE_OPTIONS` e afins da sessão não entram.
+- **IA fixada:**
+  - endpoint oficial `https://api.openai.com/v1`;
+  - FAQ no tier ECONOMY via OPENAI, modelo `gpt-6-luna`, esforço `none`;
+  - sem fallback, sem nova tentativa, timeout de 15 s.
+
+  O simulador confere de novo, valor a valor, e recusa qualquer outra variável de IA. Também confere a política efetiva montada pelo roteador real (`politicaDoAmbiente`), antes de qualquer conexão.
 - **Chave da OpenAI:** só no processo do simulador (o Next não a recebe). É digitada mascarada e nunca é gravada nem impressa.
 - **Teto de gasto:** `AI_BUDGET_JSON` com US$ 0,20 e 300 mil tokens para a empresa de demonstração, aplicado pelo próprio sistema antes de cada chamada.
+- **Processos com identidade:**
+  - cada processo é registrado com PID, horário de criação, executável e marcador da execução;
+  - o encerramento exige os quatro, nunca só o PID;
+  - um processo que não confere não é encerrado.
+- **Falha na inicialização** (inclusive Ctrl+C durante a espera):
+  - encerra, com a mesma conferência, o que esta execução iniciou;
+  - remove o build que ela criou;
+  - devolve os arquivos gerados.
+- **Build preexistente:** se `.next-demo-atendimento` já existe, `iniciar` para sem tocar em nada. A demonstração nunca apaga um build que não criou.
 - **Recusas na partida:**
   - banco que não seja o descartável provado;
   - credencial do Gupshup no processo;
   - `.env*` no checkout;
-  - portas ocupadas.
+  - portas ocupadas;
+  - configuração de IA diferente da fixada, variável de IA extra ou `NODE_OPTIONS`;
+  - contato que não seja sintético (`55619000000NN`).
 - **O que não é tocado:** Render, Gupshup, staging, produção e o banco local real.
+
+## Verificações offline (sem banco, sem modelo, sem rede)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\teste-offline.ps1   # identidade dos processos e ambiente dos filhos
+<node22> scripts\demo-atendimento\teste-guardas.mjs                                   # guardas do simulador
+```
+
+O teste de guardas usa uma chave fictícia e um `DATABASE_URL` numa porta sem servidor. Se uma guarda falhar em recusar, o pior caso é "conexão recusada".

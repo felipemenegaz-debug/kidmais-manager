@@ -34,6 +34,24 @@ for (const nome of ['GUPSHUP_API_KEY', 'GUPSHUP_SOURCE']) if (process.env[nome])
 if (!process.env.OPENAI_API_KEY) falhar('OPENAI_API_KEY ausente (use demo.ps1 -Acao iniciar, que pede a chave mascarada).');
 if (process.env.KIDMAIS_DEPLOY_ENV !== 'staging' || process.env.WHATSAPP_ATENDIMENTO_RECEPTOR !== 'staging') falhar('ambiente da demonstração precisa ser staging com receptor staging (local).');
 if (!CONTATOS.length || CONTATOS.some((c) => !/^55619000000\d\d$/.test(c))) falhar('contatos permitidos precisam ser os números sintéticos 55619000000NN.');
+// Configuração de IA FIXADA (o launcher não repassa o ambiente herdado; aqui se confere de novo, valor a valor).
+const IA_ESPERADA = {
+  AI_OPENAI_BASE_URL: 'https://api.openai.com/v1', AI_WORKLOAD_TIERS: '{"FAQ":"ECONOMY"}',
+  AI_PROVIDER_PRIMARY: 'OPENAI', AI_PROVIDER_ECONOMY: 'OPENAI', AI_OPENAI_MODEL_ECONOMY: 'gpt-6-luna',
+  AI_OPENAI_REASONING_EFFORT_ECONOMY: 'none', AI_FALLBACK_ENABLED: 'false', AI_MODEL_MAX_RETRIES: '0',
+  AI_MODEL_TIMEOUT_MS: '15000', INTELIGENCIA_ENABLED: 'true',
+};
+for (const [k, v] of Object.entries(IA_ESPERADA)) if (process.env[k] !== v) falhar(`${k} diferente do fixado para a demonstração.`);
+const permitidas = new Set([...Object.keys(IA_ESPERADA), 'AI_PRICING_JSON', 'AI_BUDGET_JSON', 'OPENAI_API_KEY']);
+const estranhas = Object.keys(process.env).filter((k) => /^(AI_|OPENAI_|DEEPSEEK_|INTELIGENCIA_)/.test(k) && !permitidas.has(k));
+if (estranhas.length) falhar(`variáveis de IA não fixadas presentes (${estranhas.join(', ')}).`);
+if (process.env.NODE_OPTIONS) falhar('NODE_OPTIONS presente: a demonstração não aceita opções herdadas do Node.');
+// Conferência EFETIVA (ainda sem conexão): a política que o roteador real monta a partir deste ambiente.
+const { politicaDoAmbiente } = await imp('lib/inteligencia/modelos/roteador.ts');
+const politica = politicaDoAmbiente(process.env);
+if (politica.tiers.FAQ !== 'ECONOMY' || politica.economico !== 'OPENAI' || politica.primario !== 'OPENAI' || politica.fallback.FAQ !== false || politica.tentativasExtras !== 0 || politica.timeoutMs !== 15000) {
+  falhar('a política efetiva do roteador difere da fixada (FAQ em ECONOMY via OPENAI, sem fallback, sem nova tentativa, 15 s).');
+}
 
 const { db } = await imp('lib/db/postgres.ts');
 const ident = (await db().query(`SELECT current_setting('cluster_name') AS cluster, host(inet_server_addr()) AS addr, current_database() AS banco,
@@ -46,6 +64,16 @@ const { receberEntrada, receberStatus, salvarConfiguracao, configuracao } = awai
 const { recepcaoAtiva, empresaPiloto } = await imp('lib/whatsapp/atendimento/configuracao.ts');
 const { processarLote } = await imp('lib/whatsapp/atendimento/worker.ts');
 const { interpretarMensagem, estadoIaAtendimento } = await imp('app/api/admin/inteligencia/whatsapp/modelo.ts');
+function configuracaoIaVisivel() {
+  const p = politicaDoAmbiente(process.env);
+  let orcamento = null; try { orcamento = JSON.parse(process.env.AI_BUDGET_JSON).porEmpresa; } catch { orcamento = 'inválido'; }
+  return {
+    endpoint: new URL(process.env.AI_OPENAI_BASE_URL).origin, workloadFAQ: p.tiers.FAQ, provedor: p.economico,
+    modelo: process.env.AI_OPENAI_MODEL_ECONOMY, esforco: process.env.AI_OPENAI_REASONING_EFFORT_ECONOMY,
+    fallback: p.fallback.FAQ, tentativasExtras: p.tentativasExtras, timeoutMs: p.timeoutMs, orcamentoEmpresa: orcamento,
+    chave: 'definida no processo do simulador (não exibida)',
+  };
+}
 
 const credenciais = JSON.parse(readFileSync(path.join(raiz, '.local-ux/demo-atendimento/credenciais-locais.json'), 'utf8'));
 const EMPRESA = empresaPiloto();
@@ -155,7 +183,7 @@ async function estadoAtual() {
   return {
     contatos: CONTATOS.map((c) => ({ id: c, final: c.slice(-4), atual: c === contatoAtual })),
     celular: celular.get(contatoAtual), conversa: conv, mensagens, linha: linha.slice(-120).reverse(),
-    consumo: { ...totais, custoUsd: Number(totais.micros) / 1e6 }, orcamento: estadoIaAtendimento(),
+    consumo: { ...totais, custoUsd: Number(totais.micros) / 1e6 }, orcamento: estadoIaAtendimento(), ia: configuracaoIaVisivel(),
     controles: { pausado, falhaModelo, orcamentoEsgotado, limite: cfg?.limites?.respostasPor24h ?? null, automacaoEmpresa: !!cfg?.ativo },
     textos: { faq: 'demonstração (marcadas, não aprovadas)', fixos: 'atuais do código (propostas de revisão aguardam aprovação)' },
     tela: `http://127.0.0.1:${PORTA_NEXT}/admin/atendimento`,

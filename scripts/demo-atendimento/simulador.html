@@ -130,7 +130,8 @@ async function atualizar() {
     <dt>Textos</dt><dd>FAQ ${esc(s.textos.faq)}; fixos ${esc(s.textos.fixos)}</dd>` : '<dt>Conversa</dt><dd>ainda não existe para este contato</dd>';
   $('consumo').innerHTML = `<dt>Chamadas ao modelo</dt><dd>${s.consumo.chamadas} (falhas ${s.consumo.falhas})</dd><dt>Tokens</dt><dd>entrada ${s.consumo.entrada} · saída ${s.consumo.saida}</dd>
     <dt>Custo estimado</dt><dd>US$ ${s.consumo.custoUsd.toFixed(6)}</dd><dt>Teto de orçamento</dt><dd>${s.orcamento.orcamento ? 'definido' : 'sem teto aplicável (a IA não é chamada)'}</dd>
-    <dt>Limite por conversa</dt><dd>${s.controles.limite ?? '—'} respostas em 24 h</dd>`;
+    <dt>Limite por conversa</dt><dd>${s.controles.limite ?? '—'} respostas em 24 h</dd>
+    <dt>IA (fixada)</dt><dd>${esc(s.ia.provedor)} · ${esc(s.ia.modelo)} · FAQ em ${esc(s.ia.workloadFAQ)} · esforço ${esc(s.ia.esforco)} · fallback ${s.ia.fallback ? 'sim' : 'não'} · ${s.ia.tentativasExtras} nova(s) tentativa(s) · ${s.ia.timeoutMs} ms</dd><dt>Endpoint</dt><dd>${esc(s.ia.endpoint)}</dd><dt>Chave</dt><dd>${esc(s.ia.chave)}</dd>`;
   $('b-falha').setAttribute('aria-pressed', s.controles.falhaModelo); $('b-orc').setAttribute('aria-pressed', s.controles.orcamentoEsgotado); $('b-pausa').setAttribute('aria-pressed', s.controles.pausado);
   $('tela').href = s.tela;
   $('eventos').innerHTML = s.linha.map(desenharEvento).join('');
