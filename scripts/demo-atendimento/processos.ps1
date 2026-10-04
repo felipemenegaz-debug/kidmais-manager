@@ -90,6 +90,17 @@ function Parar-Filho($r) {
   return 'encerrado'
 }
 
+# Executa e espera SÓ o processo indicado, sem herança de handles (ShellExecute, janela oculta). Necessário para o
+# pg_ctl start: o postgres que ele deixa rodando herdaria o pipe de um `| Out-Null` e prenderia este PowerShell até o
+# servidor parar. Devolve o código de saída; lança erro se o processo não terminar no prazo.
+function Invoke-SemHerdar([string]$Executavel, [string]$Argumentos, [int]$TimeoutS) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo $Executavel, $Argumentos
+  $psi.UseShellExecute = $true; $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+  $p = [System.Diagnostics.Process]::Start($psi)
+  if (-not $p.WaitForExit($TimeoutS * 1000)) { throw "$(Split-Path $Executavel -Leaf) não terminou em $TimeoutS s." }
+  $p.ExitCode
+}
+
 function Esperar-Porta([int]$Porta, $r, [int]$Segundos) {
   $fim = (Get-Date).AddSeconds($Segundos)
   while ((Get-Date) -lt $fim) {

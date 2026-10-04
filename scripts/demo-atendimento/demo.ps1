@@ -122,8 +122,9 @@ try {
       Add-Content (Join-Path $data 'postgresql.conf') "`n# Demonstração do atendimento (descartável)`nlisten_addresses = '127.0.0.1'`nport = $PORTA`ncluster_name = 'kidmais_descartavel'`nkidmais.demo_id = '$($c.id)'`nmax_connections = 60`ndatestyle = 'iso, mdy'`n"
       Set-Content (Join-Path $data 'pg_hba.conf') "host all kidmais_descartavel 127.0.0.1/32 trust"
       if (-not (PortaLivre $PORTA)) { throw "PARAR: a porta $PORTA foi ocupada depois do initdb; o cluster NÃO foi iniciado." }
-      & "$bin\pg_ctl.exe" -D $data -l (Join-Path $logs "postgres-$nome.log") -w start | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw 'pg_ctl start falhou (veja o log do postgres).' }
+      # Sem pipe: o postgres herdaria o handle de um `| Out-Null` e prenderia este script até o servidor parar.
+      $cod = Invoke-SemHerdar "$bin\pg_ctl.exe" "-D `"$data`" -l `"$(Join-Path $logs "postgres-$nome.log")`" -w -t 60 start" 90
+      if ($cod -ne 0) { throw "pg_ctl start saiu com $cod (veja o log do postgres)." }
       Identidade (ClusterAtual) 'postgres'
     }
     'preparar' {
@@ -198,8 +199,8 @@ try {
         Write-Host "Cluster registrado: $($c.base) (id $($c.id))"
         if (-not (PortaLivre $PORTA)) {
           Identidade $c 'postgres'
-          & "$bin\pg_ctl.exe" -D $c.data -m fast -w stop | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'PARAR: pg_ctl stop falhou; nada foi removido.' }
+          $cod = Invoke-SemHerdar "$bin\pg_ctl.exe" "-D `"$($c.data)`" -m fast -w -t 60 stop" 90
+          if ($cod -ne 0) { throw "PARAR: pg_ctl stop saiu com $cod; nada foi removido." }
         } else { Write-Host '  servidor já parado (porta livre); conferindo pelo diretório.' }
         $fim = (Get-Date).AddSeconds(30)
         while (((-not (PortaLivre $PORTA)) -or (Test-Path -LiteralPath (Join-Path $c.data 'postmaster.pid'))) -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 500 }

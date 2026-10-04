@@ -129,6 +129,7 @@ Roda todas as etapas e salva o resultado em `.local-ux\demo-atendimento\verifica
   - identidade e término confirmado da árvore;
   - `taskkill` com falha ou com código 0 sem encerrar;
   - limpeza preservada ou concluída;
+  - execução sem herança de handles (como o `pg_ctl start`), com o controle do padrão antigo, que ficava preso;
   - caminho exclusivo, registro e marcador do cluster, e remoção só do cluster parado e coerente;
 - `teste-guardas.mjs`: guardas do simulador;
 - ESLint e TypeScript;

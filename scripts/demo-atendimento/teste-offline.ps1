@@ -15,6 +15,7 @@ $pasta = Join-Path $env:TEMP ('kidmais-demo-teste-processos-' + [guid]::NewGuid(
 New-Item -ItemType Directory $pasta | Out-Null
 $falhas = 0; $total = 0; $vivos = @()
 function Conferir([string]$nome, [bool]$ok) { $script:total++; if ($ok) { Write-Host "  ok    $nome" } else { Write-Host "  FALHA $nome"; $script:falhas++ } }
+function Lanca([scriptblock]$s, [string]$padrao) { try { & $s | Out-Null; $false } catch { $_.Exception.Message -like $padrao } }
 function Vivo($r) { [bool](Get-Process -Id $r.pid -ErrorAction SilentlyContinue) }
 function Dormir([string]$papel, [string]$extra = '') {
   $r = Iniciar-Filho -Papel $papel -Marcador $pasta -Executavel $node -Argumentos "-e `"$extra setTimeout(()=>{},120000)`"" -Ambiente @{ DEMO_TESTE = '1' } -LogBase (Join-Path $pasta $papel) -Diretorio $pasta
@@ -123,6 +124,31 @@ try {
   Conferir 'limpeza após falha encerra o que foi iniciado' ((Parar-Filho $b) -eq 'encerrado')
   Conferir 'nenhum processo de teste ficou vivo' (@($script:vivos | Where-Object { $_.criado -and (Vivo $_) }).Count -eq 0)
 
+  Write-Host 'Execução sem herança de handles (padrão do pg_ctl start, que deixa o postgres rodando)'
+  function NetosCom([string]$m) { @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and "$($_.CommandLine)".Contains($m) }) }
+  function EncerrarNetos([string]$m) { foreach ($n in (NetosCom $m)) { Parar-Filho ([pscustomobject]@{ papel = 'neto'; pid = [int]$n.ProcessId; criado = $n.CreationDate.ToUniversalTime().ToString('o'); executavel = $n.ExecutablePath; marcador = $m }) | Out-Null } }
+  $m0 = 'neto-controle-' + [guid]::NewGuid().ToString('N')
+  $job = Start-Job -ScriptBlock { param($n, $m) & "$env:SystemRoot\System32\cmd.exe" /d /c "start `"`" /b `"$n`" -e `"setTimeout(()=>{},20000)`" $m" | Out-Null; 'terminou' } -ArgumentList $node, $m0
+  $voltou = Wait-Job $job -Timeout 8
+  Conferir 'controle: o padrão antigo (pipe + | Out-Null) fica preso enquanto o descendente vive' (-not $voltou)
+  Stop-Job $job; Remove-Job $job -Force; EncerrarNetos $m0
+  Conferir 'controle: descendente do caso antigo encerrado com identidade conferida' (@(NetosCom $m0).Count -eq 0)
+  $m1 = 'neto-sem-herdar-' + [guid]::NewGuid().ToString('N')
+  $t0 = Get-Date
+  $cod = Invoke-SemHerdar "$env:SystemRoot\System32\cmd.exe" "/d /c start `"`" /b `"$node`" -e `"setTimeout(()=>{},20000)`" $m1 & exit 3" 20
+  $dur = ((Get-Date) - $t0).TotalSeconds
+  Conferir ("Invoke-SemHerdar volta sem esperar o descendente ({0:N1} s)" -f $dur) ($dur -lt 8)
+  Conferir "código de saída propagado (esperado 3, veio $cod)" ($cod -eq 3)
+  $fim = (Get-Date).AddSeconds(3); do { Start-Sleep -Milliseconds 300; $netos = @(NetosCom $m1) } while (-not $netos.Count -and (Get-Date) -lt $fim)
+  if (-not $netos.Count) { Write-Host "  diagnóstico: processos com o marcador: $((@(Get-CimInstance Win32_Process | Where-Object { "$($_.CommandLine)".Contains($m1) }) | ForEach-Object { $_.Name }) -join ',')" }
+  Conferir 'descendente segue vivo depois do retorno (como o postgres)' ($netos.Count -eq 1)
+  EncerrarNetos $m1
+  Conferir 'descendente encerrado com identidade conferida' (@(NetosCom $m1).Count -eq 0)
+  $m2 = 'sem-herdar-prazo-' + [guid]::NewGuid().ToString('N')
+  Conferir 'processo que não termina no prazo → erro' (Lanca { Invoke-SemHerdar $node "-e `"setTimeout(()=>{},20000)`" $m2" 1 } '*não terminou em 1 s*')
+  EncerrarNetos $m2
+  Conferir 'processo do caso de prazo encerrado' (@(NetosCom $m2).Count -eq 0)
+
   Write-Host 'Cluster: caminho exclusivo (sem servidor)'
   $pai = Join-Path $pasta 'pai'; New-Item -ItemType Directory $pai | Out-Null
   $novoOk = Join-Path $pai 'kidmais-demo-atendimento-20261004-abc123'
@@ -150,7 +176,6 @@ try {
     Set-Content -LiteralPath (Join-Path $d 'postgresql.conf') "port = 55498`ncluster_name = 'kidmais_descartavel'`nkidmais.demo_id = '$idNoConf'"
     [pscustomobject]@{ base = $b; data = $d; id = $c.id; estado = $estado }
   }
-  function Lanca([scriptblock]$s, [string]$padrao) { try { & $s | Out-Null; $false } catch { $_.Exception.Message -like $padrao } }
   $k1 = ClusterFalso 'a1a1a1'
   $lido = Get-ClusterRegistrado $k1.estado $pai
   Conferir 'registro com marcador coerente → lido' ($lido.id -eq $k1.id -and $lido.base -eq $k1.base)
