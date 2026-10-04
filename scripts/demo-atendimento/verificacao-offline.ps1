@@ -36,13 +36,46 @@ Push-Location $raiz
 try {
   Etapa 'Sintaxe PowerShell' {
     $erros = 0
-    foreach ($f in 'demo.ps1', 'processos.ps1', 'teste-offline.ps1', 'verificacao-offline.ps1') {
+    foreach ($f in 'demo.ps1', 'processos.ps1', 'cluster.ps1', 'teste-offline.ps1', 'verificacao-offline.ps1') {
       $t = $null; $e = $null; [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $f), [ref]$t, [ref]$e) | Out-Null
       "$f : $($e.Count) erro(s)"; $erros += $e.Count
     }
     cmd /c "exit $erros"
   }
-  Etapa 'demo.ps1 -Acao verificar' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'demo.ps1') -Acao verificar }
+  Etapa 'demo.ps1 -Acao verificar (com o caminho exclusivo da execução)' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'demo.ps1') -Acao verificar -Cluster 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271' }
+  Etapa 'Recusas do demo.ps1 sem banco (nada é criado)' {
+    . (Join-Path $PSScriptRoot 'cluster.ps1')
+    $escolhido = 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271'
+    $retrato = { if (Test-Path $CLUSTER_PRESERVADO) { (@(Get-ChildItem $CLUSTER_PRESERVADO -Recurse -Force | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n") } else { 'ausente' } }
+    $antes = & $retrato
+    $falhas = 0
+    # subir nunca é apontado ao diretório preservado aqui (a recusa dele é coberta por função e por verificar, que só lê).
+    $casos = @(
+      @{ args = @('-Acao', 'verificar', '-Cluster', $CLUSTER_PRESERVADO); espera = '*RECUSADO*preservado*'; codigo = 0 },
+      @{ args = @('-Acao', 'subir'); espera = '*informe -Cluster*'; codigo = 1 },
+      @{ args = @('-Acao', 'subir', '-Cluster', 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-x'); espera = '*nome precisa*'; codigo = 1 },
+      @{ args = @('-Acao', 'preparar'); espera = '*Nenhum cluster da demonstra*'; codigo = 1 },
+      @{ args = @('-Acao', 'iniciar'); espera = '*Nenhum cluster da demonstra*'; codigo = 1 },
+      @{ args = @('-Acao', 'encerrar'); espera = '*Nenhum cluster registrado; nenhum diret*'; codigo = 0 }
+    )
+    foreach ($k in $casos) {
+      $a = $k.args
+      $out = (@(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'demo.ps1') @a 2>&1 | ForEach-Object { "$_" }) -join ' ')
+      $cod = $(if ($LASTEXITCODE -eq 0) { 0 } else { 1 })
+      $ok = ($out -like $k.espera) -and ($cod -eq $k.codigo)
+      if (-not $ok) { $falhas++ }
+      "{0} demo.ps1 {1} → código {2}; {3}" -f $(if ($ok) { 'ok   ' } else { 'FALHA' }), ($a -join ' '), $cod, $(if ($ok) { 'mensagem esperada' } else { $out.Substring(0, [Math]::Min(300, $out.Length)) })
+    }
+    $depois = & $retrato
+    $condicoes = [ordered]@{
+      "caminho escolhido não foi criado ($escolhido)" = -not (Test-Path $escolhido)
+      'nenhum cluster registrado (cluster.json ausente)' = -not (Test-Path (Join-Path $raiz '.local-ux\demo-atendimento\cluster.json'))
+      'diretório preservado sem nenhuma alteração' = ($antes -ceq $depois)
+      'porta 55498 livre' = -not (Get-NetTCPConnection -LocalPort 55498 -State Listen -ErrorAction SilentlyContinue)
+    }
+    foreach ($n in $condicoes.Keys) { if (-not $condicoes[$n]) { $falhas++ }; "{0} {1}" -f $(if ($condicoes[$n]) { 'ok   ' } else { 'FALHA' }), $n }
+    cmd /c "exit $falhas"
+  }
   Etapa 'Processos, ambiente, término e limpeza (teste-offline.ps1)' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'teste-offline.ps1') }
   Etapa 'Guardas do simulador (teste-guardas.mjs)' { & $node (Join-Path $PSScriptRoot 'teste-guardas.mjs') }
   Etapa 'ESLint' { & $node node_modules\eslint\bin\eslint.js --max-warnings 0 next.config.ts scripts/demo-atendimento/ }

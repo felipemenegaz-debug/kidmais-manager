@@ -4,7 +4,11 @@
 # Build, arquivos gerados e registro dos casos de limpeza são cópias falsas dentro dessa pasta; o checkout não é tocado.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'processos.ps1')
+. (Join-Path $PSScriptRoot 'cluster.ps1')
 $TASKKILL_REAL = $script:TASKKILL
+# Retrato do diretório preservado: o teste confere no fim que nada nele mudou.
+function RetratoPreservado { if (Test-Path $CLUSTER_PRESERVADO) { (@(Get-ChildItem $CLUSTER_PRESERVADO -Recurse -Force | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)|$(if ($_.PSIsContainer) { '' } else { $_.Length })" }) -join "`n") } else { 'ausente' } }
+$preservadoAntes = RetratoPreservado
 $node = $env:DEMO_NODE
 if (-not $node) { $node = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-KidMais-Manager-kidmais-manager-ai-master\d4796071-ef3c-4c91-a3b8-c836972d8bb6\scratchpad\node22\node-v22.23.2-win-x64\node.exe' }
 $pasta = Join-Path $env:TEMP ('kidmais-demo-teste-processos-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -118,6 +122,65 @@ try {
   Conferir "porta que não abre no prazo → erro ($msg)" ($msg -like '*não abriu a porta*')
   Conferir 'limpeza após falha encerra o que foi iniciado' ((Parar-Filho $b) -eq 'encerrado')
   Conferir 'nenhum processo de teste ficou vivo' (@($script:vivos | Where-Object { $_.criado -and (Vivo $_) }).Count -eq 0)
+
+  Write-Host 'Cluster: caminho exclusivo (sem servidor)'
+  $pai = Join-Path $pasta 'pai'; New-Item -ItemType Directory $pai | Out-Null
+  $novoOk = Join-Path $pai 'kidmais-demo-atendimento-20261004-abc123'
+  Conferir 'caminho novo no padrão, dentro do pai e inexistente → aceito' ($null -eq (Get-RecusaNovoCluster $novoOk $pai))
+  Conferir 'caminho escolhido para a execução (...-20261004-4b6271) → aceito' ($null -eq (Get-RecusaNovoCluster 'C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-20261004-4b6271'))
+  Conferir 'diretório preservado → recusado' ((Get-RecusaNovoCluster $CLUSTER_PRESERVADO) -like '*preservado*')
+  Conferir 'data do preservado → recusado' ((Get-RecusaNovoCluster "$CLUSTER_PRESERVADO\data") -like '*preservado*')
+  Conferir 'pai do preservado (Temp) → recusado' ((Get-RecusaNovoCluster $CLUSTER_PAI) -like '*preservado*')
+  Conferir 'caminho vazio → recusado' ([bool](Get-RecusaNovoCluster ''))
+  Conferir 'caminho relativo → recusado' ((Get-RecusaNovoCluster 'kidmais-demo-atendimento-20261004-abc123' $pai) -like '*absoluto*')
+  Conferir 'caminho com .. → recusado' ((Get-RecusaNovoCluster "$pai\x\..\kidmais-demo-atendimento-20261004-abc123" $pai) -like '*normalizado*')
+  Conferir 'nome fora do padrão → recusado' ((Get-RecusaNovoCluster (Join-Path $pai 'kidmais-pg-demo-atendimento') $pai) -like '*nome*')
+  Conferir 'fora do diretório pai → recusado' ((Get-RecusaNovoCluster (Join-Path $pasta 'kidmais-demo-atendimento-20261004-abc123') $pai) -like '*diretamente*')
+  New-Item -ItemType Directory (Join-Path $pai 'kidmais-demo-atendimento-20261004-fff000') | Out-Null
+  Conferir 'caminho já existente → recusado (não reutiliza)' ((Get-RecusaNovoCluster (Join-Path $pai 'kidmais-demo-atendimento-20261004-fff000') $pai) -like '*já existe*')
+
+  Write-Host 'Cluster: registro, marcador e identidade'
+  function ClusterFalso([string]$sufixo, [string]$idConf) {
+    $b = Join-Path $pai "kidmais-demo-atendimento-20261004-$sufixo"; $d = Join-Path $b 'data'
+    New-Item -ItemType Directory $b, $d | Out-Null
+    $c = [ordered]@{ id = [guid]::NewGuid().ToString('N'); base = $b; data = $d; porta = 55498; criadoEm = (Get-Date).ToString('o'); head = 'teste' }
+    $c | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $b 'cluster-demo.json') -Encoding UTF8
+    $estado = Join-Path $b 'estado-teste.json'; $c | ConvertTo-Json | Set-Content -LiteralPath $estado -Encoding UTF8
+    $idNoConf = $(if ($idConf) { $idConf } else { $c.id })
+    Set-Content -LiteralPath (Join-Path $d 'postgresql.conf') "port = 55498`ncluster_name = 'kidmais_descartavel'`nkidmais.demo_id = '$idNoConf'"
+    [pscustomobject]@{ base = $b; data = $d; id = $c.id; estado = $estado }
+  }
+  function Lanca([scriptblock]$s, [string]$padrao) { try { & $s | Out-Null; $false } catch { $_.Exception.Message -like $padrao } }
+  $k1 = ClusterFalso 'a1a1a1'
+  $lido = Get-ClusterRegistrado $k1.estado $pai
+  Conferir 'registro com marcador coerente → lido' ($lido.id -eq $k1.id -and $lido.base -eq $k1.base)
+  Conferir 'identidade esperada inclui data_directory (/) e id' ((Get-IdentidadeEsperada $lido 55498) -ceq "kidmais_descartavel|127.0.0.1|55498|kidmais_descartavel|0|$($k1.data.Replace('\','/'))|$($k1.id)")
+  Conferir 'registro ausente → erro' (Lanca { Get-ClusterRegistrado (Join-Path $pai 'nao-existe.json') $pai } '*Nenhum cluster*')
+  $falso = Join-Path $pai 'estado-preservado.json'
+  [ordered]@{ id = $k1.id; base = $CLUSTER_PRESERVADO; data = "$CLUSTER_PRESERVADO\data" } | ConvertTo-Json | Set-Content -LiteralPath $falso -Encoding UTF8
+  Conferir 'registro apontando para o preservado → PARAR' (Lanca { Get-ClusterRegistrado $falso $pai } '*preservado*')
+  $k2 = ClusterFalso 'b2b2b2'
+  [ordered]@{ id = [guid]::NewGuid().ToString('N'); base = $k2.base; data = $k2.data } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $k2.base 'cluster-demo.json') -Encoding UTF8
+  Conferir 'marcador com outro id → PARAR' (Lanca { Get-ClusterRegistrado $k2.estado $pai } '*marcador*diverge*')
+  Remove-Item -LiteralPath (Join-Path $k2.base 'cluster-demo.json')
+  Conferir 'marcador ausente → PARAR' (Lanca { Get-ClusterRegistrado $k2.estado $pai } '*marcador ausente*')
+
+  Write-Host 'Cluster: remoção só do cluster registrado e parado'
+  $portaTeste = 55492
+  Conferir "porta de teste $portaTeste livre" (-not (Get-NetTCPConnection -LocalPort $portaTeste -State Listen -ErrorAction SilentlyContinue))
+  $k3 = ClusterFalso 'c3c3c3'; $c3 = Get-ClusterRegistrado $k3.estado $pai
+  Set-Content -LiteralPath (Join-Path $k3.data 'postmaster.pid') '12345'
+  Conferir 'postmaster.pid presente → PARAR, nada removido' ((Lanca { Remove-ClusterParado $c3 $portaTeste } '*postmaster.pid*') -and (Test-Path $k3.base))
+  Remove-Item -LiteralPath (Join-Path $k3.data 'postmaster.pid')
+  $escuta = New-Object System.Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, $portaTeste); $escuta.Start()
+  try { Conferir 'porta ocupada → PARAR, nada removido' ((Lanca { Remove-ClusterParado $c3 $portaTeste } '*porta*ocupada*') -and (Test-Path $k3.base)) } finally { $escuta.Stop() }
+  $k4 = ClusterFalso 'd4d4d4' ([guid]::NewGuid().ToString('N')); $c4 = Get-ClusterRegistrado $k4.estado $pai
+  Conferir 'postgresql.conf com outro id → PARAR, nada removido' ((Lanca { Remove-ClusterParado $c4 $portaTeste } '*id registrado*') -and (Test-Path $k4.base))
+  $cp = [pscustomobject]@{ id = $k1.id; base = $CLUSTER_PRESERVADO; data = "$CLUSTER_PRESERVADO\data" }
+  Conferir 'remover o preservado → PARAR' (Lanca { Remove-ClusterParado $cp $portaTeste } '*preservado*')
+  Conferir 'cluster registrado, parado e coerente → removido' ((Remove-ClusterParado $c3 $portaTeste) -eq 'removido' -and -not (Test-Path $k3.base))
+  Conferir 'outras bases intactas' ((Test-Path $k1.base) -and (Test-Path $k4.base))
+  Conferir 'diretório preservado sem nenhuma alteração' ((RetratoPreservado) -ceq $preservadoAntes)
 } finally {
   $script:TASKKILL = $TASKKILL_REAL; $script:ESPERA_TERMINO_MS = 15000
   foreach ($r in $script:vivos) { if ($r.criado -and (Vivo $r)) { Parar-Filho $r | Out-Null } }

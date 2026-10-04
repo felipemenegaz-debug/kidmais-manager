@@ -17,6 +17,7 @@ const base = {
   ...Object.fromEntries(ESSENCIAIS.filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
   PATH: path.dirname(process.execPath),
   DATABASE_URL: `postgresql://kidmais_descartavel@127.0.0.1:${PORTA_SEM_SERVIDOR}/kidmais_pacotes_v1_descartavel`,
+  DEMO_CLUSTER_ID: '0123456789abcdef0123456789abcdef',
   KIDMAIS_DEPLOY_ENV: 'staging', WHATSAPP_ATENDIMENTO_RECEPTOR: 'staging',
   WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED: 'true', WHATSAPP_ATENDIMENTO_ENABLED: 'true',
   WHATSAPP_ATENDIMENTO_EMPRESA_ID: '00000000-0000-4000-8000-000000000000',
@@ -48,6 +49,8 @@ const casos = [
   ['credencial Gupshup é recusada', com({ GUPSHUP_API_KEY: 'x' }), /GUPSHUP_API_KEY presente/],
   ['chave de IA ausente é recusada', sem('OPENAI_API_KEY'), /OPENAI_API_KEY ausente/],
   ['banco real é recusado', com({ DATABASE_URL: 'postgresql://kidmais_descartavel@127.0.0.1:55491/kidmais_manager' }), /DATABASE_URL precisa ser/],
+  ['id do cluster registrado ausente é recusado', sem('DEMO_CLUSTER_ID'), /DEMO_CLUSTER_ID ausente ou inválido/],
+  ['id do cluster registrado inválido é recusado', com({ DEMO_CLUSTER_ID: 'kidmais-pg-demo-atendimento' }), /DEMO_CLUSTER_ID ausente ou inválido/],
   ['contato não sintético é recusado', com({ WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS: '5561999998888' }), /contatos permitidos/],
 ];
 

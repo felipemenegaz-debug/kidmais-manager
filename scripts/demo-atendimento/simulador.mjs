@@ -46,6 +46,8 @@ const permitidas = new Set([...Object.keys(IA_ESPERADA), 'AI_PRICING_JSON', 'AI_
 const estranhas = Object.keys(process.env).filter((k) => /^(AI_|OPENAI_|DEEPSEEK_|INTELIGENCIA_)/.test(k) && !permitidas.has(k));
 if (estranhas.length) falhar(`variáveis de IA não fixadas presentes (${estranhas.join(', ')}).`);
 if (process.env.NODE_OPTIONS) falhar('NODE_OPTIONS presente: a demonstração não aceita opções herdadas do Node.');
+const CLUSTER_ID = process.env.DEMO_CLUSTER_ID ?? '';
+if (!/^[0-9a-f]{32}$/.test(CLUSTER_ID)) falhar('DEMO_CLUSTER_ID ausente ou inválido: o simulador só conecta ao cluster registrado pela demonstração.');
 // Conferência EFETIVA (ainda sem conexão): a política que o roteador real monta a partir deste ambiente.
 const { politicaDoAmbiente } = await imp('lib/inteligencia/modelos/roteador.ts');
 const politica = politicaDoAmbiente(process.env);
@@ -55,8 +57,9 @@ if (politica.tiers.FAQ !== 'ECONOMY' || politica.economico !== 'OPENAI' || polit
 
 const { db } = await imp('lib/db/postgres.ts');
 const ident = (await db().query(`SELECT current_setting('cluster_name') AS cluster, host(inet_server_addr()) AS addr, current_database() AS banco,
-  EXISTS (SELECT 1 FROM pg_database WHERE lower(datname) = 'kidmais_manager') AS real`)).rows[0];
+  EXISTS (SELECT 1 FROM pg_database WHERE lower(datname) = 'kidmais_manager') AS real, coalesce(current_setting('kidmais.demo_id', true), '') AS demo_id`)).rows[0];
 if (ident.cluster !== 'kidmais_descartavel' || ident.addr !== '127.0.0.1' || ident.banco !== 'kidmais_pacotes_v1_descartavel' || ident.real) falhar('identidade do banco descartável não confirmada.');
+if (ident.demo_id !== CLUSTER_ID) falhar('o servidor na porta não é o cluster registrado da demonstração (kidmais.demo_id divergente).');
 
 const { receiveGupshupWebhook, SECRET_HEADER } = await imp('lib/integracoes/gupshup/webhook.ts');
 const { entradaGupshup, MENSAGEM_ENCAMINHAMENTO } = await imp('lib/whatsapp/atendimento/core.ts');

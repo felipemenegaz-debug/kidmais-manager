@@ -19,7 +19,7 @@ Para testar como **cliente** (simulador de celular) e acompanhar como **atendent
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao verificar  # offline: ambiente, portas, build; não inicia nada
-powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao subir      # cluster descartável novo
+powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao subir -Cluster C:\Users\Glass\AppData\Local\Temp\kidmais-demo-atendimento-AAAAMMDD-xxxxxx   # cluster novo, caminho exclusivo
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao preparar   # schema + empresa e usuários sintéticos
 powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao iniciar    # pede a chave da OpenAI (mascarada)
 ```
@@ -50,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\demo.ps1 -Acao
 Ele encerra só os processos registrados desta execução, depois de conferir a identidade de cada um. Em seguida remove **somente**:
 
 - o build `.next-demo-atendimento`, e só se esta execução o criou;
-- o diretório descartável, depois de conferir a identidade do cluster;
+- a base do cluster registrado, depois de conferir a identidade dele (veja abaixo);
 - as credenciais sintéticas.
 
 Também devolve `next-env.d.ts` e `tsconfig.json` ao conteúdo de antes da execução, porque o `next dev` os reescreve para o build ativo.
@@ -61,6 +61,22 @@ Um processo só conta como encerrado se:
 - a árvore inteira (o processo e seus descendentes, cada um identificado por PID e horário de criação) for confirmada terminada no prazo.
 
 Se algum processo não conferir ou não terminar, build, arquivos gerados, registro, cluster e credenciais ficam **preservados** para inspeção, e o `encerrar` para com erro.
+
+## Cluster exclusivo por execução
+
+- **`subir` exige `-Cluster`** com uma base nova, que:
+  - fica diretamente em `C:\Users\Glass\AppData\Local\Temp`;
+  - tem o nome `kidmais-demo-atendimento-AAAAMMDD-xxxxxx` (6 hexadecimais);
+  - ainda não existe. A demonstração nunca reutiliza diretório.
+- **Identidade:** a base recebe um marcador (`cluster-demo.json`) e um id aleatório, registrados também em `.local-ux\demo-atendimento\cluster.json`. O `postgresql.conf` expõe o id como `kidmais.demo_id`.
+- **Conferência nas outras ações:** `preparar`, `iniciar`, o simulador e `encerrar` exigem que o servidor na porta 55498 devolva o **mesmo** `data_directory` e o **mesmo** `kidmais.demo_id`.
+- **Porta:** é conferida livre antes do `initdb` e de novo antes do `pg_ctl start`.
+- **Encerrar:** para o servidor pelo próprio diretório registrado e remove **só** a base registrada. Antes, confere:
+  - porta livre;
+  - nenhum `postmaster.pid`;
+  - o id presente no `postgresql.conf`.
+- **Diretório preservado:** `C:\Users\Glass\AppData\Local\Temp\kidmais-pg-demo-atendimento` foi encontrado em 04/10/2026, criado fora desta demonstração. É recusado como base, como registro e como alvo de remoção.
+- **Registro:** cada ação grava sua transcrição em `.local-ux\demo-atendimento\logs\<ação>-<data>.log`. Os logs do `initdb` e do `postgres` levam o nome da base.
 
 ## Segurança
 
@@ -107,7 +123,13 @@ Roda todas as etapas e salva o resultado em `.local-ux\demo-atendimento\verifica
 
 - sintaxe dos scripts PowerShell;
 - `demo.ps1 -Acao verificar`;
-- `teste-offline.ps1`: ambiente dos filhos, identidade, término confirmado da árvore, `taskkill` com falha ou com código 0 sem encerrar, limpeza preservada ou concluída (tudo com processos Node inofensivos e build falso numa pasta temporária);
+- recusas reais do `demo.ps1` sem banco, conferindo que nada foi criado e que o diretório preservado não mudou;
+- `teste-offline.ps1`, com processos Node inofensivos e build e clusters falsos numa pasta temporária:
+  - ambiente dos filhos;
+  - identidade e término confirmado da árvore;
+  - `taskkill` com falha ou com código 0 sem encerrar;
+  - limpeza preservada ou concluída;
+  - caminho exclusivo, registro e marcador do cluster, e remoção só do cluster parado e coerente;
 - `teste-guardas.mjs`: guardas do simulador;
 - ESLint e TypeScript;
 - checkout inalterado.

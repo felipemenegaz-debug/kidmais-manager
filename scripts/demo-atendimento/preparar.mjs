@@ -6,10 +6,8 @@
 // Depois semeia SÓ dados sintéticos: uma empresa de demonstração e dois usuários (representante e atendente),
 // com senhas aleatórias gravadas em .local-ux/demo-atendimento/credenciais-locais.json (fora do Git, nunca impressas).
 //
-// Uso (Node 22, com o cluster descartável já iniciado e identidade conferida):
-//   KIDMAIS_POSTGRES_DESCARTAVEL=kidmais_pacotes_v1_descartavel KIDMAIS_DESCARTAVEL_PORTA=55498 \
-//   KIDMAIS_DESCARTAVEL_AUTORIZACAO=127.0.0.1:55498/kidmais_pacotes_v1_descartavel \
-//   node --experimental-strip-types scripts/demo-atendimento/preparar.mjs
+// Uso: via demo.ps1 -Acao preparar, que confere a identidade do cluster registrado e passa, além das variáveis da
+// receita, DEMO_CLUSTER_ID e DEMO_CLUSTER_DATA; aqui o servidor precisa devolver os mesmos valores antes de tudo.
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -26,8 +24,14 @@ const saida = path.join(raiz, '.local-ux', 'demo-atendimento');
 const arquivoCredenciais = path.join(saida, 'credenciais-locais.json');
 const senha = () => randomBytes(18).toString('base64url');
 
+// Cluster REGISTRADO pela demonstração (demo.ps1 -Acao subir): mesmo data_directory e mesmo kidmais.demo_id.
+const idEsperado = process.env.DEMO_CLUSTER_ID ?? '';
+const dataEsperado = process.env.DEMO_CLUSTER_DATA ?? '';
+if (!/^[0-9a-f]{32}$/.test(idEsperado) || !dataEsperado) throw new Error('DEMO_CLUSTER_ID/DEMO_CLUSTER_DATA ausentes: rode via demo.ps1 -Acao preparar.');
 const { porta, admin } = await receita.conectarAdmin(process.env);
 try {
+  const ident = (await admin.query(`SELECT current_setting('data_directory') AS data, coalesce(current_setting('kidmais.demo_id', true), '') AS id`)).rows[0];
+  if (ident.id !== idEsperado || ident.data !== dataEsperado) throw new Error('o servidor na porta não é o cluster registrado da demonstração (data_directory/kidmais.demo_id divergentes).');
   const inicio = Date.now();
   await receita.construirModelo(admin, porta, '062', () => {});
   await receita.restaurar(admin, BANCO, '062');
