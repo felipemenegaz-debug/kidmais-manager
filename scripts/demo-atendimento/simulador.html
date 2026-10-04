@@ -16,7 +16,9 @@
   section { background:var(--cartao); border:1px solid var(--borda); border-radius:14px; padding:14px; min-width:0; }
   h2 { font-size:15px; margin:0 0 10px; }
   .celular { display:flex; flex-direction:column; height:70vh; min-height:420px; }
-  .conversa { flex:1; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:6px; background:#121329; border-radius:10px; }
+  .conversa { flex:1; min-height:160px; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:6px; background:#121329; border-radius:10px; }
+  /* Celular estreito: o painel cresce com a faixa de situação; a conversa mantém altura útil. */
+  @media (max-width:860px) { .celular { height:auto; } .conversa { flex:none; height:52vh; min-height:260px; } }
   .msg { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .msg.cliente { align-self:flex-end; background:#1f4d45; }
   .msg.empresa { align-self:flex-start; background:var(--cartao2); border-left:3px solid var(--teal); }
@@ -71,7 +73,7 @@
       <textarea id="texto" placeholder="Escreva como cliente…" maxlength="4000"></textarea>
       <button class="primario" type="submit">Enviar</button>
     </form>
-    <div class="linha"><button type="button" id="midia">Enviar imagem (simulada)</button></div>
+    <div class="linha"><button type="button" id="midia" aria-describedby="midia-aviso">Enviar imagem (simulada)</button><span id="midia-aviso" class="aviso">Mídia simulada: não é envio real nem homologação Gupshup.</span></div>
   </section>
 
   <div>
@@ -130,8 +132,17 @@ function desenharEvento(e) {
 }
 let ultimo = '';
 // Situação da conversa em linguagem direta. Só os estados em que a IA não responde (por desenho) ganham faixa.
-function situacao(c, controles) {
-  const outro = 'Para continuar testando a IA, escolha outro contato sintético acima (por exemplo, final 0003).';
+// Sugestão calculada a partir da situação real dos contatos (sem conversa ou com a IA): nunca um número fixo.
+function sugestaoContato(contatos) {
+  // Simulador antigo (sem a situação dos contatos): orientação genérica, sem afirmar quem está livre.
+  if (!(contatos || []).some((x) => 'livre' in x)) return 'Para continuar testando a IA, escolha outro contato sintético acima que ainda não esteja com a equipe.';
+  const livre = (contatos || []).find((x) => !x.atual && x.livre);
+  return livre ? `Para continuar testando a IA, escolha outro contato sintético acima: o final ${livre.final} está livre.`
+    : 'Todos os contatos sintéticos estão com a equipe. Para voltar a testar a IA, use “Retomar IA” na tela de Atendimento.';
+}
+const situacaoContato = { IA: 'com a IA', AGUARDANDO_HUMANO: 'aguardando atendente', HUMANO: 'com atendente', ENCERRADA: 'encerrada' };
+function situacao(c, controles, contatos) {
+  const outro = sugestaoContato(contatos);
   if (controles?.pausado) return { classe: 'neutra', titulo: 'Worker pausado (cenário de teste)', texto: 'As mensagens ficam na fila e serão processadas quando você desligar “Pausar worker”.' };
   if (!c) return null;
   if (c.nao_contatar) return { classe: 'pausada', titulo: 'Contato pediu PARAR · nada mais é enviado', texto: 'Este contato bloqueou novas mensagens. Isso não é falha. ' + outro };
@@ -143,11 +154,11 @@ function situacao(c, controles) {
 let ultimaSituacao = '';
 async function atualizar() {
   const s = await api('/api/estado');
-  $('contato').innerHTML = s.contatos.map((c) => `<option value="${c.id}" ${c.atual ? 'selected' : ''}>final ${c.final}</option>`).join('');
+  $('contato').innerHTML = s.contatos.map((c) => `<option value="${c.id}" ${c.atual ? 'selected' : ''}>final ${c.final} · ${c.bloqueado ? 'pediu PARAR' : c.estado ? situacaoContato[c.estado] || c.estado : 'sem conversa'}</option>`).join('');
   const html = s.celular.map((m) => `<div class="msg ${m.de}">${esc(m.texto)}<small>${m.de === 'cliente' ? 'você' : 'Kidmais'} · ${hora(m.em)}</small></div>`).join('') || '<p style="color:var(--suave)">Nenhuma mensagem ainda. Escreva como cliente.</p>';
   if (html !== ultimo) { $('conversa').innerHTML = html; $('conversa').scrollTop = $('conversa').scrollHeight; ultimo = html; }
   const c = s.conversa;
-  const sit = situacao(c, s.controles);
+  const sit = situacao(c, s.controles, s.contatos);
   const htmlSit = sit ? `<strong>${esc(sit.titulo)}</strong><p>${esc(sit.texto)}</p>` : '';
   // Só reescreve quando muda: role="status" anuncia a mudança uma vez, não a cada atualização.
   if (htmlSit !== ultimaSituacao) { $('situacao').className = 'situacao ' + (sit?.classe || ''); $('situacao').innerHTML = htmlSit; $('situacao').hidden = !sit; ultimaSituacao = htmlSit; }

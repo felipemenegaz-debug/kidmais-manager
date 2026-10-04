@@ -125,9 +125,9 @@ async function clienteEnvia(contato, texto, midia = false) {
   const evento = { app: 'KidmaisManager', timestamp: Date.now(), version: 2, type: 'message', payload: midia
     ? { id, source: contato, type: 'image', payload: { url: 'simulado://imagem', caption: texto || '' }, sender: { phone: contato, name: 'Cliente de teste' } }
     : { id, source: contato, type: 'text', payload: { text: texto }, sender: { phone: contato, name: 'Cliente de teste' } } };
-  celular.get(contato).push({ de: 'cliente', texto: midia ? '[imagem simulada]' : texto, em: new Date().toISOString() });
+  celular.get(contato).push({ de: 'cliente', texto: midia ? '[MÍDIA SIMULADA — imagem fictícia; não é envio nem homologação Gupshup]' : texto, em: new Date().toISOString() });
   const status = await entregarAoReceptor(evento);
-  registrar('entrada', { contato: contato.slice(-4), texto: midia ? '[imagem simulada]' : texto, webhook: status });
+  registrar('entrada', { contato: contato.slice(-4), texto: midia ? '[MÍDIA SIMULADA — imagem fictícia; não é envio nem homologação Gupshup]' : texto, webhook: status });
 }
 
 // ---------- Transporte SIMULADO (o único ponto simulado) ----------
@@ -185,8 +185,11 @@ async function estadoAtual() {
     FROM ia_uso_modelo WHERE empresa_id=$1`, [EMPRESA])).rows[0];
   const tx = { query: (sql, args) => db().query(sql, args) };
   const cfg = await configuracao(tx, EMPRESA);
+  // Situação de cada contato sintético: a faixa sugere um contato livre (sem conversa ou com a IA), nunca um fixo.
+  const situacoes = new Map((await db().query(`SELECT contato, estado, nao_contatar FROM whatsapp_atendimento_conversas
+    WHERE empresa_id=$1 AND ambiente='staging' AND contato = ANY($2::text[])`, [EMPRESA, CONTATOS])).rows.map((r) => [r.contato, r]));
   return {
-    contatos: CONTATOS.map((c) => ({ id: c, final: c.slice(-4), atual: c === contatoAtual })),
+    contatos: CONTATOS.map((c) => { const s = situacoes.get(c); return { id: c, final: c.slice(-4), atual: c === contatoAtual, estado: s?.estado ?? null, bloqueado: !!s?.nao_contatar, livre: !s || (s.estado === 'IA' && !s.nao_contatar) }; }),
     celular: celular.get(contatoAtual), conversa: conv, mensagens, linha: linha.slice(-120).reverse(),
     consumo: { ...totais, custoUsd: Number(totais.micros) / 1e6 }, orcamento: estadoIaAtendimento(), ia: configuracaoIaVisivel(),
     controles: { pausado, falhaModelo, orcamentoEsgotado, limite: cfg?.limites?.respostasPor24h ?? null, automacaoEmpresa: !!cfg?.ativo },
