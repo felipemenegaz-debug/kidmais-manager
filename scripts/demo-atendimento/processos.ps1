@@ -3,6 +3,9 @@
 
 # Variáveis do sistema repassadas aos filhos; todo o resto do ambiente de quem chama é descartado.
 $ESSENCIAIS = 'SystemRoot', 'windir', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'COMPUTERNAME', 'USERNAME', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS'
+# Encerramento: executável do taskkill e prazo para confirmar o término da árvore (o teste offline substitui ambos).
+$script:TASKKILL = "$env:SystemRoot\System32\taskkill.exe"
+$script:ESPERA_TERMINO_MS = 15000
 
 function Iniciar-Filho {
   param([string]$Papel, [string]$Marcador, [string]$Executavel, [string]$Argumentos, [hashtable]$Ambiente, [string]$LogBase, [string]$Diretorio)
@@ -31,7 +34,39 @@ function Iniciar-Filho {
   [pscustomobject]@{ papel = $Papel; pid = $p.Id; criado = $info.CreationDate.ToUniversalTime().ToString('o'); executavel = $info.ExecutablePath; marcador = $Marcador; encerrouAoIniciar = $false }
 }
 
-# Encerra só se PID, horário de criação, executável e marcador conferirem. Devolve 'encerrado', 'ausente' ou 'recusado'.
+# Árvore do processo (ele e descendentes), cada nó com PID e horário de criação; filhos criados antes do pai são de outro processo.
+function Get-Arvore([int]$Raiz, [datetime]$CriadoRaiz) {
+  $todos = @(Get-CimInstance Win32_Process)
+  $nos = New-Object System.Collections.ArrayList
+  $fila = New-Object System.Collections.Queue
+  $fila.Enqueue([pscustomobject]@{ pid = $Raiz; criado = $CriadoRaiz })
+  while ($fila.Count) {
+    $no = $fila.Dequeue(); [void]$nos.Add($no)
+    foreach ($f in $todos) { if ($f.ParentProcessId -eq $no.pid -and $f.CreationDate -ge $no.criado -and $f.ProcessId -ne $no.pid) { $fila.Enqueue([pscustomobject]@{ pid = [int]$f.ProcessId; criado = $f.CreationDate }) } }
+  }
+  $nos.ToArray()   # desenrolado; quem chama usa @(...)
+}
+# Vivo = o MESMO processo (PID e criação) ainda existe; PID reaproveitado por outro conta como terminado.
+function Get-NosVivos($Nos) {
+  @($Nos | Where-Object {
+      $i = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.pid)" -ErrorAction SilentlyContinue
+      $i -and [Math]::Abs(($i.CreationDate - $_.criado).TotalMilliseconds) -lt 10
+    })
+}
+function Invocar-Taskkill([int]$Alvo) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $script:TASKKILL; $psi.Arguments = "/PID $Alvo /T /F"
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $k = [System.Diagnostics.Process]::Start($psi)
+  $out = $k.StandardOutput.ReadToEndAsync(); $err = $k.StandardError.ReadToEndAsync()
+  if (-not $k.WaitForExit(30000)) { try { $k.Kill() } catch { }; return [pscustomobject]@{ codigo = -1; saida = 'taskkill não terminou em 30 s' } }
+  [pscustomobject]@{ codigo = $k.ExitCode; saida = (($out.Result + ' ' + $err.Result) -replace '\s+', ' ').Trim() }
+}
+
+# Encerra só se PID, horário de criação, executável e marcador conferirem; depois exige taskkill com código 0 E a árvore
+# inteira (processo e descendentes) terminada dentro do prazo.
+# Devolve 'encerrado', 'ausente', 'recusado' (identidade não confere) ou 'falhou' (taskkill falhou ou algo segue vivo).
 function Parar-Filho($r) {
   if (-not $r.criado) { Write-Host "  $($r.papel): terminou ao iniciar (sem identidade registrada); nada a encerrar."; return 'ausente' }
   $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($r.pid)" -ErrorAction SilentlyContinue
@@ -43,8 +78,15 @@ function Parar-Filho($r) {
     Write-Host ("  {0}: PID {1} NÃO confere (criação={2} executável={3} marcador={4}); não foi encerrado." -f $r.papel, $r.pid, $mesmaCriacao, $mesmoExecutavel, $mesmoMarcador)
     return 'recusado'
   }
-  & "$env:SystemRoot\System32\taskkill.exe" /PID $r.pid /T /F | Out-Null
-  Write-Host "  $($r.papel): encerrado (PID $($r.pid), identidade conferida)."
+  $arvore = @(Get-Arvore $r.pid $info.CreationDate)
+  $tk = Invocar-Taskkill $r.pid
+  $fim = (Get-Date).AddMilliseconds($script:ESPERA_TERMINO_MS)
+  do { $vivos = @(Get-NosVivos $arvore); if (-not $vivos.Count) { break }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $fim)
+  if ($tk.codigo -ne 0 -or $vivos.Count) {
+    Write-Host ("  {0}: FALHA ao encerrar PID {1}: taskkill saiu com {2} ({3}); ainda vivos: {4} de {5} processo(s) da árvore [{6}]." -f $r.papel, $r.pid, $tk.codigo, $tk.saida, $vivos.Count, $arvore.Count, (($vivos | ForEach-Object { $_.pid }) -join ', '))
+    return 'falhou'
+  }
+  Write-Host "  $($r.papel): encerrado (PID $($r.pid), identidade conferida, taskkill 0, $($arvore.Count) processo(s) da árvore confirmados terminados)."
   return 'encerrado'
 }
 
@@ -56,4 +98,33 @@ function Esperar-Porta([int]$Porta, $r, [int]$Segundos) {
     Start-Sleep -Milliseconds 500
   }
   throw "$($r.papel) não abriu a porta $Porta em $Segundos s."
+}
+
+# O next dev reescreve arquivos versionados (next-env.d.ts, tsconfig.json) para o distDir ativo: guardados ao iniciar, devolvidos na limpeza.
+function Guardar-Gerados([string]$Pasta, [string]$Raiz, [string[]]$Arquivos) {
+  $d = Join-Path $Pasta 'gerados-originais'; New-Item -ItemType Directory $d | Out-Null
+  foreach ($f in $Arquivos) { Copy-Item -LiteralPath (Join-Path $Raiz $f) -Destination (Join-Path $d $f) }
+}
+function Restaurar-Gerados([string]$Pasta, [string]$Raiz, [string[]]$Arquivos) {
+  $d = Join-Path $Pasta 'gerados-originais'; if (-not (Test-Path $d)) { return }
+  foreach ($f in $Arquivos) {
+    $orig = Join-Path $d $f; $atual = Join-Path $Raiz $f
+    if ((Get-FileHash $orig).Hash -ne (Get-FileHash $atual).Hash) { Copy-Item -LiteralPath $orig -Destination $atual -Force; Write-Host "  $f devolvido ao conteúdo de antes da execução." }
+  }
+}
+
+# Limpeza de uma execução: encerra os processos registrados e SÓ SE todos terminaram (encerrado/ausente) remove o build
+# criado por ela, devolve os arquivos gerados e apaga o registro. Qualquer 'recusado' ou 'falhou' preserva tudo.
+function Limpar-Execucao {
+  param($Processos, [string]$Build, [bool]$BuildCriado, [string]$Pasta, [string]$Raiz, [string[]]$Gerados, [string]$Registro)
+  $resultados = @(@($Processos) | Where-Object { $_ } | ForEach-Object { Parar-Filho $_ })
+  $problemas = @($resultados | Where-Object { $_ -in 'recusado', 'falhou' }).Count
+  if ($problemas) {
+    Write-Host "  $problemas processo(s) não confirmados como encerrados: build, arquivos gerados e registro PRESERVADOS para inspeção."
+    return $false
+  }
+  if ($BuildCriado -and $Build -and (Test-Path -LiteralPath $Build)) { Remove-Item -LiteralPath $Build -Recurse -Force; Write-Host "  build $Build (criado por esta execução) removido." }
+  Restaurar-Gerados $Pasta $Raiz $Gerados
+  if ($Registro -and (Test-Path -LiteralPath $Registro)) { Remove-Item -LiteralPath $Registro -Force }
+  return $true
 }

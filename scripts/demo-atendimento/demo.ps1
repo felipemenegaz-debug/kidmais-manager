@@ -65,19 +65,8 @@ function Identidade([string]$banco) {
   if ("$r".Trim() -cne $esperado) { throw "IDENTIDADE DIVERGENTE: $r" }
   Write-Host "Identidade conferida: $r"
 }
-# O next dev reescreve estes arquivos versionados para apontar ao distDir ativo: guardados ao iniciar, devolvidos ao encerrar.
+# O next dev reescreve estes arquivos versionados para apontar ao distDir ativo: guardados ao iniciar, devolvidos na limpeza.
 $GERADOS = 'next-env.d.ts', 'tsconfig.json'
-function Guardar-Gerados([string]$pasta) {
-  $d = Join-Path $pasta 'gerados-originais'; New-Item -ItemType Directory $d | Out-Null
-  foreach ($f in $GERADOS) { Copy-Item -LiteralPath (Join-Path $raiz $f) -Destination (Join-Path $d $f) }
-}
-function Restaurar-Gerados([string]$pasta) {
-  $d = Join-Path $pasta 'gerados-originais'; if (-not (Test-Path $d)) { return }
-  foreach ($f in $GERADOS) {
-    $orig = Join-Path $d $f; $atual = Join-Path $raiz $f
-    if ((Get-FileHash $orig).Hash -ne (Get-FileHash $atual).Hash) { Copy-Item -LiteralPath $orig -Destination $atual -Force; Write-Host "  $f devolvido ao conteúdo de antes da execução." }
-  }
-}
 function PortaLivre([int]$p) { -not (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue) }
 
 switch ($Acao) {
@@ -123,7 +112,7 @@ switch ($Acao) {
     $execucao = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
     $pasta = Join-Path $saida $execucao; New-Item -ItemType Directory $pasta | Out-Null
     $iniciados = @(); $estado = [ordered]@{ execucao = $execucao; pasta = $pasta; buildCriadoPorEstaExecucao = $true; build = $DIST; processos = $iniciados }
-    Guardar-Gerados $pasta
+    Guardar-Gerados $pasta $raiz $GERADOS
     $concluido = $false
     # try/finally (não catch): a limpeza também roda em Ctrl+C durante a espera.
     try {
@@ -150,14 +139,9 @@ switch ($Acao) {
     } finally {
       if (-not $concluido) {
         Write-Host "Inicialização não concluída (logs em $pasta). Limpando o que esta execução iniciou..."
-        $recusados = @($iniciados | ForEach-Object { Parar-Filho $_ } | Where-Object { $_ -eq 'recusado' }).Count
-        if ($recusados) { Write-Host "  $recusados processo(s) não conferiram; build, arquivos gerados e registro mantidos para inspeção." }
-        else {
-          Start-Sleep -Seconds 2
-          if (Test-Path $DIST) { Remove-Item -LiteralPath $DIST -Recurse -Force; Write-Host "  build $DIST (criado por esta execução) removido." }
-          Restaurar-Gerados $pasta
-          Remove-Item $registro -ErrorAction SilentlyContinue
-        }
+        # O registro é regravado com tudo o que foi iniciado, para que uma limpeza preservada possa ser inspecionada/retomada.
+        if ($iniciados.Count) { $estado.processos = $iniciados; $estado | ConvertTo-Json -Depth 4 | Set-Content $registro }
+        Limpar-Execucao -Processos $iniciados -Build $DIST -BuildCriado $true -Pasta $pasta -Raiz $raiz -Gerados $GERADOS -Registro $registro | Out-Null
       }
     }
     Write-Host "Iniciado (execução $execucao; logs em $pasta)."
@@ -169,12 +153,8 @@ switch ($Acao) {
     if (Test-Path $registro) {
       $estado = Get-Content $registro -Raw | ConvertFrom-Json
       Write-Host "Encerrando a execução $($estado.execucao):"
-      $recusados = @(@($estado.processos) | ForEach-Object { Parar-Filho $_ } | Where-Object { $_ -eq 'recusado' }).Count
-      if ($recusados) { throw "PARAR: $recusados processo(s) registrados não conferiram; nada mais foi encerrado ou apagado (build, registro e cluster mantidos)." }
-      Start-Sleep -Seconds 2
-      if ($estado.buildCriadoPorEstaExecucao -and $estado.build -eq $DIST -and (Test-Path $estado.build)) { Remove-Item -LiteralPath $estado.build -Recurse -Force; Write-Host "  build $($estado.build) (criado por esta execução) removido." }
-      Restaurar-Gerados $estado.pasta
-      Remove-Item $registro
+      $ok = Limpar-Execucao -Processos $estado.processos -Build $DIST -BuildCriado ([bool]$estado.buildCriadoPorEstaExecucao -and $estado.build -eq $DIST) -Pasta $estado.pasta -Raiz $raiz -Gerados $GERADOS -Registro $registro
+      if (-not $ok) { throw 'PARAR: encerramento não confirmado; build, arquivos gerados, registro, cluster e credenciais mantidos para inspeção.' }
     } else { Write-Host 'Nenhuma execução registrada; nenhum processo foi encerrado e nenhum build foi apagado.' }
     if (Test-Path $DIR) {
       Identidade 'postgres'

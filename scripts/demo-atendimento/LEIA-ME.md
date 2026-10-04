@@ -55,7 +55,12 @@ Ele encerra só os processos registrados desta execução, depois de conferir a 
 
 Também devolve `next-env.d.ts` e `tsconfig.json` ao conteúdo de antes da execução, porque o `next dev` os reescreve para o build ativo.
 
-Se algum processo não conferir, nada mais é encerrado ou apagado.
+Um processo só conta como encerrado se:
+
+- o `taskkill` sair com código 0;
+- a árvore inteira (o processo e seus descendentes, cada um identificado por PID e horário de criação) for confirmada terminada no prazo.
+
+Se algum processo não conferir ou não terminar, build, arquivos gerados, registro, cluster e credenciais ficam **preservados** para inspeção, e o `encerrar` para com erro.
 
 ## Segurança
 
@@ -75,7 +80,9 @@ Se algum processo não conferir, nada mais é encerrado ou apagado.
 - **Processos com identidade:**
   - cada processo é registrado com PID, horário de criação, executável e marcador da execução;
   - o encerramento exige os quatro, nunca só o PID;
-  - um processo que não confere não é encerrado.
+  - um processo que não confere não é encerrado;
+  - "encerrado" exige `taskkill` com código 0 e o término confirmado de toda a árvore;
+  - qualquer falha preserva build, arquivos gerados e registro.
 - **Falha na inicialização** (inclusive Ctrl+C durante a espera):
   - encerra, com a mesma conferência, o que esta execução iniciou;
   - remove o build que ela criou;
@@ -93,8 +100,16 @@ Se algum processo não conferir, nada mais é encerrado ou apagado.
 ## Verificações offline (sem banco, sem modelo, sem rede)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\teste-offline.ps1   # identidade dos processos e ambiente dos filhos
-<node22> scripts\demo-atendimento\teste-guardas.mjs                                   # guardas do simulador
+powershell -ExecutionPolicy Bypass -File scripts\demo-atendimento\verificacao-offline.ps1
 ```
+
+Roda todas as etapas e salva o resultado em `.local-ux\demo-atendimento\verificacoes\offline-<data>-<commit>.log`, com HEAD e SHA-256 dos arquivos verificados:
+
+- sintaxe dos scripts PowerShell;
+- `demo.ps1 -Acao verificar`;
+- `teste-offline.ps1`: ambiente dos filhos, identidade, término confirmado da árvore, `taskkill` com falha ou com código 0 sem encerrar, limpeza preservada ou concluída (tudo com processos Node inofensivos e build falso numa pasta temporária);
+- `teste-guardas.mjs`: guardas do simulador;
+- ESLint e TypeScript;
+- checkout inalterado.
 
 O teste de guardas usa uma chave fictícia e um `DATABASE_URL` numa porta sem servidor. Se uma guarda falhar em recusar, o pior caso é "conexão recusada".
