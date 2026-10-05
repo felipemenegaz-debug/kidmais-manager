@@ -7,7 +7,7 @@
 // Só a transição da recepção é espelhada (não importada); a prova no banco real está em walle-worker.postgres.test.ts.
 
 /** Intenções no vocabulário do corpus: as do entendimento + alergia + sinais + PARAR. */
-const INTENCAO = { DUVIDA: 'DUVIDA_FAQ', OUTRO: 'FORA_DO_ESCOPO' };
+const INTENCAO = { DUVIDA: 'DUVIDA_FAQ', OUTRO: 'FORA_DO_ESCOPO', EXTERNO: 'FORA_DO_ESCOPO' };
 const TURNO = { TURNO_1: 'ALMOCO', TURNO_2: 'NOITE' };
 const UNIDADE = { 'u-asa-sul': 'ASA_SUL', 'u-aguas-claras': 'AGUAS_CLARAS' };
 function intencoesPrevistas(entendimento, sinais, parar) {

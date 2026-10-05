@@ -107,6 +107,8 @@ function arquivosDoCheckEstatico(raiz) {
     path.join(raiz, "scripts", "regressao-v1-estatica.test.cjs"),
     // Regressão do Wall-e com os casos dos holdouts já analisados (sem rede nem banco; usa a composition root da IA).
     path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdouts.test.mjs"),
+    // Livro único de uso de IA do Wall-e: teto do dia entre processos (arquivo temporário próprio; sem rede nem banco).
+    path.join(raiz, "scripts", "walle-avaliacao", "livro-uso-ia.test.mjs"),
   ];
 }
 

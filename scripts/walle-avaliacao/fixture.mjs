@@ -13,6 +13,8 @@ export const CATALOGOS = {
     { id: 'estacionamento', pergunta: 'Vocês têm estacionamento?', resposta: 'Resposta sintética: estacionamento no local.' },
     { id: 'horario', pergunta: 'Qual é o horário de atendimento?', resposta: 'Resposta sintética: de terça a domingo, das 9h às 18h.' },
   ],
+  // Como em catalogosWallE (rodada 4): nomes dos itens do buffet dos pacotes vigentes, os mesmos de FONTES.composicao.
+  itensBuffet: ['Coxinha', 'Kibe'],
   hoje: HOJE,
 };
 export const CONFIG = {

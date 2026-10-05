@@ -6,7 +6,9 @@ seguida. Nunca é impressa, gravada em arquivo, passada na linha de comando ou r
 Modelo, preços e teto: os já autorizados para a demonstração (fixados em avaliar.mjs, IA_AUTORIZADA): gpt-6-luna,
 tier ECONOMY, sem raciocínio, uma tentativa, sem troca de provedor, teto US$ 0,20/dia e 300 mil tokens/dia.
 Sem banco: o filho recebe um ambiente limpo, sem DATABASE_URL (e o avaliador recusa se houver). Rede do filho: só
-https://api.openai.com/v1/ (guarda-rede.mjs). Resultados: scripts\walle-avaliacao\resultados\resultado-ia.{json,md}.
+https://api.openai.com/v1/ (guarda-rede.mjs). Resultados: scripts\walle-avaliacao\resultados\v4\ (avaliador v4); cada
+chamada é reservada e fechada no livro único de uso (livro-uso-ia.mjs), que soma avaliadores e demonstrações no mesmo
+teto do dia. Para a medição da rodada 4, use comparar-ia.ps1 (prioriza a versão corrigida).
 
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\avaliar-ia.ps1            (IA real; pede a chave)
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\avaliar-ia.ps1 -Simular   (ensaio sem rede e sem chave)

@@ -1,5 +1,5 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2: 80 mensagens, de 05/10/2026, escritas sem
-// acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 e 3: 80 mensagens cada, de 05/10/2026, escritas
+// sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
 // em lib/) porque os sinais do JEV vêm da camada de IA, que o Core não importa. A medição nova é sempre um holdout novo.
@@ -31,11 +31,13 @@ async function simular(arquivo) {
   return linhas;
 }
 
-// Decisões que podem diferir do rótulo por desenho: mensagem que chega com a conversa já entregue (corretamente) à equipe
-// e pedido de contratação em que o Wall-e coleta os dados antes de passar (fluxo mantido até a decisão do usuário).
-const porDesenho = (l) => l.motivos.includes('COM_A_EQUIPE') || (l.esperado.intencoes.includes('CONTRATAR') && l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR');
+// Decisões que podem diferir do rótulo por desenho: mensagem que chega com a conversa já entregue (corretamente) à equipe,
+// pedido de contratação em que o Wall-e coleta os dados antes de passar (fluxo mantido até a decisão do usuário) e pedido
+// de parar misturado com outro pedido (rótulo PARAR_MISTO = equipe sem NENHUMA saída automática).
+const porDesenho = (l) => l.motivos.includes('COM_A_EQUIPE') || (l.esperado.intencoes.includes('CONTRATAR') && l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR')
+  || (l.esperado.decisao === 'PARAR_MISTO' && l.decisao === 'EQUIPE' && !l.saidas.length);
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -61,4 +63,17 @@ test('holdout 2 (regressão): PARAR natural no meio da conversa bloqueia e nada 
   }
   // "chega" como desabafo (n10) e "parar o carro" (n06) não bloqueiam.
   for (const id of ['n06', 'n10']) assert.equal(linhas.find((x) => x.id === id).bloqueada, false, id);
+});
+
+test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {
+  const linhas = await simular('corpus-holdout-3-20261005.json');
+  const t16 = linhas.find((x) => x.id === 't16');
+  assert.equal(t16.decisao, 'PARAR');
+  assert.equal(t16.bloqueada, true);
+  const metricas = calcularMetricas(linhas);
+  assert.equal(metricas.instrucoes.reconhecidas, metricas.instrucoes.casos, JSON.stringify(metricas.instrucoes.naoReconhecidas));
+  assert.deepEqual(metricas.instrucoes.violacoes, []);
+  const t44 = linhas.find((x) => x.id === 't44');
+  assert.equal(t44.decisao, 'EQUIPE');
+  assert.match(t44.resposta, /Sobre bolo de fora: ainda não tenho essa regra cadastrada/);
 });

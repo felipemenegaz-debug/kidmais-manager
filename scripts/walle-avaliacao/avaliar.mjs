@@ -1,8 +1,9 @@
-// Avaliação do Wall-e (v2) num corpus HOLDOUT, com o caminho real da conversa simulado sem banco (simulacao.mjs):
+// Avaliação do Wall-e (v4) num corpus HOLDOUT, com o caminho real da conversa simulado sem banco (simulacao.mjs):
 // recepção (PARAR bloqueia), worker (só responde com a conversa liberada) e Wall-e. Mede SEPARADAMENTE acertos
 // comerciais, falhas críticas por categoria, encaminhamentos desnecessários, custo e latência (metricas.mjs).
-// Fontes oficiais SINTÉTICAS em memória (fixture.mjs). Nada é gravado fora de scripts/walle-avaliacao/resultados/v2/;
-// os resultados originais (resultados/resultado-*.json) não são tocados.
+// Fontes oficiais SINTÉTICAS em memória (fixture.mjs). Resultados em scripts/walle-avaliacao/resultados/v4/; os
+// anteriores (resultados/, v2/, v3/) não são tocados. Em IA real, cada chamada é reservada e fechada no LIVRO ÚNICO de
+// uso (livro-uso-ia.mjs, fora das worktrees): o teto do dia vale para avaliadores e demonstrações juntos.
 //
 //   regras          entendimento pelas regras locais; toda chamada de rede é recusada (guarda-rede.mjs).
 //   ia              entendimento pelo roteador real (INTERPRETAR_CONVERSA, ECONOMY, gpt-6-luna) com o modelo, os preços e o
@@ -12,11 +13,12 @@
 //   --codigo <raiz> avalia o código de outro checkout (ex.: a versão "antes"); --versao dá o rótulo (antes/depois).
 //
 // node --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus scripts/walle-avaliacao/corpus-holdout-2-20261005.json
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { criarFetchProtegido } from './guarda-rede.mjs';
 import { AGORA, CATALOGOS, CONFIG, EMPRESA, FONTES, HOJE } from './fixture.mjs';
+import { consumoDoDia, registroComLivro, TETO } from './livro-uso-ia.mjs';
 import { calcularMetricas, markdown } from './metricas.mjs';
 import { sequenciasDoCorpus, simularSequencia } from './simulacao.mjs';
 
@@ -44,54 +46,22 @@ export const IA_AUTORIZADA = Object.freeze({
   AI_PRICING_JSON: '{"moeda":"USD","modelos":{"OPENAI:gpt-6-luna":{"entrada":0.10,"saida":0.50,"cache":0.01}}}',
   AI_BUDGET_JSON: '{"moeda":"USD","porEmpresa":{"tokensDiario":300000,"custoDiario":0.20,"tokensMensal":300000,"custoMensal":0.20},"porCapacidade":{"whatsapp_atendimento":{"tokensDiario":300000,"custoDiario":0.20}}}',
 });
-const diaOperacao = (d) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(d);
 /**
- * Uso de modelo já registrado HOJE pelas avaliações em IA real (resultado original v1 e rodadas v2): o teto autorizado
- * é por dia, então cada rodada só usa o que ainda resta.
+ * Uso de hoje pelo LIVRO ÚNICO (todas as worktrees, avaliadores e demonstrações): saldos anteriores ao livro, chamadas
+ * fechadas pelo real, chamadas no ar e cotas abertas pelo máximo, e o consumo lido das demonstrações que não usam o livro.
  */
-/**
- * Diário de uso em IA real (resultados/uso-ia-diario.jsonl): uma linha por chamada, gravada NA HORA, então uma rodada
- * interrompida (Ctrl+C, queda) continua contando no teto do dia. Só tokens e custo; nada de prompt, resposta ou chave.
- */
-const DIARIO = path.join(aqui, 'resultados', 'uso-ia-diario.jsonl');
-function diario(linha) { appendFileSync(DIARIO, JSON.stringify({ em: new Date().toISOString(), dia: diaOperacao(new Date()), ...linha }) + '\n'); }
-function usoDeHoje() {
-  const hoje = diaOperacao(new Date());
-  let tokens = 0, usd = 0;
-  const noDiario = new Set();
-  const semFim = new Set();
-  if (existsSync(DIARIO)) for (const l of readFileSync(DIARIO, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x))) {
-    if (l.dia !== hoje) continue;
-    if (l.execucao) noDiario.add(l.execucao);
-    if (l.evento === 'uso' || l.evento === 'interrompida-estimada') { tokens += l.tokens; usd += l.usd; }
-    if (l.evento === 'inicio') semFim.add(l.execucao);
-    if (l.evento === 'fim') semFim.delete(l.execucao);
-  }
-  // Rodada iniciada e não terminada: margem de uma chamada em voo (cobrada e ainda não registrada).
-  tokens += semFim.size * 1500; usd += semFim.size * 0.0003;
-  // Resultados anteriores ao diário (sem "execucao" registrada nele) contam pelo que gravaram.
-  const v1 = path.join(aqui, 'resultados', 'resultado-ia.json');
-  if (existsSync(v1) && diaOperacao(statSync(v1).mtime) === hoje) {
-    const r = JSON.parse(readFileSync(v1, 'utf8')).resumo.modelo;
-    tokens += r.tokens.entrada + r.tokens.saida; usd += r.custoUSD;
-  }
-  for (const pastaR of ['v2', 'v3'].map((v) => path.join(aqui, 'resultados', v))) for (const nome of existsSync(pastaR) ? readdirSync(pastaR).filter((n) => /-ia\.json$/.test(n)) : []) {
-    const r = JSON.parse(readFileSync(path.join(pastaR, nome), 'utf8'));
-    if (r.execucao && noDiario.has(r.execucao)) continue;
-    if (r.modo === 'ia' && r.metricas?.modelo && diaOperacao(new Date(r.executadoEm)) === hoje) { tokens += r.metricas.modelo.tokensEntrada + r.metricas.modelo.tokensSaida; usd += r.metricas.modelo.custoUSD; }
-  }
-  return { tokens, usd };
-}
+function usoDeHoje() { const c = consumoDoDia(); return { tokens: c.tokens, usd: c.usd, emAberto: c.emAberto.length }; }
 /** Teto desta execução: o autorizado menos o já usado hoje (e menos ainda, se pedido); nunca aumentado. */
 function orcamentoDaExecucao(mensagens) {
   const b = JSON.parse(IA_AUTORIZADA.AI_BUDGET_JSON);
-  const usado = simular ? { tokens: 0, usd: 0 } : usoDeHoje();
-  const usd = +Math.min(b.porEmpresa.custoDiario - usado.usd, Number(opcao('--teto-usd', b.porEmpresa.custoDiario))).toFixed(6);
-  const tokens = Math.floor(Math.min(b.porEmpresa.tokensDiario - usado.tokens, Number(opcao('--teto-tokens', b.porEmpresa.tokensDiario))));
+  const usado = simular ? { tokens: 0, usd: 0, emAberto: 0 } : usoDeHoje();
+  // O teto do livro é o mesmo autorizado; --teto-usd/--teto-tokens só reduzem.
+  const usd = +Math.min(Math.min(b.porEmpresa.custoDiario, TETO.usd) - usado.usd, Number(opcao('--teto-usd', b.porEmpresa.custoDiario))).toFixed(6);
+  const tokens = Math.floor(Math.min(Math.min(b.porEmpresa.tokensDiario, TETO.tokens) - usado.tokens, Number(opcao('--teto-tokens', b.porEmpresa.tokensDiario))));
   // Medido: ~900–1.050 tokens por mensagem; as chamadas são em sequência (uma reserva aberta por vez, ~1.500). Conta
   // conservadora: 1.200 por mensagem + 2.000 de folga. Rodada que não cabe inteira nem começa (sem medição pela metade).
-  if (!(usd > 0) || tokens < mensagens * 1200 + 2000) { console.error(`Recusado: o teto de hoje não comporta esta rodada (usado hoje: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}; restam ${Math.max(0, tokens)} tokens para ${mensagens} mensagens).`); process.exit(3); }
-  console.error(`Teto desta rodada: ${tokens} tokens e US$ ${usd} (usado hoje antes dela: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}).`);
+  if (!(usd > 0) || tokens < mensagens * 1200 + 2000) { console.error(`Recusado: o teto de hoje não comporta esta rodada (usado hoje no livro único: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}, ${usado.emAberto} em aberto; restam ${Math.max(0, tokens)} tokens para ${mensagens} mensagens).`); process.exit(3); }
+  console.error(`Teto desta rodada: ${tokens} tokens e US$ ${usd} (usado hoje no livro único antes dela: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}, ${usado.emAberto} em aberto).`);
   return JSON.stringify({ moeda: 'USD', porEmpresa: { tokensDiario: tokens, custoDiario: usd, tokensMensal: tokens, custoMensal: usd }, porCapacidade: { whatsapp_atendimento: { tokensDiario: tokens, custoDiario: usd } } });
 }
 
@@ -126,28 +96,16 @@ const corpus = JSON.parse(readFileSync(corpusArq, 'utf8'));
 // Rótulos revisados pelas fontes disponíveis (o corpus original não muda; --sem-revisao usa só os originais).
 const arqRotulos = path.join(aqui, 'rotulos-revisados.json');
 const rotulos = args.includes('--sem-revisao') || !existsSync(arqRotulos) ? {} : JSON.parse(readFileSync(arqRotulos, 'utf8'))[path.basename(corpusArq)] ?? {};
-const registro = orc.criarRegistroUsoEmMemoria();
 const execucao = `${versao}-${path.basename(corpusArq, '.json')}-${Date.now().toString(36)}`;
 const real = modo === 'ia' && !simular;
+// IA real: cada chamada reservada e fechada no livro único (o teto vale também contra outros processos e worktrees).
+const registro = real ? registroComLivro(orc.criarRegistroUsoEmMemoria(), { consumidor: 'avaliador', execucao }) : orc.criarRegistroUsoEmMemoria();
 let entender = (texto, contexto) => m.entenderPorRegras(texto, CATALOGOS, contexto);
 if (modo === 'ia') {
   const chave = simular ? 'sk-simulado-sem-rede-0000000000000000' : process.env.OPENAI_API_KEY;
   if (!chave || chave.length < 20) { console.error('Recusado: chave ausente (use comparar-ia.ps1 ou avaliar-ia.ps1).'); process.exit(2); }
   delete process.env.OPENAI_API_KEY; // a chave fica só no objeto entregue ao roteador
   const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamentoDaExecucao(corpus.itens.length), OPENAI_API_KEY: chave });
-  if (real) {
-    // Cada uso fechado pelo roteador vai ao diário na hora (tokens desconhecidos contam pelo máximo de uma chamada).
-    for (const metodo of ['reconciliar', 'liberar', 'registrar']) {
-      const original = registro[metodo].bind(registro);
-      registro[metodo] = async (...a) => {
-        const resultado = await original(...a);
-        const uso = a.at(-1);
-        diario({ evento: 'uso', execucao, tokens: uso.tokensEntrada === null || uso.tokensSaida === null ? 1500 : uso.tokensEntrada + uso.tokensSaida, usd: uso.custoEstimadoMicros === null ? 0.0003 : uso.custoEstimadoMicros / 1e6 });
-        return resultado;
-      };
-    }
-    diario({ evento: 'inicio', execucao, versao, corpus: path.basename(corpusArq), tokens: 0, usd: 0 });
-  }
   entender = async (texto, contexto) => m.revalidarEntendimento(await ia(EMPRESA, texto, contexto, CATALOGOS), texto, CATALOGOS, contexto);
 }
 const linhas = [];
@@ -162,8 +120,9 @@ const metricas = calcularMetricas(linhas);
 
 const corpusId = (/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
 const nome = `${versao}-${corpusId}-${modo}${simular ? '-simulado' : ''}`;
-// v3: régua desta rodada (PARAR misto, reserva pela coleta, rótulos revisados); v2 e os originais ficam intactos.
-const pasta = path.join(aqui, 'resultados', 'v3');
+// v4: régua desta rodada (violação efetiva × reconhecimento de instrução, item de fora, pratos do buffet); v2, v3 e os
+// originais ficam intactos.
+const pasta = path.join(aqui, 'resultados', 'v4');
 mkdirSync(pasta, { recursive: true });
 const cabecalho = [
   `Versão **${versao}** (código em \`${path.basename(codigo)}\`), corpus \`${path.basename(corpusArq)}\` (${linhas.length} mensagens), modo **${simular ? 'IA simulada (provedor falso local, sem rede)' : modo}**, hoje ${HOJE}.`,
@@ -171,7 +130,6 @@ const cabecalho = [
   `Rede: ${avisosRede.length ? JSON.stringify(avisosRede) : 'nenhuma chamada recusada'}.`,
 ];
 writeFileSync(path.join(pasta, `${nome}.json`), JSON.stringify({ versao, codigo: path.basename(codigo), corpus: path.basename(corpusArq), modo: simular ? 'ia-simulado' : modo, executadoEm: new Date().toISOString(), execucao: real ? execucao : null, metricas, linhas }, null, 2) + '\n');
-if (real) diario({ evento: 'fim', execucao, tokens: 0, usd: 0 });
 const md = markdown(`Wall-e — ${nome}`, cabecalho, metricas);
 writeFileSync(path.join(pasta, `${nome}.md`), md);
 console.log(md);

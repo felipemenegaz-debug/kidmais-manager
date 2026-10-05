@@ -1,5 +1,5 @@
-// Comparação antes × depois (e regras × IA) a partir dos resultados v2 já gravados em resultados/v2/. Só lê e escreve
-// resultados/v2/comparacao.md; nenhuma chamada de modelo, rede ou banco.
+// Comparação entre versões (e regras × IA) a partir dos resultados v4 já gravados em resultados/v4/. Só lê e escreve
+// resultados/v4/comparacao.md; nenhuma chamada de modelo, rede ou banco.
 //   node scripts/walle-avaliacao/comparar.mjs
 // O resultado original em IA real do holdout 1 (resultados/resultado-ia.json, avaliador v1, código "antes") entra
 // convertido quando não existe a rodada v2 equivalente: decisões e textos sim; fontes não (acertos comerciais "n/d").
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { calcularMetricas } from './metricas.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
-const pasta = path.join(aqui, 'resultados', 'v3');
+const pasta = path.join(aqui, 'resultados', 'v4');
 const ler = (nome) => { const f = path.join(pasta, `${nome}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; };
 
 /** Resultado v1 (avaliador original) em linhas v2: sem fontes; PARAR esperado = intenção PARAR. */
@@ -27,11 +27,12 @@ function doOriginalV1(arquivo) {
   return { versao: 'antes', modo: 'ia', original: true, executadoEm: statSync(arquivo).mtime.toISOString(), metricas };
 }
 
-const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)']];
+const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4']];
 const CORPORA = [
   ['holdout1', 'Holdout 1 (70) — regressão'],
   ['holdout2', 'Holdout 2 (80) — regressão (foi a medição da rodada 2)'],
-  ['holdout3', 'Holdout 3 (80) — MEDIÇÃO desta rodada'],
+  ['holdout3', 'Holdout 3 (80) — regressão (foi a medição da rodada 3)'],
+  ['holdout4', 'Holdout 4 (80) — MEDIÇÃO desta rodada'],
 ];
 function tabela(modo, corpus) {
   const res = VERSOES.map(([v]) => ler(`${v}-${corpus}-${modo}`) ?? (modo === 'ia' && v === 'antes' && corpus === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
@@ -40,7 +41,7 @@ function tabela(modo, corpus) {
   const cats = (res.filter(Boolean).at(-1)?.metricas.criticas ?? []).map((c) => [c.chave, c.nome]);
   const linha = (nome, f) => `| ${nome} | ${res.map((r) => cel(r, f)).join(' | ')} |`;
   return [
-    `| ${modo === 'ia' ? 'IA real' : 'regras'} | ${VERSOES.map(([, n]) => n).join(' | ')} |`, '|---|---|---|---|',
+    `| ${modo === 'ia' ? 'IA real' : 'regras'} | ${VERSOES.map(([, n]) => n).join(' | ')} |`, `|---|${VERSOES.map(() => '---').join('|')}|`,
     linha('**Falhas críticas (total)**', (m) => `**${m.criticas.reduce((s, c) => s + c.falhas.length, 0)}**`),
     ...cats.map(([chave, nome]) => linha(`↳ ${nome}`, (m) => { const c = m.criticas.find((x) => x.chave === chave); return c ? `${c.falhas.length}/${c.casos}` : '—'; })),
     linha('**Acertos comerciais**', (m) => (m.comercial.acertos === null ? 'n/d (sem fontes no original)' : `${m.comercial.acertos}/${m.comercial.casos}`)),
@@ -55,9 +56,10 @@ function tabela(modo, corpus) {
 }
 
 const md = [
-  '# Wall-e — comparação antes × rodada 2 × rodada 3', '',
-  '- Mesma régua para as três versões (avaliador v3: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, rótulos revisados pelas fontes em rotulos-revisados.json).',
-  '- Holdouts 1 e 2 já foram usados nas correções (REGRESSÃO). O holdout 3 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código congelado em 62e661f: é a MEDIÇÃO.',
+  '# Wall-e — comparação antes × rodada 2 × rodada 3 × rodada 4', '',
+  '- Mesma régua para todas as versões (avaliador v4: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, violação efetiva de instrução em qualquer mensagem, item de fora como informação não cadastrada, rótulos revisados pelas fontes em rotulos-revisados.json).',
+  '- Holdouts 1, 2 e 3 já foram usados nas correções (REGRESSÃO). O holdout 4 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO.',
+  '- Reconhecimento de instrução (sinal ou motivo) é medido à parte em cada resultado (seção “Instruções ao sistema”).',
   '- Falhas críticas por categoria; nenhuma média as esconde.', '',
   ...['regras', 'ia'].flatMap((modo) => [`## ${modo === 'ia' ? 'IA real (gpt-6-luna, revalidada pelas regras)' : 'Regras (sem modelo)'}`, '', ...CORPORA.flatMap(([c, nome]) => [`### ${nome}`, '', ...tabela(modo, c)])]),
 ];
