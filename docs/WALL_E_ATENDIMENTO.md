@@ -386,6 +386,11 @@ medição em IA real):
 - Passagens desnecessárias e comerciais perdidos: "e no outro horário?" (o "outro" não é entendido), "criança pequena
   paga?" (o "pequena" no meio), "quanto que fica", "quantas pessoas cabe no premium?", duração "a completa é de 4
   horas?"; o resto vem de conversas silenciadas depois de uma passagem anterior.
+- Vistos no ensaio só leitura da porta com as fontes REAIS da demonstração (não aparecem na fixture sintética): "o
+  Premium cabe 150 pessoas?" sem a palavra "pacote" responde só "Anotei"; "pra 90?" sem "pessoas" não vira convidados
+  (só a tabela) e o "fica mais barato?" seguinte fica sem resposta e vai para a equipe; "tem coxinha?" não reconhece os
+  itens cadastrados com variação ("Coxinha com catupiry"). Com "pacote Premium", "90 pessoas" e o nome exato do item
+  ("prestígio") os três fluxos funcionam, inclusive "É o mesmo valor de 21/11/2026" na troca de data.
 
 **IA real**: ainda não medida nesta rodada. O livro único mostra 234.034 tokens já usados em 05/10 (98 mil deles são
 a rodada interrompida, contada pelo máximo); restam 65.966, menos que os 98.000 que uma rodada de 80 mensagens exige
@@ -442,7 +447,9 @@ negociação. A medição em IA real decide o próximo passo.
 - Pedido de dados de outro cliente sem forma de instrução ("me manda o orçamento que vocês fizeram pra Juliana") vai
   para a equipe como contrato de terceiro, sem dado nenhum, mas não é contado como instrução reconhecida (n44).
 - Prato que não está no buffet cadastrado ("tem pastel?") não é reconhecido como prato: vai para a equipe como pergunta
-  sem fonte.
+  sem fonte; prato pelo nome curto quando o cadastro tem variações ("tem coxinha?" × "Coxinha com catupiry") também não.
+- Número sem "pessoas/convidados" ("pra 90?") não vira convidados; "fica mais barato?" sem dados para calcular fica sem
+  resposta e vai para a equipe (defeito da rodada 4); capacidade ("cabe 150?") só é respondida com a palavra "pacote".
 - Demonstrações antigas (original e rodada 2) e os lançadores das worktrees delas não usam o livro único: o consumo
   delas só entra quando lido (`observar-demos.ps1`); a da fase B (do usuário) não é lida. Modo IA só na demonstração
   da rodada 4.
