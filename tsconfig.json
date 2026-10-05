@@ -37,7 +37,9 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts",
     ".next-festa-manual/types/**/*.ts",
-    ".next-festa-manual/dev/types/**/*.ts"
+    ".next-festa-manual/dev/types/**/*.ts",
+    ".next-festa-dev/types/**/*.ts",
+    ".next-festa-dev/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

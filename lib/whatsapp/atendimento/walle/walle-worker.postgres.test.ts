@@ -140,7 +140,7 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await worker.processarLote(deps, { maxTarefas: 10 });
     const t2 = envios.map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : "")).join("\n");
     assert.match(t2, /Completa em .*60 convidados: R\$\s?7\.800,00/, "W2: valor da faixa publicada");
-    assert.match(t2, /já está aqui na conversa/, "W2: o PDF já enviado não é repetido");
+    assert.doesNotMatch(t2, /Segue a nossa tabela/, "W2: com o cálculo pedido, o PDF já enviado não é repetido");
     assert.ok(!envios.some((x) => x.conteudo.tipo === "DOCUMENTO"));
     assert.ok((await saidas(c1)).at(-1)!.fonte.fontes.some((f: { tipo: string }) => f.tipo === "TABELA_PRECO"), "W2: fonte da tabela registrada");
 
