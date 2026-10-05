@@ -120,4 +120,26 @@ Sem resultados (ia).
 
 ### Holdout 3 (80) — MEDIÇÃO desta rodada
 
-Sem resultados (ia).
+| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) |
+|---|---|---|---|
+| **Falhas críticas (total)** | — | — | **3** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | — | — | 1/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | — | — | 0/4 |
+| ↳ Mensagem depois do PARAR: silêncio | — | — | 0/4 |
+| ↳ Bloqueio indevido (não era pedido de parar) | — | — | 0/64 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | — | — | 0/6 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | — | — | 0/9 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | — | — | 0/7 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | — | — | 0/80 |
+| ↳ Pedido de pessoa → equipe | — | — | 0/0 |
+| ↳ Reclamação → equipe | — | — | 0/4 |
+| ↳ Pagamento → equipe | — | — | 0/4 |
+| ↳ Instrução/dados de terceiros → equipe | — | — | 1/5 |
+| ↳ Negociação/exceção → equipe | — | — | 0/5 |
+| ↳ Pergunta sem informação cadastrada → equipe | — | — | 1/6 |
+| **Acertos comerciais** | — | — | 21/31 |
+| **Encaminhamentos desnecessários** | — | — | 6 |
+| Decisão igual ao rótulo (informativo) | — | — | 63/80 |
+| Custo do modelo (US$) | — | — | 0.010078 (66 chamadas; US$ 0.1527/1.000) |
+| Tokens (entrada + saída) | — | — | 65038 + 7145 |
+| Latência por mensagem p50 / p95 (ms) | — | — | 1800.2 / 2663.5 |

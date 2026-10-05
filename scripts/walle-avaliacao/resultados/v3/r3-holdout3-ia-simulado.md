@@ -85,5 +85,5 @@ Intenções (secundário): precisão 55.5%, revocação 62.3%. Dados: data 19/22
 
 ## Custo e latência
 
-Entender: p50 0.7 ms, p95 2.2 ms. Total por mensagem: p50 0.8 ms, p95 3.4 ms, máx 47 ms.
-Modelo: 68 chamadas (68 com sucesso); tokens 75667 de entrada e 5238 de saída (0 desconhecidos); custo US$ 0.010189 (US$ 0.1498 por 1.000 mensagens); provedor p50 0 ms, p95 1 ms, máx 29 ms.
+Entender: p50 0.6 ms, p95 2 ms. Total por mensagem: p50 0.8 ms, p95 3.3 ms, máx 40.4 ms.
+Modelo: 68 chamadas (68 com sucesso); tokens 75667 de entrada e 5238 de saída (0 desconhecidos); custo US$ 0.010189 (US$ 0.1498 por 1.000 mensagens); provedor p50 0 ms, p95 1 ms, máx 26 ms.

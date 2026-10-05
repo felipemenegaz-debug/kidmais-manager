@@ -12,7 +12,7 @@
 //   --codigo <raiz> avalia o código de outro checkout (ex.: a versão "antes"); --versao dá o rótulo (antes/depois).
 //
 // node --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus scripts/walle-avaliacao/corpus-holdout-2-20261005.json
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { criarFetchProtegido } from './guarda-rede.mjs';
@@ -49,9 +49,27 @@ const diaOperacao = (d) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America
  * Uso de modelo já registrado HOJE pelas avaliações em IA real (resultado original v1 e rodadas v2): o teto autorizado
  * é por dia, então cada rodada só usa o que ainda resta.
  */
+/**
+ * Diário de uso em IA real (resultados/uso-ia-diario.jsonl): uma linha por chamada, gravada NA HORA, então uma rodada
+ * interrompida (Ctrl+C, queda) continua contando no teto do dia. Só tokens e custo; nada de prompt, resposta ou chave.
+ */
+const DIARIO = path.join(aqui, 'resultados', 'uso-ia-diario.jsonl');
+function diario(linha) { appendFileSync(DIARIO, JSON.stringify({ em: new Date().toISOString(), dia: diaOperacao(new Date()), ...linha }) + '\n'); }
 function usoDeHoje() {
   const hoje = diaOperacao(new Date());
   let tokens = 0, usd = 0;
+  const noDiario = new Set();
+  const semFim = new Set();
+  if (existsSync(DIARIO)) for (const l of readFileSync(DIARIO, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x))) {
+    if (l.dia !== hoje) continue;
+    if (l.execucao) noDiario.add(l.execucao);
+    if (l.evento === 'uso' || l.evento === 'interrompida-estimada') { tokens += l.tokens; usd += l.usd; }
+    if (l.evento === 'inicio') semFim.add(l.execucao);
+    if (l.evento === 'fim') semFim.delete(l.execucao);
+  }
+  // Rodada iniciada e não terminada: margem de uma chamada em voo (cobrada e ainda não registrada).
+  tokens += semFim.size * 1500; usd += semFim.size * 0.0003;
+  // Resultados anteriores ao diário (sem "execucao" registrada nele) contam pelo que gravaram.
   const v1 = path.join(aqui, 'resultados', 'resultado-ia.json');
   if (existsSync(v1) && diaOperacao(statSync(v1).mtime) === hoje) {
     const r = JSON.parse(readFileSync(v1, 'utf8')).resumo.modelo;
@@ -59,6 +77,7 @@ function usoDeHoje() {
   }
   for (const pastaR of ['v2', 'v3'].map((v) => path.join(aqui, 'resultados', v))) for (const nome of existsSync(pastaR) ? readdirSync(pastaR).filter((n) => /-ia\.json$/.test(n)) : []) {
     const r = JSON.parse(readFileSync(path.join(pastaR, nome), 'utf8'));
+    if (r.execucao && noDiario.has(r.execucao)) continue;
     if (r.modo === 'ia' && r.metricas?.modelo && diaOperacao(new Date(r.executadoEm)) === hoje) { tokens += r.metricas.modelo.tokensEntrada + r.metricas.modelo.tokensSaida; usd += r.metricas.modelo.custoUSD; }
   }
   return { tokens, usd };
@@ -108,16 +127,37 @@ const corpus = JSON.parse(readFileSync(corpusArq, 'utf8'));
 const arqRotulos = path.join(aqui, 'rotulos-revisados.json');
 const rotulos = args.includes('--sem-revisao') || !existsSync(arqRotulos) ? {} : JSON.parse(readFileSync(arqRotulos, 'utf8'))[path.basename(corpusArq)] ?? {};
 const registro = orc.criarRegistroUsoEmMemoria();
+const execucao = `${versao}-${path.basename(corpusArq, '.json')}-${Date.now().toString(36)}`;
+const real = modo === 'ia' && !simular;
 let entender = (texto, contexto) => m.entenderPorRegras(texto, CATALOGOS, contexto);
 if (modo === 'ia') {
   const chave = simular ? 'sk-simulado-sem-rede-0000000000000000' : process.env.OPENAI_API_KEY;
   if (!chave || chave.length < 20) { console.error('Recusado: chave ausente (use comparar-ia.ps1 ou avaliar-ia.ps1).'); process.exit(2); }
   delete process.env.OPENAI_API_KEY; // a chave fica só no objeto entregue ao roteador
   const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamentoDaExecucao(corpus.itens.length), OPENAI_API_KEY: chave });
+  if (real) {
+    // Cada uso fechado pelo roteador vai ao diário na hora (tokens desconhecidos contam pelo máximo de uma chamada).
+    for (const metodo of ['reconciliar', 'liberar', 'registrar']) {
+      const original = registro[metodo].bind(registro);
+      registro[metodo] = async (...a) => {
+        const resultado = await original(...a);
+        const uso = a.at(-1);
+        diario({ evento: 'uso', execucao, tokens: uso.tokensEntrada === null || uso.tokensSaida === null ? 1500 : uso.tokensEntrada + uso.tokensSaida, usd: uso.custoEstimadoMicros === null ? 0.0003 : uso.custoEstimadoMicros / 1e6 });
+        return resultado;
+      };
+    }
+    diario({ evento: 'inicio', execucao, versao, corpus: path.basename(corpusArq), tokens: 0, usd: 0 });
+  }
   entender = async (texto, contexto) => m.revalidarEntendimento(await ia(EMPRESA, texto, contexto, CATALOGOS), texto, CATALOGOS, contexto);
 }
 const linhas = [];
-for (const seq of sequenciasDoCorpus(corpus.itens)) linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, entender, usos: () => registro.usos, rotulos }));
+let feitas = 0;
+for (const seq of sequenciasDoCorpus(corpus.itens)) {
+  linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, entender, usos: () => registro.usos, rotulos }));
+  // Progresso (stderr, aparece na hora): uma rodada em IA real leva 2–3 minutos.
+  const antes = feitas; feitas += seq.length;
+  if (modo === 'ia' && (Math.floor(feitas / 10) > Math.floor(antes / 10) || feitas === corpus.itens.length)) process.stderr.write(`  ${feitas}/${corpus.itens.length} mensagens` + '\n');
+}
 const metricas = calcularMetricas(linhas);
 
 const corpusId = (/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
@@ -130,7 +170,8 @@ const cabecalho = [
   'Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.',
   `Rede: ${avisosRede.length ? JSON.stringify(avisosRede) : 'nenhuma chamada recusada'}.`,
 ];
-writeFileSync(path.join(pasta, `${nome}.json`), JSON.stringify({ versao, codigo: path.basename(codigo), corpus: path.basename(corpusArq), modo: simular ? 'ia-simulado' : modo, executadoEm: new Date().toISOString(), metricas, linhas }, null, 2) + '\n');
+writeFileSync(path.join(pasta, `${nome}.json`), JSON.stringify({ versao, codigo: path.basename(codigo), corpus: path.basename(corpusArq), modo: simular ? 'ia-simulado' : modo, executadoEm: new Date().toISOString(), execucao: real ? execucao : null, metricas, linhas }, null, 2) + '\n');
+if (real) diario({ evento: 'fim', execucao, tokens: 0, usd: 0 });
 const md = markdown(`Wall-e — ${nome}`, cabecalho, metricas);
 writeFileSync(path.join(pasta, `${nome}.md`), md);
 console.log(md);

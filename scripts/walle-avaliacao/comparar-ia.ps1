@@ -25,17 +25,18 @@ $r2 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-validacao'
 $h2 = 'scripts/walle-avaliacao/corpus-holdout-2-20261005.json'
 $h3 = 'scripts/walle-avaliacao/corpus-holdout-3-20261005.json'
 $rodadas = @(
-  @{ rotulo = 'rodada 3 x holdout 3'; args = "--corpus $h3 --versao r3" },
-  @{ rotulo = 'antes x holdout 3'; args = "--corpus $h3 --codigo `"$antes`" --versao antes" },
-  @{ rotulo = 'rodada 3 x holdout 2'; args = "--corpus $h2 --versao r3" },
-  @{ rotulo = 'rodada 2 x holdout 3'; args = "--corpus $h3 --codigo `"$r2`" --versao r2" }
+  @{ rotulo = 'rodada 3 x holdout 3'; args = "--corpus $h3 --versao r3"; saida = 'r3-holdout3' },
+  @{ rotulo = 'antes x holdout 3'; args = "--corpus $h3 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout3' },
+  @{ rotulo = 'rodada 3 x holdout 2'; args = "--corpus $h2 --versao r3"; saida = 'r3-holdout2' },
+  @{ rotulo = 'rodada 2 x holdout 3'; args = "--corpus $h3 --codigo `"$r2`" --versao r2"; saida = 'r2-holdout3' }
 )
 
 Write-Host "Comparação do Wall-e em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
 Write-Host '  Rodadas: rodada 3 x holdout 3, antes x holdout 3, rodada 3 x holdout 2, rodada 2 x holdout 3 (80 cada) - uma chamada por mensagem'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia, descontado o já gasto hoje; rodada que não cabe é recusada'
-Write-Host '  Estimativa: ~75 mil tokens e ~US$ 0,01 por rodada'
+Write-Host '  Estimativa: ~75 mil tokens e ~US$ 0,01 por rodada; cada rodada leva 2-3 min e mostra o progresso'
+Write-Host '  Rodada já medida (resultado gravado) é pulada. Ctrl+C interrompe; o que já foi gasto fica no diário de uso.'
 Write-Host '  Rede: só https://api.openai.com/v1/. Banco: nenhum. Nada é enviado a cliente.'
 
 $seguro = $null
@@ -46,6 +47,7 @@ if (-not $Simular) {
 try {
   foreach ($r in $rodadas) {
     Write-Host "`n=== $($r.rotulo) ==="
+    if (-not $Simular -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot "resultados\v3\$($r.saida)-ia.json"))) { Write-Host '  Já medida: pulada (resultados\v3).'; continue }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $node
     $psi.Arguments = "--experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs ia $($r.args)" + $(if ($Simular) { ' --simular' } else { '' })

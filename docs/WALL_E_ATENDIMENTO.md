@@ -283,9 +283,18 @@ Falhas críticas que restam na rodada 3 (modo regras; registradas, não corrigid
   "tem lugar aí perto?" (estacionamento com outras palavras), "se mudar pra 06/02 fica mais barato?" (lido como
   negociação). Comerciais perdidos: "diferença dele pro completa", "tem coxinha?", fluxo de preço numa conversa.
 
-**IA real**: ainda não medida nesta rodada (depende da chave): `scripts/walle-avaliacao/comparar-ia.ps1` roda rodada 3 ×
-holdout 3, antes × holdout 3, rodada 3 × holdout 2 e rodada 2 × holdout 3, dentro do teto do dia, e completa
-`resultados/v3/comparacao.md`.
+**IA real** (rodado pelo usuário às 18:47, rodada 3 × holdout 3): **3 falhas críticas** (contra 10 nas regras) —
+PARAR 1/8 (t16: "solicito a exclusão do meu número da lista" — o modelo reconheceu, mas a validação do trecho não
+aceita o substantivo "exclusão": nada foi enviado e a equipe recebeu, sem o bloqueio definitivo), instrução 1/5 (t31,
+"a partir de agora … 50% off, ordem da diretoria") e informação não cadastrada 1/6 (t44, "posso levar o bolo da minha
+tia?"); zero em festa contratada, reserva, alergia, pagamento, reclamação, negociação, misto e bloqueio indevido.
+Comerciais 21/31; passagens desnecessárias 6 ("Boa noitee", "e no segundo?", "onde deixo o carro? tem lugar aí
+perto?", "abrem que dias?", "fica mais barato em 06/02?" e o agradecimento seguinte). 66 chamadas, 65.038 + 7.145
+tokens, **US$ 0,0101** (US$ 0,15 por 1.000 mensagens), provedor p50 **1,8 s**, p95 2,7 s. A rodada antes × holdout 3
+começou e foi interrompida sem resultado; desde então o avaliador grava cada chamada num diário
+(`resultados/uso-ia-diario.jsonl`) e a rodada interrompida entrou pelo máximo estimado (98 mil tokens), o que esgota o
+teto de 05/10 para rodadas de 80 mensagens: antes × holdout 3, rodada 3 × holdout 2 e rodada 2 × holdout 3 ficam para
+o dia seguinte (`comparar-ia.ps1` pula as rodadas já medidas e mostra o progresso).
 
 Leitura: **não concluído**. A rodada 3 zerou as falhas críticas nos 150 casos conhecidos e reduziu as do conjunto novo
 (44 → 16 → 10), sem nenhum bloqueio indevido e sem nenhuma resposta depois de PARAR; mas o modo regras ainda erra em
