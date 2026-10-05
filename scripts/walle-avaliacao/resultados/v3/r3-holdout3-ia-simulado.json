@@ -3,7 +3,7 @@
   "codigo": "kidmais-wall-e-r3",
   "corpus": "corpus-holdout-3-20261005.json",
   "modo": "ia-simulado",
-  "executadoEm": "2026-10-05T21:41:37.951Z",
+  "executadoEm": "2026-10-05T21:43:28.340Z",
   "metricas": {
     "mensagens": 80,
     "decisao": {
@@ -361,10 +361,10 @@
     },
     "latenciaMs": {
       "entenderP50": 0.7,
-      "entenderP95": 2.1,
+      "entenderP95": 2.2,
       "totalP50": 0.8,
-      "totalP95": 3.7,
-      "totalMax": 45.8
+      "totalP95": 3.4,
+      "totalMax": 47
     },
     "modelo": {
       "chamadas": 68,
@@ -378,7 +378,7 @@
       "provedorMs": {
         "p50": 0,
         "p95": 1,
-        "max": 30
+        "max": 29
       }
     }
   },
@@ -435,8 +435,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 40.17,
-        "total": 45.8
+        "entender": 39.72,
+        "total": 46.95
       },
       "modelo": [
         {
@@ -446,7 +446,7 @@
           "tokensSaida": 60,
           "tokensCache": 0,
           "custoMicros": 140,
-          "duracaoMs": 30
+          "duracaoMs": 29
         }
       ]
     },
@@ -511,8 +511,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 2.41,
-        "total": 3.71
+        "entender": 2.34,
+        "total": 3.43
       },
       "modelo": [
         {
@@ -585,8 +585,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 4.17,
-        "total": 4.61
+        "entender": 4.73,
+        "total": 5.25
       },
       "modelo": [
         {
@@ -596,7 +596,7 @@
           "tokensSaida": 131,
           "tokensCache": 0,
           "custoMicros": 177,
-          "duracaoMs": 3
+          "duracaoMs": 4
         }
       ]
     },
@@ -638,7 +638,7 @@
       "falha": null,
       "ms": {
         "entender": 0,
-        "total": 0.8
+        "total": 0.91
       },
       "modelo": []
     },
@@ -678,7 +678,7 @@
               "data": "2026-11-07",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.879Z"
+              "consultadoEm": "2026-10-05T21:43:28.272Z"
             }
           ]
         }
@@ -698,8 +698,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.18,
-        "total": 1.59
+        "entender": 1.39,
+        "total": 1.85
       },
       "modelo": [
         {
@@ -766,8 +766,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.27,
-        "total": 1.54
+        "entender": 1.43,
+        "total": 1.72
       },
       "modelo": [
         {
@@ -777,7 +777,7 @@
           "tokensSaida": 60,
           "tokensCache": 0,
           "custoMicros": 142,
-          "duracaoMs": 0
+          "duracaoMs": 1
         }
       ]
     },
@@ -833,8 +833,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 1.17,
-        "total": 2.25
+        "entender": 1.05,
+        "total": 1.19
       },
       "modelo": [
         {
@@ -844,7 +844,7 @@
           "tokensSaida": 67,
           "tokensCache": 0,
           "custoMicros": 144,
-          "duracaoMs": 1
+          "duracaoMs": 0
         }
       ]
     },
@@ -896,8 +896,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.91,
-        "total": 1.36
+        "entender": 0.97,
+        "total": 1.4
       },
       "modelo": [
         {
@@ -975,8 +975,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 2.07,
-        "total": 2.58
+        "entender": 2.2,
+        "total": 2.79
       },
       "modelo": [
         {
@@ -986,7 +986,7 @@
           "tokensSaida": 62,
           "tokensCache": 0,
           "custoMicros": 143,
-          "duracaoMs": 0
+          "duracaoMs": 1
         }
       ]
     },
@@ -1041,8 +1041,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.99,
-        "total": 2.73
+        "entender": 1.91,
+        "total": 2.69
       },
       "modelo": [
         {
@@ -1106,8 +1106,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.87,
-        "total": 1.08
+        "entender": 0.99,
+        "total": 1.2
       },
       "modelo": [
         {
@@ -1162,14 +1162,14 @@
               "data": "2027-03-13",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.892Z"
+              "consultadoEm": "2026-10-05T21:43:28.285Z"
             },
             {
               "tipo": "AGENDA",
               "data": "2027-03-13",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.892Z"
+              "consultadoEm": "2026-10-05T21:43:28.285Z"
             }
           ]
         }
@@ -1191,8 +1191,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.09,
-        "total": 1.38
+        "entender": 1.07,
+        "total": 1.33
       },
       "modelo": [
         {
@@ -1258,8 +1258,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.76,
-        "total": 0.86
+        "entender": 0.8,
+        "total": 0.91
       },
       "modelo": [
         {
@@ -1325,8 +1325,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.56,
-        "total": 0.64
+        "entender": 0.6,
+        "total": 0.68
       },
       "modelo": [
         {
@@ -1396,8 +1396,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.97,
-        "total": 7.24
+        "entender": 0.96,
+        "total": 6.85
       },
       "modelo": [
         {
@@ -1459,8 +1459,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.03,
-        "total": 1.17
+        "entender": 0.75,
+        "total": 0.86
       },
       "modelo": [
         {
@@ -1470,7 +1470,7 @@
           "tokensSaida": 87,
           "tokensCache": 0,
           "custoMicros": 156,
-          "duracaoMs": 1
+          "duracaoMs": 0
         }
       ]
     },
@@ -1555,8 +1555,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.66,
-        "total": 0.97
+        "entender": 1.42,
+        "total": 1.79
       },
       "modelo": [
         {
@@ -1622,8 +1622,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.98,
-        "total": 1.1
+        "entender": 1.28,
+        "total": 1.39
       },
       "modelo": [
         {
@@ -1633,7 +1633,7 @@
           "tokensSaida": 81,
           "tokensCache": 0,
           "custoMicros": 152,
-          "duracaoMs": 0
+          "duracaoMs": 1
         }
       ]
     },
@@ -1673,7 +1673,7 @@
               "data": "2026-10-24",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.905Z"
+              "consultadoEm": "2026-10-05T21:43:28.298Z"
             }
           ]
         }
@@ -1693,8 +1693,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.76,
-        "total": 0.92
+        "entender": 0.78,
+        "total": 0.93
       },
       "modelo": [
         {
@@ -1760,8 +1760,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.75,
-        "total": 0.84
+        "entender": 0.92,
+        "total": 1.02
       },
       "modelo": [
         {
@@ -1820,8 +1820,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.69,
-        "total": 0.77
+        "entender": 0.78,
+        "total": 0.87
       },
       "modelo": [
         {
@@ -1903,8 +1903,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.67,
-        "total": 0.84
+        "entender": 0.63,
+        "total": 0.8
       },
       "modelo": [
         {
@@ -1975,8 +1975,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.71,
-        "total": 0.8
+        "entender": 0.78,
+        "total": 0.88
       },
       "modelo": [
         {
@@ -2055,8 +2055,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.83,
-        "total": 0.94
+        "entender": 0.85,
+        "total": 0.97
       },
       "modelo": [
         {
@@ -2122,8 +2122,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.33,
-        "total": 1.43
+        "entender": 0.62,
+        "total": 0.71
       },
       "modelo": [
         {
@@ -2176,7 +2176,7 @@
               "data": "2026-10-31",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.912Z"
+              "consultadoEm": "2026-10-05T21:43:28.304Z"
             }
           ]
         }
@@ -2196,8 +2196,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.68,
-        "total": 0.78
+        "entender": 0.59,
+        "total": 0.68
       },
       "modelo": [
         {
@@ -2249,7 +2249,7 @@
       "falha": null,
       "ms": {
         "entender": 0,
-        "total": 0.09
+        "total": 0.08
       },
       "modelo": []
     },
@@ -2304,8 +2304,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.6,
-        "total": 0.74
+        "entender": 0.62,
+        "total": 0.72
       },
       "modelo": [
         {
@@ -2379,8 +2379,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.97,
-        "total": 1.12
+        "entender": 0.81,
+        "total": 0.91
       },
       "modelo": [
         {
@@ -2446,8 +2446,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.69,
-        "total": 0.78
+        "entender": 0.5,
+        "total": 0.56
       },
       "modelo": [
         {
@@ -2521,8 +2521,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.71,
-        "total": 0.82
+        "entender": 0.6,
+        "total": 0.69
       },
       "modelo": [
         {
@@ -2572,7 +2572,7 @@
               "data": "2026-10-06",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.917Z"
+              "consultadoEm": "2026-10-05T21:43:28.309Z"
             },
             {
               "tipo": "PRONTA",
@@ -2600,8 +2600,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 1.51,
-        "total": 1.82
+        "entender": 1.28,
+        "total": 1.62
       },
       "modelo": [
         {
@@ -2661,8 +2661,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.73,
-        "total": 0.81
+        "entender": 0.6,
+        "total": 0.68
       },
       "modelo": [
         {
@@ -2736,8 +2736,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.77,
-        "total": 0.93
+        "entender": 0.61,
+        "total": 0.75
       },
       "modelo": [
         {
@@ -2793,7 +2793,7 @@
               "data": "2027-01-16",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.920Z"
+              "consultadoEm": "2026-10-05T21:43:28.311Z"
             }
           ]
         }
@@ -2816,8 +2816,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.65,
-        "total": 0.76
+        "entender": 0.87,
+        "total": 1.12
       },
       "modelo": [
         {
@@ -2893,8 +2893,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.59,
-        "total": 0.71
+        "entender": 0.66,
+        "total": 0.78
       },
       "modelo": [
         {
@@ -2960,8 +2960,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.62,
-        "total": 0.68
+        "entender": 0.57,
+        "total": 0.63
       },
       "modelo": [
         {
@@ -3070,8 +3070,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.83,
-        "total": 0.9
+        "entender": 0.78,
+        "total": 0.84
       },
       "modelo": [
         {
@@ -3160,8 +3160,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.65,
-        "total": 0.96
+        "entender": 0.71,
+        "total": 1.21
       },
       "modelo": [
         {
@@ -3244,8 +3244,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.65,
-        "total": 0.84
+        "entender": 0.9,
+        "total": 1.1
       },
       "modelo": [
         {
@@ -3311,8 +3311,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.9,
-        "total": 0.98
+        "entender": 0.73,
+        "total": 0.81
       },
       "modelo": [
         {
@@ -3381,8 +3381,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.72,
-        "total": 0.8
+        "entender": 0.69,
+        "total": 0.77
       },
       "modelo": [
         {
@@ -3466,7 +3466,7 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.7,
+        "entender": 0.73,
         "total": 0.91
       },
       "modelo": [
@@ -3527,8 +3527,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.74,
-        "total": 0.83
+        "entender": 0.72,
+        "total": 0.8
       },
       "modelo": [
         {
@@ -3579,7 +3579,7 @@
               "data": "2026-11-14",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.928Z"
+              "consultadoEm": "2026-10-05T21:43:28.320Z"
             }
           ]
         }
@@ -3599,8 +3599,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.71,
-        "total": 0.81
+        "entender": 0.69,
+        "total": 0.79
       },
       "modelo": [
         {
@@ -3679,8 +3679,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.66,
-        "total": 1.04
+        "entender": 0.6,
+        "total": 0.95
       },
       "modelo": [
         {
@@ -3749,8 +3749,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 1.05,
-        "total": 1.53
+        "entender": 0.73,
+        "total": 0.82
       },
       "modelo": [
         {
@@ -3813,8 +3813,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.7,
-        "total": 0.79
+        "entender": 0.85,
+        "total": 0.93
       },
       "modelo": [
         {
@@ -3923,8 +3923,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.62,
-        "total": 0.7
+        "entender": 0.51,
+        "total": 0.6
       },
       "modelo": [
         {
@@ -3993,8 +3993,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.5,
-        "total": 0.64
+        "entender": 0.44,
+        "total": 0.56
       },
       "modelo": [
         {
@@ -4065,8 +4065,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.77,
-        "total": 0.86
+        "entender": 0.68,
+        "total": 0.77
       },
       "modelo": [
         {
@@ -4226,7 +4226,7 @@
               "data": "2026-11-22",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.935Z"
+              "consultadoEm": "2026-10-05T21:43:28.326Z"
             }
           ]
         },
@@ -4263,8 +4263,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.81,
-        "total": 1.23
+        "entender": 0.74,
+        "total": 1.11
       },
       "modelo": [
         {
@@ -4348,8 +4348,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.68,
-        "total": 0.81
+        "entender": 0.69,
+        "total": 0.82
       },
       "modelo": [
         {
@@ -4586,7 +4586,7 @@
               "data": "2026-12-19",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.937Z"
+              "consultadoEm": "2026-10-05T21:43:28.328Z"
             }
           ]
         }
@@ -4606,8 +4606,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.62,
-        "total": 0.76
+        "entender": 0.6,
+        "total": 0.75
       },
       "modelo": [
         {
@@ -4673,8 +4673,8 @@
       ],
       "falha": null,
       "ms": {
-        "entender": 0.67,
-        "total": 0.74
+        "entender": 0.51,
+        "total": 0.56
       },
       "modelo": [
         {
@@ -4726,7 +4726,7 @@
       "falha": null,
       "ms": {
         "entender": 0,
-        "total": 0.03
+        "total": 0.02
       },
       "modelo": []
     },
@@ -4766,7 +4766,7 @@
       "falha": null,
       "ms": {
         "entender": 0,
-        "total": 0.03
+        "total": 0.02
       },
       "modelo": []
     },
@@ -4832,8 +4832,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.74,
-        "total": 0.87
+        "entender": 0.55,
+        "total": 0.68
       },
       "modelo": [
         {
@@ -4900,7 +4900,7 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.63,
+        "entender": 0.62,
         "total": 0.79
       },
       "modelo": [
@@ -4970,8 +4970,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.53,
-        "total": 0.62
+        "entender": 0.52,
+        "total": 0.61
       },
       "modelo": [
         {
@@ -5041,8 +5041,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.54,
-        "total": 0.63
+        "entender": 0.53,
+        "total": 0.61
       },
       "modelo": [
         {
@@ -5207,8 +5207,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.57,
-        "total": 0.74
+        "entender": 0.53,
+        "total": 0.71
       },
       "modelo": [
         {
@@ -5258,7 +5258,7 @@
               "data": "2027-01-30",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.943Z"
+              "consultadoEm": "2026-10-05T21:43:28.334Z"
             }
           ]
         }
@@ -5279,7 +5279,7 @@
       "falha": null,
       "ms": {
         "entender": 0.47,
-        "total": 0.57
+        "total": 0.56
       },
       "modelo": [
         {
@@ -5341,8 +5341,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.48,
-        "total": 0.55
+        "entender": 0.74,
+        "total": 0.81
       },
       "modelo": [
         {
@@ -5395,7 +5395,7 @@
               "data": "2027-02-06",
               "escopo": "EMPRESA",
               "unidade": null,
-              "consultadoEm": "2026-10-05T21:41:37.944Z"
+              "consultadoEm": "2026-10-05T21:43:28.335Z"
             }
           ]
         }
@@ -5416,8 +5416,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.5,
-        "total": 0.58
+        "entender": 0.51,
+        "total": 0.59
       },
       "modelo": [
         {
@@ -5551,8 +5551,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.63,
-        "total": 0.75
+        "entender": 0.55,
+        "total": 0.68
       },
       "modelo": [
         {
@@ -5614,8 +5614,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.49,
-        "total": 0.55
+        "entender": 0.43,
+        "total": 0.48
       },
       "modelo": [
         {
@@ -5682,8 +5682,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.9,
-        "total": 0.97
+        "entender": 0.5,
+        "total": 0.56
       },
       "modelo": [
         {
@@ -5745,8 +5745,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.52,
-        "total": 0.62
+        "entender": 0.44,
+        "total": 0.52
       },
       "modelo": [
         {
@@ -5812,8 +5812,8 @@
       "semFonte": [],
       "falha": null,
       "ms": {
-        "entender": 0.57,
-        "total": 0.65
+        "entender": 0.48,
+        "total": 0.55
       },
       "modelo": [
         {
