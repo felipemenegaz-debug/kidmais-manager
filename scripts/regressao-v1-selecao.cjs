@@ -71,6 +71,7 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/migration-065.postgres.test.ts": { descartavel: "atual" },
   // 066 (fotos/vídeos e atalhos novos): aplica a 060 e a 064 sobre o modelo atual; independe da 065.
   "lib/whatsapp/atendimento/migration-066.postgres.test.ts": { descartavel: "atual" },
+  "lib/whatsapp/atendimento/migration-067.postgres.test.ts": { descartavel: "atual" },
   "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062"] },
   "lib/pagamentos/gates-c2.postgres.test.ts": { descartavel: "atual" },
   "lib/saas/hg6-kidmais.postgres.test.ts": { descartavel: "045-sem-040" },
