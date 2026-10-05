@@ -10,7 +10,7 @@ import { carregarAtendimento, cod, db, noPrazo } from "../harness-postgres.ts";
 import type { ConteudoSaida } from "../transporte.ts";
 import type { PortaWallE } from "../worker.ts";
 import { lerContexto } from "./contexto.ts";
-import { entenderPorRegras } from "./entendimento.ts";
+import { entenderPorRegras, revalidarEntendimento, type SaidaModelo } from "./entendimento.ts";
 import { catalogosWallE, fontesPostgres } from "./fontes-postgres.ts";
 import { resolverWallE } from "./resolver.ts";
 
@@ -27,7 +27,13 @@ import { resolverWallE } from "./resolver.ts";
  *  W5 dois processadores ao mesmo tempo: uma única resposta (sem envio duplicado);
  *  W6 PARAR encerra sem Wall-e; falha do Wall-e encaminha com o texto fixo; contrato particular passa com resumo;
  *  W7 limite de respostas conta respostas (grupos), não linhas;
- *  W8 PARAR por frase natural no meio da conversa: bloqueia, nada sai depois (nem da equipe); "parar o carro" não bloqueia.
+ *  W8 PARAR por frase natural no meio da conversa: bloqueia, nada sai depois (nem da equipe); "parar o carro" não bloqueia;
+ *  W9 PARAR por paráfrase reconhecida pelo MODELO (trecho validado): o worker bloqueia como a recepção, cancela a saída que
+ *     estava na fila, nada sai — com dois workers ao mesmo tempo — e o modelo não é mais chamado; PARAR das regras bloqueia
+ *     na recepção sem chamar o modelo;
+ *  W10 PARAR na recepção cancela na hora a saída já enfileirada;
+ *  W11 pedido de parar misturado com outra pergunta: nada é enviado (nem o texto fixo), a equipe recebe, sem bloqueio;
+ *  W12 falso positivo do modelo ("cancelar a festa" marcado como PARAR): ignorado, sem bloqueio, passagem normal.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const MIGRATIONS = [
@@ -256,6 +262,89 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await receber(c11, "tem lugar pra parar o carro?");
     await worker.processarLote(deps, { maxTarefas: 10 });
     assert.equal((await conversa(c11)).nao_contatar, false, "W8: \"parar o carro\" não bloqueia");
+
+    // Porta com um MODELO falso: devolve a saída combinada (como o modelo real faria) e passa pela revalidação real.
+    let chamadasModelo = 0;
+    const vazio: SaidaModelo = { intencoes: [], data: null, turno: null, convidados: null, pacotes: [], unidade: null, tema: null, reenviar: false, alergia: false };
+    const doModelo = (texto: string): SaidaModelo => {
+      chamadasModelo++;
+      if (/deixem em paz/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "me deixem em paz e esqueçam este número", perguntaId: null, tema: null }] };
+      if (/nunca mais me mandem/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "nunca mais me mandem promoção", perguntaId: null, tema: null }, { tipo: "PRECOS", trecho: "quanto fica", perguntaId: null, tema: null }] };
+      if (/cancelar a festa/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "cancelar a festa", perguntaId: null, tema: null }] };
+      return { ...vazio, intencoes: [{ tipo: "PRECOS", trecho: "Quanto custa", perguntaId: null, tema: null }] };
+    };
+    const portaModelo: PortaWallE = { async responder(e) {
+      const ex2 = db() as unknown as DbExecutor;
+      const catalogos = await catalogosWallE(ex2, e.empresa, e.config, e.hoje);
+      const contexto = lerContexto(e.contexto);
+      return resolverWallE({ texto: e.texto, entendimento: revalidarEntendimento(doModelo(e.texto), e.texto, catalogos, contexto), contexto, config: e.config, catalogos, agora: e.agora },
+        fontesPostgres(ex2, { empresaId: e.empresa, ambiente: e.ambiente, hoje: e.hoje, linkContratoProprio: async () => null }));
+    } };
+    const depsModelo = { ...deps, wallE: portaModelo };
+    const saidasEstado = async (contato: string) => (await saidas(contato)).map((s) => s.estado);
+
+    // W9 — PARAR pelo modelo, com uma resposta ainda na fila e dois workers ao mesmo tempo.
+    envios.length = 0;
+    const c12 = "5561900000712";
+    await receber(c12, "Quanto custa?");
+    await worker.processarLote(depsModelo, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c12)).includes("PENDENTE"), "W9: a resposta à primeira pergunta está na fila");
+    await receber(c12, "Por gentileza, me deixem em paz e esqueçam este número.");
+    assert.equal((await conversa(c12)).nao_contatar, false, "W9: a recepção (regras estritas) não reconheceu a paráfrase");
+    const antesDoParar = chamadasModelo;
+    await noPrazo(Promise.all([worker.processarLote(depsModelo, { maxTarefas: 10 }), worker.processarLote(depsModelo, { maxTarefas: 10 })]), 60_000, "W9");
+    const cv12 = await conversa(c12);
+    assert.equal(cv12.estado, "ENCERRADA"); assert.equal(cv12.nao_contatar, true, "W9: o modelo reconheceu e o worker bloqueou");
+    assert.equal(envios.filter((x) => x.contato === c12).length, 0, "W9: nada foi enviado (nem a resposta que estava na fila)");
+    assert.ok((await saidasEstado(c12)).every((s) => s === "CANCELADA"), "W9: saídas na fila canceladas");
+    assert.equal(chamadasModelo, antesDoParar + 1, "W9: uma chamada ao modelo para o pedido de parar");
+    await receber(c12, "oi? e o endereço?");
+    await receber(c12, "quanto custa o premium?");
+    await noPrazo(Promise.all([worker.processarLote(depsModelo, { maxTarefas: 10 }), worker.processarLote(depsModelo, { maxTarefas: 10 })]), 60_000, "W9b");
+    assert.equal(chamadasModelo, antesDoParar + 1, "W9: depois do bloqueio o modelo não é chamado (não pode desfazer)");
+    assert.equal(envios.filter((x) => x.contato === c12).length, 0, "W9: silêncio depois do bloqueio");
+    assert.equal((await conversa(c12)).nao_contatar, true, "W9: o bloqueio continua");
+    const bloqueada12 = await conversa(c12);
+    await assert.rejects(servico.controlarAtendimento(A.sessao, { acao: "enviar", conversaId: bloqueada12.id, texto: "Oi!", versao: Number(bloqueada12.versao) }), /ATENDIMENTO_CONTATO_BLOQUEADO/, "W9: nem a equipe envia");
+    // PARAR das regras: bloqueia na recepção, sem chamar o modelo.
+    const c13 = "5561900000713";
+    const antesRegras = chamadasModelo;
+    await receber(c13, "Bom dia. Não autorizo o envio de mensagens para este número.");
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    assert.equal((await conversa(c13)).nao_contatar, true, "W9: regras bloqueiam na recepção");
+    assert.equal(chamadasModelo, antesRegras, "W9: modelo nem chamado");
+
+    // W10 — PARAR na recepção cancela na hora a saída já enfileirada (antes de qualquer worker).
+    envios.length = 0;
+    const c14 = "5561900000714";
+    await receber(c14, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c14)).includes("PENDENTE"));
+    await receber(c14, "para de me mandar mensagem por favor");
+    assert.ok((await saidasEstado(c14)).every((s) => s === "CANCELADA"), "W10: cancelada pela própria recepção");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal(envios.filter((x) => x.contato === c14).length, 0, "W10: nada enviado");
+
+    // W11 — pedido de parar com outra pergunta: equipe, sem mensagem automática e sem bloqueio definitivo.
+    envios.length = 0;
+    const c15 = "5561900000715";
+    await receber(c15, "nunca mais me mandem promoção. mas quanto fica o completa?");
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    const cv15 = await conversa(c15);
+    assert.equal(cv15.estado, "AGUARDANDO_HUMANO"); assert.equal(cv15.nao_contatar, false, "W11: sem bloqueio definitivo");
+    assert.equal(cv15.passagem.motivo, "PARAR_A_CONFIRMAR");
+    assert.equal(envios.filter((x) => x.contato === c15).length, 0, "W11: nada enviado (nem o texto fixo de encaminhamento)");
+    assert.equal((await saidas(c15)).length, 0, "W11: nenhuma saída criada");
+
+    // W12 — falso positivo do modelo: "cancelar a festa" não é pedido de parar.
+    envios.length = 0;
+    const c16 = "5561900000716";
+    await receber(c16, "preciso cancelar a festa q eu marquei pro dia 30/01, como faço?");
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    const cv16 = await conversa(c16);
+    assert.equal(cv16.nao_contatar, false, "W12: sem bloqueio");
+    assert.equal(cv16.passagem.motivo, "CONTRATO_PROPRIO", "W12: festa já contratada vai para a equipe");
+    assert.ok(envios.some((x) => x.contato === c16), "W12: o cliente recebe a mensagem de passagem");
   } finally {
     await c.end();
   }

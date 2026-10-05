@@ -272,22 +272,19 @@ async function contratoProprio(e: Estado) {
   else passar(e, 'CONTRATO_PROPRIO');
 }
 /**
- * Contratação é da equipe: passa já, com o que foi coletado, sem segurar o cliente em perguntas. Com a data, a agenda é
- * consultada só para informar (a data não fica reservada). O que falta vai no resumo da passagem e, para adiantar,
- * numa linha ao cliente.
+ * Contratação (fluxo de coleta, mantido até a decisão sobre passar direto): pede só o que falta (data, convidados,
+ * pacote) e, com tudo, passa para a equipe confirmar. Nunca confirma reserva: a agenda é consultada só para informar.
  */
 async function contratar(e: Estado) {
   const faltam: CampoPendente[] = [];
   if (!e.ctx.data) faltam.push('data');
   if (!e.ctx.convidados) faltam.push('convidados');
   if (!e.ctx.pacote && e.catalogos.pacotes.length > 1) faltam.push('pacote');
-  const livre = e.ctx.data ? await disponibilidade(e, 'CONTRATAR') : null;
+  if (faltam.length) { dizer(e, 'Que bom! Para adiantar a contratação com a equipe, preciso de poucos dados.'); faltam.forEach((f) => perguntar(e, f, 'CONTRATAR')); if (e.ctx.data) await disponibilidade(e, 'CONTRATAR'); return; }
+  const livre = await disponibilidade(e, 'CONTRATAR');
   const turno = turnoTexto(e.catalogos, e.ctx.turno);
-  const pacote = nomePacote(e.catalogos, e.ctx.pacote ?? (e.catalogos.pacotes.length === 1 ? e.catalogos.pacotes[0].codigo : null));
-  const anotado = [e.ctx.data ? `${dataBr(e.ctx.data)}${turno ? `, ${turno.toLowerCase()}` : ''}` : null, e.ctx.convidados ? `${e.ctx.convidados} convidados` : null, pacote ? `pacote ${pacote}` : null, e.ctx.tema ? `tema ${e.ctx.tema}` : null].filter((x): x is string => !!x);
-  if (anotado.length) dizer(e, `Anotei: ${lista(anotado)}.`);
+  dizer(e, `Anotei: ${lista([`${dataBr(e.ctx.data!)}${turno ? `, ${turno.toLowerCase()}` : ''}`, `${e.ctx.convidados} convidados`, nomePacote(e.catalogos, e.ctx.pacote ?? e.catalogos.pacotes[0]?.codigo) ? `pacote ${nomePacote(e.catalogos, e.ctx.pacote ?? e.catalogos.pacotes[0]?.codigo)}` : null, e.ctx.tema ? `tema ${e.ctx.tema}` : null].filter((x): x is string => !!x))}.`);
   if (livre === false) dizer(e, 'Como essa data está ocupada, a equipe vai te ajudar a escolher outra.');
-  if (faltam.length) { dizer(e, `Para adiantar, se quiser, já me mande ${lista(faltam.map((f) => PERGUNTA[f](e.catalogos)))}.`); faltam.forEach((f) => perguntar(e, f, 'CONTRATAR')); }
   passar(e, 'CONTRATACAO');
 }
 
@@ -300,6 +297,17 @@ const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convi
 export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE, opcoes: { sugestao?: boolean } = {}): Promise<ResultadoWallE> {
   const { entendimento, catalogos } = entrada;
   const e: Estado = { ctx: mesclarContexto(entrada.contexto, entendimento, entrada.agora), paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes };
+  // Pedido de parar vem antes de tudo e nada é respondido: INEQUÍVOCO ⇒ o worker bloqueia a conversa (definitivo) e
+  // cancela o que estiver na fila; AMBÍGUO ⇒ a equipe recebe a conversa sem nenhuma mensagem automática.
+  if (entendimento.parar?.tipo === 'INEQUIVOCO') return { saidas: [], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem: null, parar: true };
+  if (entendimento.parar?.tipo === 'AMBIGUO') {
+    const passagem: Passagem = {
+      motivo: 'PARAR_A_CONFIRMAR', motivos: ['PARAR_A_CONFIRMAR'], em: e.agora,
+      coletado: { data: e.ctx.data ?? null, turno: turnoTexto(catalogos, e.ctx.turno), convidados: e.ctx.convidados ?? null, pacote: nomePacote(catalogos, e.ctx.pacote), unidade: nomeUnidade(catalogos, e.ctx.unidade), tema: e.ctx.tema ?? null },
+      enviados: [], pendentes: [], ultimaMensagem: entrada.texto.slice(0, 500),
+    };
+    return { saidas: [], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem, silencio: true };
+  }
   // Sinais da triagem (JEV): reclamação e instrução embutida vão para a equipe; pagamento de uma festa também, quando
   // a mensagem não é uma pergunta que o Wall-e resolve com fonte oficial ("criança paga?" é condição do contrato).
   const s = entendimento.sinais;
@@ -315,7 +323,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
 
   // Confirmação curta: continua o que estava pendente (a pergunta anterior). Sem pendência, só reconhece.
   let intencoes = entendimento.intencoes;
-  if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente && !entrada.contexto.pendente.opcional ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
+  // Agradecimento ("aah entendi, brigada") encerra o assunto: não retoma nem repete a pergunta pendente.
+  const agradecimento = intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO' && /\b(obrigad|brigad|valeu|vlw|entendi)/.test(semAcento(entrada.texto));
+  if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente && !entrada.contexto.pendente.opcional && !agradecimento ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
   // Resposta a pendência ("80", "Asa Sul"): continua a intenção que pediu o dado, só se a mensagem traz um dos que faltavam.
   const soDado = intencoes.every((i) => i.tipo === 'OUTRO' || i.tipo === 'CONFIRMACAO');
   const pendente = entrada.contexto.pendente ?? null;
@@ -376,7 +386,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Convite opcional ("se quiser, me conte o tema") não volta.
   const reperguntas = pendente?.reperguntas ?? 0;
   const retomadas: CampoPendente[] = [];
-  if (pendente && !pendente.opcional && !tipos.has(pendente.para) && !e.encaminhar.length && reperguntas < 1) for (const campo of faltando(pendente.campos)) { if (!e.perguntas.some((p) => p.campo === campo)) retomadas.push(campo); perguntar(e, campo, pendente.para); }
+  if (pendente && !pendente.opcional && !agradecimento && !tipos.has(pendente.para) && !e.encaminhar.length && reperguntas < 1) for (const campo of faltando(pendente.campos)) { if (!e.perguntas.some((p) => p.campo === campo)) retomadas.push(campo); perguntar(e, campo, pendente.para); }
 
   // Pergunta só o que falta (até duas coisas), em uma frase. Passagem para a equipe dispensa as perguntas.
   let passagem: Passagem | null = null;

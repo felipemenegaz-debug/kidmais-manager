@@ -1,3 +1,5 @@
+import type { PedidoParar } from '../opt-out.ts';
+
 /**
  * Wall-e — tipos do atendimento inteligente do WhatsApp.
  *
@@ -13,7 +15,7 @@
  */
 export const INTENCOES = [
   'PRECOS', 'LOCALIZACAO', 'DISPONIBILIDADE', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'CONTRATO', 'CONTRATO_PROPRIO',
-  'CONTRATAR', 'CONFIRMACAO', 'DUVIDA', 'HUMANO', 'NEGOCIACAO', 'SAUDACAO', 'OUTRO',
+  'CONTRATAR', 'CONFIRMACAO', 'DUVIDA', 'HUMANO', 'NEGOCIACAO', 'SAUDACAO', 'OUTRO', 'PARAR',
 ] as const;
 export type TipoIntencao = (typeof INTENCOES)[number];
 /** Temas do modelo de contrato (condições gerais). SINAL não existe no modelo vigente: é dito claramente. */
@@ -43,6 +45,8 @@ export type Entendimento = {
   sinais?: SinaisMensagem;
   /** Perguntas da mensagem que nenhuma fonte cobre ("tem wi-fi?"): respondido o resto, a conversa vai para a equipe. */
   semFonte?: string[];
+  /** Pedido de parar (regras ou modelo com o trecho validado): INEQUIVOCO bloqueia; AMBIGUO vai para a equipe em silêncio. */
+  parar?: PedidoParar | null;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
@@ -56,7 +60,7 @@ export type Catalogos = {
   /** Unidades com agenda própria (062). Vazio: a agenda é da empresa inteira e a unidade não muda a disponibilidade. */
   unidadesAgenda?: string[];
   turnos: TurnoAgenda[];
-  perguntas: { id: string; pergunta: string }[];
+  perguntas: { id: string; pergunta: string; resposta?: string }[];
   hoje: string;                   // AAAA-MM-DD na operação (America/Sao_Paulo)
 };
 
@@ -95,7 +99,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
 /** Uma mensagem a enviar: texto, ou anexo com legenda. */
 export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
 
-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA'] as const;
+export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR'] as const;
 export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
 export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
@@ -108,6 +112,7 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   PAGAMENTO: 'Pagamento ou cobrança de uma festa',
   INSTRUCAO_SUSPEITA: 'Mensagem com instruções ao sistema',
   FALHA: 'Falha ao consultar uma informação',
+  PARAR_A_CONFIRMAR: 'Possível pedido para parar as mensagens (nada foi enviado)',
 };
 /** Resumo para a equipe na passagem (067: whatsapp_atendimento_conversas.passagem). */
 export type Passagem = {
@@ -118,4 +123,8 @@ export type Passagem = {
   ultimaMensagem: string;
 };
 
-export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null };
+/**
+ * `parar`: pedido inequívoco de parar — o worker bloqueia a conversa (definitivo), cancela as saídas na fila e não envia
+ * nada. `silencio`: pedido ambíguo — nada é enviado e a conversa vai para a equipe (`passagem`), sem bloqueio.
+ */
+export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null; parar?: boolean; silencio?: boolean };

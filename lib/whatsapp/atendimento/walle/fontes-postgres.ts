@@ -53,7 +53,8 @@ export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: 
     unidades: lista,
     unidadesAgenda: agenda,
     turnos: turnos.map((t) => ({ codigo: t.codigo, nome: t.nome, inicio: t.horarioInicioPadrao.slice(0, 5), fim: t.horarioFimPadrao.slice(0, 5) })),
-    perguntas: config.perguntas.map((p) => ({ id: p.id, pergunta: p.pergunta })),
+    // A resposta publicada também serve para reconhecer a pergunta pelas regras (não vai ao modelo).
+    perguntas: config.perguntas.map((p) => ({ id: p.id, pergunta: p.pergunta, resposta: p.resposta })),
     hoje,
   };
 }

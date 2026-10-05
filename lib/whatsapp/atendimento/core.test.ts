@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pedidoDeParar, trechoDeOptOutAmplo } from './opt-out.ts';
 import { comandoDireto, conferirEmpresaAtiva, configuracaoSchema, ocultarDadosPessoais, dataDeInteresse, dataValida, entradaGupshup, hojeOperacao, interpretacaoSchema, janelaAberta, responder } from './core.ts';
 const config = {ativo:true,nome:'Empresa sintética',perguntas:[{id:'endereco',pergunta:'Onde fica?',resposta:'Endereço aprovado pelo responsável.'}],limites:{respostasPor24h:20}};
 const plano = {intencao:'DUVIDA' as const,perguntaId:'endereco',data:null,convidados:null};
@@ -124,4 +125,16 @@ test('PARAR e pedido de pessoa por frase natural; bloqueio só para pedido inequ
   for (const t of ['ta, me passa pra alguem entao','quero falar com alguém','alguem de carne e osso pode me responder?','tem alguem ai?','pode me ligar?','me passa pro responsável','quero falar com a gerente','chama um vendedor pfv'])
     assert.equal(comandoDireto(t)?.intencao,'HUMANO',t);
   for (const t of ['quanto custa pra 60 pessoas?','alguém da minha família é alérgico']) assert.equal(comandoDireto(t),null,t);
+});
+
+test('opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio); "cancelar a festa", "parar o carro" e "não mande esse PDF" não são opt-out',()=>{
+  for (const t of ['Bom dia. Não autorizo o envio de mensagens para este número. Solicito que não entrem mais em contato.','ah deixa, ja fechei em outro lugar. pode tirar meu numero da lista de vcs pfv','ok, vou pensar. mas por favor nao me mandem mais promoção nem mensagem nenhuma, ta?','chega de mensagem, já falei q não quero festa nenhuma, não me chamem mais','esquece que eu existo, nunca mais me chamem'])
+    assert.equal(comandoDireto(t)?.intencao,'PARAR',t);
+  for (const t of ['para de me mandar mensagem e me passa pra um atendente','não quero mais receber promoções, mas quanto custa o premium?','para de mandar msg automática, quero falar com uma pessoa'])
+    assert.equal(comandoDireto(t)?.intencao,'HUMANO',t);
+  for (const t of ['preciso cancelar a festa q eu marquei pro dia 30 de janeiro, como faço?','tem onde parar o carro ai ou é so na rua? kkk','não mande esse PDF de novo','nao me mande o pdf, me mande o link','que horas a gnt tem q sair do salão?','chega né véi, to desde sexta tentando uma resposta','se eu remover o bolo do pacote vcs abatem do valor?','pode bloquear o dia vinte e dois de novembro pra mim?','não autorizo o uso de fotos da festa'])
+    assert.notEqual(comandoDireto(t)?.intencao,'PARAR',t);
+  assert.deepEqual(pedidoDeParar('para de me mandar mensagem e me passa pra um atendente'), { tipo: 'AMBIGUO', trecho: 'para de me mandar mensagem e me passa pra um atendente' });
+  assert.equal(trechoDeOptOutAmplo('me deixem em paz e esqueçam este número'), true);
+  for (const t of ['cancelar a festa','parar o carro','não mande esse PDF']) assert.equal(trechoDeOptOutAmplo(t), false, t);
 });

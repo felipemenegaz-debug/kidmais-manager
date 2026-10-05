@@ -4,7 +4,7 @@ import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, dataDeInteresse, hojeOperacao, 
 import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, tem067, type Conversa, type Mensagem } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { urlPublicaArquivo } from './arquivos.ts';
-import type { ResultadoWallE } from './walle/tipos.ts';
+import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 
 /**
@@ -161,6 +161,40 @@ export async function processarAtendimento(deps: DependenciasWorker) {
  * recebe só o texto fixo de encaminhamento. Revalida tudo sob a trava da conversa: se um atendente assumiu ou chegou
  * entrada nova durante a chamada, nada é criado (a entrada é cancelada).
  */
+/** Saídas ainda na fila da conversa viram CANCELADA. SKIP LOCKED (como no encerramento): a linha que outro worker
+ *  segura agora é cancelada por ele mesmo ao revalidar sob a trava da conversa (nao_contatar ou versão nova). */
+async function cancelarSaidasNaFila(tx: DbExecutor, conversaId: string, empresa: string, ambiente: string) {
+  await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens
+    WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='SAIDA' AND estado='PENDENTE' FOR UPDATE SKIP LOCKED)`, [conversaId, empresa, ambiente]);
+}
+/**
+ * Pedido de parar reconhecido no worker: o MESMO bloqueio definitivo da recepção (ENCERRADA + nao_contatar, versão
+ * nova), a entrada fica PROCESSADA e as saídas na fila são canceladas. Vale mesmo que a conversa tenha mudado nesse meio
+ * tempo: o pedido do cliente é respeitado sempre. Nada depois desfaz o bloqueio: a recepção não reabre conversa com
+ * nao_contatar, o worker não processa entradas dela e a equipe não envia (ATENDIMENTO_CONTATO_BLOQUEADO).
+ */
+async function bloquearPorPedido(mensagem: Mensagem) {
+  const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+  await withTransaction(async tx => {
+    await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2", [mensagem.conversa_id, empresa]);
+    await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
+    await cancelarSaidasNaFila(tx, mensagem.conversa_id, empresa, ambiente);
+  });
+  return 'PROCESSADA' as const;
+}
+/** Pedido de parar AMBÍGUO: nada é enviado (nem o texto fixo de encaminhamento); a equipe recebe a conversa com o resumo,
+ *  sem o bloqueio definitivo, e decide. */
+async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem) {
+  const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+  await withTransaction(async tx => {
+    const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
+    if (!atual || !mensagemAindaValida(mensagem, atual)) { await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return; }
+    await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1", [atual.id, JSON.stringify(passagem)]);
+    await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
+    await cancelarSaidasNaFila(tx, atual.id, empresa, ambiente);
+  });
+  return 'PROCESSADA' as const;
+}
 async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' | 'PROCESSADA') {
   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
   await withTransaction(async tx => {
@@ -208,6 +242,9 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     if (!config) throw new Error('ATENDIMENTO_CONFIGURACAO_INVALIDA');
     resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: new Date().toISOString() });
   } catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
+  // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
+  if (resultado.parar) return await bloquearPorPedido(mensagem);
+  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem);
   if (!resultado.saidas.length) return await encaminharSemModelo(mensagem, 'FALHOU');
   await withTransaction(async tx => {
     const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
