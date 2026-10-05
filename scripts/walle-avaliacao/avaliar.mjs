@@ -31,6 +31,9 @@ const codigo = path.resolve(opcao('--codigo', raizPadrao));
 const versao = opcao('--versao', codigo === raizPadrao ? 'depois' : 'antes');
 if (modo !== 'regras' && modo !== 'ia') { console.error('uso: avaliar.mjs regras|ia [--simular] [--corpus arquivo] [--codigo raiz] [--versao rótulo] [--teto-usd n] [--teto-tokens n]'); process.exit(2); }
 if (simular && modo !== 'ia') { console.error('--simular só no modo ia'); process.exit(2); }
+// Desde a rodada 4, o uso de IA real é contado num LIVRO ÚNICO (worktree kidmais-wall-e-r4, scripts/walle-avaliacao/
+// livro-uso-ia.mjs): este avaliador da rodada 3 só tinha o diário local e não pode mais gastar em IA real.
+if (modo === 'ia' && !simular) { console.error('Recusado: IA real só pelo avaliador da rodada 4 (kidmais-wall-e-r4/scripts/walle-avaliacao/comparar-ia.ps1), que soma tudo no livro único de uso. Nenhuma chamada foi feita.'); process.exit(2); }
 if (!/^[a-z0-9-]{1,20}$/.test(versao)) { console.error('--versao inválida'); process.exit(2); }
 
 // Sem banco: nada aqui lê ou grava PostgreSQL. Uma DATABASE_URL presente é recusada (fail closed).
