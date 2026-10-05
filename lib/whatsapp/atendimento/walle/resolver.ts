@@ -248,7 +248,7 @@ const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convi
  * Uma rodada do Wall-e para a mensagem do cliente. `contexto` é a memória anterior; o resultado traz as mensagens a
  * enviar (texto + anexos autorizados, cada uma com as fontes), a memória nova e, se for o caso, o resumo da passagem.
  */
-export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE): Promise<ResultadoWallE> {
+export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE, opcoes: { sugestao?: boolean } = {}): Promise<ResultadoWallE> {
   const { entendimento, catalogos } = entrada;
   const e: Estado = { ctx: mesclarContexto(entrada.contexto, entendimento, entrada.agora), paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes };
   if (entendimento.alergia) { dizer(e, 'Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.'); passar(e, 'RESTRICAO_ALIMENTAR'); }
@@ -299,7 +299,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   let passagem: Passagem | null = null;
   if (e.encaminhar.length) {
     const motivo = e.encaminhar[0];
-    dizer(e, motivo === 'CONTRATACAO' ? 'Vou passar para a equipe confirmar disponibilidade, pacote e valores e seguir com a contratação. A data ainda não está reservada.'
+    // Sugestão para o atendente (conversa já com a equipe): sem a frase de passagem; os motivos vão no resultado.
+    if (!opcoes.sugestao) dizer(e, motivo === 'CONTRATACAO' ? 'Vou passar para a equipe confirmar disponibilidade, pacote e valores e seguir com a contratação. A data ainda não está reservada.'
       : `Vou passar sua conversa para a equipe (${NOME_MOTIVO[motivo].toLowerCase()}). Em breve alguém responde por aqui.`);
     passagem = {
       motivo, motivos: [...e.encaminhar], em: e.agora,

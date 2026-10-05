@@ -6,6 +6,8 @@ import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { listarAtendimento, controlarAtendimento, salvarConfiguracao } from '@/lib/whatsapp/atendimento/service';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { estadoIaAtendimento } from '@/app/api/admin/inteligencia/whatsapp/modelo';
+import { estadoWallE } from '@/lib/whatsapp/atendimento/walle/resumo';
+import { sugerirResposta } from '@/lib/whatsapp/atendimento/walle/sugestao';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // prontaMidiaId + prontaVersao: foto/vídeo de uma mensagem pronta na versão vista na prévia (só "enviar"; os dois
@@ -20,13 +22,16 @@ function erro(error: unknown) {
   return resposta(r.corpo, r.status);
 }
 export async function GET(request: NextRequest) {
-  try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400); return resposta({ ok: true, data: { ...await listarAtendimento(sessao, id ?? undefined), ia: estadoIaAtendimento() } }); } catch (e) { return erro(e); }
+  try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400); return resposta({ ok: true, data: { ...await listarAtendimento(sessao, id ?? undefined), wallE: await estadoWallE(sessao, id), ia: estadoIaAtendimento() } }); } catch (e) { return erro(e); }
 }
 export async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request); const json: unknown = await request.json();
     const config = z.object({ acao: z.literal('configurar'), configuracao: z.unknown() }).strict().safeParse(json);
     if (config.success) { await salvarConfiguracao(sessao, config.data.configuracao); return resposta({ ok: true }); }
+    // Sugestão do Wall-e para o atendente: só leitura, nada é gravado nem enviado.
+    const sugerir = z.object({ acao: z.literal('sugerir'), conversaId: z.uuid() }).strict().safeParse(json);
+    if (sugerir.success) return resposta({ ok: true, data: await sugerirResposta(sessao, sugerir.data.conversaId) });
     const pedido = controle.safeParse(json); if (!pedido.success) return resposta({ ok: false, erro: 'Confira os campos.' }, 400);
     if ((pedido.data.acao === 'enviar' || pedido.data.acao === 'retomar') && !estadoIaAtendimento().ia) throw new Error('ATENDIMENTO_IA_DESLIGADA');
     // Encerrar devolve quantas respostas pendentes foram canceladas na mesma transação (a tela informa).

@@ -1,11 +1,12 @@
-import type { CampoPendente, ContextoWallE, Entendimento, TipoIntencao } from './tipos.ts';
+import { INTENCOES, type CampoPendente, type ContextoWallE, type Entendimento, type TipoIntencao } from './tipos.ts';
 
 /**
  * Memória do Wall-e na conversa: só dados citados pelo próprio cliente (revalidados) e o que o Wall-e já enviou.
  * Correção: o valor novo substitui o anterior e fica registrado ("na verdade serão 80 convidados" troca 60 por 80).
  * Limites: tamanho fixo (sem crescer sem fim) e nenhum dado pessoal além do que o cliente informou para a festa.
  */
-const LIMITE_CORRECOES = 10, LIMITE_ENVIADOS = 30, LIMITE_REFERENCIAS = 10;
+const LIMITE_CORRECOES = 10, LIMITE_ENVIADOS = 30, LIMITE_REFERENCIAS = 10, LIMITE_ASSUNTOS = 8;
+const SEM_ASSUNTO: readonly TipoIntencao[] = ['SAUDACAO', 'CONFIRMACAO', 'OUTRO'];
 type Campo = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidade' | 'tema';
 
 /** Contexto lido do banco: aceita só as chaves conhecidas, com os tipos esperados (o resto é ignorado). */
@@ -20,6 +21,7 @@ export function lerContexto(bruto: unknown): ContextoWallE {
     pacote: texto(c.pacote, 60), unidade: texto(c.unidade, 40), tema: texto(c.tema, 60),
     referencias: Array.isArray(c.referencias) ? c.referencias.filter((r): r is string => typeof r === 'string').slice(-LIMITE_REFERENCIAS) : [],
     enviados, pendente,
+    assuntos: Array.isArray(c.assuntos) ? c.assuntos.filter((a): a is TipoIntencao => typeof a === 'string' && (INTENCOES as readonly string[]).includes(a)).slice(-LIMITE_ASSUNTOS) : [],
     correcoes: Array.isArray(c.correcoes) ? (c.correcoes as ContextoWallE['correcoes'])!.slice(-LIMITE_CORRECOES) : [],
     ultimoEntendimento: (c.ultimoEntendimento as ContextoWallE['ultimoEntendimento']) ?? null,
   };
@@ -41,6 +43,9 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
     (c as Record<string, unknown>)[campo] = valor;
   }
   c.correcoes = c.correcoes!.slice(-LIMITE_CORRECOES);
+  const assuntos = [...(anterior.assuntos ?? [])];
+  for (const i of entendimento.intencoes) if (!SEM_ASSUNTO.includes(i.tipo)) { const k = assuntos.indexOf(i.tipo); if (k >= 0) assuntos.splice(k, 1); assuntos.push(i.tipo); }
+  c.assuntos = assuntos.slice(-LIMITE_ASSUNTOS);
   c.ultimoEntendimento = entendimento;
   return c;
 }

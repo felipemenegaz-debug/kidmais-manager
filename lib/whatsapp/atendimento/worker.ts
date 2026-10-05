@@ -217,7 +217,8 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1", [mensagem.id]); return;
     }
     // Memória sem o último entendimento (trechos do texto do cliente): só os dados da festa, enviados e correções.
-    const { ultimoEntendimento: _descartado, ...contexto } = resultado.contexto;
+    const contexto = { ...resultado.contexto };
+    delete contexto.ultimoEntendimento;
     const interesse = { data: dataDeInteresse(contexto.data ?? null, hoje), convidados: contexto.convidados ?? null };
     await tx.query('UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=$3::jsonb,passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp() WHERE id=$1',
       [atual.id, JSON.stringify(interesse), JSON.stringify(contexto), resultado.passagem ? JSON.stringify(resultado.passagem) : null, resultado.passagem ? 'AGUARDANDO_HUMANO' : 'IA']);

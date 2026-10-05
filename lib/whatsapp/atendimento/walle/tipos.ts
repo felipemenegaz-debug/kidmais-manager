@@ -57,6 +57,8 @@ export type CampoPendente = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidad
 export type ContextoWallE = {
   data?: string | null; turno?: string | null; convidados?: number | null; pacote?: string | null; unidade?: string | null; tema?: string | null;
   referencias?: string[];
+  /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
+  assuntos?: TipoIntencao[];
   enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
   pendente?: { campos: CampoPendente[]; para: TipoIntencao } | null;
   correcoes?: { campo: string; de: unknown; para: unknown; em: string }[];
