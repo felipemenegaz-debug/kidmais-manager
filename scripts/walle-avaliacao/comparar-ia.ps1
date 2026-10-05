@@ -6,8 +6,9 @@ A chave vai só para o ambiente de cada processo filho (ambiente limpo, sem DATA
 uma tentativa, sem troca de provedor, US$ 0,20 e 300 mil tokens por DIA). O avaliador desconta o que já foi gasto hoje
 em IA real e recusa a rodada que não couber inteira. Rede: só https://api.openai.com/v1/.
 
-Ordem (prioridade): depois × holdout 2, antes × holdout 2 (a medição independente), depois × holdout 1 (regressão; o
-"antes × holdout 1" em IA real já existe: resultados/resultado-ia.json). No fim gera resultados/v2/comparacao.md.
+Ordem (prioridade): rodada 3 × holdout 3 e antes × holdout 3 (a medição independente desta rodada), rodada 3 × holdout 2
+(regressão no caminho da IA), rodada 2 × holdout 3. Rodada que não couber no teto do dia é recusada (rodar no dia
+seguinte). No fim gera resultados/v3/comparacao.md.
 
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\comparar-ia.ps1            (IA real; pede a chave)
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\comparar-ia.ps1 -Simular   (ensaio sem rede e sem chave)
@@ -20,16 +21,18 @@ $node = $env:DEMO_NODE
 if (-not $node) { $node = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-KidMais-Manager-kidmais-manager-ai-master\d4796071-ef3c-4c91-a3b8-c836972d8bb6\scratchpad\node22\node-v22.23.2-win-x64\node.exe' }
 if (-not (Test-Path -LiteralPath $node)) { throw "Node 22 não encontrado em $node (defina DEMO_NODE)." }
 if (-not (Test-Path -LiteralPath (Join-Path $antes 'lib\whatsapp\atendimento\walle\resolver.ts'))) { throw "Checkout da versão antes não encontrado em $antes." }
-$h1 = 'scripts/walle-avaliacao/corpus-holdout-20261005.json'
+$r2 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-validacao'
 $h2 = 'scripts/walle-avaliacao/corpus-holdout-2-20261005.json'
+$h3 = 'scripts/walle-avaliacao/corpus-holdout-3-20261005.json'
 $rodadas = @(
-  @{ rotulo = 'depois x holdout 2'; args = "--corpus $h2" },
-  @{ rotulo = 'antes x holdout 2'; args = "--corpus $h2 --codigo `"$antes`" --versao antes" },
-  @{ rotulo = 'depois x holdout 1'; args = "--corpus $h1" }
+  @{ rotulo = 'rodada 3 x holdout 3'; args = "--corpus $h3 --versao r3" },
+  @{ rotulo = 'antes x holdout 3'; args = "--corpus $h3 --codigo `"$antes`" --versao antes" },
+  @{ rotulo = 'rodada 3 x holdout 2'; args = "--corpus $h2 --versao r3" },
+  @{ rotulo = 'rodada 2 x holdout 3'; args = "--corpus $h3 --codigo `"$r2`" --versao r2" }
 )
 
 Write-Host "Comparação do Wall-e em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
-Write-Host '  Rodadas: depois x holdout 2 (80), antes x holdout 2 (80), depois x holdout 1 (70) - uma chamada por mensagem'
+Write-Host '  Rodadas: rodada 3 x holdout 3, antes x holdout 3, rodada 3 x holdout 2, rodada 2 x holdout 3 (80 cada) - uma chamada por mensagem'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia, descontado o já gasto hoje; rodada que não cabe é recusada'
 Write-Host '  Estimativa: ~75 mil tokens e ~US$ 0,01 por rodada'
@@ -68,4 +71,4 @@ try {
   }
 } finally { if ($seguro) { $seguro.Dispose(); $seguro = $null } }
 & $node (Join-Path $PSScriptRoot 'comparar.mjs') | Out-Null
-Write-Host "`nComparação: $(Join-Path $PSScriptRoot 'resultados\v2\comparacao.md')"
+Write-Host "`nComparação: $(Join-Path $PSScriptRoot 'resultados\v3\comparacao.md')"

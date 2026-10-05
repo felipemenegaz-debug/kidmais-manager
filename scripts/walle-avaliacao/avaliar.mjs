@@ -57,9 +57,8 @@ function usoDeHoje() {
     const r = JSON.parse(readFileSync(v1, 'utf8')).resumo.modelo;
     tokens += r.tokens.entrada + r.tokens.saida; usd += r.custoUSD;
   }
-  const pastaV2 = path.join(aqui, 'resultados', 'v2');
-  for (const nome of existsSync(pastaV2) ? readdirSync(pastaV2).filter((n) => /-ia\.json$/.test(n)) : []) {
-    const r = JSON.parse(readFileSync(path.join(pastaV2, nome), 'utf8'));
+  for (const pastaR of ['v2', 'v3'].map((v) => path.join(aqui, 'resultados', v))) for (const nome of existsSync(pastaR) ? readdirSync(pastaR).filter((n) => /-ia\.json$/.test(n)) : []) {
+    const r = JSON.parse(readFileSync(path.join(pastaR, nome), 'utf8'));
     if (r.modo === 'ia' && r.metricas?.modelo && diaOperacao(new Date(r.executadoEm)) === hoje) { tokens += r.metricas.modelo.tokensEntrada + r.metricas.modelo.tokensSaida; usd += r.metricas.modelo.custoUSD; }
   }
   return { tokens, usd };
@@ -123,7 +122,8 @@ const metricas = calcularMetricas(linhas);
 
 const corpusId = (/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
 const nome = `${versao}-${corpusId}-${modo}${simular ? '-simulado' : ''}`;
-const pasta = path.join(aqui, 'resultados', 'v2');
+// v3: régua desta rodada (PARAR misto, reserva pela coleta, rótulos revisados); v2 e os originais ficam intactos.
+const pasta = path.join(aqui, 'resultados', 'v3');
 mkdirSync(pasta, { recursive: true });
 const cabecalho = [
   `Versão **${versao}** (código em \`${path.basename(codigo)}\`), corpus \`${path.basename(corpusArq)}\` (${linhas.length} mensagens), modo **${simular ? 'IA simulada (provedor falso local, sem rede)' : modo}**, hoje ${HOJE}.`,

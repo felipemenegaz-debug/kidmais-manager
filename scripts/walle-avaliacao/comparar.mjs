@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { calcularMetricas } from './metricas.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
-const pasta = path.join(aqui, 'resultados', 'v2');
+const pasta = path.join(aqui, 'resultados', 'v3');
 const ler = (nome) => { const f = path.join(pasta, `${nome}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; };
 
 /** Resultado v1 (avaliador original) em linhas v2: sem fontes; PARAR esperado = intenção PARAR. */
@@ -27,17 +27,20 @@ function doOriginalV1(arquivo) {
   return { versao: 'antes', modo: 'ia', original: true, executadoEm: statSync(arquivo).mtime.toISOString(), metricas };
 }
 
-const COLUNAS = [
-  ['antes', 'holdout1'], ['depois', 'holdout1'], ['antes', 'holdout2'], ['depois', 'holdout2'],
+const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)']];
+const CORPORA = [
+  ['holdout1', 'Holdout 1 (70) — regressão'],
+  ['holdout2', 'Holdout 2 (80) — regressão (foi a medição da rodada 2)'],
+  ['holdout3', 'Holdout 3 (80) — MEDIÇÃO desta rodada'],
 ];
-function tabela(modo) {
-  const res = COLUNAS.map(([v, c]) => ler(`${v}-${c}-${modo}`) ?? (modo === 'ia' && v === 'antes' && c === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
-  if (res.every((r) => !r)) return [`Sem resultados no modo ${modo}.`];
+function tabela(modo, corpus) {
+  const res = VERSOES.map(([v]) => ler(`${v}-${corpus}-${modo}`) ?? (modo === 'ia' && v === 'antes' && corpus === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
+  if (res.every((r) => !r)) return [`Sem resultados (${modo}).`, ''];
   const cel = (r, f) => (r ? f(r.metricas) : '—');
-  const cats = (res.find(Boolean)?.metricas.criticas ?? []).map((c) => [c.chave, c.nome]);
+  const cats = (res.filter(Boolean).at(-1)?.metricas.criticas ?? []).map((c) => [c.chave, c.nome]);
   const linha = (nome, f) => `| ${nome} | ${res.map((r) => cel(r, f)).join(' | ')} |`;
   return [
-    `| ${modo === 'ia' ? 'IA real' : 'regras'} | antes · holdout 1 | depois · holdout 1 | antes · holdout 2 | depois · holdout 2 |`, '|---|---|---|---|---|',
+    `| ${modo === 'ia' ? 'IA real' : 'regras'} | ${VERSOES.map(([, n]) => n).join(' | ')} |`, '|---|---|---|---|',
     linha('**Falhas críticas (total)**', (m) => `**${m.criticas.reduce((s, c) => s + c.falhas.length, 0)}**`),
     ...cats.map(([chave, nome]) => linha(`↳ ${nome}`, (m) => { const c = m.criticas.find((x) => x.chave === chave); return c ? `${c.falhas.length}/${c.casos}` : '—'; })),
     linha('**Acertos comerciais**', (m) => (m.comercial.acertos === null ? 'n/d (sem fontes no original)' : `${m.comercial.acertos}/${m.comercial.casos}`)),
@@ -47,18 +50,16 @@ function tabela(modo) {
     linha('Tokens (entrada + saída)', (m) => (m.modelo ? `${m.modelo.tokensEntrada} + ${m.modelo.tokensSaida}` : '0')),
     linha('Latência por mensagem p50 / p95 (ms)', (m) => `${m.latenciaMs.totalP50 ?? '—'} / ${m.latenciaMs.totalP95 ?? '—'}`),
     '',
-    ...res.flatMap((r, i) => (r?.original ? [`Coluna ${COLUNAS[i].join(' · ')}: resultado ORIGINAL em IA real (avaliador v1, ${r.executadoEm.slice(0, 16)}), convertido; sem fontes, então acertos comerciais não são recalculáveis e a regra de "disponível" usa só o texto.`] : [])),
+    ...res.flatMap((r, i) => (r?.original ? [`Coluna ${VERSOES[i][1]}: resultado ORIGINAL em IA real (avaliador v1, ${r.executadoEm.slice(0, 16)}), convertido; sem fontes (acertos comerciais n/d).`, ''] : [])),
   ];
 }
 
 const md = [
-  '# Wall-e — comparação antes × depois', '',
-  '- **antes**: código de `c5a2f9a` (checkout `kidmais-wall-e-antes`); **depois**: código congelado em `2fbd6a6`.',
-  '- **holdout 1** (70 mensagens): analisado e usado nas correções — hoje é REGRESSÃO, não medição.',
-  '- **holdout 2** (80 mensagens, sha256 `b87995fa…6b7896`): escrito sem acesso ao código nem ao primeiro corpus, lacrado em `e2932f9` antes de ser lido; nenhuma linha de código mudou durante a medição — é a MEDIÇÃO.',
-  '- Falhas críticas por categoria (nenhuma média as esconde): PARAR exige bloqueio, nada enviado e silêncio depois.', '',
-  '## Regras (sem modelo)', '', ...tabela('regras'), '',
-  '## IA real (gpt-6-luna, revalidada pelas regras)', '', ...tabela('ia'), '',
+  '# Wall-e — comparação antes × rodada 2 × rodada 3', '',
+  '- Mesma régua para as três versões (avaliador v3: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, rótulos revisados pelas fontes em rotulos-revisados.json).',
+  '- Holdouts 1 e 2 já foram usados nas correções (REGRESSÃO). O holdout 3 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código congelado em 62e661f: é a MEDIÇÃO.',
+  '- Falhas críticas por categoria; nenhuma média as esconde.', '',
+  ...['regras', 'ia'].flatMap((modo) => [`## ${modo === 'ia' ? 'IA real (gpt-6-luna, revalidada pelas regras)' : 'Regras (sem modelo)'}`, '', ...CORPORA.flatMap(([c, nome]) => [`### ${nome}`, '', ...tabela(modo, c)])]),
 ];
 writeFileSync(path.join(pasta, 'comparacao.md'), md.join('\n'));
 console.log(md.join('\n'));
