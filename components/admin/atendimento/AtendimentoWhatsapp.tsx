@@ -5,7 +5,7 @@ import { adminFetch } from '@/lib/http/admin-fetch';
 import type { ConfiguracaoAtendimento } from '@/lib/whatsapp/atendimento/core';
 import type { ConversaLista, EstadoCanal, MensagemLista } from '@/lib/whatsapp/atendimento/service';
 import styles from './atendimento.module.css';
-import { GerenciarMensagensProntas, MensagensProntas } from './MensagensProntas';
+import { GerenciarMensagensProntas, MensagensProntas, type MidiaPronta } from './MensagensProntas';
 import { resumoEncerramento } from '@/lib/whatsapp/atendimento/encerramento';
 import { identificar } from '@/lib/whatsapp/atendimento/identificacao';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
@@ -35,6 +35,11 @@ function responsavel(c: ConversaLista, usuarioId: string) {
 
 export default function AtendimentoWhatsapp() {
   const [dados,setDados] = useState<Dados | null>(null), [selecionada,setSelecionada] = useState<string | null>(null), [erro,setErro] = useState(''), [bloqueio,setBloqueio] = useState<BloqueioAtendimento | null>(null), [ocupado,setOcupado] = useState(false), [texto,setTexto] = useState(''), [quadro,setQuadro] = useState(false), [config,setConfig] = useState<ConfiguracaoAtendimento | null>(null), [lidoEm,setLidoEm] = useState(0), [statusAcao,setStatusAcao] = useState('');
+  // Foto/vídeo anexado à resposta: preso à conversa de origem (outra conversa não o enxerga nem envia). `desatualizado`:
+  // o servidor recusou porque a pronta mudou depois da prévia; nada sai até a pessoa remover e revisar de novo.
+  const [anexo,setAnexo] = useState<(MidiaPronta & { conversaId: string; desatualizado?: boolean }) | null>(null);
+  // Muda quando a resposta sai ou o anexo deixa de valer: o aviso "anexada/colocado" da biblioteca some (MensagensProntas).
+  const [cicloResposta,setCicloResposta] = useState(0), botaoRemoverAnexo = useRef<HTMLButtonElement>(null);
   const pedidoAtual = useRef(0), tituloConversa = useRef<HTMLHeadingElement>(null), focarConversa = useRef(false), cartoes = useRef(new Map<string, HTMLButtonElement>()), dialogoEncerrar = useRef<HTMLDialogElement>(null), botaoEncerrar = useRef<HTMLButtonElement>(null), campoResposta = useRef<HTMLTextAreaElement>(null), selecionadaAtual = useRef<string | null>(null);
   const carregar = useCallback(async () => {
     const pedido = ++pedidoAtual.current;
@@ -53,7 +58,15 @@ export default function AtendimentoWhatsapp() {
   async function agir(acao: 'assumir' | 'retomar' | 'encerrar' | 'enviar') {
     if (!conversa || ocupado) return null;
     setOcupado(true);setErro('');setStatusAcao('');
-    try { const r = await adminFetch('/api/admin/atendimento',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({acao,conversaId:conversa.id,versao:Number(conversa.versao),...(acao==='enviar'?{texto}: {})})}); const json = await r.json(); if (!r.ok || !json.ok) throw Error(json.erro || 'Não foi possível concluir.'); if (acao==='enviar') setTexto(''); await carregar(); return (json.data ?? {}) as { canceladas?: { entradas: number; saidas: number } }; }
+    // Envio com anexo: o id e a versão da mensagem pronta vistos na prévia e a legenda (opcional); a URL é lida no servidor.
+    const midia = acao === 'enviar' && anexo && anexo.conversaId === conversa.id ? anexo : null;
+    if (midia?.desatualizado) { setOcupado(false); return null; }
+    const corpo = acao !== 'enviar' ? {} : midia ? { prontaMidiaId: midia.prontaId, prontaVersao: midia.versao, ...(texto.trim() ? { texto } : {}) } : { texto };
+    try { const r = await adminFetch('/api/admin/atendimento',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({acao,conversaId:conversa.id,versao:Number(conversa.versao),...corpo})}); const json = await r.json();
+      // A pronta mudou depois da prévia: nada foi enviado. O anexo fica marcado (o aviso está nele) e o envio fica
+      // bloqueado até remover e revisar de novo; a mídia nunca é trocada em silêncio. Foco em "Remover anexo".
+      if (midia && json?.codigo === 'ATENDIMENTO_PRONTA_MIDIA_ALTERADA') { setAnexo(a => a && a.prontaId === midia.prontaId && a.conversaId === midia.conversaId ? { ...a, desatualizado: true } : a); setCicloResposta(n => n + 1); window.setTimeout(() => botaoRemoverAnexo.current?.focus(), 0); return null; }
+      if (!r.ok || !json.ok) throw Error(json.erro || 'Não foi possível concluir.'); if (acao==='enviar') { setTexto(''); setAnexo(null); setCicloResposta(n => n + 1); } await carregar(); return (json.data ?? {}) as { canceladas?: { entradas: number; saidas: number } }; }
     catch(e) {setErro(e instanceof Error ? e.message : 'Não foi possível concluir.'); return null;} finally {setOcupado(false);}
   }
   // Encerrar pede confirmação (diálogo nativo: foco preso, Esc cancela). Abrir/fechar é imperativo: o próprio diálogo
@@ -69,12 +82,14 @@ export default function AtendimentoWhatsapp() {
     if (r) setStatusAcao(resumoEncerramento(r.canceladas));
   }
   // Só aceita rascunho da conversa aberta (a biblioteca já confere; aqui é a segunda trava, pela conversa vigente).
-  function usarProntaNaResposta(rascunho: string, origem: string) { if (origem !== selecionadaAtual.current) return; setTexto(rascunho); window.setTimeout(() => campoResposta.current?.focus(), 0); }
+  // Foto/vídeo: o anexo substitui o anterior e a legenda vai para o campo; texto puro tira o anexo (a resposta é uma só).
+  function usarProntaNaResposta(rascunho: string, origem: string, midia: MidiaPronta | null) { if (origem !== selecionadaAtual.current) return; setTexto(rascunho); setAnexo(midia ? { ...midia, conversaId: origem } : null); window.setTimeout(() => campoResposta.current?.focus(), 0); }
+  function removerAnexo() { setAnexo(null); setCicloResposta(n => n + 1); window.setTimeout(() => campoResposta.current?.focus(), 0); }
   async function salvar() {
     if (!config || ocupado) return;setOcupado(true);setErro('');
     try { const r=await adminFetch('/api/admin/atendimento',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({acao:'configurar',configuracao:config})});const json=await r.json();if(!r.ok||!json.ok)throw Error(json.erro||'Confira os campos da configuração.');setConfig(null);await carregar(); } catch(e){setErro(e instanceof Error?e.message:'Falha ao salvar.');}finally{setOcupado(false);}
   }
-  function escolher(id: string) {focarConversa.current=true;setSelecionada(id);setTexto('');setStatusAcao('');setQuadro(false);}
+  function escolher(id: string) {focarConversa.current=true;setSelecionada(id);setTexto('');setAnexo(null);setStatusAcao('');setQuadro(false);}
   // Volta à lista com o foco no cartão da conversa aberta (no celular a lista fica acima do histórico).
   function voltarALista() { const atual = selecionada ? cartoes.current.get(selecionada) : undefined; atual?.focus(); atual?.scrollIntoView({ block: 'center' }); }
   const cartao = (c: ConversaLista, detalhe: string) => { const id = identificar(c); return <button className={styles.cardConversa} key={c.id} ref={el => { if (el) cartoes.current.set(c.id, el); else cartoes.current.delete(c.id); }} aria-pressed={quadro ? undefined : c.id===selecionada} onClick={()=>escolher(c.id)}>
@@ -83,6 +98,8 @@ export default function AtendimentoWhatsapp() {
   // Horário da última leitura (atualizada a cada 10 s): a janela é conferida de novo no servidor ao enviar.
   // Só as mensagens da conversa aberta: ao trocar de conversa, o histórico anterior não aparece sob o novo contato.
   const historico = dados?.mensagens.filter(m => m.conversa_id === selecionada) ?? [];
+  // Mesmo antes do reset da troca de conversa, só vale o anexo da conversa aberta.
+  const anexoAtual = anexo && anexo.conversaId === selecionada ? anexo : null;
   const janelaAberta = conversa ? lidoEm - new Date(conversa.ultima_entrada_em).getTime() < JANELA_MS : false;
   const podeResponder = !!conversa && !ocupado && !conversa.nao_contatar && conversa.estado === 'HUMANO' && conversa.responsavel_id === dados?.usuarioId && !!dados?.automacaoDisponivel && !!dados?.ia.ia && !!dados?.configuracao?.ativo && janelaAberta;
   const aguardando = dados?.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO').length ?? 0;
@@ -134,10 +151,12 @@ export default function AtendimentoWhatsapp() {
           <p>Responsável: {responsavel(conversa, dados.usuarioId)} · Interesse: {dataBr(conversa.interesse.data) || 'data pendente'} · {conversa.interesse.convidados || 'quantidade pendente'} convidados</p>
           {conversa.nao_contatar && <p role="status">Este contato pediu para não receber mensagens. Novos envios estão bloqueados.</p>}
           <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir e pausar IA</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||conversa.estado==='ENCERRADA'||conversa.estado==='IA'} onClick={()=>void agir('retomar')}>Retomar IA</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><Link className={styles.primario} href="/clientes">Preparar contratação</Link></div>{motivoRetomar && <p>{motivoRetomar}</p>}
-          <div className={styles.historico} aria-label="Histórico da conversa">{!historico.length && <p>Nenhuma mensagem para mostrar.</p>}{historico.map(m=><article key={m.id} className={styles.mensagem} data-direcao={m.direcao}><small>{m.direcao==='ENTRADA'?'Cliente':m.humana?'Atendente':'Assistente virtual'} · {(m.direcao==='ENTRADA'?entrada:saida)[m.estado] || m.estado} · <time dateTime={m.criada_em}>{horario(m.criada_em)}</time></small><p>{m.texto || 'Conteúdo sem texto (mídia ou mensagem longa demais). Consulte o canal original; a análise desse conteúdo ainda não está disponível.'}</p>{m.direcao==='SAIDA' && explicacaoSaida[m.estado] && <p className={styles.explicacao} data-estado={m.estado}>{explicacaoSaida[m.estado]}</p>}</article>)}</div>
+          <div className={styles.historico} aria-label="Histórico da conversa">{!historico.length && <p>Nenhuma mensagem para mostrar.</p>}{historico.map(m=><article key={m.id} className={styles.mensagem} data-direcao={m.direcao}><small>{m.direcao==='ENTRADA'?'Cliente':m.humana?'Atendente':'Assistente virtual'} · {(m.direcao==='ENTRADA'?entrada:saida)[m.estado] || m.estado} · <time dateTime={m.criada_em}>{horario(m.criada_em)}</time></small>{m.midia_tipo && m.midia_url && <p className={styles.anexo}><strong>{m.midia_tipo === 'IMAGEM' ? 'Foto' : 'Vídeo'}</strong> · <a href={m.midia_url} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>}{(m.texto || !m.midia_tipo) && <p>{m.texto || 'Conteúdo sem texto (mídia ou mensagem longa demais). Consulte o canal original; a análise desse conteúdo ainda não está disponível.'}</p>}{m.direcao==='SAIDA' && explicacaoSaida[m.estado] && <p className={styles.explicacao} data-estado={m.estado}>{explicacaoSaida[m.estado]}</p>}</article>)}</div>
           {/* Fora do formulário de resposta: Enter na busca não pode enviar a resposta. */}
-          <MensagensProntas conversaId={conversa.id} podeUsar={podeResponder} motivoBloqueio={motivoSemResposta} textoAtual={texto} onUsar={usarProntaNaResposta} />
-          <form onSubmit={e=>{e.preventDefault();if(podeResponder&&texto.trim())void agir('enviar');}}><label htmlFor="resposta-whatsapp">Resposta do atendente</label><textarea ref={campoResposta} id="resposta-whatsapp" maxLength={4000} value={texto} onChange={e=>setTexto(e.target.value)} disabled={!podeResponder} aria-describedby={motivoSemResposta ? 'resposta-motivo' : undefined} />{motivoSemResposta && <p id="resposta-motivo">{motivoSemResposta}</p>}<button className={styles.primario} disabled={!podeResponder||!texto.trim()}>Enviar resposta</button></form>
+          <MensagensProntas conversaId={conversa.id} podeUsar={podeResponder} motivoBloqueio={motivoSemResposta} textoAtual={texto} onUsar={usarProntaNaResposta} cicloResposta={cicloResposta} />
+          <form onSubmit={e=>{e.preventDefault();if(podeResponder&&!anexoAtual?.desatualizado&&(texto.trim()||anexoAtual))void agir('enviar');}}>
+            {anexoAtual && <div className={styles.anexo} role="group" aria-label="Anexo da resposta" data-desatualizado={anexoAtual.desatualizado || undefined}><p><strong>{anexoAtual.tipo === 'IMAGEM' ? 'Foto' : 'Vídeo'}</strong> {anexoAtual.tipo === 'IMAGEM' ? 'anexada' : 'anexado'}: “{anexoAtual.titulo}” · <a href={anexoAtual.url} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>{anexoAtual.desatualizado && <p role="alert" className={styles.fila}>{anexoAtual.tipo === 'IMAGEM' ? 'Esta foto mudou ou foi removida na biblioteca depois da prévia e não foi enviada.' : 'Este vídeo mudou ou foi removido na biblioteca depois da prévia e não foi enviado.'} Remova o anexo e abra a prévia de novo para revisar.</p>}<button ref={botaoRemoverAnexo} type="button" onClick={removerAnexo}>Remover anexo</button></div>}
+            <label htmlFor="resposta-whatsapp">{anexoAtual ? 'Legenda da resposta (opcional, até 1024 caracteres)' : 'Resposta do atendente'}</label><textarea ref={campoResposta} id="resposta-whatsapp" maxLength={anexoAtual ? 1024 : 4000} value={texto} onChange={e=>setTexto(e.target.value)} disabled={!podeResponder} aria-describedby={motivoSemResposta ? 'resposta-motivo' : undefined} />{motivoSemResposta && <p id="resposta-motivo">{motivoSemResposta}</p>}<button className={styles.primario} disabled={!podeResponder||!!anexoAtual?.desatualizado||(!texto.trim()&&!anexoAtual)}>{anexoAtual ? `Enviar ${anexoAtual.tipo === 'IMAGEM' ? 'foto' : 'vídeo'}` : 'Enviar resposta'}</button></form>
           <dialog ref={dialogoEncerrar} className={styles.dialogo} aria-labelledby="encerrar-titulo" aria-describedby="encerrar-texto">
             <h2 id="encerrar-titulo">Encerrar atendimento?</h2>
             <p id="encerrar-texto">A conversa será marcada como encerrada e as respostas pendentes serão canceladas. O histórico será mantido.</p>

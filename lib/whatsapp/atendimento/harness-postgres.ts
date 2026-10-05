@@ -6,6 +6,7 @@ import { carregarComponente } from "../../../components/admin/teste-componente.t
 import * as core from "./core.ts";
 import * as prontas from "./prontas.ts";
 import * as prontasLink from "./prontas-link.ts";
+import * as transporte from "./transporte.ts";
 import * as mappers from "../../clientes/repositories/mappers.ts";
 import * as normalizers from "../../clientes/repositories/normalizers.ts";
 import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
@@ -19,6 +20,8 @@ import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
  * lib/autenticacao/usuarios.ts cria usuário (invariante de lib/autenticacao/plataforma.test.ts).
  */
 export const cod = (p: string) => `${p}${randomBytes(4).toString("hex")}`;
+/** Transporte real só para montar o conteúdo da linha (066); o envio de rede fica bloqueado (a porta `enviar` é simulada). */
+export const transporteSemRede = { ...transporte, enviarMensagem: async () => { throw new Error("rede proibida no harness"); } };
 
 export async function withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
   const c = await conectarDescartavel({ travar: false });
@@ -44,7 +47,7 @@ export function carregarAtendimento(empresaPiloto: string, ambiente = "staging")
     "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "./configuracao.ts": configuracao, "./core.ts": core,
   }).modulo as typeof import("./service.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede,
   }).modulo as typeof import("./worker.ts");
   // Repositório REAL de clientes (mesma consulta da aplicação), com a conexão da transação.
   const clientes = carregarComponente("lib/clientes/repositories/cliente.repository.ts", {

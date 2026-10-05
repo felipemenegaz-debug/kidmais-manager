@@ -8,7 +8,11 @@ import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { estadoIaAtendimento } from '@/app/api/admin/inteligencia/whatsapp/modelo';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-const controle = z.object({ acao: z.enum(['assumir','retomar','encerrar','enviar']), conversaId: z.uuid(), versao: z.number().int().nonnegative(), texto: z.string().trim().min(1).max(4000).optional() }).strict();
+// prontaMidiaId + prontaVersao: foto/vídeo de uma mensagem pronta na versão vista na prévia (só "enviar"; os dois
+// juntos). Não há campo de URL: a mídia vem do banco, e o envio é recusado se a pronta mudou depois da prévia.
+const controle = z.object({ acao: z.enum(['assumir','retomar','encerrar','enviar']), conversaId: z.uuid(), versao: z.number().int().nonnegative(), texto: z.string().trim().min(1).max(4000).optional(), prontaMidiaId: z.uuid().optional(), prontaVersao: z.number().int().nonnegative().optional() }).strict()
+  .refine(p => !p.prontaMidiaId || p.acao === 'enviar', 'Mídia só no envio.')
+  .refine(p => (p.prontaMidiaId === undefined) === (p.prontaVersao === undefined), 'A mídia vai com a versão revisada na prévia.');
 const resposta = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 function erro(error: unknown) {
   if (isClienteServiceError(error) || error instanceof PacoteAdminError) return resposta({ok:false,erro:error.message,codigo:error.code},error.httpStatus);

@@ -8,13 +8,17 @@ import type { Conversa } from './service.ts';
 const agora = new Date();
 const base: Conversa = { id: 'c', empresa_id: 'e', ambiente: 'staging', contato: '5561999999999', estado: 'IA', responsavel_id: null, nao_contatar: false, versao: 1, ultima_entrada_em: agora.toISOString(), interesse: { data: null, convidados: null } };
 const entrada = (texto: string | null, id = 'evento-1') => ({ id, app: 'KidmaisManager', source: '5561999999999', texto, timestamp: agora.getTime() });
-type Opcoes = { empresasAtivas?: number; tenantRecusado?: boolean; permitido?: boolean; ativo?: boolean; config?: unknown; conversa?: Partial<Conversa>; duplicada?: boolean; enviando?: boolean; papel?: string; empresaAtiva?: boolean; canceladas?: { entradas: number; saidas: number }; nomePerfil?: boolean; linhas?: Record<string, unknown>[] };
+// midia: a 066 está aplicada; prontaMidia: linha devolvida pela busca da mensagem pronta (null = não achou; versão "3"
+// e ativa por padrão; o pg devolve bigint como texto).
+type Opcoes = { empresasAtivas?: number; tenantRecusado?: boolean; permitido?: boolean; ativo?: boolean; config?: unknown; conversa?: Partial<Conversa>; duplicada?: boolean; enviando?: boolean; papel?: string; empresaAtiva?: boolean; canceladas?: { entradas: number; saidas: number }; nomePerfil?: boolean; linhas?: Record<string, unknown>[]; midia?: boolean; prontaMidia?: { tipo: string; midia_url: string | null; versao?: string; ativa?: boolean } | null };
 function carregar(op: Opcoes = {}) {
   const comandos: { sql: string; args: unknown[] }[] = [];
   const conversa = { ...base, ...op.conversa };
   const query = async (sql: string, args: unknown[] = []) => {
     comandos.push({ sql, args });
+    if (sql.includes("attname='midia_tipo'")) return { rows: [{ existe: op.midia ?? false }] };
     if (sql.includes('FROM pg_attribute')) return { rows: [{ existe: op.nomePerfil ?? false }] };
+    if (sql.includes('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1')) return { rows: op.prontaMidia ? [{ versao: '3', ativa: true, ...op.prontaMidia }] : [] };
     if (sql.includes('FROM whatsapp_atendimento_conversas c')) return { rows: op.linhas ?? [] };
     if (sql.includes('FROM memberships m JOIN empresas')) return { rows: [{ n: String(op.empresasAtivas ?? 1) }] };
     if (sql.includes('FROM empresas')) return { rows: op.empresaAtiva === false ? [] : [{ id: 'e' }] };
@@ -331,4 +335,62 @@ test('empresa ativa: sem escolha explícita, recusa do tenant (como faz o painel
   const explicita = carregar({ tenantRecusado: true, empresasAtivas: 2 });
   await assert.rejects(explicita.modulo.listarAtendimento({ usuario_id: 'u', papel: 'REPRESENTANTE_AUTORIZADO', id: 's', empresa_ativa_id: 'e' } as never), /ATENDIMENTO_SEM_ACESSO/);
   assert.equal(explicita.comandos.length, 0);
+});
+
+// 066: foto/vídeo no envio do atendente. A URL vem só da mensagem pronta da empresa; a tela manda o id e a legenda.
+test('066: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente comprovados; legenda opcional; nada de URL da tela', async () => {
+  const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+  const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
+  const ok = carregar({ conversa: assumida, midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/salgados.jpg' } });
+  await ok.modulo.controlarAtendimento(sessao, { acao: 'enviar', conversaId: 'c', versao: 1, prontaMidiaId: P, prontaVersao: 3 });
+  const busca = ok.sqls('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1')[0];
+  assert.deepEqual(busca.args, [P, 'e', 'staging']); assert.match(busca.sql, /FOR SHARE$/, 'alteração em andamento termina antes da leitura');
+  const ins = ok.sqls('INSERT INTO whatsapp_atendimento_mensagens(')[0];
+  assert.match(ins.sql, /midia_tipo,midia_url,midia_pronta_id,midia_pronta_versao/);
+  assert.deepEqual(ins.args, ['c', 'e', 'staging', null, 2, 'u', 'IMAGEM', 'https://cdn.exemplo.test/salgados.jpg', P, 3], 'origem gravada: a pronta e a versão revisada');
+  const legenda = carregar({ conversa: assumida, midia: true, prontaMidia: { tipo: 'VIDEO', midia_url: 'https://cdn.exemplo.test/tour.mp4' } });
+  await legenda.modulo.controlarAtendimento(sessao, { acao: 'enviar', conversaId: 'c', versao: 1, prontaMidiaId: P, prontaVersao: 3, texto: 'Tour pelo salão' });
+  assert.deepEqual(legenda.sqls('INSERT INTO whatsapp_atendimento_mensagens(')[0].args.slice(3), ['Tour pelo salão', 2, 'u', 'VIDEO', 'https://cdn.exemplo.test/tour.mp4', P, 3]);
+});
+// Entre a prévia e o envio: a pronta mudou (versão), foi arquivada ou o pedido veio sem a versão revisada → recusa,
+// sem gravar nem trocar a mídia em silêncio. Pronta que nunca foi foto/vídeo (mesma versão) continua "não encontrada".
+test('066: envio preso à versão da prévia: pronta alterada, arquivada ou sem versão recusa; nada gravado nem trocado', async () => {
+  const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+  const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
+  const foto = { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/salgados-novo.jpg' };
+  for (const [pronta, prontaVersao, erro, rotulo] of [
+    [{ ...foto, versao: '4' }, 3, /ATENDIMENTO_PRONTA_MIDIA_ALTERADA/, 'editada depois da prévia (URL nova)'],
+    [{ ...foto, versao: '4', ativa: false }, 3, /ATENDIMENTO_PRONTA_MIDIA_ALTERADA/, 'arquivada depois da prévia'],
+    [{ tipo: 'TEXTO', midia_url: null, versao: '4' }, 3, /ATENDIMENTO_PRONTA_MIDIA_ALTERADA/, 'virou texto depois da prévia'],
+    [{ tipo: 'TEXTO', midia_url: null }, 3, /ATENDIMENTO_PRONTA_NAO_ENCONTRADA/, 'nunca foi foto/vídeo'],
+    [foto, undefined, /ATENDIMENTO_PRONTA_MIDIA_ALTERADA/, 'pedido sem a versão revisada'],
+  ] as const) {
+    const c = carregar({ conversa: assumida, midia: true, prontaMidia: pronta });
+    await assert.rejects(c.modulo.controlarAtendimento(sessao, { acao: 'enviar', conversaId: 'c', versao: 1, prontaMidiaId: P, prontaVersao }), erro, rotulo);
+    assert.equal(c.sqls('INSERT INTO whatsapp_atendimento_mensagens(').length, 0, rotulo + ': nada gravado');
+    assert.equal(c.sqls('UPDATE whatsapp_atendimento_conversas').length, 0, rotulo + ': conversa intacta');
+    if (prontaVersao === undefined) assert.equal(c.sqls('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1').length, 0, 'sem versão a mídia nem é lida');
+  }
+});
+test('066: sem a 066, pronta inexistente/de outra empresa ou legenda longa: recusa e nada é gravado', async () => {
+  const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+  const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
+  for (const [op, erro, texto] of [[{ midia: false }, /ATENDIMENTO_MIDIA_INDISPONIVEL/, undefined], [{ midia: true, prontaMidia: null }, /ATENDIMENTO_PRONTA_NAO_ENCONTRADA/, undefined], [{ midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://x.exemplo.test/a.jpg' } }, /ATENDIMENTO_LEGENDA_LONGA/, 'a'.repeat(1025)]] as const) {
+    const c = carregar({ conversa: assumida, ...op });
+    await assert.rejects(c.modulo.controlarAtendimento(sessao, { acao: 'enviar', conversaId: 'c', versao: 1, prontaMidiaId: P, prontaVersao: 3, texto }), erro);
+    assert.equal(c.sqls('INSERT INTO whatsapp_atendimento_mensagens(').length, 0);
+    assert.equal(c.sqls('UPDATE whatsapp_atendimento_conversas').length, 0);
+  }
+});
+test('066: PARAR, janela vencida, conversa não assumida e piloto desligado barram a foto antes de ler a mídia', async () => {
+  const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+  const vencida = new Date(agora.getTime() - 25 * 60 * 60 * 1000).toISOString();
+  const pronta = { midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/s.jpg' } };
+  for (const [op, erro] of [[{ conversa: { estado: 'HUMANO' as const, responsavel_id: 'u', nao_contatar: true } }, /ATENDIMENTO_CONTATO_BLOQUEADO/], [{ conversa: { estado: 'HUMANO' as const, responsavel_id: 'u', ultima_entrada_em: vencida } }, /ATENDIMENTO_JANELA_EXPIRADA/],
+    [{ conversa: { estado: 'HUMANO' as const, responsavel_id: 'outro' } }, /ATENDIMENTO_ASSUMA_ANTES_DE_ENVIAR/], [{ ativo: false, conversa: { estado: 'HUMANO' as const, responsavel_id: 'u' } }, /ATENDIMENTO_AUTOMACAO_DESLIGADA/]] as const) {
+    const c = carregar({ ...pronta, ...op });
+    await assert.rejects(c.modulo.controlarAtendimento(sessao, { acao: 'enviar', conversaId: 'c', versao: 1, prontaMidiaId: P, prontaVersao: 3 }), erro);
+    assert.equal(c.sqls('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1').length, 0, 'a mídia nem é lida');
+    assert.equal(c.sqls('INSERT INTO whatsapp_atendimento_mensagens(').length, 0);
+  }
 });

@@ -4,7 +4,7 @@ import { categorias, comporRascunho, filtrarProntas, linkSeguro, prontaEntradaSc
 import { EXPLICACAO_SEM_LINK, resolverLinkFechamento, variantesTelefone, type PortasLinkFechamento } from './prontas-link.ts';
 
 const base = { titulo: 'Tabela 2027', categoria: 'Comercial', tipo: 'TEXTO' as const, texto: 'Segue a tabela.', link: null, atalho: null };
-const p = (x: Partial<Pronta>): Pronta => ({ id: crypto.randomUUID(), titulo: 'T', categoria: 'Geral', tipo: 'TEXTO', texto: 'x', link: null, atalho: null, versao: 0, atualizada_em: '', ...x });
+const p = (x: Partial<Pronta>): Pronta => ({ id: crypto.randomUUID(), titulo: 'T', categoria: 'Geral', tipo: 'TEXTO', texto: 'x', link: null, atalho: null, midia_url: null, versao: 0, atualizada_em: '', ...x });
 
 test('cadastro: texto sem link; link só https completo; individual nunca digitado', () => {
   assert.equal(prontaEntradaSchema.safeParse(base).success, true);

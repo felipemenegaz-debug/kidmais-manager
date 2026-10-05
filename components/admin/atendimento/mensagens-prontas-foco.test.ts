@@ -9,7 +9,7 @@ import * as prontas from '../../../lib/whatsapp/atendimento/prontas.ts';
 // cada elemento com `ref` recebe um nó falso que registra quem recebeu o foco.
 const A = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a', B = '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b';
 const IND = { id: '1d1d1d1d-1d1d-4d1d-8d1d-1d1d1d1d1d1d', titulo: 'Contrato para assinatura', categoria: 'Comercial', tipo: 'LINK_FECHAMENTO_INDIVIDUAL', texto: 'Seu contrato:', link: null, atalho: 'DISPONIBILIDADE_FECHAMENTO', versao: 0, atualizada_em: '' };
-const TXT = { id: '2e2e2e2e-2e2e-4e2e-8e2e-2e2e2e2e2e2e', titulo: 'Endereço', categoria: 'Informações', tipo: 'TEXTO', texto: 'Rua das Festas, 100.', link: null, atalho: null, versao: 0, atualizada_em: '' };
+const TXT = { id: '2e2e2e2e-2e2e-4e2e-8e2e-2e2e2e2e2e2e', titulo: 'Como chegar', categoria: 'Informações', tipo: 'TEXTO', texto: 'Rua das Festas, 100.', link: null, atalho: null, versao: 0, atualizada_em: '' };
 
 /** Liga os refs da árvore a nós falsos; `focos` recebe o nome do nó a cada focus(). */
 function ligarRefs(arvore: unknown, focos: string[]) {
@@ -52,9 +52,9 @@ test('preparar prévia: botão não é desabilitado durante o pedido e a prévia
   let t = await m.render(A);
   await clicar(achar(t, 'button', 'Mensagens prontas'));
   t = await m.render(A);
-  await clicar(achar(t, 'button', /Endereço/));
+  await clicar(achar(t, 'button', /Como chegar/));
   t = await m.render(A);
-  const item = achar(t, 'button', /Endereço/);
+  const item = achar(t, 'button', /Como chegar/);
   assert.notEqual(item.props.disabled, true, 'disabled jogaria o foco para o topo da página');
   assert.equal(item.props['aria-disabled'], true, 'ocupado é anunciado sem tirar o foco');
   assert.equal(achar(t, 'button', 'Disponibilidade / fechamento').props.disabled, false);
@@ -91,14 +91,14 @@ test('descartar prévia devolve o foco ao item que a originou', async () => {
   let t = await m.render(A);
   await clicar(achar(t, 'button', 'Mensagens prontas'));
   t = await m.render(A);
-  await clicar(achar(t, 'button', /Endereço/));
+  await clicar(achar(t, 'button', /Como chegar/));
   m.pendentes[0].liberar({ titulo: TXT.titulo, texto: TXT.texto, linkIndividual: null, aviso: null });
   await tique(); await tique();
   t = await m.render(A);
   m.focos.length = 0;
   await clicar(achar(t, 'button', 'Descartar prévia'));
   assert.equal(m.focos.length, 1);
-  assert.match(m.focos[0], /^button:EndereçoInformações · Texto$/, 'foco no item "Endereço"');
+  assert.match(m.focos[0], /^button:Como chegarInformações · Texto$/, 'foco no item "Como chegar"');
   t = await m.render(A);
   assert.equal(elementos(t).find(e => e.type === 'textarea'), undefined);
 });
@@ -142,21 +142,21 @@ test('cadastro: Nova → Título; Cancelar → Nova; Editar → Título; Salvar 
   t = await m.render();
   assert.equal(m.focos.at(-1), 'button:Nova mensagem pronta', 'cancelar volta a "Nova mensagem pronta"');
 
-  await clicar(achar(t, 'button', /^Editar Endereço$/));
+  await clicar(achar(t, 'button', /^Editar Como chegar$/));
   t = await m.render();
   assert.ok(titulo(m.focos), 'abrir a edição foca o Título');
 
   (achar(t, 'form').props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
   await tique(); await tique(); await new Promise(r => setTimeout(r, 5));
   t = await m.render();
-  assert.equal(m.focos.at(-1), 'button:Editar Endereço', 'salvar volta ao "Editar" do item salvo');
+  assert.equal(m.focos.at(-1), 'button:Editar Como chegar', 'salvar volta ao "Editar" do item salvo');
   assert.ok(elementos(t).some(e => e.props.role === 'status' && texto(e) === 'Mensagem pronta salva.'));
 
-  await clicar(achar(t, 'button', /^Remover Endereço$/));
+  await clicar(achar(t, 'button', /^Remover Como chegar$/));
   await tique(); await new Promise(r => setTimeout(r, 5));
   t = await m.render();
   assert.equal(m.focos.at(-1), 'button:Nova mensagem pronta', 'arquivar volta a "Nova mensagem pronta"');
-  assert.ok(!elementos(t).some(e => /Editar Endereço/.test(texto(e))), 'o item arquivado saiu da lista');
+  assert.ok(!elementos(t).some(e => /Editar Como chegar/.test(texto(e))), 'o item arquivado saiu da lista');
   assert.deepEqual(m.chamadas, ['salvar', 'arquivar']);
 });
 

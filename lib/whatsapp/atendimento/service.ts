@@ -5,7 +5,7 @@ import { atendimentoAtivo, ambienteAtendimento, contatoPermitido, empresaPiloto,
 import { configuracaoSchema, comandoDireto, conferirEmpresaAtiva, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 
 export type Conversa = { id: string; empresa_id: string; ambiente: string; contato: string; estado: 'IA' | 'HUMANO' | 'AGUARDANDO_HUMANO' | 'ENCERRADA'; responsavel_id: string | null; nao_contatar: boolean; versao: number; ultima_entrada_em: string; atualizada_em?: string; interesse: { data: string | null; convidados: number | null } };
-export type Mensagem = { id: string; conversa_id: string; empresa_id: string; ambiente: string; origem_id: string | null; autor_usuario_id: string | null; texto: string | null; direcao: string; estado: string; versao_conversa: number; criada_em: string };
+export type Mensagem = { id: string; conversa_id: string; empresa_id: string; ambiente: string; origem_id: string | null; autor_usuario_id: string | null; texto: string | null; direcao: string; estado: string; versao_conversa: number; criada_em: string; midia_tipo?: 'IMAGEM' | 'VIDEO' | null; midia_url?: string | null };
 /**
  * Linha da tela de Atendimento (só para quem passa por acessoAtendimento: ADMINISTRATIVO ou REPRESENTANTE da empresa
  * piloto comprovada). Leva o número completo, o vínculo com o cadastro DA EMPRESA (sem escolher entre vários) e o nome
@@ -22,7 +22,31 @@ async function temNomePerfil(tx: DbExecutor) {
   const r = await tx.query<{ existe: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.whatsapp_atendimento_conversas') AND attname='nome_perfil' AND NOT attisdropped) AS existe`);
   return !!r.rows[0]?.existe;
 }
-export type MensagemLista = Pick<Mensagem, 'id' | 'conversa_id' | 'direcao' | 'texto' | 'estado' | 'criada_em'> & { humana: boolean };
+/**
+ * Fotos e vídeos chegam com a migration 066 (colunas de mídia em mensagens e mensagens prontas). Sem ela o atendimento
+ * segue só com texto e a biblioteca oferece mídia como indisponível. Consulta de catálogo a cada uso, sem cache.
+ */
+export async function temMidia(tx: DbExecutor) {
+  const r = await tx.query<{ existe: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.whatsapp_atendimento_mensagens') AND attname='midia_tipo' AND NOT attisdropped)
+    AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.whatsapp_atendimento_mensagens_prontas') AND attname='midia_url' AND NOT attisdropped) AS existe`);
+  return !!r.rows[0]?.existe;
+}
+/**
+ * Mídia de uma mensagem pronta DESTA empresa e ambiente, na VERSÃO que o atendente viu na prévia: a única origem de URL
+ * de mídia no envio. Pronta alterada ou arquivada depois da prévia: recusa (nada é gravado nem enviado; a pessoa revisa
+ * de novo) — a mídia nunca é trocada em silêncio. FOR SHARE: uma alteração em andamento termina antes desta leitura (e
+ * é vista); a leitura e a cópia para a mensagem são da mesma versão.
+ */
+async function midiaDaPronta(tx: DbExecutor, empresa: string, ambiente: string, prontaId: string, versao: number) {
+  if (!(await temMidia(tx))) throw new Error('ATENDIMENTO_MIDIA_INDISPONIVEL');
+  const r = (await tx.query<{ tipo: string; midia_url: string | null; versao: string; ativa: boolean }>('SELECT tipo,midia_url,versao,ativa FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR SHARE', [prontaId, empresa, ambiente])).rows[0];
+  if (!r) throw new Error('ATENDIMENTO_PRONTA_NAO_ENCONTRADA');
+  if (Number(r.versao) !== versao || !r.ativa) throw new Error('ATENDIMENTO_PRONTA_MIDIA_ALTERADA');
+  if ((r.tipo !== 'IMAGEM' && r.tipo !== 'VIDEO') || !r.midia_url) throw new Error('ATENDIMENTO_PRONTA_NAO_ENCONTRADA');
+  return { tipo: r.tipo as 'IMAGEM' | 'VIDEO', midia_url: r.midia_url, versao };
+}
+export const LIMITE_LEGENDA_ENVIO = 1024;
+export type MensagemLista = Pick<Mensagem, 'id' | 'conversa_id' | 'direcao' | 'texto' | 'estado' | 'criada_em'> & { humana: boolean; midia_tipo: 'IMAGEM' | 'VIDEO' | null; midia_url: string | null };
 /** Situação do canal neste ambiente, em partes separadas: receber, responder e a configuração da empresa. */
 export type EstadoCanal = { ambiente: string; receptor: boolean; recepcao: boolean; envio: boolean };
 /**
@@ -146,13 +170,19 @@ export async function listarAtendimento(sessao: SessaoParaTenant, conversaId?: s
       CROSS JOIN LATERAL (SELECT count(*)::int AS clientes, CASE WHEN count(*)=1 THEN max(cl.nome_completo) END AS cliente_nome FROM clientes cl
         WHERE cl.empresa_id=c.empresa_id AND cl.status<>'MESCLADO' AND (cl.telefone IN (c.contato,v.sem55) OR cl.whatsapp IN (c.contato,v.sem55))) cad
       WHERE c.empresa_id=$1 AND c.ambiente=$2 ORDER BY c.atualizada_em DESC LIMIT 100`, [empresa, ambiente])).rows;
-    const mensagens = conversaId ? (await tx.query<MensagemLista>('SELECT id,conversa_id,direcao,texto,estado,criada_em,autor_usuario_id IS NOT NULL AS humana FROM whatsapp_atendimento_mensagens WHERE empresa_id=$1 AND ambiente=$2 AND conversa_id=$3 ORDER BY criada_em DESC,id DESC LIMIT 100', [empresa, ambiente, conversaId])).rows.reverse() : [];
+    const midia = await temMidia(tx);
+    const mensagens = conversaId ? (await tx.query<MensagemLista>(`SELECT id,conversa_id,direcao,texto,estado,criada_em,autor_usuario_id IS NOT NULL AS humana,${midia ? 'midia_tipo,midia_url' : 'NULL::text AS midia_tipo,NULL::text AS midia_url'} FROM whatsapp_atendimento_mensagens WHERE empresa_id=$1 AND ambiente=$2 AND conversa_id=$3 ORDER BY criada_em DESC,id DESC LIMIT 100`, [empresa, ambiente, conversaId])).rows.reverse() : [];
     const canal: EstadoCanal = { ambiente, receptor: receptorDoNumero(), recepcao: recepcaoAtiva(), envio: atendimentoAtivo() };
     const lista: ConversaLista[] = conversas.map(({ clientes, cliente_nome, ...c }) => ({ ...c, versao: Number(c.versao), cadastro: situacaoCadastro(Number(clientes ?? 0), cliente_nome) }));
     return { conversas: lista, mensagens, usuarioId: sessao.usuario_id, configuracao: await configuracao(tx, empresa), automacaoDisponivel: atendimentoAtivo(), canal, podeConfigurar: papel === 'REPRESENTANTE_AUTORIZADO' };
   });
 }
-export async function controlarAtendimento(sessao: SessaoParaTenant, pedido: { acao: 'assumir' | 'retomar' | 'encerrar' | 'enviar'; conversaId: string; texto?: string; versao: number }) {
+/**
+ * `prontaMidiaId` + `prontaVersao` (só em "enviar"): foto/vídeo de uma mensagem pronta da empresa, na versão vista na
+ * prévia. A URL é lida do banco aqui; a tela manda só o id, a versão e a legenda (texto, opcional, até 1024). A saída
+ * guarda a origem (pronta e versão). Janela de 24 h, PARAR, responsável e chaves valem igual.
+ */
+export async function controlarAtendimento(sessao: SessaoParaTenant, pedido: { acao: 'assumir' | 'retomar' | 'encerrar' | 'enviar'; conversaId: string; texto?: string; versao: number; prontaMidiaId?: string; prontaVersao?: number }) {
   return acessoAtendimento(sessao, async (tx, empresa) => {
     const ambiente = ambienteAtendimento();
     const conversa = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE', [pedido.conversaId, empresa, ambiente])).rows[0];
@@ -175,9 +205,15 @@ export async function controlarAtendimento(sessao: SessaoParaTenant, pedido: { a
     }
     if (pedido.acao === 'enviar') {
       if (!atendimentoAtivo() || !(await configuracao(tx,empresa))?.ativo) throw new Error('ATENDIMENTO_AUTOMACAO_DESLIGADA');
-      if (!pedido.texto || conversa.estado !== 'HUMANO' || conversa.responsavel_id !== sessao.usuario_id) throw new Error('ATENDIMENTO_ASSUMA_ANTES_DE_ENVIAR');
+      if ((!pedido.texto && !pedido.prontaMidiaId) || conversa.estado !== 'HUMANO' || conversa.responsavel_id !== sessao.usuario_id) throw new Error('ATENDIMENTO_ASSUMA_ANTES_DE_ENVIAR');
       if (!janelaAberta(new Date(conversa.ultima_entrada_em), new Date())) throw new Error('ATENDIMENTO_JANELA_EXPIRADA');
-      await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,direcao,texto,estado,versao_conversa,autor_usuario_id) VALUES($1,$2,$3,'SAIDA',$4,'PENDENTE',$5,$6)`, [conversa.id, empresa, ambiente, pedido.texto, Number(conversa.versao) + 1,sessao.usuario_id]);
+      if (pedido.prontaMidiaId) {
+        // Sem a versão revisada não há como provar que a mídia é a da prévia: recusa como alterada (revisar de novo).
+        if (pedido.prontaVersao === undefined) throw new Error('ATENDIMENTO_PRONTA_MIDIA_ALTERADA');
+        if (pedido.texto && pedido.texto.length > LIMITE_LEGENDA_ENVIO) throw new Error('ATENDIMENTO_LEGENDA_LONGA');
+        const midia = await midiaDaPronta(tx, empresa, ambiente, pedido.prontaMidiaId, pedido.prontaVersao);
+        await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,direcao,texto,estado,versao_conversa,autor_usuario_id,midia_tipo,midia_url,midia_pronta_id,midia_pronta_versao) VALUES($1,$2,$3,'SAIDA',$4,'PENDENTE',$5,$6,$7,$8,$9,$10)`, [conversa.id, empresa, ambiente, pedido.texto || null, Number(conversa.versao) + 1, sessao.usuario_id, midia.tipo, midia.midia_url, pedido.prontaMidiaId, midia.versao]);
+      } else await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,direcao,texto,estado,versao_conversa,autor_usuario_id) VALUES($1,$2,$3,'SAIDA',$4,'PENDENTE',$5,$6)`, [conversa.id, empresa, ambiente, pedido.texto, Number(conversa.versao) + 1,sessao.usuario_id]);
     }
     const estado = pedido.acao === 'retomar' ? 'IA' : pedido.acao === 'encerrar' ? 'ENCERRADA' : 'HUMANO';
     if (pedido.acao === 'retomar' && (!atendimentoAtivo() || !(await configuracao(tx, empresa))?.ativo)) throw new Error('ATENDIMENTO_AUTOMACAO_DESLIGADA');

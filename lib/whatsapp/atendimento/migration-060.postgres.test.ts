@@ -8,6 +8,8 @@ import type { DbExecutor } from "../../db/contracts.ts";
 import { executarNoTenant, type SessaoParaTenant } from "../../saas/provar-tenant.ts";
 import { carregarComponente } from "../../../components/admin/teste-componente.ts";
 import * as core from "./core.ts";
+import type { ConteudoSaida } from "./transporte.ts";
+import { transporteSemRede } from "./harness-postgres.ts";
 
 /**
  * Migration 060 (atendimento WhatsApp) no PostgreSQL descartável. Só roda pelo `check:v1:postgres`, com
@@ -71,7 +73,7 @@ function carregar(empresaPiloto: string) {
     "./core.ts": core,
   }).modulo as Servico;
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede,
   }).modulo as Worker;
   return { servico, worker };
 }
@@ -257,7 +259,7 @@ test("060: atendimento WhatsApp — isolamento, deduplicação, concorrência, t
     // 8f. Resposta publicada revogada: nenhum texto revogado chega ao provedor.
     const faq = (resposta: string | null) => ({ ativo: true, nome: "Empresa sintética A", perguntas: resposta ? [{ id: "endereco", pergunta: "Onde fica?", resposta }] : [] });
     const textosEnviados: string[] = [];
-    const registrando = (extra: Partial<Parameters<Worker["processarLote"]>[0]> = {}) => deps({ enviar: async (_c: string, texto: string) => { textosEnviados.push(texto); return cod("gs-"); }, interpretar: async () => ({ intencao: "DUVIDA" as const, perguntaId: "endereco", data: null, convidados: null }), ...extra });
+    const registrando = (extra: Partial<Parameters<Worker["processarLote"]>[0]> = {}) => deps({ enviar: async (_c: string, conteudo: ConteudoSaida) => { textosEnviados.push(conteudo.tipo === "TEXTO" ? conteudo.texto : `${conteudo.tipo}:${conteudo.url}`); return cod("gs-"); }, interpretar: async () => ({ intencao: "DUVIDA" as const, perguntaId: "endereco", data: null, convidados: null }), ...extra });
     await servico.salvarConfiguracao(representante, faq("Endereço antigo sintético."));
     //   a) corrigida DURANTE a chamada ao modelo: a saída usa o texto corrigido.
     await servico.receberEntrada(evento(110, "5561900000110", "Onde fica?"));

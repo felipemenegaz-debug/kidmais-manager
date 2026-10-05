@@ -2,8 +2,9 @@ import { withTransaction, db } from '../../db/postgres.ts';
 import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto } from './configuracao.ts';
 import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
 import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, type Conversa, type Mensagem } from './service.ts';
+import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 
-export type DependenciasWorker = { interpretar(empresa: string, texto: string, config: ConfiguracaoAtendimento): Promise<Interpretacao>; enviar(contato: string, texto: string): Promise<string> };
+export type DependenciasWorker = { interpretar(empresa: string, texto: string, config: ConfiguracaoAtendimento): Promise<Interpretacao>; enviar(contato: string, conteudo: ConteudoSaida): Promise<string> };
 /**
  * Saída parada na fila além deste prazo (automação, chave da IA ou empresa desligadas e religadas depois) não sai mais:
  * uma resposta de horas atrás chegaria fora de contexto. O atendente vê "Não enviada" e pode responder de novo.
@@ -120,7 +121,8 @@ export async function processarAtendimento(deps: DependenciasWorker) {
     if (!destino) return 'CANCELADA';
     // Daqui em diante não há transação nem trava abertas (rede). Assumir durante ENVIANDO é recusado pela API até o
     // resultado; alteração da configuração neste intervalo não cancela o envio já marcado.
-    const provedorId = await deps.enviar(destino, mensagem.texto ?? '');
+    // Foto/vídeo (066): tipo e URL vêm da própria linha (copiados da mensagem pronta no servidor); o texto é a legenda.
+    const provedorId = await deps.enviar(destino, conteudoDaMensagem(mensagem));
     await withTransaction(async tx => {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='SUBMETIDA',provedor_id=$2 WHERE id=$1 AND estado='ENVIANDO'", [mensagem.id, provedorId]);
       // Status que chegou antes do retorno do envio é aplicado agora e sai da tabela.

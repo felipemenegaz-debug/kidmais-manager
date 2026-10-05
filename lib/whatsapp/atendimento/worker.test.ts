@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { carregarComponente } from '../../../components/admin/teste-componente.ts';
 import * as core from './core.ts';
+import * as transporte from './transporte.ts';
 import type { Conversa, Mensagem } from './service.ts';
 
 const agora = new Date();
@@ -16,7 +17,8 @@ function carregar(query: (sql: string, args?: unknown[]) => Promise<{rows: unkno
     './core.ts':core,
     './service.ts':{configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);}},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
-    './transporte.ts':{enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
+    // Funções puras reais (montagem do conteúdo); a rede continua proibida.
+    './transporte.ts':{...transporte,enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
   }).modulo as {
     mensagemAindaValida(m:Mensagem,c:Conversa,agora?:Date):boolean;
     processarAtendimento(deps: {interpretar:()=>Promise<core.Interpretacao>;enviar:()=>Promise<string>}):Promise<string>;
@@ -339,4 +341,31 @@ test('configuração alterada depois da marcação ENVIANDO não retém o envio 
   assert.equal(envios,1);
   assert.equal(comandos.filter(sql=>sql.includes('c.atualizada_em > m.criada_em')).length,1,'revogação conferida uma vez, antes do POST');
   assert(comandos.some(sql=>sql.includes("SET estado='SUBMETIDA'")));
+});
+
+// 066: foto/vídeo do atendente saem pelo mesmo caminho (mesmas travas); o conteúdo vem da própria linha.
+const midia = {...mensagem,origem_id:null,autor_usuario_id:'u',texto:'Salgados da casa',midia_tipo:'IMAGEM' as const,midia_url:'https://cdn.exemplo.test/salgados.jpg'};
+function workerMidia(conv: Conversa, m: Mensagem = midia) {
+  return carregar(async(sql)=>{
+    if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
+    if(sql.includes('SELECT m.*')) return {rows:[m]};
+    if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conv]};
+    if(sql.includes('FROM usuarios_administrativos')) return {rows:[{id:'u'}]};
+    return {rows:[]};
+  });
+}
+test('066: foto do atendente vai ao transporte como conteúdo IMAGEM (URL e legenda da linha), uma única vez',async()=>{
+  const enviados: transporte.ConteudoSaida[]=[];
+  const r=await workerMidia({...conversa,estado:'HUMANO',responsavel_id:'u'}).processarAtendimento({interpretar:async()=>{throw Error('IA proibida');},enviar:async(_c:string,conteudo:transporte.ConteudoSaida)=>{enviados.push(conteudo);return 'gs-midia';}} as never);
+  assert.equal(r,'SUBMETIDA');
+  assert.deepEqual(enviados,[{tipo:'IMAGEM',url:'https://cdn.exemplo.test/salgados.jpg',legenda:'Salgados da casa'}]);
+});
+test('066: PARAR, janela de 24 h vencida e conversa fora do atendente cancelam a foto antes do provedor',async()=>{
+  const vencida=new Date(agora.getTime()-25*60*60*1000).toISOString();
+  for (const conv of [{...conversa,estado:'HUMANO' as const,responsavel_id:'u',nao_contatar:true},{...conversa,estado:'HUMANO' as const,responsavel_id:'u',ultima_entrada_em:vencida},{...conversa,estado:'HUMANO' as const,responsavel_id:'outro'},{...conversa,estado:'IA' as const}]) {
+    let envios=0;
+    const r=await workerMidia(conv).processarAtendimento({interpretar:async()=>{throw Error('IA proibida');},enviar:async()=>{envios++;return 'id';}});
+    assert.equal(r,'CANCELADA',JSON.stringify({nao_contatar:conv.nao_contatar,estado:conv.estado,responsavel:conv.responsavel_id}));
+    assert.equal(envios,0);
+  }
 });
