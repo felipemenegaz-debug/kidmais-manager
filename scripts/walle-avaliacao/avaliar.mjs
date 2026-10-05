@@ -54,14 +54,18 @@ function usoDeHoje() { const c = consumoDoDia(); return { tokens: c.tokens, usd:
 /** Teto desta execução: o autorizado menos o já usado hoje (e menos ainda, se pedido); nunca aumentado. */
 function orcamentoDaExecucao(mensagens) {
   const b = JSON.parse(IA_AUTORIZADA.AI_BUDGET_JSON);
-  const usado = simular ? { tokens: 0, usd: 0, emAberto: 0 } : usoDeHoje();
+  // Ensaio simulado: provedor falso, sem rede, NADA reservado nem gasto no livro; o teto é só o do processo (em memória).
+  // O uso REAL de hoje no livro é mostrado mesmo assim, para a mensagem nunca sugerir que o teto do dia está livre.
+  const real = usoDeHoje();
+  const usado = simular ? { tokens: 0, usd: 0, emAberto: 0 } : real;
   // O teto do livro é o mesmo autorizado; --teto-usd/--teto-tokens só reduzem.
   const usd = +Math.min(Math.min(b.porEmpresa.custoDiario, TETO.usd) - usado.usd, Number(opcao('--teto-usd', b.porEmpresa.custoDiario))).toFixed(6);
   const tokens = Math.floor(Math.min(Math.min(b.porEmpresa.tokensDiario, TETO.tokens) - usado.tokens, Number(opcao('--teto-tokens', b.porEmpresa.tokensDiario))));
   // Medido: ~900–1.050 tokens por mensagem; as chamadas são em sequência (uma reserva aberta por vez, ~1.500). Conta
   // conservadora: 1.200 por mensagem + 2.000 de folga. Rodada que não cabe inteira nem começa (sem medição pela metade).
   if (!(usd > 0) || tokens < mensagens * 1200 + 2000) { console.error(`Recusado: o teto de hoje não comporta esta rodada (usado hoje no livro único: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}, ${usado.emAberto} em aberto; restam ${Math.max(0, tokens)} tokens para ${mensagens} mensagens).`); process.exit(3); }
-  console.error(`Teto desta rodada: ${tokens} tokens e US$ ${usd} (usado hoje no livro único antes dela: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}, ${usado.emAberto} em aberto).`);
+  if (simular) console.error(`Ensaio SIMULADO (provedor falso local, sem rede): nada é reservado nem gasto no livro único; teto do ensaio, só em memória: ${tokens} tokens. Uso REAL de hoje no livro: ${real.tokens} tokens, US$ ${real.usd.toFixed(5)}, ${real.emAberto} em aberto (restam ${Math.max(0, TETO.tokens - real.tokens)} tokens para rodadas reais).`);
+  else console.error(`Teto desta rodada: ${tokens} tokens e US$ ${usd} (usado hoje no livro único antes dela: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}, ${usado.emAberto} em aberto).`);
   return JSON.stringify({ moeda: 'USD', porEmpresa: { tokensDiario: tokens, custoDiario: usd, tokensMensal: tokens, custoMensal: usd }, porCapacidade: { whatsapp_atendimento: { tokensDiario: tokens, custoDiario: usd } } });
 }
 
