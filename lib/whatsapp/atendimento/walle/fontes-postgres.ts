@@ -7,7 +7,7 @@ import { consultarDisponibilidadePeriodo } from '../../../disponibilidade/servic
 import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import type { FontesWallE, PeriodoAgenda, PrecoCalculado, ProntaAutorizada } from './resolver.ts';
-import type { Catalogos } from './tipos.ts';
+import type { Catalogos, EscopoAgendaConsultado } from './tipos.ts';
 
 /**
  * Fontes oficiais do Wall-e, sempre da EMPRESA da conversa (vinda do servidor, nunca do texto do cliente) e lidas na
@@ -25,11 +25,21 @@ async function unidades(ex: DbExecutor, empresaId: string) {
 async function unidadesAgenda(ex: DbExecutor, empresaId: string) {
   return (await agendaPorEscopoInstalada(ex)) ? (await unidadesDaEmpresa(ex, empresaId)).map((u) => u.id) : [];
 }
-/** Escopo da agenda: a unidade só entra quando tem agenda própria; senão a agenda da empresa inteira (conservador). */
+/**
+ * Escopo da consulta e o que ele É, para a resposta não atribuir à unidade o que veio de outra agenda:
+ *  - sem a 062: agenda única da instalação (GERAL);
+ *  - unidade pedida com agenda própria (habilitada): a unidade (UNIDADE);
+ *  - unidade pedida SEM agenda própria: a empresa inteira, todas as unidades (EMPRESA) — nunca a de outra unidade;
+ *  - sem unidade pedida: a única unidade com agenda, se houver só uma; senão a empresa inteira.
+ */
+export async function escopoDaConsulta(ex: DbExecutor, empresaId: string, unidade: string | null): Promise<{ escopo: EscopoAgenda; consultado: EscopoAgendaConsultado }> {
+  if (!(await agendaPorEscopoInstalada(ex))) return { escopo: { empresaId, estabelecimentoId: null }, consultado: { tipo: 'GERAL' } };
+  const agenda = (await unidadesDaEmpresa(ex, empresaId)).map((u) => u.id);
+  const alvo = unidade ? (agenda.includes(unidade) ? unidade : null) : agenda.length === 1 ? agenda[0] : null;
+  return alvo ? { escopo: { empresaId, estabelecimentoId: alvo }, consultado: { tipo: 'UNIDADE', unidadeId: alvo } } : { escopo: { empresaId, estabelecimentoId: null }, consultado: { tipo: 'EMPRESA' } };
+}
 async function escopo(ex: DbExecutor, empresaId: string, unidade: string | null): Promise<EscopoAgenda> {
-  const agenda = await unidadesAgenda(ex, empresaId);
-  if (unidade && agenda.includes(unidade)) return { empresaId, estabelecimentoId: unidade };
-  return { empresaId, estabelecimentoId: agenda.length === 1 ? agenda[0] : null };
+  return (await escopoDaConsulta(ex, empresaId, unidade)).escopo;
 }
 async function pacotesVigentes(ex: DbExecutor, empresaId: string) {
   return (await listarPacotesAdmin(ex, empresaId)).filter((p) => p.ativo && p.vigente && !p.arquivadoEm);
@@ -114,8 +124,9 @@ export function fontesPostgres(ex: DbExecutor, alvo: { empresaId: string; ambien
       }
     },
     async disponibilidade(data, unidade) {
-      const [dia] = await consultarDisponibilidadePeriodo(data, data, ex, undefined, await escopo(ex, empresaId, unidade));
-      return periodos(dia);
+      const { escopo: e, consultado } = await escopoDaConsulta(ex, empresaId, unidade);
+      const [dia] = await consultarDisponibilidadePeriodo(data, data, ex, undefined, e);
+      return { periodos: periodos(dia), escopo: consultado };
     },
     async alternativas(data, unidade, turno, quantas) {
       const inicio = data > alvo.hoje ? (somarDias(data, -7) > alvo.hoje ? somarDias(data, -7) : alvo.hoje) : alvo.hoje;

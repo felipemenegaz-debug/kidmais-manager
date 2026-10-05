@@ -5,10 +5,13 @@ import { ATALHOS, LIMITE_LEGENDA, TIPOS_066 as TIPOS, TIPOS_MIDIA } from './pron
 import { LIMITE_LEGENDA_ENVIO } from './service.ts';
 
 // Leitura estática dos arquivos da 066 (nenhum banco é acessado). A aplicação real exige autorização explícita.
-const up = readFileSync('database/migrations/20261005_066_whatsapp_prontas_midia.sql', 'utf8');
-const down = readFileSync('database/rollback/20261005_066_whatsapp_prontas_midia_down.sql', 'utf8');
-const post = readFileSync('database/checks/20261005_066_postcheck.sql', 'utf8');
-const postDown = readFileSync('database/checks/20261005_066_rollback_postcheck.sql', 'utf8');
+// Fim de linha normalizado: com core.autocrlf (checkout no Windows) os .sql chegam com CRLF; o conteúdo conferido é o
+// mesmo do repositório (LF), então as verificações valem igual nos dois checkouts.
+const ler = (arquivo: string) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
+const up = ler('database/migrations/20261005_066_whatsapp_prontas_midia.sql');
+const down = ler('database/rollback/20261005_066_whatsapp_prontas_midia_down.sql');
+const post = ler('database/checks/20261005_066_postcheck.sql');
+const postDown = ler('database/checks/20261005_066_rollback_postcheck.sql');
 const semComentarios = (sql: string) => sql.replace(/--.*$/gm, '');
 const lista = (sql: string, restricao: string) => [...(new RegExp(`${restricao} CHECK \\((\\w+) IN \\(([^)]*)\\)\\)`).exec(sql)?.[2] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1]);
 
@@ -35,7 +38,7 @@ test('origem da mídia: pronta + versão revisada, FK composta (mesma empresa/am
   assert.match(sql, /whatsapp_mensagens_midia_origem CHECK \(\(midia_tipo IS NULL\) = \(midia_pronta_id IS NULL\) AND \(midia_pronta_id IS NULL\) = \(midia_pronta_versao IS NULL\)\)/);
   assert.match(sql, /whatsapp_mensagens_midia_pronta_versao CHECK \(midia_pronta_versao >= 0\)/);
   // A proteção depende de o down da 064 continuar SEM cascade: com a FK, o DROP TABLE dele falha fechado.
-  const down064 = semComentarios(readFileSync('database/rollback/20261004_064_whatsapp_mensagens_prontas_down.sql', 'utf8'));
+  const down064 = semComentarios(ler('database/rollback/20261004_064_whatsapp_mensagens_prontas_down.sql'));
   assert.match(down064, /DROP TABLE whatsapp_atendimento_mensagens_prontas;/);
   assert.doesNotMatch(down064, /CASCADE/);
   assert.match(post, /FOREIGN KEY \(midia_pronta_id, empresa_id, ambiente\) REFERENCES whatsapp_atendimento_mensagens_prontas\(id, empresa_id, ambiente\)/, 'o postcheck confere a FK exata');

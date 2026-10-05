@@ -127,7 +127,7 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     assert.deepEqual(s1.map((s) => [s.estado, s.midia_tipo, s.ordem]), [["SUBMETIDA", null, 0], ["SUBMETIDA", "DOCUMENTO", 1]]);
     assert.equal(new Set(s1.map((s) => s.origem_grupo_id)).size, 1, "W1: um grupo por entrada");
     assert.ok(s1[1].fonte.fontes.some((f: { tipo: string; id: string; versao: number }) => f.tipo === "PRONTA" && f.id === tabela), "W1: fonte do PDF registrada com a versão");
-    assert.ok(s1[0].fonte.fontes.some((f: { tipo: string }) => f.tipo === "AGENDA"), "W1: fonte da agenda registrada");
+    assert.ok(s1[0].fonte.fontes.some((f: { tipo: string; escopo?: string; unidade?: string | null }) => f.tipo === "AGENDA" && f.escopo === "GERAL" && f.unidade === null), "W1: fonte da agenda registrada com o escopo real (sem a 062: agenda geral)");
     const cv1 = await conversa(c1);
     assert.equal(cv1.estado, "IA");
     assert.equal(cv1.contexto.enviados.length, 1);

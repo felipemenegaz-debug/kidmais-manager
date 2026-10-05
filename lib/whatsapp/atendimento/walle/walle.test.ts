@@ -5,7 +5,7 @@ import { mesclarContexto, lerContexto } from './contexto.ts';
 import { CLAUSULAS_POR_TEMA, clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
 import { entenderPorRegras, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
 import { resolverWallE, type FontesWallE, type PeriodoAgenda, type ProntaAutorizada } from './resolver.ts';
-import type { Catalogos, ContextoWallE, ResultadoWallE } from './tipos.ts';
+import type { Catalogos, ContextoWallE, EscopoAgendaConsultado, ResultadoWallE } from './tipos.ts';
 
 // Tudo sintético e em memória: nenhum banco, modelo ou provedor é acessado.
 const HOJE = '2026-10-05';
@@ -29,7 +29,7 @@ const PRONTAS: Record<string, ProntaAutorizada[]> = {
   CARDAPIO: [pronta({ id: 'p-cardapio-completa', titulo: 'Cardápio Completa', tipo: 'DOCUMENTO', finalidade: 'CARDAPIO', arquivoId: 'a-card', arquivoNome: 'cardapio-completa.pdf', pacoteCodigo: 'COMPLETA' })],
 };
 const periodo = (codigo: string, disponivel: boolean): PeriodoAgenda => (codigo === 'TURNO_1' ? { codigo, nome: 'Almoço', inicio: '11:00', fim: '15:00', disponivel } : { codigo, nome: 'Noite', inicio: '17:00', fim: '21:00', disponivel });
-type OpFontes = { link?: string | null; agendaFalha?: boolean; precoErro?: 'ACIMA_CAPACIDADE' | 'SOB_CONSULTA' };
+type OpFontes = { link?: string | null; agendaFalha?: boolean; precoErro?: 'ACIMA_CAPACIDADE' | 'SOB_CONSULTA'; escopo?: (unidade: string | null) => EscopoAgendaConsultado };
 function fontesFake(op: OpFontes = {}) {
   const chamadas: string[] = [];
   const fontes: FontesWallE = {
@@ -47,10 +47,11 @@ function fontesFake(op: OpFontes = {}) {
       if (op.precoErro) return { erro: op.precoErro, maximo: 60 };
       return { valor: codigo === 'COMPLETA' ? 7800 : 5200, convidadosFaturados: Math.max(convidados, 50), minimoAplicado: convidados < 50, desconto: null, tabela: { id: 't-2027', codigo: 'TABELA_2027', nome: 'Tabela 2027' } };
     },
-    async disponibilidade(data) {
-      chamadas.push(`agenda:${data}`);
+    async disponibilidade(data, unidade) {
+      chamadas.push(`agenda:${data}:${unidade ?? '-'}`);
       if (op.agendaFalha) throw new Error('AGENDA_NAO_CONFIGURADA');
-      return data === '2026-11-14' ? [periodo('TURNO_1', false), periodo('TURNO_2', false)] : data === '2026-11-28' ? [periodo('TURNO_1', true), periodo('TURNO_2', false)] : [periodo('TURNO_1', true), periodo('TURNO_2', true)];
+      const periodos = data === '2026-11-14' ? [periodo('TURNO_1', false), periodo('TURNO_2', false)] : data === '2026-11-28' ? [periodo('TURNO_1', true), periodo('TURNO_2', false)] : [periodo('TURNO_1', true), periodo('TURNO_2', true)];
+      return { periodos, escopo: op.escopo ? op.escopo(unidade) : { tipo: 'EMPRESA' } };
     },
     async alternativas(data, _u, turno) { chamadas.push(`alternativas:${data}:${turno}`); return [{ data: '2026-11-15', periodos: [periodo('TURNO_2', true)] }, { data: '2026-11-21', periodos: [periodo('TURNO_2', true)] }]; },
     async linkContratoProprio() { chamadas.push('link-contrato'); return op.link ?? null; },
@@ -291,4 +292,33 @@ test('sinais da triagem (JEV, sem modelo): reclamação, instrução embutida e 
   const crianca = await rodar('Criança de 5 anos paga?', { ...nada, pagamento: true });
   assert.equal(crianca.passagem, null);
   assert.match(crianca.saidas[0].texto!, /Cláusula 4/);
+});
+
+test('disponibilidade diz o escopo REAL da agenda: nunca atribui à unidade o que veio da empresa ou da agenda geral', async () => {
+  const comUnidades: ContextoWallE = { unidade: 'u-asa-sul' };
+  const fonteAgenda = (r: ResultadoWallE) => r.saidas.flatMap((s) => s.fontes).find((f) => f.tipo === 'AGENDA');
+  // Unidade pedida sem agenda própria: consulta da empresa (todas as unidades), dita assim, sem "na unidade Asa Sul".
+  const empresa = await conversa(['tem vaga dia 21/11/2026?'], { escopo: () => ({ tipo: 'EMPRESA' }) }, comUnidades);
+  assert.doesNotMatch(texto(empresa.ultima), /na unidade Asa Sul/);
+  assert.match(texto(empresa.ultima), /A agenda ainda não é separada por unidade: a consulta abaixo vale para todas as unidades da empresa, não só para a unidade Asa Sul\./);
+  assert.deepEqual([fonteAgenda(empresa.ultima)?.tipo === 'AGENDA' && fonteAgenda(empresa.ultima)], [{ tipo: 'AGENDA', data: '2026-11-21', escopo: 'EMPRESA', unidade: null, consultadoEm: (fonteAgenda(empresa.ultima) as { consultadoEm: string }).consultadoEm }]);
+  // Sem a 062 (agenda geral): idem, com "agenda geral".
+  const geral = await conversa(['tem vaga dia 21/11/2026?'], { escopo: () => ({ tipo: 'GERAL' }) }, comUnidades);
+  assert.match(texto(geral.ultima), /vale para a agenda geral, não só para a unidade Asa Sul/);
+  assert.equal((fonteAgenda(geral.ultima) as { escopo: string }).escopo, 'GERAL');
+  // Unidade com agenda própria: aí sim "na unidade Asa Sul", sem o aviso.
+  const unidade = await conversa(['tem vaga dia 21/11/2026?'], { escopo: (u) => ({ tipo: 'UNIDADE', unidadeId: u! }) }, comUnidades);
+  assert.match(texto(unidade.ultima), /21\/11\/2026 \(sábado\), na unidade Asa Sul, temos/);
+  assert.doesNotMatch(texto(unidade.ultima), /não é separada por unidade/);
+  assert.deepEqual([(fonteAgenda(unidade.ultima) as { escopo: string; unidade: string }).escopo, (fonteAgenda(unidade.ultima) as { unidade: string }).unidade], ['UNIDADE', 'u-asa-sul']);
+  // A única unidade com agenda é usada quando o cliente não disse a unidade: a resposta nomeia a unidade consultada.
+  const unica = await conversa(['tem vaga dia 21/11/2026?'], { escopo: () => ({ tipo: 'UNIDADE', unidadeId: 'u-aguas-claras' }) });
+  assert.match(texto(unica.ultima), /na unidade Águas Claras/);
+  // Sem unidade escolhida e agenda da empresa: nenhuma unidade citada e nenhum aviso.
+  const semUnidade = await conversa(['tem vaga dia 21/11/2026?']);
+  assert.doesNotMatch(texto(semUnidade.ultima), /unidade/);
+  // Alternativas no MESMO escopo e com a mesma fonte.
+  const ocupada = await conversa(['tem vaga dia 14/11/2026 à noite?'], { escopo: () => ({ tipo: 'EMPRESA' }) }, comUnidades);
+  const alternativas = ocupada.ultima.saidas.flatMap((s) => s.fontes).filter((f) => f.tipo === 'AGENDA' && f.data !== '2026-11-14');
+  assert.ok(alternativas.length && alternativas.every((f) => f.tipo === 'AGENDA' && f.escopo === 'EMPRESA' && f.unidade === null));
 });

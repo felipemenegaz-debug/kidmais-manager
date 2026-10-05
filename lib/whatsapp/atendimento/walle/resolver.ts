@@ -3,7 +3,7 @@ import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema } from './contrato-modelo.ts';
 import { dataCitadaInvalida, pedeIntencao, semAcento } from './entendimento.ts';
-import { NOME_MOTIVO, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
+import { NOME_MOTIVO, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
  * Resolver: cada intenção é respondida só com FONTES OFICIAIS lidas na hora (porta `FontesWallE`), em texto montado
@@ -25,7 +25,9 @@ export interface FontesWallE {
   pacotes(): Promise<PacoteResumo[]>;
   composicao(pacoteCodigo: string): Promise<Composicao | null>;
   preco(pacoteCodigo: string, data: string, turno: string, convidados: number): Promise<PrecoCalculado>;
-  disponibilidade(data: string, unidade: string | null): Promise<PeriodoAgenda[]>;
+  /** Períodos do dia e o escopo REAL consultado (a unidade pedida pode não ter agenda própria). */
+  disponibilidade(data: string, unidade: string | null): Promise<{ periodos: PeriodoAgenda[]; escopo: EscopoAgendaConsultado }>;
+  /** Datas próximas com período livre, no MESMO escopo da consulta principal. */
   alternativas(data: string, unidade: string | null, turno: string | null, quantas: number): Promise<{ data: string; periodos: PeriodoAgenda[] }[]>;
   linkContratoProprio(): Promise<string | null>;
 }
@@ -129,12 +131,17 @@ async function localizacao(e: Estado) {
 async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE') {
   if (!e.ctx.data) { perguntar(e, 'data', para); return null; }
   if ((e.catalogos.unidadesAgenda ?? []).length > 1 && !e.ctx.unidade) { perguntar(e, 'unidade', para); return null; }
-  let periodos: PeriodoAgenda[];
+  let periodos: PeriodoAgenda[], escopo: EscopoAgendaConsultado;
   const consultadoEm = new Date().toISOString();
-  try { periodos = await e.fontes.disponibilidade(e.ctx.data, e.ctx.unidade ?? null); }
+  try { ({ periodos, escopo } = await e.fontes.disponibilidade(e.ctx.data, e.ctx.unidade ?? null)); }
   catch { dizer(e, 'Não consegui consultar a agenda agora.'); passar(e, 'FALHA'); return null; }
-  const fonte: Fonte = { tipo: 'AGENDA', data: e.ctx.data, unidade: e.ctx.unidade ?? null, consultadoEm };
-  const dia = `${dataBr(e.ctx.data)} (${diaSemana(e.ctx.data)})${nomeUnidade(e.catalogos, e.ctx.unidade) ? `, na unidade ${nomeUnidade(e.catalogos, e.ctx.unidade)}` : ''}`;
+  // A resposta diz o escopo que FOI consultado: "na unidade X" só quando a agenda é da própria unidade. Unidade pedida
+  // sem agenda própria: a consulta é da empresa (todas as unidades) e a resposta diz isso, sem atribuir à unidade.
+  const unidadeConsultada = escopo.tipo === 'UNIDADE' ? escopo.unidadeId : null;
+  const fonte: Fonte = { tipo: 'AGENDA', data: e.ctx.data, escopo: escopo.tipo, unidade: unidadeConsultada, consultadoEm };
+  const nomeConsultada = unidadeConsultada ? nomeUnidade(e.catalogos, unidadeConsultada) ?? 'escolhida' : null;
+  const dia = `${dataBr(e.ctx.data)} (${diaSemana(e.ctx.data)})${nomeConsultada ? `, na unidade ${nomeConsultada}` : ''}`;
+  if (e.ctx.unidade && unidadeConsultada !== e.ctx.unidade) dizer(e, `A agenda ainda não é separada por unidade: a consulta abaixo vale para ${escopo.tipo === 'EMPRESA' ? 'todas as unidades da empresa' : 'a agenda geral'}, não só para a unidade ${nomeUnidade(e.catalogos, e.ctx.unidade) ?? 'escolhida'}.`, [fonte]);
   const doTurno = e.ctx.turno ? periodos.find((p) => p.codigo === e.ctx.turno) : null;
   const livres = periodos.filter((p) => p.disponivel);
   let disponivel: boolean, mesmoDia = false;
@@ -148,13 +155,13 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
     disponivel = false; dizer(e, `Consultei a agenda agora: não há horários de festa em ${dia}.`, [fonte]);
   } else {
     disponivel = livres.length > 0;
-    dizer(e, livres.length ? `Consultei a agenda agora: em ${dia} temos ${lista(livres.map((p) => `${p.nome.toLowerCase()} (${hora(p.inicio)} às ${hora(p.fim)})`))} disponível.` : `Consultei a agenda agora: ${dia} está sem horários livres.`, [fonte]);
+    dizer(e, livres.length ? `Consultei a agenda agora: em ${dia}, temos ${lista(livres.map((p) => `${p.nome.toLowerCase()} (${hora(p.inicio)} às ${hora(p.fim)})`))} disponível.` : `Consultei a agenda agora: ${dia} está sem horários livres.`, [fonte]);
     if (livres.length > 1 && !e.ctx.turno && para === 'CONTRATAR') perguntar(e, 'turno', para);
   }
   if (!disponivel && !mesmoDia) {
     try {
       const alt = await e.fontes.alternativas(e.ctx.data, e.ctx.unidade ?? null, e.ctx.turno ?? null, 3);
-      if (alt.length) dizer(e, `Datas próximas com horário livre: ${lista(alt.map((a) => `${dataBr(a.data)} (${diaSemana(a.data)}, ${lista(a.periodos.map((p) => p.nome.toLowerCase()))})`))}.`, alt.map((a) => ({ tipo: 'AGENDA', data: a.data, unidade: e.ctx.unidade ?? null, consultadoEm } as Fonte)));
+      if (alt.length) dizer(e, `Datas próximas com horário livre: ${lista(alt.map((a) => `${dataBr(a.data)} (${diaSemana(a.data)}, ${lista(a.periodos.map((p) => p.nome.toLowerCase()))})`))}.`, alt.map((a) => ({ tipo: 'AGENDA', data: a.data, escopo: escopo.tipo, unidade: unidadeConsultada, consultadoEm } as Fonte)));
     } catch { /* alternativas são opcionais: a resposta principal já foi dada */ }
   }
   dizer(e, 'A data só fica reservada com a contratação.');

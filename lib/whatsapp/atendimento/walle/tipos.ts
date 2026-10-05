@@ -70,10 +70,16 @@ export type ContextoWallE = {
   ultimoEntendimento?: Entendimento | null;
 };
 
+/**
+ * Escopo REAL da agenda consultada (062): a unidade só quando ela tem agenda própria (habilitada); EMPRESA = todas as
+ * unidades da empresa (sem agenda separada por unidade); GERAL = agenda única da instalação (sem a 062).
+ */
+export type EscopoAgendaConsultado = { tipo: 'UNIDADE'; unidadeId: string } | { tipo: 'EMPRESA' } | { tipo: 'GERAL' };
+
 /** Origem de cada fato da resposta (gravada em mensagens.fonte; interno). */
 export type Fonte =
   | { tipo: 'PRONTA'; id: string; versao: number; finalidade: string }
-  | { tipo: 'AGENDA'; data: string; unidade: string | null; consultadoEm: string }
+  | { tipo: 'AGENDA'; data: string; escopo: EscopoAgendaConsultado['tipo']; unidade: string | null; consultadoEm: string }
   | { tipo: 'PACOTE'; codigo: string; id: string }
   | { tipo: 'TABELA_PRECO'; id: string; codigo: string }
   | { tipo: 'CONTRATO_MODELO'; modelo: string; versao: number; clausula: number; sha256: string }
