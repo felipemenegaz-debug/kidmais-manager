@@ -131,8 +131,8 @@ test('correção: "na verdade serão 80" troca o valor e fica registrada', async
 test('pacotes: compara pelos cadastros e mostra o buffet de cada um, sem inventar', async () => {
   const { ultima } = await conversa(['Qual a diferença entre o Essencial e o Completa? O que vem no buffet?']);
   const t = texto(ultima);
-  assert.match(t, /• Essencial: até 60 convidados \(mínimo cobrado: 30\); 4 horas de festa; buffet com salgados/);
-  assert.match(t, /• Completa: até 100 convidados/);
+  assert.match(t, /• Essencial: de 30 a 60 convidados; 4 horas de festa; buffet com salgados/);
+  assert.match(t, /• Completa: de 50 a 100 convidados/);
   assert.match(t, /Buffet do Essencial:\n• Salgados \(escolha até 4\): Coxinha, Kibe, Esfirra/);
   assert.match(t, /Buffet do Completa:[\s\S]*Doces \(escolha de 2 a 3\): Brigadeiro, Beijinho/);
   assert.deepEqual(anexos(ultima), ['p-cardapio-completa']);
@@ -246,4 +246,27 @@ test('modelo de contrato: mapa de temas confere com o texto da versão vigente',
   assert.equal(modeloVigente('INEXISTENTE'), null);
   assert.deepEqual(clausulasDoTema('CONVIDADOS', null).map((c) => c.clausula.numero), [4]);
   assert.deepEqual(clausulasDoTema('CONVIDADOS', 'ESSENCIAL').map((c) => c.clausula.numero), [3, 4]);
+});
+
+test('conversa real (ensaio no banco da demonstração): complemento entre parênteses, correção confirmada, pendência sem insistir', async () => {
+  const cat: Catalogos = { ...catalogos, unidades: [{ id: 'u-asa-sul', nome: 'Asa Sul (demonstração)' }, { id: 'u-aguas-claras', nome: 'Águas Claras (demonstração)' }] };
+  assert.equal(entenderPorRegras('Asa Sul', cat, { pendente: { campos: ['unidade'], para: 'LOCALIZACAO' } }).entidades.unidade, 'u-asa-sul');
+  assert.equal(entenderPorRegras('Vocês fazem decoração? O tema é Frozen', cat).entidades.tema, 'Frozen');
+  // Data nova com a unidade pendente: é pergunta de data, não resposta à pendência.
+  assert.deepEqual(entenderPorRegras('E dia 21/11/2026?', cat, { pendente: { campos: ['unidade'], para: 'LOCALIZACAO' } }).intencoes.map((i) => i.tipo), ['DISPONIBILIDADE']);
+  const { rodadas } = await conversa(['Onde fica?', 'Queria para 60 convidados', 'Na verdade serão 80 convidados', 'tem estacionamento próprio?']);
+  assert.match(texto(rodadas[1]), /Anotei: 60 convidados\./);
+  assert.match(texto(rodadas[1]), /qual unidade/, 'a pendência volta uma vez');
+  assert.match(texto(rodadas[2]), /Anotei a correção: 80 convidados \(antes 60 convidados\)\./);
+  assert.doesNotMatch(texto(rodadas[2]), /qual unidade/, 'ignorada de novo, a pergunta não é repetida a cada mensagem');
+  assert.doesNotMatch(texto(rodadas[3]), /qual unidade/);
+});
+
+test('valor com tudo conhecido não repete a tabela; reenvio manda só a tabela, sem refazer o cálculo', async () => {
+  const { rodadas, chamadas } = await conversa(['Quanto custa?', 'Quanto fica o Completa dia 21/11/2026 à noite para 60 convidados?', 'não recebi a tabela, manda de novo']);
+  assert.deepEqual(anexos(rodadas[1]), []);
+  assert.doesNotMatch(texto(rodadas[1]), /já está aqui na conversa/);
+  assert.match(texto(rodadas[1]), /R\$\s?7\.800,00/);
+  assert.deepEqual(anexos(rodadas[2]), ['p-tabela']);
+  assert.equal(chamadas.filter((c) => c.startsWith('preco:')).length, 1, 'o reenvio não recalcula');
 });

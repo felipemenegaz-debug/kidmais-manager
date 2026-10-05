@@ -60,7 +60,7 @@ export type ContextoWallE = {
   /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
   assuntos?: TipoIntencao[];
   enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
-  pendente?: { campos: CampoPendente[]; para: TipoIntencao } | null;
+  pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number } | null;
   correcoes?: { campo: string; de: unknown; para: unknown; em: string }[];
   ultimoEntendimento?: Entendimento | null;
 };

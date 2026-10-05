@@ -72,8 +72,9 @@ export function extrairConvidados(texto: string): number | null {
   const n = m ? Number(m[1]) : null;
   return n && n >= 1 && n <= 10000 ? n : null;
 }
+/** Nome citado na mensagem. O que está entre parênteses no cadastro ("Asa Sul (demonstração)") é complemento: não precisa ser dito. */
 function citado(texto: string, nome: string) {
-  const alvo = semAcento(nome).replace(/[^a-z0-9 ]/g, ' ').trim();
+  const alvo = semAcento(nome.replace(/\([^)]*\)/g, ' ')).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   return alvo.length >= 3 && new RegExp(`(^|[^a-z0-9])${alvo.replace(/\s+/g, '\\s+')}([^a-z0-9]|$)`).test(semAcento(texto).replace(/[^a-z0-9 ]/g, ' '));
 }
 /** Turno pela palavra (manhã/almoço/tarde → o mais cedo; noite/fim de tarde → o mais tarde) ou pela hora citada. */
@@ -93,7 +94,7 @@ export function extrairTurno(texto: string, turnos: Catalogos['turnos']): string
   return nomeado?.codigo ?? null;
 }
 function extrairTema(texto: string): string | null {
-  const m = /\btema\s+(?:de\s+|do\s+|da\s+|dos\s+|das\s+|e\s+|sera\s+|vai ser\s+|:\s*)?([^,.;!?\n]{2,40})/i.exec(String(texto ?? '').normalize('NFC'));
+  const m = /\btema\s+(?:de\s+|do\s+|da\s+|dos\s+|das\s+|e\s+|é\s+|eh\s+|sera\s+|será\s+|vai ser\s+|:\s*)?([^,.;!?\n]{2,40})/i.exec(String(texto ?? '').normalize('NFC'));
   const tema = m?.[1]?.trim().replace(/\s+(e|com|para|pra)\s.*$/i, '').trim();
   return tema && tema.length >= 2 ? tema : null;
 }
@@ -185,7 +186,9 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (pendentes.includes('tema') && !entidades.tema && t.length >= 2 && t.length <= 40 && !intencoes.length && !SAUDACAO.test(t) && !CONFIRMACAO.test(t)) entidades.tema = texto.trim();
   const temDado = entidades.data || entidades.convidados || entidades.turno || entidades.pacotes.length || entidades.unidade || entidades.tema || dataBruta === 'INVALIDA';
   if (!intencoes.length && CONFIRMACAO.test(t)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
-  if (!intencoes.length && temDado && contexto.pendente) intencoes.push({ tipo: contexto.pendente.para, trecho: texto.trim().slice(0, 300) });
+  // Retoma a pergunta pendente só quando a mensagem traz um dos dados que faltavam ("Asa Sul" quando faltava a unidade).
+  const preenche = pendentes.some((campo) => (campo === 'data' ? !!entidades.data || dataBruta === 'INVALIDA' : campo === 'pacote' ? entidades.pacotes.length > 0 : entidades[campo] !== null));
+  if (!intencoes.length && preenche && contexto.pendente) intencoes.push({ tipo: contexto.pendente.para, trecho: texto.trim().slice(0, 300) });
   if (!intencoes.length && (entidades.data || dataBruta === 'INVALIDA')) intencoes.push({ tipo: 'DISPONIBILIDADE', trecho: texto.trim().slice(0, 300) });
   if (!intencoes.length && SAUDACAO.test(t)) intencoes.push({ tipo: 'SAUDACAO', trecho: texto.trim() });
   if (!intencoes.length) intencoes.push({ tipo: perguntaId ? 'DUVIDA' : 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId });

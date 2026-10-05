@@ -90,9 +90,13 @@ async function precos(e: Estado) {
   if (faltaUnidade) return;
   if (!itens.length) { dizer(e, 'Ainda não tenho a tabela de preços cadastrada para enviar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   const novos = itens.filter((p) => p.tipo === 'DOCUMENTO' || p.tipo === 'IMAGEM').slice(0, 2);
-  const enviados = (novos.length ? novos : itens.slice(0, 1)).map((p) => usarMaterial(e, p));
-  if (enviados.some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
-  await precoCalculado(e, false);
+  const candidatos = novos.length ? novos : itens.slice(0, 1);
+  // Pergunta de valor com tudo conhecido ("quanto fica o Completa dia 21 à noite?"): responde o cálculo sem repetir a
+  // tabela já enviada. Pedido de reenvio: só a tabela, sem refazer o cálculo.
+  const podeCalcular = !!(e.ctx.data && (e.ctx.turno || !e.catalogos.turnos.length) && e.ctx.convidados && e.ctx.pacote);
+  const jaTem = candidatos.every((p) => jaEnviado(e.ctx, p.id, p.versao));
+  if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
+  if (!e.entendimento.reenviar) await precoCalculado(e, false);
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[]) {
@@ -163,7 +167,7 @@ async function pacotes(e: Estado) {
   for (const p of escolhidos) {
     const comp = await e.fontes.composicao(p.codigo);
     const partes = [
-      p.convidadosMaximos ? `até ${p.convidadosMaximos} convidados${p.convidadosMinimos ? ` (mínimo cobrado: ${p.convidadosMinimos})` : ''}` : null,
+      p.convidadosMaximos ? (p.convidadosMinimos ? `de ${p.convidadosMinimos} a ${p.convidadosMaximos} convidados` : `até ${p.convidadosMaximos} convidados`) : null,
       p.duracaoMinutos ? `${p.duracaoMinutos % 60 === 0 ? `${p.duracaoMinutos / 60} horas` : `${p.duracaoMinutos} minutos`} de festa` : null,
       comp?.categorias.length ? `buffet com ${lista(comp.categorias.map((c) => c.nome.toLowerCase()))}` : null,
       comp?.inclusos.length ? `inclui ${lista(comp.inclusos.slice(0, 5).map((i) => i.nome))}` : null,
@@ -258,10 +262,20 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Confirmação curta: continua o que estava pendente (a pergunta anterior). Sem pendência, só reconhece.
   let intencoes = entendimento.intencoes;
   if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
-  // Resposta a pendência ("80", "14/11/2027"): continua a intenção que pediu o dado.
+  // Resposta a pendência ("80", "Asa Sul"): continua a intenção que pediu o dado, só se a mensagem traz um dos que faltavam.
   const soDado = intencoes.every((i) => i.tipo === 'OUTRO' || i.tipo === 'CONFIRMACAO');
   const pendente = entrada.contexto.pendente ?? null;
-  if (soDado && pendente && Object.values(entendimento.entidades).some((v) => (Array.isArray(v) ? v.length : v !== null))) intencoes = [{ tipo: pendente.para, trecho: entrada.texto.slice(0, 300) }];
+  const ent = entendimento.entidades;
+  const preenche = (campos: CampoPendente[]) => campos.some((c) => (c === 'pacote' ? ent.pacotes.length > 0 : ent[c] !== null && ent[c] !== undefined));
+  if (soDado && pendente && preenche(pendente.campos)) intencoes = [{ tipo: pendente.para, trecho: entrada.texto.slice(0, 300) }];
+  // Dados novos ou corrigidos nesta mensagem são confirmados em uma linha ("na verdade serão 80" → "Anotei: 80 convidados").
+  const novasCorrecoes = (e.ctx.correcoes ?? []).slice((entrada.contexto.correcoes ?? []).length);
+  const valor = (campo: string, v: unknown) => campo === 'data' ? dataBr(String(v)) : campo === 'convidados' ? `${v} convidados` : campo === 'turno' ? turnoTexto(catalogos, String(v))?.toLowerCase() ?? String(v) : campo === 'pacote' ? `pacote ${nomePacote(catalogos, String(v)) ?? v}` : campo === 'unidade' ? `unidade ${nomeUnidade(catalogos, String(v)) ?? v}` : `tema ${v}`;
+  if (novasCorrecoes.length && soDado) dizer(e, `Anotei a correção: ${lista(novasCorrecoes.map((c) => `${valor(c.campo, c.para)} (antes ${valor(c.campo, c.de)})`))}.`);
+  else if (soDado && !(pendente && preenche(pendente.campos))) {
+    const novos = (['data', 'turno', 'convidados', 'pacote', 'unidade'] as const).filter((c) => (c === 'pacote' ? ent.pacotes.length === 1 : ent[c] !== null && ent[c] !== undefined) && (entrada.contexto[c] ?? null) === null);
+    if (novos.length) dizer(e, `Anotei: ${lista(novos.map((c) => valor(c, e.ctx[c])))}.`);
+  }
   // Pergunta no meio da qualificação ("onde fica? seremos 80"): responde a pergunta e, se o dado que faltava veio junto,
   // retoma também o que estava pendente; se ainda falta, volta a pedir depois de responder.
   const faltando = (campos: CampoPendente[]) => campos.filter((c) => e.ctx[c] === null || e.ctx[c] === undefined);
@@ -293,7 +307,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     }
   }
 
-  if (pendente && !tipos.has(pendente.para) && !e.encaminhar.length) for (const campo of faltando(pendente.campos)) perguntar(e, campo, pendente.para);
+  // A pergunta pendente volta UMA vez depois de outro assunto; ignorada de novo, sai (sem insistir a cada mensagem).
+  const reperguntas = pendente?.reperguntas ?? 0;
+  const retomadas: CampoPendente[] = [];
+  if (pendente && !tipos.has(pendente.para) && !e.encaminhar.length && reperguntas < 1) for (const campo of faltando(pendente.campos)) { if (!e.perguntas.some((p) => p.campo === campo)) retomadas.push(campo); perguntar(e, campo, pendente.para); }
 
   // Pergunta só o que falta (até duas coisas), em uma frase. Passagem para a equipe dispensa as perguntas.
   let passagem: Passagem | null = null;
@@ -314,6 +331,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     const escolhidas = [...e.perguntas].sort((a, b) => PRIORIDADE_PERGUNTA.indexOf(a.campo) - PRIORIDADE_PERGUNTA.indexOf(b.campo)).slice(0, 2);
     dizer(e, `${e.paragrafos.length ? 'Para continuar' : 'Para eu ajudar'}, me diga ${lista(escolhidas.map((p) => PERGUNTA[p.campo](catalogos)))}.`);
     e.ctx = comPendente(e.ctx, escolhidas.map((p) => p.campo), escolhidas[0].para);
+    if (e.ctx.pendente && escolhidas.every((p) => retomadas.includes(p.campo))) e.ctx.pendente.reperguntas = reperguntas + 1;
   } else e.ctx = comPendente(e.ctx, [], 'OUTRO');
 
   const texto = e.paragrafos.map((p) => p.texto).join('\n\n').slice(0, 4000);
