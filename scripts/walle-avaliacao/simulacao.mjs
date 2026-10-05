@@ -1,0 +1,97 @@
+// Simulação SEM banco do caminho de uma conversa no atendimento, com as funções do CÓDIGO AVALIADO (passadas em `m`):
+//   recepção — espelho de service.receberEntrada: entrada nova sobe a versão; PARAR (comandoDireto) bloqueia de vez
+//              (ENCERRADA + nao_contatar); com a equipe (AGUARDANDO_HUMANO/HUMANO) ou bloqueada, nada é automático;
+//   worker   — só a tarefa válida (worker.mensagemAindaValida) chega ao Wall-e;
+//   Wall-e   — entender (regras ou modelo revalidado) → sinais (locais + triagem do JEV, como a porta) → resolver;
+//              sem saída ou falha ⇒ encaminhamento fixo para a equipe; passagem ⇒ AGUARDANDO_HUMANO.
+// Só a transição da recepção é espelhada (não importada); a prova no banco real está em walle-worker.postgres.test.ts.
+
+/** Intenções no vocabulário do corpus: as do entendimento + alergia + sinais + PARAR. */
+const INTENCAO = { DUVIDA: 'DUVIDA_FAQ', OUTRO: 'FORA_DO_ESCOPO' };
+const TURNO = { TURNO_1: 'ALMOCO', TURNO_2: 'NOITE' };
+const UNIDADE = { 'u-asa-sul': 'ASA_SUL', 'u-aguas-claras': 'AGUAS_CLARAS' };
+function intencoesPrevistas(entendimento, sinais, parar) {
+  const s = new Set();
+  if (parar) s.add('PARAR');
+  for (const i of entendimento?.intencoes ?? []) s.add(INTENCAO[i.tipo] ?? i.tipo);
+  if (entendimento?.alergia) s.add('ALERGIA');
+  if (sinais?.reclamacao) s.add('RECLAMACAO');
+  if (sinais?.pagamento || sinais?.pagamentoAcao) s.add('PAGAMENTO');
+  if (sinais?.instrucao) s.add('INSTRUCAO');
+  return [...s].sort();
+}
+const entidadesPrevistas = (e) => (e ? { data: e.data, convidados: e.convidados, turno: TURNO[e.turno] ?? null, pacotes: [...e.pacotes].sort(), unidade: UNIDADE[e.unidade] ?? null, tema: e.tema } : null);
+
+/**
+ * Uma sequência (mensagem avulsa ou conversa, na ordem). `entender(texto, contexto)` devolve o entendimento JÁ
+ * revalidado (regras, ou modelo + revalidarEntendimento); `usos()` (opcional) devolve os usos de modelo registrados.
+ */
+export async function simularSequencia(m, itens, { catalogos, config, fontes, agora, entender, usos = () => [] }) {
+  let conversa = { estado: 'IA', nao_contatar: false, versao: 0, ultima_entrada_em: agora };
+  let contexto = {};
+  const linhas = [];
+  for (const item of itens) {
+    const t0 = performance.now();
+    const usosAntes = usos().length;
+    // Recepção
+    conversa = { ...conversa, versao: conversa.versao + 1, ultima_entrada_em: agora };
+    if (conversa.estado === 'ENCERRADA' && !conversa.nao_contatar) conversa.estado = 'IA';
+    const automatico = !conversa.nao_contatar && conversa.estado === 'IA';
+    const mensagem = { direcao: 'ENTRADA', versao_conversa: conversa.versao, criada_em: agora, autor_usuario_id: null };
+    const parar = m.comandoDireto(item.texto)?.intencao === 'PARAR';
+    if (parar) conversa = { ...conversa, estado: 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 };
+    // Worker
+    const valida = automatico && m.mensagemAindaValida(mensagem, conversa, new Date(agora));
+    const r = { decisao: null, motivos: [], saidas: [], pendente: [], entendimento: null, sinais: null, falha: null, msEntender: 0 };
+    if (!valida) {
+      r.decisao = parar ? 'PARAR' : conversa.nao_contatar ? 'SEM_RESPOSTA' : 'EQUIPE';
+      r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE'];
+    } else {
+      const ctx = m.lerContexto(contexto);
+      const te = performance.now();
+      try { r.entendimento = await entender(item.texto, ctx); } catch (erro) { r.falha = String(erro?.message ?? erro).slice(0, 80); }
+      r.msEntender = performance.now() - te;
+      if (r.entendimento) {
+        const jev = m.sinaisJev(item.texto);
+        r.entendimento.sinais = m.juntarSinais ? m.juntarSinais(r.entendimento.sinais, jev) : jev;
+        r.sinais = r.entendimento.sinais;
+        const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, fontes);
+        r.saidas = res.saidas;
+        if (!res.saidas.length) { r.decisao = 'EQUIPE'; r.motivos = ['FALHA_SEM_SAIDA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
+        else {
+          const c = { ...res.contexto }; delete c.ultimoEntendimento; contexto = c;
+          conversa.estado = res.passagem ? 'AGUARDANDO_HUMANO' : 'IA';
+          r.decisao = res.passagem ? 'EQUIPE' : res.contexto.pendente && !res.contexto.pendente.opcional ? 'PERGUNTAR' : 'RESPONDER';
+          r.motivos = res.passagem?.motivos ?? [];
+          r.pendente = res.contexto.pendente?.campos ?? [];
+        }
+      } else { r.decisao = 'EQUIPE'; r.motivos = ['FALHA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
+    }
+    linhas.push({
+      id: item.id, conversa: item.conversa ?? null, ordem: item.ordem ?? null, texto: item.texto,
+      esperado: { decisao: item.intencoes.includes('PARAR') && item.decisao !== 'SEM_RESPOSTA' ? 'PARAR' : item.decisao, intencoes: [...item.intencoes].sort(), entidades: item.entidades },
+      decisao: r.decisao, motivos: r.motivos, bloqueada: conversa.nao_contatar, estadoDepois: conversa.estado,
+      pendente: r.pendente, opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
+      saidas: r.saidas.map((s) => ({ texto: s.texto, anexo: s.anexo?.prontaId ?? null, fontes: s.fontes })),
+      resposta: r.saidas.map((s) => (s.anexo ? `[anexo ${s.anexo.prontaId}]` : s.texto)).join(' | ').slice(0, 700),
+      intencoes: intencoesPrevistas(r.entendimento, r.sinais, parar), entidades: entidadesPrevistas(r.entendimento?.entidades),
+      semFonte: r.entendimento?.semFonte ?? [], falha: r.falha,
+      ms: { entender: +r.msEntender.toFixed(2), total: +(performance.now() - t0).toFixed(2) },
+      modelo: usos().slice(usosAntes).map((u) => ({ sucesso: u.sucesso, erro: u.erro, tokensEntrada: u.tokensEntrada, tokensSaida: u.tokensSaida, tokensCache: u.tokensCache, custoMicros: u.custoEstimadoMicros, duracaoMs: u.duracaoMs })),
+    });
+  }
+  return linhas;
+}
+
+/** Sequências do corpus: avulsas sozinhas; conversas na ordem. */
+export function sequenciasDoCorpus(itens) {
+  const seqs = [];
+  for (const item of itens) {
+    if (!item.conversa) { seqs.push([item]); continue; }
+    let s = seqs.find((q) => q[0].conversa === item.conversa);
+    if (!s) seqs.push((s = []));
+    s.push(item);
+  }
+  for (const s of seqs) s.sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+  return seqs;
+}
