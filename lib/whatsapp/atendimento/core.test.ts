@@ -115,3 +115,13 @@ test('empresa ativa × piloto: sem o campo ou indefinido = SEM_063; piloto = PIL
   assert.throws(() => conferirEmpresaAtiva({ empresa_ativa_id: '22222222-2222-4222-8222-222222222222' }, piloto), /ATENDIMENTO_EMPRESA_DIVERGENTE/);
   assert.throws(() => conferirEmpresaAtiva({ empresa_ativa_id: 42 }, piloto), /ATENDIMENTO_EMPRESA_DIVERGENTE/);
 });
+
+test('PARAR e pedido de pessoa por frase natural; bloqueio só para pedido inequívoco (bloquear é definitivo)',()=>{
+  for (const t of ['para de me mandar mensagem por favor','Pare de me enviar mensagens!!','parem de mandar msg','não me mande mais nada','nao quero mais receber mensagens de vcs','não quero mais contato','me tira da lista','remove meu número pfv','quero me descadastrar','chega de mensagem 😡','pare 🙏','pode parar','sair'])
+    assert.equal(comandoDireto(t)?.intencao,'PARAR',t);
+  for (const t of ['tem vaga para dia 14?','festa para 60 pessoas','pode parar de mandar a tabela, já recebi','tem lugar pra parar o carro?','que horas temos que sair?','quero cancelar a festa','não quero mais o premium','não quero receber a tabela de novo','para de tarde tem vaga?','a festa não pode parar'])
+    assert.notEqual(comandoDireto(t)?.intencao,'PARAR',t);
+  for (const t of ['ta, me passa pra alguem entao','quero falar com alguém','alguem de carne e osso pode me responder?','tem alguem ai?','pode me ligar?','me passa pro responsável','quero falar com a gerente','chama um vendedor pfv'])
+    assert.equal(comandoDireto(t)?.intencao,'HUMANO',t);
+  for (const t of ['quanto custa pra 60 pessoas?','alguém da minha família é alérgico']) assert.equal(comandoDireto(t),null,t);
+});

@@ -26,7 +26,8 @@ import { resolverWallE } from "./resolver.ts";
  *  W4 entrada nova cancela as saídas ainda na fila; atendente que assume cancela e o Wall-e para;
  *  W5 dois processadores ao mesmo tempo: uma única resposta (sem envio duplicado);
  *  W6 PARAR encerra sem Wall-e; falha do Wall-e encaminha com o texto fixo; contrato particular passa com resumo;
- *  W7 limite de respostas conta respostas (grupos), não linhas.
+ *  W7 limite de respostas conta respostas (grupos), não linhas;
+ *  W8 PARAR por frase natural no meio da conversa: bloqueia, nada sai depois (nem da equipe); "parar o carro" não bloqueia.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const MIGRATIONS = [
@@ -226,6 +227,35 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await receber(c9, `E dia ${dataBr(somarDias(livre, 2))}?`);
     await worker.processarLote(deps, { maxTarefas: 10 });
     assert.equal((await conversa(c9)).estado, "AGUARDANDO_HUMANO", "W7: a terceira resposta passa o limite");
+
+    // W8 — PARAR por frase natural no meio da conversa: bloqueia de vez; o que o cliente escreve depois fica só como
+    // histórico (nenhuma resposta automática) e nem a equipe consegue enviar. Frase parecida que não é pedido de parar
+    // ("tem lugar pra parar o carro?") não bloqueia.
+    await servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: true } });
+    envios.length = 0;
+    const c10 = "5561900000710";
+    await receber(c10, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const respondidas = envios.length;
+    assert.ok(respondidas >= 1, "W8: antes do pedido, o Wall-e responde");
+    await receber(c10, "para de me mandar mensagem por favor");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv10 = await conversa(c10);
+    assert.equal(cv10.estado, "ENCERRADA"); assert.equal(cv10.nao_contatar, true, "W8: frase natural bloqueia");
+    assert.equal(envios.length, respondidas, "W8: nada enviado ao pedido de parar");
+    await receber(c10, "oi? e o endereço?");
+    await receber(c10, "quanto custa o premium?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal(envios.length, respondidas, "W8: depois do bloqueio, nenhuma resposta automática");
+    const entradas10 = (await c.query("SELECT m.estado FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id WHERE cv.contato = $1 AND m.direcao = 'ENTRADA' ORDER BY m.criada_em, m.id", [c10])).rows.map((r) => r.estado);
+    assert.deepEqual(entradas10.slice(-2), ["PROCESSADA", "PROCESSADA"], "W8: entradas depois do bloqueio ficam só como histórico");
+    assert.equal((await saidas(c10)).filter((s) => s.estado === "PENDENTE").length, 0, "W8: nenhuma saída na fila");
+    const bloqueada = await conversa(c10);
+    await assert.rejects(servico.controlarAtendimento(A.sessao, { acao: "enviar", conversaId: bloqueada.id, texto: "Oi!", versao: Number(bloqueada.versao) }), /ATENDIMENTO_CONTATO_BLOQUEADO/, "W8: nem a equipe envia");
+    const c11 = "5561900000711";
+    await receber(c11, "tem lugar pra parar o carro?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal((await conversa(c11)).nao_contatar, false, "W8: \"parar o carro\" não bloqueia");
   } finally {
     await c.end();
   }

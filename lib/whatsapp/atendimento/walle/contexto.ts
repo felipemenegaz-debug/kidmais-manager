@@ -57,6 +57,7 @@ export function registrarEnviado(c: ContextoWallE, item: { prontaId: string; ver
 export function jaEnviado(c: ContextoWallE, prontaId: string, versao: number) {
   return (c.enviados ?? []).some((e) => e.prontaId === prontaId && e.versao === versao);
 }
-export function comPendente(c: ContextoWallE, campos: CampoPendente[], para: TipoIntencao): ContextoWallE {
-  return { ...c, pendente: campos.length ? { campos: [...new Set(campos)], para } : null };
+/** `opcional`: convite depois de uma resposta completa; a conversa não fica esperando esse dado. */
+export function comPendente(c: ContextoWallE, campos: CampoPendente[], para: TipoIntencao, opcional = false): ContextoWallE {
+  return { ...c, pendente: campos.length ? { campos: [...new Set(campos)], para, ...(opcional ? { opcional: true } : {}) } : null };
 }

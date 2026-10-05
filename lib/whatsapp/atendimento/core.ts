@@ -56,10 +56,43 @@ export function hojeOperacao(agora = new Date()) { return new Intl.DateTimeForma
 /** Interesse só registra data existente e ainda não passada. */
 export function dataDeInteresse(valor: string | null, hoje: string) { return valor !== null && dataValida(valor) && valor >= hoje ? valor : null; }
 export function janelaAberta(ultima: Date, agora: Date) { const idade = agora.getTime() - ultima.getTime(); return idade >= 0 && idade < 24 * 60 * 60 * 1000; }
+/**
+ * Pedido de parar: bloqueia a conversa de vez (recepção e worker; nem a equipe envia depois), então só frases
+ * inequívocas sobre receber mensagens. "Para de mandar a tabela" (um material) não bloqueia; "para 60 pessoas",
+ * "tem onde parar o carro?", "que horas temos que sair?" e "quero cancelar a festa" também não.
+ */
+const PARAR_EXATO = /^(?:parar|pare|para|sair|stop|chega|basta|descadastrar|descadastre|pode parar|podem parar|para com isso|nao me envie mensagens)$/u;
+const MATERIAL = '(?:a |o |as |os |essa |esse |essas |esses )?(?:tabela|cardapio|foto|fotos|pdf|video|videos|material|materiais|endereco|link|orcamento|valores|precos)';
+const PARAR_FRASE = [
+  // "para de me mandar mensagem", "pare de me enviar", "parem de mandar msg", "pode parar de me incomodar"
+  new RegExp(`\\b(?:pare|para|parem|parar|pode parar|podem parar)\\s+de\\s+(?:me\\s+)?(?:mandar|enviar|mandando|enviando|escrever|chamar|ligar|incomodar|perturbar|encher)\\b(?!\\s+${MATERIAL}\\b)`, 'u'),
+  // "não me mande mais nada", "nao manda mais msg"
+  new RegExp(`\\bnao\\s+(?:me\\s+)?(?:mande|mandem|manda|envie|enviem|envia|mandar|enviar)\\s+mais\\b(?!\\s+${MATERIAL}\\b)`, 'u'),
+  // "não quero mais receber mensagens", "não quero mais contato", "não desejo ser contatada"
+  new RegExp(`\\bnao\\s+(?:quero|desejo|gostaria de)\\s+(?:mais\\s+)?(?:receber|ser contatad[oa]|ser incomodad[oa]|contato|mensage\\w*|msg\\w*)\\b(?!\\s+${MATERIAL}\\b)`, 'u'),
+  // "me tira da lista", "remove meu número", "exclui meu contato do cadastro"
+  /\b(?:me\s+)?(?:tira|tire|tirem|remove|remova|removam|exclui|exclua|excluam|apaga|apague|apaguem)\s+(?:o\s+)?(?:meu\s+(?:numero|contato|telefone|cadastro|whatsapp)|(?:da|dessa|desta)\s+(?:sua\s+)?lista|do\s+(?:seu\s+)?(?:cadastro|grupo|whatsapp|disparo))/u,
+  /\b(?:descadastr\w*|sair\s+da\s+lista|cancelar\s+(?:o\s+)?(?:recebimento|cadastro|inscricao))\b/u,
+  /\bchega\s+de\s+(?:mensage\w*|msg\w*|propaganda)\b/u,
+];
+/**
+ * Pedido de pessoa (atendente, alguém, ligação). Na dúvida vai para a equipe: errar para o lado da passagem é seguro.
+ * "Pessoa" só no singular ("60 pessoas" é quantidade).
+ */
+const HUMANO_FRASE = [
+  /\b(?:atendente|atendentes|humano|humana|pessoa|reclamacao)\b/u,
+  /\b(?:falar|conversar|tratar|resolver)\s+com\s+(?:alguem|algu\w+\s+(?:de voces|de vcs|da equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|(?:um|uma|o|a)\s+(?:vendedor\w*|consultor\w*|funcionari\w*)|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|voces\s+por\s+telefone)\b/u,
+  /\b(?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|chama|chame)\s+(?:(?:pra|para|pro|pros|pras)\s+)?(?:(?:o|a|um|uma)\s+)?(?:alguem|pessoa|equipe|pessoal|responsavel|gerente|dono|dona|vendedor\w*|consultor\w*)\b/u,
+  /\balguem\s+(?:de\s+carne\s+e\s+osso|real|de\s+verdade|pode(?:ria)?\s+me\s+(?:atender|ajudar|responder|ligar|chamar)|me\s+(?:atende|responde|ajuda|liga|chama))\b/u,
+  /\btem\s+alguem\s+(?:ai|ae|online|disponivel|pra|para|que\s+(?:possa|pode))\b/u,
+  /\b(?:me\s+liga|me\s+ligue|me\s+ligar|pode(?:m)?\s+me\s+ligar|liga(?:r)?\s+(?:pra|para)\s+mim|por\s+telefone|uma\s+ligacao)\b/u,
+];
 export function comandoDireto(texto: string): Interpretacao | null {
   const normal = texto.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
-  if (/^(parar|sair|stop|nao me envie mensagens)[.!]?$/u.test(normal)) return { intencao: 'PARAR', perguntaId: null, data: null, convidados: null };
-  if (/\b(atendente|pessoa|humano|reclamacao)\b/u.test(normal)) return { intencao: 'HUMANO', perguntaId: null, data: null, convidados: null };
+  // Sem pontuação, emoji e cortesia ("para!!", "pare por favor 🙏"): o pedido é o que sobra.
+  const curto = normal.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\b(?:por favor|porfavor|pfv|pf|obrigad[oa]|ok)\b/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (PARAR_EXATO.test(curto) || PARAR_FRASE.some((re) => re.test(curto))) return { intencao: 'PARAR', perguntaId: null, data: null, convidados: null };
+  if (HUMANO_FRASE.some((re) => re.test(curto))) return { intencao: 'HUMANO', perguntaId: null, data: null, convidados: null };
   return null;
 }
 

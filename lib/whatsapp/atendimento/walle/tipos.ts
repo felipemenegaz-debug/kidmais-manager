@@ -41,9 +41,12 @@ export type Entendimento = {
   /** Sinais determinísticos da triagem (JEV V1, sem modelo), entregues pela composição: reclamação, pagamento de uma
    *  festa e instrução embutida na mensagem. Sem eles (ausentes), o Wall-e segue só com o próprio entendimento. */
   sinais?: SinaisMensagem;
+  /** Perguntas da mensagem que nenhuma fonte cobre ("tem wi-fi?"): respondido o resto, a conversa vai para a equipe. */
+  semFonte?: string[];
 };
 
-export type SinaisMensagem = { reclamacao: boolean; pagamento: boolean; instrucao: boolean };
+/** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
+export type SinaisMensagem = { reclamacao: boolean; pagamento: boolean; instrucao: boolean; pagamentoAcao?: boolean };
 
 export type TurnoAgenda = { codigo: string; nome: string; inicio: string; fim: string };
 /** Catálogos da empresa usados para entender e revalidar (enumerações fechadas: nada fora deles é aceito). */
@@ -65,7 +68,8 @@ export type ContextoWallE = {
   /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
   assuntos?: TipoIntencao[];
   enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
-  pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number } | null;
+  /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não uma pergunta que falta. */
+  pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number; opcional?: boolean } | null;
   correcoes?: { campo: string; de: unknown; para: unknown; em: string }[];
   ultimoEntendimento?: Entendimento | null;
 };

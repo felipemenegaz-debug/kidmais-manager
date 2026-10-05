@@ -19,7 +19,8 @@ export async function processarFilaAtendimento() {
 
 /**
  * Sinais da triagem determinística do JEV (sem modelo, sem custo): reclamação, pagamento de uma festa e instrução
- * embutida. O juiz JEV V1 (calibrado para o texto da equipe) não é usado no atendimento ao cliente.
+ * embutida. O juiz JEV V1 (calibrado para o texto da equipe) não é usado no atendimento ao cliente. A porta soma estes
+ * sinais aos das regras locais do Wall-e (basta uma origem para valer).
  */
 export function sinaisJev(texto: string) {
   const t = triagemMensagem(texto);
