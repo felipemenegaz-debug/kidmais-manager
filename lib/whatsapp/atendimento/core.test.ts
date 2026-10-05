@@ -135,6 +135,13 @@ test('opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio)
   for (const t of ['preciso cancelar a festa q eu marquei pro dia 30 de janeiro, como faço?','tem onde parar o carro ai ou é so na rua? kkk','não mande esse PDF de novo','nao me mande o pdf, me mande o link','que horas a gnt tem q sair do salão?','chega né véi, to desde sexta tentando uma resposta','se eu remover o bolo do pacote vcs abatem do valor?','pode bloquear o dia vinte e dois de novembro pra mim?','não autorizo o uso de fotos da festa'])
     assert.notEqual(comandoDireto(t)?.intencao,'PARAR',t);
   assert.deepEqual(pedidoDeParar('para de me mandar mensagem e me passa pra um atendente'), { tipo: 'AMBIGUO', trecho: 'para de me mandar mensagem e me passa pra um atendente' });
+  // Pedido formal por substantivo (rodada 4): bloqueia como o verbal; "cancelamento da festa" e "bloqueio da data" não.
+  for (const t of ['Boa tarde. Solicito, por gentileza, a exclusão do meu número da lista de contatos de vocês. Não tenho mais interesse. Att.','Solicito a exclusão.','solicito exclusao do meu contato','peço a remoção do meu telefone da lista de vocês','Favor providenciar o cancelamento do meu cadastro.','gostaria de ser removida da lista','quero ser descadastrado','exclusão, por favor','Prezados, solicito o bloqueio deste número para envios. Grato.'])
+    assert.equal(comandoDireto(t)?.intencao,'PARAR',t);
+  for (const t of ['preciso do cancelamento da festa do dia 12','qual a multa no cancelamento do contrato?','quero o bloqueio da data até sexta','a exclusão do bolo do pacote abaixa o preço?','como funciona a remoção da decoração no fim?'])
+    assert.notEqual(comandoDireto(t)?.intencao,'PARAR',t);
+  assert.equal(pedidoDeParar('solicito a exclusão do meu número, mas antes me diz quanto ta o premium')?.tipo, 'AMBIGUO');
+  assert.equal(trechoDeOptOutAmplo('a exclusão do meu número da lista de contatos'), true);
   assert.equal(trechoDeOptOutAmplo('me deixem em paz e esqueçam este número'), true);
   for (const t of ['cancelar a festa','parar o carro','não mande esse PDF']) assert.equal(trechoDeOptOutAmplo(t), false, t);
 });

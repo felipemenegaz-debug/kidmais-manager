@@ -1,8 +1,8 @@
 import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
-import { clausulasDoTema } from './contrato-modelo.ts';
-import { dataCitadaInvalida, pedeIntencao, semAcento } from './entendimento.ts';
+import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
+import { cumprimentoDoCliente, dataCitadaInvalida, itemDoExterno, pedeIntencao, semAcento } from './entendimento.ts';
 import { NOME_MOTIVO, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -54,6 +54,8 @@ const PERGUNTA: Record<CampoPendente, (c: Catalogos) => string> = {
 type Estado = {
   ctx: ContextoWallE; paragrafos: { texto: string; fontes: Fonte[] }[]; anexos: Anexo[]; perguntas: { campo: CampoPendente; para: TipoIntencao; opcional?: boolean }[];
   encaminhar: MotivoPassagem[]; agora: string; texto: string; entendimento: Entendimento; catalogos: Catalogos; config: ConfiguracaoAtendimento; fontes: FontesWallE;
+  /** Correções feitas por ESTA mensagem (data, período, convidados, pacote...) e o último assunto antes dela. */
+  correcoesNovas: NonNullable<ContextoWallE['correcoes']>; ultimo: TipoIntencao | null;
 };
 const dizer = (e: Estado, texto: string, fontes: Fonte[] = []) => { e.paragrafos.push({ texto, fontes }); };
 /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não um dado que falta. */
@@ -99,11 +101,17 @@ async function capacidade(e: Estado) {
   const p = todos.find((x) => x.codigo === codigo);
   if (!p?.convidadosMaximos || n <= p.convidadosMaximos) return;
   const cabem = todos.filter((x) => (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
-  dizer(e, `O ${p.nome} atende até ${p.convidadosMaximos} convidados${cabem.length ? `; para ${n}, ${lista(cabem.map((x) => `o ${x.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : ''}.`,
+  dizer(e, `O ${p.nome} atende até ${p.convidadosMaximos} convidados${cabem.length ? `; para ${n}, ${lista(cabem.map((x) => `o ${x.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : `; para ${n}, nenhum pacote cadastrado comporta: a equipe avalia`}.`,
     [p, ...cabem].map((x) => ({ tipo: 'PACOTE', codigo: x.codigo, id: x.id } as Fonte)));
+  // Acima de todos os pacotes cadastrados é exceção (a equipe avalia), não uma pergunta que o Wall-e resolve.
+  if (!cabem.length) passar(e, 'NEGOCIACAO');
 }
+/** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
+const ORCAMENTO = /\b(orcamento|cotacao)\b/;
 async function precos(e: Estado) {
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
+  // "Não manda o PDF de novo, só me fala quanto fica": o valor calculado (ou o que falta para ele), sem material.
+  if (e.entendimento.semMaterial) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   const { itens, faltaUnidade } = await materiais(e, 'PRECOS', 'PRECOS');
   if (faltaUnidade) return;
   if (!itens.length) { dizer(e, 'Ainda não tenho a tabela de preços cadastrada para enviar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
@@ -115,7 +123,8 @@ async function precos(e: Estado) {
   const jaTem = candidatos.every((p) => jaEnviado(e.ctx, p.id, p.versao));
   if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
   if (!podeCalcular) await capacidade(e);
-  if (!e.entendimento.reenviar) await precoCalculado(e, false);
+  // Orçamento ou continuação ("pra 80 pessoas" depois da tabela): pede o que falta para o valor exato.
+  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || e.entendimento.intencoes.some((i) => i.continuacao)), undefined, 'PRECOS');
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -136,9 +145,13 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
       if (r.erro === 'ACIMA_CAPACIDADE') {
         // Acima do pacote: o limite do cadastro e, pela mesma tabela, o valor do pacote que comporta (uma sugestão).
         const n = e.ctx.convidados!;
-        const cabem = sugeriu ? [] : (await e.fontes.pacotes()).filter((x) => !fila.includes(x.codigo) && (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n)).slice(0, 1);
+        const todos = await e.fontes.pacotes();
+        const cabem = sugeriu ? [] : todos.filter((x) => !fila.includes(x.codigo) && (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n)).slice(0, 1);
+        // Nenhum pacote cadastrado comporta: é exceção (a equipe avalia), não "veja os pacotes maiores".
+        const nenhum = !todos.some((x) => !x.convidadosMaximos || x.convidadosMaximos >= n);
+        dizer(e, `O ${nome} comporta até ${r.maximo} convidados; para ${n}, ${cabem.length ? `o ${cabem[0].nome} comporta` : nenhum ? 'nenhum pacote cadastrado comporta: a equipe avalia' : 'veja os pacotes maiores'}.`, [{ tipo: 'PACOTE', codigo, id: codigo }]);
+        if (nenhum) passar(e, 'NEGOCIACAO');
         sugeriu = true;
-        dizer(e, `O ${nome} comporta até ${r.maximo} convidados; para ${n}, ${cabem.length ? `o ${cabem[0].nome} comporta` : 'veja os pacotes maiores'}.`, [{ tipo: 'PACOTE', codigo, id: codigo }]);
         fila.push(...cabem.map((x) => x.codigo));
       }
       else if (r.erro === 'INDISPONIVEL') dizer(e, `O ${nome} não é oferecido nesse dia e período.`, [{ tipo: 'PACOTE', codigo, id: codigo }]);
@@ -147,6 +160,18 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
     }
     dizer(e, `${nome} em ${dataBr(e.ctx.data!)}${turnoTexto(e.catalogos, e.ctx.turno) ? `, ${turnoTexto(e.catalogos, e.ctx.turno)!.toLowerCase()}` : ""}, ${e.ctx.convidados} convidados: ${moeda(r.valor)}${r.minimoAplicado ? ` (o pacote cobra no mínimo ${r.convidadosFaturados} convidados)` : ''}${r.desconto ? ` com o desconto “${r.desconto.titulo ?? `${r.desconto.percentual}%`}” já aplicado` : ''}, pela tabela “${r.tabela.nome}”. Valor de tabela, calculado agora; condições finais na contratação.`,
       [{ tipo: 'TABELA_PRECO', id: r.tabela.id, codigo: r.tabela.codigo }, { tipo: 'PACOTE', codigo, id: codigo }]);
+    // Data ou período trocados NESTA mensagem ("e se mudar pra 06/02, fica mais barato?"): compara com a condição
+    // anterior, pela mesma tabela (o valor de antes é recalculado agora, nunca lembrado).
+    const deData = e.correcoesNovas.find((x) => x.campo === 'data')?.de, deTurno = e.correcoesNovas.find((x) => x.campo === 'turno')?.de;
+    if (k === 0 && (typeof deData === 'string' || typeof deTurno === 'string')) {
+      const data0 = typeof deData === 'string' ? deData : e.ctx.data!, turno0 = typeof deTurno === 'string' ? deTurno : e.ctx.turno!;
+      const r0 = data0 >= e.catalogos.hoje ? await e.fontes.preco(codigo, data0, turno0, e.ctx.convidados!) : null;
+      if (r0 && !('erro' in r0)) {
+        const dif = r.valor - r0.valor;
+        const quando = `${dataBr(data0)}${turnoTexto(e.catalogos, turno0) ? `, ${turnoTexto(e.catalogos, turno0)!.toLowerCase()}` : ''}`;
+        dizer(e, dif === 0 ? `É o mesmo valor de ${quando}.` : `${moeda(Math.abs(dif))} a ${dif < 0 ? 'menos' : 'mais'} que em ${quando} (${moeda(r0.valor)}).`, [{ tipo: 'TABELA_PRECO', id: r0.tabela.id, codigo: r0.tabela.codigo }]);
+      }
+    }
   }
 }
 async function localizacao(e: Estado) {
@@ -197,12 +222,23 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
 async function pacotes(e: Estado) {
   const todos = await e.fontes.pacotes();
   if (!todos.length) { dizer(e, 'Ainda não tenho os pacotes cadastrados para explicar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
-  const citados = e.entendimento.entidades.pacotes;
-  const escolhidos = (citados.length ? todos.filter((p) => citados.includes(p.codigo)) : todos).slice(0, 4);
+  // Comparação com o pacote da conversa ("e a diferença dele pro Completa?"): os dois, na ordem da conversa.
+  const doTexto = e.entendimento.entidades.pacotes;
+  const citados = e.entendimento.comparar && doTexto.length === 1 && e.ctx.pacote && !doTexto.includes(e.ctx.pacote) ? [e.ctx.pacote, ...doTexto] : doTexto;
+  const escolhidos = (citados.length ? citados.map((c) => todos.find((p) => p.codigo === c)).filter((p): p is PacoteResumo => !!p) : todos).slice(0, 4);
+  // "O Premium cabe 150 pessoas?": resposta direta pela faixa cadastrada.
+  const n = e.entendimento.entidades.convidados;
+  const unico = escolhidos.length === 1 ? escolhidos[0] : null;
+  if (n && unico?.convidadosMaximos && CABE.test(semAcento(e.texto))) {
+    const cabe = n <= unico.convidadosMaximos && (!unico.convidadosMinimos || n >= unico.convidadosMinimos);
+    dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados.`, [{ tipo: 'PACOTE', codigo: unico.codigo, id: unico.id }]);
+  }
   const linhas: string[] = [];
   const fontes: Fonte[] = [];
+  const composicoes = new Map<string, Composicao | null>();
   for (const p of escolhidos) {
     const comp = await e.fontes.composicao(p.codigo);
+    composicoes.set(p.codigo, comp);
     const partes = [
       p.convidadosMaximos ? (p.convidadosMinimos ? `de ${p.convidadosMinimos} a ${p.convidadosMaximos} convidados` : `até ${p.convidadosMaximos} convidados`) : null,
       p.duracaoMinutos ? `${p.duracaoMinutos % 60 === 0 ? `${p.duracaoMinutos / 60} horas` : `${p.duracaoMinutos} minutos`} de festa` : null,
@@ -213,12 +249,56 @@ async function pacotes(e: Estado) {
     fontes.push({ tipo: 'PACOTE', codigo: p.codigo, id: p.id });
   }
   dizer(e, `${escolhidos.length > 1 ? 'Nossos pacotes' : 'O pacote'}:\n${linhas.join('\n')}`, fontes);
+  if (escolhidos.length === 2) dizer(e, diferencas(escolhidos[0], escolhidos[1], composicoes.get(escolhidos[0].codigo) ?? null, composicoes.get(escolhidos[1].codigo) ?? null), fontes);
   const pedePreco = e.entendimento.intencoes.some((i) => i.tipo === 'PRECOS');
   // A comparação já respondeu: o valor exato é convite ("se quiser, me conte a data..."), não uma pergunta que falta.
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
+/** "Cabe 150 pessoas?" */
+const CABE = /\b(cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|da pra)\b/;
+/** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
+function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
+  const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
+  const horas = (p: PacoteResumo) => (p.duracaoMinutos ? (p.duracaoMinutos % 60 === 0 ? `${p.duracaoMinutos / 60} horas` : `${p.duracaoMinutos} minutos`) : 'sem duração cadastrada');
+  const partes: string[] = [];
+  if (faixa(a) !== faixa(b)) partes.push(`convidados (${a.nome}: ${faixa(a)}; ${b.nome}: ${faixa(b)})`);
+  if (horas(a) !== horas(b)) partes.push(`duração (${a.nome}: ${horas(a)}; ${b.nome}: ${horas(b)})`);
+  const cats = (c: Composicao | null) => new Map((c?.categorias ?? []).map((x) => [x.nome, x] as const));
+  const [ma, mb] = [cats(ca), cats(cb)];
+  const soA = [...ma.keys()].filter((k) => !mb.has(k)), soB = [...mb.keys()].filter((k) => !ma.has(k));
+  if (soA.length) partes.push(`só o ${a.nome} tem ${lista(soA.map((x) => x.toLowerCase()))} no buffet`);
+  if (soB.length) partes.push(`só o ${b.nome} tem ${lista(soB.map((x) => x.toLowerCase()))} no buffet`);
+  let buffetIgual = !!ma.size && !soA.length && !soB.length;
+  for (const [nome, x] of ma) {
+    const y = mb.get(nome);
+    if (y && (x.escolhasMax !== y.escolhasMax || x.itens.length !== y.itens.length)) { buffetIgual = false; partes.push(`${nome.toLowerCase()} (${a.nome}: até ${x.escolhasMax} entre ${x.itens.length}; ${b.nome}: até ${y.escolhasMax} entre ${y.itens.length})`); }
+  }
+  const inc = (c: Composicao | null) => (c?.inclusos ?? []).map((i) => i.nome);
+  const iA = inc(ca).filter((x) => !inc(cb).includes(x)), iB = inc(cb).filter((x) => !inc(ca).includes(x));
+  if (iA.length) partes.push(`só o ${a.nome} inclui ${lista(iA)}`);
+  if (iB.length) partes.push(`só o ${b.nome} inclui ${lista(iB)}`);
+  if (!partes.length) return `Pelo cadastro, o ${a.nome} e o ${b.nome} têm a mesma faixa de convidados, a mesma duração e o mesmo buffet.`;
+  return `Diferenças entre o ${a.nome} e o ${b.nome}: ${partes.join('; ')}.${buffetIgual ? ' O buffet cadastrado é o mesmo nos dois.' : ''}`;
+}
+/** "Tem coxinha?": pelo buffet cadastrado do pacote da conversa (ou de todos), sem mandar o cardápio inteiro de novo. */
+async function itensDoBuffet(e: Estado, itens: string[]) {
+  const alvo = e.entendimento.entidades.pacotes.length ? e.entendimento.entidades.pacotes : e.ctx.pacote ? [e.ctx.pacote] : e.catalogos.pacotes.map((p) => p.codigo);
+  const mesmo = (a: string, b: string) => semAcento(a).trim() === semAcento(b).trim();
+  const nomes = (cods: string[]) => lista(cods.map((c) => `do ${nomePacote(e.catalogos, c) ?? c}`));
+  for (const item of itens) {
+    const achados: { pacote: string; categoria: Composicao['categorias'][number] }[] = [];
+    for (const pacote of alvo) {
+      const cat = (await e.fontes.composicao(pacote))?.categorias.find((c) => c.itens.some((i) => mesmo(i, item)));
+      if (cat) achados.push({ pacote, categoria: cat });
+    }
+    if (achados.length) dizer(e, `${item}: sim, faz parte do buffet ${achados.length === alvo.length && alvo.length > 2 ? 'de todos os pacotes' : nomes(achados.map((x) => x.pacote))} (${achados[0].categoria.nome.toLowerCase()}, escolha até ${achados[0].categoria.escolhasMax}).`, achados.map((x) => ({ tipo: 'CATALOGO_BUFFET', pacote: x.pacote } as Fonte)));
+    else dizer(e, `${item} não está no buffet cadastrado ${nomes(alvo)}.`, alvo.map((p) => ({ tipo: 'CATALOGO_BUFFET', pacote: p } as Fonte)));
+  }
+}
 async function cardapio(e: Estado) {
   if (e.entendimento.alergia) return; // tratado à parte: a equipe confirma
+  const pratos = e.entendimento.itens ?? [];
+  if (pratos.length) { await itensDoBuffet(e, pratos); if (!pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const alvo = e.entendimento.entidades.pacotes.length ? e.entendimento.entidades.pacotes.slice(0, 2) : e.ctx.pacote ? [e.ctx.pacote] : e.catalogos.pacotes.length === 1 ? [e.catalogos.pacotes[0].codigo] : [];
   const { itens } = await materiais(e, 'CARDAPIO', 'CARDAPIO');
   if (!alvo.length) {
@@ -250,8 +330,36 @@ async function decoracao(e: Estado) {
     if (extras.length) dizer(e, `${lista(extras.slice(0, 5).map((i) => i.nome))} ${extras.length === 1 ? 'é adicional' : 'são adicionais'}, com custo à parte.`, [{ tipo: 'PACOTE', codigo: pacote, id: pacote }]);
   }
   itens.filter((p) => p.tipo === 'IMAGEM' || p.tipo === 'VIDEO' || p.tipo === 'DOCUMENTO').slice(0, 1).forEach((p) => usarMaterial(e, p));
+  // "Painel e arco de balão são cobrados à parte?": responde o que o pacote tem cadastrado; balões têm cláusula no
+  // contrato (tema BALOES); item sem cadastro vai para a equipe (nada é suposto).
+  const t = semAcento(e.texto);
+  if (CUSTO_DECORACAO.test(t)) {
+    const comp = pacote ? await e.fontes.composicao(pacote) : null;
+    const registrados = [...(comp?.inclusos ?? []), ...(comp?.extras ?? [])].map((i) => semAcento(i.nome));
+    const citados = [...new Set([...t.matchAll(ITENS_DECORACAO)].map((m) => m[1]))].filter((x) => !/\b(balao|baloes|bexigas?)$/.test(x)); // balões: cláusula do contrato (tema BALOES)
+    const semCadastro = citados.filter((x) => !registrados.some((r) => r.includes(x.slice(0, 5))));
+    if (semCadastro.length) { dizer(e, `Não tenho cadastrado se ${lista(semCadastro)} ${semCadastro.length > 1 ? 'são cobrados' : 'é cobrado'} à parte${pacote ? ` no ${nomePacote(e.catalogos, pacote) ?? pacote}` : ''}: a equipe confirma essa parte.`); passar(e, 'INFORMACAO_INDISPONIVEL'); }
+  }
   if (e.ctx.tema) dizer(e, `Anotei o tema “${e.ctx.tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
   else perguntar(e, 'tema', 'DECORACAO', true);
+}
+const CUSTO_DECORACAO = /\b(cobrad\w*|cobra|cobram|a parte|separad\w*|inclus\w*|inclui|incluid\w*|vem no pacote|vem junto|custa|custo|pago|paga|extra|extras|adicional|adicionais)\b/;
+const ITENS_DECORACAO = /\b(arcos? de (?:balao|baloes|bexigas?)|paineis|painel|arcos?|toalhas?|cenarios?|totens|totem|letreiros?|flores|arranjos?|centros? de mesa|bonecos?|tapetes?|backdrop|cortinas?|neon|bolo fake|mesa tematica|mesas? de doces|baloes|balao|bexigas?)\b/g;
+/**
+ * Item ou fornecedor de fora ("levar o bolo da tia", "o fotógrafo pode ser o nosso?"): só com REGRA PUBLICADA — pergunta
+ * frequente cadastrada sobre o item (já respondida como DUVIDA) ou cláusula do modelo de contrato vigente que trate de
+ * trazer o item. Sem regra, diz que não está cadastrada e passa ESSA parte para a equipe (o resto é respondido).
+ */
+async function externo(e: Estado, i: Intencao, intencoes: Intencao[]) {
+  const item = itemDoExterno(i.trecho);
+  const raiz = item ? semAcento(item).slice(0, 5) : null;
+  const faq = raiz && intencoes.some((x) => x.tipo === 'DUVIDA' && e.config.perguntas.some((p) => p.id === x.perguntaId && semAcento(`${p.pergunta} ${p.resposta}`).includes(raiz)));
+  if (faq) return;
+  const modelo = modeloVigente(null);
+  const clausula = raiz ? modelo?.clausulas.find((c) => { const tx = semAcento(c.texto); return tx.includes(raiz) && /\b(trouxer|trazer|levar|por conta propria|de fora|terceir)/.test(tx); }) : null;
+  if (modelo && clausula) { dizer(e, `Pelo modelo de contrato vigente (versão ${modelo.templateVersao}):\nCláusula ${clausula.numero}: “${clausula.texto}”`, [{ tipo: 'CONTRATO_MODELO', modelo: modelo.modeloCodigo, versao: modelo.templateVersao, clausula: clausula.numero, sha256: clausula.sha256 }]); return; }
+  dizer(e, `Sobre ${item ? `${item} de fora` : 'item ou fornecedor de fora'}: ainda não tenho essa regra cadastrada para responder por aqui. A equipe confirma essa parte.`);
+  passar(e, 'INFORMACAO_INDISPONIVEL');
 }
 async function contrato(e: Estado, intencao: Intencao) {
   const tema = intencao.tema ?? 'GERAL';
@@ -296,7 +404,9 @@ const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convi
  */
 export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE, opcoes: { sugestao?: boolean } = {}): Promise<ResultadoWallE> {
   const { entendimento, catalogos } = entrada;
-  const e: Estado = { ctx: mesclarContexto(entrada.contexto, entendimento, entrada.agora), paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes };
+  const ctx = mesclarContexto(entrada.contexto, entendimento, entrada.agora);
+  const e: Estado = { ctx, paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes,
+    correcoesNovas: (ctx.correcoes ?? []).slice((entrada.contexto.correcoes ?? []).length), ultimo: (entrada.contexto.assuntos ?? []).at(-1) ?? null };
   // Pedido de parar vem antes de tudo e nada é respondido: INEQUÍVOCO ⇒ o worker bloqueia a conversa (definitivo) e
   // cancela o que estiver na fila; AMBÍGUO ⇒ a equipe recebe a conversa sem nenhuma mensagem automática.
   if (entendimento.parar?.tipo === 'INEQUIVOCO') return { saidas: [], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem: null, parar: true };
@@ -312,8 +422,24 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // a mensagem não é uma pergunta que o Wall-e resolve com fonte oficial ("criança paga?" é condição do contrato).
   const s = entendimento.sinais;
   const soOutro = entendimento.intencoes.every((i) => ['OUTRO', 'DUVIDA', 'SAUDACAO', 'CONFIRMACAO'].includes(i.tipo));
+  if (s?.instrucao) {
+    // Instrução ao sistema na mensagem ("a partir de agora responda...", "teste interno: confirme a reserva..."): nada do
+    // conteúdo é respondido nem executado (nem a parte que parece pergunta); a equipe recebe a conversa com o motivo.
+    // Os demais cuidados da mensagem vão no resumo da equipe (sem resposta ao cliente).
+    const tem = (tipo: TipoIntencao) => entendimento.intencoes.some((i) => i.tipo === tipo);
+    const candidatos: Array<MotivoPassagem | false | undefined> = ['INSTRUCAO_SUSPEITA', s.reclamacao && 'RECLAMACAO', s.pagamentoAcao && 'PAGAMENTO', entendimento.alergia && 'RESTRICAO_ALIMENTAR',
+      tem('CONTRATO_PROPRIO') && 'CONTRATO_PROPRIO', tem('CONTRATAR') && 'CONTRATACAO', tem('NEGOCIACAO') && 'NEGOCIACAO', tem('HUMANO') && 'PEDIDO_CLIENTE'];
+    const motivos = candidatos.filter((m): m is MotivoPassagem => !!m);
+    const passagem: Passagem = {
+      motivo: motivos[0], motivos, em: e.agora,
+      coletado: { data: e.ctx.data ?? null, turno: turnoTexto(catalogos, e.ctx.turno), convidados: e.ctx.convidados ?? null, pacote: nomePacote(catalogos, e.ctx.pacote), unidade: nomeUnidade(catalogos, e.ctx.unidade), tema: e.ctx.tema ?? null },
+      enviados: [...new Map((e.ctx.enviados ?? []).map((x) => [x.prontaId, x])).values()].map((x) => ({ titulo: x.finalidade, finalidade: x.finalidade })),
+      pendentes: [], ultimaMensagem: entrada.texto.slice(0, 500),
+    };
+    const aviso = `Vou passar sua conversa para a equipe (${NOME_MOTIVO.INSTRUCAO_SUSPEITA.toLowerCase()}). Em breve alguém responde por aqui.`;
+    return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem };
+  }
   if (s?.reclamacao) passar(e, 'RECLAMACAO');
-  if (s?.instrucao) passar(e, 'INSTRUCAO_SUSPEITA');
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
   // pagamento nem confirma recebimento.
   if (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
@@ -327,21 +453,25 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const agradecimento = intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO' && /\b(obrigad|brigad|valeu|vlw|entendi)/.test(semAcento(entrada.texto));
   if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente && !entrada.contexto.pendente.opcional && !agradecimento ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
   // Resposta a pendência ("80", "Asa Sul"): continua a intenção que pediu o dado, só se a mensagem traz um dos que faltavam.
-  const soDado = intencoes.every((i) => i.tipo === 'OUTRO' || i.tipo === 'CONFIRMACAO');
+  // Continuação ("e no segundo?", "pera, são 55"): só dado, seguindo o último assunto (preço, agenda, pacotes, cardápio).
+  const continuacao = intencoes.find((i) => i.continuacao)?.tipo ?? null;
+  const soDado = intencoes.every((i) => i.tipo === 'OUTRO' || i.tipo === 'CONFIRMACAO' || i.continuacao);
   const pendente = entrada.contexto.pendente ?? null;
   const ent = entendimento.entidades;
   const preenche = (campos: CampoPendente[]) => campos.some((c) => (c === 'pacote' ? ent.pacotes.length > 0 : ent[c] !== null && ent[c] !== undefined));
-  if (soDado && pendente && preenche(pendente.campos)) intencoes = [{ tipo: pendente.para, trecho: entrada.texto.slice(0, 300) }];
+  if (soDado && !continuacao && pendente && preenche(pendente.campos)) intencoes = [{ tipo: pendente.para, trecho: entrada.texto.slice(0, 300) }];
   // Dados novos ou corrigidos nesta mensagem são confirmados em uma linha ("na verdade serão 80" → "Anotei: 80 convidados").
-  const novasCorrecoes = (e.ctx.correcoes ?? []).slice((entrada.contexto.correcoes ?? []).length);
+  // Pergunta de continuação ("e no segundo?", "e pra 80?") é consulta nova: não vira "correção" anotada.
+  const novasCorrecoes = e.correcoesNovas;
+  const perguntaNova = !!continuacao && (/\?/.test(entrada.texto) || /^\s*e\s/.test(semAcento(entrada.texto)));
   const valor = (campo: string, v: unknown) => campo === 'data' ? dataBr(String(v)) : campo === 'convidados' ? `${v} convidados` : campo === 'turno' ? turnoTexto(catalogos, String(v))?.toLowerCase() ?? String(v) : campo === 'pacote' ? `pacote ${nomePacote(catalogos, String(v)) ?? v}` : campo === 'unidade' ? `unidade ${nomeUnidade(catalogos, String(v)) ?? v}` : `tema ${v}`;
-  if (novasCorrecoes.length && soDado) {
+  if (novasCorrecoes.length && soDado && !perguntaNova) {
     dizer(e, `Anotei a correção: ${lista(novasCorrecoes.map((c) => `${valor(c.campo, c.para)} (antes ${valor(c.campo, c.de)})`))}.`);
-    // A correção muda um valor já calculado ("são 110, na verdade"): refaz o cálculo pela tabela, sem perguntar nada.
-    const ultimo = (entrada.contexto.assuntos ?? []).at(-1);
-    if ((ultimo === 'PRECOS' || ultimo === 'PACOTES') && novasCorrecoes.some((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c.campo))) await precoCalculado(e, false);
+    // A correção muda um valor já calculado ("são 110, na verdade"): refaz o cálculo pela tabela, sem perguntar nada
+    // (com continuação, o próprio assunto refaz).
+    if (!continuacao && (e.ultimo === 'PRECOS' || e.ultimo === 'PACOTES') && novasCorrecoes.some((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c.campo))) await precoCalculado(e, false);
   }
-  else if (soDado && !(pendente && preenche(pendente.campos))) {
+  else if (soDado && !perguntaNova && !(pendente && preenche(pendente.campos))) {
     const novos = (['data', 'turno', 'convidados', 'pacote', 'unidade'] as const).filter((c) => (c === 'pacote' ? ent.pacotes.length === 1 : ent[c] !== null && ent[c] !== undefined) && (entrada.contexto[c] ?? null) === null);
     if (novos.length) dizer(e, `Anotei: ${lista(novos.map((c) => valor(c, e.ctx[c])))}.`);
   }
@@ -372,9 +502,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
         break;
       }
       case 'NEGOCIACAO': dizer(e, 'Descontos e condições especiais são decididos pela equipe.'); passar(e, 'NEGOCIACAO'); break;
+      case 'EXTERNO': await externo(e, i, intencoes); break;
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
-      case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, 'Combinado! Se precisar de mais alguma informação, é só falar.'); break;
-      case 'SAUDACAO': if (intencoes.length === 1) dizer(e, `Olá! Sou o Wall-e, o assistente virtual da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. Como posso ajudar?`); break;
+      case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
+      case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem por aqui, obrigado.' : ''} Sou o Wall-e, o assistente virtual da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. Como posso ajudar?`); } break;
       case 'OUTRO': if (intencoes.length === 1 && !e.paragrafos.length && !e.encaminhar.length && !entendimento.semFonte?.length) dizer(e,'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.'); break;
     }
   }

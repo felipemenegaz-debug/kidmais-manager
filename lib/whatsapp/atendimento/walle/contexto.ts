@@ -34,7 +34,7 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
   const novos: Partial<Record<Campo, unknown>> = {
     data: e.data, turno: e.turno, convidados: e.convidados, unidade: e.unidade, tema: e.tema,
     // Um único pacote citado vira o pacote de interesse; vários citados são comparação (não trocam o escolhido).
-    pacote: e.pacotes.length === 1 ? e.pacotes[0] : null,
+    pacote: e.pacotes.length === 1 && !entendimento.comparar ? e.pacotes[0] : null,
   };
   for (const [campo, valor] of Object.entries(novos) as [Campo, unknown][]) {
     if (valor === null || valor === undefined) continue;

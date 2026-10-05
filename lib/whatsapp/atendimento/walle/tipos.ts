@@ -15,14 +15,15 @@ import type { PedidoParar } from '../opt-out.ts';
  */
 export const INTENCOES = [
   'PRECOS', 'LOCALIZACAO', 'DISPONIBILIDADE', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'CONTRATO', 'CONTRATO_PROPRIO',
-  'CONTRATAR', 'CONFIRMACAO', 'DUVIDA', 'HUMANO', 'NEGOCIACAO', 'SAUDACAO', 'OUTRO', 'PARAR',
+  'CONTRATAR', 'CONFIRMACAO', 'DUVIDA', 'HUMANO', 'NEGOCIACAO', 'SAUDACAO', 'OUTRO', 'PARAR', 'EXTERNO',
 ] as const;
 export type TipoIntencao = (typeof INTENCOES)[number];
 /** Temas do modelo de contrato (condições gerais). SINAL não existe no modelo vigente: é dito claramente. */
-export const TEMAS_CONTRATO = ['CANCELAMENTO', 'REMARCACAO', 'PAGAMENTO', 'SINAL', 'INADIMPLENCIA', 'CONVIDADOS', 'CORTESIA', 'HORARIOS', 'DANOS', 'BEBIDAS', 'LIMPEZA', 'GERAL'] as const;
+export const TEMAS_CONTRATO = ['CANCELAMENTO', 'REMARCACAO', 'PAGAMENTO', 'SINAL', 'INADIMPLENCIA', 'CONVIDADOS', 'CORTESIA', 'HORARIOS', 'DANOS', 'BEBIDAS', 'LIMPEZA', 'BALOES', 'LEMBRANCINHAS', 'GERAL'] as const;
 export type TemaContrato = (typeof TEMAS_CONTRATO)[number];
 
-export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null };
+/** `continuacao`: mensagem só com dado ("e no segundo?", "e se for dia 06/02?") que segue o último assunto da conversa. */
+export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null; continuacao?: boolean };
 /** Dados citados pelo cliente NESTA mensagem (o que já foi dito antes fica na memória). */
 export type Entidades = {
   data: string | null;            // AAAA-MM-DD
@@ -47,6 +48,14 @@ export type Entendimento = {
   semFonte?: string[];
   /** Pedido de parar (regras ou modelo com o trecho validado): INEQUIVOCO bloqueia; AMBIGUO vai para a equipe em silêncio. */
   parar?: PedidoParar | null;
+  /** Pratos do buffet CADASTRADO citados ("tem coxinha?"), pelo catálogo da empresa. */
+  itens?: string[];
+  /** Comparação de pacotes ("a diferença dele pro Completa"): o pacote citado não troca o escolhido. */
+  comparar?: boolean;
+  /** "Não manda o PDF de novo": responde sem reenviar material. */
+  semMaterial?: boolean;
+  /** "Fica mais barato se mudar pra 06/02?": comparação de preço por condição (recalcula), não pedido de desconto. */
+  comparaPreco?: boolean;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
@@ -61,6 +70,8 @@ export type Catalogos = {
   unidadesAgenda?: string[];
   turnos: TurnoAgenda[];
   perguntas: { id: string; pergunta: string; resposta?: string }[];
+  /** Nomes dos itens do buffet cadastrado nos pacotes vigentes (para reconhecer "tem coxinha?"). */
+  itensBuffet?: string[];
   hoje: string;                   // AAAA-MM-DD na operação (America/Sao_Paulo)
 };
 

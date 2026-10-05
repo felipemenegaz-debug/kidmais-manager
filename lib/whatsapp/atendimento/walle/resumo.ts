@@ -13,6 +13,7 @@ export const NOME_ASSUNTO: Record<TipoIntencao, string> = {
   PRECOS: 'Preços', LOCALIZACAO: 'Endereço', DISPONIBILIDADE: 'Datas', PACOTES: 'Pacotes', CARDAPIO: 'Buffet e cardápio', DECORACAO: 'Decoração',
   CONTRATO: 'Condições do contrato', CONTRATO_PROPRIO: 'Contrato particular', CONTRATAR: 'Quer contratar', CONFIRMACAO: 'Confirmação', DUVIDA: 'Dúvidas',
   HUMANO: 'Pediu atendente', NEGOCIACAO: 'Negociação', SAUDACAO: 'Saudação', OUTRO: 'Outro', PARAR: 'Pediu para parar',
+  EXTERNO: 'Item ou fornecedor de fora',
 };
 export type ResumoConversa = {
   interesse: string[]; data: string | null; horario: string | null; convidados: number | null; pacote: string | null; unidade: string | null; tema: string | null;

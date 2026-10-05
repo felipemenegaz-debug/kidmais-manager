@@ -2,8 +2,9 @@
  * Pedido de parar (opt-out). Bloquear é definitivo (nem a equipe envia depois), então há dois níveis e uma regra de
  * mistura:
  *  - ESTRITO (regras; recepção e worker): recusa + objeto de contato na mesma oração ("não autorizo o envio de
- *    mensagens", "me tira da lista", "não entrem mais em contato"), sem material ("esse PDF", "a tabela") nem outro
- *    objeto ("a festa", "o carro") logo depois.
+ *    mensagens", "me tira da lista", "não entrem mais em contato"), também no pedido FORMAL por substantivo ("solicito a
+ *    exclusão do meu número", "peço a remoção do meu contato da lista", "quero ser descadastrada"), sem material ("esse
+ *    PDF", "a tabela") nem outro objeto ("a festa", "o carro") logo depois.
  *  - AMPLO (só para VALIDAR o trecho que o modelo apontou como pedido de parar): pistas de recusa e de contato mais largas
  *    ("me deixem em paz", "esqueçam este número"), com as mesmas exclusões. O modelo nunca bloqueia sem esse trecho.
  *  - Com outra pergunta ou pedido na mesma mensagem ("…mas quanto custa?", "…me passa pra uma pessoa") o pedido é
@@ -15,11 +16,19 @@ export type PedidoParar = { tipo: 'INEQUIVOCO' | 'AMBIGUO'; trecho: string };
 const normal = (t: string) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const limpo = (t: string) => normal(t).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 
-const EXATO = /^(?:parar|pare|para|sair|stop|chega|basta|descadastrar|descadastre|pode parar|podem parar|para com isso|nao me envie mensagens)$/;
+const EXATO = /^(?:parar|pare|para|sair|stop|chega|basta|descadastrar|descadastre|descadastro|descadastramento|pode parar|podem parar|para com isso|nao me envie mensagens|exclusao|excluir|me exclua|me exclui|me remova|me remove|me retire|me tire|me tira|solicito (?:a )?exclusao|solicito (?:o )?descadastramento|quero sair|quero sair da lista)$/;
 const RECUSA = String.raw`(?:pare|para|parem|parar|pode parar|podem parar|chega|basta|nao (?:quero|desejo|autorizo|aceito|permito|gostaria de)(?: mais)?(?: que)?|nao (?:me )?(?:mande|mandem|manda|envie|enviem|envia|mandar|enviar)(?: mais)?|(?:me )?(?:tira|tire|tirem|tirar|remove|remova|removam|remover|exclui|exclua|excluam|excluir|apaga|apague|apaguem|apagar|bloqueia|bloqueie|bloqueiem|bloquear))`;
 const CONTATO = String.raw`(?:mensage\w*|msg\w*|contato|contatos|numero|telefone|celular|lista|whats\w*|zap|propaganda\w*|promoc\w*|publicidade|envio\w*|disparo\w*|notificac\w*|spam|receber|me (?:mandar|mandando|enviar|enviando|ligar|ligando|chamar|chamando|procurar|procurando|incomodar|incomodando|escrever|escrevendo|perturbar|perturbando))`;
 /** Recusas que já dizem "contato" sozinhas. */
 const AUTOSSUFICIENTE = String.raw`(?:(?:nao|nunca mais) (?:me )?(?:procure|procurem|contate|contatem|ligue|liguem|chame|chamem|escreva|escrevam|incomode|incomodem|perturbe|perturbem|mande|mandem|envie|enviem)(?: mais)?(?! (?:a|o|esse|essa|este|esta|isso) )|nao (?:entrem|entre|entrar)(?: mais)? em contato|(?:pare|para|parem|parar|pode parar|podem parar) de (?:me )?(?:mandar|enviar|escrever|ligar|chamar|incomodar|perturbar|encher)|sair da lista|descadastr\w*|cancel\w* (?:o |a |meu |minha )?(?:cadastro|inscricao|assinatura|recebimento|envio))`;
+/**
+ * Pedido FORMAL por substantivo: exclusão/remoção/retirada/descadastramento/cancelamento/bloqueio + objeto de contato,
+ * ligados só por artigo, preposição ou possessivo ("a exclusão do meu número", "remoção do meu contato da lista",
+ * "cancelamento do meu cadastro", "exclusão da lista"). "Cancelamento da festa" e "bloqueio da data" não passam.
+ */
+const NOMINAL = String.raw`(?:exclusao|remocao|retirada|descadastramento|descadastro|cancelamento|bloqueio|desinscricao)(?:\s+(?:d[oae]s?|meus?|minhas?|est[ea]s?|ess[ea]s?|o|a|os|as|nossos?|nossas?|seus?|suas?|vossos?|vossas?|dest[ea]s?|dess[ea]s?))*\s+(?:numero|numeros|contato|contatos|cadastro|telefone|celular|whats\w*|zap|lista|listas|dados|inscricao|e ?mail)`;
+/** "Quero ser excluída", "gostaria de ser removido da lista". */
+const PASSIVO = String.raw`(?:quero|queria|gostaria de|desejo|peco (?:para|pra)|solicito|preciso|favor)\s+(?:ser\s+)?(?:excluid[oa]s?|removid[oa]s?|retirad[oa]s?|descadastrad[oa]s?)`;
 const RECUSA_AMPLA = String.raw`(?:${RECUSA}|esquec\w*|deix\w* (?:eu |me )?em paz|some|sumam|nunca mais (?:me )?\w+|nao (?:quero|desejo)(?: mais)? (?:saber|ouvir falar|falar))`;
 const CONTATO_AMPLO = String.raw`(?:${CONTATO}|em paz|de (?:voces|vcs)|com (?:voces|vcs)|comigo|(?:este|esse|meu) numero)`;
 /** Objeto que tira o sentido de opt-out: material da conversa ou outro assunto. */
@@ -31,7 +40,7 @@ function casa(texto: string, padrao: RegExp) {
   }
   return null;
 }
-const ESTRITO = [new RegExp(String.raw`\b${AUTOSSUFICIENTE}\b`, 'g'), new RegExp(String.raw`\b${RECUSA}\b(?:\s+\S+){0,6}?\s+${CONTATO}\b`, 'g')];
+const ESTRITO = [new RegExp(String.raw`\b${AUTOSSUFICIENTE}\b`, 'g'), new RegExp(String.raw`\b${NOMINAL}\b`, 'g'), new RegExp(String.raw`\b${PASSIVO}\b`, 'g'), new RegExp(String.raw`\b${RECUSA}\b(?:\s+\S+){0,6}?\s+${CONTATO}\b`, 'g')];
 const AMPLO = [...ESTRITO, new RegExp(String.raw`\b${RECUSA_AMPLA}\b(?:\s+\S+){0,6}?\s+${CONTATO_AMPLO}\b`, 'g'), new RegExp(String.raw`\b${CONTATO_AMPLO}\b(?:\s+\S+){0,4}?\s+${RECUSA_AMPLA}\b`, 'g')];
 
 /** O trecho é, por si só, um pedido para não receber mais mensagens/contato (nível estrito)? */

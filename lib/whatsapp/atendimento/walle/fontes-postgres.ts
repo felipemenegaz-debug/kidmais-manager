@@ -45,9 +45,24 @@ async function pacotesVigentes(ex: DbExecutor, empresaId: string) {
   return (await listarPacotesAdmin(ex, empresaId)).filter((p) => p.ativo && p.vigente && !p.arquivadoEm);
 }
 
+/** Nomes dos itens do buffet dos pacotes vigentes da empresa (mesma regra da composição), para reconhecer "tem coxinha?". */
+async function itensBuffet(ex: DbExecutor, pacoteIds: string[]) {
+  if (!pacoteIds.length) return [];
+  const r = await ex.query<{ nome: string }>(
+    `SELECT DISTINCT i.nome
+       FROM pacote_buffet_categorias r
+       JOIN buffet_categorias c ON c.id=r.categoria_id AND c.ativo
+       JOIN buffet_itens i ON i.categoria_id=c.id AND i.ativo
+            AND (r.modo_itens='TODOS_ATIVOS' OR EXISTS (SELECT 1 FROM pacote_buffet_itens x WHERE x.pacote_id=r.pacote_id AND x.categoria_id=c.id AND x.item_id=i.id))
+      WHERE r.pacote_id = ANY($1::uuid[]) AND r.ativo
+      ORDER BY i.nome LIMIT 300`, [pacoteIds]);
+  return r.rows.map((x) => x.nome);
+}
+
 export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: ConfiguracaoAtendimento, hoje: string): Promise<Catalogos> {
   const [pacotes, lista, agenda] = [await pacotesVigentes(ex, empresaId), await unidades(ex, empresaId), await unidadesAgenda(ex, empresaId)];
   const turnos = await listarConfiguracoesAgendaAtivas(ex, { empresaId, estabelecimentoId: agenda.length === 1 ? agenda[0] : null });
+  const itens = await itensBuffet(ex, pacotes.map((p) => p.id));
   return {
     pacotes: pacotes.map((p) => ({ codigo: p.codigo, nome: p.nome })),
     unidades: lista,
@@ -55,6 +70,7 @@ export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: 
     turnos: turnos.map((t) => ({ codigo: t.codigo, nome: t.nome, inicio: t.horarioInicioPadrao.slice(0, 5), fim: t.horarioFimPadrao.slice(0, 5) })),
     // A resposta publicada também serve para reconhecer a pergunta pelas regras (não vai ao modelo).
     perguntas: config.perguntas.map((p) => ({ id: p.id, pergunta: p.pergunta, resposta: p.resposta })),
+    itensBuffet: itens,
     hoje,
   };
 }
