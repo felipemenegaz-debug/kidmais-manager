@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { conectarDescartavel } from "../../../comercial/postgres-descartavel.ts";
+import { criarPacoteAdmin } from "../../../comercial/pacotes-admin.ts";
+import { salvarPacoteComercial } from "../../../comercial/pacote-comercial.ts";
+import type { DbExecutor } from "../../../db/contracts.ts";
+import { carregarAtendimento, cod, db, noPrazo } from "../harness-postgres.ts";
+import type { ConteudoSaida } from "../transporte.ts";
+import type { PortaWallE } from "../worker.ts";
+import { lerContexto } from "./contexto.ts";
+import { entenderPorRegras } from "./entendimento.ts";
+import { catalogosWallE, fontesPostgres } from "./fontes-postgres.ts";
+import { resolverWallE } from "./resolver.ts";
+
+/**
+ * Wall-e no worker REAL, no PostgreSQL descartável (só pelo check:v1:postgres, com opt-in; GOAL Wall-e: bancos
+ * descartáveis locais). Dados sintéticos; pacotes e preços criados pelos serviços do domínio (os mesmos da tela de
+ * Pacotes); entendimento por regras locais (sem modelo); transporte simulado (nenhuma rede).
+ *
+ *  W1 uma mensagem, várias saídas em ordem: texto com agenda real (data bloqueada ⇒ ocupada + alternativas) e o PDF
+ *     PUBLICADO e autorizado, com URL pública do arquivo; rascunho, não autorizado e material de OUTRA empresa nunca saem;
+ *  W2 preço calculado pelo serviço comercial (tabela publicada) com a fonte registrada;
+ *  W3 material arquivado depois da resposta e antes do envio: o PDF não sai e a conversa vai para a equipe;
+ *  W4 entrada nova cancela as saídas ainda na fila; atendente que assume cancela e o Wall-e para;
+ *  W5 dois processadores ao mesmo tempo: uma única resposta (sem envio duplicado);
+ *  W6 PARAR encerra sem Wall-e; falha do Wall-e encaminha com o texto fixo; contrato particular passa com resumo;
+ *  W7 limite de respostas conta respostas (grupos), não linhas.
+ */
+const ler = (f: string) => readFileSync(f, "utf8");
+const MIGRATIONS = [
+  ["database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql"],
+  ["database/migrations/20261004_064_whatsapp_mensagens_prontas.sql", "database/checks/20261004_064_postcheck.sql"],
+  ["database/migrations/20261005_066_whatsapp_prontas_midia.sql", "database/checks/20261005_066_postcheck.sql"],
+  ["database/migrations/20261006_067_wall_e_atendimento.sql", "database/checks/20261006_067_postcheck.sql"],
+].map(([up, post]) => [ler(up), ler(post)]);
+const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
+const PDF = Buffer.from("%PDF-1.4\n% tabela de preços sintética\n%%EOF\n");
+const somarDias = (iso: string, d: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + d * 86400000).toISOString().slice(0, 10);
+const hoje = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
+const dataBr = (iso: string) => iso.split("-").reverse().join("/");
+
+test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrência, PARAR, assumir e passagem", { timeout: 300_000 }, async (t) => {
+  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
+    t.skip("opt-in ausente: harness PostgreSQL não executado");
+    return;
+  }
+  const c = await conectarDescartavel();
+  const ex = c as unknown as DbExecutor;
+  try {
+    for (const [up, post] of MIGRATIONS) { await c.query(up); await c.query(post); }
+    const id = async (sql: string, v: unknown[]) => (await c.query<{ id: string }>(sql, v)).rows[0].id;
+    async function empresaComRepresentante(nome: string) {
+      const e = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, $2, 'PROVISIONAMENTO') RETURNING id`, [cod("we"), nome]);
+      await c.query(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [e]);
+      const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness Wall-e', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
+      const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [e, u]);
+      await c.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
+      return { empresa: e, usuario: u, sessao: { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never };
+    }
+    const A = await empresaComRepresentante("Buffet sintético Wall-e");
+    const B = await empresaComRepresentante("Outra empresa sintética");
+    const { servico, worker, biblioteca } = carregarAtendimento(A.empresa);
+    const daB = carregarAtendimento(B.empresa);
+
+    // Pacotes e preços pelos serviços do domínio (tabela publicada criada pelo próprio serviço).
+    const turnos = (await c.query<{ id: string; codigo: string }>("SELECT id, codigo FROM configuracao_agenda WHERE ativo ORDER BY horario_inicio_padrao")).rows;
+    assert.ok(turnos.length >= 2, "agenda com dois turnos no modelo atual");
+    const categorias = (await c.query<{ id: string }>("SELECT id FROM buffet_categorias WHERE ativo ORDER BY ordem_exibicao LIMIT 2")).rows;
+    const ctx = { empresaId: A.empresa, usuarioId: A.usuario, requestId: randomUUID(), motivo: "Criação administrativa" };
+    await c.query("BEGIN");
+    for (const p of [{ codigo: "ESSENCIAL", nome: "Essencial", min: 30, max: 60, valor: "5200.00" }, { codigo: "COMPLETA", nome: "Completa", min: 50, max: 100, valor: "7800.00" }]) {
+      const criado = await criarPacoteAdmin(ex, { empresaId: A.empresa, codigo: p.codigo, nome: p.nome, descricao: null, duracaoMinutos: 240, convidadosMinimos: p.min, convidadosMaximos: p.max }, ctx);
+      await salvarPacoteComercial(ex, { id: criado.id, nome: p.nome, descricao: null, duracaoMinutos: 240, convidadosMinimos: p.min, convidadosMaximos: p.max,
+        disponibilidade: [1, 2, 3, 4, 5, 6, 7].flatMap((dia) => turnos.map((x) => ({ dia, horarioId: x.id }))),
+        faixas: [{ convidadosMin: p.min, convidadosMax: p.max, valor: p.valor }], categorias: categorias.map((x) => ({ categoriaId: x.id, escolhas: 3 })) }, ctx);
+    }
+    await c.query("COMMIT");
+    const ocupada = somarDias(hoje, 40);
+    await c.query("INSERT INTO bloqueios_agenda (data, dia_inteiro, motivo, ativo) VALUES ($1::date, true, 'Festa sintética (harness Wall-e)', true)", [ocupada]);
+
+    // Biblioteca: PDF publicado e autorizado; rascunho e publicado sem autorização (nunca saem sozinhos); material de B.
+    const arquivo = await biblioteca.salvarArquivo(A.sessao, { nome: "tabela-precos.pdf", bytes: PDF, tipoEsperado: "DOCUMENTO" });
+    const base = { categoria: "Comercial", link: null, atalho: null };
+    const tabela = (await biblioteca.salvarPronta(A.sessao, { ...base, titulo: "Tabela de preços", tipo: "DOCUMENTO", texto: "Tabela de preços (sintética)", arquivoId: arquivo.id, estado: "PUBLICADA", envioAutomatico: true, finalidade: "PRECOS" })).id;
+    await biblioteca.salvarPronta(A.sessao, { ...base, titulo: "Preços rascunho", tipo: "TEXTO", texto: "RASCUNHO NÃO PUBLICADO", estado: "RASCUNHO", envioAutomatico: true, finalidade: "PRECOS" });
+    await biblioteca.salvarPronta(A.sessao, { ...base, titulo: "Preços sem autorização", tipo: "TEXTO", texto: "PUBLICADO SEM AUTORIZAÇÃO", estado: "PUBLICADA", envioAutomatico: false, finalidade: "PRECOS" });
+    await daB.biblioteca.salvarPronta(B.sessao, { ...base, titulo: "Preços da empresa B", tipo: "TEXTO", texto: "MATERIAL DA EMPRESA B", estado: "PUBLICADA", envioAutomatico: true, finalidade: "PRECOS" });
+    await servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], wallE: { ativo: true } });
+
+    let falhar = false;
+    const erros: string[] = [];
+    const portaBase: PortaWallE = { async responder(e) {
+      if (falhar) throw new Error("falha simulada do Wall-e");
+      const ex2 = db() as unknown as DbExecutor;
+      const catalogos = await catalogosWallE(ex2, e.empresa, e.config, e.hoje);
+      const contexto = lerContexto(e.contexto);
+      return resolverWallE({ texto: e.texto, entendimento: entenderPorRegras(e.texto, catalogos, contexto), contexto, config: e.config, catalogos, agora: e.agora },
+        fontesPostgres(ex2, { empresaId: e.empresa, ambiente: e.ambiente, hoje: e.hoje, linkContratoProprio: async () => null }));
+    } };
+    const porta: PortaWallE = { responder: (e) => portaBase.responder(e).catch((erro) => { erros.push(String(erro?.stack ?? erro).slice(0, 600)); throw erro; }) };
+    const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
+    const deps = { interpretar: async () => { throw new Error("modelo proibido no harness"); }, enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); }, wallE: porta };
+    const receber = (contato: string, texto: string) => servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto, timestamp: Date.now(), nomePerfil: null });
+    const conversa = async (contato: string) => (await c.query("SELECT id, versao, estado, contexto, passagem, nao_contatar FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A.empresa, contato])).rows[0];
+    const saidas = async (contato: string) => (await c.query(`SELECT m.estado, m.texto, m.midia_tipo, m.ordem, m.fonte, m.origem_grupo_id FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
+      WHERE cv.contato = $1 AND m.direcao = 'SAIDA' ORDER BY m.criada_em, m.ordem`, [contato])).rows;
+
+    // W1 — várias saídas, em ordem, só material autorizado da própria empresa.
+    const c1 = "5561900000701";
+    await receber(c1, `Quanto custa? E tem vaga dia ${dataBr(ocupada)} à noite?`);
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const diag = (await c.query("SELECT m.direcao, m.estado, left(m.texto, 80) AS texto, cv.estado AS conversa FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id WHERE cv.contato = $1 ORDER BY m.criada_em", [c1])).rows;
+    assert.equal(envios.length, 2, `W1: texto + PDF ${JSON.stringify(diag)} ${erros.join(" | ")}`);
+    const [texto1, pdf1] = envios.map((x) => x.conteudo);
+    assert.equal(texto1.tipo, "TEXTO");
+    const t1 = texto1.tipo === "TEXTO" ? texto1.texto : "";
+    assert.match(t1, /Segue a nossa tabela de preços/);
+    assert.match(t1, new RegExp(`${dataBr(ocupada)} .*já está ocupado`));
+    assert.match(t1, /Datas próximas com horário livre/);
+    assert.match(t1, /só fica reservada com a contratação/);
+    assert.doesNotMatch(t1, /RASCUNHO|SEM AUTORIZAÇÃO|EMPRESA B/);
+    assert.equal(pdf1.tipo, "DOCUMENTO");
+    assert.ok(pdf1.tipo === "DOCUMENTO" && pdf1.url === `https://midia.kidmais.example${arquivo.caminho}` && pdf1.nome === "tabela-precos.pdf" && pdf1.legenda === "Tabela de preços (sintética)");
+    const s1 = await saidas(c1);
+    assert.deepEqual(s1.map((s) => [s.estado, s.midia_tipo, s.ordem]), [["SUBMETIDA", null, 0], ["SUBMETIDA", "DOCUMENTO", 1]]);
+    assert.equal(new Set(s1.map((s) => s.origem_grupo_id)).size, 1, "W1: um grupo por entrada");
+    assert.ok(s1[1].fonte.fontes.some((f: { tipo: string; id: string; versao: number }) => f.tipo === "PRONTA" && f.id === tabela), "W1: fonte do PDF registrada com a versão");
+    assert.ok(s1[0].fonte.fontes.some((f: { tipo: string }) => f.tipo === "AGENDA"), "W1: fonte da agenda registrada");
+    const cv1 = await conversa(c1);
+    assert.equal(cv1.estado, "IA");
+    assert.equal(cv1.contexto.enviados.length, 1);
+    assert.equal(cv1.contexto.ultimoEntendimento, undefined, "W1: trechos do cliente não ficam na memória");
+
+    // W2 — preço calculado pela tabela publicada.
+    envios.length = 0;
+    const livre = somarDias(hoje, 45);
+    await receber(c1, `Quanto fica o Completa dia ${dataBr(livre)} à noite para 60 convidados?`);
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const t2 = envios.map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : "")).join("\n");
+    assert.match(t2, /Completa em .*60 convidados: R\$\s?7\.800,00/, "W2: valor da faixa publicada");
+    assert.match(t2, /já está aqui na conversa/, "W2: o PDF já enviado não é repetido");
+    assert.ok(!envios.some((x) => x.conteudo.tipo === "DOCUMENTO"));
+    assert.ok((await saidas(c1)).at(-1)!.fonte.fontes.some((f: { tipo: string }) => f.tipo === "TABELA_PRECO"), "W2: fonte da tabela registrada");
+
+    // W3 — material arquivado depois da resposta e antes do envio.
+    envios.length = 0;
+    const c3 = "5561900000703";
+    await receber(c3, "Me manda a tabela de preços");
+    await worker.processarLote(deps, { maxTarefas: 1 }); // só a entrada: as saídas ficam na fila
+    assert.deepEqual((await saidas(c3)).map((s) => s.estado), ["PENDENTE", "PENDENTE"]);
+    const versaoTabela = Number((await c.query("SELECT versao FROM whatsapp_atendimento_mensagens_prontas WHERE id = $1", [tabela])).rows[0].versao);
+    await biblioteca.arquivarPronta(A.sessao, { id: tabela, versao: versaoTabela });
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.deepEqual((await saidas(c3)).map((s) => [s.estado, s.midia_tipo]), [["SUBMETIDA", null], ["CANCELADA", "DOCUMENTO"]], "W3: o PDF arquivado não sai");
+    assert.ok(!envios.some((x) => x.conteudo.tipo === "DOCUMENTO"));
+    assert.equal((await conversa(c3)).estado, "AGUARDANDO_HUMANO", "W3: cliente sem o material vai para a equipe");
+    // O arquivo continua servido para o histórico (o que já saiu não some).
+    assert.equal(Number((await c.query("SELECT count(*) AS n FROM whatsapp_atendimento_arquivos WHERE id = $1", [arquivo.id])).rows[0].n), 1);
+
+    // W4 — entrada nova cancela as saídas ainda na fila; atendente assume e o Wall-e para.
+    envios.length = 0;
+    const c4 = "5561900000704";
+    await receber(c4, `Tem vaga dia ${dataBr(livre)}?`);
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    await receber(c4, `E dia ${dataBr(somarDias(livre, 1))}?`);
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const s4 = await saidas(c4);
+    assert.equal(s4[0].estado, "CANCELADA", "W4: a resposta antiga na fila não sai depois da entrada nova");
+    assert.equal(s4.at(-1)!.estado, "SUBMETIDA");
+    envios.length = 0;
+    await receber(c4, "E à noite?");
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    const cv4 = await conversa(c4);
+    await servico.controlarAtendimento(A.sessao, { acao: "assumir", conversaId: cv4.id, versao: Number(cv4.versao) });
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal(envios.length, 0, "W4: assumiu, nada automático sai");
+    await receber(c4, "Oi, alguém aí?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal(envios.length, 0, "W4: com a equipe, o Wall-e não responde");
+    assert.equal((await conversa(c4)).estado, "HUMANO");
+
+    // W5 — dois processadores ao mesmo tempo na mesma conversa: uma única resposta.
+    envios.length = 0;
+    const c5 = "5561900000705";
+    await receber(c5, `Tem vaga dia ${dataBr(livre)}?`);
+    await noPrazo(Promise.all([worker.processarLote(deps, { maxTarefas: 10 }), worker.processarLote(deps, { maxTarefas: 10 })]), 60_000, "W5");
+    const s5 = await saidas(c5);
+    assert.equal(s5.length, 1, "W5: um grupo, uma saída");
+    assert.equal(envios.filter((x) => x.contato === c5).length, 1, "W5: sem envio duplicado");
+
+    // W6 — PARAR, falha e contrato particular.
+    envios.length = 0;
+    const c6 = "5561900000706";
+    await receber(c6, "parar");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv6 = await conversa(c6);
+    assert.equal(cv6.estado, "ENCERRADA"); assert.equal(cv6.nao_contatar, true);
+    assert.equal(envios.length, 0, "W6: PARAR não recebe resposta");
+    const c7 = "5561900000707";
+    falhar = true;
+    await receber(c7, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    falhar = false;
+    assert.equal((await conversa(c7)).estado, "AGUARDANDO_HUMANO");
+    assert.match((envios.at(-1)!.conteudo as { texto: string }).texto, /Encaminhei sua mensagem para a equipe/, "W6: texto fixo, sem inventar");
+    const c8 = "5561900000708";
+    await receber(c8, "Quanto eu já paguei do meu contrato?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv8 = await conversa(c8);
+    assert.equal(cv8.estado, "AGUARDANDO_HUMANO");
+    assert.equal(cv8.passagem.motivo, "CONTRATO_PROPRIO");
+    assert.match((envios.at(-1)!.conteudo as { texto: string }).texto, /não consulto nem informo dados de contratos/);
+
+    // W7 — limite conta respostas (grupos): com limite 2, a terceira pergunta vai para a equipe.
+    await servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 2 }, wallE: { ativo: true } });
+    envios.length = 0;
+    const c9 = "5561900000709";
+    await biblioteca.salvarPronta(A.sessao, { ...base, titulo: "Tabela nova", tipo: "DOCUMENTO", texto: "Tabela nova", arquivoId: arquivo.id, estado: "PUBLICADA", envioAutomatico: true, finalidade: "PRECOS" });
+    await receber(c9, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    await receber(c9, `Tem vaga dia ${dataBr(livre)}?`);
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal((await conversa(c9)).estado, "IA", "W7: duas respostas (três linhas) ainda dentro do limite");
+    await receber(c9, `E dia ${dataBr(somarDias(livre, 2))}?`);
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal((await conversa(c9)).estado, "AGUARDANDO_HUMANO", "W7: a terceira resposta passa o limite");
+  } finally {
+    await c.end();
+  }
+});

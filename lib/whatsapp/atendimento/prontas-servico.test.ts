@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { carregarComponente } from '../../../components/admin/teste-componente.ts';
 import * as prontas from './prontas.ts';
 import * as prontasLink from './prontas-link.ts';
+import * as arquivos from './arquivos.ts';
+import * as crypto from 'node:crypto';
 import type { Pronta } from './prontas.ts';
 
 // Banco simulado: nenhum PostgreSQL real é acessado.
@@ -11,7 +13,7 @@ const PRONTA = '7f1d2c3b-4a5e-4f60-8a71-b2c3d4e5f601';
 const CONVERSA = '0e9d8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b';
 const linha = (x: Partial<Pronta> = {}): Pronta => ({ id: PRONTA, titulo: 'Fechamento', categoria: 'Comercial', tipo: 'TEXTO', texto: 'Olá!', link: null, midia_url: null, atalho: null, versao: 2, atualizada_em: '', ...x });
 // midia: a 066 está aplicada (colunas de mídia presentes). Padrão: ausente, o comportamento da 064.
-type Op = { recusa?: string; papel?: string; pronta?: Pronta | null; conversa?: { contato: string } | null; erro?: { code: string; constraint?: string }; atualizadas?: number; clientes?: { id: string; empresaId: string | null }[]; contratacoes?: { contratoId: string | null; acessoPublico: string | null }[]; origem?: string; midia?: boolean };
+type Op = { recusa?: string; papel?: string; pronta?: Pronta | null; conversa?: { contato: string } | null; erro?: { code: string; constraint?: string }; atualizadas?: number; clientes?: { id: string; empresaId: string | null }[]; contratacoes?: { contratoId: string | null; acessoPublico: string | null }[]; origem?: string; midia?: boolean; r067?: boolean };
 function carregar(op: Op = {}) {
   const comandos: { sql: string; args: unknown[] }[] = [];
   const chamadas: string[] = [];
@@ -19,7 +21,7 @@ function carregar(op: Op = {}) {
     comandos.push({ sql, args });
     if (op.erro) throw Object.assign(new Error('pg'), op.erro);
     if (sql.includes('FROM whatsapp_atendimento_conversas')) return { rows: op.conversa === null ? [] : [op.conversa ?? { contato: '5561999998888' }] };
-    if (sql.startsWith('SELECT id,titulo')) return { rows: op.pronta === null ? [] : [op.pronta ?? linha()] };
+    if (sql.startsWith('SELECT p.id,p.titulo')) return { rows: op.pronta === null ? [] : [op.pronta ?? linha()] };
     if (sql.includes('_favoritas f JOIN')) return { rows: [{ id: PRONTA }] };
     if (/^(UPDATE|INSERT INTO whatsapp_atendimento_mensagens_prontas\()/.test(sql)) return { rows: Array.from({ length: op.atualizadas ?? 1 }, () => ({ id: PRONTA })) };
     if (sql.startsWith('SELECT id FROM whatsapp_atendimento_mensagens_prontas')) return { rows: op.pronta === null ? [] : [{ id: PRONTA }] };
@@ -31,9 +33,11 @@ function carregar(op: Op = {}) {
     '../../clientes/repositories/cliente.repository.ts': { buscarClientesPorContatoExato: async (tel: string, empresa: string) => { chamadas.push(`cliente:${tel}:${empresa}`); return op.clientes ?? []; } },
     '../../fechamentos/contratacoes.ts': { listarContratacoes: async (_tx: unknown, empresa: string, cliente: string) => { chamadas.push(`contratacoes:${empresa}:${cliente}`); return op.contratacoes ?? []; } },
     './configuracao.ts': { ambienteAtendimento: () => 'staging' },
-    './service.ts': { acessoAtendimento: async (_s: unknown, work: (tx: unknown, e: string, p: string) => unknown) => { if (op.recusa) throw new Error(op.recusa); return work({ query }, 'e1', op.papel ?? 'ADMINISTRATIVO'); }, temMidia: async () => op.midia ?? false },
+    './service.ts': { acessoAtendimento: async (_s: unknown, work: (tx: unknown, e: string, p: string) => unknown) => { if (op.recusa) throw new Error(op.recusa); return work({ query }, 'e1', op.papel ?? 'ADMINISTRATIVO'); }, temMidia: async () => op.midia ?? false, tem067: async () => op.r067 ?? false },
     './prontas.ts': prontas,
     './prontas-link.ts': prontasLink,
+    './arquivos.ts': arquivos,
+    'node:crypto': crypto,
   }).modulo as typeof import('./prontas-servico.ts');
   const restaurar = () => { if (anterior === undefined) delete process.env.ADMIN_AUTH_ORIGIN; else process.env.ADMIN_AUTH_ORIGIN = anterior; };
   return { modulo, comandos, chamadas, restaurar };
@@ -45,7 +49,7 @@ test('lista só da empresa/ambiente comprovados, com favoritas do próprio usuá
   const { modulo, comandos } = carregar({ papel: 'ADMINISTRATIVO' });
   const r = await modulo.listarProntas(sessao);
   assert.equal(r.podeGerenciar, false); assert.deepEqual(r.favoritas, [PRONTA]);
-  assert.deepEqual(comandos[0].args, ['e1', 'staging']); assert.match(comandos[0].sql, /AND ativa/);
+  assert.deepEqual(comandos[0].args, ['e1', 'staging']); assert.match(comandos[0].sql, /AND p.ativa/);
   assert.deepEqual(comandos[1].args, ['u1', 'e1', 'staging']);
   await assert.rejects(modulo.salvarPronta(sessao, nova), /ATENDIMENTO_ACESSO_NEGADO/);
   await assert.rejects(modulo.arquivarPronta(sessao, { id: PRONTA, versao: 2 }), /ATENDIMENTO_ACESSO_NEGADO/);
@@ -115,7 +119,7 @@ test('066: foto/vídeo e atalhos novos só com a 066; com ela, a URL de mídia �
   await assert.rejects(sem.modulo.salvarPronta(sessao, { ...nova, atalho: 'ENDERECO' }), /ATENDIMENTO_MIDIA_INDISPONIVEL/);
   assert.ok(!sem.comandos.some(c => /^(INSERT|UPDATE)/.test(c.sql)), 'nada gravado sem a 066');
   assert.equal((await sem.modulo.listarProntas(sessao)).recursos066, false);
-  assert.match(sem.comandos.find(c => c.sql.startsWith('SELECT id,titulo'))!.sql, /NULL::text AS midia_url/);
+  assert.match(sem.comandos.find(c => c.sql.startsWith('SELECT p.id,p.titulo'))!.sql, /NULL::text AS midia_url/);
   const com = carregar({ papel: 'REPRESENTANTE_AUTORIZADO', midia: true });
   await com.modulo.salvarPronta(sessao, FOTO);
   const ins = com.comandos.find(c => c.sql.startsWith('INSERT'))!;

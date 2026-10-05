@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import { ATALHOS, LIMITE_LEGENDA, TIPOS, TIPOS_MIDIA } from './prontas.ts';
+import { ATALHOS, LIMITE_LEGENDA, TIPOS_066 as TIPOS, TIPOS_MIDIA } from './prontas.ts';
 import { LIMITE_LEGENDA_ENVIO } from './service.ts';
 
 // Leitura estática dos arquivos da 066 (nenhum banco é acessado). A aplicação real exige autorização explícita.

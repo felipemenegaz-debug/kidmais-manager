@@ -37,3 +37,11 @@ export function contatoPermitido(contato: string, env: NodeJS.ProcessEnv = proce
   if (!lista.length) return ambienteAtendimento(env) === 'production';
   return lista.includes(contato);
 }
+
+/**
+ * Origem pública (https) das URLs de arquivos próprios da biblioteca (067), baixadas pelo provedor sem sessão:
+ * WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM ou, sem ela, ADMIN_AUTH_ORIGIN. Sem origem https o arquivo não é enviado.
+ */
+export function origemMidia(env: NodeJS.ProcessEnv = process.env) {
+  return env.WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM || env.ADMIN_AUTH_ORIGIN || null;
+}

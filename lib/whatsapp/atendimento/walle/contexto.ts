@@ -1,0 +1,57 @@
+import type { CampoPendente, ContextoWallE, Entendimento, TipoIntencao } from './tipos.ts';
+
+/**
+ * Memória do Wall-e na conversa: só dados citados pelo próprio cliente (revalidados) e o que o Wall-e já enviou.
+ * Correção: o valor novo substitui o anterior e fica registrado ("na verdade serão 80 convidados" troca 60 por 80).
+ * Limites: tamanho fixo (sem crescer sem fim) e nenhum dado pessoal além do que o cliente informou para a festa.
+ */
+const LIMITE_CORRECOES = 10, LIMITE_ENVIADOS = 30, LIMITE_REFERENCIAS = 10;
+type Campo = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidade' | 'tema';
+
+/** Contexto lido do banco: aceita só as chaves conhecidas, com os tipos esperados (o resto é ignorado). */
+export function lerContexto(bruto: unknown): ContextoWallE {
+  const c = (bruto && typeof bruto === 'object' ? bruto : {}) as Record<string, unknown>;
+  const texto = (v: unknown, max = 80) => (typeof v === 'string' && v.length <= max ? v : null);
+  const enviados = Array.isArray(c.enviados) ? c.enviados.filter((e): e is NonNullable<ContextoWallE['enviados']>[number] =>
+    !!e && typeof e === 'object' && typeof (e as { prontaId?: unknown }).prontaId === 'string' && Number.isInteger((e as { versao?: unknown }).versao)).slice(-LIMITE_ENVIADOS) : [];
+  const pendente = c.pendente && typeof c.pendente === 'object' && Array.isArray((c.pendente as { campos?: unknown }).campos) ? c.pendente as ContextoWallE['pendente'] : null;
+  return {
+    data: texto(c.data, 10), turno: texto(c.turno, 40), convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null,
+    pacote: texto(c.pacote, 60), unidade: texto(c.unidade, 40), tema: texto(c.tema, 60),
+    referencias: Array.isArray(c.referencias) ? c.referencias.filter((r): r is string => typeof r === 'string').slice(-LIMITE_REFERENCIAS) : [],
+    enviados, pendente,
+    correcoes: Array.isArray(c.correcoes) ? (c.correcoes as ContextoWallE['correcoes'])!.slice(-LIMITE_CORRECOES) : [],
+    ultimoEntendimento: (c.ultimoEntendimento as ContextoWallE['ultimoEntendimento']) ?? null,
+  };
+}
+
+/** Junta o entendimento desta mensagem à memória: valores novos vencem; mudança vira correção registrada. */
+export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendimento, agora: string): ContextoWallE {
+  const c: ContextoWallE = { ...anterior, correcoes: [...(anterior.correcoes ?? [])], referencias: [...(anterior.referencias ?? [])] };
+  const e = entendimento.entidades;
+  const novos: Partial<Record<Campo, unknown>> = {
+    data: e.data, turno: e.turno, convidados: e.convidados, unidade: e.unidade, tema: e.tema,
+    // Um único pacote citado vira o pacote de interesse; vários citados são comparação (não trocam o escolhido).
+    pacote: e.pacotes.length === 1 ? e.pacotes[0] : null,
+  };
+  for (const [campo, valor] of Object.entries(novos) as [Campo, unknown][]) {
+    if (valor === null || valor === undefined) continue;
+    const antes = (c as Record<string, unknown>)[campo] ?? null;
+    if (antes !== null && antes !== valor) c.correcoes!.push({ campo, de: antes, para: valor, em: agora });
+    (c as Record<string, unknown>)[campo] = valor;
+  }
+  c.correcoes = c.correcoes!.slice(-LIMITE_CORRECOES);
+  c.ultimoEntendimento = entendimento;
+  return c;
+}
+
+export function registrarEnviado(c: ContextoWallE, item: { prontaId: string; versao: number; finalidade: string }, agora: string): ContextoWallE {
+  return { ...c, enviados: [...(c.enviados ?? []), { ...item, em: agora }].slice(-LIMITE_ENVIADOS) };
+}
+/** Já enviado NESTA versão (versão nova do material conta como material novo). */
+export function jaEnviado(c: ContextoWallE, prontaId: string, versao: number) {
+  return (c.enviados ?? []).some((e) => e.prontaId === prontaId && e.versao === versao);
+}
+export function comPendente(c: ContextoWallE, campos: CampoPendente[], para: TipoIntencao): ContextoWallE {
+  return { ...c, pendente: campos.length ? { campos: [...new Set(campos)], para } : null };
+}

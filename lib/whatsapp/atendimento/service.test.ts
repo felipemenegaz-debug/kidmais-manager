@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { carregarComponente } from '../../../components/admin/teste-componente.ts';
 import * as core from './core.ts';
+import * as arquivos from './arquivos.ts';
 import type { Conversa } from './service.ts';
 
 // Banco simulado: nenhum PostgreSQL real, modelo ou provedor é acessado.
@@ -36,6 +37,7 @@ function carregar(op: Opcoes = {}) {
     '../../saas/provar-tenant.ts': { withTenantTransaction: async (_s: unknown, empresa: string, fn: (tx: unknown, t: unknown) => unknown) => { if (op.tenantRecusado) throw Object.assign(new Error('A sessão administrativa não comprova a empresa autorizada.'), { code: 'TENANT_NAO_COMPROVADO' }); tenants.push(empresa); return fn({ query }, { empresaComprovada: empresa, papelAtual: op.papel ?? 'ADMINISTRATIVO' }); } },
     './configuracao.ts': { ambienteAtendimento: () => 'staging', empresaPiloto: () => 'e', atendimentoAtivo: () => op.ativo ?? true, contatoPermitido: () => op.permitido ?? true, recepcaoAtiva: () => true, receptorDoNumero: () => true },
     './core.ts': core,
+    './arquivos.ts': arquivos,
   }).modulo as typeof import('./service.ts');
   const sqls = (trecho: string) => comandos.filter(c => c.sql.includes(trecho));
   return { modulo, comandos, sqls, tenants };
@@ -151,7 +153,7 @@ test('lista mostra o responsável só com vínculo ativo na mesma empresa e a si
   assert.match(lista.sql, /LEFT JOIN usuarios_administrativos u ON u\.id=c\.responsavel_id AND EXISTS\(SELECT 1 FROM memberships m WHERE m\.usuario_id=u\.id AND m\.empresa_id=c\.empresa_id AND m\.status='ATIVA'\)/);
   assert.deepEqual(lista.args, ['e', 'staging']);
   assert.doesNotMatch(lista.sql, /c\.\*/, 'só as colunas da tela, nunca a linha inteira');
-  assert.match(sqls('autor_usuario_id IS NOT NULL AS humana')[0].sql, /empresa_id=\$1 AND ambiente=\$2 AND conversa_id=\$3/);
+  assert.match(sqls('autor_usuario_id IS NOT NULL AS humana')[0].sql, /m\.empresa_id=\$1 AND m\.ambiente=\$2 AND m\.conversa_id=\$3/);
   assert.deepEqual(dados.canal, { ambiente: 'staging', receptor: true, recepcao: true, envio: true });
 });
 

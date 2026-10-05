@@ -7,6 +7,9 @@ export const configuracaoSchema = z.object({
   // Respostas automáticas por conversa em 24 h; atingido o limite, a conversa vai para a equipe sem chamar o modelo.
   // O teto de tokens/custo continua no orçamento da capacidade `whatsapp_atendimento`, definido no servidor.
   limites: z.object({ respostasPor24h: z.number().int().min(1).max(100) }).strict().default({ respostasPor24h: LIMITE_PADRAO_RESPOSTAS }),
+  // Wall-e (067): atendimento com fontes oficiais (agenda, pacotes, preço, buffet, biblioteca autorizada, contrato modelo).
+  // Ausente ou desligado: o atendimento da fase B (respostas publicadas e encaminhamento). Sem a 067, fica desligado.
+  wallE: z.object({ ativo: z.boolean() }).strict().optional(),
 }).strict().refine(v => new Set(v.perguntas.map(p => p.id)).size === v.perguntas.length, 'Identificadores repetidos.');
 export type ConfiguracaoAtendimento = z.infer<typeof configuracaoSchema>;
 /** Texto fixo quando a IA não pode responder (modelo, orçamento ou limite): encaminha sem inventar conteúdo. */

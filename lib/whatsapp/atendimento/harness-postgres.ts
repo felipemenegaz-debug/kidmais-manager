@@ -1,3 +1,4 @@
+import * as nodeCrypto from "node:crypto";
 import { randomBytes } from "node:crypto";
 import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import type { DbExecutor } from "../../db/contracts.ts";
@@ -7,6 +8,7 @@ import * as core from "./core.ts";
 import * as prontas from "./prontas.ts";
 import * as prontasLink from "./prontas-link.ts";
 import * as transporte from "./transporte.ts";
+import * as arquivos from "./arquivos.ts";
 import * as mappers from "../../clientes/repositories/mappers.ts";
 import * as normalizers from "../../clientes/repositories/normalizers.ts";
 import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
@@ -40,14 +42,14 @@ export async function withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Pr
 export const db = () => ({ query: async (sql: string, v?: unknown[]) => { const c = await conectarDescartavel({ travar: false }); try { return await c.query(sql, v); } finally { await c.end(); } } });
 
 export function carregarAtendimento(empresaPiloto: string, ambiente = "staging") {
-  const configuracao = { ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
+  const configuracao = { origemMidia: () => "https://midia.kidmais.example", ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
   const postgres = { withTransaction, db };
   const tenant = { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) };
   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
-    "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "./configuracao.ts": configuracao, "./core.ts": core,
+    "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos,
   }).modulo as typeof import("./service.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos,
   }).modulo as typeof import("./worker.ts");
   // Repositório REAL de clientes (mesma consulta da aplicação), com a conexão da transação.
   const clientes = carregarComponente("lib/clientes/repositories/cliente.repository.ts", {
@@ -55,7 +57,7 @@ export function carregarAtendimento(empresaPiloto: string, ambiente = "staging")
   }).modulo as typeof import("../../clientes/repositories/cliente.repository.ts");
   const biblioteca = carregarComponente("lib/whatsapp/atendimento/prontas-servico.ts", {
     "../../clientes/repositories/cliente.repository.ts": clientes, "../../fechamentos/contratacoes.ts": { listarContratacoes },
-    "./configuracao.ts": configuracao, "./service.ts": servico, "./prontas.ts": prontas, "./prontas-link.ts": prontasLink,
+    "./configuracao.ts": configuracao, "./service.ts": servico, "./prontas.ts": prontas, "./prontas-link.ts": prontasLink, "./arquivos.ts": arquivos, "node:crypto": nodeCrypto,
   }).modulo as typeof import("./prontas-servico.ts");
   return { servico, worker, biblioteca };
 }

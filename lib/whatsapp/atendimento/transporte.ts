@@ -5,24 +5,35 @@
  */
 const RECUSA_DEFINITIVA = new Set([400, 401, 403, 404, 413, 415, 422, 429]);
 
-/** Conteúdo de uma saída: texto, ou foto/vídeo (URL da mensagem pronta, lida do banco) com legenda opcional. */
-export type ConteudoSaida = { tipo: 'TEXTO'; texto: string } | { tipo: 'IMAGEM' | 'VIDEO'; url: string; legenda: string | null };
+/**
+ * Conteúdo de uma saída: texto, ou foto/vídeo/PDF (da mensagem pronta, lida do banco) com legenda opcional. A URL é a
+ * externa da 066 ou a pública (https, com token) do arquivo próprio da 067; o PDF leva também o nome do arquivo.
+ */
+export type ConteudoSaida = { tipo: 'TEXTO'; texto: string } | { tipo: 'IMAGEM' | 'VIDEO'; url: string; legenda: string | null } | { tipo: 'DOCUMENTO'; url: string; nome: string; legenda: string | null };
 
 /**
- * `message` da API de sessão (formato da documentação do Gupshup): texto {type,text}; foto {type,originalUrl,previewUrl,
- * caption?} (previewUrl obrigatório: a mesma URL serve); vídeo {type,url,caption?}. Legenda vazia não é enviada.
+ * `message` da API de sessão (formato da documentação do Gupshup, "Message Type: Outbound (free form)", conferido em
+ * 05/10/2026): texto {type,text}; foto {type,originalUrl,previewUrl,caption?} (previewUrl obrigatório: a mesma URL
+ * serve); vídeo {type,url,caption?}; documento {type:"file",url,filename,caption?}. Legenda vazia não é enviada.
  */
 export function mensagemGupshup(c: ConteudoSaida) {
   if (c.tipo === 'TEXTO') return { type: 'text', text: c.texto };
   const caption = c.legenda?.trim() ? { caption: c.legenda.trim() } : {};
+  if (c.tipo === 'DOCUMENTO') return { type: 'file', url: c.url, filename: c.nome, ...caption };
   return c.tipo === 'IMAGEM' ? { type: 'image', originalUrl: c.url, previewUrl: c.url, ...caption } : { type: 'video', url: c.url, ...caption };
 }
 /**
- * Conteúdo a partir da linha da mensagem (060 + 066): mídia só quando a linha tem tipo E URL. Linha sem mídia e sem
- * texto (ex.: foto lida sem as colunas da 066) é recusada antes da rede: nada sai e a mensagem termina FALHOU.
+ * Conteúdo a partir da linha da mensagem (060 + 066 + 067): mídia só quando a linha tem tipo E URL (externa ou, para o
+ * arquivo próprio, a URL pública resolvida por quem chama: `url_arquivo`). Arquivo próprio sem URL pública (origem
+ * https não configurada) é recusado antes da rede como transporte não configurado: nada sai e a mensagem termina FALHOU.
+ * Linha sem mídia e sem texto é recusada da mesma forma.
  */
-export function conteudoDaMensagem(m: { texto: string | null; midia_tipo?: string | null; midia_url?: string | null }): ConteudoSaida {
-  if ((m.midia_tipo === 'IMAGEM' || m.midia_tipo === 'VIDEO') && m.midia_url) return { tipo: m.midia_tipo, url: m.midia_url, legenda: m.texto };
+export function conteudoDaMensagem(m: { texto: string | null; midia_tipo?: string | null; midia_url?: string | null; midia_arquivo_id?: string | null; midia_nome?: string | null; url_arquivo?: string | null }): ConteudoSaida {
+  const url = m.midia_url ?? m.url_arquivo ?? null;
+  if (m.midia_arquivo_id && !m.url_arquivo) throw new Error('ATENDIMENTO_TRANSPORTE_NAO_CONFIGURADO');
+  if ((m.midia_tipo === 'IMAGEM' || m.midia_tipo === 'VIDEO') && url) return { tipo: m.midia_tipo, url, legenda: m.texto };
+  if (m.midia_tipo === 'DOCUMENTO' && url && m.midia_nome) return { tipo: 'DOCUMENTO', url, nome: m.midia_nome, legenda: m.texto };
+  if (m.midia_tipo === 'DOCUMENTO') throw new Error('ATENDIMENTO_ENVIO_RECUSADO');
   if (!m.texto?.trim()) throw new Error('ATENDIMENTO_ENVIO_RECUSADO');
   return { tipo: 'TEXTO', texto: m.texto };
 }

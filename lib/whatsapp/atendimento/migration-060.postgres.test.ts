@@ -8,6 +8,7 @@ import type { DbExecutor } from "../../db/contracts.ts";
 import { executarNoTenant, type SessaoParaTenant } from "../../saas/provar-tenant.ts";
 import { carregarComponente } from "../../../components/admin/teste-componente.ts";
 import * as core from "./core.ts";
+import * as arquivos from "./arquivos.ts";
 import type { ConteudoSaida } from "./transporte.ts";
 import { transporteSemRede } from "./harness-postgres.ts";
 
@@ -71,9 +72,10 @@ function carregar(empresaPiloto: string) {
     "../../saas/provar-tenant.ts": { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) },
     "./configuracao.ts": configuracao,
     "./core.ts": core,
+    "./arquivos.ts": arquivos,
   }).modulo as Servico;
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos,
   }).modulo as Worker;
   return { servico, worker };
 }

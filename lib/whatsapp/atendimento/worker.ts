@@ -1,10 +1,18 @@
 import { withTransaction, db } from '../../db/postgres.ts';
-import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto } from './configuracao.ts';
+import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, origemMidia } from './configuracao.ts';
 import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
-import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, type Conversa, type Mensagem } from './service.ts';
+import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, tem067, type Conversa, type Mensagem } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
+import { urlPublicaArquivo } from './arquivos.ts';
+import type { ResultadoWallE } from './walle/tipos.ts';
+import type { DbExecutor } from '../../db/contracts.ts';
 
-export type DependenciasWorker = { interpretar(empresa: string, texto: string, config: ConfiguracaoAtendimento): Promise<Interpretacao>; enviar(contato: string, conteudo: ConteudoSaida): Promise<string> };
+/**
+ * Porta do Wall-e (067), montada na composition root: entende a mensagem (modelo revalidado ou regras locais) e
+ * resolve com as fontes oficiais da empresa, só lendo. O worker grava o resultado sob a trava da conversa.
+ */
+export type PortaWallE = { responder(entrada: { empresa: string; ambiente: string; contato: string; texto: string; historico: string[]; contexto: unknown; config: ConfiguracaoAtendimento; hoje: string; agora: string }): Promise<ResultadoWallE> };
+export type DependenciasWorker = { interpretar(empresa: string, texto: string, config: ConfiguracaoAtendimento): Promise<Interpretacao>; enviar(contato: string, conteudo: ConteudoSaida): Promise<string>; wallE?: PortaWallE };
 /**
  * Saída parada na fila além deste prazo (automação, chave da IA ou empresa desligadas e religadas depois) não sai mais:
  * uma resposta de horas atrás chegaria fora de contexto. O atendente vê "Não enviada" e pode responder de novo.
@@ -73,8 +81,12 @@ export async function processarAtendimento(deps: DependenciasWorker) {
       // Só a sessão atual (24 h antes da última entrada) vai ao modelo: conversas antigas do contato ficam de fora.
       const historico = (await db().query<{ texto: string }>("SELECT texto FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
       const atual = historico.at(-1)?.texto ?? mensagem.texto ?? '';
-      const respondidas = Number((await db().query<{ n: string }>("SELECT count(*) AS n FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp()-interval '24 hours'", [conversa.id, empresa])).rows[0]?.n ?? 0);
+      // Com a 067 uma resposta pode ter várias saídas (texto + PDF): o limite conta respostas (grupos), não linhas.
+      const r067 = await tem067(db());
+      const respondidas = Number((await db().query<{ n: string }>(`SELECT count(${r067 ? 'DISTINCT COALESCE(origem_grupo_id,id)' : '*'}) AS n FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp()-interval '24 hours'`, [conversa.id, empresa])).rows[0]?.n ?? 0);
       if (respondidas >= config.limites.respostasPor24h) return await encaminharSemModelo(mensagem, 'PROCESSADA');
+      // Wall-e: só com a 067, a porta montada e a configuração ligada. PARAR continua no caminho fixo (encerra e não contata).
+      if (deps.wallE && r067 && config.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto));
       let plano: Interpretacao;
       try { plano = comandoDireto(atual) ?? await deps.interpretar(empresa, JSON.stringify({ mensagens: historico.map(m => m.texto), mensagemAtual: atual, interesseAnterior: conversa.interesse }), config); }
       catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
@@ -109,20 +121,24 @@ export async function processarAtendimento(deps: DependenciasWorker) {
       // acontece depois, fora dela. Um salvamento que chega antes do COMMIT espera e grava `atualizada_em` depois; um
       // salvamento depois do COMMIT NÃO retém o envio já iniciado: o texto lido aqui sai (ou termina INCERTO).
       const vigente = await configuracao(tx, empresa, true);
-      const revogada = !mensagem.autor_usuario_id && mensagem.texto !== MENSAGEM_ENCAMINHAMENTO && (await tx.query("SELECT 1 FROM whatsapp_atendimento_config c JOIN whatsapp_atendimento_mensagens m ON m.empresa_id=c.empresa_id AND m.ambiente=c.ambiente WHERE m.id=$1 AND c.empresa_id=$2 AND c.ambiente=$3 AND c.atualizada_em > m.criada_em", [mensagem.id, empresa, ambiente])).rows.length > 0;
+      const revogada = !mensagem.autor_usuario_id && mensagem.texto !== MENSAGEM_ENCAMINHAMENTO && ((await tx.query("SELECT 1 FROM whatsapp_atendimento_config c JOIN whatsapp_atendimento_mensagens m ON m.empresa_id=c.empresa_id AND m.ambiente=c.ambiente WHERE m.id=$1 AND c.empresa_id=$2 AND c.ambiente=$3 AND c.atualizada_em > m.criada_em", [mensagem.id, empresa, ambiente])).rows.length > 0
+        || !(await materialAindaAutorizado(tx, mensagem, empresa, ambiente)));
       const valida = mensagemAindaValida(mensagem,atual);
       const ok = empresaAtiva && autorAtivo && !revogada && contatoPermitido(atual.contato) && valida && atendimentoAtivo() && vigente?.ativo;
       await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, ok ? 'ENVIANDO' : 'CANCELADA']);
       // Revogada quando ainda seria enviada, com a IA conduzindo: o cliente ficaria sem resposta, então a conversa vai
       // para a equipe. Estado humano (AGUARDANDO_HUMANO, HUMANO, ENCERRADA) e responsável não mudam.
       if (revogada && valida && atual.estado === 'IA') await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'", [atual.id]);
-      return ok ? atual.contato : null;
+      if (!ok) return null;
+      // Arquivo próprio (067): URL pública com o token do arquivo, na origem https configurada; sem ela, nada sai (FALHOU).
+      const arquivo = mensagem.midia_arquivo_id ? (await tx.query<{ token: string; nome: string }>('SELECT token,nome FROM whatsapp_atendimento_arquivos WHERE id=$1 AND empresa_id=$2 AND ambiente=$3', [mensagem.midia_arquivo_id, empresa, ambiente])).rows[0] : null;
+      return { contato: atual.contato, urlArquivo: arquivo ? urlPublicaArquivo(origemMidia() ?? undefined, mensagem.midia_arquivo_id!, arquivo.token, arquivo.nome) : null };
     });
     if (!destino) return 'CANCELADA';
     // Daqui em diante não há transação nem trava abertas (rede). Assumir durante ENVIANDO é recusado pela API até o
     // resultado; alteração da configuração neste intervalo não cancela o envio já marcado.
     // Foto/vídeo (066): tipo e URL vêm da própria linha (copiados da mensagem pronta no servidor); o texto é a legenda.
-    const provedorId = await deps.enviar(destino, conteudoDaMensagem(mensagem));
+    const provedorId = await deps.enviar(destino.contato, conteudoDaMensagem({ ...mensagem, url_arquivo: destino.urlArquivo }));
     await withTransaction(async tx => {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='SUBMETIDA',provedor_id=$2 WHERE id=$1 AND estado='ENVIANDO'", [mensagem.id, provedorId]);
       // Status que chegou antes do retorno do envio é aplicado agora e sai da tabela.
@@ -158,4 +174,62 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
     await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6) ON CONFLICT(origem_id) DO NOTHING`, [atual.id, empresa, ambiente, mensagem.id, MENSAGEM_ENCAMINHAMENTO, versao]);
   });
   return 'ENCAMINHADA' as const;
+}
+
+/**
+ * Saída automática do Wall-e que usa material da biblioteca: no envio, cada material citado na fonte precisa continuar
+ * PUBLICADO, com envio automático autorizado e na MESMA versão (FOR SHARE até marcar ENVIANDO). Editado, arquivado ou
+ * desautorizado depois da resposta: a saída não sai (revogada). Linhas sem fonte do Wall-e não dependem disto.
+ */
+async function materialAindaAutorizado(tx: DbExecutor, mensagem: Mensagem, empresa: string, ambiente: string) {
+  const fonte = mensagem.fonte as { tipo?: string; fontes?: { tipo?: string; id?: string; versao?: number }[] } | null | undefined;
+  if (mensagem.autor_usuario_id || fonte?.tipo !== 'WALLE') return true;
+  const prontas = new Map<string, number>();
+  for (const f of fonte.fontes ?? []) if (f.tipo === 'PRONTA' && typeof f.id === 'string' && Number.isInteger(f.versao)) prontas.set(f.id, f.versao!);
+  if (!prontas.size) return true;
+  const r = await tx.query<{ id: string }>(`SELECT p.id FROM whatsapp_atendimento_mensagens_prontas p JOIN unnest($3::uuid[],$4::bigint[]) AS f(id,versao) ON p.id=f.id AND p.versao=f.versao
+    WHERE p.empresa_id=$1 AND p.ambiente=$2 AND p.ativa AND p.estado='PUBLICADA' AND p.envio_automatico FOR SHARE OF p`, [empresa, ambiente, [...prontas.keys()], [...prontas.values()]]);
+  return r.rows.length === prontas.size;
+}
+
+/**
+ * Wall-e (067). Entender e resolver (modelo e leituras) ficam FORA de transação; a gravação revalida tudo sob a trava
+ * da conversa: atendente assumiu, entrada nova, empresa/automação/Wall-e desligados ⇒ nada é criado (entrada cancelada).
+ * Grava a memória e a passagem e cria as saídas da mesma entrada em ordem (texto, depois anexos), num grupo único
+ * (origem_grupo_id + ordem): retry não duplica e uma entrada nova cancela as saídas ainda na fila (versão da conversa).
+ * Falha ao entender/consultar: o caminho fixo de encaminhamento, sem inventar resposta.
+ */
+async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[]) {
+  const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+  const hoje = hojeOperacao();
+  let resultado: ResultadoWallE;
+  try {
+    const config = await configuracao(db(), empresa);
+    if (!config) throw new Error('ATENDIMENTO_CONFIGURACAO_INVALIDA');
+    resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: new Date().toISOString() });
+  } catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
+  if (!resultado.saidas.length) return await encaminharSemModelo(mensagem, 'FALHOU');
+  await withTransaction(async tx => {
+    const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
+    const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [conversa.id])).rows[0];
+    const vigente = await configuracao(tx, empresa, true);
+    if (!empresaAtiva || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !vigente?.ativo || !vigente.wallE?.ativo) {
+      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1", [mensagem.id]); return;
+    }
+    // Memória sem o último entendimento (trechos do texto do cliente): só os dados da festa, enviados e correções.
+    const { ultimoEntendimento: _descartado, ...contexto } = resultado.contexto;
+    const interesse = { data: dataDeInteresse(contexto.data ?? null, hoje), convidados: contexto.convidados ?? null };
+    await tx.query('UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=$3::jsonb,passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp() WHERE id=$1',
+      [atual.id, JSON.stringify(interesse), JSON.stringify(contexto), resultado.passagem ? JSON.stringify(resultado.passagem) : null, resultado.passagem ? 'AGUARDANDO_HUMANO' : 'IA']);
+    await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
+    const base = (await tx.query<{ t: string }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
+    for (const [ordem, s] of resultado.saidas.slice(0, 10).entries()) {
+      const a = s.anexo;
+      await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,origem_grupo_id,ordem,direcao,texto,estado,versao_conversa,midia_tipo,midia_url,midia_arquivo_id,midia_nome,midia_pronta_id,midia_pronta_versao,fonte,criada_em)
+        VALUES($1,$2,$3,$4,$5,$6,'SAIDA',$7,'PENDENTE',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::timestamptz + $17::interval) ON CONFLICT DO NOTHING`,
+      [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, a ? a.legenda : s.texto, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
+        JSON.stringify({ tipo: 'WALLE', fontes: s.fontes }), base, `${ordem} milliseconds`]);
+    }
+  });
+  return 'PROCESSADA' as const;
 }

@@ -8,12 +8,30 @@ import { interpretacaoSchema, ESQUEMA_INTERPRETACAO, ocultarDadosPessoais, type 
 import { inteligenciaAtiva } from '@/lib/inteligencia/flags';
 import { processarLote } from '@/lib/whatsapp/atendimento/worker';
 import { enviarMensagem } from '@/lib/whatsapp/atendimento/transporte';
+import { criarPortaWallE, modoEntendimentoWallE, pedidoEntendimentoWallE } from '@/lib/whatsapp/atendimento/walle/porta';
 
 /** Composition root do canal: o domínio recebe portas, sem depender dos modelos da IA. */
 export async function processarFilaAtendimento() {
   if (!inteligenciaAtiva(process.env)) return { estado: 'DESLIGADO' as const, tarefas: 0 };
-  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem});
+  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null)});
 }
+
+/**
+ * Entendimento pelo roteador existente (INTERPRETAR_CONVERSA, tier econômico, orçamento da capacidade
+ * whatsapp_atendimento, uma tentativa, sem troca automática de provedor). O modelo recebe só a mensagem atual
+ * (dados pessoais ocultados), os catálogos fechados da empresa e o que falta perguntar; nunca o histórico inteiro.
+ */
+const entenderComModelo: NonNullable<Parameters<typeof criarPortaWallE>[0]> = async (empresaId, texto, contexto, catalogos) => {
+  if (!process.env.AI_BUDGET_JSON) throw new Error('ATENDIMENTO_ORCAMENTO_AUSENTE');
+  const orcamento = orcamentoDoAmbiente(process.env);
+  if (typeof orcamento === 'string') throw new Error('ATENDIMENTO_ORCAMENTO_INVALIDO');
+  const politica = politicaDoAmbiente(process.env);
+  const roteador = new RoteadorModelos({ politica: { ...politica, timeoutMs: Math.min(politica.timeoutMs, 15000), tentativasExtras: 0, fallback: { ...politica.fallback, INTERPRETAR_CONVERSA: false } }, adaptadores: criarAdaptadores(process.env, fetch), precos: tabelaDoAmbiente(process.env), orcamento, registro: criarRegistroUsoPostgres({ executor: db, transacao: withTransaction }), circuito: circuitoGlobal, agora: () => new Date(), relogio: () => performance.now(), novoId: randomUUID });
+  const resultado = await roteador.executar(pedidoEntendimentoWallE(texto, contexto, catalogos),
+  { empresaId, capacidade: 'whatsapp_atendimento', correlationId: randomUUID(), hoje: new Date().toISOString().slice(0, 10) });
+  if (!resultado.ok || resultado.alertas?.length) throw new Error('ATENDIMENTO_MODELO_INDISPONIVEL');
+  return resultado.valor;
+};
 
 /**
  * Para a tela: só presença, nunca valores. `ia` é a chave-mestra (sem ela o processador não roda, nem envio humano);

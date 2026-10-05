@@ -1,0 +1,101 @@
+/**
+ * Wall-e — tipos do atendimento inteligente do WhatsApp.
+ *
+ * Divisão de responsabilidades (o modelo NUNCA escreve fato):
+ *   1. entender  — o modelo (ou as regras locais) identifica intenções e dados citados; tudo é revalidado sem modelo
+ *                  contra o texto do cliente e os catálogos da empresa (entendimento.ts);
+ *   2. lembrar   — a memória da conversa junta o que já foi dito e aceita correções (contexto.ts);
+ *   3. resolver  — cada intenção é respondida por fonte oficial do sistema, lida na hora (fontes-postgres.ts):
+ *                  agenda real, preço calculado, pacotes, buffet, biblioteca PUBLICADA e autorizada, modelo de
+ *                  contrato vigente com versão (resolver.ts);
+ *   4. compor    — texto em linguagem simples + anexos autorizados, com a fonte de cada parte; decide responder,
+ *                  perguntar o que falta ou passar para a equipe (o mais restritivo vence).
+ */
+export const INTENCOES = [
+  'PRECOS', 'LOCALIZACAO', 'DISPONIBILIDADE', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'CONTRATO', 'CONTRATO_PROPRIO',
+  'CONTRATAR', 'CONFIRMACAO', 'DUVIDA', 'HUMANO', 'NEGOCIACAO', 'SAUDACAO', 'OUTRO',
+] as const;
+export type TipoIntencao = (typeof INTENCOES)[number];
+/** Temas do modelo de contrato (condições gerais). SINAL não existe no modelo vigente: é dito claramente. */
+export const TEMAS_CONTRATO = ['CANCELAMENTO', 'REMARCACAO', 'PAGAMENTO', 'SINAL', 'INADIMPLENCIA', 'CONVIDADOS', 'CORTESIA', 'HORARIOS', 'DANOS', 'BEBIDAS', 'LIMPEZA', 'GERAL'] as const;
+export type TemaContrato = (typeof TEMAS_CONTRATO)[number];
+
+export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null };
+/** Dados citados pelo cliente NESTA mensagem (o que já foi dito antes fica na memória). */
+export type Entidades = {
+  data: string | null;            // AAAA-MM-DD
+  turno: string | null;           // código do turno da agenda (configuracao_agenda)
+  convidados: number | null;
+  pacotes: string[];              // códigos de pacotes vigentes da empresa
+  unidade: string | null;         // id do estabelecimento da empresa
+  tema: string | null;            // tema da festa (texto livre curto, citado pelo cliente)
+};
+export type Entendimento = {
+  intencoes: Intencao[];
+  entidades: Entidades;
+  /** Pedido para mandar de novo um material já enviado ("manda de novo"). */
+  reenviar: boolean;
+  /** Restrição alimentar/alergia: nunca respondida sem a equipe. */
+  alergia: boolean;
+  origem: 'MODELO' | 'REGRAS';
+};
+
+export type TurnoAgenda = { codigo: string; nome: string; inicio: string; fim: string };
+/** Catálogos da empresa usados para entender e revalidar (enumerações fechadas: nada fora deles é aceito). */
+export type Catalogos = {
+  pacotes: { codigo: string; nome: string }[];
+  unidades: { id: string; nome: string }[];
+  /** Unidades com agenda própria (062). Vazio: a agenda é da empresa inteira e a unidade não muda a disponibilidade. */
+  unidadesAgenda?: string[];
+  turnos: TurnoAgenda[];
+  perguntas: { id: string; pergunta: string }[];
+  hoje: string;                   // AAAA-MM-DD na operação (America/Sao_Paulo)
+};
+
+export type CampoPendente = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidade' | 'tema';
+/** Memória do Wall-e na conversa (067: whatsapp_atendimento_conversas.contexto). */
+export type ContextoWallE = {
+  data?: string | null; turno?: string | null; convidados?: number | null; pacote?: string | null; unidade?: string | null; tema?: string | null;
+  referencias?: string[];
+  enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
+  pendente?: { campos: CampoPendente[]; para: TipoIntencao } | null;
+  correcoes?: { campo: string; de: unknown; para: unknown; em: string }[];
+  ultimoEntendimento?: Entendimento | null;
+};
+
+/** Origem de cada fato da resposta (gravada em mensagens.fonte; interno). */
+export type Fonte =
+  | { tipo: 'PRONTA'; id: string; versao: number; finalidade: string }
+  | { tipo: 'AGENDA'; data: string; unidade: string | null; consultadoEm: string }
+  | { tipo: 'PACOTE'; codigo: string; id: string }
+  | { tipo: 'TABELA_PRECO'; id: string; codigo: string }
+  | { tipo: 'CONTRATO_MODELO'; modelo: string; versao: number; clausula: number; sha256: string }
+  | { tipo: 'CATALOGO_BUFFET'; pacote: string }
+  | { tipo: 'CONFIGURACAO'; perguntaId: string }
+  | { tipo: 'LINK_CONTRATO' };
+
+export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO'; titulo: string; legenda: string | null; midiaUrl: string | null; arquivoId: string | null; nome: string | null };
+/** Uma mensagem a enviar: texto, ou anexo com legenda. */
+export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
+
+export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'FALHA'] as const;
+export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
+export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+  PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
+  NEGOCIACAO: 'Negociação ou exceção comercial',
+  INFORMACAO_INDISPONIVEL: 'Informação não cadastrada no sistema',
+  CONTRATACAO: 'Pronto para a equipe confirmar a contratação',
+  CONTRATO_PROPRIO: 'Pedido sobre contrato particular',
+  RESTRICAO_ALIMENTAR: 'Restrição alimentar ou alergia',
+  FALHA: 'Falha ao consultar uma informação',
+};
+/** Resumo para a equipe na passagem (067: whatsapp_atendimento_conversas.passagem). */
+export type Passagem = {
+  motivo: MotivoPassagem; motivos: MotivoPassagem[]; em: string;
+  coletado: { data: string | null; turno: string | null; convidados: number | null; pacote: string | null; unidade: string | null; tema: string | null };
+  enviados: { titulo: string; finalidade: string }[];
+  pendentes: string[];
+  ultimaMensagem: string;
+};
+
+export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null };
