@@ -184,7 +184,6 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const pendentes = contexto.pendente?.campos ?? [];
   if (pendentes.includes('convidados') && entidades.convidados === null && /^\d{1,5}$/.test(t.replace(/\s*(pessoas|convidados)?[.!]*$/, ''))) entidades.convidados = Number(t.match(/\d{1,5}/)![0]);
   if (pendentes.includes('tema') && !entidades.tema && t.length >= 2 && t.length <= 40 && !intencoes.length && !SAUDACAO.test(t) && !CONFIRMACAO.test(t)) entidades.tema = texto.trim();
-  const temDado = entidades.data || entidades.convidados || entidades.turno || entidades.pacotes.length || entidades.unidade || entidades.tema || dataBruta === 'INVALIDA';
   if (!intencoes.length && CONFIRMACAO.test(t)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
   // Retoma a pergunta pendente só quando a mensagem traz um dos dados que faltavam ("Asa Sul" quando faltava a unidade).
   const preenche = pendentes.some((campo) => (campo === 'data' ? !!entidades.data || dataBruta === 'INVALIDA' : campo === 'pacote' ? entidades.pacotes.length > 0 : entidades[campo] !== null));
