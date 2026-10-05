@@ -21,7 +21,7 @@ export async function processarFilaAtendimento() {
  * whatsapp_atendimento, uma tentativa, sem troca automática de provedor). O modelo recebe só a mensagem atual
  * (dados pessoais ocultados), os catálogos fechados da empresa e o que falta perguntar; nunca o histórico inteiro.
  */
-const entenderComModelo: NonNullable<Parameters<typeof criarPortaWallE>[0]> = async (empresaId, texto, contexto, catalogos) => {
+export const entenderComModelo: NonNullable<Parameters<typeof criarPortaWallE>[0]> = async (empresaId, texto, contexto, catalogos) => {
   if (!process.env.AI_BUDGET_JSON) throw new Error('ATENDIMENTO_ORCAMENTO_AUSENTE');
   const orcamento = orcamentoDoAmbiente(process.env);
   if (typeof orcamento === 'string') throw new Error('ATENDIMENTO_ORCAMENTO_INVALIDO');
