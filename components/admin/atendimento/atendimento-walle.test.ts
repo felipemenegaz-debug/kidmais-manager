@@ -16,7 +16,7 @@ const RESUMO = { interesse: ['Preços', 'Datas'], data: '2026-11-14', horario: '
 const DADOS = {
   usuarioId: 'u', mensagens: [], configuracao: { ativo: true, nome: 'Kidmais', perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: true } }, automacaoDisponivel: true, podeConfigurar: true,
   canal: { ambiente: 'staging', receptor: true, recepcao: true, envio: true }, ia: { ia: true, orcamento: true },
-  conversas: [conversa('c1', '0101'), conversa('c2', '0202', { estado: 'AGUARDANDO_HUMANO', responsavel_id: null })], wallE: { disponivel: true, resumo: RESUMO },
+  conversas: [conversa('c1', '0101'), conversa('c2', '0202', { estado: 'AGUARDANDO_HUMANO', responsavel_id: null })], wallE: { disponivel: true, conversaId: 'c1', resumo: RESUMO },
 };
 
 function montar() {

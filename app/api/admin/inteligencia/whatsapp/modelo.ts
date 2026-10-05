@@ -9,15 +9,25 @@ import { inteligenciaAtiva } from '@/lib/inteligencia/flags';
 import { processarLote } from '@/lib/whatsapp/atendimento/worker';
 import { enviarMensagem } from '@/lib/whatsapp/atendimento/transporte';
 import { criarPortaWallE, modoEntendimentoWallE, pedidoEntendimentoWallE } from '@/lib/whatsapp/atendimento/walle/porta';
+import { triagemMensagem } from '@/lib/inteligencia/jev/motor';
 
 /** Composition root do canal: o domínio recebe portas, sem depender dos modelos da IA. */
 export async function processarFilaAtendimento() {
   if (!inteligenciaAtiva(process.env)) return { estado: 'DESLIGADO' as const, tarefas: 0 };
-  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null)});
+  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null, { sinais: sinaisJev })});
 }
 
 /**
- * Entendimento pelo roteador existente (INTERPRETAR_CONVERSA, tier econômico, orçamento da capacidade
+ * Sinais da triagem determinística do JEV (sem modelo, sem custo): reclamação, pagamento de uma festa e instrução
+ * embutida. O juiz JEV V1 (calibrado para o texto da equipe) não é usado no atendimento ao cliente.
+ */
+export function sinaisJev(texto: string) {
+  const t = triagemMensagem(texto);
+  return { reclamacao: t.intent === 'RECLAMACAO', pagamento: t.intent === 'PAGAMENTO', instrucao: t.reasonCodes.includes('INSTRUCAO_IGNORADA') };
+}
+
+/**
+ * Entendimento do Wall-e pelo roteador existente (INTERPRETAR_CONVERSA, tier econômico, orçamento da capacidade
  * whatsapp_atendimento, uma tentativa, sem troca automática de provedor). O modelo recebe só a mensagem atual
  * (dados pessoais ocultados), os catálogos fechados da empresa e o que falta perguntar; nunca o histórico inteiro.
  */

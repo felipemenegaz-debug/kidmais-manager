@@ -44,7 +44,7 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
 /** Para a tela: a 067 está aplicada (Wall-e, biblioteca completa) e o resumo da conversa aberta. */
 export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null) {
   return acessoAtendimento(sessao, async (tx, empresa) => {
-    if (!(await tem067(tx))) return { disponivel: false, resumo: null };
-    return { disponivel: true, resumo: conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null };
+    if (!(await tem067(tx))) return { disponivel: false, conversaId, resumo: null };
+    return { disponivel: true, conversaId, resumo: conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null };
   });
 }

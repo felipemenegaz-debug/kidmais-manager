@@ -11,7 +11,7 @@ import { resumoEncerramento } from '@/lib/whatsapp/atendimento/encerramento';
 import { identificar } from '@/lib/whatsapp/atendimento/identificacao';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
 
-type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; resumo: ResumoConversa | null } };
+type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; conversaId?: string | null; resumo: ResumoConversa | null } };
 type Filtro = 'TODAS' | 'AGUARDANDO_HUMANO' | 'MINHAS' | 'IA' | 'ENCERRADA';
 const FILTROS: [Filtro, string][] = [['TODAS', 'Todas'], ['AGUARDANDO_HUMANO', 'Aguardando equipe'], ['MINHAS', 'Com você'], ['IA', 'Com Wall-e'], ['ENCERRADA', 'Encerradas']];
 /** Estados em linguagem da equipe: quem está com a conversa agora. */
@@ -63,7 +63,7 @@ export default function AtendimentoWhatsapp() {
   const [sugestao,setSugestao] = useState<Sugestao | null>(null), [pedirPronta,setPedirPronta] = useState<{ id: string; n: number } | null>(null);
   // Muda quando a resposta sai ou o anexo deixa de valer: o aviso "anexada/colocado" da biblioteca some (MensagensProntas).
   const [cicloResposta,setCicloResposta] = useState(0), botaoRemoverAnexo = useRef<HTMLButtonElement>(null);
-  const pedidoAtual = useRef(0), tituloConversa = useRef<HTMLHeadingElement>(null), focarConversa = useRef(false), cartoes = useRef(new Map<string, HTMLButtonElement>()), dialogoEncerrar = useRef<HTMLDialogElement>(null), botaoEncerrar = useRef<HTMLButtonElement>(null), campoResposta = useRef<HTMLTextAreaElement>(null), selecionadaAtual = useRef<string | null>(null);
+  const pedidoAtual = useRef(0), tituloConversa = useRef<HTMLHeadingElement>(null), focarConversa = useRef(false), cartoes = useRef(new Map<string, HTMLButtonElement>()), dialogoEncerrar = useRef<HTMLDialogElement>(null), botaoEncerrar = useRef<HTMLButtonElement>(null), campoResposta = useRef<HTMLTextAreaElement>(null), selecionadaAtual = useRef<string | null>(null), caixaHistorico = useRef<HTMLDivElement>(null);
   const carregar = useCallback(async () => {
     const pedido = ++pedidoAtual.current;
     try { const r = await adminFetch('/api/admin/atendimento' + (selecionada ? '?conversaId=' + selecionada : '')); const json = await r.json();
@@ -132,6 +132,9 @@ export default function AtendimentoWhatsapp() {
   // Horário da última leitura (atualizada a cada 10 s): a janela é conferida de novo no servidor ao enviar.
   // Só as mensagens da conversa aberta: ao trocar de conversa, o histórico anterior não aparece sob o novo contato.
   const historico = dados?.mensagens.filter(m => m.conversa_id === selecionada) ?? [];
+  // Histórico abre e acompanha a mensagem mais recente (conversa aberta ou mensagem nova).
+  const ultimaMensagem = historico.at(-1)?.id ?? null;
+  useEffect(() => { const caixa = caixaHistorico.current; if (caixa) caixa.scrollTop = caixa.scrollHeight; }, [selecionada, ultimaMensagem]);
   const janelaAberta = conversa ? lidoEm - new Date(conversa.ultima_entrada_em).getTime() < JANELA_MS : false;
   const podeResponder = !!conversa && !ocupado && !conversa.nao_contatar && conversa.estado === 'HUMANO' && conversa.responsavel_id === dados?.usuarioId && !!dados?.automacaoDisponivel && !!dados?.ia.ia && !!dados?.configuracao?.ativo && janelaAberta;
   const aguardando = dados?.conversas.filter(c => c.estado === 'AGUARDANDO_HUMANO').length ?? 0;
@@ -140,7 +143,8 @@ export default function AtendimentoWhatsapp() {
   // Só quando "Devolver ao Wall-e" faria sentido (conversa com a equipe) e está bloqueado por configuração do servidor ou da empresa.
   const motivoRetomar = !conversa || !dados || conversa.nao_contatar || conversa.estado === 'IA' || conversa.estado === 'ENCERRADA' ? '' : !dados.automacaoDisponivel ? 'Devolver ao Wall-e indisponível: o envio está desligado no servidor deste ambiente.' : !dados.ia.ia ? 'Devolver ao Wall-e indisponível: a chave da IA está desligada neste ambiente.' : !dados.configuracao?.ativo ? 'Devolver ao Wall-e indisponível: o atendimento automático da empresa está desligado na configuração.' : '';
   const motivoSemResposta = !conversa || !dados ? '' : conversa.nao_contatar ? 'Este contato pediu para não receber mensagens.' : !dados.automacaoDisponivel ? 'O envio está desligado no servidor deste ambiente.' : !dados.ia.ia ? 'A chave da IA está desligada neste ambiente: a fila não envia respostas agora.' : !dados.configuracao?.ativo ? 'O atendimento da empresa está desligado na configuração: respostas pela fila não saem.' : conversa.estado !== 'HUMANO' || conversa.responsavel_id !== dados.usuarioId ? 'Assuma a conversa para responder.' : !janelaAberta ? 'A janela de 24 horas expirou. Aguarde nova mensagem do cliente.' : '';
-  const resumo = dados?.wallE?.resumo ?? null;
+  // O resumo é da conversa pedida na última leitura: logo depois de trocar de conversa ele ainda não vale para a nova.
+  const resumo = dados?.wallE?.conversaId === selecionada ? dados.wallE.resumo : null;
   const sugestaoAtual = sugestao && sugestao.conversaId === selecionada ? sugestao : null;
   const comEquipe = !!conversa && (conversa.estado === 'HUMANO' || conversa.estado === 'AGUARDANDO_HUMANO');
   return <main className={styles.pagina}>
@@ -180,7 +184,7 @@ export default function AtendimentoWhatsapp() {
             {motivoRetomar && <p className={styles.nota}>{motivoRetomar}</p>}
             {conversa.nao_contatar && <p role="status">Este contato pediu para não receber mensagens. Novos envios estão bloqueados.</p>}
           </div>
-          <div className={styles.historico} aria-label="Histórico da conversa">{!historico.length && <p>Nenhuma mensagem para mostrar.</p>}{historico.map(m=><article key={m.id} className={styles.mensagem} data-direcao={m.direcao} data-humana={m.humana || undefined}><small>{m.direcao==='ENTRADA'?'Cliente':m.humana?'Atendente':'Wall-e'} · {(m.direcao==='ENTRADA'?entrada:saida)[m.estado] || m.estado} · <time dateTime={m.criada_em}>{horario(m.criada_em)}</time></small>{m.midia_tipo && (m.midia_url || m.midia_caminho) && <p className={styles.anexo}><strong>{ANEXO[m.midia_tipo].nome}</strong>{m.midia_nome ? ` · ${m.midia_nome}` : ''} · <a href={m.midia_caminho ?? m.midia_url ?? undefined} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>}{(m.texto || !m.midia_tipo) && <p>{m.texto || 'Conteúdo sem texto (mídia ou mensagem longa demais). Consulte o canal original; a análise desse conteúdo ainda não está disponível.'}</p>}{m.direcao==='SAIDA' && explicacaoSaida[m.estado] && <p className={styles.explicacao} data-estado={m.estado}>{explicacaoSaida[m.estado]}</p>}</article>)}</div>
+          <div ref={caixaHistorico} className={styles.historico} aria-label="Histórico da conversa">{!historico.length && <p>Nenhuma mensagem para mostrar.</p>}{historico.map(m=><article key={m.id} className={styles.mensagem} data-direcao={m.direcao} data-humana={m.humana || undefined}><small>{m.direcao==='ENTRADA'?'Cliente':m.humana?'Atendente':'Wall-e'} · {(m.direcao==='ENTRADA'?entrada:saida)[m.estado] || m.estado} · <time dateTime={m.criada_em}>{horario(m.criada_em)}</time></small>{m.midia_tipo && (m.midia_url || m.midia_caminho) && <p className={styles.anexo}><strong>{ANEXO[m.midia_tipo].nome}</strong>{m.midia_nome ? ` · ${m.midia_nome}` : ''} · <a href={m.midia_caminho ?? m.midia_url ?? undefined} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>}{(m.texto || !m.midia_tipo) && <p>{m.texto || 'Conteúdo sem texto (mídia ou mensagem longa demais). Consulte o canal original; a análise desse conteúdo ainda não está disponível.'}</p>}{m.direcao==='SAIDA' && explicacaoSaida[m.estado] && <p className={styles.explicacao} data-estado={m.estado}>{explicacaoSaida[m.estado]}</p>}</article>)}</div>
           <div className={styles.composer}>
             {anexoAtual && <div className={styles.anexo} role="group" aria-label="Anexo da resposta" data-desatualizado={anexoAtual.desatualizado || undefined}><p><strong>{ANEXO[anexoAtual.tipo].nome}</strong> {ANEXO[anexoAtual.tipo].anexado}: “{anexoAtual.titulo}” · <a href={anexoAtual.url} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>{anexoAtual.desatualizado && <p role="alert" className={styles.fila}>{ANEXO[anexoAtual.tipo].aviso} Remova o anexo e abra a prévia de novo para revisar.</p>}<button ref={botaoRemoverAnexo} type="button" onClick={removerAnexo}>Remover anexo</button></div>}
             <form className={styles.formResposta} onSubmit={e=>{e.preventDefault();if(podeResponder&&!anexoAtual?.desatualizado&&(texto.trim()||anexoAtual))void agir('enviar');}}>
@@ -190,7 +194,7 @@ export default function AtendimentoWhatsapp() {
             </form>
             {/* Fora do formulário: Enter na busca da biblioteca não envia a resposta. */}
             <div className={styles.ferramentas}><MensagensProntas conversaId={conversa.id} podeUsar={podeResponder} motivoBloqueio={motivoSemResposta} textoAtual={texto} onUsar={usarProntaNaResposta} cicloResposta={cicloResposta} pedirPronta={pedirPronta} /></div>
-            {motivoSemResposta ? <p id="resposta-motivo" className={styles.nota}>{motivoSemResposta}</p> : <p id="resposta-atalho" className={styles.nota}>Ctrl + Enter envia. Nada sai sem você.</p>}
+            {motivoSemResposta ? <p id="resposta-motivo" className={styles.nota}>{motivoSemResposta}</p> : <p id="resposta-atalho" className={`${styles.nota} ${styles.dica}`}>Ctrl + Enter envia. Nada sai sem você.</p>}
           </div>
           <dialog ref={dialogoEncerrar} className={styles.dialogo} aria-labelledby="encerrar-titulo" aria-describedby="encerrar-texto">
             <h2 id="encerrar-titulo">Encerrar atendimento?</h2>

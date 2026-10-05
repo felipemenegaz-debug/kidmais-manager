@@ -63,7 +63,7 @@ export function MensagensProntas({ conversaId, podeUsar, motivoBloqueio, textoAt
   // Mesmo antes do efeito acima rodar, só aparece a prévia da conversa aberta.
   const previaAtual = rascunho && rascunho.conversaId === conversaId ? rascunho : null;
   useEffect(() => { if (previaAtual && focarPrevia.current) { focarPrevia.current = false; campoPrevia.current?.focus(); } }, [previaAtual]);
-  useEffect(() => { if (aberta && focarBusca.current) { focarBusca.current = false; campoBusca.current?.focus(); } }, [aberta]);
+  useEffect(() => { if (aberta && focarBusca.current && campoBusca.current) { focarBusca.current = false; campoBusca.current.focus(); } }, [aberta, dados]);
 
   async function preparar(p: Pronta) {
     if (ocupado) return;

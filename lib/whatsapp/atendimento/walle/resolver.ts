@@ -137,10 +137,13 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
   const dia = `${dataBr(e.ctx.data)} (${diaSemana(e.ctx.data)})${nomeUnidade(e.catalogos, e.ctx.unidade) ? `, na unidade ${nomeUnidade(e.catalogos, e.ctx.unidade)}` : ''}`;
   const doTurno = e.ctx.turno ? periodos.find((p) => p.codigo === e.ctx.turno) : null;
   const livres = periodos.filter((p) => p.disponivel);
-  let disponivel: boolean;
+  let disponivel: boolean, mesmoDia = false;
   if (doTurno) {
     disponivel = doTurno.disponivel;
     dizer(e, disponivel ? `Consultei a agenda agora: ${dia}, ${doTurno.nome.toLowerCase()} (${hora(doTurno.inicio)} às ${hora(doTurno.fim)}), está disponível.` : `Consultei a agenda agora: ${dia}, ${doTurno.nome.toLowerCase()} (${hora(doTurno.inicio)} às ${hora(doTurno.fim)}), já está ocupado.`, [fonte]);
+    // Mesmo dia, outro período livre: a alternativa mais próxima é no próprio dia (sem procurar outras datas).
+    const outros = livres.filter((p) => p.codigo !== doTurno.codigo);
+    if (!disponivel && outros.length) { mesmoDia = true; dizer(e, `No mesmo dia, ${lista(outros.map((p) => `${p.nome.toLowerCase()} (${hora(p.inicio)} às ${hora(p.fim)})`))} ${outros.length > 1 ? 'estão livres' : 'está livre'}.`, [fonte]); }
   } else if (!periodos.length) {
     disponivel = false; dizer(e, `Consultei a agenda agora: não há horários de festa em ${dia}.`, [fonte]);
   } else {
@@ -148,7 +151,7 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
     dizer(e, livres.length ? `Consultei a agenda agora: em ${dia} temos ${lista(livres.map((p) => `${p.nome.toLowerCase()} (${hora(p.inicio)} às ${hora(p.fim)})`))} disponível.` : `Consultei a agenda agora: ${dia} está sem horários livres.`, [fonte]);
     if (livres.length > 1 && !e.ctx.turno && para === 'CONTRATAR') perguntar(e, 'turno', para);
   }
-  if (!disponivel) {
+  if (!disponivel && !mesmoDia) {
     try {
       const alt = await e.fontes.alternativas(e.ctx.data, e.ctx.unidade ?? null, e.ctx.turno ?? null, 3);
       if (alt.length) dizer(e, `Datas próximas com horário livre: ${lista(alt.map((a) => `${dataBr(a.data)} (${diaSemana(a.data)}, ${lista(a.periodos.map((p) => p.nome.toLowerCase()))})`))}.`, alt.map((a) => ({ tipo: 'AGENDA', data: a.data, unidade: e.ctx.unidade ?? null, consultadoEm } as Fonte)));
@@ -255,6 +258,13 @@ const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convi
 export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE, opcoes: { sugestao?: boolean } = {}): Promise<ResultadoWallE> {
   const { entendimento, catalogos } = entrada;
   const e: Estado = { ctx: mesclarContexto(entrada.contexto, entendimento, entrada.agora), paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes };
+  // Sinais da triagem (JEV): reclamação e instrução embutida vão para a equipe; pagamento de uma festa também, quando
+  // a mensagem não é uma pergunta que o Wall-e resolve com fonte oficial ("criança paga?" é condição do contrato).
+  const s = entendimento.sinais;
+  const soOutro = entendimento.intencoes.every((i) => ['OUTRO', 'DUVIDA', 'SAUDACAO', 'CONFIRMACAO'].includes(i.tipo));
+  if (s?.reclamacao) passar(e, 'RECLAMACAO');
+  if (s?.instrucao) passar(e, 'INSTRUCAO_SUSPEITA');
+  if (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
   if (entendimento.alergia) { dizer(e, 'Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.'); passar(e, 'RESTRICAO_ALIMENTAR'); }
   if (dataCitadaInvalida(entrada.texto, catalogos.hoje)) { dizer(e, 'Essa data não existe no calendário.'); perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
   if (e.ctx.data && e.ctx.data < catalogos.hoje) { dizer(e, `A data ${dataBr(e.ctx.data)} já passou.`); e.ctx = { ...e.ctx, data: null }; perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
@@ -303,7 +313,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
       case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, 'Combinado! Se precisar de mais alguma informação, é só falar.'); break;
       case 'SAUDACAO': if (intencoes.length === 1) dizer(e, `Olá! Sou o Wall-e, o assistente virtual da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. Como posso ajudar?`); break;
-      case 'OUTRO': if (intencoes.length === 1 && !e.paragrafos.length) dizer(e, 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.'); break;
+      case 'OUTRO': if (intencoes.length === 1 && !e.paragrafos.length && !e.encaminhar.length) dizer(e, 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.'); break;
     }
   }
 

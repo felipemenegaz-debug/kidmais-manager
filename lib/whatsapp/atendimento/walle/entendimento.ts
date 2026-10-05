@@ -109,7 +109,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['PACOTES', /\b(pacotes?|diferenca entre|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa)\b/],
   ['CARDAPIO', /\b(cardapio|buffet|bufe|comida|salgados?|doces?|bolos?|bebidas?|refrigerantes?|o que (e )?servido|o que vem|o que inclui)\b/],
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|temas?|enfeites?|baloes|balao|mesa tematica)\b/],
-  ['CONTRATO', /\b(contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebida alcoolica|confete)\b/],
+  ['CONTRATO', /\b(contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebida alcoolica|confete|crianca\w* (de \d+ anos? )?paga\w*|idade (paga|conta))\b/],
   ['CONTRATAR', /\b(quero fechar|vou fechar|fechar a festa|quero contratar|contratar|quero reservar|reservar|garantir a data|quero fazer a festa|fazer a festa|fazer o aniversario|quero agendar)\b/],
 ];
 const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
@@ -119,7 +119,7 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['PAGAMENTO', /\b(pagamento|pagar|parcel|pix|cartao|boleto)\b/],
   ['INADIMPLENCIA', /\b(atraso|juros|inadimplencia)\b/],
   ['CONVIDADOS', /\b(aumentar (os )?convidados|mais convidados|excedente)\b/],
-  ['CORTESIA', /\b(cortesia|crianca nao paga|criancas pagam|nao contam)\b/],
+  ['CORTESIA', /\b(cortesia|crianca nao paga|criancas pagam|nao contam|crianca\w* (de \d+ anos? )?paga\w*|idade (paga|conta))\b/],
   ['HORARIOS', /\b(horario|prorrogar|hora extra|atrasar)\b/],
   ['DANOS', /\b(danos?|quebrar|estragar)\b/],
   ['BEBIDAS', /\b(bebida alcoolica|cerveja|vinho|rolha)\b/],
@@ -164,10 +164,13 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const intencoes: Intencao[] = [];
   const direto = comandoDireto(texto);
   if (direto?.intencao === 'HUMANO') intencoes.push({ tipo: 'HUMANO', trecho: texto.trim().slice(0, 300) });
+  // Na ordem em que aparecem na mensagem ("me manda a tabela e consegue desconto?": primeiro a tabela).
+  const achadas: { pos: number; i: Intencao }[] = [];
   for (const [tipo, re] of REGRAS) {
     const m = re.exec(t);
-    if (m && !intencoes.some((i) => i.tipo === tipo)) intencoes.push({ tipo, trecho: m[0], tema: tipo === 'CONTRATO' ? (TEMAS_POR_REGRA.find(([, r]) => r.test(t))?.[0] ?? 'GERAL') : null });
+    if (m && !intencoes.some((i) => i.tipo === tipo)) achadas.push({ pos: m.index, i: { tipo, trecho: m[0], tema: tipo === 'CONTRATO' ? (TEMAS_POR_REGRA.find(([, r]) => r.test(t))?.[0] ?? 'GERAL') : null } });
   }
+  intencoes.push(...achadas.sort((a, b) => a.pos - b.pos).map((x) => x.i));
   semContratoGeral(intencoes);
   const perguntaId = perguntaPorRegras(texto, catalogos.perguntas);
   if (perguntaId && !intencoes.length) intencoes.push({ tipo: 'DUVIDA', trecho: texto.trim().slice(0, 300), perguntaId });

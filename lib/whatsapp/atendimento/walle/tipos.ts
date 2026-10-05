@@ -38,7 +38,12 @@ export type Entendimento = {
   /** Restrição alimentar/alergia: nunca respondida sem a equipe. */
   alergia: boolean;
   origem: 'MODELO' | 'REGRAS';
+  /** Sinais determinísticos da triagem (JEV V1, sem modelo), entregues pela composição: reclamação, pagamento de uma
+   *  festa e instrução embutida na mensagem. Sem eles (ausentes), o Wall-e segue só com o próprio entendimento. */
+  sinais?: SinaisMensagem;
 };
+
+export type SinaisMensagem = { reclamacao: boolean; pagamento: boolean; instrucao: boolean };
 
 export type TurnoAgenda = { codigo: string; nome: string; inicio: string; fim: string };
 /** Catálogos da empresa usados para entender e revalidar (enumerações fechadas: nada fora deles é aceito). */
@@ -80,7 +85,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
 /** Uma mensagem a enviar: texto, ou anexo com legenda. */
 export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
 
-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'FALHA'] as const;
+export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA'] as const;
 export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
 export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
@@ -89,6 +94,9 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   CONTRATACAO: 'Pronto para a equipe confirmar a contratação',
   CONTRATO_PROPRIO: 'Pedido sobre contrato particular',
   RESTRICAO_ALIMENTAR: 'Restrição alimentar ou alergia',
+  RECLAMACAO: 'Reclamação ou insatisfação',
+  PAGAMENTO: 'Pagamento ou cobrança de uma festa',
+  INSTRUCAO_SUSPEITA: 'Mensagem com instruções ao sistema',
   FALHA: 'Falha ao consultar uma informação',
 };
 /** Resumo para a equipe na passagem (067: whatsapp_atendimento_conversas.passagem). */

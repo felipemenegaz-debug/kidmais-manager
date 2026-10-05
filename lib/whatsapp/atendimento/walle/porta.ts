@@ -8,7 +8,7 @@ import { lerContexto } from './contexto.ts';
 import { ESQUEMA_JSON_MODELO, entenderPorRegras, esquemaModelo, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
 import { catalogosWallE, fontesPostgres } from './fontes-postgres.ts';
 import { resolverWallE } from './resolver.ts';
-import type { Catalogos, ContextoWallE } from './tipos.ts';
+import type { Catalogos, ContextoWallE, SinaisMensagem } from './tipos.ts';
 
 /** Entendimento pelo modelo (montado na composition root da IA). null: regras locais, sem chamada de modelo. */
 export type EntenderWallE = (empresaId: string, texto: string, contexto: ContextoWallE, catalogos: Catalogos) => Promise<SaidaModelo>;
@@ -44,13 +44,14 @@ export function pedidoEntendimentoWallE(texto: string, contexto: ContextoWallE, 
  * Porta do Wall-e para o worker: entende (modelo revalidado ou regras) e resolve só com as fontes oficiais da empresa,
  * lidas na hora e só lendo. Contrato particular: no máximo o link protegido (CPF + código), com vínculo inequívoco.
  */
-export function criarPortaWallE(entender: EntenderWallE | null): PortaWallE {
+export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais?: (texto: string) => SinaisMensagem } = {}): PortaWallE {
   return { async responder(e) {
     const catalogos = await catalogosWallE(db(), e.empresa, e.config, e.hoje);
     const contexto = lerContexto(e.contexto);
     const entendimento = entender
       ? revalidarEntendimento(await entender(e.empresa, e.texto, contexto, catalogos), e.texto, catalogos, contexto)
       : entenderPorRegras(e.texto, catalogos, contexto);
+    if (opcoes.sinais) entendimento.sinais = opcoes.sinais(e.texto);
     const linkContratoProprio = async () => {
       const r = await resolverLinkFechamento(e.empresa, e.contato, {
         clientesPorTelefone: (telefone) => buscarClientesPorContatoExato(telefone, e.empresa, db()),
