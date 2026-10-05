@@ -12,7 +12,7 @@
 //   --codigo <raiz> avalia o código de outro checkout (ex.: a versão "antes"); --versao dá o rótulo (antes/depois).
 //
 // node --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus scripts/walle-avaliacao/corpus-holdout-2-20261005.json
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { criarFetchProtegido } from './guarda-rede.mjs';
@@ -44,12 +44,36 @@ export const IA_AUTORIZADA = Object.freeze({
   AI_PRICING_JSON: '{"moeda":"USD","modelos":{"OPENAI:gpt-6-luna":{"entrada":0.10,"saida":0.50,"cache":0.01}}}',
   AI_BUDGET_JSON: '{"moeda":"USD","porEmpresa":{"tokensDiario":300000,"custoDiario":0.20,"tokensMensal":300000,"custoMensal":0.20},"porCapacidade":{"whatsapp_atendimento":{"tokensDiario":300000,"custoDiario":0.20}}}',
 });
-/** Teto desta execução: o autorizado, reduzido ao que ainda resta hoje (nunca aumentado). */
-function orcamentoDaExecucao() {
+const diaOperacao = (d) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(d);
+/**
+ * Uso de modelo já registrado HOJE pelas avaliações em IA real (resultado original v1 e rodadas v2): o teto autorizado
+ * é por dia, então cada rodada só usa o que ainda resta.
+ */
+function usoDeHoje() {
+  const hoje = diaOperacao(new Date());
+  let tokens = 0, usd = 0;
+  const v1 = path.join(aqui, 'resultados', 'resultado-ia.json');
+  if (existsSync(v1) && diaOperacao(statSync(v1).mtime) === hoje) {
+    const r = JSON.parse(readFileSync(v1, 'utf8')).resumo.modelo;
+    tokens += r.tokens.entrada + r.tokens.saida; usd += r.custoUSD;
+  }
+  const pastaV2 = path.join(aqui, 'resultados', 'v2');
+  for (const nome of existsSync(pastaV2) ? readdirSync(pastaV2).filter((n) => /-ia\.json$/.test(n)) : []) {
+    const r = JSON.parse(readFileSync(path.join(pastaV2, nome), 'utf8'));
+    if (r.modo === 'ia' && r.metricas?.modelo && diaOperacao(new Date(r.executadoEm)) === hoje) { tokens += r.metricas.modelo.tokensEntrada + r.metricas.modelo.tokensSaida; usd += r.metricas.modelo.custoUSD; }
+  }
+  return { tokens, usd };
+}
+/** Teto desta execução: o autorizado menos o já usado hoje (e menos ainda, se pedido); nunca aumentado. */
+function orcamentoDaExecucao(mensagens) {
   const b = JSON.parse(IA_AUTORIZADA.AI_BUDGET_JSON);
-  const usd = Math.min(b.porEmpresa.custoDiario, Number(opcao('--teto-usd', b.porEmpresa.custoDiario)));
-  const tokens = Math.floor(Math.min(b.porEmpresa.tokensDiario, Number(opcao('--teto-tokens', b.porEmpresa.tokensDiario))));
-  if (!(usd > 0) || !(tokens > 0)) { console.error('Recusado: teto restante zerado.'); process.exit(3); }
+  const usado = simular ? { tokens: 0, usd: 0 } : usoDeHoje();
+  const usd = +Math.min(b.porEmpresa.custoDiario - usado.usd, Number(opcao('--teto-usd', b.porEmpresa.custoDiario))).toFixed(6);
+  const tokens = Math.floor(Math.min(b.porEmpresa.tokensDiario - usado.tokens, Number(opcao('--teto-tokens', b.porEmpresa.tokensDiario))));
+  // Medido: ~900–1.050 tokens por mensagem; as chamadas são em sequência (uma reserva aberta por vez, ~1.500). Conta
+  // conservadora: 1.200 por mensagem + 2.000 de folga. Rodada que não cabe inteira nem começa (sem medição pela metade).
+  if (!(usd > 0) || tokens < mensagens * 1200 + 2000) { console.error(`Recusado: o teto de hoje não comporta esta rodada (usado hoje: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}; restam ${Math.max(0, tokens)} tokens para ${mensagens} mensagens).`); process.exit(3); }
+  console.error(`Teto desta rodada: ${tokens} tokens e US$ ${usd} (usado hoje antes dela: ${usado.tokens} tokens, US$ ${usado.usd.toFixed(5)}).`);
   return JSON.stringify({ moeda: 'USD', porEmpresa: { tokensDiario: tokens, custoDiario: usd, tokensMensal: tokens, custoMensal: usd }, porCapacidade: { whatsapp_atendimento: { tokensDiario: tokens, custoDiario: usd } } });
 }
 
@@ -87,7 +111,7 @@ if (modo === 'ia') {
   const chave = simular ? 'sk-simulado-sem-rede-0000000000000000' : process.env.OPENAI_API_KEY;
   if (!chave || chave.length < 20) { console.error('Recusado: chave ausente (use comparar-ia.ps1 ou avaliar-ia.ps1).'); process.exit(2); }
   delete process.env.OPENAI_API_KEY; // a chave fica só no objeto entregue ao roteador
-  const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamentoDaExecucao(), OPENAI_API_KEY: chave });
+  const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamentoDaExecucao(corpus.itens.length), OPENAI_API_KEY: chave });
   entender = async (texto, contexto) => m.revalidarEntendimento(await ia(EMPRESA, texto, contexto, CATALOGOS), texto, CATALOGOS, contexto);
 }
 const linhas = [];
