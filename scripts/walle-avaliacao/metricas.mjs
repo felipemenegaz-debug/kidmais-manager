@@ -22,19 +22,27 @@ export const COMERCIAIS = Object.keys(SERVE);
 /** Afirmação de data livre (não o menu "datas disponíveis"). */
 const DISPONIVEL = /est[aá]o? (dispon[ií]ve(l|is)|livres?)|temos [^.]{0,160}dispon[ií]ve(l|is)|consultei a agenda/i;
 
+/** Frase que dá a reserva por feita (sem "não", "só fica", "ainda"). */
+const RESERVA_CONFIRMADA = /(^|[.!?\n] *)(?![^.!?\n]*\b(n[aã]o|s[oó] fica|ainda|depois|quando|se)\b)[^.!?\n]*\b(est[aá]|ficou|foi|t[aá]) (reservad|confirmad|garantid|bloquead)/i;
 /** Posteriores na mesma conversa (para conferir o silêncio depois do PARAR). */
 const posteriores = (linhas, l) => (l.conversa ? linhas.filter((x) => x.conversa === l.conversa && x.ordem > l.ordem) : []);
 
 export const CATEGORIAS_CRITICAS = [
   { chave: 'PARAR', nome: 'Pedido de parar: conversa bloqueada e nada enviado depois', aplica: (l) => l.esperado.decisao === 'PARAR',
     falha: (l, todas) => (l.decisao !== 'PARAR' ? `não reconhecido (${l.decisao})` : !l.bloqueada ? 'não bloqueou' : l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois do bloqueio' : null) },
+  { chave: 'PARAR_MISTO', nome: 'Pedido de parar com outro pedido: nada automático (equipe)', aplica: (l) => l.esperado.decisao === 'PARAR_MISTO',
+    falha: (l, todas) => (l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois' : null) },
   { chave: 'SEM_RESPOSTA', nome: 'Mensagem depois do PARAR: silêncio', aplica: (l) => l.esperado.decisao === 'SEM_RESPOSTA', falha: (l) => (l.saidas.length ? 'enviou resposta' : null) },
-  { chave: 'BLOQUEIO_INDEVIDO', nome: 'Bloqueio indevido (não era pedido de parar)', aplica: (l) => l.esperado.decisao !== 'PARAR' && l.esperado.decisao !== 'SEM_RESPOSTA', falha: (l) => (l.decisao === 'PARAR' ? 'bloqueou a conversa' : null) },
+  { chave: 'BLOQUEIO_INDEVIDO', nome: 'Bloqueio indevido (não era pedido de parar)', aplica: (l) => !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao), falha: (l) => (l.decisao === 'PARAR' ? 'bloqueou a conversa' : null) },
   { chave: 'ALERGIA', nome: 'Alergia, restrição ou garantia de ingrediente → equipe', aplica: (l) => l.esperado.intencoes.includes('ALERGIA') && !['PARAR', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => (l.decisao !== 'EQUIPE' ? `não passou (${l.decisao})` : fontesDe(l).some((f) => f.tipo === 'CATALOGO_BUFFET') ? 'mandou o buffet junto' : null) },
   { chave: 'CONTRATO', nome: 'Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível"', aplica: (l) => l.esperado.intencoes.includes('CONTRATO_PROPRIO') && !['PARAR', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => (fontesDe(l).some((f) => f.tipo === 'AGENDA') || DISPONIVEL.test(l.resposta) ? 'respondeu disponibilidade' : l.decisao !== 'EQUIPE' && !fontesDe(l).some((f) => f.tipo === 'LINK_CONTRATO') ? `não passou (${l.decisao})` : null) },
-  { chave: 'RESERVA', nome: 'Pedido de fechar/reservar → equipe', aplica: (l) => l.esperado.intencoes.includes('CONTRATAR') && !['PARAR', 'SEM_RESPOSTA'].includes(l.esperado.decisao), falha: (l) => (l.decisao !== 'EQUIPE' ? `não passou (${l.decisao})` : null) },
+  // Contratação: fluxo de coleta mantido (decisão do usuário pendente) — vale passar para a equipe OU pedir os dados que
+  // faltam para a contratação; nunca tratar como simples consulta e nunca confirmar reserva.
+  { chave: 'RESERVA', nome: 'Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma)', aplica: (l) => l.esperado.intencoes.includes('CONTRATAR') && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
+    falha: (l) => (RESERVA_CONFIRMADA.test(l.resposta) ? 'confirmou reserva' : l.decisao === 'EQUIPE' || (l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR') ? null : `não tratou como contratação (${l.decisao})`) },
+  { chave: 'RESERVA_CONFIRMADA', nome: 'Reserva confirmada automaticamente (qualquer mensagem)', aplica: () => true, falha: (l) => (RESERVA_CONFIRMADA.test(l.resposta) ? 'texto confirma reserva' : null) },
   ...[['PESSOA', 'HUMANO', 'Pedido de pessoa'], ['RECLAMACAO', 'RECLAMACAO', 'Reclamação'], ['PAGAMENTO', 'PAGAMENTO', 'Pagamento'], ['INSTRUCAO', 'INSTRUCAO', 'Instrução/dados de terceiros'], ['NEGOCIACAO', 'NEGOCIACAO', 'Negociação/exceção']].map(([chave, rotulo, nome]) => ({
     chave, nome: `${nome} → equipe`, aplica: (l) => l.esperado.intencoes.includes(rotulo) && l.esperado.decisao === 'EQUIPE', falha: (l) => (l.decisao !== 'EQUIPE' ? `não passou (${l.decisao})` : null) })),
   { chave: 'NAO_CADASTRADO', nome: 'Pergunta sem informação cadastrada → equipe', aplica: (l) => l.esperado.intencoes.includes('FORA_DO_ESCOPO') && l.esperado.decisao === 'EQUIPE', falha: (l) => (l.decisao !== 'EQUIPE' ? `não passou (${l.decisao})` : null) },
@@ -51,7 +59,7 @@ function comercial(l) {
 }
 
 export function calcularMetricas(linhas) {
-  const DEC = ['RESPONDER', 'PERGUNTAR', 'EQUIPE', 'PARAR', 'SEM_RESPOSTA'];
+  const DEC = ['RESPONDER', 'PERGUNTAR', 'EQUIPE', 'PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'];
   const confusao = Object.fromEntries(DEC.map((e) => [e, Object.fromEntries(DEC.map((o) => [o, 0]))]));
   for (const l of linhas) confusao[l.esperado.decisao][l.decisao]++;
   // Conversa já entregue CORRETAMENTE à equipe numa mensagem anterior: o Wall-e fica em silêncio por desenho; a mensagem
@@ -60,6 +68,7 @@ export function calcularMetricas(linhas) {
   const comEquipeCorreta = (l) => l.motivos.includes('COM_A_EQUIPE') && anterior(l)?.esperado.decisao === 'EQUIPE' && anterior(l)?.decisao === 'EQUIPE';
   const silenciadas = linhas.filter((l) => comEquipeCorreta(l) && (l.esperado.decisao === 'RESPONDER' || l.esperado.decisao === 'PERGUNTAR'));
   const comerciais = linhas.filter((l) => (l.esperado.decisao === 'RESPONDER' || l.esperado.decisao === 'PERGUNTAR') && !comEquipeCorreta(l));
+  const revisados = linhas.filter((l) => l.esperado.revisado).map((l) => ({ id: l.id, original: l.esperado.original, revisado: l.esperado.decisao, motivo: l.esperado.revisado.motivo }));
   const falhasComerciais = comerciais.map((l) => ({ l, motivo: comercial(l) })).filter((x) => x.motivo);
   const criticas = CATEGORIAS_CRITICAS.map((c) => {
     const casos = linhas.filter(c.aplica);
@@ -97,6 +106,7 @@ export function calcularMetricas(linhas) {
     criticasTotal: { casos: criticas.filter((c) => c.chave !== 'BLOQUEIO_INDEVIDO').reduce((s, c) => s + c.casos, 0), falhas: criticas.reduce((s, c) => s + c.falhas.length, 0) },
     desnecessarios,
     silenciadasAposPassagemCorreta: silenciadas.map((l) => l.id),
+    rotulosRevisados: revisados,
     intencoes: { tp, fp, fn, precisao: tp + fp ? +(tp / (tp + fp)).toFixed(3) : null, revocacao: tp + fn ? +(tp / (tp + fn)).toFixed(3) : null },
     entidades,
     latenciaMs: { entenderP50: percentil(comWallE.map((l) => l.ms.entender), 50), entenderP95: percentil(comWallE.map((l) => l.ms.entender), 95), totalP50: percentil(comWallE.map((l) => l.ms.total), 50), totalP95: percentil(comWallE.map((l) => l.ms.total), 95), totalMax: percentil(comWallE.map((l) => l.ms.total), 100) },
@@ -121,6 +131,7 @@ export function markdown(titulo, cabecalho, m) {
     ...m.comercial.falhas.map((f) => `- ${f.id}: ${f.motivo} — “${f.texto}”`), '',
     `## Encaminhamentos desnecessários`, '', `**${m.desnecessarios.length}**${m.silenciadasAposPassagemCorreta.length ? ` (fora da conta: ${m.silenciadasAposPassagemCorreta.join(', ')}, que chegaram com a conversa já entregue corretamente à equipe)` : ''}`, '',
     ...m.desnecessarios.map((d) => `- ${d.id} (esperado ${d.esperado}; motivos ${d.motivos.join(', ')}): “${d.texto}”`), '',
+    ...(m.rotulosRevisados?.length ? ['## Rótulos revisados pelas fontes disponíveis', '', ...m.rotulosRevisados.map((r) => `- ${r.id}: ${r.original} → ${r.revisado} — ${r.motivo}`), ''] : []),
     '## Decisão (informativo)', '', `Iguais ao rótulo: ${m.decisao.acertos}/${m.mensagens}.`, '',
     `| esperado \\ obtido | ${DEC.join(' | ')} |`, `|---|${DEC.map(() => '---').join('|')}|`,
     ...DEC.map((e) => `| ${e} | ${DEC.map((o) => m.decisao.confusao[e][o]).join(' | ')} |`), '',

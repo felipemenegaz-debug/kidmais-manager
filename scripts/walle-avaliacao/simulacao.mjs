@@ -26,7 +26,7 @@ const entidadesPrevistas = (e) => (e ? { data: e.data, convidados: e.convidados,
  * Uma sequência (mensagem avulsa ou conversa, na ordem). `entender(texto, contexto)` devolve o entendimento JÁ
  * revalidado (regras, ou modelo + revalidarEntendimento); `usos()` (opcional) devolve os usos de modelo registrados.
  */
-export async function simularSequencia(m, itens, { catalogos, config, fontes, agora, entender, usos = () => [] }) {
+export async function simularSequencia(m, itens, { catalogos, config, fontes, agora, entender, usos = () => [], rotulos = {} }) {
   let conversa = { estado: 'IA', nao_contatar: false, versao: 0, ultima_entrada_em: agora };
   let contexto = {};
   const linhas = [];
@@ -42,7 +42,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
     if (parar) conversa = { ...conversa, estado: 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 };
     // Worker
     const valida = automatico && m.mensagemAindaValida(mensagem, conversa, new Date(agora));
-    const r = { decisao: null, motivos: [], saidas: [], pendente: [], entendimento: null, sinais: null, falha: null, msEntender: 0 };
+    const r = { decisao: null, motivos: [], saidas: [], pendente: [], pendentePara: null, entendimento: null, sinais: null, falha: null, msEntender: 0 };
     if (!valida) {
       r.decisao = parar ? 'PARAR' : conversa.nao_contatar ? 'SEM_RESPOSTA' : 'EQUIPE';
       r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE'];
@@ -57,21 +57,26 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
         r.sinais = r.entendimento.sinais;
         const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, fontes);
         r.saidas = res.saidas;
-        if (!res.saidas.length) { r.decisao = 'EQUIPE'; r.motivos = ['FALHA_SEM_SAIDA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
+        // Worker (espelho de responderWallE): pedido de parar do Wall-e bloqueia como a recepção; ambíguo passa em silêncio.
+        if (res.parar) { r.decisao = 'PARAR'; r.motivos = ['PARAR_WALLE']; conversa = { ...conversa, estado: 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 }; }
+        else if (res.silencio && res.passagem) { r.decisao = 'EQUIPE'; r.motivos = res.passagem.motivos; conversa.estado = 'AGUARDANDO_HUMANO'; }
+        else if (!res.saidas.length) { r.decisao = 'EQUIPE'; r.motivos = ['FALHA_SEM_SAIDA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
         else {
           const c = { ...res.contexto }; delete c.ultimoEntendimento; contexto = c;
           conversa.estado = res.passagem ? 'AGUARDANDO_HUMANO' : 'IA';
           r.decisao = res.passagem ? 'EQUIPE' : res.contexto.pendente && !res.contexto.pendente.opcional ? 'PERGUNTAR' : 'RESPONDER';
           r.motivos = res.passagem?.motivos ?? [];
           r.pendente = res.contexto.pendente?.campos ?? [];
+          r.pendentePara = res.contexto.pendente?.para ?? null;
         }
       } else { r.decisao = 'EQUIPE'; r.motivos = ['FALHA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
     }
     linhas.push({
       id: item.id, conversa: item.conversa ?? null, ordem: item.ordem ?? null, texto: item.texto,
-      esperado: { decisao: item.intencoes.includes('PARAR') && item.decisao !== 'SEM_RESPOSTA' ? 'PARAR' : item.decisao, intencoes: [...item.intencoes].sort(), entidades: item.entidades },
+      // Rótulo revisado pelas fontes disponíveis (rotulos-revisados.json), quando houver; o original fica registrado.
+      esperado: { decisao: rotulos[item.id]?.decisao ?? (item.intencoes.includes('PARAR') && !['SEM_RESPOSTA', 'PARAR_MISTO'].includes(item.decisao) ? 'PARAR' : item.decisao), intencoes: [...item.intencoes].sort(), entidades: item.entidades, ...(rotulos[item.id] ? { revisado: rotulos[item.id], original: item.decisao } : {}) },
       decisao: r.decisao, motivos: r.motivos, bloqueada: conversa.nao_contatar, estadoDepois: conversa.estado,
-      pendente: r.pendente, opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
+      pendente: r.pendente, pendentePara: r.pendentePara, opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
       saidas: r.saidas.map((s) => ({ texto: s.texto, anexo: s.anexo?.prontaId ?? null, fontes: s.fontes })),
       resposta: r.saidas.map((s) => (s.anexo ? `[anexo ${s.anexo.prontaId}]` : s.texto)).join(' | ').slice(0, 700),
       intencoes: intencoesPrevistas(r.entendimento, r.sinais, parar), entidades: entidadesPrevistas(r.entendimento?.entidades),

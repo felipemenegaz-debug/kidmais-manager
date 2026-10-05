@@ -105,6 +105,9 @@ m = {
 
 // ---------------------------------------------------------------- execução
 const corpus = JSON.parse(readFileSync(corpusArq, 'utf8'));
+// Rótulos revisados pelas fontes disponíveis (o corpus original não muda; --sem-revisao usa só os originais).
+const arqRotulos = path.join(aqui, 'rotulos-revisados.json');
+const rotulos = args.includes('--sem-revisao') || !existsSync(arqRotulos) ? {} : JSON.parse(readFileSync(arqRotulos, 'utf8'))[path.basename(corpusArq)] ?? {};
 const registro = orc.criarRegistroUsoEmMemoria();
 let entender = (texto, contexto) => m.entenderPorRegras(texto, CATALOGOS, contexto);
 if (modo === 'ia') {
@@ -115,10 +118,10 @@ if (modo === 'ia') {
   entender = async (texto, contexto) => m.revalidarEntendimento(await ia(EMPRESA, texto, contexto, CATALOGOS), texto, CATALOGOS, contexto);
 }
 const linhas = [];
-for (const seq of sequenciasDoCorpus(corpus.itens)) linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, entender, usos: () => registro.usos }));
+for (const seq of sequenciasDoCorpus(corpus.itens)) linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, entender, usos: () => registro.usos, rotulos }));
 const metricas = calcularMetricas(linhas);
 
-const corpusId = /^corpus-holdout-2-/.test(path.basename(corpusArq)) ? 'holdout2' : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json');
+const corpusId = (/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
 const nome = `${versao}-${corpusId}-${modo}${simular ? '-simulado' : ''}`;
 const pasta = path.join(aqui, 'resultados', 'v2');
 mkdirSync(pasta, { recursive: true });

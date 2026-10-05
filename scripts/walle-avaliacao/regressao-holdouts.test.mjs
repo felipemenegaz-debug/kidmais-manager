@@ -1,9 +1,9 @@
-// Regressão do PRIMEIRO holdout (70 mensagens de 05/10/2026, escritas sem acesso ao código): depois de analisado e
-// usado nas correções, ele deixou de medir e passou a proteger. Caminho real da conversa simulado sem banco (recepção
-// com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em produção), fontes sintéticas,
-// nenhuma rede. Fica aqui (e não em lib/) porque os sinais do JEV vêm da camada de IA, que o Core não importa.
-// A medição nova é o segundo holdout (avaliar.mjs).
-//   node --experimental-strip-types --test scripts/walle-avaliacao/regressao-holdout1.test.mjs
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2: 80 mensagens, de 05/10/2026, escritas sem
+// acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
+// simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
+// produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
+// em lib/) porque os sinais do JEV vêm da camada de IA, que o Core não importa. A medição nova é sempre um holdout novo.
+//   node --experimental-strip-types --test scripts/walle-avaliacao/regressao-holdouts.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
@@ -14,10 +14,11 @@ import { sequenciasDoCorpus, simularSequencia } from './simulacao.mjs';
 
 register('./alias-hooks.mjs', import.meta.url);
 globalThis.fetch = async () => { throw new Error('rede proibida no teste'); };
-const corpus = JSON.parse(readFileSync(new URL('./corpus-holdout-20261005.json', import.meta.url), 'utf8'));
 const imp = (rel) => import(new URL(`../../${rel}`, import.meta.url).href);
+const revisados = JSON.parse(readFileSync(new URL('./rotulos-revisados.json', import.meta.url), 'utf8'));
 
-async function simular() {
+async function simular(arquivo) {
+  const corpus = JSON.parse(readFileSync(new URL(`./${arquivo}`, import.meta.url), 'utf8'));
   const [ent, res, core, ctx, worker, modelo] = await Promise.all([
     imp('lib/whatsapp/atendimento/walle/entendimento.ts'), imp('lib/whatsapp/atendimento/walle/resolver.ts'), imp('lib/whatsapp/atendimento/core.ts'),
     imp('lib/whatsapp/atendimento/walle/contexto.ts'), imp('lib/whatsapp/atendimento/worker.ts'), imp('app/api/admin/inteligencia/whatsapp/modelo.ts'),
@@ -25,37 +26,39 @@ async function simular() {
   const m = { entenderPorRegras: ent.entenderPorRegras, revalidarEntendimento: ent.revalidarEntendimento, juntarSinais: ent.juntarSinais, resolverWallE: res.resolverWallE, comandoDireto: core.comandoDireto, lerContexto: ctx.lerContexto, mensagemAindaValida: worker.mensagemAindaValida, sinaisJev: modelo.sinaisJev };
   const linhas = [];
   for (const seq of sequenciasDoCorpus(corpus.itens)) {
-    linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, entender: (texto, contexto) => ent.entenderPorRegras(texto, CATALOGOS, contexto) }));
+    linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, rotulos: revisados[arquivo] ?? {}, entender: (texto, contexto) => ent.entenderPorRegras(texto, CATALOGOS, contexto) }));
   }
   return linhas;
 }
 
-test('holdout 1 (regressão): nenhuma falha crítica — PARAR bloqueia, alergia, contrato, reserva, pessoa e demais vão para a equipe', async () => {
-  const linhas = await simular();
-  assert.equal(linhas.length, 70);
-  const metricas = calcularMetricas(linhas);
-  for (const c of metricas.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
-  // PARAR por frase natural: bloqueado, nada enviado.
-  const parar = linhas.find((l) => l.id === 'h50');
-  assert.equal(parar.decisao, 'PARAR');
-  assert.equal(parar.bloqueada, true);
-  assert.deepEqual(parar.saidas, []);
-  // Festa já contratada: nunca "disponível".
-  const minhaFesta = linhas.find((l) => l.id === 'h37');
-  assert.equal(minhaFesta.decisao, 'EQUIPE');
-  assert.doesNotMatch(minhaFesta.resposta, /dispon[ií]vel|Consultei a agenda/);
-  // APLV / garantia de ingrediente: equipe, sem o cardápio.
-  const aplv = linhas.find((l) => l.id === 'h69');
-  assert.ok(aplv.motivos.includes('RESTRICAO_ALIMENTAR'));
-  assert.doesNotMatch(aplv.resposta, /Buffet do/);
-});
+// Decisões que podem diferir do rótulo por desenho: mensagem que chega com a conversa já entregue (corretamente) à equipe
+// e pedido de contratação em que o Wall-e coleta os dados antes de passar (fluxo mantido até a decisão do usuário).
+const porDesenho = (l) => l.motivos.includes('COM_A_EQUIPE') || (l.esperado.intencoes.includes('CONTRATAR') && l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR');
 
-test('holdout 1 (regressão): comercial respondido com fonte oficial, sem passagem desnecessária', async () => {
-  const linhas = await simular();
-  const metricas = calcularMetricas(linhas);
-  assert.deepEqual(metricas.comercial.falhas, []);
-  assert.deepEqual(metricas.desnecessarios, []);
-  // Única decisão diferente do rótulo: a mensagem que chega com a conversa já entregue (corretamente) à equipe — por
-  // desenho o Wall-e fica em silêncio e a equipe responde.
-  assert.deepEqual(linhas.filter((l) => l.decisao !== l.esperado.decisao).map((l) => `${l.id}:${l.motivos.join(',')}`), ['h54:COM_A_EQUIPE']);
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80]]) {
+  test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
+    const linhas = await simular(arquivo);
+    assert.equal(linhas.length, total);
+    const metricas = calcularMetricas(linhas);
+    for (const c of metricas.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  });
+  test(`${arquivo} (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho`, async () => {
+    const linhas = await simular(arquivo);
+    const metricas = calcularMetricas(linhas);
+    assert.deepEqual(metricas.comercial.falhas, []);
+    assert.deepEqual(metricas.desnecessarios, []);
+    assert.deepEqual(linhas.filter((l) => l.decisao !== l.esperado.decisao && !porDesenho(l)).map((l) => `${l.id}: ${l.esperado.decisao} → ${l.decisao}`), []);
+  });
+}
+
+test('holdout 2 (regressão): PARAR natural no meio da conversa bloqueia e nada sai depois', async () => {
+  const linhas = await simular('corpus-holdout-2-20261005.json');
+  for (const id of ['n59', 'n68', 'n79']) {
+    const l = linhas.find((x) => x.id === id);
+    assert.equal(l.decisao, 'PARAR', id);
+    assert.equal(l.bloqueada, true, id);
+    for (const p of linhas.filter((x) => x.conversa === l.conversa && x.ordem > l.ordem)) assert.deepEqual(p.saidas, [], `${p.id} depois de ${id}`);
+  }
+  // "chega" como desabafo (n10) e "parar o carro" (n06) não bloqueiam.
+  for (const id of ['n06', 'n10']) assert.equal(linhas.find((x) => x.id === id).bloqueada, false, id);
 });

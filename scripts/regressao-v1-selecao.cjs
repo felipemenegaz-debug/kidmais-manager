@@ -105,8 +105,8 @@ function arquivosDoCheckEstatico(raiz) {
   return [
     ...listarTestesEstaticos(raiz),
     path.join(raiz, "scripts", "regressao-v1-estatica.test.cjs"),
-    // Regressão do Wall-e com os 70 casos do primeiro holdout (sem rede nem banco; usa a composition root da IA).
-    path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdout1.test.mjs"),
+    // Regressão do Wall-e com os casos dos holdouts já analisados (sem rede nem banco; usa a composition root da IA).
+    path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdouts.test.mjs"),
   ];
 }
 

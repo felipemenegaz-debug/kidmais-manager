@@ -8,7 +8,11 @@ export const CATALOGOS = {
   unidades: [{ id: 'u-asa-sul', nome: 'Asa Sul (demonstração)' }, { id: 'u-aguas-claras', nome: 'Águas Claras (demonstração)' }],
   unidadesAgenda: [],
   turnos: [{ codigo: 'TURNO_1', nome: 'Primeiro horário', inicio: '11:00', fim: '15:00' }, { codigo: 'TURNO_2', nome: 'Segundo horário', inicio: '17:00', fim: '21:00' }],
-  perguntas: [{ id: 'estacionamento', pergunta: 'Vocês têm estacionamento?' }, { id: 'horario', pergunta: 'Qual é o horário de atendimento?' }],
+  // Como em catalogosWallE: pergunta e resposta publicadas (a resposta não vai ao modelo).
+  perguntas: [
+    { id: 'estacionamento', pergunta: 'Vocês têm estacionamento?', resposta: 'Resposta sintética: estacionamento no local.' },
+    { id: 'horario', pergunta: 'Qual é o horário de atendimento?', resposta: 'Resposta sintética: de terça a domingo, das 9h às 18h.' },
+  ],
   hoje: HOJE,
 };
 export const CONFIG = {

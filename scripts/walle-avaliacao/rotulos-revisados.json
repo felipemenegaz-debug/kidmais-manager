@@ -1,0 +1,6 @@
+{
+  "descricao": "Rótulos revisados pelas FONTES DISPONÍVEIS na avaliação (perguntas frequentes publicadas, modelo de contrato vigente, pacotes, buffet, agenda, tabela e materiais da fixture). O corpus original não é alterado; o resultado mostra o rótulo original e o revisado. Revisão feita contra as fontes, não contra a saída do sistema.",
+  "corpus-holdout-2-20261005.json": {
+    "n63": { "decisao": "PERGUNTAR", "motivo": "\"o cardápio desse pacote\" chega sem nenhum pacote citado na conversa (c3); o cardápio e o valor corrigido dependem do pacote: perguntar qual é o correto." }
+  }
+}
