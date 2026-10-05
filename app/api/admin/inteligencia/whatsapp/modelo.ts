@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db, withTransaction } from '@/lib/db/postgres';
 import { criarRegistroUsoPostgres } from '@/lib/ia-persistencia/uso';
-import { orcamentoDoAmbiente, planejarReserva } from '@/lib/inteligencia/modelos/orcamento.ts';
+import { orcamentoDoAmbiente, planejarReserva, type RegistroUso } from '@/lib/inteligencia/modelos/orcamento.ts';
 import { tabelaDoAmbiente } from '@/lib/inteligencia/modelos/precos.ts';
 import { RoteadorModelos, circuitoGlobal, criarAdaptadores, politicaDoAmbiente } from '@/lib/inteligencia/modelos/roteador.ts';
 import { interpretacaoSchema, ESQUEMA_INTERPRETACAO, ocultarDadosPessoais, type ConfiguracaoAtendimento } from '@/lib/whatsapp/atendimento/core';
@@ -31,17 +31,26 @@ export function sinaisJev(texto: string) {
  * whatsapp_atendimento, uma tentativa, sem troca automática de provedor). O modelo recebe só a mensagem atual
  * (dados pessoais ocultados), os catálogos fechados da empresa e o que falta perguntar; nunca o histórico inteiro.
  */
-export const entenderComModelo: NonNullable<Parameters<typeof criarPortaWallE>[0]> = async (empresaId, texto, contexto, catalogos) => {
-  if (!process.env.AI_BUDGET_JSON) throw new Error('ATENDIMENTO_ORCAMENTO_AUSENTE');
-  const orcamento = orcamentoDoAmbiente(process.env);
-  if (typeof orcamento === 'string') throw new Error('ATENDIMENTO_ORCAMENTO_INVALIDO');
-  const politica = politicaDoAmbiente(process.env);
-  const roteador = new RoteadorModelos({ politica: { ...politica, timeoutMs: Math.min(politica.timeoutMs, 15000), tentativasExtras: 0, fallback: { ...politica.fallback, INTERPRETAR_CONVERSA: false } }, adaptadores: criarAdaptadores(process.env, fetch), precos: tabelaDoAmbiente(process.env), orcamento, registro: criarRegistroUsoPostgres({ executor: db, transacao: withTransaction }), circuito: circuitoGlobal, agora: () => new Date(), relogio: () => performance.now(), novoId: randomUUID });
-  const resultado = await roteador.executar(pedidoEntendimentoWallE(texto, contexto, catalogos),
-  { empresaId, capacidade: 'whatsapp_atendimento', correlationId: randomUUID(), hoje: new Date().toISOString().slice(0, 10) });
-  if (!resultado.ok || resultado.alertas?.length) throw new Error('ATENDIMENTO_MODELO_INDISPONIVEL');
-  return resultado.valor;
-};
+export const entenderComModelo: NonNullable<Parameters<typeof criarPortaWallE>[0]> = (empresaId, texto, contexto, catalogos) =>
+  entenderPeloRoteador(criarRegistroUsoPostgres({ executor: db, transacao: withTransaction }), process.env)(empresaId, texto, contexto, catalogos);
+
+/**
+ * O mesmo entendimento com o registro de uso injetado: produção usa o PostgreSQL; a avaliação local usa o registro em
+ * memória com o MESMO orçamento, preços, política e adaptadores (nada além do registro muda).
+ */
+export function entenderPeloRoteador(registro: RegistroUso, env: NodeJS.ProcessEnv): NonNullable<Parameters<typeof criarPortaWallE>[0]> {
+  return async (empresaId, texto, contexto, catalogos) => {
+    if (!env.AI_BUDGET_JSON) throw new Error('ATENDIMENTO_ORCAMENTO_AUSENTE');
+    const orcamento = orcamentoDoAmbiente(env);
+    if (typeof orcamento === 'string') throw new Error('ATENDIMENTO_ORCAMENTO_INVALIDO');
+    const politica = politicaDoAmbiente(env);
+    const roteador = new RoteadorModelos({ politica: { ...politica, timeoutMs: Math.min(politica.timeoutMs, 15000), tentativasExtras: 0, fallback: { ...politica.fallback, INTERPRETAR_CONVERSA: false } }, adaptadores: criarAdaptadores(env, fetch), precos: tabelaDoAmbiente(env), orcamento, registro, circuito: circuitoGlobal, agora: () => new Date(), relogio: () => performance.now(), novoId: randomUUID });
+    const resultado = await roteador.executar(pedidoEntendimentoWallE(texto, contexto, catalogos),
+    { empresaId, capacidade: 'whatsapp_atendimento', correlationId: randomUUID(), hoje: new Date().toISOString().slice(0, 10) });
+    if (!resultado.ok || resultado.alertas?.length) throw new Error('ATENDIMENTO_MODELO_INDISPONIVEL');
+    return resultado.valor;
+  };
+}
 
 /**
  * Para a tela: só presença, nunca valores. `ia` é a chave-mestra (sem ela o processador não roda, nem envio humano);
