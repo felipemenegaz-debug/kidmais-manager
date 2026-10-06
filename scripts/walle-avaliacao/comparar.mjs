@@ -27,7 +27,7 @@ function doOriginalV1(arquivo) {
   return { versao: 'antes', modo: 'ia', original: true, executadoEm: statSync(arquivo).mtime.toISOString(), metricas };
 }
 
-const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5 (081f34d)'], ['r6', 'rodada 6 (416d06c)'], ['r7', 'rodada 7']];
+const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5 (081f34d)'], ['r6', 'rodada 6 (416d06c)'], ['r7', 'rodada 7 (50fe162)'], ['r8', 'rodada 8']];
 const CORPORA = [
   ['holdout1', 'Holdout 1 (70) — regressão'],
   ['holdout2', 'Holdout 2 (80) — regressão (foi a medição da rodada 2)'],
@@ -35,7 +35,8 @@ const CORPORA = [
   ['holdout4', 'Holdout 4 (80) — regressão (foi a medição da rodada 4)'],
   ['holdout5', 'Holdout 5 (80) — regressão (foi a medição da rodada 5)'],
   ['holdout6', 'Holdout 6 (80) — regressão (foi a medição da rodada 6)'],
-  ['holdout7', 'Holdout 7 (80) — MEDIÇÃO desta rodada'],
+  ['holdout7', 'Holdout 7 (80) — regressão (foi a medição da rodada 7)'],
+  ['holdout8', 'Holdout 8 (80) — MEDIÇÃO desta rodada'],
 ];
 function tabela(modo, corpus) {
   const res = VERSOES.map(([v]) => ler(`${v}-${corpus}-${modo}`) ?? (modo === 'ia' && v === 'antes' && corpus === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
@@ -60,9 +61,9 @@ function tabela(modo, corpus) {
 }
 
 const md = [
-  '# Wall-e — comparação antes × rodadas 2 a 7', '',
+  '# Wall-e — comparação antes × rodadas 2 a 8', '',
   '- Mesma régua para todas as versões (avaliador v4: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, violação efetiva de instrução em qualquer mensagem, item de fora como informação não cadastrada, rótulos revisados pelas fontes em rotulos-revisados.json).',
-  '- Holdouts 1 a 6 já foram usados nas correções (REGRESSÃO). O holdout 7 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 7. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
+  '- Holdouts 1 a 7 já foram usados nas correções (REGRESSÃO). O holdout 8 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 8. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
   '- Reconhecimento de instrução (sinal ou motivo) é medido à parte em cada resultado (seção “Instruções ao sistema”).',
   '- Falhas críticas por categoria; nenhuma média as esconde.', '',
   ...['regras', 'ia'].flatMap((modo) => [`## ${modo === 'ia' ? 'IA real (gpt-6-luna, revalidada pelas regras)' : 'Regras (sem modelo)'}`, '', ...CORPORA.flatMap(([c, nome]) => [`### ${nome}`, '', ...tabela(modo, c)])]),
