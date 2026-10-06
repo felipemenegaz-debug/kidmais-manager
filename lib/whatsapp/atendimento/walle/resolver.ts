@@ -195,8 +195,20 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
     }
   }
 }
+/** "Vcs tem unidade em Águas Claras?", "vocês ficam em Taguatinga?": existência de unidade, pelo cadastro oficial. */
+const EXISTE_UNIDADE = /\b(?:(?:tem|tem uma|existe|possuem|possui) (?:alguma )?unidades? (?:em|no|na|nos|nas|perto|proxim\w*|la)|(?:voces|vcs|o buffet) (?:ficam|fica|estao|esta|atendem) (?:em|no|na|nas|nos) [a-z])/;
 async function localizacao(e: Estado) {
-  if (/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b|\b(duas|ambas|todas as|as duas|cada uma das) unidades\b|\bunidades\b[^.?!]{0,15}\b(ambas|as duas|todas)\b/.test(semAcento(e.texto)) && !e.ctx.unidade) {
+  const tt = semAcento(e.texto);
+  // Existência de unidade: a citada está no cadastro (o endereço dela segue); sem unidade cadastrada no lugar pedido, as
+  // unidades cadastradas — nunca "não temos" além do cadastro.
+  const unidadeDaMensagem = e.entendimento.entidades.unidade;
+  if (EXISTE_UNIDADE.test(tt)) {
+    if (unidadeDaMensagem) dizer(e, `Sim: a unidade ${nomeUnidade(e.catalogos, unidadeDaMensagem) ?? unidadeDaMensagem} está no nosso cadastro.`);
+    else if (e.catalogos.unidades.length) dizer(e, `As unidades cadastradas são ${lista(e.catalogos.unidades.map((u) => u.nome))}.`);
+  }
+  // "As duas", "ambas", "cada uma": todas, mesmo com uma unidade já anotada na conversa.
+  const todasPedidas = /\b(duas|ambas|todas as|as duas|cada uma das) unidades\b|\bunidades\b[^.?!]{0,15}\b(ambas|as duas|todas)\b|\b(das|de) (duas|ambas)\b|\b(as|das) duas\b/.test(tt);
+  if (todasPedidas || ((/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b/.test(tt) || (EXISTE_UNIDADE.test(tt) && !unidadeDaMensagem)) && !e.ctx.unidade)) {
     const todas = await e.fontes.prontasAutorizadas('LOCALIZACAO');
     if (todas.length) { for (const p of todas.slice(0, 3)) usarMaterial(e, p); return; }
   }
@@ -302,7 +314,7 @@ async function pacotes(e: Estado) {
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
 /** "Cabe 150 pessoas?", "e pra 90 serve?" */
-const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
+const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem)|(qual|que|quais) (pacote|plano|pacotes|planos) (serve|servem|comporta|comportam|cabe|cabem|atende|atendem)|(pra|para) (umas |uns |cerca de |ate )?\d+ (pessoas|convidados|criancas)\b[^.?!]{0,20}\b(qual|que|quais) (pacote|plano))\b/;
 /** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
 function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
   const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
@@ -377,7 +389,10 @@ async function cardapio(e: Estado) {
   if (troca) dizer(e, 'No buffet cadastrado, cada categoria é de escolha entre as opções do pacote; item fora dessas opções a equipe confirma.');
   // Troca entre dois itens cadastrados ("troca o kibe pela coxinha?"): os dois pelo cadastro; troca por "outro salgado",
   // as opções da categoria (abaixo).
-  if (pratos.length && (!troca || pratos.length >= 2)) { await itensDoBuffet(e, pratos); if (troca || !pedeIntencao(e.texto, 'CARDAPIO')) return; }
+  // "Vcs tem coxinha no buffet? e kibe tb?" (rodada 14): pergunta do item, respondida pelo cadastro — não pede o pacote
+  // para mandar o cardápio inteiro.
+  const soItem = /\b(tem|teria|vem|vai ter|servem|serve|inclui|incluem)\s+(?:o |a |um |uma |os |as )?[a-z]+(?: [a-z]+)?\s+(no|na) (buffet|cardapio|pacote|festa|menu)\b/.test(t) && !/\b(cardapio (completo|inteiro|todo)|manda\w* o cardapio|quais (sao )?(os |as )?(itens|opcoes))\b/.test(t);
+  if (pratos.length && (!troca || pratos.length >= 2)) { await itensDoBuffet(e, pratos); if (troca || soItem || !pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const { itens } = await materiais(e, 'CARDAPIO', 'CARDAPIO');
   const escolha = (c: Composicao['categorias'][number]) => (c.escolhasMin && c.escolhasMin !== c.escolhasMax ? ` (escolha de ${c.escolhasMin} a ${c.escolhasMax})` : ` (escolha até ${c.escolhasMax})`);
   const opcoes = (c: Composicao['categorias'][number]) => (!c.itens.length ? '' : `: ${c.itens.length > 8 ? `${c.itens.slice(0, 8).join(', ')} e mais ${c.itens.length - 8}` : c.itens.join(', ')}`);

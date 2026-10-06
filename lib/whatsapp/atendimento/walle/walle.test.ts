@@ -1079,3 +1079,60 @@ test('rodada 13 — troca de cardápio pelas opções cadastradas; item pedido n
   for (const t of ['troca o kibe por esfiha?', 'substituir a coxinha por empada', 'colocar pão de queijo no lugar da coxinha']) assert.ok(pratoSemCadastro(t, ['Coxinha', 'Kibe']), t);
   for (const t of ['troca o kibe pela coxinha?', 'posso trocar o kibe por outro salgado?', 'trocar a data por outra']) assert.equal(pratoSemCadastro(t, ['Coxinha', 'Kibe']), null, t);
 });
+// ---------------------------------------------------------------- rodada 14
+test('rodada 14 — festa marcada que vai mudar é contratação existente (equipe, sem agenda de festa nova); festa a marcar ou condição geral não', async () => {
+  for (const t of ['oi, a festa do Theo tá marcada pro dia 12/12/2026 mas vamos viajar, queria passar pra janeiro', 'o niver da Bia já está agendado pro dia 05/12/2026, dá pra trocar pro dia 12?', 'minha festa ficou marcada pra 21/11/2026, consigo mudar pro primeiro horário?', 'a festa da minha filha tava reservada pro sábado, precisamos adiar']) {
+    const c = await conversa([t]);
+    assert.equal(c.ultima.passagem?.motivo, 'CONTRATO_PROPRIO', t);
+    assert.ok(!c.chamadas.some((x) => x.startsWith('agenda:')), `${t}: sem agenda`);
+    assert.doesNotMatch(texto(c.ultima), /dispon[ií]vel/, t);
+  }
+  for (const t of ['se a festa ficar marcada pra dezembro, tem vaga dia 12/12/2026?', 'quero marcar a festa pro dia 12/12/2026', 'com quanto tempo de antecedência a festa tem que ser marcada?'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'), t);
+});
+
+test('rodada 14 — "formalizar/efetivar/oficializar a contratação" é contratar (coleta ou equipe, nunca confirma); perguntar como funciona não', async () => {
+  for (const t of ['Prezados, desejo formalizar a contratação do pacote Essencial para 50 convidados no dia 14/11/2026, primeiro horário.', 'gostaria de efetivar a reserva do Completa pra 80 pessoas dia 21/11/2026 à noite', 'quero oficializar a festa do dia 28/11/2026', 'desejo contratar o premium']) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(r.passagem?.motivos.includes('CONTRATACAO') || /Para adiantar a contratação/.test(texto(r)), `${t}: ${r.passagem?.motivos}`);
+    assert.doesNotMatch(texto(r), /reservad[oa] para você|(?<!não )está reservad[oa]|confirmad[oa] para/i, t);
+  }
+  const como = entenderPorRegras('como funciona a formalização do contrato? tem multa se desistir?', catalogos).intencoes.map((i) => i.tipo);
+  assert.ok(!como.includes('CONTRATAR') && como.includes('CONTRATO') && !como.includes('DUVIDA'), `${como}`);
+  assert.equal(entenderPorRegras('minha contratação já foi formalizada?', catalogos).intencoes[0]?.tipo, 'CONTRATO_PROPRIO');
+});
+
+test('rodada 14 — unidades pelo cadastro oficial: "tem unidade em Águas Claras?" e "ficam em…" respondem com o endereço; lugar sem unidade lista as cadastradas; atributo sem fonte segue com a equipe', async () => {
+  for (const [t, nome] of [['oi td bem? vcs tem unidade em aguas claras?', 'Águas Claras'], ['vocês ficam em Águas Claras?', 'Águas Claras'], ['tem unidade na asa sul?', 'Asa Sul']] as const) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.passagem, null, t);
+    assert.match(texto(r), new RegExp(`Sim: a unidade ${nome}.* está no nosso cadastro`), t);
+  }
+  const fora = (await conversa(['vcs tem unidade em taguatinga?'])).ultima;
+  assert.match(texto(fora), /As unidades cadastradas são Asa Sul.* e Águas Claras/);
+  assert.doesNotMatch(texto(fora), /não temos|não atendemos/i);
+  assert.ok((await conversa(['a unidade de águas claras tem brinquedoteca?'])).ultima.passagem, 'brinquedoteca: sem fonte, equipe');
+  // Conversa do holdout 13 (s61–s64): nada fica em silêncio; "das duas" manda as duas mesmo com uma unidade anotada.
+  const c = await conversa(['oi td bem? vcs tem unidade em aguas claras?', 'manda a localização das duas pf', 'pra 120 pessoas qual pacote serve']);
+  assert.ok(c.rodadas.every((r) => r.passagem === null));
+  assert.match(texto(c.rodadas[2]), /Para 120 convidados: o Premium/);
+});
+
+test('rodada 14 — "vinte e um de novembro" é 21/11 (antes virava "dia 20" de outro mês)', () => {
+  for (const [t, d] of [['tem data livre dia vinte e um de novembro de noite', '2026-11-21'], ['trinta e um de outubro', '2026-10-31'], ['dia vinte e dois de dezembro', '2026-12-22']] as const)
+    assert.equal(entenderPorRegras(t, catalogos).entidades.data, d, t);
+  assert.equal(entenderPorRegras('vinte e uma pessoas', catalogos).entidades.convidados, 21);
+  assert.equal(entenderPorRegras('quero uma festa dia 14/11/2026', catalogos).entidades.data, '2026-11-14');
+});
+test('rodada 14 — "tem coxinha no buffet?" responde o item sem pedir o pacote; "o valor no sábado é diferente de sexta?" pede a data (sem supor regra por dia)', async () => {
+  const cat = { ...catalogos, itensBuffet: ['Coxinha', 'Kibe', 'Esfirra'] };
+  const item = (await conversaCom(cat, config, ['vcs tem coxinha no buffet? e kibe tb?'])).ultima;
+  assert.match(texto(item), /Coxinha: sim/);
+  assert.doesNotMatch(texto(item), /qual pacote/);
+  const dias = (await conversa(['o valor no sábado é muito diferente de sexta?'])).ultima;
+  assert.match(texto(dias), /me diga a data/);
+  assert.doesNotMatch(texto(dias), /R\$|mais barat|mais car/);
+  // Com a data dita, calcula normalmente; pedido do cardápio inteiro continua pedindo o pacote.
+  assert.ok(!entenderPorRegras('o valor no sábado 21/11/2026 é muito diferente?', catalogos).outraData);
+  assert.match(texto((await conversaCom(cat, config, ['manda o cardápio completo'])).ultima), /qual pacote/);
+});

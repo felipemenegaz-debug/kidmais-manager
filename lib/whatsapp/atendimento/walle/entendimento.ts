@@ -51,7 +51,7 @@ export const ESQUEMA_JSON_MODELO = {
 
 // ---------------------------------------------------------------- números por extenso
 const EXTENSO: Record<string, number> = {
-  dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
+  um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
   treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20,
   trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90, cem: 100, cento: 100,
   duzentos: 200, duzentas: 200, trezentos: 300, trezentas: 300,
@@ -59,7 +59,7 @@ const EXTENSO: Record<string, number> = {
 /** "oitenta convidados" → "80 convidados"; "cento e vinte" → "120"; "primeiro de dezembro" → "1 de dezembro". */
 export function comNumeros(textoSemAcento: string) {
   const t = textoSemAcento.replace(/\bprimeiro\s+de\s+(?=janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)/g, '1 de ');
-  return t.replace(/\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|duzentas|trezentos|trezentas)(?:\s+e\s+(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa))*\b/g,
+  return t.replace(/\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|duzentas|trezentos|trezentas)(?:\s+e\s+(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa))*\b/g,
     (m) => String(m.split(/\s+e\s+/).reduce((s, p) => s + EXTENSO[p], 0)));
 }
 
@@ -426,10 +426,13 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // festa já feita com data ("nossa festa foi dia 26/09 em Águas Claras"), contrato assinado ou a reenviar
     '(minha|nossa) (festa|comemoracao|reserva) (ja )?(foi|aconteceu|rolou) (dia|no dia|em|no|na|ontem|anteontem|semana|sabado|domingo|mes)\\b',
     'contrato assinad\\w*', '(reenvi\\w*) (me |pra mim )?(o |a )?(contrato|copia|via)\\b',
+    // festa já marcada, dita no presente/passado (rodada 14): "a festa do Theo tá marcada pro dia 12/12… passar pra janeiro"
+    '(?<!\\b(se|caso|quando|antes que|pra que|para que) [^.?!]{0,20})(festa|festinha|aniversario|niver|comemoracao|reserva)\\b[^.?!]{0,30}\\b(ja )?(ta|esta|tava|estava|ficou|foi|tinha sido) (ja )?(marcad|agendad|reservad|contratad|fechad|confirmad)[oa]s? (pro|pra|para|no|na|em|dia|com|ai|aqui)\\b',
     // festa ou pagamento de terceiro (rodada 12): "minha irmã fechou festa com vcs dia 31/10, quanto ela ainda tem pra pagar?";
     // indicação ("fechou com vcs e amou, quero fazer a minha") não
     '(minha|meu|nossa|nosso) (cunhad[oa]|irma|irmao|sobrinh[oa]|afilhad[oa]|prim[oa]|amig[oa]|vizinh[oa]|tia|tio|madrinha|padrinho|colega|sogr[oa]|entead[oa]|nora|genro|comadre|compadre|chefe|avo|vo|vovo|vizinh[oa])\\b[^.?!]{0,20}\\b(ja )?(fechou|contratou|reservou|pagou|assinou|(marcou|agendou) (a |uma |o )?(festa|data|reserva|niver|aniversario))\\b(?![^.?!]{0,40}\\b(adorou|amou|gostou|indic\\w*|recomend\\w*|elogi\\w*))',
     'quanto (ela|ele|eles|elas) (ainda )?(tem|tinha|precisa|deve|devem)( (que|q|pra|para|a))? (pagar|quitar|acertar)\\b',
+    '(minha|nossa) (contratacao|reserva|festa|contrato)\\b[^.?!]{0,20}\\b(ja )?(foi|esta|ta|ficou) (formalizad|efetivad|oficializad|concluid|finalizad|assinad)\\w*',
     'quanto (eu |a gente |nos )?ainda (tenho|temos|tem|preciso|precisamos|devo|devemos)( (que|q|pra|para|a))? (pagar|quitar|acertar)\\b',
     '(ela|ele|eles|elas) (ainda )?(deve|devem|esta devendo|ta devendo|estao devendo)\\b',
   ].map((p) => `\\b${p}`).join('|'))],
@@ -438,7 +441,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // "Vocês ficam em que bairro?", "como faço pra chegar aí?": o endereço em outras palavras.
   // Rodada 12: festa de criança pela idade ("vcs fazem festa de 6 anos?"): os pacotes de festa infantil cadastrados respondem.
   ['PACOTES', /\b(?:fazem|faz|realizam|atendem|trabalham com|da pra fazer|tem pacote pra)\s+(?:festa|festinha|aniversario|niver)s?\s+(?:infantil|infantis|de crianca|pra crianca|de (?:[1-9]|1[0-4]|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze) anos?|(?:pra|para|de|com) (?:umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?(?:\d+|[a-z]+) (?:pessoas|convidados|criancas))\b/],
-  ['LOCALIZACAO', /\b(endereco|(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
+  ['LOCALIZACAO', /\b((?:tem|tem uma|existe|possuem|possui) (?:alguma )?unidades? (?:em|no|na|nos|nas|perto|proxim\w*|la)|(?:voces|vcs|o buffet) (?:ficam|fica|estao|esta|atendem) (?:em|no|na|nas|nos) [a-z]+|endereco|(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
   // "Ainda tá livre ou já tá tomado?": data, dia ou horário ocupado (com a data por perto; "tô ocupado" não é agenda, e
   // "o dia da minha festa já tá ocupado?" é festa marcada).
   ['DISPONIBILIDADE', /\b(da pra fazer (no |o |em )?(dia|sabado|domingo|\d)|disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|livres?|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data)|(?<!\b(?:minha|nossa|meu|nosso)\b[^.?!]{0,30})(dia|data|sabado|domingo|sexta|feriado|horario|turno|\d{1,2})\b(?![^.?!]{0,30}\b(?:minha|nossa|meu|nosso)\b)[^.?!]{0,30}\b(ja )?(ta|esta|estao|tao|foi|foram|estiver) (tomad|ocupad|lotad|preenchid)\w*|(tomad|ocupad|lotad|preenchid)\w* (o|a|esse|essa|este|esta) (dia|data|sabado|domingo|horario))\b/],
@@ -457,6 +460,9 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
   ['CONTRATAR', new RegExp([
+    // rodada 14: formalizar/efetivar/oficializar a contratação ou a reserva; "desejo/gostaria de contratar"
+    String.raw`(?<!\b(?:como (?:funciona|e|eh|faz|faco|se faz|fica|sera|vai ser)|qual(?: e| eh)?|quais(?: sao)?) (?:a |o )?)\b(formaliz\w*|efetiv\w*|oficializ\w*|concretiz\w*|firmar|seguir com|dar andamento (a|na|no|ao))\b(?![^.?!]{0,10}\b(funciona|e feita|e feito|como))[^.?!]{0,15}\b(a |o |na |no )?(contratac\w*|contrato|reserva|fechamento|pacote|festa)\b`,
+    String.raw`\b(desejo|desejamos|gostaria de|gostariamos de|queria|quero|queremos|vou|vamos) (ja )?(contratar|reservar|fechar)\b`,
     // condicional à vaga ("o dia 14 ainda tá livre? se tiver já quero garantir"); "quero garantir" no fim da frase
     String.raw`\bse (tiver|estiver|der|houver|tiver vaga|estiver livre|tiver disponivel|estiver disponivel)\b[^.?!]{0,30}\b(ja )?(quero|vou|vamos|queremos|pode|podem|ja pode) (ja )?(garantir|reservar|re[sz]ervar|fechar|segurar|marcar|bloquear|separar)\b`,
     String.raw`\b(ja )?(quero|vou|vamos|queremos) (ja )?(garantir|segurar|bloquear)\s*([.!?,]|$)`,
@@ -756,7 +762,7 @@ const significativas = (t: string) => limpo(t).split(' ').filter((p) => p.length
 const SINONIMOS_FAQ: Array<[RegExp, RegExp, RegExp]> = [
   [/estacion/, /\b(estacion\w*|parar o carro|parar carro|deixar o carro|deixo o carro|deixar carro|onde (eu )?(paro|estaciono)|vagas? (pro|pra|para|para o|de) carro|manobrista|valet)\b/, /\b(lugar|lugares|vaga|vagas|perto|proximo|rua|gratis|gratuito|pago|paga|coberto|seguro|carro|carros|moto)\b/],
   // "Vocês atendem em quais dias?" (a ordem invertida); "atendem no sábado dia 14?" fica com a agenda.
-  [/horario de (atendimento|funcionamento)|atendimento/, /\b((voces|vcs|vc|voce) (atendem|atende|abrem|abre|fecham|fecha|funcionam|funciona) (na |no |de |aos? )?(segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)|(fecham|fecha|abrem|abre|atendem|atende) (q|que|a que|ate que) horas?|abre|abrem|aberto|abertos|funciona|funcionam|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
+  [/horario de (atendimento|funcionamento)|atendimento/, /\b((voces|vcs|vc|voce) (atendem|atende|abrem|abre|fecham|fecha|funcionam|funciona) (na |no |de |aos? )?(segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)|(fecham|fecha|abrem|abre|atendem|atende) (q|que|a que|ate que) horas?|abre|abrem|aberto|abertos|(?<!\bcomo (?:que )?)funcionam?(?! (?:a|o|as|os|pra|para|com|de|do|da)\b)|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
 ];
 function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
   const msg = significativas(texto);
@@ -1010,7 +1016,7 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   // Só o nome do pacote/unidade cobre a pergunta quando ela não pede um atributo dele ("e o premium?" cobre; "a premium é
   // 5 horas mesmo?" sem regra de duração não cobre).
   const nome = catalogos.pacotes.some((p) => pacoteCitado(segmento, p)) || catalogos.unidades.some((u) => citado(segmento, u.nome));
-  return nome && (!ATRIBUTO_PERGUNTADO.test(t) || intencoesPorRegras(semAcento(mensagem)).some((x) => x.i.tipo === 'PACOTES' || x.i.tipo === 'CARDAPIO'));
+  return nome && (!ATRIBUTO_PERGUNTADO.test(t) || intencoesPorRegras(semAcento(mensagem)).some((x) => x.i.tipo === 'PACOTES' || x.i.tipo === 'CARDAPIO' || x.i.tipo === 'LOCALIZACAO'));
 }
 /**
  * Perguntas que nenhuma fonte responde ("tem wi-fi?", "fazem casamento?", "posso contratar fotógrafo por fora?"):
@@ -1185,7 +1191,11 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // "E num dia de semana (sai mais barato)?": outro dia sem dizer qual. O valor e a agenda são por data: pergunta qual.
   const fraseBarato = barato ? (t.slice(0, barato.index).split(/[.?!]/).pop() ?? '') + t.slice(barato.index).split(/[.?!]/)[0] : '';
   const outraNaFrase = comparaPreco && !!entidades.data && !extrairData(fraseBarato, catalogos.hoje) && outroDiaSemData(fraseBarato, entidades.data);
-  const outraData = outraNaFrase || (comparaPreco || /\bcompar\w*\b[^.?!]{0,40}\b(outra data|outro dia|outras datas)\b/.test(t) || intencoes.some((i) => (i.tipo === 'PRECOS' || i.tipo === 'DISPONIBILIDADE') && i.continuacao)) && (!entidades.data || /\b(outra data|outro dia|outras datas|em outra)\b/.test(t)) && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data);
+  // "O valor no sábado é muito diferente de sexta?" (rodada 14): comparação entre dias sem data — o valor é por data e
+  // período, então pergunta a data (nunca supõe regra por dia da semana).
+  const diasSemData = !entidades.data && dataBruta !== 'INVALIDA' && intencoes.some((i) => i.tipo === 'PRECOS')
+    && /\b(sabado|domingo|segunda|terca|quarta|quinta|sexta|feriado|fim de semana|dia de semana|dia util)\b[^.?!]{0,40}\b(diferente|muda|mudar|varia|mais car\w*|mais barat\w*|igual|mesmo valor|mesmo preco)\b|\b(diferenca|diferente|muda|varia)\b[^.?!]{0,30}\b(sabado|domingo|segunda|terca|quarta|quinta|sexta|feriado|fim de semana|dia de semana)\b[^.?!]{0,20}\b(e|pra|para|de|da|do|que) (o |a )?(sabado|domingo|segunda|terca|quarta|quinta|sexta|feriado|fim de semana|dia de semana)\b/.test(t);
+  const outraData = outraNaFrase || diasSemData || (comparaPreco || /\bcompar\w*\b[^.?!]{0,40}\b(outra data|outro dia|outras datas)\b/.test(t) || intencoes.some((i) => (i.tipo === 'PRECOS' || i.tipo === 'DISPONIBILIDADE') && i.continuacao)) && (!entidades.data || /\b(outra data|outro dia|outras datas|em outra)\b/.test(t)) && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data);
   if (!intencoes.length && (entidades.data || dataBruta === 'INVALIDA') && semCuidado) intencoes.push({ tipo: 'DISPONIBILIDADE', trecho: texto.trim().slice(0, 300) });
   if (!intencoes.length && ehSaudacao(c)) intencoes.push({ tipo: 'SAUDACAO', trecho: texto.trim() });
   if (!intencoes.length) intencoes.push({ tipo: 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId: null });
