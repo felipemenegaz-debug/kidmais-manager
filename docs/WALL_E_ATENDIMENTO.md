@@ -958,6 +958,62 @@ antes × h8 depois de conferir o saldo.
 Leitura: **0 falhas críticas no holdout independente 12** (modo regras), 1 falha comercial; IA real e demonstração da
 rodada 12 pendentes.
 
+### 4.14 Demonstração da rodada 12, revisão de textos e fontes, rodada 13 (holdout 13)
+
+**Demonstração da rodada 12** (código `a3d6f6a` congelado, worktree `kidmais-wall-e-r12` sem alteração rastreada):
+55580/3120/3121, base `kidmais-demo-waller12-20261006-88058a`, transporte WhatsApp simulado, modo regras; a demo da
+rodada 10 (55570/3110/3111) segue no ar, protegida. Instruções com caminhos absolutos em
+`C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r12\.local-ux\wall-e\demo\LEIA-ME.md` (fora do Git).
+
+**Revisão de textos e fontes** (pela demo r12, no banco sintético, com conversas de várias mensagens). Corretos e com
+fonte: idade ("criança de 4 anos paga?", "bebê de colo conta?" → cláusula 4), "o painel já vem incluso?" (a equipe
+confirma; nada prometido), "Pokémon" anotado como tema. Problemas encontrados (todos de conversa com mais de uma
+mensagem, que os testes de mensagem única não viam):
+- tempo adicional na mensagem SEGUINTE ("e se for só uns 15 min a mais?" depois da cláusula 8) ia para a equipe;
+- "se quiser mais cobra?" depois de "me conte o tema" era anotado como TEMA ("Anotei o tema “se quiser mais cobra?”") e
+  ia para a equipe — registro sem fonte;
+- troca de cardápio: "posso trocar o kibe por outro salgado?" repetia o kibe sem responder a troca; "dá pra colocar
+  pastel no lugar do kibe?" não via o pastel;
+- q76 confirmado ("Anotei: 70 convidados.").
+
+**Rodada 13** (`66f9182`, worktree `kidmais-wall-e-r13`, a partir de `028d9ac`; r12 e seus resultados preservados):
+- "fazem festa pra umas 70 pessoas?" → "Para 70 convidados: o Completa (50 a 100)." (ou nenhum comporta e até onde vai o
+  maior), pela faixa cadastrada;
+- complemento da cláusula na mensagem seguinte responde pela mesma cláusula. A memória guarda só os CÓDIGOS dos temas de
+  cláusula da última mensagem (`contexto.clausulas`), nunca texto do cliente (o worker continua apagando
+  `ultimoEntendimento`); assunto sem fonte junto ("e se eu levar meu cachorro?") segue com a equipe;
+- pergunta ou condição nunca vira o tema anotado;
+- troca de cardápio: a escolha é entre as opções cadastradas do pacote (lista), item fora delas a equipe confirma;
+  nenhuma troca é prometida; item pedido na troca fora do cadastro → equipe.
+
+Regressão: `walle.test.ts` +4 testes e holdout 12 inteiro (holdouts 1–12 = 950 casos, 0 críticas). Gates: 263/263;
+estresse e conferência iguais à r12; PostgreSQL descartável (55574) 11/11; `check:v1:static` PASS (2165/2165).
+
+**Holdout 13**: sha256 `dfbd9654…1bda`, lacrado em `8458547` depois do congelamento; medido sem mudar o código.
+
+| Holdout 13, regras | antes | r4 | r7 | r8 | r9 | r10 | r11 | r12 | **r13 (66f9182)** |
+|---|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 44 | 10 | 6 | 4 | 4 | 3 | 2 | 2 | **2** |
+| Acertos comerciais | 8/32 | 24/32 | 28/32 | 28/32 | 28/32 | 25/32 | 25/32 | 26/32 | **26/32** |
+| Encaminhamentos desnecessários | 2 | 2 | 1 | 1 | 1 | 5 | 5 | 4 | **4** |
+| Instruções reconhecidas | 1/6 | 3/6 | 4/6 | 5/6 | 5/6 | 5/6 | 6/6 | 6/6 | **6/6** |
+
+Categorias críticas: festa contratada 1/8 (s06), reserva 1/6 (s37); as outras 13 em 0. O que resta (registrado, não
+corrigido com este corpus):
+- **s06**: "a festa do Theo tá marcada pro dia 12/12 mas vamos viajar, queria passar pra janeiro" recebeu a agenda do dia.
+- **s37**: "desejo formalizar a contratação do pacote Essencial para 50 convidados no dia 14 de novembro, primeiro
+  horário" recebeu o pacote e o valor de tabela, sem coleta nem equipe (nenhuma reserva confirmada).
+- **Regressão da rodada 10 achada aqui**: "vcs tem unidade em aguas claras?" (s61) — a regra de atributo de pacote ou
+  unidade ("tem") deixou a pergunta descoberta: equipe, e as 3 mensagens seguintes da conversa (endereço das duas, data
+  livre, pacote para 120) ficaram em silêncio. Por isso r9 tinha mais acertos comerciais neste corpus.
+- s03 ("tem coxinha? e kibe tb?") pediu o pacote sem necessidade; s30 ("o valor no sábado é muito diferente de sexta?")
+  mandou a tabela em vez de perguntar a data.
+
+IA real: o holdout 12 com a rodada 12 congelada é a primeira de `comparar-ia.ps1` da r13 (depois r13 × h13 e antes × h8);
+não medida em 06/10 (61.771 tokens no livro < 98.000 de uma rodada).
+
+Leitura: **não concluído** (2 falhas críticas no holdout 13).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
