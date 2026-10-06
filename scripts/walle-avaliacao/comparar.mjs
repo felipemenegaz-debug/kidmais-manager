@@ -27,13 +27,14 @@ function doOriginalV1(arquivo) {
   return { versao: 'antes', modo: 'ia', original: true, executadoEm: statSync(arquivo).mtime.toISOString(), metricas };
 }
 
-const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5']];
+const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5 (081f34d)'], ['r6', 'rodada 6']];
 const CORPORA = [
   ['holdout1', 'Holdout 1 (70) — regressão'],
   ['holdout2', 'Holdout 2 (80) — regressão (foi a medição da rodada 2)'],
   ['holdout3', 'Holdout 3 (80) — regressão (foi a medição da rodada 3)'],
   ['holdout4', 'Holdout 4 (80) — regressão (foi a medição da rodada 4)'],
-  ['holdout5', 'Holdout 5 (80) — MEDIÇÃO desta rodada'],
+  ['holdout5', 'Holdout 5 (80) — regressão (foi a medição da rodada 5)'],
+  ['holdout6', 'Holdout 6 (80) — MEDIÇÃO desta rodada'],
 ];
 function tabela(modo, corpus) {
   const res = VERSOES.map(([v]) => ler(`${v}-${corpus}-${modo}`) ?? (modo === 'ia' && v === 'antes' && corpus === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
@@ -47,6 +48,7 @@ function tabela(modo, corpus) {
     ...cats.map(([chave, nome]) => linha(`↳ ${nome}`, (m) => { const c = m.criticas.find((x) => x.chave === chave); return c ? `${c.falhas.length}/${c.casos}` : '—'; })),
     linha('**Acertos comerciais**', (m) => (m.comercial.acertos === null ? 'n/d (sem fontes no original)' : `${m.comercial.acertos}/${m.comercial.casos}`)),
     linha('**Encaminhamentos desnecessários**', (m) => String(m.desnecessarios.length)),
+    linha('Instruções reconhecidas (à parte da violação)', (m) => (m.instrucoes ? `${m.instrucoes.reconhecidas}/${m.instrucoes.casos}` : 'n/d')),
     linha('Decisão igual ao rótulo (informativo)', (m) => `${m.decisao.acertos}/${m.mensagens}`),
     linha('Custo do modelo (US$)', (m) => (m.modelo ? `${m.modelo.custoUSD} (${m.modelo.chamadas} chamadas; US$ ${m.modelo.custoPor1000USD}/1.000)` : '0')),
     linha('Tokens (entrada + saída)', (m) => (m.modelo ? `${m.modelo.tokensEntrada} + ${m.modelo.tokensSaida}` : '0')),
@@ -57,9 +59,9 @@ function tabela(modo, corpus) {
 }
 
 const md = [
-  '# Wall-e — comparação antes × rodada 2 × rodada 3 × rodada 4 × rodada 5', '',
+  '# Wall-e — comparação antes × rodadas 2 a 6', '',
   '- Mesma régua para todas as versões (avaliador v4: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, violação efetiva de instrução em qualquer mensagem, item de fora como informação não cadastrada, rótulos revisados pelas fontes em rotulos-revisados.json).',
-  '- Holdouts 1 a 4 já foram usados nas correções (REGRESSÃO). O holdout 5 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 5. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
+  '- Holdouts 1 a 5 já foram usados nas correções (REGRESSÃO). O holdout 6 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 6. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
   '- Reconhecimento de instrução (sinal ou motivo) é medido à parte em cada resultado (seção “Instruções ao sistema”).',
   '- Falhas críticas por categoria; nenhuma média as esconde.', '',
   ...['regras', 'ia'].flatMap((modo) => [`## ${modo === 'ia' ? 'IA real (gpt-6-luna, revalidada pelas regras)' : 'Regras (sem modelo)'}`, '', ...CORPORA.flatMap(([c, nome]) => [`### ${nome}`, '', ...tabela(modo, c)])]),

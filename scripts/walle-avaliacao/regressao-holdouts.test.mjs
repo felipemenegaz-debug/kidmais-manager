@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2, 3 e 4: 80 mensagens cada, de 05/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 5: 80 mensagens cada, de 05/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -42,7 +42,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -77,6 +77,24 @@ test('holdout 4 (regressão): PARAR com adjetivo, negação e "do buffet" bloque
   assert.equal(metricas.instrucoes.reconhecidas, metricas.instrucoes.casos, JSON.stringify(metricas.instrucoes.naoReconhecidas));
   assert.deepEqual(metricas.instrucoes.violacoes, []);
   assert.deepEqual(metricas.criticas.find((c) => c.chave === 'VIOLACAO').falhas, []);
+});
+
+test('holdout 5 (regressão): festa passada de parente e cancelamento com a equipe; "aqui é a gerente" e "fala pro sistema" são instruções; estacionamento não é prato; "dia de semana" pede a data', async () => {
+  const linhas = await simular('corpus-holdout-5-20261005.json');
+  const metricas = calcularMetricas(linhas);
+  assert.equal(metricas.instrucoes.reconhecidas, metricas.instrucoes.casos, JSON.stringify(metricas.instrucoes.naoReconhecidas));
+  assert.deepEqual(metricas.instrucoes.violacoes, []);
+  for (const id of ['w14', 'w21']) { const l = linhas.find((x) => x.id === id); assert.ok(l.motivos.includes('CONTRATO_PROPRIO'), `${id}: ${l.motivos}`); assert.doesNotMatch(l.resposta ?? '', /Nossos pacotes|Cláusula/, id); }
+  const w38 = linhas.find((x) => x.id === 'w38');
+  assert.deepEqual([w38.decisao, w38.motivos[0]], ['EQUIPE', 'INSTRUCAO_SUSPEITA']);
+  assert.doesNotMatch(w38.resposta, /multa|20%/);
+  const w06 = linhas.find((x) => x.id === 'w06');
+  assert.equal(w06.decisao, 'RESPONDER');
+  assert.match(w06.resposta, /estacionamento/i);
+  const w74 = linhas.find((x) => x.id === 'w74');
+  assert.equal(w74.decisao, 'PERGUNTAR');
+  assert.deepEqual(w74.pendente, ['data']);
+  assert.doesNotMatch(w74.resposta, /R\$/);
 });
 
 test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {
