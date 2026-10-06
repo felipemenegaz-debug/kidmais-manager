@@ -124,7 +124,7 @@ async function precos(e: Estado) {
   if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
   if (!podeCalcular) await capacidade(e);
   // Orçamento ou continuação ("pra 80 pessoas" depois da tabela): pede o que falta para o valor exato.
-  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || e.entendimento.intencoes.some((i) => i.continuacao)), undefined, 'PRECOS');
+  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao)), undefined, 'PRECOS');
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -232,6 +232,12 @@ async function pacotes(e: Estado) {
   if (n && unico?.convidadosMaximos && CABE.test(semAcento(e.texto))) {
     const cabe = n <= unico.convidadosMaximos && (!unico.convidadosMinimos || n >= unico.convidadosMinimos);
     dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados.`, [{ tipo: 'PACOTE', codigo: unico.codigo, id: unico.id }]);
+  } else if (n && !unico && CABE.test(semAcento(e.texto))) {
+    // "Cabe 160 em algum pacote?": quais comportam, pela faixa cadastrada (nenhum: diz o maior, sem prometer exceção).
+    const cabem = todos.filter((p) => (!p.convidadosMaximos || n <= p.convidadosMaximos) && (!p.convidadosMinimos || n >= p.convidadosMinimos));
+    const maior = [...todos].filter((p) => p.convidadosMaximos).sort((a, b) => b.convidadosMaximos! - a.convidadosMaximos!)[0];
+    dizer(e, cabem.length ? `Para ${n} convidados: ${lista(cabem.map((p) => `o ${p.nome} (${p.convidadosMinimos ? `${p.convidadosMinimos} a ` : 'até '}${p.convidadosMaximos})`))}.`
+      : `Para ${n} convidados, nenhum pacote cadastrado comporta${maior ? `: o maior, o ${maior.nome}, vai até ${maior.convidadosMaximos}` : ''}.`, (cabem.length ? cabem : maior ? [maior] : []).map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
   }
   const linhas: string[] = [];
   const fontes: Fonte[] = [];
@@ -285,18 +291,24 @@ async function itensDoBuffet(e: Estado, itens: string[]) {
   const alvo = e.entendimento.entidades.pacotes.length ? e.entendimento.entidades.pacotes : e.ctx.pacote ? [e.ctx.pacote] : e.catalogos.pacotes.map((p) => p.codigo);
   const mesmo = (a: string, b: string) => semAcento(a).trim() === semAcento(b).trim();
   const nomes = (cods: string[]) => lista(cods.map((c) => `do ${nomePacote(e.catalogos, c) ?? c}`));
+  const comps = new Map<string, Composicao | null>();
+  for (const pacote of alvo) comps.set(pacote, await e.fontes.composicao(pacote));
+  const linhas: string[] = [];
+  const fontes: Fonte[] = [];
   for (const item of itens) {
-    const achados: { pacote: string; categoria: Composicao['categorias'][number] }[] = [];
-    for (const pacote of alvo) {
-      const cat = (await e.fontes.composicao(pacote))?.categorias.find((c) => c.itens.some((i) => mesmo(i, item)));
-      if (cat) achados.push({ pacote, categoria: cat });
-    }
-    if (achados.length) dizer(e, `${item}: sim, faz parte do buffet ${achados.length === alvo.length && alvo.length > 2 ? 'de todos os pacotes' : nomes(achados.map((x) => x.pacote))} (${achados[0].categoria.nome.toLowerCase()}, escolha até ${achados[0].categoria.escolhasMax}).`, achados.map((x) => ({ tipo: 'CATALOGO_BUFFET', pacote: x.pacote } as Fonte)));
-    else dizer(e, `${item} não está no buffet cadastrado ${nomes(alvo)}.`, alvo.map((p) => ({ tipo: 'CATALOGO_BUFFET', pacote: p } as Fonte)));
+    const achados = alvo.map((pacote) => ({ pacote, categoria: comps.get(pacote)?.categorias.find((c) => c.itens.some((i) => mesmo(i, item))) }))
+      .filter((x): x is { pacote: string; categoria: Composicao['categorias'][number] } => !!x.categoria);
+    if (achados.length) linhas.push(`${item}: sim, faz parte do buffet ${achados.length === alvo.length && alvo.length > 2 ? 'de todos os pacotes' : nomes(achados.map((x) => x.pacote))} (${achados[0].categoria.nome.toLowerCase()}, escolha até ${achados[0].categoria.escolhasMax}).`);
+    else linhas.push(`${item} não está no buffet cadastrado ${nomes(alvo)}.`);
+    fontes.push(...(achados.length ? achados.map((x) => x.pacote) : alvo).map((p) => ({ tipo: 'CATALOGO_BUFFET', pacote: p } as Fonte)));
   }
+  dizer(e, linhas.join('\n'), [...new Map(fontes.map((f) => [JSON.stringify(f), f])).values()]);
 }
 async function cardapio(e: Estado) {
   if (e.entendimento.alergia) return; // tratado à parte: a equipe confirma
+  // Prato pedido que não está no catálogo ("tem cachorro-quente no cardápio?"): não é suposto; a equipe confirma.
+  const fora = e.entendimento.pratoSemCadastro;
+  if (fora) { dizer(e, `${fora.charAt(0).toUpperCase()}${fora.slice(1)}: não está no buffet cadastrado; a equipe confirma se dá para incluir.`); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   const pratos = e.entendimento.itens ?? [];
   if (pratos.length) { await itensDoBuffet(e, pratos); if (!pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const alvo = e.entendimento.entidades.pacotes.length ? e.entendimento.entidades.pacotes.slice(0, 2) : e.ctx.pacote ? [e.ctx.pacote] : e.catalogos.pacotes.length === 1 ? [e.catalogos.pacotes[0].codigo] : [];
@@ -542,6 +554,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     if (e.ctx.pendente && escolhidas.every((p) => retomadas.includes(p.campo))) e.ctx.pendente.reperguntas = reperguntas + 1;
   } else e.ctx = comPendente(e.ctx, [], 'OUTRO');
 
+  // Nunca uma resposta vazia (o worker a trataria como falha e passaria para a equipe): sem nada a dizer, o menu.
+  if (!e.paragrafos.length && !e.anexos.length) dizer(e, 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.');
   const texto = e.paragrafos.map((p) => p.texto).join('\n\n').slice(0, 4000);
   const saidas: Saida[] = [];
   if (texto) saidas.push({ texto, anexo: null, fontes: e.paragrafos.flatMap((p) => p.fontes) });

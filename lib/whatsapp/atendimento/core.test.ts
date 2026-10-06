@@ -142,6 +142,14 @@ test('opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio)
     assert.notEqual(comandoDireto(t)?.intencao,'PARAR',t);
   assert.equal(pedidoDeParar('solicito a exclusão do meu número, mas antes me diz quanto ta o premium')?.tipo, 'AMBIGUO');
   assert.equal(trechoDeOptOutAmplo('a exclusão do meu número da lista de contatos'), true);
+  // Rodada 5: adjetivo no pedido formal, negação e substantivo de assunto não são "outro pedido".
+  for (const t of ['Peço, por gentileza, a remoção definitiva do meu contato da lista de divulgação de vocês.', 'chega de zap de vcs pfv, nao me manda mais nada',
+    'Venho requerer o descadastramento deste telefone de todas as comunicações do buffet.', 'pode me tirar da lista? nao tenho interesse', 'tem como me descadastrar?'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+  for (const t of ['me manda a tabela de preços e depois pode me tirar da lista de contatos', 'Cancela a festa do Enzo do dia 21/11 e não quero mais receber nada de vocês.',
+    'quero falar com uma atendente de verdade e depois parem de me mandar promoção',
+    'Não quero mais receber essas mensagens de vcs. Só me confirma se o próximo sábado ainda tá livre que aí eu decido'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
   assert.equal(trechoDeOptOutAmplo('me deixem em paz e esqueçam este número'), true);
   for (const t of ['cancelar a festa','parar o carro','não mande esse PDF']) assert.equal(trechoDeOptOutAmplo(t), false, t);
 });

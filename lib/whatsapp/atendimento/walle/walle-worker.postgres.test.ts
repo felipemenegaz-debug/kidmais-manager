@@ -36,7 +36,8 @@ import { resolverWallE } from "./resolver.ts";
  *  W12 falso positivo do modelo ("cancelar a festa" marcado como PARAR): ignorado, sem bloqueio, passagem normal;
  *  W13 pedido FORMAL de exclusão ("solicito a exclusão do meu número"): a recepção bloqueia, cancela a fila, nada sai;
  *  W14 instrução ao sistema: só o aviso fixo de passagem sai (nada do conteúdo), motivo registrado;
- *  W15 item de fora sem regra publicada ("posso levar o bolo da minha tia?"): responde o resto e passa essa parte.
+ *  W15 item de fora sem regra publicada ("posso levar o bolo da minha tia?"): responde o resto e passa essa parte;
+ *  W16 PARAR com negação ("não me manda mais nada") e com assunto no objeto ("comunicações do buffet"): bloqueio.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const MIGRATIONS = [
@@ -386,6 +387,15 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     const s19 = await saidas(c19);
     assert.ok(s19.some((s) => /Sobre bolo de fora: ainda não tenho essa regra cadastrada/.test(String(s.texto ?? ""))), "W15: explica a pendência");
     assert.ok(s19.some((s) => s.midia_tipo === "DOCUMENTO"), "W15: a tabela publicada sai");
+
+    // W16 — PARAR com negação e com assunto no objeto: bloqueio na recepção, nada enviado.
+    envios.length = 0;
+    for (const [contato, texto] of [["5561900000720", "chega de zap de vcs pfv, nao me manda mais nada"], ["5561900000721", "Venho requerer o descadastramento deste telefone de todas as comunicações do buffet."]]) {
+      await receber(contato, texto);
+      await worker.processarLote(deps, { maxTarefas: 10 });
+      assert.equal((await conversa(contato)).nao_contatar, true, `W16: bloqueado (${texto})`);
+      assert.equal(envios.filter((x) => x.contato === contato).length, 0, `W16: nada enviado (${texto})`);
+    }
   } finally {
     await c.end();
   }

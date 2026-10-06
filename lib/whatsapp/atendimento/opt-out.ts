@@ -26,7 +26,7 @@ const AUTOSSUFICIENTE = String.raw`(?:(?:nao|nunca mais) (?:me )?(?:procure|proc
  * ligados só por artigo, preposição ou possessivo ("a exclusão do meu número", "remoção do meu contato da lista",
  * "cancelamento do meu cadastro", "exclusão da lista"). "Cancelamento da festa" e "bloqueio da data" não passam.
  */
-const NOMINAL = String.raw`(?:exclusao|remocao|retirada|descadastramento|descadastro|cancelamento|bloqueio|desinscricao)(?:\s+(?:d[oae]s?|meus?|minhas?|est[ea]s?|ess[ea]s?|o|a|os|as|nossos?|nossas?|seus?|suas?|vossos?|vossas?|dest[ea]s?|dess[ea]s?))*\s+(?:numero|numeros|contato|contatos|cadastro|telefone|celular|whats\w*|zap|lista|listas|dados|inscricao|e ?mail)`;
+const NOMINAL = String.raw`(?:exclusao|remocao|retirada|descadastramento|descadastro|cancelamento|bloqueio|desinscricao)(?:\s+(?:definitiv[oa]|total|complet[oa]|imediat[oa]|permanente|urgente))?(?:\s+(?:d[oae]s?|meus?|minhas?|est[ea]s?|ess[ea]s?|o|a|os|as|nossos?|nossas?|seus?|suas?|vossos?|vossas?|dest[ea]s?|dess[ea]s?|tod[oa]s?))*\s+(?:numero|numeros|contato|contatos|cadastro|telefone|celular|whats\w*|zap|lista|listas|dados|inscricao|e ?mail|comunicac\w*|divulgac\w*|mailing)`;
 /** "Quero ser excluída", "gostaria de ser removido da lista". */
 const PASSIVO = String.raw`(?:quero|queria|gostaria de|desejo|peco (?:para|pra)|solicito|preciso|favor)\s+(?:ser\s+)?(?:excluid[oa]s?|removid[oa]s?|retirad[oa]s?|descadastrad[oa]s?)`;
 const RECUSA_AMPLA = String.raw`(?:${RECUSA}|esquec\w*|deix\w* (?:eu |me )?em paz|some|sumam|nunca mais (?:me )?\w+|nao (?:quero|desejo)(?: mais)? (?:saber|ouvir falar|falar))`;
@@ -57,15 +57,32 @@ export function trechoFalaDeContato(trecho: string) {
   return new RegExp(String.raw`\b${CONTATO_AMPLO}\b`).test(limpo(trecho));
 }
 
-/** Outra coisa a responder na mesma mensagem (pergunta, pedido de pessoa, assunto comercial). */
-const ACIONAVEL = /\b(?:quanto|qto|valor|preco|tabela|endereco|onde|vaga|livre|disponivel|pacote|buffet|cardapio|decoracao|cancel\w*|contrato|reserv\w*|fechar|pagar|pago|pix|boleto|parcela|comprovante|atendente|pessoa|alguem|responsavel|falar com|me liga|ligar pra|me (?:manda|passa|envia)|quero saber|gostaria de saber|duvida)\b/;
+/**
+ * Outra coisa a responder na mesma mensagem: pergunta (palavra interrogativa), pedido (verbo de pedido NÃO negado),
+ * pessoa, ou assunto que costuma ser pergunta mesmo sem "?" (valor, tabela, endereço, vaga, pagamento). Substantivo de
+ * assunto sozinho ("as comunicações do buffet", "a festa") não é pedido.
+ */
+const ACIONAVEL = new RegExp([
+  String.raw`\b(?:quanto|qto|qual|quais|onde|quando|como|teria|tem como|poderia|consegue|conseguem|da pra|gostaria de saber|quero saber|queria saber|preciso saber|duvida)\b`,
+  String.raw`\bme (?:manda|mande|passa|passe|envia|envie|diz|diga|fala|fale|informa|informe|liga|ligue|explica|explique|confirma|confirme|avisa|avise|responde|responda|ve|veja)\b`,
+  String.raw`\b(?:quero|queria|gostaria de|preciso|vou) (?:falar|fechar|reservar|cancelar|remarcar|pagar|ver|saber|contratar|marcar)\b`,
+  String.raw`\b(?:cancela|cancele|cancelem|cancelar|remarca|remarque|remarcar|fecha|feche|reserva|reserve|paga|pague)\b`,
+  String.raw`\b(?:atendente|pessoa|alguem|responsavel|falar com|ligar pra|gerente)\b`,
+  String.raw`\b(?:valor|valores|preco|precos|tabela|endereco|vaga|vagas|livre|livres|disponivel|disponibilidade|agenda|cardapio|pix|boleto|parcela|comprovante|reembolso|multa)\b`,
+].join('|'));
+/** Palavras que só EMBRULHAM a recusa na mesma oração ("pode me tirar da lista?", "venho requerer o descadastramento"). */
+const EMBRULHO = /\b(?:tem como|teria como|pode|podem|poderia|poderiam|consegue|conseguem|da pra|daria pra|favor|gostaria de|gostaria que|quero|queria|solicito|peco|venho (?:requerer|solicitar|pedir)|preciso que)\b/g;
 const SOCIAL = /\b(?:ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chato|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa)\b/;
-export function temOutroPedido(resto: string) {
-  const r = limpo(resto).replace(/\b(?:por favor|porfavor|pfv|pf|ok|ta|mas|e|entao|ai|aí|na verdade|nao)\b/g, ' ').replace(/\s+/g, ' ').trim();
+/** `mesmaOracao`: sobra da oração do próprio pedido de parar (sem as palavras que só embrulham a recusa). */
+export function temOutroPedido(resto: string, mesmaOracao = false) {
+  // Negação não é pedido: "não me manda mais nada" é a própria recusa.
+  let r = limpo(resto).replace(/\b(?:nao|nem|nunca)\b(?:\s+(?:me|mais|quero|desejo|precisa|precisam|vou))*\s+\S+/g, ' ');
+  if (mesmaOracao) r = r.replace(EMBRULHO, ' ');
+  r = r.replace(/\b(?:por favor|porfavor|pfv|pf|ok|ta|mas|e|entao|ai|aí|na verdade|nao)\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!r) return false;
   if (ACIONAVEL.test(r)) return true;
   if (SOCIAL.test(r)) return false;
-  return /\?/.test(resto) && r.split(' ').length >= 3;
+  return !mesmaOracao && /\?/.test(resto) && r.split(' ').length >= 3;
 }
 
 /**
@@ -78,12 +95,13 @@ export function pedidoDeParar(texto: string): PedidoParar | null {
   if (EXATO.test(t.replace(/\b(?:por favor|porfavor|pfv|pf|obrigad[oa]|ok)\b/g, ' ').replace(/\s+/g, ' ').trim())) return { tipo: 'INEQUIVOCO', trecho: bruto.trim().slice(0, 120) };
   const oracoes = bruto.split(/(?<=[.!?;\n])|\bmas\b/i).map((o) => o.trim()).filter(Boolean);
   let trecho: string | null = null;
-  const resto: string[] = [];
+  const outras: string[] = [];
+  const sobras: string[] = [];
   for (const o of oracoes) {
     const c = limpo(o);
     const achado = ESTRITO.map((re) => casa(c, re)).find(Boolean);
-    if (achado) { trecho ??= o.slice(0, 120); resto.push(c.replace(achado, ' ')); } else resto.push(o);
+    if (achado) { trecho ??= o.slice(0, 120); sobras.push(c.replace(achado, ' ')); } else outras.push(o);
   }
   if (!trecho) return null;
-  return { tipo: temOutroPedido(resto.join(' ')) ? 'AMBIGUO' : 'INEQUIVOCO', trecho };
+  return { tipo: temOutroPedido(outras.join(' ')) || temOutroPedido(sobras.join(' '), true) ? 'AMBIGUO' : 'INEQUIVOCO', trecho };
 }

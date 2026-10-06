@@ -56,6 +56,8 @@ export type Entendimento = {
   semMaterial?: boolean;
   /** "Fica mais barato se mudar pra 06/02?": comparação de preço por condição (recalcula), não pedido de desconto. */
   comparaPreco?: boolean;
+  /** Prato pedido pelo nome que não está no catálogo da empresa ("tem cachorro-quente no cardápio?"). */
+  pratoSemCadastro?: string | null;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
