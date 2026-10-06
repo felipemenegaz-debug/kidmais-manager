@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const pasta = mkdtempSync(path.join(tmpdir(), 'walle-livro-'));
+process.env.KIDMAIS_WALLE_LIVRO_TESTE = '1';
 process.env.KIDMAIS_WALLE_LIVRO_USO = path.join(pasta, 'livro.jsonl');
 // Livros antigos do AppData isolados nesta pasta (o teste não depende do que existe na máquina).
 const antigo = path.join(pasta, 'appdata-antigo', 'livro.jsonl');
@@ -114,4 +115,76 @@ test('registro do avaliador com o livro: cada chamada reservada e fechada; recus
   assert.equal(recusa.ok, false);
   assert.equal(recusa.motivo, 'ORCAMENTO');
   assert.equal(r.usos, usos);
+});
+
+// ---------------------------------------------------------------- rodada 9: o teto agregado de verdade
+/** Processo filho que usa o livro (o mesmo arquivo, por variável de ambiente); devolve o que imprimir. */
+function processo(codigo, env = {}) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', `const l = await import(${JSON.stringify(pathToFileURL(path.join(aqui, 'livro-uso-ia.mjs')).href)});\n${codigo}`],
+      { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let saida = '', erro = '';
+    p.stdout.on('data', (d) => { saida += d; });
+    p.stderr.on('data', (d) => { erro += d; });
+    p.on('exit', (cod) => resolve({ cod, saida: saida.trim(), erro }));
+    p.on('error', reject);
+  });
+}
+
+test('rodada 9 — desvio de caminho sem a marca de teste: nenhum gasto (o defeito do livro dividido não volta)', async () => {
+  const r = await processo(`try { l.exigirLivro(); console.log('passou'); } catch (e) { console.log(e.message.split(':')[0]); }
+    console.log(l.reservar({ consumidor: 'x', tokens: 1, usd: 0 }).ok);`, { KIDMAIS_WALLE_LIVRO_TESTE: '' });
+  assert.deepEqual(r.saida.split(/\r?\n/), ['LIVRO_USO_DESVIADO', 'false']);
+});
+
+test('rodada 9 — demonstração (cota) e avaliadores em processos paralelos somam no MESMO teto; a cota fechada devolve a sobra', async () => {
+  const dia = '2030-02-01';
+  const teto = { tokens: 10000, usd: 1 };
+  const cota = livro.abrirCota({ consumidor: 'demo-r9', tokens: 4000, usd: 0.03, teto, dia });
+  assert.equal(cota.ok, true);
+  const avaliador = (n) => processo(`let ok = 0; for (let i = 0; i < 4; i++) if (l.reservar({ consumidor: 'avaliador-${n}', tokens: 1000, usd: 0.0001, teto: ${JSON.stringify(teto)}, dia: '${dia}' }).ok) ok++; console.log(ok);`);
+  const aceitas = (await Promise.all([1, 2, 3, 4].map(avaliador))).reduce((s, x) => s + Number(x.saida), 0);
+  assert.equal(aceitas, 6, '4000 da cota + 6 × 1000 = teto; o resto recusado');
+  assert.equal(livro.consumoDoDia(dia).tokens, 10000);
+  // A demonstração usou 500 de verdade: a cota fecha pelo real e a sobra volta ao teto do dia.
+  livro.fecharCota(cota.id, { tokens: 500, usd: 0.0001, nota: 'lido do banco da demonstração' });
+  assert.equal(livro.consumoDoDia(dia).tokens, 6500);
+  let mais = 0; for (let i = 0; i < 5; i++) if (livro.reservar({ consumidor: 'avaliador-x', tokens: 1000, usd: 0.0001, teto, dia }).ok) mais++;
+  assert.equal(mais, 3);
+});
+
+test('rodada 9 — processo morto com a chamada no ar e demonstração derrubada sem parar: contam pelo máximo até fechar', async () => {
+  const dia = '2030-02-02';
+  const teto = { tokens: 6000, usd: 1 };
+  // O filho reserva e morre sem fechar (Ctrl+C, queda): a reserva fica aberta no livro.
+  const morto = await processo(`const r = l.reservar({ consumidor: 'avaliador-morto', tokens: 1500, usd: 0.0003, teto: ${JSON.stringify(teto)}, dia: '${dia}' }); console.log(r.id); process.exit(1);`);
+  assert.equal(morto.cod, 1);
+  const cota = livro.abrirCota({ consumidor: 'demo-derrubada', tokens: 4000, usd: 0.03, teto, dia });
+  assert.equal(livro.consumoDoDia(dia).tokens, 5500);
+  assert.deepEqual(livro.consumoDoDia(dia).emAberto.map((x) => x.evento).sort(), ['cota', 'reserva']);
+  assert.equal(livro.reservar({ consumidor: 'outro', tokens: 1000, usd: 0.0001, teto, dia }).ok, false, 'o que ficou no ar ocupa o teto');
+  livro.fecharPeloMaximo(morto.saida, 'processo morto: uso real desconhecido');
+  assert.equal(livro.consumoDoDia(dia).tokens, 5500, 'fechada pelo máximo: o total não cai');
+  assert.ok(cota.ok);
+});
+
+test('rodada 9 — virada do dia: a chamada reservada às 23h59 fecha depois e conta no dia da reserva, não no seguinte', () => {
+  const [d1, d2] = ['2030-02-03', '2030-02-04'];
+  const r = livro.reservar({ consumidor: 'avaliador', tokens: 1500, usd: 0.0003, dia: d1 });
+  livro.fechar(r.id, { tokens: 1100, usd: 0.0001 });
+  assert.equal(livro.consumoDoDia(d1).tokens, 1100);
+  assert.equal(livro.consumoDoDia(d2).tokens, 0);
+});
+
+test('rodada 9 — trava abandonada (processo morto com a trava) é desfeita depois de 30 s; trava recente é respeitada', async () => {
+  const { utimesSync } = await import('node:fs');
+  const trava = `${process.env.KIDMAIS_WALLE_LIVRO_USO}.trava`;
+  writeFileSync(trava, '99999 abandonada');
+  const velha = new Date(Date.now() - 60_000);
+  utimesSync(trava, velha, velha);
+  assert.equal(livro.reservar({ consumidor: 'depois-da-queda', tokens: 1, usd: 0, dia: '2030-02-05' }).ok, true);
+  writeFileSync(trava, '99999 agora');
+  const r = await processo(`const t0 = Date.now(); try { l.reservar({ consumidor: 'espera', tokens: 1, usd: 0, dia: '2030-02-05' }); console.log('passou'); } catch (e) { console.log(e.message, Date.now() - t0 >= 14000); }`);
+  rmSync(trava, { force: true });
+  assert.equal(r.saida, 'LIVRO_USO_TRAVADO true');
 });

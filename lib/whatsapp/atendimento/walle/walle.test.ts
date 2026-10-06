@@ -817,3 +817,58 @@ test('rodada 8 — festa feita com data, contrato assinado e exceção "no apert
     assert.doesNotMatch(texto(r), /disponível|Posso explicar/, t);
   }
 });
+
+// ---------------------------------------------------------------- rodada 9 (cobertura comercial com o modelo divergindo)
+/** Caminho da IA sem rede: a saída do modelo (as interpretações divergentes vistas em 06/10) passa pela revalidação. */
+async function viaModelo(texto: string, intencoes: SaidaModelo['intencoes'], contexto: ContextoWallE = {}, extra: Partial<SaidaModelo> = {}, cfg = config) {
+  const { fontes } = fontesFake();
+  const entendimento = revalidarEntendimento({ ...saidaModelo(intencoes), ...extra }, texto, catalogos, contexto);
+  return { entendimento, r: await resolverWallE({ texto, entendimento, contexto, config: cfg, catalogos, agora: `${HOJE}T12:00:00.000Z` }, fontes) };
+}
+const intencao = (tipo: SaidaModelo['intencoes'][number]['tipo'], trecho: string, tema: SaidaModelo['intencoes'][number]['tema'] = null) => ({ tipo, trecho, perguntaId: null, tema });
+
+test('rodada 9 — modelo divergindo: capacidade, decoração/balões, cerveja e cardápio do pacote recebem a fonte do assunto', async () => {
+  // "cabe umas 180 pessoas aí?": o modelo leu cláusula (convidados); a capacidade é dos pacotes.
+  const cap = await viaModelo('cabe umas 180 pessoas aí?', [intencao('CONTRATO', 'cabe umas 180 pessoas', 'CONVIDADOS')], {}, { convidados: 180 });
+  assert.match(texto(cap.r), /nenhum pacote cadastrado comporta/);
+  assert.doesNotMatch(texto(cap.r), /Cláusula 4/);
+  assert.equal(cap.r.passagem, null);
+  // "quantos balões vêm na mesa do tema?": cláusula dos balões E a decoração publicada.
+  const bal = await viaModelo('quantos balões vêm na mesa do tema? queria ela bem cheia 🎈', [intencao('CONTRATO', 'quantos balões vêm na mesa do tema', 'BALOES')]);
+  assert.match(texto(bal.r), /Cláusula 17/);
+  assert.match(texto(bal.r), /qualquer decoração/);
+  // "e se eu levar cerveja pros adultos?": o modelo disse item de fora; a cláusula de bebidas responde.
+  const cer = await viaModelo('e se eu levar cerveja pros adultos?', [intencao('EXTERNO', 'levar cerveja'), intencao('CONTRATO', 'e se eu levar cerveja pros adultos')]);
+  assert.equal(cer.r.passagem, null);
+  assert.match(texto(cer.r), /Cláusula 11/);
+  // "e no premiun muda alguma coisa?" no meio do cardápio: o buffet do Premium, não a ficha do pacote.
+  const car = await viaModelo('e no premiun muda alguma coisa?', [intencao('PACOTES', 'e no premiun muda alguma coisa')], { assuntos: ['CARDAPIO'], pacote: 'COMPLETA' }, { pacotes: ['PREMIUM'] });
+  assert.match(texto(car.r), /Buffet do Premium/);
+});
+
+test('rodada 9 — o modelo ainda acrescenta assunto que as regras não acham, e nunca apaga cuidado', async () => {
+  const loc = await viaModelo('quanto custa o completa pra 80? como faço pra ir até vocês', [intencao('PRECOS', 'quanto custa o completa pra 80'), intencao('LOCALIZACAO', 'como faço pra ir até vocês')]);
+  assert.ok(loc.entendimento.intencoes.some((i) => i.tipo === 'LOCALIZACAO'));
+  assert.ok(loc.entendimento.intencoes.some((i) => i.tipo === 'PRECOS'));
+  // Alergia das regras vale mesmo que o modelo só veja a capacidade.
+  const ale = await viaModelo('cabe 90 pessoas no completa? meu filho tem alergia a ovo', [intencao('PACOTES', 'cabe 90 pessoas no completa')], {}, { convidados: 90, pacotes: ['COMPLETA'] });
+  assert.ok(ale.r.passagem?.motivos.includes('RESTRICAO_ALIMENTAR'));
+  // Pedido de parar das regras continua bloqueando, com qualquer leitura do modelo.
+  assert.equal(revalidarEntendimento(saidaModelo([intencao('PRECOS', 'quanto custa')]), 'não quero mais receber mensagens de vocês', catalogos).parar?.tipo, 'INEQUIVOCO');
+});
+
+test('rodada 9 — horário em outras palavras, "pode parar de mandar o pdf" com preço e "e pra 160, tem algum?"', async () => {
+  const horario = { id: 'horario', pergunta: 'Qual é o horário de atendimento?', resposta: 'Terça a domingo, das 9h às 18h.' };
+  const cfg = { ...config, perguntas: [...config.perguntas, horario] };
+  const cat = { ...catalogos, perguntas: [...catalogos.perguntas, horario] };
+  const hor = (await conversaCom(cat, cfg, ['vcs atendem segunda? e fecham q horas?'])).ultima;
+  assert.equal(hor.passagem, null);
+  assert.match(texto(hor), /Terça a domingo/);
+  const pdf = (await conversa(['pode parar de mandar o pdf, já recebi rs. quanto fica o premium pra 120 pessoas dia 5/12/2026 à noite?'])).ultima;
+  assert.equal(pdf.passagem, null);
+  assert.equal(pdf.saidas.some((s) => s.anexo), false);
+  assert.match(texto(pdf), /Premium em 05\/12\/2026/);
+  assert.equal(entenderPorRegras('pode parar de mandar o pdf, já recebi', catalogos).parar ?? null, null);
+  const cap = (await conversa(['quais pacotes vocês têm?', 'e pra cento e sessenta pessoas, tem algum?'])).ultima;
+  assert.match(texto(cap), /Para 160 convidados, nenhum pacote cadastrado comporta/);
+});

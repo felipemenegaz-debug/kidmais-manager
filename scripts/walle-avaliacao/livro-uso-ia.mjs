@@ -52,8 +52,14 @@ export function livrosAntigos() {
   try { redirecionados = readdirSync(pacotes).map((p) => path.join(pacotes, p, 'LocalCache', 'Local', rel)); } catch { /* sem apps empacotados */ }
   return [path.join(local, rel), ...redirecionados];
 }
-/** Antes de qualquer gasto: o livro existe (criado ou migrado) e nenhum livro antigo do AppData está em uso. */
+/**
+ * Antes de qualquer gasto: o livro existe (criado ou migrado), nenhum livro antigo do AppData está em uso e nenhum desvio
+ * de caminho está ativo. KIDMAIS_WALLE_LIVRO_USO/LEGADO existem só para teste (com KIDMAIS_WALLE_LIVRO_TESTE=1): numa
+ * rodada paga eles fariam o processo somar num livro à parte — o mesmo defeito do livro dividido de 05/10.
+ */
 export function exigirLivro() {
+  if ((process.env.KIDMAIS_WALLE_LIVRO_USO || process.env.KIDMAIS_WALLE_LIVRO_LEGADO !== undefined) && process.env.KIDMAIS_WALLE_LIVRO_TESTE !== '1')
+    throw new Error('LIVRO_USO_DESVIADO: KIDMAIS_WALLE_LIVRO_USO/LEGADO só valem em teste (KIDMAIS_WALLE_LIVRO_TESTE=1); remova-os para usar o livro único.');
   const arquivo = caminhoLivro();
   if (!existsSync(arquivo)) throw new Error(`LIVRO_USO_AUSENTE: ${arquivo} não existe; crie ou migre o livro (livro-uso-ia.mjs migrar) antes de qualquer gasto.`);
   const antigos = livrosAntigos().filter((f) => existsSync(f));
