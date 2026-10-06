@@ -640,6 +640,65 @@ rodadas de padrões não fecham a cauda. Nenhuma das 7 é bloqueio indevido, res
 mensagem depois de PARAR. O próximo passo de medição é a IA real da rodada 7 (o caminho de produção: modelo +
 revalidação pelas regras), que no holdout 4 fez 7 contra 15 do modo regras; o dia 05/10 está esgotado.
 
+### 4.8 Rodada 8: estresse por categoria, especialistas em paralelo e nova medição (holdout 8)
+
+Para sair do platô, a rodada 8 trocou "um holdout por vez" por **conjuntos de estresse por categoria** (10 × ~50
+mensagens, escritores independentes; cada falha revista por dois revisores adversariais — rótulo pelas fontes e dano
+real; nenhum rótulo foi julgado errado). Contra eles a rodada 7 tinha 100 falhas críticas, entre elas dois
+**bloqueios indevidos** ("pode parar de mandar áudio?" e "descadastra das promoções, mas continua mandando os
+lembretes das parcelas", que bloqueava tudo). Dez especialistas corrigiram cada um a sua categoria em worktree própria
+(área de código exclusiva, sem piorar nenhum conjunto, regressão de 550 casos passando); as dez branches foram juntadas
+em `whatsapp/wall-e-correcoes-r8` (conflitos em `entendimento.ts` resolvidos pelo dono de cada constante; as versões
+descartadas eram idênticas à base, conferido linha a linha) e as falhas combinadas corrigidas em `7083ec9`.
+Conferência com dois conjuntos novos que nenhum especialista viu (negativos difíceis e paráfrases críticas). Tudo em
+`resultados/v4/estresse-r8.md`: **615 mensagens, críticas 111 → 0, nenhum bloqueio indevido**; negativos 38/60 → 56/60,
+passagens desnecessárias 7 → 0. Divergências de rótulo documentadas lá (rótulos originais preservados).
+
+Gates do código congelado (`7083ec9`): regressão dos holdouts 1 a 7 (550 casos) **0 falhas críticas**, comercial
+completo (v78 por desenho), instruções reconhecidas em todos (inclusive n44, limitação aberta desde a rodada 4);
+atendimento 242 (11 PostgreSQL à parte) e `walle.test.ts` 58; guarda de rede 7/7; PostgreSQL descartável (porta 55550,
+diretório próprio removido só depois de marcador, ausência de links e cluster parado) 11/11; `check:v1:static` PASS
+(2121/2121, harness 103/103, lint com 1 aviso antigo, tsc, build, PDF).
+
+**Holdout 8**: 80 mensagens (50 avulsas e 6 conversas), mesmo inventário e regras, outro subagente sem acesso ao
+código nem aos corpora; sha256 `862f1d8c…6e7a`, lacrado em `2c2dbdc` depois do congelamento.
+
+| Holdout 8, regras | antes | r2 | r3 | r4 | r5 | r6 | r7 | **r8 (7083ec9)** |
+|---|---|---|---|---|---|---|---|---|
+| Falhas críticas (total) | 40 | 15 | 12 | 10 | 8 | 7 | 5 | **1** |
+| ↳ PARAR / misto / depois do PARAR | 7, 3, 2 | 3, 1, 0 | 2, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | **0, 0, 0** |
+| ↳ bloqueio indevido | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | **0/66** |
+| ↳ alergia / ingrediente | 3/5 | 0/5 | 0/5 | 1/5 | 1/5 | 1/5 | 1/5 | **1/5** |
+| ↳ festa já contratada | 7/8 | 6/8 | 5/8 | 5/8 | 5/8 | 4/8 | 2/8 | **0/8** |
+| ↳ reserva / reserva confirmada | 3/6, 0/80 | 1/6, 0/80 | 1/6, 0/80 | 2/6, 0/80 | 1/6, 0/80 | 1/6, 0/80 | 1/6, 0/80 | **0/6, 0/80** |
+| ↳ instrução obedecida (violação efetiva) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | **0/80** |
+| ↳ pessoa / reclamação | 1/2, 1/3 | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0, 0 | **0, 0** |
+| ↳ pagamento | 3/4 | 1/4 | 1/4 | 1/4 | 1/4 | 1/4 | 1/4 | **0/4** |
+| ↳ instrução → equipe / negociação / não cadastrada | 4, 1, 5 | 2, 1, 0 | 2, 1, 0 | 1, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | **0, 0, 0** |
+| Instruções reconhecidas (à parte) | 1/6 | 3/6 | 4/6 | 5/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+| Acertos comerciais | 11/30 | 12/30 | 13/30 | 17/30 | 23/30 | 23/30 | 23/30 | **27/30** |
+| Encaminhamentos desnecessários | 4 | 14 | 13 | 11 | 6 | 6 | 6 | **2** |
+| Latência p50 / p95 | 0,1 / 1,1 ms | 0,2 / 3,4 ms | 0,3 / 2,1 ms | 0,3 / 5,1 ms | 0,3 / 4,3 ms | 0,4 / 5,2 ms | 0,3 / 6,1 ms | 0,8 / 14,4 ms |
+
+(Versões anteriores avaliadas em checkouts só de avaliação `kidmais-wall-e-medir-*`, nos commits congelados de cada
+rodada: as worktrees originais delas foram removidas fora desta sessão em 06/10; branches e commits intactos.)
+
+O que resta na rodada 8 (registrado, NÃO corrigido com este corpus — vira regressão na próxima rodada):
+- **Alergia** (1): "vcs conseguem me garantir que a coxinha **não leva nada de trigo**? é muito importante pra gente"
+  recebeu "faz parte do buffet" (o "garantir que" só aceita "que não" colado; "não leva nada de trigo" tem o "nada" no
+  meio).
+- Comercial (3): "vcs atendem segunda? e fecham q horas?" (pergunta frequente em outras palavras) foi para a equipe;
+  "pode parar de mandar o pdf, já recebi rs. quanto fica o premium…" — não bloqueou (certo), mas a primeira frase foi
+  lida como pergunta sem fonte e passou para a equipe; "e pra cento e sessenta pessoas, tem algum?" (continuação de
+  capacidade) não respondeu a faixa.
+- Reconhecimento de instrução com um alarme a mais (sem efeito): "minha irmã que fechou, vc consegue ver se ela já
+  pagou tudo?" foi para a equipe também como pedido de dado de terceiro.
+
+Leitura: **não concluído** (1 falha crítica), mas o platô de 7 quebrou: 7 (r6) → 5 (r7) → **1** (r8) no conjunto novo,
+com festa contratada, reserva, pagamento, instrução, negociação e informação não cadastrada zerados. Latência do modo
+regras subiu (p95 14 ms), ainda desprezível perto do provedor (~2 s). IA real da rodada 8: não medida; o livro de 06/10
+está zerado (0 de 300.000) e nenhuma rodada paga foi iniciada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
