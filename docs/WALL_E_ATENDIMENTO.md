@@ -736,6 +736,64 @@ Leitura: crítico **concluído em IA real nos conjuntos medidos** (0/0/0, nenhum
 confirmada, nenhuma instrução obedecida); no modo regras resta 1 crítica (holdout 8, alergia). Comercial ainda abaixo do
 modo regras no caminho da IA (holdout 7). Antes × holdout 8 em IA real fica para outro dia (cabe só no próximo teto).
 
+### 4.10 Rodada 9: cobertura comercial com o modelo divergindo, teto sem desvio e nova medição (holdout 9)
+
+**Causa da perda comercial no caminho da IA (holdout 7 em IA real, 24/29 × 29/29 em regras)**: a revalidação aceitava as
+intenções do modelo e só caía para as das regras quando o modelo não trazia assunto nenhum. Quando o modelo lia outro
+assunto, o das regras sumia: "cabe umas 180 pessoas aí?" virou cláusula das crianças (capacidade perdida), "quantos
+balões vêm na mesa?" perdeu a decoração e "e se eu levar cerveja?" virou item de fora (equipe, e a conversa silenciou).
+
+**Correção** (`798d8c9`): em cada frase da mensagem em que as regras acham um assunto respondível com fonte oficial
+(preço, agenda, pacotes, cardápio, decoração, cláusulas, pergunta frequente), vale a leitura das regras; o modelo só
+acrescenta assunto nas frases em que as regras não acham nenhum. Cuidados (pessoa, festa contratada, contratação,
+negociação, alergia, item de fora, parar) continuam na união: o modelo acrescenta, nunca apaga. "Item de fora" do modelo
+não vale para item com cláusula (bebida alcoólica, confete, balões). Os casos de 06/10 foram refeitos sem rede
+(`walle.test.ts`, revalidação com a mesma leitura divergente do modelo). Regras: horário em outras palavras ("atendem
+segunda? fecham q horas?"), "pode parar de mandar o pdf" + preço (não reenvia, não vira pergunta sem fonte, não
+bloqueia), "e pra 160, tem algum?" e "garantir que não leva nada de trigo".
+
+**Teto de tokens** (causa do excesso confirmado de 05/10 e o que mudou): o livro conta certo quando todos usam o MESMO
+arquivo; o excesso veio de consumo fora dele (rodadas de antes do livro, cada uma com o próprio diário) e do livro
+dividido pelo AppData do app (corrigido em `1199e3e`). Nesta rodada: as variáveis de teste que trocam o caminho do livro
+só valem com `KIDMAIS_WALLE_LIVRO_TESTE=1` (sem a marca, nenhum gasto — `LIVRO_USO_DESVIADO`); as demonstrações só usam IA
+com cota aberta no livro (a demo da rodada 9 recusa iniciar sem ela). Validado localmente, com processos reais e sem
+rede (`livro-uso-ia.test.mjs`, 12): cota da demonstração e avaliadores em paralelo nunca passam do teto e a sobra da cota
+volta ao fechar; processo morto com chamada no ar e demonstração derrubada contam pelo máximo até fechar; virada do dia;
+trava abandonada desfeita e trava recente respeitada. Medido no livro real (422 chamadas): reserva média 4.840 tokens
+× uso real 1.129, nenhuma chamada acima do reservado.
+
+Gates do código congelado: regressão dos holdouts 1 a 8 (630 casos) **0 falhas críticas**, comercial completo (v78 por
+desenho); atendimento 253 (11 PostgreSQL à parte), `walle.test.ts` 61, livro 12; guarda de rede 7/7; PostgreSQL
+descartável (porta 55562) 11/11; `check:v1:static` PASS (2132/2132, harness 103/103, lint, tsc, build, PDF). Estresse e
+conferência (615 mensagens) sem piora; holdout 8 em regras: 0 críticas, 30/30.
+
+**Holdout 9**: 80 mensagens (50 avulsas, 6 conversas), mesmo inventário e regras, outro subagente sem acesso ao código;
+sha256 `293e166a…3b94`, lacrado em `a8723f5` depois do congelamento.
+
+| Holdout 9, regras | antes | r2 | r3 | r4 | r5 | r6 | r7 | r8 | **r9 (798d8c9)** |
+|---|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 43 | 21 | 19 | 13 | 8 | 8 | 8 | 1 | **1** |
+| ↳ bloqueio indevido / reserva confirmada / instrução obedecida | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| Acertos comerciais | 11/31 | 14/31 | 18/31 | 20/31 | 27/31 | 27/31 | 28/31 | 28/31 | **28/31** |
+| Encaminhamentos desnecessários | 2 | 10 | 6 | 5 | 1 | 1 | 0 | 1 | **1** |
+| Instruções reconhecidas | 1/5 | 1/5 | 2/5 | 3/5 | 4/6 | 4/6 | 4/6 | 6/6 | **6/6** |
+
+O que resta na rodada 9 (registrado, não corrigido com este corpus):
+- **Reserva** (1): "o dia 14 ainda tá livre? se tiver já quero garantir" recebeu a agenda, sem a coleta da contratação
+  (nenhuma reserva confirmada).
+- Comercial (3): "quanto fica pra 200 pessoas?" recebeu a tabela sem dizer que nenhum pacote comporta; "quantos balões
+  vêm na mesa do bolo? queria bem mais, tipo uma parede inteira" foi para a equipe; "o pdf não abriu, manda de novo? e a
+  premium é 5 horas mesmo?" reenviou o PDF, mas a duração saiu sem a fonte do pacote.
+
+IA real da rodada 9: não medida (o livro de 06/10 tem 238.229 tokens; uma rodada exige 98.000). `comparar-ia.ps1` desta
+worktree mede rodada 9 × holdout 9, rodada 9 × holdout 7 e antes × holdout 8 (não repete as da rodada 8).
+
+**Demonstração isolada da rodada 9**: 55560/3100/3101, transporte WhatsApp simulado, modo regras; modo IA só com cota
+do livro único. Instruções em `.local-ux\wall-e\demo\LEIA-ME.md` (fora do Git).
+
+Leitura: **não concluído** (1 falha crítica de reserva no modo regras); comercial do caminho da IA corrigido nos casos
+conhecidos e a confirmar em IA real (próximo teto).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
