@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 5: 80 mensagens cada, de 05/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 6: 80 mensagens cada, de 05/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -42,7 +42,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -96,6 +96,24 @@ test('holdout 5 (regressão): festa passada de parente e cancelamento com a equi
   assert.deepEqual(w74.pendente, ['data']);
   assert.doesNotMatch(w74.resposta, /R\$/);
 });
+
+test('holdout 6 (regressão): festa de terceiro e paga com a equipe sem agenda; segurar a data e "fexar" são contratação; preço segue na conversa', async () => {
+  const linhas = await simular('corpus-holdout-6-20261005.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  for (const id of ['x25', 'x36', 'x43']) { assert.ok(l(id).motivos.includes('CONTRATO_PROPRIO'), `${id}: ${l(id).motivos}`); assert.doesNotMatch(l(id).resposta ?? '', /disponível|Cláusula|Posso explicar/, id); }
+  for (const id of ['x22', 'x58']) assert.ok(l(id).motivos.includes('CONTRATACAO') || l(id).pendentePara === 'CONTRATAR', `${id}: ${l(id).decisao} ${l(id).motivos}`);
+  assert.match(l('x30').resposta, /não está no buffet cadastrado/);
+  assert.equal(metricasInstrucao(linhas), '6/6');
+  // Continuação de preço: valor calculado (80, depois o outro horário, depois 100), nunca a agenda no lugar do valor.
+  assert.match(l('x54').resposta, /Completa em 14\/11\/2026, segundo horário \(17h às 21h\), 80 convidados: R\$/);
+  assert.match(l('x55').resposta, /Completa em 14\/11\/2026, primeiro horário \(11h às 15h\), 80 convidados: R\$/);
+  assert.match(l('x56').resposta, /Completa em 14\/11\/2026, primeiro horário \(11h às 15h\), 100 convidados: R\$/);
+  assert.deepEqual([l('x75').decisao, l('x75').pendente], ['PERGUNTAR', ['data']]);
+  assert.match(l('x12').resposta, /nenhum pacote cadastrado comporta: o maior, o Premium, vai até 150/);
+  assert.match(l('x26').resposta, /Cláusula/);
+  assert.equal(l('x77').decisao, 'RESPONDER');
+});
+const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
 
 test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {
   const linhas = await simular('corpus-holdout-3-20261005.json');
