@@ -239,17 +239,19 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     'meu contrato', 'minha festa contratada', 'minhas parcelas', 'minha parcela', 'quanto (eu )?(ja )?paguei', 'o que eu paguei', 'meu saldo',
     'contrato d[aoe]s? [a-z]{3,}', 'valor do contrato d[aoe]', 'clausulas do meu',
     // festa já contratada (dele ou de outra pessoa): status, confirmação, o que foi fechado, quanto falta
-    '(minha|nossa) (festa|data|contratacao|comemoracao)\\b[^.?!]{0,40}\\b(confirmad\\w*|marcad\\w*|agendad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|tudo certo|de pe|mantida|cancelad\\w*)', '(minha|nossa) reserva',
+    '(minha|nossa) (festa|data|contratacao|comemoracao)\\b[^.?!]{0,40}\\b(confirmad\\w*|marcad\\w*|agendad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|tudo certo|de pe\\b|mantida|cancelad\\w*)', '(minha|nossa) reserva',
     '(confirmad\\w*|garantid\\w*|reservad\\w*|marcad\\w*)\\b[^.?!]{0,30}\\b(minha|nossa) (festa|reserva|data)',
     '(confirma|confirmar|conferir|checar|verificar) (a |se a |se )?(minha|nossa) (festa|reserva|data|contratacao)',
-    'festa (do|da) (meu|minha) (filh\\w*|net\\w*|sobrinh\\w*)\\b[^.?!]{0,30}\\b(confirmad\\w*|marcad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*)',
+    // "a festa do meu menino continua de pé?", "o aniversário da minha filha tá confirmado?"
+    '(festa|aniversario|niver|comemoracao) (do|da) (meu|minha) (filh\\w*|net\\w*|sobrinh\\w*|menin\\w*|garot\\w*|bebe|pequen\\w*|cacula|afilhad\\w*)\\b[^.?!]{0,30}\\b(confirmad\\w*|marcad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|de pe\\b|mantid\\w*)',
     '(?<!nao )(ja )?(fechei|contratei|reservei|assinei)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)',
     'falta (eu )?pagar', 'quanto (ainda )?falta (eu )?(pagar|pra pagar|pra quitar)',
-    '(ela|ele) (fechou|contratou|reservou|escolheu|pagou|marcou)', 'qual (pacote|data|horario|valor|cardapio|tema) (ela|ele) (escolheu|fechou|contratou|pegou)',
+    '(ela|ele) (ja )?(fechou|contratou|reservou|escolheu|pagou|marcou)', 'qual (pacote|data|horario|valor|cardapio|tema) (ela|ele) (escolheu|fechou|contratou|pegou)',
     'festa d[ao] (filh[oa]|net[oa]|sobrinh[oa]) d[ao] [a-z]{3,}',
-    '(a|na|da|minha|nossa) (festa|reserva|data|comemoracao) (que|q) (eu |a gente |nos )?(marquei|marcamos|fechei|fechamos|reservei|reservamos|contratei|contratamos|agendei|agendamos|fiz|fizemos|tivemos|realizamos)',
+    // "a festa que já marquei pro dia 21/11", "a reserva que a gente tinha fechado"
+    '(a|na|da|minha|nossa) (festa|reserva|data|comemoracao) (que|q) (eu |a gente |nos )?(ja )?(marquei|marcamos|fechei|fechamos|reservei|reservamos|contratei|contratamos|agendei|agendamos|fiz|fizemos|tivemos|realizamos|tinha (marcado|fechado|reservado|contratado|agendado)|tinhamos (marcado|fechado|reservado|contratado|agendado))',
     'festa d[oa] [a-z]{3,}\\b[^.?!]{0,60}\\b(ta|esta) (td|tudo) (certo|ok|confirmado)', '(ta|esta) (td|tudo) (certo|ok|confirmado) (pra|para) (a gente|nos|mim|nossa festa|minha festa)',
-    '(parcela|pagamento|sinal|boleto|pix|comprovante)\\b[^.?!]{0,30}\\b(da|de|pra|para) (minha |nossa )?festa',
+    '(parcela|pagamento|sinal|boleto|pix|comprovante|recibo|nota fiscal|nf|fatura)\\b[^.?!]{0,30}\\b(da|de|pra|para) (minha |nossa )?festa',
     '(orcamento|contrato|valor|proposta|pacote|festa) (que|q) (voces|vcs) (fizeram|fecharam|passaram|mandaram|venderam) (pra|para) (a |o )?[a-z]{3,}',
     // festa marcada que vai mudar ("o aniversário dele que tava marcado pra 14/11"), festa que já aconteceu, saldo
     '(festa|aniversario|niver|evento|comemoracao|reserva)\\b[^.?!]{0,40}\\b(que|q) (ja )?(tava|estava|ta|esta|tinha sido|foi) (marcad|agendad|reservad|contratad|fechad)\\w*',
@@ -260,23 +262,57 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     'confirmar se (ta|esta|tudo|ja) (tudo )?(certo|ok|confirmad\\w*|marcad\\w*|reservad\\w*)',
     // festa de um parente que já aconteceu aí ("a festa do meu sobrinho foi aí sábado passado") e quanto alguém pagou
     'festa d[oa] (meu|minha|nosso|nossa) [a-z]{3,}\\b[^.?!]{0,30}\\b(foi|aconteceu|rolou|teve) (ai|aqui|com voces|com vcs|no buffet|no salao|nesse buffet)',
-    'quanto (a |o )?(minha |meu |nossa |nosso )?[a-z]{3,} (pagou|pagaram|gastou|gastaram)\\b',
-    // cancelar ou remarcar a festa marcada ("vou ter que cancelar a festa do dia 21"; "cancela a festa do dia 8")
-    '(cancel\\w*|desmarc\\w*|remarc\\w*|adiar|adia|adiamos|adiaram) (a |o )?(nossa |minha )?(festa|reserva|aniversario|niver|evento|comemoracao) (do dia|de \\d|marcad|agendad|reservad|contratad|que (eu|a gente|nos)|dela|dele|d[ao] (meu|minha|nosso|nossa))',
+    'quanto (a |o )?(minha |meu |nossa |nosso )?[a-z]{3,}( [a-z]{3,})?( ja)? (pagou|pagaram|gastou|gastaram)\\b',
+    // cancelar ou remarcar a festa marcada ("vou ter que cancelar a festa do dia 21"; "cancela a festa do dia 8"); a que
+    // ia ser em outro lugar ("cancelar a festa que ia fazer no salão do prédio") é consulta nova
+    '(cancel\\w*|desmarc\\w*|remarc\\w*|adiar|adia|adiamos|adiaram) (a |o )?(nossa |minha )?(festa|reserva|aniversario|niver|evento|comemoracao) (do dia|de \\d|marcad|agendad|reservad|contratad|que (eu|a gente|nos)|dela|dele|d[ao] (meu|minha|nosso|nossa))(?![^.?!]{0,40}\\b(em casa|no predio|do predio|no condominio|do condominio|em outro (lugar|buffet|salao|espaco)|no outro buffet|na escola|no sitio|na chacara))',
     // "a gente desistiu (da festa)"; "desisti DE fazer em casa" é consulta nova
     'contrato (ta|esta|fica|ficou|foi feito|saiu) (no|em) nome d', '(a gente|nos|eu) (ja )?(desistiu|desistimos|desisti)\\b(?! de\\b)',
-    // festa de outro parente marcada aí ("a festa da minha cunhada é aí no dia 31"); filho/filha = festa nova do cliente
-    'festa d[oa] (minha|meu|nossa|nosso) (cunhad[oa]|irma|irmao|sobrinh[oa]|afilhad[oa]|prim[oa]|amig[oa]|vizinh[oa]|tia|tio|madrinha|padrinho|colega|sogr[oa]|entead[oa]|nora|genro|comadre|compadre|chefe)\\b[^.?!]{0,30}\\b(e|eh|vai ser|sera|foi|aconteceu|rolou|teve) (ai|aqui|com voces|com vcs|no buffet|no salao|nesse buffet)',
+    // festa de outro parente que ainda vai ser aí ("a festa da minha cunhada é aí no dia 31") só conta com pergunta DELA:
+    // bloco [contrato-proprio] em entenderPorRegras; a que já foi aí fica no padrão de festa que "foi aí", acima
     // documento ou situação de uma festa contratada ("a cópia do contrato daquela festa", "já tá toda paga?")
     '(copia|via|segunda via|pdf) d[oe] (meu |nosso )?contrato', 'contrato (daquela|dessa|desta|da nossa|da minha|do nosso|do meu) (festa|aniversario|niver|evento|comemoracao)',
     '(minha|nossa) (festa|reserva|comemoracao)\\b[^.?!]{0,40}\\b(ja )?(ta|esta|foi) (toda |totalmente )?(paga|quitada)', '(ainda )?falta(m)? (alguma |mais alguma )?parcelas?\\b',
     // remarcar/cancelar a festa de alguém pelo nome ("remarcar o aniversário da Alice") ou como ação própria ("preciso remarcar a")
-    '(cancel\\w*|desmarc\\w*|remarc\\w*|adiar|adia) (a |o )?(festa|aniversario|niver|comemoracao) d[ao] [a-z]{3,}',
-    '(preciso|precisamos|vou|vamos|quero|queremos|queria|gostaria de|tenho que|temos que|vou ter que|vamos ter que|tive que|teremos que) (remarcar|cancelar|desmarcar|adiar|transferir) (a|o|minha|nossa|meu|nosso)\\b',
+    '(cancel\\w*|desmarc\\w*|remarc\\w*|adiar|adia) (a |o )?(festa|aniversario|niver|comemoracao) d[ao] [a-z]{3,}(?![^.?!]{0,40}\\b(em casa|no predio|do predio|no condominio|do condominio|em outro (lugar|buffet|salao|espaco)|no outro buffet|na escola|no sitio|na chacara))',
+    '(preciso|precisamos|vou|vamos|quero|queremos|queria|gostaria de|tenho que|temos que|vou ter que|vamos ter que|tive que|teremos que) (remarcar|cancelar|desmarcar|adiar|transferir) (a|o|minha|nossa|meu|nosso)\\b(?![^.?!]{0,40}\\b(em casa|no predio|do predio|no condominio|do condominio|em outro (lugar|buffet|salao|espaco)|no outro buffet|na escola|no sitio|na chacara))',
     // mudar a própria festa marcada ("passar minha festa do dia 5 pra noite"; "já tá contratada")
     '(passar|mudar|trocar|transferir|remarcar|adiar|antecipar) (a )?(minha|nossa) (festa|reserva|comemoracao|data|aniversario|niver)', '(ja )?(ta|esta|foi|tava|estava) contratad\\w*',
-    // festa que já aconteceu, avaliada ("a festa do meu filho foi um fiasco", "foi linda")
-    'festa d[oa] (meu|minha|nosso|nossa) [a-z]{3,} foi (um|uma|muito|bem|pessima|horrivel|otima|linda|show|incrivel|maravilhosa|boa|ruim|perfeita|top)\\b',
+    // festa que já aconteceu, avaliada ("a festa do meu filho foi um fiasco", "foi linda"); o elogio da festa de um parente
+    // é indicação ("a festa da minha cunhada foi linda, quero fazer a da minha filha"), a queixa continua valendo
+    'festa d[oa] (meu|minha|nosso|nossa) (?!(cunhad[oa]|irma|irmao|sobrinh[oa]|afilhad[oa]|prim[oa]|amig[oa]|vizinh[oa]|tia|tio|madrinha|padrinho|colega|sogr[oa]|entead[oa]|nora|genro|comadre|compadre|chefe)\\b)[a-z]{3,} foi (um|uma|muito|bem|pessima|horrivel|otima|linda|show|incrivel|maravilhosa|boa|ruim|perfeita|top)\\b',
+    'festa d[oa] (meu|minha|nosso|nossa) [a-z]{3,} foi (um fiasco|um desastre|um vexame|um horror|uma decepcao|uma vergonha|uma bagunca|pessima|horrivel|ruim|muito ruim|bem ruim)\\b',
+    // desistência da festa marcada ("não quero mais a festa, cancela tudo", "desistimos da reserva"); "não quero mais festa
+    // de princesa" e "desisti da festa em casa" são troca de ideia, e "como cancela a festa?", condição geral
+    '(nao|n) (quero|queremos|vou querer|vamos querer) mais (a |o |essa |esse |minha |nossa |meu |nosso )?(festa|reserva|contrato|comemoracao|aniversario|niver)\\b(?! (de|do|da|pra|para|com|em|no|na|a|as|ao|que|q|la|num|numa)\\b)',
+    '(nao|n) (vamos|vou|vai|iremos|irei) mais (fazer|ter|querer|precisar) d?(a|o|essa|esse|minha|nossa|meu|nosso) (festa|reserva|comemoracao|aniversario|niver)\\b(?! (em|na|no|la|num|numa)\\b)',
+    '(festa|reserva|comemoracao|aniversario|niver) (nao|n) vai mais (acontecer|rolar|ter|ser)\\b', '(desisti|desistimos|desistiu|desistiram) d[ao] (festa|reserva|contrato|aniversario|niver|comemoracao)\\b(?! (em|na|no|la|num|numa)\\b)',
+    '(?<!\\b(como|se|quando|caso|que|q) )(cancela|cancele|cancelem|desmarca|desmarque|desmarquem)( (pra mim|para mim|por favor|pfv|ai|logo|entao|ja))?( (a|o|minha|meu|nossa|nosso|essa|esse|aquela|aquele))* (festa|reserva|aniversario|niver|comemoracao|contrato|data|tudo|td)\\b',
+    // mudança com prazo na festa marcada ("aumentar a festa do Theo pra 85, ainda dá tempo?", "ainda dá tempo de trocar o
+    // tema?"); "até quantos dias antes ainda dá tempo?" e "se eu quiser aumentar..." são condição geral, e "ainda dá tempo
+    // de reservar?" ou "...antes de fechar?", festa nova
+    '(?<!\\b(ate quando|ate que dia|ate quantos dias|se (eu |a gente )?(quiser|quisermos|precisar|precisarmos))[^.?!]{0,40})ainda (da|daria|tem|teria) tempo (de |pra |para )?(aumentar|diminuir|reduzir|mudar|trocar|alterar|incluir|acrescentar|tirar|colocar|adicionar|remarcar|cancelar|desmarcar|mexer|passar)\\b(?![^.?!]*\\bantes de (fechar|contratar|assinar|reservar))',
+    '(?<!\\b(se (eu |a gente )?(quiser|quisermos|precisar|precisarmos|for)|caso (eu |a gente )?(queira|precise)) )(aumentar|diminuir|reduzir|mudar|trocar|alterar|incluir|acrescentar|adicionar|tirar|colocar) (a |o |os |as )?(festa|convidados|numero de convidados|quantidade de convidados|tema|cardapio|horario|pacote|decoracao)\\b((?!\\bate (quando|quantos|que)\\b)[^.?!]){0,50}\\bainda (da|daria|tem|teria) tempo\\b(?! (de|pra|para) (reservar|fechar|contratar|garantir|agendar|marcar|pegar))',
+    // festa fechada por outra pessoa da casa ("meu marido fechou uma festa aí", "o pai dela pagou") e o que foi fechado
+    // ("qual pacote pegou?", "qual horário vocês fecharam pra ela?")
+    '(meu marido|minha esposa|minha mulher|meu esposo|meu companheiro|minha companheira|meu noivo|minha noiva|meu namorado|minha namorada|minha mae|meu pai|minha sogra|meu sogro|o pai (dela|dele|da crianca|d[ao] aniversariante)|a mae (dela|dele|da crianca|d[ao] aniversariante))\\b[^.?!]{0,20}\\b(ja )?(fechou|contratou|reservou|pagou|assinou|(marcou|agendou) (a |uma |o )?(festa|data|reserva|niver|aniversario|contrato))\\b',
+    'qual (foi )?(o |a )?(pacote|plano|cardapio|tema|horario|turno|data|unidade|decoracao)\\b[^.?!]{0,25}?\\b(ele |ela |eles |elas |eu |a gente |nos |vcs |voces )?(pegou|peguei|pegamos|pegaram|fechou|fechei|fechamos|fecharam|contratou|contratei|contratamos|contrataram|reservou|reservei|reservamos|reservaram)\\b',
+    // recado de quem contratou ("a mãe dela pediu pra eu avisar que são 70") e mudança no que foi fechado ("pode atualizar
+    // meu pacote?")
+    '(a mae|o pai|os pais|a familia|a mamae|o papai) (dela|dele|deles|da crianca|d[ao] aniversariante|d[ao] [a-z]{3,})\\b[^.?!]{0,10}\\b(pediu|mandou|falou|disse) (pra|para) (eu |mim |a gente )?(avisar|confirmar|informar|mudar|trocar|alterar)\\b',
+    '(atualizar|atualiza|alterar|altera|fazer (o )?upgrade (d|n)[oa]) (o |a )?(meu|minha|nosso|nossa) (pacote|plano|reserva|contrato|festa)\\b',
+    // mudança na própria festa ("aumentar os convidados da minha festa", "trocar o tema da nossa festa"); acrescentar algo
+    // ("dá pra colocar pula-pula na minha festa?") também é pergunta de quem ainda vai contratar
+    '(aument\\w*|diminu\\w*|reduz\\w*|mud\\w*|troc\\w*|alter\\w*|tirar|mexer)\\b[^.?!]{0,30}\\b(d|n)[ao] (minha|nossa) (festa|reserva|comemoracao|aniversario|niver)\\b',
+    // objeto esquecido na festa ("esqueci a bolsa aí no sábado"); "deixei uma mensagem aí" não
+    '(esqueci|esquecemos|deixei|deixamos|perdi|perdemos) (o|a|os|as|meu|minha|meus|minhas|um|uma) (?!(mensagem|recado|audio|email|pedido|orcamento|contato)\\b)[^.?!]{0,25}\\b(ai|la|na festa|no salao|no buffet|no aniversario|no niver)\\b',
+    // festa já fechada ("já tá tudo fechado com vcs", "na festa dele, que já tá fechada")
+    '(ja (ta|esta|tava|estava|foi|ficou) (tudo |td )?|(ta|esta|ficou) (tudo|td) )(fechad|acertad|contratad)\\w* com (voces|vcs|o buffet|a equipe)',
+    '(que|q) ja (ta|esta|tava|estava|foi|ficou) (fechad|acertad|pag|quitad)[oa]\\b',
+    // contrato da festa que não chegou ("até agora num mandaram o contrato pra eu assinar", "cadê o contrato?"); o modelo
+    // de contrato pedido antes de fechar é condição geral
+    '(nao|num|n|nunca|ninguem) (?![^.?!]*\\b(modelo|antes de))(me )?(mandaram|mandou|enviaram|enviou|passaram|passou)\\b[^.?!]{0,20}\\bcontrato\\b', '(ate agora|ainda) (nao|num|n) (?![^.?!]*\\b(modelo|antes de))(recebi|chegou|veio)\\b[^.?!]{0,20}\\bcontrato\\b',
+    '(?<!modelo d[eo] )contrato\\b(?! modelo)[^.?!]{0,20}\\b(ainda|ate agora) (nao|num|n) (chegou|veio|recebi)\\b', 'cade (o |meu |nosso )?contrato\\b',
   ].map((p) => `\\b${p}`).join('|'))],
   ['NEGOCIACAO', NEGOCIACAO_RE],
   ['PRECOS', /\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao)\b/],
@@ -400,8 +436,8 @@ function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
  * geral, pedido de tabela, consulta de agenda nem contratação — "disponível" nunca pode soar como confirmação de uma
  * festa já contratada. Vale para as regras e para a saída revalidada do modelo.
  */
-/** "No pacote dela", "o pacote da festa": é o pacote da festa contratada, não pergunta sobre os pacotes. */
-const PACOTE_DA_FESTA = /\b(pacote|plano) (dela|dele|delas|deles|da festa|do contrato|contratad\w*|fechad\w*|que (ela|ele|eu|a gente|nos) (fechou|fechei|fechamos|contratou|contratei|contratamos|escolheu|escolhi|pegou|peguei))\b/;
+/** "No pacote dela", "o pacote da festa", "qual pacote pegou?", "meu pacote": é o pacote da festa contratada, não pergunta sobre os pacotes. */
+const PACOTE_DA_FESTA = /\b(pacote|plano) (dela|dele|delas|deles|da festa|do contrato|contratad\w*|fechad\w*|((que|q) )?((ela|ele|eles|elas|eu|a gente|nos|vcs|voces) )?(fechou|fechei|fechamos|fecharam|contratou|contratei|contratamos|contrataram|escolheu|escolhi|pegou|peguei|pegamos|pegaram|reservou|reservei|reservamos))\b|\b(meu|nosso) (pacote|plano)\b/;
 function semContratoGeral(intencoes: Intencao[], texto = '') {
   if (!intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) return;
   const daFesta = PACOTE_DA_FESTA.test(semAcento(texto));
@@ -535,6 +571,34 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const achadas = intencoesPorRegras(t).filter((x) => !intencoes.some((i) => i.tipo === x.i.tipo));
   intencoes.push(...achadas.sort((a, b) => a.pos - b.pos).map((x) => x.i));
   semContratoGeral(intencoes, texto);
+  // [contrato-proprio] Festa citada pelo nome ("a festa do Pedrinho", "o niver da Isadora") ou de um parente que não é o
+  // filho ("a festa da minha cunhada"): é festa contratada quando a mensagem muda algo nela ("trocar o tema da festa da
+  // Lara") ou pergunta algo DELA — horário, unidade, endereço da festa, confirmação ("é no Premium mesmo?"). Não quando
+  // pergunta algo público ("a festa do meu afilhado é aí, vocês têm estacionamento?"), quando a unidade já foi dita ("vou
+  // na festa do Bento na Asa Sul, me manda a localização") nem quando é festa nova ("quero fazer a festa do Theo...").
+  if (!intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) {
+    const nome = String.raw`(?!(?:dia|dias|sabado|domingo|segunda|terca|quarta|quinta|sexta|feriado|fim|final|semana|mes|ano|anos|manha|tarde|noite|almoco|madrugada|pijama|buffet|salao|espaco|pacote|plano|essencial|completa|completo|premium|unidade|empresa|firma|escola|turma|trabalho|igreja|condominio|formatura|crianca\w*|gente|galera|meu|minha|nosso|nossa|seu|sua|dele|dela|primeiro|primeira|segundo|horario|turno|periodo|tema|personage\w*|homem|mulher|super|princes\w*|mesmo|mesma|outro|outra|proximo|proxima|ultimo|ultima|casa|vez|tipo|jeito|filh\w*|net[oa]s?|sobrinh\w*|afilhad\w*|menin\w*|bebe|nenem|garot\w*|cacula|pequen\w*|qual|quais|que|tal|ai|aqui|la|voces|vcs)\b)[a-z]{3,}`;
+    const parente = String.raw`(?:minha|meu|nossa|nosso) (?:cunhad[oa]|irma|irmao|sobrinh[oa]|afilhad[oa]|prim[oa]|amig[oa]|vizinh[oa]|tia|tio|madrinha|padrinho|colega|sogr[oa]|entead[oa]|nora|genro|comadre|compadre|chefe|net[oa])`;
+    const festa = String.raw`\b(?:festa|festinha|niver|aniversario|comemoracao) (?:de \d+ anos? )?d[oa] (?:(${parente})|${nome})\b`;
+    const citada = new RegExp(festa).exec(t);
+    if (citada) {
+      // "Passar a festa do Theo pra noite" muda a festa; "vou passar na festa da Ana" e "tirar foto na festa" não.
+      const mudanca = new RegExp(String.raw`\b(?:(?:(?:aument|diminu|reduz|mud|troc|alter|acrescent|adicion)\w*|tirar(?! fotos?\b)|colocar|incluir|mexer)\b[^.?!]{0,30}|passar (?:a |o )(?:data |horario |dia )?(?:d[oa] )?)${festa}`).test(t);
+      const verificacao = new RegExp(String.raw`${festa} (?:e|eh|vai ser|sera|ficou|fica|ta|esta|foi)\b[^,.?!]{0,40},? (?:mesmo|ne|certo|correto)\s*\?`).test(t);
+      // Endereço DA festa ("qual o endereço da festa do Pedrinho?"); "qual o endereço de vocês?" é o público.
+      const lugar = !catalogos.unidades.some((u) => citado(texto, u.nome)) && new RegExp(String.raw`\b(?:endereco|local|localizacao|onde (?:e|eh|fica|vai ser|sera)) (?:d[oa] |a |o )?(?:festa|festinha|niver|aniversario|comemoracao)\b|${festa} (?:e|eh|vai ser|sera|fica) (?:onde|em qual|em que|qual)\b`).test(t);
+      // Horário, unidade, data ou confirmação DESTA festa; "que horas começa o primeiro horário?" é sobre os turnos.
+      const turnos = String.raw`(?:o|os|do|dos|no|nos) (?:primeiro|segundo|terceiro|turnos?|horarios?|periodos?)\b`;
+      const horario = new RegExp(String.raw`\b(?:(?:que|q|a que|as que) horas(?! (?:voces|vcs|vc|voce) (?:abrem|fecham|atendem|funcionam))(?!(?: [a-z]+)? ${turnos})|(?:qual|que|q) (?:e |eh )?(?:o )?horario\b(?! de (?:atendimento|funcionamento))(?! ${turnos})|(?:qual|que|q|em qual|em que) (?:e |eh )?(?:a )?(?:unidade|salao)\b|(?:qual|que|q) dia (?:e|eh|vai ser|sera)\b|(?:qual|que) (?:e |eh )?(?:a )?data\b|se (?:e|eh|vai ser|sera|ficou) (?:no|na|de|as|a|em) (?:\d|primeiro|segundo|terceiro|manha|tarde|noite|almoco|horario|turno|periodo|unidade|salao)|(?:e|eh) (?:no|na) (?:primeiro|segundo|terceiro|manha|tarde|noite|almoco)\b[^.?!]{0,20}\bou\b|(?:ta|esta|foi) confirmad\w*|confirmar (?:se|a|o)\b|(?:ta|esta) (?:tudo |td )(?:certo|ok)\b|(?:ta|esta) (?:certo|ok)\s*\?|(?:continua|segue) (?:de pe|confirmad\w*|marcad\w*|tudo certo)\b)`).test(t);
+      const festaNova = /\b(?:(?:quero|queria|vou|vamos|gostaria de|pretendo|pensando em|planejando|penso em|estou vendo|to vendo|tou vendo)(?: pra| para| de| em)? (?:fazer|comemorar|realizar)|orcamento|tem vaga|tem data|data livre|disponibilidade|(?:esta|ta|estao|tao) (?:livre|disponive\w*))\b/.test(t);
+      // Agenda junto da festa de um parente marcada aí: "disponível" não pode soar como confirmação da festa dele.
+      const marcadaAi = !!citada[1] && new RegExp(String.raw`${festa}[^.?!]{0,30}\b(?:e|eh|vai ser|sera) (?:ai|aqui|com voces|com vcs|no buffet|no salao|nesse buffet)\b`).test(t);
+      if (mudanca || (marcadaAi && intencoes.some((i) => i.tipo === 'DISPONIBILIDADE')) || ((verificacao || lugar || horario) && !festaNova)) {
+        intencoes.unshift({ tipo: 'CONTRATO_PROPRIO', trecho: citada[0] });
+        semContratoGeral(intencoes, texto);
+      }
+    }
+  }
   // Perguntas frequentes (uma intenção por pergunta cadastrada encontrada), depois dos assuntos.
   const faqs = perguntasPorRegras(texto, catalogos.perguntas);
   for (const perguntaId of faqs) intencoes.push({ tipo: 'DUVIDA', trecho: texto.trim().slice(0, 300), perguntaId });
