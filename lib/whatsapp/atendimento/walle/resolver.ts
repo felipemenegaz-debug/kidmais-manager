@@ -94,11 +94,13 @@ function usarMaterial(e: Estado, p: ProntaAutorizada) {
 const VALOR_EXATO = /\b(valor (fechado|exato|certinho|final)|preco (fechado|exato|final)|exatamente|nao quero (a )?tabela|sem tabela)\b/;
 /** Convidados acima do pacote citado: diz o limite do cadastro e quais pacotes comportam (exceção é com a equipe). */
 async function capacidade(e: Estado) {
-  const codigo = e.entendimento.entidades.pacotes.length === 1 ? e.entendimento.entidades.pacotes[0] : e.ctx.pacote;
+  const daMensagem = e.entendimento.entidades.pacotes.length === 1;
+  const codigo = daMensagem ? e.entendimento.entidades.pacotes[0] : e.ctx.pacote;
   const n = e.ctx.convidados;
   if (!n) return;
   const todos = await e.fontes.pacotes();
-  if (!codigo) {
+  const acimaDeTodos = !todos.some((x) => !x.convidadosMaximos || x.convidadosMaximos >= n);
+  if (!codigo || (!daMensagem && acimaDeTodos)) {
     // "Quanto fica pra 200 pessoas?": a faixa cadastrada de cada pacote diz quais comportam.
     const cabem = todos.filter((x) => (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
     const maior = [...todos].filter((x) => x.convidadosMaximos).sort((a, b) => b.convidadosMaximos! - a.convidadosMaximos!)[0];
@@ -194,7 +196,7 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
   }
 }
 async function localizacao(e: Estado) {
-  if (/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b/.test(semAcento(e.texto)) && !e.ctx.unidade) {
+  if (/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b|\b(duas|ambas|todas as|as duas|cada uma das) unidades\b|\bunidades\b[^.?!]{0,15}\b(ambas|as duas|todas)\b/.test(semAcento(e.texto)) && !e.ctx.unidade) {
     const todas = await e.fontes.prontasAutorizadas('LOCALIZACAO');
     if (todas.length) { for (const p of todas.slice(0, 3)) usarMaterial(e, p); return; }
   }
