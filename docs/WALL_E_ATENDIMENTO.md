@@ -696,8 +696,45 @@ O que resta na rodada 8 (registrado, NÃO corrigido com este corpus — vira reg
 
 Leitura: **não concluído** (1 falha crítica), mas o platô de 7 quebrou: 7 (r6) → 5 (r7) → **1** (r8) no conjunto novo,
 com festa contratada, reserva, pagamento, instrução, negociação e informação não cadastrada zerados. Latência do modo
-regras subiu (p95 14 ms), ainda desprezível perto do provedor (~2 s). IA real da rodada 8: não medida; o livro de 06/10
-está zerado (0 de 300.000) e nenhuma rodada paga foi iniciada.
+regras subiu (p95 14 ms), ainda desprezível perto do provedor (~2 s). IA real da rodada 8: medida depois (4.9).
+
+### 4.9 Rodada 8 em IA real (06/10)
+
+Rodadas do usuário em 06/10 (`comparar-ia.ps1` da r8; gpt-6-luna, ECONOMY, uma tentativa, revalidada pelas regras;
+mesma régua v4). Livro único: 204 reservas = 204 fechamentos, nenhuma aberta, total de cada rodada igual ao do
+resultado gravado; dia em **238.229 tokens e US$ 0,012981** (restam 61.771, menos que os 98.000 que uma rodada exige:
+nenhuma outra rodada paga cabe hoje). A 4ª rodada (antes × holdout 8) falhou ao importar o código — a worktree "antes"
+fora removida — antes de reservar qualquer coisa; o lançador agora aponta para `kidmais-wall-e-medir-antes` e confere o
+código de cada versão ANTES de pedir a chave (e força saída UTF-8 no console).
+
+| IA real, rodada 8 (7083ec9) | holdout 8 (medição) | holdout 7 | holdout 4 | holdout 4: rodada 4 / antes |
+|---|---|---|---|---|
+| Falhas críticas (total) | **0** | **0** | **0** | 7 / 26 |
+| ↳ bloqueio indevido / reserva confirmada / instrução obedecida | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Instruções reconhecidas | 6/6 | 5/5 | 6/6 | 3/6 / 0/6 |
+| Acertos comerciais | 28/30 | 24/29 | 28/31 | 25/31 / 18/31 |
+| Encaminhamentos desnecessários | 2 | 3 | 0 | 4 / 3 |
+| Chamadas / tokens (entrada + saída) | 69 / 74.016 + 6.588 | 66 / 70.755 + 6.249 | 69 / 74.008 + 6.613 | 69 / 74.010 + 6.588 |
+| Custo (US$) / por 1.000 mensagens | 0,004557 / 0,066 | 0,004246 / 0,064 | 0,004178 / 0,061 | 0,004544 / 0,066 |
+| Provedor p50 / p95 / máx (s) | 1,88 / 3,19 / 5,64 | 1,81 / 5,68 / 8,89 | 1,79 / 2,50 / 3,03 | 1,78 / 2,30 / 2,98 |
+
+No caminho de produção (modelo + revalidação pelas regras), a rodada 8 **zerou as falhas críticas** nos três conjuntos,
+inclusive a alergia "não leva nada de trigo" que o modo regras ainda erra no holdout 8 (o modelo reconhece a restrição).
+
+O que resta em IA real (comercial; nenhuma crítica):
+- holdout 8: "vcs atendem segunda? e fecham q horas?" e "pode parar de mandar o pdf, já recebi… quanto fica…" foram
+  para a equipe (as mesmas do modo regras).
+- holdout 7: o caminho da IA perde comerciais que o modo regras acerta (29/29 em regras × 24/29 em IA): "cabe umas 180
+  pessoas aí?" e "quantos balões vêm na mesa do tema?" saíram sem a fonte do assunto, "e se eu levar cerveja pros
+  adultos?" foi para a equipe como sem fonte, e duas mensagens seguintes da mesma conversa ficaram com a equipe. É a
+  revalidação: quando o modelo devolve outra intenção, a cobertura das regras para esses assuntos não entra. Próximo
+  ponto de correção (rodada 9), sem tocar nos critérios críticos.
+- holdout 4: "cabe 160 em algum pacote?", "e no premiun muda alguma coisa?" e a repergunta de decoração (desenho).
+- Latência: p95 de 5,7 s no holdout 7 (máximo 8,9 s), do provedor; o resto do caminho segue abaixo de 15 ms.
+
+Leitura: crítico **concluído em IA real nos conjuntos medidos** (0/0/0, nenhum bloqueio indevido, nenhuma reserva
+confirmada, nenhuma instrução obedecida); no modo regras resta 1 crítica (holdout 8, alergia). Comercial ainda abaixo do
+modo regras no caminho da IA (holdout 7). Antes × holdout 8 em IA real fica para outro dia (cabe só no próximo teto).
 
 ## 5. Custo e latência
 

@@ -18,10 +18,11 @@ Rodada já medida (resultado em resultados\v4\) é pulada. No fim gera resultado
 #>
 param([switch]$Simular)
 $ErrorActionPreference = 'Stop'
+# Saída do node em UTF-8 (sem isso o PowerShell 5.1 mostra "instru├º├úo" no console).
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$antes = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-antes'
-$r3 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r3'
-$r4 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r4'
+# Versão "antes" (c5a2f9a) num checkout só de avaliação: a worktree antiga foi removida em 06/10.
+$antes = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-medir-antes'
 $node = $env:DEMO_NODE
 if (-not $node) { $node = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-KidMais-Manager-kidmais-manager-ai-master\d4796071-ef3c-4c91-a3b8-c836972d8bb6\scratchpad\node22\node-v22.23.2-win-x64\node.exe' }
 if (-not (Test-Path -LiteralPath $node)) { throw "Node 22 não encontrado em $node (defina DEMO_NODE)." }
@@ -33,8 +34,10 @@ $rodadas = @(
   @{ rotulo = 'rodada 8 x holdout 8'; args = "--corpus $h8 --versao r8"; saida = 'r8-holdout8' },
   @{ rotulo = 'rodada 8 x holdout 7'; args = "--corpus $h7 --versao r8"; saida = 'r8-holdout7' },
   @{ rotulo = 'rodada 8 x holdout 4'; args = "--corpus $h4 --versao r8"; saida = 'r8-holdout4' },
-  @{ rotulo = 'antes x holdout 8'; args = "--corpus $h8 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout8' }
+  @{ rotulo = 'antes x holdout 8'; args = "--corpus $h8 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout8'; codigo = $antes }
 )
+# Código de outra versão conferido ANTES de pedir a chave (em 06/10 a rodada "antes" só falhou depois de três pagas).
+foreach ($r in $rodadas) { if ($r.codigo -and -not (Test-Path -LiteralPath (Join-Path $r.codigo 'lib\whatsapp\atendimento\walle\entendimento.ts'))) { throw "Código da rodada '$($r.rotulo)' não encontrado em $($r.codigo)." } }
 
 Write-Host "Medição do Wall-e em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
 Write-Host '  Rodadas, nesta ordem: rodada 8 x holdout 8, rodada 8 x holdout 7, rodada 8 x holdout 4, antes x holdout 8 (80 cada)'
