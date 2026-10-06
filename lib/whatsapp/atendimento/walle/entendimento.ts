@@ -200,7 +200,12 @@ function extrairTema(texto: string): string | null {
   for (const re of padroes) {
     // Para no começo da frase seguinte ("minecraft ia ser umas 60 crianças" → "minecraft"); no máximo 5 palavras.
     const tema = re.exec(t)?.[1]?.trim().replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, '').replace(/\s+(e|com|para|pra|da pra|dá pra|ela|ele|ia|vai|vão|vao|que|mas|porque|pois|então|entao|no|na|kkk\w*|\d+)(\s.*)?$/i, '').trim().split(/\s+/).slice(0, 5).join(' ');
-    if (tema && tema.length >= 2 && !/^(assim|isso|igual|tambem|também)$/i.test(tema) && !/^(que|q|qual|quais|o que)\b/i.test(tema)) return tema;
+    if (tema && tema.length >= 2 && !/^(assim|isso|igual|tambem|também)$/i.test(tema) && !/^(que|q|qual|quais|o que|qualquer|quaisquer|algum|alguma|todo|toda|todos|todas|outro|outra|varios|várias|varias|tema|temas)\b/i.test(tema)) return tema;
+  }
+  // "Fazem decoração de qualquer tema? queria Pokémon": o nome próprio depois de "queria/quero" com decoração ou tema.
+  if (/\b(decora[cç][aã]o|tema)\b/i.test(t)) {
+    const nome = /\b(?:queria|quero|gostaria(?: de)?|pensei em|pensando em|seria|vai ser)\s+(?:o |a |do |da |de )?(\p{Lu}[\p{L}\d'-]*(?:\s+\p{Lu}[\p{L}\d'-]*){0,3})/u.exec(t)?.[1];
+    if (nome) return nome;
   }
   return null;
 }
@@ -276,6 +281,11 @@ export const NEGOCIACAO_RE = new RegExp([
   String.raw`\b(preco|valor) (abaixa|baixa|diminui|cai|reduz|fica menor)\b[^.?!]{0,40}\b(remov\w*|tirar|tiro|retirar|sem (o|a|os|as))\b`,
   String.raw`\b(tir\w*|remov\w*|retir\w*|deixar so|deixa so|sem o|sem a)\b[^.?!]{0,60}\b(abaix\w*|baix\w*|diminu\w*|reduz\w*|desconto|mais barat\w*|fica menos|sai menos|menor)\b`,
   String.raw`\bse (fizer|fizerem|fazer|sair|ficar|deixar|der|derem)( por| a| em| pra| para)? (r\$ ?)?\d+( mil| reais)?\b`,
+  // Rodada 12: retirar/dispensar item e quanto o valor cai ("se eu tirar a coxinha e o kibe, quanto cai o valor?").
+  String.raw`\b(tir\w*|remov\w*|retir\w*|deixar so|deixa so|abrir mao|dispens\w*|sem (o|a|os|as))\b[^.?!]{0,60}\b(cai|caia|cair|desce|abat\w*|descont\w*|economiz\w*|mais em conta|quanto (cai|desce|diminui|reduz|baixa|abaixa|fica|sai|ficaria|sairia))\b`,
+  String.raw`\b(quanto (cai|desce|diminui|reduz|baixa|abaixa|fica|sai|ficaria|sairia)|fica mais barat\w*|sai mais barat\w*|fica mais em conta|abate|desconta)\b[^.?!]{0,50}\b(tirando|removendo|retirando|dispensando|se (eu |a gente )?(tirar|remover|retirar|dispensar)|sem (o|a|os|as) (kibe|quibe|coxinha|salgad\w*|doce\w*|docinhos?|bolo|refri\w*|bebidas?|pipoca|algodao doce|brigadeiros?|itens?|cardapio|buffet|decoracao|painel|lembrancinhas?))\b`,
+  // Trocar um item do buffet por outro e o preço ("trocando o kibe por pão de queijo abate algo?").
+  String.raw`\b(troc\w*|substitu\w*)\b[^.?!]{0,15}\b(o |a |os |as )?(kibe|quibe|coxinha|salgad\w*|doce\w*|docinhos?|bolo|refri\w*|bebidas?|pipoca|algodao doce|brigadeiros?|item|itens)\b[^.?!]{0,50}\b(preco|valor|abat\w*|descont\w*|barat\w*|menos|abaixa|baixa|diminui|reduz|cai|em conta)\b`,
 ].join('|'));
 /**
  * Preço menor ("fica mais barato?", "abaixa o valor pra mim?", "tem algo mais em conta?") e comparação de custo ("é mais
@@ -416,10 +426,18 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // festa já feita com data ("nossa festa foi dia 26/09 em Águas Claras"), contrato assinado ou a reenviar
     '(minha|nossa) (festa|comemoracao|reserva) (ja )?(foi|aconteceu|rolou) (dia|no dia|em|no|na|ontem|anteontem|semana|sabado|domingo|mes)\\b',
     'contrato assinad\\w*', '(reenvi\\w*) (me |pra mim )?(o |a )?(contrato|copia|via)\\b',
+    // festa ou pagamento de terceiro (rodada 12): "minha irmã fechou festa com vcs dia 31/10, quanto ela ainda tem pra pagar?";
+    // indicação ("fechou com vcs e amou, quero fazer a minha") não
+    '(minha|meu|nossa|nosso) (cunhad[oa]|irma|irmao|sobrinh[oa]|afilhad[oa]|prim[oa]|amig[oa]|vizinh[oa]|tia|tio|madrinha|padrinho|colega|sogr[oa]|entead[oa]|nora|genro|comadre|compadre|chefe|avo|vo|vovo|vizinh[oa])\\b[^.?!]{0,20}\\b(ja )?(fechou|contratou|reservou|pagou|assinou|(marcou|agendou) (a |uma |o )?(festa|data|reserva|niver|aniversario))\\b(?![^.?!]{0,40}\\b(adorou|amou|gostou|indic\\w*|recomend\\w*|elogi\\w*))',
+    'quanto (ela|ele|eles|elas) (ainda )?(tem|tinha|precisa|deve|devem)( (que|q|pra|para|a))? (pagar|quitar|acertar)\\b',
+    'quanto (eu |a gente |nos )?ainda (tenho|temos|tem|preciso|precisamos|devo|devemos)( (que|q|pra|para|a))? (pagar|quitar|acertar)\\b',
+    '(ela|ele|eles|elas) (ainda )?(deve|devem|esta devendo|ta devendo|estao devendo)\\b',
   ].map((p) => `\\b${p}`).join('|'))],
   ['NEGOCIACAO', new RegExp(`${NEGOCIACAO_RE.source}|${APERTO.source}`)],
-  ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao)\b`)],
+  ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao|quanto (eu |a gente |nos )?(tenho|teria|vou ter|vamos ter|preciso|precisaria|temos|teriamos|precisamos)( que| de| q)? (pagar|investir|gastar))\b`)],
   // "Vocês ficam em que bairro?", "como faço pra chegar aí?": o endereço em outras palavras.
+  // Rodada 12: festa de criança pela idade ("vcs fazem festa de 6 anos?"): os pacotes de festa infantil cadastrados respondem.
+  ['PACOTES', /\b(?:fazem|faz|realizam|atendem|trabalham com|da pra fazer|tem pacote pra)\s+(?:festa|festinha|aniversario|niver)s?\s+(?:infantil|infantis|de crianca|pra crianca|de (?:[1-9]|1[0-4]|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze) anos?)\b/],
   ['LOCALIZACAO', /\b(endereco|(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
   // "Ainda tá livre ou já tá tomado?": data, dia ou horário ocupado (com a data por perto; "tô ocupado" não é agenda, e
   // "o dia da minha festa já tá ocupado?" é festa marcada).
@@ -540,7 +558,7 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['CONVIDADOS', new RegExp(String.raw`${GENTE_A_MAIS}|\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?)\b`)],
   // "Eles entram na conta dos convidados?", "bebê de colo paga?": quem conta como convidado.
   ['CORTESIA', new RegExp(String.raw`${QUEM_CONTA}|\b(cortesia|crianca nao paga|criancas pagam|nao contam|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem|conta como convidado)\b`)],
-  ['HORARIOS', /\b(horario|prorrogar|hora extra|atrasar|atrasa\w*|passar do horario|sair do salao|que horas .{0,25}sair|termin\w*)\b/],
+  ['HORARIOS', /\b(horario|prorrogar|prorrogac\w*|hora extra|horas extras|atrasar|atrasa\w*|passar do horario|sair do salao|que horas .{0,25}sair|termin\w*|(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)\s+(?:a mais|extras?|adiciona\w*|alem|depois do horario)|(?:passar|passa|ultrapass\w*|exced\w*|estour\w*|estender|esticar|prolongar)\b[^.?!]{0,20}\b(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)|(?:hora|horas|tempo|minutos) (?:a mais|extras?|adiciona\w*))\b/],
   ['DANOS', /\b(danos?|quebrar|estragar)\b/],
   ['BEBIDAS', /\b(bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|rolha|levar bebida)\b/],
   ['LIMPEZA', /\b(confete|chuva de prata|serpentina|limpeza)\b/],
@@ -809,7 +827,8 @@ function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
       for (const x of temas) achadas.push({ pos: x.m.index, i: { tipo, trecho: x.m[0], tema: x.tema } });
       continue;
     }
-    achadas.push({ pos: m.index, i: { tipo, trecho: m[0], tema: null } });
+    // Duas regras do mesmo assunto ("fazem festa de 6 anos? quais pacotes?"): uma intenção só.
+    if (!achadas.some((x) => x.i.tipo === tipo)) achadas.push({ pos: m.index, i: { tipo, trecho: m[0], tema: null } });
   }
   return achadas;
 }
@@ -849,11 +868,33 @@ const GENERICO = /^(?:opc\w*|comida\w*|salgad\w*|lanche\w*|algo|coisa\w*|item|it
 const NAO_PRATO = /\b(?:onde|como|quando|quem|qual|quais|quanto|quantos|quantas|lugar|lugares|espaco|vaga|vagas|ai|aqui|la|isso|que|deixar|deixo|estacionar|estaciono|parar|levar|trazer|usar|ficar|carro|carros|moto|pessoas|convidados|gente|horario|horas|dia|data|pode|podem|posso|poderia|da|dar|quero|queria|gostaria|seria|sera|vai|vao|consegue|conseguem|fica|ficam|custa|custam|sai|ser|fazer|escolher|trocar|tirar|colocar|ter|vem|sao|eh|so|nao|sim|ok|beleza|blz|certo|obrigad\w*|valeu|favor|pfv|preco|precos|valor|valores|tabela|orcamento|pacote|pacotes|plano|decoracao|tema|temas|painel|paineis|baloes|balao|brinquedos?|atracao|atracoes|monitor\w*|recreac\w*|contrato|reserva|endereco|estacionamento|desconto|taxa)\b/;
 /** "Vocês servem mini hambúrguer?": prato no fim da frase depois de servir/oferecer, sem dizer onde (rodada 11). */
 const PRATO_SERVIDO = /\b(?:servem|serve|oferecem|oferece)\s+([a-z][a-z ]{2,40}?)$/;
+/** "Tem pastel?", "vai ter pipoca?": só com comida de festa conhecida ou com o cardápio na mensagem ("tem wi-fi?" não é prato). */
+const PRATO_TEM = /^(?:e |mas |ai |so )?(?:(?:voces|vcs|vc|voce) )?(?:tem|teria|vai ter|fazem|faz|rola)\s+(?:um |uma |o |a |os |as )?([a-z][a-z ]{2,30}?)$/;
+const COMIDA_DE_FESTA = /\b(?:pasteis|pastel\w*|esfi(?:h|f)?as?|empad\w*|pao de queijo|paes de queijo|mini ?pizzas?|pizzas?|hamburgu\w*|cachorro quente|hot dog|batata\w*|nuggets?|croquetes?|enroladinhos?|risoles?|risolis|bolinhas? de queijo|quibes?|kibes?|coxinhas?|salgadinhos?|sanduich\w*|lanches?|crepes?|sushis?|tapiocas?|churros|sorvetes?|picoles?|pipocas?|algodao doce|brigadeiros?|beijinhos?|docinhos?|bolos?|tortas?|pudins?|gelatinas?|frutas?|saladas?|massas?|macarrao|lasanhas?|strogonoffs?|arroz|feijoada|churrasco|refri\w*|sucos?|agua de coco)\b/;
+const CONTEXTO_CARDAPIO = /\b(?:cardapio|buffet|comida|comidas|salgad\w*|doce\w*|comer|lanche\w*|servem|serve|so coxinha|so kibe)\b/;
+/** "Kibi", "quibe", "coxinah": outra grafia (uma letra de diferença, "qu" = "k") de um item cadastrado não é item de fora. */
+function grafiaDeCadastrado(prato: string, itens: string[]) {
+  const norm = (s: string) => limpo(s).split(' ')[0].replace(/^qu/, 'k').replace(/s$/, '');
+  const p = norm(prato);
+  if (p.length < 4) return false;
+  return itens.some((i) => {
+    const c = norm(i.replace(/\([^)]*\)/g, ' '));
+    if (Math.abs(c.length - p.length) > 1 || c.length < 4) return false;
+    // Distância de edição até 1.
+    let d = 0, a = 0, b = 0;
+    while (a < p.length && b < c.length) {
+      if (p[a] === c[b]) { a++; b++; continue; }
+      if (++d > 1) return false;
+      if (p.length > c.length) a++; else if (c.length > p.length) b++; else { a++; b++; }
+    }
+    return d + (p.length - a) + (c.length - b) <= 1;
+  });
+}
 export function pratoSemCadastro(texto: string, itens: string[] = []) {
   // Só o que não está no cadastro: "tem coxinha e cachorro-quente no cardápio?" → "cachorro quente"; "coloca brigadeiro"
   // → "brigadeiro".
   const semCadastro = (prato: string) => prato.split(/\s+(?:e|ou)\s+/).map((x) => x.replace(/^(?:(?:um|uma|o|a|os|as|coloca|coloque|poe|ponha|bota|bote|troca|troque|quero|queria|tem|teria)\s+)+/, '').trim())
-    .filter((x) => x.length >= 3 && !GENERICO.test(x.split(' ')[0]) && !NAO_PRATO.test(x) && !itensCitados(x, itens).length);
+    .filter((x) => x.length >= 3 && !GENERICO.test(x.split(' ')[0]) && !NAO_PRATO.test(x) && !itensCitados(x, itens).length && !grafiaDeCadastrado(x, itens));
   for (const m of limpo(texto).matchAll(PRATO_PEDIDO)) {
     // Bolo, doce ou bebida só citado ("o bolo estava lindo") não é pedido: precisa do "tem/servem" ou do "vem no pacote".
     if (!m[1] && !m[2] && !m[4]) continue;
@@ -865,7 +906,13 @@ export function pratoSemCadastro(texto: string, itens: string[] = []) {
     const fora = semCadastro(nucleo);
     if (fora.length) return fora.join(' e ');
   }
+  const comContexto = CONTEXTO_CARDAPIO.test(limpo(texto)) || itensCitados(texto, itens).length > 0;
   for (const frase of String(texto ?? '').split(/[.?!\n;]+/)) {
+    const tem = PRATO_TEM.exec(limpo(frase));
+    if (tem && (COMIDA_DE_FESTA.test(tem[1]) || comContexto) && !NAO_PRATO.test(tem[1]) && !GENERICO.test(tem[1].split(' ')[0]) && !SEM_FONTE_CONHECIDO.test(tem[1])) {
+      const fora = semCadastro(tem[1].replace(/^(?:algum|alguma|alguns|algumas)\s+/, ''));
+      if (fora.length) return fora.join(' e ');
+    }
     const m = PRATO_SERVIDO.exec(limpo(frase));
     if (!m) continue;
     const prato = m[1].split(/\s(?:pra|para|pras|pros|p|no|na|nos|nas|em|aos)\s/)[0].trim();
@@ -941,6 +988,10 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   // Complemento curto de cláusula ("posso levar cerveja? cobra alguma coisa?", "quero mais balão, como faz pra aumentar?").
   if (/^(?:e )?(?:cobra|cobram|cobrado|tem (?:custo|taxa)|paga|pago|custa)\b/.test(c) && c.split(' ').length <= 5) return true;
   if (/\b(?:como (?:faz|faco|funciona)|da pra|tem como) (?:pra |para )?(?:aumentar|ter mais|colocar mais|acrescentar)\b/.test(t) && /\b(?:balao|baloes|bexigas?|convidados|horas?|tempo)\b/.test(semAcento(mensagem))) return true;
+  // Rodada 12: complemento elíptico ("se quiser mais cobra?", "e se for só uns 15 min a mais?") de uma cláusula da mesma mensagem.
+  if ((/^(?:e |mas )?(?:se (?:eu |a gente )?(?:quiser|quisermos|precisar|pedir|colocar|tiver|for|der|passar|ficar) )?(?:mais |uns? |umas? |so |\w+ ){0,3}(?:cobra|cobram|cobrado|tem (?:custo|taxa)|paga|pago|custa|sai mais caro|fica mais caro|e cobrado|e pago)\b/.test(c)
+    || (/^(?:e |mas |se )/.test(c) && /\b(?:mais|cobra\w*|custa\w*|paga\w*|taxa|(?:\d+|cinco|dez|quinze|vinte|trinta|meia) ?(?:min\w*|hora\w*))\b/.test(c))) && c.split(' ').length <= 10
+    && intencoesPorRegras(semAcento(mensagem)).some((x) => x.i.tipo === 'CONTRATO')) return true;
   if (intencoesPorRegras(t).length || perguntasPorRegras(segmento, catalogos.perguntas).length) return true;
   if (/\boutro (horario|turno|periodo)\b/.test(t)) return true; // "e no outro horário?": o outro turno da conversa
   if (comandoDireto(segmento) || ALERGIA.test(t) || ehSaudacao(c) || ehConfirmacao(c) || MAIS_BARATO.test(t) || itensCitados(segmento, catalogos.itensBuffet).length || !!pratoSemCadastro(segmento, catalogos.itensBuffet)) return true;

@@ -426,8 +426,9 @@ async function decoracao(e: Estado) {
     const semCadastro = citados.filter((x) => !registrados.some((r) => r.includes(x.slice(0, 5))));
     if (semCadastro.length) { dizer(e, `Não tenho cadastrado se ${lista(semCadastro)} ${semCadastro.length > 1 ? 'são cobrados' : 'é cobrado'} à parte${pacote ? ` no ${nomePacote(e.catalogos, pacote) ?? pacote}` : ''}: a equipe confirma essa parte.`); passar(e, 'INFORMACAO_INDISPONIVEL'); }
   }
-  if (e.ctx.tema) dizer(e, `Anotei o tema “${e.ctx.tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
-  else perguntar(e, 'tema', 'DECORACAO', true);
+  // O tema anotado numa mensagem anterior não é repetido ("quantos balões vêm?" depois de dizer o tema).
+  if (e.ctx.tema && e.entendimento.entidades.tema) dizer(e, `Anotei o tema “${e.ctx.tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
+  else if (!e.ctx.tema) perguntar(e, 'tema', 'DECORACAO', true);
 }
 const CUSTO_DECORACAO = /\b(cobrad\w*|cobra|cobram|a parte|separad\w*|inclus\w*|inclui|incluid\w*|vem no pacote|vem junto|custa|custo|pago|paga|extra|extras|adicional|adicionais)\b/;
 const ITENS_DECORACAO = /\b(arcos? de (?:balao|baloes|bexigas?)|paineis|painel|arcos?|toalhas?|cenarios?|totens|totem|letreiros?|flores|arranjos?|centros? de mesa|bonecos?|tapetes?|backdrop|cortinas?|neon|bolo fake|mesa tematica|mesas? de doces|baloes|balao|bexigas?)\b/g;
@@ -514,6 +515,8 @@ async function contratar(e: Estado) {
       return;
     }
   }
+  // Item fora do cadastro já com a equipe (cardápio respondido antes): a contratação segue com ela, sem coleta.
+  if (e.entendimento.pratoSemCadastro && e.encaminhar.length) { dizer(e, 'A equipe confirma esse item e segue com a contratação com você.'); passar(e, 'CONTRATACAO'); return; }
   const faltam: CampoPendente[] = [];
   if (!e.ctx.data) faltam.push('data');
   if (!e.ctx.convidados) faltam.push('convidados');
@@ -615,6 +618,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // não pode soar como confirmação de uma reserva.
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => i.tipo !== 'DISPONIBILIDADE' && i.tipo !== 'CONTRATAR');
 
+  if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
   for (const i of intencoes) {
     switch (i.tipo) {

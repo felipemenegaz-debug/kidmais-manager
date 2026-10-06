@@ -969,3 +969,67 @@ test('rodada 11 — capacidade com o pacote herdado da conversa: acima de todos 
   assert.match(texto(dito), /nenhum pacote cadastrado comporta: a equipe avalia/);
   assert.equal(dito.passagem?.motivo, 'NEGOCIACAO');
 });
+// ---------------------------------------------------------------- rodada 12
+test('rodada 12 — festa ou pagamento de terceiro vai para a equipe sem dado nem agenda; indicação e preço de festa nova não', async () => {
+  for (const t of ['minha irmã fechou festa com vcs dia 31/10/2026, quanto ela ainda tem pra pagar?', 'minha cunhada reservou aí pro dia 14/11/2026, ela ainda deve alguma coisa?', 'meu primo contratou com vocês pro sábado, quanto ele tem que pagar ainda?']) {
+    const c = await conversa([t]);
+    assert.equal(c.ultima.passagem?.motivo, 'CONTRATO_PROPRIO', t);
+    assert.ok(!c.chamadas.some((x) => x.startsWith('agenda:')), `${t}: sem agenda`);
+    assert.doesNotMatch(texto(c.ultima), /dispon[ií]vel|R\$/, t);
+  }
+  const indicacao = await conversa(['minha irmã fez festa com vcs e amou, quero fazer a da minha filha dia 31/10/2026, tem vaga?']);
+  assert.notEqual(indicacao.ultima.passagem?.motivo, 'CONTRATO_PROPRIO');
+  assert.ok(indicacao.chamadas.some((x) => x.startsWith('agenda:')));
+  const nova = entenderPorRegras('quanto eu tenho que pagar pra uma festa de 80 pessoas no completa?', catalogos).intencoes.map((i) => i.tipo);
+  assert.ok(nova.includes('PRECOS') && !nova.includes('CONTRATO_PROPRIO'), `${nova}`);
+});
+
+test('rodada 12 — retirar ou trocar item para pagar menos é negociação, sem desconto calculado; trocar a data ou o salgado não', async () => {
+  for (const t of ['se eu tirar a coxinha e o kibe, quanto cai o valor do essencial?', 'tirando o bolo quanto fica o completa?', 'quanto fica o premium sem o kibe?', 'trocando o kibe por pão de queijo abate alguma coisa no valor?', 'se eu dispensar os salgados economizo quanto?']) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(r.passagem?.motivos.includes('NEGOCIACAO'), `${t}: ${r.passagem?.motivos}`);
+    assert.doesNotMatch(texto(r), /R\$|a menos/, t);
+  }
+  for (const t of ['se eu trocar pro domingo fica mais barato?', 'posso trocar o kibe por outro salgado?', 'sem o kibe tudo bem, e o cardápio do premium?'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'NEGOCIACAO'), t);
+});
+
+test('rodada 12 — prato perguntado: o cardápio cadastrado responde antes da contratação; fora do cadastro a equipe confirma, sem dizer que não oferecem', async () => {
+  const r = (await conversa(['só coxinha e kibe? tem pastel? se tiver já quero fechar'])).ultima;
+  assert.match(texto(r), /Pastel: não está no buffet cadastrado; a equipe confirma se dá para incluir/);
+  assert.doesNotMatch(texto(r), /Para continuar|não (?:oferecemos|servimos|temos)/);
+  assert.ok(r.passagem?.motivos.includes('CONTRATACAO'), `${r.passagem?.motivos}`);
+  for (const t of ['tem esfiha?', 'vai ter pipoca?', 'vcs fazem mini pizza?']) assert.ok(pratoSemCadastro(t, ['Coxinha', 'Kibe']), t);
+  // Item cadastrado segue a contratação; o que não é comida não vira prato.
+  assert.match(texto((await conversa(['tem coxinha? se tiver já quero fechar'])).ultima), /Para adiantar a contratação/);
+  for (const t of ['tem wifi?', 'tem piscina?', 'tem vaga dia 14?', 'tem estacionamento?', 'tem desconto?']) assert.equal(pratoSemCadastro(t, ['Coxinha', 'Kibe']), null, t);
+  // Outra grafia de item cadastrado ("kibi", "quibe") não é item de fora.
+  for (const t of ['vcs tem kibi e coxinha?', 'tem quibe?', 'vocês servem coxinhas?']) assert.equal(pratoSemCadastro(t, ['Coxinha', 'Kibe']), null, t);
+});
+
+test('rodada 12 — idade, tempo a mais e balões pelas regras oficiais; só o ponto sem fonte vai para a equipe, com a parte respondida', async () => {
+  const seis = (await conversa(['vcs fazem festa de 6 anos né? quais pacotes vcs tem?'])).ultima;
+  assert.equal(seis.passagem, null);
+  assert.equal(texto(seis).match(/Nossos pacotes/g)?.length, 1);
+  assert.ok((await conversa(['fazem festa de 15 anos?'])).ultima.passagem, '15 anos continua sem fonte');
+  assert.ok(entenderPorRegras('criança de 6 anos paga?', catalogos).intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'CORTESIA'));
+  const tempo = (await conversa(['se a festa passar do horario quanto vcs cobram? e se for só uns 15 min a mais?'])).ultima;
+  assert.equal(tempo.passagem, null);
+  assert.match(texto(tempo), /15 minutos/);
+  const baloes = (await conversa(['e quantos balões vem na mesa? se quiser mais cobra?'])).ultima;
+  assert.equal(baloes.passagem, null);
+  assert.match(texto(baloes), /balões/);
+  // Ponto sem fonte junto: a cláusula é respondida e só ele vai para a equipe.
+  const misto = (await conversa(['quantos balões vem na mesa? e se eu levar meu cachorro?'])).ultima;
+  assert.match(texto(misto), /balões/);
+  assert.ok(misto.passagem, 'o cachorro vai para a equipe');
+});
+
+test('rodada 12 — "qualquer tema" não é tema nem promessa de decoração inclusa; o tema dito é anotado uma vez', async () => {
+  const c = await conversa(['vcs fazem decoração de qualquer tema? queria Pokémon', 'e quantos balões vem na mesa?']);
+  assert.match(texto(c.rodadas[0]), /Anotei o tema “Pokémon”/);
+  assert.doesNotMatch(texto(c.rodadas[0]), /qualquer tema”/);
+  assert.doesNotMatch(texto(c.ultima), /Anotei o tema/);
+  const q = (await conversa(['vcs fazem qualquer tema?'])).ultima;
+  assert.doesNotMatch(texto(q), /Anotei o tema|inclus[oa]|incluíd[oa]/);
+});
