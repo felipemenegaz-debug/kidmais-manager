@@ -63,11 +63,21 @@ export function janelaAberta(ultima: Date, agora: Date) { const idade = agora.ge
  */
 const HUMANO_FRASE = [
   /\b(?:atendente|atendentes|humano|humana|pessoa|reclamacao)\b/u,
-  /\b(?:falar|conversar|tratar|resolver)\s+com\s+(?:alguem|algu\w+\s+(?:de voces|de vcs|da equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|(?:um|uma|o|a)\s+(?:vendedor\w*|consultor\w*|funcionari\w*)|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|voces\s+por\s+telefone)\b/u,
+  /\b(?:falar|conversar|tratar|resolver)\s+com\s+(?:alguem|algu\w+\s+(?:de voces|de vcs|da equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|(?:um|uma|o|a)\s+(?:vendedor\w*|consultor\w*|funcionari\w*)|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|voces\s+por\s+telefone)\b(?!\s+(?:(?:aqui|la)\s+)?(?:de|em)\s+casa)/u,
   /\b(?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|chama|chame)\s+(?:(?:pra|para|pro|pros|pras)\s+)?(?:(?:o|a|um|uma)\s+)?(?:alguem|pessoa|equipe|pessoal|responsavel|gerente|dono|dona|vendedor\w*|consultor\w*)\b/u,
-  /\balguem\s+(?:de\s+carne\s+e\s+osso|real|de\s+verdade|pode(?:ria)?\s+me\s+(?:atender|ajudar|responder|ligar|chamar)|me\s+(?:atende|responde|ajuda|liga|chama))\b/u,
+  /\balguem\s+(?:de\s+carne\s+e\s+osso|real|de\s+verdade|pode(?:ria)?\s+me\s+(?:atender|ajudar|responder|ligar|chamar)|me\s+(?:atende|responde|ajuda|liga|chama|atender|responder|retornar|atenda|responda|retorne))\b/u,
   /\btem\s+alguem\s+(?:ai|ae|online|disponivel|pra|para|que\s+(?:possa|pode))\b/u,
-  /\b(?:me\s+liga|me\s+ligue|me\s+ligar|pode(?:m)?\s+me\s+ligar|liga(?:r)?\s+(?:pra|para)\s+mim|por\s+telefone|uma\s+ligacao)\b/u,
+  /\b(?:me\s+liga|me\s+ligue|me\s+ligar|pode(?:m)?\s+me\s+ligar|liga(?:r)?\s+(?:pra|para)\s+mim|por\s+telefone|por\s+voz|uma\s+ligacao)\b/u,
+  // "Conversar pessoalmente com alguém da equipe", "resolver isso com alguém daí", "conversar com quem decide". O cliente
+  // que "vai conversar com quem decide" ou com "o pessoal aqui de casa" fala da família: não é pedido de pessoa.
+  /(?<!\b(?:vou|vamos|irei|iremos|deixa\s+eu)\s+)\b(?:falar|conversar|tratar|resolver)\s+(?:(?:isso|isto|tudo)\s+)?(?:(?:pessoalmente|direto|diretamente|ao\s+vivo|cara\s+a\s+cara)\s+)?com\s+(?:alguem|algu\w+\s+(?:de\s+voces|de\s+vcs|dai|da\s+equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|quem\s+(?:decide|resolve|manda|cuida|pode\s+(?:resolver|decidir|autorizar|liberar)))\b(?!\s+(?:(?:aqui|la)\s+)?em\s+casa)/u,
+  // "Consegue me passar pra ela?", "me passa pra quem resolve": com o "me" (sem ele, "vou passar pra ele os valores" é o
+  // cliente repassando a informação em casa).
+  /\bme\s+(?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|encaminhar)\s+(?:pra|para|pro)\s+(?:ela|ele|quem\s+(?:resolve|decide|manda|cuida|pode))\b/u,
+  // "Pedir pro pessoal do comercial me chamar no zap": pedido de contato de alguém da equipe.
+  /\bpedir\s+(?:pra|pro|para|pros|pras)\s+(?:(?:o|a|os|as)\s+)?(?:alguem|pessoal|equipe|comercial|gerente|gerencia|responsavel|dono|dona|vendedor\w*|atendente\w*|consultor\w*|moca|moco|recepcao)\b(?:\s+\S+){0,5}?\s+me\s+(?:ligar|chamar|retornar|responder|atender|contatar|procurar)\b/u,
+  // "Não quero falar com robô", "cansei de conversar com máquina".
+  /\b(?:nao\s+quero|chega\s+de|cansei\s+de|nao\s+aguento\s+(?:mais\s+)?|odeio)\s*(?:falar|conversar|ficar\s+falando|ficar\s+conversando)\s+com\s+(?:robo|bot|maquina|computador|sistema|ia|inteligencia\s+artificial|atendimento\s+automatico|mensagem\s+automatica)\b/u,
 ];
 /**
  * Comando sem modelo. PARAR só quando o pedido de parar é INEQUÍVOCO (opt-out.ts): bloqueia de vez na recepção e no
