@@ -425,7 +425,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // "o dia da minha festa já tá ocupado?" é festa marcada).
   ['DISPONIBILIDADE', /\b(da pra fazer (no |o |em )?(dia|sabado|domingo|\d)|disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|livres?|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data)|(?<!\b(?:minha|nossa|meu|nosso)\b[^.?!]{0,30})(dia|data|sabado|domingo|sexta|feriado|horario|turno|\d{1,2})\b(?![^.?!]{0,30}\b(?:minha|nossa|meu|nosso)\b)[^.?!]{0,30}\b(ja )?(ta|esta|estao|tao|foi|foram|estiver) (tomad|ocupad|lotad|preenchid)\w*|(tomad|ocupad|lotad|preenchid)\w* (o|a|esse|essa|este|esta) (dia|data|sabado|domingo|horario))\b/],
   // "Serve pra 90?", "e pra 90 serve?": a faixa de convidados do pacote.
-  ['PACOTES', /\b((?:vai|vao) ate \d+ (?:pessoas|convidados)|pacotes?|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|quantas pessoas|quantos convidados|ate quantos|ate quantas|capacidade|quantas horas|duracao|quanto tempo (dura|de festa)|dura quanto|(e|eh|sao) de \d+ horas|diferenca (entre|dele|dela|desse|dessa|deste|desta|d[oa]s?|pr[oa]|com|de um)|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa|o que muda|oq muda|oque muda|qual (compensa|vale (mais )?a pena|e melhor|seria melhor)|(voces|vcs) (recomendam|indicam|sugerem)|recomenda\w* (pra|para)|qual pacote|diferenca d[oa]|compensa (pagar )?mais|dura\w* (ate )?(\d+|uma|duas|tres|quatro|cinco|seis) horas|(fazem|faz|realizam|realiza|atendem|atende)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|serve(m)? (pra|para) (ate )?(\d+|quantas|quantos)(?! ?(h\b|hrs?\b|horas|anos|dias|reais|mil))|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem|atende|atendem))\b/],
+  ['PACOTES', /\b((?:e|eh|sao|tem|vai ser|sera|dura|duram) (?:de )?(?:\d+|uma|duas|tres|quatro|cinco|seis) horas|dura\w* (?:mais|menos)|(?:vai|vao) ate \d+ (?:pessoas|convidados)|pacotes?|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|quantas pessoas|quantos convidados|ate quantos|ate quantas|capacidade|quantas horas|duracao|quanto tempo (dura|de festa)|dura quanto|(e|eh|sao) de \d+ horas|diferenca (entre|dele|dela|desse|dessa|deste|desta|d[oa]s?|pr[oa]|com|de um)|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa|o que muda|oq muda|oque muda|qual (compensa|vale (mais )?a pena|e melhor|seria melhor)|(voces|vcs) (recomendam|indicam|sugerem)|recomenda\w* (pra|para)|qual pacote|diferenca d[oa]|compensa (pagar )?mais|dura\w* (ate )?(\d+|uma|duas|tres|quatro|cinco|seis) horas|(fazem|faz|realizam|realiza|atendem|atende)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|serve(m)? (pra|para) (ate )?(\d+|quantas|quantos)(?! ?(h\b|hrs?\b|horas|anos|dias|reais|mil))|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem|atende|atendem))\b/],
   // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio; "se o buffet não puder fazer a
   // festa": a empresa. Também "o que tem pra comer?" e "quais salgadinhos?" (não "achei salgadinho o valor", nem os
   // docinhos que o cliente quer levar: item de fora).
@@ -439,6 +439,9 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
   ['CONTRATAR', new RegExp([
+    // condicional à vaga ("o dia 14 ainda tá livre? se tiver já quero garantir"); "quero garantir" no fim da frase
+    String.raw`\bse (tiver|estiver|der|houver|tiver vaga|estiver livre|tiver disponivel|estiver disponivel)\b[^.?!]{0,30}\b(ja )?(quero|vou|vamos|queremos|pode|podem|ja pode) (ja )?(garantir|reservar|re[sz]ervar|fechar|segurar|marcar|bloquear|separar)\b`,
+    String.raw`\b(ja )?(quero|vou|vamos|queremos) (ja )?(garantir|segurar|bloquear)\s*([.!?,]|$)`,
     String.raw`\b(quero fechar|vou fechar|fechar a festa|fechar o (pacote|essencial|completa|completo|premium)|bora fechar|vamos fechar|quero contratar|contratar (a festa|o pacote|com voces|com vcs)|quero reservar|reservar (a data|o dia|a festa|esse dia|essa data)|pode reservar|como reservo|garantir a data|garanto a data|como (faco|eu faco|faz) (pra|para) (fechar|reservar|contratar|garantir)|quero agendar(?![^.?!]{0,25}\b(visita\w*|conhecer|degustac\w*|reuniao|ligacao|conversa\w*))|fico com (o|a|esse|essa)|vou querer (esse|essa|o|a)|(bloquear|segurar|separar|guardar) (o dia|a data|esse dia|essa data|o sabado|o domingo|dia \d+|pra mim)|reservar (pra mim|o sabado|o domingo)|vai ser com (voces|vcs)|ja decidi|fechado com (voces|vcs)|quero (essa|esta) data|confirm(e|a|ar|em) (a |essa |esta )?reserva|(ja )?(reserva|reserve|reservem|segura|segure|bloqueia|bloqueie|garante|garanta|separa|separe) (pra mim|para mim|a data|o dia|essa data|esse dia)|(eu )?(fecho|fechamos|fecharia|fechava|assino|assinaria) (agora|hoje|hj|ja|na hora|o pacote|a festa|com voces|com vcs|o |a )|(efetuar|fazer|realizar)( a| uma)? reserva|(gostaria de|queria|desejo|preciso) (reservar|fechar|contratar)|(quero|queria|vou|vamos|preciso|gostaria de) (garantir|segurar|bloquear|separar|guardar) ((o |a |esse |essa |este |esta |(a |o )?(minha|nossa|meu|nosso) )(dia|data|sabado|domingo|sexta|feriado|horario|almoco|noite|turno|periodo|fim de semana|proxim\w*|mes|unidade|salao|espaco|festa|pacote|vaga|reserva|essencial|completa|completo|premium|\d+)|dia|data|\d+)|(segurar|segura|segure|bloquear|bloqueia|bloqueie|separar|separa|separe|guardar|guarda|guarde|reservar|reserva|reserve)( pra mim| para mim)? (esse|este|essa|esta|aquele|aquela|o proximo|a proxima) (sabado|domingo|sexta|dia|data|horario|feriado|fim de semana))\b`,
     // pedido de reservar, com ou sem erro de digitação ("consegue resevar o premium?", "quero rezervar o dia 28");
     // "com quanto tempo de antecedência dá pra reservar?" é dúvida de prazo
@@ -780,7 +783,8 @@ export function pedeIntencao(texto: string, tipo: TipoIntencao) {
 }
 function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
   // Grafia de conversa: "fexar", "fexo" = fechar.
-  const t = texto.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1');
+  // "Mesa do bolo", "mesa de doces", "mesa do parabéns": a mesa temática da decoração, não pedido de bolo ou doce.
+  const t = texto.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1').replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
   const achadas: { pos: number; i: Intencao }[] = [];
   // Item/fornecedor de fora: o "bolo" de "levar o bolo da minha tia" não é pergunta do cardápio.
   const externo = EXTERNO.exec(t);
@@ -908,6 +912,8 @@ function comSemFonteDeclarado(texto: string, catalogos: Catalogos, lista: string
   const assunto = SEM_FONTE_CONHECIDO.exec(semAcento(texto))?.[0];
   return assunto && !catalogos.perguntas.some((p) => limpo(`${p.pergunta} ${p.resposta}`).includes(limpo(assunto))) ? [texto.trim().slice(0, 120)] : lista;
 }
+/** Atributo pedido de um pacote ou unidade (horas, o que inclui, o que vem, capacidade, quanto, qual). */
+const ATRIBUTO_PERGUNTADO = /\b(horas?|dura\w*|inclui\w*|inclus\w*|incluid\w*|vem|vao|tem|cabe\w*|comporta\w*|serve\w*|quantos?|quantas?|qual|quais|como e|e de|e com|tamanho|metros?|andar|terreo)\b/;
 /** A pergunta é atendida por alguma regra (assunto, FAQ, dado da festa, pessoa, alergia ou sinal de cuidado)? */
 function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   const semFonte = SEM_FONTE_CONHECIDO.exec(semAcento(segmento))?.[0]; if (semFonte && !catalogos.perguntas.some((p) => limpo(`${p.pergunta} ${p.resposta}`).includes(limpo(semFonte)))) return false; // [fora-escopo] "fazem casamento?", "tem manobrista?": sem fonte, salvo pergunta frequente publicada sobre o assunto
@@ -927,7 +933,11 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   if (SINONIMOS_FAQ.some(([assunto, vocabulario, complemento]) => catalogos.perguntas.some((p) => assunto.test(semAcento(p.pergunta))) && vocabulario.test(m) && complemento.test(t))) return true;
   const s = sinaisLocais(segmento);
   if (s.instrucao || s.reclamacao || s.pagamentoAcao || REENVIAR.test(t)) return true;
-  return !!extrairData(segmento, catalogos.hoje) || extrairConvidados(segmento) !== null || !!extrairTurno(segmento, catalogos.turnos) || catalogos.pacotes.some((p) => pacoteCitado(segmento, p)) || catalogos.unidades.some((u) => citado(segmento, u.nome));
+  if (extrairData(segmento, catalogos.hoje) || extrairConvidados(segmento) !== null || extrairTurno(segmento, catalogos.turnos)) return true;
+  // Só o nome do pacote/unidade cobre a pergunta quando ela não pede um atributo dele ("e o premium?" cobre; "a premium é
+  // 5 horas mesmo?" sem regra de duração não cobre).
+  const nome = catalogos.pacotes.some((p) => pacoteCitado(segmento, p)) || catalogos.unidades.some((u) => citado(segmento, u.nome));
+  return nome && (!ATRIBUTO_PERGUNTADO.test(t) || intencoesPorRegras(semAcento(mensagem)).some((x) => x.i.tipo === 'PACOTES' || x.i.tipo === 'CARDAPIO'));
 }
 /**
  * Perguntas que nenhuma fonte responde ("tem wi-fi?", "fazem casamento?", "posso contratar fotógrafo por fora?"):
@@ -1079,6 +1089,10 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     : ultimo === 'PACOTES' && entidades.convidados !== null && /\b(tem algum|algum (pacote|serve|comporta|cabe)|serve|servem|cabe|cabem|comporta)\b/.test(t) ? 'PACOTES'
     : precoRecente && entidades.convidados !== null ? 'PRECOS' : null;
   if (!intencoes.length && temDado && segue && semCuidado) intencoes.push({ tipo: segue, trecho: texto.trim().slice(0, 300), continuacao: true });
+  // "O pdf não abriu, manda de novo? e a premium é 5 horas?": o reenvio é do material do assunto anterior (tabela, cardápio,
+  // endereço, decoração), mesmo com outro assunto na mensagem.
+  if (REENVIAR.test(t) && !NAO_REENVIAR.test(t) && ultimo && ['PRECOS', 'CARDAPIO', 'LOCALIZACAO', 'DECORACAO'].includes(ultimo) && !intencoes.some((i) => i.tipo === ultimo) && semCuidado)
+    intencoes.push({ tipo: ultimo, trecho: texto.trim().slice(0, 300), continuacao: true });
   // "E num dia de semana?" depois de um preço: outro dia sem dizer qual — continua o preço (e pergunta a data). Depois de
   // uma consulta de agenda ("e se fosse num domingo?"), continua a agenda, que também pergunta qual data.
   const seguirOutroDia = segue === 'DISPONIBILIDADE' ? 'DISPONIBILIDADE' : segue === 'PRECOS' || precoRecente ? 'PRECOS' : null;

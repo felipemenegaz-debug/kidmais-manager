@@ -872,3 +872,47 @@ test('rodada 9 — horário em outras palavras, "pode parar de mandar o pdf" com
   const cap = (await conversa(['quais pacotes vocês têm?', 'e pra cento e sessenta pessoas, tem algum?'])).ultima;
   assert.match(texto(cap), /Para 160 convidados, nenhum pacote cadastrado comporta/);
 });
+
+// ---------------------------------------------------------------- rodada 10
+test('rodada 10 — duração pelo cadastro (sim/não com a fonte do pacote); atributo sem regra vai para a equipe, nunca fato inventado nem silêncio', async () => {
+  const sim = (await conversa(['o premium é de cinco horas mesmo?'])).ultima;
+  assert.match(texto(sim), /^(Sim|Não): o Premium tem \d+ horas de festa\./);
+  assert.ok(sim.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PACOTE')));
+  assert.match(texto((await conversa(['a essencial dura 9 horas né?'])).ultima), /^Não: o Essencial tem \d+ horas de festa\./);
+  // Atributo que nenhuma regra responde: a equipe responde essa parte (nada é afirmado sem fonte).
+  const terreo = (await conversa(['o salão da asa sul é térreo?'])).ultima;
+  assert.ok(terreo.passagem?.motivos.includes('INFORMACAO_INDISPONIVEL'), `${terreo.passagem?.motivos}`);
+  assert.doesNotMatch(texto(terreo), /\b(sim|não),? (é|fica)/i);
+});
+
+test('rodada 10 — preço com a capacidade oficial dos pacotes (sem pacote escolhido)', async () => {
+  const acima = (await conversa(['quanto sai uma festa pra 220 pessoas?'])).ultima;
+  assert.match(texto(acima), /Para 220 convidados, nenhum pacote cadastrado comporta: o maior, o Premium, vai até 150\./);
+  assert.equal(acima.passagem, null);
+  const dentro = (await conversa(['quanto fica pra 120 convidados?'])).ultima;
+  assert.match(texto(dentro), /Para 120 convidados: o Premium \(/);
+  assert.ok(dentro.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PACOTE')));
+});
+
+test('rodada 10 — contratação condicional vai para a coleta (nunca confirma); só pergunta de vaga continua consulta', async () => {
+  for (const t of ['tem o dia 20/11/2026 à noite? se estiver livre pode reservar pra mim', 'se der o sábado que vem eu já quero segurar', 'ok, se tiver, já quero garantir'])
+    assert.ok(entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+  for (const t of ['se tiver vaga dia 20/11/2026 eu te aviso depois', 'tem o dia 20/11/2026 livre?'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+  const r = (await conversa(['tem o dia 20/11/2026 à noite? se estiver livre pode reservar pra mim'])).ultima;
+  assert.doesNotMatch(texto(r), /reservad[oa] para você|está reservad|confirmad[oa] para/i);
+});
+
+test('rodada 10 — decoração especial: "mesa do bolo"/"parede de balões" é decoração (texto aprovado + cláusula dos balões), sem item incluído prometido', async () => {
+  const r = (await conversa(['quero uma parede de balões atrás da mesa do bolo, quantos balões vêm?'])).ultima;
+  assert.equal(r.passagem, null);
+  assert.match(texto(r), /Cláusula 17/);
+  assert.doesNotMatch(texto(r), /buffet cadastrado|incluso|inclusa|inclui/i);
+  assert.ok(!entenderPorRegras('a mesa de doces é bem decorada?', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'));
+});
+
+test('rodada 10 — "o pdf não abriu, manda de novo?" junto de outra pergunta reenvia o material do assunto anterior e responde a outra', async () => {
+  const c = await conversa(['quanto custa uma festa aí?', 'o pdf não abriu, manda de novo? e a premium é 5 horas mesmo?']);
+  assert.ok(c.ultima.saidas.some((s) => s.anexo), 'tabela reenviada');
+  assert.match(texto(c.ultima), /o Premium tem \d+ horas de festa/);
+});

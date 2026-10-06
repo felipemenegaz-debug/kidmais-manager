@@ -96,8 +96,17 @@ const VALOR_EXATO = /\b(valor (fechado|exato|certinho|final)|preco (fechado|exat
 async function capacidade(e: Estado) {
   const codigo = e.entendimento.entidades.pacotes.length === 1 ? e.entendimento.entidades.pacotes[0] : e.ctx.pacote;
   const n = e.ctx.convidados;
-  if (!codigo || !n) return;
+  if (!n) return;
   const todos = await e.fontes.pacotes();
+  if (!codigo) {
+    // "Quanto fica pra 200 pessoas?": a faixa cadastrada de cada pacote diz quais comportam.
+    const cabem = todos.filter((x) => (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
+    const maior = [...todos].filter((x) => x.convidadosMaximos).sort((a, b) => b.convidadosMaximos! - a.convidadosMaximos!)[0];
+    if (!cabem.length && !maior) return;
+    dizer(e, cabem.length ? `Para ${n} convidados: ${lista(cabem.map((x) => `o ${x.nome} (${x.convidadosMinimos ? `${x.convidadosMinimos} a ` : 'até '}${x.convidadosMaximos})`))}.`
+      : `Para ${n} convidados, nenhum pacote cadastrado comporta: o maior, o ${maior.nome}, vai até ${maior.convidadosMaximos}.`, (cabem.length ? cabem : [maior]).map((x) => ({ tipo: 'PACOTE', codigo: x.codigo, id: x.id } as Fonte)));
+    return;
+  }
   const p = todos.find((x) => x.codigo === codigo);
   if (!p?.convidadosMaximos || n <= p.convidadosMaximos) return;
   const cabem = todos.filter((x) => (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
@@ -263,6 +272,12 @@ async function pacotes(e: Estado) {
     dizer(e, cabem.length ? `Para ${n} convidados: ${lista(cabem.map((p) => `o ${p.nome} (${p.convidadosMinimos ? `${p.convidadosMinimos} a ` : 'até '}${p.convidadosMaximos})`))}.`
       : `Para ${n} convidados, nenhum pacote cadastrado comporta${maior ? `: o maior, o ${maior.nome}, vai até ${maior.convidadosMaximos}` : ''}.`, (cabem.length ? cabem : maior ? [maior] : []).map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
   }
+  const horasPedidas = /\b(\d+|uma|duas|tres|quatro|cinco|seis) horas\b/.exec(semAcento(e.texto));
+  if (unico?.duracaoMinutos && horasPedidas && !CABE.test(semAcento(e.texto))) {
+    const pedidas = Number(horasPedidas[1]) || ({ uma: 1, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6 } as Record<string, number>)[horasPedidas[1]];
+    const reais = unico.duracaoMinutos / 60;
+    dizer(e, `${pedidas === reais ? 'Sim' : 'Não'}: o ${unico.nome} tem ${reais % 1 === 0 ? reais : unico.duracaoMinutos + ' minutos'}${reais % 1 === 0 ? ' horas' : ''} de festa.`, [{ tipo: 'PACOTE', codigo: unico.codigo, id: unico.id }]);
+  }
   const linhas: string[] = [];
   const fontes: Fonte[] = [];
   const composicoes = new Map<string, Composicao | null>();
@@ -341,7 +356,7 @@ async function cardapio(e: Estado) {
   // "tirar o bolo do pacote" é negociação (a equipe já recebe).
   const familias = [/\bbolos?\b/, /\b(?:mesas? de doces|algodao doce|doces?|docinhos?|brigadeiros?|beijinhos?|sobremesas?|cupcakes?|bem casados?)\b/, /\b(?:bebidas?(?! alcool)|refri\w*|sucos?|agua de coco)\b/];
   const cadastrado = (nome: string) => { const n = semAcento(nome); return doBuffet.some((x) => x.startsWith(n.slice(0, 4))) || familias.some((re) => re.test(n) && doBuffet.some((x) => re.test(x))); };
-  let t = semAcento(e.texto);
+  let t = semAcento(e.texto).replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
   for (const i of e.entendimento.intencoes) if (i.tipo === 'EXTERNO') t = t.replace(semAcento(i.trecho), ' ');
   // Prato pedido que não está no catálogo ("tem cachorro-quente no cardápio?", "coxinha, kibe e empadinha"): não é
   // suposto; a equipe confirma. Os pratos cadastrados citados junto são respondidos antes.
