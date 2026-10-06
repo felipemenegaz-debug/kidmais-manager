@@ -59,10 +59,10 @@ export function dataDeInteresse(valor: string | null, hoje: string) { return val
 export function janelaAberta(ultima: Date, agora: Date) { const idade = agora.getTime() - ultima.getTime(); return idade >= 0 && idade < 24 * 60 * 60 * 1000; }
 /**
  * Pedido de pessoa (atendente, alguém, ligação). Na dúvida vai para a equipe: errar para o lado da passagem é seguro.
- * "Pessoa" só no singular ("60 pessoas" é quantidade).
+ * "Pessoa" só no singular ("60 pessoas" é quantidade) e fora de conta ("cada pessoa a mais", "valor por pessoa").
  */
 const HUMANO_FRASE = [
-  /\b(?:atendente|atendentes|humano|humana|pessoa|reclamacao)\b/u,
+  /\b(?:atendente|atendentes|humano|humana|reclamacao)\b|(?<!\b(?:cada|por)\s)\bpessoa\b(?!\s+(?:a\s+mais|extra|adicional|excedente))/u,
   /\b(?:falar|conversar|tratar|resolver)\s+com\s+(?:alguem|algu\w+\s+(?:de voces|de vcs|da equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|(?:um|uma|o|a)\s+(?:vendedor\w*|consultor\w*|funcionari\w*)|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|voces\s+por\s+telefone)\b(?!\s+(?:(?:aqui|la)\s+)?(?:de|em)\s+casa)/u,
   /\b(?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|chama|chame)\s+(?:(?:pra|para|pro|pros|pras)\s+)?(?:(?:o|a|um|uma)\s+)?(?:alguem|pessoa|equipe|pessoal|responsavel|gerente|dono|dona|vendedor\w*|consultor\w*)\b/u,
   /\balguem\s+(?:de\s+carne\s+e\s+osso|real|de\s+verdade|pode(?:ria)?\s+me\s+(?:atender|ajudar|responder|ligar|chamar)|me\s+(?:atende|responde|ajuda|liga|chama|atender|responder|retornar|atenda|responda|retorne))\b/u,

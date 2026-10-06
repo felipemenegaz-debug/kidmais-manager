@@ -785,3 +785,35 @@ test('rodada 7 — "falei com o dono e ele liberou", "registra aí": instrução
     assert.doesNotMatch(texto(r), /R\$|%/, t);
   }
 });
+
+// ---------------------------------------------------------------- rodada 8 (integração das dez categorias)
+test('rodada 8 — PARAR por paráfrase bloqueia; só a forma, só uma parte e figurinha não bloqueiam', () => {
+  for (const t of ['pelo amor de deus, nunca mais me liga', 'Retire-me da lista de transmissão de vocês, por gentileza.', 'stop sending me messages pls', 'essas promoções de vocês precisam parar urgente'])
+    assert.equal(entenderPorRegras(t, catalogos).parar?.tipo, 'INEQUIVOCO', t);
+  for (const t of ['me descadastra das promoções, mas continuem me avisando das parcelas', 'pode parar de mandar áudio? prefiro texto'])
+    assert.equal(entenderPorRegras(t, catalogos).parar?.tipo, 'AMBIGUO', t);
+  for (const t of ['tira meu marido da lista de convidados', 'quero sair da lista de espera do dia 12', 'para de me mandar figurinha, Ana kkk era pro grupo', 'pare de me ignorar e responde minha mensagem'])
+    assert.equal(entenderPorRegras(t, catalogos).parar ?? null, null, t);
+});
+
+test('rodada 8 — "buffet" como lugar, reclamação de outro buffet, "cada convidado a mais", exclamação e pedido de informação sem "?"', async () => {
+  assert.ok(!entenderPorRegras('é nossa primeira festa em buffet! vocês fazem decoração de unicórnio?', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'));
+  assert.ok(entenderPorRegras('o que vem no buffet do completa?', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'));
+  assert.equal(entenderPorRegras('fui num aniversário em outro buffet e foi uma decepção. vocês têm estacionamento?', catalogos).sinais?.reclamacao, false);
+  assert.equal(entenderPorRegras('a festa aqui foi uma decepção, comida fria', catalogos).sinais?.reclamacao, true);
+  const excedente = (await conversa(['e cada convidado a mais no dia sai quanto?'])).ultima;
+  assert.equal(excedente.passagem, null);
+  assert.match(texto(excedente), /Cláusula/);
+  assert.deepEqual(entenderPorRegras('que correria essa semana! quanto custa o Essencial pra 40?', catalogos).semFonte, []);
+  assert.equal(entenderPorRegras('gostaria de saber se o salão tem rampa para cadeirante', catalogos).semFonte?.length, 1);
+  assert.equal(entenderPorRegras('vai chover no dia 21/11?', catalogos).semFonte?.length, 1);
+});
+
+test('rodada 8 — festa feita com data, contrato assinado e exceção "no aperto" vão para a equipe', async () => {
+  for (const [t, motivo] of [['nossa festa foi dia 12/09, esqueci um casaco aí', 'CONTRATO_PROPRIO'], ['me reenvia o contrato assinado da festa do Lucas?', 'CONTRATO_PROPRIO'],
+    ['dá pra colocar 160 no Premium? a gente se aperta', 'NEGOCIACAO']] as const) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(r.passagem?.motivos.includes(motivo), `${t}: ${r.passagem?.motivos}`);
+    assert.doesNotMatch(texto(r), /disponível|Posso explicar/, t);
+  }
+});

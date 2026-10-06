@@ -94,8 +94,9 @@ const OBJETO = new RegExp([
   String.raw`^(?:\s*(?:${ARTIGO}|pra|pro|para|pros|pras|ao|aos|de|do|da|dos|das|em|por|no|na|com|meu|minha|meus|minhas|nosso|nossa|seu|sua|mensage\w*|msg\w*|nada|coisa\w*|ligac\w*)\b)*\s*(?:audio\w*|voz|figurinha\w*|sticker\w*|${TERCEIRO})\b`,
   String.raw`^(?:\s+d[eao] (?:telefone|celular|contato|whats\w*))?\s+(?:de (?:parabens|aniversario|boas vindas|agradecimento|carinho|feliz)|(?:no|na|nos|nas|do|da|dos|das) (?:bolo|telao|convite\w*|painel|lembranc\w*|topo|camis\w*|cart[ao]\w*|placa|faixa|tag\w*|caneca\w*|mural))\b`,
 ].join('|'));
-/** Parar só a forma ("pode parar de mandar áudio?", "não me manda áudio, só texto"): quer continuar o contato. */
-const FORMA = new RegExp(String.raw`\b(?:${PARE} (?:de|d|com)|deixa de|deixe de|deixem de|chega de|(?:nao|num|nem) (?:me )?(?:manda|mande|mandem|envia|envie|enviem|mandar|enviar)(?: mais)?)(?: (?:me|mais|ess[ea]s?|os|as|tanto|tanta|tantos|tantas|mandar|enviar|ficar|mandando|enviando))* (?:audio\w*|mensage\w* de (?:voz|audio)|voz|figurinha\w*|sticker\w*)\b`);
+/** Parar só a forma ("pode parar de mandar áudio?", "não me manda áudio, só texto"): quer continuar o contato. Figurinha
+ * e sticker o atendimento nunca manda ("para de me mandar figurinha, Joana… era pro grupo"): nem isso é parar. */
+const FORMA = new RegExp(String.raw`\b(?:${PARE} (?:de|d|com)|deixa de|deixe de|deixem de|chega de|(?:nao|num|nem) (?:me )?(?:manda|mande|mandem|envia|envie|enviem|mandar|enviar)(?: mais)?)(?: (?:me|mais|ess[ea]s?|os|as|tanto|tanta|tantos|tantas|mandar|enviar|ficar|mandando|enviando))* (?:audio\w*|mensage\w* de (?:voz|audio)|voz)\b`);
 
 function casa(texto: string, padrao: RegExp) {
   for (const m of texto.matchAll(padrao)) {

@@ -111,7 +111,8 @@ const ORCAMENTO = /\b(orcamento|cotacao)\b/;
 async function precos(e: Estado) {
   // "E num dia de semana sai mais barato?" com uma data na conversa: pergunta qual data (recalcular a mesma não responde);
   // a data anterior fica na memória para a comparação quando a nova chegar.
-  if (e.entendimento.outraData && e.ctx.data) { dizer(e, 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.'); perguntar(e, 'data', 'PRECOS'); return; }
+  const outraTambem = !!e.entendimento.outraData && !!e.entendimento.entidades.data;
+  if (e.entendimento.outraData && e.ctx.data && !outraTambem) { dizer(e, 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.'); perguntar(e, 'data', 'PRECOS'); return; }
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   // "Não manda o PDF de novo, só me fala quanto fica": o valor calculado (ou o que falta para ele), sem material.
   if (e.entendimento.semMaterial) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
@@ -130,7 +131,10 @@ async function precos(e: Estado) {
   // 17 de outubro" quando faltavam a data e o período): pede o que ainda falta para o valor exato.
   const perguntados = e.ctx.pendente?.para === 'PRECOS' && !e.ctx.pendente.opcional ? e.ctx.pendente.campos : [];
   const emParte = !pedeIntencao(e.texto, 'PRECOS') && perguntados.some((c) => e.ctx[c] === null || e.ctx[c] === undefined);
-  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte), undefined, 'PRECOS');
+  // Dois pacotes citados ("a diferença de preço entre o Completa e o Premium pra 90, dia 19/12 às 17h"): calcula os dois.
+  const dois = e.entendimento.entidades.pacotes.length >= 2 ? e.entendimento.entidades.pacotes.slice(0, 2) : undefined;
+  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte || !!e.entendimento.outraData), dois, 'PRECOS');
+  if (outraTambem) { dizer(e, 'Para comparar com outra data, me diga qual (dia e mês): o valor é calculado pela tabela para cada data e período.'); perguntar(e, 'data', 'PRECOS'); }
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -181,6 +185,10 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
   }
 }
 async function localizacao(e: Estado) {
+  if (/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b/.test(semAcento(e.texto)) && !e.ctx.unidade) {
+    const todas = await e.fontes.prontasAutorizadas('LOCALIZACAO');
+    if (todas.length) { for (const p of todas.slice(0, 3)) usarMaterial(e, p); return; }
+  }
   const { itens, faltaUnidade } = await materiais(e, 'LOCALIZACAO', 'LOCALIZACAO');
   if (faltaUnidade) return;
   if (!itens.length) { dizer(e, 'Ainda não tenho o endereço cadastrado para enviar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
@@ -190,7 +198,7 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
   if (!e.ctx.data) { perguntar(e, 'data', para); return null; }
   // "E se fosse num domingo?" depois de consultar uma data: outro dia sem dizer qual. Consultar a mesma data não responde;
   // pergunta qual (a data anterior fica na memória até a nova chegar).
-  if (e.entendimento.outraData && para === 'DISPONIBILIDADE') { dizer(e, 'A agenda é consultada por data: me diga qual data (dia e mês) você quer ver.'); perguntar(e, 'data', para); return null; }
+  if (e.entendimento.outraData && para === 'DISPONIBILIDADE' && !e.entendimento.entidades.data) { dizer(e, 'A agenda é consultada por data: me diga qual data (dia e mês) você quer ver.'); perguntar(e, 'data', para); return null; }
   if ((e.catalogos.unidadesAgenda ?? []).length > 1 && !e.ctx.unidade) { perguntar(e, 'unidade', para); return null; }
   let periodos: PeriodoAgenda[], escopo: EscopoAgendaConsultado;
   const consultadoEm = new Date().toISOString();
@@ -277,7 +285,7 @@ async function pacotes(e: Estado) {
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
 /** "Cabe 150 pessoas?", "e pra 90 serve?" */
-const CABE = /\b(cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
+const CABE = /\b(vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
 /** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
 function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
   const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
