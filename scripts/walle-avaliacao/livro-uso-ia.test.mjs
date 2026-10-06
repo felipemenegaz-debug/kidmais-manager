@@ -3,7 +3,7 @@
 //   node --test scripts/walle-avaliacao/livro-uso-ia.test.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -12,9 +12,44 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const pasta = mkdtempSync(path.join(tmpdir(), 'walle-livro-'));
 process.env.KIDMAIS_WALLE_LIVRO_USO = path.join(pasta, 'livro.jsonl');
+// Livros antigos do AppData isolados nesta pasta (o teste não depende do que existe na máquina).
+const antigo = path.join(pasta, 'appdata-antigo', 'livro.jsonl');
+process.env.KIDMAIS_WALLE_LIVRO_LEGADO = antigo;
 const livro = await import('./livro-uso-ia.mjs');
 const linhas = () => readFileSync(process.env.KIDMAIS_WALLE_LIVRO_USO, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 test.after(() => rmSync(pasta, { recursive: true, force: true }));
+
+test('sem livro criado ou migrado, nada é reservado nem gravado (o livro nunca nasce vazio por engano)', () => {
+  assert.equal(livro.reservar({ consumidor: 'teste', tokens: 10, usd: 0.0001 }).ok, false);
+  assert.equal(livro.abrirCota({ consumidor: 'demo-teste', tokens: 10, usd: 0.0001 }).ok, false);
+  assert.throws(() => livro.observar({ origem: 'x', tokens: 0, usd: 0 }), /LIVRO_USO_AUSENTE/);
+  assert.throws(() => livro.exigirLivro(), /LIVRO_USO_AUSENTE/);
+});
+
+test('migração: o livro único nasce da união dos livros antigos (sem repetir linha) e só uma vez', () => {
+  const a = path.join(pasta, 'a.jsonl'), b = path.join(pasta, 'b.jsonl');
+  const comum = { em: '2030-01-01T10:00:00.000Z', evento: 'saldo-inicial', dia: '2030-01-01', origem: 'x', tokens: 100, usd: 0.0001 };
+  writeFileSync(a, [comum, { em: '2030-01-01T09:00:00.000Z', evento: 'observado', dia: '2030-01-01', origem: 'demo', tokens: 0, usd: 0 }].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  writeFileSync(b, [comum, { em: '2030-01-01T11:00:00.000Z', evento: 'reserva', id: 'r1', dia: '2030-01-01', consumidor: 'avaliador', tokens: 5000, usd: 0.0007 }].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const r = livro.migrar([a, b], 'teste');
+  assert.deepEqual(r.origens.map((o) => [o.linhas, o.novas]), [[2, 2], [2, 1]]);
+  assert.deepEqual(linhas().map((l) => l.evento), ['criacao', 'observado', 'saldo-inicial', 'reserva']);
+  assert.throws(() => livro.migrar([a], 'de novo'), /LIVRO_USO_JA_EXISTE/);
+  assert.equal(livro.consumoDoDia('2030-01-01').tokens, 5100, 'reserva aberta conta pelo máximo');
+  livro.fecharPeloMaximo('r1', 'rodada interrompida');
+  assert.equal(livro.consumoDoDia('2030-01-01').tokens, 5100);
+  assert.equal(livro.consumoDoDia('2030-01-01').emAberto.length, 0);
+  assert.throws(() => livro.fecharPeloMaximo('r1'), /RESERVA_JA_FECHADA/);
+});
+
+test('livro antigo do AppData voltando a ser usado: nada é reservado até migrar', () => {
+  mkdirSync(path.dirname(antigo), { recursive: true });
+  writeFileSync(antigo, '{}\n');
+  assert.throws(() => livro.exigirLivro(), /LIVRO_USO_ANTIGO_EM_USO/);
+  assert.equal(livro.reservar({ consumidor: 'teste', tokens: 10, usd: 0.0001, dia: '2030-01-05' }).ok, false);
+  rmSync(antigo);
+  assert.doesNotThrow(() => livro.exigirLivro());
+});
 
 test('reserva fecha pelo real; recusa o que passaria do teto; chamada no ar conta pelo máximo; saldo semeado uma vez', () => {
   const dia = '2030-01-02';

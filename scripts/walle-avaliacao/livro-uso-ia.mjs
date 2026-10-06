@@ -13,12 +13,19 @@
 // Consumo do dia = saldos + observados + fechados (pelo real) + abertos (pelo máximo). Reserva ou cota que passaria do
 // teto é recusada. O teto vem do que foi autorizado (TETO) e só pode ser REDUZIDO por quem chama.
 //
+// LOCAL: `%USERPROFILE%\.kidmais-walle\uso-ia\livro.jsonl`, FORA do AppData. O app Claude é empacotado (MSIX) e o
+// Windows redireciona o que os processos dele gravam em AppData\Local para uma pasta privada do pacote: em 05/10 o livro
+// em AppData ficou dividido em dois (o do app e o do terminal do usuário) e o teto do dia não foi somado. Sem livro
+// criado/migrado, ou com um livro antigo do AppData voltando a ser usado, nada é reservado (exigirLivro).
+//
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs estado [--dia AAAA-MM-DD]
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs semear --dia D --origem O --tokens N --usd X --nota "..."
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs abrir-cota --consumidor C --tokens N --usd X [--descricao "..."]
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs fechar-cota --id ID --tokens N --usd X [--nota "..."]
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs observar --origem O --tokens N --usd X [--nota "..."]
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+//   node scripts/walle-avaliacao/livro-uso-ia.mjs migrar --de ARQ [--de ARQ…] [--nota "..."]   (união dos livros antigos)
+//   node scripts/walle-avaliacao/livro-uso-ia.mjs fechar-reserva --id ID --nota "..."            (pelo máximo reservado)
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -27,9 +34,30 @@ import { fileURLToPath } from 'node:url';
 /** Teto AUTORIZADO por dia para todo o uso real do Wall-e (empresa sintética, capacidade whatsapp_atendimento). */
 export const TETO = Object.freeze({ tokens: 300000, usd: 0.20 });
 export const diaOperacao = (d = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(d);
-/** Fora de qualquer worktree; KIDMAIS_WALLE_LIVRO_USO só para teste. */
+/** Fora de qualquer worktree e fora do AppData (ver LOCAL acima); KIDMAIS_WALLE_LIVRO_USO só para teste. */
 export function caminhoLivro() {
-  return process.env.KIDMAIS_WALLE_LIVRO_USO || path.join(homedir(), 'AppData', 'Local', 'kidmais-walle', 'uso-ia', 'livro.jsonl');
+  return process.env.KIDMAIS_WALLE_LIVRO_USO || path.join(homedir(), '.kidmais-walle', 'uso-ia', 'livro.jsonl');
+}
+/**
+ * Livros antigos do AppData (antes de 06/10): o caminho comum e as cópias redirecionadas de apps empacotados
+ * (AppData\Local\Packages\<app>\LocalCache\Local\…). Depois da migração eles ficam renomeados; se um voltar a existir, um
+ * código antigo gravou ali e o teto não é mais somado: nada é reservado. KIDMAIS_WALLE_LIVRO_LEGADO só para teste.
+ */
+export function livrosAntigos() {
+  if (process.env.KIDMAIS_WALLE_LIVRO_LEGADO !== undefined) return process.env.KIDMAIS_WALLE_LIVRO_LEGADO.split(path.delimiter).filter(Boolean);
+  const local = path.join(homedir(), 'AppData', 'Local');
+  const rel = path.join('kidmais-walle', 'uso-ia', 'livro.jsonl');
+  const pacotes = path.join(local, 'Packages');
+  let redirecionados = [];
+  try { redirecionados = readdirSync(pacotes).map((p) => path.join(pacotes, p, 'LocalCache', 'Local', rel)); } catch { /* sem apps empacotados */ }
+  return [path.join(local, rel), ...redirecionados];
+}
+/** Antes de qualquer gasto: o livro existe (criado ou migrado) e nenhum livro antigo do AppData está em uso. */
+export function exigirLivro() {
+  const arquivo = caminhoLivro();
+  if (!existsSync(arquivo)) throw new Error(`LIVRO_USO_AUSENTE: ${arquivo} não existe; crie ou migre o livro (livro-uso-ia.mjs migrar) antes de qualquer gasto.`);
+  const antigos = livrosAntigos().filter((f) => existsSync(f));
+  if (antigos.length) throw new Error(`LIVRO_USO_ANTIGO_EM_USO: ${antigos.join(', ')} — um código antigo gravou no livro do AppData; migre-o para o livro único antes de qualquer gasto.`);
 }
 const usd6 = (x) => Math.round(x * 1e6) / 1e6;
 
@@ -65,7 +93,9 @@ function comTrava(trabalho, arquivo = caminhoLivro()) {
   try { writeSync(fd, `${process.pid} ${new Date().toISOString()}`); return trabalho(); }
   finally { closeSync(fd); try { unlinkSync(trava); } catch { /* já removida */ } }
 }
+/** Só acrescenta a um livro EXISTENTE: livro novo só nasce por migrar/criarLivro (nunca vazio por engano). */
 function acrescentar(linha, arquivo = caminhoLivro()) {
+  if (!existsSync(arquivo)) throw new Error('LIVRO_USO_AUSENTE');
   appendFileSync(arquivo, JSON.stringify({ em: new Date().toISOString(), ...linha }) + '\n');
 }
 
@@ -96,8 +126,9 @@ function cabe(consumo, pedido, teto) {
 }
 const tetoValido = (teto) => ({ tokens: Math.min(TETO.tokens, teto?.tokens ?? TETO.tokens), usd: Math.min(TETO.usd, teto?.usd ?? TETO.usd) });
 
-/** Reserva de UMA chamada (antes de chamar o provedor). Recusada se o dia passaria do teto. */
+/** Reserva de UMA chamada (antes de chamar o provedor). Recusada se o dia passaria do teto ou sem o livro único. */
 export function reservar({ id = randomUUID(), consumidor, execucao = null, tokens, usd, teto, dia = diaOperacao() }) {
+  try { exigirLivro(); } catch { return { ok: false, id, consumo: consumoDoDia(dia) }; }
   return comTrava(() => {
     const consumo = consumoDoDia(dia);
     if (!cabe(consumo, { tokens, usd }, tetoValido(teto))) return { ok: false, id, consumo };
@@ -110,6 +141,7 @@ export function fechar(id, { tokens, usd }) {
   comTrava(() => acrescentar({ evento: 'fecha', id, tokens, usd: usd6(usd) }));
 }
 export function abrirCota({ consumidor, descricao = null, tokens, usd, teto, dia = diaOperacao() }) {
+  try { exigirLivro(); } catch { return { ok: false, id: null, consumo: consumoDoDia(dia) }; }
   return comTrava(() => {
     const consumo = consumoDoDia(dia);
     const id = `cota-${consumidor}-${Date.now().toString(36)}`;
@@ -129,6 +161,47 @@ export function fecharCota(id, { tokens, usd, nota = null }) {
     return { cota, tokens, usd };
   });
 }
+/**
+ * Migração (uma vez): o livro único nasce da UNIÃO dos livros antigos, linha a linha (repetidas entram uma vez), em ordem
+ * de tempo, com uma linha de criação que registra as origens. Recusada se o livro único já existe.
+ */
+export function migrar(origens, nota = null) {
+  const arquivo = caminhoLivro();
+  if (existsSync(arquivo)) throw new Error('LIVRO_USO_JA_EXISTE');
+  const vistas = new Set();
+  const linhas = [];
+  const resumo = [];
+  for (const origem of origens) {
+    const brutas = readFileSync(origem, 'utf8').split('\n').filter((l) => l.trim());
+    let novas = 0;
+    for (const l of brutas) { const j = JSON.parse(l); const chave = JSON.stringify(j); if (!vistas.has(chave)) { vistas.add(chave); linhas.push(j); novas++; } }
+    resumo.push({ arquivo: origem, linhas: brutas.length, novas });
+  }
+  linhas.sort((a, b) => String(a.em).localeCompare(String(b.em)));
+  mkdirSync(path.dirname(arquivo), { recursive: true });
+  const criacao = { em: new Date().toISOString(), evento: 'criacao', nota, origens: resumo };
+  writeFileSync(arquivo, [criacao, ...linhas].map((l) => JSON.stringify(l)).join('\n') + '\n', { flag: 'wx' });
+  return { arquivo, linhas: linhas.length, origens: resumo };
+}
+/** Livro novo e vazio (máquina nova); recusado se já existe. */
+export function criarLivro(nota = null) {
+  const arquivo = caminhoLivro();
+  mkdirSync(path.dirname(arquivo), { recursive: true });
+  writeFileSync(arquivo, JSON.stringify({ em: new Date().toISOString(), evento: 'criacao', nota, origens: [] }) + '\n', { flag: 'wx' });
+  return arquivo;
+}
+/** Fecha pelo MÁXIMO reservado uma chamada que ficou aberta (rodada interrompida: o uso real é desconhecido). */
+export function fecharPeloMaximo(id, nota = null) {
+  return comTrava(() => {
+    const linhas = ler();
+    const r = linhas.find((l) => l.evento === 'reserva' && l.id === id);
+    if (!r) throw new Error('RESERVA_INEXISTENTE');
+    if (linhas.some((l) => l.evento === 'fecha' && l.id === id)) throw new Error('RESERVA_JA_FECHADA');
+    acrescentar({ evento: 'fecha', id, tokens: r.tokens, usd: r.usd, nota: nota ?? 'fechada pelo máximo reservado (uso real desconhecido)' });
+    return r;
+  });
+}
+
 /** Saldo de antes do livro, uma vez por (dia, origem): repetir não soma de novo. */
 export function semear({ dia, origem, tokens, usd, nota = null }) {
   return comTrava(() => {
@@ -188,13 +261,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const num = (nome) => { const v = Number(op(nome)); if (!Number.isFinite(v) || v < 0) { console.error(`${nome} inválido`); process.exit(2); } return v; };
   if (cmd === 'estado') {
     const c = consumoDoDia(op('--dia', diaOperacao()));
-    console.log(`Livro: ${caminhoLivro()}`);
+    console.log(`Livro: ${caminhoLivro()}${existsSync(caminhoLivro()) ? '' : ' (AUSENTE: nenhum gasto é permitido até criar ou migrar)'}`);
+    for (const f of livrosAntigos().filter((x) => existsSync(x))) console.log(`  ATENÇÃO: livro antigo em uso em ${f} — migre antes de qualquer gasto.`);
     console.log(`Dia ${c.dia}: ${c.tokens} tokens e US$ ${c.usd.toFixed(6)} de ${TETO.tokens} tokens e US$ ${TETO.usd.toFixed(2)} (restam ${Math.max(0, TETO.tokens - c.tokens)} tokens e US$ ${Math.max(0, TETO.usd - c.usd).toFixed(6)}).`);
     for (const o of c.observados) console.log(`  observado ${o.origem}: ${o.tokens} tokens, US$ ${o.usd} (${o.em})`);
     for (const a of c.emAberto) console.log(`  em aberto ${a.evento} ${a.id} (${a.consumidor}): ${a.tokens} tokens, US$ ${a.usd}, desde ${a.em}, pid ${a.pid}`);
   } else if (cmd === 'semear') {
     console.log(semear({ dia: op('--dia'), origem: op('--origem'), tokens: num('--tokens'), usd: num('--usd'), nota: op('--nota') }) ? 'semeado' : 'já existia (nada somado)');
   } else if (cmd === 'abrir-cota') {
+    try { exigirLivro(); } catch (erro) { console.error('Recusado: ' + erro.message); process.exit(3); }
     const r = abrirCota({ consumidor: op('--consumidor'), descricao: op('--descricao'), tokens: num('--tokens'), usd: num('--usd') });
     if (!r.ok) { console.error(`Recusado: a cota não cabe no teto de hoje (usado: ${r.consumo.tokens} tokens, US$ ${r.consumo.usd}).`); process.exit(3); }
     console.log(r.id);
@@ -204,5 +279,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (cmd === 'observar') {
     observar({ origem: op('--origem'), tokens: num('--tokens'), usd: num('--usd'), nota: op('--nota') });
     console.log('observado');
-  } else { console.error('uso: livro-uso-ia.mjs estado|semear|abrir-cota|fechar-cota|observar ...'); process.exit(2); }
+  } else if (cmd === 'criar') {
+    console.log('livro único criado em ' + criarLivro(op('--nota')));
+  } else if (cmd === 'migrar') {
+    const de = resto.flatMap((x, i) => (x === '--de' ? [resto[i + 1]] : []));
+    if (!de.length) { console.error('--de obrigatório'); process.exit(2); }
+    const r = migrar(de, op('--nota'));
+    console.log(`livro único criado em ${r.arquivo} com ${r.linhas} linhas:`);
+    for (const o of r.origens) console.log(`  ${o.arquivo}: ${o.linhas} linhas (${o.novas} novas)`);
+  } else if (cmd === 'fechar-reserva') {
+    const r = fecharPeloMaximo(op('--id'), op('--nota'));
+    console.log(`reserva ${r.id} (${r.execucao}) fechada pelo máximo: ${r.tokens} tokens, US$ ${r.usd}`);
+  } else { console.error('uso: livro-uso-ia.mjs estado|semear|abrir-cota|fechar-cota|observar|migrar|fechar-reserva ...'); process.exit(2); }
 }
