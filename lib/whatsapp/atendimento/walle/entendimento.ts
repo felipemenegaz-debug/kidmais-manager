@@ -210,25 +210,97 @@ function extrairTema(texto: string): string | null {
  * Negociação/exceção: desconto, condição especial, "pelo mesmo valor", personalizar o pacote para pagar menos ("se eu
  * tirar a pipoca do pacote o preço abaixa?"). "Fica mais barato?" sem condição também; com outra data, período, pacote
  * ou número de convidados é comparação de preço (MAIS_BARATO + condição), que o sistema recalcula pela tabela.
+ * "Não quero mais receber promoções" é pedido de parar, não de promoção.
  */
 export const NEGOCIACAO_RE = new RegExp([
-  String.raw`\b(desconto|descontinho|negociar|negociacao|condicao especial|abatimento|faz por menos|faria por menos|fazer por menos|cobrir (a )?oferta|excecao|brinde|parcelar em \d+|\d+ ?x sem juros|sem juros|(passou|passa|acima|alem) (so )?(\d+ )?do limite|liberar (o )?(preco|valor)|preco de (segunda|terca|quarta|quinta|sexta|dia de semana)|valor especial|promocao|cupom|preco melhor|melhorar o preco|abat\w*|descontar|tirar do valor|pelo mesmo (preco|valor)|pelo (preco|valor) d[oa] (?!tabela)[a-z]+|precinho|(consegue|da pra|tem como|faz|faria|pode) (fazer )?(um )?(preco |valor )?mais barat\w*)\b`,
+  String.raw`\b(descontos?|descontinhos?|descontao|negocia\w*|condicao especial|abatimento|faz por menos|faria por menos|fazer por menos|cobrir (a )?oferta|excecao|excecoes|brindes?|parcelar em \d+|\d+ ?x sem juros|sem juros|(passou|passa|acima|alem) (so )?(\d+ )?do limite|liberar (o )?(preco|valor)|preco de (segunda|terca|quarta|quinta|sexta|dia de semana)|valor especial|(?<!\b(receber|recebendo|recebo|mandar|mandem|manda|mande|enviar|enviem|envia|envie|dessas|destas|essas|estas|suas|chega de|para de|pare de|parem de)( mais)? )promoc\w*|cupom|cupons|black ?friday|liquidacao|voucher|codigo (promocional|de desconto)|pechinch\w*|barganh\w*|permuta|preco melhor|melhorar o preco|abat\w*|descontar|tirar do valor|pelo mesmo (preco|valor)|pelo (preco|valor) d[oa] (?!tabela)[a-z]+|precinho|(consegue\w*|da pra|daria pra|dava pra|tem como|teria como|faz|fazem|faria|fariam|pode\w*|poderia\w*) (fazer |deixar )?(um )?(preco |valor )?(mais barat\w*|mais em conta|mais acessive\w*))\b`,
+  // Preço "de amigo" ou feito para a pessoa: "um preço de amigo", "valor camarada", "condição comercial diferenciada",
+  // "faz um preço bom", "faz um precinho pra gente".
+  String.raw`\b(preco|precinho|valor|valorzinho|condic(ao|oes)|proposta)( comercia\w*)?( mais)? (de amig\w*|amig\w*|camarad\w*|especia\w*|diferenciad\w*|facilitad\w*|de famili\w*|de parceir\w*|de conhecid\w*|de vizinh\w*|de colega|de funcionari\w*|de cliente\w*|de parente)\b`,
+  String.raw`\b(faz|faca|fazer|faria|fariam|fazem) (um|uma|aquele|aquela) ((preco|precinho|valor|valorzinho|condicao|proposta) (melhor|bom|boa|bacana|legal|camarad\w*|caprichad\w*|amig\w*|especial|diferenciad\w*|mais (em conta|acessive\w*|barat\w*|baix\w*))|(preco|precinho|valorzinho) (pra|para|pro) (mim|gente|nos|a gente|nois))\b`,
+  // "Melhora esse valor?" (verbo; "o melhor preço pra 80" é pergunta de preço).
+  String.raw`\bmelhor(a|ar|am|aria|ariam|e|em) (um pouco |um pouquinho |mais )?(o |a |esse |essa |este |esta |seu |sua |nesse |nessa |no |na )?(preco|precinho|valor|proposta|condicao|oferta)\b`,
+  // Favor no preço ou na regra: "dá uma aliviada", "quebra esse galho", "dá um jeitinho", "só apertando um pouquinho"
+  // ("fiquei aliviada" e "do jeitinho que pedi" não são pedido).
+  String.raw`\b((uma|dar|da|de|daria|dariam) (aliviada|aliviadinha|choradinha|maneirada|colher de cha)|(um|algum|dar|da|de|daria|dariam|faz|fazer) jeitinho|quebr\w* (um|esse|o|meu|nosso) galho)\b`,
+  String.raw`\b(alivi(a|ar|am|aria|ariam)|chor(a|ar|o)) (um pouco |um pouquinho )?(o |a |no |na |esse |essa |nesse |nessa )?(preco|precinho|valor|conta)\b`,
+  String.raw`\b(apert(ar|a|ando|am|aria|ariam)|esprem(er|e|endo)) (so )?(um pouco|um pouquinho|um tiquinho|um cadinho|um bocadinho)\b`,
+  String.raw`\b(\d+|mais) (convidados|pessoas|criancas)\b[^?!]{0,80}\b(da pra|daria pra|tem como|teria como|consegue\w*|pode\w*|poderia\w*|aceita\w*|cabe\w*|faz|fazem|fariam|encaix\w*)\b[^?!]{0,40}\bmesmo assim\b`,
+  String.raw`\b(uma |dar uma |da uma |de uma )?(forca|forcinha|ajuda|ajudinha|moral|camaradagem) (no|nesse|com o|com esse|pro|na|nessa|com a) (preco|precinho|valor|valorzinho|orcamento|pagamento)\b`,
+  // Dispensa de taxa ou multa: "a taxa da bebida vocês tiram?", "isenta a taxa de rolha", "podem não cobrar essa taxa?"
+  // ("criança é isenta de taxa?" é regra do contrato).
+  String.raw`\b(tira|tirar|tiram|tiraria|tirariam|(?<!\b(e|eh|sao|fica|ficam|esta|estao|seria|seriam|sera|serao) )isent(a|ar|am|aria|ariam)|isenc\w*|dispens(a|ar|am|aria|ariam)|perdo(a|ar|am|aria|ariam)|abon(a|ar|am|aria|ariam)|zer(a|ar|am|aria|ariam)|livr(a|ar|am|aria|ariam)|retir(a|ar|am)|alivi(a|ar|am)|liber(a|ar|am|aria|ariam)) (a gente |me |nos )?(a |essa |esta |aquela |o |esse |da |de |dessa |desta |do )?(taxa|multa|cobranca|adicional|acrescimo|rolha)\b`,
+  String.raw`\b(taxa|multa|cobranca|adicional|acrescimo|rolha)\b[^.?!]{0,50}\b((voces |vcs |ces |vc )?(tiram|tira|tirariam|tiraria|isentam|isenta|isentariam|dispensam|dispensa|perdoam|perdoa|abonam|abona|zeram|zera|aliviam|alivia|retiram)|(tem como|teria como|da pra|daria pra|consegue\w*|pode\w*|poderia\w*) (tirar|isentar|dispensar|perdoar|abonar|zerar|aliviar|retirar))\b`,
+  String.raw`\b(pode\w*|poderia\w*|consegue\w*|da pra|daria pra|dava pra|tem como|teria como) (de )?(nao|sem) cobr\w* (a |essa |esta |aquela |o |esse |os |as )?(taxa|multa|adicional|acrescimo|excedente|hora extra|horas extras|prorrogacao|rolha|diferenca)\b`,
+  // Algo de graça: "vocês me dão 1 hora de prorrogação de cortesia?", "liberam sem cobrar", "uma hora a mais na faixa?"
+  // ("a criança entra de graça?" é regra do contrato; "fazem degustação grátis?" é informação).
+  String.raw`\b(dao|dar|daria|dariam|deem|me da|me de|nos da|ganh(o|amos|aria|ariamos)|libera\w*|coloca\w*|bota\w*|joga\w*|poe|poem|faria|fariam|cede\w*)\b[^.?!]{0,40}\b(de cortesia|como cortesia|de graca|gratis|na faixa|de brinde|como brinde|de bonus|como bonus|sem cobrar|sem custo)\b`,
+  String.raw`\b(faz|fazem)\b[^.?!]{0,40}\b(de cortesia|como cortesia|na faixa|sem cobrar|de brinde|como brinde)\b`,
+  String.raw`\b(tem como|da pra|daria pra|consegue\w*|pode\w*|poderia\w*) (me |nos )?(incluir|colocar|botar|dar|liberar|acrescentar|adicionar|por)\b[^.?!]{0,40}\b(sem custo|sem cobrar|de cortesia|de graca|gratis|na faixa|de brinde|como brinde|de bonus)\b`,
+  String.raw`\b(dao|daria|dariam|me da|me de|ganh(o|amos|aria|ariamos)|rola|rolaria) (algum|alguma|um|uma) (bonus|mimo|agrado|brinde|presente|presentinho|regalia|beneficio|vantagem|chorinho)\b`,
+  String.raw`\ba mais\b[^.?!]{0,40}\b(sem cobrar|sem pagar|de graca|gratis|na faixa|de cortesia|sem custo)\b`,
+  // Percentual pedido ("faz 10%?", "me dá 5% que eu fecho", "15% off") e vantagem "pra quem fecha hoje".
+  String.raw`\b((me da|me de|dao|faz|fazem|faria|fariam|consegue\w*|libera\w*) (uns |um |uma )?\d+ ?(%|por cento)|\d+ ?(%|por cento) ?(off|a menos)|\d+ ?(%|por cento)[ ,]{1,3}(e |que )?(eu |a gente )?(fecho|fechamos))`,
+  String.raw`\b(vantage\w*|beneficio\w*|bonus|mimo|condicao especial|condicao diferenciada) (pra|para) quem (fecha|fechar|contrata|contratar|paga|pagar|indica|indicar|assina|assinar)\b`,
+  // Vantagem por fechar ou indicar: "se eu fechar hoje ganho algum mimo?", "tem algum bônus pra quem indica?".
+  String.raw`\b(fech\w*|contrata\w*|contratei|contratamos|assin(ar|o|amos|ando)|indica\w*|a vista)\b[^?!]{0,50}\b(algum|alguma|um|uma) (mimo|agrado|beneficio|bonus|presente|presentinho|regalia|chorinho|coisa a mais|coisinha a mais)\b`,
+  String.raw`\b(algum|alguma|um|uma) (mimo|agrado|beneficio|bonus|presente|presentinho|regalia|chorinho)\b[^?!]{0,40}\b(fech\w*|contrata\w*|assin(ar|o|amos|ando)|indica\w*|a vista)\b`,
+  // Igualar a concorrência: "vocês cobrem a proposta deles?", "o outro buffet fez 4 mil, vcs igualam?" ("o outro salão"
+  // é a outra unidade da empresa, não concorrência).
+  String.raw`\b(cobre|cobrem|cobrir|cobriria\w*|iguala|igualam|igualar|igualaria\w*|empata|empatam|empatar|bate|batem|bater)( a| o| essa| esse| esta| este| aquela| aquele)? (oferta|proposta|orcamento|preco|valor|cotacao) (deles|delas|dele|dela|do outro|da outra|d[oa] concorr\w*|que (me )?(passaram|deram|fizeram|ofereceram))`,
+  String.raw`\b(voces|vcs|ces|vc|voce) (igualam|iguala|empatam|empata|cobririam|igualariam)\b`,
+  String.raw`\b(concorren\w*|outr[oa]s? (buffets?|bufes?|casas? de festas?))\b[^?!]{0,80}(r\$ ?\d|\b\d+([.,]\d+)? ?(mil|reais|conto|k)\b|\b\d{1,3}\.\d{3}\b|\bmais barat\w*|\bmais em conta|\bcobra\w* menos|\bpor menos|\bpassou|\bpassaram|\bofereceu|\bofereceram|\borcamento|\bproposta)`,
+  String.raw`\b(mais barat\w*|mais em conta|mais car[oa]s?|cobra\w* menos)\b[^?!]{0,40}\b(concorren\w*|outr[oa]s? (buffets?|bufes?|casas? de festas?))\b`,
+  // Manter preço antigo e conversar o valor ("segura o preço da tabela antiga?", "esse valor dá pra conversar?").
+  String.raw`\b(preco|valor|tabela) (antig[oa]|de antes|do ano passado|velh[oa])\b|\bcongel\w* (o |esse |este |a )?(preco|valor)\b`,
+  String.raw`\b(preco|valor)\b[^?!]{0,40}\b(da pra|daria pra|podemos|vamos|tem como|aberto a|abertos a) conversar\b`,
+  String.raw`\bclientes? (antig[oa]s?|fie(l|is)|da casa|de longa data)\b[^?!]{0,60}\b(condic\w*|vantage\w*|beneficio\w*|preco|precinho|valor)\b`,
+  // Oferta de valor: "faz por 3.500?", "fecha por 4 mil?", "aceita 4 mil à vista?", "baixa pra 4 mil", "4 mil e fechamos"
+  // (ano e número de convidados não são valor: "fecha em 2027?", "fazem pra 1.000 pessoas?").
+  String.raw`\b(faz|faria|fariam|fazem|faca|fecha|fecham|fechamos|fechariam|fecharia|deixa|deixam|deixaria|deixariam|consegue\w*|aceita\w*|topa\w*|vende\w*|libera\w*|baix\w*|abaix\w*|reduz\w*|desce\w*)( (fazer|fechar|deixar|chegar|ficar|sair|vender|baixar))?( (ele|ela|isso|tudo|comigo|com a gente|pra mim|pra gente|(o|a|os|as|esse|essa) [a-z]+))? (por |a |em |pra |para )?(r\$ ?\d|\d+([.,]\d+)? ?(mil|reais|conto|contos|pila|pilas|pau|paus|k)\b|\d{1,3}\.\d{3}\b|(?!(19|20)\d\d\b)\d{4,}\b)(?! ?(pessoas|convidados|criancas|lugares))`,
+  // Orçamento curto com pedido ("meu orçamento é de 3 mil, vocês conseguem?", "só tenho 4 mil, dá pra fazer?"); "o que
+  // dá pra fazer com 4 mil?" é pergunta de preço.
+  String.raw`\b((meu|nosso) orcamento (e |eh |ta |esta |vai )?(de |ate |so de |no maximo )?|so (tenho|posso pagar|consigo pagar|posso gastar|consigo gastar) (ate )?|(posso|consigo) (pagar|gastar) (ate|no maximo) )(r\$ ?\d|\d+([.,]\d+)? ?(mil|reais)\b|\d{1,3}\.\d{3}\b|\d{4,}\b)[^?!]{0,60}(?<!\b(o que|oq|que|qual|quais) )\b(faz|fazem|fariam|consegue\w*|da pra|daria pra|tem como|teria como|aceita\w*|fecha\w*|rola)\b`,
+  // O valor que outra pessoa pagou ("quero o mesmo valor que a Juliana pagou").
+  String.raw`\bmesm[oa] (preco|valor|desconto|condicao)\b[^?!]{0,40}\b(pagou|pagaram|paguei|fechou|fecharam|fechei|conseguiu|conseguiram|fizeram|fez|deram|deu|cobraram)\b`,
+  String.raw`(r\$ ?\d[\d.,]*|\b\d+([.,]\d+)? ?(mil|reais|conto|pila)|\b\d{1,3}\.\d{3}|\b(?!(19|20)\d\d\b)\d{4,})[ ,]{1,3}(e |eu |a gente |nos )?(fecho|fechamos|fecha|fechado|topam|topa|aceitam|aceita|rola)\b`,
+  String.raw`\bse (voces |vcs |ces |vc |voce )?(baix\w*|abaix\w*|melhor(ar|arem|a|asse|assem)|ajeit\w*|desce\w*)\b[^.?!]{0,30}\b(eu |a gente |nos |ja )?(fecho|fechamos|fecha|assino|assinamos|contrato|contratamos|reservo|reservamos)\b`,
+  // Pedido para baixar o valor ("consegue baixar um pouco?", "tem como reduzir esse valor?"): é pedido mesmo com data
+  // ou período na mensagem; "o valor baixa se for domingo?" é comparação (MAIS_BARATO + condição).
+  String.raw`\b(consegue\w*|da pra|daria pra|dava pra|tem como|teria como|pode\w*|poderia\w*) (me |nos )?((abaix|baix|reduz|diminu)\w* (um pouco |um pouquinho |um tiquinho |mais )?(o |a |esse |essa |este |esta |nesse |no |seu |sua )?(preco|precinho|valor|valorzinho)|(abaix|baix)\w* (so )?(um pouco|um pouquinho|um tiquinho|um cadinho|mais um pouco|mais um pouquinho|pra mim|pra gente))\b`,
+  // Achou caro e pede algo ("achei meio salgado o valor, tem como melhorar?", "ficou puxado, dá pra ver isso?").
+  String.raw`\b((achei|acho|achando|ta|esta|ficou|ficando|meio|muito|bem) (meio |muito |bem |um pouco |um pouquinho )?(car[oa]|salgad[oa]|puxad[oa]|pesad[oa]|alt[oa])|(acima|fora) do (meu |nosso )?orcamento|nao cabe no (meu |nosso )?(bolso|orcamento))\b[^?!]{0,60}\b(tem como|teria como|da pra|daria pra|dava pra|consegue\w*|pode\w*|poderia\w*) (me |nos )?(melhorar|baixar|abaixar|reduzir|ajudar|ver (isso|algo|alguma coisa)|fazer (algo|alguma coisa|melhor)|dar um jeito)\b`,
+  // Prazo ou parcelas além do normal: "parcelam em mais vezes?", "dá pra dividir em mais parcelas?".
+  String.raw`\b(parcel\w*|divid\w*|pagar|pago) em mais (vezes|parcelas)\b`,
   String.raw`\b(remov\w*|tirar|tira|tiro|retirar|retira|trocar|troca|troco|substitu\w*)\b[^.?!]{0,60}\b(d[oa]|no|na) (pacote|cardapio|buffet|festa)\b[^.?!]{0,40}\b(preco|valor|abat\w*|desconto|barat\w*|menos|abaixa|baixa|diminui|reduz)`,
   String.raw`\b(preco|valor) (abaixa|baixa|diminui|cai|reduz|fica menor)\b[^.?!]{0,40}\b(remov\w*|tirar|tiro|retirar|sem (o|a|os|as))\b`,
   String.raw`\b(tir\w*|remov\w*|retir\w*|deixar so|deixa so|sem o|sem a)\b[^.?!]{0,60}\b(abaix\w*|baix\w*|diminu\w*|reduz\w*|desconto|mais barat\w*|fica menos|sai menos|menor)\b`,
   String.raw`\bse (fizer|fizerem|fazer|sair|ficar|deixar|der|derem)( por| a| em| pra| para)? (r\$ ?)?\d+( mil| reais)?\b`,
 ].join('|'));
-const MAIS_BARATO = /\b(mais barat\w*|(fica|sai|seria|ficaria|sairia) (mais )?em conta|custa menos|custaria menos|sai (por )?menos|sairia (por )?menos|fica menos|ficaria menos|paga menos|pagaria menos|pagar menos|economiz\w*|(preco|valor) (abaixa|baixa|diminui|cai|reduz|fica menor|ficaria menor))\b/;
-const CONDICAO_PRECO = /\b(outra data|outro dia|outro horario|outro periodo|outro turno|dia de semana|durante a semana|meio de semana|segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|almoco|manha|tarde|noite|primeiro horario|segundo horario|outro pacote|pacote menor|menos (convidados|pessoas|gente|criancas)|(mudar|trocar|passar|mudasse|trocasse|passasse) (a data|o dia|o horario|pra|para)|se (for|fosse|mudar|trocar|passar|fizer|fizesse|mudasse|trocasse))\b/;
-/** Condição de OUTRO dia sem a data ("num dia de semana", "numa sexta", "outra data"). */
-const DIA_SEM_DATA = /\b(outra data|outro dia|outra semana|dia de semana|dias de semana|durante a semana|meio de semana|dia util|dias uteis|segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)\b/;
+/**
+ * Preço menor ("fica mais barato?", "abaixa o valor pra mim?", "tem algo mais em conta?") e comparação de custo ("é mais
+ * caro?", "quero gastar o mínimo"). Com condição é comparação de preço; sem condição, só o pedido de preço menor é
+ * negociação (COMPARACAO_NEUTRA não pede nada).
+ */
+const MAIS_BARATO = /\b(mais barat\w*|mais em conta|mais acessive\w*|mais economic\w*|(fica|ficar|sai|sair|seria|ficaria|sairia) em conta|custa menos|custaria menos|sai (por )?menos|sairia (por )?menos|fica menos|ficaria menos|paga menos|pagaria menos|pagar menos|economiz\w*|(preco|valor) (abaixa|baixa|diminui|cai|reduz|fica menor|ficaria menor)|(preco|precinho|valor) (menor|mais baixo)|(menor|mais baixo) (preco|valor)|(abaix|baix|reduz|diminu)\w* (um pouco |um pouquinho |um tiquinho |mais )?(o |a |esse |essa |este |esta |nesse |no |seu |sua )?(preco|precinho|valor|valorzinho)|(abaix|baix)\w* (so )?(um pouco|um pouquinho|um tiquinho|um cadinho|mais um pouco|mais um pouquinho)|mais car[oa]s?|encarece\w*|gast(ar|o|a|amos|aria) (menos|pouco|o minimo|o menos))\b/;
+const COMPARACAO_NEUTRA = /^(mais car|encarece|gast)/;
+const CONDICAO_PRECO = /\b(outra data|outro dia|outro horario|outro periodo|outro turno|dia de semana|durante a semana|meio de semana|segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|feriadao|almoco|manha|tarde|noite|mais cedo|primeiro horario|segundo horario|outro pacote|pacote menor|(pacote|pacotes|opcao|opcoes|plano|planos|cardapio)( \w+){0,3} (mais (barat\w*|em conta|acessive\w*|economic\w*|simples|basic\w*)|menor|menores|basic\w*|simples)|menos (convidados|pessoas|gente|criancas)|(reduz|diminu|baix|cort)\w* (o numero de |a quantidade de |a lista de |os |as )?(convidados|pessoas|criancas)|(mudar|trocar|passar|mudasse|trocasse|passasse) (a data|o dia|o horario|pra|para)|se (for|fosse|mudar|trocar|passar|fizer|fizesse|mudasse|trocasse)|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|outro mes|outra epoca|mes que vem|proximo mes|ano que vem|alta temporada|baixa temporada|temporada|fim de ano|final de ano|ferias)\b/;
+/** Pagar à vista, no pix, adiantado: não é condição da tabela ("fica mais barato no pix, no domingo?" é desconto). */
+const CONDICAO_PAGAMENTO = /\b(a vista|avista|pix|em dinheiro|no dinheiro|dinheiro vivo|cartao|boleto|antecipad\w*|adiantad\w*|pag(ar|ando|o) (tudo|antes|adiantado))\b/;
+/** Condição de OUTRO dia sem a data ("num dia de semana", "numa sexta", "outra data", "em janeiro"). */
+const DIA_SEM_DATA = /\b(outra data|outro dia|outra semana|dia de semana|dias de semana|durante a semana|meio de semana|dia util|dias uteis|segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|outro mes|mes que vem|proximo mes)\b/;
 const DIAS_DA_SEMANA = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
-/** Outro dia sem a data; o mesmo dia da semana da data da conversa ("e no sábado?" com 14/11, sábado) não é outro dia. */
+/**
+ * Outro dia sem a data; o mesmo dia da semana ("e no sábado?" com 14/11, sábado) ou o mesmo mês ("e em novembro?" com
+ * 14/11) da data da conversa não é outro dia.
+ */
 function outroDiaSemData(t: string, dataConversa?: string | null) {
   const m = DIA_SEM_DATA.exec(t);
   if (!m) return false;
+  if (!dataConversa || !/^\d{4}-\d{2}-\d{2}$/.test(dataConversa)) return true;
   const k = DIAS_DA_SEMANA.indexOf(m[1]);
-  return !(k >= 0 && dataConversa && /^\d{4}-\d{2}-\d{2}$/.test(dataConversa) && new Date(`${dataConversa}T12:00:00Z`).getUTCDay() === k);
+  if (k >= 0 && new Date(`${dataConversa}T12:00:00Z`).getUTCDay() === k) return false;
+  return MESES[m[1]] !== Number(dataConversa.slice(5, 7));
 }
 /** "Os pacotes disponíveis", "opções disponíveis": o que é oferecido, não a agenda. */
 const PACOTES_DISPONIVEIS = /\b(pacotes?|opcoes|planos?|cardapios?|temas?|itens|servicos|decoracoes|sabores|atracoes) disponive(l|is)\b/;
@@ -698,15 +770,25 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (semCadastro && !intencoes.some((i) => i.tipo === 'CARDAPIO')) intencoes.push({ tipo: 'CARDAPIO', trecho: texto.trim().slice(0, 300) });
   if (itens.length && !intencoes.some((i) => i.tipo === 'CARDAPIO')) intencoes.push({ tipo: 'CARDAPIO', trecho: texto.trim().slice(0, 300) });
   // "Fica mais barato?": com outra data, período, pacote ou número de convidados é COMPARAÇÃO de preço (o sistema
-  // recalcula pela tabela); sem condição nenhuma, é pedido de desconto (negociação).
+  // recalcula pela tabela); sem condição nenhuma, é pedido de desconto (negociação). Pagar à vista ou no pix não é
+  // condição da tabela (é desconto); "é mais caro?" sem condição é pergunta de preço (a tabela), não pedido.
   const barato = MAIS_BARATO.exec(t);
   let comparaPreco = false;
-  if (barato && !intencoes.some((i) => i.tipo === 'NEGOCIACAO')) {
-    if (entidades.data || entidades.turno || entidades.pacotes.length || entidades.convidados !== null || CONDICAO_PRECO.test(t)) {
+  // "Criança paga menos?" é a regra de cortesia do contrato, não pedido de desconto.
+  const quemPaga = !!barato && /^pag/.test(barato[0]) && intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'CORTESIA');
+  if (barato && !quemPaga && !intencoes.some((i) => i.tipo === 'NEGOCIACAO')) {
+    const neutra = COMPARACAO_NEUTRA.test(barato[0]);
+    const pagamento = CONDICAO_PAGAMENTO.test(t);
+    if (!pagamento && (entidades.data || entidades.turno || entidades.pacotes.length || entidades.convidados !== null || CONDICAO_PRECO.test(t))) {
       comparaPreco = true;
       if (!intencoes.some((i) => i.tipo === 'PRECOS')) intencoes.push({ tipo: 'PRECOS', trecho: barato[0] });
-    } else intencoes.push({ tipo: 'NEGOCIACAO', trecho: barato[0] });
+    } else if (!neutra) intencoes.push({ tipo: 'NEGOCIACAO', trecho: barato[0] });
+    else if (!pagamento && !intencoes.some((i) => i.tipo === 'PRECOS')) intencoes.push({ tipo: 'PRECOS', trecho: barato[0] });
   }
+  // "Fechar o Essencial com 70 sem ter que pagar o Completa": um pacote pelo preço de outro é exceção (negociação).
+  const semPagar = /\bsem (?:ter (?:que|de) |precisar (?:de )?)?(?:pagar|cobrar) (?:nada )?(?:o |a |pelo |pela |pro )?(?:valor d[oa] |preco d[oa] )?(?:pacote |plano )?([a-z]+)/.exec(t);
+  if (semPagar && !intencoes.some((i) => i.tipo === 'NEGOCIACAO') && (/^(diferenca|excedente|adicional|acrescimo|maior|mais)$/.test(semPagar[1]) || catalogos.pacotes.some((p) => pacoteCitado(semPagar[1], p))))
+    intencoes.push({ tipo: 'NEGOCIACAO', trecho: semPagar[0] });
   // "Informações sobre os pacotes disponíveis" (sem data): são os pacotes oferecidos, não consulta de agenda.
   if (!entidades.data && dataBruta !== 'INVALIDA' && PACOTES_DISPONIVEIS.test(t)) intencoes.splice(0, intencoes.length, ...intencoes.filter((i) => !(i.tipo === 'DISPONIBILIDADE' && /^disponive/.test(semAcento(i.trecho)))));
   if (intencoes.length && comecaComSaudacao(c) && !ehSaudacao(c)) intencoes.unshift({ tipo: 'SAUDACAO', trecho: texto.trim().split(/[,.!?]/)[0].slice(0, 60) });
