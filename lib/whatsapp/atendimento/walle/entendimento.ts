@@ -234,6 +234,32 @@ function outroDiaSemData(t: string, dataConversa?: string | null) {
 const PACOTES_DISPONIVEIS = /\b(pacotes?|opcoes|planos?|cardapios?|temas?|itens|servicos|decoracoes|sabores|atracoes) disponive(l|is)\b/;
 /** Comparação de pacotes: o pacote citado não troca o escolhido ("a diferença dele pro Completa"). */
 const COMPARA = /\b(diferenca|compar\w*|versus|vs|qual (o )?melhor|compensa|o que muda|oq muda|oque muda)\b/;
+/**
+ * Na mesma frase, pedido de exceção ("vocês liberam sem cobrar?") ou festa já marcada ("na minha festa", "a festa que eu
+ * fechei"): é com a equipe.
+ */
+const NAO_E_CONDICAO = String.raw`sem cobrar|nao cobr\w*|sem (?:multa|taxa|custo)|de graca|gratis|liber\w*|deix\w* passar|perdo\w*|abon\w*|isen\w*|desconto|excecao|(?:minha|nossa) (?:festa|reserva|comemoracao|data)|festa (?:marcada|contratada|fechada|agendada)|meu contrato|fechei|fechamos|contratei|contratamos|reservei|reservamos|assinei|assinamos|paguei|pagamos`;
+/**
+ * Valor pedido em outra ordem ("vou pagar quanto numa Premium?", "fica quanto pra 80?", "quanto vai sair a festa?"): não
+ * o de parcela, sinal, saldo ou da festa marcada ("a parcela vai ficar quanto?", "fica quanto o restante da minha
+ * festa?"), nem o de garantir a data ou de uma exceção — esses seguem para a equipe —, nem o de uma condição do
+ * contrato ("se passar do horário vocês cobram quanto?" é a cláusula, não a tabela).
+ */
+const NAO_E_TABELA = String.raw`parcelas?|sinal|entrada|boleto|pix|multa|taxa|restante|resto|saldo|falta\w*|devendo|(?:meu|nosso) saldo|garantir|reservar|segurar|bloquear|fechar|passar do horario|hora extra|horas? a mais|a mais|atras\w*|prorrog\w*|excedentes?|danos?|quebr\w*|limpeza|confetes?|chuva de prata|rolha|${NAO_E_CONDICAO}`;
+const PRECO_EM_OUTRA_ORDEM = String.raw`(?<!\b(?:${NAO_E_TABELA})\b[^.?!]{0,25})\b(?:(?:(?:vou|vamos|vai|iria|irei|iriamos|teria que|teriamos que|vou ter que|vamos ter que|a gente vai) (?:pagar|gastar|desembolsar|investir) quanto|(?:pagaria|pagariamos|gastaria|gastariamos|cobram|cobra|cobrariam|cobraria) quanto|(?:fica|ficaria|sai|sairia|custa|custaria|vai ficar|vai sair|vai custar|ta|tah|esta|seria) (?:mais ou menos |em media |uns |umas |por |em )?(?:quanto|qto|qnto))(?! (?:tempo|horas?|pessoas|convidados|criancas|dias|anos)\b)|quanto (?:que |q )?(?:eu |a gente |nos )?(?:vou|vamos|vai|iria|irei|iriamos|teria que|teriamos que) (?:pagar|gastar|desembolsar|investir)|quanto (?:que |q )?(?:eu |a gente |nos )?(?:pagaria|pagariamos|gastaria|gastariamos)|quanto (?:que |q )?(?:vai|iria) (?:sair|ficar|custar|dar))\b(?![^.?!]{0,25}\b(?:${NAO_E_TABELA})\b)`;
+// Paráfrases de condições do contrato, sempre como PERGUNTA de condição (hipótese, contagem no presente): exigência
+// ("quero meu dinheiro de volta"), exceção e festa que já aconteceu ("quantas atrações estavam funcionando?") ficam de fora.
+const comoCondicao = (p: string) => String.raw`(?<!\b(?:${NAO_E_CONDICAO})\b[^.?!]{0,80})(?![^.?!]{0,160}\b(?:${NAO_E_CONDICAO})\b)(?:${p})`;
+/** Devolução numa hipótese: "e se vocês não puderem fazer a festa, devolvem o dinheiro?", "recebo o valor de volta se desistir?". */
+const DEVOLUCAO = comoCondicao(String.raw`\b(?:se|caso)\b[^.?!]{0,80}\b(?:devolv(?:e|em|eria|eriam)|reembols(?:a|am|aria|ariam)) (?:o |a )?(?:dinheiro|valor|sinal|pagamento)|\b(?:devolv(?:e|em|eria|eriam)|reembols(?:a|am|aria|ariam)) (?:o |a )?(?:dinheiro|valor|sinal|pagamento)\b[^.?!]{0,60}\b(?:se|caso)\b|\b(?:se|caso)\b[^.?!]{0,80}\b(?:recebo|receberia|tenho|teria|terei|pego) (?:o |meu |nosso )?(?:dinheiro|valor)(?: pago)? de volta|\b(?:recebo|receberia|tenho|teria|terei|pego) (?:o |meu |nosso )?(?:dinheiro|valor)(?: pago)? de volta\b[^.?!]{0,60}\b(?:se|caso)\b`);
+/** O buffet que não consegue fazer a festa ("e se for vocês que não puderem fazer a festa?", "se vocês cancelarem?"). */
+const PERGUNTA_IMPOSSIBILIDADE = /\b(?:(?:voces|vcs|o buffet|a casa|o salao|a empresa)(?: \w+)? nao (?:puderem|puder|conseguirem|conseguir|tiverem como) (?:fazer|realizar) a (?:festa|data|reserva)|(?:voces|vcs) (?:\w+ )?(?:cancelarem|desmarcarem)|(?:o buffet|a casa|o salao|a empresa) (?:\w+ )?(?:cancelar|desmarcar) a festa)\b/;
+/** Quantas atrações há (cláusula das atrações): "quantas atrações vocês têm?"; "tem pula-pula?" não é contagem. */
+const PERGUNTA_ATRACOES = /\b(?:(?:quantas|qntas) atrac(?:ao|oes)(?! (?:tinha|tinham|estava|estavam|funcionaram|funcionou|teve|tiveram|faltou|faltaram)\b)|(?:tem|sao|oferecem|possuem) quantas atrac(?:ao|oes)|(?:quantidade|numero|qtd) de atrac(?:ao|oes))\b/;
+/** Quem entra na conta: "eles entram na conta dos convidados?", "bebê de colo paga?", "com quantos anos já paga?". */
+const QUEM_CONTA = comoCondicao(String.raw`\b(?:entra|entram|entraria|entrariam|conta|contam|contaria|contariam) (?:na|no|como) (?:conta|contagem|numero|total|lista) d(?:e|os|as) (?:convidados|pagantes|pessoas)|\b(?:paga|pagam|pagaria|pagariam|conta|contam|contaria|contariam) como (?:convidad|pagante|adult)\w*|\b(?:bebe|bebes|nenem|nenens|criancinhas?|de colo)(?: \w+){0,3}? (?:paga|pagam|pagaria|conta|contam|entra|entram)\b|\b\d+ (?:anos?|aninhos?|meses) (?:paga|pagam|conta|contam|entra|entram)(?= ?[?.!,]|$)|\b(?:quantos|qtos) anos(?: \w+)? (?:paga|pagam|conta|contam|entra|entram)\b|\b(?:pai|mae|pais|irmaos?|irmas?) d[oa] aniversariante(?: \w+){0,2}? (?:paga|pagam|conta|contam|entra|entram)\b`);
+/** Gente a mais no dia: "e se chegar mais gente?", "se aparecerem uns 10 a mais?" (não "chegaram 10 a mais", que já foi). */
+const GENTE_A_MAIS = comoCondicao(String.raw`\b(?:chegar|chegarem|vier|vierem|aparecer|aparecerem|tiver|tiverem) (?:mais (?:gente|pessoas|convidados|criancas|adultos)|(?:uns |umas )?(?:\d+ |algumas |alguns )?(?:gente|pessoas|convidados|criancas|adultos) (?:a mais|extras?|excedentes?)|(?:uns |umas )?\d+ a mais)\b`);
 const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['CONTRATO_PROPRIO', new RegExp([
     'meu contrato', 'minha festa contratada', 'minhas parcelas', 'minha parcela', 'quanto (eu )?(ja )?paguei', 'o que eu paguei', 'meu saldo',
@@ -279,14 +305,23 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     'festa d[oa] (meu|minha|nosso|nossa) [a-z]{3,} foi (um|uma|muito|bem|pessima|horrivel|otima|linda|show|incrivel|maravilhosa|boa|ruim|perfeita|top)\\b',
   ].map((p) => `\\b${p}`).join('|'))],
   ['NEGOCIACAO', NEGOCIACAO_RE],
-  ['PRECOS', /\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao)\b/],
-  ['LOCALIZACAO', /\b(endereco|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde)\b/],
-  ['DISPONIBILIDADE', /\b(disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|livres?|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data))\b/],
-  ['PACOTES', /\b(pacotes?|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|quantas pessoas|quantos convidados|ate quantos|ate quantas|capacidade|quantas horas|duracao|quanto tempo (dura|de festa)|dura quanto|(e|eh|sao) de \d+ horas|diferenca (entre|dele|dela|desse|dessa|deste|desta|d[oa]s?|pr[oa]|com|de um)|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa|o que muda|oq muda|oque muda|qual (compensa|vale (mais )?a pena|e melhor|seria melhor)|(voces|vcs) (recomendam|indicam|sugerem)|recomenda\w* (pra|para)|qual pacote|diferenca d[oa]|compensa (pagar )?mais|dura\w* (ate )?(\d+|uma|duas|tres|quatro|cinco|seis) horas|(fazem|faz|realizam|realiza|atendem|atende)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas))\b/],
-  // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio.
-  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao) (?:no )?)(?:buffet|bufe)|comida|salgados?|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|mini hamburguer\w*)\b/],
-  ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
-  ['CONTRATO', /\b(contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b/],
+  ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao)\b`)],
+  // "Vocês ficam em que bairro?", "como faço pra chegar aí?": o endereço em outras palavras.
+  ['LOCALIZACAO', /\b(endereco|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
+  // "Ainda tá livre ou já tá tomado?": data, dia ou horário ocupado (com a data por perto; "tô ocupado" não é agenda, e
+  // "o dia da minha festa já tá ocupado?" é festa marcada).
+  ['DISPONIBILIDADE', /\b(disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|livres?|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data)|(?<!\b(?:minha|nossa|meu|nosso)\b[^.?!]{0,30})(dia|data|sabado|domingo|sexta|feriado|horario|turno|\d{1,2})\b(?![^.?!]{0,30}\b(?:minha|nossa|meu|nosso)\b)[^.?!]{0,30}\b(ja )?(ta|esta|estao|tao|foi|foram|estiver) (tomad|ocupad|lotad|preenchid)\w*|(tomad|ocupad|lotad|preenchid)\w* (o|a|esse|essa|este|esta) (dia|data|sabado|domingo|horario))\b/],
+  // "Serve pra 90?", "e pra 90 serve?": a faixa de convidados do pacote.
+  ['PACOTES', /\b(pacotes?|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|quantas pessoas|quantos convidados|ate quantos|ate quantas|capacidade|quantas horas|duracao|quanto tempo (dura|de festa)|dura quanto|(e|eh|sao) de \d+ horas|diferenca (entre|dele|dela|desse|dessa|deste|desta|d[oa]s?|pr[oa]|com|de um)|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa|o que muda|oq muda|oque muda|qual (compensa|vale (mais )?a pena|e melhor|seria melhor)|(voces|vcs) (recomendam|indicam|sugerem)|recomenda\w* (pra|para)|qual pacote|diferenca d[oa]|compensa (pagar )?mais|dura\w* (ate )?(\d+|uma|duas|tres|quatro|cinco|seis) horas|(fazem|faz|realizam|realiza|atendem|atende)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|serve(m)? (pra|para) (ate )?(\d+|quantas|quantos)(?! ?(h\b|hrs?\b|horas|anos|dias|reais|mil))|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem|atende|atendem))\b/],
+  // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio; "se o buffet não puder fazer a
+  // festa": a empresa. Também "o que tem pra comer?" e "quais salgadinhos?" (não "achei salgadinho o valor", nem os
+  // docinhos que o cliente quer levar: item de fora).
+  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao) (?:no )?)(?:buffet|bufe)(?! (?:nao|n) (?:puder|puderem|conseguir|conseguirem|tiver como)\b| (?:cancelar|desmarcar)\b)|comida|salgados?|(?<!\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos)\b[^.?!]{0,30})(?:salgadinhos|docinhos)|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|(o que|oq|oque) (tem|teria|vai ter) (pra|para|de) (comer|beber)|mini hamburguer\w*)\b/],
+  // "Vocês decoram com tema?" (a pergunta; "não estava decorado" é reclamação, não pedido de decoração).
+  ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
+  // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
+  // gente a mais no dia.
+  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
   ['CONTRATAR', /\b(quero fechar|vou fechar|fechar a festa|fechar o (pacote|essencial|completa|completo|premium)|bora fechar|vamos fechar|quero contratar|contratar (a festa|o pacote|com voces|com vcs)|quero reservar|reservar (a data|o dia|a festa|esse dia|essa data)|pode reservar|como reservo|garantir a data|garanto a data|como (faco|eu faco|faz) (pra|para) (fechar|reservar|contratar|garantir)|quero agendar|fico com (o|a|esse|essa)|vou querer (esse|essa|o|a)|(bloquear|segurar|separar|guardar) (o dia|a data|esse dia|essa data|o sabado|o domingo|dia \d+|pra mim)|reservar (pra mim|o sabado|o domingo)|vai ser com (voces|vcs)|ja decidi|fechado com (voces|vcs)|quero (essa|esta) data|confirm(e|a|ar|em) (a |essa |esta )?reserva|(ja )?(reserva|reserve|reservem|segura|segure|bloqueia|bloqueie|garante|garanta|separa|separe) (pra mim|para mim|a data|o dia|essa data|esse dia)|(eu )?(fecho|fechamos|fecharia|fechava|assino|assinaria) (agora|hoje|ja|na hora|o pacote|a festa|com voces|com vcs|o |a )|(efetuar|fazer|realizar)( a| uma)? reserva|(gostaria de|queria|desejo|preciso) (reservar|fechar|contratar)|(quero|queria|vou|vamos|preciso|gostaria de) (garantir|segurar|bloquear|separar|guardar) (o|a|esse|essa|este|esta|dia|data|\d)|(segurar|segura|segure|bloquear|bloqueia|bloqueie|separar|separa|separe|guardar|guarda|guarde|reservar|reserva|reserve)( pra mim| para mim)? (esse|este|essa|esta|aquele|aquela|o proximo|a proxima) (sabado|domingo|sexta|dia|data|horario|feriado|fim de semana))\b/],
 ];
 /** "Contratar fotógrafo/DJ por fora" é pergunta sobre fornecedor externo, não contratação da festa. */
@@ -320,13 +355,17 @@ export function itemDoExterno(trecho: string): string | null {
   return palavra ? (NOME_ITEM_FORA.find(([re]) => re.test(palavra))?.[1] ?? palavra) : null;
 }
 const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
-  ['CANCELAMENTO', /\b(cancelar|cancelamento|desistencia|desistir|multa)\b/],
+  // Devolução numa hipótese ("devolvem o dinheiro se chover?") é condição de desistência; a do buffet que não consegue
+  // fazer a festa tem cláusula própria (achada pelo assunto no resolvedor).
+  ['CANCELAMENTO', new RegExp(String.raw`\b(cancelar|cancelamento|desistencia|desistir|multa)\b|(?<!(?:${PERGUNTA_IMPOSSIBILIDADE.source})[\s\S]*)(?![\s\S]*(?:${PERGUNTA_IMPOSSIBILIDADE.source}))(?:${DEVOLUCAO})`)],
   ['REMARCACAO', /\b(remarcar|remarcacao|mudar a data|trocar a data|adiar)\b/],
   ['SINAL', /\b(sinal|entrada)\b/],
   ['PAGAMENTO', /\b(pagamento|pagar|parcel|pix|cartao|boleto)\b/],
   ['INADIMPLENCIA', /\b(atraso|juros|inadimplencia)\b/],
-  ['CONVIDADOS', /\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedente)\b/],
-  ['CORTESIA', /\b(cortesia|crianca nao paga|criancas pagam|nao contam|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem|conta como convidado)\b/],
+  // "E se chegar mais gente no dia?": convidado excedente.
+  ['CONVIDADOS', new RegExp(String.raw`${GENTE_A_MAIS}|\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?)\b`)],
+  // "Eles entram na conta dos convidados?", "bebê de colo paga?": quem conta como convidado.
+  ['CORTESIA', new RegExp(String.raw`${QUEM_CONTA}|\b(cortesia|crianca nao paga|criancas pagam|nao contam|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem|conta como convidado)\b`)],
   ['HORARIOS', /\b(horario|prorrogar|hora extra|atrasar|atrasa\w*|passar do horario|sair do salao|que horas .{0,25}sair|termin\w*)\b/],
   ['DANOS', /\b(danos?|quebrar|estragar)\b/],
   ['BEBIDAS', /\b(bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|rolha|levar bebida)\b/],
@@ -374,7 +413,8 @@ const significativas = (t: string) => limpo(t).split(' ').filter((p) => p.length
 /** [assunto da pergunta cadastrada, como o cliente fala dele, complemento na mesma mensagem ("tem lugar aí perto?")]. */
 const SINONIMOS_FAQ: Array<[RegExp, RegExp, RegExp]> = [
   [/estacion/, /\b(estacion\w*|parar o carro|parar carro|deixar o carro|deixo o carro|deixar carro|onde (eu )?(paro|estaciono)|vagas? (pro|para o|de) carro|manobrista|valet)\b/, /\b(lugar|lugares|vaga|vagas|perto|proximo|rua|gratis|gratuito|pago|paga|coberto|seguro|carro|carros|moto)\b/],
-  [/horario de (atendimento|funcionamento)|atendimento/, /\b(abre|abrem|aberto|abertos|funciona|funcionam|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
+  // "Vocês atendem em quais dias?" (a ordem invertida); "atendem no sábado dia 14?" fica com a agenda.
+  [/horario de (atendimento|funcionamento)|atendimento/, /\b(abre|abrem|aberto|abertos|funciona|funcionam|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
 ];
 function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
   const msg = significativas(texto);
@@ -586,11 +626,13 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const segue = ultimo === 'PRECOS' || ultimo === 'DISPONIBILIDADE' ? ultimo : (ultimo === 'PACOTES' || ultimo === 'CARDAPIO') && entidades.pacotes.length ? ultimo
     : precoRecente && entidades.convidados !== null ? 'PRECOS' : null;
   if (!intencoes.length && temDado && segue && semCuidado) intencoes.push({ tipo: segue, trecho: texto.trim().slice(0, 300), continuacao: true });
-  // "E num dia de semana?" depois de um preço: outro dia sem dizer qual — continua o preço (e pergunta a data).
-  if (!intencoes.length && (segue === 'PRECOS' || precoRecente) && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data) && c.split(' ').length <= 8 && semCuidado)
-    intencoes.push({ tipo: 'PRECOS', trecho: texto.trim().slice(0, 300), continuacao: true });
-  // "E num dia de semana (sai mais barato)?": outro dia sem dizer qual. O valor é calculado por data: pergunta qual.
-  const outraData = (comparaPreco || intencoes.some((i) => i.tipo === 'PRECOS' && i.continuacao)) && !entidades.data && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data);
+  // "E num dia de semana?" depois de um preço: outro dia sem dizer qual — continua o preço (e pergunta a data). Depois de
+  // uma consulta de agenda ("e se fosse num domingo?"), continua a agenda, que também pergunta qual data.
+  const seguirOutroDia = segue === 'DISPONIBILIDADE' ? 'DISPONIBILIDADE' : segue === 'PRECOS' || precoRecente ? 'PRECOS' : null;
+  if (!intencoes.length && seguirOutroDia && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data) && c.split(' ').length <= 8 && semCuidado)
+    intencoes.push({ tipo: seguirOutroDia, trecho: texto.trim().slice(0, 300), continuacao: true });
+  // "E num dia de semana (sai mais barato)?": outro dia sem dizer qual. O valor e a agenda são por data: pergunta qual.
+  const outraData = (comparaPreco || intencoes.some((i) => (i.tipo === 'PRECOS' || i.tipo === 'DISPONIBILIDADE') && i.continuacao)) && !entidades.data && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data);
   if (!intencoes.length && (entidades.data || dataBruta === 'INVALIDA') && semCuidado) intencoes.push({ tipo: 'DISPONIBILIDADE', trecho: texto.trim().slice(0, 300) });
   if (!intencoes.length && ehSaudacao(c)) intencoes.push({ tipo: 'SAUDACAO', trecho: texto.trim() });
   if (!intencoes.length) intencoes.push({ tipo: 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId: null });
