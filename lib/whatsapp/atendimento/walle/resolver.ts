@@ -109,6 +109,9 @@ async function capacidade(e: Estado) {
 /** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
 const ORCAMENTO = /\b(orcamento|cotacao)\b/;
 async function precos(e: Estado) {
+  // "E num dia de semana sai mais barato?" com uma data na conversa: pergunta qual data (recalcular a mesma não responde);
+  // a data anterior fica na memória para a comparação quando a nova chegar.
+  if (e.entendimento.outraData && e.ctx.data) { dizer(e, 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.'); perguntar(e, 'data', 'PRECOS'); return; }
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   // "Não manda o PDF de novo, só me fala quanto fica": o valor calculado (ou o que falta para ele), sem material.
   if (e.entendimento.semMaterial) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }

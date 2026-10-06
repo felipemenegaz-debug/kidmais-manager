@@ -56,6 +56,8 @@ export type Entendimento = {
   semMaterial?: boolean;
   /** "Fica mais barato se mudar pra 06/02?": comparação de preço por condição (recalcula), não pedido de desconto. */
   comparaPreco?: boolean;
+  /** "E num dia de semana sai mais barato?": comparação por OUTRA data sem dizer qual (o valor é por data). */
+  outraData?: boolean;
   /** Prato pedido pelo nome que não está no catálogo da empresa ("tem cachorro-quente no cardápio?"). */
   pratoSemCadastro?: string | null;
 };
