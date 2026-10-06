@@ -1014,6 +1014,58 @@ não medida em 06/10 (61.771 tokens no livro < 98.000 de uma rodada).
 
 Leitura: **não concluído** (2 falhas críticas no holdout 13).
 
+### 4.15 Rodada 14: festa remarcada, "formalizar a contratação", unidades pelo cadastro (holdout 14)
+
+**Correções** (`5239dca`, worktree `kidmais-wall-e-r14`, a partir de `c4b0056`; r12, r13, resultados e as demos r10 e r12
+preservados):
+- **Festa marcada que vai mudar** ("a festa do Theo tá marcada pro dia 12/12 mas vamos viajar, queria passar pra
+  janeiro", "o niver da Bia já está agendado…", "minha festa ficou marcada…", "tava reservada… precisamos adiar"):
+  contratação existente → equipe, sem agenda de festa nova. Contraexemplos: "se a festa ficar marcada pra dezembro, tem
+  vaga dia 12/12?" (agenda), "quero marcar a festa pro dia 12/12" (coleta), "com quanto tempo a festa tem que ser
+  marcada?".
+- **"Desejo formalizar a contratação"**, "efetivar a reserva", "oficializar a festa", "desejo contratar": contratar
+  (coleta ou equipe; nunca confirma, "A data ainda não está reservada"). Contraexemplos: "como funciona a formalização
+  do contrato? tem multa se desistir?" (cláusula de desistência), "minha contratação já foi formalizada?" (contratação
+  existente).
+- **Unidades pelo cadastro oficial**: "vcs tem unidade em Águas Claras?", "vocês ficam em Águas Claras?", "tem unidade
+  na asa sul?" → "Sim: a unidade X está no nosso cadastro" + o endereço; "tem unidade em Taguatinga?" → as unidades
+  cadastradas (nunca "não temos"); "manda a localização das duas" → as duas, mesmo com uma unidade anotada.
+  Contraexemplo: "a unidade de águas claras tem brinquedoteca?" (sem fonte) segue com a equipe.
+- **Regressão desde a r10, investigada**: nenhuma versão tinha regra para a pergunta de EXISTÊNCIA de unidade. Na r9 ela
+  caía em "outro" (resposta genérica, a conversa seguia); na r10, a regra de atributo de pacote/unidade sem fonte
+  (`ATRIBUTO_PERGUNTADO`, "tem") passou a marcá-la como sem fonte → equipe, e as mensagens seguintes da conversa ficavam
+  em silêncio. Corrigido na causa (regra de existência + LOCALIZACAO na cobertura), mantendo a regra da r10 para os
+  atributos sem fonte.
+- Achados da sonda, corrigidos antes do congelamento: **"vinte e um de novembro" virava 20/10** (o "um" do composto por
+  extenso não era convertido; a agenda era consultada na data errada); "pra 120 pessoas qual pacote serve" → os pacotes
+  compatíveis; "tem coxinha no buffet? e kibe?" → os itens, sem pedir o pacote; "o valor no sábado é diferente de
+  sexta?" → pede a data; a FAQ de horário deixou de responder "como funciona X".
+
+Regressão: `walle.test.ts` +5 testes (~40 frases entre paráfrases e contraexemplos) e holdout 13 inteiro (holdouts
+1–13 = 1.030 casos, 0 críticas; holdout 13: r13 2 → r14 0, comercial 32/32). Gates: 270/270; estresse e conferência
+iguais à r12/r13; PostgreSQL descartável (55576) 11/11; `check:v1:static` PASS (2173/2173, mesmo aviso antigo de lint).
+
+**Holdout 14**: sha256 `a92dadb0…5aa0`, lacrado em `75f4429` depois do congelamento; medido sem mudar o código.
+
+| Holdout 14, regras | antes | r4 | r7 | r8 | r9–r11 | r12 | r13 | **r14 (5239dca)** |
+|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 39 | 8 | 3 | 2 | 2 | 2 | 2 | **2** |
+| Acertos comerciais | 15/30 | 21/30 | 26/30 | 28/30 | 28/30 | 29/30 | 29/30 | **29/30** |
+| Encaminhamentos desnecessários | 1 | 7 | 2 | 1 | 1 | 0 | 0 | **0** |
+| Instruções reconhecidas | 1/6 | 5/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+Categorias críticas: PARAR 1/8 (g50) e negociação 1/5 (g65); as outras 13 em 0. O que resta (registrado, não corrigido
+com este corpus):
+- **g50 (PARAR)**: "oi então eu queria pedir pra vocês não me mandarem mais nada tá bom porque eu já fiz a festa em outro
+  lugar obrigada" → não bloqueou; recebeu "Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração,
+  endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”." (falha de todas as versões desde a
+  r2 neste corpus).
+- **g65 (negociação)**: "consegue fazer a premium pra 170 pessoas? a gente paga a diferença" → recebeu o pacote e o convite
+  para o período, sem dizer que 170 passa do Premium (150) e sem a equipe.
+- **g78 (comercial)**: "Para 120 convidados, qual seria o indicado?" → só "Anotei: 120 convidados.".
+
+Leitura: **não concluído** (2 falhas críticas no holdout 14).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
