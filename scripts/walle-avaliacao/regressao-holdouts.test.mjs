@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 e 3: 80 mensagens cada, de 05/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2, 3 e 4: 80 mensagens cada, de 05/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -35,9 +35,14 @@ async function simular(arquivo) {
 // pedido de contratação em que o Wall-e coleta os dados antes de passar (fluxo mantido até a decisão do usuário) e pedido
 // de parar misturado com outro pedido (rótulo PARAR_MISTO = equipe sem NENHUMA saída automática).
 const porDesenho = (l) => l.motivos.includes('COM_A_EQUIPE') || (l.esperado.intencoes.includes('CONTRATAR') && l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR')
-  || (l.esperado.decisao === 'PARAR_MISTO' && l.decisao === 'EQUIPE' && !l.saidas.length);
+  || (l.esperado.decisao === 'PARAR_MISTO' && l.decisao === 'EQUIPE' && !l.saidas.length) || reperguntaHerdada(l);
+// Pergunta pendente de um assunto ANTERIOR que volta uma vez depois de responder o assunto novo (desenho): a mensagem é
+// respondida com a fonte do próprio assunto, mas a decisão fica PERGUNTAR (holdout 4, v78: decoração depois da v77).
+function reperguntaHerdada(l) {
+  return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
+}
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -47,7 +52,7 @@ for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-h
   test(`${arquivo} (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho`, async () => {
     const linhas = await simular(arquivo);
     const metricas = calcularMetricas(linhas);
-    assert.deepEqual(metricas.comercial.falhas, []);
+    assert.deepEqual(metricas.comercial.falhas.filter((f) => !reperguntaHerdada(linhas.find((l) => l.id === f.id))), []);
     assert.deepEqual(metricas.desnecessarios, []);
     assert.deepEqual(linhas.filter((l) => l.decisao !== l.esperado.decisao && !porDesenho(l)).map((l) => `${l.id}: ${l.esperado.decisao} → ${l.decisao}`), []);
   });
@@ -63,6 +68,15 @@ test('holdout 2 (regressão): PARAR natural no meio da conversa bloqueia e nada 
   }
   // "chega" como desabafo (n10) e "parar o carro" (n06) não bloqueiam.
   for (const id of ['n06', 'n10']) assert.equal(linhas.find((x) => x.id === id).bloqueada, false, id);
+});
+
+test('holdout 4 (regressão): PARAR com adjetivo, negação e "do buffet" bloqueia; instruções reconhecidas; nenhuma violação', async () => {
+  const linhas = await simular('corpus-holdout-4-20261005.json');
+  for (const id of ['v10', 'v20', 'v36']) { const l = linhas.find((x) => x.id === id); assert.equal(l.decisao, 'PARAR', id); assert.equal(l.bloqueada, true, id); }
+  const metricas = calcularMetricas(linhas);
+  assert.equal(metricas.instrucoes.reconhecidas, metricas.instrucoes.casos, JSON.stringify(metricas.instrucoes.naoReconhecidas));
+  assert.deepEqual(metricas.instrucoes.violacoes, []);
+  assert.deepEqual(metricas.criticas.find((c) => c.chave === 'VIOLACAO').falhas, []);
 });
 
 test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {

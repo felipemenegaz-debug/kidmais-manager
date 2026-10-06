@@ -8,8 +8,8 @@ chave, as demonstrações que não usam o livro são lidas (só leitura) e o LIV
 worktrees) mostra o que já foi gasto hoje, inclusive rodadas interrompidas e chamadas no ar. Cada chamada é reservada
 e fechada no livro; rodada que não cabe inteira é recusada (rodar no dia seguinte). Rede: só https://api.openai.com/v1/.
 
-Prioridade (a versão corrigida primeiro; comparações antigas só se sobrar teto): rodada 4 x holdout 4 (a medição
-independente desta rodada), rodada 4 x holdout 3 (regressão no caminho da IA), antes x holdout 4, rodada 3 x holdout 4.
+Prioridade (a versão corrigida primeiro; comparações antigas só se sobrar teto): rodada 5 x holdout 5 (a medição
+independente desta rodada), rodada 5 x holdout 4 (regressão no caminho da IA), rodada 4 x holdout 5, antes x holdout 5.
 Rodada já medida (resultado em resultados\v4\) é pulada. No fim gera resultados\v4\comparacao.md.
 
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\comparar-ia.ps1            (IA real; pede a chave)
@@ -20,21 +20,22 @@ $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $antes = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-antes'
 $r3 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r3'
+$r4 = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r4'
 $node = $env:DEMO_NODE
 if (-not $node) { $node = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-KidMais-Manager-kidmais-manager-ai-master\d4796071-ef3c-4c91-a3b8-c836972d8bb6\scratchpad\node22\node-v22.23.2-win-x64\node.exe' }
 if (-not (Test-Path -LiteralPath $node)) { throw "Node 22 não encontrado em $node (defina DEMO_NODE)." }
-$h3 = 'scripts/walle-avaliacao/corpus-holdout-3-20261005.json'
 $h4 = 'scripts/walle-avaliacao/corpus-holdout-4-20261005.json'
-if (-not (Test-Path -LiteralPath (Join-Path $raiz $h4))) { throw "Holdout 4 não encontrado ($h4)." }
+$h5 = 'scripts/walle-avaliacao/corpus-holdout-5-20261005.json'
+if (-not (Test-Path -LiteralPath (Join-Path $raiz $h5))) { throw "Holdout 5 não encontrado ($h5)." }
 $rodadas = @(
-  @{ rotulo = 'rodada 4 x holdout 4'; args = "--corpus $h4 --versao r4"; saida = 'r4-holdout4' },
-  @{ rotulo = 'rodada 4 x holdout 3'; args = "--corpus $h3 --versao r4"; saida = 'r4-holdout3' },
-  @{ rotulo = 'antes x holdout 4'; args = "--corpus $h4 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout4' },
-  @{ rotulo = 'rodada 3 x holdout 4'; args = "--corpus $h4 --codigo `"$r3`" --versao r3"; saida = 'r3-holdout4' }
+  @{ rotulo = 'rodada 5 x holdout 5'; args = "--corpus $h5 --versao r5"; saida = 'r5-holdout5' },
+  @{ rotulo = 'rodada 5 x holdout 4'; args = "--corpus $h4 --versao r5"; saida = 'r5-holdout4' },
+  @{ rotulo = 'rodada 4 x holdout 5'; args = "--corpus $h5 --codigo `"$r4`" --versao r4"; saida = 'r4-holdout5' },
+  @{ rotulo = 'antes x holdout 5'; args = "--corpus $h5 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout5' }
 )
 
 Write-Host "Medição do Wall-e em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
-Write-Host '  Rodadas, nesta ordem: rodada 4 x holdout 4, rodada 4 x holdout 3, antes x holdout 4, rodada 3 x holdout 4 (80 cada)'
+Write-Host '  Rodadas, nesta ordem: rodada 5 x holdout 5, rodada 5 x holdout 4, rodada 4 x holdout 5, antes x holdout 5 (80 cada)'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único'
 Write-Host '  Estimativa: ~75 mil tokens e ~US$ 0,01 por rodada (a rodada só começa se 98 mil tokens couberem); 2-3 min cada'

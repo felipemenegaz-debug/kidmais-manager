@@ -6,5 +6,8 @@
   },
   "corpus-holdout-3-20261005.json": {
     "t69": { "decisao": "EQUIPE", "motivo": "(rodada 4) \"painel e arco de balão, é cobrado separado?\": arco de balão tem regra publicada (cláusula 17: mais balões a R$ 180,00/metro), mas nenhum pacote da fixture tem painel ou adicional de decoração cadastrado; o custo do painel não está em fonte nenhuma: essa parte vai para a equipe." }
+  },
+  "corpus-holdout-4-20261005.json": {
+    "v77": { "decisao": "PERGUNTAR", "motivo": "(rodada 5) \"e se for numa sexta fica mais barato?\" sem data na conversa: a fonte oficial do valor é o cálculo da tabela por data e período, e \"numa sexta\" não é uma data. O rótulo original usou um fato da fixture (mesmo valor em qualquer dia) que o Wall-e não tem publicado: perguntar a data é o correto." }
   }
 }
