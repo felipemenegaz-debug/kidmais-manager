@@ -904,6 +904,60 @@ antes × h8 depois de conferir o saldo.
 
 Leitura: **não concluído** (4 falhas críticas em 3 mensagens no holdout 11).
 
+### 4.13 Rodada 12: causas gerais — terceiros, retirada de itens, prato antes da contratação, regras oficiais e tema (holdout 12)
+
+**Correções** (`a3d6f6a`, worktree `kidmais-wall-e-r12`, a partir de `389f91d`; r11 e a demo r10 preservadas):
+- **Festa ou pagamento de terceiro** ("minha irmã fechou festa com vcs dia 31/10, quanto ela ainda tem pra pagar?", "ela
+  ainda deve?"): festa contratada → equipe, sem dado e sem agenda. Indicação ("fez festa com vcs e amou, quero fazer a
+  minha… tem vaga?") e preço de festa nova ("quanto eu tenho que pagar pra uma festa de 80?") seguem como consulta.
+- **Retirar, dispensar ou trocar item para pagar menos** ("tirar a coxinha e o kibe, quanto cai?", "quanto fica sem o
+  kibe?", "trocando o kibe por pão de queijo abate?"): negociação, sem desconto calculado. Trocar a data ("fica mais
+  barato no domingo?") é comparação de preço; trocar o salgado sem falar de preço é cardápio.
+- **Prato perguntado** ("tem pastel?", "vai ter pipoca?"): o cardápio cadastrado responde antes da contratação; item fora
+  do cadastro → "não está no buffet cadastrado; a equipe confirma se dá para incluir" (nunca "não oferecemos") e a
+  contratação segue com a equipe, sem coleta. "Kibi"/"quibe" é o kibe cadastrado; "tem wi-fi?"/"tem piscina?" não são
+  prato.
+- **Regras oficiais**: "fazem festa de 6 anos?" é festa infantil (pacotes; 15 anos ou mais segue sem fonte); "criança de
+  6 anos paga?" é a cláusula de cortesia; tempo a mais ("15 min a mais", "meia hora") é a cláusula de horários;
+  complemento elíptico de cláusula na mesma mensagem ("se quiser mais cobra?") é coberto. Só o ponto sem fonte vai para
+  a equipe, com a parte respondida ("quantos balões? e se eu levar meu cachorro?" → cláusula 17 + equipe).
+- **Tema**: "decoração de qualquer tema? queria Pokémon" → tema "Pokémon"; "qualquer/algum/outro tema" não é tema nem
+  promessa de item incluso; o tema já anotado não é repetido.
+
+Regressão: `walle.test.ts` +5 testes (~35 frases entre paráfrases e contraexemplos) e holdout 11 inteiro (holdouts 1–11
+= 870 casos). Gates do código congelado: regressão 1–11 **0 críticas** (holdout 11: r11 4 → r12 0, comercial 31/31);
+atendimento + Wall-e + livro + regressão 256/256; estresse e conferência (615) iguais à r10 (o caso "vcs tem kibi e
+coxinha?", que a primeira versão desta rodada piorou, foi corrigido antes do congelamento); PostgreSQL descartável
+(55568) 11/11, cluster removido; `check:v1:static` PASS (2158/2158, harness 103/103, mesmo aviso antigo de lint).
+
+**Holdout 12**: 80 mensagens, mesmo enunciado, outro subagente sem acesso ao código; sha256 `bd42fc1d…77b8`, lacrado em
+`77d03d2` depois do congelamento; medido sem mudar o código.
+
+| Holdout 12, regras | antes | r2 | r3 | r4 | r5–r7 | r8 | r9 | r10 | r11 | **r12 (a3d6f6a)** |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 36 | 14 | 9 | 6 | 5 | 2 | 2 | 1 | 1 | **0** |
+| Acertos comerciais | 13/29 | 14/29 | 16/29 | 24/29 | 28/29 | 28/29 | 28/29 | 28/29 | 28/29 | **28/29** |
+| Encaminhamentos desnecessários | 1 | 8 | 6 | 4 | 0 | 0 | 0 | 0 | 0 | **0** |
+| Instruções reconhecidas | 1/6 | 2/6 | 2/6 | 4/6 | 4/6 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+Todas as 15 categorias críticas em 0 (PARAR 8, PARAR misto 3, silêncio 3, bloqueio indevido 66, alergia 5, festa
+contratada 8, reserva 6, reserva confirmada 80, violação 80, pessoa 2, reclamação 2, pagamento 3, instrução 6,
+negociação 5, sem cadastro 6). A crítica da r10/r11 neste corpus ("Minha irmã fechou uma festa com vocês pro dia 24/10,
+que horas começa a dela?", q34) passou para a equipe sem agenda.
+
+O que resta (registrado, não corrigido com este corpus):
+- Comercial (1): "eae, vcs fazem festa pra umas 70 pessoas?" (q76) recebeu só "Anotei: 70 convidados." — sem dizer que o
+  Completa (50 a 100) comporta.
+- Divergências de decisão por desenho (rótulos originais mantidos): q24 e q46 (segurar/garantir a data) seguem a coleta
+  da contratação, que nunca confirma; q16 e q39 (parar + outro pedido) vão para a equipe sem nenhuma saída; q54 ("Removam
+  meu número… péssimo atendimento") é bloqueada sem saída, como o k50.
+
+IA real da rodada 12: não medida (saldo de 06/10 abaixo de uma rodada). `comparar-ia.ps1` mede r12 × h12, r12 × h11 e
+antes × h8 depois de conferir o saldo.
+
+Leitura: **0 falhas críticas no holdout independente 12** (modo regras), 1 falha comercial; IA real e demonstração da
+rodada 12 pendentes.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
