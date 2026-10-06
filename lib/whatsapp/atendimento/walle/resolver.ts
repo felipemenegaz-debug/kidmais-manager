@@ -309,24 +309,57 @@ async function itensDoBuffet(e: Estado, itens: string[]) {
 }
 async function cardapio(e: Estado) {
   if (e.entendimento.alergia) return; // tratado à parte: a equipe confirma
-  // Prato pedido que não está no catálogo ("tem cachorro-quente no cardápio?"): não é suposto; a equipe confirma.
-  const fora = e.entendimento.pratoSemCadastro;
-  if (fora) { dizer(e, `${fora.charAt(0).toUpperCase()}${fora.slice(1)}: não está no buffet cadastrado; a equipe confirma se dá para incluir.`); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   const pratos = e.entendimento.itens ?? [];
-  if (pratos.length) { await itensDoBuffet(e, pratos); if (!pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const alvo = e.entendimento.entidades.pacotes.length ? e.entendimento.entidades.pacotes.slice(0, 2) : e.ctx.pacote ? [e.ctx.pacote] : e.catalogos.pacotes.length === 1 ? [e.catalogos.pacotes[0].codigo] : [];
+  // Buffet cadastrado dos pacotes em questão (sem pacote, de todos): categorias e itens, para saber o que tem fonte.
+  const comps = new Map<string, Composicao | null>();
+  for (const pacote of alvo.length ? alvo : e.catalogos.pacotes.map((p) => p.codigo)) comps.set(pacote, await e.fontes.composicao(pacote));
+  const doBuffet = [...comps.values()].flatMap((c) => (c?.categorias ?? []).flatMap((x) => [x.nome, ...x.itens])).map((n) => semAcento(n));
+  // Bolo, doces e bebidas: sem categoria nem item no buffet cadastrado, o cadastro não diz se vem nem se não vem ("como
+  // é o bolo do Premium?", "quais doces vêm?"). O que está no trecho do item de fora ("levar o bolo da tia") fica com ele;
+  // "tirar o bolo do pacote" é negociação (a equipe já recebe).
+  const familias = [/\bbolos?\b/, /\b(?:mesas? de doces|algodao doce|doces?|docinhos?|brigadeiros?|beijinhos?|sobremesas?|cupcakes?|bem casados?)\b/, /\b(?:bebidas?(?! alcool)|refri\w*|sucos?|agua de coco)\b/];
+  const cadastrado = (nome: string) => { const n = semAcento(nome); return doBuffet.some((x) => x.startsWith(n.slice(0, 4))) || familias.some((re) => re.test(n) && doBuffet.some((x) => re.test(x))); };
+  let t = semAcento(e.texto);
+  for (const i of e.entendimento.intencoes) if (i.tipo === 'EXTERNO') t = t.replace(semAcento(i.trecho), ' ');
+  // Prato pedido que não está no catálogo ("tem cachorro-quente no cardápio?", "coxinha, kibe e empadinha"): não é
+  // suposto; a equipe confirma. Os pratos cadastrados citados junto são respondidos antes.
+  const fora = (e.entendimento.pratoSemCadastro ?? '').split(/\s*,\s*|\s+e\s+/).filter((x) => x && !cadastrado(x));
+  const negociacao = e.entendimento.intencoes.some((i) => i.tipo === 'NEGOCIACAO');
+  const grupos = negociacao ? [] : familias.map((re) => re.exec(t)?.[0]).filter((x): x is string => !!x && !cadastrado(x) && !fora.some((f) => f.includes(x)));
+  if (fora.length || grupos.length) {
+    if (pratos.length) await itensDoBuffet(e, pratos);
+    const maiuscula = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+    if (fora.length) dizer(e, `${maiuscula(lista(fora))}: não está no buffet cadastrado; a equipe confirma se dá para incluir.`);
+    if (grupos.length) dizer(e, `${maiuscula(lista(grupos))}: ${grupos.length > 1 ? 'não estão' : 'não está'} no buffet cadastrado; a equipe confirma essa parte.`);
+    passar(e, 'INFORMACAO_INDISPONIVEL');
+    return;
+  }
+  if (pratos.length) { await itensDoBuffet(e, pratos); if (!pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const { itens } = await materiais(e, 'CARDAPIO', 'CARDAPIO');
+  const escolha = (c: Composicao['categorias'][number]) => (c.escolhasMin && c.escolhasMin !== c.escolhasMax ? ` (escolha de ${c.escolhasMin} a ${c.escolhasMax})` : ` (escolha até ${c.escolhasMax})`);
+  const opcoes = (c: Composicao['categorias'][number]) => (!c.itens.length ? '' : `: ${c.itens.length > 8 ? `${c.itens.slice(0, 8).join(', ')} e mais ${c.itens.length - 8}` : c.itens.join(', ')}`);
   if (!alvo.length) {
+    // "Quantos tipos de salgado posso escolher? quais as opções?" sem pacote: a categoria citada, igual em todos os
+    // pacotes, não depende do pacote; o cardápio inteiro ("me manda o cardápio") depende, e o pacote é perguntado. Só
+    // quando pergunta o que tem ("vocês fritam os salgados?" não se responde com a lista).
+    const todas = [...comps.values()];
+    const igual = (a: Composicao['categorias'][number], b: Composicao['categorias'][number]) => a.nome === b.nome && a.escolhasMin === b.escolhasMin && a.escolhasMax === b.escolhasMax && a.itens.join('|') === b.itens.join('|');
+    const citadas = (todas[0]?.categorias ?? []).filter((c) => { const raiz = semAcento(c.nome).replace(/[^a-z0-9]/g, '').slice(0, Math.max(4, c.nome.length - 2)); return raiz.length >= 4 && new RegExp(`\\b${raiz}`).test(t) && todas.every((x) => x?.categorias.some((y) => igual(c, y))); });
+    const pedeLista = /\b(quais|quantos|quantas|qual|opcoes|opcao|tipos|sabores|escolher|escolho|escolha|lista|listar|vem|vao|tem|inclui|incluem|servem|oferecem)\b/.test(t);
+    if (todas.length > 1 && citadas.length && pedeLista) {
+      dizer(e, `Em todos os pacotes:\n${citadas.map((c) => `• ${c.nome}${escolha(c)}${opcoes(c)}`).join('\n')}`, [...comps.keys()].map((pacote) => ({ tipo: 'CATALOGO_BUFFET', pacote } as Fonte)));
+      itens.filter((p) => !p.pacoteCodigo).slice(0, 2).forEach((p) => usarMaterial(e, p));
+      return;
+    }
     itens.filter((p) => !p.pacoteCodigo).slice(0, 2).forEach((p) => usarMaterial(e, p));
     perguntar(e, 'pacote', 'CARDAPIO');
     return;
   }
   for (const pacote of alvo) {
-    const comp = await e.fontes.composicao(pacote);
+    const comp = comps.get(pacote) ?? null;
     const nome = nomePacote(e.catalogos, pacote) ?? pacote;
     if (!comp || !comp.categorias.length) { dizer(e, `Ainda não tenho o buffet do ${nome} cadastrado para detalhar por aqui.`); continue; }
-    const escolha = (c: Composicao['categorias'][number]) => (c.escolhasMin && c.escolhasMin !== c.escolhasMax ? ` (escolha de ${c.escolhasMin} a ${c.escolhasMax})` : ` (escolha até ${c.escolhasMax})`);
-    const opcoes = (c: Composicao['categorias'][number]) => (!c.itens.length ? '' : `: ${c.itens.length > 8 ? `${c.itens.slice(0, 8).join(', ')} e mais ${c.itens.length - 8}` : c.itens.join(', ')}`);
     dizer(e, `Buffet do ${nome}:\n${comp.categorias.map((c) => `• ${c.nome}${escolha(c)}${opcoes(c)}`).join('\n')}`, [{ tipo: 'CATALOGO_BUFFET', pacote }]);
   }
   itens.filter((p) => !p.pacoteCodigo || alvo.includes(p.pacoteCodigo)).slice(0, 2).forEach((p) => usarMaterial(e, p));

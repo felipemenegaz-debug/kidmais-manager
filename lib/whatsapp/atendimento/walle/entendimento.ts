@@ -441,9 +441,11 @@ const FORNECEDOR_EXTERNO = /\bcontratar\s+(?:um |uma |o |a )?(?:fotograf\w*|film
 /**
  * Item ou fornecedor DE FORA ("posso levar o bolo da minha tia?", "o fotógrafo pode ser o nosso?", "trazer docinhos"):
  * só se responde com regra publicada (pergunta frequente ou cláusula do contrato vigente); sem ela, a equipe responde
- * essa parte. Bebida alcoólica fica com a cláusula de bebidas (tema BEBIDAS).
+ * essa parte. Bebida alcoólica fica com a cláusula de bebidas (tema BEBIDAS). Peças de decoração da casa do cliente
+ * ("tenho painel e cilindros em casa, posso levar?") e comida de outro buffet também são de fora; "água" só a de coco
+ * ("Águas Claras" é unidade).
  */
-const ITEM_FORA = String.raw`(?:bolo|bolos|doce|doces|docinhos?|salgados?|salgadinhos?|comida|comidas|lanches?|tortas?|cupcakes?|brigadeiros?|bem casados?|sobremesas?|refri\w*|sucos?|sorvetes?|pipoca|algodao doce|decoracao|enfeites?|som|caixa de som|dj|fotograf\w*|filmagem|cinegrafista|animador\w*|recreador\w*|personagens?|garcom|garcons|seguranca|pula pula|brinquedos?|lembrancinhas?)`;
+const ITEM_FORA = String.raw`(?:bolo|bolos|doce|doces|docinhos?|salgados?|salgadinhos?|comida|comidas|lanches?|tortas?|cupcakes?|brigadeiros?|bem casados?|sobremesas?|refri\w*|sucos?|agua de coco|sorvetes?|picoles?|pipoca|algodao doce|chocolates?|balas|pirulitos?|frutas|pizzas?|cachorros? quentes?|hot dogs?|sanduiches?|decoracao|enfeites?|paineis|painel|cilindros?|arcos?|toalhas?|boleiras?|bandejas?|totens|totem|letreiros?|kit (?:de )?(?:festa|decoracao)|pegue e monte|mesas? de doces|som|caixa de som|dj|fotograf\w*|filmagem|cinegrafista|animador\w*|recreador\w*|personagens?|garcom|garcons|seguranca|pula pula|brinquedos?|lembrancinhas?)`;
 const EXTERNO = new RegExp([
   String.raw`\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos|entrar com)(?:\s+(?:o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|nosso|nossa|nossos|nossas|proprio|propria|proprios|proprias))*\s+${ITEM_FORA}\b`,
   String.raw`\b${ITEM_FORA}\s+(?:de fora|caseir\w*|feit[oa]s? (?:em casa|por|pela|pelo)|comprad[oa]s? fora|d[ao] (?:minha|meu|nossa|nosso) (?:tia|tio|mae|pai|avo|sogra|sogro|irma|irmao|vizinh[oa]|amig[oa]|prima|primo|madrinha|padrinho|cunhad[oa]|familia)|que (?:eu|a gente|nos) (?:fiz|fizer|vou fazer|comprei|comprar|encomendei|encomendar|contratei|contratar))`,
@@ -451,6 +453,17 @@ const EXTERNO = new RegExp([
   String.raw`\b(?:contratar|chamar|trazer|levar)\s+(?:um |uma |o |a |meu |minha |nosso |nossa )?(?:fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|garco\w*|seguranca|banda|buffet de fora|cerimonialista)\b`,
   String.raw`\b${ITEM_FORA}\b[^.?!]{0,40}\b(?:trazer|levar|traz|levo|trago|trazemos|levamos)\b`,
   String.raw`\b(?:trazer|levar|traz|levo|trago)\s+(?:de|da|do)\s+(?:fora|casa|uma amiga|um amigo|uma conhecida|um conhecido|minha|meu|outro|outra)\b`,
+  // Feito ou providenciado pelo próprio cliente ("o bolo minha mãe faz", "a decoração fica por nossa conta"); "minha
+  // filha faz questão" não.
+  String.raw`\b${ITEM_FORA}\b[^.?!]{0,30}\b(?:eu|a gente|nos|minha \w+|meu \w+)\s+(?:mesm[oa]s?\s+)?(?:faco|fazemos|faz|vai fazer|providencio|providenciamos|providencia|compro|compramos|encomendo|encomendamos)\b(?! questao)`,
+  String.raw`\b${ITEM_FORA}\s+(?:\w+\s+)?por (?:minha|nossa) (?:propria )?conta\b`,
+  // Comida de outro buffet ("já fechamos a comida com outro buffet", "outra empresa vai fazer os salgados"); "fui numa
+  // festa em outro buffet" não é.
+  String.raw`\b(?:comida|comidas|salgados?|doces|docinhos?|bolo|lanches?|cardapio|buffet|bufe)\b[^.?!]{0,30}\b(?:com|de|do|da|no|na|pelo|pela|por)\s+(?:um |uma |o |a )?(?:outro|outra)\s+(?:buffet|bufe|empresa|fornecedor\w*|cozinha|restaurante)\b`,
+  String.raw`\b(?:outro|outra)\s+(?:buffet|bufe|empresa|fornecedor\w*|cozinha|restaurante)\s+(?:que\s+)?(?:vai\s+)?(?:fazer|faz|fornecer|fornece|entregar|entrega|servir|serve|cuidar|cuida)\b`,
+  // Só o espaço, sem o buffet ("alugar só o salão", "o espaço sem buffet"); "só queria alugar o salão pro dia 14" é reserva.
+  String.raw`\b(?:alug\w*|locar|loca|locam|locacao|aluguel)\s+(?:d[oa]\s+)?(?:so|somente|apenas)\s+(?:o |a )?(?:salao|espaco|local)\b`,
+  String.raw`\b(?:salao|espaco|local)\s+(?:sem|fora)\s+(?:o |a )?(?:buffet|bufe|comida|cardapio)\b|\bsem (?:o )?(?:buffet|bufe)\b[^.?!]{0,30}\b(?:salao|espaco|local)\b`,
 ].join('|'));
 const NOME_ITEM_FORA: Array<[RegExp, string]> = [
   [/^bolo/, 'bolo'], [/^(doce|docinho)/, 'doces'], [/^salgad/, 'salgados'], [/^comida/, 'comida'], [/^lanche/, 'lanche'], [/^torta/, 'torta'],
@@ -459,11 +472,17 @@ const NOME_ITEM_FORA: Array<[RegExp, string]> = [
   [/^(som|caixa de som)/, 'som'], [/^dj/, 'DJ'], [/^fotograf/, 'fotógrafo'], [/^filmagem/, 'filmagem'], [/^cinegraf/, 'cinegrafista'],
   [/^animador/, 'animador'], [/^recreador/, 'recreador'], [/^personage/, 'personagem'], [/^garc/, 'garçom'], [/^seguranca/, 'segurança'],
   [/^pula/, 'pula-pula'], [/^brinquedo/, 'brinquedos'], [/^lembrancinh/, 'lembrancinhas'], [/^confeiteir/, 'confeiteira'], [/^banda/, 'banda'],
-  [/^fornecedor/, 'fornecedor'], [/^cerimonial/, 'cerimonialista'], [/^assessor/, 'assessoria'], [/^buffet/, 'buffet'],
+  [/^fornecedor/, 'fornecedor'], [/^cerimonial/, 'cerimonialista'], [/^assessor/, 'assessoria'], [/^(buffet|bufe)/, 'buffet'],
+  [/^agua de coco/, 'água de coco'], [/^picole/, 'picolé'], [/^chocolate/, 'chocolates'], [/^bala/, 'balas'], [/^pirulit/, 'pirulitos'],
+  [/^fruta/, 'frutas'], [/^pizza/, 'pizza'], [/^(cachorro|hot dog)/, 'cachorro-quente'], [/^sanduich/, 'sanduíches'], [/^paine/, 'painel'],
+  [/^cilindro/, 'cilindros'], [/^arco/, 'arco'], [/^toalha/, 'toalhas'], [/^boleira/, 'boleira'], [/^bandeja/, 'bandejas'], [/^tote/, 'totem'],
+  [/^letreiro/, 'letreiro'], [/^kit/, 'kit de decoração'], [/^pegue e monte/, 'pegue e monte'], [/^mesas? de doces/, 'mesa de doces'],
+  // "Alugar só o salão": a comida viria de outro buffet.
+  [/^(salao|espaco|local)/, 'buffet'],
 ];
 /** Nome do item de fora citado no trecho ("levar o bolo da minha tia" → "bolo"), para a resposta e a busca da regra. */
 export function itemDoExterno(trecho: string): string | null {
-  const palavra = new RegExp(String.raw`\b(?:${ITEM_FORA}|fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|confeiteir\w*|garco\w*|seguranca|banda|fornecedor\w*|cerimonialista|assessor\w*|buffet)\b`).exec(semAcento(trecho))?.[0];
+  const palavra = new RegExp(String.raw`\b(?:${ITEM_FORA}|fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|confeiteir\w*|garco\w*|seguranca|banda|fornecedor\w*|cerimonialista|assessor\w*|buffet|bufe|salao|espaco|local)\b`).exec(semAcento(trecho))?.[0];
   return palavra ? (NOME_ITEM_FORA.find(([re]) => re.test(palavra))?.[1] ?? palavra) : null;
 }
 const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
@@ -752,21 +771,61 @@ export function itensCitados(texto: string, itens: string[] = []) {
   const palavras = new Set(limpo(texto).split(' ').filter((p) => p.length >= 4).map((p) => p.replace(/s$/, '')));
   return unicos.filter((nome) => { const primeira = limpo(nome.replace(/\([^)]*\)/g, ' ')).split(' ')[0].replace(/s$/, ''); return primeira.length >= 4 && palavras.has(primeira); });
 }
-/** "Tem cachorro-quente no cardápio?": prato pedido pelo nome que NÃO está no catálogo da empresa (a equipe confirma). */
-const PRATO_PEDIDO = /\b(?:tem|teria|servem|fazem|vem|inclui)\s+(?:um |uma |o |a )?([a-z][a-z -]{2,30}?)\s+(?:no|na)\s+(?:cardapio|buffet|menu|festa|pacote)\b/;
+/**
+ * "Tem cachorro-quente no cardápio?": prato pedido pelo nome que NÃO está no catálogo da empresa (a equipe confirma).
+ * Bolo, doces e bebidas também sem dizer onde ("vocês servem suco?", "vai ter bolo?") ou com o item antes ("o bolo já
+ * vem no pacote?", "refri é liberado?", "o bolo que vem no pacote"); o salgado sem dizer onde fica com o buffet
+ * cadastrado, que lista os salgados ("no buffet do Completa tem mini hambúrguer?").
+ */
+const PRATO_PEDIDO = new RegExp([
+  String.raw`\b(?:tem|teria|servem|fazem|vem|inclui)\s+(?:um |uma |o |a )?([a-z][a-z -]{2,30}?)\s+(?:no|na)\s+(?:cardapio|buffet|menu|festa|pacote)\b`,
+  String.raw`\b(?:(tem|teria|tera|vai ter|servem|serve|fazem|oferecem|inclui|incluem|vem)\s+(?:um |uma |o |a |os |as )?)?(mesas? de doces|bolos?|algodao doce|doces?|docinhos?|brigadeiros?|beijinhos?|cajuzinhos?|bem casados?|cupcakes?|sobremesas?|sorvetes?|picoles?|pipocas?|churros|refri\w*|sucos?|agua de coco|bebidas?(?! alcool))\b`
+    + String.raw`(\s+(?:de (?:voces|vcs)\s+)?(?:que\s+|q\s+)?(?:ja\s+)?(?:e|eh|sao|vem|vai|vao|fica|ficam|ta|tao|esta|estao|entra|entram|faz parte|fazem parte)\s+(?:inclus\w*|incluid\w*|liberad\w*|a vontade|por conta|cobrad\w*|a parte|pag[oa]s?|extra|no pacote|na festa|no buffet|no cardapio|no menu|junto))?`,
+].join('|'), 'g');
 // Bolo, doces e bebidas não são genéricos: "vem bolo e brigadeiro no pacote?" sem esses itens no cadastro vai para a equipe.
-const GENERICO = /^(?:opc\w*|comida\w*|salgad\w*|lanche\w*|algo|coisa\w*|item|itens|que|mais|tudo|isso|sabor\w*|tipo\w*|cardapio)$/;
-/** Palavra que nome de prato não tem ("tem onde deixar o carro aí no buffet?" é estacionamento, não prato). */
-const NAO_PRATO = /\b(?:onde|como|quando|quem|qual|quais|quanto|quantos|quantas|lugar|lugares|espaco|vaga|vagas|ai|aqui|la|isso|que|deixar|deixo|estacionar|estaciono|parar|levar|trazer|usar|ficar|carro|carros|moto|pessoas|convidados|gente|horario|horas|dia|data)\b/;
+// "Coxinha, kibe, etc.", "coxinha e de frango", "o kibe e frito" (sem acento): o que fecha uma lista sem ser prato
+// também não é ("batata frita" e "geladinho" são: a primeira palavra decide).
+const GENERICO = /^(?:opc\w*|comida\w*|salgad\w*|lanche\w*|algo|coisa\w*|item|itens|que|mais|tudo|isso|sabor\w*|tipo\w*|cardapio|etc|afins|outr[oa]s?|nada|tal|tambem|tb|esse|essa|esses|essas|aquilo|de|do|da|dos|das|com|sem|no|na|em|pra|para|por|frit[oa]s?|assad[oa]s?|empanad[oa]s?|congelad[oa]s?|caseir[oa]s?|gelad[oa]s?|quentes?|rechead[oa]s?|grandes?|pequen[oa]s?|gostos[oa]s?|bom|boa|bons|boas|ruim)$/;
+/**
+ * Palavra que nome de prato não tem ("tem onde deixar o carro aí no buffet?" é estacionamento, não prato; "tem decoração
+ * na festa?" é decoração; "coxinha e kibe, pode ser?" não pede outro prato).
+ */
+const NAO_PRATO = /\b(?:onde|como|quando|quem|qual|quais|quanto|quantos|quantas|lugar|lugares|espaco|vaga|vagas|ai|aqui|la|isso|que|deixar|deixo|estacionar|estaciono|parar|levar|trazer|usar|ficar|carro|carros|moto|pessoas|convidados|gente|horario|horas|dia|data|pode|podem|posso|poderia|da|dar|quero|queria|gostaria|seria|sera|vai|vao|consegue|conseguem|fica|ficam|custa|custam|sai|ser|fazer|escolher|trocar|tirar|colocar|ter|vem|sao|eh|so|nao|sim|ok|beleza|blz|certo|obrigad\w*|valeu|favor|pfv|preco|precos|valor|valores|tabela|orcamento|pacote|pacotes|plano|decoracao|tema|temas|painel|paineis|baloes|balao|brinquedos?|atracao|atracoes|monitor\w*|recreac\w*|contrato|reserva|endereco|estacionamento|desconto|taxa)\b/;
 export function pratoSemCadastro(texto: string, itens: string[] = []) {
-  const m = PRATO_PEDIDO.exec(limpo(texto).replace(/\s+/g, ' '));
-  // "cachorro-quente pra criançada no cardápio": o prato é o que vem antes do "pra".
-  const prato = m?.[1]?.split(/\s(?:pra|para|pras|pros|p)\s/)[0]?.trim();
-  // "alguma opção vegana", "algum salgado": assunto genérico, não nome de prato.
-  const nucleo = prato?.replace(/^(?:algum|alguma|alguns|algumas|um|uma|o|a|os|as|outro|outra)\s+/, '') ?? '';
-  if (!prato || GENERICO.test(nucleo.split(' ')[0]) || NAO_PRATO.test(prato) || itensCitados(prato, itens).length) return null;
-  return prato;
+  // Só o que não está no cadastro: "tem coxinha e cachorro-quente no cardápio?" → "cachorro quente"; "coloca brigadeiro"
+  // → "brigadeiro".
+  const semCadastro = (prato: string) => prato.split(/\s+(?:e|ou)\s+/).map((x) => x.replace(/^(?:(?:um|uma|o|a|os|as|coloca|coloque|poe|ponha|bota|bote|troca|troque|quero|queria|tem|teria)\s+)+/, '').trim())
+    .filter((x) => x.length >= 3 && !GENERICO.test(x.split(' ')[0]) && !NAO_PRATO.test(x) && !itensCitados(x, itens).length);
+  for (const m of limpo(texto).matchAll(PRATO_PEDIDO)) {
+    // Bolo, doce ou bebida só citado ("o bolo estava lindo") não é pedido: precisa do "tem/servem" ou do "vem no pacote".
+    if (!m[1] && !m[2] && !m[4]) continue;
+    // "cachorro-quente pra criançada no cardápio": o prato é o que vem antes do "pra".
+    const prato = (m[1] ?? m[3]).split(/\s(?:pra|para|pras|pros|p)\s/)[0].trim();
+    // "alguma opção vegana", "algum salgado": assunto genérico, não nome de prato.
+    const nucleo = prato.replace(/^(?:algum|alguma|alguns|algumas|um|uma|o|a|os|as|outro|outra)\s+/, '');
+    if (GENERICO.test(nucleo.split(' ')[0]) || NAO_PRATO.test(prato)) continue;
+    const fora = semCadastro(nucleo);
+    if (fora.length) return fora.join(' e ');
+  }
+  // Pedido junto com pratos do cadastro ("queria coxinha, kibe e empadinha de frango. Consegue?"): o que fecha a lista
+  // e não está no cadastro. "É" não separa itens ("a coxinha é de frango?", "o kibe é frito?").
+  const nomes = [...new Set(itens.map((i) => limpo(i.replace(/\([^)]*\)/g, ' ')).split(' ')[0]).filter((n) => n.length >= 4))];
+  if (!nomes.length) return null;
+  const item = String.raw`(?:${nomes.join('|')})(?:s|es)?\b(?:\s+(?:com|sem|de)\s+[a-z]+)?`;
+  const separador = String.raw`(?:\s*,\s*(?:e\s+|ou\s+)?|\s+(?:e|ou)\s+)`;
+  const lista = new RegExp(String.raw`\b${item}${separador}(?:${item}${separador})*(?:um |uma |o |a |os |as |uns |umas )?([a-z]+(?: [a-z]+)?(?: (?:de|com) [a-z]+)?)(?=\s*(?:[.?!;,]|$)|\s+(?:e|ou|pra|para|no|na|nos|nas|tambem|tb|consegue|pode|por favor)\b)`, 'g');
+  for (const m of semAcento(String(texto ?? '').replace(/(^|[^\p{L}])é(?![\p{L}])/giu, '$1eh')).replace(/\s+/g, ' ').matchAll(lista)) { const fora = semCadastro(m[1]); if (fora.length) return fora.join(' e '); }
+  return null;
 }
+/**
+ * Detalhe de item que o cadastro não tem ("o kibe é frito ou assado?", "vem recheado?", "a coxinha é de frango com
+ * catupiry?", "qual o sabor do bolo?", "refri é à vontade ou por garrafa?", "quantos salgados por pessoa?"): o buffet
+ * cadastrado só tem nome, categoria e número de escolhas; a equipe confirma. "Tem salgado frito ou só assado?" pergunta
+ * se existe (o buffet cadastrado responde), não como é feito; em "salgados assados e fritos" o "e" não é "é". "Liberado"
+ * e "à vontade" só com comida ou bebida ("o lança-confete é liberado?" é cláusula do contrato); sabor não é o do tema
+ * ("o tema é de morango").
+ */
+const ITEM_DETALHE = /\b(?:(?<!(?:frit|assad|empanad|congelad|caseir|gelad|quent|recheado|recheada)\w*\s)(?:e|eh|sao|vem|vao|fica|ficam|sai|saem|chega|chegam)\s+(?:frit[oa]s?|assad[oa]s?|empanad[oa]s?|congelad[oa]s?|caseir[oa]s?|artesana\w*|industrializad[oa]s?|gelad[oa]s?|quentes?|recheados?|recheadas?)|fritam|assam|recheios?|recheados?|recheadas?|sabor d[oa]|(?:qual|que|de que) (?:e |eh )?(?:o |a )?(?:sabor|recheio|massa)|(?<!\b(?:tema|temas|decoracao|cor|cores|painel|fantasia|personagem)\b[^.?!]{0,20})(?:e|eh|sao|vem|vao)\s+(?:so\s+)?(?:de|com|sabor)\s+(?:frango|carne|queijo|catupiry|requeijao|presunto|calabresa|palmito|milho|chocolate|morango|ninho|nutella|doce de leite|brigadeiro|coco|baunilha|cheddar|bacon|salsicha|atum|ricota|cream cheese)|(?:leva|levam|tem|vem com)\s+(?:catupiry|requeijao|cream cheese|cheddar|bacon|calabresa|presunto|azeitona|palmito)|(?:leva|levam)\s+(?:frango|carne|queijo|linguica|costela)|(?:e|eh|sao|vem|fica|ficam)\s+feit[oa]s?\s+(?:na hora|no dia|ai|la|aqui|em casa|por voces|por vcs)|(?:e|eh|sao)\s+fresquinh\w*|(?:grande|grandes|pequen[oa]s?|mini)\s+ou\s+(?:grande|grandes|pequen[oa]s?|mini|norma(?:l|is))|tamanho d[oa]s?\s+(?:salgad\w*|doces?|docinhos?|bolo|fatias?|porc\w*)|(?:quantos|quantas)\s+gramas|gramatura|marca d[oa]s?\s+(?:refri\w*|sucos?|bebidas?(?! alcool)|salgad\w*|doces?|docinhos?|chocolates?|sorvetes?)|(?:quant[oa]s?|quantidade de)\s+(?:salgad\w*|docinhos?|doces|unidades|fatias|pedacos|copos|latas|garrafas)\s+(?:por|pra cada|para cada)\s+(?:pessoa|convidado|crianca|cabeca)|(?:salgad\w*|doces?|docinhos?|refri\w*|sucos?|comida|bebidas?(?! alcool))\s+(?:(?:e|eh|sao|fica|ficam|vem)\s+)?(?:a vontade|liberad[oa]s?)|(?:refri\w*|sucos?|agua)\b[^.?!]{0,30}\bpor garrafa|(?:repoem|repor|reposicao)\s+(?:d?[oa]s?\s+)?(?:salgad\w*|doces?|docinhos?|comida|bebidas?|refri\w*))\b/;
 /** Cumprimento do cliente, para responder no mesmo tom ("Boa noitee, tudo bem?" → "Boa noite! Tudo bem por aqui."). */
 export function cumprimentoDoCliente(texto: string) {
   const c = colapsar(limpo(texto));
@@ -782,8 +841,19 @@ function perguntasDaMensagem(texto: string) {
   return partes.map((p) => ({ bruto: p.replace(/[?.!\n]+$/, '').trim(), interrogacao: /\?/.test(p) })).filter((p) => p.bruto.length > 0)
     .map((p) => ({ ...p, t: semAcento(p.bruto) })).filter((p) => p.interrogacao || INTERROGATIVO.test(limpo(p.bruto)));
 }
+/**
+ * Assuntos sabidamente sem fonte oficial: outros eventos ("fazem casamento?", "festa de 15 anos", "confraternização da
+ * empresa"), acessibilidade ("tem rampa pra cadeirante?", "o salão da Asa Sul é térreo?"), pets ("posso levar meu
+ * cachorro?"), wi-fi, manobrista, segurança na porta, fumar, ar-condicionado, fraldário e hospedagem. Nem outra regra da
+ * mesma pergunta os cobre ("Tem manobrista?" não é o estacionamento publicado; a unidade citada não responde a rampa);
+ * só uma pergunta frequente publicada sobre o mesmo assunto. "Tema animais", "hotel Transilvânia" e "preço acessível"
+ * não são.
+ */
+const SEM_FONTE_CONHECIDO = /\b(?:casamentos?|noivados?|bodas|batizados?|chas? (?:de bebe|de fralda|de panela|de cozinha|revelacao)|(?:festa|festas|aniversario|niver|comemoracao)\s+(?:de\s+|dos\s+|das\s+)?(?:1[5-9]|[2-9]\d)\s+anos|(?:faz|fara|vai fazer|completa|vai completar|fazendo|completando)\s+(?:1[5-9]|[2-9]\d)\s+anos|debut\w*|bar mitzvah|bat mitzvah|formaturas?|despedida de solteir\w*|(?:festas?|aniversario|niver) (?:de )?(?:adult\w*|pra adultos|para adultos)|(?:eventos?|festas?|confraterniza\w*|comemorac\w*)\s+(?:corporativ\w*|empresaria\w*|d[ae] fim de ano|(?:d[ae]|na|pra|para a) (?:minha |nossa |sua )?(?:empresa|firma))|confraterniza\w*|happy hour|acessibilidade|cadeirantes?|cadeira de rodas|mobilidade reduzida|rampas?|elevador\w*|banheiro adaptado|pcd|terreo|escadas?|degraus?|cadeirao|cadeirinha de bebe|(?:tem|teria|possui|ha) (?:um |uma |algum |alguma )?seguranca|sinal de (?:celular|internet)|pet friendly|animais de estimacao|animal de estimacao|(?:levar|trazer|entrar(?: com)?|aceita\w*|permite\w*)\s+(?:o |a |os |as |meu |minha |meus |minhas |nosso |nossa |seu |sua )?(?:cachorr\w*|cadel\w*|gat[oa]s?|gatinh\w*|cao|caes|animal|animais|bichinhos?|pets?)(?![\s-]+quente)|wi[ -]?fi|internet|manobristas?|valet|fumar|fumante\w*|fumodromo|narguile|vape|climatizad\w*|ar[ -]condicionado|fraldario|trocador|amamentar|amamentacao|hospedagem|(?:hotel|hoteis|pousadas?) (?:perto|proxim\w*|na regiao|ai perto|aqui perto))\b/;
 /** A pergunta é atendida por alguma regra (assunto, FAQ, dado da festa, pessoa, alergia ou sinal de cuidado)? */
 function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
+  const semFonte = SEM_FONTE_CONHECIDO.exec(semAcento(segmento))?.[0]; if (semFonte && !catalogos.perguntas.some((p) => limpo(`${p.pergunta} ${p.resposta}`).includes(limpo(semFonte)))) return false; // [fora-escopo] "fazem casamento?", "tem manobrista?": sem fonte, salvo pergunta frequente publicada sobre o assunto
+  if (ITEM_DETALHE.test(semAcento(segmento))) return false; // [fora-escopo] "o kibe é frito ou assado?": o item está no buffet, o detalhe não
   const t = semAcento(segmento);
   const c = limpo(segmento);
   if (c.split(' ').filter(Boolean).length <= 2) return true; // "né?", "oi?", "e o 28?"
