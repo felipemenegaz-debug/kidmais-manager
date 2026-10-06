@@ -399,6 +399,25 @@ async function contratoProprio(e: Estado) {
  * pacote) e, com tudo, passa para a equipe confirmar. Nunca confirma reserva: a agenda é consultada só para informar.
  */
 async function contratar(e: Estado) {
+  // Convidados acima do pacote escolhido ou de todos os cadastrados ("fechar o Essencial com 70", "reservar pra 160"): é
+  // troca de pacote ou exceção, decidida com a equipe — não adianta seguir pedindo dados. Diz o limite do cadastro.
+  const n = e.ctx.convidados;
+  if (n) {
+    let todos: PacoteResumo[] = [];
+    try { todos = await e.fontes.pacotes(); } catch { todos = []; }
+    const escolhido = e.ctx.pacote ? todos.find((p) => p.codigo === e.ctx.pacote) : undefined;
+    const cabem = todos.filter((p) => (!p.convidadosMaximos || p.convidadosMaximos >= n) && (!p.convidadosMinimos || p.convidadosMinimos <= n));
+    const maior = [...todos].filter((p) => p.convidadosMaximos).sort((a, b) => b.convidadosMaximos! - a.convidadosMaximos!)[0];
+    const nenhum = todos.length > 0 && !todos.some((p) => !p.convidadosMaximos || p.convidadosMaximos >= n);
+    if (nenhum || (escolhido?.convidadosMaximos && n > escolhido.convidadosMaximos)) {
+      const limite = escolhido?.convidadosMaximos && n > escolhido.convidadosMaximos ? `O ${escolhido.nome} atende até ${escolhido.convidadosMaximos} convidados` : null;
+      const resto = cabem.length ? `para ${n} convidados, ${lista(cabem.map((p) => `o ${p.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : `para ${n} convidados, nenhum pacote cadastrado comporta${maior && maior !== escolhido ? ` (o maior, o ${maior.nome}, vai até ${maior.convidadosMaximos})` : ''}`;
+      dizer(e, `${limite ? `${limite}; ${resto}` : `${resto.charAt(0).toUpperCase()}${resto.slice(1)}`}. A equipe vê com você.`, [...new Set([escolhido, ...cabem, ...(cabem.length ? [] : [maior])].filter((p): p is PacoteResumo => !!p))].map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
+      passar(e, 'CONTRATACAO');
+      if (nenhum) passar(e, 'NEGOCIACAO');
+      return;
+    }
+  }
   const faltam: CampoPendente[] = [];
   if (!e.ctx.data) faltam.push('data');
   if (!e.ctx.convidados) faltam.push('convidados');

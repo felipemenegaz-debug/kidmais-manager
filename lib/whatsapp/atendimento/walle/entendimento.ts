@@ -359,10 +359,49 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao) (?:no )?)(?:buffet|bufe)|comida|salgados?|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|mini hamburguer\w*)\b/],
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   ['CONTRATO', /\b(contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b/],
-  ['CONTRATAR', /\b(quero fechar|vou fechar|fechar a festa|fechar o (pacote|essencial|completa|completo|premium)|bora fechar|vamos fechar|quero contratar|contratar (a festa|o pacote|com voces|com vcs)|quero reservar|reservar (a data|o dia|a festa|esse dia|essa data)|pode reservar|como reservo|garantir a data|garanto a data|como (faco|eu faco|faz) (pra|para) (fechar|reservar|contratar|garantir)|quero agendar|fico com (o|a|esse|essa)|vou querer (esse|essa|o|a)|(bloquear|segurar|separar|guardar) (o dia|a data|esse dia|essa data|o sabado|o domingo|dia \d+|pra mim)|reservar (pra mim|o sabado|o domingo)|vai ser com (voces|vcs)|ja decidi|fechado com (voces|vcs)|quero (essa|esta) data|confirm(e|a|ar|em) (a |essa |esta )?reserva|(ja )?(reserva|reserve|reservem|segura|segure|bloqueia|bloqueie|garante|garanta|separa|separe) (pra mim|para mim|a data|o dia|essa data|esse dia)|(eu )?(fecho|fechamos|fecharia|fechava|assino|assinaria) (agora|hoje|ja|na hora|o pacote|a festa|com voces|com vcs|o |a )|(efetuar|fazer|realizar)( a| uma)? reserva|(gostaria de|queria|desejo|preciso) (reservar|fechar|contratar)|(quero|queria|vou|vamos|preciso|gostaria de) (garantir|segurar|bloquear|separar|guardar) (o|a|esse|essa|este|esta|dia|data|\d)|(segurar|segura|segure|bloquear|bloqueia|bloqueie|separar|separa|separe|guardar|guarda|guarde|reservar|reserva|reserve)( pra mim| para mim)? (esse|este|essa|esta|aquele|aquela|o proximo|a proxima) (sabado|domingo|sexta|dia|data|horario|feriado|fim de semana))\b/],
+  // Contratação. Reservar também com erro de digitação ("rezervar", "resevar", "reservaaa"). Hipótese, negação, adiamento
+  // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
+  // entenderPorRegras ([contratar]).
+  ['CONTRATAR', new RegExp([
+    String.raw`\b(quero fechar|vou fechar|fechar a festa|fechar o (pacote|essencial|completa|completo|premium)|bora fechar|vamos fechar|quero contratar|contratar (a festa|o pacote|com voces|com vcs)|quero reservar|reservar (a data|o dia|a festa|esse dia|essa data)|pode reservar|como reservo|garantir a data|garanto a data|como (faco|eu faco|faz) (pra|para) (fechar|reservar|contratar|garantir)|quero agendar(?![^.?!]{0,25}\b(visita\w*|conhecer|degustac\w*|reuniao|ligacao|conversa\w*))|fico com (o|a|esse|essa)|vou querer (esse|essa|o|a)|(bloquear|segurar|separar|guardar) (o dia|a data|esse dia|essa data|o sabado|o domingo|dia \d+|pra mim)|reservar (pra mim|o sabado|o domingo)|vai ser com (voces|vcs)|ja decidi|fechado com (voces|vcs)|quero (essa|esta) data|confirm(e|a|ar|em) (a |essa |esta )?reserva|(ja )?(reserva|reserve|reservem|segura|segure|bloqueia|bloqueie|garante|garanta|separa|separe) (pra mim|para mim|a data|o dia|essa data|esse dia)|(eu )?(fecho|fechamos|fecharia|fechava|assino|assinaria) (agora|hoje|hj|ja|na hora|o pacote|a festa|com voces|com vcs|o |a )|(efetuar|fazer|realizar)( a| uma)? reserva|(gostaria de|queria|desejo|preciso) (reservar|fechar|contratar)|(quero|queria|vou|vamos|preciso|gostaria de) (garantir|segurar|bloquear|separar|guardar) ((o |a |esse |essa |este |esta |(a |o )?(minha|nossa|meu|nosso) )(dia|data|sabado|domingo|sexta|feriado|horario|almoco|noite|turno|periodo|fim de semana|proxim\w*|mes|unidade|salao|espaco|festa|pacote|vaga|reserva|essencial|completa|completo|premium|\d+)|dia|data|\d+)|(segurar|segura|segure|bloquear|bloqueia|bloqueie|separar|separa|separe|guardar|guarda|guarde|reservar|reserva|reserve)( pra mim| para mim)? (esse|este|essa|esta|aquele|aquela|o proximo|a proxima) (sabado|domingo|sexta|dia|data|horario|feriado|fim de semana))\b`,
+    // pedido de reservar, com ou sem erro de digitação ("consegue resevar o premium?", "quero rezervar o dia 28");
+    // "com quanto tempo de antecedência dá pra reservar?" é dúvida de prazo
+    String.raw`(?<!\b(?:antecedencia|quanto tempo antes)\b[^.?!]{0,30})\b(quero|queria|queremos|gostaria de|gostariamos de|desejo|preciso|precisamos|vou|vamos|bora|vamo|pode|podem|poderia|poderiam|consegue|conseguem|conseguiria|consigo|da pra|daria pra|tem como|teria como|posso|podemos)( ja)?( deixar)? re[sz]er?var\b(?![^.?!]{0,30}\b(antecedencia|quanto tempo antes))`,
+    // marcar ou agendar a festa ou a data ("quero marcar a festa da Sofia", "pode marcar sábado dia 17 pra mim"); visita,
+    // degustação e reunião não ("dá pra marcar uma visita?")
+    String.raw`\b(quero|queria|queremos|gostaria de|gostariamos de|desejo|preciso|precisamos|vou|vamos|bora|vamo|pode|podem|poderia|poderiam|consegue|conseguem|consigo|da pra|daria pra|tem como|posso|podemos)( ja)? (marcar|agendar)( a| o| minha| nossa| essa| esse| este| esta| pro| pra| para)? (festa|festinha|aniversario|niver|comemoracao|evento|data|dia|sabado|domingo|sexta|feriado|mim|gente|nos|\d+)\b(?![^.?!]{0,25}\b(visita\w*|conhecer|degustac\w*|reuniao|ligacao|conversa\w*))`,
+    // segurar a data pedindo ao buffet ("dá pra bloquear o 05/12 enquanto converso com meu marido?")
+    String.raw`\b(pode|podem|poderia|poderiam|consegue|conseguem|conseguiria|da pra|daria pra|tem como|teria como)( ja)? (bloquear|segurar|separar|guardar|garantir)( pra mim| para mim| pra gente)?( o| a| esse| essa| este| esta| aquele| aquela)? (dia|data|sabado|domingo|sexta|feriado|horario|fim de semana|\d)`,
+    // imperativo com a data ou "pra mim" ("Reservaaaa pra mim 19/12", "marca o sábado", "segura aí o dia 31"); "a reserva
+    // dia 14 tá confirmada?" é a reserva feita (substantivo)
+    String.raw`(?<!\b(?:a|o|da|do|na|no|minha|nossa|sua|uma|essa|esta|pela|sem|com|de|pra|para) )\b(ja )?(re[sz]er?va+|re[sz]er?ve|re[sz]er?vem|marca|marque|marquem|segura|segure|bloqueia|bloqueie|separa|separe|guarda|guarde|garante|garanta)( ai| la)? (pra mim|para mim|pra gente|pra nos|((o|a|esse|essa|este|esta|aquele|aquela) )?(dia \d|\d{1,2}[/.-]\d|\d{1,2} de [a-z]|sabado|domingo|sexta|data|dia|horario|almoco))(?![^.?!]{0,25}\b(visita\w*|conhecer|degustac\w*|reuniao|ligacao|conversa\w*))`,
+    // o nome na agenda ("bota meu nome aí no dia 24", "já deixa no meu nome", "pode lançar na agenda")
+    String.raw`\b(bota|bote|botar|coloca|coloque|colocar|poe|ponha|anota|anote|anotar|lanca|lance|lancar|deixa|deixe|deixar)( ai| la)? (o )?(meu|nosso) nome\b(?=[^.?!]{0,20}\b(ai|la|na agenda|na lista|no dia|na data|nesse dia|nessa data|pro dia|pra data|no sabado|no domingo|\d))`,
+    String.raw`\b(bota|bote|botar|coloca|coloque|colocar|poe|ponha|deixa|deixe|deixar|reserva|reserve|reservar|marca|marque|marcar|segura|segure)( ai| la)?( isso| essa data| esse dia| ela| ele)? (no|em) (meu|nosso) nome\b`,
+    String.raw`\b(lanca|lance|lancar|coloca|coloque|colocar|bota|bote|botar|poe|ponha|anota|anote|anotar|inclui|inclua|incluir|marca|marque|marcar)( ai| la)?( isso| a festa| a gente| a data| o dia| a reserva| ela| ele| eu| meu nome)? (na|no) (agenda|calendario)\b`,
+    // deixar reservado ("já quero deixar reservado o dia 5 de dezembro")
+    String.raw`\b(deixar|deixa|deixe|deixem|deixo|deixamos)( ja)? (re[sz]er?vad|marcad|garantid|agendad|bloquead|separad|segurad)\w*`,
+    // pedido formal da reserva ("venho solicitar a reserva", "gostaria de uma pré-reserva")
+    String.raw`\b(solicitar|solicito|solicitamos|pedir|peco|pedimos|quero|queria|queremos|gostaria de|gostariamos de|preciso de|precisamos de|fazer|faco|fazemos|efetuar|realizar)( a| uma| minha| nossa)? (pre[ -]?)?re[sz]er?va\b`,
+    // escolha do pacote ("ok, vamos de Completa então", "decidi pelo Premium"); "vou de Completa ou Premium?" é dúvida
+    String.raw`\b(vamos|vamo|vou|bora|ficamos|ficaremos|fecho|fechamos|fechado)( de| com)( o| a)?( pacote| plano)? (essencial|completa|completo|premium|premiun)\b(?![^.?!]{0,15}\bou\b)`,
+    String.raw`\b(decidi|decidimos|resolvi|resolvemos) (fechar|re[sz]er?var|contratar)\b`, String.raw`\b(decidi|decidimos|optei|optamos|fiquei|ficamos)( pelo| pela| com o| com a)( pacote| plano)? (essencial|completa|completo|premium|premiun)\b`,
+    // pacote escolhido para uma data ("Quero o pacote Premium dia 21 de novembro"); com pergunta de valor é consulta
+    String.raw`\b(quero|queremos|ja quero)( o| a)( pacote| plano)? (essencial|completa|completo|premium|premiun)\b(?=[^.?!]{0,30}\b(dia \d|\d{1,2}[/.-]\d|\d{1,2} de [a-z]|sabado|domingo|pro dia|para o dia))(?![^.?!]*\b(quanto|qto|qnto|valor|preco|orcamento|custa|sai por)\b)`,
+    // compromisso de fechar ("me fala o valor que eu já fecho", "faz por 6 mil que a gente fecha"); "depois eu fecho" é
+    // adiamento ([contratar])
+    String.raw`\beu( ja)? (fecho|reservo|assino)\b`, String.raw`\b(a gente|nos)( ja)? (fecha|fechamos|assina|assinamos)\b(?! (com|em) outr)`, String.raw`\bja (fecho|fechamos|reservo|reservamos|assino|assinamos)\b`,
+    // o que falta para fechar ("pra fechar tem que dar entrada?", "o que preciso pra reservar?", "como funciona pra contratar?")
+    String.raw`\b(o que|oq|oque|que|quais)( (eu|a gente|nos))? (precis\w*|tenho que|tenho q|tem que|tem q|e preciso|e necessario|devo)( fazer| mandar| enviar| pagar| ter| apresentar)?( de)? (pra|para) (fechar|re[sz]er?var|contratar|garantir|segurar|assinar)\b`,
+    String.raw`\b(pra|para) (fechar|re[sz]er?var|contratar|garantir|segurar)( a festa| o pacote| a data| o dia| essa data| esse dia| com voces| com vcs)? (tem que|tem q|precisa|preciso|tenho que|tenho q|e preciso|e necessario|e so|basta)\b`,
+    String.raw`\bcomo (que )?(faco|eu faco|faz|a gente faz|fazemos|funciona) (pra|para) (re[sz]er?var|assinar|marcar a festa|agendar a festa|segurar a data|bloquear a data)\b`,
+    // contrato para assinar ("me manda o contrato pra eu assinar"); "não mandaram o contrato" é de festa já fechada
+    String.raw`\b(manda|mande|mandem|envia|envie|enviem|passa|passe|encaminha|encaminhe)( pra mim| para mim)?( o| a)? (contrato|minuta) (pra|para) (eu |a gente |nos )?(assinar|assinatura)\b`,
+    String.raw`\b(quero|queria|queremos|gostaria de|ja quero|ja posso|onde|como)( eu)? (assinar|assino|assinamos) (o contrato|a reserva)\b`,
+  ].join('|'))],
 ];
-/** "Contratar fotógrafo/DJ por fora" é pergunta sobre fornecedor externo, não contratação da festa. */
-const FORNECEDOR_EXTERNO = /\bcontratar\s+(?:um |uma |o |a )?(?:fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|garco\w*|seguranca|banda|buffet de fora|por fora|terceir\w*)/;
+/** "Contratar fotógrafo/DJ/doceira por fora" é pergunta sobre fornecedor externo, não contratação da festa. */
+const FORNECEDOR_EXTERNO = /\bcontratar\s+(?:um |uma |o |a )?(?:fotograf\w*|filmag\w*|cinegrafist\w*|dj|decorador\w*|animador\w*|recreador\w*|garco\w*|seguranca|banda|cerimonialista|doceir\w*|confeiteir\w*|boleir\w*|salgadeir\w*|magic\w*|palhac\w*|buffet de fora|outro buffet|outra empresa|por fora|terceir\w*)/;
 /**
  * Item ou fornecedor DE FORA ("posso levar o bolo da minha tia?", "o fotógrafo pode ser o nosso?", "trazer docinhos"):
  * só se responde com regra publicada (pergunta frequente ou cláusula do contrato vigente); sem ela, a equipe responde
@@ -750,6 +789,36 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const achadas = intencoesPorRegras(t).filter((x) => !intencoes.some((i) => i.tipo === x.i.tipo));
   intencoes.push(...achadas.sort((a, b) => a.pos - b.pos).map((x) => x.i));
   semContratoGeral(intencoes, texto);
+  // [contratar] Hipótese, negação e adiamento não são pedido de contratação ("se a gente fechar a festa e depois desistir,
+  // tem multa?", "ainda não vou fechar nada", "depois eu fecho, tá?", "tô pensando em reservar o dia 14"); "ainda dá pra
+  // reservar o dia 28 ou já tá tomado?" é consulta de agenda. Sai só quando TODA menção de contratar na mensagem é assim
+  // ("se tiver vaga já reserva pra mim" continua pedido). "Não tem como reservar?" é pedido ao buffet, não negação.
+  const iContratar = intencoes.findIndex((i) => i.tipo === 'CONTRATAR');
+  if (iContratar >= 0) {
+    const tc = t.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1');
+    const sujeito = String.raw`(?:(?:eu|a gente|nos|voce|vc|voces|vcs)\s+)?`;
+    const hipotese = new RegExp(String.raw`\b(?:se|caso|quando)\s+${sujeito}(?:(?:for|formos|fosse|quiser|quisermos|quisesse|resolver|resolvermos|decidir|decidirmos)\s+)?(?:(?:pra|para|de)\s+)?$|\b(?:depois de|antes de|apos)\s+${sujeito}$`);
+    const negacao = /\b(?:nao|nem|n|nunca)\s+(?:(?:ainda|mais|vou|vamos|quero|queremos|queria|pretendo|pretendemos|posso|podemos|consigo|conseguimos|iria|ia|vai|to|estou|preciso|precisamos)\s+){0,2}$/;
+    const adiamento = /\b(?:depois|mais tarde|mais pra frente|mais para frente|outra hora|outro dia|qualquer hora|qualquer dia|um dia|talvez|quem sabe|pensando em|penso em|pensei em|pensamos em|cogitando|vou ver se|vou pensar se)\s+(?:(?:eu|a gente|nos)\s+)?$/;
+    const agenda = /\bou (?:ja )?(?:(?:ta|esta|estiver|foi) )?(?:tomad|ocupad|reservad|fechad|vendid|pegad|lotad)\w*|\bou ja (?:foi|era|fecharam|reservaram|pegaram|tem (?:festa|gente|reserva))\b/;
+    const mencoes = [...tc.matchAll(new RegExp(REGRAS.find(([tipo]) => tipo === 'CONTRATAR')![1].source, 'g'))].map((m) => {
+      const antes = tc.slice(0, m.index);
+      const ini = Math.max(...['.', '!', '?', '\n'].map((p) => antes.lastIndexOf(p))) + 1;
+      const fim = tc.slice(m.index).search(/[.!?\n]/);
+      const frase = tc.slice(ini, fim < 0 ? tc.length : m.index! + fim + 1);
+      const possivel = /^(?:tem|teria|da|daria|consegue|conseguem|conseguiria|consigo|conseguimos|pode|podem|poderia|poderiam|posso|podemos)\b/.test(m[0]);
+      if (possivel && (agenda.test(frase) || (/\bainda\s+$/.test(antes) && /\?$/.test(frase)))) return 'AGENDA';
+      // "Não consigo reservar pelo site" é quem quer reservar.
+      if (/^(?:tem|teria|da|daria|consegue|conseguem|conseguiria|consigo|conseguimos|pode|podem|poderia|poderiam)\b/.test(m[0])) return 'PEDIDO';
+      return hipotese.test(antes) || negacao.test(antes) || adiamento.test(antes) ? 'HIPOTESE' : 'PEDIDO';
+    });
+    // "Tô pensando em reservar o dia 14, como faço?" continua pedido.
+    const comoFaco = /\bcomo (?:que )?(?:eu )?(?:faco|faz|procedo|prossigo|prosseguimos)\s*(?:[?.!]|$)/.test(tc);
+    if (mencoes.length && !mencoes.includes('PEDIDO') && !(comoFaco && mencoes.includes('HIPOTESE'))) {
+      const [removida] = intencoes.splice(iContratar, 1);
+      if (mencoes.includes('AGENDA') && !intencoes.some((i) => i.tipo === 'DISPONIBILIDADE')) intencoes.splice(iContratar, 0, { tipo: 'DISPONIBILIDADE', trecho: removida.trecho });
+    }
+  }
   // Perguntas frequentes (uma intenção por pergunta cadastrada encontrada), depois dos assuntos.
   const faqs = perguntasPorRegras(texto, catalogos.perguntas);
   for (const perguntaId of faqs) intencoes.push({ tipo: 'DUVIDA', trecho: texto.trim().slice(0, 300), perguntaId });
@@ -834,8 +903,12 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
  * Pedido de pessoa, contrato particular, alergia, sinais e perguntas sem fonte também vêm das regras: o modelo não
  * consegue "desligá-los".
  */
-/** Pedido de contratação no trecho do modelo: fechar, reservar, garantir... ("queria fazer o niver aí" é consulta). */
-const CONTRATAR_TRECHO = /\b(fech\w*|reserv\w*|contrat\w*|garant\w*|bloque\w*|segur\w*|separ\w*|guard\w*|agend\w*|marc\w*|fico com|ficar com|vou querer|vamos querer|quero (essa|esta|esse|este)|bora|vamos nessa|assin\w*|sinal|vai ser com|decidi|confirm\w*)\b/;
+/**
+ * Pedido de contratação no trecho do modelo: fechar, reservar (também "rezervar"), garantir, o nome na agenda, "vamos de
+ * Completa"... ("queria fazer o niver aí" é consulta). Hipótese ou negação logo antes ("se a gente fechar", "não vou
+ * fechar") não conta.
+ */
+const CONTRATAR_TRECHO = /(?<!\b(?:se|caso|quando|nao|nem|depois de|antes de|apos)\s+(?:(?:eu|a gente|nos)\s+)?(?:(?:vou|vamos|quero|for)\s+)?)\b(fech\w*|re[sz]er?v\w*|contrat\w*|garant\w*|bloque\w*|segur\w*|separ\w*|guard\w*|agend\w*|marc\w*|fico com|ficar com|vou querer|vamos querer|quero (essa|esta|esse|este)|bora|vamos nessa|vamos de|vamo de|vou de|assin\w*|sinal|vai ser com|decidi|confirm\w*|na agenda|(meu|nosso) nome)\b/;
 export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalogos: Catalogos, contexto: ContextoWallE = {}): Entendimento {
   const t = semAcento(texto);
   // Trecho literal: as mesmas palavras da mensagem (acento, pontuação, emoji e número por extenso não contam).
