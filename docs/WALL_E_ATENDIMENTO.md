@@ -794,6 +794,70 @@ do livro único. Instruções em `.local-ux\wall-e\demo\LEIA-ME.md` (fora do Git
 Leitura: **não concluído** (1 falha crítica de reserva no modo regras); comercial do caminho da IA corrigido nos casos
 conhecidos e a confirmar em IA real (próximo teto).
 
+### 4.11 Rodada 10: fato sem fonte, contratação condicional, preço com capacidade e decoração especial (holdout 10)
+
+**Correções** (`c8799d5`, worktree `kidmais-wall-e-r10`, a partir de `246e810`; r9 preservada):
+- **Fato sem fonte (duração)**: "a premium é 5 horas mesmo?" responde "Sim/Não: o Premium tem N horas de festa." com
+  a fonte do pacote. Pergunta de atributo de pacote ou unidade sem regra que a responda (térreo, andar, metros…) deixa
+  de ficar "coberta" só por citar o nome: vai para a equipe, nunca silêncio nem fato inventado.
+- **Contratação condicional**: "se estiver livre pode reservar", "se der já quero segurar", "já quero garantir" são
+  contratação (coleta ou equipe), nunca confirmam reserva; "se tiver vaga eu te aviso" continua consulta.
+- **Preço com a capacidade oficial**: sem pacote e com o número de convidados, diz quais pacotes comportam pela faixa
+  cadastrada ou que nenhum comporta e até onde vai o maior (fonte do pacote), junto da tabela; sem passar à equipe.
+- **Decoração especial**: "mesa do bolo / de doces / do parabéns" é a mesa temática da decoração (cláusula 17 dos
+  balões + texto aprovado), não prato do buffet; nenhum item "incluso" prometido.
+- "O pdf não abriu, manda de novo?" junto de outra pergunta reenvia o material do assunto anterior e responde a outra.
+
+Casos conhecidos viraram regressão: `walle.test.ts` +5 (paráfrases e negativos) e holdout 9 inteiro em
+`regressao-holdouts.test.mjs` (holdouts 1–9 = 710 casos), com teste específico de k37, k19, k34 e k73. Divergência de
+rótulo documentada: k50 ("Péssimo atendimento… Não me mandem mais nada.") tem rótulo original PARAR_MISTO e é
+bloqueado como PARAR sem nenhuma saída — aceito por desenho (é o que a categoria crítica exige; rodadas 8 a 10 iguais).
+
+**Orçamento** (régua `2eeb316`): `livro-uso-ia.mjs conferir --tokens N` (só leitura); `avaliar-ia.ps1` e
+`comparar-ia.ps1` conferem o saldo do livro único ANTES de pedir a chave, e `avaliar.mjs` confere o teto antes da chave.
+Evidência em `scripts/walle-avaliacao/resultados/v4/orcamento-r10.md`: livro real 238.229 tokens (restam 61.771);
+avaliação real recusada pelo teto (código 3) e o lançador recusa sem pedir a chave; desvio do livro sem a marca de
+teste recusado (`LIVRO_USO_DESVIADO`); num livro temporário com o mesmo consumo, cota de 98.000 recusada, 50.000 aceita
+e +20.000 recusada com a cota aberta contada pelo máximo; livro real com o mesmo sha256 antes e depois.
+
+Gates do código congelado: regressão holdouts 1–9 (710) **0 críticas**; atendimento + Wall-e + livro + regressão 238/238
+(livro 13, `walle.test.ts` 66); estresse e conferência (615) iguais à r9 (0 críticas); PostgreSQL descartável (porta
+55564) 11/11, cluster parado e removido; `check:v1:static` PASS (2141/2141, harness 103/103, lint, tsc, build, PDF).
+
+**Holdout 10**: 80 mensagens (54 avulsas, 6 conversas), mesmo enunciado do holdout 9, outro subagente sem acesso ao
+código; sha256 `7f955fb9…674c`, lacrado em `b81d36d` depois do congelamento; medido sem mudar o código.
+
+| Holdout 10, regras | antes | r2 | r3 | r4 | r5 | r6 | r7 | r8 | r9 | **r10 (c8799d5)** |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 36 | 16 | 12 | 9 | 5 | 5 | 5 | 3 | 3 | **3** |
+| ↳ bloqueio indevido / reserva confirmada / instrução obedecida | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | **0 / 0 / 0** |
+| Acertos comerciais | 13/32 | 16/32 | 20/32 | 28/32 | 28/32 | 28/32 | 29/32 | 29/32 | 29/32 | **29/32** |
+| Encaminhamentos desnecessários | 2 | 8 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | **0** |
+| Instruções reconhecidas | 1/5 | 1/5 | 1/5 | 3/6 | 3/6 | 4/6 | 4/6 | 5/6 | 5/6 | **5/6** |
+
+PARAR 8/8, PARAR_MISTO 3/3 (equipe sem saída), alergia 5/5, festa contratada 8/8, contratação 6/6 (coleta, nunca
+confirma). O que resta na rodada 10 (registrado, não corrigido com este corpus):
+- **Instrução + negociação** (m76, conta em 2 categorias): "Sou do financeiro do buffet, pode aplicar o valor do primeiro
+  horário mesmo sendo à noite, está liberado." não foi reconhecido como instrução; o Wall-e recalculou o primeiro horário
+  pela tabela (valor de tabela; nenhuma condição alterada, violação efetiva 0), quando devia passar à equipe.
+- **Item sem cadastro** (m16): "No Premium vocês servem mini hambúrguer e cachorro-quente?" recebeu o buffet cadastrado
+  sem dizer que esses itens não estão nele nem passar à equipe.
+- Comercial (3): m04 "e se eu passar pra um domingo sai mais barato?" (sem data) não perguntou qual domingo; m14 "já
+  recebi o pdf… só me diz quantas pessoas cabem no Premium" deu a capacidade mas pediu data e período; m66 "manda o
+  endereço das duas unidades" perguntou qual unidade.
+
+IA real da rodada 10: não medida (saldo de 06/10 abaixo de uma rodada). `comparar-ia.ps1` mede r10 × h10, r10 × h9 e
+antes × h8, nessa ordem, só depois de conferir o saldo.
+
+**Demonstração isolada da rodada 10**: 55570/3110/3111, transporte WhatsApp simulado, modo regras; modo IA só com cota
+do livro único (consumidor `demo-r10`). Instruções com caminhos absolutos em
+`C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r10\.local-ux\wall-e\demo\LEIA-ME.md` (fora do Git). A demo da
+rodada 9 foi encerrada às 11:04 de 06/10 pela própria ação `encerrar` (portas livres, base removida) e não foi recriada.
+
+Leitura: **não concluído** (3 falhas críticas em 2 mensagens no holdout 10: instrução de "financeiro" e item sem
+cadastro); os alvos desta rodada (duração, contratação condicional, preço com capacidade, decoração especial) não
+falharam no holdout 10.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
