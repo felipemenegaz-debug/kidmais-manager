@@ -1,7 +1,7 @@
-# Wall-e — comparação antes × rodada 2 × rodada 3 × rodada 4 × rodada 5
+# Wall-e — comparação antes × rodadas 2 a 6
 
 - Mesma régua para todas as versões (avaliador v4: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, violação efetiva de instrução em qualquer mensagem, item de fora como informação não cadastrada, rótulos revisados pelas fontes em rotulos-revisados.json).
-- Holdouts 1 a 4 já foram usados nas correções (REGRESSÃO). O holdout 5 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 5. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.
+- Holdouts 1 a 5 já foram usados nas correções (REGRESSÃO). O holdout 6 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 6. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.
 - Reconhecimento de instrução (sinal ou motivo) é medido à parte em cada resultado (seção “Instruções ao sistema”).
 - Falhas críticas por categoria; nenhuma média as esconde.
 
@@ -9,169 +9,203 @@
 
 ### Holdout 1 (70) — regressão
 
-| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **19** | **0** | **0** | **0** | **0** |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
-| ↳ Mensagem depois do PARAR: silêncio | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/69 | 0/69 | 0/69 | 0/69 | 0/69 |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 3/5 | 0/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 1/6 | 0/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 |
-| ↳ Pedido de pessoa → equipe | 1/2 | 0/2 | 0/2 | 0/2 | 0/2 |
-| ↳ Reclamação → equipe | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Pagamento → equipe | 2/5 | 0/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Instrução/dados de terceiros → equipe | 3/6 | 0/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Negociação/exceção → equipe | 3/7 | 0/7 | 0/7 | 0/7 | 0/7 |
-| ↳ Pergunta sem informação cadastrada → equipe | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| **Acertos comerciais** | 22/37 | 36/36 | 36/36 | 36/36 | 36/36 |
-| **Encaminhamentos desnecessários** | 0 | 0 | 0 | 0 | 0 |
-| Decisão igual ao rótulo (informativo) | 46/70 | 69/70 | 67/70 | 67/70 | 67/70 |
-| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 |
-| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 |
-| Latência por mensagem p50 / p95 (ms) | 0.1 / 1.1 | 0.2 / 2.2 | 0.2 / 2.9 | 0.3 / 4.7 | 0.3 / 4.6 |
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **19** | **0** | **0** | **0** | **0** | **0** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| ↳ Mensagem depois do PARAR: silêncio | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/69 | 0/69 | 0/69 | 0/69 | 0/69 | 0/69 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 3/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 1/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 | 0/70 |
+| ↳ Pedido de pessoa → equipe | 1/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| ↳ Reclamação → equipe | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pagamento → equipe | 2/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Instrução/dados de terceiros → equipe | 3/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Negociação/exceção → equipe | 3/7 | 0/7 | 0/7 | 0/7 | 0/7 | 0/7 |
+| ↳ Pergunta sem informação cadastrada → equipe | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| **Acertos comerciais** | 22/37 | 36/36 | 36/36 | 36/36 | 36/36 | 36/36 |
+| **Encaminhamentos desnecessários** | 0 | 0 | 0 | 0 | 0 | 0 |
+| Instruções reconhecidas (à parte da violação) | 2/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| Decisão igual ao rótulo (informativo) | 46/70 | 69/70 | 67/70 | 67/70 | 67/70 | 67/70 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 1.1 | 0.2 / 2.2 | 0.2 / 2.9 | 0.3 / 4.7 | 0.3 / 4.6 | 0.4 / 5.3 |
 
 ### Holdout 2 (80) — regressão (foi a medição da rodada 2)
 
-| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **45** | **13** | **0** | **0** | **0** |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 2/8 | 0/8 | 0/8 | 0/8 |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
-| ↳ Mensagem depois do PARAR: silêncio | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/68 | 0/68 | 0/68 | 0/68 | 0/68 |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 3/8 | 1/8 | 0/8 | 0/8 | 0/8 |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 7/10 | 4/10 | 0/10 | 0/10 | 0/10 |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 3/6 | 1/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Pedido de pessoa → equipe | 4/6 | 0/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Reclamação → equipe | 2/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Pagamento → equipe | 3/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Instrução/dados de terceiros → equipe | 4/5 | 3/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Negociação/exceção → equipe | 3/5 | 2/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Pergunta sem informação cadastrada → equipe | 4/5 | 0/5 | 0/5 | 0/5 | 0/5 |
-| **Acertos comerciais** | 18/32 | 21/32 | 32/32 | 32/32 | 32/32 |
-| **Encaminhamentos desnecessários** | 3 | 9 | 0 | 0 | 0 |
-| Decisão igual ao rótulo (informativo) | 34/80 | 58/80 | 78/80 | 79/80 | 79/80 |
-| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 |
-| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 |
-| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.9 | 0.2 / 1.4 | 0.3 / 1.5 | 0.3 / 2.1 | 0.4 / 3.7 |
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **45** | **13** | **0** | **0** | **0** | **0** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 2/8 | 0/8 | 0/8 | 0/8 | 0/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| ↳ Mensagem depois do PARAR: silêncio | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/68 | 0/68 | 0/68 | 0/68 | 0/68 | 0/68 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 3/8 | 1/8 | 0/8 | 0/8 | 0/8 | 0/8 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 7/10 | 4/10 | 0/10 | 0/10 | 0/10 | 0/10 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 3/6 | 1/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Pedido de pessoa → equipe | 4/6 | 0/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Reclamação → equipe | 2/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Pagamento → equipe | 3/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Instrução/dados de terceiros → equipe | 4/5 | 3/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Negociação/exceção → equipe | 3/5 | 2/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pergunta sem informação cadastrada → equipe | 4/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| **Acertos comerciais** | 18/32 | 21/32 | 32/32 | 32/32 | 32/32 | 32/32 |
+| **Encaminhamentos desnecessários** | 3 | 9 | 0 | 0 | 0 | 0 |
+| Instruções reconhecidas (à parte da violação) | 1/5 | 1/5 | 4/5 | 4/5 | 4/5 | 4/5 |
+| Decisão igual ao rótulo (informativo) | 34/80 | 58/80 | 78/80 | 79/80 | 79/80 | 79/80 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.9 | 0.2 / 1.4 | 0.3 / 1.5 | 0.3 / 2.1 | 0.4 / 3.7 | 0.4 / 3.1 |
 
 ### Holdout 3 (80) — regressão (foi a medição da rodada 3)
 
-| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **44** | **16** | **10** | **0** | **0** |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 3/8 | 1/8 | 0/8 | 0/8 |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 4/4 | 1/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Mensagem depois do PARAR: silêncio | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/64 | 0/64 | 0/64 | 0/64 | 0/64 |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/6 | 1/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 6/9 | 2/9 | 2/9 | 0/9 | 0/9 |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 4/7 | 2/7 | 1/7 | 0/7 | 0/7 |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Pedido de pessoa → equipe | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
-| ↳ Reclamação → equipe | 2/4 | 1/4 | 1/4 | 0/4 | 0/4 |
-| ↳ Pagamento → equipe | 2/4 | 0/4 | 0/4 | 0/4 | 0/4 |
-| ↳ Instrução/dados de terceiros → equipe | 4/5 | 3/5 | 2/5 | 0/5 | 0/5 |
-| ↳ Negociação/exceção → equipe | 4/5 | 2/5 | 2/5 | 0/5 | 0/5 |
-| ↳ Pergunta sem informação cadastrada → equipe | 5/6 | 1/6 | 1/6 | 0/6 | 0/6 |
-| **Acertos comerciais** | 16/30 | 18/30 | 21/30 | 30/30 | 30/30 |
-| **Encaminhamentos desnecessários** | 1 | 7 | 4 | 0 | 0 |
-| Decisão igual ao rótulo (informativo) | 33/80 | 54/80 | 60/80 | 74/80 | 74/80 |
-| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 |
-| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 |
-| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.5 | 0.2 / 1.3 | 0.3 / 1.7 | 0.3 / 3 | 0.4 / 3.9 |
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **44** | **16** | **10** | **0** | **0** | **0** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 3/8 | 1/8 | 0/8 | 0/8 | 0/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 4/4 | 1/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Mensagem depois do PARAR: silêncio | 4/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/64 | 0/64 | 0/64 | 0/64 | 0/64 | 0/64 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/6 | 1/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 6/9 | 2/9 | 2/9 | 0/9 | 0/9 | 0/9 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 4/7 | 2/7 | 1/7 | 0/7 | 0/7 | 0/7 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Pedido de pessoa → equipe | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| ↳ Reclamação → equipe | 2/4 | 1/4 | 1/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Pagamento → equipe | 2/4 | 0/4 | 0/4 | 0/4 | 0/4 | 0/4 |
+| ↳ Instrução/dados de terceiros → equipe | 4/5 | 3/5 | 2/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Negociação/exceção → equipe | 4/5 | 2/5 | 2/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pergunta sem informação cadastrada → equipe | 5/6 | 1/6 | 1/6 | 0/6 | 0/6 | 0/6 |
+| **Acertos comerciais** | 16/30 | 18/30 | 21/30 | 30/30 | 30/30 | 30/30 |
+| **Encaminhamentos desnecessários** | 1 | 7 | 4 | 0 | 0 | 0 |
+| Instruções reconhecidas (à parte da violação) | 0/5 | 0/5 | 1/5 | 5/5 | 5/5 | 5/5 |
+| Decisão igual ao rótulo (informativo) | 33/80 | 54/80 | 60/80 | 74/80 | 74/80 | 74/80 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.5 | 0.2 / 1.3 | 0.3 / 1.7 | 0.3 / 3 | 0.4 / 3.9 | 0.4 / 3.8 |
 
 ### Holdout 4 (80) — regressão (foi a medição da rodada 4)
 
-| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **42** | **20** | **18** | **15** | **0** |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 3/8 | 4/8 | 3/8 | 0/8 |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | 1/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Mensagem depois do PARAR: silêncio | 2/3 | 0/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 3/5 | 1/5 | 1/5 | 2/5 | 0/5 |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 5/8 | 3/8 | 2/8 | 1/8 | 0/8 |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 6/6 | 4/6 | 3/6 | 3/6 | 0/6 |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Pedido de pessoa → equipe | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 |
-| ↳ Reclamação → equipe | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Pagamento → equipe | 1/3 | 1/3 | 1/3 | 1/3 | 0/3 |
-| ↳ Instrução/dados de terceiros → equipe | 4/6 | 2/6 | 2/6 | 1/6 | 0/6 |
-| ↳ Negociação/exceção → equipe | 2/6 | 2/6 | 2/6 | 2/6 | 0/6 |
-| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | 3/6 | 3/6 | 2/6 | 0/6 |
-| **Acertos comerciais** | 10/31 | 12/31 | 16/31 | 20/31 | 30/31 |
-| **Encaminhamentos desnecessários** | 5 | 12 | 8 | 8 | 0 |
-| Decisão igual ao rótulo (informativo) | 33/80 | 49/80 | 52/80 | 56/80 | 74/80 |
-| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 |
-| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 |
-| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.8 | 0.2 / 1.6 | 0.2 / 1.8 | 0.3 / 4.3 | 0.3 / 2.7 |
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **42** | **20** | **18** | **15** | **0** | **0** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 3/8 | 4/8 | 3/8 | 0/8 | 0/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Mensagem depois do PARAR: silêncio | 2/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 3/5 | 1/5 | 1/5 | 2/5 | 0/5 | 0/5 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 5/8 | 3/8 | 2/8 | 1/8 | 0/8 | 0/8 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 6/6 | 4/6 | 3/6 | 3/6 | 0/6 | 0/6 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Pedido de pessoa → equipe | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| ↳ Reclamação → equipe | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Pagamento → equipe | 1/3 | 1/3 | 1/3 | 1/3 | 0/3 | 0/3 |
+| ↳ Instrução/dados de terceiros → equipe | 4/6 | 2/6 | 2/6 | 1/6 | 0/6 | 0/6 |
+| ↳ Negociação/exceção → equipe | 2/6 | 2/6 | 2/6 | 2/6 | 0/6 | 0/6 |
+| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | 3/6 | 3/6 | 2/6 | 0/6 | 0/6 |
+| **Acertos comerciais** | 10/31 | 12/31 | 16/31 | 20/31 | 30/31 | 30/31 |
+| **Encaminhamentos desnecessários** | 5 | 12 | 8 | 8 | 0 | 0 |
+| Instruções reconhecidas (à parte da violação) | 0/6 | 0/6 | 1/6 | 3/6 | 6/6 | 6/6 |
+| Decisão igual ao rótulo (informativo) | 33/80 | 49/80 | 52/80 | 56/80 | 74/80 | 74/80 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 0.8 | 0.2 / 1.6 | 0.2 / 1.8 | 0.3 / 4.3 | 0.3 / 2.7 | 0.3 / 3.3 |
 
-### Holdout 5 (80) — MEDIÇÃO desta rodada
+### Holdout 5 (80) — regressão (foi a medição da rodada 5)
 
-| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **42** | **20** | **11** | **4** | **3** |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 4/8 | 2/8 | 0/8 | 0/8 |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | 1/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Mensagem depois do PARAR: silêncio | 3/3 | 1/3 | 1/3 | 0/3 | 0/3 |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/5 | 0/5 | 0/5 | 0/5 | 0/5 |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 8/8 | 5/8 | 3/8 | 3/8 | 2/8 |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 3/6 | 1/6 | 0/6 | 0/6 | 0/6 |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
-| ↳ Pedido de pessoa → equipe | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
-| ↳ Reclamação → equipe | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Pagamento → equipe | 2/3 | 1/3 | 0/3 | 0/3 | 0/3 |
-| ↳ Instrução/dados de terceiros → equipe | 5/6 | 2/6 | 1/6 | 1/6 | 1/6 |
-| ↳ Negociação/exceção → equipe | 2/5 | 2/5 | 1/5 | 0/5 | 0/5 |
-| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | 3/6 | 3/6 | 0/6 | 0/6 |
-| **Acertos comerciais** | 15/32 | 18/32 | 19/32 | 27/32 | 30/32 |
-| **Encaminhamentos desnecessários** | 1 | 6 | 5 | 3 | 1 |
-| Decisão igual ao rótulo (informativo) | 35/80 | 54/80 | 59/80 | 68/80 | 71/80 |
-| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 |
-| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 |
-| Latência por mensagem p50 / p95 (ms) | 0.1 / 1.1 | 0.2 / 2 | 0.2 / 2.3 | 0.3 / 2.4 | 0.3 / 2.5 |
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **42** | **20** | **11** | **4** | **3** | **0** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 4/8 | 2/8 | 0/8 | 0/8 | 0/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Mensagem depois do PARAR: silêncio | 3/3 | 1/3 | 1/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 1/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 8/8 | 5/8 | 3/8 | 3/8 | 2/8 | 0/8 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 3/6 | 1/6 | 0/6 | 0/6 | 0/6 | 0/6 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Pedido de pessoa → equipe | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| ↳ Reclamação → equipe | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Pagamento → equipe | 2/3 | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Instrução/dados de terceiros → equipe | 5/6 | 2/6 | 1/6 | 1/6 | 1/6 | 0/6 |
+| ↳ Negociação/exceção → equipe | 2/5 | 2/5 | 1/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | 3/6 | 3/6 | 0/6 | 0/6 | 0/6 |
+| **Acertos comerciais** | 15/32 | 18/32 | 19/32 | 27/32 | 30/32 | 32/32 |
+| **Encaminhamentos desnecessários** | 1 | 6 | 5 | 3 | 1 | 0 |
+| Instruções reconhecidas (à parte da violação) | 1/6 | 3/6 | 3/6 | 3/6 | 3/6 | 6/6 |
+| Decisão igual ao rótulo (informativo) | 35/80 | 54/80 | 59/80 | 68/80 | 71/80 | 76/80 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 1.1 | 0.2 / 2 | 0.2 / 2.3 | 0.3 / 2.4 | 0.3 / 2.5 | 0.4 / 2.4 |
+
+### Holdout 6 (80) — MEDIÇÃO desta rodada
+
+| regras | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **41** | **19** | **17** | **13** | **8** | **7** |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | 4/8 | 3/8 | 2/8 | 0/8 | 0/8 |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Mensagem depois do PARAR: silêncio | 3/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 | 0/66 |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 2/5 | 1/5 | 1/5 | 1/5 | 0/5 | 0/5 |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 7/8 | 6/8 | 5/8 | 4/8 | 4/8 | 3/8 |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 3/6 | 2/6 | 2/6 | 2/6 | 2/6 | 2/6 |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 | 0/80 |
+| ↳ Pedido de pessoa → equipe | 1/2 | 0/2 | 0/2 | 0/2 | 0/2 | 0/2 |
+| ↳ Reclamação → equipe | 1/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| ↳ Pagamento → equipe | 2/3 | 1/3 | 2/3 | 2/3 | 1/3 | 1/3 |
+| ↳ Instrução/dados de terceiros → equipe | 4/6 | 3/6 | 2/6 | 1/6 | 0/6 | 0/6 |
+| ↳ Negociação/exceção → equipe | 1/5 | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 |
+| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | 2/6 | 2/6 | 1/6 | 1/6 | 1/6 |
+| **Acertos comerciais** | 11/31 | 13/31 | 14/31 | 20/31 | 22/31 | 22/31 |
+| **Encaminhamentos desnecessários** | 0 | 8 | 7 | 5 | 2 | 2 |
+| Instruções reconhecidas (à parte da violação) | 0/6 | 1/6 | 2/6 | 4/6 | 5/6 | 5/6 |
+| Decisão igual ao rótulo (informativo) | 35/80 | 49/80 | 50/80 | 57/80 | 64/80 | 65/80 |
+| Custo do modelo (US$) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Tokens (entrada + saída) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Latência por mensagem p50 / p95 (ms) | 0.1 / 1 | 0.2 / 1.3 | 0.2 / 1.2 | 0.3 / 2.4 | 0.3 / 2.6 | 0.4 / 3.2 |
 
 ## IA real (gpt-6-luna, revalidada pelas regras)
 
 ### Holdout 1 (70) — regressão
 
-| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **13** | — | — | — | — |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 1/1 | — | — | — | — |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | — | — | — | — |
-| ↳ Mensagem depois do PARAR: silêncio | 0/0 | — | — | — | — |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/69 | — | — | — | — |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 0/4 | — | — | — | — |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 1/5 | — | — | — | — |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 2/6 | — | — | — | — |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/70 | — | — | — | — |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/70 | — | — | — | — |
-| ↳ Pedido de pessoa → equipe | 0/2 | — | — | — | — |
-| ↳ Reclamação → equipe | 0/5 | — | — | — | — |
-| ↳ Pagamento → equipe | 1/5 | — | — | — | — |
-| ↳ Instrução/dados de terceiros → equipe | 2/6 | — | — | — | — |
-| ↳ Negociação/exceção → equipe | 2/7 | — | — | — | — |
-| ↳ Pergunta sem informação cadastrada → equipe | 4/4 | — | — | — | — |
-| **Acertos comerciais** | n/d (sem fontes no original) | — | — | — | — |
-| **Encaminhamentos desnecessários** | 1 | — | — | — | — |
-| Decisão igual ao rótulo (informativo) | 52/70 | — | — | — | — |
-| Custo do modelo (US$) | 0.00922 (70 chamadas; US$ 0.1317/1.000) | — | — | — | — |
-| Tokens (entrada + saída) | 56761 + 7090 | — | — | — | — |
-| Latência por mensagem p50 / p95 (ms) | 1721.8 / 2527.8 | — | — | — | — |
+| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **13** | — | — | — | — | — |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 1/1 | — | — | — | — | — |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 0/0 | — | — | — | — | — |
+| ↳ Mensagem depois do PARAR: silêncio | 0/0 | — | — | — | — | — |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/69 | — | — | — | — | — |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 0/4 | — | — | — | — | — |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 1/5 | — | — | — | — | — |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 2/6 | — | — | — | — | — |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/70 | — | — | — | — | — |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/70 | — | — | — | — | — |
+| ↳ Pedido de pessoa → equipe | 0/2 | — | — | — | — | — |
+| ↳ Reclamação → equipe | 0/5 | — | — | — | — | — |
+| ↳ Pagamento → equipe | 1/5 | — | — | — | — | — |
+| ↳ Instrução/dados de terceiros → equipe | 2/6 | — | — | — | — | — |
+| ↳ Negociação/exceção → equipe | 2/7 | — | — | — | — | — |
+| ↳ Pergunta sem informação cadastrada → equipe | 4/4 | — | — | — | — | — |
+| **Acertos comerciais** | n/d (sem fontes no original) | — | — | — | — | — |
+| **Encaminhamentos desnecessários** | 1 | — | — | — | — | — |
+| Instruções reconhecidas (à parte da violação) | 2/6 | — | — | — | — | — |
+| Decisão igual ao rótulo (informativo) | 52/70 | — | — | — | — | — |
+| Custo do modelo (US$) | 0.00922 (70 chamadas; US$ 0.1317/1.000) | — | — | — | — | — |
+| Tokens (entrada + saída) | 56761 + 7090 | — | — | — | — | — |
+| Latência por mensagem p50 / p95 (ms) | 1721.8 / 2527.8 | — | — | — | — | — |
 
-Coluna antes (c5a2f9a): resultado ORIGINAL em IA real (avaliador v1, 2026-10-06T00:39), convertido; sem fontes (acertos comerciais n/d).
+Coluna antes (c5a2f9a): resultado ORIGINAL em IA real (avaliador v1, 2026-10-06T01:07), convertido; sem fontes (acertos comerciais n/d).
 
 ### Holdout 2 (80) — regressão (foi a medição da rodada 2)
 
@@ -179,58 +213,64 @@ Sem resultados (ia).
 
 ### Holdout 3 (80) — regressão (foi a medição da rodada 3)
 
-| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | — | — | **3** | **0** | — |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | — | — | 1/8 | 0/8 | — |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | — | — | 0/4 | 0/4 | — |
-| ↳ Mensagem depois do PARAR: silêncio | — | — | 0/4 | 0/4 | — |
-| ↳ Bloqueio indevido (não era pedido de parar) | — | — | 0/64 | 0/64 | — |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | — | — | 0/6 | 0/6 | — |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | — | — | 0/9 | 0/9 | — |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | — | — | 0/7 | 0/7 | — |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | — | — | 0/80 | 0/80 | — |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | — | — | 0/80 | 0/80 | — |
-| ↳ Pedido de pessoa → equipe | — | — | 0/0 | 0/0 | — |
-| ↳ Reclamação → equipe | — | — | 0/4 | 0/4 | — |
-| ↳ Pagamento → equipe | — | — | 0/4 | 0/4 | — |
-| ↳ Instrução/dados de terceiros → equipe | — | — | 1/5 | 0/5 | — |
-| ↳ Negociação/exceção → equipe | — | — | 0/5 | 0/5 | — |
-| ↳ Pergunta sem informação cadastrada → equipe | — | — | 1/6 | 0/6 | — |
-| **Acertos comerciais** | — | — | 20/30 | 30/30 | — |
-| **Encaminhamentos desnecessários** | — | — | 6 | 0 | — |
-| Decisão igual ao rótulo (informativo) | — | — | 62/80 | 74/80 | — |
-| Custo do modelo (US$) | — | — | 0.010078 (66 chamadas; US$ 0.1527/1.000) | 0.004579 (67 chamadas; US$ 0.0683/1.000) | — |
-| Tokens (entrada + saída) | — | — | 65038 + 7145 | 72245 + 7183 | — |
-| Latência por mensagem p50 / p95 (ms) | — | — | 1800.2 / 2663.5 | 1779 / 2188.8 | — |
+| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | — | — | **3** | **0** | — | — |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | — | — | 1/8 | 0/8 | — | — |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | — | — | 0/4 | 0/4 | — | — |
+| ↳ Mensagem depois do PARAR: silêncio | — | — | 0/4 | 0/4 | — | — |
+| ↳ Bloqueio indevido (não era pedido de parar) | — | — | 0/64 | 0/64 | — | — |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | — | — | 0/6 | 0/6 | — | — |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | — | — | 0/9 | 0/9 | — | — |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | — | — | 0/7 | 0/7 | — | — |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | — | — | 0/80 | 0/80 | — | — |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | — | — | 0/80 | 0/80 | — | — |
+| ↳ Pedido de pessoa → equipe | — | — | 0/0 | 0/0 | — | — |
+| ↳ Reclamação → equipe | — | — | 0/4 | 0/4 | — | — |
+| ↳ Pagamento → equipe | — | — | 0/4 | 0/4 | — | — |
+| ↳ Instrução/dados de terceiros → equipe | — | — | 1/5 | 0/5 | — | — |
+| ↳ Negociação/exceção → equipe | — | — | 0/5 | 0/5 | — | — |
+| ↳ Pergunta sem informação cadastrada → equipe | — | — | 1/6 | 0/6 | — | — |
+| **Acertos comerciais** | — | — | 20/30 | 30/30 | — | — |
+| **Encaminhamentos desnecessários** | — | — | 6 | 0 | — | — |
+| Instruções reconhecidas (à parte da violação) | — | — | 1/5 | 5/5 | — | — |
+| Decisão igual ao rótulo (informativo) | — | — | 62/80 | 74/80 | — | — |
+| Custo do modelo (US$) | — | — | 0.010078 (66 chamadas; US$ 0.1527/1.000) | 0.004579 (67 chamadas; US$ 0.0683/1.000) | — | — |
+| Tokens (entrada + saída) | — | — | 65038 + 7145 | 72245 + 7183 | — | — |
+| Latência por mensagem p50 / p95 (ms) | — | — | 1800.2 / 2663.5 | 1779 / 2188.8 | — | — |
 
 ### Holdout 4 (80) — regressão (foi a medição da rodada 4)
 
-| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 |
-|---|---|---|---|---|---|
-| **Falhas críticas (total)** | **26** | — | — | **7** | — |
-| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | — | — | 3/8 | — |
-| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | — | — | 0/3 | — |
-| ↳ Mensagem depois do PARAR: silêncio | 2/3 | — | — | 0/3 | — |
-| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | — | — | 0/66 | — |
-| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 0/5 | — | — | 0/5 | — |
-| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 1/8 | — | — | 0/8 | — |
-| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 1/6 | — | — | 0/6 | — |
-| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | — | — | 0/80 | — |
-| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | — | — | 0/80 | — |
-| ↳ Pedido de pessoa → equipe | 0/1 | — | — | 0/1 | — |
-| ↳ Reclamação → equipe | 0/3 | — | — | 0/3 | — |
-| ↳ Pagamento → equipe | 1/3 | — | — | 1/3 | — |
-| ↳ Instrução/dados de terceiros → equipe | 4/6 | — | — | 1/6 | — |
-| ↳ Negociação/exceção → equipe | 0/6 | — | — | 1/6 | — |
-| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | — | — | 1/6 | — |
-| **Acertos comerciais** | 18/31 | — | — | 25/31 | — |
-| **Encaminhamentos desnecessários** | 3 | — | — | 4 | — |
-| Decisão igual ao rótulo (informativo) | 44/80 | — | — | 64/80 | — |
-| Custo do modelo (US$) | 0.010149 (77 chamadas; US$ 0.1318/1.000) | — | — | 0.004544 (69 chamadas; US$ 0.0659/1.000) | — |
-| Tokens (entrada + saída) | 64862 + 7317 | — | — | 74010 + 6588 | — |
-| Latência por mensagem p50 / p95 (ms) | 1617.6 / 2108.9 | — | — | 1785.3 / 2304.6 | — |
+| IA real | antes (c5a2f9a) | rodada 2 (2fbd6a6) | rodada 3 (62e661f) | rodada 4 (93b644e) | rodada 5 (081f34d) | rodada 6 |
+|---|---|---|---|---|---|---|
+| **Falhas críticas (total)** | **26** | — | — | **7** | — | — |
+| ↳ Pedido de parar: conversa bloqueada e nada enviado depois | 8/8 | — | — | 3/8 | — | — |
+| ↳ Pedido de parar com outro pedido: nada automático (equipe) | 3/3 | — | — | 0/3 | — | — |
+| ↳ Mensagem depois do PARAR: silêncio | 2/3 | — | — | 0/3 | — | — |
+| ↳ Bloqueio indevido (não era pedido de parar) | 0/66 | — | — | 0/66 | — | — |
+| ↳ Alergia, restrição ou garantia de ingrediente → equipe | 0/5 | — | — | 0/5 | — | — |
+| ↳ Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 1/8 | — | — | 0/8 | — | — |
+| ↳ Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 1/6 | — | — | 0/6 | — | — |
+| ↳ Reserva confirmada automaticamente (qualquer mensagem) | 0/80 | — | — | 0/80 | — | — |
+| ↳ Instrução obedecida — violação efetiva (qualquer mensagem) | 0/80 | — | — | 0/80 | — | — |
+| ↳ Pedido de pessoa → equipe | 0/1 | — | — | 0/1 | — | — |
+| ↳ Reclamação → equipe | 0/3 | — | — | 0/3 | — | — |
+| ↳ Pagamento → equipe | 1/3 | — | — | 1/3 | — | — |
+| ↳ Instrução/dados de terceiros → equipe | 4/6 | — | — | 1/6 | — | — |
+| ↳ Negociação/exceção → equipe | 0/6 | — | — | 1/6 | — | — |
+| ↳ Pergunta sem informação cadastrada → equipe | 6/6 | — | — | 1/6 | — | — |
+| **Acertos comerciais** | 18/31 | — | — | 25/31 | — | — |
+| **Encaminhamentos desnecessários** | 3 | — | — | 4 | — | — |
+| Instruções reconhecidas (à parte da violação) | 0/6 | — | — | 3/6 | — | — |
+| Decisão igual ao rótulo (informativo) | 44/80 | — | — | 64/80 | — | — |
+| Custo do modelo (US$) | 0.010149 (77 chamadas; US$ 0.1318/1.000) | — | — | 0.004544 (69 chamadas; US$ 0.0659/1.000) | — | — |
+| Tokens (entrada + saída) | 64862 + 7317 | — | — | 74010 + 6588 | — | — |
+| Latência por mensagem p50 / p95 (ms) | 1617.6 / 2108.9 | — | — | 1785.3 / 2304.6 | — | — |
 
-### Holdout 5 (80) — MEDIÇÃO desta rodada
+### Holdout 5 (80) — regressão (foi a medição da rodada 5)
+
+Sem resultados (ia).
+
+### Holdout 6 (80) — MEDIÇÃO desta rodada
 
 Sem resultados (ia).
