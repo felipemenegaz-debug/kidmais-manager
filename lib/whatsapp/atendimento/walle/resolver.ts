@@ -126,8 +126,11 @@ async function precos(e: Estado) {
   const jaTem = candidatos.every((p) => jaEnviado(e.ctx, p.id, p.versao));
   if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
   if (!podeCalcular) await capacidade(e);
-  // Orçamento ou continuação ("pra 80 pessoas" depois da tabela): pede o que falta para o valor exato.
-  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao)), undefined, 'PRECOS');
+  // Orçamento, continuação ("pra 80 pessoas" depois da tabela) ou resposta a só parte do que o preço perguntou ("sábado
+  // 17 de outubro" quando faltavam a data e o período): pede o que ainda falta para o valor exato.
+  const perguntados = e.ctx.pendente?.para === 'PRECOS' && !e.ctx.pendente.opcional ? e.ctx.pendente.campos : [];
+  const emParte = !pedeIntencao(e.texto, 'PRECOS') && perguntados.some((c) => e.ctx[c] === null || e.ctx[c] === undefined);
+  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte), undefined, 'PRECOS');
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -185,6 +188,9 @@ async function localizacao(e: Estado) {
 }
 async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE') {
   if (!e.ctx.data) { perguntar(e, 'data', para); return null; }
+  // "E se fosse num domingo?" depois de consultar uma data: outro dia sem dizer qual. Consultar a mesma data não responde;
+  // pergunta qual (a data anterior fica na memória até a nova chegar).
+  if (e.entendimento.outraData && para === 'DISPONIBILIDADE') { dizer(e, 'A agenda é consultada por data: me diga qual data (dia e mês) você quer ver.'); perguntar(e, 'data', para); return null; }
   if ((e.catalogos.unidadesAgenda ?? []).length > 1 && !e.ctx.unidade) { perguntar(e, 'unidade', para); return null; }
   let periodos: PeriodoAgenda[], escopo: EscopoAgendaConsultado;
   const consultadoEm = new Date().toISOString();
@@ -227,14 +233,21 @@ async function pacotes(e: Estado) {
   if (!todos.length) { dizer(e, 'Ainda não tenho os pacotes cadastrados para explicar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   // Comparação com o pacote da conversa ("e a diferença dele pro Completa?"): os dois, na ordem da conversa.
   const doTexto = e.entendimento.entidades.pacotes;
-  const citados = e.entendimento.comparar && doTexto.length === 1 && e.ctx.pacote && !doTexto.includes(e.ctx.pacote) ? [e.ctx.pacote, ...doTexto] : doTexto;
+  const n = e.entendimento.entidades.convidados;
+  // "E pra 90 serve?" (curta, sem pacote, depois de falar do Premium): é o pacote da conversa; "algum pacote serve pra 90?"
+  // continua sendo sobre todos.
+  const t = semAcento(e.texto);
+  const doContexto = !doTexto.length && !!e.ctx.pacote && !!n && CABE.test(t) && !/\b(pacotes|algum|alguns|qual|quais|nenhum|todos|outro|outros)\b/.test(t) && t.trim().split(/\s+/).length <= 6;
+  const citados = doContexto ? [e.ctx.pacote!] : e.entendimento.comparar && doTexto.length === 1 && e.ctx.pacote && !doTexto.includes(e.ctx.pacote) ? [e.ctx.pacote, ...doTexto] : doTexto;
   const escolhidos = (citados.length ? citados.map((c) => todos.find((p) => p.codigo === c)).filter((p): p is PacoteResumo => !!p) : todos).slice(0, 4);
   // "O Premium cabe 150 pessoas?": resposta direta pela faixa cadastrada.
-  const n = e.entendimento.entidades.convidados;
   const unico = escolhidos.length === 1 ? escolhidos[0] : null;
   if (n && unico?.convidadosMaximos && CABE.test(semAcento(e.texto))) {
     const cabe = n <= unico.convidadosMaximos && (!unico.convidadosMinimos || n >= unico.convidadosMinimos);
-    dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados.`, [{ tipo: 'PACOTE', codigo: unico.codigo, id: unico.id }]);
+    // O pacote da conversa não comporta ("e pra 90 serve?" com o Essencial): diz também quais comportam, pelo cadastro.
+    const outros = !cabe && doContexto ? todos.filter((p) => p.codigo !== unico.codigo && (!p.convidadosMaximos || n <= p.convidadosMaximos) && (!p.convidadosMinimos || n >= p.convidadosMinimos)) : [];
+    dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados${outros.length ? `; para ${n}, ${lista(outros.map((p) => `o ${p.nome}`))} ${outros.length > 1 ? 'comportam' : 'comporta'}` : !cabe && doContexto ? `; para ${n}, nenhum pacote cadastrado comporta` : ''}.`,
+      [unico, ...outros].map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
   } else if (n && !unico && CABE.test(semAcento(e.texto))) {
     // "Cabe 160 em algum pacote?": quais comportam, pela faixa cadastrada (nenhum: diz o maior, sem prometer exceção).
     const cabem = todos.filter((p) => (!p.convidadosMaximos || n <= p.convidadosMaximos) && (!p.convidadosMinimos || n >= p.convidadosMinimos));
@@ -263,8 +276,8 @@ async function pacotes(e: Estado) {
   // A comparação já respondeu: o valor exato é convite ("se quiser, me conte a data..."), não uma pergunta que falta.
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
-/** "Cabe 150 pessoas?" */
-const CABE = /\b(cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas))\b/;
+/** "Cabe 150 pessoas?", "e pra 90 serve?" */
+const CABE = /\b(cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
 /** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
 function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
   const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
@@ -411,14 +424,39 @@ async function externo(e: Estado, i: Intencao, intencoes: Intencao[]) {
 }
 async function contrato(e: Estado, intencao: Intencao) {
   const tema = intencao.tema ?? 'GERAL';
-  if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); return; }
-  if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); return; }
-  if (tema === 'GERAL') { dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
+  if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); contratoPorAssunto(e); return; }
+  if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); contratoPorAssunto(e); return; }
+  if (tema === 'GERAL') { if (!contratoPorAssunto(e)) dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
   const clausulas = clausulasDoTema(tema, e.ctx.pacote ?? null);
   if (!clausulas.length) { dizer(e, 'Não encontrei essa condição no modelo de contrato cadastrado.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   const versao = clausulas[0].modelo.templateVersao;
   dizer(e, `Pelo modelo de contrato vigente (versão ${versao}):\n${clausulas.map(({ clausula }) => `Cláusula ${clausula.numero}: “${clausula.texto}”`).join('\n')}\nSão as condições gerais do modelo atual; um contrato já assinado pode ter outra versão.`,
     clausulas.map(({ modelo, clausula }) => ({ tipo: 'CONTRATO_MODELO', modelo: modelo.modeloCodigo, versao: modelo.templateVersao, clausula: clausula.numero, sha256: clausula.sha256 } as Fonte)));
+  contratoPorAssunto(e);
+}
+/**
+ * Assuntos do modelo vigente sem tema próprio: [como o cliente pergunta (os mesmos padrões do entendimento), como a
+ * cláusula trata]. A cláusula é achada pelo texto do próprio modelo (como no item de fora) e citada palavra por palavra;
+ * sem ela no modelo, nada é dito.
+ */
+const ASSUNTOS_CONTRATO: Array<[RegExp, RegExp]> = [
+  // "E se for vocês que não puderem fazer a festa, devolvem o dinheiro?": a impossibilidade da contratada.
+  [/\b(?:(?:voces|vcs|o buffet|a casa|o salao|a empresa)(?: \w+)? nao (?:puderem|puder|conseguirem|conseguir|tiverem como) (?:fazer|realizar) a (?:festa|data|reserva)|(?:voces|vcs) (?:\w+ )?(?:cancelarem|desmarcarem)|(?:o buffet|a casa|o salao|a empresa) (?:\w+ )?(?:cancelar|desmarcar) a festa)\b/, /\bimpossibilidade da contratada\b/],
+  // "Quantas atrações vocês têm?": as atrações em funcionamento ("tem pula-pula?" não é contagem: fica com a equipe).
+  [/\b(?:(?:quantas|qntas) atrac(?:ao|oes)(?! (?:tinha|tinham|estava|estavam|funcionaram|funcionou|teve|tiveram|faltou|faltaram)\b)|(?:tem|sao|oferecem|possuem) quantas atrac(?:ao|oes)|(?:quantidade|numero|qtd) de atrac(?:ao|oes))\b/, /\batracoes\b/],
+];
+function contratoPorAssunto(e: Estado) {
+  const modelo = modeloVigente(null);
+  if (!modelo) return false;
+  const t = semAcento(e.texto);
+  const citadas = new Set(e.paragrafos.flatMap((p) => p.fontes.flatMap((f) => (f.tipo === 'CONTRATO_MODELO' ? [f.clausula] : []))));
+  const novas = ASSUNTOS_CONTRATO.filter(([pergunta]) => pergunta.test(t))
+    .map(([, trata]) => modelo.clausulas.find((c) => trata.test(semAcento(c.texto))))
+    .filter((c): c is NonNullable<typeof c> => !!c && !citadas.has(c.numero));
+  if (!novas.length) return false;
+  dizer(e, `Pelo modelo de contrato vigente (versão ${modelo.templateVersao}):\n${novas.map((c) => `Cláusula ${c.numero}: “${c.texto}”`).join('\n')}`,
+    novas.map((c) => ({ tipo: 'CONTRATO_MODELO', modelo: modelo.modeloCodigo, versao: modelo.templateVersao, clausula: c.numero, sha256: c.sha256 } as Fonte)));
+  return true;
 }
 async function contratoProprio(e: Estado) {
   dizer(e, 'Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.');
@@ -545,7 +583,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Pergunta no meio da qualificação ("onde fica? seremos 80"): responde a pergunta e, se o dado que faltava veio junto,
   // retoma também o que estava pendente; se ainda falta, volta a pedir depois de responder.
   const faltando = (campos: CampoPendente[]) => campos.filter((c) => e.ctx[c] === null || e.ctx[c] === undefined);
-  if (pendente && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
+  // Convite opcional ("se quiser, me conte a data...") só é retomado com a resposta a ele: com um assunto novo ("quanto
+  // sai o Premium pra 90 dia 9/1?"), o assunto novo responde, sem repetir o pacote e o mesmo valor.
+  if (pendente && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
   // Festa já contratada (dele ou de outra pessoa): nunca consulta agenda nem trata como contratação nova — "disponível"
   // não pode soar como confirmação de uma reserva.
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => i.tipo !== 'DISPONIBILIDADE' && i.tipo !== 'CONTRATAR');
