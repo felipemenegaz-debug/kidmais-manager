@@ -108,10 +108,12 @@ const real = modo === 'ia' && !simular;
 const registro = real ? registroComLivro(orc.criarRegistroUsoEmMemoria(), { consumidor: 'avaliador', execucao }) : orc.criarRegistroUsoEmMemoria();
 let entender = (texto, contexto) => m.entenderPorRegras(texto, CATALOGOS, contexto);
 if (modo === 'ia') {
+  // Saldo do livro único conferido ANTES da chave (rodada 10): sem saldo para a rodada inteira, a recusa vem primeiro.
+  const orcamento = orcamentoDaExecucao(corpus.itens.length);
   const chave = simular ? 'sk-simulado-sem-rede-0000000000000000' : process.env.OPENAI_API_KEY;
   if (!chave || chave.length < 20) { console.error('Recusado: chave ausente (use comparar-ia.ps1 ou avaliar-ia.ps1).'); process.exit(2); }
   delete process.env.OPENAI_API_KEY; // a chave fica só no objeto entregue ao roteador
-  const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamentoDaExecucao(corpus.itens.length), OPENAI_API_KEY: chave });
+  const ia = modelo.entenderPeloRoteador(registro, { ...IA_AUTORIZADA, AI_BUDGET_JSON: orcamento, OPENAI_API_KEY: chave });
   entender = async (texto, contexto) => m.revalidarEntendimento(await ia(EMPRESA, texto, contexto, CATALOGOS), texto, CATALOGOS, contexto);
 }
 const linhas = [];
@@ -124,7 +126,7 @@ for (const seq of sequenciasDoCorpus(corpus.itens)) {
 }
 const metricas = calcularMetricas(linhas);
 
-const corpusId = (/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
+const corpusId = (/^corpus-holdout-(\d+)-/.exec(path.basename(corpusArq)) ? `holdout${/^corpus-holdout-(\d+)-/.exec(path.basename(corpusArq))[1]}` : /^corpus-holdout-20261005/.test(path.basename(corpusArq)) ? 'holdout1' : path.basename(corpusArq, '.json')) + (args.includes('--sem-revisao') ? '-original' : '');
 const nome = `${versao}-${corpusId}-${modo}${simular ? '-simulado' : ''}`;
 // v4: régua desta rodada (violação efetiva × reconhecimento de instrução, item de fora, pratos do buffet); v2, v3 e os
 // originais ficam intactos.

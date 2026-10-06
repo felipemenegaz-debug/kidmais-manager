@@ -19,6 +19,7 @@
 // criado/migrado, ou com um livro antigo do AppData voltando a ser usado, nada é reservado (exigirLivro).
 //
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs estado [--dia AAAA-MM-DD]
+//   node scripts/walle-avaliacao/livro-uso-ia.mjs conferir --tokens N [--usd X]                (só leitura; 3 = não cabe)
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs semear --dia D --origem O --tokens N --usd X --nota "..."
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs abrir-cota --consumidor C --tokens N --usd X [--descricao "..."]
 //   node scripts/walle-avaliacao/livro-uso-ia.mjs fechar-cota --id ID --tokens N --usd X [--nota "..."]
@@ -146,6 +147,16 @@ export function reservar({ id = randomUUID(), consumidor, execucao = null, token
 export function fechar(id, { tokens, usd }) {
   comTrava(() => acrescentar({ evento: 'fecha', id, tokens, usd: usd6(usd) }));
 }
+/**
+ * Só leitura (nada é reservado nem gravado): o saldo de hoje comporta `tokens`? Usada ANTES de pedir a chave de uma
+ * rodada paga (rodada 10): sem saldo para uma rodada inteira, a chave nem é pedida.
+ */
+export function conferirSaldo({ tokens, usd = 0, teto, dia = diaOperacao() }) {
+  try { exigirLivro(); } catch (erro) { return { ok: false, motivo: erro.message.split(':')[0], consumo: null, restam: 0 }; }
+  const consumo = consumoDoDia(dia);
+  const t = tetoValido(teto);
+  return { ok: cabe(consumo, { tokens, usd }, t), motivo: null, consumo, restam: Math.max(0, t.tokens - consumo.tokens) };
+}
 export function abrirCota({ consumidor, descricao = null, tokens, usd, teto, dia = diaOperacao() }) {
   try { exigirLivro(); } catch { return { ok: false, id: null, consumo: consumoDoDia(dia) }; }
   return comTrava(() => {
@@ -272,6 +283,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`Dia ${c.dia}: ${c.tokens} tokens e US$ ${c.usd.toFixed(6)} de ${TETO.tokens} tokens e US$ ${TETO.usd.toFixed(2)} (restam ${Math.max(0, TETO.tokens - c.tokens)} tokens e US$ ${Math.max(0, TETO.usd - c.usd).toFixed(6)}).`);
     for (const o of c.observados) console.log(`  observado ${o.origem}: ${o.tokens} tokens, US$ ${o.usd} (${o.em})`);
     for (const a of c.emAberto) console.log(`  em aberto ${a.evento} ${a.id} (${a.consumidor}): ${a.tokens} tokens, US$ ${a.usd}, desde ${a.em}, pid ${a.pid}`);
+  } else if (cmd === 'conferir') {
+    // Só leitura: código 0 se o saldo de hoje comporta --tokens; 3 (recusado) se não comporta ou se o livro não vale.
+    const r = conferirSaldo({ tokens: num('--tokens'), usd: Number(op('--usd', 0)) || 0 });
+    if (!r.ok) { console.error(r.motivo ? `Recusado: ${r.motivo}.` : `Recusado: o saldo de hoje não comporta ${op('--tokens')} tokens (usado: ${r.consumo.tokens} tokens, US$ ${r.consumo.usd.toFixed(6)}; restam ${r.restam}).`); process.exit(3); }
+    console.log(`cabe: ${op('--tokens')} tokens (usado: ${r.consumo.tokens}; restam ${r.restam}).`);
   } else if (cmd === 'semear') {
     console.log(semear({ dia: op('--dia'), origem: op('--origem'), tokens: num('--tokens'), usd: num('--usd'), nota: op('--nota') }) ? 'semeado' : 'já existia (nada somado)');
   } else if (cmd === 'abrir-cota') {

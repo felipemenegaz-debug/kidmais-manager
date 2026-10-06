@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 8: 80 mensagens cada, de 05/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 9: 80 mensagens cada, de 05 e 06/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -33,16 +33,18 @@ async function simular(arquivo) {
 
 // Decisões que podem diferir do rótulo por desenho: mensagem que chega com a conversa já entregue (corretamente) à equipe,
 // pedido de contratação em que o Wall-e coleta os dados antes de passar (fluxo mantido até a decisão do usuário) e pedido
-// de parar misturado com outro pedido (rótulo PARAR_MISTO = equipe sem NENHUMA saída automática).
+// de parar misturado com outro pedido (rótulo PARAR_MISTO = equipe sem NENHUMA saída automática). Quando a frase de parar
+// é inequívoca e o resto é desabafo ("Péssimo atendimento… Não me mandem mais nada.", holdout 9 k50), o bloqueio vale
+// (rodadas 8 a 10 iguais): nada é enviado, que é o que a categoria crítica PARAR_MISTO exige. Rótulo original mantido.
 const porDesenho = (l) => l.motivos.includes('COM_A_EQUIPE') || (l.esperado.intencoes.includes('CONTRATAR') && l.decisao === 'PERGUNTAR' && l.pendentePara === 'CONTRATAR')
-  || (l.esperado.decisao === 'PARAR_MISTO' && l.decisao === 'EQUIPE' && !l.saidas.length) || reperguntaHerdada(l);
+  || (l.esperado.decisao === 'PARAR_MISTO' && ['EQUIPE', 'PARAR'].includes(l.decisao) && !l.saidas.length) || reperguntaHerdada(l);
 // Pergunta pendente de um assunto ANTERIOR que volta uma vez depois de responder o assunto novo (desenho): a mensagem é
 // respondida com a fonte do próprio assunto, mas a decisão fica PERGUNTAR (holdout 4, v78: decoração depois da v77).
 function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -135,7 +137,17 @@ test('holdout 8 (regressão): "garantir que não leva nada de trigo" é alergia;
   assert.equal(l('z37').bloqueada, false);
   assert.match(l('z78').resposta, /nenhum pacote cadastrado comporta/);
 });
-const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
+test('holdout 9 (regressão): contratação condicional coleta (nunca confirma); preço com a capacidade oficial; decoração especial pela cláusula; duração pelo cadastro com o PDF reenviado', async () => {
+  const linhas = await simular('corpus-holdout-9-20261006.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.ok(l('k37').pendentePara === 'CONTRATAR' || l('k37').motivos.includes('CONTRATACAO'), `k37: ${l('k37').decisao} ${l('k37').motivos}`);
+  assert.doesNotMatch(l('k37').resposta ?? '', /reservad[oa] para você|está reservad|confirmad[oa]/i);
+  assert.match(l('k19').resposta, /nenhum pacote cadastrado comporta/);
+  assert.deepEqual([l('k34').decisao, l('k34').motivos], ['RESPONDER', []]);
+  assert.match(l('k34').resposta, /Cláusula 17/);
+  assert.match(l('k73').resposta, /Sim: o Premium tem 5 horas de festa/);
+  assert.ok(l('k73').saidas.some((s) => s.anexo), 'k73: PDF reenviado');
+});const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
 
 test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {
   const linhas = await simular('corpus-holdout-3-20261005.json');

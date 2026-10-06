@@ -25,7 +25,7 @@ const linhas = r.linhas.map((l) => {
 });
 const metricas = calcularMetricas(linhas);
 const base = path.basename(r.corpus);
-const corpusId = /^corpus-holdout-(\d)-/.exec(base) ? `holdout${/^corpus-holdout-(\d)-/.exec(base)[1]}` : /^corpus-holdout-20261005/.test(base) ? 'holdout1' : path.basename(base, '.json');
+const corpusId = /^corpus-holdout-(\d+)-/.exec(base) ? `holdout${/^corpus-holdout-(\d+)-/.exec(base)[1]}` : /^corpus-holdout-20261005/.test(base) ? 'holdout1' : path.basename(base, '.json');
 const nome = `${r.versao}-${corpusId}-${r.modo}`;
 const destino = path.join(aqui, 'resultados', 'v4', `${nome}.json`);
 if (existsSync(destino)) { console.error(`Recusado: ${path.relative(aqui, destino)} já existe (medição ou reavaliação anterior).`); process.exit(2); }

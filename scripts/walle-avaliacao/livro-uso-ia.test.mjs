@@ -137,6 +137,24 @@ test('rodada 9 — desvio de caminho sem a marca de teste: nenhum gasto (o defei
   assert.deepEqual(r.saida.split(/\r?\n/), ['LIVRO_USO_DESVIADO', 'false']);
 });
 
+test('rodada 10 — conferir o saldo antes da chave: só lê (nada gravado); recusa sem saldo, com cota aberta pelo máximo e com desvio', async () => {
+  const dia = '2030-03-01';
+  const teto = { tokens: 100000, usd: 1 };
+  const antes = linhas().length;
+  assert.equal(livro.conferirSaldo({ tokens: 98000, teto, dia }).ok, true);
+  const cota = livro.abrirCota({ consumidor: 'demo-r10', tokens: 5000, usd: 0.001, teto, dia });
+  assert.equal(cota.ok, true);
+  const r = livro.conferirSaldo({ tokens: 98000, teto, dia });
+  assert.deepEqual([r.ok, r.restam], [false, 95000], 'a cota aberta conta inteira');
+  assert.equal(linhas().length, antes + 1, 'conferir não grava nada (só a cota entrou)');
+  livro.fecharCota(cota.id, { tokens: 0, usd: 0 });
+  // Linha de comando: código 3 quando não cabe no teto do dia de hoje; desvio sem a marca de teste também recusa.
+  const cli = (args, env = {}) => new Promise((resolve) => { const p = spawn(process.execPath, [path.join(aqui, 'livro-uso-ia.mjs'), ...args], { env: { ...process.env, ...env } }); p.on('exit', resolve); });
+  assert.equal(await cli(['conferir', '--tokens', '300001']), 3);
+  assert.equal(await cli(['conferir', '--tokens', '1']), 0);
+  assert.equal(await cli(['conferir', '--tokens', '1'], { KIDMAIS_WALLE_LIVRO_TESTE: '' }), 3);
+});
+
 test('rodada 9 — demonstração (cota) e avaliadores em processos paralelos somam no MESMO teto; a cota fechada devolve a sobra', async () => {
   const dia = '2030-02-01';
   const teto = { tokens: 10000, usd: 1 };

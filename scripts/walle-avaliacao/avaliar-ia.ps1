@@ -31,6 +31,10 @@ Write-Host '  Rede: só https://api.openai.com/v1/. Banco: nenhum. Nada é envia
 
 $seguro = $null
 if (-not $Simular) {
+  # Saldo do livro único conferido ANTES da chave (só leitura): a rodada inteira precisa caber (1.200/mensagem + 2.000).
+  $necessario = $mensagens * 1200 + 2000
+  & $node (Join-Path $PSScriptRoot 'livro-uso-ia.mjs') conferir --tokens $necessario
+  if ($LASTEXITCODE -ne 0) { throw "Sem saldo no livro único para $necessario tokens: a chave não é pedida e nenhuma chamada é feita." }
   $seguro = Read-Host -AsSecureString 'Chave da API OpenAI (mascarada; Enter vazio cancela)'
   if (-not $seguro -or $seguro.Length -lt 20) { if ($seguro) { $seguro.Dispose() }; throw 'Chave não informada: avaliação cancelada. Nenhuma chamada foi feita.' }
 }

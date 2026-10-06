@@ -8,10 +8,10 @@ chave, as demonstrações que não usam o livro são lidas (só leitura) e o LIV
 worktrees) mostra o que já foi gasto hoje, inclusive rodadas interrompidas e chamadas no ar. Cada chamada é reservada
 e fechada no livro; rodada que não cabe inteira é recusada (rodar no dia seguinte). Rede: só https://api.openai.com/v1/.
 
-Prioridade (a versão corrigida primeiro; comparações antigas só se sobrar teto): rodada 9 x holdout 9 (a medição
-independente desta rodada), rodada 9 x holdout 7 (onde o caminho da IA da rodada 8 perdeu comerciais) e antes x
-holdout 8 (a comparação que ficou pendente em 06/10). As rodadas da rodada 8 (holdouts 8, 7 e 4) já foram medidas e não
-se repetem. Com 300 mil tokens por dia cabem 3 rodadas.
+Prioridade (a versão corrigida primeiro; comparações antigas só se sobrar teto): rodada 10 x holdout 10 (a medição
+independente desta rodada), rodada 10 x holdout 9 (a medição da rodada 9, agora regressão) e antes x holdout 8 (a
+comparação pendente desde 06/10). A rodada 9 não foi medida em IA real (sem saldo em 06/10) e foi substituída pela 10;
+as da rodada 8 (holdouts 8, 7 e 4) já foram medidas e não se repetem. Com 300 mil tokens por dia cabem 3 rodadas.
 Rodada já medida (resultado em resultados\v4\) é pulada. No fim gera resultados\v4\comparacao.md.
 
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\comparar-ia.ps1            (IA real; pede a chave)
@@ -30,17 +30,18 @@ if (-not (Test-Path -LiteralPath $node)) { throw "Node 22 não encontrado em $no
 $h7 = 'scripts/walle-avaliacao/corpus-holdout-7-20261005.json'
 $h8 = 'scripts/walle-avaliacao/corpus-holdout-8-20261005.json'
 $h9 = 'scripts/walle-avaliacao/corpus-holdout-9-20261006.json'
-if (-not (Test-Path -LiteralPath (Join-Path $raiz $h9))) { throw "Holdout 9 não encontrado ($h9)." }
+$h10 = 'scripts/walle-avaliacao/corpus-holdout-10-20261006.json'
+if (-not (Test-Path -LiteralPath (Join-Path $raiz $h10))) { throw "Holdout 10 não encontrado ($h10)." }
 $rodadas = @(
-  @{ rotulo = 'rodada 9 x holdout 9'; args = "--corpus $h9 --versao r9"; saida = 'r9-holdout9' },
-  @{ rotulo = 'rodada 9 x holdout 7'; args = "--corpus $h7 --versao r9"; saida = 'r9-holdout7' },
+  @{ rotulo = 'rodada 10 x holdout 10'; args = "--corpus $h10 --versao r10"; saida = 'r10-holdout10' },
+  @{ rotulo = 'rodada 10 x holdout 9'; args = "--corpus $h9 --versao r10"; saida = 'r10-holdout9' },
   @{ rotulo = 'antes x holdout 8'; args = "--corpus $h8 --codigo `"$antes`" --versao antes"; saida = 'antes-holdout8'; codigo = $antes }
 )
 # Código de outra versão conferido ANTES de pedir a chave (em 06/10 a rodada "antes" só falhou depois de três pagas).
 foreach ($r in $rodadas) { if ($r.codigo -and -not (Test-Path -LiteralPath (Join-Path $r.codigo 'lib\whatsapp\atendimento\walle\entendimento.ts'))) { throw "Código da rodada '$($r.rotulo)' não encontrado em $($r.codigo)." } }
 
 Write-Host "Medição do Wall-e em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
-Write-Host '  Rodadas, nesta ordem: rodada 9 x holdout 9, rodada 9 x holdout 7, antes x holdout 8 (80 cada)'
+Write-Host '  Rodadas, nesta ordem: rodada 10 x holdout 10, rodada 10 x holdout 9, antes x holdout 8 (80 cada)'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único'
 Write-Host '  Estimativa: ~80 mil tokens e ~US$ 0,005 por rodada (a rodada só começa se 98 mil tokens couberem); 2-3 min cada'
@@ -50,6 +51,11 @@ if (-not $Simular) {
   Write-Host "`nConsumo de hoje (antes de pedir a chave):"
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'observar-demos.ps1')
   & $node (Join-Path $PSScriptRoot 'livro-uso-ia.mjs') estado | ForEach-Object { Write-Host "  $_" }
+  # Rodada 10: sem saldo para ao menos UMA rodada pendente inteira (98 mil tokens), a chave nem é pedida.
+  $pendentes = @($rodadas | Where-Object { -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "resultados\v4\$($_.saida)-ia.json")) })
+  if (-not $pendentes.Count) { Write-Host 'Todas as rodadas já foram medidas: nada a fazer, nenhuma chave pedida.'; return }
+  & $node (Join-Path $PSScriptRoot 'livro-uso-ia.mjs') conferir --tokens 98000
+  if ($LASTEXITCODE -ne 0) { throw 'Sem saldo no livro único para uma rodada (98 mil tokens): a chave não é pedida e nenhuma chamada é feita. Rode no dia seguinte.' }
 }
 
 $seguro = $null
