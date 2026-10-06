@@ -1033,3 +1033,49 @@ test('rodada 12 — "qualquer tema" não é tema nem promessa de decoração inc
   const q = (await conversa(['vcs fazem qualquer tema?'])).ultima;
   assert.doesNotMatch(texto(q), /Anotei o tema|inclus[oa]|incluíd[oa]/);
 });
+// ---------------------------------------------------------------- rodada 13
+test('rodada 13 — "fazem festa pra umas 70 pessoas?" informa os pacotes compatíveis pela faixa cadastrada, não só anota os convidados', async () => {
+  const r = (await conversa(['eae, vcs fazem festa pra umas 70 pessoas?'])).ultima;
+  assert.match(texto(r), /Para 70 convidados: o Completa \(\d+ a 100\)/);
+  assert.doesNotMatch(texto(r), /^Anotei: 70 convidados\.$/);
+  assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PACOTE')));
+  assert.match(texto((await conversa(['vcs fazem festa para cerca de 200 convidados?'])).ultima), /Para 200 convidados, nenhum pacote cadastrado comporta: o maior, o Premium, vai até 150\./);
+  assert.match(texto((await conversa(['fazem aniversário com uns 40 convidados?'])).ultima), /Para 40 convidados: o Essencial/);
+  // Contratar com o número continua contratação (coleta), não consulta de capacidade.
+  assert.ok(entenderPorRegras('quero fechar uma festa pra 70 pessoas', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+});
+
+test('rodada 13 — complemento da cláusula na mensagem seguinte responde pela mesma cláusula; assunto sem fonte continua com a equipe; sem cláusula antes, não', async () => {
+  const tempo = await conversa(['se a festa passar do horário quanto vcs cobram?', 'e se for só uns 15 min a mais?', 'dá pra estender meia hora?']);
+  for (const r of tempo.rodadas.slice(1)) { assert.equal(r.passagem, null); assert.match(texto(r), /15 minutos/); }
+  const baloes = await conversa(['quantos balões vêm na mesa?', 'se quiser mais cobra?']);
+  assert.equal(baloes.ultima.passagem, null);
+  assert.match(texto(baloes.ultima), /mais balões/);
+  assert.ok((await conversa(['quantos balões vêm na mesa?', 'e se eu levar meu cachorro?'])).ultima.passagem, 'cachorro: equipe');
+  assert.ok(!entenderPorRegras('se quiser mais cobra?', catalogos, {}).intencoes.some((i) => i.tipo === 'CONTRATO'), 'sem cláusula antes');
+  // A memória guarda só os códigos das cláusulas da última mensagem (nenhum texto do cliente); mensagem sem cláusula zera.
+  const { mesclarContexto, lerContexto } = await import('./contexto.ts');
+  const m1 = mesclarContexto({}, entenderPorRegras('quantos balões vêm na mesa? e se passar do horário?', catalogos), `${HOJE}T12:00:00.000Z`);
+  assert.deepEqual([...m1.clausulas!].sort(), ['BALOES', 'HORARIOS']);
+  assert.deepEqual(lerContexto({ clausulas: ['BALOES', 'GERAL', 'INVENTADO', 7] }).clausulas, ['BALOES']);
+  assert.deepEqual(mesclarContexto(m1, entenderPorRegras('qual o endereço?', catalogos), `${HOJE}T12:00:00.000Z`).clausulas, []);
+});
+
+test('rodada 13 — pergunta nunca vira o tema anotado ("se quiser mais cobra?" depois de "me conte o tema")', async () => {
+  const c = await conversa(['quantos balões vêm na mesa?', 'se quiser mais cobra?']);
+  assert.doesNotMatch(texto(c.ultima), /Anotei o tema/);
+  for (const t of ['quanto custa?', 'e se chover?', 'pode ser à noite?', 'tem como fazer arco?'])
+    assert.equal(entenderPorRegras(t, catalogos, { pendente: { campos: ['tema'], para: 'DECORACAO', opcional: true } }).entidades.tema, null, t);
+  assert.equal(entenderPorRegras('dinossauro', catalogos, { pendente: { campos: ['tema'], para: 'DECORACAO', opcional: true } }).entidades.tema, 'dinossauro');
+});
+
+test('rodada 13 — troca de cardápio pelas opções cadastradas; item pedido na troca fora do cadastro vai para a equipe; nenhuma troca prometida', async () => {
+  const outro = (await conversa(['posso trocar o kibe por outro salgado?'])).ultima;
+  assert.match(texto(outro), /cada categoria é de escolha entre as opções do pacote; item fora dessas opções a equipe confirma/);
+  assert.doesNotMatch(texto(outro), /\b(sim, pode|pode trocar|trocamos)\b/i);
+  const pastel = (await conversa(['dá pra colocar pastel no lugar do kibe?'])).ultima;
+  assert.match(texto(pastel), /Pastel: não está no buffet cadastrado; a equipe confirma se dá para incluir/);
+  assert.ok(pastel.passagem);
+  for (const t of ['troca o kibe por esfiha?', 'substituir a coxinha por empada', 'colocar pão de queijo no lugar da coxinha']) assert.ok(pratoSemCadastro(t, ['Coxinha', 'Kibe']), t);
+  for (const t of ['troca o kibe pela coxinha?', 'posso trocar o kibe por outro salgado?', 'trocar a data por outra']) assert.equal(pratoSemCadastro(t, ['Coxinha', 'Kibe']), null, t);
+});

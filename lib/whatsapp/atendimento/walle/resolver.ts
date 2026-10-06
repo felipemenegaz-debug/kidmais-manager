@@ -302,7 +302,7 @@ async function pacotes(e: Estado) {
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
 /** "Cabe 150 pessoas?", "e pra 90 serve?" */
-const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
+const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem))\b/;
 /** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
 function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
   const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
@@ -373,7 +373,11 @@ async function cardapio(e: Estado) {
     passar(e, 'INFORMACAO_INDISPONIVEL');
     return;
   }
-  if (pratos.length) { await itensDoBuffet(e, pratos); if (!pedeIntencao(e.texto, 'CARDAPIO')) return; }
+  const troca = /\b(troc\w*|substitu\w*|no lugar d[oa]s?)\b/.test(t);
+  if (troca) dizer(e, 'No buffet cadastrado, cada categoria é de escolha entre as opções do pacote; item fora dessas opções a equipe confirma.');
+  // Troca entre dois itens cadastrados ("troca o kibe pela coxinha?"): os dois pelo cadastro; troca por "outro salgado",
+  // as opções da categoria (abaixo).
+  if (pratos.length && (!troca || pratos.length >= 2)) { await itensDoBuffet(e, pratos); if (troca || !pedeIntencao(e.texto, 'CARDAPIO')) return; }
   const { itens } = await materiais(e, 'CARDAPIO', 'CARDAPIO');
   const escolha = (c: Composicao['categorias'][number]) => (c.escolhasMin && c.escolhasMin !== c.escolhasMax ? ` (escolha de ${c.escolhasMin} a ${c.escolhasMax})` : ` (escolha até ${c.escolhasMax})`);
   const opcoes = (c: Composicao['categorias'][number]) => (!c.itens.length ? '' : `: ${c.itens.length > 8 ? `${c.itens.slice(0, 8).join(', ')} e mais ${c.itens.length - 8}` : c.itens.join(', ')}`);
@@ -384,7 +388,7 @@ async function cardapio(e: Estado) {
     const todas = [...comps.values()];
     const igual = (a: Composicao['categorias'][number], b: Composicao['categorias'][number]) => a.nome === b.nome && a.escolhasMin === b.escolhasMin && a.escolhasMax === b.escolhasMax && a.itens.join('|') === b.itens.join('|');
     const citadas = (todas[0]?.categorias ?? []).filter((c) => { const raiz = semAcento(c.nome).replace(/[^a-z0-9]/g, '').slice(0, Math.max(4, c.nome.length - 2)); return raiz.length >= 4 && new RegExp(`\\b${raiz}`).test(t) && todas.every((x) => x?.categorias.some((y) => igual(c, y))); });
-    const pedeLista = /\b(quais|quantos|quantas|qual|opcoes|opcao|tipos|sabores|escolher|escolho|escolha|lista|listar|vem|vao|tem|inclui|incluem|servem|oferecem)\b/.test(t);
+    const pedeLista = /\b(quais|quantos|quantas|qual|opcoes|opcao|tipos|sabores|escolher|escolho|escolha|lista|listar|vem|vao|tem|inclui|incluem|servem|oferecem|troc\w*|substitu\w*)\b/.test(t);
     if (todas.length > 1 && citadas.length && pedeLista) {
       dizer(e, `Em todos os pacotes:\n${citadas.map((c) => `• ${c.nome}${escolha(c)}${opcoes(c)}`).join('\n')}`, [...comps.keys()].map((pacote) => ({ tipo: 'CATALOGO_BUFFET', pacote } as Fonte)));
       itens.filter((p) => !p.pacoteCodigo).slice(0, 2).forEach((p) => usarMaterial(e, p));

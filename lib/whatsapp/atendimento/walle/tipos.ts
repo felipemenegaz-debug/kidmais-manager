@@ -86,6 +86,9 @@ export type ContextoWallE = {
   referencias?: string[];
   /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
   assuntos?: TipoIntencao[];
+  /** Temas das cláusulas citadas na ÚLTIMA mensagem (só os códigos, nenhum texto do cliente): o complemento seguinte
+   * ("e se for só uns 15 min a mais?") é respondido pela mesma cláusula. */
+  clausulas?: TemaContrato[];
   enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
   /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não uma pergunta que falta. */
   pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number; opcional?: boolean } | null;

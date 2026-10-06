@@ -437,7 +437,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao|quanto (eu |a gente |nos )?(tenho|teria|vou ter|vamos ter|preciso|precisaria|temos|teriamos|precisamos)( que| de| q)? (pagar|investir|gastar))\b`)],
   // "Vocês ficam em que bairro?", "como faço pra chegar aí?": o endereço em outras palavras.
   // Rodada 12: festa de criança pela idade ("vcs fazem festa de 6 anos?"): os pacotes de festa infantil cadastrados respondem.
-  ['PACOTES', /\b(?:fazem|faz|realizam|atendem|trabalham com|da pra fazer|tem pacote pra)\s+(?:festa|festinha|aniversario|niver)s?\s+(?:infantil|infantis|de crianca|pra crianca|de (?:[1-9]|1[0-4]|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze) anos?)\b/],
+  ['PACOTES', /\b(?:fazem|faz|realizam|atendem|trabalham com|da pra fazer|tem pacote pra)\s+(?:festa|festinha|aniversario|niver)s?\s+(?:infantil|infantis|de crianca|pra crianca|de (?:[1-9]|1[0-4]|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze) anos?|(?:pra|para|de|com) (?:umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?(?:\d+|[a-z]+) (?:pessoas|convidados|criancas))\b/],
   ['LOCALIZACAO', /\b(endereco|(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
   // "Ainda tá livre ou já tá tomado?": data, dia ou horário ocupado (com a data por perto; "tô ocupado" não é agenda, e
   // "o dia da minha festa já tá ocupado?" é festa marcada).
@@ -871,6 +871,8 @@ const PRATO_SERVIDO = /\b(?:servem|serve|oferecem|oferece)\s+([a-z][a-z ]{2,40}?
 /** "Tem pastel?", "vai ter pipoca?": só com comida de festa conhecida ou com o cardápio na mensagem ("tem wi-fi?" não é prato). */
 const PRATO_TEM = /^(?:e |mas |ai |so )?(?:(?:voces|vcs|vc|voce) )?(?:tem|teria|vai ter|fazem|faz|rola)\s+(?:um |uma |o |a |os |as )?([a-z][a-z ]{2,30}?)$/;
 const COMIDA_DE_FESTA = /\b(?:pasteis|pastel\w*|esfi(?:h|f)?as?|empad\w*|pao de queijo|paes de queijo|mini ?pizzas?|pizzas?|hamburgu\w*|cachorro quente|hot dog|batata\w*|nuggets?|croquetes?|enroladinhos?|risoles?|risolis|bolinhas? de queijo|quibes?|kibes?|coxinhas?|salgadinhos?|sanduich\w*|lanches?|crepes?|sushis?|tapiocas?|churros|sorvetes?|picoles?|pipocas?|algodao doce|brigadeiros?|beijinhos?|docinhos?|bolos?|tortas?|pudins?|gelatinas?|frutas?|saladas?|massas?|macarrao|lasanhas?|strogonoffs?|arroz|feijoada|churrasco|refri\w*|sucos?|agua de coco)\b/;
+/** "Colocar pastel no lugar do kibe", "trocar o kibe por esfiha": o item pedido na troca (rodada 13). */
+const PRATO_TROCA = [/\b(?:colocar|coloca|coloque|por|poe|ponha|botar|bota|incluir|inclui|ter|servir)\s+(?:um |uma |o |a |os |as )?([a-z][a-z ]{2,30}?)\s+no lugar d[oa]s?\b/, /\b(?:troc\w*|substitu\w*)\s+(?:o |a |os |as )?[a-z]+(?: [a-z]+)?\s+(?:por|pelo|pela|pelos|pelas)\s+(?:um |uma |o |a |os |as )?([a-z][a-z ]{2,30}?)$/];
 const CONTEXTO_CARDAPIO = /\b(?:cardapio|buffet|comida|comidas|salgad\w*|doce\w*|comer|lanche\w*|servem|serve|so coxinha|so kibe)\b/;
 /** "Kibi", "quibe", "coxinah": outra grafia (uma letra de diferença, "qu" = "k") de um item cadastrado não é item de fora. */
 function grafiaDeCadastrado(prato: string, itens: string[]) {
@@ -908,6 +910,10 @@ export function pratoSemCadastro(texto: string, itens: string[] = []) {
   }
   const comContexto = CONTEXTO_CARDAPIO.test(limpo(texto)) || itensCitados(texto, itens).length > 0;
   for (const frase of String(texto ?? '').split(/[.?!\n;]+/)) {
+    for (const re of PRATO_TROCA) {
+      const pedido = re.exec(limpo(frase))?.[1];
+      if (pedido && !GENERICO.test(pedido.split(' ')[0]) && !NAO_PRATO.test(pedido)) { const fora = semCadastro(pedido); if (fora.length) return fora.join(' e '); }
+    }
     const tem = PRATO_TEM.exec(limpo(frase));
     if (tem && (COMIDA_DE_FESTA.test(tem[1]) || comContexto) && !NAO_PRATO.test(tem[1]) && !GENERICO.test(tem[1].split(' ')[0]) && !SEM_FONTE_CONHECIDO.test(tem[1])) {
       const fora = semCadastro(tem[1].replace(/^(?:algum|alguma|alguns|algumas)\s+/, ''));
@@ -1139,7 +1145,9 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Resposta curta a uma pergunta pendente: só o número, a data ou o nome que faltava.
   const pendentes = contexto.pendente?.campos ?? [];
   if (pendentes.includes('convidados') && entidades.convidados === null && /^\d{1,5}$/.test(c.replace(/\s*(pessoas|convidados)?$/, ''))) entidades.convidados = Number(c.match(/\d{1,5}/)![0]);
-  if (pendentes.includes('tema') && !entidades.tema && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = texto.trim();
+  // Pergunta ou condição ("se quiser mais cobra?", "quanto custa?") nunca vira o tema anotado.
+  const pergunta = /\?/.test(texto) || INTERROGATIVO.test(c) || /^(?:e |mas )?se\b/.test(c) || /\b(?:cobra\w*|custa\w*|paga\w*|quanto|qual|quais|como|onde|quando|pode|posso|da pra|tem como)\b/.test(c);
+  if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = texto.trim();
   if (!intencoes.length && ehConfirmacao(c)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
   // Retoma a pergunta pendente só quando a mensagem traz um dos dados que faltavam ("Asa Sul" quando faltava a unidade).
   const preenche = pendentes.some((campo) => (campo === 'data' ? !!entidades.data || dataBruta === 'INVALIDA' : campo === 'pacote' ? entidades.pacotes.length > 0 : entidades[campo] !== null));
@@ -1168,6 +1176,12 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   const seguirOutroDia = segue === 'DISPONIBILIDADE' ? 'DISPONIBILIDADE' : segue === 'PRECOS' || precoRecente ? 'PRECOS' : null;
   if (!intencoes.length && seguirOutroDia && dataBruta !== 'INVALIDA' && outroDiaSemData(t, contexto.data) && c.split(' ').length <= 8 && semCuidado)
     intencoes.push({ tipo: seguirOutroDia, trecho: texto.trim().slice(0, 300), continuacao: true });
+  // Rodada 13: complemento da cláusula da mensagem ANTERIOR ("e se for só uns 15 min a mais?", "se quiser mais cobra?",
+  // "dá pra estender meia hora?"): a mesma cláusula responde, com a fonte. A memória guarda só o código do tema.
+  const clausulasAnteriores = contexto.clausulas ?? [];
+  if (!intencoes.length && clausulasAnteriores.length && semCuidado && c.split(' ').length <= 10 && !SEM_FONTE_CONHECIDO.test(t) && !pratoSemCadastro(texto, catalogos.itensBuffet)
+    && /\b(?:mais|cobra\w*|custa\w*|paga\w*|taxa|estend\w*|estic\w*|prorrog\w*|aument\w*|passar|(?:\d+|cinco|dez|quinze|vinte|trinta|meia) ?(?:min\w*|hora\w*))\b/.test(c))
+    for (const tema of clausulasAnteriores.slice(0, 2)) intencoes.push({ tipo: 'CONTRATO', trecho: texto.trim().slice(0, 300), tema, continuacao: true });
   // "E num dia de semana (sai mais barato)?": outro dia sem dizer qual. O valor e a agenda são por data: pergunta qual.
   const fraseBarato = barato ? (t.slice(0, barato.index).split(/[.?!]/).pop() ?? '') + t.slice(barato.index).split(/[.?!]/)[0] : '';
   const outraNaFrase = comparaPreco && !!entidades.data && !extrairData(fraseBarato, catalogos.hoje) && outroDiaSemData(fraseBarato, entidades.data);

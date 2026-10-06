@@ -1,4 +1,4 @@
-import { INTENCOES, type CampoPendente, type ContextoWallE, type Entendimento, type TipoIntencao } from './tipos.ts';
+import { INTENCOES, TEMAS_CONTRATO, type CampoPendente, type ContextoWallE, type Entendimento, type TemaContrato, type TipoIntencao } from './tipos.ts';
 
 /**
  * Memória do Wall-e na conversa: só dados citados pelo próprio cliente (revalidados) e o que o Wall-e já enviou.
@@ -22,6 +22,7 @@ export function lerContexto(bruto: unknown): ContextoWallE {
     referencias: Array.isArray(c.referencias) ? c.referencias.filter((r): r is string => typeof r === 'string').slice(-LIMITE_REFERENCIAS) : [],
     enviados, pendente,
     assuntos: Array.isArray(c.assuntos) ? c.assuntos.filter((a): a is TipoIntencao => typeof a === 'string' && (INTENCOES as readonly string[]).includes(a)).slice(-LIMITE_ASSUNTOS) : [],
+    clausulas: Array.isArray(c.clausulas) ? c.clausulas.filter((t): t is TemaContrato => typeof t === 'string' && t !== 'GERAL' && (TEMAS_CONTRATO as readonly string[]).includes(t)).slice(0, 3) : [],
     correcoes: Array.isArray(c.correcoes) ? (c.correcoes as ContextoWallE['correcoes'])!.slice(-LIMITE_CORRECOES) : [],
     ultimoEntendimento: (c.ultimoEntendimento as ContextoWallE['ultimoEntendimento']) ?? null,
   };
@@ -46,6 +47,8 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
   const assuntos = [...(anterior.assuntos ?? [])];
   for (const i of entendimento.intencoes) if (!SEM_ASSUNTO.includes(i.tipo)) { const k = assuntos.indexOf(i.tipo); if (k >= 0) assuntos.splice(k, 1); assuntos.push(i.tipo); }
   c.assuntos = assuntos.slice(-LIMITE_ASSUNTOS);
+  // Só os códigos das cláusulas desta mensagem (a próxima pode ser o complemento delas); a mensagem sem cláusula zera.
+  c.clausulas = [...new Set(entendimento.intencoes.filter((i) => i.tipo === 'CONTRATO' && i.tema && i.tema !== 'GERAL').map((i) => i.tema as TemaContrato))].slice(0, 3);
   c.ultimoEntendimento = entendimento;
   return c;
 }
