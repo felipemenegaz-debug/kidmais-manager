@@ -424,8 +424,10 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // "a festa do meu menino continua de pé?", "o aniversário da minha filha tá confirmado?"
     '(festa|aniversario|niver|comemoracao) (do|da) (meu|minha) (filh\\w*|net\\w*|sobrinh\\w*|menin\\w*|garot\\w*|bebe|pequen\\w*|cacula|afilhad\\w*)\\b[^.?!]{0,30}\\b(confirmad\\w*|marcad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|de pe\\b|mantid\\w*)',
     '(?<!nao )(ja )?(fechei|contratei|reservei|assinei)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)',
+    // Rodada 24: sujeito + verbo no passado ("a gente fechou o pacote completa pro dia 7", "meu marido já contratou a festa").
+    '\\b(?:a gente|nos|eu e (?:meu|minha) \\w+|(?:meu|minha) (?:marido|esposa|esposo|mulher|mae|pai|sogra|sogro|irma|irmao|cunhad[oa]|namorad[oa]|noiv[oa])|ele|ela)\\s+(?:ja\\s+)?(?:fechou|fechamos|contratou|contratamos|reservou|reservamos|assinou|assinamos|pagou|pagamos)\\b[^.?!]{0,25}\\b(?:com voces|com vcs|a festa|o pacote|a data|o contrato|aqui|o (?:essencial|completa|completo|premium)|pro dia|para o dia)(?![^.?!]{0,40}\\b(?:outro|outra) (?:buffet|bufe|lugar|salao|espaco|empresa|casa de festa)\\b)',
     // Rodada 23: "fechamos a festa pro dia 20/11 e descobri…", "já contratamos com vocês" (não "bora, fechamos hoje então").
-    '(?<!\\b(?:nao|se|quando|caso|entao|bora|vamos|ja que|so|se a gente) )(ja )?(fechamos|contratamos|reservamos|assinamos)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)(?![^.?!]{0,20}\\b(entao|hoje|agora|amanha)\\b)',
+    '(?<!\\b(?:nao|se|quando|caso|entao|bora|vamos|ja que|so|se a gente) )(ja )?(fechamos|contratamos|reservamos|assinamos)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)(?![^.?!]{0,20}\\b(entao|hoje|agora|amanha)\\b)(?![^.?!]{0,40}\\b(?:outro|outra) (?:buffet|bufe|lugar|salao|espaco|empresa|casa de festa)\\b)',
     'falta (eu )?pagar', 'quanto (ainda )?falta (eu )?(pagar|pra pagar|pra quitar)',
     '(ela|ele) (ja )?(fechou|contratou|reservou|escolheu|pagou|marcou)', 'qual (pacote|data|horario|valor|cardapio|tema) (ela|ele) (escolheu|fechou|contratou|pegou)',
     'festa d[ao] (filh[oa]|net[oa]|sobrinh[oa]) d[ao] [a-z]{3,}',
@@ -527,7 +529,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio; "se o buffet não puder fazer a
   // festa": a empresa. Também "o que tem pra comer?" e "quais salgadinhos?" (não "achei salgadinho o valor", nem os
   // docinhos que o cliente quer levar: item de fora).
-  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao|em|num|numa|um|uma|outro|outra|ultimo|ultima|antigo|antiga|quero|fazer|festa|faco|fazemos|comemorar) (?:no )?)(?:buffet|bufe)(?! (?:nao|n) (?:puder|puderem|conseguir|conseguirem|tiver como)\b| (?:cancelar|desmarcar)\b)|(?:comida|salgados?)(?! (?:(?:tava|estava|veio|chegou|ficou|tao|muito|mt|bem|toda|todo|meio) )?(?:fri[ao]s?|gelad[ao]s?|ruim|ruins|horrivel|horriveis|pessim[ao]s?|crua?s?|cru|estragad[ao]s?|azed[ao]s?|sem gosto)\b)|(?<!\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos)\b[^.?!]{0,30})(?:salgadinhos|docinhos)|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|(o que|oq|oque) (tem|teria|vai ter) (pra|para|de) (comer|beber)|mini hamburguer\w*)\b/],
+  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao|em|num|numa|um|uma|outro|outra|ultimo|ultima|antigo|antiga|quero|fazer|festa|faco|fazemos|comemorar|procurando|procuro|procurar|buscando|busco|pesquisando|cotando|indicacao de|indica um) (?:no |um |uma |o )?)(?:buffet|bufe)(?! (?:nao|n) (?:puder|puderem|conseguir|conseguirem|tiver como)\b| (?:cancelar|desmarcar)\b)|(?:comida|salgados?)(?! (?:(?:tava|estava|veio|chegou|ficou|tao|muito|mt|bem|toda|todo|meio) )?(?:fri[ao]s?|gelad[ao]s?|ruim|ruins|horrivel|horriveis|pessim[ao]s?|crua?s?|cru|estragad[ao]s?|azed[ao]s?|sem gosto)\b)|(?<!\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos)\b[^.?!]{0,30})(?:salgadinhos|docinhos)|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|(o que|oq|oque) (tem|teria|vai ter) (pra|para|de) (comer|beber)|mini hamburguer\w*)\b/],
   // "Vocês decoram com tema?" (a pergunta; "não estava decorado" é reclamação, não pedido de decoração).
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
@@ -962,7 +964,8 @@ export function pedeIntencao(texto: string, tipo: TipoIntencao) {
 function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
   // Grafia de conversa: "fexar", "fexo" = fechar.
   // "Mesa do bolo", "mesa de doces", "mesa do parabéns": a mesa temática da decoração, não pedido de bolo ou doce.
-  const t = texto.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1').replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
+  // Rodada 24: "no segundo horário" é o período escolhido, não a cláusula de horários (pedido de pix citava a cláusula 8).
+  const t = texto.replace(/\b(primeiro|segundo|terceiro|[123][oº]?)\s+(horario|turno|periodo)\b/g, '$1 turno').replace(/\bhorario d[oa] (almoco|noite|manha|tarde)\b/g, 'turno $1').replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1').replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
   const achadas: { pos: number; i: Intencao }[] = [];
   // Item/fornecedor de fora: o "bolo" de "levar o bolo da minha tia" não é pergunta do cardápio.
   const externo = EXTERNO.exec(t);

@@ -1713,3 +1713,70 @@ test('rodada 23 — ficha de pacote só quando o pacote é perguntado (capacidad
   assert.match(texto((await conversa(['quanto custa o pacote essencial e quantas pessoas cabem nele?'])).ultima), /Essencial: de 30 a 60 convidados/);
   assert.match(texto((await conversa(['quanto custa uma festa aí?', 'o pdf não abriu, manda de novo? e a premium é 5 horas mesmo?'])).ultima), /o Premium tem \d+ horas de festa/);
 });
+
+test('rodada 24 — interrupção com vocativo, emoji ou comentário depois; contraexemplos de produto continuam', () => {
+  const parar = (t: string) => entenderPorRegras(t, catalogos).parar?.tipo ?? null;
+  for (const t of ['sai fora com essas propagandas mano', 'sai fora com essas propagandas 🙄🙄', 'vaza com essas msg pqp', 'some com essas promoções eu nunca pedi isso', 'sai fora com esse spam toda hora', 'sai fora com essas propagandas kkkk'])
+    assert.equal(parar(t), 'INEQUIVOCO', t);
+  for (const t of ['o kit sai com essas promoções mano?', 'some com essas promoções o desconto?', 'o pacote sai mais barato com essas promoções?', 'a decoração sai com esses balões?', 'sai fora do horário combinado se atrasar?'])
+    assert.equal(parar(t), null, t);
+});
+
+test('rodada 24 — contratação existente por sujeito + passado ("a gente fechou o pacote…"); "vamos fechar" e "fechou, quero" não', async () => {
+  const proprio = (t: string) => entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
+  for (const t of ['a gente fechou o pacote completa pro dia 7 de março', 'meu marido já contratou a festa pro dia 12', 'nós fechamos o premium pro dia 30', 'ela fechou com vcs pro dia 5', 'a gente já pagou a festa toda, tá tudo certo?'])
+    assert.ok(proprio(t), t);
+  for (const t of ['vamos fechar o completa pro dia 7?', 'a gente vai fechar o pacote completa', 'fechou, quero garantir essa data', 'quero fechar o pacote completa pro dia 7', 'a gente fechou a festa em outro buffet, só quero tirar uma dúvida', 'bora fechar o premium pro dia 30!'])
+    assert.ok(!proprio(t), t);
+  const c = await conversa(['a gente fechou o pacote completa pro dia 7 de março. qual o endereço da unidade de águas claras? e dá pra aumentar pra 90 pessoas?']);
+  assert.ok(c.ultima.passagem?.motivos.includes('CONTRATO_PROPRIO'));
+  assert.deepEqual(c.chamadas.filter((x) => /^(?:agenda|preco|pacotes|prontas|composicao)/.test(x)), []);
+});
+
+test('rodada 24 — outro mês depois do orçamento pede a nova data (sem recalcular); pergunta geral não', async () => {
+  for (const t of ['se eu fizer em outro mês o valor muda?', 'e se for em outro mês?', 'muda se eu passar pra outro mês?']) {
+    const c = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', t]);
+    assert.match(texto(c.ultima), /me diga qual data \(dia e mês\) você quer comparar/, t);
+    assert.doesNotMatch(texto(c.ultima), /R\$/, t);
+    assert.equal(c.chamadas.filter((x) => x.startsWith('preco:')).length, 1, `${t}: só o cálculo da primeira mensagem`);
+    assert.deepEqual(c.ultima.contexto.pendente?.campos, ['data'], t);
+  }
+  const geral = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'o valor depende da data?'])).ultima;
+  assert.match(texto(geral), /pode mudar de uma data para outra/);
+});
+
+test('rodada 24 — pendências antigas não acrescentam cardápio, preço ou tema a uma pergunta de outro assunto', async () => {
+  // Tema pendente não entra numa pergunta de endereço.
+  const end = (await conversa(['oi to em duvida entre homem aranha ou batman pro tema', 'qual o endereço de vcs?'])).ultima;
+  assert.doesNotMatch(texto(end), /tema/);
+  assert.deepEqual(end.contexto.pendente?.campos, ['unidade']);
+  // Pacote pendente do cardápio não traz o cardápio num pedido de valor.
+  const card = await conversa(['qual o cardápio?', 'seria 17 de janeiro umas 90 pessoas no completo a tarde quanto fica']);
+  assert.doesNotMatch(texto(card.ultima), /Buffet do|cardápio/i);
+  assert.ok(!card.chamadas.some((x) => x.startsWith('composicao')) || card.rodadas[0].saidas.length > 0);
+  // Data que responde a agenda pendente: a agenda é respondida; a pergunta de capacidade não traz o valor.
+  const agenda = await conversa(['tem data livre em dezembro?', '19 de dezembro de manhã. e cabem 45 pessoas no essencial?']);
+  assert.match(texto(agenda.ultima), /Consultei a agenda/);
+  assert.doesNotMatch(texto(agenda.ultima), /R\$/);
+  assert.ok(!agenda.chamadas.some((x) => x.startsWith('preco:')));
+  // Qualificação de valor em andamento continua (por desenho): "seremos 80" completa o valor pendente.
+  const q = await conversa(['Onde fica a unidade Asa Sul? Seremos 80 pessoas'], {}, { data: '2026-11-21', turno: 'TURNO_2', pacote: 'COMPLETA', pendente: { campos: ['convidados'], para: 'PACOTES' } });
+  assert.ok(q.chamadas.includes('preco:COMPLETA:2026-11-21:TURNO_2:80'));
+  // "Procurando buffet" é procurar o serviço, não o cardápio.
+  assert.ok(!entenderPorRegras('boa noite, to procurando buffet pro aniversário de 7 anos do meu filho', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'));
+});
+
+test('rodada 24 — pedido de pix: fluxo de pagamento (equipe), sem cláusula de horários nem dado bancário, sem consulta comercial', async () => {
+  for (const t of ['quero reservar o dia 19/12 no segundo horário, qual o pix pro sinal?', 'me passa a chave pix pra eu pagar a entrada', 'segue o comprovante do pix, já transferi']) {
+    const c = await conversa([t]);
+    assert.ok(c.ultima.passagem?.motivos.includes('PAGAMENTO'), t);
+    assert.doesNotMatch(texto(c.ultima), /Cláusula|chave pix [^,.]*\d|agência|R\$|Consultei a agenda/i, t);
+    assert.deepEqual(c.chamadas.filter((x) => /^(?:agenda|preco|pacotes|prontas|composicao)/.test(x)), [], t);
+  }
+  // "Segundo horário" é o período: não acende a cláusula de horários; "passar do horário" acende.
+  const clausulas = (t: string) => entenderPorRegras(t, catalogos).intencoes.filter((i) => i.tipo === 'CONTRATO').map((i) => i.tema);
+  assert.ok(!clausulas('quero reservar o dia 19/12 no segundo horário, qual o sinal?').includes('HORARIOS'));
+  assert.ok(clausulas('no segundo horário, se passar do horário cobra?').includes('HORARIOS'));
+  // Contraexemplo: juros de boleto atrasado continua respondido pela cláusula de inadimplência.
+  assert.match(texto((await conversa(['boleto atrasado tem juros?'])).ultima), /Cláusula 7/);
+});

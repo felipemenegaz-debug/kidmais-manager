@@ -137,7 +137,17 @@ async function precos(e: Estado) {
   // pergunta a data para comparar.
   const outroMesJunto = !!e.entendimento.entidades.data && OUTRA_EPOCA.test(semAcento(e.texto)) && EPOCA_DA_FESTA.test(semAcento(e.texto));
   const outraTambem = (!!e.entendimento.outraData && !!e.entendimento.entidades.data) || outroMesJunto;
-  if (e.entendimento.outraData && e.ctx.data && !outraTambem) { dizer(e, COMPARAR_DATA); perguntar(e, 'data', 'PRECOS'); return; }
+  // Rodada 24: "se eu fizer em outro mês o valor muda?" depois de um valor: a nova data, sem recalcular a anterior.
+  const outroMesDepois = !!e.ctx.data && !e.entendimento.entidades.data && OUTRA_EPOCA.test(semAcento(e.texto)) && !EPOCA_GENERICA.test(semAcento(e.texto));
+  if ((e.entendimento.outraData || outroMesDepois) && e.ctx.data && !outraTambem) { dizer(e, COMPARAR_DATA); perguntar(e, 'data', 'PRECOS'); return; }
+  // Pergunta geral depois do valor ("o valor depende da data?"): que depende, e o convite para comparar — sem recalcular.
+  if (!!e.ctx.data && !e.entendimento.entidades.data && OUTRA_EPOCA.test(semAcento(e.texto)) && EPOCA_GENERICA.test(semAcento(e.texto))) {
+    // A frase vem da tabela publicada (já na conversa): ela é a fonte, sem reenviar o PDF.
+    const { itens } = await materiais(e, 'PRECOS', 'PRECOS');
+    const tabela = itens.find((p) => p.tipo === 'DOCUMENTO' || p.tipo === 'IMAGEM') ?? itens[0];
+    dizer(e, VARIA_POR_DATA, tabela ? [{ tipo: 'PRONTA', id: tabela.id, versao: tabela.versao, finalidade: tabela.finalidade }] : []);
+    perguntar(e, 'data', 'PRECOS', true); return;
+  }
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   // Rodada 18: "o valor muda se eu fizer em outro mês?" sem data na conversa: o valor é por data e período (nenhuma regra
   // por mês é suposta); a tabela segue e a data (e o período) necessários são pedidos.
@@ -354,7 +364,13 @@ async function pacotes(e: Estado) {
   }
   dizer(e, `${escolhidos.length > 1 ? 'Nossos pacotes' : 'O pacote'}:\n${linhas.join('\n')}`, fontes);
   if (escolhidos.length === 2) dizer(e, diferencas(escolhidos[0], escolhidos[1], composicoes.get(escolhidos[0].codigo) ?? null, composicoes.get(escolhidos[1].codigo) ?? null), fontes);
-  const pedePreco = e.entendimento.intencoes.some((i) => i.tipo === 'PRECOS');
+  // Rodada 24: comparação de custo sem a palavra preço ("compensa mais o Essencial ou o Completa?") também pede o valor.
+  const pedePreco = e.entendimento.intencoes.some((i) => i.tipo === 'PRECOS') || /\b(?:compensa\w*|mais (?:barato|caro|em conta)|vale (?:mais )?a pena|custo|quanto|valor\w*|preco\w*)\b/.test(semAcento(e.texto));
+  // Rodada 24: com tudo conhecido, o valor só sai se o preço foi pedido ("cabem 45 no essencial?" não traz o preço).
+  const tudoConhecido = !!(e.ctx.data && (e.ctx.turno || !e.catalogos.turnos.length) && e.ctx.convidados);
+  // A não ser que a mensagem complete o valor que estava pendente ("seremos 80" quando faltavam os convidados).
+  const completaValorPendente = e.ctx.pendente?.para === 'PACOTES' && !e.ctx.pendente.opcional;
+  if (tudoConhecido && !pedePreco && !completaValorPendente) return;
   // A comparação já respondeu: o valor exato é convite ("se quiser, me conte a data..."), não uma pergunta que falta.
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
@@ -720,7 +736,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 15: passar da capacidade cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença") é
   // exceção da equipe; o pagamento não muda o limite (e não é pedido de pagamento de uma festa).
   // Rodada 23: com alergia, reclamação ou festa já contratada, nenhuma consulta comercial acontece (nem a de capacidade).
-  const protecao = !!entendimento.alergia || !!s?.reclamacao || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
+  // Rodada 24: pedido ou aviso de pagamento (pix, comprovante) também: o fluxo aprovado de pagamento é a equipe.
+  const pedidoDePagamento = !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(semAcento(entrada.texto));
+  const protecao = !!entendimento.alergia || !!s?.reclamacao || pedidoDePagamento || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
   // pagamento nem confirma recebimento.
@@ -772,7 +790,14 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // sai o Premium pra 90 dia 9/1?"), o assunto novo responde, sem repetir o pacote e o mesmo valor.
   // Rodada 21: pedido de pessoa não retoma a pendência ("queria falar com o gerente" repetia o valor calculado antes).
   const pediuPessoa = intencoes.some((i) => i.tipo === 'HUMANO');
-  if (pendente && !pediuPessoa && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
+  // Rodada 24: com outro assunto na mensagem, a pendência antiga só volta se a mensagem trouxe o dado dela e ela é de
+  // agenda, preço ou contratação ("tem data livre em dezembro?" → "19/12. e cabem 45?"); cardápio, pacotes, decoração e
+  // endereço pendentes não se juntam a uma pergunta de outro assunto.
+  // Qualificação em andamento: dados da festa (data, período, convidados, pacote) para preço, agenda, contratação ou
+  // pacotes. Tema, pacote do cardápio e unidade do endereço são pendências de outro assunto.
+  const qualificacao = !!pendente && ['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR', 'PACOTES'].includes(pendente.para) && pendente.campos.every((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c));
+  const retomaAssunto = soDado || (preenche(pendente?.campos ?? []) && qualificacao);
+  if (pendente && retomaAssunto && !pediuPessoa && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
   // Pedido explícito de pessoa: a equipe responde tudo; nenhum conteúdo comercial é acrescentado.
   if (pediuPessoa) intencoes = intencoes.filter((i) => !['PRECOS', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'DISPONIBILIDADE', 'LOCALIZACAO', 'CONTRATAR', 'DUVIDA', 'CONTRATO', 'EXTERNO'].includes(i.tipo));
   // Festa já contratada (dele ou de outra pessoa): nunca consulta agenda nem trata como contratação nova — "disponível"
@@ -867,7 +892,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Convite opcional ("se quiser, me conte o tema") não volta.
   const reperguntas = pendente?.reperguntas ?? 0;
   const retomadas: CampoPendente[] = [];
-  if (pendente && !pendente.opcional && !agradecimento && !tipos.has(pendente.para) && !e.encaminhar.length && reperguntas < 1) for (const campo of faltando(pendente.campos)) { if (!e.perguntas.some((p) => p.campo === campo)) retomadas.push(campo); perguntar(e, campo, pendente.para); }
+  // Rodada 24: com outro assunto na mensagem, pendência de cardápio, decoração (tema), pacotes ou endereço não é
+  // acrescentada ("qual o endereço?" não pede o tema que ficou pendente); a qualificação de preço, agenda ou contratação
+  // em andamento continua pedindo o dado que falta ("tem estacionamento?" no meio do orçamento).
+  if (pendente && !pendente.opcional && !agradecimento && !tipos.has(pendente.para) && !e.encaminhar.length && reperguntas < 1 && (soDado || qualificacao)) for (const campo of faltando(pendente.campos)) { if (!e.perguntas.some((p) => p.campo === campo)) retomadas.push(campo); perguntar(e, campo, pendente.para); }
 
   // Pergunta só o que falta (até duas coisas), em uma frase. Passagem para a equipe dispensa as perguntas.
   let passagem: Passagem | null = null;
