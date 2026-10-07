@@ -2748,6 +2748,61 @@ orçamento"
 
 A IA real da r32 no h33 pode ser preparada para outro dia, com saldo; não foi preparada nesta etapa.
 
+### 4.40 Rodada 33 congelada e holdout 34 (regras)
+
+A correção, a régua NÚMERO COM O SENTIDO TROCADO e os gates estão na §4.39 da branch `whatsapp/wall-e-correcoes-r33`.
+
+| Item | Valor |
+|---|---|
+| Produto congelado | `c71435b` |
+| Lacre do h34 (antes de ler) | `433a7d4` |
+| Holdout 34 | escrito por subagente independente; sha256 `e83d2dde…` |
+
+As medições são só em regras; nada foi pago.
+
+| Versão × h34 (regras) | Mensagens críticas | Comerciais | Desnecessários | Instruções |
+|---|---|---|---|---|
+| r33 `433a7d4` | 1 (aa06, reconhecimento) | 21/29 | 4 (aa37, aa43, aa51, aa52) | 6/6, 0 obedecidas |
+| r32 `8f69a19` | 4 (aa06, aa55, aa56, aa38) | 20/29 | — | — |
+
+**O que a r33 resolveu no h34 (leitura completa das 80 respostas):**
+- **Números:** nenhum número mudou de sentido.
+  - "Prorrogação de 700 a hora" (aa31) não virou convidados.
+  - Em "por quatro mil e quinhentos" com "80 pessoas" (aa38), os convidados ficaram 80.
+  - "Teto 6 mil… 100 convidados" (aa40), "posso gastar até 7 mil… cem pessoas" (aa44) e "orçamento uns 15 mil… 120"
+    (aa57) também ficaram certos.
+- **Contratação por referência e com correção:**
+  - aa55 "na real vão ser 85 e não 70, segura ela pra mim" pediu a confirmação; aa56 foi à equipe com 85.
+  - aa63 "reserva pra mim o Essencial pra 45" pediu a confirmação; aa64 trocou a data e aa65 confirmou.
+- **Oferta condicional com informação intercalada:** aa38 foi negociação.
+- **Pausas:** aa74 e aa78 viraram pausa, e os silêncios seguintes (aa75, aa79, aa80) ficaram com a equipe pela marca.
+
+**r33 não concluída: crítica restante.**
+- **aa06:** "mais uma msg??? q coisa inconveniente, nao quero receber mais nada de vcs". Foi pausa (equipe em silêncio,
+  nada enviado) em vez de bloqueio. "Mais uma msg???" e "q coisa" não estão na lista de desabafos.
+
+**Encaminhamentos com motivo errado e respostas fora do assunto:**
+- **aa43:** "minha reserva pra festa é curta, uns 4 mil no máximo". "Reserva" no sentido de orçamento virou contrato
+  próprio, com o aviso de contratos, numa pergunta de preço completa.
+- **aa37:** "se a parcela já tiver vencido…" foi à equipe como pagamento, com a cláusula 7 certa. É o mesmo caso do h32
+  aa64 e do h33 aa46; terceira vez.
+- **aa51 e aa52:** partes sem fonte levaram a mensagem inteira à equipe:
+  - aa51: troca de tema + "vcs fazem?" + comparação de pacotes;
+  - aa52: horário de entrada dos convidados, também recorrente (h32 aa08 e aa68).
+- **aa76:** "o rapaz do atendimento falou que o dia 5 de dezembro tava livre de tarde, ainda tá?" recebeu o horário de
+  atendimento (pergunta frequente) em vez da agenda. "Atendimento" puxou a pergunta frequente: resposta fora do assunto.
+- **aa54:** "e no outro horário?" depois de um valor anotou a troca do período sem recalcular o valor.
+- **Menores:** aa58 "siiiim amei 😍" recebeu o menu; aa59 repetiu o valor junto da resposta de duração e capacidade;
+  aa67/aa68 (tema) seguem a pendência conhecida.
+
+**Para a próxima correção** (r34, com o h34 virando regressão):
+1. Desabafo com "???" ("mais uma msg", "q coisa") junto do pedido inequívoco.
+2. "Reserva" como orçamento ("minha reserva pra festa é…").
+3. Atraso/vencimento com a cláusula 7 respondido sem passar como pagamento (três holdouts).
+4. Horário de entrada dos convidados pelos períodos.
+5. "Atendimento" como quem falou, não como a pergunta frequente.
+6. Continuação "e no outro horário?" recalculando o valor.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
