@@ -260,6 +260,13 @@ fora do Git):
      confirmar que staging, sem as migrations, mostra a tela indisponível sem erro, em vez de quebrar.
 5. **Evidências fora da PR:** os resultados ficam na branch de evidências; decidir se ela é publicada (push separado,
    autorizado) ou mantida local.
+6. **Versão do Wall-e na PR (atualizado em 07/10, 14h).**
+   - A entrega (`80ff8b6`) leva o Wall-e da r27.
+   - As correções r28–r35 existem só nas branches por rodada (`whatsapp/wall-e-correcoes-r28` … `-r35`) e **não
+     estão integradas** na entrega nem nesta candidata.
+   - Decidir entre publicar a r27 com o canal desligado ou integrar a r35 antes. Integrar é mudança de produto em
+     `lib/whatsapp/atendimento` e nos testes, sem migration nova, e exige refazer o diff da §2, as suítes, o estático e
+     o PostgreSQL no SHA da entrega.
 
 Com o canal desligado, as falhas do Wall-e (§6) não alcançam cliente nenhum: não bloqueiam a publicação do código, mas
 continuam abertas.
@@ -270,10 +277,39 @@ continuam abertas.
    anterior.
 2. **Receptor único (E0)** e **OTP preservado (E3)** comprovados no ambiente-alvo.
 3. **Migrations aplicadas** (A.4) e postchecks passando no banco-alvo.
-4. **Falhas críticas do Wall-e no holdout 28** (aa03, aa16, aa11, aa26, aa44): corrigir numa rodada própria e medir
-   com um holdout novo. Até lá, **sem respostas automáticas**: atendimento só humano, ou Wall-e desligado.
-5. **IA real não medida no SHA:** rodar `avaliar-candidata-ia.ps1`. Até lá, só modo regras
-   (`WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`).
+4. **Wall-e sem falha crítica no SHA que for ativado** (atualizado em 07/10, 14h).
+   - **Na entrega (r27):** 6 críticas no holdout 28, abertas (§6).
+   - **Nas rodadas** (modo regras, holdout novo e lacrado a cada rodada):
+
+     | Rodada | Holdout | Críticas |
+     |---|---|---|
+     | r28 | h29 | 3 |
+     | r29 | h30 | 3 |
+     | r30 | h31 | 6 (1 erro da régua) |
+     | r31 | h32 | 3 |
+     | r32 | h33 | 6 |
+     | r33 | h34 | 1 |
+     | r34 (`2b58646`, lacre `ecf1f57`) | h35 | 1 |
+
+   - **r34 × h35:** a crítica é de registro interno (aa06: bloqueio e silêncio corretos, reclamação não registrada).
+     Não houve falha de contato. Houve 1 erro da régua (aa54), confirmado e registrado sem reescrever a medição.
+   - **A r35** (`2c7d38e`, local, correção pequena) corrige essas falhas. Ela **ainda não tem holdout próprio**: o h35
+     virou regressão.
+   - **Falta, nesta ordem:**
+     1. integrar a versão escolhida na entrega (A.6);
+     2. lacrar um holdout novo e independente e medir no SHA integrado, com **0 críticas**;
+     3. ler todas as respostas.
+   - Até lá, **sem respostas automáticas**: atendimento só humano ou Wall-e desligado.
+5. **IA real no SHA que for ativado** (atualizado em 07/10, 14h).
+   - **Avaliações reais válidas existentes**, todas lidas por inteiro (docs da branch de ferramentas, §4.36):
+     - r30 × h31: 0 violações, 1 TIMEOUT com passagem segura;
+     - r31 × h32: 0 críticas;
+     - r29 × h30: 1 crítica de reconhecimento.
+   - **r34 × h35:** comando pronto (`avaliar-r34-ia.ps1`), **não executado**. O saldo do dia acabou: 57.847 tokens para
+     98.000 necessários.
+   - **O SHA da entrega e o da versão integrada nunca foram medidos em IA real:** é preciso medir o SHA final
+     integrado.
+   - Até lá, só modo regras (`WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`).
 6. **Ambiente:**
    - `WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM` em https;
    - orçamento de IA (`AI_BUDGET_JSON`) para o modo IA;
