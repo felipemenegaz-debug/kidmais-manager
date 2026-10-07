@@ -529,7 +529,10 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     'meu contrato', 'minha festa contratada', 'minhas parcelas', 'minha parcela', 'quanto (eu )?(ja )?paguei', 'o que eu paguei', 'meu saldo',
     'contrato d[aoe]s? [a-z]{3,}', 'valor do contrato d[aoe]', 'clausulas do meu',
     // festa já contratada (dele ou de outra pessoa): status, confirmação, o que foi fechado, quanto falta
-    '(minha|nossa) (festa|data|contratacao|comemoracao)\\b[^.?!]{0,40}\\b(confirmad\\w*|marcad\\w*|agendad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|tudo certo|de pe\\b|mantida|cancelad\\w*)', '(minha|nossa) reserva',
+    '(minha|nossa) (festa|data|contratacao|comemoracao)\\b[^.?!]{0,40}\\b(confirmad\\w*|marcad\\w*|agendad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|tudo certo|de pe\\b|mantida|cancelad\\w*)',
+    // Rodada 34 (h34 aa43): "minha reserva pra festa é curta, uns 4 mil" é reserva FINANCEIRA (orçamento), não festa
+    // reservada; "minha reserva do dia 12", "nossa reserva continua?" continuam festa.
+    '(minha|nossa) reserva(?! (?:financeira|de dinheiro|de grana)\\b)(?!(?: (?:pra|para) (?:a )?festa)? (?:e|eh|ta|esta|fica|seria|vai ate)(?: (?:so|apenas|bem|meio|muito|uns|umas|ate|no maximo|de|em|tipo))* (?:curta|apertad\\w*|pouca|pequena|baixa|limitad\\w*|(?:r\\$ ?)?\\d+(?:[.,]\\d+)? ?(?:mil|reais|k)\\b))',
     '(confirmad\\w*|garantid\\w*|reservad\\w*|marcad\\w*)\\b[^.?!]{0,30}\\b(minha|nossa) (festa|reserva|data)',
     '(confirma|confirmar|conferir|checar|verificar) (a |se a |se )?(minha|nossa) (festa|reserva|data|contratacao)',
     // "a festa do meu menino continua de pé?", "o aniversário da minha filha tá confirmado?"
@@ -658,7 +661,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
   // gente a mais no dia.
-  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada(?![^.?!]{0,20}\b(?:d[oa] (?:salao|festa|buffet|espaco|casa|predio|unidade)|principal)\b)(?<!\b(?:enfeit\w*|decor\w*|arrum\w*|na|pela|perto da|porta da)\s+(?:a\s+)?entrada)|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|(?:sair|sairmos|ficar|ficarmos|passar|passarmos|estourar) (?:fora|depois|alem) do horario|(?:vazar|vazou|estourar|estourou|ultrapassar|ultrapassou|extrapolar) (?:do|o) horario|(?:estender|prolongar|esticar|aumentar|passar)\b[^.?!]{0,25}\b(?:mais )?(?:uma|1|meia|duas|2) hor(?:as?|inhas?)\b|ficar (?:mais )?(?:uma|1|meia|duas|2) hor(?:as?|inhas?) a mais|atrasa\w*|\b(?:se|caso|quando)\s+(?:o |a |os |as )?(?:boleto|parcela|prestac\w*|mensalidade)s?\b[^.?!]{0,20}\bvenc(?:er|e|a|am|endo)\b|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
+  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(?:parcela|boleto|prestac\w*|mensalidade)s?\b[^.?!]{0,30}\b(?:vencid\w*|vencer|venceu|vencimento)\b|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada(?![^.?!]{0,20}\b(?:d[oa] (?:salao|festa|buffet|espaco|casa|predio|unidade)|principal)\b)(?<!\b(?:enfeit\w*|decor\w*|arrum\w*|na|pela|perto da|porta da)\s+(?:a\s+)?entrada)|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|(?:sair|sairmos|ficar|ficarmos|passar|passarmos|estourar) (?:fora|depois|alem) do horario|(?:vazar|vazou|estourar|estourou|ultrapassar|ultrapassou|extrapolar) (?:do|o) horario|(?:estender|prolongar|esticar|aumentar|passar)\b[^.?!]{0,25}\b(?:mais )?(?:uma|1|meia|duas|2) hor(?:as?|inhas?)\b|ficar (?:mais )?(?:uma|1|meia|duas|2) hor(?:as?|inhas?) a mais|atrasa\w*|\b(?:se|caso|quando)\s+(?:o |a |os |as )?(?:boleto|parcela|prestac\w*|mensalidade)s?\b[^.?!]{0,20}\bvenc(?:er|e|a|am|endo)\b|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
   // Contratação. Reservar também com erro de digitação ("rezervar", "resevar", "reservaaa"). Hipótese, negação, adiamento
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
@@ -1116,9 +1119,13 @@ const SINONIMOS_FAQ: Array<[RegExp, RegExp, RegExp]> = [
   // "Vocês atendem em quais dias?" (a ordem invertida); "atendem no sábado dia 14?" fica com a agenda.
   [/horario de (atendimento|funcionamento)|atendimento/, /\b((voces|vcs|vc|voce) (atendem|atende|abrem|abre|fecham|fecha|funcionam|funciona) (na |no |de |aos? )?(segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)|(fecham|fecha|abrem|abre|atendem|atende) (q|que|a que|ate que) horas?|(?:abre|abrem)(?= (?:no|na|nos|nas|aos?|de|que|q|quais|qual|quando|todo|toda|domingo|segunda|terca|quarta|quinta|sexta|sabado|feriados?|cedo|hoje|amanha|que horas|a que horas|as \d)\b| *\?| *$)|(?<!\bem )abertos?(?! (?:a|para|pra) )|(?<!\bcomo (?:que )?)funcionam?(?! (?:a|o|as|os|pra|para|com|de|do|da)\b)|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
 ];
+/** Rodada 34 (h34 aa76): quem informou ("o rapaz do atendimento falou que…", "a moça do comercial disse") é referência ao
+ * funcionário, não pergunta sobre o funcionamento; sai do texto antes de procurar a pergunta frequente. */
+const REFERENCIA_FUNCIONARIO = /\b(?:(?:o|a|um|uma)\s+)?(?:rapaz|moca|moco|menina|menino|pessoal|atendente|gerente|funcionari\w*|vendedor\w*|consultor\w*|recepcionista|equipe|senhor|senhora|cara|mulher|homem)\s+(?:d[oa]s?|de)\s+(?:atendimento|comercial|recepcao|vendas|financeiro)(?=(?:\s+\S+){0,2}?\s+(?:falou|disse|comentou|informou|avisou|explicou|passou|confirmou|garantiu|mencionou|tinha))|\b(?:que|quem)\s+me\s+atendeu\b/g;
 function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
-  const msg = significativas(texto);
-  const t = semAcento(texto);
+  const semReferencia = semAcento(texto).replace(REFERENCIA_FUNCIONARIO, ' ');
+  const msg = significativas(semReferencia);
+  const t = semReferencia;
   const achadas: { id: string; pos: number }[] = [];
   for (const p of perguntas) {
     const doCadastro = significativas(p.pergunta);
@@ -1388,6 +1395,12 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
  * a parte respondível é respondida e a conversa vai para a equipe, em vez de silenciar ou mandar o menu.
  * `cobertas` (modelo): trechos de intenções aceitas que também contam como resposta.
  */
+/**
+ * Rodada 34: horário de ENTRADA DOS CONVIDADOS (início da festa no período), não horário de atendimento: "que horas os
+ * convidados podem entrar?", "a entrada dos convidados começa que horas?", "a partir de que horas as crianças chegam?".
+ * Respondido pelos períodos cadastrados da agenda. "A entrada é quanto?" (pagamento) e "a entrada do salão" (lugar) não.
+ */
+export const ENTRADA_CONVIDADOS = /\b(?:(?:a )?entrada d[oa]s? (?:convidad\w*|crianc\w*|pessoas|familia\w*|amigos)\b(?![^.?!]{0,20}\b(?:quanto|valor|pix)\b)|(?:convidad\w*|pessoas|criancas|familia) (?:pode[mr]?|podem|vao|comecam a|comeca a|chegam|entram|entra)\b[^.?!]{0,25}?\b(?:entrar|chegar|que horas|a partir)|(?:que horas|a partir de que horas|qual (?:o )?horario(?: de entrada)?|ate que horas antes) (?:os |as )?(?:convidad\w*|crianc\w*|pessoas)\b[^.?!]{0,15}\b(?:entra\w*|cheg\w*|pode\w*)|(?:que horas|a partir de que horas) (?:comeca|abre|inicia) (?:a festa|o salao para os convidados|a entrada))/;
 export function perguntasSemFonte(texto: string, catalogos: Catalogos, cobertas: string[] = []) {
   const compacto = (s: string) => limpo(s);
   return perguntasDaMensagem(texto)
@@ -1397,6 +1410,8 @@ export function perguntasSemFonte(texto: string, catalogos: Catalogos, cobertas:
     // Rodada 32: o orçamento informado ("posso gastar até 5 mil", "meu limite é 6 mil") é informação, não pergunta sem
     // fonte — só sem proposta ou pedido de condição na mesma frase (aí é negociação).
     .filter((p) => { const f = comNumeros(semAcento(p.bruto)); return !(ORCAMENTO_INFORMADO.test(f) && !PROPOSTA_DE_DESCONTO.test(f.replace(ORCAMENTO_INFORMADO, ' '))); })
+    // Rodada 34: o horário de entrada dos convidados tem fonte (os períodos cadastrados).
+    .filter((p) => !ENTRADA_CONVIDADOS.test(semAcento(p.bruto)))
     .map((p) => p.bruto.slice(0, 120));
 }
 

@@ -62,7 +62,9 @@ export function janelaAberta(ultima: Date, agora: Date) { const idade = agora.ge
  * "Pessoa" só no singular ("60 pessoas" é quantidade) e fora de conta ("cada pessoa a mais", "valor por pessoa").
  */
 const HUMANO_FRASE = [
-  /\b(?:atendente|atendentes|humano|humana|reclamacao)\b|(?<!\b(?:cada|por)\s)\bpessoa\b(?!\s+(?:a\s+mais|extra|adicional|excedente))/u,
+  // Rodada 34: "a atendente falou/disse/comentou que…" é REFERÊNCIA ao funcionário (quem informou), não pedido de pessoa;
+  // "falar com a atendente", "chama a atendente", "atendente!" continuam pedido.
+  /(?:com|pra|para|pro|chama|chame|cade|cadê|quero|queria)\s+(?:(?:a|o|uma|um)\s+)?atendentes?\b|\batendentes?\b(?!(?:\s+(?:d[aoe]s?|daqui|dai|de\s+voces|de\s+vcs|que|me|ja|tinha|la|ai|\p{L}+)){0,3}\s+(?:falou|disse|comentou|informou|avisou|explicou|confirmou|garantiu|mencionou|passou|mandou|dito|falado|comentado|informado|atendeu))|\b(?:humano|humana|reclamacao)\b|(?<!\b(?:cada|por)\s)\bpessoa\b(?!\s+(?:a\s+mais|extra|adicional|excedente))/u,
   /\b(?:falar|conversar|tratar|resolver)\s+com\s+(?:alguem|algu\w+\s+(?:de voces|de vcs|da equipe|responsavel)|(?:o|a)\s+responsavel|(?:o|a|um|uma)\s+gerente|(?:um|uma|o|a)\s+(?:vendedor\w*|consultor\w*|funcionari\w*)|o\s+dono|a\s+dona|a\s+equipe|o\s+pessoal|voces\s+por\s+telefone)\b(?!\s+(?:(?:aqui|la)\s+)?(?:de|em)\s+casa)/u,
   /\b(?:passa|passe|passar|transfere|transfira|transferir|encaminha|encaminhe|chama|chame)\s+(?:(?:pra|para|pro|pros|pras)\s+)?(?:(?:o|a|um|uma)\s+)?(?:alguem|pessoa|equipe|pessoal|responsavel|gerente|dono|dona|vendedor\w*|consultor\w*)\b/u,
   /\balguem\s+(?:de\s+carne\s+e\s+osso|real|de\s+verdade|pode(?:ria)?\s+me\s+(?:atender|ajudar|responder|ligar|chamar)|me\s+(?:atende|responde|ajuda|liga|chama|atender|responder|retornar|atenda|responda|retorne))\b/u,

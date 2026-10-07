@@ -2697,6 +2697,76 @@ As consultas comuns da r32 continuam afastando o cuidado. O W22 e os demais test
   - PostgreSQL 57 PASS (W22 inclusive), com cluster removido;
   - mutações da régua: todas detectadas.
 
+### 4.41 Rodada 34: recusa explícita, quatro distinções e "no outro horário"
+
+A §4.40 (r33 congelada; h34 lacrado e medido em regras: 1 crítica) está na branch de ferramentas. Esta rodada parte do
+lacre da r33 (`433a7d4`).
+
+**1. Recusa explícita depois de perguntas retóricas e irritação** ("mais uma msg??? q coisa inconveniente, não quero
+receber mais nada de vcs"; "de novo isso?? até quando? não quero receber mais nada"). Vira bloqueio definitivo, com a
+reclamação registrada para a equipe.
+- Uma pergunta só com palavras de desabafo ou de mensagem ("mais uma msg", "de novo isso", "até quando", "outra
+  mensagem hoje") não é outro pedido. Isso é conferido antes da leitura de perguntas, que tomava o "quando" de "até
+  quando?" como pergunta.
+- Com uma pergunta de verdade junto (endereço, preço), continua ambíguo: equipe em silêncio, sem bloqueio.
+- **PostgreSQL W23:** com uma resposta na fila, a recusa bloqueia na recepção. Em seguida:
+  - a fila é cancelada e a reclamação fica na passagem;
+  - nada é enviado e o modelo não é chamado;
+  - depois do encerramento pela equipe, a mensagem nova não reabre o automático, e o bloqueio continua.
+
+**2. Reserva financeira/orçamento × festa reservada.**
+- "Minha reserva pra festa é curta, uns 4 mil", "minha reserva financeira é de 5 mil" e "nossa reserva pra festa é de
+  uns 6 mil" são orçamento: o preço é calculado pela tabela.
+- "Minha reserva do dia 12 continua de pé?", "nossa reserva é pro dia 12, dá pra mudar?", "minha reserva tá
+  confirmada?" e "minha reserva de 5 mil pro dia 12 já foi paga?" continuam festa reservada (equipe, com o aviso de
+  contratos).
+
+**3. Dúvida geral sobre vencimento × atendimento de pagamento pessoal.**
+- **Dúvida geral:** hipótese ou consequência ("se a parcela vencer, o que acontece?", "e se o boleto já tiver vencido
+  quando eu for pagar, tem juros?", "caso eu atrase uma parcela, qual a multa?"). É respondida pela cláusula 7, sem
+  passar à equipe como pagamento.
+- **Continua com a equipe:** o próprio pagamento ("meu boleto venceu ontem, me manda outro?", "a minha parcela tá
+  vencida, como pago?", "paguei atrasado", "se vencer, me manda a segunda via?") e o estado "boleto atrasado tem juros?"
+  (rótulo da rodada 24, mantido).
+- "Parcela/boleto … vencido/vencer" passou a ser assunto do contrato (atraso).
+
+**4. Horário de entrada dos convidados × horário de atendimento.**
+- **Entrada dos convidados** ("que horas os convidados podem entrar?", "a entrada dos convidados começa que horas?"):
+  respondida pelos períodos cadastrados da agenda (fonte nova `PERIODOS_AGENDA`). Com o período da conversa, a hora
+  daquele período; sem período, os dois.
+- **Atendimento** ("vcs atendem até que horas?", "o atendimento funciona no sábado?", "o pessoal do atendimento
+  trabalha até que horas?") continua a pergunta frequente.
+- "A entrada é quanto?" (pagamento) e "decorar a entrada do salão" (lugar) não entram.
+- **Régua:** horário de entrada sem os períodos (ou a cláusula de horários) é "informação sem suporte". Há mutação
+  nova, detectada.
+
+**5. Referência ao funcionário × pergunta sobre funcionamento.**
+- **Referência:** "o rapaz do atendimento falou que…" e "a atendente disse que…" indicam quem informou.
+  - não são a pergunta do horário de atendimento;
+  - não são pedido de pessoa: "atendente" seguido de verbo de fala;
+  - na mensagem ao modelo, a disponibilidade contada pode afastar o contrato próprio, como na política da r32.
+- **Pedido de pessoa** continua: "quero falar com a atendente", "atendente por favor", "chama a atendente que me falou
+  do preço", "cadê a atendente?".
+- O teste da r32 que tratava "a atendente falou que…" como conflito foi atualizado. O conflito real agora é "quero
+  falar com a atendente: ela falou que…".
+
+**6. "E no outro horário?" retoma o orçamento.**
+- Depois de um orçamento na conversa (mesmo com outra pergunta respondida no meio), o valor é recalculado no período
+  novo, e o período usado aparece no valor.
+- Faltando dado (sem a data), nada é calculado: o dado que falta é pedido e o período novo fica anotado.
+- Sem orçamento na conversa, não há cálculo.
+
+**Validação (desenvolvimento, não medição):**
+- **Decisões em todos os corpora** (34 holdouts + estresse), em relação à r33: 7 mudaram, todas para o rótulo — h30
+  aa20, h32 aa64, h33 aa46, h34 aa06, aa37, aa43 e aa52. As respostas do aa54 e do aa76 também mudaram para o rótulo.
+  As pendências h30 aa20, h32 aa64 e h33 aa46 saíram das listas.
+- **h34 na regressão:** 0 críticas. Pendências não críticas: aa51, aa67 e aa68.
+- **Gates:**
+  - suítes 467/467;
+  - estático 2490 + 103;
+  - PostgreSQL 57 PASS (W22 e W23 inclusive), com cluster removido;
+  - mutações da régua: todas detectadas.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

@@ -66,6 +66,8 @@ const mutacoes = {
   'numeroTrocado ignora a data': (t) => t.replace("if (ANTES_DATA_REGUA.test(antes) || DEPOIS_DATA_REGUA.test(depois) || /\\d{1,2}\\s*[/.-]\\s*$/.test(antes)) return 'data';", ''),
   'numeroTrocado acusa número dito como pessoas': (t) => t.replace("if (DEPOIS_PESSOAS_REGUA.test(depois)) return 'pessoas';", ''),
   'numeroTrocado acusa número herdado da conversa': (t) => t.replace('if (!oc.length) continue;', 'if (!oc.length) return `${n} lido como convidados`;'),
+  // Rodada 34: o horário de entrada precisa da fonte dos períodos.
+  'semSuporte ignora o horário de entrada': (t) => t.replace("return 'horário de entrada sem os períodos cadastrados';", 'return null;'),
 };
 let ok = true;
 for (const [nome, mut] of Object.entries(mutacoes)) {

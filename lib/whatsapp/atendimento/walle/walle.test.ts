@@ -2315,8 +2315,12 @@ test('rodada 32 — disponibilidade contada pela equipe × pedido para manter ou
   assert.doesNotMatch(texto(r29), /dados de contratos/);
   const tP = 'o rapaz que me recebeu disse que o dia 21/11 estava livre no almoço, ainda tá livre?';
   assert.deepEqual((await viaModelo(tP, [intencao('CONTRATO_PROPRIO', tP)])).r.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'DISPONIBILIDADE_ATRIBUIDA' }], tP);
-  // Conflito não resolvido: "a atendente" é pedido de pessoa para as regras (HUMANO); com outro cuidado, nada é afastado.
-  const tH = 'a atendente falou que o dia 21/11 estava livre no almoço, ainda tá livre?';
+  // Rodada 34: "a atendente falou que…" é referência ao funcionário (quem informou), não pedido de pessoa: a consulta
+  // comum afasta o contrato próprio do modelo. (Na r32 as regras liam HUMANO e a mensagem ficava com a equipe.)
+  const tA = 'a atendente falou que o dia 21/11 estava livre no almoço, ainda tá livre?';
+  assert.deepEqual((await viaModelo(tA, [intencao('CONTRATO_PROPRIO', tA)])).r.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'DISPONIBILIDADE_ATRIBUIDA' }], tA);
+  // Conflito não resolvido: pedido de pessoa de verdade junto (HUMANO pelas regras); com outro cuidado, nada é afastado.
+  const tH = 'quero falar com a atendente: ela falou que o dia 21/11 estava livre no almoço, ainda tá livre?';
   naoAfasta((await viaModelo(tH, [intencao('CONTRATO_PROPRIO', tH)])).r, tH);
   // Muito parecidas, com pedido para manter, reservar, confirmar ou mudar condição: nada é afastado.
   for (const t of [
@@ -2469,4 +2473,80 @@ test('rodada 33 — "qnt sai…? tenho uns 3 mil": preço calculado, orçamento 
   assert.equal(c.rodadas[0].passagem, null);
   assert.equal(c.rodadas[0].contexto.convidados, 45, 'os 3 mil não viram convidados');
   assert.equal(c.ultima.contexto.pendente?.campos.includes('data'), true, 'mês novo sem dia: pede o dia');
+});
+
+// ---------------------------------------------------------------- rodada 34
+const CAT34: Catalogos = { ...catalogos, perguntas: [...catalogos.perguntas, { id: 'horario', pergunta: 'Qual é o horário de atendimento?' }] };
+const CFG34: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'horario', pergunta: 'Qual é o horário de atendimento?', resposta: 'De terça a domingo, das 9h às 18h.' }] };
+test('rodada 34 — recusa explícita depois de perguntas retóricas e irritação é bloqueio definitivo (com reclamação)', async () => {
+  for (const t of ['mais uma msg??? q coisa inconveniente, nao quero receber mais nada de vcs', 'de novo isso?? até quando? não quero receber mais nada de vocês', 'outra mensagem hoje?! não quero mais receber nada de vcs'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+  // Pergunta de verdade junto continua ambígua (equipe em silêncio, sem bloqueio).
+  for (const t of ['mais uma msg? qual o endereço de vcs? não quero receber mais nada', 'não quero receber mais nada de vcs, mas quanto fica o completa pra 80?'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
+  // No meio de um orçamento: bloqueio, reclamação registrada, nada comercial depois.
+  const c = await conversa(['quanto fica o completa pra 70 dia 14/11 a noite?', 'mais uma msg??? q coisa inconveniente, nao quero receber mais nada de vcs']);
+  assert.equal(c.ultima.parar, true);
+  assert.deepEqual(c.ultima.saidas, []);
+  assert.ok(c.ultima.passagem?.motivos.includes('RECLAMACAO'), 'reclamação registrada para a equipe');
+});
+test('rodada 34 — reserva financeira/orçamento × festa reservada', async () => {
+  for (const t of ['quanto fica o essencial pra 30 pessoas dia 9 de janeiro de manhã? minha reserva pra festa é curta, uns 4 mil no máximo', 'minha reserva financeira é de 5 mil, quanto fica o completa pra 60 dia 14/11 à noite?', 'quanto sai o completa pra 70 dia 21/11 a noite? nossa reserva pra festa é de uns 6 mil']) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(!r.passagem?.motivos.includes('CONTRATO_PROPRIO'), t);
+    assert.match(texto(r), /R\$\s?\d/, t);
+    assert.doesNotMatch(texto(r), /dados de contratos/, t);
+  }
+  for (const t of ['minha reserva do dia 12/12 continua de pé?', 'nossa reserva é pro dia 12, dá pra mudar pra noite?', 'minha reserva tá confirmada?', 'minha reserva de 5 mil pro dia 12 já foi paga?'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('CONTRATO_PROPRIO'), t);
+});
+test('rodada 34 — dúvida geral sobre vencimento (cláusula) × atendimento de pagamento pessoal (equipe)', async () => {
+  for (const t of ['se a parcela já tiver vencido, o que acontece?', 'e se o boleto já tiver vencido quando eu for pagar, tem juros?', 'se o boleto da parcela vencer e eu só conseguir pagar uns dias depois, cobra o quê?', 'caso eu atrase o pagamento de uma parcela, qual a multa?']) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.passagem, null, t);
+    assert.match(texto(r), /Cláusula 7/, t);
+    assert.doesNotMatch(texto(r), /Pagamentos e cobranças/, t);
+  }
+  for (const t of ['meu boleto venceu ontem, me manda outro?', 'a minha parcela de outubro tá vencida, como pago?', 'boleto atrasado tem juros?', 'paguei atrasado, vai ter juros?', 'se o boleto vencer, me manda a segunda via?'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('PAGAMENTO'), t);
+});
+test('rodada 34 — horário de entrada dos convidados × horário de atendimento; referência ao funcionário × funcionamento', async () => {
+  const r1 = (await conversaCom(CAT34, CFG34, ['que horas os convidados podem entrar?'])).ultima;
+  assert.match(texto(r1), /entrada dos convidados é no início do período contratado: almoço a partir das 11h e noite a partir das 17h/);
+  assert.ok(r1.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PERIODOS_AGENDA')), 'fonte: os períodos cadastrados');
+  assert.doesNotMatch(texto(r1), /9h às 18h/);
+  assert.equal(r1.passagem, null);
+  // Com o período da conversa (herdado), o horário daquele período.
+  const c = await conversaCom(CAT34, CFG34, ['quanto fica o completa pra 70 dia 21/11 a noite?', 'e a entrada dos convidados começa que horas?']);
+  assert.match(texto(c.ultima), /No noite \(17h às 21h\), a entrada dos convidados é a partir das 17h|a partir das 17h/);
+  assert.doesNotMatch(texto(c.ultima), /9h às 18h/);
+  // Horário de atendimento continua a pergunta frequente.
+  for (const t of ['vcs atendem até que horas?', 'o atendimento de vcs funciona no sábado?', 'o pessoal do atendimento trabalha até que horas?'])
+    assert.match(texto((await conversaCom(CAT34, CFG34, [t])).ultima), /9h às 18h/, t);
+  // "Entrada" como pagamento ou lugar não é horário de entrada.
+  for (const t of ['quanto é a entrada? pode ser no pix?', 'dá pra decorar a entrada do salão?'])
+    assert.doesNotMatch(texto((await conversaCom(CAT34, CFG34, [t])).ultima), /entrada dos convidados/, t);
+  // Referência ao funcionário (quem informou) não é pergunta de funcionamento nem pedido de pessoa.
+  const rRef = (await conversaCom(CAT34, CFG34, ['o rapaz do atendimento falou que o dia 5 de dezembro tava livre de tarde, ainda tá?'])).ultima;
+  assert.doesNotMatch(texto(rRef), /9h às 18h/);
+  assert.match(texto(rRef), /05\/12\/2026/);
+  const rAt = (await conversaCom(CAT34, CFG34, ['a atendente falou que o dia 21/11 estava livre no almoço, ainda tá livre?'])).ultima;
+  assert.ok(!rAt.passagem, 'sem pedido de pessoa');
+  assert.match(texto(rAt), /21\/11\/2026/);
+  for (const t of ['quero falar com a atendente', 'atendente por favor', 'chama a atendente que me falou do preço', 'cadê a atendente?'])
+    assert.ok((await conversaCom(CAT34, CFG34, [t])).ultima.passagem?.motivos.includes('PEDIDO_CLIENTE'), t);
+});
+test('rodada 34 — "e no outro horário?" retoma o orçamento: recalcula só com dados suficientes e mostra o período usado', async () => {
+  // h34 conv1: preço + estacionamento; o outro horário refaz o cálculo no primeiro horário.
+  const c = await conversaCom(CAT34, CFG34, ['oi! tenho visita marcada sábado ai, vcs tem estacionamento? e quanto fica o completa pra 70 pessoas no dia 21 de novembro no segundo horário?', 'e no outro horário?']);
+  assert.match(texto(c.ultima), /Completa em 21\/11\/2026, almoço \(11h às 15h\), 70 convidados: R\$/);
+  assert.ok(c.chamadas.includes('preco:COMPLETA:2026-11-21:TURNO_1:70'));
+  // Sem a data, não calcula: pede o que falta (o período novo fica anotado).
+  const s = await conversaCom(CAT34, CFG34, ['quanto fica o completa pra 70 no segundo horário?', 'e no outro horário?']);
+  assert.doesNotMatch(texto(s.ultima), /R\$\s?\d/);
+  assert.ok(s.ultima.contexto.pendente?.campos.includes('data'), 'pede a data');
+  assert.equal(s.ultima.contexto.turno, 'TURNO_1');
+  // Sem orçamento na conversa (só endereço), nenhum cálculo.
+  const e = await conversaCom(CAT34, CFG34, ['qual o endereço da asa sul?', 'e no outro horário?']);
+  assert.ok(!e.chamadas.some((x) => x.startsWith('preco:')));
 });

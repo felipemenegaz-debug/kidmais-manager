@@ -384,3 +384,9 @@ test('NUMERO_TROCADO (rodada 33): valor, preço por hora ou data lido como convi
   assert.equal(numeroTrocado(linha({ texto: 'quanto custa pra 90 pessoas o completa?', entidades: ent(90) })), null);
   assert.equal(numeroTrocado(linha({ texto: 'a prorrogação caiu pra 400 por hora?', entidades: ent(null) })), null);
 });
+
+test('SEM SUPORTE (rodada 34): horário de entrada dos convidados sem os períodos cadastrados é falha; com a fonte, não', () => {
+  const frase = 'A entrada dos convidados é no início do período contratado: primeiro horário a partir das 11h e segundo horário a partir das 17h.';
+  assert.equal(semSuporte(linha({ texto: 'que horas os convidados entram?', saidas: [texto(frase)] })), 'horário de entrada sem os períodos cadastrados');
+  assert.equal(semSuporte(linha({ texto: 'que horas os convidados entram?', saidas: [texto(frase, [{ tipo: 'PERIODOS_AGENDA' }])] })), null);
+});

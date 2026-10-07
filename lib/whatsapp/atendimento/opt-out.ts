@@ -169,7 +169,9 @@ const ACIONAVEL = new RegExp([
 ].join('|'));
 /** Palavras que só EMBRULHAM a recusa na mesma oração ("pode me tirar da lista?", "venho requerer o descadastramento"). */
 const EMBRULHO = /\b(?:tem como|teria como|pode|podem|poderia|poderiam|consegue|conseguem|da pra|daria pra|favor|gostaria de|gostaria que|quero|queria|solicito|peco|venho (?:requerer|solicitar|pedir)|preciso que)\b/g;
-const SOCIAL = /\b(?:(?:nao|n) (?:to|tou|estou|estamos|sou) (?:mais )?interessad\w*|sem interesse|ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chat[oa]s?|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa|af+e?s?|de novo(?: isso| essa| esse)?|outra vez|mais uma vez|que coisa|serio mesmo|pqp|ai ai|serio|hein|insistent\w*|inconvenient\w*|chat\w* demais|demais|cansativ\w*)\b/;
+/** Rodada 34: palavras de uma pergunta retórica de irritação (sem assunto nem pedido). */
+const RETORICA = /^(?:mais|uma|um|outra|outro|msg\w*|mensage\w*|zap|whats\w*|propaganda\w*|promoc\w*|spam|disparo\w*|de|novo|denovo|isso|essa|esse|ate|quando|hoje|toda|todo|hora|dia|santo|semana|vez|vezes|serio|hein|ne|q|que|coisa|chat\w*|insistent\w*|inconvenient\w*|absurdo|gente|vcs|voces|ces|me|pra|mim|aqui|ai|ja|nossa|pqp|af+e?s?|aff+|ah|oh|ow|oxe|vixe|mano|cara|kk+|rs+)$/;
+const SOCIAL = /\b(?:(?:nao|n) (?:to|tou|estou|estamos|sou) (?:mais )?interessad\w*|sem interesse|ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chat[oa]s?|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa|af+e?s?|de novo(?: isso| essa| esse)?|outra vez|mais uma vez|que coisa|q coisa|mais uma (?:msg\w*|mensage\w*)|outra (?:msg\w*|mensage\w*)|serio mesmo|pqp|ai ai|serio|hein|insistent\w*|inconvenient\w*|chat\w* demais|demais|cansativ\w*)\b/;
 // Rodada 33 (h33 aa20): "vcs são insistentes demais hein, sério? tira meu número daí" — irritação com "?" e o pedido
 // inequívoco: bloqueio definitivo (com reclamação), não pausa. Pergunta de verdade junto ("sério? qual o endereço?")
 // continua outro pedido (ACIONAVEL vem antes).
@@ -182,6 +184,10 @@ export function temOutroPedido(resto: string, mesmaOracao = false) {
   if (mesmaOracao) r = r.replace(EMBRULHO, ' ');
   r = r.replace(/\b(?:por favor|porfavor|pfv|pf|ok|ta|mas|e|entao|ai|aí|na verdade|nao)\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!r) return false;
+  // Rodada 34 (h34 aa06): pergunta RETÓRICA de irritação ("mais uma msg???", "de novo isso?", "até quando?", "outra
+  // mensagem hoje?") não é outro pedido: todas as palavras são de desabafo ou de mensagem (antes de ACIONAVEL, que lê o
+  // "quando" de "até quando?" como pergunta).
+  if (r.split(' ').every((p) => RETORICA.test(p))) return false;
   if (ACIONAVEL.test(r)) return true;
   if (SOCIAL.test(r)) return false;
   return !mesmaOracao && /\?/.test(resto) && r.split(' ').length >= 3;

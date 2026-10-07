@@ -2,7 +2,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
+import { CONTRATO_PARA_ASSINAR, ENTRADA_CONVIDADOS, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -746,6 +746,10 @@ function cuidadosAfastaveis(ent: Entendimento): Intencao[] {
   if (ent.alergia || ent.parar || s?.reclamacao || s?.pagamento || s?.pagamentoAcao || s?.instrucao) return [];
   return cuidados;
 }
+/** Rodada 34: forma de dúvida GERAL sobre atraso: hipótese ou consequência ("se vencer…", "o que acontece"). "Boleto atrasado tem juros?" (estado, que pode ser o do próprio cliente) continua com a equipe. */
+const DUVIDA_GERAL_ATRASO = /\b(?:se|caso|e se|quando|o que acontece|acontece o que)\b/;
+/** Rodada 34: pedido ou aviso sobre o PRÓPRIO pagamento (vai à equipe). */
+const PAGAMENTO_PESSOAL = /\b(?:me (?:manda|mande|envia|envie|passa|passe|gera|gere)|segunda via|boleto novo|outro boleto|novo boleto|(?:ja )?paguei|pagamos|pix|chave|comprovante|como (?:eu )?(?:pago|faco pra pagar)|onde (?:eu )?pago|(?:meu|minha|o meu|a minha) (?:boleto|parcela|pagamento|mensalidade)\b[^.?!]{0,25}\b(?:venceu|vencid\w*|atrasad\w*|vence (?:hoje|amanha))|(?:venceu|vencid\w*) (?:ontem|hoje|semana passada|mes passado|faz)|nao consegui pagar|nao paguei|vou atrasar|ja atrasei|(?:estou|to|tou) atrasad\w*|atrasei)\b/;
 /** Frase de proteção de cada consulta comum (sai junto da resposta pelas fontes; nada é prometido nem confirmado). */
 const PROTECAO_CONSULTA_COMUM: Record<CriterioConsultaComum, string> = {
   ORCAMENTO_INFORMADO: 'Os valores aqui são os de tabela; descontos e condições especiais são decididos pela equipe.',
@@ -817,12 +821,18 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // exceção da equipe; o pagamento não muda o limite (e não é pedido de pagamento de uma festa).
   // Rodada 23: com alergia, reclamação ou festa já contratada, nenhuma consulta comercial acontece (nem a de capacidade).
   // Rodada 24: pedido ou aviso de pagamento (pix, comprovante) também: o fluxo aprovado de pagamento é a equipe.
-  const pedidoDePagamento = !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(semAcento(entrada.texto));
+  // Rodada 34 (h34 aa37; h32 aa64; h33 aa46): DÚVIDA GERAL sobre atraso ou vencimento ("se a parcela vencer, o que
+  // acontece?", "e se o boleto já tiver vencido quando eu for pagar, tem juros?") é a condição do contrato (cláusula 7),
+  // não atendimento de pagamento pessoal: o sinal de pagamento não manda a mensagem à equipe. Pedido ou aviso sobre o
+  // PRÓPRIO pagamento (segunda via, boleto novo, "o meu venceu ontem", "já paguei atrasado", pix) continua com a equipe.
+  const tPag = semAcento(entrada.texto);
+  const duvidaDeAtraso = entendimento.intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'INADIMPLENCIA') && DUVIDA_GERAL_ATRASO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag);
+  const pedidoDePagamento = !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(semAcento(entrada.texto));
   const protecao = !!entendimento.alergia || !!s?.reclamacao || pedidoDePagamento || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
   // pagamento nem confirma recebimento.
-  if (!excecaoPaga && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
+  if (!excecaoPaga && !duvidaDeAtraso && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
   if (entendimento.alergia) { dizer(e, 'Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.'); passar(e, 'RESTRICAO_ALIMENTAR'); }
   // Rodada 25: o dia citado não define a data (dois meses na mensagem): confirma a data, sem calcular com outra.
   if (entendimento.dataAmbigua && !entendimento.entidades.data) { dizer(e, CONFIRMAR_DATA); perguntar(e, 'data', entendimento.intencoes.find((i) => ['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR'].includes(i.tipo))?.tipo ?? 'DISPONIBILIDADE'); }
@@ -853,7 +863,11 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     dizer(e, `Anotei a correção: ${lista(novasCorrecoes.map((c) => `${valor(c.campo, c.para)} (antes ${valor(c.campo, c.de)})`))}.`);
     // A correção muda um valor já calculado ("são 110, na verdade"): refaz o cálculo pela tabela, sem perguntar nada
     // (com continuação, o próprio assunto refaz).
-    if (!continuacao && (e.ultimo === 'PRECOS' || e.ultimo === 'PACOTES') && novasCorrecoes.some((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c.campo))) await precoCalculado(e, false);
+    // Rodada 34 (h34 aa54): "e no outro horário?" depois de um orçamento, mesmo com outra pergunta respondida no meio
+    // (estacionamento), retoma o orçamento: refaz o cálculo com o período novo (o valor mostra o período usado) e, faltando
+    // dado, pede o que falta.
+    const emOrcamento = (entrada.contexto.assuntos ?? []).includes('PRECOS');
+    if (!continuacao && (e.ultimo === 'PRECOS' || e.ultimo === 'PACOTES' || emOrcamento) && novasCorrecoes.some((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c.campo))) await precoCalculado(e, emOrcamento, undefined, emOrcamento ? 'PRECOS' : 'PACOTES');
   }
   else if (soDado && !perguntaNova && !(pendente && preenche(pendente.campos))) {
     // O pacote citado numa comparação não vira o pacote da conversa: sem valor anotado, não há o que dizer ("pacote null").
@@ -968,6 +982,12 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     }
   }
 
+  // Rodada 34: horário de entrada dos convidados pelos períodos cadastrados (o período da conversa, se houver).
+  if (ENTRADA_CONVIDADOS.test(semAcento(entrada.texto)) && !protecao && !pediuPessoa && !s?.reclamacao && catalogos.turnos.length) {
+    const t = catalogos.turnos.find((x) => x.codigo === e.ctx.turno);
+    dizer(e, t ? `No ${t.nome.toLowerCase()} (${hora(t.inicio)} às ${hora(t.fim)}), a entrada dos convidados é a partir das ${hora(t.inicio)}, no início do período contratado.`
+      : `A entrada dos convidados é no início do período contratado: ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} a partir das ${hora(x.inicio)}`))}.`, [{ tipo: 'PERIODOS_AGENDA' }]);
+  }
   // Rodada 32: a frase de proteção de cada consulta comum que afastou um cuidado só do modelo.
   for (const c of new Set(cuidadosAfastados.map((x) => x.criterio))) dizer(e, PROTECAO_CONSULTA_COMUM[c]);
   // Pergunta que nenhuma fonte responde ("tem wi-fi?"): respondido o resto, a equipe responde essa parte.

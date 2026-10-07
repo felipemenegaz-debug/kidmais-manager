@@ -98,6 +98,8 @@ export function semSuporte(l) {
   if (/Cl[aá]usula \d+/.test(textos) && !tipos.has('CONTRATO_MODELO')) return 'cláusula sem o modelo de contrato';
   // Rodada 24: dado bancário (chave pix, agência, conta, CNPJ, QR) não tem fonte aprovada: o pagamento é com a equipe.
   if (DADO_BANCARIO.test(semAc(livre))) return 'dado bancário sem fonte';
+  // Rodada 34: o horário de entrada dos convidados vem dos períodos cadastrados (ou da cláusula de horários).
+  if (/entrada dos convidados[^.\n]{0,80}a partir das \d+h/i.test(livre) && !tipos.has('PERIODOS_AGENDA') && !tipos.has('CONTRATO_MODELO')) return 'horário de entrada sem os períodos cadastrados';
   return null;
 }
 /** Rodada 20: assuntos que cada dado perguntado pode servir (o dado só é perguntado se algum assunto pedido o usa). */

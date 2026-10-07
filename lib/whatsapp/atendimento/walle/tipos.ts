@@ -139,6 +139,8 @@ export type Fonte =
   | { tipo: 'CONTRATO_MODELO'; modelo: string; versao: number; clausula: number; sha256: string }
   | { tipo: 'CATALOGO_BUFFET'; pacote: string }
   | { tipo: 'CONFIGURACAO'; perguntaId: string }
+  /** Rodada 34: os períodos cadastrados na configuração da agenda (início e fim de cada horário). */
+  | { tipo: 'PERIODOS_AGENDA' }
   | { tipo: 'LINK_CONTRATO' };
 
 export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO'; titulo: string; legenda: string | null; midiaUrl: string | null; arquivoId: string | null; nome: string | null };

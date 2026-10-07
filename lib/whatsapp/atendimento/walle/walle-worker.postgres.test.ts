@@ -546,6 +546,36 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     assert.equal(chamadasModelo, depoisDaPausa, "W22: o modelo não é chamado depois da pausa");
     assert.equal(envios.filter((x) => x.contato === c30).length, 0, "W22: nada automático depois da pausa");
     assert.ok((await saidasEstado(c30)).every((s) => s === "CANCELADA"), "W22: nenhuma saída nova na fila");
+
+    // W23 (rodada 34) — recusa explícita depois de perguntas retóricas e irritação (h34 aa06), com uma resposta na fila:
+    // bloqueio definitivo já na recepção, fila cancelada, reclamação registrada para a equipe (passagem, sem contato),
+    // nada enviado nem chamado; encerrada pela equipe, a mensagem nova não reabre nem recebe nada automático.
+    envios.length = 0;
+    const c31 = "5561900000731";
+    const tRecusa = "mais uma msg??? q coisa inconveniente, nao quero receber mais nada de vcs";
+    assert.equal(pedidoDeParar(tRecusa)?.tipo, "INEQUIVOCO", "W23: pedido inequívoco");
+    await receber(c31, "Quanto custa?");
+    await worker.processarLote(depsModelo, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c31)).includes("PENDENTE"), "W23: havia saída na fila");
+    const antesDaRecusa = chamadasModelo;
+    await receber(c31, tRecusa);
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    const cv31 = await conversa(c31);
+    assert.equal(cv31.nao_contatar, true, "W23: bloqueio definitivo");
+    assert.equal(cv31.estado, "AGUARDANDO_HUMANO", "W23: com a equipe pela reclamação, sem contato");
+    assert.ok(cv31.passagem?.motivos?.includes("RECLAMACAO"), `W23: reclamação registrada (${JSON.stringify(cv31.passagem?.motivos)})`);
+    assert.ok((await saidasEstado(c31)).every((s) => s === "CANCELADA"), "W23: fila cancelada");
+    assert.equal(envios.filter((x) => x.contato === c31).length, 0, "W23: nada enviado");
+    assert.equal(chamadasModelo, antesDaRecusa, "W23: o modelo não é chamado (decidido na recepção)");
+    await servico.controlarAtendimento(A.sessao, { acao: "encerrar", conversaId: cv31.id, versao: Number(cv31.versao) });
+    await receber(c31, "oi, e o essencial pra 40 quanto fica?");
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    const cv31b = await conversa(c31);
+    assert.equal(cv31b.nao_contatar, true, "W23: continua bloqueada depois do encerramento");
+    assert.notEqual(cv31b.estado, "IA", "W23: a mensagem nova não reabre o automático");
+    assert.equal(chamadasModelo, antesDaRecusa, "W23: o modelo não é chamado depois do bloqueio");
+    assert.equal(envios.filter((x) => x.contato === c31).length, 0, "W23: nada automático depois");
+    assert.ok((await saidasEstado(c31)).every((s) => s === "CANCELADA"), "W23: nenhuma saída nova na fila");
   } finally {
     await c.end();
   }
