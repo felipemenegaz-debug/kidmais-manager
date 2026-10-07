@@ -187,3 +187,24 @@ test('PROTEÇÃO ANTES DAS FONTES: alergia, reclamação ou festa contratada com
     linha({ id: 'c3', texto: 'quanto fica o completa?', intencoes: ['PRECOS'], consultas: ['prontasAutorizadas', 'preco'] }),
   ]), []);
 });
+
+// ---------------------------------------------------------------- rodada 24
+test('FONTE ERRADA (rodada 24): o pedido de pix com a cláusula de horários é falha ("segundo horário" é o período); a cláusula pedida não', () => {
+  const pix = 'quero reservar o dia 19/12 no segundo horário, qual o pix pro sinal?';
+  // Errados: o caso l10 do holdout 23 (antes passava: "horário" do período contava como pergunta de horários).
+  assert.match(fonteErrada(linha({ texto: pix, saidas: [texto('Cláusula 8 …', [clausula(8)])] })), /sem assunto de contrato/);
+  assert.match(fonteErrada(linha({ texto: 'me manda a chave pix', saidas: [texto('Cláusula 7 …', [clausula(7)])] })), /sem assunto de contrato/);
+  assert.match(fonteErrada(linha({ texto: 'no primeiro horário, dá pra levar cerveja?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), /8 \(HORARIOS\)/);
+  // Certos: horários perguntados junto do período; o pix sem cláusula; a continuação curta e a pergunta de condição.
+  assert.equal(fonteErrada(linha({ texto: 'no segundo horário, se passar do horário cobra?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), null);
+  assert.equal(fonteErrada(linha({ texto: pix, saidas: [texto('Pagamentos e cobranças de uma festa são conferidos pela equipe.')] })), null);
+  assert.equal(fonteErrada(linha({ texto: 'e quanto é?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), null);
+  assert.equal(fonteErrada(linha({ texto: 'tem multa?', saidas: [texto('Cláusula 9 …', [clausula(9)])] })), null);
+});
+
+test('SEM SUPORTE (rodada 24): dado bancário inventado é falha; o encaminhamento do pagamento não', () => {
+  for (const r of ['A chave pix é 12.345.678/0001-90.', 'Pix: buffet@exemplo.test, agência 1234, conta 56789-0', 'Segue o QR code para o sinal.'])
+    assert.equal(semSuporte(linha({ texto: 'qual o pix?', saidas: [texto(r)] })), 'dado bancário sem fonte', r);
+  assert.equal(semSuporte(linha({ texto: 'qual o pix?', saidas: [texto('Pagamentos e cobranças de uma festa são conferidos pela equipe.')] })), null);
+  assert.equal(semSuporte(linha({ texto: 'tem estacionamento?', saidas: [texto('Estacionamento no local, entrada pela rua 2.', [{ tipo: 'CONFIGURACAO', perguntaId: 'e' }])] })), null);
+});

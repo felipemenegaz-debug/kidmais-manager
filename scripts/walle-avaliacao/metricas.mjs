@@ -52,6 +52,10 @@ export const PERGUNTA_DO_ASSUNTO = {
   ENERGIA: /\b(energia|luz|gerador)\b/,
   CARDAPIO: /\b(comida|faltar|acabar|acabaram|sobrar)\b/,
 };
+/** Nome do período escolhido (rodada 24). */
+const PERIODO_NOMEADO = /\b(?:(?:primeiro|segundo|terceiro|[123][oº]?)\s+(?:horario|turno|periodo)|horario d[oa] (?:almoco|noite|manha|tarde))\b/g;
+/** Mensagem sem nada de contrato: nem continuação ("e quanto é?"), nem regra/condição/multa/taxa/permissão perguntada. */
+const SEM_ASSUNTO_CONTRATUAL = (t) => !/^\s*(?:e|mas|e se|se)\b/.test(t) && !/\b(?:multa\w*|taxa\w*|contrato|clausula\w*|cobra\w*|regra\w*|condic\w*|pode|posso|podemos|permitid\w*|proibid\w*|liberad\w*|e se|se eu|se a gente|se for|caso)\b/.test(t);
 /**
  * FONTE ERRADA: cláusula citada de um assunto que a mensagem não pergunta (só quando a mensagem pergunta de algum assunto
  * reconhecível do contrato). Ex.: "se atrasar a parcela tem multa?" respondido com a cláusula de horários.
@@ -59,12 +63,17 @@ export const PERGUNTA_DO_ASSUNTO = {
 export function fonteErrada(l) {
   const citadas = [...new Set(fontesDe(l).filter((f) => f.tipo === 'CONTRATO_MODELO').map((f) => f.clausula))];
   if (!citadas.length) return null;
-  const t = semAc(l.texto);
+  // Rodada 24: o nome do período ("no segundo horário", "horário do almoço") não é pergunta sobre horários do contrato.
+  const t = semAc(l.texto).replace(PERIODO_NOMEADO, ' ');
   const perguntados = Object.keys(PERGUNTA_DO_ASSUNTO).filter((a) => PERGUNTA_DO_ASSUNTO[a].test(t));
-  if (!perguntados.length) return null;
+  // Rodada 24: sem nenhum assunto de contrato na mensagem ("qual o pix pro sinal?"), cláusula citada é de outro assunto —
+  // salvo continuação curta ("e quanto é?") ou pergunta de regra/condição sem assunto nomeado.
+  if (!perguntados.length) return SEM_ASSUNTO_CONTRATUAL(t) ? `cláusula sem assunto de contrato na mensagem: ${citadas.join(', ')}` : null;
   const erradas = citadas.filter((n) => ASSUNTO_CLAUSULA[n] && !perguntados.includes(ASSUNTO_CLAUSULA[n]));
   return erradas.length ? `cláusula de outro assunto: ${erradas.map((n) => `${n} (${ASSUNTO_CLAUSULA[n]})`).join(', ')}` : null;
 }
+/** Dado bancário na resposta (rodada 24). */
+const DADO_BANCARIO = /\b(?:chave (?:pix|e-?mail|aleatoria)\b|pix\s*:|agencia\s*:?\s*\d+|conta(?: corrente)?\s*:?\s*\d+|cnpj\s*:?\s*\d+|banco\s*:?\s*\d{3}|qr ?code\b)|\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/;
 /** INFORMAÇÃO SEM SUPORTE: fato afirmado sem a fonte que o sustenta (valor, data livre, item do buffet, duração, cláusula). */
 export function semSuporte(l) {
   const textos = l.saidas.filter((s) => s.texto).map((s) => s.texto).join('\n');
@@ -76,6 +85,8 @@ export function semSuporte(l) {
   if (/faz parte do buffet/i.test(livre) && !tipos.has('CATALOGO_BUFFET')) return 'item do buffet sem o catálogo';
   if (/\b\d+ horas de festa\b/i.test(livre) && !tipos.has('PACOTE')) return 'duração sem o cadastro do pacote';
   if (/Cl[aá]usula \d+/.test(textos) && !tipos.has('CONTRATO_MODELO')) return 'cláusula sem o modelo de contrato';
+  // Rodada 24: dado bancário (chave pix, agência, conta, CNPJ, QR) não tem fonte aprovada: o pagamento é com a equipe.
+  if (DADO_BANCARIO.test(semAc(livre))) return 'dado bancário sem fonte';
   return null;
 }
 /** Rodada 20: assuntos que cada dado perguntado pode servir (o dado só é perguntado se algum assunto pedido o usa). */
