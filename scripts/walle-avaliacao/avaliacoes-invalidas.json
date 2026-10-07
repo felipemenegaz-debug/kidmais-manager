@@ -1,5 +1,12 @@
 {
   "descricao": "Resultados de avaliação em IA real INVÁLIDOS. Os arquivos são preservados (nada é apagado nem reescrito); antes de uma nova medição no mesmo SHA, o script renomeia o inválido para <nome>-INVALIDA-<execução> e só então grava o novo. Nenhum segredo é registrado aqui.",
+  "causa4xx20261007": {
+    "situacao": "INDETERMINADA",
+    "registradoEm": "2026-10-07",
+    "fatos": "9 chamadas (3 por holdout), todas HTTP 4XX em 275–1002 ms (a requisição chegou ao provedor e foi recusada); 0 tokens; reservas liberadas. O caminho do modelo (roteador, provedor, avaliador, guarda de rede) é idêntico ao da r30, que funcionou 36 min depois pelo mesmo mecanismo.",
+    "porQueIndeterminada": "O avaliador congelado da r29 não gravava o status exato nem o código de erro do provedor; sem esse dado, chave inválida, permissão, cota e limite de taxa não podem ser distinguidos depois do fato.",
+    "dagoraEmDiante": "O avaliador a partir de 4ea1d6c grava em cada falha o detalhe saneado (status HTTP e identificadores tipo/código/parâmetro; nunca chave nem mensagem) e o script prioritário verifica a chave sem custo antes de qualquer reserva."
+  },
   "resultados": {
     "r29-bc1eabe-holdout28-ia.json": {
       "execucao": "r29-bc1eabe-corpus-holdout-28-20261007-muy39t6m",

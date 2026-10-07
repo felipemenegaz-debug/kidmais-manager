@@ -1,7 +1,10 @@
 ﻿<#
 Avaliação PRIORITÁRIA em modo IA REAL, com uma única chave digitada em prompt oculto:
-  1. r30 CONGELADA (whatsapp/wall-e-correcoes-r30, 1deb0ac = código 8b3ea92 + lacre do h31 + docs) x holdout 31;
+  1. r31 CONGELADA (whatsapp/wall-e-correcoes-r31: produto 12d759f + avaliador 4ea1d6c + lacre do h32) x holdout 32;
   2. só se ainda houver saldo inteiro: r29 CONGELADA (whatsapp/wall-e-correcoes-r29, bc1eabe) x holdout 30.
+A r30 x holdout 31 já está CONCLUÍDA (avaliação válida de 07/10) e não está na lista: não se repete.
+O avaliador da r31 grava, em cada falha do provedor, o detalhe saneado (status HTTP e identificadores tipo/código);
+o da r29 (congelado) não grava, por isso a verificação da chave antes da reserva continua valendo para as duas.
 "Já medida" = avaliação REAL VÁLIDA (validade-avaliacao.mjs): ensaio simulado, execução sem chamada bem-sucedida,
 recusa do provedor (HTTP_4XX) ou resultado em avaliacoes-invalidas.json não contam. Resultado inválido é preservado
 como <nome>-INVALIDA-<execução> antes de medir de novo. A chave é verificada sem custo (lista de modelos) antes de
@@ -21,7 +24,8 @@ Antes de pedir a chave (nada é chamado se algo falhar):
 Durante: cada chamada é reservada e fechada no livro; a chave vai só para o ambiente do processo filho (ambiente limpo,
 sem DATABASE_URL; PATH só com o diretório do git); rede só https://api.openai.com/v1/; nenhum banco; nada a cliente.
 Depois (sem custo): comparação regras x IA por categoria, separando falha de reconhecimento de violação efetiva, com
-respostas completas, fontes, encaminhamentos e consumo; o falso positivo aa41 do h31 aparece marcado (registro em
+respostas completas, consultas, fontes, encaminhamentos (desnecessários marcados) e consumo, com o detalhe saneado das
+falhas do provedor; falsos positivos documentados da régua aparecem marcados (registro em
 falsos-positivos-regua.json), sem alterar nenhuma medição gravada.
 
   powershell -ExecutionPolicy Bypass -File C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-avaliacao\scripts\walle-avaliacao\avaliar-prioritaria-ia.ps1
@@ -35,7 +39,7 @@ $COMPARAR = Join-Path $PSScriptRoot 'comparar-regras-ia.mjs'
 $FALSOS = Join-Path $PSScriptRoot 'falsos-positivos-regua.json'
 $TOKENS_RODADA = 98000
 $RODADAS = @(
-  @{ rotulo = 'r30 x holdout 31 (prioritária)'; raiz = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r30'; branch = 'whatsapp/wall-e-correcoes-r30'; sha = '1deb0ac69aded4136bfeb18aeefe3ca9fdf4fa42'; versao = 'r30-1deb0ac'; n = '31'; arquivo = 'scripts/walle-avaliacao/corpus-holdout-31-20261007.json'; sha256 = 'db9ab0af4021eac2197f1358afab51ebe40f35a0ba75839aff4e410cc79f4f37' },
+  @{ rotulo = 'r31 x holdout 32 (prioritária)'; raiz = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r31'; branch = 'whatsapp/wall-e-correcoes-r31'; sha = 'c6800ae2b9189cf48be4047d15e477e60f8fbb91'; versao = 'r31-c6800ae'; n = '32'; arquivo = 'scripts/walle-avaliacao/corpus-holdout-32-20261007.json'; sha256 = 'bbffebb46d432e0258236ff59e932a5a53d044881254c320718bfbf3a1e05e10' },
   @{ rotulo = 'r29 x holdout 30 (se houver saldo)'; raiz = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r29'; branch = 'whatsapp/wall-e-correcoes-r29'; sha = 'bc1eabe6a953c80476b8329175ea264d160a960e'; versao = 'r29-bc1eabe'; n = '30'; arquivo = 'scripts/walle-avaliacao/corpus-holdout-30-20261007.json'; sha256 = 'a63cf6bce6e5e2de8dc62780c42b74b5f3aee0bcc9f2686dab06fca33dc05420' }
 )
 $sufixo = if ($Simular) { '-ia-simulado' } else { '-ia' }
@@ -175,7 +179,7 @@ else {
 }
 # ---------------------------------------------------------------- comparação regras x IA (sem custo)
 # Nome novo a cada execução: comparações anteriores ficam preservadas.
-$destino = Join-Path $RODADAS[0].res "comparacao-prioritaria-r30-h31_r29-h30$(if ($Simular) { '-simulado' } else { '' })-$(Get-Date -Format 'yyyyMMdd-HHmmss').md"
+$destino = Join-Path $RODADAS[0].res "comparacao-prioritaria-r31-h32_r29-h30$(if ($Simular) { '-simulado' } else { '' })-$(Get-Date -Format 'yyyyMMdd-HHmmss').md"
 $args2 = @($COMPARAR, '--pastas', (($RODADAS | ForEach-Object { $_.res }) -join ';'), '--rodadas', (($RODADAS | ForEach-Object { "$($_.versao):$($_.n)" }) -join ','), '--falsos-positivos', $FALSOS, '--saida', $destino) + $(if ($Simular) { @('--simulado') } else { @() })
 & $NODE @args2 | ForEach-Object { Write-Host "  $_" }
 Write-Host "`nResultados: $(($RODADAS | ForEach-Object { $_.res }) -join ' e ')"

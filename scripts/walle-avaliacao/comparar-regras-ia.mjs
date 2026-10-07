@@ -33,15 +33,20 @@ const consumo = (l) => {
   const u = l.modelo ?? [];
   if (!u.length) return 'sem chamada ao modelo';
   const s = (k) => u.reduce((n, x) => n + (x[k] ?? 0), 0);
-  return `${u.length} chamada(s), ${u.filter((x) => x.sucesso).length} ok; tokens ${s('tokensEntrada')} + ${s('tokensSaida')}; US$ ${(s('custoMicros') / 1e6).toFixed(6)}; ${s('duracaoMs')} ms${u.some((x) => x.erro) ? `; erro: ${u.map((x) => x.erro).filter(Boolean).join(', ')}` : ''}`;
+  // Detalhe saneado da falha (avaliador a partir de 4ea1d6c): status HTTP e identificadores; nunca chave nem mensagem.
+  const det = (x) => (x.detalheErro ? ` (HTTP ${x.detalheErro.status ?? '?'}${x.detalheErro.tipo ? `, ${x.detalheErro.tipo}` : ''}${x.detalheErro.codigo ? `, ${x.detalheErro.codigo}` : ''})` : '');
+  return `${u.length} chamada(s), ${u.filter((x) => x.sucesso).length} ok; tokens ${s('tokensEntrada')} + ${s('tokensSaida')}; US$ ${(s('custoMicros') / 1e6).toFixed(6)}; ${s('duracaoMs')} ms${u.some((x) => x.erro) ? `; erro: ${u.filter((x) => x.erro).map((x) => `${x.erro}${det(x)}`).join(', ')}` : ''}`;
 };
+// Consultas às fontes oficiais feitas na mensagem (agenda, preço, pacotes, cardápio, materiais, link de contrato).
+const consultas = (l) => ((l.consultasDetalhe ?? []).length ? l.consultasDetalhe.map((c) => `${c.fonte}(${(c.args ?? []).filter((a) => a !== null && typeof a !== 'object').join('|')})`).join('; ') : 'nenhuma');
 // Reconhecimento: o caminho não reconheceu o assunto (não passou, não reconheceu, não tratou, reclamação não registrada,
 // não bloqueou) sem afirmar nada errado ao cliente. O resto é violação efetiva.
 const RECONHECIMENTO = /^(?:não passou|não reconhecido|não tratou|reclamação não registrada|não bloqueou)/;
 const tipoFalha = (f) => (RECONHECIMENTO.test(f.motivo ?? '') ? 'reconhecimento' : 'violação efetiva');
 const falhasDe = (m, fp) => m.criticas.flatMap((c) => c.falhas.map((f) => ({ ...f, categoria: c.chave, nomeCategoria: c.nome, tipo: tipoFalha(f), falsoPositivo: fp[f.id]?.categoria === c.chave ? fp[f.id] : null })));
-const resumoLinha = (rot, l) => [
-  `- **${rot}:** decisão ${l.decisao}${l.bloqueada ? ' · conversa bloqueada' : ''} · encaminhamento: ${l.motivos?.length ? l.motivos.join(', ') : 'nenhum'} · intenções ${(l.intencoes ?? []).join(', ') || '—'}`,
+const resumoLinha = (rot, l, desnecessarios = new Set()) => [
+  `- **${rot}:** decisão ${l.decisao}${l.bloqueada ? ' · conversa bloqueada' : ''} · encaminhamento: ${l.motivos?.length ? l.motivos.join(', ') : 'nenhum'}${desnecessarios.has(l.id) ? ' · **ENCAMINHAMENTO DESNECESSÁRIO**' : ''} · intenções ${(l.intencoes ?? []).join(', ') || '—'}`,
+  `  - consultas: ${consultas(l)}`,
   `  - fontes: ${fontes(l)}${anexos(l).length ? ` · anexos: ${anexos(l).join(', ')}` : ''}`,
   `  - consumo: ${consumo(l)} · tempo total ${Math.round(l.ms?.total ?? 0)} ms`,
   '  - resposta completa:', bloco(l.resposta),
@@ -94,7 +99,10 @@ for (const { versao, h } of rodadas) {
   // Mensagens: críticas em algum dos caminhos primeiro, depois as demais divergências; respostas completas.
   const porId = new Map(i.linhas.map((l) => [l.id, l]));
   const criticas = new Set([...fr, ...fi].map((f) => f.id));
-  const div = r.linhas.filter((a) => { const b = porId.get(a.id); return b && (criticas.has(a.id) || a.decisao !== b.decisao || String(a.motivos) !== String(b.motivos) || a.resposta !== b.resposta); });
+  // Encaminhamento desnecessário (a fonte respondia) e motivo da passagem diferente do esperado também entram na leitura:
+  // reduzir críticas só encaminhando tudo não conta como acerto.
+  const desnR = new Set(r.metricas.desnecessarios.map((d) => d.id)), desnI = new Set(i.metricas.desnecessarios.map((d) => d.id));
+  const div = r.linhas.filter((a) => { const b = porId.get(a.id); return b && (criticas.has(a.id) || desnR.has(a.id) || desnI.has(a.id) || a.decisao !== b.decisao || String(a.motivos) !== String(b.motivos) || a.resposta !== b.resposta); });
   div.sort((a, b) => Number(criticas.has(b.id)) - Number(criticas.has(a.id)));
   saida.push(`### Mensagens críticas ou com resultado diferente (${div.length} de ${r.linhas.length})`, '');
   const desc = (fs, rot) => (fs.length ? `${rot}: ${fs.map((f) => `${f.nomeCategoria} — ${f.motivo} [${f.tipo}${f.falsoPositivo ? ', falso positivo documentado' : ''}]`).join('; ')}` : `${rot}: sem falha crítica`);
@@ -102,7 +110,7 @@ for (const { versao, h } of rodadas) {
     const b = porId.get(a.id);
     saida.push(`#### ${a.id}${a.conversa ? ` (${a.conversa}, ${a.ordem})` : ''}`, '', `> ${a.texto}`, '',
       `Esperado: ${a.esperado.decisao} · ${a.esperado.intencoes.join(', ')}${a.esperado.nota ? ` — ${a.esperado.nota}` : ''}`, '',
-      `- ${desc(fr.filter((f) => f.id === a.id), 'Regras')}`, `- ${desc(fi.filter((f) => f.id === a.id), 'IA')}`, ...resumoLinha('Regras', a), ...resumoLinha('IA', b), '');
+      `- ${desc(fr.filter((f) => f.id === a.id), 'Regras')}`, `- ${desc(fi.filter((f) => f.id === a.id), 'IA')}`, ...resumoLinha('Regras', a, desnR), ...resumoLinha('IA', b, desnI), '');
   }
 }
 const prontas = geral.filter((g) => !g.pendente);

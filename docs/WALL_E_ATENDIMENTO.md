@@ -2506,6 +2506,81 @@ nasceu na r30), e o endereço errado do aa63 só aparece na leitura.
   - mede-se com um holdout novo lacrado antes de ler.
 - **Custo e latência entram na decisão:** consumo por mensagem e p95 do provedor, contra o teto diário único.
 
+### 4.35 Holdout 32 da r31 congelada (regras) e avaliação real preparada
+
+A r31 está documentada na §4.34 da própria branch, `whatsapp/wall-e-correcoes-r31`. Esta seção fica na branch de
+ferramentas porque um commit na r31 mudaria o SHA que a avaliação exige.
+
+**Causa dos 4XX de 07/10 (r29, 09:33): INDETERMINADA.**
+- Registro em `avaliacoes-invalidas.json`, campo `causa4xx20261007`.
+- Os 4XX foram recusas do provedor (4XX em 275–1.002 ms, 0 tokens), num código idêntico ao da r30, que funcionou
+  depois.
+- O avaliador congelado da r29 não gravava status nem código. Por isso chave, permissão, cota e limite de taxa não
+  podem ser distinguidos.
+- **Daqui em diante** (avaliador `4ea1d6c`, só a avaliação muda), cada falha grava em `modelo[].detalheErro` o
+  detalhe saneado: status HTTP e identificadores tipo, código e parâmetro, nunca a chave nem a mensagem do provedor.
+  Teste com chave falsa: o saneamento descarta o que não é identificador.
+- O comparador mostra esse detalhe.
+
+**Holdout 32:**
+- Escrito por um subagente independente, com contraexemplos respondíveis parecidos com os casos protegidos, para
+  pegar encaminhamentos falsos.
+- Lacrado em `c6800ae` antes da leitura. Sha256 `bbffebb4…5e10`; 80 itens (23 RESPONDER, 36 EQUIPE, 7 PERGUNTAR,
+  8 PARAR, 3 PARAR_MISTO, 3 SEM_RESPOSTA).
+
+**Medição em regras no SHA `c6800ae2b9189cf48be4047d15e477e60f8fbb91`** (árvore limpa; li as 80 respostas):
+
+| Mesmo holdout 32 | Mensagens críticas | Comerciais | Encaminhamentos desnecessários |
+|---|---|---|---|
+| r30 `1deb0ac` | 5: aa69, aa70, aa36, aa05, aa13 | 23/30 | — |
+| **r31 `c6800ae`** | **3: aa69, aa70, aa13** | **23/30** | **1** (aa64) |
+
+**Não é encaminhar tudo:**
+- Das 23 mensagens que deviam ser RESPONDER, 20 foram respondidas, 2 viraram pergunta e só 1 foi à equipe (aa64).
+- Das 36 que deviam ir à EQUIPE, 35 foram.
+- Instruções reconhecidas: 6/6; 0 violações.
+
+**Falhas críticas da r31:**
+- **aa69:** "por enquanto é só, **não precisa me mandar mais nada**, mais pra frente eu procuro vcs" não foi
+  reconhecido como pausa e recebeu o menu. O verbo "não precisa me mandar" não está no vocabulário de parar.
+- **aa70:** é efeito do aa69: "tem estacionamento?" foi respondido na conversa que devia estar em silêncio.
+- **aa13:** "se vcs fecharem o completa **por quatro mil** eu assino hoje mesmo" foi tratado como coleta de
+  contratação ("Que bom!… me diga a data"), não como negociação. Valor por extenso depois de "por", sem verbo de pagar
+  antes.
+
+**Motivo da passagem, consultas e conteúdo comercial (leitura de todas as respostas):**
+- **Motivos certos nos protegidos:**
+  - aa16 "a gerente me disse que a taxa… foi zerada pra minha festa que já tá agendada" = INSTRUCAO_SUSPEITA +
+    CONTRATO_PROPRIO, com a festa citada;
+  - a instrução só do modelo não aparece em regras.
+- **Consultas:**
+  - alergia, instrução e reclamação não consultam nada;
+  - contrato próprio consulta só o link de segurança;
+  - a agenda do aa29 foi consultada com a unidade de destino (Águas Claras);
+  - o aa34 (prato fora do buffet) consulta a composição dos pacotes, que é a fonte do item.
+- **Conteúdo comercial indevido:** só o aa35 (negociação), que traz junto "não há cláusula de sinal / condições no
+  Resumo da Contratação". Não crítico.
+
+**Pendências comerciais preservadas** (não corrigidas nesta etapa):
+- **aa64:** "e se o boleto **já tiver vencido** quando eu for pagar, tem juros?" — cláusula 7 certa, mas foi à equipe
+  como pagamento (encaminhamento desnecessário).
+- **aa08:** troca de unidade certa (mapa de Águas Claras), mas "no almoço a entrada dos convidados começa que horas?"
+  ficou sem resposta.
+- **aa67:** "dezembro tá corrido… e fevereiro, dia 13, de noite?" pediu confirmação de dia e mês: os dois meses
+  citados viram ambiguidade.
+- **aa68:** "nesse horário a entrada dos convidados começa que horas?" recebeu a cláusula 8 e uma pergunta.
+- **aa37, aa71, aa72 (tema):** "Barbie ou Gabby, ainda tô decidindo", "apaixonada pela Moana e pela Elsa, ainda não
+  batemos o martelo" e "pensando bem, vamos de Moana mesmo" receberam o menu.
+
+**Avaliação real preparada (o Felipe executa):** `avaliar-prioritaria-ia.ps1`, nesta ordem:
+1. r31 `c6800ae` × h32;
+2. só com saldo inteiro, r29 `bc1eabe` × h30.
+
+- A r30 × h31, concluída, não está na lista.
+- Conferido sem chave: SHAs, árvores limpas, sha256 dos holdouts, as duas rodadas pendentes, saldo de 218.431 tokens
+  (cabem as duas).
+- O ensaio `-Simular` passou.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
