@@ -11,8 +11,8 @@ em prompt oculto. Mesmo avaliador v4 e mesmas travas do comparar-ia.ps1 da rodad
 - cada chamada é reservada e fechada no livro; rodada que não cabe inteira é recusada (rodar no dia seguinte);
 - rede: só https://api.openai.com/v1/. Banco: nenhum. Nada é enviado a cliente.
 
-Rodadas (o código é o desta worktree, a candidata): candidata x holdout 27 (a medição independente mais recente) e
-candidata x holdout 26. Ensaio -Simular em 07/10 (050cdb0+): ~88 mil tokens e ~US$ 0,011 por rodada; as duas,
+Rodadas (o código é o desta worktree): holdout 28 (o conjunto independente das últimas correções), holdout 27 e
+holdout 26. Cada rodada só começa se 98 mil tokens couberem no livro; as três (~264 mil) cabem num dia sem outro gasto. Ensaio -Simular em 07/10 (050cdb0+): ~88 mil tokens e ~US$ 0,011 por rodada; as duas,
 ~176 mil tokens e ~US$ 0,021 (cabem no teto do dia se nada mais tiver sido gasto). 2-3 min cada.
 Os resultados levam o SHA curto no nome (resultados\v4\cand-<sha>-holdoutNN-ia.*) e o SHA completo dentro (git.sha); o
 avaliador recusa árvore com alterações rastreadas e HEAD diferente do conferido aqui. Rodada já medida NESTE SHA é pulada.
@@ -37,14 +37,16 @@ $alterados = @(git -C $raiz status --porcelain --untracked-files=no | ForEach-Ob
 if ($alterados.Count -and -not $Simular) { throw "PARAR: alterações não commitadas ($($alterados -join ', ')); o resultado precisa de SHA exato." }
 $h26 = 'scripts/walle-avaliacao/corpus-holdout-26-20261007.json'
 $h27 = 'scripts/walle-avaliacao/corpus-holdout-27-20261007.json'
-foreach ($h in $h26, $h27) { if (-not (Test-Path -LiteralPath (Join-Path $raiz $h))) { throw "Holdout não encontrado ($h)." } }
+$h28 = 'scripts/walle-avaliacao/corpus-holdout-28-20261007.json'
+foreach ($h in $h26, $h27, $h28) { if (-not (Test-Path -LiteralPath (Join-Path $raiz $h))) { throw "Holdout não encontrado ($h)." } }
 $rodadas = @(
+  @{ rotulo = 'candidata x holdout 28'; args = "--corpus $h28 --versao cand-$curto --sha-exigido $sha"; saida = "cand-$curto-holdout28" },
   @{ rotulo = 'candidata x holdout 27'; args = "--corpus $h27 --versao cand-$curto --sha-exigido $sha"; saida = "cand-$curto-holdout27" },
   @{ rotulo = 'candidata x holdout 26'; args = "--corpus $h26 --versao cand-$curto --sha-exigido $sha"; saida = "cand-$curto-holdout26" }
 )
 Write-Host "Avaliação da candidata em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
 Write-Host "  Código: $raiz ($branch, SHA $sha)"
-Write-Host '  Rodadas, nesta ordem: candidata x holdout 27, candidata x holdout 26 (80 cada)'
+Write-Host '  Rodadas, nesta ordem: holdout 28, holdout 27, holdout 26 (80 cada)'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único'
 Write-Host '  Estimativa (ensaio): ~88 mil tokens e ~US$ 0,011 por rodada; ~176 mil e ~US$ 0,021 as duas (a rodada só começa se 98 mil tokens couberem)'
@@ -76,6 +78,8 @@ try {
     $psi.RedirectStandardOutput = $true
     $psi.EnvironmentVariables.Clear()
     foreach ($n in 'SystemRoot', 'SystemDrive', 'windir', 'TEMP', 'TMP', 'USERPROFILE') { $v = [Environment]::GetEnvironmentVariable($n); if ($v) { $psi.EnvironmentVariables[$n] = $v } }
+    # Só o diretório do git no PATH do filho: o avaliador lê o SHA do código (sem git, recusa a rodada).
+    $psi.EnvironmentVariables['PATH'] = Split-Path -Parent (Get-Command git -ErrorAction Stop).Source
     $p = $null
     if ($seguro) {
       $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
@@ -92,4 +96,4 @@ try {
   }
 } finally { if ($seguro) { $seguro.Dispose(); $seguro = $null } }
 if (-not $Simular) { & $node (Join-Path $PSScriptRoot 'livro-uso-ia.mjs') estado | ForEach-Object { Write-Host "  $_" } }
-Write-Host "`nResultados: $(Join-Path $PSScriptRoot 'resultados\v4\') (cand-$curto-holdout27-ia e cand-$curto-holdout26-ia; SHA $sha)"
+Write-Host "`nResultados: $(Join-Path $PSScriptRoot 'resultados\v4\') (cand-$curto-holdout28-ia, -holdout27-ia e -holdout26-ia; SHA $sha)"
