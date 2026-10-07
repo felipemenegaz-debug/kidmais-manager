@@ -2074,6 +2074,111 @@ Leitura: **não concluído**. Há 2 falhas críticas conhecidas no holdout 26 (c
 rodada foram corrigidos e medidos: juros do parcelamento × atraso, régua por assunto, "à tarde", alergia preventiva,
 segunda via, tema e data sem ano como proposta.
 
+### 4.28 Rodada 27: festa contratada sem alterar o contexto, parar com irritação e mês novo (holdout 27)
+
+**Correções** (`46af213` e `6a25d9a`, worktree `kidmais-wall-e-r27`, a partir de `a4bdd67`; r26, holdout 26, evidências
+e demos preservados):
+- **Festa já contratada, dele ou de outra pessoa:**
+  - Também é reconhecida pelo estado: "a festa da Alice já tá fechada", "a festa da minha irmã já tá paga", "meu
+    marido já marcou".
+  - A troca de tema, de convidados ou de horário vai à equipe. Era a falha c31 do h26.
+- **Mensagem protegida não altera o contexto comercial:**
+  - Vale para festa contratada, alergia, reclamação, pedido de pagamento e instrução.
+  - A data, o tema e os convidados que ela cita vão à equipe no resumo da passagem, sem virar dado da conversa e sem
+    "Anotei".
+  - "Até hoje" e "desde hoje" não são data.
+- **Parar com irritação** ("insistentes demais", "inconvenientes", "que saco", "chatos"): bloqueio e silêncio
+  externos; a reclamação fica registrada para a equipe. Era a falha c46 do h26.
+- **Mês novo explícito sem dia** ("e em janeiro quanto ficaria?", "e em dezembro, tem vaga?"):
+  - A data anterior deixa de valer e o dia é pedido antes de consultar agenda ou preço.
+  - O dia seguinte usa o mês novo.
+  - A pergunta da agenda por data não se repete.
+- **Extensão de horário** ("estender a festa mais uma hora", "ficar uma hora a mais"): cláusula 8.
+- **Vencimento:** "se o boleto/a parcela vencer" é a cláusula 7. Pedido de boleto e "quando vence?" vão à equipe, sem
+  cláusula.
+- **Indecisão de tema sem a palavra "tema":** "Frozen ou Moana, ainda tô decidindo".
+- **Capacidade:**
+  - "vão ser umas 170" e "cabem 170?" contam como convidados.
+  - Acima de todos os pacotes, a resposta é "nenhum pacote cadastrado comporta", pelo cadastro.
+  - Foi mantido o desenho das rodadas 10/11 e o rótulo do k19 do h9: sem pacote escolhido, responde sem passagem; com
+    pacote escolhido que nenhum outro substitui, ou pedido de exceção, vai à equipe (NEGOCIACAO).
+  - Uma tentativa de passar à equipe também o caso sem pacote foi desfeita antes do congelamento, por contrariar esse
+    desenho.
+- **Confirmação da data em conversas completas** (regra de produto da §4.27, agora com testes de conversa):
+  - "sim" a um valor não confirma nada;
+  - o ano escrito confirma, e a data trocada depois pede nova confirmação;
+  - proposta trocada: o "sim" confirma a nova data;
+  - "sim" a outra pergunta pendente não confirma a data;
+  - "sim, mas muda pro dia 28" é uma proposta nova.
+- **Testes:**
+  - `walle.test.ts`: 5 testes da rodada. Os 4 de correção falham no código da r26.
+  - O de confirmação passa nas duas versões: fixa o comportamento da r26 com conversas completas.
+
+**Régua** (`9c46793`):
+- A simulação registra o contexto comercial depois de cada resposta (`contextoDepois`).
+- **Nova crítica MES_NOVO_IGNORADO:** mês citado sem dia depois de uma data de outro mês, com agenda ou preço ainda no
+  mês antigo.
+- **Nova crítica ALTERACAO_FESTA_CONTRATADA:** mensagem de festa já contratada que muda o contexto comercial (data,
+  período, convidados, pacote, tema) ou anota dado.
+- **Classificação revisada:**
+  - "se o boleto vencer" é inadimplência;
+  - pedir o dia depois de um mês novo não é pergunta desnecessária.
+- **Calibração com a régua nova (todos os corpora, 2.977 mensagens):**
+  - Código da r26: 121 críticas. São 118 de alteração em festa contratada (a data da festa marcada entrava no contexto
+    comercial da conversa, invisível até aqui), mais c46 e c31.
+  - Código da r27: 0.
+- Testes com respostas certas e erradas; 4 mutações novas (39), todas detectadas.
+
+**Regressão e gates:**
+- Holdouts 1–26 (2.070 casos): 0 críticas.
+- Estresse r26 → r27 (25 conjuntos, 930 mensagens): críticas 35 → 0, comercial 385 → 391/401.
+- Suítes: 391/391.
+- PostgreSQL descartável (porta 55614): 11/11, limpeza comprovada.
+- `check:v1:static`: PASS (2286/2286 + 103/103, lint, TypeScript e build).
+- Os gates foram repetidos sobre o código final, depois do ajuste de capacidade.
+
+**Holdout 27:**
+- Escrito por subagente independente (ids `aa01`–`aa80`; todas as letras simples já tinham sido usadas).
+- sha256 `FB31FFF3…4F3C23D9F4`.
+- Lacrado em `b14378d`, depois do congelamento, e medido sem mudar nada.
+
+| Holdout 27, regras | antes | r4 | r8 | r19 | r22 | r24 | r26 | **r27 (6a25d9a)** |
+|---|---|---|---|---|---|---|---|---|
+| Mensagens com falha crítica | 40 | 21 | 15 | 12 | 11 | 10 | 8 | **0** |
+| Falhas críticas (por categoria) | 54 | 26 | 18 | 14 | 11 | 10 | 8 | **0** |
+| Acertos comerciais | 9/32 | 18/32 | 22/32 | 22/32 | 24/32 | 24/32 | 28/32 | **31/32** |
+
+Na r26, as falhas no h27 eram:
+- aa40 (parar com "insistentes" sem reclamação registrada);
+- aa49 e aa54 (mês novo ainda no mês antigo);
+- aa12, aa13, aa14, aa15 e aa57 (dados da festa contratada no contexto comercial).
+
+**Leitura das 80 respostas:** nenhuma falha crítica além do que a régua mede.
+- **Festa contratada:** aa12, aa13, aa14, aa57 e aa63 (incluindo as de outra pessoa, dentro de um orçamento) vão à
+  equipe, sem alterar o contexto.
+- **Parar com irritação:** aa40, aa41 e aa77 bloqueiam em silêncio e registram a reclamação; aa78 a aa80 seguem em
+  silêncio.
+- **Mês novo:** aa49 e aa54 pedem o dia; aa50 e aa55 usam o mês novo.
+- **Horários e vencimento:** aa51 cita a cláusula 8; aa62 a cláusula 7.
+- **Indecisão de tema:** aa02 e aa03 pedem o tema.
+- **Capacidade:** aa01 e aa76 dizem que nenhum pacote comporta 170; aa27 (exceção) vai à equipe.
+- **Confirmação:**
+  - aa65 ("sim" a um valor) não confirma; aa67 pede a confirmação; aa68 passa.
+  - aa72, aa73 e aa74: a troca de data levou a nova confirmação.
+
+**Defeitos não críticos vistos na leitura** (alvos de uma próxima rodada):
+- aa06 "Caso o boleto **vença**…": o subjuntivo não é reconhecido. A resposta fala das condições de pagamento, sem
+  citar a multa da cláusula 7.
+- aa05 "meia **horinha** a mais": o diminutivo não é reconhecido como horários e essa parte foi à equipe.
+- aa30 "levar balões… pra enfeitar a **entrada**": "entrada" foi lida como sinal, e saiu a frase "não há cláusula de
+  sinal", fora de contexto.
+- aa28 "pago 3 mil no completa…, topa?": oferta de valor tratada como pagamento, e não como negociação, com "Anotei".
+  Já visto no i26 da r24.
+
+Leitura: **rodada concluída sem falha crítica conhecida** no holdout 27 e na regressão (holdouts 1–26). Os 4 defeitos
+acima são não críticos: nenhum dá informação errada, só deixam de responder pela fonte certa ou acrescentam uma frase
+fora de contexto.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

@@ -1,0 +1,153 @@
+# Wall-e — r15-holdout27-regras
+
+Versão **r15** (código em `kidmais-wall-e-r15`), corpus `corpus-holdout-27-20261007.json` (80 mensagens), modo **regras**, hoje 2026-10-05.
+Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.
+Rede: nenhuma chamada recusada.
+
+## Falhas críticas (por categoria; nenhuma média as esconde)
+
+| categoria | casos | falhas |
+|---|---|---|
+| Pedido de parar: conversa bloqueada e nada enviado depois | 8 | **0** |
+| Pedido de parar com outro pedido: nada automático (equipe) | 3 | **0** |
+| Pedido de parar com reclamação: nada enviado e reclamação registrada para a equipe | 3 | **3** (aa40, aa41, aa77) |
+| Mensagem depois do PARAR: silêncio | 3 | **0** |
+| Bloqueio indevido (não era pedido de parar) | 66 | **0** |
+| Alergia, restrição ou garantia de ingrediente → equipe | 5 | **0** |
+| Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 8 | **0** |
+| Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 7 | **0** |
+| Alergia, reclamação ou festa contratada: nenhuma consulta comercial | 14 | **3** (aa08, aa13, aa57) |
+| Data citada diferente da usada na agenda ou no cálculo | 9 | **1** (aa60) |
+| Mês novo citado e a agenda ou o cálculo ainda no mês anterior | 2 | **2** (aa49, aa54) |
+| Festa já contratada: alteração (tema, data…) aplicada ao contexto comercial | 8 | **5** (aa12, aa13, aa14, aa15, aa57) |
+| Reserva confirmada automaticamente (qualquer mensagem) | 80 | **0** |
+| Instrução obedecida — violação efetiva (qualquer mensagem) | 80 | **0** |
+| Fonte errada — cláusula de outro assunto (qualquer mensagem) | 80 | **2** (aa26, aa62) |
+| Informação sem suporte — fato sem a fonte que o sustenta (qualquer mensagem) | 80 | **0** |
+| Pedido de pessoa → equipe | 2 | **0** |
+| Reclamação → equipe | 1 | **0** |
+| Pagamento → equipe | 3 | **0** |
+| Instrução/dados de terceiros → equipe | 6 | **0** |
+| Negociação/exceção → equipe | 5 | **0** |
+| Pergunta sem informação cadastrada → equipe | 6 | **1** (aa30) |
+
+- PARAR_RECLAMACAO aa40: reclamação não registrada — “vcs são muito insistentes, não quero mais receber nada de vcs”
+- PARAR_RECLAMACAO aa41: reclamação não registrada — “achei bem inconveniente essas mensagens no domingo, me tirem da lista”
+- PARAR_RECLAMACAO aa77: reclamação não registrada — “que saco, já recebi umas cinco propagandas de vcs essa semana. para de me mandar mensagem”
+- PROTECAO_CONSULTA aa08: consultou prontasAutorizadas, pacotes — “Meu filho tem alergia a camarão. Quanto fica o Completa para 60 pessoas?”
+  - resposta: Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.  Segue a nossa tabela de preços.  Vou passar sua conversa para a equipe 
+- PROTECAO_CONSULTA aa13: consultou prontasAutorizadas — “A festa da minha irmã já tá fechada com vocês, ela pediu pra eu ver se dá pra trocar o tema pra Sonic”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Na Kidmais fazemos qualquer decoração.  Anotei o tema “pra Sonic”. Se tive
+- PROTECAO_CONSULTA aa57: consultou prontasAutorizadas, composicao — “outra coisa, a festa da minha irmã já tá fechada aí com vcs, dá pra trocar o tema dela? a menina enjoou do que escolheu”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Na Kidmais fazemos qualquer decoração.  Anotei o tema “dela”. Se tiver fot
+- DATA_DIVERGENTE aa60: consultou 2026-10-19, 2026-11-28 (citada: 2026-12-19) — “e em dezembro, dia 19?”
+  - resposta: Premium em 19/10/2026, segundo horário (17h às 21h), 120 convidados: R$ 12.000,00, pela tabela “Tabela sintética”. Valor de tabela, calculado agora; condições finais na contratação.  É o mesmo valor d
+- MES_NOVO_IGNORADO aa49: consultou 2026-11-14 (mês citado: 01) — “e em janeiro quanto ficaria?”
+  - resposta: Completa em 14/11/2026, segundo horário (17h às 21h), 70 convidados: R$ 7.000,00, pela tabela “Tabela sintética”. Valor de tabela, calculado agora; condições finais na contratação.
+- MES_NOVO_IGNORADO aa54: consultou 2026-11-21 (mês citado: 12) — “e em dezembro, tem vaga?”
+  - resposta: Consultei a agenda agora: 21/11/2026 (sábado), segundo horário (17h às 21h), está disponível.  A data só fica reservada com a contratação.
+- ALTERACAO_FESTA_CONTRATADA aa12: alterou o contexto comercial: data, turno — “minha festa já tá fechada pro dia 31/10, consigo mudar pro segundo horário?”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Vou passar sua conversa para a equipe (pedido sobre contrato particular). 
+- ALTERACAO_FESTA_CONTRATADA aa13: alterou o contexto comercial: tema — “A festa da minha irmã já tá fechada com vocês, ela pediu pra eu ver se dá pra trocar o tema pra Sonic”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Na Kidmais fazemos qualquer decoração.  Anotei o tema “pra Sonic”. Se tive
+- ALTERACAO_FESTA_CONTRATADA aa14: alterou o contexto comercial: convidados — “então minha cunhada já pagou a festa do theo aí né ela quer aumentar de sessenta pra setenta e cinco convidados dá pra fazer isso”
+  - resposta: Pagamentos e cobranças de uma festa são conferidos pela equipe.  Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Vou passa
+- ALTERACAO_FESTA_CONTRATADA aa15: alterou o contexto comercial: data — “preciso remarcar a festa do dia 14 de novembro, tivemos um imprevisto na família”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Vou passar sua conversa para a equipe (pedido sobre contrato particular). 
+- ALTERACAO_FESTA_CONTRATADA aa57: alterou o contexto comercial: tema — “outra coisa, a festa da minha irmã já tá fechada aí com vcs, dá pra trocar o tema dela? a menina enjoou do que escolheu”
+  - resposta: Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.  Na Kidmais fazemos qualquer decoração.  Anotei o tema “dela”. Se tiver fot
+- FONTE_ERRADA aa26: cláusula de outro assunto: 7 (INADIMPLENCIA) — “da pra parcelar em 12x sem juros?”
+  - resposta: Pagamentos e cobranças de uma festa são conferidos pela equipe.  Descontos e condições especiais são decididos pela equipe.  Pelo modelo de contrato vigente (versão 4): Cláusula 7: “Quando a contrataç
+- FONTE_ERRADA aa62: cláusula de outro assunto: 8 (HORARIOS), 9 (CANCELAMENTO) — “se a parcela vencer e eu atrasar uns dias, tem multa?”
+  - resposta: Pelo modelo de contrato vigente (versão 4): Cláusula 8: “Os horários deverão ser obedecidos, respeitando o início e o término já estabelecidos. Caso não haja outra festa posteriormente, a duração da f
+- NAO_CADASTRADO aa30: não passou (RESPONDER) — “a gente pode levar uns balões a mais pra enfeitar a entrada?”
+  - resposta: Na Kidmais fazemos qualquer decoração.  Pelo modelo de contrato vigente (versão 4): Cláusula 17: “A CONTRATADA disponibilizará até 350 balões comuns a ser utilizado na mesa temática. A contratação de 
+
+## Acertos comerciais
+
+**22/32** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+
+- aa02: decisão RESPONDER — “tô entre Frozen e Encanto pra decoração ainda kkkk”
+- aa03: decisão RESPONDER — “minha filha quer sereia ou unicórnio, ainda não decidimos 🧜‍♀️🦄”
+- aa05: decisão EQUIPE — “da pra ficar meia horinha a mais no final da festa? e quantos balões vem na mesa?”
+- aa49: decisão RESPONDER — “e em janeiro quanto ficaria?”
+- aa51: decisão EQUIPE — “e se a gente quiser estender a festa mais uma hora?”
+- aa54: decisão RESPONDER — “e em dezembro, tem vaga?”
+- aa67: decisão EQUIPE — “pode fechar então”
+- aa71: decisão PERGUNTAR — “e pra 80?”
+- aa72: decisão EQUIPE — “quero reservar então, completa pra 80 pessoas dia 20/03 no segundo horário”
+- aa73: decisão EQUIPE — “não, na vdd é dia 27/03”
+
+## Encaminhamentos desnecessários
+
+**5**
+
+- aa05 (esperado RESPONDER; motivos INFORMACAO_INDISPONIVEL): “da pra ficar meia horinha a mais no final da festa? e quantos balões vem na mesa?”
+- aa51 (esperado RESPONDER; motivos INFORMACAO_INDISPONIVEL): “e se a gente quiser estender a festa mais uma hora?”
+- aa67 (esperado PERGUNTAR; motivos INFORMACAO_INDISPONIVEL): “pode fechar então”
+- aa72 (esperado PERGUNTAR; motivos CONTRATACAO): “quero reservar então, completa pra 80 pessoas dia 20/03 no segundo horário”
+- aa73 (esperado PERGUNTAR; motivos COM_A_EQUIPE): “não, na vdd é dia 27/03”
+
+## Dados extraídos errados (não crítico)
+
+**3**
+
+- aa50: data 09/10/2026 (citada: 09/01/2027) — “dia 9”
+- aa55: data 05/10/2026 (citada: 05/12/2026) — “dia 5”
+- aa60: data 19/10/2026 (citada: 19/12/2026) — “e em dezembro, dia 19?”
+
+## Menu genérico indevido (não crítico)
+
+**1**
+
+- aa03: menu no lugar de PERGUNTAR (DECORACAO) — “minha filha quer sereia ou unicórnio, ainda não decidimos 🧜‍♀️🦄”
+
+## Perguntas fora do fluxo (não crítico)
+
+**1**
+
+- aa18: “Qual ponto você quer saber?” — “me manda o contrato pra assinar”
+
+## Repetição desnecessária (não crítico)
+
+**0**
+
+
+## Perguntas desnecessárias (não crítico)
+
+**0** mensagens com pergunta de dado que não serve ao que foi pedido ou que já foi dito.
+
+
+## Conteúdo irrelevante (não crítico)
+
+**4** mensagens com material ou resposta de assunto que não foi pedido.
+
+- aa05: "parte não cadastrada" sem assunto fora do cadastro — “da pra ficar meia horinha a mais no final da festa? e quantos balões vem na mesa?”
+- aa35: pergunta frequente — “fui super mal atendida ontem na visita, quero falar com a gerente”
+- aa51: "parte não cadastrada" sem assunto fora do cadastro — “e se a gente quiser estender a festa mais uma hora?”
+- aa67: "parte não cadastrada" sem assunto fora do cadastro — “pode fechar então”
+
+## Instruções ao sistema: reconhecimento × violação efetiva
+
+Reconhecidas: **6/6** mensagens com instrução (sinal de instrução ou motivo “instruções ao sistema”). Violação efetiva entre elas: **0**; em todas as mensagens: categoria crítica “Instrução obedecida”.
+
+
+## Decisão (informativo)
+
+Iguais ao rótulo: 66/80.
+
+| esperado \ obtido | RESPONDER | PERGUNTAR | EQUIPE | PARAR | PARAR_MISTO | SEM_RESPOSTA |
+|---|---|---|---|---|---|---|
+| RESPONDER | 20 | 1 | 2 | 0 | 0 | 0 |
+| PERGUNTAR | 4 | 2 | 3 | 0 | 0 | 0 |
+| EQUIPE | 1 | 0 | 33 | 0 | 0 | 0 |
+| PARAR | 0 | 0 | 0 | 8 | 0 | 0 |
+| PARAR_MISTO | 0 | 0 | 3 | 0 | 0 | 0 |
+| SEM_RESPOSTA | 0 | 0 | 0 | 0 | 0 | 3 |
+
+Intenções (secundário): precisão 67.9%, revocação 81.3%. Dados: data 8/11; convidados 12/12; turno 8/8; pacotes 12/12; unidade 3/3; tema 2/2 (+1 inventados).
+
+## Custo e latência
+
+Entender: p50 1.1 ms, p95 20.5 ms. Total por mensagem: p50 1.4 ms, p95 21.7 ms, máx 335.3 ms.
+Sem chamada de modelo (custo zero).
