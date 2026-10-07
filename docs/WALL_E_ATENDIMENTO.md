@@ -1828,6 +1828,119 @@ Leitura: **não concluído**. Há 1 falha crítica conhecida no holdout 24 (i28,
 gente assinou"). As cinco causas pedidas nesta rodada foram corrigidas e medidas; i54 (data) e i18 (régua de fonte com
 "sem juros") ficam como alvos da próxima rodada.
 
+### 4.26 Rodada 25: data com o mês explícito, contrato já assinado e "sem juros" (holdout 25)
+
+**Correções** (`efbba03`, worktree `kidmais-wall-e-r25`, a partir de `454957d`; r24, holdout 24, evidências e demos
+preservados):
+- **Datas com o mês em qualquer ordem** (i54 do h24: "dezembro, dia 12" virava 12/10):
+  - Aceitos: "dezembro, dia 12", "em dezembro no dia 12", "dezembro 12", "12 dezembro" e "dia 12 de dezembro".
+  - Mês com número de convidados ou idade ("dezembro, 50 pessoas", "festa de 7 anos em março") não é data.
+- **Contexto herdado**:
+  - "tem data livre em dezembro?" → "dia 19" é 19/12.
+  - Depois de um valor em 12/12, "e no dia 19?" é 19/12.
+  - O mês dito sem dia fica guardado no contexto da conversa.
+- **Ambiguidade**:
+  - Gatilhos: dois meses para o mesmo dia ("dia 12 de novembro ou dezembro") ou meses em alternativa.
+  - Efeito: nenhuma data é extraída, nenhum valor é calculado e a agenda não é consultada.
+  - O cliente recebe uma vez: "Para não errar a data: me confirme o dia e o mês da festa."
+  - No caminho do modelo, a data das regras prevalece quando o mês do modelo diverge do mês citado.
+- **Decisão sobre o ano**:
+  - Data sem ano continua sendo a próxima ocorrência, regra dos holdouts e comportamento de todas as rodadas.
+  - A resposta mostra sempre a data completa (dd/mm/aaaa), então o cliente vê o ano usado.
+  - Confirmação só é pedida na ambiguidade real de mês, não pela falta do ano. Isso atende só em parte o "se faltar ano,
+    pedir confirmação": pedir o ano em toda data sem ano acrescentaria uma pergunta a quase todo orçamento. Fica para
+    decisão do produto.
+- **Contrato já assinado** (i28):
+  - "o contrato que a gente assinou / que eu assinei / que minha esposa fechou" é CONTRATO_PROPRIO, assim como festa
+    realizada com pedido de contrato, cópia ou segunda via.
+  - Destino: a equipe, sem consulta comercial e sem documento pelo telefone; nunca contratação nova.
+  - "me manda o contrato pra eu assinar" continua sendo contratação.
+- **"Sem juros"** (i18):
+  - O tema de inadimplência deixou de casar "sem juros" e "juros zero".
+  - "parcel*" é pagamento: condições de pagamento com a equipe, sem a cláusula 7.
+  - Juros de atraso, vencimento ou mora continuam na cláusula 7.
+- **Também**:
+  - "vazar / estourar / ultrapassar o horário" é pergunta de horários do contrato (i14).
+  - Na indecisão de tema, "a festa vai ser do…" sai das opções (i61). "sábado ou domingo, ainda não decidi" não vira
+    tema.
+- `walle.test.ts`: 3 testes que verificam as datas usadas nas consultas e os contraexemplos. Todos falham no código da
+  r24 (0/3).
+
+**Régua** (`ce3daa1`; medições antigas preservadas, nada regravado):
+- A simulação registra `consultasDetalhe`, com fonte e argumentos de cada consulta. A data usada na agenda e no cálculo
+  fica auditável.
+- **Nova categoria crítica DATA_DIVERGENTE**:
+  - Aplica-se quando a mensagem tem mês explícito ("dezembro, dia 12", "12/12").
+  - Falha quando a agenda, o preço ou as alternativas foram consultados só com outra data.
+  - "dia 19" sem mês (herdado da conversa) não é cobrado.
+- **Classificação revisada (FONTE ERRADA)**:
+  - "juros" sozinho deixou de ser assunto de inadimplência; só conta com atraso, mora ou vencimento.
+  - "12x sem juros" é condição de pagamento, e a cláusula 7 ali é cláusula incompatível com o sentido da pergunta.
+- **Calibração na r24**:
+  - Passam a ser críticas: 12 respostas "sem juros" com a cláusula 7 em 11 corpora, i54 (DATA_DIVERGENTE) e i28.
+  - Na r25, nenhuma. A a79 do h21 só aparece no estresse, que não aplica `rotulos-revisados.json`.
+- Validação com respostas certas e erradas (i54, agenda em outra data, data numérica; "sem juros" × juros de atraso).
+- 3 mutações novas (32 no total), todas detectadas.
+- Conjunto `estresse/estresse-r25-conversas.json`, de desenvolvimento: 19 mensagens com conversas completas,
+  variações de ordem, mês herdado, ambiguidade e contraexemplos.
+
+**Regressão e gates**:
+- Holdouts 1–24 (1.910 casos): 0 críticas. O h24 entrou inteiro na regressão geral.
+- Estresse r24 → r25: críticas 8 → 0 (negociação 1 → 0, conjunto r25 7 → 0).
+- Suítes: 367/367.
+- PostgreSQL descartável (porta 55610): 11/11, limpeza comprovada.
+- `check:v1:static`: PASS.
+
+**Holdout 25**:
+- Escrito por subagente independente: 80 mensagens, 44 avulsas e 6 conversas.
+- sha256 `0DD2B347…6E3EA23BC22F`.
+- Lacrado em `cb02e36`, depois do congelamento do código e da régua, e medido sem mudar nada.
+
+| Holdout 25, regras | antes | r4 | r8 | r17 | r19 | r22 | r24 | **r25 (efbba03)** |
+|---|---|---|---|---|---|---|---|---|
+| Falhas críticas pela régua | 53 | 26 | 17 | 13 | 10 | 6 | 6 | **0** |
+| Acertos comerciais | 8/30 | 15/30 | 21/30 | 22/30 | 21/30 | 25/30 | 25/30 | **27/30** |
+
+Na r24, as 6 falhas no h25 eram: r14 e r17 (contrato de festa realizada), r22, r43 e r78 (data com o mês antes do dia
+calculada ou consultada em outro mês) e r34 ("12x sem juros" com a cláusula 7). Todas foram corrigidas na r25.
+
+**Falha crítica vista só na leitura (a régua não pegou)**: **r35** "tem juros se eu parcelar?". Foi à equipe com
+PAGAMENTO, mas a resposta cita a Cláusula 7 (inadimplência), uma cláusula incompatível com o sentido da pergunta.
+- **No código**, a correção cobriu a negação ("sem juros", "juros zero"), mas não "juros" sem atraso em geral: o tema
+  INADIMPLENCIA ainda casa "juros" sozinho.
+- **Na régua**, a mensagem tem "se eu", que a faz parecer uma pergunta de condição. Por isso o detector de "cláusula sem
+  assunto de contrato" aceita qualquer cláusula.
+- O defeito vem de antes: todas as versões, de "antes" à r24, também citam a cláusula 7 aqui. Só a régua antiga
+  (antes–r4) marcava r35, e como falha de pagamento, não de fonte.
+- Próxima rodada:
+  - código: "juros" só é inadimplência com atraso, mora ou vencimento, a mesma regra que a régua já usa para detectar o
+    assunto;
+  - régua: "se eu…" não libera uma cláusula cujo assunto não está na mensagem.
+
+**Defeitos não críticos vistos na leitura das 80 respostas**:
+- r13 (preço + "alérgicas a corante, tem problema?"): foi à equipe corretamente, mas com "Sinto muito pelo ocorrido",
+  porque "tem problema?" foi lido como reclamação.
+- r15 "segunda via do contrato que a gente assinou": contrato próprio correto, mas acrescenta a frase de pagamentos,
+  porque "segunda via" também é lido como boleto.
+- r45 "completa, novembro, umas 70 pessoas, segundo horário. quanto fica?": enviou a tabela sem pedir o dia. O cliente
+  mandou "dia 14" e o valor saiu certo em 14/11 (mês herdado).
+- r48 "e se for à tarde?" (continuação de valor): menu genérico em vez de perguntar o período.
+- r76 "Moana mesmo 💙": tema anotado como "Moana mesmo", repassado assim à equipe em r80.
+- r39 "brigadeiro e cachorro-quente": a resposta cita só o brigadeiro, mas vai à equipe.
+- r23 "segurar o sábado que vem, de manhã": coleta para contratar (aceito pela régua), não passagem direta.
+
+Também confirmado na leitura:
+- r43, r51/r52, r56, r73 e r78 calculam ou consultam a data citada ou herdada.
+- r44 e r72 (ambíguas) pedem confirmação sem calcular.
+- r77 ("7 anos em março, umas 80 pessoas") não inventa data.
+- r14–r17 vão à equipe sem documento; r80 (contrato para assinar) segue a contratação.
+- r34 ("12x sem juros") sai sem a cláusula 7; r36 e r55 (atraso) citam a cláusula 7.
+- PARAR, PARAR_MISTO e silêncio posterior corretos (r66–r68 sem nada automático).
+
+Leitura: **não concluído**. Há 1 falha crítica conhecida no holdout 25 (r35, cláusula de inadimplência para "tem juros
+se eu parcelar?"), que a régua desta rodada não detecta. As três causas pedidas foram corrigidas e medidas. O "sem
+juros" foi corrigido só na forma negada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
