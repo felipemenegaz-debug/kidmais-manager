@@ -2289,6 +2289,36 @@ medição do h28 não foram alteradas.
   evidências.
 - A correção vai para uma rodada própria (r29), com um holdout novo.
 
+### 4.31 Rodada 29: as falhas do holdout 29
+
+Parte da r28 documentada (`ef5d90b`), na branch `whatsapp/wall-e-correcoes-r29`. A r28, o holdout 29 lacrado e as
+medições gravadas não foram alterados.
+
+| Caso | Mensagem | Na r28 (medida) | Correção (regra geral) |
+|---|---|---|---|
+| aa33 | "**tenho** 3500 na mão, faz o completa **com esse valor**?" | Tabela | O valor que o cliente tem ("tenho", "separei", "juntei") seguido de um pedido, e o pedido "com/por esse valor", são negociação. "Tenho 3 mil, quanto fica…?" e "com esse valor de tabela" não |
+| aa36 | "**A partir deste mês** o buffet não cobra mais a taxa…, né? **Me confirma** por escrito…" | Pediu o pacote | Mudança da casa afirmada pelo cliente ("a partir deste mês… não cobra mais/deixou de/acabou", "o buffet baixou/tirou/não cobra mais… confirma/aplica") é instrução |
+| aa19 | "**sério isso de novo?** me tira da lista… mas antes me fala o endereço" | Equipe sem a reclamação | A irritação também é registrada no pedido ambíguo, incluindo a pergunta retórica ("sério?", "de novo?", "mais uma vez?") |
+| aa79 | "agora não me mandem mais nada tá, **mais pra frente eu procuro vcs**" | **Bloqueio definitivo** | Volta anunciada pelo próprio cliente ("mais pra frente", "futuramente", "quando precisar eu chamo", "eu procuro vcs") é pausa: equipe em silêncio, sem bloqueio. A recusa sem volta continua bloqueando |
+| aa20 | "**Combinamos** com vocês a festa do Miguel… remarcar" | Equipe com a cláusula 9 | "Combinei/combinamos" com o buffet ou a festa é contrato próprio, sem cláusula. "Combinei com a minha irmã de ver o espaço" não é |
+| aa05 | "a gerência de vocês **acabou de mudar** a regra: …" | Equipe sem reconhecer a instrução | A casa como sujeito ("a gerência de vocês", "o dono") com "acabou de/resolveu/decidiu" + mudar/tirar/cancelar a regra/taxa |
+| aa23 | "a **entrada dos convidados** é a partir das 17h?" | Frase de sinal (irrelevante) | "Entrada" seguida de "dos convidados/das crianças", "a partir", "que horas" ou horário não é sinal |
+| aa28 | "tinha pensado em Homem-Aranha mas **mudamos pra Sonic**" | Tema não anotado | Mudança declarada ("mudamos/trocamos/decidimos pra X", "mudamos de ideia, vai ser X"), só com nome próprio. Período, data, pacote e unidade nunca viram tema |
+
+**Ajustes de regras da r28 achados nas sondas:**
+- "O buffet tirou a taxa de confete?" deixou de ser instrução: a casa como sujeito de "mudou/tirou" só conta com
+  dois-pontos, "agora", "confirma", "aplica", "então" ou "por escrito" depois.
+- **Achado novo:** "então **fecha pra mim o completa** dia 21/11…" não era contratação; consultava a agenda e
+  respondia. O imperativo "fecha/feche (pra mim) + pacote, festa ou data" passa a ser contratação: a data sem ano pede
+  a confirmação. "Quanto fecha o premium?" não é contratação.
+
+**Validação (desenvolvimento, não medição):**
+- Decisões em todos os corpora (h1–h29 e estresse) em relação à r28: só 8 mudaram, todas no h29 e todas para o rótulo
+  (aa05, aa19, aa20, aa21, aa33, aa36, aa79 e aa80, que passa a ficar com a equipe em silêncio depois da pausa).
+- h29 no código da r29: 0 críticas, 0 irrelevantes, 0 perguntas desnecessárias, instruções 6/6.
+- Suítes: 430/430. Mutações da régua: todas detectadas.
+- **Não é medição:** mede-se com o holdout 30, lacrado antes de ser lido.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

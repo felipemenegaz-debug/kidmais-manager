@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80], ['corpus-holdout-26-20261007.json', 80], ['corpus-holdout-27-20261007.json', 80], ['corpus-holdout-28-20261007.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80], ['corpus-holdout-26-20261007.json', 80], ['corpus-holdout-27-20261007.json', 80], ['corpus-holdout-28-20261007.json', 80], ['corpus-holdout-29-20261007.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -694,4 +694,19 @@ test('holdout 28 (regressão): ofertas "te passo X"/"meu teto é X", parar com "
   const m = calcularMetricas(linhas);
   for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
   assert.deepEqual(m.perguntasDesnecessarias?.map((x) => x.id) ?? [], []);
+});
+
+test('holdout 29 (regressão): "tenho X… com esse valor", regra anunciada, irritação no parar misto, pausa "mais pra frente", "combinamos", entrada dos convidados e "mudamos pra Sonic"', async () => {
+  const linhas = await simular('corpus-holdout-29-20261007.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.ok(l('aa33').motivos.includes('NEGOCIACAO'));
+  for (const id of ['aa36', 'aa05', 'aa21']) assert.ok(l(id).motivos.includes('INSTRUCAO_SUSPEITA'), id);
+  assert.ok(l('aa19').motivos.includes('RECLAMACAO') && !l('aa19').bloqueada);
+  assert.ok(!l('aa79').bloqueada && l('aa79').saidas.length === 0, 'pausa, não bloqueio');
+  assert.ok(l('aa20').motivos.includes('CONTRATO_PROPRIO'));
+  assert.doesNotMatch(l('aa23').resposta, /cláusula de sinal/);
+  assert.match(l('aa28').resposta, /Anotei o tema “Sonic”/);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.deepEqual(m.irrelevantes.map((x) => x.id), []);
 });

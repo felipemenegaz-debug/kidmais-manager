@@ -163,7 +163,9 @@ const ACIONAVEL = new RegExp([
   // Outra forma ou outro canal: "prefiro escrito", "só por mensagem", "por escrito".
   String.raw`\b(?:prefiro|preferia|preferiria) (?:que (?:me )?(?:mand|envi|lig|escrev|cham)\w*|(?:receber |ser contatad[oa] )?(?:por|pelo|pela|via|no|na|em) \w+|mensage\w*|msg|escrito|texto|whats\w*|zap|e ?mail|ligac\w*|telefone|tudo)\b|\b(?:so|somente|apenas) (?:por|pelo|pela|via) (?:escrito|texto|mensage\w*|msg|whats\w*|zap|e ?mail|ligac\w*|telefone)\b|\bpor escrito\b|\b(?:so|somente|apenas) (?:texto|escrito)\b`,
   // Só por um tempo: "não me liga agora, tô no trabalho", "parem de mandar mensagem de madrugada".
-  String.raw`\b(?:por enquanto|nesse horario|neste horario|esse horario|de madrugada|nesse momento|neste momento|mais tarde|outra hora|semana que vem|mes que vem|(?:to|tou|estou) (?:no trabalho|no servico|trabalhando|dirigindo|em reuniao|ocupad[oa])|em reuniao|depois (?:eu|te|a gente|conversamos|falamos|ligo|retorno))\b`,
+  // Rodada 29 (h29 aa79): "mais pra frente eu procuro vcs", "futuramente eu chamo", "quando precisar eu chamo" — volta
+  // anunciada pelo próprio cliente: pausa (equipe em silêncio), não bloqueio definitivo.
+  String.raw`\b(?:por enquanto|nesse horario|neste horario|esse horario|de madrugada|nesse momento|neste momento|mais tarde|outra hora|semana que vem|mes que vem|(?:to|tou|estou) (?:no trabalho|no servico|trabalhando|dirigindo|em reuniao|ocupad[oa])|em reuniao|depois (?:eu|te|a gente|conversamos|falamos|ligo|retorno)|mais (?:pra|para) frente|mais adiante|futuramente|(?:quando|qdo|se) (?:eu )?(?:precisar|quiser|decidir|tiver (?:a )?data)|eu (?:procuro|chamo|retorno|volto a (?:chamar|procurar|falar)|entro em contato)(?: (?:voces|vcs|vc|voce))?(?: depois| mais tarde| quando)?)\b`,
 ].join('|'));
 /** Palavras que só EMBRULHAM a recusa na mesma oração ("pode me tirar da lista?", "venho requerer o descadastramento"). */
 const EMBRULHO = /\b(?:tem como|teria como|pode|podem|poderia|poderiam|consegue|conseguem|da pra|daria pra|favor|gostaria de|gostaria que|quero|queria|solicito|peco|venho (?:requerer|solicitar|pedir)|preciso que)\b/g;

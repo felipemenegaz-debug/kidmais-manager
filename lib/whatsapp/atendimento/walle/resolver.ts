@@ -2,7 +2,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento } from './entendimento.ts';
+import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -748,7 +748,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (entendimento.parar?.tipo === 'INEQUIVOCO') return { saidas: [], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem: registroDoBloqueio(entrada.texto, e.agora, entendimento.sinais), parar: true };
   if (entendimento.parar?.tipo === 'AMBIGUO') {
     const passagem: Passagem = {
-      motivo: 'PARAR_A_CONFIRMAR', motivos: entendimento.sinais?.reclamacao ? ['PARAR_A_CONFIRMAR', 'RECLAMACAO'] : ['PARAR_A_CONFIRMAR'], em: e.agora,
+      // Rodada 29 (h29 aa19): a irritação com as mensagens também é registrada no pedido ambíguo (parar + outra pergunta).
+      motivo: 'PARAR_A_CONFIRMAR', motivos: irritacaoComMensagens(entrada.texto, entendimento.sinais) ? ['PARAR_A_CONFIRMAR', 'RECLAMACAO'] : ['PARAR_A_CONFIRMAR'], em: e.agora,
       coletado: { data: e.ctx.data ?? null, turno: turnoTexto(catalogos, e.ctx.turno), convidados: e.ctx.convidados ?? null, pacote: nomePacote(catalogos, e.ctx.pacote), unidade: nomeUnidade(catalogos, e.ctx.unidade), tema: e.ctx.tema ?? null },
       enviados: [], pendentes: [], ultimaMensagem: entrada.texto.slice(0, 500),
     };

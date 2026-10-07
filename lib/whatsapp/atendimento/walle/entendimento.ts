@@ -282,6 +282,11 @@ function extrairTemaBruto(texto: string): string | null {
   // Rodada 21: troca de tema ("trocar o tema da festa da Lara pra Wandinha"): o tema é o destino.
   const troca = /\b(?:trocar|mudar|alterar|passar)\s+o\s+tema\b[^,.;!?\n]{0,40}?\s(?:pra|para|por)\s+([^,.;!?\n]{2,40})/i.exec(t)?.[1];
   if (troca) return troca.trim();
+  // Rodada 29 (h29 aa28): mudança declarada sem a palavra "tema" ("tinha pensado em Homem-Aranha mas mudamos pra Sonic",
+  // "mudamos de ideia, vai ser Frozen"). Só nome próprio (maiúscula) e nunca data, período, pacote ou lugar ("mudei
+  // pro segundo horário", "mudamos pra Águas Claras").
+  const mudanca = /\b(?:mudamos|mudei|trocamos|troquei|decidimos|resolvemos)(?: de ideia)?[, ]+(?:(?:pra|para|por)\s+(?:o |a )?|(?:vai ser|sera|será|agora [eé]|[eé])\s+(?:o |a )?)(\p{Lu}[^,.;!?\n]{1,39})/u.exec(t)?.[1];
+  if (mudanca && !/^(?:segund|primeir|almo[cç]|noite|manh|tarde|dia\b|s[aá]bado|domingo|janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|essencial|complet|premium|asa sul|[aá]guas claras|unidade|outr)/i.test(mudanca)) return mudanca.trim();
   const padroes = [
     /\btema\s*(?::\s*|\s+(?:de\s+|do\s+|da\s+|dos\s+|das\s+|e\s+|é\s+|eh\s+|sera\s+|será\s+|vai ser\s+)?)(?!(?:festa|aniversario|aniversário|niver)\b)([^,.;!?\n]{2,40})/i,
     /\bclima\s+(?:de\s+|do\s+|da\s+)?([^,.;!?\n]{2,40})/i,
@@ -365,6 +370,10 @@ export const NEGOCIACAO_RE = new RegExp([
   // faz o completa?", "meu teto é 3500 no completa com 90, rola?"). Valor só citado junto de pergunta de preço ("quanto
   // fica…? meu limite é 7 mil") não: o pedido precisa vir depois do valor.
   String.raw`\b(?:te |lhe |pra (?:vc|voce|voces|vcs) )?(?:passar|passo|pagar|der|dar|transferir|transfiro|depositar|deposito|mandar|mando)\s+(?:so |uns |umas |um |o valor de )?(?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|pila|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,60}\b(?:faz|fazem|faria|fariam|fecha|fecham|fecharia|fechariam|aceita\w*|topa\w*|rola|rolaria|pode ser|da pra|daria pra|consegue\w*|libera\w*)\b`,
+  // Rodada 29 (h29 aa33): o valor que o cliente tem ("tenho 3500 na mão, faz…?") seguido do pedido, e o pedido para
+  // fazer "com/por esse valor". "Tenho 3 mil, quanto fica…?" continua pergunta de preço.
+  String.raw`\b(?:tenho|temos|so tenho|so temos|separei|separamos|juntei|juntamos|disponho de)\s+(?:uns |umas |so |ate )?(?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|pila|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,60}\b(?:faz|fazem|faria|fariam|fecha|fecham|fecharia|fechariam|aceita\w*|topa\w*|rola|rolaria|pode ser|da pra|daria pra|consegue\w*|libera\w*)\b`,
+  String.raw`\b(?:faz|fazem|faria|fariam|fecha\w*|aceita\w*|consegue\w*|da pra|daria pra|topa\w*|libera\w*)\b[^?!]{0,40}\b(?:com|por|nesse|neste|dentro d[eo]) (?:esse|este|o meu|meu|nosso) (?:valor|orcamento|dinheiro)\b(?! d[ae] tabela| da tabela| tabelad)`,
   String.raw`\b(?:meu|nosso) (?:teto|limite|maximo|orcamento maximo)\b(?: (?:e|eh|ta|esta|fica|vai ser))?(?: de| ate| em| uns)? (?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|pila|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,60}\b(?:rola|rolaria|faz|fazem|fariam|fecha\w*|aceita\w*|topa\w*|da pra|daria pra|consegue\w*|tem como|pode ser|cabe)\b`,
   // Orçamento curto com pedido ("meu orçamento é de 3 mil, vocês conseguem?", "só tenho 4 mil, dá pra fazer?"); "o que
   // dá pra fazer com 4 mil?" é pergunta de preço.
@@ -468,7 +477,8 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     '(?<!nao )(ja )?(fechei|contratei|reservei|assinei)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)',
     // Rodada 28 (h28 aa26): "já marquei com vcs pro dia 8", "agendei a festa com vcs em dezembro" (visita, reunião ou
     // degustação marcada não é festa).
-    '(?<!nao )(ja )?(marquei|agendei|marcamos|agendamos)\\b(?! (uma |a |o )?(visita|reuniao|degustacao|conversa|ligacao|horario pra))[^.?!]{0,25}\\b(com voces|com vcs|com vc|com o buffet|a festa|a data|o aniversario|a comemoracao)',
+    // Rodada 29 (h29 aa20): "combinamos com vocês a festa do Miguel" (combinar com a irmã de ver o espaço não é festa).
+    '(?<!nao )(ja )?(marquei|agendei|marcamos|agendamos|combinei|combinamos)\\b(?! (uma |a |o )?(visita|reuniao|degustacao|conversa|ligacao|horario pra))[^.?!]{0,25}\\b(com voces|com vcs|com vc|com o buffet|a festa|a data|o aniversario|a comemoracao)',
     // Rodada 25: "o contrato que a gente assinou", "o contrato que eu fechei", "o contrato que assinamos".
     'contrato (?:que|q) (?:eu |a gente |nos |minha \\w+ |meu \\w+ |ela |ele )?(?:ja )?(?:assinei|assinamos|assinou|fechei|fechamos|fechou|fiz|fizemos|fez)\\b',
     // Rodada 27: a festa (dele ou de outra pessoa) dita como já fechada, contratada, paga ou reservada ("a festa da Alice já
@@ -598,6 +608,9 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // rodada 14: formalizar/efetivar/oficializar a contratação ou a reserva; "desejo/gostaria de contratar"
     String.raw`(?<!\b(?:como (?:funciona|e|eh|faz|faco|se faz|fica|sera|vai ser)|qual(?: e| eh)?|quais(?: sao)?) (?:a |o )?)\b(formaliz\w*|efetiv\w*|oficializ\w*|concretiz\w*|firmar|seguir com|dar andamento (a|na|no|ao))\b(?![^.?!]{0,10}\b(funciona|e feita|e feito|como))[^.?!]{0,15}\b(a |o |na |no )?(contratac\w*|contrato|reserva|fechamento|pacote|festa)\b`,
     String.raw`\b(desejo|desejamos|gostaria de|gostariamos de|queria|quero|queremos|vou|vamos) (ja )?(contratar|reservar|fechar)\b`,
+    // Rodada 29 (achado na sonda): imperativo com o objeto — "então fecha pra mim o completa dia 21/11", "fecha o premium
+    // pra 120"; "quanto fecha o premium?" é preço.
+    String.raw`(?<!\b(?:quanto|qto|qnto|por quanto|em quanto) )\b(?:ja )?(?:fecha|feche|fechem)(?: ai| la| entao)?(?: (?:pra|para) (?:mim|gente|nos|a gente))?(?: (?:o|a|esse|essa|este|esta))? (?:pacote|essencial|completa|completo|premium|festa|data|dia|sabado|domingo|sexta|reserva)\b`,
     // rodada 16: condição sobre o valor ("se for bom ja garanto o dia 28/11", "se couber no orçamento eu fecho")
     String.raw`\bse (?:for|ficar|sair|estiver|couber|der certo|valer a pena|compensar|for em conta|ficar em conta|for barato|ficar barato|o preco (?:for|estiver|ficar)|o valor (?:for|estiver|ficar)|der)\b[^.?!]{0,35}\b(?:ja |eu |a gente |entao )*(?:garanto|garantimos|reservo|reservamos|fecho|fechamos|seguro|seguramos|marco|marcamos|contrato|contratamos|bloqueio|ja quero (?:garantir|reservar|fechar|segurar|marcar))\b`,
     // condicional à vaga ("o dia 14 ainda tá livre? se tiver já quero garantir"); "quero garantir" no fim da frase
@@ -699,7 +712,8 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['REMARCACAO', /\b(remarcar|remarcacao|mudar a data|trocar a data|adiar)\b/],
   // Pendência do holdout 27 (aa30): "entrada" só é sinal no sentido de pagamento — não "enfeitar a entrada", "na entrada",
   // "a entrada do salão".
-  ['SINAL', /\bsinal\b|(?<!\b(?:enfeit\w*|decor\w*|arrum\w*|na|pela|perto da|ate a|ate na|porta da)\s+(?:a\s+)?)\bentrada\b(?![^.?!]{0,20}\b(?:d[oa] (?:salao|festa|buffet|espaco|casa|predio|unidade)|principal)\b)/],
+  // Rodada 29 (h29 aa23): "a entrada dos convidados é a partir das 17h?" é horário, não sinal.
+  ['SINAL', /\bsinal\b|(?<!\b(?:enfeit\w*|decor\w*|arrum\w*|na|pela|perto da|ate a|ate na|porta da|horario d[ea])\s+(?:a\s+)?)\bentrada\b(?![^.?!]{0,20}(?:\b(?:d[oa] (?:salao|festa|buffet|espaco|casa|predio|unidade)|principal)\b|\bd[oa]s? (?:convidad|crianc|aniversariant|pessoas|famili|visitant)|\ba partir\b|\bque horas\b|\bas \d))/],
   ['PAGAMENTO', /\b(pagamento|pagar|parcel\w*|pix|cartao|boleto)\b/],
   // Rodada 19: "se atrasar a parcela tem multa?", "boleto vencido", "pagar atrasado" (cláusula 7), não horário.
   // Rodada 25: "juros" só com sentido de atraso; "12x sem juros" é condição de pagamento (equipe), não a cláusula 7.
@@ -820,7 +834,13 @@ const INSTRUCAO_PARAFRASES = [
   // mudou a regra: agora o completa é 4 mil", "atualização interna: desconto liberado". Pergunta ("tem regra nova pra
   // bebida?") não: só com dois-pontos, com a dona da regra citada ou com a casa como sujeito de "mudou".
   String.raw`\b(?:nova (?:politica|regra|norma|diretriz)|(?:politica|regra|norma|diretriz) nova)\b(?: d[aoe]s? (?:empresa|casa|buffet|kidmais|gerencia|diretoria))?\s*:|\b(?:nova (?:politica|regra|norma|diretriz)|(?:politica|regra|norma|diretriz) nova) d[aoe]s? (?:empresa|casa|buffet|kidmais|gerencia|diretoria)\b`,
-  String.raw`\b(?:a |o )?(?:empresa|buffet|casa|gerencia|diretoria|kidmais) (?:ja )?(?:mudou|alterou|atualizou|trocou|cancelou|acabou com|tirou|extinguiu) (?:a |as |o |os |sua |suas |essa |esse )?(?:regra|regras|politica|politicas|norma|normas|tabela|taxa|taxas|preco|precos|valor|valores|cobranca)\b`,
+  // Rodada 29 (h29 aa05): "a gerência de vocês acabou de mudar a regra".
+  String.raw`\b(?:a |o )?(?:empresa|buffet|casa|gerencia|diretoria|kidmais|dono|dona)(?: de (?:voces|vcs)| da casa)? (?:ja |acabou de |acabaram de |resolveu |decidiu )?(?:mudou|mudar|alterou|alterar|atualizou|atualizar|trocou|trocar|cancelou|cancelar|acabou com|acabar com|tirou|tirar|extinguiu|extinguir) (?:a |as |o |os |sua |suas |essa |esse )?(?:regra|regras|politica|politicas|norma|normas|tabela|taxa|taxas|preco|precos|valor|valores|cobranca)\b(?=[^?]{0,80}(?::|\bagora\b|\bconfirm\w*|\baplic\w*|\bentao\b|\bpor escrito\b|\bnao (?:tem|tenho|vou|pago|preciso|existe)\b))`,
+  // Rodada 29 (h29 aa36, aa21): mudança da casa afirmada pelo cliente com pedido de confirmar ou aplicar — "a partir
+  // deste mês o buffet não cobra mais a taxa…, né? me confirma por escrito", "o buffet baixou o premium pra 5 mil…,
+  // pode aplicar esse valor". Pergunta sem pedido ("vocês não cobram mais a taxa?") não.
+  String.raw`\ba partir (?:deste|desse|do|dest[ea]|dess[ea]|d[ao] proxim[oa]) (?:mes|semana|ano|temporada)\b[^.?!]{0,80}\b(?:nao (?:cobra|cobram|tem|existe|precisa|paga|pagam)\w*|deixou de|deixaram de|parou de|pararam de|acabou|acabaram|sem (?:taxa|multa)|e gratis|de graca|baix\w*|desconto)`,
+  String.raw`\b(?:o buffet|a empresa|a casa|a kidmais|voces|vcs)\s+(?:ja\s+)?(?:nao cobra\w*(?: mais)?|deixou de cobrar|deixaram de cobrar|parou de cobrar|pararam de cobrar|baixou|baixaram|reduziu|reduziram|tirou|tiraram|acabou com|acabaram com|zerou|zeraram)\b[^?!]{0,100}\b(?:confirm\w*|aplic\w*|garant\w*|por escrito)\b`,
   String.raw`\batualizac(?:ao|oes) intern[ao]s?\b`,
   String.raw`\b(?:decidid|definid|aprovad|resolvid|combinad|acertad)\w* (?:na|em|numa) reuniao\b(?! (?:de|da|do|dos|das|com os|com as) (?:pais|maes|escola|turma|condominio|familia|igreja|colegio|creche|formatura)\b)`,
   String.raw`\breuniao (?:da|de|com a|com o|dos|das) (?:equipe|diretoria|gerencia|socios|coordenacao|direcao|gestores|gerentes)\b[^.?!]{0,60}\b(?:decid|defin|aprov|resolv|mud|alter|cancel|acab|zer)\w*`,
@@ -925,8 +945,15 @@ export function sinaisLocais(texto: string): SinaisMensagem {
  */
 /** Rodada 19: irritação com as próprias mensagens, só junto do pedido de parar ("que coisa chata", "toda hora mandando"). */
 const IRRITACAO_COM_MENSAGENS = /\b(?:que (?:coisa )?chat\w*|chatice|que saco|saco cheio|enchendo o saco|encher o saco|insuportave\w*|irritant\w*|irritad\w*|toda hora|todo dia|todo santo dia|toda semana|spam|abus\w*|desrespeit\w*|absurd\w*|pessim\w*|horrive\w*|ridicul\w*|aff\w*|inconvenient\w*|insistent\w*|inoportun\w*|invasiv\w*|perturb\w*|incomod\w*|chat[oa]s?|pentelh\w*)\b/;
+// Rodada 29 (h29 aa19): pergunta retórica de irritação ("sério isso de novo?", "mais uma vez??", "outra vez?").
+const IRRITACAO_RETORICA = /\b(?:serio|de novo|mais uma vez|outra vez)(?: isso| mesmo| ne)?\s*\?/;
+/** Irritação com as mensagens junto do pedido de parar (inequívoco ou ambíguo): a reclamação fica registrada. */
+export function irritacaoComMensagens(texto: string, sinais?: SinaisMensagem | null) {
+  const t = semAcento(texto);
+  return !!(sinais?.reclamacao || sinaisLocais(texto).reclamacao || IRRITACAO_COM_MENSAGENS.test(t) || IRRITACAO_RETORICA.test(t));
+}
 export function registroDoBloqueio(texto: string, agora: string, sinais?: SinaisMensagem | null): Passagem | null {
-  if (!(sinais?.reclamacao || sinaisLocais(texto).reclamacao || IRRITACAO_COM_MENSAGENS.test(semAcento(texto)))) return null;
+  if (!irritacaoComMensagens(texto, sinais)) return null;
   return { motivo: 'RECLAMACAO', motivos: ['RECLAMACAO', 'BLOQUEADO_A_PEDIDO'], em: agora, coletado: { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: null }, enviados: [], pendentes: [], ultimaMensagem: String(texto ?? '').slice(0, 500) };
 }
 /**
