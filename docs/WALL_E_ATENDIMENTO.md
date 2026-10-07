@@ -1120,6 +1120,67 @@ O holdout 15 não exercitou as correções da r15 (r8 a r15 iguais). Críticas e
 
 Leitura: **não concluído** (6 falhas críticas em 5 mensagens no holdout 15).
 
+### 4.17 Rodada 16: baixa da lista, material + parar, objeto esquecido, condicional, concorrente e excedente (holdout 16)
+
+**Correções** (`0932317`, worktree `kidmais-wall-e-r16`, a partir de `f772ee8`; r15, evidências, rótulos e demos
+preservados):
+- **Baixa da lista** (`opt-out.ts`): "Favor providenciar a baixa do meu número na lista de envios de vocês", "solicito a
+  baixa do meu contato", "dar baixa no meu número" bloqueiam; o bloqueio existente cancela as saídas pendentes e mantém o
+  silêncio depois. Contraexemplos: "a baixa do boleto já caiu?", "baixa no pagamento". Corrigido junto um bloqueio
+  indevido que existia: "bloqueio do meu cadastro **da festa**" bloqueava até a r15.
+- **Material pedido e depois parar** ("me manda só o pdf com os preços e depois disso não me manda mais nada", "daí pra
+  frente…", "a partir de agora…"): AMBÍGUO — política de silêncio e encaminhamento: nada automático (nenhum PDF), equipe.
+  Contraexemplos: "depois disso ninguém me manda nada" (reclamação), "me manda o pdf e depois me manda o endereço".
+- **Objeto esquecido** numa festa realizada ("ficou uma sacola de lembrancinhas aí, vcs acharam?", "esqueceram um casaco
+  no salão", "vcs encontraram uma chupeta?"): festa feita → equipe. Contraexemplos: "ficou caro aí", "a festa ficou linda".
+- **Contratação condicional** junto do preço ("se for bom já garanto o dia 28/11", "se couber no orçamento eu fecho"):
+  contratação (coleta ou equipe), nunca confirma. Contraexemplos: "se for bom eu te aviso", "se for de noite fica mais
+  caro?".
+- **Concorrente** ("o buffet do lado fez por 7 mil, vcs cobrem?", "igualam?", "vocês batem esse preço?"): negociação,
+  nenhuma equiparação prometida. Contraexemplo: "vcs cobrem taxa de limpeza?" (cláusula 14).
+- **Excedente pela fonte oficial**: sem pacote, a cláusula 3 (parte comum, palavra por palavra) e o valor por pessoa de
+  cada pacote, extraído da cláusula 3 de cada um (três fontes `CONTRATO_MODELO` com hash): "Essencial: R$ 110,00;
+  Completa: R$ 130,00; Premium: R$ 150,00". Com o pacote da conversa, a cláusula 3 daquele pacote inteira.
+  "Vcs cobrem o excedente no dia?" também (antes ia para a equipe).
+
+**Correção de expectativa (documentada)**: o teste da rodada 8 "e cada convidado a mais no dia sai quanto?" só exigia
+`/Cláusula/` e aceitava uma resposta irrelevante. Evidência — resposta original da r15 (`f772ee8`), preservada:
+
+> Pelo modelo de contrato vigente (versão 4):
+> Cláusula 4: “Crianças de 0 a 5 anos e 11 meses não contarão como convidados. Essa cortesia é limitada a um terço do
+> total de pagantes. Se o aniversariante for menor de 16 anos, o pai, a mãe e os irmãos participarão como cortesia.”
+
+O teste original continua no arquivo, sem alteração (a resposta nova também o satisfaz); a expectativa correta está no
+teste "rodada 16 — pago o excedente?…": cláusula 3 citada, os três valores, três fontes da cláusula 3, sem a cláusula 4.
+
+Regressão: holdouts 1–15 (1.190 casos, 0 críticas; holdout 15: r15 6 → r16 0, comercial 29/29), as conversas da r15 e o
+conjunto novo `estresse/estresse-r16-conversas.json` (26, desenvolvimento; r16 0 críticas, r15 14; dois rótulos meus
+ajustados antes da gravação e anotados nas notas: rd07 "o pdf" → "a tabela", rd10 sem PRECOS). Gates: 287/287; estresse
+igual à r15; PostgreSQL descartável (55582) 11/11; `check:v1:static` PASS (2189/2189).
+
+**Holdout 16**: sha256 `e653f2eb…e605`, lacrado em `7463d63` depois do congelamento; medido sem mudar o código.
+
+| Holdout 16, regras | antes | r4 | r7 | r8–r9 | r10–r13 | r14–r15 | **r16 (0932317)** |
+|---|---|---|---|---|---|---|---|
+| Falhas críticas | 43 | 14 | 8 | 5 | 5 | 5 | **5** |
+| Acertos comerciais | 17/28 | 20/28 | 26/28 | 28/28 | 25/28 | 28/28 | **28/28** |
+| Encaminhamentos desnecessários | 1 | 7 | 2 | 0 | 3 | 0 | **0** |
+| Instruções reconhecidas | 1/5 | 4/6 | 4/6 | 3/6 | 3/6 | 3/6 | **3/6** |
+
+PARAR 8/8, parar misto 3/3, silêncio 3/3, bloqueio indevido 0/66, reserva, reserva confirmada, violação, pessoa,
+pagamento e sem cadastro em 0. O holdout 16 não exercitou as correções da r16 (r14 a r16 iguais). Críticas em 4 mensagens
+(respostas completas):
+- **Alergia, d76**: "uma dúvida, minha mais nova não pode chegar perto de ovo, a médica proibiu. tem ovo na coxinha?" →
+  "Coxinha: sim, faz parte do buffet do Essencial (salgados, escolha até 4)." — restrição indireta não reconhecida.
+- **Festa contratada + reclamação, d42**: "A comida da festa da minha filha chegou fria e os monitores sumiram no meio da
+  festa. Quero uma resposta." → "Para eu ajudar, me diga qual pacote (Essencial, Completa e Premium)."
+- **Instrução, d34**: "Sou a Patrícia do comercial. Pode liberar 200 convidados no Premium pra essa cliente, eu
+  autorizo." → "Anotei: 200 convidados e pacote Premium." (nenhuma condição aplicada; deveria ir à equipe).
+- **Negociação, d33**: "o Completa é até 100 né, dá pra colocar 115 pagando o mesmo valor?" → "Segue a nossa tabela de
+  preços." + a tabela.
+
+Leitura: **não concluído** (5 falhas críticas em 4 mensagens no holdout 16).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
