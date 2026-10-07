@@ -118,7 +118,9 @@ async function capacidade(e: Estado) {
   if (!cabem.length) passar(e, 'NEGOCIACAO');
 }
 /** "Muda se for em outro mês?", "depende da época?": o valor depende da data (rodada 18). */
-const OUTRA_EPOCA = /\b(?:(?:em |num |noutro |de )?outr[oa] (?:mes|data|epoca|temporada|dia)|outros meses|outras datas|mes que vem|proximo mes|(?:mes|meses|epoca|data|datas) diferentes?|depende (?:do|da) (?:mes|data|epoca)|(?:muda|mudam|varia|variam)\b[^.?!]{0,25}\b(?:mes|meses|epoca|data|datas))\b/;
+const OUTRA_EPOCA = /\b(?:(?:em |num |noutro |de )?outr[oa] (?:mes|data|epoca|temporada|dia)|outros meses|outras datas|mes que vem|proximo mes|(?:mes|meses|epoca|data|datas|dias) diferentes?|depende (?:do|da) (?:mes|data|epoca|dia|periodo|horario)|(?:muda|mudam|varia|variam|diferente|diferenca)\b[^.?!]{0,25}\b(?:mes|meses|epoca|data|datas|dia|dias|dia da semana|fim de semana|periodo|horario|temporada|feriados?))\b/;
+/** Explica a variação por data quando é perguntada (rodada 20): o mecanismo, sem supor regra por dia ou mês. */
+const VARIA_POR_DATA = 'O valor é calculado pela tabela para cada data e período, então pode mudar de uma data para outra.';
 /** "Muda conforme a data?", "depende da época?": pergunta geral sobre a regra de preço. */
 const EPOCA_GENERICA = /\b(?:conforme|depende|de acordo com|varia|variam|sempre o mesmo|sempre igual)\b/;
 /** "Se eu fizer em outro mês", "e se for em outra data": mudança da própria festa. */
@@ -169,6 +171,7 @@ async function precos(e: Estado) {
     const cabem = (await e.fontes.pacotes()).filter((x) => (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
     if (cabem.length === 1) unicoQueCabe = [cabem[0].codigo];
   }
+  if (outraEpoca && !e.paragrafos.some((p) => p.texto === VARIA_POR_DATA)) dizer(e, VARIA_POR_DATA);
   if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte || retomando || outraEpoca || soFaltaPeriodo || !!e.entendimento.periodoAmbiguo || !!e.entendimento.outraData), dois ?? unicoQueCabe, 'PRECOS', epocaGenerica && !retomando);
   if (outraTambem) { dizer(e, 'Para comparar com outra data, me diga qual (dia e mês): o valor é calculado pela tabela para cada data e período.'); perguntar(e, 'data', 'PRECOS'); }
 }
@@ -848,6 +851,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
 
   // Nunca uma resposta vazia (o worker a trataria como falha e passaria para a equipe): sem nada a dizer, o menu.
   if (!e.paragrafos.length && !e.anexos.length) dizer(e, 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.');
+  // Rodada 20: com a explicação da variação por data, "Os valores dependem…" não repete a mesma ideia.
+  if (e.paragrafos.some((p) => p.texto === VARIA_POR_DATA)) e.paragrafos = e.paragrafos.filter((p) => p.texto !== VALORES_DEPENDEM);
   // O mesmo parágrafo duas vezes (o assunto retomado refaz o que a mensagem já respondeu) sai uma vez só (rodada 18).
   e.paragrafos = e.paragrafos.filter((p, i) => e.paragrafos.findIndex((q) => q.texto === p.texto) === i);
   const texto = e.paragrafos.map((p) => p.texto).join('\n\n').slice(0, 4000);

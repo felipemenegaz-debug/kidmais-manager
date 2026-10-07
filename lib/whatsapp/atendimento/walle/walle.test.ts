@@ -1266,7 +1266,8 @@ test('rodada 18 — outro mês sem data pede a data (e o período); com data na 
     assert.equal(r.contexto.pendente?.para, 'PRECOS', t);
     // Pergunta geral: responde que depende e convida a dizer a data; mudança da própria festa: a data é pedida.
     assert.equal(!!r.contexto.pendente?.opcional, convite, t);
-    assert.match(texto(r), /Os valores dependem do pacote, da data, do período e do número de convidados\./, t);
+    // Rodada 20: a explicação da variação por data substitui "Os valores dependem…" (expectativa antiga desta linha).
+    assert.match(texto(r), /O valor é calculado pela tabela para cada data e período, então pode mudar de uma data para outra\./, t);
     assert.equal(r.passagem, null, t);
     assert.doesNotMatch(texto(r), /mais caro|mais barato|muda sim|não muda/i, `${t}: nenhuma regra por mês suposta`);
   }
@@ -1433,4 +1434,55 @@ test('rodada 19 — "abre uma exceção?" não é horário; sem tabela, lista de
   assert.match(texto((await conversa(['qual a diferença entre os pacotes?'])).ultima), /Nossos pacotes:/);
   const contrato = (await conversa(['a festa da minha irmã aí é dia 15 de novembro né? qual horário ficou?'])).ultima;
   assert.doesNotMatch(texto(contrato), /parte da sua mensagem/);
+});
+// ---------------------------------------------------------------- rodada 20
+test('rodada 20 — pedido de reserva educado, por aceite ou "deixa reservado": contratação, nunca reserva confirmada; contexto herdado completa os dados', async () => {
+  const sem = (r: ResultadoWallE) => assert.doesNotMatch(texto(r), /(?<!n[aã]o )(est[aá]|ficou|foi) (reservad|confirmad|garantid)/i);
+  const a = (await conversa(['fechado! pode garantir o premium pra 130 pessoas no dia doze de dezembro no almoço'])).ultima;
+  assert.equal(a.passagem?.motivo, 'CONTRATACAO'); sem(a);
+  // Contexto herdado: o aceite sozinho segue com data, período, convidados e pacote já ditos.
+  for (const aceite of ['fechado! pode garantir', 'fechou, segura pra mim', 'beleza, pode fechar', 'ok, reserva pra mim']) {
+    const r = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', aceite])).ultima;
+    assert.equal(r.passagem?.motivo, 'CONTRATACAO', aceite);
+    assert.match(texto(r), /Anotei: 21\/11\/2026, noite \(17h às 21h\), 80 convidados e pacote Completa/, aceite);
+    sem(r);
+  }
+  const deixa = (await conversa(['deixa o dia 28/11 reservado pra mim'])).ultima;
+  assert.equal(deixa.contexto.pendente?.para ?? deixa.passagem?.motivo, deixa.passagem ? 'CONTRATACAO' : 'CONTRATAR');
+  // Contraexemplos: garantia de ingrediente, dúvida de prazo, consulta de agenda com "ainda".
+  assert.ok(!entenderPorRegras('pode garantir que não tem amendoim na coxinha?', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  assert.ok(!entenderPorRegras('pode reservar com quanto tempo de antecedência?', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  assert.ok(!entenderPorRegras('dá pra reservar ainda? queria ver se tem data livre', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+});
+
+test('rodada 20 — vários assuntos: endereço + reserva responde os dois; festa realizada + valor/saldo vai à equipe sem orçamento', async () => {
+  const r = (await conversa(['qual o endereço de águas claras? e já deixa o dia 28/11 reservado pra mim'])).ultima;
+  assert.match(texto(r), /maps\.example\.test\/aguas-claras/);
+  assert.equal(r.contexto.pendente?.para, 'CONTRATAR');
+  assert.doesNotMatch(texto(r), /(est[aá]|ficou) reservad/);
+  // Reserva herdada: o endereço na mensagem seguinte não apaga a contratação.
+  const h = (await conversa(['tem vaga dia 28/11 a noite?', 'qual o endereço de águas claras? e já deixa reservado pra mim'])).ultima;
+  assert.match(texto(h), /aguas-claras/);
+  assert.equal(h.contexto.pendente?.para, 'CONTRATAR');
+  for (const t of ['fizemos a festa aí em setembro, queria saber o valor final que ficou e se sobrou algum saldo', 'a festa do meu filho foi sábado passado, quanto ficou no final?', 'minha festa já passou, ficou faltando pagar alguma coisa?']) {
+    const x = (await conversa([t])).ultima;
+    assert.ok(x.passagem?.motivos.includes('CONTRATO_PROPRIO') || x.passagem?.motivos.includes('PAGAMENTO'), t);
+    assert.doesNotMatch(texto(x), /Os valores dependem|Para continuar|R\$/, t);
+  }
+  // Contraexemplo: elogio da festa passada e pedido de outra festa é orçamento novo.
+  assert.ok(!entenderPorRegras('a festa foi ótima! quanto fica pra fazer outra em dezembro pra 50?', catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'));
+});
+
+test('rodada 20 — endereço sem pergunta de pacote; variação do preço por data explicada quando perguntada', async () => {
+  for (const t of ['boa tarde, onde fica o buffet de vocês?', 'o buffet de vcs fica onde?', 'onde fica o buffet?']) {
+    const r = (await conversa([t])).ultima;
+    assert.deepEqual(r.contexto.pendente?.campos, ['unidade'], t);
+    assert.doesNotMatch(texto(r), /qual pacote/, t);
+  }
+  assert.match(texto((await conversa(['o que vem no buffet de vocês?'])).ultima), /qual pacote/, 'cardápio continua pedindo o pacote');
+  for (const t of ['o valor muda conforme o dia da festa?', 'o preço varia de acordo com o dia da semana?', 'depende da data o valor?']) {
+    const r = (await conversa([t])).ultima;
+    assert.match(texto(r), /O valor é calculado pela tabela para cada data e período, então pode mudar de uma data para outra\./, t);
+    assert.doesNotMatch(texto(r), /mais caro|mais barato|Os valores dependem/, t);
+  }
 });

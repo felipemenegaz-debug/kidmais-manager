@@ -471,7 +471,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['LOCALIZACAO', /\b((?:tem|tem uma|existe|possuem|possui) (?:alguma )?unidades? (?:em|no|na|nos|nas|perto|proxim\w*|la)|(?:voces|vcs|o buffet) (?:ficam|fica|estao|esta|atendem) (?:em|no|na|nas|nos) [a-z]+|endereco|(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem|onde fica|onde (voces|vcs|vc|voce|ces|ceis) (ficam|fica|estao|esta|sao)|onde e a|onde e o|onde e\b|localizacao|como chego|como chegar|mapa|maps|fica onde|ficam onde|(ficam|fica|estao|esta) (em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua)|(em |no |na )?(qual|que) (bairro|regiao|cidade|quadra|setor|rua) (voces |vcs |o buffet |o salao |a unidade )?(ficam|fica|estao|esta)|(voces|vcs) sao de onde|(pra|para) chegar (ai|la|no buffet|no salao|ate voces|ate vcs))\b/],
   // "Ainda tá livre ou já tá tomado?": data, dia ou horário ocupado (com a data por perto; "tô ocupado" não é agenda, e
   // "o dia da minha festa já tá ocupado?" é festa marcada).
-  ['DISPONIBILIDADE', /\b(da pra fazer (no |o |em )?(dia|sabado|domingo|\d)|disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|livres?|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data)|(?<!\b(?:minha|nossa|meu|nosso)\b[^.?!]{0,30})(dia|data|sabado|domingo|sexta|feriado|horario|turno|\d{1,2})\b(?![^.?!]{0,30}\b(?:minha|nossa|meu|nosso)\b)[^.?!]{0,30}\b(ja )?(ta|esta|estao|tao|foi|foram|estiver) (tomad|ocupad|lotad|preenchid)\w*|(tomad|ocupad|lotad|preenchid)\w* (o|a|esse|essa|este|esta) (dia|data|sabado|domingo|horario))\b/],
+  ['DISPONIBILIDADE', /\b(da pra fazer (no |o |em )?(dia|sabado|domingo|\d)|disponivel|disponiveis|disponibilidade|tem data|tem vaga|data livre|livre n[oa]|(?<!\b(?:me|nos|deus me) )livres?(?! de\b)|vago|agenda|esta livre|tem horario|vagas?|tem (o )?dia \d+|ainda tem (o )?(dia|sabado|domingo|a data)|(?<!\b(?:minha|nossa|meu|nosso)\b[^.?!]{0,30})(dia|data|sabado|domingo|sexta|feriado|horario|turno|\d{1,2})\b(?![^.?!]{0,30}\b(?:minha|nossa|meu|nosso)\b)[^.?!]{0,30}\b(ja )?(ta|esta|estao|tao|foi|foram|estiver) (tomad|ocupad|lotad|preenchid)\w*|(tomad|ocupad|lotad|preenchid)\w* (o|a|esse|essa|este|esta) (dia|data|sabado|domingo|horario))\b/],
   // "Serve pra 90?", "e pra 90 serve?": a faixa de convidados do pacote.
   ['PACOTES', /\b((?:e|eh|sao|tem|vai ser|sera|dura|duram) (?:de )?(?:\d+|uma|duas|tres|quatro|cinco|seis) horas|dura\w* (?:mais|menos)|(?:vai|vao) ate \d+ (?:pessoas|convidados)|pacotes?|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|quantas pessoas|quantos convidados|ate quantos|ate quantas|capacidade|quantas horas|duracao|(quanto|qnto|qto|qnt) tempo (dura|duram|de festa|vai durar)|(dura|duram|vai durar) (quanto|qnto|qto) tempo|dura quanto|(e|eh|sao) de \d+ horas|diferenca (entre|dele|dela|desse|dessa|deste|desta|d[oa]s?|pr[oa]|com|de um)|compar(ar|e|acao)|qual (o )?melhor|opcoes de festa|o que muda|oq muda|oque muda|qual (compensa|vale (mais )?a pena|e melhor|seria melhor)|(voces|vcs) (recomendam|indicam|sugerem)|recomenda\w* (pra|para)|qual pacote|diferenca d[oa]|compensa (pagar )?mais|dura\w* (ate )?(\d+|uma|duas|tres|quatro|cinco|seis) horas|(fazem|faz|realizam|realiza|atendem|atende)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (ate )?\S+ (pessoas|convidados|criancas)|serve(m)? (pra|para) (ate )?(\d+|quantas|quantos)(?! ?(h\b|hrs?\b|horas|anos|dias|reais|mil))|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem|atende|atendem))\b/],
   // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio; "se o buffet não puder fazer a
@@ -487,6 +487,11 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
   ['CONTRATAR', new RegExp([
+    // rodada 20: pedido educado com qualquer objeto ou sozinho no fim ("pode garantir o premium pra 130", "fechado! pode
+    // garantir"), e "deixa (o dia 28) reservado"; garantia de algo ("garantir que") e antecedência não
+    String.raw`\b(?:pode|podem|poderia|poderiam|ja pode)(?: ja)? (?:garantir|segurar|bloquear|separar|fechar|marcar)\b(?! (?:que|q|se|com (?:quanto|qnto|qto)|quantos|quantas)\b)(?![^.?!]{0,30}\b(?:antecedencia|visita\w*|degustac\w*|reuniao)\b)`,
+    String.raw`(?:^|[.!?,] *)(?:(?:fechado|fechou|fechamos|combinado|bora|beleza|blz|perfeito|otimo|show|top|ok|pode ser|entao|ta bom|ta)[!.,]* *)*(?:ja )?(?:garante|garanta|garantam|segura|segure|segurem|reserva|reserve|reservem|fecha|feche|fechem)(?: (?:ai|la|pra mim|para mim|pra gente|pra nos|entao|isso|essa data|esse dia|tudo|por favor|pfv|pf))* *[.!]* *$`,
+    String.raw`\b(?:deixa|deixe|deixem|deixar)\b(?: (?:ja|ai|la|o|a|os|as|esse|essa|este|esta|dia|data|sabado|domingo|sexta|feriado|horario|\d{1,2}(?:[/.-]\d{1,2})?|de|[a-z]+)){0,5} (?:reservad\w*|garantid\w*|bloquead\w*|separad\w*)\b`,
     // rodada 14: formalizar/efetivar/oficializar a contratação ou a reserva; "desejo/gostaria de contratar"
     String.raw`(?<!\b(?:como (?:funciona|e|eh|faz|faco|se faz|fica|sera|vai ser)|qual(?: e| eh)?|quais(?: sao)?) (?:a |o )?)\b(formaliz\w*|efetiv\w*|oficializ\w*|concretiz\w*|firmar|seguir com|dar andamento (a|na|no|ao))\b(?![^.?!]{0,10}\b(funciona|e feita|e feito|como))[^.?!]{0,15}\b(a |o |na |no )?(contratac\w*|contrato|reserva|fechamento|pacote|festa)\b`,
     String.raw`\b(desejo|desejamos|gostaria de|gostariamos de|queria|quero|queremos|vou|vamos) (ja )?(contratar|reservar|fechar)\b`,
@@ -807,6 +812,26 @@ export function registroDoBloqueio(texto: string, agora: string, sinais?: Sinais
   if (!(sinais?.reclamacao || sinaisLocais(texto).reclamacao || IRRITACAO_COM_MENSAGENS.test(semAcento(texto)))) return null;
   return { motivo: 'RECLAMACAO', motivos: ['RECLAMACAO', 'BLOQUEADO_A_PEDIDO'], em: agora, coletado: { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: null }, enviados: [], pendentes: [], ultimaMensagem: String(texto ?? '').slice(0, 500) };
 }
+/**
+ * Rodada 20 — combinação de intenções, depois das regras de cada assunto (regras e caminho do modelo):
+ *  - festa JÁ REALIZADA com valor final, saldo, pagamento ou devolução ("fizemos a festa em setembro, quanto ficou e se
+ *    sobrou saldo?") é festa contratada: equipe, sem orçamento novo nem agenda;
+ *  - "o buffet de vocês" numa pergunta de endereço é a empresa, não o cardápio (sem pedir pacote).
+ */
+const FESTA_REALIZADA = /\b(?:fizemos|fiz|fez|fizeram|tivemos|teve|realizamos|comemoramos)\b[^.?!]{0,30}\b(?:festa|festinha|aniversario|niver|evento)\b|\b(?:festa|festinha|aniversario|niver|evento)\b[^.?!]{0,40}\b(?:foi|aconteceu|rolou|ja passou|passou|ja foi|realizad[oa])\b(?! (?:otim\w*|linda|lind\w*|maravilh\w*|perfeit\w*|incrive\w*))/;
+const CONTA_DA_FESTA = /\b(?:valor final|quanto (?:ficou|deu|saiu|custou)|ficou (?:quanto|em quanto|no final)|saldo|sobrou|sobra|falt\w* (?:pagar|acertar)|ficou faltando|restante|o resto|reembols\w*|devolu\w*|devolv\w*|estorn\w*|cobranc\w*|cobrad\w*|nota fiscal|recibo|paguei|pagamos|pagamento|em aberto|devo|devendo)\b/;
+const BUFFET_EMPRESA = /\b(?:o |esse |este |seu |o seu )?(?:buffet|bufe)(?: (?:de|da|do) (?:voces|vcs|ces|vc|voce))?\b[^.?!]{0,12}\b(?:fica|ficam|e|eh|esta|ta)\b|\b(?:onde|endereco|localizac\w*|como chego|como chegar)\b[^.?!]{0,25}\b(?:buffet|bufe)\b|\b(?:buffet|bufe) (?:de|da|do) (?:voces|vcs|ces|vc|voce)\b/;
+const PERGUNTA_DE_CARDAPIO = /\b(?:cardapio|menu|comida|comidas|salgad\w*|doces?|docinhos?|bolo|bebidas?|o que (?:vem|tem|serve|servem|inclui)|itens|servem|serve|opcoes)\b/;
+export function combinarIntencoes(intencoes: Intencao[], texto: string): Intencao[] {
+  const t = semAcento(texto);
+  let r = intencoes;
+  if (FESTA_REALIZADA.test(t) && CONTA_DA_FESTA.test(t)) {
+    r = r.filter((i) => !['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR', 'PACOTES', 'OUTRO'].includes(i.tipo));
+    if (!r.some((i) => i.tipo === 'CONTRATO_PROPRIO')) r = [{ tipo: 'CONTRATO_PROPRIO', trecho: texto.trim().slice(0, 300) }, ...r];
+  }
+  if (r.some((i) => i.tipo === 'LOCALIZACAO') && r.some((i) => i.tipo === 'CARDAPIO') && BUFFET_EMPRESA.test(t) && !PERGUNTA_DE_CARDAPIO.test(t)) r = r.filter((i) => i.tipo !== 'CARDAPIO');
+  return r;
+}
 /** Sinais de duas origens (regras locais e triagem do JEV): basta uma para valer. */
 export function juntarSinais(a?: SinaisMensagem | null, b?: SinaisMensagem | null): SinaisMensagem | undefined {
   if (!a && !b) return undefined;
@@ -1034,7 +1059,7 @@ export function cumprimentoDoCliente(texto: string) {
 // ---------------------------------------------------------------- perguntas sem fonte
 const INTERROGATIVO = /^(?:e |mas |ah |entao |ai |e ai |so que )*(?:vcs?|voces?|voce|la|ai|tem|teria|posso|pode|podem|da pra|daria|e possivel|qual|quais|como|onde|quando|quanto|quantos|quantas|aceita\w*|faz|fazem|existe|rola|permite\w*|o que|oq|que|consigo|consegue|conseguem)\b/;
 /** "Que semana corrida", "que demora": exclamação, não pergunta (sem "?"). */
-const EXCLAMACAO = /^(?:e |mas |ah |entao |ai )*que (?!horas|dia|data|pacote|valor|tema|tipo|salgad|unidade|horario)/;
+const EXCLAMACAO = /^(?:e |mas |ah |entao |ai )*que (?!horas|dia|data|pacote|valor|tema|tipo|salgad|unidade|horario)|^(?:e |mas |ah |entao |ai )*que (?:dia|semana|mes|ano|tarde|noite|manha|correria|loucura) (?:cansativ\w*|corrid\w*|dificil|puxad\w*|lind\w*|otim\w*|bom|boa|pesad\w*|chat\w*|long[oa]|quente|frio|feliz|incrivel|horrivel|pessim\w*|tens[oa]|agitad\w*|maravilhos\w*|abencoad\w*)\b/; // rodada 20: "que dia cansativo" é desabafo
 /** Pedido de informação sem "?" ("Prezados, gostaria de saber se o espaço tem acessibilidade"). */
 const PEDIDO_DE_INFORMACAO = /\b(gostaria de saber|queria saber|quero saber|preciso saber|gostaria de informac\w*|poderiam? (me )?informar|sabe(m)? (me )?dizer|me (informe|informem|digam))\b/;
 /** Trechos da mensagem que são perguntas (terminam em "?" ou começam como pergunta). */
@@ -1162,8 +1187,11 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
       const ini = Math.max(...['.', '!', '?', '\n'].map((p) => antes.lastIndexOf(p))) + 1;
       const fim = tc.slice(m.index).search(/[.!?\n]/);
       const frase = tc.slice(ini, fim < 0 ? tc.length : m.index! + fim + 1);
+      // Rodada 20: "pode reservar com quanto tempo de antecedência?" é dúvida de prazo, não pedido de reserva.
+      if (/\b(?:antecedencia|quanto tempo antes|quantos dias antes)\b/.test(frase)) return 'HIPOTESE';
       const possivel = /^(?:tem|teria|da|daria|consegue|conseguem|conseguiria|consigo|conseguimos|pode|podem|poderia|poderiam|posso|podemos)\b/.test(m[0]);
-      if (possivel && (agenda.test(frase) || (/\bainda\s+$/.test(antes) && /\?$/.test(frase)))) return 'AGENDA';
+      // Rodada 20: "dá pra reservar ainda?" (o "ainda" depois do verbo) também é consulta de agenda.
+      if (possivel && (agenda.test(frase) || ((/\bainda\s+$/.test(antes) || /\bainda\b/.test(frase)) && /\?$/.test(frase)))) return 'AGENDA';
       // "Não consigo reservar pelo site" é quem quer reservar.
       if (/^(?:tem|teria|da|daria|consegue|conseguem|conseguiria|consigo|conseguimos|pode|podem|poderia|poderiam)\b/.test(m[0])) return 'PEDIDO';
       return hipotese.test(antes) || negacao.test(antes) || adiamento.test(antes) ? 'HIPOTESE' : 'PEDIDO';
@@ -1271,7 +1299,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (!intencoes.length && ehSaudacao(c)) intencoes.push({ tipo: 'SAUDACAO', trecho: texto.trim() });
   if (!intencoes.length) intencoes.push({ tipo: 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId: null });
   return {
-    intencoes: limitar(intencoes), entidades, reenviar: REENVIAR.test(t) && !NAO_REENVIAR.test(t), alergia: ALERGIA.test(t), origem: 'REGRAS',
+    intencoes: limitar(combinarIntencoes(intencoes, texto)), entidades, reenviar: REENVIAR.test(t) && !NAO_REENVIAR.test(t), alergia: ALERGIA.test(t), origem: 'REGRAS',
     // A continuação ("e num dia de semana?") é coberta pelo assunto que ela segue.
     sinais, semFonte: comSemFonteDeclarado(texto, catalogos, perguntasSemFonte(texto, catalogos, intencoes.filter((i) => i.continuacao).map((i) => i.trecho))), parar: pedidoDeParar(texto),
     itens, comparar: entidades.pacotes.length >= 1 && COMPARA.test(t), semMaterial: SEM_MATERIAL.test(t), comparaPreco, outraData, pratoSemCadastro: semCadastro,
@@ -1379,7 +1407,7 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
   // Pergunta sem fonte: só a que NEM as regras NEM uma intenção específica aceita do modelo cobrem.
   const especificas = intencoes.filter((i) => !['OUTRO', 'SAUDACAO', 'CONFIRMACAO'].includes(i.tipo) && !(i.tipo === 'CONTRATO' && i.tema === 'GERAL')).map((i) => i.trecho);
   return {
-    intencoes: limitar(intencoes),
+    intencoes: limitar(combinarIntencoes(intencoes, texto)),
     entidades: { data, turno, convidados, pacotes: pacotes.length ? [...new Set(pacotes)] : regras.entidades.pacotes, unidade, tema },
     reenviar: (bruto.reenviar && !NAO_REENVIAR.test(t)) || regras.reenviar,
     alergia: bruto.alergia || regras.alergia,
