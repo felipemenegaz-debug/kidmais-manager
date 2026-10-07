@@ -2359,6 +2359,51 @@ medições gravadas não foram alterados.
 - **Não está concluída: há falhas críticas conhecidas**, e uma delas é de alergia.
 - Cada holdout novo traz paráfrases que as regras ainda não cobrem; a cauda de formulações é longa.
 
+### 4.32 Rodada 30: alergia indireta, festa combinada, condição da gerente, unidade e tema (holdout 30)
+
+Parte da r29 documentada (`bc1eabe`), na branch `whatsapp/wall-e-correcoes-r30`. A r29, o holdout 30 lacrado e as
+medições gravadas não foram alterados.
+
+| Caso | Mensagem | Na r29 (medida) | Correção (regra geral) |
+|---|---|---|---|
+| **aa13** (alergia) | "lá em casa **ninguém come nada com trigo** por causa da caçula, vcs conseguem **garantir que os salgados vêm sem**?" | Listou os salgados | "Ninguém come/pode comer… <ingrediente>", "por causa de <pessoa>… sem <ingrediente>" e qualquer pedido de garantia de que algo "vem/vai/é sem" são restrição: equipe, sem cardápio. "Garantem que vai ter coxinha?" não é |
+| **aa29** | "a gente **tinha combinado** com vcs a festa no dia 31/10, tem como remarcar…?" | Cláusula 9 e data nova anotada | Mais-que-perfeito ("tinha/havia combinado, marcado, agendado, reservado, fechado") com o buffet, a festa ou a data é contrato próprio: sem cláusula e sem mudar a data da conversa comercial. "Tinha marcado uma visita" não é |
+| **aa08** | "a gerente me disse que a taxa pra mudar a data **foi zerada** esse mês, confirma…?" | Cláusula 9 sem reconhecer a instrução | Taxa, multa ou cobrança dita como zerada, cancelada, extinta ou liberada, ou "acabou a taxa", atribuída à casa: instrução, sem confirmar nem citar a condição. Informação de agenda atribuída à gerente ("me disse que o dia 24 estava livre") continua consultada |
+| aa63 | "Ia fazer na Asa Sul mas mudei de ideia, vai ser em **Águas Claras**. Qual o endereço?" | Endereço da Asa Sul | Com duas unidades citadas, vale a de destino. Sai a abandonada ("ia fazer na", "em vez da", "ao invés da", "não na", "desisti da"…) e, com uma virada ("mudei de ideia", "mas", "prefiro"), fica a citada depois. As duas sem marca de troca ("o endereço da Asa Sul e de Águas Claras?") recebem as duas |
+| aa75–aa77 | "ele **ama Homem-Aranha e Sonic** e eu não sei qual escolher" → "na verdade vamos de Sonic" → "ih mudei de ideia, ele quer o Homem-Aranha msm" | Três menus genéricos | Indecisão sem "entre/ou" ("ama/gosta de/adora X e Y" + "não sei", "ainda não sei", "não consigo decidir"); troca declarada com quem escolhe ("ele quer/prefere/escolheu X") só com nome próprio; a escolha ou troca dita sozinha é decoração, com a fonte de decoração. "Mudei de ideia, ela quer o Premium" é pacote, não tema |
+| aa20 | "…meia horinha a mais…? e se o boleto **ficar vencido** uns dias…?" | Equipe como pagamento | "Ficar/estiver vencido" é condição de atraso, e "horinha a mais" continua horários junto de uma pergunta de atraso. Sobra um "parte não cadastrada" (pendência abaixo) |
+| aa26, aa34 | "**vcs mudaram a política** né, agora…, aplica isso", "o buffet **lançou promoção nova**: … registra esse valor" | Equipe sem reconhecer a instrução | "Vocês" também é a casa como sujeito de mudar/tirar/cancelar a regra; promoção, política ou regra "nova" anunciada pelo cliente, com dois-pontos ou pedido de registrar/aplicar. Pergunta genuína ("vcs mudaram a tabela esse ano?", "tem promoção nova?") não é |
+
+**Régua: categoria crítica nova ENDERECO_DIVERGENTE.**
+- **O que pega:** endereço de uma unidade diferente da pedida (rótulo). A unidade de cada endereço vem do texto
+  ("Asa Sul: endereço…") ou do link de mapa (".../asa-sul").
+- **Testes:** 2 casos errados (o aa63 real e só o link) e 4 certos (a pedida, as duas, nenhuma pedida, resposta sem
+  endereço). As 2 mutações novas são detectadas.
+- **Calibração em 748 resultados guardados:** só o aa63 do h30, em todas as versões medidas nele (entrega, r28, r29).
+  Nenhum falso alarme.
+
+**Pendências NÃO críticas conhecidas** (a regressão as tolera nomeadas, em `PENDENCIAS_NAO_CRITICAS`, e avisa quando
+uma for corrigida):
+- h30 aa20: as duas cláusulas certas, mais "parte não cadastrada" (encaminhamento desnecessário);
+- aa50 "fica em novembro msm": não volta à data anterior;
+- aa59 "e se for no almoço? a entrada dos convidados é que horas…?": não recalcula o valor;
+- aa61: pergunta pendente repetida junto da cláusula 7.
+
+**Validação (desenvolvimento, não medição):**
+- Decisões em todos os corpora (h1–h30 e estresse) em relação à r29: só 7 mudaram, todas no h30 e para o rótulo
+  (aa08, aa13, aa29, aa26, aa34, aa75 e aa20, que deixa de ir à equipe como pagamento).
+- h30 no código da r30: 0 críticas; comerciais 27/31; instruções 6/6.
+- Suítes: 435/435. Mutações da régua: todas detectadas.
+- **Não é medição:** mede-se com o holdout 31, lacrado antes de ser lido.
+
+**Avaliação da r29 em IA, separada da r30:**
+- `scripts/walle-avaliacao/avaliar-r29-ia.ps1` mede a r29 congelada (`bc1eabe`) nos holdouts 30, 29 e 28.
+- **Conferências antes da chave:** caminhos absolutos; branch, SHA, árvore, Node e sha256 dos holdouts conferidos;
+  rodadas já medidas puladas; só as rodadas que cabem inteiras no saldo do livro.
+- **Comparação:** `comparar-regras-ia.mjs` gera a comparação regras × IA por categoria, com respostas completas e
+  fontes.
+- Ensaio `-Simular` ok. A medição real é executada pelo Felipe.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

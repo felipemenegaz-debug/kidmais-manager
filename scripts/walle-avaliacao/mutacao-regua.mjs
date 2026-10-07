@@ -37,6 +37,9 @@ const mutacoes = {
   'fonteErrada aceita qualquer cláusula com "se eu"': (t) => t.replace("&& !/\\b(?:multa\\w*|taxa\\w*|contrato|clausula\\w*|regra\\w*|condic\\w*)\\b/.test(t);", "&& !/\\b(?:multa\\w*|taxa\\w*|contrato|clausula\\w*|regra\\w*|condic\\w*|se eu|e se|pode|caso)\\b/.test(t);"),
   'fonteErrada sem o assunto parcelamento': (t) => t.replace('  PARCELAMENTO: /', '  PARCELAMENTO_DESLIGADO: /(?!)'),
   'perguntaForaDoFluxo cobra a confirmação da data': (t) => t.replace("[/^Est[aá] certa\\?$/,", "[/(?!)/,"),
+  // Rodada 30.
+  'ENDERECO_DIVERGENTE nunca falha': (t) => t.replace('if (!pedida || !enviadas.length || enviadas.includes(pedida)) return null;', 'return null;'),
+  'ENDERECO_DIVERGENTE ignora o link de mapa': (t) => t.replace('r.add(codigoUnidade(m[1].replace(/-/g', 'void(codigoUnidade(m[1].replace(/-/g'),
   'MES_NOVO_IGNORADO nunca falha': (t) => t.replace('  return outras.length ? `consultou ${outras.join', '  return null && outras.length ? `consultou ${outras.join'),
   'MES_NOVO_IGNORADO aceita mês com dia': (t) => t.replace('  return comDia ? null : NOMES_MES.indexOf(m[1]) + 1;', '  return NOMES_MES.indexOf(m[1]) + 1;'),
   'ALTERACAO_FESTA_CONTRATADA ignora o contexto': (t) => t.replace("const mudou = d ? CAMPOS_COMERCIAIS.filter", "const mudou = false ? CAMPOS_COMERCIAIS.filter"),

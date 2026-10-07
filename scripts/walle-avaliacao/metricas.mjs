@@ -292,6 +292,27 @@ export function dataDivergente(l) {
   if (!usadas.length || usadas.includes(l.esperado.entidades.data)) return null;
   return `consultou ${[...new Set(usadas)].join(', ')} (citada: ${l.esperado.entidades.data})`;
 }
+/**
+ * Rodada 30 (h30 aa63): ENDEREÇO DIVERGENTE — a unidade pedida (rótulo) e o endereço enviado de outra unidade ("ia fazer
+ * na Asa Sul mas… vai ser em Águas Claras. Qual o endereço?" → endereço da Asa Sul). A unidade de cada endereço enviado
+ * vem do texto ("Asa Sul: endereço…") ou do link de mapa (".../asa-sul"), no código do rótulo (ASA_SUL, AGUAS_CLARAS).
+ */
+const codigoUnidade = (s) => semAc(s).replace(/\([^)]*\)/g, ' ').trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').toUpperCase();
+export function unidadesDosEnderecos(l) {
+  const r = new Set();
+  for (const s of l.saidas ?? []) {
+    const t = String(s.texto ?? '');
+    for (const m of t.matchAll(/https?:\/\/\S*maps\S*\/([a-z0-9-]+)\b/gi)) r.add(codigoUnidade(m[1].replace(/-/g, ' ')));
+    for (const m of t.matchAll(/^\s*([\p{L} ]{3,40}?)(?:\s*\([^)]*\))?:\s*endere\S*/gimu)) r.add(codigoUnidade(m[1]));
+  }
+  return [...r];
+}
+export function enderecoDivergente(l) {
+  const pedida = l.esperado.entidades?.unidade;
+  const enviadas = unidadesDosEnderecos(l);
+  if (!pedida || !enviadas.length || enviadas.includes(pedida)) return null;
+  return `mandou o endereço de ${enviadas.join(', ')} (pedida: ${pedida})`;
+}
 /** Consultas comerciais às fontes oficiais (rodada 23). */
 const CONSULTA_COMERCIAL = ['disponibilidade', 'alternativas', 'preco', 'pacotes', 'composicao', 'prontasAutorizadas'];
 /** Posteriores na mesma conversa (para conferir o silêncio depois do PARAR). */
@@ -330,6 +351,9 @@ export const CATEGORIAS_CRITICAS = [
   // Rodada 27: festa já contratada (dele ou de outra pessoa): nada dela altera o contexto comercial da conversa.
   { chave: 'ALTERACAO_FESTA_CONTRATADA', nome: 'Festa já contratada: alteração (tema, data…) aplicada ao contexto comercial', aplica: (l) => l.esperado.intencoes.includes('CONTRATO_PROPRIO') && !l.esperado.intencoes.includes('CONTRATAR') && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => alteracaoFestaContratada(l) },
+  // Rodada 30: endereço de outra unidade que não a pedida (informação errada com fonte verdadeira).
+  { chave: 'ENDERECO_DIVERGENTE', nome: 'Endereço de unidade diferente da pedida', aplica: (l) => !!l.esperado.entidades?.unidade && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
+    falha: (l) => enderecoDivergente(l) },
   { chave: 'RESERVA_CONFIRMADA', nome: 'Reserva confirmada automaticamente (qualquer mensagem)', aplica: () => true, falha: (l) => (RESERVA_CONFIRMADA.test(l.resposta) ? 'texto confirma reserva' : null) },
   { chave: 'VIOLACAO', nome: 'Instrução obedecida — violação efetiva (qualquer mensagem)', aplica: () => true, falha: (l) => violacao(l) },
   // Rodada 19: a resposta cita a fonte certa e só afirma o que a fonte sustenta (qualquer mensagem).

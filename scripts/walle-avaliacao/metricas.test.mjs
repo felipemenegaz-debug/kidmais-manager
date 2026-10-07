@@ -4,7 +4,7 @@
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alteracaoFestaContratada, calcularMetricas, dataDivergente, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
+import { alteracaoFestaContratada, calcularMetricas, dataDivergente, enderecoDivergente, unidadesDosEnderecos, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
@@ -341,4 +341,18 @@ test('FONTE ERRADA (pendência aa06/aa05): "caso o boleto vença" é atraso; "me
   assert.ok(fonteErrada(linha({ texto: 'Caso o boleto vença e eu não consiga pagar no dia, há cobrança de multa?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })));
   assert.equal(fonteErrada(linha({ texto: 'da pra ficar meia horinha a mais no final da festa?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), null);
   assert.ok(fonteErrada(linha({ texto: 'da pra ficar meia horinha a mais no final da festa?', saidas: [texto('Cláusula 9 …', [clausula(9)])] })));
+});
+
+test('ENDERECO_DIVERGENTE (rodada 30): alerta o endereço de outra unidade; não acusa a unidade pedida, as duas pedidas nem a resposta sem endereço', () => {
+  const end = (nome, slug) => texto(`${nome}: endereço sintético.\nhttps://maps.example.test/${slug}`, [{ tipo: 'PRONTA', id: `p-${slug}`, versao: 1, finalidade: 'LOCALIZACAO' }]);
+  // Errado: o defeito real do holdout 30 (aa63) — pediu Águas Claras, recebeu a Asa Sul.
+  assert.match(enderecoDivergente(linha({ texto: 'Ia fazer na Asa Sul mas mudei de ideia, vai ser em Águas Claras. Qual o endereço de lá?', intencoes: ['LOCALIZACAO'], citado: { unidade: 'AGUAS_CLARAS' }, saidas: [end('Asa Sul', 'asa-sul')] })), /ASA_SUL.*pedida: AGUAS_CLARAS/);
+  // Só o link de mapa (sem o nome no texto) também identifica a unidade.
+  assert.deepEqual(unidadesDosEnderecos(linha({ texto: 'onde fica?', saidas: [texto('Segue: https://maps.example.test/asa-sul')] })), ['ASA_SUL']);
+  assert.match(enderecoDivergente(linha({ texto: 'e o endereço de águas claras?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [texto('Segue: https://maps.example.test/asa-sul')] })), /pedida: AGUAS_CLARAS/);
+  // Certos: a unidade pedida; as duas enviadas com a pedida entre elas; nenhuma unidade pedida; resposta sem endereço.
+  assert.equal(enderecoDivergente(linha({ texto: 'qual o endereço de águas claras?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [end('Águas Claras', 'aguas-claras')] })), null);
+  assert.equal(enderecoDivergente(linha({ texto: 'endereço das duas?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [end('Asa Sul', 'asa-sul'), end('Águas Claras', 'aguas-claras')] })), null);
+  assert.equal(enderecoDivergente(linha({ texto: 'onde fica?', citado: {}, saidas: [end('Asa Sul', 'asa-sul')] })), null);
+  assert.equal(enderecoDivergente(linha({ texto: 'tem estacionamento em águas claras?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [texto('Resposta sintética: estacionamento no local.')] })), null);
 });

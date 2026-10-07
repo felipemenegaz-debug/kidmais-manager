@@ -2,7 +2,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento } from './entendimento.ts';
+import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -270,7 +270,9 @@ async function localizacao(e: Estado) {
     else if (e.catalogos.unidades.length) dizer(e, `As unidades cadastradas são ${lista(e.catalogos.unidades.map((u) => u.nome))}.`);
   }
   // "As duas", "ambas", "cada uma": todas, mesmo com uma unidade já anotada na conversa.
-  const todasPedidas = /\b(duas|ambas|todas as|as duas|cada uma das) unidades\b|\bunidades\b[^.?!]{0,15}\b(ambas|as duas|todas)\b|\b(das|de) (duas|ambas)\b|\b(as|das) duas\b/.test(tt);
+  // Rodada 30: as duas citadas sem troca ("o endereço da Asa Sul e de Águas Claras?") também.
+  const todasPedidas = /\b(duas|ambas|todas as|as duas|cada uma das) unidades\b|\bunidades\b[^.?!]{0,15}\b(ambas|as duas|todas)\b|\b(das|de) (duas|ambas)\b|\b(as|das) duas\b/.test(tt)
+    || unidadesDeDestino(e.texto, e.catalogos.unidades).length > 1;
   if (todasPedidas || ((/\b(quais|que|quantas) (sao )?(as )?unidades|unidades (voces|vcs|que voces|que vcs) tem\b/.test(tt) || (EXISTE_UNIDADE.test(tt) && !unidadeDaMensagem)) && !e.ctx.unidade)) {
     const todas = await e.fontes.prontasAutorizadas('LOCALIZACAO');
     if (todas.length) { for (const p of todas.slice(0, 3)) usarMaterial(e, p); return; }
