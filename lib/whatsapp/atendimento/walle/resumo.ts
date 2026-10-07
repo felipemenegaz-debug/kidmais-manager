@@ -1,12 +1,12 @@
 import type { DbExecutor } from '../../../db/contracts.ts';
 import type { SessaoParaTenant } from '../../../saas/provar-tenant.ts';
 import { ambienteAtendimento } from '../configuracao.ts';
-import { acessoAtendimento, tem073 } from '../service.ts';
+import { acessoAtendimento, tem072 } from '../service.ts';
 import { lerContexto } from './contexto.ts';
 import { NOME_MOTIVO, type MotivoPassagem, type Passagem, type TipoIntencao } from './tipos.ts';
 
 /**
- * Resumo da conversa para a equipe (painel lateral): o que o cliente informou ao Wall-e (memória da 073), com os nomes
+ * Resumo da conversa para a equipe (painel lateral): o que o cliente informou ao Wall-e (memória da 072), com os nomes
  * lidos dos cadastros da EMPRESA, os materiais já enviados e a passagem. Só leitura; nada aqui vai ao cliente.
  */
 export const NOME_ASSUNTO: Record<TipoIntencao, string> = {
@@ -42,10 +42,10 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
   };
 }
 
-/** Para a tela: a 073 está aplicada (Wall-e, biblioteca completa) e o resumo da conversa aberta. */
+/** Para a tela: a 072 está aplicada (Wall-e, biblioteca completa) e o resumo da conversa aberta. */
 export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null) {
   return acessoAtendimento(sessao, async (tx, empresa) => {
-    if (!(await tem073(tx))) return { disponivel: false, conversaId, resumo: null };
+    if (!(await tem072(tx))) return { disponivel: false, conversaId, resumo: null };
     return { disponivel: true, conversaId, resumo: conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null };
   });
 }

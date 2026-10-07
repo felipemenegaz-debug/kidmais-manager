@@ -8,7 +8,7 @@ import styles from './atendimento.module.css';
 
 type Dados = { configuracao: Configuracao | null; automacaoDisponivel: boolean; podeConfigurar: boolean; wallE?: { disponivel: boolean } };
 const nova = (): Configuracao => ({ ativo: false, nome: 'Kidmais', perguntas: [], limites: { respostasPor24h: 20 }, wallE: { ativo: false } });
-/** Sem a 073 o Wall-e não existe neste ambiente: a chave não é gravada (o atendimento da fase B segue igual). */
+/** Sem a 072 o Wall-e não existe neste ambiente: a chave não é gravada (o atendimento da fase B segue igual). */
 function semWallE(c: Configuracao): Configuracao { const copia = { ...c }; delete copia.wallE; return copia; }
 
 /**
@@ -48,7 +48,7 @@ export default function ConfiguracaoAtendimento() {
         {dados.wallE?.disponivel ? <>
           <label className={styles.opcao}><input type="checkbox" checked={!!config.wallE?.ativo} onChange={e => setConfig({ ...config, wallE: { ativo: e.target.checked } })} />Wall-e responde com as fontes oficiais</label>
           <p className={styles.nota}>Com o Wall-e ligado, as respostas usam a agenda, os pacotes, os preços da tabela publicada, o buffet, o modelo de contrato e só o material da biblioteca publicado com envio automático autorizado. Ele nunca reserva data, dá desconto ou informa contrato particular: nesses casos passa para a equipe.</p>
-        </> : <p>O Wall-e fica disponível depois da atualização deste ambiente (migration 073). Até lá vale o atendimento com as respostas aprovadas abaixo.</p>}
+        </> : <p>O Wall-e fica disponível depois da atualização deste ambiente (migration 072). Até lá vale o atendimento com as respostas aprovadas abaixo.</p>}
       </fieldset>
       <label>Respostas automáticas por conversa em 24 horas<input type="number" inputMode="numeric" required min={1} max={100} value={config.limites.respostasPor24h} onChange={e => setConfig({ ...config, limites: { respostasPor24h: Number(e.target.value) } })} aria-describedby="limite-ajuda" /></label>
       <p id="limite-ajuda">Ao atingir o limite, a conversa vai para a equipe com uma mensagem fixa de encaminhamento. O custo máximo da IA é definido no servidor.</p>

@@ -1,28 +1,45 @@
--- Postcheck da 071 (nome de perfil do WhatsApp na conversa): somente leitura.
+-- Postcheck da 071 (fotos e vídeos; atalhos ampliados): somente leitura.
 DO $$
 DECLARE
   item text;
 BEGIN
-  FOREACH item IN ARRAY ARRAY['nome_perfil', 'nome_perfil_em'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_conversas'::regclass
-                    AND attname = item AND NOT attisdropped AND NOT attnotnull) THEN
-      RAISE EXCEPTION 'postcheck 071: coluna anulável % ausente', item;
-    END IF;
-  END LOOP;
-  IF (SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_conversas'::regclass AND attname = 'nome_perfil') <> 'text'
-     OR (SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_conversas'::regclass AND attname = 'nome_perfil_em') <> 'timestamp with time zone' THEN
-    RAISE EXCEPTION 'postcheck 071: tipo de coluna divergente';
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname = 'midia_url' AND NOT attisdropped AND NOT attnotnull)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND attname = 'midia_url' AND NOT attisdropped AND NOT attnotnull)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND attname = 'midia_tipo' AND NOT attisdropped AND NOT attnotnull)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND attname = 'midia_pronta_id' AND NOT attisdropped AND NOT attnotnull)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND attname = 'midia_pronta_versao' AND NOT attisdropped AND NOT attnotnull) THEN
+    RAISE EXCEPTION 'postcheck 071: coluna anulável de mídia ausente';
   END IF;
-  FOREACH item IN ARRAY ARRAY['whatsapp_atendimento_conversas_nome_perfil_formato', 'whatsapp_atendimento_conversas_nome_perfil_par'] LOOP
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_conversas'::regclass
-                    AND conname = item AND contype = 'c' AND convalidated) THEN
+  -- Origem da mídia: FK composta (id, empresa, ambiente) para a mensagem pronta, validada; é ela que impede o down da 070.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND conname = 'whatsapp_mensagens_midia_pronta'
+                  AND contype = 'f' AND convalidated AND confrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass
+                  AND pg_get_constraintdef(oid) = 'FOREIGN KEY (midia_pronta_id, empresa_id, ambiente) REFERENCES whatsapp_atendimento_mensagens_prontas(id, empresa_id, ambiente)') THEN
+    RAISE EXCEPTION 'postcheck 071: FK da origem da mídia ausente ou diferente';
+  END IF;
+  FOREACH item IN ARRAY ARRAY['whatsapp_prontas_tipo', 'whatsapp_prontas_atalho', 'whatsapp_prontas_midia_url_formato', 'whatsapp_prontas_midia_por_tipo', 'whatsapp_prontas_legenda_limite'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND conname = item AND contype = 'c' AND convalidated) THEN
       RAISE EXCEPTION 'postcheck 071: restrição % ausente ou não validada', item;
     END IF;
   END LOOP;
-  -- O isolamento da 060 continua: unicidade por (empresa, ambiente, contato).
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = 'public.whatsapp_atendimento_conversas'::regclass AND c.contype = 'u'
-                   AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)) = ARRAY['ambiente', 'contato', 'empresa_id']) THEN
-    RAISE EXCEPTION 'postcheck 071: unicidade (empresa, ambiente, contato) da 060 ausente';
+  FOREACH item IN ARRAY ARRAY['whatsapp_mensagens_midia_tipo', 'whatsapp_mensagens_midia_url_formato', 'whatsapp_mensagens_midia_par', 'whatsapp_mensagens_midia_so_saida', 'whatsapp_mensagens_legenda_limite',
+                              'whatsapp_mensagens_midia_pronta_versao', 'whatsapp_mensagens_midia_origem'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens'::regclass AND conname = item AND contype = 'c' AND convalidated) THEN
+      RAISE EXCEPTION 'postcheck 071: restrição % ausente ou não validada', item;
+    END IF;
+  END LOOP;
+  -- As restrições antigas da 070 saíram (substituídas pelas ampliadas).
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass
+              AND conname IN ('whatsapp_atendimento_mensagens_prontas_tipo_check', 'whatsapp_atendimento_mensagens_prontas_atalho_check')) THEN
+    RAISE EXCEPTION 'postcheck 071: restrição antiga da 070 ainda presente';
+  END IF;
+  IF pg_get_constraintdef((SELECT oid FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND conname = 'whatsapp_prontas_tipo')) NOT LIKE '%IMAGEM%VIDEO%'
+     OR pg_get_constraintdef((SELECT oid FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND conname = 'whatsapp_prontas_atalho')) NOT LIKE '%SALGADOS%BOLOS%ENDERECO%LOCALIZACAO%' THEN
+    RAISE EXCEPTION 'postcheck 071: listas de tipo/atalho sem os valores novos';
+  END IF;
+  -- A 070 e a 060 continuam: regra de link por tipo, atalho único por empresa e isolamento das mensagens.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND conname = 'whatsapp_prontas_link_por_tipo' AND convalidated)
+     OR to_regclass('public.whatsapp_prontas_atalho_unico') IS NULL OR to_regclass('public.whatsapp_atendimento_conversas') IS NULL THEN
+    RAISE EXCEPTION 'postcheck 071: estrutura da 070/060 afetada';
   END IF;
 END $$;
 SELECT '071 postcheck OK' AS resultado;

@@ -1,34 +1,80 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
+import { ATALHOS, LIMITE_LEGENDA, TIPOS_071 as TIPOS, TIPOS_MIDIA } from './prontas.ts';
+import { LIMITE_LEGENDA_ENVIO } from './service.ts';
 
 // Leitura estática dos arquivos da 071 (nenhum banco é acessado). A aplicação real exige autorização explícita.
-const up = readFileSync('database/migrations/20261007_071_whatsapp_nome_perfil.sql', 'utf8');
-const down = readFileSync('database/rollback/20261007_071_whatsapp_nome_perfil_down.sql', 'utf8');
-const post = readFileSync('database/checks/20261007_071_postcheck.sql', 'utf8');
-const postDown = readFileSync('database/checks/20261007_071_rollback_postcheck.sql', 'utf8');
+// Fim de linha normalizado: com core.autocrlf (checkout no Windows) os .sql chegam com CRLF; o conteúdo conferido é o
+// mesmo do repositório (LF), então as verificações valem igual nos dois checkouts.
+const ler = (arquivo: string) => readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
+const up = ler('database/migrations/20261007_071_whatsapp_prontas_midia.sql');
+const down = ler('database/rollback/20261007_071_whatsapp_prontas_midia_down.sql');
+const post = ler('database/checks/20261007_071_postcheck.sql');
+const postDown = ler('database/checks/20261007_071_rollback_postcheck.sql');
 const semComentarios = (sql: string) => sql.replace(/--.*$/gm, '');
+const lista = (sql: string, restricao: string) => [...(new RegExp(`${restricao} CHECK \\((\\w+) IN \\(([^)]*)\\)\\)`).exec(sql)?.[2] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1]);
 
-test('071 é aditiva: duas colunas anuláveis na conversa da 060, sem DML, falha fechada', () => {
+test('071 é aditiva: troca só as duas restrições da 070 e acrescenta colunas anuláveis, sem DML, falha fechada', () => {
   const sql = semComentarios(up);
   assert.match(sql, /^BEGIN;[\s\S]*COMMIT;\s*$/m); assert.match(sql, /SET LOCAL lock_timeout = '5s'/);
-  assert.deepEqual([...sql.matchAll(/ALTER TABLE (\w+)/g)].map(m => m[1]), ['whatsapp_atendimento_conversas'], 'só a tabela de conversas');
-  assert.deepEqual([...sql.matchAll(/ADD COLUMN (\w+)/g)].map(m => m[1]), ['nome_perfil', 'nome_perfil_em']);
-  assert.doesNotMatch(sql, /NOT NULL|DEFAULT/, 'anuláveis e sem default: sem reescrita nem preenchimento');
-  assert.doesNotMatch(sql, /\b(DROP\s+\w+|TRUNCATE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE)\b/i, 'nenhum DML nem objeto removido');
-  assert.match(sql, /RAISE EXCEPTION '071 exige a 060/); assert.match(sql, /RAISE EXCEPTION '071 já aplicada/);
-  assert.match(sql, /char_length\(nome_perfil\) BETWEEN 1 AND 80/, 'mesmo limite do saneamento (NOME_PERFIL_MAX)');
-  assert.match(sql, /CHECK \(\(nome_perfil IS NULL\) = \(nome_perfil_em IS NULL\)\)/);
-  assert.match(up, /NÃO verificado/, 'a natureza do dado fica documentada no próprio banco');
-  assert.doesNotMatch(sql, /mensagens_prontas/, 'independe da 070');
+  assert.deepEqual([...sql.matchAll(/ALTER TABLE (\w+)/g)].map(m => m[1]), ['whatsapp_atendimento_mensagens_prontas', 'whatsapp_atendimento_mensagens']);
+  assert.deepEqual([...sql.matchAll(/ADD COLUMN (\w+)/g)].map(m => m[1]), ['midia_url', 'midia_tipo', 'midia_url', 'midia_pronta_id', 'midia_pronta_versao']);
+  const colunas = sql.split(/,\n|;\n/).filter(trecho => /ADD COLUMN/.test(trecho));
+  assert.equal(colunas.length, 5);
+  for (const trecho of colunas) assert.doesNotMatch(trecho.replace(/CHECK \([\s\S]*\)/, ''), /NOT NULL|DEFAULT/, 'anuláveis e sem default: sem reescrita nem preenchimento');
+  assert.deepEqual([...sql.matchAll(/DROP CONSTRAINT (\w+)/g)].map(m => m[1]), ['whatsapp_atendimento_mensagens_prontas_tipo_check', 'whatsapp_atendimento_mensagens_prontas_atalho_check'], 'só as duas restrições substituídas');
+  assert.doesNotMatch(sql, /\b(DROP\s+(TABLE|COLUMN|INDEX)|TRUNCATE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE)\b/i, 'nenhum DML nem objeto removido');
+  assert.match(sql, /RAISE EXCEPTION '071 exige a 060 \(atendimento WhatsApp\) e a 070/); assert.match(sql, /RAISE EXCEPTION '071 já aplicada/);
+  assert.match(sql, /attname IN \('midia_url', 'midia_tipo', 'midia_pronta_id', 'midia_pronta_versao'\)/, 'qualquer coluna da 071 já presente = já aplicada (total ou parcialmente)');
+  assert.match(sql, /RAISE EXCEPTION '071 recusada: as restrições de tipo\/atalho da 070 divergem/, 'confere as restrições da 070 antes de trocá-las');
+  assert.doesNotMatch(sql, /nome_perfil/, 'independe da 065');
 });
 
-test('rollback da 071 só remove as colunas dela e exige decisão explícita com nomes gravados', () => {
+test('origem da mídia: pronta + versão revisada, FK composta (mesma empresa/ambiente) que torna a 070 dependente da 071', () => {
+  const sql = semComentarios(up);
+  assert.match(sql, /ADD CONSTRAINT whatsapp_mensagens_midia_pronta FOREIGN KEY \(midia_pronta_id, empresa_id, ambiente\)\s+REFERENCES whatsapp_atendimento_mensagens_prontas \(id, empresa_id, ambiente\);/);
+  assert.doesNotMatch(sql, /ON DELETE (CASCADE|SET NULL)/, 'a origem não some nem é apagada em cascata');
+  assert.match(sql, /whatsapp_mensagens_midia_origem CHECK \(\(midia_tipo IS NULL\) = \(midia_pronta_id IS NULL\) AND \(midia_pronta_id IS NULL\) = \(midia_pronta_versao IS NULL\)\)/);
+  assert.match(sql, /whatsapp_mensagens_midia_pronta_versao CHECK \(midia_pronta_versao >= 0\)/);
+  // A proteção depende de o down da 070 continuar SEM cascade: com a FK, o DROP TABLE dele falha fechado.
+  const down070 = semComentarios(ler('database/rollback/20261007_070_whatsapp_mensagens_prontas_down.sql'));
+  assert.match(down070, /DROP TABLE whatsapp_atendimento_mensagens_prontas;/);
+  assert.doesNotMatch(down070, /CASCADE/);
+  assert.match(post, /FOREIGN KEY \(midia_pronta_id, empresa_id, ambiente\) REFERENCES whatsapp_atendimento_mensagens_prontas\(id, empresa_id, ambiente\)/, 'o postcheck confere a FK exata');
+});
+
+test('listas e limites do banco iguais aos do código (tipos, atalhos, mídia, legenda)', () => {
+  const sql = semComentarios(up);
+  assert.deepEqual(lista(sql, 'whatsapp_prontas_tipo'), [...TIPOS]);
+  assert.deepEqual(lista(sql, 'whatsapp_prontas_atalho'), [...ATALHOS]);
+  assert.deepEqual(lista(sql, 'whatsapp_mensagens_midia_tipo'), [...TIPOS_MIDIA]);
+  assert.equal(LIMITE_LEGENDA, 1024); assert.equal(LIMITE_LEGENDA_ENVIO, LIMITE_LEGENDA, 'cadastro e envio com o mesmo teto');
+  assert.match(sql, /whatsapp_prontas_legenda_limite CHECK \(tipo NOT IN \('IMAGEM', 'VIDEO'\) OR length\(texto\) <= 1024\)/);
+  assert.match(sql, /whatsapp_mensagens_legenda_limite CHECK \(midia_tipo IS NULL OR texto IS NULL OR length\(texto\) <= 1024\)/);
+  assert.equal([...sql.matchAll(/midia_url ~ '\^https:\/\/\[\^\[:space:\]\]\+\$' AND length\(midia_url\) <= 2048/g)].length, 2, 'https e teto de 2048 nas duas tabelas');
+  assert.match(sql, /whatsapp_prontas_midia_por_tipo CHECK \(\(tipo IN \('IMAGEM', 'VIDEO'\)\) = \(midia_url IS NOT NULL\)\)/);
+  assert.match(sql, /whatsapp_mensagens_midia_so_saida CHECK \(midia_tipo IS NULL OR direcao = 'SAIDA'\)/);
+});
+
+test('rollback da 071: trava, recusa (fila; mídias enviadas e prontas de mídia sem decisão); ordem segura; devolve as restrições da 070', () => {
   const sql = semComentarios(down);
-  assert.match(sql, /LOCK TABLE whatsapp_atendimento_conversas IN ACCESS EXCLUSIVE MODE/);
-  assert.match(sql, /kidmais\.rollback_071_descartar_nomes/);
-  assert.deepEqual([...sql.matchAll(/DROP COLUMN (\w+)/g)].map(m => m[1]).sort(), ['nome_perfil', 'nome_perfil_em']);
-  assert.doesNotMatch(sql, /DROP TABLE|whatsapp_atendimento_mensagens_prontas/, 'não remove tabela nem toca a 070');
+  assert.match(sql, /LOCK TABLE whatsapp_atendimento_mensagens_prontas_favoritas, whatsapp_atendimento_mensagens_prontas, whatsapp_atendimento_mensagens IN ACCESS EXCLUSIVE MODE/);
+  assert.match(sql, /midia_tipo IS NOT NULL AND estado IN \('PENDENTE', 'PROCESSANDO', 'ENVIANDO'\)\) THEN\s+RAISE EXCEPTION '[^']*na fila de envio/, 'fila bloqueia antes (e independente) das decisões de descarte');
+  assert.match(sql, /IF EXISTS \(SELECT 1 FROM whatsapp_atendimento_mensagens_prontas WHERE tipo IN \('IMAGEM', 'VIDEO'\) OR atalho IN \('SALGADOS', 'BOLOS', 'ENDERECO', 'LOCALIZACAO'\)\)\s+AND COALESCE\(current_setting\('kidmais.rollback_071_descartar_prontas_midia', true\), ''\) <> 'sim' THEN\s+RAISE EXCEPTION/, 'sem a decisão, recusa antes de qualquer remoção');
+  assert.deepEqual([...sql.matchAll(/DROP COLUMN (\w+)/g)].map(m => m[1]), ['midia_pronta_versao', 'midia_pronta_id', 'midia_url', 'midia_tipo', 'midia_url']);
+  // Ordem: recusas → mensagens (sai a FK) → remoção decidida das prontas de mídia/atalhos novos → restrições da 070.
+  const ordem = ['na fila de envio', 'kidmais.rollback_071_descartar_midias', 'kidmais.rollback_071_descartar_prontas_midia', 'DROP CONSTRAINT whatsapp_mensagens_midia_pronta,',
+    'DELETE FROM whatsapp_atendimento_mensagens_prontas_favoritas', "DELETE FROM whatsapp_atendimento_mensagens_prontas WHERE tipo IN ('IMAGEM', 'VIDEO')",
+    'UPDATE whatsapp_atendimento_mensagens_prontas SET atalho = NULL', 'ADD CONSTRAINT whatsapp_atendimento_mensagens_prontas_tipo_check'];
+  ordem.reduce((antes, trecho) => { const i = sql.indexOf(trecho); assert.ok(i > antes, `fora de ordem ou ausente: ${trecho}`); return i; }, -1);
+  assert.match(sql, /ADD CONSTRAINT whatsapp_atendimento_mensagens_prontas_tipo_check CHECK \(tipo IN \('TEXTO', 'LINK', 'LINK_FECHAMENTO_INDIVIDUAL'\)\)/);
+  assert.match(sql, /ADD CONSTRAINT whatsapp_atendimento_mensagens_prontas_atalho_check CHECK \(atalho IN \('TABELA_PRECOS', 'DISPONIBILIDADE_FECHAMENTO'\)\)/);
+  assert.doesNotMatch(sql, /DROP TABLE|TRUNCATE|DELETE FROM whatsapp_atendimento_mensagens\s/, 'não remove tabela nem mensagens (só as prontas decididas)');
+  // O caráter destrutivo fica declarado no topo do próprio script (o que apaga, o alcance global e o que fazer antes).
+  assert.match(down, /\*\*\* DESTRUTIVO quando há dados de mídia/);
+  assert.match(down, /de todas as empresas e\s+-- \*\*\* ambientes do banco/);
+  assert.match(down, /Reaplicar a 071 depois NÃO recupera esses dados/);
 });
 
 test('postchecks da 071 são somente leitura', () => {
@@ -37,17 +83,9 @@ test('postchecks da 071 são somente leitura', () => {
     assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT)\b/i, nome);
   }
   assert.match(post, /SELECT '071 postcheck OK'/); assert.match(postDown, /SELECT '071 rollback postcheck OK'/);
-  assert.match(post, /unicidade \(empresa, ambiente, contato\) da 060/, 'confere que o isolamento da 060 continua');
 });
 
-test('numeração coordenada: 063 reservada ao painel; 070 (prontas) e 071 (nome de perfil) únicas nesta branch', () => {
-  const nums = readdirSync('database/migrations').map(f => f.split('_')[1]).filter(n => /^\d{3}$/.test(n ?? ''));
-  assert.equal(nums.filter(n => n === '070').length, 1); assert.equal(nums.filter(n => n === '071').length, 1);
-  assert.ok(nums.includes('060'));
-  // A 063 é da candidata feat/painel-desenvolvedor-20261004 (já publicada). Antes ou depois da mescla com ela, nenhum
-  // arquivo 063 pode ser do atendimento; se existir 063, é só a do painel (e as checagens/rollback dela).
-  const do063 = ['database/migrations', 'database/checks', 'database/rollback'].flatMap(p => readdirSync(p).filter(f => f.startsWith('20261004_063_')));
-  assert.deepEqual(do063.filter(f => /whatsapp|atendimento|prontas|perfil/.test(f)), [], '063 não é do atendimento');
-  assert.ok(nums.filter(n => n === '063').length <= 1, 'no máximo uma 063 (a do painel)');
-  if (nums.includes('063')) assert.ok(readdirSync('database/migrations').includes('20261004_063_painel_desenvolvedor.sql'), 'a 063 presente é a do painel');
+test('numeração: 071 única e só do atendimento', () => {
+  const arquivos = readdirSync('database/migrations').filter(f => f.split('_')[1] === '071');
+  assert.deepEqual(arquivos, ['20261007_071_whatsapp_prontas_midia.sql']);
 });

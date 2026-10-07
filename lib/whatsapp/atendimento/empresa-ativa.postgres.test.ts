@@ -21,7 +21,7 @@ import { carregarAtendimento, cod } from "./harness-postgres.ts";
  *  E6 sem vínculo ativo na piloto (só outra empresa, ou PENDENTE) com a piloto "ativa" → ATENDIMENTO_SEM_ACESSO;
  *  E7 recepção e worker não usam sessão: seguem gravando na piloto com a 063 aplicada.
  *  Configurar é recusado pelo ACESSO mesmo com configuração inválida (o acesso é conferido antes do conteúdo).
- * Sem a 063 (campo ausente) o comportamento anterior é coberto pelas suítes 060/070/071 no modelo "atual".
+ * Sem a 063 (campo ausente) o comportamento anterior é coberto pelas suítes 060/070/065 no modelo "atual".
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const UP070 = ler("database/migrations/20261007_070_whatsapp_mensagens_prontas.sql");

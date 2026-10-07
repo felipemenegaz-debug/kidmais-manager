@@ -10,7 +10,7 @@ import type { Conversa } from './service.ts';
 const agora = new Date();
 const base: Conversa = { id: 'c', empresa_id: 'e', ambiente: 'staging', contato: '5561999999999', estado: 'IA', responsavel_id: null, nao_contatar: false, versao: 1, ultima_entrada_em: agora.toISOString(), interesse: { data: null, convidados: null } };
 const entrada = (texto: string | null, id = 'evento-1') => ({ id, app: 'KidmaisManager', source: '5561999999999', texto, timestamp: agora.getTime() });
-// midia: a 072 está aplicada; prontaMidia: linha devolvida pela busca da mensagem pronta (null = não achou; versão "3"
+// midia: a 071 está aplicada; prontaMidia: linha devolvida pela busca da mensagem pronta (null = não achou; versão "3"
 // e ativa por padrão; o pg devolve bigint como texto).
 type Opcoes = { empresasAtivas?: number; tenantRecusado?: boolean; permitido?: boolean; ativo?: boolean; config?: unknown; conversa?: Partial<Conversa>; duplicada?: boolean; enviando?: boolean; papel?: string; empresaAtiva?: boolean; canceladas?: { entradas: number; saidas: number }; nomePerfil?: boolean; linhas?: Record<string, unknown>[]; midia?: boolean; prontaMidia?: { tipo: string; midia_url: string | null; versao?: string; ativa?: boolean } | null };
 function carregar(op: Opcoes = {}) {
@@ -173,21 +173,21 @@ test('tela autorizada: número completo, cadastro só da empresa (sem mesclados,
   assert.match(sql, /CASE WHEN c\.contato LIKE '55%' AND length\(c\.contato\) IN \(12,13\) THEN substr\(c\.contato,3\) END AS sem55/, 'mesma variante sem 55 de variantesTelefone');
   assert.match(sql, /CASE WHEN count\(\*\)=1 THEN max\(cl\.nome_completo\) END AS cliente_nome/, 'com vários clientes nenhum nome sai do banco');
   assert.match(sql, /WHERE c\.empresa_id=\$1 AND c\.ambiente=\$2/, 'conversas da empresa e do ambiente');
-  assert.match(sql, /NULL::text AS nome_perfil/, 'sem a 071, sem nome de perfil (e sem erro)');
+  assert.match(sql, /NULL::text AS nome_perfil/, 'sem a 065, sem nome de perfil (e sem erro)');
   assert.deepEqual(dados.conversas.map(c => [c.contato, c.versao, c.cadastro]), [
     ['5561900000101', 3, { situacao: 'UNICO', nome: 'Ana Souza' }],
     ['5561900000105', 1, { situacao: 'AMBIGUO', quantidade: 2 }],
     ['5561900000102', 1, { situacao: 'SEM_CADASTRO' }],
   ]);
   assert.ok(dados.conversas.every(c => !('clientes' in c) && !('cliente_nome' in c)), 'colunas auxiliares não vão para a tela');
-  const com071 = carregar({ nomePerfil: true });
-  await com071.modulo.listarAtendimento(sessao);
-  assert.match(com071.sqls('FROM whatsapp_atendimento_conversas c')[0].sql, /c\.nome_perfil AS nome_perfil/);
+  const com065 = carregar({ nomePerfil: true });
+  await com065.modulo.listarAtendimento(sessao);
+  assert.match(com065.sqls('FROM whatsapp_atendimento_conversas c')[0].sql, /c\.nome_perfil AS nome_perfil/);
   // Papel sem atendimento não vê nada disso.
   await assert.rejects(carregar({ papel: 'OPERACIONAL' }).modulo.listarAtendimento(sessao), /ATENDIMENTO_ACESSO_NEGADO/);
 });
 
-test('nome de perfil: gravado só com a 071 aplicada, saneado, sem mudar versão/estado, e replay antigo não sobrescreve', async () => {
+test('nome de perfil: gravado só com a 065 aplicada, saneado, sem mudar versão/estado, e replay antigo não sobrescreve', async () => {
   const sem = carregar();
   await sem.modulo.receberEntrada({ ...entrada('Olá'), nomePerfil: 'Ana' });
   assert.equal(sem.sqls('SET nome_perfil').length, 0, 'sem a coluna, nada é gravado e a mensagem segue');
@@ -341,8 +341,8 @@ test('empresa ativa: sem escolha explícita, recusa do tenant (como faz o painel
   assert.equal(explicita.comandos.length, 0);
 });
 
-// 072: foto/vídeo no envio do atendente. A URL vem só da mensagem pronta da empresa; a tela manda o id e a legenda.
-test('072: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente comprovados; legenda opcional; nada de URL da tela', async () => {
+// 071: foto/vídeo no envio do atendente. A URL vem só da mensagem pronta da empresa; a tela manda o id e a legenda.
+test('071: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente comprovados; legenda opcional; nada de URL da tela', async () => {
   const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
   const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
   const ok = carregar({ conversa: assumida, midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/salgados.jpg' } });
@@ -358,7 +358,7 @@ test('072: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente compro
 });
 // Entre a prévia e o envio: a pronta mudou (versão), foi arquivada ou o pedido veio sem a versão revisada → recusa,
 // sem gravar nem trocar a mídia em silêncio. Pronta que nunca foi foto/vídeo (mesma versão) continua "não encontrada".
-test('072: envio preso à versão da prévia: pronta alterada, arquivada ou sem versão recusa; nada gravado nem trocado', async () => {
+test('071: envio preso à versão da prévia: pronta alterada, arquivada ou sem versão recusa; nada gravado nem trocado', async () => {
   const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
   const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
   const foto = { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/salgados-novo.jpg' };
@@ -376,7 +376,7 @@ test('072: envio preso à versão da prévia: pronta alterada, arquivada ou sem 
     if (prontaVersao === undefined) assert.equal(c.sqls('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1').length, 0, 'sem versão a mídia nem é lida');
   }
 });
-test('072: sem a 072, pronta inexistente/de outra empresa ou legenda longa: recusa e nada é gravado', async () => {
+test('071: sem a 071, pronta inexistente/de outra empresa ou legenda longa: recusa e nada é gravado', async () => {
   const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
   const assumida = { estado: 'HUMANO' as const, responsavel_id: 'u' };
   for (const [op, erro, texto] of [[{ midia: false }, /ATENDIMENTO_MIDIA_INDISPONIVEL/, undefined], [{ midia: true, prontaMidia: null }, /ATENDIMENTO_PRONTA_NAO_ENCONTRADA/, undefined], [{ midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://x.exemplo.test/a.jpg' } }, /ATENDIMENTO_LEGENDA_LONGA/, 'a'.repeat(1025)]] as const) {
@@ -386,7 +386,7 @@ test('072: sem a 072, pronta inexistente/de outra empresa ou legenda longa: recu
     assert.equal(c.sqls('UPDATE whatsapp_atendimento_conversas').length, 0);
   }
 });
-test('072: PARAR, janela vencida, conversa não assumida e piloto desligado barram a foto antes de ler a mídia', async () => {
+test('071: PARAR, janela vencida, conversa não assumida e piloto desligado barram a foto antes de ler a mídia', async () => {
   const P = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
   const vencida = new Date(agora.getTime() - 25 * 60 * 60 * 1000).toISOString();
   const pronta = { midia: true, prontaMidia: { tipo: 'IMAGEM', midia_url: 'https://cdn.exemplo.test/s.jpg' } };

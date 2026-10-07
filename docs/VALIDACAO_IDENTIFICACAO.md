@@ -2,13 +2,13 @@
 
 **Situação:** EXECUTADA em 04/10/2026 (15:11–15:20) no HEAD `78ed9d8`, com autorização do Felipe para as duas rodadas; resultado ao final. Antes: preparada; as duas rodadas precisavam de autorização explícita do Felipe (docs/OPERACAO_AGENTES.md). Nada em staging, produção, Render ou Gupshup, nem no banco local real `kidmais_manager`. A demo (parada) e os diretórios protegidos não são tocados.
 
-Contexto: [IDENTIFICACAO_CONTATO_ATENDIMENTO.md](IDENTIFICACAO_CONTATO_ATENDIMENTO.md). Numeração coordenada: **070** prontas e **071** nome de perfil; a 063 é do painel.
+Contexto: [IDENTIFICACAO_CONTATO_ATENDIMENTO.md](IDENTIFICACAO_CONTATO_ATENDIMENTO.md). Numeração coordenada: **070** prontas e **065** nome de perfil; a 063 é do painel.
 
 ## Rodada 1 — PostgreSQL descartável
 
 Scripts em `.local-ux/pg-identificacao/`, fora do Git; os hashes estão em `.local-ux/pg-identificacao/MANIFESTO.txt`. São os mesmos da rodada 063 (`.local-ux/pg-063/`), que já foi executada, com estas mudanças:
 - diretório;
-- marca **ASCII** `# Validacao identificacao 071 (descartavel)`, para evitar a armadilha de codificação do PS 5.1;
+- marca **ASCII** `# Validacao identificacao 065 (descartavel)`, para evitar a armadilha de codificação do PS 5.1;
 - suítes-alvo;
 - protegidos.
 
@@ -23,11 +23,11 @@ Scripts em `.local-ux/pg-identificacao/`, fora do Git; os hashes estão em `.loc
 | --- | --- | --- |
 | O0 | `bash .local-ux/pg-identificacao/o0.sh` | Só leitura: porta, diretório, HEAD, árvore limpa, sem `PG*`/`DATABASE_URL` |
 | O1 | `bash .local-ux/pg-identificacao/o1.sh` | `initdb` + marca + `pg_ctl start`; confere a identidade |
-| O2a | `bash .local-ux/pg-identificacao/o2.sh alvo` | `migration-060`, **`migration-070`** (prontas, ex-063), **`migration-071`** (nome de perfil) e `encerrar-concorrencia` |
+| O2a | `bash .local-ux/pg-identificacao/o2.sh alvo` | `migration-060`, **`migration-070`** (prontas, ex-063), **`migration-065`** (nome de perfil) e `encerrar-concorrencia` |
 | O2b | `bash .local-ux/pg-identificacao/o2.sh completa` | Todas as suítes PostgreSQL |
 | O4 | `powershell -NoProfile -ExecutionPolicy Bypass -File .local-ux\pg-identificacao\o4.ps1` | Para pelo próprio diretório e remove **só** o alvo; recusa link/junção no alvo, dentro dele e em ancestrais; recusa protegidos |
 
-**O que a suíte 071 comprova:**
+**O que a suíte 065 comprova:**
 
 | Tema | Comprovação |
 | --- | --- |
@@ -42,9 +42,9 @@ Scripts em `.local-ux/pg-identificacao/`, fora do Git; os hashes estão em `.loc
 ## Rodada 2 — navegador (desktop, celular e teclado)
 
 Scripts em `.local-ux/val-prontas/`, fora do Git; os hashes estão em `MANIFESTO.txt`. É o mesmo procedimento já executado nas rodadas `930121d` e `4b58b08`, com três mudanças:
-- `preparar.mjs` aplica a **070** (e não a 071) e semeia os contatos 0106 e 0107 e as conversas de isolamento;
-- nova ação **`aplicar-071`** (V2b) com `aplicar-071.mjs`;
-- a conferência (V3c) mostra a presença da coluna 071 e as conversas por escopo.
+- `preparar.mjs` aplica a **070** (e não a 065) e semeia os contatos 0106 e 0107 e as conversas de isolamento;
+- nova ação **`aplicar-065`** (V2b) com `aplicar-065.mjs`;
+- a conferência (V3c) mostra a presença da coluna 065 e as conversas por escopo.
 
 | Item | Valor |
 | --- | --- |
@@ -58,22 +58,22 @@ Scripts em `.local-ux/val-prontas/`, fora do Git; os hashes estão em `MANIFESTO
 | Contato | Cadastro | Perfil (depois da V2b) |
 | --- | --- | --- |
 | 0101 | 1 cliente | "Aninha 🎈", diferente do cadastro |
-| 0102 | nenhum | "Perfil enviado antes da 071" (deve ser **ignorado**); depois "Bruna Perfil Nova" (novo), "Bruna Perfil Antiga" (replay antigo, **não** pode vencer) e um evento sem nome (não apaga) |
+| 0102 | nenhum | "Perfil enviado antes da 065" (deve ser **ignorado**); depois "Bruna Perfil Nova" (novo), "Bruna Perfil Antiga" (replay antigo, **não** pode vencer) e um evento sem nome (não apaga) |
 | 0103, 0104 | 1 cliente | — |
 | 0105 | **2 clientes** (com e sem 55) | "Perfil do 0105" |
 | 0106 | 1 cliente com **nome longo** (154 caracteres) | perfil de **80** caracteres, com acento e emoji |
 | 0107 | nenhum | nenhum |
 | `…0199` (empresa B) e `…0198` (A em `production`) | B tem cliente | "PERFIL DA OUTRA EMPRESA" e "PERFIL DE OUTRO AMBIENTE" — **nunca** podem aparecer |
 
-**Operações:** V0 → V1 (`subir -Base …-ba6eac`) → V2 (`preparar`) → V3 (`iniciar`) → **V3c** (coluna ausente) → **V2b** (`aplicar-071`, com o Next rodando) → **V3c** → V4 (`encerrar`).
+**Operações:** V0 → V1 (`subir -Base …-ba6eac`) → V2 (`preparar`) → V3 (`iniciar`) → **V3c** (coluna ausente) → **V2b** (`aplicar-065`, com o Next rodando) → **V3c** → V4 (`encerrar`).
 
 **Casos:**
 
 | Caso | Quando | O que é conferido |
 | --- | --- | --- |
-| I1 sem a 071 | depois de V3 | Títulos: 0101/0103/0104/0106 com o nome cadastrado; 0102 e 0107 com o número; 0105 com o número e o aviso "Vários cadastros com este número", sem nenhum nome cadastrado na tela; perfil "Não informado pelo WhatsApp"; nenhum erro na tela nem no log |
+| I1 sem a 065 | depois de V3 | Títulos: 0101/0103/0104/0106 com o nome cadastrado; 0102 e 0107 com o número; 0105 com o número e o aviso "Vários cadastros com este número", sem nenhum nome cadastrado na tela; perfil "Não informado pelo WhatsApp"; nenhum erro na tela nem no log |
 | I2 aplicação sem reinício | V2b | Recarregar a página (sem reiniciar o Next) passa a mostrar os perfis |
-| I3 nomes antigos e novos | depois da V2b | 0102 com o título "Bruna Perfil Nova (nome no WhatsApp, não verificado)", nunca "Antiga" nem "enviado antes da 071"; 0101 com o título do cadastro e o perfil "Aninha 🎈" na linha própria; 0105 com o título do perfil, o aviso e nenhum nome cadastrado; 0107 com o número |
+| I3 nomes antigos e novos | depois da V2b | 0102 com o título "Bruna Perfil Nova (nome no WhatsApp, não verificado)", nunca "Antiga" nem "enviado antes da 065"; 0101 com o título do cadastro e o perfil "Aninha 🎈" na linha própria; 0105 com o título do perfil, o aviso e nenhum nome cadastrado; 0107 com o número |
 | I4 isolamento | depois da V2b | Página **e** JSON da rota `/api/admin/atendimento` sem "PERFIL DA OUTRA EMPRESA", "PERFIL DE OUTRO AMBIENTE", `…0199` e `…0198`; a V3c mostra que essas conversas existem no banco |
 | I5 layout desktop | 0106 | Cartão, título e quadro quebram linha; `scrollWidth ≤ clientWidth` na página, na lista e no painel; captura |
 | I6 layout celular 375×812 | 0106 e 0105 | Sem rolagem horizontal; título abaixo do menu (topo ≥ 54 px); quadro em uma coluna; capturas |
@@ -88,23 +88,23 @@ Os detalhes ficam fora do Git: `.local-ux/val-prontas/estado/resultado-identific
 
 **Rodada 1 — PostgreSQL, 127.0.0.1:55500:**
 - O1 com identidade exata.
-- **O2a PASS 4/4** (060, 070, 071, concorrência; nenhuma pulada).
+- **O2a PASS 4/4** (060, 070, 065, concorrência; nenhuma pulada).
 - **O2b PASS 39/39**.
 - O4 removeu só o alvo.
 - Protegidos idênticos, inclusive o cluster da outra sessão.
 
 **Rodada 2 — navegador, 55502 / http://localhost:3050:**
-- V1/V2 ok, com a 071 **ausente**.
+- V1/V2 ok, com a 065 **ausente**.
 - V3c: coluna ausente, `saidas_total = 0`.
-- **V2b** aplicou a 071 com o Next rodando.
+- **V2b** aplicou a 065 com o Next rodando.
 - V3c: coluna presente, `saidas_total = 0`; Next sem chamadas de envio, erros nem 5xx.
 - V4 removeu só a base `…-ba6eac`; protegidos e demo parada idênticos.
 
 | Caso | Resultado |
 | --- | --- |
-| I1 sem a 071 | ok: números, cadastro único, aviso de vários cadastros sem nomes, perfil "não informado", nome enviado antes da 071 ignorado |
+| I1 sem a 065 | ok: números, cadastro único, aviso de vários cadastros sem nomes, perfil "não informado", nome enviado antes da 065 ignorado |
 | I2 sem reinício | ok |
-| I3 nomes antigos e novos | ok: "Bruna Perfil Nova" vence; antigo e anterior à 071 nunca aparecem; perfil separado do cadastro |
+| I3 nomes antigos e novos | ok: "Bruna Perfil Nova" vence; antigo e anterior à 065 nunca aparecem; perfil separado do cadastro |
 | I4 isolamento | ok na página e no JSON da rota: só A/staging (1 empresa); B e production existem no banco e não aparecem |
 | I5 layout desktop | ok: nada transborda; título longo quebra (captura) |
 | I6 celular 375×812 | ok: título a 72 px (menu até 54); uma coluna; sem rolagem horizontal (capturas) |

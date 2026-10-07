@@ -56,36 +56,36 @@ publicar):
 |---|---|---|
 | `20261001_060_whatsapp_atendimento` | **mantida** (staging não tem 060) | base do atendimento |
 | `20261004_064_whatsapp_mensagens_prontas` | `20261007_070_whatsapp_mensagens_prontas` | 060 |
-| `20261004_065_whatsapp_nome_perfil` | `20261007_071_whatsapp_nome_perfil` | 060 |
-| `20261005_066_whatsapp_prontas_midia` | `20261007_072_whatsapp_prontas_midia` | 060, 070 |
-| `20261006_067_wall_e_atendimento` | `20261007_073_wall_e_atendimento` | 060, 070, 072 |
+| `20261004_065_whatsapp_nome_perfil` | `20261004_065_whatsapp_nome_perfil` | 060 |
+| `20261005_066_whatsapp_prontas_midia` | `20261007_071_whatsapp_prontas_midia` | 060, 070 |
+| `20261006_067_wall_e_atendimento` | `20261007_072_wall_e_atendimento` | 060, 070, 071 |
 
 O que acompanhou a renumeração:
 - rollbacks e postchecks;
 - as chaves de decisão do rollback (`kidmais.rollback_07x_*`, antes `rollback_06x_*`);
-- as suítes (`migration-07x`, `coexistencia-060-071`, `coexistencia-072`);
-- o código de erro `ATENDIMENTO_RECURSO_073_INDISPONIVEL`;
-- os campos internos da API da tela (`recursos072`, `r073`);
-- os textos da tela ("migration 073").
+- as suítes (`migration-07x`, `coexistencia-060-065`, `coexistencia-071`);
+- o código de erro `ATENDIMENTO_RECURSO_072_INDISPONIVEL`;
+- os campos internos da API da tela (`recursos071`, `r072`);
+- os textos da tela ("migration 072").
 
 A detecção de schema é feita pelo catálogo (colunas e tabelas), não pelo número. Os resultados de medição gravados não
 foram reescritos e continuam citando a numeração antiga.
 
 **Rollback:**
-- Ordem: 073 → 072 → 071/070 → 060.
-- O down da 070 falha fechado com a 072 presente.
-- **O down da 072 é destrutivo** (apaga a mídia das respostas e as prontas de foto e vídeo).
+- Ordem: 072 → 071 → 065/070 → 060.
+- O down da 070 falha fechado com a 071 presente.
+- **O down da 071 é destrutivo** (apaga a mídia das respostas e as prontas de foto e vídeo).
 - Com dados dos recursos do Wall-e no banco (arquivos, PDFs, rascunhos, várias saídas, memória ou passagem), o down
-  da 073 exige a decisão explícita `kidmais.rollback_073_descartar = 'sim'`.
+  da 072 exige a decisão explícita `kidmais.rollback_072_descartar = 'sim'`.
 
-**Inventário** (`scripts/production/check-migrations.mjs`): é a união. As migrations 060 e 070–073 exigem autorização
+**Inventário** (`scripts/production/check-migrations.mjs`): é a união. As migrations 060 e 070–072 exigem autorização
 explícita, como as de staging.
 
 ## 5. Compatibilidade
 
 **Conflitos resolvidos:**
 - `app/admin/login/page.tsx`: os dois lados criaram "mostrar senha". Ficou a versão de staging.
-- `database/checks/20261006_067_postcheck.sql`: ficou o de staging. O do Wall-e virou `20261007_073_postcheck.sql`.
+- `database/checks/20261006_067_postcheck.sql`: ficou o de staging. O do Wall-e virou `20261007_072_postcheck.sql`.
 - `check-migrations.mjs`, `production.test.mjs` e `regressao-v1-selecao.cjs`: união das duas listas.
 
 **Mescla automática:** `components/admin/AdminShell.tsx` e `lib/inteligencia/arquitetura.test.ts`. Os dois passaram
@@ -96,7 +96,7 @@ instalação local da mesma versão, sem download.
 
 **Coexistência do schema integrado:**
 - **Comprovada:** aplicação conjunta no banco da demo. Foram aplicados o modelo 063, depois as 064/066/067/068/069 de
-  staging (pré e postchecks) e as 070/071/072/073 (postchecks), sem erro.
+  staging (pré e postchecks) e as 070/065/071/072 (postchecks), sem erro.
 - **Não testada:** rollback cruzado entre as migrations de staging e as do atendimento no mesmo banco.
 
 ## 6. Gates (locais)
@@ -152,7 +152,7 @@ A medição da r27 não mudou.
 
 ## 10. Bloqueadores para publicação
 
-1. **Numeração das migrations:** 070–073 são proposta local. Precisam ser reservadas com as outras sessões, porque
+1. **Numeração das migrations:** 070–072 são proposta local. Precisam ser reservadas com as outras sessões, porque
    staging criou a 068 e a 069 hoje. Se alguém usar 070+ antes, é preciso renumerar de novo e repetir os gates.
 2. **Caminho de publicação:** a PR #80 (`a9e2d55`) não está mesclada e ficou 100 commits atrás de staging. Falta
    decidir como publicar (atualizar a PR #80, que exige push autorizado, ou abrir uma PR nova). A ordem de gates do GOAL
@@ -161,9 +161,9 @@ A medição da r27 não mudou.
 3. **Artefatos de avaliação no diff:** 119 MB e 4,35 milhões de linhas em `scripts/walle-avaliacao/resultados`. Falta
    decidir o que vai para staging; a recomendação é só avaliador, régua, holdouts e um resumo, com o resto numa branch
    ou arquivo de evidências.
-4. **Migrations 060 e 070–073:** não foram aplicadas em nenhum banco persistente por esta entrega, e o estado de
+4. **Migrations 060 e 070–072:** não foram aplicadas em nenhum banco persistente por esta entrega, e o estado de
    staging e produção é "não verificado". Aplicar exige leitura datada (E2a), backup com restauração comprovada e
-   autorização explícita. O down da 072 é destrutivo.
+   autorização explícita. O down da 071 é destrutivo.
 5. **Rollback cruzado** entre staging e atendimento no mesmo banco: não testado.
 6. **Canal WhatsApp:**
    - a autenticação real e a Partner API do Gupshup estão pendentes (chamado #277630);

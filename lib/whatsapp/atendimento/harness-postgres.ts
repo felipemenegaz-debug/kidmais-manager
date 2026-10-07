@@ -23,7 +23,7 @@ import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
  * lib/autenticacao/usuarios.ts cria usuário (invariante de lib/autenticacao/plataforma.test.ts).
  */
 export const cod = (p: string) => `${p}${randomBytes(4).toString("hex")}`;
-/** Transporte real só para montar o conteúdo da linha (072); o envio de rede fica bloqueado (a porta `enviar` é simulada). */
+/** Transporte real só para montar o conteúdo da linha (071); o envio de rede fica bloqueado (a porta `enviar` é simulada). */
 export const transporteSemRede = { ...transporte, enviarMensagem: async () => { throw new Error("rede proibida no harness"); } };
 
 export async function withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {

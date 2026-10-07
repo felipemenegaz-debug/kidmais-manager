@@ -14,7 +14,7 @@ Atualizado em 04/10/2026 (preparação local enquanto o Gupshup responde; ver "P
   - Simulação da mescla com `ad6b1b9`, numa worktree temporária já removida: unitários da árvore mesclada **1982/1982**, `tsc` sem erros, `production.test` 37/37, `check-migrations` ok; build e lint não rodados. Evidência em `.local-ux/coordenacao-painel/simulacao-ad6b1b9.txt`.
   - Ponto sem teste: com o painel, o Atendimento só abre quando a **empresa ativa** da sessão for a piloto (ver o plano, seção 3).
   - Plano de integração consolidado: [PLANO_INTEGRACAO_ATENDIMENTO.md](PLANO_INTEGRACAO_ATENDIMENTO.md).
-- **Branches não são bancos.** A numeração de migrations das branches (`staging` e `production` até a 062; painel 063; esta candidata 060/070/071) descreve só os **arquivos**. Não demonstra o que está aplicado em nenhum banco. Bancos de staging e de produção: **estado não verificado**, sem leitura datada (a etapa E2a, só leitura, nunca foi executada; ver [WHATSAPP_ATIVACAO_STAGING.md](WHATSAPP_ATIVACAO_STAGING.md), "Migrations aplicadas em staging: NÃO comprovadas").
+- **Branches não são bancos.** A numeração de migrations das branches (`staging` e `production` até a 062; painel 063; esta candidata 060/070/065) descreve só os **arquivos**. Não demonstra o que está aplicado em nenhum banco. Bancos de staging e de produção: **estado não verificado**, sem leitura datada (a etapa E2a, só leitura, nunca foi executada; ver [WHATSAPP_ATIVACAO_STAGING.md](WHATSAPP_ATIVACAO_STAGING.md), "Migrations aplicadas em staging: NÃO comprovadas").
 
 **O que entrou desde `bdb1e75`:**
 
@@ -25,7 +25,7 @@ Atualizado em 04/10/2026 (preparação local enquanto o Gupshup responde; ver "P
 | Mensagens prontas (fase A) + migration 063; prévia vinculada à conversa | `e44eb63`, `62f2e10` | idem |
 | Foco da biblioteca e título sob o menu no celular | `730ba89` | [VALIDACAO_NAVEGADOR_PRONTAS.md](VALIDACAO_NAVEGADOR_PRONTAS.md) |
 | **Nome e número completo** na tela autorizada; migration do nome de perfil (preparada) | `48034b5` | [IDENTIFICACAO_CONTATO_ATENDIMENTO.md](IDENTIFICACAO_CONTATO_ATENDIMENTO.md) |
-| **Numeração coordenada** com o painel: prontas **070**, nome de perfil **071** (063 = painel); recusa obrigatória na suíte 071 | `090e7df`, `ccb8b48` | idem, "Numeração" |
+| **Numeração coordenada** com o painel: prontas **070**, nome de perfil **065** (063 = painel); recusa obrigatória na suíte 065 | `090e7df`, `ccb8b48` | idem, "Numeração" |
 | Empresa ativa explícita com a 063 do painel (compatível sem ela); tela distingue divergência, seleção pendente e falta de acesso | `ba9f8c4` | [VALIDACAO_INTEGRACAO.md](VALIDACAO_INTEGRACAO.md) |
 | Celular: botão "Voltar às conversas" abaixo do menu fixo (título a 120 px até 760px) | `9145e1d` | [VALIDACAO_IDENTIFICACAO.md](VALIDACAO_IDENTIFICACAO.md), "Tratamento das observações" |
 
@@ -35,11 +35,11 @@ Atualizado em 04/10/2026 (preparação local enquanto o Gupshup responde; ver "P
 | --- | --- | --- |
 | Regressão estática (unitários, harness, lint, TypeScript, build) | `48034b5` | PASS 1919/1919 + 103/103. Log `.local-ux/check-v1-static-identificacao.log` (SHA-256 `f424bb95…e4bea1a`), gerado com a árvore igual a `48034b5`, antes do commit |
 | Regressão estática, idem | **`ccb8b48`** | **PASS** 1919/1919 + 103/103; lint sem erros (1 aviso antigo em `catalogo.ts`). Log `.local-ux/check-v1-static-ccb8b48.log`, que registra HEAD e árvore limpa na 1ª linha |
-| Checagem de produção (`production.test.mjs`) | `ccb8b48` | 37/37 com 070/071; simulação da mescla com o painel: 37/37 |
+| Checagem de produção (`production.test.mjs`) | `ccb8b48` | 37/37 com 070/065; simulação da mescla com o painel: 37/37 |
 | PostgreSQL descartável: 060, 063 (hoje 070), concorrência + suíte completa | `ba6d47c` (código de `1e40264`) | PASS 3/3 e 38/38 |
 | Navegador, biblioteca (B1–B10, desktop/celular/teclado) | `930121d` | ok. Ocorrências registradas no doc |
 | Navegador, regressão de foco (F1–F9) | `4b58b08` | ok; zero saídas |
-| PostgreSQL descartável: 060, 070, 071, concorrência + suíte completa | `78ed9d8` | **PASS 4/4 e 39/39**, nenhuma pulada; recusas obrigatórias da 071 |
+| PostgreSQL descartável: 060, 070, 065, concorrência + suíte completa | `78ed9d8` | **PASS 4/4 e 39/39**, nenhuma pulada; recusas obrigatórias da 065 |
 | Navegador, identificação do contato (I1–I8, desktop/celular/teclado) | `78ed9d8` | ok; zero saídas. 3 observações sem bloqueio, tratadas depois ([VALIDACAO_IDENTIFICACAO.md](VALIDACAO_IDENTIFICACAO.md)) |
 | Regressão estática, idem | **`9145e1d`** | **PASS** 1921/1921 + 103/103; lint sem erros (o mesmo aviso antigo). Log `.local-ux/check-v1-static-9145e1d.log` (SHA-256 `4c8a54ca…c7a9e`), com HEAD e árvore limpa na 1ª linha. A regra nova está no CSS do build |
 | Regressão estática, idem | **`ba9f8c4`** | **PASS** 1937/1937 + 103/103; lint, `tsc` e build. Log `.local-ux/check-v1-static-ba9f8c4.log` (SHA-256 `41160130…1fc851`) |
@@ -54,8 +54,8 @@ Atualizado em 04/10/2026 (preparação local enquanto o Gupshup responde; ver "P
    - preservação do OTP.
 
    Nenhuma mensagem real foi enviada nem recebida; tudo foi simulado ou sintético. O nome de perfil (`payload.sender.name`) segue a documentação oficial v2, mas não foi visto num evento real.
-3. **Numeração de migrations:** **resolvida localmente nos arquivos** — 063 = painel (branch publicada no GitHub), 070/071 = atendimento. Isso não diz nada sobre bancos: staging e produção com estado não verificado. Na segunda mescla, seja qual for, ainda é preciso unir as listas dos inventários e, com o painel em `660c216`/`ad6b1b9`, manter as duas mudanças do login ([PLANO_INTEGRACAO_ATENDIMENTO.md](PLANO_INTEGRACAO_ATENDIMENTO.md)). Nada foi alterado na branch do painel.
-4. **Validações em banco:** PostgreSQL e navegador da identificação feitos em `78ed9d8`. Depois disso, só o CSS do botão (`9145e1d`) e os textos das fixtures, fora do Git, mudaram. A conferência visual do botão foi feita em `dbfd5c9` (ok; [VALIDACAO_VOLTAR_CELULAR.md](VALIDACAO_VOLTAR_CELULAR.md)). PostgreSQL não se repete sem mudança que o justifique; o próximo motivo é a mescla com o painel (063 + 070 + 071 juntas).
+3. **Numeração de migrations:** **resolvida localmente nos arquivos** — 063 = painel (branch publicada no GitHub), 070/065 = atendimento. Isso não diz nada sobre bancos: staging e produção com estado não verificado. Na segunda mescla, seja qual for, ainda é preciso unir as listas dos inventários e, com o painel em `660c216`/`ad6b1b9`, manter as duas mudanças do login ([PLANO_INTEGRACAO_ATENDIMENTO.md](PLANO_INTEGRACAO_ATENDIMENTO.md)). Nada foi alterado na branch do painel.
+4. **Validações em banco:** PostgreSQL e navegador da identificação feitos em `78ed9d8`. Depois disso, só o CSS do botão (`9145e1d`) e os textos das fixtures, fora do Git, mudaram. A conferência visual do botão foi feita em `dbfd5c9` (ok; [VALIDACAO_VOLTAR_CELULAR.md](VALIDACAO_VOLTAR_CELULAR.md)). PostgreSQL não se repete sem mudança que o justifique; o próximo motivo é a mescla com o painel (063 + 070 + 065 juntas).
 5. **Demo local** parada desde o desligamento do Windows (13:10 de 04/10); não reiniciada.
 
 ## Estado em quatro níveis
