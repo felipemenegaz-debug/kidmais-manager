@@ -2,7 +2,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { cumprimentoDoCliente, dataCitadaInvalida, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento } from './entendimento.ts';
+import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -127,11 +127,12 @@ const EPOCA_GENERICA = /\b(?:conforme|depende|de acordo com|varia|variam|sempre 
 const EPOCA_DA_FESTA = /\bse (?:eu |a gente |nos |ela |ele )?(?:fizer|fizermos|for|fosse|mudar|mudasse|marcar|deixar|passar|trocar)\b/;
 /** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
 const ORCAMENTO = /\b(orcamento|cotacao)\b/;
+const COMPARAR_DATA = 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.';
 async function precos(e: Estado) {
   // "E num dia de semana sai mais barato?" com uma data na conversa: pergunta qual data (recalcular a mesma não responde);
   // a data anterior fica na memória para a comparação quando a nova chegar.
   const outraTambem = !!e.entendimento.outraData && !!e.entendimento.entidades.data;
-  if (e.entendimento.outraData && e.ctx.data && !outraTambem) { dizer(e, 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.'); perguntar(e, 'data', 'PRECOS'); return; }
+  if (e.entendimento.outraData && e.ctx.data && !outraTambem) { dizer(e, COMPARAR_DATA); perguntar(e, 'data', 'PRECOS'); return; }
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   // Rodada 18: "o valor muda se eu fizer em outro mês?" sem data na conversa: o valor é por data e período (nenhuma regra
   // por mês é suposta); a tabela segue e a data (e o período) necessários são pedidos.
@@ -151,7 +152,8 @@ async function precos(e: Estado) {
   const podeCalcular = !!(e.ctx.data && (e.ctx.turno || !e.catalogos.turnos.length) && e.ctx.convidados && e.ctx.pacote);
   const jaTem = candidatos.every((p) => jaEnviado(e.ctx, p.id, p.versao));
   if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
-  if (!podeCalcular) await capacidade(e);
+  // Rodada 21: a capacidade não se repete a cada dado respondido ("segundo horário" não precisa dela de novo).
+  if (!podeCalcular && (e.entendimento.entidades.convidados || pedeIntencao(e.texto, 'PRECOS'))) await capacidade(e);
   // Orçamento, continuação ("pra 80 pessoas" depois da tabela) ou resposta a só parte do que o preço perguntou ("sábado
   // 17 de outubro" quando faltavam a data e o período): pede o que ainda falta para o valor exato.
   const perguntados = e.ctx.pendente?.para === 'PRECOS' && !e.ctx.pendente.opcional ? e.ctx.pendente.campos : [];
@@ -489,7 +491,12 @@ async function cardapio(e: Estado) {
 async function decoracao(e: Estado) {
   const { itens } = await materiais(e, 'DECORACAO', 'DECORACAO');
   const textos = itens.filter((p) => p.tipo === 'TEXTO' || p.tipo === 'LINK');
-  if (textos.length) textos.slice(0, 1).forEach((p) => usarMaterial(e, p));
+  // Rodada 21: o texto já enviado na conversa não volta a cada pergunta do assunto ("e quantos balões vêm?") quando
+  // outra parte responde (pacote, itens); sem outra resposta, ele volta (a pergunta não fica sem fonte).
+  const perguntaSeFazem = /\b(?:fazem|faz|faria|fariam|tem como|da pra|voces fazem|vcs fazem)\b[^.?!]{0,30}\b(?:decora|tema)|\bdecorac\w*\b[^.?!]{0,15}\?/.test(semAcento(e.texto));
+  const textoRepetido = textos.length && !perguntaSeFazem && jaEnviado(e.ctx, textos[0].id, textos[0].versao) ? textos[0] : null;
+  if (textos.length && !textoRepetido) usarMaterial(e, textos[0]);
+  const respostasAntes = e.paragrafos.length + e.anexos.length;
   const pacote = e.entendimento.entidades.pacotes[0] ?? e.ctx.pacote ?? null;
   if (pacote) {
     const comp = await e.fontes.composicao(pacote);
@@ -510,7 +517,12 @@ async function decoracao(e: Estado) {
     const semCadastro = citados.filter((x) => !registrados.some((r) => r.includes(x.slice(0, 5))));
     if (semCadastro.length) { dizer(e, `Não tenho cadastrado se ${lista(semCadastro)} ${semCadastro.length > 1 ? 'são cobrados' : 'é cobrado'} à parte${pacote ? ` no ${nomePacote(e.catalogos, pacote) ?? pacote}` : ''}: a equipe confirma essa parte.`); passar(e, 'INFORMACAO_INDISPONIVEL'); }
   }
+  // Cláusula do assunto na mesma mensagem ("quantos balões vêm?" → cláusula dos balões) também é resposta.
+  const clausula = e.entendimento.intencoes.some((i) => i.tipo === 'CONTRATO' && !!i.tema && i.tema !== 'GERAL');
+  if (textoRepetido && !clausula && e.paragrafos.length + e.anexos.length === respostasAntes) usarMaterial(e, textoRepetido);
   // O tema anotado numa mensagem anterior não é repetido ("quantos balões vêm?" depois de dizer o tema).
+  // Rodada 21: tema ambíguo ("princesa ou sereia") não é anotado; o tema é confirmado.
+  if (e.entendimento.temaAmbiguo && !e.entendimento.entidades.tema) { perguntar(e, 'tema', 'DECORACAO'); return; }
   if (e.ctx.tema && e.entendimento.entidades.tema) dizer(e, `Anotei o tema “${e.ctx.tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
   else if (!e.ctx.tema) perguntar(e, 'tema', 'DECORACAO', true);
 }
@@ -626,6 +638,8 @@ async function contratar(e: Estado) {
   if (!e.ctx.data) faltam.push('data');
   if (!e.ctx.convidados) faltam.push('convidados');
   if (!e.ctx.pacote && e.catalogos.pacotes.length > 1) faltam.push('pacote');
+  // Rodada 21: o contrato para assinar é preparado e enviado pela equipe (com a verificação de sempre), depois dos dados.
+  if (CONTRATO_PARA_ASSINAR.test(semAcento(e.texto))) dizer(e, CONTRATO_PELA_EQUIPE);
   if (faltam.length) { dizer(e, COLETA); faltam.forEach((f) => perguntar(e, f, 'CONTRATAR')); if (e.ctx.data) await disponibilidade(e, 'CONTRATAR'); return; }
   const livre = await disponibilidade(e, 'CONTRATAR');
   const turno = turnoTexto(e.catalogos, e.ctx.turno);
@@ -645,6 +659,8 @@ const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w
 const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Abre a coleta para a contratação; sai só junto das perguntas (com a passagem para a equipe, não há o que pedir). */
 const COLETA = 'Que bom! Para adiantar a contratação com a equipe, preciso de poucos dados.';
+/** Contrato para assinar (rodada 21): pelo fluxo de contratação; o Wall-e não envia contrato. */
+const CONTRATO_PELA_EQUIPE = 'O contrato para assinar é preparado e enviado pela equipe, com a confirmação dos seus dados.';
 /** Abre as perguntas do valor exato; como a COLETA, sai só junto das perguntas. */
 const VALORES_DEPENDEM = 'Os valores dependem do pacote, da data, do período e do número de convidados.';
 
@@ -745,12 +761,16 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const faltando = (campos: CampoPendente[]) => campos.filter((c) => e.ctx[c] === null || e.ctx[c] === undefined);
   // Convite opcional ("se quiser, me conte a data...") só é retomado com a resposta a ele: com um assunto novo ("quanto
   // sai o Premium pra 90 dia 9/1?"), o assunto novo responde, sem repetir o pacote e o mesmo valor.
-  if (pendente && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
+  // Rodada 21: pedido de pessoa não retoma a pendência ("queria falar com o gerente" repetia o valor calculado antes).
+  const pediuPessoa = intencoes.some((i) => i.tipo === 'HUMANO');
+  if (pendente && !pediuPessoa && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
+  // Pedido explícito de pessoa: a equipe responde tudo; nenhum conteúdo comercial é acrescentado.
+  if (pediuPessoa) intencoes = intencoes.filter((i) => !['PRECOS', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'DISPONIBILIDADE', 'LOCALIZACAO', 'CONTRATAR', 'DUVIDA', 'CONTRATO', 'EXTERNO'].includes(i.tipo));
   // Festa já contratada (dele ou de outra pessoa): nunca consulta agenda nem trata como contratação nova — "disponível"
   // não pode soar como confirmação de uma reserva.
   // Rodada 19: nem tabela, valor ou lista de pacotes para a festa já contratada ("aumentar pra 75 na minha festa, vai ficar
   // quanto?"): o valor é do contrato, a equipe responde.
-  if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => !['DISPONIBILIDADE', 'CONTRATAR', 'PRECOS', 'PACOTES'].includes(i.tipo));
+  if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => !['DISPONIBILIDADE', 'CONTRATAR', 'PRECOS', 'PACOTES', 'DECORACAO'].includes(i.tipo));
   // Rodada 19: "qto é a taxa da chuva de prata?", "se passar do horário quanto é?": o valor está na cláusula do assunto —
   // não é pedido de tabela nem de orçamento (sem pacote, data ou convidados citados).
   if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema && !['GERAL', 'PAGAMENTO'].includes(i.tema)) && intencoes.some((i) => i.tipo === 'PRECOS') && !ent.pacotes.length && !ent.data && !ent.convidados && !PEDE_TABELA.test(semAcento(entrada.texto)))
@@ -780,6 +800,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (s?.reclamacao) intencoes = intencoes.filter((i) => !['PRECOS', 'PACOTES', 'CARDAPIO', 'DISPONIBILIDADE', 'DECORACAO', 'LOCALIZACAO', 'CONTRATAR', 'DUVIDA'].includes(i.tipo));
   if (MESMO_VALOR.test(semAcento(entrada.texto)) && intencoes.some((i) => i.tipo === 'NEGOCIACAO')) intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS');
 
+  // Rodada 21: "condições gerais do contrato" sem tema só quando o contrato é o assunto da mensagem.
+  if (intencoes.some((i) => i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL') && (s?.reclamacao || intencoes.some((i) => !['CONTRATO', 'SAUDACAO', 'CONFIRMACAO', 'OUTRO'].includes(i.tipo))))
+    intencoes = intencoes.filter((i) => !(i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL'));
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
   for (const i of intencoes) {
@@ -804,7 +827,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
       case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
       case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem por aqui, obrigado.' : ''} Sou o Wall-e, o assistente virtual da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. Como posso ajudar?`); } break;
-      case 'OUTRO': if (intencoes.length === 1 && !e.paragrafos.length && !e.encaminhar.length && !entendimento.semFonte?.length) dizer(e,'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.'); break;
+      // Rodada 21: o menu genérico não entra aqui ("à tarde" no meio do orçamento recebia o menu antes da pergunta): sem
+      // nada a dizer, o fim da rodada pergunta o que falta ou, como último recurso, mostra o menu.
+      case 'OUTRO': break;
     }
   }
 
@@ -841,10 +866,13 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     const opcional = escolhidas.every((p) => p.opcional);
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
-    const demais = tarde ? escolhidas.filter((p) => p.campo !== 'turno') : escolhidas;
+    // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
     if (tarde) dizer(e, `Sobre “à tarde”: os períodos são ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} (${hora(x.inicio)} às ${hora(x.fim)})`))}. Qual você prefere?`);
-    if (demais.length) dizer(e, opcional ? `Se quiser, me conte ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))} que eu anoto.` : `${e.paragrafos.length ? 'Para continuar' : 'Para eu ajudar'}, me diga ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))}.`);
+    // Rodada 21: o mesmo convite opcional da resposta anterior não se repete.
+    const conviteRepetido = opcional && !!pendente?.opcional && demais.every((p) => pendente.campos.includes(p.campo));
+    if (demais.length && !conviteRepetido) dizer(e, opcional ? `Se quiser, me conte ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))} que eu anoto.` : `${e.paragrafos.length ? 'Para continuar' : 'Para eu ajudar'}, me diga ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))}.`);
     e.ctx = comPendente(e.ctx, escolhidas.map((p) => p.campo), escolhidas[0].para, opcional);
     if (e.ctx.pendente && escolhidas.every((p) => retomadas.includes(p.campo))) e.ctx.pendente.reperguntas = reperguntas + 1;
   } else e.ctx = comPendente(e.ctx, [], 'OUTRO');

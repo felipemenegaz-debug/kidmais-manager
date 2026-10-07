@@ -1486,3 +1486,106 @@ test('rodada 20 — endereço sem pergunta de pacote; variação do preço por d
     assert.doesNotMatch(texto(r), /mais caro|mais barato|Os valores dependem/, t);
   }
 });
+
+test('rodada 21 — tema: o nome termina na pergunta, no emoji ou no pedido seguinte; ambíguo é confirmado; festa contratada não anota tema novo', async () => {
+  const tema = (t: string) => entenderPorRegras(t, catalogos).entidades.tema;
+  assert.equal(tema('Olá! vou fazer o niver do Davi com tema dinossauro 🦖 qual a diferença entre os pacotes?'), 'dinossauro');
+  assert.equal(tema('tema: super mario. quanto fica?'), 'super mario');
+  assert.equal(tema('o tema vai ser frozen e quero saber o preço do completa pra 60'), 'frozen');
+  assert.equal(tema('queria tema patrulha canina, vcs fazem?'), 'patrulha canina');
+  assert.equal(tema('tema stitch 💙 como faço pra fechar?'), 'stitch');
+  assert.equal(tema('tema: homem aranha, vcs tem disponibilidade em dezembro?'), 'homem aranha');
+  assert.equal(tema('tema princesa'), 'princesa');
+  // Troca de tema: o tema é o destino, nunca "festa da Lara".
+  assert.equal(tema('dá pra trocar o tema da festa da Lara pra Wandinha?'), 'Wandinha');
+  for (const t of ['o tema vai ser princesa ou sereia, ainda não decidi', 'pensando em tema safari/selva']) {
+    const e = entenderPorRegras(t, catalogos);
+    assert.equal(e.entidades.tema, null, t);
+    assert.equal(e.temaAmbiguo, true, t);
+    const r = (await conversa([t])).ultima;
+    assert.doesNotMatch(texto(r), /Anotei o tema/, t);
+    assert.deepEqual(r.contexto.pendente?.campos, ['tema'], t);
+  }
+  const anotado = (await conversa(['vou fazer o niver do Davi com tema dinossauro 🦖 qual a diferença entre os pacotes?'])).ultima;
+  assert.match(texto(anotado), /Anotei o tema “dinossauro”\./);
+  // Festa já contratada: a troca de tema é com a equipe (com a proteção de identidade), sem anotar tema novo.
+  const contratada = (await conversa(['dá pra trocar o tema da festa da Lara pra Wandinha? já tá tudo fechado com vcs'])).ultima;
+  assert.ok(contratada.passagem?.motivos.includes('CONTRATO_PROPRIO'));
+  assert.doesNotMatch(texto(contratada), /Anotei o tema/);
+});
+
+test('rodada 21 — "à tarde" durante o orçamento: só os dois períodos, sem menu genérico; "pode ser à tarde" também', async () => {
+  for (const tarde of ['à tarde', 'de tarde', 'pode ser à tarde']) {
+    const r = (await conversa(['quero um orçamento', 'completa, 80 pessoas, dia 21/11', tarde])).ultima;
+    assert.doesNotMatch(texto(r), /Posso ajudar com/, tarde);
+    assert.match(texto(r), /Sobre “à tarde”: os períodos são .* Qual você prefere\?$/, tarde);
+    assert.deepEqual(r.contexto.pendente?.campos, ['turno'], tarde);
+    assert.equal(r.passagem, null, tarde);
+  }
+  // Contraexemplo: período definido calcula o valor.
+  assert.match(texto((await conversa(['quero um orçamento', 'completa, 80 pessoas, dia 21/11', 'à noite'])).ultima), /R\$/);
+});
+
+test('rodada 21 — contrato para assinar segue a contratação (sem "qual ponto?"); identidade e festa contratada preservadas', async () => {
+  for (const t of ['bora fechar! me manda o contrato pra eu assinar 🙌', 'quero assinar o contrato, como faço?', 'manda a minuta pra gente assinar',
+    'Prezados, gostaria de reservar o dia 28/11 a noite para 80 convidados no Completa. Aguardo as instruções para assinatura do contrato.']) {
+    const r = (await conversa([t])).ultima;
+    assert.doesNotMatch(texto(r), /Qual ponto você quer saber/, t);
+    assert.match(texto(r), /O contrato para assinar é preparado e enviado pela equipe/, t);
+    assert.ok(r.contexto.pendente?.para === 'CONTRATAR' || r.passagem?.motivo === 'CONTRATACAO', t);
+    assert.doesNotMatch(texto(r), /(?<!n[aã]o )(est[aá]|ficou) reservad/, t);
+  }
+  // Com valor calculado antes: segue para a equipe com os dados da conversa.
+  const h = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'pode mandar o contrato pra eu assinar?'])).ultima;
+  assert.equal(h.passagem?.motivo, 'CONTRATACAO');
+  assert.doesNotMatch(texto(h), /Qual ponto/);
+  // Identidade: contrato da festa já feita não é enviado por aqui.
+  const proprio = (await conversa(['fiz a festa em setembro, me manda o contrato de novo?'])).ultima;
+  assert.ok(proprio.passagem?.motivos.includes('CONTRATO_PROPRIO'));
+  assert.match(texto(proprio), /Por segurança, não consulto nem informo dados de contratos por aqui/);
+  // Reclamação com "contrato" no meio: equipe, sem a lista de cláusulas.
+  const rec = (await conversa(['fiz a festa da minha filha com vcs e foi uma decepção, salgado frio e a equipe chegou atrasada 😡'])).ultima;
+  assert.ok(rec.passagem?.motivos.includes('RECLAMACAO'));
+  assert.doesNotMatch(texto(rec), /Qual ponto|Buffet do/);
+  // Contraexemplos: pergunta geral do contrato continua perguntando o ponto; "me manda o contrato pra ler" também.
+  assert.match(texto((await conversa(['quais as condições do contrato?'])).ultima), /Qual ponto você quer saber\?/);
+  assert.ok(!entenderPorRegras('me manda o contrato pra eu ler antes de fechar', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR' && /assin/.test(i.trecho)));
+  // "Após a assinatura do contrato" é condição (remarcação), não pedido de contrato para assinar.
+  const aposTexto = 'Prezados, boa tarde. Gostaria de saber se há cobrança caso o contratante necessite alterar a data ou o horário do evento após a assinatura do contrato. Atenciosamente.';
+  assert.ok(!entenderPorRegras(aposTexto, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  const apos = (await conversa([aposTexto])).ultima;
+  assert.match(texto(apos), /Cláusula/);
+  assert.equal(apos.contexto.pendente ?? null, null);
+});
+
+test('rodada 21 — pedido de gerente ou atendente: só a passagem, sem repetir preço nem acrescentar conteúdo comercial', async () => {
+  for (const pedido of ['quero falar com o gerente', 'vou ver com meu marido. ah, e queria falar com o gerente sobre isso', 'me passa pra uma pessoa de verdade por favor', 'quero falar com um atendente e saber o endereço da asa sul']) {
+    const r = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', pedido])).ultima;
+    assert.equal(r.passagem?.motivo, 'PEDIDO_CLIENTE', pedido);
+    assert.equal(texto(r), 'Vou passar sua conversa para a equipe, como você pediu. Em breve alguém responde por aqui.', pedido);
+    assert.deepEqual(anexos(r), [], pedido);
+  }
+  // Pedido de pessoa com negociação: o aviso de desconto é da passagem (sem valor nem tabela).
+  const neg = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'posso falar com alguém da equipe? quero negociar o valor'])).ultima;
+  assert.doesNotMatch(texto(neg), /R\$|tabela|Nossos pacotes/);
+});
+
+test('rodada 21 — sem repetição: decoração já enviada não volta quando a cláusula responde; convite e capacidade não se repetem', async () => {
+  const baloes = (await conversa(['vcs fazem decoração de qualquer tema? queria Pokémon', 'e quantos balões vem na mesa? se quiser mais cobra?'])).ultima;
+  assert.doesNotMatch(texto(baloes), /fazemos qualquer decoração/);
+  assert.match(texto(baloes), /balões/);
+  // Pergunta de novo se fazem: o texto volta (é o que foi perguntado); sem outra resposta, também (não fica sem fonte).
+  assert.match(texto((await conversa(['vcs fazem decoração de qualquer tema? queria Pokémon', 'e a decoração, vcs fazem mesmo?'])).ultima), /fazemos qualquer decoração/);
+  const pac = await conversa(['quantas pessoas cabem no essencial?', 'e no completa?']);
+  const convite = (r: ResultadoWallE) => texto(r).split('\n').filter((l) => /^Se quiser, me conte/.test(l));
+  assert.equal(convite(pac.rodadas[0]).length, 1);
+  assert.equal(convite(pac.rodadas[1]).length, 0);
+  const cap = await conversa(['quero um orçamento', '50 pessoas', 'segundo horário']);
+  assert.match(texto(cap.rodadas[1]), /Para 50 convidados/);
+  assert.doesNotMatch(texto(cap.rodadas[2]), /Para 50 convidados/);
+  // Relato de comida fria em outro buffet não é pergunta de cardápio: a lista de pacotes pedida, sem "qual pacote?".
+  const outro = (await conversa(['Fui numa festa em outro buffet esse fim de semana e foi um desastre: comida fria. Quais pacotes vocês oferecem?'])).ultima;
+  assert.match(texto(outro), /Nossos pacotes/);
+  assert.doesNotMatch(texto(outro), /qual pacote|Qual ponto/);
+  assert.ok(entenderPorRegras('o que tem de comida no buffet?', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'), 'pergunta de comida continua sendo cardápio');
+});

@@ -63,6 +63,8 @@ export type Entendimento = {
   /** "À tarde", "de tarde" (rodada 18): a tarde cobre o fim do primeiro horário e o começo do segundo — o período é
    *  confirmado com o cliente, nunca escolhido pelo Wall-e. */
   periodoAmbiguo?: boolean;
+  /** Tema citado de forma ambígua ("princesa ou sereia", nome longo): não é anotado; o tema é confirmado (rodada 21). */
+  temaAmbiguo?: boolean;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */

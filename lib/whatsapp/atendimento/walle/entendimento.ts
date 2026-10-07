@@ -198,17 +198,36 @@ export function periodoAmbiguo(texto: string, turnos: Catalogos['turnos']) {
   return /\btarde\b/.test(semAcento(texto).replace(/\b(boa tarde|mais tarde|tarde demais|fim de tarde|fim da tarde)\b/g, ' '));
 }
 /** Tema citado: "tema Frozen", "no clima fundo do mar", "decoração da Moana", "apaixonada por Patrulha Canina". */
-function extrairTema(texto: string): string | null {
+function extrairTema(texto: string): string | null { return extrairTemaDetalhe(texto).tema; }
+/**
+ * Rodada 21: o nome do tema termina no emoji, na pergunta ou no pedido seguinte ("tema dinossauro 🦖 qual a diferença…" →
+ * "dinossauro"); "tema: super mario" vale. Ambíguo ("princesa ou sereia", nome com mais de 4 palavras): nada é anotado e
+ * o tema é confirmado com o cliente.
+ */
+const FIM_DO_TEMA = /[\p{Extended_Pictographic}\u{FE0F}]|\s+(?:qual|quais|quanto|quantos|quantas|qnto|qto|como|onde|quando|vcs|voces|vocês|voce|você|vc|tem|teria|pode|podem|poderia|queria|quero|gostaria|preciso|me|preco|preço|valor|valores|pacote|pacotes|orcamento|orçamento|por favor|pfv|pf|ok|obrigad\w*|valeu|blz|beleza|tbm|tb|também|tambem)\b[\s\S]*$/iu;
+export function extrairTemaDetalhe(texto: string): { tema: string | null; ambiguo: boolean } {
+  const bruto = extrairTemaBruto(texto);
+  if (!bruto) return { tema: null, ambiguo: false };
+  const tema = bruto.replace(FIM_DO_TEMA, '').trim();
+  if (!tema || tema.length < 2) return { tema: null, ambiguo: false };
+  if (/\s(?:ou|\/)\s|\//i.test(tema) || tema.split(/\s+/).length > 4) return { tema: null, ambiguo: true };
+  return { tema, ambiguo: false };
+}
+function extrairTemaBruto(texto: string): string | null {
   const t = String(texto ?? '').normalize('NFC');
+  // Rodada 21: troca de tema ("trocar o tema da festa da Lara pra Wandinha"): o tema é o destino.
+  const troca = /\b(?:trocar|mudar|alterar|passar)\s+o\s+tema\b[^,.;!?\n]{0,40}?\s(?:pra|para|por)\s+([^,.;!?\n]{2,40})/i.exec(t)?.[1];
+  if (troca) return troca.trim();
   const padroes = [
-    /\btema\s+(?:de\s+|do\s+|da\s+|dos\s+|das\s+|e\s+|é\s+|eh\s+|sera\s+|será\s+|vai ser\s+|:\s*)?([^,.;!?\n]{2,40})/i,
+    /\btema\s*(?::\s*|\s+(?:de\s+|do\s+|da\s+|dos\s+|das\s+|e\s+|é\s+|eh\s+|sera\s+|será\s+|vai ser\s+)?)(?!(?:festa|aniversario|aniversário|niver)\b)([^,.;!?\n]{2,40})/i,
     /\bclima\s+(?:de\s+|do\s+|da\s+)?([^,.;!?\n]{2,40})/i,
     /\bdecora[cç][aã]o\s+(?:de\s+|do\s+|da\s+)(?!festa\b|anivers)([^,.;!?\n]{2,40})/i,
     /\bapaixonad[oa]\s+(?:por|pelo|pela)\s+([^,.;!?\n]{2,40})/i,
   ];
   for (const re of padroes) {
     // Para no começo da frase seguinte ("minecraft ia ser umas 60 crianças" → "minecraft"); no máximo 5 palavras.
-    const tema = re.exec(t)?.[1]?.trim().replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, '').replace(/\s+(e|com|para|pra|da pra|dá pra|ela|ele|ia|vai|vão|vao|que|mas|porque|pois|então|entao|no|na|kkk\w*|\d+)(\s.*)?$/i, '').trim().split(/\s+/).slice(0, 5).join(' ');
+    // O emoji encerra o nome (rodada 21): o que vem depois dele é outra frase.
+    const tema = re.exec(t)?.[1]?.split(/[\p{Extended_Pictographic}\u{FE0F}]/u)[0].trim().replace(/\s+(e|com|para|pra|da pra|dá pra|ela|ele|ia|vai|vão|vao|que|mas|porque|pois|então|entao|no|na|kkk\w*|\d+)(\s.*)?$/i, '').trim().split(/\s+/).slice(0, 5).join(' ');
     if (tema && tema.length >= 2 && !/^(assim|isso|igual|tambem|também)$/i.test(tema) && !/^(que|q|qual|quais|o que|qualquer|quaisquer|algum|alguma|todo|toda|todos|todas|outro|outra|varios|várias|varias|tema|temas)\b/i.test(tema)) return tema;
   }
   // "Fazem decoração de qualquer tema? queria Pokémon": o nome próprio depois de "queria/quero" com decoração ou tema.
@@ -477,7 +496,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // "Aí no buffet", "lá no buffet": o lugar (endereço, estacionamento), não o cardápio; "se o buffet não puder fazer a
   // festa": a empresa. Também "o que tem pra comer?" e "quais salgadinhos?" (não "achei salgadinho o valor", nem os
   // docinhos que o cliente quer levar: item de fora).
-  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao|em|num|numa|um|uma|outro|outra|ultimo|ultima|antigo|antiga|quero|fazer|festa|faco|fazemos|comemorar) (?:no )?)(?:buffet|bufe)(?! (?:nao|n) (?:puder|puderem|conseguir|conseguirem|tiver como)\b| (?:cancelar|desmarcar)\b)|comida|salgados?|(?<!\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos)\b[^.?!]{0,30})(?:salgadinhos|docinhos)|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|(o que|oq|oque) (tem|teria|vai ter) (pra|para|de) (comer|beber)|mini hamburguer\w*)\b/],
+  ['CARDAPIO', /\b(cardapio|(?<!\b(?:ai|la|aqui|ate o|chegar no|chegar ao|em|num|numa|um|uma|outro|outra|ultimo|ultima|antigo|antiga|quero|fazer|festa|faco|fazemos|comemorar) (?:no )?)(?:buffet|bufe)(?! (?:nao|n) (?:puder|puderem|conseguir|conseguirem|tiver como)\b| (?:cancelar|desmarcar)\b)|(?:comida|salgados?)(?! (?:(?:tava|estava|veio|chegou|ficou|tao|muito|mt|bem|toda|todo|meio) )?(?:fri[ao]s?|gelad[ao]s?|ruim|ruins|horrivel|horriveis|pessim[ao]s?|crua?s?|cru|estragad[ao]s?|azed[ao]s?|sem gosto)\b)|(?<!\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos)\b[^.?!]{0,30})(?:salgadinhos|docinhos)|doces?|bolos?|bebidas?(?! alcool)|refrigerantes?|o que (e )?servido|o que (voces |vcs )?(servem|oferecem)|o que vem|o que inclui|(o que|oq|oque) (tem|teria|vai ter) (pra|para|de) (comer|beber)|mini hamburguer\w*)\b/],
   // "Vocês decoram com tema?" (a pergunta; "não estava decorado" é reclamação, não pedido de decoração).
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
@@ -821,6 +840,8 @@ export function registroDoBloqueio(texto: string, agora: string, sinais?: Sinais
 const FESTA_REALIZADA = /\b(?:fizemos|fiz|fez|fizeram|tivemos|teve|realizamos|comemoramos)\b[^.?!]{0,30}\b(?:festa|festinha|aniversario|niver|evento)\b|\b(?:festa|festinha|aniversario|niver|evento)\b[^.?!]{0,40}\b(?:foi|aconteceu|rolou|ja passou|passou|ja foi|realizad[oa])\b(?! (?:otim\w*|linda|lind\w*|maravilh\w*|perfeit\w*|incrive\w*))/;
 const CONTA_DA_FESTA = /\b(?:valor final|quanto (?:ficou|deu|saiu|custou)|ficou (?:quanto|em quanto|no final)|saldo|sobrou|sobra|falt\w* (?:pagar|acertar)|ficou faltando|restante|o resto|reembols\w*|devolu\w*|devolv\w*|estorn\w*|cobranc\w*|cobrad\w*|nota fiscal|recibo|paguei|pagamos|pagamento|em aberto|devo|devendo)\b/;
 const BUFFET_EMPRESA = /\b(?:o |esse |este |seu |o seu )?(?:buffet|bufe)(?: (?:de|da|do) (?:voces|vcs|ces|vc|voce))?\b[^.?!]{0,12}\b(?:fica|ficam|e|eh|esta|ta)\b|\b(?:onde|endereco|localizac\w*|como chego|como chegar)\b[^.?!]{0,25}\b(?:buffet|bufe)\b|\b(?:buffet|bufe) (?:de|da|do) (?:voces|vcs|ces|vc|voce)\b/;
+/** Contrato para assinar (rodada 21): pedido de fechar pelo contrato, não pergunta sobre as condições gerais. */
+export const CONTRATO_PARA_ASSINAR = /\b(?:contrato|minuta)\b[^.?!]{0,25}\b(?:assinar|assinatura|assino|assinamos)\b|\b(?:instru\S*|orienta\S*|aguardo|envio|link|enviar|mandar|liberar|libera)\s+(?:para |pra |de |da )?(?:a )?assinatura (?:do|de|da) (?:contrato|minuta)\b|\bassinar (?:o |a )?(?:contrato|minuta)\b|\b(?:me |nos )?(?:manda|mande|mandem|envia|envie|enviem|passa|passe|pode mandar|pode enviar|podem mandar|podem enviar)\b(?: (?:ja|logo))? (?:o |a )?(?:contrato|minuta)\b(?! (?:da|de|do|dos|das) (?:festa|minha|meu|nossa|nosso)\b)(?![^.?!]{0,30}\b(?:de novo|novamente|que (?:eu )?(?:fiz|fechei|assinei)|modelo|pra (?:eu )?(?:ler|ver|conhecer|analisar)|para (?:eu )?(?:ler|ver|conhecer|analisar))\b)/;
 const PERGUNTA_DE_CARDAPIO = /\b(?:cardapio|menu|comida|comidas|salgad\w*|doces?|docinhos?|bolo|bebidas?|o que (?:vem|tem|serve|servem|inclui)|itens|servem|serve|opcoes)\b/;
 export function combinarIntencoes(intencoes: Intencao[], texto: string): Intencao[] {
   const t = semAcento(texto);
@@ -830,6 +851,11 @@ export function combinarIntencoes(intencoes: Intencao[], texto: string): Intenca
     if (!r.some((i) => i.tipo === 'CONTRATO_PROPRIO')) r = [{ tipo: 'CONTRATO_PROPRIO', trecho: texto.trim().slice(0, 300) }, ...r];
   }
   if (r.some((i) => i.tipo === 'LOCALIZACAO') && r.some((i) => i.tipo === 'CARDAPIO') && BUFFET_EMPRESA.test(t) && !PERGUNTA_DE_CARDAPIO.test(t)) r = r.filter((i) => i.tipo !== 'CARDAPIO');
+  // Rodada 21: "me manda o contrato pra eu assinar" é contratação (não a lista de condições gerais).
+  if (CONTRATO_PARA_ASSINAR.test(t) && !r.some((i) => i.tipo === 'CONTRATO_PROPRIO')) {
+    r = r.filter((i) => !(i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL'));
+    if (!r.some((i) => i.tipo === 'CONTRATAR')) r = [...r, { tipo: 'CONTRATAR', trecho: texto.trim().slice(0, 300) }];
+  }
   return r;
 }
 /** Sinais de duas origens (regras locais e triagem do JEV): basta uma para valer. */
@@ -1108,7 +1134,8 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   if (SINONIMOS_FAQ.some(([assunto, vocabulario, complemento]) => catalogos.perguntas.some((p) => assunto.test(semAcento(p.pergunta))) && vocabulario.test(m) && complemento.test(t))) return true;
   const s = sinaisLocais(segmento);
   if (s.instrucao || s.reclamacao || s.pagamentoAcao || REENVIAR.test(t)) return true;
-  if (extrairData(segmento, catalogos.hoje) || extrairConvidados(segmento) !== null || extrairTurno(segmento, catalogos.turnos)) return true;
+  // Rodada 21: "pode ser à tarde" é o período (ambíguo, confirmado pelo fluxo), não pergunta sem fonte.
+  if (extrairData(segmento, catalogos.hoje) || extrairConvidados(segmento) !== null || extrairTurno(segmento, catalogos.turnos) || periodoAmbiguo(segmento, catalogos.turnos)) return true;
   // Só o nome do pacote/unidade cobre a pergunta quando ela não pede um atributo dele ("e o premium?" cobre; "a premium é
   // 5 horas mesmo?" sem regra de duração não cobre).
   const nome = catalogos.pacotes.some((p) => pacoteCitado(segmento, p)) || catalogos.unidades.some((u) => citado(segmento, u.nome));
@@ -1213,7 +1240,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     convidados: extrairConvidados(texto),
     pacotes: catalogos.pacotes.filter((p) => pacoteCitado(texto, p)).map((p) => p.codigo),
     unidade: catalogos.unidades.find((u) => citado(texto, u.nome))?.id ?? null,
-    tema: extrairTema(texto),
+    tema: extrairTemaDetalhe(texto).tema,
   };
   // "E no outro horário?": com dois turnos na agenda, o outro em relação ao da conversa.
   if (!entidades.turno && contexto.turno && catalogos.turnos.length === 2 && /\b(?:o |no |do |pro |pra )?outro (?:horario|turno|periodo)\b/.test(t)) entidades.turno = catalogos.turnos.find((x) => x.codigo !== contexto.turno)?.codigo ?? null;
@@ -1304,6 +1331,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     sinais, semFonte: comSemFonteDeclarado(texto, catalogos, perguntasSemFonte(texto, catalogos, intencoes.filter((i) => i.continuacao).map((i) => i.trecho))), parar: pedidoDeParar(texto),
     itens, comparar: entidades.pacotes.length >= 1 && COMPARA.test(t), semMaterial: SEM_MATERIAL.test(t), comparaPreco, outraData, pratoSemCadastro: semCadastro,
     periodoAmbiguo: periodoAmbiguo(texto, catalogos.turnos),
+    temaAmbiguo: extrairTemaDetalhe(texto).ambiguo,
   };
 }
 
@@ -1401,7 +1429,7 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
   const pacotes = bruto.pacotes.map((p) => catalogos.pacotes.find((c) => c.codigo === p || semAcento(c.nome) === semAcento(p))).filter((p): p is Catalogos['pacotes'][number] => !!p && pacoteCitado(texto, p)).map((p) => p.codigo);
   const unidade = (() => { const u = bruto.unidade ? catalogos.unidades.find((x) => x.id === bruto.unidade || semAcento(x.nome) === semAcento(bruto.unidade!)) : null; return u && citado(texto, u.nome) ? u.id : regras.entidades.unidade; })();
   const turno = (() => { const x = bruto.turno ? catalogos.turnos.find((c) => c.codigo === bruto.turno || semAcento(c.nome) === semAcento(bruto.turno!)) : null; return x && regras.entidades.turno === x.codigo ? x.codigo : regras.entidades.turno; })();
-  const tema = bruto.tema && t.includes(semAcento(bruto.tema).trim()) ? bruto.tema.trim().slice(0, 60) : regras.entidades.tema;
+  const tema = !regras.temaAmbiguo && bruto.tema && t.includes(semAcento(bruto.tema).trim()) && bruto.tema.trim().split(/\s+/).length <= 4 ? bruto.tema.trim().slice(0, 60) : regras.entidades.tema;
   if (!intencoes.length) intencoes.push(...regras.intencoes);
   semContratoGeral(intencoes, texto);
   // Pergunta sem fonte: só a que NEM as regras NEM uma intenção específica aceita do modelo cobrem.
@@ -1417,6 +1445,7 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
     parar: pararPeloModelo(bruto, texto, regras.parar ?? null, intencoes),
     itens: regras.itens, comparar: regras.comparar, semMaterial: regras.semMaterial, comparaPreco: regras.comparaPreco, outraData: !!regras.outraData && !data, pratoSemCadastro: regras.pratoSemCadastro,
     periodoAmbiguo: !!regras.periodoAmbiguo && !turno,
+    temaAmbiguo: !!regras.temaAmbiguo && !tema,
   };
 }
 
