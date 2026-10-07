@@ -168,3 +168,16 @@ test('rodada 15 — pedido de parar com infinitivo pessoal/subjuntivo ("pedir pr
     'não precisa mandar mais nada sobre o bolo', 'cancela a festa do dia 30', 'pedi pra não me mandarem o cardápio de novo'])
     assert.equal(pedidoDeParar(t), null, t);
 });
+
+test('rodada 16 — "baixa" do número na lista de envios bloqueia; material pedido e depois "não me manda mais nada" é ambíguo (equipe, sem o PDF)', () => {
+  for (const t of ['Favor providenciar a baixa do meu número na lista de envios de vocês.', 'solicito a baixa do meu contato', 'peço baixa do meu cadastro na lista de vocês',
+    'quero dar baixa no meu número da lista de promoções', 'depois disso não me manda mais nada'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+  for (const t of ['me manda só o pdf com os preços e depois disso não me manda mais nada', 'manda a tabela e daí pra frente não me manda mais nada', 'me passa o endereço e a partir de agora nunca mais me procura'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
+  // "Baixa" sem objeto de contato, reclamação de silêncio e o cadastro DA FESTA não são parar ("bloqueio do meu cadastro da
+  // festa" bloqueava até a rodada 15).
+  for (const t of ['a baixa do boleto ja caiu?', 'vcs dão baixa no pagamento quando?', 'teve baixa no valor?', 'pedi o orçamento e não me mandam mais nada, cadê?',
+    'fiz a reserva e depois disso ninguém me manda nada', 'me manda o pdf e depois me manda o endereço', 'bloqueio do meu cadastro da festa', 'bloqueio no meu cadastro da festa'])
+    assert.equal(pedidoDeParar(t), null, t);
+});

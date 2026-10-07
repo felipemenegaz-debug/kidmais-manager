@@ -494,6 +494,24 @@ async function contrato(e: Estado, intencao: Intencao) {
   if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); contratoPorAssunto(e); return; }
   if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); contratoPorAssunto(e); return; }
   if (tema === 'GERAL') { if (!contratoPorAssunto(e)) dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
+  // Rodada 16: aumento de convidados e excedente SEM pacote ("pago o excedente?", "cada convidado a mais sai quanto?",
+  // "dá pra aumentar o número de convidados depois?"). A cláusula 3 é a fonte e só o valor por pessoa excedente muda por
+  // pacote: cita a parte comum palavra por palavra e o valor de cada pacote, extraído da cláusula 3 dele (cada uma é uma
+  // fonte com hash). Antes, sem pacote, só a cláusula 4 (cortesia de crianças) era citada — não respondia.
+  if (tema === 'CONVIDADOS' && !e.ctx.pacote) {
+    const porPacote = e.catalogos.pacotes.map((p) => ({ p, c: clausulasDoTema('CONVIDADOS', p.codigo).find((x) => x.clausula.numero === 3) })).filter((x): x is { p: typeof x.p; c: NonNullable<typeof x.c> } => !!x.c);
+    if (porPacote.length) {
+      const frases = porPacote.map(({ c }) => c.clausula.texto.split(/(?<=\.)\s+/));
+      const comuns = frases[0].filter((f) => frases.every((fs) => fs.includes(f)));
+      const valores = porPacote.map(({ p, c }) => ({ p, valor: /R\$\s?[\d.]+,\d{2}/u.exec(c.clausula.texto.split(/(?<=\.)\s+/).filter((f) => !comuns.includes(f)).join(' '))?.[0] ?? null }));
+      const todosComValor = valores.every((x) => x.valor);
+      const versao = porPacote[0].c.modelo.templateVersao;
+      dizer(e, `Pelo modelo de contrato vigente (versão ${versao}):\nCláusula 3: “${comuns.join(' ')}”\n${todosComValor && comuns.length < frases[0].length ? `Convidado pagante que exceder o contratado no dia, por pessoa (cláusula 3 de cada pacote): ${valores.map((x) => `${x.p.nome}: ${x.valor}`).join('; ')}.\n` : ''}São as condições gerais do modelo atual; um contrato já assinado pode ter outra versão.`,
+        porPacote.map(({ c }) => ({ tipo: 'CONTRATO_MODELO', modelo: c.modelo.modeloCodigo, versao: c.modelo.templateVersao, clausula: c.clausula.numero, sha256: c.clausula.sha256 } as Fonte)));
+      contratoPorAssunto(e);
+      return;
+    }
+  }
   const clausulas = clausulasDoTema(tema, e.ctx.pacote ?? null);
   if (!clausulas.length) { dizer(e, 'Não encontrei essa condição no modelo de contrato cadastrado.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   const versao = clausulas[0].modelo.templateVersao;

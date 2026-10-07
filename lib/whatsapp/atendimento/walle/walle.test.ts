@@ -1157,3 +1157,47 @@ test('rodada 15 — "para 120 convidados, qual seria o indicado?" consulta os pa
   // Sem número de convidados não há faixa a consultar: nada de "Para N convidados".
   assert.doesNotMatch(texto((await conversa(['qual seria o indicado pra uma festa de dinossauro?'])).ultima), /Para \d+ convidados/);
 });
+// ---------------------------------------------------------------- rodada 16
+test('rodada 16 — objeto esquecido numa festa realizada vai para a equipe; "ficou caro aí" e elogio não', async () => {
+  for (const t of ['a festa do meu filho foi sábado passado e ficou uma sacola de lembrancinhas aí, vcs acharam?', 'esqueceram um casaco azul no salão ontem', 'vcs encontraram uma chupeta rosa? acho que caiu na festa']) {
+    const c = await conversa([t]);
+    assert.equal(c.ultima.passagem?.motivo, 'CONTRATO_PROPRIO', t);
+    assert.doesNotMatch(texto(c.ultima), /Cláusula|dispon[ií]vel/, t);
+  }
+  for (const t of ['ficou caro aí, hein', 'ficou alguma dúvida aí?', 'a festa ficou linda, obrigada!'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'), t);
+});
+
+test('rodada 16 — contratação condicional junto do preço ("se for bom já garanto o dia 28/11") é contratação, nunca confirma; "se for bom eu te aviso" não', async () => {
+  for (const t of ['q valor do essencial pra 40 pessoas? se for bom ja garanto o dia 28/11/2026', 'se couber no orçamento eu fecho o completa', 'se o preço for bom já reservo']) {
+    assert.ok(entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+    assert.doesNotMatch(texto((await conversa([t])).ultima), /reservad[oa] para você|(?<!não )está reservad[oa]|confirmad[oa] para/i, t);
+  }
+  for (const t of ['se for bom eu te aviso', 'se for de noite fica mais caro?']) assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+});
+
+test('rodada 16 — cobrir preço de concorrente é negociação, sem prometer equiparação; "vocês cobrem taxa de limpeza?" é cláusula', async () => {
+  for (const t of ['o buffet aqui do lado fez o mesmo pacote por 7 mil, vcs cobrem?', 'vcs cobrem a oferta do outro buffet?', 'outro lugar me passou 6.500 no mesmo pacote, igualam?', 'o buffet da frente faz por 8 mil, vocês batem esse preço?']) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(r.passagem?.motivos.includes('NEGOCIACAO'), `${t}: ${r.passagem?.motivos}`);
+    assert.doesNotMatch(texto(r), /cobrimos|igualamos|fazemos (pelo|o) mesmo|R\$/i, t);
+  }
+  assert.ok(!entenderPorRegras('vcs cobrem taxa de limpeza?', catalogos).intencoes.some((i) => i.tipo === 'NEGOCIACAO'));
+});
+
+test('rodada 16 — "pago o excedente?" pela fonte oficial: cláusula 3 (parte comum) e o valor por pessoa de cada pacote, cada um com a sua fonte', async () => {
+  for (const t of ['e se vierem 10 a mais no dia, pago o excedente?', 'e cada convidado a mais no dia sai quanto?', 'vcs cobrem o excedente no dia?']) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.passagem, null, t);
+    assert.match(texto(r), /Cláusula 3: “O número de convidados poderá ser aumentado até 8 \(oito\) dias/, t);
+    assert.match(texto(r), /Essencial: R\$\s?[\d.]+,\d{2}; Completa: R\$\s?[\d.]+,\d{2}; Premium: R\$\s?[\d.]+,\d{2}/, t);
+    assert.doesNotMatch(texto(r), /Cláusula 4/, t);
+    assert.equal(r.saidas.flatMap((s) => s.fontes).filter((f) => f.tipo === 'CONTRATO_MODELO' && f.clausula === 3).length, 3, t);
+  }
+  // Com o pacote da conversa, a cláusula 3 daquele pacote inteira (com o valor dele).
+  const completa = (await conversa(['me fala do completa', 'se aparecerem uns 10 a mais no dia cobra quanto?'])).ultima;
+  assert.match(texto(completa), /Cláusula 3: “[^”]*R\$\s?130,00 por pessoa excedente/);
+  // Correção de expectativa (documentada em WALL_E_ATENDIMENTO.md §4.17): o teste da rodada 8 ("e cada convidado a mais no
+  // dia sai quanto?") só exigia /Cláusula/ e aceitava a cláusula 4 (cortesia de crianças), que não responde o valor. A
+  // expectativa original fica preservada naquele teste; esta é a correta.
+});
