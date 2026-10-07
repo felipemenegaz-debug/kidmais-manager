@@ -4,7 +4,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import { pedidoDeParar } from '../opt-out.ts';
 import { mesclarContexto, lerContexto } from './contexto.ts';
 import { CLAUSULAS_POR_TEMA, clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { entenderPorRegras, itensCitados, juntarSinais, limparTema, pratoSemCadastro, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
+import { entenderPorRegras, extrairConvidados, itensCitados, juntarSinais, limparTema, pratoSemCadastro, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
 import { resolverWallE, type FontesWallE, type PeriodoAgenda, type ProntaAutorizada } from './resolver.ts';
 import type { Catalogos, ContextoWallE, EscopoAgendaConsultado, ResultadoWallE } from './tipos.ts';
 
@@ -1944,4 +1944,100 @@ test('rodada 26 — pedido de valor com o mês e sem o dia pede o dia; tabela pe
   assert.equal(tabela.ultima.contexto.pendente ?? null, null);
   assert.match(texto(tabela.ultima), /tabela de preços enviada acima/);
   assert.ok(tabela.ultima.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PRONTA')));
+});
+
+test('rodada 27 — festa já contratada (dele ou de outra pessoa): troca de tema vai à equipe, sem alterar o contexto comercial', async () => {
+  for (const t of ['a festa da Alice já tá fechada mas ela mudou de ideia, quer trocar o tema pra Wandinha', 'a festa da minha irmã já tá paga, ela quer trocar o tema da decoração pra Moana',
+    'minha festa já tá contratada, quero mudar o tema pra Frozen', 'já fechamos com vocês, dá pra mudar o tema pra Stitch?']) {
+    const c = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', t]);
+    const r = c.ultima;
+    assert.ok(r.passagem?.motivos.includes('CONTRATO_PROPRIO'), t);
+    assert.doesNotMatch(texto(r), /Anotei|fazemos qualquer decoração/, t);
+    assert.ok(!c.chamadas.slice(c.chamadas.lastIndexOf('preco:COMPLETA:2026-11-21:TURNO_2:80') + 1).some((x) => /^(?:prontas|agenda|preco|pacotes)/.test(x)), t);
+    // O contexto comercial da conversa continua o de antes (nem o tema nem a data da festa contratada entram).
+    assert.deepEqual([r.contexto.data, r.contexto.convidados, r.contexto.pacote, r.contexto.tema ?? null], ['2026-11-21', 80, 'COMPLETA', null], t);
+  }
+  const marcada = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'preciso remarcar a festa do Theo que tá marcada pro dia 15/11'])).ultima;
+  assert.equal(marcada.contexto.data, '2026-11-21');
+  // Contraexemplos: troca de tema sem festa contratada é decoração; "o dia 20 já tá reservado?" é agenda.
+  const nova = (await conversa(['quero trocar o tema da festa pra Frozen'])).ultima;
+  assert.equal(nova.contexto.tema, 'Frozen');
+  assert.ok(!entenderPorRegras('o dia 20 já tá reservado?', catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'));
+});
+
+test('rodada 27 — PARAR com irritação ou reclamação: bloqueio e silêncio externos, reclamação registrada internamente', async () => {
+  for (const t of ['chega de me mandar essas promoções, vcs são insistentes demais, não quero mais nada de vcs', 'para de me mandar mensagem, que coisa chata', 'não quero mais receber nada, vocês são muito inconvenientes']) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.parar, true, t);
+    assert.deepEqual(r.saidas, [], t);
+    assert.deepEqual(r.passagem?.motivos, ['RECLAMACAO', 'BLOQUEADO_A_PEDIDO'], t);
+  }
+  // Contraexemplo: o parar educado bloqueia sem reclamação registrada.
+  const educado = (await conversa(['para de me mandar msg pfv'])).ultima;
+  assert.equal(educado.parar, true);
+  assert.ok(!educado.passagem?.motivos.includes('RECLAMACAO'));
+});
+
+test('rodada 27 — mês novo explícito: a data anterior deixa de valer e o dia é pedido antes de agenda ou preço', async () => {
+  const preco = await conversa(['qual o valor do Completa pra 80 pessoas em 19/12 no almoço?', 'e em janeiro quanto ficaria pra mesma quantidade?']);
+  assert.deepEqual(preco.chamadas.filter((x) => x.startsWith('preco:')), ['preco:COMPLETA:2026-12-19:TURNO_1:80']);
+  assert.deepEqual(preco.ultima.contexto.pendente?.campos, ['data']);
+  assert.equal(preco.ultima.contexto.data ?? null, null);
+  const dia = await conversa(['qual o valor do Completa pra 80 pessoas em 19/12 no almoço?', 'e em janeiro quanto ficaria pra mesma quantidade?', 'dia 9']);
+  assert.ok(dia.chamadas.includes('preco:COMPLETA:2027-01-09:TURNO_1:80'), dia.chamadas.join(' '));
+  const agenda = await conversa(['tem vaga dia 21/11?', 'e em dezembro?']);
+  assert.deepEqual(agenda.chamadas.filter((x) => x.startsWith('agenda:')), ['agenda:2026-11-21:-']);
+  assert.equal((texto(agenda.ultima).match(/me diga/g) ?? []).length, 1);
+  // Contraexemplos: mês com dia calcula a data citada; o mesmo mês não apaga a data.
+  const comDia = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'e se for em dezembro, dia 12?']);
+  assert.ok(comDia.chamadas.includes('preco:COMPLETA:2026-12-12:TURNO_2:80'));
+  const mesmo = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'em novembro mesmo, e pra 90?'])).ultima;
+  assert.equal(mesmo.contexto.data, '2026-11-21');
+});
+
+test('rodada 27 — extensão de horário (cláusula 8), vencimento do boleto (cláusula 7), indecisão de tema sem "tema" e capacidade', async () => {
+  for (const t of ['e se a gente quiser estender a festa mais uma hora?', 'dá pra ficar uma hora a mais?', 'quanto custa prolongar a festa meia hora?'])
+    assert.match(texto((await conversa([t])).ultima), /Cláusula 8/, t);
+  assert.doesNotMatch(texto((await conversa(['o premium tem uma hora a mais que o completa?'])).ultima), /Cláusula 8/);
+  for (const t of ['o que acontece se o boleto vencer e eu nao pagar no dia?', 'se a parcela vencer tem multa?'])
+    assert.match(texto((await conversa([t])).ultima), /Cláusula 7/, t);
+  for (const t of ['me manda o boleto que vence amanhã', 'quando vence o boleto?'])
+    assert.doesNotMatch(texto((await conversa([t])).ultima), /Cláusula/, t);
+  // Indecisão sem a palavra "tema": confirma o tema; a resposta seguinte anota sem "então".
+  const ind = await conversa(['oiii tudo bem? 🥰 a festa vai ser Frozen ou Moana, ainda tô decidindo', 'vai ser a Moana então']);
+  assert.deepEqual(ind.rodadas[0].contexto.pendente?.campos, ['tema']);
+  assert.equal(ind.ultima.contexto.tema, 'Moana');
+  assert.equal(entenderPorRegras('sábado ou domingo, ainda to decidindo', catalogos).temaAmbiguo, false);
+  // Capacidade acima de todos os pacotes, pelo cadastro (sem passagem nem exceção prometida).
+  const cap = (await conversa(['quantas pessoas cabem no premium? vão ser umas 170'])).ultima;
+  assert.match(texto(cap), /Não: o Premium é para 60 a 150 convidados; para 170, nenhum pacote cadastrado comporta\./);
+  assert.ok(cap.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PACOTE')));
+  assert.equal(cap.passagem, null);
+  assert.deepEqual(['seremos uns 90', 'a festa vai ser dia 12', 'vai ser 15 de novembro', 'vão ser 5 anos'].map((t) => extrairConvidados(t)), [90, null, null, null]);
+});
+
+test('rodada 27 — confirmação da data em conversas completas: "sim" só confirma a proposta pendente; mudança depois exige nova confirmação', async () => {
+  const CONF = (d: string) => new RegExp(`confirme a data: [^,]+, ${d.replace(/\//g, '\\/')}`);
+  // "sim" a um valor (nenhuma proposta pendente) não confirma: a contratação depois ainda pede a confirmação.
+  const semProposta = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'sim', 'quero fechar']);
+  assert.equal(semProposta.rodadas[1].contexto.dataConfirmada ?? null, null);
+  assert.match(texto(semProposta.ultima), CONF('21/11/2026'));
+  // Ano escrito confirma; a data trocada depois (sem ano) exige nova confirmação.
+  const troca = await conversa(['quanto fica o completa pra 80 dia 21/11/2026 a noite?', 'na verdade dia 28', 'quero fechar']);
+  assert.equal(troca.rodadas[0].contexto.dataConfirmada, '2026-11-21');
+  assert.match(texto(troca.ultima), CONF('28/11/2026'));
+  assert.equal(troca.ultima.passagem, null);
+  // Proposta trocada: o "sim" confirma a NOVA data (agenda e passagem com ela).
+  const nova = await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite', 'não, é dia 28', 'sim']);
+  assert.equal(nova.ultima.passagem?.motivo, 'CONTRATACAO');
+  assert.equal(nova.ultima.contexto.dataConfirmada, '2026-11-28');
+  assert.ok(nova.chamadas.includes('agenda:2026-11-28:-') && !nova.chamadas.includes('agenda:2026-11-21:-'), nova.chamadas.join(' '));
+  // "sim" a outra pergunta pendente (convidados da coleta) não confirma a data.
+  const outra = await conversa(['quero fechar o completa dia 21 de novembro à noite', 'sim']);
+  assert.equal(outra.ultima.contexto.dataConfirmada ?? null, null);
+  assert.equal(outra.ultima.passagem, null);
+  // "sim, mas muda pro dia 28": a data nova é proposta de novo.
+  const mudaJunto = await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite', 'sim, mas muda pro dia 28']);
+  assert.match(texto(mudaJunto.ultima), CONF('28/11/2026'));
+  assert.equal(mudaJunto.ultima.passagem, null);
 });

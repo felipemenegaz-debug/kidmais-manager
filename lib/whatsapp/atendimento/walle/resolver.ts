@@ -284,7 +284,7 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
   if (!e.ctx.data) { perguntar(e, 'data', para); return null; }
   // "E se fosse num domingo?" depois de consultar uma data: outro dia sem dizer qual. Consultar a mesma data não responde;
   // pergunta qual (a data anterior fica na memória até a nova chegar).
-  if (e.entendimento.outraData && para === 'DISPONIBILIDADE' && !e.entendimento.entidades.data) { dizer(e, 'A agenda é consultada por data: me diga qual data (dia e mês) você quer ver.'); perguntar(e, 'data', para); return null; }
+  if (e.entendimento.outraData && para === 'DISPONIBILIDADE' && !e.entendimento.entidades.data) { dizer(e, AGENDA_POR_DATA); perguntar(e, 'data', para); return null; }
   if ((e.catalogos.unidadesAgenda ?? []).length > 1 && !e.ctx.unidade) { perguntar(e, 'unidade', para); return null; }
   let periodos: PeriodoAgenda[], escopo: EscopoAgendaConsultado;
   const consultadoEm = new Date().toISOString();
@@ -340,7 +340,7 @@ async function pacotes(e: Estado) {
     const cabe = n <= unico.convidadosMaximos && (!unico.convidadosMinimos || n >= unico.convidadosMinimos);
     // O pacote da conversa não comporta ("e pra 90 serve?" com o Essencial): diz também quais comportam, pelo cadastro.
     const outros = !cabe && doContexto ? todos.filter((p) => p.codigo !== unico.codigo && (!p.convidadosMaximos || n <= p.convidadosMaximos) && (!p.convidadosMinimos || n >= p.convidadosMinimos)) : [];
-    dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados${outros.length ? `; para ${n}, ${lista(outros.map((p) => `o ${p.nome}`))} ${outros.length > 1 ? 'comportam' : 'comporta'}` : !cabe && doContexto ? `; para ${n}, nenhum pacote cadastrado comporta` : ''}.`,
+    dizer(e, `${cabe ? 'Sim' : 'Não'}: o ${unico.nome} é para ${unico.convidadosMinimos ? `${unico.convidadosMinimos} a ${unico.convidadosMaximos}` : `até ${unico.convidadosMaximos}`} convidados${outros.length ? `; para ${n}, ${lista(outros.map((p) => `o ${p.nome}`))} ${outros.length > 1 ? 'comportam' : 'comporta'}` : !cabe && (doContexto || !todos.some((p) => !p.convidadosMaximos || n <= p.convidadosMaximos)) ? `; para ${n}, nenhum pacote cadastrado comporta` : ''}.`,
       [unico, ...outros].map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
   } else if (n && !unico && CABE.test(semAcento(e.texto))) {
     // "Cabe 160 em algum pacote?": quais comportam, pela faixa cadastrada (nenhum: diz o maior, sem prometer exceção).
@@ -694,6 +694,11 @@ async function contratar(e: Estado) {
   passar(e, 'CONTRATACAO');
 }
 
+/** Rodada 27: o contexto com os dados comerciais de antes da mensagem (a mensagem protegida não os altera). */
+function semDadosDaMensagem(ctx: ContextoWallE, antes: ContextoWallE): ContextoWallE {
+  return { ...ctx, data: antes.data ?? null, turno: antes.turno ?? null, convidados: antes.convidados ?? null, pacote: antes.pacote ?? null, unidade: antes.unidade ?? null, tema: antes.tema ?? null, mes: antes.mes ?? null, dataConfirmada: antes.dataConfirmada ?? null, correcoes: antes.correcoes ?? [] };
+}
+
 const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convidados', 'pacote', 'tema'];
 /** "Multa" por uma mudança sem cláusula própria (trocar/mudar/diminuir pacote, cardápio, tema, unidade, convidados). */
 const MULTA_SEM_CLAUSULA = (texto: string) => { const t = semAcento(texto); return !/\b(?:cancel\w*|desist\w*|desisto|devol\w*|reembols\w*|estorn\w*|remarc\w*|adiar|(?:mudar|trocar|alterar) (?:a |de )?(?:data|dia|horario))\b/.test(t) && /\b(?:troc\w*|mud\w*|alter\w*|diminu\w*|reduz\w*)\b[^.?!]{0,25}\b(?:pacote|cardapio|tema|unidade|convidados|decoracao|buffet)\b/.test(t); };
@@ -706,6 +711,8 @@ const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w
 const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Abre a coleta para a contratação; sai só junto das perguntas (com a passagem para a equipe, não há o que pedir). */
 const COLETA = 'Que bom! Para adiantar a contratação com a equipe, preciso de poucos dados.';
+/** Rodada 27: a agenda é por data (a pergunta da data já vai nesta frase). */
+const AGENDA_POR_DATA = 'A agenda é consultada por data: me diga qual data (dia e mês) você quer ver.';
 /** Rodada 26: confirmação da data completa antes de seguir com a contratação. */
 const CONFIRMA_CONTRATACAO = 'Antes de seguir com a contratação, confirme a data:';
 /** Contrato para assinar (rodada 21): pelo fluxo de contratação; o Wall-e não envia contrato. */
@@ -725,6 +732,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 26: "e se for à tarde?" depois de um valor ou de uma consulta num período: a tarde não define o período e o
   // anterior não vale para a pergunta nova — o período é perguntado (nunca o valor do período antigo de novo).
   if (entendimento.periodoAmbiguo && !entendimento.entidades.turno && e.ctx.turno) e.ctx = { ...e.ctx, turno: null };
+  // Rodada 27: mês novo explícito ("e em janeiro quanto ficaria?") depois de uma data de outro mês: a data anterior não vale
+  // para a pergunta nova; o dia é pedido antes de consultar a agenda ou calcular o preço.
+  if (entendimento.mesCitado && !entendimento.entidades.data && e.ctx.data && Number(e.ctx.data.slice(5, 7)) !== entendimento.mesCitado
+    && !entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) e.ctx = { ...e.ctx, data: null };
   // Pedido de parar vem antes de tudo e nada é respondido: INEQUÍVOCO ⇒ o worker bloqueia a conversa (definitivo) e
   // cancela o que estiver na fila; AMBÍGUO ⇒ a equipe recebe a conversa sem nenhuma mensagem automática.
   // Rodada 18: com reclamação junto, o bloqueio é o mesmo e a reclamação fica registrada para a equipe (sem contato).
@@ -759,7 +770,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // de segurança, sem nenhum dado.
     const seguranca = motivos.includes('CONTRATO_PROPRIO') || motivos.includes('PAGAMENTO') ? 'Por segurança, não consulto nem informo dados de contratos ou pagamentos por aqui.\n\n' : '';
     const aviso = `${seguranca}${PASSAGEM_AO_CLIENTE.INSTRUCAO_SUSPEITA} Em breve alguém responde por aqui.`;
-    return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem };
+    return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto: comPendente(semDadosDaMensagem(e.ctx, entrada.contexto), [], 'OUTRO'), passagem };
   }
   if (s?.reclamacao) passar(e, 'RECLAMACAO');
   // Rodada 15: passar da capacidade cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença") é
@@ -798,7 +809,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const novasCorrecoes = e.correcoesNovas;
   const perguntaNova = !!continuacao && (/\?/.test(entrada.texto) || /^\s*e\s/.test(semAcento(entrada.texto)));
   const valor = (campo: string, v: unknown) => campo === 'data' ? dataBr(String(v)) : campo === 'convidados' ? `${v} convidados` : campo === 'turno' ? turnoTexto(catalogos, String(v))?.toLowerCase() ?? String(v) : campo === 'pacote' ? `pacote ${nomePacote(catalogos, String(v)) ?? v}` : campo === 'unidade' ? `unidade ${nomeUnidade(catalogos, String(v)) ?? v}` : `tema ${v}`;
-  if (novasCorrecoes.length && soDado && !perguntaNova) {
+  if (novasCorrecoes.length && soDado && !perguntaNova && !protecao) {
     dizer(e, `Anotei a correção: ${lista(novasCorrecoes.map((c) => `${valor(c.campo, c.para)} (antes ${valor(c.campo, c.de)})`))}.`);
     // A correção muda um valor já calculado ("são 110, na verdade"): refaz o cálculo pela tabela, sem perguntar nada
     // (com continuação, o próprio assunto refaz).
@@ -807,7 +818,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   else if (soDado && !perguntaNova && !(pendente && preenche(pendente.campos))) {
     // O pacote citado numa comparação não vira o pacote da conversa: sem valor anotado, não há o que dizer ("pacote null").
     const novos = (['data', 'turno', 'convidados', 'pacote', 'unidade'] as const).filter((c) => (c === 'pacote' ? ent.pacotes.length === 1 : ent[c] !== null && ent[c] !== undefined) && (entrada.contexto[c] ?? null) === null && e.ctx[c] !== null && e.ctx[c] !== undefined);
-    if (novos.length) dizer(e, `Anotei: ${lista(novos.map((c) => valor(c, e.ctx[c])))}.`);
+    // Rodada 27: mensagem protegida (festa contratada, alergia, reclamação, pagamento) não anota dado comercial.
+    if (novos.length && !protecao) dizer(e, `Anotei: ${lista(novos.map((c) => valor(c, e.ctx[c])))}.`);
     // Rodada 18: "premium" depois de data, período e convidados num assunto de preço: o cálculo segue com o contexto já
     // coletado (sem pedir de novo o que o cliente já disse).
     const deValor = novos.some((c) => c === 'pacote' || c === 'convidados' || c === 'data' || c === 'turno');
@@ -959,7 +971,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
     // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
-    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA || x.texto === CONFIRMAR_DATA || x.texto.startsWith(CONFIRMA_CONTRATACAO))) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA || x.texto === CONFIRMAR_DATA || x.texto === AGENDA_POR_DATA || x.texto.startsWith(CONFIRMA_CONTRATACAO))) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
     // Rodada 26: no meio de um orçamento ("e se for à tarde?"), a pergunta do período vem sozinha, sem reabrir a explicação.
     if (tarde && (entrada.contexto.assuntos ?? []).includes('PRECOS')) e.paragrafos = e.paragrafos.filter((p) => p.texto !== VALORES_DEPENDEM);
@@ -982,5 +994,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const saidas: Saida[] = [];
   if (texto) saidas.push({ texto, anexo: null, fontes: e.paragrafos.flatMap((p) => p.fontes) });
   for (const a of e.anexos.slice(0, 3)) saidas.push({ texto: null, anexo: a, fontes: [{ tipo: 'PRONTA', id: a.prontaId, versao: a.versao, finalidade: a.finalidade }] });
-  return { saidas, contexto: e.ctx, passagem };
+  // Rodada 27: mensagem protegida (festa contratada, alergia, reclamação, pedido de pagamento) não altera o contexto
+  // comercial da conversa: o que ela cita (a data da festa já marcada, os convidados dela) vai à equipe no resumo da
+  // passagem, não vira dado da conversa comercial.
+  return { saidas, contexto: protecao ? semDadosDaMensagem(e.ctx, entrada.contexto) : e.ctx, passagem };
 }

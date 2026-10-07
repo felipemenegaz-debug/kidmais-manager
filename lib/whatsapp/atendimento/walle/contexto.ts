@@ -39,7 +39,10 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
     // Um único pacote citado vira o pacote de interesse; vários citados são comparação (não trocam o escolhido).
     pacote: e.pacotes.length === 1 && !entendimento.comparar ? e.pacotes[0] : null,
   };
-  for (const [campo, valor] of Object.entries(novos) as [Campo, unknown][]) {
+  // Rodada 27: festa já contratada (dele ou de outra pessoa): o que ela cita ("trocar o tema pra Wandinha", a data dela)
+  // é da festa contratada, com a equipe — não altera o contexto comercial da conversa.
+  const daFestaContratada = entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
+  for (const [campo, valor] of (daFestaContratada ? [] : Object.entries(novos)) as [Campo, unknown][]) {
     if (valor === null || valor === undefined) continue;
     const antes = (c as Record<string, unknown>)[campo] ?? null;
     if (antes !== null && antes !== valor) c.correcoes!.push({ campo, de: antes, para: valor, em: agora });
@@ -47,7 +50,8 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
   }
   c.correcoes = c.correcoes!.slice(-LIMITE_CORRECOES);
   // Rodada 25: o mês citado sem dia fica para o "dia N" seguinte; uma data completa o substitui.
-  if (entendimento.mesCitado) c.mes = entendimento.mesCitado;
+  if (daFestaContratada) { /* mês da festa contratada também não entra */ }
+  else if (entendimento.mesCitado) c.mes = entendimento.mesCitado;
   else if (e.data) c.mes = null;
   // Rodada 26: data sem ano é PROPOSTA (próxima ocorrência). Para a contratação ela vale só confirmada: o ano escrito na
   // mensagem, ou a resposta à data completa proposta ("sim", ou a mesma data de novo).
