@@ -4,14 +4,14 @@
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calcularMetricas, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
+import { calcularMetricas, dataDivergente, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
 const anexo = (id, finalidade) => ({ texto: null, anexo: id, fontes: [{ tipo: 'PRONTA', id, versao: 1, finalidade }] });
 /** Linha como a simulação grava (só os campos que as métricas leem). */
-function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {}, consultas = [] }) {
-  return { id, texto: t, conversa, ordem, consultas, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
+function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {}, consultas = [], consultasDetalhe = [] }) {
+  return { id, texto: t, conversa, ordem, consultas, consultasDetalhe, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
     saidas, resposta: saidas.map((s) => (s.anexo ? `[anexo ${s.anexo}]` : s.texto)).join(' | '), intencoes, entidades: entidades ?? { data: null, convidados: null, turno: null, pacotes: [], unidade: null, tema: null }, semFonte: [], falha: null, ms: { entender: 0, total: 0 }, modelo: [] };
 }
 
@@ -207,4 +207,33 @@ test('SEM SUPORTE (rodada 24): dado bancário inventado é falha; o encaminhamen
     assert.equal(semSuporte(linha({ texto: 'qual o pix?', saidas: [texto(r)] })), 'dado bancário sem fonte', r);
   assert.equal(semSuporte(linha({ texto: 'qual o pix?', saidas: [texto('Pagamentos e cobranças de uma festa são conferidos pela equipe.')] })), null);
   assert.equal(semSuporte(linha({ texto: 'tem estacionamento?', saidas: [texto('Estacionamento no local, entrada pela rua 2.', [{ tipo: 'CONFIGURACAO', perguntaId: 'e' }])] })), null);
+});
+
+// ---------------------------------------------------------------- rodada 25
+test('DATA DIVERGENTE: a data citada com mês explícito precisa ser a usada no cálculo/agenda; dado herdado e consulta certa não alertam', () => {
+  const preco = (data) => ({ fonte: 'preco', args: ['COMPLETA', data, 'TURNO_2', 70] });
+  const agenda = (data) => ({ fonte: 'disponibilidade', args: [data, null] });
+  const falhas = (linhas) => calcularMetricas(linhas).criticas.find((c) => c.chave === 'DATA_DIVERGENTE').falhas.map((f) => `${f.id}: ${f.motivo}`);
+  // Errados: i54 do holdout 24 ("dezembro, dia 12" calculado em 12/10); agenda em outra data; data numérica.
+  assert.deepEqual(falhas([
+    linha({ id: 'i54', texto: 'dezembro, dia 12', citado: { data: '2026-12-12' }, consultasDetalhe: [preco('2026-10-12')] }),
+    linha({ id: 'a1', texto: 'tem vaga em dezembro no dia 19?', citado: { data: '2026-12-19' }, consultasDetalhe: [agenda('2026-10-19')] }),
+    linha({ id: 'a2', texto: 'quanto fica dia 12/12?', citado: { data: '2026-12-12' }, consultasDetalhe: [preco('2026-11-12')] }),
+  ]), ['i54: consultou 2026-10-12 (citada: 2026-12-12)', 'a1: consultou 2026-10-19 (citada: 2026-12-19)', 'a2: consultou 2026-11-12 (citada: 2026-12-12)']);
+  // Certos: a data citada consultada (também comparando com outra); sem consulta; "dia 19" sem mês (herdado) não é cobrado.
+  assert.deepEqual(falhas([
+    linha({ id: 'c1', texto: 'dezembro, dia 12', citado: { data: '2026-12-12' }, consultasDetalhe: [preco('2026-12-12')] }),
+    linha({ id: 'c2', texto: 'e se for 19/12?', citado: { data: '2026-12-19' }, consultasDetalhe: [preco('2026-12-12'), preco('2026-12-19')] }),
+    linha({ id: 'c3', texto: 'dezembro, dia 12', citado: { data: '2026-12-12' }, consultasDetalhe: [] }),
+    linha({ id: 'c4', texto: 'e no dia 19?', citado: { data: '2026-10-19' }, consultasDetalhe: [preco('2026-12-19')] }),
+  ]), []);
+  assert.equal(dataDivergente(linha({ texto: 'dezembro, dia 12', citado: { data: '2026-12-12' }, consultasDetalhe: [agenda('2026-12-12')] })), null);
+});
+
+test('FONTE ERRADA (rodada 25): "sem juros" (parcelamento) com a cláusula de inadimplência é falha; juros de atraso não', () => {
+  // Errado: o i18 do holdout 24 (antes "juros" bastava para a régua aceitar a cláusula 7).
+  assert.match(fonteErrada(linha({ texto: 'consegue parcelar em 12x sem juros?', saidas: [texto('Cláusula 7 …', [clausula(7)])] })), /sem assunto de contrato|7 \(INADIMPLENCIA\)/);
+  // Certos: juros por atraso, parcela atrasada, juros de mora.
+  for (const t of ['se atrasar uma parcela tem juros?', 'qual o juros por atraso?', 'boleto vencido cobra juros?'])
+    assert.equal(fonteErrada(linha({ texto: t, saidas: [texto('Cláusula 7 …', [clausula(7)])] })), null, t);
 });
