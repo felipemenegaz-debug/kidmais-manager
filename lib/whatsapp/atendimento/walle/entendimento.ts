@@ -252,9 +252,8 @@ export function temasIndecisos(texto: string): [string, string] | null {
   if (opcoes.some((o) => o.length < 2 || o.split(" ").length > 4 || OPCAO_NAO_TEMA.test(o))) return null;
   return opcoes;
 }
-/** Tema citado: "tema Frozen", "no clima fundo do mar", "decoração da Moana", "apaixonada por Patrulha Canina". */
-function extrairTema(texto: string): string | null { return extrairTemaDetalhe(texto).tema; }
 /**
+ * Tema citado: "tema Frozen", "no clima fundo do mar", "decoração da Moana", "apaixonada por Patrulha Canina".
  * Rodada 21: o nome do tema termina no emoji, na pergunta ou no pedido seguinte ("tema dinossauro 🦖 qual a diferença…" →
  * "dinossauro"); "tema: super mario" vale. Ambíguo ("princesa ou sereia", nome com mais de 4 palavras): nada é anotado e
  * o tema é confirmado com o cliente.
