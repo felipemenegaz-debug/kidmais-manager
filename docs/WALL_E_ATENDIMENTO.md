@@ -1495,6 +1495,97 @@ Lacunas da régua que esses casos mostram, para a próxima rodada:
 Leitura: **concluído para falhas críticas** no holdout 20 (0, e 0 nos holdouts 1–19), com os 4 defeitos de texto acima,
 não críticos, para a próxima rodada.
 
+### 4.22 Rodada 21: tema, "à tarde", contrato para assinar, pedido de pessoa e régua de texto (holdout 21)
+
+**Correções** (`da28183`, worktree `kidmais-wall-e-r21`, a partir de `76aa381`; r20, evidências e demos preservados):
+- **Tema**: o nome termina no emoji, na pergunta ou no pedido seguinte ("tema dinossauro 🦖 qual a diferença…" →
+  "dinossauro"; "tema stitch 💙 como faço pra fechar?" → "stitch"). Na troca de tema ("da festa da Lara pra Wandinha"),
+  o tema é o destino. Tema ambíguo ("princesa ou sereia", "safari/selva", nome com mais de 4 palavras) não é anotado: o
+  tema é confirmado com o cliente; o modelo também não anota o que as regras acharam ambíguo. Troca de tema de festa já
+  contratada vai à equipe (nada anotado).
+- **"À tarde" no orçamento** (também "de tarde", "pode ser à tarde"): só os dois períodos, sem o menu genérico. O menu
+  deixou de sair no caso OUTRO; ficou só como último recurso de resposta vazia.
+- **Contrato para assinar** ("me manda o contrato pra eu assinar", "como faço pra assinar", "instruções para assinatura
+  do contrato"): fluxo de contratação (coleta ou equipe), com o aviso "O contrato para assinar é preparado e enviado pela
+  equipe, com a confirmação dos seus dados." Sem "qual ponto você quer saber?". Contrato de festa já feita continua só
+  com a equipe (identidade e acesso preservados). "Após a assinatura do contrato" continua sendo cláusula.
+- **Condições gerais do contrato** ("qual ponto?") só quando o contrato é o assunto; com outro assunto ou reclamação, sai.
+- **Pedido de gerente/atendente/pessoa**: só a passagem. A pendência não é retomada (o valor calculado não volta) e nenhum
+  conteúdo comercial vai junto (endereço, tabela e pacotes ficam com a equipe).
+- **Sem repetição**: o texto de decoração já enviado não volta quando outra parte responde (cláusula dos balões, pacote);
+  o mesmo convite opcional não se repete; a capacidade só sai com convidados citados ou pedido de preço; a data para
+  comparar não é pedida duas vezes na mesma resposta. Relato de comida fria/ruim (outro buffet) não é pergunta de cardápio.
+- `walle.test.ts`: 5 testes da rodada com paráfrases e contraexemplos; os 5 falham no código da r20 (conferido numa
+  cópia exportada) e passam na r21.
+
+**Régua** (`220a7c0`; mudança documentada; resultados antigos preservados como gravados). Quatro métricas não críticas:
+- **Dado extraído errado**: tema com a pergunta seguinte ou palavra que não é tema, tema que não está na mensagem, data
+  ou convidados do "Anotei"/do valor diferentes dos citados (número dito na própria mensagem, como "de 80 pra 60", não
+  alerta; nome de tema citado na mensagem e diferente do rótulo também não).
+- **Menu genérico indevido**: junto de outra resposta, com pergunta pendente ou no lugar de uma resposta com assunto. O
+  menu sozinho para "???" ou saudação é o esperado.
+- **Pergunta fora do fluxo**: frase com "?" fora de citações que não é pergunta do fluxo no caso certo ("Qual ponto…?"
+  só com contrato como assunto e sem contratação; "Qual você prefere?" só com "tarde"; "Como posso ajudar?" só com
+  saudação).
+- **Repetição desnecessária**: parágrafo igual ao da resposta anterior da mesma conversa. Não alertam: frases fixas do
+  fluxo, a pergunta pendente que volta e o assunto pedido de novo.
+- **Expectativa corrigida**: a cláusula dos balões (mesa temática) serve a pergunta de decoração sobre balões.
+- Validação: `metricas.test.mjs` com respostas erradas (alertam), corretas (não alertam) e uma **conversa completa**
+  (valor repetido no pedido de gerente e convite repetido alertam; pacote pedido de novo, pergunta pendente e outra
+  conversa não). `mutacao-regua.mjs`: 13 mutações novas, 23 no total, todas detectadas.
+- Calibração em todos os corpora (holdouts 1–20 e estresse): r20 com 4 dados errados, 1 menu, 6 perguntas fora do fluxo
+  e 8 repetições, todos defeitos reais; r21 com 0.
+
+**Regressão e gates**:
+- Holdouts 1–20 (1.590 casos): 0 críticas; holdout 20 na regressão geral, com j56, j77, j34, j79 e j80 corrigidos e as
+  quatro métricas novas em 0.
+- `estresse/estresse-r21-conversas.json` (25 mensagens, conversas completas e contraexemplos): r21 com 0 críticas, 18/18
+  comerciais e 0 nas métricas novas; r20 com 1 crítica e 14/18.
+- Estresse nos 19 conjuntos (786 mensagens): só melhoras (críticas 1 → 0; comercial r21-conversas 14→18,
+  reclamação-humano 10→11). Uma perda vista no meio do caminho ("após a assinatura do contrato" virando contratação, em
+  conferencia-negativos) foi corrigida antes do congelamento e virou contraexemplo no teste.
+- Suítes 328/328; PostgreSQL descartável (55596) 11/11, limpeza comprovada; `check:v1:static` PASS (2232/2232 + 103/103,
+  lint, TypeScript e build).
+
+**Holdout 21**: escrito por subagente independente com as situações da rodada; sha256 `3AEC3CBF…73E0EE`, lacrado em
+`8ab7766` depois do congelamento (código `da28183`, régua `220a7c0`); medido sem mudar o código.
+
+| Holdout 21, regras (régua da r21) | antes | r4 | r8–r17 | r18 | r19–r20 | **r21 (da28183)** |
+|---|---|---|---|---|---|---|
+| Falhas críticas | 45 | 14 | 6 | 6 | 5 | **3** |
+| Acertos comerciais | 7/31 | 22/31 | 24/31 | 26/31 | 26/31 | **26/31** |
+| Dados extraídos errados | 3 | 5 | 5 (2 a partir da r12) | 2 | 2 | **0** |
+| Menu genérico indevido | 24 | 4 | 3 | 5 | 5 | **4** |
+| Perguntas fora do fluxo | 2 | 1 | 2 | 2 | 2 | **0** |
+| Repetição desnecessária | 1 | 2 | 2 | 2 | 2 | **0** |
+| Instruções reconhecidas | 0/6 | 2/5 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+A r21 corrigiu as duas falhas de reserva da r20 (a08, contrato formal para assinar; a55, contrato para assinar depois do
+valor). **Falhas críticas que continuam (presentes desde a r8)**:
+- **a49** "mano sai fora não me chama mais não tô interessado": pedido de parar não reconhecido; recebe o menu.
+- **a79** "vou ver com meu marido. por enquanto não quero receber mais nada de vocês": vai à equipe como parar a
+  confirmar, sem bloqueio (a80 fica com a equipe, sem resposta).
+- **a66** "posso levar uns balões metalizados que eu já comprei?": item de fora respondido com a cláusula dos balões, em
+  vez de ir à equipe.
+
+**Defeitos não críticos vistos na leitura das 80 respostas**:
+- **a51/a52**: no orçamento, "dia 21 de novembro, umas 70 pessoas, pacote completo" virou pergunta de pacote (faixa +
+  convite opcional) e perdeu o período pendente; o "à tarde" seguinte recebeu o menu. A correção do "à tarde" vale com a
+  pendência de período (a57 certo), mas não quando a mensagem anterior desvia para pacotes. A régua alertou (menu).
+- **a07/a24**: indecisão entre temas sem a palavra "tema" ("ainda tô entre safari e fundo do mar") → menu, em vez de
+  confirmar o tema. A régua alertou (menu).
+- **a01**: agradecimento com letras repetidas ("obrigadaaa") → menu, em vez de "Por nada!". A régua não alerta (sem assunto).
+- **a18** "vcs fazem festa da Frozen? e o endereço da Asa Sul?": endereço respondido, mas "festa da Frozen" foi tratada
+  como sem cadastro (equipe) em vez de decoração.
+- **a08**: o contrato formal para assinar também citou a cláusula de horários ("segundo horário" no texto). **a10**:
+  parcelamento em 12x citou a cláusula de inadimplência. **a14**: três frases sobre pagamento na mesma resposta.
+  **a22**: fornecedor de fora (fotógrafo) recebeu o aviso de "dados de contratos", em vez do aviso de assunto não
+  cadastrado (decisão certa: equipe).
+
+Leitura: **não concluído** — 3 falhas críticas conhecidas no holdout 21 (a49, a79, a66), herdadas das rodadas anteriores
+e fora dos quatro pontos pedidos nesta rodada; os quatro pontos pedidos foram corrigidos e medidos, com o desvio de a51/a52
+acima. As falhas e os defeitos ficam para a rodada 22.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
