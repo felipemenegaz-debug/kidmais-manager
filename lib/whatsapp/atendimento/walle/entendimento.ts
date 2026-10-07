@@ -424,6 +424,8 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // "a festa do meu menino continua de pé?", "o aniversário da minha filha tá confirmado?"
     '(festa|aniversario|niver|comemoracao) (do|da) (meu|minha) (filh\\w*|net\\w*|sobrinh\\w*|menin\\w*|garot\\w*|bebe|pequen\\w*|cacula|afilhad\\w*)\\b[^.?!]{0,30}\\b(confirmad\\w*|marcad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|de pe\\b|mantid\\w*)',
     '(?<!nao )(ja )?(fechei|contratei|reservei|assinei)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)',
+    // Rodada 23: "fechamos a festa pro dia 20/11 e descobri…", "já contratamos com vocês" (não "bora, fechamos hoje então").
+    '(?<!\\b(?:nao|se|quando|caso|entao|bora|vamos|ja que|so|se a gente) )(ja )?(fechamos|contratamos|reservamos|assinamos)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)(?![^.?!]{0,20}\\b(entao|hoje|agora|amanha)\\b)',
     'falta (eu )?pagar', 'quanto (ainda )?falta (eu )?(pagar|pra pagar|pra quitar)',
     '(ela|ele) (ja )?(fechou|contratou|reservou|escolheu|pagou|marcou)', 'qual (pacote|data|horario|valor|cardapio|tema) (ela|ele) (escolheu|fechou|contratou|pegou)',
     'festa d[ao] (filh[oa]|net[oa]|sobrinh[oa]) d[ao] [a-z]{3,}',

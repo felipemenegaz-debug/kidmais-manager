@@ -122,17 +122,21 @@ const OUTRA_EPOCA = /\b(?:(?:em |num |noutro |de )?outr[oa] (?:mes|data|epoca|te
 /** Explica a variação por data quando é perguntada (rodada 20): o mecanismo, sem supor regra por dia ou mês. */
 const VARIA_POR_DATA = 'O valor é calculado pela tabela para cada data e período, então pode mudar de uma data para outra.';
 /** "Muda conforme a data?", "depende da época?": pergunta geral sobre a regra de preço. */
-const EPOCA_GENERICA = /\b(?:conforme|depende|de acordo com|varia|variam|sempre o mesmo|sempre igual)\b/;
+const EPOCA_GENERICA = /\b(?:conforme|depende|dependendo|de acordo com|varia|variam|sempre o mesmo|sempre igual)\b/;
 /** "Se eu fizer em outro mês", "e se for em outra data": mudança da própria festa. */
 const EPOCA_DA_FESTA = /\bse (?:eu |a gente |nos |ela |ele )?(?:fizer|fizermos|for|fosse|mudar|mudasse|marcar|deixar|passar|trocar)\b/;
 /** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
 const ORCAMENTO = /\b(orcamento|cotacao)\b/;
 const TEMA_A_DECIDIR = 'Quando decidir o tema, é só me contar que eu anoto.';
+const COMPARAR_OUTRA = 'Para comparar com outra data, me diga qual (dia e mês): o valor é calculado pela tabela para cada data e período.';
 const COMPARAR_DATA = 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.';
 async function precos(e: Estado) {
   // "E num dia de semana sai mais barato?" com uma data na conversa: pergunta qual data (recalcular a mesma não responde);
   // a data anterior fica na memória para a comparação quando a nova chegar.
-  const outraTambem = !!e.entendimento.outraData && !!e.entendimento.entidades.data;
+  // Rodada 23: a própria festa em outro mês junto do valor ("…dia 21/11? e se eu fizer em outro mês, muda?"): calcula e
+  // pergunta a data para comparar.
+  const outroMesJunto = !!e.entendimento.entidades.data && OUTRA_EPOCA.test(semAcento(e.texto)) && EPOCA_DA_FESTA.test(semAcento(e.texto));
+  const outraTambem = (!!e.entendimento.outraData && !!e.entendimento.entidades.data) || outroMesJunto;
   if (e.entendimento.outraData && e.ctx.data && !outraTambem) { dizer(e, COMPARAR_DATA); perguntar(e, 'data', 'PRECOS'); return; }
   if (VALOR_EXATO.test(semAcento(e.texto))) { await precoCalculado(e, true, undefined, 'PRECOS'); return; }
   // Rodada 18: "o valor muda se eu fizer em outro mês?" sem data na conversa: o valor é por data e período (nenhuma regra
@@ -176,7 +180,7 @@ async function precos(e: Estado) {
   }
   if (outraEpoca && !e.paragrafos.some((p) => p.texto === VARIA_POR_DATA)) dizer(e, VARIA_POR_DATA);
   if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte || retomando || outraEpoca || soFaltaPeriodo || !!e.entendimento.periodoAmbiguo || !!e.entendimento.outraData), dois ?? unicoQueCabe, 'PRECOS', epocaGenerica && !retomando);
-  if (outraTambem) { dizer(e, 'Para comparar com outra data, me diga qual (dia e mês): o valor é calculado pela tabela para cada data e período.'); perguntar(e, 'data', 'PRECOS'); }
+  if (outraTambem) { dizer(e, COMPARAR_OUTRA); perguntar(e, 'data', 'PRECOS'); }
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -656,7 +660,8 @@ const MULTA_SEM_CLAUSULA = (texto: string) => { const t = semAcento(texto); retu
 /** Pedido explícito de tabela ou orçamento da festa (rodada 19). */
 const PEDE_TABELA = /\b(?:tabela|orcamento|pacotes?|valor(?:es)? da festa|preco da festa|quanto (?:custa|fica|sai) a festa)\b/;
 /** Pergunta sobre os pacotes em si (rodada 19): diferença, capacidade, duração, qual escolher. */
-const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w*|duracao|quantas pessoas|quantos convidados|capacidade|qual pacote|quais pacotes|quais os pacotes|que pacotes|melhor pacote|pacote (?:ideal|indicado)|(?:tem|tenho|ter) quantos pacotes)\b/;
+// Rodada 23: também horas/tempo de festa ("a premium é 5 horas mesmo?", "quanto tempo de festa?") e o que inclui.
+const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w*|duracao|quantas pessoas|quantos convidados|capacidade|qual pacote|quais pacotes|quais os pacotes|que pacotes|melhor pacote|pacote (?:ideal|indicado)|(?:tem|tenho|ter) quantos pacotes|quantas horas|\d+\s*horas|horas de festa|tempo de festa|quanto tempo|o que (?:vem|inclui|tem) n[oa])\b/;
 /** Pedido explícito de tabela ou orçamento (rodada 19). */
 const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Abre a coleta para a contratação; sai só junto das perguntas (com a passagem para a equipe, não há o que pedir). */
@@ -714,7 +719,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (s?.reclamacao) passar(e, 'RECLAMACAO');
   // Rodada 15: passar da capacidade cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença") é
   // exceção da equipe; o pagamento não muda o limite (e não é pedido de pagamento de uma festa).
-  const excecaoPaga = await excecaoDeCapacidadePaga(e);
+  // Rodada 23: com alergia, reclamação ou festa já contratada, nenhuma consulta comercial acontece (nem a de capacidade).
+  const protecao = !!entendimento.alergia || !!s?.reclamacao || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
+  const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
   // pagamento nem confirma recebimento.
   if (!excecaoPaga && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
@@ -794,6 +801,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 19: na contratação, o pacote citado ("quero fechar o completa pro dia 30") é dado, não pergunta sobre pacotes.
   if (intencoes.some((i) => i.tipo === 'CONTRATAR') && intencoes.some((i) => i.tipo === 'PACOTES') && !ATRIBUTO_DE_PACOTE.test(semAcento(entrada.texto)))
     intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
+  // Rodada 23: "o valor do pacote Essencial para 45 no sábado 7/11": o pacote é dado do valor, não pedido da ficha.
+  if (intencoes.some((i) => i.tipo === 'PRECOS') && intencoes.some((i) => i.tipo === 'PACOTES') && !ATRIBUTO_DE_PACOTE.test(semAcento(entrada.texto)))
+    intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
   // Multa por troca de pacote (sem cláusula): a equipe responde; a lista de pacotes não é o que foi perguntado.
   if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'CANCELAMENTO') && MULTA_SEM_CLAUSULA(entrada.texto)) intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
   // Exceção paga (acima): só ela responde; dentro da faixa, "pago o excedente" segue a cláusula do contrato.
@@ -809,6 +819,14 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 21: "condições gerais do contrato" sem tema só quando o contrato é o assunto da mensagem.
   if (intencoes.some((i) => i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL') && (s?.reclamacao || intencoes.some((i) => !['CONTRATO', 'SAUDACAO', 'CONFIRMACAO', 'OUTRO'].includes(i.tipo))))
     intencoes = intencoes.filter((i) => !(i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL'));
+  // Rodada 23 — prioridade das proteções sobre o comercial, antes de acessar as fontes: com alergia, reclamação ou festa
+  // já contratada, nada comercial é consultado nem respondido (agenda de festa nova, tabela, pacotes, cardápio, endereço,
+  // perguntas frequentes, cláusulas, decoração, item de fora). A mensagem vai à equipe com todos os motivos: o pedido de
+  // contratação nova junto vira o motivo CONTRATACAO (sem consultar a agenda); pessoa e negociação continuam.
+  if (protecao) {
+    if (intencoes.some((i) => i.tipo === 'CONTRATAR') && !intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) passar(e, 'CONTRATACAO');
+    intencoes = intencoes.filter((i) => ['CONTRATO_PROPRIO', 'HUMANO', 'NEGOCIACAO'].includes(i.tipo));
+  }
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
   for (const i of intencoes) {
@@ -873,7 +891,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
     // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
-    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
     if (tarde) dizer(e, `Sobre “à tarde”: os períodos são ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} (${hora(x.inicio)} às ${hora(x.fim)})`))}. Qual você prefere?`);
     // Rodada 21: o mesmo convite opcional da resposta anterior não se repete.

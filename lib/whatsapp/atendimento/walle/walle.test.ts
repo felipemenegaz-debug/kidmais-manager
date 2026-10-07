@@ -1658,3 +1658,58 @@ test('rodada 22 — agradecimentos coloquiais: "Por nada!", sem menu; com pergun
   const q = (await conversa(['obrigada! e quanto fica o essencial pra 40 dia 14/11 a noite?'])).ultima;
   assert.match(texto(q), /R\$/);
 });
+
+test('rodada 23 — interrupção generalizada ("sai fora com essas propagandas") bloqueia; produto e horário não', () => {
+  const parar = (t: string) => entenderPorRegras(t, catalogos).parar?.tipo ?? null;
+  for (const t of ['sai fora com essas propaganda, nem conheço vcs', 'sai fora com essas propagandas', 'cai fora com essas mensagens chatas', 'vaza com esse spam', 'some com essas promoções, não aguento mais', 'sai daqui com essas msg'])
+    assert.equal(parar(t), 'INEQUIVOCO', t);
+  for (const t of ['o kit sai com essas promoções?', 'a coxinha sai fora do cardápio?', 'se a gente sair fora do horário cobra?', 'o pacote sai mais barato com essas promoções?', 'sai fora do horário combinado se atrasar?', 'some com essas promoções o desconto?', 'a decoração sai com esses balões?'])
+    assert.equal(parar(t), null, t);
+});
+
+test('rodada 23 — alergia, reclamação ou festa já contratada: nada comercial é consultado; equipe com todos os motivos', async () => {
+  const COMERCIAL = /^(?:agenda|preco|pacotes|prontas|composicao|alternativas)/;
+  const casos: Array<[string, string[]]> = [
+    ['fechamos a festa pro dia 20/11 e descobri q o aniversariante é alérgico a ovo, dá pra adaptar?', ['RESTRICAO_ALIMENTAR', 'CONTRATO_PROPRIO']],
+    ['quero garantir o dia 5 de dezembro, mas antes: minha filha tem alergia a amendoim, vcs usam em alguma coisa?', ['RESTRICAO_ALIMENTAR', 'CONTRATACAO']],
+    ['meu filho é alérgico a leite. quanto fica o essencial pra 40 dia 14/11 a noite? e qual o endereço da asa sul?', ['RESTRICAO_ALIMENTAR']],
+    ['a festa foi um desastre, salgado frio. vcs tem vaga dia 12/12 pra eu fazer outra?', ['RECLAMACAO']],
+    ['já contratamos com vcs pro dia 28/11, dá pra aumentar pra 80 pessoas? quanto fica?', ['CONTRATO_PROPRIO']],
+    ['a comida da festa do meu filho veio fria, e o cardápio do premium tem o que?', ['RECLAMACAO']],
+  ];
+  for (const [t, motivos] of casos) {
+    const c = await conversa([t]);
+    const r = c.ultima;
+    for (const m of motivos) assert.ok(r.passagem?.motivos.includes(m as never), `${t}: ${r.passagem?.motivos}`);
+    assert.deepEqual(c.chamadas.filter((x) => COMERCIAL.test(x)), [], `${t}: consultas comerciais`);
+    assert.doesNotMatch(texto(r), /Consultei a agenda|R\$|Segue a nossa tabela|Nossos pacotes|maps\.|Buffet d/, t);
+  }
+  // Contraexemplo: contratação nova sem proteção consulta a agenda (é o fluxo de contratação).
+  const nova = await conversa(['bora, fechamos a festa hoje então! completa, 80 pessoas, 21/11 a noite']);
+  assert.equal(nova.ultima.passagem?.motivo, 'CONTRATACAO');
+  assert.ok(nova.chamadas.some((x) => x.startsWith('agenda:')));
+  assert.ok(!entenderPorRegras('bora, fechamos a festa hoje então! completa, 80 pessoas, 21/11 a noite', catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'));
+});
+
+test('rodada 23 — outro mês depois do valor: compara pedindo a data uma vez; pergunta geral não pede data nem período', async () => {
+  const junto = (await conversa(['quanto fica o pacote completa pra 90 pessoas no sábado 21/11 à noite? e se eu fizer em outro mês, muda o valor?'])).ultima;
+  assert.match(texto(junto), /Completa em 21\/11\/2026, noite \(17h às 21h\), 90 convidados: R\$/);
+  assert.match(texto(junto), /Para comparar com outra data, me diga qual \(dia e mês\)/);
+  assert.equal((texto(junto).match(/me diga/g) ?? []).length, 1);
+  assert.deepEqual(junto.contexto.pendente?.campos, ['data']);
+  const depois = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'e se eu fizer em outro mês muda?'])).ultima;
+  assert.equal((texto(depois).match(/me diga/g) ?? []).length, 1);
+  assert.deepEqual(depois.contexto.pendente?.campos, ['data']);
+  for (const t of ['o valor muda dependendo da data? e cabe quantas pessoas no máximo?', 'o preço depende do dia?']) {
+    const r = (await conversa([t])).ultima;
+    assert.match(texto(r), /pode mudar de uma data para outra/, t);
+    assert.doesNotMatch(texto(r), /Para continuar|Para eu ajudar/, t);
+  }
+});
+
+test('rodada 23 — ficha de pacote só quando o pacote é perguntado (capacidade, duração, diferença)', async () => {
+  for (const t of ['Bom dia! Gostaria de saber o valor do pacote Essencial para 45 convidados no sábado, 7 de novembro, no primeiro horário.', 'queria um orçamento do pacote completo pro domingo dia 22/11, umas 70 pessoas'])
+    assert.doesNotMatch(texto((await conversa([t])).ultima), /O pacote:|Nossos pacotes:/, t);
+  assert.match(texto((await conversa(['quanto custa o pacote essencial e quantas pessoas cabem nele?'])).ultima), /Essencial: de 30 a 60 convidados/);
+  assert.match(texto((await conversa(['quanto custa uma festa aí?', 'o pdf não abriu, manda de novo? e a premium é 5 horas mesmo?'])).ultima), /o Premium tem \d+ horas de festa/);
+});

@@ -463,6 +463,27 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     // A equipe ainda pode assumir (não é bloqueio).
     await servico.controlarAtendimento(A.sessao, { acao: "assumir", conversaId: cv25b.id, versao: Number(cv25b.versao) });
     assert.equal((await conversa(c25)).estado, "HUMANO", "W19: a equipe assume");
+
+    // W20 (rodada 23) — proteções antes das fontes: alergia + festa já contratada com uma resposta automática na fila.
+    // A resposta antiga não sai, nada comercial é consultado nem respondido (agenda), a equipe recebe os dois motivos e a
+    // mensagem seguinte não tem resposta automática.
+    envios.length = 0;
+    const c28 = "5561900000728";
+    await receber(c28, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c28)).includes("PENDENTE"), "W20: havia saída na fila");
+    await receber(c28, "fechamos a festa pro dia 20/11 e descobri q o aniversariante é alérgico a ovo, dá pra adaptar?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv28 = await conversa(c28);
+    assert.equal(cv28.estado, "AGUARDANDO_HUMANO", "W20: com a equipe");
+    assert.deepEqual(cv28.passagem.motivos, ["RESTRICAO_ALIMENTAR", "CONTRATO_PROPRIO"], "W20: os dois motivos");
+    const textos28 = envios.filter((x) => x.contato === c28).map((x) => JSON.stringify(x.conteudo));
+    assert.ok(!textos28.some((t) => /Consultei a agenda|R\$|tabela de preços/.test(t)), `W20: nada comercial enviado (${JSON.stringify(textos28)})`);
+    assert.ok(textos28.some((t) => /alergias/.test(t)), "W20: o aviso de alergia sai");
+    const antes28 = (await saidas(c28)).length;
+    await receber(c28, "e qual o endereço da asa sul?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal((await saidas(c28)).length, antes28, "W20: silêncio depois (nenhuma saída nova)");
   } finally {
     await c.end();
   }
