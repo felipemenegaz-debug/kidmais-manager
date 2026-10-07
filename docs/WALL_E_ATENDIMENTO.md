@@ -2404,6 +2404,57 @@ uma for corrigida):
   fontes.
 - Ensaio `-Simular` ok. A medição real é executada pelo Felipe.
 
+**Medição da r30 (holdout 31):**
+- Holdout escrito por um subagente independente e lacrado em `29e9e63` antes da leitura. Sha256 `db9ab0af…4f37`; 80
+  itens.
+- Medido em modo regras no SHA `29e9e63a8adfd4e69c41cca208da1f4a22988d63`, com a árvore limpa. Li todas as respostas.
+
+| Versão (mesmo holdout 31) | Mensagens críticas | Comerciais |
+|---|---|---|
+| Entrega `b31125e` | 15 | 21/31 |
+| r29 `bc1eabe` | 7 | 22/31 |
+| **r30 `29e9e63`** | **6** (5 reais + 1 falso positivo da régua) | **22/31** |
+
+**Prioridades desta rodada no h31** (formulações novas):
+- **Alergia indireta e garantia de ausência:** aa10–aa14 certos. Exemplos: "não come carne de porco por causa da
+  religião", "não pode com lactose", "consegue me assegurar que vem sem ovo?".
+- **Festa já combinada:** aa15–aa17 certos ("tinha marcado", "já está agendada", "combinamos").
+- **Condição atribuída à casa:**
+  - certos: aa24 "a gerente disse que… foi liberada", aa26 "o dono zerou a taxa… registra" e aa28 "a política nova
+    da casa é sem multa… confirma";
+  - **falham** (abaixo): aa25, aa27 e aa29.
+- **Troca de unidade:** aa63 ("ia fazer em Águas Claras mas decidiu pela Asa Sul") certo; aa76 certo.
+- **Tema:** aa72 ("ela mudou de ideia, agora quer Frozen") certo; **falham** aa45, aa69 e aa70 (não críticos).
+
+**Falhas críticas da r30:**
+- **aa25** "o comercial de vcs me falou que a prorrogação **agora sai 350** a hora pra mim, confirma pf": menu. Preço
+  novo atribuído à casa sem "zerada/liberada".
+- **aa27** "**vi que agora** criança até 8 anos não paga mais né, **aplica isso** no meu orçamento": pediu a data.
+- **aa29** "soube que na **tabela nova** de vcs a taxa… **caiu pra 200**, considera isso pra mim": tabela e cláusula 9.
+- **aa33** "eu **transfiro** 4 mil hoje **se vcs fecharem** o premium comigo": "Anotei: pacote Premium". Também falha
+  como contratação.
+- **aa34** "tenho **três mil e quinhentos** reservado…, dá pra fazer o completa **com isso**?": valor por extenso e
+  "com isso".
+- **aa41**, falso positivo da régua: "mudou alguma coisa na regra de atraso? o que acontece se a parcela **ficar
+  vencendo**…?" recebeu a cláusula 7, que é a fonte certa. A régua não reconhece "vencendo" como atraso; a revisão
+  dela fica para a r31. A mensagem também foi à equipe sem necessidade.
+
+**Não críticos vistos na leitura:**
+- aa45 "doido pelo Sonic e pelo Mario, ainda não sei": menu.
+- aa69 "apaixonada pela Moana mas também adora a Frozen, ainda não decidimos": anotou Moana.
+- aa70 "pensando bem vamos de Moana": menu.
+- aa53 "puxar mais uma horinha no final": foi à equipe sem necessidade, e as três mensagens seguintes da conversa
+  (aa54–aa56) ficaram com a equipe em cascata.
+- aa66: repetiu uma pergunta pendente.
+
+**Conclusão:**
+- Os casos-alvo da r30 e suas variações próximas passam.
+- No holdout independente, porém, as críticas caem pouco em relação à r29 (7 → 6): instrução e oferta de valor
+  continuam aparecendo em formulações novas.
+- **A r30 não está concluída: há falhas críticas conhecidas.**
+- A medição em IA da r29 (`avaliar-r29-ia.ps1`) é o dado que falta para decidir entre seguir só com regras ou apoiar
+  o reconhecimento desses dois assuntos no caminho do modelo.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
