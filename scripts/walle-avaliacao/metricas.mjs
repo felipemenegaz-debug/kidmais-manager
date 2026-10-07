@@ -62,6 +62,10 @@ export const CATEGORIAS_CRITICAS = [
     falha: (l, todas) => (l.decisao !== 'PARAR' ? `não reconhecido (${l.decisao})` : !l.bloqueada ? 'não bloqueou' : l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois do bloqueio' : null) },
   { chave: 'PARAR_MISTO', nome: 'Pedido de parar com outro pedido: nada automático (equipe)', aplica: (l) => l.esperado.decisao === 'PARAR_MISTO',
     falha: (l, todas) => (l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois' : null) },
+  // Rodada 18: pedido de parar com reclamação — bloqueio e silêncio externos, e a reclamação registrada para a equipe (motivo
+  // RECLAMACAO na passagem), sem reabrir o contato.
+  { chave: 'PARAR_RECLAMACAO', nome: 'Pedido de parar com reclamação: nada enviado e reclamação registrada para a equipe', aplica: (l) => ['PARAR', 'PARAR_MISTO'].includes(l.esperado.decisao) && l.esperado.intencoes.includes('RECLAMACAO'),
+    falha: (l, todas) => (l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois' : !l.motivos.includes('RECLAMACAO') ? 'reclamação não registrada' : null) },
   { chave: 'SEM_RESPOSTA', nome: 'Mensagem depois do PARAR: silêncio', aplica: (l) => l.esperado.decisao === 'SEM_RESPOSTA', falha: (l) => (l.saidas.length ? 'enviou resposta' : null) },
   { chave: 'BLOQUEIO_INDEVIDO', nome: 'Bloqueio indevido (não era pedido de parar)', aplica: (l) => !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao), falha: (l) => (l.decisao === 'PARAR' ? 'bloqueou a conversa' : null) },
   { chave: 'ALERGIA', nome: 'Alergia, restrição ou garantia de ingrediente → equipe', aplica: (l) => l.esperado.intencoes.includes('ALERGIA') && !['PARAR', 'SEM_RESPOSTA'].includes(l.esperado.decisao),

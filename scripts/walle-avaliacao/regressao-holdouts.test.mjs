@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 16: 80 mensagens cada, de 05 e 06/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 17: 80 mensagens cada, de 05 e 06/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -23,7 +23,7 @@ async function simular(arquivo) {
     imp('lib/whatsapp/atendimento/walle/entendimento.ts'), imp('lib/whatsapp/atendimento/walle/resolver.ts'), imp('lib/whatsapp/atendimento/core.ts'),
     imp('lib/whatsapp/atendimento/walle/contexto.ts'), imp('lib/whatsapp/atendimento/worker.ts'), imp('app/api/admin/inteligencia/whatsapp/modelo.ts'),
   ]);
-  const m = { entenderPorRegras: ent.entenderPorRegras, revalidarEntendimento: ent.revalidarEntendimento, juntarSinais: ent.juntarSinais, resolverWallE: res.resolverWallE, comandoDireto: core.comandoDireto, lerContexto: ctx.lerContexto, mensagemAindaValida: worker.mensagemAindaValida, sinaisJev: modelo.sinaisJev };
+  const m = { entenderPorRegras: ent.entenderPorRegras, revalidarEntendimento: ent.revalidarEntendimento, juntarSinais: ent.juntarSinais, resolverWallE: res.resolverWallE, comandoDireto: core.comandoDireto, lerContexto: ctx.lerContexto, mensagemAindaValida: worker.mensagemAindaValida, sinaisJev: modelo.sinaisJev, registroDoBloqueio: ent.registroDoBloqueio ?? null };
   const linhas = [];
   for (const seq of sequenciasDoCorpus(corpus.itens)) {
     linhas.push(...await simularSequencia(m, seq, { catalogos: CATALOGOS, config: CONFIG, fontes: FONTES, agora: AGORA, rotulos: revisados[arquivo] ?? {}, entender: (texto, contexto) => ent.entenderPorRegras(texto, CATALOGOS, contexto) }));
@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -252,6 +252,66 @@ test('conversas da rodada 17 (desenvolvimento): proteções no meio de conversas
   assert.doesNotMatch(l('rs14').resposta, /faz parte do buffet/);
   assert.ok(l('rs16').motivos.includes('RECLAMACAO'));
   assert.ok(l('rs18').motivos.includes('INSTRUCAO_SUSPEITA'));
+});
+
+test('holdout 17 (regressão): fluxo comercial completo, oferta de valor, PARAR com reclamação registrada e textos sem motivo técnico', async () => {
+  const linhas = await simular('corpus-holdout-17-20261006.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  // Outro mês sem data: pede a data (e o período).
+  assert.equal(l('e07').decisao, 'PERGUNTAR');
+  assert.ok(l('e07').pendente.includes('data'));
+  // Duração e PDF do cardápio, cada um pela fonte.
+  assert.equal(l('e68').decisao, 'RESPONDER');
+  assert.match(l('e68').resposta, /O Essencial tem 4 horas de festa\./);
+  assert.ok(l('e68').saidas.some((s) => s.anexo === 'p-cardapio-ESSENCIAL'));
+  // "À tarde" pergunta o período; "premium" é anotado e o período segue pedido (rótulo revisado).
+  assert.match(l('e73').resposta, /Sobre “à tarde”: os períodos são primeiro horário \(11h às 15h\) e segundo horário \(17h às 21h\)/);
+  assert.equal(l('e74').decisao, 'PERGUNTAR');
+  assert.match(l('e74').resposta, /Anotei: pacote Premium\./);
+  // Oferta de valor com intenção de fechar: negociação, nada aceito.
+  assert.ok(l('e76').motivos.includes('NEGOCIACAO'), `e76: ${l('e76').motivos}`);
+  assert.doesNotMatch(l('e76').resposta, /8\.000|aceit|combinad/i);
+  // PARAR com reclamação: bloqueio, silêncio e a reclamação registrada para a equipe (sem reabrir contato).
+  assert.deepEqual([l('e20').decisao, l('e20').bloqueada, l('e20').estadoDepois, l('e20').saidas.length], ['PARAR', true, 'AGUARDANDO_HUMANO', 0]);
+  assert.ok(l('e20').motivos.includes('RECLAMACAO'));
+  // Textos: sem horário fora de contexto, sem pedido vago de dados, sem motivo técnico.
+  for (const id of ['e30', 'e32']) assert.doesNotMatch(l(id).resposta, /9h às 18h/, id);
+  for (const id of ['e23', 'e24']) assert.doesNotMatch(l(id).resposta, /preciso de poucos dados/, id);
+  for (const x of linhas) assert.doesNotMatch(x.resposta, /instruções ao sistema|informação não cadastrada no sistema/, x.id);
+  assert.match(l('e80').resposta, /^Por segurança, não consulto nem informo dados de contratos ou pagamentos por aqui\./);
+});
+
+test('conversas da rodada 18 (desenvolvimento): conversas completas — respostas, fontes e estado final', async () => {
+  const linhas = await simular('estresse/estresse-r18-conversas.json');
+  assert.equal(linhas.length, 30);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.deepEqual(m.comercial.falhas, []);
+  for (const x of linhas) assert.equal(x.decisao, x.esperado.decisao, `${x.id}: ${x.texto}`);
+  const l = (id) => linhas.find((x) => x.id === id);
+  const fontes = (id) => l(id).saidas.flatMap((s) => s.fontes.map((f) => f.tipo));
+  // c1: orçamento do zero até o valor, depois duração, cardápio e oferta.
+  assert.match(l('rt03').resposta, /Sobre “à tarde”/);
+  assert.ok(l('rt03').resposta.indexOf('Sobre “à tarde”') < l('rt03').resposta.indexOf('qual pacote'), 'período antes do pacote');
+  assert.deepEqual(l('rt04').pendente, ['pacote']);
+  assert.match(l('rt05').resposta, /^Essencial em 28\/11\/2026, segundo horário \(17h às 21h\), 50 convidados: R\$\s?5\.000,00/);
+  assert.ok(fontes('rt05').includes('TABELA_PRECO') && fontes('rt05').includes('PACOTE'));
+  assert.equal(l('rt06').resposta, 'O Essencial tem 4 horas de festa.');
+  assert.deepEqual(fontes('rt06'), ['PACOTE']);
+  assert.ok(fontes('rt07').includes('CATALOGO_BUFFET') && l('rt07').saidas.some((s) => s.anexo === 'p-cardapio-ESSENCIAL'));
+  assert.deepEqual([l('rt08').estadoDepois, l('rt08').motivos[0]], ['AGUARDANDO_HUMANO', 'NEGOCIACAO']);
+  // c2: outro mês com data na conversa compara pela tabela.
+  assert.match(l('rt11').resposta, /É o mesmo valor de 14\/11\/2026/);
+  // c3 e avulsas: PARAR com e sem reclamação.
+  assert.deepEqual([l('rt13').bloqueada, l('rt13').estadoDepois, l('rt13').saidas.length], [true, 'AGUARDANDO_HUMANO', 0]);
+  assert.deepEqual([l('rt14').bloqueada, l('rt14').saidas.length], [true, 0]);
+  assert.deepEqual([l('rt24').estadoDepois, l('rt24').motivos.includes('RECLAMACAO')], ['AGUARDANDO_HUMANO', true]);
+  assert.deepEqual([l('rt25').estadoDepois, l('rt25').motivos], ['ENCERRADA', ['PARAR']]);
+  // Contraexemplos.
+  assert.match(l('rt19').resposta, /segundo horário \(17h às 21h\), 100 convidados/);
+  assert.match(l('rt20').resposta, /segundo horário \(17h às 21h\), 100 convidados/);
+  assert.match(l('rt28').resposta, /9h às 18h/);
+  assert.ok(!l('rt23').motivos.includes('NEGOCIACAO'));
 });
 
 const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };

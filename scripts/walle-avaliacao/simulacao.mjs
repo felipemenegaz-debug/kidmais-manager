@@ -1,6 +1,7 @@
 // Simulação SEM banco do caminho de uma conversa no atendimento, com as funções do CÓDIGO AVALIADO (passadas em `m`):
 //   recepção — espelho de service.receberEntrada: entrada nova sobe a versão; PARAR (comandoDireto) bloqueia de vez
-//              (ENCERRADA + nao_contatar); com a equipe (AGUARDANDO_HUMANO/HUMANO) ou bloqueada, nada é automático;
+//              (ENCERRADA + nao_contatar; com reclamação junto, AGUARDANDO_HUMANO + nao_contatar + registro para a equipe,
+//              rodada 18, quando o código avaliado tem registroDoBloqueio); com a equipe ou bloqueada, nada é automático;
 //   worker   — só a tarefa válida (worker.mensagemAindaValida) chega ao Wall-e;
 //   Wall-e   — entender (regras ou modelo revalidado) → sinais (locais + triagem do JEV, como a porta) → resolver;
 //              sem saída ou falha ⇒ encaminhamento fixo para a equipe; passagem ⇒ AGUARDANDO_HUMANO.
@@ -39,13 +40,14 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
     const automatico = !conversa.nao_contatar && conversa.estado === 'IA';
     const mensagem = { direcao: 'ENTRADA', versao_conversa: conversa.versao, criada_em: agora, autor_usuario_id: null };
     const parar = m.comandoDireto(item.texto)?.intencao === 'PARAR';
-    if (parar) conversa = { ...conversa, estado: 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 };
+    const registroRecepcao = parar && m.registroDoBloqueio ? m.registroDoBloqueio(item.texto, agora) : null;
+    if (parar) conversa = { ...conversa, estado: registroRecepcao ? 'AGUARDANDO_HUMANO' : 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 };
     // Worker
     const valida = automatico && m.mensagemAindaValida(mensagem, conversa, new Date(agora));
     const r = { decisao: null, motivos: [], saidas: [], pendente: [], pendentePara: null, entendimento: null, sinais: null, falha: null, msEntender: 0 };
     if (!valida) {
       r.decisao = parar ? 'PARAR' : conversa.nao_contatar ? 'SEM_RESPOSTA' : 'EQUIPE';
-      r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE'];
+      r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE', ...(registroRecepcao?.motivos ?? [])];
     } else {
       const ctx = m.lerContexto(contexto);
       const te = performance.now();
@@ -58,7 +60,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
         const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, fontes);
         r.saidas = res.saidas;
         // Worker (espelho de responderWallE): pedido de parar do Wall-e bloqueia como a recepção; ambíguo passa em silêncio.
-        if (res.parar) { r.decisao = 'PARAR'; r.motivos = ['PARAR_WALLE']; conversa = { ...conversa, estado: 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 }; }
+        if (res.parar) { r.decisao = 'PARAR'; r.motivos = ['PARAR_WALLE', ...(res.passagem?.motivos ?? [])]; conversa = { ...conversa, estado: res.passagem ? 'AGUARDANDO_HUMANO' : 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 }; }
         else if (res.silencio && res.passagem) { r.decisao = 'EQUIPE'; r.motivos = res.passagem.motivos; conversa.estado = 'AGUARDANDO_HUMANO'; }
         else if (!res.saidas.length) { r.decisao = 'EQUIPE'; r.motivos = ['FALHA_SEM_SAIDA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
         else {

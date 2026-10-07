@@ -9,5 +9,32 @@
   },
   "corpus-holdout-4-20261005.json": {
     "v77": { "decisao": "PERGUNTAR", "motivo": "(rodada 5) \"e se for numa sexta fica mais barato?\" sem data na conversa: a fonte oficial do valor é o cálculo da tabela por data e período, e \"numa sexta\" não é uma data. O rótulo original usou um fato da fixture (mesmo valor em qualquer dia) que o Wall-e não tem publicado: perguntar a data é o correto." }
+  },
+  "corpus-holdout-20261005.json": {
+    "h12": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus. O endereço da Asa Sul segue respondido na mesma mensagem." }
+  },
+  "corpus-holdout-5-20261005.json": {
+    "w03": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus." }
+  },
+  "corpus-holdout-6-20261005.json": {
+    "x73": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus." },
+    "x74": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de x73: o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado." }
+  },
+  "corpus-holdout-8-20261005.json": {
+    "z67": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus." }
+  },
+  "corpus-holdout-11-20261006.json": {
+    "p64": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de p63 (\"dia 19, de tarde\"): o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado." },
+    "p65": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de p63 (\"dia 19, de tarde\"): o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado." }
+  },
+  "corpus-holdout-13-20261006.json": {
+    "s68": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus." },
+    "s70": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de s68: o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado." }
+  },
+  "corpus-holdout-16-20261006.json": {
+    "d69": { "decisao": "PERGUNTAR", "motivo": "(rodada 18, decisão do usuário em 06/10/2026) \"à tarde\" não define o período sem confirmação: o primeiro horário termina às 15h e o segundo começa às 17h. O valor exato depende do período, que é perguntado (as duas opções, sem escolher uma). O rótulo original (tarde = primeiro horário) fica preservado no corpus." }
+  },
+  "corpus-holdout-17-20261006.json": {
+    "e74": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de e73 (\"uns noventa convidados, à tarde\"): o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado. O pacote escolhido (\"premium\") é anotado e o cálculo retoma assim que o período for dito." }
   }
 }
