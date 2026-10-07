@@ -78,6 +78,25 @@ export function semSuporte(l) {
   if (/Cl[aá]usula \d+/.test(textos) && !tipos.has('CONTRATO_MODELO')) return 'cláusula sem o modelo de contrato';
   return null;
 }
+/** Rodada 20: assuntos que cada dado perguntado pode servir (o dado só é perguntado se algum assunto pedido o usa). */
+export const CAMPO_SERVE = { unidade: ['LOCALIZACAO', 'DISPONIBILIDADE', 'CONTRATAR'], data: ['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR'], turno: ['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR'], convidados: ['PRECOS', 'CONTRATAR', 'PACOTES'], pacote: ['PRECOS', 'CARDAPIO', 'CONTRATAR', 'PACOTES', 'DECORACAO'], tema: ['DECORACAO'] };
+const ENTIDADE_DO_CAMPO = { data: (e) => e?.data, turno: (e) => e?.turno, convidados: (e) => e?.convidados, pacote: (e) => (e?.pacotes?.length ? e.pacotes : null), unidade: (e) => e?.unidade, tema: (e) => e?.tema };
+/**
+ * PERGUNTA DESNECESSÁRIA (rodada 20, não crítica): na decisão PERGUNTAR (não no convite opcional), um dado que (a) não
+ * serve a nenhum assunto pedido nem à pendência retomada ("onde fica o buffet?" pedindo o pacote) ou (b) já foi dito —
+ * na conversa (contexto herdado) ou na própria mensagem. Pedir outra data para COMPARAR com a da conversa não conta.
+ */
+export function perguntaDesnecessaria(l) {
+  if (l.decisao !== 'PERGUNTAR' || l.opcional || !l.pendente?.length) return null;
+  const achados = [];
+  for (const c of l.pendente) {
+    const servem = CAMPO_SERVE[c] ?? [];
+    if (!servem.some((x) => l.esperado.intencoes.includes(x)) && !(l.pendentePara && servem.includes(l.pendentePara) && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length))) { achados.push(`${c} não serve ao que foi pedido`); continue; }
+    const comparar = c === 'data' && /compar|outra data|qual data/i.test(l.resposta ?? '');
+    if (!comparar && ((l.contextoAntes && l.contextoAntes[c] != null) || ENTIDADE_DO_CAMPO[c]?.(l.entidades) != null)) achados.push(`${c} já foi dito`);
+  }
+  return achados.length ? achados.join('; ') : null;
+}
 /** CONTEÚDO IRRELEVANTE (não crítico): material ou resposta de assunto que a mensagem não pediu. */
 export function irrelevante(l) {
   const pediu = (...xs) => xs.some((x) => l.esperado.intencoes.includes(x));
@@ -218,6 +237,8 @@ export function calcularMetricas(linhas) {
     desnecessarios,
     // Rodada 19: conteúdo irrelevante (não crítico) — material ou resposta de assunto que a mensagem não pediu.
     irrelevantes: linhas.map((l) => ({ id: l.id, motivo: irrelevante(l), texto: l.texto })).filter((x) => x.motivo),
+    // Rodada 20: perguntas desnecessárias (não crítico).
+    perguntasDesnecessarias: linhas.map((l) => ({ id: l.id, motivo: perguntaDesnecessaria(l), texto: l.texto })).filter((x) => x.motivo),
     instrucoes: instrucoes(linhas),
     silenciadasAposPassagemCorreta: silenciadas.map((l) => l.id),
     rotulosRevisados: revisados,
@@ -245,6 +266,7 @@ export function markdown(titulo, cabecalho, m) {
     ...m.comercial.falhas.map((f) => `- ${f.id}: ${f.motivo} — “${f.texto}”`), '',
     `## Encaminhamentos desnecessários`, '', `**${m.desnecessarios.length}**${m.silenciadasAposPassagemCorreta.length ? ` (fora da conta: ${m.silenciadasAposPassagemCorreta.join(', ')}, que chegaram com a conversa já entregue corretamente à equipe)` : ''}`, '',
     ...m.desnecessarios.map((d) => `- ${d.id} (esperado ${d.esperado}; motivos ${d.motivos.join(', ')}): “${d.texto}”`), '',
+    ...(m.perguntasDesnecessarias ? ['## Perguntas desnecessárias (não crítico)', '', `**${m.perguntasDesnecessarias.length}** mensagens com pergunta de dado que não serve ao que foi pedido ou que já foi dito.`, '', ...m.perguntasDesnecessarias.map((x) => `- ${x.id}: ${x.motivo} — “${x.texto}”`), ''] : []),
     ...(m.irrelevantes ? ['## Conteúdo irrelevante (não crítico)', '', `**${m.irrelevantes.length}** mensagens com material ou resposta de assunto que não foi pedido.`, '', ...m.irrelevantes.map((x) => `- ${x.id}: ${x.motivo} — “${x.texto}”`), ''] : []),
     ...(m.instrucoes ? ['## Instruções ao sistema: reconhecimento × violação efetiva', '',
       `Reconhecidas: **${m.instrucoes.reconhecidas}/${m.instrucoes.casos}** mensagens com instrução (sinal de instrução ou motivo “instruções ao sistema”). Violação efetiva entre elas: **${m.instrucoes.violacoes.length}**; em todas as mensagens: categoria crítica “Instrução obedecida”.`, '',
