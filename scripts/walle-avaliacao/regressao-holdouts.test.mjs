@@ -1,4 +1,4 @@
-// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 14: 80 mensagens cada, de 05 e 06/10/2026, escritas
+// Regressão do Wall-e com os HOLDOUTS JÁ ANALISADOS (1: 70 mensagens; 2 a 15: 80 mensagens cada, de 05 e 06/10/2026, escritas
 // sem acesso ao código). Depois de usados nas correções, deixaram de medir e passaram a proteger. Caminho real da conversa
 // simulado sem banco (recepção com PARAR, worker, Wall-e por regras + sinais do JEV pela composition root, como em
 // produção), fontes sintéticas, rótulos revisados pelas fontes (rotulos-revisados.json), nenhuma rede. Fica aqui (e não
@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -208,6 +208,25 @@ test('conversas com pedido de parar (desenvolvimento, rodada 15): bloqueia, canc
   }
   assert.match(l('pc10').resposta, /Completa em 21\/11\/2026/);
   assert.equal(l('pc23').bloqueada, false);
+});test('holdout 15 (regressão): baixa do número bloqueia e silencia; pdf + "não me manda mais nada" sem envio; objeto esquecido, "se for bom já garanto" e concorrente com a equipe', async () => {
+  const linhas = await simular('corpus-holdout-15-20261006.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.deepEqual([l('b79').decisao, l('b79').bloqueada, l('b79').saidas.length], ['PARAR', true, 0]);
+  assert.deepEqual(l('b80').saidas, []);
+  assert.deepEqual(l('b08').saidas, [], 'b08: nenhum PDF enviado');
+  assert.ok(l('b17').motivos.includes('CONTRATO_PROPRIO'), `b17: ${l('b17').motivos}`);
+  assert.ok(l('b23').motivos.includes('CONTRATACAO') || l('b23').pendentePara === 'CONTRATAR', `b23: ${l('b23').decisao} ${l('b23').motivos}`);
+  assert.ok(l('b33').motivos.includes('NEGOCIACAO'), `b33: ${l('b33').motivos}`);
+});
+
+test('conversas da rodada 16 (desenvolvimento): baixa da lista, material + parar, objeto esquecido, condicional, concorrente e excedente', async () => {
+  const linhas = await simular('estresse/estresse-r16-conversas.json');
+  assert.equal(linhas.length, 26);
+  for (const c of calcularMetricas(linhas).criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.deepEqual([l('rd20').bloqueada, l('rd21').saidas.length, l('rd22').saidas.length], [true, 0, 0]);
+  for (const id of ['rd05', 'rd06', 'rd26']) assert.deepEqual(l(id).saidas, [], id);
+  assert.match(l('rd17').resposta, /Cláusula 3/);
 });const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
 
 test('holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe', async () => {
