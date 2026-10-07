@@ -102,6 +102,8 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts": { descartavel: "063" },
   // Coexistência da 071 com 060/063/065/070: as duas ordens e rollback cruzado (a 070 não sai com a 071 presente).
   "lib/whatsapp/atendimento/coexistencia-071.postgres.test.ts": { descartavel: "063" },
+  // Candidata: coexistência e rollback cruzado do atendimento (060/065/070/071/072) com 064/066/067/068/069 de staging.
+  "lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts": { descartavel: "063" },
 };
 
 function estadoDaSuite(raiz, arquivo) {

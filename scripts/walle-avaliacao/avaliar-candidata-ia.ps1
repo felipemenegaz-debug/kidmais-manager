@@ -14,7 +14,9 @@ em prompt oculto. Mesmo avaliador v4 e mesmas travas do comparar-ia.ps1 da rodad
 Rodadas (o código é o desta worktree, a candidata): candidata x holdout 27 (a medição independente mais recente) e
 candidata x holdout 26. Ensaio -Simular em 07/10 (050cdb0+): ~88 mil tokens e ~US$ 0,011 por rodada; as duas,
 ~176 mil tokens e ~US$ 0,021 (cabem no teto do dia se nada mais tiver sido gasto). 2-3 min cada.
-Rodada já medida (resultado em resultados\v4\candidata-holdoutNN-ia.json) é pulada.
+Os resultados levam o SHA curto no nome (resultados\v4\cand-<sha>-holdoutNN-ia.*) e o SHA completo dentro (git.sha); o
+avaliador recusa árvore com alterações rastreadas e HEAD diferente do conferido aqui. Rodada já medida NESTE SHA é pulada.
+Vale na candidata local e na branch de entrega enxuta (mesmo código de produto).
 
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\avaliar-candidata-ia.ps1            (IA real; pede a chave)
   powershell -ExecutionPolicy Bypass -File scripts\walle-avaliacao\avaliar-candidata-ia.ps1 -Simular   (ensaio sem rede e sem chave)
@@ -28,16 +30,20 @@ if (-not $node) { $node = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-Kid
 if (-not (Test-Path -LiteralPath $node)) { throw "Node 22 não encontrado em $node (defina DEMO_NODE)." }
 # A avaliação é da candidata: branch e árvore conferidas antes de qualquer chave.
 $branch = "$(git -C $raiz rev-parse --abbrev-ref HEAD)".Trim()
-if ($branch -ne 'whatsapp/candidata-walle-20261007') { throw "PARAR: branch $branch (esperada whatsapp/candidata-walle-20261007)." }
+if ($branch -notin @('whatsapp/candidata-walle-20261007', 'whatsapp/entrega-walle-20261007')) { throw "PARAR: branch $branch (esperada whatsapp/candidata-walle-20261007 ou whatsapp/entrega-walle-20261007)." }
+$sha = "$(git -C $raiz rev-parse HEAD)".Trim()
+$curto = $sha.Substring(0, 7)
+$alterados = @(git -C $raiz status --porcelain --untracked-files=no | ForEach-Object { $_.Substring(3) } | Where-Object { $_ -notin @('next-env.d.ts', 'tsconfig.json') })
+if ($alterados.Count -and -not $Simular) { throw "PARAR: alterações não commitadas ($($alterados -join ', ')); o resultado precisa de SHA exato." }
 $h26 = 'scripts/walle-avaliacao/corpus-holdout-26-20261007.json'
 $h27 = 'scripts/walle-avaliacao/corpus-holdout-27-20261007.json'
 foreach ($h in $h26, $h27) { if (-not (Test-Path -LiteralPath (Join-Path $raiz $h))) { throw "Holdout não encontrado ($h)." } }
 $rodadas = @(
-  @{ rotulo = 'candidata x holdout 27'; args = "--corpus $h27 --versao candidata"; saida = 'candidata-holdout27' },
-  @{ rotulo = 'candidata x holdout 26'; args = "--corpus $h26 --versao candidata"; saida = 'candidata-holdout26' }
+  @{ rotulo = 'candidata x holdout 27'; args = "--corpus $h27 --versao cand-$curto --sha-exigido $sha"; saida = "cand-$curto-holdout27" },
+  @{ rotulo = 'candidata x holdout 26'; args = "--corpus $h26 --versao cand-$curto --sha-exigido $sha"; saida = "cand-$curto-holdout26" }
 )
 Write-Host "Avaliação da candidata em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave)' } else { 'REAL' })"
-Write-Host "  Código: $raiz ($branch, $("$(git -C $raiz rev-parse --short HEAD)".Trim()))"
+Write-Host "  Código: $raiz ($branch, SHA $sha)"
 Write-Host '  Rodadas, nesta ordem: candidata x holdout 27, candidata x holdout 26 (80 cada)'
 Write-Host '  Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem'
 Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único'
@@ -86,4 +92,4 @@ try {
   }
 } finally { if ($seguro) { $seguro.Dispose(); $seguro = $null } }
 if (-not $Simular) { & $node (Join-Path $PSScriptRoot 'livro-uso-ia.mjs') estado | ForEach-Object { Write-Host "  $_" } }
-Write-Host "`nResultados: $(Join-Path $PSScriptRoot 'resultados\v4\') (candidata-holdout27-ia e candidata-holdout26-ia)"
+Write-Host "`nResultados: $(Join-Path $PSScriptRoot 'resultados\v4\') (cand-$curto-holdout27-ia e cand-$curto-holdout26-ia; SHA $sha)"

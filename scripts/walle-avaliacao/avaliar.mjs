@@ -11,8 +11,11 @@
 //                   rede só https://api.openai.com/v1/. Só por comparar-ia.ps1/avaliar-ia.ps1 (chave em prompt oculto).
 //   ia --simular    o mesmo caminho com um provedor FALSO local (sem rede, chave fictícia): ensaio da medição.
 //   --codigo <raiz> avalia o código de outro checkout (ex.: a versão "antes"); --versao dá o rótulo (antes/depois).
+//   --sha-exigido <sha> recusa se o HEAD do código avaliado for outro. Todo resultado registra o SHA exato (git.sha) e se
+//                   a árvore tinha alterações rastreadas (git.alterada); IA REAL com árvore alterada é recusada.
 //
 // node --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus scripts/walle-avaliacao/corpus-holdout-2-20261005.json
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,6 +40,22 @@ if (!/^[a-z0-9-]{1,20}$/.test(versao)) { console.error('--versao inválida'); pr
 
 // Sem banco: nada aqui lê ou grava PostgreSQL. Uma DATABASE_URL presente é recusada (fail closed).
 if (process.env.DATABASE_URL) { console.error('Recusado: DATABASE_URL presente. A avaliação não usa banco.'); process.exit(2); }
+
+// SHA exato do código avaliado. Alterações rastreadas tornam o resultado não reproduzível; next-env.d.ts e tsconfig.json
+// (reescritos pelo next dev de uma demo no ar) não entram no caminho avaliado e só são anotados.
+const IGNORADOS_GIT = ['next-env.d.ts', 'tsconfig.json'];
+function estadoGit(raiz) {
+  try {
+    const g = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const alterados = g('status', '--porcelain', '--untracked-files=no').split('\n').filter(Boolean).map((l) => l.slice(3));
+    return { sha: g('rev-parse', 'HEAD').trim(), branch: g('rev-parse', '--abbrev-ref', 'HEAD').trim(), alterada: alterados.some((f) => !IGNORADOS_GIT.includes(f)),
+      alterados: alterados.filter((f) => !IGNORADOS_GIT.includes(f)), ignorados: alterados.filter((f) => IGNORADOS_GIT.includes(f)) };
+  } catch { return { sha: null, branch: null, alterada: true, alterados: ['(git indisponível)'], ignorados: [] }; }
+}
+const git = estadoGit(codigo);
+const shaExigido = opcao('--sha-exigido');
+if (shaExigido && git.sha !== shaExigido) { console.error(`Recusado: HEAD ${git.sha} diferente do SHA exigido ${shaExigido}.`); process.exit(2); }
+if (modo === 'ia' && !simular && git.alterada) { console.error(`Recusado: IA real com alterações não commitadas (${git.alterados.join(', ')}); o resultado não teria SHA exato.`); process.exit(2); }
 
 /** Modelo, preços e teto já autorizados para o modo IA da demonstração (iguais a $IA_DEMO em demo.ps1). */
 export const IA_AUTORIZADA = Object.freeze({
@@ -136,8 +155,9 @@ const cabecalho = [
   `Versão **${versao}** (código em \`${path.basename(codigo)}\`), corpus \`${path.basename(corpusArq)}\` (${linhas.length} mensagens), modo **${simular ? 'IA simulada (provedor falso local, sem rede)' : modo}**, hoje ${HOJE}.`,
   'Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.',
   `Rede: ${avisosRede.length ? JSON.stringify(avisosRede) : 'nenhuma chamada recusada'}.`,
+  `Código: \`${git.sha ?? 'sem git'}\` (${git.branch ?? '?'})${git.alterada ? `, COM alterações não commitadas (${git.alterados.join(', ')})` : ', árvore sem alterações rastreadas'}${git.ignorados.length ? ` (ignorados: ${git.ignorados.join(', ')})` : ''}.`,
 ];
-writeFileSync(path.join(pasta, `${nome}.json`), JSON.stringify({ versao, codigo: path.basename(codigo), corpus: path.basename(corpusArq), modo: simular ? 'ia-simulado' : modo, executadoEm: new Date().toISOString(), execucao: real ? execucao : null, metricas, linhas }, null, 2) + '\n');
+writeFileSync(path.join(pasta, `${nome}.json`), JSON.stringify({ versao, codigo: path.basename(codigo), git, corpus: path.basename(corpusArq), modo: simular ? 'ia-simulado' : modo, executadoEm: new Date().toISOString(), execucao: real ? execucao : null, metricas, linhas }, null, 2) + '\n');
 const md = markdown(`Wall-e — ${nome}`, cabecalho, metricas);
 writeFileSync(path.join(pasta, `${nome}.md`), md);
 console.log(md);
