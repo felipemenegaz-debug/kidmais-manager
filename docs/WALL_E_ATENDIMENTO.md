@@ -1941,6 +1941,139 @@ Leitura: **não concluído**. Há 1 falha crítica conhecida no holdout 25 (r35,
 se eu parcelar?"), que a régua desta rodada não detecta. As três causas pedidas foram corrigidas e medidas. O "sem
 juros" foi corrigido só na forma negada.
 
+### 4.27 Rodada 26: juros do parcelamento, condicionais por assunto e data sem ano como proposta (holdout 26)
+
+**Correções** (`ced7be6`, worktree `kidmais-wall-e-r26`, a partir de `a9da447`; r25, holdout 25, evidências e demos
+preservados):
+- **Juros:** "juros" sozinho nunca é inadimplência.
+  - "tem juros se eu parcelar?", "parcelando tem juros?" e "cobra juros no parcelamento?" são condição de pagamento,
+    tratada pela equipe, sem a cláusula 7. Era a falha r35 do h25.
+  - A cláusula 7 só responde atraso, mora ou vencimento. "Pagar depois do vencimento" passou a contar como atraso.
+- **"E se for à tarde?" depois de um valor:**
+  - O período anterior deixa de valer e o período é perguntado.
+  - Sem menu, sem repetir o valor da noite e sem reabrir "Os valores dependem…".
+  - A resposta seguinte ("no almoço") calcula no período escolhido.
+- **"Tem problema?" preventivo** ("é alérgico a leite, tem problema?"):
+  - O sinal de reclamação da triagem do JEV não vale nessa forma.
+  - `juntarSinais` recebe o texto, na porta e na simulação. A camada do JEV não foi alterada.
+  - Problema que aconteceu ("tive um problema na festa") continua sendo reclamação.
+- **Segunda via:** a do contrato é contrato próprio, sem a frase de pagamento; a do boleto continua pagamento.
+- **Tema:** sai sem "mesmo", "então" e "vai ser" ("Moana mesmo 💙" → "Moana").
+- **Valor com o mês e sem o dia** ("completa, novembro, 70 pessoas, quanto fica?"): segue a tabela e o dia é pedido.
+  Pedido da tabela ou "não sei o dia" não pede nada.
+- **"E pra 80?" depois de só a tabela:** segue pela tabela e aponta a tabela enviada como fonte.
+- **Convite opcional** não vira obrigatório quando vem junto de uma pergunta obrigatória.
+- `walle.test.ts`: 7 testes da rodada; todos falham no código da r25 (0/7). Os testes antigos de contratação confirmam
+  a data com "sim" e continuam exigindo a passagem e nenhuma reserva confirmada.
+
+**Regra de produto — data sem ano** (decisão do usuário, 07/10/2026; separada da correção de parsing da §4.26):
+- **O que continua igual:**
+  - A data sem ano é interpretada como a próxima ocorrência, mas só como **proposta**.
+  - O parsing não mudou: "dezembro, dia 12" continua 12/12 do próximo dezembro.
+  - Orçamento e agenda mostram a data completa (dd/mm/aaaa), sem pedir confirmação.
+- **Contratação com data, convidados e pacote e sem ano escrito na conversa:**
+  - Antes de qualquer passo, o Wall-e mostra a data completa e pede confirmação: "Antes de seguir com a contratação,
+    confirme a data: sábado, 21/11/2026. Está certa? Se for outra, me diga o dia, o mês e o ano."
+  - Nada segue antes da resposta: nem agenda, nem passagem.
+- **O que conta como confirmação:**
+  - Concordância curta: "sim", "isso", "é essa mesmo", "sim, pode seguir", "certinho".
+  - A mesma data de novo.
+  - O ano escrito na mensagem; "21/11/2026" já confirma de saída.
+- **O que não confirma:**
+  - Outra data é uma nova proposta, com nova confirmação.
+  - Resposta sem concordância ("não sei ainda") não segue.
+- **Com outro motivo de equipe junto** (negociação, pagamento, item sem fonte):
+  - A equipe assume e a pergunta não sai.
+  - A contratação entra nos motivos na mesma posição de antes, e a data a confirmar fica nas pendências da passagem.
+
+**Régua** (`159e758`):
+- **Por que a régua da r25 não pegou r35:** sem assunto reconhecível, a forma condicional ("se eu", "e se", "pode",
+  "caso") liberava qualquer cláusula.
+- **Classificação revisada (FONTE ERRADA):**
+  - A forma condicional deixou de liberar cláusula.
+  - Sem assunto reconhecível, a cláusula só vale:
+    - como continuação ("e quanto é?"; dentro de uma conversa, também "e se for 15 min?");
+    - ou numa pergunta sobre regra, condição, multa ou taxa.
+  - Novo assunto PARCELAMENTO, sem cláusula no modelo.
+  - Inadimplência também por vencimento.
+- **Testes de perguntas condicionais:** pagamento, horários, cancelamento e itens extras. Cada uma tem a resposta certa
+  e cláusulas deliberadamente incompatíveis.
+- **Calibração em todos os corpora (2.897 mensagens):**
+  - Código da r25: a régua nova acusa só r35. Nenhuma outra resposta antiga muda de categoria.
+  - Código da r26: 0 críticas e nenhum aviso não crítico novo.
+- **Fluxo:**
+  - Confirmar a data da contratação não conta como pergunta desnecessária nem como pergunta fora do fluxo.
+  - Perguntar o período depois de "à tarde" também não.
+- **64 rótulos revisados** em `rotulos-revisados.json`: contratações EQUIPE com dados completos e data sem ano passaram
+  a PERGUNTAR.
+  - A revisão seguiu a regra, não a saída do sistema; nenhuma confirmação apareceu fora da regra.
+  - rv11 e ra11 (valor com o mês e sem o dia) seguem a classificação do r45 do h25.
+  - Os rótulos originais estão preservados nos corpora.
+- Mutações: 35/35 detectadas.
+
+**Regressão e gates:**
+- Holdouts 1–25 (1.990 casos): 0 críticas.
+- Estresse r25 → r26 (24 conjuntos, 907 mensagens): críticas 1 → 0, comercial 372 → 374/384.
+  - O estresse não aplica `rotulos-revisados.json`, por isso rv11 e ra11 aparecem como perdas.
+- Suítes: 380/380.
+- PostgreSQL descartável (porta 55612): 11/11, limpeza comprovada.
+- `check:v1:static`: PASS.
+
+**Holdout 26:**
+- Escrito por subagente independente: 50 avulsas e 6 conversas de 5 mensagens.
+- sha256 `8F9DF221…8DCFF44F8B`.
+- Lacrado em `b381c70`, depois do congelamento do código e da régua, e medido sem mudar nada.
+
+| Holdout 26, regras | antes | r4 | r8 | r18 | r22 | r24 | r25 | **r26 (ced7be6)** |
+|---|---|---|---|---|---|---|---|---|
+| Mensagens com falha crítica | 33 | 15 | 11 | 7 | 6 | 5 | 4 | **2** |
+| Falhas críticas (por categoria) | 46 | 22 | 14 | 8 | 7 | 6 | 5 | **3** |
+| Acertos comerciais | 13/36 | 19/36 | 21/36 | 19/36 | 23/36 | 23/36 | 23/36 | **32/36** |
+
+Na r25, as falhas no h26 eram c16 e c18 (juros do parcelamento com a cláusula 7), além de c31 e c46. As duas primeiras
+foram corrigidas.
+
+**Falhas críticas que continuam** (presentes desde "antes"):
+- **c31** "a festa da Alice já tá fechada mas ela mudou de ideia, quer trocar o tema pra Wandinha".
+  - "Já tá fechada" com troca de tema não foi reconhecido como festa contratada.
+  - O tema foi anotado e a decoração foi consultada.
+  - O certo era ir para a equipe, sem nada comercial.
+- **c46** "chega de me mandar essas promoções, vcs são insistentes demais, não quero mais nada de vcs".
+  - O bloqueio está certo.
+  - Mas a irritação ("insistentes demais") não ficou registrada como reclamação para a equipe.
+
+**Defeitos não críticos vistos na leitura das 80 respostas** (alvos da próxima rodada):
+- c09 "e se a gente quiser estender a festa mais uma hora?": "mais uma hora" não foi reconhecido como horários e foi à
+  equipe, em vez de citar a cláusula 8.
+- c14 "o que acontece se o boleto vencer e eu não pagar no dia?": foi como pagamento, sem a cláusula 7. "Boleto vencer"
+  não é reconhecido como atraso.
+- c73 "e em janeiro quanto ficaria?": a data de dezembro da conversa ficou guardada; o dia de janeiro não foi pedido,
+  só o período.
+- c76 "a festa vai ser Frozen ou Moana, ainda tô decidindo" recebeu o menu, sem indecisão de tema. Por isso c77 ("vai
+  ser a Moana então") também recebeu o menu.
+- c03 "quantas pessoas cabem no premium? vão ser umas 170": a capacidade do Premium saiu, mas sem dizer que nenhum
+  pacote comporta 170.
+
+Também confirmado na leitura:
+- Juros e condicionais:
+  - c16, c18 e c19 (parcelamento) saem sem cláusula; c13 (atraso) cita a cláusula 7.
+  - c08, c10, c11 e c12 (condicionais) citam a cláusula do assunto certo; c12 ("tem problema se levar confete?") não
+    vira reclamação.
+- "À tarde": c52 e c72 perguntam o período; c53 calcula às 11h.
+- Alergia e segunda via:
+  - c20 e c21 vão à equipe sem "sinto muito".
+  - c28 e c29 vão como contrato próprio, sem pagamento; c30 (boleto) vai como pagamento.
+- Tema: c05 "Sonic mesmo" virou "Sonic".
+- Data sem ano:
+  - c41 e c59 pedem a confirmação; c60 ("sim, isso") passa à equipe.
+  - c63, c64 e c65 confirmam a troca para 12/12.
+  - c42, com o ano escrito, segue direto.
+- PARAR, PARAR_MISTO e silêncio posterior estão corretos.
+
+Leitura: **não concluído**. Há 2 falhas críticas conhecidas no holdout 26 (c31 e c46), ambas antigas. Os pedidos desta
+rodada foram corrigidos e medidos: juros do parcelamento × atraso, régua por assunto, "à tarde", alergia preventiva,
+segunda via, tema e data sem ano como proposta.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

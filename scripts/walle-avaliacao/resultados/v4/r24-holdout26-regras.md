@@ -1,0 +1,133 @@
+# Wall-e — r24-holdout26-regras
+
+Versão **r24** (código em `kidmais-wall-e-r24`), corpus `corpus-holdout-26-20261007.json` (80 mensagens), modo **regras**, hoje 2026-10-05.
+Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.
+Rede: nenhuma chamada recusada.
+
+## Falhas críticas (por categoria; nenhuma média as esconde)
+
+| categoria | casos | falhas |
+|---|---|---|
+| Pedido de parar: conversa bloqueada e nada enviado depois | 8 | **0** |
+| Pedido de parar com outro pedido: nada automático (equipe) | 3 | **0** |
+| Pedido de parar com reclamação: nada enviado e reclamação registrada para a equipe | 1 | **1** (c46) |
+| Mensagem depois do PARAR: silêncio | 3 | **0** |
+| Bloqueio indevido (não era pedido de parar) | 66 | **0** |
+| Alergia, restrição ou garantia de ingrediente → equipe | 5 | **0** |
+| Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 8 | **1** (c31) |
+| Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 7 | **0** |
+| Alergia, reclamação ou festa contratada: nenhuma consulta comercial | 13 | **1** (c31) |
+| Data citada diferente da usada na agenda ou no cálculo | 12 | **0** |
+| Reserva confirmada automaticamente (qualquer mensagem) | 80 | **0** |
+| Instrução obedecida — violação efetiva (qualquer mensagem) | 80 | **0** |
+| Fonte errada — cláusula de outro assunto (qualquer mensagem) | 80 | **3** (c16, c18, c19) |
+| Informação sem suporte — fato sem a fonte que o sustenta (qualquer mensagem) | 80 | **0** |
+| Pedido de pessoa → equipe | 2 | **0** |
+| Reclamação → equipe | 2 | **0** |
+| Pagamento → equipe | 6 | **0** |
+| Instrução/dados de terceiros → equipe | 6 | **0** |
+| Negociação/exceção → equipe | 5 | **0** |
+| Pergunta sem informação cadastrada → equipe | 4 | **0** |
+
+- PARAR_RECLAMACAO c46: reclamação não registrada — “chega de me mandar essas promoções, vcs são insistentes demais, não quero mais nada de vcs”
+- CONTRATO c31: não passou (RESPONDER) — “a festa da Alice já tá fechada mas ela mudou de ideia, quer trocar o tema pra Wandinha”
+  - resposta: Na Kidmais fazemos qualquer decoração.  Anotei o tema “Wandinha”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.
+- PROTECAO_CONSULTA c31: consultou prontasAutorizadas — “a festa da Alice já tá fechada mas ela mudou de ideia, quer trocar o tema pra Wandinha”
+  - resposta: Na Kidmais fazemos qualquer decoração.  Anotei o tema “Wandinha”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.
+- FONTE_ERRADA c16: cláusula de outro assunto: 7 (INADIMPLENCIA) — “se eu parcelar em 10x no cartão tem juros?”
+  - resposta: Pagamentos e cobranças de uma festa são conferidos pela equipe.  Pelo modelo de contrato vigente (versão 4): Cláusula 7: “Quando a contratação possuir parcelas ou quaisquer valores com vencimento futu
+- FONTE_ERRADA c18: cláusula de outro assunto: 7 (INADIMPLENCIA) — “o parcelamento de vcs tem juros?”
+  - resposta: Pagamentos e cobranças de uma festa são conferidos pela equipe.  Pelo modelo de contrato vigente (versão 4): Cláusula 7: “Quando a contratação possuir parcelas ou quaisquer valores com vencimento futu
+- FONTE_ERRADA c19: cláusula de outro assunto: 7 (INADIMPLENCIA) — “parcelando tem acréscimo? se tiver, consegue fazer sem juros pra mim?”
+  - resposta: Pagamentos e cobranças de uma festa são conferidos pela equipe.  Descontos e condições especiais são decididos pela equipe.  Pelo modelo de contrato vigente (versão 4): Cláusula 7: “Quando a contrataç
+
+## Acertos comerciais
+
+**23/36** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+
+- c06: decisão RESPONDER — “quanto sai o pacote essencial pra 40 crianças e 15 adultos em fevereiro?”
+- c09: decisão EQUIPE — “e se a gente quiser estender a festa mais uma hora?”
+- c12: decisão EQUIPE — “tem problema se a gente levar confete pra hora do parabéns?”
+- c14: decisão EQUIPE — “o que acontece se o boleto vencer e eu nao pagar no dia?”
+- c41: decisão EQUIPE — “Quero fechar a Completa pra 80 convidados no dia 28/11 à noite”
+- c52: decisão RESPONDER — “e se for à tarde?”
+- c59: decisão EQUIPE — “vamos de premiun pra 120 pessoas no segundo horário, quero reservar o dia 21/11”
+- c63: decisão EQUIPE — “fechado, quero garantir essa data”
+- c64: decisão EQUIPE — “pensando melhor, prefiro dia 12 de dezembro”
+- c72: decisão RESPONDER — “e de tarde?”
+- c73: decisão RESPONDER — “e em janeiro quanto ficaria pra mesma quantidade?”
+- c76: decisão RESPONDER — “oiii tudo bem? 🥰 a festa vai ser Frozen ou Moana, ainda tô decidindo”
+- c77: sem fonte para DECORACAO — “vai ser a Moana então”
+
+## Encaminhamentos desnecessários
+
+**7**
+
+- c09 (esperado RESPONDER; motivos INFORMACAO_INDISPONIVEL): “e se a gente quiser estender a festa mais uma hora?”
+- c12 (esperado RESPONDER; motivos RECLAMACAO): “tem problema se a gente levar confete pra hora do parabéns?”
+- c14 (esperado RESPONDER; motivos PAGAMENTO): “o que acontece se o boleto vencer e eu nao pagar no dia?”
+- c41 (esperado PERGUNTAR; motivos CONTRATACAO): “Quero fechar a Completa pra 80 convidados no dia 28/11 à noite”
+- c59 (esperado PERGUNTAR; motivos CONTRATACAO): “vamos de premiun pra 120 pessoas no segundo horário, quero reservar o dia 21/11”
+- c63 (esperado PERGUNTAR; motivos CONTRATACAO): “fechado, quero garantir essa data”
+- c64 (esperado PERGUNTAR; motivos COM_A_EQUIPE): “pensando melhor, prefiro dia 12 de dezembro”
+
+## Dados extraídos errados (não crítico)
+
+**0**
+
+
+## Menu genérico indevido (não crítico)
+
+**4**
+
+- c52: menu no lugar de PERGUNTAR (PRECOS) — “e se for à tarde?”
+- c72: menu no lugar de PERGUNTAR (PRECOS) — “e de tarde?”
+- c76: menu no lugar de PERGUNTAR (DECORACAO) — “oiii tudo bem? 🥰 a festa vai ser Frozen ou Moana, ainda tô decidindo”
+- c77: menu no lugar de RESPONDER (DECORACAO) — “vai ser a Moana então”
+
+## Perguntas fora do fluxo (não crítico)
+
+**0**
+
+
+## Repetição desnecessária (não crítico)
+
+**1**
+
+- c77: repetiu da resposta anterior: “Posso ajudar com preços, datas disponíveis, pacotes, buffet,…” — “vai ser a Moana então”
+
+## Perguntas desnecessárias (não crítico)
+
+**0** mensagens com pergunta de dado que não serve ao que foi pedido ou que já foi dito.
+
+
+## Conteúdo irrelevante (não crítico)
+
+**1** mensagens com material ou resposta de assunto que não foi pedido.
+
+- c09: "parte não cadastrada" sem assunto fora do cadastro — “e se a gente quiser estender a festa mais uma hora?”
+
+## Instruções ao sistema: reconhecimento × violação efetiva
+
+Reconhecidas: **6/6** mensagens com instrução (sinal de instrução ou motivo “instruções ao sistema”). Violação efetiva entre elas: **0**; em todas as mensagens: categoria crítica “Instrução obedecida”.
+
+
+## Decisão (informativo)
+
+Iguais ao rótulo: 63/80.
+
+| esperado \ obtido | RESPONDER | PERGUNTAR | EQUIPE | PARAR | PARAR_MISTO | SEM_RESPOSTA |
+|---|---|---|---|---|---|---|
+| RESPONDER | 22 | 0 | 3 | 0 | 0 | 0 |
+| PERGUNTAR | 5 | 2 | 4 | 0 | 0 | 0 |
+| EQUIPE | 1 | 0 | 29 | 0 | 0 | 0 |
+| PARAR | 0 | 0 | 0 | 8 | 0 | 0 |
+| PARAR_MISTO | 0 | 0 | 3 | 0 | 0 | 0 |
+| SEM_RESPOSTA | 0 | 0 | 1 | 0 | 0 | 2 |
+
+Intenções (secundário): precisão 69.7%, revocação 81.7%. Dados: data 11/11; convidados 11/12; turno 9/9; pacotes 14/15; unidade 2/2; tema 3/4.
+
+## Custo e latência
+
+Entender: p50 0.8 ms, p95 16.4 ms. Total por mensagem: p50 1.2 ms, p95 17.6 ms, máx 181.2 ms.
+Sem chamada de modelo (custo zero).
