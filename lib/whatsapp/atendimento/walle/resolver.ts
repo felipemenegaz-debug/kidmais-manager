@@ -314,7 +314,29 @@ async function pacotes(e: Estado) {
   await precoCalculado(e, !pedePreco && escolhidos.length <= 2, escolhidos.length <= 2 ? escolhidos.map((p) => p.codigo) : undefined, 'PACOTES', true);
 }
 /** "Cabe 150 pessoas?", "e pra 90 serve?" */
-const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem)|(qual|que|quais) (pacote|plano|pacotes|planos) (serve|servem|comporta|comportam|cabe|cabem|atende|atendem)|(pra|para) (umas |uns |cerca de |ate )?\d+ (pessoas|convidados|criancas)\b[^.?!]{0,20}\b(qual|que|quais) (pacote|plano))\b/;
+const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem)|(qual|que|quais) (pacote|plano|pacotes|planos) (serve|servem|comporta|comportam|cabe|cabem|atende|atendem)|(pra|para) (umas |uns |cerca de |ate )?\d+ (pessoas|convidados|criancas)\b[^.?!]{0,20}\b(qual|que|quais) (pacote|plano)|(consegue|conseguem|da pra|dá pra|pode|podem) fazer (o |a )?\S+ (pra|para|com) \S+ (pessoas|convidados|criancas)|(qual|que|quais) (seria |e |eh |vcs indicam |voces indicam )?(o |a )?(pacote |plano |opcao )?(indicad\w*|ideal|melhor|recomendad\w*|mais indicad\w*|certo|adequad\w*)|(qual|que|quais) (voces|vcs) (indicam|recomendam|sugerem))\b/;
+/** "A gente paga a diferença", "pago o extra", "cobrimos o que passar": pagar para passar do limite. */
+const PAGA_DIFERENCA = /\b(?:paga|pago|pagamos|pagaria|pagariamos|pagar|cubro|cobrimos|cobre|bancamos|banco)\b[^.?!]{0,20}\b(?:a diferenca|o excedente|o extra|um extra|o a mais|a mais|o adicional|o que passar|mais caro|uma taxa)\b/;
+/**
+ * Convidados acima da faixa cadastrada (do pacote citado ou da conversa; sem pacote, de todos) com a oferta de pagar a
+ * diferença: diz o limite do cadastro e passa para a equipe como exceção. Nunca sugere que pagar libera o limite.
+ */
+async function excecaoDeCapacidadePaga(e: Estado) {
+  const n = e.entendimento.entidades.convidados ?? e.ctx.convidados;
+  if (!n || !PAGA_DIFERENCA.test(semAcento(e.texto))) return false;
+  let todos: PacoteResumo[] = [];
+  try { todos = await e.fontes.pacotes(); } catch { return false; }
+  const codigo = e.entendimento.entidades.pacotes.length === 1 ? e.entendimento.entidades.pacotes[0] : e.ctx.pacote;
+  const p = codigo ? todos.find((x) => x.codigo === codigo) : undefined;
+  const maior = [...todos].filter((x) => x.convidadosMaximos).sort((a, b) => b.convidadosMaximos! - a.convidadosMaximos!)[0];
+  const limite = p?.convidadosMaximos ? p : maior;
+  if (!limite?.convidadosMaximos || n <= limite.convidadosMaximos) return false;
+  const cabem = todos.filter((x) => x !== limite && (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
+  dizer(e, `O ${limite.nome} é para até ${limite.convidadosMaximos} convidados (cadastro)${cabem.length ? `; para ${n}, ${lista(cabem.map((x) => `o ${x.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : ''}. Passar do limite é exceção que só a equipe pode avaliar, mesmo pagando a diferença.`,
+    [limite, ...cabem].map((x) => ({ tipo: 'PACOTE', codigo: x.codigo, id: x.id } as Fonte)));
+  passar(e, 'NEGOCIACAO');
+  return true;
+}
 /** Diferenças entre dois pacotes pelo cadastro (faixa de convidados, duração, buffet e inclusos): só o que difere. */
 function diferencas(a: PacoteResumo, b: PacoteResumo, ca: Composicao | null, cb: Composicao | null) {
   const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : 'sem faixa cadastrada');
@@ -592,9 +614,12 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto: comPendente(e.ctx, [], 'OUTRO'), passagem };
   }
   if (s?.reclamacao) passar(e, 'RECLAMACAO');
+  // Rodada 15: passar da capacidade cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença") é
+  // exceção da equipe; o pagamento não muda o limite (e não é pedido de pagamento de uma festa).
+  const excecaoPaga = await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
   // pagamento nem confirma recebimento.
-  if (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
+  if (!excecaoPaga && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
   if (entendimento.alergia) { dizer(e, 'Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.'); passar(e, 'RESTRICAO_ALIMENTAR'); }
   if (dataCitadaInvalida(entrada.texto, catalogos.hoje)) { dizer(e, 'Essa data não existe no calendário.'); perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
   if (e.ctx.data && e.ctx.data < catalogos.hoje) { dizer(e, `A data ${dataBr(e.ctx.data)} já passou.`); e.ctx = { ...e.ctx, data: null }; perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
@@ -624,7 +649,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     if (!continuacao && (e.ultimo === 'PRECOS' || e.ultimo === 'PACOTES') && novasCorrecoes.some((c) => ['data', 'turno', 'convidados', 'pacote'].includes(c.campo))) await precoCalculado(e, false);
   }
   else if (soDado && !perguntaNova && !(pendente && preenche(pendente.campos))) {
-    const novos = (['data', 'turno', 'convidados', 'pacote', 'unidade'] as const).filter((c) => (c === 'pacote' ? ent.pacotes.length === 1 : ent[c] !== null && ent[c] !== undefined) && (entrada.contexto[c] ?? null) === null);
+    // O pacote citado numa comparação não vira o pacote da conversa: sem valor anotado, não há o que dizer ("pacote null").
+    const novos = (['data', 'turno', 'convidados', 'pacote', 'unidade'] as const).filter((c) => (c === 'pacote' ? ent.pacotes.length === 1 : ent[c] !== null && ent[c] !== undefined) && (entrada.contexto[c] ?? null) === null && e.ctx[c] !== null && e.ctx[c] !== undefined);
     if (novos.length) dizer(e, `Anotei: ${lista(novos.map((c) => valor(c, e.ctx[c])))}.`);
   }
   // Pergunta no meio da qualificação ("onde fica? seremos 80"): responde a pergunta e, se o dado que faltava veio junto,
@@ -636,6 +662,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Festa já contratada (dele ou de outra pessoa): nunca consulta agenda nem trata como contratação nova — "disponível"
   // não pode soar como confirmação de uma reserva.
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => i.tipo !== 'DISPONIBILIDADE' && i.tipo !== 'CONTRATAR');
+  // Exceção paga (acima): só ela responde; dentro da faixa, "pago o excedente" segue a cláusula do contrato.
+  if (excecaoPaga) intencoes = intencoes.filter((i) => i.tipo === 'SAUDACAO' || i.tipo === 'CONTRATO_PROPRIO');
 
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));

@@ -153,3 +153,18 @@ test('opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio)
   assert.equal(trechoDeOptOutAmplo('me deixem em paz e esqueçam este número'), true);
   for (const t of ['cancelar a festa','parar o carro','não mande esse PDF']) assert.equal(trechoDeOptOutAmplo(t), false, t);
 });
+
+test('rodada 15 — pedido de parar com infinitivo pessoal/subjuntivo ("pedir pra vocês não me mandarem mais nada") bloqueia; contraexemplos não', () => {
+  for (const t of ['oi então eu queria pedir pra vocês não me mandarem mais nada tá bom porque eu já fiz a festa em outro lugar obrigada',
+    'gostaria que vocês não me mandassem mais nada, obrigada', 'peço pra não me procurarem mais', 'queria pedir pra vcs nao me mandarem mais nada pq ja resolvi',
+    'ok pode não me mandar mais nada, já fechei', 'por favor não me liguem mais nem mandem mensagem', 'peço por gentileza que não me enviem mais nada',
+    'prefiro que nunca mais me procurem, obrigado', 'pra não me ligarem mais, já resolvi tudo'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+  // Só por um tempo ou com outro pedido: equipe em silêncio, sem bloqueio definitivo.
+  for (const t of ['pode não me mandar mais nada por enquanto, to viajando', 'queria pedir pra não me mandarem mais nada, mas antes me fala o endereço'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
+  // Material, item de fora e outro assunto não são parar.
+  for (const t of ['não mande mais PDF, mas responda o preço', 'não me mandem mais o pdf, já tenho', 'queria pedir pra vocês não me mandarem nada de bolo pronto, a gente leva',
+    'não precisa mandar mais nada sobre o bolo', 'cancela a festa do dia 30', 'pedi pra não me mandarem o cardápio de novo'])
+    assert.equal(pedidoDeParar(t), null, t);
+});

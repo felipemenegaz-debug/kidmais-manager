@@ -1136,3 +1136,24 @@ test('rodada 14 — "tem coxinha no buffet?" responde o item sem pedir o pacote;
   assert.ok(!entenderPorRegras('o valor no sábado 21/11/2026 é muito diferente?', catalogos).outraData);
   assert.match(texto((await conversaCom(cat, config, ['manda o cardápio completo'])).ultima), /qual pacote/);
 });
+// ---------------------------------------------------------------- rodada 15
+test('rodada 15 — passar da capacidade pagando a diferença é exceção da equipe (o pagamento não libera o limite); dentro da faixa não', async () => {
+  for (const [t, limite] of [['consegue fazer a premium pra 170 pessoas? a gente paga a diferença', /O Premium é para até 150 convidados/], ['se eu pagar a diferença dá pra 200 convidados no completa?', /O Completa é para até 100 convidados/], ['fecha o essencial pra 80 que eu pago o extra', /O Essencial é para até 60 convidados/]] as const) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.passagem?.motivo, 'NEGOCIACAO', t);
+    assert.match(texto(r), limite, t);
+    assert.match(texto(r), /exceção que só a equipe pode avaliar, mesmo pagando a diferença/, t);
+    assert.doesNotMatch(texto(r), /Pagamentos e cobranças|pacote null|pode (sim|fazer)|liberad/i, t);
+  }
+  // Dentro da faixa, "pago a diferença" é comparação de pacote, não exceção; sem pagar, a capacidade é informada.
+  assert.equal((await conversa(['premium pra 120, pago a diferença do completa'])).ultima.passagem, null);
+  assert.match(texto((await conversa(['consegue fazer a premium pra 170 pessoas?'])).ultima), /Não: o Premium é para \d+ a 150 convidados/);
+});
+
+test('rodada 15 — "para 120 convidados, qual seria o indicado?" consulta os pacotes compatíveis pela faixa cadastrada', async () => {
+  assert.match(texto((await conversa(['Para 120 convidados, qual seria o indicado?'])).ultima), /Para 120 convidados: o Premium/);
+  assert.match(texto((await conversa(['qual o pacote ideal pra 45 pessoas?'])).ultima), /Para 45 convidados: o Essencial/);
+  assert.match(texto((await conversa(['pra 200 convidados qual vcs indicam?'])).ultima), /Para 200 convidados, nenhum pacote cadastrado comporta: o maior, o Premium, vai até 150/);
+  // Sem número de convidados não há faixa a consultar: nada de "Para N convidados".
+  assert.doesNotMatch(texto((await conversa(['qual seria o indicado pra uma festa de dinossauro?'])).ultima), /Para \d+ convidados/);
+});
