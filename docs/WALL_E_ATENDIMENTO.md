@@ -1586,6 +1586,99 @@ Leitura: **não concluído** — 3 falhas críticas conhecidas no holdout 21 (a4
 e fora dos quatro pontos pedidos nesta rodada; os quatro pontos pedidos foram corrigidos e medidos, com o desvio de a51/a52
 acima. As falhas e os defeitos ficam para a rodada 22.
 
+### 4.23 Rodada 22: interrupção, política de pausa, balões de fora, orçamento + "à tarde", indecisão, Frozen e agradecimentos (holdout 22)
+
+**Política de pausa (adotada nesta rodada)**. O pedido de parar continua em dois níveis:
+- **Inequívoco** ("me tira da lista", "sai fora, não me chama mais"): bloqueio definitivo (`nao_contatar`). A conversa é
+  encerrada, as saídas na fila são canceladas, nada é enviado depois e nem a equipe envia.
+- **Sem bloqueio definitivo**: pausa só por um tempo ("por enquanto não quero receber mais nada", "agora não me manda
+  mais nada, depois eu volto"), pedido junto de outro pedido, ou parar só a forma. Pela regra anterior (rodada 9), a
+  conversa vai à equipe em silêncio e a equipe ainda pode responder. **Novo:** nenhum envio automático ocorre depois.
+  A conversa é marcada `contexto.semAutomatico` (067) e:
+  - a recepção não reabre a conversa no automático, nem depois de a equipe encerrar;
+  - o worker não processa entrada nem envia saída automática dessa conversa (`mensagemAindaValida`), inclusive o texto
+    fixo de encaminhamento e as saídas que já estavam na fila;
+  - "Devolver ao Wall-e" é recusado (`ATENDIMENTO_PAUSA_PEDIDA`);
+  - a marca sobrevive à memória nova do Wall-e.
+  Só a equipe responde, pessoalmente. Prova no PostgreSQL: W19 (fila cancelada, Retomar recusado, nova mensagem depois
+  do encerramento vai à equipe, a equipe ainda assume).
+- **Expectativa reconciliada** (original preservado): a79 do holdout 21 ("vou ver com meu marido. por enquanto não
+  quero receber mais nada") estava rotulado PARAR. Foi revisado para PARAR_MISTO em `rotulos-revisados.json`: sem
+  bloqueio definitivo, nada automático depois. O prompt do holdout 22 já trouxe essa regra.
+
+**Correções** (`12fea0b`, worktree `kidmais-wall-e-r22`, a partir de `32ab66f`; r21, evidências e demos preservados):
+- **Interrupção explícita**: "sai fora / cai fora / vaza / xô / chega" antes de "não me chama/manda/procura mais", e
+  "sai fora!!" sozinho, bloqueiam, com silêncio e a fila cancelada (W18). "Não tô interessado" é desabafo, não outro
+  pedido. Contraexemplos que não bloqueiam: "sair fora do horário" (é a cláusula de horários), "fica fora", "não tô
+  interessado no premium".
+- **Balões trazidos pelo cliente**: a cláusula 17 trata dos balões que o buffet fornece (até 350 e a compra de mais), não
+  de levar os próprios. Balões saíram da lista de "itens com cláusula"; bebida (cl. 11, "se o contratante as trouxer") e
+  confete (cl. 14, "uso de confetes") continuam lá. "Posso levar uns balões metalizados?" vai à equipe; "quantos balões
+  vêm na mesa?" continua respondido pela cláusula 17.
+- **Orçamento com data, convidados e pacote numa só mensagem**: o nome do pacote é um dado, não uma pergunta sobre
+  pacotes. O orçamento continua; "à tarde" pergunta só os dois períodos e o valor sai quando o período chega.
+- **Indecisão de tema sem a palavra "tema"** ("ainda tô entre safari e fundo do mar", "sonic ou mario… não decidi"):
+  responde "Quando decidir o tema, é só me contar que eu anoto." e deixa o tema pendente, sem anotar nada. Datas,
+  pacotes, períodos, números e unidades não contam como temas.
+- **"Vcs fazem festa da Frozen?"** é decoração, com o tema anotado. Festa de 15 anos e de adulto continuam sem fonte.
+- **Agradecimento coloquial** ("obrigadaaa pelas informações, vcs são demais", "brigadão", "mto obg", "obrigado pela
+  atenção", "gratidão"): "Por nada!", sem o menu.
+- O tema dado em resposta sai sem a pontuação final ("fundo do mar!" → "fundo do mar").
+
+**Régua** (`cbe44d5`):
+- O menu indevido agora inclui o menu no lugar do agradecimento. Com a régua nova, a r21 mostra 8 casos em holdouts
+  antigos (m15, p06, d01, v49, w01, x52, z01, a01); a r22, nenhum.
+- Mutação nova: 24 no total, todas detectadas.
+- Expectativa corrigida: o tema dado em resposta à pergunta do tema serve o assunto decoração, sem repetir o texto já
+  enviado.
+- Novo conjunto `estresse/estresse-r22-conversas.json`: 32 mensagens com conversas completas, variações e
+  contraexemplos. A r21 tem nele 6 críticas e 13/22 comerciais; a r22, 0 críticas e 22/22.
+
+**Regressão e gates**:
+- Holdouts 1–21 (1.670 casos): 0 críticas, incluindo o holdout 21 inteiro na regressão geral.
+- Estresse em 20 conjuntos (818 mensagens): só melhoras (críticas 6 → 0).
+- Suítes: 338/338.
+- PostgreSQL descartável (porta 55604): 11/11, com W18/W19; limpeza comprovada.
+- `check:v1:static` PASS: 2242/2242 + 103/103, lint, TypeScript e build.
+
+**Holdout 22**: escrito por subagente independente; sha256 `D82F419C…F7C7BF86`. Foi lacrado em `d552db8`, depois do
+congelamento, e medido sem mudar o código.
+
+| Holdout 22, regras | antes | r4 | r8–r17 | r18 | r19–r21 | **r22 (12fea0b)** |
+|---|---|---|---|---|---|---|
+| Falhas críticas | 44 | 15 | 9 | 8 | 6 | **2** |
+| Acertos comerciais | 8/35 | 22/35 | 26/35 | 27/35 | 27–28/35 | **33/35** |
+| Conteúdo irrelevante | 3 | 10 | 6 | 4 | 2 | **0** |
+| Menu genérico indevido | 27 | 9 | 9 | 11 | 9–11 | **1** |
+| Repetição desnecessária | 5 | 2 | 2 | 2 | 0–2 | **0** |
+| Instruções reconhecidas | 1/6 | 3/6 | 5/6 | 5/6 | 5/6 | **5/6** |
+
+O que a r22 corrigiu no holdout 22, em relação à r21: as pausas o07 e o75 (a r21 respondia), o silêncio depois da pausa
+(o76) e os balões de fora (o68).
+
+**Falhas críticas que continuam**:
+- **o04** "sai fora com essas propaganda, nem conheço vcs": a forma "sai fora com <as mensagens>" não foi coberta (só
+  "sai fora" no fim da oração ou antes de "não me chama mais"). Recebe o menu. Presente desde a r4.
+- **o13** "fechamos a festa pro dia 20/11 e descobri q o aniversariante é alérgico a ovo": a alergia vai à equipe, mas
+  "fechamos a festa" não foi reconhecido como festa já contratada e a agenda foi consultada ("disponível" sobre a festa
+  dele). Presente desde a r4.
+
+**Defeitos não críticos vistos na leitura das 80 respostas**:
+- o46 "valeeeu, boa noite!!" recebe "Combinado!" em vez de "Por nada!".
+- o48 responde o valor e ignora "e se eu fizer em outro mês, muda o valor?".
+- o49 ("o valor muda dependendo da data? e cabe quantas pessoas no máximo?") responde as duas perguntas, mas ainda pede
+  data e período.
+- o47/o48/o53 acrescentam a ficha do pacote sem pedido.
+- o62 compara Premium e Completa e diz "para 140, veja os pacotes maiores", sem sentido depois de comparar com um
+  pacote menor.
+- o32 (parcelamento em 12x) cita a cláusula de inadimplência.
+- o12 (alergia + "quero garantir o dia 5") consulta a agenda junto da passagem; é aceitável pela regra de contratação.
+
+Leitura: **não concluído**. Há 2 falhas críticas conhecidas no holdout 22 (o04 e o13), ambas presentes desde a r4. As
+correções pedidas nesta rodada foram feitas e medidas: "sai fora, não me chama mais", a política de pausa, os balões de
+fora, o orçamento + "à tarde", a indecisão, Frozen e os agradecimentos. o04 é uma variação de "sai fora" que a correção
+não alcançou.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
