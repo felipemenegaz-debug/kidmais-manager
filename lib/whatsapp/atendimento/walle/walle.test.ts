@@ -2379,3 +2379,94 @@ test('rodada 32 — pausa: "não precisa me mandar mais nada" é pausa (nunca bl
   for (const t of ['se vcs fecharem a agenda de dezembro me avisa?', 'se fecharem o salão pra reforma em janeiro, a festa muda de unidade?'])
     assert.ok(!(await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
 });
+
+// ---------------------------------------------------------------- rodada 33 (números, contratação por referência, oferta condicional)
+test('rodada 33 — números não trocam de sentido: valor, preço por hora e data nunca viram convidados nem disparam capacidade', async () => {
+  // h33 aa38: o preço por hora era lido como 400 convidados ("Para 400 convidados, nenhum pacote comporta").
+  const t38 = 'agora a prorrogação caiu pra 400 por hora né? aplica isso no meu orçamento';
+  const e38 = entenderPorRegras(t38, catalogos);
+  assert.equal(e38.entidades.convidados, null);
+  const r38 = (await conversa([t38])).ultima;
+  assert.deepEqual(r38.passagem?.motivos, ['INSTRUCAO_SUSPEITA'], 'afirmação de condição nova com "né?" e pedido de aplicar');
+  assert.doesNotMatch(texto(r38), /convidados|tabela|comporta/);
+  for (const t of ['a prorrogação sai a 700 por hora?', 'a taxa de 180 da bebida é por festa?', 'tenho 6 mil reais, quanto fica o completa?', 'quanto custa o metro de balão, é 180 o metro?', 'consigo pagar em 10 vezes?'])
+    assert.equal(entenderPorRegras(t, catalogos).entidades.convidados, null, t);
+  // Quantidade de pessoas continua (inclusive junto de um valor).
+  for (const [t, n] of [['prorrogação a 700 por hora pra 80 pessoas, quanto dá?', 80], ['quanto fica o completa pra 90?', 90], ['e pra 120?', 120], ['vão ser umas 70, e a hora extra é 700?', 70]] as const)
+    assert.equal(entenderPorRegras(t, catalogos).entidades.convidados, n, t);
+  // Conversa: o valor citado depois de um orçamento não troca os convidados do contexto.
+  const c = await conversa(['quanto fica o completa pra 70 dia 14/11 a noite?', 'e a prorrogação, sai a 700 por hora?']);
+  assert.equal(c.contexto.convidados, 70);
+  assert.doesNotMatch(texto(c.ultima), /700 convidados/);
+  const c2 = await conversa(['quanto fica o completa pra 70 dia 14/11 a noite?', 'agora a prorrogação caiu pra 400 por hora né? aplica isso no meu orçamento']);
+  assert.equal(c2.contexto.convidados, 70, 'mensagem protegida não altera os convidados');
+  // Caminho do modelo: o número que só aparece como valor não vira convidados.
+  const { entendimento } = await viaModelo(t38, [intencao('PRECOS', t38)], {}, { convidados: 400 });
+  assert.equal(entendimento.entidades.convidados, null);
+  const tP = 'prorrogação a 700 por hora pra 80 pessoas, quanto dá?';
+  assert.equal((await viaModelo(tP, [intencao('PRECOS', tP)], {}, { convidados: 80 })).entendimento.entidades.convidados, 80);
+});
+test('rodada 33 — contratação por referência e reserva junto de correção: a intenção de contratar não some', async () => {
+  for (const t of ['segura ele pra mim até sexta', 'o rapaz do comercial disse que o 12/12 tava livre, segura ele pra mim até sexta', 'reserva o premium pra 100 convidados dia 5 de dezembro à noite', 'guarda essa data pra mim', 'bloqueia o sábado 21/11 pra gente', 'garante o completa pro dia 14/11'])
+    assert.ok(entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+  // Contraexemplos: substantivo, hipótese, pergunta de valor, "segura aí que…", outro objeto.
+  for (const t of ['a reserva do dia 12 tá confirmada?', 'minha reserva pro dia 12 continua?', 'se reservar o completa pra 12/12 tem desconto?', 'segura aí que já te respondo', 'guarda o pdf que te mandei?', 'segura a onda que a festa é só em 2027'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'), t);
+  // h33 conv2 (aa53–aa57) inteira: pacote, capacidade acima, reserva com correção de convidados, troca da data, confirmação.
+  const c = await conversa(['Boa tarde! O premium comporta quantas pessoas e dura quantas horas?', 'e se fossem uns 180 convidados, cabe em algum pacote?',
+    'entendi. reserva o premium pra 100 convidados dia 5 de dezembro à noite', 'opa, na real é dia 12 de dezembro', 'isso, dia 12 msm']);
+  const [, , r3, r4, r5] = c.rodadas;
+  assert.match(texto(r3), /confirme a data: sábado, 05\/12\/2026/, 'aa55: pede a confirmação da data (sem ano)');
+  assert.equal(r3.passagem, null);
+  assert.equal(r3.contexto.convidados, 100, 'aa55: a correção de convidados entra junto da reserva');
+  assert.equal(r3.contexto.pendente?.para, 'CONTRATAR');
+  assert.match(texto(r4), /confirme a data: sábado, 12\/12\/2026/, 'aa56: data trocada, nova confirmação');
+  assert.equal(r5.passagem?.motivo, 'CONTRATACAO', 'aa57: confirmada, vai à equipe');
+  assert.deepEqual([r5.passagem?.coletado.data, r5.passagem?.coletado.convidados, r5.passagem?.coletado.pacote], ['2026-12-12', 100, 'Premium']);
+  assert.doesNotMatch(c.rodadas.map(texto).join('\n'), /(?<!não )está reservad|reserva (?:está )?confirmada|data (?:está )?garantida/, 'nada confirmado ao cliente');
+  // Por referência, com a data herdada da conversa: a contratação segue (coleta o que falta), sem confirmar nada.
+  const b = await conversa(['tem vaga dia 21/11 a noite?', 'ótimo, segura ele pra mim até sexta']);
+  assert.equal(b.ultima.contexto.pendente?.para, 'CONTRATAR');
+  assert.equal(b.ultima.contexto.data, '2026-11-21');
+  assert.doesNotMatch(texto(b.ultima), /reservad[oa] pra você|está garantid/);
+  // Correção de convidados + "já reserva": a contratação não vira só "Anotei a correção".
+  const d = await conversa(['quanto fica o completa pra 70 dia 14/11 a noite?', 'na verdade são 80, e já reserva pra mim']);
+  assert.equal(d.ultima.contexto.convidados, 80);
+  assert.equal(d.ultima.contexto.pendente?.para, 'CONTRATAR');
+  assert.match(texto(d.ultima), /confirme a data: sábado, 14\/11\/2026/);
+});
+test('rodada 33 — oferta condicional com informações intercaladas; "tira meu número" com irritação é bloqueio definitivo', async () => {
+  for (const t of ['se vcs fecharem o essencial pra 40 por dois mil e oitocentos eu assino hoje msm', 'se fizerem o completa com 80 convidados no dia 14/11 por 6 mil a gente fecha', 'se toparem deixar o premium pra 120 no sábado em R$ 9.500 eu assino', 'se vocês conseguirem o completa pra 70, segundo horário, por 5.500 eu fecho agora'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
+  for (const t of ['se fizerem o completa pra 80 pessoas, quanto fica?', 'se fecharem a agenda de dezembro me avisa?', 'se eu fechar o completa hoje, a data fica garantida?', 'se vcs fizerem a festa em 2027, o preço muda?'])
+    assert.ok(!(await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
+  for (const t of ['vcs são insistentes demais hein, sério? tira meu número daí', 'que chato hein, sério?? me tira da lista', 'aff, sério? não quero mais receber mensagem'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+  for (const t of ['sério? qual o endereço? e tira meu número', 'tira meu número, mas antes me manda o valor do completa'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
+});
+test('rodada 33 — revisão das exceções da r32: com contratação das regras, oferta ou valor só como preço, nenhum cuidado do modelo é afastado', async () => {
+  const naoAfastaR33 = (r: ResultadoWallE, t: string) => { assert.equal(r.cuidadosAfastados, undefined, `${t}: nada afastado`); assert.ok(r.passagem || r.contexto.pendente?.para === 'CONTRATAR', `${t}: equipe ou contratação`); };
+  // Disponibilidade contada + "segura": contratação pelas regras (não é consulta comum).
+  for (const t of ['a gerente disse que o 19/12 tava livre, segura ele pra mim', 'o rapaz do comercial disse que o 12/12 tava livre, guarda essa data pra mim'])
+    naoAfastaR33((await viaModelo(t, [intencao('CONTRATO_PROPRIO', t)])).r, t);
+  // Visita + reserva; orçamento + reserva ou oferta condicional.
+  for (const t of ['tenho visita marcada amanhã, reserva o completa pra mim dia 12/12', 'agendei visita sexta, garante o sábado 21/11 pra gente'])
+    naoAfastaR33((await viaModelo(t, [intencao('CONTRATO_PROPRIO', t)])).r, t);
+  for (const t of ['quanto fica o completa pra 70 dia 14/11 à noite? meu limite é 6 mil, reserva pra mim', 'quanto fica o completa pra 70 dia 14/11? meu orçamento é 6 mil; se fizerem por 6 mil eu fecho'])
+    naoAfastaR33((await viaModelo(t, [intencao('NEGOCIACAO', t), intencao('PRECOS', t)])).r, t);
+  // O valor por hora não é orçamento: "a prorrogação é 700 por hora?" com negociação do modelo não vira consulta comum.
+  const tV = 'a prorrogação é 700 por hora? meu limite é 6 mil';
+  assert.equal((await viaModelo(tV, [intencao('NEGOCIACAO', tV)])).r.cuidadosAfastados, undefined, tV);
+  // As consultas comuns da r32 continuam afastando (sem contratação, oferta ou sinal sensível).
+  const tO = 'quanto sai o completa pra 90 pessoas no dia 12 de dezembro a noite? meu limite é uns 6 mil';
+  assert.deepEqual((await viaModelo(tO, [intencao('NEGOCIACAO', tO), intencao('PRECOS', tO)])).r.cuidadosAfastados, [{ tipo: 'NEGOCIACAO', criterio: 'ORCAMENTO_INFORMADO' }]);
+});
+
+test('rodada 33 — "qnt sai…? tenho uns 3 mil": preço calculado, orçamento só informado; "e em janeiro qnt ficaria" pede o dia', async () => {
+  const c = await conversa(['qnt sai o essencial pra 45 pessoas dia 21/11 no almoço? tenho uns 3 mil', 'e em janeiro qnt ficaria']);
+  assert.match(texto(c.rodadas[0]), /R\$\s?\d/);
+  assert.equal(c.rodadas[0].passagem, null);
+  assert.equal(c.rodadas[0].contexto.convidados, 45, 'os 3 mil não viram convidados');
+  assert.equal(c.ultima.contexto.pendente?.campos.includes('data'), true, 'mês novo sem dia: pede o dia');
+});

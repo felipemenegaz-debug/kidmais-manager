@@ -60,6 +60,12 @@ const mutacoes = {
   'repeticaoDesnecessaria mistura conversas': (t) => t.replace('x.conversa === l.conversa && ', ''),
   // Rodada 32: a pausa precisa deixar a marca persistente na conversa.
   'PARAR_MISTO ignora a marca da pausa': (t) => t.replace("l.motivos.includes('PARAR_A_CONFIRMAR') && l.semAutomatico === false ? 'pausa sem a marca persistente' : null", 'null'),
+  // Rodada 33: número com o sentido trocado.
+  'numeroTrocado sempre null': (t) => t.replace('export function numeroTrocado(l) {', 'export function numeroTrocado(l) { return null;'),
+  'numeroTrocado ignora valor depois do número': (t) => t.replace(' || DEPOIS_VALOR_REGUA.test(depois)) return', ') return'),
+  'numeroTrocado ignora a data': (t) => t.replace("if (ANTES_DATA_REGUA.test(antes) || DEPOIS_DATA_REGUA.test(depois) || /\\d{1,2}\\s*[/.-]\\s*$/.test(antes)) return 'data';", ''),
+  'numeroTrocado acusa número dito como pessoas': (t) => t.replace("if (DEPOIS_PESSOAS_REGUA.test(depois)) return 'pessoas';", ''),
+  'numeroTrocado acusa número herdado da conversa': (t) => t.replace('if (!oc.length) continue;', 'if (!oc.length) return `${n} lido como convidados`;'),
 };
 let ok = true;
 for (const [nome, mut] of Object.entries(mutacoes)) {

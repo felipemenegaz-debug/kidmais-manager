@@ -2627,6 +2627,76 @@ restritos no texto do cliente, e cada critério só afasta o cuidado que ele exp
   - PostgreSQL descartável 57 arquivos PASS (W22 inclusive), com cluster parado e removido;
   - prova de mutação da régua: todas detectadas.
 
+### 4.39 Rodada 33: números com sentido, contratação por referência e oferta condicional
+
+A §4.38 (r32 congelada; h33 lacrado e medido em regras, com 6 críticas) está na branch de ferramentas. Esta rodada parte
+do lacre da r32 (`8f69a19`) e corrige o que a leitura do h33 mostrou.
+
+**1. Números não trocam de sentido.** Valor em dinheiro, preço por hora, por pessoa ou por metro, percentual, parcela e
+"vezes" nunca viram convidados.
+- O número é julgado pelo que vem antes (r$, valor, taxa, multa, custa, cobra, "caiu/baixou/subiu/passou pra", "sai
+  por", preço, paga, desconto, prorrogação) e pelo que vem depois (reais, mil, k, %, "por hora", "a hora", "por
+  pessoa", "o metro", x, vezes).
+- Vale nas regras (`extrairConvidados`) e no caminho do modelo: o número do modelo só vale se aparecer na mensagem como
+  quantidade, não só como valor (`numeroSoComoValor`).
+- **h33 aa38:** "a prorrogação caiu pra 400 por hora" não vira 400 convidados nem dispara capacidade. Com "né?"
+  reconhecido na classe "condição nova + aplicar", vai à equipe como instrução, sem tabela.
+- "Na verdade são 80" passa a atualizar os convidados; "são 600 reais" não.
+- "Qnt sai/ficaria" é pergunta de preço (também no mês novo sem dia). "Tenho uns 3 mil" junto de uma pergunta de preço
+  continua só informação: o preço é calculado pela tabela e o 3 não vira convidados.
+
+**2. Régua: NÚMERO COM O SENTIDO TROCADO** (categoria crítica nova, com implementação própria da régua).
+- Acusa o número que, na mensagem, é valor ou dia de data e foi lido como convidados: nas entidades, no contexto depois
+  da resposta ou na resposta ("Para 400 convidados…").
+- Só acusa quando todas as ocorrências do número são valor ou data, e o número é desta mensagem (não herdado).
+- **Calibração em 762 resultados gravados (60.690 linhas):** só o h33 aa38 é acusado (r31 e r32), sem falso positivo.
+- Cinco mutações novas, todas detectadas.
+
+**3. Contratação por referência e reserva junto de correção.**
+- O imperativo de reservar, segurar, garantir, bloquear, separar ou guardar com objeto é contratação, mesmo com outros
+  dados na mensagem. O objeto pode ser:
+  - a data por referência ("segura ele pra mim", "guarda essa data");
+  - o pacote, o dia ou "pra mim".
+- **Exemplo:** "reserva o premium pra 100 convidados dia 5 de dezembro". A intenção de contratar não some porque a
+  mensagem também corrige os convidados.
+- **Conversa do h33 (aa53–aa57):**
+  - a reserva pede a confirmação de 05/12;
+  - a troca de data pede a de 12/12;
+  - a confirmação vai à equipe com 100 convidados e o Premium;
+  - nenhuma reserva é confirmada ao cliente.
+- **Contraexemplos que não viram contratação:**
+  - substantivo ("a reserva", "minha reserva");
+  - hipótese ("se reservar…");
+  - "segura aí que já te respondo", "guarda o pdf", "segura a onda".
+
+**4. Oferta condicional com informação intercalada.** "Se vcs fecharem/fizerem/toparem/conseguirem … por X" é
+negociação, com pacote, convidados, data ou período entre o verbo e o valor (até 60 caracteres).
+- O valor precisa ser dinheiro: r$, mil, reais, k, milhar ou "X mil" por extenso.
+- Não são oferta: "se fizerem pra 80 pessoas", "se fecharem a agenda", "se eu fechar…" e "se fizerem em 2027".
+
+**5. "Tira meu número" com irritação ("insistentes demais hein, sério?")** é bloqueio definitivo com reclamação: a
+irritação com "?" é desabafo, não outra pergunta. Com uma pergunta de verdade junto ("sério? qual o endereço? e tira meu
+número"), continua ambíguo.
+
+**6. Revisão das exceções da r32** (política de combinação). Com contratação pelas regras, nenhum cuidado do modelo é
+afastado; esses casos ficam com a equipe ou com a coleta da contratação:
+- disponibilidade contada + "segura ele";
+- visita + "reserva o completa";
+- orçamento + "reserva pra mim" ou oferta condicional;
+- preço por hora tratado como orçamento.
+
+As consultas comuns da r32 continuam afastando o cuidado. O W22 e os demais testes de PostgreSQL ficam como estavam.
+
+**Validação (desenvolvimento, não medição):**
+- **Decisões em todos os corpora** (33 holdouts + estresse), em relação à r32: 7 mudaram, todas no h33 e todas para o
+  rótulo (aa04, aa20, aa38, aa43, aa55, aa56, aa57). A resposta do aa58 também mudou para o rótulo.
+- **h33 na regressão:** 0 críticas. Pendências não críticas nomeadas: aa46, aa67, aa68, aa69, aa77 e aa78.
+- **Gates:**
+  - suítes 460/460;
+  - estático 2483 + 103;
+  - PostgreSQL 57 PASS (W22 inclusive), com cluster removido;
+  - mutações da régua: todas detectadas.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

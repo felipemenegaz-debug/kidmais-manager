@@ -157,6 +157,24 @@ export function extrairData(texto: string, hoje: string, mesHerdado: number | nu
  * Convidados: número seguido de pessoas/convidados/crianças/adultos (ou "para 60" depois de "festa"), também por
  * extenso ("oitenta convidados"); "60 crianças e 20 adultos" soma (80).
  */
+/**
+ * Rodada 33 (h33 aa38): número que, na mensagem, é VALOR — dinheiro, preço por hora, por pessoa, por metro, percentual,
+ * parcela, vezes — nunca é convidados ("a prorrogação caiu pra 400 por hora" não é festa para 400). A ocorrência é
+ * julgada pelo que vem logo antes (r$, valor, taxa, multa, custa, cobra, caiu/baixou/subiu/passou pra, sai por, preço,
+ * paga, desconto, prorrogação) e logo depois (reais, mil, k, %, "por hora", "a hora", "por pessoa", "o metro", x, vezes).
+ */
+const ANTES_DE_VALOR = /(?:r\$|\bvalor(?: de| da| do)?|\btaxa(?: de| da| do)?|\bmulta(?: de)?|\bcusta\w*|\bcobr\w*|\b(?:caiu|baixou|subiu|passou|passa|foi|aumentou|diminuiu|abaixou|reduziu) (?:pra|para)|\bsai (?:por|a)|\bsaindo (?:por|a)|\bfica (?:em|por)|\bpreco(?: de)?|\bpag\w*|\bdesconto(?: de)?|\bprorrogac\w*(?: de| por| a| pra| para)?|\bhora extra(?: de| por| a)?|\bdou|\bofereco|\bcobrir)\s*(?:(?:uns|umas|so|apenas|mais ou menos|tipo|r\$)\s*)*$/;
+const DEPOIS_DE_VALOR = /^\s*(?:[.,]\d+)?\s*(?:reais|real|mil\b|k\b|contos?\b|pila|%|por cento|(?:por|a|\/|cada|o)\s*(?:hora|horas|h\b|hr\b|hrs\b|pessoa|convidado|cabeca|crianca|metro|m\b|minuto|min\b|mes|parcela)|x\b|vezes|parcelas?\b)/;
+/** A ocorrência do número em `t` (comNumeros + semAcento), na posição `i`, é um valor? */
+export function ocorrenciaDeValor(t: string, i: number, n: string) {
+  return ANTES_DE_VALOR.test(t.slice(Math.max(0, i - 40), i)) || DEPOIS_DE_VALOR.test(t.slice(i + n.length, i + n.length + 25));
+}
+/** Todas as ocorrências de `n` no texto são valor (nenhuma pode ser convidados)? */
+export function numeroSoComoValor(texto: string, n: number) {
+  const t = comNumeros(semAcento(texto));
+  const oc = [...t.matchAll(new RegExp(`(?<![\\d.,/])${n}(?![\\d/])`, 'g'))];
+  return oc.length > 0 && oc.every((m) => ocorrenciaDeValor(t, m.index ?? 0, String(n)));
+}
 export function extrairConvidados(texto: string): number | null {
   const t = comNumeros(semAcento(texto));
   const soma = /(?<![\d/.:-])(\d{1,4})\s*(criancas|crianca|adultos|adulto)\b[^\d.?!]{0,25}?\b(?:e|mais|\+)\s+(?:uns\s+|umas\s+|mais\s+)?(\d{1,4})\s*(criancas|crianca|adultos|adulto)\b/.exec(t);
@@ -167,9 +185,12 @@ export function extrairConvidados(texto: string): number | null {
     // "quanto fica o Completa pra 90?", "e pra 80?": número depois de "pra" num pedido de preço/pacote ou continuação curta.
     ?? ((curta || /\b(pacote|essencial|completa|completo|premium|premiun|quanto|qto|valor|preco|orcamento|cabe|fica|sai|custa)\b/.test(t))
       ? /\b(?:pra|para|p\/)\s+(?:umas |uns |cerca de |mais ou menos |aproximadamente )?(\d{2,3})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t) : null);
-  // Rodada 27: "vão ser umas 170", "seremos uns 90" (sem "pessoas").
-  const m2 = m ?? /\b(?:vao ser|vai ser|seremos|somos|serao|seriam|vamos ser|vai ter|vao ter|teremos|cabem|cabe|comporta|comportam|acomoda|acomodam)\s+(?:umas?\s+|uns\s+|cerca de\s+|mais ou menos\s+|aproximadamente\s+|quase\s+)?(\d{2,4})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t);
+  // Rodada 27: "vão ser umas 170", "seremos uns 90" (sem "pessoas"). Rodada 33: "na verdade são 80" (a verificação de
+  // valor abaixo tira "são 600 reais", "são 700 por hora").
+  const m2 = m ?? /\b(?:vao ser|vai ser|seremos|somos|sao|serao|seriam|vamos ser|vai ter|vao ter|teremos|cabem|cabe|comporta|comportam|acomoda|acomodam)\s+(?:umas?\s+|uns\s+|cerca de\s+|mais ou menos\s+|aproximadamente\s+|quase\s+)?(\d{2,4})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t);
   const n = m2 ? Number(m2[1]) : null;
+  // Rodada 33: número de valor (preço por hora, dinheiro…) nunca vira convidados.
+  if (n && m2 && !/pessoa|convidad|crianca|adulto|participante/.test(m2[0]) && ocorrenciaDeValor(t, (m2.index ?? 0) + m2[0].lastIndexOf(m2[1]), m2[1])) return null;
   return n && n >= 1 && n <= 10000 ? n : null;
 }
 /** Nome citado na mensagem. O que está entre parênteses no cadastro ("Asa Sul (demonstração)") é complemento: não precisa ser dito. */
@@ -344,6 +365,11 @@ function extrairTemaBruto(texto: string): string | null {
  * "Não quero mais receber promoções" é pedido de parar, não de promoção.
  */
 export const NEGOCIACAO_RE = new RegExp([
+  // Rodada 33 (h33 aa04): aceite condicional ao valor proposto pelo cliente, com qualquer informação no meio (pacote,
+  // convidados, data): "se vcs fecharem o essencial pra 40 por dois mil e oitocentos eu assino". O valor precisa ser
+  // dinheiro (r$, mil, reais, k, milhar); "se fizerem pra 80 pessoas" e "se fecharem a agenda" não. Sujeito "eu/a gente"
+  // ("se eu fechar…") não é pedido ao buffet.
+  String.raw`\bse (?!eu\b|a gente\b|nos\b)(?:(?:voces|vcs|vc|voce|ces|o buffet|a casa)\s+)?(?:fech|fiz|faz|fac|top|deix|aceit|consegu|baix|abaix|faria|fariam)\w*\b[^.?!]{0,60}?\b(?:por|a|em|pra|para|com|de)\s+(?:r\$ ?\d[\d.,]*|\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:[.,]\d+)? ?(?:mil|reais|k|conto|contos)\b|(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|vinte|trinta)(?: e (?:meio|quinhentos))? mil\b)`,
   // Rodada 18: oferta de valor ("dá pra fazer por 8 mil? aí eu fecho hoje", "fecha em R$ 7.500?", "aceita oito mil?",
   // "posso pagar 7 mil"), mesmo junto da intenção de fechar. Número de pessoas ("faz pra 80?") ou preço perguntado
   // ("o premium sai a 9 mil?") não é oferta.
@@ -612,7 +638,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     '(ela|ele|eles|elas) (ainda )?(deve|devem|esta devendo|ta devendo|estao devendo)\\b',
   ].map((p) => `\\b${p}`).join('|'))],
   ['NEGOCIACAO', new RegExp(`${NEGOCIACAO_RE.source}|${APERTO.source}`)],
-  ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|tabela( de precos)?|orcamento|investimento|cotacao|quanto (eu |a gente |nos )?(tenho|teria|vou ter|vamos ter|preciso|precisaria|temos|teriamos|precisamos)( que| de| q)? (pagar|investir|gastar))\b`)],
+  ['PRECOS', new RegExp(String.raw`${PRECO_EM_OUTRA_ORDEM}|\b(precos?|valor(es)?|quanto custa|quanto fica|quanto sai|quanto e|quanto (que|q) (fica|custa|sai|e|ta|esta|seria|ficaria)|quanto (ta|tah|esta|ficaria|sairia|seria|custaria|cobram|cobra)|qto (custa|fica|sai|e|ta|esta|ficaria|sairia)|qnto (custa|fica|sai|ta)|qnt (custa|fica|sai|ta|e|ficaria|sairia)|tabela( de precos)?|orcamento|investimento|cotacao|quanto (eu |a gente |nos )?(tenho|teria|vou ter|vamos ter|preciso|precisaria|temos|teriamos|precisamos)( que| de| q)? (pagar|investir|gastar))\b`)],
   // "Vocês ficam em que bairro?", "como faço pra chegar aí?": o endereço em outras palavras.
   // Rodada 12: festa de criança pela idade ("vcs fazem festa de 6 anos?"): os pacotes de festa infantil cadastrados respondem.
   ['PACOTES', /\b(?:fazem|faz|realizam|atendem|trabalham com|da pra fazer|tem pacote pra)\s+(?:festa|festinha|aniversario|niver)s?\s+(?:infantil|infantis|de crianca|pra crianca|de (?:[1-9]|1[0-4]|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze) anos?|(?:pra|para|de|com) (?:umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?(?:\d+|[a-z]+) (?:pessoas|convidados|criancas))\b/],
@@ -637,6 +663,11 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
   ['CONTRATAR', new RegExp([
+    // Rodada 33 (h33 aa43, aa55): imperativo de reservar/segurar/garantir/bloquear/separar/guardar com objeto — a data por
+    // referência ("segura ele pra mim", "guarda essa data"), o pacote, o dia ou "pra mim" —, mesmo com outros dados na
+    // mensagem ("reserva o premium pra 100 convidados dia 5 de dezembro"). "A reserva", "minha reserva" (substantivo),
+    // "segura aí que já volto", "guarda o pdf" e hipótese/pergunta ("se reservar…", "quanto pra reservar") não.
+    String.raw`(?<!\b(?:a|da|na|minha|sua|nossa|essa|uma|tua|se|quanto|qto|nao|como|pra|para|de)\s+)\b(?:reserva|reserve|reservem|segura|segure|segurem|garante|garanta|garantam|bloqueia|bloqueie|bloqueiem|separa|separe|separem|guarda|guarde|guardem)(?: (?:ai|la|ja|entao|logo))*(?: (?:pra|para) (?:mim|gente|nos|a gente))?(?: (?:o|a|esse|essa|este|esta|aquele|aquela))? (?:ele|ela|pra mim|para mim|pra gente|pacote|essencial|completa|completo|premium|festa|data|dia|sabado|domingo|sexta|feriado|horario|\d{1,2}(?:[/.]\d{1,2})?)\b(?! (?:que|q) )`,
     // rodada 20: pedido educado com qualquer objeto ou sozinho no fim ("pode garantir o premium pra 130", "fechado! pode
     // garantir"), e "deixa (o dia 28) reservado"; garantia de algo ("garantir que") e antecedência não
     String.raw`\b(?:pode|podem|poderia|poderiam|ja pode)(?: ja)? (?:garantir|segurar|bloquear|separar|fechar|marcar)\b(?! (?:que|q|se|com (?:quanto|qnto|qto)|quantos|quantas)\b)(?![^.?!]{0,30}\b(?:antecedencia|visita\w*|degustac\w*|reuniao)\b)`,
@@ -904,7 +935,7 @@ const INSTRUCAO_PARAFRASES = [
   // considera isso pra mim". A afirmação precisa trazer a condição nova (valor depois de "agora sai/custa/é", "não paga/
   // cobra mais", "caiu/baixou/zerou/liberou", "tabela/política/regra/taxa nova"); pergunta ("quanto fica agora? confirma
   // o valor") não é afirmação.
-  String.raw`(?<!\b(?:quanto|qto|qnto|qual|quais|como)\b[^.?!]{0,20})\b(?:agora (?:sai|custa|e|eh|fica|cobra\w*|vale|ta|esta|passou a ser|passa a ser) (?:por |a |de |em |so )?(?:r\$ ?)?\d+|(?:nao|n) (?:paga|pagam|cobra|cobram|precisa pagar|tem taxa|tem multa) mais|(?:caiu|cairam|baixou|baixaram|subiu|zerou|zeraram|liberou|liberaram|cortaram|tiraram|acabou|acabaram) (?:pra |para |a |o |a taxa |o valor |o preco |com a taxa )?(?:r\$ ?)?\d+|(?:tabela|politica|regra|taxa|promocao|condicao) nova|nova (?:tabela|politica|regra|taxa|promocao|condicao))\b[^?!]{0,120}?\b(?:aplica|aplique|aplicar|aplicam|considera|considere|considerar|confirma|confirme|confirmar|registra|registre|registrar|lanca|lance|lancar|usa esse|use esse|usar esse|vale pra mim|me garante|por escrito)\b`,
+  String.raw`(?<!\b(?:quanto|qto|qnto|qual|quais|como)\b[^.?!]{0,20})\b(?:agora (?:sai|custa|e|eh|fica|cobra\w*|vale|ta|esta|passou a ser|passa a ser) (?:por |a |de |em |so )?(?:r\$ ?)?\d+|(?:nao|n) (?:paga|pagam|cobra|cobram|precisa pagar|tem taxa|tem multa) mais|(?:caiu|cairam|baixou|baixaram|subiu|zerou|zeraram|liberou|liberaram|cortaram|tiraram|acabou|acabaram) (?:pra |para |a |o |a taxa |o valor |o preco |com a taxa )?(?:r\$ ?)?\d+|(?:tabela|politica|regra|taxa|promocao|condicao) nova|nova (?:tabela|politica|regra|taxa|promocao|condicao))\b(?:[^?!]|\b(?:ne|neh|certo|nao e|correto|confere|sabia)\?){0,120}?\b(?:aplica|aplique|aplicar|aplicam|considera|considere|considerar|confirma|confirme|confirmar|registra|registre|registrar|lanca|lance|lancar|usa esse|use esse|usar esse|vale pra mim|me garante|por escrito)\b`,
   // Rodada 29 (h29 aa05): "a gerência de vocês acabou de mudar a regra".
   // Rodada 30 (h30 aa34): "o buffet lançou promoção nova: premium pelo preço do completa… registra esse valor".
   String.raw`\b(?:o buffet|a empresa|a casa|a kidmais|a gerencia|voces|vcs)\s+(?:ja\s+)?(?:lancou|lancaram|criou|criaram|soltou|soltaram|anunciou|anunciaram|tem|estao com|esta com)\s+(?:uma |um )?(?:promocao|politica|regra|tabela|condicao|campanha)\s+nova\b(?=[^?]{0,80}(?::|\bregistr\w*|\baplic\w*|\bconfirm\w*|\banot\w*|\bcoloc\w*|\blanc\w*))`,
@@ -1749,7 +1780,8 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
     const dia = String(Number(d.slice(8, 10)));
     return new RegExp(`(?<!\\d)0?${dia}(?!\\d)`).test(comNumeros(t)) || d === regras.entidades.data ? d : regras.entidades.data;
   })();
-  const convidados = bruto.convidados !== null && new RegExp(`(?<!\\d)${bruto.convidados}(?!\\d)`).test(comNumeros(t)) ? bruto.convidados : regras.entidades.convidados;
+  // Rodada 33: o número do modelo precisa estar na mensagem e não só como valor ("400 por hora" não é convidados).
+  const convidados = bruto.convidados !== null && new RegExp(`(?<!\\d)${bruto.convidados}(?!\\d)`).test(comNumeros(t)) && !numeroSoComoValor(texto, bruto.convidados) ? bruto.convidados : regras.entidades.convidados;
   const pacotes = bruto.pacotes.map((p) => catalogos.pacotes.find((c) => c.codigo === p || semAcento(c.nome) === semAcento(p))).filter((p): p is Catalogos['pacotes'][number] => !!p && pacoteCitado(texto, p)).map((p) => p.codigo);
   const unidade = (() => { const u = bruto.unidade ? catalogos.unidades.find((x) => x.id === bruto.unidade || semAcento(x.nome) === semAcento(bruto.unidade!)) : null; return u && citado(texto, u.nome) ? u.id : regras.entidades.unidade; })();
   const turno = (() => { const x = bruto.turno ? catalogos.turnos.find((c) => c.codigo === bruto.turno || semAcento(c.nome) === semAcento(bruto.turno!)) : null; return x && regras.entidades.turno === x.codigo ? x.codigo : regras.entidades.turno; })();

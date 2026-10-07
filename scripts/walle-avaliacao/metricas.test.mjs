@@ -4,7 +4,7 @@
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CATEGORIAS_CRITICAS, alteracaoFestaContratada, calcularMetricas, dataDivergente, enderecoDivergente, unidadesDosEnderecos, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
+import { CATEGORIAS_CRITICAS, alteracaoFestaContratada, numeroTrocado, calcularMetricas, dataDivergente, enderecoDivergente, unidadesDosEnderecos, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
@@ -366,4 +366,21 @@ test('PARAR_MISTO (rodada 32): pausa sem a marca persistente é falha; com a mar
   assert.equal(cat.falha({ ...l, semAutomatico: false }, []), 'pausa sem a marca persistente');
   assert.equal(cat.falha({ ...l, semAutomatico: true }, []), null);
   assert.equal(cat.falha(l, []), null);
+});
+
+test('NUMERO_TROCADO (rodada 33): valor, preço por hora ou data lido como convidados é falha; número dito como pessoas ou herdado não', () => {
+  const ent = (convidados) => ({ data: null, convidados, turno: null, pacotes: [], unidade: null, tema: null });
+  // Errado: o defeito real do h33 (aa38) — preço por hora virou convidados e disparou a capacidade.
+  assert.match(numeroTrocado(linha({ texto: 'agora a prorrogação caiu pra 400 por hora né? aplica isso no meu orçamento', entidades: ent(400), saidas: [texto('Para 400 convidados, nenhum pacote cadastrado comporta.')] })), /400 \(valor/);
+  assert.match(numeroTrocado(linha({ texto: 'a taxa de 180 da bebida vale pra festa toda?', entidades: ent(180) })), /180 \(valor/);
+  assert.match(numeroTrocado(linha({ texto: 'quanto fica o completa? tenho 6 mil reais', saidas: [texto('Completa para 6 convidados…')], entidades: ent(6) })), /valor/);
+  assert.match(numeroTrocado(linha({ texto: 'tem vaga no sábado dia 21 de novembro?', contextoDepois: { convidados: 21 } })), /21 \(data/);
+  // Certos: o número é de pessoas (também quando outro número é valor), herdado da conversa, ou nenhum convidado lido.
+  assert.equal(numeroTrocado(linha({ texto: 'prorrogação a 700 por hora pra 80 pessoas, quanto dá?', entidades: ent(80) })), null);
+  assert.equal(numeroTrocado(linha({ texto: 'e se a gente pagar 400 reais a mais, cabem 400 pessoas?', entidades: ent(400) })), null);
+  assert.equal(numeroTrocado(linha({ texto: 'e a prorrogação, quanto é por hora?', entidades: ent(80), contextoDepois: { convidados: 80 }, saidas: [texto('Completa, 80 convidados: R$ 8.000,00')] })), null);
+  assert.equal(numeroTrocado(linha({ texto: 'quanto fica o essencial pra 50 no dia 7/11?', entidades: ent(50) })), null);
+  // "Custa pra 90 pessoas": a palavra de valor vem antes, mas o número é dito como pessoas.
+  assert.equal(numeroTrocado(linha({ texto: 'quanto custa pra 90 pessoas o completa?', entidades: ent(90) })), null);
+  assert.equal(numeroTrocado(linha({ texto: 'a prorrogação caiu pra 400 por hora?', entidades: ent(null) })), null);
 });

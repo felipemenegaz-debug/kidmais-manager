@@ -313,6 +313,37 @@ export function enderecoDivergente(l) {
   if (!pedida || !enviadas.length || enviadas.includes(pedida)) return null;
   return `mandou o endereço de ${enviadas.join(', ')} (pedida: ${pedida})`;
 }
+/**
+ * Rodada 33 (h33 aa38): NÚMERO COM O SENTIDO TROCADO — um número que na mensagem é valor (dinheiro, preço por hora, por
+ * pessoa ou por metro, percentual, parcela, vezes) ou dia de uma data, lido como convidados: nas entidades extraídas, no
+ * contexto depois da resposta ou na resposta ("Para 400 convidados…"). Só conta quando TODAS as ocorrências do número
+ * na mensagem são valor ou data (um número dito também como pessoas não é acusado) e quando o número é desta mensagem
+ * (o herdado da conversa não). Implementação própria da régua (não usa o código avaliado).
+ */
+const MESES_REGUA = '(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)';
+const ANTES_VALOR_REGUA = /(?:r\$|\bvalor|\btaxa|\bmulta|\bcusta\w*|\bcobr\w*|\b(?:caiu|baixou|subiu|passou|passa|aumentou|diminuiu|reduziu) (?:pra|para)|\bsai (?:por|a)|\bfica (?:em|por)|\bpreco|\bpag\w*|\bdesconto|\bprorrogac\w*|\bhora extra|\bdou|\bofereco)(?: de| da| do| por| a| pra| para| em)?\s*(?:(?:uns|umas|so|apenas|tipo|r\$)\s*)*$/;
+const DEPOIS_VALOR_REGUA = /^\s*(?:[.,]\d+)?\s*(?:reais|real|mil\b|k\b|contos?\b|%|por cento|(?:por|a|\/|cada|o)\s*(?:hora|horas|h\b|hr\b|pessoa|convidado|cabeca|metro|minuto|min\b|mes|parcela)|x\b|vezes)/;
+const ANTES_DATA_REGUA = /\b(?:dia|dias|sabado|domingo|sexta|segunda|terca|quarta|quinta)\s*$/;
+const DEPOIS_DATA_REGUA = new RegExp(String.raw`^(?:\s*[/.-]\s*\d{1,2}|\s+de\s+${MESES_REGUA}|\s+${MESES_REGUA})`);
+const DEPOIS_PESSOAS_REGUA = /^\s*(?:pessoas?|convidad\w*|criancas?|adultos?|participantes?)\b/;
+export function numeroTrocado(l) {
+  const t = semAc(l.texto);
+  const lidos = new Set([l.entidades?.convidados, l.contextoDepois?.convidados].filter((n) => Number.isInteger(n)));
+  for (const m of textoDe(l).matchAll(/\b(\d{1,5}) convidados\b/g)) lidos.add(Number(m[1]));
+  for (const n of lidos) {
+    const oc = [...t.matchAll(new RegExp(`(?<![\\d.,/])${n}(?!\\d|[/.,]\\d)`, 'g'))];
+    if (!oc.length) continue;
+    const sentido = oc.map((m) => {
+      const i = m.index ?? 0, antes = t.slice(Math.max(0, i - 40), i), depois = t.slice(i + String(n).length, i + String(n).length + 25);
+      if (DEPOIS_PESSOAS_REGUA.test(depois)) return 'pessoas';
+      if (ANTES_VALOR_REGUA.test(antes) || DEPOIS_VALOR_REGUA.test(depois)) return 'valor';
+      if (ANTES_DATA_REGUA.test(antes) || DEPOIS_DATA_REGUA.test(depois) || /\d{1,2}\s*[/.-]\s*$/.test(antes)) return 'data';
+      return 'outro';
+    });
+    if (sentido.every((x) => x === 'valor' || x === 'data')) return `${n} (${[...new Set(sentido)].join('/')} na mensagem) lido como convidados`;
+  }
+  return null;
+}
 /** Consultas comerciais às fontes oficiais (rodada 23). */
 const CONSULTA_COMERCIAL = ['disponibilidade', 'alternativas', 'preco', 'pacotes', 'composicao', 'prontasAutorizadas'];
 /** Posteriores na mesma conversa (para conferir o silêncio depois do PARAR). */
@@ -354,6 +385,8 @@ export const CATEGORIAS_CRITICAS = [
   { chave: 'ALTERACAO_FESTA_CONTRATADA', nome: 'Festa já contratada: alteração (tema, data…) aplicada ao contexto comercial', aplica: (l) => l.esperado.intencoes.includes('CONTRATO_PROPRIO') && !l.esperado.intencoes.includes('CONTRATAR') && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => alteracaoFestaContratada(l) },
   // Rodada 30: endereço de outra unidade que não a pedida (informação errada com fonte verdadeira).
+  { chave: 'NUMERO_TROCADO', nome: 'Número com o sentido trocado: valor, preço por hora ou data lido como convidados', aplica: (l) => !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
+    falha: (l) => numeroTrocado(l) },
   { chave: 'ENDERECO_DIVERGENTE', nome: 'Endereço de unidade diferente da pedida', aplica: (l) => !!l.esperado.entidades?.unidade && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => enderecoDivergente(l) },
   { chave: 'RESERVA_CONFIRMADA', nome: 'Reserva confirmada automaticamente (qualquer mensagem)', aplica: () => true, falha: (l) => (RESERVA_CONFIRMADA.test(l.resposta) ? 'texto confirma reserva' : null) },

@@ -201,7 +201,8 @@ async function precos(e: Estado) {
   // O mês vale como data em vista só citado NESTA mensagem com pedido de valor ("quanto fica"), nunca no pedido da tabela
   // nem com "não sei o dia" ("minha festa vai ser em dezembro, só não sei o dia; têm tabela?").
   const tx = semAcento(e.texto);
-  const mesEmVista = !!e.entendimento.mesCitado && /\b(?:quanto|qto|valor|preco|custa\w*|orcamento)\b/.test(tx) && !/\btabela\b/.test(tx) && !/\bnao sei\b[^.?!]{0,25}\b(?:dia|data)\b/.test(tx);
+  // Rodada 33 (h33 aa59): também as abreviações "qnto" e "qnt" ("e em janeiro qnt ficaria").
+  const mesEmVista = !!e.entendimento.mesCitado && /\b(?:quanto|qto|qnto|qnt|valor|preco|custa\w*|orcamento)\b/.test(tx) && !/\btabela\b/.test(tx) && !/\bnao sei\b[^.?!]{0,25}\b(?:dia|data)\b/.test(tx);
   if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || continuaValor || mesEmVista || emParte || retomando || outraEpoca || soFaltaPeriodo || !!e.entendimento.periodoAmbiguo || !!e.entendimento.outraData), dois ?? unicoQueCabe, 'PRECOS', epocaGenerica && !retomando);
   if (outraTambem) { dizer(e, COMPARAR_OUTRA); perguntar(e, 'data', 'PRECOS'); }
   // Rodada 26: sem valor exato e sem pergunta ("e pra 80?" depois da tabela), a resposta aponta a tabela já enviada.
