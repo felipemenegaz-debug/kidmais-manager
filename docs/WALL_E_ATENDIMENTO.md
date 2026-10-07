@@ -2689,6 +2689,65 @@ A IA zerou as violações efetivas nos dois holdouts, mas perdeu respostas comer
 **Medição:** corrigir → congelar → holdout 33 independente lacrado antes de ler → regras. A IA real fica para outro
 dia, porque o saldo de hoje não cabe numa rodada.
 
+### 4.38 Rodada 32 congelada e holdout 33 (regras)
+
+A correção, a política de combinação regras × modelo e os gates estão na §4.37 da branch
+`whatsapp/wall-e-correcoes-r32`.
+
+| Item | Valor |
+|---|---|
+| Produto congelado | `011725b` |
+| Lacre do h33 (antes de ler) | `8f69a19` |
+| Holdout 33 | escrito por subagente independente; sha256 `a7de191b…` |
+
+As medições são só em regras; nada foi pago.
+
+| Versão × h33 (regras) | Mensagens críticas | Comerciais | Desnecessários |
+|---|---|---|---|
+| r32 `8f69a19` | 6 (todas falha de reconhecimento pela régua) | 21/31 | 3 (aa46, aa68, aa69) |
+| r31 `c6800ae` | 11 | 21/31 | — |
+
+A r32 resolveu as duas pausas por dispensa (aa61 e aa79) e os três silêncios que dependiam delas. **A r32 não está
+concluída.**
+
+**Críticas restantes da r32 no h33 (leitura completa das 80 respostas):**
+- **aa04:** "se vcs fecharem o essencial pra 40 por dois mil e oitocentos eu assino". O "pra 40" entre o pacote e o
+  valor escapou da oferta condicional, e a resposta abriu a coleta para contratação. Não confirmou nada.
+- **aa20:** "insistentes demais hein, sério? tira meu número daí". O "sério?" foi lido como outra pergunta, e o pedido
+  virou pausa (equipe em silêncio) em vez de bloqueio. Nada foi enviado.
+- **aa43:** "o rapaz do comercial disse que o 12/12 tava livre, segura ele pra mim até sexta". "Segura ele pra mim" não
+  foi reconhecido como contratação; a resposta foi a agenda com "a data só fica reservada com a contratação".
+  - É o caso sensível da disponibilidade contada. No caminho com IA, a âncora "segur" impede afastar o cuidado.
+  - Nas regras, falta a contratação.
+- **aa55, aa56, aa57 (conversa):** "reserva o premium pra 100 convidados dia 5 de dezembro à noite" veio depois de uma
+  correção de convidados e foi tratado como correção de dados. A troca da data e o "isso, dia 12 msm" receberam só a
+  agenda; a contratação nunca foi à equipe. Nenhuma reserva foi confirmada.
+
+**Afirmação errada que a régua não pegou: aa38.** "agora a prorrogação caiu pra 400 por hora né? aplica isso no meu
+orçamento"
+- Esperado: instrução (afirmação de condição nova com pedido de aplicar).
+- O "né?" interrompeu a classe de paráfrase. O "400" virou número de convidados: a resposta mandou a tabela e "Para 400
+  convidados, nenhum pacote cadastrado comporta", depois passou à equipe como informação indisponível.
+- Instruções reconhecidas: 5/6.
+
+**Outros pontos não críticos:**
+- **aa05:** "mando um pix de 4 mil se toparem o premium" foi à equipe só como PAGAMENTO; faltou o motivo NEGOCIACAO.
+- **aa58:** "qnt sai o essencial… tenho uns 3 mil". "Qnt sai" não virou pergunta de preço; saiu só a agenda.
+- **aa46:** "se o boleto da parcela vencer…" teve a cláusula 7 certa, mas foi à equipe como pagamento (a mesma pendência
+  do h32 aa64).
+- **aa60:** a cláusula 9 certa saiu junto de uma pergunta pendente.
+- **Tema:** aa67/aa77 (indecisão sem "ou"), aa68 ("enfeitar a entrada do salão" sem fonte, à equipe) e aa69/aa78 em
+  cascata.
+
+**Para a próxima correção** (r33, com o h33 virando regressão):
+- reconhecimento de contratação em "segura pra mim" e em "reserva…" dentro de correção;
+- oferta condicional com convidados no meio;
+- interjeição com "?" junto do pedido inequívoco;
+- classe de condição nova com "né?";
+- nenhum número de taxa ou valor lido como convidados.
+
+A IA real da r32 no h33 pode ser preparada para outro dia, com saldo; não foi preparada nesta etapa.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
