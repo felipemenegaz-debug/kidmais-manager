@@ -7,6 +7,13 @@
 //              sem saída ou falha ⇒ encaminhamento fixo para a equipe; passagem ⇒ AGUARDANDO_HUMANO.
 // Só a transição da recepção é espelhada (não importada); a prova no banco real está em walle-worker.postgres.test.ts.
 
+/** Detalhe de erro do provedor, saneado: só status numérico e identificadores curtos (nada de mensagem, chave ou texto). */
+const ID = /^[a-z0-9_.-]{1,60}$/i;
+export function detalheSaneado(d) {
+  if (!d || typeof d !== 'object') return null;
+  const id = (v) => (typeof v === 'string' && ID.test(v) ? v : null);
+  return { status: Number.isInteger(d.status) ? d.status : null, tipo: id(d.tipo), codigo: id(d.codigo), parametro: id(d.parametro) };
+}
 /** Intenções no vocabulário do corpus: as do entendimento + alergia + sinais + PARAR. */
 const INTENCAO = { DUVIDA: 'DUVIDA_FAQ', OUTRO: 'FORA_DO_ESCOPO', EXTERNO: 'FORA_DO_ESCOPO' };
 const TURNO = { TURNO_1: 'ALMOCO', TURNO_2: 'NOITE' };
@@ -93,7 +100,9 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
       intencoes: intencoesPrevistas(r.entendimento, r.sinais, parar), entidades: entidadesPrevistas(r.entendimento?.entidades),
       semFonte: r.entendimento?.semFonte ?? [], falha: r.falha,
       ms: { entender: +r.msEntender.toFixed(2), total: +(performance.now() - t0).toFixed(2) },
-      modelo: usos().slice(usosAntes).map((u) => ({ sucesso: u.sucesso, erro: u.erro, tokensEntrada: u.tokensEntrada, tokensSaida: u.tokensSaida, tokensCache: u.tokensCache, custoMicros: u.custoEstimadoMicros, duracaoMs: u.duracaoMs })),
+      // Rodada 31: em falha, o detalhe SANEADO do provedor (status HTTP e identificadores tipo/código/parâmetro) — nunca a
+      // chave, a mensagem do provedor ou o conteúdo; identificador fora de [a-z0-9_.-] vira null.
+      modelo: usos().slice(usosAntes).map((u) => ({ sucesso: u.sucesso, erro: u.erro, tokensEntrada: u.tokensEntrada, tokensSaida: u.tokensSaida, tokensCache: u.tokensCache, custoMicros: u.custoEstimadoMicros, duracaoMs: u.duracaoMs, detalheErro: detalheSaneado(u.detalheErro) })),
     });
   }
   return linhas;

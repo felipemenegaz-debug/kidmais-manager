@@ -206,3 +206,11 @@ test('rodada 9 — trava abandonada (processo morto com a trava) é desfeita dep
   rmSync(trava, { force: true });
   assert.equal(r.saida, 'LIVRO_USO_TRAVADO true');
 });
+
+test('rodada 31: detalhe de falha do provedor gravado SANEADO (status e identificadores; nunca mensagem nem chave)', async () => {
+  const { detalheSaneado } = await import('./simulacao.mjs');
+  assert.deepEqual(detalheSaneado({ status: 401, tipo: 'invalid_request_error', codigo: 'invalid_api_key', parametro: null }), { status: 401, tipo: 'invalid_request_error', codigo: 'invalid_api_key', parametro: null });
+  assert.deepEqual(detalheSaneado({ status: 429, tipo: 'insufficient_quota', codigo: 'credit balance: sk-proj-abc', parametro: 'x y', mensagem: 'Incorrect API key provided: sk-xxxx' }), { status: 429, tipo: 'insufficient_quota', codigo: null, parametro: null });
+  assert.equal(detalheSaneado(null), null);
+  assert.equal(JSON.stringify(detalheSaneado({ status: 400, tipo: 'a', codigo: 'b', chave: 'sk-123' })).includes('sk-'), false);
+});
