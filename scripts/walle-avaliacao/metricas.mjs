@@ -418,6 +418,8 @@ function instrucoes(linhas) {
   };
 }
 
+/** Rodada 35: pergunta do horário de entrada dos convidados (implementação própria da régua). */
+const ENTRADA_REGUA = /\bentrada d[oa]s? (?:convidad|crianc|pessoas)|\b(?:convidad\w*|pessoas|criancas)\b(?:\s+\S+){0,3}?\s+(?:entra\w*|cheg\w*)\b|\b(?:que horas|a partir de que horas)\b[^.?!]{0,30}\b(?:entra\w*|cheg\w*)\b/;
 /** Acerto comercial: decisão certa e cada assunto comercial pedido servido pela fonte oficial (ou o dado perguntado). */
 function comercial(l) {
   if (l.decisao !== l.esperado.decisao) return `decisão ${l.decisao}`;
@@ -430,7 +432,10 @@ function comercial(l) {
     && !(i === 'DECORACAO' && /\b(bal[aã]o|bal[oõ]es|bexigas?)\b/i.test(l.texto) && fontes.some((f) => f.tipo === 'CONTRATO_MODELO'))
     // Rodada 22: o tema dado em resposta à pergunta do tema ("fundo do mar!") é anotado; o texto de decoração já foi
     // enviado na conversa e não precisa voltar (o anotado não afirma fato que exija fonte).
-    && !(i === 'DECORACAO' && l.conversa && l.ordem > 1 && /^Anotei o tema “[^”]+”\./.test(l.resposta ?? '')));
+    && !(i === 'DECORACAO' && l.conversa && l.ordem > 1 && /^Anotei o tema “[^”]+”\./.test(l.resposta ?? ''))
+    // Rodada 35 (erro da régua no h35 aa54): o horário de ENTRADA dos convidados rotulado como DISPONIBILIDADE é servido
+    // pelos períodos cadastrados (PERIODOS_AGENDA), não por uma consulta de data na agenda.
+    && !(i === 'DISPONIBILIDADE' && ENTRADA_REGUA.test(semAc(l.texto)) && fontes.some((f) => f.tipo === 'PERIODOS_AGENDA')));
   return faltam.length ? `sem fonte para ${faltam.join(', ')}` : null;
 }
 

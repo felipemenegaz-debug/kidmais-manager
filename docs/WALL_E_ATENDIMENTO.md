@@ -2767,6 +2767,57 @@ reclamação registrada para a equipe.
   - PostgreSQL 57 PASS (W22 e W23 inclusive), com cluster removido;
   - mutações da régua: todas detectadas.
 
+### 4.43 Rodada 35: correção pequena (reclamação com PARAR, tema indeciso, atraso hipotético, régua do horário de entrada)
+
+A r34 congelada (`2b58646`, lacre `ecf1f57`) não foi alterada. A medição original da r34 no h35 está na §4.42 da
+branch de ferramentas e continua como foi gravada. A avaliação em IA real da r34 **ainda não foi executada**: no livro,
+o último uso é a r29 × h30 de 07/10, e o saldo do dia não comporta uma rodada. Por isso não há leitura de IA real da r34;
+as leituras de IA real existentes (r31 × h32 e r29 × h30) estão na §4.36.
+
+**1. Reclamação registrada junto do PARAR (h35 aa06; era falha de REGISTRO INTERNO, não de contato).**
+- O bloqueio já era definitivo e nada era enviado. A reclamação não ia para a equipe.
+- Agora a irritação dita como pergunta retórica sobre a insistência entra no registro: "mais uma???", "outra mensagem
+  hoje?", "vcs não cansam (não)?", "até quando?", "não param de mandar".
+- O pedido sem irritação ("solicito a exclusão…", "não quero mais receber mensagens") continua sem reclamação
+  inventada.
+
+**2. Tema indeciso não é anotado (h35 aa65).**
+- A indecisão passa a valer mesmo quando um tema foi extraído: "apaixonada pela Moana e também pela Wandinha, ainda não
+  decidimos" não anota nada e pergunta o tema; a escolha seguinte ("vamos de Moana") é anotada.
+- A marca de indecisão é procurada sem acento ("não decidimos") e inclui "não batemos o martelo".
+- Gosto por dois temas: "apaixonada/doida/louca pela X e (também) pela Y" é o último recurso, depois do padrão da
+  rodada 30.
+- Contraexemplos: tema decidido ("…vai ser Moana mesmo", "tema Frozen") continua anotado.
+
+**3. Atraso hipotético sem parcela ou boleto (h35 aa24).** "Caso eu atrase o pagamento uns dias, cobra alguma coisa?"
+passa a ser assunto do contrato (atraso) e é respondido pela cláusula 7, pela regra de dúvida geral da r34. "Atrasei o
+pagamento da parcela, como faço pra pagar?" continua com a equipe.
+
+**4. Erro da régua confirmado: h35 aa54.**
+- A resposta citou `CATALOGO_BUFFET` e `PERIODOS_AGENDA`; a única consulta foi o cardápio do pacote (não houve consulta
+  de agenda por data, e não devia haver).
+- O subagente rotulou o horário de entrada como DISPONIBILIDADE, e a régua só aceitava `AGENDA` para esse rótulo.
+- Agora a régua aceita `PERIODOS_AGENDA` para DISPONIBILIDADE quando a mensagem pergunta o horário de entrada dos
+  convidados (implementação própria da régua). Uma pergunta de data livre continua exigindo a agenda.
+- **Calibração em 766 resultados gravados:** só esse aa54 muda (comerciais da r34 × h35: 25/30 → 26/30). Nenhuma
+  crítica muda. O arquivo de resultado original não foi reescrito.
+- Mutação nova, detectada.
+
+**Validação (desenvolvimento, não medição):**
+- **Decisões em todos os corpora em relação à r34:** 6 mudaram, todas para o rótulo — h31 aa45, h32 aa71, h33 aa67, h35
+  aa06 (motivo), aa24 e aa65.
+- **h35 na regressão:** 0 críticas. Pendência não crítica: aa67 ("na verdade, pensando bem, ela quer a X" sem tema
+  anotado).
+- **Pendências que saíram das listas:** h31 aa45/aa76, h32 aa08/aa71/aa72 e h33 aa67.
+- **Reprodução das interpretações gravadas da IA:**
+  - h32: 0 críticas, 27/30 comerciais;
+  - h30: 0 críticas, 28/31 comerciais.
+- **Gates:**
+  - suítes 472/472;
+  - estático 2493 + 103;
+  - PostgreSQL 57 PASS (W22 e W23 inclusive), com cluster removido;
+  - mutações da régua: todas detectadas.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

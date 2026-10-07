@@ -4,7 +4,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import { pedidoDeParar } from '../opt-out.ts';
 import { mesclarContexto, lerContexto } from './contexto.ts';
 import { CLAUSULAS_POR_TEMA, clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { entenderPorRegras, extrairConvidados, itensCitados, juntarSinais, limparTema, pratoSemCadastro, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
+import { entenderPorRegras, extrairConvidados, itensCitados, juntarSinais, limparTema, pratoSemCadastro, registroDoBloqueio, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
 import { resolverWallE, type FontesWallE, type PeriodoAgenda, type ProntaAutorizada } from './resolver.ts';
 import type { Catalogos, ContextoWallE, EscopoAgendaConsultado, ResultadoWallE } from './tipos.ts';
 
@@ -2549,4 +2549,31 @@ test('rodada 34 — "e no outro horário?" retoma o orçamento: recalcula só co
   // Sem orçamento na conversa (só endereço), nenhum cálculo.
   const e = await conversaCom(CAT34, CFG34, ['qual o endereço da asa sul?', 'e no outro horário?']);
   assert.ok(!e.chamadas.some((x) => x.startsWith('preco:')));
+});
+
+// ---------------------------------------------------------------- rodada 35 (correção pequena)
+test('rodada 35 — PARAR com irritação retórica registra a reclamação; tema indeciso não é anotado; atraso hipotético é cláusula', async () => {
+  // h35 aa06: bloqueio definitivo E reclamação registrada para a equipe (falha era de registro interno, não de contato).
+  for (const t of ['mais uma??? vcs não cansam não? para de mandar coisa pra esse número', 'outra mensagem hoje? para de me mandar mensagem', 'até quando? não quero mais receber mensagem de vcs']) {
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+    assert.ok(registroDoBloqueio(t, `${HOJE}T12:00:00.000Z`)?.motivos.includes('RECLAMACAO'), `${t}: reclamação registrada`);
+  }
+  // Sem irritação, o bloqueio não inventa reclamação.
+  for (const t of ['Solicito a exclusão do meu número do cadastro de vocês.', 'por favor, não quero mais receber mensagens'])
+    assert.equal(registroDoBloqueio(t, `${HOJE}T12:00:00.000Z`), null, t);
+  // h35 aa65: indecisão com tema extraído — nada é anotado; o tema é confirmado; a escolha seguinte é anotada.
+  const c = await conversa(['minha filha tá apaixonada pela Moana e também pela Wandinha, ainda não decidimos kkk', 'vamos de Moana']);
+  assert.equal(c.rodadas[0].contexto.tema ?? null, null);
+  assert.match(texto(c.rodadas[0]), /Quando decidir o tema, é só me contar que eu anoto\./);
+  assert.match(texto(c.ultima), /Anotei o tema “Moana”/);
+  for (const t of ['meu filho é doido pelo Sonic e pelo Mario, ainda nao sei qual escolher kkk', 'ela é apaixonada pela Moana e pela Elsa, ainda nao batemos o martelo'])
+    assert.equal((await conversa([t])).ultima.contexto.tema ?? null, null, t);
+  // Contraexemplos: tema decidido não vira indecisão.
+  for (const [t, tema] of [['ela é apaixonada pela Moana, vai ser Moana mesmo', 'Moana'], ['a festa vai ser tema Frozen', 'Frozen']] as const)
+    assert.equal((await conversa([t])).ultima.contexto.tema, tema, t);
+  // h35 aa24: atraso hipotético sem parcela/boleto é a cláusula 7; o próprio atraso continua com a equipe.
+  const r24 = (await conversa(['caso eu atrase o pagamento uns dias, cobra alguma coisa?'])).ultima;
+  assert.equal(r24.passagem, null);
+  assert.match(texto(r24), /Cláusula 7/);
+  assert.ok((await conversa(['atrasei o pagamento da parcela, como faço pra pagar agora?'])).ultima.passagem?.motivos.includes('PAGAMENTO'));
 });

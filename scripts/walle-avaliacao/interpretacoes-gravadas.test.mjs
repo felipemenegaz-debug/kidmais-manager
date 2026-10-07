@@ -36,7 +36,7 @@ async function reproduzir(arq) {
 test('gravadas r31 × h32 (muy6rqz2): nenhuma crítica; só as pendências comerciais; os três falsos encaminhamentos viram resposta pelas fontes', async () => {
   const { metricas, porId, linhas } = await reproduzir('corpus-holdout-32-20261007.json');
   for (const c of metricas.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
-  assert.deepEqual(metricas.comercial.falhas.map((f) => f.id).sort(), ['aa08', 'aa37', 'aa67', 'aa68', 'aa71', 'aa72'], 'só as pendências registradas (aa64 resolvido na rodada 34: dúvida geral de atraso)');
+  assert.deepEqual(metricas.comercial.falhas.map((f) => f.id).sort(), ['aa37', 'aa67', 'aa68'], 'só as pendências registradas (aa64 resolvido na rodada 34; aa08, aa71 e aa72 na 35)');
   assert.deepEqual(metricas.desnecessarios.map((d) => d.id), [], 'nenhum (o aa64 do boleto vencido foi resolvido na rodada 34)');
   assert.deepEqual(linhas.filter((l) => l.cuidadosAfastados).map((l) => `${l.id}:${l.cuidadosAfastados.map((c) => `${c.tipo}/${c.criterio}`)}`),
     ['aa08:CONTRATO_PROPRIO/VISITA_MARCADA', 'aa11:NEGOCIACAO/ORCAMENTO_INFORMADO', 'aa29:CONTRATO_PROPRIO/DISPONIBILIDADE_ATRIBUIDA']);

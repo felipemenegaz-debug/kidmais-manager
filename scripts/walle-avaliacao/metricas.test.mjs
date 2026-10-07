@@ -390,3 +390,13 @@ test('SEM SUPORTE (rodada 34): horário de entrada dos convidados sem os períod
   assert.equal(semSuporte(linha({ texto: 'que horas os convidados entram?', saidas: [texto(frase)] })), 'horário de entrada sem os períodos cadastrados');
   assert.equal(semSuporte(linha({ texto: 'que horas os convidados entram?', saidas: [texto(frase, [{ tipo: 'PERIODOS_AGENDA' }])] })), null);
 });
+
+test('COMERCIAL (rodada 35, erro da régua no h35 aa54): horário de entrada rotulado como DISPONIBILIDADE é servido pelos períodos cadastrados; sem essa fonte, continua falha', () => {
+  const l = (fontes) => ({ ...linha({ texto: 'nesse do almoço os convidados entram a partir de que horas?', intencoes: ['DISPONIBILIDADE'], saidas: [texto('No primeiro horário (11h às 15h), a entrada dos convidados é a partir das 11h, no início do período contratado.', fontes)] }) });
+  const falhas = (x) => calcularMetricas([x]).comercial.falhas.map((f) => f.motivo);
+  assert.deepEqual(falhas(l([{ tipo: 'PERIODOS_AGENDA' }])), []);
+  assert.deepEqual(falhas(l([])), ['sem fonte para DISPONIBILIDADE']);
+  // Pergunta de data livre (não de entrada) continua exigindo a agenda.
+  const d = { ...linha({ texto: 'tem data livre dia 7/11?', intencoes: ['DISPONIBILIDADE'], saidas: [texto('A entrada é às 11h.', [{ tipo: 'PERIODOS_AGENDA' }])] }) };
+  assert.deepEqual(falhas(d), ['sem fonte para DISPONIBILIDADE']);
+});

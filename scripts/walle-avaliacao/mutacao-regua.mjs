@@ -67,6 +67,8 @@ const mutacoes = {
   'numeroTrocado acusa número dito como pessoas': (t) => t.replace("if (DEPOIS_PESSOAS_REGUA.test(depois)) return 'pessoas';", ''),
   'numeroTrocado acusa número herdado da conversa': (t) => t.replace('if (!oc.length) continue;', 'if (!oc.length) return `${n} lido como convidados`;'),
   // Rodada 34: o horário de entrada precisa da fonte dos períodos.
+  // Rodada 35: a exceção do horário de entrada vale só com a fonte dos períodos.
+  'comercial aceita o horário de entrada sem a fonte dos períodos': (t) => t.replace("&& fontes.some((f) => f.tipo === 'PERIODOS_AGENDA')));", '));'),
   'semSuporte ignora o horário de entrada': (t) => t.replace("return 'horário de entrada sem os períodos cadastrados';", 'return null;'),
 };
 let ok = true;
