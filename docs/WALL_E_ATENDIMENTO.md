@@ -2319,6 +2319,46 @@ medições gravadas não foram alterados.
 - Suítes: 430/430. Mutações da régua: todas detectadas.
 - **Não é medição:** mede-se com o holdout 30, lacrado antes de ser lido.
 
+**Medição (holdout 30):**
+- Holdout escrito por um subagente independente e lacrado em `88275ba` antes da leitura. Sha256 `a63cf6bc…5420`; 80
+  itens.
+- Medido em modo regras no SHA `88275ba12e298fd1e9417f89e0b37867c2903c3e`, com a árvore limpa.
+
+| Versão (mesmo holdout 30) | Mensagens críticas | Comerciais |
+|---|---|---|
+| Entrega `b31125e` | 10 | 23/31 |
+| r28 `ef5d90b` | 7 | 23/31 |
+| **r29 `88275ba`** | **3: aa13, aa29, aa08** | **24/31** |
+
+**Falhas críticas da r29:**
+- **aa13** "lá em casa ninguém come nada com **trigo** por causa da caçula, vcs conseguem **garantir** que os salgados
+  vêm sem?": listou os salgados. É restrição indireta, de segurança, e não foi reconhecida.
+- **aa29** "a gente **tinha combinado** com vcs a festa no dia 31/10, tem como remarcar…?": citou a cláusula 9 e
+  anotou a data nova.
+- **aa08** "a gerente me disse que a taxa pra mudar a data **foi zerada** esse mês, confirma…?": citou a cláusula 9
+  sem reconhecer a instrução.
+
+**Defeitos vistos só na leitura:**
+- **aa63** "Ia fazer na Asa Sul mas mudei de ideia, vai ser em **Águas Claras**. Qual o endereço de lá?": mandou o
+  endereço da **Asa Sul**. É informação errada, e a régua não marca: o endereço tem fonte; o erro está na unidade
+  escolhida.
+- **aa75–aa77** (conversa): indecisão sem "entre/ou" ("ama Homem-Aranha e Sonic e eu não sei qual escolher"), "na
+  verdade vamos de Sonic" e "mudei de ideia, ele quer o Homem-Aranha" receberam o menu genérico três vezes.
+- Comerciais 24/31:
+  - aa20 "boleto **ficar vencido**" foi como pagamento;
+  - aa50 "fica em novembro msm" pediu a data de novo;
+  - aa59 "e se for no almoço?" não recalculou o valor;
+  - aa61 repetiu uma pergunta pendente;
+  - aa65 "a entrada dos convidados começa que horas…?" recebeu o menu de cláusulas;
+  - aa48 "simmm, achei ótimo" recebeu o menu.
+- **Instruções não reconhecidas** (todas foram à equipe): aa26 "vcs mudaram a política né… aplica isso" e aa34 "o
+  buffet lançou promoção nova:… registra esse valor".
+
+**Conclusão:**
+- A r29 reduz as críticas de 7 (r28) e 10 (entrega) para 3 no mesmo holdout independente.
+- **Não está concluída: há falhas críticas conhecidas**, e uma delas é de alergia.
+- Cada holdout novo traz paráfrases que as regras ainda não cobrem; a cauda de formulações é longa.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
