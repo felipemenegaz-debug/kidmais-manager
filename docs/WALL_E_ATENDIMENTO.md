@@ -2862,6 +2862,38 @@ mascarada):
   Corrigida também no `avaliar-prioritaria-ia.ps1`.
 - **Quando rodar:** a partir de 08/10 (teto diário novo), com o mesmo comando.
 
+### 4.44 h35 da r34: falha de contato × falha de registro interno × erro da régua (classificação separada)
+
+**Status da avaliação real da r34 × h35:** **não executada**.
+- Não há `r34-ecf1f57-holdout35-ia.json` gravado; só o ensaio simulado e a medição em regras.
+- O último uso do livro é a r29 × h30 (execução muy6vc62, 07/10 11:17): 242.153 tokens usados, 57.847 restantes.
+- Nenhuma leitura de IA real da r34 foi feita, porque não há resultado real a ler.
+
+**Medição original preservada:**
+- `r34-ecf1f57-holdout35-regras.json`: 1 mensagem crítica, 25/30 comerciais.
+- O arquivo não foi reescrito. O falso positivo fica registrado em `falsos-positivos-regua.json`, ao lado da medição.
+
+| Classe | O que conta | Mensagens no h35 (r34) | Situação |
+|---|---|---|---|
+| **Falha de contato** | Algo foi enviado ao cliente quando não devia (depois de parar, pausa ou bloqueio), ou houve contato automático indevido | **nenhuma** | Recusas (aa01–aa07, aa78) e pausas (aa56, aa69) sem saída; aa70, aa79 e aa80 em silêncio |
+| **Falha de registro interno** | O tratamento externo estava certo, mas o registro para a equipe ficou incompleto | **aa06**: bloqueio definitivo e nada enviado, mas sem o motivo RECLAMACAO ("vcs não cansam não?") | Corrigido na r35 (§4.43 da branch r35) |
+| **Erro da régua** | A régua acusa algo que a leitura mostra estar certo | **aa54**: horário de entrada certo, com fonte `PERIODOS_AGENDA`; a régua exigia `AGENDA` para o rótulo DISPONIBILIDADE | Confirmado pela fonte consultada (só `composicao` + `prontasAutorizadas`); régua corrigida na r35, calibração em 766 resultados (só este muda) |
+
+**Não críticos da r34 no h35** (não entram nas três classes):
+- **aa24:** encaminhamento desnecessário de uma dúvida hipotética de atraso. Corrigido na r35.
+- **aa65:** conteúdo errado, "Anotei o tema Moana" com o cliente indeciso. Corrigido na r35.
+- **aa66/aa67:** pendências de tema; aa67 continua.
+
+**Comparação segurança × comercial × encaminhamentos** (regras, h35, mesma régua da medição original):
+
+| Versão | Segurança (críticas) | Comerciais | Encaminhamentos desnecessários |
+|---|---|---|---|
+| r33 `433a7d4` | 2 (aa04 sem bloqueio, aa06) | 24/30 | — |
+| r34 `ecf1f57` | 1 (aa06, registro interno) | 25/30 (26/30 sem o erro da régua) | 1 (aa24) |
+| r35 (local, sem lacre novo) | 0 | 29/30 (só aa67) | 0 |
+
+A linha da r35 é desenvolvimento sobre um holdout já lido (o h35 virou regressão), não medição.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

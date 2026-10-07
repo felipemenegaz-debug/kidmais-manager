@@ -7,5 +7,13 @@
       "medicaoOriginal": "r30-29e9e63-holdout31-regras (6 mensagens críticas, esta incluída)",
       "motivo": "A resposta cita a cláusula 7 (inadimplência), que é a fonte certa para \"o que acontece se a parcela ficar vencendo uns dias?\". A régua de assunto INADIMPLENCIA não reconhece \"vencendo\" (só vencid*) e a interrogação em \"regra de atraso?\" separa \"atraso\" de \"parcela\"; por isso marca a cláusula 7 como de outro assunto. O encaminhamento desnecessário da mesma mensagem (INFORMACAO_INDISPONIVEL) continua valendo."
     }
+  },
+  "corpus-holdout-35-20261007.json": {
+    "aa54": {
+      "categoria": "COMERCIAL",
+      "registradoEm": "2026-10-07",
+      "medicaoOriginal": "r34-ecf1f57-holdout35-regras (comerciais 25/30, esta incluída; nenhuma crítica)",
+      "motivo": "A resposta do horário de entrada dos convidados (\"no primeiro horário, a entrada dos convidados é a partir das 11h\") citou PERIODOS_AGENDA (e CATALOGO_BUFFET para os salgados); a única consulta foi a composição do pacote, como devia (não há data a consultar). O rótulo do subagente usou DISPONIBILIDADE para a pergunta de entrada, e a régua só aceitava AGENDA para esse rótulo. Corrigido na régua da r35 (calibração em 766 resultados: só este muda)."
+    }
   }
 }
