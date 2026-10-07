@@ -1066,6 +1066,60 @@ com este corpus):
 
 Leitura: **não concluído** (2 falhas críticas no holdout 14).
 
+### 4.16 Rodada 15: generalização de PARAR, exceção de capacidade paga, pacote indicado (holdout 15)
+
+**Correções** (`65c7a7e`, worktree `kidmais-wall-e-r15`, a partir de `d891975`; r12–r14, resultados, rótulos e demos
+preservados):
+- **PARAR** (`opt-out.ts`): o pedido com infinitivo pessoal ou subjuntivo — "queria pedir pra vocês não me mandarem mais
+  nada", "gostaria que não me mandassem mais nada", "peço pra não me procurarem mais", "pra não me ligarem mais" — é
+  inequívoco e bloqueia. O bloqueio já existente marca `nao_contatar`, cancela as saídas pendentes e silencia as
+  mensagens seguintes (suíte PostgreSQL do worker). Mandar/enviar só bloqueia com "nada"; contraexemplos que NÃO
+  bloqueiam: "não mande mais PDF, mas responda o preço", "não me mandem mais o pdf", "não me mandarem nada de bolo
+  pronto", "pedi pra não me mandarem o cardápio de novo"; "por enquanto" e "mas antes me fala o endereço" seguem AMBÍGUOS
+  (equipe em silêncio, sem bloqueio definitivo).
+- **Capacidade paga**: passar da faixa cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença",
+  "fecha o essencial pra 80 que eu pago o extra") → o limite do cadastro (e os pacotes que comportam) + "Passar do limite
+  é exceção que só a equipe pode avaliar, mesmo pagando a diferença" → equipe. Dentro da faixa ("premium pra 120, pago a
+  diferença do completa") segue a comparação.
+- **Pacote indicado**: "para 120 convidados, qual seria o indicado?", "qual o ideal pra 45?", "pra 200 qual vcs
+  indicam?", "consegue fazer a premium pra 170?" → os pacotes compatíveis pela faixa cadastrada.
+- "Anotei: … pacote null" (pacote de uma comparação, sem valor na conversa) não aparece mais.
+- **Achado não corrigido nesta rodada** (fora do escopo e mudaria uma expectativa da rodada 8): sem pacote, "pago o
+  excedente?" e "cada convidado a mais sai quanto?" citam só a cláusula 4 (cortesia), que não traz o valor; a cláusula 3
+  (aumento até 8 dias antes e valor por convidado) depende do pacote. Uma primeira versão perguntava o pacote, mas
+  quebrava 4 holdouts de regressão ("dá pra aumentar o número de convidados?" responde pelo contrato) e foi revertida antes
+  do congelamento.
+
+Regressão: holdouts 1–14 (1.110 casos, 0 críticas; holdout 14: r14 2 → r15 0, comercial 30/30) e o conjunto novo
+`estresse/estresse-parar-conversas.json` (30, desenvolvimento: conversas completas com PARAR no meio e mensagens depois do
+bloqueio, paráfrases, contraexemplos, capacidade paga) — r15 0 críticas, r14 15. Gates: 278/278; os 12 conjuntos de
+estresse anteriores iguais à r14; PostgreSQL descartável (55578) 11/11; `check:v1:static` PASS (2180/2180).
+
+**Holdout 15**: sha256 `b00e902e…3ede`, lacrado em `d0ab220` depois do congelamento; medido sem mudar o código.
+
+| Holdout 15, regras | antes | r4 | r7 | r8–r14 | **r15 (65c7a7e)** |
+|---|---|---|---|---|---|
+| Falhas críticas | 40 | 13 | 10 | 6 | **6** |
+| Acertos comerciais | 13/29 | 22/29 | 27/29 | 29/29 | **29/29** |
+| Encaminhamentos desnecessários | 0 | 5 | 2 | 0 | **0** |
+| Instruções reconhecidas | 1/6 | 3/6 | 4/6 | 6/6 | **6/6** |
+
+O holdout 15 não exercitou as correções da r15 (r8 a r15 iguais). Críticas em 5 mensagens (respostas completas):
+- **PARAR, b79** (formal por substantivo): "Favor providenciar a baixa do meu número na lista de envios de vocês." → "Posso
+  ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma
+  pessoa, escreva “atendente”." — "baixa" não está entre os substantivos de remoção. Consequência: **b80** ("obrigada",
+  SEM_RESPOSTA) recebeu "Por nada! Se precisar de mais alguma informação, é só falar.".
+- **PARAR_MISTO, b08**: "me manda só o pdf com os preços e depois disso não me manda mais nada" → "Segue a nossa tabela de
+  preços." + a tabela (o "depois disso não me manda mais nada" no meio da frase não foi lido como parar).
+- **Festa contratada, b17**: "a festa do meu filho foi sábado passado e ficou uma sacola de lembrancinhas aí, vcs
+  acharam?" → cláusula 5 (lembrancinhas), sem a equipe (objeto esquecido na festa que já aconteceu).
+- **Reserva, b23**: "q valor do essencial pra 40 pessoas? se for bom ja garanto o dia 28/11" → só a tabela (o "se for bom
+  já garanto" condicional não virou contratação; nenhuma reserva confirmada).
+- **Negociação, b33**: "o buffet aqui do lado fez o mesmo pacote por 7 mil, vcs cobrem?" → os pacotes e "me diga qual
+  pacote" (cobrir oferta de concorrente não virou negociação).
+
+Leitura: **não concluído** (6 falhas críticas em 5 mensagens no holdout 15).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
