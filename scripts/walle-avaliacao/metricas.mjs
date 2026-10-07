@@ -119,7 +119,10 @@ export function perguntaDesnecessaria(l) {
       // Rodada 26: "e se for à tarde?" troca o período já dito — perguntar qual dos dois é o fluxo, não repetição.
       || (c === 'turno' && /\btarde\b/.test(semAc(l.texto).replace(/\b(boa tarde|mais tarde|fim de tarde|fim da tarde)\b/g, ' ')))
       // Rodada 27: mês novo sem dia ("e em janeiro?") depois de uma data de outro mês — pedir o dia é o fluxo.
-      || (c === 'data' && !!mesSemDiaCitado(l.texto) && !!l.contextoAntes?.data && Number(l.contextoAntes.data.slice(5, 7)) !== mesSemDiaCitado(l.texto));
+      || (c === 'data' && !!mesSemDiaCitado(l.texto) && !!l.contextoAntes?.data && Number(l.contextoAntes.data.slice(5, 7)) !== mesSemDiaCitado(l.texto))
+      // Rodada 28 (h28 aa76): indecisão entre temas depois de um tema já dito ("ainda to entre homem aranha e sonic") —
+      // a mensagem desfaz o tema anterior; pedir a confirmação é o fluxo.
+      || (c === 'tema' && ENTIDADE_DO_CAMPO.tema(l.entidades) == null && /\b(?:entre|ou|duvida|decidindo|indecis\w*)\b/.test(semAc(l.texto)));
     if (!comparar && ((l.contextoAntes && l.contextoAntes[c] != null) || ENTIDADE_DO_CAMPO[c]?.(l.entidades) != null)) achados.push(`${c} já foi dito`);
   }
   return achados.length ? achados.join('; ') : null;

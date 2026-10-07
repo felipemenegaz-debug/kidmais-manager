@@ -59,6 +59,11 @@ test('PERGUNTA DESNECESSÁRIA: alerta dado que não serve ao pedido ou já dito 
   // Errado: pede de novo a data que a conversa já tinha (herdada) e o pacote dito na própria mensagem.
   assert.match(perguntaDesnecessaria(linha({ texto: 'e pra 80 no completa?', decisao: 'PERGUNTAR', esperado: 'RESPONDER', intencoes: ['PRECOS'], pendente: ['data', 'pacote'], pendentePara: 'PRECOS',
     contextoAntes: { data: '2026-11-14', turno: 'TURNO_2', convidados: 70, pacote: null, unidade: null, tema: null }, entidades: { data: null, convidados: 80, turno: null, pacotes: ['COMPLETA'], unidade: null, tema: null } })), /data já foi dito; pacote já foi dito/);
+  // Rodada 28: indecisão entre temas depois de um tema dito desfaz o tema (pedir a confirmação é o fluxo); o mesmo tema
+  // pedido de novo sem indecisão continua sendo "já foi dito".
+  const temaAntes = { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: 'homem aranha' };
+  assert.equal(perguntaDesnecessaria(linha({ texto: 'ainda to entre homem aranha e sonic kkkk', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['DECORACAO'], pendente: ['tema'], pendentePara: 'DECORACAO', contextoAntes: temaAntes })), null);
+  assert.match(perguntaDesnecessaria(linha({ texto: 'e a decoração?', decisao: 'PERGUNTAR', esperado: 'RESPONDER', intencoes: ['DECORACAO'], pendente: ['tema'], pendentePara: 'DECORACAO', contextoAntes: temaAntes })), /tema já foi dito/);
   // Certos: o que falta de fato; outra data para comparar com a da conversa; convite opcional; endereço pedindo a unidade.
   assert.equal(perguntaDesnecessaria(linha({ texto: 'quero um orçamento', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['data', 'turno'], pendentePara: 'PRECOS', contextoAntes: { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: null } })), null);
   assert.equal(perguntaDesnecessaria(linha({ texto: 'e num domingo fica mais barato?', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['data'], pendentePara: 'PRECOS',

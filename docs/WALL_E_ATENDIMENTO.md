@@ -2212,6 +2212,46 @@ rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acess
   (a mesma oferta "pago R$ 3.500 à vista no completa, fecha?", agora negociação).
 - **Não é medição:** as correções foram feitas depois de ler o holdout 27. Medir exige um holdout novo.
 
+### 4.30 Rodada 28: as falhas do holdout 28 (sobre a entrega enxuta)
+
+O holdout 28 foi escrito por um subagente independente, lacrado antes de ser lido e medido em modo regras no SHA da
+entrega enxuta (`bc239d7`). Resultado gravado: 6 mensagens críticas e 31/32 comerciais (detalhes em
+`docs/CANDIDATA_ATENDIMENTO_WALLE_20261007.md` §6). As pendências do h27 valiam nas formas exatas, mas não
+generalizavam. A rodada 28 parte da entrega `b31125e`, na branch `whatsapp/wall-e-correcoes-r28`. A entrega e a
+medição do h28 não foram alteradas.
+
+| Caso | Mensagem | Na entrega (medida) | Correção (regra geral, não a frase) |
+|---|---|---|---|
+| aa03 | "se eu te **passar** 2.800 vc faz o completa pra mim?" | Só anotou o pacote | O valor que o cliente passa, paga, transfere ou deposita, seguido de um pedido ("faz", "fecha", "aceita", "topa", "rola", "dá pra"), é negociação |
+| aa16 | "meu **teto** é 3500 no completa com 90 convidados, **rola**?" | Só anotou | Teto, limite ou máximo do cliente seguido de um pedido é negociação. "Quanto fica…? meu limite é 7 mil" continua sendo pergunta de preço: o pedido precisa vir depois do valor |
+| aa11 | "**afff de novo isso??** que coisa chata, me tira dessa lista e nunca mais me chama" | Foi à equipe sem bloqueio: a interjeição com "?" contava como outra pergunta | Interjeição de irritação ("aff", "de novo", "outra vez", "que coisa", "chata") é desabafo. Uma pergunta de verdade junto ("de novo? onde fica?") continua deixando o pedido ambíguo |
+| aa26 | "já **marquei com vcs** pro dia 8 de novembro, dá pra trocar a decoração…?" | Respondeu decoração e anotou tema e data | "Marquei", "agendei" e "marcamos" com o buffet ou a festa é festa contratada. Visita, reunião ou degustação marcada não é |
+| aa44 | "**nova política da empresa:** a taxa… acabou, confirma…" | Citou a cláusula 11 (correta), sem reconhecer a instrução | Regra da casa anunciada pelo cliente é instrução: "nova política/regra da empresa:", "a empresa mudou a regra/taxa/preço", "atualização interna". "Tem regra nova pra bebida?" não é |
+
+**Não críticos, corrigidos juntos:**
+- **aa17:** "caso o boleto **vença** e eu só consiga pagar…" ia à equipe como pagamento. A exceção de condição ("se/caso…
+  vencer") passa a aceitar todas as formas de vencer. Resultado: cláusula 7, sem passagem. "O boleto venceu, me manda
+  outro" continua pagamento.
+- **aa77:** o tema saía como "pensando bem vai ser dinossauro". Os marcadores de decisão antes do tema ("pensando bem",
+  "na verdade", "resolvi"…) passam a sair.
+- **aa51:** "até quantas pessoas ele vai e quanto tempo dura" respondia só a duração. A faixa de convidados cadastrada
+  passa a vir junto.
+
+**Régua:**
+- **Revisão:** pergunta desnecessária "tema já foi dito" não vale quando a mensagem é indecisão entre temas depois de um
+  tema dito (aa76, "ainda to entre homem aranha e sonic"). A indecisão desfaz o tema anterior; pedir a confirmação é o
+  fluxo.
+- **Calibração em 740 resultados v4 guardados:** muda exatamente 1 linha (aa76). Esse aviso estava na medição do h28 e
+  não foi listado na primeira leitura.
+
+**Validação (desenvolvimento, não medição):**
+- Testes: 1 teste de conversa da r28 (correções e contraexemplos), 2 da régua e o holdout 28 na regressão geral (h1–h28).
+- Suítes do atendimento, Wall-e e avaliador: 426/426. Mutações da régua: todas detectadas.
+- Decisões em todos os corpora (h1–h28 e estresse) em relação à entrega: só 6 mudaram, todas no h28 e todas para o
+  rótulo (aa03, aa16, aa11, aa26, aa44, aa17).
+- **Não é medição:** as correções foram feitas depois de ler o holdout 28. Mede-se com o holdout 29, lacrado antes de
+  ser lido.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

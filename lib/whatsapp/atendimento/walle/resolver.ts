@@ -355,8 +355,14 @@ async function pacotes(e: Estado) {
     const alvo = doTexto.length ? todos.filter((p) => doTexto.includes(p.codigo)) : e.ctx.pacote ? todos.filter((p) => p.codigo === e.ctx.pacote) : todos;
     const com = alvo.filter((p) => p.duracaoMinutos);
     const dur = (p: PacoteResumo) => (p.duracaoMinutos! % 60 === 0 ? `${p.duracaoMinutos! / 60} horas` : `${p.duracaoMinutos} minutos`);
+    // Rodada 28 (h28 aa51): "até quantas pessoas ele vai e quanto tempo dura": a faixa de convidados cadastrada junto.
+    const faixa = (p: PacoteResumo) => (p.convidadosMaximos ? (p.convidadosMinimos ? `${p.convidadosMinimos} a ${p.convidadosMaximos}` : `até ${p.convidadosMaximos}`) : null);
+    const pedeCapacidade = /\b(?:quantas pessoas|quantos convidados|ate quant[oa]s|capacidade|maximo de (?:pessoas|convidados))\b/.test(t);
     if (com.length) {
-      dizer(e, com.length === 1 ? `O ${com[0].nome} tem ${dur(com[0])} de festa.` : `Duração de cada pacote: ${com.map((p) => `${p.nome}, ${dur(p)}`).join('; ')}.`, com.map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
+      const capacidade = pedeCapacidade ? com.filter((p) => faixa(p)) : [];
+      dizer(e, com.length === 1
+        ? `O ${com[0].nome}${capacidade.length ? ` é para ${faixa(com[0])} convidados e` : ''} tem ${dur(com[0])} de festa.`
+        : `${capacidade.length ? 'Convidados e duração' : 'Duração'} de cada pacote: ${com.map((p) => `${p.nome}, ${capacidade.includes(p) ? `${faixa(p)} convidados e ` : ''}${dur(p)}`).join('; ')}.`, com.map((p) => ({ tipo: 'PACOTE', codigo: p.codigo, id: p.id } as Fonte)));
       return;
     }
   }

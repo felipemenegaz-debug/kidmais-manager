@@ -167,7 +167,9 @@ const ACIONAVEL = new RegExp([
 ].join('|'));
 /** Palavras que só EMBRULHAM a recusa na mesma oração ("pode me tirar da lista?", "venho requerer o descadastramento"). */
 const EMBRULHO = /\b(?:tem como|teria como|pode|podem|poderia|poderiam|consegue|conseguem|da pra|daria pra|favor|gostaria de|gostaria que|quero|queria|solicito|peco|venho (?:requerer|solicitar|pedir)|preciso que)\b/g;
-const SOCIAL = /\b(?:(?:nao|n) (?:to|tou|estou|estamos|sou) (?:mais )?interessad\w*|sem interesse|ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chato|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa)\b/;
+const SOCIAL = /\b(?:(?:nao|n) (?:to|tou|estou|estamos|sou) (?:mais )?interessad\w*|sem interesse|ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chat[oa]s?|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa|af+e?s?|de novo(?: isso| essa| esse)?|outra vez|mais uma vez|que coisa|serio mesmo|pqp|ai ai)\b/;
+// Rodada 28 (h28 aa11): interjeição de irritação com "?" ("afff de novo isso??", "aff de novo?") é desabafo, não
+// outra pergunta; pergunta real junto ("de novo? onde fica?") segue acionável (ACIONAVEL vem antes).
 /** `mesmaOracao`: sobra da oração do próprio pedido de parar (sem as palavras que só embrulham a recusa). */
 export function temOutroPedido(resto: string, mesmaOracao = false) {
   // Negação não é pedido: "não me manda mais nada" é a própria recusa.
