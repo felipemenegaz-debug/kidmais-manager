@@ -168,7 +168,7 @@ export function extrairConvidados(texto: string): number | null {
     ?? ((curta || /\b(pacote|essencial|completa|completo|premium|premiun|quanto|qto|valor|preco|orcamento|cabe|fica|sai|custa)\b/.test(t))
       ? /\b(?:pra|para|p\/)\s+(?:umas |uns |cerca de |mais ou menos |aproximadamente )?(\d{2,3})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t) : null);
   // Rodada 27: "vão ser umas 170", "seremos uns 90" (sem "pessoas").
-  const m2 = m ?? /\b(?:vao ser|vai ser|seremos|somos|serao|seriam|vamos ser|vai ter|vao ter|teremos)\s+(?:umas?\s+|uns\s+|cerca de\s+|mais ou menos\s+|aproximadamente\s+|quase\s+)?(\d{2,4})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t);
+  const m2 = m ?? /\b(?:vao ser|vai ser|seremos|somos|serao|seriam|vamos ser|vai ter|vao ter|teremos|cabem|cabe|comporta|comportam|acomoda|acomodam)\s+(?:umas?\s+|uns\s+|cerca de\s+|mais ou menos\s+|aproximadamente\s+|quase\s+)?(\d{2,4})\b(?!\s*(?:h\b|hrs?\b|horas|anos|dias|semanas|meses|minutos|\/|:|%|reais|mil|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))/.exec(t);
   const n = m2 ? Number(m2[1]) : null;
   return n && n >= 1 && n <= 10000 ? n : null;
 }

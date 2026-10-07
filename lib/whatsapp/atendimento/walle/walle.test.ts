@@ -2013,6 +2013,9 @@ test('rodada 27 — extensão de horário (cláusula 8), vencimento do boleto (c
   assert.match(texto(cap), /Não: o Premium é para 60 a 150 convidados; para 170, nenhum pacote cadastrado comporta\./);
   assert.ok(cap.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PACOTE')));
   assert.equal(cap.passagem, null);
+  assert.match(texto((await conversa(['cabem 170 no premium?'])).ultima), /para 170, nenhum pacote cadastrado comporta/);
+  // Valor acima de todos sem pacote escolhido: responde pelo cadastro (desenho das rodadas 10/11), sem passagem.
+  assert.match(texto((await conversa(['quanto fica pra 170 pessoas?'])).ultima), /nenhum pacote cadastrado comporta/);
   assert.deepEqual(['seremos uns 90', 'a festa vai ser dia 12', 'vai ser 15 de novembro', 'vão ser 5 anos'].map((t) => extrairConvidados(t)), [90, null, null, null]);
 });
 
