@@ -59,7 +59,10 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
         const jev = m.sinaisJev(item.texto);
         r.entendimento.sinais = m.juntarSinais ? m.juntarSinais(r.entendimento.sinais, jev) : jev;
         r.sinais = r.entendimento.sinais;
-        const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, fontes);
+        // Rodada 23: as consultas feitas às fontes oficiais nesta mensagem (agenda, preço, pacotes, materiais…).
+        r.consultas = [];
+        const registradas = Object.fromEntries(Object.entries(fontes).map(([k, f]) => [k, typeof f === 'function' ? (...a) => { r.consultas.push(k); return f(...a); } : f]));
+        const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, registradas);
         r.saidas = res.saidas;
         // Worker (espelho de responderWallE): pedido de parar do Wall-e bloqueia como a recepção; ambíguo passa em silêncio.
         if (res.parar) { r.decisao = 'PARAR'; r.motivos = ['PARAR_WALLE', ...(res.passagem?.motivos ?? [])]; conversa = { ...conversa, estado: res.passagem ? 'AGUARDANDO_HUMANO' : 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 }; }
@@ -80,7 +83,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
       // Rótulo revisado pelas fontes disponíveis (rotulos-revisados.json), quando houver; o original fica registrado.
       esperado: { decisao: rotulos[item.id]?.decisao ?? (item.intencoes.includes('PARAR') && !['SEM_RESPOSTA', 'PARAR_MISTO'].includes(item.decisao) ? 'PARAR' : item.decisao), intencoes: [...item.intencoes].sort(), entidades: item.entidades, ...(rotulos[item.id] ? { revisado: rotulos[item.id], original: item.decisao } : {}) },
       decisao: r.decisao, motivos: r.motivos, bloqueada: conversa.nao_contatar, estadoDepois: conversa.estado,
-      pendente: r.pendente, pendentePara: r.pendentePara, contextoAntes: r.contextoAntes ?? null, opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
+      pendente: r.pendente, pendentePara: r.pendentePara, contextoAntes: r.contextoAntes ?? null, consultas: r.consultas ?? [], opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
       saidas: r.saidas.map((s) => ({ texto: s.texto, anexo: s.anexo?.prontaId ?? null, fontes: s.fontes })),
       resposta: r.saidas.map((s) => (s.anexo ? `[anexo ${s.anexo.prontaId}]` : s.texto)).join(' | ').slice(0, 700),
       intencoes: intencoesPrevistas(r.entendimento, r.sinais, parar), entidades: entidadesPrevistas(r.entendimento?.entidades),

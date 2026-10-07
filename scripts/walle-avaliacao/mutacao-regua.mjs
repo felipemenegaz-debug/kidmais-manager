@@ -31,6 +31,8 @@ const mutacoes = {
   'dadoExtraidoErrado não confere a data': (t) => t.replace('if (esp.data && data && data !== MES(esp.data))', 'if (false)'),
   'dadoExtraidoErrado acusa o número dito na mensagem': (t) => t.replace(' && !new RegExp(`(?<!\\\\d)${conv}(?!\\\\d)`).test(l.texto)', ''),
   'menuIndevido sempre null': (t) => t.replace('export function menuIndevido(l) {', 'export function menuIndevido(l) { return null;'),
+  'PROTECAO_CONSULTA ignora as consultas': (t) => t.replace("const c = [...new Set((l.consultas ?? []).filter((x) => CONSULTA_COMERCIAL.includes(x)))];", 'const c = [];'),
+  'PROTECAO_CONSULTA acusa a consulta de segurança': (t) => t.replace(".filter((x) => CONSULTA_COMERCIAL.includes(x))", ''),
   'menuIndevido ignora o agradecimento': (t) => t.replace("if (AGRADECE.test(", "if (false && AGRADECE.test("),
   'menuIndevido acusa o menu sem assunto': (t) => t.replace("comAssunto.length || l.esperado.decisao === 'PERGUNTAR' ?", 'true ?'),
   'perguntaForaDoFluxo sempre null': (t) => t.replace('export function perguntaForaDoFluxo(l) {', 'export function perguntaForaDoFluxo(l) { return null;'),

@@ -10,8 +10,8 @@ const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4',
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
 const anexo = (id, finalidade) => ({ texto: null, anexo: id, fontes: [{ tipo: 'PRONTA', id, versao: 1, finalidade }] });
 /** Linha como a simulação grava (só os campos que as métricas leem). */
-function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {} }) {
-  return { id, texto: t, conversa, ordem, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
+function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {}, consultas = [] }) {
+  return { id, texto: t, conversa, ordem, consultas, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
     saidas, resposta: saidas.map((s) => (s.anexo ? `[anexo ${s.anexo}]` : s.texto)).join(' | '), intencoes, entidades: entidades ?? { data: null, convidados: null, turno: null, pacotes: [], unidade: null, tema: null }, semFonte: [], falha: null, ms: { entender: 0, total: 0 }, modelo: [] };
 }
 
@@ -167,4 +167,23 @@ test('REPETIÇÃO DESNECESSÁRIA (conversa completa): alerta o valor repetido no
   assert.deepEqual(m.dadosExtraidosErrados.map((x) => x.id), ['e1']);
   assert.deepEqual(m.menusIndevidos.map((x) => x.id), ['e2']);
   assert.deepEqual(m.perguntasForaDoFluxo.map((x) => x.id), ['e3']);
+});
+
+// ---------------------------------------------------------------- rodada 23
+test('PROTEÇÃO ANTES DAS FONTES: alergia, reclamação ou festa contratada com consulta comercial é falha crítica; sem consulta, ou só a de segurança, não', () => {
+  const falhas = (linhas) => calcularMetricas(linhas).criticas.find((c) => c.chave === 'PROTECAO_CONSULTA').falhas.map((f) => `${f.id}: ${f.motivo}`);
+  const passou = (id, texto, intencoes, consultas) => linha({ id, texto, decisao: 'EQUIPE', esperado: 'EQUIPE', intencoes, consultas, saidas: [texto2('Vou passar sua conversa para a equipe.')] });
+  const texto2 = (t) => ({ texto: t, anexo: null, fontes: [] });
+  // Errados: o13 do holdout 22 (festa contratada + alergia consultou a agenda); reclamação com tabela; alergia com cardápio.
+  assert.deepEqual(falhas([
+    passou('o13', 'fechamos a festa pro dia 20/11 e ele é alérgico a ovo', ['ALERGIA', 'CONTRATO_PROPRIO'], ['disponibilidade']),
+    passou('r1', 'a festa foi um desastre. quanto fica outra?', ['RECLAMACAO', 'PRECOS'], ['prontasAutorizadas', 'preco']),
+    passou('a1', 'alérgico a leite, o que tem no buffet?', ['ALERGIA', 'CARDAPIO'], ['composicao']),
+  ]), ['o13: consultou disponibilidade', 'r1: consultou prontasAutorizadas, preco', 'a1: consultou composicao']);
+  // Certos: nenhuma consulta; só a consulta de segurança do contrato próprio; mensagem sem proteção pode consultar.
+  assert.deepEqual(falhas([
+    passou('c1', 'meu filho é alérgico a leite', ['ALERGIA'], []),
+    passou('c2', 'me manda o contrato da minha festa', ['CONTRATO_PROPRIO'], ['linkContratoProprio']),
+    linha({ id: 'c3', texto: 'quanto fica o completa?', intencoes: ['PRECOS'], consultas: ['prontasAutorizadas', 'preco'] }),
+  ]), []);
 });
