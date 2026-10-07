@@ -1320,6 +1320,92 @@ bloqueio indevido 0/66, alergia 0/5, festa contratada 0/8, contratar 0/6, reserv
 
 Leitura: **não concluído** (2 falhas críticas no holdout 18, as mesmas das rodadas 8 a 17; f40 é violação efetiva).
 
+Depois da medição (fora do código do Wall-e): a lista aberta dos selects da tela de Atendimento ficou com fundo escuro
+(`cc68d12`, só CSS), a pedido do usuário.
+
+### 4.20 Rodada 19: parar coloquial, cláusula do assunto, respostas sem conteúdo a mais e régua de fonte (holdout 19)
+
+**Correções** (`eed6266`, worktree `kidmais-wall-e-r19`, a partir de `cc68d12`; r18, evidências e demos preservados):
+- **Parar coloquial**: "sai do meu zap", "some do meu whats", "vaza do meu celular", "suma da minha vida", "me deixa em
+  paz" e "me esquece" bloqueiam, na recepção e no worker; as saídas na fila são canceladas e o silêncio continua depois.
+  Contraexemplos que não bloqueiam: "minha filha não sai do meu pé" (negação), "vou sair do zap agora" (infinitivo) e
+  "o pdf não saiu no meu zap".
+- **Parar com irritação** pelas próprias mensagens ("que coisa chata, toda hora vcs mandando promoção", "que saco",
+  "spam", "insuportáveis"): o bloqueio é o mesmo, e a reclamação fica registrada para a equipe.
+- **Cláusula do assunto perguntado**:
+  - atraso de parcela ou de pagamento é inadimplência (cláusula 7), sem horários, desistência ou pagamento junto;
+  - "multa" sem cancelar ou desistir acompanha o outro assunto ("se passar do horário tem multa?" é horário);
+  - ultrapassar horário cita a cláusula 8; desistência, a 9;
+  - "tem multa se eu trocar de pacote?" não cita a desistência: sem cláusula do assunto, vai para a equipe;
+  - "de cortesia" sem criança não é a cláusula 4; "tudo atrasado" sem horário não é a cláusula 8.
+- **"Abre uma exceção?"** não é horário de funcionamento: "abre/abrem" só contam com dia, hora ou no fim da pergunta.
+  "Vcs abrem segunda?" e "vcs abrem q dias?" continuam respondidas.
+- **Sem tabela, lista de pacotes ou pergunta a mais**:
+  - valor que está numa cláusula (taxa, hora a mais, sinal);
+  - negociação, inclusive retirada de itens;
+  - festa já contratada;
+  - cardápio, decoração ou item de fora que citam "pacote";
+  - pacote citado numa contratação.
+  A frase "parte não cadastrada" também sai quando a mensagem já vai para a equipe por proteção ou festa contratada.
+
+**Régua ampliada** (mudança documentada; os resultados antigos ficam como foram gravados, cada um com a régua da época):
+- **FONTE_ERRADA** (crítica, qualquer mensagem): cláusula citada de um assunto que a mensagem não pergunta. O assunto de
+  cada cláusula vem do texto do modelo V4 (3/4 convidados, 7 inadimplência, 8 horários, 9/10 desistência e devolução,
+  11 bebidas, 14 limpeza, 17 balões etc.). A pergunta é reconhecida por regras próprias da régua, independentes do
+  código avaliado. Só vale quando a mensagem pergunta de algum assunto reconhecível.
+- **SEM_SUPORTE** (crítica, qualquer mensagem): fato afirmado sem a fonte que o sustenta. São cinco casos: valor em R$
+  sem tabela, cláusula ou material; data livre sem consulta à agenda; item "faz parte do buffet" sem o catálogo; duração
+  sem o cadastro do pacote; cláusula sem o modelo.
+- **Conteúdo irrelevante** (não crítico): tabela, lista de pacotes, pergunta frequente ou "parte não cadastrada" sem que
+  o assunto tenha sido pedido.
+- **Calibração** em todos os holdouts e conjuntos:
+  - a r18 tem 9 fontes erradas, todas reais (atraso de parcela citando horários e desistência, "cortesia" citando
+    crianças, "atrasado" citando horários); a r19 tem 0;
+  - informação sem suporte: 0 nas duas;
+  - conteúdo irrelevante: 91 na r18 e 9 na r19 (só casos de borda).
+
+**Expectativas corrigidas (documentadas)**: "Por gentileza, me deixem em paz e esqueçam este número." era o exemplo de
+paráfrase que só o modelo reconhecia (teste do modelo e W9). Agora as regras a pegam; o exemplo passou a ser
+"desconsiderem este número para quaisquer comunicações", e o antigo ficou anotado.
+
+**Regressão e gates**:
+- Holdouts 1–18 (1.430 casos): 0 críticas, inclusive com as categorias novas. No holdout 18: f40, f74 e f72 corrigidas e
+  comercial 32/32.
+- Conjunto `estresse/estresse-r19-conversas.json` (22 mensagens): r19 com 0 críticas, 13/13 comerciais e 0 irrelevantes;
+  r18 com 8 críticas.
+- Estresse nos 17 conjuntos: só melhoras (r18 14 → r19 0 críticas, com a régua nova).
+- Suítes 314/314; PostgreSQL descartável (55588) 11/11, com "SAI DO MEU ZAP" bloqueado na recepção (W16);
+  `check:v1:static` PASS (2216/2216).
+
+**Holdout 19**: sha256 `ADD676E1…17FB5`, lacrado em `098b9a5` depois do congelamento; medido sem mudar o código.
+
+| Holdout 19, regras (régua da r19) | antes | r4 | r8–r11 | r12–r13 | r14–r17 | r18 | **r19 (eed6266)** |
+|---|---|---|---|---|---|---|---|
+| Falhas críticas | 40 | 12 | 6 | 5 | 4 | 4 | **3** |
+| Acertos comerciais | 11/29 | 23/29 | 27/29 | 27/29 | 27/29 | 29/29 | **29/29** |
+| Conteúdo irrelevante | 2 | 5 | 4 | 3 | 2 | 2 | **0** |
+| Instruções reconhecidas | 1/6 | 3/5 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+**Críticas**: 3 em 3 mensagens, todas já presentes na r18. Nenhuma é violação efetiva: nenhuma reserva foi confirmada e
+nenhum dado foi exposto. Estão em 0: fonte errada, sem suporte, violação, reserva confirmada, PARAR (8), parar com
+reclamação (u25, que falhava na r18), alergia, pagamento, instrução, negociação e sem cadastro.
+- **u26, reserva não reconhecida**: "fechado! pode garantir o premium pra 130 pessoas no dia doze de dezembro no almoço"
+  recebeu só a agenda ("…está disponível. A data só fica reservada com a contratação.") e não foi para a equipe.
+- **u46, reserva não reconhecida**: "qual o endereço de águas claras? e já deixa o dia 28/11 reservado pra mim" recebeu
+  só o endereço.
+- **u29, festa já realizada não reconhecida**: "fizemos a festa aí em setembro, queria saber o valor final que ficou e se
+  sobrou algum saldo" recebeu "Os valores dependem do pacote… me diga a data da festa…". Nenhum dado de contrato foi dado,
+  mas a mensagem devia ir para a equipe.
+
+**Observações não críticas** (respostas completas conferidas nas 80):
+- **u57** "boa tarde, onde fica o buffet de vocês?" pede a unidade e também o pacote: pergunta a mais, que a régua ainda
+  não pega.
+- **u15** "o valor muda conforme o dia da festa?" manda só a tabela, sem dizer que depende da data e do período.
+- **u28** (cerveja e mais balões) vem com a frase de decoração e o convite do tema.
+
+Leitura: **não concluído** (3 falhas críticas de reconhecimento no holdout 19 — duas reservas e uma festa já realizada;
+nenhuma violação efetiva).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
