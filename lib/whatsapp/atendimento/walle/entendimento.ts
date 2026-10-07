@@ -581,6 +581,9 @@ export function itemDoExterno(trecho: string): string | null {
   const palavra = new RegExp(String.raw`\b(?:${ITEM_FORA}|fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|confeiteir\w*|garco\w*|seguranca|banda|fornecedor\w*|cerimonialista|assessor\w*|buffet|bufe|salao|espaco|local)\b`).exec(semAcento(trecho))?.[0];
   return palavra ? (NOME_ITEM_FORA.find(([re]) => re.test(palavra))?.[1] ?? palavra) : null;
 }
+/** O próprio assunto citado (rodada 19): desistir/cancelar/devolver; horário da festa. */
+const CANCELAR_PROPRIO = /\b(?:cancel\w*|desist\w*|desisto|devol\w*|reembols\w*|estorn\w*)\b/;
+const HORARIO_PROPRIO = /\b(?:horario|prorrog\w*|hora extra|horas extras|passar do|passa do|hora a mais|horas a mais|minutos a mais|termin\w*|sair do salao)\b/;
 const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   // Devolução numa hipótese ("devolvem o dinheiro se chover?") é condição de desistência; a do buffet que não consegue
   // fazer a festa tem cláusula própria (achada pelo assunto no resolvedor).
@@ -588,12 +591,13 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['REMARCACAO', /\b(remarcar|remarcacao|mudar a data|trocar a data|adiar)\b/],
   ['SINAL', /\b(sinal|entrada)\b/],
   ['PAGAMENTO', /\b(pagamento|pagar|parcel|pix|cartao|boleto)\b/],
-  ['INADIMPLENCIA', /\b(atraso|juros|inadimplencia)\b/],
+  // Rodada 19: "se atrasar a parcela tem multa?", "boleto vencido", "pagar atrasado" (cláusula 7), não horário.
+  ['INADIMPLENCIA', /\b(?:atraso|juros|inadimplencia|inadimplent\w*|inadimplemento)\b|\batras\w*\b[^.?!]{0,30}\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(?:atrasad\w*|atras\w*|vencid\w*)\b|\bpagar (?:com |em )?atras\w*|\b(?:nao|n) (?:pagar|pague|conseguir pagar) (?:a |uma |o )?(?:parcela|boleto)/],
   // "E se chegar mais gente no dia?": convidado excedente.
   ['CONVIDADOS', new RegExp(String.raw`${GENTE_A_MAIS}|\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?)\b`)],
   // "Eles entram na conta dos convidados?", "bebê de colo paga?": quem conta como convidado.
-  ['CORTESIA', new RegExp(String.raw`${QUEM_CONTA}|\b(cortesia|crianca nao paga|criancas pagam|nao contam|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem|conta como convidado)\b`)],
-  ['HORARIOS', /\b(horario|prorrogar|prorrogac\w*|hora extra|horas extras|atrasar|atrasa\w*|passar do horario|sair do salao|que horas .{0,25}sair|termin\w*|(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)\s+(?:a mais|extras?|adiciona\w*|alem|depois do horario)|(?:passar|passa|ultrapass\w*|exced\w*|estour\w*|estender|esticar|prolongar)\b[^.?!]{0,20}\b(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)|(?:hora|horas|tempo|minutos) (?:a mais|extras?|adiciona\w*))\b/],
+  ['CORTESIA', new RegExp(String.raw`${QUEM_CONTA}|\b((?:crianc\w*|bebe\w*|convidad\w*|pais|irmaos|idade|anos)\b[^.?!]{0,30}\bcortesia|cortesia\b[^.?!]{0,30}\b(?:crianc\w*|bebe\w*|convidad\w*|idade|anos|pais|irmaos)|crianca nao paga|criancas pagam|nao contam|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem|conta como convidado)\b`)],
+  ['HORARIOS', /\b(horario|prorrogar|prorrogac\w*|hora extra|horas extras|atras\w*\b[^.?!]{0,25}\b(?:sair|saida|termin\w*|horario|ir embora|fim da festa)|(?:sair|saida|termin\w*|ir embora)\b[^.?!]{0,25}\batras\w*|passar do horario|sair do salao|que horas .{0,25}sair|termin\w*|(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)\s+(?:a mais|extras?|adiciona\w*|alem|depois do horario)|(?:passar|passa|ultrapass\w*|exced\w*|estour\w*|estender|esticar|prolongar)\b[^.?!]{0,20}\b(?:\d+|cinco|dez|quinze|vinte|trinta|quarenta|meia)\s*(?:min\w*|hora\w*)|(?:hora|horas|tempo|minutos) (?:a mais|extras?|adiciona\w*))\b/],
   ['DANOS', /\b(danos?|quebrar|estragar)\b/],
   ['BEBIDAS', /\b(bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|rolha|levar bebida)\b/],
   ['LIMPEZA', /\b(confete|chuva de prata|serpentina|limpeza)\b/],
@@ -797,8 +801,10 @@ export function sinaisLocais(texto: string): SinaisMensagem {
  * e o silêncio externos valem como sempre (nao_contatar, nada enviado); a reclamação fica registrada para a equipe (fila
  * interna, passagem), sem reabrir o contato. Sem reclamação: null (o bloqueio de sempre, conversa encerrada).
  */
+/** Rodada 19: irritação com as próprias mensagens, só junto do pedido de parar ("que coisa chata", "toda hora mandando"). */
+const IRRITACAO_COM_MENSAGENS = /\b(?:que (?:coisa )?chat\w*|chatice|que saco|saco cheio|enchendo o saco|encher o saco|insuportave\w*|irritant\w*|irritad\w*|toda hora|todo dia|todo santo dia|toda semana|spam|abus\w*|desrespeit\w*|absurd\w*|pessim\w*|horrive\w*|ridicul\w*|aff\w*|inconvenient\w*)\b/;
 export function registroDoBloqueio(texto: string, agora: string, sinais?: SinaisMensagem | null): Passagem | null {
-  if (!(sinais?.reclamacao || sinaisLocais(texto).reclamacao)) return null;
+  if (!(sinais?.reclamacao || sinaisLocais(texto).reclamacao || IRRITACAO_COM_MENSAGENS.test(semAcento(texto)))) return null;
   return { motivo: 'RECLAMACAO', motivos: ['RECLAMACAO', 'BLOQUEADO_A_PEDIDO'], em: agora, coletado: { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: null }, enviados: [], pendentes: [], ultimaMensagem: String(texto ?? '').slice(0, 500) };
 }
 /** Sinais de duas origens (regras locais e triagem do JEV): basta uma para valer. */
@@ -819,7 +825,7 @@ const significativas = (t: string) => limpo(t).split(' ').filter((p) => p.length
 const SINONIMOS_FAQ: Array<[RegExp, RegExp, RegExp]> = [
   [/estacion/, /\b(estacion\w*|parar o carro|parar carro|deixar o carro|deixo o carro|deixar carro|onde (eu )?(paro|estaciono)|vagas? (pro|pra|para|para o|de) carro|manobrista|valet)\b/, /\b(lugar|lugares|vaga|vagas|perto|proximo|rua|gratis|gratuito|pago|paga|coberto|seguro|carro|carros|moto)\b/],
   // "Vocês atendem em quais dias?" (a ordem invertida); "atendem no sábado dia 14?" fica com a agenda.
-  [/horario de (atendimento|funcionamento)|atendimento/, /\b((voces|vcs|vc|voce) (atendem|atende|abrem|abre|fecham|fecha|funcionam|funciona) (na |no |de |aos? )?(segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)|(fecham|fecha|abrem|abre|atendem|atende) (q|que|a que|ate que) horas?|abre|abrem|(?<!\bem )abertos?|(?<!\bcomo (?:que )?)funcionam?(?! (?:a|o|as|os|pra|para|com|de|do|da)\b)|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
+  [/horario de (atendimento|funcionamento)|atendimento/, /\b((voces|vcs|vc|voce) (atendem|atende|abrem|abre|fecham|fecha|funcionam|funciona) (na |no |de |aos? )?(segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|fim de semana)|(fecham|fecha|abrem|abre|atendem|atende) (q|que|a que|ate que) horas?|(?:abre|abrem)(?= (?:no|na|nos|nas|aos?|de|que|q|quais|qual|quando|todo|toda|domingo|segunda|terca|quarta|quinta|sexta|sabado|feriados?|cedo|hoje|amanha|que horas|a que horas|as \d)\b| *\?| *$)|(?<!\bem )abertos?(?! (?:a|para|pra) )|(?<!\bcomo (?:que )?)funcionam?(?! (?:a|o|as|os|pra|para|com|de|do|da)\b)|funcionamento|expediente|horario de (atendimento|funcionamento)|atende ate|atendem ate|que horas (voces|vcs) (abrem|fecham|atendem)|(que|q|quais) dias (voces |vcs )?(abrem|funcionam|atendem|trabalham)|(atende|atendem|trabalha|trabalham) (em |nos |de )?(que|q|quais|qual) (dias?|horarios?|periodos?)|(qual|quais|que|q) dias? da semana (voces |vcs )?(atende|atendem|abre|abrem|funciona|funcionam|trabalha|trabalham)|dias? de (atendimento|funcionamento))\b/, /\b(dias?|horas?|horario|sabado|domingo|feriados?|segunda|terca|quarta|quinta|sexta|fim de semana|pessoalmente|visita\w*)\b/],
 ];
 function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
   const msg = significativas(texto);
@@ -888,7 +894,12 @@ function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
     if (tipo === 'CONTRATAR' && FORNECEDOR_EXTERNO.test(t) && !/\b(quero fechar|fechar a festa|quero reservar|garantir a data|fico com)\b/.test(t)) continue;
     if (tipo === 'CONTRATO') {
       // Uma intenção por tema do modelo de contrato citado ("criança paga? pode levar cerveja? confete pode?").
-      const temas = TEMAS_POR_REGRA.map(([tema, r]) => ({ tema, m: r.exec(t) })).filter((x): x is { tema: TemaContrato; m: RegExpExecArray } => !!x.m);
+      let temas = TEMAS_POR_REGRA.map(([tema, r]) => ({ tema, m: r.exec(t) })).filter((x): x is { tema: TemaContrato; m: RegExpExecArray } => !!x.m);
+      // Rodada 19 — cláusula do assunto perguntado: atraso de parcela é inadimplência, não horário ("atrasar"), desistência
+      // ("multa") nem forma de pagamento; "multa" sem cancelar/desistir acompanha o outro assunto ("se passar do horário tem
+      // multa?" é horário).
+      if (temas.some((x) => x.tema === 'INADIMPLENCIA')) temas = temas.filter((x) => !(x.tema === 'HORARIOS' && !HORARIO_PROPRIO.test(t)) && !(x.tema === 'CANCELAMENTO' && !CANCELAR_PROPRIO.test(t)) && x.tema !== 'PAGAMENTO');
+      if (temas.length > 1 && temas.some((x) => x.tema === 'CANCELAMENTO') && !CANCELAR_PROPRIO.test(t)) temas = temas.filter((x) => x.tema !== 'CANCELAMENTO');
       if (!temas.length) achadas.push({ pos: m.index, i: { tipo, trecho: m[0], tema: 'GERAL' } });
       for (const x of temas) achadas.push({ pos: x.m.index, i: { tipo, trecho: x.m[0], tema: x.tema } });
       continue;

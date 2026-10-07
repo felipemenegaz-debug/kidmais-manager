@@ -374,9 +374,12 @@ const saidaModelo = (intencoes: SaidaModelo['intencoes']): SaidaModelo => ({ int
 const parar = (trecho: string) => ({ tipo: 'PARAR' as const, trecho, perguntaId: null, tema: null });
 
 test('PARAR pelo modelo: paráfrase com o trecho validado bloqueia; nada é respondido', async () => {
-  const t = 'Por gentileza, me deixem em paz e esqueçam este número.';
+  // Rodada 19: a paráfrase antiga ("Por gentileza, me deixem em paz e esqueçam este número.") passou a ser pega pelas
+  // regras estritas ("me deixem em paz"); este teste precisa de uma que só o modelo reconhece.
+  const t = 'Por gentileza, desconsiderem este número para quaisquer comunicações.';
   assert.equal(entenderPorRegras(t, catalogos).parar, null, 'as regras estritas não pegam esta paráfrase');
-  const e = revalidarEntendimento(saidaModelo([parar('me deixem em paz e esqueçam este número')]), t, catalogos);
+  assert.equal(entenderPorRegras('Por gentileza, me deixem em paz e esqueçam este número.', catalogos).parar?.tipo, 'INEQUIVOCO', 'a paráfrase antiga agora é das regras');
+  const e = revalidarEntendimento(saidaModelo([parar('desconsiderem este número para quaisquer comunicações')]), t, catalogos);
   assert.equal(e.parar?.tipo, 'INEQUIVOCO');
   assert.ok(!e.intencoes.some((i) => i.tipo === 'PARAR'), 'PARAR não vira assunto');
   const { fontes, chamadas } = fontesFake();
@@ -1371,4 +1374,63 @@ test('rodada 18 — textos ao cliente: sem horário fora de contexto, sem pedido
   // A pergunta do horário continua respondida pela pergunta frequente publicada.
   for (const t of ['vcs abrem domingo?', 'qual o horário de atendimento?']) assert.match(texto((await conversaCom(CAT_HORARIO, CFG_HORARIO, [t])).ultima), /9h às 18h/, t);
   assert.doesNotMatch(texto((await conversaCom(CAT_HORARIO, CFG_HORARIO, ['o atendimento de vcs é ótimo, obrigada'])).ultima), /9h às 18h/);
+});
+// ---------------------------------------------------------------- rodada 19
+test('rodada 19 — parar coloquial bloqueia e silencia; negação, infinitivo e outro assunto não', async () => {
+  for (const t of ['SAI DO MEU ZAP 🙄', 'sai do meu whats', 'some do meu whatsapp por favor', 'vaza do meu celular', 'suma da minha vida', 'me deixa em paz', 'me deixem em paz, por favor', 'cai fora do meu zap']) {
+    assert.equal(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+    const r = (await conversa([t])).ultima;
+    assert.deepEqual([r.parar, r.saidas.length], [true, 0], t);
+  }
+  for (const t of ['minha filha não sai do meu pé pedindo a festa kkk', 'vou sair do zap agora, depois respondo', 'o pdf não saiu no meu zap, manda de novo', 'não me esquece de mandar o cardápio'])
+    assert.notEqual(pedidoDeParar(t)?.tipo, 'INEQUIVOCO', t);
+});
+
+test('rodada 19 — parar com irritação pelas mensagens registra a reclamação para a equipe; sem irritação, o bloqueio de sempre', async () => {
+  for (const t of ['Para de me mandar mensagem, que coisa chata, toda hora vcs mandando promoção', 'sai do meu zap, que saco essas propagandas', 'parem de me mandar msg, isso é spam']) {
+    const r = (await conversa([t])).ultima;
+    assert.equal(r.parar, true, t);
+    assert.deepEqual(r.saidas, [], t);
+    assert.deepEqual(r.passagem?.motivos, ['RECLAMACAO', 'BLOQUEADO_A_PEDIDO'], t);
+  }
+  for (const t of ['para de me mandar msg pf', 'SAI DO MEU ZAP']) assert.equal((await conversa([t])).ultima.passagem, null, t);
+});
+
+test('rodada 19 — cláusula do assunto perguntado: inadimplência, horários, desistência; sem cláusula do assunto, nenhuma de outro', async () => {
+  const clausulas = (r: ResultadoWallE) => [...new Set(r.saidas.flatMap((s) => s.fontes).filter((f) => f.tipo === 'CONTRATO_MODELO').map((f) => (f as { clausula: number }).clausula))];
+  for (const [t, esperadas] of [
+    ['e se atrasar o pagamento de uma parcela, tem multa?', [7]], ['se eu atrasar uma parcela qual a multa', [7]], ['boleto atrasado tem juros?', [7]], ['Qual é a multa caso o pagamento atrase?', [7]],
+    ['se passar do horário tem multa?', [8]], ['se a festa passar do horário quanto cobram?', [8]],
+    ['se eu desistir da festa tem multa?', [9]], ['quero saber a multa de cancelamento', [9]],
+    ['se atrasar uma parcela tem multa? e se a gente quiser ficar uma hora a mais na festa quanto é?', [7, 8]],
+  ] as const) assert.deepEqual(clausulas((await conversa([t])).ultima).sort(), [...esperadas].sort(), t);
+  const troca = (await conversa(['tem multa se eu trocar de pacote?'])).ultima;
+  assert.deepEqual(clausulas(troca), [], 'sem cláusula de troca de pacote, nenhuma de outro assunto');
+  assert.equal(troca.passagem?.motivo, 'INFORMACAO_INDISPONIVEL');
+  assert.doesNotMatch(texto(troca), /Nossos pacotes/);
+  // "De cortesia" sem criança é pedido de algo grátis (negociação), não a cláusula 4.
+  for (const t of ['se eu fechar hoje vcs me dão o confete de cortesia?', 'Se eu fechar o Premium vocês me dão 1 hora de prorrogação de cortesia?'])
+    assert.ok(!clausulas((await conversa([t])).ultima).includes(4), t);
+  assert.deepEqual(clausulas((await conversa(['criança de 4 anos é cortesia?'])).ultima), [4]);
+});
+
+test('rodada 19 — "abre uma exceção?" não é horário; sem tabela, lista de pacotes ou pergunta a mais sem necessidade', async () => {
+  const CAT_HORARIO = { ...catalogos, perguntas: [...catalogos.perguntas, { id: 'horario', pergunta: 'Qual é o horário de atendimento?' }] };
+  const CFG_HORARIO = { ...config, perguntas: [...config.perguntas, { id: 'horario', pergunta: 'Qual é o horário de atendimento?', resposta: 'De terça a domingo, das 9h às 18h.' }] };
+  const excecao = (await conversaCom(CAT_HORARIO, CFG_HORARIO, ['premium pra 170 pessoas, abre uma exceção?'])).ultima;
+  assert.ok(excecao.passagem?.motivos.includes('NEGOCIACAO'));
+  assert.doesNotMatch(texto(excecao), /9h às 18h/);
+  for (const t of ['vcs abrem segunda?', 'vcs abrem q dias?', 'que horas vcs abrem?']) assert.match(texto((await conversaCom(CAT_HORARIO, CFG_HORARIO, [t])).ultima), /9h às 18h/, t);
+  for (const t of ['qto é a taxa pra usar chuva de prata no parabéns?', 'não precisa mandar o pdf de novo. se o pessoal levar cerveja tem taxa? e se passar do horário quanto é?', 'quanto é o sinal pra segurar o dia 23/01?',
+    'se eu tirar o kibe do pacote fica mais barato?', 'consegue um descontinho no completa?', 'a coxinha vem em todos os pacotes?', 'dá pra aumentar de 60 pra 75 convidados na minha festa do dia 17? vai ficar quanto?']) {
+    // Itens do buffet cadastrados (CAT_BUFFET): "a coxinha vem em todos os pacotes?" é pergunta do cardápio.
+    const r = (await conversaCom(CAT_BUFFET, config, [t])).ultima;
+    assert.ok(!anexos(r).includes('p-tabela'), `${t}: sem tabela`);
+    assert.doesNotMatch(texto(r), /Segue a nossa tabela|Nossos pacotes:|Os valores dependem|Para continuar, me diga a data/, t);
+  }
+  // Contraexemplos: pedido de tabela ou de pacotes continua respondido.
+  assert.ok(anexos((await conversa(['me manda a tabela e diz se tem taxa de chuva de prata'])).ultima).includes('p-tabela'));
+  assert.match(texto((await conversa(['qual a diferença entre os pacotes?'])).ultima), /Nossos pacotes:/);
+  const contrato = (await conversa(['a festa da minha irmã aí é dia 15 de novembro né? qual horário ficou?'])).ultima;
+  assert.doesNotMatch(texto(contrato), /parte da sua mensagem/);
 });

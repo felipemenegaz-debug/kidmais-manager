@@ -531,6 +531,9 @@ async function externo(e: Estado, i: Intencao, intencoes: Intencao[]) {
 }
 async function contrato(e: Estado, intencao: Intencao) {
   const tema = intencao.tema ?? 'GERAL';
+  // Rodada 19: "tem multa se eu trocar de pacote?" — "multa" com outra mudança e sem desistir/cancelar/remarcar não é a
+  // cláusula de desistência. Sem cláusula do assunto no modelo, nenhuma de outro assunto é citada: a equipe responde.
+  if (tema === 'CANCELAMENTO' && MULTA_SEM_CLAUSULA(e.texto)) { dizer(e, 'Não encontrei essa condição no modelo de contrato cadastrado.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); contratoPorAssunto(e); return; }
   if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); contratoPorAssunto(e); return; }
   if (tema === 'GERAL') { if (!contratoPorAssunto(e)) dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
@@ -629,6 +632,14 @@ async function contratar(e: Estado) {
 }
 
 const PRIORIDADE_PERGUNTA: CampoPendente[] = ['unidade', 'data', 'turno', 'convidados', 'pacote', 'tema'];
+/** "Multa" por uma mudança sem cláusula própria (trocar/mudar/diminuir pacote, cardápio, tema, unidade, convidados). */
+const MULTA_SEM_CLAUSULA = (texto: string) => { const t = semAcento(texto); return !/\b(?:cancel\w*|desist\w*|desisto|devol\w*|reembols\w*|estorn\w*|remarc\w*|adiar|(?:mudar|trocar|alterar) (?:a |de )?(?:data|dia|horario))\b/.test(t) && /\b(?:troc\w*|mud\w*|alter\w*|diminu\w*|reduz\w*)\b[^.?!]{0,25}\b(?:pacote|cardapio|tema|unidade|convidados|decoracao|buffet)\b/.test(t); };
+/** Pedido explícito de tabela ou orçamento da festa (rodada 19). */
+const PEDE_TABELA = /\b(?:tabela|orcamento|pacotes?|valor(?:es)? da festa|preco da festa|quanto (?:custa|fica|sai) a festa)\b/;
+/** Pergunta sobre os pacotes em si (rodada 19): diferença, capacidade, duração, qual escolher. */
+const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w*|duracao|quantas pessoas|quantos convidados|capacidade|qual pacote|quais pacotes|quais os pacotes|que pacotes|melhor pacote|pacote (?:ideal|indicado)|(?:tem|tenho|ter) quantos pacotes)\b/;
+/** Pedido explícito de tabela ou orçamento (rodada 19). */
+const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Abre a coleta para a contratação; sai só junto das perguntas (com a passagem para a equipe, não há o que pedir). */
 const COLETA = 'Que bom! Para adiantar a contratação com a equipe, preciso de poucos dados.';
 /** Abre as perguntas do valor exato; como a COLETA, sai só junto das perguntas. */
@@ -734,7 +745,28 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (pendente && !(pendente.opcional && !soDado) && !intencoes.some((i) => i.tipo === pendente.para) && !faltando(pendente.campos).length && !['HUMANO', 'OUTRO', 'SAUDACAO'].includes(pendente.para)) intencoes = [...intencoes, { tipo: pendente.para, trecho: '' }];
   // Festa já contratada (dele ou de outra pessoa): nunca consulta agenda nem trata como contratação nova — "disponível"
   // não pode soar como confirmação de uma reserva.
-  if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => i.tipo !== 'DISPONIBILIDADE' && i.tipo !== 'CONTRATAR');
+  // Rodada 19: nem tabela, valor ou lista de pacotes para a festa já contratada ("aumentar pra 75 na minha festa, vai ficar
+  // quanto?"): o valor é do contrato, a equipe responde.
+  if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => !['DISPONIBILIDADE', 'CONTRATAR', 'PRECOS', 'PACOTES'].includes(i.tipo));
+  // Rodada 19: "qto é a taxa da chuva de prata?", "se passar do horário quanto é?": o valor está na cláusula do assunto —
+  // não é pedido de tabela nem de orçamento (sem pacote, data ou convidados citados).
+  if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema && !['GERAL', 'PAGAMENTO'].includes(i.tema)) && intencoes.some((i) => i.tipo === 'PRECOS') && !ent.pacotes.length && !ent.data && !ent.convidados && !PEDE_TABELA.test(semAcento(entrada.texto)))
+    intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS');
+  // Sinal ("quanto é o sinal pra segurar o dia 23/01?"): o valor do sinal não está na tabela, mesmo com data citada.
+  if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'SINAL') && !TABELA_EXPLICITA.test(semAcento(entrada.texto))) intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS');
+  // Rodada 19: negociação ("se eu tirar o kibe abaixa o preço?", "faz um descontinho?") vai para a equipe sem a tabela nem
+  // a lista de pacotes, salvo pedido explícito de tabela ou orçamento.
+  if (intencoes.some((i) => i.tipo === 'NEGOCIACAO') && !TABELA_EXPLICITA.test(semAcento(entrada.texto))) intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS' && i.tipo !== 'PACOTES');
+  // Retirar item para pagar menos ("se eu tirar o kibe fica mais barato?"): o item citado não é pergunta do cardápio.
+  if (intencoes.some((i) => i.tipo === 'NEGOCIACAO') && /\b(?:tir\w*|remov\w*|retir\w*|sem (?:o|a|os|as)|deix\w* (?:so|apenas))\b/.test(semAcento(entrada.texto))) intencoes = intencoes.filter((i) => i.tipo !== 'CARDAPIO');
+  // Rodada 19: "a coxinha vem em todos os pacotes?", "a decoração já vem no pacote?": o assunto é o cardápio/decoração/item
+  // de fora; a lista de pacotes só entra quando a pergunta é sobre os pacotes (capacidade, duração, diferença).
+  if (intencoes.some((i) => ['CARDAPIO', 'DECORACAO', 'EXTERNO'].includes(i.tipo)) && intencoes.some((i) => i.tipo === 'PACOTES') && !ATRIBUTO_DE_PACOTE.test(semAcento(entrada.texto))) intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
+  // Rodada 19: na contratação, o pacote citado ("quero fechar o completa pro dia 30") é dado, não pergunta sobre pacotes.
+  if (intencoes.some((i) => i.tipo === 'CONTRATAR') && intencoes.some((i) => i.tipo === 'PACOTES') && !ATRIBUTO_DE_PACOTE.test(semAcento(entrada.texto)))
+    intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
+  // Multa por troca de pacote (sem cláusula): a equipe responde; a lista de pacotes não é o que foi perguntado.
+  if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'CANCELAMENTO') && MULTA_SEM_CLAUSULA(entrada.texto)) intencoes = intencoes.filter((i) => i.tipo !== 'PACOTES');
   // Exceção paga (acima): só ela responde; dentro da faixa, "pago o excedente" segue a cláusula do contrato.
   if (excecaoPaga) intencoes = intencoes.filter((i) => i.tipo === 'SAUDACAO' || i.tipo === 'CONTRATO_PROPRIO');
   // Rodada 17 — prioridade das proteções sobre o comercial:
@@ -774,7 +806,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   }
 
   // Pergunta que nenhuma fonte responde ("tem wi-fi?"): respondido o resto, a equipe responde essa parte.
-  if (entendimento.semFonte?.length) { dizer(e, entendimento.semFonte.length > 1 ? 'Algumas perguntas da sua mensagem eu não tenho cadastradas para responder por aqui.' : 'Uma parte da sua mensagem eu não tenho cadastrada para responder por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); }
+  // Rodada 19: com a festa já contratada, a equipe responde a mensagem inteira (sem a frase de "parte não cadastrada").
+  // Rodada 19: idem quando a mensagem já vai para a equipe por alergia, reclamação, pedido de pessoa, pagamento ou
+  // negociação — a frase de "parte não cadastrada" só serve quando o resto foi respondido pelo Wall-e.
+  if (entendimento.semFonte?.length && !intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO') && !e.encaminhar.some((m) => ['RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PEDIDO_CLIENTE', 'PAGAMENTO', 'NEGOCIACAO'].includes(m))) { dizer(e, entendimento.semFonte.length > 1 ? 'Algumas perguntas da sua mensagem eu não tenho cadastradas para responder por aqui.' : 'Uma parte da sua mensagem eu não tenho cadastrada para responder por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); }
 
   // A pergunta pendente volta UMA vez depois de outro assunto; ignorada de novo, sai (sem insistir a cada mensagem).
   // Convite opcional ("se quiser, me conte o tema") não volta.

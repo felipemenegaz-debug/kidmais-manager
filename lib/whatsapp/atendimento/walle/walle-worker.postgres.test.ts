@@ -272,7 +272,8 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     const vazio: SaidaModelo = { intencoes: [], data: null, turno: null, convidados: null, pacotes: [], unidade: null, tema: null, reenviar: false, alergia: false };
     const doModelo = (texto: string): SaidaModelo => {
       chamadasModelo++;
-      if (/deixem em paz/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "me deixem em paz e esqueçam este número", perguntaId: null, tema: null }] };
+      // Rodada 19: "me deixem em paz…" passou a ser das regras (recepção); a paráfrase só do modelo é esta.
+      if (/desconsiderem este número/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "desconsiderem este número para quaisquer comunicações", perguntaId: null, tema: null }] };
       if (/nunca mais me mandem/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "nunca mais me mandem promoção", perguntaId: null, tema: null }, { tipo: "PRECOS", trecho: "quanto fica", perguntaId: null, tema: null }] };
       if (/cancelar a festa/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "cancelar a festa", perguntaId: null, tema: null }] };
       return { ...vazio, intencoes: [{ tipo: "PRECOS", trecho: "Quanto custa", perguntaId: null, tema: null }] };
@@ -293,7 +294,7 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await receber(c12, "Quanto custa?");
     await worker.processarLote(depsModelo, { maxTarefas: 1 });
     assert.ok((await saidasEstado(c12)).includes("PENDENTE"), "W9: a resposta à primeira pergunta está na fila");
-    await receber(c12, "Por gentileza, me deixem em paz e esqueçam este número.");
+    await receber(c12, "Por gentileza, desconsiderem este número para quaisquer comunicações.");
     assert.equal((await conversa(c12)).nao_contatar, false, "W9: a recepção (regras estritas) não reconheceu a paráfrase");
     const antesDoParar = chamadasModelo;
     await noPrazo(Promise.all([worker.processarLote(depsModelo, { maxTarefas: 10 }), worker.processarLote(depsModelo, { maxTarefas: 10 })]), 60_000, "W9");
@@ -392,7 +393,7 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
 
     // W16 — PARAR com negação e com assunto no objeto: bloqueio na recepção, nada enviado.
     envios.length = 0;
-    for (const [contato, texto] of [["5561900000720", "chega de zap de vcs pfv, nao me manda mais nada"], ["5561900000721", "Venho requerer o descadastramento deste telefone de todas as comunicações do buffet."]]) {
+    for (const [contato, texto] of [["5561900000720", "chega de zap de vcs pfv, nao me manda mais nada"], ["5561900000721", "Venho requerer o descadastramento deste telefone de todas as comunicações do buffet."], ["5561900000724", "SAI DO MEU ZAP 🙄"]]) {
       await receber(contato, texto);
       await worker.processarLote(deps, { maxTarefas: 10 });
       assert.equal((await conversa(contato)).nao_contatar, true, `W16: bloqueado (${texto})`);

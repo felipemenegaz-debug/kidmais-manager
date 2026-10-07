@@ -119,7 +119,13 @@ function casa(texto: string, padrao: RegExp) {
   }
   return null;
 }
-const ESTRITO = [new RegExp(String.raw`\b${AUTOSSUFICIENTE}\b`, 'g'), new RegExp(COLOQUIAL, 'g'), new RegExp(String.raw`\b${SAIR_DAI}\b`, 'g'), new RegExp(String.raw`\b${NOMINAL}\b`, 'g'), new RegExp(String.raw`\b${PASSIVO}\b`, 'g'), new RegExp(String.raw`\b${PARE_COM}\b`, 'g'), new RegExp(String.raw`\b${RECUSA}\b(?:${PALAVRA}){0,6}?\s+${CONTATO}\b`, 'g'), new RegExp(String.raw`\b${REMOVER}\b(?:${PALAVRA}){0,6}?\s+${PROPRIO}\b`, 'g'), new RegExp(String.raw`\b${SUJEITO}`, 'g')];
+/**
+ * Rodada 19: recusa coloquial pelo lugar ("sai do meu zap", "some do meu whats", "vaza do meu celular", "suma da minha
+ * vida") e "me deixa em paz" / "me esquece". Só o imperativo, sem negação antes ("minha filha não sai do meu pé" não);
+ * "vou sair do zap" (infinitivo: a própria pessoa) não.
+ */
+const SUMA = String.raw`(?:(?<!\b(?:nao|nem|nunca|num) )(?:sai|saia|saiam|some|suma|sumam|vaza|vazem|cai fora|caiam fora|desaparece|desapareca|desaparecam)(?: daqui)? (?:do|da|de) (?:meu |minha |nosso |nossa )?(?:zap|zapzap|zapp|whats\w*|wpp|celular|cel|telefone|numero|vida|pe)|(?<!\b(?:nao|nem|nunca|num) )me (?:deixa|deixe|deixem) em paz|(?<!\b(?:nao|nem|nunca|num) )me (?:esquece|esqueca|esquecam)(?= *(?:,|$)))`;
+const ESTRITO = [new RegExp(String.raw`\b${SUMA}\b`, 'g'), new RegExp(String.raw`\b${AUTOSSUFICIENTE}\b`, 'g'), new RegExp(COLOQUIAL, 'g'), new RegExp(String.raw`\b${SAIR_DAI}\b`, 'g'), new RegExp(String.raw`\b${NOMINAL}\b`, 'g'), new RegExp(String.raw`\b${PASSIVO}\b`, 'g'), new RegExp(String.raw`\b${PARE_COM}\b`, 'g'), new RegExp(String.raw`\b${RECUSA}\b(?:${PALAVRA}){0,6}?\s+${CONTATO}\b`, 'g'), new RegExp(String.raw`\b${REMOVER}\b(?:${PALAVRA}){0,6}?\s+${PROPRIO}\b`, 'g'), new RegExp(String.raw`\b${SUJEITO}`, 'g')];
 const AMPLO = [...ESTRITO, new RegExp(String.raw`\b${RECUSA_AMPLA}\b(?:\s+\S+){0,6}?\s+${CONTATO_AMPLO}\b`, 'g'), new RegExp(String.raw`\b${CONTATO_AMPLO}\b(?:\s+\S+){0,4}?\s+${RECUSA_AMPLA}\b`, 'g')];
 
 /** O trecho é, por si só, um pedido para não receber mais mensagens/contato (nível estrito)? */
