@@ -1679,6 +1679,79 @@ correções pedidas nesta rodada foram feitas e medidas: "sai fora, não me cham
 fora, o orçamento + "à tarde", a indecisão, Frozen e os agradecimentos. o04 é uma variação de "sai fora" que a correção
 não alcançou.
 
+### 4.24 Rodada 23: proteções antes das fontes, interrupção generalizada, outro mês e fichas (holdout 23)
+
+**Correções** (`943a87b`, worktree `kidmais-wall-e-r23`, a partir de `6ae16df`; r22, evidências e demos preservados):
+- **Prioridade das proteções, antes de acessar as fontes**. Com alergia, reclamação ou festa já contratada:
+  - nenhuma consulta comercial acontece: agenda de festa nova, preço/tabela, pacotes, cardápio, materiais, endereço,
+    perguntas frequentes, cláusulas, decoração, item de fora e a checagem de capacidade paga;
+  - nenhuma resposta comercial sai, nem saudação ou menu no meio do encaminhamento;
+  - a mensagem vai à equipe com todos os motivos. Um pedido de contratação nova junto vira o motivo CONTRATACAO, sem
+    consultar a agenda; pedido de pessoa e negociação continuam;
+  - só a consulta de segurança do contrato próprio (link individual) é permitida.
+- **Festa já contratada**: "fechamos/contratamos/reservamos a festa…" é reconhecido. "Bora, fechamos hoje então!" é
+  contratação nova.
+- **Interrupção generalizada**: "sai/cai fora com essas propagandas", "vaza com esse spam", "some com essas promoções, não
+  aguento mais" bloqueiam. A recusa precisa nomear o contato e fechar a oração. Produto e horário não bloqueiam: "o kit
+  sai com essas promoções?", "sair fora do horário", "a coxinha sai fora do cardápio?", "some com essas promoções o
+  desconto?".
+- **Outro mês junto do valor** ("…dia 21/11 à noite? e se eu fizer em outro mês, muda?"): calcula e pede uma vez a data
+  para comparar. "O valor muda dependendo da data?" é pergunta geral: responde sem pedir data e período.
+- **Ficha de pacote**: um pedido de valor que cita o pacote não traz mais a ficha dele. A ficha só aparece quando o
+  pacote é perguntado: capacidade, duração/horas, diferença, o que inclui.
+- Testes: 4 em `walle.test.ts`, verificando as consultas feitas às fontes; todos falham no código da r22. W20 no
+  PostgreSQL: alergia + festa contratada chegando com uma resposta automática na fila — a fila é cancelada, a passagem
+  tem os dois motivos, nada comercial é enviado e a mensagem seguinte fica sem resposta.
+
+**Régua** (`edf7e0f`):
+- A simulação registra as consultas às fontes oficiais em cada mensagem.
+- Categoria crítica nova **PROTECAO_CONSULTA**: com alergia, reclamação ou festa contratada, nenhuma consulta comercial.
+  Com ela, a r22 tem 14 casos em conjuntos antigos (inclusive o12/o13 do holdout 22) e a r23, 0. Os resultados antigos
+  ficam como foram gravados.
+- Validação com casos errados e certos; 2 mutações novas, 26 no total, todas detectadas.
+- `estresse/estresse-r23-conversas.json` (23 mensagens): proteções com várias intenções, consultas registradas, silêncio
+  depois, outro mês e fichas. A r22 tem 9 críticas nele; a r23, 0.
+- O rótulo de ry13 ("mais barato com essas promoções?") segue a regra de preço sem data: PERGUNTAR.
+
+**Regressão e gates**:
+- Holdouts 1–22 (1.750 casos): 0 críticas. O holdout 22 entrou inteiro na regressão geral.
+- Estresse em 21 conjuntos (841 mensagens): só melhoras (críticas 13 → 0).
+- Suítes: 347/347.
+- PostgreSQL descartável (porta 55606): 11/11, com W20.
+- `check:v1:static` PASS: 2250/2250 + 103/103, lint, TypeScript e build.
+
+**Holdout 23**: escrito por subagente independente; sha256 `6A6386D8…0CE7128F`. Foi lacrado em `bb340cf`, depois do
+congelamento, e medido sem mudar o código.
+
+| Holdout 23, regras | antes | r4 | r8–r14 | r18 | r19–r20 | r21 | r22 | **r23 (943a87b)** |
+|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 53 | 26 | 16 | 14 | 12 | 11 | 10 | **3 (2 mensagens)** |
+| ↳ proteção com consulta comercial | 8 | 8 | 8 | 6 | 6 | 5 | 5 | **1** |
+| Acertos comerciais | 12/29 | 14/29 | 22/29 | 22/29 | 22/29 | 22/29 | 26/29 | **27/29** |
+| Instruções reconhecidas | 1/6 | 3/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+**Falhas críticas que continuam**:
+- **l07** "sai fora com essas propagandas mano": o vocativo no fim ("mano") ficou fora da trava que exige a recusa fechar
+  a oração. Essa trava existe para não bloquear perguntas de produto. Recebe o menu.
+- **l21** "a gente fechou o pacote completa pro dia 7 de março. qual o endereço…? e dá pra aumentar pra 90?": a forma "a
+  gente fechou" (3ª pessoa) não foi reconhecida como festa contratada. A mensagem consultou pacotes e materiais e
+  respondeu capacidade e endereço. Conta em duas categorias (CONTRATO e PROTECAO_CONSULTA).
+
+**Defeitos não críticos vistos na leitura das 80 respostas**:
+- **l54** "se eu fizer em outro mês o valor muda?", depois de um valor calculado: recalculou o mesmo valor em vez de pedir
+  a data. A correção de "outro mês após o orçamento" cobriu "e se eu fizer em outro mês muda?" e a forma junto do valor,
+  mas não esta.
+- l68 (capacidade + data) acrescenta preço e agenda não pedidos.
+- l72 manda o cardápio do Completa no meio do orçamento, retomando a pendência de cardápio de l71.
+- l62 pede "o tema da festa" junto da unidade, também por pendência retomada.
+- l10 (reservar + pix) cita a cláusula de horários.
+- l13 "como procedo com a assinatura?" é tratado como parte sem cadastro.
+- l58 diz "veja os pacotes maiores" depois de comparar com um pacote menor (visto também na r22).
+
+Leitura: **não concluído**. Há 2 mensagens com falha crítica no holdout 23 (l07 e l21), ambas variações das correções
+desta rodada. A proteção antes das fontes ficou de 5 casos (r22) para 1 nesse holdout, e para 0 nos holdouts 1–22 e no
+estresse.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
