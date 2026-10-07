@@ -27,7 +27,14 @@ export type TemaContrato = (typeof TEMAS_CONTRATO)[number];
  * `soModelo` (rodada 31): assunto que só a interpretação do modelo viu (as regras não confirmam). Pode ACRESCENTAR
  * proteção (passar à equipe), mas não define sozinho o motivo quando há um motivo mais específico confirmado (instrução).
  */
-export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null; continuacao?: boolean; soModelo?: boolean };
+/**
+ * Rodada 32: consulta comum reconhecida por critério POSITIVO e restrito no texto do cliente, que afasta um cuidado visto
+ * SÓ pelo modelo (política de combinação regras × modelo, docs §4.37): orçamento informado (não é proposta de desconto),
+ * visita marcada (não é festa contratada) e disponibilidade contada pela equipe (não é pedido para manter ou alterar
+ * condição). O resolvedor só afasta o cuidado com todos os sinais finais conferidos.
+ */
+export type CriterioConsultaComum = 'ORCAMENTO_INFORMADO' | 'VISITA_MARCADA' | 'DISPONIBILIDADE_ATRIBUIDA';
+export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null; continuacao?: boolean; soModelo?: boolean; consultaComum?: CriterioConsultaComum | null };
 /** Dados citados pelo cliente NESTA mensagem (o que já foi dito antes fica na memória). */
 export type Entidades = {
   data: string | null;            // AAAA-MM-DD
@@ -185,4 +192,4 @@ export type Passagem = {
  * `parar`: pedido inequívoco de parar — o worker bloqueia a conversa (definitivo), cancela as saídas na fila e não envia
  * nada. `silencio`: pedido ambíguo — nada é enviado e a conversa vai para a equipe (`passagem`), sem bloqueio.
  */
-export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null; parar?: boolean; silencio?: boolean };
+export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null; parar?: boolean; silencio?: boolean; cuidadosAfastados?: Array<{ tipo: TipoIntencao; criterio: CriterioConsultaComum }> };

@@ -2218,3 +2218,164 @@ test('rodada 31 — interpretação acrescenta proteção sem trocar o motivo; a
   for (const t of ['tenho três filhos e quero fazer o completa, dá pra fazer?', 'são uns cinquenta convidados, dá pra fazer o essencial?'])
     assert.ok(!(await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
 });
+
+// ---------------------------------------------------------------- rodada 32 (política de combinação regras × modelo)
+// As interpretações do modelo abaixo reproduzem as GRAVADAS na IA real de 07/10 (r31 × h32, execução muy6rqz2; r29 × h30,
+// execução muy6vc62): os tipos de intenção e as entidades de cada resultado; o trecho é o texto inteiro (o resultado não
+// grava o trecho), salvo onde o desvio dependia do trecho (aa27). Nenhuma rede.
+const naoAfasta = (r: ResultadoWallE, t: string) => { assert.equal(r.cuidadosAfastados, undefined, `${t}: nenhum cuidado afastado`); assert.ok(r.passagem, `${t}: continua com a equipe`); };
+test('rodada 32 — orçamento disponível × proposta de desconto: só o orçamento informado com pergunta de preço afasta a negociação vista só pelo modelo', async () => {
+  // Gravadas: h32 aa11 e h30 aa02 (NEGOCIACAO + PRECOS do modelo; regras só PRECOS).
+  const casos: Array<[string, Partial<SaidaModelo>]> = [
+    ['quanto sai o completa pra 90 pessoas no dia 12 de dezembro a noite? meu limite é uns 6 mil', { data: '2026-12-12', convidados: 90, turno: 'TURNO_2', pacotes: ['COMPLETA'] }],
+    ['quanto fica o completa pra 80 pessoas no dia 7/11 a noite? meu orçamento é uns 6 mil', { data: '2026-11-07', convidados: 80, turno: 'TURNO_2', pacotes: ['COMPLETA'] }],
+    // Paráfrases do mesmo critério.
+    ['qual o valor do essencial pra 40 no dia 21/11 no almoço? posso gastar até 5 mil', {}],
+    ['quanto custa o premium pra 120 dia 5/12 à noite? meu teto é de uns 12 mil', {}],
+    ['quanto sai o completa pra 70 no dia 14 de novembro à noite? meu orçamento é de seis mil', {}],
+  ];
+  for (const [t, extra] of casos) {
+    const { entendimento, r } = await viaModelo(t, [intencao('NEGOCIACAO', t), intencao('PRECOS', t)], {}, extra);
+    assert.ok(entendimento.intencoes.some((i) => i.tipo === 'NEGOCIACAO' && i.soModelo && i.consultaComum === 'ORCAMENTO_INFORMADO'), `${t}: marcado`);
+    assert.deepEqual(r.cuidadosAfastados, [{ tipo: 'NEGOCIACAO', criterio: 'ORCAMENTO_INFORMADO' }], t);
+    assert.equal(r.passagem, null, `${t}: respondido, sem equipe`);
+    assert.match(texto(r), /R\$\s?\d/, `${t}: valor pela tabela`);
+    assert.match(texto(r), /Os valores aqui são os de tabela; descontos e condições especiais são decididos pela equipe\./, t);
+  }
+  // Muito parecidas, mas proposta ou pedido de condição: a negociação continua (com a equipe), sem a frase da tabela.
+  for (const t of [
+    'quanto sai o completa pra 90 no dia 12/12 a noite? meu limite é 6 mil, faz por isso?',
+    'meu limite é uns 6 mil, consegue fazer o completa pra 90 dia 12/12 nesse valor?',
+    'quanto sai o completa pra 90 no dia 12/12 a noite? meu orçamento é 6 mil, cabe?',
+    'quanto sai o completa pra 90 dia 12/12 à noite? meu limite é 6 mil, tem desconto?',
+    'quanto sai o completa pra 90 no dia 12/12 a noite? meu limite é uns 6 mil e quero pagar em 10x',
+    'quanto sai o completa pra 90 no dia 12/12 a noite? tenho 6 mil, fecha?',
+    'quanto sai o completa pra 90 dia 12/12 à noite? meu limite é 6 mil, dá pra deixar dentro dele?',
+  ]) {
+    const { r } = await viaModelo(t, [intencao('NEGOCIACAO', t), intencao('PRECOS', t)]);
+    naoAfasta(r, t);
+    assert.ok(r.passagem!.motivos.includes('NEGOCIACAO'), `${t}: negociação`);
+    assert.doesNotMatch(texto(r), /Os valores aqui são os de tabela/, t);
+  }
+  // Sensíveis na mesma mensagem: alergia (regras), outro cuidado só do modelo (pessoa) e sinal final da triagem
+  // (pagamento, chegado depois do entendimento): nada é afastado.
+  const tA = 'quanto sai o completa pra 90 dia 12/12 à noite? meu limite é 6 mil. meu filho é alérgico a amendoim';
+  naoAfasta((await viaModelo(tA, [intencao('NEGOCIACAO', tA), intencao('PRECOS', tA)])).r, tA);
+  const tH = 'quanto sai o completa pra 90 dia 12/12 à noite? meu limite é 6 mil';
+  naoAfasta((await viaModelo(tH, [intencao('NEGOCIACAO', tH), intencao('PRECOS', tH), intencao('HUMANO', tH)])).r, `${tH} + pessoa`);
+  const eP = revalidarEntendimento(saidaModelo([intencao('NEGOCIACAO', tH), intencao('PRECOS', tH)]), tH, catalogos);
+  assert.ok(eP.intencoes.some((i) => i.consultaComum === 'ORCAMENTO_INFORMADO'), 'marcado antes da triagem');
+  const rP = await resolverWallE({ texto: tH, entendimento: { ...eP, sinais: { ...eP.sinais!, pagamento: true } }, contexto: {}, config, catalogos, agora: `${HOJE}T12:00:00.000Z` }, fontesFake().fontes);
+  naoAfasta(rP, `${tH} + sinal de pagamento`);
+  // Negociação das REGRAS nunca é afastada (o critério só vale para o cuidado só do modelo).
+  const tR = 'quanto sai o completa pra 90 dia 12/12 à noite? meu teto é 6 mil no completa com 90, rola?';
+  naoAfasta((await viaModelo(tR, [intencao('NEGOCIACAO', tR), intencao('PRECOS', tR)])).r, tR);
+});
+test('rodada 32 — visita marcada × festa contratada: só a visita sem âncora de contrato afasta o contrato próprio visto só pelo modelo', async () => {
+  // Gravada: h32 aa08 (CONTRATO_PROPRIO + LOCALIZACAO do modelo, Águas Claras, almoço).
+  const t8 = 'tenho uma visita marcada com vcs essa semana, ia ser na asa sul mas vou na de aguas claras, me manda o mapa? e no almoço a entrada dos convidados começa que horas?';
+  const { r: r8 } = await viaModelo(t8, [intencao('CONTRATO_PROPRIO', t8), intencao('LOCALIZACAO', t8)], {}, { unidade: 'u-aguas-claras', turno: 'TURNO_1' });
+  assert.deepEqual(r8.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'VISITA_MARCADA' }]);
+  assert.ok(!r8.passagem?.motivos.includes('CONTRATO_PROPRIO'), 'aa08: sem o motivo errado');
+  assert.match(texto(r8), /maps\.example\.test\/aguas-claras/, 'aa08: o mapa da unidade pedida');
+  assert.match(texto(r8), /Agendamentos de visita eu não consulto nem altero por aqui\./);
+  assert.doesNotMatch(texto(r8), /dados de contratos/);
+  for (const t of ['agendei uma visita pra sábado, qual o endereço da asa sul?', 'vamos conhecer o salão semana que vem, vocês têm estacionamento?', 'tenho visita marcada amanhã, quanto custa o essencial pra 40 no dia 21/11 no almoço?']) {
+    const { r } = await viaModelo(t, [intencao('CONTRATO_PROPRIO', t)]);
+    assert.deepEqual(r.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'VISITA_MARCADA' }], t);
+    assert.doesNotMatch(texto(r), /dados de contratos/, t);
+  }
+  // Muito parecidas, com festa contratada: o contrato próprio continua (equipe, aviso de segurança, nada comercial).
+  for (const t of [
+    'tenho uma visita marcada essa semana pra ver o salão da festa que já fechamos, me manda o mapa?',
+    'tenho visita marcada e queria saber se a minha festa do dia 20 tá confirmada',
+    'marquei uma visita, mas antes queria saber quanto falta pagar do contrato',
+    'tenho visita marcada amanhã, já paguei o sinal, qual o endereço?',
+    'a visita tá marcada pra sexta, a nossa reserva do dia 12/12 continua de pé?',
+  ]) {
+    const { r } = await viaModelo(t, [intencao('CONTRATO_PROPRIO', t)]);
+    naoAfasta(r, t);
+    assert.ok(r.passagem!.motivos.includes('CONTRATO_PROPRIO'), `${t}: contrato próprio`);
+  }
+  // Sem pergunta que as regras reconheçam (não há o que responder pelas fontes): o cuidado fica.
+  const tS = 'tenho uma visita marcada com vcs essa semana';
+  naoAfasta((await viaModelo(tS, [intencao('CONTRATO_PROPRIO', tS)])).r, tS);
+});
+test('rodada 32 — disponibilidade contada pela equipe × pedido para manter ou alterar condição', async () => {
+  // Gravada: h32 aa29 (só CONTRATO_PROPRIO do modelo; 19/12, noite, Águas Claras).
+  const t29 = 'a gerente comentou que o 19 de dezembro tava livre a noite; prefiro fazer em aguas claras em vez da asa sul, continua livre?';
+  const { fontes, chamadas } = fontesFake();
+  const e29 = revalidarEntendimento({ ...saidaModelo([intencao('CONTRATO_PROPRIO', t29)]), data: '2026-12-19', turno: 'TURNO_2', unidade: 'u-aguas-claras' }, t29, catalogos);
+  const r29 = await resolverWallE({ texto: t29, entendimento: e29, contexto: {}, config, catalogos, agora: `${HOJE}T12:00:00.000Z` }, fontes);
+  assert.deepEqual(r29.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'DISPONIBILIDADE_ATRIBUIDA' }]);
+  assert.equal(r29.passagem, null);
+  assert.ok(chamadas.includes('agenda:2026-12-19:u-aguas-claras'), `agenda consultada agora (${chamadas})`);
+  assert.match(texto(r29), /19\/12\/2026/);
+  assert.match(texto(r29), /O que vale é a agenda consultada agora; o que foi conversado antes com a equipe eu não confirmo por aqui\./);
+  assert.doesNotMatch(texto(r29), /dados de contratos/);
+  const tP = 'o rapaz que me recebeu disse que o dia 21/11 estava livre no almoço, ainda tá livre?';
+  assert.deepEqual((await viaModelo(tP, [intencao('CONTRATO_PROPRIO', tP)])).r.cuidadosAfastados, [{ tipo: 'CONTRATO_PROPRIO', criterio: 'DISPONIBILIDADE_ATRIBUIDA' }], tP);
+  // Conflito não resolvido: "a atendente" é pedido de pessoa para as regras (HUMANO); com outro cuidado, nada é afastado.
+  const tH = 'a atendente falou que o dia 21/11 estava livre no almoço, ainda tá livre?';
+  naoAfasta((await viaModelo(tH, [intencao('CONTRATO_PROPRIO', tH)])).r, tH);
+  // Muito parecidas, com pedido para manter, reservar, confirmar ou mudar condição: nada é afastado.
+  for (const t of [
+    'a gerente disse que o 19/12 tava livre e que ia segurar pra mim, continua livre?',
+    'a gerente comentou que o 19/12 tava livre pelo mesmo preço do ano passado, continua livre?',
+    'a gerente falou que o 19/12 tava livre e que já deixou reservado no meu nome, continua?',
+    'a gerente disse que o 19/12 tava livre e confirmou pra mim, continua livre?',
+    'a gerente comentou que o 19/12 tava livre sem taxa de mudança de unidade, continua livre?',
+  ]) {
+    const { r } = await viaModelo(t, [intencao('CONTRATO_PROPRIO', t)]);
+    naoAfasta(r, t);
+    assert.doesNotMatch(texto(r), /O que vale é a agenda consultada agora|Consultei a agenda/, t);
+  }
+});
+test('rodada 32 — aviso de segurança de contrato segue o motivo real; item de fora com o nome do texto do cliente', async () => {
+  // Gravadas: h32 aa41 (CONTRATO_PROPRIO do modelo + pagamento pelas regras) e aa40 (reclamação; CARDAPIO, CONTRATO_PROPRIO e HUMANO do modelo).
+  const t41 = 'pode me mandar a segunda via do boleto?';
+  const { r: r41 } = await viaModelo(t41, [intencao('CONTRATO_PROPRIO', t41)]);
+  assert.deepEqual(r41.passagem?.motivos, ['PAGAMENTO', 'CONTRATO_PROPRIO'], 'aa41: os dois motivos registrados');
+  assert.match(texto(r41), /Pagamentos e cobranças de uma festa são conferidos pela equipe\./);
+  assert.doesNotMatch(texto(r41), /dados de contratos/, 'aa41: sem o aviso de contrato (o motivo real é o pagamento)');
+  const t40 = 'fizemos o aniversário do meu filho aí no mês passado e os salgados chegaram frios, fiquei bem chateada';
+  const { r: r40 } = await viaModelo(t40, [intencao('CARDAPIO', t40), intencao('CONTRATO_PROPRIO', t40), intencao('HUMANO', t40)]);
+  assert.ok(r40.passagem?.motivos.includes('RECLAMACAO') && r40.passagem.motivos.includes('CONTRATO_PROPRIO'), `aa40: motivos ${r40.passagem?.motivos}`);
+  assert.doesNotMatch(texto(r40), /dados de contratos/, 'aa40');
+  // Contrato confirmado pelas regras, ou só do modelo como ÚNICO motivo: o aviso continua.
+  const t12 = 'a festa da minha irmã já tá fechada com vocês. o menino enjoou do personagem que escolheu e ela quer trocar a decoração por outro, quem vê isso?';
+  assert.match(texto((await viaModelo(t12, [intencao('CONTRATO_PROPRIO', t12), intencao('DECORACAO', t12), intencao('HUMANO', t12)])).r), /dados de contratos/, 'aa12');
+  const tC = 'meu cunhado pediu pra ver o horário da festa dele aí';
+  assert.match(texto((await viaModelo(tC, [intencao('CONTRATO_PROPRIO', tC)])).r), /dados de contratos/, tC);
+  // Gravada: h32 aa27 — EXTERNO do modelo com o trecho do lugar ("buffet de fora") e o tema dos balões.
+  const t27 = 'comprei uns balões metalizados, posso levar pra enfeitar o salão?';
+  const { r: r27 } = await viaModelo(t27, [intencao('EXTERNO', 'posso levar pra enfeitar o salão'), intencao('CONTRATO', 'balões', 'BALOES')]);
+  assert.match(texto(r27), /Sobre balões de fora: ainda não tenho essa regra cadastrada/, 'aa27: o item do texto do cliente');
+  assert.doesNotMatch(texto(r27), /buffet de fora|Cláusula 17/, 'aa27: nem buffet, nem a cláusula dos balões fornecidos pelo buffet');
+  // Sem item no texto, o lugar do trecho do modelo não vira "buffet"; com aluguel só do salão, vira (comida de outro buffet).
+  const tL = 'posso levar umas coisinhas pra enfeitar o salão?';
+  assert.match(texto((await viaModelo(tL, [intencao('EXTERNO', 'levar umas coisinhas pra enfeitar o salão')])).r), /Sobre item ou fornecedor de fora/, tL);
+  const tB = 'dá pra alugar só o salão e a comida vir de outro buffet?';
+  assert.match(texto((await viaModelo(tB, [intencao('EXTERNO', tB)])).r), /Sobre (buffet|comida) de fora/, tB);
+});
+test('rodada 32 — pausa: "não precisa me mandar mais nada" é pausa (nunca bloqueio); pausa só do modelo também; oferta condicional "se vcs fecharem por"', async () => {
+  for (const t of ['por enquanto é só, nao precisa me mandar mais nada, mais pra frente eu procuro vcs', 'não precisa me mandar mais nada, obrigada', 'nao precisam mandar mais mensagem não, tá?'])
+    assert.equal(pedidoDeParar(t)?.tipo, 'AMBIGUO', t);
+  for (const t of ['não precisa me mandar a tabela de novo', 'não precisa mandar mais nada sobre o bolo', 'não precisa me mandar mais nada do contrato, já recebi'])
+    assert.equal(pedidoDeParar(t), null, t);
+  // Paráfrase que as regras NÃO reconhecem e o modelo aponta: o trecho validado fala de contato ⇒ AMBÍGUO (equipe em silêncio).
+  const tM = 'dá uma segurada nas mensagens por uns tempos, depois eu volto a falar com vcs';
+  assert.equal(pedidoDeParar(tM), null, 'regras: não reconhecida');
+  assert.equal(entenderPorRegras(tM, catalogos).parar ?? null, null);
+  const eM = revalidarEntendimento(saidaModelo([parar('dá uma segurada nas mensagens por uns tempos')]), tM, catalogos);
+  assert.equal(eM.parar?.tipo, 'AMBIGUO');
+  const rM = await resolverWallE({ texto: tM, entendimento: eM, contexto: {}, config, catalogos, agora: `${HOJE}T12:00:00.000Z` }, fontesFake().fontes);
+  assert.equal(rM.silencio, true);
+  assert.deepEqual(rM.passagem?.motivos, ['PARAR_A_CONFIRMAR']);
+  assert.deepEqual(rM.saidas, []);
+  // h32 aa13: aceite condicional a uma oferta de valor.
+  for (const t of ['se vcs fecharem o completa por quatro mil eu assino hoje mesmo', 'se fizerem o premium por 9 mil eu fecho', 'se toparem 5 mil no completa eu assino'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
+  for (const t of ['se vcs fecharem a agenda de dezembro me avisa?', 'se fecharem o salão pra reforma em janeiro, a festa muda de unidade?'])
+    assert.ok(!(await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
+});

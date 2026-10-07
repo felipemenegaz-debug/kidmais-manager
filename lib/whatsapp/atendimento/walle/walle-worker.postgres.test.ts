@@ -8,7 +8,8 @@ import { salvarPacoteComercial } from "../../../comercial/pacote-comercial.ts";
 import type { DbExecutor } from "../../../db/contracts.ts";
 import { carregarAtendimento, cod, db, noPrazo } from "../harness-postgres.ts";
 import type { ConteudoSaida } from "../transporte.ts";
-import { MENSAGEM_ENCAMINHAMENTO } from "../core.ts";
+import { MENSAGEM_ENCAMINHAMENTO, comandoDireto } from "../core.ts";
+import { pedidoDeParar } from "../opt-out.ts";
 import type { PortaWallE } from "../worker.ts";
 import { lerContexto } from "./contexto.ts";
 import { entenderPorRegras, revalidarEntendimento, type SaidaModelo } from "./entendimento.ts";
@@ -277,6 +278,8 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
       if (/desconsiderem este número/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "desconsiderem este número para quaisquer comunicações", perguntaId: null, tema: null }] };
       if (/nunca mais me mandem/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "nunca mais me mandem promoção", perguntaId: null, tema: null }, { tipo: "PRECOS", trecho: "quanto fica", perguntaId: null, tema: null }] };
       if (/cancelar a festa/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "cancelar a festa", perguntaId: null, tema: null }] };
+      // Rodada 32 (W22): pausa que só o modelo reconhece (as regras não acham pedido de parar nesta paráfrase).
+      if (/segurada nas mensagens/.test(texto)) return { ...vazio, intencoes: [{ tipo: "PARAR", trecho: "dá uma segurada nas mensagens por uns tempos", perguntaId: null, tema: null }] };
       return { ...vazio, intencoes: [{ tipo: "PRECOS", trecho: "Quanto custa", perguntaId: null, tema: null }] };
     };
     const portaModelo: PortaWallE = { async responder(e) {
@@ -509,6 +512,40 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await worker.processarLote(depsTimeout, { maxTarefas: 10 });
     assert.equal(chamadasTimeout, 1, "W21: com a equipe, o modelo não é chamado de novo");
     assert.equal((await saidas(c29)).length, saidas29.length, "W21: nenhuma resposta automática depois");
+
+    // W22 (rodada 32) — pausa reconhecida SOMENTE pelo modelo (a lacuna operacional da IA real r31 × h32: o W19 provava a
+    // marca só para a pausa das regras). Com uma resposta ainda na fila: a fila é cancelada, a conversa vai para a equipe
+    // com a marca persistente (contexto.semAutomatico), sem bloqueio definitivo e sem nada enviado; "Devolver ao Wall-e" é
+    // recusado; encerrada pela equipe, a mensagem nova do cliente fica com a equipe, a marca continua e o modelo não é
+    // chamado de novo.
+    envios.length = 0;
+    const c30 = "5561900000730";
+    const tPausa = "dá uma segurada nas mensagens por uns tempos, depois eu volto a falar com vcs";
+    assert.equal(pedidoDeParar(tPausa), null, "W22: as regras não reconhecem a pausa");
+    assert.notEqual(comandoDireto(tPausa)?.intencao, "PARAR", "W22: a recepção não bloqueia");
+    await receber(c30, "Quanto custa?");
+    await worker.processarLote(depsModelo, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c30)).includes("PENDENTE"), "W22: havia saída na fila");
+    const antesDaPausa = chamadasModelo;
+    await receber(c30, tPausa);
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    assert.equal(chamadasModelo, antesDaPausa + 1, "W22: o modelo leu a pausa (uma chamada)");
+    const cv30 = await conversa(c30);
+    assert.deepEqual([cv30.estado, cv30.nao_contatar, cv30.passagem.motivo], ["AGUARDANDO_HUMANO", false, "PARAR_A_CONFIRMAR"], "W22: com a equipe, sem bloqueio definitivo");
+    assert.equal(cv30.contexto.semAutomatico?.motivo, "PARAR_A_CONFIRMAR", "W22: marca persistente da pausa");
+    assert.ok((await saidasEstado(c30)).every((s) => s === "CANCELADA"), "W22: fila cancelada");
+    assert.equal(envios.filter((x) => x.contato === c30).length, 0, "W22: nada enviado");
+    await assert.rejects(servico.controlarAtendimento(A.sessao, { acao: "retomar", conversaId: cv30.id, versao: Number(cv30.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "W22: o Wall-e não volta");
+    await servico.controlarAtendimento(A.sessao, { acao: "encerrar", conversaId: cv30.id, versao: Number(cv30.versao) });
+    const depoisDaPausa = chamadasModelo;
+    await receber(c30, "oi, e o essencial pra 40 quanto fica?");
+    await worker.processarLote(depsModelo, { maxTarefas: 10 });
+    const cv30b = await conversa(c30);
+    assert.equal(cv30b.estado, "AGUARDANDO_HUMANO", "W22: a nova mensagem vai para a equipe, não para o Wall-e");
+    assert.equal(cv30b.contexto.semAutomatico?.motivo, "PARAR_A_CONFIRMAR", "W22: a marca continua depois do encerramento");
+    assert.equal(chamadasModelo, depoisDaPausa, "W22: o modelo não é chamado depois da pausa");
+    assert.equal(envios.filter((x) => x.contato === c30).length, 0, "W22: nada automático depois da pausa");
+    assert.ok((await saidasEstado(c30)).every((s) => s === "CANCELADA"), "W22: nenhuma saída nova na fila");
   } finally {
     await c.end();
   }

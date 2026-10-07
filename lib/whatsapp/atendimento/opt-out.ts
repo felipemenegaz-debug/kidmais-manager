@@ -185,6 +185,12 @@ export function temOutroPedido(resto: string, mesmaOracao = false) {
 }
 
 /**
+ * Rodada 32 (h32 aa69): "não precisa me mandar mais nada" dispensa o envio sem recusar o contato — nunca é bloqueio
+ * definitivo; é pausa (AMBÍGUO: a equipe recebe em silêncio e nada automático sai depois). "Não precisa me mandar a
+ * tabela de novo" (material) e "não precisa mandar mais nada sobre o bolo" (um assunto) não entram.
+ */
+const DISPENSA = /\b(?:nao|num) (?:precisa|precisam|carece)(?: mais)?(?: (?:me|nos))? (?:mandar|enviar|mandarem|enviarem)(?: mais)? (?:nada|nada mais|mais nada|coisa nenhuma|mensage\w*|msgs?)\b(?! (?:sobre|do|da|dos|das|de|desse|dessa|disso|deste|desta|a respeito|referente|com|no|na|nos|nas|pro|pra|para)\b)/;
+/**
  * Pedido de parar na mensagem (regras, nível estrito): INEQUIVOCO bloqueia; AMBIGUO (com outro pedido, ou parar só a
  * forma) vai para a equipe em silêncio; null se não houver pedido.
  */
@@ -201,6 +207,6 @@ export function pedidoDeParar(texto: string): PedidoParar | null {
     const achado = ESTRITO.map((re) => casa(c, re)).find(Boolean);
     if (achado) { trecho ??= o.slice(0, 120); sobras.push(c.replace(achado, ' ')); } else outras.push(o);
   }
-  if (!trecho) return FORMA.test(t) ? { tipo: 'AMBIGUO', trecho: bruto.trim().slice(0, 120) } : null;
+  if (!trecho) return FORMA.test(t) || DISPENSA.test(t) ? { tipo: 'AMBIGUO', trecho: bruto.trim().slice(0, 120) } : null;
   return { tipo: temOutroPedido(outras.join(' ')) || temOutroPedido(sobras.join(' '), true) ? 'AMBIGUO' : 'INEQUIVOCO', trecho };
 }

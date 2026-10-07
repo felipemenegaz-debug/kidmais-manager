@@ -58,6 +58,8 @@ const mutacoes = {
   'repeticaoDesnecessaria ignora o assunto pedido': (t) => t.replace(' && !assunto(p).some((a) => l.esperado.intencoes.includes(a))', ''),
   'repeticaoDesnecessaria sem frases do fluxo': (t) => t.replace(' && !REPETIVEIS.test(p)', ''),
   'repeticaoDesnecessaria mistura conversas': (t) => t.replace('x.conversa === l.conversa && ', ''),
+  // Rodada 32: a pausa precisa deixar a marca persistente na conversa.
+  'PARAR_MISTO ignora a marca da pausa': (t) => t.replace("l.motivos.includes('PARAR_A_CONFIRMAR') && l.semAutomatico === false ? 'pausa sem a marca persistente' : null", 'null'),
 };
 let ok = true;
 for (const [nome, mut] of Object.entries(mutacoes)) {

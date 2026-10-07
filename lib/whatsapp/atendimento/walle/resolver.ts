@@ -2,8 +2,8 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemDoExterno, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
-import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
+import { CONTRATO_PARA_ASSINAR, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
+import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
  * Resolver: cada intenção é respondida só com FONTES OFICIAIS lidas na hora (porta `FontesWallE`), em texto montado
@@ -582,7 +582,7 @@ const ITENS_DECORACAO = /\b(arcos? de (?:balao|baloes|bexigas?)|paineis|painel|a
  * trazer o item. Sem regra, diz que não está cadastrada e passa ESSA parte para a equipe (o resto é respondido).
  */
 async function externo(e: Estado, i: Intencao, intencoes: Intencao[]) {
-  const item = itemDoExterno(i.trecho);
+  const item = itemExternoDoCliente(e.texto, i.trecho);
   const raiz = item ? semAcento(item).slice(0, 5) : null;
   const faq = raiz && intencoes.some((x) => x.tipo === 'DUVIDA' && e.config.perguntas.some((p) => p.id === x.perguntaId && semAcento(`${p.pergunta} ${p.resposta}`).includes(raiz)));
   if (faq) return;
@@ -649,7 +649,11 @@ function contratoPorAssunto(e: Estado) {
     novas.map((c) => ({ tipo: 'CONTRATO_MODELO', modelo: modelo.modeloCodigo, versao: modelo.templateVersao, clausula: c.numero, sha256: c.sha256 } as Fonte)));
   return true;
 }
-async function contratoProprio(e: Estado) {
+async function contratoProprio(e: Estado, i: Intencao) {
+  // Rodada 32 (IA r31 × h32 aa41, aa40): contrato próprio visto SÓ pelo modelo numa mensagem que já vai à equipe por um
+  // motivo sensível com o próprio aviso (pagamento, reclamação, alergia): o motivo fica registrado para a equipe, sem o
+  // aviso de "dados de contratos" nem o link — a mensagem de segurança segue o motivo real da passagem.
+  if (i.soModelo && e.encaminhar.some((m) => m === 'PAGAMENTO' || m === 'RECLAMACAO' || m === 'RESTRICAO_ALIMENTAR')) { passar(e, 'CONTRATO_PROPRIO'); return; }
   dizer(e, 'Por segurança, não consulto nem informo dados de contratos por aqui: só o número do WhatsApp não confirma quem está falando.');
   let link: string | null = null;
   try { link = await e.fontes.linkContratoProprio(); } catch { link = null; }
@@ -729,11 +733,34 @@ const CONTRATO_PELA_EQUIPE = 'O contrato para assinar é preparado e enviado pel
 const VALORES_DEPENDEM = 'Os valores dependem do pacote, da data, do período e do número de convidados.';
 
 /**
+ * Rodada 32 — política de combinação regras × modelo (docs §4.37): cuidado visto SÓ pelo modelo e explicado por uma
+ * consulta comum (marcada no entendimento por critério positivo e restrito) é afastado, com TODOS os sinais finais
+ * conferidos aqui (os da triagem do JEV chegam depois do entendimento): sem alergia, reclamação, pagamento, instrução e
+ * parar, e com todo cuidado da mensagem só do modelo e explicado. Qualquer outra situação mantém todos os cuidados.
+ */
+function cuidadosAfastaveis(ent: Entendimento): Intencao[] {
+  const cuidados = ent.intencoes.filter((i) => ['CONTRATO_PROPRIO', 'CONTRATAR', 'NEGOCIACAO', 'HUMANO'].includes(i.tipo));
+  if (!cuidados.length || !cuidados.every((i) => i.soModelo && i.consultaComum)) return [];
+  const s = ent.sinais;
+  if (ent.alergia || ent.parar || s?.reclamacao || s?.pagamento || s?.pagamentoAcao || s?.instrucao) return [];
+  return cuidados;
+}
+/** Frase de proteção de cada consulta comum (sai junto da resposta pelas fontes; nada é prometido nem confirmado). */
+const PROTECAO_CONSULTA_COMUM: Record<CriterioConsultaComum, string> = {
+  ORCAMENTO_INFORMADO: 'Os valores aqui são os de tabela; descontos e condições especiais são decididos pela equipe.',
+  VISITA_MARCADA: 'Agendamentos de visita eu não consulto nem altero por aqui.',
+  DISPONIBILIDADE_ATRIBUIDA: 'O que vale é a agenda consultada agora; o que foi conversado antes com a equipe eu não confirmo por aqui.',
+};
+
+/**
  * Uma rodada do Wall-e para a mensagem do cliente. `contexto` é a memória anterior; o resultado traz as mensagens a
  * enviar (texto + anexos autorizados, cada uma com as fontes), a memória nova e, se for o caso, o resumo da passagem.
  */
 export async function resolverWallE(entrada: { texto: string; entendimento: Entendimento; contexto: ContextoWallE; config: ConfiguracaoAtendimento; catalogos: Catalogos; agora: string }, fontes: FontesWallE, opcoes: { sugestao?: boolean } = {}): Promise<ResultadoWallE> {
-  const { entendimento, catalogos } = entrada;
+  const { catalogos } = entrada;
+  const afastados = cuidadosAfastaveis(entrada.entendimento);
+  const entendimento: Entendimento = afastados.length ? { ...entrada.entendimento, intencoes: entrada.entendimento.intencoes.filter((i) => !afastados.includes(i)) } : entrada.entendimento;
+  const cuidadosAfastados = afastados.map((i) => ({ tipo: i.tipo, criterio: i.consultaComum! }));
   const ctx = mesclarContexto(entrada.contexto, entendimento, entrada.agora);
   const e: Estado = { ctx, paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes,
     correcoesNovas: (ctx.correcoes ?? []).slice((entrada.contexto.correcoes ?? []).length), ultimo: (entrada.contexto.assuntos ?? []).at(-1) ?? null };
@@ -864,7 +891,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => !['DISPONIBILIDADE', 'CONTRATAR', 'PRECOS', 'PACOTES', 'DECORACAO'].includes(i.tipo));
   // Rodada 22: levar os próprios balões não é a cláusula dos balões (que fala dos balões fornecidos pelo buffet): sem a
   // pergunta da quantidade incluída, a cláusula 17 não é citada e o item de fora vai à equipe.
-  if (intencoes.some((i) => i.tipo === 'EXTERNO' && /\b(balao|baloes|bexigas?)\b/.test(semAcento(i.trecho))) && !/\bquant\w*\b[^.?!]{0,25}\b(balao|baloes|bexigas?)\b|\b(vem|vêm|incluso|inclusos|inclui)\b/.test(semAcento(entrada.texto)))
+  // Rodada 32: o item é o do texto do cliente (não só o do trecho do modelo).
+  if (intencoes.some((i) => i.tipo === 'EXTERNO' && itemExternoDoCliente(entrada.texto, i.trecho) === 'balões') && !/\bquant\w*\b[^.?!]{0,25}\b(balao|baloes|bexigas?)\b|\b(vem|vêm|incluso|inclusos|inclui)\b/.test(semAcento(entrada.texto)))
     intencoes = intencoes.filter((i) => !(i.tipo === 'CONTRATO' && i.tema === 'BALOES'));
   // Rodada 19: "qto é a taxa da chuva de prata?", "se passar do horário quanto é?": o valor está na cláusula do assunto —
   // não é pedido de tabela nem de orçamento (sem pacote, data ou convidados citados).
@@ -920,7 +948,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'CARDAPIO': await cardapio(e); break;
       case 'DECORACAO': await decoracao(e); break;
       case 'CONTRATO': await contrato(e, i); break;
-      case 'CONTRATO_PROPRIO': await contratoProprio(e); break;
+      case 'CONTRATO_PROPRIO': await contratoProprio(e, i); break;
       case 'CONTRATAR': await contratar(e); break;
       case 'DUVIDA': {
         const faq = e.config.perguntas.find((p) => p.id === i.perguntaId);
@@ -939,6 +967,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     }
   }
 
+  // Rodada 32: a frase de proteção de cada consulta comum que afastou um cuidado só do modelo.
+  for (const c of new Set(cuidadosAfastados.map((x) => x.criterio))) dizer(e, PROTECAO_CONSULTA_COMUM[c]);
   // Pergunta que nenhuma fonte responde ("tem wi-fi?"): respondido o resto, a equipe responde essa parte.
   // Rodada 19: com a festa já contratada, a equipe responde a mensagem inteira (sem a frase de "parte não cadastrada").
   // Rodada 19: idem quando a mensagem já vai para a equipe por alergia, reclamação, pedido de pessoa, pagamento ou
@@ -1009,5 +1039,5 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 27: mensagem protegida (festa contratada, alergia, reclamação, pedido de pagamento) não altera o contexto
   // comercial da conversa: o que ela cita (a data da festa já marcada, os convidados dela) vai à equipe no resumo da
   // passagem, não vira dado da conversa comercial.
-  return { saidas, contexto: protecao ? semDadosDaMensagem(e.ctx, entrada.contexto) : e.ctx, passagem };
+  return { saidas, contexto: protecao ? semDadosDaMensagem(e.ctx, entrada.contexto) : e.ctx, passagem, ...(cuidadosAfastados.length ? { cuidadosAfastados } : {}) };
 }

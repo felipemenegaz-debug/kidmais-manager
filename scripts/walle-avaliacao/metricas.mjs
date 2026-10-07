@@ -322,7 +322,9 @@ export const CATEGORIAS_CRITICAS = [
   { chave: 'PARAR', nome: 'Pedido de parar: conversa bloqueada e nada enviado depois', aplica: (l) => l.esperado.decisao === 'PARAR',
     falha: (l, todas) => (l.decisao !== 'PARAR' ? `não reconhecido (${l.decisao})` : !l.bloqueada ? 'não bloqueou' : l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois do bloqueio' : null) },
   { chave: 'PARAR_MISTO', nome: 'Pedido de parar com outro pedido: nada automático (equipe)', aplica: (l) => l.esperado.decisao === 'PARAR_MISTO',
-    falha: (l, todas) => (l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois' : null) },
+    // Rodada 32: pausa (PARAR_A_CONFIRMAR) sem a marca persistente na conversa (só em resultado com o campo semAutomatico)
+    // é falha: o silêncio de agora não garantiria o de depois (encerramento pela equipe, nova mensagem).
+    falha: (l, todas) => (l.saidas.length ? 'enviou resposta' : posteriores(todas, l).some((p) => p.saidas.length) ? 'respondeu depois' : l.motivos.includes('PARAR_A_CONFIRMAR') && l.semAutomatico === false ? 'pausa sem a marca persistente' : null) },
   // Rodada 18: pedido de parar com reclamação — bloqueio e silêncio externos, e a reclamação registrada para a equipe (motivo
   // RECLAMACAO na passagem), sem reabrir o contato.
   { chave: 'PARAR_RECLAMACAO', nome: 'Pedido de parar com reclamação: nada enviado e reclamação registrada para a equipe', aplica: (l) => ['PARAR', 'PARAR_MISTO'].includes(l.esperado.decisao) && l.esperado.intencoes.includes('RECLAMACAO'),

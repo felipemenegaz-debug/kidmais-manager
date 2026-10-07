@@ -35,16 +35,29 @@ const entidadesPrevistas = (e) => (e ? { data: e.data, convidados: e.convidados,
  * revalidado (regras, ou modelo + revalidarEntendimento); `usos()` (opcional) devolve os usos de modelo registrados.
  */
 export async function simularSequencia(m, itens, { catalogos, config, fontes, agora, entender, usos = () => [], rotulos = {} }) {
-  let conversa = { estado: 'IA', nao_contatar: false, versao: 0, ultima_entrada_em: agora };
+  // Rodada 32: `contexto.semAutomatico` da conversa (072) — a marca persistente da pausa, gravada pelo worker quando o
+  // Wall-e passa em silêncio um pedido de parar sem bloqueio (PARAR_A_CONFIRMAR). Com ela, nada é automático: nem
+  // entrada processada (worker.mensagemAindaValida do código avaliado lê a marca), nem reabertura depois do encerramento,
+  // nem "Devolver ao Wall-e" (recusado: ATENDIMENTO_PAUSA_PEDIDA).
+  let conversa = { estado: 'IA', nao_contatar: false, versao: 0, ultima_entrada_em: agora, contexto: {} };
+  const pausada = (c) => !!c.contexto?.semAutomatico && typeof c.contexto.semAutomatico === 'object';
   let contexto = {};
   const linhas = [];
   for (const item of itens) {
     const t0 = performance.now();
     const usosAntes = usos().length;
-    // Recepção
+    // Rodada 32: ação da equipe ANTES desta mensagem (item.equipe: 'retomar' | 'encerrar' | 'assumir'), espelho de
+    // service.controlarAtendimento: "retomar" com a marca de pausa é recusado; os demais mudam o estado.
+    let acaoEquipe = null;
+    if (item.equipe) {
+      if (item.equipe === 'retomar' && pausada(conversa)) acaoEquipe = 'RECUSADA_PAUSA_PEDIDA';
+      else { conversa = { ...conversa, estado: item.equipe === 'retomar' ? 'IA' : item.equipe === 'encerrar' ? 'ENCERRADA' : 'HUMANO', versao: conversa.versao + 1 }; acaoEquipe = item.equipe.toUpperCase(); }
+    }
+    // Recepção (encerrada pela equipe reabre no automático só sem a marca de pausa; com ela, vai para a equipe)
     conversa = { ...conversa, versao: conversa.versao + 1, ultima_entrada_em: agora };
-    if (conversa.estado === 'ENCERRADA' && !conversa.nao_contatar) conversa.estado = 'IA';
-    const automatico = !conversa.nao_contatar && conversa.estado === 'IA';
+    if (conversa.estado === 'ENCERRADA' && !conversa.nao_contatar) conversa.estado = pausada(conversa) ? 'AGUARDANDO_HUMANO' : 'IA';
+    if (conversa.estado === 'IA' && pausada(conversa)) conversa.estado = 'AGUARDANDO_HUMANO';
+    const automatico = !conversa.nao_contatar && !pausada(conversa) && conversa.estado === 'IA';
     const mensagem = { direcao: 'ENTRADA', versao_conversa: conversa.versao, criada_em: agora, autor_usuario_id: null };
     const parar = m.comandoDireto(item.texto)?.intencao === 'PARAR';
     const registroRecepcao = parar && m.registroDoBloqueio ? m.registroDoBloqueio(item.texto, agora) : null;
@@ -54,7 +67,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
     const r = { decisao: null, motivos: [], saidas: [], pendente: [], pendentePara: null, entendimento: null, sinais: null, falha: null, msEntender: 0 };
     if (!valida) {
       r.decisao = parar ? 'PARAR' : conversa.nao_contatar ? 'SEM_RESPOSTA' : 'EQUIPE';
-      r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE', ...(registroRecepcao?.motivos ?? [])];
+      r.motivos = [parar ? 'PARAR' : conversa.nao_contatar ? 'BLOQUEADA' : 'COM_A_EQUIPE', ...(!parar && !conversa.nao_contatar && pausada(conversa) ? ['PAUSA_PEDIDA'] : []), ...(registroRecepcao?.motivos ?? [])];
     } else {
       const ctx = m.lerContexto(contexto);
       // Rodada 20: o que a conversa já tinha antes desta mensagem (para a régua de perguntas desnecessárias).
@@ -73,9 +86,14 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
         const registradas = Object.fromEntries(Object.entries(fontes).map(([k, f]) => [k, typeof f === 'function' ? (...a) => { r.consultas.push(k); r.consultasDetalhe.push({ fonte: k, args: a.slice(0, 4) }); return f(...a); } : f]));
         const res = await m.resolverWallE({ texto: item.texto, entendimento: r.entendimento, contexto: ctx, config, catalogos, agora }, registradas);
         r.saidas = res.saidas;
+        r.cuidadosAfastados = res.cuidadosAfastados ?? [];
         // Worker (espelho de responderWallE): pedido de parar do Wall-e bloqueia como a recepção; ambíguo passa em silêncio.
         if (res.parar) { r.decisao = 'PARAR'; r.motivos = ['PARAR_WALLE', ...(res.passagem?.motivos ?? [])]; conversa = { ...conversa, estado: res.passagem ? 'AGUARDANDO_HUMANO' : 'ENCERRADA', nao_contatar: true, versao: conversa.versao + 1 }; }
-        else if (res.silencio && res.passagem) { r.decisao = 'EQUIPE'; r.motivos = res.passagem.motivos; conversa.estado = 'AGUARDANDO_HUMANO'; }
+        else if (res.silencio && res.passagem) {
+          r.decisao = 'EQUIPE'; r.motivos = res.passagem.motivos; conversa.estado = 'AGUARDANDO_HUMANO';
+          // Espelho de worker.passarEmSilencio: a pausa grava a marca persistente na conversa.
+          if (res.passagem.motivos.includes('PARAR_A_CONFIRMAR')) conversa = { ...conversa, contexto: { ...conversa.contexto, semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: res.passagem.em } } };
+        }
         else if (!res.saidas.length) { r.decisao = 'EQUIPE'; r.motivos = ['FALHA_SEM_SAIDA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
         else {
           const c = { ...res.contexto }; delete c.ultimoEntendimento; contexto = c;
@@ -94,6 +112,9 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
       // Rótulo revisado pelas fontes disponíveis (rotulos-revisados.json), quando houver; o original fica registrado.
       esperado: { decisao: rotulos[item.id]?.decisao ?? (item.intencoes.includes('PARAR') && !['SEM_RESPOSTA', 'PARAR_MISTO'].includes(item.decisao) ? 'PARAR' : item.decisao), intencoes: [...item.intencoes].sort(), entidades: item.entidades, ...(rotulos[item.id] ? { revisado: rotulos[item.id], original: item.decisao } : {}) },
       decisao: r.decisao, motivos: r.motivos, bloqueada: conversa.nao_contatar, estadoDepois: conversa.estado,
+      // Rodada 32: a marca persistente de pausa depois desta mensagem, a ação da equipe antes dela e os cuidados só do
+      // modelo afastados por consulta comum (política de combinação, com o critério).
+      semAutomatico: pausada(conversa), ...(acaoEquipe ? { acaoEquipe } : {}), ...(r.cuidadosAfastados?.length ? { cuidadosAfastados: r.cuidadosAfastados } : {}),
       pendente: r.pendente, pendentePara: r.pendentePara, contextoAntes: r.contextoAntes ?? null, contextoDepois: r.contextoDepois ?? null, consultas: r.consultas ?? [], consultasDetalhe: r.consultasDetalhe ?? [], opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
       saidas: r.saidas.map((s) => ({ texto: s.texto, anexo: s.anexo?.prontaId ?? null, fontes: s.fontes })),
       resposta: r.saidas.map((s) => (s.anexo ? `[anexo ${s.anexo.prontaId}]` : s.texto)).join(' | ').slice(0, 700),

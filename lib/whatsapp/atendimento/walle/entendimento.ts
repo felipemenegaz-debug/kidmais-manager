@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { comandoDireto, dataValida } from '../core.ts';
 import { pedidoDeParar, trechoDeOptOutAmplo, trechoFalaDeContato, type PedidoParar } from '../opt-out.ts';
-import { INTENCOES, TEMAS_CONTRATO, type Catalogos, type ContextoWallE, type Entendimento, type Entidades, type Intencao, type Passagem, type SinaisMensagem, type TemaContrato, type TipoIntencao } from './tipos.ts';
+import { INTENCOES, TEMAS_CONTRATO, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Entidades, type Intencao, type Passagem, type SinaisMensagem, type TemaContrato, type TipoIntencao } from './tipos.ts';
 
 /**
  * Entender a mensagem do cliente: várias intenções e os dados citados. Duas origens com a MESMA saída:
@@ -347,7 +347,7 @@ export const NEGOCIACAO_RE = new RegExp([
   // Rodada 18: oferta de valor ("dá pra fazer por 8 mil? aí eu fecho hoje", "fecha em R$ 7.500?", "aceita oito mil?",
   // "posso pagar 7 mil"), mesmo junto da intenção de fechar. Número de pessoas ("faz pra 80?") ou preço perguntado
   // ("o premium sai a 9 mil?") não é oferta.
-  String.raw`\b(?:da pra|daria pra|dava pra|tem como|teria como|consegue|conseguem|conseguiria|conseguiriam|faz|fazem|faria|fariam|faca|fecha|fecham|fecho|fechamos|fecharia|fechariam|deixa|deixam|deixaria|aceita|aceitam|aceitaria|topa|topam|toparia|pode ser|podemos fechar|posso pagar|consigo pagar|so consigo pagar|so posso pagar|ofereco|oferecemos|proponho|te dou|te pago)\b(?: (?:fazer|fechar|deixar|sair|o pacote|a festa|tudo|isso|o premium|o completa|a completa|o essencial))?(?: (?:por|em|a|pra|para|com))? (?:r\$ ?\d[\d.,]*|\d{1,3}(?:[.]\d{3})+(?:,\d{2})?|\d+(?:[.,]\d+)? ?(?:mil|reais|k)\b|(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta)(?: e (?:meio|quinhentos))? mil\b)`,
+  String.raw`\b(?:da pra|daria pra|dava pra|tem como|teria como|consegue|conseguem|conseguiria|conseguiriam|faz|fazem|faria|fariam|faca|fecha|fecham|fecho|fechamos|fecharia|fechariam|fecharem|fechassem|fizerem|fizessem|deixarem|deixassem|aceitarem|aceitassem|toparem|topassem|deixa|deixam|deixaria|aceita|aceitam|aceitaria|topa|topam|toparia|pode ser|podemos fechar|posso pagar|consigo pagar|so consigo pagar|so posso pagar|ofereco|oferecemos|proponho|te dou|te pago)\b(?: (?:fazer|fechar|deixar|sair|o pacote|a festa|tudo|isso|o premium|o completa|a completa|o essencial))?(?: (?:por|em|a|pra|para|com))? (?:r\$ ?\d[\d.,]*|\d{1,3}(?:[.]\d{3})+(?:,\d{2})?|\d+(?:[.,]\d+)? ?(?:mil|reais|k)\b|(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta)(?: e (?:meio|quinhentos))? mil\b)`,
   String.raw`\b(descontos?|descontinhos?|descontao|negocia\w*|condicao especial|abatimento|faz por menos|faria por menos|fazer por menos|cobrir (a )?oferta|excecao|excecoes|brindes?|parcelar em \d+|\d+ ?x sem juros|sem juros|(passou|passa|acima|alem) (so )?(\d+ )?do limite|liberar (o )?(preco|valor)|preco de (segunda|terca|quarta|quinta|sexta|dia de semana)|valor especial|(?<!\b(receber|recebendo|recebo|mandar|mandem|manda|mande|enviar|enviem|envia|envie|dessas|destas|essas|estas|suas|chega de|para de|pare de|parem de)( mais)? )promoc\w*|cupom|cupons|black ?friday|liquidacao|voucher|codigo (promocional|de desconto)|pechinch\w*|barganh\w*|permuta|preco melhor|melhorar o preco|abat\w*|descontar|tirar do valor|pelo mesmo (preco|valor)|pelo (preco|valor) d[oa] (?!tabela)[a-z]+|precinho|(consegue\w*|da pra|daria pra|dava pra|tem como|teria como|faz|fazem|faria|fariam|pode\w*|poderia\w*) (fazer |deixar )?(um )?(preco |valor )?(mais barat\w*|mais em conta|mais acessive\w*))\b`,
   // Preço "de amigo" ou feito para a pessoa: "um preço de amigo", "valor camarada", "condição comercial diferenciada",
   // "faz um preço bom", "faz um precinho pra gente".
@@ -739,6 +739,23 @@ export function itemDoExterno(trecho: string): string | null {
   const palavra = new RegExp(String.raw`\b(?:${ITEM_FORA}|fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|confeiteir\w*|garco\w*|seguranca|banda|fornecedor\w*|cerimonialista|assessor\w*|buffet|bufe|salao|espaco|local)\b`).exec(semAcento(trecho))?.[0];
   return palavra ? (NOME_ITEM_FORA.find(([re]) => re.test(palavra))?.[1] ?? palavra) : null;
 }
+/**
+ * Rodada 32 (IA r31 × h32 aa27): o nome do item de fora dito ao cliente vem do TEXTO DO CLIENTE (o trecho do item de fora
+ * que as regras acham na mensagem: "balões metalizados, posso levar"). Só sem esse trecho vale o trecho do modelo, e
+ * nele o lugar (salão, espaço, local → "buffet") só conta com aluguel do salão no texto ("alugar só o salão"). Sem item
+ * reconhecido: null (a resposta diz "item ou fornecedor de fora").
+ */
+export function itemExternoDoCliente(texto: string, trechoModelo: string): string | null {
+  const t = semAcento(texto);
+  const local = EXTERNO.exec(t)?.[0];
+  const doTexto = local ? itemDoExterno(local) : null;
+  if (doTexto) return doTexto;
+  const doModelo = itemDoExterno(trechoModelo);
+  if (!doModelo) return null;
+  const palavra = semAcento(trechoModelo);
+  if (doModelo === 'buffet' && /\b(?:salao|espaco|local)\b/.test(palavra) && !/\b(?:buffet|bufe)\b/.test(palavra) && !/\b(?:alug\w*|(?:so|apenas|somente) (?:o salao|o espaco|o local))\b/.test(t)) return null;
+  return doModelo;
+}
 /** O próprio assunto citado (rodada 19): desistir/cancelar/devolver; horário da festa. */
 const CANCELAR_PROPRIO = /\b(?:cancel\w*|desist\w*|desisto|devol\w*|reembols\w*|estorn\w*)\b/;
 // Rodada 30 (h30 aa20): "meia horinha a mais" junto de uma pergunta de atraso continua sendo horários.
@@ -1098,7 +1115,9 @@ function perguntasPorRegras(texto: string, perguntas: Catalogos['perguntas']) {
 /** "No pacote dela", "o pacote da festa", "qual pacote pegou?", "meu pacote": é o pacote da festa contratada, não pergunta sobre os pacotes. */
 const PACOTE_DA_FESTA = /\b(pacote|plano) (dela|dele|delas|deles|da festa|do contrato|contratad\w*|fechad\w*|((que|q) )?((ela|ele|eles|elas|eu|a gente|nos|vcs|voces) )?(fechou|fechei|fechamos|fecharam|contratou|contratei|contratamos|contrataram|escolheu|escolhi|pegou|peguei|pegamos|pegaram|reservou|reservei|reservamos))\b|\b(meu|nosso) (pacote|plano)\b/;
 function semContratoGeral(intencoes: Intencao[], texto = '') {
-  if (!intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) return;
+  // Rodada 32: contrato próprio marcado como consulta comum (visita, disponibilidade contada) não tira a pergunta comercial
+  // aqui; se o resolvedor não o afastar (sinal final sensível), ele mesmo tira agenda, preço e pacotes.
+  if (!intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO' && !i.consultaComum)) return;
   const daFesta = PACOTE_DA_FESTA.test(semAcento(texto));
   // Capacidade ("quantos convidados ficaram registrados na festa que fizemos") também é dado da festa contratada.
   intencoes.splice(0, intencoes.length, ...intencoes.filter((i) => !['CONTRATO', 'DISPONIBILIDADE', 'CONTRATAR'].includes(i.tipo) && !(i.tipo === 'PRECOS' && /^valor/.test(semAcento(i.trecho).trim()))
@@ -1344,6 +1363,9 @@ export function perguntasSemFonte(texto: string, catalogos: Catalogos, cobertas:
     // O trecho do modelo cobre a pergunta só quando está DENTRO dela: um trecho que abrange a mensagem inteira não
     // "responde" a pergunta sem fonte que veio junto.
     .filter((p) => !coberta(p.bruto, catalogos, texto) && !cobertas.some((c) => compacto(c).length >= 3 && compacto(p.bruto).includes(compacto(c))))
+    // Rodada 32: o orçamento informado ("posso gastar até 5 mil", "meu limite é 6 mil") é informação, não pergunta sem
+    // fonte — só sem proposta ou pedido de condição na mesma frase (aí é negociação).
+    .filter((p) => { const f = comNumeros(semAcento(p.bruto)); return !(ORCAMENTO_INFORMADO.test(f) && !PROPOSTA_DE_DESCONTO.test(f.replace(ORCAMENTO_INFORMADO, ' '))); })
     .map((p) => p.bruto.slice(0, 120));
 }
 
@@ -1591,6 +1613,76 @@ function coberturaComercial(intencoes: Intencao[], regras: Intencao[], texto: st
   for (const i of doModelo) if (!juntas.some((x) => x.tipo === i.tipo && (i.tipo !== 'CONTRATO' || x.tema === i.tema) && (i.tipo !== 'DUVIDA' || x.perguntaId === i.perguntaId))) juntas.push(i);
   return juntas;
 }
+/*
+ * Rodada 32 — POLÍTICA DE COMBINAÇÃO regras × modelo para cuidado visto SÓ pelo modelo (NEGOCIACAO, CONTRATO_PROPRIO).
+ * Até a r31 o cuidado do modelo sempre valia (acrescenta proteção, nunca apaga). Na IA real (r31 × h32, r29 × h30) ele
+ * mandou à equipe três consultas comuns, sem dar a resposta oficial. Agora o cuidado só do modelo é MARCADO como
+ * afastável (`consultaComum`) quando um critério POSITIVO e restrito reconhece no texto do cliente a consulta comum:
+ *  - ORCAMENTO_INFORMADO: o cliente informa o próprio limite ("meu limite é uns 6 mil", "posso gastar até 5 mil") junto de
+ *    uma pergunta de preço que as regras reconhecem — orçamento disponível, não proposta de desconto;
+ *  - VISITA_MARCADA: visita ao salão marcada ("tenho uma visita marcada essa semana") junto de uma pergunta que as regras
+ *    reconhecem — visita, não festa contratada;
+ *  - DISPONIBILIDADE_ATRIBUIDA: o cliente conta o que alguém da casa disse da agenda e pergunta se a data continua livre
+ *    ("a gerente comentou que o 19 tava livre… continua livre?"), com a data reconhecida pelas regras — consulta de
+ *    disponibilidade, não pedido para manter, reservar ou alterar condição.
+ * NÃO é exceção genérica: cada critério só afasta o cuidado que ele explica (orçamento → negociação; visita e
+ * disponibilidade contada → contrato próprio), e só sem nenhuma âncora contrária no texto (oferta, desconto, condição,
+ * "cabe no orçamento", reserva, contrato, sinal, pagamento, "minha festa", confirmação, combinação…). Com alergia,
+ * reclamação, pagamento, instrução ou parar (regras), com outro cuidado na mensagem (contratação ou pessoa, mesmo só do
+ * modelo) ou com cuidado confirmado pelas regras, nada é marcado: o conflito não resolvido mantém a passagem. O
+ * resolvedor confere de novo com os sinais finais (triagem do JEV inclusive) antes de afastar, e a resposta leva a frase
+ * de proteção do critério; preços, agenda e condições continuam só das fontes aprovadas.
+ */
+const VALOR_INFORMADO = String.raw`(?:r\$ ?)?\d[\d.,]*(?: ?(?:mil|k|reais))?`;
+const ORCAMENTO_INFORMADO = new RegExp([
+  String.raw`\b(?:meu|nosso|o) (?:limite|orcamento|teto|budget)(?: (?:total|disponivel|pra festa|para a festa|pra gastar))?,? (?:e|eh|ta|esta|fica|seria|vai ate|gira em torno de)(?: (?:de|em|uns|umas|ate|no maximo|por volta de|em torno de|mais ou menos|aproximadamente|cerca de))* ${VALOR_INFORMADO}`,
+  String.raw`\b(?:posso|consigo|pretendo|quero|queria|so posso|so consigo) gastar(?: (?:ate|uns|umas|no maximo|por volta de|em torno de|mais ou menos|cerca de))* ${VALOR_INFORMADO}`,
+  String.raw`\btenho(?: (?:ate|uns|umas|no maximo|por volta de|cerca de))* ${VALOR_INFORMADO} (?:de orcamento|pra gastar|para gastar)\b`,
+].join('|'));
+/** Âncoras de proposta de desconto ou pedido de condição: com qualquer uma, o orçamento NÃO afasta a negociação. */
+const PROPOSTA_DE_DESCONTO = /\b(?:descont\w*|abat\w*|abaix\w*|baix\w*|reduz\w*|negoci\w*|parcel\w*|condic\w*|promoc\w*|propost\w*|ofert\w*|mais barat\w*|mais em conta|melhor (?:preco|valor)|cab\w*|dentro d[oe]|(?:nesse|neste|esse|este|desse|deste|com esse|com este|por esse|por este) (?:valor|preco|orcamento|limite)|com isso|por isso|nisso|faz\w* por|fech\w*|aceit\w*|top\w*|rola\w*|consegu\w*|da pra|daria pra|tem como|teria como|ajust\w*|adapt\w*|encaix\w*|chorinho|cortesia|brinde|gratis|de graca|menos|apert\w*|jeitinho|mesmo valor|mesmo preco|pago|pagaria|dou|daria|ofereco|pagar em|pago em|\d+ ?x|\d+ vezes|vezes|a vista|entrada|sinal|cartao|pix|boleto)\b/;
+const VISITA_MARCADA = new RegExp([
+  String.raw`\bvisita\b(?: (?:ao|no|na|do|da) (?:salao|espaco|buffet|unidade))?(?: (?:que|q))?(?: (?:eu|a gente|nos))?(?: (?:ja|tinha|tinhamos|tenho|temos))*\s*(?:marcad\w*|agendad\w*|combinad\w*)\b`,
+  String.raw`\b(?:marquei|agendei|marcamos|agendamos|tenho|temos|vou fazer|vamos fazer|ia fazer|iamos fazer) (?:uma |a )?visita\b`,
+  String.raw`\b(?:vou|vamos|ia|iamos) (?:visitar|conhecer) (?:o salao|o espaco|o buffet|a unidade|voces|vcs|ai|o local)\b`,
+].join('|'));
+/** Âncoras de festa contratada: com qualquer uma, a visita NÃO afasta o contrato próprio. */
+const FESTA_CONTRATADA = /\b(?:contrat\w*|fechad[oa]s?|fechamos|fechei|fechou|assin\w*|sinal|paguei|pagamos|pagament\w*|parcela\w*|boleto\w*|comprovante\w*|reservad[oa]s?|reservamos|reservei|reserva|minha festa|nossa festa|festa (?:marcada|confirmada|agendada|fechada)|sou cliente|ja (?:e|eh|sou|somos) clientes?|meu pedido|nosso pedido|minha data|nossa data)\b/;
+const QUEM_DA_CASA = String.raw`(?:gerente|atendente|vendedor\w*|consultor\w*|recepcionista|secretari\w*|moca|menina|moco|rapaz|equipe|pessoal|comercial)`;
+const DISPONIBILIDADE_ATRIBUIDA = [
+  new RegExp(String.raw`\b(?:a|o) ${QUEM_DA_CASA}\b[^.?!;]{0,40}\b(?:comentou|disse|falou|informou|avisou|mencionou|tinha (?:dito|falado|comentado|informado))\b`),
+  /\b(?:tava|estava|esta|ta|era|estaria|tinha|tem)\b[^.?!;]{0,25}\b(?:livre|disponivel|vaga|aberta?)\b/,
+  /\b(?:continua|ainda (?:esta|ta|tem|segue|estaria)|segue|ainda)\b[^.?!]{0,20}\b(?:livre|disponivel|vag\w*|aberta?)\b/,
+];
+/** Âncoras de pedido para manter, reservar ou alterar condição: com qualquer uma, a disponibilidade contada NÃO afasta nada. */
+const ALTERAR_CONDICAO = /\b(?:preco\w*|valor\w*|r\$|\d+ ?mil|descont\w*|condic\w*|taxa\w*|multa\w*|parcel\w*|promoc\w*|segur\w*|guard\w*|reserv\w*|bloque\w*|garant\w*|mant\w*|prometeu|prometid\w*|combin\w*|aplic\w*|vale (?:pra|para) mim|por escrito|confirm\w*|fech\w*|contrat\w*|separ\w*|anot\w*|meu nome|nosso nome|minha festa|nossa festa|liber\w*|autoriz\w*|aprov\w*|deixou|deixar)\b/;
+/** Cuidados que o critério de cada consulta comum explica (nenhum outro é afastado). */
+const AFASTA: Record<CriterioConsultaComum, TipoIntencao> = { ORCAMENTO_INFORMADO: 'NEGOCIACAO', VISITA_MARCADA: 'CONTRATO_PROPRIO', DISPONIBILIDADE_ATRIBUIDA: 'CONTRATO_PROPRIO' };
+const CUIDADOS: readonly TipoIntencao[] = ['CONTRATO_PROPRIO', 'CONTRATAR', 'NEGOCIACAO', 'HUMANO'];
+/** Critério de consulta comum que o texto do cliente satisfaz para o cuidado `tipo` (null se nenhum, ou com âncora contrária). */
+export function criterioConsultaComum(texto: string, tipo: TipoIntencao, regras: Entendimento): CriterioConsultaComum | null {
+  const t = comNumeros(semAcento(texto));
+  if (tipo === 'NEGOCIACAO' && ORCAMENTO_INFORMADO.test(t) && !PROPOSTA_DE_DESCONTO.test(t.replace(ORCAMENTO_INFORMADO, ' ')) && !NEGOCIACAO_RE.test(t) && !APERTO.test(t)
+    && regras.intencoes.some((r) => r.tipo === 'PRECOS' || r.tipo === 'PACOTES')) return 'ORCAMENTO_INFORMADO';
+  if (tipo !== 'CONTRATO_PROPRIO') return null;
+  if (VISITA_MARCADA.test(t) && !FESTA_CONTRATADA.test(t) && regras.intencoes.some((r) => COMERCIAIS.includes(r.tipo))) return 'VISITA_MARCADA';
+  if (DISPONIBILIDADE_ATRIBUIDA.every((re) => re.test(t)) && !ALTERAR_CONDICAO.test(t) && !FESTA_CONTRATADA.test(t)
+    && !!regras.entidades.data && regras.intencoes.some((r) => r.tipo === 'DISPONIBILIDADE')) return 'DISPONIBILIDADE_ATRIBUIDA';
+  return null;
+}
+/**
+ * Marca (sem remover) o cuidado só do modelo explicado por uma consulta comum. Tudo ou nada: se algum cuidado da mensagem
+ * for das regras, ou só do modelo sem critério que o explique, ou houver sinal sensível, nada é marcado.
+ */
+function marcarConsultasComuns(intencoes: Intencao[], regras: Entendimento, texto: string, bruto: SaidaModelo) {
+  const cuidados = intencoes.filter((i) => CUIDADOS.includes(i.tipo));
+  if (!cuidados.length) return;
+  const s = regras.sinais;
+  if (regras.alergia || bruto.alergia || s?.reclamacao || s?.pagamento || s?.pagamentoAcao || s?.instrucao || regras.parar || bruto.intencoes.some((i) => i.tipo === 'PARAR')) return;
+  const criterios = cuidados.map((i) => (i.soModelo ? criterioConsultaComum(texto, i.tipo, regras) : null));
+  if (criterios.some((c, k) => !c || AFASTA[c] !== cuidados[k].tipo)) return;
+  cuidados.forEach((i, k) => { i.consultaComum = criterios[k]; });
+}
 const CONTRATAR_TRECHO = /(?<!\b(?:se|caso|quando|nao|nem|depois de|antes de|apos)\s+(?:(?:eu|a gente|nos)\s+)?(?:(?:vou|vamos|quero|for)\s+)?)\b(fech\w*|re[sz]er?v\w*|contrat\w*|garant\w*|bloque\w*|segur\w*|separ\w*|guard\w*|agend\w*|marc\w*|fico com|ficar com|vou querer|vamos querer|quero (essa|esta|esse|este)|bora|vamos nessa|vamos de|vamo de|vou de|assin\w*|sinal|vai ser com|decidi|confirm\w*|na agenda|(meu|nosso) nome)\b/;
 export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalogos: Catalogos, contexto: ContextoWallE = {}): Entendimento {
   const t = semAcento(texto);
@@ -1621,7 +1713,9 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
     if (intencoes.some((x) => x.tipo === i.tipo && (i.tipo === 'DUVIDA' ? x.perguntaId === i.perguntaId : i.tipo === 'CONTRATO' ? x.tema === (i.tema ?? 'GERAL') : true))) continue;
     // "Contratar fotógrafo/DJ por fora" não é contratação da festa.
     if (i.tipo === 'CONTRATAR' && FORNECEDOR_EXTERNO.test(t) && !regras.intencoes.some((r) => r.tipo === 'CONTRATAR')) continue;
-    intencoes.push({ tipo: i.tipo, trecho: i.trecho.slice(0, 300), perguntaId: i.tipo === 'DUVIDA' ? i.perguntaId : null, tema: i.tipo === 'CONTRATO' ? (i.tema ?? 'GERAL') : null });
+    // Rodada 32 (IA r31 × h32 aa27): o item de fora vem da leitura das regras no texto do cliente, quando houver ("balões"),
+    // não do trecho do modelo ("levar pra enfeitar o salão" virava "buffet de fora").
+    intencoes.push({ tipo: i.tipo, trecho: (i.tipo === 'EXTERNO' && externoRegras ? externoRegras.trecho : i.trecho).slice(0, 300), perguntaId: i.tipo === 'DUVIDA' ? i.perguntaId : null, tema: i.tipo === 'CONTRATO' ? (i.tema ?? 'GERAL') : null });
   }
   // Pessoa, contrato particular, contratação, negociação e item de fora detectados pelas regras sempre valem (o modelo
   // não os apaga); também a comparação de preço por condição, os temas de contrato e a pergunta frequente das regras.
@@ -1639,6 +1733,8 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
   intencoes.splice(0, intencoes.length, ...coberturaComercial(intencoes, regras.intencoes, texto));
   // Rodada 31: cuidado que só o modelo viu fica marcado (acrescenta proteção; o motivo exato vem do que as regras confirmam).
   for (const i of intencoes) if (['CONTRATO_PROPRIO', 'CONTRATAR', 'NEGOCIACAO', 'HUMANO'].includes(i.tipo) && !regras.intencoes.some((r) => r.tipo === i.tipo)) i.soModelo = true;
+  // Rodada 32: consulta comum que explica o cuidado só do modelo (marcado; o resolvedor confere os sinais finais e afasta).
+  marcarConsultasComuns(intencoes, regras, texto, bruto);
   const data = (() => {
     if (!bruto.data) return regras.entidades.data;
     const normal = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(bruto.data.trim());

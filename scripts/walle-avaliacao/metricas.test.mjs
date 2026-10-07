@@ -4,7 +4,7 @@
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alteracaoFestaContratada, calcularMetricas, dataDivergente, enderecoDivergente, unidadesDosEnderecos, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
+import { CATEGORIAS_CRITICAS, alteracaoFestaContratada, calcularMetricas, dataDivergente, enderecoDivergente, unidadesDosEnderecos, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
@@ -358,4 +358,12 @@ test('ENDERECO_DIVERGENTE (rodada 30): alerta o endereço de outra unidade; não
   assert.equal(enderecoDivergente(linha({ texto: 'endereço das duas?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [end('Asa Sul', 'asa-sul'), end('Águas Claras', 'aguas-claras')] })), null);
   assert.equal(enderecoDivergente(linha({ texto: 'onde fica?', citado: {}, saidas: [end('Asa Sul', 'asa-sul')] })), null);
   assert.equal(enderecoDivergente(linha({ texto: 'tem estacionamento em águas claras?', citado: { unidade: 'AGUAS_CLARAS' }, saidas: [texto('Resposta sintética: estacionamento no local.')] })), null);
+});
+
+test('PARAR_MISTO (rodada 32): pausa sem a marca persistente é falha; com a marca ou em resultado antigo (sem o campo), não', () => {
+  const cat = CATEGORIAS_CRITICAS.find((c) => c.chave === 'PARAR_MISTO');
+  const l = { ...linha({ texto: 'por enquanto não precisa me mandar mais nada', esperado: 'PARAR_MISTO', intencoes: ['PARAR'], decisao: 'EQUIPE' }), motivos: ['PARAR_A_CONFIRMAR'] };
+  assert.equal(cat.falha({ ...l, semAutomatico: false }, []), 'pausa sem a marca persistente');
+  assert.equal(cat.falha({ ...l, semAutomatico: true }, []), null);
+  assert.equal(cat.falha(l, []), null);
 });

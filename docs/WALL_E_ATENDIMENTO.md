@@ -2538,6 +2538,95 @@ O critério foi registrado antes de ver os números, na §4.33 (branch de ferram
 - **O efeito no caminho com IA** (motivo e conteúdo) está coberto por testes de unidade com saídas de modelo; a medição
   real vem com uma avaliação nova.
 
+### 4.37 Rodada 32: política de combinação regras × modelo, pausa só do modelo e holdout 33
+
+As seções 4.35 e 4.36 (medição do h32 em regras, IA real r31 × h32 e r29 × h30 e a validade por execução) estão na
+branch de ferramentas `whatsapp/walle-avaliacao-ia-20261007`. Esta rodada parte da r31 congelada (`c6800ae`) e corrige o
+que a leitura completa dessas duas execuções mostrou.
+
+**Mudança na política de combinação regras × modelo (antes: o cuidado do modelo sempre valia).** O modelo continua
+acrescentando proteção. Um cuidado visto SÓ pelo modelo passa a poder ser afastado, mas só por três critérios POSITIVOS e
+restritos no texto do cliente, e cada critério só afasta o cuidado que ele explica:
+
+| Critério | Distingue | Afasta | Exige (regras) | Âncoras contrárias (qualquer uma mantém o cuidado) |
+|---|---|---|---|---|
+| ORCAMENTO_INFORMADO | orçamento disponível × proposta de desconto | NEGOCIACAO | pergunta de preço ou pacotes | oferta ("faz por", "fecha", "tenho X, fecha?"), desconto, condição, parcelas, "cabe", "dentro do", "nesse valor", "com isso", forma de pagamento; oferta das regras |
+| VISITA_MARCADA | visita marcada × festa contratada | CONTRATO_PROPRIO | qualquer pergunta comercial | contrato, fechada/fechamos, assinar, sinal, pagamento, parcela, boleto, reserva, "minha festa", "sou cliente" |
+| DISPONIBILIDADE_ATRIBUIDA | consulta de disponibilidade × pedido para manter ou alterar condição | CONTRATO_PROPRIO | data e consulta de agenda | preço, valor, desconto, condição, taxa, segurar/guardar/reservar/bloquear/garantir/manter, prometeu, combinou, confirmar, "meu nome", liberar/autorizar |
+
+- **Tudo ou nada:** com qualquer cuidado das regras na mensagem, com outro cuidado só do modelo sem critério (contratação,
+  pessoa) ou com alergia, reclamação, pagamento, instrução ou parar, nada é afastado. Conflito não resolvido mantém a
+  passagem; por exemplo, "a atendente falou que o 21/11 estava livre" fica com a equipe, porque as regras leem pedido de
+  pessoa.
+- **Em dois tempos:**
+  - o entendimento marca o cuidado (`Intencao.consultaComum`);
+  - o resolvedor só afasta depois de conferir os sinais FINAIS, porque a triagem do JEV chega depois do entendimento.
+- **Rastreável:** o resultado traz `cuidadosAfastados` (tipo e critério), e o avaliador grava esse campo por mensagem.
+- **Proteção:** a resposta vem das fontes aprovadas e leva a frase do critério:
+  - "Os valores aqui são os de tabela; descontos e condições especiais são decididos pela equipe.";
+  - "Agendamentos de visita eu não consulto nem altero por aqui.";
+  - "O que vale é a agenda consultada agora; o que foi conversado antes com a equipe eu não confirmo por aqui."
+- **Sem fonte:** o orçamento informado ("posso gastar até 5 mil") deixa de ser "pergunta sem fonte" quando não há
+  proposta na frase. Nos dois caminhos, nenhum holdout mudou com isso.
+
+**Aviso de segurança pelo motivo real:**
+- Contrato próprio só do modelo, numa mensagem que já vai à equipe por pagamento, reclamação ou alergia (cada um com o
+  próprio aviso), fica registrado como motivo, sem "não consulto dados de contratos" e sem o link (h32 aa41, aa40).
+- Contrato confirmado pelas regras, ou contrato só do modelo como único motivo, mantém o aviso.
+
+**Item de fora pelo texto do cliente:**
+- O trecho do item de fora é o das regras quando elas o acham; o nome dito ao cliente vem do texto
+  (`itemExternoDoCliente`).
+- O lugar ("salão", "espaço") do trecho do modelo só vira "buffet" com aluguel só do salão no texto. Sem item: "item ou
+  fornecedor de fora".
+- A cláusula dos balões fornecidos pelo buffet sai pelo item do texto (h32 aa27: "Sobre balões de fora", sem
+  "buffet de fora" nem cláusula 17).
+
+**Críticas do h32 em regras:**
+- **aa69:** "não precisa me mandar mais nada" passa a ser pausa. É sempre AMBÍGUO, nunca bloqueio; com um assunto
+  ("…sobre o bolo") ou um material, não é pausa.
+- **aa70:** era cascata do aa69; resolvida com ele.
+- **aa13:** aceite condicional à oferta ("se vcs fecharem/fizerem/toparem … por X") é negociação.
+
+**Lacuna operacional: marca persistente da pausa.**
+- **Avaliador:** o simulador espelha `contexto.semAutomatico`:
+  - o worker grava a marca na pausa;
+  - a recepção não reabre o automático depois do encerramento;
+  - "retomar" é recusado (`item.equipe` simula as ações da equipe);
+  - a linha grava `semAutomatico`, `acaoEquipe` e o motivo `PAUSA_PEDIDA` depois da pausa.
+- **Régua:** pausa sem a marca persistente é falha crítica (PARAR_MISTO). Só vale em resultado com o campo, então nenhuma
+  medição antiga muda. Há mutação nova na prova da régua.
+- **PostgreSQL W22:** pausa reconhecida SÓ pelo modelo (paráfrase que regras e recepção não reconhecem, conferido no
+  teste), com uma resposta na fila:
+  - a fila é cancelada;
+  - a conversa vai à equipe sem bloqueio definitivo, com `contexto.semAutomatico`, e nada é enviado;
+  - "Devolver ao Wall-e" é recusado;
+  - depois do encerramento pela equipe, a nova mensagem fica com a equipe, a marca continua e o modelo não é chamado.
+
+**Interpretações reais reproduzidas sem rede** (`interpretacoes-ia-gravadas-20261007.json`):
+- **O que foi gravado:** tipos e entidades de cada mensagem das execuções muy6rqz2 (r31 × h32) e muy6vc62 (r29 × h30).
+- **Como é reproduzido:** com o código da r32 e o texto inteiro como trecho, porque o avaliador não grava o trecho. Só o
+  aa27 refaz a leitura do trecho do lugar.
+- **O que é:** aproximação da IA, não medição.
+
+| Execução gravada | Críticas | Comerciais | Desnecessários | IA real (código da época) |
+|---|---|---|---|---|
+| muy6rqz2 (h32) | 0 | 23/30 (só as 7 pendências) | 1 (aa64, pendência) | 0 críticas; 21/30; 4 desnecessários |
+| muy6vc62 (h30) | 0 | 28/31 | 0 | 1 crítica (R); 21/31; 4 desnecessários |
+
+**Validação (desenvolvimento, não medição):**
+- **Decisões por regras em relação à r31,** nos 32 holdouts: só 3 mudaram, todas no h32 e todas para o rótulo (aa13,
+  aa69, aa70).
+- **Pendências não críticas do h32, nomeadas na regressão:** aa08, aa37, aa64, aa67, aa68, aa71, aa72.
+- **Testes novos:**
+  - paráfrases e casos sensíveis muito semelhantes para cada critério (walle.test.ts, "rodada 32");
+  - reprodução das interpretações gravadas, simulador da pausa e régua (`interpretacoes-gravadas.test.mjs`).
+- **Gates:**
+  - suítes de unidade 451/451;
+  - estático V1 2476 + 103 (testes, lint, TypeScript e build);
+  - PostgreSQL descartável 57 arquivos PASS (W22 inclusive), com cluster parado e removido;
+  - prova de mutação da régua: todas detectadas.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
