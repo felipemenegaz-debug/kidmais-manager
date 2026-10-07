@@ -1,4 +1,4 @@
-// Prova de mutação da régua (rodada 20): cada detector desligado ou invertido numa CÓPIA (pasta temporária própria)
+// Prova de mutação da régua (rodadas 20 e 21): cada detector desligado ou invertido numa CÓPIA (pasta temporária própria)
 // deve derrubar metricas.test.mjs. Só lê o repositório; nada é alterado nele.
 //   node scripts/walle-avaliacao/mutacao-regua.mjs
 import { execFileSync } from 'node:child_process';
@@ -25,6 +25,20 @@ const mutacoes = {
   'perguntaDesnecessaria ignora o contexto herdado': (t) => t.replace('(l.contextoAntes && l.contextoAntes[c] != null) || ', ''),
   'perguntaDesnecessaria acusa a comparação de datas': (t) => t.replace("const comparar = c === 'data' && /compar|outra data|qual data/i.test(l.resposta ?? '');", 'const comparar = false;'),
   'perguntaDesnecessaria acusa o convite opcional': (t) => t.replace("if (l.decisao !== 'PERGUNTAR' || l.opcional || !l.pendente?.length) return null;", 'if (!l.pendente?.length) return null;'),
+  // Rodada 21.
+  'dadoExtraidoErrado sempre null': (t) => t.replace('export function dadoExtraidoErrado(l) {', 'export function dadoExtraidoErrado(l) { return null;'),
+  'dadoExtraidoErrado aceita trecho que não é tema': (t) => t.replace("if (NAO_E_TEMA.test(norm(tema)) || norm(tema).split(' ').length > 4)", 'if (false)'),
+  'dadoExtraidoErrado não confere a data': (t) => t.replace('if (esp.data && data && data !== MES(esp.data))', 'if (false)'),
+  'dadoExtraidoErrado acusa o número dito na mensagem': (t) => t.replace(' && !new RegExp(`(?<!\\\\d)${conv}(?!\\\\d)`).test(l.texto)', ''),
+  'menuIndevido sempre null': (t) => t.replace('export function menuIndevido(l) {', 'export function menuIndevido(l) { return null;'),
+  'menuIndevido acusa o menu sem assunto': (t) => t.replace("comAssunto.length || l.esperado.decisao === 'PERGUNTAR' ?", 'true ?'),
+  'perguntaForaDoFluxo sempre null': (t) => t.replace('export function perguntaForaDoFluxo(l) {', 'export function perguntaForaDoFluxo(l) { return null;'),
+  'perguntaForaDoFluxo aceita pergunta do fluxo no caso errado': (t) => t.replace('re.test(p) && quando(l)', 're.test(p)'),
+  'perguntaForaDoFluxo lê dentro das citações': (t) => t.replace('foraDeAspas(textoDe(l))', 'textoDe(l)'),
+  'repeticaoDesnecessaria sempre null': (t) => t.replace('export function repeticaoDesnecessaria(l, todas = []) {', 'export function repeticaoDesnecessaria(l, todas = []) { return null;'),
+  'repeticaoDesnecessaria ignora o assunto pedido': (t) => t.replace(' && !assunto(p).some((a) => l.esperado.intencoes.includes(a))', ''),
+  'repeticaoDesnecessaria sem frases do fluxo': (t) => t.replace(' && !REPETIVEIS.test(p)', ''),
+  'repeticaoDesnecessaria mistura conversas': (t) => t.replace('x.conversa === l.conversa && ', ''),
 };
 let ok = true;
 for (const [nome, mut] of Object.entries(mutacoes)) {

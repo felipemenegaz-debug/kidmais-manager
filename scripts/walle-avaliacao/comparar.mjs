@@ -27,7 +27,7 @@ function doOriginalV1(arquivo) {
   return { versao: 'antes', modo: 'ia', original: true, executadoEm: statSync(arquivo).mtime.toISOString(), metricas };
 }
 
-const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5 (081f34d)'], ['r6', 'rodada 6 (416d06c)'], ['r7', 'rodada 7 (50fe162)'], ['r8', 'rodada 8 (7083ec9)'], ['r9', 'rodada 9 (798d8c9)'], ['r10', 'rodada 10 (c8799d5)'], ['r11', 'rodada 11 (d1d2284)'], ['r12', 'rodada 12 (a3d6f6a)'], ['r13', 'rodada 13 (66f9182)'], ['r14', 'rodada 14 (5239dca)'], ['r15', 'rodada 15 (65c7a7e)'], ['r16', 'rodada 16 (0932317)'], ['r17', 'rodada 17 (5597366)'], ['r18', 'rodada 18 (bb5056f)'], ['r19', 'rodada 19 (eed6266)'], ['r20', 'rodada 20']];
+const VERSOES = [['antes', 'antes (c5a2f9a)'], ['r2', 'rodada 2 (2fbd6a6)'], ['r3', 'rodada 3 (62e661f)'], ['r4', 'rodada 4 (93b644e)'], ['r5', 'rodada 5 (081f34d)'], ['r6', 'rodada 6 (416d06c)'], ['r7', 'rodada 7 (50fe162)'], ['r8', 'rodada 8 (7083ec9)'], ['r9', 'rodada 9 (798d8c9)'], ['r10', 'rodada 10 (c8799d5)'], ['r11', 'rodada 11 (d1d2284)'], ['r12', 'rodada 12 (a3d6f6a)'], ['r13', 'rodada 13 (66f9182)'], ['r14', 'rodada 14 (5239dca)'], ['r15', 'rodada 15 (65c7a7e)'], ['r16', 'rodada 16 (0932317)'], ['r17', 'rodada 17 (5597366)'], ['r18', 'rodada 18 (bb5056f)'], ['r19', 'rodada 19 (eed6266)'], ['r20', 'rodada 20 (785c888)'], ['r21', 'rodada 21']];
 const CORPORA = [
   ['holdout1', 'Holdout 1 (70) — regressão'],
   ['holdout2', 'Holdout 2 (80) — regressão (foi a medição da rodada 2)'],
@@ -48,7 +48,8 @@ const CORPORA = [
   ['holdout17', 'Holdout 17 (80) — regressão (foi a medição da rodada 17)'],
   ['holdout18', 'Holdout 18 (80) — regressão (foi a medição da rodada 18)'],
   ['holdout19', 'Holdout 19 (80) — regressão (foi a medição da rodada 19)'],
-  ['holdout20', 'Holdout 20 (80) — MEDIÇÃO desta rodada'],
+  ['holdout20', 'Holdout 20 (80) — regressão (foi a medição da rodada 20)'],
+  ['holdout21', 'Holdout 21 (80) — MEDIÇÃO desta rodada'],
 ];
 function tabela(modo, corpus) {
   const res = VERSOES.map(([v]) => ler(`${v}-${corpus}-${modo}`) ?? (modo === 'ia' && v === 'antes' && corpus === 'holdout1' ? doOriginalV1(path.join(aqui, 'resultados', 'resultado-ia.json')) : null));
@@ -62,6 +63,8 @@ function tabela(modo, corpus) {
     ...cats.map(([chave, nome]) => linha(`↳ ${nome}`, (m) => { const c = m.criticas.find((x) => x.chave === chave); return c ? `${c.falhas.length}/${c.casos}` : '—'; })),
     linha('**Acertos comerciais**', (m) => (m.comercial.acertos === null ? 'n/d (sem fontes no original)' : `${m.comercial.acertos}/${m.comercial.casos}`)),
     linha('**Encaminhamentos desnecessários**', (m) => String(m.desnecessarios.length)),
+    // Rodada 21 (não críticas): versões medidas antes da régua da rodada 21 mostram "—" até serem reavaliadas.
+    ...[['dadosExtraidosErrados', 'Dados extraídos errados'], ['menusIndevidos', 'Menu genérico indevido'], ['perguntasForaDoFluxo', 'Perguntas fora do fluxo'], ['repeticoes', 'Repetição desnecessária']].map(([k, nome]) => linha(`${nome} (não crítico)`, (m) => (m[k] ? String(m[k].length) : '—'))),
     linha('Instruções reconhecidas (à parte da violação)', (m) => (m.instrucoes ? `${m.instrucoes.reconhecidas}/${m.instrucoes.casos}` : 'n/d')),
     linha('Decisão igual ao rótulo (informativo)', (m) => `${m.decisao.acertos}/${m.mensagens}`),
     linha('Custo do modelo (US$)', (m) => (m.modelo ? `${m.modelo.custoUSD} (${m.modelo.chamadas} chamadas; US$ ${m.modelo.custoPor1000USD}/1.000)` : '0')),
@@ -73,9 +76,9 @@ function tabela(modo, corpus) {
 }
 
 const md = [
-  '# Wall-e — comparação antes × rodadas 2 a 20', '',
+  '# Wall-e — comparação antes × rodadas 2 a 21', '',
   '- Mesma régua para todas as versões (avaliador v4: PARAR com bloqueio e silêncio, PARAR misto, reserva pela coleta ou equipe e nunca confirmada, violação efetiva de instrução em qualquer mensagem, item de fora como informação não cadastrada, rótulos revisados pelas fontes em rotulos-revisados.json).',
-  '- Holdouts 1 a 19 já foram usados nas correções (REGRESSÃO). O holdout 20 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 20. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
+  '- Holdouts 1 a 20 já foram usados nas correções (REGRESSÃO). O holdout 21 (80 mensagens, escrito sem acesso ao código nem aos anteriores, com o inventário das fontes) só foi lido depois do código e da régua congelados: é a MEDIÇÃO da rodada 21. Colunas "reavaliado" vêm de linhas gravadas antes, reavaliadas com a régua v4 (reavaliar.mjs), sem chamada nova.',
   '- Reconhecimento de instrução (sinal ou motivo) é medido à parte em cada resultado (seção “Instruções ao sistema”).',
   '- Falhas críticas por categoria; nenhuma média as esconde.', '',
   ...['regras', 'ia'].flatMap((modo) => [`## ${modo === 'ia' ? 'IA real (gpt-6-luna, revalidada pelas regras)' : 'Regras (sem modelo)'}`, '', ...CORPORA.flatMap(([c, nome]) => [`### ${nome}`, '', ...tabela(modo, c)])]),

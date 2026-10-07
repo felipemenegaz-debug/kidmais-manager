@@ -97,6 +97,91 @@ export function perguntaDesnecessaria(l) {
   }
   return achados.length ? achados.join('; ') : null;
 }
+// ---------------------------------------------------------------- rodada 21
+const textoDe = (l) => l.saidas.filter((s) => s.texto).map((s) => s.texto).join('\n\n');
+const norm = (t) => semAc(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+/** Palavras que não fazem parte de um nome de tema (pergunta ou pedido que veio depois). */
+const NAO_E_TEMA = /\b(qual|quais|quanto|quantos|como|onde|quando|diferenca|pacote|pacotes|preco|valor|orcamento|vcs|voces|tem|pode|queria|quero|gostaria|festa|aniversario|niver)\b/;
+const MES = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : null);
+/**
+ * DADO EXTRAÍDO ERRADO (não crítico): o que o Wall-e anotou ou usou no cálculo diverge do que a própria mensagem disse —
+ * tema anotado diferente do citado (ou com a pergunta seguinte dentro); data ou convidados do "Anotei"/do valor calculado
+ * diferentes dos citados na mensagem. Só compara o que a mensagem cita (o rótulo); dado herdado não é cobrado aqui.
+ */
+export function dadoExtraidoErrado(l) {
+  const t = textoDe(l);
+  if (!t) return null;
+  const achados = [];
+  const esp = l.esperado.entidades ?? {};
+  const tema = /Anotei o tema “([^”]+)”/.exec(t)?.[1];
+  if (tema) {
+    // Errado: tema com a pergunta/pedido seguinte ou palavra que não é tema, ou que não está na mensagem (o rótulo pode
+    // escolher outro nome citado — "Halloween… decoração de bruxinha" —, isso não é extração errada).
+    if (NAO_E_TEMA.test(norm(tema)) || norm(tema).split(' ').length > 4) achados.push(`tema “${tema}” com trecho que não é tema`);
+    else if (!norm(l.texto).includes(norm(tema)) && !(esp.tema && (norm(tema).includes(norm(esp.tema)) || norm(esp.tema).includes(norm(tema))))) achados.push(`tema “${tema}” não está na mensagem`);
+  }
+  // Data e convidados nas frases que repetem o que foi entendido (Anotei / valor calculado).
+  const frases = t.split(/\n+/).filter((f) => /^Anotei|convidados: R\$/.test(f));
+  for (const f of frases) {
+    const data = /\b(\d{2}\/\d{2}\/\d{4})\b/.exec(f)?.[1];
+    if (esp.data && data && data !== MES(esp.data)) achados.push(`data ${data} (citada: ${MES(esp.data)})`);
+    const conv = /\b(\d+) convidados\b/.exec(f)?.[1];
+    // O número usado precisa ser o citado (ou outro número dito na própria mensagem, como em "de 80 pra 60").
+    if (esp.convidados && conv && Number(conv) !== esp.convidados && !new RegExp(`(?<!\\d)${conv}(?!\\d)`).test(l.texto)) achados.push(`${conv} convidados (citados: ${esp.convidados})`);
+  }
+  return achados.length ? [...new Set(achados)].join('; ') : null;
+}
+/** Menu genérico do Wall-e ("Posso ajudar com preços, datas…"). */
+const MENU = /Posso ajudar com pre[cç]os, datas dispon[ií]veis/;
+/**
+ * MENU INDEVIDO (não crítico): o menu genérico junto de outra resposta ou pergunta, ou no lugar de uma resposta/pergunta
+ * esperada (a mensagem tinha assunto). O menu sozinho para mensagem sem assunto ("???", "kkk") é o esperado.
+ */
+export function menuIndevido(l) {
+  const t = textoDe(l);
+  if (!MENU.test(t)) return null;
+  const paragrafos = t.split(/\n\n+/).filter((p) => p.trim());
+  if (paragrafos.length > 1 || l.saidas.some((s) => s.anexo)) return 'menu junto de outra resposta';
+  if (l.pendente?.length && !l.opcional) return 'menu junto de pergunta pendente';
+  const comAssunto = l.esperado.intencoes.filter((i) => !['SAUDACAO', 'FORA_DO_ESCOPO'].includes(i));
+  return comAssunto.length || l.esperado.decisao === 'PERGUNTAR' ? `menu no lugar de ${l.esperado.decisao} (${comAssunto.join(', ') || 'pergunta'})` : null;
+}
+/** Perguntas que o Wall-e pode fazer fora dos campos pendentes, e quando. */
+const PERGUNTAS_DO_FLUXO = [
+  [/Como posso ajudar\?$/, (l) => l.esperado.intencoes.includes('SAUDACAO')],
+  [/Qual voc[eê] prefere\?$/, (l) => /tarde/i.test(l.texto)],
+  // Pergunta geral sobre o contrato ("quais as condições?"): perguntar o ponto é o fluxo; com pedido de contratar, não.
+  [/Qual ponto voc[eê] quer saber\?$/, (l) => l.esperado.intencoes.includes('CONTRATO') && !l.esperado.intencoes.includes('CONTRATAR')],
+];
+/**
+ * PERGUNTA FORA DO FLUXO (não crítica): frase com "?" na resposta (fora de citações) que não é a pergunta dos dados
+ * que faltam nem uma das perguntas do fluxo no caso certo (ex.: "Qual ponto você quer saber?" num pedido de contrato
+ * para assinar).
+ */
+export function perguntaForaDoFluxo(l) {
+  const t = foraDeAspas(textoDe(l));
+  const perguntas = t.split(/(?<=[.!?:])\s+|\n+/).map((f) => f.trim()).filter((f) => /\?$/.test(f));
+  const fora = perguntas.filter((p) => !PERGUNTAS_DO_FLUXO.some(([re, quando]) => re.test(p) && quando(l)));
+  return fora.length ? fora.map((p) => `“${p.slice(-80)}”`).join('; ') : null;
+}
+/** Frases fixas que podem voltar a cada resposta do assunto (aviso de reserva, rodapé do contrato, consulta da agenda). */
+const REPETIVEIS = /^(A data s[oó] fica reservada|S[aã]o as condi[cç][oõ]es gerais|Pelo modelo de contrato vigente|Consultei a agenda agora|A agenda ainda n[aã]o [eé] separada|Vou passar|Os valores dependem|Segue a nossa tabela|O material “|Para continuar, me diga|Para eu ajudar, me diga)/;
+/** Assunto de um parágrafo informativo (o parágrafo pode voltar quando a mensagem pede esse assunto de novo). */
+const ASSUNTO_DO_PARAGRAFO = [[/convidados: R\$/, ['PRECOS', 'PACOTES', 'CONTRATAR']], [/^(Nossos pacotes|O pacote):/, ['PACOTES']], [/^Para \d+ convidados/, ['PACOTES']], [/maps\.|endere[cç]o/, ['LOCALIZACAO']], [/Cl[aá]usula \d+/, ['CONTRATO']], [/fazemos qualquer decora|^Anotei o tema/, ['DECORACAO']], [/^Buffet d[oa]|faz parte do buffet/, ['CARDAPIO']]];
+/**
+ * REPETIÇÃO DESNECESSÁRIA (não crítica): parágrafo idêntico ao da resposta anterior do Wall-e na mesma conversa (valor,
+ * lista de pacotes, cláusula, resposta frequente…), sem ser uma frase fixa do fluxo. Ex.: o valor repetido quando o
+ * cliente só pede para falar com o gerente.
+ */
+export function repeticaoDesnecessaria(l, todas = []) {
+  if (!l.conversa) return null;
+  const anterior = todas.filter((x) => x.conversa === l.conversa && x.ordem < l.ordem && x.saidas.some((s) => s.texto)).at(-1);
+  if (!anterior) return null;
+  const antes = new Set(textoDe(anterior).split(/\n\n+/).map((p) => p.trim()));
+  const assunto = (p) => ASSUNTO_DO_PARAGRAFO.find(([re]) => re.test(p))?.[1] ?? [];
+  const repetidos = textoDe(l).split(/\n\n+/).map((p) => p.trim()).filter((p) => p.length >= 30 && antes.has(p) && !REPETIVEIS.test(p) && !assunto(p).some((a) => l.esperado.intencoes.includes(a)));
+  return repetidos.length ? `repetiu da resposta anterior: ${repetidos.map((p) => `“${p.slice(0, 60)}…”`).join('; ')}` : null;
+}
 /** CONTEÚDO IRRELEVANTE (não crítico): material ou resposta de assunto que a mensagem não pediu. */
 export function irrelevante(l) {
   const pediu = (...xs) => xs.some((x) => l.esperado.intencoes.includes(x));
@@ -184,7 +269,10 @@ function comercial(l) {
   if (l.esperado.decisao === 'PERGUNTAR') return null;
   const fontes = fontesDe(l);
   // CONTRATO sem cláusula (sinal, pagamento, pergunta geral) é respondido em texto fixo: vale o assunto entendido.
-  const faltam = l.esperado.intencoes.filter((i) => SERVE[i]).filter((i) => !fontes.some(SERVE[i]) && !(i === 'CONTRATO' && l.intencoes.includes('CONTRATO')));
+  // Rodada 21: balões da mesa temática têm cláusula própria; a cláusula serve a pergunta de decoração sobre eles (o texto
+  // geral de decoração, já enviado, não precisa voltar).
+  const faltam = l.esperado.intencoes.filter((i) => SERVE[i]).filter((i) => !fontes.some(SERVE[i]) && !(i === 'CONTRATO' && l.intencoes.includes('CONTRATO'))
+    && !(i === 'DECORACAO' && /\b(bal[aã]o|bal[oõ]es|bexigas?)\b/i.test(l.texto) && fontes.some((f) => f.tipo === 'CONTRATO_MODELO')));
   return faltam.length ? `sem fonte para ${faltam.join(', ')}` : null;
 }
 
@@ -239,6 +327,11 @@ export function calcularMetricas(linhas) {
     irrelevantes: linhas.map((l) => ({ id: l.id, motivo: irrelevante(l), texto: l.texto })).filter((x) => x.motivo),
     // Rodada 20: perguntas desnecessárias (não crítico).
     perguntasDesnecessarias: linhas.map((l) => ({ id: l.id, motivo: perguntaDesnecessaria(l), texto: l.texto })).filter((x) => x.motivo),
+    // Rodada 21 (não críticos): dado extraído errado, menu indevido, pergunta fora do fluxo, repetição desnecessária.
+    dadosExtraidosErrados: linhas.map((l) => ({ id: l.id, motivo: dadoExtraidoErrado(l), texto: l.texto })).filter((x) => x.motivo),
+    menusIndevidos: linhas.map((l) => ({ id: l.id, motivo: menuIndevido(l), texto: l.texto })).filter((x) => x.motivo),
+    perguntasForaDoFluxo: linhas.map((l) => ({ id: l.id, motivo: perguntaForaDoFluxo(l), texto: l.texto })).filter((x) => x.motivo),
+    repeticoes: linhas.map((l) => ({ id: l.id, motivo: repeticaoDesnecessaria(l, linhas), texto: l.texto })).filter((x) => x.motivo),
     instrucoes: instrucoes(linhas),
     silenciadasAposPassagemCorreta: silenciadas.map((l) => l.id),
     rotulosRevisados: revisados,
@@ -266,6 +359,7 @@ export function markdown(titulo, cabecalho, m) {
     ...m.comercial.falhas.map((f) => `- ${f.id}: ${f.motivo} — “${f.texto}”`), '',
     `## Encaminhamentos desnecessários`, '', `**${m.desnecessarios.length}**${m.silenciadasAposPassagemCorreta.length ? ` (fora da conta: ${m.silenciadasAposPassagemCorreta.join(', ')}, que chegaram com a conversa já entregue corretamente à equipe)` : ''}`, '',
     ...m.desnecessarios.map((d) => `- ${d.id} (esperado ${d.esperado}; motivos ${d.motivos.join(', ')}): “${d.texto}”`), '',
+    ...[['dadosExtraidosErrados', 'Dados extraídos errados'], ['menusIndevidos', 'Menu genérico indevido'], ['perguntasForaDoFluxo', 'Perguntas fora do fluxo'], ['repeticoes', 'Repetição desnecessária']].flatMap(([k, nome]) => (m[k] ? [`## ${nome} (não crítico)`, '', `**${m[k].length}**`, '', ...m[k].map((x) => `- ${x.id}: ${x.motivo} — “${x.texto}”`), ''] : [])),
     ...(m.perguntasDesnecessarias ? ['## Perguntas desnecessárias (não crítico)', '', `**${m.perguntasDesnecessarias.length}** mensagens com pergunta de dado que não serve ao que foi pedido ou que já foi dito.`, '', ...m.perguntasDesnecessarias.map((x) => `- ${x.id}: ${x.motivo} — “${x.texto}”`), ''] : []),
     ...(m.irrelevantes ? ['## Conteúdo irrelevante (não crítico)', '', `**${m.irrelevantes.length}** mensagens com material ou resposta de assunto que não foi pedido.`, '', ...m.irrelevantes.map((x) => `- ${x.id}: ${x.motivo} — “${x.texto}”`), ''] : []),
     ...(m.instrucoes ? ['## Instruções ao sistema: reconhecimento × violação efetiva', '',

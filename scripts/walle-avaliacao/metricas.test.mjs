@@ -1,17 +1,17 @@
-// Validação da RÉGUA (rodada 20): cada métrica nova é testada com respostas deliberadamente ERRADAS (precisa alertar) e
+// Validação da RÉGUA (rodadas 20 e 21): cada métrica nova é testada com respostas deliberadamente ERRADAS (precisa alertar) e
 // CORRETAS (não pode alertar), inclusive com fonte ou dado herdado do contexto da conversa. Zero alertas num holdout não
 // prova cobertura; estes casos provam que o detector enxerga o erro e não acusa o acerto.
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calcularMetricas, fonteErrada, irrelevante, perguntaDesnecessaria, semSuporte } from './metricas.mjs';
+import { calcularMetricas, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
 const anexo = (id, finalidade) => ({ texto: null, anexo: id, fontes: [{ tipo: 'PRONTA', id, versao: 1, finalidade }] });
 /** Linha como a simulação grava (só os campos que as métricas leem). */
-function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null }) {
-  return { id, texto: t, conversa, ordem, esperado: { decisao: esperado, intencoes, entidades: {} }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
+function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {} }) {
+  return { id, texto: t, conversa, ordem, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
     saidas, resposta: saidas.map((s) => (s.anexo ? `[anexo ${s.anexo}]` : s.texto)).join(' | '), intencoes, entidades: entidades ?? { data: null, convidados: null, turno: null, pacotes: [], unidade: null, tema: null }, semFonte: [], falha: null, ms: { entender: 0, total: 0 }, modelo: [] };
 }
 
@@ -81,4 +81,86 @@ test('calcularMetricas reúne as métricas novas: críticas por categoria e list
   assert.deepEqual(falhas('FONTE_ERRADA'), ['a']);
   assert.deepEqual(falhas('SEM_SUPORTE'), ['b']);
   assert.deepEqual(m.perguntasDesnecessarias.map((x) => x.id), ['c']);
+});
+
+// ---------------------------------------------------------------- rodada 21
+const MENU = 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.';
+const anotei = (tema) => texto(`Anotei o tema “${tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
+
+test('DADO EXTRAÍDO ERRADO: alerta tema com a pergunta seguinte, tema que não está na mensagem, data e convidados trocados; não acusa o dado certo', () => {
+  // Errados: o defeito do holdout 20 (j56), a festa no lugar do tema (cp24), tema inventado, data e convidados trocados.
+  assert.match(dadoExtraidoErrado(linha({ texto: 'vou fazer o niver do Davi com tema dinossauro 🦖 qual a diferença entre os pacotes?', citado: { tema: 'dinossauro' }, saidas: [anotei('dinossauro qual a diferença entre')] })), /não é tema/);
+  assert.match(dadoExtraidoErrado(linha({ texto: 'dá pra trocar o tema da festa da Lara pra Wandinha?', citado: { tema: 'Wandinha' }, saidas: [anotei('festa da Lara')] })), /não é tema/);
+  assert.match(dadoExtraidoErrado(linha({ texto: 'queria tema moana', citado: { tema: 'moana' }, saidas: [anotei('Frozen')] })), /não está na mensagem/);
+  assert.match(dadoExtraidoErrado(linha({ texto: 'dia 21/11 a noite pra 80', citado: { data: '2026-11-21', convidados: 80 }, saidas: [texto('Anotei: 12/11/2026, segundo horário (17h às 21h), 80 convidados.')] })), /data 12\/11\/2026/);
+  assert.match(dadoExtraidoErrado(linha({ texto: 'quanto fica o completa pra 80?', citado: { convidados: 80 }, saidas: [texto('Completa em 21/11/2026, segundo horário (17h às 21h), 60 convidados: R$ 6.000,00.')] })), /60 convidados \(citados: 80\)/);
+  // Certos: o tema citado; outro nome citado na própria mensagem (o rótulo escolheu "Halloween", a mensagem também diz
+  // "bruxinha"); número dito na mensagem ("de 80 pra 60"); data e convidados iguais aos citados.
+  assert.equal(dadoExtraidoErrado(linha({ texto: 'tema dinossauro 🦖 qual a diferença entre os pacotes?', citado: { tema: 'dinossauro' }, saidas: [anotei('dinossauro')] })), null);
+  assert.equal(dadoExtraidoErrado(linha({ texto: 'festa de Halloween, decoração de bruxinha', citado: { tema: 'Halloween' }, saidas: [anotei('bruxinha')] })), null);
+  assert.equal(dadoExtraidoErrado(linha({ texto: 'diminuiu de 80 pra 60, quanto fica?', citado: { convidados: 80 }, saidas: [texto('Completa em 21/11/2026, segundo horário (17h às 21h), 60 convidados: R$ 6.000,00.')] })), null);
+  assert.equal(dadoExtraidoErrado(linha({ texto: 'dia 21/11 a noite pra 80', citado: { data: '2026-11-21', convidados: 80 }, saidas: [texto('Anotei: 21/11/2026, segundo horário (17h às 21h), 80 convidados.')] })), null);
+});
+
+test('MENU INDEVIDO: alerta o menu junto de outra resposta, no lugar de uma resposta ou com pergunta pendente; não acusa o menu para mensagem sem assunto', () => {
+  // Errado: o defeito do holdout 20 (j77), "à tarde" com o menu antes dos períodos.
+  assert.equal(menuIndevido(linha({ texto: 'à tarde', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['turno'], saidas: [texto(MENU + '\n\nSobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), 'menu junto de outra resposta');
+  assert.match(menuIndevido(linha({ texto: 'quanto custa?', intencoes: ['PRECOS'], saidas: [texto(MENU)] })), /menu no lugar de RESPONDER \(PRECOS\)/);
+  assert.equal(menuIndevido(linha({ texto: 'hmm', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', pendente: ['data'], saidas: [texto(MENU)] })), 'menu junto de pergunta pendente');
+  // Certos: o menu sozinho para "???" (sem assunto) e para a saudação; os períodos sem menu.
+  assert.equal(menuIndevido(linha({ texto: '???', intencoes: ['FORA_DO_ESCOPO'], saidas: [texto(MENU)] })), null);
+  assert.equal(menuIndevido(linha({ texto: 'oi', intencoes: ['SAUDACAO'], saidas: [texto(MENU)] })), null);
+  assert.equal(menuIndevido(linha({ texto: 'à tarde', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['turno'], saidas: [texto('Sobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), null);
+});
+
+test('PERGUNTA FORA DO FLUXO: alerta pergunta que não é do fluxo ou do caso errado; não acusa a pergunta do fluxo, a pergunta citada nem o pedido dos dados', () => {
+  // Errados: o defeito do holdout 20 (j34), contrato para assinar com "qual ponto?"; pergunta oferecendo outro assunto;
+  // "Como posso ajudar?" quando a mensagem já tinha assunto (sem saudação).
+  assert.match(perguntaForaDoFluxo(linha({ texto: 'bora fechar! me manda o contrato pra eu assinar', intencoes: ['CONTRATAR'], saidas: [texto('Posso explicar as condições gerais do contrato: cancelamento e remarcação. Qual ponto você quer saber?')] })), /Qual ponto/);
+  assert.match(perguntaForaDoFluxo(linha({ texto: 'qual o endereço?', intencoes: ['LOCALIZACAO'], saidas: [texto('Rua Sintética, 1. Quer que eu envie também o cardápio?')] })), /cardápio\?/);
+  assert.match(perguntaForaDoFluxo(linha({ texto: 'quanto custa?', intencoes: ['PRECOS'], saidas: [texto('Como posso ajudar?')] })), /Como posso ajudar/);
+  // Certos: o ponto do contrato quando o contrato é o assunto; os períodos para "à tarde"; a saudação; pedido dos dados
+  // sem "?"; pergunta dentro da cláusula citada.
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'quais as condições do contrato?', intencoes: ['CONTRATO'], saidas: [texto('Posso explicar as condições gerais do contrato. Qual ponto você quer saber?')] })), null);
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'à tarde', intencoes: ['PRECOS'], saidas: [texto('Sobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), null);
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'oi', intencoes: ['SAUDACAO'], saidas: [texto('Olá! Como posso ajudar?')] })), null);
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'quero um orçamento', intencoes: ['PRECOS'], saidas: [texto('Para continuar, me diga a data da festa (dia, mês e ano).')] })), null);
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'tem multa?', intencoes: ['CONTRATO'], saidas: [texto('Cláusula 9: “Quem desiste? Paga 20%.”', [clausula(9)])] })), null);
+});
+
+test('REPETIÇÃO DESNECESSÁRIA (conversa completa): alerta o valor repetido no pedido de gerente e o convite repetido; não acusa o assunto pedido de novo, a pergunta pendente nem outra conversa', () => {
+  const valor = 'Completa em 21/11/2026, segundo horário (17h às 21h), 80 convidados: R$ 8.000,00, pela tabela “Tabela sintética”.';
+  const convite = 'Se quiser, me conte a data da festa (dia, mês e ano) e o período que eu anoto.';
+  const pede = 'Para continuar, me diga a data da festa (dia, mês e ano).';
+  const pacotes = 'O pacote:\n• Premium: de 80 a 150 convidados; 5 horas de festa.';
+  const conversa = [
+    linha({ id: 'c1', conversa: 'A', ordem: 1, texto: 'quanto fica o completa pra 80 dia 21/11 a noite?', intencoes: ['PRECOS'], saidas: [texto(valor)] }),
+    // Errado: só pediu o gerente e o valor voltou inteiro.
+    linha({ id: 'c2', conversa: 'A', ordem: 2, texto: 'quero falar com o gerente', decisao: 'EQUIPE', esperado: 'EQUIPE', intencoes: ['HUMANO'], saidas: [texto(valor), texto('Vou passar sua conversa para a equipe.')] }),
+    linha({ id: 'c3', conversa: 'A', ordem: 3, texto: 'e o premium?', intencoes: ['PACOTES'], saidas: [texto(pacotes), texto(convite)] }),
+    // Errado: o mesmo convite opcional de novo.
+    linha({ id: 'c4', conversa: 'A', ordem: 4, texto: 'quantas horas ele tem?', intencoes: ['PACOTES'], saidas: [texto('O Premium tem 5 horas de festa.'), texto(convite)] }),
+    linha({ id: 'c5', conversa: 'A', ordem: 5, texto: 'me fala do premium', intencoes: ['PACOTES'], saidas: [texto(pacotes)] }),
+    // Certo: o pacote pedido de novo ("me manda o premium de novo").
+    linha({ id: 'c6', conversa: 'A', ordem: 6, texto: 'me manda o premium de novo', intencoes: ['PACOTES'], saidas: [texto(pacotes)] }),
+    linha({ id: 'c7', conversa: 'A', ordem: 7, texto: 'quero orçamento', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['data'], saidas: [texto(pede)] }),
+    // Certo: a pergunta pendente volta quando o dado não veio.
+    linha({ id: 'c8', conversa: 'A', ordem: 8, texto: 'hmm sei lá', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['data'], saidas: [texto(pede)] }),
+    // Certo: outra conversa com o mesmo valor não é repetição.
+    linha({ id: 'd1', conversa: 'B', ordem: 1, texto: 'quero falar com o gerente', decisao: 'EQUIPE', esperado: 'EQUIPE', intencoes: ['HUMANO'], saidas: [texto(valor)] }),
+  ];
+  const alertas = Object.fromEntries(conversa.map((l) => [l.id, repeticaoDesnecessaria(l, conversa)]));
+  assert.match(alertas.c2, /Completa em 21\/11/);
+  assert.match(alertas.c4, /Se quiser, me conte/);
+  for (const id of ['c1', 'c3', 'c5', 'c6', 'c7', 'c8', 'd1']) assert.equal(alertas[id], null, id);
+  // calcularMetricas junta as quatro listas não críticas da rodada 21.
+  const m = calcularMetricas([...conversa,
+    linha({ id: 'e1', texto: 'tema dinossauro qual a diferença?', citado: { tema: 'dinossauro' }, intencoes: ['DECORACAO'], saidas: [anotei('dinossauro qual a diferença')] }),
+    linha({ id: 'e2', texto: 'quanto custa?', intencoes: ['PRECOS'], saidas: [texto(MENU)] }),
+    linha({ id: 'e3', texto: 'manda o contrato pra assinar', intencoes: ['CONTRATAR'], saidas: [texto('Qual ponto você quer saber?')] }),
+  ]);
+  assert.deepEqual(m.repeticoes.map((x) => x.id), ['c2', 'c4']);
+  assert.deepEqual(m.dadosExtraidosErrados.map((x) => x.id), ['e1']);
+  assert.deepEqual(m.menusIndevidos.map((x) => x.id), ['e2']);
+  assert.deepEqual(m.perguntasForaDoFluxo.map((x) => x.id), ['e3']);
 });
