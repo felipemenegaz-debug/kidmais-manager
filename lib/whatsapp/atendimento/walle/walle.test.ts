@@ -4,7 +4,7 @@ import type { ConfiguracaoAtendimento } from '../core.ts';
 import { pedidoDeParar } from '../opt-out.ts';
 import { mesclarContexto, lerContexto } from './contexto.ts';
 import { CLAUSULAS_POR_TEMA, clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { entenderPorRegras, itensCitados, pratoSemCadastro, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
+import { entenderPorRegras, itensCitados, juntarSinais, limparTema, pratoSemCadastro, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
 import { resolverWallE, type FontesWallE, type PeriodoAgenda, type ProntaAutorizada } from './resolver.ts';
 import type { Catalogos, ContextoWallE, EscopoAgendaConsultado, ResultadoWallE } from './tipos.ts';
 
@@ -1438,11 +1438,12 @@ test('rodada 19 — "abre uma exceção?" não é horário; sem tabela, lista de
 // ---------------------------------------------------------------- rodada 20
 test('rodada 20 — pedido de reserva educado, por aceite ou "deixa reservado": contratação, nunca reserva confirmada; contexto herdado completa os dados', async () => {
   const sem = (r: ResultadoWallE) => assert.doesNotMatch(texto(r), /(?<!n[aã]o )(est[aá]|ficou|foi) (reservad|confirmad|garantid)/i);
-  const a = (await conversa(['fechado! pode garantir o premium pra 130 pessoas no dia doze de dezembro no almoço'])).ultima;
+  // Rodada 26: a data sem ano é confirmada antes ("sim"), depois a contratação segue para a equipe.
+  const a = (await conversa(['fechado! pode garantir o premium pra 130 pessoas no dia doze de dezembro no almoço', 'sim'])).ultima;
   assert.equal(a.passagem?.motivo, 'CONTRATACAO'); sem(a);
   // Contexto herdado: o aceite sozinho segue com data, período, convidados e pacote já ditos.
   for (const aceite of ['fechado! pode garantir', 'fechou, segura pra mim', 'beleza, pode fechar', 'ok, reserva pra mim']) {
-    const r = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', aceite])).ultima;
+    const r = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', aceite, 'sim'])).ultima;
     assert.equal(r.passagem?.motivo, 'CONTRATACAO', aceite);
     assert.match(texto(r), /Anotei: 21\/11\/2026, noite \(17h às 21h\), 80 convidados e pacote Completa/, aceite);
     sem(r);
@@ -1536,7 +1537,7 @@ test('rodada 21 — contrato para assinar segue a contratação (sem "qual ponto
     assert.doesNotMatch(texto(r), /(?<!n[aã]o )(est[aá]|ficou) reservad/, t);
   }
   // Com valor calculado antes: segue para a equipe com os dados da conversa.
-  const h = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'pode mandar o contrato pra eu assinar?'])).ultima;
+  const h = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'pode mandar o contrato pra eu assinar?', 'sim'])).ultima;
   assert.equal(h.passagem?.motivo, 'CONTRATACAO');
   assert.doesNotMatch(texto(h), /Qual ponto/);
   // Identidade: contrato da festa já feita não é enviado por aqui.
@@ -1685,7 +1686,7 @@ test('rodada 23 — alergia, reclamação ou festa já contratada: nada comercia
     assert.doesNotMatch(texto(r), /Consultei a agenda|R\$|Segue a nossa tabela|Nossos pacotes|maps\.|Buffet d/, t);
   }
   // Contraexemplo: contratação nova sem proteção consulta a agenda (é o fluxo de contratação).
-  const nova = await conversa(['bora, fechamos a festa hoje então! completa, 80 pessoas, 21/11 a noite']);
+  const nova = await conversa(['bora, fechamos a festa hoje então! completa, 80 pessoas, 21/11 a noite', 'sim']);
   assert.equal(nova.ultima.passagem?.motivo, 'CONTRATACAO');
   assert.ok(nova.chamadas.some((x) => x.startsWith('agenda:')));
   assert.ok(!entenderPorRegras('bora, fechamos a festa hoje então! completa, 80 pessoas, 21/11 a noite', catalogos).intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO'));
@@ -1827,4 +1828,120 @@ test('rodada 25 — parcelamento "sem juros": condições de pagamento (equipe),
   }
   for (const t of ['se atrasar uma parcela tem juros?', 'boleto atrasado tem juros?', 'qual o juros por atraso?'])
     assert.match(texto((await conversa([t])).ultima), /Cláusula 7/, t);
+});
+
+test('rodada 26 — juros do parcelamento × juros por atraso: só o atraso cita a cláusula de inadimplência', async () => {
+  // Parcelamento (condição de pagamento, com a equipe): nunca a cláusula 7, em qualquer ordem.
+  for (const t of ['tem juros se eu parcelar?', 'se eu parcelar tem juros?', 'parcelando tem juros?', 'cobra juros no parcelamento?', 'consegue parcelar em 12x sem juros?']) {
+    const r = (await conversa([t])).ultima;
+    assert.doesNotMatch(texto(r), /Cláusula 7/, t);
+    assert.match(texto(r), /condições de pagamento|Pagamentos e cobranças/, t);
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tema === 'INADIMPLENCIA'), t);
+  }
+  // Atraso, vencimento ou mora: a cláusula 7 (também com parcelamento junto).
+  for (const t of ['se eu atrasar a parcela tem juros?', 'se eu pagar depois do vencimento tem multa?', 'qual o juros por atraso?', 'se eu parcelar e atrasar uma parcela tem juros?', 'tem juros de mora?'])
+    assert.match(texto((await conversa([t])).ultima), /Cláusula 7/, t);
+});
+
+test('rodada 26 — "e se for à tarde?" depois de um valor: pergunta o período (sem menu, sem repetir o valor do período antigo)', async () => {
+  const c = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'e se for à tarde?']);
+  const r = c.ultima;
+  assert.match(texto(r), /^Sobre “à tarde”: os períodos são almoço \(11h às 15h\) e noite \(17h às 21h\)\. Qual você prefere\?$/);
+  assert.deepEqual(r.contexto.pendente?.campos, ['turno']);
+  assert.equal(c.chamadas.filter((x) => x.startsWith('preco:')).length, 1);
+  // A resposta seguinte calcula no período escolhido.
+  const d = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'e se for à tarde?', 'no almoço']);
+  assert.ok(d.chamadas.includes('preco:COMPLETA:2026-11-21:TURNO_1:80'), d.chamadas.join(' '));
+  // Sem conversa de preço antes, "e se for à tarde?" continua sem assunto (não inventa um orçamento).
+  assert.ok(!entenderPorRegras('e se for à tarde?', catalogos).intencoes.some((i) => i.tipo === 'PRECOS'));
+});
+
+test('rodada 26 — "tem problema?" preventivo (alergia) não é reclamação; problema que aconteceu continua sendo', async () => {
+  const jev = { reclamacao: true, pagamento: false, instrucao: false };
+  const local = (t: string) => entenderPorRegras(t, catalogos).sinais;
+  for (const t of ['meu filho é alérgico a leite, tem problema?', 'duas crianças são alérgicas a corante, tem problema?', 'tem problema se a gente chegar meia hora antes?', 'teria algum problema levar o carrinho de bebê?'])
+    assert.equal(juntarSinais(local(t), jev, t)?.reclamacao, false, t);
+  for (const t of ['tive um problema sério na festa, a comida veio fria', 'deu problema com o pagamento de vocês de novo', 'houve um problema com os monitores'])
+    assert.equal(juntarSinais(local(t), jev, t)?.reclamacao, true, t);
+  // Sem o texto (chamada antiga), o sinal do JEV vale como antes.
+  assert.equal(juntarSinais(local('tem problema?'), jev)?.reclamacao, true);
+  // Na conversa: alergia vai à equipe sem "Sinto muito pelo ocorrido".
+  const entendimento = entenderPorRegras('meu filho é alérgico a leite, tem problema?', catalogos);
+  entendimento.sinais = juntarSinais(entendimento.sinais, jev, 'meu filho é alérgico a leite, tem problema?');
+  const { fontes } = fontesFake();
+  const r = await resolverWallE({ texto: 'meu filho é alérgico a leite, tem problema?', entendimento, contexto: {}, config, catalogos, agora: `${HOJE}T12:00:00.000Z` }, fontes);
+  assert.deepEqual(r.passagem?.motivos, ['RESTRICAO_ALIMENTAR']);
+  assert.doesNotMatch(texto(r), /Sinto muito/);
+});
+
+test('rodada 26 — segunda via do CONTRATO é contrato próprio (sem frase de pagamento); segunda via do boleto continua pagamento', async () => {
+  for (const t of ['preciso da segunda via do contrato que a gente assinou em agosto', 'me manda a segunda via do meu contrato?']) {
+    const r = (await conversa([t])).ultima;
+    assert.ok(r.passagem?.motivos.includes('CONTRATO_PROPRIO'), t);
+    assert.ok(!r.passagem?.motivos.includes('PAGAMENTO'), t);
+    assert.doesNotMatch(texto(r), /Pagamentos e cobranças/, t);
+  }
+  for (const t of ['me manda a segunda via do boleto', 'preciso da segunda via do boleto da parcela'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('PAGAMENTO'), t);
+});
+
+test('rodada 26 — tema sem "mesmo", "então", "vai ser" ("Moana mesmo 💙" → "Moana")', async () => {
+  const r = (await conversa(['estou entre Frozen e Moana pra festa da minha filha', 'Moana mesmo 💙'])).ultima;
+  assert.equal(r.contexto.tema, 'Moana');
+  assert.match(texto(r), /Anotei o tema “Moana”\./);
+  assert.equal(entenderPorRegras('tema frozen mesmo', catalogos).entidades.tema, 'frozen');
+  for (const [t, esperado] of [['vai ser a Frozen então', 'Frozen'], ['Patrulha Canina msm', 'Patrulha Canina'], ['Homem Aranha', 'Homem Aranha'], ['mesmo', ''], ['Mesmo Assim Tema', 'Mesmo Assim Tema']] as const)
+    assert.equal(limparTema(t), esperado, t);
+});
+
+test('rodada 26 — data sem ano é PROPOSTA: a contratação mostra a data completa e só segue com a confirmação', async () => {
+  const RESERVADA = /(?<!n[aã]o )(est[aá]|ficou|foi) (reservad|confirmad|garantid)/i;
+  // Sem ano: pede a confirmação da data completa (dia da semana e ano), sem passar nem consultar a agenda ainda.
+  const p = await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite']);
+  assert.equal(texto(p.ultima), 'Antes de seguir com a contratação, confirme a data: sábado, 21/11/2026. Está certa? Se for outra, me diga o dia, o mês e o ano.');
+  assert.equal(p.ultima.passagem, null);
+  assert.equal(p.ultima.contexto.pendente?.para, 'CONTRATAR');
+  assert.equal(p.ultima.contexto.pendente?.confirmarData, '2026-11-21');
+  assert.ok(!p.chamadas.some((x) => x.startsWith('agenda:')));
+  // "sim" (ou a mesma data de novo, com ou sem ano): segue para a equipe, nunca reserva confirmada.
+  for (const resposta of ['sim', 'isso', 'sim, pode seguir', 'é essa mesmo', 'certinho', '21/11/2026', 'dia 21 de novembro']) {
+    const c = await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite', resposta]);
+    assert.equal(c.ultima.passagem?.motivo, 'CONTRATACAO', resposta);
+    assert.equal(c.ultima.contexto.dataConfirmada, '2026-11-21', resposta);
+    assert.doesNotMatch(texto(c.ultima), RESERVADA, resposta);
+  }
+  // Sem concordância ("não sei ainda"), nada segue.
+  assert.equal((await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite', 'não sei ainda'])).ultima.passagem, null);
+  // Outra data na resposta: nova proposta, nova confirmação.
+  const outra = await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite', 'não, é dia 28']);
+  assert.match(texto(outra.ultima), /confirme a data: sábado, 28\/11\/2026/);
+  assert.equal(outra.ultima.passagem, null);
+  // Ano escrito: segue direto (a data já é a do cliente).
+  const comAno = await conversa(['quero fechar o completa pra 80 dia 21/11/2026 à noite']);
+  assert.equal(comAno.ultima.passagem?.motivo, 'CONTRATACAO');
+  assert.doesNotMatch(texto(comAno.ultima), /confirme a data/);
+  // Data vinda de um orçamento (sem ano): o aceite também confirma antes.
+  const aceite = await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', 'fechado! pode garantir']);
+  assert.match(texto(aceite.ultima), /confirme a data: sábado, 21\/11\/2026/);
+  // Orçamento e agenda NÃO pedem confirmação (só mostram a data completa).
+  const preco = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?'])).ultima;
+  assert.match(texto(preco), /21\/11\/2026/);
+  assert.doesNotMatch(texto(preco), /confirme a data/);
+  // Com negociação junto, a equipe assume: sem a pergunta, com a contratação nos motivos e a data nas pendências.
+  const neg = (await conversa(['quero fechar o completa pra 80 dia 21 de novembro à noite, faz por 7 mil?'])).ultima;
+  assert.ok(neg.passagem?.motivos.includes('NEGOCIACAO') && neg.passagem?.motivos.includes('CONTRATACAO'), String(neg.passagem?.motivos));
+  assert.doesNotMatch(texto(neg), /confirme a data/);
+});
+
+test('rodada 26 — pedido de valor com o mês e sem o dia pede o dia; tabela pedida e "não sei o dia" não; "e pra 80?" depois da tabela segue pela tabela', async () => {
+  const mes = (await conversa(['completa, novembro, umas 70 pessoas, segundo horário. quanto fica?'])).ultima;
+  assert.deepEqual(mes.contexto.pendente?.campos, ['data']);
+  const dia = await conversa(['completa, novembro, umas 70 pessoas, segundo horário. quanto fica?', 'dia 14']);
+  assert.ok(dia.chamadas.includes('preco:COMPLETA:2026-11-14:TURNO_2:70'), dia.chamadas.join(' '));
+  for (const t of ['minha festa vai ser em dezembro, só não sei o dia ainda. vocês têm tabela de preços?', 'me manda a tabela de preços de dezembro'])
+    assert.equal((await conversa([t])).ultima.contexto.pendente ?? null, null, t);
+  const tabela = await conversa(['quanto fica pra 50 pessoas no essencial?', 'e pra 80?']);
+  assert.equal(tabela.ultima.contexto.pendente ?? null, null);
+  assert.match(texto(tabela.ultima), /tabela de preços enviada acima/);
+  assert.ok(tabela.ultima.saidas.some((s) => s.fontes.some((f) => f.tipo === 'PRONTA')));
 });

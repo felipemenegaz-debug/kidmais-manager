@@ -52,7 +52,7 @@ export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais
       ? revalidarEntendimento(await entender(e.empresa, e.texto, contexto, catalogos), e.texto, catalogos, contexto)
       : entenderPorRegras(e.texto, catalogos, contexto);
     // Sinais locais (regras) + triagem do JEV: basta uma origem para valer.
-    if (opcoes.sinais) entendimento.sinais = juntarSinais(entendimento.sinais, opcoes.sinais(e.texto));
+    if (opcoes.sinais) entendimento.sinais = juntarSinais(entendimento.sinais, opcoes.sinais(e.texto), e.texto);
     const linkContratoProprio = async () => {
       const r = await resolverLinkFechamento(e.empresa, e.contato, {
         clientesPorTelefone: (telefone) => buscarClientesPorContatoExato(telefone, e.empresa, db()),

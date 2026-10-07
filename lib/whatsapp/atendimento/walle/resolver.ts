@@ -56,6 +56,10 @@ type Estado = {
   encaminhar: MotivoPassagem[]; agora: string; texto: string; entendimento: Entendimento; catalogos: Catalogos; config: ConfiguracaoAtendimento; fontes: FontesWallE;
   /** Correções feitas por ESTA mensagem (data, período, convidados, pacote...) e o último assunto antes dela. */
   correcoesNovas: NonNullable<ContextoWallE['correcoes']>; ultimo: TipoIntencao | null;
+  /** Rodada 26: data completa proposta para a contratação, à espera da confirmação do cliente. */
+  confirmarData?: string;
+  /** Posição da contratação entre os motivos (onde ela entraria se seguisse direto), para uma passagem por outro motivo. */
+  posContratacao?: number;
 };
 const dizer = (e: Estado, texto: string, fontes: Fonte[] = []) => { e.paragrafos.push({ texto, fontes }); };
 /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não um dado que falta. */
@@ -190,8 +194,21 @@ async function precos(e: Estado) {
     if (cabem.length === 1) unicoQueCabe = [cabem[0].codigo];
   }
   if (outraEpoca && !e.paragrafos.some((p) => p.texto === VARIA_POR_DATA)) dizer(e, VARIA_POR_DATA);
-  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || e.entendimento.intencoes.some((i) => i.continuacao) || emParte || retomando || outraEpoca || soFaltaPeriodo || !!e.entendimento.periodoAmbiguo || !!e.entendimento.outraData), dois ?? unicoQueCabe, 'PRECOS', epocaGenerica && !retomando);
+  // Rodada 26: o mês citado sem dia ("completa, novembro, 70 pessoas, segundo horário. quanto fica?") é uma data em vista:
+  // pede o dia. A continuação curta ("e pra 80?") só pede os dados do valor exato quando a conversa já vai para ele (data
+  // ou período ditos); depois de uma resposta só com a tabela, segue pela tabela (valor de pacote para N sem data).
+  const continuaValor = e.entendimento.intencoes.some((i) => i.continuacao) && !!(e.ctx.data || e.ctx.turno);
+  // O mês vale como data em vista só citado NESTA mensagem com pedido de valor ("quanto fica"), nunca no pedido da tabela
+  // nem com "não sei o dia" ("minha festa vai ser em dezembro, só não sei o dia; têm tabela?").
+  const tx = semAcento(e.texto);
+  const mesEmVista = !!e.entendimento.mesCitado && /\b(?:quanto|qto|valor|preco|custa\w*|orcamento)\b/.test(tx) && !/\btabela\b/.test(tx) && !/\bnao sei\b[^.?!]{0,25}\b(?:dia|data)\b/.test(tx);
+  if (!e.entendimento.reenviar) await precoCalculado(e, !podeCalcular && (ORCAMENTO.test(semAcento(e.texto)) || !!e.entendimento.comparaPreco || continuaValor || mesEmVista || emParte || retomando || outraEpoca || soFaltaPeriodo || !!e.entendimento.periodoAmbiguo || !!e.entendimento.outraData), dois ?? unicoQueCabe, 'PRECOS', epocaGenerica && !retomando);
   if (outraTambem) { dizer(e, COMPARAR_OUTRA); perguntar(e, 'data', 'PRECOS'); }
+  // Rodada 26: sem valor exato e sem pergunta ("e pra 80?" depois da tabela), a resposta aponta a tabela já enviada.
+  if (!podeCalcular && jaTem && !e.entendimento.reenviar && !e.perguntas.length && !e.paragrafos.some((p) => p.fontes.some((x) => x.tipo === 'PRONTA' || x.tipo === 'TABELA_PRECO'))) {
+    const tabela = candidatos[0];
+    dizer(e, 'Os valores por pacote e número de convidados estão na tabela de preços enviada acima.', [{ tipo: 'PRONTA', id: tabela.id, versao: tabela.versao, finalidade: tabela.finalidade }]);
+  }
 }
 /** Valor calculado pelo sistema (tabela vigente) quando data, período, convidados e pacote já são conhecidos. */
 async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: string[], para: TipoIntencao = 'PACOTES', opcional = false) {
@@ -664,6 +681,12 @@ async function contratar(e: Estado) {
   // Rodada 21: o contrato para assinar é preparado e enviado pela equipe (com a verificação de sempre), depois dos dados.
   if (CONTRATO_PARA_ASSINAR.test(semAcento(e.texto))) dizer(e, CONTRATO_PELA_EQUIPE);
   if (faltam.length) { dizer(e, COLETA); faltam.forEach((f) => perguntar(e, f, 'CONTRATAR')); if (e.ctx.data) await disponibilidade(e, 'CONTRATAR'); return; }
+  // Rodada 26: data sem ano é PROPOSTA (próxima ocorrência). Antes de seguir com a contratação, a data completa é
+  // mostrada e o cliente confirma (o ano escrito já confirma); nada segue para a contratação com uma data suposta.
+  if (e.ctx.dataConfirmada !== e.ctx.data) {
+    dizer(e, `${CONFIRMA_CONTRATACAO} ${diaSemana(e.ctx.data!)}, ${dataBr(e.ctx.data!)}. Está certa? Se for outra, me diga o dia, o mês e o ano.`);
+    perguntar(e, 'data', 'CONTRATAR'); e.confirmarData = e.ctx.data!; e.posContratacao = e.encaminhar.length; return;
+  }
   const livre = await disponibilidade(e, 'CONTRATAR');
   const turno = turnoTexto(e.catalogos, e.ctx.turno);
   dizer(e, `Anotei: ${lista([`${dataBr(e.ctx.data!)}${turno ? `, ${turno.toLowerCase()}` : ''}`, `${e.ctx.convidados} convidados`, nomePacote(e.catalogos, e.ctx.pacote ?? e.catalogos.pacotes[0]?.codigo) ? `pacote ${nomePacote(e.catalogos, e.ctx.pacote ?? e.catalogos.pacotes[0]?.codigo)}` : null, e.ctx.tema ? `tema ${e.ctx.tema}` : null].filter((x): x is string => !!x))}.`);
@@ -683,6 +706,8 @@ const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w
 const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Abre a coleta para a contratação; sai só junto das perguntas (com a passagem para a equipe, não há o que pedir). */
 const COLETA = 'Que bom! Para adiantar a contratação com a equipe, preciso de poucos dados.';
+/** Rodada 26: confirmação da data completa antes de seguir com a contratação. */
+const CONFIRMA_CONTRATACAO = 'Antes de seguir com a contratação, confirme a data:';
 /** Contrato para assinar (rodada 21): pelo fluxo de contratação; o Wall-e não envia contrato. */
 const CONTRATO_PELA_EQUIPE = 'O contrato para assinar é preparado e enviado pela equipe, com a confirmação dos seus dados.';
 /** Abre as perguntas do valor exato; como a COLETA, sai só junto das perguntas. */
@@ -697,6 +722,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const ctx = mesclarContexto(entrada.contexto, entendimento, entrada.agora);
   const e: Estado = { ctx, paragrafos: [], anexos: [], perguntas: [], encaminhar: [], agora: entrada.agora, texto: entrada.texto, entendimento, catalogos, config: entrada.config, fontes,
     correcoesNovas: (ctx.correcoes ?? []).slice((entrada.contexto.correcoes ?? []).length), ultimo: (entrada.contexto.assuntos ?? []).at(-1) ?? null };
+  // Rodada 26: "e se for à tarde?" depois de um valor ou de uma consulta num período: a tarde não define o período e o
+  // anterior não vale para a pergunta nova — o período é perguntado (nunca o valor do período antigo de novo).
+  if (entendimento.periodoAmbiguo && !entendimento.entidades.turno && e.ctx.turno) e.ctx = { ...e.ctx, turno: null };
   // Pedido de parar vem antes de tudo e nada é respondido: INEQUÍVOCO ⇒ o worker bloqueia a conversa (definitivo) e
   // cancela o que estiver na fila; AMBÍGUO ⇒ a equipe recebe a conversa sem nenhuma mensagem automática.
   // Rodada 18: com reclamação junto, o bloqueio é o mesmo e a reclamação fica registrada para a equipe (sem contato).
@@ -755,6 +783,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Agradecimento ("aah entendi, brigada") encerra o assunto: não retoma nem repete a pergunta pendente.
   const agradecimento = intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO' && /\b(obrigad|brigad|valeu|vlw|entendi|obg|agradec|gratid|grat[ao]\b)/.test(semAcento(entrada.texto));
   if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente && !entrada.contexto.pendente.opcional && !agradecimento ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
+  // Rodada 26: "sim, pode seguir" à data completa proposta para a contratação: a contratação continua (já confirmada).
+  if (entrada.contexto.pendente?.confirmarData && entendimento.concorda && !entendimento.entidades.data && intencoes.every((i) => ['OUTRO', 'CONFIRMACAO', 'SAUDACAO'].includes(i.tipo))) intencoes = [{ tipo: 'CONTRATAR', trecho: entrada.texto.slice(0, 300) }];
   // Resposta a pendência ("80", "Asa Sul"): continua a intenção que pediu o dado, só se a mensagem traz um dos que faltavam.
   // Continuação ("e no segundo?", "pera, são 55"): só dado, seguindo o último assunto (preço, agenda, pacotes, cardápio).
   const continuacao = intencoes.find((i) => i.continuacao)?.tipo ?? null;
@@ -903,10 +933,14 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Pergunta só o que falta (até duas coisas), em uma frase. Passagem para a equipe dispensa as perguntas.
   let passagem: Passagem | null = null;
   if (e.encaminhar.length) {
+    // Rodada 26: contratação à espera da confirmação da data, com outra parte da mensagem indo para a equipe: a equipe
+    // recebe também a contratação (a data a confirmar fica nas pendências).
+    if (e.confirmarData && !e.encaminhar.includes('CONTRATACAO')) e.encaminhar.splice(Math.min(e.posContratacao ?? 0, e.encaminhar.length), 0, 'CONTRATACAO');
     const motivo = e.encaminhar[0];
     // Sugestão para o atendente (conversa já com a equipe): sem a frase de passagem; os motivos vão no resultado.
     // Rodada 18: com a passagem não há o que pedir — a abertura da coleta ("preciso de poucos dados") sai junto.
-    e.paragrafos = e.paragrafos.filter((p) => p.texto !== COLETA && p.texto !== VALORES_DEPENDEM);
+    // Rodada 26: a confirmação da data da contratação também não sai: a equipe confirma (fica nas pendências da passagem).
+    e.paragrafos = e.paragrafos.filter((p) => p.texto !== COLETA && p.texto !== VALORES_DEPENDEM && !p.texto.startsWith(CONFIRMA_CONTRATACAO));
     if (!opcoes.sugestao) dizer(e, motivo === 'CONTRATACAO' ? PASSAGEM_AO_CLIENTE.CONTRATACAO : `${PASSAGEM_AO_CLIENTE[motivo]} Em breve alguém responde por aqui.`);
     passagem = {
       motivo, motivos: [...e.encaminhar], em: e.agora,
@@ -917,18 +951,24 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     };
     e.ctx = comPendente(e.ctx, [], 'OUTRO');
   } else if (e.perguntas.length) {
-    const escolhidas = [...e.perguntas].sort((a, b) => Number(!!a.opcional) - Number(!!b.opcional) || PRIORIDADE_PERGUNTA.indexOf(a.campo) - PRIORIDADE_PERGUNTA.indexOf(b.campo)).slice(0, 2);
+    // Rodada 26: com pergunta obrigatória, o convite opcional ("se quiser, me conte o tema") fica de fora — junto dela ele
+    // virava obrigatório ("me diga o período e o tema da festa").
+    const ordenadas = [...e.perguntas].sort((a, b) => Number(!!a.opcional) - Number(!!b.opcional) || PRIORIDADE_PERGUNTA.indexOf(a.campo) - PRIORIDADE_PERGUNTA.indexOf(b.campo));
+    const escolhidas = (ordenadas.some((p) => !p.opcional) ? ordenadas.filter((p) => !p.opcional) : ordenadas).slice(0, 2);
     const opcional = escolhidas.every((p) => p.opcional);
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
     // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
-    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA || x.texto === CONFIRMAR_DATA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA || x.texto === CONFIRMAR_DATA || x.texto.startsWith(CONFIRMA_CONTRATACAO))) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
+    // Rodada 26: no meio de um orçamento ("e se for à tarde?"), a pergunta do período vem sozinha, sem reabrir a explicação.
+    if (tarde && (entrada.contexto.assuntos ?? []).includes('PRECOS')) e.paragrafos = e.paragrafos.filter((p) => p.texto !== VALORES_DEPENDEM);
     if (tarde) dizer(e, `Sobre “à tarde”: os períodos são ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} (${hora(x.inicio)} às ${hora(x.fim)})`))}. Qual você prefere?`);
     // Rodada 21: o mesmo convite opcional da resposta anterior não se repete.
     const conviteRepetido = opcional && !!pendente?.opcional && demais.every((p) => pendente.campos.includes(p.campo));
     if (demais.length && !conviteRepetido) dizer(e, opcional ? `Se quiser, me conte ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))} que eu anoto.` : `${e.paragrafos.length ? 'Para continuar' : 'Para eu ajudar'}, me diga ${lista(demais.map((p) => PERGUNTA[p.campo](catalogos)))}.`);
     e.ctx = comPendente(e.ctx, escolhidas.map((p) => p.campo), escolhidas[0].para, opcional);
+    if (e.ctx.pendente && e.confirmarData && escolhidas.some((p) => p.campo === 'data')) e.ctx.pendente.confirmarData = e.confirmarData;
     if (e.ctx.pendente && escolhidas.every((p) => retomadas.includes(p.campo))) e.ctx.pendente.reperguntas = reperguntas + 1;
   } else e.ctx = comPendente(e.ctx, [], 'OUTRO');
 

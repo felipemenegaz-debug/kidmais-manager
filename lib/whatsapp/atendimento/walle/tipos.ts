@@ -69,6 +69,10 @@ export type Entendimento = {
   mesCitado?: number | null;
   /** Rodada 25: o dia citado não define a data (dois meses diferentes na mensagem): a data é confirmada, nada é calculado. */
   dataAmbigua?: boolean;
+  /** Rodada 26: o ano está escrito na data ("14/11/2026"): a data não é só a proposta da próxima ocorrência. */
+  anoCitado?: boolean;
+  /** Rodada 26: concordância curta com o que foi proposto ("sim, pode seguir", "é essa mesmo"). */
+  concorda?: boolean;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
@@ -94,6 +98,8 @@ export type ContextoWallE = {
   data?: string | null; turno?: string | null; convidados?: number | null; pacote?: string | null; unidade?: string | null; tema?: string | null;
   /** Rodada 25: mês citado sem dia, para o "dia N" seguinte. */
   mes?: number | null;
+  /** Rodada 26: data confirmada pelo cliente para a contratação (ano escrito, ou "sim" à data completa proposta). */
+  dataConfirmada?: string | null;
   referencias?: string[];
   /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
   assuntos?: TipoIntencao[];
@@ -102,7 +108,7 @@ export type ContextoWallE = {
   clausulas?: TemaContrato[];
   enviados?: { prontaId: string; versao: number; finalidade: string; em: string }[];
   /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não uma pergunta que falta. */
-  pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number; opcional?: boolean } | null;
+  pendente?: { campos: CampoPendente[]; para: TipoIntencao; reperguntas?: number; opcional?: boolean; confirmarData?: string } | null;
   correcoes?: { campo: string; de: unknown; para: unknown; em: string }[];
   ultimoEntendimento?: Entendimento | null;
 };

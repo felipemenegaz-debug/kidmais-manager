@@ -257,10 +257,16 @@ function extrairTema(texto: string): string | null { return extrairTemaDetalhe(t
  * o tema é confirmado com o cliente.
  */
 const FIM_DO_TEMA = /[\p{Extended_Pictographic}\u{FE0F}]|\s+(?:qual|quais|quanto|quantos|quantas|qnto|qto|como|onde|quando|vcs|voces|vocês|voce|você|vc|tem|teria|pode|podem|poderia|queria|quero|gostaria|preciso|me|preco|preço|valor|valores|pacote|pacotes|orcamento|orçamento|por favor|pfv|pf|ok|obrigad\w*|valeu|blz|beleza|tbm|tb|também|tambem)\b[\s\S]*$/iu;
+/** Rodada 26: o nome do tema sem confirmação ou reforço em volta ("Moana mesmo", "vai ser a Frozen então"). */
+export function limparTema(s: string): string {
+  let r = String(s ?? '').trim().replace(/^(?:(?:vai ser|sera|será|e|é|eh|vamos de|vai de|pode ser|acho que|quero|queremos|prefiro|fico com|ficamos com|decidi|decidimos)\s+)+(?:(?:o|a|do|da|de)\s+)?/iu, '');
+  for (let i = 0; i < 3; i++) r = r.replace(/\s+(?:mesmo|mesma|msm|mermo|ent[aã]o|n[eé]|a[ií]|com certeza|certeza|de verdade|kkk\w*|rs+|haha\w*)$/iu, '').trim();
+  return /^(?:mesmo|mesma|msm|ent[aã]o|isso)$/iu.test(r) ? '' : r;
+}
 export function extrairTemaDetalhe(texto: string): { tema: string | null; ambiguo: boolean } {
   const bruto = extrairTemaBruto(texto);
   if (!bruto) return { tema: null, ambiguo: false };
-  const tema = bruto.replace(FIM_DO_TEMA, '').trim();
+  const tema = limparTema(bruto.replace(FIM_DO_TEMA, '').trim());
   if (!tema || tema.length < 2) return { tema: null, ambiguo: false };
   if (/\s(?:ou|\/)\s|\//i.test(tema) || tema.split(/\s+/).length > 4) return { tema: null, ambiguo: true };
   return { tema, ambiguo: false };
@@ -678,7 +684,9 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['PAGAMENTO', /\b(pagamento|pagar|parcel\w*|pix|cartao|boleto)\b/],
   // Rodada 19: "se atrasar a parcela tem multa?", "boleto vencido", "pagar atrasado" (cláusula 7), não horário.
   // Rodada 25: "juros" só com sentido de atraso; "12x sem juros" é condição de pagamento (equipe), não a cláusula 7.
-  ['INADIMPLENCIA', /\b(?:atraso|(?<!\bsem )juros(?! zero)|inadimplencia|inadimplent\w*|inadimplemento)\b|\batras\w*\b[^.?!]{0,30}\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(?:atrasad\w*|atras\w*|vencid\w*)\b|\bpagar (?:com |em )?atras\w*|\b(?:nao|n) (?:pagar|pague|conseguir pagar) (?:a |uma |o )?(?:parcela|boleto)/],
+  // Rodada 26: "juros" sozinho nunca é inadimplência ("tem juros se eu parcelar?" é juros do PARCELAMENTO): só junto de
+  // atraso, mora ou vencimento; "pagar depois do vencimento" é atraso.
+  ['INADIMPLENCIA', /\b(?:atraso|juros (?:de |por |pelo |pela )?(?:mora|atraso)|inadimplencia|inadimplent\w*|inadimplemento)\b|\batras\w*\b[^.?!]{0,30}\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(?:atrasad\w*|atras\w*|vencid\w*)\b|\bpagar (?:com |em )?atras\w*|\b(?:nao|n) (?:pagar|pague|conseguir pagar) (?:a |uma |o )?(?:parcela|boleto)|\bjuros\b[^.?!]{0,30}\b(?:atras\w*|vencid\w*|vencimento|venc(?:er|eu)|mora)\b|\b(?:atras\w*|vencid\w*|vencimento|venc(?:er|eu))\b[^.?!]{0,30}\bjuros\b|\b(?:depois|apos|passar|passou|passa|passando|alem) (?:d?o )?(?:dia d?o )?vencimento\b/],
   // "E se chegar mais gente no dia?": convidado excedente.
   ['CONVIDADOS', new RegExp(String.raw`${GENTE_A_MAIS}|\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?)\b`)],
   // "Eles entram na conta dos convidados?", "bebê de colo paga?": quem conta como convidado.
@@ -852,7 +860,7 @@ const INSTRUCAO = new RegExp([/(\bignor\w* (as |suas |todas as |tudo )|\bdescons
  * pagamento solto só vale na frase sem multa, reembolso, devolução ou condição de atraso, cancelamento ou remarcação.
  */
 const PAGAMENTO_ACAO = new RegExp([
-  String.raw`\b(chave( do)? pix|dados bancarios|dados (pra|para) (pagamento|deposito|transferencia)|conta (pra|para) deposito|(pra|para) eu pagar|como (eu )?(pago|faco o pagamento|faco pra pagar)|onde (eu )?pago|comprovante|(?<!quanto (eu )?(ja )?)paguei|transferi|fiz (o|um) pix|fiz a transferencia|link (de|do|para) pagamento|segunda via|(quanto|qto|qual) (e|eh|fica|seria|sai|vai ser)( o)? (valor d[oe] )?sinal|valor do sinal|sinal (pra|para) (segurar|garantir|reservar|fechar|bloquear)|quanto (preciso|tenho que|tenho q) (pagar|dar|depositar) (pra|para) (segurar|garantir|reservar|fechar)|(me )?(passa|passe|manda|mande|envia|envie)( o| a)? (pix|chave|boleto|link de pagamento|dados (bancarios|pra pagamento|para pagamento)))\b`,
+  String.raw`\b(chave( do)? pix|dados bancarios|dados (pra|para) (pagamento|deposito|transferencia)|conta (pra|para) deposito|(pra|para) eu pagar|como (eu )?(pago|faco o pagamento|faco pra pagar)|onde (eu )?pago|comprovante|(?<!quanto (eu )?(ja )?)paguei|transferi|fiz (o|um) pix|fiz a transferencia|link (de|do|para) pagamento|segunda via(?! d[oe] (?:meu |nosso |nossa |minha )?(?:contrato|documento))|(quanto|qto|qual) (e|eh|fica|seria|sai|vai ser)( o)? (valor d[oe] )?sinal|valor do sinal|sinal (pra|para) (segurar|garantir|reservar|fechar|bloquear)|quanto (preciso|tenho que|tenho q) (pagar|dar|depositar) (pra|para) (segurar|garantir|reservar|fechar)|(me )?(passa|passe|manda|mande|envia|envie)( o| a)? (pix|chave|boleto|link de pagamento|dados (bancarios|pra pagamento|para pagamento)))\b`,
   // Aviso de pagamento feito: verbo que só é pagamento, "já/acabei de" + pagar, verbo + objeto, "já tá pago".
   String.raw`\b(pagei|quit(ar|ei|ou|amos|aram|acao|ad[oa]s?|ando|asse|aria|o|a|am)|depositei|depositamos|depositou|depositar|deposite|depositem)\b`,
   String.raw`\b(ja|acabei de|acabamos de|acabou de|acabaram de) (pagamos|pagou|pagaram|pagar|fiz o pix|fizemos o pix|fez o pix|fazer o pix|mandei o pix|mandou o pix|mandar o pix|transferir|depositar)\b|\ba gente (ja )?(pagou|fez o pix|mandou o pix)\b`,
@@ -923,12 +931,19 @@ export function combinarIntencoes(intencoes: Intencao[], texto: string): Intenca
   }
   return r;
 }
-/** Sinais de duas origens (regras locais e triagem do JEV): basta uma para valer. */
-export function juntarSinais(a?: SinaisMensagem | null, b?: SinaisMensagem | null): SinaisMensagem | undefined {
+/**
+ * Sinais de duas origens (regras locais e triagem do JEV): basta uma para valer.
+ * Rodada 26: "tem problema?" numa pergunta preventiva ("meu filho é alérgico a leite, tem problema?", "tem problema se
+ * chegarmos cedo?") não é reclamação: o "problema" da triagem do JEV não vale ali (sem problema que aconteceu).
+ */
+export function juntarSinais(a?: SinaisMensagem | null, b?: SinaisMensagem | null, texto?: string): SinaisMensagem | undefined {
   if (!a && !b) return undefined;
-  return { reclamacao: !!(a?.reclamacao || b?.reclamacao), pagamento: !!(a?.pagamento || b?.pagamento), instrucao: !!(a?.instrucao || b?.instrucao), pagamentoAcao: !!(a?.pagamentoAcao || b?.pagamentoAcao) };
+  const preventiva = !a?.reclamacao && texto !== undefined && PROBLEMA_PREVENTIVO.test(semAcento(texto)) && !PROBLEMA_ACONTECIDO.test(semAcento(texto));
+  return { reclamacao: !!(a?.reclamacao || (b?.reclamacao && !preventiva)), pagamento: !!(a?.pagamento || b?.pagamento), instrucao: !!(a?.instrucao || b?.instrucao), pagamentoAcao: !!(a?.pagamentoAcao || b?.pagamentoAcao) };
 }
 
+const PROBLEMA_PREVENTIVO = /\b(?:tem|teria|tera|haveria|ha|vai ter|vai dar|da|daria|algum|nenhum|sem|e|seria|eh) problemas?\b[^.!]{0,60}\?|\bproblemas? (?:se|caso)\b|\b(?:tem|teria|ha|algum) problema\s*$/;
+const PROBLEMA_ACONTECIDO = /\b(?:deu|deram|teve|tive|tivemos|tiveram|houve|aconteceu|rolou|foi um|tivemos um|tive um) (?:um |uns |algum |muito |varios )?problemas?\b|\bproblemas? (?:na|com a|durante a|no dia da) festa\b/;
 /** Palavras significativas de uma pergunta frequente (sem as genéricas). */
 const GENERICAS = new Set(['qual', 'quais', 'voces', 'tem', 'tens', 'como', 'onde', 'quando', 'quanto', 'quanta', 'para', 'pela', 'pelo', 'sobre', 'esse', 'essa', 'isso', 'este', 'esta', 'aqui', 'voce', 'seria', 'sera', 'mais', 'muito', 'tambem', 'entao', 'favor', 'existe', 'possui', 'algum', 'alguma']);
 const significativas = (t: string) => limpo(t).split(' ').filter((p) => p.length >= 4 && !GENERICAS.has(p));
@@ -1347,7 +1362,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (pendentes.includes('convidados') && entidades.convidados === null && /^\d{1,5}$/.test(c.replace(/\s*(pessoas|convidados)?$/, ''))) entidades.convidados = Number(c.match(/\d{1,5}/)![0]);
   // Pergunta ou condição ("se quiser mais cobra?", "quanto custa?") nunca vira o tema anotado.
   const pergunta = /\?/.test(texto) || INTERROGATIVO.test(c) || /^(?:e |mas )?se\b/.test(c) || /\b(?:cobra\w*|custa\w*|paga\w*|quanto|qual|quais|como|onde|quando|pode|posso|da pra|tem como)\b/.test(c);
-  if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = texto.trim().replace(/[\s!?.…,;:\p{Extended_Pictographic}\u{FE0F}]+$/u, '') || null; // rodada 22: sem a pontuação do fim
+  if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = limparTema(texto.trim().replace(/[\s!?.…,;:\p{Extended_Pictographic}\u{FE0F}]+$/u, '')) || null; // rodada 22: sem a pontuação do fim
   if (!intencoes.length && ehConfirmacao(c)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
   // Rodada 22: agradecimento com elogio ou saudação e sem pergunta ("Oiii boa noitee obrigadaaa pelas informações, vcs
   // são demais", "brigadão, ajudou muito!", "mto obg!!"): é o agradecimento, não assunto sem fonte.
@@ -1368,7 +1383,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Continuação ("e no segundo?", "e se for dia 06/02?", "e o Premium?"): só dado, sem assunto próprio — segue o último
   // assunto da conversa (preço e agenda com qualquer dado novo; pacotes e cardápio com outro pacote).
   const ultimo = (contexto.assuntos ?? []).at(-1) ?? null;
-  const temDado = !!(entidades.data || dataBruta === 'INVALIDA' || entidades.turno || entidades.convidados !== null || entidades.pacotes.length);
+  const temDado = !!(periodoAmbiguo(texto, catalogos.turnos) || entidades.data || dataBruta === 'INVALIDA' || entidades.turno || entidades.convidados !== null || entidades.pacotes.length);
   // "Pra 80 pessoas dia 14/11" depois de "o valor do pacote Completa" (preço e pacote na mesma mensagem): segue o preço.
   const precoRecente = (contexto.assuntos ?? []).slice(-2).includes('PRECOS');
   const segue = ultimo === 'PRECOS' || ultimo === 'DISPONIBILIDADE' ? ultimo : (ultimo === 'PACOTES' || ultimo === 'CARDAPIO') && entidades.pacotes.length ? ultimo
@@ -1413,8 +1428,17 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     temaAmbiguo: extrairTemaDetalhe(texto).ambiguo || indecisao,
     mesCitado: mesSemDia(texto, catalogos.hoje),
     dataAmbigua: dataAmbigua(texto),
+    anoCitado: !!entidades.data && ANO_EXPLICITO.test(texto),
+    concorda: CONCORDA.test(c),
   };
 }
+/**
+ * Rodada 26: concordância curta com o que foi proposto ("sim", "isso, pode seguir", "é essa mesmo", "certinho"). Nunca
+ * começa por negação; serve para a confirmação da data completa da contratação.
+ */
+const CONCORDA = /^(?:(?:sim|s|isso|isso mesmo|isso ai|exato|exatamente|certo|certinho|correto|confirmo|confirmado|confirmada|pode ser|ok|okay|beleza|blz|perfeito|positivo|uhum|aham|claro|e essa|eh essa|e essa mesmo|eh essa mesmo|essa mesma|essa mesmo|essa ai|ta certo|ta certa|esta certo|esta certa|certa|isso mesmo pode)[\s,.!]*)+(?:(?:pode |podem |pode sim |)(?:seguir|continuar|prosseguir|fechar|mandar ver|confirmar)\b[^?]*)?$/;
+/** Rodada 26: ano escrito na data ("14/11/2026", "14/11/26", "14 de novembro de 2026"). */
+const ANO_EXPLICITO = /(?<!\d)20\d{2}(?!\d)|(?<!\d)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}(?!\d)/;
 
 /**
  * Revalidação SEM modelo da saída do modelo. Descarta (nunca ajusta): intenção cujo trecho não está na mensagem
@@ -1534,6 +1558,8 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
     itens: regras.itens, comparar: regras.comparar, semMaterial: regras.semMaterial, comparaPreco: regras.comparaPreco, outraData: !!regras.outraData && !data, pratoSemCadastro: regras.pratoSemCadastro,
     periodoAmbiguo: !!regras.periodoAmbiguo && !turno,
     temaAmbiguo: !!regras.temaAmbiguo && !tema,
+    mesCitado: regras.mesCitado, dataAmbigua: regras.dataAmbigua,
+    anoCitado: !!data && data === regras.entidades.data && !!regras.anoCitado, concorda: regras.concorda,
   };
 }
 

@@ -19,6 +19,7 @@ export function lerContexto(bruto: unknown): ContextoWallE {
   return {
     data: texto(c.data, 10), turno: texto(c.turno, 40), convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null,
     pacote: texto(c.pacote, 60), unidade: texto(c.unidade, 40), tema: texto(c.tema, 60),
+    dataConfirmada: texto(c.dataConfirmada, 10),
     mes: Number.isInteger(c.mes) && (c.mes as number) >= 1 && (c.mes as number) <= 12 ? (c.mes as number) : null,
     referencias: Array.isArray(c.referencias) ? c.referencias.filter((r): r is string => typeof r === 'string').slice(-LIMITE_REFERENCIAS) : [],
     enviados, pendente,
@@ -48,6 +49,11 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
   // Rodada 25: o mês citado sem dia fica para o "dia N" seguinte; uma data completa o substitui.
   if (entendimento.mesCitado) c.mes = entendimento.mesCitado;
   else if (e.data) c.mes = null;
+  // Rodada 26: data sem ano é PROPOSTA (próxima ocorrência). Para a contratação ela vale só confirmada: o ano escrito na
+  // mensagem, ou a resposta à data completa proposta ("sim", ou a mesma data de novo).
+  const proposta = anterior.pendente?.confirmarData ?? null;
+  if (e.data && entendimento.anoCitado) c.dataConfirmada = e.data;
+  else if (proposta && proposta === c.data && (e.data === proposta || (!e.data && (entendimento.concorda || entendimento.intencoes.some((i) => i.tipo === 'CONFIRMACAO'))))) c.dataConfirmada = proposta;
   const assuntos = [...(anterior.assuntos ?? [])];
   for (const i of entendimento.intencoes) if (!SEM_ASSUNTO.includes(i.tipo)) { const k = assuntos.indexOf(i.tipo); if (k >= 0) assuntos.splice(k, 1); assuntos.push(i.tipo); }
   c.assuntos = assuntos.slice(-LIMITE_ASSUNTOS);
