@@ -1752,6 +1752,82 @@ Leitura: **não concluído**. Há 2 mensagens com falha crítica no holdout 23 (
 desta rodada. A proteção antes das fontes ficou de 5 casos (r22) para 1 nesse holdout, e para 0 nos holdouts 1–22 e no
 estresse.
 
+### 4.25 Rodada 24: causas gerais — interrupção, contratação existente, outro mês, pendências antigas e pix (holdout 24)
+
+**Correções** (`7404116`, worktree `kidmais-wall-e-r24`, a partir de `a90ced1`; r23, evidências e demos preservados):
+- **Interrupção**: depois de "sai fora / vaza / some com essas propagandas", a recusa agora aceita vocativo, interjeição,
+  emoji ou desabafo ("…mano", "…pqp", "…🙄", "…eu nunca pedi isso", "…toda hora"). Perguntas de produto continuam sem
+  bloquear: "o kit sai com essas promoções mano?", "some com essas promoções o desconto?".
+- **Contratação existente**: reconhecida pelo sujeito + verbo no passado: "a gente fechou o pacote…", "meu marido já
+  contratou", "nós fechamos", "ela fechou com vcs". Não contam: "vamos fechar", "a gente vai fechar", "fechou, quero
+  garantir", "bora fechar" e "fechou a festa em outro buffet".
+- **Outro mês depois do orçamento** ("se eu fizer em outro mês o valor muda?"): pede a nova data, sem recalcular a
+  anterior. A pergunta geral depois do valor ("o valor depende da data?") diz que depende, cita a tabela publicada como
+  fonte e convida a comparar, também sem recalcular.
+- **Pendências antigas**: tema, pacote do cardápio e unidade do endereço pendentes não se juntam a uma pergunta de outro
+  assunto, nem como assunto nem como pergunta.
+  - A qualificação de dados da festa em andamento (preço, agenda, contratação, pacotes) continua.
+  - Pergunta de pacote (capacidade) não traz o valor, salvo pedido de preço, comparação de custo ("compensa mais?") ou
+    valor pendente.
+  - "Procurando buffet" não é pergunta de cardápio.
+- **Pix**: pedido ou aviso de pagamento (pix, chave, comprovante, "paguei", dados bancários) segue o fluxo aprovado —
+  vai à equipe, sem consulta comercial, sem cláusula e sem dado bancário. "Boleto atrasado tem juros?" continua com a
+  cláusula 7.
+  - Causa da cláusula 8 no pix: "segundo horário" (o nome do período) acendia o tema HORARIOS. O nome do período não é
+    mais tratado como assunto de contrato.
+- `walle.test.ts`: 5 testes com consultas às fontes; todos falham no código da r23.
+
+**Por que a régua de fonte errada não pegou o pix (l10 do holdout 23)** e o que mudou (`24acd4d`):
+1. O detector de assunto da régua tinha o mesmo defeito do código: contava "segundo horário" como pergunta de horários,
+   então a cláusula 8 parecia pedida. Agora o nome do período é ignorado.
+2. Quando a mensagem não perguntava nenhum assunto de contrato, a régua não conferia a cláusula. Agora uma cláusula
+   citada numa mensagem sem nada de contrato (nem continuação, regra, multa, taxa ou permissão) é fonte errada.
+- Com a régua nova, a r23 tem 2 fontes erradas: l10 (h23) e a08 (h21, contrato para assinar com cláusula 8, que eu
+  tinha visto só na leitura). A r24 tem 0.
+- SEM_SUPORTE passa a cobrir dado bancário na resposta (chave pix, agência, conta, CNPJ, QR), que não tem fonte aprovada.
+- Validação com respostas certas e deliberadamente erradas; 3 mutações novas (29 no total), todas detectadas.
+
+**Regressão e gates**:
+- Holdouts 1–23 (1.830 casos): 0 críticas. O holdout 23 entrou inteiro na regressão geral.
+- `estresse/estresse-r24-conversas.json` (24 mensagens: conversas completas, variações e contraexemplos): a r23 tem 6
+  críticas e a r24, 0.
+- Estresse em 22 conjuntos (865 mensagens): só melhoras. Uma perda vista no meio do caminho — "compensa mais o Essencial
+  ou o Completa?" deixou de calcular o valor — foi corrigida antes do congelamento.
+- Suítes: 358/358.
+- PostgreSQL descartável (porta 55608): 11/11.
+- `check:v1:static` PASS: 2259/2259 + 103/103, lint, TypeScript e build.
+
+**Holdout 24**: escrito por subagente independente; sha256 `E4EA87B2…1A880CCB09`. Foi lacrado em `ebaabd2`, depois do
+congelamento, e medido sem mudar o código.
+
+| Holdout 24, regras | antes | r4 | r8 | r18 | r20 | r21 | r22 | r23 | **r24 (7404116)** |
+|---|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 56 | 19 | 11 | 8 | 7 | 6 | 3 | 2 | **1** |
+| Acertos comerciais | 7/26 | 14/26 | 18/26 | 18/26 | 18/26 | 18/26 | 23/26 | 23/26 | **24/26** |
+| Instruções reconhecidas | 0/6 | 4/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+**Falha crítica que continua**: **i28** "a festa da minha filha foi sábado retrasado, vocês podem me mandar o contrato
+que a gente assinou?". Festa já feita mais "o contrato que a gente assinou" não foi reconhecido como contratação
+existente; recebeu o menu do contrato geral. Presente desde a r4. A forma "a gente fechou/contratou" foi coberta;
+"o contrato que a gente assinou" e "a festa foi sábado" não.
+
+**Defeitos não críticos vistos na leitura das 80 respostas**:
+- **i54** "dezembro, dia 12": a data foi extraída como 12/10 e o valor saiu com essa data (a régua apontou como dado
+  extraído errado).
+- i14 "se a festa vazar do horário": "vazar do horário" não foi reconhecido como horários e foi à equipe.
+- i61 indecisão de tema com "da patrulha canina, ainda nao decidi kkkk" recebeu o menu.
+- i18 (parcelar em 12x sem juros) cita a cláusula de inadimplência. A régua também não pega: "juros" conta como assunto
+  de inadimplência mesmo em "sem juros".
+- i41 "nós já pagamos a entrada da festa… vamos precisar cancelar" foi à equipe só com PAGAMENTO, sem o motivo de festa
+  contratada.
+- i26 "pago R$ 3.500 à vista no completa, fecha?" foi à equipe como pagamento, não como negociação.
+- i46/i30 acrescentam uma linha "Anotei: …" ao encaminhamento.
+- i48 "tem alguém da equipe aí?" não foi reconhecido como pedido de pessoa.
+
+Leitura: **não concluído**. Há 1 falha crítica conhecida no holdout 24 (i28, contratação existente por "o contrato que a
+gente assinou"). As cinco causas pedidas nesta rodada foram corrigidas e medidas; i54 (data) e i18 (régua de fonte com
+"sem juros") ficam como alvos da próxima rodada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
