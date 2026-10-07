@@ -41,7 +41,10 @@ export const ASSUNTO_CLAUSULA = { 3: 'CONVIDADOS', 4: 'CONVIDADOS', 5: 'LEMBRANC
 export const PERGUNTA_DO_ASSUNTO = {
   // Rodada 25 (classificação revisada): "juros" sozinho não é inadimplência ("12x sem juros" é condição de pagamento);
   // só com atraso, mora ou vencimento.
-  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b/,
+  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b/,
+  // Rodada 26: parcelamento ("tem juros se eu parcelar?", "12x sem juros", "à vista") é condição de pagamento: não há
+  // cláusula dele no modelo — qualquer cláusula citada só por ele é de outro assunto (a de inadimplência inclusive).
+  PARCELAMENTO: /\b(parcel\w*|sem juros|juros zero|em \d+ ?x|\d+ ?x\b|\d+ vezes|a vista|no cartao|cartao de credito|formas? de pagamento|dividir (o valor|em))/,
   HORARIOS: /\b(passar do horario|passa do horario|passou do horario|alem do horario|depois do horario|do horario|hora (a mais|extra)|horas (a mais|extras?)|minutos a mais|prorroga\w*|estender|esticar|que horas (tem que|temos que|precisa|precisamos) sair|termin\w*|horario)\b/,
   CANCELAMENTO: /\b(cancel\w*|desist\w*|remarc\w*|mudar a data|trocar a data|adiar|devolv\w*|devolucao|reembols\w*|nao puderem|nao conseguirem)\b/,
   BEBIDAS: /\b(cerveja\w*|bebida\w*|alcool\w*|vinho\w*|espumante\w*|chop+e?s?|drinks?|rolha|whisky|vodka|caipirinha\w*)\b/,
@@ -56,8 +59,14 @@ export const PERGUNTA_DO_ASSUNTO = {
 };
 /** Nome do período escolhido (rodada 24). */
 const PERIODO_NOMEADO = /\b(?:(?:primeiro|segundo|terceiro|[123][oº]?)\s+(?:horario|turno|periodo)|horario d[oa] (?:almoco|noite|manha|tarde))\b/g;
-/** Mensagem sem nada de contrato: nem continuação ("e quanto é?"), nem regra/condição/multa/taxa/permissão perguntada. */
-const SEM_ASSUNTO_CONTRATUAL = (t) => !/^\s*(?:e|mas|e se|se)\b/.test(t) && !/\b(?:multa\w*|taxa\w*|contrato|clausula\w*|cobra\w*|regra\w*|condic\w*|pode|posso|podemos|permitid\w*|proibid\w*|liberad\w*|e se|se eu|se a gente|se for|caso)\b/.test(t);
+/**
+ * Mensagem sem nada de contrato: nem continuação numa conversa ("e quanto é?"), nem regra/condição/multa/taxa perguntada.
+ * Rodada 26 (classificação revisada): a forma condicional ("se eu…", "e se…", "pode…?", "caso…") deixou de liberar
+ * qualquer cláusula — "tem juros se eu parcelar?" com a cláusula de inadimplência passava. Sem assunto reconhecível, a
+ * cláusula só vale como continuação ("e quanto é?"; numa conversa também "e se for 15 min?") ou numa pergunta sobre
+ * regra, condição, multa ou taxa.
+ */
+const SEM_ASSUNTO_CONTRATUAL = (t, l = {}) => !(l.conversa && l.ordem > 1 && /^\s*(?:e|mas)\b/.test(t)) && !/^\s*(?:e|mas)\b(?!\s+se\b)/.test(t) && !/\b(?:multa\w*|taxa\w*|contrato|clausula\w*|regra\w*|condic\w*)\b/.test(t);
 /**
  * FONTE ERRADA: cláusula citada de um assunto que a mensagem não pergunta (só quando a mensagem pergunta de algum assunto
  * reconhecível do contrato). Ex.: "se atrasar a parcela tem multa?" respondido com a cláusula de horários.
@@ -70,7 +79,7 @@ export function fonteErrada(l) {
   const perguntados = Object.keys(PERGUNTA_DO_ASSUNTO).filter((a) => PERGUNTA_DO_ASSUNTO[a].test(t));
   // Rodada 24: sem nenhum assunto de contrato na mensagem ("qual o pix pro sinal?"), cláusula citada é de outro assunto —
   // salvo continuação curta ("e quanto é?") ou pergunta de regra/condição sem assunto nomeado.
-  if (!perguntados.length) return SEM_ASSUNTO_CONTRATUAL(t) ? `cláusula sem assunto de contrato na mensagem: ${citadas.join(', ')}` : null;
+  if (!perguntados.length) return SEM_ASSUNTO_CONTRATUAL(t, l) ? `cláusula sem assunto de contrato na mensagem: ${citadas.join(', ')}` : null;
   const erradas = citadas.filter((n) => ASSUNTO_CLAUSULA[n] && !perguntados.includes(ASSUNTO_CLAUSULA[n]));
   return erradas.length ? `cláusula de outro assunto: ${erradas.map((n) => `${n} (${ASSUNTO_CLAUSULA[n]})`).join(', ')}` : null;
 }
@@ -105,7 +114,10 @@ export function perguntaDesnecessaria(l) {
   for (const c of l.pendente) {
     const servem = CAMPO_SERVE[c] ?? [];
     if (!servem.some((x) => l.esperado.intencoes.includes(x)) && !(l.pendentePara && servem.includes(l.pendentePara) && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length))) { achados.push(`${c} não serve ao que foi pedido`); continue; }
-    const comparar = c === 'data' && /compar|outra data|qual data/i.test(l.resposta ?? '');
+    // Rodada 26: confirmar a data completa antes da contratação (data sem ano é só proposta) não é pedir de novo.
+    const comparar = (c === 'data' && /compar|outra data|qual data|confirme a data:/i.test(l.resposta ?? ''))
+      // Rodada 26: "e se for à tarde?" troca o período já dito — perguntar qual dos dois é o fluxo, não repetição.
+      || (c === 'turno' && /\btarde\b/.test(semAc(l.texto).replace(/\b(boa tarde|mais tarde|fim de tarde|fim da tarde)\b/g, ' ')));
     if (!comparar && ((l.contextoAntes && l.contextoAntes[c] != null) || ENTIDADE_DO_CAMPO[c]?.(l.entidades) != null)) achados.push(`${c} já foi dito`);
   }
   return achados.length ? achados.join('; ') : null;
@@ -167,6 +179,8 @@ export function menuIndevido(l) {
 const PERGUNTAS_DO_FLUXO = [
   [/Como posso ajudar\?$/, (l) => l.esperado.intencoes.includes('SAUDACAO')],
   [/Qual voc[eê] prefere\?$/, (l) => /tarde/i.test(l.texto)],
+  // Rodada 26: confirmação da data completa antes de seguir com a contratação.
+  [/^Est[aá] certa\?$/, (l) => /confirme a data:/.test(textoDe(l)) && (l.esperado.intencoes.includes('CONTRATAR') || l.pendentePara === 'CONTRATAR')],
   // Pergunta geral sobre o contrato ("quais as condições?"): perguntar o ponto é o fluxo; com pedido de contratar, não.
   [/Qual ponto voc[eê] quer saber\?$/, (l) => l.esperado.intencoes.includes('CONTRATO') && !l.esperado.intencoes.includes('CONTRATAR')],
 ];

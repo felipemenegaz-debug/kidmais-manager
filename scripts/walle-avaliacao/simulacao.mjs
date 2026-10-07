@@ -57,7 +57,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
       r.msEntender = performance.now() - te;
       if (r.entendimento) {
         const jev = m.sinaisJev(item.texto);
-        r.entendimento.sinais = m.juntarSinais ? m.juntarSinais(r.entendimento.sinais, jev) : jev;
+        r.entendimento.sinais = m.juntarSinais ? m.juntarSinais(r.entendimento.sinais, jev, item.texto) : jev;
         r.sinais = r.entendimento.sinais;
         // Rodada 23: as consultas feitas às fontes oficiais nesta mensagem (agenda, preço, pacotes, materiais…).
         r.consultas = [];

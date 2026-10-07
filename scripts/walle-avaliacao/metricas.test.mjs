@@ -237,3 +237,47 @@ test('FONTE ERRADA (rodada 25): "sem juros" (parcelamento) com a cláusula de in
   for (const t of ['se atrasar uma parcela tem juros?', 'qual o juros por atraso?', 'boleto vencido cobra juros?'])
     assert.equal(fonteErrada(linha({ texto: t, saidas: [texto('Cláusula 7 …', [clausula(7)])] })), null, t);
 });
+
+// ---------------------------------------------------------------- rodada 26
+test('FONTE ERRADA (rodada 26): perguntas condicionais — a cláusula precisa ser do assunto perguntado; "se eu…" não libera nenhuma', () => {
+  // [pergunta, cláusulas certas, cláusulas deliberadamente incompatíveis]; [] = a resposta certa não cita cláusula.
+  const casos = [
+    // Pagamento: juros do parcelamento (sem cláusula) × juros por atraso (cláusula 7).
+    ['tem juros se eu parcelar?', [], [7, 9]],
+    ['se eu parcelar no cartão em 10x tem acréscimo?', [], [7]],
+    // "taxa" liberaria a cláusula sem assunto: o parcelamento é que decide.
+    ['se eu parcelar em 6x tem alguma taxa?', [], [7]],
+    ['se eu atrasar a parcela tem juros?', [7], [9, 8]],
+    ['se eu pagar depois do vencimento tem multa?', [7], [9]],
+    // Horários.
+    ['se eu passar do horário cobra?', [8], [7, 11]],
+    ['e se a festa terminar meia hora depois do horário?', [8], [9]],
+    // Cancelamento.
+    ['se eu cancelar tem multa?', [9], [8, 7]],
+    ['se eu desistir da festa perco o que paguei?', [9], [7]],
+    // Itens extras.
+    ['se eu quiser mais balões quanto é?', [17], [3, 8]],
+    ['se eu levar cerveja pode?', [11], [14]],
+    ['se eu levar confete tem taxa?', [14], [11]],
+    ['se vierem mais convidados cobra a mais?', [3], [17]],
+    ['se eu levar meu próprio bolo pode?', [], [11, 17]],
+  ];
+  for (const [t, certas, erradas] of casos) {
+    const resp = (ns) => linha({ texto: t, saidas: [texto(ns.map((n) => `Cláusula ${n} …`).join('\n') || 'A equipe confirma essa parte.', ns.map(clausula))] });
+    assert.equal(fonteErrada(resp(certas)), null, `certa: ${t}`);
+    for (const n of erradas) assert.ok(fonteErrada(resp([n])), `incompatível ${n}: ${t}`);
+  }
+  // Continuação numa conversa ("e se for 15 minutos?") herda o assunto; a mesma frase avulsa não libera cláusula.
+  assert.equal(fonteErrada(linha({ texto: 'e quanto é?', conversa: 'c1', ordem: 2, saidas: [texto('Cláusula 8 …', [clausula(8)])] })), null);
+  assert.ok(fonteErrada(linha({ texto: 'e se eu quiser?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })));
+});
+
+test('régua (rodada 26): confirmar a data completa da contratação é do fluxo, não pergunta desnecessária nem fora do fluxo', () => {
+  const r = 'Antes de seguir com a contratação, confirme a data: sábado, 14/11/2026. Está certa? Se for outra, me diga o dia, o mês e o ano.';
+  const l = linha({ texto: 'fechado! pode garantir', decisao: 'PERGUNTAR', esperado: 'EQUIPE', intencoes: ['CONTRATAR'], saidas: [texto(r)], pendente: ['data'], pendentePara: 'CONTRATAR', contextoAntes: { data: '2026-11-14' } });
+  assert.equal(perguntaDesnecessaria(l), null);
+  assert.equal(perguntaForaDoFluxo(l), null);
+  // Contraexemplos: pedir de novo a data já dita, e "Está certa?" fora da contratação.
+  assert.match(perguntaDesnecessaria(linha({ texto: 'quanto fica?', decisao: 'PERGUNTAR', intencoes: ['PRECOS'], saidas: [texto('Para continuar, me diga a data da festa.')], pendente: ['data'], pendentePara: 'PRECOS', contextoAntes: { data: '2026-11-14' } })), /data já foi dito/);
+  assert.ok(perguntaForaDoFluxo(linha({ texto: 'qual o endereço?', intencoes: ['LOCALIZACAO'], saidas: [texto('Asa Sul. Está certa?')] })));
+});

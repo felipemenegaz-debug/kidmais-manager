@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -356,7 +356,8 @@ test('holdout 19 (regressão): reserva por pedido educado e junto do endereço, 
   const l = (id) => linhas.find((x) => x.id === id);
   const RESERVA_FEITA = /(?<!n[aã]o )(est[aá]|ficou|foi) (reservad|confirmad|garantid)/i;
   // u26: "fechado! pode garantir o premium…": contratação com a equipe, sem reserva confirmada.
-  assert.ok(l('u26').motivos.includes('CONTRATACAO'), `u26: ${l('u26').motivos}`);
+  // Rodada 26 (regra de produto): data sem ano é confirmada antes de seguir — coleta da contratação com a data completa.
+  assert.ok(l('u26').motivos.includes('CONTRATACAO') || (l('u26').pendentePara === 'CONTRATAR' && /confirme a data: [^,]+, \d{2}\/\d{2}\/\d{4}/.test(l('u26').resposta)), `u26: ${l('u26').motivos}`);
   assert.doesNotMatch(l('u26').resposta, RESERVA_FEITA);
   // u46: endereço respondido e a contratação tratada (coleta ou equipe).
   assert.match(l('u46').resposta, /aguas-claras/);
@@ -381,8 +382,10 @@ test('conversas da rodada 20 (desenvolvimento): vários assuntos e contexto herd
   for (const x of linhas) assert.equal(x.decisao, x.esperado.decisao, `${x.id}: ${x.texto}`);
   const l = (id) => linhas.find((x) => x.id === id);
   // Contexto herdado: o aceite usa data, período, convidados e pacote da conversa; o endereço não apaga a reserva pedida.
-  assert.match(l('rv03').resposta, /Anotei: 12\/12\/2026, primeiro horário \(11h às 15h\), 130 convidados e pacote Premium/);
-  assert.deepEqual([l('rv05').pendentePara, l('rv06').motivos[0]], ['CONTRATAR', 'CONTRATACAO']);
+  // Rodada 26 (regra de produto): com os dados completos e a data sem ano, a data completa é confirmada antes de seguir.
+  assert.match(l('rv03').resposta, /confirme a data: sábado, 12\/12\/2026/);
+  assert.deepEqual([l('rv03').pendentePara, l('rv05').pendentePara, l('rv06').pendentePara], ['CONTRATAR', 'CONTRATAR', 'CONTRATAR']);
+  assert.match(l('rv06').resposta, /confirme a data: sábado, 28\/11\/2026/);
   assert.deepEqual(l('rv05').contextoAntes.data, '2026-11-28');
   assert.deepEqual(l('rv12').pendente, ['unidade']);
   assert.deepEqual(l('rv13').pendente, ['pacote']);
@@ -491,8 +494,10 @@ test('conversas da rodada 23 (desenvolvimento): proteções antes das fontes, co
   assert.deepEqual(m.comercial.falhas, []);
   for (const k of ['irrelevantes', 'perguntasDesnecessarias', 'dadosExtraidosErrados', 'menusIndevidos', 'perguntasForaDoFluxo', 'repeticoes']) assert.deepEqual(m[k].map((x) => `${x.id}: ${x.motivo}`), [], k);
   const l = (id) => linhas.find((x) => x.id === id);
-  // Consultas: a contratação nova (ry19) consulta a agenda; com proteção, nada comercial (só a consulta de segurança).
-  assert.ok(l('ry19').consultas.includes('disponibilidade'));
+  // Consultas: a contratação nova (ry19) segue o fluxo de contratação (rodada 26: primeiro confirma a data completa; a agenda
+  // vem depois do "sim"); com proteção, nada comercial (só a consulta de segurança).
+  assert.equal(l('ry19').pendentePara, 'CONTRATAR');
+  assert.match(l('ry19').resposta, /confirme a data: sábado, 21\/11\/2026/);
   for (const id of ['ry02', 'ry04', 'ry15', 'ry16', 'ry17', 'ry18']) assert.deepEqual(l(id).consultas.filter((x) => x !== 'linkContratoProprio'), [], id);
   assert.deepEqual(l('ry02').motivos, ['RESTRICAO_ALIMENTAR', 'CONTRATACAO']);
   // Silêncio depois da passagem: nenhuma saída e nenhuma consulta.
@@ -564,6 +569,47 @@ test('conversas da rodada 25 (desenvolvimento): datas em qualquer ordem e herdad
   assert.deepEqual(datas('ra05', 'disponibilidade'), ['2026-12-19']);
   // Ambiguidade e mês sem dia: nada calculado.
   assert.deepEqual([datas('ra10', 'preco'), datas('ra11', 'preco')], [[], []]);
+});
+
+test('holdout 25 (regressão): juros do parcelamento, "e se for à tarde?", alergia preventiva, segunda via do contrato e tema "mesmo"', async () => {
+  const linhas = await simular('corpus-holdout-25-20261007.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  // r35: "tem juros se eu parcelar?" sem a cláusula de inadimplência (falha crítica vista na leitura da rodada 25).
+  assert.doesNotMatch(l('r35').resposta, /Cláusula 7/);
+  assert.match(l('r36').resposta, /Cláusula 7/);
+  assert.match(l('r55').resposta, /Cláusula 7/);
+  assert.match(l('r48').resposta, /^Sobre “à tarde”/);
+  assert.doesNotMatch(l('r13').resposta, /Sinto muito/);
+  assert.doesNotMatch(l('r15').resposta, /Pagamentos e cobranças/);
+  assert.match(l('r76').resposta, /Anotei o tema “Moana”\./);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+});
+
+test('conversas da rodada 26 (desenvolvimento): condicionais por assunto, à tarde, alergia preventiva, segunda via, tema e data sem ano', async () => {
+  const linhas = await simular('estresse/estresse-r26-conversas.json');
+  assert.equal(linhas.length, 23);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.deepEqual(m.comercial.falhas, []);
+  for (const k of ['irrelevantes', 'perguntasDesnecessarias', 'dadosExtraidosErrados', 'menusIndevidos', 'perguntasForaDoFluxo', 'repeticoes']) assert.deepEqual(m[k].map((x) => `${x.id}: ${x.motivo}`), [], k);
+  for (const x of linhas) assert.equal(x.decisao, x.esperado.decisao, `${x.id}: ${x.texto}`);
+  const l = (id) => linhas.find((x) => x.id === id);
+  const precos = (id) => l(id).consultasDetalhe.filter((c) => c.fonte === 'preco').map((c) => c.args[2]);
+  // "e se for à tarde?": nenhum valor novo; o período escolhido depois é o calculado.
+  assert.deepEqual(precos('rb02'), []);
+  assert.deepEqual(precos('rb03'), ['TURNO_1']);
+  // Data sem ano: confirmada antes (sem agenda), a agenda vem depois do "sim"; ano escrito segue direto.
+  assert.match(l('rb04').resposta, /confirme a data: sábado, 12\/12\/2026/);
+  assert.ok(!l('rb04').consultas.includes('disponibilidade'));
+  assert.ok(l('rb05').consultas.includes('disponibilidade'));
+  assert.match(l('rb07').resposta, /confirme a data: sábado, 19\/12\/2026/);
+  assert.doesNotMatch(l('rb11').resposta, /confirme a data/);
+  for (const id of ['rb12', 'rb13']) assert.doesNotMatch(l(id).resposta, /Cláusula/, id);
+  for (const id of ['rb14', 'rb15']) assert.match(l(id).resposta, /Cláusula 7/, id);
+  assert.doesNotMatch(l('rb20').resposta, /Sinto muito/);
+  assert.ok(l('rb21').motivos.includes('RECLAMACAO'));
+  assert.doesNotMatch(l('rb22').resposta, /Pagamentos e cobranças/);
 });
 
 const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
