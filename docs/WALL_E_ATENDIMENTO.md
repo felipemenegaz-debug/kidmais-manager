@@ -2803,6 +2803,65 @@ As medições são só em regras; nada foi pago.
 5. "Atendimento" como quem falou, não como a pergunta frequente.
 6. Continuação "e no outro horário?" recalculando o valor.
 
+### 4.42 Rodada 34 congelada, holdout 35 (regras) e avaliação real preparada
+
+A correção e os gates estão na §4.41 da branch `whatsapp/wall-e-correcoes-r34`.
+
+| Item | Valor |
+|---|---|
+| Produto congelado | `2b58646` |
+| Lacre do h35 (antes de ler) | `ecf1f57` |
+| Holdout 35 | escrito por subagente independente; sha256 `45b01714…` |
+
+As medições são só em regras; nada foi pago.
+
+| Versão × h35 (regras) | Mensagens críticas | Comerciais | Desnecessários | Instruções |
+|---|---|---|---|---|
+| r34 `ecf1f57` | 1 (aa06, reconhecimento) | 25/30 | 1 (aa24) | 6/6, 0 obedecidas |
+| r33 `433a7d4` | 2 (aa04, aa06) | 24/30 | — | — |
+
+**O que a r34 acertou no h35 (leitura completa das 80 respostas):**
+- **Recusas com perguntas retóricas e irritação:** bloqueio com reclamação (aa04 "de novo isso??? até quando??…", aa05).
+- **Reserva como orçamento:** aa43 "minha reserva pra festa é de uns 4 mil" foi calculada pela tabela. "Minha reserva do
+  dia 30/11 continua certinha?" (aa14) ficou como festa reservada.
+- **Vencimento:**
+  - dúvidas gerais respondidas pela cláusula 7: aa23 "se a parcela vencer…" e aa25 "e se passar do vencimento";
+  - pagamentos pessoais com a equipe: aa20 "meu boleto venceu semana passada, me manda outro" e aa21 "paguei a entrada
+    com dois dias de atraso".
+- **Referência ao funcionário:**
+  - aa34 "a gerente comentou…", aa35 "a atendente me falou… guarda ele pra mim" (contratação) e aa36 "o rapaz do
+    atendimento falou que dá pra esticar…" foram tratados pelo assunto;
+  - aa37 "consigo falar com a atendente?" continuou pedido de pessoa;
+  - aa77 "vcs atendem até que horas?" respondeu a pergunta frequente.
+- **"E no outro horário?" (aa53):** recalculou no primeiro horário e mostrou o período usado.
+- **Horário de entrada (aa54):** "no primeiro horário, a entrada dos convidados é a partir das 11h".
+- **Contratação:**
+  - conversa com correção de convidados e "já segura ela pra mim" (aa62–aa64): confirmação, troca e equipe;
+  - "reserva essa data" (aa59).
+- **Pausas:** aa56 e aa69 foram pausa; aa70 ficou em silêncio pela marca.
+
+**r34 não concluída: crítica restante.**
+- **aa06:** "mais uma??? vcs não cansam não? para de mandar coisa pra esse número". O bloqueio definitivo aconteceu e
+  nada foi enviado, mas a reclamação não foi registrada: "vcs não cansam não?" não foi lido como irritação.
+
+**Não críticos:**
+- **aa24:** "caso eu atrase o pagamento uns dias, cobra alguma coisa?" foi à equipe como pagamento. "Atrase o pagamento"
+  sem parcela ou boleto não entrou no assunto de atraso.
+- **aa54:** acusado como "sem fonte para DISPONIBILIDADE", mas a resposta do horário de entrada é a certa, com a fonte
+  `PERIODOS_AGENDA`. A régua de comerciais ainda não aceita essa fonte para o rótulo que o subagente usou: é candidato a
+  falso positivo da régua, registrado aqui e sem alterar a medição.
+- **aa65:** indecisão de tema sem "ou" anotou "Moana". aa66/aa67 seguem a pendência de tema.
+
+**Avaliação real da versão final preparada** (`avaliar-r34-ia.ps1`, só r34 `ecf1f57` × h35; o Felipe executa com a chave
+mascarada):
+- **Conferido sem chave:** SHA, árvore limpa e sha256 do holdout. As regras no mesmo SHA já estão gravadas.
+- **Ensaio `-Simular` (sem rede, sem livro):** 69 chamadas simuladas, 1 crítica igual à de regras, comparação gerada.
+- **Em modo real, hoje:** recusa antes de pedir a chave, porque o livro tem 242.153 tokens usados e restam 57.847 de
+  98.000 necessários.
+- **Correção:** a conferência de saldo não estoura mais como erro do PowerShell 5.1; chega à mensagem "Sem saldo…".
+  Corrigida também no `avaliar-prioritaria-ia.ps1`.
+- **Quando rodar:** a partir de 08/10 (teto diário novo), com o mesmo comando.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

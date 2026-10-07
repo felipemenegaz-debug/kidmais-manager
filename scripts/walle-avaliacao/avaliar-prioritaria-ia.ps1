@@ -113,7 +113,7 @@ else {
     & $NODE $livro estado | ForEach-Object { Write-Host "  $_" }
     # Saldo agregado: só as rodadas pendentes que cabem inteiras, na ordem de prioridade.
     $cabem = 0
-    for ($k = $pendentes.Count; $k -ge 1; $k--) { & $NODE $livro conferir --tokens ($TOKENS_RODADA * $k) *> $null; if ($LASTEXITCODE -eq 0) { $cabem = $k; break } }
+    for ($k = $pendentes.Count; $k -ge 1; $k--) { $ok = & { $ErrorActionPreference = 'Continue'; & $NODE $livro conferir --tokens ($TOKENS_RODADA * $k) *> $null; $LASTEXITCODE -eq 0 }; if ($ok) { $cabem = $k; break } }
     if (-not $cabem) { throw "Sem saldo no livro único para uma rodada ($TOKENS_RODADA tokens): a chave não é pedida e nenhuma chamada é feita. Rode no dia seguinte." }
     if ($cabem -lt $pendentes.Count) { Write-Host "  Saldo para $cabem de $($pendentes.Count) rodadas: só a(s) prioritária(s) agora; o resto fica para outro dia." }
     $pendentes = @($pendentes | Select-Object -First $cabem)
