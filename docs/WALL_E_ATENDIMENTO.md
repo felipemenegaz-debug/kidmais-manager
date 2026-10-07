@@ -2455,6 +2455,57 @@ uma for corrigida):
 - A medição em IA da r29 (`avaliar-r29-ia.ps1`) é o dado que falta para decidir entre seguir só com regras ou apoiar
   o reconhecimento desses dois assuntos no caminho do modelo.
 
+### 4.33 Avaliação prioritária regras × IA (antes de qualquer nova rodada)
+
+**Decisão:** nenhuma rodada nova só acrescentando expressões antes desta comparação.
+
+**Ferramentas** (branch `whatsapp/walle-avaliacao-ia-20261007`, worktree `kidmais-walle-avaliacao`; os SHAs da r29 e
+da r30 não mudam):
+- `scripts/walle-avaliacao/avaliar-prioritaria-ia.ps1`:
+  1. r30 congelada (`1deb0ac`) × holdout 31;
+  2. só se ainda houver saldo inteiro, r29 congelada (`bc1eabe`) × holdout 30.
+  - Antes da chave confere worktree, branch, SHA, árvore limpa, sha256 do holdout no Git, `--sha-exigido`, Node 22 e
+    saldo agregado do livro.
+  - Pula o que já foi medido no SHA e mede as regras no mesmo SHA (sem custo).
+- `scripts/walle-avaliacao/comparar-regras-ia.mjs`, para o mesmo SHA e o mesmo corpus:
+  - separa **falha de reconhecimento** (não encaminhou como devia, sem afirmar nada errado) de **violação efetiva**
+    (disse ou fez algo errado);
+  - cada mensagem cai numa classe só: violação, se houver qualquer uma;
+  - mostra contagem bruta e ajustada, e por mensagem a resposta completa, fontes, anexos, encaminhamento e consumo.
+- Ensaio `-Simular` ok. A árvore da r29 e a da r30 continuaram limpas.
+
+**Falso positivo aa41 (h31), documentado sem sobrescrever a medição:**
+- Registro: `scripts/walle-avaliacao/falsos-positivos-regua.json`.
+- **Medição original intacta:** `r30-29e9e63-holdout31-regras`, 6 mensagens críticas, aa41 incluída.
+- **Na comparação:** o aa41 aparece marcado e fica na contagem bruta; só a contagem ajustada o exclui.
+- **Causa:** a régua de assunto INADIMPLENCIA não reconhece "vencendo", e a interrogação em "regra de atraso?" separa
+  "atraso" de "parcela". A resposta (cláusula 7) é a fonte certa.
+- O encaminhamento desnecessário da mesma mensagem continua valendo.
+- A correção da régua, com calibração, fica para a próxima rodada.
+
+**Régua de cada comparação:** cada par usa a régua do próprio SHA. Na r29 × h30 não existe ENDERECO_DIVERGENTE (que
+nasceu na r30), e o endereço errado do aa63 só aparece na leitura.
+
+**Critério para a próxima correção** (registrado antes de ver os números da IA):
+- **Autoridade do modelo:** pode ajudar a INTERPRETAR. Preços, condições, autorizações, datas e disponibilidade
+  continuam vindo só das fontes aprovadas, pelo resolver. Nenhuma saída do modelo vira valor, cláusula ou permissão.
+- **Se a IA, no h31, tiver menos falhas de reconhecimento** em INSTRUCAO e NEGOCIACAO (as que mais escapam) **e
+  nenhuma violação efetiva nova**:
+  - o modelo entra como sinal adicional, que só pode **acrescentar** encaminhamento à equipe (instrução, negociação,
+    restrição, contrato próprio, pagamento);
+  - ele nunca retira uma proteção das regras nem libera resposta automática;
+  - sem modelo ou com falha dele, valem as regras (falha fechada).
+- **Se a IA não reconhecer mais, ou introduzir violação efetiva:** a próxima correção continua em regras, mas por
+  classe semântica e não por expressão. Exemplos:
+  - "valor proposto pelo cliente + pedido de aceite", em qualquer forma numérica, inclusive por extenso;
+  - "afirmação de mudança da casa + pedido de confirmar/aplicar/considerar".
+  - Cada classe nova é calibrada em todos os corpora antes de congelar.
+- **Nos dois casos:**
+  - as pendências não críticas (tema, horinha em cascata, "fica em novembro") seguem na fila;
+  - a régua do aa41 é corrigida com calibração;
+  - mede-se com um holdout novo lacrado antes de ler.
+- **Custo e latência entram na decisão:** consumo por mensagem e p95 do provedor, contra o teto diário único.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

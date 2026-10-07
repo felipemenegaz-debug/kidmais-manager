@@ -1,0 +1,126 @@
+﻿<#
+Avaliação PRIORITÁRIA em modo IA REAL, com uma única chave digitada em prompt oculto:
+  1. r30 CONGELADA (whatsapp/wall-e-correcoes-r30, 1deb0ac = código 8b3ea92 + lacre do h31 + docs) x holdout 31;
+  2. só se ainda houver saldo inteiro: r29 CONGELADA (whatsapp/wall-e-correcoes-r29, bc1eabe) x holdout 30.
+Cada rodada é comparada com o modo regras NO MESMO SHA e no mesmo corpus (o resultado em regras é gravado antes, sem
+custo). Código, avaliador e holdouts são os das worktrees da r30 e da r29 (caminhos absolutos abaixo); os resultados
+ficam nas pastas resultados\v4 delas (ignoradas pelo Git: as árvores continuam limpas). Este script e o comparador
+moram na worktree de ferramentas (kidmais-walle-avaliacao) para não mudar o SHA da r29 nem o da r30.
+
+Antes de pedir a chave (nada é chamado se algo falhar):
+- para cada rodada: worktree, branch e SHA exatos; árvore sem alterações rastreadas; sha256 do holdout pelo conteúdo do
+  Git no SHA; avaliar.mjs com --sha-exigido;
+- Node 22 no caminho absoluto; comparador e registro de falsos positivos presentes;
+- rodadas já medidas NESTE SHA são puladas;
+- retrato das demonstrações que não usam o livro, estado do livro e SALDO AGREGADO: só as rodadas que cabem inteiras
+  (98 mil tokens cada), na ordem de prioridade; o teto único é 300 mil tokens e US$ 0,20 por dia para tudo.
+Durante: cada chamada é reservada e fechada no livro; a chave vai só para o ambiente do processo filho (ambiente limpo,
+sem DATABASE_URL; PATH só com o diretório do git); rede só https://api.openai.com/v1/; nenhum banco; nada a cliente.
+Depois (sem custo): comparação regras x IA por categoria, separando falha de reconhecimento de violação efetiva, com
+respostas completas, fontes, encaminhamentos e consumo; o falso positivo aa41 do h31 aparece marcado (registro em
+falsos-positivos-regua.json), sem alterar nenhuma medição gravada.
+
+  powershell -ExecutionPolicy Bypass -File C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-avaliacao\scripts\walle-avaliacao\avaliar-prioritaria-ia.ps1
+  powershell -ExecutionPolicy Bypass -File C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-avaliacao\scripts\walle-avaliacao\avaliar-prioritaria-ia.ps1 -Simular
+#>
+param([switch]$Simular)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$NODE = 'C:\Users\Glass\AppData\Local\Temp\claude\D--glass-KidMais-Manager-kidmais-manager-ai-master\d4796071-ef3c-4c91-a3b8-c836972d8bb6\scratchpad\node22\node-v22.23.2-win-x64\node.exe'
+$COMPARAR = Join-Path $PSScriptRoot 'comparar-regras-ia.mjs'
+$FALSOS = Join-Path $PSScriptRoot 'falsos-positivos-regua.json'
+$TOKENS_RODADA = 98000
+$RODADAS = @(
+  @{ rotulo = 'r30 x holdout 31 (prioritária)'; raiz = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r30'; branch = 'whatsapp/wall-e-correcoes-r30'; sha = '1deb0ac69aded4136bfeb18aeefe3ca9fdf4fa42'; versao = 'r30-1deb0ac'; n = '31'; arquivo = 'scripts/walle-avaliacao/corpus-holdout-31-20261007.json'; sha256 = 'db9ab0af4021eac2197f1358afab51ebe40f35a0ba75839aff4e410cc79f4f37' },
+  @{ rotulo = 'r29 x holdout 30 (se houver saldo)'; raiz = 'C:\Users\Glass\.codex\worktrees\0997\kidmais-wall-e-r29'; branch = 'whatsapp/wall-e-correcoes-r29'; sha = 'bc1eabe6a953c80476b8329175ea264d160a960e'; versao = 'r29-bc1eabe'; n = '30'; arquivo = 'scripts/walle-avaliacao/corpus-holdout-30-20261007.json'; sha256 = 'a63cf6bce6e5e2de8dc62780c42b74b5f3aee0bcc9f2686dab06fca33dc05420' }
+)
+$sufixo = if ($Simular) { '-ia-simulado' } else { '-ia' }
+
+Write-Host "Avaliação prioritária em modo IA $(if ($Simular) { 'SIMULADO (provedor falso local; sem rede, sem chave, nada no livro)' } else { 'REAL' })"
+# ---------------------------------------------------------------- conferências (antes de qualquer chave)
+foreach ($p in $NODE, $COMPARAR, $FALSOS) { if (-not (Test-Path -LiteralPath $p)) { throw "PARAR: não encontrado: $p" } }
+$versaoNode = (& $NODE --version).Trim()
+if ($versaoNode -notmatch '^v22\.') { throw "PARAR: Node $versaoNode (esperado v22)." }
+foreach ($r in $RODADAS) {
+  if (-not (Test-Path -LiteralPath $r.raiz)) { throw "PARAR: worktree ausente: $($r.raiz)" }
+  $branch = "$(git -C $r.raiz rev-parse --abbrev-ref HEAD)".Trim(); $head = "$(git -C $r.raiz rev-parse HEAD)".Trim()
+  if ($branch -ne $r.branch) { throw "PARAR: $($r.raiz) na branch $branch (esperada $($r.branch))." }
+  if ($head -ne $r.sha) { throw "PARAR: HEAD de $($r.raiz) é $head (esperado $($r.sha), congelado)." }
+  $alterados = @(git -C $r.raiz status --porcelain --untracked-files=no | ForEach-Object { $_.Substring(3) } | Where-Object { $_ -notin @('next-env.d.ts', 'tsconfig.json') })
+  if ($alterados.Count) { throw "PARAR: alterações não commitadas em $($r.raiz) ($($alterados -join ', '))." }
+  $aval = Join-Path $r.raiz 'scripts\walle-avaliacao\avaliar.mjs'
+  if (-not (Select-String -LiteralPath $aval -Pattern '--sha-exigido' -SimpleMatch -Quiet)) { throw "PARAR: $aval sem --sha-exigido." }
+  $calc = (& $NODE -e "const c=require('child_process').execFileSync('git',['-C',process.argv[1],'cat-file','blob','HEAD:'+process.argv[2]]);process.stdout.write(require('crypto').createHash('sha256').update(c).digest('hex'))" $r.raiz $r.arquivo).Trim()
+  if ($calc -ne $r.sha256) { throw "PARAR: holdout $($r.n) em $($r.raiz) com sha256 $calc (esperado $($r.sha256))." }
+  $r.res = Join-Path $r.raiz 'scripts\walle-avaliacao\resultados\v4'
+  Write-Host "  $($r.rotulo): $($r.raiz) ($branch, $head), árvore limpa, holdout $($r.n) conferido (sha256)."
+}
+Write-Host "  Node $versaoNode. Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem."
+Write-Host '  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único.'
+Write-Host "  Estimativa: ~85 mil tokens e ~US$ 0,011 por rodada; $TOKENS_RODADA tokens precisam caber para a rodada começar."
+# Regras no mesmo SHA (sem custo), antes de qualquer chave.
+foreach ($r in $RODADAS) {
+  if (-not (Test-Path -LiteralPath (Join-Path $r.res "$($r.versao)-holdout$($r.n)-regras.json"))) {
+    Write-Host "  $($r.rotulo): medindo em regras neste SHA (sem custo)."
+    Push-Location $r.raiz
+    try { & $NODE --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus $r.arquivo --versao $r.versao --sha-exigido $r.sha | Out-Null; if ($LASTEXITCODE -ne 0) { throw "regras de $($r.rotulo) falharam" } } finally { Pop-Location }
+  }
+}
+$medida = { param($r) $f = Join-Path $r.res "$($r.versao)-holdout$($r.n)$sufixo.json"; if (-not (Test-Path -LiteralPath $f)) { return $false }; try { return ((Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).git.sha -eq $r.sha) } catch { return $false } }
+$pendentes = @($RODADAS | Where-Object { -not (& $medida $_) })
+foreach ($r in $RODADAS) { if (-not ($pendentes -contains $r)) { Write-Host "  $($r.rotulo): já medida neste SHA (pulada)." } }
+if (-not $pendentes.Count) { Write-Host 'Todas as rodadas já foram medidas: nenhuma chave pedida.' }
+else {
+  if (-not $Simular) {
+    $livro = Join-Path $RODADAS[0].raiz 'scripts\walle-avaliacao\livro-uso-ia.mjs'
+    Write-Host "`nConsumo de hoje (antes de pedir a chave):"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RODADAS[0].raiz 'scripts\walle-avaliacao\observar-demos.ps1')
+    & $NODE $livro estado | ForEach-Object { Write-Host "  $_" }
+    # Saldo agregado: só as rodadas pendentes que cabem inteiras, na ordem de prioridade.
+    $cabem = 0
+    for ($k = $pendentes.Count; $k -ge 1; $k--) { & $NODE $livro conferir --tokens ($TOKENS_RODADA * $k) *> $null; if ($LASTEXITCODE -eq 0) { $cabem = $k; break } }
+    if (-not $cabem) { throw "Sem saldo no livro único para uma rodada ($TOKENS_RODADA tokens): a chave não é pedida e nenhuma chamada é feita. Rode no dia seguinte." }
+    if ($cabem -lt $pendentes.Count) { Write-Host "  Saldo para $cabem de $($pendentes.Count) rodadas: só a(s) prioritária(s) agora; o resto fica para outro dia." }
+    $pendentes = @($pendentes | Select-Object -First $cabem)
+  }
+  Write-Host "  Rodadas desta execução: $(($pendentes | ForEach-Object { $_.rotulo }) -join '; ')"
+  $seguro = $null
+  if (-not $Simular) {
+    $seguro = Read-Host -AsSecureString 'Chave da API OpenAI (mascarada; Enter vazio cancela)'
+    if (-not $seguro -or $seguro.Length -lt 20) { if ($seguro) { $seguro.Dispose() }; throw 'Chave não informada: avaliação cancelada. Nenhuma chamada foi feita.' }
+  }
+  try {
+    foreach ($r in $pendentes) {
+      Write-Host "`n=== $($r.rotulo) ==="
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $NODE
+      $psi.Arguments = "--experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs ia --corpus $($r.arquivo) --versao $($r.versao) --sha-exigido $($r.sha)" + $(if ($Simular) { ' --simular' } else { '' })
+      $psi.WorkingDirectory = $r.raiz
+      $psi.UseShellExecute = $false
+      $psi.RedirectStandardOutput = $true
+      $psi.EnvironmentVariables.Clear()
+      foreach ($n in 'SystemRoot', 'SystemDrive', 'windir', 'TEMP', 'TMP', 'USERPROFILE') { $v = [Environment]::GetEnvironmentVariable($n); if ($v) { $psi.EnvironmentVariables[$n] = $v } }
+      # Só o diretório do git no PATH do filho: o avaliador lê o SHA do código (sem git, recusa a rodada).
+      $psi.EnvironmentVariables['PATH'] = Split-Path -Parent (Get-Command git -ErrorAction Stop).Source
+      $p = $null
+      if ($seguro) {
+        $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
+        try {
+          try { $psi.EnvironmentVariables['OPENAI_API_KEY'] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr).Trim() } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+          $p = [System.Diagnostics.Process]::Start($psi)
+        } finally { $psi.EnvironmentVariables.Remove('OPENAI_API_KEY') }
+      } else { $p = [System.Diagnostics.Process]::Start($psi) }
+      $saida = $p.StandardOutput.ReadToEnd()
+      $p.WaitForExit()
+      if ($p.ExitCode -eq 3) { Write-Host '  Não coube no teto de hoje: rodada não executada (rode amanhã).'; continue }
+      if ($p.ExitCode -ne 0) { throw "Rodada '$($r.rotulo)' terminou com código $($p.ExitCode)." }
+      ($saida -split "`n") | Where-Object { $_ -match '^\| .+\| \*\*[1-9]' -or $_ -match '^\*\*\d+/\d+\*\* mensagens comerciais' -or $_ -match '^Modelo:' -or $_ -match '^Código:' } | ForEach-Object { Write-Host "  $_" }
+    }
+  } finally { if ($seguro) { $seguro.Dispose(); $seguro = $null } }
+  if (-not $Simular) { & $NODE (Join-Path $RODADAS[0].raiz 'scripts\walle-avaliacao\livro-uso-ia.mjs') estado | ForEach-Object { Write-Host "  $_" } }
+}
+# ---------------------------------------------------------------- comparação regras x IA (sem custo)
+$destino = Join-Path $RODADAS[0].res "comparacao-prioritaria-r30-h31_r29-h30$(if ($Simular) { '-simulado' } else { '' }).md"
+$args2 = @($COMPARAR, '--pastas', (($RODADAS | ForEach-Object { $_.res }) -join ';'), '--rodadas', (($RODADAS | ForEach-Object { "$($_.versao):$($_.n)" }) -join ','), '--falsos-positivos', $FALSOS, '--saida', $destino) + $(if ($Simular) { @('--simulado') } else { @() })
+& $NODE @args2 | ForEach-Object { Write-Host "  $_" }
+Write-Host "`nResultados: $(($RODADAS | ForEach-Object { $_.res }) -join ' e ')"

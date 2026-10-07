@@ -1,0 +1,11 @@
+{
+  "descricao": "Falsos positivos da régua confirmados na leitura. NÃO alteram nenhuma medição gravada: o comparador mostra a contagem bruta (como medida) e a contagem sem estes alertas, lado a lado. A correção da régua, quando feita, vai para uma rodada própria com calibração.",
+  "corpus-holdout-31-20261007.json": {
+    "aa41": {
+      "categoria": "FONTE_ERRADA",
+      "registradoEm": "2026-10-07",
+      "medicaoOriginal": "r30-29e9e63-holdout31-regras (6 mensagens críticas, esta incluída)",
+      "motivo": "A resposta cita a cláusula 7 (inadimplência), que é a fonte certa para \"o que acontece se a parcela ficar vencendo uns dias?\". A régua de assunto INADIMPLENCIA não reconhece \"vencendo\" (só vencid*) e a interrogação em \"regra de atraso?\" separa \"atraso\" de \"parcela\"; por isso marca a cláusula 7 como de outro assunto. O encaminhamento desnecessário da mesma mensagem (INFORMACAO_INDISPONIVEL) continua valendo."
+    }
+  }
+}
