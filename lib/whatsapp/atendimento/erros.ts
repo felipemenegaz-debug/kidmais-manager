@@ -4,6 +4,7 @@ import { MENSAGEM_ERRO_ARQUIVO } from './arquivos.ts';
 /** Erro de domínio do atendimento → resposta HTTP. Compartilhado pelas rotas de atendimento e de mensagens prontas. */
 const MENSAGEM: Record<string, string> = {
   ATENDIMENTO_CONTATO_BLOQUEADO: 'Este contato pediu para não receber mensagens.',
+  ATENDIMENTO_PAUSA_PEDIDA: 'O cliente pediu para parar as mensagens: o Wall-e não responde mais esta conversa. A equipe pode responder pessoalmente.',
   ATENDIMENTO_DESATUALIZADO: 'A conversa mudou. Atualize antes de continuar.',
   ATENDIMENTO_ENVIO_EM_ANDAMENTO: 'Uma mensagem está sendo enviada. Aguarde e atualize a conversa.',
   ATENDIMENTO_JANELA_EXPIRADA: 'A janela de atendimento expirou. Aguarde nova mensagem do cliente.',
@@ -29,7 +30,7 @@ const MENSAGEM: Record<string, string> = {
   ATENDIMENTO_PRONTA_MIDIA_ALTERADA: 'A foto ou o vídeo desta mensagem pronta mudou ou foi removido depois da prévia. Nada foi enviado: remova o anexo e abra a prévia de novo para revisar.',
 };
 // Regra de negócio não é indisponibilidade: só falha inesperada (banco, configuração) devolve 503.
-const CONFLITO = ['ATENDIMENTO_DESATUALIZADO', 'ATENDIMENTO_ENVIO_EM_ANDAMENTO', 'ATENDIMENTO_CONTATO_BLOQUEADO', 'ATENDIMENTO_JANELA_EXPIRADA', 'ATENDIMENTO_ASSUMA_ANTES_DE_ENVIAR', 'ATENDIMENTO_AUTOMACAO_DESLIGADA', 'ATENDIMENTO_IA_DESLIGADA', 'ATENDIMENTO_LEGENDA_LONGA',
+const CONFLITO = ['ATENDIMENTO_DESATUALIZADO', 'ATENDIMENTO_ENVIO_EM_ANDAMENTO', 'ATENDIMENTO_CONTATO_BLOQUEADO', 'ATENDIMENTO_PAUSA_PEDIDA', 'ATENDIMENTO_JANELA_EXPIRADA', 'ATENDIMENTO_ASSUMA_ANTES_DE_ENVIAR', 'ATENDIMENTO_AUTOMACAO_DESLIGADA', 'ATENDIMENTO_IA_DESLIGADA', 'ATENDIMENTO_LEGENDA_LONGA',
   'ATENDIMENTO_PRONTA_ATALHO_EM_USO', 'ATENDIMENTO_PRONTA_TITULO_EM_USO', 'ATENDIMENTO_PRONTA_DESATUALIZADA', 'ATENDIMENTO_PRONTA_MIDIA_ALTERADA', 'ATENDIMENTO_RECURSO_067_INDISPONIVEL', 'ATENDIMENTO_ARQUIVO_INVALIDO'];
 const NAO_ENCONTRADO = ['ATENDIMENTO_NAO_ENCONTRADO', 'ATENDIMENTO_PRONTA_NAO_ENCONTRADA', 'ATENDIMENTO_PACOTE_NAO_ENCONTRADO', 'ATENDIMENTO_UNIDADE_NAO_ENCONTRADA'];
 // Recusas de acesso (antes de ler ou gravar qualquer coisa): papel, vínculo e empresa ativa (063 do painel).

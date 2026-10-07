@@ -94,6 +94,16 @@ export function comandoDireto(texto: string): Interpretacao | null {
   return null;
 }
 
+/**
+ * Rodada 22: o cliente pediu para parar sem que o pedido fosse inequívoco (pausa "por enquanto", junto de outro pedido,
+ * só a forma): a conversa fica com a equipe SEM o bloqueio definitivo, mas nada automático sai mais — nem resposta do
+ * Wall-e, nem o texto fixo de encaminhamento, nem reabertura automática, nem "Devolver ao Wall-e". Só a equipe responde.
+ * A marca fica em `contexto.semAutomatico` (067); sem a 067 não há Wall-e nem a marca.
+ */
+export function semAutomatico(conversa: { contexto?: Record<string, unknown> } | null | undefined) {
+  const m = (conversa?.contexto as { semAutomatico?: unknown } | undefined)?.semAutomatico;
+  return !!m && typeof m === 'object';
+}
 /** O modelo escolhe uma resposta publicada; nunca escreve preço, promessa ou cláusula. */
 export function responder(config: ConfiguracaoAtendimento, plano: Interpretacao, interesse: { data: string | null; convidados: number | null }, hoje = hojeOperacao()) {
   if (plano.intencao === 'PARAR') return { texto: null, humano: false, encerrada: true };

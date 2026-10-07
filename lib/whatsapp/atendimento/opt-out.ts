@@ -69,7 +69,7 @@ const AUTOSSUFICIENTE = String.raw`(?:(?:nao|nunca mais) (?:me )?(?:procure|proc
  * de "(e) depois disso", "a partir de agora", "daí pra frente" (rodada 16: "me manda só o pdf e depois disso não me manda
  * mais nada"; o pedido do material junto faz o pedido ser AMBÍGUO: equipe em silêncio, sem enviar o PDF).
  */
-const COLOQUIAL = String.raw`(?:^|, |\b(?:e )?(?:depois(?: disso| dai)?|a partir (?:dai|de agora|de hoje)|dai (?:pra|para) (?:frente|diante)|em seguida)(?: ,)? )(?:(?:oi|ola|olha|ei|moco|moca|gente|pessoal|serio|cara|mano|mana|amiga|amigo|querida|querido|oxe|vixe|aff\w*|bah|tche|uai|ok|ta|entao|bom dia|boa tarde|boa noite|ja falei|ja disse|ja pedi|eu ja falei|eu ja disse|eu ja pedi|pela ultima vez|pelo amor de deus)(?: ,)? )*(?:nao|nunca mais|nem|num) (?:me (?:procura|contata|contacta|liga|chama|escreve|incomoda|perturba|amola|aborrece|manda|envia)(?: mais)?|(?:manda|envia) (?:mais nada|nada mais|mais))\b(?! ${SO_FORMA}\b)`;
+const COLOQUIAL = String.raw`(?:^|, |\b(?:e )?(?:depois(?: disso| dai)?|a partir (?:dai|de agora|de hoje)|dai (?:pra|para) (?:frente|diante)|em seguida)(?: ,)? )(?:(?:oi|ola|olha|ei|moco|moca|gente|pessoal|serio|cara|mano|mana|amiga|amigo|querida|querido|oxe|vixe|aff\w*|bah|tche|uai|ok|ta|entao|bom dia|boa tarde|boa noite|ja falei|ja disse|ja pedi|eu ja falei|eu ja disse|eu ja pedi|pela ultima vez|pelo amor de deus|sai fora|cai fora|vaza|vaza daqui|some daqui|xo|chega|chega disso|por enquanto|por ora|por agora|no momento|neste momento|nesse momento|agora)(?: ,)? )*(?:nao|nunca mais|nem|num) (?:me (?:procura|contata|contacta|liga|chama|escreve|incomoda|perturba|amola|aborrece|manda|envia)(?: mais)?|(?:manda|envia) (?:mais nada|nada mais|mais))\b(?! ${SO_FORMA}\b)`;
 /**
  * "Me remove daí", "me tira daqui", "me exclui dessa", "pode me remover" (no fim da oração): sair da lista sem dizer
  * "lista". "Me tira dessa dúvida" e "não quero que me excluam" não.
@@ -124,7 +124,7 @@ function casa(texto: string, padrao: RegExp) {
  * vida") e "me deixa em paz" / "me esquece". Só o imperativo, sem negação antes ("minha filha não sai do meu pé" não);
  * "vou sair do zap" (infinitivo: a própria pessoa) não.
  */
-const SUMA = String.raw`(?:(?<!\b(?:nao|nem|nunca|num) )(?:sai|saia|saiam|some|suma|sumam|vaza|vazem|cai fora|caiam fora|desaparece|desapareca|desaparecam)(?: daqui)? (?:do|da|de) (?:meu |minha |nosso |nossa )?(?:zap|zapzap|zapp|whats\w*|wpp|celular|cel|telefone|numero|vida|pe)|(?<!\b(?:nao|nem|nunca|num) )me (?:deixa|deixe|deixem) em paz|(?<!\b(?:nao|nem|nunca|num) )me (?:esquece|esqueca|esquecam)(?= *(?:,|$)))`;
+const SUMA = String.raw`(?:(?<!\b(?:nao|nem|nunca|num) )(?:sai|saia|saiam|some|suma|sumam|vaza|vazem|cai fora|caiam fora|desaparece|desapareca|desaparecam)(?: daqui)? (?:do|da|de) (?:meu |minha |nosso |nossa )?(?:zap|zapzap|zapp|whats\w*|wpp|celular|cel|telefone|numero|vida|pe)|(?<!\b(?:nao|nem|nunca|num) )(?:sai|saia|saiam|cai|caia|caiam|vaza|vazem)(?: (?:fora|daqui))+(?= *(?:,|$))|(?<!\b(?:nao|nem|nunca|num) )me (?:deixa|deixe|deixem) em paz|(?<!\b(?:nao|nem|nunca|num) )me (?:esquece|esqueca|esquecam)(?= *(?:,|$)))`;
 const ESTRITO = [new RegExp(String.raw`\b${SUMA}\b`, 'g'), new RegExp(String.raw`\b${AUTOSSUFICIENTE}\b`, 'g'), new RegExp(COLOQUIAL, 'g'), new RegExp(String.raw`\b${SAIR_DAI}\b`, 'g'), new RegExp(String.raw`\b${NOMINAL}\b`, 'g'), new RegExp(String.raw`\b${PASSIVO}\b`, 'g'), new RegExp(String.raw`\b${PARE_COM}\b`, 'g'), new RegExp(String.raw`\b${RECUSA}\b(?:${PALAVRA}){0,6}?\s+${CONTATO}\b`, 'g'), new RegExp(String.raw`\b${REMOVER}\b(?:${PALAVRA}){0,6}?\s+${PROPRIO}\b`, 'g'), new RegExp(String.raw`\b${SUJEITO}`, 'g')];
 const AMPLO = [...ESTRITO, new RegExp(String.raw`\b${RECUSA_AMPLA}\b(?:\s+\S+){0,6}?\s+${CONTATO_AMPLO}\b`, 'g'), new RegExp(String.raw`\b${CONTATO_AMPLO}\b(?:\s+\S+){0,4}?\s+${RECUSA_AMPLA}\b`, 'g')];
 
@@ -165,7 +165,7 @@ const ACIONAVEL = new RegExp([
 ].join('|'));
 /** Palavras que só EMBRULHAM a recusa na mesma oração ("pode me tirar da lista?", "venho requerer o descadastramento"). */
 const EMBRULHO = /\b(?:tem como|teria como|pode|podem|poderia|poderiam|consegue|conseguem|da pra|daria pra|favor|gostaria de|gostaria que|quero|queria|solicito|peco|venho (?:requerer|solicitar|pedir)|preciso que)\b/g;
-const SOCIAL = /\b(?:ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chato|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa)\b/;
+const SOCIAL = /\b(?:(?:nao|n) (?:to|tou|estou|estamos|sou) (?:mais )?interessad\w*|sem interesse|ja fechei|fechei em outro|outro lugar|desisti|nao tenho (?:mais )?interesse|obrigad\w*|valeu|bom dia|boa tarde|boa noite|oi|ola|absurdo|chato|irritante|toda hora|todo dia|spam|que saco|vou pensar|nao vamos fazer|ja fez a festa|nao quero festa)\b/;
 /** `mesmaOracao`: sobra da oração do próprio pedido de parar (sem as palavras que só embrulham a recusa). */
 export function temOutroPedido(resto: string, mesmaOracao = false) {
   // Negação não é pedido: "não me manda mais nada" é a própria recusa.

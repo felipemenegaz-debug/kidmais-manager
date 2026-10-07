@@ -197,6 +197,32 @@ export function periodoAmbiguo(texto: string, turnos: Catalogos['turnos']) {
   if (turnos.length < 2 || extrairTurno(texto, turnos)) return false;
   return /\btarde\b/.test(semAcento(texto).replace(/\b(boa tarde|mais tarde|tarde demais|fim de tarde|fim da tarde)\b/g, ' '));
 }
+/**
+ * Rodada 22: "fazem festa da Frozen?", "rola festa do Homem-Aranha?", "dá pra fazer festa com tema de sereia?": festa DE um
+ * personagem/tema é decoração. Tipos de evento sem fonte (15 anos, adulto, casamento, empresa…) e festa de alguém ("festa
+ * da minha filha") não entram: o nome precisa vir depois de "fazem/faz/rola/tem".
+ */
+const NAO_TEMA_DE_FESTA = String.raw`(?!(?:1[5-9]|[2-9]\d|\d+\s*anos|crianc\w*|adult\w*|casamento|minha|meu|meus|minhas|nossa|nosso|sua|seu|empresa|firma|escola|igreja|formatura|aniversario|niver|familia|turma|galera|sexta|sabado|domingo|fim de semana|noite|tarde|manha|dia)\b)`;
+const FESTA_DE_TEMA_NFC = String.raw`\b(?:fazem|faz|fariam|faria|tem|teria|rola|d[aá] pra fazer|conseguem fazer|consegue fazer)\s+(?:uma\s+)?festas?\s+(?:tem[aá]ticas?\s+)?(?:com tema\s+)?(?:d[aoe]s?)\s+${NAO_TEMA_DE_FESTA}([^,.;!?\n]{2,30})`;
+const FESTA_DE_TEMA = String.raw`\b(?:fazem|faz|fariam|faria|tem|teria|rola|da pra fazer|conseguem fazer|consegue fazer) (?:uma )?festas? (?:tematicas? )?(?:com tema )?(?:d[aoe]s?) ${NAO_TEMA_DE_FESTA}\w`;
+/**
+ * Rodada 22: indecisão entre temas sem a palavra "tema" ("ainda tô entre safari e fundo do mar", "sonic ou mario... não
+ * decidi", "tô na dúvida entre frozen e moana"). Opções que são data, dia, período, pacote, unidade, número, forma de
+ * pagamento ou item do buffet não são temas (indecisão de outra coisa).
+ */
+const OPCAO_NAO_TEMA = /\b(?:\d+|segunda|terca|quarta|quinta|sexta|sabado|domingo|feriado|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|manha|almoco|tarde|noite|horario|turno|periodo|essencial|completa|completo|premium|pacote|pacotes|asa sul|aguas claras|unidade|data|datas|dia|dias|mes|semana|pix|cartao|boleto|vista|parcel\w*|coxinha|kibe|salgad\w*|doce\w*|bolo|sim|nao|talvez|fechar|reservar|esperar|agora|depois|voces|vcs|aqui|outro buffet|outro lugar)\b/;
+export function temasIndecisos(texto: string): [string, string] | null {
+  const t = String(texto ?? '').toLowerCase();
+  const marca = /\b(?:(?:n|nao|num)\s+(?:decidi|decidimos|decidiu|escolhi|escolhemos|sei qual)|indecis\w*|(?:na|em) duvida|(?:to|tou|estou|ainda|tamo|estamos|ta)\s+(?:\S+\s+)?entre|dividid[oa]s? entre|pensando entre)\b/.test(t);
+  if (!marca) return null;
+  const m = /\bentre\s+(?:o |a |os |as )?([^,.;!?\n]{2,40}?)\s+(?:e|ou)\s+(?:o |a |os |as )?([^,.;!?\n]{2,40})/.exec(t)
+    ?? /(?:^|[,.;!?\n]\s*)([^,.;!?\n]{2,40}?)\s+ou\s+([^,.;!?\n]{2,40}?)(?=\s*(?:[,.;!?\n…]|$))/.exec(t);
+  if (!m) return null;
+  const limpa = (s: string) => s.replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s(?:pra|para|pro|na|no)\s.*$/, '').replace(/\b(?:ainda|kk+|rs+|haha\w*)\b.*$/, '').replace(/\s+/g, ' ').trim();
+  const opcoes = [limpa(m[1]), limpa(m[2])] as [string, string];
+  if (opcoes.some((o) => o.length < 2 || o.split(" ").length > 4 || OPCAO_NAO_TEMA.test(o))) return null;
+  return opcoes;
+}
 /** Tema citado: "tema Frozen", "no clima fundo do mar", "decoração da Moana", "apaixonada por Patrulha Canina". */
 function extrairTema(texto: string): string | null { return extrairTemaDetalhe(texto).tema; }
 /**
@@ -215,6 +241,9 @@ export function extrairTemaDetalhe(texto: string): { tema: string | null; ambigu
 }
 function extrairTemaBruto(texto: string): string | null {
   const t = String(texto ?? '').normalize('NFC');
+  // Rodada 22: "vcs fazem festa da Frozen?": o personagem é o tema.
+  const festa = new RegExp(FESTA_DE_TEMA_NFC, 'i').exec(t)?.[1];
+  if (festa) return festa.trim();
   // Rodada 21: troca de tema ("trocar o tema da festa da Lara pra Wandinha"): o tema é o destino.
   const troca = /\b(?:trocar|mudar|alterar|passar)\s+o\s+tema\b[^,.;!?\n]{0,40}?\s(?:pra|para|por)\s+([^,.;!?\n]{2,40})/i.exec(t)?.[1];
   if (troca) return troca.trim();
@@ -501,7 +530,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
   // gente a mais no dia.
-  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
+  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|(?:sair|sairmos|ficar|ficarmos|passar|passarmos|estourar) (?:fora|depois|alem) do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
   // Contratação. Reservar também com erro de digitação ("rezervar", "resevar", "reservaaa"). Hipótese, negação, adiamento
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
@@ -565,9 +594,9 @@ const FORNECEDOR_EXTERNO = /\bcontratar\s+(?:um |uma |o |a )?(?:fotograf\w*|film
  * ("tenho painel e cilindros em casa, posso levar?") e comida de outro buffet também são de fora; "água" só a de coco
  * ("Águas Claras" é unidade).
  */
-const ITEM_FORA = String.raw`(?:bolo|bolos|doce|doces|docinhos?|salgados?|salgadinhos?|comida|comidas|lanches?|tortas?|cupcakes?|brigadeiros?|bem casados?|sobremesas?|refri\w*|sucos?|agua de coco|sorvetes?|picoles?|pipoca|algodao doce|chocolates?|balas|pirulitos?|frutas|pizzas?|cachorros? quentes?|hot dogs?|sanduiches?|decoracao|enfeites?|paineis|painel|cilindros?|arcos?|toalhas?|boleiras?|bandejas?|totens|totem|letreiros?|kit (?:de )?(?:festa|decoracao)|pegue e monte|mesas? de doces|som|caixa de som|dj|fotograf\w*|filmagem|cinegrafista|animador\w*|recreador\w*|personagens?|garcom|garcons|seguranca|pula pula|brinquedos?|lembrancinhas?)`;
+const ITEM_FORA = String.raw`(?:bolo|bolos|doce|doces|docinhos?|salgados?|salgadinhos?|comida|comidas|lanches?|tortas?|cupcakes?|brigadeiros?|bem casados?|sobremesas?|refri\w*|sucos?|agua de coco|sorvetes?|picoles?|pipoca|algodao doce|chocolates?|balas|pirulitos?|frutas|pizzas?|cachorros? quentes?|hot dogs?|sanduiches?|decoracao|enfeites?|baloes|balao|bexigas?|paineis|painel|cilindros?|arcos?|toalhas?|boleiras?|bandejas?|totens|totem|letreiros?|kit (?:de )?(?:festa|decoracao)|pegue e monte|mesas? de doces|som|caixa de som|dj|fotograf\w*|filmagem|cinegrafista|animador\w*|recreador\w*|personagens?|garcom|garcons|seguranca|pula pula|brinquedos?|lembrancinhas?)`;
 const EXTERNO = new RegExp([
-  String.raw`\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos|entrar com)(?:\s+(?:o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|nosso|nossa|nossos|nossas|proprio|propria|proprios|proprias))*\s+${ITEM_FORA}\b`,
+  String.raw`\b(?:levar|trazer|leva|traz|levo|trago|levamos|trazemos|entrar com)(?:\s+(?:o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas|nosso|nossa|nossos|nossas|proprio|propria|proprios|proprias|mais|alguns|algumas))*\s+${ITEM_FORA}\b`,
   String.raw`\b${ITEM_FORA}\s+(?:de fora|caseir\w*|feit[oa]s? (?:em casa|por|pela|pelo)|comprad[oa]s? fora|d[ao] (?:minha|meu|nossa|nosso) (?:tia|tio|mae|pai|avo|sogra|sogro|irma|irmao|vizinh[oa]|amig[oa]|prima|primo|madrinha|padrinho|cunhad[oa]|familia)|que (?:eu|a gente|nos) (?:fiz|fizer|vou fazer|comprei|comprar|encomendei|encomendar|contratei|contratar))`,
   String.raw`\b(?:fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|confeiteir\w*|garco\w*|seguranca|banda|fornecedor\w*|cerimonialista|assessor\w*)\s+(?:(?:pode|podem|tem que|tem q|precisa|deve) ser\s+)?(?:o |a |os |as )?(?:nosso|nossa|nossos|nossas|meu|minha|proprio|propria|de fora|externo|externa|terceirizad\w*|particular)\b`,
   String.raw`\b(?:contratar|chamar|trazer|levar)\s+(?:um |uma |o |a |meu |minha |nosso |nossa )?(?:fotograf\w*|dj|decorador\w*|animador\w*|recreador\w*|garco\w*|seguranca|banda|buffet de fora|cerimonialista)\b`,
@@ -595,7 +624,7 @@ const NOME_ITEM_FORA: Array<[RegExp, string]> = [
   [/^fornecedor/, 'fornecedor'], [/^cerimonial/, 'cerimonialista'], [/^assessor/, 'assessoria'], [/^(buffet|bufe)/, 'buffet'],
   [/^agua de coco/, 'água de coco'], [/^picole/, 'picolé'], [/^chocolate/, 'chocolates'], [/^bala/, 'balas'], [/^pirulit/, 'pirulitos'],
   [/^fruta/, 'frutas'], [/^pizza/, 'pizza'], [/^(cachorro|hot dog)/, 'cachorro-quente'], [/^sanduich/, 'sanduíches'], [/^paine/, 'painel'],
-  [/^cilindro/, 'cilindros'], [/^arco/, 'arco'], [/^toalha/, 'toalhas'], [/^boleira/, 'boleira'], [/^bandeja/, 'bandejas'], [/^tote/, 'totem'],
+  [/^cilindro/, 'cilindros'], [/^(balao|baloes|bexiga)/, 'balões'], [/^arco/, 'arco'], [/^toalha/, 'toalhas'], [/^boleira/, 'boleira'], [/^bandeja/, 'bandejas'], [/^tote/, 'totem'],
   [/^letreiro/, 'letreiro'], [/^kit/, 'kit de decoração'], [/^pegue e monte/, 'pegue e monte'], [/^mesas? de doces/, 'mesa de doces'],
   // "Alugar só o salão": a comida viria de outro buffet.
   [/^(salao|espaco|local)/, 'buffet'],
@@ -637,6 +666,8 @@ const [SAUDACAO_C, SAUDACAO_INICIO_C, CONFIRMACAO_C] = [SAUDACAO, SAUDACAO_INICI
 export const ehSaudacao = (c: string) => SAUDACAO.test(c) || SAUDACAO_C.test(colapsar(c));
 const comecaComSaudacao = (c: string) => SAUDACAO_INICIO.test(c) || SAUDACAO_INICIO_C.test(colapsar(c));
 export const ehConfirmacao = (c: string) => CONFIRMACAO.test(c) || CONFIRMACAO_C.test(colapsar(c));
+/** Rodada 22: palavra de agradecimento em qualquer lugar (sobre o texto já sem letras repetidas). */
+export const AGRADECIMENTO = /\b(?:obrigad\w*|brigad\w*|obg\w*|obgd\w*|valeu|vlw|agradec\w*|gratidao|grat[ao])\b/;
 const REENVIAR = /\b(de novo|novamente|reenviar|reenvia|manda outra vez|nao recebi|nao chegou)\b/;
 /** "Não manda o PDF de novo": a negação desfaz o reenvio, e o material não é mandado (só a resposta). */
 const NAO_REENVIAR = /\b(nao|n|nem) (precisa (de )?)?(me )?(manda|mande|mandar|mandem|envia|envie|enviar|enviem|reenvia|reenvie|reenviar)\b[^.!?]{0,30}\b(de novo|novamente|outra vez)\b/;
@@ -1128,6 +1159,7 @@ function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
     && intencoesPorRegras(semAcento(mensagem)).some((x) => x.i.tipo === 'CONTRATO')) return true;
   if (intencoesPorRegras(t).length || perguntasPorRegras(segmento, catalogos.perguntas).length) return true;
   if (/\boutro (horario|turno|periodo)\b/.test(t)) return true; // "e no outro horário?": o outro turno da conversa
+  if (new RegExp(FESTA_DE_TEMA).test(t)) return true; // rodada 22: "fazem festa da Frozen?" é decoração
   if (comandoDireto(segmento) || ALERGIA.test(t) || ehSaudacao(c) || ehConfirmacao(c) || MAIS_BARATO.test(t) || itensCitados(segmento, catalogos.itensBuffet).length || !!pratoSemCadastro(segmento, catalogos.itensBuffet)) return true;
   // Complemento de uma pergunta frequente reconhecida na mesma mensagem ("onde deixo o carro? tem lugar aí perto?").
   const m = semAcento(mensagem);
@@ -1279,11 +1311,22 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (pendentes.includes('convidados') && entidades.convidados === null && /^\d{1,5}$/.test(c.replace(/\s*(pessoas|convidados)?$/, ''))) entidades.convidados = Number(c.match(/\d{1,5}/)![0]);
   // Pergunta ou condição ("se quiser mais cobra?", "quanto custa?") nunca vira o tema anotado.
   const pergunta = /\?/.test(texto) || INTERROGATIVO.test(c) || /^(?:e |mas )?se\b/.test(c) || /\b(?:cobra\w*|custa\w*|paga\w*|quanto|qual|quais|como|onde|quando|pode|posso|da pra|tem como)\b/.test(c);
-  if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = texto.trim();
+  if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = texto.trim().replace(/[\s!?.…,;:\p{Extended_Pictographic}\u{FE0F}]+$/u, '') || null; // rodada 22: sem a pontuação do fim
   if (!intencoes.length && ehConfirmacao(c)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
+  // Rodada 22: agradecimento com elogio ou saudação e sem pergunta ("Oiii boa noitee obrigadaaa pelas informações, vcs
+  // são demais", "brigadão, ajudou muito!", "mto obg!!"): é o agradecimento, não assunto sem fonte.
+  if (!pergunta && AGRADECIMENTO.test(colapsar(c)) && intencoes.every((i) => i.tipo === 'SAUDACAO')) intencoes.splice(0, intencoes.length, { tipo: 'CONFIRMACAO', trecho: texto.trim().slice(0, 120) });
+  // Rodada 22: "fazem festa da Frozen?" é decoração; indecisão entre temas sem a palavra "tema" também (tema a confirmar).
+  if (!intencoes.some((i) => i.tipo === 'DECORACAO') && new RegExp(FESTA_DE_TEMA).test(t)) intencoes.push({ tipo: 'DECORACAO', trecho: texto.trim().slice(0, 120) });
+  const indecisao = !entidades.tema && !!temasIndecisos(semAcento(texto));
+  if (indecisao && !intencoes.some((i) => i.tipo === 'DECORACAO')) intencoes.push({ tipo: 'DECORACAO', trecho: texto.trim().slice(0, 120) });
   // Retoma a pergunta pendente só quando a mensagem traz um dos dados que faltavam ("Asa Sul" quando faltava a unidade).
   const preenche = pendentes.some((campo) => (campo === 'data' ? !!entidades.data || dataBruta === 'INVALIDA' : campo === 'pacote' ? entidades.pacotes.length > 0 : entidades[campo] !== null));
   if (!intencoes.length && preenche && contexto.pendente) intencoes.push({ tipo: contexto.pendente.para, trecho: texto.trim().slice(0, 300) });
+  // Rodada 22: resposta de dados ao orçamento que cita o pacote ("dia 21 de novembro, umas 70 pessoas, pacote completo"):
+  // o nome do pacote é um dado, não uma pergunta sobre pacotes — o orçamento continua e o que falta (período) é pedido.
+  if (contexto.pendente && !contexto.pendente.opcional && preenche && !pergunta && intencoes.length && intencoes.every((i) => i.tipo === 'PACOTES') && entidades.pacotes.length)
+    intencoes.splice(0, intencoes.length, { tipo: contexto.pendente.para, trecho: texto.trim().slice(0, 300) });
   const sinais = sinaisLocais(texto);
   const semCuidado = !sinais.pagamentoAcao && !sinais.instrucao && !sinais.reclamacao;
   // Continuação ("e no segundo?", "e se for dia 06/02?", "e o Premium?"): só dado, sem assunto próprio — segue o último
@@ -1331,7 +1374,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     sinais, semFonte: comSemFonteDeclarado(texto, catalogos, perguntasSemFonte(texto, catalogos, intencoes.filter((i) => i.continuacao).map((i) => i.trecho))), parar: pedidoDeParar(texto),
     itens, comparar: entidades.pacotes.length >= 1 && COMPARA.test(t), semMaterial: SEM_MATERIAL.test(t), comparaPreco, outraData, pratoSemCadastro: semCadastro,
     periodoAmbiguo: periodoAmbiguo(texto, catalogos.turnos),
-    temaAmbiguo: extrairTemaDetalhe(texto).ambiguo,
+    temaAmbiguo: extrairTemaDetalhe(texto).ambiguo || indecisao,
   };
 }
 
@@ -1348,7 +1391,9 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
  * fechar") não conta.
  */
 /** Itens de fora que o contrato vigente regula (bebida alcoólica, confete/chuva de prata, balões). */
-const ITEM_COM_CLAUSULA = /\b(bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confetes?|chuva de prata|serpentinas?|baloes|balao|bexigas?)\b/;
+// Rodada 22: só itens cuja cláusula trata de o cliente TRAZER/USAR (bebida: cl. 11 "se o contratante as trouxer"; confete:
+// cl. 14 "uso de confetes"). Balões saíram: a cl. 17 fala dos balões que o buffet fornece, não de levar os próprios.
+const ITEM_COM_CLAUSULA = /\b(bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confetes?|chuva de prata|serpentinas?)\b/;
 /** Assuntos respondidos com fonte oficial (preço, agenda, pacotes, cardápio, decoração, cláusulas, pergunta frequente). */
 const COMERCIAIS: readonly TipoIntencao[] = ['PRECOS', 'LOCALIZACAO', 'DISPONIBILIDADE', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'CONTRATO', 'DUVIDA'];
 /**

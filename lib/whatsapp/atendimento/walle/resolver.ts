@@ -127,6 +127,7 @@ const EPOCA_GENERICA = /\b(?:conforme|depende|de acordo com|varia|variam|sempre 
 const EPOCA_DA_FESTA = /\bse (?:eu |a gente |nos |ela |ele )?(?:fizer|fizermos|for|fosse|mudar|mudasse|marcar|deixar|passar|trocar)\b/;
 /** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
 const ORCAMENTO = /\b(orcamento|cotacao)\b/;
+const TEMA_A_DECIDIR = 'Quando decidir o tema, é só me contar que eu anoto.';
 const COMPARAR_DATA = 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.';
 async function precos(e: Estado) {
   // "E num dia de semana sai mais barato?" com uma data na conversa: pergunta qual data (recalcular a mesma não responde);
@@ -522,7 +523,8 @@ async function decoracao(e: Estado) {
   if (textoRepetido && !clausula && e.paragrafos.length + e.anexos.length === respostasAntes) usarMaterial(e, textoRepetido);
   // O tema anotado numa mensagem anterior não é repetido ("quantos balões vêm?" depois de dizer o tema).
   // Rodada 21: tema ambíguo ("princesa ou sereia") não é anotado; o tema é confirmado.
-  if (e.entendimento.temaAmbiguo && !e.entendimento.entidades.tema) { perguntar(e, 'tema', 'DECORACAO'); return; }
+  // Rodada 22: com indecisão, o convite é para quando decidir (a pendência do tema fica).
+  if (e.entendimento.temaAmbiguo && !e.entendimento.entidades.tema) { dizer(e, TEMA_A_DECIDIR); perguntar(e, 'tema', 'DECORACAO'); return; }
   if (e.ctx.tema && e.entendimento.entidades.tema) dizer(e, `Anotei o tema “${e.ctx.tema}”. Se tiver fotos de referência, pode mandar por aqui que a equipe recebe.`);
   else if (!e.ctx.tema) perguntar(e, 'tema', 'DECORACAO', true);
 }
@@ -723,7 +725,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Confirmação curta: continua o que estava pendente (a pergunta anterior). Sem pendência, só reconhece.
   let intencoes = entendimento.intencoes;
   // Agradecimento ("aah entendi, brigada") encerra o assunto: não retoma nem repete a pergunta pendente.
-  const agradecimento = intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO' && /\b(obrigad|brigad|valeu|vlw|entendi)/.test(semAcento(entrada.texto));
+  const agradecimento = intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO' && /\b(obrigad|brigad|valeu|vlw|entendi|obg|agradec|gratid|grat[ao]\b)/.test(semAcento(entrada.texto));
   if (intencoes.length === 1 && intencoes[0].tipo === 'CONFIRMACAO') intencoes = entrada.contexto.pendente && !entrada.contexto.pendente.opcional && !agradecimento ? [{ tipo: entrada.contexto.pendente.para, trecho: intencoes[0].trecho }] : intencoes;
   // Resposta a pendência ("80", "Asa Sul"): continua a intenção que pediu o dado, só se a mensagem traz um dos que faltavam.
   // Continuação ("e no segundo?", "pera, são 55"): só dado, seguindo o último assunto (preço, agenda, pacotes, cardápio).
@@ -771,6 +773,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 19: nem tabela, valor ou lista de pacotes para a festa já contratada ("aumentar pra 75 na minha festa, vai ficar
   // quanto?"): o valor é do contrato, a equipe responde.
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => !['DISPONIBILIDADE', 'CONTRATAR', 'PRECOS', 'PACOTES', 'DECORACAO'].includes(i.tipo));
+  // Rodada 22: levar os próprios balões não é a cláusula dos balões (que fala dos balões fornecidos pelo buffet): sem a
+  // pergunta da quantidade incluída, a cláusula 17 não é citada e o item de fora vai à equipe.
+  if (intencoes.some((i) => i.tipo === 'EXTERNO' && /\b(balao|baloes|bexigas?)\b/.test(semAcento(i.trecho))) && !/\bquant\w*\b[^.?!]{0,25}\b(balao|baloes|bexigas?)\b|\b(vem|vêm|incluso|inclusos|inclui)\b/.test(semAcento(entrada.texto)))
+    intencoes = intencoes.filter((i) => !(i.tipo === 'CONTRATO' && i.tema === 'BALOES'));
   // Rodada 19: "qto é a taxa da chuva de prata?", "se passar do horário quanto é?": o valor está na cláusula do assunto —
   // não é pedido de tabela nem de orçamento (sem pacote, data ou convidados citados).
   if (intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema && !['GERAL', 'PAGAMENTO'].includes(i.tema)) && intencoes.some((i) => i.tipo === 'PRECOS') && !ent.pacotes.length && !ent.data && !ent.convidados && !PEDE_TABELA.test(semAcento(entrada.texto)))
@@ -825,7 +831,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'NEGOCIACAO': dizer(e, 'Descontos e condições especiais são decididos pela equipe.'); passar(e, 'NEGOCIACAO'); break;
       case 'EXTERNO': await externo(e, i, intencoes); break;
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
-      case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
+      case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec|obg|gratid|grat[ao]\b)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
       case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem por aqui, obrigado.' : ''} Sou o Wall-e, o assistente virtual da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. Como posso ajudar?`); } break;
       // Rodada 21: o menu genérico não entra aqui ("à tarde" no meio do orçamento recebia o menu antes da pergunta): sem
       // nada a dizer, o fim da rodada pergunta o que falta ou, como último recurso, mostra o menu.
@@ -867,7 +873,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
     // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
-    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA)));
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
     if (tarde) dizer(e, `Sobre “à tarde”: os períodos são ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} (${hora(x.inicio)} às ${hora(x.fim)})`))}. Qual você prefere?`);
     // Rodada 21: o mesmo convite opcional da resposta anterior não se repete.

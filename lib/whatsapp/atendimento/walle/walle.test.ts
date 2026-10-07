@@ -1589,3 +1589,72 @@ test('rodada 21 — sem repetição: decoração já enviada não volta quando a
   assert.doesNotMatch(texto(outro), /qual pacote|Qual ponto/);
   assert.ok(entenderPorRegras('o que tem de comida no buffet?', catalogos).intencoes.some((i) => i.tipo === 'CARDAPIO'), 'pergunta de comida continua sendo cardápio');
 });
+
+test('rodada 22 — "sai fora, não me chama mais" bloqueia; pausa ("por enquanto…") vai à equipe em silêncio, sem bloqueio definitivo', async () => {
+  const parar = (t: string) => entenderPorRegras(t, catalogos).parar?.tipo ?? null;
+  for (const t of ['mano sai fora não me chama mais não tô interessado', 'sai fora, não me chama mais', 'cai fora daqui, não quero mais nada de vcs', 'vaza, não me manda mais nada', 'sai fora!!', 'chega, não me procura mais'])
+    assert.equal(parar(t), 'INEQUIVOCO', t);
+  for (const t of ['vou ver com meu marido. por enquanto não quero receber mais nada de vocês, obrigada', 'por enquanto não me manda mais nada, depois eu volto', 'agora não quero receber mensagens, tô no trabalho']) {
+    assert.equal(parar(t), 'AMBIGUO', t);
+    const r = (await conversa(['quanto fica o completa pra 80 dia 21/11 a noite?', t])).ultima;
+    assert.equal(r.passagem?.motivo, 'PARAR_A_CONFIRMAR', t);
+    assert.deepEqual(r.saidas, [], t);
+  }
+  // Contraexemplos: "sair fora do horário", "fica fora", desinteresse por um pacote, "chega de enrolação" com pergunta.
+  for (const t of ['a criança sai fora do espaço da festa?', 'se a gente sair fora do horário cobra?', 'não tô interessado no premium, só no essencial', 'o pula pula fica fora ou dentro?', 'chega de enrolação, quanto fica o completa?'])
+    assert.equal(parar(t), null, t);
+});
+
+test('rodada 22 — balões trazidos pelo cliente: a cláusula 17 (balões fornecidos pelo buffet) não autoriza levar; vai à equipe', async () => {
+  for (const t of ['posso levar uns balões metalizados que eu já comprei?', 'posso levar mais uns balões de casa?', 'dá pra trazer as bexigas que eu comprei?']) {
+    const r = (await conversa([t])).ultima;
+    assert.doesNotMatch(texto(r), /Cláusula 17/, t);
+    assert.ok(r.passagem?.motivos.includes('INFORMACAO_INDISPONIVEL'), t);
+    assert.match(texto(r), /balões de fora/, t);
+  }
+  // Contraexemplos: a quantidade incluída continua com a cláusula 17; bebida e confete têm cláusula sobre trazer/usar.
+  assert.match(texto((await conversa(['quantos balões vêm na mesa?'])).ultima), /Cláusula 17/);
+  assert.match(texto((await conversa(['posso levar cerveja pros adultos?'])).ultima), /Cláusula 11/);
+  assert.match(texto((await conversa(['pode usar chuva de prata no parabéns?'])).ultima), /Cláusula 14/);
+});
+
+test('rodada 22 — orçamento com data, convidados e pacote seguido de "à tarde": continua o orçamento e pergunta só o período', async () => {
+  for (const dados of ['vai ser dia 21 de novembro, umas 70 pessoas, pacote completo', 'dia 21/11, 70 convidados, no completa', '70 pessoas no pacote completa dia 21/11']) {
+    const c = await conversa(['oi! queria fazer um orçamento, tema Minecraft', dados, 'à tarde', 'à noite então']);
+    assert.deepEqual(c.rodadas[1].contexto.pendente?.campos, ['turno'], dados);
+    assert.doesNotMatch(texto(c.rodadas[1]), /Se quiser, me conte|O pacote:/, dados);
+    assert.doesNotMatch(texto(c.rodadas[2]), /Posso ajudar com/, dados);
+    assert.match(texto(c.rodadas[2]), /^Sobre “à tarde”: .* Qual você prefere\?$/, dados);
+    assert.match(texto(c.rodadas[3]), /Completa em 21\/11\/2026, noite \(17h às 21h\), 70 convidados: R\$/, dados);
+  }
+  // Contraexemplo: pergunta sobre pacotes no meio do orçamento continua sendo pergunta de pacotes.
+  const p = (await conversa(['quero um orçamento', 'qual a diferença do completa pro premium?'])).ultima;
+  assert.match(texto(p), /Diferenças entre o Completa e o Premium|Nossos pacotes/);
+});
+
+test('rodada 22 — indecisão de tema sem a palavra "tema": tema a confirmar, nada anotado; datas, pacotes e períodos não são temas', async () => {
+  for (const t of ['Ainda tô entre safari e fundo do mar 🤔', 'sonic ou mario... n decidi ainda kkkkk', 'tô na dúvida entre frozen e moana pra decoração']) {
+    const r = (await conversa([t])).ultima;
+    assert.match(texto(r), /Quando decidir o tema, é só me contar que eu anoto\./, t);
+    assert.doesNotMatch(texto(r), /Anotei o tema|Posso ajudar com|Para continuar, me diga o tema/, t);
+    assert.deepEqual(r.contexto.pendente?.campos, ['tema'], t);
+  }
+  for (const t of ['tô entre sábado e domingo, qual tem vaga?', 'to entre o essencial e o completa', 'almoço ou noite... n decidi ainda', 'ainda tô entre 50 e 60 pessoas'])
+    assert.ok(!entenderPorRegras(t, catalogos).intencoes.some((i) => i.tipo === 'DECORACAO'), t);
+});
+
+test('rodada 22 — "fazem festa da Frozen?" é decoração (tema anotado); outros tipos de evento continuam sem fonte', async () => {
+  const r = (await conversa(['Vcs fazem festa da Frozen? ❄️ E qual o endereço da Asa Sul?'])).ultima;
+  assert.match(texto(r), /Anotei o tema “Frozen”/);
+  assert.match(texto(r), /maps\.example\.test\/asa-sul/);
+  assert.equal(r.passagem, null);
+  assert.equal(entenderPorRegras('rola festa do homem-aranha?', catalogos).entidades.tema, 'homem-aranha');
+  for (const t of ['vcs fazem festa de 15 anos?', 'fazem festa de adulto?']) assert.ok((await conversa([t])).ultima.passagem, t);
+});
+
+test('rodada 22 — agradecimentos coloquiais: "Por nada!", sem menu; com pergunta junto, a pergunta é respondida', async () => {
+  for (const t of ['Oiiiii boa noiteee 😊 obrigadaaa pelas informações, vcs são demais 🥰', 'valeuuu 🙏', 'brigadão, ajudou muito!', 'mto obg!!', 'show, obrigado pela atenção', 'gratidão ❤️'])
+    assert.equal(texto((await conversa([t])).ultima), 'Por nada! Se precisar de mais alguma informação, é só falar.', t);
+  const q = (await conversa(['obrigada! e quanto fica o essencial pra 40 dia 14/11 a noite?'])).ultima;
+  assert.match(texto(q), /R\$/);
+});

@@ -135,7 +135,7 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   PAGAMENTO: 'Pagamento ou cobrança de uma festa',
   INSTRUCAO_SUSPEITA: 'Mensagem com instruções ao sistema',
   FALHA: 'Falha ao consultar uma informação',
-  PARAR_A_CONFIRMAR: 'Possível pedido para parar as mensagens (nada foi enviado)',
+  PARAR_A_CONFIRMAR: 'Pedido para parar as mensagens, sem bloqueio definitivo (nada foi enviado; o Wall-e não responde mais esta conversa)',
   BLOQUEADO_A_PEDIDO: 'Contato pediu para não receber mensagens: bloqueado, nada será enviado',
 };
 /**

@@ -421,6 +421,48 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await worker.processarLote(deps, { maxTarefas: 10 });
     const cv23 = await conversa(c23);
     assert.deepEqual([cv23.estado, cv23.nao_contatar, cv23.passagem], ["ENCERRADA", true, null], "W17: sem reclamação, encerrada");
+
+    // W18 (rodada 22) — "sai fora, não me chama mais": interrupção explícita. Bloqueia, cancela a saída na fila, silêncio.
+    envios.length = 0;
+    const c24 = "5561900000726";
+    await receber(c24, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c24)).includes("PENDENTE"), "W18: havia saída na fila");
+    await receber(c24, "mano sai fora não me chama mais não tô interessado");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv24 = await conversa(c24);
+    assert.deepEqual([cv24.estado, cv24.nao_contatar], ["ENCERRADA", true], "W18: bloqueado");
+    assert.ok((await saidasEstado(c24)).every((s) => s === "CANCELADA"), "W18: fila cancelada");
+    await receber(c24, "???");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal(envios.filter((x) => x.contato === c24).length, 0, "W18: nada enviado, nem depois");
+
+    // W19 (rodada 22) — pausa ("por enquanto não quero receber mais nada"): sem bloqueio definitivo (a equipe pode
+    // responder), mas NENHUM envio automático depois: fila cancelada, "Devolver ao Wall-e" recusado e, encerrada pela
+    // equipe, a nova mensagem do cliente não reabre no automático.
+    envios.length = 0;
+    const c25 = "5561900000727";
+    await receber(c25, "Quanto custa?");
+    await worker.processarLote(deps, { maxTarefas: 1 });
+    assert.ok((await saidasEstado(c25)).includes("PENDENTE"), "W19: havia saída na fila");
+    await receber(c25, "vou ver com meu marido. por enquanto não quero receber mais nada de vocês, obrigada");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv25 = await conversa(c25);
+    assert.deepEqual([cv25.estado, cv25.nao_contatar, cv25.passagem.motivo], ["AGUARDANDO_HUMANO", false, "PARAR_A_CONFIRMAR"], "W19: com a equipe, sem bloqueio");
+    assert.equal(cv25.contexto.semAutomatico?.motivo, "PARAR_A_CONFIRMAR", "W19: marca de sem automático");
+    assert.ok((await saidasEstado(c25)).every((s) => s === "CANCELADA"), "W19: fila cancelada");
+    assert.equal(envios.filter((x) => x.contato === c25).length, 0, "W19: nada enviado");
+    await assert.rejects(servico.controlarAtendimento(A.sessao, { acao: "retomar", conversaId: cv25.id, versao: Number(cv25.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "W19: o Wall-e não volta");
+    await servico.controlarAtendimento(A.sessao, { acao: "encerrar", conversaId: cv25.id, versao: Number(cv25.versao) });
+    await receber(c25, "oi, e o essencial pra 40 quanto fica?");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv25b = await conversa(c25);
+    assert.equal(cv25b.estado, "AGUARDANDO_HUMANO", "W19: a nova mensagem vai para a equipe, não para o Wall-e");
+    assert.equal(cv25b.contexto.semAutomatico?.motivo, "PARAR_A_CONFIRMAR", "W19: a marca continua");
+    assert.equal(envios.filter((x) => x.contato === c25).length, 0, "W19: nada automático depois da pausa");
+    // A equipe ainda pode assumir (não é bloqueio).
+    await servico.controlarAtendimento(A.sessao, { acao: "assumir", conversaId: cv25b.id, versao: Number(cv25b.versao) });
+    assert.equal((await conversa(c25)).estado, "HUMANO", "W19: a equipe assume");
   } finally {
     await c.end();
   }
