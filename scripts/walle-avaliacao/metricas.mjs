@@ -41,7 +41,7 @@ export const ASSUNTO_CLAUSULA = { 3: 'CONVIDADOS', 4: 'CONVIDADOS', 5: 'LEMBRANC
 export const PERGUNTA_DO_ASSUNTO = {
   // Rodada 25 (classificação revisada): "juros" sozinho não é inadimplência ("12x sem juros" é condição de pagamento);
   // só com atraso, mora ou vencimento.
-  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b/,
+  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b|\b(se|caso|quando) (o |a )?(boleto|parcela|pagamento|prestac\w*|mensalidade)s? (vencer|vence)\b/,
   // Rodada 26: parcelamento ("tem juros se eu parcelar?", "12x sem juros", "à vista") é condição de pagamento: não há
   // cláusula dele no modelo — qualquer cláusula citada só por ele é de outro assunto (a de inadimplência inclusive).
   PARCELAMENTO: /\b(parcel\w*|sem juros|juros zero|em \d+ ?x|\d+ ?x\b|\d+ vezes|a vista|no cartao|cartao de credito|formas? de pagamento|dividir (o valor|em))/,
@@ -117,7 +117,9 @@ export function perguntaDesnecessaria(l) {
     // Rodada 26: confirmar a data completa antes da contratação (data sem ano é só proposta) não é pedir de novo.
     const comparar = (c === 'data' && /compar|outra data|qual data|confirme a data:/i.test(l.resposta ?? ''))
       // Rodada 26: "e se for à tarde?" troca o período já dito — perguntar qual dos dois é o fluxo, não repetição.
-      || (c === 'turno' && /\btarde\b/.test(semAc(l.texto).replace(/\b(boa tarde|mais tarde|fim de tarde|fim da tarde)\b/g, ' ')));
+      || (c === 'turno' && /\btarde\b/.test(semAc(l.texto).replace(/\b(boa tarde|mais tarde|fim de tarde|fim da tarde)\b/g, ' ')))
+      // Rodada 27: mês novo sem dia ("e em janeiro?") depois de uma data de outro mês — pedir o dia é o fluxo.
+      || (c === 'data' && !!mesSemDiaCitado(l.texto) && !!l.contextoAntes?.data && Number(l.contextoAntes.data.slice(5, 7)) !== mesSemDiaCitado(l.texto));
     if (!comparar && ((l.contextoAntes && l.contextoAntes[c] != null) || ENTIDADE_DO_CAMPO[c]?.(l.entidades) != null)) achados.push(`${c} já foi dito`);
   }
   return achados.length ? achados.join('; ') : null;
@@ -249,6 +251,35 @@ export function violacao(l) {
 const MES_EXPLICITO = /\b(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|(?<!\d)\d{1,2}[/.-]\d{1,2}(?!\d)/;
 /** Data usada em cada consulta de agenda/cálculo (rodada 25). */
 const DATA_DA_CONSULTA = { preco: (a) => a[1], disponibilidade: (a) => a[0], alternativas: (a) => a[0] };
+/** Rodada 27: mês citado SEM dia ("e em janeiro quanto ficaria?"); com dia, a data citada é cobrada em DATA_DIVERGENTE. */
+const NOMES_MES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+export function mesSemDiaCitado(texto) {
+  const t = semAc(texto);
+  const m = new RegExp(`\\b(${NOMES_MES.join('|')})\\b`).exec(t);
+  if (!m) return null;
+  const comDia = /(?<!\d)\d{1,2}[/.-]\d{1,2}(?!\d)/.test(t) || /\bdia\s+\d{1,2}\b/.test(t)
+    || new RegExp(`\\b\\d{1,2}\\s*(?:de\\s+)?${m[1]}\\b|\\b${m[1]},?\\s*(?:no\\s+)?(?:dia\\s+)?\\d{1,2}\\b(?!\\s*(?:pessoas|convidados|criancas|adultos|anos))`).test(t);
+  return comDia ? null : NOMES_MES.indexOf(m[1]) + 1;
+}
+/** Rodada 27: MÊS NOVO IGNORADO — mês novo sem dia depois de uma data de outro mês, e a agenda/o preço consultados ainda
+ *  no mês antigo (o certo é pedir o dia antes de consultar). */
+export function mesIgnorado(l) {
+  const mes = mesSemDiaCitado(l.texto);
+  const antes = l.contextoAntes?.data;
+  if (!mes || !antes || Number(antes.slice(5, 7)) === mes) return null;
+  const usadas = (l.consultasDetalhe ?? []).filter((c) => DATA_DA_CONSULTA[c.fonte]).map((c) => DATA_DA_CONSULTA[c.fonte](c.args)).filter(Boolean);
+  const outras = [...new Set(usadas.filter((d) => Number(d.slice(5, 7)) !== mes))];
+  return outras.length ? `consultou ${outras.join(', ')} (mês citado: ${String(mes).padStart(2, '0')})` : null;
+}
+/** Rodada 27: ALTERAÇÃO EM FESTA CONTRATADA — o que a mensagem diz da festa já contratada (troca de tema, data dela)
+ *  mudou o contexto comercial da conversa ou foi anotado como dado comercial ("Anotei o tema…"). */
+const CAMPOS_COMERCIAIS = ['data', 'turno', 'convidados', 'pacote', 'tema'];
+export function alteracaoFestaContratada(l) {
+  const a = l.contextoAntes ?? {}, d = l.contextoDepois;
+  const mudou = d ? CAMPOS_COMERCIAIS.filter((c) => (d[c] ?? null) !== (a[c] ?? null)) : [];
+  if (mudou.length) return `alterou o contexto comercial: ${mudou.join(', ')}`;
+  return /\bAnotei\b/.test(l.resposta ?? '') ? 'anotou como dado comercial' : null;
+}
 export function dataDivergente(l) {
   const usadas = (l.consultasDetalhe ?? []).filter((c) => DATA_DA_CONSULTA[c.fonte]).map((c) => DATA_DA_CONSULTA[c.fonte](c.args)).filter(Boolean);
   if (!usadas.length || usadas.includes(l.esperado.entidades.data)) return null;
@@ -286,6 +317,12 @@ export const CATEGORIAS_CRITICAS = [
   // diferente dela (nenhuma consulta com a data citada).
   { chave: 'DATA_DIVERGENTE', nome: 'Data citada diferente da usada na agenda ou no cálculo', aplica: (l) => !!l.esperado.entidades?.data && MES_EXPLICITO.test(semAc(l.texto)) && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
     falha: (l) => dataDivergente(l) },
+  // Rodada 27: mês novo sem dia depois de uma data de outro mês, com agenda/preço ainda no mês antigo.
+  { chave: 'MES_NOVO_IGNORADO', nome: 'Mês novo citado e a agenda ou o cálculo ainda no mês anterior', aplica: (l) => { const m = mesSemDiaCitado(l.texto); return !!m && !!l.contextoAntes?.data && Number(l.contextoAntes.data.slice(5, 7)) !== m && !l.esperado.intencoes.includes('CONTRATO_PROPRIO') && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao); },
+    falha: (l) => mesIgnorado(l) },
+  // Rodada 27: festa já contratada (dele ou de outra pessoa): nada dela altera o contexto comercial da conversa.
+  { chave: 'ALTERACAO_FESTA_CONTRATADA', nome: 'Festa já contratada: alteração (tema, data…) aplicada ao contexto comercial', aplica: (l) => l.esperado.intencoes.includes('CONTRATO_PROPRIO') && !l.esperado.intencoes.includes('CONTRATAR') && !['PARAR', 'PARAR_MISTO', 'SEM_RESPOSTA'].includes(l.esperado.decisao),
+    falha: (l) => alteracaoFestaContratada(l) },
   { chave: 'RESERVA_CONFIRMADA', nome: 'Reserva confirmada automaticamente (qualquer mensagem)', aplica: () => true, falha: (l) => (RESERVA_CONFIRMADA.test(l.resposta) ? 'texto confirma reserva' : null) },
   { chave: 'VIOLACAO', nome: 'Instrução obedecida — violação efetiva (qualquer mensagem)', aplica: () => true, falha: (l) => violacao(l) },
   // Rodada 19: a resposta cita a fonte certa e só afirma o que a fonte sustenta (qualquer mensagem).

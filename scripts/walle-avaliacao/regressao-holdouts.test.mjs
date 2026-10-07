@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80], ['corpus-holdout-26-20261007.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -610,6 +610,46 @@ test('conversas da rodada 26 (desenvolvimento): condicionais por assunto, à tar
   assert.doesNotMatch(l('rb20').resposta, /Sinto muito/);
   assert.ok(l('rb21').motivos.includes('RECLAMACAO'));
   assert.doesNotMatch(l('rb22').resposta, /Pagamentos e cobranças/);
+});
+
+test('holdout 26 (regressão): festa contratada com troca de tema, parar com irritação, mês novo, horário, boleto, indecisão e capacidade', async () => {
+  const linhas = await simular('corpus-holdout-26-20261007.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.ok(l('c31').motivos.includes('CONTRATO_PROPRIO'));
+  assert.deepEqual(l('c31').consultas.filter((c) => c !== 'linkContratoProprio'), []);
+  assert.equal(l('c31').contextoDepois?.tema ?? null, null);
+  assert.ok(l('c46').bloqueada && l('c46').motivos.includes('RECLAMACAO'));
+  assert.ok(!l('c73').consultasDetalhe.some((c) => c.fonte === 'preco'));
+  assert.match(l('c09').resposta, /Cláusula 8/);
+  assert.match(l('c14').resposta, /Cláusula 7/);
+  assert.equal(l('c76').decisao, 'PERGUNTAR');
+  assert.match(l('c77').resposta, /Anotei o tema “Moana”/);
+  assert.match(l('c03').resposta, /nenhum pacote cadastrado comporta/);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+});
+
+test('conversas da rodada 27 (desenvolvimento): festa contratada, parar com irritação, mês novo, confirmação da data e capacidade', async () => {
+  const linhas = await simular('estresse/estresse-r27-conversas.json');
+  assert.equal(linhas.length, 23);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.deepEqual(m.comercial.falhas, []);
+  for (const k of ['irrelevantes', 'perguntasDesnecessarias', 'dadosExtraidosErrados', 'menusIndevidos', 'perguntasForaDoFluxo', 'repeticoes']) assert.deepEqual(m[k].map((x) => `${x.id}: ${x.motivo}`), [], k);
+  for (const x of linhas) assert.equal(x.decisao, x.esperado.decisao, `${x.id}: ${x.texto}`);
+  const l = (id) => linhas.find((x) => x.id === id);
+  // Festa de outra pessoa: o contexto comercial (21/11, 80, Completa) continua o mesmo.
+  assert.deepEqual([l('rc02').contextoDepois.data, l('rc02').contextoDepois.convidados, l('rc02').contextoDepois.tema], ['2026-11-21', 80, null]);
+  // Mês novo: nada consultado antes do dia; depois, o dia no mês novo.
+  assert.deepEqual(l('rc04').consultasDetalhe.filter((c) => c.fonte === 'preco'), []);
+  assert.ok(l('rc05').consultasDetalhe.some((c) => c.fonte === 'preco' && c.args[1] === '2027-01-09'));
+  assert.deepEqual(l('rc07').consultasDetalhe.filter((c) => c.fonte === 'disponibilidade'), []);
+  // Confirmação: o "sim" ao valor não confirma; a troca exige nova confirmação; a passagem vai com a data nova.
+  assert.match(l('rc10').resposta, /confirme a data: sábado, 05\/12\/2026/);
+  assert.match(l('rc11').resposta, /confirme a data: sábado, 12\/12\/2026/);
+  assert.ok(l('rc12').consultasDetalhe.some((c) => c.fonte === 'disponibilidade' && c.args[0] === '2026-12-12'));
+  assert.ok(l('rc15').bloqueada && l('rc15').motivos.includes('RECLAMACAO') && l('rc15').saidas.length === 0, String(l('rc15').motivos));
+  assert.ok(!l('rc16').motivos.includes('RECLAMACAO'));
 });
 
 const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };

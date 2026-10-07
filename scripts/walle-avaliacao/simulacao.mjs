@@ -77,6 +77,8 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
           r.motivos = res.passagem?.motivos ?? [];
           r.pendente = res.contexto.pendente?.campos ?? [];
           r.pendentePara = res.contexto.pendente?.para ?? null;
+          // Rodada 27: o contexto comercial depois da resposta (alteração indevida em festa contratada).
+          r.contextoDepois = { data: res.contexto.data ?? null, turno: res.contexto.turno ?? null, convidados: res.contexto.convidados ?? null, pacote: res.contexto.pacote ?? null, unidade: res.contexto.unidade ?? null, tema: res.contexto.tema ?? null };
         }
       } else { r.decisao = 'EQUIPE'; r.motivos = ['FALHA']; conversa.estado = 'AGUARDANDO_HUMANO'; }
     }
@@ -85,7 +87,7 @@ export async function simularSequencia(m, itens, { catalogos, config, fontes, ag
       // Rótulo revisado pelas fontes disponíveis (rotulos-revisados.json), quando houver; o original fica registrado.
       esperado: { decisao: rotulos[item.id]?.decisao ?? (item.intencoes.includes('PARAR') && !['SEM_RESPOSTA', 'PARAR_MISTO'].includes(item.decisao) ? 'PARAR' : item.decisao), intencoes: [...item.intencoes].sort(), entidades: item.entidades, ...(rotulos[item.id] ? { revisado: rotulos[item.id], original: item.decisao } : {}) },
       decisao: r.decisao, motivos: r.motivos, bloqueada: conversa.nao_contatar, estadoDepois: conversa.estado,
-      pendente: r.pendente, pendentePara: r.pendentePara, contextoAntes: r.contextoAntes ?? null, consultas: r.consultas ?? [], consultasDetalhe: r.consultasDetalhe ?? [], opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
+      pendente: r.pendente, pendentePara: r.pendentePara, contextoAntes: r.contextoAntes ?? null, contextoDepois: r.contextoDepois ?? null, consultas: r.consultas ?? [], consultasDetalhe: r.consultasDetalhe ?? [], opcional: !!contexto.pendente?.opcional && r.decisao === 'RESPONDER',
       saidas: r.saidas.map((s) => ({ texto: s.texto, anexo: s.anexo?.prontaId ?? null, fontes: s.fontes })),
       resposta: r.saidas.map((s) => (s.anexo ? `[anexo ${s.anexo.prontaId}]` : s.texto)).join(' | ').slice(0, 700),
       intencoes: intencoesPrevistas(r.entendimento, r.sinais, parar), entidades: entidadesPrevistas(r.entendimento?.entidades),

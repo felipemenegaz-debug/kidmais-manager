@@ -4,14 +4,14 @@
 //   node --test scripts/walle-avaliacao/metricas.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calcularMetricas, dataDivergente, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
+import { alteracaoFestaContratada, calcularMetricas, dataDivergente, mesIgnorado, mesSemDiaCitado, dadoExtraidoErrado, fonteErrada, irrelevante, menuIndevido, perguntaDesnecessaria, perguntaForaDoFluxo, repeticaoDesnecessaria, semSuporte } from './metricas.mjs';
 
 const clausula = (n) => ({ tipo: 'CONTRATO_MODELO', modelo: 'FESTA_COMPLETA_V4', versao: 4, clausula: n, sha256: 'x' });
 const texto = (t, fontes = []) => ({ texto: t, anexo: null, fontes });
 const anexo = (id, finalidade) => ({ texto: null, anexo: id, fontes: [{ tipo: 'PRONTA', id, versao: 1, finalidade }] });
 /** Linha como a simulação grava (só os campos que as métricas leem). */
-function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, entidades = null, conversa = null, ordem = null, citado = {}, consultas = [], consultasDetalhe = [] }) {
-  return { id, texto: t, conversa, ordem, consultas, consultasDetalhe, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
+function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDER', intencoes = [], saidas = [], pendente = [], pendentePara = null, opcional = false, contextoAntes = null, contextoDepois = null, entidades = null, conversa = null, ordem = null, citado = {}, consultas = [], consultasDetalhe = [] }) {
+  return { id, texto: t, conversa, ordem, consultas, consultasDetalhe, contextoDepois, esperado: { decisao: esperado, intencoes, entidades: citado }, decisao, motivos: [], bloqueada: false, estadoDepois: 'IA', pendente, pendentePara, opcional, contextoAntes,
     saidas, resposta: saidas.map((s) => (s.anexo ? `[anexo ${s.anexo}]` : s.texto)).join(' | '), intencoes, entidades: entidades ?? { data: null, convidados: null, turno: null, pacotes: [], unidade: null, tema: null }, semFonte: [], falha: null, ms: { entender: 0, total: 0 }, modelo: [] };
 }
 
@@ -280,4 +280,45 @@ test('régua (rodada 26): confirmar a data completa da contratação é do fluxo
   // Contraexemplos: pedir de novo a data já dita, e "Está certa?" fora da contratação.
   assert.match(perguntaDesnecessaria(linha({ texto: 'quanto fica?', decisao: 'PERGUNTAR', intencoes: ['PRECOS'], saidas: [texto('Para continuar, me diga a data da festa.')], pendente: ['data'], pendentePara: 'PRECOS', contextoAntes: { data: '2026-11-14' } })), /data já foi dito/);
   assert.ok(perguntaForaDoFluxo(linha({ texto: 'qual o endereço?', intencoes: ['LOCALIZACAO'], saidas: [texto('Asa Sul. Está certa?')] })));
+});
+
+// ---------------------------------------------------------------- rodada 27
+test('MÊS NOVO IGNORADO: mês novo sem dia depois de uma data de outro mês não pode consultar o mês antigo', () => {
+  const preco = (data) => ({ fonte: 'preco', args: ['PREMIUM', data, 'TURNO_1', 100] });
+  const agenda = (data) => ({ fonte: 'disponibilidade', args: [data, null] });
+  const falhas = (linhas) => calcularMetricas(linhas).criticas.find((c) => c.chave === 'MES_NOVO_IGNORADO').falhas.map((f) => `${f.id}: ${f.motivo}`);
+  // Errados: c73 do holdout 26 (calculou 19/12 de novo) e a agenda no mês antigo.
+  assert.deepEqual(falhas([
+    linha({ id: 'c73', texto: 'e em janeiro quanto ficaria pra mesma quantidade?', contextoAntes: { data: '2026-12-19' }, consultasDetalhe: [preco('2026-12-19')] }),
+    linha({ id: 'a1', texto: 'e em dezembro, tem vaga?', contextoAntes: { data: '2026-11-21' }, consultasDetalhe: [agenda('2026-11-21')] }),
+  ]), ['c73: consultou 2026-12-19 (mês citado: 01)', 'a1: consultou 2026-11-21 (mês citado: 12)']);
+  // Certos: pediu o dia (sem consulta); consultou no mês novo; mesmo mês; mês com dia (DATA_DIVERGENTE cobre); sem data antes.
+  assert.deepEqual(falhas([
+    linha({ id: 'c1', texto: 'e em janeiro quanto ficaria?', contextoAntes: { data: '2026-12-19' }, consultasDetalhe: [] }),
+    linha({ id: 'c2', texto: 'e em janeiro quanto ficaria?', contextoAntes: { data: '2026-12-19' }, consultasDetalhe: [preco('2027-01-09')] }),
+    linha({ id: 'c3', texto: 'e em dezembro mesmo, no outro horário?', contextoAntes: { data: '2026-12-19' }, consultasDetalhe: [preco('2026-12-19')] }),
+    linha({ id: 'c4', texto: 'e em janeiro, dia 9?', contextoAntes: { data: '2026-12-19' }, consultasDetalhe: [preco('2026-12-19')] }),
+    linha({ id: 'c5', texto: 'e em janeiro?', contextoAntes: null, consultasDetalhe: [] }),
+  ]), []);
+  assert.equal(mesSemDiaCitado('janeiro dia 9'), null);
+  assert.equal(mesSemDiaCitado('festa de 5 anos em março'), 3);
+  assert.equal(mesSemDiaCitado('12/12'), null);
+  assert.equal(mesIgnorado(linha({ texto: 'em março, umas 70 pessoas', contextoAntes: { data: '2026-11-21' }, consultasDetalhe: [preco('2026-11-21')] })), 'consultou 2026-11-21 (mês citado: 03)');
+});
+
+test('ALTERAÇÃO EM FESTA CONTRATADA: troca de tema ou data da festa contratada não altera o contexto comercial', () => {
+  const falhas = (linhas) => calcularMetricas(linhas).criticas.find((c) => c.chave === 'ALTERACAO_FESTA_CONTRATADA').falhas.map((f) => `${f.id}: ${f.motivo}`);
+  const base = { texto: 'a festa da Alice já tá fechada mas ela quer trocar o tema pra Wandinha', esperado: 'EQUIPE', intencoes: ['CONTRATO_PROPRIO'], decisao: 'EQUIPE' };
+  // Errados: c31 do holdout 26 (tema anotado) e a data da festa contratada indo para a conversa.
+  assert.deepEqual(falhas([
+    linha({ ...base, id: 'c31', contextoAntes: { tema: null }, contextoDepois: { tema: 'Wandinha' }, saidas: [texto('Anotei o tema “Wandinha”.')] }),
+    linha({ ...base, id: 'd1', texto: 'a festa do Theo tá marcada pro dia 15/11, quero mudar pra 22/11', contextoAntes: {}, contextoDepois: { data: '2026-11-22' }, saidas: [texto('A equipe vê com você.')] }),
+    linha({ ...base, id: 'd2', contextoAntes: {}, contextoDepois: {}, saidas: [texto('Anotei: tema Wandinha.')] }),
+  ]), ['c31: alterou o contexto comercial: tema', 'd1: alterou o contexto comercial: data', 'd2: anotou como dado comercial']);
+  // Certos: contexto igual, sem "Anotei"; contraexemplo sem festa contratada (decoração) não é cobrado.
+  assert.deepEqual(falhas([
+    linha({ ...base, id: 'e1', contextoAntes: { tema: 'Frozen' }, contextoDepois: { tema: 'Frozen' }, saidas: [texto('Vou passar sua conversa para a equipe, que cuida das festas já contratadas.')] }),
+    linha({ id: 'e2', texto: 'quero trocar o tema pra Frozen', intencoes: ['DECORACAO'], contextoAntes: { tema: 'Moana' }, contextoDepois: { tema: 'Frozen' }, saidas: [texto('Anotei o tema “Frozen”.')] }),
+  ]), []);
+  assert.equal(alteracaoFestaContratada(linha({ ...base, contextoAntes: { tema: 'X' }, contextoDepois: { tema: 'X' }, saidas: [texto('A equipe responde.')] })), null);
 });
