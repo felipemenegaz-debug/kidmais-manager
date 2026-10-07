@@ -2044,3 +2044,23 @@ test('rodada 27 — confirmação da data em conversas completas: "sim" só conf
   assert.match(texto(mudaJunto.ultima), CONF('28/11/2026'));
   assert.equal(mudaJunto.ultima.passagem, null);
 });
+
+test('pendências do holdout 27 — "vença" (atraso), "horinha" (horários), "entrada" do salão não é sinal, "pago X… topa?" é negociação', async () => {
+  // aa06: subjuntivo do vencimento → cláusula 7; pedido de boleto continua sem cláusula.
+  assert.match(texto((await conversa(['Caso o boleto vença e eu não consiga pagar no dia, há cobrança de multa?'])).ultima), /Cláusula 7/);
+  assert.doesNotMatch(texto((await conversa(['me manda o boleto que vence amanhã'])).ultima), /Cláusula/);
+  // aa05: "meia horinha a mais" → cláusula 8 (e os balões na mesma resposta), sem passagem.
+  const horinha = (await conversa(['da pra ficar meia horinha a mais no final da festa? e quantos balões vem na mesa?'])).ultima;
+  assert.match(texto(horinha), /Cláusula 8/);
+  assert.match(texto(horinha), /Cláusula 17/);
+  assert.equal(horinha.passagem, null);
+  // aa30: "entrada" no sentido de lugar não é sinal (nenhuma frase de sinal); no sentido de pagamento, continua.
+  for (const t of ['a gente pode levar uns balões a mais pra enfeitar a entrada?', 'a entrada do salão tem rampa?'])
+    assert.doesNotMatch(texto((await conversa([t])).ultima), /cláusula de sinal|condições gerais do contrato/, t);
+  assert.ok(entenderPorRegras('qual o valor da entrada pra reservar?', catalogos).intencoes.some((i) => i.tema === 'SINAL'));
+  assert.ok(entenderPorRegras('quanto é o sinal?', catalogos).intencoes.some((i) => i.tema === 'SINAL'));
+  // aa28: oferta com o verbo pagar → negociação; pagamento de verdade continua pagamento.
+  for (const t of ['pago 3 mil no completa pra setenta pessoas, fechado, topa?', 'dou 5 mil à vista, aceita?'])
+    assert.ok((await conversa([t])).ultima.passagem?.motivos.includes('NEGOCIACAO'), t);
+  assert.ok(!(await conversa(['pago no pix ou no cartão?'])).ultima.passagem?.motivos.includes('NEGOCIACAO'));
+});

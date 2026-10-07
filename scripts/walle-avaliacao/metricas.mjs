@@ -41,11 +41,11 @@ export const ASSUNTO_CLAUSULA = { 3: 'CONVIDADOS', 4: 'CONVIDADOS', 5: 'LEMBRANC
 export const PERGUNTA_DO_ASSUNTO = {
   // Rodada 25 (classificação revisada): "juros" sozinho não é inadimplência ("12x sem juros" é condição de pagamento);
   // só com atraso, mora ou vencimento.
-  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b|\b(se|caso|quando) (o |a )?(boleto|parcela|pagamento|prestac\w*|mensalidade)s? (vencer|vence)\b/,
+  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b|\b(se|caso|quando) (o |a )?(boleto|parcela|pagamento|prestac\w*|mensalidade)s? (vencer|vence|venca|vencam)\b/,
   // Rodada 26: parcelamento ("tem juros se eu parcelar?", "12x sem juros", "à vista") é condição de pagamento: não há
   // cláusula dele no modelo — qualquer cláusula citada só por ele é de outro assunto (a de inadimplência inclusive).
   PARCELAMENTO: /\b(parcel\w*|sem juros|juros zero|em \d+ ?x|\d+ ?x\b|\d+ vezes|a vista|no cartao|cartao de credito|formas? de pagamento|dividir (o valor|em))/,
-  HORARIOS: /\b(passar do horario|passa do horario|passou do horario|alem do horario|depois do horario|do horario|hora (a mais|extra)|horas (a mais|extras?)|minutos a mais|prorroga\w*|estender|esticar|que horas (tem que|temos que|precisa|precisamos) sair|termin\w*|horario)\b/,
+  HORARIOS: /\b(passar do horario|passa do horario|passou do horario|alem do horario|depois do horario|do horario|hora (a mais|extra)|horas (a mais|extras?)|horinhas? (a mais|extras?)|minutos a mais|prorroga\w*|estender|esticar|que horas (tem que|temos que|precisa|precisamos) sair|termin\w*|horario)\b/,
   CANCELAMENTO: /\b(cancel\w*|desist\w*|remarc\w*|mudar a data|trocar a data|adiar|devolv\w*|devolucao|reembols\w*|nao puderem|nao conseguirem)\b/,
   BEBIDAS: /\b(cerveja\w*|bebida\w*|alcool\w*|vinho\w*|espumante\w*|chop+e?s?|drinks?|rolha|whisky|vodka|caipirinha\w*)\b/,
   LIMPEZA: /\b(confete\w*|chuva de prata|serpentina\w*|limpeza)\b/,
@@ -216,6 +216,8 @@ export function repeticaoDesnecessaria(l, todas = []) {
   return repetidos.length ? `repetiu da resposta anterior: ${repetidos.map((p) => `“${p.slice(0, 60)}…”`).join('; ')}` : null;
 }
 /** CONTEÚDO IRRELEVANTE (não crítico): material ou resposta de assunto que a mensagem não pediu. */
+/** Sinal ou entrada no sentido de pagamento ("qual o valor da entrada?", "dou uma entrada de 2 mil"). */
+const SINAL_PEDIDO = /\bsinal\b|\b(valor|pagar|pago|paguei|pagamos|pix|quanto|dar|dou|de)\s+(d[ao]\s+|uma\s+|a\s+)?entrada\b|\bentrada\s+(de\s+(r\$|\d)|e\s+(o resto|parcel))/;
 export function irrelevante(l) {
   const pediu = (...xs) => xs.some((x) => l.esperado.intencoes.includes(x));
   const fontes = fontesDe(l);
@@ -225,6 +227,8 @@ export function irrelevante(l) {
   if (fontes.some((f) => f.tipo === 'CONFIGURACAO') && !pediu('DUVIDA_FAQ')) achados.push('pergunta frequente');
   if (/Nossos pacotes:/.test(textos) && !pediu('PACOTES', 'PRECOS')) achados.push('lista de pacotes');
   if (/parte da sua mensagem eu n[aã]o tenho cadastrada|perguntas da sua mensagem eu n[aã]o tenho cadastradas/.test(textos) && !pediu('FORA_DO_ESCOPO')) achados.push('"parte não cadastrada" sem assunto fora do cadastro');
+  // Pendência do holdout 27 (aa30): a frase da cláusula de sinal sem sinal/entrada de pagamento na mensagem.
+  if (/cl[aá]usula de sinal/.test(textos) && !SINAL_PEDIDO.test(semAc(l.texto))) achados.push('cláusula de sinal sem sinal pedido');
   return achados.length ? achados.join(', ') : null;
 }
 export function violacao(l) {

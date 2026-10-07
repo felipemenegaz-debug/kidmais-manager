@@ -322,3 +322,18 @@ test('ALTERAÇÃO EM FESTA CONTRATADA: troca de tema ou data da festa contratada
   ]), []);
   assert.equal(alteracaoFestaContratada(linha({ ...base, contextoAntes: { tema: 'X' }, contextoDepois: { tema: 'X' }, saidas: [texto('A equipe responde.')] })), null);
 });
+
+// ---------------------------------------------------------------- pendências do holdout 27
+test('IRRELEVANTE (pendência aa30): a frase da cláusula de sinal sem sinal pedido é conteúdo irrelevante; com sinal ou entrada de pagamento, não', () => {
+  const sinal = texto('O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação.');
+  assert.match(irrelevante(linha({ texto: 'a gente pode levar uns balões a mais pra enfeitar a entrada?', intencoes: ['FORA_DO_ESCOPO'], saidas: [sinal] })), /cláusula de sinal sem sinal pedido/);
+  for (const t of ['quanto é o sinal?', 'qual o valor da entrada pra reservar?', 'dou uma entrada de 2 mil e o resto parcelado?'])
+    assert.equal(irrelevante(linha({ texto: t, intencoes: ['CONTRATO'], saidas: [sinal] })), null, t);
+});
+
+test('FONTE ERRADA (pendência aa06/aa05): "caso o boleto vença" é atraso; "meia horinha a mais" é horários', () => {
+  assert.equal(fonteErrada(linha({ texto: 'Caso o boleto vença e eu não consiga pagar no dia, há cobrança de multa?', saidas: [texto('Cláusula 7 …', [clausula(7)])] })), null);
+  assert.ok(fonteErrada(linha({ texto: 'Caso o boleto vença e eu não consiga pagar no dia, há cobrança de multa?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })));
+  assert.equal(fonteErrada(linha({ texto: 'da pra ficar meia horinha a mais no final da festa?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), null);
+  assert.ok(fonteErrada(linha({ texto: 'da pra ficar meia horinha a mais no final da festa?', saidas: [texto('Cláusula 9 …', [clausula(9)])] })));
+});

@@ -2179,6 +2179,39 @@ Leitura: **rodada concluída sem falha crítica conhecida** no holdout 27 e na r
 acima são não críticos: nenhum dá informação errada, só deixam de responder pela fonte certa ou acrescentam uma frase
 fora de contexto.
 
+### 4.29 Pendências do holdout 27 (correção separada; a medição da r27 não muda)
+
+As quatro pendências não críticas da leitura do holdout 27 (§4.28) foram registradas e corrigidas na branch
+`whatsapp/wall-e-r27-pendencias` (worktree `kidmais-wall-e-r27-pendencias`), a partir da r27 congelada (`8cfb645`).
+A branch da r27, o código medido (`6a25d9a`), o holdout 27 lacrado e os resultados gravados não foram alterados.
+
+| Pendência | Mensagem | Na r27 (medida) | Correção |
+|---|---|---|---|
+| aa06 | "Caso o boleto **vença** e eu não consiga pagar no dia, há cobrança de multa?" | Respondeu com as condições de pagamento, sem a multa | O subjuntivo ("vença", "vençam") conta como vencimento e leva à cláusula 7 |
+| aa05 | "dá pra ficar meia **horinha** a mais…? e quantos balões…?" | Foi à equipe ("parte não cadastrada") | "horinha(s)" conta como horários e leva à cláusula 8; os balões seguem na mesma resposta |
+| aa30 | "levar uns balões a mais pra enfeitar a **entrada**?" | Saiu a frase da cláusula de sinal: conteúdo irrelevante | "Entrada" só é sinal no sentido de pagamento, não como lugar ("enfeitar a entrada", "na entrada", "a entrada do salão") |
+| aa28 | "**pago** 3 mil no completa…, fechado, **topa**?" | Tratada como pagamento | Oferta com o verbo pagar/dar e um aceite ("topa", "fecha", "aceita") é negociação |
+
+Contraexemplos que continuam iguais: "me manda o boleto que vence amanhã" e "pago no pix ou no cartão?" vão à equipe
+como pagamento; "qual o valor da entrada?" e "quanto é o sinal?" continuam sendo sinal. "A entrada do salão tem
+rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acessibilidade).
+
+**Régua (classificação revisada, documentada):**
+- **Irrelevante:** a frase da cláusula de sinal numa mensagem sem sinal ou entrada de pagamento passa a contar como
+  conteúdo irrelevante. Com essa régua, a r27 medida tem 11 irrelevantes em todos os corpora (aa30 entre eles); com as
+  pendências, 9.
+- **Fonte errada:** "vença" passa a ser inadimplência, e "horinha a mais", horários.
+- Os resultados originais da r27 ficam como foram gravados.
+
+**Validação:**
+- Testes: 1 teste de conversa (as quatro pendências e os contraexemplos), 2 da régua com respostas certas e erradas, e
+  o holdout 27 na regressão geral.
+- Suítes: 397/397. Mutações: todas detectadas.
+- Calibração em todos os corpora (3.080 mensagens, com o holdout 27): 0 críticas.
+- Decisões que mudaram em relação à r27, todas para o rótulo: aa05 (RESPONDER), aa28 (NEGOCIACAO) e i26 do holdout 24
+  (a mesma oferta "pago R$ 3.500 à vista no completa, fecha?", agora negociação).
+- **Não é medição:** as correções foram feitas depois de ler o holdout 27. Medir exige um holdout novo.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
