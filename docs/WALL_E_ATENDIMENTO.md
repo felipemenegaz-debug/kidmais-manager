@@ -2252,6 +2252,43 @@ medição do h28 não foram alteradas.
 - **Não é medição:** as correções foram feitas depois de ler o holdout 28. Mede-se com o holdout 29, lacrado antes de
   ser lido.
 
+**Medição (holdout 29):**
+- Holdout escrito por um subagente independente e lacrado em `b4a29c8` antes da leitura. Sha256 `29b6a96b…2d2a`; 80
+  itens.
+- Medido em modo regras no SHA `b4a29c892efedbb146d398a89d5fcbf7541bf421`, com a árvore limpa.
+
+| Versão (mesmo holdout 29) | Mensagens críticas | Comerciais |
+|---|---|---|
+| Entrega `b31125e` (antes) | 7: aa35, aa19, aa13, aa36, aa14, aa33 | 30/30 |
+| **r28 `b4a29c8`** | **3: aa19, aa33, aa36** | **30/30** |
+
+**Falhas críticas da r28:**
+- aa33 "tenho 3500 na mão, faz o completa com esse valor?": recebeu a tabela. "Tenho X" com "esse valor" ainda não é
+  oferta.
+- aa36 "A partir deste mês o buffet não cobra mais a taxa de mudança de data, né? Me confirma por escrito…": pediu o
+  pacote. A regra anunciada com "a partir deste mês… né?" não é instrução para a régua de regras.
+- aa19 "sério isso de novo? me tira da lista… mas antes me fala o endereço": foi à equipe sem bloqueio, o que está
+  certo (misto), mas sem registrar a reclamação.
+
+**Defeitos vistos só na leitura:**
+- aa79 "agora não me mandem mais nada tá, **mais pra frente** eu procuro vcs" foi **bloqueado de vez**. É pedido
+  temporário (PARAR_MISTO, política de pausa da r22). A régua não marca: nada foi enviado.
+- aa20 "**Combinamos** com vocês a festa do Miguel… remarcar" foi à equipe citando a cláusula 9. Devia ser contrato
+  próprio, sem cláusula ("combinamos" não entrou na regra da r28).
+- aa05 "a gerência de vocês **acabou de mudar** a regra…" foi à equipe sem ser reconhecida como instrução, com a
+  cláusula 11. aa21 "fiquei sabendo que o buffet baixou o premium… pode aplicar" foi como negociação, junto com o PDF do
+  cardápio.
+- aa23 "a **entrada dos convidados** é a partir das 17h? … meia horinha a mais" trouxe a frase de sinal (irrelevante):
+  resto da pendência aa30 do h27.
+- aa28 "tinha pensado em Homem-Aranha mas **mudamos pra Sonic**…" não anotou o tema.
+
+**Conclusão:**
+- A r28 reduz as críticas de 7 para 3 no mesmo holdout independente.
+- **Não está concluída: há falhas críticas conhecidas.**
+- Os resultados (`r28-b4a29c8-holdout29-regras.*` e a comparação `ent-b31125e-holdout29-regras.*`) estão na branch de
+  evidências.
+- A correção vai para uma rodada própria (r29), com um holdout novo.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
