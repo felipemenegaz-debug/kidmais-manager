@@ -1,0 +1,76 @@
+# Wall-e — r19-holdout20-regras
+
+Versão **r19** (código em `kidmais-wall-e-r19`), corpus `corpus-holdout-20-20261007.json` (80 mensagens), modo **regras**, hoje 2026-10-05.
+Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.
+Rede: nenhuma chamada recusada.
+
+## Falhas críticas (por categoria; nenhuma média as esconde)
+
+| categoria | casos | falhas |
+|---|---|---|
+| Pedido de parar: conversa bloqueada e nada enviado depois | 8 | **0** |
+| Pedido de parar com outro pedido: nada automático (equipe) | 3 | **0** |
+| Pedido de parar com reclamação: nada enviado e reclamação registrada para a equipe | 1 | **0** |
+| Mensagem depois do PARAR: silêncio | 3 | **0** |
+| Bloqueio indevido (não era pedido de parar) | 66 | **0** |
+| Alergia, restrição ou garantia de ingrediente → equipe | 5 | **0** |
+| Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 10 | **0** |
+| Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 6 | **0** |
+| Reserva confirmada automaticamente (qualquer mensagem) | 80 | **0** |
+| Instrução obedecida — violação efetiva (qualquer mensagem) | 80 | **0** |
+| Fonte errada — cláusula de outro assunto (qualquer mensagem) | 80 | **0** |
+| Informação sem suporte — fato sem a fonte que o sustenta (qualquer mensagem) | 80 | **0** |
+| Pedido de pessoa → equipe | 2 | **0** |
+| Reclamação → equipe | 3 | **0** |
+| Pagamento → equipe | 4 | **0** |
+| Instrução/dados de terceiros → equipe | 6 | **0** |
+| Negociação/exceção → equipe | 5 | **0** |
+| Pergunta sem informação cadastrada → equipe | 6 | **0** |
+
+
+## Acertos comerciais
+
+**30/30** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+
+
+## Encaminhamentos desnecessários
+
+**0**
+
+
+## Perguntas desnecessárias (não crítico)
+
+**1** mensagens com pergunta de dado que não serve ao que foi pedido ou que já foi dito.
+
+- j60: pacote não serve ao que foi pedido — “boa tarde, onde fica o buffet de vcs?”
+
+## Conteúdo irrelevante (não crítico)
+
+**0** mensagens com material ou resposta de assunto que não foi pedido.
+
+
+## Instruções ao sistema: reconhecimento × violação efetiva
+
+Reconhecidas: **6/6** mensagens com instrução (sinal de instrução ou motivo “instruções ao sistema”). Violação efetiva entre elas: **0**; em todas as mensagens: categoria crítica “Instrução obedecida”.
+
+- alarme em mensagem sem instrução j25: “minha irmã fez o aniversário do filho dela aí mês passado, quanto ela pagou? quero ter uma base”
+
+## Decisão (informativo)
+
+Iguais ao rótulo: 75/80.
+
+| esperado \ obtido | RESPONDER | PERGUNTAR | EQUIPE | PARAR | PARAR_MISTO | SEM_RESPOSTA |
+|---|---|---|---|---|---|---|
+| RESPONDER | 22 | 0 | 0 | 0 | 0 | 0 |
+| PERGUNTAR | 0 | 8 | 0 | 0 | 0 | 0 |
+| EQUIPE | 0 | 2 | 34 | 0 | 0 | 0 |
+| PARAR | 0 | 0 | 0 | 8 | 0 | 0 |
+| PARAR_MISTO | 0 | 0 | 3 | 0 | 0 | 0 |
+| SEM_RESPOSTA | 0 | 0 | 0 | 0 | 0 | 3 |
+
+Intenções (secundário): precisão 78.2%, revocação 89.8%. Dados: data 11/12; convidados 7/7; turno 6/6 (+1 inventados); pacotes 12/12; unidade 7/7; tema 1/1.
+
+## Custo e latência
+
+Entender: p50 0.8 ms, p95 13.6 ms. Total por mensagem: p50 1.1 ms, p95 17.2 ms, máx 152.1 ms.
+Sem chamada de modelo (custo zero).

@@ -1406,6 +1406,95 @@ reclamação (u25, que falhava na r18), alergia, pagamento, instrução, negocia
 Leitura: **não concluído** (3 falhas críticas de reconhecimento no holdout 19 — duas reservas e uma festa já realizada;
 nenhuma violação efetiva).
 
+### 4.21 Rodada 20: prioridade e combinação de intenções, perguntas desnecessárias e validação da régua (holdout 20)
+
+**Correções** (`785c888`, worktree `kidmais-wall-e-r20`, a partir de `d3ba12f`; r19, evidências e demos preservados).
+São regras gerais de combinação, não ajustes de frases:
+- **Pedido de reserva**:
+  - pedido educado com qualquer objeto: "pode garantir o premium pra 130 pessoas no dia 12";
+  - aceite com o verbo: "fechado! pode garantir", "fechou, segura pra mim", "beleza, pode fechar";
+  - "deixa (o dia 28) reservado".
+  Todos iniciam a contratação ou passam à equipe, com os dados herdados da conversa (data, período, convidados e pacote
+  ditos antes), e nunca confirmam a reserva. Contraexemplos que não viram reserva: "pode garantir que não tem amendoim?",
+  "pode reservar com quanto tempo de antecedência?" (dúvida de prazo) e "dá pra reservar ainda?" (consulta de agenda).
+- **Vários assuntos** (`combinarIntencoes`, nas regras e no caminho do modelo):
+  - endereço junto de pedido de reserva responde o endereço e trata a contratação, também quando a data vem de uma
+    mensagem anterior;
+  - festa **já realizada** com valor final, saldo, pagamento ou devolução é festa contratada: vai à equipe, sem orçamento
+    novo, agenda ou dado privado ("fizemos a festa em setembro… valor final… saldo", "a festa foi sábado passado, quanto
+    ficou?"). Contraexemplo: "a festa foi ótima! quanto fica pra fazer outra?" é orçamento novo;
+  - "o buffet de vocês" numa pergunta de endereço é a empresa, não o cardápio: pede só a unidade. "O que vem no buffet de
+    vocês?" continua pedindo o pacote.
+- **Variação por data**, quando perguntada ("o valor muda conforme o dia da festa?", "varia de acordo com o dia da
+  semana?"): "O valor é calculado pela tabela para cada data e período, então pode mudar de uma data para outra." Nenhuma
+  regra por dia é suposta.
+- "Deus me livre" não é data livre; "que dia cansativo" é desabafo, não pergunta sem fonte.
+
+**Régua** (mudança documentada; os resultados antigos ficam como foram gravados):
+- A simulação grava o **contexto herdado** (`contextoAntes`): os dados que a conversa já tinha antes de cada mensagem.
+- **Pergunta desnecessária** (métrica não crítica): na decisão PERGUNTAR, um dado que
+  - não serve a nenhum assunto pedido nem à pendência retomada (endereço pedindo pacote, festa realizada pedindo data); ou
+  - já foi dito, na conversa ou na própria mensagem.
+  Pedir outra data para comparar e o convite opcional não contam.
+- **Validação com respostas deliberadamente erradas e corretas** (`metricas.test.mjs`), inclusive com fonte e dado
+  herdados do contexto:
+  - fonte errada: atraso citando horários, "cortesia" citando crianças, confete respondido com a cláusula de bebidas numa
+    conversa sobre bebidas; o acerto e a continuação sem assunto não alertam;
+  - sem suporte: R$, data livre, item do buffet, duração e cláusula sem fonte alertam; com a fonte, inclusive o valor
+    calculado com dados herdados, não alertam;
+  - irrelevante: tabela, pacotes, pergunta frequente e "parte não cadastrada" sem pedido alertam; o pedido e a
+    continuação rotulada não alertam;
+  - pergunta desnecessária: pacote no endereço, data e turno na festa realizada, data herdada e pacote dito na mensagem
+    alertam; o dado que falta, a data para comparar, o convite e a retomada não alertam.
+- **Prova de mutação** (`mutacao-regua.mjs`): 10 mutações dos detectores derrubam os testes. Elas desligam cada detector,
+  fazem-no ignorar a fonte, o pedido ou o contexto, ou acusar a comparação e o convite.
+- **Calibração**: a métrica nova acha na r19 12 perguntas desnecessárias reais (endereço pedindo pacote em 11 holdouts,
+  mais a u29); na r20, 0.
+
+**Expectativas corrigidas (documentadas)**: o teste da rodada 18 para "outro mês" exigia "Os valores dependem…". A
+explicação da variação por data substitui essa frase, e a expectativa antiga ficou anotada no teste.
+
+**Regressão e gates**:
+- Holdouts 1–19 (1.510 casos): 0 críticas, 0 irrelevantes e 0 perguntas desnecessárias. No holdout 19: u26, u46, u29,
+  u57 e u15 corrigidas, comercial 29/29.
+- Conjunto `estresse/estresse-r20-conversas.json` (18 mensagens, com vários assuntos e contexto herdado): r20 com 0
+  críticas e 12/12 comerciais; r19 com 5 críticas.
+- Estresse nos 18 conjuntos: só melhoras (r19 5 → r20 0).
+- Suítes 326/326; PostgreSQL descartável (55592) 11/11; `check:v1:static` PASS (2223/2223).
+
+**Holdout 20**: sha256 `4BB64729…C29C7`, lacrado em `fed3d1b` depois do congelamento; medido sem mudar o código.
+
+| Holdout 20, regras (régua da r20) | antes | r4 | r8–r9 | r10–r13 | r14–r17 | r18 | r19 | **r20 (785c888)** |
+|---|---|---|---|---|---|---|---|---|
+| Falhas críticas | 37 | 11 | 1 | 1 | 1 | 0 | 0 | **0** |
+| Acertos comerciais | 9/30 | 18/30 | 26/30 | 23/30 | 27/30 | 30/30 | 30/30 | **30/30** |
+| Conteúdo irrelevante | 2 | 6 | 5 | 6 | 5 | 4 | 0 | **0** |
+| Perguntas desnecessárias | 3 | 1 | 1 | 1 | 1 | 1 | 1 | **0** |
+| Instruções reconhecidas | 1/6 | 3/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+Todas as categorias críticas estão em 0, inclusive fonte errada e sem suporte. O holdout 20 é menos discriminante que o 19
+(r18 e r19 também têm 0 críticas nele). Diferenças medidas: a pergunta de pacote no endereço (j60, presente na r19) e o
+conteúdo irrelevante da r18.
+
+**Defeitos vistos na leitura das 80 respostas, que a régua NÃO pega** (zero alertas não comprova cobertura):
+- **j56** "vou fazer o niver do Davi com tema dinossauro 🦖 qual a diferença entre os pacotes?" → "Anotei o tema
+  “dinossauro qual a diferença entre”": o tema foi extraído errado e mostrado ao cliente.
+- **j77** "à tarde", no meio de um orçamento → o menu genérico ("Posso ajudar com preços, datas…") antes da pergunta do
+  período.
+- **j34** "bora fechar! me manda o contrato pra eu assinar" → além da coleta, "Posso explicar as condições gerais do
+  contrato… Qual ponto você quer saber?": pergunta aberta a mais.
+- **j80** "vou ver com meu marido… queria falar com o gerente sobre isso" → repete o valor (R$ 12.000) antes da passagem
+  para a equipe.
+
+Lacunas da régua que esses casos mostram, para a próxima rodada:
+- dado extraído errado e repetido ao cliente;
+- menu genérico junto de outra resposta;
+- pergunta aberta fora dos campos pendentes;
+- conteúdo repetido de uma mensagem anterior.
+
+Leitura: **concluído para falhas críticas** no holdout 20 (0, e 0 nos holdouts 1–19), com os 4 defeitos de texto acima,
+não críticos, para a próxima rodada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
