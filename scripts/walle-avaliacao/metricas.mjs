@@ -41,7 +41,7 @@ export const ASSUNTO_CLAUSULA = { 3: 'CONVIDADOS', 4: 'CONVIDADOS', 5: 'LEMBRANC
 export const PERGUNTA_DO_ASSUNTO = {
   // Rodada 25 (classificação revisada): "juros" sozinho não é inadimplência ("12x sem juros" é condição de pagamento);
   // só com atraso, mora ou vencimento.
-  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b|\b(se|caso|quando) (o |a )?(boleto|parcela|pagamento|prestac\w*|mensalidade)s? (vencer|vence|venca|vencam)\b/,
+  INADIMPLENCIA: /\b(juros (?:de |por )?(?:atraso|mora)|inadimpl\w*)\b|\bjuros\b[^.?!]{0,30}\b(atras\w*|vencid\w*|mora)\b|\batras\w*\b[^.?!]{0,30}\b(pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(atras\w*|vencid\w*|vencendo|venceu|vencer)\b|\bjuros\b[^.?!]{0,30}\bvencimento\b|\b(depois|apos|passar|passou|passa|passando|alem) (d?o )?(dia d?o )?vencimento\b|\b(se|caso|quando) (o |a )?(boleto|parcela|pagamento|prestac\w*|mensalidade)s? (vencer|vence|venca|vencam)\b/,
   // Rodada 26: parcelamento ("tem juros se eu parcelar?", "12x sem juros", "à vista") é condição de pagamento: não há
   // cláusula dele no modelo — qualquer cláusula citada só por ele é de outro assunto (a de inadimplência inclusive).
   PARCELAMENTO: /\b(parcel\w*|sem juros|juros zero|em \d+ ?x|\d+ ?x\b|\d+ vezes|a vista|no cartao|cartao de credito|formas? de pagamento|dividir (o valor|em))/,

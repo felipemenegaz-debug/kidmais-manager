@@ -23,7 +23,11 @@ export const TEMAS_CONTRATO = ['CANCELAMENTO', 'REMARCACAO', 'PAGAMENTO', 'SINAL
 export type TemaContrato = (typeof TEMAS_CONTRATO)[number];
 
 /** `continuacao`: mensagem só com dado ("e no segundo?", "e se for dia 06/02?") que segue o último assunto da conversa. */
-export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null; continuacao?: boolean };
+/**
+ * `soModelo` (rodada 31): assunto que só a interpretação do modelo viu (as regras não confirmam). Pode ACRESCENTAR
+ * proteção (passar à equipe), mas não define sozinho o motivo quando há um motivo mais específico confirmado (instrução).
+ */
+export type Intencao = { tipo: TipoIntencao; trecho: string; perguntaId?: string | null; tema?: TemaContrato | null; continuacao?: boolean; soModelo?: boolean };
 /** Dados citados pelo cliente NESTA mensagem (o que já foi dito antes fica na memória). */
 export type Entidades = {
   data: string | null;            // AAAA-MM-DD

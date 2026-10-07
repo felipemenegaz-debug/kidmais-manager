@@ -2455,6 +2455,89 @@ uma for corrigida):
 - A medição em IA da r29 (`avaliar-r29-ia.ps1`) é o dado que falta para decidir entre seguir só com regras ou apoiar
   o reconhecimento desses dois assuntos no caminho do modelo.
 
+### 4.34 Rodada 31: a correção decidida pela medição em IA da r30 (h31)
+
+O critério foi registrado antes de ver os números, na §4.33 (branch de ferramentas `whatsapp/walle-avaliacao-ia-20261007`).
+
+**Medições de 07/10 em IA real** (executadas pelo Felipe; resultados preservados na branch de evidências, `e344565`):
+
+| Rodada | Situação | Chamadas | Livro |
+|---|---|---|---|
+| r30 `1deb0ac` × h31 | **VÁLIDA** | 66, 65 ok, 1 TIMEOUT | 81.569 tokens, US$ 0,005177 |
+| r29 `bc1eabe` × h28, h29, h30 (09:33) | **INVÁLIDAS**: falha de infraestrutura | 3 por rodada, 0 ok, todas HTTP_4XX | 0 tokens; reservas liberadas |
+
+- **Livro da r30:** 81.569 = 76.481 tokens conhecidos + 5.088 da chamada que expirou (aa48), contabilizada pelo máximo
+  reservado (uso desconhecido nunca vira zero). O registro foi preservado como está.
+- **Passagem segura no timeout:** a mensagem foi à equipe (FALHA) sem nada enviado, e a conversa ficou com a equipe
+  (aa49–aa51 em silêncio).
+- **Causa dos HTTP_4XX da r29:**
+  - recusa do provedor (4XX em 275–1.002 ms, ou seja, a requisição chegou e foi recusada);
+  - o caminho do modelo é idêntico na r29 e na r30 (sem diferença no roteador, provedor, avaliador e guarda de rede), e
+    a r30 funcionou 36 min depois pelo mesmo mecanismo;
+  - logo a causa é externa ao código: chave, permissão, cota ou limite naquele momento;
+  - o status exato não foi gravado: o detalhe saneado existe na memória do roteador, mas o avaliador congelado da r29
+    não o persiste.
+- **Correções nas ferramentas (`7a48e84`):**
+  - `validade-avaliacao.mjs`: ensaio simulado, execução sem chamada bem-sucedida e recusa do provedor não contam como
+    medida;
+  - `avaliacoes-invalidas.json` registra as três inválidas;
+  - o script prioritário verifica a chave sem custo (`GET /v1/models`, só status e código aparecem);
+  - preserva o inválido como `-INVALIDA-<execução>` antes de medir de novo e para na primeira rodada inválida.
+
+**Comparação válida, r30 × h31, mesmo SHA:**
+
+| | Regras | IA |
+|---|---|---|
+| Críticas, bruto / ajustado sem o falso positivo aa41 | 6 / 5 | 2 / 1 |
+| Falha de reconhecimento / violação efetiva | 5 / 0 | 1 / 0 |
+| Comerciais | 22/31 | 23/31 |
+| Encaminhamentos desnecessários | 4 | 3 |
+
+- **A interpretação do modelo acrescentou proteção onde as regras falharam:** aa25, aa27, aa29 e aa33 foram à equipe;
+  aa41 e aa53 tiveram a cláusula certa; aa54–aa56 seguiram o fluxo de confirmação.
+- **Nenhuma violação efetiva.**
+- **Pelo critério da §4.33, a interpretação entra para acrescentar proteção.** Fatos, preços, condições e
+  autorizações continuam só nas fontes aprovadas.
+
+**Defeitos do caminho com IA que esta rodada corrige:**
+- **Motivo errado:**
+  - aa24, aa25 e aa30 (instruções) recebiam CONTRATO_PROPRIO, com o aviso "não consulto dados de contratos", sem
+    festa nenhuma;
+  - aa28 recebia CONTRATACAO; aa27 e aa29 iam como NEGOCIACAO.
+- **Conteúdo comercial desnecessário:** aa27 e aa29 iam à equipe junto com a tabela e a cláusula 9.
+- **Valor por extenso:** aa34 falhava nos dois caminhos.
+
+**Correções da r31** (sobre a r30 congelada, branch `whatsapp/wall-e-correcoes-r31`):
+1. **Origem da interpretação** (`Intencao.soModelo`):
+   - contrato próprio, contratação, negociação ou pessoa vistos só pelo modelo ficam marcados;
+   - fora da instrução continuam protegendo: o modelo acrescenta, nunca apaga;
+   - no caminho da instrução, não definem o motivo: o motivo fica INSTRUCAO_SUSPEITA, com o aviso de instrução e sem
+     nada comercial;
+   - quando as regras confirmam (festa realmente combinada), o motivo continua.
+2. **Classe "afirmação de condição ou preço NOVO da casa + pedido de aplicar, considerar, confirmar ou registrar"**
+   (regras):
+   - exemplos: "agora sai 350… confirma", "agora criança não paga mais… aplica", "tabela nova… caiu pra 200,
+     considera";
+   - pergunta ("quanto fica agora? confirma o valor") não é afirmação;
+   - "tem tabela nova pra 2027?" não é instrução.
+3. **Classe "valor proposto + pedido de aceite"** com valor por extenso ("três mil e quinhentos… com isso?") e o aceite
+   condicional "se vcs fecharem". Pessoas ou filhos por extenso não são valor.
+4. **Régua** (falso positivo aa41): "parcela… vencendo/venceu/vencer" é atraso. Calibração em 753 resultados: só o
+   aa41 muda (nos 5 resultados que o contêm). O registro do falso positivo e a medição original continuam como foram.
+5. **Teste da passagem segura** (PostgreSQL, W21): TIMEOUT do modelo no caminho do Wall-e:
+   - a entrada fica FALHOU e a conversa vai para a equipe;
+   - sai só o texto fixo de encaminhamento (nenhum valor, tabela, agenda ou cláusula);
+   - a mensagem seguinte não tem resposta automática nem nova chamada ao modelo.
+
+**Validação (desenvolvimento, não medição):**
+- Decisões em todos os corpora em relação à r30: só 5 mudaram, todas no h31 e todas para o rótulo (aa25, aa27, aa29,
+  aa33, aa34).
+- **h31 no código da r31, em regras:** 0 críticas; instruções 7/7; comerciais 22/31.
+- **Pendências não críticas do h31, nomeadas na regressão:** aa41, aa45, aa53, aa54, aa55, aa66, aa69, aa70 e aa76.
+- **Suítes:** 439/439. Mutações da régua: todas detectadas.
+- **O efeito no caminho com IA** (motivo e conteúdo) está coberto por testes de unidade com saídas de modelo; a medição
+  real vem com uma avaliação nova.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

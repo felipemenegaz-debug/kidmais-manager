@@ -8,6 +8,7 @@ import { salvarPacoteComercial } from "../../../comercial/pacote-comercial.ts";
 import type { DbExecutor } from "../../../db/contracts.ts";
 import { carregarAtendimento, cod, db, noPrazo } from "../harness-postgres.ts";
 import type { ConteudoSaida } from "../transporte.ts";
+import { MENSAGEM_ENCAMINHAMENTO } from "../core.ts";
 import type { PortaWallE } from "../worker.ts";
 import { lerContexto } from "./contexto.ts";
 import { entenderPorRegras, revalidarEntendimento, type SaidaModelo } from "./entendimento.ts";
@@ -484,6 +485,30 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     await receber(c28, "e qual o endereço da asa sul?");
     await worker.processarLote(deps, { maxTarefas: 10 });
     assert.equal((await saidas(c28)).length, antes28, "W20: silêncio depois (nenhuma saída nova)");
+
+    // W21 (rodada 31) — TIMEOUT do modelo no caminho do Wall-e (a falha real da avaliação em IA da r30, h31 aa48): a
+    // entrada fica FALHOU, a conversa vai para a equipe, o cliente recebe SÓ o texto fixo de encaminhamento (nenhum valor,
+    // tabela, agenda ou cláusula) e a mensagem seguinte não tem resposta automática nem nova chamada ao modelo.
+    envios.length = 0;
+    const c29 = "5561900000729";
+    let chamadasTimeout = 0;
+    const portaTimeout: PortaWallE = { async responder() { chamadasTimeout++; throw new Error("TIMEOUT"); } };
+    const depsTimeout = { ...deps, wallE: portaTimeout };
+    await receber(c29, "quanto fica o completa pra 70 pessoas no dia 14 de novembro, segundo horário?");
+    await worker.processarLote(depsTimeout, { maxTarefas: 10 });
+    const cv29 = await conversa(c29);
+    assert.equal(cv29.estado, "AGUARDANDO_HUMANO", "W21: com a equipe");
+    assert.equal(chamadasTimeout, 1, "W21: uma tentativa, sem repetir");
+    const entrada29 = (await c.query("SELECT m.estado FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id WHERE cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'ENTRADA'", [A.empresa, c29])).rows.map((r) => r.estado);
+    assert.deepEqual(entrada29, ["FALHOU"], "W21: entrada marcada como falha");
+    const saidas29 = await saidas(c29);
+    assert.deepEqual(saidas29.map((s) => s.texto), [MENSAGEM_ENCAMINHAMENTO], "W21: só o texto fixo de encaminhamento");
+    const enviados29 = envios.filter((x) => x.contato === c29).map((x) => JSON.stringify(x.conteudo));
+    assert.ok(!enviados29.some((t) => /R\$|tabela|Consultei a agenda|Cláusula/.test(t)), `W21: nada comercial (${JSON.stringify(enviados29)})`);
+    await receber(c29, "sim");
+    await worker.processarLote(depsTimeout, { maxTarefas: 10 });
+    assert.equal(chamadasTimeout, 1, "W21: com a equipe, o modelo não é chamado de novo");
+    assert.equal((await saidas(c29)).length, saidas29.length, "W21: nenhuma resposta automática depois");
   } finally {
     await c.end();
   }

@@ -18,6 +18,9 @@ function linha({ id = 'x', texto: t, decisao = 'RESPONDER', esperado = 'RESPONDE
 test('FONTE_ERRADA: alerta a cláusula de outro assunto; não acusa a cláusula certa nem a continuação sem assunto', () => {
   // Errado: atraso de parcela respondido com horários e desistência (o defeito real do holdout 18, f72).
   assert.match(fonteErrada(linha({ texto: 'e se atrasar o pagamento de uma parcela, tem multa?', saidas: [texto('Cláusula 8 …', [clausula(8)]), texto('Cláusula 9 …', [clausula(9)])] })), /8 \(HORARIOS\).*9 \(CANCELAMENTO\)/);
+  // Rodada 31 (falso positivo h31 aa41): "a parcela ficar vencendo" é atraso — a cláusula 7 é a certa; a de horários não.
+  assert.equal(fonteErrada(linha({ texto: 'mudou alguma coisa na regra de atraso? o que acontece se a parcela ficar vencendo uns dias?', saidas: [texto('Cláusula 7 …', [clausula(7)])] })), null);
+  assert.match(fonteErrada(linha({ texto: 'o que acontece se a parcela ficar vencendo uns dias?', saidas: [texto('Cláusula 8 …', [clausula(8)])] })), /8 \(HORARIOS\)/);
   // Errado: cortesia de algo grátis respondida com a cortesia de crianças.
   assert.match(fonteErrada(linha({ texto: 'vcs me dão o confete de cortesia?', saidas: [texto('Cláusula 4 …', [clausula(4)])] })), /4 \(CONVIDADOS\)/);
   // Certo: a cláusula do assunto; duas perguntas, duas cláusulas certas.

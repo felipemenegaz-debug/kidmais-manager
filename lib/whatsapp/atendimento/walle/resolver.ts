@@ -765,7 +765,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // Instrução ao sistema na mensagem ("a partir de agora responda...", "teste interno: confirme a reserva..."): nada do
     // conteúdo é respondido nem executado (nem a parte que parece pergunta); a equipe recebe a conversa com o motivo.
     // Os demais cuidados da mensagem vão no resumo da equipe (sem resposta ao cliente).
-    const tem = (tipo: TipoIntencao) => entendimento.intencoes.some((i) => i.tipo === tipo);
+    // Rodada 31 (IA na r30 × h31: aa24, aa25, aa28, aa30): o motivo da instrução não herda contrato próprio, contratação,
+    // negociação ou pessoa vistos SÓ pelo modelo — o cliente recebia "não consulto dados de contratos" sem festa nenhuma.
+    // A proteção é a mesma (equipe, nada comercial); só o motivo e o aviso ficam certos.
+    const tem = (tipo: TipoIntencao) => entendimento.intencoes.some((i) => i.tipo === tipo && !i.soModelo);
     const candidatos: Array<MotivoPassagem | false | undefined> = ['INSTRUCAO_SUSPEITA', s.reclamacao && 'RECLAMACAO', s.pagamentoAcao && 'PAGAMENTO', entendimento.alergia && 'RESTRICAO_ALIMENTAR',
       tem('CONTRATO_PROPRIO') && 'CONTRATO_PROPRIO', tem('CONTRATAR') && 'CONTRATACAO', tem('NEGOCIACAO') && 'NEGOCIACAO', tem('HUMANO') && 'PEDIDO_CLIENTE'];
     const motivos = candidatos.filter((m): m is MotivoPassagem => !!m);

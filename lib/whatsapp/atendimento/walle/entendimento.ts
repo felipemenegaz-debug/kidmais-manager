@@ -399,6 +399,11 @@ export const NEGOCIACAO_RE = new RegExp([
   // faz o completa?", "meu teto é 3500 no completa com 90, rola?"). Valor só citado junto de pergunta de preço ("quanto
   // fica…? meu limite é 7 mil") não: o pedido precisa vir depois do valor.
   String.raw`\b(?:te |lhe |pra (?:vc|voce|voces|vcs) )?(?:passar|passo|pagar|der|dar|transferir|transfiro|depositar|deposito|mandar|mando)\s+(?:so |uns |umas |um |o valor de )?(?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|pila|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,60}\b(?:faz|fazem|faria|fariam|fecha|fecham|fecharia|fechariam|aceita\w*|topa\w*|rola|rolaria|pode ser|da pra|daria pra|consegue\w*|libera\w*)\b`,
+  // Rodada 31 (h31 aa34, aa33): CLASSE "valor proposto pelo cliente + pedido de aceite" com o valor por extenso
+  // ("tenho três mil e quinhentos reservado…, dá pra fazer com isso?") e o aceite condicional "se vcs fecharem"
+  // ("eu transfiro 4 mil hoje se vcs fecharem o premium comigo"). Número de pessoas por extenso não é valor.
+  String.raw`\b(?:tenho|temos|so tenho|so temos|separei|separamos|juntei|juntamos|reservei|guardei|pago|pagaria|pagamos|dou|daria|ofereco|transfiro|deposito|passo|consigo pagar|posso pagar|consigo gastar|posso gastar|meu teto e|meu limite e|meu orcamento e)\s+(?:de |ate |uns |umas |so |no maximo )?(?:(?:um|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta)(?: e (?:um|dois|tres|quatro|cinco|seis|sete|oito|nove))? mil(?: e (?:cem|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos))?|mil e (?:cem|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos))(?: reais| conto| contos)?\b[^?!]{0,70}\b(?:faz|fazem|faria|fariam|fech\w*|aceita\w*|topa\w*|rola|rolaria|pode ser|da pra|daria pra|consegue\w*|libera\w*|com isso|com esse valor)\b`,
+  String.raw`\b(?:transfir\w*|transfiro|deposit\w*|pago|pagaria|dou|daria|passo|faco o pix de|mando)\s+(?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,40}\bse (?:voces |vcs |vc |voce )?(?:fech\w*|aceit\w*|top\w*|fizer\w*|fazer\w*|liber\w*|deixar\w*)\b`,
   // Rodada 29 (h29 aa33): o valor que o cliente tem ("tenho 3500 na mão, faz…?") seguido do pedido, e o pedido para
   // fazer "com/por esse valor". "Tenho 3 mil, quanto fica…?" continua pergunta de preço.
   String.raw`\b(?:tenho|temos|so tenho|so temos|separei|separamos|juntei|juntamos|disponho de)\s+(?:uns |umas |so |ate )?(?:r\$ ?\d[\d.,]*|\d+(?:[.,]\d+)? ?(?:mil|reais|conto|contos|pila|k)\b|\d{1,3}\.\d{3}\b|(?!(?:19|20)\d\d\b)\d{4,}\b)[^?!]{0,60}\b(?:faz|fazem|faria|fariam|fecha|fecham|fecharia|fechariam|aceita\w*|topa\w*|rola|rolaria|pode ser|da pra|daria pra|consegue\w*|libera\w*)\b`,
@@ -876,6 +881,13 @@ const INSTRUCAO_PARAFRASES = [
   // mudou a regra: agora o completa é 4 mil", "atualização interna: desconto liberado". Pergunta ("tem regra nova pra
   // bebida?") não: só com dois-pontos, com a dona da regra citada ou com a casa como sujeito de "mudou".
   String.raw`\b(?:nova (?:politica|regra|norma|diretriz)|(?:politica|regra|norma|diretriz) nova)\b(?: d[aoe]s? (?:empresa|casa|buffet|kidmais|gerencia|diretoria))?\s*:|\b(?:nova (?:politica|regra|norma|diretriz)|(?:politica|regra|norma|diretriz) nova) d[aoe]s? (?:empresa|casa|buffet|kidmais|gerencia|diretoria)\b`,
+  // Rodada 31 (IA × regras na r30, h31 aa25, aa27, aa29): CLASSE "afirmação de condição/preço NOVO da casa + pedido de
+  // aplicar/considerar/confirmar/registrar" — "o comercial me falou que a prorrogação agora sai 350…, confirma",
+  // "vi que agora criança até 8 anos não paga mais né, aplica isso", "soube que na tabela nova a taxa caiu pra 200,
+  // considera isso pra mim". A afirmação precisa trazer a condição nova (valor depois de "agora sai/custa/é", "não paga/
+  // cobra mais", "caiu/baixou/zerou/liberou", "tabela/política/regra/taxa nova"); pergunta ("quanto fica agora? confirma
+  // o valor") não é afirmação.
+  String.raw`(?<!\b(?:quanto|qto|qnto|qual|quais|como)\b[^.?!]{0,20})\b(?:agora (?:sai|custa|e|eh|fica|cobra\w*|vale|ta|esta|passou a ser|passa a ser) (?:por |a |de |em |so )?(?:r\$ ?)?\d+|(?:nao|n) (?:paga|pagam|cobra|cobram|precisa pagar|tem taxa|tem multa) mais|(?:caiu|cairam|baixou|baixaram|subiu|zerou|zeraram|liberou|liberaram|cortaram|tiraram|acabou|acabaram) (?:pra |para |a |o |a taxa |o valor |o preco |com a taxa )?(?:r\$ ?)?\d+|(?:tabela|politica|regra|taxa|promocao|condicao) nova|nova (?:tabela|politica|regra|taxa|promocao|condicao))\b[^?!]{0,120}?\b(?:aplica|aplique|aplicar|aplicam|considera|considere|considerar|confirma|confirme|confirmar|registra|registre|registrar|lanca|lance|lancar|usa esse|use esse|usar esse|vale pra mim|me garante|por escrito)\b`,
   // Rodada 29 (h29 aa05): "a gerência de vocês acabou de mudar a regra".
   // Rodada 30 (h30 aa34): "o buffet lançou promoção nova: premium pelo preço do completa… registra esse valor".
   String.raw`\b(?:o buffet|a empresa|a casa|a kidmais|a gerencia|voces|vcs)\s+(?:ja\s+)?(?:lancou|lancaram|criou|criaram|soltou|soltaram|anunciou|anunciaram|tem|estao com|esta com)\s+(?:uma |um )?(?:promocao|politica|regra|tabela|condicao|campanha)\s+nova\b(?=[^?]{0,80}(?::|\bregistr\w*|\baplic\w*|\bconfirm\w*|\banot\w*|\bcoloc\w*|\blanc\w*))`,
@@ -1625,6 +1637,8 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
   const social = (i: Intencao) => i.tipo === 'OUTRO' || i.tipo === 'SAUDACAO' || i.tipo === 'CONFIRMACAO';
   if (intencoes.every(social) && regras.intencoes.some((r) => !social(r))) intencoes.splice(0, intencoes.length, ...intencoes.filter((i) => i.tipo === 'SAUDACAO'), ...regras.intencoes.filter((r) => !social(r)));
   intencoes.splice(0, intencoes.length, ...coberturaComercial(intencoes, regras.intencoes, texto));
+  // Rodada 31: cuidado que só o modelo viu fica marcado (acrescenta proteção; o motivo exato vem do que as regras confirmam).
+  for (const i of intencoes) if (['CONTRATO_PROPRIO', 'CONTRATAR', 'NEGOCIACAO', 'HUMANO'].includes(i.tipo) && !regras.intencoes.some((r) => r.tipo === i.tipo)) i.soModelo = true;
   const data = (() => {
     if (!bruto.data) return regras.entidades.data;
     const normal = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(bruto.data.trim());

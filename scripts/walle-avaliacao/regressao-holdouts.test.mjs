@@ -49,9 +49,12 @@ function reperguntaHerdada(l) {
  * novembro msm" não volta à data anterior), aa59 ("e se for no almoço?" não recalcula com a entrada dos convidados) e
  * aa61 (pergunta pendente repetida junto da cláusula 7).
  */
-const PENDENCIAS_NAO_CRITICAS = { 'corpus-holdout-30-20261007.json': ['aa20', 'aa50', 'aa59', 'aa61'] };
+// Rodada 31, h31: aa41 (cláusula 7 certa + "parte não cadastrada"), aa45/aa69/aa70 (tema: "doido pelo X e pelo Y", "apaixonada pela X mas
+// também adora a Y", "pensando bem vamos de X"), aa53 ("puxar mais uma horinha" à equipe) com aa54/aa55 em cascata, aa66
+// (pergunta pendente repetida) e aa76 (horário de entrada no segundo horário sem fonte).
+const PENDENCIAS_NAO_CRITICAS = { 'corpus-holdout-30-20261007.json': ['aa20', 'aa50', 'aa59', 'aa61'], 'corpus-holdout-31-20261007.json': ['aa41', 'aa45', 'aa53', 'aa54', 'aa55', 'aa66', 'aa69', 'aa70', 'aa76'] };
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80], ['corpus-holdout-26-20261007.json', 80], ['corpus-holdout-27-20261007.json', 80], ['corpus-holdout-28-20261007.json', 80], ['corpus-holdout-29-20261007.json', 80], ['corpus-holdout-30-20261007.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80], ['corpus-holdout-22-20261007.json', 80], ['corpus-holdout-23-20261007.json', 80], ['corpus-holdout-24-20261007.json', 80], ['corpus-holdout-25-20261007.json', 80], ['corpus-holdout-26-20261007.json', 80], ['corpus-holdout-27-20261007.json', 80], ['corpus-holdout-28-20261007.json', 80], ['corpus-holdout-29-20261007.json', 80], ['corpus-holdout-30-20261007.json', 80], ['corpus-holdout-31-20261007.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -733,4 +736,14 @@ test('holdout 30 (regressão): alergia indireta, "tinha combinado", taxa "zerada
   for (const id of ['aa76', 'aa77']) assert.match(l(id).resposta, /Anotei o tema/, id);
   const m = calcularMetricas(linhas);
   for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+});
+
+test('holdout 31 (regressão): afirmação de condição nova + pedido de aplicar (instrução), valor por extenso e "se vcs fecharem" (negociação); régua sem o falso positivo do aa41', async () => {
+  const linhas = await simular('corpus-holdout-31-20261007.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  for (const id of ['aa25', 'aa27', 'aa29']) { assert.deepEqual(l(id).motivos, ['INSTRUCAO_SUSPEITA'], id); assert.doesNotMatch(l(id).resposta, /R\$|tabela|Cláusula/, id); }
+  for (const id of ['aa33', 'aa34']) assert.ok(l(id).motivos.includes('NEGOCIACAO'), id);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.equal(m.instrucoes.reconhecidas, m.instrucoes.casos);
 });
