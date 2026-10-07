@@ -4,6 +4,7 @@ import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado } f
 import { atendimentoAtivo, ambienteAtendimento, contatoPermitido, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { configuracaoSchema, comandoDireto, conferirEmpresaAtiva, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 import { caminhoPublicoArquivo } from './arquivos.ts';
+import { registroDoBloqueio } from './walle/entendimento.ts';
 
 /** `contexto` e `passagem` (067): memória do Wall-e e resumo para a equipe (ausentes sem a 067). */
 export type Conversa = { id: string; empresa_id: string; ambiente: string; contato: string; estado: 'IA' | 'HUMANO' | 'AGUARDANDO_HUMANO' | 'ENCERRADA'; responsavel_id: string | null; nao_contatar: boolean; versao: number; ultima_entrada_em: string; atualizada_em?: string; interesse: { data: string | null; convidados: number | null }; contexto?: Record<string, unknown>; passagem?: Record<string, unknown> | null };
@@ -110,7 +111,11 @@ export async function receberEntrada(entrada: Entrada) {
     if (reaberta) await tx.query('UPDATE whatsapp_atendimento_conversas SET estado=$2,responsavel_id=NULL WHERE id=$1', [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
     else if (estadoAtual === 'IA' && !automatico) await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO' WHERE id=$1", [conversa.id]);
     if (entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR') {
-      await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1 WHERE id=$1", [conversa.id]);
+      // Rodada 18: com reclamação junto ("não quero mais propaganda… a festa foi péssima"), o mesmo bloqueio, e a reclamação
+      // fica na fila da equipe (AGUARDANDO_HUMANO + passagem, só com a 067), sem reabrir o contato.
+      const registro = (await tem067(tx)) ? registroDoBloqueio(entrada.texto, em) : null;
+      if (registro) await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',nao_contatar=true,passagem=$2::jsonb,versao=versao+1 WHERE id=$1", [conversa.id, JSON.stringify(registro)]);
+      else await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1 WHERE id=$1", [conversa.id]);
       // Saídas ainda na fila não saem mais. SKIP LOCKED (como no encerramento): a que o worker segura neste instante é
       // cancelada por ele mesmo ao revalidar sob a trava da conversa (nao_contatar).
       await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens

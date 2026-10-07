@@ -9,6 +9,7 @@ import { executarNoTenant, type SessaoParaTenant } from "../../saas/provar-tenan
 import { carregarComponente } from "../../../components/admin/teste-componente.ts";
 import * as core from "./core.ts";
 import * as arquivos from "./arquivos.ts";
+import * as entendimento from "./walle/entendimento.ts";
 import type { ConteudoSaida } from "./transporte.ts";
 import { transporteSemRede } from "./harness-postgres.ts";
 
@@ -73,6 +74,7 @@ function carregar(empresaPiloto: string) {
     "./configuracao.ts": configuracao,
     "./core.ts": core,
     "./arquivos.ts": arquivos,
+    "./walle/entendimento.ts": entendimento,
   }).modulo as Servico;
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
     "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos,

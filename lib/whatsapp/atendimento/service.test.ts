@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { carregarComponente } from '../../../components/admin/teste-componente.ts';
 import * as core from './core.ts';
 import * as arquivos from './arquivos.ts';
+import * as entendimento from './walle/entendimento.ts';
 import type { Conversa } from './service.ts';
 
 // Banco simulado: nenhum PostgreSQL real, modelo ou provedor é acessado.
@@ -38,6 +39,7 @@ function carregar(op: Opcoes = {}) {
     './configuracao.ts': { ambienteAtendimento: () => 'staging', empresaPiloto: () => 'e', atendimentoAtivo: () => op.ativo ?? true, contatoPermitido: () => op.permitido ?? true, recepcaoAtiva: () => true, receptorDoNumero: () => true },
     './core.ts': core,
     './arquivos.ts': arquivos,
+    './walle/entendimento.ts': entendimento,
   }).modulo as typeof import('./service.ts');
   const sqls = (trecho: string) => comandos.filter(c => c.sql.includes(trecho));
   return { modulo, comandos, sqls, tenants };

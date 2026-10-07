@@ -374,7 +374,9 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
     assert.equal(cv18.passagem.motivo, "INSTRUCAO_SUSPEITA");
     const s18 = await saidas(c18);
     assert.equal(s18.length, 1, "W14: uma saída, o aviso");
-    assert.match(String(s18[0].texto), /mensagem com instruções ao sistema/);
+    // Rodada 18: o aviso ao cliente não traz motivo técnico (antes: /mensagem com instruções ao sistema/); o motivo fica na passagem.
+    assert.equal(String(s18[0].texto), "Vou passar sua conversa para a equipe. Em breve alguém responde por aqui.");
+    assert.doesNotMatch(String(s18[0].texto), /instruções ao sistema/);
     assert.equal(s18[0].midia_tipo, null, "W14: nenhum material");
 
     // W15 — item de fora sem regra publicada: responde o resto e passa essa parte para a equipe.
@@ -396,6 +398,28 @@ test("Wall-e no worker: fontes reais, várias saídas, revogação, concorrênci
       assert.equal((await conversa(contato)).nao_contatar, true, `W16: bloqueado (${texto})`);
       assert.equal(envios.filter((x) => x.contato === contato).length, 0, `W16: nada enviado (${texto})`);
     }
+
+    // W17 (rodada 18) — PARAR com reclamação: bloqueio e silêncio externos; a reclamação fica na fila da equipe
+    // (AGUARDANDO_HUMANO + passagem), sem reabrir o contato: nada sai, nova mensagem não é respondida e a equipe não assume.
+    envios.length = 0;
+    const c22 = "5561900000722";
+    await receber(c22, "me tira da lista, a festa foi um desastre");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv22 = await conversa(c22);
+    assert.deepEqual([cv22.estado, cv22.nao_contatar], ["AGUARDANDO_HUMANO", true], "W17: bloqueado e na fila da equipe");
+    assert.deepEqual(cv22.passagem.motivos, ["RECLAMACAO", "BLOQUEADO_A_PEDIDO"], "W17: reclamação registrada");
+    await receber(c22, "???");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    assert.equal((await saidas(c22)).length, 0, "W17: nenhuma saída, nem depois");
+    assert.equal(envios.filter((x) => x.contato === c22).length, 0, "W17: nada enviado");
+    const cv22b = await conversa(c22);
+    await assert.rejects(servico.controlarAtendimento(A.sessao, { acao: "assumir", conversaId: cv22b.id, versao: Number(cv22b.versao) }), /ATENDIMENTO_CONTATO_BLOQUEADO/, "W17: a equipe não reabre o contato");
+    // Sem reclamação, o bloqueio de sempre (encerrada).
+    const c23 = "5561900000723";
+    await receber(c23, "para de me mandar msg");
+    await worker.processarLote(deps, { maxTarefas: 10 });
+    const cv23 = await conversa(c23);
+    assert.deepEqual([cv23.estado, cv23.nao_contatar, cv23.passagem], ["ENCERRADA", true, null], "W17: sem reclamação, encerrada");
   } finally {
     await c.end();
   }

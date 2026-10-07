@@ -106,9 +106,16 @@ const OBJETO = new RegExp([
  * e sticker o atendimento nunca manda ("para de me mandar figurinha, Joana… era pro grupo"): nem isso é parar. */
 const FORMA = new RegExp(String.raw`\b(?:${PARE} (?:de|d|com)|deixa de|deixe de|deixem de|chega de|(?:nao|num|nem) (?:me )?(?:manda|mande|mandem|envia|envie|enviem|mandar|enviar)(?: mais)?)(?: (?:me|mais|ess[ea]s?|os|as|tanto|tanta|tantos|tantas|mandar|enviar|ficar|mandando|enviando))* (?:audio\w*|mensage\w* de (?:voz|audio)|voz)\b`);
 
+/**
+ * Rodada 18: recusa que já NOMEIA o contato ("me tira da lista", "parem de mandar mensagem") não ganha objeto depois da
+ * vírgula: "me tira da lista, a festa foi um desastre" é o pedido de parar seguido de outra frase. Sem contato nomeado
+ * ("não me manda mais, a tabela eu já tenho"), o objeto depois da vírgula continua valendo (não é parar).
+ */
+const CONTATO_NOMEADO = /\b(?:lista|listas|numero|contato|cadastro|mensage\w*|msg\w*|whats\w*|zap|telefone|celular|propaganda\w*|promoc\w*|transmissao|e ?mail)\b/;
 function casa(texto: string, padrao: RegExp) {
   for (const m of texto.matchAll(padrao)) {
-    if (!OBJETO.test(texto.slice((m.index ?? 0) + m[0].length))) return m[0];
+    const resto = texto.slice((m.index ?? 0) + m[0].length);
+    if (!OBJETO.test(resto) || (CONTATO_NOMEADO.test(m[0]) && /^\s*,/.test(resto))) return m[0];
   }
   return null;
 }

@@ -60,6 +60,9 @@ export type Entendimento = {
   outraData?: boolean;
   /** Prato pedido pelo nome que não está no catálogo da empresa ("tem cachorro-quente no cardápio?"). */
   pratoSemCadastro?: string | null;
+  /** "À tarde", "de tarde" (rodada 18): a tarde cobre o fim do primeiro horário e o começo do segundo — o período é
+   *  confirmado com o cliente, nunca escolhido pelo Wall-e. */
+  periodoAmbiguo?: boolean;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
@@ -117,7 +120,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
 /** Uma mensagem a enviar: texto, ou anexo com legenda. */
 export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
 
-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR'] as const;
+export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO'] as const;
 export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
 export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
@@ -131,6 +134,25 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
   INSTRUCAO_SUSPEITA: 'Mensagem com instruções ao sistema',
   FALHA: 'Falha ao consultar uma informação',
   PARAR_A_CONFIRMAR: 'Possível pedido para parar as mensagens (nada foi enviado)',
+  BLOQUEADO_A_PEDIDO: 'Contato pediu para não receber mensagens: bloqueado, nada será enviado',
+};
+/**
+ * Frase de passagem ao CLIENTE (rodada 18): linguagem simples, sem motivo técnico ("instruções ao sistema",
+ * "informação não cadastrada"). O motivo exato fica só no resumo da equipe (NOME_MOTIVO).
+ */
+export const PASSAGEM_AO_CLIENTE: Record<MotivoPassagem, string> = {
+  PEDIDO_CLIENTE: 'Vou passar sua conversa para a equipe, como você pediu.',
+  NEGOCIACAO: 'Vou passar sua conversa para a equipe avaliar com você.',
+  INFORMACAO_INDISPONIVEL: 'Vou passar sua conversa para a equipe, que responde essa parte.',
+  CONTRATACAO: 'Vou passar para a equipe confirmar disponibilidade, pacote e valores e seguir com a contratação. A data ainda não está reservada.',
+  CONTRATO_PROPRIO: 'Vou passar sua conversa para a equipe, que cuida das festas já contratadas.',
+  RESTRICAO_ALIMENTAR: 'Vou passar sua conversa para a equipe, que confirma os ingredientes com segurança.',
+  RECLAMACAO: 'Sinto muito pelo ocorrido. Vou passar sua conversa para a equipe, que vai cuidar disso com você.',
+  PAGAMENTO: 'Vou passar sua conversa para a equipe, que confere pagamentos e cobranças.',
+  INSTRUCAO_SUSPEITA: 'Vou passar sua conversa para a equipe.',
+  FALHA: 'Vou passar sua conversa para a equipe.',
+  PARAR_A_CONFIRMAR: 'Vou passar sua conversa para a equipe.',
+  BLOQUEADO_A_PEDIDO: 'Vou passar sua conversa para a equipe.',
 };
 /** Resumo para a equipe na passagem (067: whatsapp_atendimento_conversas.passagem). */
 export type Passagem = {

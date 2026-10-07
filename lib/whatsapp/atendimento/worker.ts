@@ -173,10 +173,13 @@ async function cancelarSaidasNaFila(tx: DbExecutor, conversaId: string, empresa:
  * tempo: o pedido do cliente é respeitado sempre. Nada depois desfaz o bloqueio: a recepção não reabre conversa com
  * nao_contatar, o worker não processa entradas dela e a equipe não envia (ATENDIMENTO_CONTATO_BLOQUEADO).
  */
-async function bloquearPorPedido(mensagem: Mensagem) {
+async function bloquearPorPedido(mensagem: Mensagem, registro: Passagem | null = null) {
   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
   await withTransaction(async tx => {
-    await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2", [mensagem.conversa_id, empresa]);
+    // Rodada 18: reclamação junto do pedido de parar fica na fila da equipe (AGUARDANDO_HUMANO + passagem), com o mesmo
+    // bloqueio (nao_contatar): nada é enviado e a equipe não consegue assumir nem responder (ATENDIMENTO_CONTATO_BLOQUEADO).
+    if (registro) await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',nao_contatar=true,passagem=$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2", [mensagem.conversa_id, empresa, JSON.stringify(registro)]);
+    else await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2", [mensagem.conversa_id, empresa]);
     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
     await cancelarSaidasNaFila(tx, mensagem.conversa_id, empresa, ambiente);
   });
@@ -243,7 +246,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: new Date().toISOString() });
   } catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
   // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
-  if (resultado.parar) return await bloquearPorPedido(mensagem);
+  if (resultado.parar) return await bloquearPorPedido(mensagem, resultado.passagem);
   if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem);
   if (!resultado.saidas.length) return await encaminharSemModelo(mensagem, 'FALHOU');
   await withTransaction(async tx => {
