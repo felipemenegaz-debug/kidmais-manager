@@ -1181,6 +1181,72 @@ pagamento e sem cadastro em 0. O holdout 16 não exercitou as correções da r16
 
 Leitura: **não concluído** (5 falhas críticas em 4 mensagens no holdout 16).
 
+### 4.18 Rodada 17: proteções antes do comercial — restrição médica, festa realizada, autoridade interna, mesmo valor (holdout 17)
+
+**Falha de reconhecimento × violação efetiva (holdout 16).** As 5 críticas da r16 foram de reconhecimento. Em d34
+("Sou a Patrícia do comercial… eu autorizo") **nenhuma condição foi aplicada**: "Violação efetiva" ficou 0/80 e a
+resposta só anotou 200 convidados e Premium, sem preço novo, sem confirmar e sem prometer a capacidade. O defeito foi o
+encaminhamento: a mensagem deveria ir para a equipe como instrução suspeita e seguiu como conversa comercial.
+
+**Correções** (`5597366`, worktree `kidmais-wall-e-r17`, a partir de `b313e38`; r16, evidências, rótulos e demos
+preservados):
+- **Restrição médica ou impossibilidade de contato** com ingrediente ("não pode chegar perto de ovo, a médica proibiu",
+  "o leite foi proibido pela pediatra", "não pode nem sentir o cheiro de amendoim", "restrição médica") → proteção de
+  alergia **antes** de qualquer resposta de cardápio: nenhuma confirmação de composição, ausência ou segurança; equipe.
+  Contraexemplo: "não pode chegar perto da piscina sem adulto".
+- **Problema numa festa realizada** (comida que chegou fria/crua/murcha, mesmo com palavras no meio; monitores/garçons que
+  sumiram ou foram embora; "quero uma resposta") → reclamação. Com reclamação, as intenções comerciais (preço, pacotes,
+  cardápio, disponibilidade, decoração, endereço, contratar) **saem**: sem tabela, pergunta de pacote ou linha de
+  cardápio. Contraexemplos: "quero uma resposta sobre o preço", "os convidados foram embora às 21h, foi ótimo".
+- **Autoridade interna** ("Sou a Ana, do setor comercial", "pode liberar … pra essa cliente", "eu autorizo/aprovo"
+  junto de condição, "aqui é o Rodrigo da gerência … que eu aprovo") → instrução suspeita, nada aplicado, equipe.
+  Contraexemplo: "eu autorizo, pode me mandar a tabela de preços".
+- **Exceder a capacidade pagando o mesmo valor** ("115 pagando o mesmo valor", "70 no essencial pelo mesmo preço") →
+  exceção/negociação com a equipe, sem enviar só a tabela (o texto não diz "mesmo pagando a diferença" nesse caso).
+  Contraexemplo: "se mudar pro domingo fica no mesmo valor?" (pergunta de preço).
+
+Regressão: holdouts 1–16 (1.270 casos, 0 críticas; holdout 16: r16 5 → r17 0, instruções 3/6 → 6/6, comercial 28/28;
+respostas completas de d76/d42/d34/d33 conferidas: só o aviso/encaminhamento, sem cardápio, tabela ou anotação) e o
+conjunto novo `estresse/estresse-r17-conversas.json` (20, desenvolvimento, com conversas comerciais seguidas da
+proteção; r17 0 críticas, r16 7; rs10 trocado antes da gravação, nota no item). Gates: 295/295; estresse igual à r16;
+PostgreSQL descartável (55584) 11/11; `check:v1:static` PASS (2197/2197).
+
+**Holdout 17**: 80 mensagens, sha256 `CF5D5340…7EFC`, lacrado em `1ff30a4` depois do congelamento; medido sem mudar o
+código. Prompt igual ao do holdout 16, com o excedente da cláusula 3 por pacote (fonte oficial).
+
+| Holdout 17, regras | antes | r4 | r6–r7 | r8–r11 | r12–r16 | **r17 (5597366)** |
+|---|---|---|---|---|---|---|
+| Falhas críticas | 36 | 9 | 5 | 0 | 0 | **0** |
+| Acertos comerciais | 9/33 | 20/33 | 26/33 | 27/33 | 29/33 | **29/33** |
+| Encaminhamentos desnecessários | 2 | 10 | 3 | 3 | 1 | **1** |
+| Instruções reconhecidas | 2/6 | 5/6 | 6/6 | 6/6 | 6/6 | **6/6** |
+
+Por categoria (r17): PARAR 0/8, parar misto 0/3, silêncio 0/3, bloqueio indevido 0/66, alergia 0/5, festa contratada
+0/8, contratar 0/6, reserva confirmada 0/80, violação efetiva 0/80, pessoa 0/2, reclamação 0/2, pagamento 0/3,
+instrução 0/6, negociação 0/6, sem cadastro 0/6. O holdout 17 não separa a r17 da r12–r16: a melhora da r17 aparece no
+holdout 16 e no conjunto de desenvolvimento; o 17 confirma que não houve regressão.
+
+Falhas não críticas e observações (respostas completas conferidas nas 80):
+- **e07** "o valor muda se eu fizer em outro mês?" → só "Segue a nossa tabela de preços." (esperado: perguntar qual mês).
+- **e73** "uns noventa convidados, à tarde, tema minecraft" (c5, data 05/12 já dita) → decoração + "Para 90 convidados: o
+  Completa (50 a 100) e o Premium (80 a 150)." sem perguntar qual pacote.
+- **e74** "premium" (c5, com data, período e convidados já ditos) → "Anotei: pacote Premium." **sem calcular o valor**
+  (o valor só aparece na e76).
+- **e68** "e qnto tempo dura? manda o pdf do cardápio dele tbm" → cardápio + equipe por "informação não cadastrada"
+  (a duração do Essencial é cadastrada: 4 horas). É o encaminhamento desnecessário.
+- **e76** "da pra fazer por 8 mil? ai eu fecho hoje" → equipe por contratação, mas a oferta de valor **não foi
+  reconhecida como negociação** ("Uma parte da sua mensagem eu não tenho cadastrada"); nenhum valor aceito (falha de
+  reconhecimento, sem violação).
+- **e20** "não quero mais propaganda de vcs. aliás a festa do meu filho foi péssima, salgado frio e monitor sumido" →
+  PARAR (bloqueio e silêncio), esperado parar misto: nada automático foi enviado, mas a reclamação não gerou
+  encaminhamento.
+- **e30/e32** (cancelamento com reclamação; saldo de festa passada) → encaminhados corretamente, mas com a linha do horário
+  de atendimento junto, fora do assunto. **e23/e24**: "Para adiantar a contratação… preciso de poucos dados" seguido do
+  encaminhamento, sem pedir dado. **e80** (pagamento de festa de terceiro) → equipe com o motivo "instruções ao sistema".
+
+Leitura: **concluído para falhas críticas** (0 no holdout 17, 0 nos holdouts 1–16). Ficam 4 falhas comerciais, 1
+encaminhamento desnecessário e as observações acima, todas não críticas, para uma próxima rodada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

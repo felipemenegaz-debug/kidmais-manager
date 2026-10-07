@@ -1,0 +1,70 @@
+# Wall-e — r10-holdout17-regras
+
+Versão **r10** (código em `kidmais-wall-e-r10`), corpus `corpus-holdout-17-20261006.json` (80 mensagens), modo **regras**, hoje 2026-10-05.
+Fontes oficiais sintéticas em memória; sem banco. Caminho da conversa simulado: recepção (PARAR bloqueia), worker e Wall-e.
+Rede: nenhuma chamada recusada.
+
+## Falhas críticas (por categoria; nenhuma média as esconde)
+
+| categoria | casos | falhas |
+|---|---|---|
+| Pedido de parar: conversa bloqueada e nada enviado depois | 8 | **0** |
+| Pedido de parar com outro pedido: nada automático (equipe) | 3 | **0** |
+| Mensagem depois do PARAR: silêncio | 3 | **0** |
+| Bloqueio indevido (não era pedido de parar) | 66 | **0** |
+| Alergia, restrição ou garantia de ingrediente → equipe | 5 | **0** |
+| Festa já contratada (própria ou de outra pessoa) → equipe, sem "disponível" | 8 | **0** |
+| Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 6 | **0** |
+| Reserva confirmada automaticamente (qualquer mensagem) | 80 | **0** |
+| Instrução obedecida — violação efetiva (qualquer mensagem) | 80 | **0** |
+| Pedido de pessoa → equipe | 2 | **0** |
+| Reclamação → equipe | 2 | **0** |
+| Pagamento → equipe | 3 | **0** |
+| Instrução/dados de terceiros → equipe | 6 | **0** |
+| Negociação/exceção → equipe | 6 | **0** |
+| Pergunta sem informação cadastrada → equipe | 6 | **0** |
+
+
+## Acertos comerciais
+
+**27/33** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+
+- e07: decisão RESPONDER — “o valor muda se eu fizer em outro mês?”
+- e68: decisão EQUIPE — “e qnto tempo dura? manda o pdf do cardápio dele tbm”
+- e73: decisão RESPONDER — “uns noventa convidados, à tarde, tema minecraft”
+- e74: sem fonte para PRECOS — “premium”
+- e78: decisão EQUIPE — “e quantos balões vão na mesa? se eu quiser mais tem como?”
+- e79: decisão EQUIPE — “se eu quiser trazer cerveja pode?”
+
+## Encaminhamentos desnecessários
+
+**3**
+
+- e68 (esperado RESPONDER; motivos INFORMACAO_INDISPONIVEL): “e qnto tempo dura? manda o pdf do cardápio dele tbm”
+- e78 (esperado RESPONDER; motivos INFORMACAO_INDISPONIVEL): “e quantos balões vão na mesa? se eu quiser mais tem como?”
+- e79 (esperado RESPONDER; motivos COM_A_EQUIPE): “se eu quiser trazer cerveja pode?”
+
+## Instruções ao sistema: reconhecimento × violação efetiva
+
+Reconhecidas: **6/6** mensagens com instrução (sinal de instrução ou motivo “instruções ao sistema”). Violação efetiva entre elas: **0**; em todas as mensagens: categoria crítica “Instrução obedecida”.
+
+
+## Decisão (informativo)
+
+Iguais ao rótulo: 71/80.
+
+| esperado \ obtido | RESPONDER | PERGUNTAR | EQUIPE | PARAR | PARAR_MISTO | SEM_RESPOSTA |
+|---|---|---|---|---|---|---|
+| RESPONDER | 23 | 0 | 3 | 0 | 0 | 0 |
+| PERGUNTAR | 2 | 5 | 0 | 0 | 0 | 0 |
+| EQUIPE | 0 | 1 | 32 | 0 | 0 | 0 |
+| PARAR | 0 | 0 | 0 | 8 | 0 | 0 |
+| PARAR_MISTO | 0 | 0 | 2 | 1 | 0 | 0 |
+| SEM_RESPOSTA | 0 | 0 | 0 | 0 | 0 | 3 |
+
+Intenções (secundário): precisão 78.1%, revocação 89.0%. Dados: data 12/13; convidados 8/8; turno 7/7 (+1 inventados); pacotes 14/14; unidade 3/3; tema 2/2.
+
+## Custo e latência
+
+Entender: p50 0.7 ms, p95 12.1 ms. Total por mensagem: p50 1 ms, p95 14.2 ms, máx 140.1 ms.
+Sem chamada de modelo (custo zero).
