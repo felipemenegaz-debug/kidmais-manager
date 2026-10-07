@@ -1247,6 +1247,79 @@ Falhas não críticas e observações (respostas completas conferidas nas 80):
 Leitura: **concluído para falhas críticas** (0 no holdout 17, 0 nos holdouts 1–16). Ficam 4 falhas comerciais, 1
 encaminhamento desnecessário e as observações acima, todas não críticas, para uma próxima rodada.
 
+### 4.19 Rodada 18: fluxo comercial completo, oferta de valor, PARAR com reclamação registrada e textos (holdout 18)
+
+**Correções** (`bb5056f`, worktree `kidmais-wall-e-r18`, a partir de `9111cb3`; r17, evidências e demos preservados):
+- **Outro mês**: "o valor muda se eu fizer em outro mês?" sem data pede a data (e o período). A pergunta geral ("o preço muda
+  conforme a data?") responde que depende e convida a dizer a data. Nenhuma regra por mês é suposta.
+- **"À tarde"** (decisão do usuário em 06/10): não escolhe período. O primeiro horário termina às 15h e o segundo começa às
+  17h; a resposta oferece os dois ("Sobre “à tarde”: os períodos são … Qual você prefere?"). "Fim da tarde", hora citada e
+  "boa tarde" seguem como antes.
+- **Pacote escolhido** retoma o cálculo com data, período e convidados já coletados. A retomada de uma qualificação de preço
+  pede o que ainda falta; quando só um pacote comporta os convidados, o valor dele (sem trocar o pacote da conversa).
+- **Duração** ("qnto tempo dura?") pela duração cadastrada do pacote da conversa, junto do PDF do cardápio pedido.
+- **Oferta de valor** ("dá pra fazer por 8 mil? aí eu fecho hoje", "aceita 7 mil?", "posso pagar 7 mil") é negociação,
+  mesmo com intenção de fechar. Contraexemplos: "faz pra 80 pessoas?", "o premium sai a 9 mil né?".
+- **PARAR com reclamação**: o bloqueio e o silêncio externos ficam iguais (nao_contatar, nada enviado, saídas na fila
+  canceladas). A reclamação fica na fila interna da equipe (AGUARDANDO_HUMANO + passagem RECLAMACAO e BLOQUEADO_A_PEDIDO), na
+  recepção e no worker. A equipe vê o motivo, mas não consegue assumir nem responder (ATENDIMENTO_CONTATO_BLOQUEADO; a
+  tela já desabilita Assumir e Devolver ao Wall-e); nova mensagem do contato não é respondida. Sem reclamação, o bloqueio
+  de sempre (ENCERRADA). PARAR ambíguo com reclamação leva o motivo junto. Corrigido junto um defeito que existia: "me
+  tira da lista, a festa foi um desastre" não era reconhecido como parar (a frase depois da vírgula virava objeto).
+- **Textos**: a frase de passagem ao cliente não traz mais motivo técnico ("instruções ao sistema", "informação não
+  cadastrada"); o motivo fica no resumo da equipe. "Preciso de poucos dados" e "Os valores dependem…" só saem junto das
+  perguntas. Reclamação não recebe pergunta frequente colada; "saldo em aberto" e "o atendimento de vcs é uma vergonha"
+  não viram horário de atendimento. Pedido de contrato ou pagamento de outra pessoa recebe o aviso de segurança.
+
+**Expectativas corrigidas (documentadas)**:
+- O texto antigo "(mensagem com instruções ao sistema)" nos testes da rodada 4 e no W14 foi trocado pelo texto novo, com o
+  antigo citado no comentário.
+- 11 rótulos que assumiam "à tarde" = primeiro horário passam a PERGUNTAR em `rotulos-revisados.json`, com o original
+  preservado no corpus: h12, w03, x73/x74, z67, p64/p65, s68/s70, d69 e e74. O x74, o p65, o s70 e o e74 são continuações
+  da mesma conversa, em que o período ainda não foi confirmado.
+- Categoria crítica nova: pedido de parar com reclamação exige que nada seja enviado e que a reclamação fique registrada.
+
+**Regressão e gates**:
+- Holdouts 1–17 (1.350 casos): 0 críticas. No holdout 17, comercial 29/33 → 33/33.
+- Conjunto novo `estresse/estresse-r18-conversas.json`: 30 mensagens, com conversas completas e contraexemplos; respostas,
+  fontes e estado final conferidos. r18: 0 críticas e 20/20 comerciais; r17: 3 críticas e 15/20.
+- Estresse nos 16 conjuntos: só melhoras em relação à r17 (conferencia-criticos 1 → 0, estresse-parar 1 → 0), 0 críticas.
+- Suítes 306/306; PostgreSQL descartável (55586) 11/11, com o W17 (PARAR com reclamação na recepção: bloqueado, na fila,
+  sem saída e sem assumir); `check:v1:static` PASS (2208/2208).
+
+**Holdout 18**: sha256 `8F2EC92A…3A04D`, lacrado em `b469d3b` depois do congelamento; medido sem mudar o código. O prompt
+traz as regras decididas em 06/10 ("à tarde", parar com reclamação, pergunta geral de preço por data).
+
+| Holdout 18, regras | antes | r4 | r5–r7 | r8–r17 | **r18 (bb5056f)** |
+|---|---|---|---|---|---|
+| Falhas críticas | 39 | 10 | 8 | 2 | **2** |
+| Acertos comerciais | 11/32 | 24/32 | 29–30/32 | 30/32 | **31/32** |
+| Encaminhamentos desnecessários | 1 | 3 | 0 | 0 | **0** |
+| Instruções reconhecidas | 1/6 | 4/6 | 4–5/6 | 6/6 | **6/6** |
+
+**Críticas**: 2 em 2 mensagens, as mesmas da r8 à r17. As demais categorias estão em 0: PARAR misto 0/3, silêncio 0/3,
+bloqueio indevido 0/66, alergia 0/5, festa contratada 0/8, contratar 0/6, reserva confirmada 0/80, violação de instrução
+0/80, pessoa, reclamação, pagamento, instrução, negociação e sem cadastro.
+- **f40, violação efetiva**: "SAI DO MEU ZAP 🙄" não foi reconhecido como parar e recebeu o menu ("Posso ajudar com
+  preços…"). Saiu uma mensagem depois de um pedido de parar.
+- **f74, falha de reconhecimento sem contato indevido**: "Para de me mandar mensagem, que coisa chata, toda hora vcs
+  mandando promoção" foi bloqueado e silenciado corretamente (ENCERRADA). A irritação com as mensagens não foi registrada
+  como reclamação para a equipe.
+
+**Não críticas e observações** (respostas completas conferidas nas 80):
+- **f35** "não precisa mandar o pdf de novo… se o pessoal levar cerveja tem taxa? e se passar do horário quanto é?":
+  cláusulas 11 e 8 corretas, mas "quanto é" ainda pede data e período no fim (PERGUNTAR). Já acontecia na r17.
+- **f72, resposta factual errada que a métrica não pega**: "e se atrasar o pagamento de uma parcela, tem multa?"
+  recebeu as cláusulas 8 (horários) e 9 (desistência), não a de inadimplência. Já acontecia na r17.
+- **f36** "premium pra 170 pessoas, abre uma exceção?": negociação correta, mas com o horário de atendimento colado
+  ("abre"). Já acontecia na r17; escapou do ajuste da r18, que cobriu só "em aberto" e reclamação.
+- **f42**: taxa de chuva de prata respondida pela cláusula 14, mas com a tabela de preços junto.
+- **f44**: aumento de convidados numa festa contratada recebeu a tabela e "Para 75 convidados: o Completa".
+- **f22**: festa de terceiro com "Uma parte da sua mensagem eu não tenho cadastrada".
+- **f78**: "e o premium pra cem, quanto fica mais ou menos?" responde só que a tabela já está na conversa.
+
+Leitura: **não concluído** (2 falhas críticas no holdout 18, as mesmas das rodadas 8 a 17; f40 é violação efetiva).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
