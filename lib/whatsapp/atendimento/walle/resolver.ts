@@ -128,6 +128,7 @@ const EPOCA_DA_FESTA = /\bse (?:eu |a gente |nos |ela |ele )?(?:fizer|fizermos|f
 /** "Quero orçamento do Essencial pra 40": além da tabela, pede o que falta para o valor exato. */
 const ORCAMENTO = /\b(orcamento|cotacao)\b/;
 const TEMA_A_DECIDIR = 'Quando decidir o tema, é só me contar que eu anoto.';
+const CONFIRMAR_DATA = 'Para não errar a data: me confirme o dia e o mês da festa.';
 const COMPARAR_OUTRA = 'Para comparar com outra data, me diga qual (dia e mês): o valor é calculado pela tabela para cada data e período.';
 const COMPARAR_DATA = 'O valor é calculado pela tabela para cada data e período: me diga qual data (dia e mês) você quer comparar.';
 async function precos(e: Estado) {
@@ -744,6 +745,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // pagamento nem confirma recebimento.
   if (!excecaoPaga && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) { dizer(e, 'Pagamentos e cobranças de uma festa são conferidos pela equipe.'); passar(e, 'PAGAMENTO'); }
   if (entendimento.alergia) { dizer(e, 'Sobre alergias e restrições alimentares, quem confirma é a equipe: não consigo garantir ingredientes ou substituições por aqui.'); passar(e, 'RESTRICAO_ALIMENTAR'); }
+  // Rodada 25: o dia citado não define a data (dois meses na mensagem): confirma a data, sem calcular com outra.
+  if (entendimento.dataAmbigua && !entendimento.entidades.data) { dizer(e, CONFIRMAR_DATA); perguntar(e, 'data', entendimento.intencoes.find((i) => ['PRECOS', 'DISPONIBILIDADE', 'CONTRATAR'].includes(i.tipo))?.tipo ?? 'DISPONIBILIDADE'); }
   if (dataCitadaInvalida(entrada.texto, catalogos.hoje)) { dizer(e, 'Essa data não existe no calendário.'); perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
   if (e.ctx.data && e.ctx.data < catalogos.hoje) { dizer(e, `A data ${dataBr(e.ctx.data)} já passou.`); e.ctx = { ...e.ctx, data: null }; perguntar(e, 'data', entendimento.intencoes[0]?.tipo ?? 'DISPONIBILIDADE'); }
 
@@ -919,7 +922,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     // "À tarde" (rodada 18): os dois períodos, sem escolher um.
     const tarde = !opcional && !!entendimento.periodoAmbiguo && escolhidas.some((p) => p.campo === 'turno');
     // Rodada 21: a data já pedida na mesma resposta ("me diga qual data você quer comparar") não é pedida de novo.
-    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
+    const demais = escolhidas.filter((p) => !(tarde && p.campo === 'turno') && !(p.campo === 'data' && e.paragrafos.some((x) => x.texto === COMPARAR_DATA || x.texto === COMPARAR_OUTRA || x.texto === CONFIRMAR_DATA)) && !(p.campo === 'tema' && e.paragrafos.some((x) => x.texto === TEMA_A_DECIDIR)));
     // O período ("à tarde") vem antes do resto, na ordem das perguntas.
     if (tarde) dizer(e, `Sobre “à tarde”: os períodos são ${lista(catalogos.turnos.map((x) => `${x.nome.toLowerCase()} (${hora(x.inicio)} às ${hora(x.fim)})`))}. Qual você prefere?`);
     // Rodada 21: o mesmo convite opcional da resposta anterior não se repete.

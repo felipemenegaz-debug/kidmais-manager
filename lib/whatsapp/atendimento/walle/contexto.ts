@@ -19,6 +19,7 @@ export function lerContexto(bruto: unknown): ContextoWallE {
   return {
     data: texto(c.data, 10), turno: texto(c.turno, 40), convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null,
     pacote: texto(c.pacote, 60), unidade: texto(c.unidade, 40), tema: texto(c.tema, 60),
+    mes: Number.isInteger(c.mes) && (c.mes as number) >= 1 && (c.mes as number) <= 12 ? (c.mes as number) : null,
     referencias: Array.isArray(c.referencias) ? c.referencias.filter((r): r is string => typeof r === 'string').slice(-LIMITE_REFERENCIAS) : [],
     enviados, pendente,
     assuntos: Array.isArray(c.assuntos) ? c.assuntos.filter((a): a is TipoIntencao => typeof a === 'string' && (INTENCOES as readonly string[]).includes(a)).slice(-LIMITE_ASSUNTOS) : [],
@@ -44,6 +45,9 @@ export function mesclarContexto(anterior: ContextoWallE, entendimento: Entendime
     (c as Record<string, unknown>)[campo] = valor;
   }
   c.correcoes = c.correcoes!.slice(-LIMITE_CORRECOES);
+  // Rodada 25: o mês citado sem dia fica para o "dia N" seguinte; uma data completa o substitui.
+  if (entendimento.mesCitado) c.mes = entendimento.mesCitado;
+  else if (e.data) c.mes = null;
   const assuntos = [...(anterior.assuntos ?? [])];
   for (const i of entendimento.intencoes) if (!SEM_ASSUNTO.includes(i.tipo)) { const k = assuntos.indexOf(i.tipo); if (k >= 0) assuntos.splice(k, 1); assuntos.push(i.tipo); }
   c.assuntos = assuntos.slice(-LIMITE_ASSUNTOS);

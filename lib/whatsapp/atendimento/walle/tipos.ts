@@ -65,6 +65,10 @@ export type Entendimento = {
   periodoAmbiguo?: boolean;
   /** Tema citado de forma ambígua ("princesa ou sereia", nome longo): não é anotado; o tema é confirmado (rodada 21). */
   temaAmbiguo?: boolean;
+  /** Rodada 25: mês citado sem dia ("tem data livre em dezembro?"), guardado para completar um "dia 19" seguinte. */
+  mesCitado?: number | null;
+  /** Rodada 25: o dia citado não define a data (dois meses diferentes na mensagem): a data é confirmada, nada é calculado. */
+  dataAmbigua?: boolean;
 };
 
 /** `pagamentoAcao`: pedido de pagar ou aviso de pagamento (chave pix, comprovante, "paguei"): sempre vai para a equipe. */
@@ -88,6 +92,8 @@ export type CampoPendente = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidad
 /** Memória do Wall-e na conversa (067: whatsapp_atendimento_conversas.contexto). */
 export type ContextoWallE = {
   data?: string | null; turno?: string | null; convidados?: number | null; pacote?: string | null; unidade?: string | null; tema?: string | null;
+  /** Rodada 25: mês citado sem dia, para o "dia N" seguinte. */
+  mes?: number | null;
   referencias?: string[];
   /** Assuntos tratados na conversa (para o resumo da equipe), sem saudação/confirmação; os mais recentes. */
   assuntos?: TipoIntencao[];

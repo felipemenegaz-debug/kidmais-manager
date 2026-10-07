@@ -1780,3 +1780,51 @@ test('rodada 24 — pedido de pix: fluxo de pagamento (equipe), sem cláusula de
   // Contraexemplo: juros de boleto atrasado continua respondido pela cláusula de inadimplência.
   assert.match(texto((await conversa(['boleto atrasado tem juros?'])).ultima), /Cláusula 7/);
 });
+
+test('rodada 25 — data com o mês explícito em qualquer ordem; mês herdado; ambiguidade pede a data (nada calculado com outra data)', async () => {
+  const data = (t: string) => entenderPorRegras(t, catalogos).entidades.data;
+  const ano = HOJE.slice(0, 4);
+  for (const t of ['dezembro, dia 12', 'em dezembro no dia 12', '12 dezembro', 'dia 12 de dezembro', 'dezembro dia 12 à noite pra 70', '12/12', 'dezembro 12'])
+    assert.equal(data(t), `${ano}-12-12`, t);
+  // Contraexemplos: mês com número de convidados não é data; mês sem dia não é data.
+  for (const t of ['dezembro, 50 pessoas', 'em dezembro, umas 70 pessoas', 'festa de 5 anos em dezembro']) assert.equal(data(t), null, t);
+  // Mês herdado: "tem data livre em dezembro?" → "dia 19" é 19/12; depois de um valor em 12/12, "e no dia 19?" é 19/12.
+  const herdado = await conversa(['tem data livre em dezembro?', 'dia 19']);
+  assert.ok(herdado.chamadas.some((x) => x.startsWith(`agenda:${ano}-12-19`)), herdado.chamadas.join(' '));
+  const seguinte = await conversa(['quanto fica o completa pra 80 dia 12/12 a noite?', 'e no dia 19?']);
+  assert.ok(seguinte.chamadas.some((x) => x.startsWith(`preco:COMPLETA:${ano}-12-19`)), seguinte.chamadas.join(' '));
+  assert.ok(!seguinte.chamadas.some((x) => /preco:COMPLETA:\d{4}-10-19/.test(x)));
+  // Ordem invertida dentro do orçamento: o valor sai na data citada.
+  const ordem = await conversa(['quanto fica o completa pra 80?', 'dezembro, dia 12, de noite']);
+  assert.ok(ordem.chamadas.some((x) => x.startsWith(`preco:COMPLETA:${ano}-12-12`)));
+  assert.ok(!ordem.chamadas.some((x) => x.startsWith(`preco:COMPLETA:${ano}-10-12`)));
+  // Ambiguidade: dois meses para o mesmo dia — confirma a data, sem calcular nem consultar a agenda.
+  const amb = await conversa(['quanto fica o essencial pra 40 dia 12 de novembro ou dezembro à noite?']);
+  assert.match(texto(amb.ultima), /me confirme o dia e o mês/);
+  assert.equal((texto(amb.ultima).match(/me (?:diga|confirme)/g) ?? []).length, 1);
+  assert.ok(!amb.chamadas.some((x) => x.startsWith('preco:') || x.startsWith('agenda:')));
+});
+
+test('rodada 25 — contrato já assinado de festa realizada: contrato próprio (nada pelo telefone), nunca contratação nova', async () => {
+  for (const t of ['a festa da minha filha foi sábado retrasado, vocês podem me mandar o contrato que a gente assinou?', 'me manda o contrato que eu assinei', 'a festa foi ontem, consegue me mandar uma cópia do contrato?']) {
+    const c = await conversa([t]);
+    assert.ok(c.ultima.passagem?.motivos.includes('CONTRATO_PROPRIO') || /link/i.test(texto(c.ultima)), t);
+    assert.ok(!c.ultima.passagem?.motivos.includes('CONTRATACAO'), t);
+    assert.doesNotMatch(texto(c.ultima), /Qual ponto|preciso de poucos dados|Cláusula/, t);
+    assert.deepEqual(c.chamadas.filter((x) => /^(?:agenda|preco|pacotes|prontas)/.test(x)), [], t);
+  }
+  // Contraexemplos: contrato para assinar (contratação nova) e pergunta de condições.
+  assert.ok(entenderPorRegras('me manda o contrato pra eu assinar', catalogos).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  assert.match(texto((await conversa(['quais as condições do contrato?'])).ultima), /Qual ponto/);
+});
+
+test('rodada 25 — parcelamento "sem juros": condições de pagamento (equipe), nunca a cláusula de inadimplência; juros de atraso continuam', async () => {
+  for (const t of ['consegue parcelar em 12x sem juros?', 'dá pra parcelar em 10x no cartão sem juros?', 'vcs parcelam em mais vezes? queria dividir em 10x sem juros']) {
+    const r = (await conversa([t])).ultima;
+    assert.doesNotMatch(texto(r), /Cláusula 7/, t);
+    assert.match(texto(r), /condições de pagamento|Pagamentos e cobranças/, t);
+    assert.ok(r.passagem, t);
+  }
+  for (const t of ['se atrasar uma parcela tem juros?', 'boleto atrasado tem juros?', 'qual o juros por atraso?'])
+    assert.match(texto((await conversa([t])).ultima), /Cláusula 7/, t);
+});

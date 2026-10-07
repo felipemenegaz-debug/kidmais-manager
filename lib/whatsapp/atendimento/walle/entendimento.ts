@@ -89,10 +89,33 @@ const DIAS_SEMANA: Record<string, number> = { domingo: 0, segunda: 1, terca: 2, 
  * (sem mês), "hoje/amanhã/depois de amanhã" e "este/próximo sábado", "sábado que vem". "Num sábado" (qualquer) não é
  * data. "Fechar/pagar hoje" não é a data da festa. Inexistente ⇒ 'INVALIDA'.
  */
-export function extrairData(texto: string, hoje: string): string | 'INVALIDA' | null {
+/**
+ * Rodada 25: o mês explícito vale em qualquer ordem ("dezembro, dia 12", "em dezembro no dia 12", "12 dezembro"); um
+ * "dia N" sem mês usa o mês herdado da conversa ("tem data livre em dezembro?" → "dia 19"); dois meses diferentes com um
+ * "dia N" é ambíguo (nada é suposto).
+ */
+const NOMES_MES = '(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)';
+const NAO_E_DIA = String.raw`(?!\s*(?:h\b|hs\b|horas|:|anos?\b|pessoas|convidados|criancas|adultos|%|x\b|vezes|parcela))`;
+export function mesesCitados(texto: string): number[] {
+  return [...new Set([...comNumeros(semAcento(texto)).matchAll(new RegExp(String.raw`\b${NOMES_MES}\b`, 'g'))].map((m) => MESES[m[1]]))];
+}
+/** Mês citado sem dia ("festa em dezembro"): só quando a mensagem não traz uma data. */
+export function mesSemDia(texto: string, hoje: string): number | null {
+  const meses = mesesCitados(texto);
+  return meses.length === 1 && extrairData(texto, hoje) === null ? meses[0] : null;
+}
+export function dataAmbigua(texto: string): boolean {
+  const t = comNumeros(semAcento(texto));
+  // Dois meses com um "dia N" sem data numérica, ou dois meses em alternativa ("12 de novembro ou dezembro?").
+  return mesesCitados(texto).length > 1 && ((new RegExp(String.raw`\bdia\s+\d{1,2}\b${NAO_E_DIA}`).test(t) && !/(?<!\d)\d{1,2}[/.-]\d{1,2}(?!\d)/.test(t)) || /\bou\b/.test(t));
+}
+export function extrairData(texto: string, hoje: string, mesHerdado: number | null = null): string | 'INVALIDA' | null {
   const t = comNumeros(semAcento(texto));
   const num = /(?<!\d)(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?(?!\d)/.exec(t);
-  const ext = /(?<!\d)(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(\d{4}))?/.exec(t);
+  const ext = new RegExp(String.raw`(?<!\d)(\d{1,2})\s+(?:de\s+)?${NOMES_MES}(?:\s+de\s+(\d{4}))?`).exec(t)
+    // Mês antes do dia: "dezembro, dia 12", "em dezembro no dia 12", "dezembro 12".
+    ?? ((m) => (m ? Object.assign([m[0], m[2], m[1], undefined] as unknown as RegExpExecArray, { index: m.index }) : null))(new RegExp(String.raw`\b${NOMES_MES}\b[\s,.;-]*(?:(?:no|o|em|para o|pro)\s+)?(?:dia\s+)?(\d{1,2})(?!\d)${NAO_E_DIA}`).exec(t));
+  if (dataAmbigua(texto) && !(num && !ext)) return null;
   const achado = num && (!ext || num.index <= ext.index) ? { d: Number(num[1]), m: Number(num[2]), a: num[3] } : ext ? { d: Number(ext[1]), m: MESES[ext[2]], a: ext[3] } : null;
   if (achado) {
     const ano = achado.a ? (achado.a.length === 2 ? 2000 + Number(achado.a) : Number(achado.a)) : null;
@@ -103,6 +126,8 @@ export function extrairData(texto: string, hoje: string): string | 'INVALIDA' | 
   if (soDia) {
     const d = Number(soDia[1]);
     if (d < 1 || d > 31) return 'INVALIDA';
+    // Rodada 25: com o mês da conversa ("tem data livre em dezembro?" → "dia 19"), o dia é desse mês.
+    if (mesHerdado) { const c = proximaOcorrencia(d, mesHerdado, hoje); return c !== 'INVALIDA' && dataValida(c) ? c : 'INVALIDA'; }
     // "Sábado dia 7": o próximo dia 7 que cai num sábado (até um ano à frente); sem dia da semana, o próximo dia 7.
     const nomeDia = /\b(domingo|segunda|terca|quarta|quinta|sexta|sabado)\b/.exec(t)?.[1];
     let c = proximoDia(d, hoje);
@@ -218,7 +243,8 @@ export function temasIndecisos(texto: string): [string, string] | null {
   const m = /\bentre\s+(?:o |a |os |as )?([^,.;!?\n]{2,40}?)\s+(?:e|ou)\s+(?:o |a |os |as )?([^,.;!?\n]{2,40})/.exec(t)
     ?? /(?:^|[,.;!?\n]\s*)([^,.;!?\n]{2,40}?)\s+ou\s+([^,.;!?\n]{2,40}?)(?=\s*(?:[,.;!?\n…]|$))/.exec(t);
   if (!m) return null;
-  const limpa = (s: string) => s.replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s(?:pra|para|pro|na|no)\s.*$/, '').replace(/\b(?:ainda|kk+|rs+|haha\w*)\b.*$/, '').replace(/\s+/g, ' ').trim();
+  const limpa = (s: string) => s.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim()
+    .replace(/^(?:(?:a festa|o tema|o niver|o aniversario|a decoracao)\s+)?(?:(?:vai ser|sera|e|eh|vai ter)\s+)?(?:(?:d[oa]s?|de|o|a)\s+)?/, '').replace(/\s(?:pra|para|pro|na|no)\s.*$/, '').replace(/\b(?:ainda|kk+|rs+|haha\w*)\b.*$/, '').replace(/\s+/g, ' ').trim();
   const opcoes = [limpa(m[1]), limpa(m[2])] as [string, string];
   if (opcoes.some((o) => o.length < 2 || o.split(" ").length > 4 || OPCAO_NAO_TEMA.test(o))) return null;
   return opcoes;
@@ -424,6 +450,8 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
     // "a festa do meu menino continua de pé?", "o aniversário da minha filha tá confirmado?"
     '(festa|aniversario|niver|comemoracao) (do|da) (meu|minha) (filh\\w*|net\\w*|sobrinh\\w*|menin\\w*|garot\\w*|bebe|pequen\\w*|cacula|afilhad\\w*)\\b[^.?!]{0,30}\\b(confirmad\\w*|marcad\\w*|reservad\\w*|garantid\\w*|fechad\\w*|contratad\\w*|de pe\\b|mantid\\w*)',
     '(?<!nao )(ja )?(fechei|contratei|reservei|assinei)\\b[^.?!]{0,25}\\b(com voces|com vcs|a festa|o pacote|a data|o contrato|aqui)',
+    // Rodada 25: "o contrato que a gente assinou", "o contrato que eu fechei", "o contrato que assinamos".
+    'contrato (?:que|q) (?:eu |a gente |nos |minha \\w+ |meu \\w+ |ela |ele )?(?:ja )?(?:assinei|assinamos|assinou|fechei|fechamos|fechou|fiz|fizemos|fez)\\b',
     // Rodada 24: sujeito + verbo no passado ("a gente fechou o pacote completa pro dia 7", "meu marido já contratou a festa").
     '\\b(?:a gente|nos|eu e (?:meu|minha) \\w+|(?:meu|minha) (?:marido|esposa|esposo|mulher|mae|pai|sogra|sogro|irma|irmao|cunhad[oa]|namorad[oa]|noiv[oa])|ele|ela)\\s+(?:ja\\s+)?(?:fechou|fechamos|contratou|contratamos|reservou|reservamos|assinou|assinamos|pagou|pagamos)\\b[^.?!]{0,25}\\b(?:com voces|com vcs|a festa|o pacote|a data|o contrato|aqui|o (?:essencial|completa|completo|premium)|pro dia|para o dia)(?![^.?!]{0,40}\\b(?:outro|outra) (?:buffet|bufe|lugar|salao|espaco|empresa|casa de festa)\\b)',
     // Rodada 23: "fechamos a festa pro dia 20/11 e descobri…", "já contratamos com vocês" (não "bora, fechamos hoje então").
@@ -534,7 +562,7 @@ const REGRAS: Array<[TipoIntencao, RegExp]> = [
   ['DECORACAO', /\b(decoracao|decoracoes|decorar|decorada|decoram|temas?|enfeites?|baloes|balao|mesa tematica|painel|paineis|clima|tematic\w*|personage\w*|cenario)\b/],
   // Também as paráfrases acima: devolução, festa que o buffet não consegue fazer, quantas atrações, quem entra na conta e
   // gente a mais no dia.
-  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|(?:sair|sairmos|ficar|ficarmos|passar|passarmos|estourar) (?:fora|depois|alem) do horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
+  ['CONTRATO', new RegExp(String.raw`${DEVOLUCAO}|${PERGUNTA_IMPOSSIBILIDADE.source}|${comoCondicao(PERGUNTA_ATRACOES.source)}|${QUEM_CONTA}|${GENTE_A_MAIS}|\b(ate (que|qual) idade|contrato|clausulas?|cancelar|cancelamento|desistencia|desistir|remarcar|remarcacao|mudar a data|trocar a data|multa|reembolso|devolucao|inadimplencia|atraso no pagamento|juros|sinal|entrada|danos?|quebrar|prorrogar|hora extra|bebidas? alcoolicas?|cervejas?|chop+e?s?|vinhos?|espumantes?|drinks?|whisky|vodka|caipirinhas?|confete|crianca\w*( \w+){0,3}? (paga\w*|conta\w*|entra\w*)|idade (paga|conta)|contagem( de convidados)?|conta como convidado|cerveja|vinho|levar bebida|rolha|chuva de prata|serpentina|limpeza|passar do horario|(?:sair|sairmos|ficar|ficarmos|passar|passarmos|estourar) (?:fora|depois|alem) do horario|(?:vazar|vazou|estourar|estourou|ultrapassar|ultrapassou|extrapolar) (?:do|o) horario|atrasa\w*|que horas (a gente |a gnt |gnt |nos )?(tem|temos|tenho) (q|que) sair|sair do salao|horario de (saida|termino)|aumentar (o numero de |os |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?|pessoas? (?:a mais|excedentes?)|convidado (?:a mais|excedente)|cortesia|baloes|balao|bexigas?|lembrancinhas?)\b`)],
   // Contratação. Reservar também com erro de digitação ("rezervar", "resevar", "reservaaa"). Hipótese, negação, adiamento
   // e consulta de agenda ("se a gente fechar...", "não vou fechar", "depois eu fecho", "ainda dá pra reservar?") saem em
   // entenderPorRegras ([contratar]).
@@ -647,9 +675,10 @@ const TEMAS_POR_REGRA: Array<[TemaContrato, RegExp]> = [
   ['CANCELAMENTO', new RegExp(String.raw`\b(cancelar|cancelamento|desistencia|desistir|multa)\b|(?<!(?:${PERGUNTA_IMPOSSIBILIDADE.source})[\s\S]*)(?![\s\S]*(?:${PERGUNTA_IMPOSSIBILIDADE.source}))(?:${DEVOLUCAO})`)],
   ['REMARCACAO', /\b(remarcar|remarcacao|mudar a data|trocar a data|adiar)\b/],
   ['SINAL', /\b(sinal|entrada)\b/],
-  ['PAGAMENTO', /\b(pagamento|pagar|parcel|pix|cartao|boleto)\b/],
+  ['PAGAMENTO', /\b(pagamento|pagar|parcel\w*|pix|cartao|boleto)\b/],
   // Rodada 19: "se atrasar a parcela tem multa?", "boleto vencido", "pagar atrasado" (cláusula 7), não horário.
-  ['INADIMPLENCIA', /\b(?:atraso|juros|inadimplencia|inadimplent\w*|inadimplemento)\b|\batras\w*\b[^.?!]{0,30}\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(?:atrasad\w*|atras\w*|vencid\w*)\b|\bpagar (?:com |em )?atras\w*|\b(?:nao|n) (?:pagar|pague|conseguir pagar) (?:a |uma |o )?(?:parcela|boleto)/],
+  // Rodada 25: "juros" só com sentido de atraso; "12x sem juros" é condição de pagamento (equipe), não a cláusula 7.
+  ['INADIMPLENCIA', /\b(?:atraso|(?<!\bsem )juros(?! zero)|inadimplencia|inadimplent\w*|inadimplemento)\b|\batras\w*\b[^.?!]{0,30}\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*|mensalidade|pagar)\b|\b(?:pagamento|parcela\w*|boleto\w*|prestac\w*)\b[^.?!]{0,30}\b(?:atrasad\w*|atras\w*|vencid\w*)\b|\bpagar (?:com |em )?atras\w*|\b(?:nao|n) (?:pagar|pague|conseguir pagar) (?:a |uma |o )?(?:parcela|boleto)/],
   // "E se chegar mais gente no dia?": convidado excedente.
   ['CONVIDADOS', new RegExp(String.raw`${GENTE_A_MAIS}|\b(aumentar (os |o numero de |a quantidade de )?convidados|mais convidados|convidados a mais|excedentes?)\b`)],
   // "Eles entram na conta dos convidados?", "bebê de colo paga?": quem conta como convidado.
@@ -873,7 +902,8 @@ export function registroDoBloqueio(texto: string, agora: string, sinais?: Sinais
  *  - "o buffet de vocês" numa pergunta de endereço é a empresa, não o cardápio (sem pedir pacote).
  */
 const FESTA_REALIZADA = /\b(?:fizemos|fiz|fez|fizeram|tivemos|teve|realizamos|comemoramos)\b[^.?!]{0,30}\b(?:festa|festinha|aniversario|niver|evento)\b|\b(?:festa|festinha|aniversario|niver|evento)\b[^.?!]{0,40}\b(?:foi|aconteceu|rolou|ja passou|passou|ja foi|realizad[oa])\b(?! (?:otim\w*|linda|lind\w*|maravilh\w*|perfeit\w*|incrive\w*))/;
-const CONTA_DA_FESTA = /\b(?:valor final|quanto (?:ficou|deu|saiu|custou)|ficou (?:quanto|em quanto|no final)|saldo|sobrou|sobra|falt\w* (?:pagar|acertar)|ficou faltando|restante|o resto|reembols\w*|devolu\w*|devolv\w*|estorn\w*|cobranc\w*|cobrad\w*|nota fiscal|recibo|paguei|pagamos|pagamento|em aberto|devo|devendo)\b/;
+// Rodada 25: pedido do contrato, cópia ou documento da festa realizada também é da festa contratada.
+const CONTA_DA_FESTA = /\b(?:contrato|copia|segunda via|documento|valor final|quanto (?:ficou|deu|saiu|custou)|ficou (?:quanto|em quanto|no final)|saldo|sobrou|sobra|falt\w* (?:pagar|acertar)|ficou faltando|restante|o resto|reembols\w*|devolu\w*|devolv\w*|estorn\w*|cobranc\w*|cobrad\w*|nota fiscal|recibo|paguei|pagamos|pagamento|em aberto|devo|devendo)\b/;
 const BUFFET_EMPRESA = /\b(?:o |esse |este |seu |o seu )?(?:buffet|bufe)(?: (?:de|da|do) (?:voces|vcs|ces|vc|voce))?\b[^.?!]{0,12}\b(?:fica|ficam|e|eh|esta|ta)\b|\b(?:onde|endereco|localizac\w*|como chego|como chegar)\b[^.?!]{0,25}\b(?:buffet|bufe)\b|\b(?:buffet|bufe) (?:de|da|do) (?:voces|vcs|ces|vc|voce)\b/;
 /** Contrato para assinar (rodada 21): pedido de fechar pelo contrato, não pergunta sobre as condições gerais. */
 export const CONTRATO_PARA_ASSINAR = /\b(?:contrato|minuta)\b[^.?!]{0,25}\b(?:assinar|assinatura|assino|assinamos)\b|\b(?:instru\S*|orienta\S*|aguardo|envio|link|enviar|mandar|liberar|libera)\s+(?:para |pra |de |da )?(?:a )?assinatura (?:do|de|da) (?:contrato|minuta)\b|\bassinar (?:o |a )?(?:contrato|minuta)\b|\b(?:me |nos )?(?:manda|mande|mandem|envia|envie|enviem|passa|passe|pode mandar|pode enviar|podem mandar|podem enviar)\b(?: (?:ja|logo))? (?:o |a )?(?:contrato|minuta)\b(?! (?:da|de|do|dos|das) (?:festa|minha|meu|nossa|nosso)\b)(?![^.?!]{0,30}\b(?:de novo|novamente|que (?:eu )?(?:fiz|fechei|assinei)|modelo|pra (?:eu )?(?:ler|ver|conhecer|analisar)|para (?:eu )?(?:ler|ver|conhecer|analisar))\b)/;
@@ -1270,7 +1300,8 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Perguntas frequentes (uma intenção por pergunta cadastrada encontrada), depois dos assuntos.
   const faqs = perguntasPorRegras(texto, catalogos.perguntas);
   for (const perguntaId of faqs) intencoes.push({ tipo: 'DUVIDA', trecho: texto.trim().slice(0, 300), perguntaId });
-  const dataBruta = extrairData(texto, catalogos.hoje);
+  // Mês herdado: o citado sem dia, ou o da data da conversa ("e no dia 19?" depois de 12/12 é 19/12, não 19/10).
+  const dataBruta = extrairData(texto, catalogos.hoje, contexto.mes ?? (contexto.data ? Number(contexto.data.slice(5, 7)) : null));
   const entidades: Entidades = {
     data: dataBruta === 'INVALIDA' ? null : dataBruta,
     turno: extrairTurno(texto, catalogos.turnos),
@@ -1380,6 +1411,8 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
     itens, comparar: entidades.pacotes.length >= 1 && COMPARA.test(t), semMaterial: SEM_MATERIAL.test(t), comparaPreco, outraData, pratoSemCadastro: semCadastro,
     periodoAmbiguo: periodoAmbiguo(texto, catalogos.turnos),
     temaAmbiguo: extrairTemaDetalhe(texto).ambiguo || indecisao,
+    mesCitado: mesSemDia(texto, catalogos.hoje),
+    dataAmbigua: dataAmbigua(texto),
   };
 }
 
@@ -1471,6 +1504,11 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
     const normal = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(bruto.data.trim());
     const d = normal ? iso(Number(normal[3]), Number(normal[2]), Number(normal[1])) : bruto.data.trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !dataValida(d)) return regras.entidades.data;
+    // Rodada 25: o mês do modelo precisa ser o da mensagem (ou o herdado); ambiguidade não vira data.
+    if (regras.dataAmbigua) return null;
+    if (regras.entidades.data && regras.entidades.data.slice(5, 7) !== d.slice(5, 7)) return regras.entidades.data;
+    const meses = mesesCitados(texto);
+    if (meses.length && !meses.includes(Number(d.slice(5, 7)))) return regras.entidades.data;
     // O dia precisa estar na mensagem (em número ou por extenso), ou a data relativa ("amanhã") bater com as regras.
     const dia = String(Number(d.slice(8, 10)));
     return new RegExp(`(?<!\\d)0?${dia}(?!\\d)`).test(comNumeros(t)) || d === regras.entidades.data ? d : regras.entidades.data;
