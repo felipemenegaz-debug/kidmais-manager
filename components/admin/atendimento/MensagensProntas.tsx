@@ -1,10 +1,10 @@
 'use client';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
-import { ATALHOS, ATALHOS_066, FINALIDADES, LIMITE_LEGENDA, NOME_ANEXO, NOME_ATALHO, NOME_ESTADO_PRONTA, NOME_FINALIDADE, NOME_TIPO, REQUISITO_MIDIA, TIPOS, categorias, ehAnexo, ehMidia, filtrarProntas, type ArquivoPronta, type Atalho, type EstadoPronta, type Finalidade, type Pronta, type TipoAnexo, type TipoMidia, type TipoPronta } from '@/lib/whatsapp/atendimento/prontas';
+import { ATALHOS, ATALHOS_072, FINALIDADES, LIMITE_LEGENDA, NOME_ANEXO, NOME_ATALHO, NOME_ESTADO_PRONTA, NOME_FINALIDADE, NOME_TIPO, REQUISITO_MIDIA, TIPOS, categorias, ehAnexo, ehMidia, filtrarProntas, type ArquivoPronta, type Atalho, type EstadoPronta, type Finalidade, type Pronta, type TipoAnexo, type TipoMidia, type TipoPronta } from '@/lib/whatsapp/atendimento/prontas';
 import styles from './atendimento.module.css';
 
-type Biblioteca = { prontas: Pronta[]; favoritas: string[]; podeGerenciar: boolean; recursos066?: boolean; recursos067?: boolean; unidades?: { id: string; nome: string }[]; pacotes?: { codigo: string; nome: string }[] };
+type Biblioteca = { prontas: Pronta[]; favoritas: string[]; podeGerenciar: boolean; recursos072?: boolean; recursos073?: boolean; unidades?: { id: string; nome: string }[]; pacotes?: { codigo: string; nome: string }[] };
 /**
  * Foto, vídeo ou PDF de uma mensagem pronta: a URL é só para conferência; no envio vão o id e a versão da pronta vistos
  * na prévia (o servidor lê a mídia e recusa se a pronta mudou depois).
@@ -112,10 +112,10 @@ export function MensagensProntas({ conversaId, podeUsar, motivoBloqueio, textoAt
     onUsar(r.texto, r.conversaId, midia); setRascunho(null); setAberta(false);
     setAviso(midia ? `${anexado(midia.tipo)} à resposta, com a legenda no campo. Revise e envie quando quiser.` : 'Rascunho colocado no campo de resposta. Revise e envie quando quiser.');
   }
-  const recursos066 = dados?.recursos066 ?? false;
+  const recursos072 = dados?.recursos072 ?? false;
   // Atalho sem mensagem: um aviso por motivo, abaixo dos botões (seis avisos soltos entre os botões poluíam a linha).
   // Cada botão desabilitado aponta (aria-describedby) para o aviso do seu motivo.
-  const motivoAtalho = (a: Atalho) => !recursos066 && ATALHOS_066.includes(a) ? 'indisponivel' : 'sem-cadastro';
+  const motivoAtalho = (a: Atalho) => !recursos072 && ATALHOS_072.includes(a) ? 'indisponivel' : 'sem-cadastro';
   const semAtalho = (motivo: string) => ATALHOS.filter(a => !porAtalho(a) && motivoAtalho(a) === motivo).map(a => NOME_ATALHO[a]);
   const semCadastro = semAtalho('sem-cadastro'), indisponiveis = semAtalho('indisponivel');
 
@@ -200,7 +200,7 @@ export function GerenciarMensagensProntas({ pagina = false }: { pagina?: boolean
     focoPendente.current = null;
     el.focus();
   });
-  const r067 = dados?.recursos067 ?? false;
+  const r073 = dados?.recursos073 ?? false;
   function abrir(e: EdicaoPronta) { setErro(''); setAviso(''); setEdicao(e); focoPendente.current = { alvo: 'titulo' }; }
   function fechar() { const origem = edicao?.id; setEdicao(null); focoPendente.current = origem ? { alvo: 'editar', id: origem } : { alvo: 'nova' }; }
   async function salvar() {
@@ -208,14 +208,14 @@ export function GerenciarMensagensProntas({ pagina = false }: { pagina?: boolean
     const { link, midiaUrl, atalho, arquivo, estado, envioAutomatico, finalidade, pacoteCodigo, estabelecimentoId, ...resto } = edicao;
     const anexoProprio = ehAnexo(edicao.tipo) && !!arquivo;
     const pronta = { ...resto, link: edicao.tipo === 'LINK' ? link.trim() : null, midiaUrl: ehMidia(edicao.tipo) && !anexoProprio ? midiaUrl.trim() : null, atalho: atalho || null,
-      ...(r067 ? { estado, envioAutomatico, finalidade: finalidade || null, pacoteCodigo: pacoteCodigo || null, estabelecimentoId: estabelecimentoId || null, arquivoId: anexoProprio ? arquivo!.id : null } : {}) };
+      ...(r073 ? { estado, envioAutomatico, finalidade: finalidade || null, pacoteCodigo: pacoteCodigo || null, estabelecimentoId: estabelecimentoId || null, arquivoId: anexoProprio ? arquivo!.id : null } : {}) };
     try { await chamar({ acao: 'salvar', pronta }); await carregar(); fechar(); setAviso('Mensagem pronta salva.'); }
     catch (e) { setErro(e instanceof Error ? e.message : 'Confira os campos.'); } finally { setOcupado(false); }
   }
   async function arquivar(p: Pronta) {
-    if (ocupado || !window.confirm(`${r067 ? 'Arquivar' : 'Remover'} “${p.titulo}”? Novos usos ficam bloqueados; conversas já enviadas não mudam.`)) return;
+    if (ocupado || !window.confirm(`${r073 ? 'Arquivar' : 'Remover'} “${p.titulo}”? Novos usos ficam bloqueados; conversas já enviadas não mudam.`)) return;
     setOcupado(true); setErro(''); setAviso('');
-    try { await chamar({ acao: 'arquivar', id: p.id, versao: p.versao }); await carregar(); focoPendente.current = { alvo: 'nova' }; setAviso(r067 ? 'Mensagem arquivada.' : 'Mensagem removida da biblioteca.'); }
+    try { await chamar({ acao: 'arquivar', id: p.id, versao: p.versao }); await carregar(); focoPendente.current = { alvo: 'nova' }; setAviso(r073 ? 'Mensagem arquivada.' : 'Mensagem removida da biblioteca.'); }
     catch (e) { setErro(e instanceof Error ? e.message : 'Não foi possível remover.'); } finally { setOcupado(false); }
   }
   async function publicar(p: Pronta, publicarAgora: boolean) {
@@ -241,8 +241,8 @@ export function GerenciarMensagensProntas({ pagina = false }: { pagina?: boolean
   const conteudo = <>
     {pagina ? <p>Textos, links, fotos, vídeos e PDFs que a equipe usa nas conversas. O Wall-e só envia sozinho o que estiver <strong>publicado</strong> e com <strong>envio automático autorizado</strong>; rascunhos nunca saem.</p>
       : <p>Textos, links, fotos e vídeos que o atendente escolhe, revisa e envia. Não são respostas da IA nem automações. Links individuais de fechamento não são digitados: vêm do fluxo de contratação do cliente.</p>}
-    {dados && !dados.recursos066 && <p className={styles.nota}>Fotos, vídeos e os atalhos de salgados, bolos, endereço e localização ficam disponíveis depois da atualização deste ambiente.</p>}
-    {dados && dados.recursos066 && !r067 && pagina && <p className={styles.nota}>PDF, envio de arquivos, rascunho e envio automático pelo Wall-e ficam disponíveis depois da atualização deste ambiente (migration 067).</p>}
+    {dados && !dados.recursos072 && <p className={styles.nota}>Fotos, vídeos e os atalhos de salgados, bolos, endereço e localização ficam disponíveis depois da atualização deste ambiente.</p>}
+    {dados && dados.recursos072 && !r073 && pagina && <p className={styles.nota}>PDF, envio de arquivos, rascunho e envio automático pelo Wall-e ficam disponíveis depois da atualização deste ambiente (migration 073).</p>}
     {erro && <p className={styles.erro} role="alert">{erro}</p>}
     {aviso && <p role="status">{aviso}</p>}
     {dados && !dados.podeGerenciar && <p>Só o representante autorizado cadastra mensagens prontas.</p>}
@@ -251,21 +251,21 @@ export function GerenciarMensagensProntas({ pagina = false }: { pagina?: boolean
       <label>Título<input ref={campoTitulo} required minLength={2} maxLength={80} value={edicao.titulo} onChange={e => setEdicao({ ...edicao, titulo: e.target.value })} /></label>
       <label>Categoria<input required minLength={2} maxLength={40} list={`${id}-categorias`} value={edicao.categoria} onChange={e => setEdicao({ ...edicao, categoria: e.target.value })} /></label>
       <datalist id={`${id}-categorias`}>{categorias(dados?.prontas ?? []).map(c => <option key={c} value={c} />)}</datalist>
-      <label>Tipo<select value={edicao.tipo} onChange={e => setEdicao({ ...edicao, tipo: e.target.value as TipoPronta, link: '', midiaUrl: '', arquivo: null })}>{TIPOS.map(t => { const off = (ehMidia(t) && !dados?.recursos066) || (t === 'DOCUMENTO' && !r067); return <option key={t} value={t} disabled={off}>{NOME_TIPO[t]}{off ? ' (indisponível neste ambiente)' : ''}</option>; })}</select></label>
-      {ehAnexo(edicao.tipo) && r067 && <div className={styles.campoArquivo}>
+      <label>Tipo<select value={edicao.tipo} onChange={e => setEdicao({ ...edicao, tipo: e.target.value as TipoPronta, link: '', midiaUrl: '', arquivo: null })}>{TIPOS.map(t => { const off = (ehMidia(t) && !dados?.recursos072) || (t === 'DOCUMENTO' && !r073); return <option key={t} value={t} disabled={off}>{NOME_TIPO[t]}{off ? ' (indisponível neste ambiente)' : ''}</option>; })}</select></label>
+      {ehAnexo(edicao.tipo) && r073 && <div className={styles.campoArquivo}>
         <label>{edicao.arquivo ? 'Trocar arquivo' : `Arquivo ${edicao.tipo === 'IMAGEM' ? 'da foto' : edicao.tipo === 'VIDEO' ? 'do vídeo' : 'PDF'}`}<input type="file" accept={ACEITA[edicao.tipo as TipoAnexo]} aria-busy={enviando || undefined} onChange={e => void enviarArquivo(e.target.files?.[0])} /></label>
         {enviando && <p aria-live="polite">Enviando arquivo…</p>}
         {edicao.arquivo && <p className={styles.anexo}><strong>{edicao.arquivo.nome}</strong> · {tamanho(edicao.arquivo.tamanho)} · <a href={edicao.arquivo.caminho} target="_blank" rel="noopener noreferrer">conferir em nova aba</a></p>}
       </div>}
-      {ehMidia(edicao.tipo) && !edicao.arquivo && <label>{r067 ? 'Ou link ' : 'Link '}{edicao.tipo === 'IMAGEM' ? 'da foto' : 'do vídeo'} (https público)<input type="url" required={!r067} inputMode="url" placeholder="https://" value={edicao.midiaUrl} aria-describedby={`${id}-requisito`} onChange={e => setEdicao({ ...edicao, midiaUrl: e.target.value })} /></label>}
+      {ehMidia(edicao.tipo) && !edicao.arquivo && <label>{r073 ? 'Ou link ' : 'Link '}{edicao.tipo === 'IMAGEM' ? 'da foto' : 'do vídeo'} (https público)<input type="url" required={!r073} inputMode="url" placeholder="https://" value={edicao.midiaUrl} aria-describedby={`${id}-requisito`} onChange={e => setEdicao({ ...edicao, midiaUrl: e.target.value })} /></label>}
       {ehMidia(edicao.tipo) && <p id={`${id}-requisito`}>{REQUISITO_MIDIA[edicao.tipo as TipoMidia]} Use só imagens e vídeos da própria empresa.</p>}
       {edicao.tipo === 'DOCUMENTO' && <p>PDF até 16 MB, enviado aqui. O cliente recebe o arquivo com o nome mostrado acima.</p>}
       <label>{ehAnexo(edicao.tipo) ? `Legenda (até ${LIMITE_LEGENDA} caracteres)` : 'Texto'}<textarea required maxLength={ehAnexo(edicao.tipo) ? LIMITE_LEGENDA : 4000} value={edicao.texto} onChange={e => setEdicao({ ...edicao, texto: e.target.value })} /></label>
       {edicao.tipo === 'LINK' && <label>Link (https)<input type="url" required inputMode="url" placeholder="https://" value={edicao.link} onChange={e => setEdicao({ ...edicao, link: e.target.value })} /></label>}
       {edicao.tipo === 'LINK_FECHAMENTO_INDIVIDUAL' && <p>O link é preenchido na prévia só quando o telefone da conversa corresponde a um único cliente desta empresa, com um único contrato aguardando a assinatura dele.</p>}
-      <label>Atalho<select value={edicao.atalho} onChange={e => setEdicao({ ...edicao, atalho: e.target.value as Atalho | '' })}><option value="">Nenhum</option>{ATALHOS.map(a => <option key={a} value={a} disabled={ATALHOS_066.includes(a) && !dados?.recursos066}>{NOME_ATALHO[a]}{ATALHOS_066.includes(a) && !dados?.recursos066 ? ' (indisponível neste ambiente)' : ''}</option>)}</select></label>
+      <label>Atalho<select value={edicao.atalho} onChange={e => setEdicao({ ...edicao, atalho: e.target.value as Atalho | '' })}><option value="">Nenhum</option>{ATALHOS.map(a => <option key={a} value={a} disabled={ATALHOS_072.includes(a) && !dados?.recursos072}>{NOME_ATALHO[a]}{ATALHOS_072.includes(a) && !dados?.recursos072 ? ' (indisponível neste ambiente)' : ''}</option>)}</select></label>
       {edicao.atalho === 'LOCALIZACAO' && !ehMidia(edicao.tipo) && <p>Localização: use o tipo Link com o endereço do mapa (https), ou Texto com o endereço completo.</p>}
-      {r067 && <fieldset className={styles.grupoWallE}><legend>Uso pelo Wall-e</legend>
+      {r073 && <fieldset className={styles.grupoWallE}><legend>Uso pelo Wall-e</legend>
         <label>Finalidade<select value={edicao.finalidade} onChange={e => setEdicao({ ...edicao, finalidade: e.target.value as Finalidade | '', envioAutomatico: e.target.value ? edicao.envioAutomatico : false })}><option value="">Nenhuma (só a equipe usa)</option>{FINALIDADES.map(f => <option key={f} value={f}>{NOME_FINALIDADE[f]}</option>)}</select></label>
         <label className={styles.opcao}><input type="checkbox" disabled={!edicao.finalidade || edicao.tipo === 'LINK_FECHAMENTO_INDIVIDUAL'} checked={edicao.envioAutomatico} onChange={e => setEdicao({ ...edicao, envioAutomatico: e.target.checked })} />Wall-e pode enviar automaticamente</label>
         <p className={styles.nota}>Só vale quando a mensagem está publicada. Sem esta marcação o Wall-e nunca envia este conteúdo.</p>
@@ -280,10 +280,10 @@ export function GerenciarMensagensProntas({ pagina = false }: { pagina?: boolean
       <label>Estado<select value={filtroEstado} onChange={e => setFiltroEstado(e.target.value as EstadoPronta | '')}><option value="">Todos</option>{(['PUBLICADA', 'RASCUNHO', 'ARQUIVADA'] as const).map(s => <option key={s} value={s}>{NOME_ESTADO_PRONTA[s]}</option>)}</select></label>
     </div>}
     {dados && <ul className={styles.listaProntas} data-pagina={pagina || undefined}>{lista.map(p => { const estado = p.estado ?? 'PUBLICADA'; return <li key={p.id}>
-      <span className={styles.itemPronta}><strong>{p.titulo}</strong><span>{p.categoria} · {NOME_TIPO[p.tipo]}{p.atalho ? ' · atalho ' + NOME_ATALHO[p.atalho] : ''}{r067 ? ` · ${NOME_ESTADO_PRONTA[estado]} · versão ${p.versao}` : ''}{p.finalidade ? ` · ${NOME_FINALIDADE[p.finalidade]}` : ''}{p.envio_automatico ? ' · Wall-e envia sozinho' : ''}{p.arquivo ? ` · ${p.arquivo.nome}` : ''}</span></span>
+      <span className={styles.itemPronta}><strong>{p.titulo}</strong><span>{p.categoria} · {NOME_TIPO[p.tipo]}{p.atalho ? ' · atalho ' + NOME_ATALHO[p.atalho] : ''}{r073 ? ` · ${NOME_ESTADO_PRONTA[estado]} · versão ${p.versao}` : ''}{p.finalidade ? ` · ${NOME_FINALIDADE[p.finalidade]}` : ''}{p.envio_automatico ? ' · Wall-e envia sozinho' : ''}{p.arquivo ? ` · ${p.arquivo.nome}` : ''}</span></span>
       {dados.podeGerenciar && estado !== 'ARQUIVADA' && <span className={styles.acoes}><button ref={el => { if (el) botoesEditar.current.set(p.id, el); else botoesEditar.current.delete(p.id); }} type="button" onClick={() => editar(p)}>Editar<span className={styles.oculto}> {p.titulo}</span></button>
-        {r067 && <button type="button" onClick={() => void publicar(p, estado === 'RASCUNHO')}>{estado === 'RASCUNHO' ? 'Publicar' : 'Voltar para rascunho'}<span className={styles.oculto}> {p.titulo}</span></button>}
-        <button type="button" onClick={() => void arquivar(p)}>{r067 ? 'Arquivar' : 'Remover'}<span className={styles.oculto}> {p.titulo}</span></button></span>}
+        {r073 && <button type="button" onClick={() => void publicar(p, estado === 'RASCUNHO')}>{estado === 'RASCUNHO' ? 'Publicar' : 'Voltar para rascunho'}<span className={styles.oculto}> {p.titulo}</span></button>}
+        <button type="button" onClick={() => void arquivar(p)}>{r073 ? 'Arquivar' : 'Remover'}<span className={styles.oculto}> {p.titulo}</span></button></span>}
     </li>; })}</ul>}
     {dados && !lista.length && <p>{dados.prontas.length ? 'Nenhuma mensagem com esse filtro.' : 'Nenhuma mensagem pronta cadastrada.'}</p>}
   </>;

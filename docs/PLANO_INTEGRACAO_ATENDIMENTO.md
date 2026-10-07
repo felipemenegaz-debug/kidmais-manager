@@ -11,7 +11,7 @@
 | `origin/feat/painel-desenvolvedor-20261004` (outra sessão) | `ad6b1b9`, de 18:51. Passou por `2b6702a` → `660c216` → `ad6b1b9` só nesta tarde | 063 `painel_desenvolvedor` |
 | `codex/painel-multi-20261004` (local, outra sessão) | `c0158d4` | 063 |
 | `feat/painel-desenvolvedor-20261004` (local, worktree da outra sessão) | `ad6b1b9` (igual ao remoto) | 063 |
-| Candidata `whatsapp/atendimento-ia-v1` (local) | código `9145e1d` + docs; remoto `bdb1e75` | 060, 064, 065 |
+| Candidata `whatsapp/atendimento-ia-v1` (local) | código `9145e1d` + docs; remoto `bdb1e75` | 060, 070, 071 |
 
 **Branches não são bancos.** A tabela descreve os arquivos de cada branch. Ela não demonstra o que está aplicado em banco algum. O inventário não tem tabela de controle (`appliedState: unknown`).
 
@@ -53,12 +53,12 @@ Resultado da simulação com o painel `ad6b1b9` (`.local-ux/coordenacao-painel/s
 
    Conferência: `mostrarSenha` aparece 3 vezes, `AvisoContexto` 2 vezes e não sobra nenhum marcador de conflito.
 2. **`scripts/production/check-migrations.mjs` — união das listas, em ordem numérica:**
-   - `approvedFiles`: … 062, **063** (painel), **064**, **065**; a 060 entra entre 059 e 061;
-   - `checkFiles`: a 063 com o `precheck` e o `postcheck` do painel; 060, 064 e 065 com os `postcheck` do atendimento;
-   - `requiresExplicitAuthorization`: `'055a'` … `'065'`, incluindo 060, 063, 064 e 065;
-   - `pending`: `060`, `063`, `064` e `065` como `_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION`. É um texto do inventário; não afirma nada sobre o banco.
+   - `approvedFiles`: … 062, **063** (painel), **070**, **071**; a 060 entra entre 059 e 061;
+   - `checkFiles`: a 063 com o `precheck` e o `postcheck` do painel; 060, 070 e 071 com os `postcheck` do atendimento;
+   - `requiresExplicitAuthorization`: `'055a'` … `'071'`, incluindo 060, 063, 070 e 071;
+   - `pending`: `060`, `063`, `070` e `071` como `_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION`. É um texto do inventário; não afirma nada sobre o banco.
 3. **`scripts/production/production.test.mjs` — as mesmas uniões:**
-   - `latest` = `20261004_065_whatsapp_nome_perfil.sql`;
+   - `latest` = `20261007_071_whatsapp_nome_perfil.sql`;
    - as listas aprovadas e de autorização com as quatro migrations;
    - as asserções de pendência das quatro.
 
@@ -82,12 +82,12 @@ A ordem entre painel e atendimento é indiferente para o código: tabelas indepe
 | I0 | `git fetch`, `merge-tree` e esta simulação contra os refs do momento | local, leitura | não precisa |
 | I1 | Mescla de verificação numa branch local **descartável** (seção 6.1); a branch da PR #80 só recebe `origin/staging`, e só depois que o painel estiver nele | local | Felipe (é a mescla) |
 | I2 | Gate estático completo (unitários, lint, `tsc`, build) + `production.test` + `check-migrations` | local | não precisa |
-| I3 | **PostgreSQL descartável**: 060, painel-063, 064, 065, concorrência + completa. **Justificado aqui**: é a primeira vez que 063, 064 e 065 coexistem, e entram os testes novos de empresa ativa × piloto | local | Felipe (banco) |
+| I3 | **PostgreSQL descartável**: 060, painel-063, 070, 071, concorrência + completa. **Justificado aqui**: é a primeira vez que 063, 070 e 071 coexistem, e entram os testes novos de empresa ativa × piloto | local | Felipe (banco) |
 | I4 | Navegador curto: login (Mostrar senha + AvisoContexto), troca de empresa ativa, Atendimento (identificação, "Voltar", mensagens prontas) e painel; zero saídas | local | Felipe (banco) |
 | I5 | Push da candidata e atualização da descrição da PR #80 (desatualizada); CI | GitHub | Felipe |
 | I6 | Merge em `staging` com revalidação de HEAD, base, CI e Render (branch e auto-deploy) | GitHub/Render | Felipe |
 | I7 | **E2a** — leitura do estado das migrations no banco de staging (`-SomenteEstado`), datada | banco de staging, só leitura | Felipe |
-| I8 | E2b — backup e migrations 060/064/065 (a 063 segue o plano do painel), cada uma com postcheck | banco de staging | Felipe |
+| I8 | E2b — backup e migrations 060/070/071 (a 063 segue o plano do painel), cada uma com postcheck | banco de staging | Felipe |
 | I9 | Gupshup (E0, E3…) só depois das três condições: autenticação do webhook (chamado #277630), receptor exclusivo e OTP preservado | Gupshup/Render | Felipe |
 
 Produção: etapa e autorização próprias, depois da homologação em staging. Estado não verificado.
@@ -114,7 +114,7 @@ O painel **ainda não está em `staging`**. Mesclar o painel na branch da PR #80
 
 **Por que importa:** com a 063 aplicada, a sessão passa a ter `id` e `empresa_ativa_id` (`consultarSessao` do painel), e o `provarTenant` do painel recusa um pedido explícito de outra empresa (`TENANT_NAO_COMPROVADO`, "A sessão administrativa não comprova a empresa autorizada."). O Atendimento sempre pede `WHATSAPP_ATENDIMENTO_EMPRESA_ID`. **Sem a 063** a sessão não tem o campo e nada muda.
 
-Suíte PostgreSQL nova `lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts` (seleção: `descartavel: "063"`; aplica a 064 sobre o modelo):
+Suíte PostgreSQL nova `lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts` (seleção: `descartavel: "063"`; aplica a 070 sobre o modelo):
 
 | # | Cenário | Esperado |
 | --- | --- | --- |
@@ -132,26 +132,26 @@ Suíte PostgreSQL nova `lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts`
 
 **Implementado na candidata em `ba9f8c4`**, com testes (unitários, serviço, biblioteca e tela). Textos e procedimento em [VALIDACAO_INTEGRACAO.md](VALIDACAO_INTEGRACAO.md).
 
-### 6.3 Coexistência das migrations 060/063/064/065
+### 6.3 Coexistência das migrations 060/063/070/071
 
 Hoje nenhuma suíte aplica as quatro juntas:
-- as do atendimento rodam sobre `atual` e aplicam 060, 064 e 065 por conta própria;
+- as do atendimento rodam sobre `atual` e aplicam 060, 070 e 071 por conta própria;
 - a do painel roda sobre o modelo `063`, que na árvore mesclada passa a conter a 060, porque o modelo segue o inventário.
 
-Suíte nova `lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts`:
+Suíte nova `lib/whatsapp/atendimento/coexistencia-060-071.postgres.test.ts`:
 
 | # | Cenário | Esperado |
 | --- | --- | --- |
-| K1 | Painel primeiro: modelo `063` (055…063, com a 060) → 064 → 065 | Os quatro postchecks oficiais (060, 063, 064, 065) passam no fim |
-| K2 | Atendimento primeiro: modelo `062` (com a 060) → 064 → 065 → precheck + 063 + postcheck | Precheck da 063 ok com 064/065 presentes; os quatro postchecks passam |
-| K3 | Rollback cruzado: 065 down → 064 down (com as variáveis de descarte quando houver dados) | O postcheck da 063 continua ok |
-| K3b | Rollback cruzado: 063 down | 060/064/065 intactas (postchecks); depois tudo reaplica |
+| K1 | Painel primeiro: modelo `063` (055…063, com a 060) → 070 → 071 | Os quatro postchecks oficiais (060, 063, 070, 071) passam no fim |
+| K2 | Atendimento primeiro: modelo `062` (com a 060) → 070 → 071 → precheck + 063 + postcheck | Precheck da 063 ok com 070/071 presentes; os quatro postchecks passam |
+| K3 | Rollback cruzado: 071 down → 070 down (com as variáveis de descarte quando houver dados) | O postcheck da 063 continua ok |
+| K3b | Rollback cruzado: 063 down | 060/070/071 intactas (postchecks); depois tudo reaplica |
 | K4 | Dados | Gravações nas tabelas de cada lado não interferem: um convite do painel e uma conversa do atendimento na mesma empresa |
 
 **Execução PostgreSQL completa na árvore mesclada (equivalente à O2b), também justificada:**
 - `painel-063` roda pela primeira vez sobre um modelo com a 060;
 - `hg8-tenant` e `tenant-festa` rodam no estado `063`;
-- as suítes do atendimento (060, 064, 065, concorrência);
+- as suítes do atendimento (060, 070, 071, concorrência);
 - as duas suítes novas.
 
 ### 6.4 Gate completo na branch de verificação

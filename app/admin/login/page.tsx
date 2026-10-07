@@ -6,17 +6,15 @@ import AvisoContexto from '@/components/admin/AvisoContexto';
 /** Retorno após o login: só caminhos internos do Admin, do perfil ou do painel do desenvolvedor. */
 function destinoSeguro() {
     const voltar = new URLSearchParams(window.location.search).get('voltar') ?? '';
-    return /^\/(admin|desenvolvedor)(\/[A-Za-z0-9_\-/]*)?$/.test(voltar) && !voltar.includes('//') && !voltar.startsWith('/admin/login') ? voltar : '/admin/contratos';
+    return /^\/(admin|desenvolvedor)(\/[A-Za-z0-9_\-/]*)?$/.test(voltar) && !voltar.includes('//') && !voltar.startsWith('/admin/login') ? voltar : '/admin/dashboard';
 }
 export default function LoginAdmin() {
     const router = useRouter();
-    const [error, setError] = useState(''), [busy, setBusy] = useState(false);
-    // Senha oculta por padrão; o botão só alterna a exibição (type="button": não envia o formulário).
     const [mostrarSenha, setMostrarSenha] = useState(false);
+    const [error, setError] = useState(''), [busy, setBusy] = useState(false);
     return <main className={`${styles.page} ${styles.login}`}><h1>Kidmais Manager</h1><h2>Acesso administrativo</h2><AvisoContexto />
  <form onSubmit={async (event) => {
             event.preventDefault();
-            setMostrarSenha(false);
             setBusy(true);
             setError('');
             const data = new FormData(event.currentTarget);
@@ -40,12 +38,8 @@ export default function LoginAdmin() {
             }
         }}>
  <label style={{ display: 'block', marginBottom: 16 }}>Email<input name="email" type="email" autoComplete="username" required style={{ display: 'block', width: '100%', padding: 10 }}/></label>
- <div style={{ marginBottom: 16 }}>
-  <label htmlFor="senha-admin" style={{ display: 'block' }}>Senha</label>
-  <input id="senha-admin" name="senha" type={mostrarSenha ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} required style={{ display: 'block', width: '100%', padding: 10 }}/>
-  <button type="button" aria-controls="senha-admin" onClick={() => setMostrarSenha(v => !v)} style={{ marginTop: 8 }}>{mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}</button>
- </div>
+ <label htmlFor="senha-login">Senha</label><div style={{ display: 'flex', gap: 8, marginBottom: 16 }}><input id="senha-login" name="senha" type={mostrarSenha ? 'text' : 'password'} autoComplete="current-password" required style={{ flex: 1, minWidth: 0, padding: 10 }}/><button type="button" aria-controls="senha-login" aria-pressed={mostrarSenha} aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setMostrarSenha(!mostrarSenha)} style={{ padding: '6px 10px', fontSize: 12 }}>{mostrarSenha ? 'Ocultar' : 'Mostrar'}</button></div>
  <button disabled={busy} type="submit">{busy ? 'Entrando…' : 'Entrar'}</button><p role="alert">{error}</p></form>
  <p><a href="/acesso/recuperar">Esqueci minha senha</a></p>
- <p>Contas são criadas pelo operador autorizado ou por convite. Não há cadastro público.</p></main>;
+ <p>Novo por aqui? <a href="/planos">Conheça o plano e crie a conta da sua empresa</a>. Pessoas da equipe entram por convite.</p></main>;
 }

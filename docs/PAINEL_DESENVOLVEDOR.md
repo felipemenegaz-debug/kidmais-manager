@@ -31,9 +31,13 @@ Guarda única `exigirDesenvolvedor` (sessão válida + concessão ativa + identi
 | `/admin/perfil` | Troca da própria senha (todo usuário autenticado). |
 | `/acesso/convite`, `/acesso/recuperar`, `/acesso/redefinir` | Públicas: aceitar convite, pedir recuperação (resposta neutra), definir nova senha. |
 
+## Checklist de implantação e alertas (07/10/2026)
+
+Ver [PAINEL_ALERTAS_IMPLANTACAO_20261007.md](PAINEL_ALERTAS_IMPLANTACAO_20261007.md).
+
 ## Modelo de dados — migration 063 (com rollback, pre/postcheck e inventário)
 
-1. `plataforma_desenvolvedores(usuario_id PK, concedido_em, concedido_por, motivo, revogado_em, revogado_por)` — sem DELETE.
+1. `plataforma_desenvolvedores(id PK, usuario_id, concedido_em, concedido_por, motivo, revogado_em, revogado_por, motivo_revogacao)` — no máximo uma concessão ativa por usuário (índice parcial `kidmais_063_dev_ativo_uk`); sem DELETE; nova concessão = nova linha. Concessão e revogação só por `node scripts/admin-provision.cjs desenvolvedor` (auditadas, `origem = CLI_PROVISIONAMENTO`).
 2. `plataforma_interessadas(id, nome, nome_empresarial, documento_fiscal (só dígitos, CPF/CNPJ), responsavel_nome, email, telefone, status NOVA|EM_CONTATO|PROPOSTA|CONVERTIDA|DESCARTADA, observacoes, empresa_id, criado_por, criado_em, atualizado_em, revisao)` — únicos parciais por documento e por e-mail entre as não descartadas; conversão só por provisionamento.
 3. `plataforma_empresas_cadastro(empresa_id PK, nome_empresarial, documento_fiscal, responsavel_nome, email, telefone, observacoes, interessada_id, implantacao AGUARDANDO_PRIMEIRO_ACESSO|EM_CONFIGURACAO|CONCLUIDA, ...)` — dados comerciais fora de `empresas` (cujo guard fica intacto, exceto o item 6).
 4. `convites_acesso(id, empresa_id, email, papel, token_hash UNIQUE, status PENDENTE|ACEITO|CANCELADO, expira_em, envios, ultimo_envio_em, criado_por, aceito_em, aceito_usuario_id, cancelado_em, cancelado_por)` — um pendente por (empresa, e-mail); "expirado" é derivado de `expira_em`.
@@ -126,7 +130,7 @@ Links de convite e recuperação usam `ADMIN_AUTH_ORIGIN` e levam o token no fra
 
 **Defeitos achados e corrigidos na rodada anterior.** (a) A comparação de relógios diferentes recebeu uma tolerância provisória; ela foi substituída pela comparação no relógio PostgreSQL, mantendo cinco minutos e recusando futuro. (b) Senha errada no diálogo de reautenticação levava ao login (401 tratado como sessão encerrada no cliente) → o diálogo mostra "Senha incorreta" e a sessão segue (E2E anterior). (c) Custo do hash antes do limite na redefinição pública, no aceite de convite e na troca de senha → scrypt só depois do limite e de token/senha válidos (testado).
 
-**Limitações conhecidas.** D1 pendente (sem validação de entrega real). **Perfil ausente (limitação de implantação):** a contratante recém-provisionada não ganha automaticamente um Perfil/unidade; a tela Perfil da empresa responde "O perfil desta empresa ainda não está disponível" (409) em vez de usar o de outra empresa. Criar o Perfil de uma contratante nova continua fora desta PR e deve entrar no roteiro de implantação. O módulo Festas respondeu 503 no E2E anterior (trava de ambiente pré-existente, sem relação com esta PR). Evidências da seleção e plano concreto de staging em `docs/HOMOLOGACAO_PAINEL_MULTI_EMPRESA.md`.
+**Limitações conhecidas.** D1 pendente (sem validação de entrega real). **Perfil ausente — resolvido em 05/10/2026** (ver [PAINEL_DESENVOLVEDOR_CONCLUSAO_20261005.md](PAINEL_DESENVOLVEDOR_CONCLUSAO_20261005.md)): a contratante recém-provisionada continua sem Perfil automático, mas a própria Gestão da empresa cria a estrutura mínima em Configurações → Perfil da empresa; a ficha do painel mostra as pendências de implantação e a conclusão é validada no servidor. Em 06/10/2026 (revisão Astra) a Gestão passou a poder assumir a administração de um Perfil existente sem administrador elegível (Configurações → Perfil da empresa → "Assumir a administração do perfil", também para quem já tem só a consulta), e a saída da sessão ganhou prazo, resultado explícito e aviso verdadeiro quando o servidor não confirma (§10 do mesmo documento). O módulo Festas respondeu 503 no E2E anterior (trava de ambiente pré-existente, sem relação com esta PR). Evidências da seleção e plano concreto de staging em `docs/HOMOLOGACAO_PAINEL_MULTI_EMPRESA.md`.
 
 ## Roteiro de homologação (staging, após autorização da 063 e do deploy)
 

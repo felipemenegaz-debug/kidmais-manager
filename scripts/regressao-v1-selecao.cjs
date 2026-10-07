@@ -56,6 +56,12 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/migration-054.postgres.test.ts": { descartavel: "053", alvo054: true },
   "lib/financeiro/baixa.postgres.test.ts": { descartavel: "atual" },
   "lib/financeiro/financeiro.postgres.test.ts": { descartavel: "atual" },
+  "lib/pagamentos/pix/pix.postgres.test.ts": { descartavel: "atual" },
+  "lib/assinatura/assinatura.postgres.test.ts": { descartavel: "atual" },
+  "lib/assinatura/cobranca-068.postgres.test.ts": { descartavel: "atual" },
+  // E8: cobrança Asaas (sandbox) com provedor falso; aplica 067 + 068 dentro da suíte.
+  "lib/assinatura/cobranca-e8.postgres.test.ts": { descartavel: "atual" },
+  "lib/assinatura/contratacao-e8.postgres.test.ts": { descartavel: "atual" },
   // Também depois da 061 e da 062: módulo Festa, formalização e agenda nativos (código novo em cada etapa).
   "lib/festas/tenant-festa.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "063"] },
   "lib/ia-persistencia/migration-055.postgres.test.ts": { descartavel: "atual" },
@@ -64,14 +70,14 @@ const ESTADO_POSTGRES = {
   "lib/inteligencia/inteligencia.postgres.test.ts": { descartavel: "atual" },
   "lib/operacional/migration-059.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/migration-060.postgres.test.ts": { descartavel: "atual" },
-  // 064 e concorrência do encerrar: cada suíte aplica a 060 (e a 064) sobre o modelo atual, como a da 060.
-  "lib/whatsapp/atendimento/migration-064.postgres.test.ts": { descartavel: "atual" },
+  // 070 e concorrência do encerrar: cada suíte aplica a 060 (e a 070) sobre o modelo atual, como a da 060.
+  "lib/whatsapp/atendimento/migration-070.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts": { descartavel: "atual" },
-  // 065 (nome de perfil) e identificação do contato: aplica a 060 e a 065 sobre o modelo atual; independe da 064.
-  "lib/whatsapp/atendimento/migration-065.postgres.test.ts": { descartavel: "atual" },
-  // 066 (fotos/vídeos e atalhos novos): aplica a 060 e a 064 sobre o modelo atual; independe da 065.
-  "lib/whatsapp/atendimento/migration-066.postgres.test.ts": { descartavel: "atual" },
-  "lib/whatsapp/atendimento/migration-067.postgres.test.ts": { descartavel: "atual" },
+  // 071 (nome de perfil) e identificação do contato: aplica a 060 e a 071 sobre o modelo atual; independe da 070.
+  "lib/whatsapp/atendimento/migration-071.postgres.test.ts": { descartavel: "atual" },
+  // 072 (fotos/vídeos e atalhos novos): aplica a 060 e a 070 sobre o modelo atual; independe da 071.
+  "lib/whatsapp/atendimento/migration-072.postgres.test.ts": { descartavel: "atual" },
+  "lib/whatsapp/atendimento/migration-073.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts": { descartavel: "063" },
   "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062"] },
@@ -87,11 +93,15 @@ const ESTADO_POSTGRES = {
   "lib/saas/hg8-tenant.postgres.test.ts": { descartavel: "atual", tambem: ["063"] },
   // Painel do desenvolvedor (063): concessão, interessadas, provisionamento, convites, vínculos, suspensão, senhas.
   "lib/desenvolvedor/painel-063.postgres.test.ts": { descartavel: "063" },
-  // Integração atendimento × painel: empresa ativa × piloto e coexistência 060/063/064/065 (modelo 063, com a 060).
+  // Painel comercial (E5): 063 + 067 + 068 aplicadas pela própria suíte.
+  "lib/desenvolvedor/comercial.postgres.test.ts": { descartavel: "063" },
+  // Cadastro público (E6): 063 + 067 + 068 + 069 aplicadas pela própria suíte.
+  "lib/cadastro/cadastro-069.postgres.test.ts": { descartavel: "063" },
+  // Integração atendimento × painel: empresa ativa × piloto e coexistência 060/063/070/071 (modelo 063, com a 060).
   "lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts": { descartavel: "063" },
-  "lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts": { descartavel: "063" },
-  // Coexistência da 066 com 060/063/064/065: as duas ordens e rollback cruzado (a 064 não sai com a 066 presente).
-  "lib/whatsapp/atendimento/coexistencia-066.postgres.test.ts": { descartavel: "063" },
+  "lib/whatsapp/atendimento/coexistencia-060-071.postgres.test.ts": { descartavel: "063" },
+  // Coexistência da 072 com 060/063/070/071: as duas ordens e rollback cruzado (a 070 não sai com a 072 presente).
+  "lib/whatsapp/atendimento/coexistencia-072.postgres.test.ts": { descartavel: "063" },
 };
 
 function estadoDaSuite(raiz, arquivo) {

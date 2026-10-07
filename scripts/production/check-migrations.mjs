@@ -73,17 +73,22 @@ const approvedFiles = [
   '20261002_061_contratos_importados_integracao.sql',
   '20261002_062_agenda_empresa_unidade.sql',
   '20261004_063_painel_desenvolvedor.sql',
-  '20261004_064_whatsapp_mensagens_prontas.sql',
-  '20261004_065_whatsapp_nome_perfil.sql',
-  '20261005_066_whatsapp_prontas_midia.sql',
-  '20261006_067_wall_e_atendimento.sql',
+  '20261006_064_reimportacao_apos_cancelamento.sql',
+  '20261006_066_pix_recebimento_empresa.sql',
+  '20261006_067_modelo_comercial_empresa.sql',
+  '20261007_068_cobranca_assinatura.sql',
+  '20261007_069_cadastro_publico.sql',
+  '20261007_070_whatsapp_mensagens_prontas.sql',
+  '20261007_071_whatsapp_nome_perfil.sql',
+  '20261007_072_whatsapp_prontas_midia.sql',
+  '20261007_073_wall_e_atendimento.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,
 // except these explicit, reviewed shapes (anything else falls back to the default and fails closed):
 // - 049–051 carry their prechecks inline (DO $$ ... RAISE) and have no external check files;
 // - 052 names its checks with the "financeiro" suffix;
 // - 054 needs its immediate backfill between precheck and postcheck;
-// - 055a–d, 058, 059, 060, 064, 065, 066 and 067 carry the precheck inline and have an external postcheck.
+// - 055a–d, 058, 059, 060, 070, 071, 072 and 073 (WhatsApp atendimento; renumbered from 064–067 to avoid staging's 064/066/067) carry the precheck inline and have an external postcheck.
 const checkFiles = {
   '049': [], '050': [], '051': [],
   '052': ['20260927_052_financeiro_precheck.sql', '20260927_052_financeiro_postcheck.sql'],
@@ -93,12 +98,12 @@ const checkFiles = {
   '058': ['20260929_058_postcheck.sql'],
   '059': ['20261001_059_postcheck.sql'],
   '060': ['20261001_060_postcheck.sql'],
-  '064': ['20261004_064_postcheck.sql'],
-  '065': ['20261004_065_postcheck.sql'],
-  '066': ['20261005_066_postcheck.sql'],
-  '067': ['20261006_067_postcheck.sql'],
+  '070': ['20261007_070_postcheck.sql'],
+  '071': ['20261007_071_postcheck.sql'],
+  '072': ['20261007_072_postcheck.sql'],
+  '073': ['20261007_073_postcheck.sql'],
 };
-const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067'];
+const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '066', '067', '068', '069', '070', '071', '072', '073'];
 const idLabel = id => /^\d+$/.test(id) ? String(Number(id)) : id.replace(/^0+/, '');
 const requiredChecks = file => {
   const id = file.split('_')[1];
@@ -135,9 +140,14 @@ function inspectInventory(entries, hasCheck) {
   r.pending.push('062_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('063_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('064_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
-  r.pending.push('065_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('066_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('067_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('068_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('069_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('070_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('071_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('072_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  r.pending.push('073_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   return r;
 }
 async function check(env, options = {}) {

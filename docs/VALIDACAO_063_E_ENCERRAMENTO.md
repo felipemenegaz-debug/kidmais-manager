@@ -1,6 +1,6 @@
 # Validação PostgreSQL — 063 (mensagens prontas) e concorrência do Encerrar
 
-> **Renumeração (04/10/2026, commit `090e7df`):** a migration de mensagens prontas citada aqui como **063** passou a ser a **064** (`20261004_064_whatsapp_mensagens_prontas.sql`, rollback e checks `064`, variável `kidmais.rollback_064_descartar_prontas`, suíte `migration-064.postgres.test.ts`). A 063 ficou com a candidata `feat/painel-desenvolvedor-20261004`. O conteúdo da migration não mudou; os resultados abaixo valem para o HEAD indicado e citam o nome da época. Ver [IDENTIFICACAO_CONTATO_ATENDIMENTO.md](IDENTIFICACAO_CONTATO_ATENDIMENTO.md), "Numeração".
+> **Renumeração (04/10/2026, commit `090e7df`):** a migration de mensagens prontas citada aqui como **063** passou a ser a **070** (`20261007_070_whatsapp_mensagens_prontas.sql`, rollback e checks `070`, variável `kidmais.rollback_070_descartar_prontas`, suíte `migration-070.postgres.test.ts`). A 063 ficou com a candidata `feat/painel-desenvolvedor-20261004`. O conteúdo da migration não mudou; os resultados abaixo valem para o HEAD indicado e citam o nome da época. Ver [IDENTIFICACAO_CONTATO_ATENDIMENTO.md](IDENTIFICACAO_CONTATO_ATENDIMENTO.md), "Numeração".
 
 **Situação:** EXECUTADA em 04/10/2026 no HEAD `ba6d47c`, com autorização explícita do Felipe para O1, O2a, O2b e O4 no alvo `127.0.0.1:55500` (docs/OPERACAO_AGENTES.md). Resultado: **PASS** (ver "Resultado"). Nenhuma operação em staging, produção ou no banco local real `kidmais_manager`. A demonstração em 55498 não foi encerrada nem tocada.
 
@@ -132,4 +132,4 @@ Controle: os mesmos casos contra o O4 anterior (sem a verificação de ancestrai
 | `protegidos-antes.txt` | `414d26e6a70a6dd1a0eeeafdfaab551331051e6b54b19f795d2869b07cd2d30a` |
 | `protegidos-depois.txt` | `529144de64e8992a830bd9a983504add15215bf3cd2f0dd7b586bfa175079f0f` |
 
-**Fora desta autorização:** push, merge, staging, produção, deploy e ativação. Esta rodada aplicou a 063 (hoje 064) só neste cluster descartável, já removido. O estado dos bancos de staging e de produção **não foi verificado**.
+**Fora desta autorização:** push, merge, staging, produção, deploy e ativação. Esta rodada aplicou a 063 (hoje 070) só neste cluster descartável, já removido. O estado dos bancos de staging e de produção **não foi verificado**.

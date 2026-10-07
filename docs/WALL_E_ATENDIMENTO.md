@@ -96,7 +96,7 @@ webhook → fila (060) → worker ──► porta do Wall-e (montada no domínio
                                    1. entender: modelo (INTERPRETAR_CONVERSA, JSON estrito) ou regras
                                       → revalidação sem modelo (trecho literal, data real, catálogos fechados)
                                       + sinais da triagem do JEV (sem modelo), entregues pela composição
-                                   2. memória da conversa (067: conversas.contexto) com correções
+                                   2. memória da conversa (073: conversas.contexto) com correções
                                    3. resolver por intenção com fontes oficiais lidas na hora (só leitura)
                                    4. compor: texto + anexos autorizados, fonte de cada parte; decide responder,
                                       perguntar o que falta ou passar para a equipe (o mais restritivo vence)
@@ -108,7 +108,7 @@ envio ──► confere de novo: conversa, janela, configuração, material aind
 Arquivos principais: `lib/whatsapp/atendimento/walle/` (tipos, entendimento, contexto, contrato-modelo, resolver,
 fontes-postgres, porta, resumo, sugestao), `worker.ts`, `prontas-servico.ts`, `arquivos.ts`, `arquivos-publico.ts`,
 rotas `app/api/admin/atendimento/arquivos`, `app/api/publico/atendimento/arquivos/[arquivoId]/[token]/[nome]`,
-composição `app/api/admin/inteligencia/whatsapp/modelo.ts`, migration `20261006_067_wall_e_atendimento.sql`.
+composição `app/api/admin/inteligencia/whatsapp/modelo.ts`, migration `20261007_073_wall_e_atendimento.sql`.
 
 Segurança: empresa e ambiente vêm do servidor (empresa piloto do receptor; sessão comprovada nas telas); todas as
 leituras filtram por empresa; texto do cliente é dado (nunca muda permissão, fonte ou o que pode ser enviado); o
@@ -432,7 +432,7 @@ reavaliada com a régua v4 a partir das linhas gravadas, sem chamada nova (`r3-h
 | Chamadas (todas com sucesso) | 77 | 69 | 66 | 67 |
 | Tokens entrada + saída | 64.862 + 7.317 | 74.010 + 6.588 | 65.038 + 7.145 | 72.245 + 7.183 |
 | ↳ entrada lida do cache do provedor | 0 | 68.287 (92%) | 0 | 69.305 (96%) |
-| Custo (US$) / por 1.000 mensagens | 0,010149 / 0,13 | **0,004544 / 0,066** | 0,010078 / 0,15 | **0,004579 / 0,068** |
+| Custo (US$) / por 1.000 mensagens | 0,010149 / 0,13 | **0,004544 / 0,072** | 0,010078 / 0,15 | **0,004579 / 0,068** |
 | Provedor p50 / p95 / máx (s) | 1,61 / 2,10 / 2,85 | 1,78 / 2,30 / 2,98 | 1,80 / 2,66 / 3,46 | 1,77 / 2,16 / 3,25 |
 
 O prompt da rodada 4 passou de 1.024 tokens e o provedor passou a servir a parte fixa do cache (cobrada a 1/10):
@@ -715,7 +715,7 @@ código de cada versão ANTES de pedir a chave (e força saída UTF-8 no console
 | Acertos comerciais | 28/30 | 24/29 | 28/31 | 25/31 / 18/31 |
 | Encaminhamentos desnecessários | 2 | 3 | 0 | 4 / 3 |
 | Chamadas / tokens (entrada + saída) | 69 / 74.016 + 6.588 | 66 / 70.755 + 6.249 | 69 / 74.008 + 6.613 | 69 / 74.010 + 6.588 |
-| Custo (US$) / por 1.000 mensagens | 0,004557 / 0,066 | 0,004246 / 0,064 | 0,004178 / 0,061 | 0,004544 / 0,066 |
+| Custo (US$) / por 1.000 mensagens | 0,004557 / 0,072 | 0,004246 / 0,070 | 0,004178 / 0,061 | 0,004544 / 0,072 |
 | Provedor p50 / p95 / máx (s) | 1,88 / 3,19 / 5,64 | 1,81 / 5,68 / 8,89 | 1,79 / 2,50 / 3,03 | 1,78 / 2,30 / 2,98 |
 
 No caminho de produção (modelo + revalidação pelas regras), a rodada 8 **zerou as falhas críticas** nos três conjuntos,
@@ -1594,7 +1594,7 @@ acima. As falhas e os defeitos ficam para a rodada 22.
 - **Sem bloqueio definitivo**: pausa só por um tempo ("por enquanto não quero receber mais nada", "agora não me manda
   mais nada, depois eu volto"), pedido junto de outro pedido, ou parar só a forma. Pela regra anterior (rodada 9), a
   conversa vai à equipe em silêncio e a equipe ainda pode responder. **Novo:** nenhum envio automático ocorre depois.
-  A conversa é marcada `contexto.semAutomatico` (067) e:
+  A conversa é marcada `contexto.semAutomatico` (073) e:
   - a recepção não reabre a conversa no automático, nem depois de a equipe encerrar;
   - o worker não processa entrada nem envia saída automática dessa conversa (`mensagemAindaValida`), inclusive o texto
     fixo de encaminhamento e as saídas que já estavam na fila;
@@ -2258,7 +2258,7 @@ rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acess
 
 ## 6. Limitações conhecidas
 
-- Sem a 067 aplicada, o Wall-e fica desligado (o atendimento da fase B segue igual).
+- Sem a 073 aplicada, o Wall-e fica desligado (o atendimento da fase B segue igual).
 - Unidade com agenda própria depende da 062 com a unidade habilitada; sem isso a agenda é da empresa inteira, a unidade
   só escolhe o material (endereço) e a resposta de disponibilidade diz que a consulta vale para todas as unidades.
 - Entendimento por regras: ver 4.5 (medição independente da rodada 5). Paráfrases de PARAR que não dizem
@@ -2284,7 +2284,7 @@ rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acess
 
 ## 7. Para publicar (depois do S11, com autorização própria)
 
-1. Migration 067 (+ postcheck) no ambiente; rollback destrutivo com decisão explícita (ver o arquivo de rollback).
+1. Migration 073 (+ postcheck) no ambiente; rollback destrutivo com decisão explícita (ver o arquivo de rollback).
 2. `WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM` (ou `ADMIN_AUTH_ORIGIN`) **https** público: o Gupshup baixa os arquivos por ela.
 3. `WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras` para operar sem modelo, ou orçamento da capacidade
    `whatsapp_atendimento` (`AI_BUDGET_JSON`) para o modo IA.
@@ -2305,12 +2305,12 @@ rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acess
 ## 9. Testes e evidências
 
 - Unitários: `node --experimental-strip-types --test lib/whatsapp/atendimento/*.test.ts lib/whatsapp/atendimento/walle/*.test.ts components/admin/atendimento/*.test.ts`.
-  `migration-066.test.ts` normaliza o fim de linha ao ler os SQL (passa com LF e com CRLF de `core.autocrlf`; as
-  verificações são as mesmas: uma DML injetada na 066 continua reprovando).
+  `migration-072.test.ts` normaliza o fim de linha ao ler os SQL (passa com LF e com CRLF de `core.autocrlf`; as
+  verificações são as mesmas: uma DML injetada na 072 continua reprovando).
 - Escopo da agenda: `walle.test.ts` (UNIDADE, EMPRESA, GERAL, unidade única, sem unidade, alternativas no mesmo
   escopo) e `walle/agenda-escopo.postgres.test.ts` (modelo "063", 062 instalada: unidade habilitada, unidade sem
   agenda própria, única unidade com agenda, isolamento entre empresas, texto e fonte da resposta).
-- PostgreSQL descartável (cluster próprio, porta 55528, removido ao fim): 060, 064, 065, 066, 067, encerramento
+- PostgreSQL descartável (cluster próprio, porta 55528, removido ao fim): 060, 070, 071, 072, 073, encerramento
   concorrente, empresa ativa, coexistências, `walle/walle-worker.postgres.test.ts` (W1–W7: várias saídas em ordem, preço
   pela tabela publicada, material arquivado entre resposta e envio, entrada nova e atendente que assume, dois workers ao
   mesmo tempo, PARAR, falha, contrato particular, limite por resposta; fonte da agenda com escopo `GERAL`; W8: PARAR
@@ -2355,6 +2355,6 @@ rampa?" deixou de abrir o contrato e vai à equipe como assunto sem fonte (acess
 
 ## 10. Rollback
 
-Código: reverter os commits da branch. Banco: `database/rollback/20261006_067_wall_e_atendimento_down.sql` com
-`SET LOCAL kidmais.rollback_067_descartar = 'sim'` (remove PDFs, arquivos próprios, várias saídas e memória; mantém o que
-a 066 conhecia). Operação: desligar o Wall-e na Configuração volta ao atendimento da fase B sem migration.
+Código: reverter os commits da branch. Banco: `database/rollback/20261007_073_wall_e_atendimento_down.sql` com
+`SET LOCAL kidmais.rollback_073_descartar = 'sim'` (remove PDFs, arquivos próprios, várias saídas e memória; mantém o que
+a 072 conhecia). Operação: desligar o Wall-e na Configuração volta ao atendimento da fase B sem migration.

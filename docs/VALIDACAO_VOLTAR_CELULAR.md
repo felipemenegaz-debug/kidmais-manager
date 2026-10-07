@@ -5,7 +5,7 @@
 | Fora de escopo | Motivo |
 | --- | --- |
 | Suítes PostgreSQL | Nada no banco mudou desde `78ed9d8` (4/4 e 39/39) |
-| A 065 (V2b) | O título longo vem do cadastro |
+| A 071 (V2b) | O título longo vem do cadastro |
 | HTTPS | — |
 
 Nada em staging, produção, Render ou Gupshup, nem no banco real `kidmais_manager`.
@@ -47,7 +47,7 @@ a1ff73a1fff82c5a6bbc1be86531076a1392d5b1df11cf3b94bbaec0b1fea490 *voltar-medicao
 | --- | --- | --- |
 | V0 | `vp.ps1 -Acao verificar -Base <base>` + conferência de HEAD, hashes, portas e protegidos | Só leitura |
 | V1 | `vp.ps1 -Acao subir -Base <base>` | `initdb` + cluster em 55502 com id registrado |
-| V2 | `vp.ps1 -Acao preparar` | Migrations até a 064 + dados sintéticos (sem a 065) |
+| V2 | `vp.ps1 -Acao preparar` | Migrations até a 070 + dados sintéticos (sem a 071) |
 | V3 | `vp.ps1 -Acao iniciar` | `next dev` em 3050 |
 | V3c | `vp.ps1 -Acao conferir`, antes e depois dos casos | Só leitura; precisa dar `saidas_total = 0` |
 | V4 | `vp.ps1 -Acao encerrar` | Para o Next e o cluster; remove **só** a base registrada |

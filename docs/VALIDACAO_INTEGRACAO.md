@@ -33,7 +33,7 @@
 | `i1-mescla.sh` | I1. Fixa o HEAD da candidata; o hash está no `MANIFESTO.txt` |
 | `i1-auxiliar.cjs`, `i1-mensagem.txt` | Resolução do I1 (trocar lados, login, seleção) e mensagem do commit |
 | `arquivos/lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts` | Suíte E2–E7 (6.2 do plano). Só compila na árvore mesclada |
-| `arquivos/lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts` | Suíte K1–K4 (6.3 do plano) |
+| `arquivos/lib/whatsapp/atendimento/coexistencia-060-071.postgres.test.ts` | Suíte K1–K4 (6.3 do plano) |
 | `teste-i1-offline.sh` | Prova a resolução sem mesclar o repositório: `git merge-file` em pasta temporária gera os mesmos conflitos; o resultado é idêntico ao da simulação das 19:01 |
 | `i2-gate.sh` | I2: gate na worktree do I1 (confere branch, HEAD registrado e árvore limpa) |
 | `pg/o0.sh`, `o1.sh`, `o2.sh`, `o4.ps1`, `teste-o4.ps1`, `retrato.ps1` | Rodada PostgreSQL (I3) |
@@ -99,7 +99,7 @@ Hashes: seção "I1–I2" do `.local-ux/integracao/MANIFESTO.txt`.
 | Marca | `# Validacao integracao atendimento x painel (descartavel)` |
 | Identidade exigida | `kidmais_descartavel\|127.0.0.1\|55500\|kidmais_descartavel\|postgres\|0\|C\|60\|<diretório>` |
 | Sequência | `retrato.ps1 -Rotulo antes` (para se houver INCONCLUSIVO) → `o0.sh` → `o1.sh` → `o2.sh alvo` → `o2.sh completa` → `o4.ps1` → `retrato.ps1 -Rotulo depois` |
-| Alvo da O2 | empresa-ativa, coexistência, painel-063, 060/064/065, concorrência, hg8-tenant, tenant-festa |
+| Alvo da O2 | empresa-ativa, coexistência, painel-063, 060/070/071, concorrência, hg8-tenant, tenant-festa |
 | Completa | todas as suítes |
 | O4 | Remove só o alvo |
 | Protegidos | A demo parada (`…-4b6271`), `kidmais-pg-demo-atendimento`, `kidmais-pg-063`, `kidmais-pg-060`, `kidmais-pg-identificacao` e o cluster da outra sessão em `D:\glass\KidMais Manager\ambientes-locais\pg-painel-multi-codex-20261004`. Retratados com identidade comprovada; antes e depois idênticos |
@@ -128,13 +128,13 @@ Evidências em `.local-ux/integracao/EVIDENCIAS-I1-I2.txt`.
 | Suíte | Modelo | Resultado |
 | --- | --- | --- |
 | painel-063 (pela primeira vez com a 060 no modelo) | — | ok |
-| coexistência 060/063/064/065 | — | ok |
+| coexistência 060/063/070/071 | — | ok |
 | tenant-festa | atual/061/062/063 | ok |
 | hg8-tenant | atual/063 | ok |
 | concorrência | — | ok |
 | migration-060 | — | **falhou**: esperava a mensagem crua do tenant; a recusa chega como `ATENDIMENTO_SEM_ACESSO` |
-| migration-064 | — | **falhou**: idem |
-| migration-065 | — | **falhou**: idem |
+| migration-070 | — | **falhou**: idem |
+| migration-071 | — | **falhou**: idem |
 | empresa-ativa | — | **falhou** em E3 "configurar": a configuração de teste era inválida e o serviço validava o conteúdo antes do acesso. E4–E6 não rodaram |
 
 **Encerramento autorizado, 20:45:**
@@ -149,7 +149,7 @@ Evidências em `.local-ux/integracao/EVIDENCIAS-I1-I2.txt`.
 **Código:** `salvarConfiguracao` confere empresa ativa, vínculo e papel **antes** de validar a configuração.
 
 **Testes:**
-- Suítes 060/064/065: 4 asserções passam a esperar `ATENDIMENTO_SEM_ACESSO`, inclusive a do vínculo PENDENTE, que nem chegou a rodar.
+- Suítes 060/070/071: 4 asserções passam a esperar `ATENDIMENTO_SEM_ACESSO`, inclusive a do vínculo PENDENTE, que nem chegou a rodar.
 - Unitário: recusa com **configuração inválida**. As 4 situações de acesso (seleção pendente, divergência, sem vínculo, papel) vencem a validação, e nada é gravado; com acesso, a validação recusa.
 - Guarda estática: nenhuma suíte PostgreSQL do atendimento espera a mensagem antiga; roda no gate, sem banco.
 

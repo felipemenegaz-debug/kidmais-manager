@@ -42,9 +42,9 @@ import { resolverWallE } from "./resolver.ts";
 const ler = (f: string) => readFileSync(f, "utf8");
 const MIGRATIONS = [
   ["database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql"],
-  ["database/migrations/20261004_064_whatsapp_mensagens_prontas.sql", "database/checks/20261004_064_postcheck.sql"],
-  ["database/migrations/20261005_066_whatsapp_prontas_midia.sql", "database/checks/20261005_066_postcheck.sql"],
-  ["database/migrations/20261006_067_wall_e_atendimento.sql", "database/checks/20261006_067_postcheck.sql"],
+  ["database/migrations/20261007_070_whatsapp_mensagens_prontas.sql", "database/checks/20261007_070_postcheck.sql"],
+  ["database/migrations/20261007_072_whatsapp_prontas_midia.sql", "database/checks/20261007_072_postcheck.sql"],
+  ["database/migrations/20261007_073_wall_e_atendimento.sql", "database/checks/20261007_073_postcheck.sql"],
 ].map(([up, post]) => [ler(up), ler(post)]);
 const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
 const PDF = Buffer.from("%PDF-1.4\n% tabela de preços sintética\n%%EOF\n");

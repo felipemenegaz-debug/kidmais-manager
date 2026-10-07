@@ -8,6 +8,8 @@ import { isClienteServiceError } from '@/lib/clientes/services/errors';
 import { db } from '@/lib/db/postgres';
 import { contextoDaSessao } from '@/lib/autenticacao/contexto';
 import { selecionarEmpresaAtiva } from '@/lib/autenticacao/empresa-ativa';
+import { resumoComercialDaEmpresa } from '@/lib/assinatura/paywall';
+import { situacaoCadastro } from '@/lib/cadastro/publico';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,7 +20,17 @@ const schema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('selecionar-empresa'), empresaId: z.string().uuid() }).strict(),
 ]);
 function response(data: unknown, status = 200) { return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } }); }
-function fail(error: unknown) { return isClienteServiceError(error) || error instanceof PacoteAdminError ? response({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus) : response({ ok: false, erro: 'Falha na autenticação.' }, 500); }
+function fail(error: unknown) {
+    if (!(isClienteServiceError(error) || error instanceof PacoteAdminError))
+        return response({ ok: false, erro: 'Falha na autenticação.' }, 500);
+    const res = response({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
+    // Limite de tentativas com prazo calculável (janela do banco): Retry-After em segundos; sem prazo, nenhum cabeçalho.
+    const detalhes = error.details as { retryAfterSegundos?: unknown } | null | undefined;
+    const segundos = detalhes && typeof detalhes === 'object' ? detalhes.retryAfterSegundos : undefined;
+    if (error.httpStatus === 429 && typeof segundos === 'number' && Number.isFinite(segundos) && segundos > 0)
+        res.headers.set('Retry-After', String(Math.max(1, Math.ceil(segundos))));
+    return res;
+}
 export async function GET(request: NextRequest) {
     try {
         const policy = politicaAdmin(request);
@@ -29,7 +41,9 @@ export async function GET(request: NextRequest) {
                 throw authError();
             // D7: o menu segue o papel NA EMPRESA selecionada (mesma regra de provarTenant), não o papel global.
             const contexto = await contextoDaSessao(db(), session);
-            return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto } });
+            // E4: situação comercial da empresa selecionada, só para a tela (a barreira está na guarda das APIs).
+            const comercial = contexto.empresaAtual ? await resumoComercialDaEmpresa(db(), contexto.empresaAtual.id) : null;
+            return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto, comercial, cadastroAberto: situacaoCadastro().ativo } });
         }
         catch (error) {
             if (!isClienteServiceError(error) || error.httpStatus !== 401)

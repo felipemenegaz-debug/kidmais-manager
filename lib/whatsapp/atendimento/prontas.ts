@@ -1,16 +1,16 @@
 import { z } from 'zod';
 
 /**
- * Mensagens prontas do atendimento (064). Biblioteca da EQUIPE: o atendente escolhe, revisa e envia.
+ * Mensagens prontas do atendimento (070). Biblioteca da EQUIPE: o atendente escolhe, revisa e envia.
  *
  * Tipos da fase A: TEXTO, LINK fixo (https) e LINK individual de fechamento. O link individual nunca é digitado:
  * é resolvido na hora do rascunho pelo fluxo autorizado do sistema (contratação aguardando a assinatura do cliente),
  * e só quando empresa, cliente e conversa formam um vínculo inequívoco (prontas-link.ts, só no servidor).
- * Fase B (066): IMAGEM e VIDEO por URL https pública da EMPRESA; o texto é a legenda. A mídia nunca vem da tela de
+ * Fase B (072): IMAGEM e VIDEO por URL https pública da EMPRESA; o texto é a legenda. A mídia nunca vem da tela de
  * atendimento: no envio vão o id e a versão da mensagem pronta vistos na prévia; o servidor lê a URL do banco e recusa
  * se a pronta mudou depois (a mídia nunca é trocada em silêncio). Atalhos novos: salgados, bolos,
  * endereço e localização (texto/link; não há mensagem de localização nativa nesta entrega).
- * Wall-e (067): PDF; arquivo próprio enviado pela equipe (alternativa à URL externa); estados RASCUNHO / PUBLICADA /
+ * Wall-e (073): PDF; arquivo próprio enviado pela equipe (alternativa à URL externa); estados RASCUNHO / PUBLICADA /
  * ARQUIVADA; finalidade e vínculos opcionais com pacote e unidade; e a autorização EXPLÍCITA para o Wall-e enviar
  * sozinho. O Wall-e só usa conteúdo PUBLICADO com essa autorização; o resto continua sendo só da equipe.
  * Este módulo é usado também no navegador: nada de Node aqui.
@@ -18,14 +18,14 @@ import { z } from 'zod';
 export const ATALHOS = ['TABELA_PRECOS', 'DISPONIBILIDADE_FECHAMENTO', 'SALGADOS', 'BOLOS', 'ENDERECO', 'LOCALIZACAO'] as const;
 export type Atalho = (typeof ATALHOS)[number];
 export const NOME_ATALHO: Record<Atalho, string> = { TABELA_PRECOS: 'Tabela de preços', DISPONIBILIDADE_FECHAMENTO: 'Disponibilidade / fechamento', SALGADOS: 'Salgados', BOLOS: 'Bolos', ENDERECO: 'Endereço', LOCALIZACAO: 'Localização' };
-/** Atalhos que só existem com a 066 aplicada (sem ela o banco recusa; a tela os mostra como indisponíveis). */
-export const ATALHOS_066: readonly Atalho[] = ['SALGADOS', 'BOLOS', 'ENDERECO', 'LOCALIZACAO'];
+/** Atalhos que só existem com a 072 aplicada (sem ela o banco recusa; a tela os mostra como indisponíveis). */
+export const ATALHOS_072: readonly Atalho[] = ['SALGADOS', 'BOLOS', 'ENDERECO', 'LOCALIZACAO'];
 export const TIPOS = ['TEXTO', 'LINK', 'LINK_FECHAMENTO_INDIVIDUAL', 'IMAGEM', 'VIDEO', 'DOCUMENTO'] as const;
 export type TipoPronta = (typeof TIPOS)[number];
-/** Tipos que existiam antes da 067 (o PDF chega com a 067, só por arquivo próprio). */
-export const TIPOS_066: readonly TipoPronta[] = TIPOS.filter((t) => t !== 'DOCUMENTO');
+/** Tipos que existiam antes da 073 (o PDF chega com a 073, só por arquivo próprio). */
+export const TIPOS_072: readonly TipoPronta[] = TIPOS.filter((t) => t !== 'DOCUMENTO');
 export const NOME_TIPO: Record<TipoPronta, string> = { TEXTO: 'Texto', LINK: 'Link', LINK_FECHAMENTO_INDIVIDUAL: 'Link individual de fechamento', IMAGEM: 'Foto', VIDEO: 'Vídeo', DOCUMENTO: 'PDF' };
-/** Mídia que aceita URL externa (066). O PDF não: só arquivo próprio (067). */
+/** Mídia que aceita URL externa (072). O PDF não: só arquivo próprio (073). */
 export const TIPOS_MIDIA = ['IMAGEM', 'VIDEO'] as const;
 export type TipoMidia = (typeof TIPOS_MIDIA)[number];
 export const ehMidia = (tipo: TipoPronta): tipo is TipoMidia => tipo === 'IMAGEM' || tipo === 'VIDEO';
@@ -37,7 +37,7 @@ export const NOME_ANEXO: Record<TipoAnexo, { nome: string; anexado: string }> = 
 };
 
 /**
- * 067: estado da mensagem pronta. RASCUNHO não aparece para uso nem sai automaticamente; PUBLICADA é a versão vigente;
+ * 073: estado da mensagem pronta. RASCUNHO não aparece para uso nem sai automaticamente; PUBLICADA é a versão vigente;
  * ARQUIVADA impede novos usos (o que já foi enviado continua no histórico). Arquivar é ação própria.
  */
 export const ESTADOS_PRONTA = ['RASCUNHO', 'PUBLICADA', 'ARQUIVADA'] as const;
@@ -87,7 +87,7 @@ export function midiaSegura(tipo: TipoMidia, valor: string) {
 }
 
 /**
- * Cadastro. Os campos da 067 têm padrão compatível com a 064/066 (publicada, sem envio automático, sem vínculos, sem
+ * Cadastro. Os campos da 073 têm padrão compatível com a 070/072 (publicada, sem envio automático, sem vínculos, sem
  * arquivo): um cadastro antigo continua válido e com o mesmo efeito.
  */
 export const prontaEntradaSchema = z.object({
@@ -127,16 +127,16 @@ export const prontaEntradaSchema = z.object({
   if (v.envioAutomatico && v.tipo === 'LINK_FECHAMENTO_INDIVIDUAL') ctx.addIssue({ code: 'custom', path: ['envioAutomatico'], message: 'O link individual só é enviado pela equipe.' });
 });
 export type ProntaEntrada = z.infer<typeof prontaEntradaSchema>;
-/** Campos da 067 com valor diferente do padrão (sem a 067 o cadastro com eles é recusado com mensagem clara). */
-export function usaRecursos067(p: ProntaEntrada) {
+/** Campos da 073 com valor diferente do padrão (sem a 073 o cadastro com eles é recusado com mensagem clara). */
+export function usaRecursos073(p: ProntaEntrada) {
   return p.tipo === 'DOCUMENTO' || p.estado !== 'PUBLICADA' || p.envioAutomatico || p.finalidade !== null || p.pacoteCodigo !== null || p.estabelecimentoId !== null || p.arquivoId !== null;
 }
 
-/** Arquivo próprio de uma pronta (067), como a tela o vê: nome, tamanho e o caminho público para conferência. */
+/** Arquivo próprio de uma pronta (073), como a tela o vê: nome, tamanho e o caminho público para conferência. */
 export type ArquivoPronta = { id: string; tipo: TipoAnexo; nome: string; tamanho: number; caminho: string };
 export type Pronta = {
   id: string; titulo: string; categoria: string; tipo: TipoPronta; texto: string; link: string | null; midia_url: string | null; atalho: Atalho | null; versao: number; atualizada_em: string;
-  /** 067; sem a 067 vêm com os padrões (publicada, sem envio automático, sem vínculos, sem arquivo). */
+  /** 073; sem a 073 vêm com os padrões (publicada, sem envio automático, sem vínculos, sem arquivo). */
   estado?: EstadoPronta; envio_automatico?: boolean; finalidade?: Finalidade | null; pacote_codigo?: string | null; estabelecimento_id?: string | null; arquivo?: ArquivoPronta | null;
 };
 
