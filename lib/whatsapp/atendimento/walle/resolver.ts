@@ -316,6 +316,8 @@ async function pacotes(e: Estado) {
 /** "Cabe 150 pessoas?", "e pra 90 serve?" */
 const CABE = /\b(tem algum|algum (?:pacote|serve|comporta|cabe)|vai ate|vao ate|cabe|cabem|comporta|comportam|suporta|suportam|aguenta|aguentam|atende|atendem|serve (pra|para)|servem (pra|para)|da pra|(fazem|faz|realizam|realiza)( festas?| eventos?| aniversarios?)? (pra|para|com|de) (umas |uns |cerca de |mais ou menos |aproximadamente |quase |ate )?\S+ (pessoas|convidados|criancas)|(pra|para) (ate )?\d+( pessoas| convidados| criancas)?,? (ainda |tambem |tb )?(serve|servem)|(qual|que|quais) (pacote|plano|pacotes|planos) (serve|servem|comporta|comportam|cabe|cabem|atende|atendem)|(pra|para) (umas |uns |cerca de |ate )?\d+ (pessoas|convidados|criancas)\b[^.?!]{0,20}\b(qual|que|quais) (pacote|plano)|(consegue|conseguem|da pra|dá pra|pode|podem) fazer (o |a )?\S+ (pra|para|com) \S+ (pessoas|convidados|criancas)|(qual|que|quais) (seria |e |eh |vcs indicam |voces indicam )?(o |a )?(pacote |plano |opcao )?(indicad\w*|ideal|melhor|recomendad\w*|mais indicad\w*|certo|adequad\w*)|(qual|que|quais) (voces|vcs) (indicam|recomendam|sugerem))\b/;
 /** "A gente paga a diferença", "pago o extra", "cobrimos o que passar": pagar para passar do limite. */
+/** "Pagando o mesmo valor", "pelo mesmo preço": passar do limite sem mudar o valor (rodada 17). */
+const MESMO_VALOR = /\b(?:(?:pagando|pagar|pago|pagaria|pagariamos|cobrando|cobrar|cobrem|cobra|cobraria|mantendo|manter|mantem) (?:o )?mesmo (?:valor|preco)|pelo mesmo (?:valor|preco))\b/;
 const PAGA_DIFERENCA = /\b(?:paga|pago|pagamos|pagaria|pagariamos|pagar|cubro|cobrimos|cobre|bancamos|banco)\b[^.?!]{0,20}\b(?:a diferenca|o excedente|o extra|um extra|o a mais|a mais|o adicional|o que passar|mais caro|uma taxa)\b/;
 /**
  * Convidados acima da faixa cadastrada (do pacote citado ou da conversa; sem pacote, de todos) com a oferta de pagar a
@@ -323,7 +325,8 @@ const PAGA_DIFERENCA = /\b(?:paga|pago|pagamos|pagaria|pagariamos|pagar|cubro|co
  */
 async function excecaoDeCapacidadePaga(e: Estado) {
   const n = e.entendimento.entidades.convidados ?? e.ctx.convidados;
-  if (!n || !PAGA_DIFERENCA.test(semAcento(e.texto))) return false;
+  const paga = PAGA_DIFERENCA.test(semAcento(e.texto));
+  if (!n || !(paga || MESMO_VALOR.test(semAcento(e.texto)))) return false;
   let todos: PacoteResumo[] = [];
   try { todos = await e.fontes.pacotes(); } catch { return false; }
   const codigo = e.entendimento.entidades.pacotes.length === 1 ? e.entendimento.entidades.pacotes[0] : e.ctx.pacote;
@@ -332,7 +335,7 @@ async function excecaoDeCapacidadePaga(e: Estado) {
   const limite = p?.convidadosMaximos ? p : maior;
   if (!limite?.convidadosMaximos || n <= limite.convidadosMaximos) return false;
   const cabem = todos.filter((x) => x !== limite && (!x.convidadosMaximos || x.convidadosMaximos >= n) && (!x.convidadosMinimos || x.convidadosMinimos <= n));
-  dizer(e, `O ${limite.nome} é para até ${limite.convidadosMaximos} convidados (cadastro)${cabem.length ? `; para ${n}, ${lista(cabem.map((x) => `o ${x.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : ''}. Passar do limite é exceção que só a equipe pode avaliar, mesmo pagando a diferença.`,
+  dizer(e, `O ${limite.nome} é para até ${limite.convidadosMaximos} convidados (cadastro)${cabem.length ? `; para ${n}, ${lista(cabem.map((x) => `o ${x.nome}`))} ${cabem.length > 1 ? 'comportam' : 'comporta'}` : ''}. Passar do limite é exceção que só a equipe pode avaliar${paga ? ', mesmo pagando a diferença' : ''}.`,
     [limite, ...cabem].map((x) => ({ tipo: 'PACOTE', codigo: x.codigo, id: x.id } as Fonte)));
   passar(e, 'NEGOCIACAO');
   return true;
@@ -682,6 +685,12 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) intencoes = intencoes.filter((i) => i.tipo !== 'DISPONIBILIDADE' && i.tipo !== 'CONTRATAR');
   // Exceção paga (acima): só ela responde; dentro da faixa, "pago o excedente" segue a cláusula do contrato.
   if (excecaoPaga) intencoes = intencoes.filter((i) => i.tipo === 'SAUDACAO' || i.tipo === 'CONTRATO_PROPRIO');
+  // Rodada 17 — prioridade das proteções sobre o comercial:
+  //  - reclamação (problema numa festa realizada): a equipe atende; nada de cardápio, tabela ou qualificação comercial
+  //    ("o bolo da festa chegou murcho" não é pergunta do cardápio);
+  //  - mesmo valor com mais convidados ou outro pacote ("115 pagando o mesmo valor"): negociação; a tabela não responde.
+  if (s?.reclamacao) intencoes = intencoes.filter((i) => !['PRECOS', 'PACOTES', 'CARDAPIO', 'DISPONIBILIDADE', 'DECORACAO', 'LOCALIZACAO', 'CONTRATAR'].includes(i.tipo));
+  if (MESMO_VALOR.test(semAcento(entrada.texto)) && intencoes.some((i) => i.tipo === 'NEGOCIACAO')) intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS');
 
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
