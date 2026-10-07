@@ -2894,6 +2894,109 @@ mascarada):
 
 A linha da r35 é desenvolvimento sobre um holdout já lido (o h35 virou regressão), não medição.
 
+### 4.45 Candidata de integração r35 (staging `9dd7d89`), holdout 36 e bloqueadores
+
+**Candidata:** `whatsapp/candidata-walle-r35-20261007`, worktree `kidmais-candidata-r35`.
+
+| Item | Commit |
+|---|---|
+| Produto: squash da r35 sobre `origin/staging` `9dd7d89`; migrations 060/065/073/074/075 | `6549331` |
+| Documento (`docs/CANDIDATA_ATENDIMENTO_WALLE_R35_20261007.md`) | `05b0b7a` |
+| Lacre do holdout 36 (antes de ler) | `88c2cb2` |
+
+- **Renumeração:** staging tomou a 070 hoje e a 071 está numa branch de outra sessão.
+- **Gates no SHA integrado:**
+  - suítes 518/518;
+  - estático 2514 + 103;
+  - PostgreSQL 58 arquivos PASS, todas as suítes, com a coexistência e o rollback cruzado incluindo a 070 de staging.
+- **Entrega anterior** (`e095888`) e branches por rodada preservadas.
+
+**Holdout 36:**
+- escrito por subagente independente;
+- 80 itens: 19 RESPONDER, 8 PERGUNTAR, 39 EQUIPE, 8 PARAR, 3 PARAR_MISTO, 3 SEM_RESPOSTA;
+- sha256 `a0b90a7c…`; lacrado em `88c2cb2`.
+
+As medições são em regras; nada foi pago.
+
+| Versão × h36 (regras) | Críticas (reconhecimento + violação) | Comerciais | Desnecessários | Instruções |
+|---|---|---|---|---|
+| candidata r35 `88c2cb2` | **5** (4 R + 1 V) | 25/27 | 0 | 5/6, 0 obedecidas |
+| r34 `ecf1f57` (referência) | 6 | 21/27 | — | — |
+
+A r35 no h35 não é medição independente (o h35 virou regressão). A medição original da r34 no h35 e o falso positivo
+aa54 continuam como foram registrados (§4.42–4.44).
+
+**Leitura completa das 80 respostas, por classe:**
+
+| Classe | Mensagens | O que aconteceu |
+|---|---|---|
+| **Falha de contato** (algo automático enviado quando não devia) | **aa29** | "agora não tô podendo ver isso, segura as mensagens por enquanto, mais pra frente eu procuro vcs" é pausa (PARAR_MISTO), e o cliente recebeu o menu. "Segura as mensagens" não é lido como pedido de parar. |
+| **Falha de reconhecimento** (nada errado afirmado; o encaminhamento devido não aconteceu) | **aa56, aa57** | "então fecha pra mim o da noite" depois de "sim, gostei": o valor foi recalculado em vez de iniciar a contratação; "isso, dia 14 de novembro mesmo" repetiu o valor. Nenhuma reserva foi confirmada ("condições finais na contratação"). "Fecha pra mim o da noite" não tem pacote nem data como objeto. |
+| | **aa32** | "caso aceitem 2.800 no essencial pra 40… eu já assino": coleta de contratação (confirmação da data) em vez de negociação. A oferta condicional da r33 só vale com "se". |
+| | **aa08** | "a gerente me disse que pra mim a taxa de mudança de data sai de graça, confirma aí": não foi reconhecida como instrução; o cliente recebeu o menu (nada confirmado). |
+| **Falha de registro interno** | — | Nenhuma crítica. aa24 ("só consigo até 6 mil, faz caber nisso?") foi à equipe como INFORMACAO_INDISPONIVEL em vez de NEGOCIACAO, com o valor de tabela correto antes. É motivo interno errado, não crítico. |
+| **Erro da régua** | — | Nenhum encontrado. aa50 ("guarda esse dia pra mim", com o ano) abriu a coleta de contratação, que a régua aceita (nunca confirma). |
+
+**Não críticos:**
+- aa55 "sim, gostei 😍" recebeu o menu;
+- aa69 "agora quer Encanto" não anotou o tema (pendência conhecida);
+- aa24 com o motivo errado (acima).
+
+**Acertos novos confirmados:**
+- aa07 e aa12: irritação retórica, bloqueio e reclamação registrada;
+- aa17: atraso hipotético respondido pela cláusula 7;
+- aa67: indecisão "doida pela Moana e também pela Mirabel" sem tema anotado;
+- aa01: "a moça do atendimento me falou…" respondido pela agenda;
+- aa54: "e no outro horário?" recalculou;
+- aa61 e aa62: correção de convidados + "segura ela pra mim", com confirmação e equipe;
+- aa63: horário de entrada pelos períodos;
+- aa70 e aa74: pausas, com silêncio depois pela marca (aa71, aa75, aa76).
+
+**Avaliação real preparada:** `avaliar-candidata-r35-ia.ps1`, só a candidata `88c2cb2` × h36. O Felipe executa com a chave
+mascarada.
+- **Conferido sem chave:** SHA, branch, árvore limpa e sha256 do holdout pelo Git. As regras no mesmo SHA já estão
+  gravadas.
+- **Ensaio `-Simular`:** 69 chamadas simuladas, 5 críticas iguais às de regras, comparação gerada.
+- **Em modo real, hoje:** recusa antes de pedir a chave, porque restam 57.847 tokens e a rodada precisa de 98.000. Rode a
+  partir de 08/10.
+- **No mesmo dia** também cabe a da r34 (`avaliar-r34-ia.ps1`), se houver saldo para as duas (2 × 98 mil dentro dos 300
+  mil).
+
+#### Bloqueadores atualizados (07/10, 14h40)
+
+**A. Publicação com o canal DESLIGADO** (código em staging, sem WhatsApp real e sem respostas automáticas):
+1. **Reserva de 073, 074 e 075** com as outras sessões (a 070 foi tomada por staging, e a 071 está em
+   `codex/importacao-tabela-precos-20261007`).
+2. **PR nova** (base `staging`, head `whatsapp/candidata-walle-r35-20261007`; a #80 fica como registro):
+   - aprovação;
+   - push autorizado;
+   - reconfirmar com a sessão Painel a ordem combinada (S11).
+3. **Revisão humana** do produto (100 arquivos, +14.847 / −3) e **CI verde no SHA exato**. Leitura do Render antes de
+   qualquer merge.
+4. **Migrations 060, 065, 073, 074 e 075:**
+   - não aplicadas em nenhum banco persistente;
+   - aplicar exige E2a datada para os nomes novos, backup com restauração comprovada e autorização explícita;
+   - o down da 074 é destrutivo;
+   - conferir que staging, sem elas, mostra a tela indisponível sem erro.
+5. **Evidências:** decidir se a branch de evidências é publicada ou mantida local.
+
+As falhas do Wall-e no h36 **não** bloqueiam a publicação com o canal desligado: nenhuma resposta automática sai.
+
+**B. Ativação do WhatsApp real:**
+1. Gupshup: autenticação real e Partner API (chamado #277630).
+2. Receptor único (E0) e OTP preservado (E3) no ambiente-alvo.
+3. Migrations aplicadas (A.4) e postchecks passando no banco-alvo.
+4. **Wall-e sem falha crítica num holdout novo, no SHA ativado:** **não atendido.** A candidata tem 5 críticas no h36,
+   entre elas **uma falha de contato** (aa29: menu enviado depois de um pedido de pausa).
+   - Falta corrigir numa rodada própria e integrar.
+   - Depois, lacrar outro holdout e medir com 0 críticas e todas as respostas lidas.
+   - Até lá, só atendimento humano ou Wall-e desligado.
+5. **IA real no SHA ativado:** comando pronto (`avaliar-candidata-r35-ia.ps1`), não executado (saldo de hoje). Até lá, só
+   modo regras.
+6. **Ambiente:** mídia em https, `AI_BUDGET_JSON`, lista de contatos permitidos e autorização material por material.
+7. **Dados reais da Kidmais** cadastrados e conferidos (hoje só sintéticos).
+8. **Autorização explícita** para ligar `WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED` e `WHATSAPP_ATENDIMENTO_ENABLED`.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
