@@ -6,8 +6,9 @@ A r30 x holdout 31 já está CONCLUÍDA (avaliação válida de 07/10) e não es
 O avaliador da r31 grava, em cada falha do provedor, o detalhe saneado (status HTTP e identificadores tipo/código);
 o da r29 (congelado) não grava, por isso a verificação da chave antes da reserva continua valendo para as duas.
 "Já medida" = avaliação REAL VÁLIDA (validade-avaliacao.mjs): ensaio simulado, execução sem chamada bem-sucedida,
-recusa do provedor (HTTP_4XX) ou resultado em avaliacoes-invalidas.json não contam. Resultado inválido é preservado
-como <nome>-INVALIDA-<execução> antes de medir de novo. A chave é verificada sem custo (lista de modelos) antes de
+recusa do provedor (HTTP_4XX) ou EXECUÇÃO registrada em avaliacoes-invalidas.json (por identificador, nunca por nome
+de arquivo) não contam. Resultado inválido é preservado como <nome>-INVALIDA-<execução> antes de medir de novo;
+execução válida nunca é renomeada. A chave é verificada sem custo (lista de modelos) antes de
 qualquer reserva; só o status HTTP e o código de erro do provedor aparecem. Rodada inválida interrompe as seguintes.
 Cada rodada é comparada com o modo regras NO MESMO SHA e no mesmo corpus (o resultado em regras é gravado antes, sem
 custo). Código, avaliador e holdouts são os das worktrees da r30 e da r29 (caminhos absolutos abaixo); os resultados
@@ -79,21 +80,27 @@ foreach ($r in $RODADAS) {
 $VALIDADE = Join-Path $PSScriptRoot 'validade-avaliacao.mjs'
 $INVALIDAS = Join-Path $PSScriptRoot 'avaliacoes-invalidas.json'
 foreach ($p in $VALIDADE, $INVALIDAS) { if (-not (Test-Path -LiteralPath $p)) { throw "PARAR: não encontrado: $p" } }
-$validar = { param($r) $f = Join-Path $r.res "$($r.versao)-holdout$($r.n)-ia.json"; $saida = (& $NODE $VALIDADE $f $r.sha $INVALIDAS | Select-Object -Last 1); return @{ valida = ($LASTEXITCODE -eq 0); motivo = (($saida | ConvertFrom-Json).motivo); existe = (Test-Path -LiteralPath $f) } }
-# Resultado inválido existente: preservado com outro nome antes de qualquer nova medição (nada é apagado nem reescrito).
+# Validade POR EXECUÇÃO (identificador gravado no resultado), procurando em todos os <versao>-holdoutNN-ia*.json da pasta,
+# inclusive os preservados como -INVALIDA-*: uma execução válida conta mesmo que o arquivo tenha sido renomeado por engano.
+$validar = { param($r) $saida = (& $NODE $VALIDADE --procurar $r.res $r.versao $r.n $r.sha $INVALIDAS | Select-Object -Last 1); $o = $saida | ConvertFrom-Json; return @{ valida = ($LASTEXITCODE -eq 0); motivo = $o.motivo; execucao = $o.execucao; arquivo = $o.arquivo } }
+# Só o arquivo de nome canônico pode ser preservado com outro nome, e só se ELE (a execução dele) for inválido; uma
+# execução válida nunca é renomeada. Nada é apagado nem reescrito.
 $preservar = { param($r, $v)
   $base = Join-Path $r.res "$($r.versao)-holdout$($r.n)-ia"
-  $exec = try { (Get-Content -LiteralPath "$base.json" -Raw -Encoding UTF8 | ConvertFrom-Json).execucao } catch { $null }
+  if (-not (Test-Path -LiteralPath "$base.json")) { return }
+  $propria = (& $NODE $VALIDADE "$base.json" $r.sha $INVALIDAS | Select-Object -Last 1) | ConvertFrom-Json
+  if ($LASTEXITCODE -eq 0 -or $propria.valida) { Write-Host "  $($r.rotulo): $([IO.Path]::GetFileName($base)).json é execução VÁLIDA ($($propria.execucao)): não renomeado."; return }
+  $exec = $propria.execucao
   $sufixoInv = "-INVALIDA-$(if ($exec) { $exec.Split('-')[-1] } else { Get-Date -Format 'yyyyMMddHHmmss' })"
   foreach ($ext in '.json', '.md') { if (Test-Path -LiteralPath "$base$ext") { Rename-Item -LiteralPath "$base$ext" -NewName "$([IO.Path]::GetFileName($base))$sufixoInv$ext" } }
-  Write-Host "  $($r.rotulo): resultado anterior INVÁLIDO ($($v.motivo)) preservado como $([IO.Path]::GetFileName($base))$sufixoInv.*"
+  Write-Host "  $($r.rotulo): resultado INVÁLIDO ($($propria.motivo)) preservado como $([IO.Path]::GetFileName($base))$sufixoInv.*"
 }
 if ($Simular) { $pendentes = @($RODADAS) }
 else {
   $pendentes = @()
   foreach ($r in $RODADAS) {
     $v = & $validar $r
-    if ($v.valida) { Write-Host "  $($r.rotulo): avaliação real VÁLIDA já gravada neste SHA ($($v.motivo)): pulada." }
+    if ($v.valida) { Write-Host "  $($r.rotulo): avaliação real VÁLIDA já gravada neste SHA (execução $($v.execucao), $($v.arquivo); $($v.motivo)): pulada." }
     else { Write-Host "  $($r.rotulo): pendente ($($v.motivo))."; $pendentes += $r }
   }
 }
@@ -142,7 +149,7 @@ else {
   try {
     foreach ($r in $pendentes) {
       Write-Host "`n=== $($r.rotulo) ==="
-      if (-not $Simular) { $v0 = & $validar $r; if ($v0.existe -and -not $v0.valida) { & $preservar $r $v0 } }
+      if (-not $Simular) { $v0 = & $validar $r; if (-not $v0.valida) { & $preservar $r $v0 } }
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $NODE
       $psi.Arguments = "--experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs ia --corpus $($r.arquivo) --versao $($r.versao) --sha-exigido $($r.sha)" + $(if ($Simular) { ' --simular' } else { '' })

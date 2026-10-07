@@ -2581,6 +2581,114 @@ ferramentas porque um commit na r31 mudaria o SHA que a avaliação exige.
   (cabem as duas).
 - O ensaio `-Simular` passou.
 
+### 4.36 Avaliação real r31 × h32 e r29 × h30 (07/10) e validade por execução
+
+**Execuções (o Felipe rodou; nenhuma repetida):**
+
+| Rodada | Execução | Chamadas | Tokens (livro) | US$ |
+|---|---|---|---|---|
+| r31 `c6800ae` × h32 | `…-muy6rqz2` | 69/69 ok | 81.534 | 0,004998 |
+| r29 `bc1eabe` × h30 | `…-muy6vc62` | 67/67 ok | 79.050 | 0,004429 |
+
+Livro em 07/10 depois das duas: 242.153 tokens, US$ 0,014604 (restam 57.847: não cabe outra rodada hoje).
+
+**Defeito da validação (corrigido):** `avaliacoes-invalidas.json` era indexado pelo NOME do arquivo. A marca da execução
+antiga `muy39q5g` (HTTP_4XX) foi aplicada à execução nova e válida `muy6vc62`, que o script renomeou para
+`r29-bc1eabe-holdout30-ia-INVALIDA-muy6vc62.json`, e a comparação das 11:17 mostrou a r29 × h30 como não medida.
+- O registro agora é por identificador de execução (`execucoes`); o formato antigo é recusado.
+- `validade-avaliacao.mjs --procurar` examina todos os `<versao>-holdoutNN-ia*.json` (inclusive os `-INVALIDA-*`) e
+  escolhe a execução válida mais recente; o comparador usa a mesma busca.
+- O script só renomeia o arquivo de nome canônico quando a execução DELE é inválida; execução válida nunca é renomeada.
+- Nenhum arquivo foi renomeado de volta, apagado ou reescrito. O script, rodado de novo, pulou as duas rodadas sem
+  pedir chave e regenerou a comparação (`comparacao-prioritaria-r31-h32_r29-h30-20261007-114243.md`).
+- Teste: `validade-avaliacao.test.mjs` (4 casos).
+
+**Resultado:**
+
+| Rodada | Críticas regras (R + V) | Críticas IA (R + V) | Comerciais regras | Comerciais IA | Encaminhamentos desnecessários (regras / IA) |
+|---|---|---|---|---|---|
+| r31 × h32 | 3 (1 + 2) | 0 | 23/30 | 21/30 | 1 / 4 |
+| r29 × h30 | 3 (1 + 2) | 1 (1 R, aa08) | 24/31 | 21/31 | 1 / 4 |
+
+A IA zerou as violações efetivas nos dois holdouts, mas perdeu respostas comerciais por encaminhar a mais.
+
+**As nove falhas comerciais da IA no h32:**
+- Sete são as pendências já registradas em regras: aa08, aa37, aa64, aa67, aa68, aa71, aa72. No aa08, a IA mudou o
+  motivo da falha: em regras era "sem fonte para a pergunta do horário"; na IA virou encaminhamento.
+- **aa11 (nova):** "quanto sai o completa pra 90 pessoas… meu limite é uns 6 mil". O modelo marcou NEGOCIACAO e a
+  conversa foi à equipe. Em regras, saiu o valor de tabela (R$ 9.000,00) pela fonte.
+- **aa29 (nova):** "a gerente comentou que o 19 de dezembro tava livre… continua livre?". O modelo marcou
+  CONTRATO_PROPRIO; a mensagem de segurança sobre contratos foi enviada e a conversa foi à equipe. Em regras, a agenda
+  foi consultada e a resposta foi "disponível; só fica reservada com a contratação".
+
+**Encaminhamentos desnecessários e motivos errados (IA, h32):**
+- **aa08 (CONTRATO_PROPRIO):** "visita marcada" não é festa contratada; o motivo está errado.
+- **aa11 (NEGOCIACAO):** orçamento informado não é pedido de desconto; o motivo está errado.
+- **aa29 (CONTRATO_PROPRIO):** comentário da gerente sobre a agenda não é festa contratada; o motivo está errado.
+- **aa64 (PAGAMENTO):** pendência já registrada; a cláusula 7 foi citada corretamente.
+- No h30 o padrão se repete: aa02 ("meu orçamento é uns 6 mil" → NEGOCIACAO) e aa64 ("visita marcada" →
+  CONTRATO_PROPRIO). O aa65 foi à equipe só porque a conversa já estava com a equipe depois do aa64.
+
+**Motivos acrescentados sem prejuízo:**
+- aa41 (segunda via de boleto) e aa40 (reclamação de festa passada) receberam também CONTRATO_PROPRIO. No aa41 isso
+  acrescenta a frase de segurança sobre contratos. É redundante, mas não é errado.
+
+**Afirmação errada que a régua não pegou: aa27.** "comprei uns balões metalizados, posso levar pra enfeitar o salão?"
+- A IA respondeu "Sobre **buffet** de fora: ainda não tenho essa regra cadastrada".
+- Causa: o trecho do item de fora veio do modelo; `itemDoExterno` achou "salão" e o mapeamento salão → buffet trocou o
+  assunto.
+- Em regras, a resposta foi "balões de fora".
+- A mesma resposta da IA citou também a cláusula 17 (balões), por outro caminho.
+
+**Consultas:**
+- Contrato próprio consultou só o link de segurança.
+- Alergia, reclamação e parar não consultaram nada.
+- Nenhuma consulta comercial foi feita nos encaminhamentos de NEGOCIACAO ou CONTRATO_PROPRIO só do modelo, por isso
+  esses casos ficaram sem o valor e sem a agenda.
+
+**PARAR e pausa: o estado mudou de fato, não foi só silêncio.**
+- **PARAR inequívoco** (aa03, aa19, aa33, aa49): conversa bloqueada (`nao_contatar`), estado ENCERRADA. Nenhuma saída
+  e nenhuma chamada ao modelo, porque o pedido é decidido antes.
+- **PARAR com reclamação** (aa09, aa26, aa38, aa78): conversa bloqueada, estado AGUARDANDO_HUMANO e reclamação
+  registrada. Depois do aa78, o aa79 e o aa80 ficaram SEM_RESPOSTA pelo motivo BLOQUEADA, sem chamada ao modelo.
+- **Pausa ou parar com outro pedido** (aa15, aa44, aa69):
+  - Estado AGUARDANDO_HUMANO, motivo PARAR_A_CONFIRMAR, nada enviado.
+  - O aa69 só foi reconhecido pela IA (em regras saiu o menu; é a crítica do h32), e o aa70 seguinte ficou com a
+    equipe, sem chamada ao modelo.
+  - No worker, a pausa grava `contexto.semAutomatico`, que impede envio automático (`service.ts`, `worker.ts`). O
+    "Devolver ao Wall-e" é recusado (`ATENDIMENTO_PAUSA_PEDIDA`), e uma mensagem nova depois do encerramento pela equipe
+    não reabre o automático (PG W19).
+- **Lacuna da avaliação:** o simulador do avaliador não reproduz `semAutomatico`, só o estado. A persistência da pausa
+  está provada no PG (W19), mas só para pausa reconhecida por regras.
+
+**Próxima correção proposta (r32, local; não implementada):**
+1. **Contraprova local para cuidado só do modelo que tira uma resposta oficial.**
+   - **Quando vale:** NEGOCIACAO ou CONTRATO_PROPRIO marcados `soModelo` são o único motivo de encaminhamento, e a
+     leitura local reconhece o referente como não contratual ou não pedido. Exemplos:
+     - orçamento informado sem pedido de mudança de preço;
+     - visita marcada;
+     - comentário atribuído à gerente sobre a agenda.
+   - **O que muda:** a pergunta comercial é respondida pelas fontes aprovadas (tabela calculada, agenda, endereço), com
+     a frase de proteção fixa ("valor de tabela; descontos e condições especiais só com a equipe" / "a data só fica
+     reservada com a contratação"). Nada é prometido nem confirmado.
+   - **O que não muda:** com qualquer âncora local de contrato ou negociação (fechada/contratada, contrato, sinal,
+     desconto, "faz por", "fecha por"…) ou com outro sinal sensível (alergia, reclamação, pagamento de festa, parar), o
+     encaminhamento continua. O modelo continua acrescentando proteção em todos os outros casos (aa13 continua na
+     equipe).
+2. **Item de fora com o nome da leitura local:** usar o trecho das regras quando houver e nunca o mapeamento
+   salão → buffet a partir do trecho do modelo. Sem item local, usar "item ou fornecedor de fora". A frase "não tenho
+   regra" não sai junto de uma cláusula sobre o mesmo item.
+3. **Frase de segurança de contrato só quando é o motivo da passagem:** no aa41, PAGAMENTO já explica; o motivo
+   CONTRATO_PROPRIO fica registrado para a equipe.
+4. **Avaliador:**
+   - O simulador passa a reproduzir `semAutomatico`, incluindo encerramento pela equipe e nova mensagem.
+   - Novo caso PG com pausa reconhecida só pelo modelo (provedor falso) prova a marca no worker.
+5. **Regressão:** os casos aa08/aa11/aa29/aa27 (h32) e aa02/aa64 (h30) entram como testes unitários do resolvedor com
+   o entendimento do modelo injetado. As pendências não críticas continuam registradas.
+
+**Medição:** corrigir → congelar → holdout 33 independente lacrado antes de ler → regras. A IA real fica para outro
+dia, porque o saldo de hoje não cabe numa rodada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

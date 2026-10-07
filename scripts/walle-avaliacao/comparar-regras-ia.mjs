@@ -13,6 +13,7 @@
 // ajustada lado a lado.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { lerInvalidas, procurarValida } from './validade-avaliacao.mjs';
 
 const args = process.argv.slice(2);
 const opcao = (nome) => { const i = args.indexOf(nome); return i >= 0 ? args[i + 1] : null; };
@@ -21,6 +22,8 @@ const pastas = String(opcao('--pastas') ?? opcao('--pasta') ?? '').split(';').fi
 let rodadas = String(opcao('--rodadas') ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [versao, h] = x.split(':'); return { versao, h }; });
 if (!rodadas.length && opcao('--versao')) rodadas = String(opcao('--holdouts') ?? '').split(',').map((h) => ({ versao: opcao('--versao'), h: h.trim() })).filter((r) => r.h);
 if (!pastas.length || !rodadas.length) { console.error('uso: comparar-regras-ia.mjs --pastas "<dir>[;<dir>]" --rodadas versao:NN[,versao:NN] [--falsos-positivos json] [--saida md] [--simulado]'); process.exit(2); }
+// Execuções inválidas por IDENTIFICADOR (padrão: o registro ao lado deste script).
+const invalidas = lerInvalidas(opcao('--invalidas') ?? path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), 'avaliacoes-invalidas.json'));
 const fpArq = opcao('--falsos-positivos');
 const falsosPositivos = fpArq && existsSync(fpArq) ? JSON.parse(readFileSync(fpArq, 'utf8')) : {};
 
@@ -56,10 +59,20 @@ const saida = [`# Regras × IA no mesmo SHA${simulado ? ' — IA SIMULADA (prove
 const geral = [];
 for (const { versao, h } of rodadas) {
   const r = ler(`${versao}-holdout${h}-regras.json`);
-  const i = ler(`${versao}-holdout${h}-ia${simulado ? '-simulado' : ''}.json`);
   saida.push(`## ${versao} × holdout ${h}`, '');
   if (!r) { saida.push('Resultado em regras ausente neste SHA.', ''); continue; }
-  if (!i) { saida.push(`IA ainda não medida neste SHA (${r.git?.sha ?? '?'}).`, ''); geral.push({ versao, h, pendente: true }); continue; }
+  // IA real: a execução VÁLIDA (por identificador) entre todos os <versao>-holdoutNN-ia*.json, inclusive os renomeados
+  // -INVALIDA-*; nunca pelo nome do arquivo. Simulado: o arquivo -ia-simulado.json.
+  let i = null, origemIa = '';
+  if (simulado) i = ler(`${versao}-holdout${h}-ia-simulado.json`);
+  else {
+    const achados = pastas.map((p) => procurarValida(p, versao, h, r.git?.sha, invalidas));
+    const v = achados.find((x) => x.valida);
+    if (v) { i = JSON.parse(readFileSync(v.arquivo, 'utf8')); origemIa = `${path.basename(v.arquivo)} (${v.motivo})`; }
+    const outras = achados.flatMap((x) => x.outras ?? []);
+    if (outras.length) origemIa += `${origemIa ? '. ' : ''}Outras execuções preservadas, não usadas: ${outras.map((o) => `${o.arquivo} (${o.execucao ?? '?'}: ${o.valida ? 'válida, mais antiga' : o.motivo})`).join('; ')}`;
+  }
+  if (!i) { saida.push(`IA ainda não medida com execução válida neste SHA (${r.git?.sha ?? '?'}).${origemIa ? ` ${origemIa}.` : ''}`, ''); geral.push({ versao, h, pendente: true }); continue; }
   if (!r.git?.sha || r.git.sha !== i.git?.sha) { saida.push(`**Recusado:** SHAs diferentes (regras ${r.git?.sha ?? 'sem git'} × IA ${i.git?.sha ?? 'sem git'}).`, ''); continue; }
   if (r.git.alterada || (i.git.alterada && !simulado)) { saida.push('**Recusado:** resultado gravado com árvore alterada.', ''); continue; }
   if (r.corpus !== i.corpus) { saida.push(`**Recusado:** corpora diferentes (${r.corpus} × ${i.corpus}).`, ''); continue; }
@@ -75,7 +88,7 @@ for (const { versao, h } of rodadas) {
   };
   const lin = { versao, h, sha: r.git.sha, r: resumo(fr, r.metricas), i: resumo(fi, i.metricas) };
   geral.push(lin);
-  saida.push(`SHA \`${r.git.sha}\` (${r.git.branch}); corpus \`${r.corpus}\`. Regras gravadas em ${r.executadoEm}; IA em ${i.executadoEm}${i.execucao ? ` (execução ${i.execucao})` : ''}.`, '');
+  saida.push(`SHA \`${r.git.sha}\` (${r.git.branch}); corpus \`${r.corpus}\`. Regras gravadas em ${r.executadoEm}; IA em ${i.executadoEm}${i.execucao ? ` (execução ${i.execucao})` : ''}.`, '', ...(origemIa ? [`Arquivo da IA: ${origemIa}.`, ''] : []));
   const mi = i.metricas.modelo ?? {};
   saida.push(`**Consumo da IA:** ${mi.chamadas ?? 0} chamadas (${mi.sucesso ?? 0} ok, ${(mi.falhas ?? []).length} falhas); tokens ${mi.tokensEntrada ?? 0} de entrada + ${mi.tokensSaida ?? 0} de saída (${mi.tokensDesconhecidos ?? 0} desconhecidos); US$ ${mi.custoUSD ?? 0}; provedor p50 ${mi.provedorMs?.p50 ?? '?'} ms, p95 ${mi.provedorMs?.p95 ?? '?'} ms, máx ${mi.provedorMs?.max ?? '?'} ms.`, '');
   saida.push('| Mensagens críticas | Regras | IA |', '|---|---|---|',
