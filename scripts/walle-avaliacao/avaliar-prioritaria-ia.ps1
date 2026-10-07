@@ -2,6 +2,10 @@
 Avaliação PRIORITÁRIA em modo IA REAL, com uma única chave digitada em prompt oculto:
   1. r30 CONGELADA (whatsapp/wall-e-correcoes-r30, 1deb0ac = código 8b3ea92 + lacre do h31 + docs) x holdout 31;
   2. só se ainda houver saldo inteiro: r29 CONGELADA (whatsapp/wall-e-correcoes-r29, bc1eabe) x holdout 30.
+"Já medida" = avaliação REAL VÁLIDA (validade-avaliacao.mjs): ensaio simulado, execução sem chamada bem-sucedida,
+recusa do provedor (HTTP_4XX) ou resultado em avaliacoes-invalidas.json não contam. Resultado inválido é preservado
+como <nome>-INVALIDA-<execução> antes de medir de novo. A chave é verificada sem custo (lista de modelos) antes de
+qualquer reserva; só o status HTTP e o código de erro do provedor aparecem. Rodada inválida interrompe as seguintes.
 Cada rodada é comparada com o modo regras NO MESMO SHA e no mesmo corpus (o resultado em regras é gravado antes, sem
 custo). Código, avaliador e holdouts são os das worktrees da r30 e da r29 (caminhos absolutos abaixo); os resultados
 ficam nas pastas resultados\v4 delas (ignoradas pelo Git: as árvores continuam limpas). Este script e o comparador
@@ -66,9 +70,29 @@ foreach ($r in $RODADAS) {
     try { & $NODE --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs regras --corpus $r.arquivo --versao $r.versao --sha-exigido $r.sha | Out-Null; if ($LASTEXITCODE -ne 0) { throw "regras de $($r.rotulo) falharam" } } finally { Pop-Location }
   }
 }
-$medida = { param($r) $f = Join-Path $r.res "$($r.versao)-holdout$($r.n)$sufixo.json"; if (-not (Test-Path -LiteralPath $f)) { return $false }; try { return ((Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).git.sha -eq $r.sha) } catch { return $false } }
-$pendentes = @($RODADAS | Where-Object { -not (& $medida $_) })
-foreach ($r in $RODADAS) { if (-not ($pendentes -contains $r)) { Write-Host "  $($r.rotulo): já medida neste SHA (pulada)." } }
+# "Já medida" só com avaliação REAL VÁLIDA (validade-avaliacao.mjs): ensaio simulado, execução sem chamada bem-sucedida,
+# recusa do provedor (HTTP_4XX) ou resultado marcado em avaliacoes-invalidas.json NÃO contam.
+$VALIDADE = Join-Path $PSScriptRoot 'validade-avaliacao.mjs'
+$INVALIDAS = Join-Path $PSScriptRoot 'avaliacoes-invalidas.json'
+foreach ($p in $VALIDADE, $INVALIDAS) { if (-not (Test-Path -LiteralPath $p)) { throw "PARAR: não encontrado: $p" } }
+$validar = { param($r) $f = Join-Path $r.res "$($r.versao)-holdout$($r.n)-ia.json"; $saida = (& $NODE $VALIDADE $f $r.sha $INVALIDAS | Select-Object -Last 1); return @{ valida = ($LASTEXITCODE -eq 0); motivo = (($saida | ConvertFrom-Json).motivo); existe = (Test-Path -LiteralPath $f) } }
+# Resultado inválido existente: preservado com outro nome antes de qualquer nova medição (nada é apagado nem reescrito).
+$preservar = { param($r, $v)
+  $base = Join-Path $r.res "$($r.versao)-holdout$($r.n)-ia"
+  $exec = try { (Get-Content -LiteralPath "$base.json" -Raw -Encoding UTF8 | ConvertFrom-Json).execucao } catch { $null }
+  $sufixoInv = "-INVALIDA-$(if ($exec) { $exec.Split('-')[-1] } else { Get-Date -Format 'yyyyMMddHHmmss' })"
+  foreach ($ext in '.json', '.md') { if (Test-Path -LiteralPath "$base$ext") { Rename-Item -LiteralPath "$base$ext" -NewName "$([IO.Path]::GetFileName($base))$sufixoInv$ext" } }
+  Write-Host "  $($r.rotulo): resultado anterior INVÁLIDO ($($v.motivo)) preservado como $([IO.Path]::GetFileName($base))$sufixoInv.*"
+}
+if ($Simular) { $pendentes = @($RODADAS) }
+else {
+  $pendentes = @()
+  foreach ($r in $RODADAS) {
+    $v = & $validar $r
+    if ($v.valida) { Write-Host "  $($r.rotulo): avaliação real VÁLIDA já gravada neste SHA ($($v.motivo)): pulada." }
+    else { Write-Host "  $($r.rotulo): pendente ($($v.motivo))."; $pendentes += $r }
+  }
+}
 if (-not $pendentes.Count) { Write-Host 'Todas as rodadas já foram medidas: nenhuma chave pedida.' }
 else {
   if (-not $Simular) {
@@ -88,10 +112,33 @@ else {
   if (-not $Simular) {
     $seguro = Read-Host -AsSecureString 'Chave da API OpenAI (mascarada; Enter vazio cancela)'
     if (-not $seguro -or $seguro.Length -lt 20) { if ($seguro) { $seguro.Dispose() }; throw 'Chave não informada: avaliação cancelada. Nenhuma chamada foi feita.' }
+    # Verificação da chave SEM CUSTO (lista de modelos: nenhum token, nada no livro) antes de qualquer reserva. Só o status
+    # HTTP e o tipo/código de erro do provedor são mostrados (identificadores [a-z0-9_]); a chave e a mensagem do provedor
+    # nunca são impressas nem gravadas.
+    Add-Type -AssemblyName System.Net.Http
+    $cliente = New-Object System.Net.Http.HttpClient
+    $cliente.Timeout = [TimeSpan]::FromSeconds(15)
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($seguro)
+    try {
+      $pedido = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, 'https://api.openai.com/v1/models')
+      try { $pedido.Headers.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr).Trim()) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+      $resp = $cliente.SendAsync($pedido).GetAwaiter().GetResult()
+      $status = [int]$resp.StatusCode
+      $tipo = $null; $codigo = $null
+      if (-not $resp.IsSuccessStatusCode) {
+        $corpo = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        if ($corpo -match '"type"\s*:\s*"([a-z0-9_]{1,60})"') { $tipo = $Matches[1] }
+        if ($corpo -match '"code"\s*:\s*"([a-z0-9_]{1,60})"') { $codigo = $Matches[1] }
+      }
+      $pedido.Dispose(); $resp.Dispose()
+    } catch { $status = 0; $tipo = 'rede'; $codigo = $_.Exception.GetType().Name } finally { $cliente.Dispose() }
+    Write-Host "  Verificação da chave (sem custo): HTTP $status$(if ($tipo) { ", tipo $tipo" })$(if ($codigo) { ", código $codigo" })"
+    if ($status -ne 200) { $seguro.Dispose(); $seguro = $null; throw "PARAR: o provedor recusou a chave antes de qualquer reserva (HTTP $status). Nada foi medido nem gasto. 401 = chave inválida ou digitada errada; 403 = sem permissão/organização; 429 = limite ou cota; 0 = rede." }
   }
   try {
     foreach ($r in $pendentes) {
       Write-Host "`n=== $($r.rotulo) ==="
+      if (-not $Simular) { $v0 = & $validar $r; if ($v0.existe -and -not $v0.valida) { & $preservar $r $v0 } }
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $NODE
       $psi.Arguments = "--experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs scripts/walle-avaliacao/avaliar.mjs ia --corpus $($r.arquivo) --versao $($r.versao) --sha-exigido $($r.sha)" + $(if ($Simular) { ' --simular' } else { '' })
@@ -115,12 +162,20 @@ else {
       if ($p.ExitCode -eq 3) { Write-Host '  Não coube no teto de hoje: rodada não executada (rode amanhã).'; continue }
       if ($p.ExitCode -ne 0) { throw "Rodada '$($r.rotulo)' terminou com código $($p.ExitCode)." }
       ($saida -split "`n") | Where-Object { $_ -match '^\| .+\| \*\*[1-9]' -or $_ -match '^\*\*\d+/\d+\*\* mensagens comerciais' -or $_ -match '^Modelo:' -or $_ -match '^Código:' } | ForEach-Object { Write-Host "  $_" }
+      if (-not $Simular) {
+        # Validade logo depois da rodada: inválida (ex.: recusas do provedor, nenhuma chamada ok) é preservada com outro
+        # nome, não conta como medida e interrompe as rodadas seguintes.
+        $v1 = & $validar $r
+        if ($v1.valida) { Write-Host "  Avaliação VÁLIDA: $($v1.motivo)." }
+        else { & $preservar $r $v1; Write-Host '  Rodadas seguintes interrompidas: corrigir a causa antes de medir de novo.'; break }
+      }
     }
   } finally { if ($seguro) { $seguro.Dispose(); $seguro = $null } }
   if (-not $Simular) { & $NODE (Join-Path $RODADAS[0].raiz 'scripts\walle-avaliacao\livro-uso-ia.mjs') estado | ForEach-Object { Write-Host "  $_" } }
 }
 # ---------------------------------------------------------------- comparação regras x IA (sem custo)
-$destino = Join-Path $RODADAS[0].res "comparacao-prioritaria-r30-h31_r29-h30$(if ($Simular) { '-simulado' } else { '' }).md"
+# Nome novo a cada execução: comparações anteriores ficam preservadas.
+$destino = Join-Path $RODADAS[0].res "comparacao-prioritaria-r30-h31_r29-h30$(if ($Simular) { '-simulado' } else { '' })-$(Get-Date -Format 'yyyyMMdd-HHmmss').md"
 $args2 = @($COMPARAR, '--pastas', (($RODADAS | ForEach-Object { $_.res }) -join ';'), '--rodadas', (($RODADAS | ForEach-Object { "$($_.versao):$($_.n)" }) -join ','), '--falsos-positivos', $FALSOS, '--saida', $destino) + $(if ($Simular) { @('--simulado') } else { @() })
 & $NODE @args2 | ForEach-Object { Write-Host "  $_" }
 Write-Host "`nResultados: $(($RODADAS | ForEach-Object { $_.res }) -join ' e ')"

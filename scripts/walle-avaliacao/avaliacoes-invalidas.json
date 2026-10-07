@@ -1,0 +1,20 @@
+{
+  "descricao": "Resultados de avaliação em IA real INVÁLIDOS. Os arquivos são preservados (nada é apagado nem reescrito); antes de uma nova medição no mesmo SHA, o script renomeia o inválido para <nome>-INVALIDA-<execução> e só então grava o novo. Nenhum segredo é registrado aqui.",
+  "resultados": {
+    "r29-bc1eabe-holdout28-ia.json": {
+      "execucao": "r29-bc1eabe-corpus-holdout-28-20261007-muy39t6m",
+      "registradoEm": "2026-10-07",
+      "motivo": "falha de infraestrutura: 3 chamadas, 0 bem-sucedidas, todas HTTP_4XX (recusa do provedor); o roteador parou de chamar e o restante seguiu por regras. Livro: 3 reservas fechadas com 0 tokens."
+    },
+    "r29-bc1eabe-holdout29-ia.json": {
+      "execucao": "r29-bc1eabe-corpus-holdout-29-20261007-muy39rvi",
+      "registradoEm": "2026-10-07",
+      "motivo": "falha de infraestrutura: 3 chamadas, 0 bem-sucedidas, todas HTTP_4XX; restante por regras. Livro: 3 reservas, 0 tokens."
+    },
+    "r29-bc1eabe-holdout30-ia.json": {
+      "execucao": "r29-bc1eabe-corpus-holdout-30-20261007-muy39q5g",
+      "registradoEm": "2026-10-07",
+      "motivo": "falha de infraestrutura: 3 chamadas, 0 bem-sucedidas, todas HTTP_4XX; restante por regras. Livro: 3 reservas, 0 tokens. Foi contada como 'já medida' pelo script prioritário (critério corrigido)."
+    }
+  }
+}
