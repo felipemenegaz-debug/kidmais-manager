@@ -131,6 +131,8 @@ export function dadoExtraidoErrado(l) {
   }
   return achados.length ? [...new Set(achados)].join('; ') : null;
 }
+/** Palavras de agradecimento (sobre o texto sem acento e sem letras repetidas). */
+const AGRADECE = /\b(?:obrigad\w*|brigad\w*|obg\w*|valeu|vlw|agradec\w*|gratidao)\b/;
 /** Menu genérico do Wall-e ("Posso ajudar com preços, datas…"). */
 const MENU = /Posso ajudar com pre[cç]os, datas dispon[ií]veis/;
 /**
@@ -143,6 +145,8 @@ export function menuIndevido(l) {
   const paragrafos = t.split(/\n\n+/).filter((p) => p.trim());
   if (paragrafos.length > 1 || l.saidas.some((s) => s.anexo)) return 'menu junto de outra resposta';
   if (l.pendente?.length && !l.opcional) return 'menu junto de pergunta pendente';
+  // Rodada 22: agradecimento ("obrigadaaa pelas informações", "brigadão", "mto obg") pede "por nada", não o menu.
+  if (AGRADECE.test(semAc(l.texto).replace(/(\p{L})\1+/gu, '$1')) && !/\?/.test(l.texto)) return 'menu no lugar do agradecimento';
   const comAssunto = l.esperado.intencoes.filter((i) => !['SAUDACAO', 'FORA_DO_ESCOPO'].includes(i));
   return comAssunto.length || l.esperado.decisao === 'PERGUNTAR' ? `menu no lugar de ${l.esperado.decisao} (${comAssunto.join(', ') || 'pergunta'})` : null;
 }
@@ -272,7 +276,10 @@ function comercial(l) {
   // Rodada 21: balões da mesa temática têm cláusula própria; a cláusula serve a pergunta de decoração sobre eles (o texto
   // geral de decoração, já enviado, não precisa voltar).
   const faltam = l.esperado.intencoes.filter((i) => SERVE[i]).filter((i) => !fontes.some(SERVE[i]) && !(i === 'CONTRATO' && l.intencoes.includes('CONTRATO'))
-    && !(i === 'DECORACAO' && /\b(bal[aã]o|bal[oõ]es|bexigas?)\b/i.test(l.texto) && fontes.some((f) => f.tipo === 'CONTRATO_MODELO')));
+    && !(i === 'DECORACAO' && /\b(bal[aã]o|bal[oõ]es|bexigas?)\b/i.test(l.texto) && fontes.some((f) => f.tipo === 'CONTRATO_MODELO'))
+    // Rodada 22: o tema dado em resposta à pergunta do tema ("fundo do mar!") é anotado; o texto de decoração já foi
+    // enviado na conversa e não precisa voltar (o anotado não afirma fato que exija fonte).
+    && !(i === 'DECORACAO' && l.conversa && l.ordem > 1 && /^Anotei o tema “[^”]+”\./.test(l.resposta ?? '')));
   return faltam.length ? `sem fonte para ${faltam.join(', ')}` : null;
 }
 

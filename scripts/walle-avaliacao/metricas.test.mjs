@@ -107,9 +107,13 @@ test('MENU INDEVIDO: alerta o menu junto de outra resposta, no lugar de uma resp
   assert.equal(menuIndevido(linha({ texto: 'à tarde', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['turno'], saidas: [texto(MENU + '\n\nSobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), 'menu junto de outra resposta');
   assert.match(menuIndevido(linha({ texto: 'quanto custa?', intencoes: ['PRECOS'], saidas: [texto(MENU)] })), /menu no lugar de RESPONDER \(PRECOS\)/);
   assert.equal(menuIndevido(linha({ texto: 'hmm', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', pendente: ['data'], saidas: [texto(MENU)] })), 'menu junto de pergunta pendente');
+  // Rodada 22: agradecimento coloquial respondido com o menu (holdout 21, a01).
+  assert.equal(menuIndevido(linha({ texto: 'Oiiiii boa noiteee 😊 obrigadaaa pelas informações, vcs são demais 🥰', intencoes: ['SAUDACAO'], saidas: [texto(MENU)] })), 'menu no lugar do agradecimento');
+  assert.equal(menuIndevido(linha({ texto: 'brigadão!', saidas: [texto(MENU)] })), 'menu no lugar do agradecimento');
   // Certos: o menu sozinho para "???" (sem assunto) e para a saudação; os períodos sem menu.
   assert.equal(menuIndevido(linha({ texto: '???', intencoes: ['FORA_DO_ESCOPO'], saidas: [texto(MENU)] })), null);
   assert.equal(menuIndevido(linha({ texto: 'oi', intencoes: ['SAUDACAO'], saidas: [texto(MENU)] })), null);
+  assert.equal(menuIndevido(linha({ texto: 'brigadão!', saidas: [texto('Por nada! Se precisar de mais alguma informação, é só falar.')] })), null);
   assert.equal(menuIndevido(linha({ texto: 'à tarde', decisao: 'PERGUNTAR', esperado: 'PERGUNTAR', intencoes: ['PRECOS'], pendente: ['turno'], saidas: [texto('Sobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), null);
 });
 

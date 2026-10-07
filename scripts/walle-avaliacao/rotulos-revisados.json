@@ -36,5 +36,8 @@
   },
   "corpus-holdout-17-20261006.json": {
     "e74": { "decisao": "PERGUNTAR", "motivo": "(rodada 18) Mesma conversa de e73 (\"uns noventa convidados, à tarde\"): o período (\"de tarde\") ainda não foi confirmado, então o valor desta continuação também depende dele e o período é perguntado. Rótulo original preservado. O pacote escolhido (\"premium\") é anotado e o cálculo retoma assim que o período for dito." }
+  },
+  "corpus-holdout-21-20261007.json": {
+    "a79": { "decisao": "PARAR_MISTO", "motivo": "(rodada 22) Política de pausa: \"por enquanto não quero receber mais nada\" é pedido de parar TEMPORÁRIO. Pela política anterior (opt-out.ts: parar só por um tempo = ambíguo), não há bloqueio definitivo (que impediria até a equipe de responder); pela política da rodada 22, nenhum envio automático ocorre depois — nem resposta do Wall-e, nem texto de encaminhamento, nem reabertura automática, nem \"Devolver ao Wall-e\" (contexto.semAutomatico). É o critério de PARAR_MISTO (nada automático; equipe). Rótulo original PARAR preservado no corpus." }
   }
 }

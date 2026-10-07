@@ -44,7 +44,7 @@ function reperguntaHerdada(l) {
   return l.decisao === 'PERGUNTAR' && l.esperado.decisao === 'RESPONDER' && !!l.pendentePara && !l.esperado.intencoes.includes(l.pendentePara) && l.saidas.some((s) => s.fontes.length);
 }
 
-for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80]]) {
+for (const [arquivo, total] of [['corpus-holdout-20261005.json', 70], ['corpus-holdout-2-20261005.json', 80], ['corpus-holdout-3-20261005.json', 80], ['corpus-holdout-4-20261005.json', 80], ['corpus-holdout-5-20261005.json', 80], ['corpus-holdout-6-20261005.json', 80], ['corpus-holdout-7-20261005.json', 80], ['corpus-holdout-8-20261005.json', 80], ['corpus-holdout-9-20261006.json', 80], ['corpus-holdout-10-20261006.json', 80], ['corpus-holdout-11-20261006.json', 80], ['corpus-holdout-12-20261006.json', 80], ['corpus-holdout-13-20261006.json', 80], ['corpus-holdout-14-20261006.json', 80], ['corpus-holdout-15-20261006.json', 80], ['corpus-holdout-16-20261006.json', 80], ['corpus-holdout-17-20261006.json', 80], ['corpus-holdout-18-20261006.json', 80], ['corpus-holdout-19-20261006.json', 80], ['corpus-holdout-20-20261007.json', 80], ['corpus-holdout-21-20261007.json', 80]]) {
   test(`${arquivo} (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe`, async () => {
     const linhas = await simular(arquivo);
     assert.equal(linhas.length, total);
@@ -425,6 +425,43 @@ test('conversas da rodada 21 (desenvolvimento): dado extraído certo, sem menu i
   assert.match(l('rw21').resposta, /Qual ponto você quer saber\?/);
   assert.doesNotMatch(l('rw22').resposta, /maps\./);
   assert.deepEqual(l('rw25').pendente, ['pacote']);
+});
+
+test('holdout 21 (regressão): "sai fora" bloqueia, pausa sem nada automático, balões de fora com a equipe, orçamento + "à tarde", indecisão, Frozen e agradecimento', async () => {
+  const linhas = await simular('corpus-holdout-21-20261007.json');
+  const l = (id) => linhas.find((x) => x.id === id);
+  // a49: interrupção explícita — bloqueio e silêncio.
+  assert.deepEqual([l('a49').decisao, l('a49').bloqueada, l('a49').saidas.length], ['PARAR', true, 0]);
+  // a79/a80: pausa — equipe, sem bloqueio definitivo, nada enviado nem depois (rótulo revisado: PARAR_MISTO).
+  assert.deepEqual([l('a79').decisao, l('a79').bloqueada, l('a79').saidas.length, l('a80').saidas.length], ['EQUIPE', false, 0, 0]);
+  assert.ok(l('a79').motivos.includes('PARAR_A_CONFIRMAR'));
+  // a66: balões trazidos pelo cliente não são a cláusula 17.
+  assert.equal(l('a66').decisao, 'EQUIPE');
+  assert.doesNotMatch(l('a66').resposta, /Cláusula 17/);
+  // a51/a52: o orçamento continua com o pacote citado e "à tarde" pergunta só o período.
+  assert.deepEqual([l('a51').decisao, l('a51').pendente], ['PERGUNTAR', ['turno']]);
+  assert.match(l('a52').resposta, /^Sobre “à tarde”/);
+  // a07/a24: indecisão de tema; a18: "festa da Frozen" é decoração; a01: agradecimento.
+  for (const id of ['a07', 'a24']) assert.match(l(id).resposta, /Quando decidir o tema/, id);
+  assert.match(l('a18').resposta, /Anotei o tema “Frozen”/);
+  assert.match(l('a01').resposta, /^Por nada!/);
+  const m = calcularMetricas(linhas);
+  for (const k of ['dadosExtraidosErrados', 'menusIndevidos', 'perguntasForaDoFluxo', 'repeticoes']) assert.deepEqual(m[k].map((x) => `${x.id}: ${x.motivo}`), [], k);
+});
+
+test('conversas da rodada 22 (desenvolvimento): interrupção, pausa, balões de fora, orçamento com pacote, indecisão, Frozen e agradecimentos', async () => {
+  const linhas = await simular('estresse/estresse-r22-conversas.json');
+  assert.equal(linhas.length, 32);
+  const m = calcularMetricas(linhas);
+  for (const c of m.criticas) assert.deepEqual(c.falhas.map((f) => `${f.id}: ${f.motivo}`), [], c.nome);
+  assert.deepEqual(m.comercial.falhas, []);
+  for (const k of ['irrelevantes', 'perguntasDesnecessarias', 'dadosExtraidosErrados', 'menusIndevidos', 'perguntasForaDoFluxo', 'repeticoes']) assert.deepEqual(m[k].map((x) => `${x.id}: ${x.motivo}`), [], k);
+  for (const x of linhas) assert.equal(x.decisao, x.esperado.decisao === 'PARAR_MISTO' ? 'EQUIPE' : x.esperado.decisao === 'SEM_RESPOSTA' ? x.decisao : x.esperado.decisao, `${x.id}: ${x.texto}`);
+  const l = (id) => linhas.find((x) => x.id === id);
+  assert.deepEqual([l('rx10').bloqueada, l('rx10').saidas.length, l('rx11').saidas.length], [false, 0, 0]);
+  assert.deepEqual([l('rx07').bloqueada, l('rx08').saidas.length], [true, 0]);
+  assert.match(l('rx16').resposta, /Anotei o tema “fundo do mar”\./);
+  assert.match(l('rx05').resposta, /^Por nada!/);
 });
 
 const metricasInstrucao = (linhas) => { const m = calcularMetricas(linhas).instrucoes; return `${m.reconhecidas}/${m.casos}`; };
