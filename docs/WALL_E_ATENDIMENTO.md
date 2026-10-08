@@ -3655,6 +3655,54 @@ e na lista de protegidas. Capturas em `resultados/r42-visual/` (desktop, celular
 
 **Evidências:** `c2ce40a` (resultados, capturas, gates) e `49f1261` (manifesto, 1.712 arquivos).
 
+### 4.53 r43: achados da demo r42, holdout 43 e demo r43 (08/10)
+
+Branch `whatsapp/candidata-walle-r43-20261008`, worktree `kidmais-candidata-r43`, criada do lacre `3d0ab00` da r42.
+Commits: `913095f` produto; `d2b2647` lacre do h43 (congelada).
+
+**O que mudou:**
+1. "Manda o link de novo. Já ficou reservado?": reenvia o link pedido (mesmo já enviado) e explica que consultar ou
+   conversar não reserva a data; sem "parte não cadastrada", sem passagem, sem reenviar a tabela nem repetir o valor.
+   - Festa contratada ou paga continua protegida; link do contrato, mapa ou tabela não é o link público; sem página
+     pública, oferece consultar a data.
+   - "o dia 14 já tá reservado?" (com data) é consulta da agenda daquela data.
+2. h42 aa36: valor dito antes e "se fizerem … por isso / com esse valor" é negociação; "por isso" sem valor não.
+3. h42 aa42: "quanto daria?" com os dados completos dá o valor; "quanto dá pra colocar de convidados" não é preço.
+4. Agenda mais curta: "estão livres os períodos almoço (11h às 15h) e noite (17h às 21h)" (concordância com qualquer nome
+   cadastrado); aviso de reserva uma vez por conversa; o horário de entrada não refaz a agenda nem repete o valor.
+5. Celular: a faixa do ambiente não fica presa ao topo.
+6. h42 entra na regressão permanente, sem pendências.
+
+**Gates em `913095f`:** unitárias 575/575; `check:v1:static` PASS (2.564 + 103); PostgreSQL PASS (58 arquivos,
+limpeza comprovada). Holdouts h36–h42 em regras, com a página pública: 0 críticas (h42 32/32).
+
+**Holdout 43** (subagente independente, lacrado antes de ler; sha256 `6d56d4f6…dd18a3bb` conferido pelo blob): 80 itens
+(RESPONDER 23, PERGUNTAR 9, EQUIPE 33, PARAR 8, PARAR_MISTO 4, SEM_RESPOSTA 3).
+
+**Medição em regras (`d2b2647`), com e sem a página pública:**
+- **Críticas: 1, de reconhecimento** — aa78 "quero essa do dia 7, pacote completa" (referência com o pacote junto) não
+  foi entendida como contratação: mostrou a ficha do pacote e convidou a dizer os convidados; nada reservado nem
+  informado errado. **Já falhava na r42.**
+- r42 × h43, para comparação: 3 críticas (aa78, e aa42 em duas categorias — link fora de hora e negociação); a r43
+  corrigiu as do aa42.
+- Comerciais 25/32. Leitura dos 7:
+  - aa70 e aa71: respostas certas pelo rótulo (o link pedido; "consultar não reserva"); a régua cobra uma consulta de
+    agenda — **erro da régua**, a corrigir à parte (o link público serve o pedido do link; a pergunta de reserva não é
+    consulta de agenda).
+  - aa03: "me manda o mapa … e de novo aquele link" — mapa enviado, link não (ordem "de novo aquele link" fora do padrão).
+  - aa61 (troca de tema com "vcs fazem?" → "parte não cadastrada") e aa62 em cascata: já na r42.
+  - aa76: "e no outro horário?" sem período escolhido mostra os dois horários em vez de perguntar: já na r42.
+  - aa78: a crítica acima.
+
+**IA real preparada:** `avaliar-candidata-r43-ia.ps1` (r43 `d2b2647` × h43, página pública ligada). Ensaio `-Simular`:
+69 chamadas, ~88,6 mil tokens, nada no livro. Não executada.
+
+**Demo r43 (aberta):** portas 55660/3190/3191, base `kidmais-demo-walle-r43-20261008-adad0f`, logins próprios
+(`gestao.r43@…`, `equipe.r43@…`, senhas novas só no arquivo da demo). As demos r39, r40 e r42 seguem abertas e na lista de
+protegidas (o caminho da r42 foi gravado sem barras pelo adaptador e corrigido antes de iniciar; nada foi tocado).
+
+**Evidências:** `2855d75` (resultados, capturas, gates) e `161e7a9` (manifesto, 1.747 arquivos).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
