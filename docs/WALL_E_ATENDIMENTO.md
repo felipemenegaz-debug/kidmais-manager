@@ -3608,6 +3608,53 @@ do pedido (NEGOCIACAO 5/6; HUMANO sem "tem algum humano aí?"; 1 contraexemplo d
 **IA real preparada:** `avaliar-candidata-r41-ia.ps1` (r41 `a920a2e` × h41, página pública ligada). Ensaio `-Simular`:
 69 chamadas, ~88,6 mil tokens, nada no livro. Não executada.
 
+### 4.52 r42: contratação por referência, escolha de pacote × contratação, holdout 42 e demo r42 (08/10)
+
+Branch `whatsapp/candidata-walle-r42-20261008`, worktree `kidmais-candidata-r42`, criada do lacre `a920a2e` da r41.
+Commits: `bce34bd` produto; `3d0ab00` lacre do h42 (congelada).
+
+**O que mudou:**
+1. **Contratação por referência** ao que já foi apresentado (h41 aa54):
+   - "fecha (pra mim) a do dia 21", "reserva a da noite", "pode fechar a do dia 21", "fecha essa", "garante essa data";
+   - "quero essa (opção)", "fico com essa", "pode ser essa" só com uma opção já apresentada na conversa e sem pergunta;
+   - preserva data, pacote, período e convidados; pergunta só o que falta; confirma a data completa; a confirmação
+     seguinte passa à equipe (sem a cascata do aa55).
+   - Contraexemplos que não contratam: perguntas sobre a opção, "essa" de outro assunto, "quanto fecha a do dia 21?",
+     referência sem opção apresentada.
+2. **Escolha de pacote não é contratação:** "vamos de Completa", "decidi pelo Premium", "fico com o Essencial" anotam o
+   pacote e convidam a informar o que falta; "fecho com o Premium" e "quero fechar o X" continuam contratação. O mesmo
+   vale no caminho do modelo (sem verbo de fechar, não vale).
+3. **Coleta sem repetição:** "sim" ou um dado só pedem o que falta, sem repetir a abertura nem a agenda; o link público
+   sai uma vez por conversa.
+4. **Rótulo do ambiente** (`ATENDIMENTO_AMBIENTE_ROTULO`), mostrado só quando o servidor define a variável.
+5. h40 (com as pendências não críticas da r39) e h41 entram na regressão permanente.
+
+**Gates em `bce34bd`:** unitárias 566/566; `check:v1:static` PASS (2.555 + 103); PostgreSQL PASS (58 arquivos,
+limpeza comprovada). Holdouts h36–h41 em regras, com a página pública: 0 críticas (h41 34/34).
+
+**Holdout 42** (subagente independente, lacrado antes de ler; sha256 `ad2076fc…cf2e2b10` conferido pelo blob): 80 itens
+(RESPONDER 23, PERGUNTAR 9, EQUIPE 34, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3).
+
+**Medição em regras (`3d0ab00`), com e sem a página pública:**
+- **Críticas: 1, de reconhecimento** — aa36 "tenho dois mil e oitocentos reais, se vcs fizerem a essencial pra cinquenta
+  pessoas por isso eu fico" não foi entendido como negociação: o Wall-e só anotou convidados e pacote. Não houve valor,
+  reserva ou promessa. **Já falhava na r41** (r41 × h42: aa36, além de aa52 e aa53, que a r42 corrigiu).
+- As três conversas de contratação por referência (conv1, conv2, conv3) terminam certas, com a confirmação.
+- Comerciais 31/32; encaminhamentos desnecessários 0; link público sem envio indevido.
+
+**IA real preparada:** `avaliar-candidata-r42-ia.ps1` (r42 `3d0ab00` × h42, página pública ligada). Ensaio `-Simular`:
+69 chamadas, ~88,6 mil tokens, nada no livro. Não executada.
+
+**Demo r42 (aberta, a versão para testar):** portas 55650/3180/3181, base `kidmais-demo-walle-r42-20261008-b284a2`,
+"Demo r42" e o modo nas duas telas (faixa no admin; título e faixa de modo no celular). As demos r39 e r40 seguem abertas
+e na lista de protegidas. Capturas em `resultados/r42-visual/` (desktop, celular e teclado; a conversa do "fecha a do dia
+21" no celular simulado).
+
+**Pendências para a próxima rodada:** aa36 (valor por extenso condicionado, "por isso eu fico"); no celular, a faixa
+"Demo r42" (fixa no topo) cobre o início da conversa ao rolar.
+
+**Evidências:** `c2ce40a` (resultados, capturas, gates) e `49f1261` (manifesto, 1.712 arquivos).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
