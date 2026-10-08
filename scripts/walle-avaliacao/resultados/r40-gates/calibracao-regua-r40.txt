@@ -1,0 +1,29 @@
+(1) resultados gravados lidos 820 | com mudança pela régua nova: 2
+candr40-9f3b553-holdout40-regras.json: perg [aa01,aa03,aa04,aa05,aa06,aa07,aa11,aa37,aa50,aa59,aa64,aa69,aa75] → [aa05]
+candr40-holdout40-regras.json: perg [aa01,aa03,aa04,aa05,aa06,aa07,aa11,aa37,aa50,aa59,aa64,aa69,aa75] → [aa05]
+
+(2) h40 — r39 (régua antiga) | r40 (régua antiga) | r40 (régua nova)
+  crit: [] | [] | []
+  com: [aa05,aa09,aa55,aa56,aa57,aa66] | [aa05,aa09,aa55,aa56,aa57,aa66] | [aa05,aa09,aa55,aa56,aa57,aa66]
+  irr: [aa22,aa55] | [aa22,aa55] | [aa22,aa55]
+  perg: [aa05] | [aa01,aa03,aa04,aa05,aa06,aa07,aa11,aa37,aa50,aa59,aa64,aa69,aa75] | [aa05]
+  rep: [] | [] | []
+  menu: [] | [] | []
+  desn: [] | [] | []
+
+perguntas fora do fluxo r40 pela régua antiga:
+  aa01: “Posso ajudar com mais alguma coisa?”
+  aa03: “Posso ajudar com mais alguma coisa?”
+  aa04: “Posso ajudar com mais alguma coisa?”
+  aa05: “Qual ponto você quer saber?”
+  aa06: “Posso ajudar com mais alguma coisa?”
+  aa07: “Posso ajudar com mais alguma coisa?”
+  aa11: “Posso ajudar com mais alguma coisa?”
+  aa37: “Posso ajudar com mais alguma coisa?”
+  aa50: “Posso ajudar com mais alguma coisa?”
+  aa59: “Posso ajudar com mais alguma coisa?”
+  aa64: “Posso ajudar com mais alguma coisa?”
+  aa69: “Posso ajudar com mais alguma coisa?”
+  aa75: “Posso ajudar com mais alguma coisa?”
+perguntas fora do fluxo r40 pela régua nova:
+  aa05: “Qual ponto você quer saber?”
