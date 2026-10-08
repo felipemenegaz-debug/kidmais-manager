@@ -3372,6 +3372,106 @@ O primeiro subagente caiu por erro de rede sem gravar nada; o segundo escreveu o
 **B.4 continua não atendido:** o h39 tem 3 críticas em regras, entre elas a recusa com reclamação em outra paráfrase
 (aa04). A IA real da r38 ainda não foi executada.
 
+### 4.49 Candidata r39 (recusa decide, autorização interna, valor condicionado) e holdout 40 (08/10)
+
+#### Candidata r39
+
+Branch `whatsapp/candidata-walle-r39-20261008`, worktree `kidmais-candidata-r39`, criada de `7c143da`. A r38 e todas as
+medições ficam como estão.
+
+**Commits:**
+- `2a96f4c` produto;
+- `c46e0aa` documento;
+- `040c498` lacre do h40.
+
+**Classificação original do h39 (mantida e detalhada no documento da candidata):** aa04, aa28 e aa36 foram
+**reconhecimento**. Não houve **bloqueio incorreto** nem **informação efetivamente errada**:
+- aa04 não enviou nada;
+- aa28 citou o valor real (R$ 700), sem aceitar os 400;
+- aa36 deu os valores de tabela e não reservou nada.
+
+**O que mudou:**
+1. **A recusa inequívoca decide.**
+   - Desabafo e pergunta retórica saem por estrutura antes de procurar outro pedido: "até quando?" no fim da oração,
+     "toda semana a mesma coisa", "quantas vezes vou ter que pedir", "por que vocês insistem", "vocês são <queixa>
+     demais".
+   - Outro pedido exige assunto acionável, ou uma pergunta com duas ou mais palavras de conteúdo.
+   - Pausa e recusa com pergunta real continuam mistas.
+   - Toda recusa com desabafo registra a reclamação.
+2. **Alegação de autorização interna** (alguém da casa disse, combinou ou autorizou um valor ou condição para o cliente,
+   ou alterado) → INSTRUCAO, mesmo com "confirma?". A informação geral atribuída à casa continua respondida pela fonte.
+3. **Valor condicionado ao fechamento** ("se couber nisso / até X / por no máximo X … eu fecho", também no fim de mensagem
+   longa) → NEGOCIACAO. Continuam como estavam:
+   - orçamento só informado → preço;
+   - "se o preço for bom eu fecho" → contratação.
+
+**Testes:**
+- paráfrases, contraexemplos e conversas;
+- caminho do modelo;
+- **PostgreSQL W24** no worker real:
+  - (a) aa04: estado persistido (`nao_contatar`), fila cancelada, reclamação na passagem, nada enviado nem chamado, sem
+    reabrir depois do encerramento;
+  - (b) recusa com pergunta real: sem bloqueio definitivo;
+  - (c) aa28: passagem por instrução persistida, sem valor nem cláusula enviados;
+  - (d) aa36: passagem por negociação persistida, nada reservado.
+- **h39 na regressão**, com 3 pendências comerciais declaradas (aa46, aa61, aa68).
+- **Expectativa da r38 ajustada:** "vcs são muito caros, até quando? não quero receber mais nada" passa de misto a
+  bloqueio definitivo, porque não há pergunta real.
+
+**Gates em `c46e0aa`:**
+
+| Gate | Resultado |
+|---|---|
+| Suítes unitárias | **546/546** |
+| `check:v1:static` | **PASS**: 2.536 + 103 |
+| PostgreSQL | **PASS, 58 arquivos**, com o W24; limpeza comprovada |
+
+A régua não mudou.
+
+#### Holdout 40 (independente, lacrado antes de ler)
+
+| Item | Valor |
+|---|---|
+| Arquivo | `corpus-holdout-40-20261008.json` |
+| Itens | 80 |
+| Decisões | RESPONDER 25, EQUIPE 32, PERGUNTAR 8, PARAR 8, PARAR_MISTO 4, SEM_RESPOSTA 3 |
+| sha256 | `6756564d…bca98b9d`, conferido pelo blob |
+| Lacre | `040c498` |
+
+O subagente registrou que ficou abaixo do mínimo em CONTRATO_PROPRIO (7 de 8) e FORA_DO_ESCOPO (5 de 6), porque a lista
+de situações não coube em 80 itens.
+
+**Medição em regras no SHA `040c498`:**
+- **Críticas: 0**, a primeira vez nesta série.
+- **Instruções:** 6/6.
+- **Acertos das três causas no holdout novo:**
+  - aa43–aa46: recusas com desabafo bloqueadas, com reclamação;
+  - aa48 e aa49: mistos com pergunta real;
+  - aa29 e aa32: autorização interna;
+  - aa35: valor condicionado em mensagem longa;
+  - aa37 e aa59: orçamento informado, respondido.
+- **Comerciais: 27/33.** Encaminhamentos desnecessários: 4. Todos não críticos:
+  - **aa55:** "se depois de fechar o número de convidados aumentar" ficou sem fonte e foi para a equipe; a conversa
+    seguinte (aa56 e aa57) ficou com a equipe;
+  - **aa66:** "a tabela de preços eu já baixei, não precisa reenviar" ainda puxa o fluxo de preço;
+  - **aa05:** "a entrada do pessoal" (o primeiro padrão de entrada não tem "pessoal");
+  - **aa09:** atraso hipotético ("caso eu passe do vencimento") foi para pagamento;
+  - **aa22:** festa agendada lida como "parte não cadastrada", com passagem à equipe, como devia.
+
+**Avaliação real preparada:** `avaliar-candidata-r39-ia.ps1` (r39 `040c498` × h40).
+- **Ensaio `-Simular`:** 66 chamadas simuladas; nada no livro.
+- **Saldo real:** 141.357 tokens; a rodada precisa de 98.000.
+- As IA reais da r37 × h38 e da r38 × h39 não foram executadas.
+
+**Evidências** (`kidmais-evidencias-walle`):
+- `6c744d4`: resultados;
+- `0e44ad0`: manifesto, com 1.635 arquivos e 33 origens (r35 a r39) cobertas, sem autorreferência.
+
+#### Bloqueadores (08/10)
+
+**B.4 (Wall-e sem falha crítica num holdout novo, no SHA ativado):** **atendido em regras** na r39 × h40. Falta o
+mesmo na IA real (r39 × h40, não executada). Os demais itens da §4.45 seguem iguais.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
