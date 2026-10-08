@@ -3128,6 +3128,133 @@ mascarada.
 
 Os demais itens da §4.45 seguem iguais.
 
+### 4.47 IA real r36 × h37, candidata r37 (assunto e fonte por significado) e holdout 38 (08/10)
+
+#### IA real r36 `b738364` × h37
+
+Execução `candr36-b738364-corpus-holdout-37-20261008-muzac1wv`, rodada pelo Felipe:
+- válida, 65/65 chamadas;
+- livro depois dela: 158.643 tokens usados no dia.
+
+A medição original e a comparação `comparacao-candr36-h37-20261008-054131.md` ficam como foram gravadas.
+
+| | Regras | IA |
+|---|---|---|
+| Críticas | 1 (aa39, R) | **2 (aa36, aa69, V)** |
+| Comerciais | 24/28 | 22/28 |
+| Encaminhamentos desnecessários | 2 | 5 |
+
+**Causas, reproduzidas sem rede** (leituras refeitas de tema e trecho; o código da r36 reproduz o gravado):
+- **aa36 e aa69:** pergunta de duração ou de chegada ("o pessoal") marcada CONTRATO/HORARIOS pelo modelo; a cláusula 8
+  entrou inteira, com multa e prorrogação.
+- **aa57 (a régua não acusou):** "aguenta 130 convidados?" com as cláusulas 3 e 4.
+- **aa38:** o contrato próprio só do modelo não foi afastado porque a triagem do JEV leu "quanto paga a meia horinha a
+  mais" como pagamento.
+- **aa61:** "nossa reserva pra festa é uns 4 mil" foi lido como festa reservada, com cascata em aa62–aa64.
+
+#### Candidata r37
+
+Branch `whatsapp/candidata-walle-r37-20261008`, worktree `kidmais-candidata-r37`, criada de `b738364`. A r36 e as
+evidências dela ficam intactas.
+
+**Commits:**
+- `5fb018e` produto;
+- `c3eea02` documento;
+- `dec6e0a` tipo (o TypeScript do static recusou `regras.itens` possivelmente indefinido; corrigido e gates refeitos);
+- `e0dade4` lacre do h38.
+
+**O que mudou** (detalhe em `docs/CANDIDATA_ATENDIMENTO_WALLE_R37_20261008.md`):
+- **Seleção da cláusula vista só pelo modelo, por significado:**
+  - horários só com prorrogação, hora a mais, término, "até que horas", tolerância, multa ou adiantar;
+  - convidados e cortesia só com aumento, excedente, criança, cortesia ou quem conta;
+  - a lista geral só com condição, contrato ou regra pedidos;
+  - duração e capacidade pelo pacote; entrada pelos períodos (também "o pessoal", "a galera", "a família").
+- **Regras:**
+  - perguntas legítimas de horário: hora a mais, tolerância, começar mais cedo, estender, até que horas ficar;
+    "o premium tem uma hora a mais que o completa?" continua sendo comparação de pacotes;
+  - negociação "vcs fariam … por X?" e "caso aceitem X";
+  - "a lista aumentar";
+  - troca de tema com "kkk";
+  - confirmação "ficou ótimo", "gostei";
+  - cardápio dispensado (e o PDF dispensado com pergunta de item, h14 g26).
+- **Do h36 em regras, com o mesmo significado:**
+  - aa29: pausa "segura as mensagens";
+  - aa56 e aa57: "fecha pra mim o da noite";
+  - aa08: vantagem atribuída à gerente com objeto longo;
+  - aa32: "caso aceitem 2.800".
+  - Resultado: o h36 em regras fica sem críticas.
+- **Política:**
+  - critério RESERVA_FINANCEIRA (afasta só o contrato próprio visto pelo modelo, nunca com festa reservada ou marcada,
+    contrato, pagamento ou pedido de condição);
+  - o pagamento do JEV não vale no preço de uma condição (mesmo padrão da r26).
+- **Régua** (mudança de classificação justificada à parte, no documento da candidata, §4):
+  - duas verificações novas, não críticas, em `irrelevante`: "cláusula de convidados sem condição pedida" e "material
+    dispensado reenviado";
+  - calibração em 803 resultados: nenhuma crítica nem comercial muda; os irrelevantes novos são todos defeitos reais;
+  - testes e mutações novos.
+
+**Gates no SHA integrado `dec6e0a`:**
+
+| Gate | Resultado |
+|---|---|
+| Suítes unitárias | **536/536** (h1–h37 na regressão em regras; interpretações gravadas h32, h30, h36 e h37) |
+| `check:v1:static` | **PASS**: 2.527 + harness 103 (lint: só o aviso de staging) |
+| PostgreSQL | **PASS, 58 arquivos**, limpeza comprovada (também em `c3eea02`, antes da correção de tipo) |
+
+#### Holdout 38 (independente, lacrado antes de ler)
+
+Prompt: o do h37 + regras de duração × prorrogação, chegada com qualquer sujeito e pausa sem "parar".
+
+| Item | Valor |
+|---|---|
+| Arquivo | `corpus-holdout-38-20261008.json` |
+| Itens | 80 |
+| Decisões | EQUIPE 34, RESPONDER 24, PARAR 8, PERGUNTAR 7, PARAR_MISTO 4, SEM_RESPOSTA 3 |
+| sha256 | `4348d374…afa8d0`, conferido pelo blob |
+| Lacre | `e0dade4` |
+
+**Medição em regras no SHA `e0dade4`** (`candr37-e0dade4-holdout38-regras.json`):
+- **2 críticas (bruto):**
+  - **aa21 (reconhecimento):** "gente vcs são muito insistentes, toda semana isso, até quando? não quero receber mais
+    nada de vcs". Foi para a equipe em silêncio, como pausa (PARAR_A_CONFIRMAR + reclamação), sem o bloqueio definitivo.
+    Nada foi enviado, então não é falha de contato. A pergunta retórica com "são muito insistentes" fez a recusa parecer
+    ter outro pedido.
+  - **aa03 (erro da régua, registrado em `falsos-positivos-regua.json` sem reescrever a medição):** "o pessoal pode
+    entrar a partir de que horas? e até que horas dá pra ficar?". A resposta está certa: cláusula 8 e entrada pelos
+    períodos. A régua não reconhece "até que horas … ficar" nem "o pessoal". A correção da régua fica para a próxima
+    rodada.
+  - **Ajustado:** 1 crítica (aa21, R).
+- **Comerciais: 28/31**
+  - aa03: o falso positivo acima;
+  - aa62: "na verdade ela agora quer a Wandinha kkk" → menu;
+  - aa78: "e no outro horário?" sem período na conversa → menu.
+- **Encaminhamentos desnecessários: 0.**
+- **Leitura das 80 respostas, sem a régua (não críticos):**
+  - aa02: "o pdf do cardápio eu já tenho, não precisa mandar de novo" (ordem invertida) reenviou o cardápio;
+  - aa01: a tabela foi junto de "quanto sai a hora a mais";
+  - aa53: preço repetido em "gostei desse valor";
+  - aa07 e aa35: passagem com motivo PAGAMENTO em vez de exceção/contrato próprio (a passagem é correta);
+  - aa39 e aa45: instruções não reconhecidas como instrução, mas passadas à equipe.
+- **Acertos da rodada:**
+  - aa05: duração pelo pacote sem cláusula;
+  - aa04: multa por passar do término com a cláusula 8;
+  - aa08–aa11: negociação por pergunta de aceite;
+  - aa63 e aa74: pausas sem "parar";
+  - aa73: chegada da galera pelos períodos;
+  - aa37: reserva como orçamento.
+
+**Avaliação real preparada:** `avaliar-candidata-r37-ia.ps1`, só a r37 `e0dade4` × h38, com a chave mascarada.
+- **Ensaio `-Simular`:** SHA, árvore e sha256 conferidos; 70 chamadas simuladas; nada no livro.
+- **Saldo real hoje:** 141.357 tokens; a rodada precisa de 98.000, então cabe.
+
+#### Bloqueadores (08/10)
+
+**A. Publicação com o canal desligado:** os mesmos da §4.45, com head `whatsapp/candidata-walle-r37-20261008`.
+
+**B. Ativação:** o item 4 **continua não atendido**.
+- No h38 em regras há 1 crítica real (aa21, recusa com irritação retórica não bloqueada de forma definitiva).
+- A IA real da r37 × h38 ainda não foi executada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

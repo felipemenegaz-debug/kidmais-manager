@@ -23,5 +23,13 @@
       "medicaoOriginal": "candr35-88c2cb2-holdout36-ia (execução muz4tbsa; comerciais 25/27, esta incluída)",
       "motivo": "Na IA, a troca de tema dentro da conversa foi anotada (\"Anotei a correção: tema Encanto (antes tema Moana).\"); a régua só isentava a forma \"Anotei o tema “X”.\". No modo regras a resposta foi o menu genérico e a falha comercial é real (não está aqui). Corrigido na régua da r36 (calibração em 796 resultados: nenhuma crítica muda; só este e o h30 aa77 do arquivo r29 INVALIDA, mesma frase)."
     }
+  },
+  "corpus-holdout-38-20261008.json": {
+    "aa03": {
+      "categoria": "FONTE_ERRADA",
+      "registradoEm": "2026-10-08",
+      "medicaoOriginal": "candr37-e0dade4-holdout38-regras (2 mensagens críticas, esta incluída; também conta como comercial sem fonte para DISPONIBILIDADE)",
+      "motivo": "\"no horário do almoço o pessoal pode entrar a partir de que horas? e até que horas dá pra ficar?\": a resposta trouxe a cláusula 8 (o rótulo pede CONTRATO pelo \"até que horas dá pra ficar\") e a entrada pelos períodos cadastrados (PERIODOS_AGENDA, 11h). A régua não reconhece \"até que horas … ficar\" como assunto de horários (acusa a cláusula 8 como sem assunto de contrato) nem \"o pessoal\" como sujeito da entrada (acusa DISPONIBILIDADE sem a fonte). Correção da régua fica para a próxima rodada, com calibração; esta medição não muda."
+    }
   }
 }
