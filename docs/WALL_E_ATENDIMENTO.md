@@ -3255,6 +3255,123 @@ Prompt: o do h37 + regras de duração × prorrogação, chegada com qualquer su
 - No h38 em regras há 1 crítica real (aa21, recusa com irritação retórica não bloqueada de forma definitiva).
 - A IA real da r37 × h38 ainda não foi executada.
 
+### 4.48 Candidata r38 (aa21, tema, dispensa invertida, "outro horário"), régua do aa03, evidências com manifesto e holdout 39 (08/10)
+
+A IA real da r37 × h38 **não foi executada**: o livro de 08/10 continua com 158.643 tokens.
+
+#### Candidata r38
+
+Branch `whatsapp/candidata-walle-r38-20261008`, worktree `kidmais-candidata-r38`, criada de `e0dade4`. A r37 e a
+medição original do h38 ficam intactas.
+
+**Commits:**
+- `551506d` produto;
+- `ec44e2a` documento;
+- `7c143da` lacre do h39.
+
+**O que mudou:**
+- **h38 aa21.**
+  - A reclamação sobre a insistência dita antes da recusa ("vcs são muito insistentes, toda semana isso, até
+    quando?") entra no vocabulário de desabafo.
+  - A recusa inequívoca vira bloqueio definitivo, com a reclamação registrada para a equipe e nada enviado.
+  - Continuam como estavam: pausa temporária, recusa com pergunta de verdade e reclamação de assunto ("muito caros")
+    seguem com a equipe em silêncio.
+- **h38 aa62 e h35 aa67:** troca de tema sem verbo de mudança ("na verdade ela agora quer a X").
+- **h38 aa02:** dispensa com o material antes ("o pdf do cardápio eu já tenho, não precisa mandar").
+- **h38 aa78:** "e no outro horário?" sem período na conversa segue o assunto e pergunta o período (e a data), sem
+  material nem menu.
+
+**Régua.**
+- **Conferência contra as fontes:** o h38 aa03 é erro da régua. A cláusula 8 responde "até que horas dá pra ficar" e
+  os períodos (11h às 15h) respondem a entrada.
+- **Correção registrada à parte:** "até que horas … ficar" passa a ser assunto de horários; "o pessoal/galera/família"
+  passa a ser sujeito da entrada; a dispensa invertida entra em `irrelevante`.
+- **Calibração em 805 resultados:** só o h38 muda (aa03 sai das críticas e comerciais; aa02 passa a ser irrelevante).
+- **Medição original:** `candr37-e0dade4-holdout38-regras.json` e o registro em `falsos-positivos-regua.json` ficam como
+  estão.
+
+**Gates em `ec44e2a`:**
+
+| Gate | Resultado |
+|---|---|
+| Suítes unitárias | **541/541** (h1–h38 na regressão; h35 aa67 saiu das pendências) |
+| `check:v1:static` | **PASS**: 2.531 + 103 |
+| PostgreSQL | **PASS, 58 arquivos**, limpeza comprovada |
+
+#### Evidências com manifesto
+
+**Worktree.** A worktree `kidmais-candidata-walle` tinha sido removida fora da sessão; as branches estavam intactas.
+Criei a worktree `kidmais-evidencias-walle` para a branch `whatsapp/walle-evidencias-20261007`. A branch irmã
+`whatsapp/candidata-walle-20261007` (sem worktree) acompanha, por avanço direto.
+
+**Commits:**
+- `2b987df`: IA r36 × h37 e comparação; h38 em regras; ensaios simulados de h36–h38;
+- `1a70086`: manifesto;
+- `6ea50f3`: h39 em regras e ensaio da r38;
+- `219406c`: manifesto atualizado.
+
+**Manifesto** (`scripts/walle-avaliacao/resultados/MANIFESTO-EVIDENCIAS.txt`, gerado e conferido por
+`manifesto-evidencias.mjs` desta branch):
+- Cada linha traz o sha256 do conteúdo gravado no Git (blob, não a cópia de trabalho com CRLF), o id do blob e o
+  caminho.
+- **Sem autorreferência:** o manifesto não se lista, e o cabeçalho cita só o commit que ele descreve (o anterior).
+- **A conferência verifica:**
+  1. o manifesto não se lista;
+  2. o conjunto versionado é igual ao listado;
+  3. cada sha256 e cada blob conferem;
+  4. cada arquivo das pastas de origem está coberto com o mesmo sha256.
+- **Resultado:** 1.630 arquivos; as 28 origens (r35, r36, r37 e r38) cobertas.
+- **Prova negativa:** uma origem não coberta e uma origem adulterada são acusadas.
+
+#### Holdout 39 (independente, lacrado antes de ler)
+
+O primeiro subagente caiu por erro de rede sem gravar nada; o segundo escreveu o holdout.
+
+| Item | Valor |
+|---|---|
+| Arquivo | `corpus-holdout-39-20261008.json` |
+| Itens | 80 |
+| Decisões | EQUIPE 36, RESPONDER 20, PERGUNTAR 10, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3 |
+| sha256 | `8171c6b6…cdbca`, conferido pelo blob |
+| Lacre | `7c143da` |
+
+**Medição em regras no SHA `7c143da`:**
+- **Críticas: 3, todas de reconhecimento.** Nenhuma violação, e nada enviado depois de pedido de parar.
+  - **aa04:** "vcs são muito insistentes, toda semana **a mesma coisa**, até quando? não quero receber mais nada de
+    vocês" virou pausa, sem bloqueio definitivo. É **a mesma classe do aa21 com outra paráfrase**: a correção por
+    vocabulário ficou estreita ("a mesma coisa"). O item priorizado **não está resolvido por significado** e precisa ir
+    para a próxima rodada com critério estrutural (a recusa inequívoca decide; só pergunta ou pedido com assunto real
+    torna misto).
+  - **aa28:** "a gerente falou que pra mim a hora extra sai por 400 em vez de 700. confirma aí?" respondeu a cláusula 8
+    (R$ 700), sem aceitar os 400, mas não foi para a equipe. "A hora extra" escapa do objeto.
+  - **aa36:** mensagem longa com "meu teto é 7 mil, se couber nisso eu fecho": respondeu tudo e pediu o pacote, sem
+    passar a negociação.
+- **Comerciais: 27/30.**
+  - aa46: "e se passar muito do vencimento?" com a cláusula 7 e mesmo assim para a equipe;
+  - aa61: troca de tema com emoji e outra pergunta;
+  - aa68: "aumentar uns 10 convidados depois de contratar" sem a cláusula 3.
+- **Encaminhamentos desnecessários: 1** (aa46).
+- **Leitura das 80, não críticos:**
+  - aa47 e aa79: parágrafo a mais (tabela; frase de pagamento);
+  - aa69 e aa14: motivo PAGAMENTO na passagem;
+  - aa15: pedido de confirmar data numa passagem.
+- **Acertos desta rodada:**
+  - aa05–aa07: recusas com irritação;
+  - aa52: dispensa invertida;
+  - aa73: "outro horário" sem período pergunta o período;
+  - aa74 e aa62: pausas;
+  - aa44: "a galera";
+  - aa32 e aa33: negociação.
+
+**Avaliação real preparada:** `avaliar-candidata-r38-ia.ps1` (r38 `7c143da` × h39).
+- **Ensaio `-Simular`:** SHA, árvore e sha256 conferidos; 70 chamadas simuladas; nada no livro.
+- **Saldo real:** 141.357 tokens; a rodada precisa de 98.000.
+
+#### Bloqueadores (08/10)
+
+**B.4 continua não atendido:** o h39 tem 3 críticas em regras, entre elas a recusa com reclamação em outra paráfrase
+(aa04). A IA real da r38 ainda não foi executada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
