@@ -3472,6 +3472,108 @@ de situações não coube em 80 itens.
 **B.4 (Wall-e sem falha crítica num holdout novo, no SHA ativado):** **atendido em regras** na r39 × h40. Falta o
 mesmo na IA real (r39 × h40, não executada). Os demais itens da §4.45 seguem iguais.
 
+### 4.50 r40: humanização, link público de disponibilidade e telas mais simples (08/10)
+
+Branch `whatsapp/candidata-walle-r40-ux-20261008`, worktree `kidmais-candidata-r40`, criada do lacre `040c498` da r39.
+A r39, as medições e a demo r39 ficam como estão.
+
+**Commits:**
+- `364cfdf` produto (Wall-e + telas + régua);
+- `0891ef3` o link lê só as três variáveis dele (TypeScript do gate);
+- `0a673ae`, `4a7a6db`, `465ca12`, `9f3b553` ajustes vindos da validação visual (limites sem "PDF PDF", marcador de
+  "Mais opções", ordem do Tab no composer, lista da biblioteca no celular, campo de resposta com largura útil).
+
+#### Fluxo público conferido antes
+
+- `/disponibilidade` → `/fechamento?origem=DISPONIBILIDADE&...`: o fechamento só aceita dados vindos da escolha feita
+  na própria página; não há pré-preenchimento por URL. **Por isso o link sai sem parâmetros** (nada de data, período
+  ou dado pessoal na URL).
+- A página pública atende **uma empresa por servidor** (`AGENDA_PUBLICA_EMPRESA_ID`). O Wall-e só oferece o link quando
+  essa é a empresa da conversa; para outra empresa, nenhum link (nunca a agenda de outro tenant).
+- Endereço: `AGENDA_PUBLICA_ORIGEM` (quando a página pública tem domínio próprio) ou `ADMIN_AUTH_ORIGIN`; https
+  obrigatório, http só em `localhost`/`127.0.0.1` (demo).
+- É diferente do link individual de contrato (`/contrato/{id}`, CPF + código, só para quem já tem contratação, só pela
+  equipe ou pelo caminho do contrato próprio).
+
+#### O que mudou no Wall-e
+
+1. **Link público:** "tem essa data?", "quero reservar", "quero fechar" → "Você também pode consultar os horários
+   disponíveis…" / "Se preferir, … continuar a contratação por aqui:" + link + aviso de que a data só fica reservada
+   com a contratação + "Se precisar de ajuda durante o preenchimento, estou por aqui."
+   - Fonte gravada `LINK_DISPONIBILIDADE`; na agenda, uma vez por conversa (o pedido de contratação repete).
+   - Sem link com proteção (festa contratada, alergia, pagamento), pedido de pessoa, reclamação ou passagem à equipe.
+   - O texto não dá a reserva por feita (régua `RESERVA_CONFIRMADA`: 0).
+2. **Humanização:**
+   - devolve o cumprimento ("Boa tarde! Tudo bem, e você?");
+   - "Sou o Wall-e, agente inteligente da <empresa>." só na primeira resposta (marca `apresentado` na memória; conversa
+     já em andamento antes da marca não reapresenta; agradecimento sozinho não abre com apresentação);
+   - "Posso ajudar com mais alguma coisa?" só com a dúvida resolvida (sem passagem, sem dado pendente, sem pergunta no
+     fim, fora do menu e do link), no máximo uma vez a cada 30 minutos;
+   - com reclamação, nenhuma cordialidade automática; a sugestão ao atendente sai sem apresentação.
+3. **Configurações** recebe o estado do link (`GET /api/admin/atendimento` → `wallE.linkPublico`).
+
+#### Telas
+
+- **Biblioteca:** "Adicionar mensagem ou arquivo"; o que adicionar em cartões (Mensagem de texto, Arquivo, Link, Link do
+  contrato do cliente); área "Arraste seu arquivo ou clique para escolher" com formatos e limites visíveis (foto JPG
+  ou PNG até 5 MB, vídeo MP4 ou 3GP até 16 MB, PDF até 16 MB — os mesmos do servidor, conferidos em teste);
+  formato ou tamanho fora do aceito é recusado antes do envio; depois: miniatura ou ícone, nome, tamanho e
+  Visualizar/Substituir/Remover; "Só a equipe pode enviar" / "Wall-e também pode enviar" (pede o assunto, pacote e
+  unidade opcionais); categoria (padrão "Geral"), atalho, rascunho e link externo de mídia em "Mais opções"; sem
+  legenda, o arquivo vai com o nome dado.
+- **Configurações:** Identidade e boas-vindas (nome + prévia da saudação + liga/desliga), Links e atendimento (link
+  público com o aviso de que não reserva, e as respostas aprovadas), Limites e opções avançadas recolhidos.
+- **Atendimento:** anexar e mensagens prontas como botões compactos (ícone + nome acessível) numa barra logo acima do
+  campo, na mesma ordem do Tab.
+
+#### Régua (mudança justificada à parte; medição original preservada)
+
+`perguntaForaDoFluxo` passa a aceitar duas frases do fluxo, **só no caso certo**:
+- "Posso ajudar com mais alguma coisa?" — sem passagem para a equipe e sem dado pendente;
+- "Tudo bem, e você?" — só devolvendo o "tudo bem?" do cliente.
+
+Calibração (`resultados/r40-gates/calibracao-regua-r40.txt`): nos 818 resultados gravados antes da r40, **nenhuma**
+mudança (críticas, comerciais e não críticos iguais). No h40 × r40 a régua antiga marcaria 12 fechamentos como pergunta
+fora do fluxo (aa01, aa03, aa04, aa06, aa07, aa11, aa37, aa50, aa59, aa64, aa69, aa75); a nova deixa só aa05, que já
+estava na r39.
+
+#### Gates (SHA final `9f3b553`)
+
+| Gate | Resultado |
+|---|---|
+| Suítes unitárias | **552/552** |
+| `check:v1:static` | **PASS**: 2.542 + 103 |
+| PostgreSQL (58 arquivos, limpeza comprovada) | **PASS** em `0891ef3`; depois só mudaram componentes de tela |
+| h40 em regras | **0 críticas**; comerciais **27/33**, iguais à r39; 33 respostas mudam só na abertura e no fechamento |
+
+Testes novos: humanização (apresentação única, fechamento, sem repetir, passagem e reclamação), link (agenda,
+"quero reservar"/"quero fechar", uma vez por conversa, sem link nas proteções, diferente do link de contrato, empresa
+do servidor, https e endereço próprio) e Biblioteca (arrastar, recusa antes do envio, prévia, Wall-e com assunto,
+"Mais opções" recolhido, limites iguais aos do servidor). O harness de componentes passou a memorizar `useCallback`
+pelas dependências, como o React (177/177 dos componentes do admin).
+
+**Não medido:** o avaliador usa fontes sintéticas sem página pública, então o link não aparece no h40; ele é coberto
+pelos testes unitários e pela demo. IA real da r40: não executada.
+
+#### Validação visual (demo r40, Chrome headless com perfil temporário próprio)
+
+`resultados/r40-visual/` (23 arquivos): desktop 1366×860 (d01–d14), teclado (k01–k03) e celular 375×812 (m01–m05).
+- Clique e Enter na área de arquivo abrem o seletor do sistema; Shift+Tab e setas trocam o cartão; Esc fecha a gaveta
+  e devolve o foco ao botão.
+- Celular sem rolagem lateral (largura do documento 375 nas três telas).
+- Achados corrigidos durante a validação: título da biblioteca espremido no celular; campo de resposta estreito;
+  ordem do Tab diferente da tela; "PDF PDF".
+- Fica como estava: o botão do menu fixo do admin cobre o início da primeira linha da tela no celular.
+
+#### Demo r40 (aberta)
+
+Portas 55640/3170/3171, base `kidmais-demo-walle-r40-20261008-690343`, com `AGENDA_PUBLICA_EMPRESA_ID` da empresa
+sintética (Next e simulador) e `AGENDA_PUBLICA_ORIGEM` só no simulador (`ADMIN_AUTH_ORIGIN` continua proibido nele).
+A demo r39 continua aberta e na lista de protegidas.
+
+**Evidências:** `kidmais-evidencias-walle` `e510dfa` (resultados, capturas, gates, calibração) e `810e5ee` (manifesto,
+1.667 arquivos, sem autorreferência).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
