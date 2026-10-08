@@ -1,0 +1,53 @@
+login sintético: ok
+captura d01-biblioteca-lista.png (1366×1320)
+rótulo do ambiente no admin: Demo r43 · modo regras locais (sem IA) · WhatsApp simulado
+captura d02-adicionar-mensagem-texto.png (1366×860)
+captura d03-arquivo-area-arrastar.png (1366×860)
+captura d04-arquivo-formato-recusado.png (1366×860)
+captura d05-arquivo-arrastando.png (1366×860)
+clique na área de arquivo abre o seletor do sistema: sim
+captura d06-arquivo-escolhido-previa.png (1366×860)
+captura d07-wall-e-envia-e-mais-opcoes.png (1366×2588)
+captura d08-salvo-como-rascunho.png (1366×860)
+captura d09-configuracoes.png (1366×1707)
+captura d10-configuracoes-avancadas-abertas.png (1366×1872)
+conversa do celular enviada (3 mensagens)
+captura d11-atendimento-conversa-composer.png (1366×860)
+captura d12-atendimento-gaveta-prontas.png (1366×860)
+Esc fecha a gaveta e devolve o foco: button[button]: Mensagens prontas
+captura d13-celular-simulado-conversa.png (1366×860)
+captura d14-pagina-publica-disponibilidade.png (1366×860)
+foco ao abrir o cadastro: input[text]: Nome na biblioteca
+Shift+Tab: input[radio]: Mensagem de textoResposta pronta para usar na conversa
+seta para a direita: input[radio]: ArquivoFoto, vídeo ou PDF — marcado: ARQUIVO
+captura k01-teclado-cartao-arquivo-com-foco.png (1366×860)
+Tab: button[button]: ⇪Arraste seu arquivo ou clique para escolherFoto JPG ou PNG até 5 MB · Vídeo MP4 ou 3GP at
+captura k02-teclado-area-arquivo-com-foco.png (1366×860)
+Enter na área de arquivo abre o seletor: sim
+ordem do Tab a partir da área de arquivo:
+  input[text]: Nome na biblioteca
+  textarea[textarea]: Legenda (opcional, até 1024 caracteres)
+  input[radio]: Só a equipe pode enviarAparece nas mensagens prontas da conversa
+  summary: Mais opções
+  button[submit]: Salvar na biblioteca
+  button[button]: Cancelar
+  input[search]: Buscar
+  select[select-one]: EstadoTodosPublicadaRascunhoArquivada
+  button[button]: Editar Contrato para assinatura
+  button[button]: Voltar para rascunho Contrato para assinatura
+  button[button]: Arquivar Contrato para assinatura
+  button[button]: Editar Endereço — Águas Claras
+ordem do Tab na resposta:
+  button[button]: Anexar arquivo
+  button[button]: Mensagens prontas
+  summary: Identificação do contato
+  a: Preparar contratação
+captura k03-teclado-botao-anexar-com-foco.png (1366×860)
+captura m01-celular-biblioteca-arquivo.png (375×4599, celular)
+captura m02-celular-arquivo-escolhido.png (375×4617, celular)
+celular: largura do documento 375 px (tela 375)
+captura m03-celular-configuracoes.png (375×2304, celular)
+celular (configurações): largura do documento 375 px
+captura m04-celular-atendimento-conversa.png (375×812, celular)
+celular (atendimento): largura do documento 375 px
+captura m05-celular-simulado.png (375×812, celular)
