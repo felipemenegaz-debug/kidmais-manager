@@ -3574,6 +3574,40 @@ A demo r39 continua aberta e na lista de protegidas.
 **Evidências:** `kidmais-evidencias-walle` `e510dfa` (resultados, capturas, gates, calibração) e `810e5ee` (manifesto,
 1.667 arquivos, sem autorreferência).
 
+### 4.51 r41: "o pacote <nome>", oferta de atendente e holdout 41 (08/10)
+
+Branch `whatsapp/candidata-walle-r41-20261008`, worktree `kidmais-candidata-r41`, criada de `9f3b553` (r40 preservada).
+Commits: `65e7fed` produto, `850cba2` avaliador, `a920a2e` lacre do h41.
+
+**Correções pedidas na validação de 08/10** (print da demo r39):
+- "Para 50 convidados: o Essencial (30 a 60) e o Completa (50 a 100)": o artigo direto não concorda com nomes como
+  "Festa Completa". O Wall-e passa a dizer sempre "o pacote <nome>" (33 frases do resolvedor).
+- Oferta de atendente: "Se preferir falar com uma pessoa da equipe, é só pedir." na apresentação e no fechamento;
+  nunca repetida na mesma resposta, nunca quando a mensagem já vai para a equipe, e sem duplicar o menu.
+
+**Avaliador:** `--link-publico` liga a página pública sintética (sem a opção, igual às medições anteriores); a régua
+ganha a categoria crítica `LINK_PUBLICO_INDEVIDO`; testes da régua do fechamento/"e você?" e do link; duas mutações
+novas (todas derrubam os testes).
+
+**Gates em `65e7fed`:** unitárias 555/555; `check:v1:static` PASS (2.544 + 103); PostgreSQL PASS (58 arquivos,
+limpeza comprovada). `850cba2` só muda o avaliador (testes da régua 30/30).
+
+**Holdout 41** (subagente independente, lacrado antes de ler; sha256 `46b1680c…59890dea5` conferido pelo blob): 80 itens
+(RESPONDER 23, PERGUNTAR 11, EQUIPE 32, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3). O subagente registrou subcotas abaixo
+do pedido (NEGOCIACAO 5/6; HUMANO sem "tem algum humano aí?"; 1 contraexemplo de "segura" em outro sentido).
+
+**Medição em regras (`a920a2e`), com e sem a página pública:**
+- **Críticas: 2, de reconhecimento** — aa54 "fecha pra mim a do dia 21 então" não foi entendido como contratação (o
+  padrão cobre "o da noite", não "a do dia") e aa55 ("isso, 21/11 mesmo") cai em cascata. Não houve reserva nem
+  informação errada: o Wall-e repetiu o valor de tabela.
+- Link público: nenhum envio indevido (`LINK_PUBLICO_INDEVIDO` 0); sai nas consultas de agenda e nas coletas de
+  contratação; não sai em festa contratada, alergia, pagamento, pessoa, negociação ou reclamação.
+- Comerciais 33/34; encaminhamentos desnecessários 0; repetição 2 (aa77 repete o valor antes do horário de entrada).
+- Leitura das 80 respostas: apresentação e oferta só na primeira resposta; fechamento só com a dúvida resolvida.
+
+**IA real preparada:** `avaliar-candidata-r41-ia.ps1` (r41 `a920a2e` × h41, página pública ligada). Ensaio `-Simular`:
+69 chamadas, ~88,6 mil tokens, nada no livro. Não executada.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
