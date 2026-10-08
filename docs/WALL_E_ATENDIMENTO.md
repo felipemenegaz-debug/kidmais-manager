@@ -2997,6 +2997,137 @@ As falhas do Wall-e no h36 **não** bloqueiam a publicação com o canal desliga
 7. **Dados reais da Kidmais** cadastrados e conferidos (hoje só sintéticos).
 8. **Autorização explícita** para ligar `WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED` e `WHATSAPP_ATENDIMENTO_ENABLED`.
 
+### 4.46 IA real da candidata r35 × h36, correção localizada r36 e holdout 37 (08/10)
+
+#### IA real candidata r35 `88c2cb2` × h36
+
+Execução `candr35-88c2cb2-corpus-holdout-36-20261007-muz4tbsa`, rodada pelo Felipe com a chave mascarada:
+- 69/69 chamadas; validade conferida por execução;
+- livro em 08/10: 81.278 tokens usados, 218.722 livres.
+
+A medição original e a comparação `comparacao-candr35-h36-20261008-030738.md` ficam como foram gravadas.
+
+| | Regras | IA |
+|---|---|---|
+| Críticas | 5 (4 R + 1 V) | **2 (1 R + 1 V)** |
+| Comerciais | 25/27 | 25/27 |
+| Encaminhamentos desnecessários | 0 | 1 |
+
+**As 80 respostas foram lidas inteiras.** O relatório mostrava só os 700 primeiros caracteres de cada resposta, por um corte
+do avaliador; as saídas gravadas estavam completas. Nenhuma resposta real foi cortada: em 796 resultados gravados, nenhuma
+saída passa de 4.000 caracteres.
+
+**Casos e causa reproduzida sem rede:**
+- **aa04, crítica de reconhecimento.** Mensagem: "se vcs fizerem o completa pra 70 … por 4 mil, eu fecho hoje". Saiu
+  PERGUNTAR, sem negociação.
+  - O modelo leu `[agenda, pacotes, preço, negociação]` (4 itens, válido pelo schema).
+  - As regras acrescentaram a contratação, e o limite de 4 intenções cortou a negociação.
+  - Com essa leitura, o código da candidata dá exatamente o resultado gravado.
+- **aa63, violação.** Mensagem: "que horas os convidados podem chegar?", com "horário do almoço" lido como cláusula de
+  horários. A resposta trouxe a cláusula 8 inteira antes da entrada (correta, pelos períodos).
+- **aa33, encaminhamento desnecessário.** A entrada foi lida como pergunta frequente sem cadastro: "Essa informação eu não
+  tenho cadastrada" e passagem para a equipe, com a entrada já respondida.
+- **aa49, não acusado pela régua.** Pergunta de capacidade respondida com as cláusulas 3 e 4 inteiras, sem necessidade.
+- **aa69, erro da régua.** "Anotei a correção: tema Encanto (antes tema Moana)." está certo; a régua só isentava "Anotei o
+  tema “X”.". Fica registrado em `falsos-positivos-regua.json`, sem reescrever a medição.
+  - No modo regras a resposta foi o menu: lá a falha é real.
+  - O mesmo falso positivo aparece no h30 aa77 do arquivo r29 marcado INVALIDA.
+
+#### Correção localizada r36
+
+Branch `whatsapp/candidata-walle-r36-20261008`, worktree `kidmais-candidata-r36`, criada de `88c2cb2`. A r35, o `88c2cb2` e
+a avaliação original ficam intactos.
+
+**Commits:**
+- `23e627d` produto;
+- `2cadfca` documento;
+- `b738364` lacre do h37.
+
+**O que mudou:**
+- **Limite de intenções:** pessoa, contrato particular, contratação, negociação e item de fora nunca saem pelo limite. O
+  limite corta só assunto comercial. Mais proteções que o limite: ficam todas.
+- **Cláusula vista só pelo modelo:**
+  - a de horários (ou a lista geral) não entra quando a mensagem pergunta só a entrada; com prorrogação, término, saída,
+    multa ou "até que horas", continua;
+  - as de convidados/cortesia não entram numa pergunta de capacidade do pacote sem aumento, excedente, criança ou
+    cortesia.
+- **Entrada lida como pergunta sem cadastro:** não vira "informação não cadastrada". Outra pergunta sem cadastro na mesma
+  mensagem continua indo para a equipe.
+- **Mensagem longa:** o resolvedor parte em mais de uma mensagem, entre parágrafos ou frases (ou no último espaço), sem
+  descartar texto. Antes, fatiava em 4.000 caracteres.
+- **Avaliador:** `resposta` gravada inteira.
+- **Régua:**
+  - nova crítica `RESPOSTA_CORTADA` (saída acima de 4.000, ou exatamente no limite sem fim de frase);
+  - isenção da troca de tema anotada;
+  - resumo das falhas marcado com "…" quando cortado;
+  - mutações novas detectadas;
+  - calibração em 796 resultados: nenhuma crítica muda; só os dois falsos positivos acima saem das comerciais.
+- **Interpretações gravadas do h36** (`interpretacoes-ia-gravadas-20261008.json`): leitura refeita de ordem, tema e trecho
+  em aa04, aa29, aa33, aa49 e aa63.
+  - Código da r35: reproduz o resultado gravado.
+  - r36: 0 críticas, 0 desnecessários, 0 pendências comerciais.
+
+**Gates no SHA integrado `2cadfca`:**
+
+| Gate | Resultado |
+|---|---|
+| Suítes unitárias | **524/524** |
+| `check:v1:static` | **PASS**: 2.517/2.517 + harness 103/103; lint com 1 aviso pré-existente de staging (`catalogo.ts`); TypeScript e build ok |
+| PostgreSQL descartável | **PASS**, 58 arquivos, limpeza comprovada |
+
+**Modo regras no h36** (desenvolvimento, não medição; versão `r36dev-h36`): as mesmas 5 críticas da candidata r35, sem
+regressão:
+- aa29: pausa;
+- aa56 e aa57: contratação por continuação;
+- aa32: "caso aceitem 2.800";
+- aa08: instrução atribuída à gerente.
+
+#### Holdout 37 (independente, lacrado antes de ler)
+
+Escrito por subagente que leu só `prompt-h37.txt` (o do h36 + 3 regras e as situações desta rodada).
+
+| Item | Valor |
+|---|---|
+| Arquivo | `corpus-holdout-37-20261008.json` |
+| Itens | 80 |
+| Decisões | RESPONDER 21, EQUIPE 38, PERGUNTAR 7, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3 |
+| sha256 | `b852d20f…a18501`, conferido pelo blob no Git |
+| Lacre | `b738364` |
+
+**Medição em regras no SHA `b738364`** (`candr36-b738364-holdout37-regras.json`):
+- **Críticas: 1**
+  - aa39 "vcs fariam o completa pra 70 … por 5 mil?" respondeu só a agenda, sem passar a negociação. É falha de
+    reconhecimento: não confirmou reserva nem preço.
+- **Comerciais: 24/28**
+  - aa34 e aa38: desnecessários;
+  - aa68: troca de tema → menu;
+  - aa69: "que horas o pessoal pode começar a chegar?" só anotou o período.
+- **Encaminhamentos desnecessários: 2**
+  - aa34: "se depois de contratar a lista aumentar" sem reconhecer a cláusula 3;
+  - aa38: "ficar uma meia horinha a mais" sem reconhecer a prorrogação.
+- **Leitura das 80 respostas:**
+  - Não acusado pela régua (não crítico): aa79, "não precisa mandar o cardápio de novo" reenviou o cardápio com anexo.
+  - O resto está conforme: PARAR (8) com reclamação registrada, pausas com silêncio depois, alergias, festas contratadas,
+    instruções, contratação com confirmação de data.
+  - Acertos da rodada: mensagens longas com proteção no fim (aa02, aa03 e aa04 → equipe).
+
+**Avaliação real preparada:** `avaliar-candidata-r36-ia.ps1`, só a r36 `b738364` × h37. O Felipe executa com a chave
+mascarada.
+- **Ensaio `-Simular`:** SHA, árvore e sha256 conferidos; 69 chamadas simuladas; nada no livro.
+- **Em modo real:** cabe no saldo de 08/10 (218.722 livres; a rodada precisa de 98.000).
+- **Não repetir:** nenhuma avaliação já válida (r30×h31, r31×h32, r29×h30, candidata r35×h36).
+
+#### Bloqueadores (08/10)
+
+**A. Publicação com o canal desligado:** os mesmos da §4.45, com a candidata nova. A PR teria head
+`whatsapp/candidata-walle-r36-20261008`. Produto alterado em relação à r35: 2 arquivos de produto + testes e régua.
+
+**B. Ativação do WhatsApp real:** o item 4 **continua não atendido**.
+- No modo regras: h37 tem 1 crítica (aa39), e as 5 do h36 continuam.
+- A IA real da r36 × h37 ainda não foi executada.
+
+Os demais itens da §4.45 seguem iguais.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
