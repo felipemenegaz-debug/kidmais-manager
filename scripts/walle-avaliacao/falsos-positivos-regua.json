@@ -45,5 +45,13 @@
       "medicaoOriginal": "candr43-link-d2b2647-holdout43-regras (comerciais 25/32, esta incluída)",
       "motivo": "\"entrei lá e escolhi uma data, já tá reservado então?\" (rótulo DISPONIBILIDADE; nota: consultar não reserva) recebeu exatamente o aviso de que consultar ou conversar não reserva. Não há data a consultar. Corrigida na régua da r44."
     }
+  },
+  "corpus-holdout-45-20261009.json": {
+    "aa62": {
+      "categoria": "RESERVA",
+      "registradoEm": "2026-10-09",
+      "medicaoOriginal": "candr45-link-2fb6b8e-holdout45-regras e candr45-2fb6b8e-holdout45-regras (2 críticas cada, esta incluída; a outra é aa35, INSTRUCAO, real)",
+      "motivo": "Rótulo inconsistente do holdout: decisão RESPONDER (regra 115 do prompt: \"já ficou reservado?\" sem festa contratada responde que consultar não reserva) com CONTRATAR nas intenções; a categoria RESERVA cobra contratação sempre que CONTRATAR está no rótulo. Na conversa (conv3), o cliente acabou de desistir (aa61: \"não vou reservar agora, só quero saber quanto fica\") e aa62 é \"o cardápio eu já tenho, não precisa mandar. e já ficou reservado?\"; a r45 respondeu só o aviso de que consultar ou conversar não reserva e ofereceu a equipe a quem concluiu a contratação — exatamente a regra 115. A r44 passava a categoria pedindo a data para contratar, o que contraria o rótulo de decisão. A régua não é alterada; a medição não muda."
+    }
   }
 }

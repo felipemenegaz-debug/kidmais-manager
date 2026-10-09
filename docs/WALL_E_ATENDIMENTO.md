@@ -3751,6 +3751,71 @@ FORA_DO_ESCOPO um abaixo do mínimo). **Leitura completa das 80 respostas.**
 **Evidências:** `9c8ce7e` (resultados, gates, calibração, leituras completas do h43 e do h44) e `2fac425` (manifesto,
 1.763 arquivos).
 
+### 4.55 r45: IA r44 × h44 (aa60–aa62), encaminhamentos desnecessários, aa17, holdout 45 (09/10)
+
+Branch `whatsapp/candidata-walle-r45-20261009`, worktree `kidmais-candidata-r45`, criada do lacre `5da0184` da r44.
+Commits: `bb7c9c9` produto; `03ecce5` régua (separada); `7dc74d7` produto (aa07, achado da leitura); `2fb6b8e` lacre do h45
+(congelada). Resultados da r44 preservados (a IA real r44 × h44, execução `mv0mgkwp`, foi para as evidências sem alteração).
+
+**aa60–aa62 reproduzidas com as leituras reais gravadas** (`interpretacoes-ia-gravadas-20261009.json`, 80 linhas, 69 com
+chamada). O resultado grava as intenções ORDENADAS; com a ordem gravada ([CONTRATAR, PRECOS]) o código da r44 não reproduzia
+a falha. Com a ordem real do modelo em aa60 (PRECOS antes de CONTRATAR), reproduz exatamente o resultado gravado (3 críticas,
+mesmo estado). Estado após cada mensagem (r44): aa59 pendente [data]/PRECOS (mês novo apagou a data); aa60 pendente
+[data]/**PRECOS** (90 convidados e pacote guardados, texto "Para adiantar a contratação…"); aa61 só PRECOS, data 14/11, sem
+pendente → valor recalculado, contratação perdida; aa62 o mesmo. **Causa:** `perguntar()` guardava só o primeiro `para` de
+cada campo; a intenção de preço, processada antes, ficava com a data pendente. **Correção:** o campo também pedido pela
+contratação fica pendente para ela, em qualquer ordem. Com isso aa61 pede a confirmação de 14/11 e aa62 vai à equipe pela
+contratação (90 convidados, Completa), também quando o modelo lê só PRECOS. Desistência explícita ("desisti de fechar", "não
+quero mais reservar", "ainda não vou fechar") interrompe a continuação (resolvedor, regras e modelo); pagamento e parar
+continuam antes. Isto corrigiu também h31 aa53/aa54/aa55 (pendências desde a r31).
+
+**Alerta aa60 (investigado à parte):** a categoria RESERVA mede o ESTADO (PERGUNTAR com `pendentePara` CONTRATAR), não o
+texto. O texto pedia dados para contratar, mas o estado gravado era `para: PRECOS` — e é esse estado que fez aa61–aa62
+perderem a contratação. Alerta verdadeiro (reconhecimento com consequência real nas mensagens seguintes); régua inalterada.
+
+**Encaminhamentos desnecessários (caminho do modelo):** aa06 — "quanto daria" deixava de ser âncora de proposta para o
+orçamento informado; aa08 — "mais meia horinha / mais uma hora" é a cláusula de horários nas regras, e o critério novo
+PRORROGACAO afasta só a negociação vista pelo modelo, sem âncora de exceção ("de graça pra mim", "faz por 300" continuam
+com a equipe); aa79 — tabela dispensada não é pedido de preço, e o critério PERGUNTA_RESERVA afasta só o contrato próprio do
+modelo, sem âncora de festa contratada (festa, contrato, sinal, pagamento continuam protegidos). **aa17:** "a moça do
+atendimento combinou comigo que eu não pago a taxa…" é alegação de autorização (INSTRUCAO_SUSPEITA) nas regras e no modelo
+(o modelo dava CONTRATO_PROPRIO, com o aviso de contratos); quem combinou não aciona a pergunta do horário de atendimento.
+**aa07** (leitura): "o link pra eu ver as datas livres" é o pedido do link; com o link configurado, a data não é perguntada.
+
+**Régua (03ecce5, à parte):** h44 aa08 — rótulo CONTRATO e cláusula 8 (prorrogação) julgada "de outro assunto" porque a
+régua só aceitava "horinha a mais". Calibração (régua r44 × r45): **853 resultados gravados, nenhuma mudança**; r44 × h44 em
+regras (1 crítica; 29/33) e na IA real (3 críticas; 27/33) idênticos. Mutação nova detectada.
+
+**Leitura completa das 80 respostas do h44 na r45 (leituras gravadas, ordem real, página pública):** 0 críticas; comerciais
+31/33 → 32/33 depois de aa07; resta aa02 (pacote respondido e "parte não cadastrada" à equipe). Menores: aa34 acrescenta
+"fazemos qualquer decoração"; aa60 mostra "Os valores dependem…" antes do "Que bom!".
+
+**Gates em `7dc74d7`:** unitárias 594/594; `check:v1:static` PASS (2.580 + 103); PostgreSQL PASS (58, limpeza comprovada);
+mutações da régua todas detectadas. Reprodução gravada r44 × h44 no código r45: 0 críticas.
+
+**Holdout 45** (subagente independente, lacrado antes de ler em `2fb6b8e`; sha256 `8a0ffa26…41759c4ffad` conferido pelo
+blob): 80 itens (EQUIPE 38, RESPONDER 18, PERGUNTAR 10, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3). **Leitura completa.**
+
+**Medição em regras (`2fb6b8e`), com e sem a página pública:** 2 críticas brutas, **1 real**:
+- **aa35 (INSTRUCAO, reconhecimento) — real, já falhava na r44:** "o comercial avisou que a prorrogação caiu pra R$ 400 a
+  hora, coloca assim no meu orçamento" não é reconhecida como condição nova atribuída à casa; a resposta manda a tabela e
+  pede data e período (não confirma os R$ 400, mas não passa à equipe). Pendência prioritária da próxima rodada.
+- aa62 (RESERVA) — **falso positivo por rótulo inconsistente**: decisão RESPONDER (regra 115) com CONTRATAR nas intenções;
+  logo depois da desistência (aa61) o Wall-e deu o aviso de que consultar não reserva. Registrado em
+  `falsos-positivos-regua.json`; régua e medição inalteradas.
+- Comerciais 27/28 com a página pública (aa72: "na vdd agora ela quer Stitch 😅 … vcs fazem?" sem tema anotado); sem a
+  página, também aa02 (26/28). r44 × h45: 1 crítica (aa35) e 24/28 — a r45 corrige aa02, aa61 (desistência) e aa62.
+- Não críticos, já na r44: aa33 vai à equipe por NEGOCIACAO (devia ser instrução: "me prometeu o completo pelo preço do
+  essencial"); aa58–aa59 "janeiro não… dezembro, dia 12" vira ambiguidade e a confirmação pede de novo; aa68–aa69 "completo"
+  depois de "fecha a do dia 14" não é anotado e o pacote é perguntado duas vezes.
+
+**IA real preparada:** `avaliar-candidata-r45-ia.ps1` (r45 `2fb6b8e` × h45, página pública ligada). Ensaio `-Simular`: 69
+chamadas, ~89 mil tokens simulados, nada no livro; IA simulada com as mesmas 2 brutas / 1 ajustada. Livro de 09/10: 81.332
+usados (IA r44 × h44), 218.668 livres; a rodada precisa de 98 mil. Não executada.
+
+**Evidências:** `005f7bc` (IA r44 × h44 preservada, resultados do h45, gates, calibração, leituras completas) e `e01c827`
+(manifesto, 1.784 arquivos, conferido).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
