@@ -1,0 +1,3430 @@
+
+=== PostgreSQL descartável (60 arquivos) ===
+receita: modelo atual recriado do schema vazio
+receita: modelo 063 recriado do schema vazio
+receita: modelo 052 recriado do schema vazio
+receita: modelo 039 recriado do schema vazio
+receita: modelo 053 recriado do schema vazio
+receita: modelo 061 recriado do schema vazio
+receita: modelo 062 recriado do schema vazio
+receita: modelo 045-sem-040 recriado do schema vazio
+receita: modelo 042-sem-040 recriado do schema vazio
+
+--- lib/assinatura/assinatura.postgres.test.ts [atual]
+TAP version 13
+# (node:17176) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/assinatura/assinatura.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 067: sem a migration o acesso é completo (sem cobrança); precheck, migration e postcheck; reaplicar recusa
+ok 1 - 067: sem a migration o acesso é completo (sem cobrança); precheck, migration e postcheck; reaplicar recusa
+  ---
+  duration_ms: 285.6593
+  type: 'test'
+  ...
+# Subtest: assinatura: CHECKs de coerência (teste, pagante, atraso, provedor) e unicidade do id no provedor
+ok 2 - assinatura: CHECKs de coerência (teste, pagante, atraso, provedor) e unicidade do id no provedor
+  ---
+  duration_ms: 5.2401
+  type: 'test'
+  ...
+# Subtest: estado comercial lido do banco: teste vigente completo; vencido há 10 dias somente leitura; cortesia vigente libera
+ok 3 - estado comercial lido do banco: teste vigente completo; vencido há 10 dias somente leitura; cortesia vigente libera
+  ---
+  duration_ms: 5.1937
+  type: 'test'
+  ...
+# Subtest: fronteira de expiração da exceção: UM instante decide a lista e o acesso — vigente até 1 ms antes do prazo, vencida exatamente no prazo
+ok 4 - fronteira de expiração da exceção: UM instante decide a lista e o acesso — vigente até 1 ms antes do prazo, vencida exatamente no prazo
+  ---
+  duration_ms: 4.3775
+  type: 'test'
+  ...
+# Subtest: exceção comercial: motivo e prazo obrigatórios; imutável; só a revogação (uma vez, com motivo); nunca apagada
+ok 5 - exceção comercial: motivo e prazo obrigatórios; imutável; só a revogação (uma vez, com motivo); nunca apagada
+  ---
+  duration_ms: 4.5786
+  type: 'test'
+  ...
+# Subtest: representação: uma vigente por pessoa e empresa; DECLARADA → APROVADA/RECUSADA com motivo; APROVADA → REVOGADA; nada volta
+ok 6 - representação: uma vigente por pessoa e empresa; DECLARADA → APROVADA/RECUSADA com motivo; APROVADA → REVOGADA; nada volta
+  ---
+  duration_ms: 4.4675
+  type: 'test'
+  ...
+# Subtest: rollback: recusa com dado comercial; sem dados remove tudo; reaplicação limpa
+ok 7 - rollback: recusa com dado comercial; sem dados remove tudo; reaplicação limpa
+  ---
+  duration_ms: 33.6804
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 653.9459
+
+--- lib/assinatura/cobranca-068.postgres.test.ts [atual]
+TAP version 13
+# (node:46124) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/assinatura/cobranca-068.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 068: exige a 067; pre/postcheck; rollback sem dados devolve a 067 intacta; reaplicar recusa
+ok 1 - 068: exige a 067; pre/postcheck; rollback sem dados devolve a 067 intacta; reaplicar recusa
+  ---
+  duration_ms: 309.0528
+  type: 'test'
+  ...
+# Subtest: teste grátis: nasce em TESTE com a duração configurada, pelo relógio do banco; um teste por CNPJ, sem limitar a pessoa
+ok 2 - teste grátis: nasce em TESTE com a duração configurada, pelo relógio do banco; um teste por CNPJ, sem limitar a pessoa
+  ---
+  duration_ms: 9.2509
+  type: 'test'
+  ...
+# Subtest: guarda: só nasce em TESTE; identidade imutável; teste só avança; transições explícitas; versão pelo banco; nunca apagada
+ok 3 - guarda: só nasce em TESTE; identidade imutável; teste só avança; transições explícitas; versão pelo banco; nunca apagada
+  ---
+  duration_ms: 9.1627
+  type: 'test'
+  ...
+# Subtest: extensão de teste: exige motivo e prazo, conta de hoje quando já venceu, grava exceção auditável e libera o acesso
+ok 4 - extensão de teste: exige motivo e prazo, conta de hoje quando já venceu, grava exceção auditável e libera o acesso
+  ---
+  duration_ms: 8.3529
+  type: 'test'
+  ...
+# Subtest: cortesia: completo até o prazo; revogação com motivo devolve o nível da assinatura; outra empresa não alcança
+ok 5 - cortesia: completo até o prazo; revogação com motivo devolve o nível da assinatura; outra empresa não alcança
+  ---
+  duration_ms: 6.4165
+  type: 'test'
+  ...
+# Subtest: eventos do provedor: entrega repetida não duplica; identidade imutável; conclusão exige data; concluído não muda; nunca apagado
+ok 6 - eventos do provedor: entrega repetida não duplica; identidade imutável; conclusão exige data; concluído não muda; nunca apagado
+  ---
+  duration_ms: 4.6199
+  type: 'test'
+  ...
+# Subtest: rollback da 068 recusa com assinaturas ou eventos registrados, sem apagar nada
+ok 7 - rollback da 068 recusa com assinaturas ou eventos registrados, sem apagar nada
+  ---
+  duration_ms: 0.7057
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 645.459
+
+--- lib/assinatura/cobranca-e8.postgres.test.ts [atual]
+TAP version 13
+# (node:46016) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/assinatura/cobranca-e8.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# Subtest: checkout: grava só os ids do provedor; voltar da página sem webhook não muda situação nem acesso; repetir não duplica
+ok 1 - checkout: grava só os ids do provedor; voltar da página sem webhook não muda situação nem acesso; repetir não duplica
+  ---
+  duration_ms: 148.18
+  type: 'test'
+  ...
+# Subtest: webhook: token inválido → 401 e nada gravado além da recusa; pagamento confirmado → TESTE → ATIVA; duplicado → um efeito
+ok 2 - webhook: token inválido → 401 e nada gravado além da recusa; pagamento confirmado → TESTE → ATIVA; duplicado → um efeito
+  ---
+  duration_ms: 32.8916
+  type: 'test'
+  ...
+# Subtest: atraso e regularização: período vencido + cobrança OVERDUE → EM_ATRASO; pagamento → ATIVA (paywall a cada passo)
+ok 3 - atraso e regularização: período vencido + cobrança OVERDUE → EM_ATRASO; pagamento → ATIVA (paywall a cada passo)
+  ---
+  duration_ms: 21.4071
+  type: 'test'
+  ...
+# Subtest: provedor fora do ar → FALHOU (savepoint, transação segue válida); nova tentativa → PROCESSADO
+ok 4 - provedor fora do ar → FALHOU (savepoint, transação segue válida); nova tentativa → PROCESSADO
+  ---
+  duration_ms: 5.1686
+  type: 'test'
+  ...
+# Subtest: cancelamento: exige senha recente; CANCELADA_FIM_PERIODO com acesso até o fim; "pago" antigo depois não reverte; fim do período → ENCERRADA
+ok 5 - cancelamento: exige senha recente; CANCELADA_FIM_PERIODO com acesso até o fim; "pago" antigo depois não reverte; fim do período → ENCERRADA
+  ---
+  duration_ms: 14.5325
+  type: 'test'
+  ...
+# Subtest: isolamento: eventos de A e C nunca tocam B; evento com referência de B sem assinatura dela → IGNORADO
+ok 6 - isolamento: eventos de A e C nunca tocam B; evento com referência de B sem assinatura dela → IGNORADO
+  ---
+  duration_ms: 8.7416
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 551.086
+
+--- lib/assinatura/contratacao-e8.postgres.test.ts [atual]
+TAP version 13
+# (node:45688) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/assinatura/contratacao-e8.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: duas contratações simultâneas da mesma empresa: uma assinatura no provedor; a outra recebe 409; a seguinte reaproveita
+ok 1 - duas contratações simultâneas da mesma empresa: uma assinatura no provedor; a outra recebe 409; a seguinte reaproveita
+  ---
+  duration_ms: 663.9848
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# Subtest: COMMIT confirmado no banco seguido de erro de comunicação: releitura confirma o vínculo, resposta normal, nada desfeito
+ok 2 - COMMIT confirmado no banco seguido de erro de comunicação: releitura confirma o vínculo, resposta normal, nada desfeito
+  ---
+  duration_ms: 10.9507
+  type: 'test'
+  ...
+# Subtest: criação no provedor com resposta perdida: reencontrada pela referência e vinculada, sem duplicar
+ok 3 - criação no provedor com resposta perdida: reencontrada pela referência e vinculada, sem duplicar
+  ---
+  duration_ms: 9.6625
+  type: 'test'
+  ...
+# Subtest: resposta perdida SEM como confirmar: pendência e resposta incerta; a retomada vincula a mesma assinatura e a pendência fecha sem excluir nada
+ok 4 - resposta perdida SEM como confirmar: pendência e resposta incerta; a retomada vincula a mesma assinatura e a pendência fecha sem excluir nada
+  ---
+  duration_ms: 17.5638
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# Subtest: queda antes do COMMIT com vínculo não confirmado: NADA é excluído; pendência COMMIT_INCERTO; a retomada vincula sem duplicar
+ok 5 - queda antes do COMMIT com vínculo não confirmado: NADA é excluído; pendência COMMIT_INCERTO; a retomada vincula sem duplicar
+  ---
+  duration_ms: 21.4504
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# Subtest: releitura do vínculo impossível: dúvida total → nada excluído, pendência registrada pela conexão que funcionar
+ok 6 - releitura do vínculo impossível: dúvida total → nada excluído, pendência registrada pela conexão que funcionar
+  ---
+  duration_ms: 10.3402
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura CONFLITO
+# Subtest: falha na compensação: duplicata confirmada pelo banco não é removida agora → pendência COMPENSACAO_FALHOU; a reconciliação remove depois
+ok 7 - falha na compensação: duplicata confirmada pelo banco não é removida agora → pendência COMPENSACAO_FALHOU; a reconciliação remove depois
+  ---
+  duration_ms: 17.2828
+  type: 'test'
+  ...
+# Subtest: duplicata com cobrança paga nunca é removida automaticamente: revisão humana
+ok 8 - duplicata com cobrança paga nunca é removida automaticamente: revisão humana
+  ---
+  duration_ms: 6.186
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura CONFLITO
+# Subtest: compensação imediata com pagamento: duplicata confirmada pelo banco mas já paga → NÃO é excluída; pendência COMPENSACAO_PRESERVADA; reconciliação pede revisão
+ok 9 - compensação imediata com pagamento: duplicata confirmada pelo banco mas já paga → NÃO é excluída; pendência COMPENSACAO_PRESERVADA; reconciliação pede revisão
+  ---
+  duration_ms: 13.5117
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# Subtest: recontratação após cancelamento com resposta perdida: a referência antiga cancelada nunca justifica excluir a nova; a reconciliação vincula sem excluir
+ok 10 - recontratação após cancelamento com resposta perdida: a referência antiga cancelada nunca justifica excluir a nova; a reconciliação vincula sem excluir
+  ---
+  duration_ms: 18.4809
+  type: 'test'
+  ...
+# Subtest: retomada com várias ativas: não escolhe a primeira, não cria nem exclui; pendência e revisão humana (inclusive com vínculo antigo cancelado)
+ok 11 - retomada com várias ativas: não escolhe a primeira, não cria nem exclui; pendência e revisão humana (inclusive com vínculo antigo cancelado)
+  ---
+  duration_ms: 14.0257
+  type: 'test'
+  ...
+# Subtest: POST com resposta perdida e listagem vazia: nova tentativa NÃO cria outra; a pendência fica aberta até a primeira aparecer; o provedor recebe UMA criação
+ok 12 - POST com resposta perdida e listagem vazia: nova tentativa NÃO cria outra; a pendência fica aberta até a primeira aparecer; o provedor recebe UMA criação
+  ---
+  duration_ms: 25.882
+  type: 'test'
+  ...
+# Subtest: processo cai logo depois do POST: a intenção prévia (CRIACAO_EM_CURSO) continua aberta e bloqueia outro POST enquanto a listagem estiver vazia
+ok 13 - processo cai logo depois do POST: a intenção prévia (CRIACAO_EM_CURSO) continua aberta e bloqueia outro POST enquanto a listagem estiver vazia
+  ---
+  duration_ms: 18.0416
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# [cobrança] pendência de reconciliação NÃO registrada VINCULO_DUVIDOSO Error
+# Subtest: POST com sucesso e processo que cai ANTES da fase C, listagem vazia: a nova tentativa vincula pelo id durável — UM POST, intenção encerrada só com o vínculo
+ok 14 - POST com sucesso e processo que cai ANTES da fase C, listagem vazia: a nova tentativa vincula pelo id durável — UM POST, intenção encerrada só com o vínculo
+  ---
+  duration_ms: 23.4707
+  type: 'test'
+  ...
+# [cobrança] falha ao gravar o vínculo da assinatura ECONNRESET
+# [cobrança] pendência de reconciliação NÃO registrada VINCULO_DUVIDOSO Error
+# Subtest: mesma queda antes da fase C, recuperada pela reconciliação do id durável (sem nova contratação): vincula, sem POST
+ok 15 - mesma queda antes da fase C, recuperada pela reconciliação do id durável (sem nova contratação): vincula, sem POST
+  ---
+  duration_ms: 15.5904
+  type: 'test'
+  ...
+# Subtest: liberação manual auditada: só para intenção comprovadamente não executada; recusas não mudam nada; nunca por prazo; depois, uma nova criação
+ok 16 - liberação manual auditada: só para intenção comprovadamente não executada; recusas não mudam nada; nunca por prazo; depois, uma nova criação
+  ---
+  duration_ms: 34.5704
+  type: 'test'
+  ...
+1..16
+# tests 16
+# suites 0
+# pass 16
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1118.5802
+
+--- lib/cadastro/cadastro-069.postgres.test.ts [063]
+TAP version 13
+# (node:46308) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/cadastro/cadastro-069.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 069: exige a 068; pre/postcheck; rollback sem dados; reaplicar recusa
+ok 1 - 069: exige a 068; pre/postcheck; rollback sem dados; reaplicar recusa
+  ---
+  duration_ms: 424.4583
+  type: 'test'
+  ...
+# Subtest: pedido: nenhuma conta nasce antes da confirmação; e-mail com conta recebe aviso sem link; limite por e-mail; falha de envio invalida o pedido
+ok 2 - pedido: nenhuma conta nasce antes da confirmação; e-mail com conta recebe aviso sem link; limite por e-mail; falha de envio invalida o pedido
+  ---
+  duration_ms: 1175.0795
+  type: 'test'
+  ...
+# Subtest: confirmação: conta neutra, aceites versionados, senha apagada do pedido, sessão aberta; link de uso único; corrida com conta criada
+ok 3 - confirmação: conta neutra, aceites versionados, senha apagada do pedido, sessão aberta; link de uso único; corrida com conta criada
+  ---
+  duration_ms: 1721.0014
+  type: 'test'
+  ...
+# Subtest: empresa: criação transacional com Gestão só da pessoa, teste do CNPJ, representação declarada, sócios e aceites; idempotente; sem autoridade de plataforma
+ok 4 - empresa: criação transacional com Gestão só da pessoa, teste do CNPJ, representação declarada, sócios e aceites; idempotente; sem autoridade de plataforma
+  ---
+  duration_ms: 338.3278
+  type: 'test'
+  ...
+# Subtest: CNPJ já cadastrado (outra chave, outra pessoa ou perfil legado): resposta neutra, pedido de acesso registrado, nenhum dado nem vínculo
+ok 5 - CNPJ já cadastrado (outra chave, outra pessoa ou perfil legado): resposta neutra, pedido de acesso registrado, nenhum dado nem vínculo
+  ---
+  duration_ms: 347.1029
+  type: 'test'
+  ...
+# Subtest: retomada só para quem criou e mantém a Gestão: vínculo encerrado → resposta neutra e pedido de acesso
+ok 6 - retomada só para quem criou e mantém a Gestão: vínculo encerrado → resposta neutra e pedido de acesso
+  ---
+  duration_ms: 309.6233
+  type: 'test'
+  ...
+# Subtest: mesma pessoa, mesmo CNPJ, duas abas ao mesmo tempo (chaves diferentes): a trava da conta serializa → uma empresa, as duas respostas a retomam, nenhum pedido de acesso
+ok 7 - mesma pessoa, mesmo CNPJ, duas abas ao mesmo tempo (chaves diferentes): a trava da conta serializa → uma empresa, as duas respostas a retomam, nenhum pedido de acesso
+  ---
+  duration_ms: 317.7404
+  type: 'test'
+  ...
+# Subtest: nome da pessoa não é único: duas contas com o mesmo nome cadastram empresas diferentes
+ok 8 - nome da pessoa não é único: duas contas com o mesmo nome cadastram empresas diferentes
+  ---
+  duration_ms: 615.8186
+  type: 'test'
+  ...
+# Subtest: concorrência: duas pessoas cadastram o mesmo CNPJ ao mesmo tempo → uma empresa, o outro recebe a resposta neutra
+ok 9 - concorrência: duas pessoas cadastram o mesmo CNPJ ao mesmo tempo → uma empresa, o outro recebe a resposta neutra
+  ---
+  duration_ms: 605.8531
+  type: 'test'
+  ...
+# Subtest: mesma pessoa em vários CNPJs: um teste e uma Gestão por empresa; papel e situação por empresa
+ok 10 - mesma pessoa em vários CNPJs: um teste e uma Gestão por empresa; papel e situação por empresa
+  ---
+  duration_ms: 304.9892
+  type: 'test'
+  ...
+# Subtest: salvaguardas: sessão antiga pede reautenticação; cadastro fechado recusa; limite diário por pessoa
+ok 11 - salvaguardas: sessão antiga pede reautenticação; cadastro fechado recusa; limite diário por pessoa
+  ---
+  duration_ms: 341.1411
+  type: 'test'
+  ...
+# Subtest: representação: o desenvolvedor aprova ou recusa com motivo e auditoria; transição inválida recusada; acesso não muda
+ok 12 - representação: o desenvolvedor aprova ou recusa com motivo e auditoria; transição inválida recusada; acesso não muda
+  ---
+  duration_ms: 305.8625
+  type: 'test'
+  ...
+# Subtest: rollback da 069 recusa com dados de cadastro, sem apagar nada
+ok 13 - rollback da 069 recusa com dados de cadastro, sem apagar nada
+  ---
+  duration_ms: 0.9721
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 7118.6761
+
+--- lib/comercial/adicionais-070.postgres.test.ts [063]
+TAP version 13
+# (node:8180) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/adicionais-070.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 070: precheck, migration e postcheck; segunda aplicação é recusada
+ok 1 - 070: precheck, migration e postcheck; segunda aplicação é recusada
+  ---
+  duration_ms: 61.7933
+  type: 'test'
+  ...
+# Subtest: fixtures: duas empresas, pacotes com preço publicado e uma categoria do buffet
+ok 2 - fixtures: duas empresas, pacotes com preço publicado e uma categoria do buffet
+  ---
+  duration_ms: 33.1725
+  type: 'test'
+  ...
+# Subtest: categoria vira um adicional único: preço numa nova tabela publicada, oferecido só no pacote marcado
+ok 3 - categoria vira um adicional único: preço numa nova tabela publicada, oferecido só no pacote marcado
+  ---
+  duration_ms: 44.4883
+  type: 'test'
+  ...
+# Subtest: escolhas: congeladas por nome; item inativo, de outra categoria, acima do máximo ou em adicional sem categoria é recusado
+ok 4 - escolhas: congeladas por nome; item inativo, de outra categoria, acima do máximo ou em adicional sem categoria é recusado
+  ---
+  duration_ms: 13.6704
+  type: 'test'
+  ...
+# Subtest: outro adicional sem origem; preço nulo tira da oferta; empresa B não vê nem edita os de A
+ok 5 - outro adicional sem origem; preço nulo tira da oferta; empresa B não vê nem edita os de A
+  ---
+  duration_ms: 37.7274
+  type: 'test'
+  ...
+# Subtest: sem tabela publicada o preço é recusado com orientação; categoria de adicional inválida também
+ok 6 - sem tabela publicada o preço é recusado com orientação; categoria de adicional inválida também
+  ---
+  duration_ms: 4.9236
+  type: 'test'
+  ...
+# Subtest: rollback da 070 é recusado enquanto houver adicional criado a partir do buffet
+ok 7 - rollback da 070 é recusado enquanto houver adicional criado a partir do buffet
+  ---
+  duration_ms: 5.5196
+  type: 'test'
+  ...
+# Subtest: pacotes já usados: preço + dois pacotes num salvamento viram etapas; revisões vigentes recebem o adicional
+ok 8 - pacotes já usados: preço + dois pacotes num salvamento viram etapas; revisões vigentes recebem o adicional
+  ---
+  duration_ms: 55.8645
+  type: 'test'
+  ...
+# Subtest: excluir: sem histórico apaga; com preço publicado arquiva (some do fechamento); outra empresa não exclui
+ok 9 - excluir: sem histórico apaga; com preço publicado arquiva (some do fechamento); outra empresa não exclui
+  ---
+  duration_ms: 23.93
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 410.8658
+
+--- lib/comercial/catalogo-ux.postgres.test.ts [atual]
+TAP version 13
+# (node:45148) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/catalogo-ux.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: catálogo do buffet no postgres descartável
+ok 1 - catálogo do buffet no postgres descartável
+  ---
+  duration_ms: 1738.1052
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1850.3876
+
+--- lib/comercial/hg4-escopo.postgres.test.ts [atual]
+TAP version 13
+# (node:30208) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/hg4-escopo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: escopo comercial declarado no postgres descartável
+    # Subtest: legado comercial não ganha escopo inferido
+    ok 1 - legado comercial não ganha escopo inferido
+      ---
+      duration_ms: 1.3923
+      type: 'test'
+      ...
+    # Subtest: publicar segue o escopo declarado e não o catálogo inteiro
+    ok 2 - publicar segue o escopo declarado e não o catálogo inteiro
+      ---
+      duration_ms: 12.7595
+      type: 'test'
+      ...
+    # Subtest: categoria não declarada não bloqueia e faixa contínua com buraco bloqueia
+    ok 3 - categoria não declarada não bloqueia e faixa contínua com buraco bloqueia
+      ---
+      duration_ms: 7.3678
+      type: 'test'
+      ...
+    # Subtest: preço fora do escopo, limite estourado e faixa sem preço bloqueiam
+    ok 4 - preço fora do escopo, limite estourado e faixa sem preço bloqueiam
+      ---
+      duration_ms: 3.8959
+      type: 'test'
+      ...
+    # Subtest: o rollback recusa apagar escopo e, vazio, devolve a guarda anterior só até o fim da transação
+    ok 5 - o rollback recusa apagar escopo e, vazio, devolve a guarda anterior só até o fim da transação
+      ---
+      duration_ms: 13.9786
+      type: 'test'
+      ...
+    1..5
+ok 1 - escopo comercial declarado no postgres descartável
+  ---
+  duration_ms: 79.3203
+  type: 'test'
+  ...
+1..1
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 180.5484
+
+--- lib/comercial/importacao-tabela/importacao-071.postgres.test.ts [063]
+TAP version 13
+# (node:18868) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/importacao-tabela/importacao-071.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 070 e 071: aplicam com checks; 071 repetida é recusada
+ok 1 - 070 e 071: aplicam com checks; 071 repetida é recusada
+  ---
+  duration_ms: 185.4052
+  type: 'test'
+  ...
+# Subtest: fixtures: empresa com Essencial já usada e precificada, Premium sem preço, Pocket, Bombom a R$ 4 e Mesa de café
+ok 2 - fixtures: empresa com Essencial já usada e precificada, Premium sem preço, Pocket, Bombom a R$ 4 e Mesa de café
+  ---
+  duration_ms: 46.2681
+  type: 'test'
+  ...
+# Subtest: leitura simulada vira revisão casada com o cadastro; PDF guardado e imutável
+ok 3 - leitura simulada vira revisão casada com o cadastro; PDF guardado e imutável
+  ---
+  duration_ms: 8.941
+  type: 'test'
+  ...
+# Subtest: publicação: bloqueada sem confirmar; depois uma única sucessora com promocional/nobre, por convidado e faixas
+ok 4 - publicação: bloqueada sem confirmar; depois uma única sucessora com promocional/nobre, por convidado e faixas
+  ---
+  duration_ms: 71.9058
+  type: 'test'
+  ...
+# Subtest: cotação: o cálculo do envio usa a grade do horário (promocional ou nobre) e a faixa de 55 convidados
+ok 5 - cotação: o cálculo do envio usa a grade do horário (promocional ou nobre) e a faixa de 55 convidados
+  ---
+  duration_ms: 14.7499
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 463.8972
+
+--- lib/comercial/integridade-fechamento-053.postgres.test.ts [052]
+TAP version 13
+# (node:24976) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/integridade-fechamento-053.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: integridade de tenant do fechamento 053 no postgres descartável
+ok 1 - integridade de tenant do fechamento 053 no postgres descartável
+  ---
+  duration_ms: 760.4029
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 880.7741
+
+--- lib/comercial/pacote-empresa.postgres.test.ts [atual]
+TAP version 13
+# (node:4268) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/pacote-empresa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: pacote do Fechamento pela empresa comprovada: isolamento por empresa e estados do pacote
+ok 1 - pacote do Fechamento pela empresa comprovada: isolamento por empresa e estados do pacote
+  ---
+  duration_ms: 39.454
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 153.326
+
+--- lib/comercial/pacotes-v1-remediacao.postgres.test.ts [039 + atual]
+TAP version 13
+# (node:45956) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/pacotes-v1-remediacao.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: remediação de pacotes no postgres descartável
+    # Subtest: a migration 036 falha fechada quando já há duas empresas no vínculo
+    ok 1 - a migration 036 falha fechada quando já há duas empresas no vínculo
+      ---
+      duration_ms: 18.3695
+      type: 'test'
+      ...
+    # Subtest: relação da mesma empresa passa e a empresa do pai não muda
+    ok 2 - relação da mesma empresa passa e a empresa do pai não muda
+      ---
+      duration_ms: 13.1385
+      type: 'test'
+      ...
+    # Subtest: o rollback da 036 remove a guarda e a transação a devolve
+    ok 3 - o rollback da 036 remove a guarda e a transação a devolve
+      ---
+      duration_ms: 3.9231
+      type: 'test'
+      ...
+    # Subtest: a migration 037 falha fechada quando a vigência publicada já se cruza
+    ok 4 - a migration 037 falha fechada quando a vigência publicada já se cruza
+      ---
+      duration_ms: 12.0477
+      type: 'test'
+      ...
+    # Subtest: publicação recusa delete, mudança de tabela, ativo que esvazia e segundo carimbo
+    ok 5 - publicação recusa delete, mudança de tabela, ativo que esvazia e segundo carimbo
+      ---
+      duration_ms: 23.4006
+      type: 'test'
+      ...
+    # Subtest: só uma publicação conflitante confirma
+    ok 6 - só uma publicação conflitante confirma
+      ---
+      duration_ms: 36.7915
+      type: 'test'
+      ...
+    # Subtest: o rollback da 037 devolve a guarda anterior e a transação restaura a trava
+    ok 7 - o rollback da 037 devolve a guarda anterior e a transação restaura a trava
+      ---
+      duration_ms: 1.919
+      type: 'test'
+      ...
+    # Subtest: revisão de pacote utilizado clona a disponibilidade e preserva a anterior
+    ok 8 - revisão de pacote utilizado clona a disponibilidade e preserva a anterior
+      ---
+      duration_ms: 60.3699
+      type: 'test'
+      ...
+    # Subtest: auditoria da composição é uma, real, e some no rollback
+    ok 9 - auditoria da composição é uma, real, e some no rollback
+      ---
+      duration_ms: 22.2135
+      type: 'test'
+      ...
+    # Subtest: a publicação grava o carimbo devolvido e o rollback apaga a auditoria
+    ok 10 - a publicação grava o carimbo devolvido e o rollback apaga a auditoria
+      ---
+      duration_ms: 5.706
+      type: 'test'
+      ...
+    # Subtest: os sete pacotes legados e o vínculo sem tenant permanecem
+    ok 11 - os sete pacotes legados e o vínculo sem tenant permanecem
+      ---
+      duration_ms: 1.1952
+      type: 'test'
+      ...
+    # Subtest: a migration 038 volta atrás inteira com vínculo incompatível
+    ok 12 - a migration 038 volta atrás inteira com vínculo incompatível
+      ---
+      duration_ms: 9.2942
+      type: 'test'
+      ...
+    # Subtest: a instalação da 038 não deixa outra transação mudar a empresa
+    ok 13 - a instalação da 038 não deixa outra transação mudar a empresa
+      ---
+      duration_ms: 648.3009
+      type: 'test'
+      ...
+    # Subtest: a política de tenant recusa desencontro e mudança de empresa
+    ok 14 - a política de tenant recusa desencontro e mudança de empresa
+      ---
+      duration_ms: 6.3826
+      type: 'test'
+      ...
+    # Subtest: a migration 039 volta atrás inteira com vigência sobreposta
+    ok 15 - a migration 039 volta atrás inteira com vigência sobreposta
+      ---
+      duration_ms: 2.4953
+      type: 'test'
+      ...
+    # Subtest: a instalação da 039 não deixa outra transação escrever preço no intervalo
+    ok 16 - a instalação da 039 não deixa outra transação escrever preço no intervalo
+      ---
+      duration_ms: 643.6881
+      type: 'test'
+      ...
+    # Subtest: publicação concorrente não deixa insert, update, delete nem movimento escapar
+    ok 17 - publicação concorrente não deixa insert, update, delete nem movimento escapar
+      ---
+      duration_ms: 2737.5328
+      type: 'test'
+      ...
+    # Subtest: duas desativações do fim da publicação não esvaziam a tabela
+    ok 18 - duas desativações do fim da publicação não esvaziam a tabela
+      ---
+      duration_ms: 654.2318
+      type: 'test'
+      ...
+    # Subtest: observacoes segue editável enquanto outra empresa publica sem espera global
+    ok 19 - observacoes segue editável enquanto outra empresa publica sem espera global
+      ---
+      duration_ms: 88.8796
+      type: 'test'
+      ...
+    # Subtest: o rollback da 038 e da 039 desfaz a guarda nova e a transação a devolve
+    ok 20 - o rollback da 038 e da 039 desfaz a guarda nova e a transação a devolve
+      ---
+      duration_ms: 5.9739
+      type: 'test'
+      ...
+    # Subtest: a migration 040 aborta no vínculo histórico e não o reescreve
+    ok 21 - a migration 040 aborta no vínculo histórico e não o reescreve
+      ---
+      duration_ms: 10.1116
+      type: 'test'
+      ...
+    # Subtest: a migration 040 aborta com vínculo incompatível introduzido e desfaz tudo
+    ok 22 - a migration 040 aborta com vínculo incompatível introduzido e desfaz tudo
+      ---
+      duration_ms: 5.6754
+      type: 'test'
+      ...
+    # Subtest: a guarda da 040, desfeita em seguida, não tolera desencontro
+    ok 23 - a guarda da 040, desfeita em seguida, não tolera desencontro
+      ---
+      duration_ms: 25.2019
+      type: 'test'
+      ...
+    # Subtest: SQL direto não cruza tenant na revisão e a mesma linhagem passa
+    ok 24 - SQL direto não cruza tenant na revisão e a mesma linhagem passa
+      ---
+      duration_ms: 5.9962
+      type: 'test'
+      ...
+    # Subtest: a trava da revisão não deixa o cruzamento entrar no intervalo
+    ok 25 - a trava da revisão não deixa o cruzamento entrar no intervalo
+      ---
+      duration_ms: 652.3318
+      type: 'test'
+      ...
+    # Subtest: reativar faixas sobrepostas na tabela publicada não confirma as duas
+    ok 26 - reativar faixas sobrepostas na tabela publicada não confirma as duas
+      ---
+      duration_ms: 684.5937
+      type: 'test'
+      ...
+    # Subtest: duas reativações sem sobreposição confirmam e outra empresa não espera
+    ok 27 - duas reativações sem sobreposição confirmam e outra empresa não espera
+      ---
+      duration_ms: 771.0379
+      type: 'test'
+      ...
+    # Subtest: o rollback da 041 e da 042 desfaz a guarda nova e a transação a devolve
+    ok 28 - o rollback da 041 e da 042 desfaz a guarda nova e a transação a devolve
+      ---
+      duration_ms: 19.3177
+      type: 'test'
+      ...
+    # Subtest: o legado permanece e a prova não grava empresa nova
+    ok 29 - o legado permanece e a prova não grava empresa nova
+      ---
+      duration_ms: 2.2922
+      type: 'test'
+      ...
+    1..29
+ok 1 - remediação de pacotes no postgres descartável
+  ---
+  duration_ms: 7338.553
+  type: 'test'
+  ...
+1..1
+# tests 30
+# suites 0
+# pass 30
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 7464.1002
+
+--- lib/comercial/round4-remediacao.postgres.test.ts [atual]
+TAP version 13
+# (node:16528) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/round4-remediacao.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: remediação da rodada 4 no postgres descartável
+    # Subtest: contratação usa a sucessora no pacote e nos adicionais
+    ok 1 - contratação usa a sucessora no pacote e nos adicionais
+      ---
+      duration_ms: 64.7685
+      type: 'test'
+      ...
+    # Subtest: empresa sem tabela corrente não usa o preço legado
+    ok 2 - empresa sem tabela corrente não usa o preço legado
+      ---
+      duration_ms: 2.0836
+      type: 'test'
+      ...
+    # Subtest: simulação ignora tabela substituída
+    ok 3 - simulação ignora tabela substituída
+      ---
+      duration_ms: 9.1851
+      type: 'test'
+      ...
+    # Subtest: revisão só de nome conserva o preço e o rollback desfaz a cópia
+    ok 4 - revisão só de nome conserva o preço e o rollback desfaz a cópia
+      ---
+      duration_ms: 30.6473
+      type: 'test'
+      ...
+    # Subtest: down concorrente não apaga a supersessão nem a guarda
+    ok 5 - down concorrente não apaga a supersessão nem a guarda
+      ---
+      duration_ms: 1549.4734
+      type: 'test'
+      ...
+    # Subtest: insert direto já publicado não cria segunda corrente
+    ok 6 - insert direto já publicado não cria segunda corrente
+      ---
+      duration_ms: 4.2542
+      type: 'test'
+      ...
+    # Subtest: disponibilidade guarda o par real e categoria sem itens aceita todos
+    ok 7 - disponibilidade guarda o par real e categoria sem itens aceita todos
+      ---
+      duration_ms: 12.5267
+      type: 'test'
+      ...
+    1..7
+ok 1 - remediação da rodada 4 no postgres descartável
+  ---
+  duration_ms: 1708.6467
+  type: 'test'
+  ...
+1..1
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1842.7063
+
+--- lib/comercial/round5-remediacao.postgres.test.ts [atual]
+TAP version 13
+# (node:16100) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/round5-remediacao.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: remediação da rodada 5 no postgres descartável
+    # Subtest: pacote utilizado muda o preço em uma única supersessão A para B
+    ok 1 - pacote utilizado muda o preço em uma única supersessão A para B
+      ---
+      duration_ms: 69.9558
+      type: 'test'
+      ...
+    # Subtest: alterar só o nome preserva o preço na mesma sucessora
+    ok 2 - alterar só o nome preserva o preço na mesma sucessora
+      ---
+      duration_ms: 21.8753
+      type: 'test'
+      ...
+    # Subtest: sem preço corrente a revisão não é promovida
+    ok 3 - sem preço corrente a revisão não é promovida
+      ---
+      duration_ms: 15.6275
+      type: 'test'
+      ...
+    # Subtest: falha ao aplicar o preço desfaz a revisão inteira
+    ok 4 - falha ao aplicar o preço desfaz a revisão inteira
+      ---
+      duration_ms: 15.1839
+      type: 'test'
+      ...
+    # Subtest: o cálculo fica na tabela fixada e a operação seguinte usa a sucessora
+    ok 5 - o cálculo fica na tabela fixada e a operação seguinte usa a sucessora
+      ---
+      duration_ms: 51.5503
+      type: 'test'
+      ...
+    # Subtest: id explícito só é aceito quando é a tabela corrente
+    ok 6 - id explícito só é aceito quando é a tabela corrente
+      ---
+      duration_ms: 14.9312
+      type: 'test'
+      ...
+    # Subtest: down 049 e depois down 048 não deixam a supersessão passar
+    ok 7 - down 049 e depois down 048 não deixam a supersessão passar
+      ---
+      duration_ms: 1553.7664
+      type: 'test'
+      ...
+    1..7
+ok 1 - remediação da rodada 5 no postgres descartável
+  ---
+  duration_ms: 1776.0014
+  type: 'test'
+  ...
+1..1
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1912.126
+
+--- lib/comercial/supersessao-048.postgres.test.ts [atual]
+TAP version 13
+# (node:46544) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/comercial/supersessao-048.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: supersessão 048 no postgres descartável
+    # Subtest: preço novo no mesmo dia e snapshot antigo intacto
+    ok 1 - preço novo no mesmo dia e snapshot antigo intacto
+      ---
+      duration_ms: 53.2554
+      type: 'test'
+      ...
+    # Subtest: duas alterações concorrentes deixam uma corrente
+    ok 2 - duas alterações concorrentes deixam uma corrente
+      ---
+      duration_ms: 600.5791
+      type: 'test'
+      ...
+    # Subtest: erro no meio desfaz a sucessora inteira
+    ok 3 - erro no meio desfaz a sucessora inteira
+      ---
+      duration_ms: 8.8224
+      type: 'test'
+      ...
+    # Subtest: commit sem publicar a sucessora é recusado
+    ok 4 - commit sem publicar a sucessora é recusado
+      ---
+      duration_ms: 3.8207
+      type: 'test'
+      ...
+    # Subtest: ciclo e sucessora de outra empresa são recusados
+    ok 5 - ciclo e sucessora de outra empresa são recusados
+      ---
+      duration_ms: 6.2162
+      type: 'test'
+      ...
+    # Subtest: o down recusa apagar supersessão já gravada
+    ok 6 - o down recusa apagar supersessão já gravada
+      ---
+      duration_ms: 10.2849
+      type: 'test'
+      ...
+    1..6
+ok 1 - supersessão 048 no postgres descartável
+  ---
+  duration_ms: 723.691
+  type: 'test'
+  ...
+1..1
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 855.616
+
+--- lib/contratos/integracao-importados/integracao.postgres.test.ts [atual]
+TAP version 13
+# (node:46512) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/contratos/integracao-importados/integracao.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 061: integração real — formalização em papel, festa, agenda, recebíveis e caixa; idempotência; passado; conflito; recusas
+    # Subtest: futuro parcialmente pago: Core completo, gatilhos diferidos aceitam, recebível e caixa nas datas reais
+    ok 1 - futuro parcialmente pago: Core completo, gatilhos diferidos aceitam, recebível e caixa nas datas reais
+      ---
+      duration_ms: 307.5812
+      type: 'test'
+      ...
+    # Subtest: pagamento não conferido: sem obrigação nem recebível; conferência posterior é idempotente
+    ok 2 - pagamento não conferido: sem obrigação nem recebível; conferência posterior é idempotente
+      ---
+      duration_ms: 112.7006
+      type: 'test'
+      ...
+    # Subtest: evento passado: fica fora da detecção de conflito só no slot integrado; remarcado, volta a ocupar e a ser validado
+    ok 3 - evento passado: fica fora da detecção de conflito só no slot integrado; remarcado, volta a ocupar e a ser validado
+      ---
+      duration_ms: 186.6246
+      type: 'test'
+      ...
+    # Subtest: formalização: só a versão 1 conferida dispensa OTP; versão digital seguinte exige o fluxo nativo; vínculo forjado recusado
+    ok 4 - formalização: só a versão 1 conferida dispensa OTP; versão digital seguinte exige o fluxo nativo; vínculo forjado recusado
+      ---
+      duration_ms: 33.5369
+      type: 'test'
+      ...
+    # Subtest: vínculo validado no banco: hash do original, operador ativo da empresa e importação da mesma empresa
+    ok 5 - vínculo validado no banco: hash do original, operador ativo da empresa e importação da mesma empresa
+      ---
+      duration_ms: 32.9602
+      type: 'test'
+      ...
+    # Subtest: financeiro na MESMA conexão: sem DATABASE_URL, qualquer uso do pool global falharia; repetir não duplica recebimentos
+    ok 6 - financeiro na MESMA conexão: sem DATABASE_URL, qualquer uso do pool global falharia; repetir não duplica recebimentos
+      ---
+      duration_ms: 120.7937
+      type: 'test'
+      ...
+    # Subtest: confirmação concorrente da MESMA importação: a segunda espera o lock e reaproveita, sem duplicar
+    ok 7 - confirmação concorrente da MESMA importação: a segunda espera o lock e reaproveita, sem duplicar
+      ---
+      duration_ms: 2108.5694
+      type: 'test'
+      ...
+    # Subtest: conflito futuro: recusado pelo serviço; vínculo forjado e origem nativa recusados pelo banco
+    ok 8 - conflito futuro: recusado pelo serviço; vínculo forjado e origem nativa recusados pelo banco
+      ---
+      duration_ms: 46.8528
+      type: 'test'
+      ...
+    # Subtest: [R2] conferência posterior de pagamentos: só na versão conferida VIGENTE — serviço e gatilho da 061 recusam a versão antiga
+    ok 9 - [R2] conferência posterior de pagamentos: só na versão conferida VIGENTE — serviço e gatilho da 061 recusam a versão antiga
+      ---
+      duration_ms: 35.0659
+      type: 'test'
+      ...
+    # Subtest: [R2] reescaneamento: o mesmo papel em OUTRO cliente aparece como possível duplicidade; sem decisão auditada não integra
+    ok 10 - [R2] reescaneamento: o mesmo papel em OUTRO cliente aparece como possível duplicidade; sem decisão auditada não integra
+      ---
+      duration_ms: 69.7762
+      type: 'test'
+      ...
+    # Subtest: [R2] autenticação recente: sessão com senha há mais de 5 minutos não integra (403) e nada é gravado
+    ok 11 - [R2] autenticação recente: sessão com senha há mais de 5 minutos não integra (403) e nada é gravado
+      ---
+      duration_ms: 12.368
+      type: 'test'
+      ...
+    # Subtest: [R3] exceção histórica no banco: parcela depois da festa só com a confirmação gravada para a mesma parcela e vencimento
+    ok 12 - [R3] exceção histórica no banco: parcela depois da festa só com a confirmação gravada para a mesma parcela e vencimento
+      ---
+      duration_ms: 32.8532
+      type: 'test'
+      ...
+    # Subtest: [R3] depois de revisão: a conferência da v1 é recusada e o caminho oficial cria o plano na versão vigente; recebimento com data real
+    ok 13 - [R3] depois de revisão: a conferência da v1 é recusada e o caminho oficial cria o plano na versão vigente; recebimento com data real
+      ---
+      duration_ms: 71.8981
+      type: 'test'
+      ...
+    # Subtest: [R5] página pública e resumo em PDF a partir da versão PERSISTIDA do contrato histórico (snapshot real, sem enriquecer)
+    ok 14 - [R5] página pública e resumo em PDF a partir da versão PERSISTIDA do contrato histórico (snapshot real, sem enriquecer)
+      ---
+      duration_ms: 225.907
+      type: 'test'
+      ...
+    # Subtest: [R5] duplicidade concorrente: dois scans distintos confirmados ao mesmo tempo (evento passado e slots diferentes) — o segundo espera, vê o primeiro e exige decisão auditada
+    ok 15 - [R5] duplicidade concorrente: dois scans distintos confirmados ao mesmo tempo (evento passado e slots diferentes) — o segundo espera, vê o primeiro e exige decisão auditada
+      ---
+      duration_ms: 475.6278
+      type: 'test'
+      ...
+    # Subtest: [R5] revisão e assinaturas NATIVAS sobre o contrato histórico (diferidas validadas) e edição financeira real preservando o vencimento histórico
+    ok 16 - [R5] revisão e assinaturas NATIVAS sobre o contrato histórico (diferidas validadas) e edição financeira real preservando o vencimento histórico
+      ---
+      duration_ms: 420.0102
+      type: 'test'
+      ...
+    # Subtest: [072] contrato no padrão da empresa: modelo publicado gera o PDF guardado sem texto nem logo da Kidmais; sem modelo, a geração é recusada
+    ok 17 - [072] contrato no padrão da empresa: modelo publicado gera o PDF guardado sem texto nem logo da Kidmais; sem modelo, a geração é recusada
+      ---
+      duration_ms: 252.9236
+      type: 'test'
+      ...
+    # Subtest: [R6] horário histórico fora dos turnos: revisão sem mudança de destino e correção sem mudança de horário, pelas assinaturas nativas; duração nova recusada
+    ok 18 - [R6] horário histórico fora dos turnos: revisão sem mudança de destino e correção sem mudança de horário, pelas assinaturas nativas; duração nova recusada
+      ---
+      duration_ms: 494.1946
+      type: 'test'
+      ...
+    # Subtest: [R6] horário histórico fora dos turnos: remarcação válida para horário oficial; remarcação com conflito e destino novo fora dos candidatos recusados
+    ok 19 - [R6] horário histórico fora dos turnos: remarcação válida para horário oficial; remarcação com conflito e destino novo fora dos candidatos recusados
+      ---
+      duration_ms: 290.0457
+      type: 'test'
+      ...
+    # Subtest: [R6] horário histórico preservado: a conferência do intervalo lê a própria transação; o banco protege a reserva no commit
+    ok 20 - [R6] horário histórico preservado: a conferência do intervalo lê a própria transação; o banco protege a reserva no commit
+      ---
+      duration_ms: 147.3109
+      type: 'test'
+      ...
+    # Subtest: [R6] busca complementar de duplicados: data lida no documento e data próxima aparecem; festa do ano seguinte e outra empresa não; decisão explícita e auditada
+    ok 21 - [R6] busca complementar de duplicados: data lida no documento e data próxima aparecem; festa do ano seguinte e outra empresa não; decisão explícita e auditada
+      ---
+      duration_ms: 101.1725
+      type: 'test'
+      ...
+    # Subtest: [categoria] preço GERAL em horário PADRAO: horário pela regra do dia, preço GERAL e valor do documento preservados
+    ok 22 - [categoria] preço GERAL em horário PADRAO: horário pela regra do dia, preço GERAL e valor do documento preservados
+      ---
+      duration_ms: 37.5144
+      type: 'test'
+      ...
+    # Subtest: [categoria] preço GERAL em horário NOBRE: horário pela regra do dia, preço GERAL e valor do documento preservados
+    ok 23 - [categoria] preço GERAL em horário NOBRE: horário pela regra do dia, preço GERAL e valor do documento preservados
+      ---
+      duration_ms: 34.2429
+      type: 'test'
+      ...
+    # Subtest: [categoria] preço GERAL com falha no meio: nada fica gravado (fechamento, vínculo, contrato)
+    ok 24 - [categoria] preço GERAL com falha no meio: nada fica gravado (fechamento, vínculo, contrato)
+      ---
+      duration_ms: 31.3171
+      type: 'test'
+      ...
+    # Subtest: [categoria] precedência: a regra do dia (NOBRE) vale sobre a categoria da linha de preço (PADRAO), que fica como preço aplicado
+    ok 25 - [categoria] precedência: a regra do dia (NOBRE) vale sobre a categoria da linha de preço (PADRAO), que fica como preço aplicado
+      ---
+      duration_ms: 32.8364
+      type: 'test'
+      ...
+    # Subtest: [categoria] data antiga sem regra vigente: mantém a categoria da linha (PADRAO), sem usar a regra de hoje (NOBRE)
+    ok 26 - [categoria] data antiga sem regra vigente: mantém a categoria da linha (PADRAO), sem usar a regra de hoje (NOBRE)
+      ---
+      duration_ms: 38.0378
+      type: 'test'
+      ...
+    # Subtest: [categoria] turno próprio da empresa sem regra: mantém a categoria da linha (PADRAO), como antes
+    ok 27 - [categoria] turno próprio da empresa sem regra: mantém a categoria da linha (PADRAO), como antes
+      ---
+      duration_ms: 36.8861
+      type: 'test'
+      ...
+    # Subtest: [categoria] preço GERAL sem regra (data antiga): mensagem clara antes de gravar; nada é gravado
+    ok 28 - [categoria] preço GERAL sem regra (data antiga): mensagem clara antes de gravar; nada é gravado
+      ---
+      duration_ms: 18.4337
+      type: 'test'
+      ...
+    # Subtest: [categoria] preço GERAL sem regra (turno próprio): mensagem clara antes de gravar; nada é gravado
+    ok 29 - [categoria] preço GERAL sem regra (turno próprio): mensagem clara antes de gravar; nada é gravado
+      ---
+      duration_ms: 15.4931
+      type: 'test'
+      ...
+    # Subtest: [categoria] erro de banco na consulta da regra não vira "sem regra": propaga
+    ok 30 - [categoria] erro de banco na consulta da regra não vira "sem regra": propaga
+      ---
+      duration_ms: 211.307
+      type: 'test'
+      ...
+    # Subtest: isolamento: outra empresa não vê nem integra a importação
+    ok 31 - isolamento: outra empresa não vê nem integra a importação
+      ---
+      duration_ms: 8.8531
+      type: 'test'
+      ...
+    # Subtest: falha no meio: recebimento recusado desfaz fechamento, contrato, festa e vínculo
+    ok 32 - falha no meio: recebimento recusado desfaz fechamento, contrato, festa e vínculo
+      ---
+      duration_ms: 34.0268
+      type: 'test'
+      ...
+    # Subtest: confirmação única: cliente novo e Core confirmados juntos com constraints no commit
+    ok 33 - confirmação única: cliente novo e Core confirmados juntos com constraints no commit
+      ---
+      duration_ms: 110.9086
+      type: 'test'
+      ...
+    # Subtest: confirmação única: cliente novo e Core revertidos após falha do financeiro
+    ok 34 - confirmação única: cliente novo e Core revertidos após falha do financeiro
+      ---
+      duration_ms: 36.662
+      type: 'test'
+      ...
+    # Subtest: concorrência: duas confirmações para o mesmo horário — a segunda espera o lock e encontra o conflito
+    ok 35 - concorrência: duas confirmações para o mesmo horário — a segunda espera o lock e encontra o conflito
+      ---
+      duration_ms: 2065.0639
+      type: 'test'
+      ...
+    1..35
+ok 1 - 061: integração real — formalização em papel, festa, agenda, recebíveis e caixa; idempotência; passado; conflito; recusas
+  ---
+  duration_ms: 8973.152
+  type: 'test'
+  ...
+1..1
+# tests 36
+# suites 0
+# pass 36
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9300.7245
+
+--- lib/contratos/migration-057.postgres.test.ts [atual]
+TAP version 13
+# (node:46720) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/contratos/migration-057.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 057 no postgres descartável: assinatura em nome da empresa é capability da membership, nunca papel global
+    # Subtest: regra real da 013/057: A com capability assina A; sem capability, outra empresa, Equipe, plataforma e membership revogada não
+    ok 1 - regra real da 013/057: A com capability assina A; sem capability, outra empresa, Equipe, plataforma e membership revogada não
+      ---
+      duration_ms: 124.1204
+      type: 'test'
+      ...
+    # Subtest: migration: down recusa concessão nova; down/up restauram a 013 e refazem o backfill determinístico; histórico intacto
+    ok 2 - migration: down recusa concessão nova; down/up restauram a 013 e refazem o backfill determinístico; histórico intacto
+      ---
+      duration_ms: 54.5501
+      type: 'test'
+      ...
+    # Subtest: corrida real do down: decisão sob ACCESS EXCLUSIVE; nada confirmado durante a espera é apagado; escrita depois da trava não passa
+    ok 3 - corrida real do down: decisão sob ACCESS EXCLUSIVE; nada confirmado durante a espera é apagado; escrita depois da trava não passa
+      ---
+      duration_ms: 1303.3265
+      type: 'test'
+      ...
+    1..3
+ok 1 - 057 no postgres descartável: assinatura em nome da empresa é capability da membership, nunca papel global
+  ---
+  duration_ms: 1515.4949
+  type: 'test'
+  ...
+1..1
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1654.6596
+
+--- lib/contratos/modelo-empresa/modelo-072.postgres.test.ts [063]
+TAP version 13
+# (node:13240) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/contratos/modelo-empresa/modelo-072.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 070, 071 e 072 aplicam com checks; 072 repetida é recusada; sem modelo a empresa segue como antes
+ok 1 - 070, 071 e 072 aplicam com checks; 072 repetida é recusada; sem modelo a empresa segue como antes
+  ---
+  duration_ms: 83.1382
+  type: 'test'
+  ...
+# Subtest: rascunho lido → revisão com versão → publicação v1 com aprovação e auditoria; documento no padrão da empresa
+ok 2 - rascunho lido → revisão com versão → publicação v1 com aprovação e auditoria; documento no padrão da empresa
+  ---
+  duration_ms: 27.9675
+  type: 'test'
+  ...
+# Subtest: v2 substitui v1; publicado é imutável e não se apaga; incompleto não publica
+ok 3 - v2 substitui v1; publicado é imutável e não se apaga; incompleto não publica
+  ---
+  duration_ms: 9.4914
+  type: 'test'
+  ...
+# Subtest: rollback da 072 é recusado com modelo publicado
+ok 4 - rollback da 072 é recusado com modelo publicado
+  ---
+  duration_ms: 4.1141
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 288.0187
+
+--- lib/desenvolvedor/comercial.postgres.test.ts [063]
+TAP version 13
+# (node:2164) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/desenvolvedor/comercial.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: E5: 067 + 068 aplicadas; fixtures sintéticas (dev, Gestão, empresas com e sem cobrança)
+ok 1 - E5: 067 + 068 aplicadas; fixtures sintéticas (dev, Gestão, empresas com e sem cobrança)
+  ---
+  duration_ms: 1017.5766
+  type: 'test'
+  ...
+# Subtest: autorização: Gestão sem concessão → 404; desenvolvedor sem senha recente → reautenticação; nada muda
+ok 2 - autorização: Gestão sem concessão → 404; desenvolvedor sem senha recente → reautenticação; nada muda
+  ---
+  duration_ms: 9.8002
+  type: 'test'
+  ...
+# Subtest: estender teste: prazo avança, exceção e auditoria com motivo; nenhum papel, vínculo ou concessão de desenvolvedor muda
+ok 3 - estender teste: prazo avança, exceção e auditoria com motivo; nenhum papel, vínculo ou concessão de desenvolvedor muda
+  ---
+  duration_ms: 10.8905
+  type: 'test'
+  ...
+# Subtest: cortesia em empresa vencida libera; revogação devolve; empresa sem cobrança recusa; tudo auditado
+ok 4 - cortesia em empresa vencida libera; revogação devolve; empresa sem cobrança recusa; tudo auditado
+  ---
+  duration_ms: 13.228
+  type: 'test'
+  ...
+# Subtest: ficha e lista mostram plano, situação, datas, exceções e histórico; empresa sem cobrança aparece como tal
+ok 5 - ficha e lista mostram plano, situação, datas, exceções e histórico; empresa sem cobrança aparece como tal
+  ---
+  duration_ms: 15.5329
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1375.3127
+
+--- lib/desenvolvedor/painel-063.postgres.test.ts [063]
+TAP version 13
+# (node:13280) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/desenvolvedor/painel-063.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 063: rollback em banco sem uso devolve 044/045 e a 063 reaplica com postcheck limpo
+ok 1 - 063: rollback em banco sem uso devolve 044/045 e a 063 reaplica com postcheck limpo
+  ---
+  duration_ms: 520.429
+  type: 'test'
+  ...
+# Subtest: 063: fixtures sintéticas — dev (identidade neutra), dono legado (Gestão de outra empresa) e empresa legado
+ok 2 - 063: fixtures sintéticas — dev (identidade neutra), dono legado (Gestão de outra empresa) e empresa legado
+  ---
+  duration_ms: 599.8228
+  type: 'test'
+  ...
+# Subtest: concessão de desenvolvedor só pelo CLI, sem duplicar; a tabela recusa apagar e alterar a concessão
+ok 3 - concessão de desenvolvedor só pelo CLI, sem duplicar; a tabela recusa apagar e alterar a concessão
+  ---
+  duration_ms: 8.1755
+  type: 'test'
+  ...
+# Subtest: autorização no servidor: Gestão/proprietário de empresa sem concessão recebe 404 em todo serviço; o dev acessa
+ok 4 - autorização no servidor: Gestão/proprietário de empresa sem concessão recebe 404 em todo serviço; o dev acessa
+  ---
+  duration_ms: 16.5977
+  type: 'test'
+  ...
+# Subtest: interessada: cadastro não cria empresa, usuário, vínculo nem convite; duplicidade bloqueia e semelhança pede confirmação
+ok 5 - interessada: cadastro não cria empresa, usuário, vínculo nem convite; duplicidade bloqueia e semelhança pede confirmação
+  ---
+  duration_ms: 15.2422
+  type: 'test'
+  ...
+# Subtest: provisionamento: prévia não escreve; confirmação cria empresa ATIVA em implantação + cadastro + convite, converte a interessada e não cria usuário
+ok 6 - provisionamento: prévia não escreve; confirmação cria empresa ATIVA em implantação + cadastro + convite, converte a interessada e não cria usuário
+  ---
+  duration_ms: 13.8364
+  type: 'test'
+  ...
+# Subtest: convite com conta nova: cria identidade NEUTRA e vínculo de Gestão só nesta empresa; o link é de uso único
+ok 7 - convite com conta nova: cria identidade NEUTRA e vínculo de Gestão só nesta empresa; o link é de uso único
+  ---
+  duration_ms: 307.6766
+  type: 'test'
+  ...
+# Subtest: convite para conta existente: senha errada é recusada e auditada; correta cria o vínculo sem tocar a outra empresa
+ok 8 - convite para conta existente: senha errada é recusada e auditada; correta cria o vínculo sem tocar a outra empresa
+  ---
+  duration_ms: 611.0659
+  type: 'test'
+  ...
+# Subtest: isolamento: vínculo, convite e recuperação de outra empresa não são alcançados pelo id desta
+ok 9 - isolamento: vínculo, convite e recuperação de outra empresa não são alcançados pelo id desta
+  ---
+  duration_ms: 8.4416
+  type: 'test'
+  ...
+# Subtest: desativar vínculo: só esta empresa perde o acesso; última Gestão é protegida; quem tem outra empresa continua logado; reativação devolve
+ok 10 - desativar vínculo: só esta empresa perde o acesso; última Gestão é protegida; quem tem outra empresa continua logado; reativação devolve
+  ---
+  duration_ms: 315.4064
+  type: 'test'
+  ...
+# Subtest: suspensão da empresa: acesso cai na hora, sessões de quem não tem outro acesso são encerradas, dados preservados; reativação devolve
+ok 11 - suspensão da empresa: acesso cai na hora, sessões de quem não tem outro acesso são encerradas, dados preservados; reativação devolve
+  ---
+  duration_ms: 18.7319
+  type: 'test'
+  ...
+# Subtest: troca da própria senha: encerra todas as sessões (inclusive de outros dispositivos) e a sessão nova vale; senha atual errada recusada
+ok 12 - troca da própria senha: encerra todas as sessões (inclusive de outros dispositivos) e a sessão nova vale; senha atual errada recusada
+  ---
+  duration_ms: 1712.0862
+  type: 'test'
+  ...
+# Subtest: recuperação: resposta neutra sem conta; pedido aberto, intervalo mínimo, uso único, expiração e encerramento das sessões
+ok 13 - recuperação: resposta neutra sem conta; pedido aberto, intervalo mínimo, uso único, expiração e encerramento das sessões
+  ---
+  duration_ms: 378.4518
+  type: 'test'
+  ...
+# Subtest: envio indisponível: o convite fica registrado como não enviado, com a falha auditada
+ok 14 - envio indisponível: o convite fica registrado como não enviado, com a falha auditada
+  ---
+  duration_ms: 5.9513
+  type: 'test'
+  ...
+# Subtest: auditoria: nenhuma senha, token, hash ou link nos registros produzidos; ator, empresa e resultado presentes
+ok 15 - auditoria: nenhuma senha, token, hash ou link nos registros produzidos; ator, empresa e resultado presentes
+  ---
+  duration_ms: 1.2196
+  type: 'test'
+  ...
+# Subtest: D2: sem concessão ninguém reativa — nem pelo painel (404) nem pelas rotas legadas da empresa; DESATIVADA e REVOGADA são terminais
+ok 16 - D2: sem concessão ninguém reativa — nem pelo painel (404) nem pelas rotas legadas da empresa; DESATIVADA e REVOGADA são terminais
+  ---
+  duration_ms: 380.5207
+  type: 'test'
+  ...
+# Subtest: D7: o contexto da sessão segue o papel NA empresa (Gestão por membership, plataforma pela identidade)
+ok 17 - D7: o contexto da sessão segue o papel NA empresa (Gestão por membership, plataforma pela identidade)
+  ---
+  duration_ms: 5.5593
+  type: 'test'
+  ...
+# Subtest: múltiplas empresas: escolha explícita, contexto/papel únicos, sessão anterior recusada e prazo preservado
+ok 18 - múltiplas empresas: escolha explícita, contexto/papel únicos, sessão anterior recusada e prazo preservado
+  ---
+  duration_ms: 26.28
+  type: 'test'
+  ...
+# Subtest: seleção: suspensão invalida só as sessões daquele acesso, reativar não restaura a seleção
+ok 19 - seleção: suspensão invalida só as sessões daquele acesso, reativar não restaura a seleção
+  ---
+  duration_ms: 13.3491
+  type: 'test'
+  ...
+# Subtest: renovação comprovada: reautenticação devolve anterior→atual e preserva a empresa ativa; senha errada não muda nada; login comum não renova
+ok 20 - renovação comprovada: reautenticação devolve anterior→atual e preserva a empresa ativa; senha errada não muda nada; login comum não renova
+  ---
+  duration_ms: 1064.9887
+  type: 'test'
+  ...
+# Subtest: perfil da empresa nova (implantação): Equipe e conta sem vínculo recusadas; a Gestão cria perfil, unidade e capacidades; associação pelo código; idempotente
+ok 21 - perfil da empresa nova (implantação): Equipe e conta sem vínculo recusadas; a Gestão cria perfil, unidade e capacidades; associação pelo código; idempotente
+  ---
+  duration_ms: 41.3916
+  type: 'test'
+  ...
+# Subtest: perfil legado sem código correspondente continua da empresa kidmais mesmo com várias empresas; dois órfãos fecham o acesso
+ok 22 - perfil legado sem código correspondente continua da empresa kidmais mesmo com várias empresas; dois órfãos fecham o acesso
+  ---
+  duration_ms: 3.9085
+  type: 'test'
+  ...
+# Subtest: implantação: CONCLUÍDA é recusada com pendências reais (auditada) e aceita depois do perfil aplicado; a ficha lista as pendências
+ok 23 - implantação: CONCLUÍDA é recusada com pendências reais (auditada) e aceita depois do perfil aplicado; a ficha lista as pendências
+  ---
+  duration_ms: 36.0297
+  type: 'test'
+  ...
+# Subtest: alertas e checklist: responsável do cadastro com Gestão atende; e-mail trocado vira "responsável sem acesso"; empresa sem cadastro é próximo passo
+ok 24 - alertas e checklist: responsável do cadastro com Gestão atende; e-mail trocado vira "responsável sem acesso"; empresa sem cadastro é próximo passo
+  ---
+  duration_ms: 24.2296
+  type: 'test'
+  ...
+# Subtest: Retry-After: reenvio dentro do intervalo e recuperação repetida pelo painel devolvem o prazo restante calculável
+ok 25 - Retry-After: reenvio dentro do intervalo e recuperação repetida pelo painel devolvem o prazo restante calculável
+  ---
+  duration_ms: 10.3003
+  type: 'test'
+  ...
+# Subtest: auditoria consultável: por empresa, por ação e por período, paginada; só origens administrativas; sem segredos; sem concessão → 404
+ok 26 - auditoria consultável: por empresa, por ação e por período, paginada; só origens administrativas; sem segredos; sem concessão → 404
+  ---
+  duration_ms: 25.3599
+  type: 'test'
+  ...
+# Subtest: concessão inicial — fixtures: empresa ativa com perfil existente sem concessões; duas Gestões, Equipe, vínculo suspenso e revogado
+ok 27 - concessão inicial — fixtures: empresa ativa com perfil existente sem concessões; duas Gestões, Equipe, vínculo suspenso e revogado
+  ---
+  duration_ms: 369.4472
+  type: 'test'
+  ...
+# Subtest: concessão inicial — elegibilidade: só a Gestão ativa da empresa ativa; Equipe, sem vínculo, suspenso, revogado e empresa suspensa recusados; o cadastro continua fechado
+ok 28 - concessão inicial — elegibilidade: só a Gestão ativa da empresa ativa; Equipe, sem vínculo, suspenso, revogado e empresa suspensa recusados; o cadastro continua fechado
+  ---
+  duration_ms: 20.991
+  type: 'test'
+  ...
+# Subtest: concessão inicial — reautenticação vencida não concede; a Gestão assume as quatro capacidades (auditado); repetição não duplica; a segunda Gestão fica bloqueada
+ok 29 - concessão inicial — reautenticação vencida não concede; a Gestão assume as quatro capacidades (auditado); repetição não duplica; a segunda Gestão fica bloqueada
+  ---
+  duration_ms: 33.6747
+  type: 'test'
+  ...
+# Subtest: concessão inicial — concessões parciais: com administrador elegível ninguém é elevado; sem administrador, só o que falta é concedido (sem duplicar); vínculo suspenso não conta como administrador
+ok 30 - concessão inicial — concessões parciais: com administrador elegível ninguém é elevado; sem administrador, só o que falta é concedido (sem duplicar); vínculo suspenso não conta como administrador
+  ---
+  duration_ms: 35.5201
+  type: 'test'
+  ...
+# Subtest: concessão inicial — associação ambígua recusada; concorrência: a segunda Gestão espera a primeira e é recusada; nada duplicado
+ok 31 - concessão inicial — associação ambígua recusada; concorrência: a segunda Gestão espera a primeira e é recusada; nada duplicado
+  ---
+  duration_ms: 466.7776
+  type: 'test'
+  ...
+# Subtest: H0 (database/checks/20261006_h0_perfil_legado_leitura.sql): mesma associação da aplicação; órfão único da kidmais com administrador; ambiguidades marcadas; inelegíveis por conta/vínculo não contam
+ok 32 - H0 (database/checks/20261006_h0_perfil_legado_leitura.sql): mesma associação da aplicação; órfão único da kidmais com administrador; ambiguidades marcadas; inelegíveis por conta/vínculo não contam
+  ---
+  duration_ms: 355.6165
+  type: 'test'
+  ...
+# Subtest: E1 (venda por assinatura): a Gestão convida só na própria empresa; conta existente só entra pelo aceite com a própria senha; nada duplica; criação direta desativada não cria identidade
+ok 33 - E1 (venda por assinatura): a Gestão convida só na própria empresa; conta existente só entra pelo aceite com a própria senha; nada duplica; criação direta desativada não cria identidade
+  ---
+  duration_ms: 1119.068
+  type: 'test'
+  ...
+# Subtest: rollback da 063 recusa depois do uso (vínculo suspenso ou registros), sem apagar nada
+ok 34 - rollback da 063 recusa depois do uso (vínculo suspenso ou registros), sem apagar nada
+  ---
+  duration_ms: 7.1691
+  type: 'test'
+  ...
+1..34
+# tests 34
+# suites 0
+# pass 34
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8917.1542
+
+--- lib/disponibilidade/agenda-062.postgres.test.ts [atual]
+TAP version 13
+# (node:23908) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/disponibilidade/agenda-062.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 062: agenda por empresa e unidade — compatibilidade por etapa, isolamento, bloqueios, concorrência, remarcação e rollback
+    # Subtest: etapa 0 — código novo ANTES da 061: Festa válida (conjunto 019), fechamento, pagamento e agenda como antes
+    ok 1 - etapa 0 — código novo ANTES da 061: Festa válida (conjunto 019), fechamento, pagamento e agenda como antes
+      ---
+      duration_ms: 84.9208
+      type: 'test'
+      ...
+    # Subtest: etapa 1 — 061 sem 062: Festa válida (conjunto 061), código anterior inválido (503), integração indisponível
+    ok 2 - etapa 1 — 061 sem 062: Festa válida (conjunto 061), código anterior inválido (503), integração indisponível
+      ---
+      duration_ms: 44.6796
+      type: 'test'
+      ...
+    # Subtest: 062: índice UNIQUE autônomo do staging legado — aplicação e rollback preservam unicidade
+    ok 3 - 062: índice UNIQUE autônomo do staging legado — aplicação e rollback preservam unicidade
+      ---
+      duration_ms: 54.0574
+      type: 'test'
+      ...
+    # Subtest: [R2] rollback da 061 recusado enquanto a 062 está aplicada (nada é removido)
+    ok 4 - [R2] rollback da 061 recusado enquanto a 062 está aplicada (nada é removido)
+      ---
+      duration_ms: 17.3829
+      type: 'test'
+      ...
+    # Subtest: etapa 2 — 062: Festa válida (conjunto 062), código anterior inválido, integração disponível, pública exige contexto
+    ok 5 - etapa 2 — 062: Festa válida (conjunto 062), código anterior inválido, integração disponível, pública exige contexto
+      ---
+      duration_ms: 28.4957
+      type: 'test'
+      ...
+    # Subtest: D6 (opção A): nenhuma habilitação automática; SUSPENSO não é permissão; só o representante habilita
+    ok 6 - D6 (opção A): nenhuma habilitação automática; SUSPENSO não é permissão; só o representante habilita
+      ---
+      duration_ms: 14.062
+      type: 'test'
+      ...
+    # Subtest: D6 (opção A): duas unidades habilitadas no mesmo horário; conflito na mesma unidade; unidade não habilitada recusada
+    ok 7 - D6 (opção A): duas unidades habilitadas no mesmo horário; conflito na mesma unidade; unidade não habilitada recusada
+      ---
+      duration_ms: 223.9718
+      type: 'test'
+      ...
+    # Subtest: D6 (opção A): revogação = suspensão administrativa — reservas preservadas; novas, remarcação, bloqueio e turno recusados; histórico imutável
+    ok 8 - D6 (opção A): revogação = suspensão administrativa — reservas preservadas; novas, remarcação, bloqueio e turno recusados; histórico imutável
+      ---
+      duration_ms: 75.8098
+      type: 'test'
+      ...
+    # Subtest: D6 (opção A): unidade revogada ainda aceita correção sem mudar horário, conferência financeira e cancelamento nativos
+    ok 9 - D6 (opção A): unidade revogada ainda aceita correção sem mudar horário, conferência financeira e cancelamento nativos
+      ---
+      duration_ms: 217.6846
+      type: 'test'
+      ...
+    # Subtest: D6 (opção A): revogação concorrente com contratação na unidade — a revogação espera; o que vem depois é recusado
+    ok 10 - D6 (opção A): revogação concorrente com contratação na unidade — a revogação espera; o que vem depois é recusado
+      ---
+      duration_ms: 2063.3779
+      type: 'test'
+      ...
+    # Subtest: [R2] revogação fecha as outras portas de nova ocupação: confirmar/formalizar proposta antiga, hold de destino, reativar bloqueio e criar turno
+    ok 11 - [R2] revogação fecha as outras portas de nova ocupação: confirmar/formalizar proposta antiga, hold de destino, reativar bloqueio e criar turno
+      ---
+      duration_ms: 48.3107
+      type: 'test'
+      ...
+    # Subtest: [R2] ordem de locks (empresa → unidade → habilitação → data → contratação): reserva × revogação sem deadlock, nas duas ordens e com a data travada antes
+    ok 12 - [R2] ordem de locks (empresa → unidade → habilitação → data → contratação): reserva × revogação sem deadlock, nas duas ordens e com a data travada antes
+      ---
+      duration_ms: 175.1732
+      type: 'test'
+      ...
+    # Subtest: [R2] reparos por decisão: unidade só para contratação decidida e unidade habilitada; bloqueios com o mesmo predicado do levantamento
+    ok 13 - [R2] reparos por decisão: unidade só para contratação decidida e unidade habilitada; bloqueios com o mesmo predicado do levantamento
+      ---
+      duration_ms: 24.7131
+      type: 'test'
+      ...
+    # Subtest: [R5] formalização NATIVA (UPDATE real de contrato_fluxos) de proposta em unidade revogada é recusada; habilitada de novo, formaliza
+    ok 14 - [R5] formalização NATIVA (UPDATE real de contrato_fluxos) de proposta em unidade revogada é recusada; habilitada de novo, formaliza
+      ---
+      duration_ms: 343.5663
+      type: 'test'
+      ...
+    # Subtest: [R6] trava de duplicidade por empresa: confirmações concorrentes em datas e unidades diferentes com revogação no meio; empresas diferentes não se esperam
+    ok 15 - [R6] trava de duplicidade por empresa: confirmações concorrentes em datas e unidades diferentes com revogação no meio; empresas diferentes não se esperam
+      ---
+      duration_ms: 306.6737
+      type: 'test'
+      ...
+    # Subtest: isolamento por empresa: mesma empresa conflita; empresas diferentes no mesmo horário integram e passam pelos gatilhos
+    ok 16 - isolamento por empresa: mesma empresa conflita; empresas diferentes no mesmo horário integram e passam pelos gatilhos
+      ---
+      duration_ms: 72.3598
+      type: 'test'
+      ...
+    # Subtest: bloqueios: da empresa, de outra empresa e global sem dono; desativação respeita o dono
+    ok 17 - bloqueios: da empresa, de outra empresa e global sem dono; desativação respeita o dono
+      ---
+      duration_ms: 46.0546
+      type: 'test'
+      ...
+    # Subtest: rollback SUAVE da 062 e reaplicação: agenda global de volta, escopo gravado preservado e reaproveitado
+    ok 18 - rollback SUAVE da 062 e reaplicação: agenda global de volta, escopo gravado preservado e reaproveitado
+      ---
+      duration_ms: 97.8489
+      type: 'test'
+      ...
+    # Subtest: concorrência: fluxo nativo (bloqueio) × importação na mesma empresa — o segundo espera o lock e encontra o conflito
+    ok 19 - concorrência: fluxo nativo (bloqueio) × importação na mesma empresa — o segundo espera o lock e encontra o conflito
+      ---
+      duration_ms: 6149.9008
+      type: 'test'
+      ...
+    # Subtest: remarcação histórica: o passado sai da detecção; remarcado, ocupa o recurso da PRÓPRIA empresa
+    ok 20 - remarcação histórica: o passado sai da detecção; remarcado, ocupa o recurso da PRÓPRIA empresa
+      ---
+      duration_ms: 287.9701
+      type: 'test'
+      ...
+    # Subtest: rollback e repetição: falha no meio não grava nada; repetir depois do commit não duplica recebimentos
+    ok 21 - rollback e repetição: falha no meio não grava nada; repetir depois do commit não duplica recebimentos
+      ---
+      duration_ms: 184.9167
+      type: 'test'
+      ...
+    1..21
+ok 1 - 062: agenda por empresa e unidade — compatibilidade por etapa, isolamento, bloqueios, concorrência, remarcação e rollback
+  ---
+  duration_ms: 11267.3673
+  type: 'test'
+  ...
+1..1
+# tests 22
+# suites 0
+# pass 22
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 11633.5281
+
+--- lib/fechamentos/migration-054.postgres.test.ts [053]
+TAP version 13
+# (node:32960) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/fechamentos/migration-054.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: migration 054 no postgres descartável
+ok 1 - migration 054 no postgres descartável
+  ---
+  duration_ms: 2679.6136
+  type: 'test'
+  ...
+# alvo confirmado: 127.0.0.1:55616/kidmais_pacotes_v1_descartavel (usuário kidmais_descartavel)
+# revisões históricas com cliente sem empresa no banco descartável: 0 (amostra até 3)
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3467.3524
+
+--- lib/festas/tenant-festa.postgres.test.ts [atual]
+TAP version 13
+# (node:39204) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/festas/tenant-festa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+    # Subtest: identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+    ok 1 - identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+      ---
+      duration_ms: 623.1955
+      type: 'test'
+      ...
+    # Subtest: F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+    ok 2 - F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+      ---
+      duration_ms: 314.988
+      type: 'test'
+      ...
+    # Subtest: F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+    ok 3 - F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+      ---
+      duration_ms: 328.4191
+      type: 'test'
+      ...
+    # Subtest: listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+    ok 4 - listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+      ---
+      duration_ms: 5.7305
+      type: 'test'
+      ...
+    # Subtest: papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+    ok 5 - papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+      ---
+      duration_ms: 75.1574
+      type: 'test'
+      ...
+    # Subtest: Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+    ok 6 - Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+      ---
+      duration_ms: 123.6075
+      type: 'test'
+      ...
+    # Subtest: áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+    ok 7 - áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+      ---
+      duration_ms: 86.6768
+      type: 'test'
+      ...
+    # Subtest: remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+    ok 8 - remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+      ---
+      duration_ms: 25.4291
+      type: 'test'
+      ...
+    1..8
+ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  ---
+  duration_ms: 2070.4243
+  type: 'test'
+  ...
+1..1
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2412.8085
+
+--- lib/festas/tenant-festa.postgres.test.ts [061]
+TAP version 13
+# (node:24820) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/festas/tenant-festa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+    # Subtest: identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+    ok 1 - identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+      ---
+      duration_ms: 603.0148
+      type: 'test'
+      ...
+    # Subtest: F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+    ok 2 - F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+      ---
+      duration_ms: 306.547
+      type: 'test'
+      ...
+    # Subtest: F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+    ok 3 - F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+      ---
+      duration_ms: 342.2184
+      type: 'test'
+      ...
+    # Subtest: listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+    ok 4 - listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+      ---
+      duration_ms: 5.9859
+      type: 'test'
+      ...
+    # Subtest: papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+    ok 5 - papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+      ---
+      duration_ms: 77.2301
+      type: 'test'
+      ...
+    # Subtest: Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+    ok 6 - Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+      ---
+      duration_ms: 114.7858
+      type: 'test'
+      ...
+    # Subtest: áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+    ok 7 - áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+      ---
+      duration_ms: 75.8016
+      type: 'test'
+      ...
+    # Subtest: remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+    ok 8 - remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+      ---
+      duration_ms: 27.3674
+      type: 'test'
+      ...
+    1..8
+ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  ---
+  duration_ms: 2076.7677
+  type: 'test'
+  ...
+1..1
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2378.7344
+
+--- lib/festas/tenant-festa.postgres.test.ts [062]
+TAP version 13
+# (node:2164) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/festas/tenant-festa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+    # Subtest: identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+    ok 1 - identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+      ---
+      duration_ms: 613.1299
+      type: 'test'
+      ...
+    # Subtest: F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+    ok 2 - F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+      ---
+      duration_ms: 318.758
+      type: 'test'
+      ...
+    # Subtest: F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+    ok 3 - F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+      ---
+      duration_ms: 358.3031
+      type: 'test'
+      ...
+    # Subtest: listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+    ok 4 - listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+      ---
+      duration_ms: 5.899
+      type: 'test'
+      ...
+    # Subtest: papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+    ok 5 - papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+      ---
+      duration_ms: 78.0045
+      type: 'test'
+      ...
+    # Subtest: Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+    ok 6 - Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+      ---
+      duration_ms: 115.6513
+      type: 'test'
+      ...
+    # Subtest: áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+    ok 7 - áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+      ---
+      duration_ms: 75.7847
+      type: 'test'
+      ...
+    # Subtest: remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+    ok 8 - remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+      ---
+      duration_ms: 24.8713
+      type: 'test'
+      ...
+    1..8
+ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  ---
+  duration_ms: 2011.8167
+  type: 'test'
+  ...
+1..1
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2316.0353
+
+--- lib/festas/tenant-festa.postgres.test.ts [063]
+TAP version 13
+# (node:44748) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/festas/tenant-festa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+    # Subtest: identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+    ok 1 - identidade global: o mesmo e-mail em A e B é UMA identidade com DUAS memberships; conta nova nasce administrável
+      ---
+      duration_ms: 679.4934
+      type: 'test'
+      ...
+    # Subtest: F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+    ok 2 - F1: Gestão criada por A tem identidade global neutra (sem plataforma), opera em A pela membership e nada vale em B
+      ---
+      duration_ms: 340.936
+      type: 'test'
+      ...
+    # Subtest: F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+    ok 3 - F2: identidade inativa recebe a mesma resposta; continua inativa e sem acesso; a empresa não vê a situação global
+      ---
+      duration_ms: 688.9539
+      type: 'test'
+      ...
+    # Subtest: listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+    ok 4 - listagem: A vê membro A e o compartilhado (papel de A); nunca quem é só de B
+      ---
+      duration_ms: 16.1994
+      type: 'test'
+      ...
+    # Subtest: papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+    ok 5 - papel: alterar em A não muda B nem a identidade; capacidade concedida em A funciona em A e não em B
+      ---
+      duration_ms: 179.9346
+      type: 'test'
+      ...
+    # Subtest: Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+    ok 6 - Festa: A não lê, não comanda, não cancela, não atribui responsável e não administra recurso de B
+      ---
+      duration_ms: 171.7775
+      type: 'test'
+      ...
+    # Subtest: áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+    ok 7 - áreas: área de A não é lida nem alterada por B; unidade de outra empresa recusada; banco recusa área cruzada em tarefa
+      ---
+      duration_ms: 103.0131
+      type: 'test'
+      ...
+    # Subtest: remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+    ok 8 - remover o compartilhado de A: acesso a A bloqueado, B mantido, identidade ativa; tenant não desativa identidade global
+      ---
+      duration_ms: 44.1706
+      type: 'test'
+      ...
+    1..8
+ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  ---
+  duration_ms: 2786.0411
+  type: 'test'
+  ...
+1..1
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3135.9633
+
+--- lib/financeiro/baixa.postgres.test.ts [atual]
+TAP version 13
+# (node:43588) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/financeiro/baixa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [Kidmais CRM API] erro não tratado error: auditoria teste falhou
+#     at C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\node_modules\\pg\\lib\\client.js:694:17
+#     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+#     at async Object.query (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:39:28)
+#     at async auditar (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\financeiro\\servico.ts:33:5)
+#     at async auditarRecebimento (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\financeiro\\servico.ts:373:5)
+#     at async Object.aoConfirmar (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\financeiro\\baixa.ts:69:13)
+#     at async executar (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\pagamento.service.ts:606:13)
+#     at async baixarRecebimentoNoTenant (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\financeiro\\baixa.ts:55:23)
+#     at async executarNoTenant (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\saas\\provar-tenant.ts:129:23)
+#     at async withTransaction (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:54:24) {
+#   length: 154,
+#   severity: 'ERROR',
+#   code: 'P0001',
+#   detail: undefined,
+#   hint: undefined,
+#   position: undefined,
+#   internalPosition: undefined,
+#   internalQuery: undefined,
+#   where: 'PL/pgSQL function financeiro_auditoria_falha_teste() line 1 at RAISE',
+#   schema: undefined,
+#   table: undefined,
+#   column: undefined,
+#   dataType: undefined,
+#   constraint: undefined,
+#   file: 'pl_exec.c',
+#   line: '3923',
+#   routine: 'exec_stmt_raise'
+# }
+# Subtest: a rota de baixa usa o token e confirma auditoria na mesma transação
+ok 1 - a rota de baixa usa o token e confirma auditoria na mesma transação
+  ---
+  duration_ms: 473.3644
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1277.5265
+
+--- lib/financeiro/financeiro.postgres.test.ts [atual]
+TAP version 13
+# (node:19084) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/financeiro/financeiro.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: financeiro gerencial no postgres descartável
+ok 1 - financeiro gerencial no postgres descartável
+  ---
+  duration_ms: 281.004
+  type: 'test'
+  ...
+# Subtest: parcela de contrato aparece só na empresa dona e a baixa parcial respeita o saldo
+ok 2 - parcela de contrato aparece só na empresa dona e a baixa parcial respeita o saldo
+  ---
+  duration_ms: 195.2755
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 603.4393
+
+--- lib/ia-persistencia/migration-055.postgres.test.ts [atual]
+TAP version 13
+# (node:36504) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/ia-persistencia/migration-055.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 055a–d: ciclo completo, corridas nas duas ordens e recusas, com scripts reais e Core intacto
+ok 1 - 055a–d: ciclo completo, corridas nas duas ordens e recusas, com scripts reais e Core intacto
+  ---
+  duration_ms: 25546.4183
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 25648.2599
+
+--- lib/ia-persistencia/migration-058.postgres.test.ts [atual]
+TAP version 13
+# (node:45892) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/ia-persistencia/migration-058.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 058: skills de empresa/unidade — escopo, imutabilidade, uma ATIVA, leitura real e rollback, com Core intacto
+ok 1 - 058: skills de empresa/unidade — escopo, imutabilidade, uma ATIVA, leitura real e rollback, com Core intacto
+  ---
+  duration_ms: 105.0925
+  type: 'test'
+  ...
+# Subtest: 058 A4: definição incompleta, com tipo errado, array vazio ou valor fora do contrato é recusada pelo BANCO; a completa passa
+ok 2 - 058 A4: definição incompleta, com tipo errado, array vazio ou valor fora do contrato é recusada pelo BANCO; a completa passa
+  ---
+  duration_ms: 189.3302
+  type: 'test'
+  ...
+# Subtest: 058 A4 controle negativo: o CHECK original (sem COALESCE) aceitava {} — reprodução do achado
+ok 3 - 058 A4 controle negativo: o CHECK original (sem COALESCE) aceitava {} — reprodução do achado
+  ---
+  duration_ms: 25.2754
+  type: 'test'
+  ...
+# Subtest: 058 A4 reauditoria: conteudo {} e cada campo interno ausente/errado são recusados pelo BANCO; conteúdo runtime completo passa
+ok 4 - 058 A4 reauditoria: conteudo {} e cada campo interno ausente/errado são recusados pelo BANCO; conteúdo runtime completo passa
+  ---
+  duration_ms: 70.6629
+  type: 'test'
+  ...
+# Subtest: 058 A4 paridade: para cada caso de fronteira, runtime (skillSchema) aceita se e somente se o banco aceita
+ok 5 - 058 A4 paridade: para cada caso de fronteira, runtime (skillSchema) aceita se e somente se o banco aceita
+  ---
+  duration_ms: 90.7199
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 654.3107
+
+--- lib/ia-persistencia/uso-custos.postgres.test.ts [atual]
+TAP version 13
+# (node:46228) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/ia-persistencia/uso-custos.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: custos V1 (PostgreSQL): visão consolidada isolada por empresa, somente leitura, desconhecido nunca vira zero
+ok 1 - custos V1 (PostgreSQL): visão consolidada isolada por empresa, somente leitura, desconhecido nunca vira zero
+  ---
+  duration_ms: 66.156
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 277.4985
+
+--- lib/inteligencia/inteligencia.postgres.test.ts [atual]
+TAP version 13
+# (node:8112) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/inteligencia/inteligencia.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: AI Foundation: atencao_hoje isola recebíveis por empresa no postgres descartável
+ok 1 - AI Foundation: atencao_hoje isola recebíveis por empresa no postgres descartável
+  ---
+  duration_ms: 98.868
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 298.426
+
+--- lib/operacional/migration-059.postgres.test.ts [atual]
+TAP version 13
+# (node:47960) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/operacional/migration-059.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 059: parâmetros de consumo — versão vigente única, imutável, por empresa, idempotente, com rollback
+ok 1 - 059: parâmetros de consumo — versão vigente única, imutável, por empresa, idempotente, com rollback
+  ---
+  duration_ms: 67.107
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 168.5788
+
+--- lib/pagamentos/estorno-completo.postgres.test.ts [atual]
+TAP version 13
+# (node:40176) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [Kidmais Pagamentos API] erro não tratado error: falha injetada E4
+#     at C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\node_modules\\pg\\lib\\client.js:694:17
+#     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+#     at async Object.query (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:39:28)
+#     at async registrarEventoFinanceiro (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\alteracao-financeira.service.ts:45:5)
+#     at async eventoMovimento (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\movimentos-consolidados.ts:41:22)
+#     at async C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\pagamento.service.ts:778:13
+#     at async executarNoTenant (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\saas\\provar-tenant.ts:129:23)
+#     at async withTransaction (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:54:24)
+#     at async Object.POST (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\app\\api\\admin\\pagamentos\\[pagamentoId]\\estornos\\route.ts:43:22)
+#     at async chamar (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts:116:17) {
+#   length: 132,
+#   severity: 'ERROR',
+#   code: 'P0001',
+#   detail: undefined,
+#   hint: undefined,
+#   position: undefined,
+#   internalPosition: undefined,
+#   internalQuery: undefined,
+#   where: 'PL/pgSQL function e4_evento_falha() line 1 at RAISE',
+#   schema: undefined,
+#   table: undefined,
+#   column: undefined,
+#   dataType: undefined,
+#   constraint: undefined,
+#   file: 'pl_exec.c',
+#   line: '3923',
+#   routine: 'exec_stmt_raise'
+# }
+# Subtest: E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ---
+  duration_ms: 857.3235
+  type: 'test'
+  ...
+# E4 estorno e6a5dcc6-0b66-4b26-af09-2c55305cdb32: auditoria=1 eventos=1
+# Subtest: E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  ---
+  duration_ms: 235.9692
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1416.17
+
+--- lib/pagamentos/estorno-completo.postgres.test.ts [061]
+TAP version 13
+# (node:2012) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [Kidmais Pagamentos API] erro não tratado error: falha injetada E4
+#     at C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\node_modules\\pg\\lib\\client.js:694:17
+#     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+#     at async Object.query (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:39:28)
+#     at async registrarEventoFinanceiro (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\alteracao-financeira.service.ts:45:5)
+#     at async eventoMovimento (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\movimentos-consolidados.ts:41:22)
+#     at async C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\pagamento.service.ts:778:13
+#     at async executarNoTenant (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\saas\\provar-tenant.ts:129:23)
+#     at async withTransaction (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:54:24)
+#     at async Object.POST (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\app\\api\\admin\\pagamentos\\[pagamentoId]\\estornos\\route.ts:43:22)
+#     at async chamar (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts:116:17) {
+#   length: 132,
+#   severity: 'ERROR',
+#   code: 'P0001',
+#   detail: undefined,
+#   hint: undefined,
+#   position: undefined,
+#   internalPosition: undefined,
+#   internalQuery: undefined,
+#   where: 'PL/pgSQL function e4_evento_falha() line 1 at RAISE',
+#   schema: undefined,
+#   table: undefined,
+#   column: undefined,
+#   dataType: undefined,
+#   constraint: undefined,
+#   file: 'pl_exec.c',
+#   line: '3923',
+#   routine: 'exec_stmt_raise'
+# }
+# Subtest: E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ---
+  duration_ms: 915.6429
+  type: 'test'
+  ...
+# E4 estorno fe7db6dc-5b5e-41f8-85fc-592456a72eb0: auditoria=1 eventos=1
+# Subtest: E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  ---
+  duration_ms: 240.3888
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1493.4425
+
+--- lib/pagamentos/estorno-completo.postgres.test.ts [062]
+TAP version 13
+# (node:47448) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [Kidmais Pagamentos API] erro não tratado error: falha injetada E4
+#     at C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\node_modules\\pg\\lib\\client.js:694:17
+#     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+#     at async Object.query (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:39:28)
+#     at async registrarEventoFinanceiro (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\alteracao-financeira.service.ts:45:5)
+#     at async eventoMovimento (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\movimentos-consolidados.ts:41:22)
+#     at async C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\pagamentos\\services\\pagamento.service.ts:778:13
+#     at async executarNoTenant (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\saas\\provar-tenant.ts:129:23)
+#     at async withTransaction (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\lib\\db\\postgres.ts:54:24)
+#     at async Object.POST (C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\app\\api\\admin\\pagamentos\\[pagamentoId]\\estornos\\route.ts:43:22)
+#     at async chamar (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/estorno-completo.postgres.test.ts:116:17) {
+#   length: 132,
+#   severity: 'ERROR',
+#   code: 'P0001',
+#   detail: undefined,
+#   hint: undefined,
+#   position: undefined,
+#   internalPosition: undefined,
+#   internalQuery: undefined,
+#   where: 'PL/pgSQL function e4_evento_falha() line 1 at RAISE',
+#   schema: undefined,
+#   table: undefined,
+#   column: undefined,
+#   dataType: undefined,
+#   constraint: undefined,
+#   file: 'pl_exec.c',
+#   line: '3923',
+#   routine: 'exec_stmt_raise'
+# }
+# Subtest: E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ---
+  duration_ms: 889.124
+  type: 'test'
+  ...
+# E4 estorno 36df9bdb-2021-4cad-9437-fe48beccd1e6: auditoria=1 eventos=1
+# Subtest: E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  ---
+  duration_ms: 234.189
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1446.0238
+
+--- lib/pagamentos/gates-c2.postgres.test.ts [atual]
+TAP version 13
+# (node:32412) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/gates-c2.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: gates C1–C3 + Human Gate em PostgreSQL real: concorrência, travas, rollback e cross-tenant
+    # Subtest: Caso A1: operação primeiro — a revogação ESPERA a escrita; depois dela, nova operação é recusada
+    ok 1 - Caso A1: operação primeiro — a revogação ESPERA a escrita; depois dela, nova operação é recusada
+      ---
+      duration_ms: 101.5102
+      type: 'test'
+      ...
+    # Subtest: Caso A2: revogação primeiro (sem commit) — a operação ESPERA e, após o commit, é recusada sem escrever
+    ok 2 - Caso A2: revogação primeiro (sem commit) — a operação ESPERA e, após o commit, é recusada sem escrever
+      ---
+      duration_ms: 40.7351
+      type: 'test'
+      ...
+    # Subtest: Caso B: suspensão concorrente da empresa — nas duas ordens, nenhuma escrita com empresa suspensa
+    ok 3 - Caso B: suspensão concorrente da empresa — nas duas ordens, nenhuma escrita com empresa suspensa
+      ---
+      duration_ms: 170.6331
+      type: 'test'
+      ...
+    # Subtest: Caso C: usuário desativado concorrentemente — a operação em curso segura a linha; depois, recusa
+    ok 4 - Caso C: usuário desativado concorrentemente — a operação em curso segura a linha; depois, recusa
+      ---
+      duration_ms: 6.5098
+      type: 'test'
+      ...
+    # Subtest: C1/C3 cross-tenant real: pagamento, recebimento, parcela, comprovante, estorno, plano, recebimento e GET de outra empresa
+    ok 5 - C1/C3 cross-tenant real: pagamento, recebimento, parcela, comprovante, estorno, plano, recebimento e GET de outra empresa
+      ---
+      duration_ms: 33.4013
+      type: 'test'
+      ...
+    # Subtest: C3 real: a checagem do beneficiário (SQL exata do serviço) só aceita cliente da empresa do contrato, na transação do tenant
+    ok 6 - C3 real: a checagem do beneficiário (SQL exata do serviço) só aceita cliente da empresa do contrato, na transação do tenant
+      ---
+      duration_ms: 17.9545
+      type: 'test'
+      ...
+    # Subtest: D1 real: leitura própria (painel, contrato por fechamento, Resumo dados/PDF, PDF) acontece dentro da prova; outra empresa ⇒ 404
+    ok 7 - D1 real: leitura própria (painel, contrato por fechamento, Resumo dados/PDF, PDF) acontece dentro da prova; outra empresa ⇒ 404
+      ---
+      duration_ms: 39.5703
+      type: 'test'
+      ...
+    # Subtest: D1 real: membership revogada antes, empresa suspensa antes e papel atual ⇒ recusa antes de qualquer leitura
+    ok 8 - D1 real: membership revogada antes, empresa suspensa antes e papel atual ⇒ recusa antes de qualquer leitura
+      ---
+      duration_ms: 48.1601
+      type: 'test'
+      ...
+    # Subtest: D1 real: revogação/troca de papel concorrente não intercala com a leitura (nas duas ordens)
+    ok 9 - D1 real: revogação/troca de papel concorrente não intercala com a leitura (nas duas ordens)
+      ---
+      duration_ms: 75.2165
+      type: 'test'
+      ...
+    # Subtest: D2 real: recebimento de outro pagamento/empresa nunca é travado; o próprio é travado pelo lock escopado
+    ok 10 - D2 real: recebimento de outro pagamento/empresa nunca é travado; o próprio é travado pelo lock escopado
+      ---
+      duration_ms: 96.2044
+      type: 'test'
+      ...
+    # Subtest: rollback: falha controlada depois da escrita dentro da transação do tenant não deixa escrita parcial
+    ok 11 - rollback: falha controlada depois da escrita dentro da transação do tenant não deixa escrita parcial
+      ---
+      duration_ms: 9.7928
+      type: 'test'
+      ...
+    # Subtest: Caso D: Human Gate real — replay duplicado concorrente executa uma vez; troca de papel concorrente e rollback
+    ok 12 - Caso D: Human Gate real — replay duplicado concorrente executa uma vez; troca de papel concorrente e rollback
+      ---
+      duration_ms: 430.5818
+      type: 'test'
+      ...
+    # Subtest: sem deadlock: operações concorrentes da mesma empresa serializam na ordem usuário → empresa → membership
+    ok 13 - sem deadlock: operações concorrentes da mesma empresa serializam na ordem usuário → empresa → membership
+      ---
+      duration_ms: 173.4511
+      type: 'test'
+      ...
+    1..13
+ok 1 - gates C1–C3 + Human Gate em PostgreSQL real: concorrência, travas, rollback e cross-tenant
+  ---
+  duration_ms: 2071.5106
+  type: 'test'
+  ...
+# alvo: 127.0.0.1:55616/kidmais_pacotes_v1_descartavel (pool gates-c2-pool)
+# fixtures: empresas A/B e cadeias de pagamento (prefixo gc22754)
+# A1 travas da operação até o commit: contratos:AccessShareLock empresas:AccessShareLock,RowShareLock fechamentos:AccessShareLock,RowShareLock memberships:AccessShareLock,RowShareLock pagamento_recebimentos:AccessShareLock,RowShareLock pagamentos:AccessShareLock,RowShareLock usuarios_administrativos:AccessShareLock,RowShareLock
+# A1 revogação bloqueada: pid 46420 espera [32036] (transactionid) aguardando: UPDATE memberships SET status = 'REVOGADA' WHERE id = $1::uuid
+# A2 operação bloqueada: pid 32036 espera [46420] (transactionid) aguardando: SELECT m.id::text AS id, m.empresa_id::text AS empresa_id, m.papel FROM memberships m JOIN empresas e ON e.id 
+# B operacao-primeiro: suspensão bloqueada pid 46420 ← [32036] (transactionid) aguardando: UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1::uuid
+# B suspensao-primeiro: operação bloqueada pid 32036 ← [46420] (transactionid) aguardando: SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE
+# C operação bloqueada pid 32036 ← [46420] (transactionid) aguardando: SELECT id FROM usuarios_administrativos WHERE id = $1::uuid FOR UPDATE
+# D1 travas da leitura até o commit: contratos:AccessShareLock empresas:AccessShareLock,RowShareLock fechamentos:AccessShareLock memberships:AccessShareLock,RowShareLock pagamentos:AccessShareLock usuarios_administrativos:AccessShareLock,RowShareLock
+# D1 revogação bloqueada: pid 46420 ← [32036] (transactionid) aguardando: UPDATE memberships SET status = 'REVOGADA' WHERE id = $1::uuid
+# D1 leitura bloqueada pela revogação: pid 32036 ← [46420] (transactionid)
+# D1 troca de papel bloqueada: pid 46420 ← [32036] (transactionid) aguardando: UPDATE memberships SET papel = 'ADMINISTRATIVO' WHERE id = $1::uuid
+# D2 estorno do recebimento próprio espera a linha: pid 32036 ← [46420] (transactionid)
+# D1 replay concorrente bloqueado: pid 42108 ← [32036] (transactionid) aguardando: SELECT id FROM usuarios_administrativos WHERE id = $1::uuid FOR UPDATE
+# D3 confirmação bloqueada pela troca de papel: pid 42108 ← [46420] (transactionid) aguardando: SELECT m.id::text AS id, m.empresa_id::text AS empresa_id, m.papel FROM memberships m JOIN empresas e ON e.id 
+# deadlocks no banco: antes 0, depois 0
+1..1
+# tests 14
+# suites 0
+# pass 14
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2399.6901
+
+--- lib/pagamentos/pix/pix.postgres.test.ts [atual]
+TAP version 13
+# (node:24456) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/pagamentos/pix/pix.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 066: precheck, migration e postcheck; reaplicar e precheck depois recusam
+ok 1 - 066: precheck, migration e postcheck; reaplicar e precheck depois recusam
+  ---
+  duration_ms: 320.1161
+  type: 'test'
+  ...
+# Subtest: banco recusa chave fora do formato do tipo, nome acima de 25 e empresa inexistente
+ok 2 - banco recusa chave fora do formato do tipo, nome acima de 25 e empresa inexistente
+  ---
+  duration_ms: 7.9044
+  type: 'test'
+  ...
+# Subtest: fixtures: duas empresas, Gestão e Equipe em A, Gestão em B, parcela em aberto em cada uma
+ok 3 - fixtures: duas empresas, Gestão e Equipe em A, Gestão em B, parcela em aberto em cada uma
+  ---
+  duration_ms: 55.3685
+  type: 'test'
+  ...
+# Subtest: configuração: Equipe recusada; reautenticação vencida recusada; Gestão salva normalizada; versão protege; auditoria mascarada
+ok 4 - configuração: Equipe recusada; reautenticação vencida recusada; Gestão salva normalizada; versão protege; auditoria mascarada
+  ---
+  duration_ms: 16.323
+  type: 'test'
+  ...
+# Subtest: Pix da parcela: valor do saldo e chave da própria empresa; parcela de outra empresa = 404; empresa sem chave = 409
+ok 5 - Pix da parcela: valor do saldo e chave da própria empresa; parcela de outra empresa = 404; empresa sem chave = 409
+  ---
+  duration_ms: 41.4046
+  type: 'test'
+  ...
+# Subtest: remoção pela Gestão com versão; rollback da 066 recusa com chave cadastrada e passa sem; sem a 066 o Pix responde indisponível
+ok 6 - remoção pela Gestão com versão; rollback da 066 recusa com chave cadastrada e passa sem; sem a 066 o Pix responde indisponível
+  ---
+  duration_ms: 13.3108
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 782.854
+
+--- lib/saas/hg6-kidmais.postgres.test.ts [045-sem-040]
+TAP version 13
+# (node:46356) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg6-kidmais.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: atribuição controlada da Kidmais no postgres descartável
+    # Subtest: e-mail divergente ou incompleto falha fechado e não grava a marca
+    ok 1 - e-mail divergente ou incompleto falha fechado e não grava a marca
+      ---
+      duration_ms: 12.6225
+      type: 'test'
+      ...
+    # Subtest: a migration atribui o legado, a 040 passa e o rollback não deixa a identidade
+    ok 2 - a migration atribui o legado, a 040 passa e o rollback não deixa a identidade
+      ---
+      duration_ms: 56.9803
+      type: 'test'
+      ...
+    1..2
+ok 1 - atribuição controlada da Kidmais no postgres descartável
+  ---
+  duration_ms: 102.2053
+  type: 'test'
+  ...
+1..1
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 205.8407
+
+--- lib/saas/hg8-catalogo.postgres.test.ts [atual]
+TAP version 13
+# (node:46860) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-catalogo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: catálogo HG-8 no postgres descartável
+    # Subtest: tenant não altera categoria global
+    ok 1 - tenant não altera categoria global
+      ---
+      duration_ms: 351.6289
+      type: 'test'
+      ...
+    # Subtest: tenant não renomeia nem desativa item global
+    ok 2 - tenant não renomeia nem desativa item global
+      ---
+      duration_ms: 151.2936
+      type: 'test'
+      ...
+    # Subtest: composição pela rota revisa pacote usado e grava uma auditoria
+    ok 3 - composição pela rota revisa pacote usado e grava uma auditoria
+      ---
+      duration_ms: 221.2127
+      type: 'test'
+      ...
+    # Subtest: regra de buffet pela rota revisa pacote usado e grava uma auditoria
+    ok 4 - regra de buffet pela rota revisa pacote usado e grava uma auditoria
+      ---
+      duration_ms: 173.8746
+      type: 'test'
+      ...
+    # Subtest: duas memberships exigem empresaId autorizado e payload estrito
+    ok 5 - duas memberships exigem empresaId autorizado e payload estrito
+      ---
+      duration_ms: 179.3386
+      type: 'test'
+      ...
+    1..5
+ok 1 - catálogo HG-8 no postgres descartável
+  ---
+  duration_ms: 1202.157
+  type: 'test'
+  ...
+1..1
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1507.3982
+
+--- lib/saas/hg8-empresa.postgres.test.ts [atual]
+TAP version 13
+# (node:40764) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-empresa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: ciclo da empresa no postgres descartável
+    # Subtest: só as transições aprovadas passam e cada uma é auditada
+    ok 1 - só as transições aprovadas passam e cada uma é auditada
+      ---
+      duration_ms: 11.7192
+      type: 'test'
+      ...
+    # Subtest: reativação, salto e carimbo do chamador são recusados
+    ok 2 - reativação, salto e carimbo do chamador são recusados
+      ---
+      duration_ms: 9.0216
+      type: 'test'
+      ...
+    # Subtest: a auditoria da transição volta atrás com a transação e aceita ator ativo
+    ok 3 - a auditoria da transição volta atrás com a transação e aceita ator ativo
+      ---
+      duration_ms: 4.8487
+      type: 'test'
+      ...
+    # Subtest: o down reapontar o gatilho para a 031 e o rollback devolve o ciclo
+    ok 4 - o down reapontar o gatilho para a 031 e o rollback devolve o ciclo
+      ---
+      duration_ms: 8.0025
+      type: 'test'
+      ...
+    1..4
+ok 1 - ciclo da empresa no postgres descartável
+  ---
+  duration_ms: 66.5986
+  type: 'test'
+  ...
+1..1
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 173.5878
+
+--- lib/saas/hg8-estrutura.postgres.test.ts [042-sem-040]
+TAP version 13
+# (node:4004) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-estrutura.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: estrutura de tenant da 043 no postgres descartável
+    # Subtest: a 043 não copia a 020 nem cria outra empresas
+    ok 1 - a 043 não copia a 020 nem cria outra empresas
+      ---
+      duration_ms: 3.8851
+      type: 'test'
+      ...
+    # Subtest: membership nasce pendente e o INSERT ATIVA continua fechado
+    ok 2 - membership nasce pendente e o INSERT ATIVA continua fechado
+      ---
+      duration_ms: 9.7563
+      type: 'test'
+      ...
+    # Subtest: estabelecimento nasce suspenso e o vínculo cruzado é recusado
+    ok 3 - estabelecimento nasce suspenso e o vínculo cruzado é recusado
+      ---
+      duration_ms: 9.1839
+      type: 'test'
+      ...
+    # Subtest: o down da 043 recusa tabela preenchida e preserva a linha
+    ok 4 - o down da 043 recusa tabela preenchida e preserva a linha
+      ---
+      duration_ms: 41.8739
+      type: 'test'
+      ...
+    # Subtest: o down da 043 sai numa transação desfeita e a estrutura volta
+    ok 5 - o down da 043 sai numa transação desfeita e a estrutura volta
+      ---
+      duration_ms: 6.0422
+      type: 'test'
+      ...
+    # Subtest: o insert concorrente não entra entre o vazio e o drop
+    ok 6 - o insert concorrente não entra entre o vazio e o drop
+      ---
+      duration_ms: 67.321
+      type: 'test'
+      ...
+    # Subtest: a 040 continua abortando em vínculo incompatível e não o reescreve
+    ok 7 - a 040 continua abortando em vínculo incompatível e não o reescreve
+      ---
+      duration_ms: 11.4462
+      type: 'test'
+      ...
+    1..7
+ok 1 - estrutura de tenant da 043 no postgres descartável
+  ---
+  duration_ms: 216.1531
+  type: 'test'
+  ...
+1..1
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 323.6226
+
+--- lib/saas/hg8-membership.postgres.test.ts [atual]
+TAP version 13
+# (node:6248) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-membership.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: ciclo da membership no postgres descartável
+    # Subtest: os estados aprovados passam e a revogação ocupa a unicidade
+    ok 1 - os estados aprovados passam e a revogação ocupa a unicidade
+      ---
+      duration_ms: 16.0402
+      type: 'test'
+      ...
+    # Subtest: duas sessões não ativam uma membership que a outra já revogou
+    ok 2 - duas sessões não ativam uma membership que a outra já revogou
+      ---
+      duration_ms: 657.6322
+      type: 'test'
+      ...
+    # Subtest: o down devolve a trava da 043 e o rollback reabre o ciclo
+    ok 3 - o down devolve a trava da 043 e o rollback reabre o ciclo
+      ---
+      duration_ms: 10.1027
+      type: 'test'
+      ...
+    1..3
+ok 1 - ciclo da membership no postgres descartável
+  ---
+  duration_ms: 782.4001
+  type: 'test'
+  ...
+1..1
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 888.9868
+
+--- lib/saas/hg8-provisionar.postgres.test.ts [atual]
+TAP version 13
+# (node:33892) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-provisionar.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: provisionamento sintético no postgres descartável
+ok 1 - provisionamento sintético no postgres descartável
+  ---
+  duration_ms: 56.0778
+  type: 'test'
+  ...
+# Subtest: o comando recusa a marca Kidmais antes de gravar
+ok 2 - o comando recusa a marca Kidmais antes de gravar
+  ---
+  duration_ms: 100.0595
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 277.062
+
+--- lib/saas/hg8-tenant.postgres.test.ts [atual]
+TAP version 13
+# (node:44600) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-tenant.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: prova de tenant no postgres descartável
+    # Subtest: só membership ativa em empresa ativa prova, e o id do cliente só escolhe
+    ok 1 - só membership ativa em empresa ativa prova, e o id do cliente só escolhe
+      ---
+      duration_ms: 50.2307
+      type: 'test'
+      ...
+    # Subtest: a operação não confirma depois de uma revogação já confirmada
+    ok 2 - a operação não confirma depois de uma revogação já confirmada
+      ---
+      duration_ms: 30.2969
+      type: 'test'
+      ...
+    # Subtest: a revogação espera a operação que já travou a membership
+    ok 3 - a revogação espera a operação que já travou a membership
+      ---
+      duration_ms: 650.7963
+      type: 'test'
+      ...
+    # Subtest: a suspensão não confirma enquanto a operação segura a empresa
+    ok 4 - a suspensão não confirma enquanto a operação segura a empresa
+      ---
+      duration_ms: 107.3996
+      type: 'test'
+      ...
+    # Subtest: a suspensão que chega primeiro faz a operação esperar e recusar
+    ok 5 - a suspensão que chega primeiro faz a operação esperar e recusar
+      ---
+      duration_ms: 60.1617
+      type: 'test'
+      ...
+    # Subtest: suspensão já confirmada impede a operação seguinte
+    ok 6 - suspensão já confirmada impede a operação seguinte
+      ---
+      duration_ms: 23.8073
+      type: 'test'
+      ...
+    # Subtest: a desativação não confirma enquanto a operação segura a empresa
+    ok 7 - a desativação não confirma enquanto a operação segura a empresa
+      ---
+      duration_ms: 857.3683
+      type: 'test'
+      ...
+    # Subtest: desativação já confirmada impede a operação seguinte
+    ok 8 - desativação já confirmada impede a operação seguinte
+      ---
+      duration_ms: 134.8521
+      type: 'test'
+      ...
+    # Subtest: suspensão e revogação não deadlockam com a operação
+    ok 9 - suspensão e revogação não deadlockam com a operação
+      ---
+      duration_ms: 867.7461
+      type: 'test'
+      ...
+    # Subtest: duas operações na mesma empresa seguem a ordem e não deadlockam
+    ok 10 - duas operações na mesma empresa seguem a ordem e não deadlockam
+      ---
+      duration_ms: 761.1248
+      type: 'test'
+      ...
+    1..10
+ok 1 - prova de tenant no postgres descartável
+  ---
+  duration_ms: 3635.8137
+  type: 'test'
+  ...
+1..1
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3759.8299
+
+--- lib/saas/hg8-tenant.postgres.test.ts [063]
+TAP version 13
+# (node:20692) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/hg8-tenant.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: prova de tenant no postgres descartável
+    # Subtest: só membership ativa em empresa ativa prova, e o id do cliente só escolhe
+    ok 1 - só membership ativa em empresa ativa prova, e o id do cliente só escolhe
+      ---
+      duration_ms: 52.5907
+      type: 'test'
+      ...
+    # Subtest: a operação não confirma depois de uma revogação já confirmada
+    ok 2 - a operação não confirma depois de uma revogação já confirmada
+      ---
+      duration_ms: 34.982
+      type: 'test'
+      ...
+    # Subtest: a revogação espera a operação que já travou a membership
+    ok 3 - a revogação espera a operação que já travou a membership
+      ---
+      duration_ms: 665.0233
+      type: 'test'
+      ...
+    # Subtest: a suspensão não confirma enquanto a operação segura a empresa
+    ok 4 - a suspensão não confirma enquanto a operação segura a empresa
+      ---
+      duration_ms: 106.5196
+      type: 'test'
+      ...
+    # Subtest: a suspensão que chega primeiro faz a operação esperar e recusar
+    ok 5 - a suspensão que chega primeiro faz a operação esperar e recusar
+      ---
+      duration_ms: 71.9909
+      type: 'test'
+      ...
+    # Subtest: suspensão já confirmada impede a operação seguinte
+    ok 6 - suspensão já confirmada impede a operação seguinte
+      ---
+      duration_ms: 26.0257
+      type: 'test'
+      ...
+    # Subtest: a desativação não confirma enquanto a operação segura a empresa
+    ok 7 - a desativação não confirma enquanto a operação segura a empresa
+      ---
+      duration_ms: 855.0869
+      type: 'test'
+      ...
+    # Subtest: desativação já confirmada impede a operação seguinte
+    ok 8 - desativação já confirmada impede a operação seguinte
+      ---
+      duration_ms: 29.6289
+      type: 'test'
+      ...
+    # Subtest: suspensão e revogação não deadlockam com a operação
+    ok 9 - suspensão e revogação não deadlockam com a operação
+      ---
+      duration_ms: 872.4154
+      type: 'test'
+      ...
+    # Subtest: duas operações na mesma empresa seguem a ordem e não deadlockam
+    ok 10 - duas operações na mesma empresa seguem a ordem e não deadlockam
+      ---
+      duration_ms: 760.2927
+      type: 'test'
+      ...
+    1..10
+ok 1 - prova de tenant no postgres descartável
+  ---
+  duration_ms: 3605.7119
+  type: 'test'
+  ...
+1..1
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3725.2509
+
+--- lib/saas/migration-056.postgres.test.ts [atual]
+TAP version 13
+# (node:47320) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/migration-056.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: migration 056 no postgres descartável: recusas do down, rollback seguro e reaplicação com backfill
+    # Subtest: down recusa papel por empresa, concessão por empresa e área por empresa/unidade (nada muda)
+    ok 1 - down recusa papel por empresa, concessão por empresa e área por empresa/unidade (nada muda)
+      ---
+      duration_ms: 34.0625
+      type: 'test'
+      ...
+    # Subtest: down seguro desfaz a 056 inteira; reaplicação refaz o backfill por membership; área ambígua aborta o precheck
+    ok 2 - down seguro desfaz a 056 inteira; reaplicação refaz o backfill por membership; área ambígua aborta o precheck
+      ---
+      duration_ms: 253.9306
+      type: 'test'
+      ...
+    1..2
+ok 1 - migration 056 no postgres descartável: recusas do down, rollback seguro e reaplicação com backfill
+  ---
+  duration_ms: 345.174
+  type: 'test'
+  ...
+1..1
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 454.6872
+
+--- lib/saas/provar-estabelecimento.postgres.test.ts [atual]
+TAP version 13
+# (node:34536) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/saas/provar-estabelecimento.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Establishment Context (PostgreSQL): só a unidade ATIVA da empresa com vínculo ATIVO e vigente é comprovada
+ok 1 - Establishment Context (PostgreSQL): só a unidade ATIVA da empresa com vínculo ATIVO e vigente é comprovada
+  ---
+  duration_ms: 59.4696
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 174.9649
+
+--- lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts [063]
+TAP version 13
+# (node:46948) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: coexistência 060/063/076/065: as duas ordens, dados dos dois lados e rollback cruzado
+ok 1 - coexistência 060/063/076/065: as duas ordens, dados dos dois lados e rollback cruzado
+  ---
+  duration_ms: 486.9399
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 889.0258
+
+--- lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts [063]
+TAP version 13
+# (node:38624) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: coexistência da 077 com 060/063/076/065: as duas ordens, dados de todos os lados e rollback cruzado
+ok 1 - coexistência da 077 com 060/063/076/065: as duas ordens, dados de todos os lados e rollback cruzado
+  ---
+  duration_ms: 1037.4739
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1442.4229
+
+--- lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts [063]
+TAP version 13
+# (node:27988) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: coexistência e rollback cruzado do atendimento com 064/066/067/068/069/070 de staging, preservando os dados dos dois lados
+ok 1 - coexistência e rollback cruzado do atendimento com 064/066/067/068/069/070 de staging, preservando os dados dos dois lados
+  ---
+  duration_ms: 1255.8801
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1676.0647
+
+--- lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts [063]
+TAP version 13
+# (node:47584) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: empresa ativa × piloto (063): seleção explícita, divergência, seleção pendente, sem acesso e recepção
+ok 1 - empresa ativa × piloto (063): seleção explícita, divergência, seleção pendente, sem acesso e recepção
+  ---
+  duration_ms: 962.3097
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1361.9896
+
+--- lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts [atual]
+TAP version 13
+# (node:41816) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: encerrar: cancelamento na mesma transação, SKIP LOCKED sem deadlock e cancelamento posterior pelo worker
+ok 1 - encerrar: cancelamento na mesma transação, SKIP LOCKED sem deadlock e cancelamento posterior pelo worker
+  ---
+  duration_ms: 2162.0044
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2567.8733
+
+--- lib/whatsapp/atendimento/migration-060.postgres.test.ts [atual]
+TAP version 13
+# (node:44980) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/migration-060.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 060: atendimento WhatsApp — isolamento, deduplicação, concorrência, tomada humana, janela, status e rollback
+ok 1 - 060: atendimento WhatsApp — isolamento, deduplicação, concorrência, tomada humana, janela, status e rollback
+  ---
+  duration_ms: 8891.6003
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 9292.7292
+
+--- lib/whatsapp/atendimento/migration-065.postgres.test.ts [atual]
+TAP version 13
+# (node:19016) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/migration-065.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 065: nome de perfil (não verificado), número completo e cadastro na tela — isolamento, ambiguidade e rollback
+ok 1 - 065: nome de perfil (não verificado), número completo e cadastro na tela — isolamento, ambiguidade e rollback
+  ---
+  duration_ms: 925.8936
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1344.4702
+
+--- lib/whatsapp/atendimento/migration-076.postgres.test.ts [atual]
+TAP version 13
+# (node:29136) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/migration-076.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 076: mensagens prontas — aplicação, postcheck, cadastro, favoritas, isolamento, conflitos, rascunho e rollback
+ok 1 - 076: mensagens prontas — aplicação, postcheck, cadastro, favoritas, isolamento, conflitos, rascunho e rollback
+  ---
+  duration_ms: 2186.1327
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2612.5068
+
+--- lib/whatsapp/atendimento/migration-077.postgres.test.ts [atual]
+TAP version 13
+# (node:32540) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/migration-077.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 077: fotos e vídeos — ordem, aplicação, cadastro, isolamento, envio preso à prévia, worker simulado, PARAR/janela e rollback
+ok 1 - 077: fotos e vídeos — ordem, aplicação, cadastro, isolamento, envio preso à prévia, worker simulado, PARAR/janela e rollback
+  ---
+  duration_ms: 3425.1511
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3836.8848
+
+--- lib/whatsapp/atendimento/migration-078.postgres.test.ts [atual]
+TAP version 13
+# (node:47268) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/migration-078.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: 078: Wall-e — ordem, aplicação sobre dados da 077, arquivos, prontas, várias saídas e rollback
+ok 1 - 078: Wall-e — ordem, aplicação sobre dados da 077, arquivos, prontas, várias saídas e rollback
+  ---
+  duration_ms: 209.3407
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 613.026
+
+--- lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts [063]
+TAP version 13
+# (node:22724) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Wall-e: disponibilidade informa o escopo real da agenda (unidade, empresa) e isola empresas
+ok 1 - Wall-e: disponibilidade informa o escopo real da agenda (unidade, empresa) e isola empresas
+  ---
+  duration_ms: 344.0747
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 783.8762
+
+--- lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts [atual]
+TAP version 13
+# (node:11992) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-integracao-walle-r47/lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-integracao-walle-r47\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Wall-e no worker: fontes reais, várias saídas, revogação, concorrência, PARAR, assumir e passagem
+ok 1 - Wall-e no worker: fontes reais, várias saídas, revogação, concorrência, PARAR, assumir e passagem
+  ---
+  duration_ms: 26364.4864
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 26826.8364
+
+=== Resumo PostgreSQL descartável ===
+ok   lib/assinatura/assinatura.postgres.test.ts [atual] — OK (1s)
+ok   lib/assinatura/cobranca-068.postgres.test.ts [atual] — OK (1s)
+ok   lib/assinatura/cobranca-e8.postgres.test.ts [atual] — OK (1s)
+ok   lib/assinatura/contratacao-e8.postgres.test.ts [atual] — OK (1s)
+ok   lib/cadastro/cadastro-069.postgres.test.ts [063] — OK (7s)
+ok   lib/comercial/adicionais-070.postgres.test.ts [063] — OK (0s)
+ok   lib/comercial/catalogo-ux.postgres.test.ts [atual] — OK (2s)
+ok   lib/comercial/hg4-escopo.postgres.test.ts [atual] — OK (0s)
+ok   lib/comercial/importacao-tabela/importacao-071.postgres.test.ts [063] — OK (1s)
+ok   lib/comercial/integridade-fechamento-053.postgres.test.ts [052] — OK (1s)
+ok   lib/comercial/pacote-empresa.postgres.test.ts [atual] — OK (0s)
+ok   lib/comercial/pacotes-v1-remediacao.postgres.test.ts [039 + atual] — OK (8s)
+ok   lib/comercial/round4-remediacao.postgres.test.ts [atual] — OK (2s)
+ok   lib/comercial/round5-remediacao.postgres.test.ts [atual] — OK (2s)
+ok   lib/comercial/supersessao-048.postgres.test.ts [atual] — OK (1s)
+ok   lib/contratos/integracao-importados/integracao.postgres.test.ts [atual] — OK (9s)
+ok   lib/contratos/migration-057.postgres.test.ts [atual] — OK (2s)
+ok   lib/contratos/modelo-empresa/modelo-072.postgres.test.ts [063] — OK (0s)
+ok   lib/desenvolvedor/comercial.postgres.test.ts [063] — OK (1s)
+ok   lib/desenvolvedor/painel-063.postgres.test.ts [063] — OK (9s)
+ok   lib/disponibilidade/agenda-062.postgres.test.ts [atual] — OK (12s)
+ok   lib/fechamentos/migration-054.postgres.test.ts [053] — OK (4s)
+ok   lib/festas/tenant-festa.postgres.test.ts [atual] — OK (2s)
+ok   lib/festas/tenant-festa.postgres.test.ts [061] — OK (2s)
+ok   lib/festas/tenant-festa.postgres.test.ts [062] — OK (2s)
+ok   lib/festas/tenant-festa.postgres.test.ts [063] — OK (3s)
+ok   lib/financeiro/baixa.postgres.test.ts [atual] — OK (1s)
+ok   lib/financeiro/financeiro.postgres.test.ts [atual] — OK (1s)
+ok   lib/ia-persistencia/migration-055.postgres.test.ts [atual] — OK (26s)
+ok   lib/ia-persistencia/migration-058.postgres.test.ts [atual] — OK (1s)
+ok   lib/ia-persistencia/uso-custos.postgres.test.ts [atual] — OK (0s)
+ok   lib/inteligencia/inteligencia.postgres.test.ts [atual] — OK (0s)
+ok   lib/operacional/migration-059.postgres.test.ts [atual] — OK (0s)
+ok   lib/pagamentos/estorno-completo.postgres.test.ts [atual] — OK (1s)
+ok   lib/pagamentos/estorno-completo.postgres.test.ts [061] — OK (2s)
+ok   lib/pagamentos/estorno-completo.postgres.test.ts [062] — OK (1s)
+ok   lib/pagamentos/gates-c2.postgres.test.ts [atual] — OK (2s)
+ok   lib/pagamentos/pix/pix.postgres.test.ts [atual] — OK (1s)
+ok   lib/saas/hg6-kidmais.postgres.test.ts [045-sem-040] — OK (0s)
+ok   lib/saas/hg8-catalogo.postgres.test.ts [atual] — OK (2s)
+ok   lib/saas/hg8-empresa.postgres.test.ts [atual] — OK (0s)
+ok   lib/saas/hg8-estrutura.postgres.test.ts [042-sem-040] — OK (0s)
+ok   lib/saas/hg8-membership.postgres.test.ts [atual] — OK (1s)
+ok   lib/saas/hg8-provisionar.postgres.test.ts [atual] — OK (0s)
+ok   lib/saas/hg8-tenant.postgres.test.ts [atual] — OK (4s)
+ok   lib/saas/hg8-tenant.postgres.test.ts [063] — OK (4s)
+ok   lib/saas/migration-056.postgres.test.ts [atual] — OK (0s)
+ok   lib/saas/provar-estabelecimento.postgres.test.ts [atual] — OK (0s)
+ok   lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts [063] — OK (1s)
+ok   lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts [063] — OK (1s)
+ok   lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts [063] — OK (2s)
+ok   lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts [063] — OK (1s)
+ok   lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts [atual] — OK (3s)
+ok   lib/whatsapp/atendimento/migration-060.postgres.test.ts [atual] — OK (9s)
+ok   lib/whatsapp/atendimento/migration-065.postgres.test.ts [atual] — OK (1s)
+ok   lib/whatsapp/atendimento/migration-076.postgres.test.ts [atual] — OK (3s)
+ok   lib/whatsapp/atendimento/migration-077.postgres.test.ts [atual] — OK (4s)
+ok   lib/whatsapp/atendimento/migration-078.postgres.test.ts [atual] — OK (1s)
+ok   lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts [063] — OK (1s)
+ok   lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts [atual] — OK (27s)
+
+PASS suíte PostgreSQL descartável: 60 arquivos, cada um no estado declarado.

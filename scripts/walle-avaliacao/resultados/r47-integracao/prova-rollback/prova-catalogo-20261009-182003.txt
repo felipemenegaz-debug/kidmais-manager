@@ -1,0 +1,27 @@
+=== kidmais_pacotes_v1_descartavel: 82 migrations aplicadas (última 20261009_078_wall_e_atendimento.sql)
+=== kidmais_pacotes_v1_rollback: 77 migrations aplicadas (última 20261009_075_renovacao_fundador.sql)
+ok - staging (B) não tem nenhum objeto com o padrão do atendimento (5612 linhas de catálogo)
+ok - P1: fora do atendimento, schema integrado = schema do staging (5612 linhas; 307 linhas do atendimento)
+  P2 FK whatsapp_atendimento_arquivos.whatsapp_atendimento_arquivos_criado_por_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_arquivos.whatsapp_atendimento_arquivos_empresa_id_fkey → empresas (on delete RESTRICT)
+  P2 FK whatsapp_atendimento_auditoria.whatsapp_atendimento_auditoria_empresa_id_fkey → empresas (on delete RESTRICT)
+  P2 FK whatsapp_atendimento_auditoria.whatsapp_atendimento_auditoria_usuario_id_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_config.whatsapp_atendimento_config_empresa_id_fkey → empresas (on delete RESTRICT)
+  P2 FK whatsapp_atendimento_conversas.whatsapp_atendimento_conversas_empresa_id_fkey → empresas (on delete RESTRICT)
+  P2 FK whatsapp_atendimento_conversas.whatsapp_atendimento_conversas_responsavel_id_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_mensagens.whatsapp_atendimento_mensagens_autor_usuario_id_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_mensagens_prontas.whatsapp_atendimento_mensagens_prontas_atualizada_por_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_mensagens_prontas.whatsapp_atendimento_mensagens_prontas_criada_por_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_mensagens_prontas.whatsapp_atendimento_mensagens_prontas_empresa_id_fkey → empresas (on delete RESTRICT)
+  P2 FK whatsapp_atendimento_mensagens_prontas.whatsapp_prontas_estabelecimento → estabelecimentos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_mensagens_prontas_favoritas.whatsapp_atendimento_mensagens_prontas_favorita_usuario_id_fkey → usuarios_administrativos (on delete NO ACTION)
+  P2 FK whatsapp_atendimento_status.whatsapp_atendimento_status_empresa_id_fkey → empresas (on delete RESTRICT)
+ok - P2: 14 FKs dos objetos novos para empresas, estabelecimentos, usuarios_administrativos; nenhuma CASCADE/SET NULL (o código antigo não altera nem apaga dados por elas)
+ok - P2: nenhum trigger novo em tabela antiga
+  down 078: 20261009_078_wall_e_atendimento_down.sql
+  down 077: 20261009_077_whatsapp_prontas_midia_down.sql + 20261009_077_rollback_postcheck.sql
+  down 076: 20261009_076_whatsapp_mensagens_prontas_down.sql + 20261009_076_rollback_postcheck.sql
+  down 065: 20261004_065_whatsapp_nome_perfil_down.sql + 20261004_065_rollback_postcheck.sql
+  down 060: 20261001_060_whatsapp_atendimento_down.sql + 20261001_060_rollback_precheck.sql + 20261001_060_rollback_postcheck.sql
+ok - P3: após 078→077→076→065→060, schema = staging exato (5612 linhas, catálogo e contagens)
+# pass/fail da prova de catálogo: PASS (0 falhas)
