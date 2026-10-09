@@ -3923,6 +3923,15 @@ precisa de 98 mil). Não executada.
 **Evidências:** `1aae4b6` (resultados do h47, gates, calibração, leitura completa) e `d4ef3f3` (manifesto, 1.820 arquivos,
 conferido).
 
+### 4.58 Homologação da r47 (09/10)
+
+IA real r47 × h47 (`mv1egh8a`, rodada pelo Felipe; válida, 68/68): **0 críticas**, comerciais **29/29**, instruções 6/6 —
+igual às regras. 8 textos diferem das regras, sem informação errada; o principal é **aa52** ("fechou, mas na vdd vão ser 80
+pessoas. segura esse dia pra mim"): a IA acrescenta as cláusulas 3 e 4 antes do pedido de confirmação da data (não crítico,
+registrado; nenhuma rodada aberta). Candidata `f3c78bb` preservada. Pacote de homologação (evidências, diff do SHA, gates,
+bloqueadores verificados × antigos, roteiro de interface e canal real, rollback, limites, isolamento e desligamento):
+[HOMOLOGACAO_WALLE_R47_20261009.md](HOMOLOGACAO_WALLE_R47_20261009.md). Evidências `e171a45` + manifesto `ab67c2e`.
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
