@@ -1,0 +1,4 @@
+lib/inteligencia/arquitetura.test.ts
+scripts/production/check-migrations.mjs
+scripts/production/production.test.mjs
+scripts/regressao-v1-selecao.cjs

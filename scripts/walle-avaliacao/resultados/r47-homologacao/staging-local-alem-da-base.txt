@@ -1,0 +1,11 @@
+a3c9b2d 2026-10-08 07:17:20 -0300 Merge pull request #143: testes de usuários sem herdar USUARIOS_CRIACAO_DIRETA do ambiente
+0d22b4f 2026-10-08 06:41:25 -0300 test(usuarios): criação direta explícita no cenário, sem herdar USUARIOS_CRIACAO_DIRETA do ambiente
+db5d69e 2026-10-08 05:23:34 -0300 Merge pull request #141 from felipemenegaz-debug/codex/ajustes-telas-20261008
+3677aa3 2026-10-08 03:59:19 -0300 fix(fechamento): Continuar durante o cálculo do preço avança sozinho
+b06476e 2026-10-08 03:46:42 -0300 feat(ui): importar tabela, painel do adicional com excluir/arquivar e fechamento do cliente mais organizado
+c30e37c 2026-10-07 16:55:48 -0300 Merge pull request #139 from felipemenegaz-debug/codex/leitura-ia-tolerante-20261007
+f25ee70 2026-10-07 16:52:43 -0300 fix(ia): leitura de PDF tolera texto/lista acima do limite e não corta a resposta
+37cd776 2026-10-07 14:37:33 -0300 Merge pull request #137 from felipemenegaz-debug/codex/modelo-contrato-empresa-20261007
+32a4dc4 2026-10-07 14:22:08 -0300 Merge pull request #135 from felipemenegaz-debug/codex/importacao-tabela-precos-20261007
+16cf384 2026-10-07 14:20:14 -0300 feat(contratos): modelo de contrato da empresa lido do PDF da loja
+19ae981 2026-10-07 14:00:27 -0300 feat(precos): importar a tabela de preços em PDF e cotar pelo servidor
