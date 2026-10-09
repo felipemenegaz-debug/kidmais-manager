@@ -1,6 +1,6 @@
 # Manifesto das evidências do Wall-e — sha256 do conteúdo gravado no Git (blob), id do blob e caminho.
-# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit c96e0eb371a746f139de6d91f4fb8727d940c153. Não lista a si mesmo.
-# Arquivos: 1851
+# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit cb3690ec247ed4256d821d2fe8abefcbdae3effa. Não lista a si mesmo.
+# Arquivos: 1858
 63fc479a022180903b99b69d5e536fac1f291d75b6c165eb83cfa7e264029b14  8d4ec581ebce49a18dc77a478ae021dce99b93ef  scripts/walle-avaliacao/resultados/r40-gates/calibracao-regua-r40.txt
 0f6875a2963c43326f8d2a343fa2f7e13c5084a621ea027ab23811b21f414976  2e4f5e5ac563592868daca6337bbee92cb326cfc  scripts/walle-avaliacao/resultados/r40-gates/calibrar-r40.mjs
 24437eb6a7acee1357427f21f36976faee46b43b25d0b7db3b8279b3248d049c  b6dc273c136d2bee4f5a17ac034d8fd8674f70b6  scripts/walle-avaliacao/resultados/r40-gates/pg-resumo-0891ef3.txt
@@ -133,7 +133,14 @@ dd33fb2dfc29161880ec697a65afeeeb35fb2dbd94382e453ff5e28ac5bfdf20  ca846772d19244
 03d1d8d9cbd425a69febcdfcb507216e0c1bd34a2cbd6087df043c66db5ab0f5  d5bb5fc132c46f8daeed7cd08366b01c70e46240  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/comparacao-r47-82770d1.txt
 03d1d8d9cbd425a69febcdfcb507216e0c1bd34a2cbd6087df043c66db5ab0f5  d5bb5fc132c46f8daeed7cd08366b01c70e46240  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/comparacao-r47-c2f7e47.txt
 a97f9117b5e817f7a1827fe644b6fa4aa7502adfa9d898c030b04f31a5c7a746  c57ee54a7efddcabaed49136cf660cf110c9ab3c  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/pg-saida-82770d1.txt
+650dd712f3cfcd2cb98cd9068015e0f4c1bc8c3970ef2b3190aa37ecae1b0d3a  f64f73912e36fef317c65f28c1bb18fa7713bdee  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/pg-suites-82770d1-20261009-180756.txt
+1647be91badef6dc4044a14ff84bbfa71d759f297112cf50f2588b1685537d54  131a522904f140babd8259dda217d718d8ab245d  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/static-82770d1.txt
+641c177d42c90c0e3e47d5269bb9bcd0ee184a2650b026228f2b9c90f72164f9  8a88b837d4af492542906afc2f5584dddd51d357  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/static-c2f7e47.txt
+48456bf5e2963b9a99494802106a22e416fc3ca1227f31afa7bdc989e34d013a  dcbe6d643c915b4bd0047473e277ac80b71e05c6  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/unit-82770d1.txt
+4e9547a158cf26df1b667bfb87531190c21ca49d23cbfc8c7b5ced06c4437c76  942b95952a5847ed23131f55b2abb98b0b4d3b43  scripts/walle-avaliacao/resultados/r47-integracao/gates-integracao/unit-c2f7e47.txt
 d0af78a87c4a7d4b813cc16a051af7d3eab9a27c66799a494d904007d94fe3af  d8ef1515032a4090f5dfc3aa0aa33c3aafdec7b0  scripts/walle-avaliacao/resultados/r47-integracao/prova-rollback/pg-saida-staging-9ddb955.txt
+97104875513d2ef45640d50051be52b6a26349d9c6d130c862626762444d85b1  94104765c3433cf9b5e4a35109664df23f396cbf  scripts/walle-avaliacao/resultados/r47-integracao/prova-rollback/pg-suites-staging-9ddb955-20261009-181605.txt
+6ca05fb15c16df5796d1234451c132cfd19fdb93e077d81cacb4b703ffe0c5c4  fd4968266bf0fbd732cb3567a9ac0f37c98b2cc5  scripts/walle-avaliacao/resultados/r47-integracao/prova-rollback/prova-catalogo-20261009-182003.txt
 cb47b542a9863b811584ea5418a035194c0a18b81da430031b3c1fc712b54106  e7325c48f9f22899a1f2c5ea19926c433d343478  scripts/walle-avaliacao/resultados/r47-integracao/prova-rollback/prova-catalogo-saida.txt
 c9ea070f054e739af3c318777f954e0984f0e84df2257861e51ba3c3080c110b  8293e33c6988b7290983ce3cea1d7043d84459ca  scripts/walle-avaliacao/resultados/r47-integracao/refs-remotas-20261009T2116Z.txt
 7cf78f7395914e26dc255dad36d386a5dd293b2bf0251fa70d513b4789152130  ca93606e0b1b1d3cd1d007cd59fc1cbc61eae290  scripts/walle-avaliacao/resultados/r47-integracao/scripts/diretorio-proprio.ps1
