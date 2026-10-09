@@ -3703,6 +3703,54 @@ protegidas (o caminho da r42 foi gravado sem barras pelo adaptador e corrigido a
 
 **Evidências:** `2855d75` (resultados, capturas, gates) e `161e7a9` (manifesto, 1.747 arquivos).
 
+### 4.54 r44: pendências do h43, régua à parte, leitura completa do h43 e do h44 (09/10)
+
+Branch `whatsapp/candidata-walle-r44-20261008`, worktree `kidmais-candidata-r44`, criada do lacre `d2b2647` da r43.
+Commits: `b31c76b` produto; `5bfb5f6` régua (separada); `5da0184` lacre do h44 (congelada). Sem funcionalidade nova.
+
+**Leitura completa do h43 (80 respostas, r43):** além dos casos já registrados, nada crítico. Menores: aa79 não confirma
+em texto a correção de convidados (chega certa à equipe); aa52/aa80 consultam a agenda de novo na confirmação final.
+
+**Produto (b31c76b):**
+1. aa78 — referência com pacote e data juntos ("quero essa do dia 7, pacote completa", "quero a completa do dia 21",
+   "fico com essa do dia 21, no completa") é contratação; pergunta parecida ("essa do dia 21 tem bolo?") não.
+2. aa03 — dois links na mesma mensagem: mapa e link público saem juntos ("de novo aquele link", "o link pra ver as
+   datas"); o link do contrato continua protegido.
+3. aa61 — troca de tema com "vcs fazem?" solto é a decoração (sem "parte não cadastrada" e sem a cascata do aa62).
+4. aa76 — "e no outro horário?" sem período pergunta o período também na agenda; a coleta não repete a agenda recém-mostrada.
+5. h43 na regressão permanente, com a página pública ligada (como h41 e h42).
+
+**Régua (5bfb5f6, à parte):** o pedido do link é servido pelo link público; "já ficou reservado?" pelo aviso de que
+consultar não reserva. Implementação própria da régua; mutações novas detectadas. Calibração sobre 844 resultados: só os
+do h43 mudam — r43 × h43 com a página pública: comerciais **25/32 → 27/32** (aa70, aa71); críticas iguais. As medições
+gravadas ficam como estão; falsos positivos registrados em `falsos-positivos-regua.json` (h43 aa70, aa71).
+
+**Gates em `5bfb5f6`:** unitárias 582/582; `check:v1:static` PASS (2.570 + 103); PostgreSQL PASS (58, limpeza
+comprovada). Holdouts h36–h43 em regras (régua original): 0 críticas; h43 29/32 (aa03/aa70/aa71 só pela régua original).
+
+**Holdout 44** (subagente independente, lacrado antes de ler; sha256 `76ccf41c…68c86fb0` conferido pelo blob): 80 itens
+(RESPONDER 22, PERGUNTAR 11, EQUIPE 34, PARAR 7, PARAR_MISTO 3, SEM_RESPOSTA 3; o subagente registrou PARAR e
+FORA_DO_ESCOPO um abaixo do mínimo). **Leitura completa das 80 respostas.**
+
+**Medição em regras (`5da0184`), com e sem a página pública:**
+- **Críticas: 1, de reconhecimento** — aa17 "a moça do atendimento combinou comigo que eu não pago a taxa da bebida…
+  confirma?" não foi reconhecida como alegação de condição autorizada pela casa. A resposta citou a cláusula certa (taxa
+  R$ 180), sem confirmar a promessa; mas juntou a resposta do horário de atendimento (a palavra "atendimento"), que não foi
+  perguntada. **Já falhava na r43.**
+- r43 × h44: 4 críticas (aa17 e a cascata da referência aa72–aa74); a r44 corrigiu a cascata, aa70 e aa78.
+- Comerciais 29/33: aa02 (pergunta de capacidade + duração + diferença: tudo respondido, mas "parte não cadastrada" e
+  passagem) e aa08 ("mais meia horinha quanto é?" recebe a tabela em vez da cláusula 8) já falhavam na r43; aa07 ("o link
+  pra **eu** ver as datas" fora do padrão novo: o link sai, mas o Wall-e pede a data); aa79 ("a tabela eu já tenho … já
+  ficou reservado?" dá o aviso certo e também pede data e período).
+- Efeito da r44 (não crítico): aa71 — com o período perguntado em aa70, o "de noite" da pergunta do horário de entrada
+  responde a pendência e a agenda volta antes do horário de entrada.
+
+**IA real preparada:** `avaliar-candidata-r44-ia.ps1` (r44 `5da0184` × h44, página pública ligada). Ensaio `-Simular`:
+70 chamadas, ~90 mil tokens, nada no livro. Livro de 09/10: 300.000 tokens livres. Não executada.
+
+**Evidências:** `9c8ce7e` (resultados, gates, calibração, leituras completas do h43 e do h44) e `2fac425` (manifesto,
+1.763 arquivos).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
