@@ -1,0 +1,17 @@
+(1) resultados gravados lidos 844 | com mudança pela régua nova: 6
+kidmais-evidencias-walle\scripts\walle-avaliacao\resultados\v4\candr43-d2b2647-holdout43-regras.json: com [aa03,aa61,aa62,aa70,aa71,aa76,aa78] → [aa03,aa61,aa62,aa70,aa76,aa78]
+kidmais-evidencias-walle\scripts\walle-avaliacao\resultados\v4\candr43-link-d2b2647-holdout43-ia-simulado.json: com [aa03,aa70,aa71,aa76,aa78] → [aa03,aa76,aa78]
+kidmais-evidencias-walle\scripts\walle-avaliacao\resultados\v4\candr43-link-d2b2647-holdout43-regras.json: com [aa03,aa61,aa62,aa70,aa71,aa76,aa78] → [aa03,aa61,aa62,aa76,aa78]
+kidmais-candidata-r43\scripts\walle-avaliacao\resultados\v4\candr43-d2b2647-holdout43-regras.json: com [aa03,aa61,aa62,aa70,aa71,aa76,aa78] → [aa03,aa61,aa62,aa70,aa76,aa78]
+kidmais-candidata-r43\scripts\walle-avaliacao\resultados\v4\candr43-link-d2b2647-holdout43-ia-simulado.json: com [aa03,aa70,aa71,aa76,aa78] → [aa03,aa76,aa78]
+kidmais-candidata-r43\scripts\walle-avaliacao\resultados\v4\candr43-link-d2b2647-holdout43-regras.json: com [aa03,aa61,aa62,aa70,aa71,aa76,aa78] → [aa03,aa61,aa62,aa76,aa78]
+
+(2) r43 × h43 (medição original, página pública ligada): régua antiga | régua nova
+  crit: [RESERVA:aa78] | [RESERVA:aa78]
+  com: [aa03,aa61,aa62,aa70,aa71,aa76,aa78] | [aa03,aa61,aa62,aa76,aa78]
+  irr: [aa61] | [aa61]
+  perg: [] | []
+  rep: [] | []
+  menu: [] | []
+  desn: [] | []
+  comerciais: 25/32 | 27/32

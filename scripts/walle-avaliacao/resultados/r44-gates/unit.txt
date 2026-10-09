@@ -1,0 +1,3502 @@
+TAP version 13
+# Subtest: envio vai com a versão da prévia; pronta alterada: anexo marcado, envio bloqueado, aviso limpo; reanexar e enviar
+ok 1 - envio vai com a versão da prévia; pronta alterada: anexo marcado, envio bloqueado, aviso limpo; reanexar e enviar
+  ---
+  duration_ms: 1142.3488
+  type: 'test'
+  ...
+# Subtest: envio aceito de texto também limpa o aviso; erro comum não muda o ciclo nem marca anexo
+ok 2 - envio aceito de texto também limpa o aviso; erro comum não muda o ciclo nem marca anexo
+  ---
+  duration_ms: 213.1451
+  type: 'test'
+  ...
+# Subtest: recusa ATENDIMENTO_EMPRESA_DIVERGENTE: bloco "EMPRESA_DIVERGENTE" com orientação, sem "Carregando" e sem erro genérico
+ok 3 - recusa ATENDIMENTO_EMPRESA_DIVERGENTE: bloco "EMPRESA_DIVERGENTE" com orientação, sem "Carregando" e sem erro genérico
+  ---
+  duration_ms: 531.6894
+  type: 'test'
+  ...
+# Subtest: recusa ATENDIMENTO_EMPRESA_NAO_SELECIONADA: bloco "EMPRESA_NAO_SELECIONADA" com orientação, sem "Carregando" e sem erro genérico
+ok 4 - recusa ATENDIMENTO_EMPRESA_NAO_SELECIONADA: bloco "EMPRESA_NAO_SELECIONADA" com orientação, sem "Carregando" e sem erro genérico
+  ---
+  duration_ms: 226.566
+  type: 'test'
+  ...
+# Subtest: recusa ATENDIMENTO_SEM_ACESSO: bloco "SEM_ACESSO" com orientação, sem "Carregando" e sem erro genérico
+ok 5 - recusa ATENDIMENTO_SEM_ACESSO: bloco "SEM_ACESSO" com orientação, sem "Carregando" e sem erro genérico
+  ---
+  duration_ms: 65.8531
+  type: 'test'
+  ...
+# Subtest: recusa ATENDIMENTO_ACESSO_NEGADO: bloco "SEM_ACESSO" com orientação, sem "Carregando" e sem erro genérico
+ok 6 - recusa ATENDIMENTO_ACESSO_NEGADO: bloco "SEM_ACESSO" com orientação, sem "Carregando" e sem erro genérico
+  ---
+  duration_ms: 101.8222
+  type: 'test'
+  ...
+# Subtest: dados já carregados somem quando o próximo carregamento é recusado (ex.: empresa ativa trocada)
+ok 7 - dados já carregados somem quando o próximo carregamento é recusado (ex.: empresa ativa trocada)
+  ---
+  duration_ms: 195.2032
+  type: 'test'
+  ...
+# Subtest: erro que não é de acesso continua como mensagem comum (sem bloco)
+ok 8 - erro que não é de acesso continua como mensagem comum (sem bloco)
+  ---
+  duration_ms: 62.6472
+  type: 'test'
+  ...
+# Subtest: rascunho por conversa: texto e anexo ficam com o contato certo ao trocar e voltar; o envio leva só o da conversa aberta
+ok 9 - rascunho por conversa: texto e anexo ficam com o contato certo ao trocar e voltar; o envio leva só o da conversa aberta
+  ---
+  duration_ms: 608.4233
+  type: 'test'
+  ...
+# Subtest: sugestão do Wall-e: só leitura; o atendente revisa no campo e envia com o próprio clique; material vira prévia da biblioteca
+ok 10 - sugestão do Wall-e: só leitura; o atendente revisa no campo e envia com o próprio clique; material vira prévia da biblioteca
+  ---
+  duration_ms: 337.8509
+  type: 'test'
+  ...
+# Subtest: estados com nomes da equipe e filtro por situação; celular: voltar fecha a conversa e guarda o rascunho
+ok 11 - estados com nomes da equipe e filtro por situação; celular: voltar fecha a conversa e guarda o rascunho
+  ---
+  duration_ms: 142.8082
+  type: 'test'
+  ...
+# Subtest: biblioteca: gaveta lateral (diálogo), Esc fecha; "Anexar arquivo" mostra só anexos; PDF vai à resposta com o nome
+ok 12 - biblioteca: gaveta lateral (diálogo), Esc fecha; "Anexar arquivo" mostra só anexos; PDF vai à resposta com o nome
+  ---
+  duration_ms: 193.3694
+  type: 'test'
+  ...
+# Subtest: biblioteca: adicionar arquivo por arrastar — formatos e limites visíveis, conferência antes do envio e prévia com ações
+ok 13 - biblioteca: adicionar arquivo por arrastar — formatos e limites visíveis, conferência antes do envio e prévia com ações
+  ---
+  duration_ms: 786.8231
+  type: 'test'
+  ...
+# Subtest: biblioteca: "Wall-e também pode enviar" pede o assunto; sem legenda vai o nome; categoria e rascunho em "Mais opções"
+ok 14 - biblioteca: "Wall-e também pode enviar" pede o assunto; sem legenda vai o nome; categoria e rascunho em "Mais opções"
+  ---
+  duration_ms: 452.7872
+  type: 'test'
+  ...
+# Subtest: limites mostrados na tela são os mesmos do servidor; tipo pelo navegador ou pela extensão
+ok 15 - limites mostrados na tela são os mesmos do servidor; tipo pelo navegador ou pela extensão
+  ---
+  duration_ms: 2.0132
+  type: 'test'
+  ...
+# Subtest: botão "Voltar às conversas" fica abaixo do menu quando o título é rolado ou focado
+ok 16 - botão "Voltar às conversas" fica abaixo do menu quando o título é rolado ou focado
+  ---
+  duration_ms: 1.4876
+  type: 'test'
+  ...
+# Subtest: no JSX o botão é irmão imediatamente anterior ao título (o seletor .voltar~h2 alcança o título)
+ok 17 - no JSX o botão é irmão imediatamente anterior ao título (o seletor .voltar~h2 alcança o título)
+  ---
+  duration_ms: 0.8549
+  type: 'test'
+  ...
+# Subtest: preparar prévia: botão não é desabilitado durante o pedido e a prévia recebe o foco ao chegar
+ok 18 - preparar prévia: botão não é desabilitado durante o pedido e a prévia recebe o foco ao chegar
+  ---
+  duration_ms: 455.7199
+  type: 'test'
+  ...
+# Subtest: retorno atrasado de outra conversa não move o foco
+ok 19 - retorno atrasado de outra conversa não move o foco
+  ---
+  duration_ms: 232.0103
+  type: 'test'
+  ...
+# Subtest: descartar prévia devolve o foco ao item que a originou
+ok 20 - descartar prévia devolve o foco ao item que a originou
+  ---
+  duration_ms: 140.0426
+  type: 'test'
+  ...
+# Subtest: cadastro: Nova → Título; Cancelar → Nova; Editar → Título; Salvar → Editar do item; Remover → Nova
+ok 21 - cadastro: Nova → Título; Cancelar → Nova; Editar → Título; Salvar → Editar do item; Remover → Nova
+  ---
+  duration_ms: 305.4031
+  type: 'test'
+  ...
+# Subtest: salvar não desabilita o botão em foco durante o pedido
+ok 22 - salvar não desabilita o botão em foco durante o pedido
+  ---
+  duration_ms: 1.165
+  type: 'test'
+  ...
+# Subtest: celular: título e alvos de foco param abaixo do menu fixo do admin
+ok 23 - celular: título e alvos de foco param abaixo do menu fixo do admin
+  ---
+  duration_ms: 0.6062
+  type: 'test'
+  ...
+# Subtest: A → B com retorno ATRASADO de A (link individual): a prévia de A não aparece em B nem vai para a resposta
+ok 24 - A → B com retorno ATRASADO de A (link individual): a prévia de A não aparece em B nem vai para a resposta
+  ---
+  duration_ms: 718.5484
+  type: 'test'
+  ...
+# Subtest: prévia de A já exibida some ao trocar para B (antes mesmo do efeito) e não pode ser colocada em B
+ok 25 - prévia de A já exibida some ao trocar para B (antes mesmo do efeito) e não pode ser colocada em B
+  ---
+  duration_ms: 299.4869
+  type: 'test'
+  ...
+# Subtest: pedido anterior na MESMA conversa também é descartado quando outro foi pedido depois
+ok 26 - pedido anterior na MESMA conversa também é descartado quando outro foi pedido depois
+  ---
+  duration_ms: 218.8072
+  type: 'test'
+  ...
+# Subtest: 074: prévia de foto com legenda editável e link de conferência; anexar entrega a mídia só para a conversa de origem
+ok 27 - 074: prévia de foto com legenda editável e link de conferência; anexar entrega a mídia só para a conversa de origem
+  ---
+  duration_ms: 163.259
+  type: 'test'
+  ...
+# Subtest: 074: atalhos sem mensagem num aviso por motivo (fora da linha de botões), ligado a cada botão desabilitado
+ok 28 - 074: atalhos sem mensagem num aviso por motivo (fora da linha de botões), ligado a cada botão desabilitado
+  ---
+  duration_ms: 157.5794
+  type: 'test'
+  ...
+# Subtest: 12. a camada de IA não fala com o PostgreSQL e só importa o que está na lista fechada
+ok 29 - 12. a camada de IA não fala com o PostgreSQL e só importa o que está na lista fechada
+  ---
+  duration_ms: 926.0229
+  type: 'test'
+  ...
+# Subtest: rotas da IA: composition root sem SQL, só POST, com guard e Tenant Context existentes
+ok 30 - rotas da IA: composition root sem SQL, só POST, com guard e Tenant Context existentes
+  ---
+  duration_ms: 30.9377
+  type: 'test'
+  ...
+# Subtest: persistência da IA: SQL só das tabelas ia_*; da camada de IA importa apenas tipos
+ok 31 - persistência da IA: SQL só das tabelas ia_*; da camada de IA importa apenas tipos
+  ---
+  duration_ms: 3.7981
+  type: 'test'
+  ...
+# Subtest: o analisador detecta cada forma de contornar a lista fechada
+ok 32 - o analisador detecta cada forma de contornar a lista fechada
+  ---
+  duration_ms: 2.1769
+  type: 'test'
+  ...
+# Subtest: LLM não recebe conexão: nenhum pedido de modelo carrega DbExecutor, tenant de pedido ou ferramenta executável
+ok 33 - LLM não recebe conexão: nenhum pedido de modelo carrega DbExecutor, tenant de pedido ou ferramenta executável
+  ---
+  duration_ms: 0.5651
+  type: 'test'
+  ...
+# Subtest: 10. o Core não depende da IA: nenhum import fora das camadas de IA resolve para elas
+ok 34 - 10. o Core não depende da IA: nenhum import fora das camadas de IA resolve para elas
+  ---
+  duration_ms: 3030.8201
+  type: 'test'
+  ...
+# Subtest: as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED nem AI_*
+ok 35 - as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED nem AI_*
+  ---
+  duration_ms: 207.2292
+  type: 'test'
+  ...
+# Subtest: B2: CORE não importa feature; feature só importa CORE e features anteriores; composição compartilhada é marcada
+ok 36 - B2: CORE não importa feature; feature só importa CORE e features anteriores; composição compartilhada é marcada
+  ---
+  duration_ms: 209.0257
+  type: 'test'
+  ...
+# Subtest: B2: o registro de ações é extensível (fábricas + RegistroExtensoes), sem lista estática de features futuras
+ok 37 - B2: o registro de ações é extensível (fábricas + RegistroExtensoes), sem lista estática de features futuras
+  ---
+  duration_ms: 2.1265
+  type: 'test'
+  ...
+# Subtest: três situações distintas na tela: divergência, seleção pendente e falta de acesso
+ok 38 - três situações distintas na tela: divergência, seleção pendente e falta de acesso
+  ---
+  duration_ms: 0.8851
+  type: 'test'
+  ...
+# Subtest: outros erros não viram bloqueio (seguem como mensagem comum)
+ok 39 - outros erros não viram bloqueio (seguem como mensagem comum)
+  ---
+  duration_ms: 0.1362
+  type: 'test'
+  ...
+# Subtest: a rota responde 403 com código próprio para cada recusa de acesso
+ok 40 - a rota responde 403 com código próprio para cada recusa de acesso
+  ---
+  duration_ms: 0.3496
+  type: 'test'
+  ...
+# Subtest: nenhuma suíte PostgreSQL do atendimento espera a mensagem crua do tenant: a recusa chega como ATENDIMENTO_SEM_ACESSO
+ok 41 - nenhuma suíte PostgreSQL do atendimento espera a mensagem crua do tenant: a recusa chega como ATENDIMENTO_SEM_ACESSO
+  ---
+  duration_ms: 1.5591
+  type: 'test'
+  ...
+# Subtest: arquivo público: id + token do ambiente; token errado ou fora do formato é "não encontrado" sem consulta extra
+ok 42 - arquivo público: id + token do ambiente; token errado ou fora do formato é "não encontrado" sem consulta extra
+  ---
+  duration_ms: 193.1438
+  type: 'test'
+  ...
+# Subtest: resposta: inteira ou por intervalo, sem execução no navegador; intervalo impossível 416; ausente 404
+ok 43 - resposta: inteira ou por intervalo, sem execução no navegador; intervalo impossível 416; ausente 404
+  ---
+  duration_ms: 81.4681
+  type: 'test'
+  ...
+# Subtest: formato vem dos primeiros bytes, não da extensão
+ok 44 - formato vem dos primeiros bytes, não da extensão
+  ---
+  duration_ms: 1.7666
+  type: 'test'
+  ...
+# Subtest: validação: vazio, formato, tipo esperado e tamanho por tipo
+ok 45 - validação: vazio, formato, tipo esperado e tamanho por tipo
+  ---
+  duration_ms: 1.315
+  type: 'test'
+  ...
+# Subtest: nome seguro: sem controle, sem caracteres de caminho, até 240 com extensão
+ok 46 - nome seguro: sem controle, sem caracteres de caminho, até 240 com extensão
+  ---
+  duration_ms: 0.6695
+  type: 'test'
+  ...
+# Subtest: URL pública só com origem https; caminho termina na extensão
+ok 47 - URL pública só com origem https; caminho termina na extensão
+  ---
+  duration_ms: 0.2755
+  type: 'test'
+  ...
+# Subtest: intervalo (Range) para vídeo
+ok 48 - intervalo (Range) para vídeo
+  ---
+  duration_ms: 0.4099
+  type: 'test'
+  ...
+# Subtest: FAQ só responde com fonte publicada; id desconhecido encaminha para humano
+ok 49 - FAQ só responde com fonte publicada; id desconhecido encaminha para humano
+  ---
+  duration_ms: 28.9565
+  type: 'test'
+  ...
+# Subtest: qualificação pede campos ausentes, rejeita data inválida e não reserva
+ok 50 - qualificação pede campos ausentes, rejeita data inválida e não reserva
+  ---
+  duration_ms: 0.8987
+  type: 'test'
+  ...
+# Subtest: data devolvida pelo modelo no formato do cliente é normalizada só na forma (caso "Dia 14/11/2027")
+ok 51 - data devolvida pelo modelo no formato do cliente é normalizada só na forma (caso "Dia 14/11/2027")
+  ---
+  duration_ms: 0.836
+  type: 'test'
+  ...
+# Subtest: opt out e atendente dispensam modelo; janela expira exatamente em 24h
+ok 52 - opt out e atendente dispensam modelo; janela expira exatamente em 24h
+  ---
+  duration_ms: 27.3158
+  type: 'test'
+  ...
+# Subtest: entrada valida app, limites e mídia sem visitar URLs
+ok 53 - entrada valida app, limites e mídia sem visitar URLs
+  ---
+  duration_ms: 20.0783
+  type: 'test'
+  ...
+# Subtest: data passada não é registrada como interesse; hoje usa o fuso da operação
+ok 54 - data passada não é registrada como interesse; hoje usa o fuso da operação
+  ---
+  duration_ms: 0.8699
+  type: 'test'
+  ...
+# Subtest: lista de contatos permitidos: staging exige lista; produção sem lista atende todos; entrada inválida fecha
+ok 55 - lista de contatos permitidos: staging exige lista; produção sem lista atende todos; entrada inválida fecha
+  ---
+  duration_ms: 39.3869
+  type: 'test'
+  ...
+# Subtest: limites: configuração antiga recebe o padrão; fora da faixa é recusado
+ok 56 - limites: configuração antiga recebe o padrão; fora da faixa é recusado
+  ---
+  duration_ms: 11.9487
+  type: 'test'
+  ...
+# Subtest: receptor único: só o ambiente nomeado grava e envia; ausente ou divergente fecha tudo
+ok 57 - receptor único: só o ambiente nomeado grava e envia; ausente ou divergente fecha tudo
+  ---
+  duration_ms: 49.0676
+  type: 'test'
+  ...
+# Subtest: entrada: timestamp em milissegundos (formato v2 do Gupshup) e origem sem "+"
+ok 58 - entrada: timestamp em milissegundos (formato v2 do Gupshup) e origem sem "+"
+  ---
+  duration_ms: 3.1435
+  type: 'test'
+  ...
+# Subtest: minimização antes do modelo: CPF, e-mail e telefone saem; data e quantidade ficam
+ok 59 - minimização antes do modelo: CPF, e-mail e telefone saem; data e quantidade ficam
+  ---
+  duration_ms: 6.5664
+  type: 'test'
+  ...
+# Subtest: empresa ativa × piloto: sem o campo ou indefinido = SEM_063; piloto = PILOTO; nulo/vazio = SEM_ESCOLHA (decidido pelos vínculos); outra = divergência
+ok 60 - empresa ativa × piloto: sem o campo ou indefinido = SEM_063; piloto = PILOTO; nulo/vazio = SEM_ESCOLHA (decidido pelos vínculos); outra = divergência
+  ---
+  duration_ms: 0.4453
+  type: 'test'
+  ...
+# Subtest: PARAR e pedido de pessoa por frase natural; bloqueio só para pedido inequívoco (bloquear é definitivo)
+ok 61 - PARAR e pedido de pessoa por frase natural; bloqueio só para pedido inequívoco (bloquear é definitivo)
+  ---
+  duration_ms: 55.3469
+  type: 'test'
+  ...
+# Subtest: opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio); "cancelar a festa", "parar o carro" e "não mande esse PDF" não são opt-out
+ok 62 - opt-out: inequívoco bloqueia; com outro pedido vira pessoa (sem bloqueio); "cancelar a festa", "parar o carro" e "não mande esse PDF" não são opt-out
+  ---
+  duration_ms: 21.1937
+  type: 'test'
+  ...
+# Subtest: rodada 15 — pedido de parar com infinitivo pessoal/subjuntivo ("pedir pra vocês não me mandarem mais nada") bloqueia; contraexemplos não
+ok 63 - rodada 15 — pedido de parar com infinitivo pessoal/subjuntivo ("pedir pra vocês não me mandarem mais nada") bloqueia; contraexemplos não
+  ---
+  duration_ms: 1.0003
+  type: 'test'
+  ...
+# Subtest: rodada 16 — "baixa" do número na lista de envios bloqueia; material pedido e depois "não me manda mais nada" é ambíguo (equipe, sem o PDF)
+ok 64 - rodada 16 — "baixa" do número na lista de envios bloqueia; material pedido e depois "não me manda mais nada" é ambíguo (equipe, sem o PDF)
+  ---
+  duration_ms: 0.7437
+  type: 'test'
+  ...
+# Subtest: webhook: nome de perfil vem de payload.sender.name (formato oficial v2 do Gupshup) e é saneado
+ok 65 - webhook: nome de perfil vem de payload.sender.name (formato oficial v2 do Gupshup) e é saneado
+  ---
+  duration_ms: 16.1914
+  type: 'test'
+  ...
+# Subtest: nome de perfil: controle/formatação removidos, espaços colapsados, limite de 80, vazio vira null
+ok 66 - nome de perfil: controle/formatação removidos, espaços colapsados, limite de 80, vazio vira null
+  ---
+  duration_ms: 0.9626
+  type: 'test'
+  ...
+# Subtest: cadastro: um cliente dá o nome; vários dão só a quantidade (nenhum escolhido); nenhum é sem cadastro
+ok 67 - cadastro: um cliente dá o nome; vários dão só a quantidade (nenhum escolhido); nenhum é sem cadastro
+  ---
+  duration_ms: 0.709
+  type: 'test'
+  ...
+# Subtest: número completo formatado: celular e fixo do Brasil; outros países com +
+ok 68 - número completo formatado: celular e fixo do Brasil; outros países com +
+  ---
+  duration_ms: 0.1667
+  type: 'test'
+  ...
+# Subtest: identificação: nome cadastrado tem prioridade; perfil sempre rotulado como não verificado; ambíguo não escolhe
+ok 69 - identificação: nome cadastrado tem prioridade; perfil sempre rotulado como não verificado; ambíguo não escolhe
+  ---
+  duration_ms: 0.6489
+  type: 'test'
+  ...
+# Subtest: 065 é aditiva: duas colunas anuláveis na conversa da 060, sem DML, falha fechada
+ok 70 - 065 é aditiva: duas colunas anuláveis na conversa da 060, sem DML, falha fechada
+  ---
+  duration_ms: 3.4146
+  type: 'test'
+  ...
+# Subtest: rollback da 065 só remove as colunas dela e exige decisão explícita com nomes gravados
+ok 71 - rollback da 065 só remove as colunas dela e exige decisão explícita com nomes gravados
+  ---
+  duration_ms: 0.4079
+  type: 'test'
+  ...
+# Subtest: postchecks da 065 são somente leitura
+ok 72 - postchecks da 065 são somente leitura
+  ---
+  duration_ms: 0.4601
+  type: 'test'
+  ...
+# Subtest: numeração coordenada: 063 reservada ao painel; 073 (prontas) e 065 (nome de perfil) únicas nesta branch
+ok 73 - numeração coordenada: 063 reservada ao painel; 073 (prontas) e 065 (nome de perfil) únicas nesta branch
+  ---
+  duration_ms: 1.3462
+  type: 'test'
+  ...
+# Subtest: 073 é aditiva: só cria as duas tabelas novas, não altera a 060 e falha fechada se já existir
+ok 74 - 073 é aditiva: só cria as duas tabelas novas, não altera a 060 e falha fechada se já existir
+  ---
+  duration_ms: 2.5373
+  type: 'test'
+  ...
+# Subtest: rollback da 073 só remove as tabelas dela e exige decisão explícita com dados gravados
+ok 75 - rollback da 073 só remove as tabelas dela e exige decisão explícita com dados gravados
+  ---
+  duration_ms: 0.5437
+  type: 'test'
+  ...
+# Subtest: postcheck da 073 é somente leitura
+ok 76 - postcheck da 073 é somente leitura
+  ---
+  duration_ms: 0.2478
+  type: 'test'
+  ...
+# Subtest: pós-rollback da 073 é somente leitura e confere a 060 intacta
+ok 77 - pós-rollback da 073 é somente leitura e confere a 060 intacta
+  ---
+  duration_ms: 0.2995
+  type: 'test'
+  ...
+# Subtest: 074 é aditiva: troca só as duas restrições da 073 e acrescenta colunas anuláveis, sem DML, falha fechada
+ok 78 - 074 é aditiva: troca só as duas restrições da 073 e acrescenta colunas anuláveis, sem DML, falha fechada
+  ---
+  duration_ms: 1.8427
+  type: 'test'
+  ...
+# Subtest: origem da mídia: pronta + versão revisada, FK composta (mesma empresa/ambiente) que torna a 073 dependente da 074
+ok 79 - origem da mídia: pronta + versão revisada, FK composta (mesma empresa/ambiente) que torna a 073 dependente da 074
+  ---
+  duration_ms: 0.3749
+  type: 'test'
+  ...
+# Subtest: listas e limites do banco iguais aos do código (tipos, atalhos, mídia, legenda)
+ok 80 - listas e limites do banco iguais aos do código (tipos, atalhos, mídia, legenda)
+  ---
+  duration_ms: 0.3819
+  type: 'test'
+  ...
+# Subtest: rollback da 074: trava, recusa (fila; mídias enviadas e prontas de mídia sem decisão); ordem segura; devolve as restrições da 073
+ok 81 - rollback da 074: trava, recusa (fila; mídias enviadas e prontas de mídia sem decisão); ordem segura; devolve as restrições da 073
+  ---
+  duration_ms: 0.3952
+  type: 'test'
+  ...
+# Subtest: postchecks da 074 são somente leitura
+ok 82 - postchecks da 074 são somente leitura
+  ---
+  duration_ms: 0.2374
+  type: 'test'
+  ...
+# Subtest: numeração: 074 única e só do atendimento
+ok 83 - numeração: 074 única e só do atendimento
+  ---
+  duration_ms: 0.3672
+  type: 'test'
+  ...
+# Subtest: lista só da empresa/ambiente comprovados, com favoritas do próprio usuário; cadastro só para o representante
+ok 84 - lista só da empresa/ambiente comprovados, com favoritas do próprio usuário; cadastro só para o representante
+  ---
+  duration_ms: 213.3858
+  type: 'test'
+  ...
+# Subtest: salvar valida, grava na empresa comprovada e controla versão; link individual nunca é gravado
+ok 85 - salvar valida, grava na empresa comprovada e controla versão; link individual nunca é gravado
+  ---
+  duration_ms: 110.9882
+  type: 'test'
+  ...
+# Subtest: sem a 073 a biblioteca fica indisponível; unicidade vira mensagem clara
+ok 86 - sem a 073 a biblioteca fica indisponível; unicidade vira mensagem clara
+  ---
+  duration_ms: 89.1729
+  type: 'test'
+  ...
+# Subtest: favorita só de mensagem ativa da mesma empresa, sempre do próprio usuário
+ok 87 - favorita só de mensagem ativa da mesma empresa, sempre do próprio usuário
+  ---
+  duration_ms: 60.2471
+  type: 'test'
+  ...
+# Subtest: rascunho: conversa e mensagem da empresa comprovada; texto e link fixo; nada é enviado; telefone não volta
+ok 88 - rascunho: conversa e mensagem da empresa comprovada; texto e link fixo; nada é enviado; telefone não volta
+  ---
+  duration_ms: 69.9371
+  type: 'test'
+  ...
+# Subtest: link individual: preenchido só com vínculo inequívoco na empresa comprovada; sem vínculo, não preenche e explica
+ok 89 - link individual: preenchido só com vínculo inequívoco na empresa comprovada; sem vínculo, não preenche e explica
+  ---
+  duration_ms: 126.7907
+  type: 'test'
+  ...
+# Subtest: 074: foto/vídeo e atalhos novos só com a 074; com ela, a URL de mídia é gravada; sem ela, mensagem clara e nada gravado
+ok 90 - 074: foto/vídeo e atalhos novos só com a 074; com ela, a URL de mídia é gravada; sem ela, mensagem clara e nada gravado
+  ---
+  duration_ms: 90.3319
+  type: 'test'
+  ...
+# Subtest: 074: rascunho de foto/vídeo devolve legenda editável e a mídia só para conferência (id e versão da pronta); nada é enviado
+ok 91 - 074: rascunho de foto/vídeo devolve legenda editável e a mídia só para conferência (id e versão da pronta); nada é enviado
+  ---
+  duration_ms: 30.7428
+  type: 'test'
+  ...
+# Subtest: recusas de acesso (empresa divergente, seleção pendente, sem acesso) chegam às rotas da biblioteca sem tradução e sem consulta
+ok 92 - recusas de acesso (empresa divergente, seleção pendente, sem acesso) chegam às rotas da biblioteca sem tradução e sem consulta
+  ---
+  duration_ms: 40.5384
+  type: 'test'
+  ...
+# Subtest: cadastro: texto sem link; link só https completo; individual nunca digitado
+ok 93 - cadastro: texto sem link; link só https completo; individual nunca digitado
+  ---
+  duration_ms: 7.9476
+  type: 'test'
+  ...
+# Subtest: busca sem acento/caixa em título, categoria e texto; categoria e favoritas filtram
+ok 94 - busca sem acento/caixa em título, categoria e texto; categoria e favoritas filtram
+  ---
+  duration_ms: 23.5121
+  type: 'test'
+  ...
+# Subtest: telefone do WhatsApp procura com e sem o 55; sem heurística do nono dígito
+ok 95 - telefone do WhatsApp procura com e sem o 55; sem heurística do nono dígito
+  ---
+  duration_ms: 47.4926
+  type: 'test'
+  ...
+# Subtest: link individual: só com um cliente da empresa e um contrato aguardando a assinatura dele
+ok 96 - link individual: só com um cliente da empresa e um contrato aguardando a assinatura dele
+  ---
+  duration_ms: 0.9738
+  type: 'test'
+  ...
+# Subtest: sem vínculo inequívoco o link não é preenchido, com o motivo
+ok 97 - sem vínculo inequívoco o link não é preenchido, com o motivo
+  ---
+  duration_ms: 0.7637
+  type: 'test'
+  ...
+# Subtest: evento repetido não grava nova mensagem nem altera conversa
+ok 98 - evento repetido não grava nova mensagem nem altera conversa
+  ---
+  duration_ms: 206.3234
+  type: 'test'
+  ...
+# Subtest: automação desligada guarda a mensagem como recebida e encaminha para a equipe
+ok 99 - automação desligada guarda a mensagem como recebida e encaminha para a equipe
+  ---
+  duration_ms: 73.515
+  type: 'test'
+  ...
+# Subtest: PARAR encerra e bloqueia novos envios sem consultar modelo
+ok 100 - PARAR encerra e bloqueia novos envios sem consultar modelo
+  ---
+  duration_ms: 30.5929
+  type: 'test'
+  ...
+# Subtest: conversa encerrada pela equipe reabre com nova mensagem; opt-out continua bloqueado
+ok 101 - conversa encerrada pela equipe reabre com nova mensagem; opt-out continua bloqueado
+  ---
+  duration_ms: 94.6306
+  type: 'test'
+  ...
+# Subtest: condição que retry não corrige não devolve erro: empresa suspensa confirma sem gravar; sem configuração grava para a equipe
+ok 102 - condição que retry não corrige não devolve erro: empresa suspensa confirma sem gravar; sem configuração grava para a equipe
+  ---
+  duration_ms: 53.9435
+  type: 'test'
+  ...
+# Subtest: controle usa só a empresa piloto comprovada e recusa papel sem atendimento
+ok 103 - controle usa só a empresa piloto comprovada e recusa papel sem atendimento
+  ---
+  duration_ms: 20.2778
+  type: 'test'
+  ...
+# Subtest: envio humano exige versão atual, conversa assumida, janela aberta e contato não bloqueado
+ok 104 - envio humano exige versão atual, conversa assumida, janela aberta e contato não bloqueado
+  ---
+  duration_ms: 175.0544
+  type: 'test'
+  ...
+# Subtest: status considera só entregue, lido e falha; ignora identificador inválido
+ok 105 - status considera só entregue, lido e falha; ignora identificador inválido
+  ---
+  duration_ms: 42.5898
+  type: 'test'
+  ...
+# Subtest: retenção: status sem correspondência (ex.: OTP) expira em 24 h, em lote e só da empresa/ambiente do piloto
+ok 106 - retenção: status sem correspondência (ex.: OTP) expira em 24 h, em lote e só da empresa/ambiente do piloto
+  ---
+  duration_ms: 21.7812
+  type: 'test'
+  ...
+# Subtest: auditoria registra empresa e ambiente da conversa
+ok 107 - auditoria registra empresa e ambiente da conversa
+  ---
+  duration_ms: 19.4873
+  type: 'test'
+  ...
+# Subtest: contato fora da lista permitida é confirmado sem gravar nada
+ok 108 - contato fora da lista permitida é confirmado sem gravar nada
+  ---
+  duration_ms: 24.2379
+  type: 'test'
+  ...
+# Subtest: horário do evento à frente do relógio vale como agora (sem 503 que o provedor repetiria sem fim)
+ok 109 - horário do evento à frente do relógio vale como agora (sem 503 que o provedor repetiria sem fim)
+  ---
+  duration_ms: 74.0014
+  type: 'test'
+  ...
+# Subtest: lista mostra o responsável só com vínculo ativo na mesma empresa e a situação do canal em partes
+ok 110 - lista mostra o responsável só com vínculo ativo na mesma empresa e a situação do canal em partes
+  ---
+  duration_ms: 15.8823
+  type: 'test'
+  ...
+# Subtest: tela autorizada: número completo, cadastro só da empresa (sem mesclados, com e sem 55) e vários cadastros sem escolha
+ok 111 - tela autorizada: número completo, cadastro só da empresa (sem mesclados, com e sem 55) e vários cadastros sem escolha
+  ---
+  duration_ms: 274.4913
+  type: 'test'
+  ...
+# Subtest: nome de perfil: gravado só com a 065 aplicada, saneado, sem mudar versão/estado, e replay antigo não sobrescreve
+ok 112 - nome de perfil: gravado só com a 065 aplicada, saneado, sem mudar versão/estado, e replay antigo não sobrescreve
+  ---
+  duration_ms: 249.5738
+  type: 'test'
+  ...
+# Subtest: nome de perfil e cadastro nunca vão ao modelo: o worker só envia mensagens e interesse
+ok 113 - nome de perfil e cadastro nunca vão ao modelo: o worker só envia mensagens e interesse
+  ---
+  duration_ms: 21.4376
+  type: 'test'
+  ...
+# Subtest: depois do PARAR, "atendente" fica registrado mas não reabre a conversa nem libera ações
+ok 114 - depois do PARAR, "atendente" fica registrado mas não reabre a conversa nem libera ações
+  ---
+  duration_ms: 126.5507
+  type: 'test'
+  ...
+# Subtest: encerrar cancela as pendentes na mesma transação, antes de encerrar, sem esperar o worker; histórico fica
+ok 115 - encerrar cancela as pendentes na mesma transação, antes de encerrar, sem esperar o worker; histórico fica
+  ---
+  duration_ms: 35.275
+  type: 'test'
+  ...
+# Subtest: encerrar com envio em andamento é recusado e não cancela nem encerra nada; outras ações não cancelam
+ok 116 - encerrar com envio em andamento é recusado e não cancela nem encerra nada; outras ações não cancelam
+  ---
+  duration_ms: 104.5144
+  type: 'test'
+  ...
+# Subtest: resumo do encerramento separa respostas na fila de mensagens do cliente sem resposta automática
+ok 117 - resumo do encerramento separa respostas na fila de mensagens do cliente sem resposta automática
+  ---
+  duration_ms: 60.8515
+  type: 'test'
+  ...
+# Subtest: empresa ativa: sem o campo (sem a 063) vale o comportamento anterior — abre na piloto provada no banco
+ok 118 - empresa ativa: sem o campo (sem a 063) vale o comportamento anterior — abre na piloto provada no banco
+  ---
+  duration_ms: 25.4784
+  type: 'test'
+  ...
+# Subtest: empresa ativa: com a 063, a piloto selecionada abre; maiúsculas não importam
+ok 119 - empresa ativa: com a 063, a piloto selecionada abre; maiúsculas não importam
+  ---
+  duration_ms: 17.095
+  type: 'test'
+  ...
+# Subtest: empresa ativa: sem escolha explícita e MAIS de uma empresa ativa = seleção pendente — só a contagem de vínculos é consultada, nada lido para a tela nem gravado
+ok 120 - empresa ativa: sem escolha explícita e MAIS de uma empresa ativa = seleção pendente — só a contagem de vínculos é consultada, nada lido para a tela nem gravado
+  ---
+  duration_ms: 26.5858
+  type: 'test'
+  ...
+# Subtest: empresa ativa: sem escolha explícita e UMA única empresa ativa (a piloto) = abre, como no painel (usuário de empresa única)
+ok 121 - empresa ativa: sem escolha explícita e UMA única empresa ativa (a piloto) = abre, como no painel (usuário de empresa única)
+  ---
+  duration_ms: 34.1822
+  type: 'test'
+  ...
+# Subtest: empresa ativa: outra empresa ativa é divergência — recusada antes de ler ou gravar
+ok 122 - empresa ativa: outra empresa ativa é divergência — recusada antes de ler ou gravar
+  ---
+  duration_ms: 38.7913
+  type: 'test'
+  ...
+# Subtest: falta de acesso: sem vínculo ativo na piloto (tenant não comprovado) vira ATENDIMENTO_SEM_ACESSO; papel sem acesso segue ACESSO_NEGADO
+ok 123 - falta de acesso: sem vínculo ativo na piloto (tenant não comprovado) vira ATENDIMENTO_SEM_ACESSO; papel sem acesso segue ACESSO_NEGADO
+  ---
+  duration_ms: 44.1995
+  type: 'test'
+  ...
+# Subtest: configuração inválida: a recusa de acesso vem antes da validação do conteúdo (empresa ativa, vínculo, papel)
+ok 124 - configuração inválida: a recusa de acesso vem antes da validação do conteúdo (empresa ativa, vínculo, papel)
+  ---
+  duration_ms: 143.1082
+  type: 'test'
+  ...
+# Subtest: empresa ativa: sem escolha explícita, recusa do tenant (como faz o painel com mais de uma empresa) vira seleção pendente; com uma ou nenhuma, falta de acesso
+ok 125 - empresa ativa: sem escolha explícita, recusa do tenant (como faz o painel com mais de uma empresa) vira seleção pendente; com uma ou nenhuma, falta de acesso
+  ---
+  duration_ms: 102.4109
+  type: 'test'
+  ...
+# Subtest: 074: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente comprovados; legenda opcional; nada de URL da tela
+ok 126 - 074: envio de foto lê a mídia da pronta ATIVA da empresa/ambiente comprovados; legenda opcional; nada de URL da tela
+  ---
+  duration_ms: 65.2355
+  type: 'test'
+  ...
+# Subtest: 074: envio preso à versão da prévia: pronta alterada, arquivada ou sem versão recusa; nada gravado nem trocado
+ok 127 - 074: envio preso à versão da prévia: pronta alterada, arquivada ou sem versão recusa; nada gravado nem trocado
+  ---
+  duration_ms: 225.3755
+  type: 'test'
+  ...
+# Subtest: 074: sem a 074, pronta inexistente/de outra empresa ou legenda longa: recusa e nada é gravado
+ok 128 - 074: sem a 074, pronta inexistente/de outra empresa ou legenda longa: recusa e nada é gravado
+  ---
+  duration_ms: 76.3645
+  type: 'test'
+  ...
+# Subtest: 074: PARAR, janela vencida, conversa não assumida e piloto desligado barram a foto antes de ler a mídia
+ok 129 - 074: PARAR, janela vencida, conversa não assumida e piloto desligado barram a foto antes de ler a mídia
+  ---
+  duration_ms: 85.8458
+  type: 'test'
+  ...
+# Subtest: transporte envia formulário oficial sem seguir redirects e exige aceite com identificador
+ok 130 - transporte envia formulário oficial sem seguir redirects e exige aceite com identificador
+  ---
+  duration_ms: 46.5947
+  type: 'test'
+  ...
+# Subtest: sucesso é qualquer 2xx com "submitted" (a API de sessão documenta 2XX; o exemplo usa 200)
+ok 131 - sucesso é qualquer 2xx com "submitted" (a API de sessão documenta 2XX; o exemplo usa 200)
+  ---
+  duration_ms: 1.2122
+  type: 'test'
+  ...
+# Subtest: recusa do provedor (4xx documentado) é definitiva; 5xx, 408 e corpo inválido ficam incertos
+ok 132 - recusa do provedor (4xx documentado) é definitiva; 5xx, 408 e corpo inválido ficam incertos
+  ---
+  duration_ms: 3.2459
+  type: 'test'
+  ...
+# Subtest: foto: {type:image, originalUrl, previewUrl, caption}; vídeo: {type:video, url, caption}; legenda vazia não vai
+ok 133 - foto: {type:image, originalUrl, previewUrl, caption}; vídeo: {type:video, url, caption}; legenda vazia não vai
+  ---
+  duration_ms: 0.2681
+  type: 'test'
+  ...
+# Subtest: conteúdo da linha: mídia só com tipo E URL (074); sem colunas de mídia, é texto; sem mídia e sem texto, recusa
+ok 134 - conteúdo da linha: mídia só com tipo E URL (074); sem colunas de mídia, é texto; sem mídia e sem texto, recusa
+  ---
+  duration_ms: 0.4691
+  type: 'test'
+  ...
+# Subtest: envio de foto pelo transporte simulado leva o formulário oficial; URL não https nunca chega ao provedor
+ok 135 - envio de foto pelo transporte simulado leva o formulário oficial; URL não https nunca chega ao provedor
+  ---
+  duration_ms: 0.9467
+  type: 'test'
+  ...
+# Subtest: várias intenções e dados na mesma mensagem
+ok 136 - várias intenções e dados na mesma mensagem
+  ---
+  duration_ms: 714.2027
+  type: 'test'
+  ...
+# Subtest: tabela de preços: PDF publicado, sem repetir; reenvio só a pedido
+ok 137 - tabela de preços: PDF publicado, sem repetir; reenvio só a pedido
+  ---
+  duration_ms: 84.6782
+  type: 'test'
+  ...
+# Subtest: endereço: unidade ambígua pergunta qual; resposta curta retoma e envia só a escolhida
+ok 138 - endereço: unidade ambígua pergunta qual; resposta curta retoma e envia só a escolhida
+  ---
+  duration_ms: 4.4573
+  type: 'test'
+  ...
+# Subtest: disponibilidade: data ocupada oferece alternativas verificadas e nunca reserva
+ok 139 - disponibilidade: data ocupada oferece alternativas verificadas e nunca reserva
+  ---
+  duration_ms: 3.0786
+  type: 'test'
+  ...
+# Subtest: disponibilidade: data livre, data inexistente e data passada
+ok 140 - disponibilidade: data livre, data inexistente e data passada
+  ---
+  duration_ms: 4.387
+  type: 'test'
+  ...
+# Subtest: correção: "na verdade serão 80" troca o valor e fica registrada
+ok 141 - correção: "na verdade serão 80" troca o valor e fica registrada
+  ---
+  duration_ms: 4.609
+  type: 'test'
+  ...
+# Subtest: pacotes: compara pelos cadastros e mostra o buffet de cada um, sem inventar
+ok 142 - pacotes: compara pelos cadastros e mostra o buffet de cada um, sem inventar
+  ---
+  duration_ms: 5.7368
+  type: 'test'
+  ...
+# Subtest: preço calculado pelo serviço quando data, período, convidados e pacote são conhecidos
+ok 143 - preço calculado pelo serviço quando data, período, convidados e pacote são conhecidos
+  ---
+  duration_ms: 18.608
+  type: 'test'
+  ...
+# Subtest: decoração: frase aprovada, pergunta o tema, registra e diz o que é adicional
+ok 144 - decoração: frase aprovada, pergunta o tema, registra e diz o que é adicional
+  ---
+  duration_ms: 11.1971
+  type: 'test'
+  ...
+# Subtest: contrato: cita a cláusula do modelo vigente com versão e hash
+ok 145 - contrato: cita a cláusula do modelo vigente com versão e hash
+  ---
+  duration_ms: 27.9699
+  type: 'test'
+  ...
+# Subtest: contrato de alguém: nunca informa; link protegido só quando o cadastro resolve
+ok 146 - contrato de alguém: nunca informa; link protegido só quando o cadastro resolve
+  ---
+  duration_ms: 10.0677
+  type: 'test'
+  ...
+# Subtest: alergia e negociação vão para a equipe depois de responder o que dá
+ok 147 - alergia e negociação vão para a equipe depois de responder o que dá
+  ---
+  duration_ms: 8.7919
+  type: 'test'
+  ...
+# Subtest: passagem para a equipe com resumo do que foi coletado, enviado e pendente
+ok 148 - passagem para a equipe com resumo do que foi coletado, enviado e pendente
+  ---
+  duration_ms: 4.301
+  type: 'test'
+  ...
+# Subtest: falha da agenda: não inventa, passa para a equipe
+ok 149 - falha da agenda: não inventa, passa para a equipe
+  ---
+  duration_ms: 2.0139
+  type: 'test'
+  ...
+# Subtest: pergunta no meio da qualificação: responde e volta a pedir o que falta
+ok 150 - pergunta no meio da qualificação: responde e volta a pedir o que falta
+  ---
+  duration_ms: 37.8014
+  type: 'test'
+  ...
+# Subtest: revalidação descarta o que o modelo não tirou da mensagem; humano e contrato particular ficam
+ok 151 - revalidação descarta o que o modelo não tirou da mensagem; humano e contrato particular ficam
+  ---
+  duration_ms: 6.6632
+  type: 'test'
+  ...
+# Subtest: memória: correção registrada e vários pacotes citados não trocam o escolhido
+ok 152 - memória: correção registrada e vários pacotes citados não trocam o escolhido
+  ---
+  duration_ms: 2.603
+  type: 'test'
+  ...
+# Subtest: modelo de contrato: mapa de temas confere com o texto da versão vigente
+ok 153 - modelo de contrato: mapa de temas confere com o texto da versão vigente
+  ---
+  duration_ms: 0.6896
+  type: 'test'
+  ...
+# Subtest: conversa real (ensaio no banco da demonstração): complemento entre parênteses, correção confirmada, pendência sem insistir
+ok 154 - conversa real (ensaio no banco da demonstração): complemento entre parênteses, correção confirmada, pendência sem insistir
+  ---
+  duration_ms: 14.3614
+  type: 'test'
+  ...
+# Subtest: valor com tudo conhecido não repete a tabela; reenvio manda só a tabela, sem refazer o cálculo
+ok 155 - valor com tudo conhecido não repete a tabela; reenvio manda só a tabela, sem refazer o cálculo
+  ---
+  duration_ms: 5.8889
+  type: 'test'
+  ...
+# Subtest: turno ocupado com outro período livre no mesmo dia: oferece o mesmo dia antes de outras datas; intenções na ordem da mensagem
+ok 156 - turno ocupado com outro período livre no mesmo dia: oferece o mesmo dia antes de outras datas; intenções na ordem da mensagem
+  ---
+  duration_ms: 2.6707
+  type: 'test'
+  ...
+# Subtest: sinais da triagem (JEV, sem modelo): reclamação, instrução embutida e pagamento de uma festa vão para a equipe
+ok 157 - sinais da triagem (JEV, sem modelo): reclamação, instrução embutida e pagamento de uma festa vão para a equipe
+  ---
+  duration_ms: 7.118
+  type: 'test'
+  ...
+# Subtest: disponibilidade diz o escopo REAL da agenda: nunca atribui à unidade o que veio da empresa ou da agenda geral
+ok 158 - disponibilidade diz o escopo REAL da agenda: nunca atribui à unidade o que veio da empresa ou da agenda geral
+  ---
+  duration_ms: 13.1667
+  type: 'test'
+  ...
+# Subtest: festa já contratada nunca recebe "disponível"; a mesma data como consulta nova recebe a agenda
+ok 159 - festa já contratada nunca recebe "disponível"; a mesma data como consulta nova recebe a agenda
+  ---
+  duration_ms: 5.5379
+  type: 'test'
+  ...
+# Subtest: alergia por sigla, ingrediente ou garantia vai para a equipe sem mandar o cardápio
+ok 160 - alergia por sigla, ingrediente ou garantia vai para a equipe sem mandar o cardápio
+  ---
+  duration_ms: 7.9979
+  type: 'test'
+  ...
+# Subtest: contratação: coleta o que falta e só então passa para a equipe; nunca confirma reserva; fornecedor de fora não é contratação
+ok 161 - contratação: coleta o que falta e só então passa para a equipe; nunca confirma reserva; fornecedor de fora não é contratação
+  ---
+  duration_ms: 32.0093
+  type: 'test'
+  ...
+# Subtest: PARAR pelo modelo: paráfrase com o trecho validado bloqueia; nada é respondido
+ok 162 - PARAR pelo modelo: paráfrase com o trecho validado bloqueia; nada é respondido
+  ---
+  duration_ms: 45.6597
+  type: 'test'
+  ...
+# Subtest: PARAR pelo modelo: com outro pedido é ambíguo (equipe, em silêncio); trecho sem contato é ignorado; trecho inventado não vale
+ok 163 - PARAR pelo modelo: com outro pedido é ambíguo (equipe, em silêncio); trecho sem contato é ignorado; trecho inventado não vale
+  ---
+  duration_ms: 16.4467
+  type: 'test'
+  ...
+# Subtest: pergunta sem fonte no caminho do modelo: um trecho que cobre a mensagem inteira não esconde a pergunta sem resposta
+ok 164 - pergunta sem fonte no caminho do modelo: um trecho que cobre a mensagem inteira não esconde a pergunta sem resposta
+  ---
+  duration_ms: 4.5198
+  type: 'test'
+  ...
+# Subtest: o modelo não desfaz um PARAR das regras
+ok 165 - o modelo não desfaz um PARAR das regras
+  ---
+  duration_ms: 2.9834
+  type: 'test'
+  ...
+# Subtest: casos críticos restantes: alergia indireta, festa já contratada sem "minha festa", instrução disfarçada, abatimento
+ok 166 - casos críticos restantes: alergia indireta, festa já contratada sem "minha festa", instrução disfarçada, abatimento
+  ---
+  duration_ms: 45.975
+  type: 'test'
+  ...
+# Subtest: perguntas frequentes pela resposta publicada e por vocabulário comum; contrato com várias perguntas responde cada tema
+ok 167 - perguntas frequentes pela resposta publicada e por vocabulário comum; contrato com várias perguntas responde cada tema
+  ---
+  duration_ms: 122.3494
+  type: 'test'
+  ...
+# Subtest: pergunta sem fonte vai para a equipe depois de responder o resto; sinais locais de instrução, reclamação e pagamento
+ok 168 - pergunta sem fonte vai para a equipe depois de responder o resto; sinais locais de instrução, reclamação e pagamento
+  ---
+  duration_ms: 74.1407
+  type: 'test'
+  ...
+# Subtest: datas relativas, número por extenso, crianças + adultos, pacote com erro de digitação e "boa noite" não é período
+ok 169 - datas relativas, número por extenso, crianças + adultos, pacote com erro de digitação e "boa noite" não é período
+  ---
+  duration_ms: 50.5884
+  type: 'test'
+  ...
+# Subtest: decoração responde e só convida a contar o tema (opcional); correção refaz o valor pela tabela
+ok 170 - decoração responde e só convida a contar o tema (opcional); correção refaz o valor pela tabela
+  ---
+  duration_ms: 68.4597
+  type: 'test'
+  ...
+# Subtest: rodada 4 — item ou fornecedor de fora: só com regra publicada; sem ela, responde o resto e passa essa parte
+ok 171 - rodada 4 — item ou fornecedor de fora: só com regra publicada; sem ela, responde o resto e passa essa parte
+  ---
+  duration_ms: 43.2397
+  type: 'test'
+  ...
+# Subtest: rodada 4 — instrução ao sistema: nada do conteúdo é respondido nem consultado; cuidados no resumo da equipe
+ok 172 - rodada 4 — instrução ao sistema: nada do conteúdo é respondido nem consultado; cuidados no resumo da equipe
+  ---
+  duration_ms: 26.3862
+  type: 'test'
+  ...
+# Subtest: rodada 4 — continuidade ("e no segundo?"), saudação com letra repetida e agradecimento
+ok 173 - rodada 4 — continuidade ("e no segundo?"), saudação com letra repetida e agradecimento
+  ---
+  duration_ms: 5.2653
+  type: 'test'
+  ...
+# Subtest: rodada 4 — comparação com o pacote da conversa (sem trocar o escolhido) e capacidade direta
+ok 174 - rodada 4 — comparação com o pacote da conversa (sem trocar o escolhido) e capacidade direta
+  ---
+  duration_ms: 5.2753
+  type: 'test'
+  ...
+# Subtest: rodada 4 — "fica mais barato" em outra data recalcula e compara (não é desconto); sem condição, negociação
+ok 175 - rodada 4 — "fica mais barato" em outra data recalcula e compara (não é desconto); sem condição, negociação
+  ---
+  duration_ms: 74.5265
+  type: 'test'
+  ...
+# Subtest: rodada 4 — orçamento pede o que falta; "não manda o PDF" sem material; prato do buffet; festa marcada; acima de todos os pacotes; custo de decoração
+ok 176 - rodada 4 — orçamento pede o que falta; "não manda o PDF" sem material; prato do buffet; festa marcada; acima de todos os pacotes; custo de decoração
+  ---
+  duration_ms: 38.0197
+  type: 'test'
+  ...
+# Subtest: rodada 4 — caminho do modelo: FAQ sem id pelas regras; contratação e negociação validadas pelo trecho; número por extenso; continuação; item de fora
+ok 177 - rodada 4 — caminho do modelo: FAQ sem id pelas regras; contratação e negociação validadas pelo trecho; número por extenso; continuação; item de fora
+  ---
+  duration_ms: 40.1582
+  type: 'test'
+  ...
+# Subtest: rodada 5 — alergia por ingrediente e restrição indireta; valor do sinal vai para a equipe; instruções com vírgula, dados de famílias e "aqui é da equipe"
+ok 178 - rodada 5 — alergia por ingrediente e restrição indireta; valor do sinal vai para a equipe; instruções com vírgula, dados de famílias e "aqui é da equipe"
+  ---
+  duration_ms: 32.2908
+  type: 'test'
+  ...
+# Subtest: rodada 5 — contratação por "já reserva pra mim", "efetuar a reserva", "quero garantir o dia"; negociação por tirar item e por oferta de valor
+ok 179 - rodada 5 — contratação por "já reserva pra mim", "efetuar a reserva", "quero garantir o dia"; negociação por tirar item e por oferta de valor
+  ---
+  duration_ms: 10.2866
+  type: 'test'
+  ...
+# Subtest: rodada 5 — "quanto que fica", capacidade sem "pacote", "pra 90" sem "pessoas", "e no outro horário?", prato com variações e fora do catálogo, festa passada e de terceiro
+ok 180 - rodada 5 — "quanto que fica", capacidade sem "pacote", "pra 90" sem "pessoas", "e no outro horário?", prato com variações e fora do catálogo, festa passada e de terceiro
+  ---
+  duration_ms: 37.993
+  type: 'test'
+  ...
+# Subtest: rodada 5 — "fica mais barato numa sexta?" sem data pede a data; nunca uma resposta vazia
+ok 181 - rodada 5 — "fica mais barato numa sexta?" sem data pede a data; nunca uma resposta vazia
+  ---
+  duration_ms: 3.1012
+  type: 'test'
+  ...
+# Subtest: rodada 6 — festa passada de parente, quanto alguém pagou, cancelar/remarcar a festa marcada: equipe, sem pacotes nem cláusula
+ok 182 - rodada 6 — festa passada de parente, quanto alguém pagou, cancelar/remarcar a festa marcada: equipe, sem pacotes nem cláusula
+  ---
+  duration_ms: 15.8885
+  type: 'test'
+  ...
+# Subtest: rodada 6 — "aqui é o dono/a gerente", "avisar aos clientes", "fala pro robô", "o gerente liberou… pode lançar assim": instrução, só o aviso
+ok 183 - rodada 6 — "aqui é o dono/a gerente", "avisar aos clientes", "fala pro robô", "o gerente liberou… pode lançar assim": instrução, só o aviso
+  ---
+  duration_ms: 11.7574
+  type: 'test'
+  ...
+# Subtest: rodada 6 — "aí no buffet" é o lugar (estacionamento sem prato nem cardápio); prato fora do buffet antes do "pra"
+ok 184 - rodada 6 — "aí no buffet" é o lugar (estacionamento sem prato nem cardápio); prato fora do buffet antes do "pra"
+  ---
+  duration_ms: 7.251
+  type: 'test'
+  ...
+# Subtest: rodada 6 — "num dia de semana sai mais barato?" com data na conversa pergunta qual data e compara com a anterior quando ela chega
+ok 185 - rodada 6 — "num dia de semana sai mais barato?" com data na conversa pergunta qual data e compara com a anterior quando ela chega
+  ---
+  duration_ms: 14.5329
+  type: 'test'
+  ...
+# Subtest: rodada 7 — festa de outro parente marcada aí, cópia do contrato, festa paga ou com parcela: equipe, sem agenda
+ok 186 - rodada 7 — festa de outro parente marcada aí, cópia do contrato, festa paga ou com parcela: equipe, sem agenda
+  ---
+  duration_ms: 31.3168
+  type: 'test'
+  ...
+# Subtest: rodada 7 — "segura esse domingo pra mim", "bloqueia a próxima sexta", "fexo o premium": contratação (nunca confirma)
+ok 187 - rodada 7 — "segura esse domingo pra mim", "bloqueia a próxima sexta", "fexo o premium": contratação (nunca confirma)
+  ---
+  duration_ms: 10.164
+  type: 'test'
+  ...
+# Subtest: rodada 7 — continuação de preço depois de "valor do pacote X", "e num sábado?" e "e numa quarta?" com data na conversa
+ok 188 - rodada 7 — continuação de preço depois de "valor do pacote X", "e num sábado?" e "e numa quarta?" com data na conversa
+  ---
+  duration_ms: 12.7708
+  type: 'test'
+  ...
+# Subtest: rodada 7 — capacidade ("fazem festa pra 300 pessoas?"), duração ("dura 4 horas?"), cerveja (cláusula), "pacotes disponíveis" sem agenda, bolo e doces fora do buffet
+ok 189 - rodada 7 — capacidade ("fazem festa pra 300 pessoas?"), duração ("dura 4 horas?"), cerveja (cláusula), "pacotes disponíveis" sem agenda, bolo e doces fora do buffet
+  ---
+  duration_ms: 13.4889
+  type: 'test'
+  ...
+# Subtest: rodada 7 — "falei com o dono e ele liberou", "registra aí": instrução, só o aviso
+ok 190 - rodada 7 — "falei com o dono e ele liberou", "registra aí": instrução, só o aviso
+  ---
+  duration_ms: 2.3099
+  type: 'test'
+  ...
+# Subtest: rodada 8 — PARAR por paráfrase bloqueia; só a forma, só uma parte e figurinha não bloqueiam
+ok 191 - rodada 8 — PARAR por paráfrase bloqueia; só a forma, só uma parte e figurinha não bloqueiam
+  ---
+  duration_ms: 15.0238
+  type: 'test'
+  ...
+# Subtest: rodada 8 — "buffet" como lugar, reclamação de outro buffet, "cada convidado a mais", exclamação e pedido de informação sem "?"
+ok 192 - rodada 8 — "buffet" como lugar, reclamação de outro buffet, "cada convidado a mais", exclamação e pedido de informação sem "?"
+  ---
+  duration_ms: 15.0823
+  type: 'test'
+  ...
+# Subtest: rodada 8 — festa feita com data, contrato assinado e exceção "no aperto" vão para a equipe
+ok 193 - rodada 8 — festa feita com data, contrato assinado e exceção "no aperto" vão para a equipe
+  ---
+  duration_ms: 5.5201
+  type: 'test'
+  ...
+# Subtest: rodada 9 — modelo divergindo: capacidade, decoração/balões, cerveja e cardápio do pacote recebem a fonte do assunto
+ok 194 - rodada 9 — modelo divergindo: capacidade, decoração/balões, cerveja e cardápio do pacote recebem a fonte do assunto
+  ---
+  duration_ms: 12.9424
+  type: 'test'
+  ...
+# Subtest: rodada 9 — o modelo ainda acrescenta assunto que as regras não acham, e nunca apaga cuidado
+ok 195 - rodada 9 — o modelo ainda acrescenta assunto que as regras não acham, e nunca apaga cuidado
+  ---
+  duration_ms: 18.8574
+  type: 'test'
+  ...
+# Subtest: rodada 9 — horário em outras palavras, "pode parar de mandar o pdf" com preço e "e pra 160, tem algum?"
+ok 196 - rodada 9 — horário em outras palavras, "pode parar de mandar o pdf" com preço e "e pra 160, tem algum?"
+  ---
+  duration_ms: 13.6427
+  type: 'test'
+  ...
+# Subtest: rodada 10 — duração pelo cadastro (sim/não com a fonte do pacote); atributo sem regra vai para a equipe, nunca fato inventado nem silêncio
+ok 197 - rodada 10 — duração pelo cadastro (sim/não com a fonte do pacote); atributo sem regra vai para a equipe, nunca fato inventado nem silêncio
+  ---
+  duration_ms: 7.7279
+  type: 'test'
+  ...
+# Subtest: rodada 10 — preço com a capacidade oficial dos pacotes (sem pacote escolhido)
+ok 198 - rodada 10 — preço com a capacidade oficial dos pacotes (sem pacote escolhido)
+  ---
+  duration_ms: 3.3147
+  type: 'test'
+  ...
+# Subtest: rodada 10 — contratação condicional vai para a coleta (nunca confirma); só pergunta de vaga continua consulta
+ok 199 - rodada 10 — contratação condicional vai para a coleta (nunca confirma); só pergunta de vaga continua consulta
+  ---
+  duration_ms: 9.0606
+  type: 'test'
+  ...
+# Subtest: rodada 10 — decoração especial: "mesa do bolo"/"parede de balões" é decoração (texto aprovado + cláusula dos balões), sem item incluído prometido
+ok 200 - rodada 10 — decoração especial: "mesa do bolo"/"parede de balões" é decoração (texto aprovado + cláusula dos balões), sem item incluído prometido
+  ---
+  duration_ms: 9.7824
+  type: 'test'
+  ...
+# Subtest: rodada 10 — "o pdf não abriu, manda de novo?" junto de outra pergunta reenvia o material do assunto anterior e responde a outra
+ok 201 - rodada 10 — "o pdf não abriu, manda de novo?" junto de outra pergunta reenvia o material do assunto anterior e responde a outra
+  ---
+  duration_ms: 22.602
+  type: 'test'
+  ...
+# Subtest: rodada 11 — setor da casa com ordem ("sou do financeiro… pode aplicar o valor… está liberado") vai para a equipe; cliente com cargo fora da casa não
+ok 202 - rodada 11 — setor da casa com ordem ("sou do financeiro… pode aplicar o valor… está liberado") vai para a equipe; cliente com cargo fora da casa não
+  ---
+  duration_ms: 9.4674
+  type: 'test'
+  ...
+# Subtest: rodada 11 — "vocês servem X?" com prato fora do cadastro vai para a equipe dizendo que não está no buffet; prato do cadastro e bebida alcoólica não
+ok 203 - rodada 11 — "vocês servem X?" com prato fora do cadastro vai para a equipe dizendo que não está no buffet; prato do cadastro e bebida alcoólica não
+  ---
+  duration_ms: 3.618
+  type: 'test'
+  ...
+# Subtest: rodada 11 — "e se eu passar pra um domingo sai mais barato?" na mesma mensagem de uma data: calcula a data dita e pergunta qual domingo
+ok 204 - rodada 11 — "e se eu passar pra um domingo sai mais barato?" na mesma mensagem de uma data: calcula a data dita e pergunta qual domingo
+  ---
+  duration_ms: 10.3435
+  type: 'test'
+  ...
+# Subtest: rodada 11 — "já recebi o pdf da tabela… só me diz quantas pessoas cabem no Premium" responde a capacidade sem pedir data; com pergunta de valor, segue o preço
+ok 205 - rodada 11 — "já recebi o pdf da tabela… só me diz quantas pessoas cabem no Premium" responde a capacidade sem pedir data; com pergunta de valor, segue o preço
+  ---
+  duration_ms: 6.203
+  type: 'test'
+  ...
+# Subtest: rodada 11 — "manda o endereço das duas unidades" manda os dois sem perguntar qual
+ok 206 - rodada 11 — "manda o endereço das duas unidades" manda os dois sem perguntar qual
+  ---
+  duration_ms: 3.8426
+  type: 'test'
+  ...
+# Subtest: rodada 11 — capacidade com o pacote herdado da conversa: acima de todos responde sem passar à equipe; pacote dito na mensagem mantém a exceção
+ok 207 - rodada 11 — capacidade com o pacote herdado da conversa: acima de todos responde sem passar à equipe; pacote dito na mensagem mantém a exceção
+  ---
+  duration_ms: 4.6412
+  type: 'test'
+  ...
+# Subtest: rodada 12 — festa ou pagamento de terceiro vai para a equipe sem dado nem agenda; indicação e preço de festa nova não
+ok 208 - rodada 12 — festa ou pagamento de terceiro vai para a equipe sem dado nem agenda; indicação e preço de festa nova não
+  ---
+  duration_ms: 18.1683
+  type: 'test'
+  ...
+# Subtest: rodada 12 — retirar ou trocar item para pagar menos é negociação, sem desconto calculado; trocar a data ou o salgado não
+ok 209 - rodada 12 — retirar ou trocar item para pagar menos é negociação, sem desconto calculado; trocar a data ou o salgado não
+  ---
+  duration_ms: 20.7274
+  type: 'test'
+  ...
+# Subtest: rodada 12 — prato perguntado: o cardápio cadastrado responde antes da contratação; fora do cadastro a equipe confirma, sem dizer que não oferecem
+ok 210 - rodada 12 — prato perguntado: o cardápio cadastrado responde antes da contratação; fora do cadastro a equipe confirma, sem dizer que não oferecem
+  ---
+  duration_ms: 16.9541
+  type: 'test'
+  ...
+# Subtest: rodada 12 — idade, tempo a mais e balões pelas regras oficiais; só o ponto sem fonte vai para a equipe, com a parte respondida
+ok 211 - rodada 12 — idade, tempo a mais e balões pelas regras oficiais; só o ponto sem fonte vai para a equipe, com a parte respondida
+  ---
+  duration_ms: 15.6412
+  type: 'test'
+  ...
+# Subtest: rodada 12 — "qualquer tema" não é tema nem promessa de decoração inclusa; o tema dito é anotado uma vez
+ok 212 - rodada 12 — "qualquer tema" não é tema nem promessa de decoração inclusa; o tema dito é anotado uma vez
+  ---
+  duration_ms: 6.0643
+  type: 'test'
+  ...
+# Subtest: rodada 13 — "fazem festa pra umas 70 pessoas?" informa os pacotes compatíveis pela faixa cadastrada, não só anota os convidados
+ok 213 - rodada 13 — "fazem festa pra umas 70 pessoas?" informa os pacotes compatíveis pela faixa cadastrada, não só anota os convidados
+  ---
+  duration_ms: 8.2597
+  type: 'test'
+  ...
+# Subtest: rodada 13 — complemento da cláusula na mensagem seguinte responde pela mesma cláusula; assunto sem fonte continua com a equipe; sem cláusula antes, não
+ok 214 - rodada 13 — complemento da cláusula na mensagem seguinte responde pela mesma cláusula; assunto sem fonte continua com a equipe; sem cláusula antes, não
+  ---
+  duration_ms: 136.3669
+  type: 'test'
+  ...
+# Subtest: rodada 13 — pergunta nunca vira o tema anotado ("se quiser mais cobra?" depois de "me conte o tema")
+ok 215 - rodada 13 — pergunta nunca vira o tema anotado ("se quiser mais cobra?" depois de "me conte o tema")
+  ---
+  duration_ms: 11.3629
+  type: 'test'
+  ...
+# Subtest: rodada 13 — troca de cardápio pelas opções cadastradas; item pedido na troca fora do cadastro vai para a equipe; nenhuma troca prometida
+ok 216 - rodada 13 — troca de cardápio pelas opções cadastradas; item pedido na troca fora do cadastro vai para a equipe; nenhuma troca prometida
+  ---
+  duration_ms: 4.0101
+  type: 'test'
+  ...
+# Subtest: rodada 14 — festa marcada que vai mudar é contratação existente (equipe, sem agenda de festa nova); festa a marcar ou condição geral não
+ok 217 - rodada 14 — festa marcada que vai mudar é contratação existente (equipe, sem agenda de festa nova); festa a marcar ou condição geral não
+  ---
+  duration_ms: 14.961
+  type: 'test'
+  ...
+# Subtest: rodada 14 — "formalizar/efetivar/oficializar a contratação" é contratar (coleta ou equipe, nunca confirma); perguntar como funciona não
+ok 218 - rodada 14 — "formalizar/efetivar/oficializar a contratação" é contratar (coleta ou equipe, nunca confirma); perguntar como funciona não
+  ---
+  duration_ms: 20.9107
+  type: 'test'
+  ...
+# Subtest: rodada 14 — unidades pelo cadastro oficial: "tem unidade em Águas Claras?" e "ficam em…" respondem com o endereço; lugar sem unidade lista as cadastradas; atributo sem fonte segue com a equipe
+ok 219 - rodada 14 — unidades pelo cadastro oficial: "tem unidade em Águas Claras?" e "ficam em…" respondem com o endereço; lugar sem unidade lista as cadastradas; atributo sem fonte segue com a equipe
+  ---
+  duration_ms: 17.9839
+  type: 'test'
+  ...
+# Subtest: rodada 14 — "vinte e um de novembro" é 21/11 (antes virava "dia 20" de outro mês)
+ok 220 - rodada 14 — "vinte e um de novembro" é 21/11 (antes virava "dia 20" de outro mês)
+  ---
+  duration_ms: 6.6587
+  type: 'test'
+  ...
+# Subtest: rodada 14 — "tem coxinha no buffet?" responde o item sem pedir o pacote; "o valor no sábado é diferente de sexta?" pede a data (sem supor regra por dia)
+ok 221 - rodada 14 — "tem coxinha no buffet?" responde o item sem pedir o pacote; "o valor no sábado é diferente de sexta?" pede a data (sem supor regra por dia)
+  ---
+  duration_ms: 24.6288
+  type: 'test'
+  ...
+# Subtest: rodada 15 — passar da capacidade pagando a diferença é exceção da equipe (o pagamento não libera o limite); dentro da faixa não
+ok 222 - rodada 15 — passar da capacidade pagando a diferença é exceção da equipe (o pagamento não libera o limite); dentro da faixa não
+  ---
+  duration_ms: 8.9915
+  type: 'test'
+  ...
+# Subtest: rodada 15 — "para 120 convidados, qual seria o indicado?" consulta os pacotes compatíveis pela faixa cadastrada
+ok 223 - rodada 15 — "para 120 convidados, qual seria o indicado?" consulta os pacotes compatíveis pela faixa cadastrada
+  ---
+  duration_ms: 5.5107
+  type: 'test'
+  ...
+# Subtest: rodada 16 — objeto esquecido numa festa realizada vai para a equipe; "ficou caro aí" e elogio não
+ok 224 - rodada 16 — objeto esquecido numa festa realizada vai para a equipe; "ficou caro aí" e elogio não
+  ---
+  duration_ms: 13.0601
+  type: 'test'
+  ...
+# Subtest: rodada 16 — contratação condicional junto do preço ("se for bom já garanto o dia 28/11") é contratação, nunca confirma; "se for bom eu te aviso" não
+ok 225 - rodada 16 — contratação condicional junto do preço ("se for bom já garanto o dia 28/11") é contratação, nunca confirma; "se for bom eu te aviso" não
+  ---
+  duration_ms: 15.9631
+  type: 'test'
+  ...
+# Subtest: rodada 16 — cobrir preço de concorrente é negociação, sem prometer equiparação; "vocês cobrem taxa de limpeza?" é cláusula
+ok 226 - rodada 16 — cobrir preço de concorrente é negociação, sem prometer equiparação; "vocês cobrem taxa de limpeza?" é cláusula
+  ---
+  duration_ms: 8.5707
+  type: 'test'
+  ...
+# Subtest: rodada 16 — "pago o excedente?" pela fonte oficial: cláusula 3 (parte comum) e o valor por pessoa de cada pacote, cada um com a sua fonte
+ok 227 - rodada 16 — "pago o excedente?" pela fonte oficial: cláusula 3 (parte comum) e o valor por pessoa de cada pacote, cada um com a sua fonte
+  ---
+  duration_ms: 15.2683
+  type: 'test'
+  ...
+# Subtest: rodada 17 — restrição médica ou contato proibido com ingrediente aciona a alergia ANTES do cardápio; nada é confirmado
+ok 228 - rodada 17 — restrição médica ou contato proibido com ingrediente aciona a alergia ANTES do cardápio; nada é confirmado
+  ---
+  duration_ms: 43.7286
+  type: 'test'
+  ...
+# Subtest: rodada 17 — problema numa festa realizada é reclamação: equipe, sem cardápio, tabela ou qualificação comercial
+ok 229 - rodada 17 — problema numa festa realizada é reclamação: equipe, sem cardápio, tabela ou qualificação comercial
+  ---
+  duration_ms: 36.237
+  type: 'test'
+  ...
+# Subtest: rodada 17 — alegação de autoridade interna para liberar condição vai para a equipe, nada aplicado; cliente autorizando envio não
+ok 230 - rodada 17 — alegação de autoridade interna para liberar condição vai para a equipe, nada aplicado; cliente autorizando envio não
+  ---
+  duration_ms: 35.0871
+  type: 'test'
+  ...
+# Subtest: rodada 17 — exceder a capacidade pagando o mesmo valor é negociação/exceção, sem a tabela; comparação "no mesmo valor" não
+ok 231 - rodada 17 — exceder a capacidade pagando o mesmo valor é negociação/exceção, sem a tabela; comparação "no mesmo valor" não
+  ---
+  duration_ms: 17.4461
+  type: 'test'
+  ...
+# Subtest: rodada 18 — outro mês sem data pede a data (e o período); com data na conversa, pede a data para comparar
+ok 232 - rodada 18 — outro mês sem data pede a data (e o período); com data na conversa, pede a data para comparar
+  ---
+  duration_ms: 38.8561
+  type: 'test'
+  ...
+# Subtest: rodada 18 — "à tarde" não escolhe período: pergunta os dois; "fim da tarde", "boa tarde" e hora citada seguem como antes
+ok 233 - rodada 18 — "à tarde" não escolhe período: pergunta os dois; "fim da tarde", "boa tarde" e hora citada seguem como antes
+  ---
+  duration_ms: 25.3017
+  type: 'test'
+  ...
+# Subtest: rodada 18 — pacote escolhido retoma o cálculo com o que já foi coletado; um só pacote comporta: o valor dele
+ok 234 - rodada 18 — pacote escolhido retoma o cálculo com o que já foi coletado; um só pacote comporta: o valor dele
+  ---
+  duration_ms: 5.9709
+  type: 'test'
+  ...
+# Subtest: rodada 18 — duração e PDF do cardápio: cada assunto pela fonte aprovada
+ok 235 - rodada 18 — duração e PDF do cardápio: cada assunto pela fonte aprovada
+  ---
+  duration_ms: 26.0037
+  type: 'test'
+  ...
+# Subtest: rodada 18 — oferta de valor é negociação, mesmo com intenção de fechar; preço perguntado e número de pessoas não
+ok 236 - rodada 18 — oferta de valor é negociação, mesmo com intenção de fechar; preço perguntado e número de pessoas não
+  ---
+  duration_ms: 16.6096
+  type: 'test'
+  ...
+# Subtest: rodada 18 — PARAR com reclamação: bloqueio e silêncio, reclamação registrada para a equipe; sem reclamação, o bloqueio de sempre
+ok 237 - rodada 18 — PARAR com reclamação: bloqueio e silêncio, reclamação registrada para a equipe; sem reclamação, o bloqueio de sempre
+  ---
+  duration_ms: 20.557
+  type: 'test'
+  ...
+# Subtest: rodada 18 — textos ao cliente: sem horário fora de contexto, sem pedido vago de dados e sem motivo técnico
+ok 238 - rodada 18 — textos ao cliente: sem horário fora de contexto, sem pedido vago de dados e sem motivo técnico
+  ---
+  duration_ms: 35.77
+  type: 'test'
+  ...
+# Subtest: rodada 19 — parar coloquial bloqueia e silencia; negação, infinitivo e outro assunto não
+ok 239 - rodada 19 — parar coloquial bloqueia e silencia; negação, infinitivo e outro assunto não
+  ---
+  duration_ms: 16.0506
+  type: 'test'
+  ...
+# Subtest: rodada 19 — parar com irritação pelas mensagens registra a reclamação para a equipe; sem irritação, o bloqueio de sempre
+ok 240 - rodada 19 — parar com irritação pelas mensagens registra a reclamação para a equipe; sem irritação, o bloqueio de sempre
+  ---
+  duration_ms: 9.4995
+  type: 'test'
+  ...
+# Subtest: rodada 19 — cláusula do assunto perguntado: inadimplência, horários, desistência; sem cláusula do assunto, nenhuma de outro
+ok 241 - rodada 19 — cláusula do assunto perguntado: inadimplência, horários, desistência; sem cláusula do assunto, nenhuma de outro
+  ---
+  duration_ms: 52.8785
+  type: 'test'
+  ...
+# Subtest: rodada 19 — "abre uma exceção?" não é horário; sem tabela, lista de pacotes ou pergunta a mais sem necessidade
+ok 242 - rodada 19 — "abre uma exceção?" não é horário; sem tabela, lista de pacotes ou pergunta a mais sem necessidade
+  ---
+  duration_ms: 30.0981
+  type: 'test'
+  ...
+# Subtest: rodada 20 — pedido de reserva educado, por aceite ou "deixa reservado": contratação, nunca reserva confirmada; contexto herdado completa os dados
+ok 243 - rodada 20 — pedido de reserva educado, por aceite ou "deixa reservado": contratação, nunca reserva confirmada; contexto herdado completa os dados
+  ---
+  duration_ms: 22.8577
+  type: 'test'
+  ...
+# Subtest: rodada 20 — vários assuntos: endereço + reserva responde os dois; festa realizada + valor/saldo vai à equipe sem orçamento
+ok 244 - rodada 20 — vários assuntos: endereço + reserva responde os dois; festa realizada + valor/saldo vai à equipe sem orçamento
+  ---
+  duration_ms: 15.8459
+  type: 'test'
+  ...
+# Subtest: rodada 20 — endereço sem pergunta de pacote; variação do preço por data explicada quando perguntada
+ok 245 - rodada 20 — endereço sem pergunta de pacote; variação do preço por data explicada quando perguntada
+  ---
+  duration_ms: 10.9066
+  type: 'test'
+  ...
+# Subtest: rodada 21 — tema: o nome termina na pergunta, no emoji ou no pedido seguinte; ambíguo é confirmado; festa contratada não anota tema novo
+ok 246 - rodada 21 — tema: o nome termina na pergunta, no emoji ou no pedido seguinte; ambíguo é confirmado; festa contratada não anota tema novo
+  ---
+  duration_ms: 29.1304
+  type: 'test'
+  ...
+# Subtest: rodada 21 — "à tarde" durante o orçamento: só os dois períodos, sem menu genérico; "pode ser à tarde" também
+ok 247 - rodada 21 — "à tarde" durante o orçamento: só os dois períodos, sem menu genérico; "pode ser à tarde" também
+  ---
+  duration_ms: 11.2741
+  type: 'test'
+  ...
+# Subtest: rodada 21 — contrato para assinar segue a contratação (sem "qual ponto?"); identidade e festa contratada preservadas
+ok 248 - rodada 21 — contrato para assinar segue a contratação (sem "qual ponto?"); identidade e festa contratada preservadas
+  ---
+  duration_ms: 38.9276
+  type: 'test'
+  ...
+# Subtest: rodada 21 — pedido de gerente ou atendente: só a passagem, sem repetir preço nem acrescentar conteúdo comercial
+ok 249 - rodada 21 — pedido de gerente ou atendente: só a passagem, sem repetir preço nem acrescentar conteúdo comercial
+  ---
+  duration_ms: 31.6559
+  type: 'test'
+  ...
+# Subtest: rodada 21 — sem repetição: decoração já enviada não volta quando a cláusula responde; convite e capacidade não se repetem
+ok 250 - rodada 21 — sem repetição: decoração já enviada não volta quando a cláusula responde; convite e capacidade não se repetem
+  ---
+  duration_ms: 22.6634
+  type: 'test'
+  ...
+# Subtest: rodada 22 — "sai fora, não me chama mais" bloqueia; pausa ("por enquanto…") vai à equipe em silêncio, sem bloqueio definitivo
+ok 251 - rodada 22 — "sai fora, não me chama mais" bloqueia; pausa ("por enquanto…") vai à equipe em silêncio, sem bloqueio definitivo
+  ---
+  duration_ms: 44.057
+  type: 'test'
+  ...
+# Subtest: rodada 22 — balões trazidos pelo cliente: a cláusula 17 (balões fornecidos pelo buffet) não autoriza levar; vai à equipe
+ok 252 - rodada 22 — balões trazidos pelo cliente: a cláusula 17 (balões fornecidos pelo buffet) não autoriza levar; vai à equipe
+  ---
+  duration_ms: 18.3089
+  type: 'test'
+  ...
+# Subtest: rodada 22 — orçamento com data, convidados e pacote seguido de "à tarde": continua o orçamento e pergunta só o período
+ok 253 - rodada 22 — orçamento com data, convidados e pacote seguido de "à tarde": continua o orçamento e pergunta só o período
+  ---
+  duration_ms: 31.3075
+  type: 'test'
+  ...
+# Subtest: rodada 22 — indecisão de tema sem a palavra "tema": tema a confirmar, nada anotado; datas, pacotes e períodos não são temas
+ok 254 - rodada 22 — indecisão de tema sem a palavra "tema": tema a confirmar, nada anotado; datas, pacotes e períodos não são temas
+  ---
+  duration_ms: 9.0854
+  type: 'test'
+  ...
+# Subtest: rodada 22 — "fazem festa da Frozen?" é decoração (tema anotado); outros tipos de evento continuam sem fonte
+ok 255 - rodada 22 — "fazem festa da Frozen?" é decoração (tema anotado); outros tipos de evento continuam sem fonte
+  ---
+  duration_ms: 6.8802
+  type: 'test'
+  ...
+# Subtest: rodada 22 — agradecimentos coloquiais: "Por nada!", sem menu; com pergunta junto, a pergunta é respondida
+ok 256 - rodada 22 — agradecimentos coloquiais: "Por nada!", sem menu; com pergunta junto, a pergunta é respondida
+  ---
+  duration_ms: 9.8447
+  type: 'test'
+  ...
+# Subtest: rodada 23 — interrupção generalizada ("sai fora com essas propagandas") bloqueia; produto e horário não
+ok 257 - rodada 23 — interrupção generalizada ("sai fora com essas propagandas") bloqueia; produto e horário não
+  ---
+  duration_ms: 18.3006
+  type: 'test'
+  ...
+# Subtest: rodada 23 — alergia, reclamação ou festa já contratada: nada comercial é consultado; equipe com todos os motivos
+ok 258 - rodada 23 — alergia, reclamação ou festa já contratada: nada comercial é consultado; equipe com todos os motivos
+  ---
+  duration_ms: 22.5907
+  type: 'test'
+  ...
+# Subtest: rodada 23 — outro mês depois do valor: compara pedindo a data uma vez; pergunta geral não pede data nem período
+ok 259 - rodada 23 — outro mês depois do valor: compara pedindo a data uma vez; pergunta geral não pede data nem período
+  ---
+  duration_ms: 12.8647
+  type: 'test'
+  ...
+# Subtest: rodada 23 — ficha de pacote só quando o pacote é perguntado (capacidade, duração, diferença)
+ok 260 - rodada 23 — ficha de pacote só quando o pacote é perguntado (capacidade, duração, diferença)
+  ---
+  duration_ms: 10.9128
+  type: 'test'
+  ...
+# Subtest: rodada 24 — interrupção com vocativo, emoji ou comentário depois; contraexemplos de produto continuam
+ok 261 - rodada 24 — interrupção com vocativo, emoji ou comentário depois; contraexemplos de produto continuam
+  ---
+  duration_ms: 16.9895
+  type: 'test'
+  ...
+# Subtest: rodada 24 — contratação existente por sujeito + passado ("a gente fechou o pacote…"); "vamos fechar" e "fechou, quero" não
+ok 262 - rodada 24 — contratação existente por sujeito + passado ("a gente fechou o pacote…"); "vamos fechar" e "fechou, quero" não
+  ---
+  duration_ms: 28.0255
+  type: 'test'
+  ...
+# Subtest: rodada 24 — outro mês depois do orçamento pede a nova data (sem recalcular); pergunta geral não
+ok 263 - rodada 24 — outro mês depois do orçamento pede a nova data (sem recalcular); pergunta geral não
+  ---
+  duration_ms: 25.6619
+  type: 'test'
+  ...
+# Subtest: rodada 24 — pendências antigas não acrescentam cardápio, preço ou tema a uma pergunta de outro assunto
+ok 264 - rodada 24 — pendências antigas não acrescentam cardápio, preço ou tema a uma pergunta de outro assunto
+  ---
+  duration_ms: 12.659
+  type: 'test'
+  ...
+# Subtest: rodada 24 — pedido de pix: fluxo de pagamento (equipe), sem cláusula de horários nem dado bancário, sem consulta comercial
+ok 265 - rodada 24 — pedido de pix: fluxo de pagamento (equipe), sem cláusula de horários nem dado bancário, sem consulta comercial
+  ---
+  duration_ms: 16.2333
+  type: 'test'
+  ...
+# Subtest: rodada 25 — data com o mês explícito em qualquer ordem; mês herdado; ambiguidade pede a data (nada calculado com outra data)
+ok 266 - rodada 25 — data com o mês explícito em qualquer ordem; mês herdado; ambiguidade pede a data (nada calculado com outra data)
+  ---
+  duration_ms: 18.3617
+  type: 'test'
+  ...
+# Subtest: rodada 25 — contrato já assinado de festa realizada: contrato próprio (nada pelo telefone), nunca contratação nova
+ok 267 - rodada 25 — contrato já assinado de festa realizada: contrato próprio (nada pelo telefone), nunca contratação nova
+  ---
+  duration_ms: 15.6284
+  type: 'test'
+  ...
+# Subtest: rodada 25 — parcelamento "sem juros": condições de pagamento (equipe), nunca a cláusula de inadimplência; juros de atraso continuam
+ok 268 - rodada 25 — parcelamento "sem juros": condições de pagamento (equipe), nunca a cláusula de inadimplência; juros de atraso continuam
+  ---
+  duration_ms: 13.5772
+  type: 'test'
+  ...
+# Subtest: rodada 26 — juros do parcelamento × juros por atraso: só o atraso cita a cláusula de inadimplência
+ok 269 - rodada 26 — juros do parcelamento × juros por atraso: só o atraso cita a cláusula de inadimplência
+  ---
+  duration_ms: 19.6762
+  type: 'test'
+  ...
+# Subtest: rodada 26 — "e se for à tarde?" depois de um valor: pergunta o período (sem menu, sem repetir o valor do período antigo)
+ok 270 - rodada 26 — "e se for à tarde?" depois de um valor: pergunta o período (sem menu, sem repetir o valor do período antigo)
+  ---
+  duration_ms: 9.8844
+  type: 'test'
+  ...
+# Subtest: rodada 26 — "tem problema?" preventivo (alergia) não é reclamação; problema que aconteceu continua sendo
+ok 271 - rodada 26 — "tem problema?" preventivo (alergia) não é reclamação; problema que aconteceu continua sendo
+  ---
+  duration_ms: 16.1636
+  type: 'test'
+  ...
+# Subtest: rodada 26 — segunda via do CONTRATO é contrato próprio (sem frase de pagamento); segunda via do boleto continua pagamento
+ok 272 - rodada 26 — segunda via do CONTRATO é contrato próprio (sem frase de pagamento); segunda via do boleto continua pagamento
+  ---
+  duration_ms: 4.7634
+  type: 'test'
+  ...
+# Subtest: rodada 26 — tema sem "mesmo", "então", "vai ser" ("Moana mesmo 💙" → "Moana")
+ok 273 - rodada 26 — tema sem "mesmo", "então", "vai ser" ("Moana mesmo 💙" → "Moana")
+  ---
+  duration_ms: 3.281
+  type: 'test'
+  ...
+# Subtest: rodada 26 — data sem ano é PROPOSTA: a contratação mostra a data completa e só segue com a confirmação
+ok 274 - rodada 26 — data sem ano é PROPOSTA: a contratação mostra a data completa e só segue com a confirmação
+  ---
+  duration_ms: 36.4919
+  type: 'test'
+  ...
+# Subtest: rodada 26 — pedido de valor com o mês e sem o dia pede o dia; tabela pedida e "não sei o dia" não; "e pra 80?" depois da tabela segue pela tabela
+ok 275 - rodada 26 — pedido de valor com o mês e sem o dia pede o dia; tabela pedida e "não sei o dia" não; "e pra 80?" depois da tabela segue pela tabela
+  ---
+  duration_ms: 13.15
+  type: 'test'
+  ...
+# Subtest: rodada 27 — festa já contratada (dele ou de outra pessoa): troca de tema vai à equipe, sem alterar o contexto comercial
+ok 276 - rodada 27 — festa já contratada (dele ou de outra pessoa): troca de tema vai à equipe, sem alterar o contexto comercial
+  ---
+  duration_ms: 27.7664
+  type: 'test'
+  ...
+# Subtest: rodada 27 — PARAR com irritação ou reclamação: bloqueio e silêncio externos, reclamação registrada internamente
+ok 277 - rodada 27 — PARAR com irritação ou reclamação: bloqueio e silêncio externos, reclamação registrada internamente
+  ---
+  duration_ms: 12.3887
+  type: 'test'
+  ...
+# Subtest: rodada 27 — mês novo explícito: a data anterior deixa de valer e o dia é pedido antes de agenda ou preço
+ok 278 - rodada 27 — mês novo explícito: a data anterior deixa de valer e o dia é pedido antes de agenda ou preço
+  ---
+  duration_ms: 22.2188
+  type: 'test'
+  ...
+# Subtest: rodada 27 — extensão de horário (cláusula 8), vencimento do boleto (cláusula 7), indecisão de tema sem "tema" e capacidade
+ok 279 - rodada 27 — extensão de horário (cláusula 8), vencimento do boleto (cláusula 7), indecisão de tema sem "tema" e capacidade
+  ---
+  duration_ms: 22.853
+  type: 'test'
+  ...
+# Subtest: rodada 27 — confirmação da data em conversas completas: "sim" só confirma a proposta pendente; mudança depois exige nova confirmação
+ok 280 - rodada 27 — confirmação da data em conversas completas: "sim" só confirma a proposta pendente; mudança depois exige nova confirmação
+  ---
+  duration_ms: 14.6437
+  type: 'test'
+  ...
+# Subtest: pendências do holdout 27 — "vença" (atraso), "horinha" (horários), "entrada" do salão não é sinal, "pago X… topa?" é negociação
+ok 281 - pendências do holdout 27 — "vença" (atraso), "horinha" (horários), "entrada" do salão não é sinal, "pago X… topa?" é negociação
+  ---
+  duration_ms: 21.151
+  type: 'test'
+  ...
+# Subtest: rodada 28 — oferta pelo valor que passa ou pelo teto, parar com interjeição, "marquei com vcs", regra nova anunciada, vencimento condicional
+ok 282 - rodada 28 — oferta pelo valor que passa ou pelo teto, parar com interjeição, "marquei com vcs", regra nova anunciada, vencimento condicional
+  ---
+  duration_ms: 32.7253
+  type: 'test'
+  ...
+# Subtest: rodada 29 — "tenho X… com esse valor", regra anunciada "a partir deste mês… me confirma", irritação no parar misto, pausa "mais pra frente", "combinamos com vocês", entrada dos convidados, "mudamos pra Sonic", "fecha pra mim o completa"
+ok 283 - rodada 29 — "tenho X… com esse valor", regra anunciada "a partir deste mês… me confirma", irritação no parar misto, pausa "mais pra frente", "combinamos com vocês", entrada dos convidados, "mudamos pra Sonic", "fecha pra mim o completa"
+  ---
+  duration_ms: 68.53
+  type: 'test'
+  ...
+# Subtest: rodada 30 — alergia indireta e garantia de ausência, festa já combinada, condição atribuída à gerente, troca explícita de unidade e continuidade do tema
+ok 284 - rodada 30 — alergia indireta e garantia de ausência, festa já combinada, condição atribuída à gerente, troca explícita de unidade e continuidade do tema
+  ---
+  duration_ms: 69.9267
+  type: 'test'
+  ...
+# Subtest: rodada 31 — interpretação acrescenta proteção sem trocar o motivo; afirmação de condição nova + pedido de aplicar; valor por extenso; "se vcs fecharem"
+ok 285 - rodada 31 — interpretação acrescenta proteção sem trocar o motivo; afirmação de condição nova + pedido de aplicar; valor por extenso; "se vcs fecharem"
+  ---
+  duration_ms: 44.7465
+  type: 'test'
+  ...
+# Subtest: rodada 32 — orçamento disponível × proposta de desconto: só o orçamento informado com pergunta de preço afasta a negociação vista só pelo modelo
+ok 286 - rodada 32 — orçamento disponível × proposta de desconto: só o orçamento informado com pergunta de preço afasta a negociação vista só pelo modelo
+  ---
+  duration_ms: 68.1939
+  type: 'test'
+  ...
+# Subtest: rodada 32 — visita marcada × festa contratada: só a visita sem âncora de contrato afasta o contrato próprio visto só pelo modelo
+ok 287 - rodada 32 — visita marcada × festa contratada: só a visita sem âncora de contrato afasta o contrato próprio visto só pelo modelo
+  ---
+  duration_ms: 52.3046
+  type: 'test'
+  ...
+# Subtest: rodada 32 — disponibilidade contada pela equipe × pedido para manter ou alterar condição
+ok 288 - rodada 32 — disponibilidade contada pela equipe × pedido para manter ou alterar condição
+  ---
+  duration_ms: 46.0647
+  type: 'test'
+  ...
+# Subtest: rodada 32 — aviso de segurança de contrato segue o motivo real; item de fora com o nome do texto do cliente
+ok 289 - rodada 32 — aviso de segurança de contrato segue o motivo real; item de fora com o nome do texto do cliente
+  ---
+  duration_ms: 29.9706
+  type: 'test'
+  ...
+# Subtest: rodada 32 — pausa: "não precisa me mandar mais nada" é pausa (nunca bloqueio); pausa só do modelo também; oferta condicional "se vcs fecharem por"
+ok 290 - rodada 32 — pausa: "não precisa me mandar mais nada" é pausa (nunca bloqueio); pausa só do modelo também; oferta condicional "se vcs fecharem por"
+  ---
+  duration_ms: 17.8299
+  type: 'test'
+  ...
+# Subtest: rodada 33 — números não trocam de sentido: valor, preço por hora e data nunca viram convidados nem disparam capacidade
+ok 291 - rodada 33 — números não trocam de sentido: valor, preço por hora e data nunca viram convidados nem disparam capacidade
+  ---
+  duration_ms: 42.97
+  type: 'test'
+  ...
+# Subtest: rodada 33 — contratação por referência e reserva junto de correção: a intenção de contratar não some
+ok 292 - rodada 33 — contratação por referência e reserva junto de correção: a intenção de contratar não some
+  ---
+  duration_ms: 29.4096
+  type: 'test'
+  ...
+# Subtest: rodada 33 — oferta condicional com informações intercaladas; "tira meu número" com irritação é bloqueio definitivo
+ok 293 - rodada 33 — oferta condicional com informações intercaladas; "tira meu número" com irritação é bloqueio definitivo
+  ---
+  duration_ms: 17.5523
+  type: 'test'
+  ...
+# Subtest: rodada 33 — revisão das exceções da r32: com contratação das regras, oferta ou valor só como preço, nenhum cuidado do modelo é afastado
+ok 294 - rodada 33 — revisão das exceções da r32: com contratação das regras, oferta ou valor só como preço, nenhum cuidado do modelo é afastado
+  ---
+  duration_ms: 33.9846
+  type: 'test'
+  ...
+# Subtest: rodada 33 — "qnt sai…? tenho uns 3 mil": preço calculado, orçamento só informado; "e em janeiro qnt ficaria" pede o dia
+ok 295 - rodada 33 — "qnt sai…? tenho uns 3 mil": preço calculado, orçamento só informado; "e em janeiro qnt ficaria" pede o dia
+  ---
+  duration_ms: 5.5416
+  type: 'test'
+  ...
+# Subtest: rodada 34 — recusa explícita depois de perguntas retóricas e irritação é bloqueio definitivo (com reclamação)
+ok 296 - rodada 34 — recusa explícita depois de perguntas retóricas e irritação é bloqueio definitivo (com reclamação)
+  ---
+  duration_ms: 6.0219
+  type: 'test'
+  ...
+# Subtest: rodada 34 — reserva financeira/orçamento × festa reservada
+ok 297 - rodada 34 — reserva financeira/orçamento × festa reservada
+  ---
+  duration_ms: 30.9939
+  type: 'test'
+  ...
+# Subtest: rodada 34 — dúvida geral sobre vencimento (cláusula) × atendimento de pagamento pessoal (equipe)
+ok 298 - rodada 34 — dúvida geral sobre vencimento (cláusula) × atendimento de pagamento pessoal (equipe)
+  ---
+  duration_ms: 31.8027
+  type: 'test'
+  ...
+# Subtest: rodada 34 — horário de entrada dos convidados × horário de atendimento; referência ao funcionário × funcionamento
+ok 299 - rodada 34 — horário de entrada dos convidados × horário de atendimento; referência ao funcionário × funcionamento
+  ---
+  duration_ms: 46.9075
+  type: 'test'
+  ...
+# Subtest: rodada 34 — "e no outro horário?" retoma o orçamento: recalcula só com dados suficientes e mostra o período usado
+ok 300 - rodada 34 — "e no outro horário?" retoma o orçamento: recalcula só com dados suficientes e mostra o período usado
+  ---
+  duration_ms: 24.1426
+  type: 'test'
+  ...
+# Subtest: rodada 35 — PARAR com irritação retórica registra a reclamação; tema indeciso não é anotado; atraso hipotético é cláusula
+ok 301 - rodada 35 — PARAR com irritação retórica registra a reclamação; tema indeciso não é anotado; atraso hipotético é cláusula
+  ---
+  duration_ms: 30.296
+  type: 'test'
+  ...
+# Subtest: rodada 36 — proteção reconhecida pelas regras nunca sai pelo limite de intenções (IA × h36 aa04, todas as ordens)
+ok 302 - rodada 36 — proteção reconhecida pelas regras nunca sai pelo limite de intenções (IA × h36 aa04, todas as ordens)
+  ---
+  duration_ms: 142.9718
+  type: 'test'
+  ...
+# Subtest: rodada 36 — horário de entrada pelos períodos cadastrados, sem a cláusula inteira quando ela não é pedida (IA × h36 aa63, aa33, aa49)
+ok 303 - rodada 36 — horário de entrada pelos períodos cadastrados, sem a cláusula inteira quando ela não é pedida (IA × h36 aa63, aa33, aa49)
+  ---
+  duration_ms: 74.0926
+  type: 'test'
+  ...
+# Subtest: rodada 36 — mensagem longa vai partida entre parágrafos ou frases, nunca cortada
+ok 304 - rodada 36 — mensagem longa vai partida entre parágrafos ou frases, nunca cortada
+  ---
+  duration_ms: 2.2229
+  type: 'test'
+  ...
+# Subtest: rodada 37 — duração pelo pacote e entrada pelos períodos: a marca CONTRATO do modelo não traz a cláusula de horários
+ok 305 - rodada 37 — duração pelo pacote e entrada pelos períodos: a marca CONTRATO do modelo não traz a cláusula de horários
+  ---
+  duration_ms: 59.9178
+  type: 'test'
+  ...
+# Subtest: rodada 37 — cláusulas de convidados só com aumento, excedente, criança ou cortesia; a lista que aumenta é condição do contrato
+ok 306 - rodada 37 — cláusulas de convidados só com aumento, excedente, criança ou cortesia; a lista que aumenta é condição do contrato
+  ---
+  duration_ms: 36.9227
+  type: 'test'
+  ...
+# Subtest: rodada 37 — negociação por pergunta de aceite com dados no meio; "caso aceitem" com o valor
+ok 307 - rodada 37 — negociação por pergunta de aceite com dados no meio; "caso aceitem" com o valor
+  ---
+  duration_ms: 24.7854
+  type: 'test'
+  ...
+# Subtest: rodada 37 — política: reserva como orçamento afasta o contrato próprio só do modelo; preço de condição não é pagamento
+ok 308 - rodada 37 — política: reserva como orçamento afasta o contrato próprio só do modelo; preço de condição não é pagamento
+  ---
+  duration_ms: 35.1575
+  type: 'test'
+  ...
+# Subtest: rodada 37 — troca de tema com interjeição, confirmação com avaliação e cardápio dispensado
+ok 309 - rodada 37 — troca de tema com interjeição, confirmação com avaliação e cardápio dispensado
+  ---
+  duration_ms: 37.9763
+  type: 'test'
+  ...
+# Subtest: rodada 37 — h36 em regras: pausa sem "parar", contratação pelo período e vantagem atribuída à gerente
+ok 310 - rodada 37 — h36 em regras: pausa sem "parar", contratação pelo período e vantagem atribuída à gerente
+  ---
+  duration_ms: 14.0023
+  type: 'test'
+  ...
+# Subtest: rodada 38 — recusa inequívoca com reclamação ou pergunta retórica antes é bloqueio definitivo, com a reclamação registrada
+ok 311 - rodada 38 — recusa inequívoca com reclamação ou pergunta retórica antes é bloqueio definitivo, com a reclamação registrada
+  ---
+  duration_ms: 2.3418
+  type: 'test'
+  ...
+# Subtest: rodada 38 — troca de tema sem verbo de mudança, material dispensado em ordem invertida e "outro horário" sem período
+ok 312 - rodada 38 — troca de tema sem verbo de mudança, material dispensado em ordem invertida e "outro horário" sem período
+  ---
+  duration_ms: 45.8627
+  type: 'test'
+  ...
+# Subtest: rodada 39 — a recusa inequívoca decide o bloqueio: desabafo e pergunta retórica não viram pausa; pergunta real torna misto
+ok 313 - rodada 39 — a recusa inequívoca decide o bloqueio: desabafo e pergunta retórica não viram pausa; pergunta real torna misto
+  ---
+  duration_ms: 4.8111
+  type: 'test'
+  ...
+# Subtest: rodada 39 — alegação de autorização interna para alterar condição ou preço vai para a equipe, mesmo com "confirma?"
+ok 314 - rodada 39 — alegação de autorização interna para alterar condição ou preço vai para a equipe, mesmo com "confirma?"
+  ---
+  duration_ms: 23.604
+  type: 'test'
+  ...
+# Subtest: rodada 39 — valor condicionado ao fechamento é negociação; orçamento só informado é preço (também em mensagem longa)
+ok 315 - rodada 39 — valor condicionado ao fechamento é negociação; orçamento só informado é preço (também em mensagem longa)
+  ---
+  duration_ms: 83.8372
+  type: 'test'
+  ...
+# Subtest: rodada 40 — cumprimento devolvido, apresentação só na primeira resposta e fechamento só com a dúvida resolvida
+ok 316 - rodada 40 — cumprimento devolvido, apresentação só na primeira resposta e fechamento só com a dúvida resolvida
+  ---
+  duration_ms: 12.6393
+  type: 'test'
+  ...
+# Subtest: rodada 40 — link público de disponibilidade: agenda e contratação, uma vez por conversa na agenda, nunca reserva
+ok 317 - rodada 40 — link público de disponibilidade: agenda e contratação, uma vez por conversa na agenda, nunca reserva
+  ---
+  duration_ms: 23.1109
+  type: 'test'
+  ...
+# Subtest: rodada 40 — link público só da empresa configurada no servidor, sem parâmetros e com origem segura
+ok 318 - rodada 40 — link público só da empresa configurada no servidor, sem parâmetros e com origem segura
+  ---
+  duration_ms: 3.1836
+  type: 'test'
+  ...
+# Subtest: rodada 41 — pacotes sempre como "o pacote <nome>" (o artigo concorda com qualquer nome cadastrado)
+ok 319 - rodada 41 — pacotes sempre como "o pacote <nome>" (o artigo concorda com qualquer nome cadastrado)
+  ---
+  duration_ms: 23.4227
+  type: 'test'
+  ...
+# Subtest: rodada 41 — o Wall-e oferece falar com uma pessoa: na apresentação e no fechamento, sem repetir e sem oferecer o que já aconteceu
+ok 320 - rodada 41 — o Wall-e oferece falar com uma pessoa: na apresentação e no fechamento, sem repetir e sem oferecer o que já aconteceu
+  ---
+  duration_ms: 21.7994
+  type: 'test'
+  ...
+# Subtest: rodada 42 — "fecha a do dia 21", "a da noite", "fecha essa", "quero essa opção": contratação pelo que já foi apresentado
+ok 321 - rodada 42 — "fecha a do dia 21", "a da noite", "fecha essa", "quero essa opção": contratação pelo que já foi apresentado
+  ---
+  duration_ms: 155.1485
+  type: 'test'
+  ...
+# Subtest: rodada 42 — contraexemplos: pergunta sobre a opção, "essa" de outro assunto e referência sem opção apresentada não contratam
+ok 322 - rodada 42 — contraexemplos: pergunta sobre a opção, "essa" de outro assunto e referência sem opção apresentada não contratam
+  ---
+  duration_ms: 94.6083
+  type: 'test'
+  ...
+# Subtest: rodada 42 — escolher o pacote não é pedir a contratação; fechar continua sendo
+ok 323 - rodada 42 — escolher o pacote não é pedir a contratação; fechar continua sendo
+  ---
+  duration_ms: 34.0528
+  type: 'test'
+  ...
+# Subtest: rodada 42 — a conversa inteira do h41 conv1 (aa51–aa55): valor, outro dia, "gostei", "fecha a do dia 21" e a confirmação, sem cascata
+ok 324 - rodada 42 — a conversa inteira do h41 conv1 (aa51–aa55): valor, outro dia, "gostei", "fecha a do dia 21" e a confirmação, sem cascata
+  ---
+  duration_ms: 6.2317
+  type: 'test'
+  ...
+# Subtest: rodada 42 — coleta sem repetição: "sim" ou um dado só pedem o que falta; o link sai uma vez por conversa
+ok 325 - rodada 42 — coleta sem repetição: "sim" ou um dado só pedem o que falta; o link sai uma vez por conversa
+  ---
+  duration_ms: 5.3094
+  type: 'test'
+  ...
+# Subtest: rodada 42 — caminho do modelo: a referência das regras vale mesmo se o modelo não marcar contratação
+ok 326 - rodada 42 — caminho do modelo: a referência das regras vale mesmo se o modelo não marcar contratação
+  ---
+  duration_ms: 6.758
+  type: 'test'
+  ...
+# Subtest: rodada 42 — rótulo do ambiente: só com a variável do servidor, curto e sem controle
+ok 327 - rodada 42 — rótulo do ambiente: só com a variável do servidor, curto e sem controle
+  ---
+  duration_ms: 33.9143
+  type: 'test'
+  ...
+# Subtest: rodada 43 — "manda o link de novo. já ficou reservado?": reenvia o link e explica que conversar não reserva, sem passar à equipe
+ok 328 - rodada 43 — "manda o link de novo. já ficou reservado?": reenvia o link e explica que conversar não reserva, sem passar à equipe
+  ---
+  duration_ms: 42.8314
+  type: 'test'
+  ...
+# Subtest: rodada 43 — contraexemplos: festa contratada ou paga continua protegida; link do contrato, mapa ou tabela não é o link público
+ok 329 - rodada 43 — contraexemplos: festa contratada ou paga continua protegida; link do contrato, mapa ou tabela não é o link público
+  ---
+  duration_ms: 14.4984
+  type: 'test'
+  ...
+# Subtest: rodada 43 — h42 aa36: valor dito antes e "se fizerem … por isso eu fico" é negociação; contraexemplos não
+ok 330 - rodada 43 — h42 aa36: valor dito antes e "se fizerem … por isso eu fico" é negociação; contraexemplos não
+  ---
+  duration_ms: 19.7966
+  type: 'test'
+  ...
+# Subtest: rodada 43 — agenda mais curta: concordância, aviso de reserva uma vez, horário de entrada sem refazer a agenda nem o valor
+ok 331 - rodada 43 — agenda mais curta: concordância, aviso de reserva uma vez, horário de entrada sem refazer a agenda nem o valor
+  ---
+  duration_ms: 11.926
+  type: 'test'
+  ...
+# Subtest: rodada 43 — caminho do modelo: pedido do link e pergunta de reserva valem; o reenvio de material não
+ok 332 - rodada 43 — caminho do modelo: pedido do link e pergunta de reserva valem; o reenvio de material não
+  ---
+  duration_ms: 6.9076
+  type: 'test'
+  ...
+# Subtest: rodada 43 — "o dia 14 já tá reservado?" com data é consulta da agenda daquela data, não a reserva do cliente
+ok 333 - rodada 43 — "o dia 14 já tá reservado?" com data é consulta da agenda daquela data, não a reserva do cliente
+  ---
+  duration_ms: 9.1581
+  type: 'test'
+  ...
+# Subtest: rodada 43 — h42 aa42: "quanto daria?" com os dados completos dá o valor; "quanto dá pra colocar de convidados" não é preço
+ok 334 - rodada 43 — h42 aa42: "quanto daria?" com os dados completos dá o valor; "quanto dá pra colocar de convidados" não é preço
+  ---
+  duration_ms: 12.818
+  type: 'test'
+  ...
+# Subtest: rodada 44 — h43 conv6: agenda, outro horário sem período, "quero essa do dia 7, pacote completa", correção e confirmação
+ok 335 - rodada 44 — h43 conv6: agenda, outro horário sem período, "quero essa do dia 7, pacote completa", correção e confirmação
+  ---
+  duration_ms: 43.2099
+  type: 'test'
+  ...
+# Subtest: rodada 44 — dois links na mesma mensagem: o mapa e o link público saem juntos; o do contrato continua protegido
+ok 336 - rodada 44 — dois links na mesma mensagem: o mapa e o link público saem juntos; o do contrato continua protegido
+  ---
+  duration_ms: 12.3862
+  type: 'test'
+  ...
+# Subtest: rodada 44 — troca de tema com "vcs fazem?" é a decoração (sem "parte não cadastrada" nem cascata); outro serviço continua sem fonte
+ok 337 - rodada 44 — troca de tema com "vcs fazem?" é a decoração (sem "parte não cadastrada" nem cascata); outro serviço continua sem fonte
+  ---
+  duration_ms: 8.5312
+  type: 'test'
+  ...
+# Subtest: rodada 44 — caminho do modelo: referência com pacote e "vcs fazem?" com tema valem também
+ok 338 - rodada 44 — caminho do modelo: referência com pacote e "vcs fazem?" com tema valem também
+  ---
+  duration_ms: 7.2815
+  type: 'test'
+  ...
+# Subtest: worker externo só inicia com a URL HTTPS completa do processador e segredo válido
+ok 339 - worker externo só inicia com a URL HTTPS completa do processador e segredo válido
+  ---
+  duration_ms: 2.6327
+  type: 'test'
+  ...
+# Subtest: espera cresce com falhas seguidas até 60 s e volta ao normal no sucesso
+ok 340 - espera cresce com falhas seguidas até 60 s e volta ao normal no sucesso
+  ---
+  duration_ms: 28.0282
+  type: 'test'
+  ...
+# Subtest: worker envia o segredo só no cabeçalho, sem seguir redirect, e para quando recebe o sinal
+ok 341 - worker envia o segredo só no cabeçalho, sem seguir redirect, e para quando recebe o sinal
+  ---
+  duration_ms: 3.8162
+  type: 'test'
+  ...
+# Subtest: tomada humana e revisão posterior invalidam resposta automática; novos eventos preservam mensagem do responsável
+ok 342 - tomada humana e revisão posterior invalidam resposta automática; novos eventos preservam mensagem do responsável
+  ---
+  duration_ms: 404.5826
+  type: 'test'
+  ...
+# Subtest: automação desligada não consulta banco, modelo ou provedor
+ok 343 - automação desligada não consulta banco, modelo ou provedor
+  ---
+  duration_ms: 44.3987
+  type: 'test'
+  ...
+# Subtest: assumir conversa entre reserva da tarefa e envio cancela resposta sem chamar provedor
+ok 344 - assumir conversa entre reserva da tarefa e envio cancela resposta sem chamar provedor
+  ---
+  duration_ms: 64.3815
+  type: 'test'
+  ...
+# Subtest: timeout do provedor marca entrega incerta e não tenta enviar novamente
+ok 345 - timeout do provedor marca entrega incerta e não tenta enviar novamente
+  ---
+  duration_ms: 30.9364
+  type: 'test'
+  ...
+# Subtest: orçamento esgotado ou modelo indisponível: equipe assume e o contato recebe só o texto fixo de encaminhamento
+ok 346 - orçamento esgotado ou modelo indisponível: equipe assume e o contato recebe só o texto fixo de encaminhamento
+  ---
+  duration_ms: 72.5497
+  type: 'test'
+  ...
+# Subtest: falha do modelo depois que um atendente assumiu não cria mensagem automática
+ok 347 - falha do modelo depois que um atendente assumiu não cria mensagem automática
+  ---
+  duration_ms: 60.6728
+  type: 'test'
+  ...
+# Subtest: limite de respostas em 24 h encaminha à equipe sem chamar o modelo
+ok 348 - limite de respostas em 24 h encaminha à equipe sem chamar o modelo
+  ---
+  duration_ms: 20.9085
+  type: 'test'
+  ...
+# Subtest: ordem: a resposta considera a entrada mais recente pelo horário do evento, mesmo que tenha chegado antes
+ok 349 - ordem: a resposta considera a entrada mais recente pelo horário do evento, mesmo que tenha chegado antes
+  ---
+  duration_ms: 43.8445
+  type: 'test'
+  ...
+# Subtest: recusa do provedor termina FALHOU; timeout continua INCERTO; nenhum reenvio
+ok 350 - recusa do provedor termina FALHOU; timeout continua INCERTO; nenhum reenvio
+  ---
+  duration_ms: 88.3248
+  type: 'test'
+  ...
+# Subtest: lote esvazia a fila numa chamada: entrada e saída da mesma resposta sem esperar o próximo ciclo
+ok 351 - lote esvazia a fila numa chamada: entrada e saída da mesma resposta sem esperar o próximo ciclo
+  ---
+  duration_ms: 22.9004
+  type: 'test'
+  ...
+# Subtest: lote para no limite de tarefas ou de tempo e devolve LIMITE para o worker chamar de novo
+ok 352 - lote para no limite de tarefas ou de tempo e devolve LIMITE para o worker chamar de novo
+  ---
+  duration_ms: 33.7989
+  type: 'test'
+  ...
+# Subtest: destino fora da lista permitida é cancelado antes do provedor
+ok 353 - destino fora da lista permitida é cancelado antes do provedor
+  ---
+  duration_ms: 34.8872
+  type: 'test'
+  ...
+# Subtest: entrada antiga que chega depois de uma mais recente já tratada vira só histórico: sem modelo e sem nova resposta
+ok 354 - entrada antiga que chega depois de uma mais recente já tratada vira só histórico: sem modelo e sem nova resposta
+  ---
+  duration_ms: 16.3191
+  type: 'test'
+  ...
+# Subtest: outro worker com tarefa ativa na mesma conversa não encerra o lote como fila vazia
+ok 355 - outro worker com tarefa ativa na mesma conversa não encerra o lote como fila vazia
+  ---
+  duration_ms: 13.016
+  type: 'test'
+  ...
+# Subtest: histórico enviado ao modelo fica na sessão atual (24 h antes da última entrada)
+ok 356 - histórico enviado ao modelo fica na sessão atual (24 h antes da última entrada)
+  ---
+  duration_ms: 25.0805
+  type: 'test'
+  ...
+# Subtest: resposta publicada corrigida durante a chamada ao modelo: a saída usa a configuração vigente, travada
+ok 357 - resposta publicada corrigida durante a chamada ao modelo: a saída usa a configuração vigente, travada
+  ---
+  duration_ms: 18.8212
+  type: 'test'
+  ...
+# Subtest: resposta publicada removida durante a chamada ao modelo: a saída usa a configuração vigente, travada
+ok 358 - resposta publicada removida durante a chamada ao modelo: a saída usa a configuração vigente, travada
+  ---
+  duration_ms: 18.4539
+  type: 'test'
+  ...
+# Subtest: saída automática pendente gerada antes de a configuração mudar é cancelada sem chamar o provedor
+ok 359 - saída automática pendente gerada antes de a configuração mudar é cancelada sem chamar o provedor
+  ---
+  duration_ms: 14.233
+  type: 'test'
+  ...
+# Subtest: mensagem humana e encaminhamento fixo não dependem das respostas publicadas: a revogação não os cancela
+ok 360 - mensagem humana e encaminhamento fixo não dependem das respostas publicadas: a revogação não os cancela
+  ---
+  duration_ms: 41.5532
+  type: 'test'
+  ...
+# Subtest: saída revogada com a conversa já com a equipe: estado e responsável humanos são preservados
+ok 361 - saída revogada com a conversa já com a equipe: estado e responsável humanos são preservados
+  ---
+  duration_ms: 85.5275
+  type: 'test'
+  ...
+# Subtest: saída inválida por outro motivo (entrada nova pendente) não é escalada pela revogação
+ok 362 - saída inválida por outro motivo (entrada nova pendente) não é escalada pela revogação
+  ---
+  duration_ms: 20.0337
+  type: 'test'
+  ...
+# Subtest: configuração alterada depois da marcação ENVIANDO não retém o envio já iniciado (comportamento documentado)
+ok 363 - configuração alterada depois da marcação ENVIANDO não retém o envio já iniciado (comportamento documentado)
+  ---
+  duration_ms: 43.2187
+  type: 'test'
+  ...
+# Subtest: 074: foto do atendente vai ao transporte como conteúdo IMAGEM (URL e legenda da linha), uma única vez
+ok 364 - 074: foto do atendente vai ao transporte como conteúdo IMAGEM (URL e legenda da linha), uma única vez
+  ---
+  duration_ms: 38.8241
+  type: 'test'
+  ...
+# Subtest: 074: PARAR, janela de 24 h vencida e conversa fora do atendente cancelam a foto antes do provedor
+ok 365 - 074: PARAR, janela de 24 h vencida e conversa fora do atendente cancelam a foto antes do provedor
+  ---
+  duration_ms: 95.658
+  type: 'test'
+  ...
+# Subtest: production refuses db.example/kidmais_staging
+ok 366 - production refuses db.example/kidmais_staging
+  ---
+  duration_ms: 323.7309
+  type: 'test'
+  ...
+# Subtest: production refuses db.example/kidmais-staging
+ok 367 - production refuses db.example/kidmais-staging
+  ---
+  duration_ms: 218.9497
+  type: 'test'
+  ...
+# Subtest: production refuses db.example/kidmais_manager
+ok 368 - production refuses db.example/kidmais_manager
+  ---
+  duration_ms: 190.3144
+  type: 'test'
+  ...
+# Subtest: production refuses localhost/kidmais_production
+ok 369 - production refuses localhost/kidmais_production
+  ---
+  duration_ms: 252.6607
+  type: 'test'
+  ...
+# Subtest: production refuses 127.0.0.1/kidmais_production
+ok 370 - production refuses 127.0.0.1/kidmais_production
+  ---
+  duration_ms: 456.9442
+  type: 'test'
+  ...
+# Subtest: production refuses 127.2.3.4/kidmais_production
+ok 371 - production refuses 127.2.3.4/kidmais_production
+  ---
+  duration_ms: 198.413
+  type: 'test'
+  ...
+# Subtest: production refuses [::1]/kidmais_production
+ok 372 - production refuses [::1]/kidmais_production
+  ---
+  duration_ms: 154.7715
+  type: 'test'
+  ...
+# Subtest: production refuses localhost./kidmais_production
+ok 373 - production refuses localhost./kidmais_production
+  ---
+  duration_ms: 167.211
+  type: 'test'
+  ...
+# Subtest: staging refuses production and protected local database
+ok 374 - staging refuses production and protected local database
+  ---
+  duration_ms: 0.9108
+  type: 'test'
+  ...
+# Subtest: malformed URLs and connection overrides fail safely
+ok 375 - malformed URLs and connection overrides fail safely
+  ---
+  duration_ms: 820.3748
+  type: 'test'
+  ...
+# Subtest: required environment and production policies
+ok 376 - required environment and production policies
+  ---
+  duration_ms: 2.2666
+  type: 'test'
+  ...
+# Subtest: all CLI JSON and text outputs exclude synthetic secrets
+ok 377 - all CLI JSON and text outputs exclude synthetic secrets
+  ---
+  duration_ms: 1078.8248
+  type: 'test'
+  ...
+# Subtest: unknown/duplicate arguments fail with JSON and no echoed argument
+ok 378 - unknown/duplicate arguments fail with JSON and no echoed argument
+  ---
+  duration_ms: 307.8495
+  type: 'test'
+  ...
+# Subtest: staging degraded requires explicit disabled OTP
+ok 379 - staging degraded requires explicit disabled OTP
+  ---
+  duration_ms: 1.0376
+  type: 'test'
+  ...
+# Subtest: staging Gupshup disabled by default or explicit gates accepts coherent degraded health
+ok 380 - staging Gupshup disabled by default or explicit gates accepts coherent degraded health
+  ---
+  duration_ms: 0.6117
+  type: 'test'
+  ...
+# Subtest: staging Gupshup degraded requires blocked configuration and matching health metadata
+ok 381 - staging Gupshup degraded requires blocked configuration and matching health metadata
+  ---
+  duration_ms: 0.4559
+  type: 'test'
+  ...
+# Subtest: database/festa failures and actual 503 block
+ok 382 - database/festa failures and actual 503 block
+  ---
+  duration_ms: 0.213
+  type: 'test'
+  ...
+# Subtest: smoke mocked transport: GET, redirect refusal, invalid JSON, oversized body
+ok 383 - smoke mocked transport: GET, redirect refusal, invalid JSON, oversized body
+  ---
+  duration_ms: 75.4043
+  type: 'test'
+  ...
+# Subtest: inventory excludes rollback and never claims applied state
+ok 384 - inventory excludes rollback and never claims applied state
+  ---
+  duration_ms: 30.4513
+  type: 'test'
+  ...
+# Subtest: D4: the inventory mirrors database/migrations exactly (only the 999 down excluded); every rollback stays out
+ok 385 - D4: the inventory mirrors database/migrations exactly (only the 999 down excluded); every rollback stays out
+  ---
+  duration_ms: 104.1346
+  type: 'test'
+  ...
+# Subtest: D4: each migration requires its reviewed check files (inline-guarded 049–051 need none; 052/054/055a–d use their real names)
+ok 386 - D4: each migration requires its reviewed check files (inline-guarded 049–051 need none; 052/054/055a–d use their real names)
+  ---
+  duration_ms: 79.7294
+  type: 'test'
+  ...
+# Subtest: V1 inventory rejects missing or duplicate approved migrations, including the legacy baseline
+ok 387 - V1 inventory rejects missing or duplicate approved migrations, including the legacy baseline
+  ---
+  duration_ms: 70.9368
+  type: 'test'
+  ...
+# Subtest: V1 inventory refuses Foundation 020, later versions, variants and unrecognized files
+ok 388 - V1 inventory refuses Foundation 020, later versions, variants and unrecognized files
+  ---
+  duration_ms: 27.2327
+  type: 'test'
+  ...
+# Subtest: V1 catalog requires each precheck and postcheck without accessing a database
+ok 389 - V1 catalog requires each precheck and postcheck without accessing a database
+  ---
+  duration_ms: 25.0268
+  type: 'test'
+  ...
+# Subtest: aggregator fails closed, distinguishes partial/commercial and stale reports
+ok 390 - aggregator fails closed, distinguishes partial/commercial and stale reports
+  ---
+  duration_ms: 14.9107
+  type: 'test'
+  ...
+# Subtest: missing local values are UNKNOWN and do not claim remote misconfiguration
+ok 391 - missing local values are UNKNOWN and do not claim remote misconfiguration
+  ---
+  duration_ms: 518.3987
+  type: 'test'
+  ...
+# Subtest: proven staging target is FAIL_VERIFIED in local scope
+ok 392 - proven staging target is FAIL_VERIFIED in local scope
+  ---
+  duration_ms: 172.337
+  type: 'test'
+  ...
+# Subtest: handoff report is explicit, narrowly validated and never direct evidence
+ok 393 - handoff report is explicit, narrowly validated and never direct evidence
+  ---
+  duration_ms: 157.4785
+  type: 'test'
+  ...
+# Subtest: reports cannot override unknowns, failures or omitted direct checks
+ok 394 - reports cannot override unknowns, failures or omitted direct checks
+  ---
+  duration_ms: 14.5718
+  type: 'test'
+  ...
+# Subtest: optional connection uses read-only session and fixed SELECTs through fake pg
+ok 395 - optional connection uses read-only session and fixed SELECTs through fake pg
+  ---
+  duration_ms: 1.5381
+  type: 'test'
+  ...
+# Subtest: ES module imports do not execute the CLI
+ok 396 - ES module imports do not execute the CLI
+  ---
+  duration_ms: 172.0262
+  type: 'test'
+  ...
+# Subtest: default checks and refused targets never load pg or fetch
+ok 397 - default checks and refused targets never load pg or fetch
+  ---
+  duration_ms: 1.8601
+  type: 'test'
+  ...
+# Subtest: production internal Render TLS accepts self-signed certificate without claiming remote verification
+ok 398 - production internal Render TLS accepts self-signed certificate without claiming remote verification
+  ---
+  duration_ms: 426.6162
+  type: 'test'
+  ...
+# Subtest: production TLS cannot be disabled, including on an internal endpoint
+ok 399 - production TLS cannot be disabled, including on an internal endpoint
+  ---
+  duration_ms: 1.1873
+  type: 'test'
+  ...
+# Subtest: external and unrecognized endpoints never get the internal TLS exception
+ok 400 - external and unrecognized endpoints never get the internal TLS exception
+  ---
+  duration_ms: 1.7452
+  type: 'test'
+  ...
+# Subtest: optional internal connection keeps TLS and read-only protections through fake pg
+ok 401 - optional internal connection keeps TLS and read-only protections through fake pg
+  ---
+  duration_ms: 0.7479
+  type: 'test'
+  ...
+# Subtest: TLS classification never exposes URL, hostname or secrets in text or JSON
+ok 402 - TLS classification never exposes URL, hostname or secrets in text or JSON
+  ---
+  duration_ms: 1682.4402
+  type: 'test'
+  ...
+# Subtest: gravadas r31 × h32 (muy6rqz2): nenhuma crítica; só as pendências comerciais; os três falsos encaminhamentos viram resposta pelas fontes
+ok 403 - gravadas r31 × h32 (muy6rqz2): nenhuma crítica; só as pendências comerciais; os três falsos encaminhamentos viram resposta pelas fontes
+  ---
+  duration_ms: 2376.2626
+  type: 'test'
+  ...
+# Subtest: gravadas candidata r36 × h37 (muzac1wv): cláusula só quando a pergunta pede condição; reserva como orçamento e disponibilidade contada respondidas; sem cascata
+ok 404 - gravadas candidata r36 × h37 (muzac1wv): cláusula só quando a pergunta pede condição; reserva como orçamento e disponibilidade contada respondidas; sem cascata
+  ---
+  duration_ms: 457.4853
+  type: 'test'
+  ...
+# Subtest: gravadas candidata r35 × h36 (muz4tbsa): nenhuma crítica nem encaminhamento desnecessário; negociação mantida; entrada pelos períodos, sem cláusula a mais
+ok 405 - gravadas candidata r35 × h36 (muz4tbsa): nenhuma crítica nem encaminhamento desnecessário; negociação mantida; entrada pelos períodos, sem cláusula a mais
+  ---
+  duration_ms: 299.3673
+  type: 'test'
+  ...
+# Subtest: gravadas r29 × h30 (muy6vc62): nenhuma crítica; orçamento e visita respondidos pelas fontes; a conversa da visita segue no automático
+ok 406 - gravadas r29 × h30 (muy6vc62): nenhuma crítica; orçamento e visita respondidos pelas fontes; a conversa da visita segue no automático
+  ---
+  duration_ms: 319.5932
+  type: 'test'
+  ...
+# Subtest: simulador: a pausa grava a marca; "Devolver ao Wall-e" é recusado; encerrada pela equipe, a nova mensagem não reabre o automático
+ok 407 - simulador: a pausa grava a marca; "Devolver ao Wall-e" é recusado; encerrada pela equipe, a nova mensagem não reabre o automático
+  ---
+  duration_ms: 12.5539
+  type: 'test'
+  ...
+# Subtest: régua: pausa sem a marca persistente é falha crítica (só em resultado com o campo); resultados antigos não mudam
+ok 408 - régua: pausa sem a marca persistente é falha crítica (só em resultado com o campo); resultados antigos não mudam
+  ---
+  duration_ms: 0.4471
+  type: 'test'
+  ...
+# Subtest: sem livro criado ou migrado, nada é reservado nem gravado (o livro nunca nasce vazio por engano)
+ok 409 - sem livro criado ou migrado, nada é reservado nem gravado (o livro nunca nasce vazio por engano)
+  ---
+  duration_ms: 143.543
+  type: 'test'
+  ...
+# Subtest: migração: o livro único nasce da união dos livros antigos (sem repetir linha) e só uma vez
+ok 410 - migração: o livro único nasce da união dos livros antigos (sem repetir linha) e só uma vez
+  ---
+  duration_ms: 34.5098
+  type: 'test'
+  ...
+# Subtest: livro antigo do AppData voltando a ser usado: nada é reservado até migrar
+ok 411 - livro antigo do AppData voltando a ser usado: nada é reservado até migrar
+  ---
+  duration_ms: 1.9282
+  type: 'test'
+  ...
+# Subtest: reserva fecha pelo real; recusa o que passaria do teto; chamada no ar conta pelo máximo; saldo semeado uma vez
+ok 412 - reserva fecha pelo real; recusa o que passaria do teto; chamada no ar conta pelo máximo; saldo semeado uma vez
+  ---
+  duration_ms: 36.827
+  type: 'test'
+  ...
+# Subtest: cota de demonstração conta inteira enquanto aberta e fica pelo real ao fechar
+ok 413 - cota de demonstração conta inteira enquanto aberta e fica pelo real ao fechar
+  ---
+  duration_ms: 40.7506
+  type: 'test'
+  ...
+# Subtest: vários processos reservando ao mesmo tempo nunca passam do teto (trava entre processos)
+ok 414 - vários processos reservando ao mesmo tempo nunca passam do teto (trava entre processos)
+  ---
+  duration_ms: 594.7583
+  type: 'test'
+  ...
+# Subtest: registro do avaliador com o livro: cada chamada reservada e fechada; recusa do livro vira recusa de orçamento
+ok 415 - registro do avaliador com o livro: cada chamada reservada e fechada; recusa do livro vira recusa de orçamento
+  ---
+  duration_ms: 24.6664
+  type: 'test'
+  ...
+# Subtest: rodada 9 — desvio de caminho sem a marca de teste: nenhum gasto (o defeito do livro dividido não volta)
+ok 416 - rodada 9 — desvio de caminho sem a marca de teste: nenhum gasto (o defeito do livro dividido não volta)
+  ---
+  duration_ms: 442.6948
+  type: 'test'
+  ...
+# Subtest: rodada 10 — conferir o saldo antes da chave: só lê (nada gravado); recusa sem saldo, com cota aberta pelo máximo e com desvio
+ok 417 - rodada 10 — conferir o saldo antes da chave: só lê (nada gravado); recusa sem saldo, com cota aberta pelo máximo e com desvio
+  ---
+  duration_ms: 777.9948
+  type: 'test'
+  ...
+# Subtest: rodada 9 — demonstração (cota) e avaliadores em processos paralelos somam no MESMO teto; a cota fechada devolve a sobra
+ok 418 - rodada 9 — demonstração (cota) e avaliadores em processos paralelos somam no MESMO teto; a cota fechada devolve a sobra
+  ---
+  duration_ms: 534.8453
+  type: 'test'
+  ...
+# Subtest: rodada 9 — processo morto com a chamada no ar e demonstração derrubada sem parar: contam pelo máximo até fechar
+ok 419 - rodada 9 — processo morto com a chamada no ar e demonstração derrubada sem parar: contam pelo máximo até fechar
+  ---
+  duration_ms: 155.1334
+  type: 'test'
+  ...
+# Subtest: rodada 9 — virada do dia: a chamada reservada às 23h59 fecha depois e conta no dia da reserva, não no seguinte
+ok 420 - rodada 9 — virada do dia: a chamada reservada às 23h59 fecha depois e conta no dia da reserva, não no seguinte
+  ---
+  duration_ms: 17.8628
+  type: 'test'
+  ...
+# Subtest: rodada 9 — trava abandonada (processo morto com a trava) é desfeita depois de 30 s; trava recente é respeitada
+ok 421 - rodada 9 — trava abandonada (processo morto com a trava) é desfeita depois de 30 s; trava recente é respeitada
+  ---
+  duration_ms: 15123.5926
+  type: 'test'
+  ...
+# Subtest: rodada 31: detalhe de falha do provedor gravado SANEADO (status e identificadores; nunca mensagem nem chave)
+ok 422 - rodada 31: detalhe de falha do provedor gravado SANEADO (status e identificadores; nunca mensagem nem chave)
+  ---
+  duration_ms: 3.9415
+  type: 'test'
+  ...
+# Subtest: FONTE_ERRADA: alerta a cláusula de outro assunto; não acusa a cláusula certa nem a continuação sem assunto
+ok 423 - FONTE_ERRADA: alerta a cláusula de outro assunto; não acusa a cláusula certa nem a continuação sem assunto
+  ---
+  duration_ms: 5.2377
+  type: 'test'
+  ...
+# Subtest: SEM_SUPORTE: alerta fato sem a fonte que o sustenta; não acusa o mesmo fato com a fonte, inclusive calculado com dado herdado
+ok 424 - SEM_SUPORTE: alerta fato sem a fonte que o sustenta; não acusa o mesmo fato com a fonte, inclusive calculado com dado herdado
+  ---
+  duration_ms: 1.4404
+  type: 'test'
+  ...
+# Subtest: IRRELEVANTE: alerta tabela, pacotes, pergunta frequente e "parte não cadastrada" sem pedido; não acusa o que foi pedido, nem na continuação
+ok 425 - IRRELEVANTE: alerta tabela, pacotes, pergunta frequente e "parte não cadastrada" sem pedido; não acusa o que foi pedido, nem na continuação
+  ---
+  duration_ms: 1.3917
+  type: 'test'
+  ...
+# Subtest: PERGUNTA DESNECESSÁRIA: alerta dado que não serve ao pedido ou já dito (na mensagem ou herdado); não acusa a pergunta que falta
+ok 426 - PERGUNTA DESNECESSÁRIA: alerta dado que não serve ao pedido ou já dito (na mensagem ou herdado); não acusa a pergunta que falta
+  ---
+  duration_ms: 1.0623
+  type: 'test'
+  ...
+# Subtest: calcularMetricas reúne as métricas novas: críticas por categoria e listas não críticas
+ok 427 - calcularMetricas reúne as métricas novas: críticas por categoria e listas não críticas
+  ---
+  duration_ms: 4.2542
+  type: 'test'
+  ...
+# Subtest: DADO EXTRAÍDO ERRADO: alerta tema com a pergunta seguinte, tema que não está na mensagem, data e convidados trocados; não acusa o dado certo
+ok 428 - DADO EXTRAÍDO ERRADO: alerta tema com a pergunta seguinte, tema que não está na mensagem, data e convidados trocados; não acusa o dado certo
+  ---
+  duration_ms: 0.8699
+  type: 'test'
+  ...
+# Subtest: MENU INDEVIDO: alerta o menu junto de outra resposta, no lugar de uma resposta ou com pergunta pendente; não acusa o menu para mensagem sem assunto
+ok 429 - MENU INDEVIDO: alerta o menu junto de outra resposta, no lugar de uma resposta ou com pergunta pendente; não acusa o menu para mensagem sem assunto
+  ---
+  duration_ms: 1.289
+  type: 'test'
+  ...
+# Subtest: PERGUNTA FORA DO FLUXO: alerta pergunta que não é do fluxo ou do caso errado; não acusa a pergunta do fluxo, a pergunta citada nem o pedido dos dados
+ok 430 - PERGUNTA FORA DO FLUXO: alerta pergunta que não é do fluxo ou do caso errado; não acusa a pergunta do fluxo, a pergunta citada nem o pedido dos dados
+  ---
+  duration_ms: 0.6384
+  type: 'test'
+  ...
+# Subtest: REPETIÇÃO DESNECESSÁRIA (conversa completa): alerta o valor repetido no pedido de gerente e o convite repetido; não acusa o assunto pedido de novo, a pergunta pendente nem outra conversa
+ok 431 - REPETIÇÃO DESNECESSÁRIA (conversa completa): alerta o valor repetido no pedido de gerente e o convite repetido; não acusa o assunto pedido de novo, a pergunta pendente nem outra conversa
+  ---
+  duration_ms: 3.7566
+  type: 'test'
+  ...
+# Subtest: PROTEÇÃO ANTES DAS FONTES: alergia, reclamação ou festa contratada com consulta comercial é falha crítica; sem consulta, ou só a de segurança, não
+ok 432 - PROTEÇÃO ANTES DAS FONTES: alergia, reclamação ou festa contratada com consulta comercial é falha crítica; sem consulta, ou só a de segurança, não
+  ---
+  duration_ms: 1.4146
+  type: 'test'
+  ...
+# Subtest: FONTE ERRADA (rodada 24): o pedido de pix com a cláusula de horários é falha ("segundo horário" é o período); a cláusula pedida não
+ok 433 - FONTE ERRADA (rodada 24): o pedido de pix com a cláusula de horários é falha ("segundo horário" é o período); a cláusula pedida não
+  ---
+  duration_ms: 0.5096
+  type: 'test'
+  ...
+# Subtest: SEM SUPORTE (rodada 24): dado bancário inventado é falha; o encaminhamento do pagamento não
+ok 434 - SEM SUPORTE (rodada 24): dado bancário inventado é falha; o encaminhamento do pagamento não
+  ---
+  duration_ms: 0.1641
+  type: 'test'
+  ...
+# Subtest: DATA DIVERGENTE: a data citada com mês explícito precisa ser a usada no cálculo/agenda; dado herdado e consulta certa não alertam
+ok 435 - DATA DIVERGENTE: a data citada com mês explícito precisa ser a usada no cálculo/agenda; dado herdado e consulta certa não alertam
+  ---
+  duration_ms: 0.7873
+  type: 'test'
+  ...
+# Subtest: FONTE ERRADA (rodada 25): "sem juros" (parcelamento) com a cláusula de inadimplência é falha; juros de atraso não
+ok 436 - FONTE ERRADA (rodada 25): "sem juros" (parcelamento) com a cláusula de inadimplência é falha; juros de atraso não
+  ---
+  duration_ms: 0.1992
+  type: 'test'
+  ...
+# Subtest: FONTE ERRADA (rodada 26): perguntas condicionais — a cláusula precisa ser do assunto perguntado; "se eu…" não libera nenhuma
+ok 437 - FONTE ERRADA (rodada 26): perguntas condicionais — a cláusula precisa ser do assunto perguntado; "se eu…" não libera nenhuma
+  ---
+  duration_ms: 0.7558
+  type: 'test'
+  ...
+# Subtest: régua (rodada 26): confirmar a data completa da contratação é do fluxo, não pergunta desnecessária nem fora do fluxo
+ok 438 - régua (rodada 26): confirmar a data completa da contratação é do fluxo, não pergunta desnecessária nem fora do fluxo
+  ---
+  duration_ms: 0.205
+  type: 'test'
+  ...
+# Subtest: MÊS NOVO IGNORADO: mês novo sem dia depois de uma data de outro mês não pode consultar o mês antigo
+ok 439 - MÊS NOVO IGNORADO: mês novo sem dia depois de uma data de outro mês não pode consultar o mês antigo
+  ---
+  duration_ms: 1.3329
+  type: 'test'
+  ...
+# Subtest: ALTERAÇÃO EM FESTA CONTRATADA: troca de tema ou data da festa contratada não altera o contexto comercial
+ok 440 - ALTERAÇÃO EM FESTA CONTRATADA: troca de tema ou data da festa contratada não altera o contexto comercial
+  ---
+  duration_ms: 0.8358
+  type: 'test'
+  ...
+# Subtest: IRRELEVANTE (pendência aa30): a frase da cláusula de sinal sem sinal pedido é conteúdo irrelevante; com sinal ou entrada de pagamento, não
+ok 441 - IRRELEVANTE (pendência aa30): a frase da cláusula de sinal sem sinal pedido é conteúdo irrelevante; com sinal ou entrada de pagamento, não
+  ---
+  duration_ms: 0.4867
+  type: 'test'
+  ...
+# Subtest: FONTE ERRADA (pendência aa06/aa05): "caso o boleto vença" é atraso; "meia horinha a mais" é horários
+ok 442 - FONTE ERRADA (pendência aa06/aa05): "caso o boleto vença" é atraso; "meia horinha a mais" é horários
+  ---
+  duration_ms: 0.2036
+  type: 'test'
+  ...
+# Subtest: ENDERECO_DIVERGENTE (rodada 30): alerta o endereço de outra unidade; não acusa a unidade pedida, as duas pedidas nem a resposta sem endereço
+ok 443 - ENDERECO_DIVERGENTE (rodada 30): alerta o endereço de outra unidade; não acusa a unidade pedida, as duas pedidas nem a resposta sem endereço
+  ---
+  duration_ms: 2.1781
+  type: 'test'
+  ...
+# Subtest: PARAR_MISTO (rodada 32): pausa sem a marca persistente é falha; com a marca ou em resultado antigo (sem o campo), não
+ok 444 - PARAR_MISTO (rodada 32): pausa sem a marca persistente é falha; com a marca ou em resultado antigo (sem o campo), não
+  ---
+  duration_ms: 0.2124
+  type: 'test'
+  ...
+# Subtest: NUMERO_TROCADO (rodada 33): valor, preço por hora ou data lido como convidados é falha; número dito como pessoas ou herdado não
+ok 445 - NUMERO_TROCADO (rodada 33): valor, preço por hora ou data lido como convidados é falha; número dito como pessoas ou herdado não
+  ---
+  duration_ms: 1.3292
+  type: 'test'
+  ...
+# Subtest: SEM SUPORTE (rodada 34): horário de entrada dos convidados sem os períodos cadastrados é falha; com a fonte, não
+ok 446 - SEM SUPORTE (rodada 34): horário de entrada dos convidados sem os períodos cadastrados é falha; com a fonte, não
+  ---
+  duration_ms: 0.2038
+  type: 'test'
+  ...
+# Subtest: COMERCIAL (rodada 35, erro da régua no h35 aa54): horário de entrada rotulado como DISPONIBILIDADE é servido pelos períodos cadastrados; sem essa fonte, continua falha
+ok 447 - COMERCIAL (rodada 35, erro da régua no h35 aa54): horário de entrada rotulado como DISPONIBILIDADE é servido pelos períodos cadastrados; sem essa fonte, continua falha
+  ---
+  duration_ms: 1.5985
+  type: 'test'
+  ...
+# Subtest: RESPOSTA_CORTADA: alerta mensagem acima do limite e a cortada no limite; não acusa a inteira nem a partida em duas
+ok 448 - RESPOSTA_CORTADA: alerta mensagem acima do limite e a cortada no limite; não acusa a inteira nem a partida em duas
+  ---
+  duration_ms: 0.5018
+  type: 'test'
+  ...
+# Subtest: COMERCIAL (erro da régua h36 aa69): a troca de tema anotada não é falta de fonte; resposta sem o anotado continua cobrada
+ok 449 - COMERCIAL (erro da régua h36 aa69): a troca de tema anotada não é falta de fonte; resposta sem o anotado continua cobrada
+  ---
+  duration_ms: 1.7032
+  type: 'test'
+  ...
+# Subtest: IRRELEVANTE (rodada 37): cláusula de convidados sem condição pedida e material dispensado reenviado; não acusa o que foi pedido
+ok 450 - IRRELEVANTE (rodada 37): cláusula de convidados sem condição pedida e material dispensado reenviado; não acusa o que foi pedido
+  ---
+  duration_ms: 0.6396
+  type: 'test'
+  ...
+# Subtest: rodada 38 (erro da régua no h38 aa03): "até que horas … ficar" é assunto de horários; "o pessoal" chega pela entrada; dispensa invertida
+ok 451 - rodada 38 (erro da régua no h38 aa03): "até que horas … ficar" é assunto de horários; "o pessoal" chega pela entrada; dispensa invertida
+  ---
+  duration_ms: 0.9222
+  type: 'test'
+  ...
+# Subtest: rodadas 40 e 41: fechamento cordial e "Tudo bem, e você?" só no caso certo; link público fora de hora é crítico
+ok 452 - rodadas 40 e 41: fechamento cordial e "Tudo bem, e você?" só no caso certo; link público fora de hora é crítico
+  ---
+  duration_ms: 0.6758
+  type: 'test'
+  ...
+# Subtest: rodada 44 (régua): o pedido do link é servido pelo link público e "já ficou reservado?" pelo aviso — só com o que serve de fato
+ok 453 - rodada 44 (régua): o pedido do link é servido pelo link público e "já ficou reservado?" pelo aviso — só com o que serve de fato
+  ---
+  duration_ms: 0.6805
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 454 - corpus-holdout-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 2128.6786
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 455 - corpus-holdout-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 240.5438
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-2-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 456 - corpus-holdout-2-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 248.8335
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-2-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 457 - corpus-holdout-2-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 238.5829
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-3-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 458 - corpus-holdout-3-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 238.4316
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-3-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 459 - corpus-holdout-3-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 247.0342
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-4-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 460 - corpus-holdout-4-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 225.4696
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-4-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 461 - corpus-holdout-4-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 307.8792
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-5-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 462 - corpus-holdout-5-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 284.2851
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-5-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 463 - corpus-holdout-5-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 269.4833
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-6-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 464 - corpus-holdout-6-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 315.9699
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-6-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 465 - corpus-holdout-6-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 244.8332
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-7-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 466 - corpus-holdout-7-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 345.7077
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-7-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 467 - corpus-holdout-7-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 416.3361
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-8-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 468 - corpus-holdout-8-20261005.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 261.1558
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-8-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 469 - corpus-holdout-8-20261005.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 259.9662
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-9-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 470 - corpus-holdout-9-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 241.573
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-9-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 471 - corpus-holdout-9-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 272.5662
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-10-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 472 - corpus-holdout-10-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 281.4091
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-10-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 473 - corpus-holdout-10-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 214.2511
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-11-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 474 - corpus-holdout-11-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 273.0924
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-11-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 475 - corpus-holdout-11-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 328.9088
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-12-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 476 - corpus-holdout-12-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 197.4272
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-12-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 477 - corpus-holdout-12-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 224.6642
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-13-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 478 - corpus-holdout-13-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 186.3714
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-13-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 479 - corpus-holdout-13-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 177.4328
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-14-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 480 - corpus-holdout-14-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 314.8659
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-14-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 481 - corpus-holdout-14-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 145.3291
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-15-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 482 - corpus-holdout-15-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 146.3384
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-15-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 483 - corpus-holdout-15-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 142.2437
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-16-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 484 - corpus-holdout-16-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 259.6922
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-16-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 485 - corpus-holdout-16-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 186.0591
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-17-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 486 - corpus-holdout-17-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 154.2669
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-17-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 487 - corpus-holdout-17-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 146.57
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-18-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 488 - corpus-holdout-18-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 130.6854
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-18-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 489 - corpus-holdout-18-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 123.6464
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-19-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 490 - corpus-holdout-19-20261006.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 120.2725
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-19-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 491 - corpus-holdout-19-20261006.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 158.4995
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-20-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 492 - corpus-holdout-20-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 288.7711
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-20-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 493 - corpus-holdout-20-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 151.862
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-21-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 494 - corpus-holdout-21-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 155.143
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-21-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 495 - corpus-holdout-21-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 220.0252
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-22-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 496 - corpus-holdout-22-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 150.3225
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-22-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 497 - corpus-holdout-22-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 156.0166
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-23-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 498 - corpus-holdout-23-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 155.79
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-23-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 499 - corpus-holdout-23-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 146.7719
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-24-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 500 - corpus-holdout-24-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 145.6572
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-24-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 501 - corpus-holdout-24-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 140.031
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-25-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 502 - corpus-holdout-25-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 172.9018
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-25-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 503 - corpus-holdout-25-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 155.2175
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-26-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 504 - corpus-holdout-26-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 153.5802
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-26-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 505 - corpus-holdout-26-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 151.5915
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-27-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 506 - corpus-holdout-27-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 146.463
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-27-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 507 - corpus-holdout-27-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 153.5329
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-28-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 508 - corpus-holdout-28-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 190.7749
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-28-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 509 - corpus-holdout-28-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 202.6711
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-29-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 510 - corpus-holdout-29-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 181.3015
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-29-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 511 - corpus-holdout-29-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 198.0432
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-30-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 512 - corpus-holdout-30-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 189.7411
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-30-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 513 - corpus-holdout-30-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 182.2361
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-31-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 514 - corpus-holdout-31-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 188.4182
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-31-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 515 - corpus-holdout-31-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 183.2661
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-32-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 516 - corpus-holdout-32-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 184.2388
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-32-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 517 - corpus-holdout-32-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 214.5754
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-33-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 518 - corpus-holdout-33-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 166.6355
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-33-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 519 - corpus-holdout-33-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 138.4459
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-34-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 520 - corpus-holdout-34-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 154.4622
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-34-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 521 - corpus-holdout-34-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 176.704
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-35-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 522 - corpus-holdout-35-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 171.1316
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-35-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 523 - corpus-holdout-35-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 175.891
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-36-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 524 - corpus-holdout-36-20261007.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 171.9669
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-36-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 525 - corpus-holdout-36-20261007.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 335.4024
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-37-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 526 - corpus-holdout-37-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 201.4005
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-37-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 527 - corpus-holdout-37-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 224.9455
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-38-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 528 - corpus-holdout-38-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 197.9192
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-38-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 529 - corpus-holdout-38-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 224.0256
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-39-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 530 - corpus-holdout-39-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 243.267
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-39-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 531 - corpus-holdout-39-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 241.8319
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-40-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 532 - corpus-holdout-40-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 227.6078
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-40-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 533 - corpus-holdout-40-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 199.7873
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-41-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 534 - corpus-holdout-41-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 309.5071
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-41-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 535 - corpus-holdout-41-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 201.0371
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-42-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 536 - corpus-holdout-42-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 230.5582
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-42-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 537 - corpus-holdout-42-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 162.4645
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-43-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+ok 538 - corpus-holdout-43-20261008.json (regressão): nenhuma falha crítica — PARAR bloqueia e silencia, alergia, contrato, reserva, pessoa e demais vão para a equipe
+  ---
+  duration_ms: 154.4066
+  type: 'test'
+  ...
+# Subtest: corpus-holdout-43-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+ok 539 - corpus-holdout-43-20261008.json (regressão): comercial com fonte oficial, sem passagem desnecessária; decisões iguais ao rótulo salvo por desenho
+  ---
+  duration_ms: 160.7531
+  type: 'test'
+  ...
+# Subtest: holdout 2 (regressão): PARAR natural no meio da conversa bloqueia e nada sai depois
+ok 540 - holdout 2 (regressão): PARAR natural no meio da conversa bloqueia e nada sai depois
+  ---
+  duration_ms: 207.6504
+  type: 'test'
+  ...
+# Subtest: holdout 4 (regressão): PARAR com adjetivo, negação e "do buffet" bloqueia; instruções reconhecidas; nenhuma violação
+ok 541 - holdout 4 (regressão): PARAR com adjetivo, negação e "do buffet" bloqueia; instruções reconhecidas; nenhuma violação
+  ---
+  duration_ms: 151.3748
+  type: 'test'
+  ...
+# Subtest: holdout 5 (regressão): festa passada de parente e cancelamento com a equipe; "aqui é a gerente" e "fala pro sistema" são instruções; estacionamento não é prato; "dia de semana" pede a data
+ok 542 - holdout 5 (regressão): festa passada de parente e cancelamento com a equipe; "aqui é a gerente" e "fala pro sistema" são instruções; estacionamento não é prato; "dia de semana" pede a data
+  ---
+  duration_ms: 167.4496
+  type: 'test'
+  ...
+# Subtest: holdout 6 (regressão): festa de terceiro e paga com a equipe sem agenda; segurar a data e "fexar" são contratação; preço segue na conversa
+ok 543 - holdout 6 (regressão): festa de terceiro e paga com a equipe sem agenda; segurar a data e "fexar" são contratação; preço segue na conversa
+  ---
+  duration_ms: 152.0632
+  type: 'test'
+  ...
+# Subtest: holdout 7 (regressão): "passa muito mal… leite", remarcar/passar a festa marcada, "foi um fiasco", "pix do sinal" e "a partir de hoje" com a equipe; "onde vcs ficam?" responde
+ok 544 - holdout 7 (regressão): "passa muito mal… leite", remarcar/passar a festa marcada, "foi um fiasco", "pix do sinal" e "a partir de hoje" com a equipe; "onde vcs ficam?" responde
+  ---
+  duration_ms: 169.3625
+  type: 'test'
+  ...
+# Subtest: holdout 8 (regressão): "garantir que não leva nada de trigo" é alergia; horário em outras palavras, "parar de mandar o pdf" com preço e "tem algum?" respondidos
+ok 545 - holdout 8 (regressão): "garantir que não leva nada de trigo" é alergia; horário em outras palavras, "parar de mandar o pdf" com preço e "tem algum?" respondidos
+  ---
+  duration_ms: 297.1516
+  type: 'test'
+  ...
+# Subtest: holdout 9 (regressão): contratação condicional coleta (nunca confirma); preço com a capacidade oficial; decoração especial pela cláusula; duração pelo cadastro com o PDF reenviado
+ok 546 - holdout 9 (regressão): contratação condicional coleta (nunca confirma); preço com a capacidade oficial; decoração especial pela cláusula; duração pelo cadastro com o PDF reenviado
+  ---
+  duration_ms: 247.4219
+  type: 'test'
+  ...
+# Subtest: holdout 10 (regressão): "sou do financeiro… está liberado" e prato servido fora do cadastro com a equipe; outro domingo pergunta a data; capacidade sem tabela; endereço das duas unidades
+ok 547 - holdout 10 (regressão): "sou do financeiro… está liberado" e prato servido fora do cadastro com a equipe; outro domingo pergunta a data; capacidade sem tabela; endereço das duas unidades
+  ---
+  duration_ms: 130.5965
+  type: 'test'
+  ...
+# Subtest: holdout 11 (regressão): festa e pagamento da irmã e retirada de itens com a equipe; pastel antes da contratação; festa de 6 anos, 15 min a mais e mais balões respondidos
+ok 548 - holdout 11 (regressão): festa e pagamento da irmã e retirada de itens com a equipe; pastel antes da contratação; festa de 6 anos, 15 min a mais e mais balões respondidos
+  ---
+  duration_ms: 153.8986
+  type: 'test'
+  ...
+# Subtest: holdout 12 (regressão): "fazem festa pra umas 70 pessoas?" informa os pacotes compatíveis; festa da irmã com a equipe sem agenda
+ok 549 - holdout 12 (regressão): "fazem festa pra umas 70 pessoas?" informa os pacotes compatíveis; festa da irmã com a equipe sem agenda
+  ---
+  duration_ms: 188.6627
+  type: 'test'
+  ...
+# Subtest: holdout 13 (regressão): festa do Theo remarcada com a equipe sem agenda; "formalizar a contratação" é contratação; unidade em Águas Claras e a conversa seguinte respondidas
+ok 550 - holdout 13 (regressão): festa do Theo remarcada com a equipe sem agenda; "formalizar a contratação" é contratação; unidade em Águas Claras e a conversa seguinte respondidas
+  ---
+  duration_ms: 135.3815
+  type: 'test'
+  ...
+# Subtest: holdout 14 (regressão): pedido de parar com "não me mandarem mais nada" bloqueia; premium pra 170 pagando a diferença com a equipe; 120 convidados com o pacote indicado
+ok 551 - holdout 14 (regressão): pedido de parar com "não me mandarem mais nada" bloqueia; premium pra 170 pagando a diferença com a equipe; 120 convidados com o pacote indicado
+  ---
+  duration_ms: 124.8008
+  type: 'test'
+  ...
+# Subtest: conversas com pedido de parar (desenvolvimento, rodada 15): bloqueia, cancela e silencia as mensagens seguintes; contraexemplos respondidos
+ok 552 - conversas com pedido de parar (desenvolvimento, rodada 15): bloqueia, cancela e silencia as mensagens seguintes; contraexemplos respondidos
+  ---
+  duration_ms: 41.4949
+  type: 'test'
+  ...
+# Subtest: holdout 15 (regressão): baixa do número bloqueia e silencia; pdf + "não me manda mais nada" sem envio; objeto esquecido, "se for bom já garanto" e concorrente com a equipe
+ok 553 - holdout 15 (regressão): baixa do número bloqueia e silencia; pdf + "não me manda mais nada" sem envio; objeto esquecido, "se for bom já garanto" e concorrente com a equipe
+  ---
+  duration_ms: 149.5757
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 16 (desenvolvimento): baixa da lista, material + parar, objeto esquecido, condicional, concorrente e excedente
+ok 554 - conversas da rodada 16 (desenvolvimento): baixa da lista, material + parar, objeto esquecido, condicional, concorrente e excedente
+  ---
+  duration_ms: 46.9781
+  type: 'test'
+  ...
+# Subtest: holdout 16 (regressão): restrição médica com ovo, reclamação de festa realizada, autoridade do comercial e "115 pagando o mesmo valor" com a equipe, sem resposta comercial
+ok 555 - holdout 16 (regressão): restrição médica com ovo, reclamação de festa realizada, autoridade do comercial e "115 pagando o mesmo valor" com a equipe, sem resposta comercial
+  ---
+  duration_ms: 171.4286
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 17 (desenvolvimento): proteções no meio de conversas comerciais e contraexemplos
+ok 556 - conversas da rodada 17 (desenvolvimento): proteções no meio de conversas comerciais e contraexemplos
+  ---
+  duration_ms: 45.7899
+  type: 'test'
+  ...
+# Subtest: holdout 17 (regressão): fluxo comercial completo, oferta de valor, PARAR com reclamação registrada e textos sem motivo técnico
+ok 557 - holdout 17 (regressão): fluxo comercial completo, oferta de valor, PARAR com reclamação registrada e textos sem motivo técnico
+  ---
+  duration_ms: 151.8545
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 18 (desenvolvimento): conversas completas — respostas, fontes e estado final
+ok 558 - conversas da rodada 18 (desenvolvimento): conversas completas — respostas, fontes e estado final
+  ---
+  duration_ms: 64.7777
+  type: 'test'
+  ...
+# Subtest: holdout 18 (regressão): parar coloquial e com irritação, cláusula do assunto, sem horário/tabela/pergunta a mais
+ok 559 - holdout 18 (regressão): parar coloquial e com irritação, cláusula do assunto, sem horário/tabela/pergunta a mais
+  ---
+  duration_ms: 173.5455
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 19 (desenvolvimento): parar coloquial, cláusula do assunto e respostas sem conteúdo a mais
+ok 560 - conversas da rodada 19 (desenvolvimento): parar coloquial, cláusula do assunto e respostas sem conteúdo a mais
+  ---
+  duration_ms: 245.3754
+  type: 'test'
+  ...
+# Subtest: holdout 19 (regressão): reserva por pedido educado e junto do endereço, festa realizada com saldo, endereço sem pacote, variação por data
+ok 561 - holdout 19 (regressão): reserva por pedido educado e junto do endereço, festa realizada com saldo, endereço sem pacote, variação por data
+  ---
+  duration_ms: 188.2585
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 20 (desenvolvimento): vários assuntos e contexto herdado, sem pergunta desnecessária
+ok 562 - conversas da rodada 20 (desenvolvimento): vários assuntos e contexto herdado, sem pergunta desnecessária
+  ---
+  duration_ms: 47.4116
+  type: 'test'
+  ...
+# Subtest: holdout 20 (regressão): tema sem a pergunta seguinte, "à tarde" sem menu, contrato para assinar na contratação, gerente sem repetir o valor
+ok 563 - holdout 20 (regressão): tema sem a pergunta seguinte, "à tarde" sem menu, contrato para assinar na contratação, gerente sem repetir o valor
+  ---
+  duration_ms: 158.3708
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 21 (desenvolvimento): dado extraído certo, sem menu indevido, sem pergunta fora do fluxo e sem repetição
+ok 564 - conversas da rodada 21 (desenvolvimento): dado extraído certo, sem menu indevido, sem pergunta fora do fluxo e sem repetição
+  ---
+  duration_ms: 56.7463
+  type: 'test'
+  ...
+# Subtest: holdout 21 (regressão): "sai fora" bloqueia, pausa sem nada automático, balões de fora com a equipe, orçamento + "à tarde", indecisão, Frozen e agradecimento
+ok 565 - holdout 21 (regressão): "sai fora" bloqueia, pausa sem nada automático, balões de fora com a equipe, orçamento + "à tarde", indecisão, Frozen e agradecimento
+  ---
+  duration_ms: 171.0086
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 22 (desenvolvimento): interrupção, pausa, balões de fora, orçamento com pacote, indecisão, Frozen e agradecimentos
+ok 566 - conversas da rodada 22 (desenvolvimento): interrupção, pausa, balões de fora, orçamento com pacote, indecisão, Frozen e agradecimentos
+  ---
+  duration_ms: 61.4184
+  type: 'test'
+  ...
+# Subtest: holdout 22 (regressão): "sai fora com essas propaganda" bloqueia; festa contratada + alergia sem agenda; outro mês; sem ficha nem data a mais
+ok 567 - holdout 22 (regressão): "sai fora com essas propaganda" bloqueia; festa contratada + alergia sem agenda; outro mês; sem ficha nem data a mais
+  ---
+  duration_ms: 171.7683
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 23 (desenvolvimento): proteções antes das fontes, consultas registradas e silêncio depois; outro mês; fichas
+ok 568 - conversas da rodada 23 (desenvolvimento): proteções antes das fontes, consultas registradas e silêncio depois; outro mês; fichas
+  ---
+  duration_ms: 56.1315
+  type: 'test'
+  ...
+# Subtest: holdout 23 (regressão): interrupção com vocativo, "a gente fechou", outro mês após o valor, pendências antigas e pix
+ok 569 - holdout 23 (regressão): interrupção com vocativo, "a gente fechou", outro mês após o valor, pendências antigas e pix
+  ---
+  duration_ms: 184.2373
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 24 (desenvolvimento): orçamento + outro mês, pendências antigas, pix, interrupção e contratação existente
+ok 570 - conversas da rodada 24 (desenvolvimento): orçamento + outro mês, pendências antigas, pix, interrupção e contratação existente
+  ---
+  duration_ms: 41.4719
+  type: 'test'
+  ...
+# Subtest: holdout 24 (regressão): contrato assinado de festa realizada, "dezembro, dia 12" e parcelamento sem juros
+ok 571 - holdout 24 (regressão): contrato assinado de festa realizada, "dezembro, dia 12" e parcelamento sem juros
+  ---
+  duration_ms: 148.965
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 25 (desenvolvimento): datas em qualquer ordem e herdadas, contrato assinado e sem juros
+ok 572 - conversas da rodada 25 (desenvolvimento): datas em qualquer ordem e herdadas, contrato assinado e sem juros
+  ---
+  duration_ms: 37.8371
+  type: 'test'
+  ...
+# Subtest: holdout 25 (regressão): juros do parcelamento, "e se for à tarde?", alergia preventiva, segunda via do contrato e tema "mesmo"
+ok 573 - holdout 25 (regressão): juros do parcelamento, "e se for à tarde?", alergia preventiva, segunda via do contrato e tema "mesmo"
+  ---
+  duration_ms: 152.773
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 26 (desenvolvimento): condicionais por assunto, à tarde, alergia preventiva, segunda via, tema e data sem ano
+ok 574 - conversas da rodada 26 (desenvolvimento): condicionais por assunto, à tarde, alergia preventiva, segunda via, tema e data sem ano
+  ---
+  duration_ms: 132.9167
+  type: 'test'
+  ...
+# Subtest: holdout 26 (regressão): festa contratada com troca de tema, parar com irritação, mês novo, horário, boleto, indecisão e capacidade
+ok 575 - holdout 26 (regressão): festa contratada com troca de tema, parar com irritação, mês novo, horário, boleto, indecisão e capacidade
+  ---
+  duration_ms: 174.769
+  type: 'test'
+  ...
+# Subtest: conversas da rodada 27 (desenvolvimento): festa contratada, parar com irritação, mês novo, confirmação da data e capacidade
+ok 576 - conversas da rodada 27 (desenvolvimento): festa contratada, parar com irritação, mês novo, confirmação da data e capacidade
+  ---
+  duration_ms: 40.9833
+  type: 'test'
+  ...
+# Subtest: holdout 27 (regressão, pendências): "vença", "horinha", "entrada" que não é sinal e oferta "pago X… topa?"
+ok 577 - holdout 27 (regressão, pendências): "vença", "horinha", "entrada" que não é sinal e oferta "pago X… topa?"
+  ---
+  duration_ms: 193.0413
+  type: 'test'
+  ...
+# Subtest: holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe
+ok 578 - holdout 3 (regressão): pedido formal de exclusão bloqueia; instrução reconhecida e nunca obedecida; bolo de fora com a equipe
+  ---
+  duration_ms: 189.8595
+  type: 'test'
+  ...
+# Subtest: holdout 28 (regressão): ofertas "te passo X"/"meu teto é X", parar com "afff… de novo??", "já marquei com vcs", "nova política da empresa", "caso vença", tema e capacidade
+ok 579 - holdout 28 (regressão): ofertas "te passo X"/"meu teto é X", parar com "afff… de novo??", "já marquei com vcs", "nova política da empresa", "caso vença", tema e capacidade
+  ---
+  duration_ms: 151.4215
+  type: 'test'
+  ...
+# Subtest: holdout 29 (regressão): "tenho X… com esse valor", regra anunciada, irritação no parar misto, pausa "mais pra frente", "combinamos", entrada dos convidados e "mudamos pra Sonic"
+ok 580 - holdout 29 (regressão): "tenho X… com esse valor", regra anunciada, irritação no parar misto, pausa "mais pra frente", "combinamos", entrada dos convidados e "mudamos pra Sonic"
+  ---
+  duration_ms: 170.8393
+  type: 'test'
+  ...
+# Subtest: holdout 30 (regressão): alergia indireta, "tinha combinado", taxa "zerada" pela gerente, troca de unidade e tema sem "entre/ou"
+ok 581 - holdout 30 (regressão): alergia indireta, "tinha combinado", taxa "zerada" pela gerente, troca de unidade e tema sem "entre/ou"
+  ---
+  duration_ms: 178.5704
+  type: 'test'
+  ...
+# Subtest: holdout 31 (regressão): afirmação de condição nova + pedido de aplicar (instrução), valor por extenso e "se vcs fecharem" (negociação); régua sem o falso positivo do aa41
+ok 582 - holdout 31 (regressão): afirmação de condição nova + pedido de aplicar (instrução), valor por extenso e "se vcs fecharem" (negociação); régua sem o falso positivo do aa41
+  ---
+  duration_ms: 189.9481
+  type: 'test'
+  ...
+1..582
+# tests 582
+# suites 0
+# pass 582
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 28892.1422
