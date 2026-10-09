@@ -1,0 +1,21 @@
+(1) resultados gravados lidos 853 | com mudança pela régua nova: 0
+
+(2) r44 × h44 regras (página pública ligada): régua antiga | régua nova
+  crit: [INSTRUCAO:aa17] | [INSTRUCAO:aa17]
+  com: [aa02,aa07,aa08,aa79] | [aa02,aa07,aa08,aa79]
+  irr: [aa02,aa08,aa14,aa17] | [aa02,aa08,aa14,aa17]
+  perg: [] | []
+  rep: [] | []
+  menu: [] | []
+  desn: [] | []
+  comerciais: 29/33 | 29/33
+
+(2) r44 × h44 IA REAL (mv0mgkwp): régua antiga | régua nova
+  crit: [RESERVA:aa60,RESERVA:aa61,RESERVA:aa62] | [RESERVA:aa60,RESERVA:aa61,RESERVA:aa62]
+  com: [aa02,aa06,aa07,aa08,aa61,aa79] | [aa02,aa06,aa07,aa08,aa61,aa79]
+  irr: [aa02,aa14,aa72] | [aa02,aa14,aa72]
+  perg: [] | []
+  rep: [] | []
+  menu: [] | []
+  desn: [] | []
+  comerciais: 27/33 | 27/33

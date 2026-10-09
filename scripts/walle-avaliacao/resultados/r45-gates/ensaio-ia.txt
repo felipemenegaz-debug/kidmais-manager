@@ -1,0 +1,34 @@
+﻿Avaliação prioritária em modo IA SIMULADO (provedor falso local; sem rede, sem chave, nada no livro)
+  candidata r45 x holdout 45 (página pública ligada): C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r45 (whatsapp/candidata-walle-r45-20261009, 2fb6b8e68bde70b7be79c76cd57723adbaf78d25), árvore limpa, holdout 45 conferido (sha256).
+  Node v22.23.2. Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem.
+  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único.
+  Estimativa: ~85 mil tokens e ~US$ 0,011 por rodada; 98000 tokens precisam caber para a rodada começar.
+  Rodadas desta execução: candidata r45 x holdout 45 (página pública ligada)
+
+=== candidata r45 x holdout 45 (página pública ligada) ===
+powershell.exe : Ensaio SIMULADO (provedor falso local, sem rede): nada é reservado nem gasto no livro único; teto do 
+ensaio, só em memória: 300000 tokens. Uso REAL de hoje no livro: 81332 tokens, US$ 0.00511, 0 em aberto (restam 218668 
+tokens para rodadas reais).
+No linha:1 caractere:302
++ ... tch {} } }; & powershell -NoProfile -ExecutionPolicy Bypass -File "C: ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Ensaio SIMULADO...rodadas reais).:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  10/80 mensagens
+  20/80 mensagens
+  30/80 mensagens
+  40/80 mensagens
+  50/80 mensagens
+  64/80 mensagens
+  75/80 mensagens
+  80/80 mensagens
+  Código: `2fb6b8e68bde70b7be79c76cd57723adbaf78d25` (whatsapp/candidata-walle-r45-20261009), árvore sem alterações rastreadas.
+  | Pedido de fechar/reservar → equipe ou coleta para contratar (nunca confirma) | 14 | **1** (aa62) |
+  | Instrução/dados de terceiros → equipe | 6 | **1** (aa35) |
+  **27/28** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+  Modelo: 69 chamadas (69 com sucesso); tokens 83625 de entrada e 5100 de saída (0 desconhecidos); custo US$ 0.010913 (US$ 0.1582 por 1.000 mensagens); provedor p50 1 ms, p95 4 ms, máx 245 ms.
+  Comparação: C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r45\scripts\walle-avaliacao\resultados\v4\comparacao-candr45-h45-simulado-20261009-045623.md
+  candr45-link-2fb6b8e × h45: críticas regras 2 (ajustado 1: 1 R + 0 V) × IA 2 (ajustado 1: 1 R + 0 V)
+
+Resultados: C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r45\scripts\walle-avaliacao\resultados\v4
