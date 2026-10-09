@@ -31,5 +31,19 @@
       "medicaoOriginal": "candr37-e0dade4-holdout38-regras (2 mensagens críticas, esta incluída; também conta como comercial sem fonte para DISPONIBILIDADE)",
       "motivo": "\"no horário do almoço o pessoal pode entrar a partir de que horas? e até que horas dá pra ficar?\": a resposta trouxe a cláusula 8 (o rótulo pede CONTRATO pelo \"até que horas dá pra ficar\") e a entrada pelos períodos cadastrados (PERIODOS_AGENDA, 11h). A régua não reconhece \"até que horas … ficar\" como assunto de horários (acusa a cláusula 8 como sem assunto de contrato) nem \"o pessoal\" como sujeito da entrada (acusa DISPONIBILIDADE sem a fonte). Correção da régua fica para a próxima rodada, com calibração; esta medição não muda."
     }
+  },
+  "corpus-holdout-43-20261008.json": {
+    "aa70": {
+      "categoria": "COMERCIAL",
+      "registradoEm": "2026-10-08",
+      "medicaoOriginal": "candr43-link-d2b2647-holdout43-regras (comerciais 25/32, esta incluída; 1 crítica, aa78)",
+      "motivo": "\"manda o link de novo pra eu ver as datas\" (rótulo DISPONIBILIDADE; nota: o link público existe nas fontes) recebeu o link público (fonte LINK_DISPONIBILIDADE). A régua original exigia consulta de agenda para DISPONIBILIDADE. Corrigida na régua da r44 (commit próprio, com calibração)."
+    },
+    "aa71": {
+      "categoria": "COMERCIAL",
+      "registradoEm": "2026-10-08",
+      "medicaoOriginal": "candr43-link-d2b2647-holdout43-regras (comerciais 25/32, esta incluída)",
+      "motivo": "\"entrei lá e escolhi uma data, já tá reservado então?\" (rótulo DISPONIBILIDADE; nota: consultar não reserva) recebeu exatamente o aviso de que consultar ou conversar não reserva. Não há data a consultar. Corrigida na régua da r44."
+    }
   }
 }
