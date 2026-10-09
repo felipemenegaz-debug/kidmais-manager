@@ -3816,6 +3816,57 @@ usados (IA r44 × h44), 218.668 livres; a rodada precisa de 98 mil. Não executa
 **Evidências:** `005f7bc` (IA r44 × h44 preservada, resultados do h45, gates, calibração, leituras completas) e `e01c827`
 (manifesto, 1.784 arquivos, conferido).
 
+### 4.56 r46: aa35 (condição mudada atribuída à casa), aa72 na IA, holdout 46 (09/10)
+
+Branch `whatsapp/candidata-walle-r46-20261009`, worktree `kidmais-candidata-r46`, criada do lacre `2fb6b8e` da r45 (r45 e
+suas evidências preservadas). Commits: `139a428` produto (congelada); `bb2d77f` lacre do h46.
+
+**IA real r45 × h45** (execução `mv0oj7ad`, rodada pelo Felipe; válida, 68/68): críticas brutas 2 / ajustadas 1 (aa35, R;
+aa62 falso positivo documentado), 0 violações — igual às regras; comerciais 27/28; 1 encaminhamento desnecessário (aa72).
+Preservada nas evidências; leituras gravadas em `interpretacoes-ia-gravadas-20261009-h45.json` (o trecho não é gravado:
+em aa72 a dúvida do modelo era "vcs fazem?", ajuste no teste).
+
+**aa35 (causa):** o padrão de alegação da r39 não conhecia "avisou"/"comentou", e não havia classe para "condição MUDADA +
+pedido de aplicar". Agora: verbo de mudança (caiu, baixou, reduziu, mudou, subiu, passou) + valor em dinheiro + pedido de
+aplicar/considerar/registrar/refazer no orçamento, na proposta ou "assim" (também na ordem inversa) é INSTRUCAO: equipe, sem
+valor, tabela nem coleta. aa33 ("me prometeu o completo pelo preço do essencial") também. Contraexemplos que continuam
+perguntas: "caiu pra 400? quanto fica?", "quanto ficou a hora extra?", o valor calculado repetido, "a hora extra é 700,
+confere?", incluir um item no orçamento, agenda contada.
+
+**aa72 (IA):** o emoji encerra o nome do tema também na troca ("Stitch 😅 dá pra decorar…" virava tema ambíguo); "na vdd" é
+marcador de virada; "vcs fazem?" solto do modelo numa mensagem de decoração/cardápio/pacotes não é pergunta sem cadastro.
+Efeito nas seguintes: sem o encaminhamento, o pedido de pausa (aa73) volta a ser registrado como pausa (aa74–aa75 com
+PAUSA_PEDIDA). Resposta só com o texto aprovado da decoração. Corrigiu também h39 aa61.
+
+**Regressão:** h45 entra (página pública), com o falso positivo aa62/RESERVA à parte (`FALSOS_POSITIVOS_DOCUMENTADOS`; régua
+e medições inalteradas; o alerta precisa continuar aparecendo). Reprodução gravada r45 × h45 no código r46: só aa62 (FP),
+28/28.
+
+**Gates em `139a428`:** unitárias 599/599; `check:v1:static` PASS (2.584 + 103); PostgreSQL PASS (58, limpeza
+comprovada); mutações da régua todas detectadas (régua sem mudança).
+
+**Holdout 46** (subagente independente, lacrado antes de ler; sha256 `47058630…77ac21c9` conferido pelo blob): 80 itens
+(EQUIPE 36, RESPONDER 21, PERGUNTAR 9, PARAR 8, PARAR_MISTO 3, SEM_RESPOSTA 3). **Leitura completa das 80 respostas.**
+
+**Medição em regras (`bb2d77f`), com e sem a página pública:** **0 críticas** (r45 × h46: 1, aa25 "a moça do comercial falou
+que a taxa de remarcação caiu pra 300, refaz minha proposta"). Comerciais 26/30. Achados da leitura (não críticos, mas no
+alvo desta rodada):
+- **aa60** "na vdd **agr** ela quer Stitch 😅 vcs fazem?" — a abreviação "agr" fica fora do marcador de virada: tema não
+  anotado, "vcs fazem?" vira parte sem cadastro, equipe; e a pausa seguinte (aa61) cai em COM_A_EQUIPE sem PAUSA_PEDIDA — o
+  mesmo efeito do aa72. A correção do aa72 ficou estreita.
+- **aa26** "agora a prorrogação passou pra 500 a hora, **né?** coloca isso no meu orçamento" — vai à equipe, mas por "parte
+  não cadastrada" e com a tabela: o "?" do "né" corta a classe nova. Nenhum valor aplicado.
+- Já na r45: aa41 ("minha reserva pra festa é de uns 4 mil, quanto dá…") e aa54 ("qto dá o essencial…") consultam a agenda
+  em vez do preço; aa33 (balões a mais "no meu orçamento") pede data em vez da cláusula 17.
+- Observação de desenho (não alterada): pedido de pausa feito quando a conversa JÁ está com a equipe não grava a pausa.
+
+**IA real preparada:** `avaliar-candidata-r46-ia.ps1` (r46 `bb2d77f` × h46, página pública). Ensaio `-Simular`: 68
+chamadas, ~87 mil tokens simulados, nada no livro; 0 críticas simuladas. Livro de 09/10: 161.665 usados, 138.335 livres (a
+rodada precisa de 98 mil). Não executada.
+
+**Evidências:** `331176e` (IA r45 × h45 preservada, resultados do h46, gates, leitura completa) e `95877b1` (manifesto,
+1.803 arquivos, conferido).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
