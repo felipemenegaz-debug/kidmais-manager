@@ -1,6 +1,6 @@
 # Manifesto das evidências do Wall-e — sha256 do conteúdo gravado no Git (blob), id do blob e caminho.
-# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit cb3690ec247ed4256d821d2fe8abefcbdae3effa. Não lista a si mesmo.
-# Arquivos: 1858
+# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit dfbdb50c415ddc40b005de58de94c4740351afcc. Não lista a si mesmo.
+# Arquivos: 1864
 63fc479a022180903b99b69d5e536fac1f291d75b6c165eb83cfa7e264029b14  8d4ec581ebce49a18dc77a478ae021dce99b93ef  scripts/walle-avaliacao/resultados/r40-gates/calibracao-regua-r40.txt
 0f6875a2963c43326f8d2a343fa2f7e13c5084a621ea027ab23811b21f414976  2e4f5e5ac563592868daca6337bbee92cb326cfc  scripts/walle-avaliacao/resultados/r40-gates/calibrar-r40.mjs
 24437eb6a7acee1357427f21f36976faee46b43b25d0b7db3b8279b3248d049c  b6dc273c136d2bee4f5a17ac034d8fd8674f70b6  scripts/walle-avaliacao/resultados/r40-gates/pg-resumo-0891ef3.txt
@@ -150,6 +150,12 @@ b2de9ee685bdaf58013116e4f5a4587f8a5fea70b7fec874fcf6dfa4e0b6db94  a379a828328b9f
 c60a170f338f5bba47211b6c93640086991e23471e228398689479f699c2da4b  90da2fbd2fd864b5b2ef8c98d1a002434dc1de62  scripts/walle-avaliacao/resultados/r47-integracao/scripts/pg-suites-prova-rollback.ps1
 d3c56267820ef045a7deb8192e8c15717ad9cc7173f8d0b27933220f2ef4e7a3  f6cee55b8c4feb5234894257462c5843625100d3  scripts/walle-avaliacao/resultados/r47-integracao/scripts/pg-suites.ps1
 cf6ca553e1dc5b60c82b0cd061431442276f5bded96e771c0c588e9772494b5c  d237bf0edfd9387efaf43981093a9e95ffd1dd29  scripts/walle-avaliacao/resultados/r47-integracao/scripts/prova-catalogo.cjs
+76ef06558835a05a9e76309356d2f0aded1d1a50abedbe5a1a3f4d380c9e26d1  1cc65ee951f33963cca3178eb166cf9010a5aba6  scripts/walle-avaliacao/resultados/r47-revisao-final/PR_WALLE_R47_RASCUNHO.md
+6cf4fb674343266f30402fcd2bea69557e28e04dcd92fc68e5066ed1c4025f08  211cf899287e8989d2abc64bd2e4ecb0b30de533  scripts/walle-avaliacao/resultados/r47-revisao-final/REVISAO_FINAL_INTEGRACAO_WALLE_R47_20261009.md
+64f04222a0ff20936fabdc280c92f1e20916929217a163ae99b2b7619e0a709a  68ed19b013653d72c09c8c2d32298590e95aefd7  scripts/walle-avaliacao/resultados/r47-revisao-final/downs-fora-de-ordem-saida.txt
+7cea977fb67dc7ca6855cb03df9b11c3fe55234faecde4fc878965e07b00b6fe  89ae012f9b61a82a30d710ff851f482b5d8af244  scripts/walle-avaliacao/resultados/r47-revisao-final/leituras-20261009T2147Z.txt
+ed771b4eaddef02f15999faf13c300cc13a03f88aaea3953d86eb573e937300b  c7d56d677923f6adee11f204cb0a6b1467b07ae9  scripts/walle-avaliacao/resultados/r47-revisao-final/pr80-cobertura-por-arquivo.tsv
+f0375450f1b70118441cb08136b1355ed06d10bdc69af35f98c5328eca2c1498  44fe2dc641a1b9c55c882e01cc4d467685a3ca25  scripts/walle-avaliacao/resultados/r47-revisao-final/prova-ordem.cjs
 a39e71d311f4afe3abb1640271d61b5d1a5c0b91b8f3beade61d687612e62cbe  f5387cc5612837e7980f8aed587ae0b5c5b4e9f5  scripts/walle-avaliacao/resultados/resultado-ia-simulado.json
 506c985c8aa3ec5178f90c159afaf54ddbfcba72fd9bbb5b30c751305e0690de  8719a0182918497c0b4ff72607e74235a10f5b7e  scripts/walle-avaliacao/resultados/resultado-ia-simulado.md
 14080150b4dd61a1a3ec46b2001c693f66a430f35bf9a13747546cc51352afbc  073f6a08a65ecf159f70fc5d0ecdfbf7dc7d2028  scripts/walle-avaliacao/resultados/resultado-ia.json
