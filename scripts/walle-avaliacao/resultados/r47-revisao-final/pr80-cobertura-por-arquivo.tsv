@@ -1,0 +1,84 @@
+A	app/admin/atendimento/page.tsx	IGUAL
+M	app/admin/login/page.tsx	EVOLUIU(+8 linhas da #80; 7 ausentes)
+A	app/api/admin/atendimento/prontas/route.ts	EVOLUIU(+31 linhas da #80; 2 ausentes)
+A	app/api/admin/atendimento/route.ts	EVOLUIU(+31 linhas da #80; 2 ausentes)
+A	app/api/admin/inteligencia/whatsapp/modelo.ts	EVOLUIU(+40 linhas da #80; 2 ausentes)
+A	app/api/integracoes/gupshup/atendimento/processar/route.ts	IGUAL
+M	app/api/integracoes/gupshup/webhook/route.ts	IGUAL
+M	components/admin/AdminShell.tsx	EVOLUIU(+1 linhas da #80; 0 ausentes)
+A	components/admin/atendimento/AtendimentoWhatsapp.tsx	EVOLUIU(+147 linhas da #80; 59 ausentes)
+A	components/admin/atendimento/MensagensProntas.tsx	EVOLUIU(+175 linhas da #80; 60 ausentes)
+A	components/admin/atendimento/atendimento-bloqueio.test.ts	IGUAL
+A	components/admin/atendimento/atendimento.module.css	EVOLUIU(+31 linhas da #80; 8 ausentes)
+A	components/admin/atendimento/layout-celular.test.ts	IGUAL
+A	components/admin/atendimento/mensagens-prontas-foco.test.ts	EVOLUIU(+165 linhas da #80; 12 ausentes)
+A	components/admin/atendimento/mensagens-prontas.test.ts	EVOLUIU(+94 linhas da #80; 8 ausentes)
+M	components/admin/teste-componente.ts	EVOLUIU(+1 linhas da #80; 0 ausentes)
+A	database/checks/20261001_060_postcheck.sql	IGUAL
+A	database/checks/20261001_060_rollback_postcheck.sql	IGUAL
+A	database/checks/20261001_060_rollback_precheck.sql	IGUAL
+A	database/checks/20261004_064_postcheck.sql	→database/checks/20261004_076_postcheck.sql AUSENTE
+A	database/checks/20261004_064_rollback_postcheck.sql	→database/checks/20261004_076_rollback_postcheck.sql AUSENTE
+A	database/checks/20261004_065_postcheck.sql	IGUAL
+A	database/checks/20261004_065_rollback_postcheck.sql	IGUAL
+A	database/migrations/20261001_060_whatsapp_atendimento.sql	IGUAL
+A	database/migrations/20261004_064_whatsapp_mensagens_prontas.sql	→database/migrations/20261009_076_whatsapp_mensagens_prontas.sql EVOLUIU(+63 linhas da #80; 0 ausentes)
+A	database/migrations/20261004_065_whatsapp_nome_perfil.sql	EVOLUIU(+35 linhas da #80; 0 ausentes)
+A	database/rollback/20261001_060_whatsapp_atendimento_down.sql	IGUAL
+A	database/rollback/20261004_064_whatsapp_mensagens_prontas_down.sql	→database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql EVOLUIU(+27 linhas da #80; 3 ausentes)
+A	database/rollback/20261004_065_whatsapp_nome_perfil_down.sql	EVOLUIU(+31 linhas da #80; 0 ausentes)
+A	docs/ADMINISTRACAO_PLATAFORMA_PLANO.md	IGUAL
+A	docs/ATENDIMENTO_IA_WHATSAPP_PLANO.md	IGUAL
+A	docs/HANDOFF_CLAUDE_UX_WHATSAPP.md	EVOLUIU(+190 linhas da #80; 7 ausentes)
+A	docs/IDENTIFICACAO_CONTATO_ATENDIMENTO.md	EVOLUIU(+79 linhas da #80; 6 ausentes)
+A	docs/PLANO_INTEGRACAO_ATENDIMENTO.md	EVOLUIU(+133 linhas da #80; 15 ausentes)
+A	docs/PROXIMA_ENTREGA_UX_WHATSAPP.md	IGUAL
+A	docs/VALIDACAO_060_E_HOMOLOGACAO_GUPSHUP.md	IGUAL
+A	docs/VALIDACAO_063_E_ENCERRAMENTO.md	EVOLUIU(+95 linhas da #80; 2 ausentes)
+A	docs/VALIDACAO_IDENTIFICACAO.md	EVOLUIU(+101 linhas da #80; 4 ausentes)
+A	docs/VALIDACAO_INTEGRACAO.md	EVOLUIU(+143 linhas da #80; 4 ausentes)
+A	docs/VALIDACAO_NAVEGADOR_PRONTAS.md	EVOLUIU(+223 linhas da #80; 1 ausentes)
+A	docs/VALIDACAO_VOLTAR_CELULAR.md	EVOLUIU(+74 linhas da #80; 1 ausentes)
+A	docs/WHATSAPP_ATIVACAO_STAGING.md	IGUAL
+A	docs/WHATSAPP_CUSTOS_ESTIMATIVA.md	IGUAL
+A	docs/WHATSAPP_RESPOSTAS_INICIAIS.md	IGUAL
+A	docs/WHATSAPP_ROTEIRO_HOMOLOGACAO.md	IGUAL
+M	lib/admin/navegacao.test.ts	IGUAL
+M	lib/admin/navegacao.ts	IGUAL
+M	lib/integracoes/gupshup/webhook.test.ts	IGUAL
+M	lib/integracoes/gupshup/webhook.ts	IGUAL
+M	lib/inteligencia/arquitetura.test.ts	EVOLUIU(+4 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/acesso-tela.test.ts	EVOLUIU(+36 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/acesso-tela.ts	IGUAL
+A	lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts	EVOLUIU(+88 linhas da #80; 11 ausentes)
+A	lib/whatsapp/atendimento/configuracao.ts	EVOLUIU(+38 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/core.test.ts	EVOLUIU(+116 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/core.ts	EVOLUIU(+121 linhas da #80; 2 ausentes)
+A	lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts	EVOLUIU(+119 linhas da #80; 3 ausentes)
+A	lib/whatsapp/atendimento/encerramento.ts	IGUAL
+A	lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts	EVOLUIU(+136 linhas da #80; 1 ausentes)
+A	lib/whatsapp/atendimento/erros.ts	EVOLUIU(+38 linhas da #80; 3 ausentes)
+A	lib/whatsapp/atendimento/harness-postgres.ts	EVOLUIU(+62 linhas da #80; 4 ausentes)
+A	lib/whatsapp/atendimento/identificacao.test.ts	IGUAL
+A	lib/whatsapp/atendimento/identificacao.ts	IGUAL
+A	lib/whatsapp/atendimento/migration-060.postgres.test.ts	EVOLUIU(+296 linhas da #80; 2 ausentes)
+A	lib/whatsapp/atendimento/migration-064.postgres.test.ts	→lib/whatsapp/atendimento/migration-076.postgres.test.ts EVOLUIU(+253 linhas da #80; 9 ausentes)
+A	lib/whatsapp/atendimento/migration-064.test.ts	→lib/whatsapp/atendimento/migration-076.test.ts EVOLUIU(+41 linhas da #80; 5 ausentes)
+A	lib/whatsapp/atendimento/migration-065.postgres.test.ts	EVOLUIU(+133 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/migration-065.test.ts	EVOLUIU(+48 linhas da #80; 0 ausentes)
+A	lib/whatsapp/atendimento/prontas-link.ts	IGUAL
+A	lib/whatsapp/atendimento/prontas-servico.test.ts	EVOLUIU(+110 linhas da #80; 5 ausentes)
+A	lib/whatsapp/atendimento/prontas-servico.ts	EVOLUIU(+92 linhas da #80; 23 ausentes)
+A	lib/whatsapp/atendimento/prontas.test.ts	EVOLUIU(+70 linhas da #80; 1 ausentes)
+A	lib/whatsapp/atendimento/prontas.ts	EVOLUIU(+56 linhas da #80; 7 ausentes)
+A	lib/whatsapp/atendimento/service.test.ts	EVOLUIU(+321 linhas da #80; 2 ausentes)
+A	lib/whatsapp/atendimento/service.ts	EVOLUIU(+202 linhas da #80; 10 ausentes)
+A	lib/whatsapp/atendimento/transporte.test.ts	EVOLUIU(+32 linhas da #80; 10 ausentes)
+A	lib/whatsapp/atendimento/transporte.ts	EVOLUIU(+24 linhas da #80; 3 ausentes)
+A	lib/whatsapp/atendimento/worker-externo.test.ts	IGUAL
+A	lib/whatsapp/atendimento/worker.test.ts	EVOLUIU(+338 linhas da #80; 3 ausentes)
+A	lib/whatsapp/atendimento/worker.ts	EVOLUIU(+157 linhas da #80; 8 ausentes)
+M	scripts/production/check-migrations.mjs	EVOLUIU(+11 linhas da #80; 4 ausentes)
+M	scripts/production/production.test.mjs	EVOLUIU(+9 linhas da #80; 3 ausentes)
+M	scripts/regressao-v1-selecao.cjs	EVOLUIU(+9 linhas da #80; 1 ausentes)
+A	scripts/whatsapp-atendimento-worker.mjs	IGUAL

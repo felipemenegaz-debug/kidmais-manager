@@ -1,0 +1,6 @@
+# Leituras só de leitura desta revisão (09/10/2026)
+21:39Z git ls-remote: staging 41bd4e5 (1 commit só de docs desde 9ddb955), production 4af8b38, PR #80 head a9e2d55
+21:4xZ Render get_service: web staging srv-daif418ae00c73e8k2gg branch staging autoDeploy no / trigger off, previews off;
+       cron staging crn-db493i142hec73ahmoe0 branch staging autoDeploy no; web produção srv-dak77m2d0e5s73b8rkkg branch production autoDeploy no
+21:4xZ Render list_deploys staging: dep-db4llfgm7kps73ca2pkg live em 9ddb955 (21:27:02Z)
+21:47Z reserva 076–078: nenhuma migration _076_–_089_ em 156 branches remotas nem em 148 heads de PR; nenhuma fora do atendimento nas 77 worktrees locais

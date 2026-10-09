@@ -1,0 +1,13 @@
+﻿=== 077 com a 078 presente
+  down 077: CONCLUIU (não recusou)
+  objetos depois: {"arquivos":true,"mensagens":true,"prontas":true,"prontas_estado_078":true,"prontas_midia_077":false}
+=== 060 com 065/076/077/078 presentes
+  down 060: CONCLUIU (não recusou)
+  objetos depois: {"arquivos":true,"mensagens":false,"prontas":true,"prontas_estado_078":true,"prontas_midia_077":true}
+=== 060 e depois 077 (estado órfão)
+  down 060: CONCLUIU (não recusou)
+  down 077: RECUSOU/FALHOU — relation "whatsapp_atendimento_mensagens" does not exist
+  objetos depois: {"arquivos":true,"mensagens":false,"prontas":true,"prontas_estado_078":true,"prontas_midia_077":true}
+código de saída da prova de catálogo: 0
+  limpeza: Removido: C:\Users\Glass\AppData\Local\Temp\kidmais-pg-prova-r47-20261009-184639-194f36df (criado por esta execução; marcador conferido; sem links; cluster parado).
+código de saída do check:v1:postgres: 0; log completo: C:\Users\Glass\.codex\worktrees\0997\kidmais-prova-rollback-r47\.local-ux\prova\pg-suites-20261009-184639.log
