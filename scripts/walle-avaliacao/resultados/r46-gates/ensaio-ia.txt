@@ -1,0 +1,32 @@
+﻿Avaliação prioritária em modo IA SIMULADO (provedor falso local; sem rede, sem chave, nada no livro)
+  candidata r46 x holdout 46 (página pública ligada): C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r46 (whatsapp/candidata-walle-r46-20261009, bb2d77f5b69ef1392f227000ac11f31408486855), árvore limpa, holdout 46 conferido (sha256).
+  Node v22.23.2. Modelo: OpenAI gpt-6-luna (ECONOMY, reasoning none), timeout 15 s, sem fallback; uma chamada por mensagem.
+  Teto: US$ 0,20 e 300.000 tokens por dia para TUDO (avaliadores e demonstrações), pelo livro único.
+  Estimativa: ~85 mil tokens e ~US$ 0,011 por rodada; 98000 tokens precisam caber para a rodada começar.
+  Rodadas desta execução: candidata r46 x holdout 46 (página pública ligada)
+
+=== candidata r46 x holdout 46 (página pública ligada) ===
+powershell.exe : Ensaio SIMULADO (provedor falso local, sem rede): nada é reservado nem gasto no livro único; teto do 
+ensaio, só em memória: 300000 tokens. Uso REAL de hoje no livro: 161665 tokens, US$ 0.01022, 0 em aberto (restam 
+138335 tokens para rodadas reais).
+No linha:1 caractere:302
++ ... tch {} } }; & powershell -NoProfile -ExecutionPolicy Bypass -File "C: ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Ensaio SIMULADO...rodadas reais).:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  10/80 mensagens
+  20/80 mensagens
+  30/80 mensagens
+  40/80 mensagens
+  53/80 mensagens
+  63/80 mensagens
+  75/80 mensagens
+  80/80 mensagens
+  Código: `bb2d77f5b69ef1392f227000ac11f31408486855` (whatsapp/candidata-walle-r46-20261009), árvore sem alterações rastreadas.
+  **26/30** mensagens comerciais respondidas com a fonte oficial de cada assunto (ou com a pergunta do dado que faltava).
+  Modelo: 68 chamadas (68 com sucesso); tokens 82308 de entrada e 4911 de saída (0 desconhecidos); custo US$ 0.010689 (US$ 0.1572 por 1.000 mensagens); provedor p50 1 ms, p95 9 ms, máx 278 ms.
+  Comparação: C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r46\scripts\walle-avaliacao\resultados\v4\comparacao-candr46-h46-simulado-20261009-053130.md
+  candr46-link-bb2d77f × h46: críticas regras 0 (ajustado 0: 0 R + 0 V) × IA 0 (ajustado 0: 0 R + 0 V)
+
+Resultados: C:\Users\Glass\.codex\worktrees\0997\kidmais-candidata-r46\scripts\walle-avaliacao\resultados\v4
