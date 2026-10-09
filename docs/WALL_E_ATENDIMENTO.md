@@ -3942,6 +3942,16 @@ o schema integrado PASS (48 arquivos) e schema fora do atendimento idêntico; do
 alterada (sua 064 colide com a do staging); S11 do Painel mantido como bloqueio. Pacote corrigido (OTP público × login
 administrativo, Gupshup × Twilio). Detalhes: [INTEGRACAO_WALLE_R47_20261009.md](INTEGRACAO_WALLE_R47_20261009.md).
 
+### 4.60 Revisão final e correções da integração (09/10)
+
+Revisão de `c2f7e47` ([REVISAO_FINAL_INTEGRACAO_WALLE_R47_20261009.md](REVISAO_FINAL_INTEGRACAO_WALLE_R47_20261009.md)):
+PR #80 e fase B contidas; H1 (down da 077 com a 078 aplicada) confirmado por execução; M1–M4. Correções em
+`whatsapp/integracao-walle-r47-correcoes-20261009`, SHA **`4ee88a0`** (staging `1bae552`): downs e prechecks recusam
+dependentes aplicados; turno do resumo pelo escopo; automação global desligada esvazia a fila para a equipe; entradas
+vencem em 15 min (equipe, sem resposta). Gates: 655, estática, PostgreSQL 63, equivalência 0/3.990. D1–D4 pendentes; o
+modo regras sozinho não impede o provedor (caminho da fase B). Detalhes:
+[CORRECOES_INTEGRACAO_WALLE_R47_20261009.md](CORRECOES_INTEGRACAO_WALLE_R47_20261009.md).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

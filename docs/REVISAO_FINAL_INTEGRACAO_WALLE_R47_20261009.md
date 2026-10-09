@@ -7,7 +7,11 @@ Contexto: [INTEGRACAO_WALLE_R47_20261009.md](INTEGRACAO_WALLE_R47_20261009.md) �
 [HOMOLOGACAO_WALLE_R47_20261009.md](HOMOLOGACAO_WALLE_R47_20261009.md) · rascunho da PR:
 [PR_WALLE_R47_RASCUNHO.md](PR_WALLE_R47_RASCUNHO.md).
 
-**Veredito: NÃO pronta para PR.** Um achado HIGH confirmado por execução (rollback da 077 fora de ordem) e quatro MEDIUM
+**Atualização (09/10, noite):** H1 e M1–M4 corrigidos e provados em `4ee88a0` — ver
+[CORRECOES_INTEGRACAO_WALLE_R47_20261009.md](CORRECOES_INTEGRACAO_WALLE_R47_20261009.md). D1–D4 seguem pendentes para a
+ativação real; o veredito abaixo descreve `c2f7e47`.
+
+**Veredito (em `c2f7e47`): NÃO pronta para PR.** Um achado HIGH confirmado por execução (rollback da 077 fora de ordem) e quatro MEDIUM
 precisam de correção ou de decisão explícita antes do push (§2.1).
 
 ---
