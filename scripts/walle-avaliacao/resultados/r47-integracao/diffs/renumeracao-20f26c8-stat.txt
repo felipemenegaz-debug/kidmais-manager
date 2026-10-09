@@ -1,0 +1,58 @@
+20f26c8b81efd713d764e7dc056ef7af26e380a5
+chore(whatsapp): renumera as migrations do atendimento 073/074/075 → 076/077/078 para a integração com o staging
+
+ components/admin/atendimento/ConfiguracaoAtendimento.tsx                                                                 |  2 +-
+ components/admin/atendimento/MensagensProntas.tsx                                                                        | 50 +++++++++++++++++++--------------------
+ components/admin/atendimento/atendimento-walle.test.ts                                                                   |  2 +-
+ components/admin/atendimento/biblioteca-cadastro.test.ts                                                                 |  2 +-
+ components/admin/atendimento/mensagens-prontas.test.ts                                                                   | 18 +++++++-------
+ database/checks/{20261007_073_postcheck.sql => 20261009_076_postcheck.sql}                                               | 18 +++++++-------
+ database/checks/{20261007_073_rollback_postcheck.sql => 20261009_076_rollback_postcheck.sql}                             |  8 +++----
+ database/checks/{20261007_074_postcheck.sql => 20261009_077_postcheck.sql}                                               | 24 +++++++++----------
+ database/checks/{20261007_074_rollback_postcheck.sql => 20261009_077_rollback_postcheck.sql}                             | 18 +++++++-------
+ database/checks/{20261007_075_postcheck.sql => 20261009_078_postcheck.sql}                                               | 24 +++++++++----------
+ database/migrations/20261004_065_whatsapp_nome_perfil.sql                                                                |  4 ++--
+ database/migrations/{20261007_073_whatsapp_mensagens_prontas.sql => 20261009_076_whatsapp_mensagens_prontas.sql}         |  6 ++---
+ database/migrations/{20261007_074_whatsapp_prontas_midia.sql => 20261009_077_whatsapp_prontas_midia.sql}                 | 22 ++++++++---------
+ database/migrations/{20261007_075_wall_e_atendimento.sql => 20261009_078_wall_e_atendimento.sql}                         | 32 ++++++++++++-------------
+ database/rollback/20261004_065_whatsapp_nome_perfil_down.sql                                                             |  2 +-
+ database/rollback/{20261007_073_whatsapp_mensagens_prontas_down.sql => 20261009_076_whatsapp_mensagens_prontas_down.sql} | 10 ++++----
+ database/rollback/{20261007_074_whatsapp_prontas_midia_down.sql => 20261009_077_whatsapp_prontas_midia_down.sql}         | 28 +++++++++++-----------
+ database/rollback/{20261007_075_wall_e_atendimento_down.sql => 20261009_078_wall_e_atendimento_down.sql}                 | 20 ++++++++--------
+ lib/inteligencia/arquitetura.test.ts                                                                                     |  2 +-
+ lib/whatsapp/atendimento/acesso-tela.test.ts                                                                             |  2 +-
+ lib/whatsapp/atendimento/arquivos-publico.ts                                                                             |  4 ++--
+ lib/whatsapp/atendimento/arquivos.ts                                                                                     |  2 +-
+ lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts                                                           | 40 +++++++++++++++----------------
+ lib/whatsapp/atendimento/{coexistencia-074.postgres.test.ts => coexistencia-077.postgres.test.ts}                        | 92 ++++++++++++++++++++++++++++++++++++------------------------------------
+ lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts                                                           | 38 +++++++++++++++---------------
+ lib/whatsapp/atendimento/configuracao.ts                                                                                 |  2 +-
+ lib/whatsapp/atendimento/core.ts                                                                                         |  6 ++---
+ lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts                                                                  |  8 +++----
+ lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts                                                          |  2 +-
+ lib/whatsapp/atendimento/erros.ts                                                                                        |  8 +++----
+ lib/whatsapp/atendimento/harness-postgres.ts                                                                             |  4 ++--
+ lib/whatsapp/atendimento/migration-065.postgres.test.ts                                                                  |  2 +-
+ lib/whatsapp/atendimento/migration-065.test.ts                                                                           |  8 +++----
+ lib/whatsapp/atendimento/{migration-073.postgres.test.ts => migration-076.postgres.test.ts}                              | 50 +++++++++++++++++++--------------------
+ lib/whatsapp/atendimento/{migration-073.test.ts => migration-076.test.ts}                                                | 26 ++++++++++-----------
+ lib/whatsapp/atendimento/{migration-074.postgres.test.ts => migration-077.postgres.test.ts}                              | 78 ++++++++++++++++++++++++++++++-------------------------------
+ lib/whatsapp/atendimento/{migration-074.test.ts => migration-077.test.ts}                                                | 50 +++++++++++++++++++--------------------
+ lib/whatsapp/atendimento/{migration-075.postgres.test.ts => migration-078.postgres.test.ts}                              | 52 ++++++++++++++++++++---------------------
+ lib/whatsapp/atendimento/prontas-servico.test.ts                                                                         | 18 +++++++-------
+ lib/whatsapp/atendimento/prontas-servico.ts                                                                              | 56 ++++++++++++++++++++++----------------------
+ lib/whatsapp/atendimento/prontas.ts                                                                                      | 28 +++++++++++-----------
+ lib/whatsapp/atendimento/service.test.ts                                                                                 | 12 +++++-----
+ lib/whatsapp/atendimento/service.ts                                                                                      | 40 +++++++++++++++----------------
+ lib/whatsapp/atendimento/transporte.test.ts                                                                              |  6 ++---
+ lib/whatsapp/atendimento/transporte.ts                                                                                   |  4 ++--
+ lib/whatsapp/atendimento/walle/resumo.ts                                                                                 |  8 +++----
+ lib/whatsapp/atendimento/walle/sugestao.ts                                                                               |  4 ++--
+ lib/whatsapp/atendimento/walle/tipos.ts                                                                                  |  4 ++--
+ lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts                                                             |  6 ++---
+ lib/whatsapp/atendimento/worker.test.ts                                                                                  |  8 +++----
+ lib/whatsapp/atendimento/worker.ts                                                                                       | 20 ++++++++--------
+ scripts/production/check-migrations.mjs                                                                                  | 25 ++++++++++----------
+ scripts/production/production.test.mjs                                                                                   | 16 ++++++-------
+ scripts/regressao-v1-selecao.cjs                                                                                         | 20 ++++++++--------
+ 54 files changed, 521 insertions(+), 520 deletions(-)

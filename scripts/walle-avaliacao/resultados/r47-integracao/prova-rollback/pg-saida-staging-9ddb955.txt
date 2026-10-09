@@ -1,0 +1,320 @@
+﻿=== kidmais_pacotes_v1_descartavel: 82 migrations aplicadas (última 20261009_078_wall_e_atendimento.sql)
+=== kidmais_pacotes_v1_rollback: 77 migrations aplicadas (última 20261009_075_renovacao_fundador.sql)
+Error operator is not unique: text || "char"
+código de saída da prova de catálogo: 1
+  === PostgreSQL descartável (48 arquivos) ===
+  receita: modelo atual recriado do schema vazio
+  receita: modelo 063 recriado do schema vazio
+  receita: modelo 052 recriado do schema vazio
+  receita: modelo 039 recriado do schema vazio
+  receita: modelo 053 recriado do schema vazio
+  receita: modelo 061 recriado do schema vazio
+  receita: modelo 062 recriado do schema vazio
+  receita: modelo 045-sem-040 recriado do schema vazio
+  receita: modelo 042-sem-040 recriado do schema vazio
+  --- lib/assinatura/assinatura.postgres.test.ts [atual]
+  ok 1 - 067: sem a migration o acesso é completo (sem cobrança); precheck, migration e postcheck; reaplicar recusa
+  ok 2 - assinatura: CHECKs de coerência (teste, pagante, atraso, provedor) e unicidade do id no provedor
+  ok 3 - estado comercial lido do banco: teste vigente completo; vencido há 10 dias somente leitura; cortesia vigente libera
+  ok 4 - fronteira de expiração da exceção: UM instante decide a lista e o acesso — vigente até 1 ms antes do prazo, vencida exatamente no prazo
+  ok 5 - exceção comercial: motivo e prazo obrigatórios; imutável; só a revogação (uma vez, com motivo); nunca apagada
+  ok 6 - representação: uma vigente por pessoa e empresa; DECLARADA → APROVADA/RECUSADA com motivo; APROVADA → REVOGADA; nada volta
+  ok 7 - rollback: recusa com dado comercial; sem dados remove tudo; reaplicação limpa
+  # pass 7
+  # fail 0
+  --- lib/assinatura/cobranca-068.postgres.test.ts [atual]
+  ok 1 - 068: exige a 067; pre/postcheck; rollback sem dados devolve a 067 intacta; reaplicar recusa
+  ok 2 - teste grátis: nasce em TESTE com a duração configurada, pelo relógio do banco; um teste por CNPJ, sem limitar a pessoa
+  ok 3 - guarda: só nasce em TESTE; identidade imutável; teste só avança; transições explícitas; versão pelo banco; nunca apagada
+  ok 4 - extensão de teste: exige motivo e prazo, conta de hoje quando já venceu, grava exceção auditável e libera o acesso
+  ok 5 - cortesia: completo até o prazo; revogação com motivo devolve o nível da assinatura; outra empresa não alcança
+  ok 6 - eventos do provedor: entrega repetida não duplica; identidade imutável; conclusão exige data; concluído não muda; nunca apagado
+  ok 7 - rollback da 068 recusa com assinaturas ou eventos registrados, sem apagar nada
+  # pass 7
+  # fail 0
+  --- lib/assinatura/cobranca-e8.postgres.test.ts [atual]
+  ok 1 - checkout: grava só os ids do provedor; voltar da página sem webhook não muda situação nem acesso; repetir não duplica
+  ok 2 - webhook: token inválido → 401 e nada gravado além da recusa; pagamento confirmado → TESTE → ATIVA; duplicado → um efeito
+  ok 3 - atraso e regularização: período vencido + cobrança OVERDUE → EM_ATRASO; pagamento → ATIVA (paywall a cada passo)
+  ok 4 - provedor fora do ar → FALHOU (savepoint, transação segue válida); nova tentativa → PROCESSADO
+  ok 5 - cancelamento: exige senha recente; CANCELADA_FIM_PERIODO com acesso até o fim; "pago" antigo depois não reverte; fim do período → ENCERRADA
+  ok 6 - isolamento: eventos de A e C nunca tocam B; evento com referência de B sem assinatura dela → IGNORADO
+  # pass 6
+  # fail 0
+  --- lib/assinatura/contratacao-e8.postgres.test.ts [atual]
+  ok 1 - duas contratações simultâneas da mesma empresa: uma assinatura no provedor; a outra recebe 409; a seguinte reaproveita
+  ok 2 - COMMIT confirmado no banco seguido de erro de comunicação: releitura confirma o vínculo, resposta normal, nada desfeito
+  ok 3 - criação no provedor com resposta perdida: reencontrada pela referência e vinculada, sem duplicar
+  ok 4 - resposta perdida SEM como confirmar: pendência e resposta incerta; a retomada vincula a mesma assinatura e a pendência fecha sem excluir nada
+  ok 5 - queda antes do COMMIT com vínculo não confirmado: NADA é excluído; pendência COMMIT_INCERTO; a retomada vincula sem duplicar
+  ok 6 - releitura do vínculo impossível: dúvida total → nada excluído, pendência registrada pela conexão que funcionar
+  ok 7 - falha na compensação: duplicata confirmada pelo banco não é removida agora → pendência COMPENSACAO_FALHOU; a reconciliação remove depois
+  ok 8 - duplicata com cobrança paga nunca é removida automaticamente: revisão humana
+  ok 9 - compensação imediata com pagamento: duplicata confirmada pelo banco mas já paga → NÃO é excluída; pendência COMPENSACAO_PRESERVADA; reconciliação pede revisão
+  ok 10 - recontratação após cancelamento com resposta perdida: a referência antiga cancelada nunca justifica excluir a nova; a reconciliação vincula sem excluir
+  ok 11 - retomada com várias ativas: não escolhe a primeira, não cria nem exclui; pendência e revisão humana (inclusive com vínculo antigo cancelado)
+  ok 12 - POST com resposta perdida e listagem vazia: nova tentativa NÃO cria outra; a pendência fica aberta até a primeira aparecer; o provedor recebe UMA criação
+  ok 13 - processo cai logo depois do POST: a intenção prévia (CRIACAO_EM_CURSO) continua aberta e bloqueia outro POST enquanto a listagem estiver vazia
+  ok 14 - POST com sucesso e processo que cai ANTES da fase C, listagem vazia: a nova tentativa vincula pelo id durável — UM POST, intenção encerrada só com o vínculo
+  ok 15 - mesma queda antes da fase C, recuperada pela reconciliação do id durável (sem nova contratação): vincula, sem POST
+  ok 16 - liberação manual auditada: só para intenção comprovadamente não executada; recusas não mudam nada; nunca por prazo; depois, uma nova criação
+  # pass 16
+  # fail 0
+  --- lib/cadastro/cadastro-069.postgres.test.ts [063]
+  ok 1 - 069: exige a 068; pre/postcheck; rollback sem dados; reaplicar recusa
+  ok 2 - pedido: nenhuma conta nasce antes da confirmação; e-mail com conta recebe aviso sem link; limite por e-mail; falha de envio invalida o pedido
+  ok 3 - confirmação: conta neutra, aceites versionados, senha apagada do pedido, sessão aberta; link de uso único; corrida com conta criada
+  ok 4 - empresa: criação transacional com Gestão só da pessoa, teste do CNPJ, representação declarada, sócios e aceites; idempotente; sem autoridade de plataforma
+  ok 5 - CNPJ já cadastrado (outra chave, outra pessoa ou perfil legado): resposta neutra, pedido de acesso registrado, nenhum dado nem vínculo
+  ok 6 - retomada só para quem criou e mantém a Gestão: vínculo encerrado → resposta neutra e pedido de acesso
+  ok 7 - mesma pessoa, mesmo CNPJ, duas abas ao mesmo tempo (chaves diferentes): a trava da conta serializa → uma empresa, as duas respostas a retomam, nenhum pedido de acesso
+  ok 8 - nome da pessoa não é único: duas contas com o mesmo nome cadastram empresas diferentes
+  ok 9 - concorrência: duas pessoas cadastram o mesmo CNPJ ao mesmo tempo → uma empresa, o outro recebe a resposta neutra
+  ok 10 - mesma pessoa em vários CNPJs: um teste e uma Gestão por empresa; papel e situação por empresa
+  ok 11 - salvaguardas: sessão antiga pede reautenticação; cadastro fechado recusa; limite diário por pessoa
+  ok 12 - representação: o desenvolvedor aprova ou recusa com motivo e auditoria; transição inválida recusada; acesso não muda
+  ok 13 - rollback da 069 recusa com dados de cadastro, sem apagar nada
+  # pass 13
+  # fail 0
+  --- lib/comercial/adicionais-070.postgres.test.ts [063]
+  ok 1 - 070: precheck, migration e postcheck; segunda aplicação é recusada
+  ok 2 - fixtures: duas empresas, pacotes com preço publicado e uma categoria do buffet
+  ok 3 - categoria vira um adicional único: preço numa nova tabela publicada, oferecido só no pacote marcado
+  ok 4 - escolhas: congeladas por nome; item inativo, de outra categoria, acima do máximo ou em adicional sem categoria é recusado
+  ok 5 - outro adicional sem origem; preço nulo tira da oferta; empresa B não vê nem edita os de A
+  ok 6 - sem tabela publicada o preço é recusado com orientação; categoria de adicional inválida também
+  ok 7 - rollback da 070 é recusado enquanto houver adicional criado a partir do buffet
+  ok 8 - pacotes já usados: preço + dois pacotes num salvamento viram etapas; revisões vigentes recebem o adicional
+  ok 9 - excluir: sem histórico apaga; com preço publicado arquiva (some do fechamento); outra empresa não exclui
+  # pass 9
+  # fail 0
+  --- lib/comercial/catalogo-ux.postgres.test.ts [atual]
+  ok 1 - catálogo do buffet no postgres descartável
+  # pass 1
+  # fail 0
+  --- lib/comercial/hg4-escopo.postgres.test.ts [atual]
+  ok 1 - escopo comercial declarado no postgres descartável
+  # pass 6
+  # fail 0
+  --- lib/comercial/importacao-tabela/importacao-071.postgres.test.ts [063]
+  ok 1 - 070 e 071: aplicam com checks; 071 repetida é recusada
+  ok 2 - fixtures: empresa com Essencial já usada e precificada, Premium sem preço, Pocket, Bombom a R$ 4 e Mesa de café
+  ok 3 - leitura simulada vira revisão casada com o cadastro; PDF guardado e imutável
+  ok 4 - publicação: bloqueada sem confirmar; depois uma única sucessora com promocional/nobre, por convidado e faixas
+  ok 5 - cotação: o cálculo do envio usa a grade do horário (promocional ou nobre) e a faixa de 55 convidados
+  # pass 5
+  # fail 0
+  --- lib/comercial/integridade-fechamento-053.postgres.test.ts [052]
+  ok 1 - integridade de tenant do fechamento 053 no postgres descartável
+  # pass 1
+  # fail 0
+  --- lib/comercial/pacote-empresa.postgres.test.ts [atual]
+  ok 1 - pacote do Fechamento pela empresa comprovada: isolamento por empresa e estados do pacote
+  # pass 1
+  # fail 0
+  --- lib/comercial/pacotes-v1-remediacao.postgres.test.ts [039 + atual]
+  ok 1 - remediação de pacotes no postgres descartável
+  # pass 30
+  # fail 0
+  --- lib/comercial/round4-remediacao.postgres.test.ts [atual]
+  ok 1 - remediação da rodada 4 no postgres descartável
+  # pass 8
+  # fail 0
+  --- lib/comercial/round5-remediacao.postgres.test.ts [atual]
+  ok 1 - remediação da rodada 5 no postgres descartável
+  # pass 8
+  # fail 0
+  --- lib/comercial/supersessao-048.postgres.test.ts [atual]
+  ok 1 - supersessão 048 no postgres descartável
+  # pass 7
+  # fail 0
+  --- lib/contratos/integracao-importados/integracao.postgres.test.ts [atual]
+  ok 1 - 061: integração real — formalização em papel, festa, agenda, recebíveis e caixa; idempotência; passado; conflito; recusas
+  # pass 36
+  # fail 0
+  --- lib/contratos/migration-057.postgres.test.ts [atual]
+  ok 1 - 057 no postgres descartável: assinatura em nome da empresa é capability da membership, nunca papel global
+  # pass 4
+  # fail 0
+  --- lib/contratos/modelo-empresa/modelo-072.postgres.test.ts [063]
+  ok 1 - 070, 071 e 072 aplicam com checks; 072 repetida é recusada; sem modelo a empresa segue como antes
+  ok 2 - rascunho lido → revisão com versão → publicação v1 com aprovação e auditoria; documento no padrão da empresa
+  ok 3 - v2 substitui v1; publicado é imutável e não se apaga; incompleto não publica
+  ok 4 - rollback da 072 é recusado com modelo publicado
+  # pass 4
+  # fail 0
+  --- lib/desenvolvedor/comercial.postgres.test.ts [063]
+  ok 1 - E5: 067 + 068 aplicadas; fixtures sintéticas (dev, Gestão, empresas com e sem cobrança)
+  ok 2 - autorização: Gestão sem concessão → 404; desenvolvedor sem senha recente → reautenticação; nada muda
+  ok 3 - estender teste: prazo avança, exceção e auditoria com motivo; nenhum papel, vínculo ou concessão de desenvolvedor muda
+  ok 4 - cortesia em empresa vencida libera; revogação devolve; empresa sem cobrança recusa; tudo auditado
+  ok 5 - ficha e lista mostram plano, situação, datas, exceções e histórico; empresa sem cobrança aparece como tal
+  # pass 5
+  # fail 0
+  --- lib/desenvolvedor/painel-063.postgres.test.ts [063]
+  ok 1 - 063: rollback em banco sem uso devolve 044/045 e a 063 reaplica com postcheck limpo
+  ok 2 - 063: fixtures sintéticas — dev (identidade neutra), dono legado (Gestão de outra empresa) e empresa legado
+  ok 3 - concessão de desenvolvedor só pelo CLI, sem duplicar; a tabela recusa apagar e alterar a concessão
+  ok 4 - autorização no servidor: Gestão/proprietário de empresa sem concessão recebe 404 em todo serviço; o dev acessa
+  ok 5 - interessada: cadastro não cria empresa, usuário, vínculo nem convite; duplicidade bloqueia e semelhança pede confirmação
+  ok 6 - provisionamento: prévia não escreve; confirmação cria empresa ATIVA em implantação + cadastro + convite, converte a interessada e não cria usuário
+  ok 7 - convite com conta nova: cria identidade NEUTRA e vínculo de Gestão só nesta empresa; o link é de uso único
+  ok 8 - convite para conta existente: senha errada é recusada e auditada; correta cria o vínculo sem tocar a outra empresa
+  ok 9 - isolamento: vínculo, convite e recuperação de outra empresa não são alcançados pelo id desta
+  ok 10 - desativar vínculo: só esta empresa perde o acesso; última Gestão é protegida; quem tem outra empresa continua logado; reativação devolve
+  ok 11 - suspensão da empresa: acesso cai na hora, sessões de quem não tem outro acesso são encerradas, dados preservados; reativação devolve
+  ok 12 - troca da própria senha: encerra todas as sessões (inclusive de outros dispositivos) e a sessão nova vale; senha atual errada recusada
+  ok 13 - recuperação: resposta neutra sem conta; pedido aberto, intervalo mínimo, uso único, expiração e encerramento das sessões
+  ok 14 - envio indisponível: o convite fica registrado como não enviado, com a falha auditada
+  ok 15 - auditoria: nenhuma senha, token, hash ou link nos registros produzidos; ator, empresa e resultado presentes
+  ok 16 - D2: sem concessão ninguém reativa — nem pelo painel (404) nem pelas rotas legadas da empresa; DESATIVADA e REVOGADA são terminais
+  ok 17 - D7: o contexto da sessão segue o papel NA empresa (Gestão por membership, plataforma pela identidade)
+  ok 18 - múltiplas empresas: escolha explícita, contexto/papel únicos, sessão anterior recusada e prazo preservado
+  ok 19 - seleção: suspensão invalida só as sessões daquele acesso, reativar não restaura a seleção
+  ok 20 - renovação comprovada: reautenticação devolve anterior→atual e preserva a empresa ativa; senha errada não muda nada; login comum não renova
+  ok 21 - perfil da empresa nova (implantação): Equipe e conta sem vínculo recusadas; a Gestão cria perfil, unidade e capacidades; associação pelo código; idempotente
+  ok 22 - perfil legado sem código correspondente continua da empresa kidmais mesmo com várias empresas; dois órfãos fecham o acesso
+  ok 23 - implantação: CONCLUÍDA é recusada com pendências reais (auditada) e aceita depois do perfil aplicado; a ficha lista as pendências
+  ok 24 - alertas e checklist: responsável do cadastro com Gestão atende; e-mail trocado vira "responsável sem acesso"; empresa sem cadastro é próximo passo
+  ok 25 - Retry-After: reenvio dentro do intervalo e recuperação repetida pelo painel devolvem o prazo restante calculável
+  ok 26 - auditoria consultável: por empresa, por ação e por período, paginada; só origens administrativas; sem segredos; sem concessão → 404
+  ok 27 - concessão inicial — fixtures: empresa ativa com perfil existente sem concessões; duas Gestões, Equipe, vínculo suspenso e revogado
+  ok 28 - concessão inicial — elegibilidade: só a Gestão ativa da empresa ativa; Equipe, sem vínculo, suspenso, revogado e empresa suspensa recusados; o cadastro continua fechado
+  ok 29 - concessão inicial — reautenticação vencida não concede; a Gestão assume as quatro capacidades (auditado); repetição não duplica; a segunda Gestão fica bloqueada
+  ok 30 - concessão inicial — concessões parciais: com administrador elegível ninguém é elevado; sem administrador, só o que falta é concedido (sem duplicar); vínculo suspenso não conta como administrador
+  ok 31 - concessão inicial — associação ambígua recusada; concorrência: a segunda Gestão espera a primeira e é recusada; nada duplicado
+  ok 32 - H0 (database/checks/20261006_h0_perfil_legado_leitura.sql): mesma associação da aplicação; órfão único da kidmais com administrador; ambiguidades marcadas; inelegíveis por conta/vínculo não contam
+  ok 33 - E1 (venda por assinatura): a Gestão convida só na própria empresa; conta existente só entra pelo aceite com a própria senha; nada duplica; criação direta desativada não cria identidade
+  ok 34 - rollback da 063 recusa depois do uso (vínculo suspenso ou registros), sem apagar nada
+  # pass 34
+  # fail 0
+  --- lib/disponibilidade/agenda-062.postgres.test.ts [atual]
+  ok 1 - 062: agenda por empresa e unidade — compatibilidade por etapa, isolamento, bloqueios, concorrência, remarcação e rollback
+  # pass 22
+  # fail 0
+  --- lib/fechamentos/migration-054.postgres.test.ts [053]
+  ok 1 - migration 054 no postgres descartável
+  # pass 1
+  # fail 0
+  --- lib/festas/tenant-festa.postgres.test.ts [atual]
+  ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  # pass 9
+  # fail 0
+  --- lib/festas/tenant-festa.postgres.test.ts [061]
+  ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  # pass 9
+  # fail 0
+  --- lib/festas/tenant-festa.postgres.test.ts [062]
+  ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  # pass 9
+  # fail 0
+  --- lib/festas/tenant-festa.postgres.test.ts [063]
+  ok 1 - E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant
+  # pass 9
+  # fail 0
+  --- lib/financeiro/baixa.postgres.test.ts [atual]
+  ok 1 - a rota de baixa usa o token e confirma auditoria na mesma transação
+  # pass 1
+  # fail 0
+  --- lib/financeiro/financeiro.postgres.test.ts [atual]
+  ok 1 - financeiro gerencial no postgres descartável
+  ok 2 - parcela de contrato aparece só na empresa dona e a baixa parcial respeita o saldo
+  # pass 2
+  # fail 0
+  --- lib/ia-persistencia/migration-055.postgres.test.ts [atual]
+  ok 1 - 055a–d: ciclo completo, corridas nas duas ordens e recusas, com scripts reais e Core intacto
+  # pass 1
+  # fail 0
+  --- lib/ia-persistencia/migration-058.postgres.test.ts [atual]
+  ok 1 - 058: skills de empresa/unidade — escopo, imutabilidade, uma ATIVA, leitura real e rollback, com Core intacto
+  ok 2 - 058 A4: definição incompleta, com tipo errado, array vazio ou valor fora do contrato é recusada pelo BANCO; a completa passa
+  ok 3 - 058 A4 controle negativo: o CHECK original (sem COALESCE) aceitava {} — reprodução do achado
+  ok 4 - 058 A4 reauditoria: conteudo {} e cada campo interno ausente/errado são recusados pelo BANCO; conteúdo runtime completo passa
+  ok 5 - 058 A4 paridade: para cada caso de fronteira, runtime (skillSchema) aceita se e somente se o banco aceita
+  # pass 5
+  # fail 0
+  --- lib/ia-persistencia/uso-custos.postgres.test.ts [atual]
+  ok 1 - custos V1 (PostgreSQL): visão consolidada isolada por empresa, somente leitura, desconhecido nunca vira zero
+  # pass 1
+  # fail 0
+  --- lib/inteligencia/inteligencia.postgres.test.ts [atual]
+  ok 1 - AI Foundation: atencao_hoje isola recebíveis por empresa no postgres descartável
+  # pass 1
+  # fail 0
+  --- lib/operacional/migration-059.postgres.test.ts [atual]
+  ok 1 - 059: parâmetros de consumo — versão vigente única, imutável, por empresa, idempotente, com rollback
+  # pass 1
+  # fail 0
+  --- lib/pagamentos/estorno-completo.postgres.test.ts [atual]
+  ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  # pass 2
+  # fail 0
+  --- lib/pagamentos/estorno-completo.postgres.test.ts [061]
+  ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  # pass 2
+  # fail 0
+  --- lib/pagamentos/estorno-completo.postgres.test.ts [062]
+  ok 1 - E4: estorno completo pelas rotas reais — recebimento, estorno, auditoria, replay, chave por tenant e rollback
+  ok 2 - E4: PDF revisado e persistido — aquisição na transação da prova, bytes íntegros, materialização sem consulta depois do commit
+  # pass 2
+  # fail 0
+  --- lib/pagamentos/gates-c2.postgres.test.ts [atual]
+  ok 1 - gates C1–C3 + Human Gate em PostgreSQL real: concorrência, travas, rollback e cross-tenant
+  # pass 14
+  # fail 0
+  --- lib/pagamentos/pix/pix.postgres.test.ts [atual]
+  ok 1 - 066: precheck, migration e postcheck; reaplicar e precheck depois recusam
+  ok 2 - banco recusa chave fora do formato do tipo, nome acima de 25 e empresa inexistente
+  ok 3 - fixtures: duas empresas, Gestão e Equipe em A, Gestão em B, parcela em aberto em cada uma
+  ok 4 - configuração: Equipe recusada; reautenticação vencida recusada; Gestão salva normalizada; versão protege; auditoria mascarada
+  ok 5 - Pix da parcela: valor do saldo e chave da própria empresa; parcela de outra empresa = 404; empresa sem chave = 409
+  ok 6 - remoção pela Gestão com versão; rollback da 066 recusa com chave cadastrada e passa sem; sem a 066 o Pix responde indisponível
+  # pass 6
+  # fail 0
+  --- lib/saas/hg6-kidmais.postgres.test.ts [045-sem-040]
+  ok 1 - atribuição controlada da Kidmais no postgres descartável
+  # pass 3
+  # fail 0
+  --- lib/saas/hg8-catalogo.postgres.test.ts [atual]
+  ok 1 - catálogo HG-8 no postgres descartável
+  # pass 6
+  # fail 0
+  --- lib/saas/hg8-empresa.postgres.test.ts [atual]
+  ok 1 - ciclo da empresa no postgres descartável
+  # pass 5
+  # fail 0
+  --- lib/saas/hg8-estrutura.postgres.test.ts [042-sem-040]
+  ok 1 - estrutura de tenant da 043 no postgres descartável
+  # pass 8
+  # fail 0
+  --- lib/saas/hg8-membership.postgres.test.ts [atual]
+  ok 1 - ciclo da membership no postgres descartável
+  # pass 4
+  # fail 0
+  --- lib/saas/hg8-provisionar.postgres.test.ts [atual]
+  ok 1 - provisionamento sintético no postgres descartável
+  ok 2 - o comando recusa a marca Kidmais antes de gravar
+  # pass 2
+  # fail 0
+  --- lib/saas/hg8-tenant.postgres.test.ts [atual]
+  ok 1 - prova de tenant no postgres descartável
+  # pass 11
+  # fail 0
+  --- lib/saas/hg8-tenant.postgres.test.ts [063]
+  ok 1 - prova de tenant no postgres descartável
+  # pass 11
+  # fail 0
+  --- lib/saas/migration-056.postgres.test.ts [atual]
+  ok 1 - migration 056 no postgres descartável: recusas do down, rollback seguro e reaplicação com backfill
+  # pass 3
+  # fail 0
+  --- lib/saas/provar-estabelecimento.postgres.test.ts [atual]
+  ok 1 - Establishment Context (PostgreSQL): só a unidade ATIVA da empresa com vínculo ATIVO e vigente é comprovada
+  # pass 1
+  # fail 0
+  === Resumo PostgreSQL descartável ===
+  PASS suíte PostgreSQL descartável: 48 arquivos, cada um no estado declarado.
+  limpeza: Removido: C:\Users\Glass\AppData\Local\Temp\kidmais-pg-prova-r47-20261009-181605-ca21381d (criado por esta execução; marcador conferido; sem links; cluster parado).
+código de saída do check:v1:postgres: 0; log completo: C:\Users\Glass\.codex\worktrees\0997\kidmais-prova-rollback-r47\.local-ux\prova\pg-suites-20261009-181605.log

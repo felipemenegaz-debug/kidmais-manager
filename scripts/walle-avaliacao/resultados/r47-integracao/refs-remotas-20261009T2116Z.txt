@@ -1,0 +1,6 @@
+# git ls-remote origin (só leitura), 2026-10-09T21:16:07Z — igual à leitura de 21:02Z
+9765965550c53b43c6ef88e585eb5ebc985c59e2	refs/heads/main
+4af8b38e52c8b8c5724ade980d900face0c73562	refs/heads/production
+9ddb955d8ca58bfed873f4383761c7e5f431671e	refs/heads/staging
+a9e2d55fa4134359ad9a69e0995426d9726e30b9	refs/pull/80/head
+0271f4aee76d89ee1d679a1c6653dc2539faad17	refs/pull/80/merge
