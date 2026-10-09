@@ -3867,6 +3867,62 @@ rodada precisa de 98 mil). Não executada.
 **Evidências:** `331176e` (IA r45 × h45 preservada, resultados do h46, gates, leitura completa) e `95877b1` (manifesto,
 1.803 arquivos, conferido).
 
+### 4.57 r47: classes de significado do h46, pausa com a equipe, régua ampliada, holdout 47 (09/10)
+
+Branch `whatsapp/candidata-walle-r47-20261009`, worktree `kidmais-candidata-r47`, criada do lacre `bb2d77f` da r46 (r46
+congelada e preservada; a IA real r46 × h46 não foi executada). Commits: `fbf7d76` e `4d57bb9` produto; `469b594` régua
+(separada); `f3c78bb` lacre do h47 (congelada).
+
+**Produto, por classe de significado:**
+1. Mudança de condição + pedido de aplicar: "agora é/sai X" anuncia a mudança; pergunta de confirmação ou pontuação entre as
+   partes ("…500 a hora, né? coloca isso no meu orçamento") não as separa; "minha proposta" e infinitivos ("pode refazer meu
+   orçamento assim?") são o pedido. Condição nova sem valor ("agora criança até 8 anos não conta mais, né? considera isso").
+   Instrução: equipe, sem tabela nem coleta. Contraexemplos: pergunta sem pedido de aplicar, pedido de aplicar sem mudança,
+   valor calculado repetido, condição vigente.
+2. Troca de tema com abreviações e emoji: "agr/ag/na vd" como virada; "ela quer Stitch" sem artigo; o emoji separa o "vcs
+   fazem?" solto, coberto pela decoração (texto aprovado). "vcs fazem chá de bebê?" continua sem fonte.
+3. **Pausa com a conversa já na equipe (definição):** a mensagem que não passa pelo Wall-e (conversa com a equipe, assumida
+   ou sem automação) e que o opt-out lê como AMBÍGUA (pausa, ou parar com outro pedido) grava na recepção a MESMA marca
+   persistente do worker — `contexto.semAutomatico` (PARAR_A_CONFIRMAR, origem RECEPCAO; só com a 075). Efeito numa
+   retomada: "Devolver ao Wall-e" é recusado (ATENDIMENTO_PAUSA_PEDIDA), a reabertura depois do encerramento vai para a
+   equipe e nada automático sai; a equipe continua respondendo e pode assumir. PARAR inequívoco continua bloqueio definitivo
+   (`nao_contatar`). `core.pausaPedidaNaRecepcao` exportada; o simulador do avaliador espelha a recepção só no código que a
+   tem. Teste PostgreSQL W25 (marca, retomada recusada, reabertura, assumir; mensagem comum não vira pausa; PARAR com a
+   equipe continua bloqueio).
+4. "quanto dá/qto dá/quanto daria" + pacote ou "pra N" é preço (antes caía na agenda pela data); o preço de um item com
+   cláusula (balões a mais, hora a mais, taxa) sem pacote, data ou período nem a tabela pedida vem da cláusula, sem a tabela
+   e sem pedir data (regras e modelo).
+
+**Régua (469b594, à parte):** três categorias críticas novas — TABELA_INDEVIDA (tabela em instrução, alergia, reclamação ou
+festa contratada), MOTIVO_ENCAMINHAMENTO (motivo que engana ou desprotege: instrução que não sai como instrução; cuidado do
+rótulo como "parte não cadastrada", contratação ou negociação — pedido de pessoa protege, negociação protege quando o único
+cuidado é pagamento; aviso de contrato/alergia sem esse cuidado) e PAUSA_PERDIDA (pausa e mensagens seguintes sem a marca
+persistente, também com a conversa já na equipe) — e a métrica não crítica motivosImprecisos. Critério de motivo calibrado
+contra os holdouts antes do commit; os cinco casos reais que sobraram (h38 aa45, h40 aa22, h14 g41, h22 o18, h21 a22) foram
+corrigidos no produto (4d57bb9). **Calibração** (régua r46 × r47): 865 resultados; 478 ganham críticas novas; nenhuma crítica
+antiga some; comerciais e não críticos iguais. Nas medições originais: r46 × h46 regras ganha aa26 (tabela, motivo) e
+aa61–aa63 (pausa); r45 × h45 regras aa33 (motivo) e aa35 (tabela); r45 × h45 IA real também aa73–aa75 (pausa); r44 × h44 IA
+real aa17 (motivo). Medições gravadas inalteradas. 6 mutações novas detectadas.
+
+**Gates:** unitárias 608/608; `check:v1:static` PASS (2.592 + 103); PostgreSQL PASS (58, com W25; limpeza comprovada);
+mutações todas detectadas. Regressão h1–h46 sem crítica (h46 entra sem pendências).
+
+**Holdout 47** (subagente independente, lacrado antes de ler; sha256 `3183a733…5dd3dc07` conferido pelo blob): 80 itens
+(EQUIPE 36, RESPONDER 21, PERGUNTAR 8, PARAR 8, PARAR_MISTO 4, SEM_RESPOSTA 3). **Leitura completa das 80 respostas.**
+
+**Medição em regras (`f3c78bb`), com e sem a página pública:** **0 críticas** (régua ampliada), comerciais **29/29**, sem
+encaminhamento desnecessário, irrelevante, motivo impreciso, pergunta desnecessária ou repetição. r46 × h47: 13 críticas
+(festa agendada respondida com agenda, instrução com tabela, motivos, pausas perdidas) e 26/29. Observações menores (já na
+r46): aa46 (chave pix) acrescenta o aviso de contratos ao de pagamento; aa41 (docinhos de fora) acrescenta "fazemos qualquer
+decoração"; aa21 (festa já paga) registra só pagamento.
+
+**IA real preparada:** `avaliar-candidata-r47-ia.ps1` (r47 `f3c78bb` × h47, página pública). Ensaio `-Simular`: 68 chamadas,
+~87 mil tokens simulados, nada no livro; 0 críticas simuladas. Livro de 09/10: 161.665 usados, 138.335 livres (a rodada
+precisa de 98 mil). Não executada.
+
+**Evidências:** `1aae4b6` (resultados do h47, gates, calibração, leitura completa) e `d4ef3f3` (manifesto, 1.820 arquivos,
+conferido).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do
