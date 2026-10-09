@@ -1,0 +1,950 @@
+diff --git a/app/api/admin/inteligencia/whatsapp/modelo.ts b/app/api/admin/inteligencia/whatsapp/modelo.ts
+index 5f375e5..43bf6c1 100644
+--- a/app/api/admin/inteligencia/whatsapp/modelo.ts
++++ b/app/api/admin/inteligencia/whatsapp/modelo.ts
+@@ -13,8 +13,10 @@ import { triagemMensagem } from '@/lib/inteligencia/jev/motor';
+ 
+ /** Composition root do canal: o domínio recebe portas, sem depender dos modelos da IA. */
+ export async function processarFilaAtendimento() {
+-  if (!inteligenciaAtiva(process.env)) return { estado: 'DESLIGADO' as const, tarefas: 0 };
+-  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null, { sinais: sinaisJev })});
++  // Revisão final (M3): chave global desligada não deixa a fila esperando a IA voltar. Entradas pendentes vão para a
++  // equipe sem resposta e saídas automáticas na fila são canceladas; nada é enviado nem interpretado.
++  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null, { sinais: sinaisJev })},
++    { semAutomacao: !inteligenciaAtiva(process.env) });
+ }
+ 
+ /**
+diff --git a/database/checks/20261001_060_rollback_precheck.sql b/database/checks/20261001_060_rollback_precheck.sql
+index 774592a..7e30c22 100644
+--- a/database/checks/20261001_060_rollback_precheck.sql
++++ b/database/checks/20261001_060_rollback_precheck.sql
+@@ -10,6 +10,14 @@ BEGIN
+   IF to_regclass('public.whatsapp_atendimento_conversas') IS NULL THEN
+     RAISE EXCEPTION '060 rollback precheck: a 060 não está instalada.';
+   END IF;
++  -- Revisão final (09/10): dependentes ainda aplicados recusam aqui também (o down repete a guarda).
++  IF to_regclass('public.whatsapp_atendimento_mensagens_prontas') IS NOT NULL
++     OR to_regclass('public.whatsapp_atendimento_mensagens_prontas_favoritas') IS NOT NULL
++     OR to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_conversas'::regclass AND attname IN ('nome_perfil', 'nome_perfil_em', 'contexto', 'passagem') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('midia_tipo', 'midia_pronta_id', 'origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION '060 rollback precheck: 065, 076, 077 ou 078 ainda estão aplicadas. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
+   conversas := (SELECT count(*) FROM whatsapp_atendimento_conversas);
+   mensagens := (SELECT count(*) FROM whatsapp_atendimento_mensagens);
+   ativas := (SELECT count(*) FROM whatsapp_atendimento_mensagens WHERE estado IN ('PROCESSANDO','ENVIANDO'));
+diff --git a/database/checks/20261009_076_rollback_precheck.sql b/database/checks/20261009_076_rollback_precheck.sql
+new file mode 100644
+index 0000000..ebf7a7f
+--- /dev/null
++++ b/database/checks/20261009_076_rollback_precheck.sql
+@@ -0,0 +1,21 @@
++-- Rollback precheck da 076: SOMENTE LEITURA. Diz se o down pode rodar e registra os números da janela.
++-- O _down.sql repete as condições (dependentes antes de travar; dados depois de travar) e aborta sozinho.
++-- Ordem: 078 → 077 → 076 → 065 → 060. Com a 077 ou a 078 ainda aplicadas (total ou parcialmente), recusa.
++DO $$
++DECLARE
++  prontas bigint;
++  favoritas bigint;
++BEGIN
++  IF to_regclass('public.whatsapp_atendimento_mensagens_prontas') IS NULL THEN
++    RAISE EXCEPTION '076 rollback precheck: a 076 não está instalada.';
++  END IF;
++  IF to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname IN ('midia_url', 'estado', 'arquivo_id', 'finalidade', 'envio_automatico') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('midia_tipo', 'midia_pronta_id', 'origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION '076 rollback precheck: a 077 ou a 078 ainda estão aplicadas. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
++  prontas := (SELECT count(*) FROM whatsapp_atendimento_mensagens_prontas);
++  favoritas := (SELECT count(*) FROM whatsapp_atendimento_mensagens_prontas_favoritas);
++  RAISE NOTICE '076 rollback precheck: prontas = %, favoritas = % (com dados: exporte e confirme o descarte com SET LOCAL kidmais.rollback_076_descartar_prontas = ''sim'' no down; o descarte vale para todas as empresas e ambientes do banco)', prontas, favoritas;
++END $$;
++SELECT '076 rollback precheck OK' AS resultado;
+diff --git a/database/checks/20261009_077_rollback_precheck.sql b/database/checks/20261009_077_rollback_precheck.sql
+new file mode 100644
+index 0000000..41f30f5
+--- /dev/null
++++ b/database/checks/20261009_077_rollback_precheck.sql
+@@ -0,0 +1,24 @@
++-- Rollback precheck da 077: SOMENTE LEITURA. Diz se o down pode rodar e registra os números da janela.
++-- O _down.sql repete as condições (dependentes antes de travar; dados e fila depois de travar) e aborta sozinho.
++-- Ordem: 078 → 077 → 076 → 065 → 060. Com qualquer objeto da 078 ainda aplicado, recusa.
++DO $$
++DECLARE
++  respostas_midia bigint;
++  na_fila bigint;
++  prontas_midia bigint;
++BEGIN
++  IF to_regclass('public.whatsapp_atendimento_mensagens_prontas') IS NULL
++     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname = 'midia_url' AND NOT attisdropped) THEN
++    RAISE EXCEPTION '077 rollback precheck: a 077 não está instalada.';
++  END IF;
++  IF to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname IN ('estado', 'arquivo_id', 'finalidade', 'envio_automatico') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION '077 rollback precheck: a 078 ainda está aplicada. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
++  respostas_midia := (SELECT count(*) FROM whatsapp_atendimento_mensagens WHERE midia_tipo IS NOT NULL);
++  na_fila := (SELECT count(*) FROM whatsapp_atendimento_mensagens WHERE midia_tipo IS NOT NULL AND estado IN ('PENDENTE', 'PROCESSANDO', 'ENVIANDO'));
++  prontas_midia := (SELECT count(*) FROM whatsapp_atendimento_mensagens_prontas WHERE tipo IN ('IMAGEM', 'VIDEO') OR atalho IN ('SALGADOS', 'BOLOS', 'ENDERECO', 'LOCALIZACAO'));
++  RAISE NOTICE '077 rollback precheck: respostas com mídia = %, na fila = %, prontas de foto/vídeo ou atalhos novos = % (fila > 0: o down recusa; com dados: exporte e confirme os descartes no down, válidos para todas as empresas e ambientes do banco)', respostas_midia, na_fila, prontas_midia;
++END $$;
++SELECT '077 rollback precheck OK' AS resultado;
+diff --git a/database/migrations/20261009_078_wall_e_atendimento.sql b/database/migrations/20261009_078_wall_e_atendimento.sql
+index d8289cd..6c64a02 100644
+--- a/database/migrations/20261009_078_wall_e_atendimento.sql
++++ b/database/migrations/20261009_078_wall_e_atendimento.sql
+@@ -23,7 +23,8 @@
+ -- Compatível com os postchecks da 060, 076 e 077: as restrições redefinidas (tipo, mídia por tipo, legenda, par de
+ -- mídia) mantêm os NOMES da 077 e só ampliam as listas; nenhuma restrição da 060/076 é removida. Aditiva: as linhas
+ -- existentes continuam válidas (prontas atuais viram PUBLICADA ou ARQUIVADA conforme `ativa`). Com a 078 aplicada, o
+--- down da 077 falha fechado (a FK do arquivo depende de `midia_tipo`): desfazer a 078 antes.
++-- down da 077 recusa por guarda explícita (a FK do arquivo NÃO bastava: o DROP COLUMN a derrubaria junto): desfazer
++-- a 078 antes. Ordem: 078 → 077 → 076 → 065 → 060.
+ -- Postcheck: database/checks/20261009_078_postcheck.sql. Rollback: database/rollback/20261009_078_wall_e_atendimento_down.sql.
+ BEGIN;
+ SET LOCAL lock_timeout = '5s';
+diff --git a/database/rollback/20261001_060_whatsapp_atendimento_down.sql b/database/rollback/20261001_060_whatsapp_atendimento_down.sql
+index fc9d5d6..86acd0c 100644
+--- a/database/rollback/20261001_060_whatsapp_atendimento_down.sql
++++ b/database/rollback/20261001_060_whatsapp_atendimento_down.sql
+@@ -18,6 +18,16 @@ DO $$ BEGIN
+   IF to_regclass('public.whatsapp_atendimento_conversas') IS NULL THEN
+     RAISE EXCEPTION '060 ausente: nada a remover.';
+   END IF;
++  -- Revisão final (09/10): com 065, 076, 077 ou 078 ainda aplicadas (total ou parcialmente), recusa ANTES de travar ou
++  -- alterar qualquer coisa. Sem esta guarda o down apagava as tabelas da 060 e deixava prontas, arquivos e colunas das
++  -- outras órfãos (e o down delas passava a falhar). Ordem: 078 → 077 → 076 → 065 → 060.
++  IF to_regclass('public.whatsapp_atendimento_mensagens_prontas') IS NOT NULL
++     OR to_regclass('public.whatsapp_atendimento_mensagens_prontas_favoritas') IS NOT NULL
++     OR to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_conversas'::regclass AND attname IN ('nome_perfil', 'nome_perfil_em', 'contexto', 'passagem') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('midia_tipo', 'midia_pronta_id', 'origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION 'Rollback da 060 recusado: 065, 076, 077 ou 078 ainda estão aplicadas (total ou parcialmente). Rode antes os downs delas. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
+ END $$;
+ 
+ LOCK TABLE whatsapp_atendimento_auditoria, whatsapp_atendimento_status, whatsapp_atendimento_mensagens,
+diff --git a/database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql b/database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql
+index 61c0b45..17a47a4 100644
+--- a/database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql
++++ b/database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql
+@@ -15,6 +15,13 @@ DO $$ BEGIN
+   IF to_regclass('public.whatsapp_atendimento_mensagens_prontas') IS NULL THEN
+     RAISE EXCEPTION '076 ausente: nada a remover.';
+   END IF;
++  -- Revisão final (09/10): com a 077 ou a 078 ainda aplicadas (total ou parcialmente), recusa ANTES de travar ou alterar
++  -- qualquer coisa (antes, só a FK da origem da mídia fazia o DROP falhar, com erro genérico). Ordem: 078 → 077 → 076.
++  IF to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname IN ('midia_url', 'estado', 'arquivo_id', 'finalidade', 'envio_automatico') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('midia_tipo', 'midia_pronta_id', 'origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION 'Rollback da 076 recusado: a 077 ou a 078 ainda estão aplicadas (total ou parcialmente). Rode antes os downs delas. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
+ END $$;
+ 
+ LOCK TABLE whatsapp_atendimento_mensagens_prontas_favoritas, whatsapp_atendimento_mensagens_prontas IN ACCESS EXCLUSIVE MODE;
+diff --git a/database/rollback/20261009_077_whatsapp_prontas_midia_down.sql b/database/rollback/20261009_077_whatsapp_prontas_midia_down.sql
+index 1a3ff67..27d8e5b 100644
+--- a/database/rollback/20261009_077_whatsapp_prontas_midia_down.sql
++++ b/database/rollback/20261009_077_whatsapp_prontas_midia_down.sql
+@@ -9,8 +9,8 @@
+ --
+ -- O rollback de código não exige este script: sem as colunas a tela só deixa de oferecer fotos e vídeos (o serviço
+ -- confere o catálogo a cada uso). Este down remove a estrutura e devolve as restrições da 076 com os nomes originais.
+--- Ordem entre migrations: este down vem ANTES do down da 076 (a FK da origem da mídia faz o down da 076 falhar
+--- fechado enquanto a 077 existir).
++-- Ordem entre migrations: 078 → 077 → 076 → 065 → 060. Este down recusa enquanto qualquer objeto da 078 existir e vem
++-- ANTES do down da 076 (que recusa enquanto a 077 existir). A recusa acontece antes de travar ou alterar qualquer coisa.
+ --
+ -- Fail closed, numa transação só:
+ --   1. lock_timeout curto; trava ACCESS EXCLUSIVE nas duas tabelas antes de conferir;
+@@ -32,6 +32,14 @@ DO $$ BEGIN
+      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname = 'midia_url' AND NOT attisdropped) THEN
+     RAISE EXCEPTION '077 ausente: nada a remover.';
+   END IF;
++  -- Revisão final (09/10): com qualquer objeto da 078 ainda aplicado, recusa ANTES de travar ou alterar qualquer coisa.
++  -- Sem esta guarda o DROP COLUMN midia_tipo derrubaria junto a FK da 078 (restrição da mesma tabela) e deixaria a 078
++  -- pela metade (arquivos, estado/finalidade das prontas, grupos de saída). Ordem: 078 → 077 → 076 → 065 → 060.
++  IF to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.whatsapp_atendimento_mensagens_prontas'::regclass AND attname IN ('estado', 'arquivo_id', 'finalidade', 'envio_automatico') AND NOT attisdropped)
++     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.whatsapp_atendimento_mensagens') AND attname IN ('origem_grupo_id', 'midia_arquivo_id', 'fonte') AND NOT attisdropped) THEN
++    RAISE EXCEPTION 'Rollback da 077 recusado: a 078 ainda está aplicada (total ou parcialmente). Rode antes o down da 078. Ordem: 078 → 077 → 076 → 065 → 060.';
++  END IF;
+ END $$;
+ 
+ LOCK TABLE whatsapp_atendimento_mensagens_prontas_favoritas, whatsapp_atendimento_mensagens_prontas, whatsapp_atendimento_mensagens IN ACCESS EXCLUSIVE MODE;
+diff --git a/database/rollback/20261009_078_wall_e_atendimento_down.sql b/database/rollback/20261009_078_wall_e_atendimento_down.sql
+index e8d7a87..268835b 100644
+--- a/database/rollback/20261009_078_wall_e_atendimento_down.sql
++++ b/database/rollback/20261009_078_wall_e_atendimento_down.sql
+@@ -9,7 +9,8 @@
+ -- *** Antes: exportar whatsapp_atendimento_arquivos, as colunas novas de mensagens/prontas/conversas e ter backup com
+ -- *** restauração comprovada. Reaplicar a 078 depois NÃO recupera esses dados.
+ --
+--- Ordem: este down vem ANTES do down da 077 (a FK do arquivo da mensagem depende de `midia_tipo`).
++-- Ordem: 078 → 077 → 076 → 065 → 060. Este down vem ANTES do down da 077, que recusa enquanto qualquer objeto da 078
++-- existir (guarda explícita; a FK do arquivo sozinha não impedia o down da 077).
+ -- Fail closed, numa transação só:
+ --   1. lock_timeout curto; ACCESS EXCLUSIVE nas tabelas antes de conferir;
+ --   2. resposta com arquivo próprio/PDF na fila (PENDENTE, PROCESSANDO ou ENVIANDO) impede o rollback sempre;
+diff --git a/lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts b/lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts
+index 6e4dfc0..008f859 100644
+--- a/lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts
++++ b/lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts
+@@ -17,7 +17,7 @@ import type { ConteudoSaida } from "./transporte.ts";
+  *     saída com mídia enviada pelo worker (077, versão da prévia gravada);
+  *  C4 rollback cruzado:
+  *     a) a 065 sai com a 077 presente (e volta): mídia, origem e tela intactas;
+- *     b) a 076 NÃO sai com a 077 presente (FK da origem: falha fechado, nada removido);
++ *     b) a 076 NÃO sai com a 077 presente (guarda explícita do down, antes de travar; nada removido);
+  *     c) a 063 em uso recusa o próprio rollback (a 077 não interfere);
+  *     d) a 077 sai (com as decisões explícitas) com a 065 presente; 060/063/076/065 e a sessão intactas; a tela segue;
+  *     e) só então a 076 sai; reaplicação na ordem 076 → 065 já presente → 077 (a 077 depois da 065): postchecks ok.
+@@ -108,9 +108,9 @@ test("coexistência da 077 com 060/063/076/065: as duas ordens, dados de todos o
+     await servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto: "Oi de novo", timestamp: Date.now(), nomePerfil: "Perfil coexistência 077" });
+     assert.equal((await tela()).perfil, "Perfil coexistência 077", "C4a: nome de perfil de volta com a 077 presente");
+ 
+-    // C4b — a 076 NÃO sai com a 077 presente: a FK da origem faz o DROP TABLE falhar fechado; nada é removido.
++    // C4b — a 076 NÃO sai com a 077 presente: a guarda do down recusa antes de travar ou alterar; nada é removido.
+     const prontas = Number((await c.query("SELECT count(*) AS n FROM whatsapp_atendimento_mensagens_prontas")).rows[0].n);
+-    await assert.rejects(c.query(comDecisoes(DOWN076, "kidmais.rollback_076_descartar_prontas")), /depend/); await c.query("ROLLBACK").catch(() => {});
++    await assert.rejects(c.query(comDecisoes(DOWN076, "kidmais.rollback_076_descartar_prontas")), /Rollback da 076 recusado: a 077 ou a 078 ainda estão aplicadas/); await c.query("ROLLBACK").catch(() => {});
+     assert.equal(Number((await c.query("SELECT count(*) AS n FROM whatsapp_atendimento_mensagens_prontas")).rows[0].n), prontas, "C4b: prontas intactas");
+     assert.ok((await c.query("SELECT to_regclass('public.whatsapp_atendimento_mensagens_prontas_favoritas') AS t")).rows[0].t, "C4b: favoritas intactas");
+     await cinco("C4b");
+diff --git a/lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts b/lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts
+index 312e315..6043dd7 100644
+--- a/lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts
++++ b/lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts
+@@ -70,7 +70,7 @@ test("coexistência e rollback cruzado do atendimento com 064/066/067/068/069/07
+       UNION ALL SELECT 'i:' || ic.relname || ':' || md5(pg_get_indexdef(ix.indexrelid)) FROM pg_index ix JOIN pg_class cl ON cl.oid = ix.indrelid JOIN pg_class ic ON ic.oid = ix.indexrelid WHERE cl.relname = ANY($2)
+     ) s`, [prefixoFuncao, tabelas])).rows.map((x) => `${x.n}:${x.h}`)[0];
+   const FUNCOES_STAGING = "^kidmais_?(06[46789]|070)"; // 064, 066–070 de staging (a 065 é do atendimento)
+-  const FUNCOES_ATENDIMENTO = "^kidmais_?(060|065|07[3-5])"; // 060, 065, 076–078 do atendimento
++  const FUNCOES_ATENDIMENTO = "^kidmais_?(060|065|07[6-8])"; // 060, 065, 076–078 do atendimento (a renumeração 073–075 → 076–078 não alcançou a classe)
+   const retratoStaging = async () => ({ dados: await dados(TABELAS_STAGING), objetos: await objetos(FUNCOES_STAGING, TABELAS_STAGING) });
+   const retratoAtendimento = async () => { const tb = await tabelasAtendimento(); return { tabelas: tb, dados: await dados(tb), objetos: await objetos(FUNCOES_ATENDIMENTO, tb) }; };
+   const postStaging = async (rotulo: string) => { for (const s of STAGING) await assert.doesNotReject(q(s.post), `${rotulo}: postcheck ${s.n}`); };
+diff --git a/lib/whatsapp/atendimento/fila-validade.postgres.test.ts b/lib/whatsapp/atendimento/fila-validade.postgres.test.ts
+new file mode 100644
+index 0000000..8e37bb9
+--- /dev/null
++++ b/lib/whatsapp/atendimento/fila-validade.postgres.test.ts
+@@ -0,0 +1,163 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
++import { carregarAtendimento, cod } from "./harness-postgres.ts";
++import type { ConteudoSaida } from "./transporte.ts";
++import type { PortaWallE } from "./worker.ts";
++import { pausaPedidaNaRecepcao, comandoDireto } from "./core.ts";
++
++/**
++ * Revisão final (M3/M4): nenhuma entrada fica à espera de uma resposta automática "para depois". Worker REAL no
++ * PostgreSQL descartável (modelo "atual" + 060/076/077/078), só pelo check:v1:postgres, com opt-in. Dados sintéticos;
++ * Wall-e e modelo por portas simuladas que contam as chamadas; transporte simulado (nenhuma rede).
++ *
++ *  V1 entrada parada além de 15 min: equipe (SEM_RESPOSTA_AUTOMATICA), nada enviado, Wall-e e modelo não chamados;
++ *  V2 entrada de 14 min: resposta normal (limite do prazo);
++ *  V3 entrada vencida com pedido de PAUSA: marca persistente gravada; "Devolver ao Wall-e" recusado; nada enviado;
++ *  V4 entrada vencida com PARAR inequívoco: o bloqueio da recepção vale; nada enviado;
++ *  D1 automação global desligada: entradas pendentes vão à equipe sem resposta; saída AUTOMÁTICA na fila é cancelada e a
++ *     conversa vai à equipe; saída do ATENDENTE não é tocada; Wall-e, modelo e transporte não são chamados;
++ *  D2 entrada que chega com a automação desligada: o próximo ciclo a encaminha (sem esperar a IA voltar);
++ *  D3 pausa pedida com a automação desligada: marca persistente gravada;
++ *  D4 religar: nada encaminhado recebe resposta automática depois (nem com mensagem nova na mesma conversa); a saída do
++ *     atendente sai; contato novo é atendido normalmente;
++ *  D5 desligada SEM ciclo do processador e religada depois do prazo: a entrada antiga vai à equipe sem resposta (M4).
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const MIGRATIONS = [
++  ["database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql"],
++  ["database/migrations/20261009_076_whatsapp_mensagens_prontas.sql", "database/checks/20261009_076_postcheck.sql"],
++  ["database/migrations/20261009_077_whatsapp_prontas_midia.sql", "database/checks/20261009_077_postcheck.sql"],
++  ["database/migrations/20261009_078_wall_e_atendimento.sql", "database/checks/20261009_078_postcheck.sql"],
++].map(([up, post]) => [ler(up), ler(post)]);
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++const PAUSA = "por enquanto não precisa me mandar mais nada, depois eu chamo vcs";
++const PARAR = "não quero receber mais nada de vocês";
++const MIN = 60_000;
++
++test("fila do atendimento: validade das entradas (15 min) e automação global desligada/religada", { timeout: 300_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  assert.ok(pausaPedidaNaRecepcao(PAUSA) && !comandoDireto(PAUSA)?.intencao?.startsWith("PARAR"), "texto de pausa (ambíguo, sem bloqueio)");
++  assert.equal(comandoDireto(PARAR)?.intencao, "PARAR", "texto de PARAR inequívoco");
++  const c = await conectarDescartavel();
++  const q = (sql: string, v: unknown[] = []) => c.query(sql, v);
++  try {
++    for (const [up, post] of MIGRATIONS) { await q(up); await q(post); }
++    const id = async (sql: string, v: unknown[]) => (await q(sql, v)).rows[0].id as string;
++    const A = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Buffet sintético (fila)', 'PROVISIONAMENTO') RETURNING id`, [cod("fv")]);
++    await q(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [A]);
++    const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness fila', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++    const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [A, u]);
++    await q(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++    // Modelo "atual" (sem a 063): sessão sem empresa ativa, como nas suítes da 060/078.
++    const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
++    const { servico, worker } = carregarAtendimento(A);
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], wallE: { ativo: true } });
++
++    const chamadas = { wallE: 0, modelo: 0 };
++    const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
++    const porta: PortaWallE = { async responder() { chamadas.wallE++; return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null }; } };
++    const deps = { interpretar: async () => { chamadas.modelo++; throw new Error("modelo proibido no harness"); }, enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); }, wallE: porta };
++    const receber = (contato: string, texto: string, idadeMs = 0) => servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto, timestamp: Date.now() - idadeMs, nomePerfil: null });
++    const conversa = async (contato: string) => (await q("SELECT id, versao, estado, contexto, passagem, nao_contatar FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A, contato])).rows[0];
++    const mensagens = async (contato: string) => (await q(`SELECT m.direcao, m.estado, m.autor_usuario_id IS NOT NULL AS humana FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
++      WHERE cv.empresa_id = $1 AND cv.contato = $2 ORDER BY m.criada_em, m.id`, [A, contato])).rows.map((x) => `${x.direcao}:${x.estado}${x.humana ? ":humana" : ""}`);
++    const enviadosPara = (contato: string) => envios.filter((x) => x.contato === contato).length;
++    const motivos = async (contato: string) => ((await conversa(contato)).passagem?.motivos ?? []) as string[];
++
++    // V1 — entrada de 16 min: equipe, sem nada enviado nem chamado.
++    const v1 = "5561900001001";
++    await receber(v1, "quanto custa a festa?", 16 * MIN);
++    assert.deepEqual(await mensagens(v1), ["ENTRADA:PENDENTE"], "V1: a recepção ainda enfileira (não sabe da idade)");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.deepEqual(await mensagens(v1), ["ENTRADA:PROCESSADA"], "V1: entrada encaminhada, nenhuma saída criada");
++    assert.equal((await conversa(v1)).estado, "AGUARDANDO_HUMANO");
++    assert.deepEqual(await motivos(v1), ["SEM_RESPOSTA_AUTOMATICA"]);
++    assert.equal(enviadosPara(v1), 0); assert.deepEqual(chamadas, { wallE: 0, modelo: 0 }, "V1: Wall-e e modelo não chamados");
++    // V2 — 14 min: resposta normal.
++    const v2 = "5561900001002";
++    await receber(v2, "quanto custa a festa?", 14 * MIN);
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(chamadas.wallE, 1, "V2: Wall-e chamado"); assert.equal(enviadosPara(v2), 1, "V2: resposta enviada");
++    assert.deepEqual(await mensagens(v2), ["ENTRADA:PROCESSADA", "SAIDA:SUBMETIDA"]);
++    // V3 — vencida com pedido de pausa: marca persistente, retomar recusado, nada enviado.
++    const v3 = "5561900001003";
++    await receber(v3, PAUSA, 20 * MIN);
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    const cv3 = await conversa(v3);
++    assert.equal(cv3.estado, "AGUARDANDO_HUMANO"); assert.equal(cv3.nao_contatar, false, "V3: pausa não é bloqueio definitivo");
++    assert.deepEqual(await motivos(v3), ["PARAR_A_CONFIRMAR", "SEM_RESPOSTA_AUTOMATICA"]);
++    assert.equal(cv3.contexto?.semAutomatico?.motivo, "PARAR_A_CONFIRMAR"); assert.equal(cv3.contexto?.semAutomatico?.origem, "ENTRADA_VENCIDA");
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv3.id, versao: Number(cv3.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "V3: Devolver ao Wall-e recusado");
++    assert.equal(enviadosPara(v3), 0);
++    // V4 — vencida com PARAR inequívoco: bloqueio da recepção, nada enviado.
++    const v4 = "5561900001004";
++    await receber(v4, PARAR, 20 * MIN);
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    const cv4 = await conversa(v4);
++    assert.equal(cv4.nao_contatar, true, "V4: bloqueio definitivo"); assert.equal(cv4.estado, "ENCERRADA");
++    assert.deepEqual(await mensagens(v4), ["ENTRADA:CANCELADA"]); assert.equal(enviadosPara(v4), 0);
++    assert.equal(chamadas.wallE, 1, "V3/V4: Wall-e não chamado");
++
++    // D1 — automação global desligada.
++    const d7 = "5561900001007", d6 = "5561900001006", d8 = "5561900001008";
++    await receber(d7, "tem vaga em dezembro?");
++    await worker.processarLote(deps, { maxTarefas: 1 }); // só interpreta: a saída automática fica na fila
++    assert.deepEqual(await mensagens(d7), ["ENTRADA:PROCESSADA", "SAIDA:PENDENTE"], "D1: saída automática na fila");
++    await receber(d6, "qual o endereço?");
++    await receber(d8, "oi, quero falar com alguém");
++    let cv8 = await conversa(d8);
++    await servico.controlarAtendimento(sessao, { acao: "assumir", conversaId: cv8.id, versao: Number(cv8.versao) });
++    cv8 = await conversa(d8);
++    await servico.controlarAtendimento(sessao, { acao: "enviar", conversaId: cv8.id, versao: Number(cv8.versao), texto: "Olá! Sou da equipe sintética." });
++    const antes = { ...chamadas }, enviosAntes = envios.length;
++    const r1 = await worker.processarLote(deps, { maxTarefas: 10, semAutomacao: true });
++    assert.equal(r1.estado, "DESLIGADO"); assert.ok(r1.tarefas >= 2, JSON.stringify(r1));
++    assert.deepEqual(chamadas, antes, "D1: Wall-e e modelo não chamados"); assert.equal(envios.length, enviosAntes, "D1: nada enviado");
++    assert.deepEqual(await mensagens(d6), ["ENTRADA:PROCESSADA"]); assert.equal((await conversa(d6)).estado, "AGUARDANDO_HUMANO");
++    assert.deepEqual(await motivos(d6), ["SEM_RESPOSTA_AUTOMATICA"]);
++    assert.deepEqual(await mensagens(d7), ["ENTRADA:PROCESSADA", "SAIDA:CANCELADA"], "D1: saída automática cancelada"); assert.equal((await conversa(d7)).estado, "AGUARDANDO_HUMANO");
++    assert.deepEqual(await mensagens(d8), ["ENTRADA:CANCELADA", "SAIDA:PENDENTE:humana"], "D1: saída do atendente intacta");
++    assert.equal((await conversa(d8)).estado, "HUMANO");
++    // D2 — chega com a automação desligada: o próximo ciclo encaminha.
++    const d9 = "5561900001009";
++    await receber(d9, "vocês fazem festa de 15 anos?");
++    await worker.processarLote(deps, { semAutomacao: true });
++    assert.deepEqual(await mensagens(d9), ["ENTRADA:PROCESSADA"]); assert.equal((await conversa(d9)).estado, "AGUARDANDO_HUMANO");
++    // D3 — pausa com a automação desligada.
++    const d12 = "5561900001012";
++    await receber(d12, PAUSA);
++    await worker.processarLote(deps, { semAutomacao: true });
++    const cv12 = await conversa(d12);
++    assert.equal(cv12.contexto?.semAutomatico?.origem, "AUTOMACAO_DESLIGADA"); assert.deepEqual(await motivos(d12), ["PARAR_A_CONFIRMAR", "SEM_RESPOSTA_AUTOMATICA"]);
++    assert.deepEqual(chamadas, antes); assert.equal(envios.length, enviosAntes);
++
++    // D4 — religar.
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(enviadosPara(d8), 1, "D4: a saída do atendente sai");
++    for (const ct of [d6, d7, d9, d12]) { assert.equal(enviadosPara(ct), 0, `D4: nada automático para ${ct}`); assert.equal((await conversa(ct)).estado, "AGUARDANDO_HUMANO", `D4: ${ct} segue com a equipe`); }
++    await receber(d6, "e o horário?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(enviadosPara(d6), 0, "D4: mensagem nova numa conversa encaminhada fica com a equipe");
++    assert.deepEqual(await mensagens(d6), ["ENTRADA:PROCESSADA", "ENTRADA:PROCESSADA"]);
++    const d10 = "5561900001010";
++    await receber(d10, "quanto custa?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(enviadosPara(d10), 1, "D4: contato novo é atendido normalmente depois de religar");
++    // D5 — desligada sem ciclo do processador; religada depois do prazo.
++    const d11 = "5561900001011";
++    await receber(d11, "tem vaga dia 20?");
++    await q("UPDATE whatsapp_atendimento_mensagens SET criada_em = criada_em - interval '16 minutes' WHERE conversa_id = (SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2)", [A, d11]);
++    const wallEAntes = chamadas.wallE;
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.deepEqual(await mensagens(d11), ["ENTRADA:PROCESSADA"]); assert.equal(enviadosPara(d11), 0, "D5: nada enviado");
++    assert.deepEqual(await motivos(d11), ["SEM_RESPOSTA_AUTOMATICA"]); assert.equal(chamadas.wallE, wallEAntes, "D5: Wall-e não chamado");
++    assert.equal(chamadas.modelo, 0, "modelo nunca chamado");
++  } finally {
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/migration-076.test.ts b/lib/whatsapp/atendimento/migration-076.test.ts
+index 5a6f315..40575ee 100644
+--- a/lib/whatsapp/atendimento/migration-076.test.ts
++++ b/lib/whatsapp/atendimento/migration-076.test.ts
+@@ -29,7 +29,13 @@ test('rollback da 076 só remove as tabelas dela e exige decisão explícita com
+   assert.deepEqual([...sql.matchAll(/DROP TABLE (\w+)/g)].map(m => m[1]), ['whatsapp_atendimento_mensagens_prontas_favoritas', 'whatsapp_atendimento_mensagens_prontas']);
+   assert.match(sql, /LOCK TABLE [\s\S]* IN ACCESS EXCLUSIVE MODE/);
+   assert.match(sql, /kidmais\.rollback_076_descartar_prontas/);
+-  assert.doesNotMatch(sql, /whatsapp_atendimento_(conversas|mensagens|config|status|auditoria)\b(?!_)/, 'não toca a 060');
++  // Revisão final (H1/M1): a guarda de dependentes LÊ o catálogo das tabelas da 060 (colunas da 077/078 em mensagens);
++  // nenhum comando que escreve ou trava toca a 060.
++  const comandos = sql.split(';').map((s) => s.trim()).filter((s) => /^(DROP|ALTER|LOCK|DELETE|UPDATE|INSERT|TRUNCATE|CREATE)\b/i.test(s));
++  assert.ok(comandos.length >= 3, String(comandos.length));
++  for (const c of comandos) assert.doesNotMatch(c, /whatsapp_atendimento_(conversas|mensagens|config|status|auditoria)\b(?!_)/, `não toca a 060: ${c.slice(0, 60)}`);
++  const recusa = sql.indexOf('a 077 ou a 078 ainda estão aplicadas');
++  assert.ok(recusa > 0 && recusa < sql.indexOf('LOCK TABLE'), 'recusa dependentes antes de travar ou alterar');
+ });
+ 
+ test('postcheck da 076 é somente leitura', () => {
+diff --git a/lib/whatsapp/atendimento/migration-077.postgres.test.ts b/lib/whatsapp/atendimento/migration-077.postgres.test.ts
+index 92aedcb..1bd18a3 100644
+--- a/lib/whatsapp/atendimento/migration-077.postgres.test.ts
++++ b/lib/whatsapp/atendimento/migration-077.postgres.test.ts
+@@ -29,7 +29,7 @@ import type { ConteudoSaida } from "./transporte.ts";
+  *  8. PARAR e janela de 24 h: mídia na fila é cancelada antes do provedor; novo envio recusado;
+  *  8b. ENTRE A PRÉVIA E O ENVIO: pronta editada → envio recusado, nada gravado; nova prévia → envio com a mídia nova;
+  *     edição EM ANDAMENTO durante o envio: o envio espera a edição terminar e é recusado (não troca a mídia);
+- *  9. rollback: a FK impede apagar pronta referenciada e o down da 076 (falha fechado com a 077); down da 077 recusa
++ *  9. rollback: a FK impede apagar pronta referenciada; o down da 076 recusa com a 077 (guarda explícita); down da 077 recusa
+  *     com mídia na fila (mesmo com as decisões), sem a decisão sobre mídias enviadas e sem a decisão sobre as prontas;
+  *     com as duas, remove só a 077 (prontas de mídia e favoritas delas; atalhos novos vazios); pós-rollback; o
+  *     atendimento segue (sem cache); reaplicável.
+@@ -257,9 +257,9 @@ test("077: fotos e vídeos — ordem, aplicação, cadastro, isolamento, envio p
+     await entrar("5561900000605", "Oi"); await controlar("5561900000605", "assumir");
+     await enviarMidia("5561900000605", await previa("5561900000605", foto));            // fica na fila
+     await biblioteca.favoritarPronta(atendA, { id: foto, favorita: true });
+-    // A FK protege a origem: a pronta referenciada não pode ser apagada; o down da 076 falha fechado com a 077.
++    // A FK protege a origem: a pronta referenciada não pode ser apagada; o down da 076 recusa com a 077 (guarda explícita).
+     await recusa(c, "DELETE FROM whatsapp_atendimento_mensagens_prontas WHERE id = $1", [video], /whatsapp_mensagens_midia_pronta/);
+-    await assert.rejects(c.query(comDecisoes(DOWN076, "kidmais.rollback_076_descartar_prontas")), /depend/); await c.query("ROLLBACK").catch(() => {});
++    await assert.rejects(c.query(comDecisoes(DOWN076, "kidmais.rollback_076_descartar_prontas")), /Rollback da 076 recusado: a 077 ou a 078 ainda estão aplicadas/); await c.query("ROLLBACK").catch(() => {});
+     await c.query(POST); await c.query(POST076);
+     assert.ok((await c.query("SELECT to_regclass('public.whatsapp_atendimento_mensagens_prontas') AS t")).rows[0].t, "prontas intactas depois da recusa da 076");
+     // Down da 077: fila (mesmo com as duas decisões) → mídias enviadas → prontas de mídia.
+diff --git a/lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts b/lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts
+new file mode 100644
+index 0000000..8aa4c5d
+--- /dev/null
++++ b/lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts
+@@ -0,0 +1,135 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { randomBytes } from "node:crypto";
++import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
++import { carregarAtendimento, cod } from "./harness-postgres.ts";
++import type { ConteudoSaida } from "./transporte.ts";
++
++/**
++ * Revisão final (H1/M1): os downs e os rollback prechecks do atendimento RECUSAM enquanto uma migration dependente
++ * ainda está aplicada (total ou parcialmente), ANTES de travar ou alterar qualquer coisa — nada muda na recusa (catálogo
++ * e dados idênticos). Ordem válida: 078 → 077 → 076 → 065 → 060. Modelo "063" (com a 060), só pelo check:v1:postgres,
++ * com opt-in, no cluster descartável. Dados sintéticos; transporte simulado; nenhuma rede.
++ *
++ *  O1 tabelas vazias: 077 com a 078, 076 com 077/078, 060 com 065/076/077/078 recusam (down e precheck); a cada passo da
++ *     ordem válida, os de baixo continuam recusando; 078 parcial (uma coluna sobrando) também recusa o down da 077;
++ *  O2 com dados sintéticos (conversa, nome de perfil, prontas com foto e PDF, saídas com mídia e grupo) e TODAS as decisões
++ *     de descarte ligadas: os mesmos downs fora de ordem recusam e nada é apagado; a ordem válida remove tudo.
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const comDecisoes = (sql: string, ...chaves: string[]) => sql.replace("SET LOCAL statement_timeout = '60s';", ["SET LOCAL statement_timeout = '60s';", ...chaves.map((k) => `SET LOCAL ${k} = 'sim';`)].join("\n"));
++const TODAS = ["kidmais.rollback_060_descartar_atendimento", "kidmais.rollback_065_descartar_nomes", "kidmais.rollback_076_descartar_prontas", "kidmais.rollback_077_descartar_midias", "kidmais.rollback_077_descartar_prontas_midia", "kidmais.rollback_078_descartar"];
++const M = {
++  "060": { up: ler("database/migrations/20261001_060_whatsapp_atendimento.sql"), post: ler("database/checks/20261001_060_postcheck.sql"), down: ler("database/rollback/20261001_060_whatsapp_atendimento_down.sql"), pre: ler("database/checks/20261001_060_rollback_precheck.sql"), posDown: ler("database/checks/20261001_060_rollback_postcheck.sql") },
++  "065": { up: ler("database/migrations/20261004_065_whatsapp_nome_perfil.sql"), post: ler("database/checks/20261004_065_postcheck.sql"), down: ler("database/rollback/20261004_065_whatsapp_nome_perfil_down.sql"), pre: null, posDown: ler("database/checks/20261004_065_rollback_postcheck.sql") },
++  "076": { up: ler("database/migrations/20261009_076_whatsapp_mensagens_prontas.sql"), post: ler("database/checks/20261009_076_postcheck.sql"), down: ler("database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql"), pre: ler("database/checks/20261009_076_rollback_precheck.sql"), posDown: ler("database/checks/20261009_076_rollback_postcheck.sql") },
++  "077": { up: ler("database/migrations/20261009_077_whatsapp_prontas_midia.sql"), post: ler("database/checks/20261009_077_postcheck.sql"), down: ler("database/rollback/20261009_077_whatsapp_prontas_midia_down.sql"), pre: ler("database/checks/20261009_077_rollback_precheck.sql"), posDown: ler("database/checks/20261009_077_rollback_postcheck.sql") },
++  "078": { up: ler("database/migrations/20261009_078_wall_e_atendimento.sql"), post: ler("database/checks/20261009_078_postcheck.sql"), down: ler("database/rollback/20261009_078_wall_e_atendimento_down.sql"), pre: null, posDown: null },
++} as const;
++type Id = keyof typeof M;
++const RECUSA: Record<string, RegExp> = { "077": /Rollback da 077 recusado: a 078 ainda está aplicada/, "076": /Rollback da 076 recusado: a 077 ou a 078 ainda estão aplicadas/, "060": /Rollback da 060 recusado: 065, 076, 077 ou 078 ainda estão aplicadas/ };
++const RECUSA_PRE: Record<string, RegExp> = { "077": /077 rollback precheck: a 078 ainda está aplicada/, "076": /076 rollback precheck: a 077 ou a 078 ainda estão aplicadas/, "060": /060 rollback precheck: 065, 076, 077 ou 078 ainda estão aplicadas/ };
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++const PDF = Buffer.from("%PDF-1.4\n% material sintético (ordem dos rollbacks)\n%%EOF\n");
++
++test("rollbacks do atendimento recusam dependentes aplicados, sem alteração parcial, com e sem dados", { timeout: 600_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  const c = await conectarDescartavel();
++  const q = (sql: string, v: unknown[] = []) => c.query(sql, v);
++  // Retrato do atendimento: tabelas, colunas, restrições, índices, gatilhos, funções da 078 e DADOS de cada tabela.
++  const retrato = async () => (await q(`SELECT md5(coalesce(string_agg(x, '|' ORDER BY x), '')) AS h, count(*)::int AS n FROM (
++      SELECT 'col:' || c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull AS x FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
++        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'whatsapp\\_atendimento\\_%' AND a.attnum > 0 AND NOT a.attisdropped
++      UNION ALL SELECT 'con:' || cl.relname || ':' || co.conname || ':' || pg_get_constraintdef(co.oid) FROM pg_constraint co JOIN pg_class cl ON cl.oid = co.conrelid WHERE cl.relname LIKE 'whatsapp\\_atendimento\\_%'
++      UNION ALL SELECT 'idx:' || indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename LIKE 'whatsapp\\_atendimento\\_%'
++      UNION ALL SELECT 'trg:' || pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text LIKE 'whatsapp\\_atendimento\\_%'
++      UNION ALL SELECT 'fn:' || proname || ':' || md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'kidmais07%'
++    ) s`)).rows[0] as { h: string; n: number };
++  const dados = async () => {
++    const tabelas = (await q("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'whatsapp\\_atendimento\\_%' ORDER BY 1")).rows.map((x) => x.tablename as string);
++    const r: Record<string, string> = {};
++    for (const tb of tabelas) r[tb] = (await q(`SELECT count(*)::int AS n, md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS h FROM ${tb} x`)).rows.map((x) => `${x.n}:${x.h}`)[0];
++    return r;
++  };
++  const foto = async () => ({ esquema: await retrato(), dados: await dados() });
++  // Tenta o down (com ou sem decisões) e o precheck: os dois recusam, e nada muda.
++  const recusa = async (rotulo: string, id: "060" | "076" | "077", decisoes: string[]) => {
++    const antes = await foto();
++    await assert.rejects(q(comDecisoes(M[id].down, ...decisoes)), RECUSA[id], `${rotulo}: down da ${id} recusa`); await q("ROLLBACK").catch(() => {});
++    await assert.rejects(q(M[id].pre!), RECUSA_PRE[id], `${rotulo}: rollback precheck da ${id} recusa`); await q("ROLLBACK").catch(() => {});
++    assert.deepEqual(await foto(), antes, `${rotulo}: a recusa da ${id} não altera catálogo nem dados`);
++  };
++  const desce = async (id: Id, decisoes: string[]) => {
++    if (M[id].pre) await q(M[id].pre!);
++    await q(comDecisoes(M[id].down, ...decisoes));
++    if (M[id].posDown) await q(M[id].posDown!);
++  };
++  const tabelasAtendimento = async () => (await q("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'whatsapp\\_atendimento\\_%'")).rows[0].n as number;
++  // Roteiro completo a partir de "tudo aplicado": fora de ordem recusa a cada passo; a ordem válida remove tudo.
++  const roteiro = async (rotulo: string, decisoes: string[]) => {
++    for (const id of ["077", "076", "060"] as const) await recusa(`${rotulo} (tudo aplicado)`, id, decisoes);
++    await desce("078", decisoes);
++    for (const id of ["076", "060"] as const) await recusa(`${rotulo} (sem a 078)`, id, decisoes);
++    await q(M["077"].pre!); // 077 já pode descer: o precheck passa
++    await desce("077", decisoes);
++    await recusa(`${rotulo} (sem 077/078)`, "060", decisoes);
++    await desce("076", decisoes);
++    await recusa(`${rotulo} (só 060 + 065)`, "060", decisoes);
++    await desce("065", decisoes);
++    await desce("060", decisoes);
++    assert.equal(await tabelasAtendimento(), 0, `${rotulo}: ordem válida remove todo o atendimento`);
++  };
++  const aplicar = async (ids: Id[]) => { for (const id of ids) { await q(M[id].up); await q(M[id].post); } };
++  try {
++    assert.equal(await tabelasAtendimento() > 0, true, "modelo 063 com a 060");
++    // O1 — tabelas vazias.
++    await aplicar(["065", "076", "077", "078"]);
++    // 078 PARCIAL: depois do down da 078, uma coluna dela sobrando (estado misto) ainda recusa o down da 077 e o da 076.
++    await desce("078", []);
++    await q("ALTER TABLE whatsapp_atendimento_mensagens_prontas ADD COLUMN estado text");
++    await recusa("O1 (078 parcial)", "077", []);
++    await recusa("O1 (078 parcial)", "076", []);
++    await q("ALTER TABLE whatsapp_atendimento_mensagens_prontas DROP COLUMN estado");
++    await q(M["077"].pre!);
++    await aplicar(["078"]);
++    await roteiro("O1 tabelas vazias", []);
++
++    // O2 — dados sintéticos e TODAS as decisões de descarte ligadas.
++    await aplicar(["060", "065", "076", "077", "078"]);
++    const id = async (sql: string, v: unknown[]) => (await q(sql, v)).rows[0].id as string;
++    const A = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Empresa sintética (ordem dos rollbacks)', 'PROVISIONAMENTO') RETURNING id`, [cod("ro")]);
++    await q(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [A]);
++    const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness ordem dos rollbacks', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++    const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [A, u]);
++    await q(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++    const s = await id(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em, empresa_ativa_id)
++      VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '1 hour', $4::uuid) RETURNING id`, [u, randomBytes(32).toString("hex"), randomBytes(32).toString("hex"), A]);
++    const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO", id: s, empresa_ativa_id: A } as never;
++    const { servico, worker, biblioteca } = carregarAtendimento(A);
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Empresa sintética", perguntas: [] });
++    const contato = "5561900000901";
++    await servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto: "Olá", timestamp: Date.now() - 60_000, nomePerfil: "Perfil ordem dos rollbacks" });
++    const conversa = async () => (await q("SELECT id, versao FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A, contato])).rows[0];
++    let cv = await conversa();
++    await servico.controlarAtendimento(sessao, { acao: "assumir", conversaId: cv.id, versao: Number(cv.versao) });
++    const fotoPronta = (await biblioteca.salvarPronta(sessao, { titulo: "Foto (ordem dos rollbacks)", categoria: "Teste", tipo: "IMAGEM", texto: "Legenda", link: null, atalho: "SALGADOS", midiaUrl: "https://midia.exemplo.test/ro.jpg" })).id;
++    const arquivo = await biblioteca.salvarArquivo(sessao, { nome: "material.pdf", bytes: PDF, tipoEsperado: "DOCUMENTO" });
++    await biblioteca.salvarPronta(sessao, { titulo: "PDF (ordem dos rollbacks)", categoria: "Teste", tipo: "DOCUMENTO", texto: "Material", link: null, atalho: null, arquivoId: arquivo.id, estado: "PUBLICADA", envioAutomatico: true, finalidade: "PRECOS" });
++    const vista = (await biblioteca.prepararRascunho(sessao, { conversaId: cv.id, id: fotoPronta })).midia!;
++    cv = await conversa();
++    await servico.controlarAtendimento(sessao, { acao: "enviar", conversaId: cv.id, versao: Number(cv.versao), prontaMidiaId: fotoPronta, prontaVersao: vista.versao, texto: "Legenda revisada" });
++    const envios: ConteudoSaida[] = [];
++    await worker.processarLote({ interpretar: async () => { throw new Error("sem modelo"); }, enviar: async (_c: string, conteudo: ConteudoSaida) => { envios.push(conteudo); return cod("gs-"); } }, { maxTarefas: 10 });
++    assert.equal(envios.length, 1, "O2: a saída com mídia saiu pelo transporte simulado (nenhuma rede)");
++    const comDados = await dados();
++    assert.ok(Object.values(comDados).filter((v) => !v.startsWith("0:")).length >= 5, `O2: dados em várias tabelas ${JSON.stringify(comDados)}`);
++    await roteiro("O2 com dados e decisões", TODAS);
++    assert.equal(envios.length, 1, "nenhum envio durante os rollbacks");
++  } finally {
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts b/lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts
+new file mode 100644
+index 0000000..d67f104
+--- /dev/null
++++ b/lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts
+@@ -0,0 +1,90 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { conectarDescartavel } from "../../../comercial/postgres-descartavel.ts";
++import type { DbExecutor } from "../../../db/contracts.ts";
++import { cod } from "../harness-postgres.ts";
++import { resumoDaConversa } from "./resumo.ts";
++
++/**
++ * Revisão final (M2): o turno do RESUMO da conversa (tela da equipe) vem do mesmo escopo que o Wall-e usa com o
++ * cliente: empresa e, quando a unidade tem agenda própria, a unidade; o nível mais específico vence. Antes a consulta
++ * filtrava só pelo código e podia mostrar o turno de OUTRA empresa com o mesmo código. Modelo "063" (com a 062), só pelo
++ * check:v1:postgres, com opt-in, no cluster descartável. Dados sintéticos.
++ *
++ *  T1 mesmo código em duas empresas (a outra com ordem menor, que a consulta antiga escolhia): cada uma vê o seu;
++ *  T2 unidade com agenda própria e turno próprio: o da unidade vence o da empresa;
++ *  T3 unidade sem agenda própria: o da empresa; sem unidade e com duas unidades agendáveis: o da empresa;
++ *  T4 mesma regra do repositório da agenda (a que o Wall-e usa com o cliente): vale só o nível mais específico que
++ *     existe; empresa com turnos próprios não herda o modelo global; empresa SEM turnos próprios usa o global; código
++ *     só de OUTRA empresa: nenhum horário (nunca o da outra).
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const MIGRATIONS = [
++  ["database/migrations/20261009_076_whatsapp_mensagens_prontas.sql", "database/checks/20261009_076_postcheck.sql"],
++  ["database/migrations/20261009_077_whatsapp_prontas_midia.sql", "database/checks/20261009_077_postcheck.sql"],
++  ["database/migrations/20261009_078_wall_e_atendimento.sql", "database/checks/20261009_078_postcheck.sql"],
++].map(([up, post]) => [ler(up), ler(post)]);
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++
++test("resumo da conversa: turno pelo escopo da empresa e da unidade, nunca de outra empresa", { timeout: 300_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  const c = await conectarDescartavel();
++  const ex = c as unknown as DbExecutor;
++  try {
++    assert.equal((await c.query("SELECT to_regclass('public.whatsapp_atendimento_conversas') IS NOT NULL AS ok")).rows[0].ok, true, "modelo 063 com a 060");
++    for (const [up, post] of MIGRATIONS) { await c.query(up); await c.query(post); }
++    const id = async (sql: string, v: unknown[]) => (await c.query<{ id: string }>(sql, v)).rows[0].id;
++    async function empresa(nome: string) {
++      const e = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, $2, 'PROVISIONAMENTO') RETURNING id`, [cod("rt"), nome]);
++      await c.query(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [e]);
++      const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness resumo turno', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++      const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [e, u]);
++      await c.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++      return { e, u };
++    }
++    const A = await empresa("Buffet sintético (resumo turno)");
++    const B = await empresa("Outra empresa sintética (resumo turno)");
++    const C = await empresa("Empresa sintética sem turnos próprios (resumo turno)");
++    const unidade = async (nome: string, agendavel: boolean) => {
++      const u = await id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1, $2, $3, 'SUSPENSO') RETURNING id`, [A.e, cod("un-").toLowerCase(), nome]);
++      if (agendavel) await c.query(`INSERT INTO agenda_062_unidades_habilitacao (empresa_id, estabelecimento_id, habilitada_por, habilitada_papel, motivo_habilitacao) VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', 'Abertura da unidade (harness)')`, [A.e, u, A.u]);
++      return u;
++    };
++    const comTurno = await unidade("Asa Sul (sintética)", true), semTurno = await unidade("Águas Claras (sintética)", true), naoAgendavel = await unidade("Taguatinga (sintética)", false);
++    const codigo = cod("T_M2_").toUpperCase(), soGlobal = cod("T_GL_").toUpperCase(), soDaOutra = cod("T_OU_").toUpperCase();
++    const turno = (cd: string, nome: string, ini: string, fim: string, ordem: number, empresaId: string | null, unidadeId: string | null) =>
++      c.query(`INSERT INTO configuracao_agenda (codigo, nome, horario_inicio_padrao, horario_fim_padrao, ordem_exibicao, empresa_id, estabelecimento_id) VALUES ($1, $2, $3::time, $4::time, $5, $6, $7)`, [cd, nome, ini, fim, ordem, empresaId, unidadeId]);
++    // B com ordem MENOR: a consulta antiga (só código, ORDER BY ordem_exibicao LIMIT 1) mostraria o turno de B na tela de A.
++    await turno(codigo, "Turno de B", "08:00", "12:00", 1, B.e, null);
++    await turno(codigo, "Turno de A", "18:00", "22:00", 7, A.e, null);
++    await turno(codigo, "Turno da unidade Asa Sul", "19:00", "23:30", 7, A.e, comTurno);
++    await turno(soGlobal, "Turno modelo global", "14:00", "18:00", 8, null, null);
++    await turno(soDaOutra, "Turno exclusivo de B", "09:00", "13:00", 1, B.e, null);
++
++    const conversa = async (empresaId: string, contexto: Record<string, unknown>) => id(`INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato, ultima_entrada_em, contexto) VALUES ($1, 'staging', $2, clock_timestamp(), $3::jsonb) RETURNING id`,
++      [empresaId, `55619${Math.floor(Math.random() * 1e8).toString().padStart(8, "0")}`, JSON.stringify(contexto)]);
++    const horario = async (empresaId: string, contexto: Record<string, unknown>) => (await resumoDaConversa(ex, empresaId, "staging", await conversa(empresaId, contexto)))?.horario ?? null;
++
++    // T1 — mesmo código, empresas diferentes.
++    assert.equal(await horario(A.e, { turno: codigo }), "Turno de A (18h às 22h)", "T1: A vê o turno de A (sem unidade, duas unidades agendáveis ⇒ empresa)");
++    assert.equal(await horario(B.e, { turno: codigo }), "Turno de B (8h às 12h)", "T1: B vê o turno de B");
++    // T2 — unidade com turno próprio vence.
++    assert.equal(await horario(A.e, { turno: codigo, unidade: comTurno }), "Turno da unidade Asa Sul (19h às 23h30)", "T2: o da unidade vence");
++    // T3 — unidade sem turno próprio, ou não agendável: o da empresa.
++    assert.equal(await horario(A.e, { turno: codigo, unidade: semTurno }), "Turno de A (18h às 22h)", "T3: unidade sem turno próprio");
++    assert.equal(await horario(A.e, { turno: codigo, unidade: naoAgendavel }), "Turno de A (18h às 22h)", "T3: unidade sem agenda própria");
++    // T4 — nível mais específico vence (como na consulta de disponibilidade do Wall-e); outra empresa nunca aparece.
++    assert.equal(await horario(A.e, { turno: soGlobal }), null, "T4: A tem turnos próprios: o modelo global não vale para A");
++    assert.equal(await horario(C.e, { turno: soGlobal }), "Turno modelo global (14h às 18h)", "T4: empresa sem turnos próprios usa o modelo global");
++    assert.equal(await horario(C.e, { turno: codigo }), null, "T4: o código de A/B não vale para C");
++    assert.equal(await horario(A.e, { turno: soDaOutra }), null, "T4: turno exclusivo de outra empresa não aparece");
++    // Conversa de outra empresa não é lida pela empresa A.
++    assert.equal(await resumoDaConversa(ex, A.e, "staging", await conversa(B.e, { turno: codigo })), null, "conversa de B invisível para A");
++  } finally {
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/walle/resumo.ts b/lib/whatsapp/atendimento/walle/resumo.ts
+index 52977e0..c44cd8c 100644
+--- a/lib/whatsapp/atendimento/walle/resumo.ts
++++ b/lib/whatsapp/atendimento/walle/resumo.ts
+@@ -5,6 +5,8 @@ import { acessoAtendimento, tem078 } from '../service.ts';
+ import { lerContexto } from './contexto.ts';
+ import { NOME_MOTIVO, type MotivoPassagem, type Passagem, type TipoIntencao } from './tipos.ts';
+ import { ambienteDoLink, linkDisponibilidadePublica } from './link-disponibilidade.ts';
++import { listarConfiguracoesAgendaAtivas } from '../../../disponibilidade/repositories/disponibilidade.repository.ts';
++import { escopoDaConsulta } from './fontes-postgres.ts';
+ 
+ /**
+  * Resumo da conversa para a equipe (painel lateral): o que o cliente informou ao Wall-e (memória da 078), com os nomes
+@@ -27,7 +29,9 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
+   const linha = (await tx.query<{ contexto: unknown; passagem: Passagem | null }>('SELECT contexto,passagem FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3', [conversaId, empresa, ambiente])).rows[0];
+   if (!linha) return null;
+   const c = lerContexto(linha.contexto);
+-  const turno = c.turno ? (await tx.query<{ nome: string; horario_inicio_padrao: string; horario_fim_padrao: string }>('SELECT nome,horario_inicio_padrao::text,horario_fim_padrao::text FROM configuracao_agenda WHERE codigo=$1 AND ativo ORDER BY ordem_exibicao LIMIT 1', [c.turno])).rows[0] : null;
++  // Revisão final (M2): o turno vem do MESMO escopo que o Wall-e usa com o cliente (empresa e, quando houver agenda
++  // própria, a unidade da conversa; o nível mais específico vence). Nunca o turno de mesmo código de outra empresa.
++  const turno = c.turno ? (await listarConfiguracoesAgendaAtivas(tx, (await escopoDaConsulta(tx, empresa, c.unidade ?? null)).escopo)).find((t) => t.codigo === c.turno) ?? null : null;
+   const pacote = c.pacote ? (await tx.query<{ nome: string }>('SELECT nome FROM pacotes WHERE empresa_id=$1 AND codigo=$2 AND vigente LIMIT 1', [empresa, c.pacote])).rows[0] : null;
+   const unidade = c.unidade ? (await tx.query<{ nome: string }>('SELECT nome FROM estabelecimentos WHERE empresa_id=$1 AND id=$2', [empresa, c.unidade])).rows[0] : null;
+   const ids = [...new Set((c.enviados ?? []).map((x) => x.prontaId))];
+@@ -36,7 +40,7 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
+   const p = linha.passagem;
+   return {
+     interesse: (c.assuntos ?? []).map((a) => NOME_ASSUNTO[a]),
+-    data: c.data ?? null, horario: turno ? `${turno.nome} (${hora(turno.horario_inicio_padrao)} às ${hora(turno.horario_fim_padrao)})` : null,
++    data: c.data ?? null, horario: turno ? `${turno.nome} (${hora(turno.horarioInicioPadrao)} às ${hora(turno.horarioFimPadrao)})` : null,
+     convidados: c.convidados ?? null, pacote: pacote?.nome ?? null, unidade: unidade?.nome ?? null, tema: c.tema ?? null,
+     enviados, correcoes: (c.correcoes ?? []).length,
+     passagem: p && p.motivo ? { ...p, motivoTexto: NOME_MOTIVO[p.motivo as MotivoPassagem] ?? p.motivo, motivosTexto: (p.motivos ?? [p.motivo]).map((m) => NOME_MOTIVO[m as MotivoPassagem] ?? m) } : null,
+diff --git a/lib/whatsapp/atendimento/walle/tipos.ts b/lib/whatsapp/atendimento/walle/tipos.ts
+index 1898727..6ca6afb 100644
+--- a/lib/whatsapp/atendimento/walle/tipos.ts
++++ b/lib/whatsapp/atendimento/walle/tipos.ts
+@@ -163,7 +163,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
+ /** Uma mensagem a enviar: texto, ou anexo com legenda. */
+ export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
+ 
+-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO'] as const;
++export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO', 'SEM_RESPOSTA_AUTOMATICA'] as const;
+ export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
+ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
+@@ -178,6 +178,7 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   FALHA: 'Falha ao consultar uma informação',
+   PARAR_A_CONFIRMAR: 'Pedido para parar as mensagens, sem bloqueio definitivo (nada foi enviado; o Wall-e não responde mais esta conversa)',
+   BLOQUEADO_A_PEDIDO: 'Contato pediu para não receber mensagens: bloqueado, nada será enviado',
++  SEM_RESPOSTA_AUTOMATICA: 'Mensagem não respondida automaticamente (fila atrasada ou automação desligada): nada foi enviado ao cliente',
+ };
+ /**
+  * Frase de passagem ao CLIENTE (rodada 18): linguagem simples, sem motivo técnico ("instruções ao sistema",
+@@ -196,6 +197,7 @@ export const PASSAGEM_AO_CLIENTE: Record<MotivoPassagem, string> = {
+   FALHA: 'Vou passar sua conversa para a equipe.',
+   PARAR_A_CONFIRMAR: 'Vou passar sua conversa para a equipe.',
+   BLOQUEADO_A_PEDIDO: 'Vou passar sua conversa para a equipe.',
++  SEM_RESPOSTA_AUTOMATICA: 'Vou passar sua conversa para a equipe.',
+ };
+ /** Resumo para a equipe na passagem (078: whatsapp_atendimento_conversas.passagem). */
+ export type Passagem = {
+diff --git a/lib/whatsapp/atendimento/worker.test.ts b/lib/whatsapp/atendimento/worker.test.ts
+index 83e5bc4..2d5e4f0 100644
+--- a/lib/whatsapp/atendimento/worker.test.ts
++++ b/lib/whatsapp/atendimento/worker.test.ts
+@@ -1,5 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
++import { readFileSync } from 'node:fs';
+ import { carregarComponente } from '../../../components/admin/teste-componente.ts';
+ import * as core from './core.ts';
+ import * as transporte from './transporte.ts';
+@@ -371,3 +372,61 @@ test('077: PARAR, janela de 24 h vencida e conversa fora do atendente cancelam a
+     assert.equal(envios,0);
+   }
+ });
++
++// Revisão final (M4): validade explícita das entradas pendentes (15 min); vencida vai à equipe sem resposta automática.
++test('entrada pendente além de 15 min vence; saída usa o próprio prazo; o limite é exclusivo',async()=>{
++  const {entradaVencida,PRAZO_ENTRADA_MS}=carregar(async()=>({rows:[]})) as unknown as {entradaVencida(m:{direcao:string;criada_em:string},agora?:Date):boolean;PRAZO_ENTRADA_MS:number};
++  assert.equal(PRAZO_ENTRADA_MS,15*60000);
++  const em=(min:number)=>new Date(agora.getTime()-min*60000).toISOString();
++  assert.equal(entradaVencida({direcao:'ENTRADA',criada_em:em(14)},agora),false);
++  assert.equal(entradaVencida({direcao:'ENTRADA',criada_em:em(15)},agora),false);
++  assert.equal(entradaVencida({direcao:'ENTRADA',criada_em:em(16)},agora),true);
++  assert.equal(entradaVencida({direcao:'SAIDA',criada_em:em(60)},agora),false,'saída tem o próprio prazo (mensagemAindaValida)');
++});
++test('entrada vencida na reserva: equipe sem resposta, sem modelo, Wall-e nem provedor; nenhuma saída criada',async()=>{
++  const vencida={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'quanto custa?',criada_em:new Date(Date.now()-16*60000).toISOString()};
++  const comandos:{sql:string;args?:unknown[]}[]=[];
++  const worker=carregar(async(sql,args)=>{
++    comandos.push({sql,args});
++    if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
++    if(sql.includes('SELECT m.*')) return {rows:[vencida]};
++    if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
++    return {rows:[]};
++  });
++  const r=await worker.processarAtendimento({interpretar:async()=>{throw Error('IA proibida');},enviar:async()=>{throw Error('envio proibido');}});
++  assert.equal(r,'VENCIDA');
++  assert.ok(comandos.some(c=>/SET estado='PROCESSADA' WHERE id=\$1 AND estado IN \('PENDENTE','PROCESSANDO'\)/.test(c.sql)&&c.args?.[0]==='m'),'entrada PROCESSADA');
++  assert.ok(comandos.some(c=>/SET estado='AGUARDANDO_HUMANO',versao=versao\+1/.test(c.sql)&&/estado='IA'/.test(c.sql)),'conversa para a equipe, versão nova');
++  assert.ok(comandos.some(c=>/SET estado='CANCELADA'[\s\S]*direcao='SAIDA' AND estado='PENDENTE' AND autor_usuario_id IS NULL/.test(c.sql)),'só saídas automáticas na fila são canceladas');
++  assert.ok(!comandos.some(c=>/INSERT INTO whatsapp_atendimento_mensagens/.test(c.sql)),'nenhuma saída criada (nem o texto fixo)');
++  assert.ok(!comandos.some(c=>/SET estado=\$2,iniciada_em/.test(c.sql)),'não vira PROCESSANDO');
++});
++// Revisão final (M3): automação global desligada esvazia a fila para a equipe, sem modelo nem envio.
++test('automação global desligada: fila vai para a equipe sem modelo nem envio; com o atendimento desligado não consulta o banco',async()=>{
++  type Lote={processarLote(d:unknown,o?:unknown):Promise<{estado:string;tarefas:number}>};
++  const proibido={interpretar:async()=>{throw Error('IA proibida');},enviar:async()=>{throw Error('envio proibido');}};
++  const desligado=carregar(async()=>{throw Error('banco proibido');},false) as unknown as Lote;
++  assert.deepEqual(await desligado.processarLote(proibido,{semAutomacao:true}),{estado:'DESLIGADO',tarefas:0});
++  const entrada={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'oi',criada_em:agora.toISOString()};
++  const automatica={...mensagem,id:'s1'}; // saída automática na fila, conversa com a IA
++  const humana={...mensagem,id:'s2',autor_usuario_id:'u'};
++  const fila=[entrada,automatica]; const comandos:{sql:string;args?:unknown[]}[]=[];
++  const worker=carregar(async(sql,args)=>{
++    comandos.push({sql,args});
++    if(sql.includes('SELECT m.*')) { assert.match(sql,/m\.direcao='ENTRADA' OR m\.autor_usuario_id IS NULL/,'saída do atendente fica de fora'); return {rows:fila.length?[fila.shift()]:[]}; }
++    if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
++    return {rows:[]};
++  }) as unknown as Lote;
++  const r=await worker.processarLote(proibido,{semAutomacao:true});
++  assert.deepEqual(r,{estado:'DESLIGADO',tarefas:2});
++  assert.ok(comandos.some(c=>/SET estado='PROCESSADA' WHERE id=\$1/.test(c.sql)&&c.args?.[0]==='m'),'entrada encaminhada');
++  assert.ok(comandos.some(c=>/SET estado='CANCELADA' WHERE id=\$1 AND estado='PENDENTE'/.test(c.sql)&&c.args?.[0]==='s1'),'saída automática cancelada');
++  assert.ok(!comandos.some(c=>c.args?.includes(humana.id)),'saída do atendente não é tocada');
++  assert.ok(!comandos.some(c=>/INSERT INTO whatsapp_atendimento_mensagens/.test(c.sql)),'nada criado');
++});
++test('composition root: a chave global da IA chega ao processador como semAutomacao (o Core não lê a chave)',()=>{
++  const raiz=readFileSync('app/api/admin/inteligencia/whatsapp/modelo.ts','utf8');
++  assert.match(raiz,/semAutomacao: !inteligenciaAtiva\(process\.env\)/);
++  assert.doesNotMatch(raiz,/if \(!inteligenciaAtiva\(process\.env\)\) return \{ estado: 'DESLIGADO'/,'não devolve DESLIGADO deixando a fila esperando');
++  assert.doesNotMatch(readFileSync('lib/whatsapp/atendimento/worker.ts','utf8'),/INTELIGENCIA_ENABLED|process\.env/);
++});
+diff --git a/lib/whatsapp/atendimento/worker.ts b/lib/whatsapp/atendimento/worker.ts
+index 44eeb56..4ff258f 100644
+--- a/lib/whatsapp/atendimento/worker.ts
++++ b/lib/whatsapp/atendimento/worker.ts
+@@ -1,6 +1,6 @@
+ import { withTransaction, db } from '../../db/postgres.ts';
+ import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, origemMidia } from './configuracao.ts';
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
++import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
+ import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, tem078, type Conversa, type Mensagem } from './service.ts';
+ import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
+ import { urlPublicaArquivo } from './arquivos.ts';
+@@ -26,15 +26,90 @@ export function mensagemAindaValida(mensagem: Mensagem, conversa: Conversa, agor
+   if (semAutomatico(conversa)) return false;
+   return Number(mensagem.versao_conversa) === Number(conversa.versao) && (mensagem.direcao === 'ENTRADA' ? conversa.estado === 'IA' : ['IA','AGUARDANDO_HUMANO'].includes(conversa.estado));
+ }
++/**
++ * Revisão final (M4): entrada parada na fila além deste prazo (worker parado, automação religada depois, entrega
++ * atrasada do provedor) não recebe resposta automática: responder agora trataria uma mensagem antiga como atual. Ela
++ * vai para a equipe sem nada ser enviado ao cliente (encaminharSemResposta). PARAR inequívoco já foi aplicado na
++ * recepção; pedido de pausa é aplicado no encaminhamento.
++ */
++export const PRAZO_ENTRADA_MS = 15 * 60 * 1000;
++export function entradaVencida(mensagem: Pick<Mensagem, 'direcao' | 'criada_em'>, agora = new Date()) {
++  return mensagem.direcao === 'ENTRADA' && agora.getTime() - new Date(mensagem.criada_em).getTime() > PRAZO_ENTRADA_MS;
++}
++/** Origem do encaminhamento sem resposta automática, gravada na marca de pausa (quando houver). */
++export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
++/** Só os campos simples da memória do Wall-e (sem consultar catálogos): o resumo da tela completa o resto. */
++function coletadoDaMemoria(contexto: unknown): Passagem['coletado'] {
++  const c = (contexto && typeof contexto === 'object' ? contexto : {}) as Record<string, unknown>;
++  const texto = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : null);
++  return { data: texto(c.data, 10), turno: null, convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null, pacote: null, unidade: null, tema: texto(c.tema, 60) };
++}
++/**
++ * Entrada que não terá resposta automática (vencida ou automação desligada): fica PROCESSADA, a conversa vai para a
++ * equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo SEM_RESPOSTA_AUTOMATICA, e
++ * NADA é enviado ao cliente (nem o texto fixo). Pedido de pausa no texto grava a mesma marca persistente da recepção
++ * (contexto.semAutomatico, PARAR_A_CONFIRMAR). Roda dentro da transação que já trava a mensagem e a conversa.
++ */
++async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada: Pick<Mensagem, 'id' | 'texto'> | null, origem: OrigemSemResposta) {
++  const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
++  if (entrada) await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado IN ('PENDENTE','PROCESSANDO')", [entrada.id]);
++  if (await tem078(tx)) {
++    const em = new Date().toISOString();
++    const pausa = !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
++    const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', 'SEM_RESPOSTA_AUTOMATICA'] : ['SEM_RESPOSTA_AUTOMATICA'];
++    const passagem: Passagem = { motivo: motivos[0], motivos, em, coletado: coletadoDaMemoria(conversa.contexto), enviados: [], pendentes: [], ultimaMensagem: '' };
++    const marca = pausa ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem } } : {};
++    await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=COALESCE(contexto,'{}'::jsonb)||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'",
++      [conversa.id, JSON.stringify(passagem), JSON.stringify(marca)]);
++  } else await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'", [conversa.id]);
++  // Saídas automáticas ainda na fila desta conversa não saem mais (as do atendente não são tocadas).
++  await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens
++    WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='SAIDA' AND estado='PENDENTE' AND autor_usuario_id IS NULL FOR UPDATE SKIP LOCKED)`, [conversa.id, empresa, ambiente]);
++}
++/**
++ * Revisão final (M3): chave GLOBAL da IA desligada (lida só na composition root, que chama processarLote com
++ * `semAutomacao`; o Core não lê a chave). Nada automático sai,
++ * e nada fica esperando uma resposta automática para quando a IA voltar: cada entrada PENDENTE vai para a equipe sem
++ * resposta (encaminharSemResposta) e cada saída AUTOMÁTICA na fila é cancelada (a conversa que estava com a IA vai para a
++ * equipe). Saídas do atendente não são tocadas. Mesma ordem de travas da reserva (mensagem → conversa), SKIP LOCKED.
++ * Com o atendimento desligado (flag/receptor) não consulta o banco, como o processador normal.
++ */
++export async function encaminharFilaSemAutomacao(opcoes: { maxTarefas?: number } = {}) {
++  if (!atendimentoAtivo()) return { estado: 'DESLIGADO' as const, tarefas: 0 };
++  await recuperarTrabalhosInterrompidos();
++  const empresa = empresaPiloto(), ambiente = ambienteAtendimento(), max = opcoes.maxTarefas ?? 200;
++  let tarefas = 0;
++  while (tarefas < max) {
++    const tratou = await withTransaction(async tx => {
++      const mensagem = (await tx.query<Mensagem>(`SELECT m.* FROM whatsapp_atendimento_mensagens m
++        WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.estado='PENDENTE' AND (m.direcao='ENTRADA' OR m.autor_usuario_id IS NULL)
++        ORDER BY m.criada_em,m.id FOR UPDATE OF m SKIP LOCKED LIMIT 1`, [empresa, ambiente])).rows[0];
++      if (!mensagem) return false;
++      const conversa = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
++      const valida = !!conversa && mensagemAindaValida(mensagem, conversa);
++      // Entrada válida: equipe, sem resposta. Saída automática com a conversa ainda na IA: a conversa vai para a equipe
++      // (o cliente ficaria sem resposta) e a saída é cancelada junto. Demais casos (obsoletas): canceladas.
++      if (mensagem.direcao === 'ENTRADA' && valida) await encaminharSemResposta(tx, conversa, mensagem, 'AUTOMACAO_DESLIGADA');
++      else if (mensagem.direcao === 'SAIDA' && valida && conversa.estado === 'IA') await encaminharSemResposta(tx, conversa, null, 'AUTOMACAO_DESLIGADA');
++      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
++      return true;
++    });
++    if (!tratou) break;
++    tarefas++;
++  }
++  return { estado: 'DESLIGADO' as const, tarefas };
++}
+ /**
+  * Uma resposta automática custa duas tarefas (interpretar a entrada e enviar a saída). Por isso cada chamada do
+  * processador esvazia a fila em lote, até `maxTarefas` ou `prazoMs` (o prazo fica abaixo do timeout de 60 s do
+  * worker externo, contando a pior tarefa: 15 s de modelo ou 10 s de envio). Vários workers podem rodar em paralelo:
+  * a reserva usa SKIP LOCKED e cada conversa tem no máximo uma tarefa ativa.
+  */
+-export async function processarLote(deps: DependenciasWorker, opcoes: { maxTarefas?: number; prazoMs?: number; relogio?: () => number } = {}) {
++export async function processarLote(deps: DependenciasWorker, opcoes: { maxTarefas?: number; prazoMs?: number; relogio?: () => number; semAutomacao?: boolean } = {}) {
+   const max = opcoes.maxTarefas ?? 20, prazo = opcoes.prazoMs ?? 30000, relogio = opcoes.relogio ?? Date.now;
+   if (!atendimentoAtivo()) return { estado: 'DESLIGADO' as const, tarefas: 0 };
++  // Revisão final (M3): automação global desligada ⇒ esvazia a fila para a equipe, sem modelo, Wall-e nem envio.
++  if (opcoes.semAutomacao) return encaminharFilaSemAutomacao();
+   await limparStatusExpirados();
+   const inicio = relogio();
+   let tarefas = 0;
+@@ -63,12 +138,14 @@ export async function processarAtendimento(deps: DependenciasWorker) {
+     // Perdeu a corrida para outro worker nesta conversa: não é fila vazia, o lote segue para as demais conversas.
+     if ((await tx.query("SELECT id FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND estado IN ('PROCESSANDO','ENVIANDO')", [conversa.id])).rows.length) return 'OCUPADA' as const;
+     const valido = mensagemAindaValida(mensagem,conversa);
++    // Revisão final (M4): entrada válida, mas parada na fila além do prazo: equipe, sem resposta automática.
++    if (valido && entradaVencida(mensagem)) { await encaminharSemResposta(tx, conversa, mensagem, 'ENTRADA_VENCIDA'); return 'VENCIDA' as const; }
+     await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, valido ? 'PROCESSANDO' : 'CANCELADA']);
+     return valido ? { mensagem, conversa, config } : 'CANCELADA' as const;
+   });
+   if (!tarefa) return 'SEM_TAREFA';
+-  // Mensagem obsoleta cancelada na reserva: conta como tarefa; o lote segue para a próxima da fila.
+-  if (tarefa === 'CANCELADA' || tarefa === 'OCUPADA') return tarefa;
++  // Mensagem obsoleta cancelada (ou entrada vencida encaminhada) na reserva: conta como tarefa; o lote segue para a próxima.
++  if (tarefa === 'CANCELADA' || tarefa === 'OCUPADA' || tarefa === 'VENCIDA') return tarefa;
+   const { mensagem, conversa, config } = tarefa;
+   try {
+     if (mensagem.direcao === 'ENTRADA') {
+diff --git a/scripts/regressao-v1-selecao.cjs b/scripts/regressao-v1-selecao.cjs
+index a741ca3..8e2535a 100644
+--- a/scripts/regressao-v1-selecao.cjs
++++ b/scripts/regressao-v1-selecao.cjs
+@@ -110,6 +110,11 @@ const ESTADO_POSTGRES = {
+   "lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts": { descartavel: "063" },
+   // Candidata: coexistência e rollback cruzado do atendimento (060/065/076/077/078) com 064/066/067/068/069/070 de staging.
+   "lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts": { descartavel: "063" },
++  // Revisão final da integração r47: ordem dos rollbacks (H1/M1, recusa de dependentes com e sem dados), turno do resumo
++  // pelo escopo da empresa/unidade (M2, precisa da 062) e validade da fila + automação global desligada (M3/M4).
++  "lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts": { descartavel: "063" },
++  "lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts": { descartavel: "063" },
++  "lib/whatsapp/atendimento/fila-validade.postgres.test.ts": { descartavel: "atual" },
+ };
+ 
+ function estadoDaSuite(raiz, arquivo) {

@@ -1,0 +1,2 @@
+# Leituras só de leitura (09/10/2026)
+22:17Z git ls-remote: staging 1bae552, production 4af8b38, PR #80 head a9e2d55 (inalterada)

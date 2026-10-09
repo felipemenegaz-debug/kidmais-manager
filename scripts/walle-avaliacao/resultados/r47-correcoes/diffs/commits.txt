@@ -1,0 +1,4 @@
+4ee88a0 Merge origin/staging (1bae552) na integração corrigida da r47 (sem push)
+bb49035 fix(atendimento): validade de 15 min das entradas e automação global desligada sem resposta futura (M3/M4)
+64e4fe8 fix(walle): turno do resumo da conversa pelo escopo da empresa e da unidade (M2)
+5bfa692 fix(migrations): downs e rollback prechecks do atendimento recusam dependentes ainda aplicados (H1/M1)
