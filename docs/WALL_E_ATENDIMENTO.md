@@ -3932,6 +3932,16 @@ registrado; nenhuma rodada aberta). Candidata `f3c78bb` preservada. Pacote de ho
 bloqueadores verificados × antigos, roteiro de interface e canal real, rollback, limites, isolamento e desligamento):
 [HOMOLOGACAO_WALLE_R47_20261009.md](HOMOLOGACAO_WALLE_R47_20261009.md). Evidências `e171a45` + manifesto `ab67c2e`.
 
+### 4.59 Integração local da r47 com o staging (09/10)
+
+Staging remoto `9ddb955` já ocupava 073, 074, 074a e 075: as migrations do atendimento foram renumeradas para
+**076/077/078** e a r47 integrada em `whatsapp/integracao-walle-r47-20261009` (SHA **`c2f7e47`**, local, sem push).
+Conflitos só em listas (união). Gates: unitárias 608/608, estática PASS, PostgreSQL 60 arquivos PASS; comportamento igual
+à r47 em 3.990 mensagens, inclusive as leituras gravadas da IA real h44/h45/h47. Prova de rollback: código do staging com
+o schema integrado PASS (48 arquivos) e schema fora do atendimento idêntico; downs devolvem o schema exato. PR #80 não
+alterada (sua 064 colide com a do staging); S11 do Painel mantido como bloqueio. Pacote corrigido (OTP público × login
+administrativo, Gupshup × Twilio). Detalhes: [INTEGRACAO_WALLE_R47_20261009.md](INTEGRACAO_WALLE_R47_20261009.md).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

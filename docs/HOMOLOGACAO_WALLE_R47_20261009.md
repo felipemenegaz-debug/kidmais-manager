@@ -4,6 +4,13 @@ Escopo desta etapa: **preparação**. Nada foi integrado, aplicado ou publicado.
 alteração do Painel e das demos. A candidata `f3c78bb` está congelada e não recebe commits (os registros ficam na branch de
 ferramentas e na de evidências).
 
+**Correção de 09/10 (noite):** integração local feita em branch própria (SHA integrado **`c2f7e47`**, migrations
+renumeradas **076/077/078**), com gates, comparação com a r47 e prova de rollback:
+[INTEGRACAO_WALLE_R47_20261009.md](INTEGRACAO_WALLE_R47_20261009.md). Este pacote foi corrigido em três pontos: login
+administrativo separado da prova funcional do OTP público (§4.2); Gupshup × Twilio (§3.5); prova de rollback do código com o
+schema atualizado (§5). Referências remotas relidas (§2.4, §3.1). As medições e a leitura da IA (§2.1–2.3) valem para
+`f3c78bb` e, pela comparação 0/3.990, para `c2f7e47`.
+
 Legenda das afirmações:
 - **[VERIFICADO 09/10]** conferido nesta etapa, por leitura local (git, arquivos, execução local).
 - **[ANTIGO — NÃO VERIFICADO]** vem de registro anterior; exige leitura datada antes de qualquer ação.
@@ -76,13 +83,15 @@ gravadas inalteradas.
 
 Produto por área: `lib/whatsapp/atendimento` (54), `components/admin/atendimento` (12), `database/checks` (10),
 `database/rollback` (5), `database/migrations` (5), rotas em `app/` (8), `lib/integracoes/gupshup` (2), outros (13).
-Migrations da candidata: **060, 065, 073, 074, 075** (com os `down` correspondentes).
+Migrations da candidata `f3c78bb`: **060, 065, 073, 074, 075** (com os `down` correspondentes); na integração `c2f7e47`: **060, 065, 076, 077, 078**.
 
-Contra o `origin/staging` **local** (`a3c9b2d`, 08/10 07:17 — referência local, remoto não lido):
-- staging local tem **11 commits** além da base `9dd7d89`, incluindo as migrations **071** e **072** (sem colisão de número
-  com 073–075);
-- arquivos alterados pelos dois lados (conflito provável na integração): `lib/inteligencia/arquitetura.test.ts`,
-  `scripts/production/check-migrations.mjs`, `scripts/production/production.test.mjs`, `scripts/regressao-v1-selecao.cjs`.
+~~Contra o `origin/staging` local (`a3c9b2d`, 08/10 07:17): 11 commits além da base, 071/072, sem colisão com 073–075.~~
+**Superado.** Leitura remota de 09/10 21:02Z e 21:16Z (`git ls-remote`): `staging` = **`9ddb955`** (53 commits além de
+`9dd7d89`), que já ocupa **073, 074, 074a e 075** → **colisão** com os números da candidata. Resolvido na integração local
+pela renumeração para 076/077/078. Arquivos alterados pelos dois lados: os quatro previstos
+(`lib/inteligencia/arquitetura.test.ts`, `scripts/production/check-migrations.mjs`, `scripts/production/production.test.mjs`,
+`scripts/regressao-v1-selecao.cjs`); três conflitaram (listas, resolvidas por união). Diff integrado:
+`origin/staging..c2f7e47` = 233 arquivos, +57.220/−8 (produto: 109 arquivos, +16.863/−8).
 
 Arquivos de diff completos nas evidências (`resultados/r47-homologacao/`).
 
@@ -100,28 +109,30 @@ Branch de evidências `whatsapp/walle-evidencias-20261007` (worktree `kidmais-ev
 
 | # | Bloqueador | Fonte |
 |---|---|---|
-| I1 | **Candidata não integrada:** base `9dd7d89`; staging local já tem 11 commits a mais (071/072 e 4 arquivos em comum). Integrar = atualizar com o staging, resolver conflitos e **repetir todos os gates** (o SHA homologado muda). | [VERIFICADO 09/10, refs locais] |
-| I2 | **060 e 065 só existem na candidata e na PR #80** (não estão no staging local). A ordem PR #80 × PR nova precisa ser decidida. | [VERIFICADO 09/10, refs locais] |
-| I3 | **Reserva dos números 073, 074, 075** com as outras sessões (staging usou 071/072 em 07–08/10). Se forem usados antes, renumerar e repetir gates. | [VERIFICADO: números livres no staging local] / [NÃO VERIFICADO: remoto e outras sessões] |
+| I1 | ~~Candidata não integrada.~~ **Integração local feita**: `whatsapp/integracao-walle-r47-20261009`, SHA `c2f7e47` (staging `9ddb955` + r47 renumerada); gates repetidos: unitárias 608/608, estática PASS, PostgreSQL 60 arquivos PASS, comportamento 0/3.990 × r47. **Falta:** push e PR (autorização). | [VERIFICADO 09/10, local] |
+| I2 | **060 e 065 só existem na integração e na PR #80** (não estão no `staging` remoto). A PR #80 **não pode ser mergeada como está** (sua 064 colide com a 064 de reimportação do staging); a integração contém o conteúdo dela. Decidir: PR nova × atualizar a #80. | [VERIFICADO 09/10 21:16Z, remoto] |
+| I3 | **Reserva dos números 076, 077, 078** com as outras sessões (073–075 já foram tomados pelo staging). Se usados antes, renumerar e repetir gates. | [VERIFICADO: livres no `staging` remoto] / [NÃO VERIFICADO: outras sessões] |
 | I4 | **Revisão humana** de ~16,9 mil linhas de produto e **CI verde no SHA exato** da PR. | [VERIFICADO: revisão não feita] |
-| I5 | Conferir que staging **sem** as migrations mostra a tela de atendimento indisponível sem erro. | [ANTIGO — pendente desde 07/10] |
-| I6 | Estado atual do `origin/staging`, `origin/production`, da **PR #80** (`a9e2d55`, aberta, aguardando o S11 do Painel) e do Render (branch, auto-deploy). | [ANTIGO — NÃO VERIFICADO] |
-| I7 | Commit local `1f938d2` (fase B) sem push; numeração antiga (066) já ocupada no staging pelo Pix. | [ANTIGO — NÃO VERIFICADO] |
+| I5 | ~~Conferir staging sem as migrations.~~ Código integrado sem as migrations: tratado no código e nas suítes (42P01 → indisponível; `migration-076`, `coexistencia-060-065` K3). Código antigo com o schema novo: **provado** (§5). Falta só a tela no navegador (U1). | [VERIFICADO 09/10, código e cluster descartável] |
+| I6 | Refs remotas: `staging` `9ddb955`, `production` `4af8b38`, `main` `9765965`, PR #80 head `a9e2d55` (ref merge `0271f4a`). **Não lidos:** Render (branch, auto-deploy), revisões/checks da PR #80. | [VERIFICADO 09/10 21:16Z: refs] / [NÃO VERIFICADO: Render, PR] |
+| I7 | Commit local `1f938d2` (fase B) sem push; numeração antiga (066) ocupada no staging pelo Pix. Fora da integração. | [ANTIGO — NÃO VERIFICADO] |
+| I8 | **S11 do Painel** fechado antes de qualquer merge (bloqueio vigente, mantido). A sessão do Painel é dona; nada lido nem executado lá. | [NÃO VERIFICADO — bloqueio mantido] |
 
 ### 3.2 Banco
 
 | # | Bloqueador | Fonte |
 |---|---|---|
-| B1 | Migrations 060, 065, 073, 074, 075 **não aplicadas em nenhum banco persistente**; estado de staging e produção = **"estado não verificado"**. | [ANTIGO — NÃO VERIFICADO] |
-| B2 | Aplicar exige E2a datada para os nomes atuais, backup com restauração comprovada e autorização explícita. | [regra de operação] |
-| B3 | Os `down` de 073/074/075 são **destrutivos com dados** (exigem `SET LOCAL kidmais.rollback_07x_*` e exportação prévia). | [VERIFICADO 09/10, scripts] |
+| B1 | Migrations 060, 065, **076, 077, 078** (antes 073–075) **não aplicadas em nenhum banco persistente**; estado de staging e produção = **"estado não verificado"**. | [ANTIGO — NÃO VERIFICADO] |
+| B2 | Aplicar exige E2a datada para os nomes atuais (076–078 são nomes novos: a E2a de 04/10 não cobre), backup com restauração comprovada e autorização explícita. | [regra de operação] |
+| B3 | Os `down` de 076/077/078 são **destrutivos com dados** (exigem `SET LOCAL kidmais.rollback_07x_*` e exportação prévia). | [VERIFICADO 09/10, scripts] |
+| B4 | Coexistência com o schema do staging: nenhuma das cinco toca objeto ou dado do staging; 14 FKs dos objetos novos para `empresas`/`usuarios_administrativos`/`estabelecimentos` (sem CASCADE). | [VERIFICADO 09/10, cluster descartável] |
 
 ### 3.3 Ativação do canal real
 
 | # | Bloqueador | Fonte |
 |---|---|---|
 | A1 | **Gupshup:** autenticação real e Partner API pendentes (chamado #277630); envio 2xx comprovado só em teste anterior. | [ANTIGO — NÃO VERIFICADO] |
-| A2 | **Receptor único (E0)** e **OTP preservado (E3)** no ambiente-alvo. | [ANTIGO — NÃO VERIFICADO] |
+| A2 | **Receptor único (E0)** e **OTP público funcional (E3)** no ambiente-alvo: entrega e confirmação de um código real ao número autorizado (C0b). Hash ou presença de variável de ambiente **não** prova OTP; o login administrativo (C0a) também não. | [ANTIGO — NÃO VERIFICADO] |
 | A3 | **Dados reais da Kidmais** (tabela, endereços, pacotes, buffet, perguntas frequentes, contrato vigente, página pública) cadastrados e conferidos. Todas as medições usam catálogo **sintético**. | [VERIFICADO: medições sintéticas] |
 | A4 | IA real medida só com dados sintéticos; o modo IA exige `AI_BUDGET_JSON` com teto para a capacidade `whatsapp_atendimento`. Até a conferência com dados reais, recomendação: começar em modo regras. | [VERIFICADO: código] |
 | A5 | Ambiente: `WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM` https, lista de contatos permitidos com o número autorizado, `AGENDA_PUBLICA_*` da empresa piloto, worker (`WHATSAPP_ATENDIMENTO_WORKER_URL`/`_SECRET`). | [VERIFICADO: código] / valores [NÃO VERIFICADO] |
@@ -132,6 +143,30 @@ Branch de evidências `whatsapp/walle-evidencias-20261007` (worktree `kidmais-ev
 
 aa52 (cláusulas de convidados na IA), aa46 (aviso de contratos junto do pix), aa41 (decoração junto do item de fora), aa21
 (motivo só de pagamento nas regras). Nenhuma diz algo errado ao cliente.
+
+### 3.5 Provedor do canal: Gupshup × Twilio [VERIFICADO 09/10, código de `c2f7e47` e `9ddb955`]
+
+| Peça | Gupshup | Twilio |
+|---|---|---|
+| Webhook de entrada (atendimento) | **existe**: `app/api/integracoes/gupshup/webhook/route.ts` + `lib/integracoes/gupshup/{webhook,parser,correlacao}.ts`; segredo `GUPSHUP_WEBHOOK_SECRET`; receptor único por `KIDMAIS_DEPLOY_ENV`; confere o app `KidmaisManager` | **não existe** |
+| Envio do atendimento | **existe**: `lib/whatsapp/atendimento/transporte.ts` → `https://api.gupshup.io/wa/api/v1/msg` (`GUPSHUP_API_KEY`, `GUPSHUP_SOURCE`, `GUPSHUP_APP_NAME`) | **não existe** |
+| Status de entrega (SUBMETIDA → ENTREGUE/LIDA/FALHA) | **existe** (eventos do mesmo webhook, correlação por id do provedor) | **não existe** |
+| Mídia (entrada e anexos autorizados) | **existe** (parser + `WHATSAPP_ATENDIMENTO_MIDIA_ORIGEM`) | **não existe** |
+| OTP público (desafio de identidade) | **existe**: `IDENTIDADE_OTP_PROVIDER=gupshup` + `GUPSHUP_OTP_ENABLED`, `lib/identidade/delivery/gupshup.sender.ts` (template `GUPSHUP_OTP_TEMPLATE_ID`) | **não existe** (provedores aceitos: `console`, `whatsapp_cloud`, `gupshup`, `disabled`) |
+| Testes | testes do webhook, parser, transporte, receptor e OTP | nenhum |
+| Estado externo | autenticação real e Partner API pendentes (chamado #277630); envio 2xx comprovado só em teste anterior | sem conta/número/remetente registrados no código ou docs |
+
+Nenhuma referência a Twilio no código (`git grep -i twilio` vazio em `lib`, `app`, `components`, `scripts`, `package.json`).
+WhatsApp Cloud (Meta) aparece como provedor de OTP e no onboarding (`lib/whatsapp/meta-client.ts`, migration 018), não como canal do atendimento.
+
+**Para usar Twilio como alternativa, falta (nada feito):** webhook de entrada com validação `X-Twilio-Signature`; parser
+`application/x-www-form-urlencoded` (campos `From`, `Body`, `MessageSid`, `NumMedia`/`MediaUrlN`); cliente da Messages API
+(`whatsapp:+55…`, autenticação por Account SID + token/API key); callback de status mapeado para os estados atuais;
+download de mídia autenticado; remetente WhatsApp e templates aprovados na Twilio; variáveis de ambiente novas; sender de
+OTP (`IDENTIDADE_OTP_PROVIDER=twilio`) com regra de produção equivalente; generalizar o receptor único e a conferência do
+app (`KidmaisManager` é específico do Gupshup); testes equivalentes aos do Gupshup; nova homologação do canal (§4.2) e
+revisão de segurança. Caminho de menor risco hoje: **Gupshup** (adaptador completo; bloqueio apenas externo, A1). Twilio
+é plano B se o #277630 não se resolver; estimativa grosseira: um adaptador novo do tamanho do atual do Gupshup.
 
 ## 4. Roteiro de testes
 
@@ -162,7 +197,8 @@ janela combinada; teto de IA definido; autorização explícita. Sequência reco
 
 | # | Cenário | Esperado | Observar |
 |---|---|---|---|
-| C0 | OTP: login real com o usuário de teste; status de OTP no webhook | Login funciona; webhook 204 | Log sanitizado |
+| C0a | **Login administrativo** (Admin, `/api/admin/autenticacao`: e-mail + senha + CSRF; **sem OTP**) com o usuário de teste do ambiente | Entra no Admin; sessão na empresa piloto. **Não prova OTP.** | Tela; log sanitizado |
+| C0b | **Prova funcional do OTP público** (desafio de identidade do cliente: `iniciar-desafio` → código entregue pelo provedor configurado → `confirmar-codigo`) com o **número autorizado** | Código chega ao aparelho pelo `IDENTIDADE_OTP_PROVIDER` do ambiente (Gupshup: template `GUPSHUP_OTP_TEMPLATE_ID`); confirmação aceita; código errado recusado; status do template no webhook sem gravar conversa de atendimento (204) | Aparelho (sem fotografar o código), tela, log sanitizado. Repetir **depois** de ligar a recepção do atendimento (E3: o OTP continua funcionando com o webhook compartilhado). Hash/presença de variável **não** substitui esta prova. |
 | C1 | Canal desligado (`RECEIVE_ENABLED=false`): mensagem do número autorizado | Nada gravado (só metadados) | Tela sem conversa |
 | C2 | Número **fora** da lista envia mensagem | Evento confirmado sem gravar nem responder | Tela, log |
 | C3 | Recepção ligada, Wall-e desligado: mensagem do número autorizado | Conversa "Aguardando atendente"; nenhuma resposta automática | Tela, aparelho |
@@ -193,8 +229,13 @@ tela, HTTP do webhook, estados das mensagens. "Homologado com canal real" vale s
    Configurações (`wallE.ativo=false`; a conversa vai para a equipe).
 3. **Parar o worker** — sem worker nada é enviado; mensagens vencidas vão para a equipe (W-testes).
 4. **Remover a assinatura de webhook** do ambiente no Gupshup (receptor único continua fail-closed).
-5. **Voltar o código** ao SHA anterior (redeploy). Pré-condição: I5 (tela sem as migrations não quebra).
-6. **Migrations (último recurso, destrutivo):** ordem `075 → 074 → 073 → 065 → 060`, cada `down` numa transação com
+5. **Voltar o código** ao SHA anterior (redeploy) **mantendo as migrations**. **Provado em cluster descartável (09/10):**
+   código do staging `9ddb955` com o inventário integrado — `check:v1:postgres` do staging PASS (48 arquivos, 359 testes);
+   o código do staging não referencia nenhum objeto do atendimento; fora do atendimento, o schema integrado é idêntico ao
+   do staging (5.612 linhas de catálogo); 14 FKs dos objetos novos (sem CASCADE) só impedem apagar empresa/usuário/unidade
+   com dados do atendimento, o que o código do staging não faz. Detalhes: [INTEGRACAO §6](INTEGRACAO_WALLE_R47_20261009.md).
+6. **Migrations (último recurso, destrutivo):** ordem `078 → 077 → 076 → 065 → 060` (provada: devolve o schema exato do
+   staging, com tabelas vazias), cada `down` numa transação com
    `lock_timeout`, recusando com fila de envio ativa e exigindo `SET LOCAL kidmais.rollback_07x_*` quando há dados; **exportar
    antes** e ter backup com restauração comprovada; reaplicar não recupera os dados apagados. Só com autorização explícita.
 
@@ -245,8 +286,9 @@ tela, HTTP do webhook, estados das mensagens. "Homologado com canal real" vale s
 
 ## 9. O que depende do Felipe (nada executado)
 
-1. Decidir o caminho da integração (atualizar com o staging, PR nova × PR #80) e autorizar push.
-2. Reservar os números 073–075 com as outras sessões.
-3. Leituras datadas: PR #80, refs remotas, Render, bancos de staging/produção (estado das migrations), Gupshup.
+1. Decidir o caminho da PR (nova a partir de `c2f7e47` × atualizar a #80) e autorizar push — depois do S11 do Painel.
+2. Reservar os números 076–078 com as outras sessões.
+3. Leituras datadas antes de push/merge: PR #80 (revisões, checks), Render (branch, auto-deploy), bancos de
+   staging/produção (estado das migrations), Gupshup. Refs remotas já relidas em 09/10 21:16Z.
 4. Cadastro e conferência dos dados reais da Kidmais.
 5. Autorizar E2a/aplicação de migrations, a janela do canal real e o número de teste.
