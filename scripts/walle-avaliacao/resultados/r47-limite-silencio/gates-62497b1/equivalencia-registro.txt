@@ -1,0 +1,10 @@
+gate: equivalencia
+comando: node22 --experimental-strip-types int-comparar-limite.mjs (r47 f3c78bb × esta worktree; regras h1–h47 + IA real gravada h44/h45/h47; sem rede)
+sha: 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+arvore_antes: []
+inicio_utc: 2026-10-10T04:14:46Z
+fim_utc: 2026-10-10T04:15:02Z
+codigo_saida_processo: 0
+resumo: TOTAL: 3990 mensagens comparadas, 0 diferentes
+sha_depois: 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+arvore_depois: []

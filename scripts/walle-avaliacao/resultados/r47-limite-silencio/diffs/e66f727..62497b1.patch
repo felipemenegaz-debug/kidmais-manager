@@ -1,0 +1,1220 @@
+diff --git a/components/admin/assinatura-renovacao-ui.test.ts b/components/admin/assinatura-renovacao-ui.test.ts
+new file mode 100644
+index 0000000..b1a3c3e
+--- /dev/null
++++ b/components/admin/assinatura-renovacao-ui.test.ts
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { createElement, type ComponentType } from 'react';
++import { renderToStaticMarkup } from 'react-dom/server';
++import { carregarModulo } from '../../lib/acessos/teste-carregador.ts';
++import type { DadosAssinatura } from './Assinatura';
++
++// Renderiza o componente real. CSS e rede são isolados; não abre banco ou navegador.
++const semRede = () => { throw new Error('Rede proibida no teste da apresentação do aviso.'); };
++const { AcoesCobranca } = carregarModulo('components/admin/AssinaturaAcoes.tsx', {
++    'components/admin/workspace.module.css': {},
++    'components/admin/admin.module.css': {},
++    'components/admin/AvisoComercial.module.css': {},
++    'http/admin-fetch': { adminFetch: semRede, reautenticarSessao: semRede },
++}) as { AcoesCobranca: ComponentType<{ dados: DadosAssinatura; recarregar: () => void }> };
++
++function dados(): DadosAssinatura {
++    return {
++        instalado: true, cobrado: true, gestao: true, agora: '2026-10-09T12:00:00.000Z',
++        acesso: { nivel: 'COMPLETO', motivo: 'ASSINATURA_ATIVA', ate: null },
++        assinatura: { situacao: 'ATIVA', ciclo: 'MENSAL', testeInicio: '2026-10-01T12:00:00Z',
++            testeFim: '2026-10-16T12:00:00Z', periodoAtualFim: '2026-11-08T12:00:00Z', emAtrasoDesde: null, encerradaEm: null },
++        excecoes: [], precos: null,
++        cobranca: { disponivel: false, vinculada: true, provedorSituacao: 'ACTIVE', sincronizadoEm: null },
++        renovacao: { estado: 'PENDENTE', dataRegular: '2026-11-08', valorRegular: 19700, ciclo: 'MENSAL', avisoEnviado: false },
++    };
++}
++function renderizar(d: DadosAssinatura) {
++    return renderToStaticMarkup(createElement(AcoesCobranca, { dados: d, recarregar: semRede })).replace(/\u00a0/g, ' ');
++}
++
++test('Gestão vê data, valor mensal e antecedência; cancelamento preserva período pago', () => {
++    const html = renderizar(dados());
++    assert.match(html, /data-aviso-renovacao/);
++    assert.match(html, /08\/11\/2026/);
++    assert.match(html, /R\$ 197,00\/mês/);
++    assert.match(html, /30 dias antes/);
++    assert.match(html, /cancelar antes da renovação, preservando o período já pago/);
++    assert.doesNotMatch(html, /foi enviado por e-mail/);
++});
++
++test('aviso aceito informa o envio, sem afirmar recebimento ou leitura', () => {
++    const d = dados(); d.renovacao!.estado = 'AVISADA'; d.renovacao!.avisoEnviado = true;
++    const html = renderizar(d);
++    assert.match(html, /foi enviado por e-mail à Gestão que contratou/);
++    assert.doesNotMatch(html, /será enviado|recebido|lido/);
++});
++
++test('renovação anual apresenta total anual, sem tratá-lo como mensalidade', () => {
++    const d = dados(); d.renovacao!.ciclo = 'ANUAL'; d.renovacao!.valorRegular = 197000;
++    const html = renderizar(d);
++    assert.match(html, /R\$ 1\.970,00\/ano/);
++    assert.doesNotMatch(html, /1\.970,00\/mês/);
++});
++
++test('Equipe não recebe aviso ou ações de contratação da Gestão', () => {
++    const d = dados(); d.gestao = false;
++    const html = renderizar(d);
++    assert.doesNotMatch(html, /data-aviso-renovacao|08\/11\/2026|R\$ 197,00|30 dias antes/);
++    assert.match(html, /Somente a Gestão desta empresa contrata ou cancela/);
++});
++
++test('renovação em revisão não promete aumento ou envio concluído', () => {
++    const d = dados(); d.renovacao!.estado = 'REVISAO';
++    const html = renderizar(d);
++    assert.match(html, /precisa de revisão pelo atendimento/);
++    assert.doesNotMatch(html, /o valor será|foi enviado|30 dias antes/);
++});
++
++test('cancelamento, ausência de registro ou assinatura não mostram renovação futura', () => {
++    for (const tipo of ['cancelada', 'sem-registro', 'sem-assinatura']) {
++        const d = dados();
++        if (tipo === 'cancelada') d.renovacao!.estado = 'CANCELADA';
++        if (tipo === 'sem-registro') d.renovacao = null;
++        if (tipo === 'sem-assinatura') d.assinatura = null;
++        assert.doesNotMatch(renderizar(d), /data-aviso-renovacao|Após o Fundador/);
++    }
++});
+diff --git a/database/checks/20261009_kidmais_identidade_production.sql b/database/checks/20261009_kidmais_identidade_production.sql
+new file mode 100644
+index 0000000..3438e97
+--- /dev/null
++++ b/database/checks/20261009_kidmais_identidade_production.sql
+@@ -0,0 +1,13 @@
++-- PREPARADO, NÃO EXECUTADO. Exige aprovação explícita de leitura em produção.
++-- Somente kidmais_production, recurso Render identificado como kidmais-production.
++-- Não depende de instalação dos novos contratos/isenções 074/075.
++SELECT current_database() AS banco, e.id AS empresa_id, e.nome, e.status,
++    (SELECT u.id FROM public.memberships m
++        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id
++        WHERE m.empresa_id = e.id AND m.status = 'ATIVA'
++          AND m.papel = 'REPRESENTANTE_AUTORIZADO' AND u.ativo
++          AND u.email = 'felipemenegaz@gmail.com' LIMIT 1) AS felipe_gestao_id
++FROM public.empresas e
++JOIN public.plataforma_empresas_cadastro c ON c.empresa_id = e.id
++WHERE c.documento_fiscal = '20119900000160'
++  AND current_database() = 'kidmais_production';
+diff --git a/database/checks/20261009_kidmais_isencao_identidade_staging.sql b/database/checks/20261009_kidmais_isencao_identidade_staging.sql
+new file mode 100644
+index 0000000..11d482f
+--- /dev/null
++++ b/database/checks/20261009_kidmais_isencao_identidade_staging.sql
+@@ -0,0 +1,26 @@
++-- PREPARADO. Executar somente após autorização de leitura do banco de staging.
++-- Banco: kidmais_staging_1z91, Render dpg-daidko3m8hqs73ce4jt0-a.
++-- Consulta limitada ao documento informado por Felipe. Não concede isenção.
++WITH alvo AS (
++    SELECT e.id, e.nome, e.status
++    FROM public.empresas e
++    JOIN public.plataforma_empresas_cadastro c ON c.empresa_id = e.id
++    WHERE c.documento_fiscal = '20119900000160'
++      AND current_database() = 'kidmais_staging_1z91'
++)
++SELECT current_database() AS banco, a.id AS empresa_id, a.nome, a.status,
++    EXISTS (SELECT 1 FROM public.assinatura_isencoes i WHERE i.empresa_id = a.id) AS isenta,
++    EXISTS (SELECT 1 FROM public.empresa_assinaturas s WHERE s.empresa_id = a.id) AS assinatura_registrada,
++    EXISTS (SELECT 1 FROM public.empresa_assinaturas s WHERE s.empresa_id = a.id
++        AND s.provedor_assinatura_id IS NOT NULL) AS vinculada_ao_provedor,
++    (SELECT count(*)::int FROM public.assinatura_contratacoes c WHERE c.empresa_id = a.id) AS contratacoes,
++    (SELECT count(*)::int FROM public.memberships m
++        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id
++        WHERE m.empresa_id = a.id AND m.status = 'ATIVA'
++          AND m.papel = 'REPRESENTANTE_AUTORIZADO' AND u.ativo) AS gestoes_ativas,
++    (SELECT u.id FROM public.memberships m
++        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id
++        WHERE m.empresa_id = a.id AND m.status = 'ATIVA'
++          AND m.papel = 'REPRESENTANTE_AUTORIZADO' AND u.ativo
++          AND u.email = 'felipemenegaz@gmail.com' LIMIT 1) AS felipe_gestao_id
++FROM alvo a;
+diff --git a/database/checks/20261009_kidmais_perfil_identidade_production.sql b/database/checks/20261009_kidmais_perfil_identidade_production.sql
+new file mode 100644
+index 0000000..dbbbffc
+--- /dev/null
++++ b/database/checks/20261009_kidmais_perfil_identidade_production.sql
+@@ -0,0 +1,30 @@
++-- PREPARADO. Fonte confirmada por Felipe: Configurações > Perfil da empresa.
++-- Leitura administrativa, somente kidmais_production. Não concede isenção.
++-- A associação repete a regra EMPRESA_SAAS_DO_PERFIL da aplicação;
++-- candidato ambíguo nunca é apresentado como identidade confirmada.
++SELECT current_database() AS banco, p.id AS perfil_id, p.codigo AS perfil_codigo,
++    p.nome_comercial, e.candidatos,
++    CASE WHEN e.candidatos = 1 THEN e.id END AS empresa_id,
++    CASE WHEN e.candidatos = 1 THEN e.status END AS empresa_status,
++    CASE WHEN e.candidatos = 1 THEN (
++        SELECT u.id FROM public.memberships m
++        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id
++        WHERE m.empresa_id = e.id AND m.status = 'ATIVA'
++          AND m.papel = 'REPRESENTANTE_AUTORIZADO' AND u.ativo
++          AND u.email = 'felipemenegaz@gmail.com' LIMIT 1
++    ) END AS felipe_gestao_id
++FROM public.perfil_empresas p
++LEFT JOIN LATERAL (
++    SELECT id, status, count(*) OVER () AS candidatos FROM public.empresas
++    WHERE id = p.id OR codigo = lower(p.codigo) OR (
++        (SELECT count(*) FROM public.empresas) = 1 AND
++        (SELECT count(*) FROM public.perfil_empresas) = 1
++    ) OR (
++        codigo = 'kidmais'
++        AND NOT EXISTS (SELECT 1 FROM public.empresas x WHERE x.id = p.id OR x.codigo = lower(p.codigo))
++        AND (SELECT count(*) FROM public.perfil_empresas q
++            WHERE NOT EXISTS (SELECT 1 FROM public.empresas y WHERE y.id = q.id OR y.codigo = lower(q.codigo))) = 1
++    )
++) e ON true
++WHERE regexp_replace(coalesce(p.cnpj, ''), '[^0-9]', '', 'g') = '20119900000160'
++  AND current_database() = 'kidmais_production';
+diff --git a/database/checks/20261010_kidmais_rascunho_identidade_production.sql b/database/checks/20261010_kidmais_rascunho_identidade_production.sql
+new file mode 100644
+index 0000000..dd29b98
+--- /dev/null
++++ b/database/checks/20261010_kidmais_rascunho_identidade_production.sql
+@@ -0,0 +1,34 @@
++-- PREPARADO, NÃO EXECUTADO. Somente leitura administrativa em kidmais_production.
++-- Só o rascunho atual do CNPJ confirmado. Não percorre histórico ou nomes semelhantes.
++-- Salvar rascunho não concede isenção nem confirma titularidade fiscal.
++SELECT current_database() AS banco, p.id AS perfil_id, p.codigo AS perfil_codigo,
++    r.numero AS revisao_numero, r.edicao AS revisao_edicao,
++    r.conteudo->>'nomeComercial' AS nome_comercial_rascunho,
++    regexp_replace(coalesce(p.cnpj, ''), '[^0-9]', '', 'g') = '20119900000160' AS cnpj_aplicado_confere,
++    e.candidatos,
++    CASE WHEN e.candidatos = 1 THEN e.id END AS empresa_id,
++    CASE WHEN e.candidatos = 1 THEN e.status END AS empresa_status,
++    CASE WHEN e.candidatos = 1 THEN (
++        SELECT u.id FROM public.memberships m
++        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id
++        WHERE m.empresa_id = e.id AND m.status = 'ATIVA'
++          AND m.papel = 'REPRESENTANTE_AUTORIZADO' AND u.ativo
++          AND u.email = 'felipemenegaz@gmail.com' LIMIT 1
++    ) END AS felipe_gestao_id
++FROM public.perfil_empresa_revisoes r
++JOIN public.perfil_empresas p ON p.id = r.empresa_id
++LEFT JOIN LATERAL (
++    SELECT id, status, count(*) OVER () AS candidatos FROM public.empresas
++    WHERE id = p.id OR codigo = lower(p.codigo) OR (
++        (SELECT count(*) FROM public.empresas) = 1 AND
++        (SELECT count(*) FROM public.perfil_empresas) = 1
++    ) OR (
++        codigo = 'kidmais'
++        AND NOT EXISTS (SELECT 1 FROM public.empresas x WHERE x.id = p.id OR x.codigo = lower(p.codigo))
++        AND (SELECT count(*) FROM public.perfil_empresas q
++            WHERE NOT EXISTS (SELECT 1 FROM public.empresas y WHERE y.id = q.id OR y.codigo = lower(q.codigo))) = 1
++    )
++) e ON true
++WHERE r.estado = 'RASCUNHO'
++  AND regexp_replace(coalesce(r.conteudo->>'cnpj', ''), '[^0-9]', '', 'g') = '20119900000160'
++  AND current_database() = 'kidmais_production';
+diff --git a/docs/AVISO_EMAIL_SHELL_STAGING_20261009.md b/docs/AVISO_EMAIL_SHELL_STAGING_20261009.md
+new file mode 100644
+index 0000000..6542fe0
+--- /dev/null
++++ b/docs/AVISO_EMAIL_SHELL_STAGING_20261009.md
+@@ -0,0 +1,33 @@
++# Aviso Fundador via Shell staging — execução preparada
++
++Objetivo: testar aceitação e deduplicação do e-mail sintético usando o artefato já publicado e [conferido por hashes](DIAGNOSTICO_ARTEFATO_CRON_20261009.md). Não muda o comando do cron nem publica outro build. Alvo único: workspace `tea-daidbj95efls73d2bcf0`, cron `crn-db493i142hec73ahmoe0`, candidata atual LIVE `27e072237442e2f249e1e93d85a74e62b6eb7695`, deploy `dep-db4oot2jnfac738028ug`. Revalidado comando normal, staging/auto-deploy OFF e sucesso agendado às 02:10:28 UTC de 10/10.
++
++## Operação delimitada proposta
++
++1. Depois de aprovação, revalidar candidata/serviço/configuração por metadados. Abrir **uma** nova sessão temporária no Shell desse cron, no plano atual, por até cinco minutos desde a abertura. A conexão pode ter cobrança por duração; nenhum novo serviço, alteração de plano ou ampliação de limite. Se o terminal não ficar pronto no prazo, fechar a página e registrar o impedimento.
++2. Executar o comando de leitura do diagnóstico anterior no mesmo Shell. Exigir serviço/ambiente e Node 22.23.2 corretos, revisão informada exatamente `27e0722…` e os três arquivos presentes com hashes iguais. Em divergência, encerrar sem enviar, sem novo deploy e sem alterar credenciais.
++3. Assim que os hashes forem confirmados, escolher uma única janela UTC absoluta: início no minuto atual (segundos 00.000), fim início + quatro minutos. Registrar os instantes antes de executar; o comando deve começar dentro da janela e dentro do limite da sessão. Não reutilizar a janela abandonada das 01:00 nem gerar nova janela para repetir uma falha. Datas do e-mail derivadas do início fixo e de America/Sao_Paulo.
++4. Executar **uma vez** o script existente com os argumentos abaixo, preenchendo as duas datas ISO verificadas. Usar a configuração já salva no Render, sem ler/copiar chaves ou abrir .env. Não executar assinatura-renovar, assinatura-cron ou outros comandos de aplicação.
++
++```sh
++node --experimental-strip-types /opt/render/project/src/scripts/assinatura-aviso-email-staging.cjs --enviar-teste --inicio=INICIO_UTC_ISO --fim=FIM_UTC_ISO
++```
++
++5. O script faz no máximo **dois POSTs imediatos** ao Resend, com o mesmo payload/Idempotency-Key, para um único e-mail deduplicado. Destinatário fixo **felipemenegaz@gmail.com**, remetente `Kidmais Manager — Teste <onboarding@resend.dev>`. Modelo real de renovação, claramente marcado TESTE; preços sintéticos Essencial mensal R$ 118,20 → R$ 197,00, vencimento 30 dias de calendário após o início. O primeiro parágrafo afirma que não é uma cobrança ou alteração da assinatura da Kidmais Festas. Link público staging `/admin/assinatura`, sem token. Não envia para outros destinatários, não consulta banco, não chama Asaas nem altera assinatura/cobrança.
++6. Resultado esperado: `ACEITO_REPLAY_MESMO_ID`, requisicoes=2, bancoConsultado=false, cobrancasAlteradas=0, entregaNaCaixa=AGUARDA_CONFIRMACAO, avisoNaTelaValidado=false, renovacaoRemotaHabilitada=false. Exigir o mesmo identificador nas respostas; não registrar o identificador, body ou segredo. Salvar somente a saída sanitizada/captura. Em recusa, timeout, divergência, janela expirada ou ausência do script, não tentar de novo nesta autorização; registrar resultado incerto/pendente.
++7. Sempre sair com `exit` e fechar a página do Shell; confirmar aba fechada e metadados do cron normal, sem reconectar ao Shell para conferir encerramento. Não afirmar desprovisionamento confirmado pela API se esse status não estiver disponível. Nenhum deploy de recuperação é necessário porque comando, env e schedule ficam preservados.
++8. Após fechar a sessão, pedir a Felipe confirmação de recebimento do único e-mail de teste. Aceitação pelo Resend não comprova entrega. Guardar as evidências documentais em staging após revisão/metadata-auto-deploy; não declarar aviso na tela ou renovação integral homologados.
++
++## Aprovação requerida e validação existente
++
++Esta proposta está **preparada, não executada**. A aprovação abrange uma sessão temporária de até cinco minutos, a leitura dos hashes e uma execução do envio/replay para o endereço indicado, seguida do encerramento e evidências. Zero deploys, SQL, alterações de env, cron, cobrança, dados da Kidmais Festas ou produção.
++
++A autorização anterior se limitou à inspeção e foi concluída. A política [OPERACAO_AGENTES.md](OPERACAO_AGENTES.md) exige aprovação explícita para infraestrutura de staging; a [documentação Render](https://render.com/docs/ssh#cron-job-connections) descreve a instância temporária do Shell. A permissão de inspecionar não autoriza este envio real. O teste anterior previa parar após falha e não autorizava nova janela.
++
++Nenhuma alteração de código nesta proposta. O script já tem sete testes específicos e 34 testes pertinentes aprovados, além de lint/TypeScript/build anteriores; sua identidade foi conferida no artefato Node 22.23.2. Esta etapa requer somente revisão documental e git diff --check; nenhum teste real ou provider foi chamado ao preparar o plano.
++
++## Execução autorizada
++
++Felipe aprovou em 09/10: Pode. autorizo. goal até o último objetivo. Shell aberto aproximadamente 02:30:48 UTC de 10/10, limite 02:35:48. Hashes, Node e revisão conferidos. Janela única fixada ANTES do envio: 2026-10-10T02:31:00.000Z a 2026-10-10T02:35:00.000Z. Nenhuma repetição com nova janela autorizada.
++
++Resultado: ACEITO_REPLAY_MESMO_ID, duas requisições imediatas, um único e-mail. Felipe confirmou o recebimento nesta conversa. Sem consulta ao banco, sem alterações de cobrança, aviso persistido/tela não homologados e renovação remota não habilitada. Captura sanitizada: evidencias/aviso-email-shell-staging-resultado-20261009.png. Exit enviado e aba fechada; lista de abas vazia às aproximadamente 02:32 UTC, dentro do limite. Não há confirmação de desprovisionamento pela API. Cron normal preservado, último sucesso consultado 02:35:16 UTC; deploy LIVE continua dep-db4oot2jnfac738028ug. Zero deploys realizados nesta execução.
+diff --git a/docs/CONCLUSAO_INTEGRACAO_20261009.md b/docs/CONCLUSAO_INTEGRACAO_20261009.md
+new file mode 100644
+index 0000000..19db4fd
+--- /dev/null
++++ b/docs/CONCLUSAO_INTEGRACAO_20261009.md
+@@ -0,0 +1,80 @@
++# Conclusão da integração Kidmais — roteiro e evidências
++
++Felipe pediu em 09/10: “Pode. autorizo. goal até o último objetivo.” O goal de integração continua incompleto até que os critérios abaixo tenham evidência. A autorização específica de envio pelo Shell foi executada; não constitui aprovação para operar produção ou bancos adicionais.
++
++## Estado consolidado após o teste de e-mail
++
++| Critério | Evidência atual | Falta para concluir |
++|---|---|---|
++| Planos, teste e Fundador automático | Código, testes e [quinta rodada publicada](ENSAIO_ASSINATURA_RODADA5_20261009.md) com checkout, pagamento sandbox, callback, acesso, idempotência e cancelamento | Regressão final da candidata escolhida para liberação |
++| Schema comercial 074/075 em staging | [Preflight](RENOVACAO_PREFLIGHT_STAGING_20261009.md) e registros das migrations | Não confundir instalação com execução da renovação |
++| E-mail no runtime Render | [Envio pelo Shell](AVISO_EMAIL_SHELL_STAGING_20261009.md): Resend aceitou, replay devolveu mesmo ID; Felipe confirmou um único e-mail | Processo persistido com fixture, aviso na tela publicado e tratamento operacional de entrega/falhas |
++| Apresentação do aviso | Seis testes renderizam o componente real: mensal, anual, envio aceito, Equipe, revisão e cancelamento; lint, TypeScript e build aprovados | Navegador autenticado carregando o registro persistido da empresa de teste |
++| Renovação pelo preço regular | Processador/repository real com PostgreSQL sintético, provedores falsos, intenção antes da rede e recuperação | Ensaio com Asaas sandbox; executor remoto segue bloqueado, sem rotina periódica de renovação ativada |
++| Limites de pessoas | Contagem e bloqueio no servidor: Gestão, ativos e convites válidos; preserva excedentes | Concorrência física de convites/aceite/expiração e rollback em banco isolado |
++| Kidmais Festas permanentemente gratuita | Decisão aprovada para CNPJ 20.119.900/0001-60, lógica de isenção implementada | Conferir ID da empresa existente e responsável, preparar e aprovar vínculo auditado; não conceder por CNPJ autodeclarado |
++| Prontidão comercial | Catálogo e proteções de ambiente preparados | Matriz de recursos efetivos, reservas Fundador abandonadas, termos/domínio/remetente e operação de cobrança real; publicação de produção separadamente autorizada |
++
++O reconciliador de cobrança atual está saudável. Ele não executa a renovação Fundador. Recebimento de um e-mail sintético também não comprova renovação ou aviso persistido de qualquer empresa.
++
++## Próxima operação concreta preparada: identificar a Kidmais em staging
++
++Alvo exclusivo: workspace `tea-daidbj95efls73d2bcf0`, PostgreSQL `kidmais-staging`, recurso `dpg-daidko3m8hqs73ce4jt0-a`, banco `kidmais_staging_1z91`. Metadados revalidados: disponível. Não acessar banco local real ou produção.
++
++Executar **uma consulta somente leitura** pela integração Render, com o SQL de [identificação](../database/checks/20261009_kidmais_isencao_identidade_staging.sql). A ferramenta abre/fecha a conexão por consulta. Sem Shell adicional, deploy, escrita, chave, envio ou Asaas.
++
++Retorno limitado à empresa do documento informado: ID/nome/status, existência de isenção/assinatura/vínculo ao provedor, quantidade de contratos e Gestões ativas, e ID de Felipe apenas se ele já tiver vínculo Gestão ativo. Sem senhas, tokens, faturas, valores, lista de clientes ou dados de outras empresas. Se houver zero/múltiplos resultados, banco divergente, relação ausente ou responsável não conferido, registrar pendência; não procurar por nomes aproximados nem alterar cadastros.
++
++Esse diagnóstico prepara uma concessão concreta e auditável; **não aplica a isenção**. Qualquer cobrança existente exige revisão antes de vincular a gratuidade, sem cancelar ou reprecificar por inferência. A presença/ausência de registro em staging não comprova o estado da Kidmais em produção.
++
++A política [OPERACAO_AGENTES.md](OPERACAO_AGENTES.md) exige: “Acesso direto a banco deve estar explicitamente no escopo e ter o destino validado; a ferramenta SQL do MCP ser somente leitura não amplia essa autorização.” Esta consulta ainda aguarda aprovação para esse alvo.
++
++## Execuções seguintes, após evidências e preparação
++
++1. Conferir identidade e preparar a isenção permanente somente para o ID comprovado, sem reclassificar outras empresas ou conceder permissões de usuário.
++2. Homologar aviso persistido e interface com dados exclusivamente sintéticos; manter o relógio e as guardas do banco. Um cenário acelerado deve declarar a diferença para a vigência real de 12 meses. Não alterar datas de contratos de empresas existentes.
++3. Completar renovação mensal/anual com Asaas sandbox e recuperação, em executor limitado às fixtures aprovadas; preparar rotina periódica e recuperação antes de solicitar ativação. Não remover a trava do executável atual para processar todas as empresas por conveniência.
++4. Fechar concorrência de vagas e liberação de reservas com cobrança comprovadamente invalidada, preservando acesso e histórico. Adicionais e funcionalidades “Em breve” não podem ser apresentados como entregues.
++5. Revisar prontidão e apresentar pacote de produção com candidata, migrations necessárias, proteção da Kidmais, credenciais próprias, termos/remetente, validações e recuperação. Nenhuma promoção/deploy de produção foi realizada neste goal.
++
++Upgrade/downgrade e adicionais não estão habilitados. Regras comerciais ainda não decididas devem ser explicitadas antes de disponibilizá-los; não inventar proporcionalidade ou franquias.
++
++## Consulta Render autorizada e impedimento
++
++Felipe autorizou a consulta somente leitura. A única chamada ao Render MCP falhou antes de executar SQL: conexão externa não estabelecida, com EOF e exigência SSL/TLS. A sugestão automática de ampliar a lista de IPs não foi executada. Nenhum resultado de negócio foi recebido e nenhuma rede/credencial foi alterada.
++
++Alternativa concreta preparada, ainda não executada: abrir uma única sessão Shell temporária do cron crn-db493i142hec73ahmoe0 por até cinco minutos e executar uma vez o [comando exato](evidencias/isencao-staging-shell-comando-20261009.txt), equivalente ao script scripts/assinatura-isencao-staging-diagnostico.cjs e ao SQL revisado. Usa a conexão privada já configurada e a política TLS existente, sem alterar a validação do serviço ou exportar secrets. Exige alvo cron/staging/sandbox, host interno/porta/banco exatos e TLS ativo na sessão; BEGIN READ ONLY, timeout 10s e rollback/fechamento ao fim. Sem arquivo remoto novo ou deploy: código e SQL preparados são enviados como comando inline, com dependências pg e reconciliador do artefato existente. Não lê .env, não usa DATABASE_URL, não chama Resend/Asaas ou processador comercial.
++
++Se terminal não ficar pronto no prazo ou houver erro, fechar e registrar, sem segunda tentativa, nova sessão, alteração de rede ou escrita. Depois da saída, exit e fechar a aba; não reconectar para conferir encerramento. A autorização anterior de consulta especificava integração MCP sem Shell adicional; esta alternativa requer aprovação da sessão temporária, que pode ter cobrança por duração no plano atual. Zero deploys ou mudanças de plano/limite. Cinco testes de isolamento/identidade/consulta/fechamento passaram; lint aprovado. Ainda não é aplicação da isenção nem consulta de produção.
++
++Resultado da alternativa autorizada: consulta executada em transação somente leitura com identidade/TLS corretos; zero linhas correspondentes ao documento no cadastro de staging. Nenhuma isenção concedida ou cobrança alterada. Sessão iniciada antes de 02:41:52 UTC e encerrada antes de 02:44:27, dentro dos cinco minutos; exit enviado e aba fechada, lista de abas vazia. Não se atesta desprovisionamento por API. [Resultado](evidencias/isencao-staging-identidade-resultado-20261009.json) e captura homônima PNG. Felipe informou depois que o CNPJ está cadastrado somente em produção. Esse relato não amplia automaticamente a autorização de acesso.
++
++Validação local final: 39 testes pertinentes aprovados (27 renovação/apresentação e 12 envio/diagnóstico), ESLint e TypeScript sem erros. Build aprovado; uma repetição foi bloqueada pelo sandbox Windows (canonicalização SWC/acesso negado), repetida com escalonamento e aprovada. Sem modificações do produto nesta rodada: novos testes e ferramenta de diagnóstico exclusivamente de leitura.
++
++## Identificação em produção — preparada, aguarda escopo próprio
++
++Para proteger a empresa correta, proposta restrita: consultar metadados no workspace tea-daidbj95efls73d2bcf0 para identificar inequivocamente o PostgreSQL kidmais-production / banco kidmais_production; depois executar pela ferramenta SQL somente leitura o arquivo database/checks/20261009_kidmais_identidade_production.sql. O serviço de referência é kidmais-manager-production (srv-dak77m2d0e5s73b8rkkg). Saída limitada a ID/nome/status da empresa com o documento informado e ID de Felipe se já possuir Gestão ativa. Não retorna outros cadastros ou secrets. Não depende da migration 074 instalada. Se recurso ambíguo, conexão falhar ou documento não corresponder, parar e relatar; não ampliar pesquisa ou criar nova empresa. Sem testes em banco de produção, Shell de produção, env, rede, SQL de escrita, migration, restart ou deploy. Essa leitura ainda NÃO foi executada; a regra vigente de não acessar produção exige autorização explícita para essa exceção. Identificação não autoriza concessão ou publicação, que exigirão plano concreto posterior.
++
++Felipe aprovou a identificação por metadados/SQL em produção. Recurso identificado inequivocamente: kidmais-production, dpg-dak750gae00c73fudmg0-a, banco kidmais_production, Virginia/disponível. A única tentativa SQL via MCP não conectou: o banco bloqueia todas as conexões externas com allowlist vazia. Nenhum dado de negócio consultado, nenhuma rede alterada, nenhum teste ou concessão em produção.
++
++Alternativa preparada, ainda não autorizada/executada: uma única conexão pelo Shell do web existente srv-dak77m2d0e5s73b8rkkg, até cinco minutos, sem criar instância/serviço, restart, cron ou deploy. [Comando exato](evidencias/kidmais-identidade-production-comando-20261009.txt) com sintaxe conferida. Exige Render/serviço/production, hostname privado dpg-dak750gae00c73fudmg0-a:5432, banco kidmais_production, DATABASE_SSL true e ausência de parâmetros TLS que sobrescrevam a política. Reutiliza somente a política de validação TLS já configurada na aplicação, sem alterar env e sem imprimir conexão/secrets. Compara current_database e SSL ativo antes de conferir a presença da tabela cadastro e executar a única consulta do CNPJ. READ ONLY, conexão timeout 5s, statement timeout 10s, lock timeout 3s; rollback e fechamento no fim. Sem consultas de outros cadastros, provedores, aplicação da isenção ou gravação em disco remoto. Em divergência/falha/ausência de cadastro/zero ou múltiplos resultados, fechar e registrar, sem repetir ou ampliar pesquisa. Exit e fechar a aba após salvar saída sanitizada. Esta alternativa é diagnóstico administrativo de identidade, não teste de funcionalidade sobre dados de produção. A autorização anterior excluía Shell; precisa aprovação explícita desta conexão. Após identificação, qualquer isenção será preparada e revisada separadamente.
++
++Resultado do Shell de produção, depois de aprovação explícita: banco/TLS/serviço corretos e tabela cadastro presente; a consulta limitada retornou zero linhas pelo documento informado. [Evidência](evidencias/kidmais-identidade-production-resultado-20261009.json) e captura homônima PNG. Shell aberto antes de 02:48:39 UTC e fechado antes de 02:50:30, dentro do limite. Exit enviado, aba fechada e lista de abas vazia. Sem alterações de dados, cobrança, isenção, rede, TLS, env, infraestrutura ou deploy; não se executou teste de funcionalidade em produção. A frase anterior de operação pendente descreve o estado antes da aprovação e execução.
++
++Conclusão limitada: não existe correspondência desse documento na tabela plataforma_empresas_cadastro consultada. Isso não prova ausência da Kidmais no sistema ou no perfil do buffet. Não houve consulta de nomes aproximados, outras empresas ou arquivos de perfil. O ID permanece não conferido; não conceder isenção por inferência. Antes da liberação comercial, Felipe deve confirmar o cadastro/ID correto ou aprovar uma leitura delimitada da fonte efetiva do perfil. O acesso existente não foi alterado. Goal integral NÃO concluído; os critérios de renovação persistida, provedor, concorrência e liberação comercial continuam pendentes conforme a matriz.
++
++Felipe esclareceu que o documento foi informado em Configurações → Perfil da empresa. Leitura do código confirma que essa tela usa perfil_empresas.cnpj, diferente de plataforma_empresas_cadastro.documento_fiscal. A consulta anterior continua válida para a fonte comercial, mas não podia identificar o CNPJ do perfil.
++
++Identificação da fonte correta preparada: database/checks/20261009_kidmais_perfil_identidade_production.sql e [comando inline](evidencias/kidmais-perfil-production-comando-20261009.txt). Mantém todos os limites/guardas/conexão/READ ONLY do comando anterior. Consulta somente o perfil cujo CNPJ normalizado é 20119900000160 e associa o UUID legado ao tenant pela regra real EMPRESA_SAAS_DO_PERFIL; quantidades globais servem somente para recusar a associação ambígua prevista pela aplicação, sem retornar cadastros de outras empresas. Saída: IDs do perfil/empresa, nome comercial/código/status e Felipe Gestão quando já ativo. Zero ou múltiplos perfis/tenants interrompem identificação; não pesquisar por aproximação ou conceder por nome. Uma nova sessão limitada do mesmo Shell de produção, até cinco minutos, precisa autorização específica porque a sessão anterior única foi concluída. Nenhuma concessão, mudança ou teste em produção faz parte dessa leitura. Acesso local real continua proibido.
++
++Não foi criado outro goal concorrente: create_goal recusou porque existe goal inacabado neste thread. Não marcar o goal existente como completo para contornar a recusa; continuar o trabalho e manter os critérios ainda não alcançados explícitos.
++
++Resultado da identificação pela fonte do perfil, após aprovação específica: perfil_empresas presente, banco/TLS corretos, zero perfis com o CNPJ normalizado informado. [Evidência](evidencias/kidmais-perfil-production-resultado-20261009.json) e captura homônima PNG. Não encontrou ID e não concedeu isenção. Nenhuma escrita, teste de funcionalidade, cobrança, env, infraestrutura ou deploy em produção. Sessão aberta antes de 02:52:53 UTC e aba fechada antes de 02:55:00, dentro de cinco minutos. Não reaberta. Não consultar revisões, outros perfis ou empresas por suposição. Solicitado a Felipe confirmar o documento exibido e se está aplicado ou apenas em rascunho; não se declara CNPJ inexistente ou incorreto.
++
++A guarda atual conserva o acesso legado. A operação de isenção permanece pendente de identidade; bloqueia a liberação comercial completa, sem bloquear as preparações locais dos demais critérios. As evidências desta rodada não ativam execução periódica da renovação, planos em produção ou cobrança real.
++
++## Avanço independente em 10/10/2026
++
++Revisão local da oferta versus autorização por recurso concluída em [MATRIZ_RECURSOS_PLANOS_20261010.md](MATRIZ_RECURSOS_PLANOS_20261010.md). Preços e limites de pessoas estão implementados; a separação comercial do financeiro, orçamento/horário nobre e franquias de IA ainda precisa implementação e homologação. Os rótulos Em breve permanecem e não comprovam ativação. Registrados critérios de preservação de legado/isentos/trial, cobertura de APIs e caminhos públicos e roteiro de concorrência física das vagas. O roteiro ainda não é executor ou ensaio aprovado. Nenhum banco ou acesso foi alterado nesta revisão. A confirmação do CNPJ aplicado permanece pendente.
++
++Felipe reconfirmou o documento e autorizou uma única leitura do rascunho em produção. Conferido o código do commit LIVE 4af8b38: a tela prefere rascunho quando presente. Consulta pelo CNPJ exato em perfil_empresa_revisoes.conteudo, estado RASCUNHO, retornou zero correspondências; hipótese não confirmada. [Escopo e evidências](KIDMAIS_RASCUNHO_IDENTIDADE_20261010.md). Sessão encerrada sem mudanças; falta confirmar a URL da tela exibida para não consultar outra instalação por inferência. Goal permanece incompleto e gratuidade não aplicada.
+diff --git a/docs/KIDMAIS_RASCUNHO_IDENTIDADE_20261010.md b/docs/KIDMAIS_RASCUNHO_IDENTIDADE_20261010.md
+new file mode 100644
+index 0000000..917a662
+--- /dev/null
++++ b/docs/KIDMAIS_RASCUNHO_IDENTIDADE_20261010.md
+@@ -0,0 +1,27 @@
++# Identificação da Kidmais — hipótese do rascunho
++
++Felipe reconfirmou em 10/10/2026 a Kidmais Festas em produção com CNPJ `20.119.900.0001-60`. Normalizado, é `20119900000160`, o mesmo documento das consultas anteriores; pontuação não explica a ausência de correspondência no perfil aplicado.
++
++Leitura de metadados Render confirmou deploy LIVE `dep-db49tpu7bikc73e2l4lg`, commit `4af8b38e52c8b8c5724ade980d900face0c73562`. O código desse commit foi buscado por Git, sem alterar a branch de trabalho. `lib/perfil/cadastro-service.ts` lê o aplicado de `perfil_empresas.cnpj` e o rascunho de `perfil_empresa_revisoes.conteudo`. `lib/perfil/tela-cadastro.ts`, função `aposCarga`, prefere `contexto.rascunho?.conteudo` no preenchimento da tela. Assim, ver o CNPJ na tela não distingue rascunho de aplicado. **Hipótese, ainda não diagnóstico confirmado por dados.** Nenhuma nova consulta SQL foi executada.
++
++## Operação concreta preparada, aguardando autorização
++
++Uma única sessão Shell do web existente `srv-dak77m2d0e5s73b8rkkg`, workspace `tea-daidbj95efls73d2bcf0`, até cinco minutos. Sem nova instância, deploy, restart ou alterações de infraestrutura. Pode haver cobrança por duração da sessão no plano atual.
++
++Alvo exclusivo: PostgreSQL `dpg-dak750gae00c73fudmg0-a:5432`, banco `kidmais_production`. [SQL](../database/checks/20261010_kidmais_rascunho_identidade_production.sql) e [comando exato](evidencias/kidmais-rascunho-production-comando-20261010.txt) preparados. Sintaxe JavaScript e reversibilidade das aspas do comando conferidas localmente, sem executá-lo ou acessar credenciais.
++
++O comando reutiliza as guardas revisadas da última leitura aprovada: identidade Render/serviço/ambiente, URL host/banco/porta fixos, TLS existente sem override em parâmetros, comparação de banco/TLS antes da consulta, `BEGIN READ ONLY`, conexão 5s, statement 10s, lock 3s, `ROLLBACK` e fechamento. A única mudança de escopo é a fonte do rascunho atual; as sessões anteriores únicas já terminaram.
++
++Consulta apenas `estado='RASCUNHO'` e CNPJ exato normalizado em `conteudo->>'cnpj'`. Não percorre histórico aplicado/descartado, nomes aproximados, documentos diferentes ou conteúdo JSON integral. Retorna IDs do perfil/empresa, número/edição, nome comercial do rascunho, correspondência booleana do CNPJ aplicado e ID de Felipe somente se já possuir Gestão ativa. Associação do perfil ao tenant usa a regra real da aplicação e recusa ambiguidade. Não confere titularidade fiscal nem concede acesso.
++
++Se zero/múltiplos resultados, ambiguidade ou falha, registrar e fechar; sem repetir ou ampliar a pesquisa. Depois de salvar a saída sanitizada, enviar exit e fechar a aba, sem reconectar para conferir. Não aplicar perfil, conceder isenção, alterar cobrança/usuários, chamar provedores ou testar funcionalidades em produção. Não mudar rede, TLS, env ou credenciais. Banco local real permanece proibido.
++
++Se o rascunho corresponder, essa evidência pode localizar o perfil/tenant, mas a gratuidade permanente ainda exige identidade conferida e uma proposta auditada de concessão aprovada separadamente. Não aplicar rascunho em nome do usuário por inferência.
++
++A autorização adicional decorre de `OPERACAO_AGENTES.md`: “Acesso direto a banco deve estar explicitamente no escopo e ter o destino validado”. A fonte rascunho não estava no escopo das sessões já concluídas.
++
++## Resultado após autorização
++
++Felipe autorizou expressamente: “autorizo a leitura do rascunho”. Executado uma vez o comando preparado, na instância existente m6jzq. Identidade do banco e TLS conferidos; tabelas presentes; consulta retornou zero rascunhos correspondentes. [Resultado sanitizado](evidencias/kidmais-rascunho-production-resultado-20261010.json) e [captura](evidencias/kidmais-rascunho-production-resultado-20261010.png).
++
++Sessão aberta após 03:10:02 UTC de 10/10/2026; comando terminou e exit foi enviado, seguido do fechamento da aba dentro dos cinco minutos. Lista de abas vazia. Isso registra o fechamento do navegador, sem alegar confirmação do desprovisionamento por API. Nenhum SQL adicional, mudança de dados ou concessão. A hipótese do rascunho não foi confirmada; não prova ausência da Kidmais em outra origem/instalação. Antes de outra leitura, falta confirmar a URL exata da tela em que Felipe vê esse CNPJ; não repetir Shell ou ampliar busca por inferência.
+diff --git a/docs/MATRIZ_RECURSOS_PLANOS_20261010.md b/docs/MATRIZ_RECURSOS_PLANOS_20261010.md
+new file mode 100644
+index 0000000..eb1de40
+--- /dev/null
++++ b/docs/MATRIZ_RECURSOS_PLANOS_20261010.md
+@@ -0,0 +1,57 @@
++# Recursos por plano — revisão local de 10/10/2026
++
++## Resultado e alcance
++
++A vitrine diferencia recursos entre Essencial, Profissional e Premium. A implementação comercial consultada aplica preços, condição Fundador e limites de pessoas; não foi encontrada uma autorização central por recurso vinculada ao plano contratado. O paywall atual decide pelo estado da assinatura, não pela lista de módulos do plano. Portanto, a matriz abaixo é um diagnóstico do código, não comprovação de disponibilidade em produção nem autorização para retirar acessos existentes.
++
++Revisão local, sem consultas de banco, credenciais, provedores, mudanças de ambiente ou deploy. Base: commit `fecdf3d`. Preservar a gratuidade da Kidmais e todos os acessos existentes enquanto a identidade e a concessão permanente não estiverem conferidas.
++
++## Oferta e implementação
++
++| Item | Essencial | Profissional | Premium | Evidência / pendência |
++|---|---|---|---|---|
++| Pessoas | 3 | 10 | Ilimitadas | `lib/assinatura/limites-usuarios.ts`: Gestão, usuários ativos e convites pendentes válidos; não duplica convite de pessoa já ativa. Contrato confirmado limita novas vagas; trial, legado e isenção preservados. Falta ensaio físico de concorrência. |
++| Agenda, clientes, festas, pacotes e contratos | Incluídos | Incluídos | Incluídos | Módulos presentes; permissões e tenant continuam obrigatórios. Status da vitrine não comprova ativação remota. |
++| Pix e contas a receber | Incluídos | Incluídos | Incluídos | Não confundir Pix do cliente do buffet com cobrança da assinatura Kidmais pelo Asaas. |
++| Contas a pagar, fluxo de caixa e relatórios | Excluídos | Incluídos | Incluídos | A descrição de “financeiro completo” está em `lib/site/catalogo.ts`. `lib/financeiro/http.ts` passa pela guarda geral da assinatura; ainda falta separar as operações por plano. |
++| Orçamento online e horário nobre | Excluídos | Incluídos | Incluídos | Exclusão existe na vitrine; não foi encontrada barreira comercial por esses recursos no catálogo de planos do servidor. A futura barreira deve cobrir APIs e caminhos públicos, além do menu. |
++| Importação por IA | Na implantação | Contínua, com cota | “Sem cota” | Vitrine marca Em breve. Não há quantidades comerciais definidas. Orçamento técnico da IA não equivale a franquia contratada. “Sem cota” precisa esclarecer limites operacionais antes da liberação. |
++| Copiloto | Excluído | Franquia básica | Franquia ampla | Em breve; faltam quantidades, período, consumo e política de excedentes. Não atribuir franquias inventadas. |
++| Wall-e no WhatsApp | Sem inclusão anunciada | Adicional | Franquia incluída | Em breve; não há franquia definida ou contratação de adicional habilitada. Não habilitar cobrança por uso automaticamente. |
++| Código de assinatura no WhatsApp, cartão e convite da festa | Dependem do item anunciado | Dependem do item anunciado | Dependem do item anunciado | Em breve; exigem homologação e configuração próprias. Convite da festa é distinto do convite de acesso que ocupa vaga de usuário. |
++| Suporte | E-mail | WhatsApp | Prioritário | Oferta de atendimento humano; depende de canais e operação definidos. Não tratar como autorização de módulo. |
++| Implantação | Oferta avulsa; anual anuncia gratuidade | Mesma condição | Dedicada | Execução humana e condições de serviço precisam estar prontas; não comprova importação IA ativa. |
++| Unidade extra | Adicional anunciado | Adicional anunciado | Adicional anunciado | Preço anunciado não comprova contratação, tenant ou unidade adicional provisionada. Não criar unidade nem cobrar sem fluxo homologado. |
++
++Fontes: `lib/site/catalogo.ts`, `components/site/Planos.tsx`, `components/site/elementos.tsx`, `lib/assinatura/planos-comerciais.ts`, `lib/assinatura/limites-usuarios.ts`, `lib/assinatura/paywall.ts`, `lib/financeiro/http.ts`, `lib/convites/service.ts` e `lib/inteligencia/modelos/orcamento.ts`.
++
++## Critérios para implementar a separação dos módulos
++
++1. Resolver a empresa pela sessão/tenant e ler somente o contrato confirmado atual. Nenhum plano informado pelo navegador autoriza recurso.
++2. Preservar legado, empresa isenta e acessos já existentes. Não converter a falta de contrato em Essencial nem bloquear a Kidmais por falta de identificação.
++3. No teste de 15 dias, liberar os recursos efetivamente disponíveis; Em breve continua indisponível. A escolha do plano ocorre ao assinar, conforme decisão de Felipe.
++4. Diferenciar a situação comercial (assinatura ativa, leitura ou suspensão) da inclusão do recurso no plano. Manter recuperação da conta, cobrança e exportação acessíveis pelas regras atuais.
++5. Mapear cada operação de financeiro, orçamento e horário nobre à autorização de servidor. Ocultar um menu não basta. Caminhos públicos e ações da IA devem respeitar a mesma empresa e regra.
++6. Definir como consultar e exportar dados de um módulo após mudança de plano antes de habilitar upgrade/downgrade. Esse fluxo ainda não está habilitado; não inventar uma política retroativa.
++7. Para IA/WhatsApp, aprovar unidade de consumo, período, quantidade, renovação de saldo e excedentes antes da cobrança. Manter os tetos técnicos de segurança/custo independentemente da franquia comercial.
++8. Homologar com empresas sintéticas: recurso incluído funciona, excluído é recusado no servidor, outro tenant não atravessa a barreira, trial e isenção preservados, falha de leitura do contrato não concede um recurso pago indevidamente.
++
++## Próxima validação independente preparada
++
++Validar as vagas em PostgreSQL isolado, sem tocar staging, produção ou o banco local real `kidmais_manager`:
++
++- Duas conexões disputam a última vaga do Essencial: somente uma cria reserva; a outra recebe `LIMITE_USUARIOS_PLANO` após a trava.
++- Convite válido aceito transforma reserva em pessoa ativa sem aumentar a ocupação; aceite duplicado não cria outro vínculo.
++- Convite vencido/cancelado libera a vaga; reenvio de convite vencido precisa disputar uma nova vaga.
++- Falha após a reserva reverte convite/vínculo por rollback, sem consumir vaga.
++- Empresa acima do limite mantém vínculos e sessões, mas não recebe novos convites.
++- Profissional usa o teto 10; Premium não aplica teto comercial; isenção e legado permanecem livres.
++- Alterações e resultados ficam restritos a fixtures próprias e dados sintéticos. E-mail falso e bloqueio de rede externa durante o ensaio.
++
++Esta lista define o aceite do ensaio; **não é um teste executável nem um resultado aprovado**. Preparar o executor e revisar seus efeitos antes de solicitar a execução no alvo isolado exato. A política `OPERACAO_AGENTES.md` exige autorização explícita para escritas de banco, inclusive isolado; o pedido genérico de próximo passo não autoriza nova operação de banco.
++
++## Pendências que permanecem
++
++A identificação exata da Kidmais continua pendente: os três diagnósticos aprovados não retornaram correspondência do CNPJ informado nas fontes consultadas. Falta confirmar o CNPJ exibido e se o perfil foi aplicado ou está em rascunho. Não repetir sessões de produção já encerradas nem procurar outras empresas por aproximação.
++
++Renovação persistida/publicada, ensaio real de renovação sandbox, processamento periódico e pacote de liberação comercial continuam pendentes conforme `CONCLUSAO_INTEGRACAO_20261009.md`. Esta revisão não habilita módulos, planos em produção, cobranças, mudanças de acesso ou rotinas remotas.
+diff --git a/docs/PR_WALLE_R47_FINAL.md b/docs/PR_WALLE_R47_FINAL.md
+index 4e0b7f8..c51788e 100644
+--- a/docs/PR_WALLE_R47_FINAL.md
++++ b/docs/PR_WALLE_R47_FINAL.md
+@@ -1,7 +1,8 @@
+ # PR nova — texto final (não publicada)
+ 
+ - **Base:** `staging`
+-- **Head:** `whatsapp/walle-r47-pausa-limite-20261010` (a partir de `5b428a7`, que segue preservada)
++- **Head:** `whatsapp/walle-r47-limite-silencio-20261010` (a partir de `e66f727`, que segue preservada, com o staging local
++  `6de4442` integrado)
+ - **SHA candidato:** o SHA exato e os gates ficam no relatório de gates da correção (fora do diff: um documento não registra o
+   próprio SHA); `aeedb19` e `5b428a7` preservados.
+ 
+@@ -85,7 +86,9 @@ Inclui:
+ - a resposta manual é preservada;
+ - PARAR e pausa continuam valendo (`protecoes-finais`);
+ - **pedido de pausa reconhecido pelas regras vence o limite diário e todos os caminhos fixos** (correção P1, abaixo;
+-  suíte `pausa-limite`).
++  suíte `pausa-limite`);
++- **limite diário esgotado: equipe em silêncio**, sem modelo nem texto fixo, sem classificar o pedido (M1, abaixo; suíte
++  `limite-silencio`).
+ 
+ **Modo regras (`WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`):** nenhum caminho chama o modelo (Wall-e, fase B, sem a 078), mesmo com orçamento válido (`protecoes-finais`, `porta-regras`, `composicao-ia`).
+ 
+@@ -145,6 +148,30 @@ dos corpora; o motivo do resumo é o mesmo nas 136); no resumo, turno, pacote e
+ tema vêm da memória); a marca tem origem `RECEPCAO`; `fila-validade` V3/D3 passam a esperar a captura na recepção. A
+ equivalência com a r47 (simulação do resolvedor) continua 3.990/0, porque a mudança está na recepção e no worker.
+ 
++## M1 — limite diário esgotado em silêncio (revisão da correção P1)
++
++**Lacuna:** uma pausa que só o modelo reconhece (paráfrase fora das regras, como a do W22) chegava ao limite diário antes
++do Wall-e e recebia o texto fixo de encaminhamento, sem marca. **Correção:** com o limite esgotado, **qualquer** mensagem
++vai para a equipe em silêncio — sem modelo, sem Wall-e e sem o texto fixo. Nada é classificado: o resumo traz o motivo
++`LIMITE_DIARIO` (nunca uma pausa) e nenhuma marca de pausa é inventada; marcas e memória já gravadas ficam como estão.
++**Prova:** suíte `limite-silencio` (S1 limite + paráfrase do W22; S2 a mesma paráfrase sem limite, reconhecida pelo Wall-e;
++S3 pausa determinística; S4 mensagem comum com a memória preservada; S5 PARAR inequívoco; S6 marca existente com
++mensagem nova, encerramento, reabertura e resposta da equipe; S7 pausa já enfileirada) — **falha em `e66f727`** (S1: saiu
++o texto fixo) e passa na correção.
++
++**Diferença intencional:** mensagem comum com o limite esgotado não recebe mais o texto fixo de encaminhamento (antes
++recebia); os testes que esperavam o texto (unitário do worker, `migration-060` 8d, `pausa-limite` L5) foram ajustados e
++comentados. Uma paráfrase de pausa não reconhecida pelas regras, com o limite esgotado, fica com a equipe **sem** marca
++de pausa (não foi classificada): "Devolver ao Wall-e" continua possível nesse caso, e a equipe decide.
++
++**Rastreabilidade (B5):** toda marca `contexto.semAutomatico` registra a origem — `RECEPCAO`, `FILA` (barreira do worker),
++`WALLE` (silêncio do Wall-e), `ENTRADA_VENCIDA` ou `AUTOMACAO_DESLIGADA`.
++
++**Limitação sem a migration 078 (B1):** sem a 078 não há onde gravar a marca nem o resumo (`contexto`/`passagem` vêm da
++078). Uma pausa vai para a equipe sem nada enviado, mas **não fica persistida**: "Devolver ao Wall-e" não é recusado e uma
++reabertura posterior pode voltar a ser automática. O limite diário em silêncio também não grava resumo sem a 078. Por isso
++o atendimento automático só deve ser ligado com a 078 aplicada (as migrations 060–078 entram juntas).
++
+ ## Atualização da entrega final
+ 
+ A integração local incorporou `staging` em `138910a8cc80a1d43a68e84f6c6e166a4f790f09`, sem conflitos. O SHA exato e os gates desta entrega serão registrados em `.local-ux/final/RESUMO.md`, fora do diff, após congelar este documento. Os resultados acima pertencem à candidata anterior e não substituem os gates novos.
+@@ -153,5 +180,8 @@ A integração local incorporou `staging` em `138910a8cc80a1d43a68e84f6c6e166a4f
+ - D2/D3 bloqueiam o uso de dados pessoais reais tanto em staging quanto em produção. Até sua correção, homologação somente com contatos e arquivos de teste controlados, sem dados de clientes ou imagens de crianças.
+ - D1/D4 bloqueiam o modo IA com dados reais. O modo regras impede chamadas ao provedor em todos os caminhos.
+ - Bloqueio do S11 mantido; status da sessão Painel não foi verificado nesta tarefa.
+-- Achado P1 (pausa × limite diário) corrigido nesta branch; demais achados LOW/INFO da revisão seguem registrados.
++- Achado P1 (pausa × limite diário) e M1 (limite em silêncio) corrigidos nesta branch; B2 (comentário da barreira), B3
++  (registro dos códigos de saída) e B5 (origem da marca) tratados; B1 documentado acima; demais achados LOW/INFO seguem
++  registrados.
++- Staging local `6de4442` integrado sem conflito (sem fetch); o remoto pode ter andado — reler antes do push.
+ - Sem push, merge remoto, deploy, migrations persistentes ou envio real.
+\ No newline at end of file
+diff --git a/docs/evidencias/aviso-email-shell-staging-resultado-20261009.json b/docs/evidencias/aviso-email-shell-staging-resultado-20261009.json
+new file mode 100644
+index 0000000..72444bc
+--- /dev/null
++++ b/docs/evidencias/aviso-email-shell-staging-resultado-20261009.json
+@@ -0,0 +1,17 @@
++{
++  "ambiente": "staging",
++  "cron": "crn-db493i142hec73ahmoe0",
++  "revisao": "27e072237442e2f249e1e93d85a74e62b6eb7695",
++  "inicioJanela": "2026-10-10T02:31:00.000Z",
++  "fimJanela": "2026-10-10T02:35:00.000Z",
++  "resultado": "ACEITO_REPLAY_MESMO_ID",
++  "requisicoes": 2,
++  "bancoConsultado": false,
++  "cobrancasAlteradas": 0,
++  "recebimento": "FELIPE_CONFIRMOU_UM_UNICO_EMAIL",
++  "avisoPersistidoNaTelaValidado": false,
++  "renovacaoRemotaHabilitada": false,
++  "abaShellFechada": true,
++  "desprovisionamentoVerificadoPelaApi": false,
++  "deploysExecutados": 0
++}
+diff --git a/docs/evidencias/aviso-email-shell-staging-resultado-20261009.png b/docs/evidencias/aviso-email-shell-staging-resultado-20261009.png
+new file mode 100644
+index 0000000..cbc9d36
+Binary files /dev/null and b/docs/evidencias/aviso-email-shell-staging-resultado-20261009.png differ
+diff --git a/docs/evidencias/isencao-staging-identidade-resultado-20261009.json b/docs/evidencias/isencao-staging-identidade-resultado-20261009.json
+new file mode 100644
+index 0000000..66aa90d
+--- /dev/null
++++ b/docs/evidencias/isencao-staging-identidade-resultado-20261009.json
+@@ -0,0 +1,20 @@
++{
++  "ambiente": "staging",
++  "banco": "kidmais_staging_1z91",
++  "recursoPostgres": "dpg-daidko3m8hqs73ce4jt0-a",
++  "tentativaMcp": "CONEXAO_FALHOU_ANTES_DE_EXECUTAR_SQL",
++  "alternativaAutorizada": "SHELL_CRON_UNICA_SESSAO_ATE_5_MINUTOS",
++  "sessaoAbertaAntesDe": "2026-10-10T02:41:52Z",
++  "sessaoFechadaAntesDe": "2026-10-10T02:44:27Z",
++  "modo": "IDENTIDADE_SOMENTE_LEITURA",
++  "bancoConsultado": true,
++  "tlsAtivoConferido": true,
++  "empresasEncontradasNoCadastroPeloDocumento": 0,
++  "isencaoConcedida": false,
++  "provedoresChamados": false,
++  "abaShellFechada": true,
++  "desprovisionamentoVerificadoPelaApi": false,
++  "deploysExecutados": 0,
++  "producaoAcessada": false,
++  "informacaoPosteriorFelipe": "DOCUMENTO_CADASTRADO_SOMENTE_EM_PRODUCAO"
++}
+diff --git a/docs/evidencias/isencao-staging-identidade-resultado-20261009.png b/docs/evidencias/isencao-staging-identidade-resultado-20261009.png
+new file mode 100644
+index 0000000..b9d567d
+Binary files /dev/null and b/docs/evidencias/isencao-staging-identidade-resultado-20261009.png differ
+diff --git a/docs/evidencias/isencao-staging-shell-comando-20261009.txt b/docs/evidencias/isencao-staging-shell-comando-20261009.txt
+new file mode 100644
+index 0000000..32e9a4e
+--- /dev/null
++++ b/docs/evidencias/isencao-staging-shell-comando-20261009.txt
+@@ -0,0 +1 @@
++node -e '/* eslint-disable @typescript-eslint/no-require-imports */  const { validarAlvo, opcoesConexao } = require('"'"'/opt/render/project/src/scripts/assinatura-reconciliar.cjs'"'"');   const SQL = "-- PREPARADO. Executar somente após autorização de leitura do banco de staging.\n-- Banco: kidmais_staging_1z91, Render dpg-daidko3m8hqs73ce4jt0-a.\n-- Consulta limitada ao documento informado por Felipe. Não concede isenção.\nWITH alvo AS (\n    SELECT e.id, e.nome, e.status\n    FROM public.empresas e\n    JOIN public.plataforma_empresas_cadastro c ON c.empresa_id = e.id\n    WHERE c.documento_fiscal = '"'"'20119900000160'"'"'\n      AND current_database() = '"'"'kidmais_staging_1z91'"'"'\n)\nSELECT current_database() AS banco, a.id AS empresa_id, a.nome, a.status,\n    EXISTS (SELECT 1 FROM public.assinatura_isencoes i WHERE i.empresa_id = a.id) AS isenta,\n    EXISTS (SELECT 1 FROM public.empresa_assinaturas s WHERE s.empresa_id = a.id) AS assinatura_registrada,\n    EXISTS (SELECT 1 FROM public.empresa_assinaturas s WHERE s.empresa_id = a.id\n        AND s.provedor_assinatura_id IS NOT NULL) AS vinculada_ao_provedor,\n    (SELECT count(*)::int FROM public.assinatura_contratacoes c WHERE c.empresa_id = a.id) AS contratacoes,\n    (SELECT count(*)::int FROM public.memberships m\n        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id\n        WHERE m.empresa_id = a.id AND m.status = '"'"'ATIVA'"'"'\n          AND m.papel = '"'"'REPRESENTANTE_AUTORIZADO'"'"' AND u.ativo) AS gestoes_ativas,\n    (SELECT u.id FROM public.memberships m\n        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id\n        WHERE m.empresa_id = a.id AND m.status = '"'"'ATIVA'"'"'\n          AND m.papel = '"'"'REPRESENTANTE_AUTORIZADO'"'"' AND u.ativo\n          AND u.email = '"'"'felipemenegaz@gmail.com'"'"' LIMIT 1) AS felipe_gestao_id\nFROM alvo a;\n";  function configuracao(env) {     if (env.RENDER !== '"'"'true'"'"' || env.RENDER_SERVICE_ID !== '"'"'crn-db493i142hec73ahmoe0'"'"'         || env.KIDMAIS_DEPLOY_ENV !== '"'"'staging'"'"' || env.ASAAS_AMBIENTE !== '"'"'sandbox'"'"') throw Error('"'"'ALVO_RECUSADO'"'"');     const alvo = validarAlvo(env);     if (alvo.database !== '"'"'kidmais_staging_1z91'"'"' || alvo.host !== '"'"'dpg-daidko3m8hqs73ce4jt0-a'"'"'         || alvo.port !== 5432) throw Error('"'"'BANCO_RECUSADO'"'"');     return opcoesConexao(alvo, env); }  async function diagnosticar(env, argv = [], criarCliente) {     if (argv.length === 0) return { modo: '"'"'PREPARADO_OFFLINE'"'"', bancoConsultado: false, isencaoConcedida: false };     if (argv.length !== 1 || argv[0] !== '"'"'--consultar-staging'"'"') throw Error('"'"'ARGUMENTO_RECUSADO'"'"');     const conexao = configuracao(env);     const factory = criarCliente ?? (opcoes => new (require('"'"'pg'"'"').Client)(opcoes));     const client = factory({ ...conexao, connectionTimeoutMillis: 10000,         application_name: '"'"'kidmais-isencao-identidade-readonly'"'"' });     client.on('"'"'error'"'"', () => undefined);     try {         await client.connect();         await client.query('"'"'BEGIN READ ONLY'"'"');         await client.query("SET LOCAL statement_timeout = '"'"'10s'"'"'");         await client.query("SET LOCAL lock_timeout = '"'"'3s'"'"'");         const id = (await client.query(`SELECT current_database() AS db,             (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS tls`)).rows[0];         if (id?.db !== '"'"'kidmais_staging_1z91'"'"' || id.tls !== true) throw Error('"'"'IDENTIDADE_BANCO_RECUSADA'"'"');         const dados = (await client.query(SQL)).rows;         if (dados.length > 1 || dados.some(r => r.banco !== '"'"'kidmais_staging_1z91'"'"')) throw Error('"'"'RESULTADO_AMBIGUO'"'"');         return { modo: '"'"'IDENTIDADE_SOMENTE_LEITURA'"'"', bancoConsultado: true, isencaoConcedida: false,             provedoresChamados: false, empresasEncontradas: dados.length, dados };     } finally {         await client.query('"'"'ROLLBACK'"'"').catch(() => {});         await client.end();     } }   diagnosticar(process.env,["--consultar-staging"]).then(r=>console.log(JSON.stringify(r))).catch(()=>{console.error("DIAGNOSTICO_NAO_CONCLUIDO_SEM_ESCRITA");process.exitCode=1;});'
+diff --git a/docs/evidencias/kidmais-identidade-production-comando-20261009.txt b/docs/evidencias/kidmais-identidade-production-comando-20261009.txt
+new file mode 100644
+index 0000000..695ca81
+--- /dev/null
++++ b/docs/evidencias/kidmais-identidade-production-comando-20261009.txt
+@@ -0,0 +1 @@
++node -e 'const {Client}=require("pg"); async function main(){ const e=process.env; if(e.RENDER!=="true"||e.RENDER_SERVICE_ID!=="srv-dak77m2d0e5s73b8rkkg"||e.KIDMAIS_DEPLOY_ENV!=="production") throw Error("ALVO_RECUSADO"); const u=new URL(e.DATABASE_URL); if(!["postgres:","postgresql:"].includes(u.protocol)||u.hostname!=="dpg-dak750gae00c73fudmg0-a"||u.pathname!=="/kidmais_production"||(u.port&&u.port!=="5432")||e.DATABASE_SSL!=="true") throw Error("CONEXAO_RECUSADA"); for(const k of u.searchParams.keys()) if(/^ssl|^uselibpqcompat$/i.test(k)) throw Error("PARAMETRO_TLS_RECUSADO"); const c=new Client({connectionString:u.toString(),ssl:{rejectUnauthorized:e.DATABASE_SSL_REJECT_UNAUTHORIZED!=="false",minVersion:"TLSv1.2"},connectionTimeoutMillis:5000,application_name:"kidmais-identidade-production-readonly"}); c.on("error",()=>{}); try{ await c.connect(); await c.query("BEGIN READ ONLY"); await c.query("SET LOCAL statement_timeout = '"'"'10s'"'"'"); await c.query("SET LOCAL lock_timeout = '"'"'3s'"'"'"); const id=(await c.query("SELECT current_database() AS db,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls")).rows[0]; if(id?.db!=="kidmais_production"||id.tls!==true) throw Error("IDENTIDADE_RECUSADA"); const schema=(await c.query("SELECT to_regclass('"'"'public.plataforma_empresas_cadastro'"'"') IS NOT NULL AS cadastro")).rows[0]; if(!schema?.cadastro) throw Error("CADASTRO_NAO_INSTALADO"); const dados=(await c.query("-- PREPARADO, NÃO EXECUTADO. Exige aprovação explícita de leitura em produção.\n-- Somente kidmais_production, recurso Render identificado como kidmais-production.\n-- Não depende de instalação dos novos contratos/isenções 074/075.\nSELECT current_database() AS banco, e.id AS empresa_id, e.nome, e.status,\n    (SELECT u.id FROM public.memberships m\n        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id\n        WHERE m.empresa_id = e.id AND m.status = '"'"'ATIVA'"'"'\n          AND m.papel = '"'"'REPRESENTANTE_AUTORIZADO'"'"' AND u.ativo\n          AND u.email = '"'"'felipemenegaz@gmail.com'"'"' LIMIT 1) AS felipe_gestao_id\nFROM public.empresas e\nJOIN public.plataforma_empresas_cadastro c ON c.empresa_id = e.id\nWHERE c.documento_fiscal = '"'"'20119900000160'"'"'\n  AND current_database() = '"'"'kidmais_production'"'"';\n")).rows; if(dados.length>1||dados.some(r=>r.banco!=="kidmais_production")) throw Error("IDENTIDADE_AMBIGUA"); console.log(JSON.stringify({modo:"IDENTIDADE_PRODUCTION_SOMENTE_LEITURA",bancoConsultado:true,empresasEncontradas:dados.length,dados,isencaoConcedida:false,cobrancasAlteradas:0})); }finally{ await c.query("ROLLBACK").catch(()=>{}); await c.end(); }} main().catch(()=>{console.error("IDENTIFICACAO_NAO_CONCLUIDA_SEM_ESCRITA");process.exitCode=1;});'
+diff --git a/docs/evidencias/kidmais-identidade-production-resultado-20261009.json b/docs/evidencias/kidmais-identidade-production-resultado-20261009.json
+new file mode 100644
+index 0000000..481c64e
+--- /dev/null
++++ b/docs/evidencias/kidmais-identidade-production-resultado-20261009.json
+@@ -0,0 +1,18 @@
++{
++  "banco": "kidmais_production",
++  "recursoPostgres": "dpg-dak750gae00c73fudmg0-a",
++  "servicoWeb": "srv-dak77m2d0e5s73b8rkkg",
++  "tentativaMcp": "CONEXAO_EXTERNA_BLOQUEADA_ANTES_DE_EXECUTAR_SQL",
++  "alternativaAutorizada": "SHELL_WEB_UNICA_SESSAO_ATE_5_MINUTOS",
++  "modo": "IDENTIDADE_PRODUCTION_SOMENTE_LEITURA",
++  "bancoConsultado": true,
++  "tlsAtivoConferido": true,
++  "tabelaCadastroPresente": true,
++  "empresasEncontradasNoCadastroPeloDocumento": 0,
++  "isencaoConcedida": false,
++  "cobrancasAlteradas": 0,
++  "testesDeFuncionalidadeEmProducao": false,
++  "abaShellFechada": true,
++  "deploysExecutados": 0,
++  "redeOuCredenciaisAlteradas": false
++}
+diff --git a/docs/evidencias/kidmais-identidade-production-resultado-20261009.png b/docs/evidencias/kidmais-identidade-production-resultado-20261009.png
+new file mode 100644
+index 0000000..8f176b3
+Binary files /dev/null and b/docs/evidencias/kidmais-identidade-production-resultado-20261009.png differ
+diff --git a/docs/evidencias/kidmais-perfil-production-comando-20261009.txt b/docs/evidencias/kidmais-perfil-production-comando-20261009.txt
+new file mode 100644
+index 0000000..1307671
+--- /dev/null
++++ b/docs/evidencias/kidmais-perfil-production-comando-20261009.txt
+@@ -0,0 +1 @@
++node -e 'const {Client}=require("pg"); async function main(){ const e=process.env; if(e.RENDER!=="true"||e.RENDER_SERVICE_ID!=="srv-dak77m2d0e5s73b8rkkg"||e.KIDMAIS_DEPLOY_ENV!=="production") throw Error("ALVO_RECUSADO"); const u=new URL(e.DATABASE_URL); if(!["postgres:","postgresql:"].includes(u.protocol)||u.hostname!=="dpg-dak750gae00c73fudmg0-a"||u.pathname!=="/kidmais_production"||(u.port&&u.port!=="5432")||e.DATABASE_SSL!=="true") throw Error("CONEXAO_RECUSADA"); for(const k of u.searchParams.keys()) if(/^ssl|^uselibpqcompat$/i.test(k)) throw Error("PARAMETRO_TLS_RECUSADO"); const c=new Client({connectionString:u.toString(),ssl:{rejectUnauthorized:e.DATABASE_SSL_REJECT_UNAUTHORIZED!=="false",minVersion:"TLSv1.2"},connectionTimeoutMillis:5000,application_name:"kidmais-identidade-production-readonly"}); c.on("error",()=>{}); try{ await c.connect(); await c.query("BEGIN READ ONLY"); await c.query("SET LOCAL statement_timeout = '"'"'10s'"'"'"); await c.query("SET LOCAL lock_timeout = '"'"'3s'"'"'"); const id=(await c.query("SELECT current_database() AS db,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls")).rows[0]; if(id?.db!=="kidmais_production"||id.tls!==true) throw Error("IDENTIDADE_RECUSADA"); const schema=(await c.query("SELECT to_regclass('"'"'public.perfil_empresas'"'"') IS NOT NULL AS cadastro")).rows[0]; if(!schema?.cadastro) throw Error("CADASTRO_NAO_INSTALADO"); const dados=(await c.query("-- PREPARADO. Fonte confirmada por Felipe: Configurações > Perfil da empresa.\n-- Leitura administrativa, somente kidmais_production. Não concede isenção.\n-- A associação repete a regra EMPRESA_SAAS_DO_PERFIL da aplicação;\n-- candidato ambíguo nunca é apresentado como identidade confirmada.\nSELECT current_database() AS banco, p.id AS perfil_id, p.codigo AS perfil_codigo,\n    p.nome_comercial, e.candidatos,\n    CASE WHEN e.candidatos = 1 THEN e.id END AS empresa_id,\n    CASE WHEN e.candidatos = 1 THEN e.status END AS empresa_status,\n    CASE WHEN e.candidatos = 1 THEN (\n        SELECT u.id FROM public.memberships m\n        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id\n        WHERE m.empresa_id = e.id AND m.status = '"'"'ATIVA'"'"'\n          AND m.papel = '"'"'REPRESENTANTE_AUTORIZADO'"'"' AND u.ativo\n          AND u.email = '"'"'felipemenegaz@gmail.com'"'"' LIMIT 1\n    ) END AS felipe_gestao_id\nFROM public.perfil_empresas p\nLEFT JOIN LATERAL (\n    SELECT id, status, count(*) OVER () AS candidatos FROM public.empresas\n    WHERE id = p.id OR codigo = lower(p.codigo) OR (\n        (SELECT count(*) FROM public.empresas) = 1 AND\n        (SELECT count(*) FROM public.perfil_empresas) = 1\n    ) OR (\n        codigo = '"'"'kidmais'"'"'\n        AND NOT EXISTS (SELECT 1 FROM public.empresas x WHERE x.id = p.id OR x.codigo = lower(p.codigo))\n        AND (SELECT count(*) FROM public.perfil_empresas q\n            WHERE NOT EXISTS (SELECT 1 FROM public.empresas y WHERE y.id = q.id OR y.codigo = lower(q.codigo))) = 1\n    )\n) e ON true\nWHERE regexp_replace(coalesce(p.cnpj, '"'"''"'"'), '"'"'[^0-9]'"'"', '"'"''"'"', '"'"'g'"'"') = '"'"'20119900000160'"'"'\n  AND current_database() = '"'"'kidmais_production'"'"';\n")).rows; if(dados.length>1||dados.some(r=>r.banco!=="kidmais_production"||r.candidatos!=="1"&&r.candidatos!==1||!r.empresa_id)) throw Error("IDENTIDADE_AMBIGUA"); console.log(JSON.stringify({modo:"IDENTIDADE_PERFIL_PRODUCTION_SOMENTE_LEITURA",bancoConsultado:true,empresasEncontradas:dados.length,dados,isencaoConcedida:false,cobrancasAlteradas:0})); }finally{ await c.query("ROLLBACK").catch(()=>{}); await c.end(); }} main().catch(()=>{console.error("IDENTIFICACAO_NAO_CONCLUIDA_SEM_ESCRITA");process.exitCode=1;});'
+diff --git a/docs/evidencias/kidmais-perfil-production-resultado-20261009.json b/docs/evidencias/kidmais-perfil-production-resultado-20261009.json
+new file mode 100644
+index 0000000..c23cf75
+--- /dev/null
++++ b/docs/evidencias/kidmais-perfil-production-resultado-20261009.json
+@@ -0,0 +1,18 @@
++{
++  "banco": "kidmais_production",
++  "recursoPostgres": "dpg-dak750gae00c73fudmg0-a",
++  "servicoWeb": "srv-dak77m2d0e5s73b8rkkg",
++  "fonteConfirmadaPorFelipe": "CONFIGURACOES_PERFIL_DA_EMPRESA",
++  "fonteSql": "perfil_empresas.cnpj",
++  "modo": "IDENTIDADE_PERFIL_PRODUCTION_SOMENTE_LEITURA",
++  "bancoConsultado": true,
++  "tlsAtivoConferido": true,
++  "empresasEncontradasPeloDocumentoNoPerfilAplicado": 0,
++  "isencaoConcedida": false,
++  "cobrancasAlteradas": 0,
++  "testesDeFuncionalidadeEmProducao": false,
++  "abaShellFechada": true,
++  "deploysExecutados": 0,
++  "redeOuCredenciaisAlteradas": false,
++  "pendencia": "CONFIRMAR_DOCUMENTO_EXIBIDO_E_SE_APLICADO_OU_RASCUNHO"
++}
+diff --git a/docs/evidencias/kidmais-perfil-production-resultado-20261009.png b/docs/evidencias/kidmais-perfil-production-resultado-20261009.png
+new file mode 100644
+index 0000000..3baaf98
+Binary files /dev/null and b/docs/evidencias/kidmais-perfil-production-resultado-20261009.png differ
+diff --git a/docs/evidencias/kidmais-rascunho-production-comando-20261010.txt b/docs/evidencias/kidmais-rascunho-production-comando-20261010.txt
+new file mode 100644
+index 0000000..3ac7937
+--- /dev/null
++++ b/docs/evidencias/kidmais-rascunho-production-comando-20261010.txt
+@@ -0,0 +1 @@
++node -e 'const {Client}=require("pg"); async function main(){ const e=process.env; if(e.RENDER!=="true"||e.RENDER_SERVICE_ID!=="srv-dak77m2d0e5s73b8rkkg"||e.KIDMAIS_DEPLOY_ENV!=="production") throw Error("ALVO_RECUSADO"); const u=new URL(e.DATABASE_URL); if(!["postgres:","postgresql:"].includes(u.protocol)||u.hostname!=="dpg-dak750gae00c73fudmg0-a"||u.pathname!=="/kidmais_production"||(u.port&&u.port!=="5432")||e.DATABASE_SSL!=="true") throw Error("CONEXAO_RECUSADA"); for(const k of u.searchParams.keys()) if(/^ssl|^uselibpqcompat$/i.test(k)) throw Error("PARAMETRO_TLS_RECUSADO"); const c=new Client({connectionString:u.toString(),ssl:{rejectUnauthorized:e.DATABASE_SSL_REJECT_UNAUTHORIZED!=="false",minVersion:"TLSv1.2"},connectionTimeoutMillis:5000,application_name:"kidmais-identidade-production-readonly"}); c.on("error",()=>{}); try{ await c.connect(); await c.query("BEGIN READ ONLY"); await c.query("SET LOCAL statement_timeout = '"'"'10s'"'"'"); await c.query("SET LOCAL lock_timeout = '"'"'3s'"'"'"); const id=(await c.query("SELECT current_database() AS db,(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls")).rows[0]; if(id?.db!=="kidmais_production"||id.tls!==true) throw Error("IDENTIDADE_RECUSADA"); const schema=(await c.query("SELECT to_regclass('"'"'public.perfil_empresas'"'"') IS NOT NULL AND to_regclass('"'"'public.perfil_empresa_revisoes'"'"') IS NOT NULL AS cadastro")).rows[0]; if(!schema?.cadastro) throw Error("CADASTRO_NAO_INSTALADO"); const dados=(await c.query("-- PREPARADO, NÃO EXECUTADO. Somente leitura administrativa em kidmais_production.\n-- Só o rascunho atual do CNPJ confirmado. Não percorre histórico ou nomes semelhantes.\n-- Salvar rascunho não concede isenção nem confirma titularidade fiscal.\nSELECT current_database() AS banco, p.id AS perfil_id, p.codigo AS perfil_codigo,\n    r.numero AS revisao_numero, r.edicao AS revisao_edicao,\n    r.conteudo->>'"'"'nomeComercial'"'"' AS nome_comercial_rascunho,\n    regexp_replace(coalesce(p.cnpj, '"'"''"'"'), '"'"'[^0-9]'"'"', '"'"''"'"', '"'"'g'"'"') = '"'"'20119900000160'"'"' AS cnpj_aplicado_confere,\n    e.candidatos,\n    CASE WHEN e.candidatos = 1 THEN e.id END AS empresa_id,\n    CASE WHEN e.candidatos = 1 THEN e.status END AS empresa_status,\n    CASE WHEN e.candidatos = 1 THEN (\n        SELECT u.id FROM public.memberships m\n        JOIN public.usuarios_administrativos u ON u.id = m.usuario_id\n        WHERE m.empresa_id = e.id AND m.status = '"'"'ATIVA'"'"'\n          AND m.papel = '"'"'REPRESENTANTE_AUTORIZADO'"'"' AND u.ativo\n          AND u.email = '"'"'felipemenegaz@gmail.com'"'"' LIMIT 1\n    ) END AS felipe_gestao_id\nFROM public.perfil_empresa_revisoes r\nJOIN public.perfil_empresas p ON p.id = r.empresa_id\nLEFT JOIN LATERAL (\n    SELECT id, status, count(*) OVER () AS candidatos FROM public.empresas\n    WHERE id = p.id OR codigo = lower(p.codigo) OR (\n        (SELECT count(*) FROM public.empresas) = 1 AND\n        (SELECT count(*) FROM public.perfil_empresas) = 1\n    ) OR (\n        codigo = '"'"'kidmais'"'"'\n        AND NOT EXISTS (SELECT 1 FROM public.empresas x WHERE x.id = p.id OR x.codigo = lower(p.codigo))\n        AND (SELECT count(*) FROM public.perfil_empresas q\n            WHERE NOT EXISTS (SELECT 1 FROM public.empresas y WHERE y.id = q.id OR y.codigo = lower(q.codigo))) = 1\n    )\n) e ON true\nWHERE r.estado = '"'"'RASCUNHO'"'"'\n  AND regexp_replace(coalesce(r.conteudo->>'"'"'cnpj'"'"', '"'"''"'"'), '"'"'[^0-9]'"'"', '"'"''"'"', '"'"'g'"'"') = '"'"'20119900000160'"'"'\n  AND current_database() = '"'"'kidmais_production'"'"';\n")).rows; if(dados.length>1||dados.some(r=>r.banco!=="kidmais_production"||r.candidatos!=="1"&&r.candidatos!==1||!r.empresa_id)) throw Error("IDENTIDADE_AMBIGUA"); console.log(JSON.stringify({modo:"IDENTIDADE_RASCUNHO_PRODUCTION_SOMENTE_LEITURA",bancoConsultado:true,empresasEncontradas:dados.length,dados,isencaoConcedida:false,cobrancasAlteradas:0})); }finally{ await c.query("ROLLBACK").catch(()=>{}); await c.end(); }} main().catch(()=>{console.error("IDENTIFICACAO_NAO_CONCLUIDA_SEM_ESCRITA");process.exitCode=1;});'
+diff --git a/docs/evidencias/kidmais-rascunho-production-resultado-20261010.json b/docs/evidencias/kidmais-rascunho-production-resultado-20261010.json
+new file mode 100644
+index 0000000..15a426f
+--- /dev/null
++++ b/docs/evidencias/kidmais-rascunho-production-resultado-20261010.json
+@@ -0,0 +1,17 @@
++{
++  "modo": "IDENTIDADE_RASCUNHO_PRODUCTION_SOMENTE_LEITURA",
++  "banco": "kidmais_production",
++  "recursoPostgres": "dpg-dak750gae00c73fudmg0-a",
++  "servicoWeb": "srv-dak77m2d0e5s73b8rkkg",
++  "bancoConsultado": true,
++  "tlsAtivoConferido": true,
++  "empresasEncontradas": 0,
++  "dados": [],
++  "isencaoConcedida": false,
++  "cobrancasAlteradas": 0,
++  "testesDeFuncionalidadeEmProducao": false,
++  "abaShellFechada": true,
++  "deploysExecutados": 0,
++  "redeOuCredenciaisAlteradas": false,
++  "pendencia": "CONFIRMAR_URL_DA_TELA_DO_CNPJ"
++}
+diff --git a/docs/evidencias/kidmais-rascunho-production-resultado-20261010.png b/docs/evidencias/kidmais-rascunho-production-resultado-20261010.png
+new file mode 100644
+index 0000000..dc6918c
+Binary files /dev/null and b/docs/evidencias/kidmais-rascunho-production-resultado-20261010.png differ
+diff --git a/lib/whatsapp/atendimento/core.ts b/lib/whatsapp/atendimento/core.ts
+index 80cbb5b..622418d 100644
+--- a/lib/whatsapp/atendimento/core.ts
++++ b/lib/whatsapp/atendimento/core.ts
+@@ -111,6 +111,12 @@ export function comandoDireto(texto: string): Interpretacao | null {
+ export function pausaPedidaNaRecepcao(texto: string | null | undefined) {
+   return !!texto && pedidoDeParar(texto)?.tipo === 'AMBIGUO';
+ }
++/**
++ * Origem da marca de pausa (`contexto.semAutomatico.origem`), para rastreabilidade — toda marca gravada leva uma:
++ * RECEPCAO (pedido reconhecido pelas regras na recepção), FILA (barreira do worker para entrada já enfileirada), WALLE
++ * (silêncio do Wall-e: regras ou modelo revalidado), ENTRADA_VENCIDA e AUTOMACAO_DESLIGADA (encaminhamento sem resposta).
++ */
++export type OrigemMarcaPausa = 'RECEPCAO' | 'FILA' | 'WALLE' | 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+ export function semAutomatico(conversa: { contexto?: Record<string, unknown> } | null | undefined) {
+   const m = (conversa?.contexto as { semAutomatico?: unknown } | undefined)?.semAutomatico;
+   return !!m && typeof m === 'object';
+@@ -120,10 +126,10 @@ export function semAutomatico(conversa: { contexto?: Record<string, unknown> } |
+  * recepção ou no processador): motivo SEM_RESPOSTA_AUTOMATICA (antes dele PARAR_A_CONFIRMAR, se o texto pediu pausa).
+  * Só os campos simples da memória do Wall-e (sem catálogos); o resumo da tela completa o resto. Sem o texto do cliente.
+  */
+-export function passagemSemRespostaAutomatica(contexto: unknown, em: string, pausa: boolean): Passagem {
++export function passagemSemRespostaAutomatica(contexto: unknown, em: string, pausa: boolean, motivo: 'SEM_RESPOSTA_AUTOMATICA' | 'LIMITE_DIARIO' = 'SEM_RESPOSTA_AUTOMATICA'): Passagem {
+   const c = (contexto && typeof contexto === 'object' ? contexto : {}) as Record<string, unknown>;
+   const texto = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : null);
+-  const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', 'SEM_RESPOSTA_AUTOMATICA'] : ['SEM_RESPOSTA_AUTOMATICA'];
++  const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', motivo] : [motivo];
+   return { motivo: motivos[0], motivos, em, enviados: [], pendentes: [], ultimaMensagem: '',
+     coletado: { data: texto(c.data, 10), turno: null, convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null, pacote: null, unidade: null, tema: texto(c.tema, 60) } };
+ }
+diff --git a/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts b/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+new file mode 100644
+index 0000000..5e726c2
+--- /dev/null
++++ b/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+@@ -0,0 +1,177 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
++import { carregarAtendimento, cod } from "./harness-postgres.ts";
++import type { ConteudoSaida } from "./transporte.ts";
++import type { PortaWallE } from "./worker.ts";
++import { comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
++import { pedidoDeParar } from "./opt-out.ts";
++
++/**
++ * M1 (revisão da correção P1): com o limite diário de respostas ESGOTADO, a mensagem vai para a equipe em SILÊNCIO — sem
++ * modelo, sem Wall-e e sem o texto fixo de encaminhamento — e o resumo diz LIMITE_DIARIO: o silêncio não é apresentado
++ * como reconhecimento de pausa. Marcas e memória já gravadas ficam como estão; toda marca registra a origem (B5).
++ * Worker e recepção REAIS no PostgreSQL descartável (modelo "atual" + 060/076/077/078), só pelo check:v1:postgres, com
++ * opt-in. Contatos e dados sintéticos; transporte simulado (nenhuma rede). A porta do Wall-e simula o modelo para a
++ * paráfrase do W22 (pausa que as regras não reconhecem) e responde as demais mensagens com texto sintético e memória.
++ *
++ *  S1 limite esgotado + paráfrase do W22: nada sai, nada é chamado, LIMITE_DIARIO, nenhuma marca de pausa inventada;
++ *  S2 sem limite + paráfrase do W22: o Wall-e (modelo simulado) reconhece a pausa — marca com origem WALLE;
++ *  S3 limite esgotado + pausa determinística: a recepção captura — marca com origem RECEPCAO, nada sai;
++ *  S4 limite esgotado + mensagem comum: silêncio LIMITE_DIARIO; a memória do Wall-e é preservada; sem marca;
++ *  S5 limite esgotado + PARAR inequívoco: bloqueio definitivo, nada sai;
++ *  S6 marca já existente (S2) persiste com mensagens novas, encerramento e reabertura; a equipe continua respondendo;
++ *  S7 pausa já enfileirada (recepção anterior à correção) com o limite esgotado: barreira do worker, marca com origem FILA.
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const MIGRATIONS = [
++  ["database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql"],
++  ["database/migrations/20261009_076_whatsapp_mensagens_prontas.sql", "database/checks/20261009_076_postcheck.sql"],
++  ["database/migrations/20261009_077_whatsapp_prontas_midia.sql", "database/checks/20261009_077_postcheck.sql"],
++  ["database/migrations/20261009_078_wall_e_atendimento.sql", "database/checks/20261009_078_postcheck.sql"],
++].map(([up, post]) => [ler(up), ler(post)]);
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++const PARAFRASE_W22 = "dá uma segurada nas mensagens por uns tempos, depois eu volto a falar com vcs";
++const PAUSA = "por enquanto não precisa me mandar mais nada, depois eu chamo vocês";
++const PARAR = "não quero receber mais nada de vocês";
++const MEMORIA = { tema: "Frozen", convidados: 50 };
++
++test("limite diário esgotado: equipe em silêncio, sem modelo nem texto fixo, sem inventar pausa; marcas preservadas e com origem", { timeout: 300_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  assert.equal(pedidoDeParar(PARAFRASE_W22), null, "W22: as regras não reconhecem a paráfrase");
++  assert.ok(!pausaPedidaNaRecepcao(PARAFRASE_W22));
++  assert.ok(pausaPedidaNaRecepcao(PAUSA), "pausa determinística");
++  assert.equal(comandoDireto(PARAR)?.intencao, "PARAR", "PARAR inequívoco");
++  const c = await conectarDescartavel();
++  const q = (sql: string, v: unknown[] = []) => c.query(sql, v);
++  try {
++    for (const [up, post] of MIGRATIONS) { await q(up); await q(post); }
++    const id = async (sql: string, v: unknown[]) => (await q(sql, v)).rows[0].id as string;
++    const A = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Buffet sintético (limite em silêncio)', 'PROVISIONAMENTO') RETURNING id`, [cod("ls")]);
++    await q(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [A]);
++    const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness limite', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++    const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [A, u]);
++    await q(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++    const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
++    const { servico, worker } = carregarAtendimento(A);
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 1 }, wallE: { ativo: true } });
++
++    const chamadas = { wallE: 0, modeloLeuPausa: 0, faseB: 0 };
++    const porta: PortaWallE = { async responder(e) {
++      chamadas.wallE++;
++      if (e.texto === PARAFRASE_W22) {
++        // Simula o modelo reconhecendo a pausa (W22): o resolvedor devolve silêncio com o resumo de pausa.
++        chamadas.modeloLeuPausa++;
++        return { saidas: [], contexto: { ...MEMORIA } as never, silencio: true,
++          passagem: { motivo: "PARAR_A_CONFIRMAR", motivos: ["PARAR_A_CONFIRMAR"], em: e.agora, coletado: { data: null, turno: null, convidados: 50, pacote: null, unidade: null, tema: "Frozen" }, enviados: [], pendentes: [], ultimaMensagem: e.texto } };
++      }
++      return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: { ...MEMORIA } as never, passagem: null };
++    } };
++    const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
++    const deps = { interpretar: async () => { chamadas.faseB++; return { intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }; },
++      enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); }, wallE: porta };
++    const receber = (contato: string, texto: string) => servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto, timestamp: Date.now(), nomePerfil: null });
++    const processar = () => worker.processarLote(deps, { maxTarefas: 20 });
++    const conversa = async (contato: string) => (await q("SELECT * FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A, contato])).rows[0];
++    const textos = (contato: string) => envios.filter((x) => x.contato === contato).map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : x.conteudo.tipo));
++    const saidasAutomaticas = async (contato: string) => Number((await q(`SELECT count(*)::int AS n FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
++      WHERE cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'SAIDA' AND m.autor_usuario_id IS NULL`, [A, contato])).rows[0].n);
++    const esgotar = async (contato: string) => {
++      await receber(contato, "quanto custa a festa?");
++      await processar();
++      assert.deepEqual(textos(contato), ["Resposta sintética do Wall-e"], `limite de 1 resposta esgotado para ${contato}`);
++    };
++    const silencioPorLimite = async (rotulo: string, contato: string) => {
++      const cv = await conversa(contato);
++      assert.equal(await saidasAutomaticas(contato), 1, `${rotulo}: nenhuma saída automática nova (nem o texto fixo)`);
++      assert.deepEqual(textos(contato), ["Resposta sintética do Wall-e"], `${rotulo}: nada enviado depois do limite`);
++      assert.equal(cv.estado, "AGUARDANDO_HUMANO", `${rotulo}: com a equipe`);
++      assert.deepEqual(cv.passagem?.motivos, ["LIMITE_DIARIO"], `${rotulo}: o resumo diz limite diário, não pausa`);
++      return cv;
++    };
++
++    // S1 — limite esgotado + paráfrase do W22.
++    const s1 = "5561900004001";
++    await esgotar(s1);
++    const antesS1 = { ...chamadas };
++    await receber(s1, PARAFRASE_W22);
++    await processar();
++    const cv1 = await silencioPorLimite("S1", s1);
++    assert.deepEqual(chamadas, antesS1, "S1: nem Wall-e, nem modelo, nem fase B");
++    assert.equal(cv1.contexto?.semAutomatico ?? null, null, "S1: nenhuma marca de pausa — a paráfrase não foi classificada");
++    assert.deepEqual([cv1.contexto?.tema, cv1.contexto?.convidados], ["Frozen", 50], "S1: memória preservada");
++
++    // S2 — sem limite + paráfrase do W22: o Wall-e reconhece (modelo simulado); marca com origem WALLE.
++    const s2 = "5561900004002";
++    await receber(s2, PARAFRASE_W22);
++    await processar();
++    const cv2 = await conversa(s2);
++    assert.equal(chamadas.modeloLeuPausa, 1, "S2: o modelo leu a pausa");
++    assert.equal(await saidasAutomaticas(s2), 0, "S2: silêncio");
++    assert.deepEqual([cv2.estado, cv2.passagem?.motivo, cv2.contexto?.semAutomatico?.motivo, cv2.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "PARAR_A_CONFIRMAR", "PARAR_A_CONFIRMAR", "WALLE"], "S2: marca com origem WALLE");
++
++    // S3 — limite esgotado + pausa determinística: a recepção captura (origem RECEPCAO).
++    const s3 = "5561900004003";
++    await esgotar(s3);
++    await receber(s3, PAUSA);
++    await processar();
++    const cv3 = await conversa(s3);
++    assert.equal(await saidasAutomaticas(s3), 1, "S3: nada novo sai");
++    assert.deepEqual([cv3.estado, cv3.passagem?.motivo, cv3.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "PARAR_A_CONFIRMAR", "RECEPCAO"], "S3: pausa reconhecida, origem RECEPCAO");
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv3.id, versao: Number(cv3.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "S3: retomada recusada");
++
++    // S4 — limite esgotado + mensagem comum: silêncio LIMITE_DIARIO, memória preservada, sem marca.
++    const s4 = "5561900004004";
++    await esgotar(s4);
++    await receber(s4, "e qual o endereço de vocês?");
++    await processar();
++    const cv4 = await silencioPorLimite("S4", s4);
++    assert.equal(cv4.contexto?.semAutomatico ?? null, null, "S4: mensagem comum não vira pausa");
++    assert.deepEqual([cv4.contexto?.tema, cv4.contexto?.convidados], ["Frozen", 50], "S4: memória preservada");
++
++    // S5 — limite esgotado + PARAR inequívoco: bloqueio definitivo.
++    const s5 = "5561900004005";
++    await esgotar(s5);
++    await receber(s5, PARAR);
++    await processar();
++    const cv5 = await conversa(s5);
++    assert.deepEqual([cv5.nao_contatar, cv5.estado], [true, "ENCERRADA"], "S5: bloqueio definitivo");
++    assert.equal(await saidasAutomaticas(s5), 1, "S5: nada depois do PARAR");
++
++    // S6 — a marca já existente (S2) persiste: mensagem nova, encerramento e reabertura; a equipe responde.
++    await receber(s2, "oi?");
++    await processar();
++    let cv6 = await conversa(s2);
++    assert.equal(cv6.contexto?.semAutomatico?.origem, "WALLE", "S6: marca intacta após nova mensagem");
++    await servico.controlarAtendimento(sessao, { acao: "encerrar", conversaId: cv6.id, versao: Number(cv6.versao) });
++    await receber(s2, "voltei");
++    await processar();
++    cv6 = await conversa(s2);
++    assert.deepEqual([cv6.estado, cv6.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "WALLE"], "S6: reabertura com a marca intacta");
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv6.id, versao: Number(cv6.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/);
++    await servico.controlarAtendimento(sessao, { acao: "assumir", conversaId: cv6.id, versao: Number(cv6.versao) });
++    cv6 = await conversa(s2);
++    await servico.controlarAtendimento(sessao, { acao: "enviar", conversaId: cv6.id, versao: Number(cv6.versao), texto: "Oi! Equipe sintética." });
++    await processar();
++    assert.deepEqual(textos(s2), ["Oi! Equipe sintética."], "S6: a equipe responde");
++    assert.equal(await saidasAutomaticas(s2), 0, "S6: nada automático");
++
++    // S7 — pausa já enfileirada com o limite esgotado: barreira do worker, origem FILA.
++    const s7 = "5561900004007";
++    await esgotar(s7);
++    await receber(s7, "ok, entendi");
++    await q(`UPDATE whatsapp_atendimento_mensagens m SET texto = $3 FROM whatsapp_atendimento_conversas cv
++      WHERE cv.id = m.conversa_id AND cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'ENTRADA' AND m.estado = 'PENDENTE'`, [A, s7, PAUSA]);
++    await processar();
++    const cv7 = await conversa(s7);
++    assert.equal(await saidasAutomaticas(s7), 1, "S7: nada novo sai");
++    assert.deepEqual([cv7.passagem?.motivo, cv7.contexto?.semAutomatico?.origem], ["PARAR_A_CONFIRMAR", "FILA"], "S7: marca com origem FILA");
++    assert.equal(chamadas.faseB, 0, "fase B (modelo) nunca chamada");
++  } finally {
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/migration-060.postgres.test.ts b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+index 2fa4268..6bf252b 100644
+--- a/lib/whatsapp/atendimento/migration-060.postgres.test.ts
++++ b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+@@ -247,7 +247,12 @@ test("060: atendimento WhatsApp — isolamento, deduplicação, concorrência, t
+     assert.equal(chamadasModelo, 1, "a segunda entrada não chama o modelo");
+     const c90 = await conversa("5561900000090");
+     assert.equal(c90.estado, "AGUARDANDO_HUMANO");
+-    assert.equal((await mensagens(c90.id)).at(-1)?.texto, core.MENSAGEM_ENCAMINHAMENTO);
++    // M1 (diferença intencional): o encaminhamento por limite é em silêncio — antes a última mensagem era o texto fixo
++    // (MENSAGEM_ENCAMINHAMENTO); agora a segunda entrada fica PROCESSADA e a única saída é a resposta à primeira.
++    const m90 = await mensagens(c90.id);
++    assert.equal(m90.find((m) => m.texto === "E o horário?")?.estado, "PROCESSADA");
++    assert.deepEqual(m90.filter((m) => m.direcao === "SAIDA").map((m) => m.texto), ["Resposta aprovada sintética."], "só a resposta à primeira entrada");
++    assert.ok(!m90.some((m) => m.texto === core.MENSAGEM_ENCAMINHAMENTO), "nenhum texto fixo de encaminhamento");
+ 
+     // 8e. Entrada antiga que chega depois de a mais recente ter sido respondida (retry do provedor): vira histórico,
+     // sem modelo e sem segunda resposta.
+diff --git a/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts b/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+index 30dd16c..a3c51e0 100644
+--- a/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
++++ b/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+@@ -6,7 +6,7 @@ import type { DbExecutor } from "../../db/contracts.ts";
+ import { carregarAtendimento, cod, db } from "./harness-postgres.ts";
+ import type { ConteudoSaida } from "./transporte.ts";
+ import type { PortaWallE } from "./worker.ts";
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
++import { comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
+ import { pedidoDeParar } from "./opt-out.ts";
+ import { lerContexto } from "./walle/contexto.ts";
+ import { entenderPorRegras } from "./walle/entendimento.ts";
+@@ -23,7 +23,8 @@ import { resolverWallE } from "./walle/resolver.ts";
+  *     "Devolver ao Wall-e" recusado; mensagem posterior e reabertura não removem a pausa; atendimento humano continua;
+  *  L2 pausa sem limite (silêncio do Wall-e): o mesmo resultado;
+  *  L3 pausa com o Wall-e DESLIGADO (fase B) e L4 pausa com o Wall-e FALHANDO: os caminhos fixos não perdem a pausa;
+- *  L5 controle — mensagem comum com o limite esgotado: o texto fixo de encaminhamento sai uma vez, sem marca de pausa;
++ *  L5 controle — mensagem comum com o limite esgotado: equipe em silêncio (LIMITE_DIARIO; desde o M1, sem o texto fixo),
++ *     sem marca de pausa;
+  *  L6 controle — PARAR inequívoco (com o limite esgotado): bloqueio definitivo, nada sai;
+  *  L7 barreira do worker — pausa já enfileirada (recepção anterior à correção) com o limite esgotado: silêncio e marca.
+  */
+@@ -170,14 +171,16 @@ test("pausa reconhecida pelas regras vence o limite diário e os caminhos fixos;
+     await pausada("L7", l7);
+     assert.equal(chamadas.wallE, wallEAntesL7, "L7: sem Wall-e nem modelo");
+ 
+-    // L5 — controle: mensagem comum com o limite esgotado ⇒ o texto fixo sai uma vez, sem marca de pausa.
++    // L5 — controle: mensagem comum com o limite esgotado ⇒ equipe em silêncio, sem marca de pausa. Diferença intencional
++    // do M1: antes desta correção saía o texto fixo de encaminhamento (MENSAGEM_ENCAMINHAMENTO).
+     const l5 = "5561900003005";
+     await esgotar(l5);
+     await receber(l5, "e qual o endereço?");
+     await processar();
+-    assert.deepEqual(textos(l5), ["Resposta sintética do Wall-e", MENSAGEM_ENCAMINHAMENTO], "L5: encaminhamento fixo da mensagem comum");
++    assert.deepEqual(textos(l5), ["Resposta sintética do Wall-e"], "L5: nada sai depois do limite (nem o texto fixo)");
+     const cv5 = await conversa(l5);
+     assert.equal(cv5.estado, "AGUARDANDO_HUMANO"); assert.equal(cv5.contexto?.semAutomatico ?? null, null, "L5: mensagem comum não vira pausa");
++    assert.deepEqual(cv5.passagem?.motivos, ["LIMITE_DIARIO"], "L5: o resumo diz limite diário");
+ 
+     // L6 — controle: PARAR inequívoco com o limite esgotado ⇒ bloqueio definitivo, nada sai.
+     const l6 = "5561900003006";
+diff --git a/lib/whatsapp/atendimento/walle/tipos.ts b/lib/whatsapp/atendimento/walle/tipos.ts
+index 6ca6afb..a078763 100644
+--- a/lib/whatsapp/atendimento/walle/tipos.ts
++++ b/lib/whatsapp/atendimento/walle/tipos.ts
+@@ -163,7 +163,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
+ /** Uma mensagem a enviar: texto, ou anexo com legenda. */
+ export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
+ 
+-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO', 'SEM_RESPOSTA_AUTOMATICA'] as const;
++export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO', 'SEM_RESPOSTA_AUTOMATICA', 'LIMITE_DIARIO'] as const;
+ export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
+ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
+@@ -179,6 +179,7 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   PARAR_A_CONFIRMAR: 'Pedido para parar as mensagens, sem bloqueio definitivo (nada foi enviado; o Wall-e não responde mais esta conversa)',
+   BLOQUEADO_A_PEDIDO: 'Contato pediu para não receber mensagens: bloqueado, nada será enviado',
+   SEM_RESPOSTA_AUTOMATICA: 'Mensagem não respondida automaticamente (fila atrasada ou automação desligada): nada foi enviado ao cliente',
++  LIMITE_DIARIO: 'Limite diário de respostas automáticas atingido: nada foi enviado ao cliente e o pedido não foi classificado',
+ };
+ /**
+  * Frase de passagem ao CLIENTE (rodada 18): linguagem simples, sem motivo técnico ("instruções ao sistema",
+@@ -198,6 +199,7 @@ export const PASSAGEM_AO_CLIENTE: Record<MotivoPassagem, string> = {
+   PARAR_A_CONFIRMAR: 'Vou passar sua conversa para a equipe.',
+   BLOQUEADO_A_PEDIDO: 'Vou passar sua conversa para a equipe.',
+   SEM_RESPOSTA_AUTOMATICA: 'Vou passar sua conversa para a equipe.',
++  LIMITE_DIARIO: 'Vou passar sua conversa para a equipe.',
+ };
+ /** Resumo para a equipe na passagem (078: whatsapp_atendimento_conversas.passagem). */
+ export type Passagem = {
+diff --git a/lib/whatsapp/atendimento/worker.test.ts b/lib/whatsapp/atendimento/worker.test.ts
+index 2008b07..1030f5c 100644
+--- a/lib/whatsapp/atendimento/worker.test.ts
++++ b/lib/whatsapp/atendimento/worker.test.ts
+@@ -105,7 +105,9 @@ test('falha do modelo depois que um atendente assumiu não cria mensagem automá
+   assert.deepEqual(comandos.find(c=>c.sql.includes("WHERE id=$1 AND estado='PROCESSANDO'"))?.args,['m','CANCELADA']);
+   assert.equal(comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),false);
+ });
+-test('limite de respostas em 24 h encaminha à equipe sem chamar o modelo',async()=>{
++// M1 (diferença intencional): com o limite esgotado o encaminhamento é em SILÊNCIO — antes saía o texto fixo de
++// encaminhamento (MENSAGEM_ENCAMINHAMENTO); agora nenhuma saída é criada.
++test('limite de respostas em 24 h encaminha à equipe em silêncio, sem chamar o modelo nem criar o texto fixo',async()=>{
+   const entrada={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'Mais uma pergunta'};
+   let modelo=0; const comandos:{sql:string;args?:unknown[]}[]=[];
+   const worker=carregar(async(sql,args)=>{
+@@ -120,8 +122,9 @@ test('limite de respostas em 24 h encaminha à equipe sem chamar o modelo',async
+   assert.equal(modelo,0);
+   const contagem=comandos.find(c=>c.sql.includes('SELECT count(*) AS n'))!;
+   assert.match(contagem.sql,/direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp\(\)-interval '24 hours'/);
+-  assert.deepEqual(comandos.find(c=>c.sql.includes("WHERE id=$1 AND estado='PROCESSANDO'"))?.args,['m','PROCESSADA']);
+-  assert.equal(comandos.find(c=>c.sql.includes("'SAIDA',$5,'PENDENTE',$6"))?.args?.[4],core.MENSAGEM_ENCAMINHAMENTO);
++  assert.ok(comandos.some(c=>/SET estado='PROCESSADA' WHERE id=\$1 AND estado IN \('PENDENTE','PROCESSANDO'\)/.test(c.sql)&&c.args?.[0]==='m'),'entrada PROCESSADA');
++  assert.ok(comandos.some(c=>/SET estado='AGUARDANDO_HUMANO',versao=versao\+1/.test(c.sql)),'conversa à equipe');
++  assert.ok(!comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),'nenhuma saída criada (nem o texto fixo)');
+ });
+ test('ordem: a resposta considera a entrada mais recente pelo horário do evento, mesmo que tenha chegado antes',async()=>{
+   // "Oi" chegou por último (versão atual da conversa), mas o evento "Para 40 pessoas" é mais recente.
+diff --git a/lib/whatsapp/atendimento/worker.ts b/lib/whatsapp/atendimento/worker.ts
+index 3e937ce..611dfb6 100644
+--- a/lib/whatsapp/atendimento/worker.ts
++++ b/lib/whatsapp/atendimento/worker.ts
+@@ -1,6 +1,6 @@
+ import { withTransaction, db } from '../../db/postgres.ts';
+ import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
++import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
+ import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, tem078, type Conversa, type Mensagem } from './service.ts';
+ import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
+ import { urlPublicaArquivo } from './arquivos.ts';
+@@ -40,22 +40,28 @@ export const PRAZO_ENTRADA_MS = 15 * 60 * 1000;
+ export function entradaVencida(mensagem: Pick<Mensagem, 'direcao' | 'criada_em'>, agora = new Date()) {
+   return mensagem.direcao === 'ENTRADA' && agora.getTime() - new Date(mensagem.criada_em).getTime() > PRAZO_ENTRADA_MS;
+ }
+-/** Origem do encaminhamento sem resposta automática, gravada na marca de pausa (quando houver). */
+-export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+ /**
+- * Entrada que não terá resposta automática (vencida ou automação desligada): fica PROCESSADA, a conversa vai para a
+- * equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo SEM_RESPOSTA_AUTOMATICA, e
+- * NADA é enviado ao cliente (nem o texto fixo). Pedido de pausa no texto grava a mesma marca persistente da recepção
+- * (contexto.semAutomatico, PARAR_A_CONFIRMAR). Roda dentro da transação que já trava a mensagem e a conversa.
++ * Por que a entrada não terá resposta automática: vencida na fila, automação global desligada ou (M1) limite diário de
++ * respostas esgotado. As duas primeiras também viram a origem da marca de pausa quando o texto pede pausa.
++ */
++export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA' | 'LIMITE_DIARIO';
++/**
++ * Entrada que não terá resposta automática (vencida, automação desligada ou limite diário esgotado): fica PROCESSADA, a
++ * conversa vai para a equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo
++ * SEM_RESPOSTA_AUTOMATICA (ou LIMITE_DIARIO) e NADA é enviado ao cliente (nem o texto fixo). Marcas de pausa já gravadas
++ * na conversa são preservadas (o contexto só recebe acréscimos). Vencida ou desligada: pedido de pausa reconhecido pelas
++ * regras grava a marca persistente. Limite diário: nenhum pedido é classificado — o silêncio é só o limite, nunca uma
++ * pausa reconhecida. Roda dentro da transação que já trava a mensagem e a conversa.
+  */
+ async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada: Pick<Mensagem, 'id' | 'texto'> | null, origem: OrigemSemResposta) {
+   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+   if (entrada) await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado IN ('PENDENTE','PROCESSANDO')", [entrada.id]);
+   if (await tem078(tx)) {
+     const em = new Date().toISOString();
+-    const pausa = !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
+-    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa);
+-    const marca = pausa ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem } } : {};
++    const limite = origem === 'LIMITE_DIARIO';
++    const pausa = !limite && !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
++    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa, limite ? 'LIMITE_DIARIO' : 'SEM_RESPOSTA_AUTOMATICA');
++    const marca = pausa && !limite ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem: origem as OrigemMarcaPausa } } : {};
+     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=COALESCE(contexto,'{}'::jsonb)||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'",
+       [conversa.id, JSON.stringify(passagem), JSON.stringify(marca)]);
+   } else await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'", [conversa.id]);
+@@ -162,10 +168,15 @@ export async function processarAtendimento(deps: DependenciasWorker) {
+       // Correção da pausa (revisão da candidata final): pedido de PAUSA reconhecido pelas regras vem ANTES do limite diário
+       // e de qualquer caminho fixo (encaminhamento, fase B, falha do Wall-e). Nada é enviado — nem o texto fixo —, a conversa
+       // vai para a equipe com o resumo de pausa e a marca persistente; sem modelo nem Wall-e. A recepção já desvia esses
+-      // pedidos da fila; esta barreira cobre entradas enfileiradas antes da correção ou com a pausa numa entrada anterior.
+-      if (pausaPedidaNaRecepcao(atual)) return r078 ? await passarEmSilencio(mensagem, registroDaPausa(atual, new Date().toISOString(), conversa.contexto)) : await pausarSemMarca(mensagem);
++      // pedidos da fila; esta barreira cobre entradas já enfileiradas (por uma recepção anterior à correção) e examina só
++      // o texto da entrada MAIS RECENTE (`atual`): uma pausa numa entrada anterior, seguida de outra mensagem ainda na fila,
++      // não é vista aqui (depois da correção a recepção nunca enfileira a pausa).
++      if (pausaPedidaNaRecepcao(atual)) return r078 ? await passarEmSilencio(mensagem, registroDaPausa(atual, new Date().toISOString(), conversa.contexto), 'FILA') : await pausarSemMarca(mensagem);
+       const respondidas = Number((await db().query<{ n: string }>(`SELECT count(${r078 ? 'DISTINCT COALESCE(origem_grupo_id,id)' : '*'}) AS n FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp()-interval '24 hours'`, [conversa.id, empresa])).rows[0]?.n ?? 0);
+-      if (respondidas >= config.limites.respostasPor24h) return await encaminharSemModelo(mensagem, 'PROCESSADA');
++      // M1: limite diário esgotado ⇒ equipe em SILÊNCIO (sem modelo, sem Wall-e e sem o texto fixo de encaminhamento), para
++      // qualquer mensagem — inclusive uma paráfrase de pausa que só o modelo reconheceria: nada é classificado aqui, então o
++      // resumo diz LIMITE_DIARIO (nunca uma pausa) e as marcas já gravadas na conversa ficam como estão.
++      if (respondidas >= config.limites.respostasPor24h) return await encaminharPorLimite(mensagem);
+       // Wall-e: só com a 078, a porta montada e a configuração ligada. PARAR continua no caminho fixo (encerra e não contata).
+       if (deps.wallE && r078 && config.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto));
+       // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
+@@ -286,15 +297,32 @@ async function pausarSemMarca(mensagem: Mensagem) {
+   });
+   return 'PROCESSADA' as const;
+ }
++/**
++ * M1: limite diário de respostas esgotado. Revalida sob a trava da conversa (empresa, automação, configuração, versão) e
++ * encaminha em silêncio (encaminharSemResposta, LIMITE_DIARIO). Obsoleta: CANCELADA, como nos demais caminhos.
++ */
++async function encaminharPorLimite(mensagem: Mensagem) {
++  const empresa = empresaPiloto();
++  await withTransaction(async tx => {
++    const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
++    const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
++    if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !(await configuracao(tx, empresa))?.ativo) {
++      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return;
++    }
++    await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_DIARIO');
++  });
++  return 'ENCAMINHADA' as const;
++}
+ /** Pedido de parar AMBÍGUO: nada é enviado (nem o texto fixo de encaminhamento); a equipe recebe a conversa com o resumo,
+  *  sem o bloqueio definitivo, e decide. */
+-async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem) {
++async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: Extract<OrigemMarcaPausa, 'FILA' | 'WALLE'>) {
+   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+   await withTransaction(async tx => {
+     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
+     if (!atual || !mensagemAindaValida(mensagem, atual)) { await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return; }
+     // Rodada 22: pedido de parar sem bloqueio definitivo marca a conversa: nenhum envio automático depois (só a equipe).
+-    const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em } } : {};
++    // B5: a marca sempre registra a origem (FILA = barreira do worker; WALLE = silêncio do Wall-e).
++    const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em, origem } } : {};
+     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=contexto||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1", [atual.id, JSON.stringify(passagem), JSON.stringify(marca)]);
+     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
+     await cancelarSaidasNaFila(tx, atual.id, empresa, ambiente);
+@@ -350,7 +378,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
+   } catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
+   // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
+   if (resultado.parar) return await bloquearPorPedido(mensagem, resultado.passagem);
+-  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem);
++  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem, 'WALLE');
+   if (!resultado.saidas.length) return await encaminharSemModelo(mensagem, 'FALHOU');
+   await withTransaction(async tx => {
+     const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
+diff --git a/scripts/assinatura-isencao-staging-diagnostico.cjs b/scripts/assinatura-isencao-staging-diagnostico.cjs
+new file mode 100644
+index 0000000..3eda5df
+--- /dev/null
++++ b/scripts/assinatura-isencao-staging-diagnostico.cjs
+@@ -0,0 +1,46 @@
++/* eslint-disable @typescript-eslint/no-require-imports */
++// Leitura pontual autorizável. Não concede isenção nem chama provedores.
++const { validarAlvo, opcoesConexao } = require('./assinatura-reconciliar.cjs');
++const fs = require('node:fs');
++const path = require('node:path');
++const SQL = fs.readFileSync(path.join(__dirname, '../database/checks/20261009_kidmais_isencao_identidade_staging.sql'), 'utf8');
++
++function configuracao(env) {
++    if (env.RENDER !== 'true' || env.RENDER_SERVICE_ID !== 'crn-db493i142hec73ahmoe0'
++        || env.KIDMAIS_DEPLOY_ENV !== 'staging' || env.ASAAS_AMBIENTE !== 'sandbox') throw Error('ALVO_RECUSADO');
++    const alvo = validarAlvo(env);
++    if (alvo.database !== 'kidmais_staging_1z91' || alvo.host !== 'dpg-daidko3m8hqs73ce4jt0-a'
++        || alvo.port !== 5432) throw Error('BANCO_RECUSADO');
++    return opcoesConexao(alvo, env);
++}
++
++async function diagnosticar(env, argv = [], criarCliente) {
++    if (argv.length === 0) return { modo: 'PREPARADO_OFFLINE', bancoConsultado: false, isencaoConcedida: false };
++    if (argv.length !== 1 || argv[0] !== '--consultar-staging') throw Error('ARGUMENTO_RECUSADO');
++    const conexao = configuracao(env);
++    const factory = criarCliente ?? (opcoes => new (require('pg').Client)(opcoes));
++    const client = factory({ ...conexao, connectionTimeoutMillis: 10000,
++        application_name: 'kidmais-isencao-identidade-readonly' });
++    client.on('error', () => undefined);
++    try {
++        await client.connect();
++        await client.query('BEGIN READ ONLY');
++        await client.query("SET LOCAL statement_timeout = '10s'");
++        await client.query("SET LOCAL lock_timeout = '3s'");
++        const id = (await client.query(`SELECT current_database() AS db,
++            (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS tls`)).rows[0];
++        if (id?.db !== 'kidmais_staging_1z91' || id.tls !== true) throw Error('IDENTIDADE_BANCO_RECUSADA');
++        const dados = (await client.query(SQL)).rows;
++        if (dados.length > 1 || dados.some(r => r.banco !== 'kidmais_staging_1z91')) throw Error('RESULTADO_AMBIGUO');
++        return { modo: 'IDENTIDADE_SOMENTE_LEITURA', bancoConsultado: true, isencaoConcedida: false,
++            provedoresChamados: false, empresasEncontradas: dados.length, dados };
++    } finally {
++        await client.query('ROLLBACK').catch(() => {});
++        await client.end();
++    }
++}
++
++if (require.main === module) diagnosticar(process.env, process.argv.slice(2))
++    .then(r => console.log(JSON.stringify(r)))
++    .catch(() => { console.error('DIAGNOSTICO_NAO_CONCLUIDO_SEM_ESCRITA'); process.exitCode = 1; });
++module.exports = { diagnosticar, configuracao };
+diff --git a/scripts/assinatura-isencao-staging-diagnostico.test.cjs b/scripts/assinatura-isencao-staging-diagnostico.test.cjs
+new file mode 100644
+index 0000000..ecbb67d
+--- /dev/null
++++ b/scripts/assinatura-isencao-staging-diagnostico.test.cjs
+@@ -0,0 +1,40 @@
++/* eslint-disable @typescript-eslint/no-require-imports */
++const {test} = require('node:test');
++const assert = require('node:assert/strict');
++const {diagnosticar} = require('./assinatura-isencao-staging-diagnostico.cjs');
++const env = { RENDER:'true', RENDER_SERVICE_ID:'crn-db493i142hec73ahmoe0', KIDMAIS_DEPLOY_ENV:'staging',
++    ASAAS_AMBIENTE:'sandbox', KIDMAIS_RECONCILIAR_DATABASE_URL:'postgresql://fixture:sem-valor@dpg-daidko3m8hqs73ce4jt0-a/kidmais_staging_1z91',
++    KIDMAIS_RECONCILIAR_ALVO:'kidmais_staging_1z91@dpg-daidko3m8hqs73ce4jt0-a:5432' };
++function cliente(id = { db:'kidmais_staging_1z91',tls:true }, linhas = []) {
++    const comandos = []; let fechado = false;
++    return {comandos, fechado:()=>fechado, factory:()=>({on(){},async connect(){},async end(){fechado=true;},
++        async query(sql){comandos.push(sql);return {rows:sql.includes('pg_stat_ssl')?[id]:sql.startsWith('-- PREPARADO')?linhas:[]};}})};
++}
++test('padrão offline não abre conexão', async()=>{
++    assert.equal((await diagnosticar({},[],()=>{throw Error('Conexão proibida');})).bancoConsultado,false);
++});
++test('produção, outro serviço/banco ou argumento de escrita são recusados antes da conexão', async()=>{
++    const proibido=()=>{throw Error('Factory não deveria ser chamada');};
++    for(const patch of [{KIDMAIS_DEPLOY_ENV:'production'},{RENDER_SERVICE_ID:'srv-outro'},
++        {KIDMAIS_RECONCILIAR_ALVO:'outro@host:5432'},{ASAAS_AMBIENTE:'production'}])
++        await assert.rejects(diagnosticar({...env,...patch},['--consultar-staging'],proibido),/RECUSADO|Confirme o alvo/);
++    await assert.rejects(diagnosticar(env,['--aplicar'],proibido),/ARGUMENTO_RECUSADO/);
++});
++test('identidade ou TLS divergente impedem consulta de dados e encerram conexão', async()=>{
++    for(const id of [{db:'outro',tls:true},{db:'kidmais_staging_1z91',tls:false}]) {
++        const c=cliente(id);await assert.rejects(diagnosticar(env,['--consultar-staging'],c.factory),/IDENTIDADE_BANCO_RECUSADA/);
++        assert.ok(!c.comandos.some(sql=>sql.includes('20119900000160')));assert.equal(c.comandos.at(-1),'ROLLBACK');assert.ok(c.fechado());
++    }
++});
++test('consulta usa transação somente leitura, documento exato e retorna apenas o alvo', async()=>{
++    const row={banco:'kidmais_staging_1z91',empresa_id:'11111111-1111-4111-8111-111111111111'};
++    const c=cliente(undefined,[row]),r=await diagnosticar(env,['--consultar-staging'],c.factory);
++    assert.equal(c.comandos[0],'BEGIN READ ONLY');assert.equal(c.comandos.at(-1),'ROLLBACK');assert.ok(c.fechado());
++    assert.match(c.comandos.find(sql=>sql.includes('20119900000160')),/WHERE c.documento_fiscal = '20119900000160'/);
++    assert.equal(r.empresasEncontradas,1);assert.deepEqual(r.dados,[row]);assert.equal(r.isencaoConcedida,false);
++    assert.ok(!c.comandos.some(sql=>/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER)\b/i.test(sql)));
++});
++test('zero resultados fica explícito; múltiplos resultados não permitem concluir identidade', async()=>{
++    const c=cliente();assert.equal((await diagnosticar(env,['--consultar-staging'],c.factory)).empresasEncontradas,0);
++    const d=cliente(undefined,[{},{}]);await assert.rejects(diagnosticar(env,['--consultar-staging'],d.factory),/RESULTADO_AMBIGUO/);assert.ok(d.fechado());
++});
+diff --git a/scripts/regressao-v1-selecao.cjs b/scripts/regressao-v1-selecao.cjs
+index ea74c8d..badfcd4 100644
+--- a/scripts/regressao-v1-selecao.cjs
++++ b/scripts/regressao-v1-selecao.cjs
+@@ -120,6 +120,8 @@ const ESTADO_POSTGRES = {
+   "lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts": { descartavel: "atual" },
+   // Correção P1 (revisão da candidata final): pausa reconhecida pelas regras vence o limite diário e os caminhos fixos.
+   "lib/whatsapp/atendimento/pausa-limite.postgres.test.ts": { descartavel: "atual" },
++  // M1: limite diário esgotado ⇒ equipe em silêncio (sem modelo nem texto fixo, sem inventar pausa); origem das marcas.
++  "lib/whatsapp/atendimento/limite-silencio.postgres.test.ts": { descartavel: "atual" },
+ };
+ 
+ function estadoDaSuite(raiz, arquivo) {

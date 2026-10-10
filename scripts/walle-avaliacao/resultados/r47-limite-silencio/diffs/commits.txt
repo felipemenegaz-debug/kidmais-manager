@@ -1,0 +1,6 @@
+62497b15b67eb4b9380d3555dd9d87d9a25eeebc 2026-10-10T01:11:15-03:00 docs(whatsapp): PR integrada — M1 (limite em silêncio), limitação sem a 078 (B1), origem das marcas (B5) e staging local 6de4442
+6bcea07bef2643ee19016fa7ba0038b0cc691de6 2026-10-10T01:10:51-03:00 Merge do staging local (6de4442, refs/remotes/origin/staging sem fetch) na correção M1 (sem push)
+cdbad2ca91299a2b4008308852ffcd1d2bce66c9 2026-10-10T01:10:44-03:00 fix(atendimento): limite diário esgotado encaminha em silêncio, sem modelo nem texto fixo (M1); origem em toda marca de pausa (B5)
+6de4442eff037f5fd4bf52213404b3620afa75d7 2026-10-10T00:11:59-03:00 docs: record authorized production draft identity lookup
+aaec9a6eb881d6e9f1545cf58e51f661f39be795 2026-10-10T00:04:13-03:00 docs: map plan resource gaps and remaining validation criteria
+fecdf3db8364d71815bb5f35523d35d0c66dbf42 2026-10-09T23:54:57-03:00 test: verify renewal email delivery and prepare scoped company identity checks

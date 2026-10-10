@@ -1,0 +1,29 @@
+Leituras locais (sem fetch, sem ações remotas) — 2026-10-10T04:19:53Z
+
+refs/remotes/origin/staging (cópia local): 6de4442eff037f5fd4bf52213404b3620afa75d7
+  6de4442eff037f5fd4bf52213404b3620afa75d7 2026-10-10T00:11:59-03:00 docs: record authorized production draft identity lookup
+reflog da ref remota local:
+  6de4442 refs/remotes/origin/staging@{2026-10-10 00:16:55 -0300}: fetch -q origin staging: fast-forward
+  138910a refs/remotes/origin/staging@{2026-10-09 23:31:47 -0300}: fetch --no-tags origin staging: fast-forward
+  d6ae0a9 refs/remotes/origin/staging@{2026-10-09 23:01:38 -0300}: fetch -q origin staging production main: fast-forward
+merge-base(e66f727, staging local): 138910a8cc80a1d43a68e84f6c6e166a4f790f09
+staging local é ancestral de 62497b1: sim
+migrations novas trazidas pelo staging: 0
+
+Refs preservadas:
+  f3c78bb -> f3c78bb5ca86172c14ab48531ac94624738a5046
+  c2f7e47 -> c2f7e47f69cd43e6e5b0360afb6b07da42fe5efe
+  4ee88a0 -> 4ee88a08e3d1dc591d2d830f983f176ad578877a
+  aeedb19 -> aeedb197dd812fe7b69fcbe05dcd2e152e73e0a8
+  5b428a7 -> 5b428a74640a655aa5d98f035610d0bc560a297e
+  e66f727 -> e66f727de4768a510b61a59c19a19f06313969eb
+  a9e2d55 -> a9e2d55fa4134359ad9a69e0995426d9726e30b9
+  1f938d2 -> 1f938d273973fa02b8491f7b474b98b21789d7ea
+  whatsapp/walle-r47-pausa-limite-20261010 -> e66f727de4768a510b61a59c19a19f06313969eb
+  codex/walle-r47-pr-final -> 5b428a74640a655aa5d98f035610d0bc560a297e
+
+Branch: whatsapp/walle-r47-limite-silencio-20261010 (upstream: nenhum)
+HEAD: 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+árvore: []
+
+Observação: o staging remoto pode ter avançado além da cópia local; reler (git ls-remote / fetch autorizado) antes de qualquer push.

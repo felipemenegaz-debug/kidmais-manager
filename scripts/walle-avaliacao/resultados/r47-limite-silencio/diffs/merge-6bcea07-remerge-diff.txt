@@ -1,0 +1,10 @@
+commit 6bcea07bef2643ee19016fa7ba0038b0cc691de6
+Merge: cdbad2c 6de4442
+Author:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+AuthorDate: Sat Oct 10 01:10:51 2026 -0300
+Commit:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+CommitDate: Sat Oct 10 01:10:51 2026 -0300
+
+    Merge do staging local (6de4442, refs/remotes/origin/staging sem fetch) na correção M1 (sem push)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

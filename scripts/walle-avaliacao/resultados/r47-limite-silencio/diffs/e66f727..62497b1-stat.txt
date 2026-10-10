@@ -1,0 +1,35 @@
+ components/admin/assinatura-renovacao-ui.test.ts   |  78 +++++++++
+ .../20261009_kidmais_identidade_production.sql     |  13 ++
+ ...20261009_kidmais_isencao_identidade_staging.sql |  26 +++
+ ...261009_kidmais_perfil_identidade_production.sql |  30 ++++
+ ...1010_kidmais_rascunho_identidade_production.sql |  34 ++++
+ docs/AVISO_EMAIL_SHELL_STAGING_20261009.md         |  33 ++++
+ docs/CONCLUSAO_INTEGRACAO_20261009.md              |  80 ++++++++++
+ docs/KIDMAIS_RASCUNHO_IDENTIDADE_20261010.md       |  27 ++++
+ docs/MATRIZ_RECURSOS_PLANOS_20261010.md            |  57 +++++++
+ docs/PR_WALLE_R47_FINAL.md                         |  36 ++++-
+ ...iso-email-shell-staging-resultado-20261009.json |  17 ++
+ ...viso-email-shell-staging-resultado-20261009.png | Bin 0 -> 141090 bytes
+ ...ncao-staging-identidade-resultado-20261009.json |  20 +++
+ ...encao-staging-identidade-resultado-20261009.png | Bin 0 -> 137700 bytes
+ .../isencao-staging-shell-comando-20261009.txt     |   1 +
+ ...mais-identidade-production-comando-20261009.txt |   1 +
+ ...s-identidade-production-resultado-20261009.json |  18 +++
+ ...is-identidade-production-resultado-20261009.png | Bin 0 -> 149024 bytes
+ .../kidmais-perfil-production-comando-20261009.txt |   1 +
+ ...dmais-perfil-production-resultado-20261009.json |  18 +++
+ ...idmais-perfil-production-resultado-20261009.png | Bin 0 -> 143055 bytes
+ ...idmais-rascunho-production-comando-20261010.txt |   1 +
+ ...ais-rascunho-production-resultado-20261010.json |  17 ++
+ ...mais-rascunho-production-resultado-20261010.png | Bin 0 -> 148439 bytes
+ lib/whatsapp/atendimento/core.ts                   |  10 +-
+ .../atendimento/limite-silencio.postgres.test.ts   | 177 +++++++++++++++++++++
+ .../atendimento/migration-060.postgres.test.ts     |   7 +-
+ .../atendimento/pausa-limite.postgres.test.ts      |  11 +-
+ lib/whatsapp/atendimento/walle/tipos.ts            |   4 +-
+ lib/whatsapp/atendimento/worker.test.ts            |   9 +-
+ lib/whatsapp/atendimento/worker.ts                 |  60 +++++--
+ scripts/assinatura-isencao-staging-diagnostico.cjs |  46 ++++++
+ ...assinatura-isencao-staging-diagnostico.test.cjs |  40 +++++
+ scripts/regressao-v1-selecao.cjs                   |   2 +
+ 34 files changed, 844 insertions(+), 30 deletions(-)

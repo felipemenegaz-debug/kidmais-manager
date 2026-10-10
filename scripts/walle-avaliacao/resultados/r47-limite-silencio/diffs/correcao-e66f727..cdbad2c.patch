@@ -1,0 +1,455 @@
+diff --git a/lib/whatsapp/atendimento/core.ts b/lib/whatsapp/atendimento/core.ts
+index 80cbb5b..622418d 100644
+--- a/lib/whatsapp/atendimento/core.ts
++++ b/lib/whatsapp/atendimento/core.ts
+@@ -111,6 +111,12 @@ export function comandoDireto(texto: string): Interpretacao | null {
+ export function pausaPedidaNaRecepcao(texto: string | null | undefined) {
+   return !!texto && pedidoDeParar(texto)?.tipo === 'AMBIGUO';
+ }
++/**
++ * Origem da marca de pausa (`contexto.semAutomatico.origem`), para rastreabilidade — toda marca gravada leva uma:
++ * RECEPCAO (pedido reconhecido pelas regras na recepção), FILA (barreira do worker para entrada já enfileirada), WALLE
++ * (silêncio do Wall-e: regras ou modelo revalidado), ENTRADA_VENCIDA e AUTOMACAO_DESLIGADA (encaminhamento sem resposta).
++ */
++export type OrigemMarcaPausa = 'RECEPCAO' | 'FILA' | 'WALLE' | 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+ export function semAutomatico(conversa: { contexto?: Record<string, unknown> } | null | undefined) {
+   const m = (conversa?.contexto as { semAutomatico?: unknown } | undefined)?.semAutomatico;
+   return !!m && typeof m === 'object';
+@@ -120,10 +126,10 @@ export function semAutomatico(conversa: { contexto?: Record<string, unknown> } |
+  * recepção ou no processador): motivo SEM_RESPOSTA_AUTOMATICA (antes dele PARAR_A_CONFIRMAR, se o texto pediu pausa).
+  * Só os campos simples da memória do Wall-e (sem catálogos); o resumo da tela completa o resto. Sem o texto do cliente.
+  */
+-export function passagemSemRespostaAutomatica(contexto: unknown, em: string, pausa: boolean): Passagem {
++export function passagemSemRespostaAutomatica(contexto: unknown, em: string, pausa: boolean, motivo: 'SEM_RESPOSTA_AUTOMATICA' | 'LIMITE_DIARIO' = 'SEM_RESPOSTA_AUTOMATICA'): Passagem {
+   const c = (contexto && typeof contexto === 'object' ? contexto : {}) as Record<string, unknown>;
+   const texto = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : null);
+-  const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', 'SEM_RESPOSTA_AUTOMATICA'] : ['SEM_RESPOSTA_AUTOMATICA'];
++  const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', motivo] : [motivo];
+   return { motivo: motivos[0], motivos, em, enviados: [], pendentes: [], ultimaMensagem: '',
+     coletado: { data: texto(c.data, 10), turno: null, convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null, pacote: null, unidade: null, tema: texto(c.tema, 60) } };
+ }
+diff --git a/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts b/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+new file mode 100644
+index 0000000..5e726c2
+--- /dev/null
++++ b/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+@@ -0,0 +1,177 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
++import { carregarAtendimento, cod } from "./harness-postgres.ts";
++import type { ConteudoSaida } from "./transporte.ts";
++import type { PortaWallE } from "./worker.ts";
++import { comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
++import { pedidoDeParar } from "./opt-out.ts";
++
++/**
++ * M1 (revisão da correção P1): com o limite diário de respostas ESGOTADO, a mensagem vai para a equipe em SILÊNCIO — sem
++ * modelo, sem Wall-e e sem o texto fixo de encaminhamento — e o resumo diz LIMITE_DIARIO: o silêncio não é apresentado
++ * como reconhecimento de pausa. Marcas e memória já gravadas ficam como estão; toda marca registra a origem (B5).
++ * Worker e recepção REAIS no PostgreSQL descartável (modelo "atual" + 060/076/077/078), só pelo check:v1:postgres, com
++ * opt-in. Contatos e dados sintéticos; transporte simulado (nenhuma rede). A porta do Wall-e simula o modelo para a
++ * paráfrase do W22 (pausa que as regras não reconhecem) e responde as demais mensagens com texto sintético e memória.
++ *
++ *  S1 limite esgotado + paráfrase do W22: nada sai, nada é chamado, LIMITE_DIARIO, nenhuma marca de pausa inventada;
++ *  S2 sem limite + paráfrase do W22: o Wall-e (modelo simulado) reconhece a pausa — marca com origem WALLE;
++ *  S3 limite esgotado + pausa determinística: a recepção captura — marca com origem RECEPCAO, nada sai;
++ *  S4 limite esgotado + mensagem comum: silêncio LIMITE_DIARIO; a memória do Wall-e é preservada; sem marca;
++ *  S5 limite esgotado + PARAR inequívoco: bloqueio definitivo, nada sai;
++ *  S6 marca já existente (S2) persiste com mensagens novas, encerramento e reabertura; a equipe continua respondendo;
++ *  S7 pausa já enfileirada (recepção anterior à correção) com o limite esgotado: barreira do worker, marca com origem FILA.
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const MIGRATIONS = [
++  ["database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql"],
++  ["database/migrations/20261009_076_whatsapp_mensagens_prontas.sql", "database/checks/20261009_076_postcheck.sql"],
++  ["database/migrations/20261009_077_whatsapp_prontas_midia.sql", "database/checks/20261009_077_postcheck.sql"],
++  ["database/migrations/20261009_078_wall_e_atendimento.sql", "database/checks/20261009_078_postcheck.sql"],
++].map(([up, post]) => [ler(up), ler(post)]);
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++const PARAFRASE_W22 = "dá uma segurada nas mensagens por uns tempos, depois eu volto a falar com vcs";
++const PAUSA = "por enquanto não precisa me mandar mais nada, depois eu chamo vocês";
++const PARAR = "não quero receber mais nada de vocês";
++const MEMORIA = { tema: "Frozen", convidados: 50 };
++
++test("limite diário esgotado: equipe em silêncio, sem modelo nem texto fixo, sem inventar pausa; marcas preservadas e com origem", { timeout: 300_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  assert.equal(pedidoDeParar(PARAFRASE_W22), null, "W22: as regras não reconhecem a paráfrase");
++  assert.ok(!pausaPedidaNaRecepcao(PARAFRASE_W22));
++  assert.ok(pausaPedidaNaRecepcao(PAUSA), "pausa determinística");
++  assert.equal(comandoDireto(PARAR)?.intencao, "PARAR", "PARAR inequívoco");
++  const c = await conectarDescartavel();
++  const q = (sql: string, v: unknown[] = []) => c.query(sql, v);
++  try {
++    for (const [up, post] of MIGRATIONS) { await q(up); await q(post); }
++    const id = async (sql: string, v: unknown[]) => (await q(sql, v)).rows[0].id as string;
++    const A = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Buffet sintético (limite em silêncio)', 'PROVISIONAMENTO') RETURNING id`, [cod("ls")]);
++    await q(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [A]);
++    const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness limite', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++    const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [A, u]);
++    await q(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++    const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
++    const { servico, worker } = carregarAtendimento(A);
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], limites: { respostasPor24h: 1 }, wallE: { ativo: true } });
++
++    const chamadas = { wallE: 0, modeloLeuPausa: 0, faseB: 0 };
++    const porta: PortaWallE = { async responder(e) {
++      chamadas.wallE++;
++      if (e.texto === PARAFRASE_W22) {
++        // Simula o modelo reconhecendo a pausa (W22): o resolvedor devolve silêncio com o resumo de pausa.
++        chamadas.modeloLeuPausa++;
++        return { saidas: [], contexto: { ...MEMORIA } as never, silencio: true,
++          passagem: { motivo: "PARAR_A_CONFIRMAR", motivos: ["PARAR_A_CONFIRMAR"], em: e.agora, coletado: { data: null, turno: null, convidados: 50, pacote: null, unidade: null, tema: "Frozen" }, enviados: [], pendentes: [], ultimaMensagem: e.texto } };
++      }
++      return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: { ...MEMORIA } as never, passagem: null };
++    } };
++    const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
++    const deps = { interpretar: async () => { chamadas.faseB++; return { intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }; },
++      enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); }, wallE: porta };
++    const receber = (contato: string, texto: string) => servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto, timestamp: Date.now(), nomePerfil: null });
++    const processar = () => worker.processarLote(deps, { maxTarefas: 20 });
++    const conversa = async (contato: string) => (await q("SELECT * FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A, contato])).rows[0];
++    const textos = (contato: string) => envios.filter((x) => x.contato === contato).map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : x.conteudo.tipo));
++    const saidasAutomaticas = async (contato: string) => Number((await q(`SELECT count(*)::int AS n FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
++      WHERE cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'SAIDA' AND m.autor_usuario_id IS NULL`, [A, contato])).rows[0].n);
++    const esgotar = async (contato: string) => {
++      await receber(contato, "quanto custa a festa?");
++      await processar();
++      assert.deepEqual(textos(contato), ["Resposta sintética do Wall-e"], `limite de 1 resposta esgotado para ${contato}`);
++    };
++    const silencioPorLimite = async (rotulo: string, contato: string) => {
++      const cv = await conversa(contato);
++      assert.equal(await saidasAutomaticas(contato), 1, `${rotulo}: nenhuma saída automática nova (nem o texto fixo)`);
++      assert.deepEqual(textos(contato), ["Resposta sintética do Wall-e"], `${rotulo}: nada enviado depois do limite`);
++      assert.equal(cv.estado, "AGUARDANDO_HUMANO", `${rotulo}: com a equipe`);
++      assert.deepEqual(cv.passagem?.motivos, ["LIMITE_DIARIO"], `${rotulo}: o resumo diz limite diário, não pausa`);
++      return cv;
++    };
++
++    // S1 — limite esgotado + paráfrase do W22.
++    const s1 = "5561900004001";
++    await esgotar(s1);
++    const antesS1 = { ...chamadas };
++    await receber(s1, PARAFRASE_W22);
++    await processar();
++    const cv1 = await silencioPorLimite("S1", s1);
++    assert.deepEqual(chamadas, antesS1, "S1: nem Wall-e, nem modelo, nem fase B");
++    assert.equal(cv1.contexto?.semAutomatico ?? null, null, "S1: nenhuma marca de pausa — a paráfrase não foi classificada");
++    assert.deepEqual([cv1.contexto?.tema, cv1.contexto?.convidados], ["Frozen", 50], "S1: memória preservada");
++
++    // S2 — sem limite + paráfrase do W22: o Wall-e reconhece (modelo simulado); marca com origem WALLE.
++    const s2 = "5561900004002";
++    await receber(s2, PARAFRASE_W22);
++    await processar();
++    const cv2 = await conversa(s2);
++    assert.equal(chamadas.modeloLeuPausa, 1, "S2: o modelo leu a pausa");
++    assert.equal(await saidasAutomaticas(s2), 0, "S2: silêncio");
++    assert.deepEqual([cv2.estado, cv2.passagem?.motivo, cv2.contexto?.semAutomatico?.motivo, cv2.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "PARAR_A_CONFIRMAR", "PARAR_A_CONFIRMAR", "WALLE"], "S2: marca com origem WALLE");
++
++    // S3 — limite esgotado + pausa determinística: a recepção captura (origem RECEPCAO).
++    const s3 = "5561900004003";
++    await esgotar(s3);
++    await receber(s3, PAUSA);
++    await processar();
++    const cv3 = await conversa(s3);
++    assert.equal(await saidasAutomaticas(s3), 1, "S3: nada novo sai");
++    assert.deepEqual([cv3.estado, cv3.passagem?.motivo, cv3.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "PARAR_A_CONFIRMAR", "RECEPCAO"], "S3: pausa reconhecida, origem RECEPCAO");
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv3.id, versao: Number(cv3.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "S3: retomada recusada");
++
++    // S4 — limite esgotado + mensagem comum: silêncio LIMITE_DIARIO, memória preservada, sem marca.
++    const s4 = "5561900004004";
++    await esgotar(s4);
++    await receber(s4, "e qual o endereço de vocês?");
++    await processar();
++    const cv4 = await silencioPorLimite("S4", s4);
++    assert.equal(cv4.contexto?.semAutomatico ?? null, null, "S4: mensagem comum não vira pausa");
++    assert.deepEqual([cv4.contexto?.tema, cv4.contexto?.convidados], ["Frozen", 50], "S4: memória preservada");
++
++    // S5 — limite esgotado + PARAR inequívoco: bloqueio definitivo.
++    const s5 = "5561900004005";
++    await esgotar(s5);
++    await receber(s5, PARAR);
++    await processar();
++    const cv5 = await conversa(s5);
++    assert.deepEqual([cv5.nao_contatar, cv5.estado], [true, "ENCERRADA"], "S5: bloqueio definitivo");
++    assert.equal(await saidasAutomaticas(s5), 1, "S5: nada depois do PARAR");
++
++    // S6 — a marca já existente (S2) persiste: mensagem nova, encerramento e reabertura; a equipe responde.
++    await receber(s2, "oi?");
++    await processar();
++    let cv6 = await conversa(s2);
++    assert.equal(cv6.contexto?.semAutomatico?.origem, "WALLE", "S6: marca intacta após nova mensagem");
++    await servico.controlarAtendimento(sessao, { acao: "encerrar", conversaId: cv6.id, versao: Number(cv6.versao) });
++    await receber(s2, "voltei");
++    await processar();
++    cv6 = await conversa(s2);
++    assert.deepEqual([cv6.estado, cv6.contexto?.semAutomatico?.origem], ["AGUARDANDO_HUMANO", "WALLE"], "S6: reabertura com a marca intacta");
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv6.id, versao: Number(cv6.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/);
++    await servico.controlarAtendimento(sessao, { acao: "assumir", conversaId: cv6.id, versao: Number(cv6.versao) });
++    cv6 = await conversa(s2);
++    await servico.controlarAtendimento(sessao, { acao: "enviar", conversaId: cv6.id, versao: Number(cv6.versao), texto: "Oi! Equipe sintética." });
++    await processar();
++    assert.deepEqual(textos(s2), ["Oi! Equipe sintética."], "S6: a equipe responde");
++    assert.equal(await saidasAutomaticas(s2), 0, "S6: nada automático");
++
++    // S7 — pausa já enfileirada com o limite esgotado: barreira do worker, origem FILA.
++    const s7 = "5561900004007";
++    await esgotar(s7);
++    await receber(s7, "ok, entendi");
++    await q(`UPDATE whatsapp_atendimento_mensagens m SET texto = $3 FROM whatsapp_atendimento_conversas cv
++      WHERE cv.id = m.conversa_id AND cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'ENTRADA' AND m.estado = 'PENDENTE'`, [A, s7, PAUSA]);
++    await processar();
++    const cv7 = await conversa(s7);
++    assert.equal(await saidasAutomaticas(s7), 1, "S7: nada novo sai");
++    assert.deepEqual([cv7.passagem?.motivo, cv7.contexto?.semAutomatico?.origem], ["PARAR_A_CONFIRMAR", "FILA"], "S7: marca com origem FILA");
++    assert.equal(chamadas.faseB, 0, "fase B (modelo) nunca chamada");
++  } finally {
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/migration-060.postgres.test.ts b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+index 2fa4268..6bf252b 100644
+--- a/lib/whatsapp/atendimento/migration-060.postgres.test.ts
++++ b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+@@ -247,7 +247,12 @@ test("060: atendimento WhatsApp — isolamento, deduplicação, concorrência, t
+     assert.equal(chamadasModelo, 1, "a segunda entrada não chama o modelo");
+     const c90 = await conversa("5561900000090");
+     assert.equal(c90.estado, "AGUARDANDO_HUMANO");
+-    assert.equal((await mensagens(c90.id)).at(-1)?.texto, core.MENSAGEM_ENCAMINHAMENTO);
++    // M1 (diferença intencional): o encaminhamento por limite é em silêncio — antes a última mensagem era o texto fixo
++    // (MENSAGEM_ENCAMINHAMENTO); agora a segunda entrada fica PROCESSADA e a única saída é a resposta à primeira.
++    const m90 = await mensagens(c90.id);
++    assert.equal(m90.find((m) => m.texto === "E o horário?")?.estado, "PROCESSADA");
++    assert.deepEqual(m90.filter((m) => m.direcao === "SAIDA").map((m) => m.texto), ["Resposta aprovada sintética."], "só a resposta à primeira entrada");
++    assert.ok(!m90.some((m) => m.texto === core.MENSAGEM_ENCAMINHAMENTO), "nenhum texto fixo de encaminhamento");
+ 
+     // 8e. Entrada antiga que chega depois de a mais recente ter sido respondida (retry do provedor): vira histórico,
+     // sem modelo e sem segunda resposta.
+diff --git a/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts b/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+index 30dd16c..a3c51e0 100644
+--- a/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
++++ b/lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+@@ -6,7 +6,7 @@ import type { DbExecutor } from "../../db/contracts.ts";
+ import { carregarAtendimento, cod, db } from "./harness-postgres.ts";
+ import type { ConteudoSaida } from "./transporte.ts";
+ import type { PortaWallE } from "./worker.ts";
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
++import { comandoDireto, pausaPedidaNaRecepcao } from "./core.ts";
+ import { pedidoDeParar } from "./opt-out.ts";
+ import { lerContexto } from "./walle/contexto.ts";
+ import { entenderPorRegras } from "./walle/entendimento.ts";
+@@ -23,7 +23,8 @@ import { resolverWallE } from "./walle/resolver.ts";
+  *     "Devolver ao Wall-e" recusado; mensagem posterior e reabertura não removem a pausa; atendimento humano continua;
+  *  L2 pausa sem limite (silêncio do Wall-e): o mesmo resultado;
+  *  L3 pausa com o Wall-e DESLIGADO (fase B) e L4 pausa com o Wall-e FALHANDO: os caminhos fixos não perdem a pausa;
+- *  L5 controle — mensagem comum com o limite esgotado: o texto fixo de encaminhamento sai uma vez, sem marca de pausa;
++ *  L5 controle — mensagem comum com o limite esgotado: equipe em silêncio (LIMITE_DIARIO; desde o M1, sem o texto fixo),
++ *     sem marca de pausa;
+  *  L6 controle — PARAR inequívoco (com o limite esgotado): bloqueio definitivo, nada sai;
+  *  L7 barreira do worker — pausa já enfileirada (recepção anterior à correção) com o limite esgotado: silêncio e marca.
+  */
+@@ -170,14 +171,16 @@ test("pausa reconhecida pelas regras vence o limite diário e os caminhos fixos;
+     await pausada("L7", l7);
+     assert.equal(chamadas.wallE, wallEAntesL7, "L7: sem Wall-e nem modelo");
+ 
+-    // L5 — controle: mensagem comum com o limite esgotado ⇒ o texto fixo sai uma vez, sem marca de pausa.
++    // L5 — controle: mensagem comum com o limite esgotado ⇒ equipe em silêncio, sem marca de pausa. Diferença intencional
++    // do M1: antes desta correção saía o texto fixo de encaminhamento (MENSAGEM_ENCAMINHAMENTO).
+     const l5 = "5561900003005";
+     await esgotar(l5);
+     await receber(l5, "e qual o endereço?");
+     await processar();
+-    assert.deepEqual(textos(l5), ["Resposta sintética do Wall-e", MENSAGEM_ENCAMINHAMENTO], "L5: encaminhamento fixo da mensagem comum");
++    assert.deepEqual(textos(l5), ["Resposta sintética do Wall-e"], "L5: nada sai depois do limite (nem o texto fixo)");
+     const cv5 = await conversa(l5);
+     assert.equal(cv5.estado, "AGUARDANDO_HUMANO"); assert.equal(cv5.contexto?.semAutomatico ?? null, null, "L5: mensagem comum não vira pausa");
++    assert.deepEqual(cv5.passagem?.motivos, ["LIMITE_DIARIO"], "L5: o resumo diz limite diário");
+ 
+     // L6 — controle: PARAR inequívoco com o limite esgotado ⇒ bloqueio definitivo, nada sai.
+     const l6 = "5561900003006";
+diff --git a/lib/whatsapp/atendimento/walle/tipos.ts b/lib/whatsapp/atendimento/walle/tipos.ts
+index 6ca6afb..a078763 100644
+--- a/lib/whatsapp/atendimento/walle/tipos.ts
++++ b/lib/whatsapp/atendimento/walle/tipos.ts
+@@ -163,7 +163,7 @@ export type Anexo = { prontaId: string; versao: number; finalidade: string; tipo
+ /** Uma mensagem a enviar: texto, ou anexo com legenda. */
+ export type Saida = { texto: string | null; anexo: Anexo | null; fontes: Fonte[] };
+ 
+-export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO', 'SEM_RESPOSTA_AUTOMATICA'] as const;
++export const MOTIVOS_PASSAGEM = ['PEDIDO_CLIENTE', 'NEGOCIACAO', 'INFORMACAO_INDISPONIVEL', 'CONTRATACAO', 'CONTRATO_PROPRIO', 'RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PAGAMENTO', 'INSTRUCAO_SUSPEITA', 'FALHA', 'PARAR_A_CONFIRMAR', 'BLOQUEADO_A_PEDIDO', 'SEM_RESPOSTA_AUTOMATICA', 'LIMITE_DIARIO'] as const;
+ export type MotivoPassagem = (typeof MOTIVOS_PASSAGEM)[number];
+ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   PEDIDO_CLIENTE: 'Cliente pediu para falar com a equipe',
+@@ -179,6 +179,7 @@ export const NOME_MOTIVO: Record<MotivoPassagem, string> = {
+   PARAR_A_CONFIRMAR: 'Pedido para parar as mensagens, sem bloqueio definitivo (nada foi enviado; o Wall-e não responde mais esta conversa)',
+   BLOQUEADO_A_PEDIDO: 'Contato pediu para não receber mensagens: bloqueado, nada será enviado',
+   SEM_RESPOSTA_AUTOMATICA: 'Mensagem não respondida automaticamente (fila atrasada ou automação desligada): nada foi enviado ao cliente',
++  LIMITE_DIARIO: 'Limite diário de respostas automáticas atingido: nada foi enviado ao cliente e o pedido não foi classificado',
+ };
+ /**
+  * Frase de passagem ao CLIENTE (rodada 18): linguagem simples, sem motivo técnico ("instruções ao sistema",
+@@ -198,6 +199,7 @@ export const PASSAGEM_AO_CLIENTE: Record<MotivoPassagem, string> = {
+   PARAR_A_CONFIRMAR: 'Vou passar sua conversa para a equipe.',
+   BLOQUEADO_A_PEDIDO: 'Vou passar sua conversa para a equipe.',
+   SEM_RESPOSTA_AUTOMATICA: 'Vou passar sua conversa para a equipe.',
++  LIMITE_DIARIO: 'Vou passar sua conversa para a equipe.',
+ };
+ /** Resumo para a equipe na passagem (078: whatsapp_atendimento_conversas.passagem). */
+ export type Passagem = {
+diff --git a/lib/whatsapp/atendimento/worker.test.ts b/lib/whatsapp/atendimento/worker.test.ts
+index 2008b07..1030f5c 100644
+--- a/lib/whatsapp/atendimento/worker.test.ts
++++ b/lib/whatsapp/atendimento/worker.test.ts
+@@ -105,7 +105,9 @@ test('falha do modelo depois que um atendente assumiu não cria mensagem automá
+   assert.deepEqual(comandos.find(c=>c.sql.includes("WHERE id=$1 AND estado='PROCESSANDO'"))?.args,['m','CANCELADA']);
+   assert.equal(comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),false);
+ });
+-test('limite de respostas em 24 h encaminha à equipe sem chamar o modelo',async()=>{
++// M1 (diferença intencional): com o limite esgotado o encaminhamento é em SILÊNCIO — antes saía o texto fixo de
++// encaminhamento (MENSAGEM_ENCAMINHAMENTO); agora nenhuma saída é criada.
++test('limite de respostas em 24 h encaminha à equipe em silêncio, sem chamar o modelo nem criar o texto fixo',async()=>{
+   const entrada={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'Mais uma pergunta'};
+   let modelo=0; const comandos:{sql:string;args?:unknown[]}[]=[];
+   const worker=carregar(async(sql,args)=>{
+@@ -120,8 +122,9 @@ test('limite de respostas em 24 h encaminha à equipe sem chamar o modelo',async
+   assert.equal(modelo,0);
+   const contagem=comandos.find(c=>c.sql.includes('SELECT count(*) AS n'))!;
+   assert.match(contagem.sql,/direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp\(\)-interval '24 hours'/);
+-  assert.deepEqual(comandos.find(c=>c.sql.includes("WHERE id=$1 AND estado='PROCESSANDO'"))?.args,['m','PROCESSADA']);
+-  assert.equal(comandos.find(c=>c.sql.includes("'SAIDA',$5,'PENDENTE',$6"))?.args?.[4],core.MENSAGEM_ENCAMINHAMENTO);
++  assert.ok(comandos.some(c=>/SET estado='PROCESSADA' WHERE id=\$1 AND estado IN \('PENDENTE','PROCESSANDO'\)/.test(c.sql)&&c.args?.[0]==='m'),'entrada PROCESSADA');
++  assert.ok(comandos.some(c=>/SET estado='AGUARDANDO_HUMANO',versao=versao\+1/.test(c.sql)),'conversa à equipe');
++  assert.ok(!comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),'nenhuma saída criada (nem o texto fixo)');
+ });
+ test('ordem: a resposta considera a entrada mais recente pelo horário do evento, mesmo que tenha chegado antes',async()=>{
+   // "Oi" chegou por último (versão atual da conversa), mas o evento "Para 40 pessoas" é mais recente.
+diff --git a/lib/whatsapp/atendimento/worker.ts b/lib/whatsapp/atendimento/worker.ts
+index 3e937ce..611dfb6 100644
+--- a/lib/whatsapp/atendimento/worker.ts
++++ b/lib/whatsapp/atendimento/worker.ts
+@@ -1,6 +1,6 @@
+ import { withTransaction, db } from '../../db/postgres.ts';
+ import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
++import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
+ import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, tem078, type Conversa, type Mensagem } from './service.ts';
+ import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
+ import { urlPublicaArquivo } from './arquivos.ts';
+@@ -40,22 +40,28 @@ export const PRAZO_ENTRADA_MS = 15 * 60 * 1000;
+ export function entradaVencida(mensagem: Pick<Mensagem, 'direcao' | 'criada_em'>, agora = new Date()) {
+   return mensagem.direcao === 'ENTRADA' && agora.getTime() - new Date(mensagem.criada_em).getTime() > PRAZO_ENTRADA_MS;
+ }
+-/** Origem do encaminhamento sem resposta automática, gravada na marca de pausa (quando houver). */
+-export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+ /**
+- * Entrada que não terá resposta automática (vencida ou automação desligada): fica PROCESSADA, a conversa vai para a
+- * equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo SEM_RESPOSTA_AUTOMATICA, e
+- * NADA é enviado ao cliente (nem o texto fixo). Pedido de pausa no texto grava a mesma marca persistente da recepção
+- * (contexto.semAutomatico, PARAR_A_CONFIRMAR). Roda dentro da transação que já trava a mensagem e a conversa.
++ * Por que a entrada não terá resposta automática: vencida na fila, automação global desligada ou (M1) limite diário de
++ * respostas esgotado. As duas primeiras também viram a origem da marca de pausa quando o texto pede pausa.
++ */
++export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA' | 'LIMITE_DIARIO';
++/**
++ * Entrada que não terá resposta automática (vencida, automação desligada ou limite diário esgotado): fica PROCESSADA, a
++ * conversa vai para a equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo
++ * SEM_RESPOSTA_AUTOMATICA (ou LIMITE_DIARIO) e NADA é enviado ao cliente (nem o texto fixo). Marcas de pausa já gravadas
++ * na conversa são preservadas (o contexto só recebe acréscimos). Vencida ou desligada: pedido de pausa reconhecido pelas
++ * regras grava a marca persistente. Limite diário: nenhum pedido é classificado — o silêncio é só o limite, nunca uma
++ * pausa reconhecida. Roda dentro da transação que já trava a mensagem e a conversa.
+  */
+ async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada: Pick<Mensagem, 'id' | 'texto'> | null, origem: OrigemSemResposta) {
+   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+   if (entrada) await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado IN ('PENDENTE','PROCESSANDO')", [entrada.id]);
+   if (await tem078(tx)) {
+     const em = new Date().toISOString();
+-    const pausa = !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
+-    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa);
+-    const marca = pausa ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem } } : {};
++    const limite = origem === 'LIMITE_DIARIO';
++    const pausa = !limite && !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
++    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa, limite ? 'LIMITE_DIARIO' : 'SEM_RESPOSTA_AUTOMATICA');
++    const marca = pausa && !limite ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem: origem as OrigemMarcaPausa } } : {};
+     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=COALESCE(contexto,'{}'::jsonb)||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'",
+       [conversa.id, JSON.stringify(passagem), JSON.stringify(marca)]);
+   } else await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'", [conversa.id]);
+@@ -162,10 +168,15 @@ export async function processarAtendimento(deps: DependenciasWorker) {
+       // Correção da pausa (revisão da candidata final): pedido de PAUSA reconhecido pelas regras vem ANTES do limite diário
+       // e de qualquer caminho fixo (encaminhamento, fase B, falha do Wall-e). Nada é enviado — nem o texto fixo —, a conversa
+       // vai para a equipe com o resumo de pausa e a marca persistente; sem modelo nem Wall-e. A recepção já desvia esses
+-      // pedidos da fila; esta barreira cobre entradas enfileiradas antes da correção ou com a pausa numa entrada anterior.
+-      if (pausaPedidaNaRecepcao(atual)) return r078 ? await passarEmSilencio(mensagem, registroDaPausa(atual, new Date().toISOString(), conversa.contexto)) : await pausarSemMarca(mensagem);
++      // pedidos da fila; esta barreira cobre entradas já enfileiradas (por uma recepção anterior à correção) e examina só
++      // o texto da entrada MAIS RECENTE (`atual`): uma pausa numa entrada anterior, seguida de outra mensagem ainda na fila,
++      // não é vista aqui (depois da correção a recepção nunca enfileira a pausa).
++      if (pausaPedidaNaRecepcao(atual)) return r078 ? await passarEmSilencio(mensagem, registroDaPausa(atual, new Date().toISOString(), conversa.contexto), 'FILA') : await pausarSemMarca(mensagem);
+       const respondidas = Number((await db().query<{ n: string }>(`SELECT count(${r078 ? 'DISTINCT COALESCE(origem_grupo_id,id)' : '*'}) AS n FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='SAIDA' AND autor_usuario_id IS NULL AND estado<>'CANCELADA' AND criada_em > clock_timestamp()-interval '24 hours'`, [conversa.id, empresa])).rows[0]?.n ?? 0);
+-      if (respondidas >= config.limites.respostasPor24h) return await encaminharSemModelo(mensagem, 'PROCESSADA');
++      // M1: limite diário esgotado ⇒ equipe em SILÊNCIO (sem modelo, sem Wall-e e sem o texto fixo de encaminhamento), para
++      // qualquer mensagem — inclusive uma paráfrase de pausa que só o modelo reconheceria: nada é classificado aqui, então o
++      // resumo diz LIMITE_DIARIO (nunca uma pausa) e as marcas já gravadas na conversa ficam como estão.
++      if (respondidas >= config.limites.respostasPor24h) return await encaminharPorLimite(mensagem);
+       // Wall-e: só com a 078, a porta montada e a configuração ligada. PARAR continua no caminho fixo (encerra e não contata).
+       if (deps.wallE && r078 && config.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto));
+       // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
+@@ -286,15 +297,32 @@ async function pausarSemMarca(mensagem: Mensagem) {
+   });
+   return 'PROCESSADA' as const;
+ }
++/**
++ * M1: limite diário de respostas esgotado. Revalida sob a trava da conversa (empresa, automação, configuração, versão) e
++ * encaminha em silêncio (encaminharSemResposta, LIMITE_DIARIO). Obsoleta: CANCELADA, como nos demais caminhos.
++ */
++async function encaminharPorLimite(mensagem: Mensagem) {
++  const empresa = empresaPiloto();
++  await withTransaction(async tx => {
++    const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
++    const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
++    if (!empresaAtiva || !atual || !mensagemAindaValida(mensagem, atual) || !atendimentoAtivo() || !(await configuracao(tx, empresa))?.ativo) {
++      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return;
++    }
++    await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_DIARIO');
++  });
++  return 'ENCAMINHADA' as const;
++}
+ /** Pedido de parar AMBÍGUO: nada é enviado (nem o texto fixo de encaminhamento); a equipe recebe a conversa com o resumo,
+  *  sem o bloqueio definitivo, e decide. */
+-async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem) {
++async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: Extract<OrigemMarcaPausa, 'FILA' | 'WALLE'>) {
+   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+   await withTransaction(async tx => {
+     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 FOR UPDATE', [mensagem.conversa_id])).rows[0];
+     if (!atual || !mensagemAindaValida(mensagem, atual)) { await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]); return; }
+     // Rodada 22: pedido de parar sem bloqueio definitivo marca a conversa: nenhum envio automático depois (só a equipe).
+-    const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em } } : {};
++    // B5: a marca sempre registra a origem (FILA = barreira do worker; WALLE = silêncio do Wall-e).
++    const marca = passagem.motivos.includes('PARAR_A_CONFIRMAR') ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em: passagem.em, origem } } : {};
+     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=contexto||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1", [atual.id, JSON.stringify(passagem), JSON.stringify(marca)]);
+     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
+     await cancelarSaidasNaFila(tx, atual.id, empresa, ambiente);
+@@ -350,7 +378,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
+   } catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
+   // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
+   if (resultado.parar) return await bloquearPorPedido(mensagem, resultado.passagem);
+-  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem);
++  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem, 'WALLE');
+   if (!resultado.saidas.length) return await encaminharSemModelo(mensagem, 'FALHOU');
+   await withTransaction(async tx => {
+     const empresaAtiva = (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length;
+diff --git a/scripts/regressao-v1-selecao.cjs b/scripts/regressao-v1-selecao.cjs
+index ea74c8d..badfcd4 100644
+--- a/scripts/regressao-v1-selecao.cjs
++++ b/scripts/regressao-v1-selecao.cjs
+@@ -120,6 +120,8 @@ const ESTADO_POSTGRES = {
+   "lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts": { descartavel: "atual" },
+   // Correção P1 (revisão da candidata final): pausa reconhecida pelas regras vence o limite diário e os caminhos fixos.
+   "lib/whatsapp/atendimento/pausa-limite.postgres.test.ts": { descartavel: "atual" },
++  // M1: limite diário esgotado ⇒ equipe em silêncio (sem modelo nem texto fixo, sem inventar pausa); origem das marcas.
++  "lib/whatsapp/atendimento/limite-silencio.postgres.test.ts": { descartavel: "atual" },
+ };
+ 
+ function estadoDaSuite(raiz, arquivo) {

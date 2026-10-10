@@ -1,0 +1,10 @@
+gate: pausas-corpora
+comando: node22 pausas-motivos.mjs (motivo do resumo das pausas dos corpora: Wall-e × recepção)
+sha: 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+arvore_antes: []
+inicio_utc: 2026-10-10T04:15:02Z
+fim_utc: 2026-10-10T04:15:04Z
+codigo_saida_processo: 0
+resumo: pausas: 136; mesmo motivo nos dois caminhos: 136; diferentes: 0
+sha_depois: 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+arvore_depois: []

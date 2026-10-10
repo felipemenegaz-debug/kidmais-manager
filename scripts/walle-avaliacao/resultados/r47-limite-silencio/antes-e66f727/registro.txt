@@ -1,0 +1,7 @@
+﻿comando: pg-suites.ps1 -Somente lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+sha: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_antes: [ M scripts/regressao-v1-selecao.cjs | ?? lib/whatsapp/atendimento/limite-silencio.postgres.test.ts]
+inicio_utc: 2026-10-10T04:10:09Z
+fim_utc: 2026-10-10T04:10:24Z
+codigo_executor_check_v1_postgres: 1
+codigo_script_externo_powershell: 0

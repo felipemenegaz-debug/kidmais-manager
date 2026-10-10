@@ -1,0 +1,20 @@
+B3 — códigos de saída nos registros da correção P1 (resultados/r47-pausa-limite). Os registros originais NÃO foram
+alterados; esta nota os interpreta.
+
+1. resultados/r47-pausa-limite/antes-5b428a7/registro.txt
+   Linha "codigo: 0" = código de saída do SCRIPT EXTERNO (o powershell filho que chama pg-suites.ps1). O pg-suites.ps1
+   termina com 0 mesmo quando o executor falha; por isso o 0 não diz nada sobre o teste.
+   Código do EXECUTOR (node scripts/regressao-v1-postgres.cjs, check:v1:postgres), registrado na saída do próprio
+   executor, no mesmo diretório: antes-5b428a7/pg-saida.txt → "código de saída do check:v1:postgres: 1"
+   (FALHA lib/whatsapp/atendimento/pausa-limite.postgres.test.ts, "L1: nenhuma saída automática nova …", esperado 1,
+   obtido 2).
+
+2. resultados/r47-pausa-limite/gates-f9612ca/pg-registro.txt
+   "codigo_saida:" e "resumo:" vazios: o script de registro foi salvo sem BOM e o PowerShell 5 leu o padrão acentuado
+   ("código") com outra codificação. Código do EXECUTOR, pela saída dele (gates-f9612ca/pg-saida.txt):
+   "código de saída do check:v1:postgres: 0" e "PASS suíte PostgreSQL descartável: 65 arquivos".
+
+3. A partir da correção M1 (resultados/r47-limite-silencio), todo registro de gate PostgreSQL traz os DOIS campos:
+   codigo_executor_check_v1_postgres (lido da saída do executor) e codigo_script_externo_powershell ($LASTEXITCODE do
+   powershell filho). Os gates de Node (unitárias, estática, equivalência) registram codigo_saida_processo, que é o
+   código do próprio processo do gate.

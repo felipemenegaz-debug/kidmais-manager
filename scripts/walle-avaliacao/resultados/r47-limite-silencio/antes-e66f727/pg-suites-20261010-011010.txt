@@ -1,0 +1,48 @@
+
+=== PostgreSQL descartável (1 arquivos) ===
+receita: modelo atual recriado do schema vazio
+
+--- lib/whatsapp/atendimento/limite-silencio.postgres.test.ts [atual]
+TAP version 13
+# (node:44196) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-limite-antes/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-walle-r47-limite-antes\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: limite diário esgotado: equipe em silêncio, sem modelo nem texto fixo, sem inventar pausa; marcas preservadas e com origem
+not ok 1 - limite diário esgotado: equipe em silêncio, sem modelo nem texto fixo, sem inventar pausa; marcas preservadas e com origem
+  ---
+  duration_ms: 1651.7084
+  type: 'test'
+  location: 'C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-walle-r47-limite-antes\\lib\\whatsapp\\atendimento\\limite-silencio.postgres.test.ts:40:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    S1: nenhuma saída automática nova (nem o texto fixo)
+    
+    2 !== 1
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 1
+  actual: 2
+  operator: 'strictEqual'
+  stack: |-
+    silencioPorLimite (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-limite-antes/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts:90:14)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async TestContext.<anonymous> (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-limite-antes/lib/whatsapp/atendimento/limite-silencio.postgres.test.ts:103:17)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2292.1102
+
+=== Resumo PostgreSQL descartável ===
+FALHA lib/whatsapp/atendimento/limite-silencio.postgres.test.ts [atual] — FALHOU (2s)
+System.Management.Automation.RemoteException
+FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.
