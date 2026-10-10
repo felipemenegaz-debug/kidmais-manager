@@ -1,0 +1,58 @@
+### lib/admin/navegacao.test.ts
+## candidata (6de4442..1fed2e0)
+diff --git a/lib/admin/navegacao.test.ts b/lib/admin/navegacao.test.ts
+index a5eecec6..61c75193 100644
+--- a/lib/admin/navegacao.test.ts
++++ b/lib/admin/navegacao.test.ts
+@@ -10,6 +10,7 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
+         '/admin/contratos',
+         '/admin/festas',
+         '/admin/disponibilidade',
++        '/admin/atendimento',
+         '/admin/financeiro',
+         '/admin/financeiro/contas-receber',
+         '/admin/financeiro/contas-pagar',
+## staging (6de4442..cf1b9e7)
+diff --git a/lib/admin/navegacao.test.ts b/lib/admin/navegacao.test.ts
+index a5eecec6..f8c60825 100644
+--- a/lib/admin/navegacao.test.ts
++++ b/lib/admin/navegacao.test.ts
+@@ -35,6 +35,16 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
+     assert.equal(gestao.some((item) => item.href === '/admin/configuracoes'), false);
+ });
+ 
++test('plano sem financeiro completo esconde contas a pagar, fluxo e relatórios; mantém visão e contas a receber', () => {
++    const financeiro = (financeiroCompleto?: boolean) => itensNavegacao({ gestaoEmpresa: true, plataforma: false, financeiroCompleto })
++        .filter((item) => item.grupo === 'Financeiro').map((item) => item.href);
++    assert.deepEqual(financeiro(false), ['/admin/financeiro', '/admin/financeiro/contas-receber']);
++    const completo = ['/admin/financeiro', '/admin/financeiro/contas-receber', '/admin/financeiro/contas-pagar', '/admin/financeiro/fluxo-caixa', '/admin/financeiro/relatorios'];
++    assert.deepEqual(financeiro(true), completo);
++    assert.deepEqual(financeiro(undefined), completo, 'sem informação do plano (teste, legado, isenta) nada é escondido');
++    assert.equal(itensNavegacao({ gestaoEmpresa: true, plataforma: false, financeiroCompleto: false }).some((i) => i.href === '/admin/configuracoes/perfil-empresa'), true);
++});
++
+ test('o item ativo é o link mais específico', () => {
+     const itens = itensNavegacao(true);
+     assert.equal(itemAtivo('/admin/configuracoes/perfil-empresa', '/admin/configuracoes/perfil-empresa', itens), true);
+## resultado (1fed2e0..c9213868, lado da candidata)
+diff --git a/lib/admin/navegacao.test.ts b/lib/admin/navegacao.test.ts
+index 61c75193..3e476007 100644
+--- a/lib/admin/navegacao.test.ts
++++ b/lib/admin/navegacao.test.ts
+@@ -36,6 +36,16 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
+     assert.equal(gestao.some((item) => item.href === '/admin/configuracoes'), false);
+ });
+ 
++test('plano sem financeiro completo esconde contas a pagar, fluxo e relatórios; mantém visão e contas a receber', () => {
++    const financeiro = (financeiroCompleto?: boolean) => itensNavegacao({ gestaoEmpresa: true, plataforma: false, financeiroCompleto })
++        .filter((item) => item.grupo === 'Financeiro').map((item) => item.href);
++    assert.deepEqual(financeiro(false), ['/admin/financeiro', '/admin/financeiro/contas-receber']);
++    const completo = ['/admin/financeiro', '/admin/financeiro/contas-receber', '/admin/financeiro/contas-pagar', '/admin/financeiro/fluxo-caixa', '/admin/financeiro/relatorios'];
++    assert.deepEqual(financeiro(true), completo);
++    assert.deepEqual(financeiro(undefined), completo, 'sem informação do plano (teste, legado, isenta) nada é escondido');
++    assert.equal(itensNavegacao({ gestaoEmpresa: true, plataforma: false, financeiroCompleto: false }).some((i) => i.href === '/admin/configuracoes/perfil-empresa'), true);
++});
++
+ test('o item ativo é o link mais específico', () => {
+     const itens = itensNavegacao(true);
+     assert.equal(itemAtivo('/admin/configuracoes/perfil-empresa', '/admin/configuracoes/perfil-empresa', itens), true);

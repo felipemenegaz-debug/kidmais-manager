@@ -1,0 +1,225 @@
+
+> kidmais-manager@0.1.0 build
+> next build
+
+▲ Next.js 16.3.4 (Turbopack)
+✓ Running next.config.ts took 22ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 2.3s
+  Running TypeScript ...
+  Finished TypeScript in 3.0s ...
+  Collecting page data using 15 workers ...
+  Generating static pages using 15 workers (0/66) ...
+  Generating static pages using 15 workers (16/66) 
+  Generating static pages using 15 workers (32/66) 
+  Generating static pages using 15 workers (49/66) 
+✓ Generating static pages using 15 workers (66/66) in 475ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /acesso/convite
+├ ○ /acesso/recuperar
+├ ○ /acesso/redefinir
+├ ○ /admin/assinatura
+├ ○ /admin/assinatura/retorno
+├ ƒ /admin/atendimento
+├ ƒ /admin/atendimento/biblioteca
+├ ƒ /admin/atendimento/configuracao
+├ ƒ /admin/clientes/[clienteId]/fechamento
+├ ○ /admin/configuracoes
+├ ○ /admin/configuracoes/acessos
+├ ○ /admin/configuracoes/catalogo
+├ ○ /admin/configuracoes/importar-tabela
+├ ○ /admin/configuracoes/modelo-contrato
+├ ○ /admin/configuracoes/pacotes
+├ ○ /admin/configuracoes/perfil-empresa
+├ ○ /admin/configuracoes/pix
+├ ○ /admin/configuracoes/tabela-pacotes
+├ ○ /admin/configuracoes/tabelas-preco
+├ ○ /admin/configuracoes/whatsapp
+├ ○ /admin/contratos
+├ ○ /admin/contratos/importar
+├ ○ /admin/contratos/imprimir
+├ ○ /admin/contratos/resumo
+├ ○ /admin/dashboard
+├ ○ /admin/disponibilidade
+├ ƒ /admin/fechamentos/[fechamentoId]/revisao
+├ ○ /admin/festas
+├ ƒ /admin/festas/[festaId]
+├ ƒ /admin/festas/[festaId]/convite
+├ ƒ /admin/festas/importadas/[id]
+├ ○ /admin/financeiro
+├ ○ /admin/financeiro/contas-pagar
+├ ○ /admin/financeiro/contas-receber
+├ ○ /admin/financeiro/fluxo-caixa
+├ ○ /admin/financeiro/relatorios
+├ ○ /admin/inicio
+├ ○ /admin/login
+├ ○ /admin/perfil
+├ ƒ /api/acesso/convite
+├ ƒ /api/acesso/recuperacao
+├ ƒ /api/acesso/redefinir
+├ ƒ /api/admin/assinatura
+├ ƒ /api/admin/assinatura/cancelamento
+├ ƒ /api/admin/assinatura/checkout
+├ ƒ /api/admin/atendimento
+├ ƒ /api/admin/atendimento/arquivos
+├ ƒ /api/admin/atendimento/prontas
+├ ƒ /api/admin/autenticacao
+├ ƒ /api/admin/clientes
+├ ƒ /api/admin/clientes/[id]
+├ ƒ /api/admin/clientes/[id]/aniversariantes
+├ ƒ /api/admin/clientes/[id]/aniversariantes/[aniversarianteId]
+├ ƒ /api/admin/clientes/[id]/fechamentos
+├ ƒ /api/admin/clientes/[id]/lixeira
+├ ƒ /api/admin/clientes/analisar-cadastro
+├ ƒ /api/admin/clientes/lixeira
+├ ƒ /api/admin/configuracoes/adicionais
+├ ƒ /api/admin/configuracoes/catalogo
+├ ƒ /api/admin/configuracoes/importacoes
+├ ƒ /api/admin/configuracoes/importacoes/[id]
+├ ƒ /api/admin/configuracoes/modelo-contrato
+├ ƒ /api/admin/configuracoes/modelo-contrato/[id]
+├ ƒ /api/admin/configuracoes/pacotes
+├ ƒ /api/admin/configuracoes/pacotes/[id]
+├ ƒ /api/admin/configuracoes/pacotes/[id]/composicao
+├ ƒ /api/admin/configuracoes/pacotes/[id]/historico
+├ ƒ /api/admin/configuracoes/perfil-empresa
+├ ƒ /api/admin/configuracoes/perfil-empresa/logo
+├ ƒ /api/admin/configuracoes/pix
+├ ƒ /api/admin/configuracoes/tabela-pacotes
+├ ƒ /api/admin/configuracoes/tabelas-preco
+├ ƒ /api/admin/configuracoes/usuarios
+├ ƒ /api/admin/configuracoes/whatsapp
+├ ƒ /api/admin/configuracoes/whatsapp/onboarding/concluir
+├ ƒ /api/admin/configuracoes/whatsapp/onboarding/iniciar
+├ ƒ /api/admin/contratos
+├ ƒ /api/admin/contratos/[contratoId]/financeiro/[[...acao]]
+├ ƒ /api/admin/contratos/documentos/[documentoId]
+├ ƒ /api/admin/contratos/importados
+├ ƒ /api/admin/contratos/importados/[importacaoId]/integracao
+├ ƒ /api/admin/contratos/importados/[importacaoId]/original
+├ ƒ /api/admin/contratos/painel
+├ ƒ /api/admin/contratos/pdf
+├ ƒ /api/admin/contratos/resumo
+├ ƒ /api/admin/contratos/resumo-contratacao
+├ ƒ /api/admin/contratos/versoes/[versaoId]
+├ ƒ /api/admin/contratos/versoes/[versaoId]/edicao
+├ ƒ /api/admin/convites
+├ ƒ /api/admin/dashboard
+├ ƒ /api/admin/disponibilidade
+├ ƒ /api/admin/disponibilidade/unidades
+├ ƒ /api/admin/exportacao
+├ ƒ /api/admin/fechamentos/[fechamentoId]/revisao
+├ ƒ /api/admin/fechamentos/adicionais
+├ ƒ /api/admin/fechamentos/contratacoes
+├ ƒ /api/admin/festas
+├ ƒ /api/admin/festas/[festaId]/financeiro
+├ ƒ /api/admin/financeiro
+├ ƒ /api/admin/financeiro/contas-pagar
+├ ƒ /api/admin/financeiro/contas-receber
+├ ƒ /api/admin/financeiro/contas-receber/[parcelaId]/pix
+├ ƒ /api/admin/financeiro/fluxo-caixa
+├ ƒ /api/admin/financeiro/relatorios
+├ ƒ /api/admin/inicio
+├ ƒ /api/admin/inteligencia
+├ ƒ /api/admin/inteligencia/conversa
+├ ƒ /api/admin/inteligencia/custos
+├ ƒ /api/admin/inteligencia/documentos
+├ ƒ /api/admin/inteligencia/importacoes
+├ ƒ /api/admin/inteligencia/modelo-contrato
+├ ƒ /api/admin/inteligencia/operacoes
+├ ƒ /api/admin/inteligencia/preparacoes
+├ ƒ /api/admin/inteligencia/tabela-precos
+├ ƒ /api/admin/pagamentos
+├ ƒ /api/admin/pagamentos/[pagamentoId]/comprovantes
+├ ƒ /api/admin/pagamentos/[pagamentoId]/estornos
+├ ƒ /api/admin/pagamentos/[pagamentoId]/plano
+├ ƒ /api/admin/pagamentos/[pagamentoId]/recebimentos
+├ ƒ /api/admin/perfil/senha
+├ ƒ /api/cadastro
+├ ƒ /api/cadastro/confirmar
+├ ƒ /api/cadastro/empresa
+├ ƒ /api/contratos/[contratoId]/aceite
+├ ƒ /api/contratos/[contratoId]/acesso
+├ ƒ /api/contratos/[contratoId]/comprovante
+├ ƒ /api/contratos/[contratoId]/contexto
+├ ƒ /api/contratos/[contratoId]/identidade/iniciar
+├ ƒ /api/contratos/[contratoId]/pdf
+├ ƒ /api/contratos/[contratoId]/resumo
+├ ƒ /api/convites/cliente
+├ ƒ /api/convites/publico/[token]
+├ ƒ /api/desenvolvedor/auditoria
+├ ƒ /api/desenvolvedor/empresas
+├ ƒ /api/desenvolvedor/empresas/[id]
+├ ƒ /api/desenvolvedor/empresas/[id]/cobranca
+├ ƒ /api/desenvolvedor/empresas/[id]/cobranca/pendencias
+├ ƒ /api/desenvolvedor/empresas/[id]/convites
+├ ƒ /api/desenvolvedor/empresas/[id]/usuarios/[usuarioId]
+├ ƒ /api/desenvolvedor/interessadas
+├ ƒ /api/desenvolvedor/interessadas/[id]
+├ ƒ /api/desenvolvedor/resumo
+├ ƒ /api/disponibilidade
+├ ƒ /api/endereco/consultar-cep
+├ ƒ /api/fechamentos
+├ ƒ /api/fechamentos/adicionais
+├ ƒ /api/fechamentos/catalogo
+├ ƒ /api/fechamentos/cotacao
+├ ƒ /api/fechamentos/pacotes
+├ ƒ /api/fechamentos/tabela-pacotes
+├ ƒ /api/health
+├ ƒ /api/identidade/confirmar-codigo
+├ ƒ /api/identidade/consultar-cpf
+├ ƒ /api/identidade/contexto
+├ ƒ /api/identidade/iniciar-desafio
+├ ƒ /api/identidade/solicitar-recuperacao
+├ ƒ /api/integracoes/asaas/webhook
+├ ƒ /api/integracoes/gupshup/atendimento/processar
+├ ƒ /api/integracoes/gupshup/webhook
+├ ƒ /api/publico/atendimento/arquivos/[arquivoId]/[token]/[nome]
+├ ƒ /b/[empresa]/disponibilidade
+├ ƒ /b/[empresa]/fechamento
+├ ○ /cadastro
+├ ○ /cadastro/confirmar
+├ ○ /cadastro/empresa
+├ ƒ /clientes
+├ ƒ /clientes/[id]
+├ ƒ /clientes/[id]/editar
+├ ○ /clientes/duplicidades
+├ ○ /clientes/lixeira
+├ ○ /clientes/novo
+├ ƒ /conheca
+├ ƒ /contrato/[contratoId]
+├ ƒ /convite/[token]
+├ ○ /convites/criar
+├ ƒ /desenvolvedor
+├ ƒ /desenvolvedor/atividade
+├ ƒ /desenvolvedor/empresas
+├ ƒ /desenvolvedor/empresas/[id]
+├ ƒ /desenvolvedor/empresas/provisionar
+├ ƒ /desenvolvedor/interessadas
+├ ƒ /desenvolvedor/interessadas/[id]
+├ ○ /disponibilidade
+├ ƒ /fechamento
+├ ƒ /festas/[id]
+├ ƒ /planos
+├ ○ /preview-ux/buffet
+├ ○ /preview-ux/configuracoes
+├ ○ /preview-ux/contratos-perfil
+├ ○ /preview-ux/dashboard
+├ ○ /preview-ux/festa-financeiro
+├ ○ /preview-ux/financeiro
+├ ○ /preview-ux/importacao
+├ ○ /preview-ux/inteligencia
+├ ○ /preview-ux/pacotes
+├ ○ /preview-ux/resumo
+├ ○ /privacidade
+└ ○ /termos
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

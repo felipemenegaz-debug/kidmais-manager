@@ -1,0 +1,6 @@
+c9213868f0f42e830909ba231a0dd184f315b216 2026-10-10T05:45:50-03:00 docs(whatsapp): PR integrada com staging cf1b9e7 — conferência semântica (AdminShell, navegação, financeiroCompleto, arquitetura) e colisão 076/077 com o staging 57d0e71 registrada como bloqueio
+7b8e255ef1a288a410982c739410432bea05046e 2026-10-10T05:44:50-03:00 Merge do staging cf1b9e7 (refs/conferencia/staging-20261010T0520Z = origin/staging lido às 05:20Z) na candidata 1fed2e0 (sem push)
+cf1b9e7904b9d3845f3bbb2eb4d436dbcf9b7447 2026-10-10T02:16:04-03:00 feat(cotacao): isolar endereço público por empresa e preparar homologação
+61519e243bac8772daccb6d5f7a5ed475e9f340d 2026-10-10T01:51:33-03:00 feat(cotacao): endereço público por empresa atrás de chave desligada
+a17e6d6cd5635b51bbbe22334b62e9c5e558e703 2026-10-10T01:30:58-03:00 feat(planos): restringir financeiro completo ao plano contratado no servidor
+6825d3db3f98db154af2b9e907ffbcdae2cb9bfd 2026-10-10T01:03:52-03:00 fix(convites): permitir ajustar cotas limitadas pelo saldo

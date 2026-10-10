@@ -1,0 +1,1 @@
+pausas: 136; mesmo motivo nos dois caminhos: 136; diferentes: 0

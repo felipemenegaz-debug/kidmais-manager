@@ -1,0 +1,94 @@
+TAP version 13
+# Subtest: a navegação só lista páginas existentes e esconde configuração sem Gestão
+ok 1 - a navegação só lista páginas existentes e esconde configuração sem Gestão
+  ---
+  duration_ms: 1.0734
+  type: 'test'
+  ...
+# Subtest: plano sem financeiro completo esconde contas a pagar, fluxo e relatórios; mantém visão e contas a receber
+ok 2 - plano sem financeiro completo esconde contas a pagar, fluxo e relatórios; mantém visão e contas a receber
+  ---
+  duration_ms: 0.2002
+  type: 'test'
+  ...
+# Subtest: o item ativo é o link mais específico
+ok 3 - o item ativo é o link mais específico
+  ---
+  duration_ms: 0.1133
+  type: 'test'
+  ...
+# Subtest: 12. a camada de IA não fala com o PostgreSQL e só importa o que está na lista fechada
+ok 4 - 12. a camada de IA não fala com o PostgreSQL e só importa o que está na lista fechada
+  ---
+  duration_ms: 300.9218
+  type: 'test'
+  ...
+# Subtest: rotas da IA: composition root sem SQL, só POST, com guard e Tenant Context existentes
+ok 5 - rotas da IA: composition root sem SQL, só POST, com guard e Tenant Context existentes
+  ---
+  duration_ms: 55.7967
+  type: 'test'
+  ...
+# Subtest: persistência da IA: SQL só das tabelas ia_*; da camada de IA importa apenas tipos
+ok 6 - persistência da IA: SQL só das tabelas ia_*; da camada de IA importa apenas tipos
+  ---
+  duration_ms: 13.3524
+  type: 'test'
+  ...
+# Subtest: o analisador detecta cada forma de contornar a lista fechada
+ok 7 - o analisador detecta cada forma de contornar a lista fechada
+  ---
+  duration_ms: 8.0206
+  type: 'test'
+  ...
+# Subtest: LLM não recebe conexão: nenhum pedido de modelo carrega DbExecutor, tenant de pedido ou ferramenta executável
+ok 8 - LLM não recebe conexão: nenhum pedido de modelo carrega DbExecutor, tenant de pedido ou ferramenta executável
+  ---
+  duration_ms: 2.0003
+  type: 'test'
+  ...
+# Subtest: 10. o Core não depende da IA: nenhum import fora das camadas de IA resolve para elas
+ok 9 - 10. o Core não depende da IA: nenhum import fora das camadas de IA resolve para elas
+  ---
+  duration_ms: 856.1875
+  type: 'test'
+  ...
+# Subtest: as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED nem AI_*
+ok 10 - as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED nem AI_*
+  ---
+  duration_ms: 63.9396
+  type: 'test'
+  ...
+# Subtest: B2: CORE não importa feature; feature só importa CORE e features anteriores; composição compartilhada é marcada
+ok 11 - B2: CORE não importa feature; feature só importa CORE e features anteriores; composição compartilhada é marcada
+  ---
+  duration_ms: 89.3122
+  type: 'test'
+  ...
+# Subtest: B2: o registro de ações é extensível (fábricas + RegistroExtensoes), sem lista estática de features futuras
+ok 12 - B2: o registro de ações é extensível (fábricas + RegistroExtensoes), sem lista estática de features futuras
+  ---
+  duration_ms: 1.0815
+  type: 'test'
+  ...
+# Subtest: onde encontrar contas a pagar: Essencial recebe explicação sem link; outros planos mantêm o link
+ok 13 - onde encontrar contas a pagar: Essencial recebe explicação sem link; outros planos mantêm o link
+  ---
+  duration_ms: 3.8102
+  type: 'test'
+  ...
+# Subtest: analisar_pagamentos: Essencial aponta para contas a receber; plano completo mantém fluxo de caixa
+ok 14 - analisar_pagamentos: Essencial aponta para contas a receber; plano completo mantém fluxo de caixa
+  ---
+  duration_ms: 1.2581
+  type: 'test'
+  ...
+1..14
+# tests 14
+# suites 0
+# pass 14
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1697.6917

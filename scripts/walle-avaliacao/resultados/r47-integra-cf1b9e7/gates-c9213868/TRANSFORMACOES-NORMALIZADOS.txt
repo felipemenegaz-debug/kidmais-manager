@@ -1,0 +1,7 @@
+# Cópias normalizadas (normalizados/): só para arquivos com UTF-16, BOM ou CRLF. Conteúdo textual igual; mudam apenas
+# os itens marcados. nome | codificação original | BOM original | fim de linha original | alterações na cópia | sha256 da cópia
+build.txt -> normalizados/build.txt | UTF-8 | não | CRLF | CRLF→LF | 7cf087c9aaa601605b296f72096f59f301350dfaecf50b182c36577fdcb8bab9
+estatica.txt -> normalizados/estatica.txt | UTF-8 | não | CRLF | CRLF→LF | 98d95bb9308331917ec238e8bf892c1b1b3a38758ebb63bb206bdd86c6f37abf
+pg-registro.txt -> normalizados/pg-registro.txt | UTF-8 | não | CRLF | CRLF→LF | 36e52856364600b42c3da76ed893a7b18b4f96869c427860122278dae12083c2
+pg-saida.txt -> normalizados/pg-saida.txt | UTF-8 | sim | CRLF | BOM removido, CRLF→LF | dc1940ab8f1777436ef92e81bfc1c95c9a861dcd4cabedb600feb85e593a2012
+pg-suites.log -> normalizados/pg-suites.txt | UTF-16LE | sim | CRLF | UTF-16LE→UTF-8, BOM removido, CRLF→LF | a5de20cefed4e3759ae238976b013688e46cfd4d2cc23c5e6f712cd2e263f4df

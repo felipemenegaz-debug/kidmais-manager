@@ -1,0 +1,47 @@
+### lib/inteligencia/arquitetura.test.ts
+## candidata (6de4442..1fed2e0)
+diff --git a/lib/inteligencia/arquitetura.test.ts b/lib/inteligencia/arquitetura.test.ts
+index 58f9bb35..8fdd5f2a 100644
+--- a/lib/inteligencia/arquitetura.test.ts
++++ b/lib/inteligencia/arquitetura.test.ts
+@@ -72,6 +72,12 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
+ 
+ /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */
+ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
++  // Composition root do WhatsApp: domínio independente recebe classificação e transporte como portas.
++  "lib/whatsapp/atendimento/core": ["interpretacaoSchema", "ESQUEMA_INTERPRETACAO", "ConfiguracaoAtendimento", "ocultarDadosPessoais"],
++  "lib/whatsapp/atendimento/worker": ["processarLote"],
++  "lib/whatsapp/atendimento/transporte": ["enviarMensagem"],
++  // Wall-e (078): a porta é montada no domínio; a rota só entrega o entendimento pelo roteador (ou null = regras).
++  "lib/whatsapp/atendimento/walle/porta": ["criarPortaWallE", "modoEntendimentoWallE", "pedidoEntendimentoWallE"],
+   "lib/financeiro/servico": ["criarContaPagar", "listarCategoriasDespesa"],
+   "next/server": ["NextRequest"],
+   "node:crypto": ["randomUUID"],
+## staging (6de4442..cf1b9e7)
+diff --git a/lib/inteligencia/arquitetura.test.ts b/lib/inteligencia/arquitetura.test.ts
+index 58f9bb35..415d0f8e 100644
+--- a/lib/inteligencia/arquitetura.test.ts
++++ b/lib/inteligencia/arquitetura.test.ts
+@@ -73,6 +73,8 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
+ /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */
+ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
+   "lib/financeiro/servico": ["criarContaPagar", "listarCategoriasDespesa"],
++  // Barreira de plano no servidor: a ação de conta a pagar respeita o mesmo plano das rotas de Contas a pagar.
++  "lib/assinatura/recursos-plano": ["exigirRecursoPlano", "recursoIncluido"],
+   "next/server": ["NextRequest"],
+   "node:crypto": ["randomUUID"],
+   "lib/http/admin-crm-api": ["exigirApiAdminCrmDisponivel", "tokenAdmin"],
+## resultado (1fed2e0..c9213868, lado da candidata)
+diff --git a/lib/inteligencia/arquitetura.test.ts b/lib/inteligencia/arquitetura.test.ts
+index 8fdd5f2a..f861f22c 100644
+--- a/lib/inteligencia/arquitetura.test.ts
++++ b/lib/inteligencia/arquitetura.test.ts
+@@ -79,6 +79,8 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
+   // Wall-e (078): a porta é montada no domínio; a rota só entrega o entendimento pelo roteador (ou null = regras).
+   "lib/whatsapp/atendimento/walle/porta": ["criarPortaWallE", "modoEntendimentoWallE", "pedidoEntendimentoWallE"],
+   "lib/financeiro/servico": ["criarContaPagar", "listarCategoriasDespesa"],
++  // Barreira de plano no servidor: a ação de conta a pagar respeita o mesmo plano das rotas de Contas a pagar.
++  "lib/assinatura/recursos-plano": ["exigirRecursoPlano", "recursoIncluido"],
+   "next/server": ["NextRequest"],
+   "node:crypto": ["randomUUID"],
+   "lib/http/admin-crm-api": ["exigirApiAdminCrmDisponivel", "tokenAdmin"],

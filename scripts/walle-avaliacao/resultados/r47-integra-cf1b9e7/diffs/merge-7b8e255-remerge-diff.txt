@@ -1,0 +1,10 @@
+commit 7b8e255ef1a288a410982c739410432bea05046e
+Merge: 1fed2e09 cf1b9e79
+Author:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+AuthorDate: Sat Oct 10 05:44:50 2026 -0300
+Commit:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+CommitDate: Sat Oct 10 05:44:57 2026 -0300
+
+    Merge do staging cf1b9e7 (refs/conferencia/staging-20261010T0520Z = origin/staging lido às 05:20Z) na candidata 1fed2e0 (sem push)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

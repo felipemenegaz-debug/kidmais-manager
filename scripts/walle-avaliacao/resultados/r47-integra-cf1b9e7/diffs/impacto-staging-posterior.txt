@@ -1,0 +1,29 @@
+Impacto do staging POSTERIOR ao integrado (não integrado; leituras GitHub 08:44Z e 08:55Z)
+
+57d0e71 (08:44Z):
+  57d0e7127d824e514c3f518fa85787f405e04126 2026-10-10T02:45:56-03:00 feat(isolamento): identidade, CPF, pagamento, nome e ícone por empresa
+ 56 files changed, 1082 insertions(+), 249 deletions(-)
+  migrations novas:
+    A	database/checks/20261010_076_postcheck.sql
+    A	database/checks/20261010_076_precheck.sql
+    A	database/checks/20261010_077_postcheck.sql
+    A	database/checks/20261010_077_precheck.sql
+    A	database/migrations/20261010_076_cpf_por_empresa.sql
+    A	database/migrations/20261010_077_regras_pagamento_empresa.sql
+    A	database/rollback/20261010_076_cpf_por_empresa_down.sql
+    A	database/rollback/20261010_077_regras_pagamento_empresa_down.sql
+  arquivos que a candidata altera (6de4442..1fed2e0) e que o 57d0e71 também altera: [] (nenhum)
+  merge-tree c9213868 × 57d0e71: árvore 7e98097086c42d918d671f161d41a3b9a48e7e93 (sem conflito textual); migrations 07x no resultado:
+    20261009_075_renovacao_fundador.sql
+    20261009_076_whatsapp_mensagens_prontas.sql
+    20261009_077_whatsapp_prontas_midia.sql
+    20261009_078_wall_e_atendimento.sql
+    20261010_076_cpf_por_empresa.sql
+    20261010_077_regras_pagamento_empresa.sql
+  => COLISÃO SEMÂNTICA: dois 076 e dois 077 (números iguais, datas e conteúdos diferentes).
+
+971f9c1 (08:55Z):
+  971f9c17292dbba99dec838cd7f0703e00becf38 2026-10-10T05:54:59-03:00 fix(convites): alinhar título da etapa dois (#150)
+ 2 files changed, 36 insertions(+), 2 deletions(-)
+  migrations novas: nenhuma
+  migrations 07x em 971f9c1: 20261009_075_renovacao_fundador.sql 20261010_076_cpf_por_empresa.sql 20261010_077_regras_pagamento_empresa.sql 

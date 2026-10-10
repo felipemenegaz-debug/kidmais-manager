@@ -1,0 +1,10 @@
+gate: equivalencia
+comando: node22 --experimental-strip-types int-comparar-integra.mjs (r47 f3c78bb × esta worktree; regras h1–h47 + IA real gravada h44/h45/h47; sem rede)
+sha: c9213868f0f42e830909ba231a0dd184f315b216
+arvore_antes: []
+inicio_utc: 2026-10-10T08:48:35Z
+fim_utc: 2026-10-10T08:48:51Z
+codigo_saida_processo: 0
+resumo: /Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-integra/.local-ux/int/gates/final/equivalencia.txt:TOTAL: 3990 mensagens comparadas, 0 diferentes
+sha_depois: c9213868f0f42e830909ba231a0dd184f315b216
+arvore_depois: []

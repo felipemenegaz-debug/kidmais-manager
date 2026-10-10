@@ -1,0 +1,19 @@
+# sha256 e tamanho dos logs ORIGINAIS (bytes como gravados pelos gates), antes de qualquer cópia.
+# origem: C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-integra/.local-ux/int/gates/final
+# sha256  bytes  nome-original  ->  nome-em-originais/
+87b6892fc427df7440ec3114fd975952494e958b808cf4b527ea9d1a9b164397  453  build-registro.txt  ->  build-registro.txt
+954560772b72d23bfce99fbd423dce6dde3f7a9f596701e03677699d0f5e727b  8117  build.txt  ->  build.txt
+0fc19d3e60b0ea65fff98d5332401db17375ff12d568a65c3f6633761be8c66b  66  equivalencia-console.txt  ->  equivalencia-console.txt
+db6fcd429107fba6559a6c91ce1f3b5b7e2b77b4e627d4410ec68eafd0cb5c87  556  equivalencia-registro.txt  ->  equivalencia-registro.txt
+03d1d8d9cbd425a69febcdfcb507216e0c1bd34a2cbd6087df043c66db5ab0f5  3398  equivalencia.txt  ->  equivalencia.txt
+29d89d320ad5db8e84d52484c911fcea8467cd20fc162ab62a4bd51104c32f54  421  estatica-registro.txt  ->  estatica-registro.txt
+e7e70646e1c0adb2a0e0252cae63a9efe0fdb86c3c8e5436cf5e75609f1d0d09  900240  estatica.txt  ->  estatica.txt
+432f47e0786ce02973f9b31f9c7e3ae2cbbea276a493e4c3c0991fbb8ec7dc2e  64  pausas-motivos-console.txt  ->  pausas-motivos-console.txt
+b9976d92c2e4a56ec5f05124fecb50d0ab2870ab3a260c76ebebef31ca1b48b2  531  pausas-motivos-registro.txt  ->  pausas-motivos-registro.txt
+432f47e0786ce02973f9b31f9c7e3ae2cbbea276a493e4c3c0991fbb8ec7dc2e  64  pausas-motivos.txt  ->  pausas-motivos.txt
+6553e2f7bbf3ef485253ea2a3ad59d907a0c5bcecbd439dd83985b1886c46094  711  pg-registro.txt  ->  pg-registro.txt
+f7150a39cacd91a70aca58d73f5730e3fd2f3fa8bcecf0f7a1600f077c9e3b59  27834  pg-saida.txt  ->  pg-saida.txt
+68ad422f9fee9e4d92747ca8e59cafa24ad419ad0f3202139768fc5b4bb3de80  342108  pg-suites.log  ->  pg-suites.log.orig
+898c20e7894e4cc2542803bba549475e71a9d0d5609bf27505c5ed8635573ef3  1470  unitarias-arquivos.txt  ->  unitarias-arquivos.txt
+875f757275cc463f1ccfa6e6e7703cfde3f25b45c321663d90efa654f7d3cb8c  431  unitarias-registro.txt  ->  unitarias-registro.txt
+ff61fe48c7a9fe728d8ba84e9334c3c7c9c8e92601a48fee9c7fb94568e4bc7a  198102  unitarias.txt  ->  unitarias.txt

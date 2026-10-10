@@ -1,0 +1,43 @@
+### components/admin/AdminShell.tsx
+## candidata (6de4442..1fed2e0)
+diff --git a/components/admin/AdminShell.tsx b/components/admin/AdminShell.tsx
+index c14cda02..7a5b1e2c 100644
+--- a/components/admin/AdminShell.tsx
++++ b/components/admin/AdminShell.tsx
+@@ -212,7 +212,7 @@ function iconeDaRota(href: string): AdminIconName {
+     if (href.includes('contratos')) return 'contract';
+     if (href.includes('festas')) return 'cake';
+     if (href.includes('disponibilidade')) return 'calendar';
+-    if (href.includes('whatsapp')) return 'contact';
++    if (href.includes('whatsapp') || href.includes('atendimento')) return 'contact';
+     if (href.includes('dashboard')) return 'dashboard';
+     if (href.includes('contas-receber')) return 'receive';
+     if (href.includes('contas-pagar')) return 'pay';
+## staging (6de4442..cf1b9e7)
+diff --git a/components/admin/AdminShell.tsx b/components/admin/AdminShell.tsx
+index c14cda02..09160e6b 100644
+--- a/components/admin/AdminShell.tsx
++++ b/components/admin/AdminShell.tsx
+@@ -61,7 +61,7 @@ export default function AdminShell({ children, vitrine }: {
+                 setContexto(c ?? null);
+                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
+                 setCadastroAberto(b.data.cadastroAberto === true);
+-                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma) });
++                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false });
+                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
+             }
+         }).catch(() => router.replace('/admin/login'));
+## resultado (1fed2e0..c9213868, lado da candidata)
+diff --git a/components/admin/AdminShell.tsx b/components/admin/AdminShell.tsx
+index 7a5b1e2c..8b8a343c 100644
+--- a/components/admin/AdminShell.tsx
++++ b/components/admin/AdminShell.tsx
+@@ -61,7 +61,7 @@ export default function AdminShell({ children, vitrine }: {
+                 setContexto(c ?? null);
+                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
+                 setCadastroAberto(b.data.cadastroAberto === true);
+-                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma) });
++                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false });
+                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
+             }
+         }).catch(() => router.replace('/admin/login'));

@@ -1,0 +1,10 @@
+gate: build
+comando: npm run build (PATH com node22; o mesmo do buildCommand do Render depois do check:v1:static)
+sha: c9213868f0f42e830909ba231a0dd184f315b216
+arvore_antes: []
+inicio_utc: 2026-10-10T08:54:30Z
+fim_utc: 2026-10-10T08:54:39Z
+codigo_saida_processo: 0
+resumo: ✓ Compiled successfully in 2.3s ✓ Generating static pages using 15 workers (66/66) in 475ms Route (app) 
+sha_depois: c9213868f0f42e830909ba231a0dd184f315b216
+arvore_depois: []

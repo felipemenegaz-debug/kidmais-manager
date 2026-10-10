@@ -1,0 +1,25 @@
+Leituras (somente leitura) — 10/10/2026
+
+GitHub (git ls-remote, 08:44Z e 08:55Z):
+  staging 08:44Z = 57d0e7127d824e514c3f518fa85787f405e04126 ; 08:55Z = 971f9c17292dbba99dec838cd7f0703e00becf38
+  production = 4af8b38e52c8b8c5724ade980d900face0c73562 ; main = 9765965550c53b43c6ef88e585eb5ebc985c59e2
+  PR #80 head (refs/pull/80/head) = a9e2d55fa4134359ad9a69e0995426d9726e30b9 (inalterado)
+  Integrado nesta entrega: cf1b9e7904b9d3845f3bbb2eb4d436dbcf9b7447 (staging lido às 05:20Z), como pedido.
+
+Efeitos LOCAIS das leituras (nenhum efeito remoto): git fetch para refs próprias de conferência
+  refs/conferencia/staging-20261010T0520Z = cf1b9e7 ; -T0844Z = 57d0e71 ; -T0855Z = 971f9c1
+  o fetch também moveu a ref local refs/remotes/origin/staging para 971f9c1 (rastreamento local).
+
+Render (MCP, workspace tea-daidbj95efls73d2bcf0, ~08:55Z): autoDeploy "no" / trigger "off" em
+  kidmais-manager-staging (srv-daif418ae00c73e8k2gg, branch staging), kidmais-manager-production (srv-dak77m2d0e5s73b8rkkg,
+  branch production) e kidmais-assinatura-reconciliar-staging (crn-db493i142hec73ahmoe0, branch staging); previews off.
+  Staging live: 6825d3d (dep-db4rijnlk1mc73fp82kg) — atrás do branch.
+
+S11 (somente leitura de D:\glass\KidMais Manager\homologacao-painel-063\leituras, sem alterar nada do Painel):
+  evidência mais recente de 05/10/2026 (S11-LEITURA-20261005T171139Z; RELATORIO de S11-20261005T165500Z com E1–E6 PENDENTE,
+  H12–H19 PENDENTE); nenhuma evidência posterior. Bloqueio do S11 mantido.
+
+Migrations (arquivos, não estado de banco): staging 971f9c1 usa 075, 076 (20261010_076_cpf_por_empresa) e 077
+  (20261010_077_regras_pagamento_empresa). A candidata usa 076/077/078 do atendimento → colisão de 076 e 077.
+  Números livres nesta leitura (ex.: 078 em diante no staging) NÃO são reserva entre sessões.
+  Estado do banco de staging: não verificado (sem E2a, sem leitura de banco).
