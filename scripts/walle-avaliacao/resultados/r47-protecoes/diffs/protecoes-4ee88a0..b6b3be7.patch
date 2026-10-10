@@ -1,0 +1,651 @@
+diff --git a/app/api/admin/inteligencia/whatsapp/automacao.ts b/app/api/admin/inteligencia/whatsapp/automacao.ts
+new file mode 100644
+index 0000000..3fb5af6
+--- /dev/null
++++ b/app/api/admin/inteligencia/whatsapp/automacao.ts
+@@ -0,0 +1,11 @@
++import { inteligenciaAtiva } from '@/lib/inteligencia/flags';
++
++/**
++ * Composition root da RECEPÇÃO do atendimento: o estado da chave global da IA, lido aqui (camada de IA) e entregue ao
++ * Core como opção de `receberEntrada` — o Core e o webhook não leem a chave (regras de arquitetura). Mesmo padrão do
++ * processador (`processarFilaAtendimento`), que a rota do worker importa desta pasta. Desligada: a entrada é registrada
++ * já com a equipe, sem ficar PENDENTE, e nunca recebe resposta automática depois de religar, com ou sem ciclo do worker.
++ */
++export function opcoesRecepcaoAtendimento(env: NodeJS.ProcessEnv = process.env) {
++  return { automacaoGlobal: inteligenciaAtiva(env) };
++}
+diff --git a/app/api/admin/inteligencia/whatsapp/modelo.ts b/app/api/admin/inteligencia/whatsapp/modelo.ts
+index 43bf6c1..1fc50f2 100644
+--- a/app/api/admin/inteligencia/whatsapp/modelo.ts
++++ b/app/api/admin/inteligencia/whatsapp/modelo.ts
+@@ -11,11 +11,22 @@ import { enviarMensagem } from '@/lib/whatsapp/atendimento/transporte';
+ import { criarPortaWallE, modoEntendimentoWallE, pedidoEntendimentoWallE } from '@/lib/whatsapp/atendimento/walle/porta';
+ import { triagemMensagem } from '@/lib/inteligencia/jev/motor';
+ 
++/**
++ * Portas de modelo do atendimento, decididas UMA vez pelo ambiente. Modo regras (WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=
++ * regras): nenhuma — nem o entendimento do Wall-e nem a interpretação da fase B (Wall-e desligado na tela ou sem a 078),
++ * qualquer que seja o orçamento. O worker e a porta do Wall-e conferem o modo de novo a cada uso.
++ */
++export function portasDeModeloAtendimento(env: NodeJS.ProcessEnv = process.env) {
++  const comModelo = modoEntendimentoWallE(env) === 'MODELO';
++  return { interpretar: comModelo ? interpretarMensagem : null, entender: comModelo ? entenderComModelo : null };
++}
++
+ /** Composition root do canal: o domínio recebe portas, sem depender dos modelos da IA. */
+ export async function processarFilaAtendimento() {
+   // Revisão final (M3): chave global desligada não deixa a fila esperando a IA voltar. Entradas pendentes vão para a
+   // equipe sem resposta e saídas automáticas na fila são canceladas; nada é enviado nem interpretado.
+-  return processarLote({interpretar:interpretarMensagem,enviar:enviarMensagem,wallE:criarPortaWallE(modoEntendimentoWallE(process.env) === 'MODELO' ? entenderComModelo : null, { sinais: sinaisJev })},
++  const portas = portasDeModeloAtendimento(process.env);
++  return processarLote({interpretar:portas.interpretar,enviar:enviarMensagem,wallE:criarPortaWallE(portas.entender, { sinais: sinaisJev })},
+     { semAutomacao: !inteligenciaAtiva(process.env) });
+ }
+ 
+diff --git a/app/api/integracoes/gupshup/webhook/route.ts b/app/api/integracoes/gupshup/webhook/route.ts
+index e57c50f..9cc3e0e 100644
+--- a/app/api/integracoes/gupshup/webhook/route.ts
++++ b/app/api/integracoes/gupshup/webhook/route.ts
+@@ -3,6 +3,7 @@ import { receiveGupshupWebhook } from '@/lib/integracoes/gupshup/webhook';
+ import { entradaGupshup } from '@/lib/whatsapp/atendimento/core';
+ import { receberEntrada, receberStatus } from '@/lib/whatsapp/atendimento/service';
+ import { recepcaoAtiva } from '@/lib/whatsapp/atendimento/configuracao';
++import { opcoesRecepcaoAtendimento } from '@/app/api/admin/inteligencia/whatsapp/automacao';
+ 
+ export const runtime = 'nodejs';
+ 
+@@ -15,7 +16,9 @@ export async function POST(request: Request) {
+         after(() => { console.info('[Gupshup webhook]', JSON.stringify(event)); });
+     }, recepcaoAtiva() ? async (raw, event) => {
+         // Formato fora do contrato (outro app, versão ou campos): retry não corrige; confirma sem persistir.
+-        if (event.eventType === 'message') { const entrada = entradaGupshup(raw); if (entrada) await receberEntrada(entrada); }
++        // Estado da chave global da IA vem da composition root da IA (o Core e este adaptador não leem a chave):
++        // desligada, a entrada já nasce com a equipe e não espera resposta automática para depois de religar.
++        if (event.eventType === 'message') { const entrada = entradaGupshup(raw); if (entrada) await receberEntrada(entrada, opcoesRecepcaoAtendimento()); }
+         else await receberStatus(raw);
+     } : undefined);
+ }
+diff --git a/lib/whatsapp/atendimento/composicao-ia.test.ts b/lib/whatsapp/atendimento/composicao-ia.test.ts
+new file mode 100644
+index 0000000..caa8197
+--- /dev/null
++++ b/lib/whatsapp/atendimento/composicao-ia.test.ts
+@@ -0,0 +1,38 @@
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { register } from 'node:module';
++import { test } from 'node:test';
++
++/**
++ * Proteções finais nas composition roots REAIS da IA (sem banco nem rede; '@/…' resolvido pelos hooks da avaliação):
++ *  - modo regras com ORÇAMENTO VÁLIDO: nenhuma porta de modelo é montada (nem Wall-e nem fase B);
++ *  - recepção: o estado da chave global da IA chega ao Core pela composition root da IA; o webhook sempre o informa.
++ */
++register('../../../scripts/walle-avaliacao/alias-hooks.mjs', import.meta.url);
++globalThis.fetch = async () => { throw new Error('rede proibida no teste'); };
++const raiz = (rel: string) => new URL(`../../../${rel}`, import.meta.url).href;
++const ORCAMENTO_VALIDO = JSON.stringify({ porEmpresa: { tokensDiario: 1_000_000 }, porCapacidade: { whatsapp_atendimento: { tokensDiario: 100_000 } } });
++
++test('modo regras com orçamento válido: a composition root não monta modelo para o Wall-e nem para a fase B', async () => {
++  const modelo = await import(raiz('app/api/admin/inteligencia/whatsapp/modelo.ts')) as typeof import('../../../app/api/admin/inteligencia/whatsapp/modelo.ts');
++  const { orcamentoDoAmbiente, planejarReserva } = await import(raiz('lib/inteligencia/modelos/orcamento.ts')) as typeof import('../../inteligencia/modelos/orcamento.ts');
++  const env = { AI_BUDGET_JSON: ORCAMENTO_VALIDO, INTELIGENCIA_ENABLED: 'true' } as NodeJS.ProcessEnv;
++  const orcamento = orcamentoDoAmbiente(env);
++  assert.ok(typeof orcamento !== 'string', 'orçamento válido');
++  assert.equal(planejarReserva(orcamento as never, { capacidade: 'whatsapp_atendimento', hoje: '2026-10-09', moedaPreco: null, precoConhecido: true }).tipo, 'RESERVAR', 'o orçamento permitiria chamar o modelo');
++  assert.deepEqual(modelo.portasDeModeloAtendimento({ ...env, WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO: 'regras' }), { interpretar: null, entender: null }, 'regras: nenhuma porta de modelo');
++  const comModelo = modelo.portasDeModeloAtendimento(env);
++  assert.equal(typeof comModelo.interpretar, 'function'); assert.equal(typeof comModelo.entender, 'function');
++});
++
++test('recepção: a chave global chega pela composition root da IA; o webhook sempre informa; o Core não lê a chave', async () => {
++  const { opcoesRecepcaoAtendimento } = await import(raiz('app/api/admin/inteligencia/whatsapp/automacao.ts')) as typeof import('../../../app/api/admin/inteligencia/whatsapp/automacao.ts');
++  assert.deepEqual(opcoesRecepcaoAtendimento({ INTELIGENCIA_ENABLED: 'true' } as never), { automacaoGlobal: true });
++  assert.deepEqual(opcoesRecepcaoAtendimento({} as never), { automacaoGlobal: false }, 'ausente = desligada (fail-closed)');
++  assert.deepEqual(opcoesRecepcaoAtendimento({ INTELIGENCIA_ENABLED: 'false' } as never), { automacaoGlobal: false });
++  const webhook = readFileSync('app/api/integracoes/gupshup/webhook/route.ts', 'utf8');
++  assert.match(webhook, /await receberEntrada\(entrada, opcoesRecepcaoAtendimento\(\)\)/);
++  assert.doesNotMatch(webhook, /receberEntrada\(entrada\)/);
++  for (const arquivo of ['lib/whatsapp/atendimento/service.ts', 'lib/whatsapp/atendimento/worker.ts', 'app/api/integracoes/gupshup/webhook/route.ts'])
++    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /INTELIGENCIA_ENABLED|lib\/inteligencia/, arquivo);
++});
+diff --git a/lib/whatsapp/atendimento/configuracao.ts b/lib/whatsapp/atendimento/configuracao.ts
+index 5015d5e..64f7c28 100644
+--- a/lib/whatsapp/atendimento/configuracao.ts
++++ b/lib/whatsapp/atendimento/configuracao.ts
+@@ -18,6 +18,12 @@ export function receptorDoNumero(env: NodeJS.ProcessEnv = process.env) {
+   const receptor = env.WHATSAPP_ATENDIMENTO_RECEPTOR;
+   return (receptor === 'staging' || receptor === 'production') && receptor === env.KIDMAIS_DEPLOY_ENV;
+ }
++/**
++ * WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras: NENHUM caminho do atendimento chama o modelo — nem o Wall-e nem a fase B
++ * (Wall-e desligado na tela ou sem a 078), qualquer que seja o orçamento de IA. Variável do próprio canal (não é a chave
++ * da IA): o worker e a porta do Wall-e conferem a cada uso, além da composition root, que nem monta o modelo.
++ */
++export function entendimentoSoRegras(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO === 'regras'; }
+ /** Sem empresa piloto válida a recepção fica desligada (só metadados): erro de configuração não vira 503 eterno. */
+ export function recepcaoAtiva(env: NodeJS.ProcessEnv = process.env) {
+   if (env.WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED !== 'true' || !receptorDoNumero(env)) return false;
+diff --git a/lib/whatsapp/atendimento/core.ts b/lib/whatsapp/atendimento/core.ts
+index 148733c..80cbb5b 100644
+--- a/lib/whatsapp/atendimento/core.ts
++++ b/lib/whatsapp/atendimento/core.ts
+@@ -1,5 +1,6 @@
+ import { z } from 'zod';
+ import { pedidoDeParar } from './opt-out.ts';
++import type { Passagem } from './walle/tipos.ts';
+ 
+ export const LIMITE_PADRAO_RESPOSTAS = 20;
+ export const configuracaoSchema = z.object({
+@@ -114,6 +115,18 @@ export function semAutomatico(conversa: { contexto?: Record<string, unknown> } |
+   const m = (conversa?.contexto as { semAutomatico?: unknown } | undefined)?.semAutomatico;
+   return !!m && typeof m === 'object';
+ }
++/**
++ * Resumo de passagem de uma entrada que NÃO terá resposta automática (vencida na fila, automação global desligada na
++ * recepção ou no processador): motivo SEM_RESPOSTA_AUTOMATICA (antes dele PARAR_A_CONFIRMAR, se o texto pediu pausa).
++ * Só os campos simples da memória do Wall-e (sem catálogos); o resumo da tela completa o resto. Sem o texto do cliente.
++ */
++export function passagemSemRespostaAutomatica(contexto: unknown, em: string, pausa: boolean): Passagem {
++  const c = (contexto && typeof contexto === 'object' ? contexto : {}) as Record<string, unknown>;
++  const texto = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : null);
++  const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', 'SEM_RESPOSTA_AUTOMATICA'] : ['SEM_RESPOSTA_AUTOMATICA'];
++  return { motivo: motivos[0], motivos, em, enviados: [], pendentes: [], ultimaMensagem: '',
++    coletado: { data: texto(c.data, 10), turno: null, convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null, pacote: null, unidade: null, tema: texto(c.tema, 60) } };
++}
+ /** O modelo escolhe uma resposta publicada; nunca escreve preço, promessa ou cláusula. */
+ export function responder(config: ConfiguracaoAtendimento, plano: Interpretacao, interesse: { data: string | null; convidados: number | null }, hoje = hojeOperacao()) {
+   if (plano.intencao === 'PARAR') return { texto: null, humano: false, encerrada: true };
+diff --git a/lib/whatsapp/atendimento/harness-postgres.ts b/lib/whatsapp/atendimento/harness-postgres.ts
+index 778a645..e2cd4b3 100644
+--- a/lib/whatsapp/atendimento/harness-postgres.ts
++++ b/lib/whatsapp/atendimento/harness-postgres.ts
+@@ -43,7 +43,7 @@ export async function withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Pr
+ export const db = () => ({ query: async (sql: string, v?: unknown[]) => { const c = await conectarDescartavel({ travar: false }); try { return await c.query(sql, v); } finally { await c.end(); } } });
+ 
+ export function carregarAtendimento(empresaPiloto: string, ambiente = "staging") {
+-  const configuracao = { origemMidia: () => "https://midia.kidmais.example", ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
++  const configuracao = { entendimentoSoRegras: () => process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO === "regras", origemMidia: () => "https://midia.kidmais.example", ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
+   const postgres = { withTransaction, db };
+   const tenant = { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) };
+   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
+diff --git a/lib/whatsapp/atendimento/migration-060.postgres.test.ts b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+index 85c1134..2fa4268 100644
+--- a/lib/whatsapp/atendimento/migration-060.postgres.test.ts
++++ b/lib/whatsapp/atendimento/migration-060.postgres.test.ts
+@@ -66,7 +66,7 @@ const db = () => ({ query: async (sql: string, v?: unknown[]) => { const c = awa
+ type Servico = typeof import("./service.ts");
+ type Worker = typeof import("./worker.ts");
+ function carregar(empresaPiloto: string) {
+-  const configuracao = { ambienteAtendimento: () => "staging", empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
++  const configuracao = { entendimentoSoRegras: () => process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO === "regras", ambienteAtendimento: () => "staging", empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
+   const postgres = { withTransaction, db };
+   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
+     "../../db/postgres.ts": postgres,
+diff --git a/lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts b/lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts
+new file mode 100644
+index 0000000..84e79b8
+--- /dev/null
++++ b/lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts
+@@ -0,0 +1,152 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
++import { carregarAtendimento, cod } from "./harness-postgres.ts";
++import type { ConteudoSaida } from "./transporte.ts";
++import type { PortaWallE } from "./worker.ts";
++import { MENSAGEM_ENCAMINHAMENTO } from "./core.ts";
++
++/**
++ * Proteções finais do atendimento, worker e recepção REAIS no PostgreSQL descartável (modelo "atual"; a 060 primeiro e
++ * depois 076/077/078), só pelo check:v1:postgres, com opt-in. Dados sintéticos; modelo e Wall-e por portas que contam as
++ * chamadas; transporte simulado (nenhuma rede). Um ORÇAMENTO VÁLIDO fica no ambiente durante o modo regras.
++ *
++ *  R1 sem a 078 (fase B), modo regras: o modelo não é chamado; só o texto fixo de encaminhamento sai;
++ *     o mesmo cenário fora do modo regras chama o modelo (controle: a guarda é o que impede);
++ *  R2 com a 078 e o Wall-e DESLIGADO na tela (fase B), modo regras: o modelo não é chamado;
++ *  G1 desligar a IA global, receber, religar em menos de 15 min e SÓ ENTÃO processar (nenhum ciclo no meio): a entrada
++ *     nasceu com a equipe (SEM_RESPOSTA_AUTOMATICA) e nada é respondido; mensagem nova na mesma conversa fica com a equipe;
++ *  G2 pausa durante o desligamento: marca persistente; "Devolver ao Wall-e" recusado;
++ *  G3 PARAR durante o desligamento: bloqueio definitivo; nada sai;
++ *  G4 saída automática que estava na fila antes do desligamento não sai depois de religar (nova entrada durante o
++ *     desligamento muda a versão); a RESPOSTA MANUAL do atendente, criada durante o desligamento, sai depois de religar;
++ *  G5 contato novo depois de religar é atendido normalmente.
++ */
++const ler = (f: string) => readFileSync(f, "utf8");
++const MIG = (up: string, post: string) => [ler(up), ler(post)] as const;
++const M060 = MIG("database/migrations/20261001_060_whatsapp_atendimento.sql", "database/checks/20261001_060_postcheck.sql");
++const M07X = [
++  MIG("database/migrations/20261009_076_whatsapp_mensagens_prontas.sql", "database/checks/20261009_076_postcheck.sql"),
++  MIG("database/migrations/20261009_077_whatsapp_prontas_midia.sql", "database/checks/20261009_077_postcheck.sql"),
++  MIG("database/migrations/20261009_078_wall_e_atendimento.sql", "database/checks/20261009_078_postcheck.sql"),
++];
++const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
++const ORCAMENTO_VALIDO = JSON.stringify({ porEmpresa: { tokensDiario: 1_000_000 }, porCapacidade: { whatsapp_atendimento: { tokensDiario: 100_000 } } });
++const PAUSA = "por enquanto não precisa me mandar mais nada, depois eu chamo vcs";
++const PARAR = "não quero receber mais nada de vocês";
++
++test("proteções finais: modo regras em todos os caminhos e entrada recebida com a IA desligada nunca respondida depois", { timeout: 300_000 }, async (t) => {
++  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") {
++    t.skip("opt-in ausente: harness PostgreSQL não executado");
++    return;
++  }
++  const c = await conectarDescartavel();
++  const q = (sql: string, v: unknown[] = []) => c.query(sql, v);
++  const ambienteAntes = { modo: process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO, orcamento: process.env.AI_BUDGET_JSON };
++  const modoRegras = (ligado: boolean) => {
++    if (ligado) { process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO = "regras"; process.env.AI_BUDGET_JSON = ORCAMENTO_VALIDO; }
++    else { delete process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO; delete process.env.AI_BUDGET_JSON; }
++  };
++  try {
++    await q(M060[0]); await q(M060[1]);
++    const id = async (sql: string, v: unknown[]) => (await q(sql, v)).rows[0].id as string;
++    const A = await id(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Buffet sintético (proteções)', 'PROVISIONAMENTO') RETURNING id`, [cod("pf")]);
++    await q(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [A]);
++    const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness proteções', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id`, [`${cod("u")}@example.test`, SENHA]);
++    const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [A, u]);
++    await q(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
++    const sessao = { usuario_id: u, papel: "REPRESENTANTE_AUTORIZADO" } as never;
++    const { servico, worker } = carregarAtendimento(A);
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético", perguntas: [] });
++
++    const chamadas = { modelo: 0, wallE: 0 };
++    const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
++    const porta: PortaWallE = { async responder() { chamadas.wallE++; return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null }; } };
++    // Uma composition root "errada" que passa a porta de modelo mesmo em modo regras: a guarda do Core precisa barrar.
++    const deps = { interpretar: async () => { chamadas.modelo++; return { intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }; },
++      enviar: async (contato: string, conteudo: ConteudoSaida) => { envios.push({ contato, conteudo }); return cod("gs-"); }, wallE: porta };
++    const receber = (contato: string, texto: string, automacaoGlobal?: boolean) =>
++      servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: contato, texto, timestamp: Date.now(), nomePerfil: null }, automacaoGlobal === undefined ? {} : { automacaoGlobal });
++    const conversa = async (contato: string) => (await q("SELECT * FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A, contato])).rows[0];
++    const mensagens = async (contato: string) => (await q(`SELECT m.direcao, m.estado, m.autor_usuario_id IS NOT NULL AS humana FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
++      WHERE cv.empresa_id = $1 AND cv.contato = $2 ORDER BY m.criada_em, m.id`, [A, contato])).rows.map((x) => `${x.direcao}:${x.estado}${x.humana ? ":humana" : ""}`);
++    const textosPara = (contato: string) => envios.filter((x) => x.contato === contato).map((x) => (x.conteudo.tipo === "TEXTO" ? x.conteudo.texto : x.conteudo.tipo));
++
++    // R1 — sem a 078 (fase B), modo regras com orçamento válido.
++    const r1 = "5561900002001";
++    modoRegras(true);
++    await receber(r1, "quanto custa a festa?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(chamadas.modelo, 0, "R1: modelo não chamado em modo regras (sem a 078)");
++    assert.deepEqual(textosPara(r1), [MENSAGEM_ENCAMINHAMENTO], "R1: só o texto fixo de encaminhamento");
++    assert.equal((await conversa(r1)).estado, "AGUARDANDO_HUMANO");
++    modoRegras(false);
++    const r1b = "5561900002002";
++    await receber(r1b, "quanto custa a festa?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(chamadas.modelo, 1, "R1 controle: fora do modo regras a fase B chama o modelo (a guarda é o que impede)");
++
++    // A 078 entra; Wall-e desligado na tela.
++    for (const [up, post] of M07X) { await q(up); await q(post); }
++    // R2 — com a 078 e o Wall-e desligado: ainda fase B; modo regras impede o modelo.
++    modoRegras(true);
++    const r2 = "5561900002003";
++    await receber(r2, "tem vaga em dezembro?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.equal(chamadas.modelo, 1, "R2: modelo não chamado (078 aplicada, Wall-e desligado)"); assert.equal(chamadas.wallE, 0);
++    assert.deepEqual(textosPara(r2), [MENSAGEM_ENCAMINHAMENTO]);
++    modoRegras(false);
++
++    // Wall-e ligado para os cenários de desligamento.
++    await servico.salvarConfiguracao(sessao, { ativo: true, nome: "Buffet sintético", perguntas: [], wallE: { ativo: true } });
++    // G4 (preparação, IA ligada): saída automática na fila; conversa com atendente e resposta manual.
++    const g4 = "5561900002014", g4h = "5561900002015";
++    await receber(g4, "qual o endereço?");
++    await worker.processarLote(deps, { maxTarefas: 1 }); // só interpreta: a saída automática fica na fila
++    assert.deepEqual(await mensagens(g4), ["ENTRADA:PROCESSADA", "SAIDA:PENDENTE"]);
++    await receber(g4h, "oi, quero falar com alguém");
++    let cvh = await conversa(g4h);
++    await servico.controlarAtendimento(sessao, { acao: "assumir", conversaId: cvh.id, versao: Number(cvh.versao) });
++    const wallEAntes = chamadas.wallE, modeloAntes = chamadas.modelo, enviosAntes = envios.length;
++
++    // ===== IA global DESLIGADA: recepção informada pela composition root; NENHUM ciclo do worker até religar. =====
++    const g1 = "5561900002011", g2 = "5561900002012", g3 = "5561900002013";
++    await receber(g1, "quanto custa a festa pra 50?", false);
++    assert.deepEqual(await mensagens(g1), ["ENTRADA:PROCESSADA"], "G1: a entrada nasce fora da fila automática");
++    const cv1 = await conversa(g1);
++    assert.equal(cv1.estado, "AGUARDANDO_HUMANO"); assert.deepEqual(cv1.passagem?.motivos, ["SEM_RESPOSTA_AUTOMATICA"]);
++    await receber(g2, PAUSA, false);
++    const cv2 = await conversa(g2);
++    assert.equal(cv2.contexto?.semAutomatico?.origem, "RECEPCAO"); assert.deepEqual(cv2.passagem?.motivos, ["PARAR_A_CONFIRMAR", "SEM_RESPOSTA_AUTOMATICA"]);
++    await assert.rejects(servico.controlarAtendimento(sessao, { acao: "retomar", conversaId: cv2.id, versao: Number(cv2.versao) }), /ATENDIMENTO_PAUSA_PEDIDA/, "G2: Devolver ao Wall-e recusado");
++    await receber(g3, PARAR, false);
++    const cv3 = await conversa(g3);
++    assert.equal(cv3.nao_contatar, true); assert.equal(cv3.estado, "ENCERRADA");
++    await receber(g4, "e o horário?", false); // nova entrada durante o desligamento na conversa com saída automática na fila
++    cvh = await conversa(g4h);
++    await servico.controlarAtendimento(sessao, { acao: "enviar", conversaId: cvh.id, versao: Number(cvh.versao), texto: "Olá! Resposta manual sintética." });
++    assert.equal(envios.length, enviosAntes, "nada enviado durante o desligamento (nenhum ciclo)");
++
++    // ===== RELIGAR (menos de 15 min depois) e só então processar. =====
++    await worker.processarLote(deps, { maxTarefas: 20 });
++    for (const ct of [g1, g2, g3]) assert.deepEqual(textosPara(ct), [], `G1–G3: nada respondido para ${ct} depois de religar`);
++    assert.deepEqual(textosPara(g4), [], "G4: a saída automática antiga não sai depois de religar");
++    assert.ok((await mensagens(g4)).includes("SAIDA:CANCELADA"), "G4: cancelada");
++    assert.deepEqual(textosPara(g4h), ["Olá! Resposta manual sintética."], "G4: resposta manual preservada e enviada");
++    assert.equal(chamadas.wallE, wallEAntes, "Wall-e não chamado para nada recebido no desligamento"); assert.equal(chamadas.modelo, modeloAntes);
++    await receber(g1, "e então?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.deepEqual(textosPara(g1), [], "G1: mensagem nova depois de religar segue com a equipe");
++    // G5 — contato novo depois de religar.
++    const g5 = "5561900002016";
++    await receber(g5, "quanto custa?");
++    await worker.processarLote(deps, { maxTarefas: 10 });
++    assert.deepEqual(textosPara(g5), ["Resposta sintética do Wall-e"], "G5: contato novo atendido normalmente");
++    assert.equal(chamadas.modelo, 1, "modelo chamado só no controle do R1");
++  } finally {
++    if (ambienteAntes.modo === undefined) delete process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO; else process.env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO = ambienteAntes.modo;
++    if (ambienteAntes.orcamento === undefined) delete process.env.AI_BUDGET_JSON; else process.env.AI_BUDGET_JSON = ambienteAntes.orcamento;
++    await c.end();
++  }
++});
+diff --git a/lib/whatsapp/atendimento/service.test.ts b/lib/whatsapp/atendimento/service.test.ts
+index 5a925c2..ae0dde3 100644
+--- a/lib/whatsapp/atendimento/service.test.ts
++++ b/lib/whatsapp/atendimento/service.test.ts
+@@ -213,7 +213,8 @@ test('nome de perfil: gravado só com a 065 aplicada, saneado, sem mudar versão
+ test('nome de perfil e cadastro nunca vão ao modelo: o worker só envia mensagens e interesse', async () => {
+   const { readFileSync } = await import('node:fs');
+   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
+-  const chamada = worker.match(/deps\.interpretar\(empresa, JSON\.stringify\(\{([^}]*)\}\)/);
++  // `!`: a porta da fase B é anulável (modo regras); a chamada só acontece depois da guarda do modo.
++  const chamada = worker.match(/deps\.interpretar!?\(empresa, JSON\.stringify\(\{([^}]*)\}\)/);
+   assert.ok(chamada, 'chamada ao modelo encontrada');
+   assert.equal(chamada![1].replace(/\s+/g, ''), 'mensagens:historico.map(m=>m.texto),mensagemAtual:atual,interesseAnterior:conversa.interesse');
+   assert.doesNotMatch(worker, /nome_perfil|cliente_nome|cadastro/);
+diff --git a/lib/whatsapp/atendimento/service.ts b/lib/whatsapp/atendimento/service.ts
+index 89a8363..9d05fbe 100644
+--- a/lib/whatsapp/atendimento/service.ts
++++ b/lib/whatsapp/atendimento/service.ts
+@@ -2,7 +2,7 @@ import { withTransaction, db } from '../../db/postgres.ts';
+ import type { DbExecutor } from '../../db/contracts.ts';
+ import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado } from '../../saas/provar-tenant.ts';
+ import { atendimentoAtivo, ambienteAtendimento, contatoPermitido, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
+-import { configuracaoSchema, comandoDireto, conferirEmpresaAtiva, pausaPedidaNaRecepcao, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
++import { configuracaoSchema, comandoDireto, conferirEmpresaAtiva, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
+ import { caminhoPublicoArquivo } from './arquivos.ts';
+ import { registroDoBloqueio } from './walle/entendimento.ts';
+ 
+@@ -77,7 +77,15 @@ export async function configuracao(tx: DbExecutor, empresaId: string, travar = f
+   const parsed = configuracaoSchema.safeParse(r.rows[0]?.configuracao);
+   return parsed.success ? parsed.data : null;
+ }
+-export async function receberEntrada(entrada: Entrada) {
++/**
++ * `automacaoGlobal`: estado da chave GLOBAL da IA, decidido na composition root da IA (app/api/admin/inteligencia/whatsapp/
++ * automacao.ts) e entregue pelo webhook — o Core não lê a chave. Desligada: a entrada nasce PROCESSADA e a conversa vai
++ * para a equipe com o motivo SEM_RESPOSTA_AUTOMATICA; ela nunca fica PENDENTE, então religar a IA não a responde depois,
++ * mesmo sem nenhum ciclo do worker no meio. O padrão (ligada) vale só para chamadas internas e suítes; o webhook sempre
++ * informa (teste estático).
++ */
++export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal?: boolean } = {}) {
++  const automacaoGlobal = opcoes.automacaoGlobal ?? true;
+   const empresa = empresaPiloto(), ambiente = ambienteAtendimento();
+   // Fora da lista de contatos permitidos: confirma o evento sem gravar nada (nenhum dado do contato entra no banco).
+   if (!contatoPermitido(entrada.source)) return;
+@@ -106,11 +114,18 @@ export async function receberEntrada(entrada: Entrada) {
+     // Encerrada pela equipe (sem pedido de PARAR): nova mensagem do cliente reabre como um contato novo.
+     const reaberta = conversa.estado === 'ENCERRADA' && !conversa.nao_contatar;
+     const estadoAtual = reaberta ? 'IA' : conversa.estado;
+-    const automatico = atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && entrada.texto !== null;
++    const automatico = automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && entrada.texto !== null;
+     await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
+     if (reaberta) await tx.query('UPDATE whatsapp_atendimento_conversas SET estado=$2,responsavel_id=NULL WHERE id=$1', [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
+     else if (estadoAtual === 'IA' && !automatico) await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO' WHERE id=$1", [conversa.id]);
+-    if (entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR') {
++    const parar = !!entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR';
++    // Proteção final: com a automação global desligada, a equipe vê POR QUE a mensagem ficou sem resposta automática (o
++    // mesmo resumo do processador). PARAR tem o próprio registro abaixo; a marca de pausa também é gravada abaixo.
++    if (!automacaoGlobal && estadoAtual === 'IA' && !conversa.nao_contatar && !parar && await tem078(tx)) {
++      const pausa = !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
++      await tx.query('UPDATE whatsapp_atendimento_conversas SET passagem=$2::jsonb WHERE id=$1', [conversa.id, JSON.stringify(passagemSemRespostaAutomatica(conversa.contexto, em, pausa))]);
++    }
++    if (parar) {
+       // Rodada 18: com reclamação junto ("não quero mais propaganda… a festa foi péssima"), o mesmo bloqueio, e a reclamação
+       // fica na fila da equipe (AGUARDANDO_HUMANO + passagem, só com a 078), sem reabrir o contato.
+       const registro = (await tem078(tx)) ? registroDoBloqueio(entrada.texto, em) : null;
+diff --git a/lib/whatsapp/atendimento/walle/porta-regras.test.ts b/lib/whatsapp/atendimento/walle/porta-regras.test.ts
+new file mode 100644
+index 0000000..a21cde3
+--- /dev/null
++++ b/lib/whatsapp/atendimento/walle/porta-regras.test.ts
+@@ -0,0 +1,51 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { carregarComponente } from '../../../../components/admin/teste-componente.ts';
++
++/**
++ * Proteção final: em modo regras (WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras) a porta do Wall-e NUNCA chama o modelo,
++ * mesmo que tenha sido montada com ele (a composition root não monta; esta é a segunda barreira, conferida a cada uso).
++ * Sem banco nem rede: catálogos, fontes e resolvedor são dublês que só registram de onde veio o entendimento.
++ */
++function carregarPorta(regras: () => boolean) {
++  const registro: { origem: string[] } = { origem: [] };
++  const modulo = carregarComponente('lib/whatsapp/atendimento/walle/porta.ts', {
++    '../../../db/postgres.ts': { db: () => ({ query: async () => { throw new Error('banco proibido no teste'); } }) },
++    '../../../clientes/repositories/cliente.repository': { buscarClientesPorContatoExato: async () => [] },
++    '../../../fechamentos/contratacoes.ts': { listarContratacoes: async () => [] },
++    '../core.ts': { ocultarDadosPessoais: (t: string) => t },
++    '../configuracao.ts': { entendimentoSoRegras: regras },
++    '../prontas-link.ts': { resolverLinkFechamento: async () => ({ ok: false }) },
++    './contexto.ts': { lerContexto: (c: unknown) => (c ?? {}) },
++    './entendimento.ts': {
++      ESQUEMA_JSON_MODELO: {}, esquemaModelo: { parse: (v: unknown) => v },
++      entenderPorRegras: () => ({ origem: 'regras', sinais: {} }),
++      revalidarEntendimento: () => ({ origem: 'modelo', sinais: {} }),
++      juntarSinais: (a: unknown) => a,
++    },
++    './fontes-postgres.ts': { catalogosWallE: async () => ({}), fontesPostgres: () => ({}) },
++    './link-disponibilidade.ts': { ambienteDoLink: () => 'staging', linkDisponibilidadePublica: () => ({ ok: false }) },
++    './resolver.ts': { resolverWallE: async (e: { entendimento: { origem: string } }) => { registro.origem.push(e.entendimento.origem); return { saidas: [], contexto: {}, passagem: null }; } },
++  }).modulo as typeof import('./porta.ts');
++  return { modulo, registro };
++}
++const entrada = { empresa: 'e', ambiente: 'staging', contato: '5561900000000', texto: 'quanto custa?', historico: [], contexto: {}, config: { ativo: true, nome: 'Buffet', perguntas: [], limites: { respostasPor24h: 20 } }, hoje: '2026-10-09', agora: '2026-10-09T12:00:00.000Z' } as never;
++
++test('modo regras: a porta do Wall-e ignora o modelo montado; fora do modo regras, o modelo é usado e revalidado', async () => {
++  let regras = true, chamadas = 0;
++  const { modulo, registro } = carregarPorta(() => regras);
++  const entender = async () => { chamadas++; return {} as never; };
++  const porta = modulo.criarPortaWallE(entender);
++  await porta.responder(entrada);
++  assert.equal(chamadas, 0, 'regras: modelo não chamado');
++  assert.deepEqual(registro.origem, ['regras']);
++  // O modo é conferido a cada uso (não só ao montar a porta).
++  regras = false;
++  await porta.responder(entrada);
++  assert.equal(chamadas, 1, 'modelo: chamado uma vez');
++  assert.deepEqual(registro.origem, ['regras', 'modelo']);
++  regras = true;
++  await porta.responder(entrada);
++  assert.equal(chamadas, 1, 'de volta ao modo regras: nenhuma chamada nova');
++  assert.deepEqual(registro.origem, ['regras', 'modelo', 'regras']);
++});
+diff --git a/lib/whatsapp/atendimento/walle/porta.ts b/lib/whatsapp/atendimento/walle/porta.ts
+index 95a8602..e926edd 100644
+--- a/lib/whatsapp/atendimento/walle/porta.ts
++++ b/lib/whatsapp/atendimento/walle/porta.ts
+@@ -2,6 +2,7 @@ import { db } from '../../../db/postgres.ts';
+ import { buscarClientesPorContatoExato } from '../../../clientes/repositories/cliente.repository';
+ import { listarContratacoes } from '../../../fechamentos/contratacoes.ts';
+ import { ocultarDadosPessoais } from '../core.ts';
++import { entendimentoSoRegras } from '../configuracao.ts';
+ import { resolverLinkFechamento } from '../prontas-link.ts';
+ import type { PortaWallE } from '../worker.ts';
+ import { lerContexto } from './contexto.ts';
+@@ -16,7 +17,7 @@ export type EntenderWallE = (empresaId: string, texto: string, contexto: Context
+ 
+ /** WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras: Wall-e sem modelo. Padrão: modelo, sempre revalidado sem modelo. */
+ export function modoEntendimentoWallE(env: NodeJS.ProcessEnv = process.env): 'MODELO' | 'REGRAS' {
+-  return env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO === 'regras' ? 'REGRAS' : 'MODELO';
++  return entendimentoSoRegras(env) ? 'REGRAS' : 'MODELO';
+ }
+ 
+ /**
+@@ -49,8 +50,10 @@ export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais
+   return { async responder(e) {
+     const catalogos = await catalogosWallE(db(), e.empresa, e.config, e.hoje);
+     const contexto = lerContexto(e.contexto);
+-    const entendimento = entender
+-      ? revalidarEntendimento(await entender(e.empresa, e.texto, contexto, catalogos), e.texto, catalogos, contexto)
++    // Proteção final: em modo regras o modelo nunca é chamado, mesmo que a porta tenha sido montada com ele.
++    const modelo = entender && !entendimentoSoRegras() ? entender : null;
++    const entendimento = modelo
++      ? revalidarEntendimento(await modelo(e.empresa, e.texto, contexto, catalogos), e.texto, catalogos, contexto)
+       : entenderPorRegras(e.texto, catalogos, contexto);
+     // Sinais locais (regras) + triagem do JEV: basta uma origem para valer.
+     if (opcoes.sinais) entendimento.sinais = juntarSinais(entendimento.sinais, opcoes.sinais(e.texto), e.texto);
+diff --git a/lib/whatsapp/atendimento/worker.test.ts b/lib/whatsapp/atendimento/worker.test.ts
+index 2d5e4f0..2643a3b 100644
+--- a/lib/whatsapp/atendimento/worker.test.ts
++++ b/lib/whatsapp/atendimento/worker.test.ts
+@@ -10,12 +10,12 @@ import type { Conversa, Mensagem } from './service.ts';
+ const agora = new Date();
+ const conversa: Conversa = {id:'c',empresa_id:'e',ambiente:'staging',contato:'5561999999999',estado:'IA',responsavel_id:null,nao_contatar:false,versao:3,ultima_entrada_em:agora.toISOString(),interesse:{data:null,convidados:null}};
+ const mensagem: Mensagem = {id:'m',conversa_id:'c',empresa_id:'e',ambiente:'staging',direcao:'SAIDA',origem_id:'entrada',autor_usuario_id:null,texto:'Resposta aprovada',estado:'PENDENTE',versao_conversa:3,criada_em:agora.toISOString()};
+-let limpezas=0; const correlacoes:string[]=[];
++const modoRegras={ativo:false}; let limpezas=0; const correlacoes:string[]=[];
+ type Cfg = {ativo:boolean;nome:string;perguntas:{id:string;pergunta:string;resposta:string}[];limites:{respostasPor24h:number}};
+ function carregar(query: (sql: string, args?: unknown[]) => Promise<{rows: unknown[]}>, ativo=true, permitido=true, limite=20, cfg?: (travar:boolean)=>Cfg|null) {
+   return carregarComponente('lib/whatsapp/atendimento/worker.ts', {
+     '../../db/postgres.ts':{db:()=>({query}),withTransaction:async(fn:(tx:unknown)=>unknown)=>fn({query})},
+-    './configuracao.ts':{ambienteAtendimento:()=> 'staging',empresaPiloto:()=> 'e',atendimentoAtivo:()=>ativo,contatoPermitido:()=>permitido,origemMidia:()=>null},
++    './configuracao.ts':{entendimentoSoRegras:()=>modoRegras.ativo,ambienteAtendimento:()=> 'staging',empresaPiloto:()=> 'e',atendimentoAtivo:()=>ativo,contatoPermitido:()=>permitido,origemMidia:()=>null},
+     './arquivos.ts':arquivos,
+     './core.ts':core,
+     './service.ts':{configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem078:async()=>false},
+@@ -430,3 +430,55 @@ test('composition root: a chave global da IA chega ao processador como semAutoma
+   assert.doesNotMatch(raiz,/if \(!inteligenciaAtiva\(process\.env\)\) return \{ estado: 'DESLIGADO'/,'não devolve DESLIGADO deixando a fila esperando');
+   assert.doesNotMatch(readFileSync('lib/whatsapp/atendimento/worker.ts','utf8'),/INTELIGENCIA_ENABLED|process\.env/);
+ });
++
++// Proteção final: modo regras impede o modelo em TODOS os caminhos do atendimento. Neste stub a 078 está ausente
++// (tem078=false): a fase B é o caminho exercido — o mesmo de "Wall-e desligado na tela".
++test('modo regras: a fase B nunca chama o modelo (porta presente ou nula), encaminha com o texto fixo; PARAR segue sem modelo',async()=>{
++  const cenarios:[string,boolean,boolean][]=[['regras com porta passada',true,true],['regras com porta nula',true,false],['modo modelo com porta nula',false,false]];
++  for (const [rotulo,regras,comPorta] of cenarios) {
++    modoRegras.ativo=regras;
++    try {
++      const entrada={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'quanto custa a festa?'};
++      let modelo=0; const comandos:{sql:string;args?:unknown[]}[]=[];
++      const worker=carregar(async(sql,args)=>{
++        comandos.push({sql,args});
++        if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
++        if(sql.includes('SELECT m.*')) return {rows:[entrada]};
++        if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
++        if(sql.includes('SELECT texto FROM')) return {rows:[{texto:'quanto custa a festa?'}]};
++        return {rows:[]};
++      });
++      const interpretar=comPorta?async()=>{modelo++;return {intencao:'OUTRO' as const,perguntaId:null,data:null,convidados:null};}:null;
++      assert.equal(await worker.processarAtendimento({interpretar,enviar:async()=>{throw Error('envio proibido');}} as never),'ENCAMINHADA',rotulo);
++      assert.equal(modelo,0,`${rotulo}: modelo não chamado`);
++      assert.equal(comandos.find(c=>c.sql.includes("'SAIDA',$5,'PENDENTE',$6"))?.args?.[4],core.MENSAGEM_ENCAMINHAMENTO,`${rotulo}: só o texto fixo`);
++    } finally { modoRegras.ativo=false; }
++  }
++  // PARAR em modo regras: comando direto, sem modelo; a conversa encerra e nada é respondido.
++  modoRegras.ativo=true;
++  try {
++    const parar={...mensagem,direcao:'ENTRADA',origem_id:null,texto:'não quero receber mais nada de vocês'};
++    let modelo=0; const comandos:{sql:string;args?:unknown[]}[]=[];
++    const worker=carregar(async(sql,args)=>{
++      comandos.push({sql,args});
++      if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
++      if(sql.includes('SELECT m.*')) return {rows:[parar]};
++      if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
++      if(sql.includes('SELECT texto FROM')) return {rows:[{texto:parar.texto}]};
++      return {rows:[]};
++    });
++    assert.equal(await worker.processarAtendimento({interpretar:async()=>{modelo++;throw Error('modelo');},enviar:async()=>{throw Error('envio proibido');}}),'PROCESSADA');
++    assert.equal(modelo,0,'PARAR: modelo não chamado');
++    assert.ok(comandos.some(c=>/SET interesse=\$2::jsonb,estado=\$3,nao_contatar=nao_contatar OR \$4/.test(c.sql)&&c.args?.[2]==='ENCERRADA'&&c.args?.[3]===true),'PARAR encerra e bloqueia');
++    assert.ok(!comandos.some(c=>c.sql.includes("'SAIDA',$5,'PENDENTE',$6")),'PARAR: nenhuma resposta');
++  } finally { modoRegras.ativo=false; }
++});
++test('modo regras é conferido a cada uso: o worker lê a variável do canal (não a chave da IA) e a composition root não monta o modelo',()=>{
++  const worker=readFileSync('lib/whatsapp/atendimento/worker.ts','utf8');
++  assert.match(worker,/if \(!comando && \(entendimentoSoRegras\(\) \|\| !deps\.interpretar\)\) return await encaminharSemModelo/);
++  const porta=readFileSync('lib/whatsapp/atendimento/walle/porta.ts','utf8');
++  assert.match(porta,/const modelo = entender && !entendimentoSoRegras\(\) \? entender : null;/);
++  const raiz=readFileSync('app/api/admin/inteligencia/whatsapp/modelo.ts','utf8');
++  assert.match(raiz,/interpretar: comModelo \? interpretarMensagem : null, entender: comModelo \? entenderComModelo : null/);
++  assert.match(raiz,/processarLote\(\{interpretar:portas\.interpretar,enviar:enviarMensagem,wallE:criarPortaWallE\(portas\.entender/);
++});
+diff --git a/lib/whatsapp/atendimento/worker.ts b/lib/whatsapp/atendimento/worker.ts
+index 4ff258f..3d70560 100644
+--- a/lib/whatsapp/atendimento/worker.ts
++++ b/lib/whatsapp/atendimento/worker.ts
+@@ -1,6 +1,6 @@
+ import { withTransaction, db } from '../../db/postgres.ts';
+-import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, origemMidia } from './configuracao.ts';
+-import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
++import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
++import { MENSAGEM_ENCAMINHAMENTO, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao } from './core.ts';
+ import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, tem078, type Conversa, type Mensagem } from './service.ts';
+ import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
+ import { urlPublicaArquivo } from './arquivos.ts';
+@@ -12,7 +12,11 @@ import type { DbExecutor } from '../../db/contracts.ts';
+  * resolve com as fontes oficiais da empresa, só lendo. O worker grava o resultado sob a trava da conversa.
+  */
+ export type PortaWallE = { responder(entrada: { empresa: string; ambiente: string; contato: string; texto: string; historico: string[]; contexto: unknown; config: ConfiguracaoAtendimento; hoje: string; agora: string }): Promise<ResultadoWallE> };
+-export type DependenciasWorker = { interpretar(empresa: string, texto: string, config: ConfiguracaoAtendimento): Promise<Interpretacao>; enviar(contato: string, conteudo: ConteudoSaida): Promise<string>; wallE?: PortaWallE };
++/**
++ * `interpretar` (fase B, modelo): null quando a composition root está em modo regras. O worker também confere o modo a cada
++ * uso (entendimentoSoRegras): em modo regras a fase B nunca chama o modelo, mesmo que uma porta tenha sido passada.
++ */
++export type DependenciasWorker = { interpretar: ((empresa: string, texto: string, config: ConfiguracaoAtendimento) => Promise<Interpretacao>) | null; enviar(contato: string, conteudo: ConteudoSaida): Promise<string>; wallE?: PortaWallE };
+ /**
+  * Saída parada na fila além deste prazo (automação, chave da IA ou empresa desligadas e religadas depois) não sai mais:
+  * uma resposta de horas atrás chegaria fora de contexto. O atendente vê "Não enviada" e pode responder de novo.
+@@ -38,12 +42,6 @@ export function entradaVencida(mensagem: Pick<Mensagem, 'direcao' | 'criada_em'>
+ }
+ /** Origem do encaminhamento sem resposta automática, gravada na marca de pausa (quando houver). */
+ export type OrigemSemResposta = 'ENTRADA_VENCIDA' | 'AUTOMACAO_DESLIGADA';
+-/** Só os campos simples da memória do Wall-e (sem consultar catálogos): o resumo da tela completa o resto. */
+-function coletadoDaMemoria(contexto: unknown): Passagem['coletado'] {
+-  const c = (contexto && typeof contexto === 'object' ? contexto : {}) as Record<string, unknown>;
+-  const texto = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : null);
+-  return { data: texto(c.data, 10), turno: null, convidados: Number.isInteger(c.convidados) ? (c.convidados as number) : null, pacote: null, unidade: null, tema: texto(c.tema, 60) };
+-}
+ /**
+  * Entrada que não terá resposta automática (vencida ou automação desligada): fica PROCESSADA, a conversa vai para a
+  * equipe (AGUARDANDO_HUMANO, versão nova: saídas automáticas antigas não saem) com o motivo SEM_RESPOSTA_AUTOMATICA, e
+@@ -56,8 +54,7 @@ async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada
+   if (await tem078(tx)) {
+     const em = new Date().toISOString();
+     const pausa = !!entrada && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
+-    const motivos: Passagem['motivos'] = pausa ? ['PARAR_A_CONFIRMAR', 'SEM_RESPOSTA_AUTOMATICA'] : ['SEM_RESPOSTA_AUTOMATICA'];
+-    const passagem: Passagem = { motivo: motivos[0], motivos, em, coletado: coletadoDaMemoria(conversa.contexto), enviados: [], pendentes: [], ultimaMensagem: '' };
++    const passagem = passagemSemRespostaAutomatica(conversa.contexto, em, pausa);
+     const marca = pausa ? { semAutomatico: { motivo: 'PARAR_A_CONFIRMAR', em, origem } } : {};
+     await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb,contexto=COALESCE(contexto,'{}'::jsonb)||$3::jsonb,versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA'",
+       [conversa.id, JSON.stringify(passagem), JSON.stringify(marca)]);
+@@ -166,8 +163,12 @@ export async function processarAtendimento(deps: DependenciasWorker) {
+       if (respondidas >= config.limites.respostasPor24h) return await encaminharSemModelo(mensagem, 'PROCESSADA');
+       // Wall-e: só com a 078, a porta montada e a configuração ligada. PARAR continua no caminho fixo (encerra e não contata).
+       if (deps.wallE && r078 && config.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto));
++      // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
++      // Sem comando direto, a conversa vai para a equipe com o texto fixo de encaminhamento (como na falha do modelo).
++      const comando = comandoDireto(atual);
++      if (!comando && (entendimentoSoRegras() || !deps.interpretar)) return await encaminharSemModelo(mensagem, 'PROCESSADA');
+       let plano: Interpretacao;
+-      try { plano = comandoDireto(atual) ?? await deps.interpretar(empresa, JSON.stringify({ mensagens: historico.map(m => m.texto), mensagemAtual: atual, interesseAnterior: conversa.interesse }), config); }
++      try { plano = comando ?? await deps.interpretar!(empresa, JSON.stringify({ mensagens: historico.map(m => m.texto), mensagemAtual: atual, interesseAnterior: conversa.interesse }), config); }
+       catch { return await encaminharSemModelo(mensagem, 'FALHOU'); }
+       const hoje = hojeOperacao();
+       // Data passada ou inexistente não substitui nem conserva interesse: uma data anterior já vencida também é descartada.
+diff --git a/scripts/regressao-v1-selecao.cjs b/scripts/regressao-v1-selecao.cjs
+index 8e2535a..3822267 100644
+--- a/scripts/regressao-v1-selecao.cjs
++++ b/scripts/regressao-v1-selecao.cjs
+@@ -115,6 +115,9 @@ const ESTADO_POSTGRES = {
+   "lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts": { descartavel: "063" },
+   "lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts": { descartavel: "063" },
+   "lib/whatsapp/atendimento/fila-validade.postgres.test.ts": { descartavel: "atual" },
++  // Proteções finais: modo regras em todos os caminhos (sem a 078, Wall-e desligado) e entrada recebida com a IA global
++  // desligada nunca respondida depois de religar, sem ciclo intermediário (aplica a 060 e depois 076–078).
++  "lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts": { descartavel: "atual" },
+ };
+ 
+ function estadoDaSuite(raiz, arquivo) {

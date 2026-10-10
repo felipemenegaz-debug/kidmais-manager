@@ -1,0 +1,3 @@
+aeedb19 fix(atendimento): tipos do check estático nas proteções finais (narrowing do texto no PARAR; env de teste)
+e690287 Merge origin/staging (af05451) nas proteções finais da integração r47 (sem push)
+b6b3be7 fix(atendimento): entrada recebida com a IA global desligada nunca é respondida depois; modo regras sem modelo em todos os caminhos

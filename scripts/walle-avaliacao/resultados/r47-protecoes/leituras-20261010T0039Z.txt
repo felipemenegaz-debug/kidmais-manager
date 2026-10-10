@@ -1,0 +1,2 @@
+# Leituras só de leitura (10/10/2026)
+00:39Z git ls-remote: staging af05451 (1 commit só de docs desde 1bae552), production 4af8b38, PR #80 head a9e2d55 (inalterada)
