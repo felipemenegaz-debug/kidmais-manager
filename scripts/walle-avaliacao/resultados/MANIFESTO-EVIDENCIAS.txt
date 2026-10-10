@@ -1,6 +1,6 @@
 # Manifesto das evidências do Wall-e — sha256 do conteúdo gravado no Git (blob), id do blob e caminho.
-# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit 514f3b8df871785f65f905829bc91f3a42339b2d. Não lista a si mesmo.
-# Arquivos: 1897
+# Descreve os arquivos de scripts/walle-avaliacao/resultados no commit de59b50785369218ee63909f7e4f12adafec4bd3. Não lista a si mesmo.
+# Arquivos: 1904
 63fc479a022180903b99b69d5e536fac1f291d75b6c165eb83cfa7e264029b14  8d4ec581ebce49a18dc77a478ae021dce99b93ef  scripts/walle-avaliacao/resultados/r40-gates/calibracao-regua-r40.txt
 0f6875a2963c43326f8d2a343fa2f7e13c5084a621ea027ab23811b21f414976  2e4f5e5ac563592868daca6337bbee92cb326cfc  scripts/walle-avaliacao/resultados/r40-gates/calibrar-r40.mjs
 24437eb6a7acee1357427f21f36976faee46b43b25d0b7db3b8279b3248d049c  b6dc273c136d2bee4f5a17ac034d8fd8674f70b6  scripts/walle-avaliacao/resultados/r40-gates/pg-resumo-0891ef3.txt
@@ -124,6 +124,13 @@ b64555d853dc3a9578574907fe0d6cd1e7f67378d7c79950c56296ba04274178  bb8f75a623b36c
 257009e929051830b8881015e6931240aa5cf0fb9e2bd28ed61ebf9a423bda6a  c35f6768031d97b2ea165e26e4d8deeb3a01b878  scripts/walle-avaliacao/resultados/r47-correcoes/scripts/int-comparar-r47b.mjs
 f3bdfca77e8a615ce089228205e0399953a00505f164b8c8baea91ca8aa95da4  eddee9b2abf015a885bca9a639ba38c48014c48b  scripts/walle-avaliacao/resultados/r47-correcoes/scripts/m34-worker.cjs
 1f9c8c745b8e910c350ed52fb71c2a5e10b0a9829175ff716e0ab1b17e756a6d  3b3acfe546e47680f782221a57477f0a1e7eae53  scripts/walle-avaliacao/resultados/r47-correcoes/scripts/pg-suites.ps1
+b3f84e3983f4d3fae2a50aa8cd28ce716167ff07a6b0e1ff5b1b75ea71d2e1a8  4fbf5de19177cba3e2be742cec7e109f6784c29e  scripts/walle-avaliacao/resultados/r47-entrega/ENTREGA_REVISAO_WALLE_R47_aeedb19.md
+baab15d5661054af0c3cce66cf704f6e7872e80d3d823b931bd748356ae07cc3  c5f12f86a2815d464091f65b4cef279038ab9451  scripts/walle-avaliacao/resultados/r47-entrega/PR_WALLE_R47_FINAL.md
+25f923e73aa91fbbcc15b7f9899eac360de0d4a4bdecd4ec17176f9b424a9839  1649259ad3b812ccca54b1280d68f4abb3ced2c5  scripts/walle-avaliacao/resultados/r47-entrega/diffs/linhagem-f3c78bb..aeedb19.txt
+7bce1a5ed17427939ccd7a2e8d9284ea934a785b068060ac38fb7a68954dbc7c  acd37559e4ccc4957cd94c0a7bc680e9e5d49fde  scripts/walle-avaliacao/resultados/r47-entrega/diffs/staging-af05451..aeedb19-produto.patch
+17e8ac8ed3e52c69ad624534af5686966692a8238cc44d499c30ca6a360568b6  8d94e9f80415020876379d160b2de11ee090c971  scripts/walle-avaliacao/resultados/r47-entrega/diffs/staging-af05451..aeedb19-stat.txt
+2e78344e0b6da290679209c4ca27c7aeef38e55a8a8348302a75712352794473  f033f56b8f9b30f310ff2a1f73a5b8a1807c2ba0  scripts/walle-avaliacao/resultados/r47-entrega/diffs/staging-af05451..d6ae0a9-stat.txt
+46a7a6694ff338291b0d9810ebd9dd8f90ecd7ccea16874c22745b1c119eab5f  bc8768c11603514a6a976f1f9fb2fcdce7b5cd41  scripts/walle-avaliacao/resultados/r47-entrega/leituras-20261010T0202Z.txt
 0aa60c47f3a3a5fca1a4e6a37f6cf716a4ccde5d56252eef78e4566f4062ac20  ac4c30721303402c36782f16e81a6d3eee7d5d88  scripts/walle-avaliacao/resultados/r47-gates/calibracao-regua-r47.txt
 f0514fa89dff355081f9a1311dc256fa58c1c002e43e8f44199d7f7818d7204a  2cc3cf32bede1644e2f7ec1a6ffc40a0424b4d9a  scripts/walle-avaliacao/resultados/r47-gates/calibrar-r47.mjs
 bc2542e956cb7a9154b87d956c30fdc8c6794f7d7414e646912f2be847b833dd  52abd429ce6fdfa59f1c50bcff5696d83a6d227a  scripts/walle-avaliacao/resultados/r47-gates/ensaio-ia.txt
