@@ -105,7 +105,7 @@ Em todos os cenários, o transporte é simulado e as portas contam as chamadas: 
 | D3 | Arquivos da biblioteca imutáveis e públicos por token, sem expiração nem revogação | 078; `arquivos-publico.ts` |
 | D4 | **Caminho sem Wall-e** (fase B) envia ao modelo o histórico de 24 h (até 8 entradas) | `worker.ts`, `interpretarMensagem` |
 
-### O modo regras não basta sozinho
+### O modo regras não basta sozinho (em `4ee88a0`; **resolvido em `aeedb19`, §7**)
 
 Existem dois caminhos até o provedor, os dois em `app/api/admin/inteligencia/whatsapp/modelo.ts`:
 1. `entenderComModelo`, usado pelo Wall-e. É desligado por `WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`.
@@ -150,3 +150,37 @@ Branch de evidências, pasta `resultados/r47-correcoes/`, contendo:
 
 Commits `b439901` + manifesto `f614dd4` (1.881 arquivos; conferido). A worktree de evidências tinha sido removida fora
 da sessão; foi recriada da branch (intacta em `61da924`) antes do commit.
+
+## 7. Proteções finais (10/10, madrugada) — SHA `aeedb19`
+
+Branch `whatsapp/integracao-walle-r47-protecoes-20261009` (worktree `kidmais-integracao-walle-r47c`, local, sem upstream), a
+partir de `4ee88a0` (preservado): `b6b3be7` proteções · `e690287` merge de `origin/staging` `af05451` (só docs) ·
+`aeedb19` tipos do check estático. **SHA final: `aeedb19`.**
+
+1. **Entrada recebida com a IA global desligada nunca é respondida depois de religar, sem depender de ciclo do worker nem
+   do prazo de 15 min.** O estado da chave vem da composition root da IA (`app/api/admin/inteligencia/whatsapp/automacao.ts`
+   — mesmo padrão da rota do worker, que já importa `modelo.ts` dessa pasta) e o webhook o entrega a `receberEntrada`; o
+   Core continua sem ler a chave (regras de arquitetura intactas). Desligada: a entrada nasce `PROCESSADA`, a conversa vai
+   à equipe com `SEM_RESPOSTA_AUTOMATICA` (pausa grava a marca persistente; PARAR bloqueia como antes) e a versão nova
+   invalida saídas automáticas antigas da conversa. Limite: entrada que chegou com a IA LIGADA e ficou na fila durante o
+   desligamento é tratada pelo ciclo seguinte (M3) ou pelo prazo (M4).
+2. **Modo regras impede o modelo em todos os caminhos**, com orçamento válido: a composition root não monta porta de modelo
+   (`portasDeModeloAtendimento`: Wall-e e fase B); o worker não chama a fase B (Wall-e desligado na tela, 078 ausente) e a
+   porta do Wall-e ignora o modelo, conferindo `entendimentoSoRegras()` (variável do canal) a cada uso. Sem comando direto,
+   a fase B em modo regras encaminha com o texto fixo.
+
+| Gate em `aeedb19` | Resultado |
+|---|---|
+| Unitárias | **660/660** (+5: fase B em regras com/sem porta e PARAR; porta do Wall-e; composition roots reais com orçamento válido; webhook informa a chave) |
+| `check:v1:static` | **PASS** (2.705 + 103; 1 aviso de lint pré-existente) |
+| `check:v1:postgres` | **64 arquivos, 375 testes, 0 falhas** (suíte nova `protecoes-finais`) |
+| Equivalência com a r47 | **3.990 mensagens, 0 diferentes** (inclui IA real gravada h44/h45/h47) |
+
+Suíte `protecoes-finais` (modelo "atual"; 060 e depois 076–078; orçamento válido no ambiente durante o modo regras):
+R1 sem a 078 (com controle fora do modo regras, que chama o modelo), R2 078 + Wall-e desligado, G1 desligar → receber →
+religar em < 15 min → só então processar, G2 pausa, G3 PARAR, G4 saída automática antiga não sai e resposta manual sai,
+G5 contato novo atendido. Roteiro de homologação: §4.3 (P1–P8) e §8 do
+[pacote](HOMOLOGACAO_WALLE_R47_20261009.md).
+
+Com isso, a garantia "sem provedor" do §4 passa a ser: **modo regras** (em `aeedb19` ou sucessor) — independente do
+orçamento e da configuração da tela. D1–D4 continuam pendentes para o modo IA.

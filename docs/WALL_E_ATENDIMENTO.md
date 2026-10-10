@@ -3952,6 +3952,14 @@ vencem em 15 min (equipe, sem resposta). Gates: 655, estática, PostgreSQL 63, e
 modo regras sozinho não impede o provedor (caminho da fase B). Detalhes:
 [CORRECOES_INTEGRACAO_WALLE_R47_20261009.md](CORRECOES_INTEGRACAO_WALLE_R47_20261009.md).
 
+### 4.61 Proteções finais (10/10)
+
+Branch `whatsapp/integracao-walle-r47-protecoes-20261009`, SHA **`aeedb19`** (staging `af05451`): entrada recebida com a IA
+global desligada nasce com a equipe (estado da chave entregue pela composition root da IA ao webhook) e nunca é respondida
+depois de religar, mesmo sem ciclo do worker; modo regras sem modelo em todos os caminhos (Wall-e, fase B, sem a 078), com
+orçamento válido. Gates: 660, estática, PostgreSQL 64/375, equivalência 0/3.990. Roteiro: P1–P8 no pacote de homologação.
+Detalhes: [CORRECOES §7](CORRECOES_INTEGRACAO_WALLE_R47_20261009.md).
+
 ## 5. Custo e latência
 
 - **Medido (modo regras, demonstração local)**: resolver + fontes oficiais 3–40 ms por mensagem (bastidores do

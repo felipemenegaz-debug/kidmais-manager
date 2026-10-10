@@ -192,8 +192,9 @@ Executar em desktop, celular (375 px) e só teclado. Evidência: captura por pas
 
 Pré-condições: autenticação Gupshup comprovada; receptor único (E0); OTP preservado (E3); migrations aplicadas e postchecks;
 **um único número autorizado** em `WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS` (staging é fail-closed sem a lista); worker só na
-janela combinada; teto de IA definido; autorização explícita. Sequência recomendada: **modo regras primeiro**
-(`WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`), depois modo IA.
+janela combinada; teto de IA definido; autorização explícita; **código com as proteções finais** (`aeedb19` ou sucessor,
+§4.3). Sequência recomendada: **modo regras primeiro** (`WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras`: a partir de
+`aeedb19`, nenhum caminho chama o modelo, qualquer que seja o orçamento), depois modo IA.
 
 | # | Cenário | Esperado | Observar |
 |---|---|---|---|
@@ -213,6 +214,27 @@ janela combinada; teto de IA definido; autorização explícita. Sequência reco
 | C12 | Limite de respostas por 24 h (ajustar para um valor baixo) | Ao atingir, passa à equipe sem resposta automática | Tela |
 | C13 | Modo IA com teto baixo de staging | Recusa de orçamento: texto fixo e equipe | Trace |
 | C14 | Encerramento | Flags desligadas, worker parado, lista vazia, assinatura de staging removida/desligada | Painel Gupshup, tela |
+
+### 4.3 Garantias das proteções finais (obrigatórias antes do modo IA e do canal real)
+
+Código: `whatsapp/integracao-walle-r47-protecoes-20261009`, SHA `aeedb19`. Prova local (cluster descartável, transporte e
+modelo simulados): suíte `protecoes-finais` + unitárias `composicao-ia`, `walle/porta-regras` e `worker`. No ambiente real,
+repetir com o número autorizado e registrar trace/estados.
+
+| # | Garantia | Prova local | Como conferir no ambiente |
+|---|---|---|---|
+| P1 | Modo regras com **orçamento válido**: nenhuma chamada ao modelo no Wall-e | `porta-regras` (modelo montado é ignorado, conferido a cada uso); `composicao-ia` (nenhuma porta montada) | `ia_uso_modelo` sem registro da capacidade `whatsapp_atendimento` durante o teste |
+| P2 | Modo regras: nenhuma chamada na **fase B** (Wall-e desligado na tela) | `protecoes-finais` R2; `worker` (com porta passada ou nula) | Wall-e desligado na tela, mensagem comum: só o texto fixo de encaminhamento; nenhum uso de modelo |
+| P3 | Modo regras: nenhuma chamada **sem a 078** | `protecoes-finais` R1 (controle: fora do modo regras o modelo É chamado) | Só se a 078 não estiver aplicada no ambiente |
+| P4 | IA global desligada, mensagem recebida, IA religada em **menos de 15 min** e só então o worker: nada respondido | `protecoes-finais` G1 (nenhum ciclo no meio); a entrada nasce `PROCESSADA` com `SEM_RESPOSTA_AUTOMATICA` | Desligar `INTELIGENCIA_ENABLED` (deploy), mandar mensagem, religar, ligar o worker: nenhuma resposta; conversa na equipe com o motivo |
+| P5 | Pausa e PARAR durante o desligamento | G2 (marca persistente; Devolver ao Wall-e recusado), G3 (bloqueio definitivo) | Como C8/C10, com a IA desligada |
+| P6 | Resposta **manual** criada durante o desligamento sai depois de religar; saída automática antiga não sai | G4 | Assumir, responder com a IA desligada, religar: só a manual chega |
+| P7 | Contato novo depois de religar é atendido | G5 | Número autorizado sem conversa anterior |
+| P8 | Entrada parada na fila além de 15 min vai à equipe sem resposta | `fila-validade` V1/D5 | Worker parado > 15 min com mensagem na fila |
+
+Limite: a recepção recebe o estado da IA pela composition root da IA a cada mensagem; uma entrada que chegou com a IA
+LIGADA e ficou na fila durante o desligamento é tratada pelo próximo ciclo (encaminhada se a IA estiver desligada) ou pelo
+prazo de 15 min (P8).
 
 **Interrupção imediata** (desligar flags, parar o worker, remover a assinatura de staging, registrar): envio a número fora da
 lista; mensagem de cliente real gravada; texto fora das fontes aprovadas; erro de isolamento; resposta automática de outro
@@ -275,8 +297,9 @@ tela, HTTP do webhook, estados das mensagens. "Homologado com canal real" vale s
 | `WHATSAPP_ATENDIMENTO_ENABLED` | ambiente | Para as respostas automáticas |
 | `WHATSAPP_ATENDIMENTO_RECEPTOR` | ambiente | Só o ambiente nomeado processa; ausente/divergente = nada |
 | `WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS` | ambiente | Restringe aos números listados (obrigatória em staging) |
-| `WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras` | ambiente | Wall-e sem modelo |
-| `AI_BUDGET_JSON` | ambiente | Sem teto válido para `whatsapp_atendimento`, sem modelo |
+| `WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO=regras` | ambiente | A partir de `aeedb19`: **nenhum** caminho chama o modelo (Wall-e e fase B, com ou sem a 078), qualquer que seja o orçamento; antes, só o Wall-e |
+| `INTELIGENCIA_ENABLED` (chave global da IA) | ambiente | Desligada: nada automático; a entrada recebida já vai à equipe (`SEM_RESPOSTA_AUTOMATICA`), as pendentes são encaminhadas no próximo ciclo e nada é respondido depois de religar; saídas do atendente seguem |
+| `AI_BUDGET_JSON` | ambiente | Sem teto aplicável (por empresa piloto **ou** por `whatsapp_atendimento`), sem modelo; não é o controle do modo regras |
 | Configuração `ativo` / `wallE.ativo` / `respostasPor24h` | tela (por empresa) | Liga/desliga atendimento e Wall-e; limita respostas |
 | Worker (`WHATSAPP_ATENDIMENTO_WORKER_URL`/`_SECRET`) | operação | Sem worker, nada é enviado |
 | Assinatura do webhook | Gupshup | Sem assinatura, nada chega ao ambiente |

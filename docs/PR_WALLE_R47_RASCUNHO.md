@@ -7,7 +7,7 @@
 > correções H1/M1/M2/M3 (+ decisão M4), atualização com o staging e gates no SHA final, reserva 076–078, Render relido,
 > **S11 do Painel**, decisão sobre a #80 e autorização de push. O SHA abaixo é provisório.
 
-**Base:** `staging` · **Head:** `whatsapp/integracao-walle-r47-correcoes-20261009` (hoje `4ee88a0`, com staging `1bae552`; reconfirmar antes do push)
+**Base:** `staging` · **Head:** `whatsapp/integracao-walle-r47-protecoes-20261009` (hoje `aeedb19`, com staging `af05451`; reconfirmar antes do push)
 
 ## Título
 
@@ -49,7 +49,9 @@
 ### Provas
 | Tipo | Resultado |
 |---|---|
-| Unitárias / estática / PostgreSQL (cluster descartável), em `4ee88a0` | 655/655 · PASS · 63 arquivos, 374 testes |
+| Unitárias / estática / PostgreSQL (cluster descartável), em `aeedb19` | 660/660 · PASS · 64 arquivos, 375 testes |
+| Modo regras com orçamento válido (sem a 078, Wall-e desligado, Wall-e ligado) | nenhuma chamada ao modelo (suítes `protecoes-finais`, `porta-regras`, `composicao-ia`) |
+| IA global desligada → receber → religar < 15 min → processar | nada respondido; manual sai; contato novo atendido (`protecoes-finais`) |
 | Código do staging com o schema integrado (rollback de código) | 48 arquivos, 359 testes; schema fora do atendimento idêntico |
 | Downs na ordem 078→077→076→065→060 | schema exato do staging |
 | Downs e rollback prechecks fora de ordem (vazio, 078 parcial, com dados e todas as decisões) | **recusam sem alterar nada** (suíte `rollback-ordem`) |
@@ -69,9 +71,8 @@
 - Estado dos bancos não verificado.
 - Dados reais da Kidmais; `AI_BUDGET_JSON`.
 - D1–D4 (máscara de dados pessoais, retenção/exclusão, arquivos públicos sem revogação, histórico na fase B) antes da ativação
-  real. **O modo `WALLE_ENTENDIMENTO=regras` sozinho não impede o provedor**: a fase B (`interpretarMensagem`) é usada com o
-  Wall-e desligado na tela ou sem a 078. Garantia sem provedor hoje: `INTELIGENCIA_ENABLED=false` ou `AI_BUDGET_JSON` sem teto
-  aplicável à empresa piloto e à capacidade `whatsapp_atendimento` (ver CORRECOES §4).
+  real. A partir de `aeedb19`, o modo `WALLE_ENTENDIMENTO=regras` impede o provedor em todos os caminhos (Wall-e e fase B,
+  com ou sem a 078), qualquer que seja o orçamento (CORRECOES §7).
 - S11 do Painel.
 
 ### Rollback
@@ -107,4 +108,4 @@
    - contato fora da lista: nada gravado;
    - status de OTP continua 204 com a recepção desligada.
 7. **Interface (staging, canal desligado, após merge e deploy autorizados):** roteiro U1–U10 do pacote de homologação. U1: sem a 060, tela "indisponível".
-8. **Canal real:** só depois de Gupshup, E0, E3, migrations aplicadas com E2a, número autorizado e autorização explícita. Roteiro C0a–C14 do pacote, **modo regras primeiro, com o Wall-e ligado e a garantia de orçamento conferida** (a fase B não pode ser alcançada).
+8. **Canal real:** só depois de Gupshup, E0, E3, migrations aplicadas com E2a, número autorizado e autorização explícita. Roteiro C0a–C14 e P1–P8 do pacote, **modo regras primeiro** (sem modelo em nenhum caminho a partir de `aeedb19`).
