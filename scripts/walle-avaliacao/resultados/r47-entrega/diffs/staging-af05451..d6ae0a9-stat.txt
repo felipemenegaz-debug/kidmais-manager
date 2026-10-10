@@ -1,0 +1,9 @@
+ docs/AVISO_EMAIL_STAGING_20261009.md               |  64 +++++++++++++++++
+ .../aviso-email-staging-falha-20261009.png         | Bin 0 -> 59153 bytes
+ .../aviso-email-staging-recuperado-20261009.png    | Bin 0 -> 111997 bytes
+ .../aviso-email-staging-resultado-20261009.json    |  79 +++++++++++++++++++++
+ lib/convites/service.test.cjs                      |  14 +++-
+ lib/convites/service.ts                            |   6 +-
+ scripts/assinatura-aviso-email-staging.cjs         |  61 ++++++++++++++++
+ scripts/assinatura-aviso-email-staging.test.cjs    |  45 ++++++++++++
+ 8 files changed, 265 insertions(+), 4 deletions(-)

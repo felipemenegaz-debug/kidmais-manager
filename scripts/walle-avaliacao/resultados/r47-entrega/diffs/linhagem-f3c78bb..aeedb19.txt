@@ -1,0 +1,10 @@
+aeedb19 2026-10-09 21:41:35 -0300 fix(atendimento): tipos do check estático nas proteções finais (narrowing do texto no PARAR; env de teste)
+e690287 2026-10-09 21:39:13 -0300 Merge origin/staging (af05451) nas proteções finais da integração r47 (sem push)
+b6b3be7 2026-10-09 21:38:35 -0300 fix(atendimento): entrada recebida com a IA global desligada nunca é respondida depois; modo regras sem modelo em todos os caminhos
+4ee88a0 2026-10-09 19:17:34 -0300 Merge origin/staging (1bae552) na integração corrigida da r47 (sem push)
+bb49035 2026-10-09 19:17:19 -0300 fix(atendimento): validade de 15 min das entradas e automação global desligada sem resposta futura (M3/M4)
+64e4fe8 2026-10-09 19:17:19 -0300 fix(walle): turno do resumo da conversa pelo escopo da empresa e da unidade (M2)
+5bfa692 2026-10-09 19:17:19 -0300 fix(migrations): downs e rollback prechecks do atendimento recusam dependentes ainda aplicados (H1/M1)
+c2f7e47 2026-10-09 18:16:58 -0300 chore(walle): comentário do simulador aponta a 078 (renumeração 075→078 da integração)
+82770d1 2026-10-09 18:06:49 -0300 Merge origin/staging (9ddb955) na integração local da r47 (sem push)
+20f26c8 2026-10-09 18:04:53 -0300 chore(whatsapp): renumera as migrations do atendimento 073/074/075 → 076/077/078 para a integração com o staging

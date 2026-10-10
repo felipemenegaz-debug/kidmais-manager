@@ -1,0 +1,11 @@
+# Leituras só de leitura da entrega (10/10/2026, UTC)
+02:01Z git ls-remote origin:
+  staging    d6ae0a9be4b429b8cdbc4b67e45e162047fa19b8  (andou: 27e0722, 525d442, d6ae0a9 desde af05451; sem migration; sem arquivo em comum; merge-tree sem conflito)
+  production 4af8b38e52c8b8c5724ade980d900face0c73562
+  main       9765965550c53b43c6ef88e585eb5ebc985c59e2
+  PR #80     head a9e2d55fa4134359ad9a69e0995426d9726e30b9, merge 0271f4aee76d89ee1d679a1c6653dc2539faad17
+02:02Z colisões 076–089 (exceto as do atendimento): 0 em 156 branches remotas, 148 heads de PR (refs temporárias removidas), 75 worktrees locais
+~02:02Z Render (get_service/list_deploys):
+  web staging  srv-daif418ae00c73e8k2gg  branch staging     autoDeploy no / trigger off, previews off; build npm ci && check:v1:static && build; start init-staging-data.cjs && npm start; LIVE 1bae552 (dep-db4m6bgm7kps73cc39d0, api)
+  cron staging crn-db493i142hec73ahmoe0  branch staging     autoDeploy no / trigger off; última execução OK 02:00:43Z
+  web produção srv-dak77m2d0e5s73b8rkkg  branch production  autoDeploy no / trigger off, previews off; LIVE 4af8b38 (dep-db49tpu7bikc73e2l4lg)
