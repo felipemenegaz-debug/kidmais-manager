@@ -1,0 +1,2 @@
+1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0 2026-10-10T01:38:30-03:00 docs(whatsapp): PR — migrations desta entrega (060, 065, 076, 077, 078), nenhuma aplicada por ela, banco de staging não verificado, E2a antigo histórico, números livres não são reserva (M3)
+1ec01b44270a36e229760e34d2dcb5a107a5e668 2026-10-10T01:38:30-03:00 fix(atendimento): textos do limite diário — equipe em silêncio, sem mensagem fixa (tela de configuração, roteiro H9a2, ativação em staging, respostas iniciais e comentários de core/worker)

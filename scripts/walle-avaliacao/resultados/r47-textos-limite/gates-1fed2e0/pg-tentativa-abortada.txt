@@ -1,0 +1,10 @@
+Tentativa abortada do gate PostgreSQL completo em 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0 (10/10/2026, ~04:44Z),
+antes de pg-registro.txt.
+
+Causa: o gate-pg.ps1 parametrizado passava "-Somente $Somente" ao powershell filho via -File; com $Somente vazio (todas as
+suítes), o PowerShell recusou a chamada: "pg-suites.ps1 : Falta um argumento para o [parâmetro Somente]" (NativeCommandError,
+código 1 da ferramenta). O pg-suites.ps1 não chegou a executar: nenhum cluster criado (nenhum diretório
+kidmais-pg-textos-* restou em %TEMP%), nenhum teste rodado; a saída (pg-saida.txt) ficou vazia e nenhum registro foi gravado.
+
+Correção (só no script de gate, fora do repositório): o -Somente só é passado quando não vazio (scripts/gate-pg.ps1).
+A prova antes/depois (-Somente com o teste) não foi afetada. Execução válida em seguida: pg-registro.txt (04:44:31–04:49:07Z).

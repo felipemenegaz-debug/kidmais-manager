@@ -1,0 +1,8 @@
+ .../admin/atendimento/ConfiguracaoAtendimento.tsx  |  2 +-
+ docs/PR_WALLE_R47_FINAL.md                         | 32 +++++++++++++++++-----
+ docs/WHATSAPP_ATIVACAO_STAGING.md                  |  2 +-
+ docs/WHATSAPP_RESPOSTAS_INICIAIS.md                |  2 +-
+ docs/WHATSAPP_ROTEIRO_HOMOLOGACAO.md               |  3 +-
+ lib/whatsapp/atendimento/core.ts                   |  3 +-
+ lib/whatsapp/atendimento/worker.ts                 |  4 +--
+ 7 files changed, 34 insertions(+), 14 deletions(-)

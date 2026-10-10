@@ -1,0 +1,10 @@
+gate: pausas-motivos
+comando: node22 pausas-motivos.mjs <worktree> (motivo do resumo das pausas dos corpora: Wall-e × recepção)
+sha: 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0
+arvore_antes: []
+inicio_utc: 2026-10-10T04:44:00Z
+fim_utc: 2026-10-10T04:44:01Z
+codigo_saida_processo: 0
+resumo: /Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-textos/.local-ux/int/gates/final/pausas-motivos.txt:pausas: 136; mesmo motivo nos dois caminhos: 136; diferentes: 0
+sha_depois: 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0
+arvore_depois: []

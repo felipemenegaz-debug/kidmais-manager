@@ -1,0 +1,28 @@
+Leituras LOCAIS (sem fetch, sem E2a, sem leitura remota) — 2026-10-10T04:50:10Z
+
+Branch: whatsapp/walle-r47-textos-limite-20261010 (upstream: nenhum)
+HEAD: 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0
+árvore: []
+refs/remotes/origin/staging (cópia local, sem fetch nesta tarefa): 6de4442eff037f5fd4bf52213404b3620afa75d7
+62497b1 ancestral de HEAD: sim
+
+Refs preservadas:
+  62497b15b67eb4b9380d3555dd9d87d9a25eeebc -> 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+  e66f727 -> e66f727de4768a510b61a59c19a19f06313969eb
+  cdbad2c -> cdbad2ca91299a2b4008308852ffcd1d2bce66c9
+  5b428a7 -> 5b428a74640a655aa5d98f035610d0bc560a297e
+  aeedb19 -> aeedb197dd812fe7b69fcbe05dcd2e152e73e0a8
+  4ee88a0 -> 4ee88a08e3d1dc591d2d830f983f176ad578877a
+  c2f7e47 -> c2f7e47f69cd43e6e5b0360afb6b07da42fe5efe
+  f3c78bb -> f3c78bb5ca86172c14ab48531ac94624738a5046
+  a9e2d55 -> a9e2d55fa4134359ad9a69e0995426d9726e30b9
+  1f938d2 -> 1f938d273973fa02b8491f7b474b98b21789d7ea
+  whatsapp/walle-r47-limite-silencio-20261010 -> 62497b15b67eb4b9380d3555dd9d87d9a25eeebc
+  whatsapp/walle-r47-pausa-limite-20261010 -> e66f727de4768a510b61a59c19a19f06313969eb
+  codex/walle-r47-pr-final -> 5b428a74640a655aa5d98f035610d0bc560a297e
+
+Worktrees desta tarefa: kidmais-walle-r47-textos (mantida); kidmais-walle-r47-antes-blob (criada e removida).
+C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-limite                                          62497b15 [whatsapp/walle-r47-limite-silencio-20261010]
+C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-pausa                                           e66f727d [whatsapp/walle-r47-pausa-limite-20261010]
+C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-textos                                          1fed2e09 [whatsapp/walle-r47-textos-limite-20261010]
+D:/glass/KidMais Manager/kidmais-walle-r47-pr-final                                                    5b428a74 [codex/walle-r47-pr-final]

@@ -1,0 +1,11 @@
+  === PostgreSQL descartável (1 arquivos) ===
+  receita: modelo atual recriado do schema vazio
+  --- lib/whatsapp/atendimento/limite-silencio.postgres.test.ts [atual]
+  not ok 1 - limite diário esgotado: equipe em silêncio, sem modelo nem texto fixo, sem inventar pausa; marcas preservadas e com origem
+  # pass 0
+  # fail 1
+  === Resumo PostgreSQL descartável ===
+  FALHA lib/whatsapp/atendimento/limite-silencio.postgres.test.ts [atual] — FALHOU (3s)
+  FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.
+  limpeza: Removido: C:\Users\Glass\AppData\Local\Temp\kidmais-pg-textos-20261010-014001-4e6c1aa7 (criado por esta execução; marcador conferido; sem links; cluster parado).
+código de saída do check:v1:postgres: 1; log completo: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-textos\.local-ux\int\pg-suites-20261010-014001.log

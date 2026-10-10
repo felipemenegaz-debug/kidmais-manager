@@ -1,0 +1,17 @@
+gate: check:v1:postgres (somente lib/whatsapp/atendimento/limite-silencio.postgres.test.ts; cluster descartável próprio, porta 55616)
+comando: powershell -File .local-ux\int\pg-suites.ps1 -W C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-antes-blob -Somente lib/whatsapp/atendimento/limite-silencio.postgres.test.ts  (executa node scripts/regressao-v1-postgres.cjs na worktree)
+worktree: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-antes-blob
+sha: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_antes: [ M scripts/regressao-v1-selecao.cjs | ?? lib/whatsapp/atendimento/limite-silencio.postgres.test.ts]
+origem_do_teste: git show cdbad2c:lib/whatsapp/atendimento/limite-silencio.postgres.test.ts (blob 5e726c27c497374a13d7232b5aab2f8b68d74f42), gravado com o mesmo checkout CRLF da worktree corrigida
+blob_teste: 5e726c27c497374a13d7232b5aab2f8b68d74f42
+sha256_teste: 6117b553f272bfecca0492e59717f194e12a458bdbcc3990a18ff74b7ad0fe37
+blob_selecao (cdbad2c:scripts/regressao-v1-selecao.cjs = HEAD final): badfcd4ec046d8708c593c1b514f35bb0a8f6358
+sha256_selecao: aae3304acbcd2c5f7c87dd751eb910cc25934b4c4e79bff2143661173b75b089
+inicio_utc: 2026-10-10T04:40:00Z
+fim_utc: 2026-10-10T04:40:13Z
+codigo_executor_check_v1_postgres: 1
+codigo_script_externo_powershell: 0
+resumo: FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.
+sha_depois: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_depois: [ M scripts/regressao-v1-selecao.cjs | ?? lib/whatsapp/atendimento/limite-silencio.postgres.test.ts]

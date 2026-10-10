@@ -1,0 +1,12 @@
+gate: check:v1:postgres (todas as suítes; cluster descartável próprio, porta 55616)
+comando: powershell -File .local-ux\int\pg-suites.ps1 -W C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-textos  (executa node scripts/regressao-v1-postgres.cjs na worktree)
+worktree: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-textos
+sha: 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0
+arvore_antes: []
+inicio_utc: 2026-10-10T04:44:31Z
+fim_utc: 2026-10-10T04:49:07Z
+codigo_executor_check_v1_postgres: 0
+codigo_script_externo_powershell: 0
+resumo: PASS suíte PostgreSQL descartável: 66 arquivos, cada um no estado declarado.
+sha_depois: 1fed2e09aafa4e4db64f29bf3ef4a19d8a84d8a0
+arvore_depois: []
