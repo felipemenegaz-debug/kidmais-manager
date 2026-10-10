@@ -1,0 +1,35 @@
+
+=== PostgreSQL descartável (1 arquivos) ===
+receita: modelo atual recriado do schema vazio
+
+--- lib/whatsapp/atendimento/pausa-sonda.postgres.test.ts [atual]
+TAP version 13
+# (node:8476) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-pausa-antes/lib/whatsapp/atendimento/pausa-sonda.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-walle-r47-pausa-antes\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# SONDA
+# L1 limite esgotado + pausa: textos=["Resposta sintética do Wall-e","Não consigo responder automaticamente agora. Encaminhei sua mensagem para a equipe; a resposta dependerá do horário de atendimento."] saidasAuto=2 estado=AGUARDANDO_HUMANO passagem=null marca=null nao_contatar=false
+# L2 pausa sem limite: textos=[] saidasAuto=0 estado=AGUARDANDO_HUMANO passagem=PARAR_A_CONFIRMAR marca=PARAR_A_CONFIRMAR nao_contatar=false
+# L3 pausa com Wall-e desligado: textos=["Vou encaminhar seu pedido para um atendente. A resposta dependerá do horário da equipe."] saidasAuto=1 estado=AGUARDANDO_HUMANO passagem=null marca=null nao_contatar=false
+# L4 pausa com Wall-e falhando: textos=["Não consigo responder automaticamente agora. Encaminhei sua mensagem para a equipe; a resposta dependerá do horário de atendimento."] saidasAuto=1 estado=AGUARDANDO_HUMANO passagem=null marca=null nao_contatar=false
+# Subtest: pausa reconhecida pelas regras vence o limite diário e os caminhos fixos; nada é enviado e a marca persiste
+ok 1 - pausa reconhecida pelas regras vence o limite diário e os caminhos fixos; nada é enviado e a marca persiste
+  ---
+  duration_ms: 2370.8662
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2785.7295
+
+=== Resumo PostgreSQL descartável ===
+ok   lib/whatsapp/atendimento/pausa-sonda.postgres.test.ts [atual] — OK (3s)
+
+PASS suíte PostgreSQL descartável: 1 arquivos, cada um no estado declarado.

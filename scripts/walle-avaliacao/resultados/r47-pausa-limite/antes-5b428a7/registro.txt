@@ -1,0 +1,4 @@
+comando: pg-suites.ps1 -Somente lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+inicio: 2026-10-10T03:07:40Z HEAD=5b428a74640a655aa5d98f035610d0bc560a297e
+arvore:  M scripts/regressao-v1-selecao.cjs | ?? lib/whatsapp/atendimento/pausa-limite.postgres.test.ts | ?? lib/whatsapp/atendimento/pausa-sonda.postgres.test.ts
+codigo: 0 fim: 2026-10-10T03:07:51Z

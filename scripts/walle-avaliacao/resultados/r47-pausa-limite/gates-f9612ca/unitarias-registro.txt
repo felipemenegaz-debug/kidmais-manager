@@ -1,0 +1,10 @@
+gate: unitarias
+comando: node22 --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs --test <31 arquivos: atendimento, walle, walle-avaliacao, componentes do atendimento, produção, arquitetura, webhook gupshup>
+sha: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_antes: []
+inicio_utc: 2026-10-10T03:08:25Z
+fim_utc: 2026-10-10T03:08:49Z
+codigo_saida: 0
+resumo: # tests 662 # pass 662 # fail 0 
+sha_depois: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_depois: []

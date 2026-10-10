@@ -1,0 +1,2 @@
+e66f727de4768a510b61a59c19a19f06313969eb 2026-10-10 00:14:21 -0300 docs(whatsapp): PR integrada — correção P1 da pausa × limite diário (causa, correção, prova, diferenças intencionais)
+f9612ca5e7086fb106da92a3fa196e4df8b0ca1a 2026-10-10 00:07:25 -0300 fix(atendimento): pedido de pausa reconhecido pelas regras vence o limite diário e os caminhos fixos (P1 da revisão da candidata final)

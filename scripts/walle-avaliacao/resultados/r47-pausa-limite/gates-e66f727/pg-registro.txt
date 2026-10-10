@@ -1,0 +1,10 @@
+gate: check:v1:postgres (todas as suítes, cluster descartável próprio, porta 55616)
+comando: powershell -File .local-ux\int\pg-suites.ps1 (node scripts/regressao-v1-postgres.cjs)
+sha: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_antes: []
+inicio_utc: 2026-10-10T03:14:28Z
+fim_utc: 2026-10-10T03:19:30Z
+codigo_saida: 0
+resumo: PASS suíte PostgreSQL descartável: 65 arquivos, cada um no estado declarado.
+sha_depois: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_depois: []

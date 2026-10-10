@@ -1,0 +1,10 @@
+  === PostgreSQL descartável (1 arquivos) ===
+  receita: modelo atual recriado do schema vazio
+  --- lib/whatsapp/atendimento/pausa-sonda.postgres.test.ts [atual]
+  ok 1 - pausa reconhecida pelas regras vence o limite diário e os caminhos fixos; nada é enviado e a marca persiste
+  # pass 1
+  # fail 0
+  === Resumo PostgreSQL descartável ===
+  PASS suíte PostgreSQL descartável: 1 arquivos, cada um no estado declarado.
+  limpeza: Removido: C:\Users\Glass\AppData\Local\Temp\kidmais-pg-pausa-antes-20261010-000114-0344d351 (criado por esta execução; marcador conferido; sem links; cluster parado).
+código de saída do check:v1:postgres: 0; log completo: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-pausa-antes\.local-ux\int\pg-suites-20261010-000114.log

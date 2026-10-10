@@ -1,0 +1,10 @@
+gate: check:v1:postgres (todas as suÃ­tes, cluster descartÃ¡vel prÃ³prio, porta 55616)
+comando: powershell -File .local-ux\int\pg-suites.ps1 (node scripts/regressao-v1-postgres.cjs)
+sha: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_antes: []
+inicio_utc: 2026-10-10T03:08:09Z
+fim_utc: 2026-10-10T03:14:02Z
+codigo_saida: 
+resumo: 
+sha_depois: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_depois: []

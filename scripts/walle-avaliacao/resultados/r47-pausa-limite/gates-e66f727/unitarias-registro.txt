@@ -1,0 +1,10 @@
+gate: unitarias
+comando: node22 --experimental-strip-types --no-warnings --import ./scripts/walle-avaliacao/registrar.mjs --test $(lista em unitarias-arquivos.txt, 31 arquivos)
+sha: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_antes: []
+inicio_utc: 2026-10-10T03:14:44Z
+fim_utc: 2026-10-10T03:15:03Z
+codigo_saida: 0
+resumo: # tests 662 # pass 662 # fail 0 
+sha_depois: e66f727de4768a510b61a59c19a19f06313969eb
+arvore_depois: []

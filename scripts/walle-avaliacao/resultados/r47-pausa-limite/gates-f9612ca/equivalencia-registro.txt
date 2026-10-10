@@ -1,0 +1,10 @@
+gate: equivalencia
+comando: node22 --experimental-strip-types int-comparar-pausa.mjs (r47 f3c78bb × esta worktree; regras h1–h47 + IA real gravada h44/h45/h47; sem rede)
+sha: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_antes: []
+inicio_utc: 2026-10-10T03:11:48Z
+fim_utc: 2026-10-10T03:12:12Z
+codigo_saida: 0
+resumo: TOTAL: 3990 mensagens comparadas, 0 diferentes
+sha_depois: f9612ca5e7086fb106da92a3fa196e4df8b0ca1a
+arvore_depois: []

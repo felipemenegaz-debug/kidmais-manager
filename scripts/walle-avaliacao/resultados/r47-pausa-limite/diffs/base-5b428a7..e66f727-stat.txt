@@ -1,0 +1,10 @@
+ docs/PR_WALLE_R47_FINAL.md                         |  32 +++-
+ .../atendimento/fila-validade.postgres.test.ts     |  10 +-
+ .../atendimento/pausa-limite.postgres.test.ts      | 195 +++++++++++++++++++++
+ lib/whatsapp/atendimento/service.test.ts           |  11 ++
+ lib/whatsapp/atendimento/service.ts                |  17 +-
+ lib/whatsapp/atendimento/walle/entendimento.ts     |  15 ++
+ lib/whatsapp/atendimento/worker.test.ts            |  22 ++-
+ lib/whatsapp/atendimento/worker.ts                 |  23 ++-
+ scripts/regressao-v1-selecao.cjs                   |   2 +
+ 9 files changed, 315 insertions(+), 12 deletions(-)
