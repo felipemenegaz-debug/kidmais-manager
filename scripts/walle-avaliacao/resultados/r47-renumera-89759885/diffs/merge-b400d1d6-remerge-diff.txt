@@ -1,0 +1,12 @@
+commit b400d1d6e6b8a236b82479df0028e949d12da29f
+Merge: eb533b70 5a626ea8
+Author:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+AuthorDate: Sat Oct 10 06:07:42 2026 -0300
+Commit:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+CommitDate: Sat Oct 10 06:07:42 2026 -0300
+
+    Merge do staging 5a626ea (refs/conferencia/staging-20261010T0859Z = origin/staging relido às 09:03Z) na renumeração do atendimento (sem push)
+    
+    Traz 20261010_076_cpf_por_empresa e 20261010_077_regras_pagamento_empresa; as do atendimento já são 077a/077b/078.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

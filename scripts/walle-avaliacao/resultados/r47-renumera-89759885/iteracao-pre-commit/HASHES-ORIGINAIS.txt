@@ -1,0 +1,6 @@
+# sha256 e tamanho dos logs ORIGINAIS (bytes como gravados pelos gates), antes de qualquer cópia.
+# origem: C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/.local-ux/int/gates/iteracao
+# sha256  bytes  nome-original  ->  nome-em-originais/
+e38cbcbfdb898b2e80d4bb5d2c85c0fd0931f757505e0fab6f976732d9290360  7200  cpf-pagamento-1-registro.txt  ->  cpf-pagamento-1-registro.txt
+479eee4d2a696df30a825284ae4fca190308ae26c269e6222ab550d04d4c3157  846  cpf-pagamento-1-saida.txt  ->  cpf-pagamento-1-saida.txt
+466f6d936f429c290caa2e50efae6f39ac329ed79c77af5f51880742d76119b3  2982  cpf-pagamento-1-suites.log  ->  cpf-pagamento-1-suites.log.orig

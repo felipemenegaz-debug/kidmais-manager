@@ -1,0 +1,71 @@
+commit eb533b709a7cddf73596186eff278e37033fd3ef
+Author:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+AuthorDate: Sat Oct 10 06:03:43 2026 -0300
+Commit:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+CommitDate: Sat Oct 10 06:03:43 2026 -0300
+
+    fix(whatsapp): renumera as migrations não publicadas do atendimento que colidem com o staging — 076 → 077a (mensagens prontas), 077 → 077b (mídia das prontas); 078 mantida
+    
+    O staging (57d0e71, lido em 10/10) criou 20261010_076_cpf_por_empresa e 20261010_077_regras_pagamento_empresa. A 078 do
+    Wall-e não colide e continua depois das duas de que depende (inventário e ordem de nome). Atualizados inventário,
+    arquivos up/down, checks, guardas de dependência, flags de rollback (kidmais.rollback_077a_*/077b_*), testes, seleção
+    PostgreSQL e textos; FUNCOES_ATENDIMENTO deixa de contar 076/077 como do atendimento. Número livre não é reserva.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ components/admin/atendimento/MensagensProntas.tsx  | 20 ++---
+ .../admin/atendimento/atendimento-walle.test.ts    |  2 +-
+ .../admin/atendimento/biblioteca-cadastro.test.ts  |  2 +-
+ .../admin/atendimento/mensagens-prontas.test.ts    | 18 ++---
+ database/checks/20261001_060_rollback_precheck.sql |  2 +-
+ ...6_postcheck.sql => 20261009_077a_postcheck.sql} | 18 ++---
+ ...ck.sql => 20261009_077a_rollback_postcheck.sql} |  8 +-
+ ...eck.sql => 20261009_077a_rollback_precheck.sql} | 12 +--
+ ...7_postcheck.sql => 20261009_077b_postcheck.sql} | 24 +++---
+ ...ck.sql => 20261009_077b_rollback_postcheck.sql} | 18 ++---
+ ...eck.sql => 20261009_077b_rollback_precheck.sql} | 12 +--
+ database/checks/20261009_078_postcheck.sql         |  2 +-
+ .../20261004_065_whatsapp_nome_perfil.sql          |  4 +-
+ ...> 20261009_077a_whatsapp_mensagens_prontas.sql} |  6 +-
+ ...ql => 20261009_077b_whatsapp_prontas_midia.sql} | 22 +++---
+ .../migrations/20261009_078_wall_e_atendimento.sql | 22 +++---
+ .../20261001_060_whatsapp_atendimento_down.sql     |  6 +-
+ .../20261004_065_whatsapp_nome_perfil_down.sql     |  2 +-
+ ...61009_077a_whatsapp_mensagens_prontas_down.sql} | 16 ++--
+ ... 20261009_077b_whatsapp_prontas_midia_down.sql} | 32 ++++----
+ .../20261009_078_wall_e_atendimento_down.sql       |  6 +-
+ lib/whatsapp/atendimento/acesso-tela.test.ts       |  2 +-
+ .../coexistencia-060-065.postgres.test.ts          | 40 +++++-----
+ ....test.ts => coexistencia-077b.postgres.test.ts} | 92 +++++++++++-----------
+ .../coexistencia-staging.postgres.test.ts          | 32 ++++----
+ .../atendimento/empresa-ativa.postgres.test.ts     |  8 +-
+ .../encerrar-concorrencia.postgres.test.ts         |  2 +-
+ lib/whatsapp/atendimento/erros.ts                  |  4 +-
+ .../atendimento/fila-validade.postgres.test.ts     |  6 +-
+ lib/whatsapp/atendimento/harness-postgres.ts       |  4 +-
+ .../atendimento/limite-silencio.postgres.test.ts   |  6 +-
+ .../atendimento/migration-065.postgres.test.ts     |  2 +-
+ lib/whatsapp/atendimento/migration-065.test.ts     | 12 +--
+ ...res.test.ts => migration-077a.postgres.test.ts} | 50 ++++++------
+ ...igration-076.test.ts => migration-077a.test.ts} | 30 +++----
+ ...res.test.ts => migration-077b.postgres.test.ts} | 78 +++++++++---------
+ ...igration-077.test.ts => migration-077b.test.ts} | 50 ++++++------
+ .../atendimento/migration-078.postgres.test.ts     | 28 +++----
+ .../atendimento/pausa-limite.postgres.test.ts      |  6 +-
+ lib/whatsapp/atendimento/prontas-servico.test.ts   | 14 ++--
+ lib/whatsapp/atendimento/prontas-servico.ts        | 14 ++--
+ lib/whatsapp/atendimento/prontas.ts                | 14 ++--
+ .../atendimento/protecoes-finais.postgres.test.ts  |  6 +-
+ .../atendimento/rollback-ordem.postgres.test.ts    | 42 +++++-----
+ lib/whatsapp/atendimento/service.test.ts           | 12 +--
+ lib/whatsapp/atendimento/service.ts                |  4 +-
+ lib/whatsapp/atendimento/transporte.test.ts        |  6 +-
+ lib/whatsapp/atendimento/transporte.ts             |  4 +-
+ .../walle/resumo-turno.postgres.test.ts            |  4 +-
+ .../walle/walle-worker.postgres.test.ts            |  4 +-
+ lib/whatsapp/atendimento/worker.test.ts            |  6 +-
+ lib/whatsapp/atendimento/worker.ts                 |  2 +-
+ scripts/production/check-migrations.mjs            | 22 +++---
+ scripts/production/production.test.mjs             | 10 +--
+ scripts/regressao-v1-selecao.cjs                   | 20 ++---
+ 55 files changed, 448 insertions(+), 442 deletions(-)

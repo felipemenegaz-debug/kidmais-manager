@@ -1,0 +1,10 @@
+gate: estatica
+comando: npm run check:v1:static (PATH com node22)
+sha: 89759885022053f5d3688f25a1c71882770179ec
+arvore_antes: []
+inicio_utc: 2026-10-10T09:10:29Z
+fim_utc: 2026-10-10T09:12:26Z
+codigo_saida_processo: 0
+resumo: # tests 2757 # pass 2757 # fail 0 # tests 103 # pass 103 # fail 0  | erros TS: 0 | lint: ✖ 1 problem (0 errors, 1 warning)
+sha_depois: 89759885022053f5d3688f25a1c71882770179ec
+arvore_depois: []

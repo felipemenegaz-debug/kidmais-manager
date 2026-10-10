@@ -1,0 +1,11 @@
+  === PostgreSQL descartável (1 arquivos) ===
+  receita: modelo 063 recriado do schema vazio
+  --- lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts [063]
+  not ok 1 - coexistência do atendimento (060/065/077a/077b/078) com a 076 (CPF por empresa) e a 077 (regras de pagamento) do staging; downs do atendimento preservam o staging
+  # pass 0
+  # fail 1
+  === Resumo PostgreSQL descartável ===
+  FALHA lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts [063] — FALHOU (1s)
+  FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.
+  limpeza: Removido: C:\Users\Glass\AppData\Local\Temp\kidmais-pg-renumera-20261010-061743-20dcfeb2 (criado por esta execução; marcador conferido; sem links; cluster parado).
+código de saída do check:v1:postgres: 1; log completo: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-renumera\.local-ux\int\pg-suites-20261010-061743.log

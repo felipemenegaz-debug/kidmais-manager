@@ -1,0 +1,121 @@
+ .../contratos/versoes/[versaoId]/edicao/route.ts   |   5 +-
+ app/api/fechamentos/pacotes/route.ts               |   5 +-
+ app/api/fechamentos/route.ts                       |   9 +-
+ app/api/identidade/consultar-cpf/route.ts          |  15 +-
+ app/api/identidade/iniciar-desafio/route.ts        |  14 ++
+ app/api/identidade/solicitar-recuperacao/route.ts  |  15 +-
+ app/b/[empresa]/disponibilidade/page.tsx           |   2 +-
+ app/b/[empresa]/empresa-publica.ts                 |  26 +-
+ app/b/[empresa]/fechamento/page.tsx                |   2 +-
+ app/layout.tsx                                     |   3 +
+ components/admin/EdicaoFesta.tsx                   |   8 +-
+ components/admin/RevisaoComercial.tsx              |   2 +-
+ components/admin/atendimento/MensagensProntas.tsx  |  20 +-
+ .../admin/atendimento/atendimento-walle.test.ts    |   2 +-
+ .../admin/atendimento/biblioteca-cadastro.test.ts  |   2 +-
+ .../admin/atendimento/mensagens-prontas.test.ts    |  18 +-
+ .../admin/edicao-importado-sem-tabela.test.ts      |   2 +
+ components/convites/ConviteEditor.tsx              |  26 +-
+ components/convites/editor-admin.module.css        |  12 +-
+ .../fechamento/CalendarioDisponibilidade.tsx       |  12 +-
+ components/fechamento/FechamentoWizard.tsx         |  51 ++--
+ components/fechamento/MarcaPublica.tsx             |   5 +-
+ components/fechamento/calculos.ts                  |  15 +-
+ database/checks/20261001_060_rollback_precheck.sql |   2 +-
+ ...6_postcheck.sql => 20261009_077a_postcheck.sql} |  18 +-
+ ...ck.sql => 20261009_077a_rollback_postcheck.sql} |   8 +-
+ ...eck.sql => 20261009_077a_rollback_precheck.sql} |  12 +-
+ ...7_postcheck.sql => 20261009_077b_postcheck.sql} |  24 +-
+ ...ck.sql => 20261009_077b_rollback_postcheck.sql} |  18 +-
+ ...eck.sql => 20261009_077b_rollback_precheck.sql} |  12 +-
+ database/checks/20261009_078_postcheck.sql         |   2 +-
+ database/checks/20261010_076_postcheck.sql         |  15 ++
+ database/checks/20261010_076_precheck.sql          |  24 ++
+ database/checks/20261010_077_postcheck.sql         |  19 ++
+ database/checks/20261010_077_precheck.sql          |  16 ++
+ .../20261004_065_whatsapp_nome_perfil.sql          |   4 +-
+ ...> 20261009_077a_whatsapp_mensagens_prontas.sql} |   6 +-
+ ...ql => 20261009_077b_whatsapp_prontas_midia.sql} |  22 +-
+ .../migrations/20261009_078_wall_e_atendimento.sql |  22 +-
+ .../migrations/20261010_076_cpf_por_empresa.sql    |  33 +++
+ .../20261010_077_regras_pagamento_empresa.sql      |  34 +++
+ .../20261001_060_whatsapp_atendimento_down.sql     |   6 +-
+ .../20261004_065_whatsapp_nome_perfil_down.sql     |   2 +-
+ ...61009_077a_whatsapp_mensagens_prontas_down.sql} |  16 +-
+ ... 20261009_077b_whatsapp_prontas_midia_down.sql} |  32 +--
+ .../20261009_078_wall_e_atendimento_down.sql       |   6 +-
+ .../rollback/20261010_076_cpf_por_empresa_down.sql |  20 ++
+ .../20261010_077_regras_pagamento_empresa_down.sql |  18 ++
+ .../HOMOLOGACAO_PLANOS_COTACAO_STAGING_20261010.md | 191 +++++++++------
+ docs/PR_WALLE_R47_FINAL.md                         |  74 ++++--
+ lib/clientes/repositories/cliente.repository.ts    |  49 +++-
+ lib/clientes/services/cliente.service.ts           |   3 +-
+ lib/clientes/tenant-054.test.ts                    |   1 +
+ lib/comercial/condicao-pagamento.ts                |  17 +-
+ lib/comercial/cotacao-publica.test.ts              |   1 -
+ lib/comercial/cotacao-publica.ts                   |   9 +
+ lib/comercial/descontos.ts                         |  15 +-
+ lib/comercial/regras-pagamento.test.ts             | 148 ++++++++++++
+ lib/comercial/regras-pagamento.ts                  |  57 +++++
+ lib/contratos/services/contrato-publico.service.ts |   5 +-
+ lib/contratos/services/contrato.service.ts         |   2 +-
+ lib/contratos/services/snapshot-core.ts            |   2 +-
+ lib/fechamentos/cpf-empresa-publica.test.ts        | 102 +++++---
+ lib/fechamentos/marca-publica.test.ts              |  15 +-
+ lib/fechamentos/marca-publica.ts                   |  24 +-
+ .../services/edicao-administrativa.service.ts      |   4 +-
+ .../services/fechamento-publico.service.ts         |  16 +-
+ lib/fechamentos/services/fechamento.service.ts     |   4 +
+ .../services/revisao-comercial.service.ts          |   2 +-
+ .../services/revisao-operacional.service.ts        |   4 +-
+ lib/http/limite-publico.ts                         |  14 +-
+ lib/identidade/services/errors.ts                  |   1 +
+ lib/identidade/services/identity.service.ts        |  17 +-
+ lib/identidade/services/models.ts                  |   3 +
+ lib/perfil/nome-publico.ts                         |  25 ++
+ lib/whatsapp/atendimento/acesso-tela.test.ts       |   2 +-
+ .../coexistencia-060-065.postgres.test.ts          |  40 ++--
+ ....test.ts => coexistencia-077b.postgres.test.ts} |  92 +++----
+ .../coexistencia-cpf-pagamento.postgres.test.ts    | 168 +++++++++++++
+ .../coexistencia-staging.postgres.test.ts          |  32 +--
+ .../atendimento/empresa-ativa.postgres.test.ts     |   8 +-
+ .../encerrar-concorrencia.postgres.test.ts         |   2 +-
+ lib/whatsapp/atendimento/erros.ts                  |   4 +-
+ .../atendimento/fila-validade.postgres.test.ts     |   6 +-
+ lib/whatsapp/atendimento/harness-postgres.ts       |   4 +-
+ .../atendimento/limite-silencio.postgres.test.ts   |   6 +-
+ .../atendimento/migration-065.postgres.test.ts     |   2 +-
+ lib/whatsapp/atendimento/migration-065.test.ts     |  12 +-
+ ...res.test.ts => migration-077a.postgres.test.ts} |  50 ++--
+ ...igration-076.test.ts => migration-077a.test.ts} |  30 +--
+ ...res.test.ts => migration-077b.postgres.test.ts} |  78 +++---
+ ...igration-077.test.ts => migration-077b.test.ts} |  50 ++--
+ .../atendimento/migration-078.postgres.test.ts     |  28 +--
+ .../atendimento/pausa-limite.postgres.test.ts      |   6 +-
+ lib/whatsapp/atendimento/prontas-servico.test.ts   |  14 +-
+ lib/whatsapp/atendimento/prontas-servico.ts        |  14 +-
+ lib/whatsapp/atendimento/prontas.ts                |  14 +-
+ .../atendimento/protecoes-finais.postgres.test.ts  |   6 +-
+ .../atendimento/rollback-ordem.postgres.test.ts    |  42 ++--
+ lib/whatsapp/atendimento/service.test.ts           |  12 +-
+ lib/whatsapp/atendimento/service.ts                |   4 +-
+ lib/whatsapp/atendimento/transporte.test.ts        |   6 +-
+ lib/whatsapp/atendimento/transporte.ts             |   4 +-
+ .../walle/resumo-turno.postgres.test.ts            |   4 +-
+ .../walle/walle-worker.postgres.test.ts            |   4 +-
+ lib/whatsapp/atendimento/worker.test.ts            |   6 +-
+ lib/whatsapp/atendimento/worker.ts                 |   2 +-
+ {app => public}/favicon.ico                        | Bin
+ public/icone-orcamento.svg                         |   1 +
+ scripts/configuracao-homologacao-staging.cjs       |  58 +++++
+ scripts/configuracao-homologacao-staging.test.cjs  |  52 ++++
+ scripts/homologacao-planos-cotacao-staging.cjs     | 263 ++++++++++++++++++---
+ .../homologacao-planos-cotacao-staging.test.cjs    | 150 +++++++++++-
+ scripts/identidade-fechamento.integration.ts       |   2 +-
+ scripts/identidade-service.integration.ts          |  11 +-
+ scripts/migrations-076-077-staging.cjs             |  80 +++++++
+ scripts/migrations-076-077-staging.test.cjs        |  28 +++
+ scripts/production/check-migrations.mjs            |  27 ++-
+ scripts/production/production.test.mjs             |  14 +-
+ scripts/regressao-v1-selecao.cjs                   |  23 +-
+ 120 files changed, 2200 insertions(+), 728 deletions(-)

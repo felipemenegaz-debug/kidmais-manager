@@ -1,0 +1,10 @@
+gate: equivalencia
+comando: node22 --experimental-strip-types int-comparar-renumera.mjs (r47 f3c78bb × esta worktree; regras h1–h47 + IA real gravada h44/h45/h47; sem rede)
+sha: 89759885022053f5d3688f25a1c71882770179ec
+arvore_antes: []
+inicio_utc: 2026-10-10T09:12:27Z
+fim_utc: 2026-10-10T09:12:36Z
+codigo_saida_processo: 0
+resumo: /Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/.local-ux/int/gates/final/equivalencia.txt:TOTAL: 3990 mensagens comparadas, 0 diferentes
+sha_depois: 89759885022053f5d3688f25a1c71882770179ec
+arvore_depois: []

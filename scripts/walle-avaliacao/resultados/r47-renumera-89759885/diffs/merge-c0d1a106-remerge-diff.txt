@@ -1,0 +1,10 @@
+commit c0d1a106507192a2ac5a9167874d5762c56e0063
+Merge: d09e5f13 235b0827
+Author:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+AuthorDate: Sat Oct 10 06:09:46 2026 -0300
+Commit:     Felipe Menegaz <324788905+felipemenegaz-debug@users.noreply.github.com>
+CommitDate: Sat Oct 10 06:09:46 2026 -0300
+
+    Merge do staging 235b082 (refs/conferencia/staging-20261010T0909Z = origin/staging relido às 09:09Z; 3 arquivos de homologação, sem migration) (sem push)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

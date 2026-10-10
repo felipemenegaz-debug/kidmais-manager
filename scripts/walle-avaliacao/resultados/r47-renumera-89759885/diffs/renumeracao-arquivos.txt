@@ -1,0 +1,55 @@
+M	components/admin/atendimento/MensagensProntas.tsx
+M	components/admin/atendimento/atendimento-walle.test.ts
+M	components/admin/atendimento/biblioteca-cadastro.test.ts
+M	components/admin/atendimento/mensagens-prontas.test.ts
+M	database/checks/20261001_060_rollback_precheck.sql
+R070	database/checks/20261009_076_postcheck.sql	database/checks/20261009_077a_postcheck.sql
+R058	database/checks/20261009_076_rollback_postcheck.sql	database/checks/20261009_077a_rollback_postcheck.sql
+R056	database/checks/20261009_076_rollback_precheck.sql	database/checks/20261009_077a_rollback_precheck.sql
+R078	database/checks/20261009_077_postcheck.sql	database/checks/20261009_077b_postcheck.sql
+R071	database/checks/20261009_077_rollback_postcheck.sql	database/checks/20261009_077b_rollback_postcheck.sql
+R065	database/checks/20261009_077_rollback_precheck.sql	database/checks/20261009_077b_rollback_precheck.sql
+M	database/checks/20261009_078_postcheck.sql
+M	database/migrations/20261004_065_whatsapp_nome_perfil.sql
+R093	database/migrations/20261009_076_whatsapp_mensagens_prontas.sql	database/migrations/20261009_077a_whatsapp_mensagens_prontas.sql
+R083	database/migrations/20261009_077_whatsapp_prontas_midia.sql	database/migrations/20261009_077b_whatsapp_prontas_midia.sql
+M	database/migrations/20261009_078_wall_e_atendimento.sql
+M	database/rollback/20261001_060_whatsapp_atendimento_down.sql
+M	database/rollback/20261004_065_whatsapp_nome_perfil_down.sql
+R064	database/rollback/20261009_076_whatsapp_mensagens_prontas_down.sql	database/rollback/20261009_077a_whatsapp_mensagens_prontas_down.sql
+R072	database/rollback/20261009_077_whatsapp_prontas_midia_down.sql	database/rollback/20261009_077b_whatsapp_prontas_midia_down.sql
+M	database/rollback/20261009_078_wall_e_atendimento_down.sql
+M	lib/whatsapp/atendimento/acesso-tela.test.ts
+M	lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts
+R065	lib/whatsapp/atendimento/coexistencia-077.postgres.test.ts	lib/whatsapp/atendimento/coexistencia-077b.postgres.test.ts
+M	lib/whatsapp/atendimento/coexistencia-staging.postgres.test.ts
+M	lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts
+M	lib/whatsapp/atendimento/encerrar-concorrencia.postgres.test.ts
+M	lib/whatsapp/atendimento/erros.ts
+M	lib/whatsapp/atendimento/fila-validade.postgres.test.ts
+M	lib/whatsapp/atendimento/harness-postgres.ts
+M	lib/whatsapp/atendimento/limite-silencio.postgres.test.ts
+M	lib/whatsapp/atendimento/migration-065.postgres.test.ts
+M	lib/whatsapp/atendimento/migration-065.test.ts
+R091	lib/whatsapp/atendimento/migration-076.postgres.test.ts	lib/whatsapp/atendimento/migration-077a.postgres.test.ts
+R069	lib/whatsapp/atendimento/migration-076.test.ts	lib/whatsapp/atendimento/migration-077a.test.ts
+R088	lib/whatsapp/atendimento/migration-077.postgres.test.ts	lib/whatsapp/atendimento/migration-077b.postgres.test.ts
+R072	lib/whatsapp/atendimento/migration-077.test.ts	lib/whatsapp/atendimento/migration-077b.test.ts
+M	lib/whatsapp/atendimento/migration-078.postgres.test.ts
+M	lib/whatsapp/atendimento/pausa-limite.postgres.test.ts
+M	lib/whatsapp/atendimento/prontas-servico.test.ts
+M	lib/whatsapp/atendimento/prontas-servico.ts
+M	lib/whatsapp/atendimento/prontas.ts
+M	lib/whatsapp/atendimento/protecoes-finais.postgres.test.ts
+M	lib/whatsapp/atendimento/rollback-ordem.postgres.test.ts
+M	lib/whatsapp/atendimento/service.test.ts
+M	lib/whatsapp/atendimento/service.ts
+M	lib/whatsapp/atendimento/transporte.test.ts
+M	lib/whatsapp/atendimento/transporte.ts
+M	lib/whatsapp/atendimento/walle/resumo-turno.postgres.test.ts
+M	lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts
+M	lib/whatsapp/atendimento/worker.test.ts
+M	lib/whatsapp/atendimento/worker.ts
+M	scripts/production/check-migrations.mjs
+M	scripts/production/production.test.mjs
+M	scripts/regressao-v1-selecao.cjs

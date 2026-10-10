@@ -1,0 +1,10 @@
+# Cópias normalizadas (normalizados/): só para arquivos com UTF-16, BOM ou CRLF. Conteúdo textual igual; mudam apenas
+# os itens marcados. nome | codificação original | BOM original | fim de linha original | alterações na cópia | sha256 da cópia
+build.txt -> normalizados/build.txt | UTF-8 | não | CRLF | CRLF→LF | 645ab9d063a6a04392fb3ad48dac1248a272736ce0e84138e55757b85bbfa938
+controle-negativo-cpf-pagamento-registro.txt -> normalizados/controle-negativo-cpf-pagamento-registro.txt | UTF-8 | não | CRLF | CRLF→LF | 17d1b1944d745dc22a3577b8b909595592bac667c15e9479781a7766fdbad3d1
+controle-negativo-cpf-pagamento-saida.txt -> normalizados/controle-negativo-cpf-pagamento-saida.txt | UTF-8 | sim | CRLF | BOM removido, CRLF→LF | c0b0fdb18828d6d9c8eb6de784761d12f3852329ff65a18354d8fac694c6faa2
+controle-negativo-cpf-pagamento-suites.log -> normalizados/controle-negativo-cpf-pagamento-suites.txt | UTF-16LE | sim | CRLF | UTF-16LE→UTF-8, BOM removido, CRLF→LF | 68cfdd9679a037b6cb923f440261a537b63b0d7aecd1e0974a52b61470128d63
+estatica.txt -> normalizados/estatica.txt | UTF-8 | não | CRLF | CRLF→LF | d248a3dc38f95e7f3776feae4044186293dcf2e2cd853015d38aba0b623cf865
+pg-registro.txt -> normalizados/pg-registro.txt | UTF-8 | não | CRLF | CRLF→LF | cae3e5b9ee693f97f7bd9686a6985f8c877c833686bb4987d68675ccbcc9415b
+pg-saida.txt -> normalizados/pg-saida.txt | UTF-8 | sim | CRLF | BOM removido, CRLF→LF | cf0d2b6ba651c93ea5c2dffbea7c768566b96f48b1c2cb01f8941e29a6d7bfbb
+pg-suites.log -> normalizados/pg-suites.txt | UTF-16LE | sim | CRLF | UTF-16LE→UTF-8, BOM removido, CRLF→LF | 9f3476779816c3df1907776d53eb273b770da33beb31bd0cbfe7b4aff335ef30

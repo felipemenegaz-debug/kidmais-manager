@@ -1,0 +1,13 @@
+gate: check:v1:postgres (somente lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts; cluster descartável próprio, porta 55616)
+comando: powershell -File .local-ux\int\pg-suites.ps1 -W C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-renumera -Somente lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts  (executa node scripts/regressao-v1-postgres.cjs na worktree)
+worktree: C:\Users\Glass\.codex\worktrees\0997\kidmais-walle-r47-renumera
+sha: 89759885022053f5d3688f25a1c71882770179ec
+arvore_antes: [ M database/rollback/20261009_077a_whatsapp_mensagens_prontas_down.sql]
+controle_negativo: down da 077a com 'DELETE FROM empresa_regras_pagamento' injetado TEMPORARIAMENTE (não versionado); esperado: FALHA em 'Y4 sem 077a'
+inicio_utc: 2026-10-10T09:17:42Z
+fim_utc: 2026-10-10T09:17:54Z
+codigo_executor_check_v1_postgres: 1
+codigo_script_externo_powershell: 0
+resumo: FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.
+sha_depois: 89759885022053f5d3688f25a1c71882770179ec
+arvore_depois: [ M database/rollback/20261009_077a_whatsapp_mensagens_prontas_down.sql]

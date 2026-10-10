@@ -1,0 +1,22 @@
+# sha256 e tamanho dos logs ORIGINAIS (bytes como gravados pelos gates), antes de qualquer cópia.
+# origem: C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/.local-ux/int/gates/final
+# sha256  bytes  nome-original  ->  nome-em-originais/
+8fbeb4eb04b0da3cb86089d8aaed538ad34f4d3936293e195371cba02e8245ba  441  build-registro.txt  ->  build-registro.txt
+287bcd52c73acbd91e2d470d46af8f413722c41d7cc635badf3a244d176f07ab  8117  build.txt  ->  build.txt
+984922e38140257f8c71d1535a92ef7746a5a7f6f0cabfc29ff12e8cb831fdf3  1120  controle-negativo-cpf-pagamento-registro.txt  ->  controle-negativo-cpf-pagamento-registro.txt
+7dc77b0b8fb90609d0b47df5ce2e399033e333ec80aa064c374016f2fd3bbbd6  927  controle-negativo-cpf-pagamento-saida.txt  ->  controle-negativo-cpf-pagamento-saida.txt
+e6a3d247640cd1e8cd6524cb03fcf34af9b765217955d2a626d420c0e0b273d8  6694  controle-negativo-cpf-pagamento-suites.log  ->  controle-negativo-cpf-pagamento-suites.log.orig
+0fc19d3e60b0ea65fff98d5332401db17375ff12d568a65c3f6633761be8c66b  66  equivalencia-console.txt  ->  equivalencia-console.txt
+39914b92f36d5fe2021f29b711e7ca0cc44d7b906a79086f7af6fc17bc55487f  558  equivalencia-registro.txt  ->  equivalencia-registro.txt
+03d1d8d9cbd425a69febcdfcb507216e0c1bd34a2cbd6087df043c66db5ab0f5  3398  equivalencia.txt  ->  equivalencia.txt
+2d70226720c69616ed8b6cff530446df4bc80bad05232270f9ad4850f8650910  421  estatica-registro.txt  ->  estatica-registro.txt
+05940b51786606a0100a73002ad52f2ffa3e507d5055dcd7126ff11a7a050f8e  904020  estatica.txt  ->  estatica.txt
+432f47e0786ce02973f9b31f9c7e3ae2cbbea276a493e4c3c0991fbb8ec7dc2e  64  pausas-motivos-console.txt  ->  pausas-motivos-console.txt
+5dcfdb93ed9c3e5a243b7801d38087285b541220f98f49299cd50760f2e3a572  532  pausas-motivos-registro.txt  ->  pausas-motivos-registro.txt
+432f47e0786ce02973f9b31f9c7e3ae2cbbea276a493e4c3c0991fbb8ec7dc2e  64  pausas-motivos.txt  ->  pausas-motivos.txt
+3d1dbc8e17f192732c786d3b5817d6f35875a579620ebe11a3f1be529d54dbc9  713  pg-registro.txt  ->  pg-registro.txt
+0e9e73bc4f87f0fa5015816939f1f84144eca413d6259f628f1a0e2e2d31f81d  28125  pg-saida.txt  ->  pg-saida.txt
+01ed81ade173c04bcc99bff082fbf366447bcacd8cc49a718dab027a1702b078  344986  pg-suites.log  ->  pg-suites.log.orig
+fb3071e97b3888ec9edc767fa6e8d072ae4396ed18192df9585304cd41f9aad3  1472  unitarias-arquivos.txt  ->  unitarias-arquivos.txt
+7f4d545926391d3d46bdc8c429c745ff33ba2ea1923a7733a5bff392887050de  431  unitarias-registro.txt  ->  unitarias-registro.txt
+c867793cf6c9a16722bfb07d4d3a312771d28d6314ad49825b34ecd20c8ff61f  198161  unitarias.txt  ->  unitarias.txt

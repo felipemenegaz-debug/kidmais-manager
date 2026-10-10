@@ -1,0 +1,5 @@
+# Cópias normalizadas (normalizados/): só para arquivos com UTF-16, BOM ou CRLF. Conteúdo textual igual; mudam apenas
+# os itens marcados. nome | codificação original | BOM original | fim de linha original | alterações na cópia | sha256 da cópia
+cpf-pagamento-1-registro.txt -> normalizados/cpf-pagamento-1-registro.txt | UTF-8 | não | CRLF | CRLF→LF | 21532b24fdb7beb82a0a435e4d38084263b6e1cde435f4821fbb43bf6e1095e1
+cpf-pagamento-1-saida.txt -> normalizados/cpf-pagamento-1-saida.txt | UTF-8 | sim | CRLF | BOM removido, CRLF→LF | 5c5353c1b1a53be18b16ed494d231ae35ce1f563453f735dc1a9b1578cb5e46f
+cpf-pagamento-1-suites.log -> normalizados/cpf-pagamento-1-suites.txt | UTF-16LE | sim | CRLF | UTF-16LE→UTF-8, BOM removido, CRLF→LF | 1127e6c29a2b392c3115e2e106e63a20b140b8b7519206fd5d865708ed1b5556

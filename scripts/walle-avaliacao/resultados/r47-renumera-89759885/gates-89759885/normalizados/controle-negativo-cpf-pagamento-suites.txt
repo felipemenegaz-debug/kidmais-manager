@@ -1,0 +1,72 @@
+
+=== PostgreSQL descartável (1 arquivos) ===
+receita: modelo 063 recriado do schema vazio
+
+--- lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts [063]
+TAP version 13
+# (node:3384) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-walle-r47-renumera\\package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: coexistência do atendimento (060/065/077a/077b/078) com a 076 (CPF por empresa) e a 077 (regras de pagamento) do staging; downs do atendimento preservam o staging
+not ok 1 - coexistência do atendimento (060/065/077a/077b/078) com a 076 (CPF por empresa) e a 077 (regras de pagamento) do staging; downs do atendimento preservam o staging
+  ---
+  duration_ms: 856.221
+  type: 'test'
+  location: 'C:\\Users\\Glass\\.codex\\worktrees\\0997\\kidmais-walle-r47-renumera\\lib\\whatsapp\\atendimento\\coexistencia-cpf-pagamento.postgres.test.ts:53:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Y4 sem 077a: dados e objetos da 076/077 idênticos
+    + actual - expected
+    
+      {
+        dados: {
+          clientes: '2:48e68cafe264b401c6315b7b2b4419a1',
+    +     empresa_regras_pagamento: '0:d41d8cd98f00b204e9800998ecf8427e'
+    -     empresa_regras_pagamento: '2:f035772cd5301f81c299475ae2f06b30'
+        },
+        indices: {
+          global: false,
+          por_empresa: true
+        },
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    dados:
+      clientes: '2:48e68cafe264b401c6315b7b2b4419a1'
+      empresa_regras_pagamento: '2:f035772cd5301f81c299475ae2f06b30'
+    objetos: '44:d4d81b761d97902517eba1210a9e8f9d'
+    indices:
+      por_empresa: true
+      global: false
+  actual:
+    dados:
+      clientes: '2:48e68cafe264b401c6315b7b2b4419a1'
+      empresa_regras_pagamento: '0:d41d8cd98f00b204e9800998ecf8427e'
+    objetos: '44:d4d81b761d97902517eba1210a9e8f9d'
+    indices:
+      por_empresa: true
+      global: false
+  operator: 'deepStrictEqual'
+  stack: |-
+    conferirStaging (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts:131:64)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async TestContext.<anonymous> (file:///C:/Users/Glass/.codex/worktrees/0997/kidmais-walle-r47-renumera/lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts:135:106)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1265.5098
+
+=== Resumo PostgreSQL descartável ===
+FALHA lib/whatsapp/atendimento/coexistencia-cpf-pagamento.postgres.test.ts [063] — FALHOU (1s)
+System.Management.Automation.RemoteException
+FALHA suíte PostgreSQL descartável: 1 de 1 arquivos.

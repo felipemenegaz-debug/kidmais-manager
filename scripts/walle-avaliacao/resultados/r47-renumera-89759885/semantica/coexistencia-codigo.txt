@@ -1,0 +1,22 @@
+Coexistência semântica (código) — atendimento × 076 CPF por empresa × 077 regras de pagamento (SHA 89759885022053f5d3688f25a1c71882770179ec)
+
+Imports do atendimento em clientes/comercial/identidade:
+lib/whatsapp/atendimento/harness-postgres.ts:13:import * as mappers from "../../clientes/repositories/mappers.ts";
+lib/whatsapp/atendimento/harness-postgres.ts:14:import * as normalizers from "../../clientes/repositories/normalizers.ts";
+lib/whatsapp/atendimento/prontas-servico.ts:4:import { buscarClientesPorContatoExato } from '../../clientes/repositories/cliente.repository.ts';
+lib/whatsapp/atendimento/walle/porta.ts:2:import { buscarClientesPorContatoExato } from '../../../clientes/repositories/cliente.repository';
+lib/whatsapp/onboarding.service.ts:5:import { registrarAuditoria } from '../clientes/repositories/auditoria.repository.ts';
+
+buscarClientesPorContatoExato alterada pelo staging? (diff cf1b9e7..235b082, linhas +/- com o nome):
+  não (só a busca por CPF da identidade pública mudou de escopo)
+
+Serviço de preço usado pelo Wall-e (calcularResumoComercial / pacotes-admin) alterado entre c9213868 e 89759885022053f5d3688f25a1c71882770179ec?
+  (vazio = não alterado)
+
+Regras de pagamento/desconto Pix no Wall-e: só reconhecimento de pedido de desconto (negociação → equipe); nenhum percentual citado:
+89759885022053f5d3688f25a1c71882770179ec:lib/whatsapp/atendimento/walle/contrato-modelo.ts:35:    comercial: { tabelaPreco: { id: '00000000-0000-4000-8000-000000000005', codigo: '-', nome: '-' }, categoriaHorario: 'PADRAO', categoriaPrecoAplicada: 'PADRAO', valorPacoteBase: 0, descontoPercentual: 0,
+89759885022053f5d3688f25a1c71882770179ec:lib/whatsapp/atendimento/walle/contrato-modelo.ts:36:      valorDescontoPacote: 0, valorPacoteAplicado: 0, valorAdicionais: 0, valorTabela: 0, valorNegociado: null, valorAprovado: null, valorFinalContrato: 0, formaPagamentoPretendida: 'PIX_AVISTA' },
+
+Nota: as duas linhas acima são o modelo vazio de snapshot de contrato do Wall-e (contrato-modelo.ts), com zeros e
+'PIX_AVISTA' só para satisfazer o tipo; o Wall-e não lê nem cita regras de pagamento. O staging mudou snapshot-core
+(percentual por empresa); o TypeScript da estática (0 erros) confirma que o modelo continua compatível com o tipo.

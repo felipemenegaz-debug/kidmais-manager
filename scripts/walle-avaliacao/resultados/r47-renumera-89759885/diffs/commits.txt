@@ -1,0 +1,12 @@
+89759885022053f5d3688f25a1c71882770179ec 2026-10-10T06:10:00-03:00 docs(whatsapp): PR — staging 235b082 integrado (09:09Z; sem migration)
+c0d1a106507192a2ac5a9167874d5762c56e0063 2026-10-10T06:09:46-03:00 Merge do staging 235b082 (refs/conferencia/staging-20261010T0909Z = origin/staging relido às 09:09Z; 3 arquivos de homologação, sem migration) (sem push)
+d09e5f13649cc38877d4717b438f0fa37af42e3d 2026-10-10T06:09:24-03:00 docs(whatsapp): PR — migrations 060, 065, 077a, 077b e 078; correspondência 064/066/067 → … → 077a/077b/078; staging 5a626ea integrado; coexistência com CPF por empresa e regras de pagamento; número livre não é reserva
+b467b947954ab81fa14aa7fd9abe46f8c388e1ce 2026-10-10T06:07:42-03:00 fix(migrations): registra a 076 e a 077 do staging no inventário (faltavam em 5a626ea) e prova a coexistência do atendimento com elas
+b400d1d6e6b8a236b82479df0028e949d12da29f 2026-10-10T06:07:42-03:00 Merge do staging 5a626ea (refs/conferencia/staging-20261010T0859Z = origin/staging relido às 09:03Z) na renumeração do atendimento (sem push)
+235b0827481c4c27c90abcbce92e845a1f1e78d6 2026-10-10T06:04:57-03:00 docs(homologacao): pacote O1–O5 com candidata 12ac74f e contrato conferido
+12ac74f20943dfe629ed3c32e95b53b0431dc1ca 2026-10-10T06:04:34-03:00 test(homologacao): conferir o valor final do contrato gerado pelo sistema
+eb533b709a7cddf73596186eff278e37033fd3ef 2026-10-10T06:03:43-03:00 fix(whatsapp): renumera as migrations não publicadas do atendimento que colidem com o staging — 076 → 077a (mensagens prontas), 077 → 077b (mídia das prontas); 078 mantida
+5a626ea8863a8f1b96d88c74ca27af3301bf6354 2026-10-10T05:55:38-03:00 docs(homologacao): pacote O1–O5 com candidata e9c1bcc
+e9c1bcca368bb4ba489ac0be5807bb9414ba0de3 2026-10-10T05:54:27-03:00 fix(homologacao): encerramento comprovado, restauração e regras nas telas
+971f9c17292dbba99dec838cd7f0703e00becf38 2026-10-10T05:54:59-03:00 fix(convites): alinhar título da etapa dois (#150)
+57d0e7127d824e514c3f518fa85787f405e04126 2026-10-10T02:45:56-03:00 feat(isolamento): identidade, CPF, pagamento, nome e ícone por empresa
