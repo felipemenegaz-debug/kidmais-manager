@@ -1,7 +1,6 @@
 # Rodada final do lançamento — o que falta, pronto para executar (13/10/2026)
 
-Complementa [LANCAMENTO_VENDA_20261011.md](LANCAMENTO_VENDA_20261011.md). Tudo abaixo está **preparado e testado localmente**; nada
-foi executado em staging ou produção depois do E0. Cada bloco remoto pede autorização de Felipe antes de começar. Quem executa:
+Complementa [LANCAMENTO_VENDA_20261011.md](LANCAMENTO_VENDA_20261011.md). Bloco 1 concluido em staging em 13/10; demais operacoes abaixo estao **preparadas e testadas localmente**, ainda nao executadas. Nenhuma operacao de producao nesta rodada. Cada bloco remoto respeita a autorizacao de Felipe. Quem executa:
 **F** = Felipe (painel do Render, Shell, navegador logado, Asaas, e-mail); **A** = agente (leitura Render MCP, git, conferências).
 
 ## Já concluído
@@ -29,7 +28,7 @@ Validação do conjunto: `tsc` 0; ESLint 0 erros; estática 2402/2402; scripts 2
 
 ## Bloco 1 — publicar a candidata em staging (A, com autorização)
 
-13/10: push de 925b7f02244cc5690a2aa99ce62355eccb112a6c concluido sem force; um deploy dep-db6sskjncjis73eo3mk0 em acompanhamento. Comandos locais S3 atualizados para esse SHA, testes 10/10 e lint OK. [Registro](evidencias/rodada-final-bloco1-20261013.md). Bloco 2 ainda nao iniciado. Confirmacao fiscal: Felipe informou Simples Nacional; aliquota e adequacao de atividade permanecem pendentes.
+13/10: push de 925b7f02244cc5690a2aa99ce62355eccb112a6c concluido sem force; unico deploy dep-db6sskjncjis73eo3mk0 LIVE as 03:30 BRT. Health/smoke PASS e /conheca 200. Comandos locais S3 atualizados para esse SHA, testes 10/10 e lint OK. [Registro](evidencias/rodada-final-bloco1-20261013.md). Bloco 2 ainda nao iniciado. Confirmacao fiscal: Felipe informou Simples Nacional; aliquota e adequacao de atividade permanecem pendentes.
 
 1. A: `git fetch`; conferir `origin/staging` = `e819772` (se mudou: integrar e reapresentar). Render: auto-deploy OFF, sem deploy em andamento.
 2. A: `git push origin <SHA da candidata>:staging` (fast-forward, sem force) e `trigger_deploy` do mesmo SHA; LIVE + health 200 + `/conheca` 200.

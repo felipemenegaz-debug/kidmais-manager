@@ -4,6 +4,8 @@ Felipe pediu finalizar os tres blocos restantes. Antes da publicacao: arvore lim
 
 Push sem force concluido: e819772..925b7f0. Primeiro pedido trigger_deploy recusado antes de executar por mudanca do catalogo MCP. Catalogo recarregado; lista de deploys confirmou nenhum novo. Segundo pedido criou um unico deploy dep-db6sskjncjis73eo3mk0, SHA 925b7f0, iniciado 2026-10-13T06:23:14Z (03:23:14 Brasilia). Em build na ultima consulta; acompanhar ate LIVE e health.
 
+Conclusao: deploy LIVE em 2026-10-13T06:30:02Z (03:30:02 Brasilia). Smoke HTTP PASS: health 200, databaseReady/festaReady/otpReady true, sem blockers/unknown; entrega WhatsApp nao comprovada pelo health. GET /conheca HTTP 200. Bloco 1 PASS. Nao fazer novo push/deploy durante W0-W8; comandos locais usam o SHA LIVE fixado.
+
 Comandos locais S3 e email reapontados para 925b7f0 e regerados. Testes offline 10/10, ESLint OK. Nao repetir E0 (entrega ja comprovada); registro no disco impede replay. Ajustes locais de verificadores nao serao publicados nesta janela: comandos autossuficientes levam o verificador atualizado ao Shell sem exigir outro deploy.
 
 Nenhuma variavel alterada, nenhuma migration/SQL/Shell executada nesta rodada, nenhum cadastro ou pagamento enviado, nenhum deploy do cron, nenhuma acao em producao. Bloco 2 ainda nao iniciado. Felipe precisa executar entrada de senhas e aceite da minuta no cadastro; nao enviar senha/chaves ao chat. A virada de producao continua condicionada a S3/S4 PASS, backup novo, revisao dos textos legais e configuracao fiscal/credenciais reais.
