@@ -2,7 +2,7 @@
 // Um envio real pelo transporte do produto. Nenhum banco, cadastro ou cobranca neste teste.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {randomUUID}=require('node:crypto'),{pathToFileURL}=require('node:url');
-const SHA='e819772dcf71ebd2b47c02ed38fcf5ade49d0b9d';
+const SHA='925b7f02244cc5690a2aa99ce62355eccb112a6c';
 const DIR='/opt/render/project/src/data/lancamento-email-20261011';
 const REMETENTE='Kidmais Manager <nao-responda@notificacoes.kidmaisfestas.com>';
 function validar(env){

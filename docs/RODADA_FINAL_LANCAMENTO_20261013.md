@@ -29,6 +29,8 @@ Validação do conjunto: `tsc` 0; ESLint 0 erros; estática 2402/2402; scripts 2
 
 ## Bloco 1 — publicar a candidata em staging (A, com autorização)
 
+13/10: push de 925b7f02244cc5690a2aa99ce62355eccb112a6c concluido sem force; um deploy dep-db6sskjncjis73eo3mk0 em acompanhamento. Comandos locais S3 atualizados para esse SHA, testes 10/10 e lint OK. [Registro](evidencias/rodada-final-bloco1-20261013.md). Bloco 2 ainda nao iniciado. Confirmacao fiscal: Felipe informou Simples Nacional; aliquota e adequacao de atividade permanecem pendentes.
+
 1. A: `git fetch`; conferir `origin/staging` = `e819772` (se mudou: integrar e reapresentar). Render: auto-deploy OFF, sem deploy em andamento.
 2. A: `git push origin <SHA da candidata>:staging` (fast-forward, sem force) e `trigger_deploy` do mesmo SHA; LIVE + health 200 + `/conheca` 200.
 3. A: reapontar `s3-cadastro-staging.cjs` e `email-staging-lancamento.cjs` para o SHA novo e regerar os comandos (`node scripts/preparar-comando-s3-staging.cjs`), commit local.
