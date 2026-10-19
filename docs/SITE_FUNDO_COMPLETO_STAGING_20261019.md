@@ -22,3 +22,11 @@ Integrado `origin/staging` `bd9bd674fbb9744532c87b9ab4fa8149ec8535a5` sem confli
 - Sem envio de formulários nem testes em banco. Redução de movimento e fallback revisados, não simulados nesta rodada.
 
 Publicação: somente web staging `srv-daif418ae00c73e8k2gg`, auto-deploy OFF, workspace `tea-daidbj95efls73d2bcf0`. Produção em branch production e cron com auto-deploy OFF. Resultado do deploy será registrado após LIVE e health.
+
+## Publicado e verificado
+
+- SHA `17e63fe12ada44f6e43e1585cb7caa881079b27e`, deploy `dep-dbb9511jfumc73amg600` LIVE às 22:09:01Z de 19/10/2026 (19:09 Brasília).
+- Health e `/conheca` HTTP 200 após 502 transitório durante a troca de instância.
+- Navegador em staging confirma dez regiões; Recursos com três figuras e gradiente WebGL. Na viewport atual, só três regiões próximas estavam inicializadas. Sem overflow horizontal nem erros de console observados.
+- Evidência: `evidencias/site-fundo-completo-staging-20261019.png`. Aba de staging mantida, servidor e aba de testes locais encerrados.
+- Produção, cron, variáveis e banco preservados. Status comercial e selos Em breve não foram alterados.
