@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
-import { carregarComBanco, cliente, cod, comercial, contratoAssinado, empresa, executor, fechamento, pedido, type Resposta, vincular, SENHA_FALSA } from "./harness-postgres.ts";
+import { carregarComBanco, cliente, cod, comercial, contratoAssinado, empresa, fechamento, pedido, type Resposta, vincular, SENHA_FALSA } from "./harness-postgres.ts";
 import type { Client as ClientePg } from "pg";
 
 /** Identidade sintética da suíte (senha_hash falsa: não autentica) + vínculo com a empresa. */
@@ -40,7 +40,6 @@ test("Fechamento funcional do Marketing: tarefa da proposta parada, idempotênci
   delete process.env.MARKETING_TRANSPORTE; // padrão = simulado; nenhum provedor real
   const c: Client = await conectarDescartavel();
   try {
-    const tx = executor(c);
     let sessao: unknown = null;
     const cache = new Map();
     const carregar = <T>(arquivo: string) => carregarComBanco(arquivo, c, () => sessao, {}, cache) as unknown as T;
