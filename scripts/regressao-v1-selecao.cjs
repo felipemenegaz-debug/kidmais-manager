@@ -188,6 +188,9 @@ const ESTADO_POSTGRES = {
   "lib/marketing/aplicador-085-086.postgres.test.ts": { descartavel: "084" },
   // OBS-2: Convites (084) e WhatsApp (083) com o Marketing presente; downs 086 → 085 → 084 e recusas com dados.
   "lib/marketing/composicao-convites-085-086.postgres.test.ts": { descartavel: "086" },
+  // Fechamento funcional (goal 20/10/2026): Processar agora com tarefa interna da proposta parada (uma vez só, A×B,
+  // pausa, prazo 0), campanha arquivada pela API, origem manual relida e plano Essencial confirmado.
+  "lib/marketing/fechamento-funcional.postgres.test.ts": { descartavel: "086" },
 };
 
 function estadoDaSuite(raiz, arquivo) {
