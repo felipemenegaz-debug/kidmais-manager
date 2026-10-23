@@ -64,3 +64,4 @@ Ampliação publicada: SHA 2a9e2dbe336b44cc0002d024e362ab24efdc8b78, deploy dep-
 ## Cabeçalho: Agenda, Financeiro e Importação
 Incluídos os três atalhos para seções existentes; navegação completa com rolagem horizontal em telas estreitas. Revisão independente aprovada. Testes do site/fundo 18/18, ESLint e build de produção aprovados. Navegador local confirmou as três âncoras, títulos abaixo do cabeçalho e ausência de links internos sem destino. Publicação em staging em andamento.
 
+Resultado: staging LIVE no SHA 509485f040e333f17aeefc66c713de2d0ea515ed, deploy dep-dbdj33afocic73ad6u3g, concluído em 23/10/2026 10:18:12Z. Integrada sem conflitos a atualização concorrente ab0a3d6 (PR217); teste afetado 2/2 e TypeScript aprovados. Navegador público confirmou o menu e Financeiro abaixo do cabeçalho, sem overflow; captura site-header-agenda-financeiro-20261023.png. Aba pública aberta para teste do usuário. Sem mudança de variáveis, banco, cron ou produção.
