@@ -23,3 +23,11 @@ Base: `c3e0a36` (staging LIVE na conferência inicial). Escopo somente apresenta
 ## Publicação
 
 Staging `srv-daif418ae00c73e8k2gg`, branch staging, auto-deploy OFF. Publicação manual após push sem force; acompanhar até LIVE e conferir `/conheca#recursos`. O estado final será registrado após o deploy.
+
+### Resultado publicado
+
+- Commit LIVE: `dc906c2f0449e7e96427325ad1b933e76fd5977a`.
+- Deploy: `dep-dbdlc1bncjis73ajjfk0`, LIVE em 23/10/2026 12:53:01Z (09:53 Brasília).
+- Render aprovou a regressão estática completa (testes, lint, TypeScript, build e verificação PDF).
+- Navegador remoto confirmou 12 abas, texto de Convites por IA/RSVP e imagem carregada (1024 px).
+- Produção não recebeu deploy; nenhuma variável, migration ou cron foi alterado.
