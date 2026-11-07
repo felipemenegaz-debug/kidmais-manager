@@ -1,5 +1,11 @@
 # Financeiro V1
 
+## Atualização de contexto — 06/11/2026 (somente documentação)
+
+[Planejamento básico/avançado](PLANEJAMENTO_FINANCEIRO_BASICO_AVANCADO_20261106.md): inventário atual, ajustes necessários, capacidades propostas, permissões e homologação. A base 3c7ba59a tem o mesmo financeiro da staging LIVE observada em 6e9018bf; telas de receber, pagar, caixa e relatórios foram lidas. Isso supera a afirmação histórica ao fim desta nota de que o módulo ainda não chegou a staging, sem atestar todas as operações.
+
+Precisão: a função resumo soma recebido no mês com **todo** aberto a receber menos todo aberto a pagar; não desconta pagos do mês nem inclui saldo inicial. Não é caixa projetado acumulado. O fluxo mantém previstos sem efeito no saldo. Estornos/devoluções existem no motor de pagamentos, mas sua integração à consolidação gerencial precisa ser reconciliada. Entrada manual aberta e reversão de saída de despesa têm lacunas de ciclo descritas no plano. O histórico abaixo permanece para rastreabilidade; nenhum comportamento foi alterado nesta rodada.
+
 Módulo gerencial. Não é contabilidade fiscal, DRE, NFS-e nem cobrança externa.
 
 ## Fonte de verdade
