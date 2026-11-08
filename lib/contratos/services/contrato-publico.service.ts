@@ -1,3 +1,4 @@
+import { MARCA_CONTRATO_NEUTRA, marcaDoContratoNaTransacao, marcaDoContratoPublico, type MarcaContrato } from '../marca-contrato';
 import { TEXTO_ASSINADO_EM_PAPEL, versaoAssinadaEmPapel } from '../assinatura-papel';
 import { bloquearAgendaFormalizacao, garantirFestaFormalizada } from '../../festas/formalizacao';
 import { validarAmbienteFesta } from '../../festas/ambiente';
@@ -275,7 +276,7 @@ export async function obterContextoContratoPublico(input: {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
   const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
-  return montarContextoContratoPublico(contrato, versao, comprovantes);
+  return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await marcaDoContratoPublico(db(), contrato.id));
 }
 
 /**
@@ -287,8 +288,9 @@ export async function montarContextoContratoPublico(
   versao: Awaited<ReturnType<typeof carregarContratoComVersao>>["versao"],
   comprovantes: Array<{ id: string; parte: string; nome: string; assinado_em: string }>,
   lerDocumento: typeof documentoParaLeitura = documentoParaLeitura,
+  marca: MarcaContrato = MARCA_CONTRATO_NEUTRA,
 ) {
-  const resumo = gerarResumoContratacaoPdfDaVersao(versao);
+  const resumo = gerarResumoContratacaoPdfDaVersao(versao, marca);
   // Contrato histórico assinado em papel: sem documento eletrônico, sem aceite e sem comprovante (nada fictício).
   const papel = versaoAssinadaEmPapel(versao);
   const oficial = papel ? { disponivel: false, modeloCodigo: null, templateVersao: null, homologadoParaProducao: false } : contratoOficialDisponivelParaVersao(versao);
@@ -367,6 +369,7 @@ export async function gerarPdfContratoPublico(input: {
   return {
     contrato,
     versao,
+    marca: await marcaDoContratoPublico(db(), contrato.id),
     ...documento,
   };
 }
@@ -419,17 +422,19 @@ export async function gerarResumoContratoPublico(input: {
 }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
-  const documento = gerarResumoContratacaoPdfDaVersao(versao);
-  return { contrato, versao, ...documento };
+  const marca = await marcaDoContratoPublico(db(), contrato.id);
+  const documento = gerarResumoContratacaoPdfDaVersao(versao, marca);
+  return { contrato, versao, marca, ...documento };
 }
 
 /** D1 — Resumo em PDF no Admin: consultas no `tx` da prova; renderização depois do commit, só em memória. */
 export async function adquirirResumoContratoAdmin(fechamentoId: string, tx: DbExecutor) {
-  return contratoComVersaoDoFechamento(fechamentoId, tx);
+  const dados = await contratoComVersaoDoFechamento(fechamentoId, tx);
+  return { ...dados, marca: await marcaDoContratoNaTransacao(tx, dados.contrato.id) };
 }
 
 export function renderizarResumoContratoAdmin(dados: Awaited<ReturnType<typeof adquirirResumoContratoAdmin>>) {
-  return { ...dados, ...gerarResumoContratacaoPdfDaVersao(dados.versao) };
+  return { ...dados, ...gerarResumoContratacaoPdfDaVersao(dados.versao, dados.marca) };
 }
 
 export async function assinarContratoPublico(

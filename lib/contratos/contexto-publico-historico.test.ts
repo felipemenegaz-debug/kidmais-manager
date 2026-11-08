@@ -38,11 +38,11 @@ function versaoHistorica(snapshotDocumento: SnapshotHistorico, cliente: { email:
   };
 }
 
-const textoDoResumo = (v: ContratoVersaoRecord) => documento.gerarResumoContratacaoPdfDaVersao(v).documento.linhas.map((l) => l.texto).join('\n');
+const textoDoResumo = (v: ContratoVersaoRecord) => documento.gerarResumoContratacaoPdfDaVersao(v, { kidmais: true, nome: 'Kidmais' }).documento.linhas.map((l) => l.texto).join('\n');
 
 test('resumo em PDF do contrato histórico: gerado do snapshot real; ausências como "Não informado", nada inventado', () => {
   const v = versaoHistorica(snapshotBase(), { email: null, cpf: null });
-  const gerado = documento.gerarResumoContratacaoPdfDaVersao(v);
+  const gerado = documento.gerarResumoContratacaoPdfDaVersao(v, { kidmais: true, nome: 'Kidmais' });
   assert.equal(Buffer.from(gerado.pdf).subarray(0, 5).toString(), '%PDF-');
   const texto = textoDoResumo(v);
   assert.match(texto, /Endereço: Não informado/);
