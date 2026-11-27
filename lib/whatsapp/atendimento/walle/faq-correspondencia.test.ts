@@ -193,3 +193,75 @@ test('FAQ igualdade r3 (Astra r2 #7 e #8): frase declarada entra só ela, na ord
   assert.deepEqual(semFonteFinal(wifi, 'Tem manobrista?'), ['Tem manobrista']);
   assert.deepEqual(semFonteFinal(wifi, 'Tem wifi. Obrigado.'), []);
 });
+
+// Rodada 4: os 7 achados do Astra r3 (orquestracao/loop/walle-faq-correspondencia-20261127/r3-astra.json), um teste cada.
+test('FAQ igualdade r4 (Astra r3 #1): FAQ fora do limite entra pela posição, mesmo sem "?"', () => {
+  const cinco = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Palco externo?', 'Sim.']);
+  const e = entenderPorRegras('Tem wifi? Tem som? Tem DJ? Tem TV? Palco externo.', cinco);
+  assert.deepEqual(e.intencoes.filter((i) => i.perguntaId).map((i) => i.perguntaId), ['faq0', 'faq1', 'faq2', 'faq3']);
+  assert.deepEqual(e.semFonte, ['Palco externo']);
+  // Com "?" continua uma pendência só (detector e posição da FAQ não duplicam).
+  assert.deepEqual(semFonteFinal(cinco, 'Tem wifi? Tem som? Tem DJ? Tem TV? Palco externo?'), ['Palco externo']);
+  // Pergunta detectada no mesmo trecho da FAQ fora do limite: uma pendência só.
+  const comPalco = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Tem palco?', 'Sim.']);
+  assert.deepEqual(semFonteFinal(comPalco, 'Tem wifi? Tem som? Tem DJ? Tem TV? Tem palco'), ['Tem palco']);
+  // FAQ quebrada numa linha longa (o detector vê só a 2ª linha): vai inteira, uma vez.
+  const comGrupos = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Vocês aceitam grupos grandes de crianças?', 'Sim.']);
+  assert.deepEqual(semFonteFinal(comGrupos, 'Tem wifi? Tem som? Tem DJ? Tem TV? Vocês aceitam grupos\ngrandes de crianças?'), ['Vocês aceitam grupos grandes de crianças']);
+});
+
+test('FAQ igualdade r4 (Astra r3 #2): a linha já encaminhada não apaga o resto da frase', () => {
+  assert.deepEqual(semFonteFinal(base, 'Tem elevador\npreciso de manobrista.'), ['Tem elevador', 'preciso de manobrista']);
+  // A frase coberta inteira pela pendência não entra de novo.
+  assert.deepEqual(semFonteFinal(base, 'Tem elevador e manobrista?'), ['Tem elevador e manobrista']);
+  // O resto ANTES da linha encaminhada também entra.
+  assert.deepEqual(semFonteFinal(base, 'Preciso de manobrista\ntem elevador?'), ['Preciso de manobrista', 'tem elevador']);
+});
+
+test('FAQ igualdade r4 (Astra r3 #3): "≠" decomposto é "≠", nunca "="', () => {
+  // Não casa a FAQ da condição oposta. A pendência dessas segue a cobertura de convidados (limitação declarada na r3).
+  const igual = comFaq('Aceitam grupos = 50 pessoas?', 'Sim.');
+  assert.deepEqual(ids(igual, 'Aceitam grupos =\u0338 50 pessoas?'), []);
+  assert.deepEqual(ids(igual, 'Aceitam grupos ≠ 50 pessoas?'), []);
+  const diferente = comFaq('Aceitam grupos ≠ 50 pessoas?', 'Sim.');
+  casaInteira(diferente, 'Aceitam grupos =\u0338 50 pessoas?');
+  casaInteira(comFaq('Aceitam grupos =\u0338 50 pessoas?', 'Sim.'), 'Aceitam grupos ≠ 50 pessoas?');
+  // Outros símbolos negados não viram o símbolo sem negação.
+  assert.deepEqual(ids(comFaq('Aceitam grupos < 50 pessoas?', 'Sim.'), 'Aceitam grupos ≮ 50 pessoas?'), []);
+  assert.deepEqual(ids(comFaq('Aceitam grupos < 50 pessoas?', 'Sim.'), 'Aceitam grupos <\u0338 50 pessoas?'), []);
+  assert.deepEqual(ids(comFaq('Aceitam grupos \u226e 50 pessoas?', 'Sim.'), 'Aceitam grupos \u226f 50 pessoas?'), []);
+  casaInteira(comFaq('Aceitam grupos \u226e 50 pessoas?', 'Sim.'), 'Aceitam grupos <\u0338 50 pessoas?');
+  // O tra\u00e7o de nega\u00e7\u00e3o nunca some: o s\u00edmbolo negado n\u00e3o casa a frase sem s\u00edmbolo.
+  assert.deepEqual(ids(comFaq('Aceitam grupos \u226e 50 pessoas?', 'Sim.'), 'Aceitam grupos 50 pessoas?'), []);
+  assert.deepEqual(ids(comFaq('Aceitam grupos \u226f 50 pessoas?', 'Sim.'), 'Aceitam grupos 50 pessoas?'), []);
+});
+
+test('FAQ igualdade r4 (Astra r3 #4): letra de outro alfabeto conta na igualdade', () => {
+  const alfa = comFaq('Tem salão α?', 'Sim.');
+  casaInteira(alfa, 'Tem salão α?');
+  casaInteira(alfa, 'tem SALÃO Α');
+  assert.deepEqual(ids(alfa, 'Tem salão β?'), []);
+  assert.deepEqual(ids(comFaq('Tem salão Ж?', 'Sim.'), 'Tem salão Б?'), []);
+});
+
+test('FAQ igualdade r4 (Astra r3 #5): "Oq?" não é conteúdo', () => {
+  for (const sem of ['Oq?', 'Oqe?', 'Ql?', 'Qq?']) assert.deepEqual(ids(comFaq(sem, 'Sim.'), sem), [], sem);
+  casaInteira(comFaq('Tem TV?', 'Sim.'), 'Tem TV?');
+  casaInteira(comFaq('Tem DJ?', 'Sim.'), 'Tem DJ?');
+});
+
+test('FAQ igualdade r4 (Astra r3 #6): assunto sem fonte reconhecido com os espaços juntados', () => {
+  const wifi = comFaq('Tem wifi?', 'Sim.');
+  assert.deepEqual(semFonteFinal(wifi, 'Preciso de wifi.'), ['Preciso de wifi']);
+  assert.deepEqual(semFonteFinal(wifi, 'Preciso de wi\nfi.'), ['Preciso de wi fi']);
+  assert.deepEqual(semFonteFinal(wifi, 'Preciso de wi‐fi.'), ['Preciso de wi‐fi']);
+  assert.deepEqual(semFonteFinal(wifi, 'Preciso de wi  fi.'), ['Preciso de wi fi']);
+  // Pergunta curta com hífen Unicode não fica coberta por ser curta.
+  assert.deepEqual(perguntasSemFonte('Wi‐fi?', base), ['Wi‐fi']);
+});
+
+test('FAQ igualdade r4 (Astra r3 #7): a linha juntada à pergunta seguinte não é enviada duas vezes', () => {
+  assert.deepEqual(semFonteFinal(base, 'Tem wifi\ntem elevador?'), ['Tem wifi tem elevador']);
+  // Linha longa é pergunta própria: as duas seguem separadas.
+  assert.deepEqual(semFonteFinal(base, 'Vocês têm wifi aí\ntem elevador?'), ['Vocês têm wifi aí', 'tem elevador']);
+});

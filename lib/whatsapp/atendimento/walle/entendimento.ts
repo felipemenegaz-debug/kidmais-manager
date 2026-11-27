@@ -1261,7 +1261,9 @@ const GENERICAS = new Set(['qual', 'quais', 'voces', 'tem', 'tens', 'como', 'ond
 /** Palavras funcionais e locuções interrogativas: ficam na comparação, mas não são conteúdo ("Por que?"). */
 const FUNCIONAIS = new Set(['por', 'que', 'porque', 'pq', 'pra', 'pro', 'para', 'com', 'sem', 'de', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'em', 'um', 'uma', 'uns', 'umas', 'o', 'a', 'os', 'as', 'ao', 'aos', 'e', 'eh', 'ou', 'se', 'ja', 'nao', 'sim', 'mas', 'ai', 'la', 'ate', 'bem', 'me', 'te', 'eu', 'ele', 'ela', 'eles', 'elas', 'vcs', 'vc', 'ha', 'quem', 'ne', 'tb', 'tbm', 'ter', 'ok', 'oi', 'ola', 'opa', 'isso', 'esse', 'essa', 'mesmo', 'mesma',
   // r3: com o mínimo de 2 letras ("TV"), as funcionais curtas e abreviações também não são conteúdo.
-  'q', 'ta', 'to', 'so', 'td', 'tds', 'mt', 'mto', 'pf', 'pfv', 'pls', 'aq', 'vo', 'ce', 'ces', 'nd', 'hj', 'agr']);
+  'q', 'ta', 'to', 'so', 'td', 'tds', 'mt', 'mto', 'pf', 'pfv', 'pls', 'aq', 'vo', 'ce', 'ces', 'nd', 'hj', 'agr',
+  // r4 (Astra r3): abreviações de interrogativo ("Oq?" é "o que", como o INTERROGATIVO já reconhece).
+  'oq', 'oqe', 'ql', 'qls', 'qq']);
 /**
  * Correspondência da FAQ "só igualdade" (decisão de Felipe, 27/11/2026): a pergunta frequente só é escolhida quando a
  * pergunta inteira do cliente é IGUAL à cadastrada depois da normalização — caixa, acentos, pontuação e espaços (quebra de
@@ -1271,10 +1273,17 @@ const FUNCIONAIS = new Set(['por', 'que', 'porque', 'pq', 'pra', 'pro', 'para', 
  */
 // Astra r2 (r3, 27/11): símbolos com valor de condição viram palavra ANTES de tirar acentos e pontuação ("< 50" ≠ "> 50";
 // o "≠" decomposto viraria "="). A grafia do wi-fi é reconhecida depois de juntar os espaços ("wi\nfi", "wi  fi").
-const SIMBOLOS_DE_CONDICAO: Array<[RegExp, string]> = [[/≠/g, ' diferente de '], [/≤|<=/g, ' menor ou igual a '], [/≥|>=/g, ' maior ou igual a '], [/</g, ' menor que '], [/>/g, ' maior que '], [/=/g, ' igual a '], [/\+/g, ' mais '], [/%/g, ' por cento ']];
+// Astra r3 (r4): o texto é decomposto (NFD) antes dos símbolos e o traço de negação (U+0338) vira "não": "≠" e "=" + traço
+// dão o mesmo "igual a nao", e nenhum símbolo negado ("≮", "≯", "≰", "≱") se confunde com o positivo.
+const SIMBOLOS_DE_CONDICAO: Array<[RegExp, string]> = [[/̸/g, ' nao '], [/≤|<=/g, ' menor ou igual a '], [/≥|>=/g, ' maior ou igual a '], [/</g, ' menor que '], [/>/g, ' maior que '], [/=/g, ' igual a '], [/\+/g, ' mais '], [/%/g, ' por cento ']];
+/** Astra r3 (r4): grafias autorizadas do wi-fi depois de juntar os espaços; vale para a FAQ e para o assunto sem fonte. */
+const comGrafiaWifi = (t: string) => t.replace(/\s+/g, ' ').replace(/\bwi(?:[-‐‑]| )?fi\b/g, 'wifi');
+/** Texto sem acento, com espaços juntados e wi-fi numa grafia só, para procurar assunto sem fonte conhecido. */
+const paraAssunto = (t: string) => comGrafiaWifi(semAcento(t));
 const normalizarPergunta = (t: string) => {
-  const comPalavras = SIMBOLOS_DE_CONDICAO.reduce((s, [de, para]) => s.replace(de, para), String(t ?? ''));
-  return limpo(semAcento(comPalavras).replace(/\s+/g, ' ').replace(/\bwi(?:[-‐‑]| )?fi\b/g, 'wifi'));
+  const comPalavras = SIMBOLOS_DE_CONDICAO.reduce((s, [de, para]) => s.replace(de, para), String(t ?? '').normalize('NFD'));
+  // Astra r3 (r4): letras e números de qualquer alfabeto ficam na chave ("salão α" ≠ "salão β"); só pontuação vira espaço.
+  return comGrafiaWifi(semAcento(comPalavras)).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 };
 /** A pergunta só vale com alguma palavra de conteúdo ("Tem?", "Por que?", "Quantos?" nunca casam; "Tem TV?" casa). */
 const comConteudo = (t: string) => t.split(' ').some((p) => (p.length >= 2 || /\d/.test(p)) && !GENERICAS.has(p) && !FUNCIONAIS.has(p));
@@ -1495,16 +1504,17 @@ const PEDIDO_DE_INFORMACAO = /\b(gostaria de saber|queria saber|quero saber|prec
 function perguntasDaMensagem(texto: string) {
   const s = String(texto ?? '');
   const partes = [...s.matchAll(/[^?.!\n]+[?.!\n]*/g)];
-  return partes.map((m) => ({ bruto: m[0].replace(/[?.!\n]+$/, '').trim(), interrogacao: /\?/.test(m[0]), em: m.index ?? 0 })).filter((p) => p.bruto.length > 0)
+  return partes.map((m) => ({ bruto: m[0].replace(/[?.!\n]+$/, '').trim(), interrogacao: /\?/.test(m[0]), em: m.index ?? 0, fim: (m.index ?? 0) + m[0].length })).filter((p) => p.bruto.length > 0)
     .map((p) => ({ ...p, t: semAcento(p.bruto) })).filter((p) => p.interrogacao || (INTERROGATIVO.test(limpo(p.bruto)) && !EXCLAMACAO.test(limpo(p.bruto))) || PEDIDO_DE_INFORMACAO.test(limpo(p.bruto)))
-    .map((p) => ({ ...p, encaminhar: comLinhasAnteriores(s, p.em, p.bruto) }));
+    .map((p) => ({ ...p, inicio: inicioComLinhasAnteriores(s, p.em) }))
+    .map((p) => ({ ...p, encaminhar: p.inicio === p.em ? p.bruto : `${s.slice(p.inicio, p.em).replace(/\s+/g, ' ').trim()} ${p.bruto}`.trim() }));
 }
 /**
  * Astra r2 (r3): a quebra de linha continua separando as perguntas para a cobertura (cada linha é conferida sozinha), mas o
  * texto que vai para a equipe leva junto as linhas curtas (até 2 palavras) que vêm antes, na mesma frase ("Onde" + quebra
  * de linha + "tem outro wifi?" vai inteiro, sem perder o interrogativo). Linha com 3 palavras ou mais é pergunta própria.
  */
-function comLinhasAnteriores(texto: string, em: number, bruto: string) {
+function inicioComLinhasAnteriores(texto: string, em: number) {
   let inicio = em;
   for (;;) {
     const antes = texto.slice(0, inicio).replace(/[ \t]+$/, '');
@@ -1514,7 +1524,7 @@ function comLinhasAnteriores(texto: string, em: number, bruto: string) {
     if (!linha.trim() || limpo(linha).split(' ').filter(Boolean).length > 2) break;
     inicio = antes.length - 1 - linha.length;
   }
-  return inicio === em ? bruto : `${texto.slice(inicio, em).replace(/\s+/g, ' ').trim()} ${bruto}`.trim();
+  return inicio;
 }
 /**
  * Assuntos sabidamente sem fonte oficial: outros eventos ("fazem casamento?", "festa de 15 anos", "confraternização da
@@ -1532,12 +1542,29 @@ const SEM_FONTE_CONHECIDO = /\b(?:vai chover|chover|previsao do tempo|vai fazer 
  */
 // r3 (Astra r2): a frase declarada entra mesmo quando já há pergunta sem fonte, só ela (não a mensagem inteira), na ordem
 // da mensagem e sem repetir a frase que já tem uma pergunta na lista.
-function comSemFonteDeclarado(texto: string, catalogos: Catalogos, lista: Array<{ em: number; texto: string }>, faqsAceitas?: Array<string | null | undefined>) {
+// r4 (Astra r3): a frase é comparada com os trechos que já vão para a equipe ([em, fim) de cada pendência). Só a parte da
+// frase que nenhum trecho cobre é examinada ("Tem elevador" + quebra de linha + "preciso de manobrista.": a 1ª linha já
+// vai, "preciso de manobrista" entra também), com os espaços juntados e o wi-fi numa grafia só ("Preciso de wi\nfi.").
+function comSemFonteDeclarado(texto: string, catalogos: Catalogos, lista: Array<{ em: number; fim: number; texto: string }>, faqsAceitas?: Array<string | null | undefined>) {
   const casadas = faqsPorIgualdade(texto, catalogos.perguntas).filter((c) => !faqsAceitas || faqsAceitas.includes(c.id));
   const declaradas = perguntasParaFaq(texto)
-    .filter((x) => SEM_FONTE_CONHECIDO.test(semAcento(texto.slice(x.em, x.fim))) && !casadas.some((c) => c.em === x.em) && !lista.some((p) => p.em >= x.em && p.em < x.fim))
-    .map((x) => ({ em: x.em, texto: texto.slice(x.em, x.fim).replace(/\s+/g, ' ').trim().slice(0, 120) }));
+    .filter((x) => !casadas.some((c) => c.em === x.em))
+    .flatMap((x) => restos(x, lista))
+    .filter((r) => SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(r.em, r.fim))))
+    .map((r) => ({ em: r.em, texto: texto.slice(r.em, r.fim).replace(/\s+/g, ' ').trim().slice(0, 120) }));
   return [...lista, ...declaradas].sort((a, b) => a.em - b.em).map((p) => p.texto);
+}
+/** Partes do trecho [em, fim) fora de todos os intervalos da lista, na ordem. */
+function restos(trecho: { em: number; fim: number }, lista: Array<{ em: number; fim: number }>) {
+  const fora: Array<{ em: number; fim: number }> = [];
+  let em = trecho.em;
+  for (const p of [...lista].sort((a, b) => a.em - b.em)) {
+    if (p.fim <= em || p.em >= trecho.fim) continue;
+    if (p.em > em) fora.push({ em, fim: p.em });
+    em = Math.max(em, p.fim);
+  }
+  if (em < trecho.fim) fora.push({ em, fim: trecho.fim });
+  return fora;
 }
 /** Atributo pedido de um pacote ou unidade (horas, o que inclui, o que vem, capacidade, quanto, qual). */
 const ATRIBUTO_PERGUNTADO = /\b(horas?|dura\w*|inclui\w*|inclus\w*|incluid\w*|vem|vao|tem|cabe\w*|comporta\w*|serve\w*|quantos?|quantas?|qual|quais|como e|e de|e com|tamanho|metros?|andar|terreo)\b/;
@@ -1545,7 +1572,7 @@ const ATRIBUTO_PERGUNTADO = /\b(horas?|dura\w*|inclui\w*|inclus\w*|incluid\w*|ve
 function coberta(segmento: string, catalogos: Catalogos, mensagem = segmento) {
   // [fora-escopo] "fazem casamento?", "tem manobrista?": sem fonte. A pergunta igual a uma FAQ publicada já saiu antes
   // (perguntasSemFonte), pela mesma posição na mensagem que escolheu a FAQ.
-  if (SEM_FONTE_CONHECIDO.test(semAcento(segmento))) return false;
+  if (SEM_FONTE_CONHECIDO.test(paraAssunto(segmento))) return false;
   if (ITEM_DETALHE.test(semAcento(segmento))) return false; // [fora-escopo] "o kibe é frito ou assado?": o item está no buffet, o detalhe não
   const t = semAcento(segmento);
   const c = limpo(segmento);
@@ -1608,14 +1635,15 @@ function semFonteComPosicao(texto: string, catalogos: Catalogos, cobertas: strin
   const todas = faqsPorIgualdade(texto, catalogos.perguntas);
   const casadas = todas.filter((c) => !faqsAceitas || faqsAceitas.includes(c.id));
   // Pergunta igual a uma FAQ que ficou fora das intenções: é pergunta de verdade e não foi respondida; nenhuma cobertura
-  // genérica ("Tem TV?" tem só 2 palavras) a esconde.
+  // genérica ("Tem TV?" tem só 2 palavras) a esconde: entra pela própria posição (semDetector).
   const foraDoLimite = todas.filter((c) => !casadas.includes(c));
   const dentro = (p: { em: number }, lista: typeof todas) => lista.some((c) => p.em >= c.em && p.em < c.fim);
-  return perguntasDaMensagem(texto)
+  const detectadas = perguntasDaMensagem(texto)
     .filter((p) => !dentro(p, casadas))
     // O trecho do modelo cobre a pergunta só quando está DENTRO dela: um trecho que abrange a mensagem inteira não
     // "responde" a pergunta sem fonte que veio junto.
-    .filter((p) => dentro(p, foraDoLimite) || (!coberta(p.bruto, catalogos, texto) && !cobertas.some((c) => compacto(c).length >= 3 && compacto(p.bruto).includes(compacto(c)))))
+    // A pergunta igual a uma FAQ que ficou fora do limite entra pela posição da FAQ (semDetector, abaixo).
+    .filter((p) => !coberta(p.bruto, catalogos, texto) && !cobertas.some((c) => compacto(c).length >= 3 && compacto(p.bruto).includes(compacto(c))))
     // Rodada 32: o orçamento informado ("posso gastar até 5 mil", "meu limite é 6 mil") é informação, não pergunta sem
     // fonte — só sem proposta ou pedido de condição na mesma frase (aí é negociação).
     .filter((p) => { const f = comNumeros(semAcento(p.bruto)); return !(ORCAMENTO_INFORMADO.test(f) && !PROPOSTA_DE_DESCONTO.test(f.replace(ORCAMENTO_INFORMADO, ' '))); })
@@ -1623,7 +1651,20 @@ function semFonteComPosicao(texto: string, catalogos: Catalogos, cobertas: strin
     .filter((p) => !ENTRADA_CONVIDADOS.test(semAcento(p.bruto)))
     // Rodada 43: o link pedido de novo e "já ficou reservado?" têm resposta (o link público e o aviso de reserva).
     .filter((p) => !PEDE_LINK.test(semAcento(p.bruto)) && !PERGUNTA_RESERVA.test(semAcento(p.bruto)))
-    .map((p) => ({ em: p.em, texto: p.encaminhar.slice(0, 120) }));
+    .map((p) => ({ em: p.inicio, fim: p.fim, texto: p.encaminhar.slice(0, 120) }));
+  // r4 (Astra r3): a FAQ que ficou fora do limite entra pela própria posição, mesmo quando o detector de perguntas não a
+  // vê ("Palco externo." sem "?" igual à FAQ "Palco externo?").
+  const semDetector = foraDoLimite.map((c) => ({ em: c.em, fim: c.fim, texto: texto.slice(c.em, c.fim).replace(/\s+/g, ' ').trim().slice(0, 120) }));
+  // r4 (Astra r3): pendências que se cruzam viram uma só, a que começa primeiro (no empate, a mais longa). A contida (a
+  // linha curta juntada à pergunta seguinte, ou a FAQ fora do limite que o detector também viu) não é enviada de novo, e a
+  // FAQ quebrada numa linha longa que o detector não junta vai inteira: a frase da FAQ ([^.!?]+ atravessa linhas) começa
+  // junto ou antes da pergunta detectada e só termina antes dela pelo "?".
+  const unidas: Array<{ em: number; fim: number; texto: string }> = [];
+  for (const p of [...detectadas, ...semDetector].sort((a, b) => a.em - b.em || b.fim - a.fim)) {
+    const ultima = unidas[unidas.length - 1];
+    if (!ultima || p.em >= ultima.fim) unidas.push({ em: p.em, fim: p.fim, texto: p.texto });
+  }
+  return unidas;
 }
 
 /**
