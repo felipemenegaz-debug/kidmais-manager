@@ -1263,7 +1263,9 @@ const FUNCIONAIS = new Set(['por', 'que', 'porque', 'pq', 'pra', 'pro', 'para', 
   // r3: com o mínimo de 2 letras ("TV"), as funcionais curtas e abreviações também não são conteúdo.
   'q', 'ta', 'to', 'so', 'td', 'tds', 'mt', 'mto', 'pf', 'pfv', 'pls', 'aq', 'vo', 'ce', 'ces', 'nd', 'hj', 'agr',
   // r4 (Astra r3): abreviações de interrogativo ("Oq?" é "o que", como o INTERROGATIVO já reconhece).
-  'oq', 'oqe', 'ql', 'qls', 'qq']);
+  'oq', 'oqe', 'ql', 'qls', 'qq',
+  // r5 (Astra r4): pronome contraído não identifica assunto ("Qual delas?" não casa; "Qual delas tem elevador?" casa).
+  'dele', 'dela', 'deles', 'delas', 'nele', 'nela', 'neles', 'nelas']);
 /**
  * Correspondência da FAQ "só igualdade" (decisão de Felipe, 27/11/2026): a pergunta frequente só é escolhida quando a
  * pergunta inteira do cliente é IGUAL à cadastrada depois da normalização — caixa, acentos, pontuação e espaços (quebra de
@@ -1281,12 +1283,15 @@ const comGrafiaWifi = (t: string) => t.replace(/\s+/g, ' ').replace(/\bwi(?:[-�
 /** Texto sem acento, com espaços juntados e wi-fi numa grafia só, para procurar assunto sem fonte conhecido. */
 const paraAssunto = (t: string) => comGrafiaWifi(semAcento(t));
 const normalizarPergunta = (t: string) => {
-  const comPalavras = SIMBOLOS_DE_CONDICAO.reduce((s, [de, para]) => s.replace(de, para), String(t ?? '').normalize('NFD'));
+  const comPalavras = SIMBOLOS_DE_CONDICAO.reduce((s, [de, para]) => s.replace(de, para), String(t ?? '').normalize('NFD'))
+    // r5 (Astra r4): o símbolo de moeda fica na chave, separado ("em €" ≠ "em £"; "R$50" = "R$ 50").
+    .replace(/\p{Sc}/gu, (m) => ` ${m} `);
   // Astra r3 (r4): letras e números de qualquer alfabeto ficam na chave ("salão α" ≠ "salão β"); só pontuação vira espaço.
-  return comGrafiaWifi(semAcento(comPalavras)).replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return comGrafiaWifi(semAcento(comPalavras)).replace(/[^\p{L}\p{N}\p{Sc} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 };
 /** A pergunta só vale com alguma palavra de conteúdo ("Tem?", "Por que?", "Quantos?" nunca casam; "Tem TV?" casa). */
-const comConteudo = (t: string) => t.split(' ').some((p) => (p.length >= 2 || /\d/.test(p)) && !GENERICAS.has(p) && !FUNCIONAIS.has(p));
+// r5 (Astra r4): letras contadas por ponto de código ("𐐀" é uma letra) e dígito decimal de qualquer sistema ("٨").
+const comConteudo = (t: string) => t.split(' ').some((p) => ([...p].length >= 2 || /\p{Nd}/u.test(p)) && !GENERICAS.has(p) && !FUNCIONAIS.has(p));
 /** Perguntas da mensagem, separadas por ".", "!" e "?" (a quebra de linha não separa), com a posição no texto original. */
 const perguntasParaFaq = (texto: string) => [...String(texto ?? '').matchAll(/[^.!?]+/g)]
   .map((m) => ({ em: m.index ?? 0, fim: (m.index ?? 0) + m[0].length, normal: normalizarPergunta(m[0]) }))
@@ -1547,12 +1552,30 @@ const SEM_FONTE_CONHECIDO = /\b(?:vai chover|chover|previsao do tempo|vai fazer 
 // vai, "preciso de manobrista" entra também), com os espaços juntados e o wi-fi numa grafia só ("Preciso de wi\nfi.").
 function comSemFonteDeclarado(texto: string, catalogos: Catalogos, lista: Array<{ em: number; fim: number; texto: string }>, faqsAceitas?: Array<string | null | undefined>) {
   const casadas = faqsPorIgualdade(texto, catalogos.perguntas).filter((c) => !faqsAceitas || faqsAceitas.includes(c.id));
-  const declaradas = perguntasParaFaq(texto)
-    .filter((x) => !casadas.some((c) => c.em === x.em))
-    .flatMap((x) => restos(x, lista))
+  const frases = perguntasParaFaq(texto).filter((x) => !casadas.some((c) => c.em === x.em));
+  // r5 (Astra r4): o assunto conhecido é procurado na frase inteira antes de subtrair as pendências. Se ele atravessa o fim
+  // de uma pendência ("Quero saber se tem wi" + quebra de linha + "fi."), a pendência é estendida até o fim da palavra, uma vez.
+  const pendencias = lista.map((p) => estenderAssuntoCortado(texto, p, frases));
+  const declaradas = frases
+    .flatMap((x) => restos(x, pendencias))
     .filter((r) => SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(r.em, r.fim))))
     .map((r) => ({ em: r.em, texto: texto.slice(r.em, r.fim).replace(/\s+/g, ' ').trim().slice(0, 120) }));
-  return [...lista, ...declaradas].sort((a, b) => a.em - b.em).map((p) => p.texto);
+  return [...pendencias, ...declaradas].sort((a, b) => a.em - b.em).map((p) => p.texto);
+}
+/** A pendência termina no meio de um assunto sem fonte da mesma frase? Estende até o fim da palavra que o completa. */
+function estenderAssuntoCortado(texto: string, p: { em: number; fim: number; texto: string }, frases: Array<{ em: number; fim: number }>) {
+  const frase = frases.find((x) => x.em < p.fim && p.fim < x.fim);
+  if (!frase || SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(p.em, p.fim)))) return p;
+  for (let k = p.fim + 1; k <= frase.fim; k++) {
+    if (!SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(p.em, k)))) continue;
+    // O assunto inteiro depois da pendência não a atravessa: fica para a parte que sobra (restos).
+    if (SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(p.fim, k)))) return p;
+    let fim = k;
+    while (fim < frase.fim && /[\p{L}\p{N}]/u.test(texto[fim])) fim++;
+    if (!SEM_FONTE_CONHECIDO.test(paraAssunto(texto.slice(p.em, fim)))) return p;
+    return { em: p.em, fim, texto: `${p.texto} ${texto.slice(p.fim, fim).replace(/\s+/g, ' ').trim()}`.trim() };
+  }
+  return p;
 }
 /** Partes do trecho [em, fim) fora de todos os intervalos da lista, na ordem. */
 function restos(trecho: { em: number; fim: number }, lista: Array<{ em: number; fim: number }>) {
@@ -1636,7 +1659,9 @@ function semFonteComPosicao(texto: string, catalogos: Catalogos, cobertas: strin
   const casadas = todas.filter((c) => !faqsAceitas || faqsAceitas.includes(c.id));
   // Pergunta igual a uma FAQ que ficou fora das intenções: é pergunta de verdade e não foi respondida; nenhuma cobertura
   // genérica ("Tem TV?" tem só 2 palavras) a esconde: entra pela própria posição (semDetector).
-  const foraDoLimite = todas.filter((c) => !casadas.includes(c));
+  // r5 (Astra r4): pela posição da frase — se algum dos IDs que casaram nela foi aceito ("Tem TV?" e "Tem tv!" cadastradas),
+  // a frase já tem resposta e não volta como pendência.
+  const foraDoLimite = todas.filter((c) => !casadas.includes(c) && !casadas.some((a) => a.em === c.em));
   const dentro = (p: { em: number }, lista: typeof todas) => lista.some((c) => p.em >= c.em && p.em < c.fim);
   const detectadas = perguntasDaMensagem(texto)
     .filter((p) => !dentro(p, casadas))
@@ -1651,7 +1676,7 @@ function semFonteComPosicao(texto: string, catalogos: Catalogos, cobertas: strin
     .filter((p) => !ENTRADA_CONVIDADOS.test(semAcento(p.bruto)))
     // Rodada 43: o link pedido de novo e "já ficou reservado?" têm resposta (o link público e o aviso de reserva).
     .filter((p) => !PEDE_LINK.test(semAcento(p.bruto)) && !PERGUNTA_RESERVA.test(semAcento(p.bruto)))
-    .map((p) => ({ em: p.inicio, fim: p.fim, texto: p.encaminhar.slice(0, 120) }));
+    .map((p) => encaminhavel(texto, p));
   // r4 (Astra r3): a FAQ que ficou fora do limite entra pela própria posição, mesmo quando o detector de perguntas não a
   // vê ("Palco externo." sem "?" igual à FAQ "Palco externo?").
   const semDetector = foraDoLimite.map((c) => ({ em: c.em, fim: c.fim, texto: texto.slice(c.em, c.fim).replace(/\s+/g, ' ').trim().slice(0, 120) }));
@@ -1659,12 +1684,34 @@ function semFonteComPosicao(texto: string, catalogos: Catalogos, cobertas: strin
   // linha curta juntada à pergunta seguinte, ou a FAQ fora do limite que o detector também viu) não é enviada de novo, e a
   // FAQ quebrada numa linha longa que o detector não junta vai inteira: a frase da FAQ ([^.!?]+ atravessa linhas) começa
   // junto ou antes da pergunta detectada e só termina antes dela pelo "?".
+  // r5 (Astra r4): a pendência só é descartada quando o conteúdo dela já vai inteiro na anterior. Se só uma parte cai
+  // dentro (a quebra de linha depois de "Tem manobrista?" é o 1º caractere de "Palco externo."), vai a parte de fora,
+  // aparada, quando ela tem letra ou número; a contida inteira não sobra nada e não é enviada.
   const unidas: Array<{ em: number; fim: number; texto: string }> = [];
   for (const p of [...detectadas, ...semDetector].sort((a, b) => a.em - b.em || b.fim - a.fim)) {
     const ultima = unidas[unidas.length - 1];
-    if (!ultima || p.em >= ultima.fim) unidas.push({ em: p.em, fim: p.fim, texto: p.texto });
+    if (!ultima || p.em >= ultima.fim) { unidas.push({ em: p.em, fim: p.fim, texto: p.texto }); continue; }
+    const fora = texto.slice(ultima.fim, p.fim).replace(/\s+/g, ' ').trim();
+    if (/[\p{L}\p{N}]/u.test(fora)) unidas.push({ em: ultima.fim, fim: p.fim, texto: fora.slice(0, 120) });
   }
   return unidas;
+}
+/**
+ * r5 (Astra r4): texto da pendência com no máximo 120 caracteres sem perder a pergunta: a linha que a originou vem
+ * primeiro, e as linhas curtas anteriores entram da mais próxima para a mais distante enquanto couberem. O intervalo
+ * devolvido começa na primeira linha que de fato foi junto.
+ */
+function encaminhavel(texto: string, p: { inicio: number; em: number; fim: number; bruto: string }) {
+  const limpa = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const pergunta = limpa(p.bruto);
+  let inicio = p.em;
+  for (let k = p.em - 1; k >= p.inicio; k--) {
+    if (k !== p.inicio && texto[k - 1] !== '\n') continue;
+    if (`${limpa(texto.slice(k, p.em))} ${pergunta}`.length > 120) break;
+    inicio = k;
+  }
+  const prefixo = limpa(texto.slice(inicio, p.em));
+  return { em: inicio, fim: p.fim, texto: (prefixo ? `${prefixo} ${pergunta}` : pergunta).slice(0, 120) };
 }
 
 /**

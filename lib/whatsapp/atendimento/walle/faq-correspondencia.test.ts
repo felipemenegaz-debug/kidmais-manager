@@ -265,3 +265,63 @@ test('FAQ igualdade r4 (Astra r3 #7): a linha juntada à pergunta seguinte não 
   // Linha longa é pergunta própria: as duas seguem separadas.
   assert.deepEqual(semFonteFinal(base, 'Vocês têm wifi aí\ntem elevador?'), ['Vocês têm wifi aí', 'tem elevador']);
 });
+
+test('FAQ igualdade r5 (Astra r4 #1): a quebra de linha entre duas pendências não descarta a segunda', () => {
+  const cinco = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Palco externo?', 'Sim.']);
+  assert.deepEqual(semFonteFinal(cinco, 'Tem wifi? Tem som? Tem DJ? Tem TV? Tem manobrista?\nPalco externo.'), ['Tem manobrista', 'Palco externo']);
+  assert.deepEqual(semFonteFinal(cinco, 'Tem wifi? Tem som? Tem DJ? Tem TV? Tem manobrista?\n\nPalco externo?'), ['Tem manobrista', 'Palco externo']);
+});
+
+test('FAQ igualdade r5 (Astra r4 #2): FAQ duplicada com outro ID não volta como pendência quando a frase foi respondida', () => {
+  const dup = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Tem tv!', 'Sim.']);
+  const e = entenderPorRegras('Tem wifi? Tem som? Tem DJ? Tem TV?', dup);
+  assert.deepEqual(e.intencoes.filter((i) => i.perguntaId).map((i) => i.perguntaId), ['faq0', 'faq1', 'faq2', 'faq3']);
+  assert.deepEqual(e.semFonte, []);
+  // Controle: sem a duplicata, a quinta pergunta fora do limite continua indo para a equipe.
+  const cinco = comFaqs(['Tem wifi?', 'Sim.'], ['Tem som?', 'Sim.'], ['Tem DJ?', 'Sim.'], ['Tem TV?', 'Sim.'], ['Palco externo?', 'Sim.']);
+  assert.deepEqual(semFonteFinal(cinco, 'Tem wifi? Tem som? Tem DJ? Tem TV? Palco externo?'), ['Palco externo']);
+});
+
+test('FAQ igualdade r5 (Astra r4 #3): símbolo de moeda conta na igualdade', () => {
+  const euro = comFaq('Aceitam pagamento em €?', 'Sim.');
+  casaInteira(euro, 'Aceitam pagamento em €?');
+  casaInteira(euro, 'aceitam pagamento em  € ?');
+  assert.deepEqual(ids(euro, 'Aceitam pagamento em £?'), []);
+  assert.deepEqual(ids(euro, 'Aceitam pagamento em?'), []);
+  assert.deepEqual(ids(comFaq('Aceitam US$?', 'Sim.'), 'Aceitam R$?'), []);
+  casaInteira(comFaq('A entrada é R$50?', 'Sim.'), 'A entrada é R$ 50?');
+});
+
+test('FAQ igualdade r5 (Astra r4 #4): assunto que atravessa o fim da linha encaminhada vai inteiro', () => {
+  assert.deepEqual(semFonteFinal(base, 'Quero saber se tem wi\nfi.'), ['Quero saber se tem wi fi']);
+  assert.deepEqual(semFonteFinal(base, 'Quero saber se tem wi\nfi pra 30 pessoas.'), ['Quero saber se tem wi fi']);
+  // O assunto que vem inteiro depois da linha não a atravessa: fica como parte própria da frase (regra da r4).
+  assert.deepEqual(semFonteFinal(base, 'Quero saber se tem\nmanobrista.'), ['Quero saber se tem', 'manobrista']);
+  // A palavra tem de terminar ali: "wi" + "fixo" não é wi-fi e a pendência fica como estava.
+  assert.deepEqual(semFonteFinal(base, 'Quero saber se tem wi\nfixo.'), ['Quero saber se tem wi']);
+  // Controle: a linha encaminhada não muda quando o assunto vem inteiro depois dela.
+  assert.deepEqual(semFonteFinal(base, 'Tem elevador\npreciso de manobrista.'), ['Tem elevador', 'preciso de manobrista']);
+});
+
+test('FAQ igualdade r5 (Astra r4 #5): o corte em 120 caracteres nunca come a pergunta', () => {
+  const texto = `${Array.from({ length: 13 }, () => 'boa tarde').join('\n')}\ntem manobrista?`;
+  const lista = semFonteFinal(base, texto);
+  assert.equal(lista.length, 1);
+  // A pergunta vem inteira e, antes dela, só linhas inteiras (as 10 mais próximas cabem em 120 caracteres).
+  assert.deepEqual(lista, [`${Array.from({ length: 10 }, () => 'boa tarde').join(' ')} tem manobrista`]);
+  // Controle: com poucas linhas curtas, todas vão junto.
+  assert.deepEqual(semFonteFinal(base, 'Onde\ntem outro wifi?'), ['Onde tem outro wifi']);
+});
+
+test('FAQ igualdade r5 (Astra r4 #6): pronome contraído não é conteúdo', () => {
+  assert.deepEqual(ids(comFaq('Qual delas?', 'Sim.'), 'Qual delas?'), []);
+  for (const sem of ['Qual dele?', 'Qual dela?', 'Qual deles?', 'Tem nela?']) assert.deepEqual(ids(comFaq(sem, 'Sim.'), sem), [], sem);
+  casaInteira(comFaq('Qual delas tem elevador?', 'Sim.'), 'Qual delas tem elevador?');
+});
+
+test('FAQ igualdade r5 (Astra r4 #7): conteúdo contado por ponto de código e dígito de qualquer sistema', () => {
+  assert.deepEqual(ids(comFaq('Tem 𐐀?', 'Sim.'), 'Tem 𐐀?'), []);
+  casaInteira(comFaq('Até as ٨?', 'Sim.'), 'Até as ٨?');
+  casaInteira(comFaq('Até as 8?', 'Sim.'), 'Até as 8?');
+  assert.deepEqual(ids(comFaq('Até as 8?', 'Sim.'), 'Até as ٨?'), []);
+});
