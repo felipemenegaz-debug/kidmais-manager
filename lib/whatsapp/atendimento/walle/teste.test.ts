@@ -14,7 +14,7 @@ const ESCRITA = /\b(insert|update|delete|merge|upsert|truncate|copy|alter|create
 const config = { ativo: false, nome: 'Buffet', perguntas: [{ id: 'faq_1', pergunta: 'Pode levar bolo?', resposta: 'Pode sim.' }], limites: { respostasPor24h: 20 } };
 const entrada = { empresa: 'e1', ambiente: 'staging', contato: '', texto: 'quanto custa?', historico: [], contexto: {}, config, hoje: '2026-10-09', agora: '2026-10-09T12:00:00.000Z' } as never;
 
-type OpcoesPorta = { fontesQueEscrevem?: boolean; soRegras?: boolean; direito?: (ex: { query: (q: string) => Promise<unknown> }, empresa: string) => Promise<boolean>; prontas?: { id: string; titulo: string }[] };
+type OpcoesPorta = { fontesQueEscrevem?: boolean; soRegras?: boolean; direito?: (ex: { query: (q: string) => Promise<unknown> }, empresa: string) => Promise<boolean>; prontas?: { id: string; titulo: string }[]; pacotes?: { codigo: string; nome: string }[] };
 function carregarPorta(registro: { sql: string[]; transacoes: string[]; proibidas: string[]; alvo?: { linkContratoProprio: () => Promise<string | null> } }, op: OpcoesPorta = {}) {
   const fontesQueEscrevem = !!op.fontesQueEscrevem;
   const proibida = (nome: string) => async () => { registro.proibidas.push(nome); throw new Error(`${nome} proibido no teste`); };
@@ -42,7 +42,7 @@ function carregarPorta(registro: { sql: string[]; transacoes: string[]; proibida
     './contexto.ts': { lerContexto: (c: unknown) => (c ?? {}) },
     './entendimento.ts': { ESQUEMA_JSON_MODELO: {}, esquemaModelo: { parse: (v: unknown) => v }, entenderPorRegras: () => ({ sinais: {} }), revalidarEntendimento: () => ({ sinais: {} }), juntarSinais: (a: unknown) => a },
     './fontes-postgres.ts': {
-      catalogosWallE: async (ex: { query: (q: string) => Promise<unknown> }) => { await ex.query('SELECT catalogos'); return {}; },
+      catalogosWallE: async (ex: { query: (q: string) => Promise<unknown> }) => { await ex.query('SELECT catalogos'); return { pacotes: op.pacotes ?? [] }; },
       fontesPostgres: (ex: { query: (q: string) => Promise<unknown> }, alvo: { linkContratoProprio: () => Promise<string | null> }) => { registro.alvo = alvo; return { async pacotes() { await ex.query('SELECT pacotes'); if (fontesQueEscrevem) await ex.query('INSERT INTO whatsapp_mensagens VALUES (1)'); return []; }, async prontasAutorizadas() { await ex.query('SELECT prontas'); return op.prontas ?? []; } }; },
     },
     './link-disponibilidade.ts': { ambienteDoLink: () => 'staging', linkDisponibilidadeDaEmpresa: async (_e: string, _a: string, ex: () => { query: (q: string) => Promise<unknown> }) => { await ex().query('SELECT link'); return { ok: false }; } },
@@ -185,6 +185,20 @@ test('porta sem efeito: devolve o título de cada pronta lida, inclusive texto e
   assert.deepEqual(r.titulosProntas, { t1: 'Política de bolo', t2: 'Horário de visita' });
 });
 
+test('porta sem efeito: devolve o nome de cada pacote vigente por código (conferência em staging)', async () => {
+  const pacotes = [{ codigo: 'POCKET', nome: 'Festa Pocket' }, { codigo: 'MASTER', nome: 'Master Kids' }];
+  const r = await carregarPorta({ sql: [], transacoes: [], proibidas: [] }, { pacotes }).criarPortaWallE(null, { semEfeito: true }).responder(entrada);
+  assert.deepEqual(r.nomesPacotes, { POCKET: 'Festa Pocket', MASTER: 'Master Kids' });
+});
+
+test('resultadoDoTeste: fontes de pacote mostram o nome cadastrado; sem o nome, o código (conferência em staging)', () => {
+  const { resultadoDoTeste } = carregarTeste([], { responder: async () => null });
+  const r = resultadoDoTeste({ contexto: {}, passagem: null, nomesPacotes: { POCKET: 'Festa Pocket' }, saidas: [
+    { texto: 'Valor', anexo: null, fontes: [{ tipo: 'PACOTE', codigo: 'POCKET', id: 'x' }, { tipo: 'CATALOGO_BUFFET', pacote: 'POCKET' }, { tipo: 'ADICIONAL', id: 'a1', modalidade: 'FIXO', pacote: 'POCKET' }, { tipo: 'PACOTE', codigo: 'SUMIU', id: 'y' }] },
+  ] } as never, config);
+  assert.deepEqual(r.respostas[0].fontes, ['Pacote Festa Pocket', 'Buffet do pacote Festa Pocket', 'Adicional do pacote Festa Pocket', 'Pacote SUMIU']);
+});
+
 test('tela: testa pelo POST "testar", mostra desfecho, respostas, fontes e quem entendeu; nada é guardado além da tela', async () => {
   const pedidos: { url: string; corpo: unknown }[] = [];
   let resposta: Record<string, unknown> = { desfecho: 'RESPONDE', entendidoPor: 'MODELO', motivos: [], mensagem: 'Pode levar bolo?', respostas: [{ texto: 'Pode sim.', anexo: null, fontes: ['Resposta aprovada: “Pode levar bolo?”'] }] };
@@ -216,6 +230,13 @@ test('tela: testa pelo POST "testar", mostra desfecho, respostas, fontes e quem 
   (elementos(tela.render()).find((e) => e.type === 'form')!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
   await tique(); await tique();
   assert.match(texto(tela.render()), /reclamação, a conversa iria para a equipe/);
+  // Entendida pelas regras: a frase não afirma "sem modelo" (com resposta do modelo descartada, a chamada ocorreu; Astra P3).
+  resposta = { desfecho: 'RESPONDE', entendidoPor: 'REGRAS', motivos: [], mensagem: 'oi', respostas: [{ texto: 'Olá!', anexo: null, fontes: [] }] };
+  (elementos(tela.render()).find((e) => e.type === 'form')!.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+  await tique(); await tique();
+  const tr = texto(tela.render());
+  assert.match(tr, /Mensagem entendida pelas regras locais./);
+  assert.doesNotMatch(tr, /sem modelo/);
 });
 
 test('composição: a caixa usa a porta da fila em modo sem efeito, e a rota "testar" passa exatamente essa porta', async () => {

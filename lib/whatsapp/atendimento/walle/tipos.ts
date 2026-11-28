@@ -226,4 +226,7 @@ export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passage
   /** Fatia 10a: quem entendeu a mensagem (o modelo revalidado, ou as regras). Lido só pela caixa "Testar o Wall-e". */
   entendidoPor?: 'MODELO' | 'REGRAS';
   /** Fatia 10a (Astra r1, P2-4): título de cada pronta lida, por id. Só no modo sem efeito, para rotular a fonte na tela. */
-  titulosProntas?: Record<string, string> };
+  titulosProntas?: Record<string, string>;
+  /** Fatia 10a (conferência em staging): nome de cada pacote vigente, por código. Só no modo sem efeito, para a tela
+   * rotular a fonte pelo nome que o dono cadastrou (não pelo código interno). */
+  nomesPacotes?: Record<string, string> };

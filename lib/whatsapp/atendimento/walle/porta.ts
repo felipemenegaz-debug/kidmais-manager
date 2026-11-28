@@ -128,6 +128,6 @@ export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais
       } } : fontes;
       return resolverWallE({ texto: e.texto, entendimento: entendido, contexto, config: e.config, catalogos, agora: e.agora }, lidas);
     });
-    return { ...resultado, entendidoPor, ...(opcoes.semEfeito ? { titulosProntas } : {}) };
+    return { ...resultado, entendidoPor, ...(opcoes.semEfeito ? { titulosProntas, nomesPacotes: Object.fromEntries(catalogos.pacotes.map((p) => [p.codigo, p.nome])) } : {}) };
   } };
 }
