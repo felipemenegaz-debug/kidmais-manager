@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { entradaGupshup, nomePerfilSeguro, situacaoCadastro, NOME_PERFIL_MAX } from './core.ts';
-import { formatarTelefone, identificar, ROTULO_PERFIL } from './identificacao.ts';
+import { formatarTelefone, identificar, linkWhatsapp, ROTULO_PERFIL } from './identificacao.ts';
 
 // Identificação do contato na tela de Atendimento: número completo, nome CADASTRADO e nome de PERFIL (não verificado).
 const evento = (sender?: unknown) => ({ app: 'KidmaisManager', version: 2, type: 'message', timestamp: 1, payload: { id: 'sintetico', source: '5561900000101', type: 'text', payload: { text: 'Olá' }, ...(sender === undefined ? {} : { sender }) } });
@@ -55,4 +55,14 @@ test('identificação: nome cadastrado tem prioridade; perfil sempre rotulado co
   assert.equal(semNada.titulo, '+55 (61) 90000-0101'); assert.equal(semNada.origemTitulo, 'NUMERO');
   assert.equal(semNada.perfil, 'Não informado pelo WhatsApp');
   assert.equal(semNada.cadastro, 'Nenhum cliente cadastrado com este número.');
+});
+
+test('Abrir no WhatsApp: link wa.me só com os dígitos do número, sem texto pronto; número inválido não gera link', () => {
+  assert.equal(linkWhatsapp('5561986027048'), 'https://wa.me/5561986027048');
+  assert.equal(linkWhatsapp('+55 (61) 8602-7048'), 'https://wa.me/556186027048', 'número antigo de 8 dígitos vai como o WhatsApp entregou');
+  assert.equal(linkWhatsapp('14155550123'), 'https://wa.me/14155550123', 'outros países');
+  assert.equal(linkWhatsapp(''), null);
+  assert.equal(linkWhatsapp('123'), null);
+  assert.equal(linkWhatsapp('1234567890123456'), null, 'acima de 15 dígitos (E.164)');
+  assert.ok(!linkWhatsapp('5561986027048')!.includes('?'), 'sem ?text=: nada é preenchido nem enviado');
 });

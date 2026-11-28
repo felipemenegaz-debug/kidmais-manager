@@ -23,7 +23,17 @@ export function formatarTelefone(contato: string) {
   return d ? `+${d}` : '';
 }
 
-export const ROTULO_PERFIL = 'nome no WhatsApp, não verificado';
+/**
+ * Link para abrir esta conversa no WhatsApp (app no celular, WhatsApp Desktop ou Web), sem texto pronto:
+ * nada é enviado pelo sistema. Usa o número exatamente como o WhatsApp entregou (DDI + DDD + número, só dígitos).
+ * Número fora de 10 a 15 dígitos (E.164) não gera link.
+ */
+export function linkWhatsapp(contato: string) {
+  const d = contato.replace(/\D/g, '');
+  return d.length >= 10 && d.length <= 15 ? `https://wa.me/${d}` : null;
+}
+
+export const ROTULO_PERFIL ='nome no WhatsApp, não verificado';
 
 export function identificar(c: { contato: string; nome_perfil: string | null; cadastro: CadastroContato }): Identificacao {
   const telefone = formatarTelefone(c.contato);

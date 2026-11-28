@@ -8,7 +8,7 @@ import type { ResumoConversa } from '@/lib/whatsapp/atendimento/walle/resumo';
 import styles from './atendimento.module.css';
 import { MensagensProntas, type MidiaPronta } from './MensagensProntas';
 import { resumoEncerramento } from '@/lib/whatsapp/atendimento/encerramento';
-import { identificar } from '@/lib/whatsapp/atendimento/identificacao';
+import { identificar, linkWhatsapp } from '@/lib/whatsapp/atendimento/identificacao';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
 
 type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; conversaId?: string | null; resumo: ResumoConversa | null } };
@@ -189,7 +189,7 @@ export default function AtendimentoWhatsapp() {
               <h2 ref={tituloConversa} tabIndex={-1}>{id.titulo}</h2>
               <p className={styles.subtitulo}><span>{id.telefone}</span><span className={styles.selo} data-estado={conversa.estado}>{rotuloEstado(conversa, dados.usuarioId)}</span></p>
             </>; })()}
-            <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||conversa.estado==='ENCERRADA'||conversa.estado==='IA'} onClick={()=>void agir('retomar')}>Devolver ao Wall-e</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><button type="button" aria-expanded={resumoAberto} aria-controls="resumo-conversa" onClick={()=>setResumoAberto(v=>!v)}>{resumoAberto ? 'Ocultar resumo' : 'Resumo'}</button></div>
+            <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||conversa.estado==='ENCERRADA'||conversa.estado==='IA'} onClick={()=>void agir('retomar')}>Devolver ao Wall-e</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><button type="button" aria-expanded={resumoAberto} aria-controls="resumo-conversa" onClick={()=>setResumoAberto(v=>!v)}>{resumoAberto ? 'Ocultar resumo' : 'Resumo'}</button>{(() => { const link = linkWhatsapp(conversa.contato); return link && <a className={styles.abrirWhatsapp} href={link} target="_blank" rel="noopener noreferrer" title="Abre esta conversa no WhatsApp do aparelho. Confira se é o WhatsApp do buffet.">Abrir no WhatsApp<span className={styles.oculto}> (abre em nova aba)</span></a>; })()}</div>
             {motivoRetomar && <p className={styles.nota}>{motivoRetomar}</p>}
             {conversa.nao_contatar && <p role="status">Este contato pediu para não receber mensagens. Novos envios estão bloqueados.</p>}
           </div>
