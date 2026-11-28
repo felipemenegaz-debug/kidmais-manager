@@ -49,7 +49,7 @@ export default function TestarWallE() {
         {r.fontes.length > 0 && <p className={styles.nota}>Fonte: {r.fontes.join(' · ')}</p>}
       </li>)}</ol>}
       {resultado.motivos.length > 0 && <p className={styles.nota}>Motivo da passagem: {resultado.motivos.join('; ')}</p>}
-      {resultado.entendidoPor && <p className={styles.nota}>{resultado.entendidoPor === 'MODELO' ? 'Mensagem entendida pelo modelo de IA (conta no limite de IA da empresa) e conferida pelas regras.' : 'Mensagem entendida pelas regras locais, sem modelo de IA.'}</p>}
+      {resultado.entendidoPor && <p className={styles.nota}>{resultado.entendidoPor === 'MODELO' ? 'Mensagem entendida pelo modelo de IA (conta no limite de IA da empresa) e conferida pelas regras.' : 'Mensagem entendida pelas regras locais.'}</p>}
     </div>}
   </section>;
 }

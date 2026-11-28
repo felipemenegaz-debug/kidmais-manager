@@ -29,28 +29,29 @@ const CONFIG_PADRAO: ConfiguracaoAtendimento = { ativo: false, nome: 'Kidmais', 
 
 const dataBr = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso;
 /** De onde veio cada parte, em linguagem da tela (sem ids internos). */
-export function rotuloFonte(f: Fonte, config: ConfiguracaoAtendimento, titulos: Map<string, string>): string {
+export function rotuloFonte(f: Fonte, config: ConfiguracaoAtendimento, titulos: Map<string, string>, pacotes: Map<string, string> = new Map()): string {
+  const pacote = (codigo: string) => pacotes.get(codigo) ?? codigo;
   switch (f.tipo) {
     case 'PRONTA': return `Biblioteca: ${titulos.get(f.id) ?? 'material publicado'}`;
     case 'AGENDA': return `Agenda de ${dataBr(f.data)}`;
-    case 'PACOTE': return `Pacote ${f.codigo}`;
+    case 'PACOTE': return `Pacote ${pacote(f.codigo)}`;
     case 'TABELA_PRECO': return `Tabela de preços ${f.codigo}`;
     case 'CONTRATO_MODELO': return `Modelo de contrato, cláusula ${f.clausula}`;
-    case 'CATALOGO_BUFFET': return `Buffet do pacote ${f.pacote}`;
+    case 'CATALOGO_BUFFET': return `Buffet do pacote ${pacote(f.pacote)}`;
     case 'CONFIGURACAO': { const p = config.perguntas.find((x) => x.id === f.perguntaId); return p ? `Resposta aprovada: “${p.pergunta}”` : 'Resposta aprovada'; }
     case 'PERIODOS_AGENDA': return 'Horários cadastrados na agenda';
     case 'LINK_CONTRATO': return 'Link protegido do contrato';
     case 'LINK_DISPONIBILIDADE': return 'Link público de disponibilidade';
-    case 'ADICIONAL': return `Adicional do pacote ${f.pacote}`;
+    case 'ADICIONAL': return `Adicional do pacote ${pacote(f.pacote)}`;
     case 'PRECO_ADICIONAL': return 'Preço do adicional na tabela';
   }
 }
 
 /** Uma linha por fonte distinta: prontas pela identidade (id e versão), as demais pelo rótulo (mesma agenda, mesmo pacote). */
-function rotulosSemRepetir(fontes: Fonte[], config: ConfiguracaoAtendimento, titulos: Map<string, string>): string[] {
+function rotulosSemRepetir(fontes: Fonte[], config: ConfiguracaoAtendimento, titulos: Map<string, string>, pacotes: Map<string, string>): string[] {
   const vistos = new Map<string, string>();
   for (const f of fontes) {
-    const rotulo = rotuloFonte(f, config, titulos);
+    const rotulo = rotuloFonte(f, config, titulos, pacotes);
     const chave = f.tipo === 'PRONTA' ? `PRONTA ${f.id} ${f.versao}` : `ROTULO ${rotulo}`;
     if (!vistos.has(chave)) vistos.set(chave, rotulo);
   }
@@ -67,11 +68,13 @@ export function resultadoDoTeste(r: ResultadoWallE, config: ConfiguracaoAtendime
   // Título de cada pronta lida pela porta (texto e link vão no corpo, sem anexo) e, por garantia, o dos anexos.
   const titulos = new Map(Object.entries(r.titulosProntas ?? {}));
   for (const s of r.saidas) if (s.anexo && !titulos.has(s.anexo.prontaId)) titulos.set(s.anexo.prontaId, s.anexo.titulo);
+  // Nome cadastrado de cada pacote (a porta devolve no modo sem efeito); sem ele, o código.
+  const pacotes = new Map(Object.entries(r.nomesPacotes ?? {}));
   // Como o worker grava: com anexo, o texto da mensagem é a legenda.
   const respostas = r.saidas.slice(0, 10).map((s) => ({
     texto: s.anexo ? s.anexo.legenda : s.texto,
     anexo: s.anexo ? { titulo: s.anexo.titulo, tipo: s.anexo.tipo } : null,
-    fontes: rotulosSemRepetir(s.fontes, config, titulos),
+    fontes: rotulosSemRepetir(s.fontes, config, titulos, pacotes),
   }));
   return { desfecho: r.passagem ? 'RESPONDE_E_PASSA' : 'RESPONDE', entendidoPor, respostas, motivos };
 }
