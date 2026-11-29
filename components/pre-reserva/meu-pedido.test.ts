@@ -198,7 +198,7 @@ function carregarPagina(empresa: string | null, headers: () => Headers, env: Amb
     "@/lib/comercial/regras-pagamento": { REGRAS_LEGADAS: {} },
     "@/lib/db/postgres": { db: () => ({}) },
     "@/lib/perfil/nome-publico": { nomePublicoDaEmpresa: async () => "Buffet de teste" },
-    "../empresa-publica": { logoDoAssistente: async () => null },
+    "../empresa-publica": { codigoDaEmpresaLegada: async () => null, logoDoAssistente: async () => null },
   });
   return () => pagina.render("default", { params: Promise.resolve({ empresa }) }) as Promise<unknown>;
 }

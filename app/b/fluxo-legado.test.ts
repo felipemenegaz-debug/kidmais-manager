@@ -43,6 +43,9 @@ function carregar(rota: string, status = "ATIVA") {
     },
     "components/saloes/ConhecaSaloes": "ConhecaSaloes",
     "pagina-buffet.module.css": {},
+    "next/headers": { headers: async () => new Headers() },
+    "components/pre-reserva/MeuPedido": "MeuPedido",
+    "components/pre-reserva/origem-meu-pedido": { destinoMeuPedido: () => ({ tipo: "PASSAR" }) },
     "lib/db/postgres": { db: () => ({}) },
     "lib/comercial/empresa-publica-legada": {
       modoEmpresaPublicaLegada: (codigo: string) => modoEmpresaPublicaLegada(codigo, {
@@ -50,14 +53,14 @@ function carregar(rota: string, status = "ATIVA") {
       }, async () => ({ id: ID, status })),
     },
     "lib/comercial/cotacao-publica": {
-      escopoCotacaoPublica: (_db: unknown, codigo: string) => {
+      escopoCotacaoPublica: async (_db: unknown, codigo: string) => {
         consultasNormais.push(codigo);
         return { empresaId: ID };
       },
     },
     "lib/comercial/regras-pagamento": { lerRegrasPagamento: () => null, REGRAS_LEGADAS: {} },
     "lib/convites/logo-buffet": { marcaDoBuffet: async () => ({ logoDataUrl: "logo-outro-buffet" }) },
-    "lib/perfil/nome-publico": { nomePublicoDaEmpresa: () => "Outro Buffet" },
+    "lib/perfil/nome-publico": { nomePublicoDaEmpresa: async () => "Outro Buffet" },
     "lib/perfil/contato-publico": { contatoPublicoDaEmpresa: () => null },
   }) as Pagina;
   return { pagina, consultasNormais };
@@ -109,4 +112,19 @@ test("o código reservado recusado retorna 404 e as outras empresas seguem a gua
     assert.equal(tela.type, "MarcaPublicaProvider");
     assert.deepEqual(consultasNormais, [OUTRO]);
   }
+});
+
+test("o Meu pedido do legado leva a /meu-pedido; recusado dá 404; outra empresa segue a guarda própria", async () => {
+  const legado = carregar("meu-pedido");
+  await assert.rejects(legado.pagina.default(props(CODIGO)), { message: "redirect:/meu-pedido" });
+  assert.deepEqual(legado.consultasNormais, []);
+
+  const recusado = carregar("meu-pedido", "INATIVA");
+  await assert.rejects(recusado.pagina.default(props(CODIGO)), { message: "404" });
+  assert.deepEqual(recusado.consultasNormais, []);
+
+  const outro = carregar("meu-pedido");
+  const tela = await outro.pagina.default(props(OUTRO));
+  assert.equal(tela.type, "MarcaPublicaProvider");
+  assert.deepEqual(outro.consultasNormais, [OUTRO]);
 });
