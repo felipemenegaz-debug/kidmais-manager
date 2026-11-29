@@ -381,6 +381,39 @@ test("sessão encerrada no Pix volta para a entrada com aviso, e schema ausente 
   assert.ok(!elementos(bloqueado).some(e => e.type === semSchema.modulo.CartaoPedido || e.type === semSchema.modulo.Entrada));
 });
 
+test("Sair encerra o acesso no aparelho: falha mantém os pedidos com aviso; sucesso volta para a entrada", async (t) => {
+  const tela = carregarTela();
+  const chamadas: Array<{ url: string; metodo: string }> = [];
+  let sairFalha = true;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    chamadas.push({ url, metodo: init?.method ?? "GET" });
+    if (url.endsWith("/sair")) return sairFalha
+      ? Response.json({ ok: false, codigo: "PRE_RESERVA_INDISPONIVEL" }, { status: 503 })
+      : Response.json({ ok: true });
+    return respostaDaSessao([aguardando]);
+  });
+  const render = () => tela.render("default", { empresa: null });
+  render();
+  tela.efeitos();
+  await tique();
+  assert.ok(elementos(render()).some(e => e.type === tela.modulo.CartaoPedido));
+
+  clicar(render(), "Sair");
+  await tique();
+  assert.deepEqual(chamadas.at(-1), { url: "/api/meu-pedido/sair", metodo: "POST" });
+  assert.match(texto(render()), new RegExp(modelo.SAIDA_FALHOU));
+  assert.ok(elementos(render()).some(e => e.type === tela.modulo.CartaoPedido));
+
+  sairFalha = false;
+  clicar(render(), "Sair");
+  await tique();
+  const depois = render();
+  assert.equal(achar(depois, tela.modulo.Entrada).props.aviso, modelo.SAIU_DO_PEDIDO);
+  assert.ok(!elementos(depois).some(e => e.type === tela.modulo.CartaoPedido));
+  assert.doesNotMatch(texto(depois), new RegExp(modelo.SAIDA_FALHOU));
+  assert.equal(chamadas.filter(c => !c.url.endsWith("/sair")).length, 1);
+});
+
 test("desistência só grava depois da confirmação que explica a liberação e o destino do sinal", async () => {
   const envios: unknown[] = [];
   let confirmar = false;

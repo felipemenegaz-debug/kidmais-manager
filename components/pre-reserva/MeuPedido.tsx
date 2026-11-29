@@ -13,7 +13,7 @@ import { TEXTO_CONFERENCIA_PIX } from "@/lib/pre-reserva/termos";
 import {
   acoesDoPedido, CODIGO_VENCIDO, corpoAceite, corpoCodigo, corpoDesistencia, corpoEntrada,
   formatarValidade, iniciarLeitura, limiteDoAceite, MARGEM_PRAZO_MS, MOTIVOS_OFERTA, PEDIDO_COMUM, prazoSeguro,
-  relogioDoServidor, rotuloDinheiro, rotuloErro, rotuloGarantia, rotuloPedido, SESSAO_ENCERRADA, tempoAteMargem,
+  relogioDoServidor, rotuloDinheiro, rotuloErro, rotuloGarantia, rotuloPedido, SAIDA_FALHOU, SAIU_DO_PEDIDO, SESSAO_ENCERRADA, tempoAteMargem,
   termosDaOferta, vencimentoDaGarantia,
   type CanalEntrada, type Desafio, type Oferta, type Pedido, type PedidosDaSessao, type Pix,
 } from "./meu-pedido";
@@ -61,6 +61,7 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
   const [erroLeitura, setErroLeitura] = useState("");
   const [erroAcao, setErroAcao] = useState<{ pedidoId: string; mensagem: string } | null>(null);
   const [pix, setPix] = useState<PixDoPedido | null>(null);
+  const [erroSaida, setErroSaida] = useState("");
   const dados = sessao && prazoSeguro(sessao.expiraEm, agoraExibido) ? sessao.dados : null;
 
   const encerrarSessao = useCallback((avisar: boolean) => {
@@ -147,6 +148,20 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
     if (prazoSeguro(atual.expiraEm, agora)) return agora;
     revalidarPrazo(atual.expiraEm, agora);
     return null;
+  }
+
+  async function sair() {
+    if (ocupado) return;
+    setOcupado(true);
+    setErroSaida("");
+    const resposta = await requisitar(apiPublica(`${BASE}/sair`, empresa), {});
+    setOcupado(false);
+    if (!resposta.ok) {
+      setErroSaida(SAIDA_FALHOU);
+      return;
+    }
+    encerrarSessao(false);
+    setAvisoEntrada(SAIU_DO_PEDIDO);
   }
 
   async function gravar(pedidoId: string, acao: Acao) {
@@ -260,6 +275,8 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
                 setErroAcao(null);
                 void carregar();
               }}>Atualizar pedidos</button>
+              <button type="button" className={familia.secundario} disabled={carregando || ocupado} onClick={() => void sair()}>Sair</button>
+              {erroSaida && <p className={familia.erro} role="alert">{erroSaida}</p>}
             </>
           )}
         </section>

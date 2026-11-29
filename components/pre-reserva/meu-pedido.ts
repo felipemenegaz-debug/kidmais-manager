@@ -33,6 +33,8 @@ const SITUACOES_PEDIDO = {
 export const PEDIDO_COMUM = "A pré-reserva é opcional. Você pode seguir com o pedido comum sem pagar o sinal.";
 export const PRE_RESERVA_INDISPONIVEL = "A pré-reserva está indisponível no momento. Seu pedido comum segue normalmente.";
 export const SESSAO_ENCERRADA = "Sua sessão terminou. Entre novamente com seu CPF e um novo código.";
+export const SAIU_DO_PEDIDO = "Você saiu. Para ver seus pedidos de novo, entre com o CPF e um novo código.";
+export const SAIDA_FALHOU = "Não foi possível sair agora. Confira a conexão e tente de novo.";
 export const CODIGO_VENCIDO = "O código venceu. Peça outro código para entrar.";
 
 export const MOTIVOS_OFERTA = {
