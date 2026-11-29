@@ -118,6 +118,8 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/migration-082.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/aviso-equipe.postgres.test.ts": { descartavel: "atual" },
+  // Fatia 10a (Testar o Wall-e): porta real em modo sem efeito; assinatura de todas as tabelas antes e depois.
+  "lib/whatsapp/atendimento/walle/walle-testar.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts": { descartavel: "063", tambem: ["094"] },
   "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "094"] },
   "lib/pagamentos/gates-c2.postgres.test.ts": { descartavel: "atual" },
@@ -188,8 +190,12 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/revogacao-envio.postgres.test.ts": { descartavel: "082" },
   // D2/D3: exclusão (pedido e retenção), PARAR preservado, tarefas pendentes, revogação/troca de link/expiração de arquivos.
   "lib/whatsapp/atendimento/privacidade.postgres.test.ts": { descartavel: "082" },
+  // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
+  "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
   "lib/whatsapp/atendimento/resultado.postgres.test.ts": { descartavel: "082" },
+  // Fatia 7 do Wall-e: perguntas sem fonte agrupadas (empresa, ambiente, papel, sensíveis, janela de 30 dias) e a rota.
+  "lib/whatsapp/atendimento/sem-fonte.postgres.test.ts": { descartavel: "082" },
   // 12/10: correções da revisão independente de 69dc301 (H2, M1, M5, M3, B2, M4, B1).
   "lib/whatsapp/atendimento/revisao-correcoes.postgres.test.ts": { descartavel: "082" },
   // 12/10: correções da revisão independente de 5699dfc (A1 configuração vigente, M1 posse da retenção, M2 callbacks).
@@ -591,6 +597,8 @@ function arquivosDoCheckEstatico(raiz) {
     path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdouts.test.mjs"),
     // Livro único de uso de IA do Wall-e: teto do dia entre processos (arquivo temporário próprio; sem rede nem banco).
     path.join(raiz, "scripts", "walle-avaliacao", "livro-uso-ia.test.mjs"),
+    // Fatia 7: pergunta sem fonte → resposta aprovada mascarada → o Wall-e responde (holdout sintético; sem rede nem banco).
+    path.join(raiz, "scripts", "walle-avaliacao", "sem-fonte-holdout.test.mjs"),
   ];
 }
 
