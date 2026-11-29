@@ -26,6 +26,7 @@ import {
   type StatusReceber,
 } from "./calculos.ts";
 import { saldoItemVigente } from "../pagamentos/services/alteracao-financeira-core.ts";
+import { sinaisPreReservaPrevistos } from "./sinais-pre-reserva.ts";
 import {
   pendenciasDaAbertura,
   saldoDoPeriodo,
@@ -1517,6 +1518,8 @@ export async function fluxoCaixa(tx: DbExecutor, empresaId: string, inicio: stri
     ...contas.filter((item) => item.saldoCentavos > 0 && item.status !== "Cancelado" && noIntervalo(item.vencimento, inicio, fim)).map((item) => ({
       data: item.vencimento, descricao: item.descricao, entrada: 0, saida: item.saldoCentavos, tipo: "previsto" as const,
     })),
+    // Sinal Pix da pré-reserva conferido e ainda fora do plano do contrato: previsto, sem somar no saldo.
+    ...await sinaisPreReservaPrevistos(tx, empresaId, inicio, fim),
   ];
   const realizados = doPeriodo.map((m) => ({
     data: m.data,
