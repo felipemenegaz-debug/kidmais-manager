@@ -101,7 +101,7 @@ export const planos: Plano[] = [
         // 01/11/2026 (D-PL-1): o atendimento por IA no WhatsApp não entra no Essencial, nem como adicional.
         { texto: 'Wall-e no WhatsApp', recursos: ['walle_whatsapp'], excluido: true },
     ] },
-    { id: 'profissional', ...planosComerciais.profissional, destaque: true, descricao: 'Venda mais. Caixa completo e uma equipe maior no sistema.', descricaoRecursos: ['financeiro_completo', 'orcamento', 'permissoes'], descricaoAtual: 'Cresça. Caixa completo, funil de vendas e uma equipe maior no sistema.', descricaoAtualRecursos: ['financeiro_completo', 'funil', 'permissoes'], descricaoMinima: 'Cresça. Para buffets em crescimento.', itens: [
+    { id: 'profissional', ...planosComerciais.profissional, destaque: true, descricao: 'Venda mais. Caixa completo e uma equipe maior no sistema.', descricaoRecursos: ['financeiro_completo', 'orcamento', 'permissoes'], descricaoAtual: 'Cresça. Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior no sistema.', descricaoAtualRecursos: ['financeiro_completo', 'funil', 'permissoes'], descricaoMinima: 'Cresça. Para buffets em crescimento.', itens: [
         { texto: 'Tudo do Essencial, mais:', recursos: [], introducao: true },
         { texto: 'Até 10 usuários', recursos: ['permissoes'] },
         { texto: 'Orçamento online pela página do buffet', recursos: ['orcamento'] },

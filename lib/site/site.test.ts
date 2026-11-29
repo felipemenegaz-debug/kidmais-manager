@@ -213,14 +213,14 @@ test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos s�
     }
     // Enquanto o orçamento online está oculto, a linha do Profissional não o promete; o Premium já tem o Wall-e (23/11).
     assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Cresça', 'Atenda 24 h']);
-    assert.match(descricaoPlano(planos[1]), /Caixa completo, funil de vendas e uma equipe maior/);
+    assert.match(descricaoPlano(planos[1]), /Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior/);
     assert.doesNotMatch(descricaoPlano(planos[1]), /venda mais|orçamento/i);
     // Wall-e em production (18/11): seção e dúvida aparecem; a marca segue oculta (o painel promete logo e cores).
     assert.match(textoDaPagina(render(secao('WallE')) + render(secao('Duvidas'))), /wall-e/);
     assert.equal(recursos.marca.status, 'oculto');
 });
 
-test('P-1 (29/11): o Profissional mostra o que o código já libera; o que depende de chave desligada segue oculto', () => {
+test('P-1 (29/11): vitrine do Profissional lista o que o código já libera e oculta o que depende de chave desligada (só textos do catálogo; a liberação funcional é testada à parte)', () => {
     const exibidos = (id: string) => filtrar(planos.find(p => p.id === id)!.itens).map(i => i.texto);
     assert.deepEqual(exibidos('profissional'), [
         'Tudo do Essencial, mais:',
@@ -229,6 +229,11 @@ test('P-1 (29/11): o Profissional mostra o que o código já libera; o que depen
         'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda',
         'Resultados por origem do cliente: contatos, contratos e receita',
     ]);
+    // No Essencial, Financeiro completo aparece como não incluído.
+    const essencialFinanceiro = planos.find(p => p.id === 'essencial')!.itens.filter(i => i.texto === 'Financeiro completo');
+    assert.equal(essencialFinanceiro.length, 1);
+    assert.equal(essencialFinanceiro[0].excluido, true);
+    assert.ok(filtrar(planos.find(p => p.id === 'essencial')!.itens).includes(essencialFinanceiro[0]), 'linha excluída visível no Essencial');
     // Premium herda pelo "Tudo do Profissional"; nenhuma linha própria muda.
     assert.equal(exibidos('premium')[0], 'Tudo do Profissional, mais:');
     // Ainda ocultos: orçamento/pré-reserva (COTACAO_PUBLICA_POR_EMPRESA desligada), site/automações e pesquisa (chaves desligadas,
@@ -239,7 +244,7 @@ test('P-1 (29/11): o Profissional mostra o que o código já libera; o que depen
     const pagina = textoDaPagina(vitrineCompleta());
     for (const termo of ['contas a pagar', 'fluxo de caixa', 'funil de oportunidades', 'motivo da perda', 'origem do cliente', 'no profissional e no premium'])
         assert.ok(pagina.includes(termo), termo);
-    for (const termo of ['orçamento online', 'pré-reserva', 'pesquisa de satisfação', 'site do buffet', 'automação', 'campanha', 'marketing'])
+    for (const termo of ['caixa completo', 'orçamento online', 'pré-reserva', 'pesquisa de satisfação', 'site do buffet', 'automação', 'campanha', 'marketing'])
         assert.equal(pagina.includes(termo), false, termo);
     // Os módulos do Profissional dizem em quais planos estão.
     for (const id of ['financeiro-completo', 'funil']) assert.match(modulos.find(m => m.id === id)!.texto, /No Profissional e no Premium\.$/);
