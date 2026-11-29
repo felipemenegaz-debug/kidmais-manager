@@ -11,6 +11,7 @@ import {
   lerAgendaEscopo,
   salvarAgendaEscopo,
 } from "@/lib/agenda/configuracao-unidade";
+import { AJUSTE_INICIO_MAXIMO } from "@/lib/agenda/ajuste-inicio";
 import { traduzirErroSalao } from "@/lib/agenda/salao-apresentacao";
 import { versaoInformada } from "@/lib/agenda/versao-agenda";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
@@ -44,6 +45,9 @@ const salvar = z.object({
     dias: z.array(z.number().int().min(1).max(7)).min(1).max(7),
     capacidade: z.number().int().min(1).max(20),
     saloes: z.array(z.string().trim().min(1).max(80)).max(30),
+    // H-1: minutos que a festa pode começar antes ou depois (0 = desligado). Opcional: ausente mantém o valor gravado.
+    // O serviço exige múltiplo de 30 para valor novo (um valor antigo igual ao gravado continua aceito).
+    ajusteInicioMinutos: z.number().int().min(0).max(AJUSTE_INICIO_MAXIMO).optional(),
   }).strict()).max(20),
 }).strict();
 const desativar = z.object({ acao: z.literal("desativar"), horarioId: uuid, aPartirDe: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
