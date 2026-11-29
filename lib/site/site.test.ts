@@ -198,7 +198,7 @@ test('sem selo "Em breve" em nenhum lugar: fonte da vitrine e página renderizad
 
 test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos só com recurso disponível', () => {
     assert.deepEqual(filtrar(paineis).map(p => p.id), ['atendimento', 'assinatura', 'convite', 'parcelas', 'ajuda']);
-    assert.deepEqual(filtrar(modulos).map(m => m.id), ['agenda', 'contratos', 'financeiro', 'convites', 'equipe']);
+    assert.deepEqual(filtrar(modulos).map(m => m.id), ['agenda', 'contratos', 'financeiro', 'convites', 'equipe', 'financeiro-completo', 'funil']);
     assert.deepEqual(filtrar(passos).map(p => p.titulo), ['Fecha a festa', 'Assina por código', 'Paga as parcelas', 'Convida os amigos', 'Acompanha os recebimentos']);
     assert.equal(tituloFluxo(), 'Uma festa, do fechamento ao dia da festa.');
     const html = render(secao('Paineis'));
@@ -211,11 +211,43 @@ test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos s�
         const exibido = filtrar(plano.itens).includes(item);
         assert.equal(exibido, visivel(item.recursos), `${plano.id}: ${item.texto}`);
     }
-    // Enquanto o orçamento e o financeiro completo estão ocultos, a linha do plano não os promete; o Premium já tem o Wall-e (23/11).
+    // Enquanto o orçamento online está oculto, a linha do Profissional não o promete; o Premium já tem o Wall-e (23/11).
     assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Cresça', 'Atenda 24 h']);
+    assert.match(descricaoPlano(planos[1]), /Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior/);
+    assert.doesNotMatch(descricaoPlano(planos[1]), /venda mais|orçamento/i);
     // Wall-e em production (18/11): seção e dúvida aparecem; a marca segue oculta (o painel promete logo e cores).
     assert.match(textoDaPagina(render(secao('WallE')) + render(secao('Duvidas'))), /wall-e/);
     assert.equal(recursos.marca.status, 'oculto');
+});
+
+test('P-1 (29/11): vitrine do Profissional lista o que o código já libera e oculta o que depende de chave desligada (só textos do catálogo; a liberação funcional é testada à parte)', () => {
+    const exibidos = (id: string) => filtrar(planos.find(p => p.id === id)!.itens).map(i => i.texto);
+    assert.deepEqual(exibidos('profissional'), [
+        'Tudo do Essencial, mais:',
+        'Até 10 usuários',
+        'Financeiro completo: contas a pagar, fluxo de caixa e relatórios',
+        'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda',
+        'Resultados por origem do cliente: contatos, contratos e receita',
+    ]);
+    // No Essencial, Financeiro completo aparece como não incluído.
+    const essencialFinanceiro = planos.find(p => p.id === 'essencial')!.itens.filter(i => i.texto === 'Financeiro completo');
+    assert.equal(essencialFinanceiro.length, 1);
+    assert.equal(essencialFinanceiro[0].excluido, true);
+    assert.ok(filtrar(planos.find(p => p.id === 'essencial')!.itens).includes(essencialFinanceiro[0]), 'linha excluída visível no Essencial');
+    // Premium herda pelo "Tudo do Profissional"; nenhuma linha própria muda.
+    assert.equal(exibidos('premium')[0], 'Tudo do Profissional, mais:');
+    // Ainda ocultos: orçamento/pré-reserva (COTACAO_PUBLICA_POR_EMPRESA desligada), site/automações e pesquisa (chaves desligadas,
+    // envio só simulado), unidade extra, créditos, copiloto, MCP.
+    for (const id of ['orcamento', 'marketing', 'pesquisa', 'multiunidade', 'creditos', 'copiloto', 'mcp', 'importacao'] as const)
+        assert.equal(recursos[id].status, 'oculto', id);
+    for (const id of ['financeiro_completo', 'funil', 'resultados_origem'] as const) assert.equal(recursos[id].status, 'disponivel', id);
+    const pagina = textoDaPagina(vitrineCompleta());
+    for (const termo of ['contas a pagar', 'fluxo de caixa', 'funil de oportunidades', 'motivo da perda', 'origem do cliente', 'no profissional e no premium'])
+        assert.ok(pagina.includes(termo), termo);
+    for (const termo of ['caixa completo', 'orçamento online', 'pré-reserva', 'pesquisa de satisfação', 'site do buffet', 'automação', 'campanha', 'marketing'])
+        assert.equal(pagina.includes(termo), false, termo);
+    // Os módulos do Profissional dizem em quais planos estão.
+    for (const id of ['financeiro-completo', 'funil']) assert.match(modulos.find(m => m.id === id)!.texto, /No Profissional e no Premium\.$/);
 });
 
 test('abas WAI: tablist, aria-selected, aria-controls, roving tabindex e painéis ocultos', () => {
