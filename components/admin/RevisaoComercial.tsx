@@ -193,7 +193,7 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
     {!f && !erro && <p>Carregando fechamento…</p>}
     {f && <>
       {dados.preReserva && <RevisaoPreReserva key={chave}
-        dados={dados.preReserva} fechamentoId={f.id} atualizar={atualizar} />}
+        dados={dados.preReserva} fechamentoId={f.id} pedidoAtivo={f.status === 'AGUARDANDO_CONTRATO'} atualizar={atualizar} />}
       <section className={styles.card}><h2>Cliente e festa</h2>{f.clienteId && <a href={`/clientes/${encodeURIComponent(f.clienteId)}`}>Conferir cadastro do cliente</a>}<p>{f.dataEvento.split('-').reverse().join('/')} · {f.horarioInicio.slice(0,5)}–{f.horarioFim.slice(0,5)} · {f.convidados} convidados</p>{f.temaFesta && <p>Tema: {f.temaFesta}</p>}</section>
       <section className={styles.card}>
         <h2>Condições comerciais e pagamento</h2><p>{formatarFormaPagamento(f.formaPagamentoPretendida)}</p>

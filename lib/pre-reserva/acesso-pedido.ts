@@ -107,6 +107,11 @@ export function cookieMeuPedido(empresaId: string, token: string) {
   };
 }
 
+// Sair: mesmo nome, caminho e atributos do cookie gravado na entrada, vazio e já vencido.
+export function cookieSaidaMeuPedido(empresaId: string) {
+  return { ...cookieMeuPedido(empresaId, ''), maxAge: 0 };
+}
+
 export async function iniciarEntradaMeuPedido(tx: DbExecutor, empresaId: string, cpf: string, canal: 'WHATSAPP' | 'EMAIL',
   pepper: string) {
   let id: string = randomUUID();
