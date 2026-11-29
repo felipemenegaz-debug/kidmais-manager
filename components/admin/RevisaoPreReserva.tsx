@@ -6,8 +6,10 @@ import { formatarMoeda } from '@/lib/contratos/documento/formatters';
 import { corpoSinal, formatarInstanteSP, rotuloDestino, rotuloMotivo, type AcaoSinal, type RevisaoPreReserva as Dados } from '@/lib/pre-reserva/apresentacao-admin';
 import styles from './RevisaoComercial.module.css';
 
-export function RevisaoPreReserva({ dados, fechamentoId, atualizar }: {
+export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo = true }: {
   dados: Dados; fechamentoId: string; atualizar: () => Promise<Dados | undefined>;
+  // Fora de AGUARDANDO_CONTRATO o Pix confirmado vai para devolução, sem garantia (confirmacao.ts).
+  pedidoAtivo?: boolean;
 }) {
   const [valor, setValor] = useState('');
   const [referencia, setReferencia] = useState('');
@@ -88,6 +90,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar }: {
     </dl>
     {erro && <p className={styles.error} role="alert">{erro}</p>}
     {mensagem && <p role="status">{mensagem}</p>}
+    {!pedidoAtivo && <p role="note">Este pedido não está mais aguardando contrato. Se a família pagou o sinal, registre o Pix abaixo: ele vai para a fila de devolução, sem garantir o horário.</p>}
     <form onSubmit={confirmar}>
       <label>Valor recebido (R$)
         <input inputMode="decimal" value={valor} required disabled={ocupado || desatualizada}

@@ -143,6 +143,7 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   render();
   tela.efeitos();
   await tique();
+  assert.doesNotMatch(texto(renderSinal(render())), /não está mais aguardando contrato/);
   digitar(renderSinal(render()), /Valor recebido/, '100,00');
   digitar(renderSinal(render()), /Identificador da transferência/, pix);
   const submeter = (form: ReturnType<typeof achar>) =>
@@ -169,6 +170,9 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   assert.match(texto(estado), /Estado: RECUSADO/);
   assert.doesNotMatch(texto(estado), /Recusar pedido/);
   assert.doesNotMatch(texto(renderSinal(estado)), /Pré-reserva garantida até/);
+  // Pedido recusado: o formulário continua (a família pode pagar depois), com o aviso de devolução.
+  assert.match(texto(renderSinal(estado)), /não está mais aguardando contrato.*fila de devolução, sem garantir o horário/);
+  assert.ok(achar(renderSinal(estado), 'form'));
 });
 
 const pedidoCanonico = 'abcdef12-abcd-4def-8abc-abcdef123456';
