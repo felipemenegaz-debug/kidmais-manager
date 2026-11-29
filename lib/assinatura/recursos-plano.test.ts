@@ -30,6 +30,19 @@ test('financeiro completo: Essencial recusa no servidor; Profissional e Premium 
     }
 });
 
+test('matriz de planos (29/11/2026): Wall-e no Profissional e no Premium, Essencial sem; os outros recursos como antes', async () => {
+    const { RECURSOS_POR_PLANO, planoIncluiRecurso } = await import('./recursos-plano.ts');
+    const esperado = {
+        FINANCEIRO_COMPLETO: { essencial: false, profissional: true, premium: true },
+        ORCAMENTO_ONLINE: { essencial: false, profissional: true, premium: true },
+        MARKETING: { essencial: false, profissional: true, premium: true },
+        ATENDIMENTO_WHATSAPP: { essencial: false, profissional: true, premium: true },
+    } as const;
+    assert.deepEqual(Object.keys(RECURSOS_POR_PLANO).sort(), Object.keys(esperado).sort());
+    for (const [recurso, planos] of Object.entries(esperado)) for (const [plano, inclui] of Object.entries(planos))
+        assert.equal(planoIncluiRecurso(plano as 'essencial', recurso as 'MARKETING'), inclui, `${recurso} no ${plano}`);
+});
+
 test('teste, legado, isenção e schema ausente preservam o recurso', async () => {
     for (const [plano, instalado, isenta] of [[null, true, false], ['ESSENCIAL', true, true], ['ESSENCIAL', false, false]] as const) {
         const { mod, tx } = cenario(plano, instalado, isenta);
