@@ -8,7 +8,7 @@ import { escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { db } from "@/lib/db/postgres";
 import { nomePublicoDaEmpresa } from "@/lib/perfil/nome-publico";
-import { logoDoAssistente } from "../empresa-publica";
+import { codigoDaEmpresaLegada, logoDoAssistente } from "../empresa-publica";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -19,6 +19,8 @@ export const metadata: Metadata = {
 };
 
 export default async function MeuPedidoDaEmpresaPage({ params }: { params: Promise<{ empresa: string }> }) {
+  // O buffet legado usa as telas globais (como orçamento e disponibilidade): o acompanhamento dele é /meu-pedido.
+  if (await codigoDaEmpresaLegada(params)) redirect("/meu-pedido");
   const { empresa } = await params;
   const destino = destinoMeuPedido(await headers(), empresa);
   if (destino.tipo === "INDISPONIVEL") notFound();
