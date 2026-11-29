@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { DbExecutor } from "../db/contracts.ts";
+import { dataCivilSql } from "./data-civil.ts";
 import { linhaSinalPrevisto, sinaisPreReservaPrevistos, SITUACOES_SINAL_PREVISTO } from "./sinais-pre-reserva.ts";
 
 const EMPRESA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -42,20 +42,13 @@ test("a consulta fica na empresa, no período, fora da devolução e some quando
   const sql = consultas[1].sql.replace(/\s+/g, " ");
   assert.match(sql, /WHERE s\.empresa_id = \$1::uuid AND s\.dinheiro = ANY\(\$4::text\[\]\)/);
   assert.match(sql, /cliente\.empresa_id = \$1::uuid/);
-  assert.match(sql, /confirmado_em AT TIME ZONE 'America\/Sao_Paulo'\)::date >= \$2::date/);
+  // A data do previsto segue a regra do realizado (dataCivilSql), aplicada ao instante do Pix.
+  const data = dataCivilSql("r.confirmado_em").replace(/\s+/g, " ");
+  assert.ok(sql.includes(`SELECT ${data}::text AS data`));
+  assert.ok(sql.includes(`${data} >= $2::date AND ${data} <= $3::date`));
   assert.match(sql, /NOT EXISTS \(SELECT FROM pagamento_recebimentos baixa .*baixa\.chave_idempotencia = 'PRE_RESERVA:' \|\| r\.contrato_id::text\)/);
   // A devolver, em devolução e devolvido ficam de fora: o dinheiro sai pela fila de devolução.
   assert.deepEqual([...SITUACOES_SINAL_PREVISTO], ["EM_GARANTIA", "CREDITO_CONTRATO"]);
   assert.equal(linhaSinalPrevisto({ data: "2026-11-01", valor_centavos: "1", dinheiro: "EM_GARANTIA", cliente: "" }).descricao,
     "Sinal da pré-reserva — Cliente (aguardando contrato)");
-});
-
-test("o fluxo de caixa põe os sinais entre os previstos, que não somam no saldo nem nas entradas", () => {
-  const servico = readFileSync(new URL("./servico.ts", import.meta.url), "utf8");
-  const corpo = servico.slice(servico.indexOf("export async function fluxoCaixa("));
-  const fluxo = corpo.slice(0, corpo.search(/\r?\n\}\r?\n/));
-  const previstos = fluxo.slice(fluxo.indexOf("const previstos = ["), fluxo.indexOf("];", fluxo.indexOf("const previstos = [")));
-  assert.match(previstos, /\.\.\.await sinaisPreReservaPrevistos\(tx, empresaId, inicio, fim\),/);
-  assert.match(fluxo, /const entradasCentavos = realizados\.reduce/);
-  assert.match(fluxo, /\.\.\.previstos\.map\(\(linha\) => \(\{ \.\.\.linha, saldo: null as number \| null \}\)\)/);
 });

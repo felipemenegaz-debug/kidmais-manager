@@ -27,6 +27,7 @@ import {
 } from "./calculos.ts";
 import { saldoItemVigente } from "../pagamentos/services/alteracao-financeira-core.ts";
 import { sinaisPreReservaPrevistos } from "./sinais-pre-reserva.ts";
+import { dataCivilSql } from "./data-civil.ts";
 import {
   pendenciasDaAbertura,
   saldoDoPeriodo,
@@ -533,17 +534,6 @@ export function resumo(recebiveis: Recebivel[], contas: ContaPagar[], recebidoMe
 /** Data de Brasília de um horário real (estorno confirmado, devolução concluída). Não depende do timezone da sessão. */
 function dataBrasiliaSql(coluna: string) {
   return `(${coluna} AT TIME ZONE 'America/Sao_Paulo')::date`;
-}
-
-/**
- * Data civil da baixa. A baixa manual grava a data escolhida à meia-noite UTC; esse instante exato é a própria data.
- * Qualquer outro é um horário real e vale a data de Brasília. Só vale para `recebido_em`: estorno e devolução
- * gravam horário real, e meia-noite UTC neles é 21:00 de Brasília do dia anterior.
- */
-function dataCivilSql(coluna: string) {
-  return `(CASE WHEN ${coluna} = (date_trunc('day', ${coluna} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-    THEN (${coluna} AT TIME ZONE 'UTC')::date
-    ELSE (${coluna} AT TIME ZONE 'America/Sao_Paulo')::date END)`;
 }
 
 const DATA_RECEBIDO_SQL = dataCivilSql("rec.recebido_em");
