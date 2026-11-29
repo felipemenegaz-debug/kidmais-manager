@@ -34,13 +34,12 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
       const ref = `E${String(12345678202611200000n + BigInt(++seq))}Ab123456789`;
       const garantido = opcoes.garantido ?? true;
       let contrato: string | null = null;
+      let pagamento: string | null = null;
       if (opcoes.contrato) {
         const ct = await contratoAssinado(db, pedido, 450, null);
         contrato = ct.contrato;
-        if (opcoes.contrato === 'com-baixa') {
-          await db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
-            VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, $2::timestamptz, $2::timestamptz, $3, '{"forma":"PIX"}'::jsonb)`, [ct.pagamento, confirmadoEm, `PRE_RESERVA:${contrato}`]);
-        }
+        pagamento = ct.pagamento;
+        if (opcoes.contrato === 'com-baixa') await baixar(ct.pagamento, contrato, confirmadoEm);
       }
       await db.query(`INSERT INTO pre_reserva_recebimentos(empresa_id,fechamento_id,end_to_end_id,valor_centavos,confirmado_por,confirmado_em,
           sinal_garantido_centavos,garantia_ate,motivo_sem_garantia,encerramento,encerrado_em,contrato_id)
@@ -48,9 +47,11 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
         [e.empresa, pedido, ref, e.gestor, confirmadoEm, garantido ? 10000 : null,
           // Garantia vigente: um dia depois do Pix ou de agora, o que vier depois.
           garantido ? new Date(Math.max(Date.parse(confirmadoEm), Date.now()) + 86_400_000).toISOString() : null, garantido ? null : 'VALOR_DIVERGENTE',
-          contrato ? 'FORMALIZACAO' : null, contrato ? new Date().toISOString() : null, contrato]);
-      return ref;
+          contrato ? 'FORMALIZACAO' : null, contrato ? new Date(Math.max(Date.parse(confirmadoEm), Date.now()) + 1000).toISOString() : null, contrato]);
+      return { ref, contrato, pagamento };
     };
+    const baixar = (pagamento: string, contrato: string, instante: string) => db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, $2::timestamptz, $2::timestamptz, $3, '{"forma":"PIX"}'::jsonb)`, [pagamento, instante, `PRE_RESERVA:${contrato}`]);
 
     // 02:30Z = 23:30 do dia anterior em São Paulo: a borda do período segue a data local do Pix.
     await sinal(a, 'Ana Garantia', '2026-11-10T02:30:00Z');
@@ -60,9 +61,15 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     await sinal(a, 'Eva Outubro', '2026-11-01T02:30:00Z');
     await sinal(a, 'Fábio Fim', '2026-12-01T02:30:00Z');
     await sinal(b, 'Gil Outra Empresa', '2026-11-15T15:00:00Z');
+    // Pix exatamente à meia-noite UTC: a baixa grava o mesmo instante em recebido_em, que o realizado lê como data manual
+    // (01/12). O previsto usa a mesma regra, para o sinal não trocar de mês ao virar baixa.
+    const hugo = await sinal(a, 'Hugo Meia-noite', '2026-12-01T00:00:00Z', { contrato: 'sem-baixa' });
+    // Abertura conhecida: o saldo final só pode andar pelo realizado.
+    await db.query(`INSERT INTO financeiro_aberturas (empresa_id, versao, data_base, saldo, justificativa, conjunto_hash, chave_idempotencia, criado_por)
+      VALUES ($1::uuid, 1, '2026-11-01', 500, 'Abertura sintética', repeat('0', 64), 'sinal-caixa-abertura', $2::uuid)`, [a.empresa, a.gestor]);
 
     const situacoes = (await db.query(`SELECT s.dinheiro, count(*)::int AS n FROM pre_reserva_situacoes s WHERE s.empresa_id = $1 GROUP BY 1 ORDER BY 1`, [a.empresa])).rows;
-    assert.deepEqual(situacoes, [{ dinheiro: 'A_DEVOLVER', n: 1 }, { dinheiro: 'CREDITO_CONTRATO', n: 2 }, { dinheiro: 'EM_GARANTIA', n: 3 }]);
+    assert.deepEqual(situacoes, [{ dinheiro: 'A_DEVOLVER', n: 1 }, { dinheiro: 'CREDITO_CONTRATO', n: 3 }, { dinheiro: 'EM_GARANTIA', n: 3 }]);
 
     const linhas = await sinaisPreReservaPrevistos(tx, a.empresa, '2026-11-01', '2026-11-30');
     assert.deepEqual(linhas, [
@@ -77,9 +84,24 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     const caixa = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
     const sinais = caixa.linhas.filter((l) => l.descricao.startsWith('Sinal da pré-reserva'));
     assert.deepEqual(sinais.map((l) => [l.descricao, l.tipo, l.saldo]), linhas.map((l) => [l.descricao, 'previsto', null]));
-    // O sinal que já virou baixa no plano está no realizado (100,00) e é o único dinheiro que soma.
+    // O sinal que já virou baixa no plano está no realizado (100,00) e é o único dinheiro que soma: saldo = abertura + realizado.
     assert.equal(caixa.entradasCentavos, 10000);
     assert.equal(caixa.linhas.filter((l) => l.tipo === 'realizado').reduce((s, l) => s + l.entrada, 0), 10000);
+    assert.deepEqual([caixa.saldoInicialCentavos, caixa.saldoFinalCentavos], [50000, 60000]);
+    assert.ok(caixa.linhas.filter((l) => l.tipo === 'previsto').every((l) => l.saldo === null));
+
+    // Meia-noite UTC antes e depois da baixa: sempre dezembro, nunca novembro.
+    const dezembro = () => fluxoCaixa(tx, a.empresa, '2026-12-01', '2026-12-31', '2026-11-29');
+    const antes = await dezembro();
+    assert.deepEqual(antes.linhas.filter((l) => l.descricao.includes('Hugo')).map((l) => [l.data, l.tipo, l.saldo]), [['2026-12-01', 'previsto', null]]);
+    assert.equal(antes.entradasCentavos, 0);
+    await baixar(hugo.pagamento!, hugo.contrato!, '2026-12-01T00:00:00Z');
+    const depois = await dezembro();
+    assert.equal(depois.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
+    assert.equal(depois.entradasCentavos, 10000);
+    assert.deepEqual([depois.saldoInicialCentavos, depois.saldoFinalCentavos], [60000, 70000]);
+    const novembro = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
+    assert.deepEqual([novembro.entradasCentavos, novembro.saldoFinalCentavos], [10000, 60000]);
   } finally {
     await db.query('ROLLBACK');
     await encerrarDescartavel(db);
