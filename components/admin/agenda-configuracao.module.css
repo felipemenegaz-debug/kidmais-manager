@@ -41,6 +41,11 @@
 .avisoAcoes { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .avisoAcoes label { margin:0 !important; color:#fdba74 !important; }
 .avisoAcoes input { width:180px !important; margin-top:6px !important; padding:8px 12px !important; }
+/* H-1: chave e minutos do ajuste do início, abaixo da linha do horário. */
+.ajusteInicio { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:0 12px 10px; }
+.ajusteInicio select { width:auto !important; }
+.ajusteInicio > .fraco { flex-basis:100%; }
+.ajusteChave { display:inline-flex; align-items:center; margin:0 !important; font-size:13px; }
 .desativado { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:0 12px 10px; }
 .badgeAviso { background:rgba(249,115,22,.12) !important; color:#fdba74 !important; }
 .rodape { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:12px; margin:24px 0 0; }

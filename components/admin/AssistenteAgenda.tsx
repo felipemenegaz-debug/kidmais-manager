@@ -10,7 +10,7 @@ import ws from './workspace.module.css';
 
 /** Formulário da agenda (tela e assistente): texto como digitado; o servidor valida de novo (salvarAgendaEscopo). */
 export type SalaoForm = { chave: string; id?: string; nome: string; capacidade: string };
-export type HorarioForm = { chave: string; id?: string; nome: string; inicio: string; fim: string; dias: number[]; capacidade: string; saloes: string[]; original?: HorarioAgenda };
+export type HorarioForm = { chave: string; id?: string; nome: string; inicio: string; fim: string; dias: number[]; capacidade: string; saloes: string[]; ajuste: number; original?: HorarioAgenda };
 /** combinados: nomes dos salões combinados ativos (098), escolhíveis nos horários; não são editados neste formulário. */
 /**
  * versaoBase: versão da agenda (GET) em que o rascunho se baseia; vai no salvar. Nunca é lida de outro estado na hora de
@@ -57,7 +57,7 @@ export function formDaAgenda(agenda: AgendaEscopo): AgendaForm {
     saloes: agenda.saloes.map((s) => ({ chave: s.id, id: s.id, nome: s.nome, capacidade: s.capacidadeConvidados == null ? '' : String(s.capacidadeConvidados) })),
     horarios: agenda.horarios.map((h) => ({
       chave: h.id, id: h.id, nome: h.nome, inicio: h.inicio.slice(0, 5), fim: h.fim.slice(0, 5), dias: [...h.dias].sort((a, b) => a - b),
-      capacidade: String(h.capacidade), saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), original: h,
+      capacidade: String(h.capacidade), saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), ajuste: h.ajusteInicioMinutos ?? 0, original: h,
     })),
     combinados: (agenda.combinados ?? []).map((c) => c.nome),
     versaoBase: agenda.versaoAgenda,
@@ -136,6 +136,8 @@ export function corpoSalvar(form: AgendaForm, estabelecimentoId: string | null, 
         // Decisão de Felipe (25/10/2026): com um salão, uma festa por horário — sempre.
         capacidade: form.capacidadeTipo === 'POR_SALAO' ? Math.min(20, Math.max(1, doHorario.length)) : 1,
         saloes: doHorario,
+        // H-1: o valor do formulário (o do herdado no assistente; o escolhido em Configurações; 0 no horário novo).
+        ajusteInicioMinutos: h.ajuste,
       };
     }),
   };
@@ -149,7 +151,7 @@ function retratoDoForm(f: AgendaForm) {
   return JSON.stringify({
     modo: f.modo, capacidadeTipo: f.capacidadeTipo, limite: f.limite, intervalo: f.intervalo,
     saloes: f.saloes.map((s) => [s.id ?? null, s.nome, s.capacidade]),
-    horarios: f.horarios.map((h) => [h.id ?? null, h.nome, h.inicio, h.fim, [...h.dias].sort((a, b) => a - b), h.capacidade, [...h.saloes].sort()]),
+    horarios: f.horarios.map((h) => [h.id ?? null, h.nome, h.inicio, h.fim, [...h.dias].sort((a, b) => a - b), h.capacidade, [...h.saloes].sort(), h.ajuste]),
   });
 }
 
@@ -203,7 +205,7 @@ export function EditorSaloes({ form, onChange, disabled }: { form: AgendaForm; o
 }
 
 export const horarioNovo = (form: AgendaForm): HorarioForm => ({
-  chave: novaChave(), nome: '', inicio: '', fim: '', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: '1',
+  chave: novaChave(), nome: '', inicio: '', fim: '', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: '1', ajuste: 0,
   saloes: form.capacidadeTipo === 'POR_SALAO' ? nomesDosSaloes(form) : [],
 });
 

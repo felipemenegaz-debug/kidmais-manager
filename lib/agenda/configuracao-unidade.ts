@@ -3,6 +3,7 @@ import { auditarMutacaoComercial } from "../comercial/auditoria-comercial.ts";
 import { PacoteAdminError } from "../comercial/pacotes-admin.ts";
 import { agendaPorEscopoInstalada, unidadesDaEmpresa } from "../disponibilidade/escopo.ts";
 import { candidatasAgendaPorNivel } from "../disponibilidade/repositories/disponibilidade.repository.ts";
+import { AJUSTE_INICIO_MAXIMO, AJUSTE_INICIO_PASSO } from "./ajuste-inicio.ts";
 import { linhaDoTempo, type Trecho } from "./vigencias.ts";
 import { combinadosInstalados } from "./salao-festa.ts";
 import { membrosCanonicos } from "./saloes-conjuntos.ts";
@@ -32,6 +33,11 @@ export type HorarioAgenda = {
   capacidade: number;
   desativadoAPartirDe: string | null;
   saloes: string[];
+  /**
+   * H-1 (29/11/2026): quantos minutos a festa pode começar antes OU depois do início padrão (tolerancia_inicio_minutos;
+   * 0 = sem ajuste). O mesmo valor vale para antes e depois; minutos diferentes pedem migration (pendência H-2).
+   */
+  ajusteInicioMinutos: number;
   herdado: boolean;
   festasFuturas: { quantidade: number; proxima: string | null; ultima: string | null };
 };
@@ -80,6 +86,11 @@ export type HorarioInformado = {
   capacidade: number;
   /** Nomes dos salões (os ids nascem no mesmo salvamento). */
   saloes: string[];
+  /**
+   * H-1: minutos que a festa pode começar antes ou depois (0 a 180, em passos de 30). Ausente = não mexe: o horário
+   * existente guarda o valor gravado e o novo nasce com o do herdado (ou 0), como antes da H-1.
+   */
+  ajusteInicioMinutos?: number;
 };
 
 export type SalvarAgenda = {
@@ -251,7 +262,7 @@ async function lerAgendaComProjecao(db: DbExecutor, empresaId: string, estabelec
     horarios = proprios.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.inicio), fim: hora(h.fim),
       dias: h.dias_semana?.map(Number) ?? TODOS_OS_DIAS, capacidade: Number(h.capacidade),
-      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], herdado: false,
+      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], ajusteInicioMinutos: Number(h.tolerancia_inicio_minutos), herdado: false,
       festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   } else {
@@ -260,7 +271,7 @@ async function lerAgendaComProjecao(db: DbExecutor, empresaId: string, estabelec
     horarios = projecao.herdados.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.inicio), fim: hora(h.fim),
       dias: h.dias_semana?.map(Number) ?? TODOS_OS_DIAS, capacidade: 1, desativadoAPartirDe: h.desativado_a_partir_de ?? null,
-      saloes: [], herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
+      saloes: [], ajusteInicioMinutos: Number(h.tolerancia_inicio_minutos), herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   }
   const c = projecao.configLida;
@@ -380,6 +391,8 @@ export function exigirIdaSoComSaloes(input: SalvarAgenda, antes: AgendaEscopo) {
   antes.horarios.forEach((h, i) => {
     const p = input.horarios[i]!;
     if (p.id !== h.id || p.nome.trim() !== h.nome || p.inicio !== h.inicio || p.fim !== h.fim || dias(p.dias) !== dias(h.dias)) diferente();
+    // H-1: o ajuste do início também fica como está na ida (ausente = mantém).
+    if (p.ajusteInicioMinutos !== undefined && p.ajusteInicioMinutos !== h.ajusteInicioMinutos) diferente();
     if (p.capacidade !== capacidadePorSalao(p.saloes)) diferente();
     const pedidos = new Set(p.saloes.map(nome));
     for (const id of h.saloes) {
@@ -413,7 +426,24 @@ function validarEntrada(input: SalvarAgenda) {
     if (!Number.isInteger(h.capacidade) || h.capacidade < 1 || h.capacidade > 20) recusar("DADOS_INVALIDOS", "Informe de 1 a 20 festas ao mesmo tempo.");
     if (input.capacidadeTipo === "POR_HORARIO" && h.capacidade !== 1) recusar("DADOS_INVALIDOS", AVISO_UM_SALAO);
     if (input.capacidadeTipo === "POR_SALAO" && h.saloes.length === 0) recusar("DADOS_INVALIDOS", `Escolha os salões do horário ${h.nome}.`);
+    if (h.ajusteInicioMinutos !== undefined
+      && (!Number.isInteger(h.ajusteInicioMinutos) || h.ajusteInicioMinutos < 0 || h.ajusteInicioMinutos > AJUSTE_INICIO_MAXIMO)) {
+      recusar("DADOS_INVALIDOS", `O ajuste do início do horário ${h.nome} precisa ficar entre 0 e ${AJUSTE_INICIO_MAXIMO} minutos.`);
+    }
   }
+}
+
+/**
+ * H-1: tolerância e passo a gravar. Ausente ou igual ao valor gravado = mantém tolerância E passo (inclusive um passo
+ * antigo diferente de 30). Valor novo: múltiplo de 30, e o passo vira 30 (com 0 o passo não importa e fica como estava).
+ */
+export function ajusteInicioAGravar(informado: number | undefined, atual: { tolerancia: number; passo: number } | null, nome: string) {
+  if (informado === undefined) return atual ?? { tolerancia: 0, passo: AJUSTE_INICIO_PASSO };
+  if (atual && informado === atual.tolerancia) return atual;
+  if (informado % AJUSTE_INICIO_PASSO !== 0) {
+    recusar("DADOS_INVALIDOS", `O ajuste do início do horário ${nome} precisa ser de 30 em 30 minutos.`);
+  }
+  return { tolerancia: informado, passo: informado === 0 ? atual?.passo ?? AJUSTE_INICIO_PASSO : AJUSTE_INICIO_PASSO };
 }
 
 /** Regras ligadas ao horário de origem (preço NOBRE/PADRÃO, disponibilidade e descontos dos pacotes da empresa). */
@@ -649,11 +679,17 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
       if (mudouSlot && atual.festasFuturas.quantidade > 0) {
         recusar("HORARIO_COM_FESTAS", `Não dá para mudar o horário ${atual.nome}: há ${atual.festasFuturas.quantidade} festa(s) marcada(s) nele. Desative-o a partir de uma data e crie um horário novo.`);
       }
+      // H-1: tolerância e passo da projeção (os mesmos da versão conferida). Mudar o ajuste não mexe em festas já
+      // marcadas (cada uma guarda seu início e fim), por isso não entra em mudouSlot.
+      const linha = projecao.proprios.find((x) => x.id === atual.id);
+      const ajuste = ajusteInicioAGravar(h.ajusteInicioMinutos,
+        linha ? { tolerancia: Number(linha.tolerancia_inicio_minutos), passo: Number(linha.passo_inicio_minutos) } : null, atual.nome);
       await tx.query(
         `UPDATE configuracao_agenda SET nome = $2, horario_inicio_padrao = $3::time, horario_fim_padrao = $4::time,
-                dias_semana = $5::smallint[], capacidade = $6, ordem_exibicao = $7
+                dias_semana = $5::smallint[], capacidade = $6, ordem_exibicao = $7,
+                tolerancia_inicio_minutos = $8, passo_inicio_minutos = $9
           WHERE id = $1::uuid`,
-        [atual.id, h.nome.trim(), h.inicio, h.fim, h.dias, h.capacidade, ordem + 1],
+        [atual.id, h.nome.trim(), h.inicio, h.fim, h.dias, h.capacidade, ordem + 1, ajuste.tolerancia, ajuste.passo],
       );
       id = atual.id;
     } else {
@@ -665,6 +701,9 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
       for (let n = ordem + 2; usados.has(codigo) || (!origem && /^TURNO_/.test(codigo)); n += 1) codigo = `HORARIO_${n}`;
       // Tolerância e passo do herdado vêm da projeção (os mesmos valores da versão conferida), sem nova leitura.
       const herdado = origem ? projecao.herdados.find((x) => x.id === origem.id) : undefined;
+      // H-1: sem valor informado, o de antes (herdado ou 0 com passo 30); com valor, o escolhido na tela.
+      const ajuste = ajusteInicioAGravar(h.ajusteInicioMinutos,
+        herdado ? { tolerancia: Number(herdado.tolerancia_inicio_minutos), passo: Number(herdado.passo_inicio_minutos) } : null, h.nome.trim());
       const criado = await tx.query<{ id: string }>(
         `INSERT INTO configuracao_agenda (codigo, nome, horario_inicio_padrao, horario_fim_padrao, tolerancia_inicio_minutos,
                                           passo_inicio_minutos, ordem_exibicao, ativo, empresa_id, estabelecimento_id,
@@ -672,7 +711,7 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
          VALUES ($1, $2, $3::time, $4::time, $5, $6, $7, true, $8::uuid, $9::uuid, $10::smallint[], $11)
          ON CONFLICT DO NOTHING
          RETURNING id::text AS id`,
-        [codigo, h.nome.trim(), h.inicio, h.fim, Number(herdado?.tolerancia_inicio_minutos ?? 0), Number(herdado?.passo_inicio_minutos ?? 30), ordem + 1,
+        [codigo, h.nome.trim(), h.inicio, h.fim, ajuste.tolerancia, ajuste.passo, ordem + 1,
           ctx.empresaId, input.estabelecimentoId, h.dias, h.capacidade],
       );
       if (!criado.rows[0]) recusar("DADOS_INVALIDOS", `Já existe um horário com o código ${codigo} nesta unidade.`);
@@ -719,7 +758,7 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
     entidadeId: depois.horarios[0]?.id ?? ctx.empresaId,
     empresaId: ctx.empresaId,
     antes: { estabelecimentoId: input.estabelecimentoId, versaoAgenda: antes.versaoAgenda, config: antes.config, horarios: antes.horarios.map(({ festasFuturas, ...h }) => ({ ...h, festas: festasFuturas.quantidade })) },
-    depois: { estabelecimentoId: input.estabelecimentoId, origem, versaoAgenda: depois.versaoAgenda, config: depois.config, saloes: depois.saloes, horarios: depois.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes })) },
+    depois: { estabelecimentoId: input.estabelecimentoId, origem, versaoAgenda: depois.versaoAgenda, config: depois.config, saloes: depois.saloes, horarios: depois.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes, ajusteInicioMinutos: h.ajusteInicioMinutos })) },
   });
   return depois;
 }
