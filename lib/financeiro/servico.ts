@@ -546,9 +546,13 @@ function dataCivilSql(coluna: string) {
     ELSE (${coluna} AT TIME ZONE 'America/Sao_Paulo')::date END)`;
 }
 
-// A baixa do sinal da pré-reserva (chave PRE_RESERVA:<contrato>) grava o instante real do Pix, nunca uma data escolhida:
-// vale sempre a data de Brasília, mesmo à meia-noite UTC. É a mesma data do sinal enquanto previsto.
-const DATA_RECEBIDO_SQL = `(CASE WHEN starts_with(rec.chave_idempotencia, 'PRE_RESERVA:') THEN ${dataBrasiliaSql("rec.recebido_em")}
+// A baixa do sinal da pré-reserva grava o instante real do Pix, nunca uma data escolhida: vale sempre a data de Brasília,
+// mesmo à meia-noite UTC, a mesma do sinal enquanto previsto. Ela é reconhecida pela chave inteira, PRE_RESERVA:<contrato
+// do próprio pagamento>: só o prefixo não basta, porque a API de recebimentos já aceitou chave enviada pelo cliente.
+const BAIXA_SINAL_PRE_RESERVA_SQL = `(starts_with(rec.chave_idempotencia, 'PRE_RESERVA:') AND EXISTS (
+  SELECT FROM pagamentos pag_sinal JOIN contrato_versoes ver_sinal ON ver_sinal.id = pag_sinal.contrato_versao_id
+   WHERE pag_sinal.id = rec.pagamento_id AND rec.chave_idempotencia = 'PRE_RESERVA:' || ver_sinal.contrato_id::text))`;
+const DATA_RECEBIDO_SQL = `(CASE WHEN ${BAIXA_SINAL_PRE_RESERVA_SQL} THEN ${dataBrasiliaSql("rec.recebido_em")}
   ELSE ${dataCivilSql("rec.recebido_em")} END)`;
 
 const LIQUIDO_RECEBIDO_SQL = `(rec.valor_bruto - LEAST(rec.valor_bruto, COALESCE((rec.metadata_provedor->>'taxaCentavos')::numeric, 0) / 100))`;
