@@ -8,8 +8,11 @@ export const AJUSTE_INICIO_MAXIMO = 180;
 export const AJUSTE_INICIO_PASSO = 30;
 export const AJUSTE_INICIO_OPCOES: readonly number[] = [30, 60, 90, 120, 150, 180];
 
-/** Texto da tela para o valor escolhido (0 = desligado). */
+/**
+ * Texto da tela para o valor escolhido (0 = desligado). Não cita o passo: um horário antigo pode manter outro passo
+ * (ex.: 45 de 15 em 15) enquanto o buffet não mudar o ajuste (Astra r1 da H-1, P3).
+ */
 export function textoAjusteInicio(minutos: number) {
   if (minutos <= 0) return "As famílias só podem escolher o horário de início original.";
-  return `As famílias poderão escolher começar até ${minutos} minutos antes ou depois do horário original, de ${AJUSTE_INICIO_PASSO} em ${AJUSTE_INICIO_PASSO} minutos, quando a agenda do dia permitir.`;
+  return `As famílias poderão escolher começar até ${minutos} minutos antes ou depois do horário original, quando a agenda do dia permitir.`;
 }
