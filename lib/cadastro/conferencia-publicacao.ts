@@ -22,7 +22,7 @@ export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia
     return [
         { id: 'convites-provedor', afirmacao: 'Convites com IA usam a OpenAI; o Gemini não está habilitado (sem provedor declarado o código usa o Gemini)',
             ok: !ligado(env.CONVITES_IA_ENABLED) || env.CONVITES_IA_PROVIDER === 'openai' },
-        // D-OF-1 (13/11): a IA do atendimento pode ser ligada (Premium); se estiver, precisa estar como o texto descreve.
+        // D-OF-1 (13/11): a IA do atendimento pode ser ligada (Profissional e Premium desde 29/11); se estiver, precisa estar como o texto descreve.
         { id: 'whatsapp-ia', afirmacao: 'Com a IA do atendimento ligada: provedor OpenAI, teto mensal por empresa e teto mensal do whatsapp_atendimento configurados',
             ok: env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO !== 'modelo'
                 || (FORMATO_AUTORIZACAO_IA.test(env.WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO ?? '')
