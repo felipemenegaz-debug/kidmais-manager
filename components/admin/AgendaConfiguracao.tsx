@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { AgendaEscopo, EscopoConfiguravel } from '@/lib/agenda/configuracao-unidade';
-import { AJUSTE_INICIO_OPCOES, AJUSTE_INICIO_PASSO, textoAjusteInicio } from '@/lib/agenda/ajuste-inicio';
+import { AJUSTE_INICIO_OPCOES, AJUSTE_INICIO_OPCOES_LADO, AJUSTE_INICIO_PASSO, textoAjusteInicio } from '@/lib/agenda/ajuste-inicio';
 import { AVISO_IDA_SEM_VOLTA, AVISO_VOLTA_UM_SALAO } from '@/lib/agenda/saloes-liberacao';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
@@ -55,35 +55,50 @@ function Cadeado() {
 }
 
 /**
- * H-1 (29/11/2026): o buffet liga ou desliga o ajuste do início de cada horário e escolhe os minutos (mesmo valor para
- * antes e depois). Mudar o ajuste não altera festas já marcadas, por isso fica disponível mesmo com o horário travado.
+ * H-1 (29/11/2026): o buffet liga ou desliga o ajuste do início de cada horário e escolhe os minutos. Mudar o ajuste não
+ * altera festas já marcadas, por isso fica disponível mesmo com o horário travado.
+ * H-2b (30/11/2026): com a 143 no banco (`depoisDisponivel`), dois seletores, "antes" e "depois" (0 a 180 cada); ligar
+ * começa em 30 e 30, desligar volta a 0 e 0, e os dois em 0 desligam a chave. Sem a 143, um seletor só, como na H-1.
  * Um valor antigo fora da lista (ex.: 45 com passo 15) aparece como opção para não ser trocado sem querer.
  */
-function AjusteInicio({ horario, disabled, onChange }: { horario: HorarioForm; disabled: boolean; onChange: (minutos: number) => void }) {
-  // H-2a (plano H-2 §11.4): com minutos diferentes antes e depois gravados, esta tela mostra os dois limites só para
-  // leitura e manda o "antes" de volta, que o servidor reconhece como "não mudou" e preserva os dois lados.
-  const original = horario.original;
-  if (original && !original.herdado && original.ajusteInicioAntesMinutos !== original.ajusteInicioDepoisMinutos) {
-    return <div className={css.ajusteInicio} data-ajuste-inicio data-ajuste-somente-leitura>
-      <span>Antes: até {original.ajusteInicioAntesMinutos} min · Depois: até {original.ajusteInicioDepoisMinutos} min — ajuste pela versão nova da tela</span>
-      <span className={css.fraco} data-texto-ajuste-inicio>{textoAjusteInicio(original.ajusteInicioAntesMinutos, original.ajusteInicioDepoisMinutos)}</span>
+function AjusteInicio({ horario, disabled, depoisDisponivel, onChange }: { horario: HorarioForm; disabled: boolean; depoisDisponivel: boolean; onChange: (mudanca: { ajuste: number; depois: number }) => void }) {
+  const nome = horario.nome || 'este horário';
+  const comExtra = (lista: readonly number[], valor: number) => lista.includes(valor) ? lista : [...lista, valor].sort((a, b) => a - b);
+  if (!depoisDisponivel) {
+    const ligado = horario.ajuste > 0;
+    const opcoes = ligado ? comExtra(AJUSTE_INICIO_OPCOES, horario.ajuste) : AJUSTE_INICIO_OPCOES;
+    const um = (minutos: number) => onChange({ ajuste: minutos, depois: minutos });
+    return <div className={css.ajusteInicio} data-ajuste-inicio>
+      <label className={css.ajusteChave}>
+        <input type="checkbox" checked={ligado} disabled={disabled} onChange={(e) => um(e.target.checked ? AJUSTE_INICIO_PASSO : 0)} />
+        Permitir ajuste do início<span className={ws.srOnly}> de {nome}</span>
+      </label>
+      {ligado && <label>
+        <span className={ws.srOnly}>Minutos de ajuste do início de {nome}</span>
+        <select value={horario.ajuste} disabled={disabled} onChange={(e) => um(Number(e.target.value))}>
+          {opcoes.map((m) => <option key={m} value={m}>até {m} min antes ou depois</option>)}
+        </select>
+      </label>}
+      <span className={css.fraco} data-texto-ajuste-inicio>{textoAjusteInicio(horario.ajuste)}</span>
     </div>;
   }
-  const ligado = horario.ajuste > 0;
-  const opcoes = AJUSTE_INICIO_OPCOES.includes(horario.ajuste) || !ligado ? AJUSTE_INICIO_OPCOES : [...AJUSTE_INICIO_OPCOES, horario.ajuste].sort((a, b) => a - b);
-  const nome = horario.nome || 'este horário';
+  const ligado = horario.ajuste > 0 || horario.depois > 0;
+  const lado = (rotulo: 'antes' | 'depois', valor: number, mudar: (minutos: number) => void) => <label data-ajuste-lado={rotulo}>
+    <span>{rotulo === 'antes' ? 'Antes' : 'Depois'}</span>
+    <span className={ws.srOnly}> do início de {nome}</span>
+    <select value={valor} disabled={disabled} onChange={(e) => mudar(Number(e.target.value))}>
+      {comExtra(AJUSTE_INICIO_OPCOES_LADO, valor).map((m) => <option key={m} value={m}>{m === 0 ? 'nada' : `até ${m} min`}</option>)}
+    </select>
+  </label>;
   return <div className={css.ajusteInicio} data-ajuste-inicio>
     <label className={css.ajusteChave}>
-      <input type="checkbox" checked={ligado} disabled={disabled} onChange={(e) => onChange(e.target.checked ? AJUSTE_INICIO_PASSO : 0)} />
+      <input type="checkbox" checked={ligado} disabled={disabled}
+        onChange={(e) => onChange(e.target.checked ? { ajuste: AJUSTE_INICIO_PASSO, depois: AJUSTE_INICIO_PASSO } : { ajuste: 0, depois: 0 })} />
       Permitir ajuste do início<span className={ws.srOnly}> de {nome}</span>
     </label>
-    {ligado && <label>
-      <span className={ws.srOnly}>Minutos de ajuste do início de {nome}</span>
-      <select value={horario.ajuste} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))}>
-        {opcoes.map((m) => <option key={m} value={m}>até {m} min antes ou depois</option>)}
-      </select>
-    </label>}
-    <span className={css.fraco} data-texto-ajuste-inicio>{textoAjusteInicio(horario.ajuste)}</span>
+    {ligado && lado('antes', horario.ajuste, (ajuste) => onChange({ ajuste, depois: horario.depois }))}
+    {ligado && lado('depois', horario.depois, (depois) => onChange({ ajuste: horario.ajuste, depois }))}
+    <span className={css.fraco} data-texto-ajuste-inicio>{textoAjusteInicio(horario.ajuste, horario.depois)}</span>
   </div>;
 }
 
@@ -390,7 +405,7 @@ export default function AgendaConfiguracao({ vitrine }: { vitrine?: { dados: Dad
                     ? <button type="button" className={css.remover} aria-label={`Remover o horário ${h.nome}`} disabled={bloqueado} onClick={() => setForm({ ...form, horarios: form.horarios.filter((_, j) => j !== i) })}>×</button>
                     : <span />}
                 </div>
-                <AjusteInicio horario={h} disabled={bloqueado} onChange={(ajuste) => alterarHorario(i, { ajuste })} />
+                <AjusteInicio horario={h} disabled={bloqueado} depoisDisponivel={form.depoisDisponivel === true} onChange={(mudanca) => alterarHorario(i, mudanca)} />
                 {desativadoEm &&<div className={css.desativado}>
                   <span className={`${ws.badge} ${css.badgeAviso}`}>Desativado a partir de {diaMes(desativadoEm)}</span>
                   {!leitura && desativadoEm > hojeIso && <button type="button" className={ws.textButton} disabled={salvando || pendente} onClick={() => void cancelarDesativacao(h)}>Cancelar desativação</button>}

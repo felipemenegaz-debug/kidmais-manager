@@ -10,13 +10,15 @@ import ws from './workspace.module.css';
 
 /** Formulário da agenda (tela e assistente): texto como digitado; o servidor valida de novo (salvarAgendaEscopo). */
 export type SalaoForm = { chave: string; id?: string; nome: string; capacidade: string };
-export type HorarioForm = { chave: string; id?: string; nome: string; inicio: string; fim: string; dias: number[]; capacidade: string; saloes: string[]; ajuste: number; original?: HorarioAgenda };
+export type HorarioForm = { chave: string; id?: string; nome: string; inicio: string; fim: string; dias: number[]; capacidade: string; saloes: string[]; ajuste: number; depois: number; original?: HorarioAgenda };
+/** H-2b: `ajuste` = minutos antes; `depois` = minutos depois (igual ao antes enquanto o banco não tem a 143). */
 /** combinados: nomes dos salões combinados ativos (098), escolhíveis nos horários; não são editados neste formulário. */
 /**
  * versaoBase: versão da agenda (GET) em que o rascunho se baseia; vai no salvar. Nunca é lida de outro estado na hora de
  * salvar: quem recarrega a agenda e mantém o rascunho mantém também a versão antiga (o servidor responde AGENDA_MUDOU).
  */
-export type AgendaForm = { modo: Modo; capacidadeTipo: CapacidadeTipo; limite: string; intervalo: string; saloes: SalaoForm[]; horarios: HorarioForm[]; combinados?: string[]; versaoBase: string };
+/** depoisDisponivel (H-2b): o GET disse que o banco tem a coluna do "depois" (143); sem ela, a tela é a da H-1 (um valor só). */
+export type AgendaForm = { modo: Modo; capacidadeTipo: CapacidadeTipo; limite: string; intervalo: string; saloes: SalaoForm[]; horarios: HorarioForm[]; combinados?: string[]; versaoBase: string; depoisDisponivel?: boolean };
 
 export const DIAS = [
   { n: 1, letra: 'S', nome: 'Seg' }, { n: 2, letra: 'T', nome: 'Ter' }, { n: 3, letra: 'Q', nome: 'Qua' }, { n: 4, letra: 'Q', nome: 'Qui' },
@@ -57,11 +59,18 @@ export function formDaAgenda(agenda: AgendaEscopo): AgendaForm {
     saloes: agenda.saloes.map((s) => ({ chave: s.id, id: s.id, nome: s.nome, capacidade: s.capacidadeConvidados == null ? '' : String(s.capacidadeConvidados) })),
     horarios: agenda.horarios.map((h) => ({
       chave: h.id, id: h.id, nome: h.nome, inicio: h.inicio.slice(0, 5), fim: h.fim.slice(0, 5), dias: [...h.dias].sort((a, b) => a - b),
-      capacidade: String(h.capacidade), saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), ajuste: h.ajusteInicioMinutos ?? 0, original: h,
+      capacidade: String(h.capacidade), saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), ...ladosDoAjuste(h), original: h,
     })),
     combinados: (agenda.combinados ?? []).map((c) => c.nome),
     versaoBase: agenda.versaoAgenda,
+    depoisDisponivel: agenda.ajusteDepoisDisponivel === true,
   };
+}
+
+/** H-2b: antes e depois lidos do GET; resposta antiga (só o campo da H-1) vale para os dois lados; sem nada, desligado. */
+function ladosDoAjuste(h: Partial<Pick<HorarioAgenda, 'ajusteInicioMinutos' | 'ajusteInicioAntesMinutos' | 'ajusteInicioDepoisMinutos'>>) {
+  const antes = h.ajusteInicioAntesMinutos ?? h.ajusteInicioMinutos ?? 0;
+  return { ajuste: antes, depois: h.ajusteInicioDepoisMinutos ?? antes };
 }
 
 /** Salões escolhíveis nos horários: os simples do formulário e os combinados ativos (098; A e B não liberam AB). */
@@ -137,7 +146,8 @@ export function corpoSalvar(form: AgendaForm, estabelecimentoId: string | null, 
         capacidade: form.capacidadeTipo === 'POR_SALAO' ? Math.min(20, Math.max(1, doHorario.length)) : 1,
         saloes: doHorario,
         // H-1: o valor do formulário (o do herdado no assistente; o escolhido em Configurações; 0 no horário novo).
-        ajusteInicioMinutos: h.ajuste,
+        // H-2b: com a 143, o par antes/depois (o servidor mantém o gravado quando os dois não mudaram); sem ela, o campo da H-1.
+        ...(form.depoisDisponivel ? { ajusteInicioAntesMinutos: h.ajuste, ajusteInicioDepoisMinutos: h.depois } : { ajusteInicioMinutos: h.ajuste }),
       };
     }),
   };
@@ -151,7 +161,7 @@ function retratoDoForm(f: AgendaForm) {
   return JSON.stringify({
     modo: f.modo, capacidadeTipo: f.capacidadeTipo, limite: f.limite, intervalo: f.intervalo,
     saloes: f.saloes.map((s) => [s.id ?? null, s.nome, s.capacidade]),
-    horarios: f.horarios.map((h) => [h.id ?? null, h.nome, h.inicio, h.fim, [...h.dias].sort((a, b) => a - b), h.capacidade, [...h.saloes].sort(), h.ajuste]),
+    horarios: f.horarios.map((h) => [h.id ?? null, h.nome, h.inicio, h.fim, [...h.dias].sort((a, b) => a - b), h.capacidade, [...h.saloes].sort(), h.ajuste, h.depois]),
   });
 }
 
@@ -205,7 +215,7 @@ export function EditorSaloes({ form, onChange, disabled }: { form: AgendaForm; o
 }
 
 export const horarioNovo = (form: AgendaForm): HorarioForm => ({
-  chave: novaChave(), nome: '', inicio: '', fim: '', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: '1', ajuste: 0,
+  chave: novaChave(), nome: '', inicio: '', fim: '', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: '1', ajuste: 0, depois: 0,
   saloes: form.capacidadeTipo === 'POR_SALAO' ? nomesDosSaloes(form) : [],
 });
 
