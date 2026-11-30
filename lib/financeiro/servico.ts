@@ -547,9 +547,11 @@ function dataCivilSql(coluna: string) {
 }
 
 // A baixa do sinal da pré-reserva grava o instante real do Pix, nunca uma data escolhida: vale sempre a data de Brasília,
-// mesmo à meia-noite UTC, a mesma do sinal enquanto previsto. Ela é reconhecida pela chave inteira, PRE_RESERVA:<contrato
-// do próprio pagamento>: só o prefixo não basta, porque a API de recebimentos já aceitou chave enviada pelo cliente.
-const BAIXA_SINAL_PRE_RESERVA_SQL = `(starts_with(rec.chave_idempotencia, 'PRE_RESERVA:') AND EXISTS (
+// mesmo à meia-noite UTC, a mesma do sinal enquanto previsto. Ela é reconhecida pelo que o serviço de pagamento grava ao
+// aplicar o sinal: Pix, origem PRE_RESERVA no metadata e a chave inteira PRE_RESERVA:<contrato do próprio pagamento>.
+// Só a chave não basta, porque a API de recebimentos já aceitou chave enviada pelo cliente.
+const BAIXA_SINAL_PRE_RESERVA_SQL = `(rec.meio_pagamento = 'PIX' AND rec.metadata_provedor->>'origem' = 'PRE_RESERVA'
+  AND starts_with(rec.chave_idempotencia, 'PRE_RESERVA:') AND EXISTS (
   SELECT FROM pagamentos pag_sinal JOIN contrato_versoes ver_sinal ON ver_sinal.id = pag_sinal.contrato_versao_id
    WHERE pag_sinal.id = rec.pagamento_id AND rec.chave_idempotencia = 'PRE_RESERVA:' || ver_sinal.contrato_id::text))`;
 const DATA_RECEBIDO_SQL = `(CASE WHEN ${BAIXA_SINAL_PRE_RESERVA_SQL} THEN ${dataBrasiliaSql("rec.recebido_em")}
