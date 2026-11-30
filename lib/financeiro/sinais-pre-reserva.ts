@@ -1,5 +1,4 @@
 import type { DbExecutor } from "../db/contracts.ts";
-import { dataCivilSql } from "./data-civil.ts";
 
 /**
  * Sinais Pix da pré-reserva já conferidos pela Gestão que ainda não estão no caixa realizado. O sinal só entra no caixa
@@ -27,9 +26,8 @@ export function linhaSinalPrevisto(linha: Linha): SinalPreReservaPrevisto {
 export async function sinaisPreReservaPrevistos(tx: DbExecutor, empresaId: string, inicio: string, fim: string): Promise<SinalPreReservaPrevisto[]> {
   const { rows: [instalada] } = await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_situacoes') IS NOT NULL AS ok");
   if (!instalada?.ok) return [];
-  // Mesma regra do realizado: a baixa PRE_RESERVA grava este instante em `recebido_em`, e o sinal não pode trocar de dia
-  // (nem de mês) ao sair do previsto e entrar no realizado.
-  const data = dataCivilSql("r.confirmado_em");
+  // Data de Brasília do Pix, a mesma que a baixa PRE_RESERVA terá no realizado: o sinal não troca de dia ao virar baixa.
+  const data = "(r.confirmado_em AT TIME ZONE 'America/Sao_Paulo')::date";
   const { rows } = await tx.query<Linha>(
     `SELECT ${data}::text AS data, r.valor_centavos::text AS valor_centavos, s.dinheiro, cliente.nome_completo AS cliente
        FROM pre_reserva_situacoes s

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DbExecutor } from "../db/contracts.ts";
-import { dataCivilSql } from "./data-civil.ts";
 import { linhaSinalPrevisto, sinaisPreReservaPrevistos, SITUACOES_SINAL_PREVISTO } from "./sinais-pre-reserva.ts";
 
 const EMPRESA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -36,18 +35,9 @@ test("sinal conferido vira previsto com a data do Pix, o valor e a situação; s
   assert.deepEqual(consultas[1].params, [EMPRESA, "2026-11-01", "2026-11-30", ["EM_GARANTIA", "CREDITO_CONTRATO"]]);
 });
 
-test("a consulta fica na empresa, no período, fora da devolução e some quando o sinal já é baixa no plano", async () => {
-  const { tx, consultas } = fake(true);
-  await sinaisPreReservaPrevistos(tx, EMPRESA, "2026-11-01", "2026-11-30");
-  const sql = consultas[1].sql.replace(/\s+/g, " ");
-  assert.match(sql, /WHERE s\.empresa_id = \$1::uuid AND s\.dinheiro = ANY\(\$4::text\[\]\)/);
-  assert.match(sql, /cliente\.empresa_id = \$1::uuid/);
-  // A data do previsto segue a regra do realizado (dataCivilSql), aplicada ao instante do Pix.
-  const data = dataCivilSql("r.confirmado_em").replace(/\s+/g, " ");
-  assert.ok(sql.includes(`SELECT ${data}::text AS data`));
-  assert.ok(sql.includes(`${data} >= $2::date AND ${data} <= $3::date`));
-  assert.match(sql, /NOT EXISTS \(SELECT FROM pagamento_recebimentos baixa .*baixa\.chave_idempotencia = 'PRE_RESERVA:' \|\| r\.contrato_id::text\)/);
-  // A devolver, em devolução e devolvido ficam de fora: o dinheiro sai pela fila de devolução.
+// Período, empresa, situação, fuso e baixa no plano são provados pelas linhas que o PostgreSQL devolve
+// (sinais-pre-reserva.postgres.test.ts), com datas esperadas explícitas.
+test("só aguardando contrato e crédito no contrato viram previsto; sem nome, Cliente", () => {
   assert.deepEqual([...SITUACOES_SINAL_PREVISTO], ["EM_GARANTIA", "CREDITO_CONTRATO"]);
   assert.equal(linhaSinalPrevisto({ data: "2026-11-01", valor_centavos: "1", dinheiro: "EM_GARANTIA", cliente: "" }).descricao,
     "Sinal da pré-reserva — Cliente (aguardando contrato)");
