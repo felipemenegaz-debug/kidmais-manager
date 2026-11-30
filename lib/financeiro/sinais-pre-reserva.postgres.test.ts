@@ -106,6 +106,9 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
       VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', $2, '{"forma":"PIX"}'::jsonb)`, [pagamento, chave]);
     await manual(bia.pagamento!, 'PRE_RESERVA:manual-42');
     await manual(ivo.pagamento!, `PRE_RESERVA:${ivo.contrato}`);
+    // A baixa manual de Ivo não é a baixa do sinal: o crédito continua previsto em setembro.
+    assert.deepEqual((await sinaisPreReservaPrevistos(tx, a.empresa, '2026-09-01', '2026-09-30')).map((l) => [l.data, l.descricao]),
+      [['2026-09-15', 'Sinal da pré-reserva — Ivo Chave Manual (crédito no contrato)']]);
     const novembro = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
     assert.equal(novembro.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
     assert.deepEqual(novembro.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-11-13', 10000], ['2026-11-30', 10000]]);
