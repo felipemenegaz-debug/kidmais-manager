@@ -61,8 +61,8 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     await sinal(a, 'Eva Outubro', '2026-11-01T02:30:00Z');
     await sinal(a, 'Fábio Fim', '2026-12-01T02:30:00Z');
     await sinal(b, 'Gil Outra Empresa', '2026-11-15T15:00:00Z');
-    // Pix exatamente à meia-noite UTC: a baixa grava o mesmo instante em recebido_em, que o realizado lê como data manual
-    // (01/12). O previsto usa a mesma regra, para o sinal não trocar de mês ao virar baixa.
+    // Pix exatamente à meia-noite UTC = 21h de 30/11 em Brasília. A baixa grava o mesmo instante em recebido_em, e a regra
+    // da data manual (meia-noite UTC) não vale para ela: previsto e realizado ficam em 30/11.
     const hugo = await sinal(a, 'Hugo Meia-noite', '2026-12-01T00:00:00Z', { contrato: 'sem-baixa' });
     // Abertura conhecida: o saldo final só pode andar pelo realizado.
     await db.query(`INSERT INTO financeiro_aberturas (empresa_id, versao, data_base, saldo, justificativa, conjunto_hash, chave_idempotencia, criado_por)
@@ -75,6 +75,7 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     assert.deepEqual(linhas, [
       { data: '2026-11-09', descricao: 'Sinal da pré-reserva — Ana Garantia (aguardando contrato)', entrada: 10000, saida: 0, tipo: 'previsto' },
       { data: '2026-11-12', descricao: 'Sinal da pré-reserva — Bia Crédito (crédito no contrato)', entrada: 10000, saida: 0, tipo: 'previsto' },
+      { data: '2026-11-30', descricao: 'Sinal da pré-reserva — Hugo Meia-noite (crédito no contrato)', entrada: 10000, saida: 0, tipo: 'previsto' },
       { data: '2026-11-30', descricao: 'Sinal da pré-reserva — Fábio Fim (aguardando contrato)', entrada: 10000, saida: 0, tipo: 'previsto' },
     ]);
     assert.equal((await sinaisPreReservaPrevistos(tx, b.empresa, '2026-11-01', '2026-11-30')).length, 1);
@@ -90,18 +91,19 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     assert.deepEqual([caixa.saldoInicialCentavos, caixa.saldoFinalCentavos], [50000, 60000]);
     assert.ok(caixa.linhas.filter((l) => l.tipo === 'previsto').every((l) => l.saldo === null));
 
-    // Meia-noite UTC antes e depois da baixa: sempre dezembro, nunca novembro.
+    // Meia-noite UTC antes e depois da baixa: sempre 30/11, nunca dezembro.
     const dezembro = () => fluxoCaixa(tx, a.empresa, '2026-12-01', '2026-12-31', '2026-11-29');
     const antes = await dezembro();
-    assert.deepEqual(antes.linhas.filter((l) => l.descricao.includes('Hugo')).map((l) => [l.data, l.tipo, l.saldo]), [['2026-12-01', 'previsto', null]]);
+    assert.equal(antes.linhas.some((l) => l.descricao.includes('Hugo')), false);
     assert.equal(antes.entradasCentavos, 0);
     await baixar(hugo.pagamento!, hugo.contrato!, '2026-12-01T00:00:00Z');
-    const depois = await dezembro();
-    assert.equal(depois.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
-    assert.equal(depois.entradasCentavos, 10000);
-    assert.deepEqual([depois.saldoInicialCentavos, depois.saldoFinalCentavos], [60000, 70000]);
     const novembro = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
-    assert.deepEqual([novembro.entradasCentavos, novembro.saldoFinalCentavos], [10000, 60000]);
+    assert.equal(novembro.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
+    assert.deepEqual(novembro.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-11-13', 10000], ['2026-11-30', 10000]]);
+    assert.deepEqual([novembro.entradasCentavos, novembro.saldoInicialCentavos, novembro.saldoFinalCentavos], [20000, 50000, 70000]);
+    const depois = await dezembro();
+    assert.deepEqual([depois.entradasCentavos, depois.saldoInicialCentavos, depois.saldoFinalCentavos], [0, 70000, 70000]);
+    assert.equal(depois.linhas.some((l) => l.descricao.includes('Hugo')), false);
   } finally {
     await db.query('ROLLBACK');
     await encerrarDescartavel(db);

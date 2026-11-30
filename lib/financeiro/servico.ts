@@ -27,7 +27,6 @@ import {
 } from "./calculos.ts";
 import { saldoItemVigente } from "../pagamentos/services/alteracao-financeira-core.ts";
 import { sinaisPreReservaPrevistos } from "./sinais-pre-reserva.ts";
-import { dataCivilSql } from "./data-civil.ts";
 import {
   pendenciasDaAbertura,
   saldoDoPeriodo,
@@ -536,7 +535,21 @@ function dataBrasiliaSql(coluna: string) {
   return `(${coluna} AT TIME ZONE 'America/Sao_Paulo')::date`;
 }
 
-const DATA_RECEBIDO_SQL = dataCivilSql("rec.recebido_em");
+/**
+ * Data civil da baixa. A baixa manual grava a data escolhida à meia-noite UTC; esse instante exato é a própria data.
+ * Qualquer outro é um horário real e vale a data de Brasília. Só vale para `recebido_em`: estorno e devolução
+ * gravam horário real, e meia-noite UTC neles é 21:00 de Brasília do dia anterior.
+ */
+function dataCivilSql(coluna: string) {
+  return `(CASE WHEN ${coluna} = (date_trunc('day', ${coluna} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+    THEN (${coluna} AT TIME ZONE 'UTC')::date
+    ELSE (${coluna} AT TIME ZONE 'America/Sao_Paulo')::date END)`;
+}
+
+// A baixa do sinal da pré-reserva (chave PRE_RESERVA:<contrato>) grava o instante real do Pix, nunca uma data escolhida:
+// vale sempre a data de Brasília, mesmo à meia-noite UTC. É a mesma data do sinal enquanto previsto.
+const DATA_RECEBIDO_SQL = `(CASE WHEN starts_with(rec.chave_idempotencia, 'PRE_RESERVA:') THEN ${dataBrasiliaSql("rec.recebido_em")}
+  ELSE ${dataCivilSql("rec.recebido_em")} END)`;
 
 const LIQUIDO_RECEBIDO_SQL = `(rec.valor_bruto - LEAST(rec.valor_bruto, COALESCE((rec.metadata_provedor->>'taxaCentavos')::numeric, 0) / 100))`;
 
