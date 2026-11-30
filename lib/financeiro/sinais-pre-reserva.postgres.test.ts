@@ -55,7 +55,7 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
 
     // 02:30Z = 23:30 do dia anterior em São Paulo: a borda do período segue a data local do Pix.
     await sinal(a, 'Ana Garantia', '2026-11-10T02:30:00Z');
-    await sinal(a, 'Bia Crédito', '2026-11-12T15:00:00Z', { contrato: 'sem-baixa' });
+    const bia = await sinal(a, 'Bia Crédito', '2026-11-12T15:00:00Z', { contrato: 'sem-baixa' });
     await sinal(a, 'Caio Baixado', '2026-11-13T15:00:00Z', { contrato: 'com-baixa' });
     await sinal(a, 'Duda Devolver', '2026-11-14T15:00:00Z', { garantido: false });
     await sinal(a, 'Eva Outubro', '2026-11-01T02:30:00Z');
@@ -91,18 +91,22 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     assert.deepEqual([caixa.saldoInicialCentavos, caixa.saldoFinalCentavos], [50000, 60000]);
     assert.ok(caixa.linhas.filter((l) => l.tipo === 'previsto').every((l) => l.saldo === null));
 
-    // Meia-noite UTC antes e depois da baixa: sempre 30/11, nunca dezembro.
+    // Meia-noite UTC antes e depois da baixa: sempre 30/11, nunca dezembro. A baixa manual com chave parecida fica em 01/12.
     const dezembro = () => fluxoCaixa(tx, a.empresa, '2026-12-01', '2026-12-31', '2026-11-29');
     const antes = await dezembro();
     assert.equal(antes.linhas.some((l) => l.descricao.includes('Hugo')), false);
     assert.equal(antes.entradasCentavos, 0);
     await baixar(hugo.pagamento!, hugo.contrato!, '2026-12-01T00:00:00Z');
+    // Baixa manual antiga com o prefixo da chave, mas sem o contrato do próprio pagamento: continua data manual (01/12).
+    await db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'PRE_RESERVA:manual-42', '{"forma":"PIX"}'::jsonb)`, [bia.pagamento]);
     const novembro = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
     assert.equal(novembro.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
     assert.deepEqual(novembro.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-11-13', 10000], ['2026-11-30', 10000]]);
     assert.deepEqual([novembro.entradasCentavos, novembro.saldoInicialCentavos, novembro.saldoFinalCentavos], [20000, 50000, 70000]);
     const depois = await dezembro();
-    assert.deepEqual([depois.entradasCentavos, depois.saldoInicialCentavos, depois.saldoFinalCentavos], [0, 70000, 70000]);
+    assert.deepEqual(depois.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-12-01', 10000]]);
+    assert.deepEqual([depois.entradasCentavos, depois.saldoInicialCentavos, depois.saldoFinalCentavos], [10000, 70000, 80000]);
     assert.equal(depois.linhas.some((l) => l.descricao.includes('Hugo')), false);
   } finally {
     await db.query('ROLLBACK');

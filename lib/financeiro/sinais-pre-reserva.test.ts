@@ -32,13 +32,15 @@ test("sinal conferido vira previsto com a data do Pix, o valor e a situação; s
     { data: "2026-11-10", descricao: "Sinal da pré-reserva — Ana Souza (aguardando contrato)", entrada: 50000, saida: 0, tipo: "previsto" },
     { data: "2026-11-12", descricao: "Sinal da pré-reserva — Cliente (crédito no contrato)", entrada: 9000, saida: 0, tipo: "previsto" },
   ]);
-  assert.deepEqual(consultas[1].params, [EMPRESA, "2026-11-01", "2026-11-30", ["EM_GARANTIA", "CREDITO_CONTRATO"]]);
+  const [empresa, inicio, fim, situacoes] = consultas[1].params as [string, string, string, string[]];
+  assert.deepEqual([empresa, inicio, fim], [EMPRESA, "2026-11-01", "2026-11-30"]);
+  assert.deepEqual([...situacoes].sort(), ["CREDITO_CONTRATO", "EM_GARANTIA"]);
 });
 
 // Período, empresa, situação, fuso e baixa no plano são provados pelas linhas que o PostgreSQL devolve
 // (sinais-pre-reserva.postgres.test.ts), com datas esperadas explícitas.
 test("só aguardando contrato e crédito no contrato viram previsto; sem nome, Cliente", () => {
-  assert.deepEqual([...SITUACOES_SINAL_PREVISTO], ["EM_GARANTIA", "CREDITO_CONTRATO"]);
+  assert.deepEqual([...SITUACOES_SINAL_PREVISTO].sort(), ["CREDITO_CONTRATO", "EM_GARANTIA"]);
   assert.equal(linhaSinalPrevisto({ data: "2026-11-01", valor_centavos: "1", dinheiro: "EM_GARANTIA", cliente: "" }).descricao,
     "Sinal da pré-reserva — Cliente (aguardando contrato)");
 });
