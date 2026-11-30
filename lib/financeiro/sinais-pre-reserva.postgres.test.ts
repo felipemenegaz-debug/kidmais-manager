@@ -4,6 +4,7 @@ import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-
 import { cliente, comercial, contratoAssinado, executor, fechamento } from '../marketing/harness-postgres.ts';
 import { cenario, representante } from '../../scripts/integracao-importados-test-support.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
+import { reverterCreditoSemBaixa } from '../pre-reserva/destinacao.ts';
 import { sinaisPreReservaPrevistos } from './sinais-pre-reserva.ts';
 import { fluxoCaixa } from './servico.ts';
 
@@ -47,11 +48,11 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
         [e.empresa, pedido, ref, e.gestor, confirmadoEm, garantido ? 10000 : null,
           // Garantia vigente: um dia depois do Pix ou de agora, o que vier depois.
           garantido ? new Date(Math.max(Date.parse(confirmadoEm), Date.now()) + 86_400_000).toISOString() : null, garantido ? null : 'VALOR_DIVERGENTE',
-          contrato ? 'FORMALIZACAO' : null, contrato ? new Date(Math.max(Date.parse(confirmadoEm), Date.now()) + 1000).toISOString() : null, contrato]);
+          contrato ? 'FORMALIZACAO' : null, contrato ? new Date(Math.max(Date.parse(confirmadoEm), Date.now() - 60_000)).toISOString() : null, contrato]);
       return { ref, contrato, pagamento };
     };
     const baixar = (pagamento: string, contrato: string, instante: string) => db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
-      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, $2::timestamptz, $2::timestamptz, $3, '{"forma":"PIX"}'::jsonb)`, [pagamento, instante, `PRE_RESERVA:${contrato}`]);
+      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, $2::timestamptz, $2::timestamptz, $3, '{"origem":"PRE_RESERVA","endToEndId":"sintetico"}'::jsonb)`, [pagamento, instante, `PRE_RESERVA:${contrato}`]);
 
     // 02:30Z = 23:30 do dia anterior em São Paulo: a borda do período segue a data local do Pix.
     await sinal(a, 'Ana Garantia', '2026-11-10T02:30:00Z');
@@ -64,12 +65,14 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     // Pix exatamente à meia-noite UTC = 21h de 30/11 em Brasília. A baixa grava o mesmo instante em recebido_em, e a regra
     // da data manual (meia-noite UTC) não vale para ela: previsto e realizado ficam em 30/11.
     const hugo = await sinal(a, 'Hugo Meia-noite', '2026-12-01T00:00:00Z', { contrato: 'sem-baixa' });
+    // Crédito de setembro (fora dos períodos consultados): recebe adiante uma baixa manual com a chave inteira do contrato.
+    const ivo = await sinal(a, 'Ivo Chave Manual', '2026-09-15T15:00:00Z', { contrato: 'sem-baixa' });
     // Abertura conhecida: o saldo final só pode andar pelo realizado.
     await db.query(`INSERT INTO financeiro_aberturas (empresa_id, versao, data_base, saldo, justificativa, conjunto_hash, chave_idempotencia, criado_por)
       VALUES ($1::uuid, 1, '2026-11-01', 500, 'Abertura sintética', repeat('0', 64), 'sinal-caixa-abertura', $2::uuid)`, [a.empresa, a.gestor]);
 
     const situacoes = (await db.query(`SELECT s.dinheiro, count(*)::int AS n FROM pre_reserva_situacoes s WHERE s.empresa_id = $1 GROUP BY 1 ORDER BY 1`, [a.empresa])).rows;
-    assert.deepEqual(situacoes, [{ dinheiro: 'A_DEVOLVER', n: 1 }, { dinheiro: 'CREDITO_CONTRATO', n: 3 }, { dinheiro: 'EM_GARANTIA', n: 3 }]);
+    assert.deepEqual(situacoes, [{ dinheiro: 'A_DEVOLVER', n: 1 }, { dinheiro: 'CREDITO_CONTRATO', n: 4 }, { dinheiro: 'EM_GARANTIA', n: 3 }]);
 
     const linhas = await sinaisPreReservaPrevistos(tx, a.empresa, '2026-11-01', '2026-11-30');
     assert.deepEqual(linhas, [
@@ -97,17 +100,44 @@ test('sinal da pré-reserva no Fluxo de caixa: previsto por situação, fuso, em
     assert.equal(antes.linhas.some((l) => l.descricao.includes('Hugo')), false);
     assert.equal(antes.entradasCentavos, 0);
     await baixar(hugo.pagamento!, hugo.contrato!, '2026-12-01T00:00:00Z');
-    // Baixa manual antiga com o prefixo da chave, mas sem o contrato do próprio pagamento: continua data manual (01/12).
-    await db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
-      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'PRE_RESERVA:manual-42', '{"forma":"PIX"}'::jsonb)`, [bia.pagamento]);
+    // Baixas manuais antigas, com chave enviada pelo cliente: uma só com o prefixo, outra com a chave inteira do próprio
+    // contrato. Sem a origem PRE_RESERVA gravada pelo serviço, continuam data manual (01/12).
+    const manual = (pagamento: string, chave: string) => db.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', $2, '{"forma":"PIX"}'::jsonb)`, [pagamento, chave]);
+    await manual(bia.pagamento!, 'PRE_RESERVA:manual-42');
+    await manual(ivo.pagamento!, `PRE_RESERVA:${ivo.contrato}`);
     const novembro = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
     assert.equal(novembro.linhas.some((l) => l.descricao.startsWith('Sinal da pré-reserva — Hugo')), false);
     assert.deepEqual(novembro.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-11-13', 10000], ['2026-11-30', 10000]]);
     assert.deepEqual([novembro.entradasCentavos, novembro.saldoInicialCentavos, novembro.saldoFinalCentavos], [20000, 50000, 70000]);
     const depois = await dezembro();
-    assert.deepEqual(depois.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-12-01', 10000]]);
-    assert.deepEqual([depois.entradasCentavos, depois.saldoInicialCentavos, depois.saldoFinalCentavos], [10000, 70000, 80000]);
+    assert.deepEqual(depois.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]), [['2026-12-01', 10000], ['2026-12-01', 10000]]);
+    assert.deepEqual([depois.entradasCentavos, depois.saldoInicialCentavos, depois.saldoFinalCentavos], [20000, 70000, 90000]);
     assert.equal(depois.linhas.some((l) => l.descricao.includes('Hugo')), false);
+
+    // Crédito de Bia (sem baixa do sinal no plano) revertido pelo cancelamento da Festa, assumido e devolvido: some do
+    // previsto e o realizado não muda em nenhuma etapa.
+    const realizadoNovembro = async () => {
+      const caixa = await fluxoCaixa(tx, a.empresa, '2026-11-01', '2026-11-30', '2026-11-29');
+      return {
+        bia: caixa.linhas.filter((l) => l.descricao.includes('Bia')).length,
+        realizado: caixa.linhas.filter((l) => l.tipo === 'realizado').map((l) => [l.data, l.entrada]),
+        saldos: [caixa.entradasCentavos, caixa.saldoInicialCentavos, caixa.saldoFinalCentavos],
+      };
+    };
+    const esperado = { bia: 0, realizado: [['2026-11-13', 10000], ['2026-11-30', 10000]], saldos: [20000, 50000, 70000] };
+    const situacaoBia = async () => (await db.query(`SELECT s.dinheiro FROM pre_reserva_situacoes s JOIN pre_reserva_recebimentos r USING (empresa_id, end_to_end_id)
+      WHERE r.contrato_id = $1`, [bia.contrato])).rows[0].dinheiro;
+    await db.query(`UPDATE contratos SET status = 'CANCELADO', cancelado_em = clock_timestamp() - interval '30 seconds' WHERE id = $1`, [bia.contrato]);
+    await reverterCreditoSemBaixa(tx, a.empresa, bia.contrato!, a.gestor);
+    assert.equal(await situacaoBia(), 'A_DEVOLVER');
+    assert.deepEqual(await realizadoNovembro(), esperado);
+    await db.query(`UPDATE pre_reserva_recebimentos SET devolucao_assumida_por = $2, devolucao_assumida_em = clock_timestamp() - interval '20 seconds' WHERE contrato_id = $1`, [bia.contrato, a.gestor]);
+    assert.equal(await situacaoBia(), 'EM_DEVOLUCAO');
+    assert.deepEqual(await realizadoNovembro(), esperado);
+    await db.query(`UPDATE pre_reserva_recebimentos SET devolvido_em = clock_timestamp() - interval '10 seconds', devolvido_por = $2, referencia_devolucao = 'Devolução sintética' WHERE contrato_id = $1`, [bia.contrato, a.gestor]);
+    assert.equal(await situacaoBia(), 'DEVOLVIDO');
+    assert.deepEqual(await realizadoNovembro(), esperado);
   } finally {
     await db.query('ROLLBACK');
     await encerrarDescartavel(db);
