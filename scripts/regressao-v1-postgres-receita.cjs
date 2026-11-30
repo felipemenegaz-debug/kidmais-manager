@@ -275,7 +275,18 @@ async function aplicarMigration(client, arquivo, checks) {
   // 135: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
   const portao135 = arquivo.split("_")[1] === "135";
   if (portao135) await client.query("SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'");
-  try { await client.query(ler(`database/migrations/${arquivo}`)); } finally { if (portao135) await client.query("RESET kidmais.portao_135"); }
+  // Astra r1 (P3): se a migration falhar dentro do BEGIN dela, a transação fica abortada; o RESET do finally falharia e
+  // esconderia o erro original. Então: ROLLBACK (sem efeito fora de transação), RESET e o erro original segue.
+  try {
+    await client.query(ler(`database/migrations/${arquivo}`));
+  } catch (erro) {
+    if (portao135) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      await client.query("RESET kidmais.portao_135").catch(() => undefined);
+    }
+    throw erro;
+  }
+  if (portao135) await client.query("RESET kidmais.portao_135");
   for (const c of exigidos.filter((x) => !x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
 }
 
@@ -373,4 +384,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, restaurar, removerBanco, aplicarMigracoes };
+module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, restaurar, removerBanco, aplicarMigracoes, aplicarMigration };

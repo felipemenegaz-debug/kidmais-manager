@@ -489,7 +489,7 @@ const ESTADO_POSTGRES = {
   // ordens, leitura pública e fotos, POST real com 409 e concorrência na trava da data, emissão com a preferência.
   "lib/agenda/saloes-publicos-sd.postgres.test.ts": { descartavel: "104" },
   // Plano importados com adicionais (rev. 2): A (pacote integral), B (revisão normalizada de legado) e misto; hash v1 e v2 no 106.
-  "lib/contratos/integracao-importados/importados-adicionais.postgres.test.ts": { descartavel: "106", tambem: ["108", "114"] },
+  "lib/contratos/integracao-importados/importados-adicionais.postgres.test.ts": { descartavel: "106", tambem: ["108", "114", "143"] },
   // Retomada 098 (28/10/2026, rev. 2.1): 107 aplicada pela suíte sobre o 106 (base canônica e deriva do staging simulada)
   // e 108 aplicada pela suíte sobre o 107 (instalação, down/up, guardas, interseção, D5, concorrência, filtro público).
   "lib/agenda/reparo-agenda-107.postgres.test.ts": { descartavel: "106" },
@@ -524,7 +524,7 @@ const ESTADO_POSTGRES = {
   // E2b (31/10/2026, rev. 2.1): 108 aplicada pela suíte sobre o 107 (helper AUSENTE → NOVA), papéis, universo, preferência e corrida.
   "lib/agenda/saloes-combinados-publicos-e2b.postgres.test.ts": { descartavel: "107" },
   // S-E restante: importação V3 (salão escolhido) e "Desistir da troca". Modelos SEPARADOS: 106 = 094+100 (staging) e 098 = 094+098.
-  "lib/contratos/integracao-importados/importacao-v3-desistir.postgres.test.ts": { descartavel: "106", tambem: ["108", "114"] },
+  "lib/contratos/integracao-importados/importacao-v3-desistir.postgres.test.ts": { descartavel: "106", tambem: ["108", "114", "143"] },
   "lib/agenda/convidados-primeiro-sc.postgres.test.ts": { descartavel: "097", tambem: ["103", "108", "114"] },
   // Gate antes de staging (conferência do delta 7): rollback real e adversarial da 094, durações com SQL real, hold da
   // remarcação sob a 094 e concorrência entre conexões, no inventário inteiro até a 094.

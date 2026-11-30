@@ -16,6 +16,13 @@ BEGIN
   IF current_setting('kidmais.rollback_143', true) IS DISTINCT FROM 'descartar-ajuste-depois' THEN
     RAISE EXCEPTION '143 rollback: confirme com SET kidmais.rollback_143 = ''descartar-ajuste-depois'' (os minutos "depois" gravados serão perdidos)';
   END IF;
+  -- Astra r1 (P2): as mesmas travas do registro (staging:143 e production:143), tomadas ANTES de olhar as tentativas e
+  -- mantidas até o COMMIT. Com o registro aplicando a 143 agora, a trava está com ele e este arquivo recusa; tomada aqui,
+  -- o registro é que recusa até o fim desta transação, e a consulta abaixo não pode ficar velha antes dos DROP.
+  IF NOT pg_try_advisory_xact_lock(hashtext('kidmais-migration'), hashtext('staging:143'))
+     OR NOT pg_try_advisory_xact_lock(hashtext('kidmais-migration'), hashtext('production:143')) THEN
+    RAISE EXCEPTION '143 rollback: o registro de migrations está usando a 143 agora (trava ocupada); nada foi alterado';
+  END IF;
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '143' AND arquivada_em IS NULL) THEN
       RAISE EXCEPTION '143 rollback: a 143 tem tentativa ativa no registro; num ambiente registrado use correção para a frente ou restauração (PITR), não este arquivo';

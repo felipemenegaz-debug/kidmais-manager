@@ -265,6 +265,14 @@ test('143 (agenda H-2, depois do ajuste do início): sem a 136 = antecessora pen
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261130_143_ajuste_inicio_depois_down.sql'), 'utf8');
   await assert.rejects(sql(b, down), /confirme com SET kidmais.rollback_143/);
   await assert.rejects(sql(b, "SET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /tentativa ativa no registro/);
+  // Astra r1 (P2): com a trava do registro ocupada (staging:143 ou production:143), o down recusa antes de olhar as tentativas.
+  for (const chave of ['staging:143', 'production:143']) {
+    const dono = await apoio.conectar(P, b);
+    try {
+      await dono.query("SELECT pg_advisory_lock(hashtext('kidmais-migration'), hashtext($1::text))", [chave]);
+      await assert.rejects(sql(b, "SET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /registro de migrations está usando a 143 agora/);
+    } finally { await dono.end(); }
+  }
   assert.equal(await coluna(), 1, 'down recusado não mexe');
   ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
 });

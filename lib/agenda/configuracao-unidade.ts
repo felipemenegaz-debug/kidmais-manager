@@ -516,16 +516,20 @@ export function ajusteInicioAGravar(informado: AjusteInformado, atual: AjusteGra
     if (antes === 0 && depois === 0) {
       resultado = { antes: 0, depois: null, passo: atual?.passo ?? AJUSTE_INICIO_PASSO };
     } else {
+      // Astra r1 (P3): sem a 143, o par assimétrico recebe AJUSTE_DEPOIS_INDISPONIVEL antes de qualquer outra recusa.
+      if (antes !== depois && !depoisDisponivel) recusarDepoisIndisponivel(nome);
       if (antes % AJUSTE_INICIO_PASSO !== 0 || depois % AJUSTE_INICIO_PASSO !== 0) {
         recusar("DADOS_INVALIDOS", `O ajuste do início do horário ${nome} precisa ser de 30 em 30 minutos, antes e depois. Escolha os dois.`);
       }
       resultado = { ...normalizarAjuste({ antes, depois }), passo: AJUSTE_INICIO_PASSO };
     }
   }
-  if (resultado.depois !== null && !depoisDisponivel) {
-    recusar("AJUSTE_DEPOIS_INDISPONIVEL", `Minutos diferentes antes e depois ainda não estão disponíveis. Use o mesmo valor nos dois lados do horário ${nome}.`);
-  }
+  if (resultado.depois !== null && !depoisDisponivel) recusarDepoisIndisponivel(nome);
   return resultado;
+}
+
+function recusarDepoisIndisponivel(nome: string): never {
+  return recusar("AJUSTE_DEPOIS_INDISPONIVEL", `Minutos diferentes antes e depois ainda não estão disponíveis. Use o mesmo valor nos dois lados do horário ${nome}.`);
 }
 
 /** Regras ligadas ao horário de origem (preço NOBRE/PADRÃO, disponibilidade e descontos dos pacotes da empresa). */
@@ -839,6 +843,9 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   }
 
   const depois = await lerAgendaEscopo(tx, ctx.empresaId, input.estabelecimentoId);
+  // Astra r1 (P2): salvar de novo a mesma agenda (inclusive o par antes/depois igual ao efetivo) não muda o agregado,
+  // não muda a versão e não acrescenta AGENDA_ATUALIZADA; só a mudança efetiva é auditada.
+  if (antes.config && antes.versaoAgenda === depois.versaoAgenda && fotografiaAuditada(antes) === fotografiaAuditada(depois)) return depois;
   await auditarMutacaoComercial(tx, {
     usuarioId: ctx.usuarioId,
     requestId: ctx.requestId,
@@ -851,6 +858,16 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
     depois: { estabelecimentoId: input.estabelecimentoId, origem, versaoAgenda: depois.versaoAgenda, config: depois.config, saloes: depois.saloes, horarios: depois.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes, ajusteInicioMinutos: h.ajusteInicioMinutos, ajusteInicioAntesMinutos: h.ajusteInicioAntesMinutos, ajusteInicioDepoisMinutos: h.ajusteInicioDepoisMinutos })) },
   });
   return depois;
+}
+
+/** O que a auditoria da agenda registra, sem o carimbo de quem/quando configurou (muda a cada gravação). */
+function fotografiaAuditada(a: Pick<AgendaEscopo, "config" | "saloes" | "combinados" | "horarios">) {
+  const config = a.config && { ...a.config, configuradoPor: null, configuradoEm: null };
+  return JSON.stringify({
+    config, saloes: a.saloes, combinados: a.combinados,
+    horarios: a.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes,
+      ajusteInicioAntesMinutos: h.ajusteInicioAntesMinutos, ajusteInicioDepoisMinutos: h.ajusteInicioDepoisMinutos })),
+  });
 }
 
 async function horarioProprio(tx: DbExecutor, empresaId: string, horarioId: string) {
