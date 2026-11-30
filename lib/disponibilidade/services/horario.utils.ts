@@ -89,11 +89,14 @@ export function gerarHorariosCandidatos(
   const inicioBase = horaParaMinutos(config.horarioInicioPadrao);
   const fimBase = horaParaMinutos(config.horarioFimPadrao);
   const duracao = fimBase - inicioBase;
-  const tolerancia = config.toleranciaInicioMinutos;
+  // H-2: "antes" e "depois" separados (o depois já vem resolvido como coalesce(depois, antes) pelo repositório).
+  // Os CHECKs (005 e 143) garantem os dois lados múltiplos do passo, então o ajuste 0 (original) sempre aparece.
+  const antes = config.toleranciaInicioMinutos;
+  const depois = config.toleranciaInicioDepoisMinutos ?? antes;
   const passo = config.passoInicioMinutos;
   const candidatos: HorarioCandidatoCalculado[] = [];
 
-  for (let ajuste = -tolerancia; ajuste <= tolerancia; ajuste += passo) {
+  for (let ajuste = 0 - antes; ajuste <= depois; ajuste += passo) { // 0 - antes: nunca -0 com antes = 0
     const inicio = inicioBase + ajuste;
     const fim = inicio + duracao;
 

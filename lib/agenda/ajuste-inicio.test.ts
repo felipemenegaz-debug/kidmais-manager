@@ -38,23 +38,26 @@ test("H-1: valor fora de 0–180 ou quebrado é recusado antes de consultar o ba
   }
 });
 
-test("H-1: o que gravar — ausente mantém, igual mantém o passo antigo, novo exige 30 em 30", () => {
-  // Horário novo sem valor: como antes da H-1 (0, passo 30).
-  assert.deepEqual(ajusteInicioAGravar(undefined, null, "Tarde"), { tolerancia: 0, passo: 30 });
+test("H-1: o que gravar (legado) — ausente mantém, igual mantém o passo antigo, novo exige 30 em 30", () => {
+  const g = (antes: number, passo: number, depois: number | null = null) => ({ antes, depois, passo });
+  const legado = (ajusteInicioMinutos?: number) => ({ ajusteInicioMinutos });
+  // Horário novo sem valor: como antes da H-1 (0, NULL, passo 30).
+  assert.deepEqual(ajusteInicioAGravar(legado(), null, "Tarde", true), g(0, 30));
   // Existente sem valor: não mexe (inclusive passo legado diferente de 30).
-  assert.deepEqual(ajusteInicioAGravar(undefined, { tolerancia: 45, passo: 15 }, "Tarde"), { tolerancia: 45, passo: 15 });
+  assert.deepEqual(ajusteInicioAGravar(legado(), g(45, 15), "Tarde", true), g(45, 15));
   // Igual ao gravado: mantém tolerância e passo legados (a tela reenvia o valor que leu).
-  assert.deepEqual(ajusteInicioAGravar(45, { tolerancia: 45, passo: 15 }, "Tarde"), { tolerancia: 45, passo: 15 });
+  assert.deepEqual(ajusteInicioAGravar(legado(45), g(45, 15), "Tarde", true), g(45, 15));
   // Valor novo: passo vira 30.
-  assert.deepEqual(ajusteInicioAGravar(60, { tolerancia: 30, passo: 30 }, "Tarde"), { tolerancia: 60, passo: 30 });
-  assert.deepEqual(ajusteInicioAGravar(60, { tolerancia: 45, passo: 15 }, "Tarde"), { tolerancia: 60, passo: 30 });
-  assert.deepEqual(ajusteInicioAGravar(90, null, "Tarde"), { tolerancia: 90, passo: 30 });
+  assert.deepEqual(ajusteInicioAGravar(legado(60), g(30, 30), "Tarde", true), g(60, 30));
+  assert.deepEqual(ajusteInicioAGravar(legado(60), g(45, 15), "Tarde", true), g(60, 30));
+  assert.deepEqual(ajusteInicioAGravar(legado(90), null, "Tarde", false), g(90, 30));
   // Desligar: tolerância 0; o passo não importa e fica como estava (o CHECK aceita qualquer passo com 0).
-  assert.deepEqual(ajusteInicioAGravar(0, { tolerancia: 45, passo: 15 }, "Tarde"), { tolerancia: 0, passo: 15 });
-  assert.deepEqual(ajusteInicioAGravar(0, null, "Tarde"), { tolerancia: 0, passo: 30 });
-  // Valor novo fora do passo de 30: recusado com o nome do horário.
-  assert.throws(() => ajusteInicioAGravar(45, { tolerancia: 30, passo: 30 }, "Tarde"), /horário Tarde precisa ser de 30 em 30/);
-  assert.throws(() => ajusteInicioAGravar(15, null, "Noite"), /horário Noite precisa ser de 30 em 30/);
+  assert.deepEqual(ajusteInicioAGravar(legado(0), g(45, 15), "Tarde", true), g(0, 15));
+  assert.deepEqual(ajusteInicioAGravar(legado(0), null, "Tarde", true), g(0, 30));
+  // Valor novo fora do passo de 30: recusado com o nome do horário (§11.5: antes do SQL; 60 → 45 nunca chega ao CHECK).
+  assert.throws(() => ajusteInicioAGravar(legado(45), g(30, 30), "Tarde", true), /horário Tarde precisa ser de 30 em 30/);
+  assert.throws(() => ajusteInicioAGravar(legado(45), g(60, 30), "Tarde", true), /horário Tarde precisa ser de 30 em 30/);
+  assert.throws(() => ajusteInicioAGravar(legado(15), null, "Noite", true), /horário Noite precisa ser de 30 em 30/);
 });
 
 const turno = (inicio: string, fim: string, tolerancia: number, passo = 30): ConfiguracaoAgendaRecord => ({
@@ -108,9 +111,9 @@ test("H-1: na ida a mais de um salão, mudar o ajuste do início é recusado (fi
     saloes: [{ id: "s1", nome: "Salão 1", capacidadeConvidados: 80 }],
     combinados: [],
     horarios: [
-      { id: "h1", codigo: "TURNO_1", nome: "Manhã", inicio: "10:00", fim: "14:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
+      { id: "h1", codigo: "TURNO_1", nome: "Manhã", inicio: "10:00", fim: "14:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, ajusteInicioAntesMinutos: 30, ajusteInicioDepoisMinutos: 30, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
     ],
-    versaoAgenda: "v", maisDeUmSalaoLiberado: true,
+    versaoAgenda: "v", maisDeUmSalaoLiberado: true, ajusteDepoisDisponivel: true,
   } as AgendaEscopo;
   const ida = (ajuste?: number): SalvarAgenda => ({
     estabelecimentoId: null, modo: "FIXO", capacidadeTipo: "POR_SALAO", limiteFestasDia: 4, intervaloMinimoMinutos: 60,

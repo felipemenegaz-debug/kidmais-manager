@@ -4,7 +4,13 @@ export type ConfiguracaoAgendaRecord = {
   nome: string;
   horarioInicioPadrao: string;
   horarioFimPadrao: string;
+  /** H-2: minutos antes do início padrão (tolerancia_inicio_minutos). */
   toleranciaInicioMinutos: number;
+  /**
+   * H-2 (143): minutos depois, já resolvido como coalesce(depois, antes) pelo repositório. Opcional só para registros
+   * montados em memória (regras, testes antigos): ausente = igual ao antes.
+   */
+  toleranciaInicioDepoisMinutos?: number;
   passoInicioMinutos: number;
   ordemExibicao: number;
   ativo: boolean;
