@@ -101,7 +101,7 @@ export async function lerAgendaReferencia(db: DbExecutor, empresaId: string, est
     horarios = proprios.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.inicio), fim: hora(h.fim),
       dias: h.dias_semana?.map(Number) ?? TODOS_OS_DIAS, capacidade: Number(h.capacidade),
-      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], herdado: false,
+      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], ajusteInicioMinutos: Number(h.tolerancia_inicio_minutos), herdado: false,
       festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   } else {
@@ -111,7 +111,7 @@ export async function lerAgendaReferencia(db: DbExecutor, empresaId: string, est
     horarios = herdados.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.horarioInicioPadrao), fim: hora(h.horarioFimPadrao),
       dias: h.diasSemana ?? TODOS_OS_DIAS, capacidade: 1, desativadoAPartirDe: h.desativadoAPartirDe ?? null,
-      saloes: [], herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
+      saloes: [], ajusteInicioMinutos: h.toleranciaInicioMinutos, herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   }
   const c = config.rows[0];

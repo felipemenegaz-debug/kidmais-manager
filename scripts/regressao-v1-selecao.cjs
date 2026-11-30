@@ -429,6 +429,9 @@ const ESTADO_POSTGRES = {
   // cancelamento, regras (b) e corte, rota real e guarda de tenant. Modelos 097 (sem 100), 097 + 100 (variante) e 098.
   "lib/agenda/agenda-versao.postgres.test.ts": { descartavel: "097", tambem: ["108", "114"] },
   "lib/agenda/agenda-versao-100.postgres.test.ts": { descartavel: "097" },
+  // H-1 (29/11/2026): ajuste do início por horário (tolerância/passo) pelo serviço real, sem migration nova: gravação,
+  // leitura, valor legado mantido, recusa sem gravar, disponibilidade com 0/60/90/120 e isolamento por empresa.
+  "lib/agenda/ajuste-inicio.postgres.test.ts": { descartavel: "114" },
   // 23/10/2026: salão combinado (098, fase 1 dos salões) aplicado pela suíte sobre o modelo 097 (inventário inteiro antes dela): SQL direto, guardas,
   // concorrência real nas duas ordens, paridade SQL × Core, faixa de 21h–24h de São Paulo, rollback e manifesto.
   "lib/agenda/saloes-combinados-098.postgres.test.ts": { descartavel: "097-sem-087", semGuardaSalao: { modelos: ["097-sem-087"], motivo: RETRATO_COM_GATILHOS } },
