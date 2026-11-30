@@ -212,8 +212,8 @@ test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos s�
         const exibido = filtrar(plano.itens).includes(item);
         assert.equal(exibido, visivel(item.recursos), `${plano.id}: ${item.texto}`);
     }
-    // Enquanto o orçamento online está oculto, a linha do Profissional não o promete; o Premium já tem o Wall-e (23/11).
-    assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Cresça', 'Atenda 24 h']);
+    // Enquanto o orçamento online está oculto, a linha do Profissional não o promete. Desde 30/11 o Premium não usa "Atenda 24 h" (o Wall-e também está no Profissional).
+    assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Cresça', 'Equipe sem limite']);
     assert.match(descricaoPlano(planos[1]), /Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior/);
     assert.doesNotMatch(descricaoPlano(planos[1]), /venda mais|orçamento/i);
     // Wall-e em production (18/11): seção e dúvida aparecem; a marca segue oculta (o painel promete logo e cores).
@@ -508,7 +508,7 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     // D-PL-4: implantação do Premium com a conexão do WhatsApp, oculta junto com o Wall-e.
     assert.ok(porId.premium.itens.some(i => i.recursos.includes('implantacao') && i.recursos.includes('walle_whatsapp')));
     // D-PL-6: linhas completas dos planos quando todos os recursos estiverem disponíveis.
-    assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Atenda 24 h']);
+    assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Equipe sem limite']);
 });
 
 test('iA.Fest: identidade atual e projeto publicitário pausado fora da vitrine', () => {
@@ -615,7 +615,8 @@ test('descrição dos planos pelo catálogo: sem permissões, nenhum plano prome
         }
         for (const plano of cat.planos) assert.ok(texto.includes(plano.descricaoMinima.toLowerCase()), plano.id + ': linha mínima');
     }
-    // Com permissões disponível, a promessa do Premium volta (com o Wall-e ligado, a linha completa: "equipe grande").
+    // Com permissões disponível, a promessa do Premium volta (linha completa desde 30/11: "equipe sem limite").
     const real = textoDaPagina(render(carregarModulo('components/site/Planos.tsx', { ...dubles, 'next': {} }).default as ComponentType<Record<string, unknown>>, { publicado: true, aberto: true, contato: configuracaoSite({}) }));
-    assert.ok(real.includes('equipe grande'));
+    assert.ok(real.includes('equipe sem limite'));
+    assert.equal(real.includes('atenda 24 h'), false);
 });
