@@ -151,3 +151,13 @@ test('módulo puro: não conecta, não lê env, não grava; o roteiro em docs/ �
   assert.match(doc, /\| 098 \| EXCLUIDA \|/); assert.match(doc, /\| 099 \| JA_APLICADA \|/); assert.match(doc, /\| 105 \| JA_APLICADA \|/);
   assert.doesNotMatch(doc, /SENHA|postgres(ql)?:\/\/|dpg-/);
 });
+
+test('143 (Astra r1, P1): o passo e o roteiro dizem a sequência H-2a em todas as réplicas → 143 → H-2b e o piso de volta H-2a', () => {
+  const p = o.ORDEM.find(x => x.id === '143');
+  assert.ok(p, '143 na ordem');
+  const texto = JSON.stringify(p);
+  assert.match(texto, /SEQUÊNCIA: 1\) código H-2a LIVE em todas as réplicas \(web e worker\), nenhuma H-1 viva; 2\) a 143; 3\) só então a H-2b/);
+  assert.match(texto, /PISO DE VOLTA depois da 143 = H-2a, nunca a H-1/);
+  const linha = o.roteiro().split('\n').filter(l => l.includes('143'));
+  assert.ok(linha.some(l => /SEQUÊNCIA/.test(l) && /PISO DE VOLTA/.test(l)), 'o roteiro gerado traz a sequência e o piso');
+});

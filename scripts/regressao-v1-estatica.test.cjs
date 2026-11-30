@@ -265,3 +265,20 @@ test("heap: o arquivo de teste que o node --test executa recebe o teto de verdad
     fs.rmSync(pasta, { recursive: true, force: true });
   }
 });
+
+test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original (ROLLBACK antes do RESET do portão)", async () => {
+  const receita = require("./regressao-v1-postgres-receita.cjs");
+  const enviados = [];
+  let abortada = false;
+  const falso = {
+    async query(texto) {
+      enviados.push(/^\s*(SET|RESET|ROLLBACK)/.test(texto) ? texto : "<migration>");
+      if (abortada && !/^ROLLBACK/.test(texto)) throw new Error("current transaction is aborted");
+      if (/^ROLLBACK/.test(texto)) { abortada = false; return {}; }
+      if (!/^\s*(SET|RESET)/.test(texto)) { abortada = true; throw new Error("erro original da migration"); }
+      return {};
+    },
+  };
+  await assert.rejects(receita.aplicarMigration(falso, "20261123_135_whatsapp_consumo_mensal.sql", () => []), /erro original da migration/);
+  assert.deepEqual(enviados, ["SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'", "<migration>", "ROLLBACK", "RESET kidmais.portao_135"]);
+});
