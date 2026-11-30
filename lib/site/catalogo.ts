@@ -28,15 +28,26 @@ export const recursos = {
     suporte: { nome: 'Suporte por WhatsApp e e-mail', status: 'disponivel', termos: ['suporte'], evidencia: 'Decisão de Felipe D-LAN-2 (23/11/2026): WhatsApp em horário comercial e e-mail fora dele, sem promessa de 24 h; canais em SITE_ATENDIMENTO_WHATSAPP e SITE_ATENDIMENTO_EMAIL.' },
     implantacao: { nome: 'Implantação guiada', status: 'disponivel', termos: ['implantação'], evidencia: 'Serviço humano, incluído em todos os planos e sem cobrança (decisão de Felipe, 15/11/2026).' },
 
-    orcamento: { nome: 'Orçamento online', status: 'oculto', termos: ['orçamento online', 'página do buffet', 'monta o orçamento sozinho'], evidencia: 'COTACAO_PUBLICA_POR_EMPRESA desligada em production. Ligar antes da venda (lista de Felipe).' },
+    // 29/11/2026: a pré-reserva está ligada só na Kidmais, pelas páginas globais da empresa legada. Para outro buffet, /b/<código>
+    // exige COTACAO_PUBLICA_POR_EMPRESA=true, desligada em production (o 404 de /b/kidmais/meu-pedido de 29/11 confirma). Ligar antes de mostrar.
+    orcamento: { nome: 'Orçamento online', status: 'oculto', termos: ['orçamento online', 'página do buffet', 'monta o orçamento sozinho', 'pré-reserva'], evidencia: 'COTACAO_PUBLICA_POR_EMPRESA desligada em production. Ligar antes da venda (lista de Felipe).' },
     agenda_saloes: { nome: 'Agenda por salão', status: 'oculto', termos: ['por salão', 'mais de um salão', 'salões'], evidencia: 'AGENDA_MAIS_DE_UM_SALAO desligada em production (um salão; nota "Variaveis production 20261112").' },
-    financeiro_completo: { nome: 'Financeiro completo', status: 'oculto', termos: ['financeiro completo', 'contas a pagar', 'fluxo de caixa', 'caixa completo'], evidencia: 'P2 fase A/B só em PRs para staging (#381/#388), sem merge; 120/121 não aplicadas.' },
-    marketing: { nome: 'Marketing e site do buffet', status: 'oculto', termos: ['marketing', 'site do buffet', 'campanha'], evidencia: 'MARKETING_* desligadas em production; #417 só em staging (15/11/2026).' },
+    // 29/11/2026 (P-1, Felipe aprovou mostrar o que o Profissional já tem): a P2 (#381/#388) era o motivo da ocultação, mas contas a pagar,
+    // fluxo de caixa e relatórios existem desde a V1 e não dependem dela. As operações da P2 (abertura, liquidação, reversão) seguem
+    // com as chaves FINANCEIRO_*_ATIVA desligadas e não são prometidas aqui.
+    financeiro_completo: { nome: 'Financeiro completo', status: 'disponivel', termos: ['financeiro completo', 'contas a pagar', 'fluxo de caixa', 'caixa completo'], evidencia: 'Contas a pagar, fluxo de caixa e relatórios (app/admin/financeiro, 877166e3, V1) no código de production c18d6fb0 (árvore igual a staging a1f1229f, 29/11/2026), sem chave de ambiente; travados no Essencial por FINANCEIRO_COMPLETO (lib/assinatura/recursos-plano.ts), para qualquer empresa.' },
+    // 29/11/2026: o código do Marketing está em production, mas para outros buffets o site público (MARKETING_SITES_PUBLICOS) e as
+    // automações (MARKETING_AUTOMACOES_ENABLED, transporte só simulado) seguem desligados, e o link com destino externo só vale para a
+    // Kidmais (MARKETING_SITE_KIDMAIS_EMPRESA_ID). Só o funil e o painel por origem aparecem (recursos abaixo).
+    marketing: { nome: 'Marketing e site do buffet', status: 'oculto', termos: ['marketing', 'site do buffet', 'campanha'], evidencia: 'Sites públicos e automações desligados em production; destino externo das campanhas só para a empresa da Kidmais (lib/marketing/site-kidmais.ts). Reconferido em 29/11/2026.' },
+    funil: { nome: 'Funil de oportunidades', status: 'disponivel', termos: ['funil', 'motivo da perda', 'próxima ação'], evidencia: 'Funil #415/#420 em production desde a promoção de 20/11/2026 (#479) com a 122 aplicada em production em 16/11/2026; Recusar pedido #480 LIVE em production (20/11). Código igual em c18d6fb0 (29/11/2026). Travado no Essencial por MARKETING, para qualquer empresa (lib/oportunidades, rotaMarketing).' },
+    resultados_origem: { nome: 'Resultados por origem do cliente', status: 'disponivel', termos: ['por origem', 'origem do cliente'], evidencia: 'Painel de resultados do Marketing (lib/marketing/metricas.ts) em production c18d6fb0, usado na Kidmais em 29/11/2026; contatos, negociações, contratos e receita pela origem registrada, sem chave de ambiente. Travado no Essencial por MARKETING.' },
     importacao: { nome: 'Importação por IA', status: 'oculto', termos: ['importação', 'importa', 'a ia lê'], evidencia: 'Importação de contratos por IA desligada em production (nota "Variaveis production 20261112").' },
     copiloto: { nome: 'Copiloto', status: 'oculto', termos: ['copiloto'], evidencia: 'Modelo do copiloto desligado em production; só a leitura determinística está ligada.' },
     mcp: { nome: 'ChatGPT e Claude', status: 'oculto', termos: ['chatgpt', 'claude'], evidencia: 'MCP_ENABLED=true só para empresas da allowlist; experiência #389 aberta para staging, sem merge.' },
     familia: { nome: 'Área da família', status: 'oculto', termos: ['área da família', 'minha festa'], evidencia: 'F1+F2 só em staging com a trava desligada; F3 local (nota "Kidmais área da família 14/11").' },
-    pesquisa: { nome: 'Pesquisa de satisfação', status: 'oculto', termos: ['pesquisa de satisfação', 'pós-festa'], evidencia: 'SATISFACAO_* desligadas em production (rotas /p respondem 503); #391 só em staging.' },
+    // 29/11/2026: código em production, mas SATISFACAO_PESQUISA_ENABLED e as automações seguem desligadas e não há envio real.
+    pesquisa: { nome: 'Pesquisa de satisfação', status: 'oculto', termos: ['pesquisa de satisfação', 'pós-festa'], evidencia: 'SATISFACAO_PESQUISA_ENABLED desligada em production (rotas /p respondem 503) e envio só simulado (nota "Variaveis production 20261112").' },
     mensagens: { nome: 'Mensagens programadas', status: 'oculto', termos: ['mensagens programadas', 'mensagem programada'], evidencia: 'Transporte só "simulado"; não há envio real implementado (nota "Variaveis production 20261112").' },
     logo_convite: { nome: 'Logo do buffet no convite', status: 'disponivel', termos: ['logo do buffet no convite'], evidencia: '#421 e #429 (73a33e67, 060edb8d) na branch production desde a promoção 2 (c43b63d8, 18/11/2026); conferido com git merge-base em 23/11/2026.' },
     marca: { nome: 'Marca do buffet nas telas e PDFs', status: 'oculto', termos: ['marca do seu buffet', 'sua logo', 'nos pdfs'], evidencia: '#361 em production desde a promoção 3 (263eda9a, 19/11/2026), mas ela tira a Kidmais das telas e PDFs de outros buffets e põe o nome do buffet. O painel promete logo e cores do buffet nas telas do cliente e nos documentos, o que não existe (23/11/2026).' },
@@ -90,11 +101,17 @@ export const planos: Plano[] = [
         // 01/11/2026 (D-PL-1): o atendimento por IA no WhatsApp não entra no Essencial, nem como adicional.
         { texto: 'Wall-e no WhatsApp', recursos: ['walle_whatsapp'], excluido: true },
     ] },
-    { id: 'profissional', ...planosComerciais.profissional, destaque: true, descricao: 'Venda mais. Caixa completo e uma equipe maior no sistema.', descricaoRecursos: ['financeiro_completo', 'orcamento', 'permissoes'], descricaoAtual: 'Cresça. Para buffets com uma equipe maior no sistema.', descricaoAtualRecursos: ['permissoes'], descricaoMinima: 'Cresça. Para buffets em crescimento.', itens: [
+    { id: 'profissional', ...planosComerciais.profissional, destaque: true, descricao: 'Venda mais. Caixa completo e uma equipe maior no sistema.', descricaoRecursos: ['financeiro_completo', 'orcamento', 'permissoes'], descricaoAtual: 'Cresça. Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior no sistema.', descricaoAtualRecursos: ['financeiro_completo', 'funil', 'permissoes'], descricaoMinima: 'Cresça. Para buffets em crescimento.', itens: [
         { texto: 'Tudo do Essencial, mais:', recursos: [], introducao: true },
         { texto: 'Até 10 usuários', recursos: ['permissoes'] },
         { texto: 'Orçamento online pela página do buffet', recursos: ['orcamento'] },
         { texto: 'Financeiro completo: contas a pagar, fluxo de caixa e relatórios', recursos: ['financeiro_completo'] },
+        { texto: 'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda', recursos: ['funil'] },
+        { texto: 'Resultados por origem do cliente: contatos, contratos e receita', recursos: ['resultados_origem', 'contratos'] },
+        // 29/11/2026 (Felipe): Wall-e no Profissional sem franquia de conversas. O limite é o teto mensal por empresa que o código
+        // já aplica (lib/whatsapp/atendimento/teto-mensal.ts: até 1.000, equipe e Wall-e somados, aviso a partir de 80% do teto, 800 no padrão de 1.000), o mesmo dos Termos.
+        // Sem prometer gratuidade da Meta (Astra r1, P2): a contagem é estimativa do sistema e não vê envios fora dele.
+        { texto: 'Wall-e no WhatsApp: pausa ao atingir o teto mensal de até 1.000 mensagens registradas para envio pelo sistema, somando as dele e as da equipe. A equipe continua atendendo', recursos: ['walle_whatsapp'] },
         { texto: 'Marketing, site do buffet e automação', recursos: ['marketing'] },
         { texto: 'Importação por IA sempre que precisar: até 10 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia maior', recursos: ['copiloto'] },
@@ -106,8 +123,8 @@ export const planos: Plano[] = [
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia ampla', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia ampla', recursos: ['convite', 'creditos'] },
-        // 13/11/2026 (D-OF-1): incluído com uso justo, sem número de conversas até medir.
-        { texto: 'Wall-e no WhatsApp incluído, com uso justo', recursos: ['walle_whatsapp'] },
+        // 29/11/2026: o Wall-e vem do Profissional ("Tudo do Profissional"), com o mesmo teto de 1.000. Teto maior por empresa
+        // não existe no código (pede migration e tela); até lá o Premium não promete nada além do Profissional no Wall-e.
         // D-LAN-4 (23/11/2026): o teste grátis libera tudo do Premium para qualquer buffet (portão do atendimento: TESTE = sim).
         { texto: `Teste grátis de ${dias(condicoesComerciais.testeDias)} com tudo do Premium, aberto a todos os buffets`, recursos: [] },
         // D-LAN-2 (23/11/2026): mesmos canais do Essencial; a prioridade é na fila de resposta.
@@ -120,7 +137,7 @@ export function descricaoPlano(plano: Plano): string {
     return visivel(plano.descricaoAtualRecursos) ? plano.descricaoAtual : plano.descricaoMinima;
 }
 /** Implantação não é adicional pago (15/11/2026): está incluída em todos os planos.
- * D-OF-1 (13/11/2026): o Wall-e é só do Premium; o adicional de R$ 197 para o Profissional saiu da vitrine. */
+ * O Wall-e não é adicional: desde 29/11/2026 está incluído no Profissional e no Premium (antes, D-OF-1, só no Premium). */
 export const adicionais: { nome: string; recursos: RecursoId[]; centavos: number | null; periodo: string; descricao: string }[] = [
     { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'Outra unidade da operação, com condições próprias.' },
     { nome: 'Créditos extras de IA', recursos: ['creditos', 'copiloto'], centavos: null, periodo: '', descricao: 'Para quem usa a IA além do que o plano inclui. Condições a definir.' },
@@ -160,8 +177,11 @@ export const modulos: Modulo[] = [
     { id: 'saloes', nome: 'Agenda por salão', recursos: ['agenda_saloes'], titulo: 'Mais de um salão. A mesma unidade, organizada.', texto: 'Cada espaço recebe uma festa por vez, com horários, intervalos de preparo e bloqueios.',
         itens: ['Disponibilidade por salão', 'Intervalo para preparar a próxima festa', 'Conflito conferido antes de confirmar'],
         tela: [['Salão Principal · sáb 15h', 'Sofia, 6 anos'], ['Espaço Jardim · sáb 15h', 'Miguel, 4 anos']] },
-    { id: 'financeiro-completo', nome: 'Financeiro completo', recursos: ['financeiro_completo'], titulo: 'Da parcela do cliente ao caixa do buffet.', texto: 'Contas a receber e a pagar, fluxo de caixa e relatórios ligados aos contratos.',
+    { id: 'financeiro-completo', nome: 'Financeiro completo', recursos: ['financeiro_completo', 'financeiro'], titulo: 'Da parcela do cliente ao caixa do buffet.', texto: 'Contas a receber e a pagar, fluxo de caixa e relatórios ligados às festas. No Profissional e no Premium.',
         itens: ['Despesas por categoria', 'Fluxo de caixa', 'Custos por evento'], tela: [['Entradas do mês', 'R$ 42.300,00'], ['Saídas do mês', 'R$ 17.850,00']] },
+    { id: 'funil', nome: 'Funil de oportunidades', recursos: ['funil', 'contratos'], titulo: 'Cada negociação com o próximo passo.', texto: 'O funil mostra a etapa de cada negociação: novo contato, proposta, contrato e sinal. Cada uma tem a próxima ação, com data e responsável. Se a família desistir, você registra o motivo da perda. No Profissional e no Premium.',
+        itens: ['Novo contato, proposta, contrato e sinal', 'Próxima ação com data e responsável', 'Motivo da perda: preço, data ocupada, outro buffet'],
+        tela: [['Novo contato · Sofia, 6 anos', 'WhatsApp hoje'], ['Proposta · Helena, 5 anos', 'ligar na sexta'], ['Sinal · Miguel, 4 anos', 'cobrar na segunda']] },
     { id: 'marketing', nome: 'Marketing e site', recursos: ['marketing'], titulo: 'Da campanha nas redes à próxima festa.', texto: 'O site do buffet com a sua marca, links rastreáveis para cada campanha e automações para retomar propostas paradas.',
         itens: ['Site com fotos e pacotes', 'Um link para cada campanha', 'Do clique ao contrato, por origem'], tela: [['Instagram · Dia das Crianças', '38 contatos']] },
     { id: 'importacao', nome: 'Importação por IA', recursos: ['importacao'], titulo: 'Seu buffet já tem história. Traga ela para o iA.Fest.', texto: 'A IA lê a tabela de preços, o modelo de contrato e os contratos já vendidos. Você revisa antes de aplicar.',
