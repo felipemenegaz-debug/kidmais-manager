@@ -120,14 +120,16 @@ test('fontes sem rede: next/font/google simulado por arquivo local; CSS sem font
     assert.ok(v.validarAmbiente({...env, NEXT_FONT_GOOGLE_MOCKED_RESPONSES:'/tmp/outro.cjs'}).some(p => p.includes('NEXT_FONT_GOOGLE_MOCKED_RESPONSES')));
 });
 
-test('mock de fontes: chaves = URLs que o Next gera para cada fonte declarada no app (fonte nova sem mock falha aqui)', () => {
+test('mock de fontes: o app não busca fonte no Google (next/font/local); se uma voltar, precisa estar no mock', () => {
     const fs = require('node:fs'); const path = require('node:path');
     const {getFontAxes} = require('next/dist/compiled/@next/font/dist/google/get-font-axes');
     const {getGoogleFontsUrl} = require('next/dist/compiled/@next/font/dist/google/get-google-fonts-url');
     const raiz = path.resolve(__dirname, '..');
     const declaradas = ['app/layout.tsx', 'components/site/fonte.ts', 'components/admin/fonte.ts']
         .flatMap(f => [...fs.readFileSync(path.join(raiz, f), 'utf8').matchAll(/import \{([^}]+)\} from ['"]next\/font\/google['"]/g)].flatMap(m => m[1].split(',').map(x => x.trim())));
-    assert.deepEqual(declaradas.sort(), ['Bricolage_Grotesque', 'Figtree', 'Geist', 'Geist_Mono', 'Inter']);
+    // Desde 29/11/2026 as fontes vêm de components/fontes (next/font/local) e o build não depende do Google Fonts.
+    // O mock continua como rede de segurança: fonte do Google declarada de novo só passa se já estiver nele.
+    assert.deepEqual(declaradas.sort(), [], 'fonte do Google de volta no app: preferir next/font/local; se for mesmo necessária, atualizar esta lista e o mock');
     const esperadas = [['Geist', ['variable']], ['Geist Mono', ['variable']], ['Inter', ['variable']], ['Bricolage Grotesque', ['variable'], ['opsz']], ['Figtree', ['400', '500', '600']]]
         .map(([familia, pesos, eixos]) => getGoogleFontsUrl(familia, getFontAxes(familia, pesos, ['normal'], eixos), 'swap'));
     assert.deepEqual(Object.keys(require(v.MOCK_FONTES)).sort(), esperadas.sort());

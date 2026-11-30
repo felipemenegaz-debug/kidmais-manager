@@ -102,8 +102,9 @@ export async function lerPortao<T>(motivo: string, ler: () => Promise<T>): Promi
 }
 
 /**
- * Planos que incluem o Atendimento WhatsApp. D-OF-1 (13/11/2026): só o Premium, com uso justo (substitui o "todos os
- * planos" da D-ME-1). Isenção e teste grátis seguem a D-ME-1. A franquia de IA do plano (F1) segue separada.
+ * Planos que incluem o Atendimento WhatsApp. Decisão de Felipe de 29/11/2026: Profissional e Premium (substitui a D-OF-1
+ * de 13/11, só o Premium); o limite de uso é o teto mensal por empresa (teto-mensal.ts), igual nos dois. Isenção e teste
+ * grátis seguem a D-ME-1. A franquia de IA do plano (F1) segue separada.
  */
 export const PLANOS_ATENDIMENTO_WHATSAPP: readonly PlanoComercialId[] = RECURSOS_POR_PLANO.ATENDIMENTO_WHATSAPP;
 

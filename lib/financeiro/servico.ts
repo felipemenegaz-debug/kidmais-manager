@@ -26,6 +26,7 @@ import {
   type StatusReceber,
 } from "./calculos.ts";
 import { saldoItemVigente } from "../pagamentos/services/alteracao-financeira-core.ts";
+import { sinaisPreReservaPrevistos } from "./sinais-pre-reserva.ts";
 import {
   pendenciasDaAbertura,
   saldoDoPeriodo,
@@ -545,7 +546,15 @@ function dataCivilSql(coluna: string) {
     ELSE (${coluna} AT TIME ZONE 'America/Sao_Paulo')::date END)`;
 }
 
-const DATA_RECEBIDO_SQL = dataCivilSql("rec.recebido_em");
+// A baixa do sinal da pré-reserva grava o instante real do Pix, nunca uma data escolhida: vale sempre a data de Brasília,
+// mesmo à meia-noite UTC, a mesma do sinal enquanto previsto. Ela é reconhecida pelo que o serviço de pagamento grava ao
+// aplicar o sinal: Pix, origem PRE_RESERVA no metadata e a chave inteira PRE_RESERVA:<contrato do próprio pagamento>.
+// Só a chave não basta, porque a API de recebimentos já aceitou chave enviada pelo cliente. Toda consulta que usa
+// DATA_RECEBIDO_SQL já liga rec → pag → ver.
+const BAIXA_SINAL_PRE_RESERVA_SQL = `(rec.meio_pagamento = 'PIX' AND rec.metadata_provedor->>'origem' = 'PRE_RESERVA'
+  AND rec.chave_idempotencia = 'PRE_RESERVA:' || ver.contrato_id::text)`;
+const DATA_RECEBIDO_SQL = `(CASE WHEN ${BAIXA_SINAL_PRE_RESERVA_SQL} THEN ${dataBrasiliaSql("rec.recebido_em")}
+  ELSE ${dataCivilSql("rec.recebido_em")} END)`;
 
 const LIQUIDO_RECEBIDO_SQL = `(rec.valor_bruto - LEAST(rec.valor_bruto, COALESCE((rec.metadata_provedor->>'taxaCentavos')::numeric, 0) / 100))`;
 
@@ -1517,6 +1526,8 @@ export async function fluxoCaixa(tx: DbExecutor, empresaId: string, inicio: stri
     ...contas.filter((item) => item.saldoCentavos > 0 && item.status !== "Cancelado" && noIntervalo(item.vencimento, inicio, fim)).map((item) => ({
       data: item.vencimento, descricao: item.descricao, entrada: 0, saida: item.saldoCentavos, tipo: "previsto" as const,
     })),
+    // Sinal Pix da pré-reserva conferido e ainda fora do plano do contrato: previsto, sem somar no saldo.
+    ...await sinaisPreReservaPrevistos(tx, empresaId, inicio, fim),
   ];
   const realizados = doPeriodo.map((m) => ({
     data: m.data,
