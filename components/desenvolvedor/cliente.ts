@@ -78,6 +78,8 @@ const ACOES: Record<string, string> = {
     EMPRESA_PROVISIONADA: 'Contratante provisionada',
     EMPRESA_CADASTRO_ATUALIZADO: 'Cadastro da empresa atualizado',
     EMPRESA_USO_ALTERADO: 'Uso da empresa alterado (Cliente/Interna)',
+    EMPRESA_UNIDADES_LIBERADAS: 'Unidades liberadas',
+    EMPRESA_UNIDADES_REVOGADAS: 'Liberação de unidades revogada',
     EMPRESA_CADASTRO_CRIADO: 'Cadastro da empresa criado',
     EMPRESA_IMPLANTACAO_ALTERADA: 'Implantação atualizada',
     EMPRESA_IMPLANTACAO_RECUSADA: 'Conclusão da implantação recusada',
