@@ -394,6 +394,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     assinatura_comprovantes: 'Comprovante da contratação da assinatura (096), disponível à Gestão na tela Assinatura para salvar ou imprimir.',
     empresa_documento_continuidades: 'Registro interno do atendimento sobre retificação ou continuidade CPF → CNPJ da contratante (091), com instrumento e evidências.',
     assinatura_isencoes: 'Concessões internas da plataforma.',
+    empresa_unidades_liberacao: 'Liberação interna de unidades além do plano (138), decidida pela equipe da plataforma com motivo e autor; a Gestão vê o efeito em Meu plano.',
     empresa_excecoes_comerciais: 'Decisões comerciais internas da plataforma.',
     ia_operacoes: 'Telemetria das operações de IA.',
     ia_orcamento_reservas: 'Reservas de orçamento de IA (telemetria de custo).',

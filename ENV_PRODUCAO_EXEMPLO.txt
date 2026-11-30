@@ -137,3 +137,6 @@ WHATSAPP_CREDENTIAL_KEY_VERSION=1
 # Opções de build/runtime.
 NEXT_TELEMETRY_DISABLED=1
 KIDMAIS_FESTA_ISOLADO=false
+# Várias unidades por empresa (U1, migration 138): mantenha false até a 138 aplicada pelo registro e a decisão de ligar.
+# Ligada, a ficha da plataforma mostra o cartão "Unidades" e "Meu plano" mostra "Unidades: uso de autorizadas".
+UNIDADES_MULTIPLAS=false

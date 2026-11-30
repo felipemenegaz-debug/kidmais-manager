@@ -203,9 +203,21 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('marketing_campanhas', 'destino_externo')],
     // ALTER TABLE ADD COLUMN + ADD CONSTRAINT em marketing_campanhas (dono da tabela); sem função nem chave estrangeira nova.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_campanhas'], funcoes: [], referenciadas: []}}),
+  '138': congelar({escopo: 'liberação de unidades por empresa pelo painel (tabela nova com gatilho de guarda; o código funciona sem ela); exige, no registro, a 136',
+    arquivos: [['precheck', 'database/checks/20261130_138_precheck.sql', 'ee91a187fcc6ec7f79291af95a9df2853e456bbe1bebeb9ec92a0de5bf5f00cc'],
+      ['migration', 'database/migrations/20261130_138_unidades_liberacao.sql', '0a0448430a2e47f0eaaf0821becc9dde96690e40255d5c4d78b5cfc2f01aef36'],
+      ['postcheck', 'database/checks/20261130_138_postcheck.sql', '2badffc7915d7d2baf3e0ea37000cb7ab72b2cbf38882721bbd08c672963ea2e']],
+    // Plano U1 §10.4: o nome físico da PK (restrição e índice kidmais_138_pk) é sentinela, para que uma colisão apareça como estado
+    // parcial ANTES da reserva (e não só no precheck, dentro do corpo). Um objeto sem os outros = ESTADO_PARCIAL. A colisão é física e só
+    // em public (to_regclass: índice ou relação homônima); uma PK com o mesmo nome em outro schema não bloqueia.
+    criados: [tabela('empresa_unidades_liberacao'), funcao('kidmais_138_guarda()'),
+      ['kidmais_138_pk', "to_regclass('public.kidmais_138_pk') IS NOT NULL"]],
+    // Só CREATE TABLE (chaves para empresas e usuarios_administrativos), CREATE FUNCTION e CREATE TRIGGER na tabela nova: não altera
+    // tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134 e na 135).
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
 });
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135 e a 136 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136 e a 138 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -417,7 +429,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

@@ -246,6 +246,43 @@ test('136 (destino externo da campanha): sem a 134 = antecessora pendente (3) se
   ok(await rodar(b, ['--conferir-136']), /JA_APLICADA_POSTCHECK_PASS 136/);
 });
 
+test('138 (liberação de unidades): sem a 136 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa; cada objeto sozinho = estado parcial', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const objetos = async () => (await sql(b, "SELECT to_regclass('public.empresa_unidades_liberacao') IS NOT NULL t, to_regprocedure('public.kidmais_138_guarda()') IS NOT NULL f")).rows[0];
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 136 sem linha/, 3);
+  assert.deepEqual(await objetos(), {t: false, f: false}, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  // Cada objeto da 138 sozinho (tabela, função, nome da PK em outra tabela, índice homônimo em public) = estado parcial, sem reserva nem DDL.
+  for (const [rotulo, cria, desfaz] of [
+    ['tabela', 'CREATE TABLE empresa_unidades_liberacao (x int)', 'DROP TABLE empresa_unidades_liberacao'],
+    ['função', 'CREATE FUNCTION kidmais_138_guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$', 'DROP FUNCTION kidmais_138_guarda()'],
+    ['nome da PK', 'CREATE TABLE outra_138 (x int CONSTRAINT kidmais_138_pk PRIMARY KEY)', 'DROP TABLE outra_138'],
+    ['índice homônimo em public', 'CREATE TABLE outra_138 (x int); CREATE INDEX kidmais_138_pk ON outra_138 (x)', 'DROP TABLE outra_138'],
+  ]) {
+    await sql(b, cria);
+    const r = await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]);
+    assert.match(r.texto, /ESTADO_PARCIAL_REVISAR 138/, rotulo);
+    assert.notEqual(r.codigo, 0, rotulo);
+    await sql(b, desfaz);
+  }
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration='138'")).rows[0].n, 0, 'estado parcial: nenhuma reserva');
+  // PK homônima em OUTRO schema: o nome físico em public está livre, então a 138 segue (sentinela, precheck e migration).
+  await sql(b, 'CREATE SCHEMA outro_138; CREATE TABLE outro_138.t (x int CONSTRAINT kidmais_138_pk PRIMARY KEY)');
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 138/);
+  await sql(b, 'DROP SCHEMA outro_138 CASCADE');
+  assert.deepEqual(await objetos(), {t: true, f: true});
+  ok(await rodar(b, ['--conferir-138']), /JA_APLICADA_POSTCHECK_PASS 138/);
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 138/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 138 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '138:CONCLUIDA']);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261130_138_unidades_liberacao_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_138 = 'descartar-liberacoes';\n" + down), /tentativa ativa no registro/);
+  assert.deepEqual(await objetos(), {t: true, f: true}, 'down recusado não mexe');
+  ok(await rodar(b, ['--conferir-138']), /JA_APLICADA_POSTCHECK_PASS 138/);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

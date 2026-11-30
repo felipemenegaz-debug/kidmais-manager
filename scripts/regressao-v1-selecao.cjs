@@ -335,6 +335,11 @@ const ESTADO_POSTGRES = {
   "lib/marketing/site-kidmais-homologacao.postgres.test.ts": { descartavel: "131" },
   // Destino externo da campanha (136, LOCAL 24/11/2026): modelo 131 + a 136 aplicada pela própria suíte (pré, migration, pós, reaplicação e down).
   "lib/marketing/migration-136.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U1 (138, LOCAL 30/11/2026): modelo 131 + a 138 aplicada pela própria suíte (pré, migration, pós, postcheck, down,
+  // gatilhos, painel com banco real, concorrência e papel sem SELECT).
+  "lib/assinatura/limites-unidades.postgres.test.ts": { descartavel: "131" },
+  // U1 §6 (prova dinâmica): oferta, webhook, reconciliação, login e convite com SQL registrado nos três estados da 138.
+  "lib/assinatura/limites-unidades-fluxos.postgres.test.ts": { descartavel: "131" },
   // Agenda lenta F3/F6 (133, LOCAL 23/11/2026): modelo 131 + a 133 aplicada pela própria suíte (pré, migration, pós e down).
   "lib/disponibilidade/ocupacoes-133.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
