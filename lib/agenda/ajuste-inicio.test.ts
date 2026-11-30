@@ -22,6 +22,9 @@ test("H-1: opções da tela e texto para o buffet", () => {
   assert.match(textoAjusteInicio(0), /só podem escolher o horário de início original/);
   assert.match(textoAjusteInicio(60), /até 60 minutos antes ou depois/);
   assert.match(textoAjusteInicio(30), /até 30 minutos antes ou depois/);
+  // O texto não promete um passo: um horário antigo com 45 de 15 em 15 mantém o passo dele.
+  assert.match(textoAjusteInicio(45), /até 45 minutos antes ou depois do horário original, quando a agenda do dia permitir./);
+  for (const m of [30, 45, 60, 180]) assert.doesNotMatch(textoAjusteInicio(m), /em d+ minutos|de d+ em d+/);
 });
 
 test("H-1: valor fora de 0–180 ou quebrado é recusado antes de consultar o banco", async () => {
