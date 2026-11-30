@@ -38,6 +38,9 @@ test('tela: retenção sem prazo padrão, conversas e arquivos com situação; l
   assert.match(texto(t), /Final 0831 · 4 mensagem\(ns\).*pediu pausa/);
   assert.match(texto(t), /tabela\.pdf · Disponível/); assert.match(texto(t), /antigo\.pdf · Vencido/);
   assert.match(texto(t), /Não alcança cópias que o WhatsApp, o cliente ou os backups já guardaram/);
+  // Wall-e A1: a tela diz o que acontece com o áudio (provedor, sem guardar o áudio, texto apagável aqui).
+  assert.match(texto(t), /enviado ao provedor de IA configurado para a transcrição \(OpenAI, na configuração padrão\) para virar texto, sem ocultar dados pessoais/);
+  assert.match(texto(t), /O sistema não guarda o áudio; guarda só o texto transcrito/);
   assert.ok(achar(t, 'button', 'Reativar'), 'arquivo vencido oferece reativar (com link novo)');
 });
 test('excluir: palavra errada não envia; senha e palavra certas reautenticam e enviam com a confirmação', async () => {

@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { carregarComponente, cssFalso, elementos, texto, tique } from '../teste-componente.ts';
+import * as acessoTela from '../../../lib/whatsapp/atendimento/acesso-tela.ts';
+import * as identificacao from '../../../lib/whatsapp/atendimento/identificacao.ts';
+import * as encerramento from '../../../lib/whatsapp/atendimento/encerramento.ts';
+
+// Wall-e A1: a entrada de áudio transcrita aparece no histórico com o selo "Transcrito de áudio"; as outras, sem selo.
+// Tela real renderizada sem DOM; API simulada; dados sintéticos.
+const agora = new Date().toISOString();
+const msg = (id: string, extra: Record<string, unknown>) => ({ id, conversa_id: 'c1', direcao: 'ENTRADA', estado: 'PROCESSADA', criada_em: agora, humana: false, midia_tipo: null, midia_url: null, ...extra });
+const DADOS = {
+  usuarioId: 'u', configuracao: { ativo: true, nome: 'Kidmais', perguntas: [], limites: { respostasPor24h: 20 } }, automacaoDisponivel: true, podeConfigurar: false,
+  canal: { ambiente: 'staging', receptor: true, recepcao: true, envio: true }, ia: { ia: true, orcamento: true },
+  conversas: [{ id: 'c1', empresa_id: 'e', ambiente: 'staging', contato: '5561900000101', contato_final: '0101', estado: 'IA', responsavel_id: null,
+    responsavel_nome: null, nao_contatar: false, versao: 4, ultima_entrada_em: agora, atualizada_em: agora,
+    interesse: { data: null, convidados: null }, nome_perfil: null, cadastro: { situacao: 'SEM_CADASTRO' } }],
+  mensagens: [
+    msg('m1', { texto: 'Quero uma festa no dia 14 para 50 crianças', transcrita: true }),
+    msg('m2', { texto: 'Texto digitado pelo cliente', transcrita: false }),
+    msg('m3', { texto: null }), // áudio não transcrito (ou sem a 137): sem texto e sem selo
+  ],
+};
+
+test('A1 tela: só a entrada transcrita leva o selo "Transcrito de áudio"; áudio sem texto continua com o aviso de conteúdo sem texto', async () => {
+  const adminFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, data: DADOS }) });
+  const h = carregarComponente('components/admin/atendimento/AtendimentoWhatsapp.tsx', {
+    'next/link': { default: (p: { children?: unknown }) => p.children },
+    '@/lib/http/admin-fetch': { adminFetch },
+    './atendimento.module.css': cssFalso,
+    './MensagensProntas': { GerenciarMensagensProntas: () => null, MensagensProntas: () => null },
+    '@/lib/whatsapp/atendimento/encerramento': encerramento,
+    '@/lib/whatsapp/atendimento/identificacao': identificacao,
+    '@/lib/whatsapp/atendimento/acesso-tela': acessoTela,
+  });
+  globalThis.window = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => undefined } as never;
+  globalThis.document = { hidden: false } as never;
+  let arvore: unknown = h.render();
+  const ciclo = async () => { h.efeitos(); await new Promise(r => setTimeout(r, 5)); await tique(); arvore = h.render(); h.efeitos(); arvore = h.render(); };
+  await ciclo();
+  (elementos(arvore).find(e => e.type === 'button' && /0101/.test(texto(e)))!.props.onClick as () => void)();
+  await ciclo();
+  const artigos = elementos(arvore).filter(e => e.type === 'article');
+  assert.equal(artigos.length, 3);
+  const selos = (a: unknown) => elementos(a).filter(e => e.type === 'span' && texto(e) === 'Transcrito de áudio');
+  assert.deepEqual(artigos.map(a => selos(a).length), [1, 0, 0]);
+  assert.match(texto(artigos[0]), /Quero uma festa no dia 14 para 50 crianças/);
+  assert.match(texto(artigos[2]), /Conteúdo sem texto/);
+});

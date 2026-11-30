@@ -4,6 +4,7 @@ import { criarRegistroUsoPostgres } from '@/lib/ia-persistencia/uso';
 import { orcamentoDoAmbiente, planejarReserva, type RegistroUso } from '@/lib/inteligencia/modelos/orcamento.ts';
 import { tabelaDoAmbiente } from '@/lib/inteligencia/modelos/precos.ts';
 import { RoteadorModelos, circuitoGlobal, criarAdaptadores, politicaDoAmbiente } from '@/lib/inteligencia/modelos/roteador.ts';
+import { criarTranscritorDoAmbiente, transcricaoDisponivel, transcreverComOrcamento, type AudioParaTranscrever, type ResultadoTranscricao } from '@/lib/inteligencia/modelos/transcricao.ts';
 import { interpretacaoSchema, ESQUEMA_INTERPRETACAO, ocultarDadosPessoais, type ConfiguracaoAtendimento } from '@/lib/whatsapp/atendimento/core';
 import { inteligenciaAtiva } from '@/lib/inteligencia/flags';
 import { processarLote } from '@/lib/whatsapp/atendimento/worker';
@@ -26,7 +27,35 @@ export function portasDeModeloAtendimento(env: NodeJS.ProcessEnv = process.env) 
     avisoModoRegistrado = true;
     console.warn('[Atendimento WhatsApp] modo modelo pedido, mas o modo efetivo é regras: %s', efetivo.motivo);
   }
-  return { interpretar: comModelo ? interpretarMensagem : null, entender: comModelo ? entenderComModelo : null };
+  // A1: a transcrição de áudio é modelo também: só existe no modo modelo (o worker confere ainda a chave
+  // WHATSAPP_ATENDIMENTO_AUDIO, a 137 e o direito da empresa antes de baixar qualquer áudio).
+  return { interpretar: comModelo ? interpretarMensagem : null, entender: comModelo ? entenderComModelo : null, ...(comModelo ? { transcrever: transcreverAudioAtendimento, transcricaoDisponivel: () => transcricaoDisponivelNoAmbiente(env) } : {}) };
+}
+
+/**
+ * A1 (áudio vira texto): transcrição pelo adaptador próprio (TRANSCREVER_AUDIO), escolhido por AI_TRANSCRIPTION_PROVIDER e
+ * AI_TRANSCRIPTION_MODEL, independente do provedor de conversa (sem troca de provedor no meio), com o
+ * orçamento da capacidade whatsapp_atendimento e o uso registrado em ia_uso_modelo (tokens 0/0, custo pelos minutos).
+ * Recusa sem preço por minuto em AI_PRICING_JSON, sem teto de custo em AI_BUDGET_JSON ou (multiempresa) sem teto por
+ * empresa. Nunca lança: devolve a causa (código fechado) para o log do worker; o áudio não é guardado.
+ */
+/** A1: sem rede; o worker consulta antes de baixar o áudio (adaptador, chave, modelo e porMinuto do par). */
+export function transcricaoDisponivelNoAmbiente(env: NodeJS.ProcessEnv, buscar: typeof fetch = fetch) {
+  return transcricaoDisponivel(criarTranscritorDoAmbiente(env, buscar), tabelaDoAmbiente(env));
+}
+export async function transcreverAudioAtendimento(empresaId: string, audio: AudioParaTranscrever, autorizarEnvio?: () => Promise<boolean>) {
+  return transcreverPeloOrcamento(criarRegistroUsoPostgres({ executor: db, transacao: withTransaction }), process.env, fetch)(empresaId, audio, autorizarEnvio);
+}
+export function transcreverPeloOrcamento(registro: RegistroUso, env: NodeJS.ProcessEnv, buscar: typeof fetch) {
+  return async (empresaId: string, audio: AudioParaTranscrever, autorizarEnvio?: () => Promise<boolean>): Promise<ResultadoTranscricao> => {
+    if (!env.AI_BUDGET_JSON) return { ok: false, causa: 'ORCAMENTO' };
+    const orcamento = orcamentoDoAmbiente(env);
+    if (typeof orcamento === 'string') return { ok: false, causa: 'ORCAMENTO' };
+    try { exigirTetoPorEmpresa(orcamento, env); } catch { return { ok: false, causa: 'ORCAMENTO' }; }
+    return transcreverComOrcamento({ transcritor: criarTranscritorDoAmbiente(env, buscar), precos: tabelaDoAmbiente(env), orcamento, registro, novoId: randomUUID, agora: () => new Date(), relogio: () => performance.now(), autorizarEnvio,
+      alertar: (a) => console.warn('[Atendimento WhatsApp] uso da transcrição não registrado (%s).', a.codigo) },
+    audio, { empresaId, capacidade: 'whatsapp_atendimento', correlationId: randomUUID(), hoje: new Date().toISOString().slice(0, 10) });
+  };
 }
 
 /**
@@ -50,7 +79,8 @@ export async function processarFilaAtendimento(avisoEquipe?: Parameters<typeof p
   // equipe sem resposta e saídas automáticas na fila são canceladas; nada é enviado nem interpretado.
   const portas = portasDeModeloAtendimento(process.env);
   // E-ME1: o envio recebe a empresa dona da saída (não piloto: só a conexão Meta dela).
-  return processarLote({interpretar:portas.interpretar,enviar:(contato, conteudo, alvo) => enviarPelaEmpresa(contato, conteudo, { alvo }),wallE:portaWallE(portas.entender),direitoModelo:direitoModeloAtendimento,avisoEquipe},
+  return processarLote({interpretar:portas.interpretar,enviar:(contato, conteudo, alvo) => enviarPelaEmpresa(contato, conteudo, { alvo }),wallE:portaWallE(portas.entender),direitoModelo:direitoModeloAtendimento,avisoEquipe,
+    ...(portas.transcrever ? { transcrever: portas.transcrever, transcricaoDisponivel: portas.transcricaoDisponivel } : {}) },
     { semAutomacao: !inteligenciaAtiva(process.env) });
 }
 

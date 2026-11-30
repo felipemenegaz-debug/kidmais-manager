@@ -35,7 +35,9 @@ export type Workload =
   /** Conversa adaptativa: a Luna lê a mensagem inteira com o contexto e devolve objetivo, parâmetros e consultas. */
   | "INTERPRETAR_CONVERSA"
   /** Conversa adaptativa: resposta final em linguagem natural, só sobre fatos verificados (números conferidos). */
-  | "REDIGIR_RESPOSTA";
+  | "REDIGIR_RESPOSTA"
+  /** Wall-e A1: áudio do cliente vira texto (provedor próprio da transcrição; cobrado por minuto, nunca por token). */
+  | "TRANSCREVER_AUDIO";
 
 /** Capacidade exposta ao operador. Uma capacidade aponta para exatamente uma ferramenta registrada. */
 export type Capability = {

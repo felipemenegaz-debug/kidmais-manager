@@ -1,0 +1,41 @@
+-- Desfaz a 137 e DESCARTA a marca "Transcrito de áudio" (texto_origem), o tipo AUDIO das entradas e os ids de mídia
+-- ainda na fila. O texto já transcrito fica como texto comum da entrada. O código confere as colunas no catálogo a cada
+-- uso: sem elas, um áudio novo vai para a equipe sem resposta automática, como antes da 137. Áudio que estiver PENDENTE
+-- na hora perde o id e, ao ser processado, também vai para a equipe.
+-- Recusa sem a confirmação explícita: rodar com  SET kidmais.rollback_137 = 'descartar-marca-audio';  na mesma sessão.
+--
+-- Só para banco SEM tentativa ativa da 137 no registro (operacao_migration_tentativas): banco descartável, ensaio, cópia
+-- local. Num ambiente registrado, o DROP deixaria a tentativa CONCLUIDA apontando para colunas que não existem (o
+-- --conferir-137 e a reaplicação responderiam DIVERGENCIA_REGISTRO_ESTADO). Em staging ou production com a 137
+-- registrada, desfazer é:
+--   a) correção para a frente (preferível): desligar WHATSAPP_ATENDIMENTO_AUDIO (nada novo é transcrito) ou publicar
+--      código que ignore as colunas, sem apagá-las; ou
+--   b) restauração do banco (PITR) para antes da aplicação, que leva junto a linha do registro.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL search_path = public, pg_catalog;
+DO $$
+BEGIN
+  IF current_setting('kidmais.rollback_137', true) IS DISTINCT FROM 'descartar-marca-audio' THEN
+    RAISE EXCEPTION '137 rollback: confirme com SET kidmais.rollback_137 = ''descartar-marca-audio'' (a marca "Transcrito de áudio" será perdida)';
+  END IF;
+  IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '137' AND arquivada_em IS NULL) THEN
+      RAISE EXCEPTION '137 rollback: a 137 tem tentativa ativa no registro; num ambiente registrado use correção para a frente ou restauração (PITR), não este arquivo';
+    END IF;
+  END IF;
+END $$;
+DROP TRIGGER kidmais_137_midia_so_pendente ON public.whatsapp_atendimento_mensagens;
+DROP FUNCTION public.kidmais_137_midia_so_pendente();
+ALTER TABLE public.whatsapp_atendimento_mensagens
+  DROP CONSTRAINT kidmais_137_origem_exige_texto,
+  DROP CONSTRAINT kidmais_137_midia_id_exige_tipo,
+  DROP CONSTRAINT kidmais_137_midia_so_entrada,
+  DROP CONSTRAINT kidmais_137_texto_origem,
+  DROP CONSTRAINT kidmais_137_entrada_midia_id,
+  DROP CONSTRAINT kidmais_137_entrada_midia_tipo;
+ALTER TABLE public.whatsapp_atendimento_mensagens
+  DROP COLUMN texto_origem,
+  DROP COLUMN entrada_midia_id,
+  DROP COLUMN entrada_midia_tipo;
+COMMIT;

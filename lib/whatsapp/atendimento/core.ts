@@ -352,7 +352,9 @@ export function responder(config: ConfiguracaoAtendimento, plano: Interpretacao,
 /** `nomePerfil`: nome que a própria pessoa pôs no perfil do WhatsApp (Gupshup `payload.sender.name`). NÃO é verificado. */
 /** `app` das entradas da Cloud API (Meta); as do Gupshup trazem o nome do app (KidmaisManager). */
 export const APP_META = 'META_CLOUD';
-export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null };
+/** `midia` (Wall-e A1): só áudio da Meta, com o id da mídia (1–512) e o tipo informado; o áudio em si nunca é guardado. */
+export type MidiaEntrada = { tipo: 'AUDIO'; id: string; mime: string | null };
+export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null; midia?: MidiaEntrada };
 export const NOME_PERFIL_MAX = 80;
 /**
  * Nome de perfil apresentável: sem caracteres de controle/formatação, espaços colapsados, até 80 caracteres.

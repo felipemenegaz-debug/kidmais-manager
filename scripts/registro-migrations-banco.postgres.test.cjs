@@ -246,6 +246,28 @@ test('136 (destino externo da campanha): sem a 134 = antecessora pendente (3) se
   ok(await rodar(b, ['--conferir-136']), /JA_APLICADA_POSTCHECK_PASS 136/);
 });
 
+test('137 (áudio do Wall-e, A1): sem a 136 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const colunas = async () => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.whatsapp_atendimento_mensagens'::regclass AND attname IN ('entrada_midia_tipo','entrada_midia_id','texto_origem') AND NOT attisdropped")).rows[0].n;
+  ok(await rodar(b, ['--aplicar-137-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 136 sem linha/, 3);
+  assert.equal(await colunas(), 0, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  ok(await rodar(b, ['--aplicar-137-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 137/);
+  assert.equal(await colunas(), 3);
+  ok(await rodar(b, ['--conferir-137']), /JA_APLICADA_POSTCHECK_PASS 137/);
+  ok(await rodar(b, ['--aplicar-137-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 137/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 137 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '137:CONCLUIDA']);
+  const pos = fs.readFileSync(path.join(raiz, 'database/checks/20261129_137_postcheck.sql'), 'utf8');
+  await sql(b, 'SET quote_all_identifiers = on;\n' + pos);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261129_137_whatsapp_audio_transcrito_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_137 = 'descartar-marca-audio';\n" + down), /tentativa ativa no registro/);
+  assert.equal(await colunas(), 3, 'down recusado não mexe');
+  ok(await rodar(b, ['--conferir-137']), /JA_APLICADA_POSTCHECK_PASS 137/);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

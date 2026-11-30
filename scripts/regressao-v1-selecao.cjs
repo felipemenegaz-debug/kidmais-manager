@@ -192,6 +192,10 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/revogacao-envio.postgres.test.ts": { descartavel: "082" },
   // D2/D3: exclusão (pedido e retenção), PARAR preservado, tarefas pendentes, revogação/troca de link/expiração de arquivos.
   "lib/whatsapp/atendimento/privacidade.postgres.test.ts": { descartavel: "082" },
+  // Wall-e A1 (29/11, LOCAL): áudio vira texto — recepção, transcrição, pipeline, falhas para a equipe, reentrega, uso
+  // (ia_uso_modelo, por isso o 082) e duas empresas; a 137 é aplicada pela suíte. A 137 sozinha (pré/pós/down) no 131.
+  "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
+  "lib/whatsapp/atendimento/migration-137.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).

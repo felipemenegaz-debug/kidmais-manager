@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { withTransaction, db } from '../../db/postgres.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado } from '../../saas/provar-tenant.ts';
-import { atendimentoAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
+import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { contaNoTeto, reservarConsumo } from './teto-mensal.ts';
 import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 import { ARQUIVO_DISPONIVEL_SQL, caminhoPublicoArquivo } from './arquivos.ts';
@@ -16,7 +16,9 @@ export { registroDaPausa };
 
 /** `contexto` e `passagem` (082): memória do Wall-e e resumo para a equipe (ausentes sem a 082). */
 export type Conversa = { oportunidade_pendente_em?: string | null; id: string; empresa_id: string; ambiente: string; contato: string; estado: 'IA' | 'HUMANO' | 'AGUARDANDO_HUMANO' | 'ENCERRADA'; responsavel_id: string | null; nao_contatar: boolean; versao: number; ultima_entrada_em: string; atualizada_em?: string; interesse: { data: string | null; convidados: number | null }; contexto?: Record<string, unknown>; passagem?: Record<string, unknown> | null };
-export type Mensagem = { id: string; conversa_id: string; empresa_id: string; ambiente: string; origem_id: string | null; autor_usuario_id: string | null; texto: string | null; direcao: string; estado: string; versao_conversa: number; criada_em: string; midia_tipo?: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO' | null; midia_url?: string | null; midia_arquivo_id?: string | null; midia_nome?: string | null; origem_grupo_id?: string | null; ordem?: number; fonte?: Record<string, unknown> | null };
+export type Mensagem = { id: string; conversa_id: string; empresa_id: string; ambiente: string; origem_id: string | null; autor_usuario_id: string | null; texto: string | null; direcao: string; estado: string; versao_conversa: number; criada_em: string; midia_tipo?: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO' | null; midia_url?: string | null; midia_arquivo_id?: string | null; midia_nome?: string | null; origem_grupo_id?: string | null; ordem?: number; fonte?: Record<string, unknown> | null;
+  /** Wall-e A1 (137): entrada que chegou como áudio, o id da mídia enquanto PENDENTE e a marca do texto transcrito. */
+  entrada_midia_tipo?: 'AUDIO' | null; entrada_midia_id?: string | null; texto_origem?: 'TRANSCRICAO_AUDIO' | null };
 /**
  * Linha da tela de Atendimento (só para quem passa por acessoAtendimento: ADMINISTRATIVO ou REPRESENTANTE da empresa
  * piloto comprovada). Leva o número completo, o vínculo com o cadastro DA EMPRESA (sem escolher entre vários) e o nome
@@ -57,6 +59,15 @@ export async function temMidia(tx: DbExecutor) {
 export async function temControlesPrivacidade(tx: DbExecutor) {
   return (await tx.query<{ e: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_controles_contato') IS NOT NULL AS e")).rows[0]?.e === true;
 }
+/**
+ * Wall-e A1: as três colunas da 137 (áudio vira texto) existem? Consulta só ao catálogo, sem citar as colunas e sem cache:
+ * aplicar ou reverter a 137 não exige reiniciar. Sem elas, o áudio vai para a equipe como antes.
+ */
+export async function tem137(tx: DbExecutor) {
+  const r = await tx.query<{ n: string }>(`SELECT count(*) AS n FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace s ON s.oid=c.relnamespace
+    WHERE s.nspname='public' AND c.relname='whatsapp_atendimento_mensagens' AND a.attname IN ('entrada_midia_tipo','entrada_midia_id','texto_origem') AND a.attnum>0 AND NOT a.attisdropped`);
+  return Number(r.rows[0]?.n ?? 0) === 3;
+}
 export async function tem082(tx: DbExecutor) {
   const r = await tx.query<{ existe: boolean }>(`SELECT to_regclass('public.whatsapp_atendimento_arquivos') IS NOT NULL
     AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.whatsapp_atendimento_mensagens') AND attname='origem_grupo_id' AND NOT attisdropped) AS existe`);
@@ -88,7 +99,9 @@ export const LIMITE_LEGENDA_ENVIO = 1024;
 /** `midia_nome` e `midia_caminho` (082): nome do arquivo próprio e o caminho público para conferir na tela. */
 export type MensagemLista = Pick<Mensagem, 'id' | 'conversa_id' | 'direcao' | 'texto' | 'estado' | 'criada_em'> & { humana: boolean; midia_tipo: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO' | null; midia_url: string | null; midia_nome?: string | null; midia_caminho?: string | null; ordem?: number; motivo_cancelamento?: 'ARQUIVO_INDISPONIVEL' | 'ARQUIVO_REVOGADO' | 'GRUPO_INCOMPLETO' | null;
   /** Ecos (F1): 'APP_WHATSAPP' = resposta da equipe enviada pelo app WhatsApp Business ("Equipe · Enviada pelo app"). Null sem a 082. */
-  origem?: 'APP_WHATSAPP' | null };
+  origem?: 'APP_WHATSAPP' | null;
+  /** Wall-e A1 (137): entrada de áudio cujo texto veio da transcrição ("Transcrito de áudio"). False sem a 137. */
+  transcrita?: boolean };
 /** Situação do canal neste ambiente, em partes separadas: receber, responder e a configuração da empresa. */
 export type EstadoCanal = { ambiente: string; receptor: boolean; recepcao: boolean; envio: boolean };
 /**
@@ -165,48 +178,90 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // entra na fila automática — o limite diário, a fase B, a falha do Wall-e e o encaminhamento fixo não chegam a vê-lo.
     // A conversa vai para a equipe já com o resumo de pausa e a marca persistente (abaixo). PARAR inequívoco não é pausa.
     const pausa = !!entrada.texto && !conversa.nao_contatar && pausaPedidaNaRecepcao(entrada.texto);
-    const automatico = automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && entrada.texto !== null && !pausa;
-    await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
-    if (reaberta) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2${marcaNaFila(await tem082(tx), '$2::text')},responsavel_id=NULL WHERE id=$1`, [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
+    // Wall-e A1: áudio sem texto entra na fila automática só com a chave WHATSAPP_ATENDIMENTO_AUDIO e a 137 (onde o id da
+    // mídia espera a transcrição). Sem elas, como antes: conteúdo sem texto vai para a equipe.
+    const audio = entrada.texto === null && entrada.midia?.tipo === 'AUDIO' && audioAtivo() && await tem137(tx) ? entrada.midia : null;
+    // O upsert já trava a conversa. A leitura sem trava da entrada anterior evita disputar com a reserva.
+    const audioInterrompido = !conversa.criada && conversa.estado === 'IA' && !conversa.nao_contatar && (await tx.query(`SELECT 1
+      FROM whatsapp_atendimento_mensagens m WHERE m.conversa_id=$1 AND m.empresa_id=$2 AND m.ambiente=$3
+      AND m.direcao='ENTRADA' AND m.estado IN ('PENDENTE','PROCESSANDO') AND m.texto IS NULL
+      AND to_jsonb(m)->>'entrada_midia_tipo'='AUDIO' LIMIT 1`, [conversa.id, empresa, ambiente])).rows.length > 0;
+    const automatico = !audioInterrompido && automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && (entrada.texto !== null || audio !== null) && !pausa;
+    // O id da mídia só é gravado na entrada PENDENTE (o gatilho da 137 o apagaria em qualquer outro estado).
+    if (audio) await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo,entrada_midia_id) VALUES($1,$2,$3,$4,'ENTRADA',NULL,$5,$6,$7,'AUDIO',$8)`, [conversa.id, empresa, ambiente, entrada.id, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em, automatico ? audio.id : null]);
+    else await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
+    if (audioInterrompido) await encaminharAudioNaoTranscrito(tx, conversa, em);
+    else if (reaberta) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2${marcaNaFila(await tem082(tx), '$2::text')},responsavel_id=NULL WHERE id=$1`, [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
     else if (estadoAtual === 'IA' && !automatico) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))} WHERE id=$1`, [conversa.id]);
     const parar = !!entrada.texto && comandoDireto(entrada.texto)?.intencao === 'PARAR';
     // Proteção final: com a automação global desligada, a equipe vê POR QUE a mensagem ficou sem resposta automática (o
     // mesmo resumo do processador). PARAR tem o próprio registro abaixo; a marca de pausa também é gravada abaixo.
-    if (!automacaoGlobal && estadoAtual === 'IA' && !conversa.nao_contatar && !parar && await tem082(tx)) {
+    if (!audioInterrompido && !automacaoGlobal && estadoAtual === 'IA' && !conversa.nao_contatar && !parar && await tem082(tx)) {
       const pausa = !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto);
       await tx.query(`UPDATE whatsapp_atendimento_conversas SET passagem=$2::jsonb${marcaNaFila(true, 'estado', '$2::jsonb')} WHERE id=$1`, [conversa.id, JSON.stringify(passagemSemRespostaAutomatica(conversa.contexto, em, pausa))]);
     }
-    if (parar && entrada.texto) {
-      // Rodada 18: com reclamação junto ("não quero mais propaganda… a festa foi péssima"), o mesmo bloqueio, e a reclamação
-      // fica na fila da equipe (AGUARDANDO_HUMANO + passagem, só com a 082), sem reabrir o contato.
-      const registro = (await tem082(tx)) ? registroDoBloqueio(entrada.texto, em) : null;
-      if (registro) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},nao_contatar=true,passagem=$2::jsonb,versao=versao+1 WHERE id=$1`, [conversa.id, JSON.stringify(registro)]);
-      else {
-        await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1 WHERE id=$1", [conversa.id]);
-        // Fatia 8: a conversa saiu da fila da equipe; uma passagem futura terá o próprio aviso.
-        if (await tem082(tx)) await limparAvisoEquipe(tx, conversa.id);
-      }
-      // Saídas ainda na fila não saem mais. SKIP LOCKED (como no encerramento): a que o worker segura neste instante é
-      // cancelada por ele mesmo ao revalidar sob a trava da conversa (nao_contatar).
-      await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens
-        WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='SAIDA' AND estado='PENDENTE' FOR UPDATE SKIP LOCKED)`, [conversa.id, empresa, ambiente]);
-      await suprimirPesquisasDoContato(tx, empresa, conversa.contato);
-    }
-    // Rodada 47 (IA × h45 aa73, h46 aa61): pedido de PAUSA (ou de parar junto de outro pedido) numa mensagem que o Wall-e
-    // não processa — a conversa já está com a equipe, assumida, sem automação: grava a MESMA marca persistente que o worker
-    // grava quando o Wall-e passa o pedido em silêncio (contexto.semAutomatico, PARAR_A_CONFIRMAR). Sem bloqueio definitivo
-    // (a equipe continua respondendo); com a marca, "Devolver ao Wall-e" é recusado e nada automático sai depois, nem
-    // numa reabertura. PARAR inequívoco continua sendo o bloqueio acima. Só com a 082 (a marca vive no contexto).
-    else if (entrada.texto && !automatico && !conversa.nao_contatar && !semAutomatico(conversa) && pausaPedidaNaRecepcao(entrada.texto) && await tem082(tx)) {
-      // Conversa que saiu da IA por causa deste pedido: o resumo para a equipe é o da pausa (o mesmo do resolvedor). Com a
-      // automação global desligada o resumo já foi gravado acima (inclui a pausa); conversa já com a equipe: só a marca.
-      const resumo = estadoAtual === 'IA' && automacaoGlobal ? JSON.stringify(registroDaPausa(entrada.texto, em, conversa.contexto)) : null;
-      // Astra r3 (P2): a conversa entrou na fila acima com a marca PENDENTE ainda sem motivo; o resumo da pausa leva os
-      // motivos para a marca no mesmo UPDATE (contextoNaFila: só enquanto a marca está PENDENTE).
-      await tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=${contextoNaFila("COALESCE(contexto,'{}'::jsonb)||jsonb_build_object('semAutomatico',$2::jsonb)", 'estado', '$3::jsonb')},passagem=COALESCE($3::jsonb,passagem),versao=versao+1 WHERE id=$1`,
-        [conversa.id, JSON.stringify({ motivo: 'PARAR_A_CONFIRMAR', em, origem: 'RECEPCAO' }), resumo]);
-    }
+    if (entrada.texto) await aplicarControlesDaRecepcao(tx, conversa, entrada.texto, em, { estadoAtual, automacaoGlobal, estadoAtualizado: true });
   });
+}
+
+/** Aplica os controles do texto sob a trava da conversa, inclusive quando o texto veio de áudio. */
+export async function aplicarControlesDaRecepcao(tx: DbExecutor, conversa: Conversa, texto: string, em: string,
+  { estadoAtual = conversa.estado, automacaoGlobal = true, estadoAtualizado = false } = {}) {
+  const empresa = conversa.empresa_id;
+  if (comandoDireto(texto)?.intencao === 'PARAR') {
+    // Rodada 18: com reclamação junto ("não quero mais propaganda… a festa foi péssima"), o mesmo bloqueio, e a reclamação
+    // fica na fila da equipe (AGUARDANDO_HUMANO + passagem, só com a 082), sem reabrir o contato.
+    const registro = (await tem082(tx)) ? registroDoBloqueio(texto, em) : null;
+    if (registro) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},nao_contatar=true,passagem=$2::jsonb,versao=versao+1 WHERE id=$1`, [conversa.id, JSON.stringify(registro)]);
+    else {
+      await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA',nao_contatar=true,versao=versao+1 WHERE id=$1", [conversa.id]);
+      // Fatia 8: a conversa saiu da fila da equipe; uma passagem futura terá o próprio aviso.
+      if (await tem082(tx)) await limparAvisoEquipe(tx, conversa.id);
+    }
+    // Saídas ainda na fila não saem mais. SKIP LOCKED (como no encerramento): a que o worker segura neste instante é
+    // cancelada por ele mesmo ao revalidar sob a trava da conversa (nao_contatar).
+    await cancelarSaidasPorControle(tx, conversa, false);
+    await suprimirPesquisasDoContato(tx, empresa, conversa.contato);
+    return true;
+  }
+  // Rodada 47 (IA × h45 aa73, h46 aa61): pedido de PAUSA (ou de parar junto de outro pedido) numa mensagem que o Wall-e
+  // não processa — a conversa já está com a equipe, assumida, sem automação: grava a MESMA marca persistente que o worker
+  // grava quando o Wall-e passa o pedido em silêncio (contexto.semAutomatico, PARAR_A_CONFIRMAR). Sem bloqueio definitivo
+  // (a equipe continua respondendo); com a marca, "Devolver ao Wall-e" é recusado e nada automático sai depois, nem
+  // numa reabertura. PARAR inequívoco continua sendo o bloqueio acima. Só com a 082 (a marca vive no contexto).
+  if (!conversa.nao_contatar && !semAutomatico(conversa) && pausaPedidaNaRecepcao(texto)) {
+    const com082 = await tem082(tx);
+    if (!estadoAtualizado && estadoAtual === 'IA') await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(com082)} WHERE id=$1`, [conversa.id]);
+    await cancelarSaidasPorControle(tx, conversa, true);
+    if (!com082) return true;
+    // Conversa que saiu da IA por causa deste pedido: o resumo para a equipe é o da pausa (o mesmo do resolvedor). Com a
+    // automação global desligada o resumo já foi gravado acima (inclui a pausa); conversa já com a equipe: só a marca.
+    const resumo = estadoAtual === 'IA' && automacaoGlobal ? JSON.stringify(registroDaPausa(texto, em, conversa.contexto)) : null;
+    // Astra r3 (P2): a conversa entrou na fila acima com a marca PENDENTE ainda sem motivo; o resumo da pausa leva os
+    // motivos para a marca no mesmo UPDATE (contextoNaFila: só enquanto a marca está PENDENTE).
+    await tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=${contextoNaFila("COALESCE(contexto,'{}'::jsonb)||jsonb_build_object('semAutomatico',$2::jsonb)", 'estado', '$3::jsonb')},passagem=COALESCE($3::jsonb,passagem),versao=versao+1 WHERE id=$1`,
+      [conversa.id, JSON.stringify({ motivo: 'PARAR_A_CONFIRMAR', em, origem: 'RECEPCAO' }), resumo]);
+    return true;
+  }
+  return false;
+}
+
+async function cancelarSaidasPorControle(tx: DbExecutor, conversa: Conversa, soAutomaticas: boolean) {
+  await tx.query(`UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id IN (SELECT id FROM whatsapp_atendimento_mensagens
+    WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='SAIDA' AND estado='PENDENTE'${soAutomaticas ? ' AND autor_usuario_id IS NULL' : ''} FOR UPDATE SKIP LOCKED)`,
+    [conversa.id, conversa.empresa_id, conversa.ambiente]);
+}
+
+/** Registra a falta do áudio sob a trava da conversa e impede novas respostas automáticas. */
+export async function encaminharAudioNaoTranscrito(tx: DbExecutor, conversa: Conversa, em = new Date().toISOString()) {
+  if (conversa.estado !== 'IA' || conversa.nao_contatar) return;
+  if (await tem082(tx)) {
+    const passagem = { ...passagemSemRespostaAutomatica(conversa.contexto, em, false), origem: 'AUDIO_NAO_TRANSCRITO' };
+    await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',passagem=$2::jsonb${marcaNaFila(true, "'AGUARDANDO_HUMANO'", '$2::jsonb')},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1`, [conversa.id, JSON.stringify(passagem)]);
+  } else {
+    await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO',versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1", [conversa.id]);
+  }
+  await cancelarSaidasPorControle(tx, conversa, true);
 }
 
 // ——— Ecos do app WhatsApp Business (F1: só histórico) ———
@@ -512,8 +567,10 @@ export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida
     const juntaArquivo = r082 ? ` LEFT JOIN whatsapp_atendimento_arquivos a ON a.id=m.midia_arquivo_id AND a.empresa_id=m.empresa_id AND a.ambiente=m.ambiente AND ${ARQUIVO_DISPONIVEL_SQL}` : '';
     // Ecos (F1, R3-4): `fonte` só existe com a 082; só a origem do app sai para a tela (as outras fontes não).
     const colunaOrigem = r082 ? "CASE WHEN m.fonte->>'tipo'='APP_WHATSAPP' THEN 'APP_WHATSAPP' END AS origem" : 'NULL::text AS origem';
+    // Wall-e A1: só a marca da transcrição sai para a tela (nunca o id da mídia); sem a 137, nenhuma mensagem é marcada.
+    const colunaTranscrita = (await tem137(tx)) ? "m.texto_origem IS NOT DISTINCT FROM 'TRANSCRICAO_AUDIO' AS transcrita" : 'false AS transcrita';
     type LinhaMensagem = MensagemLista & { arquivo_id?: string | null; arquivo_token?: string | null };
-    const mensagens = conversaId ? (await tx.query<LinhaMensagem>(`SELECT m.id,m.conversa_id,m.direcao,m.texto,m.estado,m.criada_em,m.autor_usuario_id IS NOT NULL AS humana,${colunaOrigem},${colunasMidia} FROM whatsapp_atendimento_mensagens m${juntaArquivo}
+    const mensagens = conversaId ? (await tx.query<LinhaMensagem>(`SELECT m.id,m.conversa_id,m.direcao,m.texto,m.estado,m.criada_em,m.autor_usuario_id IS NOT NULL AS humana,${colunaOrigem},${colunaTranscrita},${colunasMidia} FROM whatsapp_atendimento_mensagens m${juntaArquivo}
       WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.conversa_id=$3 ORDER BY m.criada_em DESC,${r082 ? 'm.ordem DESC,' : ''}m.id DESC LIMIT 100`, [empresa, ambiente, conversaId])).rows.reverse()
       .map(({ arquivo_id, arquivo_token, ...m }): MensagemLista => (r082 ? { ...m, midia_caminho: arquivo_id && arquivo_token && m.midia_nome ? caminhoPublicoArquivo(arquivo_id, arquivo_token, m.midia_nome) : null } : m)) : [];
     const canal: EstadoCanal = { ambiente, receptor: receptorDoNumero(), recepcao: recepcaoAtiva(), envio: atendimentoAtivo() };
