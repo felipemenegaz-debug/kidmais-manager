@@ -153,6 +153,9 @@ const MODELOS = {
   // Dados fora do disco (128, LOCAL 20/11/2026): o estado da 127 com a 128.
   "130": { banco: "kidmais_v1_modelo_130", ate: "130", sem: ["098"] },
   "131": { banco: "kidmais_v1_modelo_131", ate: "131", sem: ["098"] },
+  // Agenda H-2 (143, LOCAL 30/11/2026): a cadeia até a 136 (sem 137–142, que não estão no inventário) e a mesma com a 143.
+  "136": { banco: "kidmais_v1_modelo_136", ate: "136", sem: ["098"] },
+  "143": { banco: "kidmais_v1_modelo_143", ate: "143", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
@@ -269,7 +272,10 @@ async function aplicarMigration(client, arquivo, checks) {
   const exigidos = checks(arquivo);
   if (arquivo.split("_")[1] === "046") await fixture046(client, arquivo);
   for (const c of exigidos.filter((x) => x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
-  await client.query(ler(`database/migrations/${arquivo}`));
+  // 135: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
+  const portao135 = arquivo.split("_")[1] === "135";
+  if (portao135) await client.query("SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'");
+  try { await client.query(ler(`database/migrations/${arquivo}`)); } finally { if (portao135) await client.query("RESET kidmais.portao_135"); }
   for (const c of exigidos.filter((x) => !x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
 }
 

@@ -48,7 +48,15 @@ const salvar = z.object({
     // H-1: minutos que a festa pode começar antes ou depois (0 = desligado). Opcional: ausente mantém o valor gravado.
     // O serviço exige múltiplo de 30 para valor novo (um valor antigo igual ao gravado continua aceito).
     ajusteInicioMinutos: z.number().int().min(0).max(AJUSTE_INICIO_MAXIMO).optional(),
-  }).strict()).max(20),
+    // H-2: o par antes/depois (0–180 cada). Por horário vale um formato só: nenhum, o legado sozinho ou o par completo
+    // (o serviço repete a regra e decide passo, forma canônica e a presença da coluna da 143).
+    ajusteInicioAntesMinutos: z.number().int().min(0).max(AJUSTE_INICIO_MAXIMO).optional(),
+    ajusteInicioDepoisMinutos: z.number().int().min(0).max(AJUSTE_INICIO_MAXIMO).optional(),
+  }).strict().refine(
+    (h) => (h.ajusteInicioAntesMinutos === undefined) === (h.ajusteInicioDepoisMinutos === undefined)
+      && !(h.ajusteInicioMinutos !== undefined && h.ajusteInicioAntesMinutos !== undefined),
+    { message: "Informe o ajuste do início de uma forma só: o valor único ou os minutos antes e depois." },
+  )).max(20),
 }).strict();
 const desativar = z.object({ acao: z.literal("desativar"), horarioId: uuid, aPartirDe: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
 const cancelar = z.object({ acao: z.literal("cancelar_desativacao"), horarioId: uuid }).strict();

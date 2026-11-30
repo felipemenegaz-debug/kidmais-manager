@@ -406,7 +406,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },
@@ -427,11 +427,12 @@ const ESTADO_POSTGRES = {
   "lib/agenda/agenda-um-salao-servicos.postgres.test.ts": { descartavel: "097", tambem: ["b14-P10", "b14-P11", "b14-P12", "b14-P12-sem091"] },
   // 26/10/2026: concorrência otimista do agregado da agenda (versaoAgenda): projeção única, 409 AGENDA_MUDOU, advisory no
   // cancelamento, regras (b) e corte, rota real e guarda de tenant. Modelos 097 (sem 100), 097 + 100 (variante) e 098.
-  "lib/agenda/agenda-versao.postgres.test.ts": { descartavel: "097", tambem: ["108", "114"] },
+  "lib/agenda/agenda-versao.postgres.test.ts": { descartavel: "097", tambem: ["108", "114", "143"] },
   "lib/agenda/agenda-versao-100.postgres.test.ts": { descartavel: "097" },
   // H-1 (29/11/2026): ajuste do início por horário (tolerância/passo) pelo serviço real, sem migration nova: gravação,
   // leitura, valor legado mantido, recusa sem gravar, disponibilidade com 0/60/90/120 e isolamento por empresa.
-  "lib/agenda/ajuste-inicio.postgres.test.ts": { descartavel: "114" },
+  "lib/agenda/ajuste-inicio.postgres.test.ts": { descartavel: "114", tambem: ["136", "143"] },
+  "lib/agenda/ajuste-inicio-h2.postgres.test.ts": { descartavel: "136" },
   // 23/10/2026: salão combinado (098, fase 1 dos salões) aplicado pela suíte sobre o modelo 097 (inventário inteiro antes dela): SQL direto, guardas,
   // concorrência real nas duas ordens, paridade SQL × Core, faixa de 21h–24h de São Paulo, rollback e manifesto.
   "lib/agenda/saloes-combinados-098.postgres.test.ts": { descartavel: "097-sem-087", semGuardaSalao: { modelos: ["097-sem-087"], motivo: RETRATO_COM_GATILHOS } },
@@ -498,7 +499,7 @@ const ESTADO_POSTGRES = {
   // Bateria D': cada helper protegido recusa sem a trava da configuração (TRAVA_CONFIGURACAO_AUSENTE).
   "lib/agenda/trava-configuracao-ausente.postgres.test.ts": { descartavel: "114", tambem: ["b14-P12"] },
   // Bateria C': a ida só muda o tipo, cria salões novos e vínculos; qualquer outra mudança junto recusa sem gravar.
-  "lib/agenda/ida-saloes-save.postgres.test.ts": { descartavel: "114" },
+  "lib/agenda/ida-saloes-save.postgres.test.ts": { descartavel: "114", tambem: ["143"] },
   // Bateria C: festa de antes da ida = curinga (S1, S2, combinado); atribuída, só o disjunto livra; SQL × Core.
   "lib/agenda/transicao-ida-saloes.postgres.test.ts": { descartavel: "114" },
   // Bateria D (114): gatilho de fechamentos exige a trava da configuração (KD114); down/up com os corpos do pre/postcheck.

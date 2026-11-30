@@ -17,7 +17,7 @@ const salao = (id: string, extra: Partial<LinhaSalaoProjecao> = {}): LinhaSalaoP
 });
 const horario = (id: string, extra: Partial<LinhaHorarioProjecao> = {}): LinhaHorarioProjecao => ({
   id, codigo: `HORARIO_${id.slice(0, 1)}`, nome: "Tarde", inicio: "15:00:00.000000", fim: "19:00:00.000000", dias_semana: [6, 7], capacidade: 1,
-  ordem_exibicao: 1, ativo: true, horario_livre: false, desativado_a_partir_de: null, tolerancia_inicio_minutos: 0, passo_inicio_minutos: 30, ...extra,
+  ordem_exibicao: 1, ativo: true, horario_livre: false, desativado_a_partir_de: null, tolerancia_inicio_minutos: 0, passo_inicio_minutos: 30, tolerancia_inicio_depois_minutos: null, ...extra,
 });
 const base = (extra: Partial<ProjecaoVersao> = {}): ProjecaoVersao => ({
   empresaId: "33333333-3333-4333-8333-333333333333", estabelecimentoId: null, v098: false,
