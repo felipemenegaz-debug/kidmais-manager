@@ -186,8 +186,8 @@ Registrar por item: PASS/FALHA, viewport, rota, e evidência sem dados sensívei
 - `.local-navegador/credenciais.json` e `.local-navegador/emails/` (e-mails eventuais gravados em arquivo; nada é enviado).
 - `.next/` (cache do `next dev`, ignorado pelo Git). Nenhum arquivo versionado é alterado pela execução.
 - Gravações no banco descartável durante o teste (sessões, auditoria de login, limites de tentativa).
-- Rede: Asaas, e-mail, OTP, WhatsApp, IA e telemetria desligados. **Fontes sem rede:** o `next/font/google` usa o mock local
-  `scripts/navegador-local-fontes-mock.cjs` (5 URLs exatas, CSS sem fonte remota → fonte de reserva); comprovado com `next build` local.
+- Rede: Asaas, e-mail, OTP, WhatsApp, IA e telemetria desligados. **Fontes sem rede:** desde 29/11/2026 as fontes vêm do repositório
+  (`components/fontes`, `next/font/local`), sem chamada ao Google. O mock `scripts/navegador-local-fontes-mock.cjs` fica só como rede de segurança.
   Única chamada possível restante: a busca de CEP (ViaCEP) se alguém usar o campo de CEP — **não usar** (o checklist não usa).
 
 ## 8. Limpeza (aprovação L1)
