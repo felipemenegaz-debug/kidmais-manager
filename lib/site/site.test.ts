@@ -8,6 +8,7 @@ import { configuracaoSite, linkEmail, linkWhatsApp, AGENDAR_DEMONSTRACAO, CADAST
 import { robotsDaPlataforma, sitemapDaPlataforma } from './indexacao.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { textoFundador } from './fundador.ts';
+import { TETO_MENSAL_PADRAO } from '../whatsapp/atendimento/teto-mensal.ts';
 import type { ResumoCampanha } from '../assinatura/campanha.ts';
 
 const semBanco = { db: () => { throw new Error('teste não acessa banco'); }, withTransaction: () => { throw new Error('teste não acessa banco'); } };
@@ -228,6 +229,8 @@ test('P-1 (29/11): vitrine do Profissional lista o que o código já libera e oc
         'Financeiro completo: contas a pagar, fluxo de caixa e relatórios',
         'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda',
         'Resultados por origem do cliente: contatos, contratos e receita',
+        // 29/11/2026 (Felipe, noite): Wall-e no Profissional com o teto do código.
+        'Wall-e no WhatsApp: pausa ao atingir o teto mensal de até 1.000 mensagens registradas para envio pelo sistema, somando as dele e as da equipe. A equipe continua atendendo',
     ]);
     // No Essencial, Financeiro completo aparece como não incluído.
     const essencialFinanceiro = planos.find(p => p.id === 'essencial')!.itens.filter(i => i.texto === 'Financeiro completo');
@@ -479,13 +482,22 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     // Franquia maior/ampla do convite depende dos créditos: oculta enquanto não houver compra.
     for (const id of ['profissional', 'premium']) assert.ok(incluido(id, 'convite')[0].recursos.includes('creditos'));
     assert.equal(excluido('essencial', 'copiloto').length, 0);
-    // D-OF-1 (13/11, substitui a D-PL-1): Wall-e só no Premium. Essencial exclui explicitamente; Profissional sem adicional.
+    // 29/11/2026 (substitui a D-OF-1): Wall-e no Profissional, com o teto de 1.000 do código (equipe + Wall-e), e o Premium
+    // herda pelo "Tudo do Profissional", sem prometer mais. Essencial exclui explicitamente; nunca como adicional.
     assert.equal(excluido('essencial', 'walle_whatsapp').length, 1);
     assert.equal(incluido('essencial', 'walle_whatsapp').length, 0);
-    assert.equal(incluido('profissional', 'walle_whatsapp').length, 0);
     assert.equal(adicionais.some(a => a.recursos.includes('walle_whatsapp')), false);
-    const premiumWalle = incluido('premium', 'walle_whatsapp').find(i => /uso justo/.test(i.texto))!.texto;
-    assert.match(premiumWalle, /incluído/); assert.doesNotMatch(premiumWalle, /\d|franquia/);
+    const profissionalWalle = incluido('profissional', 'walle_whatsapp');
+    assert.equal(profissionalWalle.length, 1, 'Profissional inclui o Wall-e');
+    assert.equal(profissionalWalle[0].texto, 'Wall-e no WhatsApp: pausa ao atingir o teto mensal de até 1.000 mensagens registradas para envio pelo sistema, somando as dele e as da equipe. A equipe continua atendendo');
+    // O número da vitrine é o mesmo do código (teto-mensal.ts) e dos Termos.
+    assert.equal(TETO_MENSAL_PADRAO, 1000);
+    assert.ok(profissionalWalle[0].texto.includes(TETO_MENSAL_PADRAO.toLocaleString('pt-BR')));
+    assert.ok(porId.premium.itens.some(i => i.introducao && /Tudo do Profissional/.test(i.texto)), 'Premium herda o Wall-e do Profissional');
+    // O Premium não promete teto maior, conversas ilimitadas nem "uso justo" no Wall-e: o código aplica o mesmo teto a todos.
+    assert.equal(porId.premium.itens.filter(i => /wall-e|uso justo/i.test(i.texto)).length, 0, 'Premium sem linha própria do Wall-e');
+    for (const item of porId.premium.itens.filter(i => i.recursos.includes('walle_whatsapp')))
+        assert.doesNotMatch(item.texto, /uso justo|ilimitad|sem limite|\d|franquia|teto|mensagens/i, item.texto);
     for (const adicional of adicionais) assert.doesNotMatch(adicional.descricao, /cobrado por uso\./, 'nenhum excedente cobrado automaticamente (D-C6)');
     // D-LAN-4 (23/11): teste grátis com tudo do Premium, aberto a todos.
     assert.ok(porId.premium.itens.some(i => i.recursos.length === 0 && i.texto === 'Teste grátis de ' + comercial.testeDias + ' dias com tudo do Premium, aberto a todos os buffets'));

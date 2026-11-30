@@ -108,6 +108,10 @@ export const planos: Plano[] = [
         { texto: 'Financeiro completo: contas a pagar, fluxo de caixa e relatórios', recursos: ['financeiro_completo'] },
         { texto: 'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda', recursos: ['funil'] },
         { texto: 'Resultados por origem do cliente: contatos, contratos e receita', recursos: ['resultados_origem', 'contratos'] },
+        // 29/11/2026 (Felipe): Wall-e no Profissional sem franquia de conversas. O limite é o teto mensal por empresa que o código
+        // já aplica (lib/whatsapp/atendimento/teto-mensal.ts: até 1.000, equipe e Wall-e somados, aviso a partir de 80% do teto, 800 no padrão de 1.000), o mesmo dos Termos.
+        // Sem prometer gratuidade da Meta (Astra r1, P2): a contagem é estimativa do sistema e não vê envios fora dele.
+        { texto: 'Wall-e no WhatsApp: pausa ao atingir o teto mensal de até 1.000 mensagens registradas para envio pelo sistema, somando as dele e as da equipe. A equipe continua atendendo', recursos: ['walle_whatsapp'] },
         { texto: 'Marketing, site do buffet e automação', recursos: ['marketing'] },
         { texto: 'Importação por IA sempre que precisar: até 10 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia maior', recursos: ['copiloto'] },
@@ -119,8 +123,8 @@ export const planos: Plano[] = [
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia ampla', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia ampla', recursos: ['convite', 'creditos'] },
-        // 13/11/2026 (D-OF-1): incluído com uso justo, sem número de conversas até medir.
-        { texto: 'Wall-e no WhatsApp incluído, com uso justo', recursos: ['walle_whatsapp'] },
+        // 29/11/2026: o Wall-e vem do Profissional ("Tudo do Profissional"), com o mesmo teto de 1.000. Teto maior por empresa
+        // não existe no código (pede migration e tela); até lá o Premium não promete nada além do Profissional no Wall-e.
         // D-LAN-4 (23/11/2026): o teste grátis libera tudo do Premium para qualquer buffet (portão do atendimento: TESTE = sim).
         { texto: `Teste grátis de ${dias(condicoesComerciais.testeDias)} com tudo do Premium, aberto a todos os buffets`, recursos: [] },
         // D-LAN-2 (23/11/2026): mesmos canais do Essencial; a prioridade é na fila de resposta.
@@ -133,7 +137,7 @@ export function descricaoPlano(plano: Plano): string {
     return visivel(plano.descricaoAtualRecursos) ? plano.descricaoAtual : plano.descricaoMinima;
 }
 /** Implantação não é adicional pago (15/11/2026): está incluída em todos os planos.
- * D-OF-1 (13/11/2026): o Wall-e é só do Premium; o adicional de R$ 197 para o Profissional saiu da vitrine. */
+ * O Wall-e não é adicional: desde 29/11/2026 está incluído no Profissional e no Premium (antes, D-OF-1, só no Premium). */
 export const adicionais: { nome: string; recursos: RecursoId[]; centavos: number | null; periodo: string; descricao: string }[] = [
     { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'Outra unidade da operação, com condições próprias.' },
     { nome: 'Créditos extras de IA', recursos: ['creditos', 'copiloto'], centavos: null, periodo: '', descricao: 'Para quem usa a IA além do que o plano inclui. Condições a definir.' },
