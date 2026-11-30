@@ -117,7 +117,8 @@ export const planos: Plano[] = [
         { texto: 'Copiloto de IA, franquia maior', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia maior', recursos: ['convite', 'creditos'] },
     ] },
-    { id: 'premium', ...planosComerciais.premium, descricao: 'Atenda 24 h. Para buffets com equipe grande e implantação acompanhada de perto.', descricaoRecursos: ['walle_whatsapp', 'permissoes', 'implantacao'], descricaoAtual: 'Sem limite de equipe. Para buffets grandes.', descricaoAtualRecursos: ['permissoes'], descricaoMinima: 'Para buffets grandes.', itens: [
+    // 30/11/2026 (Felipe): "Atenda 24 h" saiu da linha do Premium; o Wall-e também está no Profissional.
+    { id: 'premium', ...planosComerciais.premium, descricao: 'Equipe sem limite. Para buffets grandes, com implantação acompanhada de perto.', descricaoRecursos: ['permissoes', 'implantacao'], descricaoAtual: 'Sem limite de equipe. Para buffets grandes.', descricaoAtualRecursos: ['permissoes'], descricaoMinima: 'Para buffets grandes.', itens: [
         { texto: 'Tudo do Profissional, mais:', recursos: [], introducao: true },
         { texto: 'Usuários ilimitados', recursos: ['permissoes'] },
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao'] },
