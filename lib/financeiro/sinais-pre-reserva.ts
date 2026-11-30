@@ -2,7 +2,8 @@ import type { DbExecutor } from "../db/contracts.ts";
 
 /**
  * Sinais Pix da pré-reserva já conferidos pela Gestão que ainda não estão no caixa realizado. O sinal só entra no caixa
- * quando vira baixa no plano de pagamento do contrato (chave `PRE_RESERVA:<contrato>`, com a data do Pix). Até lá,
+ * quando vira baixa no plano de pagamento do contrato (Pix, origem PRE_RESERVA e chave `PRE_RESERVA:<contrato>`, com a
+ * data do Pix). Uma baixa manual antiga com a mesma chave não conta: a API já aceitou chave enviada pelo cliente. Até lá,
  * aparece como previsto, sem somar no saldo. Sinal a devolver ou devolvido não aparece: sai pela fila de devolução e
  * nunca entra no caixa.
  */
@@ -38,7 +39,8 @@ export async function sinaisPreReservaPrevistos(tx: DbExecutor, empresaId: strin
         AND ${data} >= $2::date AND ${data} <= $3::date
         AND NOT EXISTS (SELECT FROM pagamento_recebimentos baixa
           JOIN pagamentos p ON p.id = baixa.pagamento_id JOIN contrato_versoes v ON v.id = p.contrato_versao_id
-          WHERE r.contrato_id IS NOT NULL AND v.contrato_id = r.contrato_id AND baixa.chave_idempotencia = 'PRE_RESERVA:' || r.contrato_id::text)
+          WHERE r.contrato_id IS NOT NULL AND v.contrato_id = r.contrato_id AND baixa.chave_idempotencia = 'PRE_RESERVA:' || r.contrato_id::text
+            AND baixa.meio_pagamento = 'PIX' AND baixa.metadata_provedor->>'origem' = 'PRE_RESERVA')
       ORDER BY r.confirmado_em, r.end_to_end_id`,
     [empresaId, inicio, fim, [...SITUACOES_SINAL_PREVISTO]],
   );
