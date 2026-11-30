@@ -1,0 +1,10 @@
+/*
+ * Fontes de reserva (Arial ajustada) usadas enquanto a fonte real carrega e para sinais que ela não tem, como a seta "→".
+ * As medidas são as mesmas que o next/font/google gerava; o next/font/local calcularia outras e o texto mudaria décimos
+ * de pixel. Por isso cada localFont usa adjustFontFallback: false e aponta para estes nomes.
+ */
+@font-face { font-family: "Bricolage Grotesque Fallback"; src: local("Arial"); ascent-override: 88.21%; descent-override: 25.61%; line-gap-override: 0%; size-adjust: 105.43%; }
+@font-face { font-family: "Figtree Fallback"; src: local("Arial"); ascent-override: 94.32%; descent-override: 24.82%; line-gap-override: 0%; size-adjust: 100.72%; }
+@font-face { font-family: "Inter Fallback"; src: local("Arial"); ascent-override: 90.44%; descent-override: 22.52%; line-gap-override: 0%; size-adjust: 107.12%; }
+@font-face { font-family: "Geist Fallback"; src: local("Arial"); ascent-override: 95.94%; descent-override: 28.16%; line-gap-override: 0%; size-adjust: 104.76%; }
+@font-face { font-family: "Geist Mono Fallback"; src: local("Arial"); ascent-override: 74.67%; descent-override: 21.92%; line-gap-override: 0%; size-adjust: 134.59%; }
