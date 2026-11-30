@@ -344,6 +344,9 @@ const ESTADO_POSTGRES = {
   "lib/assinatura/limites-unidades-fluxos.postgres.test.ts": { descartavel: "131" },
   // Agenda lenta F3/F6 (133, LOCAL 23/11/2026): modelo 131 + a 133 aplicada pela própria suíte (pré, migration, pós e down).
   "lib/disponibilidade/ocupacoes-133.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U2a (139, LOCAL 30/11/2026, ativação fechada): modelo 131 + 133 e 138 instaladas pela própria suíte e a 139
+  // aplicada por ela (pré, migration, pós, down); inércia antes × depois, regime por fixture (guarda desligada só na transação).
+  "lib/disponibilidade/unidades-regime-139.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).

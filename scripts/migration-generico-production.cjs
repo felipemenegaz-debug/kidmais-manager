@@ -215,9 +215,37 @@ const MIGRATIONS = Object.freeze({
     // Só CREATE TABLE (chaves para empresas e usuarios_administrativos), CREATE FUNCTION e CREATE TRIGGER na tabela nova: não altera
     // tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134 e na 135).
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
+  '139': congelar({escopo: 'regime de várias unidades por empresa, ATIVAÇÃO FECHADA (tabela vazia com guarda por instrução; os predicados da agenda passam a ler o regime e, vazio, devolvem o mesmo); exige, no registro, a 138',
+    arquivos: [['precheck', 'database/checks/20261130_139_precheck.sql', '7c484b9fb43f597827d28c9d1c1d7d26fd0f447902bee819540ee44a80566288'],
+      ['migration', 'database/migrations/20261130_139_unidades_regime.sql', '2a61801ea9e037fce74f7c451a390b0b2d2ca6580d6d0ee64bc015785b5a8539'],
+      ['postcheck', 'database/checks/20261130_139_postcheck.sql', '3a2bb4e6a33e6d30ccd3548f7f3ec73aa7503126f11658ffdbf651aac574205d']],
+    // Como na 138, o nome físico da PK é sentinela (colisão = estado parcial antes da reserva). Os quatro corpos substituídos
+    // (062 x3 e 133) não são sentinela: CREATE OR REPLACE não cria nome novo; o postcheck da 139 fixa os quatro pelo hash.
+    criados: [tabela('empresa_unidades_regime'), funcao('kidmais139_regime_guarda()'), funcao('kidmais139_em_regime(uuid)'),
+      ['kidmais_139_pk', "to_regclass('public.kidmais_139_pk') IS NOT NULL"]],
+    // CREATE TABLE (chaves para empresas, estabelecimentos e usuarios_administrativos), duas funções novas, gatilho na tabela nova
+    // e CREATE OR REPLACE de quatro funções existentes (exige ser dono delas). Sem GRANT, como na 134, 135 e 138.
+    privilegios: {criaNoSchema: true, alteradas: [],
+      funcoes: ['kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_fechamento()',
+        'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
+      referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos']}}),
 });
+/**
+ * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
+ * 133 (que fixa o corpo antigo) falharia; a conferência da 133 passa a usar os arquivos da 139, cujo postcheck fixa o corpo novo
+ * da 133 e a 094. A 139 parcial recusa (nada a conferir com segurança). A INSTALAÇÃO da 133 continua com os arquivos dela.
+ */
+const SUCESSORA_DE_CORPO = Object.freeze({'133': '139'});
+async function corposVigentes(lerLinha, raiz, id) {
+  const suc = SUCESSORA_DE_CORPO[id];
+  if (!suc) return {corpos: carregar(raiz, id)};
+  const e = lerEstado(suc, await lerLinha(sqlEstado(suc)));
+  if (e.situacao === 'presente') return {corpos: carregar(raiz, suc), via: suc};
+  if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${suc} (${(e.divergencias ?? []).join('; ')}): o corpo vigente da ${id} não pode ser conferido`};
+  return {corpos: carregar(raiz, id)};
+}
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136 e a 138 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138 e a 139 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -352,7 +380,14 @@ async function conferirNoCliente(db, {id, raiz, sqlIdentidade = SQL_IDENTIDADE, 
   }
   const etapa = r.estado.situacao === 'presente' ? 'postcheck' : 'precheck';
   r.checks = {};
-  try { await checkSomenteLeitura(db, corpos, etapa, id); r.checks[etapa] = 'PASS'; }
+  let usar = corpos;
+  if (etapa === 'postcheck') {
+    const v = await corposVigentes(async sql => (await somenteLeitura(db, sql)).rows[0], raiz, id);
+    if (v.falha) { r.checks[etapa] = 'FALHOU'; r.resultado = 'RECUSARIA'; r.motivo = curta(v.falha); return r; }
+    usar = v.corpos;
+    if (v.via) r.checks.vigente = v.via;
+  }
+  try { await checkSomenteLeitura(db, usar, etapa, id); r.checks[etapa] = 'PASS'; }
   catch (e) { r.checks[etapa] = 'FALHOU'; r.resultado = 'RECUSARIA'; r.motivo = curta(e); return r; }
   r.resultado = r.estado.situacao === 'presente' ? 'JA_APLICADA_POSTCHECK_PASS' : 'PRONTA_PARA_APLICAR';
   return r;
@@ -429,7 +464,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
@@ -529,6 +564,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, SUCESSORA_DE_CORPO, corposVigentes, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};

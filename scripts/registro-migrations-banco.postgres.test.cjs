@@ -283,6 +283,136 @@ test('138 (liberação de unidades): sem a 136 = antecessora pendente (3) sem DD
   ok(await rodar(b, ['--conferir-138']), /JA_APLICADA_POSTCHECK_PASS 138/);
 });
 
+// ---------------------------------------------------------------- 139 (U2a: regime de unidades, ativação fechada) — P7 do plano
+const F139 = {
+  mesmo: 'public.kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', bloqueio: 'public.kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)',
+  fechamento: 'public.kidmais062_unidade_fechamento()', ocup: 'public.kidmais133_ocupacoes_escopo(date,date,uuid,uuid)',
+  ocup094: 'public.kidmais094_ocupacoes(date,date)',
+  regime: 'public.kidmais139_em_regime(uuid)',
+};
+const defDe = async (b, assinatura) => (await sql(b, 'SELECT pg_get_functiondef($1::regprocedure) d', [assinatura])).rows[0].d;
+// Deriva = mesmo corpo com um comentário a mais antes do delimitador final (hash do functiondef muda, comportamento não).
+const comDeriva = def => def.replace(/\$function\$\s*$/, '-- deriva de teste\n$function$\n');
+async function comReplica(b, texto, params) {
+  const c = await apoio.conectar(P, b);
+  try { await c.query('SET session_replication_role = replica'); return await c.query(texto, params); } finally { await c.end(); }
+}
+async function avisos(b, texto) {
+  const c = await apoio.conectar(P, b), lista = [];
+  c.on('notice', n => lista.push(n.message));
+  try { await c.query(texto); return lista; } finally { await c.end(); }
+}
+async function genConferir(b, id) {
+  const c = await apoio.conectar(P, b);
+  try { return await gen.conferirNoCliente(c, {id, raiz, identidade: () => ({banco: b})}); } finally { await c.end(); }
+}
+const DOWN139 = () => fs.readFileSync(path.join(raiz, 'database/rollback/20261130_139_unidades_regime_down.sql'), 'utf8');
+const CONFIRMA139 = "SET kidmais.rollback_139 = 'descartar-regime';\n";
+
+test('139 (regime de unidades, P7): sem a 138 = antecessora pendente; sentinelas parciais; aplica da 138 CONCLUIDA sem PRIVILEGIO_INSUFICIENTE; repetida; 133 vigente pela 139 nos 5 pontos e no genérico; deriva; down', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const objetos = async () => (await sql(b, "SELECT to_regclass('public.empresa_unidades_regime') IS NOT NULL t, to_regprocedure('public.kidmais139_regime_guarda()') IS NOT NULL g, to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL r")).rows[0];
+  const pos133 = fs.readFileSync(path.join(raiz, 'database/checks/20261123_133_postcheck.sql'), 'utf8');
+  const def133antigos = {};
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup']) def133antigos[k] = await defDe(b, F139[k]);
+  // Critério 1, antes da 139: o genérico confere a 133 pelo próprio arquivo (sem "vigente").
+  const g0 = await genConferir(b, '133');
+  assert.equal(g0.resultado, 'JA_APLICADA_POSTCHECK_PASS', JSON.stringify(g0)); assert.equal(g0.checks.vigente, undefined);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 138 sem linha/, 3);
+  assert.deepEqual(await objetos(), {t: false, g: false, r: false}, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 138/);
+  // Cada sentinela sozinha = estado parcial, sem reserva nem DDL; o down confirmado também recusa e preserva o objeto.
+  for (const [rotulo, cria, desfaz, existe] of [
+    ['tabela', 'CREATE TABLE empresa_unidades_regime (x int)', 'DROP TABLE empresa_unidades_regime', "to_regclass('public.empresa_unidades_regime') IS NOT NULL"],
+    ['guarda', 'CREATE FUNCTION kidmais139_regime_guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$', 'DROP FUNCTION kidmais139_regime_guarda()', "to_regprocedure('public.kidmais139_regime_guarda()') IS NOT NULL"],
+    ['helper', 'CREATE FUNCTION kidmais139_em_regime(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$', 'DROP FUNCTION kidmais139_em_regime(uuid)', "to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL"],
+    ['nome da PK', 'CREATE TABLE outra_139 (x int CONSTRAINT kidmais_139_pk PRIMARY KEY)', 'DROP TABLE outra_139', "to_regclass('public.outra_139') IS NOT NULL AND to_regclass('public.kidmais_139_pk') IS NOT NULL"],
+  ]) {
+    await sql(b, cria);
+    const r = await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]);
+    assert.match(r.texto, /ESTADO_PARCIAL_REVISAR 139/, rotulo);
+    assert.notEqual(r.codigo, 0, rotulo);
+    await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /sentinelas parciais da 139/, 'down: ' + rotulo);
+    assert.equal((await sql(b, 'SELECT (' + existe + ') AS v')).rows[0].v, true, 'down preserva: ' + rotulo);
+    await sql(b, desfaz);
+  }
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration='139'")).rows[0].n, 0, 'estado parcial: nenhuma reserva');
+  // Primeira aplicação a partir da 138 CONCLUIDA: privilégios conferidos (as 4 substituídas pertencem ao executor), nada faltando.
+  const r139 = await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]);
+  ok(r139, /APLICADA_POSTCHECK_PASS 139/);
+  assert.doesNotMatch(r139.texto, /PRIVILEGIO_INSUFICIENTE/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true});
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 139/);
+  ok(await rodar(b, ['--conferir-139']), /JA_APLICADA_POSTCHECK_PASS 139/);
+  const def139 = {};
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup', 'regime']) def139[k] = await defDe(b, F139[k]);
+  // O arquivo congelado da 133 sozinho reprova com a 139 presente: sem a evidência vigente, a 133 pareceria derivada.
+  await assert.rejects(sql(b, pos133), /133/);
+  // Ponto 1 (estadoComPostcheck): --conferir-133 e --conferir-registro leem a 133 pela 139.
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*POSTCHECK 139 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Ponto 2 (aplicar, repetição do próprio id).
+  ok(await rodar(b, ['--aplicar-133-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 133/);
+  // Critério 1, depois da 139: o genérico usa a mesma seleção (vigente 139) e o --conferir 139 também passa.
+  const g1 = await genConferir(b, '133');
+  assert.equal(g1.resultado, 'JA_APLICADA_POSTCHECK_PASS', JSON.stringify(g1)); assert.equal(g1.checks.vigente, '139');
+  assert.equal((await genConferir(b, '139')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  // Ponto 3 (aplicar, validação da antecessora): a 134 tem a 133 como antecessora. Tira a 134 (linha e objetos) e aplica de novo.
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '134'");
+  await sql(b, "SET kidmais.rollback_134 = 'descartar-marcas';\n" + fs.readFileSync(path.join(raiz, 'database/rollback/20261123_134_empresas_uso_down.sql'), 'utf8'));
+  ok(await rodar(b, ['--aplicar-134-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 134/);
+  // Ponto 4 (concluirVerificacao): a linha da 133 volta a EM_ANDAMENTO com evidência de corpo e é concluída pela 139.
+  const u133 = (await sql(b, "SELECT tentativa::text t FROM operacao_migration_tentativas WHERE migration='133' AND arquivada_em IS NULL")).rows[0].t;
+  await comReplica(b, "UPDATE operacao_migration_tentativas SET situacao = 'EM_ANDAMENTO' WHERE tentativa = $1::uuid", [u133]);
+  ok(await rodar(b, ['--concluir-verificacao', '133', '--tentativa', u133]), /CONCLUIDA 133/);
+  // Sucessora parcial (sem o helper): a 133 não pode ser conferida, nem pelo registro nem pelo genérico.
+  await sql(b, 'DROP FUNCTION kidmais139_em_regime(uuid)');
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 FALHOU SUCESSORA_PARCIAL 139/, 3);
+  const gp = await genConferir(b, '133');
+  assert.equal(gp.resultado, 'RECUSARIA'); assert.match(gp.motivo, /SUCESSORA_PARCIAL 139/);
+  await sql(b, def139.regime);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Deriva na 094 e na 133 vigente: a 133 e a 139 FALHAM juntas.
+  for (const k of ['ocup094', 'ocup']) {
+    const antes = await defDe(b, F139[k]);
+    await sql(b, comDeriva(antes));
+    const r = await rodar(b, ['--conferir-registro']);
+    assert.match(r.texto, /POSTCHECK 133 FALHOU/, k); assert.match(r.texto, /POSTCHECK 139 FALHOU/, k); assert.notEqual(r.codigo, 0, k);
+    await sql(b, antes);
+  }
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 139 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Down: sem confirmação, com tentativa ativa, com deriva de um corpo — todos recusam sem mexer.
+  await assert.rejects(sql(b, DOWN139()), /confirme com SET kidmais.rollback_139/);
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /tentativa ativa no registro/);
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '139'");
+  await sql(b, comDeriva(def139.mesmo));
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /kidmais062_mesmo_recurso.* não tem o corpo da 139 \(deriva\)/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true}, 'down recusado não mexe');
+  await sql(b, def139.mesmo);
+  // Tabela, guarda e helper presentes, mas sem o nome kidmais_139_pk: sentinela parcial, recusa e preserva.
+  await sql(b, 'ALTER TABLE empresa_unidades_regime RENAME CONSTRAINT kidmais_139_pk TO outra_pk_139');
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /sentinelas parciais da 139 \(tabela t, guarda t, em_regime t, kidmais_139_pk f\)/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true}, 'down recusado sem o nome da PK não mexe');
+  await sql(b, 'ALTER TABLE empresa_unidades_regime RENAME CONSTRAINT outra_pk_139 TO kidmais_139_pk');
+  // Down válido: os 4 corpos antigos voltam iguais (functiondef), a 133 volta a passar pelo arquivo congelado.
+  await sql(b, CONFIRMA139 + DOWN139());
+  assert.deepEqual(await objetos(), {t: false, g: false, r: false});
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup']) assert.equal(await defDe(b, F139[k]), def133antigos[k], k);
+  await sql(b, pos133);
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS\n[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  assert.equal((await genConferir(b, '133')).checks.vigente, undefined);
+  // Segunda execução depois do down válido: "nada presente" com NOTICE.
+  assert.ok((await avisos(b, CONFIRMA139 + DOWN139())).some(m => /nada da 139 presente/.test(m)));
+  // Critério 3: sem sentinelas e com um corpo da 139 = REVISAR, sem sucesso.
+  // Corpo da 139 sem o helper: só criável sem validação do corpo (como um resto de down manual).
+  await sql(b, 'SET check_function_bodies = off;\n' + def139.bloqueio);
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /REVISAR — sem as sentinelas da 139, mas .*kidmais062_bloqueio_aplica/);
+  await sql(b, def133antigos.bloqueio);
+  assert.ok((await avisos(b, CONFIRMA139 + DOWN139())).some(m => /nada da 139 presente/.test(m)));
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

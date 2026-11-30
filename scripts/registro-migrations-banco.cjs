@@ -29,12 +29,14 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
 // A 138 (liberação de unidades por empresa) segue a 136 só por ordem: não usa nenhum objeto da 136 (a 137, de outro clone, também vem da 136).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136'});
+// A 139 (regime de várias unidades, ativação fechada) segue a 138 só por ordem e substitui o corpo da 133: com a 139 presente, a
+// evidência VIGENTE da 133 é o postcheck da 139 (gen.SUCESSORA_DE_CORPO; ver corposVigentes abaixo).
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -65,7 +67,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AMBIENTES_VALIDOS = Object.freeze(['production', 'staging']);
 /** Chave da trava advisory (sessão ou transação) de uma migration: a mesma para o registro e para o adaptador genérico de staging. */
 const chaveTrava = (amb, id) => { assert.ok(AMBIENTES_VALIDOS.includes(amb), 'AMBIENTE_INVALIDO'); return amb + ':' + id; };
-/** Chaves que o registro trava (129 no bootstrap, 130 a 136 e 138 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
+/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 e 139 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
 const CHAVES_TRAVA = Object.freeze(AMBIENTES_VALIDOS.flatMap(a => ['129', ...ORDEM].map(id => chaveTrava(a, id))));
 const raizPadrao = path.resolve(__dirname, '..');
 const curta = e => String(e?.message ?? e).replace(/postgres(?:ql)?:\/\/\S+/gi, '<url>').replace(/\s+/g, ' ').slice(0, 300);
@@ -360,13 +362,23 @@ async function estadoComPostcheck(ctx, s, id, corpos) {
   s.fato(`ESTADO ${id} ${e.situacao}${e.divergencias ? ' ' + e.divergencias.join(', ') : ''}`, e.situacao === 'parcial' ? 3 : 0);
   s.responder('ESTADO ' + id);
   if (e.situacao !== 'presente') { s.responder('POSTCHECK ' + id); return e; }
+  // Evidência vigente: só um id com sucessora de corpo (133 → 139) lê as sentinelas da sucessora; os demais não mudam a sequência.
+  let v;
+  try { v = await corposVigentes(async sql => (await s.instrucao('SENTINELAS_SUCESSORA', sql)).rows?.[0], ctx.raiz, id, corpos); }
+  catch (x) { if (x?.code === 'ERR_ASSERTION') throw new ErroLocal('lerEstado', x); throw x; }
+  if (v.falha) {
+    s.fato(`POSTCHECK ${id} FALHOU ${v.falha}`, 3);
+    s.responder('POSTCHECK ' + id);
+    e.postcheck = {aprovado: false, motivo: v.falha};
+    return e;
+  }
   const aux = g.auxiliar?.({sessao: s.nome, id});
   if (aux) await s.instrucao('AUXILIAR', aux);
-  const p = await s.instrucao('POSTCHECK', corpos.postcheck, undefined, {ehPostcheck: true});
+  const p = await s.instrucao('POSTCHECK', v.corpos.postcheck, undefined, {ehPostcheck: true});
   let av;
   if (p?.falhou) av = {aprovado: false, motivo: p.falhou};
   else { try { av = (g.avaliar ?? avaliarPostcheck)(p, id); } catch (x) { throw new ErroLocal('avaliarPostcheck', x); } }
-  s.fato(av.aprovado ? `POSTCHECK ${id} PASS` : `POSTCHECK ${id} FALHOU ${av.motivo}`, av.aprovado ? 0 : 3);
+  s.fato(av.aprovado ? `POSTCHECK ${id} PASS${v.via ? ` (vigente ${v.via})` : ''}` : `POSTCHECK ${id} FALHOU ${av.motivo}`, av.aprovado ? 0 : 3);
   s.responder('POSTCHECK ' + id);
   e.postcheck = av;
   return e;
@@ -480,6 +492,21 @@ async function postcheckEmC(db, corpos) {
   try { return avaliarPostcheck(await lerEmC(db, corpos.postcheck)); }
   catch (e) { if (sqlstateDe(e) === 'P0001') return {aprovado: false, motivo: curta(e)}; throw e; }
 }
+/**
+ * Evidência vigente (U2a, Astra r2 critério 1): com a sucessora de corpo PRESENTE (133 → 139), o postcheck que vale para o id é o da
+ * sucessora; sucessora parcial = falha. Sem sucessora declarada, devolve os corpos próprios sem nenhuma leitura extra.
+ */
+async function corposVigentes(lerLinha, raiz, id, proprios) {
+  if (!gen.SUCESSORA_DE_CORPO[id]) return {corpos: proprios};
+  return gen.corposVigentes(lerLinha, raiz, id);
+}
+/** postcheckEmC pela evidência vigente do id (ver corposVigentes). */
+async function postcheckVigenteEmC(db, raiz, id, proprios) {
+  const v = await corposVigentes(async sql => (await lerEmC(db, sql)).rows?.[0], raiz, id, proprios);
+  if (v.falha) return {aprovado: false, motivo: v.falha};
+  const pc = await postcheckEmC(db, v.corpos);
+  return v.via && pc.aprovado ? {...pc, vigente: v.via} : pc;
+}
 async function estadoEmC(db, id) { return lerEstadoDe(id, (await lerEmC(db, sqlEstadoDe(id))).rows?.[0]); }
 const linhaTexto = (ctx, id, u, situacao, versao) => `REGISTRO_TENTATIVA ${ctx.ambiente.nome} ${id} tentativa=${u} situacao=${situacao}${versao ? ' versao=' + versao : ''} em=${(ctx.agora ?? (() => new Date()))().toISOString()}`;
 /** Escrita pela regra (§3.2): filtro completo e rowCount=1, senão REGISTRO_DESATUALIZADO (código 2). */
@@ -527,14 +554,14 @@ async function aplicar(ctx, {id, backup, portao}) {
     // 3. Próprio id primeiro.
     const estado = await estadoEmC(db, id);
     const linha = (await lerEmC(db, SQL.ativa, [amb, id])).rows?.[0] ?? null;
-    const pc = estado.situacao === 'presente' && linha?.situacao === 'CONCLUIDA' ? await postcheckEmC(db, corpos) : null;
+    const pc = estado.situacao === 'presente' && linha?.situacao === 'CONCLUIDA' ? await postcheckVigenteEmC(db, ctx.raiz, id, corpos) : null;
     const cl = classificar(id, estado, linha, pc);
     if (!cl.reserva) { o.linha(cl.texto, cl.codigo); return fim(o); }
     // 4. Antecessora (só no caminho que reserva).
     const la = (await lerEmC(db, SQL.ativa, [amb, ant])).rows?.[0] ?? null;
     if (la?.situacao !== 'CONCLUIDA') { o.linha(`ANTECESSORA_PENDENTE ${ant} ${la ? la.situacao : 'sem linha'}`, 3); return fim(o); }
     const ea = await estadoEmC(db, ant);
-    const pa = ea.situacao === 'presente' ? await postcheckEmC(db, corposAnt) : null;
+    const pa = ea.situacao === 'presente' ? await postcheckVigenteEmC(db, ctx.raiz, ant, corposAnt) : null;
     if (!pa?.aprovado) { o.linha(`ANTECESSORA_DIVERGENTE ${ant} estado=${ea.situacao}${pa ? ' postcheck=' + (pa.motivo ?? '') : ''}`, 3); return fim(o); }
     const priv = gen.lerPrivilegios(id, (await lerEmC(db, gen.sqlPrivilegios(id))).rows?.[0]);
     if (!priv.ok) { o.linha('PRIVILEGIO_INSUFICIENTE ' + priv.faltas.join('; '), 1); return fim(o); }
@@ -610,7 +637,7 @@ async function aplicar(ctx, {id, backup, portao}) {
     try {
       await g.naVerificacaoPosCommit?.({id, u, db});
       const depois = await estadoEmC(db, id);
-      pf = depois.situacao === 'presente' ? await postcheckEmC(db, corpos) : {aprovado: false, motivo: 'estado ' + depois.situacao};
+      pf = depois.situacao === 'presente' ? await postcheckVigenteEmC(db, ctx.raiz, id, corpos) : {aprovado: false, motivo: 'estado ' + depois.situacao};
     } catch (e) {
       await falhaPosCommit(ctx, db, o, id, atual, e);
       return fim(o);
@@ -811,7 +838,7 @@ async function concluirVerificacao(ctx, {id, tentativa: u}) {
     const estado = await estadoEmC(db, id);
     if (estado.situacao === 'ausente') { o.linha('DIVERGENCIA_REGISTRO_ESTADO ' + u, 3); return fim(o); }
     if (estado.situacao === 'parcial') { o.linha('ESTADO_PARCIAL_REVISAR ' + id, 1); return fim(o); }
-    const pc = await postcheckEmC(db, corpos);
+    const pc = await postcheckVigenteEmC(db, ctx.raiz, id, corpos);
     if (!pc.aprovado) { o.linha(`POSTCHECK ${id} FALHOU ${pc.motivo}`, 3); return fim(o); }
     const w = await escreverLinha(ctx, db, o, id, l, 'CONCLUIDA', {conclusao: {postcheck: 'PASS', de: l.situacao, por: 'concluir-verificacao'}});
     if (w) o.linha(`CONCLUIDA ${id} tentativa=${u}`, 0);
@@ -963,4 +990,4 @@ if (require.main === module) cli();
 module.exports = {ORDEM, chaveTrava, CHAVES_TRAVA, ANTECESSORA, PORTOES, PORTAO_TEXTO, validarPortao, ARQUIVOS_129, SQL, BACKUP, carregar129, lerDivergencias, avaliarPostcheck, sqlstateDe, fatal, abrirSessaoLeitura,
   conferirRegistro, conferirTentativa, conferirId, aplicar, bootstrap129, arquivar, concluirVerificacao, classificar, modo, principal, ambienteDe, cli,
   /** Só para testes unitários (cliente falso). */
-  _teste: {lerEmC, postcheckEmC}};
+  _teste: {lerEmC, postcheckEmC, postcheckVigenteEmC, corposVigentes}};
