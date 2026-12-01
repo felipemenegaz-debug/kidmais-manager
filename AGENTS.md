@@ -20,3 +20,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Antes de concluir, revise o diff e execute os testes pertinentes ao risco e ao escopo da mudança.
 - Ao entregar uma mudança, reporte riscos, testes executados e estratégia de rollback.
 - Não faça push ou merge automaticamente.
+- Cada tarefa de implementação deve possuir branch própria; agentes implementadores diferentes não devem compartilhar a mesma branch de trabalho.
+- Trabalho paralelo de escrita deve usar branches/worktrees separados e escopos de arquivos claramente definidos.
+- Não permita que dois agentes alterem simultaneamente a mesma área crítica sem coordenação humana explícita.
+- Considere como áreas críticas: migrations, autenticação, autorização, Tenant Context, RBAC/permissões, isolamento cross-tenant, banco de dados, secrets e deploy/rollback.
+- Sempre que viável, a revisão deve ser feita por agente/modelo diferente daquele que implementou a mudança.
+- Agentes de revisão devem operar em modo read-only e não devem corrigir silenciosamente o código que estão revisando.
+- Nenhum agente deve executar push, merge, deploy ou operação destrutiva em production sem aprovação humana explícita.
