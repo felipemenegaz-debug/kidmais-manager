@@ -52,11 +52,15 @@ const ctx = () => ({ requestId: randomUUID(), ip: null, userAgent: 'teste-083' }
 const ids: Record<string, string> = {};
 let svc: { auth: Mod; senha: { criarHashSenha: (s: string) => Promise<string> }; wpp: Mod; credencial: Record<string, (...a: never[]) => unknown> };
 
-/** Meta dublada: devolve o número pedido como validado (nenhuma rede). */
-const metaOk = async (input: { phoneNumberId: string }) => ({
-  accessToken: `token-sintetico-${input.phoneNumberId}`, tokenType: 'bearer', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging'],
-  expiresAt: null, displayPhoneNumber: `+55 11 9${input.phoneNumberId.slice(-4).padStart(4, '0')}-0000`, verifiedName: `Buffet ${input.phoneNumberId}`,
-});
+/** Meta dublada: devolve como comprovados o negócio e o número pedidos, como o meta-client real (nenhuma rede). */
+const metaOk = async (input: { businessId?: string; phoneNumberId?: string }) => {
+  const phoneNumberId = input.phoneNumberId ?? '0';
+  return {
+    businessId: input.businessId ?? '1001', phoneNumberId,
+    accessToken: `token-sintetico-${phoneNumberId}`, tokenType: 'bearer', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging'],
+    expiresAt: null, displayPhoneNumber: `+55 11 9${phoneNumberId.slice(-4).padStart(4, '0')}-0000`, verifiedName: `Buffet ${phoneNumberId}`,
+  };
+};
 
 async function sessaoDe(usuarioId: string, opcoes: { empresaAtiva?: string; reautenticadoHaMin?: number } = {}) {
   const nova = await withTransaction((tx) => (svc.auth.criarSessaoAdministrativa as unknown as (tx: Client, u: string, ip: null, ua: null) => Promise<{ id: string; token: string }>)(tx, usuarioId, null, null));
@@ -286,6 +290,35 @@ test('B1: combinação WABA ↔ negócio não comprovada e falha do provedor nã
   }
   assert.equal(await conta("SELECT count(*)::int AS n FROM whatsapp_conexoes WHERE phone_number_id = '8001'"), 0);
   assert.equal(await conta("SELECT count(*)::int AS n FROM whatsapp_onboarding_tentativas WHERE empresa_id = $1 AND status IN ('INICIADA', 'VALIDANDO')", [ids.empresaB]), 0);
+});
+
+/**
+ * D2: evento do WhatsApp Business App só com waba_id. O serviço REAL com o meta-client REAL (fetch dublado) resolve o
+ * negócio pela posse e o número em coexistência, e grava conexão, tentativa e auditoria com os ids COMPROVADOS.
+ */
+test('D2: conclusão só com waba_id grava a conexão com o negócio dono e o número em coexistência resolvidos', async () => {
+  const meta = carregar('lib/whatsapp/meta-client.ts') as unknown as { trocarCodigoEValidarAtivos: (i: unknown, c: unknown, f: typeof fetch) => Promise<unknown> };
+  const dubleMeta = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/oauth/access_token')) return Response.json({ access_token: 'token-sintetico-d2', token_type: 'bearer' });
+    if (url.includes('/debug_token')) return Response.json({ data: { is_valid: true, app_id: '123456789', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging', 'business_management'],
+      granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['2009'] }, { scope: 'business_management', target_ids: ['1008', '1009'] }] } });
+    if (url.includes('/owned_whatsapp_business_accounts')) return Response.json({ data: url.includes('/1009/') ? [{ id: '2009' }] : [{ id: '2099' }] });
+    return Response.json({ data: [{ id: '9000', display_phone_number: '+55 11 99000-0000', verified_name: 'Outro', is_on_biz_app: false },
+      { id: '9001', display_phone_number: '+55 11 99001-0000', verified_name: 'Coexistência', is_on_biz_app: true }] });
+  }) as typeof fetch;
+  const validarMeta = ((input: unknown, cfg: unknown) => meta.trocarCodigoEValidarAtivos(input, cfg, dubleMeta)) as typeof metaOk;
+  const s = await sessaoDe(ids.gestaoB);
+  const ini = await (svc.wpp.iniciarOnboardingWhatsapp as unknown as (t: string, c: unknown) => Promise<{ tentativaId: string; state: string }>)(s.token, ctx());
+  const r = await (svc.wpp.concluirOnboardingWhatsapp as unknown as (r: unknown, t: string, c: unknown, d: unknown) => Promise<{ conexaoId: string }>)(
+    { tentativaId: ini.tentativaId, state: ini.state, authorizationCode: 'codigo-sintetico-d2', wabaId: '2009' }, s.token, ctx(), { validarMeta });
+  const c = await um<{ empresa_id: string; business_id: string; waba_id: string; phone_number_id: string; status: string }>('SELECT empresa_id,business_id,waba_id,phone_number_id,status FROM whatsapp_conexoes WHERE id = $1', [r.conexaoId]);
+  assert.deepEqual([c.empresa_id, c.business_id, c.waba_id, c.phone_number_id, c.status], [ids.empresaB, '1009', '2009', '9001', 'CONFIGURADA']);
+  const t = await um<{ status: string; business_id: string; phone_number_id: string }>('SELECT status,business_id,phone_number_id FROM whatsapp_onboarding_tentativas WHERE id = $1', [ini.tentativaId]);
+  assert.deepEqual([t.status, t.business_id, t.phone_number_id], ['CONCLUIDA', '1009', '9001']);
+  assert.equal(await conta("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'WHATSAPP_CONEXAO_CONFIGURADA' AND entidade_id = $1 AND dados_depois->>'businessId' = '1009' AND dados_depois->>'phoneNumberId' = '9001'", [r.conexaoId]), 1);
+  // Volta ao estado anterior para os testes seguintes (a B fica sem conexão CONFIGURADA).
+  await client.query("UPDATE whatsapp_conexoes SET status = 'DESCONECTADA', desconectada_em = clock_timestamp(), desconectada_por_usuario_id = $2, motivo_desconexao = 'Fim do teste D2', revisao = revisao + 1, atualizada_em = clock_timestamp() WHERE id = $1", [r.conexaoId, ids.gestaoB]);
 });
 
 test('troca de empresa no meio do fluxo: a tentativa iniciada na A não conclui com a sessão na B', async () => {

@@ -27,7 +27,7 @@ const posse: Record<string, unknown> = { 10: { data: [{ id: '20' }] }, 11: { dat
 const numeroOk = { id: '30', display_phone_number: '+55 11 0000-0000', verified_name: 'Demo', is_on_biz_app: true };
 
 type Etapa = 'oauth' | 'debug' | 'posse' | 'numeros';
-type Respostas = { debug?: unknown; posse?: unknown; numeros?: unknown; status?: Partial<Record<Etapa, number>> };
+type Respostas = { debug?: unknown; posse?: unknown; posseDe?: Record<string, { body: unknown; status?: number }>; numeros?: unknown; status?: Partial<Record<Etapa, number>> };
 function metaSimulada(r: Respostas = {}) {
   const etapas: Etapa[] = [];
   const urls: string[] = [];
@@ -38,10 +38,10 @@ function metaSimulada(r: Respostas = {}) {
     const posseDe = /\/v24\.0\/([0-9]+)\/owned_whatsapp_business_accounts\?/.exec(url)?.[1];
     const [etapa, body]: [Etapa, unknown] = url.includes('/oauth/access_token') ? ['oauth', { access_token: 'token-sintetico', token_type: 'bearer', expires_in: 3600 }]
       : url.includes('/debug_token') ? ['debug', r.debug ?? { data: { is_valid: true, app_id: '1', scopes: escopos, granular_scopes: granularOk } }]
-        : posseDe ? ['posse', r.posse ?? posse[posseDe] ?? { data: [] }]
+        : posseDe ? ['posse', r.posseDe?.[posseDe]?.body ?? r.posse ?? posse[posseDe] ?? { data: [] }]
           : ['numeros', r.numeros ?? { data: [numeroOk] }];
     etapas.push(etapa);
-    return new Response(JSON.stringify(body), { status: r.status?.[etapa] ?? 200 });
+    return new Response(JSON.stringify(body), { status: (posseDe && r.posseDe?.[posseDe]?.status) || r.status?.[etapa] || 200 });
   };
   return { etapas, urls, tokens, fetch: fetchMock as typeof fetch };
 }
@@ -57,6 +57,7 @@ test('combinação comprovada: WABA autorizada e POSSUÍDA pelo negócio informa
   assert.match(meta.urls[3], /\/v24\.0\/20\/phone_numbers\?/);
   assert.ok(meta.urls.every((url) => !url.includes('client_whatsapp_business_accounts')), 'não consulta a aresta do parceiro com o negócio do cliente');
   assert.deepEqual(meta.tokens.slice(2), ['Bearer token-sintetico', 'Bearer token-sintetico'], 'posse e números lidos com o token do cliente');
+  assert.deepEqual([result.businessId, result.phoneNumberId], ['10', '30'], 'ids informados e comprovados são devolvidos');
 });
 
 test('combinação cruzada: token autorizado nos negócios 10 e 11, WABA 20 só do 10 → (11, 20) recusada', async () => {
@@ -130,4 +131,60 @@ test('falha do provedor: erro HTTP em cada etapa, corpo de erro e falha de rede 
   await assert.rejects(trocarCodigoEValidarAtivos(entrada, config, corpoErro.fetch), { code: 'META_API_RECUSOU' });
   const rede = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
   await assert.rejects(trocarCodigoEValidarAtivos(entrada, config, rede), TypeError);
+});
+
+/**
+ * D2: o exemplo oficial do evento do WhatsApp Business App traz em `data` só `waba_id`. Negócio e número são então
+ * resolvidos no servidor e COMPROVADOS: dono = o negócio autorizado cuja aresta de posse contém a WABA; número = o único
+ * da WABA em coexistência. Nunca o primeiro da lista ou a ordem.
+ */
+const soWaba = { code: 'codigo-sintetico', wabaId: '20' };
+
+test('D2: só waba_id → negócio dono comprovado entre os autorizados e o único número em coexistência', async () => {
+  const meta = metaSimulada({ numeros: { data: [{ ...numeroOk, id: '29', is_on_biz_app: false }, numeroOk] } });
+  const result = await trocarCodigoEValidarAtivos(soWaba, config, meta.fetch);
+  assert.deepEqual([result.businessId, result.phoneNumberId, result.verifiedName], ['10', '30', 'Demo']);
+  assert.deepEqual(meta.etapas, ['oauth', 'debug', 'posse', 'posse', 'numeros'], 'confere a posse de cada negócio autorizado');
+  assert.ok(meta.urls.some((u) => u.includes('/10/owned_')) && meta.urls.some((u) => u.includes('/11/owned_')));
+});
+
+test('D2: a ordem dos autorizados não decide o dono', async () => {
+  const meta = metaSimulada({ debug: debugCom([{ scope: 'whatsapp_business_management', target_ids: ['20'] }, { scope: 'business_management', target_ids: ['11', '10'] }]) });
+  assert.equal((await trocarCodigoEValidarAtivos(soWaba, config, meta.fetch)).businessId, '10');
+});
+
+test('D2: negócio sem prova → recusa (nenhum dono, dois donos, posse não confirmada, sem alvos, alvos demais)', async () => {
+  const nenhum = metaSimulada({ posseDe: { 10: { body: { data: [{ id: '22' }] } } } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, nenhum.fetch), { code: 'META_WABA_DIVERGENTE' });
+  const dois = metaSimulada({ posseDe: { 11: { body: { data: [{ id: '20' }] } } } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, dois.fetch), { code: 'META_RELACAO_NAO_CONFIRMADA' });
+  const naoConfirmada = metaSimulada({ posseDe: { 11: { body: { error: { message: 'permissão' } }, status: 403 } } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, naoConfirmada.fetch), { code: 'META_RELACAO_NAO_CONFIRMADA' }, 'o dono 10 não basta se a posse do 11 não foi confirmada');
+  const semAlvos = metaSimulada({ debug: debugCom([{ scope: 'whatsapp_business_management', target_ids: ['20'] }, { scope: 'business_management' }]) });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, semAlvos.fetch), { code: 'META_NEGOCIO_DIVERGENTE' });
+  assert.deepEqual(semAlvos.etapas, ['oauth', 'debug']);
+  const muitos = metaSimulada({ debug: debugCom([{ scope: 'whatsapp_business_management', target_ids: ['20'] }, { scope: 'business_management', target_ids: Array.from({ length: 11 }, (_, i) => String(100 + i)) }]) });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, muitos.fetch), { code: 'META_RELACAO_NAO_CONFIRMADA' });
+  assert.deepEqual(muitos.etapas, ['oauth', 'debug'], 'não consulta posse acima do limite');
+});
+
+test('D2: número sem prova → recusa (dois em coexistência, nenhum, lista paginada)', async () => {
+  const dois = metaSimulada({ numeros: { data: [numeroOk, { ...numeroOk, id: '31' }] } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, dois.fetch), { code: 'META_NUMERO_AMBIGUO' });
+  const nenhum = metaSimulada({ numeros: { data: [{ ...numeroOk, is_on_biz_app: false }] } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, nenhum.fetch), { code: 'META_COEXISTENCIA_NAO_CONFIRMADA' });
+  const paginada = metaSimulada({ numeros: { data: [numeroOk], paging: { next: 'https://graph.facebook.com/next' } } });
+  await assert.rejects(trocarCodigoEValidarAtivos(soWaba, config, paginada.fetch), { code: 'META_NUMERO_AMBIGUO' });
+});
+
+test('D2: só um dos ids no evento → o informado é conferido, o ausente é resolvido', async () => {
+  const comNegocio = metaSimulada();
+  const r1 = await trocarCodigoEValidarAtivos({ ...soWaba, businessId: '10' }, config, comNegocio.fetch);
+  assert.deepEqual([r1.businessId, r1.phoneNumberId], ['10', '30']);
+  assert.deepEqual(comNegocio.etapas, ['oauth', 'debug', 'posse', 'numeros']);
+  const negocioCruzado = metaSimulada();
+  await assert.rejects(trocarCodigoEValidarAtivos({ ...soWaba, businessId: '11' }, config, negocioCruzado.fetch), { code: 'META_WABA_DIVERGENTE' });
+  const comNumero = metaSimulada();
+  const r2 = await trocarCodigoEValidarAtivos({ ...soWaba, phoneNumberId: '30' }, config, comNumero.fetch);
+  assert.deepEqual([r2.businessId, r2.phoneNumberId], ['10', '30']);
 });
