@@ -101,3 +101,28 @@ test('eventos: texto, sem texto, status e itens malformados ignorados um a um', 
   assert.equal(eventosMeta({ object: 'whatsapp_business_account', entry: [] }), null);
   assert.equal(eventosMeta(null), null);
 });
+
+test('A1: áudio com id vira mídia AUDIO; sem id, id vazio, id com U+0000 ou outro tipo não viram; mime ausente = null', () => {
+  const audio = (id: string, audio: unknown) => ({ from: '5511900000001', id, timestamp: '1789550000', type: 'audio', audio });
+  const e = eventosMeta(envelope(mudanca(valor({ messages: [
+    audio('wamid.A1', { id: '1234567890', mime_type: 'audio/ogg; codecs=opus', voice: true }),
+    audio('wamid.A2', { mime_type: 'audio/ogg' }),
+    audio('wamid.A3', { id: 'abc\u0000def', mime_type: 'audio/ogg' }),
+    audio('wamid.A4', { id: '987' }),
+    audio('wamid.A5', { id: '988', mime_type: 'x'.repeat(129) }),
+    audio('wamid.A6', { id: 'x'.repeat(513) }),
+    audio('wamid.A7', 'lixo'),
+    { from: '5511900000001', id: 'wamid.A8', timestamp: '1789550000', type: 'image', audio: { id: '999' } },
+    texto('Oi', '5511900000001', 'wamid.A9'),
+    audio('wamid.A10', { id: '', mime_type: 'audio/ogg' }),
+  ] }))));
+  assert.ok(e);
+  const por = Object.fromEntries(e.entradas.map((x) => [x.id, x]));
+  assert.deepEqual(por['wamid.A1'].midia, { tipo: 'AUDIO', id: '1234567890', mime: 'audio/ogg; codecs=opus' });
+  assert.equal(por['wamid.A1'].texto, null);
+  for (const id of ['wamid.A2', 'wamid.A3', 'wamid.A6', 'wamid.A7', 'wamid.A8', 'wamid.A9', 'wamid.A10']) assert.equal('midia' in por[id], false, id);
+  assert.deepEqual(por['wamid.A4'].midia, { tipo: 'AUDIO', id: '987', mime: null });
+  assert.deepEqual(por['wamid.A5'].midia, { tipo: 'AUDIO', id: '988', mime: null });
+  // Todos continuam sendo entradas (vão para a equipe como hoje quando não há mídia utilizável).
+  assert.equal(e.entradas.length, 10);
+});

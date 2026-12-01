@@ -1,7 +1,7 @@
 import { withTransaction, db } from '../../db/postgres.ts';
-import { ambienteAtendimento, atendimentoAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
+import { ambienteAtendimento, atendimentoAtivo, audioAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
 import { ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
-import { configuracao, correlacionarStatus, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
+import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
 import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
@@ -9,9 +9,10 @@ import { ARQUIVO_DISPONIVEL_SQL, urlPublicaArquivo } from './arquivos.ts';
 import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
 import { campanhaDaMensagemSite, capturarOportunidadesPendentes, qualificaPedidoFesta, SQL_MARCA_PENDENTE, temMarcaPendente } from './walle/oportunidade.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
-import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empresasNaOrdemDoRodizio, lerPortao, modoEfetivo, pilotoOpcional, registrarVezDoRodizio, travarProvedor } from './multiempresa.ts';
+import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empresasNaOrdemDoRodizio, lerPortao, modoEfetivo, pilotoOpcional, registrarVezDoRodizio, tentarAudioDaEmpresaCompartilhada, tentarLimpezaDeAudio, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
 import { avisarPassagensPendentes, contextoNaFila, marcaNaFila } from './aviso-equipe.ts';
 import type { EnviarEmail } from '../../acessos/email.ts';
+import { AudioIndisponivel, baixarAudioDaEmpresa, type AudioBaixado } from './midia-meta.ts';
 
 /**
  * Porta do Wall-e (082), montada na composition root: entende a mensagem (modelo revalidado ou regras locais) e
@@ -29,9 +30,18 @@ export type PortaWallE = { responder(entrada: { empresa: string; ambiente: strin
  */
 export type AlvoEnvio = { empresaId: string; ambiente: string; conversaId: string; saidaId: string; piloto: boolean };
 /** `avisoEquipe` (fatia 8): porta de e-mail e origem pública do painel para o aviso de passagem; ausente = sem aviso. */
-export type DependenciasWorker = { interpretar: ((empresa: string, texto: string, config: ConfiguracaoAtendimento) => Promise<Interpretacao>) | null; enviar(contato: string, conteudo: ConteudoSaida, alvo: AlvoEnvio): Promise<string>; wallE?: PortaWallE; direitoModelo?: (empresa: string) => Promise<boolean>; avisoEquipe?: PortaAvisoEquipe;
+export type DependenciasWorker = { interpretar: ((empresa: string, texto: string, config: ConfiguracaoAtendimento) => Promise<Interpretacao>) | null; enviar(contato: string, conteudo: ConteudoSaida, alvo: AlvoEnvio): Promise<string>; wallE?: PortaWallE; direitoModelo?: (empresa: string, ex?: DbExecutor) => Promise<boolean>; avisoEquipe?: PortaAvisoEquipe;
   /** Fatia 9: relógio das frases ao cliente (horário da equipe), na composição e no despacho. Padrão: o relógio do sistema. */
-  agora?: () => Date };
+  agora?: () => Date;
+  /**
+   * Wall-e A1 (áudio vira texto): `transcrever` vem da composition root só no modo modelo (orçamento, preço por minuto e
+   * registro de uso ficam lá); nunca lança, devolve o texto ou a causa. `baixarAudio`: padrão = conexão Meta da empresa dona
+   * (midia-meta.ts); injetável nos testes. Sem `transcrever`, áudio na fila vai para a equipe.
+   */
+  transcrever?: (empresa: string, audio: AudioBaixado, autorizarEnvio: () => Promise<boolean>) => Promise<{ ok: true; texto: string } | { ok: false; causa: string }>;
+  /** Checagem barata e sem rede da composition root (adaptador, chave, modelo, porMinuto). false ⇒ equipe SEM baixar o áudio. */
+  transcricaoDisponivel?: () => boolean;
+  baixarAudio?: (empresa: string, midiaId: string) => Promise<AudioBaixado> };
 export type PortaAvisoEquipe = { enviar: EnviarEmail; origem: () => string };
 /**
  * Saída parada na fila além deste prazo (automação, chave da IA ou empresa desligadas e religadas depois) não sai mais:
@@ -119,7 +129,10 @@ export async function encaminharFilaSemAutomacao(opcoes: { maxTarefas?: number; 
       const valida = !!conversa && mensagemAindaValida(mensagem, conversa);
       // Entrada válida: equipe, sem resposta. Saída automática com a conversa ainda na IA: a conversa vai para a equipe
       // (o cliente ficaria sem resposta) e a saída é cancelada junto. Demais casos (obsoletas): canceladas.
-      if (mensagem.direcao === 'ENTRADA' && valida) await encaminharSemResposta(tx, conversa, mensagem, 'AUTOMACAO_DESLIGADA');
+      if (conversa && conversa.empresa_id === mensagem.empresa_id && conversa.ambiente === mensagem.ambiente && mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null) {
+        await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
+        await encaminharAudioNaoTranscrito(tx, conversa);
+      } else if (mensagem.direcao === 'ENTRADA' && valida) await encaminharSemResposta(tx, conversa, mensagem, 'AUTOMACAO_DESLIGADA');
       else if (mensagem.direcao === 'SAIDA' && valida && conversa.estado === 'IA') await encaminharSemResposta(tx, conversa, null, 'AUTOMACAO_DESLIGADA');
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
       return true;
@@ -203,6 +216,10 @@ export async function processarAtendimento(deps: DependenciasWorker) {
   if (!atendimentoAtivo()) return 'DESLIGADO';
   await recuperarTrabalhosInterrompidos();
   const ambiente = ambienteAtendimento();
+  // Wall-e A1 r5 (Astra r4, P2): empresas com recusa DEFINITIVA vista nesta reserva. A limpeza delas roda DEPOIS, cada
+  // uma em transação própria (limparAudiosSemDireito), fora da trava global do rodízio: sob ela nada espera linha nem
+  // trava de empresa.
+  const recusadas: string[] = [];
   const tarefa = await withTransaction(async tx => {
     // E-ME1 (§4): no MULTI, rodízio entre as empresas com fila, sob a trava consultiva do ambiente (quem nunca foi
     // atendida primeiro, depois a vez mais antiga). No PILOTO, só a piloto, exatamente como antes.
@@ -216,16 +233,26 @@ export async function processarAtendimento(deps: DependenciasWorker) {
       try { reservada = await reservarDaEmpresa(tx, empresa, ambiente, ehPilotoDe(empresa, piloto), true); }
       catch (erro) { if (!eTransitorio(erro)) throw erro; await tx.query('ROLLBACK TO SAVEPOINT reserva_empresa'); continue; }
       await tx.query('RELEASE SAVEPOINT reserva_empresa');
+      if (reservada === SEM_DIREITO) { recusadas.push(empresa); continue; }
       if (reservada === null) continue;
       await registrarVezDoRodizio(tx, empresa, ambiente);
       return reservada;
     }
     return null;
   });
-  if (!tarefa) return 'SEM_TAREFA';
-  // Mensagem obsoleta cancelada (ou entrada vencida encaminhada) na reserva: conta como tarefa; o lote segue para a próxima.
-  if (tarefa === 'CANCELADA' || tarefa === 'OCUPADA' || tarefa === 'VENCIDA') return tarefa;
-  return executarTarefa(deps, tarefa);
+  // A tarefa reservada vem primeiro (uma limpeza que espere a linha de uma nota não atrasa a tarefa de outra empresa); a
+  // limpeza roda mesmo se a tarefa falhar.
+  let resultado: Exclude<typeof tarefa, object | typeof SEM_DIREITO> | Awaited<ReturnType<typeof executarTarefa>> = null;
+  let encaminhadas = 0;
+  try {
+    // Mensagem obsoleta cancelada (ou entrada vencida encaminhada) na reserva: conta como tarefa; o lote segue para a próxima.
+    // (SEM_DIREITO só sai da reserva de empresa não piloto no MULTI, que o laço acima consome; aqui vira "sem tarefa".)
+    resultado = !tarefa || tarefa === SEM_DIREITO ? null : typeof tarefa === 'string' ? tarefa : await executarTarefa(deps, tarefa);
+  } finally {
+    for (const empresa of recusadas) encaminhadas += await limparAudiosSemDireito(empresa, ambiente);
+  }
+  if (resultado) return resultado;
+  return encaminhadas ? 'ENCAMINHADA' as const : 'SEM_TAREFA' as const;
 }
 /**
  * Reserva a tarefa mais antiga de UMA empresa (regras de antes). Empresa que não é a piloto (só no MULTI) passa também
@@ -237,11 +264,22 @@ export async function processarAtendimento(deps: DependenciasWorker) {
  * C1/C3 viram transitórias (a empresa fica para o próximo ciclo, as demais seguem). No PILOTO, exatamente como antes.
  */
 const TENTATIVAS_POR_EMPRESA = 20;
+/** Wall-e A1 r5: recusa definitiva de C2/C4 de empresa não piloto no MULTI (a limpeza roda depois, fora do rodízio). */
+const SEM_DIREITO = 'SEM_DIREITO' as const;
 async function reservarDaEmpresa(tx: DbExecutor, empresa: string, ambiente: string, piloto: boolean, multi: boolean) {
     function ler<T>(motivo: string, f: () => Promise<T>) { return multi ? lerPortao(motivo, f) : f(); }
     const config = await ler('LEITURA_CONFIGURACAO', () => configuracao(tx, empresa));
+    // Wall-e A1 r3: C1/C3 desligados (configuração inativa, empresa suspensa) só pulam a empresa, para texto e áudio
+    // igualmente: nada é reservado e a nota continua PENDENTE com o id; ao voltar, segue o fluxo normal, e se o prazo da
+    // entrada vencer antes, reservarMensagem a encaminha à equipe (AUDIO_NAO_TRANSCRITO).
     if (!config?.ativo || !(await ler('LEITURA_EMPRESA', async () => (await tx.query("SELECT id FROM empresas WHERE id=$1 AND status='ATIVA' FOR SHARE", [empresa])).rows.length))) return null;
-    if (!piloto && !(await empresaOperaAtendimento(tx, empresa, { piloto: null, ambiente }))) return null;
+    // Wall-e A1 r5 (Astra r4, P2): empresa não piloto no MULTI só é reservada com a trava das notas de voz dela em modo
+    // COMPARTILHADO, obtida por TENTATIVA (sob a trava global nada espera). Limpeza dela em curso (exclusiva obtida ou na
+    // fila) ⇒ a empresa é pulada neste ciclo e as demais seguem: nada dela é reservado até a limpeza terminar.
+    if (!piloto && multi && !(await tentarAudioDaEmpresaCompartilhada(tx, ambiente, empresa))) return null;
+    // Wall-e A1 r3/r5: recusa DEFINITIVA de C2/C4 (false, sem exceção): nada é reservado e a empresa vai para a limpeza
+    // (limparAudiosSemDireito, depois desta transação). Falha transitória lança e volta pelo SAVEPOINT, sem limpeza.
+    if (!piloto && !(await empresaOperaAtendimento(tx, empresa, { piloto: null, ambiente }))) return SEM_DIREITO;
     const puladas: string[] = [];
     for (let tentativa = 0; tentativa < (multi ? TENTATIVAS_POR_EMPRESA : 1); tentativa++) {
       // Uma única tarefa por conversa; não mantém transação aberta durante chamada de IA.
@@ -262,8 +300,76 @@ async function reservarDaEmpresa(tx: DbExecutor, empresa: string, ambiente: stri
     }
     return null;
 }
+/**
+ * Wall-e A1 r3 (Astra r2, P1): empresa sem direito (recusa definitiva no MULTI): cada nota de voz sem texto ainda PENDENTE
+ * vira PROCESSADA (o gatilho da 144 apaga o id) e a conversa vai para a equipe com o motivo de áudio não transcrito.
+ * Conversa ocupada por outra transação (SKIP LOCKED) fica para o próximo ciclo. Devolve quantas concluiu. r5: só roda
+ * dentro de limparAudiosSemDireito (144 conferida, trava exclusiva das notas de voz da empresa e recusa relida).
+ *
+ * Wall-e A1 r4 (Astra r3, P1): antes dos lotes, UM UPDATE sem LIMIT apaga o id da mídia de TODAS as notas de voz PENDENTES
+ * da empresa neste ambiente, inclusive as que ficam para os próximos lotes (mais de 20, ou conversa ocupada). Sem id não há
+ * download: se o direito voltar antes da passagem, a reserva leva a nota a transcreverAudioDaEntrada com causa
+ * SEM_ID_DE_MIDIA, que a entrega à equipe (AUDIO_NAO_TRANSCRITO) sem baixar nada.
+ * Ordem de travas: o UPDATE trava SÓ linhas de mensagem PENDENTE desta empresa, sem tocar a conversa; nesta transação,
+ * antes dele só há as travas consultivas da limpeza e das notas de voz da empresa (r5: NÃO há mais a do rodízio). Os caminhos que
+ * travam essas linhas seguem mensagem → conversa (reserva e fila sem automação, ambas curtas e sem rede) ou usam SKIP
+ * LOCKED; a recepção insere linhas novas (invisíveis ao UPDATE, sem espera) sob a trava da conversa. Uma conversa travada
+ * por outra transação não bloqueia o UPDATE; ele só espera o fim de uma transação curta que segure a própria linha da
+ * nota, sem ciclo com esta (que não segura conversa nem mensagem desta empresa até aqui).
+ */
+async function encaminharAudiosSemDireito(tx: DbExecutor, empresa: string, ambiente: string) {
+  await tx.query(`UPDATE whatsapp_atendimento_mensagens SET entrada_midia_id=NULL
+    WHERE empresa_id=$1 AND ambiente=$2 AND estado='PENDENTE' AND direcao='ENTRADA' AND texto IS NULL AND entrada_midia_tipo='AUDIO' AND entrada_midia_id IS NOT NULL`, [empresa, ambiente]);
+  const notas = (await tx.query<Mensagem>(`SELECT m.* FROM whatsapp_atendimento_mensagens m
+    WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.estado='PENDENTE' AND m.direcao='ENTRADA' AND m.texto IS NULL AND m.entrada_midia_tipo='AUDIO'
+    ORDER BY m.criada_em,m.id FOR UPDATE OF m SKIP LOCKED LIMIT ${TENTATIVAS_POR_EMPRESA}`, [empresa, ambiente])).rows;
+  let encaminhadas = 0;
+  for (const nota of notas) {
+    const conversa = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE SKIP LOCKED', [nota.conversa_id, empresa, ambiente])).rows[0];
+    if (!conversa) continue;
+    if (!(await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PENDENTE' RETURNING id", [nota.id])).rows.length) continue;
+    await encaminharAudioNaoTranscrito(tx, conversa);
+    encaminhadas++;
+  }
+  return encaminhadas;
+}
+/**
+ * Wall-e A1 r5 (Astra r4, P1 e P2): limpeza da recusa definitiva de UMA empresa, em transação PRÓPRIA, depois da reserva
+ * (a trava global do rodízio já foi liberada). Ordem de travas desta transação:
+ *   limpeza da empresa (wa-audio-limpeza:<ambiente>:<empresa>, por TENTATIVA: outra limpeza da mesma empresa em curso ⇒
+ *   desiste na hora) → notas de voz da empresa (wa-audio:<ambiente>:<empresa>, EXCLUSIVA: espera as recepções de áudio
+ *   em curso, que a tomam COMPARTILHADA como PRIMEIRA trava e, enquanto esperam, não seguram nada) → relê a recusa sob a
+ *   trava → UPDATE único das notas PENDENTES (pode esperar a linha de uma nota que outra transação segure; só este worker
+ *   espera, e só a empresa em limpeza fica sem reserva e sem recepção de áudio) → lotes de passagem (mensagem e conversa
+ *   com SKIP LOCKED).
+ * A recusa que decide é a lida AQUI, sob a exclusiva: a da reserva só indica a empresa. Enquanto esta transação segura a
+ * exclusiva, a reserva da empresa (tentativa compartilhada) e a recepção de áudio dela (compartilhada) não acontecem:
+ * nenhuma nota é reservada nem gravada com id entre a recusa lida aqui e o fim da limpeza; a recepção que esperava relê o
+ * direito depois e não grava. Direito de volta antes desta transação ⇒ nada é limpo (as notas seguem o fluxo normal).
+ * Falha transitória: nada é limpo (próximo ciclo). Devolve quantas notas passou à equipe.
+ */
+async function limparAudiosSemDireito(empresa: string, ambiente: string) {
+  try {
+    return await withTransaction(async tx => {
+      if (!(await tem144(tx))) return 0;
+      if (!(await tentarLimpezaDeAudio(tx, ambiente, empresa))) return 0;
+      await travarAudioDaEmpresa(tx, ambiente, empresa, 'EXCLUSIVA');
+      if (await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente })) return 0;
+      return encaminharAudiosSemDireito(tx, empresa, ambiente);
+    });
+  } catch (erro) {
+    if (!eTransitorio(erro)) throw erro;
+    console.warn('[Atendimento WhatsApp] notas de voz de empresa sem direito não encaminhadas (%s); tenta no próximo ciclo.', motivoSeguro(erro));
+    return 0;
+  }
+}
 async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa, config: ConfiguracaoAtendimento) {
     const valido = mensagemAindaValida(mensagem,conversa);
+    if (mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null && (!valido || entradaVencida(mensagem))) {
+      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
+      await encaminharAudioNaoTranscrito(tx, conversa);
+      return 'ENCAMINHADA' as const;
+    }
     // Revisão final (M4): entrada válida, mas parada na fila além do prazo: equipe, sem resposta automática.
     if (valido && entradaVencida(mensagem)) { await encaminharSemResposta(tx, conversa, mensagem, 'ENTRADA_VENCIDA'); return 'VENCIDA' as const; }
     await tx.query('UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1', [mensagem.id, valido ? 'PROCESSANDO' : 'CANCELADA']);
@@ -290,10 +396,14 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // atual (a última a chegar), mas a resposta considera a entrada mais recente e as anteriores, em ordem.
       // Entrada antiga que chegou atrasada (ex.: retry do provedor) depois de uma mais recente já tratada: vira só
       // histórico. Responder agora repetiria a resposta à mensagem mais recente.
-      if ((await db().query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [conversa.id, empresa, mensagem.criada_em])).rows.length) {
+      if (mensagem.texto !== null && (await db().query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [conversa.id, empresa, mensagem.criada_em])).rows.length) {
         await db().query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
         return 'PROCESSADA';
       }
+      // Wall-e A1: entrada de áudio (sem texto) na fila. A transcrição é uma tarefa própria: o texto transcrito volta para
+      // a fila e a próxima tarefa segue o caminho normal (pausa, limites, dado sensível, Wall-e, confirmação de data e
+      // convidados). Qualquer falha: equipe, sem resposta automática.
+      if (mensagem.texto === null) return await transcreverAudioDaEntrada(deps, mensagem, opera);
       // Só a sessão atual (24 h antes da última entrada) vai ao modelo: conversas antigas do contato ficam de fora.
       const historico = (await db().query<{ texto: string }>("SELECT texto FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
       const atual = historico.at(-1)?.texto ?? mensagem.texto ?? '';
@@ -562,6 +672,82 @@ async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSem
     await encaminharSemResposta(tx, atual, mensagem, origem);
   });
   return 'ENCAMINHADA' as const;
+}
+/**
+ * Wall-e A1: transcreve o áudio de uma entrada PROCESSANDO. O id da mídia veio da linha lida na reserva (o gatilho da 144
+ * o apagou no mesmo UPDATE): um retry, uma recuperação ou uma reentrega nunca transcrevem de novo. Download e modelo fora
+ * de qualquer transação e sem trava. Depois, numa transação curta sob a trava da conversa, revalida tudo e: texto válido ⇒
+ * grava texto + texto_origem e devolve a entrada para a fila (PENDENTE); senão ⇒ equipe, sem resposta
+ * (AUDIO_NAO_TRANSCRITO). Só transcreve com a porta (modo modelo), a chave
+ * WHATSAPP_ATENDIMENTO_AUDIO, a 144, o direito da empresa e o portão completo; o orçamento é conferido na porta.
+ */
+async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Mensagem, opera: (tx: DbExecutor) => Promise<boolean>) {
+  const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
+  const midiaId = mensagem.entrada_midia_tipo === 'AUDIO' && typeof mensagem.entrada_midia_id === 'string' ? mensagem.entrada_midia_id : null;
+  const conversaVigente = (ex: DbExecutor, travar = false) => ex.query<Conversa>(
+    `SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3${travar ? ' FOR UPDATE' : ''}`, [mensagem.conversa_id, empresa, ambiente]);
+  const linhaVigente = (ex: DbExecutor, travar = false) => ex.query<{ estado: string; vazia: boolean }>(
+    `SELECT estado,texto IS NULL AS vazia FROM whatsapp_atendimento_mensagens WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4${travar ? ' FOR UPDATE' : ''}`, [mensagem.id, empresa, ambiente, mensagem.conversa_id]);
+  const direitoVigente = async (ex: DbExecutor) => !!deps.direitoModelo && await deps.direitoModelo(empresa, ex) && audioAtivo() && !entendimentoSoRegras();
+  // Wall-e A1 r3 (Astra r2, P1): conversa vigente, contato ainda permitido e entrada ainda PROCESSANDO e sem texto.
+  // Conferido ANTES do download (contato retirado da lista entre a recepção e a reserva ⇒ nenhum byte baixado) e de novo
+  // antes do provedor (autorizarEnvio).
+  const entradaVigente = async (ex: DbExecutor) => {
+    const atual = (await conversaVigente(ex)).rows[0];
+    const linha = (await linhaVigente(ex)).rows[0];
+    return !!atual && mensagemAindaValida(mensagem, atual) && contatoPermitido(atual.contato) && linha?.estado === 'PROCESSANDO' && linha.vazia;
+  };
+  const autorizarEnvio = async () => {
+    if (!(await portaoAntesDoModelo(empresa, opera))) return false;
+    const ex = db();
+    return await entradaVigente(ex) && await direitoVigente(ex);
+  };
+  let texto: string | null = null, causa = 'SEM_ID_DE_MIDIA';
+  if (midiaId) {
+    if (!deps.transcrever || entendimentoSoRegras()) causa = 'SEM_MODELO';
+    else if (!audioAtivo()) causa = 'DESLIGADO';
+    else if (!(await tem144(db()))) causa = 'SEM_144';
+    else if (!(await direitoVigente(db()))) causa = 'SEM_DIREITO';
+    else if (deps.transcricaoDisponivel && !deps.transcricaoDisponivel()) causa = 'TRANSCRICAO_INDISPONIVEL';
+    else if (!(await portaoAntesDoModelo(empresa, opera))) causa = 'PORTAO_ANTES_DO_MODELO';
+    else if (!(await entradaVigente(db()))) causa = 'ENTRADA_OU_CONTATO_REVOGADO';
+    else {
+      try {
+        const audio = await (deps.baixarAudio ?? ((e: string, id: string) => baixarAudioDaEmpresa(e, id)))(empresa, midiaId);
+        if (!(await autorizarEnvio())) causa = 'SEM_AUTORIZACAO';
+        else {
+          const r = await deps.transcrever(empresa, audio, autorizarEnvio);
+          if (r.ok) texto = r.texto; else causa = r.causa;
+        }
+      } catch (erro) { causa = erro instanceof AudioIndisponivel ? `DOWNLOAD_${erro.causa}` : motivoSeguro(erro); }
+    }
+  }
+  if (texto === null) console.warn('[Atendimento WhatsApp] áudio não transcrito (%s); entrada encaminhada à equipe.', causa);
+  return withTransaction(async tx => {
+    const empresaAtiva = await empresaAtivaPortao(tx, empresa);
+    const atual = (await conversaVigente(tx, true)).rows[0];
+    const linha = (await linhaVigente(tx, true)).rows[0];
+    const escopo = [mensagem.id, empresa, ambiente, mensagem.conversa_id];
+    // Só cancela quando a conversa sumiu ou a tarefa já não é nossa (outro caminho a concluiu, recuperou ou preencheu):
+    // quem a tirou de PROCESSANDO cuidou dela. Wall-e A1 r3 (Astra r2, P2): empresa suspensa no intervalo NÃO cancela:
+    // com a entrada ainda PROCESSANDO na conversa certa, cai abaixo na passagem por áudio não transcrito (sem texto
+    // gravado), e a conversa fica com a equipe, sem retomada automática quando a empresa voltar.
+    if (!atual || linha?.estado !== 'PROCESSANDO' || !linha.vazia) {
+      await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO' AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4", escopo);
+      return 'CANCELADA' as const;
+    }
+    // Sem a 144 agora (rollback no intervalo), o texto não teria a marca: a equipe recebe o áudio, como antes.
+    if (texto !== null && empresaAtiva && mensagemAindaValida(mensagem, atual) && contatoPermitido(atual.contato) && atendimentoAtivo() && (await configuracaoPortao(tx, empresa))?.ativo
+      && await opera(tx) && await tem144(tx) && await direitoVigente(tx)) {
+      const controlada = await aplicarControlesDaRecepcao(tx, atual, texto, new Date(mensagem.criada_em).toISOString());
+      await tx.query("UPDATE whatsapp_atendimento_mensagens SET texto=$5,texto_origem='TRANSCRICAO_AUDIO',estado=$6,iniciada_em=NULL WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4 AND estado='PROCESSANDO'",
+        [...escopo, texto, controlada ? 'PROCESSADA' : 'PENDENTE']);
+      return 'PROCESSADA' as const;
+    }
+    await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4 AND estado='PROCESSANDO'", escopo);
+    await encaminharAudioNaoTranscrito(tx, atual);
+    return 'ENCAMINHADA' as const;
+  });
 }
 /**
  * 3b: grava as saídas (`gravar`, que devolve quantas o INSERT gravou: RETURNING) e reserva EXATAMENTE essas no teto

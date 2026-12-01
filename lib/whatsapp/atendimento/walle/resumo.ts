@@ -24,6 +24,8 @@ export type ResumoConversa = {
   enviados: { titulo: string; versao: number }[]; correcoes: number;
   passagem: (Omit<Passagem, 'motivos'> & { motivoTexto: string; motivosTexto: string[] }) | null;
 };
+/** Wall-e A1 r3: só o valor conhecido de `origem` passa adiante (o JSON gravado é lido como dado, não confiado). */
+const semOrigem = (p: Passagem): Omit<Passagem, 'origem'> => { const resto = { ...p }; delete resto.origem; return resto; };
 const hora = (h: string) => { const [hh, mm] = h.slice(0, 5).split(':'); return mm === '00' ? `${Number(hh)}h` : `${Number(hh)}h${mm}`; };
 
 export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente: string, conversaId: string): Promise<ResumoConversa | null> {
@@ -44,7 +46,9 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
     data: c.data ?? null, horario: turno ? `${turno.nome} (${hora(turno.horarioInicioPadrao)} às ${hora(turno.horarioFimPadrao)})` : null,
     convidados: c.convidados ?? null, pacote: pacote?.nome ?? null, unidade: unidade?.nome ?? null, tema: c.tema ?? null,
     enviados, correcoes: (c.correcoes ?? []).length,
-    passagem: p && p.motivo ? { ...p, motivoTexto: NOME_MOTIVO[p.motivo as MotivoPassagem] ?? p.motivo, motivosTexto: (p.motivos ?? [p.motivo]).map((m) => NOME_MOTIVO[m as MotivoPassagem] ?? m) } : null,
+    passagem: p && p.motivo ? { ...semOrigem(p), motivoTexto: NOME_MOTIVO[p.motivo as MotivoPassagem] ?? p.motivo, motivosTexto: (p.motivos ?? [p.motivo]).map((m) => NOME_MOTIVO[m as MotivoPassagem] ?? m),
+      // Wall-e A1 r3: a tela lê aqui o motivo de áudio não transcrito (a lista de conversas não traz a passagem).
+      ...(p.origem === 'AUDIO_NAO_TRANSCRITO' ? { origem: 'AUDIO_NAO_TRANSCRITO' as const } : {}) } : null,
   };
 }
 
