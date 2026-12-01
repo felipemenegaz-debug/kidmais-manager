@@ -21,6 +21,7 @@
 const FALHAS_CONHECIDAS = [
   // Rodada completa de 01/12/2026 na base cd76b0bd (cluster local 18, 400 execuções): estas 12 falhas se repetiram com o
   // executor original da base, sem nenhuma mudança desta tarefa. Nenhuma suíte foi alterada para passar.
+  // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa).
   {
     suite: "lib/assinatura/comprovante-096.postgres.test.ts",
     modelo: "089",
@@ -35,14 +36,6 @@ const FALHAS_CONHECIDAS = [
     teste: "5. cópia por e-mail: chave desligada não envia; enviada uma vez; falha registrada sem apagar; registro único",
     mensagem: "'ENVIADO'",
     motivo: "envio da cópia fica FALHOU em vez de ENVIADO; provável efeito do teste 4 interrompido no mesmo arquivo (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  },
-  {
-    suite: "lib/guarda/mapa-dados.postgres.test.ts",
-    modelo: "130",
-    teste: "mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/inet do schema",
-    mensagem: "colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): [\"operacao_migration_tentativas.ambiente\"",
-    motivo: "a tabela operacao_migration_tentativas (migration 130) ainda não foi classificada em lib/guarda/mapa-dados.ts",
     desde: "2026-12-01 (base cd76b0bd)",
   },
   ...["b14-P10", "b14-P11"].map((modelo) => ({
