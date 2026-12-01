@@ -3,9 +3,10 @@ import { z } from 'zod';
 import type { DbExecutor } from '../db/contracts';
 import { withTransaction as withTransactionPadrao } from '../db/postgres';
 import { registrarAuditoria as registrarAuditoriaPadrao } from '../clientes/repositories/auditoria.repository';
-import { consumirLimite, prazoDoLimite, revogarSessoesDoUsuario } from '../autenticacao/service.ts';
+import { consumirLimite, revogarSessoesDoUsuario } from '../autenticacao/service.ts';
 import { criarHashSenha as criarHashSenhaPadrao, hashToken } from '../autenticacao/senha.ts';
 import { erroAcesso, isAcessoServiceError } from './erros.ts';
+import { consumirOrigem } from './limite-origem.ts';
 import { criarEnviarEmail, linkComToken, mensagemRecuperacao, type EnviarEmail } from './email.ts';
 import { validarNovaSenha, type ContextoRequisicao } from './senha-propria.ts';
 import { emailObrigatorio, mascararEmail } from './validacao.ts';
@@ -16,15 +17,18 @@ import { emailObrigatorio, mascararEmail } from './validacao.ts';
  * - Token de 32 bytes, uso único, 30 minutos. Só o hash fica no banco; o link leva o token no fragmento (#).
  * - Um pedido aberto por conta: pedido novo invalida o anterior. Intervalo mínimo de 2 minutos entre pedidos.
  * - Pedido público: a resposta é sempre a mesma, exista ou não a conta (o processamento roda depois da resposta).
- *   Limites: 10 por IP e 3 por e-mail a cada hora.
+ *   Limites: 10 por IP e 3 por e-mail a cada hora; sem IP confiável, um teto global de 300 por hora (envio em massa).
  * - Pedido pelo painel: só dispara o e-mail. O desenvolvedor não vê link, token nem senha.
- * - Redefinição: limite por IP; sucesso troca o hash, encerra todas as sessões e consome o token.
+ * - Redefinição: limite por IP (sem IP confiável, pelo próprio token); o scrypt roda sem conexão presa, entre duas
+ *   transações curtas; sucesso troca o hash, encerra todas as sessões e consome o token.
  */
 export const VALIDADE_RECUPERACAO_MINUTOS = 30;
 export const INTERVALO_PEDIDOS_SEGUNDOS = 120;
 const REGRA_PEDIDO_IP = { namespace: 'recuperacao', janelaSegundos: 3600, limite: 10 } as const;
 const REGRA_PEDIDO_EMAIL = { namespace: 'recuperacao', janelaSegundos: 3600, limite: 3 } as const;
 const REGRA_REDEFINIR_IP = { namespace: 'redefinir', janelaSegundos: 900, limite: 10 } as const;
+/** Sem IP confiável (fora do Render ou topologia inesperada): teto global alto só contra envio em massa. */
+export const TETO_PEDIDOS_SEM_ORIGEM = 300;
 
 export type RecuperacaoDeps = {
     withTransaction: typeof withTransactionPadrao;
@@ -91,7 +95,7 @@ export function validarPedidoPublico(raw: unknown) {
 /** Processamento do pedido público. Não devolve nada que distinga conta existente de inexistente. */
 export async function processarPedidoPublico(input: { email: string }, ctx: ContextoRequisicao, deps: RecuperacaoDeps = recuperacaoDepsPadrao()) {
     const aberto = await deps.withTransaction(async (tx) => {
-        const ipOk = await consumirLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_PEDIDO_IP);
+        const ipOk = !await consumirOrigem(tx, ctx.ip, REGRA_PEDIDO_IP, { tetoGlobal: TETO_PEDIDOS_SEM_ORIGEM });
         const emailOk = await consumirLimite(tx, 'IDENTIFICADOR', input.email, REGRA_PEDIDO_EMAIL);
         const conta = (await tx.query<Conta>('SELECT id, email FROM usuarios_administrativos WHERE email = $1 AND ativo FOR UPDATE', [input.email])).rows[0];
         let resultado: string;
@@ -138,26 +142,37 @@ export async function redefinirSenhaComToken(raw: unknown, ctx: ContextoRequisic
     // Só regras baratas antes do limite. O scrypt (N=131072, ~128 MB) roda DEPOIS do limite por IP e só para token
     // válido e aberto: requisições com token falso ou acima do limite nunca chegam a calcular hash.
     validarNovaSenha(parsed.data.novaSenha, parsed.data.confirmacao);
-    const resultado = await deps.withTransaction(async (tx) => {
-        if (!await consumirLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_REDEFINIR_IP))
-            return { tipo: 'limite' as const, aguardar: await prazoDoLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_REDEFINIR_IP.namespace) };
-        const pedido = (await tx.query<{ id: string; usuario_id: string; origem: string }>(
-            `SELECT r.id, r.usuario_id, r.origem FROM recuperacoes_senha r JOIN usuarios_administrativos u ON u.id = r.usuario_id
-              WHERE r.token_hash = $1 AND r.usado_em IS NULL AND r.invalidado_em IS NULL AND r.expira_em > clock_timestamp() AND u.ativo
-              FOR UPDATE OF r, u`, [hashToken(parsed.data.token)])).rows[0];
-        if (!pedido)
-            return { tipo: 'link' as const };
-        const novoHash = await deps.criarHashSenha(parsed.data.novaSenha);
-        await tx.query('UPDATE usuarios_administrativos SET senha_hash = $2, senha_alterada_em = clock_timestamp() WHERE id = $1', [pedido.usuario_id, novoHash]);
-        await tx.query('UPDATE recuperacoes_senha SET usado_em = clock_timestamp() WHERE id = $1', [pedido.id]);
-        const encerradas = await revogarSessoesDoUsuario(tx, pedido.usuario_id);
-        await deps.registrarAuditoria({
-            atorTipo: 'USUARIO', usuarioId: pedido.usuario_id, acao: 'SENHA_REDEFINIDA', entidadeTipo: 'USUARIO_ADMINISTRATIVO', entidadeId: pedido.usuario_id,
-            dadosDepois: { pedidoId: pedido.id, origemPedido: pedido.origem, sessoesEncerradas: encerradas, resultado: 'SUCESSO' },
-            origem: 'RECUPERACAO_PUBLICA', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
-        }, tx);
-        return { tipo: 'ok' as const, encerradas };
+    const tokenHash = hashToken(parsed.data.token), novaSenha = parsed.data.novaSenha;
+    // Pedido aberto: token não usado, não invalidado, não expirado, conta ativa.
+    const PEDIDO_ABERTO = `SELECT r.id, r.usuario_id, r.origem FROM recuperacoes_senha r JOIN usuarios_administrativos u ON u.id = r.usuario_id
+              WHERE r.token_hash = $1 AND r.usado_em IS NULL AND r.invalidado_em IS NULL AND r.expira_em > clock_timestamp() AND u.ativo`;
+    // 1) Transação curta: limite e token aberto. Nenhuma trava além da linha do limite.
+    const previa = await deps.withTransaction(async (tx) => {
+        const recusa = await consumirOrigem(tx, ctx.ip, REGRA_REDEFINIR_IP, { porIdentificador: tokenHash });
+        if (recusa)
+            return { tipo: 'limite' as const, aguardar: recusa.aguardar };
+        return (await tx.query(PEDIDO_ABERTO, [tokenHash])).rows[0] ? { tipo: 'conferir' as const } : { tipo: 'link' as const };
     });
+    async function gravar() {
+        // 2) scrypt sem conexão do pool.
+        const novoHash = await deps.criarHashSenha(novaSenha);
+        // 3) Transação curta: trava pedido e conta e revalida (o token pode ter sido usado ou invalidado durante o scrypt).
+        return deps.withTransaction(async (tx) => {
+            const pedido = (await tx.query<{ id: string; usuario_id: string; origem: string }>(`${PEDIDO_ABERTO} FOR UPDATE OF r, u`, [tokenHash])).rows[0];
+            if (!pedido)
+                return { tipo: 'link' as const };
+            await tx.query('UPDATE usuarios_administrativos SET senha_hash = $2, senha_alterada_em = clock_timestamp() WHERE id = $1', [pedido.usuario_id, novoHash]);
+            await tx.query('UPDATE recuperacoes_senha SET usado_em = clock_timestamp() WHERE id = $1', [pedido.id]);
+            const encerradas = await revogarSessoesDoUsuario(tx, pedido.usuario_id);
+            await deps.registrarAuditoria({
+                atorTipo: 'USUARIO', usuarioId: pedido.usuario_id, acao: 'SENHA_REDEFINIDA', entidadeTipo: 'USUARIO_ADMINISTRATIVO', entidadeId: pedido.usuario_id,
+                dadosDepois: { pedidoId: pedido.id, origemPedido: pedido.origem, sessoesEncerradas: encerradas, resultado: 'SUCESSO' },
+                origem: 'RECUPERACAO_PUBLICA', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
+            }, tx);
+            return { tipo: 'ok' as const, encerradas };
+        });
+    }
+    const resultado = previa.tipo === 'conferir' ? await gravar() : previa;
     if (resultado.tipo === 'limite')
         throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde alguns minutos.', 429, resultado.aguardar ? { retryAfterSegundos: resultado.aguardar } : undefined);
     if (resultado.tipo === 'link')

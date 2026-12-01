@@ -4,6 +4,7 @@ import type { DbExecutor } from '../db/contracts';
 import { withTransaction as withTransactionPadrao } from '../db/postgres';
 import { registrarAuditoria as registrarAuditoriaPadrao } from '../clientes/repositories/auditoria.repository';
 import { consumirLimite, prazoDoLimite } from '../autenticacao/service.ts';
+import { consumirOrigem } from './limite-origem.ts';
 import { conferirSenha as conferirSenhaPadrao, criarHashSenha as criarHashSenhaPadrao, hashToken } from '../autenticacao/senha.ts';
 import { nomePapelSistema, type NivelSistema } from '../autenticacao/papeis.ts';
 import { concederPerfilFesta, inserirIdentidadeNeutra, marcarAtor } from '../autenticacao/usuarios.ts';
@@ -180,10 +181,10 @@ export type ConsultaConvite =
 export async function consultarConvite(raw: unknown, ctx: ContextoRequisicao, deps: Pick<ConvitesDeps, 'withTransaction'> = convitesDepsPadrao()): Promise<ConsultaConvite> {
     const token = tokenSchema.safeParse((raw as { token?: unknown } | null)?.token);
     return deps.withTransaction(async (tx) => {
-        if (!await consumirLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_ORIGEM_CONVITE)) {
-            const aguardar = await prazoDoLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_ORIGEM_CONVITE.namespace);
-            throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde alguns minutos.', 429, aguardar ? { retryAfterSegundos: aguardar } : undefined);
-        }
+        // Sem IP confiável, a janela é a do próprio link (nunca uma chave que tranque todo mundo).
+        const recusa = await consumirOrigem(tx, ctx.ip, REGRA_ORIGEM_CONVITE, { porIdentificador: token.success ? hashToken(token.data) : 'TOKEN_MALFORMADO' });
+        if (recusa)
+            throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde alguns minutos.', 429, recusa.aguardar ? { retryAfterSegundos: recusa.aguardar } : undefined);
         if (!token.success)
             return { situacao: 'INVALIDO' as const };
         const c = (await tx.query<LinhaConvite & { empresa_nome: string; empresa_status: string; conta: boolean }>(
@@ -206,6 +207,16 @@ const aceiteSchema = z.object({
 
 const RECUSA_GENERICA = 'Não foi possível aceitar o convite com estes dados.';
 
+type ContaLida = { id: string; senha_hash: string; ativo: boolean };
+
+/**
+ * Aceite em três fases, sem conexão do pool presa durante o scrypt (docs/ACESSOS_SCRYPT_FORA_TX_20261022.md):
+ * 1. transação curta: limite por origem, convite válido, conta lida e (conta existente) o limite da conta — nada de
+ *    scrypt aqui, e token falso ou excesso de tentativas nunca chega a custar um;
+ * 2. scrypt SEM conexão: confere a senha atual (conta existente) ou calcula o hash (conta nova);
+ * 3. transação curta: trava usuário → empresa → convite e revalida tudo. Se a conta mudou durante o scrypt (senha
+ *    trocada, desativada, criada ou removida), a tentativa não vale.
+ */
 export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps: ConvitesDeps = convitesDepsPadrao()) {
     const parsed = aceiteSchema.safeParse(raw);
     if (!parsed.success)
@@ -215,77 +226,97 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
     // convite válido de e-mail sem conta — token falso ou excesso de tentativas nunca custa um scrypt.
     if (input.confirmacao !== undefined)
         validarNovaSenha(input.senha, input.confirmacao);
-    const resultado = await deps.withTransaction(async (tx) => {
-        if (!await consumirLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_ORIGEM_CONVITE))
-            return { tipo: 'limite' as const, aguardar: await prazoDoLimite(tx, 'ORIGEM', ctx.ip ?? 'ORIGEM_NAO_VERIFICADA', REGRA_ORIGEM_CONVITE.namespace) };
-        const inicial = (await tx.query<LinhaConvite>(`SELECT ${COLUNAS} FROM convites_acesso c WHERE c.token_hash = $1`, [hashToken(input.token)])).rows[0];
+    const tokenHash = hashToken(input.token);
+    // 1) Limites e prévia, sem trava de convite, empresa ou usuário.
+    const previa = await deps.withTransaction(async (tx) => {
+        const recusa = await consumirOrigem(tx, ctx.ip, REGRA_ORIGEM_CONVITE, { porIdentificador: tokenHash });
+        if (recusa)
+            return { tipo: 'limite' as const, aguardar: recusa.aguardar };
+        const inicial = (await tx.query<LinhaConvite>(`SELECT ${COLUNAS} FROM convites_acesso c WHERE c.token_hash = $1`, [tokenHash])).rows[0];
         if (!inicial || inicial.status !== 'PENDENTE' || inicial.expirado) return { tipo: 'link' as const };
-        // Usuário → empresa → convite: não segurar o convite antes de disputar a trava de vagas.
-        const conta = (await tx.query<{ id: string; senha_hash: string; ativo: boolean }>('SELECT id, senha_hash, ativo FROM usuarios_administrativos WHERE email = $1 FOR UPDATE', [inicial.email])).rows[0];
-        const empresa = (await tx.query<{ nome: string; status: string }>('SELECT nome, status FROM empresas WHERE id = $1 FOR UPDATE', [inicial.empresa_id])).rows[0];
-        const c = (await tx.query<LinhaConvite>(`SELECT ${COLUNAS} FROM convites_acesso c WHERE c.token_hash = $1 FOR UPDATE`, [hashToken(input.token)])).rows[0];
-        if (!c || c.status !== 'PENDENTE' || c.expirado)
-            return { tipo: 'link' as const };
-        if (c.empresa_id!==inicial.empresa_id || c.email!==inicial.email) return { tipo: 'link' as const };
-        if (empresa?.status !== 'ATIVA')
-            return { tipo: 'empresa' as const };
-        let usuarioId: string;
-        let contaNova = false;
+        const conta = (await tx.query<ContaLida>('SELECT id, senha_hash, ativo FROM usuarios_administrativos WHERE email = $1', [inicial.email])).rows[0] ?? null;
         if (conta) {
             // Conta existente: prova de posse pela senha atual; a janela é a MESMA do login (5 por 15 min por e-mail).
-            if (!await consumirLimite(tx, 'IDENTIFICADOR', c.email, { janelaSegundos: 900, limite: 5 }))
-                return { tipo: 'limite' as const, aguardar: await prazoDoLimite(tx, 'IDENTIFICADOR', c.email) };
-            if (!await deps.conferirSenha(input.senha, conta.senha_hash) || !conta.ativo) {
-                await deps.registrarAuditoria({ atorTipo: 'SISTEMA', acao: 'CONVITE_ACEITE_RECUSADO', entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
-                    dadosDepois: { empresaId: c.empresa_id, resultado: 'RECUSADO', motivo: 'CREDENCIAL' }, origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent }, tx);
-                return { tipo: 'credencial' as const };
-            }
-            usuarioId = conta.id;
+            if (!await consumirLimite(tx, 'IDENTIFICADOR', inicial.email, { janelaSegundos: 900, limite: 5 }))
+                return { tipo: 'limite' as const, aguardar: await prazoDoLimite(tx, 'IDENTIFICADOR', inicial.email) };
         }
-        else {
-            if (input.confirmacao === undefined || !input.nome)
-                return { tipo: 'conta-nova-incompleta' as const };
-            usuarioId = await inserirIdentidadeNeutra(tx, c.email, { nome: input.nome }, await deps.criarHashSenha(input.senha));
-            contaNova = true;
-        }
-        await marcarAtor(tx, usuarioId);
-        const vinculo = (await tx.query<{ id: string; status: string }>('SELECT id, status FROM memberships WHERE empresa_id = $1 AND usuario_id = $2 FOR UPDATE', [c.empresa_id, usuarioId])).rows[0];
-        if (vinculo && vinculo.status !== 'PENDENTE' && vinculo.status !== 'ATIVA')
-            return { tipo: 'vinculo' as const, status: vinculo.status };
-        // Aceitar troca a reserva válida pelo vínculo, sem somar duas vezes.
-        if (vinculo?.status !== 'ATIVA') await exigirVaga(tx, c.empresa_id, 0);
-        let membershipId = vinculo?.id;
-        if (!membershipId) {
-            membershipId = (await tx.query<{ id: string }>(
-                `INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), $3) RETURNING id`,
-                [c.empresa_id, usuarioId, c.papel])).rows[0].id;
-        }
-        if (vinculo?.status !== 'ATIVA') {
-            await tx.query('UPDATE memberships SET papel = $3 WHERE id = $1 AND empresa_id = $2', [membershipId, c.empresa_id, c.papel]);
-            await tx.query("UPDATE memberships SET status = 'ATIVA' WHERE id = $1 AND empresa_id = $2", [membershipId, c.empresa_id]);
-            await concederPerfilFesta(tx, c.empresa_id, membershipId, (c.papel === 'REPRESENTANTE_AUTORIZADO' ? 'GESTAO' : 'EQUIPE') as NivelSistema, c.criado_por);
-        }
-        // O hash/prova de senha pode atravessar a expiração. Conferir no banco ao concluir;
-        // lançar dentro da transação desfaz também a identidade/vínculo criados nesta tentativa.
-        const aceito = await tx.query(`UPDATE convites_acesso SET status = 'ACEITO', aceito_usuario_id = $2, membership_id = $3
-            WHERE id = $1 AND status = 'PENDENTE' AND expira_em > clock_timestamp() RETURNING id`, [c.id, usuarioId, membershipId]);
-        if (aceito.rowCount !== 1)
-            throw erroAcesso('LINK_INVALIDO', 'Este convite é inválido, já foi usado ou expirou. Peça um novo convite.', 410);
-        const implantacao = (await tx.query<{ implantacao: string }>(
-            `UPDATE plataforma_empresas_cadastro SET implantacao = 'EM_CONFIGURACAO', atualizado_por = $2
-              WHERE empresa_id = $1 AND implantacao = 'AGUARDANDO_PRIMEIRO_ACESSO' RETURNING implantacao`, [c.empresa_id, usuarioId])).rows[0];
-        await deps.registrarAuditoria({
-            atorTipo: 'USUARIO', usuarioId, acao: 'CONVITE_ACEITO', entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
-            dadosDepois: { empresaId: c.empresa_id, membershipId, papel: c.papel, contaNova, vinculoJaAtivo: vinculo?.status === 'ATIVA', implantacao: implantacao?.implantacao ?? null, resultado: 'SUCESSO' },
-            origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
-        }, tx);
-        return { tipo: 'ok' as const, empresa: empresa.nome, contaNova };
+        else if (input.confirmacao === undefined || !input.nome)
+            return { tipo: 'conta-nova-incompleta' as const };
+        return { tipo: 'conferir' as const, inicial, conta };
     });
+    async function concluirAceite(inicial: LinhaConvite, contaLida: ContaLida | null) {
+        // 2) scrypt fora de qualquer transação.
+        const senhaConfere = contaLida ? await deps.conferirSenha(input.senha, contaLida.senha_hash) && contaLida.ativo : false;
+        const novoHash = contaLida ? null : await deps.criarHashSenha(input.senha);
+        // 3) Gravação. Usuário → empresa → convite: não segurar o convite antes de disputar a trava de vagas.
+        return deps.withTransaction(async (tx) => {
+            const conta = (await tx.query<ContaLida>('SELECT id, senha_hash, ativo FROM usuarios_administrativos WHERE email = $1 FOR UPDATE', [inicial.email])).rows[0];
+            const empresa = (await tx.query<{ nome: string; status: string }>('SELECT nome, status FROM empresas WHERE id = $1 FOR UPDATE', [inicial.empresa_id])).rows[0];
+            const c = (await tx.query<LinhaConvite>(`SELECT ${COLUNAS} FROM convites_acesso c WHERE c.token_hash = $1 FOR UPDATE`, [tokenHash])).rows[0];
+            if (!c || c.status !== 'PENDENTE' || c.expirado)
+                return { tipo: 'link' as const };
+            if (c.empresa_id!==inicial.empresa_id || c.email!==inicial.email) return { tipo: 'link' as const };
+            if (empresa?.status !== 'ATIVA')
+                return { tipo: 'empresa' as const };
+            // E-mail sem conta na prévia que ganhou conta durante o scrypt: o hash calculado não serve para ela.
+            if (!contaLida && conta)
+                return { tipo: 'conta-criada' as const };
+            let usuarioId: string;
+            let contaNova = false;
+            if (contaLida) {
+                // A senha conferida tem de ser a que está no banco agora (o mesmo critério do login).
+                if (!senhaConfere || !conta || conta.id !== contaLida.id || !conta.ativo || conta.senha_hash !== contaLida.senha_hash) {
+                    await deps.registrarAuditoria({ atorTipo: 'SISTEMA', acao: 'CONVITE_ACEITE_RECUSADO', entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
+                        dadosDepois: { empresaId: c.empresa_id, resultado: 'RECUSADO', motivo: 'CREDENCIAL' }, origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent }, tx);
+                    return { tipo: 'credencial' as const };
+                }
+                usuarioId = conta.id;
+            }
+            else {
+                usuarioId = await inserirIdentidadeNeutra(tx, c.email, { nome: input.nome! }, novoHash!);
+                contaNova = true;
+            }
+            await marcarAtor(tx, usuarioId);
+            const vinculo = (await tx.query<{ id: string; status: string }>('SELECT id, status FROM memberships WHERE empresa_id = $1 AND usuario_id = $2 FOR UPDATE', [c.empresa_id, usuarioId])).rows[0];
+            if (vinculo && vinculo.status !== 'PENDENTE' && vinculo.status !== 'ATIVA')
+                return { tipo: 'vinculo' as const, status: vinculo.status };
+            // Aceitar troca a reserva válida pelo vínculo, sem somar duas vezes.
+            if (vinculo?.status !== 'ATIVA') await exigirVaga(tx, c.empresa_id, 0);
+            let membershipId = vinculo?.id;
+            if (!membershipId) {
+                membershipId = (await tx.query<{ id: string }>(
+                    `INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), $3) RETURNING id`,
+                    [c.empresa_id, usuarioId, c.papel])).rows[0].id;
+            }
+            if (vinculo?.status !== 'ATIVA') {
+                await tx.query('UPDATE memberships SET papel = $3 WHERE id = $1 AND empresa_id = $2', [membershipId, c.empresa_id, c.papel]);
+                await tx.query("UPDATE memberships SET status = 'ATIVA' WHERE id = $1 AND empresa_id = $2", [membershipId, c.empresa_id]);
+                await concederPerfilFesta(tx, c.empresa_id, membershipId, (c.papel === 'REPRESENTANTE_AUTORIZADO' ? 'GESTAO' : 'EQUIPE') as NivelSistema, c.criado_por);
+            }
+            // O hash/prova de senha pode atravessar a expiração. Conferir no banco ao concluir;
+            // lançar dentro da transação desfaz também a identidade/vínculo criados nesta tentativa.
+            const aceito = await tx.query(`UPDATE convites_acesso SET status = 'ACEITO', aceito_usuario_id = $2, membership_id = $3
+                WHERE id = $1 AND status = 'PENDENTE' AND expira_em > clock_timestamp() RETURNING id`, [c.id, usuarioId, membershipId]);
+            if (aceito.rowCount !== 1)
+                throw erroAcesso('LINK_INVALIDO', 'Este convite é inválido, já foi usado ou expirou. Peça um novo convite.', 410);
+            const implantacao = (await tx.query<{ implantacao: string }>(
+                `UPDATE plataforma_empresas_cadastro SET implantacao = 'EM_CONFIGURACAO', atualizado_por = $2
+                  WHERE empresa_id = $1 AND implantacao = 'AGUARDANDO_PRIMEIRO_ACESSO' RETURNING implantacao`, [c.empresa_id, usuarioId])).rows[0];
+            await deps.registrarAuditoria({
+                atorTipo: 'USUARIO', usuarioId, acao: 'CONVITE_ACEITO', entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
+                dadosDepois: { empresaId: c.empresa_id, membershipId, papel: c.papel, contaNova, vinculoJaAtivo: vinculo?.status === 'ATIVA', implantacao: implantacao?.implantacao ?? null, resultado: 'SUCESSO' },
+                origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
+            }, tx);
+            return { tipo: 'ok' as const, empresa: empresa.nome, contaNova };
+        });
+    }
+    const resultado = previa.tipo === 'conferir' ? await concluirAceite(previa.inicial, previa.conta) : previa;
     switch (resultado.tipo) {
         case 'ok': return { aceito: true as const, empresa: resultado.empresa, contaNova: resultado.contaNova };
         case 'limite': throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde 15 minutos e tente novamente.', 429, resultado.aguardar ? { retryAfterSegundos: resultado.aguardar } : undefined);
         case 'link': throw erroAcesso('LINK_INVALIDO', 'Este convite é inválido, já foi usado ou expirou. Peça um novo convite.', 410);
         case 'empresa': throw erroAcesso('CONFLITO', 'O acesso a esta empresa está indisponível no momento.', 409);
+        case 'conta-criada': throw erroAcesso('CONFLITO', 'Este e-mail acabou de ganhar uma conta. Abra o link de novo e confirme com a senha dessa conta.', 409);
         case 'conta-nova-incompleta': throw erroAcesso('DADOS_INVALIDOS', 'Informe seu nome, a senha e a confirmação para criar o acesso.', 400);
         case 'vinculo': throw erroAcesso('CONFLITO', resultado.status === 'SUSPENSA' ? 'Seu acesso a esta empresa está desativado. Fale com o responsável.' : 'Seu acesso a esta empresa foi removido e não pode ser reaberto por convite.', 409);
         default: throw erroAcesso('DADOS_INVALIDOS', RECUSA_GENERICA, 400);

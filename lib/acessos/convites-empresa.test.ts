@@ -96,7 +96,7 @@ test('reenvio mantém reserva válida acima do limite, mas convite vencido preci
     }
 });
 
-test('aceite converte reserva válida no limite e acima dele; expiração na conclusão aborta a transação', async () => {
+test('aceite converte reserva válida no limite e acima dele; expiração na conclusão aborta só a transação de gravação', async () => {
     const mod = carregar('REPRESENTANTE_AUTORIZADO', [], 'lib/acessos/convites.ts');
     for (const [ativos, expiraAoConcluir] of [[2, false], [5, false], [2, true]] as const) {
         const falso = executorFalso([
@@ -125,17 +125,18 @@ test('aceite converte reserva válida no limite e acima dele; expiração na con
         const aceitar = () => mod.aceitarConvite({ token: 'T'.repeat(43), senha: 'senha-sintetica' } as never, ctx as never, deps as never);
         if (expiraAoConcluir) {
             await assert.rejects(aceitar(), { code: 'LINK_INVALIDO', httpStatus: 410 });
-            assert.equal(commits, 0); assert.equal(rollbacks, 1); assert.equal(auditorias, 0);
+            // A prévia (limites, sem gravação de negócio) confirma; a gravação desfaz tudo.
+            assert.equal(commits, 1); assert.equal(rollbacks, 1); assert.equal(auditorias, 0);
         } else {
             assert.equal((await aceitar() as { aceito: boolean }).aceito, true);
-            assert.equal(commits, 1); assert.equal(rollbacks, 0); assert.equal(auditorias, 1);
+            assert.equal(commits, 2); assert.equal(rollbacks, 0); assert.equal(auditorias, 1);
         }
         const concluir = tx.executados.find(q => /UPDATE convites_acesso SET status = 'ACEITO'/.test(q.sql))!;
         assert.match(concluir.sql, /status = 'PENDENTE' AND expira_em > clock_timestamp\(\)/);
     }
 });
 
-test('token cancelado, substituído ou expirado enquanto aguarda a empresa é revalidado antes da senha', async () => {
+test('token cancelado, substituído ou expirado durante o scrypt é revalidado na gravação, sem gravar nada', async () => {
     const mod = carregar('REPRESENTANTE_AUTORIZADO', [], 'lib/acessos/convites.ts');
     const inicial = { id: 'c1', empresa_id: EMPRESA, email: 'pessoa@example.invalid', status: 'PENDENTE', expirado: false };
     for (const atual of [null, { ...inicial, status: 'CANCELADO' }, { ...inicial, expirado: true }, { ...inicial, empresa_id: OUTRA }]) {
@@ -149,7 +150,8 @@ test('token cancelado, substituído ou expirado enquanto aguarda a empresa é re
             conferirSenha: async () => { senhas++; return true; } };
         await assert.rejects(mod.aceitarConvite({ token: 'T'.repeat(43), senha: 'senha-sintetica' } as never, ctx as never, deps as never),
             { code: 'LINK_INVALIDO', httpStatus: 410 });
-        assert.equal(leituras, 2); assert.equal(senhas, 0);
+        // O scrypt roda entre as duas transações; a revalidação travada (2ª leitura) recusa antes de qualquer gravação.
+        assert.equal(leituras, 2); assert.equal(senhas, 1);
         assert.ok(!tx.executados.some(q => /^(INSERT|UPDATE)/.test(q.sql)));
     }
 });
