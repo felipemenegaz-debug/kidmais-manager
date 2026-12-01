@@ -1,0 +1,25 @@
+{
+  "banco": "kidmais_production",
+  "empresa_id": "7e990a2b-e64b-4630-9aae-4646fe936ede",
+  "empresa_nome": "Kidmais",
+  "empresa_status": "ATIVA",
+  "perfis_associados": 1,
+  "perfil_id": "ef9fc17a-d1e5-4ed3-b7ff-043f8eb6c3c8",
+  "perfil_codigo": "EMP-e9123ab8",
+  "cnpj_preenchido": false,
+  "cnpj_informado_confere": false,
+  "logo_vigente_presente": false,
+  "rascunho_presente": false,
+  "contas_conferidas": [
+    {"nome":"Mary","usuario_id":"28e0da5a-7585-4f25-8c3d-cc5b8744c00e","conta_ativa":true,"vinculo_status":"ATIVA","papel":"REPRESENTANTE_AUTORIZADO","capacidades_ativas":[],"concessoes_revogadas":0},
+    {"nome":"Felipe","usuario_id":"9a4ef1a1-f4a0-4b5c-9c3b-20efa4bff052","conta_ativa":true,"vinculo_status":"ATIVA","papel":"REPRESENTANTE_AUTORIZADO","capacidades_ativas":["PERFIL_ADMINISTRAR_CONCESSOES","PERFIL_APLICAR","PERFIL_CONSULTAR","PERFIL_EDITAR_RASCUNHO"],"concessoes_revogadas":0}
+  ],
+  "administrador_elegivel": "Felipe",
+  "modo": "DIAGNOSTICO_PERFIL_ACESSO_PRODUCTION_SOMENTE_LEITURA",
+  "tlsAtivoConferido": true,
+  "isencaoConcedida": false,
+  "cobrancasAlteradas": 0,
+  "permissoesAlteradas": false,
+  "abaShellFechada": true,
+  "deploysExecutados": 0
+}
