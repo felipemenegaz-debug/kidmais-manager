@@ -112,7 +112,7 @@ export default function MarketingCampanhas() {
             {link ? <div className={styles.acoes}><code className={styles.link}>{link}</code>
               <button type="button" className={styles.secundario} onClick={() => void copiar(link, c.id)}>{copiado === c.id ? 'Copiado!' : 'Copiar link'}</button></div>
               : <p className={styles.muted}>Link disponível depois que o site existir.</p>}
-            <p className={styles.muted}>Identificador estável: <code>{c.codigo}</code> · utm_source={c.utmSource} · utm_medium={c.utmMedium}. Pausar não quebra o link: contatos continuam sendo atribuídos; arquivar deixa de atribuir.</p>
+            <p className={styles.muted}>Identificador estável: <code>{c.codigo}</code> · utm_source={c.utmSource} · utm_medium={c.utmMedium}. Pausar ou passar da data de fim não quebra o link: contatos continuam sendo atribuídos; só arquivar deixa de atribuir.</p>
           </section>;
         })}
     </>}
@@ -132,6 +132,7 @@ export default function MarketingCampanhas() {
           {dados.sites.length > 0 && <label>Site de destino<select value={form.siteId} onChange={(e) => setForm({ ...form, siteId: e.target.value })}><option value="">Automático</option>{dados.sites.map((s) => <option key={s.id} value={s.id}>/s/{s.slug}</option>)}</select></label>}
           {dados.unidades.length > 0 && <label>Unidade (opcional)<select value={form.unidadeId} onChange={(e) => setForm({ ...form, unidadeId: e.target.value })}><option value="">Empresa toda</option>{dados.unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}</select></label>}
         </div>
+        <p className={styles.muted}>Início e fim organizam a lista e não limitam a atribuição: quem usar o link depois do fim ainda conta para esta campanha. Para encerrar, arquive.</p>
         <label>Objetivo (opcional)<textarea maxLength={500} value={form.objetivo} onChange={(e) => setForm({ ...form, objetivo: e.target.value })} /></label>
         {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
         <div className={styles.acoes}><button type="button" className={styles.fantasma} onClick={() => setForm(null)} disabled={enviando}>Cancelar</button><AdminPrimaryButton type="submit" carregando={enviando}>Salvar</AdminPrimaryButton></div>
