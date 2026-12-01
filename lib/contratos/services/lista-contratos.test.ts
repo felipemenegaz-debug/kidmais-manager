@@ -92,6 +92,31 @@ test('data do evento (P3-R1): o snapshot só chega ao cast ::date pelo CASE segu
   assert.match(ramos[2], /make_date/); assert.match(ramos[2], /THEN \(ref\.snapshot->'evento'->>'data'\)::date END$/);
 });
 
+test('etapa de assinatura: prioriza a edição em preparação e só aparece quando aguarda assinatura', async () => {
+  const base = { id: UUID, status: 'AGUARDANDO_ASSINATURA', estado_preparacao: null, estado_referencia: null };
+  const linhas = [
+    { ...base, estado_referencia: 'EM_ELABORACAO' },
+    { ...base, estado_referencia: 'ASSINADA_KIDMAIS' },
+    { ...base, estado_referencia: 'AGUARDANDO_CLIENTE' },
+    base,
+    { ...base, estado_referencia: 'CONCLUIDA' },
+    { ...base, estado_preparacao: 'ASSINADA_KIDMAIS', estado_referencia: 'AGUARDANDO_CLIENTE' },
+    { ...base, status: 'ASSINADO', estado_preparacao: 'AGUARDANDO_CLIENTE', estado_referencia: 'CONCLUIDA' },
+    { ...base, status: 'ASSINADO', estado_preparacao: 'ASSINADA_KIDMAIS' },
+    { ...base, status: 'CANCELADO', estado_preparacao: 'AGUARDANDO_CLIENTE' },
+  ];
+  const tx = { query: async (sql: string) => {
+    if (sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd')) return { rows: [] };
+    assert.match(sql, /SELECT b\.id, [^\n]*b\.estado_preparacao, b\.estado_referencia\s+FROM base b/);
+    return { rows: linhas };
+  } };
+  const r = await listarContratosPaginados(tx as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' });
+  assert.deepEqual(r.itens.map((i) => [i.aguardandoCliente, i.etapaAssinatura]), [
+    [true, 'BUFFET'], [true, 'LIBERAR'], [true, 'CLIENTE'], [true, 'BUFFET'], [true, 'BUFFET'],
+    [true, 'LIBERAR'], [true, 'CLIENTE'], [false, null], [false, null],
+  ]);
+});
+
 test('financeiro SQL: só movimento válido (não NaN, não negativo, 2 casas, até o limite) chega ao cast; o resto marca invalido', () => {
   for (const c of ['r.valor_bruto', 'e.valor']) {
     assert.ok(FINANCEIRO_SQL.includes(`sum(CASE WHEN (${c} IS NOT NULL AND ${c} <> 'NaN'::numeric AND ${c} >= 0 AND ${c} * 100 = trunc(${c} * 100) AND ${c} * 100 <= 999999999999) THEN (${c} * 100)::bigint END)`), c);
@@ -105,6 +130,7 @@ test('rota da lista: valida busca e cursor antes, lê na transação da empresa 
   assert.match(rota, /withTenantTransaction\(sessao, q\.get\('empresaId'\), async \(tx, tenant\) =>/);
   assert.match(rota, /listarContratosPaginados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /listarContratosImportados\(tx, tenant\.empresaComprovada,/);
+  assert.match(rota, /const paraGerar = cursor \? \[\] : \(await listarContratacoesParaGerar\(tx, tenant\.empresaComprovada\)\)/);
   assert.match(rota, /status: 400/); assert.doesNotMatch(rota, /db\(\)/);
   // Busca e cursor são decodificados ANTES da transação: entrada inválida responde 400 sem consulta.
   assert.ok(rota.indexOf('decodificarCursor(') < rota.indexOf('withTenantTransaction('), 'validação antes da transação');

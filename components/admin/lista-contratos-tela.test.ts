@@ -8,23 +8,24 @@ import * as contratoUrl from './contrato-url.ts';
 /** Lista de contratos (fase 2): filtros, busca, páginas, importados, recusas e resposta atrasada. */
 const item = (n: number, x: Record<string, unknown> = {}) => ({
   id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, origem: 'CORE', status: 'ASSINADO', cancelado: false, alteracao: false, aguardandoCliente: false,
+  etapaAssinatura: null,
   contratante: `Cliente ${n}`, aniversariante: 'Helena', idade: 6, dataEvento: '2027-04-20', pacote: 'Standard', convidados: 50, valor: 6000,
   referencia: { origem: 'VIGENTE_FLUXO', diagnostico: false }, financeiro: { tipo: 'OK', recebido: '200000', aCobrar: '400000', obrigacao: '600000', encerrada: false }, ...x,
 });
 const contagens = { proximas: 2, aguardando: 1, alteracao: 1, todas: 3, canceladas: 0 };
 function Link() { return null; }
 
-function montar(responder: (url: string) => Promise<Response>) {
+function montar(responder: (url: string) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista) {
   const urls: string[] = [], abertos: string[] = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
     'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl,
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return responder(u); } },
   });
-  const render = () => tela.render('default', { onAbrir: (s: string) => abertos.push(s) });
+  const render = () => tela.render('default', { onAbrir: (s: string) => abertos.push(s), filtroInicial });
   const ciclo = async () => { render(); tela.efeitos(); for (let i = 0; i < 4; i++) await tique(); return render(); };
   return { urls, abertos, render, ciclo, efeitos: () => tela.efeitos() };
 }
-const ok = (data: unknown) => Response.json({ ok: true, data });
+const ok = (data: object) => Response.json({ ok: true, data: { paraGerar: [], ...data } });
 
 test('lista: linhas legíveis, contagens nos filtros, abrir contrato e importado, carregar mais acumula', async () => {
   const m = montar(async (u) => {
@@ -58,17 +59,68 @@ test('lista: linhas legíveis, contagens nos filtros, abrir contrato e importado
 test('lista: data anômala no snapshot (P3-R1) mostra "Conferir data" no lugar da data, sem esconder a situação', async () => {
   const anomala = { dataEvento: null, dataInvalida: true };
   const m = montar(async () => ok({ itens: [
-    item(1, { ...anomala, cancelado: true }), item(2, { ...anomala, alteracao: true }), item(3, { ...anomala, aguardandoCliente: true, status: 'AGUARDANDO_ASSINATURA' }),
+    item(1, { ...anomala, cancelado: true }), item(2, { ...anomala, alteracao: true }), item(3, { ...anomala, aguardandoCliente: true, etapaAssinatura: 'BUFFET', status: 'AGUARDANDO_ASSINATURA' }),
     item(4, anomala), item(5), item(6, { dataEvento: null }),
   ], proximoCursor: null, contagens, importados: [] }));
   const r = await m.ciclo();
   const linhas = elementos(r).filter(e => e.type === 'button' && /Cliente \d/.test(texto(e))).map(texto);
   assert.equal(linhas.length, 6);
-  for (const [i, situacao] of [[0, /Cancelado/], [1, /Alteração em andamento/], [2, /Aguardando assinatura/], [3, /Assinado/]] as const) {
+  for (const [i, situacao] of [[0, /Cancelado/], [1, /Alteração em andamento/], [2, /Falta o buffet assinar/], [3, /Assinado/]] as const) {
     assert.match(linhas[i], situacao, 'situação preservada'); assert.match(linhas[i], /Conferir data/); assert.doesNotMatch(linhas[i], /2027|abril|Data não informada/);
   }
   assert.doesNotMatch(linhas[4], /Conferir data/);
   assert.match(linhas[5], /Data não informada/); assert.doesNotMatch(linhas[5], /Conferir data/, 'data ausente não é anômala');
+});
+
+test('Para gerar vem antes de Aguardando assinatura e abre a revisão pelo link', async () => {
+  const href = '/admin/fechamentos/fechamento-sintetico/revisao';
+  const aba = contratoUrl.listaDaUrl(new URLSearchParams('filtro=para-gerar')).aba;
+  const m = montar(async (u) => ok({
+    itens: [item(1)], proximoCursor: 'abc', contagens, importados: [],
+    paraGerar: u.includes('busca=') ? [] : [{
+      id: 'fechamento-sintetico', cliente: 'Cliente do fechamento', data: '2027-04-20', inicio: '11:00:00', fim: '15:00:00',
+      pacote: 'Standard', convidados: 40, situacao: 'Aguardando contrato', acao: { href },
+    }],
+  }), aba);
+  const r = await m.ciclo();
+  assert.deepEqual(m.urls, ['/api/admin/contratos/lista?filtro=todas']);
+  const abas = elementos(r).filter(e => e.type === 'button' && 'aria-pressed' in e.props);
+  const aguardando = abas.findIndex(e => /^Aguardando assinatura/.test(texto(e)));
+  assert.ok(aguardando > 0);
+  assert.equal(texto(abas[aguardando - 1]), 'Para gerar · 1');
+  assert.equal(abas[aguardando - 1].props['aria-pressed'], true);
+  assert.match(texto(r), /Cliente do fechamento.*20 de abril de 2027.*11:00–15:00.*Standard.*40 convidados.*Aguardando contrato/);
+  const link = elementos(r).find(e => e.type === Link && texto(e) === 'Gerar contrato');
+  assert.equal(link?.props.href, href);
+  assert.equal(link?.props.onClick, undefined);
+  assert.doesNotMatch(texto(r), /Carregar mais|Cliente 1/);
+
+  (achar(r, 'input', '').props.onChange as (e: unknown) => void)({ target: { value: 'Helena' } });
+  (achar(m.render(), 'form', /Buscar/).props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+  assert.match(texto(await m.ciclo()), /Nenhum fechamento encontrado para esta busca\./);
+  assert.equal(m.urls.at(-1), '/api/admin/contratos/lista?filtro=todas&busca=Helena');
+
+  const vazia = montar(async () => ok({ itens: [], proximoCursor: null, contagens, importados: [] }), aba);
+  assert.match(texto(await vazia.ciclo()), /Nenhum fechamento esperando contrato\./);
+});
+
+test('Aguardando assinatura mostra a etapa de cada contrato e respeita a situação prioritária', async () => {
+  const etapas = ['BUFFET', 'LIBERAR', 'CLIENTE'];
+  const emAssinatura = { aguardandoCliente: true, status: 'AGUARDANDO_ASSINATURA', etapaAssinatura: 'CLIENTE' };
+  const m = montar(async () => ok({
+    itens: [
+      ...etapas.map((etapaAssinatura, i) => item(i + 1, { ...emAssinatura, etapaAssinatura })),
+      item(4, { ...emAssinatura, cancelado: true }),
+      item(5, { ...emAssinatura, referencia: { origem: 'SEM_VERSAO_VALIDA', diagnostico: true } }),
+      item(6, { ...emAssinatura, alteracao: true }),
+    ], proximoCursor: null, contagens, importados: [],
+  }), 'aguardando');
+  const linhas = elementos(await m.ciclo()).filter(e => e.type === 'button' && /Cliente \d/.test(texto(e))).map(texto);
+  assert.equal(linhas.length, 6);
+  for (const [i, rotulo] of ['Falta o buffet assinar', 'Falta liberar para a cliente', 'Com a cliente', 'Cancelado', 'Conferir', 'Alteração em andamento'].entries()) {
+    assert.ok(linhas[i].includes(rotulo), linhas[i]);
+  }
+  for (const linha of linhas.slice(3)) assert.doesNotMatch(linha, /Com a cliente/);
 });
 
 test('lista: busca vai ao servidor, 400 vira orientação, filtro trocado descarta resposta atrasada', async () => {
