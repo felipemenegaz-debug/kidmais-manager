@@ -395,7 +395,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     empresa_documento_continuidades: 'Registro interno do atendimento sobre retificação ou continuidade CPF → CNPJ da contratante (091), com instrumento e evidências.',
     assinatura_isencoes: 'Concessões internas da plataforma.',
     empresa_unidades_liberacao: 'Liberação interna de unidades além do plano (138), decidida pela equipe da plataforma com motivo e autor; a Gestão vê o efeito em Meu plano.',
-    empresa_unidades_regime: 'Regime interno de várias unidades (139): qual unidade é a principal e qual é a unidade B, decidido pela plataforma; ativação fechada nesta versão.',
+    empresa_unidades_regime: 'Regime interno de várias unidades (139): qual unidade é a principal e qual foi a unidade criada na adoção, decidido pela plataforma; ativação fechada nesta versão.',
     empresa_excecoes_comerciais: 'Decisões comerciais internas da plataforma.',
     ia_operacoes: 'Telemetria das operações de IA.',
     ia_orcamento_reservas: 'Reservas de orçamento de IA (telemetria de custo).',

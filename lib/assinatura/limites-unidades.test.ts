@@ -16,7 +16,8 @@ type Mod = {
     unidadesLigadas: (env: Record<string, string | undefined>) => boolean;
     normalizarMotivo: (m: string) => string;
     tamanhoEmPontos: (m: string) => number;
-    LIMITE_UNIDADES: Record<string, number>;
+    LIMITE_UNIDADES: Record<string, number | null>;
+    LIMITE_UNIDADES_TESTE: number;
 };
 const mod = carregarModulo('lib/assinatura/limites-unidades.ts', {}) as unknown as Mod;
 
@@ -70,7 +71,9 @@ const LIB = (unidades: number, pode = true, revisao = 1) => ({ pode_criar: pode,
 test('chave UNIDADES_MULTIPLAS: só "true" exato liga', () => {
     assert.equal(mod.unidadesLigadas({ UNIDADES_MULTIPLAS: 'true' }), true);
     for (const v of [undefined, 'false', 'TRUE', '1', ' true', 'true ']) assert.equal(mod.unidadesLigadas({ UNIDADES_MULTIPLAS: v }), false, String(v));
-    assert.deepEqual({ ...mod.LIMITE_UNIDADES }, { essencial: 1, profissional: 1, premium: 2 });
+    // Premium sem limite (Felipe, 01/12/2026); o teste vigente continua com a constante (2, questão aberta).
+    assert.deepEqual({ ...mod.LIMITE_UNIDADES }, { essencial: 1, profissional: 1, premium: null });
+    assert.equal(mod.LIMITE_UNIDADES_TESTE, 2);
 });
 
 test('motivo: uma normalização (aparar) e medida em pontos de código, emoji conta 1', () => {
@@ -172,7 +175,7 @@ test('isenta com contrato confirmado de plano desconhecido: INDISPONIVEL (antes 
 });
 
 test('contrato confirmado: plano em minúsculas define o limite; desconhecido é INDISPONIVEL', async () => {
-    const casos: Array<[string, number]> = [['premium', 2], ['PREMIUM', 2], ['essencial', 1], ['profissional', 1]];
+    const casos: Array<[string, number | null]> = [['premium', null], ['PREMIUM', null], ['essencial', 1], ['profissional', 1]];
     for (const [plano, limite] of casos) {
         const r = await resolver(banco({ assinatura: { situacao: 'ATIVA', plano } }));
         assert.equal(r?.estado, 'CONTRATO');
@@ -202,10 +205,10 @@ test('a junção só aceita contratação CONFIRMADA da mesma empresa', async ()
     assert.match(s, /c\.id = a\.contratacao_atual_id AND c\.empresa_id = a\.empresa_id AND c\.estado = 'CONFIRMADA'/);
 });
 
-test('teste: +1 ms é vigente (limite 2); teste_fim = agora já é vencido (limite 1); sem teste_fim é vencido', async () => {
+test('teste: +1 ms é vigente (limite LIMITE_UNIDADES_TESTE); teste_fim = agora já é vencido (limite 1); sem teste_fim é vencido', async () => {
     const vig = await resolver(banco({ assinatura: { situacao: 'TESTE', teste_fim: '2026-11-30T12:00:00.001Z' } }));
     assert.equal(vig?.estado, 'TESTE_VIGENTE');
-    assert.equal(vig?.limitePlano, 2);
+    assert.equal(vig?.limitePlano, mod.LIMITE_UNIDADES_TESTE);
     const igual = await resolver(banco({ assinatura: { situacao: 'TESTE', teste_fim: AGORA } }));
     assert.equal(igual?.estado, 'TESTE_VENCIDO');
     assert.equal(igual?.limitePlano, 1);
@@ -219,7 +222,7 @@ test('junção modelada (achado 7): TESTE vigente com oferta EM_ABERTO é TESTE_
     const vig = await resolver(banco({ modelo: teste, liberacao: LIB(3) }));
     assert.equal(vig?.estado, 'TESTE_VIGENTE');
     assert.equal(vig?.plano, null);
-    assert.equal(vig?.limitePlano, 2);
+    assert.equal(vig?.limitePlano, mod.LIMITE_UNIDADES_TESTE);
     // Fora de teste, com prazo explícito e só a oferta em aberto: sem plano confirmado.
     const fora = await resolver(banco({ modelo: { ...teste, situacao: 'ATIVA' } }));
     assert.equal(fora?.estado, 'SEM_PLANO_CONFIRMADO');
@@ -264,19 +267,43 @@ test('permiteCriar: precisa de liberação ligada, acesso COMPLETO, uso < autori
     assert.equal((await resolver(banco({ liberacao: LIB(3), assinatura: { situacao: 'ATIVA', plano: 'essencial' }, ativos: 1 })))?.permiteCriar, false, 'essencial');
 });
 
-test('acimaDoPlano (§10.14): Essencial com 2 unidades e sem liberação; premium liberado até o autorizado; isenta nunca', async () => {
+test('Premium sem limite não é permissão: sem liberação não cria; com liberação de 3 cria até 3', async () => {
+    const premium = { situacao: 'ATIVA', plano: 'premium' };
+    for (const ativos of [0, 1, 2, 5]) {
+        const sem = await resolver(banco({ liberacao: null, assinatura: premium, ativos }));
+        assert.equal(sem?.limitePlano, null);
+        assert.equal(sem?.permiteCriar, false, 'sem liberação, ' + ativos + ' em uso');
+        assert.equal(sem?.acimaDoPlano, false, 'sem limite nunca está acima');
+    }
+    // Com 3 autorizadas: cria a 2ª e a 3ª; com 3 em uso (ou mais) não cria a 4ª.
+    const criaCom = async (ativos: number, lib = LIB(3)) => (await resolver(banco({ liberacao: lib, assinatura: premium, ativos })))?.permiteCriar;
+    assert.equal(await criaCom(1), true);
+    assert.equal(await criaCom(2), true);
+    assert.equal(await criaCom(3), false, 'uso = 3 autorizadas');
+    assert.equal(await criaCom(4), false, 'uso acima das autorizadas');
+    assert.equal(await criaCom(1, LIB(3, false)), false, 'revogada');
+    assert.equal((await resolver(banco({ liberacao: LIB(3), assinatura: premium, ativos: 1 }), { nivel: 'LEITURA' }))?.permiteCriar, false, 'acesso');
+});
+
+test('acimaDoPlano (§10.14): Essencial com 2 unidades e sem liberação; teste vigente liberado até o autorizado; isenta e Premium nunca', async () => {
     assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'essencial' }, ativos: 2 })))?.acimaDoPlano, true);
     assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'essencial' }, ativos: 2, liberacao: LIB(5) })))?.acimaDoPlano, true, 'essencial não concede: só o limite do plano');
-    assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 4, liberacao: LIB(5) })))?.acimaDoPlano, false);
+    // A regra do teto (max do limite do plano e das autorizadas) com um limite numérico que concede: o teste vigente.
+    const vigente = { situacao: 'TESTE', teste_fim: '2026-12-14T12:00:00.000Z' };
+    assert.equal((await resolver(banco({ assinatura: vigente, ativos: 4, liberacao: LIB(5) })))?.acimaDoPlano, false);
     // Astra r1 (achado 3): revogar só desliga a criação; com a situação que concede e a linha presente, o teto continua 5.
-    const revogada = await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 4, liberacao: LIB(5, false) }));
+    const revogada = await resolver(banco({ assinatura: vigente, ativos: 4, liberacao: LIB(5, false) }));
     assert.equal(revogada?.acimaDoPlano, false, 'revogada: o teto informativo segue max(plano, autorizadas)');
     assert.equal(revogada?.permiteCriar, false, 'revogada: não cria');
-    assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 6, liberacao: LIB(5, false) })))?.acimaDoPlano, true, 'acima das autorizadas');
+    assert.equal((await resolver(banco({ assinatura: vigente, ativos: 6, liberacao: LIB(5, false) })))?.acimaDoPlano, true, 'acima das autorizadas');
     assert.equal((await resolver(banco({ assinatura: { situacao: 'TESTE', teste_fim: '2026-11-01T00:00:00.000Z' }, ativos: 4, liberacao: LIB(5, false) })))?.acimaDoPlano, true, 'situação que não concede: só o limite do plano');
-    assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 2 })))?.acimaDoPlano, false, 'uso = limite não é acima');
-    assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 2, liberacao: LIB(1) })))?.acimaDoPlano, false, 'autorizadas abaixo do plano: vale o maior (o plano)');
+    assert.equal((await resolver(banco({ assinatura: vigente, ativos: 2 })))?.acimaDoPlano, false, 'uso = limite não é acima');
+    assert.equal((await resolver(banco({ assinatura: vigente, ativos: 3 })))?.acimaDoPlano, true, 'uso acima do limite do teste, sem liberação');
+    assert.equal((await resolver(banco({ assinatura: vigente, ativos: 2, liberacao: LIB(1) })))?.acimaDoPlano, false, 'autorizadas abaixo do plano: vale o maior (o plano)');
     assert.equal((await resolver(banco({ isenta: true, ativos: 50 })))?.acimaDoPlano, false);
+    // Premium sem limite: nunca acima, com ou sem liberação (null não vira 0).
+    for (const liberacao of [null, LIB(5), LIB(5, false)])
+        assert.equal((await resolver(banco({ assinatura: { situacao: 'ATIVA', plano: 'premium' }, ativos: 50, liberacao })))?.acimaDoPlano, false, JSON.stringify(liberacao));
 });
 
 test('liberação lida é devolvida normalizada', async () => {

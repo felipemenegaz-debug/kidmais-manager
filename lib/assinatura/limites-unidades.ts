@@ -7,7 +7,13 @@ import { empresaIsenta, schemaPlanosInstalado } from './ofertas.ts';
  * (lib/desenvolvedor/empresas.ts). Nenhum caminho de pagamento, oferta, webhook, reconciliação ou login chama este módulo:
  * só a ficha da plataforma e "Meu plano", e só com UNIDADES_MULTIPLAS=true.
  */
-export const LIMITE_UNIDADES = Object.freeze({ essencial: 1, profissional: 1, premium: 2 } as const);
+/**
+ * Limite do plano (informativo): null = sem limite. Premium tem unidades ilimitadas (decisão de Felipe, 01/12/2026); sem limite
+ * não é permissão: criar continua exigindo a liberação ativa da plataforma (pode_criar) e uso < unidades autorizadas.
+ */
+export const LIMITE_UNIDADES: Readonly<Record<'essencial' | 'profissional' | 'premium', number | null>> =
+    Object.freeze({ essencial: 1, profissional: 1, premium: null });
+/** Limite do teste vigente. Questão aberta com Felipe (01/12/2026): continua 2 até ele decidir; os testes leem esta constante. */
 export const LIMITE_UNIDADES_TESTE = 2;
 export const TABELA_UNIDADES = 'empresa_unidades_liberacao';
 
@@ -134,7 +140,7 @@ export async function resolverUnidades(tx: DbExecutor, empresaId: string, opcoes
         const permite = concede(c);
         // §10.14: enquanto a situação permite e há linha, o teto informativo é o maior entre o limite do plano e o autorizado,
         // MESMO revogada (revogar só desliga a criação: podeCriar decide permiteCriar, não o teto); quando a situação não
-        // permite, só o limite do plano. Isenta (sem limite) nunca está acima.
+        // permite, só o limite do plano. Sem limite (isenta ou Premium) nunca está acima.
         const teto = c.limitePlano === null ? null
             : permite && liberacao ? Math.max(c.limitePlano, liberacao.unidades) : c.limitePlano;
         return {

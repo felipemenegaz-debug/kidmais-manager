@@ -219,9 +219,11 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.ANTECESSORA['138'], '136'); assert.equal(r.PORTOES['138'], undefined);
   // A 139 (regime de unidades, ativação fechada) exige a 138 no registro e também não tem portão.
   assert.equal(r.ANTECESSORA['139'], '138'); assert.equal(r.PORTOES['139'], undefined);
-  // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137 e 140–142 não estão no registro.
-  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-4, -1), ['138', '139', '143']);
-  for (const id of ['137', '140', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
+  // A 140 (composição das unidades no regime) exige a 139 no registro, sem portão.
+  assert.equal(r.ANTECESSORA['140'], '139'); assert.equal(r.PORTOES['140'], undefined);
+  // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137, 141 e 142 não estão no registro.
+  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-5, -1), ['138', '139', '140', '143']);
+  for (const id of ['137', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
   // A 144 (áudio do Wall-e) segue a 143 só por ordem, é a última da ORDEM e não tem portão.
   assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-1), '144');
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
@@ -289,6 +291,8 @@ test('estáticos do módulo (§4 n e estáticos gerais)', () => {
   }
   for (const [, arquivo, hash] of r.ARQUIVOS_129) assert.equal(createHash('sha256').update(fs.readFileSync(path.join(raiz, arquivo), 'utf8').replace(/\r\n/g, '\n')).digest('hex'), hash, arquivo);
   assert.equal(r.SQL.beginLeitura, 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY');
+  assert.equal(r.SQL.beginCorpo, 'BEGIN ISOLATION LEVEL READ COMMITTED');
+  assert.match(fonte, /await db\.query\(SQL\.beginCorpo\);\r?\n      for \(const set of SET_LOCAL\('60s'\)\) await db\.query\(set\);\r?\n      fase = 'identidade';/, 'corpo abre com beginCorpo');
 });
 
 test('inventário: 129 aprovada com checks e autorização explícita', async () => {
