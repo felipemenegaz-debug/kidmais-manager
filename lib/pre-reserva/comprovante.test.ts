@@ -220,3 +220,13 @@ test('só comprovante.ts escreve nos comprovantes; a 145 não muda confirmação
   assert.doesNotMatch(novo, /from '\.\/(confirmacao|devolucao|destinacao)\.ts'/);
   assert.doesNotMatch(novo, /pre_reserva_recebimentos\s+SET|INSERT\s+INTO\s+pre_reserva_recebimentos/i);
 });
+
+test('postcheck da 145: toda lista ordenada por texto usa COLLATE "C" (staging ordena com en_US, que ignora o sublinhado)', () => {
+  const sql = fs.readFileSync(path.join(RAIZ, 'database/checks/20261201_145_postcheck.sql'), 'utf8');
+  const ordens = [...sql.matchAll(/ORDER BY ([^)]*)\)/g)].map((m) => m[1]);
+  assert.ok(ordens.length >= 4, 'esperava as quatro listas do postcheck');
+  for (const ordem of ordens) {
+    // Colunas do catálogo do tipo name (relname, conname, tgname) já comparam em "C"; ::text segue a collation do banco.
+    if (/::text/.test(ordem)) assert.match(ordem, /::text COLLATE "C"/, 'ordem por texto sem COLLATE "C": ' + ordem);
+  }
+});
