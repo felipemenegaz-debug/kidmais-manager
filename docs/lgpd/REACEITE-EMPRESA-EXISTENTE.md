@@ -10,7 +10,7 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 
 | Documento | Versão | Endereço |
 |---|---|---|
-| Termos de uso do iA.Fest | `2026-11-25-termos` | `/termos` |
+| Termos de uso do iA.Fest | `2026-12-01-termos` | `/termos` |
 | Aviso de privacidade do iA.Fest | `2026-11-17-privacidade` | `/privacidade` |
 | Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-11-17-dpa` | `/acordo-de-tratamento` |
 
@@ -94,7 +94,7 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 |---|---|
 | Identificador | `REACEITE-AAAAMMDD-NN` |
 | Empresa | id da empresa em produção |
-| Termos | `2026-11-25-termos` · SHA-256 do manifesto |
+| Termos | `2026-12-01-termos` · SHA-256 do manifesto |
 | DPA | `2026-11-17-dpa` · SHA-256 do manifesto |
 | Aviso (ciência) | `2026-11-17-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
@@ -124,7 +124,7 @@ Fora desta entrega:
 >
 > | Documento | Versão | SHA-256 | Endereço |
 > |---|---|---|---|
-> | Termos de uso | 2026-11-25-termos | [64 caracteres, do manifesto] | [URL]/termos |
+> | Termos de uso | 2026-12-01-termos | [64 caracteres, do manifesto] | [URL]/termos |
 > | Acordo de Tratamento de Dados (integra os Termos) | 2026-11-17-dpa | [64 caracteres, do manifesto] | [URL]/acordo-de-tratamento |
 >
 > **2. Substituição.** Estes documentos substituem, para o futuro, os aceitos anteriormente. O aceite anterior permanece registrado como foi feito e não é alterado. As novas condições não se aplicam retroativamente a período já pago nem a tratamentos já concluídos.
@@ -153,7 +153,7 @@ Fora desta entrega:
 >
 > A partir de [data], o iA.Fest passa a ser prestado pela Demerzel Labs Ltda., CNPJ 69.938.612/0001-26, e os documentos abaixo foram atualizados:
 >
-> - **Termos de uso**, versão 2026-11-25-termos — [link]
+> - **Termos de uso**, versão 2026-12-01-termos — [link]
 > - **Acordo de Tratamento de Dados**, versão 2026-11-17-dpa — [link]
 > - **Aviso de privacidade**, versão 2026-11-17-privacidade — [link]
 >
@@ -213,3 +213,18 @@ Usar com as empresas cujo aceite mais recente é dos Termos `2026-11-17-termos`:
 > Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
 > Dúvidas: contato@demerzellabs.com.br.
+
+### 9.2 Variante para quem já aceitou os Termos 2026-11-25 (só a condição Fundador muda)
+
+Os Termos `2026-12-01-termos` mudam um único parágrafo: a condição Fundador. Antes, ao fim dos 12 meses com 40% de desconto, a assinatura seguia pelo preço vigente do plano. Agora, ela segue com 20% de desconto enquanto continuar ativa, sem interrupção. O texto define interrupção como o encerramento por cancelamento ou falta de pagamento. Um atraso pago antes do encerramento não é interrupção, e a formalização de CPF para CNPJ também não. Quem volta depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e depois paga o preço do plano. O DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` não mudam.
+
+A mudança só favorece o contratante. Em 01/12/2026 nenhuma condição Fundador foi vendida, porque a campanha ainda não abriu. Então, se os Termos 2026-12-01 forem publicados antes da primeira venda Fundador, ninguém precisa de reaceite por causa deles. Quem contratar a partir da publicação já os aceita na síntese da contratação.
+
+Se houver reaceite (por exemplo, de empresa que aceitou os Termos 2026-11-25 e quer formalizar a nova versão), siga a variante 9.1 com quatro trocas:
+
+- onde está `2026-11-25-termos`, use `2026-12-01-termos`;
+- onde está `2026-11-17-termos`, use `2026-11-25-termos`;
+- leia o SHA-256 no manifesto;
+- na comunicação, troque o bloco "O que muda" por um resumo da condição Fundador.
+
+Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTES.md`. A publicação é uma operação remota.

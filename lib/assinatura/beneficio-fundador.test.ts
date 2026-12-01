@@ -51,7 +51,7 @@ test('sem a 090: fase nula; com a 090: fase da concessão', async () => {
 test('Gestão recebe só estado, datas e oferta; vaga e fase ficam para o desenvolvedor', async () => {
     const { tx } = executor({ planos: true, campanha: true, linha: LINHA });
     assert.deepEqual(await consultarBeneficioFundador(tx, 'e1'), { situacao: 'CONFIRMADA_VIGENTE', reservadaEm: LINHA.reservadaEm, confirmadaEm: LINHA.confirmadaEm,
-        beneficioFim: LINHA.beneficioFim, contratacaoId: 'o1', contratacaoEstado: 'CONFIRMADA' });
+        beneficioFim: LINHA.beneficioFim, contratacaoId: 'o1', contratacaoEstado: 'CONFIRMADA', recontratada: false });
     assert.equal(await consultarBeneficioFundador(executor({ planos: true, campanha: true }).tx, 'e1'), null, 'sem concessão');
 });
 
@@ -77,4 +77,16 @@ test('reservada nunca é apresentada como confirmada; vigente e encerrada com as
     assert.equal(textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: null, beneficioFim: LINHA.beneficioFim }), null);
     assert.equal(textoBeneficioFundador({ situacao: 'ENCERRADA', confirmadaEm: LINHA.confirmadaEm, beneficioFim: null }), null);
     assert.match(NOTA_COMPROVANTE_BENEFICIO, /comprovante registra as condições aceitas.*situação atual/);
+});
+
+test('recontratação depois de interrupção (01/12/2026): texto não promete os 20% depois dos 12 meses', async () => {
+    const vigente = textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim, recontratada: true })!;
+    assert.match(vigente, /40% de desconto vigente até .*; depois, o preço do plano/);
+    assert.match(vigente, /valem só para a assinatura mantida sem interrupção/);
+    assert.doesNotMatch(vigente, /depois, 20%/);
+    const encerrada = textoBeneficioFundador({ situacao: 'ENCERRADA', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim, recontratada: true })!;
+    assert.match(encerrada, /Daí em diante, vale o preço do plano/);
+    const { tx, sql } = executor({ planos: true, campanha: true, linha: { ...LINHA, recontratada: true } });
+    assert.equal((await consultarBeneficioFundador(tx, 'e1'))?.recontratada, true);
+    assert.match(sql.at(-1)!, /anterior\.fundador_id = o\.fundador_id AND anterior\.id <> o\.id\s+AND anterior\.estado = 'CONFIRMADA'/);
 });

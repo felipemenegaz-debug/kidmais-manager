@@ -6,6 +6,7 @@ import { condicoesComerciais, planosComerciais, planoComercialValido, valorComer
 import type { Ciclo } from './configuracao.ts';
 import { ambienteAsaas, type AssinaturaProvedor, type CobrancaProvedor } from './asaas.ts';
 import { pagamentoDaOferta } from './pagamento-oferta.ts';
+import { sqlRecontratada } from './recontratacao-fundador.ts';
 import { campanhaFundadorLigada, faseCampanha, lerCampanhaAtivada, ocupacaoPosJanela, prazoAnunciado, schemaCampanhaInstalado,
     type CampanhaFundador, type ResumoCampanha } from './campanha.ts';
 import { PAGAMENTO_TARDIO } from './textos-fundador.ts';
@@ -193,6 +194,11 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
     const elegivel = Boolean(linha && linha.plano === 'UNICO' && (!linha.provedor_assinatura_id || pendente));
     const habilitado = novosPlanosLigados(env) && !isenta && elegivel;
     const campanha = habilitado ? await situacaoFundador(tx, empresaId, false, env) : null;
+    // Recontratação depois de interrupção (recontratacao-fundador.ts): a concessão retomada já teve contratação confirmada,
+    // então a síntese não promete os 20% do 13º mês em diante.
+    const concessao = pendente ? pendente.fundador_id : campanha?.elegivel ? campanha.id : null;
+    const fundadorRecontratacao = concessao ? (await tx.query<{ r: boolean }>(`SELECT EXISTS (SELECT 1 FROM assinatura_contratacoes
+        WHERE empresa_id = $1::uuid AND fundador_id = $2::uuid AND estado = 'CONFIRMADA') AS r`, [empresaId, concessao])).rows[0]?.r === true : false;
     return {
         // Oferta já aceita e persistida (D1) continua retomável mesmo com a campanha bloqueada, como em prepararOferta, que a
         // devolve antes de olhar a campanha (a vencida é recusada lá). Sem oferta pendente, o bloqueio fecha a venda.
@@ -201,6 +207,7 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
         // disponibilidade atual para uma oferta nova — uma oferta regular não passa a anunciar Fundador se uma vaga for liberada.
         aguardandoVaga: pendente ? false : campanha?.aguardando ?? false,
         fundador: pendente ? pendente.fundador_id !== null : campanha?.elegivel ?? false,
+        fundadorRecontratacao,
         // Indicativo: o checkout recalcula sob trava e pede nova confirmação se a fase ou as vagas mudarem.
         campanha: campanha ? campanha.resumo : null,
         bloqueio: campanha?.bloqueio && !pendente ? { codigo: campanha.bloqueio.codigo, mensagem: campanha.bloqueio.mensagem } : null,
@@ -299,7 +306,10 @@ export async function confirmarOfertaPaga(tx: DbExecutor, empresaId: string, ass
         throw erroAcesso('FUNDADOR_DIVERGENTE', 'Benefício comercial requer reconciliação.', 409);
     // A assinatura da empresa está travada pelo chamador; vaga vem antes do contrato.
     await tx.query('SELECT id FROM assinatura_contratacoes WHERE empresa_id = $1::uuid AND id = $2::uuid FOR UPDATE', [empresaId, oferta.id]);
-    const pagamento = pagamentoDaOferta(oferta, assinatura, pagamentos, clienteId, beneficio?.beneficio_fim ?? null);
+    // Recontratação depois de interrupção (recontratacao-fundador.ts): depois dos 12 meses espera o valor cheio.
+    const recontratada = oferta.fundador_id ? (await tx.query<{ r: boolean }>(`SELECT ${sqlRecontratada('c')} AS r
+        FROM assinatura_contratacoes c WHERE c.id = $1::uuid AND c.empresa_id = $2::uuid`, [oferta.id, empresaId])).rows[0]?.r === true : false;
+    const pagamento = pagamentoDaOferta(oferta, assinatura, pagamentos, clienteId, beneficio?.beneficio_fim ?? null, recontratada);
     if (!pagamento) throw erroAcesso('PAGAMENTO_OFERTA_DIVERGENTE', 'O pagamento não corresponde à oferta contratada.', 409);
     // D3: pagamento depois da validade não confirma sozinho: fica para reconciliação, sem liberar a vaga, sem reprecificar
     // e sem cobrança complementar automática. Vale a data MAIS ANTIGA informada pelo provedor (`clientPaymentDate` do

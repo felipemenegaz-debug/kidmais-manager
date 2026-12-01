@@ -185,6 +185,16 @@ test('renovação mensal após 12 meses do Fundador exige 20% de desconto (01/12
     assert.ok(pagamentoDaOferta(oferta, sub, [{ ...pago, dueDate: '2027-09-09', paymentDate: '2027-10-10' }], 'cus_1', fim));
 });
 
+test('recontratação depois de interrupção (01/12/2026): depois dos 12 meses espera o cheio, nunca os 20%', () => {
+    const fim = '2027-10-09T12:00:00.000Z';
+    const depois = { ...pago, dueDate: '2027-10-09' };
+    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim, true));
+    assert.equal(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim, true), null);
+    assert.ok(pagamentoDaOferta(oferta, sub, [pago], 'cus_1', fim, true), 'antes do fim, os 40% seguem valendo');
+    const semFundador: Oferta = { ...oferta, fundador_id: null, valor_final_centavos: 19700 };
+    assert.ok(pagamentoDaOferta(semFundador, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim, true), 'sem Fundador o sinal não muda nada');
+});
+
 test('segundo pagamento anual do Fundador é o de continuidade (20%) mesmo se primeiro pagamento foi confirmado atrasado', () => {
     const anual: Oferta = { ...oferta, ciclo: 'ANUAL', estado: 'CONFIRMADA', pagamento_confirmacao_id: pago.id, valor_final_centavos: 118200, valor_regular_centavos: 197000 };
     const a = { ...sub, cycle: 'YEARLY' };
