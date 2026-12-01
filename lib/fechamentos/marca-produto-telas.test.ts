@@ -14,11 +14,9 @@ const SEM_MARCA = [
   "app/cadastro/page.tsx", "app/cadastro/confirmar/page.tsx", "app/cadastro/empresa/page.tsx", "app/admin/ajuda/page.tsx", "app/admin/ajuda/[artigo]/page.tsx",
   "components/admin/Assinatura.tsx", "components/admin/AssinaturaAcoes.tsx", "components/admin/AvisoComercial.tsx", "components/admin/importacao/ImportacaoReal.tsx",
   "components/festas/FestaAcessos.tsx", "components/marketing/site/SitePublicoPagina.tsx", "components/clientes/ClienteForm.tsx", "components/clientes/ClienteProfile.tsx",
-  "lib/assinatura/avisos-mensagens.ts", "lib/assinatura/arrependimento.ts", "lib/assinatura/devolucao-registro.ts", "lib/cadastro/publico.ts", "lib/suporte/codigo.ts",
+  "lib/acessos/email.ts", "lib/assinatura/avisos-mensagens.ts", "lib/assinatura/arrependimento.ts", "lib/assinatura/devolucao-registro.ts", "lib/cadastro/publico.ts", "lib/suporte/codigo.ts",
 ];
 
-// lib/acessos/email.ts fica fora por ora (decisão de Felipe, 08/11/2026): o executor da prova de e-mail em produção (V6)
-// fixa o hash desse arquivo. A troca para iA.Fest nos e-mails de convite e redefinição entra depois, com a revalidação do V6.
 for (const arquivo of SEM_MARCA) {
   test(`sem Kidmais nos textos: ${arquivo}`, () => assert.doesNotMatch(semComentarios(ler(arquivo)), /Kidmais Manager|KidmaisBrand|(?:equipe|pela|com a|da) Kidmais/));
 }
