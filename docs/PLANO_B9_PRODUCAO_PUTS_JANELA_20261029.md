@@ -542,3 +542,7 @@ Relatório: `revisao-codigo-b9-production-20261029-astra-r2/RELATORIO.md`. F1 e 
 ### 8.3 Conferência da rodada 3: APROVADO
 
 Relatório: `revisao-codigo-b9-production-20261029-astra-r3/RELATORIO.md`. R2-F1 encerrada; nenhuma regressão nova no escopo conferido; 35/35 hashes do manifesto r3 conferidos; evidências (CLI/stdout, vínculos no CSV, mutante, PG 12/12, CI 32/32) verificadas por leitura. Código LOCAL aprovado, sem commit. Próximos passos, cada um com autorização própria: commit/PR para staging; aplicador e blocos Shell da 109; conferência dos retratos contra os catálogos reais; reconfirmar 109 livre; cutover código → 109.
+
+### 8.4 PR para staging
+
+Autorizada por Felipe em 29/10. Commit 50229183, merge do staging 62b125e7 (head 2a11dad1), PR #271 → staging. Após a integração: CI local 34/34 e PG descartável 12/12. Sem merge, sem deploy, 109 não aplicada.
