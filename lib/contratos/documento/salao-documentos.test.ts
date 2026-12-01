@@ -39,6 +39,13 @@ const ANTES_OFICIAL: Record<string, string> = {
 };
 // V3 (com ou sem salão) nas versões 1–4: igual ao V1, nada do salão entra.
 for (const v of [1, 2, 3, 4]) ANTES_OFICIAL[`V3_SEM_SALAO.v${v}`] = ANTES_OFICIAL[`V3_COM_SALAO.v${v}`] = ANTES_OFICIAL[`V1.v${v}`];
+// V5 (gerados com staging 5a3ba519, antes da V6): a V6 não pode mudar nem um byte da V5.
+Object.assign(ANTES_OFICIAL, {
+  "V1.v5": "15ab0599e36c5e30e7f6c6eae998bf4a4e04c2bb3d442e5ecbd22cd8f252813c 23fac4c52a643957d4b9121fbf7f9fe57d70b600d0bfb90ba5bff23537a8b046",
+  "V2.v5": "ec26b026b53100b461c880b849e6c1528f2b6d3dc753c479430d6796a0267265 ed75028a34f46bc6973aa09246134edde32c7f1e715a3fd7c1802e91018b882d",
+  "V3_SEM_SALAO.v5": "15ab0599e36c5e30e7f6c6eae998bf4a4e04c2bb3d442e5ecbd22cd8f252813c 23fac4c52a643957d4b9121fbf7f9fe57d70b600d0bfb90ba5bff23537a8b046",
+  "V3_COM_SALAO.v5": "8f5403a8793a6b0284c3bdea5a8a2bb86b1e70f69b8a4a65b137a4cad054afc9 5721c5e30ac0fa77ff1668d3b0438dbc89e24b3ee56735e9d3af246de0134c65",
+});
 
 const ANTES_RESUMO: Record<string, string> = {
   V1: "f3a3480d07aafcf54101f0e90a16b7fcdda2e945b737f2503adf254ebc8e8e64 e34a420043447f7639b6d23e655b37ba54a47514c6546b10fa0dc03381922424",
@@ -54,15 +61,15 @@ const oficial = (snapshot: ContratoSnapshot, templateVersao?: ContratoOficialTem
 const impressao = (d: ReturnType<typeof oficial>) => `${sha(JSON.stringify(d))} ${hashPdfContratoOficial(gerarPdfContratoOficial(d))}`;
 const semVersao = (d: ReturnType<typeof oficial>) => ({ ...d, modeloCodigo: d.modeloCodigo.replace(/_V\d$/, ""), templateVersao: 0 });
 
-test("modelo oficial V1–V4: idêntico ao de antes (V1, V2 e V3 com/sem salão)", () => {
+test("modelo oficial V1–V5: idêntico ao de antes (V1, V2 e V3 com/sem salão)", () => {
   for (const [nome, snapshot] of Object.entries(SNAPS)) {
-    for (const v of [1, 2, 3, 4] as const) assert.equal(impressao(oficial(snapshot, v)), ANTES_OFICIAL[`${nome}.v${v}`], `${nome} na V${v}`);
+    for (const v of [1, 2, 3, 4, 5] as const) assert.equal(impressao(oficial(snapshot, v)), ANTES_OFICIAL[`${nome}.v${v}`], `${nome} na V${v}`);
   }
 });
 
-test("modelo oficial V5: padrão para documento novo; sem salão o texto é o da V4; com salão, nomeado uma vez na Cláusula 1", () => {
+test("modelo oficial V5: sem salão o texto é o da V4; com salão, nomeado uma vez na Cláusula 1", () => {
   for (const snapshot of [SNAP_V1, SNAP_V2, SNAP_V3_SEM_SALAO]) {
-    const v5 = oficial(snapshot);
+    const v5 = oficial(snapshot, 5);
     assert.equal(v5.templateVersao, 5);
     assert.equal(v5.modeloCodigo, "FESTA_COMPLETA_V5");
     assert.deepEqual(semVersao(v5), semVersao(oficial(snapshot, 4)));
