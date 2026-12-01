@@ -71,6 +71,24 @@ function textoComDestaques(value: string, y: number, offset: number, ranges: Arr
   return command + 'ET\n';
 }
 
+/**
+ * Layout compacto (V6): a linha da cláusula começa com "Cláusula Nª" em negrito e na cor da cláusula, e segue o
+ * texto na mesma linha. `rotulo` = quantos caracteres do início da linha são o rótulo (0 nas linhas seguintes).
+ */
+function linhaClausulaCompacta(value: string, y: number, offset: number, ranges: Array<[number, number]>, rotulo: number, corRotulo: string) {
+  let command = `BT 1 0 0 1 ${MARGIN_X} ${y.toFixed(2)} Tm `;
+  const tipo = (i: number) => (i < rotulo ? 2 : ranges.some(([a, b]) => offset + i >= a && offset + i < b) ? 1 : 0);
+  let start = 0;
+  for (let i = 1; i <= value.length; i += 1) {
+    if (i === value.length || tipo(i) !== tipo(start)) {
+      const t = tipo(start);
+      command += `${t === 2 ? corRotulo : COLORS.text} rg /${t === 0 ? 'F1' : 'F2'} 9.00 Tf (${escaparLiteralPdf(value.slice(start, i))}) Tj `;
+      start = i;
+    }
+  }
+  return command + 'ET\n';
+}
+
 function texto(
   value: string,
   x: number,
@@ -176,12 +194,12 @@ function rodape(pageNumber: number, totalPages: number, documento: ContratoOfici
   return command;
 }
 
-function renderTitle(state: PageState, documento: ContratoOficialRenderizado) {
+function renderTitle(state: PageState, documento: ContratoOficialRenderizado, compacto = false) {
   let { command, y } = state;
-  command += texto(documento.titulo, MARGIN_X, y, 18.5, "F2", COLORS.navy);
-  y -= 24;
-  command += texto(documento.subtitulo, MARGIN_X, y, 11.2, "F2", COLORS.purple);
-  y -= 19;
+  command += texto(documento.titulo, MARGIN_X, y, compacto ? 16 : 18.5, "F2", COLORS.navy);
+  y -= compacto ? 19 : 24;
+  command += texto(documento.subtitulo, MARGIN_X, y, compacto ? 10.4 : 11.2, "F2", COLORS.purple);
+  y -= compacto ? 15 : 19;
   if (documento.avisoHomologacao) {
     const lines = wrap(documento.avisoHomologacao, charsPerLine(CONTENT_WIDTH - 28, 8.1));
     const height = 25 + lines.length * 10.3;
@@ -198,13 +216,13 @@ function renderTitle(state: PageState, documento: ContratoOficialRenderizado) {
   return { command, y };
 }
 
-function sectionTitle(state: PageState, title: string) {
+function sectionTitle(state: PageState, title: string, compacto = false) {
   let { command, y } = state;
-  const height = 27;
+  const height = compacto ? 19 : 27;
   command += rect(MARGIN_X, y, CONTENT_WIDTH, height, { fill: COLORS.soft });
   command += `q ${COLORS.blue} rg ${MARGIN_X} ${(y - height).toFixed(2)} 4 ${height.toFixed(2)} re f Q\n`;
-  command += texto(title, MARGIN_X + 13, y - 17, 9.4, "F2", COLORS.navy);
-  y -= height + 9;
+  command += texto(title, MARGIN_X + 13, y - (compacto ? 13 : 17), compacto ? 8.8 : 9.4, "F2", COLORS.navy);
+  y -= height + (compacto ? 11 : 9);
   return { command, y };
 }
 
@@ -319,6 +337,105 @@ function buildBodies(documento: ContratoOficialRenderizado) {
   return pages;
 }
 
+const TOP_Y_COMPACTO = 742;
+const BOTTOM_Y_COMPACTO = 66;
+const LEADING_COMPACTO = 11.2;
+
+/**
+ * V6 (layout compacto): mesmo conteúdo e mesma ordem das seções, com menos espaço vertical, para o contrato da Kidmais
+ * caber em 2 páginas. Caminho separado de `buildBodies`, que fica intocado (bytes das versões 1 a 5 e dos modelos das
+ * empresas).
+ */
+function buildBodiesCompacto(documento: ContratoOficialRenderizado) {
+  const pages: string[] = [];
+  let state: PageState = { command: "", y: TOP_Y_COMPACTO };
+
+  const pushPage = () => {
+    pages.push(state.command);
+    state = { command: "", y: TOP_Y_COMPACTO };
+  };
+  const ensure = (height: number) => {
+    if (state.y - height < BOTTOM_Y_COMPACTO && state.command.trim()) pushPage();
+  };
+  const paragraph = (value: string, options: Parameters<typeof appendWrappedLines>[2] = {}) => {
+    const opcoes = { size: 8.9, leading: LEADING_COMPACTO, after: 3, ...options };
+    const linhas = wrap(value, charsPerLine(CONTENT_WIDTH - (opcoes.indent ?? 0), opcoes.size));
+    ensure(Math.min(linhas.length * opcoes.leading + opcoes.after, 90));
+    state = appendWrappedLines(state, value, opcoes);
+  };
+
+  state = renderTitle(state, documento, true);
+
+  ensure(80);
+  state = sectionTitle(state, "IDENTIFICAÇÃO DAS PARTES", true);
+  for (const item of documento.contratada) paragraph(item);
+  state.y -= 2;
+  for (const item of documento.contratante) paragraph(item);
+  state.y -= 2;
+  for (const item of documento.preambulo) paragraph(item, { font: "F2", size: 8.9, after: 8 });
+
+  ensure(40);
+  state = sectionTitle(state, "CLÁUSULAS CONTRATUAIS", true);
+
+  for (const c of documento.clausulas) {
+    const rotulo = normalizarTextoPdf(`Cláusula ${c.numero}ª.`);
+    const corpo = normalizarTextoPdf(c.texto).split(/\s+/).filter(Boolean).join(' ');
+    const normalized = `${rotulo} ${corpo}`;
+    const wrapped = wrap(normalized, charsPerLine(CONTENT_WIDTH, 9.0));
+    const ranges: Array<[number, number]> = (c.destaques ?? []).flatMap(value => {
+      const needle = normalizarTextoPdf(value).replace(/\s+/g, ' ');
+      const start = normalized.indexOf(needle, rotulo.length + 1);
+      return start < 0 ? [] : [[start, start + needle.length] as [number, number]];
+    });
+    // Cláusula curta não se divide entre páginas; a longa começa se couberem ao menos 3 linhas.
+    ensure(Math.min(wrapped.length, wrapped.length <= 4 ? wrapped.length : 3) * LEADING_COMPACTO);
+    const cor = c.numero % 2 === 0 ? COLORS.purple : COLORS.blue;
+    let offset = 0;
+    wrapped.forEach((l, i) => {
+      if (state.y < BOTTOM_Y_COMPACTO + 4) pushPage();
+      state.command += linhaClausulaCompacta(l, state.y, offset, ranges, i === 0 ? rotulo.length : 0, cor);
+      offset += l.length;
+      if (normalized[offset] === ' ') offset += 1;
+      state.y -= LEADING_COMPACTO;
+    });
+    state.y -= 4;
+  }
+
+  const observacoes = documento.observacoes.filter((item) => item.trim());
+  if (observacoes.length) {
+    ensure(50);
+    state.y -= 4;
+    state = sectionTitle(state, "OBSERVAÇÕES DA CONTRATAÇÃO", true);
+    for (const item of observacoes) paragraph(item);
+  }
+
+  ensure(70);
+  state.y -= 4;
+  state = sectionTitle(state, "INTEGRIDADE E ACEITE ELETRÔNICO", true);
+  for (const item of documento.integridade) {
+    if (item.includes("SHA-256")) {
+      const hash = /([0-9a-f]{64})/i.exec(item)?.[1] ?? item;
+      ensure(14);
+      state.command += texto("SHA-256 do snapshot contratual:", MARGIN_X, state.y, 7.6, "F2", COLORS.muted);
+      state.command += texto(hash, MARGIN_X + 122, state.y, 7.2, "F3", COLORS.navy);
+      state.y -= 14;
+    } else {
+      paragraph(item, { size: 8.6, leading: 10.8 });
+    }
+  }
+
+  ensure(80);
+  state.y -= 4;
+  state = sectionTitle(state, "FORMALIZAÇÃO", true);
+  documento.assinatura.forEach((item, index) => {
+    if (index === 0) paragraph(item, { font: "F2", size: 9.0, after: 8 });
+    else paragraph(item, { after: 5 });
+  });
+
+  pages.push(state.command);
+  return pages;
+}
+
 function latin1(value: string) {
   return Buffer.from(value, "latin1");
 }
@@ -328,7 +445,7 @@ function latin1(value: string) {
  * regenerado e conferido com o hash da versão assinada: esse caminho precisa continuar idêntico, byte a byte.
  */
 export function gerarPdfContratoOficial(documento: ContratoOficialRenderizado, opcoes: { logo?: boolean } = {}): Buffer {
-  const bodies = buildBodies(documento);
+  const bodies = documento.layout === "compacto" ? buildBodiesCompacto(documento) : buildBodies(documento);
   const logo = opcoes.logo === false ? null : carregarLogo();
   const neutra = marcaNeutra(documento, opcoes.logo !== false);
   const regularId = 3;

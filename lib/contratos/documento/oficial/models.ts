@@ -1,9 +1,12 @@
 import type { ContratoSnapshot } from "../../repositories/index.ts";
 
-/** S-E (plano S-E/S-D rev. 4.1): V5 = V4 + salão fixado (snapshot V3); sem salão, texto igual ao da V4. */
-export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 5 as const;
+/**
+ * S-E (plano S-E/S-D rev. 4.1): V5 = V4 + salão fixado (snapshot V3); sem salão, texto igual ao da V4.
+ * V6 (01/12/2026): V5 + adicionais na Cláusula 2, sem testemunhas, sem o tema repetido e com o layout compacto.
+ */
+export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 6 as const;
 
-export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5;
+export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type ContratoOficialClausula = {
   numero: number;
@@ -12,7 +15,7 @@ export type ContratoOficialClausula = {
 };
 
 export type ContratoOficialRenderizado = {
-  /** Modelos oficiais Kidmais: 1 a 5. Modelo da empresa (072): a versão do modelo publicado. */
+  /** Modelos oficiais Kidmais: 1 a 6. Modelo da empresa (072): a versão do modelo publicado. */
   templateVersao: number;
   modeloCodigo: string;
   pacoteCodigo: string;
@@ -30,6 +33,11 @@ export type ContratoOficialRenderizado = {
   assinatura: string[];
   /** Só no modelo da empresa: decide o nome do cabeçalho. O modelo oficial da Kidmais não usa este campo. */
   marca?: { kidmais: boolean; nome: string | null };
+  /**
+   * Só a partir da V6 oficial: diagramação compacta (título da cláusula na mesma linha, espaços menores). Ausente, o
+   * PDF sai byte a byte como antes, o que mantém conferíveis os contratos já assinados nas versões 1 a 5.
+   */
+  layout?: "compacto";
 };
 
 export type GerarContratoOficialInput = {

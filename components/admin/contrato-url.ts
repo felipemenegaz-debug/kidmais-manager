@@ -61,7 +61,7 @@ export function urlDaSelecao(pathname: string, atual: Pick<URLSearchParams, 'toS
  * `filtro` também marca a lista em uso: com busca ativa ele é gravado mesmo no padrão (`filtro=proximas`), e a URL sem
  * ele (item "Contratos" do menu) abre a lista limpa. `busca=` de links antigos é ignorado na leitura e nunca regravado.
  */
-export const ABAS_LISTA = ['proximas', 'aguardando', 'alteracao', 'todas', 'canceladas', 'importados'] as const;
+export const ABAS_LISTA = ['proximas', 'para-gerar', 'aguardando', 'alteracao', 'todas', 'canceladas', 'importados'] as const;
 export type AbaLista = typeof ABAS_LISTA[number];
 export function listaDaUrl(params: Pick<URLSearchParams, 'get'>): { aba: AbaLista; emUso: boolean } {
   const filtro = params.get('filtro');
