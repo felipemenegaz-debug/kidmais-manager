@@ -18,8 +18,13 @@ export function useSinaisAguardando(recarga?: unknown): SinalAguardando[] {
       try {
         const resposta = await adminFetch('/api/admin/pre-reserva/sinais-aguardando');
         const json = await resposta.json();
-        if (vivo && resposta.ok && json.ok && Array.isArray(json.data)) setLista(json.data as SinalAguardando[]);
-      } catch { /* selo é só um atalho: sem resposta, nada aparece */ }
+        if (!vivo) return;
+        // Falha depois de uma carga boa (403, 503) não pode deixar como pendente um sinal que talvez já foi conferido.
+        setLista(resposta.ok && json.ok && Array.isArray(json.data) ? json.data as SinalAguardando[] : []);
+      } catch {
+        // Selo é só um atalho: sem resposta, nada aparece (nem o da carga anterior).
+        if (vivo) setLista([]);
+      }
     })();
     return () => { vivo = false; };
   }, [recarga]);

@@ -1,7 +1,6 @@
 // Comprovante do sinal (plano r3.1, 145), sem banco: teto do corpo, formulário com três campos, tipo pelos primeiros
 // bytes, cabeçalhos do download, rota da família (chave desligada e ordem sessão → corpo) e o que o diff não pode tocar.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import * as cripto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -204,14 +203,18 @@ test('só comprovante.ts escreve nos comprovantes; a 145 não muda confirmação
   const intocados = ['lib/pre-reserva/confirmacao.ts', 'lib/pre-reserva/devolucao.ts', 'lib/pre-reserva/destinacao.ts',
     'app/api/meu-pedido/[pedidoId]/pix/route.ts'];
   for (const f of intocados) assert.doesNotMatch(fs.readFileSync(path.join(RAIZ, f), 'utf8'), /comprovante/i, f);
-  // Além da palavra, o conteúdo: os quatro arquivos são idênticos aos da base revisada (staging e6e58c4a).
-  // Num clone raso sem a base, o git não acha o commit e a comparação fica sem efeito; a busca acima continua valendo.
-  const BASE = process.env.KIDMAIS_BASE_COMPROVANTE ?? 'e6e58c4a1109254e5da2e830e9f352d278231588';
-  let baseDisponivel = true;
-  try { execFileSync('git', ['cat-file', '-e', BASE + '^{commit}'], { cwd: RAIZ, stdio: 'ignore' }); } catch { baseDisponivel = false; }
-  if (baseDisponivel) {
-    const mudou = execFileSync('git', ['diff', '--ignore-cr-at-eol', '--name-only', BASE, '--', ...intocados], { cwd: RAIZ, encoding: 'utf8' }).trim();
-    assert.equal(mudou, '', 'arquivos protegidos mudaram desde a base');
+  // Além da palavra, o conteúdo: sha256 (fim de linha LF) de cada arquivo na base revisada, staging e6e58c4a. Não depende
+  // do histórico do git, então vale igual num clone raso (CI). Se a base mudar de propósito, o hash novo passa por revisão.
+  const base: Record<string, string> = {
+    'lib/pre-reserva/confirmacao.ts': 'c32f8f0abee75428ec2afb0118827c7536bda917167107c23f8abb56033b0466',
+    'lib/pre-reserva/devolucao.ts': '246748dd8eb0900d260398175ad6628ca7fd7e5e6d8815f26a0c5fe6e42ef2e4',
+    'lib/pre-reserva/destinacao.ts': '609ae635a4ea4fdec3b346b731bc95c55b10818adf972c1b7b9b9578bedbdc5b',
+    'app/api/meu-pedido/[pedidoId]/pix/route.ts': '9ff2579101e1a6f7e65240f3b295497844c3f1a63c48193194e0ff0e4c991929',
+  };
+  assert.deepEqual(Object.keys(base), intocados);
+  for (const f of intocados) {
+    const lf = fs.readFileSync(path.join(RAIZ, f), 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(cripto.createHash('sha256').update(lf).digest('hex'), base[f], 'arquivo protegido mudou desde a base: ' + f);
   }
   const novo = fs.readFileSync(path.join(RAIZ, 'lib/pre-reserva/comprovante.ts'), 'utf8');
   assert.doesNotMatch(novo, /from '\.\/(confirmacao|devolucao|destinacao)\.ts'/);
