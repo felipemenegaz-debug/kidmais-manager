@@ -10,10 +10,16 @@ import * as unidadesMotivo from '../../lib/assinatura/unidades-motivo.ts';
  * referência assinatura-1dca63c6.referencia.json foi gerada renderizando, com este mesmo harness, o componente de
  * `git show 1dca63c6:components/admin/Assinatura.tsx` (cópia temporária, já apagada). Filhos null/undefined/booleanos
  * não aparecem na tela (o React não os desenha) e saem da comparação.
+ * Forma canônica (01/12/2026): o elemento React muda de forma conforme NODE_ENV (desenvolvimento tem `_owner`/`_store`;
+ * produção tem `ref` e não tem os dois). O build do Render roda os testes com NODE_ENV=production e este teste falhou lá.
+ * Todo objeto com `type` e `props` vira só `{ type, key, props }` (key nula quando ausente), nos dois lados da comparação.
  * Ficha da plataforma: CartaoUnidades nos três casos (indisponível, sem liberação, liberada acima do plano).
  */
 const serial = (arvore: unknown) => JSON.stringify(arvore, (k, v) => typeof v === 'function' ? `fn:${v.name}`
-    : k === 'children' && Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined && typeof x !== 'boolean') : v);
+    : k === 'children' && Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined && typeof x !== 'boolean')
+    : v !== null && typeof v === 'object' && !Array.isArray(v) && 'type' in v && 'props' in v
+        ? { type: (v as { type: unknown }).type, key: (v as { key?: unknown }).key ?? null, props: (v as { props: unknown }).props }
+    : v);
 const REFERENCIA_1DCA63C6 = JSON.parse(readFileSync('components/admin/assinatura-1dca63c6.referencia.json', 'utf8')) as Record<'gestao' | 'equipe', unknown>;
 
 function dadosBase(gestao: boolean) {
@@ -40,7 +46,7 @@ async function telaAssinatura(dados: Record<string, unknown>) {
 
 test('Meu plano: sem unidades, unidades null (sem 138, tabela vazia, indisponível) → igual à base 1dca63c6, Gestão e Equipe', async () => {
     for (const [perfil, gestao] of [['gestao', true], ['equipe', false]] as const) {
-        const base = JSON.stringify(REFERENCIA_1DCA63C6[perfil]);
+        const base = serial(REFERENCIA_1DCA63C6[perfil]);
         assert.equal(serial(await telaAssinatura(dadosBase(gestao))), base, `${perfil}: sem a chave unidades`);
         assert.equal(serial(await telaAssinatura({ ...dadosBase(gestao), unidades: null })), base, `${perfil}: unidades null`);
         assert.doesNotMatch(base, /data-unidades/);
