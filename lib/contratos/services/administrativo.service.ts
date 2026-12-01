@@ -32,6 +32,7 @@ import { travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { perdaSchema } from '../../oportunidades/modelo';
 import { encerrarGarantia } from '../../pre-reserva/destinacao.ts';
 import { gravarPerda } from '../../oportunidades/perda';
+import { MENSAGEM_CHAVE_JA_USADA, chaveDeAssinaturaJaUsada, repeticaoDaAssinatura } from '../assinatura-repeticao';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 export const acaoContratoSchema = z.discriminatedUnion('acao', [
     edicaoFestaSchema,
@@ -375,6 +376,9 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
                 [tenant.membershipId, tenant.empresaComprovada]);
             if (!podeAssinar.rows.length)
                 throw authError('Esta conta não tem permissão para assinar contratos por esta empresa.', 403);
+            // Antes da repetição: toda chamada de "assinar" exige senha recente, inclusive a que só devolve a assinatura existente.
+            if (Date.now() - new Date(s.autenticado_em).getTime() > 300000)
+                throw authError('Confirme sua senha novamente antes de assinar.', 403);
             const previous = (await tx.query<{
                 id: string;
                 documento_id: string;
@@ -382,12 +386,11 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
                 chave_idempotencia: string;
             }>('SELECT * FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND parte=$2', [v.id, 'KIDMAIS'])).rows[0];
             if (previous) {
-                if (previous.usuario_id !== s.usuario_id || previous.documento_id !== input.documentoId || previous.chave_idempotencia !== input.chaveIdempotencia)
+                // Mesma pessoa e mesmo documento = repetição (duplo clique, nova tentativa, página recarregada com outra chave).
+                if (repeticaoDaAssinatura(previous, { usuarioId: s.usuario_id, documentoId: input.documentoId }) === 'CONFLITO')
                     conflito('Versão já assinada por outra operação.');
                 return { assinaturaId: previous.id, reutilizado: true };
             }
-            if (Date.now() - new Date(s.autenticado_em).getTime() > 300000)
-                throw authError('Confirme sua senha novamente antes de assinar.', 403);
             if (e.estado !== 'EM_ELABORACAO' || e.documento_revisado_id !== input.documentoId || e.revisao_comercial_aprovada !== e.revisao)
                 conflito('Revise e aprove o documento exato antes de assinar.');
             const d = await lerDocumento(input.documentoId, tx);
@@ -400,8 +403,14 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             const marcaAssinatura = await marcaDaEmpresa(tx, empresaAutorizada);
             const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: s.usuario_id, pdf: comprovantePdf({ versao: v, parte: 'KIDMAIS', identidade: identity, instante, pdfHash: d.pdf_hash, metodo: marcaAssinatura.kidmais ? 'Sessão reautenticada — Kidmais Manager' : 'Sessão reautenticada — iA.Fest', marca: marcaAssinatura }) });
             const id = randomUUID();
-            await tx.query(`INSERT INTO contrato_assinaturas(id,contrato_versao_id,parte,documento_id,usuario_id,sessao_id,autenticacao_metodo,autenticado_em,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
+            try {
+                await tx.query(`INSERT INTO contrato_assinaturas(id,contrato_versao_id,parte,documento_id,usuario_id,sessao_id,autenticacao_metodo,autenticado_em,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
     VALUES($1,$2,'KIDMAIS',$3,$4,$5,'SENHA',$6,$7,$8,$9,'SESSAO_REAUTENTICADA','INTERNAL',$10,$11,$12,$13,$14,$15)`, [id, v.id, d.id, s.usuario_id, s.id, s.autenticado_em, identity, v.snapshotHash, d.pdf_hash, instante, context.ip, context.userAgent, context.requestId, input.chaveIdempotencia, proof.id]);
+            } catch (erro) {
+                // Chave já gasta em outra versão: a transação é desfeita e a pessoa recebe 409 com orientação, não erro interno.
+                if (chaveDeAssinaturaJaUsada(erro)) conflito(MENSAGEM_CHAVE_JA_USADA);
+                throw erro;
+            }
             await tx.query("UPDATE contrato_edicoes SET estado='ASSINADA_KIDMAIS',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
             if(preparacao)await congelarPreparacao(tx,preparacao,v,d.id,rc);
             await evento(tx, v, s, 'CONTRATO_ASSINADO_KIDMAIS', { assinaturaId: id, documentoId: d.id });

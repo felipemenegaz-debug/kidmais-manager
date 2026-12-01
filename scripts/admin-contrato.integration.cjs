@@ -171,6 +171,18 @@ async function main() {
     const signed = await Promise.all([operarContrato(vid, sign, b.token, ctx), operarContrato(vid, sign, b.token, ctx)]);
     assert.equal(signed[0].assinaturaId, signed[1].assinaturaId);
     ok('assinatura concorrente e idempotente');
+    // Página recarregada: outra chave, mesma pessoa e mesmo documento → a assinatura existente, sem linha nova.
+    const outraChave = await operarContrato(vid, { ...sign, chaveIdempotencia: crypto.randomUUID() }, b.token, ctx);
+    assert.equal(outraChave.assinaturaId, signed[0].assinaturaId);
+    assert.equal(outraChave.reutilizado, true);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM contrato_assinaturas WHERE contrato_versao_id=$1', [vid])).rows[0].n, 1);
+    ok('repetição com chave nova devolve a mesma assinatura');
+    // Astra r1 P2: a repetição também exige senha recente.
+    s = await consultarSessao(b.token);
+    await c.query("UPDATE sessoes_administrativas SET autenticado_em=now()-interval '6 minutes' WHERE id=$1", [s.id]);
+    await assert.rejects(operarContrato(vid, sign, b.token, ctx), e => e.httpStatus === 403);
+    await b.call('POST', { acao: 'reautenticar', senha: password });
+    ok('repetição com senha antiga é recusada');
     const proofBefore = (await c.query('SELECT to_jsonb(a)::text AS row FROM contrato_assinaturas a WHERE contrato_versao_id=$1', [vid])).rows;
     for (const statement of ["UPDATE contrato_assinaturas SET identidade_snapshot='{}' WHERE contrato_versao_id=$1", 'DELETE FROM contrato_assinaturas WHERE contrato_versao_id=$1', "UPDATE contrato_versoes SET snapshot_hash=repeat('0',64) WHERE id=$1"])
         await assert.rejects(c.query(statement, [vid]), e => e.code === '23514');
