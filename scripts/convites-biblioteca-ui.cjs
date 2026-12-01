@@ -45,10 +45,15 @@ const out = path.resolve('.local-convites-qa/biblioteca'); fs.mkdirSync(out, { r
       const page = await context.newPage(); page.on('pageerror', e => erros.push(e.message));
       const url = admin ? `${base}/admin/festas/${id(1)}/convite` : `${base}/convites/criar#${'a'.repeat(43)}`;
       await page.goto(url); await page.getByLabel('Nome do aniversariante', { exact: true }).waitFor();
+      if (admin) {
+        await page.getByRole('button', { name: 'Crie uma arte com IA', exact: true }).click();
+        assert(await page.getByRole('textbox', { name: 'Descreva a arte do convite' }).isVisible());
+        assert.equal(comandos.length, 0, 'Abrir IA não gera nem salva');
+      }
       await page.getByLabel('Nome do aniversariante', { exact: true }).fill('Rascunho preservado');
       await page.getByRole('button', { name: 'Bases neutras', exact: true }).click();
       assert.equal(await page.getByRole('button', { name: /^Planetas/ }).count(), 0);
-      assert.equal(await page.getByRole('button', { name: /Base neutra · vários temas/ }).count(), 5);
+      assert.equal(await page.getByRole('button', { name: /Base neutra · vários temas/ }).count(), 8);
       await page.getByRole('button', { name: 'Temas', exact: true }).click();
       assert.equal(await page.getByRole('button', { name: /^Planetas/ }).count(), 1);
       assert.equal(await page.getByRole('button', { name: /Base neutra · vários temas/ }).count(), 0);
@@ -59,7 +64,7 @@ const out = path.resolve('.local-convites-qa/biblioteca'); fs.mkdirSync(out, { r
       assert.equal(await page.getByRole('button', { name: /Base neutra · vários temas/ }).count(), 0);
       await page.getByRole('button', { name: 'Todos', exact: true }).click();
       await page.getByLabel('Nome do aniversariante', { exact: true }).fill('Lucas');
-      for (const [tema, nome] of [['planetas', 'Planetas'], ['arco', 'Arco clássico'], ['ondulada', 'Moldura ondulada'], ['aquarela', 'Aquarela suave'], ['degrade', 'Degradê delicado'], ['geometrica', 'Moldura geométrica']]) {
+      for (const [tema, nome] of [['planetas', 'Planetas'], ['arco', 'Arco clássico'], ['ondulada', 'Moldura ondulada'], ['aquarela', 'Aquarela suave'], ['degrade', 'Degradê delicado'], ['geometrica', 'Moldura geométrica'], ['botanica', 'Folhagem delicada'], ['confete', 'Confetes suaves'], ['estrelas', 'Céu de estrelas']]) {
         await page.getByRole('button', { name: new RegExp(`^${nome}`) }).click();
         const preview = page.getByRole('article', { name: 'Prévia do convite' });
         await preview.locator('svg').waitFor();
@@ -103,6 +108,30 @@ const out = path.resolve('.local-convites-qa/biblioteca'); fs.mkdirSync(out, { r
       await publicoFundo.getByRole('article').locator('svg image').waitFor();
       assert.equal(await publicoFundo.getByRole('article').locator('svg').getAttribute('viewBox'), '0 0 1080 1440');
       await publicoFundo.close();
+      await page.getByRole('button', { name: 'Imagem no topo', exact: true }).click();
+      assert.equal(await fundoPreview.locator('svg').getAttribute('viewBox'), '0 0 1080 1800');
+      await page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: 'Rascunho salvo' }).waitFor();
+      await page.reload(); await page.getByRole('button', { name: 'Imagem no topo', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Imagem no topo', exact: true }).getAttribute('aria-pressed'), 'true');
+      const topoDownload = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Baixar imagem', exact: true }).click();
+      const topoPng = path.join(out, 'topo-' + (admin ? 'buffet' : 'cliente') + '.png');
+      await (await topoDownload).saveAs(topoPng);
+      assert.equal((await sharp(topoPng).metadata()).height, 1800);
+      await page.getByRole('button', { name: 'Publicar convite', exact: true }).click();
+      await page.getByRole('status').filter({ hasText: 'Convite publicado' }).waitFor();
+      const publicoTopo = await context.newPage(); await publicoTopo.goto(base + dados.linkPublico);
+      await publicoTopo.getByRole('article').locator('svg image').waitFor();
+      assert.equal(await publicoTopo.getByRole('article').locator('svg').getAttribute('viewBox'), '0 0 1080 1800');
+      await publicoTopo.close();
+      await page.getByRole('button', { name: 'Imagem como fundo', exact: true }).click();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 1100 });
+        await page.screenshot({path:path.join(out, 'posicao-' + (admin ? 'buffet' : 'cliente') + '-' + width + '.png'),fullPage:true});
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
+      await page.setViewportSize({width:1440,height:1100});
       for (const [tema, nome] of [['foto_arco', 'Foto com arco'], ['foto_aquarela', 'Foto com aquarela'], ['foto_degrade', 'Foto com degradê']]) {
         await page.getByRole('button', { name: new RegExp(`^${nome}`) }).click();
         const preview = page.getByRole('article', { name: 'Prévia do convite' });
@@ -151,6 +180,6 @@ const out = path.resolve('.local-convites-qa/biblioteca'); fs.mkdirSync(out, { r
       assert.equal(dados.disponiveis, 0); assert.deepEqual(erros, []);
       await context.close();
     }
-    console.log('PASS biblioteca: buffet/cliente, nove modelos, filtros preservam edição, salvar/reabrir, foto no PNG e na publicação, remoção, textos longos, celular e RSVP; nenhum crédito consumido.');
+    console.log('PASS biblioteca: buffet/cliente, doze modelos, fundo/topo persistido e PNG, filtros preservam edição, salvar/reabrir, foto no PNG e na publicação, remoção, textos longos, celular e RSVP; nenhum crédito consumido.');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

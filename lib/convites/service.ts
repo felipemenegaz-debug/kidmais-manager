@@ -7,7 +7,7 @@ import { provarEstabelecimento } from '../saas/provar-estabelecimento';
 import { contrato } from '../festas/repository';
 import { lerEstadoComercial } from '../assinatura/estado';
 import { comandoSchema, conteudoSchema, ConviteError, disponiveis, exigir, inicioConteudo, respostaSchema, validarCredito, type Conteudo, type Cotas } from './domain';
-import { FalhaProvedorImagem, gerarImagem, iaConfigurada, normalizarImagem, MODELO } from './imagem';
+import { FalhaProvedorImagem, gerarImagem, iaConfigurada, normalizarImagem, modeloImagem } from './imagem';
 import { dadosFamiliaPublica, listarFamilias, operarFamilia, validarFamilia } from './familias';
 
 export type Acesso = { tipo: 'admin'; sessao: SessaoAdmin; festaId: string } | { tipo: 'cliente'; token: string };
@@ -235,7 +235,7 @@ async function gerar(a: Acesso, i: Extract<ReturnType<typeof comandoSchema.parse
     await tx.query(`INSERT INTO convite_consumos(empresa_id,mes,usado) VALUES($1,date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date,1)
       ON CONFLICT(empresa_id,mes) DO UPDATE SET usado=convite_consumos.usado+1`, [c.empresa_id]);
     await tx.query('UPDATE convites SET usado_festa=usado_festa+1,usado_cliente=usado_cliente+$2 WHERE id=$1', [c.id, a.tipo === 'cliente' ? 1 : 0]);
-    await tx.query('INSERT INTO convite_geracoes(id,convite_id,empresa_id,ator,payload_hash,modelo) VALUES($1,$2,$3,$4,$5,$6)', [i.chave, c.id, c.empresa_id, ator(a, c), payload, MODELO]);
+    await tx.query('INSERT INTO convite_geracoes(id,convite_id,empresa_id,ator,payload_hash,modelo) VALUES($1,$2,$3,$4,$5,$6)', [i.chave, c.id, c.empresa_id, ator(a, c), payload, modeloImagem()]);
     await evento(tx, c, a, 'IA_RESERVADA', { geracao: i.chave });
     return { repetida: false as const, c, refs };
   });

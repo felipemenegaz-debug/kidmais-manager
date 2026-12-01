@@ -14,8 +14,8 @@
 .dialogo p { font-size: 14px; line-height: 1.6; }
 .editor { width: 100%; min-width: 0; box-sizing: border-box; }
 .editor * { box-sizing: border-box; }
-.arteCompleta { position: relative; aspect-ratio: 3 / 4; }
-.arteCompleta img { display: block; width: 100%; height: 100%; position: absolute; inset: 0; }
+.arteCompleta { position: relative; }
+.arteCompleta img { display: block; width: 100%; height: auto; }
 .capa:has(img) { height: auto; aspect-ratio: 2 / 1; }
 .somenteLeitor { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .conviteBiblioteca { border-radius: 4px; }
@@ -26,6 +26,9 @@
 .modelosBiblioteca img { width: 100%; aspect-ratio: 3 / 5; display: block; border-radius: 4px; margin-bottom: 10px; }
 .modelosBiblioteca strong { display: block; font-size: 12px; }
 .modelosBiblioteca small { margin-top: 4px; font-size: 10px; }
+.paginacaoModelos { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.paginacaoModelos span { font-size: 12px; text-align: center; }
+.editor .paginacaoModelos button { margin: 0; min-height: 44px; padding: 10px 12px; }
 .modelosAnteriores { margin: 18px 0 0; }
 .modelosAnteriores summary { margin-bottom: 12px; }
 .filtrosModelos { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; }
@@ -49,4 +52,7 @@
 .editor .familiasLista, .familiasLista { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .familiasLista li { min-width: 0; padding: 20px; border: 1px solid var(--input-border, #d8e0d7); border-radius: 16px; overflow-wrap: anywhere; }
 .familiasLista .acoes { justify-content: flex-start; }
+.posicaoImagem { margin-top: 20px; }
+.posicaoImagem .acoes { justify-content: flex-start; margin: 10px 0 20px; }
+.posicaoImagem button[aria-pressed='true'] { border-color: #788d58; box-shadow: inset 0 -3px #788d58; }
 @media(max-width: 800px) { .indicadores { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
