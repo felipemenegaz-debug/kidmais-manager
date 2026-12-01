@@ -173,7 +173,8 @@ test('compatibilidade: código que usa objetos da 062 só o faz depois de detect
   assert.match(ler('lib/contratos/integracao-importados/repositorio.ts'), /to_regprocedure\('public\.kidmais062_ocupacoes_escopo\(date,date\)'\) IS NOT NULL AS ok/);
   // Fechamento grava a unidade só quando informada; o escopo só traz unidade com a 062 instalada.
   assert.match(ler('lib/fechamentos/repositories/fechamento.repository.ts'), /\$\{input\.estabelecimentoId \? ",estabelecimento_id" : ""\}/);
-  assert.match(ler('lib/disponibilidade/escopo.ts'), /if \(!\(await agendaPorEscopoInstalada\(db\)\)\) return \{ escopo: \{ empresaId, estabelecimentoId: null \}, porEscopo: false, unidades: \[\] \};/);
+  // U2r passo 1: a mesma detecção agora lê a 062 e a 139 numa ida só; sem a 062, o escopo de antes.
+  assert.match(ler('lib/disponibilidade/escopo.ts'), /if \(!cap\.porEscopo\) return \{ escopo: \{ empresaId, estabelecimentoId: null \}, porEscopo: false, unidades: \[\], emRegime: false \};/);
   for (const arquivo of usam) assert.match(ler(arquivo), /kidmais062_/);
 });
 

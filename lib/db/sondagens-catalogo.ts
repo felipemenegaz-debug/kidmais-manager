@@ -6,8 +6,16 @@ import type { DbExecutor, DbQueryResult } from "./contracts.ts";
  */
 const SONDAGEM_DE_CATALOGO = /^SELECT to_reg(?:procedure|class)\('[A-Za-z0-9_.(), ]+'\) IS NOT NULL AS [a-z0-9_]+$/;
 
+/**
+ * U2r passo 1 (01/12/2026): a sondagem da agenda por unidade lê numa ida só a 062 (agenda por escopo) e a 139
+ * (regime de unidades). Reconhecida pelo texto EXATO (não por padrão), para a Agenda continuar com as mesmas idas ao
+ * banco de antes. `instalada` fica por último: quem só procura a 062 continua achando "...AS instalada" no fim.
+ */
+export const SONDAGEM_AGENDA_UNIDADES =
+  "SELECT to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL AS regime, to_regprocedure('public.kidmais062_ocupacoes_escopo(date,date)') IS NOT NULL AS instalada";
+
 export function ehSondagemDeCatalogo(sql: string, params?: readonly unknown[]): boolean {
-  return !params?.length && SONDAGEM_DE_CATALOGO.test(sql);
+  return !params?.length && (SONDAGEM_DE_CATALOGO.test(sql) || sql === SONDAGEM_AGENDA_UNIDADES);
 }
 
 /**
