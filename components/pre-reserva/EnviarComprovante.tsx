@@ -87,10 +87,12 @@ export function EnviarComprovante({ url, aceiteSequencia, desabilitado, aoRecusa
 
   if (!ligado) return null;
   return (
-    <div data-bloco="enviar-comprovante">
+    <div data-bloco="enviar-comprovante" style={{ minWidth: 0 }}>
       {prazo && <p className={familia.texto} data-bloco="prazo-do-sinal">{prazo}</p>}
       <label htmlFor={campo} className={familia.texto}>Já pagou? Envie o comprovante do Pix (PDF, JPG ou PNG, até 10 MB).</label>
+      {/* O campo de arquivo nativo tem largura fixa: sem o limite, alarga o cartão no celular (375 px). */}
       <input id={campo} type="file" accept="application/pdf,image/jpeg,image/png" disabled={desabilitado || ocupado}
+        style={{ maxWidth: "100%", width: "100%" }}
         onChange={(evento) => {
           const escolhido = evento.target.files?.[0] ?? null;
           setArquivo(escolhido);

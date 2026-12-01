@@ -171,8 +171,12 @@ test('avisos do comprovante: regra de pendente, chegada por hora com trava, 12 h
     });
 
     await t.test('aceite novo: recebimento do aceite anterior não encerra; recebimento conferido do mesmo aceite encerra', async () => {
+      // Comprovante do aceite nº 1 sem marcação: pendente até chegar o aceite novo; depois dele, não conta mais.
+      await enviar(1);
+      assert.deepEqual((await aguardando()).map(p => p.comprovantes), [1]);
       await a.query('UPDATE pre_reserva_configuracoes SET sinal_centavos=12000 WHERE empresa_id=$1', [empresa]);
       assert.equal((await aceitar()).sequencia, 2);
+      assert.deepEqual(await aguardando(), [], 'comprovante de aceite anterior não deixa o pedido pendente');
       const c3 = await enviar(2);
       // Recebimento sem motivo (conferido) do aceite nº 1: não é do aceite atual e não encerra o comprovante do nº 2.
       await semGatilhos(a, `INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, aceite_sequencia)
