@@ -135,6 +135,11 @@ const approvedFiles = [
   // 094: capacidade, limite do dia e intervalo na regra de conflito (etapa 2b; decisões de Felipe de 22/10/2026). Troca o
   // corpo de três funções da 062 (manifesto da Festa com o conjunto 094). Validada só em PostgreSQL descartável local.
   '20261022_094_agenda_capacidade.sql',
+  // 098: salão combinado ("salão inteiro"), fase 1 dos salões (proposta rev. 3 aprovada com ressalvas pelo Astra em
+  // 23/10/2026). Troca o corpo de três funções da 094 (manifesto da Festa com o conjunto 098) e protege contratos contra
+  // DELETE/TRUNCATE e troca de festa. 095–097 citadas por outros trabalhos locais; 098 conferida livre em 23/10 (clones,
+  // refs e PRs abertas), o que não é reserva. Validada só em PostgreSQL descartável local; nunca aplicada fora dele.
+  '20261023_098_saloes_combinados.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,
 // except these explicit, reviewed shapes (anything else falls back to the default and fails closed):
@@ -163,7 +168,7 @@ const checkFiles = {
   '081': ['20261011_081_postcheck.sql'],
   '082': ['20261011_082_postcheck.sql'],
 };
-const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '088', '089', '092', '093', '094'];
+const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '088', '089', '092', '093', '094', '098'];
 const idLabel = id => /^\d+$/.test(id) ? String(Number(id)) : id.replace(/^0+/, '');
 const requiredChecks = file => {
   const id = file.split('_')[1];
