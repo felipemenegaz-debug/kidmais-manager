@@ -109,13 +109,17 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
     }
 
     const titulo = pagando ? 'Sua assinatura' : 'Contratar';
+    // Revisão do Astra r2: depois de uma interrupção, a concessão é apresentada como histórica, sem prometer os 20%.
+    const beneficio = dados.fundador ? { ...dados.fundador,
+        interrompida: dados.fundador.interrompida === true || dados.ofertas?.concessaoInterrompida === true } : null;
     return <><section className={workspace.card} aria-labelledby="t-contratar" style={{ maxWidth: 720 }} data-assinatura-acoes>
         <h2 id="t-contratar">{titulo}</h2>
         {erro && <p role="alert">{erro}</p>}
         {aviso && <p role="status">{aviso}</p>}
         {dados.ofertas?.planoAtual && <p>Plano contratado: {dados.ofertas.planoAtual}.</p>}
-        {dados.gestao && dados.fundador && textoBeneficioFundador(dados.fundador) && <div role="status" data-beneficio-fundador={dados.fundador.situacao}>
-            <p>{textoBeneficioFundador(dados.fundador)}</p>
+        {dados.gestao && beneficio && textoBeneficioFundador(beneficio) && <div role="status" data-beneficio-fundador={beneficio.situacao}
+            data-beneficio-interrompido={beneficio.interrompida === true && beneficio.recontratada !== true ? '' : undefined}>
+            <p>{textoBeneficioFundador(beneficio)}</p>
             <p className={workspace.muted}>{NOTA_COMPROVANTE_BENEFICIO}</p>
         </div>}
         {dados.gestao && dados.renovacao && dados.renovacao.estado !== 'CANCELADA' && <div role="status" data-aviso-renovacao>
@@ -173,12 +177,13 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
             </div>}
             {sintese ? null : <>
                 {dados.ofertas.aguardandoVaga && <p role="status" data-vagas-em-confirmacao>{AVISO_VAGAS_EM_CONFIRMACAO}</p>}
-                <label>Ciclo <select value={cicloPlano} onChange={e => setCicloPlano(e.target.value as 'MENSAL' | 'ANUAL')} disabled={ocupado || Boolean(dados.ofertas.pendente)}>
+                {/* Astra r2: com oferta pendente, o ciclo mostrado é o dela, o mesmo que a retomada envia. */}
+                <label>Ciclo <select value={dados.ofertas.pendente?.ciclo ?? cicloPlano} onChange={e => setCicloPlano(e.target.value as 'MENSAL' | 'ANUAL')} disabled={ocupado || Boolean(dados.ofertas.pendente)}>
                     <option value="MENSAL">Mensal</option><option value="ANUAL">Anual — pagamento único, valor de 10 mensalidades</option>
                 </select></label>
                 {dados.ofertas.pendente ? <p><button type="button" disabled={ocupado} onClick={() => {
                     const p = dados.ofertas!.pendente!; void assinar(p.ciclo,p.plano,p.valorCentavos);
-                }}>{ocupado ? 'Abrindo…' : `Retomar ${dados.ofertas.pendente.plano} — ${reais(dados.ofertas.pendente.valorCentavos)}`}</button></p> :
+                }}>{ocupado ? 'Abrindo…' : `Retomar ${dados.ofertas.pendente.plano} — ${reais(dados.ofertas.pendente.valorCentavos)}/${dados.ofertas.pendente.ciclo === 'ANUAL' ? 'ano' : 'mês'}`}</button></p> :
                 dados.ofertas.planos.map(p => <p key={p.id}><button type="button" disabled={ocupado} onClick={() => setSintese({ ciclo: cicloPlano, plano: p.id, nome: p.nome,
                     valor: cicloPlano === 'ANUAL' ? p.anual : p.mensal, regular: cicloPlano === 'ANUAL' ? p.anualRegular : p.mensalRegular })}>
                     {ocupado ? 'Abrindo…' : `Assinar ${p.nome} — ${reais(cicloPlano === 'ANUAL' ? p.anual : p.mensal)}/${cicloPlano === 'ANUAL' ? 'ano' : 'mês'}`}
