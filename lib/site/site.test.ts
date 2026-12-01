@@ -401,6 +401,14 @@ test('passo "HOJE" do teste grátis segue o cadastro: aberto manda criar a conta
     }
 });
 
+test('bloco "Próximo passo" segue o cadastro: aberto convida ao teste, fechado manda agendar a demonstração', () => {
+    const textoProximoPasso = carregarModulo('components/site/Site.tsx', dubles, new Map()).textoProximoPasso as (aberto: boolean) => string;
+    assert.equal(textoProximoPasso(true), 'Comece o teste agora ou converse com a equipe. Mostramos o sistema com uma festa do jeito que o seu buffet trabalha.');
+    const fechado = textoProximoPasso(false);
+    assert.equal(fechado, 'Agende a demonstração com a equipe. Mostramos o sistema com uma festa do jeito que o seu buffet trabalha.');
+    assert.doesNotMatch(fechado, /teste/i, 'cadastro fechado não manda começar o teste');
+});
+
 test('cadastro fechado: "Agendar demonstração" pelo WhatsApp comercial, e-mail sem WhatsApp, aviso sem canal', () => {
     const whatsapp = configuracaoSite({ SITE_ATENDIMENTO_WHATSAPP: '+55 (61) 90000-0000', SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' });
     const porWhatsapp = render(Cadastro, { aberto: false, contato: whatsapp });
