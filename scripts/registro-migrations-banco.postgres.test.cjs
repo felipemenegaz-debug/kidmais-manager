@@ -273,6 +273,17 @@ test('143 (agenda H-2, depois do ajuste do início): sem a 136 = antecessora pen
       await assert.rejects(sql(b, "SET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /registro de migrations está usando a 143 agora/);
     } finally { await dono.end(); }
   }
+  // Astra r2 (P1): o padrão da sessão em REPEATABLE READ não vale (o arquivo fixa READ COMMITTED) e a tentativa ativa segue vista.
+  await assert.rejects(sql(b, "SET default_transaction_isolation = 'repeatable read';\nSET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /tentativa ativa no registro/);
+  // Dentro de uma transação REPEATABLE READ que já consultou algo, o BEGIN do arquivo falha antes de qualquer DDL.
+  await assert.rejects(sql(b, "BEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT 1;\nSET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down),
+    /SET TRANSACTION ISOLATION LEVEL must be called before any query|precisa ser READ COMMITTED/);
+  // Defesa extra: o bloco que toma as travas recusa qualquer isolamento diferente de READ COMMITTED.
+  assert.match(down, /current_setting\('transaction_isolation'\) IS DISTINCT FROM 'read committed'/);
+  // A consulta às tentativas é um comando separado, depois das duas travas.
+  const posTravas = down.indexOf("hashtext('production:143')");
+  assert.ok(/^BEGIN ISOLATION LEVEL READ COMMITTED;$/m.test(down));
+  assert.ok(posTravas > 0 && down.indexOf('END $$;', posTravas) < down.indexOf('operacao_migration_tentativas WHERE', posTravas));
   assert.equal(await coluna(), 1, 'down recusado não mexe');
   ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
 });

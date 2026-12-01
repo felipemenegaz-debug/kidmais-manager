@@ -20,7 +20,7 @@ export function corpoDaTelaH1(agenda: AgendaEscopo, estabelecimentoId: string | 
     saloes: agenda.saloes.map((s) => ({ id: s.id, nome: s.nome, capacidade: s.capacidadeConvidados == null ? "" : String(s.capacidadeConvidados) })),
     horarios: agenda.horarios.map((h) => ({
       id: h.id, nome: h.nome, inicio: h.inicio.slice(0, 5), fim: h.fim.slice(0, 5), dias: [...h.dias].sort((a, b) => a - b),
-      saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), ajuste: ajustes[h.nome] ?? h.ajusteInicioMinutos ?? 0,
+      saloes: h.saloes.map((id) => nomeDoSalao.get(id) ?? id), ajuste: Object.hasOwn(ajustes, h.nome) ? ajustes[h.nome]! : h.ajusteInicioMinutos ?? 0,
     })),
     combinados: (agenda.combinados ?? []).map((x) => x.nome),
     versaoBase: agenda.versaoAgenda,

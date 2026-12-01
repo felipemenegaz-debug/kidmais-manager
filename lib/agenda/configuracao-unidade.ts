@@ -865,7 +865,9 @@ function fotografiaAuditada(a: Pick<AgendaEscopo, "config" | "saloes" | "combina
   const config = a.config && { ...a.config, configuradoPor: null, configuradoEm: null };
   return JSON.stringify({
     config, saloes: a.saloes, combinados: a.combinados,
-    horarios: a.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade, saloes: h.saloes,
+    horarios: a.horarios.map((h) => ({ id: h.id, nome: h.nome, inicio: h.inicio, fim: h.fim, dias: h.dias, capacidade: h.capacidade,
+      // Astra r2 (P2): a leitura agrega os vínculos sem ORDER BY e o save os reinsere: a ordem não é dado da agenda.
+      saloes: [...h.saloes].sort(),
       ajusteInicioAntesMinutos: h.ajusteInicioAntesMinutos, ajusteInicioDepoisMinutos: h.ajusteInicioDepoisMinutos })),
   });
 }

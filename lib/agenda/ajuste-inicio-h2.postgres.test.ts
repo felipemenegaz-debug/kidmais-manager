@@ -343,32 +343,82 @@ test("Astra r1 (P2): cliente da H-1 pela rota real (GET → formulário congelad
     assert.equal(r.status, esperado, JSON.stringify(r.json));
     return r;
   };
-  // Primeira configuração pela tela da H-1 (horário novo, ajuste 0); depois o buffet liga 0/60 pela tela da H-2.
+  // Primeira configuração pela tela da H-1 (horário novo, ajuste 0); depois o buffet liga 30/60 pela tela da H-2. Antes 30 (e
+  // não 0) para que um GET sem o campo legado apareça: a tela da H-1 recomporia 0 por `?? 0` (Astra r2, P3).
   const inicial = corpoDaTelaH1(await getAgenda(), null, "CONFIGURACOES");
   await post({ ...inicial, horarios: [{ nome: "Tarde", inicio: "16:00", fim: "20:00", dias: [6, 7], capacidade: 1, saloes: [], ajusteInicioMinutos: 0 }] });
   const h2 = await getAgenda();
   assert.equal(h2.ajusteDepoisDisponivel, true);
   const parH2 = corpoDaTelaH1(h2, null, "CONFIGURACOES");
-  await post({ ...parH2, horarios: parH2.horarios.map(({ ajusteInicioMinutos: _a, ...h }) => { void _a; return { ...h, ajusteInicioAntesMinutos: 0, ajusteInicioDepoisMinutos: 60 }; }) });
-  assert.deepEqual(await gravados(c.empresa), ["Tarde:0/60/30"]);
+  await post({ ...parH2, horarios: parH2.horarios.map(({ ajusteInicioMinutos: _a, ...h }) => { void _a; return { ...h, ajusteInicioAntesMinutos: 30, ajusteInicioDepoisMinutos: 60 }; }) });
+  assert.deepEqual(await gravados(c.empresa), ["Tarde:30/60/30"]);
   const auditadas = await auditorias(c.empresa);
   // 1) A tela antiga recarrega (GET novo) e salva sem mexer: o depois fica, a versão não muda, nenhuma auditoria.
   const lida = await getAgenda();
-  const recarregada = await post(corpoDaTelaH1(lida, null, "CONFIGURACOES"));
-  assert.deepEqual(await gravados(c.empresa), ["Tarde:0/60/30"], "o legado igual ao antes não apaga o depois");
+  assert.equal(lida.horarios[0]!.ajusteInicioMinutos, 30, "o GET mantém o campo legado (= antes)");
+  const corpoRecarregado = corpoDaTelaH1(lida, null, "CONFIGURACOES");
+  assert.equal(corpoRecarregado.horarios[0]!.ajusteInicioMinutos, 30, "a tela da H-1 reenvia o antes lido, não o 0 do ?? 0");
+  const recarregada = await post(corpoRecarregado);
+  assert.deepEqual(await gravados(c.empresa), ["Tarde:30/60/30"], "o legado igual ao antes não apaga o depois");
   assert.equal((recarregada.json.data as { versaoAgenda: string }).versaoAgenda, lida.versaoAgenda);
   assert.equal(await auditorias(c.empresa), auditadas);
+  const relida = (await getAgenda()).horarios[0]!;
+  assert.deepEqual([relida.ajusteInicioAntesMinutos, relida.ajusteInicioDepoisMinutos], [30, 60], "o par segue na leitura depois do POST");
   // 2) Muda outro campo (intervalo): o depois fica.
   const outro = corpoDaTelaH1(await getAgenda(), null, "CONFIGURACOES");
   await post({ ...outro, intervaloMinimoMinutos: 30 });
-  assert.deepEqual(await gravados(c.empresa), ["Tarde:0/60/30"]);
-  // 3) Muda o ajuste na tela antiga (0 → 30): grava simétrico (depois NULL).
-  await post(corpoDaTelaH1(await getAgenda(), null, "CONFIGURACOES", { Tarde: 30 }));
-  assert.deepEqual(await gravados(c.empresa), ["Tarde:30/-/30"]);
+  assert.deepEqual(await gravados(c.empresa), ["Tarde:30/60/30"]);
+  // 3) Muda o ajuste na tela antiga (30 → 60): grava simétrico (depois NULL).
+  await post(corpoDaTelaH1(await getAgenda(), null, "CONFIGURACOES", { Tarde: 60 }));
+  assert.deepEqual(await gravados(c.empresa), ["Tarde:60/-/30"]);
   // 4) Rascunho velho da tela antiga (versão de antes da mudança) → 409 AGENDA_MUDOU, nada gravado.
-  const velho = await post(corpoDaTelaH1(lida, null, "CONFIGURACOES", { Tarde: 60 }), 409);
+  const velho = await post(corpoDaTelaH1(lida, null, "CONFIGURACOES", { Tarde: 90 }), 409);
   assert.equal(velho.json.codigo, "AGENDA_MUDOU");
-  assert.deepEqual(await gravados(c.empresa), ["Tarde:30/-/30"]);
+  assert.deepEqual(await gravados(c.empresa), ["Tarde:60/-/30"]);
+});
+
+test("Astra r2 (P3): a réplica da H-1 só troca o ajuste por substituição explícita (nome herdado de Object não conta)", () => {
+  const agenda = { config: null, saloes: [], combinados: [], versaoAgenda: "v",
+    horarios: [{ id: "h", nome: "constructor", inicio: "16:00:00", fim: "20:00:00", dias: [6], saloes: [], ajusteInicioMinutos: 30 }] } as unknown as AgendaEscopo;
+  assert.equal(corpoDaTelaH1(agenda, null, "CONFIGURACOES").horarios[0]!.ajusteInicioMinutos, 30);
+  assert.equal(corpoDaTelaH1(agenda, null, "CONFIGURACOES", { constructor: 60 }).horarios[0]!.ajusteInicioMinutos, 60);
+});
+
+test("Astra r2 (P2): os mesmos salões do horário em outra ordem não mudam a versão nem gravam auditoria", async (t) => {
+  // D-LIB-1: a agenda com mais de um salão é liberada por ambiente; só neste teste.
+  const original = process.env.AGENDA_MAIS_DE_UM_SALAO;
+  process.env.AGENDA_MAIS_DE_UM_SALAO = "true";
+  t.after(() => { if (original === undefined) delete process.env.AGENDA_MAIS_DE_UM_SALAO; else process.env.AGENDA_MAIS_DE_UM_SALAO = original; });
+  const c = await cenario(client, 0);
+  const rep = await representante(client, c);
+  const rota = carregarRota({ usuario_id: rep.usuarioId, papel: "ADMINISTRATIVO" });
+  const getAgenda = async () => {
+    const r = await resposta(await rota.GET(pedidoGet()));
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return (r.json.data as { agenda: AgendaEscopo }).agenda;
+  };
+  const post = async (corpo: unknown) => {
+    const r = await resposta(await rota.POST(pedidoPost(corpo)));
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r;
+  };
+  const inicial = corpoDaTelaH1(await getAgenda(), null, "CONFIGURACOES");
+  await post({ ...inicial, capacidadeTipo: "POR_SALAO",
+    saloes: [{ nome: "S1", capacidadeConvidados: 100 }, { nome: "S2", capacidadeConvidados: 80 }],
+    horarios: [{ nome: "Tarde", inicio: "16:00", fim: "20:00", dias: [6, 7], capacidade: 2, saloes: ["S1", "S2"], ajusteInicioMinutos: 0 }] });
+  const lida = await getAgenda();
+  const nomes = new Map(lida.saloes.map((s) => [s.id, s.nome]));
+  const ordem = lida.horarios[0]!.saloes.map((id) => nomes.get(id)!);
+  assert.equal(ordem.length, 2);
+  const auditadas = await auditorias(c.empresa);
+  // O save apaga e reinsere os vínculos na ordem recebida: mandar os mesmos dois salões invertidos muda a ordem física.
+  const corpo = corpoDaTelaH1(lida, null, "CONFIGURACOES");
+  const r = await post({ ...corpo, horarios: corpo.horarios.map((h) => ({ ...h, saloes: [...h.saloes].reverse() })) });
+  const depois = await getAgenda();
+  assert.deepEqual(depois.horarios[0]!.saloes.map((id) => nomes.get(id)!), [...ordem].reverse(), "a leitura devolve os vínculos na ordem nova");
+  assert.equal((r.json.data as { versaoAgenda: string }).versaoAgenda, lida.versaoAgenda);
+  assert.equal(depois.versaoAgenda, lida.versaoAgenda);
+  assert.equal(await auditorias(c.empresa), auditadas, "mesmos salões em outra ordem não auditam");
 });
 
 test("Astra r1 (P2), corte 2: a importação de contrato escolhe o horário só pelo antes, também com o par assimétrico gravado", async () => {
