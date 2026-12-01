@@ -131,3 +131,6 @@ jobs:
 
       - name: Blocos de Shell da 100 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
         run: node --test scripts/bloco-shell-100.test.cjs
+
+      - name: Aplicador manual da 100 de produção (B-3) — trava de alvo e TLS de produção, identidade provada no servidor, disco persistente, ordem depois do E6, recusas sem 094/com 098/pares, marcador próprio e COMMIT indeterminado (cliente simulado)
+        run: node --test scripts/migration-100-production.test.cjs
