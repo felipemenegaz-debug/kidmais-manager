@@ -60,6 +60,15 @@ function Cadeado() {
  * Um valor antigo fora da lista (ex.: 45 com passo 15) aparece como opção para não ser trocado sem querer.
  */
 function AjusteInicio({ horario, disabled, onChange }: { horario: HorarioForm; disabled: boolean; onChange: (minutos: number) => void }) {
+  // H-2a (plano H-2 §11.4): com minutos diferentes antes e depois gravados, esta tela mostra os dois limites só para
+  // leitura e manda o "antes" de volta, que o servidor reconhece como "não mudou" e preserva os dois lados.
+  const original = horario.original;
+  if (original && !original.herdado && original.ajusteInicioAntesMinutos !== original.ajusteInicioDepoisMinutos) {
+    return <div className={css.ajusteInicio} data-ajuste-inicio data-ajuste-somente-leitura>
+      <span>Antes: até {original.ajusteInicioAntesMinutos} min · Depois: até {original.ajusteInicioDepoisMinutos} min — ajuste pela versão nova da tela</span>
+      <span className={css.fraco} data-texto-ajuste-inicio>{textoAjusteInicio(original.ajusteInicioAntesMinutos, original.ajusteInicioDepoisMinutos)}</span>
+    </div>;
+  }
   const ligado = horario.ajuste > 0;
   const opcoes = AJUSTE_INICIO_OPCOES.includes(horario.ajuste) || !ligado ? AJUSTE_INICIO_OPCOES : [...AJUSTE_INICIO_OPCOES, horario.ajuste].sort((a, b) => a - b);
   const nome = horario.nome || 'este horário';
