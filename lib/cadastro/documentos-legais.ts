@@ -26,7 +26,6 @@ export type TextoLegal = { documento: DocumentoPublicado; titulo: string; versao
 
 /** Tipos de marcador usados nas minutas (o texto entre colchetes começa por um destes prefixos). */
 export const MARCADORES = {
-    IDENTIFICACAO: ['[RAZÃO SOCIAL DO NOVO CNPJ]', '[CNPJ]', '[ENDEREÇO]'],
     DECISAO: '[DECISÃO PENDENTE:',
     CONSENTIMENTO: '[DEPENDE DA IMPLEMENTAÇÃO DO CONSENTIMENTO]',
     CONTROLE: '[CONTROLE AINDA NÃO IMPLEMENTADO:',
@@ -35,7 +34,8 @@ export const MARCADORES = {
 } as const;
 
 const CANAL = 'contato@demerzellabs.com.br';
-const RESPONSAVEL = '[RAZÃO SOCIAL DO NOVO CNPJ], CNPJ [CNPJ], com sede em [ENDEREÇO]';
+/** Dados do comprovante de inscrição no CNPJ (Receita Federal, 03/11/2026). Literais: o hash do aceite cobre o texto. */
+const RESPONSAVEL = 'Demerzel Labs Ltda., CNPJ 69.938.612/0001-26, com sede no SCRN 704/705, Bloco D, Loja 12, Asa Norte, Brasília/DF, CEP 70730-640';
 
 const DPA: TextoLegal = {
     documento: 'DPA', titulo: 'Acordo de Tratamento de Dados do Kidmais Manager', versao: '2026-10-22-minuta', minuta: true, rota: '/acordo-de-tratamento',

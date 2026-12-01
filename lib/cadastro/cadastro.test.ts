@@ -49,7 +49,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
     assert.equal(textoCanonico({ documento: 'TERMOS_USO', titulo: 'T', versao: '2026-01-01', minuta: true, rota: '/termos', secoes: [{ titulo: 'A', paragrafos: ['b', 'c'] }] }), 'T\nVersão 2026-01-01\nA\nb\nc');
 });
 
-test('documentos legais 22/10 (v2, parecer Astra, sobre a minuta5a): versões novas, responsável por marcador, DPA incorporado aos Termos e pendências listadas', () => {
+test('documentos legais 22/10 (v2, parecer Astra, sobre a minuta5a): versões novas, responsável identificada (Demerzel Labs, 03/11), DPA incorporado aos Termos e pendências listadas', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-10-22-minuta');
     assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-10-22-minuta6');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-10-22-minuta');
@@ -59,9 +59,9 @@ test('documentos legais 22/10 (v2, parecer Astra, sobre a minuta5a): versões no
         assert.doesNotMatch(texto, /felipemenegaz@gmail\.com|glass@demerzellabs\.com\.br/, `${d.documento}: contatos anteriores removidos`);
         assert.doesNotMatch(texto, /R\$/, `${d.documento}: os textos legais não citam preços`);
         assert.doesNotMatch(texto, /Mary Marra|20\.119\.900|EPP/, `${d.documento}: o novo CNPJ substitui a EPP (decisão de Felipe, 21/10)`);
-        for (const m of MARCADORES.IDENTIFICACAO) assert.ok(texto.includes(m), `${d.documento}: ${m} enquanto o CNPJ não sai`);
+        assert.ok(texto.includes('Demerzel Labs Ltda., CNPJ 69.938.612/0001-26'), `${d.documento}: identifica a responsável pelo CNPJ`);
         for (const m of marcadoresPendentes(d))
-            assert.ok(MARCADORES.IDENTIFICACAO.includes(m as never) || m === MARCADORES.CONSENTIMENTO
+            assert.ok(m === MARCADORES.CONSENTIMENTO
                 || [MARCADORES.DECISAO, MARCADORES.CONTROLE, MARCADORES.EVIDENCIA, MARCADORES.AVALIACAO].some((p) => m.startsWith(p)), `${d.documento}: marcador fora do padrão: ${m}`);
     }
     const termos = textoCanonico(DOCUMENTOS.TERMOS_USO), privacidade = textoCanonico(DOCUMENTOS.PRIVACIDADE), dpa = textoCanonico(DOCUMENTOS.DPA);
@@ -112,7 +112,7 @@ test('documentos legais 22/10 (v2, parecer Astra, sobre a minuta5a): versões no
     assert.equal(privacidade.match(/\[CONTROLE AINDA NÃO IMPLEMENTADO:/g)?.length, 5);
     assert.equal(dpa.match(/\[CONTROLE AINDA NÃO IMPLEMENTADO:/g)?.length, 3);
     // Lista completa: qualquer marcador novo ou resolvido aparece na revisão do teste.
-    assert.deepEqual(Object.fromEntries(Object.values(DOCUMENTOS).map((d) => [d.documento, marcadoresPendentes(d).length])), { TERMOS_USO: 14, PRIVACIDADE: 17, DPA: 9 });
+    assert.deepEqual(Object.fromEntries(Object.values(DOCUMENTOS).map((d) => [d.documento, marcadoresPendentes(d).length])), { TERMOS_USO: 11, PRIVACIDADE: 14, DPA: 6 });
 });
 
 test('privacidade v2 sobre a minuta5a (#199): a seção de IA mantém a âncora e os compromissos dos convites com IA publicados', () => {
