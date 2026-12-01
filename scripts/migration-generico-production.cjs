@@ -203,9 +203,17 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('marketing_campanhas', 'destino_externo')],
     // ALTER TABLE ADD COLUMN + ADD CONSTRAINT em marketing_campanhas (dono da tabela); sem função nem chave estrangeira nova.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_campanhas'], funcoes: [], referenciadas: []}}),
+  '143': congelar({escopo: 'agenda H-2: minutos "depois" do ajuste do início (coluna nova nula, sem padrão, e dois CHECKs); só com a H-2a no ar em todas as réplicas e, depois dela, nunca a H-1 de volta; exige a 005 e, no registro, a 136',
+    arquivos: [['precheck', 'database/checks/20261130_143_precheck.sql', '190c2ea41a43e6678404db048a062ba145ef5fa52df5ed81a910466307f655c4'],
+      ['migration', 'database/migrations/20261130_143_ajuste_inicio_depois.sql', 'a604669fac9fe2acca7fad6fcc0fdb692ef46d795f179f1c1ea3e06cd7b65c92'],
+      ['postcheck', 'database/checks/20261130_143_postcheck.sql', '6d659f9b28a883582131b851a857496025b37a21e99100798fc945c3fa274c0d']],
+    criados: [coluna('configuracao_agenda', 'tolerancia_inicio_depois_minutos')],
+    // ALTER TABLE ADD COLUMN + dois ADD CONSTRAINT em configuracao_agenda (dono da tabela); nada criado no schema (sem tabela, função ou
+    // índice), sem chave estrangeira.
+    privilegios: {criaNoSchema: false, alteradas: ['configuracao_agenda'], funcoes: [], referenciadas: []}}),
 });
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135 e a 136 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136 e a 143 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -417,7 +425,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '143']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
