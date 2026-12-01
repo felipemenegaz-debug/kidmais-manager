@@ -1,7 +1,7 @@
 import { withTransaction, db } from '../../db/postgres.ts';
 import { ambienteAtendimento, atendimentoAtivo, audioAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
-import { ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
-import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
+import { comAvisoDeTranscricao, LIMITE_TEXTO_SAIDA, MARCA_AVISO_TRANSCRICAO, semAvisoDeTranscricao, temMarcaDeAviso, ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
+import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, LIMITE_LEGENDA_ENVIO, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
 import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
@@ -405,8 +405,13 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // convidados). Qualquer falha: equipe, sem resposta automática.
       if (mensagem.texto === null) return await transcreverAudioDaEntrada(deps, mensagem, opera);
       // Só a sessão atual (24 h antes da última entrada) vai ao modelo: conversas antigas do contato ficam de fora.
-      const historico = (await db().query<{ texto: string }>("SELECT texto FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
-      const atual = historico.at(-1)?.texto ?? mensagem.texto ?? '';
+      // Wall-e A1 r2 (achado 1): a origem (texto_origem, 144) vem junto, da MESMA linha: a resposta e o aviso de transcrição
+      // decidem pela entrada mais recente pelo horário do evento, não pela que disparou a tarefa. to_jsonb: sem a 144 a
+      // coluna não existe e a origem vem nula (como a leitura do motivo_cancelamento no despacho).
+      const historico = (await db().query<{ texto: string; texto_origem: string | null }>("SELECT texto,to_jsonb(m)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
+      const ultima = historico.at(-1);
+      const atual = ultima?.texto ?? mensagem.texto ?? '';
+      const origemAtual = ultima ? ultima.texto_origem : mensagem.texto_origem ?? null;
       // Com a 082 uma resposta pode ter várias saídas (texto + PDF): o limite conta respostas (grupos), não linhas.
       const r082 = await tem082(db());
       // Correção da pausa (revisão da candidata final): pedido de PAUSA reconhecido pelas regras vem ANTES do limite diário
@@ -437,7 +442,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       const vigente = await portaoAntesDoModelo(empresa, opera);
       if (!vigente) { await cancelarEntrada(mensagem, 'PORTAO_ANTES_DO_MODELO'); return 'CANCELADA' as const; }
       // Wall-e: só com a 082, a porta montada e a configuração VIGENTE ligada. PARAR continua no caminho fixo.
-      if (deps.wallE && r082 && vigente.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto), opera, vigente, agoraFrase);
+      if (deps.wallE && r082 && vigente.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto), opera, vigente, agoraFrase, origemAtual);
       // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
       // Sem comando direto, a conversa vai para a equipe com o texto fixo de encaminhamento (como na falha do modelo).
       const comando = comandoDireto(atual);
@@ -476,7 +481,12 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         // PARAR entendido pelo modelo: mesmo alcance da recepção nas pesquisas (só o WhatsApp), na mesma transação.
         if (resposta.encerrada) await suprimirPesquisasDoContato(tx, empresa, atual.contato);
         await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
-        return resposta.texto ? (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6) ON CONFLICT(origem_id) DO NOTHING RETURNING id`, [conversa.id, empresa, ambiente, mensagem.id, resposta.texto, atual.versao])).rows.length : 0;
+        if (!resposta.texto) return 0;
+        // Wall-e A1 (D-TA-2): a entrada respondida (a mais recente, `origemAtual`) é nota de voz transcrita com aviso ainda
+        // devido ⇒ o aviso fixo abre a resposta e a saída leva a marca em `fonte` (r2); sem caber no limite, sai sem os dois.
+        const comAviso = (await avisoDeTranscricaoDevido(tx, mensagem, origemAtual)) ? comAvisoDeTranscricao(resposta.texto, LIMITE_TEXTO_SAIDA) : null;
+        if (comAviso !== null) return (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa,fonte) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6,$7::jsonb) ON CONFLICT(origem_id) DO NOTHING RETURNING id`, [conversa.id, empresa, ambiente, mensagem.id, comAviso, atual.versao, JSON.stringify({ [MARCA_AVISO_TRANSCRICAO]: true })])).rows.length;
+        return (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,direcao,texto,estado,versao_conversa) VALUES($1,$2,$3,$4,'SAIDA',$5,'PENDENTE',$6) ON CONFLICT(origem_id) DO NOTHING RETURNING id`, [conversa.id, empresa, ambiente, mensagem.id, resposta.texto, atual.versao])).rows.length;
         });
         if (!coube) await encaminharSemResposta(tx, atual, mensagem, 'LIMITE_MENSAL');
       });
@@ -543,6 +553,11 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // atravessa a abertura da equipe não promete previsão com a equipe já atendendo.
       const recomposto = ok && vigente && ehEncaminhamentoFixo(mensagem) ? mensagemEncaminhamento(vigente.horarioEquipe, relogio()) : null;
       if (recomposto !== null) await tx.query("UPDATE whatsapp_atendimento_mensagens SET texto=$2 WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id, recomposto]);
+      // Wall-e A1 r2 (achado 3): a chave do áudio é revalidada no despacho. Desligada depois da gravação, a saída automática
+      // que o worker marcou com o aviso (marca em `fonte`, nunca o começo do texto; eco e equipe não têm a marca) sai sem
+      // ele: texto (ou legenda; anexo que não tinha legenda volta a nulo) e marca regravados antes de ENVIANDO, iguais ao envio.
+      const semAviso = ok && !mensagem.autor_usuario_id && temMarcaDeAviso(mensagem.fonte) && !audioAtivo() ? semAvisoDeTranscricao(mensagem.texto) : undefined;
+      if (semAviso !== undefined) await tx.query(`UPDATE whatsapp_atendimento_mensagens SET texto=$2,fonte=NULLIF(fonte-'${MARCA_AVISO_TRANSCRICAO}','{}'::jsonb) WHERE id=$1 AND estado='PROCESSANDO'`, [mensagem.id, semAviso]);
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado=$2,iniciada_em=clock_timestamp() WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id, ok ? 'ENVIANDO' : 'CANCELADA']);
       // Revogada quando ainda seria enviada, com a IA conduzindo: o cliente ficaria sem resposta, então a conversa vai
       // para a equipe. Estado humano (AGUARDANDO_HUMANO, HUMANO, ENCERRADA) e responsável não mudam.
@@ -550,13 +565,13 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       if (!ok) return null;
       // Arquivo próprio (082): URL pública com o token do arquivo, na origem https configurada; sem ela, nada sai (FALHOU).
       const arquivo = mensagem.midia_arquivo_id ? (await tx.query<{ token: string; nome: string }>('SELECT token,nome FROM whatsapp_atendimento_arquivos WHERE id=$1 AND empresa_id=$2 AND ambiente=$3', [mensagem.midia_arquivo_id, empresa, ambiente])).rows[0] : null;
-      return { contato: atual.contato, texto: recomposto, urlArquivo: arquivo ? urlPublicaArquivo(origemMidia() ?? undefined, mensagem.midia_arquivo_id!, arquivo.token, arquivo.nome) : null };
+      return { contato: atual.contato, texto: recomposto !== null ? recomposto : semAviso !== undefined ? semAviso : mensagem.texto, urlArquivo: arquivo ? urlPublicaArquivo(origemMidia() ?? undefined, mensagem.midia_arquivo_id!, arquivo.token, arquivo.nome) : null };
     });
     if (!destino) return 'CANCELADA';
     // Daqui em diante não há transação nem trava abertas (rede). Assumir durante ENVIANDO é recusado pela API até o
     // resultado; alteração da configuração neste intervalo não cancela o envio já marcado.
     // Foto/vídeo (081): tipo e URL vêm da própria linha (copiados da mensagem pronta no servidor); o texto é a legenda.
-    const provedorId = await deps.enviar(destino.contato, conteudoDaMensagem({ ...mensagem, texto: destino.texto ?? mensagem.texto, url_arquivo: destino.urlArquivo }), { empresaId: empresa, ambiente, conversaId: conversa.id, saidaId: mensagem.id, piloto: ehPiloto });
+    const provedorId = await deps.enviar(destino.contato, conteudoDaMensagem({ ...mensagem, texto: destino.texto, url_arquivo: destino.urlArquivo }), { empresaId: empresa, ambiente, conversaId: conversa.id, saidaId: mensagem.id, piloto: ehPiloto });
     await withTransaction(async tx => {
       // E-ME1 (§5): trava por identificador ANTES de gravá-lo: um callback simultâneo vê a saída já com o identificador.
       await travarProvedor(tx, ambiente, provedorId);
@@ -767,6 +782,21 @@ async function gravarNoTeto(tx: DbExecutor, mensagem: Mensagem, gravar: () => Pr
   }
   await tx.query('ROLLBACK TO SAVEPOINT teto_mensal'); return false;
 }
+/**
+ * Wall-e A1 (D-TA-2): a resposta automática leva o aviso de transcrição? Só quando a entrada RESPONDIDA (`origem`: a
+ * texto_origem da entrada mais recente pelo horário do evento, a mesma cujo texto foi respondido — r2, achado 1) é texto
+ * transcrito de nota de voz, com a chave do áudio ligada, a 082 (fonte) e a 144 presentes, e a conversa ainda não tem
+ * nenhuma saída automática com a MARCA do aviso (fonte, r2 — achado 2: eco do app ou texto com o mesmo começo nunca têm a
+ * marca) que o provedor ACEITOU (SUBMETIDA ou ENTREGUE; "read" também vira ENTREGUE). Sem coluna nova: a própria saída
+ * gravada é o registro. Saída marcada ainda na fila, em envio, cancelada, FALHOU ou INCERTO não conta: na dúvida o aviso
+ * sai de novo (duplicado é tolerável; aviso nunca enviado não é). Roda na transação que grava a resposta, sob a trava da
+ * conversa.
+ */
+async function avisoDeTranscricaoDevido(tx: DbExecutor, mensagem: Mensagem, origem: string | null | undefined) {
+  if (mensagem.direcao !== 'ENTRADA' || origem !== 'TRANSCRICAO_AUDIO' || !audioAtivo() || !(await tem082(tx)) || !(await tem144(tx))) return false;
+  return !(await tx.query(`SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND ambiente=$3 AND direcao='SAIDA'
+    AND autor_usuario_id IS NULL AND estado IN ('SUBMETIDA','ENTREGUE') AND fonte->>'${MARCA_AVISO_TRANSCRICAO}'='true' LIMIT 1`, [mensagem.conversa_id, mensagem.empresa_id, mensagem.ambiente])).rows.length;
+}
 /** Pedido de parar AMBÍGUO: nada é enviado (nem o texto fixo de encaminhamento); a equipe recebe a conversa com o resumo,
  *  sem o bloqueio definitivo, e decide. */
 async function passarEmSilencio(mensagem: Mensagem, passagem: Passagem, origem: Extract<OrigemMarcaPausa, 'FILA' | 'WALLE'>) {
@@ -886,7 +916,7 @@ function memoriaDaConversa(marca: string) {
   const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe'))";
   return `UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=${contextoNaFila(base, '$5::text', '$4::jsonb')},passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp()${marca} WHERE id=$1`;
 }
-async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date) {
+async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date, origem: string | null | undefined) {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
   const hoje = hojeOperacao(agoraFrase());
   let resultado: ResultadoWallE;
@@ -933,13 +963,18 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     await tx.query(marca ? memoriaDaConversa(SQL_MARCA_PENDENTE) : memoriaDaConversa(''), marca ? [...memoria, qualificaPedidoFesta(resultado)] : memoria);
     await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
     const base = (await tx.query<{ t: string }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
+    // Wall-e A1 (D-TA-2): a entrada respondida (`origem`, r2) é nota de voz transcrita com aviso ainda devido ⇒ o aviso fixo
+    // abre a primeira saída do grupo, que leva a marca em `fonte` (r2); sem caber no limite, sai sem os dois.
+    const aviso = await avisoDeTranscricaoDevido(tx, mensagem, origem);
     let gravadas = 0;
     for (const [ordem, s] of resultado.saidas.slice(0, 10).entries()) {
       const a = s.anexo;
+      const original = a ? a.legenda : s.texto;
+      const comAviso = aviso && ordem === 0 ? comAvisoDeTranscricao(original, a ? LIMITE_LEGENDA_ENVIO : LIMITE_TEXTO_SAIDA, a ? 'UTF16' : 'CARACTERES') : null;
       gravadas += (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,origem_grupo_id,ordem,direcao,texto,estado,versao_conversa,midia_tipo,midia_url,midia_arquivo_id,midia_nome,midia_pronta_id,midia_pronta_versao,fonte,criada_em)
         VALUES($1,$2,$3,$4,$5,$6,'SAIDA',$7,'PENDENTE',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::timestamptz + $17::interval) ON CONFLICT DO NOTHING RETURNING id`,
-      [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, a ? a.legenda : s.texto, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
-        JSON.stringify({ tipo: 'WALLE', fontes: s.fontes }), base, `${ordem} milliseconds`])).rows.length;
+      [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, comAviso ?? original, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
+        JSON.stringify(comAviso !== null ? { tipo: 'WALLE', fontes: s.fontes, [MARCA_AVISO_TRANSCRICAO]: true } : { tipo: 'WALLE', fontes: s.fontes }), base, `${ordem} milliseconds`])).rows.length;
     }
     return gravadas;
     });

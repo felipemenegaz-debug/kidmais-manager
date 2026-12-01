@@ -7,7 +7,7 @@ import { carregarAtendimento, cod, db, withTransaction } from "../whatsapp/atend
 import type { ConteudoSaida } from "../whatsapp/atendimento/transporte.ts";
 import type { DependenciasWorker, PortaWallE } from "../whatsapp/atendimento/worker.ts";
 import { AudioIndisponivel, type AudioBaixado } from "../whatsapp/atendimento/midia-meta.ts";
-import { dadoSensivel, MENSAGEM_ENCAMINHAMENTO, pausaPedidaNaRecepcao } from "../whatsapp/atendimento/core.ts";
+import { AVISO_TRANSCRICAO, dadoSensivel, MENSAGEM_ENCAMINHAMENTO, pausaPedidaNaRecepcao } from "../whatsapp/atendimento/core.ts";
 import { criarRegistroUsoPostgres } from "./uso.ts";
 import { orcamentoDoAmbiente } from "../inteligencia/modelos/orcamento.ts";
 import { tabelaDoAmbiente } from "../inteligencia/modelos/precos.ts";
@@ -33,6 +33,13 @@ import type { DbExecutor } from "../db/contracts.ts";
  *  S7 adaptador OpenAI real + registro de uso real: uso gravado em ia_uso_modelo (tokens 0/0, custo pelos minutos) e,
  *     com teto de custo menor que a reserva de 60 s, recusa sem chamar o provedor;
  *  S8 duas empresas: cada worker baixa e transcreve só o áudio da própria empresa; textos não se cruzam;
+ *  D-TA-2 (aviso de transcrição): a primeira nota respondida leva o aviso e a segunda não; a nota que vai para a equipe
+ *     não gera mensagem e a próxima respondida leva; texto digitado não leva; chave desligada entre a transcrição e a
+ *     resposta não leva (sem a 144, S0, nada muda);
+ *  D-TA-2 r2: só a saída com o aviso tem a marca em `fonte`; ordem invertida (a resposta e o aviso seguem a entrada mais
+ *     recente pelo horário do evento, nos dois sentidos); eco do app com o mesmo começo não quita o aviso; chave
+ *     desligada depois de gravar e antes do despacho: texto e foto saem sem o aviso (legenda nula de volta), o banco
+ *     acompanha e o aviso continua devido; legenda na fronteira com emoji, medida em String.length como no envio;
  *  Fim: nenhuma linha com entrada_midia_id preenchido.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -140,7 +147,7 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     assert.equal(chamadas.wallE.length, 0, "S1: a tarefa da transcrição não responde");
     await rodar(atA);
     assert.deepEqual(chamadas.wallE, [textoS1], "S1: o Wall-e recebe o texto transcrito");
-    assert.deepEqual(enviadosPara(s1), ["Resposta sintética do Wall-e"]);
+    assert.deepEqual(enviadosPara(s1), [`${AVISO_TRANSCRICAO}\n\nResposta sintética do Wall-e`], "S1 (D-TA-2): a primeira nota transcrita respondida leva o aviso na mesma mensagem");
     assert.deepEqual((await linhas(A.id, s1)).map((x) => `${x.direcao}:${x.estado}:${x.origem ?? "-"}`), ["ENTRADA:PROCESSADA:TRANSCRICAO_AUDIO", "SAIDA:SUBMETIDA:-"]);
     // Reentrega do MESMO evento (retry da Meta): nada novo, nada transcrito de novo.
     await audio(atA, s1, "midia-s1", evento1);
@@ -367,6 +374,148 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     assert.equal(pausada.nao_contatar, false);
     assert.equal(pausada.contexto?.semAutomatico?.origem, "RECEPCAO");
     assert.deepEqual(enviadosPara(pausa), []);
+
+    // D-TA-2 — aviso de transcrição na primeira nota de voz respondida de cada conversa.
+    await atA.servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet A", perguntas: [], limites: { respostasPor24h: 50 }, wallE: { ativo: true } });
+    const RESPOSTA = "Resposta sintética do Wall-e", COM_AVISO = `${AVISO_TRANSCRICAO}\n\n${RESPOSTA}`;
+    const texto = (contato: string, t: string) => atA.servico.receberEntrada({ id: cod("wamid-"), app: "KidmaisManager", source: contato, texto: t, timestamp: Date.now(), nomePerfil: null });
+    const historicoSaidas = async (contato: string) => (await linhas(A.id, contato)).filter((m) => m.direcao === "SAIDA").map((m) => m.texto);
+    roteiro = () => ({ ok: true, texto: "Quero uma festa no sábado" });
+    // Primeira nota leva o aviso; a segunda, na mesma conversa, já não (o aviso anterior foi aceito: SUBMETIDA).
+    const d1 = "5561900013760";
+    await audio(atA, d1, "midia-d1a");
+    await rodar(atA);
+    await audio(atA, d1, "midia-d1b");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d1), [COM_AVISO, RESPOSTA], "D-TA-2: primeira nota com aviso, segunda sem");
+    assert.deepEqual(await historicoSaidas(d1), [COM_AVISO, RESPOSTA], "D-TA-2: o aviso faz parte do texto gravado (histórico do painel)");
+    // Texto digitado nunca leva; a nota transcrita que vai para a equipe (limite diário) não gera mensagem e o aviso
+    // continua devido; devolvida ao Wall-e, a próxima nota respondida leva o aviso.
+    const d2 = "5561900013761";
+    await texto(d2, "Oi, vocês fazem festa infantil?");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d2), [RESPOSTA], "D-TA-2: mensagem digitada não leva o aviso");
+    await atA.servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet A", perguntas: [], limites: { respostasPor24h: 1 }, wallE: { ativo: true } });
+    await audio(atA, d2, "midia-d2a");
+    await rodar(atA);
+    assert.equal((await conversa(A.id, d2)).estado, "AGUARDANDO_HUMANO", "D-TA-2: limite atingido, nota transcrita vai para a equipe");
+    assert.deepEqual((await linhas(A.id, d2)).filter((m) => m.direcao === "ENTRADA").map((m) => m.origem), [null, "TRANSCRICAO_AUDIO"]);
+    assert.deepEqual(enviadosPara(d2), [RESPOSTA], "D-TA-2: a nota que vai para a equipe não gera mensagem extra");
+    await atA.servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet A", perguntas: [], limites: { respostasPor24h: 50 }, wallE: { ativo: true } });
+    const versaoD2 = Number((await q("SELECT versao FROM whatsapp_atendimento_conversas WHERE empresa_id = $1 AND contato = $2", [A.id, d2])).rows[0].versao);
+    await atA.servico.controlarAtendimento(A.sessao, { acao: "retomar", conversaId: (await conversa(A.id, d2)).id, versao: versaoD2 });
+    await audio(atA, d2, "midia-d2b");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d2), [RESPOSTA, COM_AVISO], "D-TA-2: depois da equipe, a próxima nota respondida leva o aviso");
+    await texto(d2, "Pode ser às 15h?");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d2), [RESPOSTA, COM_AVISO, RESPOSTA], "D-TA-2: digitada depois do aviso não leva");
+    // Chave desligada entre a transcrição e a resposta: a resposta sai como antes, sem aviso.
+    const d3 = "5561900013762";
+    await audio(atA, d3, "midia-d3");
+    await atA.worker.processarLote(deps, { maxTarefas: 1 });
+    assert.equal((await linhas(A.id, d3))[0].origem, "TRANSCRICAO_AUDIO", "D-TA-2: transcrita, de volta na fila");
+    delete process.env.WHATSAPP_ATENDIMENTO_AUDIO;
+    try { await rodar(atA); } finally { process.env.WHATSAPP_ATENDIMENTO_AUDIO = "true"; }
+    assert.deepEqual(enviadosPara(d3), [RESPOSTA], "D-TA-2: chave desligada não muda nada (sem aviso)");
+
+    // D-TA-2 r2 — marca do aviso em `fonte` (achados 2 e 3): só a saída que levou o aviso a tem.
+    const saidasDe = async (contato: string) => (await q(`SELECT m.estado, m.texto, m.fonte FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
+      WHERE cv.empresa_id = $1 AND cv.contato = $2 AND m.direcao = 'SAIDA' ORDER BY m.criada_em, m.id`, [A.id, contato])).rows.map((r) => ({ estado: r.estado, texto: r.texto, marca: r.fonte?.avisoTranscricao === true }));
+    assert.deepEqual((await saidasDe(d1)).map((s) => s.marca), [true, false], "D-TA-2 r2: só a saída com o aviso tem a marca");
+    assert.deepEqual((await saidasDe(d2)).map((s) => s.marca), [false, true, false], "D-TA-2 r2: digitada sem marca; nota depois da equipe com marca");
+
+    // r2, achado 1 — ordem invertida: a nota transcrita (evento mais recente) espera resposta e uma digitada com horário
+    // ANTERIOR chega por último. A tarefa é da digitada; a resposta é à nota e o aviso a acompanha.
+    const NOTA_D4 = "Nota de voz mais recente";
+    roteiro = () => ({ ok: true, texto: NOTA_D4 });
+    const d4 = "5561900013763";
+    await audio(atA, d4, "midia-d4");
+    await atA.worker.processarLote(deps, { maxTarefas: 1 });
+    assert.deepEqual((await linhas(A.id, d4)).map((m) => `${m.estado}:${m.origem}`), ["PENDENTE:TRANSCRICAO_AUDIO"], "r2/1: nota transcrita aguardando resposta");
+    await atA.servico.receberEntrada({ id: cod("wamid-"), app: "KidmaisManager", source: d4, texto: "Oi, digitado antes", timestamp: Date.now() - 30_000, nomePerfil: null });
+    const antesD4 = chamadas.wallE.length;
+    await rodar(atA);
+    assert.deepEqual(chamadas.wallE.slice(antesD4), [NOTA_D4], "r2/1: o Wall-e responde à nota (a mais recente pelo horário do evento)");
+    assert.deepEqual(enviadosPara(d4), [COM_AVISO], "r2/1: a resposta à nota leva o aviso, mesmo disparada pela digitada");
+    // Ordem inversa: a digitada (evento mais recente) espera e uma nota com horário ANTERIOR chega por último. A resposta é
+    // à digitada: sem aviso, mesmo com a tarefa sendo da nota.
+    const d5 = "5561900013764", DIGITADA_D5 = "Digitada mais recente";
+    await texto(d5, DIGITADA_D5);
+    await atA.servico.receberEntrada({ id: cod("wamid-"), app: "KidmaisManager", source: d5, texto: null, timestamp: Date.now() - 30_000, nomePerfil: null, midia: { tipo: "AUDIO", id: "midia-d5", mime: "audio/ogg; codecs=opus" } });
+    const antesD5 = chamadas.wallE.length;
+    await rodar(atA);
+    assert.deepEqual((await linhas(A.id, d5)).filter((m) => m.direcao === "ENTRADA").map((m) => m.origem), ["TRANSCRICAO_AUDIO", null], "r2/1: a nota (evento anterior) foi transcrita");
+    assert.deepEqual(chamadas.wallE.slice(antesD5), [DIGITADA_D5], "r2/1: o Wall-e responde à digitada (a mais recente)");
+    assert.deepEqual(enviadosPara(d5), [RESPOSTA], "r2/1: resposta à digitada sem o aviso, mesmo disparada pela nota");
+    assert.deepEqual((await saidasDe(d5)).map((s) => s.marca), [false]);
+    roteiro = () => ({ ok: true, texto: "Quero uma festa no sábado" });
+
+    // r2, achado 2 — eco do app (APP_WHATSAPP, sem autor, ENTREGUE; mesma forma de linha de receberEco) que começa com a frase
+    // do aviso, antes da primeira nota: não quita o aviso.
+    const d6 = "5561900013765";
+    await texto(d6, "Oi");
+    await rodar(atA);
+    await q(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,direcao,texto,estado,versao_conversa,criada_em,fonte)
+      SELECT id,empresa_id,ambiente,'SAIDA',$2,'ENTREGUE',versao,clock_timestamp(),jsonb_build_object('tipo','APP_WHATSAPP','id',$3::text) FROM whatsapp_atendimento_conversas WHERE id=$1`,
+    [(await conversa(A.id, d6)).id, `${AVISO_TRANSCRICAO}\n\nMensagem da equipe pelo app`, cod("wamid-eco-")]);
+    await audio(atA, d6, "midia-d6");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d6), [RESPOSTA, COM_AVISO], "r2/2: o eco com o mesmo começo não quita o aviso; a primeira nota leva");
+
+    // r2, achado 3 — chave desligada DEPOIS de gravar a resposta com o aviso e antes do despacho: sai sem o aviso, o texto e
+    // a marca gravados acompanham o envio; como nenhum aviso saiu, a próxima nota (chave ligada) ainda leva.
+    const d7 = "5561900013766";
+    await audio(atA, d7, "midia-d7");
+    await atA.worker.processarLote(deps, { maxTarefas: 1 }); // transcrição
+    await atA.worker.processarLote(deps, { maxTarefas: 1 }); // resposta gravada, ainda na fila
+    assert.deepEqual(await saidasDe(d7), [{ estado: "PENDENTE", texto: COM_AVISO, marca: true }], "r2/3: gravada com aviso e marca");
+    delete process.env.WHATSAPP_ATENDIMENTO_AUDIO;
+    try { await rodar(atA); } finally { process.env.WHATSAPP_ATENDIMENTO_AUDIO = "true"; }
+    assert.deepEqual(enviadosPara(d7), [RESPOSTA], "r2/3: chave desligada no despacho: sai sem o aviso");
+    assert.deepEqual(await saidasDe(d7), [{ estado: "SUBMETIDA", texto: RESPOSTA, marca: false }], "r2/3: texto gravado = enviado, sem marca");
+    await audio(atA, d7, "midia-d7b");
+    await rodar(atA);
+    assert.deepEqual(enviadosPara(d7), [RESPOSTA, COM_AVISO], "r2/3: aviso nunca enviado continua devido");
+    // Anexo sem legenda original (foto da biblioteca): com o aviso a legenda é só o aviso; chave desligada no despacho ⇒
+    // legenda nula de novo, no envio e no banco.
+    const usuarioA = (await q("SELECT usuario_id FROM memberships WHERE empresa_id = $1 LIMIT 1", [A.id])).rows[0].usuario_id;
+    const FOTO = "https://cdn.exemplo.test/salao.jpg";
+    const prontaId = (await q(`INSERT INTO whatsapp_atendimento_mensagens_prontas (empresa_id, ambiente, titulo, categoria, tipo, texto, midia_url, criada_por, atualizada_por)
+      VALUES ($1, 'staging', 'Foto do salão', 'Teste', 'IMAGEM', 'Foto do salão', $2, $3, $3) RETURNING id, versao`, [A.id, FOTO, usuarioA])).rows[0];
+    const portaFoto: PortaWallE = { async responder(e) { chamadas.wallE.push(e.texto); return { saidas: [{ texto: null, anexo: { prontaId: prontaId.id, versao: Number(prontaId.versao), finalidade: "FOTO", tipo: "IMAGEM", titulo: "Foto do salão", legenda: null, midiaUrl: FOTO, arquivoId: null, nome: null }, fontes: [] }], contexto: {} as never, passagem: null }; } };
+    const depsFoto = { ...deps, wallE: portaFoto } as DependenciasWorker;
+    const d8 = "5561900013767";
+    await audio(atA, d8, "midia-d8");
+    await atA.worker.processarLote(depsFoto, { maxTarefas: 1 });
+    await atA.worker.processarLote(depsFoto, { maxTarefas: 1 });
+    assert.deepEqual(await saidasDe(d8), [{ estado: "PENDENTE", texto: AVISO_TRANSCRICAO, marca: true }], "r2/3: foto sem legenda: legenda = só o aviso, com marca");
+    delete process.env.WHATSAPP_ATENDIMENTO_AUDIO;
+    try { await rodar(atA, depsFoto); } finally { process.env.WHATSAPP_ATENDIMENTO_AUDIO = "true"; }
+    assert.deepEqual(envios.filter((x) => x.contato === d8).map((x) => x.conteudo), [{ tipo: "IMAGEM", url: FOTO, legenda: null }], "r2/3: foto sai sem legenda");
+    assert.deepEqual(await saidasDe(d8), [{ estado: "SUBMETIDA", texto: null, marca: false }], "r2/3: legenda nula de novo no banco");
+
+    // r2, achado 4 — legenda medida como no envio (String.length, LIMITE_LEGENDA_ENVIO = 1024), com emoji na fronteira:
+    // aviso + legenda com 1026 unidades UTF-16 (cabe em caracteres) sai sem o aviso e ele continua devido; com exatamente
+    // 1024 unidades sai com o aviso.
+    const E = "\u{1F600}", resto = 1024 - AVISO_TRANSCRICAO.length - 2;
+    const LEG = (resto % 2 ? "x" : "") + E.repeat(Math.floor(resto / 2));
+    assert.ok([...`${AVISO_TRANSCRICAO}\n\n${LEG}${E}`].length <= 1024, "r2/4: em caracteres a legenda maior caberia");
+    const portaLegenda = async (legenda: string, titulo: string) => {
+      const p = (await q(`INSERT INTO whatsapp_atendimento_mensagens_prontas (empresa_id, ambiente, titulo, categoria, tipo, texto, midia_url, criada_por, atualizada_por)
+        VALUES ($1, 'staging', $2, 'Teste', 'IMAGEM', $2, $3, $4, $4) RETURNING id, versao`, [A.id, titulo, FOTO, usuarioA])).rows[0];
+      return { ...deps, wallE: { async responder(e) { chamadas.wallE.push(e.texto); return { saidas: [{ texto: null, anexo: { prontaId: p.id, versao: Number(p.versao), finalidade: "FOTO", tipo: "IMAGEM", titulo, legenda, midiaUrl: FOTO, arquivoId: null, nome: null }, fontes: [] }], contexto: {} as never, passagem: null }; } } as PortaWallE } as DependenciasWorker;
+    };
+    const d9 = "5561900013768";
+    const legendasD9 = () => envios.filter((x) => x.contato === d9).map((x) => (x.conteudo as { legenda?: string | null }).legenda);
+    await audio(atA, d9, "midia-d9a");
+    await rodar(atA, await portaLegenda(LEG + E, "Foto um"));
+    assert.deepEqual(legendasD9(), [LEG + E], "r2/4: 1026 unidades UTF-16: sem o aviso");
+    assert.deepEqual((await saidasDe(d9)).map((s) => s.marca), [false]);
+    await audio(atA, d9, "midia-d9b");
+    await rodar(atA, await portaLegenda(LEG, "Foto dois"));
+    assert.deepEqual(legendasD9(), [LEG + E, `${AVISO_TRANSCRICAO}\n\n${LEG}`], "r2/4: exatamente 1024 unidades: com o aviso (ainda devido)");
+    assert.equal(legendasD9()[1]!.length, 1024);
 
     // Fim — nenhum id de mídia sobra em lugar nenhum.
     assert.equal((await q("SELECT count(*)::int n FROM whatsapp_atendimento_mensagens WHERE entrada_midia_id IS NOT NULL")).rows[0].n, 0, "entrada_midia_id nulo ao fim de todos os casos");
