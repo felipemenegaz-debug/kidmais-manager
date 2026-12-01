@@ -170,7 +170,9 @@ export async function listarComprovantesDaFamilia(tx: DbExecutor, empresaId: str
   const [pedido] = await lerPedidosDoTitular(tx, sessao, pedidoId);
   await travarContatoDaSessao(tx, sessao, pepper);
   if (!pedido) recusar('PEDIDO_INDISPONIVEL', 'Pedido não encontrado.', 404);
-  if (!await tabelaComprovantesInstalada(tx)) return { envios: [] };
+  // Sem a 145 o envio daria 503: o GET responde igual e a tela não oferece o formulário.
+  if (!await tabelaComprovantesInstalada(tx))
+    recusar('PRE_RESERVA_INDISPONIVEL', 'Meu pedido está indisponível no momento.', 503);
   const { rows } = await tx.query<{ enviadoEm: string; aceiteSequencia: number }>(
     `SELECT to_char(enviado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "enviadoEm",
        aceite_sequencia AS "aceiteSequencia"

@@ -73,7 +73,9 @@ export function EnviarComprovante({ url, aceiteSequencia, desabilitado, aoRecusa
         setMensagem(FRASE_RECEBIDO);
         setArquivo(null);
         setChave("");
-        aplicar(await lerEnvios(url));
+        // Recontagem que falha não esconde o recibo: o envio já foi gravado.
+        const dados = await lerEnvios(url);
+        if (dados) aplicar(dados);
         return;
       }
       if (!resposta) { setErro("Sem conexão. Tente enviar de novo: o mesmo arquivo não é gravado duas vezes."); return; }

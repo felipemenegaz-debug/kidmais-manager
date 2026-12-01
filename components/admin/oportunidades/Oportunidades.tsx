@@ -18,7 +18,7 @@ export default function Oportunidades() {
   const [responsavel,setResponsavel]=useState(''),[janela,setJanela]=useState<{item:Oportunidade;feito:boolean}|null>(null),[novo,setNovo]=useState(false);
   const url='/api/admin/oportunidades'+(responsavel?'?responsavelId='+encodeURIComponent(responsavel):'');
   const {dados,falha,carregando,recarregar,dadosDe}=useMarketing<Dados>(url);
-  const sinais=new Set(useSinaisAguardando().map(s=>s.fechamentoId));
+  const sinais=new Set(useSinaisAguardando(dados).map(s=>s.fechamentoId));
   // Atualização em segundo plano (foco da janela, Atualizar) NÃO desativa as ações: o foco chega antes do clique e o
   // desativava, engolindo o primeiro clique de quem volta de outra janela (23/11/2026). Só a primeira carga e a troca de
   // filtro (dados de outra consulta) bloqueiam; a gravação confere a próxima ação esperada no servidor.
