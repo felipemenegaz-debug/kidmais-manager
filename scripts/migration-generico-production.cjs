@@ -251,6 +251,15 @@ const MIGRATIONS = Object.freeze({
     // ALTER TABLE ADD COLUMN + dois ADD CONSTRAINT em configuracao_agenda (dono da tabela); nada criado no schema (sem tabela, função ou
     // índice), sem chave estrangeira.
     privilegios: {criaNoSchema: false, alteradas: ['configuracao_agenda'], funcoes: [], referenciadas: []}}),
+  '144': congelar({escopo: 'áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 143',
+    arquivos: [['precheck', 'database/checks/20261129_144_precheck.sql', 'a23a3f778552c59133172d6e24385c0345273d13d4d28676e79c3c44a719eb3c'],
+      ['migration', 'database/migrations/20261129_144_whatsapp_audio_transcrito.sql', 'e175212c4c0ff44deb3f1402d9db2f78ce38fd9acb149f67d1081fff4ffb00d7'],
+      ['postcheck', 'database/checks/20261129_144_postcheck.sql', '0edfcd5018e5da8568f59f8eed695d51ef97f1d957f99547e161704e57f8386c']],
+    criados: [coluna('whatsapp_atendimento_mensagens', 'entrada_midia_tipo'), coluna('whatsapp_atendimento_mensagens', 'entrada_midia_id'),
+      coluna('whatsapp_atendimento_mensagens', 'texto_origem'), funcao('kidmais_144_midia_so_pendente()')],
+    // ALTER TABLE ADD COLUMN + ADD CONSTRAINT + CREATE TRIGGER em whatsapp_atendimento_mensagens (dono da tabela) e a função
+    // do gatilho (SECURITY INVOKER, search_path fixo); sem chave estrangeira nova.
+    privilegios: {criaNoSchema: true, alteradas: ['whatsapp_atendimento_mensagens'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -486,7 +495,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

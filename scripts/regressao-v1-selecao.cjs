@@ -192,6 +192,10 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/revogacao-envio.postgres.test.ts": { descartavel: "082" },
   // D2/D3: exclusão (pedido e retenção), PARAR preservado, tarefas pendentes, revogação/troca de link/expiração de arquivos.
   "lib/whatsapp/atendimento/privacidade.postgres.test.ts": { descartavel: "082" },
+  // Wall-e A1 (29/11, LOCAL): áudio vira texto — recepção, transcrição, pipeline, falhas para a equipe, reentrega, uso
+  // (ia_uso_modelo, por isso o 082) e duas empresas; a 144 é aplicada pela suíte. A 144 sozinha (pré/pós/down) no 131.
+  "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
+  "lib/whatsapp/atendimento/migration-144.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
@@ -566,6 +570,8 @@ const ESTADO_POSTGRES = {
   // E-ME1 r2 (revisão Astra 04/11): corridas, portões/revogações/isolamento e rollback §6, cada uma aplica a 117 sobre o 112.
   "lib/whatsapp/atendimento/multiempresa-corridas.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-portoes.postgres.test.ts": { descartavel: "112" },
+  // 30/11/2026 (LOCAL): Wall-e A1 r3 — áudio de empresa não piloto sem direito no MULTI vai para a equipe (a suíte aplica 117, 135 e 144).
+  "lib/whatsapp/atendimento/audio-multiempresa.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-rollback.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts": { descartavel: "112" },
   // 30/11/2026 (P3 do Astra, Wall-e no Profissional): teto mensal pelo worker no MULTI, uma empresa por plano (Essencial,
@@ -614,6 +620,8 @@ function arquivosDoCheckEstatico(raiz) {
     ...listarTestesEstaticos(raiz),
     path.join(raiz, "components", "admin", "WhatsappConfiguracao.popup.test.mjs"),
     path.join(raiz, "scripts", "regressao-v1-estatica.test.cjs"),
+    // Rodada PostgreSQL no CI (01/12/2026): partes, leitura do JUnit e lista de falhas conhecidas (sem banco).
+    path.join(raiz, "scripts", "regressao-v1-postgres-falhas.test.cjs"),
     // Regressão do Wall-e com os casos dos holdouts já analisados (sem rede nem banco; usa a composition root da IA).
     path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdouts.test.mjs"),
     // Livro único de uso de IA do Wall-e: teto do dia entre processos (arquivo temporário próprio; sem rede nem banco).
@@ -684,10 +692,30 @@ function filtrarSuites(planos, env) {
   return planos.filter((p) => pedidas.includes(p.estado.relativo));
 }
 
+/**
+ * Rodada em partes (CI, 01/12/2026): KIDMAIS_POSTGRES_PARTE="k/n" roda só a k-ésima de n partes. As execuções são
+ * ordenadas pelo modelo (descartável e rollback) e cortadas em n blocos contíguos de tamanho quase igual, para que cada
+ * parte construa poucos modelos. As partes são disjuntas e, juntas, cobrem a rodada inteira. Sem a variável: tudo, na
+ * ordem original. Aplica-se depois de KIDMAIS_POSTGRES_SOMENTE. Pura (testada sem processo).
+ */
+function parteDaRodada(planos, env) {
+  const texto = env.KIDMAIS_POSTGRES_PARTE;
+  if (texto === undefined || texto === "") return planos;
+  const m = /^([1-9][0-9]?)\/([1-9][0-9]?)$/.exec(texto);
+  if (!m || Number(m[1]) > Number(m[2])) throw new Error(`KIDMAIS_POSTGRES_PARTE inválida: ${texto} (use k/n, com 1 ≤ k ≤ n ≤ 99)`);
+  const [k, n] = [Number(m[1]), Number(m[2])];
+  const chave = (p) => `${p.estado.descartavel ?? ""}|${p.estado.rollback ?? ""}|${p.estado.relativo}`;
+  const ordenados = planos.map((p, i) => ({ p, i })).sort((a, b) => (chave(a.p) < chave(b.p) ? -1 : chave(a.p) > chave(b.p) ? 1 : a.i - b.i));
+  const inicio = Math.floor(((k - 1) * ordenados.length) / n);
+  const fim = Math.floor((k * ordenados.length) / n);
+  return ordenados.slice(inicio, fim).map((x) => x.p);
+}
+
 module.exports = {
   variavelDeConexaoHerdada,
   ambienteDaSuite,
   filtrarSuites,
+  parteDaRodada,
   OPT_IN,
   BANCO,
   PASTAS,

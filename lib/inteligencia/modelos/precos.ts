@@ -11,12 +11,20 @@ import type { Ambiente } from "../flags.ts";
  *   "modelos": { "OPENAI:<modelo>": { "entrada": 0.0, "saida": 0.0, "cache": 0.0 } }
  * }
  * Valores por 1 milhão de tokens, na moeda informada. Sem preço ⇒ custo `null` (desconhecido), nunca zero.
+ *
+ * Wall-e A1: modelo cobrado por duração (transcrição de áudio) usa `porMinuto` (valor por minuto de áudio, na mesma
+ * moeda): "OPENAI:<modelo>": { "porMinuto": 0.0 }. Uma entrada pode ter só `porMinuto`, só o preço por token
+ * (`entrada` + `saida`, como sempre) ou os dois; `entrada` e `saida` vêm juntos ou não vêm.
  */
+const preco = () => z.number().nonnegative().max(10_000);
 const precoSchema = z.object({
-  entrada: z.number().nonnegative().max(10_000),
-  saida: z.number().nonnegative().max(10_000),
-  cache: z.number().nonnegative().max(10_000).optional(),
-}).strict();
+  entrada: preco().optional(),
+  saida: preco().optional(),
+  cache: preco().optional(),
+  porMinuto: preco().optional(),
+}).strict().refine((p) => (p.entrada === undefined) === (p.saida === undefined), "entrada e saida vêm juntos")
+  .refine((p) => p.entrada !== undefined || p.porMinuto !== undefined, "sem preço")
+  .refine((p) => p.cache === undefined || p.entrada !== undefined, "cache exige preço por token");
 
 const tabelaSchema = z.object({
   moeda: z.string().regex(/^[A-Z]{3}$/),
@@ -45,8 +53,29 @@ export function custoEstimado(
   tokens: { entrada: number; saida: number; cache: number | null },
 ): { micros: number; moeda: string } | null {
   const preco = tabela?.modelos[`${provedor}:${modelo}`];
-  if (!tabela || !preco) return null;
+  // Entrada só por minuto (transcrição) não tem preço por token: custo desconhecido, nunca zero.
+  if (!tabela || !preco || preco.entrada === undefined || preco.saida === undefined) return null;
   const cache = Math.min(tokens.cache ?? 0, tokens.entrada);
   const micros = (tokens.entrada - cache) * preco.entrada + cache * (preco.cache ?? preco.entrada) + tokens.saida * preco.saida;
   return { micros: Math.round(micros), moeda: tabela.moeda };
+}
+
+/** Teto de duração (segundos) aceito no cálculo por minuto: 1 hora. Acima disso a resposta do provedor é suspeita. */
+export const SEGUNDOS_MAXIMOS_COBRANCA = 3600;
+
+/**
+ * Wall-e A1: custo em micro-unidades de `segundos` de áudio pelo `porMinuto` do modelo. Sem tabela, sem o modelo,
+ * sem `porMinuto` ou duração fora de (0, 1 h] ⇒ `null` (o chamador recusa; nunca custo zero inventado).
+ * Arredonda para cima: micro-unidade a menos nunca.
+ */
+export function custoPorMinutos(
+  tabela: TabelaPrecos | null,
+  provedor: IdProvedor,
+  modelo: string,
+  segundos: number,
+): { micros: number; moeda: string } | null {
+  const preco = tabela?.modelos[`${provedor}:${modelo}`];
+  if (!tabela || preco?.porMinuto === undefined) return null;
+  if (!Number.isFinite(segundos) || segundos <= 0 || segundos > SEGUNDOS_MAXIMOS_COBRANCA) return null;
+  return { micros: Math.ceil((segundos / 60) * preco.porMinuto * 1_000_000), moeda: tabela.moeda };
 }
