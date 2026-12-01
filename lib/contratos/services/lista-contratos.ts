@@ -140,6 +140,7 @@ export function financeiroDaLinha(statusContrato: string, origem: OrigemReferenc
 
 export type ItemLista = {
   id: string; origem: 'CORE'; status: string; cancelado: boolean; alteracao: boolean; aguardandoCliente: boolean;
+  etapaAssinatura: 'BUFFET' | 'LIBERAR' | 'CLIENTE' | null;
   contratante: string | null; aniversariante: string | null; idade: number | null; dataEvento: string | null; dataInvalida: boolean; pacote: string | null; convidados: number | null;
   valor: number | null; referencia: { origem: OrigemReferencia; diagnostico: boolean }; financeiro: FinanceiroLista;
 };
@@ -166,10 +167,18 @@ export async function listarContratosPaginados(tx: DbExecutor, empresaId: string
   const itens: ItemLista[] = pagina.map((l) => {
     const s: SnapshotLista = l.snapshot ?? {}, origem = ORIGEM_POR_PRIORIDADE[l.prioridade ?? 5];
     const cancelado = l.status === 'CANCELADO' || (l.status !== 'ASSINADO' && l.estado_referencia === 'CANCELADA');
+    const aguardandoCliente = !cancelado && (l.status === 'AGUARDANDO_ASSINATURA' || l.estado_preparacao === 'AGUARDANDO_CLIENTE');
+    let etapaAssinatura: ItemLista['etapaAssinatura'] = null;
+    if (aguardandoCliente) {
+      const estado = l.estado_preparacao ?? l.estado_referencia;
+      if (estado === 'AGUARDANDO_CLIENTE') etapaAssinatura = 'CLIENTE';
+      else if (estado === 'ASSINADA_KIDMAIS') etapaAssinatura = 'LIBERAR';
+      else etapaAssinatura = 'BUFFET';
+    }
     return {
       id: l.id, origem: 'CORE', status: l.status, cancelado,
       alteracao: !cancelado && !!l.versao_vigente_id && ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(l.estado_preparacao ?? ''),
-      aguardandoCliente: !cancelado && (l.status === 'AGUARDANDO_ASSINATURA' || l.estado_preparacao === 'AGUARDANDO_CLIENTE'),
+      aguardandoCliente, etapaAssinatura,
       contratante: texto(s.contratante?.nomeCompleto), aniversariante: texto(s.aniversariante?.nome), idade: inteiro(s.aniversariante?.idadeNoEvento),
       dataEvento: l.data_evento, dataInvalida: l.data_invalida, pacote: texto(s.evento?.pacote?.nome), convidados: inteiro(s.evento?.convidados),
       valor: typeof s.comercial?.valorFinalContrato === 'number' ? s.comercial.valorFinalContrato : null,
