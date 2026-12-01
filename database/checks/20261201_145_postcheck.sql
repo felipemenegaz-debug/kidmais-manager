@@ -46,7 +46,7 @@ BEGIN
     || 'pre_reserva_comprovantes.kidmais145_comprovante_sem_truncate:O:kidmais145_recusar_truncate' THEN
     RAISE EXCEPTION '145: gatilhos divergentes: %', gatilhos;
   END IF;
-  SELECT string_agg(indexrelid::regclass::text, ',' ORDER BY indexrelid::regclass::text) INTO indices
+  SELECT string_agg(indexrelid::regclass::text, ',' ORDER BY indexrelid::regclass::text COLLATE "C") INTO indices
     FROM pg_index
    WHERE indrelid IN ('public.pre_reserva_comprovantes'::regclass, 'public.pre_reserva_comprovante_avisos'::regclass)
      AND indexrelid::regclass::text LIKE 'kidmais145\_%';
