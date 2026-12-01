@@ -81,6 +81,8 @@ type OrigemConcessao = 'LEGADO' | 'JANELA' | 'POS_JANELA';
 type BloqueioCampanha = { codigo: 'CAMPANHA_DESLIGADA' | 'CAMPANHA_REGRA_PENDENTE' | 'CAMPANHA_ANTES_DA_ABERTURA'; mensagem: string; status: number };
 type SituacaoFundador = {
     id: string | null; elegivel: boolean; aguardando: boolean; origem: OrigemConcessao | null;
+    /** Concessão própria já CONFIRMADA: quem contrata agora volta depois de uma interrupção (recontratacao-fundador.ts). */
+    recontratacao?: boolean;
     campanha: CampanhaFundador | null; instalado090: boolean; bloqueio: BloqueioCampanha | null; resumo: ResumoCampanha;
 };
 const ISO_AGORA = `SELECT to_char((clock_timestamp()) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS agora`;
@@ -103,7 +105,8 @@ async function situacaoFundador(tx: DbExecutor, empresaId: string, travar: boole
         if (instalado090 && !campanhaFundadorLigada(env) && await lerCampanhaAtivada(tx))
             return { ...base, id: null, elegivel: false, aguardando: false, origem: null, resumo: { fase: 'DESLIGADA' }, bloqueio: { codigo: 'CAMPANHA_DESLIGADA', status: 503,
                 mensagem: 'A contratação está temporariamente indisponível. Nenhuma cobrança foi criada.' } };
-        return { ...base, id: propria.id, elegivel: propria.vigente, aguardando: false, origem: null, resumo: { fase: 'LEGADO' } };
+        return { ...base, id: propria.id, elegivel: propria.vigente, aguardando: false, origem: null, resumo: { fase: 'LEGADO' },
+            recontratacao: propria.estado === 'CONFIRMADA' };
     }
     const campanha = instalado090 ? await lerCampanhaAtivada(tx, travar) : null;
     if (!campanha) {
@@ -194,11 +197,16 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
     const elegivel = Boolean(linha && linha.plano === 'UNICO' && (!linha.provedor_assinatura_id || pendente));
     const habilitado = novosPlanosLigados(env) && !isenta && elegivel;
     const campanha = habilitado ? await situacaoFundador(tx, empresaId, false, env) : null;
-    // Recontratação depois de interrupção (recontratacao-fundador.ts): a concessão retomada já teve contratação confirmada,
-    // então a síntese não promete os 20% do 13º mês em diante.
-    const concessao = pendente ? pendente.fundador_id : campanha?.elegivel ? campanha.id : null;
-    const fundadorRecontratacao = concessao ? (await tx.query<{ r: boolean }>(`SELECT EXISTS (SELECT 1 FROM assinatura_contratacoes
-        WHERE empresa_id = $1::uuid AND fundador_id = $2::uuid AND estado = 'CONFIRMADA') AS r`, [empresaId, concessao])).rows[0]?.r === true : false;
+    // Recontratação depois de interrupção (recontratacao-fundador.ts): a concessão retomada já está CONFIRMADA (a 074a só
+    // confirma com o pagamento da primeira contratação), então a tela não promete os 20% do 13º mês em diante.
+    const recontratacaoCampanha = campanha?.elegivel === true && campanha.recontratacao === true;
+    const fundadorRecontratacao = pendente
+        ? pendente.fundador_id !== null && (await tx.query<{ r: boolean }>(`SELECT ${sqlRecontratada('c')} AS r
+            FROM assinatura_contratacoes c WHERE c.id = $1::uuid AND c.empresa_id = $2::uuid`, [pendente.id, empresaId])).rows[0]?.r === true
+        : recontratacaoCampanha;
+    // No anual, a recontratação sai sem Fundador (decisão de 01/12/2026, revisão do Astra r1): o preço mostrado é o regular,
+    // inclusive com uma recontratação anual já em aberto (que, por isso, não tem fundador_id).
+    const fundadorAnual = (campanha?.elegivel ?? false) && !fundadorRecontratacao && !recontratacaoCampanha;
     return {
         // Oferta já aceita e persistida (D1) continua retomável mesmo com a campanha bloqueada, como em prepararOferta, que a
         // devolve antes de olhar a campanha (a vencida é recusada lá). Sem oferta pendente, o bloqueio fecha a venda.
@@ -217,7 +225,7 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
         planos: Object.entries(planosComerciais).map(([id, plano]) => ({
             id: id as PlanoComercialId, nome: plano.nome,
             mensal: valorComercial(id as PlanoComercialId, 'mensal', campanha?.elegivel ?? false),
-            anual: valorComercial(id as PlanoComercialId, 'anual', campanha?.elegivel ?? false),
+            anual: valorComercial(id as PlanoComercialId, 'anual', fundadorAnual),
             mensalRegular: valorComercial(id as PlanoComercialId, 'mensal'),
             anualRegular: valorComercial(id as PlanoComercialId, 'anual'),
         })),
@@ -267,11 +275,14 @@ export async function prepararOferta(tx: DbExecutor, empresaId: string, usuarioI
     // O3 (decisão de Felipe, 24/10/2026, opção A): vagas em confirmação NÃO travam a venda. Sem vaga livre, `elegivel` é falso e
     // a oferta sai pelo preço regular, sem concessão; quem esperava o Fundador recebe OFERTA_ALTERADA e confirma o novo valor.
     const ciclo = pedido.ciclo === 'ANUAL' ? 'anual' : 'mensal';
-    const valor = valorComercial(pedido.plano, ciclo, campanha.elegivel);
+    // Recontratação no ANUAL (decisão de 01/12/2026, revisão do Astra r1): sem Fundador, para os 40% não passarem dos 12
+    // meses originais; a concessão segue CONFIRMADA e o mensal continua retomando os 40% até o fim.
+    const comFundador = campanha.elegivel && !(campanha.recontratacao === true && pedido.ciclo === 'ANUAL');
+    const valor = valorComercial(pedido.plano, ciclo, comFundador);
     if (valor !== pedido.valorEsperadoCentavos)
         throw erroAcesso('OFERTA_ALTERADA', 'As condições disponíveis mudaram. Atualize e confirme o novo valor antes de continuar.', 409);
-    let fundadorId = campanha.elegivel ? campanha.id : null;
-    if (campanha.elegivel && !fundadorId) {
+    let fundadorId = comFundador ? campanha.id : null;
+    if (comFundador && !fundadorId) {
         // O beneficiário é o documento do TESTE (guarda 074a); a continuidade (D5) liga esse snapshot ao documento vigente.
         if (!linha.documento_teste) throw erroAcesso('DOCUMENTO_NAO_CONFIRMADO', 'A assinatura precisa do documento cadastrado para participar da campanha.', 409);
         fundadorId = await reservarConcessao(tx, empresaId, linha.documento_teste, campanha);
@@ -282,7 +293,7 @@ export async function prepararOferta(tx: DbExecutor, empresaId: string, usuarioI
         (empresa_id,chave_idempotencia,plano,ciclo,catalogo_versao,valor_regular_centavos,desconto_percentual,valor_final_centavos,fundador_id,criada_por)
         VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9::uuid,$10::uuid) RETURNING *`,
         [empresaId, randomUUID(), pedido.plano.toUpperCase(), pedido.ciclo, condicoesComerciais.versao,
-            valorComercial(pedido.plano,ciclo), campanha.elegivel ? 40 : 0, valor, fundadorId, usuarioId])).rows[0];
+            valorComercial(pedido.plano,ciclo), comFundador ? 40 : 0, valor, fundadorId, usuarioId])).rows[0];
     if (!oferta) throw new Error('Oferta não foi persistida.');
     // Grupo B (096): comprovante com as versões CONFIRMADAS na síntese, na MESMA transação da oferta; sem a 096, nada muda.
     if (documentos) await registrarComprovante(tx, { empresaId, usuarioId, oferta, pagueAte: (await validadeDaConcessao(tx, fundadorId))?.dia ?? null, documentos });
@@ -309,7 +320,14 @@ export async function confirmarOfertaPaga(tx: DbExecutor, empresaId: string, ass
     // Recontratação depois de interrupção (recontratacao-fundador.ts): depois dos 12 meses espera o valor cheio.
     const recontratada = oferta.fundador_id ? (await tx.query<{ r: boolean }>(`SELECT ${sqlRecontratada('c')} AS r
         FROM assinatura_contratacoes c WHERE c.id = $1::uuid AND c.empresa_id = $2::uuid`, [oferta.id, empresaId])).rows[0]?.r === true : false;
-    const pagamento = pagamentoDaOferta(oferta, assinatura, pagamentos, clienteId, beneficio?.beneficio_fim ?? null, recontratada);
+    // Revisão do Astra r1: a troca de preço vale a partir da `primeira_data_regular` do registro VIGENTE da renovação (075/109),
+    // que pode ter sido reagendada para garantir o aviso; sem registro (ou sem a 075), o fim do benefício.
+    // A tabela é conferida antes: o PostgreSQL resolve nomes na análise, então a consulta não pode citar uma tabela ausente.
+    const comRenovacao = oferta.fundador_id !== null && oferta.estado === 'CONFIRMADA'
+        && (await tx.query<{ instalada075: boolean }>("SELECT to_regclass('public.assinatura_renovacoes') IS NOT NULL AS instalada075")).rows[0]?.instalada075 === true;
+    const dataRegular = comRenovacao ? (await tx.query<{ data: string }>(`SELECT primeira_data_regular::text AS data FROM assinatura_renovacoes
+        WHERE empresa_id = $1::uuid AND contratacao_id = $2::uuid AND estado <> 'SUBSTITUIDA'`, [empresaId, oferta.id])).rows[0]?.data ?? null : null;
+    const pagamento = pagamentoDaOferta(oferta, assinatura, pagamentos, clienteId, beneficio?.beneficio_fim ?? null, recontratada, dataRegular);
     if (!pagamento) throw erroAcesso('PAGAMENTO_OFERTA_DIVERGENTE', 'O pagamento não corresponde à oferta contratada.', 409);
     // D3: pagamento depois da validade não confirma sozinho: fica para reconciliação, sem liberar a vaga, sem reprecificar
     // e sem cobrança complementar automática. Vale a data MAIS ANTIGA informada pelo provedor (`clientPaymentDate` do

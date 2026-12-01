@@ -9,7 +9,7 @@ import { dataCurta } from './AvisoComercial';
 import { valorContinuidadeFundador, valorPosBeneficioFundador, type PlanoComercialId } from '@/lib/assinatura/planos-comerciais';
 import { EncerramentoComDevolucao } from './AssinaturaEncerramento';
 import { ArrependimentoLegal } from './ArrependimentoLegal';
-import { AVISO_VAGAS_EM_CONFIRMACAO, REGRA_RESERVA, RESUMO_FUNDADOR, regraReservaDaFase, SINTESE_SEM_FUNDADOR, textoPagueAte, textoReservaVencida,
+import { AVISO_VAGAS_EM_CONFIRMACAO, REGRA_RESERVA, RESUMO_FUNDADOR, RESUMO_FUNDADOR_RETOMADO, regraReservaDaFase, SINTESE_ANUAL_RECONTRATACAO, SINTESE_SEM_FUNDADOR, textoPagueAte, textoReservaVencida,
     NOTA_COMPROVANTE_BENEFICIO, textoBeneficioFundador } from '@/lib/assinatura/textos-fundador';
 import { linhaContratante } from '@/lib/assinatura/comprovante-texto';
 
@@ -145,7 +145,7 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
         {dados.gestao && (dados.contratacao?.comprovante || pagamento?.urlPagamento) && <p data-link-comprovante><Link href="/admin/assinatura/comprovante">Ver comprovante da contratação</Link></p>}
         {dados.gestao && cobranca?.disponivel && dados.ofertas?.habilitado && !pagamento?.urlPagamento && <div>
             <p>Escolha o plano para continuar após o teste. O acesso pago depende da confirmação do pagamento.</p>
-            {dados.ofertas.fundador && <p>Fundador: {RESUMO_FUNDADOR}. A mudança de valor é avisada com antecedência.</p>}
+            {dados.ofertas.fundador && <p data-resumo-fundador>Fundador: {dados.ofertas.fundadorRecontratacao ? RESUMO_FUNDADOR_RETOMADO : RESUMO_FUNDADOR}. A mudança de valor é avisada com antecedência.</p>}
             {dados.ofertas.fundador && dados.ofertas.campanha?.fase === 'JANELA' && <p>Condição válida para quem assinar {dados.ofertas.campanha.prazo.texto}. {REGRA_RESERVA}</p>}
             {dados.ofertas.pendente?.fundadorValidoAte && (dados.ofertas.pendente.fundadorValidoAte.vencida
                 ? <p role="alert" data-fundador-vencido>{textoReservaVencida(dados.ofertas.pendente.fundadorValidoAte.dia)}</p>
@@ -158,7 +158,8 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
                     <li>Contratante: {dados.contratacao ? linhaContratante(dados.contratacao.contratante) : '—'}.</li>
                     <li>Plano {sintese.nome}, {sintese.ciclo === 'ANUAL' ? 'anual (pagamento único, valor de 10 mensalidades)' : 'mensal'}: {reais(sintese.valor)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}{sintese.ciclo === 'ANUAL' ? `, total do ano ${reais(sintese.valor)}` : ''}.</li>
                     {!dados.ofertas.fundador && dados.ofertas.aguardandoVaga && <li data-sintese-sem-fundador>{SINTESE_SEM_FUNDADOR}</li>}
-                    {dados.ofertas.fundador && dados.ofertas.fundadorRecontratacao && <li data-sintese-recontratacao>Condição Fundador retomada: 40% de desconto até o fim dos 12 meses do benefício já confirmado; depois, o preço do plano ({reais(sintese.regular)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}), porque os 20% de desconto do 13º mês em diante valem só para a assinatura mantida sem interrupção. Aviso de pelo menos 30 dias antes da mudança de valor.</li>}
+                    {dados.ofertas.fundador && dados.ofertas.fundadorRecontratacao && sintese.ciclo === 'ANUAL' && <li data-sintese-recontratacao-anual>{SINTESE_ANUAL_RECONTRATACAO}</li>}
+                    {dados.ofertas.fundador && dados.ofertas.fundadorRecontratacao && sintese.ciclo !== 'ANUAL' && <li data-sintese-recontratacao>Condição Fundador retomada: 40% de desconto até o fim dos 12 meses do benefício já confirmado; depois, o preço do plano ({reais(sintese.regular)}/mês), porque os 20% de desconto do 13º mês em diante valem só para a assinatura mantida sem interrupção. Aviso de pelo menos 30 dias antes da mudança de valor.</li>}
                     {dados.ofertas.fundador && !dados.ofertas.fundadorRecontratacao && <li>Condição Fundador: 40% de desconto por 12 meses sobre {reais(sintese.regular)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}; depois, 20% de desconto ({reais(valorContinuidadeFundador(sintese.regular))}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}) enquanto a assinatura continuar ativa, sem interrupção, com aviso de pelo menos 30 dias antes da mudança de valor. {regraReservaDaFase(dados.ofertas.campanha?.fase)}</li>}
                     <li>Renovação: a assinatura renova ao fim de cada ciclo, no mesmo plano e ciclo, até você cancelar.</li>
                     <li>Cancelamento e devolução: <Link href="/termos#cancelamento" target="_blank">Termos de uso, seção “Cancelamento e devolução”</Link>. Seus direitos legais permanecem preservados.</li>

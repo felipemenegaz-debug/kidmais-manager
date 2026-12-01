@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { consultarBeneficioFundador, consultarBeneficioFundadorDesenvolvedor } from './beneficio-fundador.ts';
 import { dataHoraBrasilia, NOTA_COMPROVANTE_BENEFICIO, textoBeneficioFundador } from './textos-fundador.ts';
+import { sqlRecontratada } from './recontratacao-fundador.ts';
 
 /** Executor falso: responde às guardas de schema e à consulta da concessão, registrando o SQL (nenhum banco). */
 function executor(opcoes: { planos: boolean; campanha: boolean; linha?: Record<string, unknown> }) {
@@ -34,7 +35,9 @@ test('consulta filtrada pela empresa, sem liberada, sem documento nem id do prov
     assert.match(consulta, /WHERE f\.empresa_id = \$1::uuid AND f\.estado <> 'LIBERADA'/);
     assert.match(consulta, /o\.empresa_id = f\.empresa_id AND o\.fundador_id = f\.id/);
     assert.match(consulta, /beneficio_fim > clock_timestamp\(\)/);
-    assert.doesNotMatch(consulta, /documento_beneficiario|pagamento_confirmacao_id/);
+    assert.doesNotMatch(consulta, /documento_beneficiario/);
+    // O id do pagamento só entra na comparação da recontratação (Astra r1); nunca é devolvido.
+    assert.doesNotMatch(consulta.replace(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/, ''), /pagamento_confirmacao_id/);
     assert.doesNotMatch(consulta, /interval|\+ ?'?12/i, 'não recalcula o fim: usa o persistido');
     for (const s of sql) assert.doesNotMatch(s, /\b(INSERT|UPDATE|DELETE)\b/);
 });
@@ -88,5 +91,18 @@ test('recontratação depois de interrupção (01/12/2026): texto não promete o
     assert.match(encerrada, /Daí em diante, vale o preço do plano/);
     const { tx, sql } = executor({ planos: true, campanha: true, linha: { ...LINHA, recontratada: true } });
     assert.equal((await consultarBeneficioFundador(tx, 'e1'))?.recontratada, true);
-    assert.match(sql.at(-1)!, /anterior\.fundador_id = o\.fundador_id AND anterior\.id <> o\.id\s+AND anterior\.estado = 'CONFIRMADA'/);
+    // Astra r1: sinal persistido, sem relógio; a original compartilha com a concessão o pagamento que a confirmou.
+    assert.match(sql.at(-1)!, /concessao\.id = o\.fundador_id AND concessao\.estado = 'CONFIRMADA'\s+AND concessao\.pagamento_confirmacao_id IS DISTINCT FROM o\.pagamento_confirmacao_id/);
+    assert.doesNotMatch(sql.at(-1)!.match(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/)![0], /clock_timestamp|now\(\)|beneficio_fim/);
+});
+
+test('sinal da recontratação (Astra r1): a primeira contratação nunca é marcada; a nova, mesmo em aberto, é', () => {
+    // Avalia a expressão sobre linhas em memória, com a mesma semântica do SQL (IS DISTINCT FROM trata nulo como valor).
+    const recontratada = (concessao: { estado: string; pagamento: string | null }, contratacao: { pagamento: string | null }) =>
+        concessao.estado === 'CONFIRMADA' && concessao.pagamento !== contratacao.pagamento;
+    assert.equal(recontratada({ estado: 'RESERVADA', pagamento: null }, { pagamento: null }), false, 'primeira em aberto');
+    assert.equal(recontratada({ estado: 'CONFIRMADA', pagamento: 'pay_1' }, { pagamento: 'pay_1' }), false, 'primeira confirmada');
+    assert.equal(recontratada({ estado: 'CONFIRMADA', pagamento: 'pay_1' }, { pagamento: null }), true, 'nova em aberto');
+    assert.equal(recontratada({ estado: 'CONFIRMADA', pagamento: 'pay_1' }, { pagamento: 'pay_9' }), true, 'nova confirmada');
+    assert.match(sqlRecontratada('x'), /x\.fundador_id/);
 });

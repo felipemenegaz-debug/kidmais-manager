@@ -14,6 +14,15 @@ const { descontoPercentual: PCT, descontoContinuidadePercentual: CONT } = condic
 /** Decisão de Felipe (01/12/2026): o Fundador nunca volta ao preço cheio enquanto a assinatura continuar sem interrupção. */
 export const REGRA_CONTINUIDADE = `do ${meses + 1}º mês em diante, ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção`;
 export const RESUMO_FUNDADOR = `${PCT}% de desconto por ${meses} meses e, ${REGRA_CONTINUIDADE}`;
+/**
+ * Recontratação depois de interrupção (recontratacao-fundador.ts; revisão do Astra r1): a tela nunca promete os 20% nem
+ * 12 meses novos a quem já teve a assinatura encerrada. No anual a recontratação sai sem Fundador (decisão de 01/12/2026).
+ */
+export const RESUMO_FUNDADOR_RETOMADO = `condição retomada: ${PCT}% de desconto só até o fim dos ${meses} meses do benefício já confirmado `
+    + `e, depois, o preço do plano, porque os ${CONT}% de desconto do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção. `
+    + `No anual, a nova contratação sai pelo preço do plano, sem o desconto Fundador`;
+export const SINTESE_ANUAL_RECONTRATACAO = `Sem desconto Fundador no anual: um ano inteiro com ${PCT}% passaria do fim dos ${meses} meses do benefício já confirmado. `
+    + `Para manter os ${PCT}% até esse fim, escolha o ciclo mensal.`;
 
 /** AAAA-MM-DD → DD/MM/AAAA. */
 export const dataBr = (iso: string) => iso.split('-').reverse().join('/');
