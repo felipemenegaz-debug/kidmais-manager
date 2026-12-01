@@ -287,7 +287,7 @@ test('estáticos do módulo (§4 n e estáticos gerais)', () => {
   for (const [, arquivo, hash] of r.ARQUIVOS_129) assert.equal(createHash('sha256').update(fs.readFileSync(path.join(raiz, arquivo), 'utf8').replace(/\r\n/g, '\n')).digest('hex'), hash, arquivo);
   assert.equal(r.SQL.beginLeitura, 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY');
   assert.equal(r.SQL.beginCorpo, 'BEGIN ISOLATION LEVEL READ COMMITTED');
-  assert.match(fonte, /await db\.query\(SQL\.beginCorpo\);\n      for \(const set of SET_LOCAL\('60s'\)\) await db\.query\(set\);\n      fase = 'identidade';/, 'corpo abre com beginCorpo');
+  assert.match(fonte, /await db\.query\(SQL\.beginCorpo\);\r?\n      for \(const set of SET_LOCAL\('60s'\)\) await db\.query\(set\);\r?\n      fase = 'identidade';/, 'corpo abre com beginCorpo');
 });
 
 test('inventário: 129 aprovada com checks e autorização explícita', async () => {
