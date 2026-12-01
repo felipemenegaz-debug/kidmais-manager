@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pedidoDeParar, trechoDeOptOutAmplo } from './opt-out.ts';
-import { ENTRADA_SENSIVEL_OMITIDA, comandoDireto, conferirEmpresaAtiva, configuracaoSchema, dadoSensivel, entradaFaseB, ocultarDadosPessoais, trechoParaRegistro, dataDeInteresse, dataValida, entradaGupshup, hojeOperacao, interpretacaoSchema, janelaAberta, responder } from './core.ts';
+import { AVISO_TRANSCRICAO, LIMITE_TEXTO_SAIDA, MARCA_AVISO_TRANSCRICAO, comAvisoDeTranscricao, ehEncaminhamentoFixo, semAvisoDeTranscricao, temMarcaDeAviso, ENTRADA_SENSIVEL_OMITIDA, comandoDireto, conferirEmpresaAtiva, configuracaoSchema, dadoSensivel, entradaFaseB, ocultarDadosPessoais, trechoParaRegistro, dataDeInteresse, dataValida, entradaGupshup, hojeOperacao, interpretacaoSchema, janelaAberta, responder } from './core.ts';
 const config = {ativo:true,nome:'Empresa sintética',perguntas:[{id:'endereco',pergunta:'Onde fica?',resposta:'Endereço aprovado pelo responsável.'}],limites:{respostasPor24h:20}};
 const plano = {intencao:'DUVIDA' as const,perguntaId:'endereco',data:null,convidados:null};
 test('FAQ só responde com fonte publicada; id desconhecido encaminha para humano',()=>{
@@ -211,4 +211,50 @@ test('rodada 16 — "baixa" do número na lista de envios bloqueia; material ped
   for (const t of ['a baixa do boleto ja caiu?', 'vcs dão baixa no pagamento quando?', 'teve baixa no valor?', 'pedi o orçamento e não me mandam mais nada, cadê?',
     'fiz a reserva e depois disso ninguém me manda nada', 'me manda o pdf e depois me manda o endereço', 'bloqueio do meu cadastro da festa', 'bloqueio no meu cadastro da festa'])
     assert.equal(pedidoDeParar(t), null, t);
+});
+
+test('Wall-e A1 (D-TA-2): aviso de transcrição fixo na primeira linha, dentro do limite da mensagem', () => {
+  assert.equal(AVISO_TRANSCRICAO, 'Ouvi seu áudio por transcrição automática. Se eu entender algo errado, é só escrever.');
+  assert.equal(LIMITE_TEXTO_SAIDA, 4000, 'CHECK length(texto) <= 4000 da 060');
+  assert.equal(comAvisoDeTranscricao('Temos o sábado livre.', 4000), `${AVISO_TRANSCRICAO}\n\nTemos o sábado livre.`);
+  assert.equal(comAvisoDeTranscricao(null, 1024), AVISO_TRANSCRICAO, 'anexo sem legenda: só o aviso');
+  assert.equal(comAvisoDeTranscricao('   ', 1024), AVISO_TRANSCRICAO, 'legenda vazia: só o aviso');
+  const folga = 4000 - AVISO_TRANSCRICAO.length - 2;
+  assert.equal(comAvisoDeTranscricao('x'.repeat(folga), 4000)?.length, 4000, 'cabe exatamente no limite');
+  assert.equal(comAvisoDeTranscricao('x'.repeat(folga + 1), 4000), null, 'passa do limite: sem aviso (continua devido)');
+  assert.equal(comAvisoDeTranscricao('x'.repeat(1024 - AVISO_TRANSCRICAO.length - 1), 1024), null, 'legenda: limite de 1024');
+});
+test('Wall-e A1 r2 (achado 4): limite medido pelo destino — texto em caracteres (code points, como o PostgreSQL), legenda em String.length', () => {
+  const E = '\u{1F600}'; // um caractere, duas unidades UTF-16
+  const L = [...AVISO_TRANSCRICAO].length;
+  assert.equal(L, AVISO_TRANSCRICAO.length, 'o aviso não tem caractere fora do BMP');
+  // Texto: emojis até o limite em caracteres cabem (antes, String.length adiava o aviso por quase metade da folga).
+  const folga = LIMITE_TEXTO_SAIDA - L - 2;
+  const cheio = comAvisoDeTranscricao(E.repeat(folga), LIMITE_TEXTO_SAIDA);
+  assert.equal(cheio === null ? null : [...cheio].length, LIMITE_TEXTO_SAIDA, 'texto com emoji: cabe exatamente em 4000 caracteres');
+  assert.ok(cheio!.length > LIMITE_TEXTO_SAIDA, 'a mesma mensagem passa de 4000 em UTF-16');
+  assert.equal(comAvisoDeTranscricao(E.repeat(folga + 1), LIMITE_TEXTO_SAIDA), null, 'um caractere a mais: sem aviso');
+  // Legenda: o critério do envio da equipe (service.ts, pedido.texto.length > LIMITE_LEGENDA_ENVIO), em UTF-16.
+  const resto = 1024 - AVISO_TRANSCRICAO.length - 2;
+  const legenda = (resto % 2 ? 'x' : '') + E.repeat(Math.floor(resto / 2));
+  assert.equal(comAvisoDeTranscricao(legenda, 1024, 'UTF16')?.length, 1024, 'legenda: cabe exatamente em 1024 unidades');
+  assert.equal(comAvisoDeTranscricao(legenda + E, 1024, 'UTF16'), null, 'legenda: duas unidades a mais, sem aviso (em caracteres caberia)');
+  assert.ok([...`${AVISO_TRANSCRICAO}\n\n${legenda}${E}`].length <= 1024, 'em caracteres a legenda acima caberia');
+});
+test('Wall-e A1 r2 (achados 2 e 3): marca do aviso em fonte e retirada do aviso no despacho', () => {
+  assert.equal(MARCA_AVISO_TRANSCRICAO, 'avisoTranscricao');
+  assert.equal(temMarcaDeAviso({ avisoTranscricao: true }), true);
+  assert.equal(temMarcaDeAviso({ tipo: 'WALLE', fontes: [], avisoTranscricao: true }), true);
+  for (const f of [null, undefined, {}, { avisoTranscricao: 'true' }, { tipo: 'APP_WHATSAPP', id: 'w' }, [{ avisoTranscricao: true }], 'avisoTranscricao'])
+    assert.equal(temMarcaDeAviso(f), false, JSON.stringify(f) ?? String(f));
+  // A marca não confunde os leitores de fonte: o encaminhamento fixo continua de chave única.
+  assert.equal(ehEncaminhamentoFixo({ fonte: { avisoTranscricao: true } }), false);
+  assert.equal(semAvisoDeTranscricao(`${AVISO_TRANSCRICAO}\n\nTemos o sábado livre.`), 'Temos o sábado livre.');
+  assert.equal(semAvisoDeTranscricao(AVISO_TRANSCRICAO), null, 'anexo que não tinha legenda: volta a nula');
+  assert.equal(semAvisoDeTranscricao(`${AVISO_TRANSCRICAO} e mais`), `${AVISO_TRANSCRICAO} e mais`, 'sem a linha em branco: não é o formato do worker');
+  assert.equal(semAvisoDeTranscricao('Temos o sábado livre.'), 'Temos o sábado livre.');
+  assert.equal(semAvisoDeTranscricao(null), null);
+  // Ida e volta: o que o worker aplicou, o despacho retira.
+  for (const t of ['Oi', 'Linha 1\n\nLinha 2', '\u{1F600}'])
+    assert.equal(semAvisoDeTranscricao(comAvisoDeTranscricao(t, LIMITE_TEXTO_SAIDA)), t);
 });

@@ -54,6 +54,38 @@ export function ehEncaminhamentoFixo(mensagem: { texto?: string | null; fonte?: 
   return !!fonte && typeof fonte === 'object' && !Array.isArray(fonte) && (fonte as { origem?: unknown }).origem === ORIGEM_ENCAMINHAMENTO && Object.keys(fonte).length === 1;
 }
 /**
+ * Wall-e A1 (D-TA-2): aviso fixo, escrito por código (nunca pelo modelo), que abre a resposta automática à nota de voz
+ * transcrita enquanto a conversa não tiver recebido nenhuma resposta automática com ele (regra no worker).
+ */
+export const AVISO_TRANSCRICAO = 'Ouvi seu áudio por transcrição automática. Se eu entender algo errado, é só escrever.';
+/** Limite do texto de uma mensagem (CHECK length(texto) <= 4000 da 060); legenda de mídia: LIMITE_LEGENDA_ENVIO (1024). */
+export const LIMITE_TEXTO_SAIDA = 4000;
+/**
+ * Texto da saída com o aviso na primeira linha (linha em branco antes da resposta). Sem texto (anexo sem legenda), só o
+ * aviso. Não cabe no limite: null (a saída sai sem o aviso, que continua devido para a próxima resposta automática).
+ * r2 (achado 4): a medida é a do destino. Texto: caracteres (code points), como o length(texto) do PostgreSQL no CHECK da
+ * 060 — um emoji conta 1, não 2. Legenda ('UTF16'): String.length, o mesmo critério com que LIMITE_LEGENDA_ENVIO é
+ * aplicado no envio da equipe (service.ts), mais estrito que o CHECK da 081.
+ */
+export function comAvisoDeTranscricao(texto: string | null, limite: number, medida: 'CARACTERES' | 'UTF16' = 'CARACTERES') {
+  const final = texto?.trim() ? `${AVISO_TRANSCRICAO}\n\n${texto}` : AVISO_TRANSCRICAO;
+  return (medida === 'UTF16' ? final.length : [...final].length) <= limite ? final : null;
+}
+/**
+ * r2 (achados 2 e 3): marca gravada em `fonte` (082) da saída automática que recebeu o aviso. É ela, e não o começo do
+ * texto, que diz que o worker aplicou o aviso: um eco do app ou uma resposta com o mesmo começo nunca a têm. Chave extra
+ * num objeto: não muda os leitores de `fonte` (tipo APP_WHATSAPP, encaminhamento fixo de chave única, fontes do Wall-e).
+ */
+export const MARCA_AVISO_TRANSCRICAO = 'avisoTranscricao';
+export function temMarcaDeAviso(fonte: unknown) {
+  return !!fonte && typeof fonte === 'object' && !Array.isArray(fonte) && (fonte as Record<string, unknown>)[MARCA_AVISO_TRANSCRICAO] === true;
+}
+/** Inverso de comAvisoDeTranscricao (chave do áudio desligada antes do despacho): só o aviso ⇒ null (anexo sem legenda). */
+export function semAvisoDeTranscricao(texto: string | null) {
+  if (texto === AVISO_TRANSCRICAO) return null;
+  return texto?.startsWith(`${AVISO_TRANSCRICAO}\n\n`) ? texto.slice(AVISO_TRANSCRICAO.length + 2) : texto;
+}
+/**
  * O JSON Schema enviado ao modelo só garante `string | null` em `data`; o modelo pode devolver a data como o cliente
  * escreveu (14/11/2027). Normalização determinística, só de FORMA e sem suposição: DD/MM/AAAA (ou AAAA/MM/DD)
  * com ano de 4 dígitos vira AAAA-MM-DD; ano abreviado ou outro texto segue como veio e é recusado pelo formato.
