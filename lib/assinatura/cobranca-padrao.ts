@@ -8,6 +8,7 @@ import { clienteAsaasDoAmbiente } from './asaas.ts';
 import { travaPorEmpresa, type DepsCobranca } from './cobranca.ts';
 import { processarEvento } from './sincronizacao.ts';
 import { PRAZO_TRANSACAO_INDEPENDENTE_MS } from './reconciliacao-contratacao.ts';
+import { enviarAvisosDaEmpresaAgora } from './avisos-padrao.ts';
 
 /**
  * Transação independente da aplicação (marcador de exclusão e resultado do DELETE): outra conexão do pool, com prazo do
@@ -40,6 +41,9 @@ export async function processarEventoAgendado(eventoInternoId: string) {
         const r = await withTransaction((tx) => processarEvento(tx, eventoInternoId, { provedor, transacaoIndependente: transacaoIndependenteDaAplicacao }));
         if (r.situacao === 'FALHOU')
             console.warn('[Asaas webhook] evento não processado agora; fica FALHOU para nova tentativa.');
+        // Avisos por e-mail (087) desta empresa, depois do commit; desligados por padrão (ASSINATURA_AVISOS_EMAIL).
+        else if (r.situacao === 'PROCESSADO' && r.empresaId)
+            await enviarAvisosDaEmpresaAgora(r.empresaId);
     }
     catch (error) {
         console.error('[Asaas webhook] falha ao processar evento', error instanceof Error ? error.name : typeof error);
