@@ -29,14 +29,15 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
 // A 138 (liberação de unidades por empresa) segue a 136 só por ordem: não usa nenhum objeto da 136 (a 137, de outro clone, também vem da 136).
 // A 139 (regime de várias unidades, ativação fechada) segue a 138 só por ordem e substitui o corpo da 133: com a 139 presente, a
 // evidência VIGENTE da 133 é o postcheck da 139 (gen.SUCESSORA_DE_CORPO; ver corposVigentes abaixo).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138'});
+// A 140 (composição das unidades no regime) segue a 139: a função dela chama kidmais139_em_regime e trava o regime.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -67,7 +68,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AMBIENTES_VALIDOS = Object.freeze(['production', 'staging']);
 /** Chave da trava advisory (sessão ou transação) de uma migration: a mesma para o registro e para o adaptador genérico de staging. */
 const chaveTrava = (amb, id) => { assert.ok(AMBIENTES_VALIDOS.includes(amb), 'AMBIENTE_INVALIDO'); return amb + ':' + id; };
-/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 e 139 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
+/** Chaves que o registro trava (129 no bootstrap, 130 a 136 e 138 a 140 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
 const CHAVES_TRAVA = Object.freeze(AMBIENTES_VALIDOS.flatMap(a => ['129', ...ORDEM].map(id => chaveTrava(a, id))));
 const raizPadrao = path.resolve(__dirname, '..');
 const curta = e => String(e?.message ?? e).replace(/postgres(?:ql)?:\/\/\S+/gi, '<url>').replace(/\s+/g, ' ').slice(0, 300);
@@ -107,6 +108,10 @@ const SQL = Object.freeze({
   estado129: "SELECT to_regclass('public.operacao_migration_tentativas') IS NOT NULL AS c0, to_regclass('public.operacao_migration_tentativas_id_seq') IS NOT NULL AS c1, " +
     "to_regclass('public.operacao_migration_tentativas_ativa_uk') IS NOT NULL AS c2, to_regprocedure('public.operacao_migration_tentativas_terminal()') IS NOT NULL AS c3",
   beginLeitura: 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY',
+  // Corpo (precheck → migration → postcheck → evidência) explicitamente em READ COMMITTED (Astra r2 do código da U2b, P2):
+  // não herda default_transaction_isolation da sessão. Em REPEATABLE READ o snapshot nasce na primeira consulta (a
+  // identidade), e a revalidação da 140 depois do LOCK enxergaria o catálogo de antes de outra sessão desligar a guarda da 139.
+  beginCorpo: 'BEGIN ISOLATION LEVEL READ COMMITTED',
 });
 const SET_LOCAL = timeout => ["SET LOCAL lock_timeout = '5s'", `SET LOCAL statement_timeout = '${timeout}'`, 'SET LOCAL search_path = public, pg_catalog'];
 
@@ -602,12 +607,14 @@ async function aplicar(ctx, {id, backup, portao}) {
     fase = 'inicio';
     let commit;
     try {
-      await db.query('BEGIN');
+      await db.query(SQL.beginCorpo);
       for (const set of SET_LOCAL('60s')) await db.query(set);
       fase = 'identidade';
       try { ctx.ambiente.identidade((await db.query(ctx.ambiente.sqlIdentidade)).rows?.[0]); } catch (e) { if (sqlstateDe(e)) throw e; throw new Error('IDENTIDADE_RECUSADA ' + curta(e)); }
       if (pt) { fase = 'portao'; await db.query(pt.set); }
       fase = 'precheck'; gen.exigirAprovado(await db.query(corpos.precheck), `precheck ${id}`);
+      // Gancho só de teste: outra sessão muda o catálogo e confirma entre o precheck e a migration, na mesma transação do corpo.
+      await g.entrePrecheckEMigration?.({id, u, db});
       fase = 'migration'; await db.query(corpos.migration);
       fase = 'postcheck'; gen.exigirAprovado(await db.query(corpos.postcheck), `postcheck ${id}`);
       fase = 'evidencia';

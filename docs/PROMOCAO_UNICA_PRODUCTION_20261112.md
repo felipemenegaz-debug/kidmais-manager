@@ -59,6 +59,7 @@ Situação do COMMIT numa FALHA: `NAO_COMMITADA` (o COMMIT nunca foi enviado: na
 | 136 | PELO_REGISTRO | campanha com destino no site externo (coluna nova com padrão falso; o código funciona sem ela); exige a 085 e, no registro, a 134; aplicar só por scripts/registro-migrations-banco.cjs --ambiente production --aplicar-136-autorizado --backup "<registro-do-backup>" (o genérico recusa) |
 | 138 | PELO_REGISTRO | liberação de unidades por empresa pelo painel (tabela nova; o código funciona sem ela); exige, no registro, a 136; aplicar só por scripts/registro-migrations-banco.cjs --ambiente production --aplicar-138-autorizado --backup "<registro-do-backup>" (o genérico recusa) |
 | 139 | PELO_REGISTRO | regime de várias unidades por empresa com ATIVAÇÃO FECHADA (tabela vazia com guarda; os predicados da agenda passam a ler o regime e, vazio, devolvem o mesmo; o código não lê a tabela); exige, no registro, a 138; aplicar só por scripts/registro-migrations-banco.cjs --ambiente production --aplicar-139-autorizado --backup "<registro-do-backup>" (o genérico recusa) |
+| 140 | PELO_REGISTRO | composição das unidades no regime (U2b mínima: empresa no regime não recebe estabelecimento novo e só habilita a unidade B; com o regime vazio nada muda); exige, no registro, a 139; aplicar só por scripts/registro-migrations-banco.cjs --ambiente production --aplicar-140-autorizado --backup "<registro-do-backup>" (o genérico recusa) |
 
 ## Ordem e comandos
 

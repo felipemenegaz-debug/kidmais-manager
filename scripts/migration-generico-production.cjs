@@ -229,6 +229,22 @@ const MIGRATIONS = Object.freeze({
       funcoes: ['kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_fechamento()',
         'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
       referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos']}}),
+  '140': congelar({escopo: 'composição das unidades no regime (U2b mínima): C1, empresa no regime não recebe estabelecimento novo; C2, só habilita a unidade B registrada (uma função, dois gatilhos BEFORE INSERT; regime vazio = nada muda); exige, no registro, a 139',
+    arquivos: [['precheck', 'database/checks/20261130_140_precheck.sql', '25a0d2d777affe33a0ff0e00a932350a030f5e0b88600e5c1d0b569076fdb14d'],
+      ['migration', 'database/migrations/20261130_140_unidades_composicao.sql', '172d62c1aac1b66968c8b34246cc9d459476c283a97a0294115b916aed1e90f8'],
+      ['postcheck', 'database/checks/20261130_140_postcheck.sql', '9fac70488bfd1fdd1a153acc20f67088f0a6401785dda8518dc257b7fce1a361']],
+    // Plano U2b §4: cinco sentinelas — a função; por gatilho, o NOME ocupado (pg_trigger por tabela e nome) e o VÍNCULO correto (o
+    // mesmo gatilho chamando a função da 140). Uma colisão de nome sozinha dá 1/5 e a função com os dois nomes ligados a outra função dá
+    // 3/5: as duas são ESTADO_PARCIAL antes da reserva. to_regclass/to_regprocedure nulos dão falso, nunca erro.
+    criados: [funcao('kidmais140_composicao_guarda()'),
+      ['nome kidmais_140_estabelecimentos_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg')"],
+      ['vínculo kidmais_140_estabelecimentos_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"],
+      ['nome kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')"],
+      ['vínculo kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"]],
+    // CREATE TRIGGER em estabelecimentos e na habilitação e LOCK ... SHARE no regime (posse das três); a função nova chama o helper da
+    // 139. Sem GRANT, como na 138 e na 139.
+    privilegios: {criaNoSchema: true, alteradas: ['agenda_062_unidades_habilitacao', 'empresa_unidades_regime', 'estabelecimentos'], funcoes: [],
+      executadas: ['kidmais139_em_regime(uuid)'], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -245,7 +261,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return {corpos: carregar(raiz, id)};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138 e a 139 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139 e a 140 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -464,7 +480,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
