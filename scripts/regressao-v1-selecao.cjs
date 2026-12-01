@@ -224,6 +224,12 @@ const ESTADO_POSTGRES = {
   "lib/assinatura/beneficio-fundador.postgres.test.ts": { descartavel: "089" },
   // 25/10/2026: B-9 — entrada agendada da renovação Fundador (processo filho, repositório real 074a/075, provedor e e-mail falsos), modelo 097.
   "lib/assinatura/renovacao-agendada.postgres.test.ts": { descartavel: "097" },
+  // B-14 (27/10/2026): fotografia, idempotência por fotografia nos estados estáveis, proposta/aplicação de caso e validade
+  // pela data do pagamento; modelo 097 (inclui os créditos 095).
+  "lib/assinatura/recuperacao-pagamentos.postgres.test.ts": { descartavel: "097" },
+  // B-14 incremento 4 (27/10/2026): modos JANELA/RESTORE (inventário, aplicar/conferir caso, liberação, drenagem) e a fila do
+  // painel com a situação da cobrança retida (P3-R2-1); modelo 097.
+  "lib/assinatura/recuperacao-modos.postgres.test.ts": { descartavel: "097" },
   // 23/10/2026 (grupo C): manifestações de arrependimento pela ferramenta (097), aplicada pela suíte sobre o modelo 089.
   "lib/assinatura/arrependimento-097.postgres.test.ts": { descartavel: "089" },
   // Revisão f6b6fbb (P2-N5): controle físico da 097 SEM a 089 (modelo 086: 068 e 074a, sem assinatura_encerramentos).
