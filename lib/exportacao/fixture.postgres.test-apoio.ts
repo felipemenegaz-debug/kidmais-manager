@@ -34,6 +34,10 @@ export const RETRATO_109 = "lib/exportacao/colunas-esperadas-109.json";
 // Pesquisa de satisfação (30/10/2026): a 110 cria as tabelas satisfacao_* (modelo 110 = cadeia da 109 + 110).
 export const RETRATO_110 = "lib/exportacao/colunas-esperadas-110.json";
 export const RETRATO_111 = "lib/exportacao/colunas-esperadas-111.json";
+// H-2 (30/11/2026): a 143 acrescenta configuracao_agenda.tolerancia_inicio_depois_minutos (minutos depois do início;
+// não é segredo). Modelo 143 = cadeia até a 136 + 143, reconhecido pela coluna nova; o retrato inclui as tabelas da 112
+// à 136 (gerado do banco com KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO=1, segredos conferidos pela própria suíte).
+export const RETRATO_143 = "lib/exportacao/colunas-esperadas-143.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {
