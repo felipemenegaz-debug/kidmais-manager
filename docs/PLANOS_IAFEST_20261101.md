@@ -3,6 +3,8 @@
 Decisões de Felipe (01/11/2026, registradas no vault em `06 - Productizacao/Planos iA.Fest benchmark e proposta 20261101.md`):
 
 > **Atualização 29/11/2026 (Felipe):** a D-PL-1 e a D-OF-1 (13/11, só no Premium) foram substituídas. O Wall-e está no Profissional e no Premium, sem franquia de conversas; o limite é o teto mensal de mensagens por empresa do código (`lib/whatsapp/atendimento/teto-mensal.ts`, até 1.000, aviso a partir de 80% do teto, 800 no padrão de 1.000). O Essencial continua sem. A tabela de franquias WHATSAPP (`lib/creditos/franquias-regra.ts`, D-PL-2) não é usada pelo Wall-e e ficou como estava.
+>
+> **Atualização 30/11/2026 (Felipe):** a linha "Atenda 24 h" da D-PL-6 saiu, porque o Wall-e não é mais exclusivo do Premium. O Premium passa a usar "Equipe sem limite. Para buffets grandes, com implantação acompanhada de perto." (recursos `permissoes` e `implantacao`).
 
 - **D-PL-1.** Atendimento por IA no WhatsApp (hoje "Wall-e no WhatsApp" na vitrine) **incluído só no Premium**, **comprável como adicional só no Profissional**, **nunca no Essencial**.
 - **D-PL-2.** Franquias de conversas provisórias (300 no Premium, 150 no adicional, pacote de 100) até um piloto medir volume e custo. **Não vão ao site** antes disso.

@@ -341,8 +341,16 @@ const ESTADO_POSTGRES = {
   "lib/marketing/site-kidmais-homologacao.postgres.test.ts": { descartavel: "131" },
   // Destino externo da campanha (136, LOCAL 24/11/2026): modelo 131 + a 136 aplicada pela própria suíte (pré, migration, pós, reaplicação e down).
   "lib/marketing/migration-136.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U1 (138, LOCAL 30/11/2026): modelo 131 + a 138 aplicada pela própria suíte (pré, migration, pós, postcheck, down,
+  // gatilhos, painel com banco real, concorrência e papel sem SELECT).
+  "lib/assinatura/limites-unidades.postgres.test.ts": { descartavel: "131" },
+  // U1 §6 (prova dinâmica): oferta, webhook, reconciliação, login e convite com SQL registrado nos três estados da 138.
+  "lib/assinatura/limites-unidades-fluxos.postgres.test.ts": { descartavel: "131" },
   // Agenda lenta F3/F6 (133, LOCAL 23/11/2026): modelo 131 + a 133 aplicada pela própria suíte (pré, migration, pós e down).
   "lib/disponibilidade/ocupacoes-133.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U2a (139, LOCAL 30/11/2026, ativação fechada): modelo 131 + 133 e 138 instaladas pela própria suíte e a 139
+  // aplicada por ela (pré, migration, pós, down); inércia antes × depois, regime por fixture (guarda desligada só na transação).
+  "lib/disponibilidade/unidades-regime-139.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
@@ -561,6 +569,9 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/audio-multiempresa.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-rollback.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts": { descartavel: "112" },
+  // 30/11/2026 (P3 do Astra, Wall-e no Profissional): teto mensal pelo worker no MULTI, uma empresa por plano (Essencial,
+  // Profissional, Premium) com contrato CONFIRMADA; aplica a 135 e a 117 sobre o 112.
+  "lib/whatsapp/atendimento/teto-por-plano.postgres.test.ts": { descartavel: "112" },
   // 04/11/2026 (E-ME2, aplicador da 117 em staging): modelo 112 (sem a 117), com empresa e mensagens reais nas 2 tabelas
   // travadas; papel mínimo, preservação, postcheck real, deriva, down, falha de trava real e retomada.
   "lib/whatsapp/atendimento/aplicador-117.postgres.test.ts": { descartavel: "112" },
