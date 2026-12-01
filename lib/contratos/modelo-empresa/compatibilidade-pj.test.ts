@@ -105,7 +105,7 @@ test("conversão sugerida troca a expressão inteira: PF continua “CPF <cpf>�
 
 test("contratos oficiais e resumo: PJ com CNPJ e representante; PF sem mudança de texto", () => {
   const completa = (s: ContratoSnapshot) => ({ ...s, evento: { ...s.evento, pacote: { ...s.evento.pacote, codigo: "COMPLETA" } } }) as ContratoSnapshot;
-  for (const v of [1, 5] as const) {
+  for (const v of [1, 5, 6] as const) {
     const pj = renderizarContratoOficial({ snapshot: completa(PJ), numeroVersao: 1, snapshotHash: "a".repeat(64), templateVersao: v, geradoEm: "2026-11-01T10:00:00Z" })!;
     assert.match(pj.contratante[0], /^CONTRATANTE: Escola Pequeno Saber Ltda, inscrita no CNPJ nº 11\.222\.333\/0001-81, nome fantasia Pequeno Saber, neste ato representada por Ana Diretora, CPF 111\.444\.777-35, telefone/);
     assert.doesNotMatch(pj.contratante[0], /RG /);
