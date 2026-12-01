@@ -1,0 +1,59 @@
+{
+  "instanteUTC": "2026-11-14T07:28:27.875Z",
+  "runtime": "v24.20.0",
+  "resultados": [
+    {
+      "tela": "receber",
+      "largura": 1280,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "pagar",
+      "largura": 1280,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "fluxo",
+      "largura": 1280,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "receber",
+      "largura": 400,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "pagar",
+      "largura": 400,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "fluxo",
+      "largura": 400,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "receber",
+      "largura": 320,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "pagar",
+      "largura": 320,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "fluxo",
+      "largura": 320,
+      "resultado": "PASS"
+    },
+    {
+      "tela": "receber",
+      "largura": 400,
+      "resultado": "PASS",
+      "detalhe": "Filtro parcial e abertura/cancelamento do formulário preservam saldo; nenhuma confirmação de pagamento."
+    }
+  ],
+  "erros": [],
+  "bloqueadas": []
+}

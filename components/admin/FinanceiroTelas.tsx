@@ -263,9 +263,9 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       <header className={styles.topo}><div><h1>Contas a pagar</h1><p>Saídas previstas e pagas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('nova')}>+ Nova conta</AdminPrimaryButton></header>
       <Kpis itens={[['A pagar em 30 dias', contas.filter((item) => (item.status === 'A pagar' || item.status === 'Parcialmente paga') && item.vencimento <= somarDias(hojeBrasilia(), 30)).reduce((t, item) => t + item.saldoCentavos, 0)], ['Total em aberto', contas.filter((item) => item.status === 'A pagar' || item.status === 'Parcialmente paga' || item.status === 'Vencido').reduce((t, item) => t + item.saldoCentavos, 0)], ['Vencido', contas.filter((item) => item.status === 'Vencido').reduce((t, item) => t + item.saldoCentavos, 0)], ['Pago no mês', pagoMes]]} />
       {contas.length === 0 && <p className={styles.vazio}>Você ainda não tem contas a pagar.</p>}
-      <Tabela colunas={['Descrição', 'Favorecido', 'Categoria', 'Vencimento', 'Valor', 'Status', '']} linhas={contas.map((item) => ({
+      <Tabela colunas={['Descrição', 'Favorecido', 'Categoria', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={contas.map((item) => ({
         id: item.id,
-        celulas: [item.descricao, item.favorecido || '—', item.categoria, item.vencimento, reaisDe(item.valorCentavos), item.status],
+        celulas: [item.descricao, item.favorecido || '—', item.categoria, item.vencimento, reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
         status: item.status,
         acao: item.status !== 'Pago' && item.status !== 'Cancelado' ? () => abrirDialogo('pagar', item) : undefined,
         extra: operacoes.reversao && item.pagoCentavos > 0 ? { rotulo: 'Reverter', aoClicar: () => void abrirReversao(item) } : undefined,
@@ -405,7 +405,17 @@ function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: st
         <tbody>{linhas.map((linha) => <tr key={linha.id} onClick={linha.acao}>{linha.celulas.map((celula, indice) => <td key={indice} className={indice === linha.celulas.length - 1 && ["Vencido", "Pago", "Reembolsado", "A receber", "Parcialmente pago", "Parcialmente paga", "A pagar", "Cancelado"].includes(linha.status) ? classe(linha.status) : undefined}>{celula}</td>)}<td>{linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={(evento) => { evento.stopPropagation(); linha.pix?.(); }}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" aria-label="Registrar" onClick={(evento) => { evento.stopPropagation(); linha.acao?.(); }}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" onClick={(evento) => { evento.stopPropagation(); linha.extra?.aoClicar(); }}>{linha.extra.rotulo}</button> : null}</td></tr>)}</tbody>
       </table>
     </div>
-    <div className={styles.cards}>{linhas.map((linha) => <article className={styles.card} key={linha.id}><p>{linha.celulas[0]}</p><p>{linha.celulas[1]}</p><p className={classe(linha.status)}>{linha.status}</p>{linha.pix ? <button className={styles.acao} type="button" onClick={linha.pix}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" onClick={linha.acao}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}</article>)}</div>
+    <div className={styles.cards}>{linhas.map((linha) => <article className={styles.card} key={linha.id}>
+      <dl className={styles.dadosCard}>{linha.celulas.map((celula, indice) => <div className={indice < 2 ? styles.identidadeCard : undefined} key={indice}>
+        <dt>{colunas[indice]}</dt>
+        <dd className={colunas[indice] === 'Status' ? classe(linha.status) : undefined}>{celula}</dd>
+      </div>)}</dl>
+      {(linha.pix || linha.acao || linha.extra) && <div className={styles.acoesCard}>
+        {linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={linha.pix}>Pix</button> : null}
+        {linha.acao ? <button className={styles.acao} type="button" onClick={linha.acao}>Registrar</button> : null}
+        {linha.extra ? <button className={styles.acao} type="button" onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}
+      </div>}
+    </article>)}</div>
   </>;
 }
 function intervalo(periodo: string) {
