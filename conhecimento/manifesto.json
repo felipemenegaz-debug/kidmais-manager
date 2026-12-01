@@ -291,14 +291,14 @@
       "arquivo": "contratos.md",
       "id": "contratos",
       "titulo": "Contratos",
-      "versao": 1,
-      "vigenteDesde": "2026-11-01",
+      "versao": 2,
+      "vigenteDesde": "2026-11-07",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "a09b2415e0336dc14672f89fa4ba519ce09f706084be12322b2a2bd26aff44d7"
+      "sha256": "d18daca33b9796d143d0dab971bbb1bd5a7f3e1c014e64669401016acfebca03"
     },
     {
       "arquivo": "saloes-pacotes-e-itens.md",

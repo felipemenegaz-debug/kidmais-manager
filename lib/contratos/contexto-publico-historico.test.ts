@@ -50,7 +50,7 @@ test('resumo em PDF do contrato histórico: gerado do snapshot real; ausências 
   assert.match(texto, /E-mail: Não informado/);
   assert.match(texto, /CPF: Não informado/);
   assert.match(texto, /Itens do buffet \(conforme o documento original\): Salgados e bolo/);
-  assert.match(texto, /Contrato assinado em papel, conferido pela Kidmais/);
+  assert.match(texto, /Contrato assinado em papel, conferido pelo buffet/);
   assert.doesNotMatch(texto, /undefined|null|aceite eletrônico/);
   // Sem aniversariante no documento: "Não informado", nunca "null".
   const semAniversariante = snapshotBase();
@@ -64,7 +64,7 @@ test('página pública do contrato histórico (serviço real): contexto "assinad
   const contexto = await publico.montarContextoContratoPublico({ id: 'k1', status: 'ASSINADO', assinadoEm: '2026-10-02T12:00:00Z' }, v as never,
     [{ id: 'nao-deveria', parte: 'CLIENTE', nome: 'x', assinado_em: '2026-10-02' }], async () => { leuDocumento = true; throw new Error('documento eletrônico não deveria ser lido'); });
   assert.equal(leuDocumento, false, 'pacote com modelo oficial (COMPLETA) não leva a procurar documento eletrônico');
-  assert.deepEqual(contexto.assinatura, { tipo: 'PAPEL', texto: 'Contrato assinado em papel, conferido pela Kidmais na importação. Não há assinatura eletrônica nem comprovante digital: a prova é o documento original.' });
+  assert.deepEqual(contexto.assinatura, { tipo: 'PAPEL', texto: 'Contrato assinado em papel, conferido pelo buffet na importação. Não há assinatura eletrônica nem comprovante digital: a prova é o documento original.' });
   assert.equal(contexto.aceitePermitido, false);
   assert.equal(contexto.versao.contratoOficial.disponivel, false);
   assert.deepEqual(contexto.comprovantes, []);

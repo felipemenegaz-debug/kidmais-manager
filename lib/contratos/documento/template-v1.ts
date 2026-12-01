@@ -186,7 +186,7 @@ export function renderizarContratoTemplateV1(
     linha(
       // Versão histórica (061): o contrato foi assinado em papel; o texto nativo (aceite eletrônico) fica idêntico.
       (s as { origem?: { tipo?: unknown } }).origem?.tipo === "IMPORTACAO_HISTORICA"
-        ? "Contrato assinado em papel, conferido pela Kidmais na importação. Não há aceite nem comprovante eletrônico: a prova é o documento original."
+        ? "Contrato assinado em papel, conferido pelo buffet na importação. Não há aceite nem comprovante eletrônico: a prova é o documento original."
         : "Este Resumo não substitui o Contrato Oficial. O aceite eletrônico é realizado sobre o Contrato Oficial correspondente ao pacote contratado.",
       "corpo",
       12,

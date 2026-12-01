@@ -196,7 +196,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "primeiros-passos": { versao: 1, sha256: "748b0f229189ff2f15bb6ef36349d3ca81072f7e923993d289e9918686867806", em: "2026-11-02" },
   "privacidade-e-exportacao": { versao: 1, sha256: "0a830cf0c2d5695b6060e2d7d3fc81f8d634b72424ead9e9f16f3eb43ba0934c", em: "2026-11-02" },
   "usuarios-e-acessos": { versao: 1, sha256: "7fc8c75b57309790b4a7c1472636854035f1390f164ca39e55d9b91643d94650", em: "2026-11-02" },
-  contratos: { versao: 1, sha256: "a09b2415e0336dc14672f89fa4ba519ce09f706084be12322b2a2bd26aff44d7", em: "2026-11-02" },
+  // 07/11/2026: rótulo do botão "Aprovar e assinar pelo buffet"; Felipe: "pode fazer todos."
+  contratos: { versao: 2, sha256: "d18daca33b9796d143d0dab971bbb1bd5a7f3e1c014e64669401016acfebca03", em: "2026-11-07" },
   "saloes-pacotes-e-itens": { versao: 1, sha256: "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797", em: "2026-11-02" },
 };
 
@@ -215,9 +216,9 @@ test("corpus versionado do repositório: íntegro, só da plataforma e APROVADO 
     const texto = readFileSync(join(import.meta.dirname, "..", "..", "conhecimento", arquivo), "utf8");
     assert.equal(createHash("sha256").update(texto, "utf8").digest("hex"), aprovacao.sha256, `${d.id} v${d.versao}: texto diferente do aprovado`);
   }
-  assert.equal(buscar(real, leitorA, "2026-11-06", "como desconectar o assistente", 5)[0]?.doc.id, "assistentes-externos");
+  assert.equal(buscar(real, leitorA, "2026-11-07", "como desconectar o assistente", 5)[0]?.doc.id, "assistentes-externos");
   // Rascunho, suspensão e retirada continuam permitidos e somem da busca do MCP (a central usa o mesmo filtro).
-  const depois = "2026-11-06";
+  const depois = "2026-11-07";
   for (const d of real.documentos) {
     for (const situacao of ["PENDENTE_APROVACAO", "SUSPENSO", "REVOGADO"] as const) {
       const corpus: Corpus = { documentos: real.documentos.map((x) => (x === d ? { ...x, situacao } : x)) };

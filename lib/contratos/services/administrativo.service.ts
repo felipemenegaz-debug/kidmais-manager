@@ -136,7 +136,7 @@ export function comprovantePdf(input: {
     return gerarPdfDocumentoContrato({ cabecalhoRotulo: 'COMPROVANTE DE ASSINATURA', templateVersao: 1, homologadoParaProducao: true, titulo: 'Comprovante de assinatura eletrônica', linhas: [
             { texto: 'Comprovante de assinatura eletrônica', estilo: 'titulo' },
             { texto: 'Dados da assinatura', estilo: 'secao' },
-            ...[`Parte: ${input.parte}`, `Versão: ${input.versao.numeroVersao} — ${input.versao.id}`, `Nome: ${input.identidade.nome ?? ''}`, `Data/hora: ${input.instante}`, `Método: ${input.metodo}`, `SHA-256 do documento: ${input.pdfHash}`, `SHA-256 do snapshot: ${input.versao.snapshotHash}`].map(texto => ({ texto, estilo: 'corpo' as const })),
+            ...[`Parte: ${input.parte === 'KIDMAIS' ? 'BUFFET' : input.parte}`, `Versão: ${input.versao.numeroVersao} — ${input.versao.id}`, `Nome: ${input.identidade.nome ?? ''}`, `Data/hora: ${input.instante}`, `Método: ${input.metodo}`, `SHA-256 do documento: ${input.pdfHash}`, `SHA-256 do snapshot: ${input.versao.snapshotHash}`].map(texto => ({ texto, estilo: 'corpo' as const })),
             { texto: `Versão documental: ${input.versao.numeroVersao}`, estilo: 'rodape' },
         ] });
 }
@@ -387,7 +387,7 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             const instante = (await tx.query<{
                 t: string;
             }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
-            const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: s.usuario_id, pdf: comprovantePdf({ versao: v, parte: 'KIDMAIS', identidade: identity, instante, pdfHash: d.pdf_hash, metodo: 'Sessão reautenticada — Kidmais Manager' }) });
+            const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: s.usuario_id, pdf: comprovantePdf({ versao: v, parte: 'KIDMAIS', identidade: identity, instante, pdfHash: d.pdf_hash, metodo: 'Sessão reautenticada — iA.Fest' }) });
             const id = randomUUID();
             await tx.query(`INSERT INTO contrato_assinaturas(id,contrato_versao_id,parte,documento_id,usuario_id,sessao_id,autenticacao_metodo,autenticado_em,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
     VALUES($1,$2,'KIDMAIS',$3,$4,$5,'SENHA',$6,$7,$8,$9,'SESSAO_REAUTENTICADA','INTERNAL',$10,$11,$12,$13,$14,$15)`, [id, v.id, d.id, s.usuario_id, s.id, s.autenticado_em, identity, v.snapshotHash, d.pdf_hash, instante, context.ip, context.userAgent, context.requestId, input.chaveIdempotencia, proof.id]);
@@ -400,7 +400,7 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             if (e.estado === 'AGUARDANDO_CLIENTE')
                 return { reutilizado: true };
             if (e.estado !== 'ASSINADA_KIDMAIS')
-                conflito('A assinatura Kidmais deve existir antes da liberação.');
+                conflito('A assinatura do buffet deve existir antes da liberação.');
             await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
             await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
             return { liberado: true };

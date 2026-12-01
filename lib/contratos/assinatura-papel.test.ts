@@ -43,7 +43,7 @@ const snapshotBase = {
 test('resumo em PDF: versão histórica diz "assinado em papel"; o texto nativo (aceite eletrônico) fica idêntico', () => {
   const texto = (snapshot: unknown) => JSON.stringify(renderizarContratoTemplateV1({ snapshot: snapshot as never, numeroVersao: 1, snapshotHash: 'h' }));
   const historico = texto({ ...snapshotBase, origem: { tipo: 'IMPORTACAO_HISTORICA' } });
-  assert.match(historico, /Contrato assinado em papel, conferido pela Kidmais/);
+  assert.match(historico, /Contrato assinado em papel, conferido pelo buffet/);
   assert.doesNotMatch(historico, /O aceite eletrônico é realizado/);
   const nativo = texto({ ...snapshotBase, fechamento: { ...snapshotBase.fechamento, origem: 'CLIENTE' } });
   assert.match(nativo, /Este Resumo não substitui o Contrato Oficial\. O aceite eletrônico é realizado sobre o Contrato Oficial correspondente ao pacote contratado\./);

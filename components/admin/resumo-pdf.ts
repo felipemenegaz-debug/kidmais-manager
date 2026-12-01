@@ -15,6 +15,8 @@ export type ResumoParaPdf = {
   secoes: SecaoResumo[];
   parcelas: Array<{ rotulo: string; valor: string; vencimento: string; estado: string }>;
   avisoFinanceiro: string;
+  /** Buffet comprovado; sem ele o cabeçalho sai só com o título do documento. */
+  marca?: { kidmais: boolean; nome: string | null } | null;
 };
 
 export type LogoJpeg = { bytes: Uint8Array; largura: number; altura: number };
@@ -41,24 +43,219 @@ const COR = {
 
 type Fonte = 'F1' | 'F2';
 
+/**
+ * Glifos da WinAnsiEncoding fora do Latin-1 (bytes 0x80–0x9F). As fontes Type1 padrão (/WinAnsiEncoding) só desenham
+ * esse conjunto; não há fonte Unicode embutida, então o resto vira a letra base sem acento ou '?'.
+ */
+const WIN_ANSI_EXTRA: Record<string, number> = {
+  '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a,
+  '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97,
+  '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f,
+};
+
+/**
+ * SÓ PARA O NOME DO BUFFET: letras latinas que o NFD não separa em base + acento (traço, gancho, barra, cauda, versalete…),
+ * agrupadas pela base. Gerada a partir dos nomes Unicode (16.0) por uma regra única: o nome "LATIN …" (ou "MODIFIER
+ * LETTER …" sem decomposição de compatibilidade), sem o trecho "WITH …", nomeia exatamente uma letra base (um token de 1
+ * ou 2 letras); os demais tokens são qualificadores de forma (BARRED, BROKEN, OPEN, SCRIPT, INSULAR, HALF, BLACKLETTER,
+ * GLOTTAL…). Versalete e EPIGRAPHIC dão maiúscula; DOUBLE <X> dá XX; AE/OE dão Æ/æ e Œ/œ (Volapük: ae, oe, ue); THORN
+ * dá þ/Þ; ẞ dá SS; ŉ dá ’n; letras de abreviatura medievais dão a leitura do nome (ꝯ → con, ꝱ → dum, ꝰ → us). Entra
+ * também o par de caixa de cada uma (Ɵ traz ɵ; ꟒, só no Unicode 17, traz ÞÞ de ꟓ).
+ * Ficam fora as formas giradas, invertidas ou deitadas (TURNED, REVERSED, INVERTED, SIDEWAYS), nomes sem uma letra base
+ * (EZH, ESH, ENG, SCHWA, GLOTTAL STOP, WYNN, YOGH, letras gregas…), as ligaduras com segunda letra nomeada ("WITH SMALL
+ * LETTER", "REVERSED-SCHWA"), os glifos WinAnsi (ƒ) e o que a decomposição de compatibilidade já resolve dentro do
+ * WinAnsi (Ŀ → L·, ſ → s). 420 letras. O texto comum do Resumo não usa esta tabela.
+ * Limite: essas letras sem base continuam '?'; a lista exata está no teste (RESIDUAIS_SEM_BASE).
+ */
+export const LETRAS_POR_BASE: Record<string, string> = {
+  '’n': 'ŉ',
+  A: 'ȺᴀꞺ',
+  a: 'ᶏẚⱥꞻ',
+  AA: 'Ꜳ𐞀',
+  aa: 'ꜳ',
+  AE: 'Ꞛ',
+  ae: 'ꞛ',
+  Æ: 'ᴁ',
+  AO: 'Ꜵ',
+  ao: 'ꜵ',
+  AU: 'Ꜷ',
+  au: 'ꜷ',
+  AV: 'ꜸꜺ',
+  av: 'ꜹꜻ',
+  AY: 'Ꜽ',
+  ay: 'ꜽ',
+  B: 'ƁƂɃʙᴃᴯꞖ',
+  b: 'ƀƃɓᵬᶀꞗ',
+  C: 'ƇȻᴄꞒꟄ',
+  c: 'ƈȼɕʗꞓꞔ𝼏𝼝',
+  CON: 'Ꝯ',
+  con: 'ꝯ',
+  D: 'ĐƉƊƋᴅꝹꟇ',
+  d: 'đƌȡɖɗᵭᶁᶑꝺꟈ𝼥',
+  Ð: 'ᴆ',
+  db: 'ȸ',
+  dum: 'ꝱ',
+  dz: 'ʣʥꭦ',
+  E: 'ƐɆᴇ',
+  e: 'ɇɛʚᶒᶓⱸꬲꬳꬴꭡ',
+  ET: 'Ꝫ',
+  et: 'ꝫ',
+  F: 'ƑꜰꝻꞘ',
+  f: 'ᵮᶂꝼꞙꬵ',
+  G: 'ƓǤɢʛꝽꞠꞬꟐ',
+  g: 'ǥɠɡᵹᶃꞡꟑꬶ',
+  H: 'ĦʜⱧⱵꞪ',
+  h: 'ħɦⱨⱶꞕ',
+  HV: 'Ƕ',
+  hv: 'ƕ',
+  I: 'ƗɪᵻꞮꞼꟾ',
+  i: 'ıɨᶖꞽ𝼚',
+  IS: 'Ꝭ',
+  is: 'ꝭ',
+  J: 'ɈᴊꞲ',
+  j: 'ȷɉɟʄʝ',
+  K: 'ƘᴋⱩꝀꝂꝄꞢ',
+  k: 'ĸƙᶄⱪꝁꝃꝅꞣ',
+  L: 'ŁȽʟᴌⱠⱢꝆꝈꞭ𝼄',
+  l: 'łƚȴɫɬɭᶅⱡꝇꝉꞎꬷꬸꬹ𝼑𝼓𝼦',
+  LL: 'Ỻ',
+  ll: 'ỻ',
+  ls: 'ʪ',
+  lum: 'ꝲ',
+  lz: 'ʫ',
+  M: 'ᴍⱮꟿ',
+  m: 'ɱᵯᶆꬺ',
+  mum: 'ꝳ',
+  N: 'ƝȠɴꞐꞤ',
+  n: 'ƞȵɲɳᵰᶇꞑꞥꬻ𝼧',
+  num: 'ꝴ',
+  O: 'ƆƟᴏᴐꝊꝌꟀ',
+  o: 'ɔɵᴖᴗᶗⱺꝋꝍꟁꬽꬾꬿ𝼛',
+  OE: 'Ꞝ',
+  oe: 'ꞝ',
+  Œ: 'ɶ',
+  œ: 'ꭢ',
+  OO: 'Ꝏ',
+  oo: 'ꝏ',
+  OU: 'Ȣᴕ',
+  ou: 'ȣ',
+  P: 'ƤᴘⱣꝐꝒꝔ',
+  p: 'ƥᵱᵽᶈꝑꝓꝕ',
+  Q: 'ɊꝖꝘꞯ',
+  q: 'ɋʠꝗꝙ',
+  qp: 'ȹ',
+  R: 'ƦɌʀⱤꝚꞂꞦꭆ',
+  r: 'ɍɼɽɾᵲᵳᶉꝛꞃꞧꭅꭇꭉꭋꭌ𝼖𝼨',
+  rr: 'ꭈꭊ',
+  RUM: 'Ꝝꝶ',
+  rum: 'ꝝꝵ',
+  S: 'ⱾꜱꞄꞨꟅꟉꟌꟖꟘ',
+  s: 'ȿʂᵴᶊẜẝꞅꞩꟊꟍꟗꟙ𝼞𝼩',
+  SS: 'ẞ',
+  T: 'ŦƬƮȾᴛꞆ',
+  t: 'ŧƫƭȶʈᵵⱦꞇ𝼉𝼪',
+  tc: 'ʨ',
+  th: 'ᵺ',
+  ts: 'ʦꭧ',
+  tum: 'ꝷ',
+  TZ: 'Ꜩ',
+  tz: 'ꜩ',
+  U: 'ɄᴜᵾꞸꞾ',
+  u: 'ʉᶙꞹꞿꭎꭏꭒ',
+  UE: 'Ꞟ',
+  ue: 'ᵫꞟ',
+  ui: 'ꭐ',
+  um: 'ꝸ',
+  uo: 'ꭣ',
+  us: 'ꝰ',
+  V: 'ƲᴠỼꝞ',
+  v: 'ʋᶌỽⱱⱴꝟ',
+  VY: 'Ꝡ',
+  vy: 'ꝡ',
+  W: 'ᴡⱲꟂ',
+  w: 'ⱳꟃ',
+  x: 'ᶍꭖꭗꭘꭙ',
+  Y: 'ƳɎʏỾ',
+  y: 'ƴɏỿꭚ',
+  Z: 'ƵȤᴢⱫⱿꝢꟆ',
+  z: 'ƶȥɀʐʑᵶᶎⱬꝣ',
+  Þ: 'ꝤꝦ',
+  þ: 'ꝥꝧ',
+  ÞÞ: '꟒',
+  þþ: 'ꟓ',
+};
+
+const LATINA_SEM_DECOMPOSICAO = new Map<string, string>(
+  Object.entries(LETRAS_POR_BASE).flatMap(([base, letras]) => Array.from(letras, (letra) => [letra, base] as [string, string])),
+);
+
+function glifoWinAnsi(c: string) {
+  const codigo = c.codePointAt(0) ?? 0;
+  return (codigo >= 0x20 && codigo <= 0x7e) || (codigo >= 0xa0 && codigo <= 0xff) || c in WIN_ANSI_EXTRA;
+}
+
+/** Letra do alfabeto latino (não símbolo, número ou outra escrita): só ela passa pela decomposição de compatibilidade. */
+const LETRA_LATINA = /^(?=\p{L})\p{Script=Latin}$/u;
+
+function caractereWinAnsi(c: string, nome = false): string {
+  if (glifoWinAnsi(c)) return c;
+  if (nome && LETRA_LATINA.test(c)) {
+    // Dígrafos, ligaduras e formas de compatibilidade (Ŀ → L·, ǅ → Dž, ﬁ → fi, Ａ → A): no máximo 3 glifos, todos WinAnsi.
+    const compativel = c.normalize('NFKD').normalize('NFC');
+    if (compativel !== c && Array.from(compativel).length <= 3 && Array.from(compativel).every(glifoWinAnsi)) return compativel;
+    if (LATINA_SEM_DECOMPOSICAO.has(c)) return LATINA_SEM_DECOMPOSICAO.get(c)!;
+  }
+  const base = c.normalize('NFD').replace(/\p{M}+/gu, '');
+  if (base.length === 1 && base !== c && caractereWinAnsi(base) === base) return base;
+  if (nome && LETRA_LATINA.test(c)) {
+    // Compatibilidade fora do WinAnsi (ẛ → s, ʱ → ɦ → h, ᶤ → ɨ → i): sem as marcas, até 3 letras, cada uma pela própria
+    // normalização do nome; se alguma não tiver base (ᵊ → ə), fica '?'.
+    const semMarcas = c.normalize('NFKD').replace(/\p{M}+/gu, '');
+    const partes = Array.from(semMarcas);
+    if (semMarcas !== c && partes.length >= 1 && partes.length <= 3 && partes.every((p) => LETRA_LATINA.test(p))) {
+      const resultado = partes.map((p) => caractereWinAnsi(p, true)).join('');
+      if (!resultado.includes('?')) return resultado;
+    }
+  }
+  return '?';
+}
+
 export function normalizarTextoPdf(valor: string) {
-  return valor
+  const texto = valor
     .replace(/[–—]/g, '-')
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/…/g, '...')
     .replace(/[•·]/g, '-')
     .replace(/\s+/g, ' ')
-    .normalize('NFC')
-    .replace(/[^\x20-\x7E\xA0-\xFF]/gu, '?');
+    .normalize('NFC');
+  return Array.from(texto, (c) => caractereWinAnsi(c)).join('');
+}
+
+/**
+ * Nome da empresa: só espaços colapsados e cada caractere levado ao conjunto WinAnsi, SEM as trocas tipográficas do texto
+ * comum (travessão, aspas curvas, reticências, marcador e ponto médio ficam como no cadastro). Sem fonte Unicode embutida,
+ * decisão de Felipe em 08/11/2026: letra fora do WinAnsi vira a letra base (Ț → T, ă → a) e escrita não latina vira '?'.
+ */
+export function normalizarNomePdf(valor: string) {
+  return unidadesDoNomePdf(valor).join('');
+}
+
+/** O nome normalizado, uma unidade por caractere do cadastro (ǅ → "Dž" é uma unidade só). */
+function unidadesDoNomePdf(valor: string) {
+  return Array.from(valor.replace(/\s+/g, ' ').normalize('NFC'), (c) => caractereWinAnsi(c, true));
+}
+
+function escaparLiteral(valor: string) {
+  return valor.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 }
 
 function literal(valor: string) {
-  return normalizarTextoPdf(valor).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  return escaparLiteral(normalizarTextoPdf(valor));
 }
 
-function texto(t: string, x: number, y: number, tamanho: number, fonte: Fonte = 'F1', cor = COR.texto) {
-  return `BT /${fonte} ${tamanho.toFixed(2)} Tf ${cor} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${literal(t)}) Tj ET\n`;
+function texto(t: string, x: number, y: number, tamanho: number, fonte: Fonte = 'F1', cor = COR.texto, jaNormalizado = false) {
+  return `BT /${fonte} ${tamanho.toFixed(2)} Tf ${cor} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${jaNormalizado ? escaparLiteral(t) : literal(t)}) Tj ET\n`;
 }
 
 function linha(x1: number, x2: number, y: number, cor = COR.linha, largura = 0.6) {
@@ -218,21 +415,109 @@ function montarPaginas(resumo: ResumoParaPdf) {
   p.garantir(20);
   p.atual += linha(MX, A4_W - MX, p.y + 4);
   p.y -= 10;
-  paragrafo(p, 'Kidmais - Resumo para consulta - Condições comerciais da versão selecionada, sem recálculo.', { cor: COR.secundario, tamanho: 8 });
+  paragrafo(p, 'Resumo para consulta - Condições comerciais da versão selecionada, sem recálculo.', { cor: COR.secundario, tamanho: 8 });
   return p.fechar();
+}
+
+/** Larguras AFM da Helvetica-Bold (F2) para ASCII 32 a 126, em milésimos do corpo. */
+const HELVETICA_BOLD = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+  611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+
+/** Larguras AFM da Helvetica-Bold para os glifos WinAnsi de 0x80–0x9F. */
+const HELVETICA_BOLD_EXTRA: Record<string, number> = {
+  '€': 556, '‚': 278, 'ƒ': 556, '„': 500, '…': 1000, '†': 556, '‡': 556, 'ˆ': 333, '‰': 1000, 'Š': 667, '‹': 333,
+  'Œ': 1000, 'Ž': 611, '‘': 278, '’': 278, '“': 500, '”': 500, '•': 350, '–': 556, '—': 1000, '˜': 333, '™': 1000,
+  'š': 556, '›': 333, 'œ': 944, 'ž': 500, 'Ÿ': 667,
+};
+
+/** Largura real em pontos. Letra acentuada mede como a base; símbolo sem medida conta como 1 em (estimativa por cima). */
+export function larguraNegrito(valor: string, tamanho: number) {
+  let milesimos = 0;
+  for (const caractere of valor) {
+    const base = caractere.normalize('NFD').charCodeAt(0);
+    milesimos += HELVETICA_BOLD_EXTRA[caractere] ?? HELVETICA_BOLD[base - 32] ?? 1000;
+  }
+  return milesimos * tamanho / 1000;
+}
+
+/** Corta por largura entre unidades (nunca no meio de uma letra expandida); cada linha volta como lista de unidades. */
+function cortarPorLargura(unidades: string[], largura: number, tamanho: number) {
+  const linhas: string[][] = [];
+  let atual: string[] = [];
+  for (const unidade of unidades) {
+    if (atual.length && larguraNegrito(atual.join('') + unidade, tamanho) > largura) { linhas.push(atual); atual = []; }
+    atual.push(unidade);
+  }
+  if (atual.length) linhas.push(atual);
+  return linhas;
+}
+
+function quebrarPorLargura(unidades: string[], largura: number, tamanho: number) {
+  const palavras: string[][] = [[]];
+  for (const unidade of unidades) {
+    if (unidade === ' ') palavras.push([]);
+    else palavras[palavras.length - 1].push(unidade);
+  }
+  const linhas: string[] = [];
+  let atual = '';
+  for (const palavra of palavras) {
+    const texto = palavra.join('');
+    const candidato = atual ? `${atual} ${texto}` : texto;
+    if (larguraNegrito(candidato, tamanho) <= largura) { atual = candidato; continue; }
+    if (atual) linhas.push(atual);
+    const partes = cortarPorLargura(palavra, largura, tamanho).map((linha) => linha.join(''));
+    atual = partes.pop() ?? '';
+    linhas.push(...partes);
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
+/**
+ * Nome inteiro (o cadastro aceita até 160 caracteres) entre `x` e a coluna do rótulo (x 400), acima da faixa (y 748).
+ * Escolhe o maior corpo que couber; no menor, corta sem respeitar palavras e fica só com as linhas que cabem acima da
+ * faixa, a última terminada em "…" (letras de compatibilidade podem render até 3 glifos cada).
+ */
+function nomeNoCabecalho(nome: string, x: number, topo: number) {
+  const unidades = unidadesDoNomePdf(nome);
+  while (unidades[0] === ' ') unidades.shift();
+  while (unidades[unidades.length - 1] === ' ') unidades.pop();
+  const largura = 400 - 12 - x;
+  const desenhar = (linhas: string[], tamanho: number) => linhas
+    .map((l, i) => texto(l, x, topo - tamanho - i * tamanho * 1.2, tamanho, 'F2', COR.violeta, true)).join('');
+  const cabe = (linhas: string[], tamanho: number) => topo - tamanho - (linhas.length - 1) * tamanho * 1.2 - tamanho * 0.21 >= 751;
+  for (const tamanho of [16, 14, 12, 10, 9, 8, 7]) {
+    const linhas = quebrarPorLargura(unidades, largura, tamanho);
+    if (cabe(linhas, tamanho)) return desenhar(linhas, tamanho);
+  }
+  const linhas = cortarPorLargura(unidades, largura, 7);
+  const textos = linhas.map((linha) => linha.join(''));
+  let cabem = linhas.length;
+  while (cabem > 1 && !cabe(textos.slice(0, cabem), 7)) cabem -= 1;
+  if (cabem === linhas.length) return desenhar(textos, 7);
+  const ultima = [...linhas[cabem - 1]];
+  while (ultima.length && larguraNegrito(ultima.join('') + '…', 7) > largura) ultima.pop();
+  return desenhar([...textos.slice(0, cabem - 1), ultima.join('') + '…'], 7);
 }
 
 function cabecalho(resumo: ResumoParaPdf, logo: LogoJpeg | null) {
   let c = '';
+  let xNome = MX;
   if (logo) {
     // Logo acima da faixa de marca (y 748): nunca cruzam, qualquer que seja a proporção da imagem.
     const proporcao = logo.altura / logo.largura;
     const h = Math.min(112 * proporcao, 50);
     const w = h / proporcao;
     c += `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${MX} ${(808 - h).toFixed(2)} cm /Logo Do Q\n`;
-  } else {
-    c += texto('KIDMAIS', MX, 786, 16, 'F2', COR.violeta);
+    xNome = MX + w + 10;
   }
+  if (resumo.marca?.nome) c += nomeNoCabecalho(resumo.marca.nome, xNome, 806);
   c += texto('RESUMO DA CONTRATAÇÃO', 400, 796, 8, 'F2', COR.secundario);
   c += texto(`V${resumo.numeroVersao} - ${resumo.classificacao}`.slice(0, 40), 400, 783, 8.6, 'F2', COR.violeta);
   c += `q ${COR.violeta} rg ${MX} 748 ${(LARGURA * 0.62).toFixed(2)} 2 re f Q\n`;
@@ -242,14 +527,14 @@ function cabecalho(resumo: ResumoParaPdf, logo: LogoJpeg | null) {
 
 function rodape(pagina: number, total: number) {
   return linha(MX, A4_W - MX, 52)
-    + texto('Kidmais Manager - Resumo da Contratação - documento informativo', MX, 38, 7.4, 'F1', COR.secundario)
+    + texto('iA.Fest - Resumo da Contratação - documento informativo', MX, 38, 7.4, 'F1', COR.secundario)
     + texto(`Página ${pagina} de ${total}`, A4_W - MX - 62, 38, 7.4, 'F1', COR.secundario);
 }
 
-/** Bytes WinAnsi/Latin-1: todo texto já passou por normalizarTextoPdf. */
+/** Bytes WinAnsi: todo texto já passou por normalizarTextoPdf (Latin-1 mais os glifos de 0x80–0x9F). */
 function bytesLatin1(valor: string) {
   const bytes = new Uint8Array(valor.length);
-  for (let i = 0; i < valor.length; i += 1) bytes[i] = valor.charCodeAt(i) & 0xff;
+  for (let i = 0; i < valor.length; i += 1) bytes[i] = WIN_ANSI_EXTRA[valor[i]] ?? (valor.charCodeAt(i) & 0xff);
   return bytes;
 }
 
