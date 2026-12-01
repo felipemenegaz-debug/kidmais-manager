@@ -4,6 +4,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './
 import * as contratoUrl from './contrato-url.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
+import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
 import * as fonteDocumento from '../../lib/contratos/documento/fonte.ts';
 
 test('cancelamento na tela do contrato exige permissão, motivo e confirmação; retry usa mesma chave', async () => {
@@ -66,7 +67,7 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
         './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
         './ListaContratos': { default: Lista },
         './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null },
-        './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia,
+        './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
         './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
       });
       tela.render(); tela.efeitos(); await tique();

@@ -4,6 +4,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './
 import * as contratoUrl from './contrato-url.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
+import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
 import * as fonteDocumento from '../../lib/contratos/documento/fonte.ts';
 import * as futuroOrdem from '../../lib/pagamentos/futuro-ordem.ts';
 
@@ -42,7 +43,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
     './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
     './ListaContratos': { default: Lista },
     './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null },
-    './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia,
+    './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
     './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
     ...extra,
   });
@@ -393,3 +394,33 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
   assert.match(opcoes[0], /^Parcela 2 ·\s*2026-12-23 · R\$\s1\.200,00$/);
   assert.match(opcoes[1], /^Parcela 3 ·\s*2027-01-23 · R\$\s2\.000,00$/);
 });
+
+test('assinatura: nova tentativa no mesmo documento repete a chave; outra versão, sem remontar a tela, envia chave nova', () => comJanela(async () => {
+  const A3 = '00000000-0000-4000-8000-0000000000a3', A4 = '00000000-0000-4000-8000-0000000000a4';
+  const DOC3 = '00000000-0000-4000-8000-0000000000d3', DOC4 = '00000000-0000-4000-8000-0000000000d4';
+  const atual = dados(); atual.versoes[0].documento_revisado_id = DOC3 as never;
+  const enviados: { acao: string; documentoId: string; chaveIdempotencia: string }[] = []; let falhar = true;
+  const dialogoFalso = { confirmar: async (_t: string, _m: string, acao?: () => Promise<void>) => { await acao?.(); return true; }, perguntar: async () => '', avisar: async () => undefined };
+  const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: atual });
+    const corpo = JSON.parse(String(init.body)); if (corpo.acao !== 'assinar') return Response.json({ ok: true, data: {} });
+    enviados.push(corpo);
+    if (falhar) { falhar = false; return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); }
+    // Assinada: a tela relê o painel em seguida, sem ser remontada, e passa a ver a V4 em preparação com outro documento.
+    if (corpo.documentoId === DOC3) {
+      Object.assign(atual.versoes[0], { estado_edicao: 'ASSINADA_KIDMAIS' });
+      atual.versoes.unshift({ ...atual.versoes[0], id: A4, numero_versao: 4, estado_edicao: 'EM_ELABORACAO', status: 'ATIVA', origem_versao_id: A3, documento_revisado_id: DOC4 as never });
+      atual.fluxo.versao_em_preparacao_id = A4; atual.revisoesOperacionais[0].contrato_versao_id = A4;
+    }
+    return Response.json({ ok: true, data: { assinaturaId: 'x' } });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: dialogoFalso } });
+  const assinar = async () => { const r = await m.ciclo(); await (achar(r, 'button', 'Aprovar e assinar pelo buffet').props.onClick as (e: unknown) => Promise<void>)({ currentTarget: null }); };
+  await assinar(); await assinar();
+  assert.equal(enviados.length, 2);
+  assert.equal(enviados[0].documentoId, DOC3);
+  assert.equal(enviados[1].chaveIdempotencia, enviados[0].chaveIdempotencia, 'nova tentativa repete a chave');
+  await assinar();
+  assert.equal(enviados.length, 3);
+  assert.equal(enviados[2].documentoId, DOC4);
+  assert.notEqual(enviados[2].chaveIdempotencia, enviados[0].chaveIdempotencia, 'outra versão recebe chave nova');
+}));

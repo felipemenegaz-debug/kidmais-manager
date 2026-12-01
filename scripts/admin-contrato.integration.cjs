@@ -168,16 +168,42 @@ async function main() {
     await b.call('POST', { acao: 'reautenticar', senha: password });
     await assert.rejects(operarContrato(vid, sign, ordinary.token, ctx), e => e.httpStatus === 403);
     ok('ADMINISTRATIVO não assina');
+    // Chave já gasta em outra versão (Astra r2 P3): 409, nada gravado na V2 e o comprovante gerado antes do INSERT é desfeito.
+    const chaveGasta = (await c.query("SELECT chave_idempotencia::text AS chave FROM contrato_assinaturas WHERE parte='KIDMAIS' AND contrato_versao_id<>$1 LIMIT 1", [vid])).rows[0];
+    assert(chaveGasta, 'Fixture: alguma assinatura do buffet já gravada em outra versão');
+    const contarV2 = async () => (await c.query(`SELECT (SELECT count(*)::int FROM contrato_documentos WHERE contrato_versao_id=$1 AND categoria='COMPROVANTE_ASSINATURA') AS comprovantes,
+  (SELECT count(*)::int FROM contrato_assinaturas WHERE contrato_versao_id=$1) AS assinaturas, (SELECT estado FROM contrato_edicoes WHERE contrato_versao_id=$1) AS estado`, [vid])).rows[0];
+    const antesDaColisao = await contarV2();
+    await assert.rejects(operarContrato(vid, { ...sign, chaveIdempotencia: chaveGasta.chave }, b.token, ctx), e => e.httpStatus === 409 && e.code === 'DADOS_CONTRATUAIS_INCONSISTENTES');
+    assert.deepEqual(await contarV2(), antesDaColisao);
+    assert.deepEqual(antesDaColisao, { comprovantes: antesDaColisao.comprovantes, assinaturas: 0, estado: 'EM_ELABORACAO' });
+    ok('chave gasta em outra versão: 409 e transação desfeita');
     const signed = await Promise.all([operarContrato(vid, sign, b.token, ctx), operarContrato(vid, sign, b.token, ctx)]);
     assert.equal(signed[0].assinaturaId, signed[1].assinaturaId);
     ok('assinatura concorrente e idempotente');
+    // Página recarregada: outra chave, mesma pessoa e mesmo documento → a assinatura existente, sem linha nova.
+    const outraChave = await operarContrato(vid, { ...sign, chaveIdempotencia: crypto.randomUUID() }, b.token, ctx);
+    assert.equal(outraChave.assinaturaId, signed[0].assinaturaId);
+    assert.equal(outraChave.reutilizado, true);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM contrato_assinaturas WHERE contrato_versao_id=$1', [vid])).rows[0].n, 1);
+    ok('repetição com chave nova devolve a mesma assinatura');
+    // Astra r1 P2: a repetição também exige senha recente.
+    // criado_em recua junto: sessoes_administrativas_datas_check exige autenticado_em >= criado_em (Astra r2 P2).
+    s = await consultarSessao(b.token);
+    const sessaoQueAssinou = s.id;
+    assert.equal((await c.query("SELECT sessao_id FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND parte='KIDMAIS'", [vid])).rows[0].sessao_id, sessaoQueAssinou);
+    await c.query("UPDATE sessoes_administrativas SET criado_em=now()-interval '10 minutes',autenticado_em=now()-interval '6 minutes' WHERE id=$1", [sessaoQueAssinou]);
+    await assert.rejects(operarContrato(vid, sign, b.token, ctx), e => e.httpStatus === 403 && /senha/i.test(e.message));
+    // Sem reautenticar aqui: a reautenticação troca a sessão, e a exclusão abaixo precisa atingir a que assinou (Astra r2 P3).
+    ok('repetição com senha antiga é recusada');
     const proofBefore = (await c.query('SELECT to_jsonb(a)::text AS row FROM contrato_assinaturas a WHERE contrato_versao_id=$1', [vid])).rows;
     for (const statement of ["UPDATE contrato_assinaturas SET identidade_snapshot='{}' WHERE contrato_versao_id=$1", 'DELETE FROM contrato_assinaturas WHERE contrato_versao_id=$1', "UPDATE contrato_versoes SET snapshot_hash=repeat('0',64) WHERE id=$1"])
         await assert.rejects(c.query(statement, [vid]), e => e.code === '23514');
     ok('assinatura e snapshot imutáveis no PostgreSQL');
     s = await consultarSessao(b.token);
-    await c.query('UPDATE sessoes_administrativas SET revogado_em=clock_timestamp() WHERE id=$1', [s.id]);
-    await c.query('DELETE FROM sessoes_administrativas WHERE id=$1', [s.id]);
+    assert.equal(s.id, sessaoQueAssinou, 'a sessão excluída é a que assinou');
+    await c.query('UPDATE sessoes_administrativas SET revogado_em=clock_timestamp() WHERE id=$1', [sessaoQueAssinou]);
+    await c.query('DELETE FROM sessoes_administrativas WHERE id=$1', [sessaoQueAssinou]);
     await operarContrato(vid, { acao: 'liberar', revisao: revisaoSalva }, ordinary.token, ctx);
     ok('ADMINISTRATIVO libera após assinatura; sessão histórica excluída');
     assert.deepEqual((await c.query('SELECT to_jsonb(a)::text AS row FROM contrato_assinaturas a WHERE contrato_versao_id=$1', [vid])).rows, proofBefore);
