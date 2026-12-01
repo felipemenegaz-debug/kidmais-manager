@@ -1,0 +1,1614 @@
+{
+ "versao": "B-16 plano rev. 4.1 (fd5f1d5b), 31/10/2026",
+ "escopo": "arquivos versionados de app/, lib/, components/ e kidmais-crm-data-access/ (sem testes, harness e prévias), instrumentation/middleware/proxy/next.config na raiz, arquivos executados pelo render.yaml e suas dependências locais, package.json e render.yaml; árvores c37eab3b (candidata) e 21f86be8 (production)",
+ "classes": {
+  "ENTRADA_HTTP": "escritor iniciado por requisição externa; a manutenção do Render barra requisições novas",
+  "APOS_RESPOSTA": "after() de uma requisição: só nasce de requisição nova; o que já começou termina na drenagem natural (§4.2 passo 2)",
+  "PROCESSADOR_WORKER": "rota acionada por worker com x-kidmais-worker-secret; o chamador entra no inventário operacional (§3) e, se privado/loopback ou desconhecido, bloqueia até prova",
+  "PULSO_DE_POSSE": "temporizador que só existe dentro de uma execução já iniciada",
+  "PRAZO_LOCAL": "temporizador de prazo, aborto ou espera dentro de uma operação em curso; não inicia trabalho",
+  "SO_DISCO": "grava só no disco, nunca no banco",
+  "SO_LOG": "grava só no log, nunca no banco",
+  "SEM_BANCO": "não acessa banco",
+  "CONFIGURACAO": "comando de build/start sem gancho que inicie trabalho",
+  "NAVEGADOR": "código de módulo 'use client' fora do nível do módulo (efeitos, manipuladores de evento): roda no navegador; o fechamento de imports do módulo não chega ao driver do banco (guarda cliente-alcanca-banco), então escrita só por HTTP ao web, que a manutenção barra"
+ },
+ "ocorrencias": {
+  "Worker|components/convites/PromptComCorretor.tsx|worker.current = new Worker(new URL('./corretor-prompt.worker.ts', import.meta.url));": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "Worker|lib/importacao-contrato/pdf-isolado.ts|return rodarEmWorker((o) => new Worker(new URL(\"./pdf-worker-runtime.cjs\", import.meta.url), o), bytes, opcoes);": {
+   "classe": "SEM_BANCO",
+   "motivo": "Worker de PDF da importação de contrato (lib/importacao-contrato/pdf-isolado.ts): sem banco; existe só durante a requisição que o cria",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "after|app/api/acesso/recuperacao/route.ts|after(async () => {": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() de acesso/cadastro (H2/H3): envio e registro depois da resposta; nasce só de requisição, barrada pela manutenção",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "after|app/api/admin/creditos/devolucao/route.ts|after(() => drenarNotificacoesCreditos());": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() do admin de créditos (H5, só candidata): drena ia_credito_notificacoes depois da resposta; nasce só de requisição, barrada pela manutenção; envio em curso coberto pela drenagem natural",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "after|app/api/admin/creditos/route.ts|after(() => drenarNotificacoesCreditos());": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() do admin de créditos (H5, só candidata): drena ia_credito_notificacoes depois da resposta; nasce só de requisição, barrada pela manutenção; envio em curso coberto pela drenagem natural",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "after|app/api/cadastro/route.ts|after(async () => {": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() de acesso/cadastro (H2/H3): envio e registro depois da resposta; nasce só de requisição, barrada pela manutenção",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "after|app/api/integracoes/asaas/webhook/route.ts|agendar: (id) => after(() => processarEventoAgendado(id)),": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() do webhook do Asaas (H4): processa o evento recebido nesta requisição; nasce só de requisição nova, que a manutenção barra; o que já começou termina na drenagem natural",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "after|app/api/integracoes/asaas/webhook/route.ts|agendar: (id) => after(async () => { await processarEventoAgendado(id); await drenarNotificacoesCreditos(); }),": {
+   "classe": "APOS_RESPOSTA",
+   "motivo": "after() do webhook do Asaas (H4): processa o evento recebido nesta requisição e drena notificações de créditos (só candidata); nasce só de requisição nova, que a manutenção barra; o que já começou termina na drenagem natural",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "after|app/api/integracoes/gupshup/webhook/route.ts|after(() => { console.info('[Gupshup webhook]', JSON.stringify(event)); });": {
+   "classe": "SO_LOG",
+   "motivo": "after() só registra o evento no log (console.info); sem banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "after|app/api/integracoes/meta/webhook/route.ts|after(() => { console.info('[Meta webhook]', JSON.stringify(resumo)); });": {
+   "classe": "SO_LOG",
+   "motivo": "after() só registra o evento no log (console.info); sem banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "arquivo-inicializacao|scripts/init-staging-data.cjs|scripts/init-staging-data.cjs|dcb0bbbb113b": {
+   "classe": "SO_DISCO",
+   "motivo": "startCommand: cria/valida data/disponibilidade.json no disco antes do npm start; não conecta ao banco (conteúdo revisado neste sha)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "arquivo-inicializacao|scripts/regressao-v1-estatica.cjs|scripts/regressao-v1-estatica.cjs|5919ee262034": {
+   "classe": "CONFIGURACAO",
+   "motivo": "buildCommand (check:v1:static): roda os testes unitários selecionados, lint, tsc e o build; testes selecionados não usam banco (lacuna declarada: o build roda com o ambiente do serviço, fora dos intervalos medidos)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "arquivo-inicializacao|scripts/regressao-v1-selecao.cjs|scripts/regressao-v1-selecao.cjs|2d9f285db83f": {
+   "classe": "CONFIGURACAO",
+   "motivo": "buildCommand (check:v1:static): roda os testes unitários selecionados, lint, tsc e o build; testes selecionados não usam banco (lacuna declarada: o build roda com o ambiente do serviço, fora dos intervalos medidos)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "arquivo-inicializacao|scripts/regressao-v1-selecao.cjs|scripts/regressao-v1-selecao.cjs|84d0b935b619": {
+   "classe": "CONFIGURACAO",
+   "motivo": "buildCommand (check:v1:static): roda os testes unitários selecionados, lint, tsc e o build; testes selecionados não usam banco (lacuna declarada: o build roda com o ambiente do serviço, fora dos intervalos medidos)",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "arquivo-raiz|next.config.ts|next.config.ts": {
+   "classe": "CONFIGURACAO",
+   "motivo": "configuração do Next (cabeçalhos de segurança, distDir); sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "arquivo-raiz|proxy.ts|proxy.ts": {
+   "classe": "SEM_BANCO",
+   "motivo": "proxy do Next 16: só reescreve domínio personalizado pelo Host e pelo caminho; sem banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "dinamico|components/admin/teste-componente.ts|new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste de componentes (components/admin/teste-componente.ts): importado só por arquivos .test.ts e pelo harness lib/whatsapp/atendimento/harness-postgres.ts; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "dinamico|lib/acessos/teste-carregador.ts|new Function('require', 'exports', 'module', code)((nome: string) => {": {
+   "classe": "SEM_BANCO",
+   "motivo": "carregamento dinâmico de código em apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "dinamico|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|const pgReal = require(process.env.KM_PG);": {
+   "classe": "SEM_BANCO",
+   "motivo": "carregamento dinâmico de código em apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "dinamico|lib/disponibilidade/services/duracao-pacote-livre.test-apoio.ts|new Function('require', 'exports', code)((n: string) => {": {
+   "classe": "SEM_BANCO",
+   "motivo": "carregamento dinâmico de código em apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/api/admin/configuracoes/saloes/[id]/route.ts|z.discriminatedUnion(\"acao\", [ salvar, z.object({ acao: z.literal(\"legenda\"), versao, fotoId: uuid, |57652729c206": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): GRUPOS_ITEM é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/api/admin/configuracoes/saloes/[id]/route.ts|z.object({ acao: z.literal(\"salvar\"), versao, campos: z.object({ convidadosMinimo: numero(10000), co|a4416382e7df": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): GRUPOS_ITEM é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/api/admin/disponibilidade/route.ts|path.join(process.cwd(), \"data\", \"disponibilidade.json\")|6a4a7d0c6430": {
+   "classe": "SEM_BANCO",
+   "motivo": "caminho de arquivo calculado a partir do diretório do processo; não lê nem escreve ao importar",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/admin/fechamentos/[fechamentoId]/revisao/route.ts|z.object({ solicitacaoId: z.string().uuid(), decisao: z.enum([\"APROVAR\", \"RECUSAR\"]), valorBaseAprov|8aeb04f4a3e6": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): valorComercialSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/admin/pagamentos/route.ts|z.object({ fechamentoId: z.string().uuid(), plano: z.union([planoPagamentoSchema, sugestaoPixSchema]|8ce73ca8417c": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): sugestaoPixSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/admin/pagamentos/schemas.ts|pretensaoPixSchema.extend({ meioPagamento: z.literal('PIX'), modalidade: z.literal('PARCELADO'), con|00fd2c319494": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): pretensaoPixSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/disponibilidade/route.ts|path.join( process.cwd(), \"data\", \"disponibilidade.json\", )|55fdd872660e": {
+   "classe": "SEM_BANCO",
+   "motivo": "caminho de arquivo calculado a partir do diretório do processo; não lê nem escreve ao importar",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/fechamentos/cotacao/route.ts|z.object({ // Id V1 (endereço atual) ou código do pacote da empresa (/b/<código>); traduzido pelo en|e6189c4c0892": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): temPeriodoDoPedido é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/api/fechamentos/route.ts|z.object({ identidadeTipo: z.enum([\"NOVO_CLIENTE\", \"CLIENTE_EXISTENTE\"]), provaIdentidade: z.string(|4da9839dfae8": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): camposComerciaisFechamento é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/api/fechamentos/route.ts|z.object({ identidadeTipo: z.enum([\"NOVO_CLIENTE\", \"CLIENTE_EXISTENTE\"]), provaIdentidade: z.string(|6b547825eefb": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): camposComerciaisFechamento é presumido alterado; não acessa banco",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/api/publico/marketing/[slug]/contato/route.ts|criarLimitador()|fff43bfa7037": {
+   "classe": "SEM_BANCO",
+   "motivo": "cria o limitador de requisições: janela fixa em Map na memória da instância, sem banco. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): criarLimitador é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|app/layout.tsx|Geist({ variable: \"--font-geist-sans\", subsets: [\"latin\"], })|ec8a77ffacdd": {
+   "classe": "CONFIGURACAO",
+   "motivo": "fonte do next/font resolvida no build; sem E/S em tempo de execução",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|app/layout.tsx|Geist_Mono({ variable: \"--font-geist-mono\", subsets: [\"latin\"], })|b9d8964aa907": {
+   "classe": "CONFIGURACAO",
+   "motivo": "fonte do next/font resolvida no build; sem E/S em tempo de execução",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/InstalarGuardiaoHistorico.tsx|instalarGuardiaoDeHistorico()|8a2c9f0d1411": {
+   "classe": "NAVEGADOR",
+   "motivo": "instalarGuardiaoDeHistorico (components/admin/marketing/protecao-saida.ts) retorna sem efeito fora do navegador (typeof window === 'undefined'); no navegador só registra um ouvinte de popstate. Módulo 'use client' sem caminho ao banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/admin/LogoEmpresa.tsx|createContext<LogoLida>(null)|9edc5dbd181a": {
+   "classe": "SEM_BANCO",
+   "motivo": "React.createContext ao importar: cria o objeto de contexto em memória (valor padrão literal ou constante); sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/admin/PermissoesAdmin.tsx|createContext<PermissoesNavegacao | null>(null)|f358ddd8a959": {
+   "classe": "SEM_BANCO",
+   "motivo": "React.createContext ao importar: cria o objeto de contexto em memória (valor padrão literal ou constante); sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/admin/fonte.ts|Inter({ subsets: ['latin'], variable: '--font-admin-inter', display: 'swap' })|fa440e831625": {
+   "classe": "CONFIGURACAO",
+   "motivo": "fonte do next/font/google resolvida no build (o loader gera o CSS e baixa os arquivos na compilação); em tempo de execução só devolve nomes de classe",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/admin/inteligencia/PerguntarKidmais.tsx|createContext<Assistente | null>(null)|44efd95ca853": {
+   "classe": "SEM_BANCO",
+   "motivo": "React.createContext ao importar: cria o objeto de contexto em memória (valor padrão literal ou constante); sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/admin/teste-componente.ts|new Proxy({}, { get: (_alvo, chave) => String(chave) })|d7f6ce90881c": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste de componentes (components/admin/teste-componente.ts): importado só por arquivos .test.ts e pelo harness lib/whatsapp/atendimento/harness-postgres.ts; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/fechamento/MarcaPublica.tsx|createContext<MarcaPublica>(MARCA_KIDMAIS)|2496bfab6299": {
+   "classe": "SEM_BANCO",
+   "motivo": "React.createContext ao importar: cria o objeto de contexto em memória (valor padrão literal ou constante); sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/site/fonte.ts|Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-site-display', display: 'swap', axes: ['|6ac5afd40a63": {
+   "classe": "CONFIGURACAO",
+   "motivo": "fonte do next/font/google resolvida no build (o loader gera o CSS e baixa os arquivos na compilação); em tempo de execução só devolve nomes de classe",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|components/site/fonte.ts|Figtree({ subsets: ['latin'], variable: '--font-site-body', display: 'swap', weight: ['400', '500', |56ed270c5e4d": {
+   "classe": "CONFIGURACAO",
+   "motivo": "fonte do next/font/google resolvida no build (o loader gera o CSS e baixa os arquivos na compilação); em tempo de execução só devolve nomes de classe",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/acessos/teste-carregador.ts|createRequire(import.meta.url)|450616186901": {
+   "classe": "SEM_BANCO",
+   "motivo": "carregador de módulos para testes (importado só por arquivos .test.ts); não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/cobranca-padrao.ts|transacaoComPrazo(conexaoDescartavelDoPool, PRAZO_TRANSACAO_INDEPENDENTE_MS)|7124ea18f83b": {
+   "classe": "SEM_BANCO",
+   "motivo": "função de ordem superior: devolve a função que abre a transação quando chamada por uma rota; ao importar só cria a função",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/recuperacao-baseline.ts|(() => { const r = new Set<string>(); for (let mascara = 1; mascara < 1 << NEUTRAS_HOMOLOGACAO.lengt|bcf91bf1753e": {
+   "classe": "SEM_BANCO",
+   "motivo": "constrói esquema zod ou constante em memória ao importar o módulo (raiz importada de outro arquivo ou função de validação); não faz E/S nem agenda trabalho",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|JSON.parse(process.env.KM_SUB)|4f8c5a9f5f78": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste (carregado com -r só pela suíte PG renovacao-cron-cli.postgres.test): lê variáveis KM_* do processo de teste; não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|Number(process.env.KM_PORTA)|b08ac206af2f": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste (carregado com -r só pela suíte PG renovacao-cron-cli.postgres.test): lê variáveis KM_* do processo de teste; não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|require('node:fs')|372fa2b18d8f": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|require('node:module')|5f6dcbe07380": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/assinatura/renovacao-cron-cli.postgres.test-apoio.cjs|require(process.env.KM_PG)|f93db683a5a8": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste (importado só por testes); não roda no servidor publicado",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/cadastro/documentos-legais.ts|hashDocumento(DPA)|464db55ff64e": {
+   "classe": "SEM_BANCO",
+   "motivo": "sha256 do texto legal calculado em memória ao importar",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/clientes/cadastro-contratual.ts|cadastroPayloadSchema .refine(c => !!(c.telefone || c.whatsapp), { message: 'Informe o WhatsApp.', p|74ce2f1ab548": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): cpfValidoServico é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/clientes/cadastro-contratual.ts|z.object({ nomeCompleto: texto.min(3, 'Informe o nome completo.'), cpf: texto.transform(digitos).ref|2118ccd753b5": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): cpfValidoServico é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/contratos/documento/oficial/pdf.ts|join(process.cwd(), \"public\", \"assets\", \"contratos\", \"kidmais-logo-template-v1.jpg\")|f741807f1b8b": {
+   "classe": "SEM_BANCO",
+   "motivo": "caminho de arquivo calculado a partir do diretório do processo; não lê nem escreve ao importar",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/contratos/documento/pdf.ts|join( process.cwd(), \"public\", \"assets\", \"contratos\", \"kidmais-logo-template-v1.jpg\", )|556eb8d18b66": {
+   "classe": "SEM_BANCO",
+   "motivo": "caminho de arquivo calculado a partir do diretório do processo; não lê nem escreve ao importar",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/contratos/integracao-importados/modelo.ts|z.object({ // Payload sem o telefone fixo (a tela não o envia); a regra de contato é aplicada ao cad|40664597baf5": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): cadastroPayloadSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/contratos/integracao-importados/modelo.ts|z.object({ // Payload sem o telefone fixo (a tela não o envia); a regra de contato é aplicada ao cad|caa6bafb380d": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): cadastroPayloadSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/contratos/modelo-empresa/campos.ts|new Map(CAMPOS_CONTRATO.map((c) => [c.chave, c]))|9e29a053977d": {
+   "classe": "SEM_BANCO",
+   "motivo": "índice em memória (Map) sobre a constante CAMPOS_CONTRATO. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Number é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/contratos/modelo-empresa/leitura.ts|[ \"Você transforma o contrato de prestação de serviços de festa de uma empresa (PDF) num MODELO reut|46437c545995": {
+   "classe": "SEM_BANCO",
+   "motivo": "junta com join as linhas fixas do texto da instrução de leitura do contrato. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): CAMPOS_CONTRATO é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/fechamentos/administrativo-schema.ts|z.object({ ...camposComerciaisFechamento, /** Id V1 (dona da agenda pública) ou código do pacote da |2a546d50d786": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): camposComerciaisFechamento é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/fechamentos/administrativo-schema.ts|z.object({ ...camposComerciaisFechamento, /** Id V1 (dona da agenda pública) ou código do pacote da |eb87789c4bc0": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): camposComerciaisFechamento é presumido alterado; não acessa banco",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/fechamentos/comercial-schema.ts|pretensaoPixSchema.nullable().optional()|b918b1e7642c": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): pretensaoPixSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/fechamentos/comercial-schema.ts|z.object(camposComerciaisFechamento).refine(temPeriodoDoPedido, mensagemPeriodoDoPedido)|69edc8761ad5": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): pretensaoPixSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/fechamentos/comercial-schema.ts|z.object(camposComerciaisFechamento)|6ed39090d8d1": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): pretensaoPixSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/festas/schema.ts|z.discriminatedUnion('acao',[ z.object({...contexto,acao:z.literal('invalidar'),motivo}).strict(), z|1599eb3dfa96": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Number é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/http/condicao-pagamento-schema.ts|z.object({ entrada: entradaSchema.nullable().optional(), valorParcela: valorComercialSchema.nullable|83e21cb6c220": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): centavosComerciais é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/http/condicao-pagamento-schema.ts|z.union([z.number(), z.string()]).refine((value) => { try { centavosComerciais(value); return true; |ce5a3095cfae": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): centavosComerciais é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/http/condicao-pagamento-schema.ts|z.union([z.number(), z.string()]).refine((value) => { try { centavosComerciais(value, true); return |ff9cb50f0116": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): centavosComerciais é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/http/limite-publico.ts|criarLimitador()|fff43bfa7037": {
+   "classe": "SEM_BANCO",
+   "motivo": "cria o limitador de requisições: janela fixa em Map na memória da instância, sem banco. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): REGRAS é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/http/origem-cliente.ts|NAO_PUBLICOS.addSubnet(rede, prefixo, 'ipv4')|403a658fd814": {
+   "classe": "SEM_BANCO",
+   "motivo": "estrutura em memória (semáforo, limitador, fila de vagas, circuito ou lista de redes) criada ao importar; não agenda trabalho nem escreve (os arquivos que a definem não têm temporizador classificado como escritor)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/http/origem-cliente.ts|NAO_PUBLICOS.addSubnet(rede, prefixo, 'ipv6')|ced60594aaec": {
+   "classe": "SEM_BANCO",
+   "motivo": "estrutura em memória (semáforo, limitador, fila de vagas, circuito ou lista de redes) criada ao importar; não agenda trabalho nem escreve (os arquivos que a definem não têm temporizador classificado como escritor)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/http/origem-cliente.ts|new BlockList()|a205a4a63818": {
+   "classe": "SEM_BANCO",
+   "motivo": "estrutura em memória (semáforo, limitador, fila de vagas, circuito ou lista de redes) criada ao importar; não agenda trabalho nem escreve (os arquivos que a definem não têm temporizador classificado como escritor)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/multipart.ts|Buffer.from(\"\\r\\n\")|66aa967b0a75": {
+   "classe": "SEM_BANCO",
+   "motivo": "separadores de multipart como Buffer constante",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/multipart.ts|Buffer.from(\"\\r\\n\\r\\n\")|0371ad5ee7b4": {
+   "classe": "SEM_BANCO",
+   "motivo": "separadores de multipart como Buffer constante",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/pdf-worker-runtime.cjs|Object.defineProperty(exports, \"__esModule\", { value: true })|92d61075c2b1": {
+   "classe": "SEM_BANCO",
+   "motivo": "marcador __esModule do módulo CommonJS compilado do worker de leitura de PDF; sem E/S",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/pdf-worker-runtime.cjs|node_worker_threads_1.parentPort?.postMessage(extrairTextoPdf(new Uint8Array(dados.bytes), dados.opc|1b0b700ee9cf": {
+   "classe": "SEM_BANCO",
+   "motivo": "entrada do worker_thread isolado de leitura de PDF: extrai o texto dos bytes recebidos e devolve ao pai por postMessage; sem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/pdf-worker-runtime.cjs|require(\"node:worker_threads\")|e6c20272af68": {
+   "classe": "SEM_BANCO",
+   "motivo": "entrada do worker_thread isolado de leitura de PDF: extrai o texto dos bytes recebidos e devolve ao pai por postMessage; sem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/pdf-worker-runtime.cjs|require(\"node:zlib\")|e52ef00b775b": {
+   "classe": "SEM_BANCO",
+   "motivo": "entrada do worker_thread isolado de leitura de PDF: extrai o texto dos bytes recebidos e devolve ao pai por postMessage; sem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/importacao-contrato/pdf-worker.ts|parentPort?.postMessage(extrairTextoPdf(new Uint8Array(dados.bytes), dados.opcoes))|6963a75ae61f": {
+   "classe": "SEM_BANCO",
+   "motivo": "entrada do worker_thread isolado de leitura de PDF: extrai o texto dos bytes recebidos e devolve ao pai por postMessage; sem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/acoes/conta-pagar.ts|z.object({ descricao: z.string().trim().min(2).max(200), valorCentavos: z.number().int().positive().|ea9c4736d314": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): dataReal é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/agentes/agentes.ts|Object.freeze([documentos, administrativo, atendimento, analista])|a07b6c1f0175": {
+   "classe": "SEM_BANCO",
+   "motivo": "congela o registro dos 4 agentes (objetos com funções selecionar/executar). Impuro só pela autorreferência (executar de documentos cita documentos); as funções só rodam quando uma requisição de assistente as chama",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/conversa.ts|z.object({ texto: z.string().trim().min(1).max(LIMITE_TEXTO), contexto: contextoSchema.optional(), o|70598962f024": {
+   "classe": "SEM_BANCO",
+   "motivo": "schema zod de entrada da conversa (só monta o validador). Impuro só pelo recuo conservador da rodada 10: em conversa.ts há DESCONHECIDO guardado, então texto.slice(0, LIMITE_TEXTO) liga o resultado aos argumentos e LIMITE_TEXTO (o número 300) é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/ferramentas.ts|Object.freeze({ atencao_hoje: atencaoHoje, analisar_recebiveis: analisarRecebiveis, analisar_pagamen|433532f426b9": {
+   "classe": "SEM_BANCO",
+   "motivo": "congela o registro de ferramentas (objeto de funções). Impuro só pelo alias conservador da rodada 7: TELAS_NAVEGACAO entra num campo de e.rastreio em conversa.ts e outra escrita profunda em e (sem chave) é presumida alcançá-lo; as funções só rodam numa requisição do assistente",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/importacao/acao.ts|z.object({ importacaoId: z.string().uuid(), versaoImportacao: z.number().int().min(1), decisaoClient|65540841ea1d": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): decisoesSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/importacao/revisao.ts|z.discriminatedUnion(\"acao\", [ z.object({ acao: z.literal(\"estado\") }).strict(), z.object({ acao: z.|7d70fbba82b8": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): decisoesSchema é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/abrir-tela.ts|TELAS.filter((t) => t !== \"festa\")|77c3686675ac": {
+   "classe": "SEM_BANCO",
+   "motivo": "filtra a lista fechada de telas (strings). Impuro só pelo alias conservador da rodada 7 sobre TELAS_NAVEGACAO (escrita profunda em e, em conversa.ts, presumida alcançá-lo); não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/abrir-tela.ts|z.object({ tela: z.enum(TELAS_NA_TRANSACAO), id: z.string().uuid().optional() }).strict()|6970c4e8958c": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta o schema zod da ferramenta a partir da lista de telas. Impuro só pelo alias conservador da rodada 7 sobre TELAS_NAVEGACAO; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/festa.ts|ferramentaFesta(\"festas.resumir\", \"resumir_festa\", \"Data, contrato, pendências, tarefas, buffet e sa|222227af79db": {
+   "classe": "SEM_BANCO",
+   "motivo": "devolve o objeto que descreve a ferramenta de leitura; preparar só roda quando a ferramenta é chamada e usa as portas do contexto. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Number é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/festa.ts|ferramentaFesta(\"festas.risco\", \"festa_em_risco\", \"Sinais de risco da festa aberta, com o motivo de |d14d91bfbaa0": {
+   "classe": "SEM_BANCO",
+   "motivo": "devolve o objeto que descreve a ferramenta de leitura; preparar só roda quando a ferramenta é chamada e usa as portas do contexto. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): saldoCentavos é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/festas-relacoes.ts|z.object({ ordem: z.enum([\"ASC\", \"DESC\"]).optional(), inicio: dataIso.optional(), fim: dataIso.optio|b9ad43cdcd56": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Number é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/festas-relacoes.ts|z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), \"|50bb53bb8d5e": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Number é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/rotas-navegacao.ts|Object.keys(TELAS_NAVEGACAO)|0e5cf53dcf18": {
+   "classe": "SEM_BANCO",
+   "motivo": "lista as chaves do objeto literal de telas. Impuro só pelo alias conservador da rodada 7 (escrita profunda em e, em conversa.ts, presumida alcançar TELAS_NAVEGACAO); não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/marketing/contatos.ts|z.object({ nome: z.string().trim().min(2, \"Informe seu nome.\").max(120), telefone: telefone.optional|f3903fee3835": {
+   "classe": "SEM_BANCO",
+   "motivo": "monta um schema zod: só constrói o validador, e os callbacks de refine/transform só rodam na validação. Impuro só pelo conservadorismo da rodada 11 (mutador nativo oculto em objeto local): Boolean é presumido alterado; não acessa banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261001_060_postcheck.sql\")|8a521bc855bc": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261001_060_rollback_postcheck.sql\")|c9a74b7e5f75": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261001_060_rollback_precheck.sql\")|f886e31f0ade": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261004_065_postcheck.sql\")|73e165546a45": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261004_065_rollback_postcheck.sql\")|3b86126481fa": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261011_080_postcheck.sql\")|45e885a2ac76": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261011_080_rollback_postcheck.sql\")|5ff8dc4727f9": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261011_081_postcheck.sql\")|e9c55b5e816b": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261011_081_rollback_postcheck.sql\")|d91da25210f7": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/checks/20261011_082_postcheck.sql\")|1586761ac262": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/migrations/20261001_060_whatsapp_atendimento.sql\")|0e9ec4b6c170": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/migrations/20261004_065_whatsapp_nome_perfil.sql\")|fa582211a9ed": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/migrations/20261011_080_whatsapp_mensagens_prontas.sql\")|899834a6597d": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/migrations/20261011_081_whatsapp_prontas_midia.sql\")|10eb0697e935": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/migrations/20261011_082_wall_e_atendimento.sql\")|1d5b46a55bff": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/rollback/20261001_060_whatsapp_atendimento_down.sql\")|13aff5a7881b": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/rollback/20261004_065_whatsapp_nome_perfil_down.sql\")|9080879c2165": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/rollback/20261011_080_whatsapp_mensagens_prontas_down.sql\")|fd157f005a11": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/rollback/20261011_081_whatsapp_prontas_midia_down.sql\")|119b9bdd1a23": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|ler(\"database/rollback/20261011_082_wall_e_atendimento_down.sql\")|d8799b8296c2": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|st(\"20261010\", \"078\", \"catalogo_buffet_por_empresa\")|86a227208723": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/whatsapp/atendimento/migracoes-atendimento-teste.ts|st(\"20261011\", \"079\", \"convite_recuperacao_manual\")|3bf8fc0a05b3": {
+   "classe": "SO_DISCO",
+   "motivo": "apoio de teste (importado só por lib/marketing/harness-postgres.ts e testes): lê arquivos de migration do disco ao importar; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "modulo-sensivel|lib/importacao-contrato/pdf-isolado.ts|import { Worker, type WorkerOptions } from \"node:worker_threads\";": {
+   "classe": "SEM_BANCO",
+   "motivo": "worker_threads usado só para isolar a leitura de PDF (CPU/memória); o worker não tem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "modulo-sensivel|lib/importacao-contrato/pdf-worker-runtime.cjs|const node_worker_threads_1 = require(\"node:worker_threads\");": {
+   "classe": "SEM_BANCO",
+   "motivo": "worker_threads usado só para isolar a leitura de PDF (CPU/memória); o worker não tem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "modulo-sensivel|lib/importacao-contrato/pdf-worker.ts|import { parentPort, workerData } from \"node:worker_threads\";": {
+   "classe": "SEM_BANCO",
+   "motivo": "worker_threads usado só para isolar a leitura de PDF (CPU/memória); o worker não tem banco nem rede",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "nextTick|lib/integracoes/mcp/detector-rede-teste.ts|process.nextTick(() => (this.listenerCount(\"error\") > 0 ? this.destroy(new Error(\"Rede externa bloqueada no teste.\")) : this.destroy()));": {
+   "classe": "SEM_BANCO",
+   "motivo": "detector de rede usado só em testes: encerra o socket simulado no próximo tick",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "npm-script|package.json|build = next build": {
+   "classe": "CONFIGURACAO",
+   "motivo": "comando do Next (next build/next start) sem ganchos pre/post; o servidor só atende requisições",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "npm-script|package.json|start = next start": {
+   "classe": "CONFIGURACAO",
+   "motivo": "comando do Next (next build/next start) sem ganchos pre/post; o servidor só atende requisições",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "render-yaml|render.yaml|buildCommand: npm ci --include=dev && npm run check:v1:static": {
+   "classe": "CONFIGURACAO",
+   "motivo": "render.yaml (staging): tipo e build; build não roda na instância em serviço",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "render-yaml|render.yaml|buildCommand: npm ci --include=dev && npm run check:v1:static && npm run build": {
+   "classe": "CONFIGURACAO",
+   "motivo": "render.yaml (staging): tipo e build; build não roda na instância em serviço",
+   "arvores": [
+    "21f86be8"
+   ]
+  },
+  "render-yaml|render.yaml|startCommand: node scripts/init-staging-data.cjs && npm start": {
+   "classe": "SO_DISCO",
+   "motivo": "render.yaml descreve staging: scripts/init-staging-data.cjs só prepara o disco antes do next start; production usa npm start (metadados do Render, §3)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "render-yaml|render.yaml|type: web": {
+   "classe": "CONFIGURACAO",
+   "motivo": "render.yaml (staging): tipo e build; build não roda na instância em serviço",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "rota-webhook|app/api/integracoes/asaas/webhook/route.ts|app/api/integracoes/asaas/webhook/route.ts": {
+   "classe": "ENTRADA_HTTP",
+   "motivo": "webhook externo (H7): só começa com requisição pública, barrada pela manutenção do Render",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "rota-webhook|app/api/integracoes/gupshup/webhook/route.ts|app/api/integracoes/gupshup/webhook/route.ts": {
+   "classe": "ENTRADA_HTTP",
+   "motivo": "webhook externo (H7): só começa com requisição pública, barrada pela manutenção do Render",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "rota-webhook|app/api/integracoes/meta/webhook/route.ts|app/api/integracoes/meta/webhook/route.ts": {
+   "classe": "ENTRADA_HTTP",
+   "motivo": "webhook externo (H7): só começa com requisição pública, barrada pela manutenção do Render",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "rota-webhook|app/api/integracoes/resend/webhook/route.ts|app/api/integracoes/resend/webhook/route.ts": {
+   "classe": "ENTRADA_HTTP",
+   "motivo": "webhook externo (H7): só começa com requisição pública, barrada pela manutenção do Render",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setImmediate|components/admin/teste-componente.ts|export const tique = () => new Promise((resolve) => setImmediate(resolve));": {
+   "classe": "SEM_BANCO",
+   "motivo": "apoio de teste de componentes (components/admin/teste-componente.ts): importado só por arquivos .test.ts e pelo harness lib/whatsapp/atendimento/harness-postgres.ts; não roda no servidor publicado",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setInterval|app/api/mcp/dependencias.ts|setInterval(() => novo.descarregar(), 60_000).unref();": {
+   "classe": "SO_LOG",
+   "motivo": "agregado do limitador OAuth do MCP (só candidata): descarrega contagens no log a cada 60 s; sem banco",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setInterval|components/admin/AdminShell.tsx|const timer = window.setInterval(carregar, 15000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setInterval|components/admin/AssinaturaCreditos.tsx|const t = setInterval(async () => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setInterval|components/admin/atendimento/AtendimentoWhatsapp.tsx|useEffect(() => { const contador = pedidoAtual; const inicio = window.setTimeout(() => void carregar(),0); const timer = window.setInterval(() => { if (!document.hidden) void carregar(); },10000); return () => { ++contador.current; window.clearTimeout(inicio); window.clearInterval(timer); }; },[carregar]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setInterval|components/festas/Contratacoes.tsx|const timer = window.setInterval(atualizar, 30000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setInterval|components/festas/FestaConsole.tsx|useEffect(()=>{const tick=()=>setAgora(new Date());tick();const timer=setInterval(tick,30000);return()=>clearInterval(timer);},[]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setInterval|lib/whatsapp/atendimento/privacidade.ts|const pulso = setInterval(() => { renovar(db()).then((ok) => { if (!ok) perdeuPosse = true; }, () => {}); }, Math.max(250, Math.floor(posseMs / 3)));": {
+   "classe": "PULSO_DE_POSSE",
+   "motivo": "renova a posse da retenção só DENTRO de uma execução de H9 já iniciada; não começa execução",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/AdminShell.tsx|const prazo = window.setTimeout(() => setDemorou(true), DEMORA_VERIFICACAO_MS);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/AdminShell.tsx|window.setTimeout(() => setTrocando(false), ESPERA_NAVEGACAO_DA_TROCA_MS);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/AssinaturaRetorno.tsx|const t = setTimeout(() => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/ConsentimentoAssistente.tsx|timer = setTimeout(() => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|components/admin/ContratoAdmin.tsx|timers.push(window.setTimeout(()=>{posicionar();parar();},500));": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/ContratoAdmin.tsx|timers.push(window.setTimeout(posicionar,180));": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/EdicaoFesta.tsx|return; let alive = true; const timer = setTimeout(() => { setCalculando(true); adminFetch(url + '?' + consulta).then(r => r.json()).then(b => { if (!b.ok)": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/ExportacaoDados.tsx|window.setTimeout(() => URL.revokeObjectURL(url), 60_000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/ModeloContrato.tsx|definirPrazo: (fn, ms) => setTimeout(fn, ms),": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|components/admin/ResumoContratacao.tsx|setTimeout(() => URL.revokeObjectURL(url), 1000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|function removerAnexo() { if (!selecionada) return; alterarRascunho(selecionada, r => ({ ...r, anexo: null })); setCicloResposta(n => n + 1); window.setTimeout(() => campoResposta.current?.focus(), 0); }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|function usarProntaNaResposta(rascunho: string, origem: string, midia: MidiaPronta | null) { if (origem !== selecionadaAtual.current) return; alterarRascunho(origem, () => ({ texto: rascunho, anexo: midia ? { ...midia, conversaId: origem } : null })); window.setTimeout(() => campoResposta.current?.focus(), 0); }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|function usarSugestao() { if (!sugestao || sugestao.conversaId !== selecionadaAtual.current) return; alterarRascunho(sugestao.conversaId, r => ({ ...r, texto: sugestao.texto })); setSugestao(null); window.setTimeout(() => campoResposta.current?.focus(), 0); }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|function voltarALista() { const anterior = selecionada; setSelecionada(null); setSugestao(null); window.setTimeout(() => { const atual = anterior ? cartoes.current.get(anterior) : undefined; atual?.focus(); atual?.scrollIntoView({ block: 'center' }); }, 0); }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|if (midia && json?.codigo === 'ATENDIMENTO_PRONTA_MIDIA_ALTERADA') { alterarRascunho(alvo, r => r.anexo && r.anexo.prontaId === midia.prontaId ? { ...r, anexo: { ...r.anexo, desatualizado: true } } : r); setCicloResposta(n => n + 1); window.setTimeout(() => botaoRemoverAnexo.current?.focus(), 0); return null; }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|if (r) window.setTimeout(() => tituloConversa.current?.focus(), 0);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|useEffect(() => { const contador = pedidoAtual; const inicio = window.setTimeout(() => void carregar(),0); const timer = window.setInterval(() => { if (!document.hidden) void carregar(); },10000); return () => { ++contador.current; window.clearTimeout(inicio); window.clearInterval(timer); }; },[carregar]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/AtendimentoWhatsapp.tsx|useEffect(() => { const t = window.setTimeout(() => { if (typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1180px)').matches) setResumoAberto(true); }, 0); return () => window.clearTimeout(t); }, []);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/ConfiguracaoAtendimento.tsx|useEffect(() => { const t = window.setTimeout(() => void carregar(), 0); return () => window.clearTimeout(t); }, [carregar]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/MensagensProntas.tsx|const t = window.setTimeout(() => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/MensagensProntas.tsx|const t = window.setTimeout(() => { setRascunho(null); setAvisoUso(null); setOcupado(false); }, 0);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/MensagensProntas.tsx|useEffect(() => { if (!ativa) return; const t = window.setTimeout(() => void carregar(), 0); return () => window.clearTimeout(t); }, [ativa, carregar]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/atendimento/PrivacidadeAtendimento.tsx|useEffect(() => { const t = window.setTimeout(() => void carregar(), 0); return () => window.clearTimeout(t); }, [carregar]);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/importacao/ImportarContratoAntigo.tsx|const timer = window.setTimeout(() => despachar({ tipo: 'avancar' }), INTERVALO_ANALISE_MS);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/marketing/MarketingCampanhas.tsx|try { await navigator.clipboard.writeText(texto); setCopiado(id); window.setTimeout(() => setCopiado(null), 2000); } catch { setCopiado(null); }": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/sair.ts|const prazo = new Promise<boolean>((resolve) => { temporizador = setTimeout(() => resolve(false), restante); });": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/admin/sair.ts|temporizador = setTimeout(() => { controle.abort(); resolve({ tipo: 'tempo' }); }, restante);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/clientes/ClienteForm.tsx|const timer = window.setTimeout(() => setAnalise(null), 0);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/clientes/ClienteForm.tsx|const timer = window.setTimeout(async () => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/clientes/ClientesPage.tsx|const timer = window.setTimeout(async () => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/contrato/ContratoPublico.tsx|setTimeout(() => URL.revokeObjectURL(url), 60000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/ConviteArte.tsx|a.href = png; a.download = 'convite.png'; a.click(); setTimeout(() => URL.revokeObjectURL(png), 1000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/ConviteArte.tsx|a.href = url; a.download = 'convite.png'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/ConviteEditor.tsx|await new Promise(resolve => setTimeout(resolve, 2000));": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/ConviteEditor.tsx|await new Promise(resolve => setTimeout(resolve, 4000));": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/ConvitePresencas.tsx|setTimeout(() => URL.revokeObjectURL(url), 1000);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/convites/FestaParaConvite.tsx|const timer = setTimeout(async () => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|components/fechamento/CalendarioDisponibilidade.tsx|const timer = window.setTimeout(() => void carregar(), 0);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/fechamento/FechamentoWizard.tsx|const t = setTimeout(continuarAposCotacao, 0);": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|components/fechamento/FechamentoWizard.tsx|const temporizador = setTimeout(() => {": {
+   "classe": "NAVEGADOR",
+   "motivo": "temporizador ou Web Worker dentro de componente/efeito/manipulador de um módulo 'use client' (o arquivo começa com a diretiva; nenhuma ocorrência cliente-alcanca-banco para ele nas árvores onde aparece)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/assinatura/asaas.ts|const timer = setTimeout(() => controle.abort(), tempo);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/assinatura/recuperacao-modos.ts|const esperar = j.esperar ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "espera (sleep) dentro de uma operação já em curso; não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/assinatura/webhook-asaas.ts|const limite = new Promise<never>((_, rejeitar) => { timer = setTimeout(() => rejeitar(new CorpoInvalido(408)), TEMPO_CORPO_MS); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/comercial/diagnostico-timeout.ts|const relogio = setTimeout(() => resolver(ESGOTADO), ms);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/convites/service.ts|const esperar = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "espera (sleep) dentro de uma operação já em curso; não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/db/transacao-com-prazo.ts|const timer = setTimeout(() => {": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/exportacao/servico.ts|setTimeout(() => { void final(); }, deps.prazoEnvioMs ?? 10 * 60 * 1000).unref();": {
+   "classe": "SO_DISCO",
+   "motivo": "limpeza do ZIP da exportação no disco depois do prazo; não grava no banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/identidade/delivery/gupshup.sender.ts|timeout = setTimeout(() => {": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/identidade/delivery/otp.sender.ts|const timeout = setTimeout(() => controller.abort(), config.timeoutMs);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/importacao-contrato/multipart.ts|const timer = setTimeout(() => { sinal?.removeEventListener(\"abort\", aoCancelar); resolve(ESGOTOU); }, Math.max(0, ms));": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/importacao-contrato/pdf-isolado.ts|const timer = setTimeout(() => encerrar(interrompido(\"PRAZO\"), true), prazoMs + FOLGA_PRAZO_MS);": {
+   "classe": "SEM_BANCO",
+   "motivo": "prazo do Worker de PDF da importação; o Worker não acessa banco",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/integracoes/gupshup/webhook.ts|timer = setTimeout(() => reject(new BodyError(408)), BODY_TIMEOUT_MS);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/integracoes/mcp/corpo.ts|const prazo = new Promise<\"PRAZO\">((ok) => { timer = setTimeout(() => ok(\"PRAZO\"), prazoMs); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/integracoes/meta/webhook.ts|const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new BodyError(408)), BODY_TIMEOUT_MS); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/integracoes/oauth/cimd.ts|timer = setTimeout(() => {": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/integracoes/oauth/rotas.ts|const prazo = new Promise<\"PRAZO\">((ok) => { timer = setTimeout(() => ok(\"PRAZO\"), ms); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/inteligencia/conversa.ts|const limite = new Promise<null>((ok) => { timer = setTimeout(() => { controle.abort(); ok(null); }, LIMITE_AUXILIAR_MS); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/inteligencia/demerzel/orquestradora.ts|const esgotou = new Promise<typeof PRAZO>((ok) => { timer = setTimeout(() => ok(PRAZO), Math.max(1, this.restante())); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/inteligencia/gateway.ts|temporizador = setTimeout(() => rejeitar(new InteligenciaError(\"INTELIGENCIA_TEMPO_ESGOTADO\", MENSAGEM_FALLBACK, 503)), ms);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/inteligencia/jev/classificador.ts|const esgotou = new Promise<typeof PRAZO>((ok) => { timer = setTimeout(() => { controle.abort(); ok(PRAZO); }, prazo); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/inteligencia/jev/v1/juiz.ts|const esgotou = new Promise<typeof PRAZO>((ok) => { timer = setTimeout(() => ok(PRAZO), prazo); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/inteligencia/modelos/roteador.ts|const timer = setTimeout(() => controle.abort(), pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs);": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "setTimeout|lib/site/fundador-servidor.ts|const prazo = new Promise<null>((fim) => { relogio = setTimeout(() => fim(null), limiteMs); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD"
+   ]
+  },
+  "setTimeout|lib/whatsapp/demo-ativos-teste.ts|const prazo = new Promise<never>((_, rejeitar) => { relogio = setTimeout(() => { controle.abort(); rejeitar(new PrazoEsgotado()); }, prazoMs); });": {
+   "classe": "PRAZO_LOCAL",
+   "motivo": "prazo/aborto local de uma operação já em curso (corpo, chamada externa, transação ou espera); não começa trabalho novo",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "worker-secret|app/api/integracoes/gupshup/atendimento/processar/route.ts|if (!segredo || !/^[\\x21-\\x7e]{32,256}$/.test(segredo) || !secretMatches(request.headers.get('x-kidmais-worker-secret'), segredo)) return new Response(null, { status: 401 });": {
+   "classe": "PROCESSADOR_WORKER",
+   "motivo": "H8: chamador previsto scripts/whatsapp-atendimento-worker.mjs com URL HTTPS completa — destino e classe conferidos no E1 (§3)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "worker-secret|app/api/integracoes/gupshup/atendimento/retencao/route.ts|if (!segredo || !/^[\\x21-\\x7e]{32,256}$/.test(segredo) || !secretMatches(request.headers.get('x-kidmais-worker-secret'), segredo)) return new Response(null, { status: 401 });": {
+   "classe": "PROCESSADOR_WORKER",
+   "motivo": "H9: retenção; sem chamador no repositório — DESCONHECIDO, BLOQUEIA até o E1 (§3)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "worker-secret|app/api/integracoes/marketing/automacoes/processar/route.ts|if (!segredo || segredo.length < 32 || !secretMatches(request.headers.get(\"x-kidmais-worker-secret\") ?? \"\", segredo)) {": {
+   "classe": "PROCESSADOR_WORKER",
+   "motivo": "H10: chamador previsto scripts/marketing-automacoes-worker.mjs só aceita URL de loopback (contorna a manutenção) — DESCONHECIDO, BLOQUEIA até o E1 e a conferência de processos (§3)",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  },
+  "execucao-modulo|lib/inteligencia/leituras/festa.ts|ferramentaFesta(\"festas.pendencias\", \"pendencias_da_festa\", \"Pendências, tarefas e definições que fa|46aaa6ad0b16": {
+   "classe": "SEM_BANCO",
+   "motivo": "rodada 12: ferramentaFesta só devolve um objeto literal no carregamento; montarPendenciasFesta é guardada, e a porta de festas só é chamada dentro de preparar, ao executar a ferramenta",
+   "arvores": [
+    "HEAD",
+    "21f86be8"
+   ]
+  }
+ },
+ "rodada": 3,
+ "nota": "Rodada 3 (P2-R2-01): pureza por referência (aliases, callbacks por referência, reatribuição), imports locais seguidos até a declaração exportada, components/ no escopo e guarda cliente-alcanca-banco. Sem regra genérica de classificação. Reclassificar exige revisão do conteúdo."
+}
