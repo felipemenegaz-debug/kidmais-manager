@@ -46,9 +46,16 @@ test('Gestão: concessão de assinatura encerrada aparece como histórica mesmo 
         assert.match(b, /na assinatura anterior, que foi encerrada/);
         assert.doesNotMatch(b, /enquanto a assinatura continuar ativa|vale 20%|depois, 20%/);
     }
+    // Astra r4 (P3): o bloco precisa existir com o texto da recontratação, não só faltar o atributo.
     const retomada = bloco(gestao(dados({ ...CONFIRMADA, interrompida: true, recontratada: true })));
+    assert.match(retomada, /data-beneficio-fundador="CONFIRMADA_VIGENTE"/);
+    assert.match(retomada, /40% de desconto vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\); depois, o preço do plano/);
+    assert.match(retomada, /contratada de novo depois de um encerramento/);
+    assert.doesNotMatch(retomada, /enquanto a assinatura continuar ativa|depois, 20%/);
     assert.doesNotMatch(retomada, /data-beneficio-interrompido/, 'recontratação Fundador confirmada tem texto próprio');
-    assert.doesNotMatch(bloco(gestao(dados(CONFIRMADA))), /data-beneficio-interrompido/);
+    const padrao = bloco(gestao(dados(CONFIRMADA)));
+    assert.match(padrao, /depois, 20% de desconto enquanto a assinatura continuar ativa/);
+    assert.doesNotMatch(padrao, /data-beneficio-interrompido/);
 });
 
 test('Gestão: confirmada vigente com datas em Brasília, separada do link do comprovante', () => {
