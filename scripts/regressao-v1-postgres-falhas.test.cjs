@@ -14,7 +14,8 @@ const { FALHAS_CONHECIDAS, lerJunit, classificar, aprovada } = require("./regres
 // A lista de falhas conhecidas só diminui: aumentar este teto é decisão de Felipe, visível no diff deste teste.
 // 12 em 01/12/2026: falhas da base cd76b0bd medidas na rodada completa local (docs/CI_POSTGRES.md, seção 13).
 // 11 em 01/12/2026: mapa-dados [130] saiu (operacao_migration_tentativas classificada em lib/guarda/mapa-dados.ts).
-const TETO = 11;
+// 10 em 01/12/2026: sem-fonte [082] saiu (o teste passa o node:crypto real, como os vizinhos desde eb38e563).
+const TETO = 10;
 
 function planosReais() {
   return listarTestesPostgres(raiz).flatMap((arquivo) => {
