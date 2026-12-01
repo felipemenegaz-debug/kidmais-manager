@@ -563,6 +563,9 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/multiempresa-portoes.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-rollback.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts": { descartavel: "112" },
+  // 30/11/2026 (P3 do Astra, Wall-e no Profissional): teto mensal pelo worker no MULTI, uma empresa por plano (Essencial,
+  // Profissional, Premium) com contrato CONFIRMADA; aplica a 135 e a 117 sobre o 112.
+  "lib/whatsapp/atendimento/teto-por-plano.postgres.test.ts": { descartavel: "112" },
   // 04/11/2026 (E-ME2, aplicador da 117 em staging): modelo 112 (sem a 117), com empresa e mensagens reais nas 2 tabelas
   // travadas; papel mínimo, preservação, postcheck real, deriva, down, falha de trava real e retomada.
   "lib/whatsapp/atendimento/aplicador-117.postgres.test.ts": { descartavel: "112" },
