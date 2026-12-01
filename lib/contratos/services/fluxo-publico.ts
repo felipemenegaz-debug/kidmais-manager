@@ -10,6 +10,7 @@ import { gerarContratoOficialPdfDaVersao } from './documento.service';
 import { hashSnapshotContrato } from './snapshot-core';
 import { randomUUID } from 'node:crypto';
 import { detectarPendenciasFinanceiras } from '../../pagamentos/services/pendencias-financeiras.service';
+import { preparacaoAberta } from '../acesso-publico/liberacoes';
 /**
  * D1 — aquisição (consultas, no `tx` do chamador) separada da materialização (só memória). Rotas com Tenant
  * Context adquirem dentro da transação da prova e materializam depois do commit, sem nova consulta e sem
@@ -50,7 +51,8 @@ export async function versaoPublicaId(contratoId: string, tx: DbExecutor = db())
         return null;
     if (f.versao_em_preparacao_id) {
         const e = await edicaoDaVersao(f.versao_em_preparacao_id, tx);
-        if (e?.estado === 'AGUARDANDO_CLIENTE')
+        // 101: preparação com liberação revogada não é oferecida (sem linha nenhuma = legado, como antes).
+        if (e?.estado === 'AGUARDANDO_CLIENTE' && await preparacaoAberta(tx, f.versao_em_preparacao_id))
             return f.versao_em_preparacao_id;
     }
     if (f.versao_vigente_id)

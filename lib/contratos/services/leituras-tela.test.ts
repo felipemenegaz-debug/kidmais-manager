@@ -55,7 +55,7 @@ test('estado da festa: sem festa → null; contrato cancelado; festa invalidada 
 
 test('leiturasDaTela: contrato de outra empresa não lê nada; com posse, usa a versão de referência do próprio contrato', async () => {
   const fora = tx([]);
-  assert.deepEqual(await leiturasDaTela(fora as never, 'c', 'e'), { salao: null, salaoAlteracao: null, estadoFesta: null });
+  assert.deepEqual(await leiturasDaTela(fora as never, 'c', 'e'), { salao: null, salaoAlteracao: null, estadoFesta: null, acessoPublico: null });
   assert.equal(fora.sqls.length, 1); assert.match(fora.sqls[0].sql, /fe\.empresa_id = \$2::uuid/);
   const dentro = tx([
     [/SELECT c\.status FROM contratos/, [{ status: 'ASSINADO' }]],
@@ -64,5 +64,5 @@ test('leiturasDaTela: contrato de outra empresa não lê nada; com posse, usa a 
     [/to_regclass/, [{ tabela: false, festa: false, revisao: false, unidade: false }]],
     [/FROM festas f/, [{ invalidada: false }]],
   ]);
-  assert.deepEqual(await leiturasDaTela(dentro as never, 'c', 'e', new Date('2027-01-01T12:00:00Z')), { salao: null, salaoAlteracao: null, estadoFesta: 'REALIZADA' });
+  assert.deepEqual(await leiturasDaTela(dentro as never, 'c', 'e', new Date('2027-01-01T12:00:00Z')), { salao: null, salaoAlteracao: null, estadoFesta: 'REALIZADA', acessoPublico: null }, 'sem preparação, sem estado de link');
 });

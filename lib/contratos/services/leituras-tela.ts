@@ -1,6 +1,8 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { estadoDerivado, type Estado } from '../../festas/domain.ts';
 import { versaoDeReferencia, type FluxoBase, type VersaoBase } from '../versao-referencia.ts';
+import { estadoAcessoPublico } from '../acesso-publico/liberacoes.ts';
+import { envioDisponivel } from '../acesso-publico/disponibilidade.ts';
 
 /**
  * Leituras da tela de contrato simplificada (plano rev. 4, fase 1). Somente SELECT, no `tx` da posse provada, presas à
@@ -25,7 +27,7 @@ export async function leiturasDaTela(tx: DbExecutor, contratoId: string, empresa
   const contrato = (await tx.query<{ status: string }>(
     `SELECT c.status FROM contratos c JOIN fechamentos fe ON fe.id = c.fechamento_id AND fe.empresa_id = $2::uuid WHERE c.id = $1::uuid`,
     [contratoId, empresaId])).rows[0];
-  if (!contrato) return { salao: null, salaoAlteracao: null, estadoFesta: null };
+  if (!contrato) return { salao: null, salaoAlteracao: null, estadoFesta: null, acessoPublico: null };
   const fluxo = (await tx.query<{ versao_vigente_id: string | null; versao_em_preparacao_id: string | null }>(
     'SELECT versao_vigente_id, versao_em_preparacao_id FROM contrato_fluxos WHERE contrato_id = $1::uuid', [contratoId])).rows[0] ?? null;
   const versoes = (await tx.query<VersaoBase & { snapshot: unknown }>(
@@ -33,6 +35,8 @@ export async function leiturasDaTela(tx: DbExecutor, contratoId: string, empresa
   return {
     ...await salaoDoContrato(tx, contratoId, empresaId),
     estadoFesta: await estadoFestaDoContrato(tx, contratoId, empresaId, { contrato, fluxo, versoes }, agora),
+    // 101: estado do link do cliente da versão em preparação (liberação, último envio, abertura, identidade).
+    acessoPublico: fluxo?.versao_em_preparacao_id ? { ...await estadoAcessoPublico(tx, fluxo.versao_em_preparacao_id), envioDisponivel: envioDisponivel() } : null,
   };
 }
 

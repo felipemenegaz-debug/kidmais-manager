@@ -12,6 +12,8 @@ function carregar(path:string,mocks:Record<string,unknown>,extra='') {
     new Function('require','exports',code)((n:string)=>n in mocks?mocks[n]:['zod','node:crypto'].includes(n)?req(n):{},exports);
     return exports;
 }
+// Sem a 101 (contrato_liberacoes etc.): comportamento legado do acesso público.
+const semAcessoPublico={acessoPublicoInstalado:async()=>false,liberacoesDaVersao:async()=>[],preparacaoAberta:async()=>true,registrarLiberacao:async()=>null,revogarLiberacao:async()=>null,liberacaoDoDesafio:async()=>null,registrarDesafio:async()=>{},autorizarTokenAcesso:async()=>null,registrarEvento:async()=>{},estadoAcessoPublico:async()=>({instalado:false}),comRetrySerializacao:async(f:()=>Promise<unknown>)=>f()};
 class Falha extends Error { code:string; constructor(code:string,message:string){super(message);this.code=code;} }
 const chave='11111111-1111-4111-8111-111111111111';
 function ambiente(estado='AGUARDANDO_CLIENTE',vigente=false) {
@@ -55,6 +57,7 @@ function ambiente(estado='AGUARDANDO_CLIENTE',vigente=false) {
         './alteracoes':{diferencasContratuais},
         './revisao-inicial':carregar('lib/contratos/services/revisao-inicial.ts',{'./errors':{ContratoServiceError:Falha}}),
         './contrato.service':{carregarSnapshot:async()=>({snapshot})},
+        '../acesso-publico/liberacoes':semAcessoPublico,
         // PR-B1: toda ação prova o tenant da sessão e o compara com a empresa do fechamento.
         '../../saas/provar-tenant':{provarTenant:async()=>({empresaComprovada:'empresa-a',membershipId:'m',usuarioId:'u',papelAtual:'REPRESENTANTE_AUTORIZADO'})},
         '../../fechamentos/repositories':{buscarFechamentoPorIdParaAtualizacao:async()=>({id:'f'}),empresaDoFechamentoSemTrava:async()=>'empresa-a'},
@@ -133,6 +136,7 @@ test('token autenticado da versão encerrada recusa leitura/aceite com orientaç
         '../repositories':{buscarContratoPorId:async()=>({id:'c',fechamentoId:'f'}),buscarVersaoPorId:async()=>a.original},
         '../../fechamentos/repositories':{buscarFechamentoPorIdParaAtualizacao:async()=>({id:'f'})},
         './acesso-token':{validarContratoAcessoToken:()=>({versaoId:'v1'})},
+        '../acesso-publico/liberacoes':semAcessoPublico,
         './administrativo.service':{edicaoDaVersao:async()=>({estado:a.edicoes.v1})},
         './errors':{ContratoServiceError:Falha},
     },'\nexport { carregarContratoComVersao as carregarParaTeste };');

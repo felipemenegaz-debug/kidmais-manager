@@ -21,6 +21,7 @@ test.after(() => {
 
 test("token público fica vinculado ao Contrato, versão e validação que iniciaram o OTP", () => {
   const token = criarContratoAcessoToken({
+    liberacaoId: null,
     contratoId: CONTRATO_A,
     versaoId: VERSAO_A,
     validacaoId: VALIDACAO_A,
@@ -39,6 +40,7 @@ test("token público fica vinculado ao Contrato, versão e validação que inici
 
 test("token de um Contrato não autoriza outro Contrato do mesmo Cliente", () => {
   const token = criarContratoAcessoToken({
+    liberacaoId: null,
     contratoId: CONTRATO_A,
     versaoId: VERSAO_A,
     validacaoId: VALIDACAO_A,
@@ -62,6 +64,7 @@ test("token de um Contrato não autoriza outro Contrato do mesmo Cliente", () =>
 
 test("alteração no token invalida a assinatura HMAC", () => {
   const token = criarContratoAcessoToken({
+    liberacaoId: null,
     contratoId: CONTRATO_A,
     versaoId: VERSAO_A,
     validacaoId: VALIDACAO_A,

@@ -98,6 +98,9 @@ const MODELOS = {
   "097": { banco: "kidmais_v1_modelo_097", ate: "097", sem: [] },
   // Salão combinado (fase 1 dos salões, 23/10/2026): inventário inteiro até a 098.
   "098": { banco: "kidmais_v1_modelo_098", ate: "098", sem: [] },
+  // Acesso público do contrato (fase 3 do envio do link, 25/10/2026): inventário até a 101 SEM a 098 (pausada; a 100
+  // recusa a 098 na precheck) — o mesmo retrato do staging (099 e 100 presentes, 098 ausente).
+  "101": { banco: "kidmais_v1_modelo_101", ate: "101", sem: ["098"] },
 };
 /** Modelo dos roteiros de navegador: 063 (padrão) ou 075 (migrations atuais, com 067/068/074a/075). Outro valor é recusado. */
 function modeloE2E(env = process.env) {

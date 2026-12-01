@@ -89,9 +89,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Só o tipo e o código do erro: nunca o objeto inteiro (pode carregar CPF, código OTP, token ou SQL com valores).
     console.error(
       "[Kidmais Identidade API] erro não tratado ao confirmar código",
-      error,
+      { nome: error instanceof Error ? error.name : typeof error, codigo: (error as { code?: unknown } | null)?.code ?? null },
     );
 
     return noStore(

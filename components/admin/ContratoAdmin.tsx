@@ -18,7 +18,7 @@ import PagamentosResumo from './PagamentosResumo';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao } from './contrato-url';
-import { ETAPAS, chaveConferencia, dataPorExtenso, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta } from './contrato-tela';
+import { ETAPAS, chaveConferencia, dataPorExtenso, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloAcessoPublico, rotuloContrato, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta, type AcessoPublicoTela } from './contrato-tela';
 import { referenciaVigente } from '@/lib/contratos/versao-referencia';
 import ContratoImportado from './ContratoImportado';
 import OrigemHistoricaContrato from './OrigemHistoricaContrato';
@@ -52,7 +52,7 @@ type Painel = {
     /** Contrato integrado de importação histórica (061): conferência em papel, original e correções. */
     origemHistorica?: OrigemHistorica | null;
     /** Leituras da tela simplificada: salão (093/094) e estado derivado da festa. */
-    tela?: { salao: string | null; salaoAlteracao: string | null; estadoFesta: string | null };
+    tela?: { salao: string | null; salaoAlteracao: string | null; estadoFesta: string | null; acessoPublico?: AcessoPublicoTela | null };
     revisoesOperacionais:Array<{id:string;contrato_versao_id:string;estado:string;hold_destino_adquirido_em:string|null;status_fechamento:string;ocupa_vigente:boolean;data_evento:string;data_vigente:string;horario_inicio:string;horario_fim:string;slot_alterado:boolean}>;
     financeiro:Array<{id:string;contrato_versao_id:string;valor_total_contratado:string;status:string}>;
     pendencias:Array<{id:string;motivo:string;versao_nova_id:string}>;
@@ -182,9 +182,9 @@ export default function ContratoAdmin() {
         }))));
         return parar;
     },[cid,vid,data,destino,financeiroKey,financeiroPronto]);
-    const executar = async (body: Record<string, unknown>):Promise<{ok:boolean;data?:unknown}> => { if (!v || operacaoEmCurso.current)
+    const executar = async (body: Record<string, unknown>, sufixo = ''):Promise<{ok:boolean;data?:unknown}> => { if (!v || operacaoEmCurso.current)
         return {ok:false}; operacaoEmCurso.current=true; setBusy(true); setError(''); setConferido(null); try {
-        const r = await adminFetch(`/api/admin/contratos/versoes/${v.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const r = await adminFetch(`/api/admin/contratos/versoes/${v.id}${sufixo}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const b = await r.json();
         if (!b.ok)
             throw Error(b.erro);
@@ -275,6 +275,7 @@ export default function ContratoAdmin() {
     const snap = ref?.snapshot;
     const titulo = snap ? tituloFesta(snap) : null;
     const etapa = etapaAtual(v, temVigente, data?.tela?.estadoFesta ?? null);
+    const linkCliente = rotuloAcessoPublico(data?.tela?.acessoPublico);
     const proximoHistorico = data?.contrato.status === 'CANCELADO' ? 'Contratação cancelada. Consulte os registros preservados.' : data?.origemHistorica && ref?.estado_edicao === 'CONCLUIDA' ? (data.origemHistorica.caminhoFinanceiro === 'CONFERIR_HISTORICO' ? 'Conferir os pagamentos do contrato histórico.' : data.origemHistorica.caminhoFinanceiro === 'PLANO_NA_VERSAO_VIGENTE' ? 'Registrar os pagamentos no Financeiro: criar o plano na versão vigente e lançar os recebimentos com a data real.' : data.origemHistorica.caminhoFinanceiro === 'AGUARDAR_REVISAO' ? 'Concluir ou cancelar a revisão aberta antes de registrar os pagamentos.' : 'Contrato histórico conferido. Mudanças seguem uma nova revisão do contrato.') : null;
     const deltaValor = alteracao && v && ref ? v.snapshot.comercial.valorFinalContrato - ref.snapshot.comercial.valorFinalContrato : 0;
     const saida = data ? saidaPagamentos(data.financeiro.length, data.origemHistorica?.caminhoFinanceiro) : null;
@@ -306,12 +307,16 @@ export default function ContratoAdmin() {
  {reserva && pred.revisaoOperacional && <p className={reserva.alerta ? styles.alertaAgenda : styles.discreto} data-reserva={reserva.tipo}>{reserva.texto}{pred.revisaoOperacional.slot_alterado ? ` · nova data: ${dataPorExtenso(pred.revisaoOperacional.data_evento)}, ${faixaHorario(pred.revisaoOperacional.horario_inicio, pred.revisaoOperacional.horario_fim)}` : ''}{data.tela?.salaoAlteracao ? ` · salão na alteração: ${data.tela.salaoAlteracao}` : ''}</p>}
  {conferenciaValida && <p role="status" className={styles.discreto}>Destino conferido às {conferenciaValida.em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>}
  <p className={styles.discreto}>Próximo passo: {proximoPasso(v, docs)}</p>
+ {pred.podeAbrirPublico && linkCliente && <p className={linkCliente.suspenso ? styles.alertaAgenda : styles.discreto} data-link-cliente>{linkCliente.texto}</p>}
  <div className={styles.actions}>
  {pred.podeGerarPdf && !pdfDaRevisao && <button type="button" data-km-primario disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Preparar documento</button>}
  {pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario disabled={busy} onClick={() => { if (window.confirm(`Confirmo que revisei o PDF ${pdfDaRevisao.id} da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`)) action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }); }}>Confirmar revisão do PDF</button></>}
  {pred.podeAssinar && <><label>Confirme sua senha <input type="password" value={senha} autoComplete="current-password" onChange={e => setSenha(e.target.value)}/></label><button type="button" data-km-primario disabled={busy || !senha} onClick={assinar}>Aprovar e assinar pela Kidmais</button></>}
  {pred.podeLiberar && <button type="button" data-km-primario disabled={busy} onClick={() => action({ acao: 'liberar', revisao: v.revisao })}>Liberar para o cliente</button>}
  {pred.podeAbrirPublico && <a className={styles.documentButton} href={`/contrato/${cid}`} target="_blank" rel="noreferrer">Abrir página do cliente ↗</a>}
+ {pred.podeAbrirPublico && linkCliente?.podeEnviar && <button type="button" disabled={busy} onClick={() => void executar({ acao: 'enviar', chaveCliente: crypto.randomUUID() }, '/acesso-publico')}>Enviar link pelo WhatsApp</button>}
+ {pred.podeAbrirPublico && linkCliente && !linkCliente.suspenso && <button type="button" disabled={busy} onClick={() => { const m = window.prompt('Por que suspender o link? O cliente deixa de conseguir assinar esta versão até você reativar.'); if (m && m.trim().length >= 3) void action({ acao: 'revogar_acesso', revisao: v.revisao, geracao: linkCliente.geracao, motivo: m.trim() }); }}>Suspender link</button>}
+ {pred.podeAbrirPublico && linkCliente?.suspenso && <button type="button" data-km-primario disabled={busy} onClick={() => void action({ acao: 'reativar_acesso', revisao: v.revisao, geracao: linkCliente.geracao })}>Reativar link</button>}
  {pred.podeEditar && <button type="button" disabled={busy} onClick={() => { invalidarConferencia(); setEditando(!editando); }}>{editando ? 'Fechar edição' : 'Editar dados desta revisão'}</button>}
  {pred.podeRevalidar && <button type="button" disabled={busy} onClick={() => void revalidar()}>Revalidar destino</button>}
  {pred.podeRecusarComercial && <button type="button" disabled={busy} onClick={() => { const m = window.prompt('Motivo da recusa comercial. A reserva e a preparação serão mantidas.'); if (m && m.trim().length >= 3) action({ acao: 'recusar_comercial', revisao: v.revisao, motivo: m, chaveDecisao: crypto.randomUUID() }); }}>Recusar condição comercial</button>}

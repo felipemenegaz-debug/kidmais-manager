@@ -162,3 +162,30 @@ export function erroPagamentos(status: number, codigo: string | null | undefined
 
 /** Confirmação positiva de agenda (rev. 4, P3-2): presa a contrato + versão + revisão consultados. */
 export const chaveConferencia = (contratoId: string, versaoId: string, revisao: number) => `${contratoId}:${versaoId}:${revisao}`;
+
+/** Estado do link do cliente (101) lido pelo painel: liberação da versão em preparação, último envio e eventos. */
+export type AcessoPublicoTela =
+  | { instalado: false }
+  | { instalado: true; legado?: boolean; liberacao: { id: string; geracao: number; ativa: boolean; revogada: boolean; encerrada: string | null; liberadaEm: string } | null;
+      envio: { estado: string; vencido?: boolean; despachado_em: string | null; resultado_em: string | null; aceito_em: string | null } | null; eventos: string[]; envioDisponivel?: boolean };
+
+const ROTULO_ENVIO: Record<string, string> = {
+  ACEITO: 'Link enviado pelo WhatsApp', INCERTO: 'Envio não confirmado', RECUSADO: 'Envio recusado pelo WhatsApp',
+  ENVIANDO: 'Enviando o link…', PENDENTE: 'Enviando o link…', ABANDONADO: 'Envio não concluído', CANCELADO: 'Link liberado, ainda não enviado',
+};
+/**
+ * Texto do link na faixa da versão aguardando o cliente e a geração que a tela manda junto em suspender/reativar
+ * (a ativa ao suspender, 0 no link legado sem linha; a revogada ao reativar). null quando não há o que mostrar (sem 101,
+ * ou liberação encerrada).
+ */
+export function rotuloAcessoPublico(a: AcessoPublicoTela | null | undefined): { texto: string; suspenso: boolean; podeEnviar: boolean; geracao: number } | null {
+  if (!a || !a.instalado) return null;
+  // Link anterior à 101 (sem linha): continua aberto e pode ser suspenso; o envio pelo painel exige uma liberação registrada.
+  if (!a.liberacao) return a.legado ? { texto: 'Link liberado ao cliente', suspenso: false, podeEnviar: false, geracao: 0 } : null;
+  if (a.liberacao.revogada) return { texto: 'Link suspenso pelo buffet. O cliente não consegue assinar até você reativar.', suspenso: true, podeEnviar: false, geracao: a.liberacao.geracao };
+  if (!a.liberacao.ativa) return null;
+  const partes = [a.envio && ROTULO_ENVIO[a.envio.estado] ? ROTULO_ENVIO[a.envio.estado] : 'Link liberado, ainda não enviado'];
+  if (a.eventos.includes('ABERTURA')) partes.push('aberto pelo cliente');
+  if (a.eventos.includes('IDENTIDADE_COMPROVADA')) partes.push('identidade confirmada');
+  return { texto: partes.join(' · '), suspenso: false, podeEnviar: a.envioDisponivel === true, geracao: a.liberacao.geracao };
+}

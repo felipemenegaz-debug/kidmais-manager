@@ -263,6 +263,10 @@ const ESTADO_POSTGRES = {
   // Correções do navegador (22–23/10): revisão de festa importada/nativa no horário fixo que o modo livre deixou de
   // oferecer, com a regra da 094 (salão com/sem vaga, limite do dia, bloqueio), COMMIT real e outra conexão.
   "lib/agenda/historico-livre-094.postgres.test.ts": { descartavel: "094" },
+  // 25/10/2026: acesso público do contrato (101, fase 3 do envio do link) pelos serviços reais: liberação, desafio com
+  // vínculo, token v2, revogação/reativação por geração, aceite × liberação, encerramento automático, envio manual
+  // (reserva → claim → resultado), constraints e concorrência observada. No 098 (sem a 101) prova o caminho legado.
+  "lib/contratos/acesso-publico/acesso-publico.postgres.test.ts": { descartavel: "101", tambem: ["098"] },
   // 22/10/2026 (base 094 desde 23/10): créditos de IA (095) aplicados pela suíte sobre o modelo 094: pre/postcheck, rollback,
   // ledger, concorrência real (duas conexões, travas observadas), compra/webhook/reconciliação com Asaas dublê, devolução,
   // corte e exportação sem/com 095.

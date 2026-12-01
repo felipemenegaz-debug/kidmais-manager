@@ -104,6 +104,10 @@ const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     // confirmação. Ficam fora a chave de repetição, o aviso interno e quem do atendimento da plataforma concluiu.
     assinatura_arrependimentos: { chave_idempotencia: 'identificador técnico de repetição da tela', aviso_interno: 'controle interno da plataforma (aviso à equipe Kidmais)',
         concluido_por: 'pessoa do atendimento da plataforma (não é da empresa)' },
+    // 101 (link de assinatura): saem liberações (quem liberou/suspendeu, quando e por quê), desafios, envios (estado e datas)
+    // e eventos de abertura/identidade. Ficam fora a chave de repetição, a correlação com o provedor e o id da requisição.
+    contrato_acesso_envios: { chave_logica: 'identificador técnico de repetição da tela', provedor_mensagem_id: 'correlação técnica com o provedor' },
+    contrato_acesso_eventos: { request_id: 'identificador técnico da requisição' },
 };
 
 const BASE: readonly Entidade[] = [
@@ -163,6 +167,10 @@ const BASE: readonly Entidade[] = [
     },
     { arquivo: 'contratos/contrato_assinaturas', tabela: 'contrato_assinaturas', grupo: 'Contratos', descricao: 'Assinaturas e aceites (evidência: método, data, IP e navegador).', onde: em(VERSOES, 'contrato_versao_id') },
     { arquivo: 'contratos/contrato_edicoes', tabela: 'contrato_edicoes', grupo: 'Contratos', descricao: 'Edições de versão.', onde: em(VERSOES, 'contrato_versao_id') },
+    { arquivo: 'contratos/contrato_liberacoes', tabela: 'contrato_liberacoes', grupo: 'Contratos', descricao: 'Liberações do link de assinatura (liberação, suspensão e encerramento).', onde: EMP, migracao: '101' },
+    { arquivo: 'contratos/contrato_acesso_desafios', tabela: 'contrato_acesso_desafios', grupo: 'Contratos', descricao: 'Verificações de identidade abertas pelo link (aceite ou consulta).', onde: EMP, migracao: '101' },
+    { arquivo: 'contratos/contrato_acesso_envios', tabela: 'contrato_acesso_envios', grupo: 'Contratos', descricao: 'Envios do link pelo WhatsApp (situação e datas).', onde: EMP, migracao: '101' },
+    { arquivo: 'contratos/contrato_acesso_eventos', tabela: 'contrato_acesso_eventos', grupo: 'Contratos', descricao: 'Abertura do link e identidade confirmada.', onde: EMP, migracao: '101' },
     { arquivo: 'contratos/contrato_fluxos', tabela: 'contrato_fluxos', grupo: 'Contratos', descricao: 'Versão vigente e em preparação.', onde: em(CONTRATOS, 'contrato_id') },
     { arquivo: 'contratos/contrato_pendencias_financeiras', tabela: 'contrato_pendencias_financeiras', grupo: 'Contratos', descricao: 'Pendências financeiras entre versões.', onde: em(CONTRATOS, 'contrato_id') },
     { arquivo: 'contratos/importacoes', tabela: 'contrato_importacoes', grupo: 'Contratos', descricao: 'Contratos importados.', onde: EMP },

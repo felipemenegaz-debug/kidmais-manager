@@ -41,6 +41,7 @@ import {
   gerarResumoContratacaoPdfDaVersao,
 } from "./documento.service";
 import { criarContratoAcessoToken, validarContratoAcessoToken } from "./acesso-token";
+import { acessoPublicoInstalado, autorizarTokenAcesso, comRetrySerializacao, liberacaoDoDesafio, registrarDesafio, registrarEvento, type FinalidadeDesafio } from "../acesso-publico/liberacoes";
 import { ContratoServiceError } from "./errors";
 import type {
   AssinarContratoPublicoInput,
@@ -79,7 +80,10 @@ async function carregarContratoComVersao(
     );
   }
 
-  const escolhida=acessoToken?validarContratoAcessoToken(acessoToken,{contratoId}).versaoId:await versaoPublicaId(contratoId,customDb);
+  const tokenAcesso=acessoToken?validarContratoAcessoToken(acessoToken,{contratoId}):null;
+  // 101: o token só vale com o desafio gravado e a liberação ainda válida para leitura (revogada nunca vale).
+  if(tokenAcesso)await autorizarTokenAcesso(customDb??db(),tokenAcesso,'LEITURA');
+  const escolhida=tokenAcesso?tokenAcesso.versaoId:await versaoPublicaId(contratoId,customDb);
   const versao = escolhida?await buscarVersaoPorId(escolhida,customDb,{forUpdate}):await buscarVersaoCorrente(
     contrato.id,
     customDb,
@@ -209,6 +213,7 @@ export async function consultarAcessoContrato(input: {
   const clienteContrato = await clienteCanonicoDaVersao(versao);
   const consulta = await consultarCpfPublico(cpfInformado, { clienteId: clienteContrato.id });
   if (consulta.situacao === "NOVO_CLIENTE") acessoNegado();
+  await registrarEvento(db(), versao.id, "ABERTURA").catch(() => {});
 
   return {
     contratoId: contrato.id,
@@ -239,6 +244,7 @@ export async function iniciarDesafioContrato(
   }
 
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId);
+  const finalidade: FinalidadeDesafio = (await edicaoDaVersao(versao.id))?.estado === "AGUARDANDO_CLIENTE" ? "ACEITE" : "CONSULTA";
   const identity = criarIdentityServiceComAmbiente(enviarOtp);
   const desafio = await identity.iniciarDesafio({
     cpf: input.cpf,
@@ -247,12 +253,24 @@ export async function iniciarDesafioContrato(
     escopo: { clienteId: (await clienteCanonicoDaVersao(versao)).id },
   });
 
+  // Gatilho da 101 trava fechamento → contrato e pode pedir nova tentativa (40001): retry limitado da transação.
+  const liberacaoId = await comRetrySerializacao(() => withTransaction(async (tx) => {
+    // Com a 101, todo desafio fica gravado (liberação nula só na versão legada sem linhas); sem ela, nada a gravar.
+    if (!(await acessoPublicoInstalado(tx))) return null;
+    const id = await liberacaoDoDesafio(tx, versao.id, finalidade);
+    const empresa = (await tx.query<{ empresa_id: string }>("SELECT empresa_id FROM fechamentos WHERE id = $1", [contrato.fechamentoId])).rows[0]?.empresa_id;
+    if (!empresa) acessoNegado();
+    await registrarDesafio(tx, { validacaoId: desafio.validacaoId, empresaId: empresa, contratoId: contrato.id, versaoId: versao.id, liberacaoId: id, finalidade });
+    return id;
+  }));
+
   return {
     ...desafio,
     acessoToken: criarContratoAcessoToken({
       contratoId: contrato.id,
       versaoId: versao.id,
       validacaoId: desafio.validacaoId,
+      liberacaoId,
     }),
   };
 }
@@ -269,6 +287,7 @@ export async function obterContextoContratoPublico(input: {
 }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
+  await registrarEvento(db(), versao.id, "IDENTIDADE_COMPROVADA").catch(() => {});
   const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
   return montarContextoContratoPublico(contrato, versao, comprovantes);
 }
@@ -499,6 +518,8 @@ export async function assinarContratoPublico(
         409,
       );
     }
+
+    await autorizarTokenAcesso(tx, acesso, "ACEITE", true);
 
     if (!aceiteDoTemplatePermitido({
       disponivel: true,

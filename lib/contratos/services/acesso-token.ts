@@ -2,14 +2,17 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { ContratoServiceError } from "./errors.ts";
 
-const TOKEN_VERSION = 1;
+// v2 (101): carrega a liberação do desafio. v1 (anterior à 101) continua sendo lido; a autorização no banco só o aceita
+// em versão sem nenhuma liberação registrada (lib/contratos/acesso-publico/liberacoes.ts).
+const TOKEN_VERSION = 2;
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
 
-type ContratoAcessoTokenPayload = {
-  v: 1;
+export type ContratoAcessoTokenPayload = {
+  v: 1 | 2;
   contratoId: string;
   versaoId: string;
   validacaoId: string;
+  liberacaoId?: string | null;
   exp: number;
 };
 
@@ -42,6 +45,7 @@ export function criarContratoAcessoToken(input: {
   contratoId: string;
   versaoId: string;
   validacaoId: string;
+  liberacaoId: string | null;
   ttlMs?: number;
 }) {
   const ttl = input.ttlMs ?? DEFAULT_TTL_MS;
@@ -50,6 +54,7 @@ export function criarContratoAcessoToken(input: {
     contratoId: input.contratoId,
     versaoId: input.versaoId,
     validacaoId: input.validacaoId,
+    liberacaoId: input.liberacaoId,
     exp: Date.now() + ttl,
   };
 
@@ -73,7 +78,8 @@ export function validarContratoAcessoToken(
     ) as Partial<ContratoAcessoTokenPayload>;
 
     if (
-      payload.v !== TOKEN_VERSION ||
+      (payload.v !== TOKEN_VERSION && payload.v !== 1) ||
+      (payload.v === TOKEN_VERSION && payload.liberacaoId !== null && typeof payload.liberacaoId !== 'string') ||
       typeof payload.contratoId !== "string" ||
       typeof payload.versaoId !== "string" ||
       typeof payload.validacaoId !== "string" ||

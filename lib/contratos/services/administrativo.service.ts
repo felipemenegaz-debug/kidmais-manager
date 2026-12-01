@@ -23,6 +23,7 @@ import { buscarClientePorId, buscarAniversariantePorId } from '../../clientes/re
 import { atualizarAniversarianteInterno } from '../../clientes/services/aniversariante.service';
 import { diferencasContratuais } from './alteracoes';
 import { exigirVersaoEditavel, fonteDaRevisaoInicial, prepararEdicaoInicial, type RevisaoInicial } from './revisao-inicial';
+import { reativarLiberacao, registrarLiberacao, revogarLiberacao } from '../acesso-publico/liberacoes';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 export const acaoContratoSchema = z.discriminatedUnion('acao', [
     edicaoFestaSchema,
@@ -35,6 +36,10 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('revisar'), revisao: z.number().int().positive(), documentoId: uuid }).strict(),
     z.object({ acao: z.literal('assinar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('liberar'), revisao: z.number().int().positive() }).strict(),
+    // 101: suspende/reativa o link da versão aguardando o cliente. `geracao` = a que a tela exibiu (ativa ao suspender, 0 no
+    // link legado sem linha; a revogada ao reativar), conferida sob os locks: ação antiga nunca alcança outra geração.
+    z.object({ acao: z.literal('revogar_acesso'), revisao: z.number().int().positive(), geracao: z.number().int().min(0), motivo: z.string().trim().min(3).max(500) }).strict(),
+    z.object({ acao: z.literal('reativar_acesso'), revisao: z.number().int().positive(), geracao: z.number().int().positive() }).strict(),
     z.object({ acao: z.literal('nova_versao'), tipo: z.enum(['NOVA_VERSAO', 'RETIFICACAO', 'ADITIVO']), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid.optional() }).strict(),
     z.object({ acao: z.literal('substituir_preparacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid }).strict(),
 ]);
@@ -251,6 +256,18 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         if(input.acao==='cancelar_revisao' && preparacao?.estado==='CANCELADA')return cancelarPreparacao(tx,preparacao,rc,input.motivo);
         if (!e || e.revisao !== input.revisao)
             conflito('Revisão mudou ou versão legada sem edição. Atualize a tela.');
+        if(input.acao==='revogar_acesso'){
+            if(e.estado!=='AGUARDANDO_CLIENTE')conflito('Só o link de uma versão aguardando o cliente pode ser suspenso.');
+            const r=await revogarLiberacao(tx,{empresaId:empresaAutorizada,contratoId:c.id,versaoId:v.id,usuarioId:s.usuario_id,motivo:input.motivo,geracaoEsperada:input.geracao});
+            await evento(tx,v,s,'CONTRATO_ACESSO_PUBLICO_SUSPENSO',{liberacaoId:r.liberacaoId,legado:r.legado,motivo:input.motivo});
+            return {suspenso:true};
+        }
+        if(input.acao==='reativar_acesso'){
+            if(e.estado!=='AGUARDANDO_CLIENTE')conflito('Só o link de uma versão aguardando o cliente pode ser reativado.');
+            const r=await reativarLiberacao(tx,{empresaId:empresaAutorizada,contratoId:c.id,versaoId:v.id,usuarioId:s.usuario_id,geracaoEsperada:input.geracao});
+            await evento(tx,v,s,'CONTRATO_ACESSO_PUBLICO_REATIVADO',{liberacaoId:r.id,geracao:r.geracao});
+            return {reativado:true};
+        }
         if(input.acao==='cancelar_revisao'){if(!preparacao){if(!e.origem_versao_id||!['EM_ELABORACAO','ASSINADA_KIDMAIS','AGUARDANDO_CLIENTE'].includes(e.estado)||f?.versao_em_preparacao_id!==v.id)conflito('Sem proposta legada aberta para cancelar.');await tx.query("UPDATE contrato_edicoes SET estado='CANCELADA',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1",[v.id,s.usuario_id]);await tx.query("UPDATE contrato_versoes SET status='CANCELADA' WHERE id=$1",[v.id]);await tx.query('UPDATE contrato_fluxos SET versao_em_preparacao_id=NULL WHERE contrato_id=$1',[c.id]);await evento(tx,v,s,'CONTRATO_PROPOSTA_LEGADA_CANCELADA',{motivo:input.motivo,...context});return {cancelada:true};}return cancelarPreparacao(tx,preparacao,rc,input.motivo);}
         if(input.acao==='recusar_comercial'){if(!preparacao)conflito('Sem preparação operacional.');return recusarComercialPreparacao(tx,preparacao,rc,input.chaveDecisao,input.motivo);}
         if(input.acao==='revalidar_destino'){if(!preparacao||!['EM_ELABORACAO','CONGELADA'].includes(preparacao.estado))conflito('Sem preparação aberta.');await revalidarAgendaRevisao(tx,preparacao,rc);return {revalidado:true};}
@@ -336,11 +353,13 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             return { assinaturaId: id };
         }
         if (input.acao === 'liberar') {
+            // Já liberada: nada muda (inclusive um link suspenso — reabrir é só pela ação reativar_acesso, presa à geração).
             if (e.estado === 'AGUARDANDO_CLIENTE')
                 return { reutilizado: true };
             if (e.estado !== 'ASSINADA_KIDMAIS')
                 conflito('A assinatura Kidmais deve existir antes da liberação.');
             await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
+            await registrarLiberacao(tx, { empresaId: empresaAutorizada, contratoId: c.id, versaoId: v.id, usuarioId: s.usuario_id });
             await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
             return { liberado: true };
         }
