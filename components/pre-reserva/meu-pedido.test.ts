@@ -21,7 +21,7 @@ const oferta: Oferta = {
 const pedido: Pedido = {
   id: "11111111-1111-4111-8111-111111111111", protocolo: "KM-11111111", status: "AGUARDANDO_CONTRATO",
   data: "2026-12-03", inicio: "16:00:00", fim: "19:00:00", unidade: "Centro", salao: "Salão principal", oferta,
-  preReserva: { aceite: null, aguardandoConferencia: false, novoAceiteNecessario: false, garantia: null, dinheiro: [], mensagemConferencia: null },
+  preReserva: { aceite: null, aguardandoConferencia: false, novoAceiteNecessario: false, garantia: null, dinheiro: [], mensagemConferencia: null, prazoSinal: null },
 };
 const ate = "2026-12-02T02:30:00.000Z";
 const instanteServidor = Date.parse(ate) - 30_000;

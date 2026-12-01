@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ETAPAS, TIPOS_ACAO, type Oportunidade } from '@/lib/oportunidades/modelo';
 import { MotivoPerda } from './MotivoPerda';
+import { ROTULO_SINAL_AGUARDANDO, useSinaisAguardando } from '../SinaisAguardando';
 import { EstadoCarga, enviarMarketing, useMarketing } from '../marketing/comum';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import styles from './oportunidades.module.css';
@@ -17,6 +18,7 @@ export default function Oportunidades() {
   const [responsavel,setResponsavel]=useState(''),[janela,setJanela]=useState<{item:Oportunidade;feito:boolean}|null>(null),[novo,setNovo]=useState(false);
   const url='/api/admin/oportunidades'+(responsavel?'?responsavelId='+encodeURIComponent(responsavel):'');
   const {dados,falha,carregando,recarregar,dadosDe}=useMarketing<Dados>(url);
+  const sinais=new Set(useSinaisAguardando().map(s=>s.fechamentoId));
   // Atualização em segundo plano (foco da janela, Atualizar) NÃO desativa as ações: o foco chega antes do clique e o
   // desativava, engolindo o primeiro clique de quem volta de outra janela (23/11/2026). Só a primeira carga e a troca de
   // filtro (dados de outra consulta) bloqueiam; a gravação confere a próxima ação esperada no servidor.
@@ -35,7 +37,7 @@ export default function Oportunidades() {
       <div className={styles.funil}>{ETAPAS.map(etapa=>{
         const itens=dados.itens.filter(i=>i.etapa===etapa),conhecidos=itens.filter(i=>i.valor!==null);
         return <section className={styles.coluna} key={etapa} aria-label={etapa}><header><h2>{etapa} <span>{itens.length}</span></h2><p>{moeda(conhecidos.reduce((s,i)=>s+Number(i.valor),0).toFixed(2))}{conhecidos.length<itens.length?' + valores a definir':''}</p></header>
-          {!itens.length&&<p className={styles.vazio}>Nenhuma oportunidade aqui.</p>}{itens.map(i=><article key={i.tipo+i.id} className={styles.cartao}><h3>{i.nome}</h3>{i.canal==='WHATSAPP'&&<p className={styles.origem}>WhatsApp{i.origemWalle?' · nome não verificado':''}</p>}<p>{i.dataEvento?dia(i.dataEvento):'Data a combinar'}</p><strong>{moeda(i.valor)}</strong>
+          {!itens.length&&<p className={styles.vazio}>Nenhuma oportunidade aqui.</p>}{itens.map(i=><article key={i.tipo+i.id} className={styles.cartao}><h3>{i.nome}</h3>{i.canal==='WHATSAPP'&&<p className={styles.origem}>WhatsApp{i.origemWalle?' · nome não verificado':''}</p>}<p>{i.dataEvento?dia(i.dataEvento):'Data a combinar'}</p><strong>{moeda(i.valor)}</strong>{i.tipo!=='CONTATO'&&sinais.has(i.id)&&<p className={styles.alerta}>{ROTULO_SINAL_AGUARDANDO}</p>}
             <p>{dados.responsaveis.find(r=>r.id===i.responsavelId)?.nome??'Sem responsável'}</p>
             {i.proxima?<div className={styles.proxima}><strong>{i.proxima.tipo}</strong><p>{dia(i.proxima.data)}</p>{i.proxima.observacao&&<p>{i.proxima.observacao}</p>}</div>:<p className={styles.alerta}>Sem próxima ação</p>}
             {i.sugerirPerda&&<p className={styles.sugestao}>14 dias sem ação concluída. Sugestão: “Parou de responder”. Confirme antes de encerrar.</p>}

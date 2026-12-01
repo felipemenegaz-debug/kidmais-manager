@@ -125,3 +125,17 @@ test('oferta reaberta pede novo aceite e mantém o histórico da devolução int
   assert.equal(novo.aguardandoConferencia, true);
   assert.deepEqual(novo.dinheiro, reaberta.dinheiro);
 });
+
+test('prazo do comprovante (145, §5.2): calculado no servidor só enquanto o sinal aguarda conferência', () => {
+  // Aceite às 12:00Z do dia 21, festa às 12:00Z do dia 30: prazo = aceite + 24 h (22/11 às 09:00 em São Paulo).
+  const longe = { ...aceite, inicioEvento: '2026-11-30T12:00:00Z', fimEvento: '2026-11-30T14:00:00Z' };
+  const antes = apresentarSituacao('AGUARDANDO_CONTRATO', longe, [], { agora: base.agora });
+  assert.equal(antes.prazoSinal?.vencido, false);
+  assert.match(antes.prazoSinal?.texto ?? '', /^Pague o sinal até 22\/11 às 09:00 e envie o comprovante aqui\./);
+  // Festa no dia seguinte: o prazo (início − 24 h) nasce vencido e o texto é o de horário passado.
+  assert.equal(apresentarSituacao('AGUARDANDO_CONTRATO', aceite, [], { agora: base.agora }).prazoSinal?.vencido, true);
+  // Sinal já conferido ou pedido fora da espera: sem prazo.
+  const conferido: SituacaoDoSinal[] = [{ aceiteSequencia: 1, motivoSemGarantia: null, garantia: 'ATIVA', garantiaAte: '2026-11-29T12:00:00Z', dinheiro: 'RETIDO', valorCentavos: '6000', devolverDesde: null } as unknown as SituacaoDoSinal];
+  assert.equal(apresentarSituacao('AGUARDANDO_CONTRATO', longe, conferido, { agora: base.agora }).prazoSinal, null);
+  assert.equal(apresentarSituacao('CANCELADO', longe, [], { agora: base.agora }).prazoSinal, null);
+});

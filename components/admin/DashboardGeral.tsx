@@ -6,6 +6,7 @@ import { VERSAO_RESUMO_FINANCEIRO, cabecalhoVersaoFinanceira, reaisDe } from '@/
 import styles from './dashboard.module.css';
 import InteligenciaCard from './InteligenciaCard';
 import { MarcaEmpresa, useLogoEmpresaAtiva } from './LogoEmpresa';
+import { ROTULO_SINAL_AGUARDANDO, useSinaisAguardando } from './SinaisAguardando';
 
 type Festa = { id: string; contratoId?: string; versaoId?: string | null; data: string; cliente: string; pacote: string; convidados: number; status: string; hora: string };
 function destinoFesta(festa: Festa) {
@@ -70,6 +71,7 @@ export default function DashboardGeral({ inicial }: { inicial?: PainelDashboard 
   const [erro, setErro] = useState('');
   const [tentativa, setTentativa] = useState(0);
   const logo = useLogoEmpresaAtiva();
+  const sinais = useSinaisAguardando();
 
   useEffect(() => {
     if (inicial) return;
@@ -123,8 +125,12 @@ export default function DashboardGeral({ inicial }: { inicial?: PainelDashboard 
 
       <section className={`${styles.cartao} ${styles.estreito} ${styles.atencaoBloco}`}>
         <h2 className={styles.alertaTitulo}>Precisa de atenção</h2>
-        {painel.atencao.length === 0 && <p className={styles.vazio}>Nada pendente por aqui.</p>}
+        {painel.atencao.length === 0 && sinais.length === 0 && <p className={styles.vazio}>Nada pendente por aqui.</p>}
         <div className={styles.atencao}>
+          {sinais.map((s) => <Link key={`sinal-${s.fechamentoId}`} href={`/admin/fechamentos/${encodeURIComponent(s.fechamentoId)}/revisao`}>
+            <span className={`${styles.ponto} ${styles.amarelo}`} aria-hidden="true" />
+            <div className={styles.cresce}><p>{ROTULO_SINAL_AGUARDANDO}</p><small>{s.cliente || 'Pedido de pré-reserva'} · {s.comprovantes === 1 ? '1 comprovante' : `${s.comprovantes} comprovantes`}</small><strong className={styles.abrir}>Abrir pedido →</strong></div>
+          </Link>)}
           {painel.atencao.map((item) => <Link key={item.href} href={item.href}>
             <span className={`${styles.ponto} ${item.tom === 'alerta' ? styles.vermelho : styles.amarelo}`} aria-hidden="true" />
             <div className={styles.cresce}><p>{item.titulo}</p><small>{item.detalhe}</small><strong className={styles.abrir}>Abrir {item.href.startsWith('/admin/contratos?') ? 'contrato' : 'pendência'} →</strong></div>
