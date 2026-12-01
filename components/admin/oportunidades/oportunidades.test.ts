@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {carregarComponente,cssFalso,elementos,texto} from '../teste-componente.ts';
+import {carregarComponente,cssFalso,elementos,texto,tique} from '../teste-componente.ts';
 // Selo do comprovante do sinal (S2): o id 'contato' também vem na lista para provar que contato não recebe selo.
 const sinaisFalsos={ROTULO_SINAL_AGUARDANDO:'Sinal aguardando conferência',useSinaisAguardando:()=>[{fechamentoId:'negociacao',cliente:'',desde:'',comprovantes:1},{fechamentoId:'contato',cliente:'',desde:'',comprovantes:1}]};
 
@@ -142,4 +142,27 @@ test('rota do funil: GET com origens/campanhas só para quem edita; POST registr
   await rota.POST({corpo});
   assert.deepEqual(chamadas.registrado,corpo);
  }
+});
+
+// Astra r2: o hook real do selo, sem substituto. Cada nova referência de dados busca de novo (sem [recarga] o selo congela)
+// e uma falha depois de carga boa (403, rede) esvazia a lista em vez de manter um sinal que talvez já foi conferido.
+test('selo do sinal: busca de novo a cada recarga e esvazia na falha',async()=>{
+ const sinal=(id:string)=>({fechamentoId:id,cliente:'',desde:'',comprovantes:1});
+ const respostas:(()=>Promise<unknown>)[]=[];const urls:string[]=[];
+ const responder=(status:number,corpo:unknown)=>()=>Promise.resolve({ok:status<300,status,json:()=>Promise.resolve(corpo)});
+ const c=carregarComponente('components/admin/SinaisAguardando.ts',{'@/lib/http/admin-fetch':{adminFetch:(url:string)=>{urls.push(url);return respostas.shift()!();}}});
+ const ciclo=async(recarga:object)=>{c.render('useSinaisAguardando',recarga);c.efeitos();await tique();await tique();return c.render('useSinaisAguardando',recarga) as {fechamentoId:string}[];};
+ const d1={},d2={},d3={},d4={},d5={};
+ respostas.push(responder(200,{ok:true,data:[sinal('antigo')]}));
+ assert.deepEqual((await ciclo(d1)).map(s=>s.fechamentoId),['antigo']);
+ assert.deepEqual((await ciclo(d1)).map(s=>s.fechamentoId),['antigo']);assert.equal(urls.length,1,'mesma carga não busca de novo');
+ respostas.push(responder(200,{ok:true,data:[sinal('novo')]}));
+ assert.deepEqual((await ciclo(d2)).map(s=>s.fechamentoId),['novo'],'recarga troca o selo antigo');
+ respostas.push(responder(403,{ok:false}));
+ assert.deepEqual(await ciclo(d3),[],'403 depois de 200 esvazia');
+ respostas.push(responder(200,{ok:true,data:[sinal('outro')]}));
+ assert.equal((await ciclo(d4)).length,1);
+ respostas.push(()=>Promise.reject(new Error('rede')));
+ assert.deepEqual(await ciclo(d5),[],'falha de rede depois de 200 esvazia');
+ assert.deepEqual(urls,Array(5).fill('/api/admin/pre-reserva/sinais-aguardando'));
 });
