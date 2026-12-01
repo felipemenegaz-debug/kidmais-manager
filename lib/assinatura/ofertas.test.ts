@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { DbExecutor } from '../db/contracts';
 import { conferirCheckoutLegado, confirmarOfertaPaga, consultarOfertas, dataDoPagamento, novosPlanosLigados, prepararOferta, validarPedidoOferta, type Oferta } from './ofertas.ts';
 import { pagamentoDaOferta } from './pagamento-oferta.ts';
+import { valorComercial } from './planos-comerciais.ts';
 import { valorDoProvedor, type AssinaturaProvedor, type CobrancaProvedor, type ClienteAsaas } from './asaas.ts';
 import { iniciarAssinatura, type DepsCobranca } from './cobranca.ts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
@@ -176,23 +177,44 @@ test('pagamento posterior divergente não pode ampliar acesso por um pagamento a
     assert.equal(pagamentoDaOferta(oferta, sub, [pago, { ...depois, status: 'RECEIVED_IN_CASH' }], 'cus_1'), null);
 });
 
+// Renovação é sempre de contratação já confirmada; a primeira parcela (em aberto) tem teste próprio abaixo (Astra r1).
+const confirmada: Oferta = { ...oferta, estado: 'CONFIRMADA', pagamento_confirmacao_id: 'pay_original' };
+
 test('renovação mensal após 12 meses do Fundador exige 20% de desconto (01/12/2026); pagar atrasado não prolonga os 40%', () => {
     const fim = '2027-10-09T12:00:00.000Z';
     const depois = { ...pago, dueDate: '2027-10-09' };
-    assert.equal(pagamentoDaOferta(oferta, sub, [depois], 'cus_1', fim), null);
-    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim));
-    assert.equal(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim), null, 'cheio não é o valor do Fundador no 13º mês');
-    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...pago, dueDate: '2027-09-09', paymentDate: '2027-10-10' }], 'cus_1', fim));
+    assert.equal(pagamentoDaOferta(confirmada, sub, [depois], 'cus_1', fim), null);
+    assert.ok(pagamentoDaOferta(confirmada, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim));
+    assert.equal(pagamentoDaOferta(confirmada, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim), null, 'cheio não é o valor do Fundador no 13º mês');
+    assert.ok(pagamentoDaOferta(confirmada, sub, [{ ...pago, dueDate: '2027-09-09', paymentDate: '2027-10-10' }], 'cus_1', fim));
 });
 
 test('recontratação depois de interrupção (01/12/2026): depois dos 12 meses espera o cheio, nunca os 20%', () => {
     const fim = '2027-10-09T12:00:00.000Z';
     const depois = { ...pago, dueDate: '2027-10-09' };
-    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim, true));
-    assert.equal(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim, true), null);
-    assert.ok(pagamentoDaOferta(oferta, sub, [pago], 'cus_1', fim, true), 'antes do fim, os 40% seguem valendo');
-    const semFundador: Oferta = { ...oferta, fundador_id: null, valor_final_centavos: 19700 };
+    assert.ok(pagamentoDaOferta(confirmada, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim, true));
+    assert.equal(pagamentoDaOferta(confirmada, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim, true), null);
+    assert.ok(pagamentoDaOferta(confirmada, sub, [pago], 'cus_1', fim, true), 'antes do fim, os 40% seguem valendo');
+    const semFundador: Oferta = { ...confirmada, fundador_id: null, valor_final_centavos: 19700 };
     assert.ok(pagamentoDaOferta(semFundador, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim, true), 'sem Fundador o sinal não muda nada');
+});
+
+test('Astra r1 (P1): renovação reagendada segue cobrando os 40% até a primeira_data_regular vigente', () => {
+    const fim = '2027-10-09T12:00:00.000Z', reagendada = '2027-11-09';
+    const antes = { ...pago, dueDate: '2027-10-09' }, em = { ...pago, dueDate: reagendada };
+    assert.ok(pagamentoDaOferta(confirmada, sub, [antes], 'cus_1', fim, false, reagendada), 'vencimento depois do fim, antes da data reagendada: 40%');
+    assert.equal(pagamentoDaOferta(confirmada, sub, [{ ...antes, valorCentavos: 15760 }], 'cus_1', fim, false, reagendada), null);
+    assert.ok(pagamentoDaOferta(confirmada, sub, [{ ...em, valorCentavos: 15760 }], 'cus_1', fim, false, reagendada), 'na data reagendada: 20%');
+    assert.equal(pagamentoDaOferta(confirmada, sub, [em], 'cus_1', fim, false, reagendada), null);
+    assert.ok(pagamentoDaOferta(confirmada, sub, [{ ...em, valorCentavos: 19700 }], 'cus_1', fim, true, reagendada), 'recontratada: cheio na data reagendada');
+});
+
+test('Astra r1 (P2): primeira parcela em aberto vale o preço aceito, mesmo vencendo no último dia dos 12 meses', () => {
+    const fim = '2027-10-09T12:00:00.000Z';
+    const ultimoDia = { ...pago, dueDate: '2027-10-09' };
+    assert.ok(pagamentoDaOferta(oferta, sub, [ultimoDia], 'cus_1', fim, true), 'recontratação aceita antes do instante do fim');
+    assert.equal(pagamentoDaOferta(oferta, sub, [{ ...ultimoDia, valorCentavos: 19700 }], 'cus_1', fim, true), null);
+    assert.ok(pagamentoDaOferta(oferta, sub, [ultimoDia], 'cus_1', fim, false, '2027-10-09'));
 });
 
 test('segundo pagamento anual do Fundador é o de continuidade (20%) mesmo se primeiro pagamento foi confirmado atrasado', () => {
@@ -321,6 +343,26 @@ test('D3: data do pagamento é a mais antiga informada pelo provedor (boleto: di
     assert.equal(dataDoPagamento({ paymentDate: '2026-11-09' }), '2026-11-09');
     assert.equal(dataDoPagamento({ paymentDate: null, confirmedDate: null, clientPaymentDate: null }), null);
     assert.equal(dataDoPagamento({ paymentDate: '11/09/2026', clientPaymentDate: 'x' }), null, 'formato inválido não conta');
+});
+
+test('Astra r1 (P1): recontratação com os 40% vigentes — anual pelo preço do plano, sem Fundador; mensal mantém a concessão', async () => {
+    const db = new Banco();
+    db.propria = { id: 'conc', estado: 'CONFIRMADA', vigente: true, beneficio_fim: '2027-10-09T12:00:00.000Z' };
+    const c = await consultarOfertas(db, E, env);
+    const essencial = c!.planos.find(p => p.id === 'essencial')!;
+    assert.deepEqual([c?.fundador, c?.fundadorRecontratacao], [true, true]);
+    assert.equal(essencial.anual, essencial.anualRegular, 'tela mostra o anual pelo preço do plano');
+    assert.notEqual(essencial.mensal, essencial.mensalRegular, 'mensal segue com os 40%');
+    await assert.rejects(prepararOferta(db, E, U, { ...pedido, ciclo: 'ANUAL', valorEsperadoCentavos: valorComercial('essencial', 'anual', true) }),
+        'anual com 40% recusado: o valor mudou');
+    const anual = await prepararOferta(db, E, U, { ...pedido, ciclo: 'ANUAL', valorEsperadoCentavos: essencial.anualRegular });
+    assert.deepEqual([anual.fundador_id, anual.valor_final_centavos], [null, essencial.anualRegular]);
+    const comAnualAberta = await consultarOfertas(db, E, env);
+    assert.equal(comAnualAberta!.planos.find(p => p.id === 'essencial')!.anual, essencial.anualRegular, 'anual em aberto não volta a anunciar 40%');
+    const mensal = new Banco();
+    mensal.propria = { ...db.propria, estado: 'CONFIRMADA' };
+    const m = await prepararOferta(mensal, E, U, { ...pedido, valorEsperadoCentavos: essencial.mensal });
+    assert.deepEqual([m.fundador_id, m.valor_final_centavos], ['conc', essencial.mensal]);
 });
 
 /** P2-R1 (revisão de 31c5704d): com oferta pendente, a consulta devolve a condição PERSISTIDA dela, não a disponibilidade atual. */

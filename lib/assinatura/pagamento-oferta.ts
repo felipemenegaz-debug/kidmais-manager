@@ -5,7 +5,7 @@ import { valorPosBeneficioFundador } from './planos-comerciais.ts';
 
 /** Prova reconsultada no provedor. Conteúdo de webhook/retorno do navegador não é aceito aqui. */
 export function pagamentoDaOferta(oferta: Oferta, assinatura: AssinaturaProvedor | null, pagamentos: readonly CobrancaProvedor[], clienteId: string | null, beneficioFim: string | null = null,
-    fundadorRecontratado = false) {
+    fundadorRecontratado = false, dataRegularRenovacao: string | null = null) {
     if (!assinatura || assinatura.externalReference !== oferta.empresa_id || !clienteId || assinatura.customer !== clienteId
         || cicloDoProvedor(assinatura.cycle) !== oferta.ciclo) return null;
     const quitadas = pagamentos.filter(p => !p.deleted && ['RECEIVED','CONFIRMED','RECEIVED_IN_CASH'].includes(p.status))
@@ -17,9 +17,16 @@ export function pagamentoDaOferta(oferta: Oferta, assinatura: AssinaturaProvedor
         || !Number.isFinite(Date.parse(pagamento.dueDate))
         || new Date(pagamento.dueDate).toISOString().slice(0,10) !== pagamento.dueDate) return null;
     // Na renovação, o vencimento define a faixa de preço; pagar tarde não prolonga o desconto.
-    const regular = (beneficioFim && pagamento.dueDate >= beneficioFim.slice(0,10))
-        || (oferta.ciclo === 'ANUAL' && oferta.estado === 'CONFIRMADA'
-            && pagamento.id !== oferta.pagamento_confirmacao_id);
+    // Revisão do Astra r1 (01/12/2026):
+    // - a primeira parcela (oferta em aberto) vale sempre o preço aceito na síntese, mesmo vencendo no dia em que os 12 meses
+    //   originais terminam (recontratação aceita antes do instante do fim);
+    // - a data de transição é a `primeira_data_regular` do registro vigente da renovação, que pode ter sido reagendada para
+    //   garantir o aviso de 30 dias; até ela o provedor segue cobrando o valor Fundador. Sem registro, o fim do benefício.
+    const transicao = dataRegularRenovacao ?? beneficioFim?.slice(0,10) ?? null;
+    const regular = oferta.estado !== 'EM_ABERTO' && (
+        (transicao !== null && pagamento.dueDate >= transicao)
+        || (oferta.ciclo === 'ANUAL' && oferta.estado === 'CONFIRMADA' && dataRegularRenovacao === null
+            && pagamento.id !== oferta.pagamento_confirmacao_id));
     // Fundador do 13º mês em diante (decisão de 01/12/2026): 20% sobre o valor cheio gravado, salvo recontratação depois de
     // interrupção (recontratacao-fundador.ts), que paga o cheio; sem Fundador, o valor cheio.
     const esperado = !regular ? oferta.valor_final_centavos

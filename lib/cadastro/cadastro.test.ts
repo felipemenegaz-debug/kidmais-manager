@@ -414,7 +414,8 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
         'com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado',
         'Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento',
         'o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima',
-        'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano.',
+        'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano;',
+        'no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador',
         'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
     ]) assert.ok(t.includes(trecho), trecho);
 });
