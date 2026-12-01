@@ -860,8 +860,8 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   return depois;
 }
 
-/** O que a auditoria da agenda registra, sem o carimbo de quem/quando configurou (muda a cada gravação). */
-function fotografiaAuditada(a: Pick<AgendaEscopo, "config" | "saloes" | "combinados" | "horarios">) {
+/** O que a auditoria da agenda registra, sem o carimbo de quem/quando configurou (muda a cada gravação). Exportada para teste. */
+export function fotografiaAuditada(a: Pick<AgendaEscopo, "config" | "saloes" | "combinados" | "horarios">) {
   const config = a.config && { ...a.config, configuradoPor: null, configuradoEm: null };
   return JSON.stringify({
     config, saloes: a.saloes, combinados: a.combinados,

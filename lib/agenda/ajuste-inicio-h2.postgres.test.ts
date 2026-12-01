@@ -10,7 +10,7 @@ import type { Client } from "pg";
 import type { DbExecutor } from "../db/contracts.ts";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import { consultarDisponibilidadeData, revalidarHorarioSelecionado } from "../disponibilidade/services/availability.service.ts";
-import { lerAgendaEscopo, salvarAgendaEscopo, type AgendaEscopo, type SalvarAgenda } from "./configuracao-unidade.ts";
+import { fotografiaAuditada, lerAgendaEscopo, salvarAgendaEscopo, type AgendaEscopo, type SalvarAgenda } from "./configuracao-unidade.ts";
 import { cenario, representante } from "../../scripts/integracao-importados-test-support.ts";
 import { configuracaoAgenda } from "../contratos/integracao-importados/repositorio.ts";
 import { corpoDaTelaH1 } from "../../components/admin/assistente-agenda-h1.test-apoio.ts";
@@ -411,14 +411,28 @@ test("Astra r2 (P2): os mesmos salões do horário em outra ordem não mudam a v
   const ordem = lida.horarios[0]!.saloes.map((id) => nomes.get(id)!);
   assert.equal(ordem.length, 2);
   const auditadas = await auditorias(c.empresa);
-  // O save apaga e reinsere os vínculos na ordem recebida: mandar os mesmos dois salões invertidos muda a ordem física.
+  // O save apaga e reinsere os vínculos na ordem recebida: mandar os mesmos dois salões invertidos. A ordem da leitura não é
+  // garantida (agregação sem ORDER BY), por isso a inversão é conferida no corpo enviado e a leitura só pelo conjunto (Astra r3).
   const corpo = corpoDaTelaH1(lida, null, "CONFIGURACOES");
-  const r = await post({ ...corpo, horarios: corpo.horarios.map((h) => ({ ...h, saloes: [...h.saloes].reverse() })) });
+  const invertido = { ...corpo, horarios: corpo.horarios.map((h) => ({ ...h, saloes: [...h.saloes].reverse() })) };
+  assert.deepEqual(invertido.horarios[0]!.saloes, [...ordem].reverse(), "o corpo enviado inverte a ordem lida");
+  const r = await post(invertido);
   const depois = await getAgenda();
-  assert.deepEqual(depois.horarios[0]!.saloes.map((id) => nomes.get(id)!), [...ordem].reverse(), "a leitura devolve os vínculos na ordem nova");
+  assert.deepEqual(depois.horarios[0]!.saloes.map((id) => nomes.get(id)!).sort(), [...ordem].sort(), "os mesmos salões na leitura");
   assert.equal((r.json.data as { versaoAgenda: string }).versaoAgenda, lida.versaoAgenda);
   assert.equal(depois.versaoAgenda, lida.versaoAgenda);
   assert.equal(await auditorias(c.empresa), auditadas, "mesmos salões em outra ordem não auditam");
+});
+
+test("Astra r3 (P3): a fotografia da auditoria ignora a ordem dos salões do horário e percebe a troca de salão", () => {
+  const agenda = (saloes: string[]) => ({ config: null, saloes: [], combinados: [],
+    horarios: [{ id: "h", nome: "Tarde", inicio: "16:00:00", fim: "20:00:00", dias: [6, 7], capacidade: 2, saloes,
+      ajusteInicioAntesMinutos: 0, ajusteInicioDepoisMinutos: null }] }) as unknown as Parameters<typeof fotografiaAuditada>[0];
+  assert.equal(fotografiaAuditada(agenda(["s1", "s2"])), fotografiaAuditada(agenda(["s2", "s1"])));
+  assert.notEqual(fotografiaAuditada(agenda(["s1", "s2"])), fotografiaAuditada(agenda(["s1", "s3"])));
+  const entrada = ["s2", "s1"];
+  fotografiaAuditada(agenda(entrada));
+  assert.deepEqual(entrada, ["s2", "s1"], "não reordena a lista da agenda");
 });
 
 test("Astra r1 (P2), corte 2: a importação de contrato escolhe o horário só pelo antes, também com o par assimétrico gravado", async () => {
