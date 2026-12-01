@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -875,4 +876,142 @@ test('25. avisos (r2 P3): base e uso LITERAIS com bloqueio, cancelamento, reserv
     await consumirDe(x.e, 5, 'r3-antiga-este-mes');
     assert.deepEqual((await q('SELECT consumido::int AS c, disponivel::int AS d FROM ia_credito_lotes WHERE id = $1::uuid', [antiga.loteId])).rows[0], { c: 20, d: 30 });
     assert.deepEqual(await uso(x.e), { direito: 30, uso: 27, base: 65 }, 'uso 22 + 5; base 30 + 30 + 5 (os 15 do mês passado ficam fora)');
+});
+
+// ENSAIO do bloco de corte com mês anterior: só nesta worktree, nunca commitado.
+const NUCLEO = process.env.KIDMAIS_ENSAIO_NUCLEO ?? 'D:/glass/KidMais Manager/ambientes-locais/blocos-franquia-antecipada-staging/nucleo.cjs';
+const carregarNucleo = () => createRequire(import.meta.url)(NUCLEO) as { corteMesAnterior: (db: unknown, o: { codigo: string; aplicar: boolean; reconhecer?: unknown }) => Promise<Record<string, any>> };
+const codigoDe = async (e: string) => (await q('SELECT codigo FROM empresas WHERE id = $1::uuid', [e])).rows[0].codigo as string;
+const contagens = async (e: string) => (await q(`SELECT (SELECT count(*) FROM ia_credito_carteiras WHERE empresa_id = $1::uuid)::int AS carteiras,
+    (SELECT count(*) FROM ia_credito_cortes WHERE empresa_id = $1::uuid)::int AS cortes, (SELECT count(*) FROM ia_credito_lotes WHERE empresa_id = $1::uuid)::int AS lotes`, [e])).rows[0];
+
+test('26. ENSAIO: corte com mês anterior concede a franquia pela manutenção real e o consumo funciona', { skip: !opt() }, async () => {
+    if (!(await q("SELECT to_regclass('public.ia_credito_franquias_ciclo') AS t")).rows[0].t) await q(UP);
+    const { corteMesAnterior } = carregarNucleo();
+    const { ciclo } = await mes();
+    const { e } = await comPlano([['essencial', -3]], { carteira: false });
+    const codigo = await codigoDe(e);
+
+    // Simulação: mostra a prévia e não deixa resto.
+    const sim = await corteMesAnterior(c, { codigo, aplicar: false, reconhecer: (t: DbExecutor, id: string) => reconhecerFranquia(t, id) });
+    assert.equal(sim.estado, 'SIMULACAO_DESFEITA');
+    assert.equal(sim.previa.concedida, true);
+    assert.equal(sim.previa.quantidade, 10);
+    assert.deepEqual(await contagens(e), { carteiras: 0, cortes: 0, lotes: 0 });
+
+    // Aplicação: gatilhos ATIVOS, sem fixture.
+    const ap = await corteMesAnterior(c, { codigo, aplicar: true });
+    assert.equal(ap.estado, 'APLICADO');
+    assert.ok(ap.mes < ciclo, 'mês do corte anterior ao ciclo');
+    assert.deepEqual(await contagens(e), { carteiras: 1, cortes: 1, lotes: 0 });
+    const k = (await q("SELECT to_char(mes, 'YYYY-MM-DD') AS mes, limite_mensal, usado, quantidade_legado::int AS q, lote_id, referencia_autorizacao AS r FROM ia_credito_cortes WHERE empresa_id = $1::uuid", [e])).rows[0];
+    assert.deepEqual({ mes: k.mes, l: k.limite_mensal, u: k.usado, q: k.q, lote: k.lote_id }, { mes: ap.mes, l: 0, u: 0, q: 0, lote: null });
+
+    // Manutenção REAL com a flag: 10 Convites na primeira, nada na repetição.
+    const m1 = await tx(c)((t) => manutencaoEmpresa(t, e, LIGADA));
+    assert.equal(m1.franquia.concedida, true);
+    assert.equal(m1.franquia.porPlano, true);
+    assert.deepEqual((await linhas(e)).map((l: { tipo: string; concedido: number; devido: number }) => [l.tipo, l.concedido, l.devido]), [['RECONHECIMENTO', 10, 10]]);
+    assert.deepEqual((await lotes(e)).map((l: { origem: string; quantidade: number }) => [l.origem, l.quantidade]), [['FRANQUIA', 10]]);
+    const m2 = await tx(c)((t) => manutencaoEmpresa(t, e, LIGADA));
+    assert.equal(m2.franquia.concedida, false);
+    assert.equal(m2.franquia.motivo, 'JA_RECONHECIDA');
+
+    // Consumo pela franquia: 10 → 9.
+    await consumirDe(e, 1, randomUUID());
+    assert.equal((await q("SELECT saldo::int AS s FROM ia_credito_carteiras WHERE empresa_id = $1::uuid AND recurso = 'CONVITES'", [e])).rows[0].s, 9);
+
+    // Repetir recusa e não muda nada.
+    const de_novo = await corteMesAnterior(c, { codigo, aplicar: true });
+    assert.equal(de_novo.estado, 'RECUSADO');
+    assert.ok(de_novo.recusas.includes('JA_CORTADA'));
+    assert.deepEqual((await contagens(e)).cortes, 1);
+});
+
+test('27. ENSAIO: recusas do bloco, sem escrita', { skip: !opt() }, async () => {
+    const { corteMesAnterior } = carregarNucleo();
+    assert.deepEqual((await corteMesAnterior(c, { codigo: 'nao-existe-xyz', aplicar: true })).recusas, ['EMPRESA_NAO_ENCONTRADA']);
+
+    const sem = await empresa();
+    assert.deepEqual((await corteMesAnterior(c, { codigo: await codigoDe(sem), aplicar: true })).recusas, ['SEM_ASSINATURA']);
+
+    const legado = await comPlano([['essencial', -3]], { carteira: false, legado: 2 });
+    const rL = await corteMesAnterior(c, { codigo: await codigoDe(legado.e), aplicar: true });
+    assert.deepEqual(rL.recusas, ['TEM_FRANQUIA_LEGADA']);
+    assert.deepEqual(await contagens(legado.e), { carteiras: 0, cortes: 0, lotes: 0 });
+
+    // Contratação atual que não é a última confirmada.
+    const div = await comPlano([['essencial', -3]], { carteira: false });
+    await confirmada(div.e, 'premium', -2);
+    const rD = await corteMesAnterior(c, { codigo: await codigoDe(div.e), aplicar: true });
+    assert.deepEqual(rD.recusas, ['CONTRATACAO_NAO_E_A_ULTIMA']);
+    assert.deepEqual(await contagens(div.e), { carteiras: 0, cortes: 0, lotes: 0 });
+
+    // Geração aberta: contagem forçada pelo cliente embrulhado.
+    const ger = await comPlano([['essencial', -3]], { carteira: false });
+    const emb = { query: async (sql: string, v?: unknown[]) => {
+        const r = await c.query(sql, v as never);
+        if (sql.includes('AS geracoes_abertas') && r.rows[0]) r.rows[0].geracoes_abertas = 1;
+        return r;
+    } };
+    assert.deepEqual((await corteMesAnterior(emb, { codigo: await codigoDe(ger.e), aplicar: true })).recusas, ['GERACOES_ABERTAS']);
+    assert.deepEqual(await contagens(ger.e), { carteiras: 0, cortes: 0, lotes: 0 });
+});
+
+// ENSAIO do bloco INTEIRO, como texto: extrai o script do heredoc de e1/e2, troca só caminhos, banco e código, e roda em processo próprio.
+const BLOCOS = 'D:/glass/KidMais Manager/ambientes-locais/blocos-franquia-antecipada-staging/';
+const rodarBloco = async (arquivo: string, codigo: string) => {
+    const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+    const { spawnSync } = await import('node:child_process');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const bloco = readFileSync(BLOCOS + arquivo, 'utf8');
+    const m = bloco.match(/^cat > \/tmp\/corte-mes-anterior\.cjs <<'EOF_CORTE'\n([\s\S]*)\nEOF_CORTE\ncd \/opt\/render\/project\/src && node --experimental-strip-types \/tmp\/corte-mes-anterior\.cjs (SIMULAR|APLICAR); echo CODIGO_SAIDA_BLOCO=\$\?; rm -f \/tmp\/corte-mes-anterior\.cjs\n$/);
+    assert.ok(m, 'forma do bloco');
+    const raiz = process.cwd().split('\\').join('/');
+    const db = (await q('SELECT current_database() AS d')).rows[0].d as string;
+    const trocar = (t: string, a: string, b: string, n: number) => { assert.equal(t.split(a).length - 1, n, a); return t.split(a).join(b); };
+    let s = m![1];
+    s = trocar(s, "import('/opt/render/project/src/", "import('file:///" + raiz.split(' ').join('%20') + '/', 1);
+    s = trocar(s, '/opt/render/project/src/', raiz + '/', 2);
+    s = trocar(s, 'kidmais_staging_1z91', db, 2);
+    s = trocar(s, "const CODIGO = 'hml-b9-renovacao';", 'const CODIGO = ' + JSON.stringify(codigo) + ';', 1);
+    const dir = mkdtempSync(join(tmpdir(), 'bloco-corte-'));
+    const f = join(dir, 'corte.cjs');
+    writeFileSync(f, s);
+    try {
+        const r = spawnSync(process.execPath, ['--experimental-strip-types', f, m![2]], { cwd: raiz, encoding: 'utf8', timeout: 60000, env: {
+            PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NODE_PATH: process.env.NODE_PATH,
+            KIDMAIS_RECONCILIAR_DATABASE_URL: 'postgresql://kidmais_descartavel@127.0.0.1:55791/' + db,
+            KIDMAIS_RECONCILIAR_ALVO: db + '@127.0.0.1:55791',
+        } as NodeJS.ProcessEnv });
+        const inicio = r.stdout.indexOf('{');
+        return { status: r.status, stderr: r.stderr, json: inicio >= 0 ? JSON.parse(r.stdout.slice(inicio)) : null, modo: m![2] };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+test('28. ENSAIO: blocos inteiros e1 e e2 em processo próprio', { skip: !opt() }, async () => {
+    if (!(await q("SELECT to_regclass('public.ia_credito_franquias_ciclo') AS t")).rows[0].t) await q(UP);
+    const { e } = await comPlano([['essencial', -3]], { carteira: false });
+    const codigo = await codigoDe(e);
+
+    const s = await rodarBloco('e1-simular.txt', codigo);
+    assert.equal(s.modo, 'SIMULAR');
+    assert.equal(s.status, 0, s.stderr);
+    assert.equal(s.json.estado, 'SIMULACAO_DESFEITA');
+    assert.equal(s.json.previa.concedida, true);
+    assert.equal(s.json.previa.quantidade, 10);
+    assert.deepEqual(await contagens(e), { carteiras: 0, cortes: 0, lotes: 0 });
+
+    const a = await rodarBloco('e2-aplicar.txt', codigo);
+    assert.equal(a.modo, 'APLICAR');
+    assert.equal(a.status, 0, a.stderr);
+    assert.equal(a.json.estado, 'APLICADO');
+    assert.deepEqual(await contagens(e), { carteiras: 1, cortes: 1, lotes: 0 });
+
+    const r = await rodarBloco('e2-aplicar.txt', codigo);
+    assert.equal(r.status, 3, r.stderr);
+    assert.equal(r.json.estado, 'RECUSADO');
+    assert.ok(r.json.recusas.includes('JA_CORTADA'));
+    assert.deepEqual(await contagens(e), { carteiras: 1, cortes: 1, lotes: 0 });
 });
