@@ -1,0 +1,9 @@
+.formulario [aria-invalid='true'] {
+  border: 2px solid #ff8585;
+  outline-color: #ff8585;
+}
+.campoErro { display: block; color: #ffb4b4; font-size: .85rem; line-height: 1.5; margin-top: 6px; }
+.resumo { scroll-margin: 100px; }
+.resumo:focus { outline: 2px solid #ff8585; outline-offset: 4px; }
+.resumo button { background: none; border: 0; color: inherit; text-align: left; text-decoration: underline; cursor: pointer; padding: 6px 0; font: inherit; }
+.resumo ul { padding-left: 20px; }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import styles from './workspace.module.css';
 import visual from './visual.module.css';
@@ -8,6 +8,8 @@ import overlay from './catalogo-editor.module.css';
 import { DurationField } from './DurationField';
 import { formatarDuracao, juntarDuracao, separarDuracao } from '@/lib/comercial/duracao';
 import { AjudaCampo } from './AjudaCampo';
+import { validarFormularioPacote } from './pacotes-validacao';
+import feedback from './pacotes-feedback.module.css';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
 
 function normalizarValor(texto: string) {
@@ -117,6 +119,30 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   const [carregando, setCarregando] = useState(!vitrine);
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
+  const [tentouSalvar, setTentouSalvar] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
+  const resumoRef = useRef<HTMLDivElement>(null);
+  const errosCampos = tentouSalvar ? validarFormularioPacote(form, faixas, faixasEditaveis, pares) : [];
+  const temErro = Boolean(erro || errosCampos.length);
+  useEffect(() => {
+    if (resumoRef.current) {
+      resumoRef.current?.focus({ preventScroll: true });
+      resumoRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [erro, tentativa]);
+  function atributosCampo(id: string) {
+    return { id, 'aria-invalid': errosCampos.some(e => e.campos.includes(id)) || undefined,
+      'aria-describedby': errosCampos.some(e => e.campos.includes(id)) ? id + '-erro' : undefined };
+  }
+  function mensagemCampo(id: string) {
+    const mensagens = errosCampos.filter(e => e.campos.includes(id));
+    return mensagens.length > 0 ? <span id={id + '-erro'} className={feedback.campoErro}>{mensagens.map(e => e.mensagem).join(' ')}</span> : null;
+  }
+  function focarCampo(id: string) {
+    const campo = document.getElementById(id);
+    campo?.focus({ preventScroll: true });
+    campo?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
 
   async function ler(response: Response) {
     const body = await response.json();
@@ -165,6 +191,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   }, [vitrine]);
 
   function limpar() {
+    setTentouSalvar(false);
     setSelecionado(null);
     setForm(vazio);
     setPares([]);
@@ -177,6 +204,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   }
 
   async function editar(id: string) {
+    setTentouSalvar(false);
     setErro('');
     setAviso('');
     setCarregando(true);
@@ -221,12 +249,11 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
 
   async function salvar(event: FormEvent) {
     event.preventDefault();
-    if (pares.some((par) => !par.horarioId)) {
-      setErro('Escolha o horário de cada dia marcado.');
-      return;
-    }
+    setTentouSalvar(true);
+    setTentativa(t => t + 1);
     setErro('');
     setAviso('');
+    if (validarFormularioPacote(form, faixas, faixasEditaveis, pares).length) return;
     setCarregando(true);
     try {
       const faixasPreenchidas = faixas.filter((faixa) => faixa.convidadosMin || faixa.convidadosMax || faixa.valor);
@@ -356,19 +383,25 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       </div>
     </header>
     <div className={styles.content}>
-      {erro && <p role="alert" className={styles.error}>{erro}</p>}
+      {temErro && <div ref={resumoRef} tabIndex={-1} role="alert" className={styles.error + ' ' + feedback.resumo}>
+        <strong>Não foi possível concluir. Revise os pontos abaixo.</strong>
+        {erro && <p>{erro}</p>}
+        {errosCampos.length > 0 && <ul>{errosCampos.map((item, i) => <li key={i}>
+          <button type="button" onClick={() => focarCampo(item.campos[0])}>{item.mensagem}</button>
+        </li>)}</ul>}
+      </div>}
       {aviso && <p role="status" className={styles.notice}>{aviso}</p>}
       <div className={styles.layout}>
-        <form className={styles.principal} onSubmit={(event) => void salvar(event)}>
+        <form noValidate className={styles.principal + " " + feedback.formulario} onSubmit={(event) => void salvar(event)}>
           <section className={styles.card}>
             <h2 className={styles.secaoTitulo}>1. Informações básicas</h2>
-            <label htmlFor="pacote-nome">Nome do pacote *<input id="pacote-nome" value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} maxLength={160} required /></label>
+            <label htmlFor="pacote-nome">Nome do pacote *<input {...atributosCampo('pacote-nome')} value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} maxLength={160} required />{mensagemCampo('pacote-nome')}</label>
             <label htmlFor="pacote-descricao">Descrição<textarea id="pacote-descricao" value={form.descricao} onChange={(e) => setForm({ ...form, descricao: e.target.value })} maxLength={2000} rows={3} /></label>
             <div className={styles.grid}>
-              <div><span className={styles.rotulo}>Convidados mínimos *<AjudaCampo texto="Menor quantidade de convidados que pode contratar este pacote." /></span><label htmlFor="pacote-min"><span className={styles.srOnly}>Convidados mínimos</span><input id="pacote-min" type="number" min={1} required value={form.minimo} onChange={(e) => setForm({ ...form, minimo: e.target.value })} /></label></div>
-              <div><span className={styles.rotulo}>Convidados máximos *<AjudaCampo texto="Maior quantidade atendida por este pacote." /></span><label htmlFor="pacote-max"><span className={styles.srOnly}>Convidados máximos</span><input id="pacote-max" type="number" min={1} required value={form.maximo} onChange={(e) => setForm({ ...form, maximo: e.target.value })} /></label></div>
+              <div><span className={styles.rotulo}>Convidados mínimos *<AjudaCampo texto="Menor quantidade de convidados que pode contratar este pacote." /></span><label htmlFor="pacote-min"><span className={styles.srOnly}>Convidados mínimos</span><input {...atributosCampo('pacote-min')} type="number" min={1} required value={form.minimo} onChange={(e) => setForm({ ...form, minimo: e.target.value })} />{mensagemCampo('pacote-min')}</label></div>
+              <div><span className={styles.rotulo}>Convidados máximos *<AjudaCampo texto="Maior quantidade atendida por este pacote." /></span><label htmlFor="pacote-max"><span className={styles.srOnly}>Convidados máximos</span><input {...atributosCampo('pacote-max')} type="number" min={1} required value={form.maximo} onChange={(e) => setForm({ ...form, maximo: e.target.value })} />{mensagemCampo('pacote-max')}</label></div>
             </div>
-            <DurationField horas={form.horas} minutos={form.minutos} ajuda="Tempo total reservado para a festa." onChange={(value) => setForm({ ...form, ...value })} />
+            <DurationField idBase="pacote-duracao" erro={errosCampos.find(e => e.campos.includes('pacote-duracao-h'))?.mensagem} horas={form.horas} minutos={form.minutos} ajuda="Tempo total reservado para a festa." onChange={(value) => setForm({ ...form, ...value })} />
           </section>
           <section className={styles.card}>
             <h2>2. Disponibilidade</h2>
@@ -377,8 +410,8 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
               {DIAS.map(([valor, rotulo]) => <button key={valor} type="button" aria-pressed={pares.some((par) => par.dia === valor)} onClick={() => alternarDia(valor)}>{rotulo}</button>)}
             </div>
             {DIAS.filter(([valor]) => pares.some((par) => par.dia === valor)).map(([valor, rotulo]) => <div key={valor}>
-              <p className={styles.intro}>Horários de {rotulo}</p>
-              <div className={styles.dias} role="group" aria-label={`Horários de ${rotulo}`}>
+              <p className={styles.intro}>Horários de {rotulo}</p>{mensagemCampo(`pacote-dia-${valor}`)}
+              <div {...atributosCampo(`pacote-dia-${valor}`)} tabIndex={-1} className={styles.dias} role="group" aria-label={`Horários de ${rotulo}`}>
                 {horarios.map((horario) => <button key={horario.id} type="button" aria-pressed={pares.some((par) => par.dia === valor && par.horarioId === horario.id)} onClick={() => alternarHorario(valor, horario.id)}>{horario.nome} · {horaCurta(horario.inicio)}–{horaCurta(horario.fim)}</button>)}
               </div>
             </div>)}
@@ -395,12 +428,12 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
               <p>Para mudar estes preços, importe a tabela de novo em <a href="/admin/configuracoes/importar-tabela">Importar tabela</a>.</p>
             </div>}
             {faixasEditaveis && faixas.map((faixa, indice) => <div className={styles.faixa} key={indice}>
-              <label>De<input inputMode="numeric" value={faixa.convidadosMin} onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, convidadosMin: e.target.value } : item))} /></label>
-              <label>Até<input inputMode="numeric" value={faixa.convidadosMax} onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, convidadosMax: e.target.value } : item))} /></label>
-              <label>Preço<input inputMode="decimal" value={faixa.valor} placeholder="0,00" onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, valor: e.target.value } : item))} /></label>
+              <label>De<input inputMode="numeric" {...atributosCampo(`faixa-${indice}-min`)} value={faixa.convidadosMin} onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, convidadosMin: e.target.value } : item))} />{mensagemCampo(`faixa-${indice}-min`)}</label>
+              <label>Até<input inputMode="numeric" {...atributosCampo(`faixa-${indice}-max`)} value={faixa.convidadosMax} onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, convidadosMax: e.target.value } : item))} />{mensagemCampo(`faixa-${indice}-max`)}</label>
+              <label>Preço<input inputMode="decimal" {...atributosCampo(`faixa-${indice}-valor`)} value={faixa.valor} placeholder="0,00" onChange={(e) => setFaixas(faixas.map((item, i) => i === indice ? { ...item, valor: e.target.value } : item))} />{mensagemCampo(`faixa-${indice}-valor`)}</label>
               <button type="button" aria-label="Excluir faixa" onClick={() => setFaixas(faixas.filter((_, i) => i !== indice))}>×</button>
             </div>)}
-            {faixasEditaveis && <button type="button" onClick={() => setFaixas([...faixas, { convidadosMin: '', convidadosMax: '', valor: '' }])}>+ Adicionar faixa</button>}
+            {faixasEditaveis && <button type="button" disabled={faixas.length >= 40} onClick={() => setFaixas([...faixas, { convidadosMin: '', convidadosMax: '', valor: '' }])}>+ Adicionar faixa</button>}
           </section>
           <section className={styles.card}>
             <div className={styles.actions}>
