@@ -1,7 +1,7 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "../comercial/auditoria-comercial.ts";
 import { PacoteAdminError } from "../comercial/pacotes-admin.ts";
-import { agendaPorEscopoInstalada, unidadesDaEmpresa } from "../disponibilidade/escopo.ts";
+import { capacidadesDaAgenda, unidadesComRegime } from "../disponibilidade/escopo.ts";
 import { candidatasAgendaPorNivel } from "../disponibilidade/repositories/disponibilidade.repository.ts";
 import { AJUSTE_INICIO_MAXIMO, AJUSTE_INICIO_PASSO, depoisEfetivo, normalizarAjuste } from "./ajuste-inicio.ts";
 import { linhaDoTempo, type Trecho } from "./vigencias.ts";
@@ -134,25 +134,55 @@ const minutos = (texto: string) => {
   return (h ?? 0) * 60 + (m ?? 0);
 };
 
-export async function agendaConfiguravelInstalada(db: DbExecutor) {
+/**
+ * 093 e 062 (e se a 139 existe), na ordem de sempre: sem a 093 a sondagem da 062 nem roda. U2r passo 2: a resposta da
+ * sondagem segue para a leitura das unidades, sem outra ida ao catálogo.
+ */
+async function capacidadesConfiguraveis(db: DbExecutor): Promise<{ regime: boolean } | null> {
   const r = await db.query<{ ok: boolean }>(`SELECT to_regclass('public.agenda_escopo_config') IS NOT NULL AS ok`);
-  return r.rows[0]?.ok === true && (await agendaPorEscopoInstalada(db));
+  if (r.rows[0]?.ok !== true) return null;
+  const cap = await capacidadesDaAgenda(db);
+  return cap.porEscopo ? { regime: cap.regime } : null;
 }
 
-/** Unidades agendáveis da empresa; sem nenhuma, a própria empresa é o único escopo. */
+export async function agendaConfiguravelInstalada(db: DbExecutor) {
+  return (await capacidadesConfiguraveis(db)) !== null;
+}
+
+/**
+ * Unidades agendáveis da empresa; sem nenhuma, a própria empresa é o único escopo. Empresa no regime da 139 (U2r passo
+ * 2): a principal vem primeiro, como escopo nulo (é o que o banco grava para ela), com o nome do estabelecimento
+ * principal (o da empresa só se ele faltar), e depois as secundárias elegíveis; a principal nunca aparece pelo id.
+ */
 export async function escoposDaEmpresa(db: DbExecutor, empresaId: string): Promise<EscopoConfiguravel[]> {
-  if (!(await agendaConfiguravelInstalada(db))) return [];
+  return (await escoposERegimeDaEmpresa(db, empresaId)).escopos;
+}
+
+/** Os escopos de `escoposDaEmpresa` e se a empresa está no regime (a rota da agenda decide a unidade com isso). */
+export async function escoposERegimeDaEmpresa(db: DbExecutor, empresaId: string): Promise<{ escopos: EscopoConfiguravel[]; emRegime: boolean }> {
+  const cap = await capacidadesConfiguraveis(db);
+  if (!cap) return { escopos: [], emRegime: false };
   const configurados = await db.query<{ estabelecimento_id: string | null }>(
     `SELECT estabelecimento_id::text AS estabelecimento_id FROM agenda_escopo_config WHERE empresa_id = $1::uuid`,
     [empresaId],
   );
   const feito = new Set(configurados.rows.map((l) => l.estabelecimento_id ?? SEM_UNIDADE));
-  const unidades = await unidadesDaEmpresa(db, empresaId);
-  if (unidades.length > 0) {
-    return unidades.map((u) => ({ estabelecimentoId: u.id, nome: u.nome, configurado: feito.has(u.id) }));
+  const { emRegime, unidades } = await unidadesComRegime(db, empresaId, cap);
+  const secundarias = unidades.map((u) => ({ estabelecimentoId: u.id, nome: u.nome, configurado: feito.has(u.id) }));
+  if (emRegime) {
+    const principal = await db.query<{ nome: string | null }>(
+      `SELECT coalesce(e.nome, emp.nome) AS nome FROM empresas emp
+         LEFT JOIN empresa_unidades_regime r ON r.empresa_id = emp.id
+         LEFT JOIN estabelecimentos e ON e.empresa_id = r.empresa_id AND e.id = r.principal_id
+        WHERE emp.id = $1::uuid`,
+      [empresaId],
+    );
+    const nome = principal.rows[0]?.nome ?? "Empresa";
+    return { escopos: [{ estabelecimentoId: null, nome, configurado: feito.has(SEM_UNIDADE) }, ...secundarias], emRegime };
   }
+  if (secundarias.length > 0) return { escopos: secundarias, emRegime };
   const empresa = await db.query<{ nome: string }>(`SELECT nome FROM empresas WHERE id = $1::uuid`, [empresaId]);
-  return [{ estabelecimentoId: null, nome: empresa.rows[0]?.nome ?? "Empresa", configurado: feito.has(SEM_UNIDADE) }];
+  return { escopos: [{ estabelecimentoId: null, nome: empresa.rows[0]?.nome ?? "Empresa", configurado: feito.has(SEM_UNIDADE) }], emRegime };
 }
 
 async function escopoValido(db: DbExecutor, empresaId: string, estabelecimentoId: string | null) {
