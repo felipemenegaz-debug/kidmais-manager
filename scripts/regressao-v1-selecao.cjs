@@ -359,6 +359,9 @@ const ESTADO_POSTGRES = {
   // por ela (pré, migration, pós, down); inércia com o regime vazio, C2′ com três unidades no regime por fixture (guarda da 139
   // desligada só na transação).
   "lib/disponibilidade/unidades-composicao-140.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 1 (LOCAL 01/12/2026): resolvedor de unidade no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela própria
+  // suíte; inércia do escopo.ts de f1126657 × o novo (idas, saída e textos SQL), principal fora pela identidade, turnos.
+  "lib/disponibilidade/unidades-resolvedor-u2r.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
