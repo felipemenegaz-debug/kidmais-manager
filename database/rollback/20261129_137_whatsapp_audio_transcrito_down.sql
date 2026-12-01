@@ -1,7 +1,9 @@
 -- Desfaz a 137 e DESCARTA a marca "Transcrito de áudio" (texto_origem), o tipo AUDIO das entradas e os ids de mídia
 -- ainda na fila. O texto já transcrito fica como texto comum da entrada. O código confere as colunas no catálogo a cada
--- uso: sem elas, um áudio novo vai para a equipe sem resposta automática, como antes da 137. Áudio que estiver PENDENTE
--- na hora perde o id e, ao ser processado, também vai para a equipe.
+-- uso: sem elas, um áudio novo vai para a equipe sem resposta automática, como antes da 137. Recusa enquanto houver
+-- entrada de áudio sem texto em PENDENTE ou PROCESSANDO (sem a marca, uma nota pendente deixaria de ser reconhecida e
+-- um texto posterior poderia ter resposta automática com histórico incompleto): desligue WHATSAPP_ATENDIMENTO_AUDIO,
+-- deixe o worker encaminhá-las à equipe e repita o down. A conferência roda sob trava exclusiva da tabela.
 -- Recusa sem a confirmação explícita: rodar com  SET kidmais.rollback_137 = 'descartar-marca-audio';  na mesma sessão.
 --
 -- Só para banco SEM tentativa ativa da 137 no registro (operacao_migration_tentativas): banco descartável, ensaio, cópia
@@ -23,6 +25,14 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '137' AND arquivada_em IS NULL) THEN
       RAISE EXCEPTION '137 rollback: a 137 tem tentativa ativa no registro; num ambiente registrado use correção para a frente ou restauração (PITR), não este arquivo';
     END IF;
+  END IF;
+END $$;
+LOCK TABLE public.whatsapp_atendimento_mensagens IN ACCESS EXCLUSIVE MODE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.whatsapp_atendimento_mensagens
+             WHERE entrada_midia_tipo = 'AUDIO' AND texto IS NULL AND estado IN ('PENDENTE','PROCESSANDO')) THEN
+    RAISE EXCEPTION '137 rollback: há entrada(s) de áudio sem texto em PENDENTE ou PROCESSANDO; desligue WHATSAPP_ATENDIMENTO_AUDIO e deixe o worker encaminhá-las à equipe antes de repetir o down';
   END IF;
 END $$;
 DROP TRIGGER kidmais_137_midia_so_pendente ON public.whatsapp_atendimento_mensagens;

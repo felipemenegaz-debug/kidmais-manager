@@ -10,7 +10,7 @@ import { contextoNaFila, destinatariosAutorizados, limparAvisoEquipe, marcaNaFil
 import { registroDaPausa, registroDoBloqueio } from './walle/entendimento.ts';
 import { clientesDoNumero, pesquisaInstalada, suprimirPesquisas } from '../../satisfacao/supressao.ts';
 import { elegivelParaMensagem } from '../../marketing/automacoes/preferencias.ts';
-import { chaveMultiempresa, empresaOperaAtendimento, escritaPermitida, identificadorUnico, limparColisoesExpiradas, marcarEcoComIdDeSaida, pilotoOpcional, saidasDoIdentificador, travarProvedor } from './multiempresa.ts';
+import { chaveMultiempresa, empresaOperaAtendimento, escritaPermitida, identificadorUnico, limparColisoesExpiradas, marcarEcoComIdDeSaida, pilotoOpcional, saidasDoIdentificador, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
 // O worker usa o mesmo resumo de pausa (sem importar o entendimento do Wall-e).
 export { registroDaPausa };
 
@@ -145,6 +145,21 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // plano (C4), na MESMA transação. Recusa definitiva: confirma sem gravar. Leitura que falhou: erro (o provedor reenvia).
     // A piloto segue a regra de antes (C3 só decide PENDENTE × PROCESSADA).
     if (!(await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente }))) return;
+    // Wall-e A1: áudio sem texto entra na fila automática só com a chave WHATSAPP_ATENDIMENTO_AUDIO e a 137 (onde o id da
+    // mídia espera a transcrição). Sem elas, como antes: conteúdo sem texto vai para a equipe.
+    const audio = entrada.texto === null && entrada.midia?.tipo === 'AUDIO' && audioAtivo() && await tem137(tx) ? entrada.midia : null;
+    // Wall-e A1 r5 (Astra r4, P1): o ramo que pode gravar o id da mídia (nota de voz com a chave e a 137) toma a trava das
+    // notas de voz da empresa em modo COMPARTILHADO e, já com ela, REVALIDA o direito pelo executor desta transação. A
+    // limpeza da recusa (worker.ts, limparAudiosSemDireito) usa a mesma trava em modo EXCLUSIVO: ou esta recepção termina
+    // antes (a nota é vista e limpa), ou começa depois e vê a recusa aqui (confirma sem gravar, como a empresa que não
+    // opera acima). Texto não toma a trava.
+    // Ordem de travas da recepção (r5): [empresa ATIVA e direito: só leitura] → notas de voz da empresa (compartilhada, só
+    // áudio) → contato (wa:<ambiente>:<empresa>:<contato>) → conversa (upsert) → mensagem nova. A trava do áudio é a
+    // PRIMEIRA desta transação: enquanto espera por ela, a recepção não segura nada que a limpeza possa esperar.
+    if (audio) {
+      await travarAudioDaEmpresa(tx, ambiente, empresa, 'COMPARTILHADA');
+      if (!(await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente }))) return;
+    }
     // Sem configuração salva: grava para a equipe, sem automação.
     const config = await configuracao(tx, empresa);
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`wa:${ambiente}:${empresa}:${entrada.source}`]);
@@ -178,9 +193,6 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // entra na fila automática — o limite diário, a fase B, a falha do Wall-e e o encaminhamento fixo não chegam a vê-lo.
     // A conversa vai para a equipe já com o resumo de pausa e a marca persistente (abaixo). PARAR inequívoco não é pausa.
     const pausa = !!entrada.texto && !conversa.nao_contatar && pausaPedidaNaRecepcao(entrada.texto);
-    // Wall-e A1: áudio sem texto entra na fila automática só com a chave WHATSAPP_ATENDIMENTO_AUDIO e a 137 (onde o id da
-    // mídia espera a transcrição). Sem elas, como antes: conteúdo sem texto vai para a equipe.
-    const audio = entrada.texto === null && entrada.midia?.tipo === 'AUDIO' && audioAtivo() && await tem137(tx) ? entrada.midia : null;
     // O upsert já trava a conversa. A leitura sem trava da entrada anterior evita disputar com a reserva.
     const audioInterrompido = !conversa.criada && conversa.estado === 'IA' && !conversa.nao_contatar && (await tx.query(`SELECT 1
       FROM whatsapp_atendimento_mensagens m WHERE m.conversa_id=$1 AND m.empresa_id=$2 AND m.ambiente=$3

@@ -317,6 +317,34 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
       }
     }
 
+    // r3 (Astra r2, P2): empresa suspensa durante o download ou a transcrição, com a entrada ainda PROCESSANDO na conversa
+    // certa: a nota vai para a equipe (não é cancelada em silêncio) e, depois da reativação, um texto novo do cliente NÃO
+    // recebe resposta automática (a conversa ficou com a equipe).
+    for (const etapa of ["download", "transcrição"]) {
+      const contato = `55619000137${etapa === "download" ? 50 : 51}`;
+      const suspender = () => q("UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1", [A.id]);
+      baixar = async () => { if (etapa === "download") await suspender(); return AUDIO; };
+      roteiro = async () => { await suspender(); return { ok: true, texto: "texto durante a suspensão" }; };
+      const antes: number = chamadas.transcrever.length, wallEAntes: number = chamadas.wallE.length;
+      await audio(atA, contato, "midia-suspensa");
+      // A suspensão revoga as sessões que escolheram A (gatilho da 063); a sessão sintética do teste volta junto com a empresa.
+      const revogadaEm = new Date(Date.now() - 1000);
+      try { await rodar(atA); } finally {
+        await q("UPDATE empresas SET status = 'ATIVA' WHERE id = $1", [A.id]);
+        await q("UPDATE sessoes_administrativas SET revogado_em = NULL WHERE empresa_ativa_id = $1 AND revogado_em >= $2", [A.id, revogadaEm]);
+      }
+      await comEquipe(A.id, contato, `suspensa durante ${etapa}`);
+      assert.equal(chamadas.transcrever.length, antes + (etapa === "transcrição" ? 1 : 0));
+      assert.deepEqual((await linhas(A.id, contato)).map((m) => [m.estado, m.texto, m.midia, m.origem]), [["PROCESSADA", null, null, null]], `suspensa durante ${etapa}: PROCESSADA sem texto`);
+      baixar = async () => AUDIO;
+      roteiro = () => ({ ok: true, texto: "não deveria aparecer" });
+      await atA.servico.receberEntrada({ id: cod("wamid-"), app: "KidmaisManager", source: contato, texto: "E aí, conseguiram ouvir?", timestamp: Date.now(), nomePerfil: null });
+      await rodar(atA);
+      assert.equal(chamadas.wallE.length, wallEAntes, `suspensa durante ${etapa}: reativada, o Wall-e não responde`);
+      assert.deepEqual(enviadosPara(contato), [], `suspensa durante ${etapa}: nada enviado depois da reativação`);
+      assert.equal((await conversa(A.id, contato)).estado, "AGUARDANDO_HUMANO");
+    }
+
     baixar = async () => AUDIO;
     await atA.servico.salvarConfiguracao(A.sessao, { ativo: true, nome: "Buffet A", perguntas: [], limites: { respostasPor24h: 1 }, wallE: { ativo: true } });
     assert.equal((await linhas(A.id, s1)).filter((m) => m.direcao === "SAIDA" && m.estado === "SUBMETIDA").length, 1, "limite diário já atingido");

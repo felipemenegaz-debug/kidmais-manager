@@ -87,6 +87,18 @@ test("137: áudio transcrito — aplicar, reaplicar, restrições, gatilho do id
     const registro = (await q("SELECT to_regclass('public.operacao_migration_tentativas') IS NOT NULL AS ok")).rows[0].ok as boolean;
     t.diagnostic(`registro de migrations no modelo: ${registro ? "presente" : "ausente"}`);
     await q("SET kidmais.rollback_137 = 'descartar-marca-audio'");
+    // Wall-e A1 r3 (Astra r2, P2): nota de voz sem texto ainda na fila (PENDENTE ou PROCESSANDO) faz o down recusar, mesmo
+    // confirmado; um texto posterior na mesma conversa não muda isso. Encaminhada (PROCESSADA), o down passa.
+    const nota = (await q(`INSERT INTO whatsapp_atendimento_mensagens (conversa_id, empresa_id, ambiente, externa_id, direcao, texto, estado, versao_conversa, entrada_midia_tipo, entrada_midia_id)
+      VALUES ($1, $2, 'staging', $3, 'ENTRADA', NULL, 'PENDENTE', 1, 'AUDIO', 'midia-nota') RETURNING id::text`, [conversa, A, cod("ext-")])).rows[0].id as string;
+    const textoPosterior = await mensagem("ENTRADA", "texto depois da nota", "PENDENTE");
+    await falha(DOWN, [], /há entrada\(s\) de áudio sem texto em PENDENTE ou PROCESSANDO/, "down recusa com nota PENDENTE");
+    assert.equal(await tem137(tx), true, "recusado: colunas intactas");
+    assert.equal((await q("SELECT entrada_midia_id FROM whatsapp_atendimento_mensagens WHERE id = $1", [nota])).rows[0].entrada_midia_id, "midia-nota", "recusado: a nota guarda o id");
+    await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSANDO' WHERE id = $1", [nota]);
+    await falha(DOWN, [], /há entrada\(s\) de áudio sem texto em PENDENTE ou PROCESSANDO/, "down recusa com nota PROCESSANDO");
+    assert.equal(await tem137(tx), true, "recusado: colunas intactas (PROCESSANDO)");
+    await q("UPDATE whatsapp_atendimento_mensagens SET estado = 'PROCESSADA' WHERE id = ANY($1::uuid[])", [[nota, textoPosterior]]);
     await q(DOWN);
     await q("RESET kidmais.rollback_137");
     assert.equal(await tem137(tx), false, "down remove as colunas");

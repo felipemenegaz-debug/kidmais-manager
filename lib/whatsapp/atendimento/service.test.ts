@@ -16,13 +16,15 @@ const base: Conversa = { id: 'c', empresa_id: 'e', ambiente: 'staging', contato:
 const entrada = (texto: string | null, id = 'evento-1') => ({ id, app: 'KidmaisManager', source: '5561999999999', texto, timestamp: agora.getTime() });
 // midia: a 081 está aplicada; prontaMidia: linha devolvida pela busca da mensagem pronta (null = não achou; versão "3"
 // e ativa por padrão; o pg devolve bigint como texto).
-type Opcoes = { empresasAtivas?: number; tenantRecusado?: boolean; permitido?: boolean; ativo?: boolean; config?: unknown; conversa?: Partial<Conversa>; duplicada?: boolean; enviando?: boolean; papel?: string; empresaAtiva?: boolean; canceladas?: { entradas: number; saidas: number }; nomePerfil?: boolean; linhas?: Record<string, unknown>[]; midia?: boolean; prontaMidia?: { tipo: string; midia_url: string | null; versao?: string; ativa?: boolean } | null };
+type Opcoes = { empresasAtivas?: number; tenantRecusado?: boolean; permitido?: boolean; ativo?: boolean; config?: unknown; conversa?: Partial<Conversa>; duplicada?: boolean; enviando?: boolean; papel?: string; empresaAtiva?: boolean; canceladas?: { entradas: number; saidas: number }; nomePerfil?: boolean; linhas?: Record<string, unknown>[]; midia?: boolean; prontaMidia?: { tipo: string; midia_url: string | null; versao?: string; ativa?: boolean } | null; audio?: boolean; direitos?: boolean[] };
 function carregar(op: Opcoes = {}) {
   const comandos: { sql: string; args: unknown[] }[] = [];
   const conversa = { ...base, ...op.conversa };
   const query = async (sql: string, args: unknown[] = []) => {
     comandos.push({ sql, args });
     if (sql.includes("attname='midia_tipo'")) return { rows: [{ existe: op.midia ?? false }] };
+    // Wall-e A1: a 137 (as três colunas) aplicada quando o caso liga o áudio.
+    if (sql.includes('SELECT count(*) AS n FROM pg_attribute')) return { rows: [{ n: op.audio ? '3' : '0' }] };
     if (sql.includes('FROM pg_attribute')) return { rows: [{ existe: op.nomePerfil ?? false }] };
     if (sql.includes('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1')) return { rows: op.prontaMidia ? [{ versao: '3', ativa: true, ...op.prontaMidia }] : [] };
     if (sql.includes('FROM whatsapp_atendimento_conversas c')) return { rows: op.linhas ?? [] };
@@ -40,14 +42,15 @@ function carregar(op: Opcoes = {}) {
   const modulo = carregarComponente('lib/whatsapp/atendimento/service.ts', {
     '../../db/postgres.ts': { db: () => ({ query }), withTransaction: async (fn: (tx: unknown) => unknown) => fn({ query }) },
     '../../saas/provar-tenant.ts': { withTenantTransaction: async (s: { empresa_ativa_id?: unknown }, empresa: string | null, fn: (tx: unknown, t: unknown) => unknown) => { if (op.tenantRecusado) throw Object.assign(new Error('A sessão administrativa não comprova a empresa autorizada.'), { code: 'TENANT_NAO_COMPROVADO' }); const comprovada = empresa ?? (typeof s?.empresa_ativa_id === 'string' && s.empresa_ativa_id ? s.empresa_ativa_id.toLowerCase() : 'e'); tenants.push(comprovada); return fn({ query }, { empresaComprovada: comprovada, papelAtual: op.papel ?? 'ADMINISTRATIVO' }); } },
-    './configuracao.ts': { ambienteAtendimento: () => 'staging', empresaPiloto: () => 'e', atendimentoAtivo: () => op.ativo ?? true, contatoPermitido: () => op.permitido ?? true, recepcaoAtiva: () => true, receptorDoNumero: () => true },
+    './configuracao.ts': { ambienteAtendimento: () => 'staging', empresaPiloto: () => 'e', atendimentoAtivo: () => op.ativo ?? true, audioAtivo: () => op.audio ?? false, ecosMetaAtivos: () => false, contatoPermitido: () => op.permitido ?? true, recepcaoAtiva: () => true, receptorDoNumero: () => true },
     './core.ts': core,
     './arquivos.ts': arquivos,
     './walle/entendimento.ts': entendimento,
     // Pesquisa de satisfação (110): sem a tabela, PARAR não suprime nada (os casos de PARAR com a 110 estão na suíte PG).
     '../../satisfacao/supressao.ts': { pesquisaInstalada: async () => false, suprimirPesquisas: async () => ({ execucoes: 0, entregas: 0 }), clientesDoNumero: async () => [] },
     '../../marketing/automacoes/preferencias.ts': { elegivelParaMensagem: async () => ({ ok: true }) },
-    './multiempresa.ts': multiempresa, 'node:crypto': nodeCrypto, './aviso-equipe.ts': avisoEquipe,
+    // direitos: respostas sucessivas de empresaOperaAtendimento (vazio = a regra real); cada chamada fica em comandos.
+    './multiempresa.ts': { ...multiempresa, empresaOperaAtendimento: async (...a: Parameters<typeof multiempresa.empresaOperaAtendimento>) => { comandos.push({ sql: '-- empresaOperaAtendimento', args: [a[1]] }); return op.direitos?.length ? op.direitos.shift()! : multiempresa.empresaOperaAtendimento(...a); } }, 'node:crypto': nodeCrypto, './aviso-equipe.ts': avisoEquipe,
     './teto-mensal.ts': tetoMensal,
   }).modulo as typeof import('./service.ts');
   const sqls = (trecho: string) => comandos.filter(c => c.sql.includes(trecho));
@@ -438,4 +441,41 @@ test('pausa reconhecida pelas regras nasce fora da fila automática e vai à equ
   const comum = carregar({});
   await comum.modulo.receberEntrada(entrada('quanto custa a festa?'));
   assert.equal(comum.sqls('INSERT INTO whatsapp_atendimento_mensagens')[0].args[5], 'PENDENTE', 'mensagem comum: fila automática');
+});
+
+// Wall-e A1 r5 (Astra r4, P1): a nota de voz que pode gravar o id da mídia toma a trava das notas de voz da empresa
+// (COMPARTILHADA, chave com ambiente e empresa) como PRIMEIRA trava, depois da primeira leitura do direito e antes da trava
+// do contato, e REVALIDA o direito já com ela; recusa na releitura confirma sem gravar. Texto não toma a trava nem relê.
+test('Wall-e A1 r5: nota de voz trava as notas de voz da empresa e relê o direito antes de gravar; texto não', async () => {
+  const nota = { ...entrada(null, 'evento-audio'), app: 'META_CLOUD', midia: { tipo: 'AUDIO' as const, id: 'midia-1', mime: 'audio/ogg' } };
+  const travaAudio = (c: { sql: string; args: unknown[] }) => c.sql.includes('pg_advisory_xact_lock_shared') && c.args[0] === 'wa-audio:staging:e';
+  const ordem = (comandos: { sql: string; args: unknown[] }[]) => {
+    const direito = comandos.map((c, i) => c.sql === '-- empresaOperaAtendimento' ? i : -1).filter(i => i >= 0);
+    const trava = comandos.findIndex(travaAudio);
+    const contato = comandos.findIndex(c => c.args[0] === 'wa:staging:e:5561999999999');
+    const gravou = comandos.findIndex(c => c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens'));
+    return { direito, trava, contato, gravou };
+  };
+  const ok = carregar({ audio: true });
+  await ok.modulo.receberEntrada(nota);
+  const o = ordem(ok.comandos);
+  assert.equal(o.direito.length, 2, 'o direito é lido duas vezes (antes e depois da trava)');
+  assert.ok(o.direito[0] < o.trava && o.trava < o.direito[1] && o.direito[1] < o.contato && o.contato < o.gravou, JSON.stringify(o));
+  assert.equal(ok.comandos.filter(c => c.sql.includes('advisory_xact_lock')).length, 2, 'só a trava do áudio e a do contato');
+  const ins = ok.sqls('INSERT INTO whatsapp_atendimento_mensagens')[0];
+  assert.deepEqual([ins.args[4], ins.args[7]], ['PENDENTE', 'midia-1'], 'nota na fila com o id');
+  // Recusa na releitura (perdeu o direito enquanto esperava a trava): nada é gravado nem travado depois.
+  const recusa = carregar({ audio: true, direitos: [true, false] });
+  await recusa.modulo.receberEntrada(nota);
+  const r = ordem(recusa.comandos);
+  assert.ok(r.trava >= 0 && r.direito.length === 2 && r.contato < 0 && r.gravou < 0, JSON.stringify(r));
+  assert.ok(!recusa.comandos.some(c => /INSERT|UPDATE|DELETE/.test(c.sql)), 'nenhuma escrita');
+  // Texto (e áudio sem a chave): sem a trava do áudio e sem releitura; o comportamento de antes.
+  for (const [caso, op, e] of [['texto', { audio: true }, entrada('Olá')], ['áudio sem a chave', { audio: false }, nota]] as const) {
+    const t = carregar(op);
+    await t.modulo.receberEntrada(e);
+    assert.ok(!t.comandos.some(c => c.sql.includes('pg_advisory_xact_lock_shared') || String(c.args[0] ?? '').startsWith('wa-audio')), `${caso}: sem trava do áudio`);
+    assert.equal(ordem(t.comandos).direito.length, 1, `${caso}: o direito é lido uma vez`);
+    assert.ok(t.sqls('INSERT INTO whatsapp_atendimento_mensagens').length === 1, `${caso}: gravado`);
+  }
 });

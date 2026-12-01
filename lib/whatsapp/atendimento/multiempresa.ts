@@ -186,6 +186,34 @@ export async function escritaPermitida(tx: DbExecutor, empresaId: string, alvo: 
 /** Chave da trava consultiva do rodízio, por ambiente. */
 export const CHAVE_RODIZIO = (ambiente: string) => `wa-rodizio:${ambiente}`;
 
+// ——— Notas de voz × recusa do direito (Wall-e A1 r5) ———
+
+/**
+ * Wall-e A1 r5 (Astra r4, P1/P2): trava consultiva das notas de voz, por AMBIENTE e EMPRESA, de transação. Espaço próprio
+ * (`wa-audio:` e `wa-audio-limpeza:`), distinto das chaves já usadas no atendimento — `wa:<ambiente>:<empresa>:<contato>`
+ * (recepção e ecos, por contato), `wa-rodizio:<ambiente>`, `wa-prov:<ambiente>:<id>` — e no restante do sistema
+ * (`KIDMAIS_WHATSAPP_`, `funil-telefone|`, `kidmais:…`, `descontos-dia:`, `financeiro_conta_pagar:` etc.). Mesma derivação
+ * de sempre: hashtextextended(texto, 0).
+ *  - COMPARTILHADA: a recepção de uma nota de voz (que pode gravar o id da mídia) e, por TENTATIVA, a reserva do rodízio de
+ *    uma empresa não piloto; quem a tem revalida o direito (empresaOperaAtendimento) DEPOIS de obtê-la.
+ *  - EXCLUSIVA: a limpeza da recusa definitiva (worker.ts, limparAudiosSemDireito), que revalida a recusa sob ela e apaga o
+ *    id de todas as notas PENDENTES da empresa. Ou a recepção terminou antes (a nota é vista e limpa), ou começa depois
+ *    (revalida e vê a recusa); a reserva da empresa não acontece enquanto a limpeza dura.
+ */
+export const CHAVE_AUDIO_EMPRESA = (ambiente: string, empresaId: string) => `wa-audio:${ambiente}:${empresaId.toLowerCase()}`;
+/** Só uma limpeza por empresa e ambiente de cada vez (as demais desistem na hora, sem esperar: o rodízio não para). */
+export const CHAVE_LIMPEZA_AUDIO = (ambiente: string, empresaId: string) => `wa-audio-limpeza:${ambiente}:${empresaId.toLowerCase()}`;
+export async function travarAudioDaEmpresa(tx: DbExecutor, ambiente: string, empresaId: string, modo: 'COMPARTILHADA' | 'EXCLUSIVA') {
+  await tx.query(`SELECT ${modo === 'EXCLUSIVA' ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended($1,0))`, [CHAVE_AUDIO_EMPRESA(ambiente, empresaId)]);
+}
+/** Tentativa, sem esperar (reserva sob a trava global do rodízio): false se uma limpeza da empresa segura (ou espera) a exclusiva. */
+export async function tentarAudioDaEmpresaCompartilhada(tx: DbExecutor, ambiente: string, empresaId: string) {
+  return (await tx.query<{ ok: boolean }>('SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0)) AS ok', [CHAVE_AUDIO_EMPRESA(ambiente, empresaId)])).rows[0]?.ok === true;
+}
+export async function tentarLimpezaDeAudio(tx: DbExecutor, ambiente: string, empresaId: string) {
+  return (await tx.query<{ ok: boolean }>('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS ok', [CHAVE_LIMPEZA_AUDIO(ambiente, empresaId)])).rows[0]?.ok === true;
+}
+
 /**
  * Empresas candidatas à reserva, na ordem do rodízio: quem nunca foi atendida (sem linha) primeiro, depois `ordem`
  * crescente, desempate por empresa_id. Só empresas com mensagem PENDENTE no ambiente. Deve ser chamada DEPOIS de tomar a

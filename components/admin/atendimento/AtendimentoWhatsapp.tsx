@@ -213,7 +213,7 @@ export default function AtendimentoWhatsapp() {
         </>}</section>
         {conversa && resumoAberto && <aside id="resumo-conversa" className={styles.colunaResumo} aria-label="Resumo da conversa">
           <div className={styles.topoGaveta}><h2>Resumo</h2><button type="button" className={styles.fecharResumo} onClick={()=>setResumoAberto(false)}>Fechar resumo</button></div>
-          {resumo?.passagem && conversa.estado !== 'IA' && <div className={styles.passagem}><p><strong>Passado para a equipe:</strong> {conversa.passagem?.origem === 'AUDIO_NAO_TRANSCRITO' ? 'Áudio não transcrito. Nenhuma resposta automática foi enviada para esta entrada.' : resumo.passagem.motivosTexto.join('; ')}</p>{resumo.passagem.pendentes.length > 0 && <p>Falta saber: {resumo.passagem.pendentes.join('; ')}.</p>}</div>}
+          {resumo?.passagem && conversa.estado !== 'IA' && <div className={styles.passagem}><p><strong>Passado para a equipe:</strong> {resumo.passagem.origem === 'AUDIO_NAO_TRANSCRITO' ? 'Áudio não transcrito. Nenhuma resposta automática foi enviada para esta entrada.' : resumo.passagem.motivosTexto.join('; ')}</p>{resumo.passagem.pendentes.length > 0 && <p>Falta saber: {resumo.passagem.pendentes.join('; ')}.</p>}</div>}
           <dl className={styles.dadosResumo}>
             <dt>Responsável</dt><dd>{responsavel(conversa, dados.usuarioId)}</dd>
             <dt>Interesse</dt><dd>{resumo?.interesse.length ? resumo.interesse.join(', ') : 'Não informado'}</dd>

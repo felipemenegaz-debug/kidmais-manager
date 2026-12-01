@@ -34,7 +34,7 @@ function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: un
     './teto-mensal.ts':{tetoDoMes:async()=>null,contaNoTeto:()=>false,reservarConsumo:async()=>true,tetoMensal:()=>1000},
     // Wall-e 1a: a captura do funil ao fim do lote tem prova própria em PG; aqui só se registra que ela roda depois das tarefas.
     './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
-    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>false,tem137:async()=>com137.ativo,suprimirPesquisasDoContato:async()=>{}},
+    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>false,tem137:async()=>com137.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
     // Funções puras reais (montagem do conteúdo); a rede continua proibida.
     './transporte.ts':{...transporte,enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
@@ -608,6 +608,8 @@ function bancoMulti(isencao:()=>boolean, registro:{sql:string;args?:unknown[]}[]
   return async (sql:string,args?:unknown[]) => {
     registro.push({sql,args});
     if(sql.includes("to_regclass('public.whatsapp_atendimento_rodizio')")) return {rows:[{rodizio:true,colisoes:true,comercial:true}]};
+    // Wall-e A1 r5: tentativas de trava consultiva (notas de voz da empresa, limpeza) obtidas.
+    if(sql.includes('pg_try_advisory_xact_lock')) return {rows:[{ok:true}]};
     if(sql.includes('LEFT JOIN whatsapp_atendimento_rodizio')) return {rows:[{empresa_id:'b'}]};
     if(sql.includes('FROM whatsapp_conexoes')) return {rows:[{'?column?':1}]};
     if(sql.includes('AS instalado074')) return {rows:[{instalado074:true}]};
@@ -909,5 +911,180 @@ test('Wall-e A1: revogação durante o download ou a transcrição entrega à eq
     assert.equal(consultasRevogadas, 1);
     assert.ok(comandos.some((sql) => sql.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")));
     assert.ok(!comandos.some((sql) => sql.includes("texto_origem='TRANSCRICAO_AUDIO'")));
+  }
+});
+
+// Wall-e A1 r3 (Astra r2, P1): empresa NÃO piloto no MULTI que perde o direito entre a recepção da nota e a reserva.
+// Recusa definitiva (C4 = false) ⇒ a nota pendente vira PROCESSADA (o gatilho da 137 apaga o id) e a conversa vai para a
+// equipe; nada é baixado. Falha transitória na leitura do direito ⇒ nada é encaminhado (a empresa fica para o próximo ciclo).
+test('Wall-e A1 r3: sem direito (definitivo) no MULTI encaminha a nota pendente; falha transitória não encaminha', async (t) => {
+  const antes = process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA; process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA = 'true';
+  t.after(() => { if (antes === undefined) delete process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA; else process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA = antes; });
+  const notaB = { ...mensagemB, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO', entrada_midia_id: 'midia-b' } as Mensagem;
+  const rodar = async (direito: () => boolean, tentativas: { reserva?: boolean; limpeza?: boolean } = {}) => {
+    const registro: { sql: string; args?: unknown[] }[] = [], baixados: string[] = [];
+    const base = bancoMulti(direito, registro);
+    const worker = carregar(async (sql, args) => {
+      // Wall-e A1 r5: tentativa compartilhada da reserva (wa-audio) e tentativa da limpeza (wa-audio-limpeza).
+      if (sql.includes('pg_try_advisory_xact_lock_shared')) { registro.push({ sql, args }); return { rows: [{ ok: tentativas.reserva ?? true }] }; }
+      if (sql.includes('pg_try_advisory_xact_lock(')) { registro.push({ sql, args }); return { rows: [{ ok: tentativas.limpeza ?? true }] }; }
+      if (sql.includes('SELECT m.*')) { registro.push({ sql, args }); return { rows: [notaB] }; }
+      if (sql.includes("SET estado='PROCESSADA'") && sql.includes('RETURNING id')) { registro.push({ sql, args }); return { rows: [{ id: notaB.id }] }; }
+      if (sql.includes('SET entrada_midia_id=NULL')) { registro.push({ sql, args }); return { rows: [] }; }
+      return base(sql, args);
+    });
+    const resultado = await worker.processarAtendimento({
+      interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
+      baixarAudio: async (_e: string, id: string) => { baixados.push(id); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      transcrever: async () => { throw Error('transcrição proibida'); },
+    } as never);
+    const tem = (trecho: string) => registro.some((r) => r.sql.includes(trecho));
+    // Wall-e A1 r4 (Astra r3, P1): o UPDATE em massa (sem LIMIT, sem SKIP LOCKED) desta empresa e ambiente, antes dos lotes.
+    const massa = registro.findIndex((r) => r.sql.includes('SET entrada_midia_id=NULL'));
+    const lotes = registro.findIndex((r) => r.sql.includes('SELECT m.*'));
+    const m = massa >= 0 ? registro[massa] : null;
+    // Wall-e A1 r5 (Astra r4): a limpeza roda DEPOIS da reserva (trava do rodízio liberada: novo BEGIN), com a tentativa da
+    // limpeza, a trava EXCLUSIVA das notas de voz da empresa (chave com ambiente e empresa) e a recusa relida, nesta ordem,
+    // antes do UPDATE em massa.
+    const ix = (f: (r: { sql: string; args?: unknown[] }) => boolean) => registro.findIndex(f);
+    const rodizio = ix((r) => r.args?.[0] === 'wa-rodizio:staging');
+    const tentativaReserva = ix((r) => r.sql.includes('pg_try_advisory_xact_lock_shared') && r.args?.[0] === 'wa-audio:staging:b');
+    const tentativaLimpeza = ix((r) => r.sql.includes('pg_try_advisory_xact_lock(') && r.args?.[0] === 'wa-audio-limpeza:staging:b');
+    const exclusiva = ix((r) => /pg_advisory_xact_lock\(hashtextextended/.test(r.sql) && r.args?.[0] === 'wa-audio:staging:b');
+    const releitura = registro.findLastIndex((r) => r.sql.includes('FROM assinatura_isencoes'));
+    // (A transação própria, fora da trava do rodízio, é provada no PostgreSQL: audio-multiempresa.postgres.test.ts.)
+    const ordemDaLimpeza = massa < 0 ? null
+      : rodizio >= 0 && rodizio < tentativaReserva && tentativaReserva < tentativaLimpeza
+        && tentativaLimpeza < exclusiva && exclusiva < releitura && releitura < massa;
+    return {
+      resultado, baixados, ordemDaLimpeza,
+      idsApagados: !!m && m.args?.[0] === 'b' && m.args?.[1] === 'staging' && !/LIMIT|SKIP LOCKED|conversa/i.test(m.sql)
+        && m.sql.includes("estado='PENDENTE'") && m.sql.includes("entrada_midia_tipo='AUDIO'") && m.sql.includes('texto IS NULL') && m.sql.includes("direcao='ENTRADA'")
+        && (lotes < 0 || massa < lotes),
+      selecaoDasNotas: registro.some((r) => r.sql.includes("m.entrada_midia_tipo='AUDIO'") && r.sql.includes('m.texto IS NULL') && r.args?.[0] === 'b'),
+      processada: tem("SET estado='PROCESSADA' WHERE id=$1 AND estado='PENDENTE' RETURNING id"),
+      paraEquipe: tem("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'"),
+      reservada: tem('iniciada_em=clock_timestamp()'),
+    };
+  };
+  // Sem isenção, contrato, teste nem assinatura: SEM_INFORMACAO ⇒ false (definitivo).
+  const nada = { resultado: 'SEM_TAREFA', baixados: [], ordemDaLimpeza: null, idsApagados: false, selecaoDasNotas: false, processada: false, paraEquipe: false, reservada: false };
+  assert.deepEqual(await rodar(() => false), { resultado: 'ENCAMINHADA', baixados: [], ordemDaLimpeza: true, idsApagados: true, selecaoDasNotas: true, processada: true, paraEquipe: true, reservada: false });
+  // Leitura do direito que falha: transitória (SAVEPOINT desfeito), nada apagado, encaminhado nem reservado.
+  assert.deepEqual(await rodar(() => { throw new Error('falha de leitura'); }), nada);
+  // Sem a 137 (sem marca de áudio): nada a concluir nem apagar; a empresa só é pulada.
+  com137.ativo = false;
+  try { assert.deepEqual(await rodar(() => false), nada); } finally { com137.ativo = true; }
+  // r5: limpeza da empresa em curso (exclusiva obtida ou na fila) ⇒ a reserva não obtém a compartilhada e pula a empresa,
+  // sem ler o direito nem limpar.
+  assert.deepEqual(await rodar(() => false, { reserva: false }), nada);
+  // r5: outra limpeza da mesma empresa em curso ⇒ esta desiste sem esperar a exclusiva nem limpar.
+  assert.deepEqual(await rodar(() => false, { limpeza: false }), nada);
+  // r5: o direito volta entre a reserva e a limpeza ⇒ a releitura sob a exclusiva vê o direito e nada é limpo.
+  let leituras = 0;
+  assert.deepEqual(await rodar(() => ++leituras > 1), nada);
+  assert.equal(leituras, 2, 'a limpeza releu o direito');
+});
+
+// Wall-e A1 r3 (Astra r2, P1): contato retirado da lista de permitidos entre a recepção e a reserva ⇒ ZERO downloads e a
+// nota vai para a equipe (causa ENTRADA_OU_CONTATO_REVOGADO). Entrada que já não está PROCESSANDO, já tem texto, ou
+// conversa nova/ausente também não é baixada.
+test('Wall-e A1 r3: contato não permitido ou entrada fora de PROCESSANDO antes do download não baixa nada', async () => {
+  const entradaAudio = { ...mensagem, id: 'ma', direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO', entrada_midia_id: 'midia-1' } as Mensagem;
+  const rodar = async (permitido: boolean, linhaAntes: { estado: string; vazia: boolean }, conversaAntes: Conversa | null = conversa) => {
+    const baixados: string[] = [], causas: string[] = [], comandos: string[] = [];
+    let leiturasConversa = 0;
+    const worker = carregar(async (sql) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entradaAudio] };
+      // 1ª leitura: reserva; 2ª: revalidação antes do download; as demais voltam à conversa intacta.
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) { leiturasConversa++; return { rows: leiturasConversa === 2 ? (conversaAntes ? [conversaAntes] : []) : [conversa] }; }
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [sql.endsWith('FOR UPDATE') ? { estado: 'PROCESSANDO', vazia: true } : linhaAntes] };
+      return { rows: [] };
+    }, true, permitido);
+    const aviso = console.warn;
+    console.warn = (...a: unknown[]) => { if (String(a[0]).includes('áudio não transcrito')) causas.push(String(a[1])); };
+    try {
+      await worker.processarAtendimento({
+        interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
+        baixarAudio: async (_e: string, id: string) => { baixados.push(id); return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+        transcrever: async () => ({ ok: false, causa: 'SEM_PRECO' }),
+      } as never);
+    } finally { console.warn = aviso; }
+    return { baixados, causas, paraEquipe: comandos.some((s) => s.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")) };
+  };
+  const processando = { estado: 'PROCESSANDO', vazia: true };
+  assert.deepEqual(await rodar(false, processando), { baixados: [], causas: ['ENTRADA_OU_CONTATO_REVOGADO'], paraEquipe: true }, 'contato retirado: nenhum download');
+  assert.deepEqual((await rodar(true, { estado: 'CANCELADA', vazia: true })).baixados, [], 'entrada já fora de PROCESSANDO');
+  assert.deepEqual((await rodar(true, { estado: 'PROCESSANDO', vazia: false })).baixados, [], 'entrada já com texto');
+  assert.deepEqual((await rodar(true, processando, { ...conversa, versao: 4 })).baixados, [], 'conversa com versão nova');
+  assert.deepEqual((await rodar(true, processando, null)).baixados, [], 'conversa ausente');
+  // Controle: tudo vigente ⇒ baixa.
+  assert.deepEqual(await rodar(true, processando), { baixados: ['midia-1'], causas: ['SEM_PRECO'], paraEquipe: true });
+});
+
+// Wall-e A1 r3 (Astra r2, P2): empresa suspensa durante o download ou a transcrição, com a entrada ainda PROCESSANDO na
+// conversa certa ⇒ passagem por áudio não transcrito (nada de CANCELADA silenciosa), sem gravar o texto.
+test('Wall-e A1 r3: empresa suspensa durante o download ou a transcrição encaminha à equipe sem gravar texto', async () => {
+  for (const etapa of ['download', 'transcrição'] as const) {
+    const entrada = { ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO', entrada_midia_id: 'midia-1' } as Mensagem;
+    const comandos: string[] = [];
+    let suspensa = false;
+    const worker = carregar(async (sql) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: suspensa ? [] : [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entrada] };
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conversa] };
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [{ estado: 'PROCESSANDO', vazia: true }] };
+      return { rows: [] };
+    });
+    const aviso = console.warn;
+    console.warn = () => {};
+    let resultado: string;
+    try {
+      resultado = await worker.processarAtendimento({
+        interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
+        baixarAudio: async () => { if (etapa === 'download') suspensa = true; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+        transcrever: async () => { suspensa = true; return { ok: true, texto: 'texto depois da suspensão' }; },
+      } as never);
+    } finally { console.warn = aviso; }
+    assert.equal(resultado, 'ENCAMINHADA', etapa);
+    assert.ok(comandos.some((s) => s.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")), etapa + ': equipe');
+    assert.ok(comandos.some((s) => s.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2")), etapa + ': PROCESSADA');
+    assert.ok(!comandos.some((s) => s.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO' AND empresa_id")), etapa + ': não cancela');
+    assert.ok(!comandos.some((s) => s.includes("texto_origem='TRANSCRICAO_AUDIO'")), etapa + ': sem texto');
+  }
+});
+
+test('Wall-e A1 r3: versão nova da conversa (entrada nova) durante a transcrição não grava o texto; a nota vai para a equipe', async () => {
+  for (const versaoNova of [false, true]) {
+    const entrada = { ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO', entrada_midia_id: 'midia-1' } as Mensagem;
+    const comandos: string[] = [];
+    let atual = conversa;
+    const worker = carregar(async (sql) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entrada] };
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [atual] };
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [{ estado: 'PROCESSANDO', vazia: true }] };
+      return { rows: [] };
+    });
+    const aviso = console.warn;
+    console.warn = () => {};
+    let resultado: string;
+    try {
+      resultado = await worker.processarAtendimento({
+        interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
+        baixarAudio: async () => ({ bytes: new Uint8Array([1]), mime: 'audio/ogg' }),
+        transcrever: async () => { if (versaoNova) atual = { ...conversa, versao: Number(conversa.versao) + 1 }; return { ok: true, texto: 'quero orçamento' }; },
+      } as never);
+    } finally { console.warn = aviso; }
+    const gravou = comandos.some((s) => s.includes("texto_origem='TRANSCRICAO_AUDIO'"));
+    if (!versaoNova) { assert.equal(gravou, true, 'controle: mesma versão grava o texto'); continue; }
+    assert.equal(resultado, 'ENCAMINHADA', 'versão nova: encaminhada');
+    assert.equal(gravou, false, 'versão nova: texto não gravado');
+    assert.ok(comandos.some((s) => s.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2")), 'versão nova: PROCESSADA');
+    assert.ok(comandos.some((s) => s.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")), 'versão nova: equipe');
   }
 });

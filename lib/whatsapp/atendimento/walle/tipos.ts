@@ -216,6 +216,8 @@ export type Passagem = {
   enviados: { titulo: string; finalidade: string }[];
   pendentes: string[];
   ultimaMensagem: string;
+  /** Wall-e A1: passagem por nota de voz não transcrita (encaminharAudioNaoTranscrito). Ausente nas demais. */
+  origem?: 'AUDIO_NAO_TRANSCRITO';
 };
 
 /**

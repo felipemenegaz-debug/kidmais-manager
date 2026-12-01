@@ -47,3 +47,43 @@ test('A1 tela: só a entrada transcrita leva o selo "Transcrito de áudio"; áud
   assert.match(texto(artigos[0]), /Quero uma festa no dia 14 para 50 crianças/);
   assert.match(texto(artigos[2]), /Conteúdo sem texto/);
 });
+
+// Wall-e A1 r3 (Astra r2, P2): formato REAL do GET /api/admin/atendimento: a lista de conversas não traz `passagem`; o
+// motivo da conversa selecionada chega em wallE.resumo.passagem (resumoDaConversa). A tela lê a origem dali.
+const resumoCom = (origem?: 'AUDIO_NAO_TRANSCRITO') => ({
+  interesse: [], data: null, horario: null, convidados: null, pacote: null, unidade: null, tema: null, enviados: [], correcoes: 0,
+  passagem: { motivo: 'SEM_RESPOSTA_AUTOMATICA', em: agora, coletado: { data: null, turno: null, convidados: null, pacote: null, unidade: null, tema: null },
+    enviados: [], pendentes: [], ultimaMensagem: '', motivoTexto: 'Sem resposta automática', motivosTexto: ['Sem resposta automática'], ...(origem ? { origem } : {}) },
+});
+async function textoDoResumo(conversaExtra: Record<string, unknown>, resumo: unknown) {
+  const dados = { ...DADOS, conversas: [{ ...DADOS.conversas[0], estado: 'AGUARDANDO_HUMANO', ...conversaExtra }], wallE: { disponivel: true, conversaId: 'c1', resumo } };
+  const adminFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, data: dados }) });
+  const h = carregarComponente('components/admin/atendimento/AtendimentoWhatsapp.tsx', {
+    'next/link': { default: (p: { children?: unknown }) => p.children },
+    '@/lib/http/admin-fetch': { adminFetch },
+    './atendimento.module.css': cssFalso,
+    './MensagensProntas': { GerenciarMensagensProntas: () => null, MensagensProntas: () => null },
+    '@/lib/whatsapp/atendimento/encerramento': encerramento,
+    '@/lib/whatsapp/atendimento/identificacao': identificacao,
+    '@/lib/whatsapp/atendimento/acesso-tela': acessoTela,
+  });
+  globalThis.window = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => undefined } as never;
+  globalThis.document = { hidden: false } as never;
+  let arvore: unknown = h.render();
+  const ciclo = async () => { h.efeitos(); await new Promise(r => setTimeout(r, 5)); await tique(); arvore = h.render(); h.efeitos(); arvore = h.render(); };
+  await ciclo();
+  (elementos(arvore).find(e => e.type === 'button' && /0101/.test(texto(e)))!.props.onClick as () => void)();
+  await ciclo();
+  (elementos(arvore).find(e => e.type === 'button' && texto(e) === 'Resumo')!.props.onClick as () => void)();
+  await ciclo();
+  const aside = elementos(arvore).find(e => e.type === 'aside' && e.props.id === 'resumo-conversa');
+  assert.ok(aside, 'resumo aberto');
+  return texto(aside);
+}
+test('A1 r3 tela: "Áudio não transcrito" vem de resumo.passagem.origem (a conversa da lista não traz passagem)', async () => {
+  assert.match(await textoDoResumo({}, resumoCom('AUDIO_NAO_TRANSCRITO')), /Passado para a equipe:.*Áudio não transcrito\. Nenhuma resposta automática foi enviada para esta entrada\./);
+  // Outras passagens: os motivos de sempre. Uma `passagem` solta na conversa da lista não muda nada (a tela não a lê).
+  const generico = await textoDoResumo({ passagem: { origem: 'AUDIO_NAO_TRANSCRITO' } }, resumoCom());
+  assert.match(generico, /Passado para a equipe:.*Sem resposta automática/);
+  assert.doesNotMatch(generico, /Áudio não transcrito/);
+});

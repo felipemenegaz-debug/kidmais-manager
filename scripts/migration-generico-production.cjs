@@ -206,7 +206,7 @@ const MIGRATIONS = Object.freeze({
   '137': congelar({escopo: 'áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 136',
     arquivos: [['precheck', 'database/checks/20261129_137_precheck.sql', '0bc77576cfc817d4ae7b6fdb9be827796bacf78f6f09a756c6f3b05e96a78168'],
       ['migration', 'database/migrations/20261129_137_whatsapp_audio_transcrito.sql', '3c3e1ee5b9d621bd45d2b85230de263bb003bfdc56fbd6eee3a606cf1bfa3aac'],
-      ['postcheck', 'database/checks/20261129_137_postcheck.sql', 'e20eb531cfce34c37dd1db57b2c52eb0960e56c23fab10dc088b5ba35e1cc0d9']],
+      ['postcheck', 'database/checks/20261129_137_postcheck.sql', 'd0ace1b95f2ae903c21c6484e1dd4e228b504266df8718d9b19f14fbde04df76']],
     criados: [coluna('whatsapp_atendimento_mensagens', 'entrada_midia_tipo'), coluna('whatsapp_atendimento_mensagens', 'entrada_midia_id'),
       coluna('whatsapp_atendimento_mensagens', 'texto_origem'), funcao('kidmais_137_midia_so_pendente()')],
     // ALTER TABLE ADD COLUMN + ADD CONSTRAINT + CREATE TRIGGER em whatsapp_atendimento_mensagens (dono da tabela) e a função
