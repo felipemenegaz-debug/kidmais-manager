@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import { schemaCampanhaInstalado } from './campanha.ts';
 import { schemaPlanosInstalado } from './ofertas.ts';
-import { sqlRecontratada } from './recontratacao-fundador.ts';
+import { sqlConcessaoInterrompida, sqlRecontratada } from './recontratacao-fundador.ts';
 
 /**
  * Situação ATUAL do benefício Fundador da empresa (diagnóstico de 25/10/2026): só leitura das datas persistidas da
@@ -21,8 +21,8 @@ export type BeneficioFundador = {
     /** Contratação refeita depois de uma interrupção (recontratacao-fundador.ts): sem os 20% depois dos 12 meses. */
     recontratada?: boolean;
     /**
-     * Revisão do Astra r2: houve interrupção — existe contratação da empresa criada depois da confirmação da concessão que
-     * não é a original (mesmo sem Fundador, como o anual da recontratação). A concessão passa a ser apresentada como histórica.
+     * Revisões do Astra r2 e r3: houve interrupção (sqlConcessaoInterrompida): assinatura ENCERRADA depois da confirmação,
+     * ou contratação posterior que não é a original. A concessão passa a ser apresentada como histórica.
      */
     interrompida?: boolean;
 };
@@ -39,9 +39,7 @@ async function lerBeneficio(tx: DbExecutor, empresaId: string): Promise<Benefici
             CASE WHEN f.estado = 'RESERVADA' THEN 'RESERVADA' WHEN f.beneficio_fim > clock_timestamp() THEN 'CONFIRMADA_VIGENTE' ELSE 'ENCERRADA' END AS situacao,
             ${ISO('f.reservada_em')} AS "reservadaEm", ${ISO('f.confirmada_em')} AS "confirmadaEm", ${ISO('f.beneficio_fim')} AS "beneficioFim",
             c.id AS "contratacaoId", c.estado AS "contratacaoEstado", COALESCE(c.recontratada, false) AS recontratada,
-            (f.estado = 'CONFIRMADA' AND EXISTS (SELECT 1 FROM assinatura_contratacoes nova
-                WHERE nova.empresa_id = f.empresa_id AND nova.estado <> 'CANCELADA' AND nova.criada_em > f.confirmada_em
-                  AND nova.pagamento_confirmacao_id IS DISTINCT FROM f.pagamento_confirmacao_id)) AS interrompida,
+            ${sqlConcessaoInterrompida('f')} AS interrompida,
             f.vaga::int AS vaga, ${origem} AS origem
            FROM assinatura_fundadores f
            LEFT JOIN LATERAL (SELECT o.id, o.estado, ${sqlRecontratada('o')} AS recontratada FROM assinatura_contratacoes o

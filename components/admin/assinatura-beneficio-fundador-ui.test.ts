@@ -33,7 +33,23 @@ function dados(fundador: DadosAssinatura['fundador']): DadosAssinatura {
     };
 }
 const gestao = (d: DadosAssinatura) => renderToStaticMarkup(createElement(AcoesCobranca, { dados: d, recarregar: semRede })).replace(/ /g, ' ');
-const bloco = (html: string) => html.match(/<div role="status" data-beneficio-fundador="[^"]+">.*?<\/div>/)?.[0] ?? '';
+const bloco = (html: string) => html.match(/<div role="status" data-beneficio-fundador="[^"]+"( data-beneficio-interrompido="")?>.*?<\/div>/)?.[0] ?? '';
+
+// Astra r3 (P2): assinatura encerrada sem recontratação, com campanha ou novos planos desligados (sem `ofertas`): o sinal
+// vem do benefício (sqlConcessaoInterrompida) e a tela mostra a concessão como histórica, sem prometer os 20%.
+test('Gestão: concessão de assinatura encerrada aparece como histórica mesmo sem ofertas', () => {
+    for (const situacao of ['CONFIRMADA_VIGENTE', 'ENCERRADA'] as const) {
+        const d = dados({ ...CONFIRMADA, situacao, interrompida: true });
+        d.assinatura = { ...d.assinatura!, situacao: 'ENCERRADA', encerradaEm: '2026-12-01T10:00:00.000Z' };
+        const b = bloco(gestao(d));
+        assert.match(b, /data-beneficio-interrompido=""/);
+        assert.match(b, /na assinatura anterior, que foi encerrada/);
+        assert.doesNotMatch(b, /enquanto a assinatura continuar ativa|vale 20%|depois, 20%/);
+    }
+    const retomada = bloco(gestao(dados({ ...CONFIRMADA, interrompida: true, recontratada: true })));
+    assert.doesNotMatch(retomada, /data-beneficio-interrompido/, 'recontratação Fundador confirmada tem texto próprio');
+    assert.doesNotMatch(bloco(gestao(dados(CONFIRMADA))), /data-beneficio-interrompido/);
+});
 
 test('Gestão: confirmada vigente com datas em Brasília, separada do link do comprovante', () => {
     const html = gestao(dados(CONFIRMADA));
