@@ -23,7 +23,8 @@ test('sem campanha ativada: regra anterior (20 primeiros), sem data', () => {
 test('desligada, antes da abertura, sem leitura do banco: nem prazo nem estoque', () => {
     for (const r of [{ fase: 'DESLIGADA' as const }, { fase: 'ANTES' as const, inicio: '2026-11-01T03:00:00.000Z' }, null]) {
         const tudo = Object.values(textoFundador(r)).join(' ');
-        assert.doesNotMatch(tudo, DATA); assert.doesNotMatch(tudo, /\b20\b|restam|vagas para/i); assert.match(tudo, /40%/);
+        assert.doesNotMatch(tudo, DATA); assert.doesNotMatch(tudo, /\b20\b(?!%)|restam|vagas para/i, 'sem estoque de 20 vagas; os 20% do 13º mês podem aparecer');
+        assert.match(tudo, /40%/); assert.match(tudo, /13º mês em diante.*20% de desconto/);
     }
 });
 

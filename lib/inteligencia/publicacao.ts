@@ -39,7 +39,7 @@ export function estadoWhatsappIaParaPublicacao(env: Ambiente) {
 export const ORIGEM_OFICIAL_OPENAI = "https://api.openai.com";
 
 /**
- * Textos legais 2026-12-01: a transcrição das mensagens de voz do atendimento (WHATSAPP_ATENDIMENTO_AUDIO) usa o
+ * Textos legais 2026-12-02: a transcrição das mensagens de voz do atendimento (WHATSAPP_ATENDIMENTO_AUDIO) usa o
  * provedor de AI_TRANSCRIPTION_PROVIDER (ausente = OPENAI). Os textos só nomeiam a OpenAI; outro provedor reprova.
  * Textos r2 (Astra r1, P1): o adaptador OPENAI envia o áudio inteiro para a base de AI_OPENAI_BASE_URL, e o runtime
  * aceita qualquer origem HTTPS. `origemOficial` lê a base pela mesma função do transcritor e só aprova a origem

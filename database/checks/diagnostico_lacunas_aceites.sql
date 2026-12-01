@@ -22,9 +22,10 @@ WITH conhecidos(documento, versao, hash) AS (VALUES
   ('TERMOS_USO', '2026-11-15-termos', '738588abe9f6177d8db5faa708697b31a69faeefb2ba5a6fcd956383c8b8fb21'),
   ('TERMOS_USO', '2026-11-17-termos', '5d9e561433abfc3ff63620221c9e51d848c9136999df24058c6d2db5bf4df918'),
   ('TERMOS_USO', '2026-11-25-termos', 'aaf1725fd0475a73bf4717fb551e8d54d271811556105be73cce669fcf1f33bc'),
-  ('TERMOS_USO', '2026-12-01-termos', '760db9b9bd4e49fcf8f99e75348305693fe542918f37bc78977b4ad1913d494b'),
-  ('PRIVACIDADE', '2026-12-01-privacidade', 'd69f186abca0289e4319596d5c03735d87f6b8847ed8094db88a25850a298c1b'),
-  ('DPA', '2026-12-01-dpa', '1d66878935f7fb025e464ea7bba8c542369e05c58e8acb2c1bd7d9f17004392f')
+  ('TERMOS_USO', '2026-12-01-termos', 'a67c15e1e24956ec9e10208e9e0f7e2f206bebf6f3616192695835c95bb27077'),
+  ('TERMOS_USO', '2026-12-02-termos', '524847fa7e3c44968ed7b089a31f0cec57b35d9a2a752225ec32c1737c46cc31'),
+  ('PRIVACIDADE', '2026-12-02-privacidade', '715289ae57fbc2f964415f6db93c7e50adb7948c1511d5108aef647ad45c5adb'),
+  ('DPA', '2026-12-02-dpa', 'dbd2faf35d612fe1e20ac3f46d016b62cf2bc373178d5bfb0387be69dba5cbcb')
 ), usados AS (
   SELECT 'ACEITE'::text AS origem, documento, versao, hash_conteudo::text AS hash FROM aceites_documentos_legais
   UNION ALL SELECT 'PEDIDO_TERMOS', 'TERMOS_USO', termos_versao, termos_hash::text FROM cadastros_publicos

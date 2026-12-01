@@ -33,13 +33,36 @@ function dados(fundador: DadosAssinatura['fundador']): DadosAssinatura {
     };
 }
 const gestao = (d: DadosAssinatura) => renderToStaticMarkup(createElement(AcoesCobranca, { dados: d, recarregar: semRede })).replace(/ /g, ' ');
-const bloco = (html: string) => html.match(/<div role="status" data-beneficio-fundador="[^"]+">.*?<\/div>/)?.[0] ?? '';
+const bloco = (html: string) => html.match(/<div role="status" data-beneficio-fundador="[^"]+"( data-beneficio-interrompido="")?>.*?<\/div>/)?.[0] ?? '';
+
+// Astra r3 (P2): assinatura encerrada sem recontratação, com campanha ou novos planos desligados (sem `ofertas`): o sinal
+// vem do benefício (sqlConcessaoInterrompida) e a tela mostra a concessão como histórica, sem prometer os 20%.
+test('Gestão: concessão de assinatura encerrada aparece como histórica mesmo sem ofertas', () => {
+    for (const situacao of ['CONFIRMADA_VIGENTE', 'ENCERRADA'] as const) {
+        const d = dados({ ...CONFIRMADA, situacao, interrompida: true });
+        d.assinatura = { ...d.assinatura!, situacao: 'ENCERRADA', encerradaEm: '2026-12-01T10:00:00.000Z' };
+        const b = bloco(gestao(d));
+        assert.match(b, /data-beneficio-interrompido=""/);
+        assert.match(b, /na assinatura anterior, que foi encerrada/);
+        assert.doesNotMatch(b, /enquanto a assinatura continuar ativa|vale 20%|depois, 20%/);
+    }
+    // Astra r4 (P3): o bloco precisa existir com o texto da recontratação, não só faltar o atributo.
+    const retomada = bloco(gestao(dados({ ...CONFIRMADA, interrompida: true, recontratada: true })));
+    assert.match(retomada, /data-beneficio-fundador="CONFIRMADA_VIGENTE"/);
+    assert.match(retomada, /40% de desconto vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\); depois, o preço do plano/);
+    assert.match(retomada, /contratada de novo depois de um encerramento/);
+    assert.doesNotMatch(retomada, /enquanto a assinatura continuar ativa|depois, 20%/);
+    assert.doesNotMatch(retomada, /data-beneficio-interrompido/, 'recontratação Fundador confirmada tem texto próprio');
+    const padrao = bloco(gestao(dados(CONFIRMADA)));
+    assert.match(padrao, /depois, 20% de desconto enquanto a assinatura continuar ativa/);
+    assert.doesNotMatch(padrao, /data-beneficio-interrompido/);
+});
 
 test('Gestão: confirmada vigente com datas em Brasília, separada do link do comprovante', () => {
     const html = gestao(dados(CONFIRMADA));
     const b = bloco(html);
     assert.match(b, /data-beneficio-fundador="CONFIRMADA_VIGENTE"/);
-    assert.match(b, /confirmada em 25\/10\/2026 às 07:22\. Benefício de 12 meses vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\)/);
+    assert.match(b, /confirmada em 25\/10\/2026 às 07:22\. 40% de desconto vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\)/);
     assert.match(b, /O comprovante registra as condições aceitas na contratação; esta é a situação atual do benefício/);
     assert.doesNotMatch(b, /href=/, 'o link do comprovante fica fora do bloco do benefício');
     assert.match(html, /data-link-comprovante/);
@@ -63,7 +86,7 @@ test('Gestão: reservada não aparece como confirmada; encerrada por prazo não 
     assert.doesNotMatch(r, /confirmada em|vigente/);
     const e = bloco(gestao(dados({ ...CONFIRMADA, situacao: 'ENCERRADA' })));
     assert.match(e, /data-beneficio-fundador="ENCERRADA"/);
-    assert.match(e, /terminou em 25\/10\/2027 às 07:22/);
+    assert.match(e, /terminaram em 25\/10\/2027 às 07:22/);
     assert.doesNotMatch(e, /vigente/);
 });
 

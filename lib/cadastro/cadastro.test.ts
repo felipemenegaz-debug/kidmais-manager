@@ -52,9 +52,9 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 });
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-01-privacidade');
-    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-01-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-02-privacidade');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-02-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
         assert.match(texto, /contato@demerzellabs\.com\.br/, `${d.documento}: canal oficial`);
@@ -343,7 +343,7 @@ test('manifesto versão → hash (R-5): conteúdo novo exige versão nova, DPA n
     for (const [documento, versao] of [['TERMOS_USO', '2026-10-20-minuta'], ['PRIVACIDADE', '2026-10-21-minuta5a']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em production guardada: ${documento}@${versao}`);
     for (const [documento, versao] of [['TERMOS_USO', '2026-11-15-termos'], ['PRIVACIDADE', '2026-11-15-privacidade'], ['DPA', '2026-11-15-dpa'], ['TERMOS_USO', '2026-11-17-termos'],
-        ['PRIVACIDADE', '2026-11-17-privacidade'], ['DPA', '2026-11-17-dpa'], ['TERMOS_USO', '2026-11-25-termos']])
+        ['PRIVACIDADE', '2026-11-17-privacidade'], ['DPA', '2026-11-17-dpa'], ['TERMOS_USO', '2026-11-25-termos'], ['TERMOS_USO', '2026-12-01-termos']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em staging guardada: ${documento}@${versao}`);
     // Controle negativo 1: obrigação do DPA alterada mantendo a versão (a mutação da revisão do Astra de 03/11).
     const trocar = (d: TextoLegal, de: string, para: string) => ({ ...d, secoes: d.secoes.map((s) => ({ ...s, paragrafos: s.paragrafos.map((p) => p.replace(de, para)) })) });
@@ -379,10 +379,10 @@ test('R-5 r5.2: a Gupshup deixou de ser usada (decisão de Felipe, só Meta) e n
     assert.match(meta?.[2] ?? '', /códigos de verificação/, 'os códigos de verificação passam a sair só pela Meta');
 });
 
-test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contratante (número próprio), contagem por empresa, teto de no máximo 1.000 com aviso em 80%, número da Demerzel Labs fora (mantido nos Termos 2026-12-01)', () => {
+test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contratante (número próprio), contagem por empresa, teto de no máximo 1.000 com aviso em 80%, número da Demerzel Labs fora (mantido nos Termos 2026-12-01 e 2026-12-02)', () => {
     const t = textoCanonico(DOCUMENTOS.TERMOS_USO);
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
-    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-01-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-02-dpa');
     assert.ok(!t.includes('estão incluídas no plano'), 'não promete mais tarifas da Meta incluídas no plano');
     for (const trecho of [
         'sem cobrança adicional da Demerzel Labs',
@@ -404,7 +404,7 @@ test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contra
     ]) assert.ok(t.includes(trecho), trecho);
 });
 
-test('textos 2026-12-01: transcrição das mensagens de voz do atendimento (D-TA-1 áudio inteiro, D-TA-2 aviso na conversa, D-TA-3 saúde dita)', () => {
+test('textos 2026-12-02: transcrição das mensagens de voz do atendimento (D-TA-1 áudio inteiro, D-TA-2 aviso na conversa, D-TA-3 saúde dita)', () => {
     const privacidade = textoCanonico(DOCUMENTOS.PRIVACIDADE), termos = textoCanonico(DOCUMENTOS.TERMOS_USO), dpa = textoCanonico(DOCUMENTOS.DPA);
     for (const trecho of [
         'Quando a empresa cliente usa o assistente com inteligência artificial, mensagens de voz curtas enviadas pelo cliente podem ser convertidas em texto, como descrito na seção seguinte.',
@@ -451,7 +451,15 @@ test('textos 2026-12-01: transcrição das mensagens de voz do atendimento (D-TA
     // as MESMAS, palavra por palavra, das versões anteriores. Outras cláusulas do documento (por exemplo o título "Cookies e
     // armazenamento no navegador") ficam fora.
     const anterior = (arquivo: string) => readFileSync(`lib/cadastro/textos-legais/${arquivo}`, "utf8");
-    const pares = [[privacidade, anterior("PRIVACIDADE-2026-11-17-privacidade.txt")], [termos, anterior("TERMOS_USO-2026-11-25-termos.txt")], [dpa, anterior("DPA-2026-11-17-dpa.txt")]];
+    const pares = [[privacidade, anterior("PRIVACIDADE-2026-11-17-privacidade.txt")], [termos, anterior("TERMOS_USO-2026-12-01-termos.txt")], [dpa, anterior("DPA-2026-11-17-dpa.txt")]];
+    // Merge de staging (01/12/2026): os Termos 2026-12-02 são os 2026-12-01 do Fundador mais só a frase do áudio, com a
+    // versão e o DPA incorporado novos.
+    const fundador = anterior("TERMOS_USO-2026-12-01-termos.txt");
+    const frase = 'um teto mensal de processamento. A transcrição de mensagens de voz faz parte desse atendimento e conta no mesmo teto. Quando um limite';
+    assert.equal(fundador.split('um teto mensal de processamento. Quando um limite').length, 2);
+    assert.equal(fundador.replace('Versão 2026-12-01-termos', 'Versão 2026-12-02-termos')
+        .replace('um teto mensal de processamento. Quando um limite', () => frase)
+        .replace('2026-11-17-dpa, impressão digital 3b78ffa320658f58ec8277f9385a42908cfeb8618632a00a50a4da9e4e6f5fde', () => `2026-12-02-dpa, impressão digital ${hashDocumento(DOCUMENTOS.DPA)}`), termos);
     const PRESTADOR = /OpenAI|provedor de transcrição|suboperador de transcrição/;
     const PROTEGIDA = /trein|retenç|retid|mantid[oa]s? temporariamente|monitoramento de abuso|resid[eê]ncia|Estados Unidos/i;
     const partes = (s: string) => s.split(/ \| |(?<=[.;:])\s+/).map((c) => c.trim().replace(/[.;:]$/, '')).filter(Boolean);
@@ -473,4 +481,25 @@ test('textos 2026-12-01: transcrição das mensagens de voz do atendimento (D-TA
     const titulo = privacidade.replace('Cookies e armazenamento no navegador', 'Cookies e dados guardados no navegador');
     assert.notEqual(titulo, privacidade);
     assert.deepEqual(afirmacoesOpenAi(titulo), afirmacoesOpenAi(pares[0][1]));
+});
+
+test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante sem interrupção; interrupção definida; recontratação paga o preço do plano; DPA inalterado (mantido nos Termos 2026-12-02)', () => {
+    // Os Termos 2026-12-01 (Fundador, com o DPA 2026-11-17) ficam guardados; os 2026-12-02 (áudio) mantêm a cláusula.
+    const guardado = readFileSync('lib/cadastro/textos-legais/TERMOS_USO-2026-12-01-termos.txt', 'utf8');
+    const manifesto = (JSON.parse(readFileSync('lib/cadastro/textos-legais/manifesto.json', 'utf8')) as { versoes: EntradaManifesto[] }).versoes;
+    assert.equal(manifesto.find((e) => e.documento === 'TERMOS_USO' && e.versao === '2026-12-01-termos')?.dpa?.versao, '2026-11-17-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    for (const t of [guardado, textoCanonico(DOCUMENTOS.TERMOS_USO)]) {
+        assert.ok(!t.includes('a assinatura segue pelo preço vigente do plano'), 'não diz mais que volta ao preço cheio');
+        for (const trecho of [
+            'A condição Fundador dá 40% de desconto pelo prazo informado na oferta, de 12 meses.',
+            'a assinatura segue com 20% de desconto sobre o preço vigente do plano enquanto continuar ativa, sem interrupção',
+            'com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado',
+            'Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento',
+            'o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima',
+            'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano;',
+            'no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador',
+            'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
+        ]) assert.ok(t.includes(trecho), trecho);
+    }
 });

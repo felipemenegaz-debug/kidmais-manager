@@ -39,14 +39,14 @@ test("D-OF-2: o AI_BUDGET_JSON aprovado por Felipe em 15/11 passa nos dois tetos
   assert.deepEqual(estadoWhatsappIaParaPublicacao({ AI_PROVIDER_PRIMARY: "OPENAI", AI_BUDGET_JSON: D_OF_2 }), { provedorOpenAi: true, tetoEmpresa: true, tetoCapacidade: true });
 });
 
-test("textos 2026-12-01: transcrição pela OpenAI (padrão sem a variável) passa; outro provedor reprova", () => {
+test("textos 2026-12-02: transcrição pela OpenAI (padrão sem a variável) passa; outro provedor reprova", () => {
   for (const v of [undefined, "OPENAI", "openai", " OpenAI "])
     assert.equal(estadoTranscricaoParaPublicacao({ AI_TRANSCRIPTION_PROVIDER: v }).provedorOpenAi, true, JSON.stringify(v));
   for (const v of ["FAKE", "DEEPSEEK", "GEMINI", "", "  ", "OPENAI2"])
     assert.equal(estadoTranscricaoParaPublicacao({ AI_TRANSCRIPTION_PROVIDER: v }).provedorOpenAi, false, JSON.stringify(v));
 });
 
-test("textos 2026-12-01: a conferência usa o mesmo nome de provedor que o transcritor do runtime", () => {
+test("textos 2026-12-02: a conferência usa o mesmo nome de provedor que o transcritor do runtime", () => {
   const usados: string[] = [];
   const adaptadores = { OPENAI: () => { usados.push("OPENAI"); return null; }, OUTRO: () => { usados.push("OUTRO"); return null; } } as unknown as Parameters<typeof criarTranscritorDoAmbiente>[2];
   for (const v of [undefined, " openai ", "outro", "Outro", ""]) {
@@ -62,7 +62,7 @@ const ORIGENS_REPROVADAS = ["https://proxy.exemplo.test/v1", "https://api.openai
   "https://api.openai.com:8443/v1", "https://api.openai.com./v1", "https://usuario:senha@api.openai.com/v1", "https://api.openai.com@exemplo.test/v1",
   "http://api.openai.com/v1", "nao-e-url", "https://[::1]/v1"];
 
-test("textos 2026-12-01 r2: a transcrição só aprova a origem oficial da API da OpenAI", () => {
+test("textos 2026-12-02 r2: a transcrição só aprova a origem oficial da API da OpenAI", () => {
   assert.equal(ORIGEM_OFICIAL_OPENAI, "https://api.openai.com");
   for (const b of ORIGENS_APROVADAS)
     assert.deepEqual(estadoTranscricaoParaPublicacao({ AI_OPENAI_BASE_URL: b }), { provedorOpenAi: true, origemOficial: true }, JSON.stringify(b));
@@ -72,7 +72,7 @@ test("textos 2026-12-01 r2: a transcrição só aprova a origem oficial da API d
   assert.deepEqual(estadoTranscricaoParaPublicacao({ AI_TRANSCRIPTION_PROVIDER: "DEEPSEEK" }), { provedorOpenAi: false, origemOficial: true });
 });
 
-test("textos 2026-12-01 r2: a origem conferida é a mesma para onde o transcritor do runtime envia o áudio", async () => {
+test("textos 2026-12-02 r2: a origem conferida é a mesma para onde o transcritor do runtime envia o áudio", async () => {
   const OGG = new Uint8Array([1, 2, 3]);
   for (const b of [...ORIGENS_APROVADAS, ...ORIGENS_REPROVADAS]) {
     const destinos: string[] = [];

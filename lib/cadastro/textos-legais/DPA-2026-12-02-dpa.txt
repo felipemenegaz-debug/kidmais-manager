@@ -1,5 +1,5 @@
 Acordo de Tratamento de Dados do iA.Fest
-Versão 2026-12-01-dpa
+Versão 2026-12-02-dpa
 Partes e objeto
 Este Acordo de Tratamento de Dados integra os Termos de uso do iA.Fest e é aceito junto com eles, pelo contratante identificado no cadastro (“Contratante”): a pessoa física que contrata em nome próprio, com seu nome civil e CPF, ou a pessoa jurídica, por quem a represente.
 Para os dados pessoais que o Contratante insere ou recebe no sistema, o Contratante é o controlador e Demerzel Labs Ltda., CNPJ 69.938.612/0001-26, com sede no SCRN 704/705, Bloco D, Loja 12, Asa Norte, Brasília/DF, CEP 70730-640 (“Demerzel Labs”) atua como operadora, na medida em que executa as instruções documentadas do Contratante. Quando a Demerzel Labs decide finalidades próprias, como administração da assinatura, cobrança, segurança da plataforma e cumprimento de obrigações legais, responde como controladora por essas operações, conforme o Aviso de privacidade.

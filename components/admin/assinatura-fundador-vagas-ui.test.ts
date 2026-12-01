@@ -75,3 +75,12 @@ test('retomada com a campanha desligada: oferta Fundador aceita continua anuncia
     assert.match(html, /Fundador: 40% de desconto por 12 meses/);
     assert.match(html, /Retomar essencial — R\$ 118,20/);
 });
+
+/** Decisão de 01/12/2026: concessão retomada depois de interrupção não promete os 20% do 13º mês em diante. */
+test('recontratação Fundador não anuncia os 20% depois dos 12 meses; contratação nova anuncia', () => {
+    const nova = renderizar(dados({ fundador: true, aguardandoVaga: false, pendente: null }));
+    assert.match(nova, /Após 12 meses: R\$ 157,60\/mês \(20% de desconto enquanto a assinatura continuar ativa\)/);
+    const retomada = renderizar(dados({ fundador: true, aguardandoVaga: false, pendente: null, fundadorRecontratacao: true } as never));
+    assert.doesNotMatch(retomada, /Após 12 meses|157,60/);
+    assert.match(retomada, /Assinar Essencial — R\$ 118,20\/mês/);
+});

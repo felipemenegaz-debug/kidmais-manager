@@ -51,7 +51,7 @@ test('conferência pré-publicação: cada afirmação falsa do texto reprova o 
     assert.deepEqual(falhas({ ...BOM, SITE_CNPJ: '20.119.900/0001-60' }), ['site-responsavel']);
 });
 
-test('conferência pré-publicação (textos 2026-12-01): com o áudio ligado, a transcrição precisa usar a OpenAI', () => {
+test('conferência pré-publicação (textos 2026-12-02): com o áudio ligado, a transcrição precisa usar a OpenAI', () => {
     const OUTRO = { ...DESLIGADA, transcricao: { provedorOpenAi: false, origemOficial: true } };
     const OUTRA_ORIGEM = { ...DESLIGADA, transcricao: { provedorOpenAi: true, origemOficial: false } };
     assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }, OUTRO), ['whatsapp-audio-transcricao'], 'chave ligada e provedor diferente da OpenAI');

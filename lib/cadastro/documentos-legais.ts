@@ -39,7 +39,7 @@ export const IDENTIFICACAO_KIDMAIS = 'Demerzel Labs Ltda., CNPJ 69.938.612/0001-
 const RESPONSAVEL = IDENTIFICACAO_KIDMAIS;
 
 const DPA: TextoLegal = {
-    documento: 'DPA', titulo: 'Acordo de Tratamento de Dados do iA.Fest', versao: '2026-12-01-dpa', minuta: false, rota: '/acordo-de-tratamento',
+    documento: 'DPA', titulo: 'Acordo de Tratamento de Dados do iA.Fest', versao: '2026-12-02-dpa', minuta: false, rota: '/acordo-de-tratamento',
     secoes: [
         { titulo: 'Partes e objeto', id: 'partes', paragrafos: [
             'Este Acordo de Tratamento de Dados integra os Termos de uso do iA.Fest e é aceito junto com eles, pelo contratante identificado no cadastro (“Contratante”): a pessoa física que contrata em nome próprio, com seu nome civil e CPF, ou a pessoa jurídica, por quem a represente.',
@@ -134,7 +134,7 @@ const DPA: TextoLegal = {
 };
 
 const TERMOS: TextoLegal = {
-    documento: 'TERMOS_USO', titulo: 'Termos de uso do iA.Fest', versao: '2026-12-01-termos', minuta: false, rota: '/termos',
+    documento: 'TERMOS_USO', titulo: 'Termos de uso do iA.Fest', versao: '2026-12-02-termos', minuta: false, rota: '/termos',
     secoes: [
         { titulo: 'Quem presta o serviço', id: 'responsavel', paragrafos: [
             `O iA.Fest é prestado por ${RESPONSAVEL} (“Demerzel Labs”).`,
@@ -156,7 +156,7 @@ const TERMOS: TextoLegal = {
             'O atendimento com inteligência artificial pelo WhatsApp, nos planos que o incluem, é oferecido com uso justo, sem número garantido de conversas. Para proteger a qualidade e o custo do serviço, há limites técnicos, como o número de respostas automáticas por conversa e um teto mensal de processamento. A transcrição de mensagens de voz faz parte desse atendimento e conta no mesmo teto. Quando um limite é atingido, a conversa passa para a equipe da empresa, sem cobrança adicional da Demerzel Labs. Quaisquer franquias ou pacotes futuros serão informados na página de planos antes da contratação. Quando o atendimento usa um número do próprio Contratante, conectado à conta do WhatsApp Business dele, as mensagens saem por esse número e eventuais tarifas da Meta são cobradas pela Meta diretamente nessa conta, pelo meio de pagamento que o Contratante cadastrar lá; a Demerzel Labs não paga nem repassa essas tarifas. Nesse caso, para manter o atendimento dentro da faixa sem tarifa da Meta, o sistema conta, por empresa e por mês do calendário de São Paulo, as mensagens do atendimento que registra para envio, tanto as da equipe quanto as automáticas, mesmo que depois falhem ou sejam canceladas e mesmo que o número mude no mês; mensagens enviadas pelo número fora do sistema não entram nessa contagem; quando a contagem começa no meio de um mês, ela parte das mensagens desse mês já registradas que não falharam nem foram canceladas. A contagem é uma estimativa do sistema e não a apuração da Meta. As respostas automáticas param quando a contagem atinge o limite mensal, de no máximo 1.000 mensagens, com aviso no painel a partir de 80% desse limite (800, no limite de 1.000); a partir daí só a equipe responde, as mensagens dela continuam contando e, acima da faixa sem tarifa, podem ser cobradas pela Meta nessa conta. Se a contagem não puder ser feita, as respostas automáticas também param e só a equipe responde; enquanto isso, as mensagens da equipe não entram na contagem nem geram aviso no painel e podem ser cobradas pela Meta nessa conta conforme as regras dela. A faixa sem tarifa e os valores são definidos pela Meta e podem mudar. Quando o atendimento usa um número fornecido pela Demerzel Labs, as tarifas da Meta desse número ficam com a Demerzel Labs e não são cobradas do Contratante. Os códigos de verificação enviados pela Demerzel Labs não são cobrados do Contratante.',
             'Condição Fundador: ao confirmar o plano e o valor, a condição fica reservada para o contratante e o comprovante indica a data-limite de pagamento, que é o fim do 7º dia seguinte à confirmação, às 23h59 do horário de Brasília. O prazo é contado em dias de calendário, não em 168 horas, e não se confunde com o direito de arrependimento. O pagamento feito dentro desse prazo preserva a condição mesmo depois do fim da campanha, e os 12 meses do desconto começam com a confirmação do primeiro pagamento. Pagamento feito depois do prazo é analisado pelo atendimento, sem cobrança complementar automática; se a contratação não puder ser efetivada, ofereceremos uma solução, inclusive a devolução quando cabível.',
             'A formalização da mesma operação de CPF para CNPJ, ou a correção de documento informado com erro, é conduzida pelo atendimento, mediante conferência do vínculo e instrumento de continuidade. São preservados o preço contratado, o benefício e sua data original de término, sem concessão de novo período. Essa alteração não é feita por autoatendimento.',
-            'A condição Fundador vale pelo prazo informado na oferta. Ao fim desse prazo, a assinatura segue pelo preço vigente do plano, com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado. O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
+            'A condição Fundador dá 40% de desconto pelo prazo informado na oferta, de 12 meses. Ao fim desse prazo, a assinatura segue com 20% de desconto sobre o preço vigente do plano enquanto continuar ativa, sem interrupção, com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado. Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento; o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima. Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano; no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador, porque um ano inteiro com 40% passaria do fim dos 12 meses originais. O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
             'Os preços podem ser reajustados no máximo uma vez a cada 12 meses, pela variação acumulada do IPCA (IBGE) no período desde o último reajuste ou a contratação, com aviso de pelo menos 30 dias antes da primeira cobrança reajustada. O reajuste não altera o valor de período já pago.',
         ] },
         { titulo: 'Comprovante da contratação', id: 'comprovante', paragrafos: [
@@ -208,7 +208,7 @@ const TERMOS: TextoLegal = {
 };
 
 const PRIVACIDADE: TextoLegal = {
-    documento: 'PRIVACIDADE', titulo: 'Aviso de privacidade do iA.Fest', versao: '2026-12-01-privacidade', minuta: false, rota: '/privacidade',
+    documento: 'PRIVACIDADE', titulo: 'Aviso de privacidade do iA.Fest', versao: '2026-12-02-privacidade', minuta: false, rota: '/privacidade',
     secoes: [
         { titulo: 'Sobre este aviso', paragrafos: [
             'Este aviso descreve o tratamento de dados pessoais no iA.Fest, sistema de gestão para buffets infantis: cadastro e assinatura, gestão de festas, atendimento pelo WhatsApp, convites e recursos de inteligência artificial.',
