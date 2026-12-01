@@ -74,13 +74,14 @@ test('fixtures novas: 3 pagantes (mensal, anual, mensal) + isenta + teste; nada 
 
 test('preços e regras independentes: catálogo, anual = 10 × mensal, 40% exato; contratos 0% / 5% / 8% ≠ legado 10%', () => {
     const planos = fs.readFileSync(path.resolve(__dirname, '..', 'lib/assinatura/planos-comerciais.ts'), 'utf8');
-    assert.match(planos, /multiplicadorAnual: 10/); assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20 \}/);
-    for (const [chave, {regular, fundador: f}] of Object.entries(h.PRECOS)) {
+    assert.match(planos, /multiplicadorAnual: 10/); assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20, descontoContinuidadePercentual: 20 \}/);
+    for (const [chave, {regular, fundador: f, continuidade}] of Object.entries(h.PRECOS)) {
         const [plano, ciclo] = chave.split('/');
         const mensal = Number(planos.match(new RegExp(`${plano}: \\{[^}]*mensalCentavos: (\\d+)`))[1]);
         assert.equal(regular, ciclo === 'ANUAL' ? mensal * 10 : mensal, chave); assert.equal(f * 100, regular * 60, chave);
+        assert.equal(continuidade * 100, regular * 80, chave + ': 13º mês em diante com 20% (01/12/2026)');
     }
-    assert.deepEqual(h.PAGANTES.map(f => [f.regular, f.fundador]), [[19700, 11820], [397000, 238200], [69700, 41820]]);
+    assert.deepEqual(h.PAGANTES.map(f => [f.regular, f.fundador, f.continuidade]), [[19700, 11820, 15760], [397000, 238200, 317600], [69700, 41820, 55760]]);
     assert.deepEqual(Object.fromEntries(Object.entries(h.REGRAS).map(([k, v]) => [k, v.pixAvista])), {F4:5, F5:8});
     const esperados = [h.precoEsperado(0), h.precoEsperado(5), h.precoEsperado(8), h.precoEsperado(10)];
     assert.deepEqual(esperados, [150000, 142500, 138000, 135000]); assert.equal(new Set(esperados).size, 4);
@@ -312,7 +313,7 @@ test('renovação nas 3 pagantes com o processador do produto, ' + nome + ': avi
     assert.deepEqual(x.emails(), {F1:[0,0], F2:[0,0], F5:[0,0]}, 'nada enviado antes do limite'); assert.equal(Object.keys(m.regs).length, 3, 'um registro por pagante');
     x.perder.add('sub_F2');
     await x.etapa(R.R2);
-    assert.deepEqual(x.erros, [['F2','RESPOSTA_PERDIDA_SIMULADA']]); assert.equal(m.a.subs.sub_F2.valorCentavos, F.F2.regular, 'PUT aplicado, resposta perdida');
+    assert.deepEqual(x.erros, [['F2','RESPOSTA_PERDIDA_SIMULADA']]); assert.equal(m.a.subs.sub_F2.valorCentavos, F.F2.continuidade, 'PUT aplicado, resposta perdida');
     assert.deepEqual(x.emails(), {F1:[1,0], F2:[1,1], F5:[1,1]});
     await x.etapa(R.R3);
     assert.deepEqual(x.emails(), {F1:[1,0], F2:[1,1], F5:[2,1]}, 'F5: retentativa com a mesma chave; a execução concorrente não envia');
@@ -323,7 +324,7 @@ test('renovação nas 3 pagantes com o processador do produto, ' + nome + ': avi
     await x.etapa(R.R4); await x.etapa(R.R5);
     for (const f of [F.F2, F.F5]) assert.deepEqual(h.divergenciasPrecoRegular(m.a.subs['sub_' + f.chave], Object.values(m.a.pays).filter(p => p.assinaturaId === 'sub_' + f.chave),
         f, x.tempo[f.chave], 'pay_' + f.chave), [], f.chave);
-    assert.equal(m.a.pays.pay_F5_2.valorCentavos, F.F5.regular, 'parcela da data regular corrigida');
+    assert.equal(m.a.pays.pay_F5_2.valorCentavos, F.F5.continuidade, 'parcela da data regular corrigida');
     assert.equal(m.a.subs.sub_F1.status, 'INACTIVE'); assert.equal(m.a.subs.sub_F1.valorCentavos, F.F1.fundador, 'sem aviso: nunca aumenta; geração suspensa');
     assert.deepEqual(x.contagem.precoAssinatura, {sub_F2:1, sub_F5:1}); assert.deepEqual(x.contagem.suspensao, {sub_F1:1});
     assert.deepEqual(x.emails(), Object.fromEntries(h.PAGANTES.map(f => [f.chave, [h.TENTATIVAS[f.chave], h.ENTREGAS[f.chave]]])));

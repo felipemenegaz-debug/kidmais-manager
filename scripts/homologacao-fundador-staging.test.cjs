@@ -44,7 +44,7 @@ test('fixtures novas: três planos, IDs/códigos/e-mails inéditos (≠ rodada 1
 
 test('preços independentes: regulares do catálogo e 40% Fundador exatos (mesma regra do CHECK da 074)', () => {
     const planos = fs.readFileSync(__dirname + '/../lib/assinatura/planos-comerciais.ts', 'utf8');
-    assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20 \}/);
+    assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20, descontoContinuidadePercentual: 20 \}/);
     for (const [plano, {regular, fundador}] of Object.entries(h.PRECOS)) {
         assert.match(planos, new RegExp(`${plano}: \\{[^}]*mensalCentavos: ${regular}\\b`), plano);
         assert.equal(fundador, Math.round(regular * 60 / 100)); assert.equal(fundador * 100, regular * 60);

@@ -22,7 +22,7 @@ function dados(): DadosAssinatura {
             testeFim: '2026-10-16T12:00:00Z', periodoAtualFim: '2026-11-08T12:00:00Z', emAtrasoDesde: null, encerradaEm: null },
         excecoes: [], precos: null,
         cobranca: { disponivel: false, vinculada: true, provedorSituacao: 'ACTIVE', sincronizadoEm: null },
-        renovacao: { estado: 'PENDENTE', dataRegular: '2026-11-08', valorRegular: 19700, ciclo: 'MENSAL', avisoEnviado: false },
+        renovacao: { estado: 'PENDENTE', dataRegular: '2026-11-08', valorRegular: 19700, ciclo: 'MENSAL', avisoEnviado: false, recontratada: false },
     };
 }
 function renderizar(d: DadosAssinatura) {
@@ -33,10 +33,21 @@ test('Gestão vê data, valor mensal e antecedência; cancelamento preserva per�
     const html = renderizar(dados());
     assert.match(html, /data-aviso-renovacao/);
     assert.match(html, /08\/11\/2026/);
-    assert.match(html, /R\$ 197,00\/mês/);
+    // Fundador do 13º mês em diante (01/12/2026): 20% sobre o cheio gravado, nunca o preço cheio.
+    assert.match(html, /R\$ 157,60\/mês/);
+    assert.doesNotMatch(html, /R\$ 197,00\/mês/);
+    assert.match(html, /continua com 20% de desconto enquanto a assinatura continuar ativa, sem interrupção/);
     assert.match(html, /com pelo menos 30 dias de antecedência/);
     assert.match(html, /cancelar antes da renovação, preservando o período já pago/);
     assert.doesNotMatch(html, /foi enviado por e-mail/);
+});
+
+test('recontratação depois de interrupção (01/12/2026): depois dos 12 meses, preço do plano, sem prometer os 20%', () => {
+    const d = dados(); d.renovacao!.recontratada = true;
+    const html = renderizar(d);
+    assert.match(html, /o valor será R\$ 197,00\/mês: o preço do plano/);
+    assert.match(html, /valem só para a assinatura mantida sem interrupção/);
+    assert.doesNotMatch(html, /157,60|continua com 20%/);
 });
 
 test('aviso aceito informa o envio, sem afirmar recebimento ou leitura', () => {
@@ -49,8 +60,8 @@ test('aviso aceito informa o envio, sem afirmar recebimento ou leitura', () => {
 test('renovação anual apresenta total anual, sem tratá-lo como mensalidade', () => {
     const d = dados(); d.renovacao!.ciclo = 'ANUAL'; d.renovacao!.valorRegular = 197000;
     const html = renderizar(d);
-    assert.match(html, /R\$ 1\.970,00\/ano/);
-    assert.doesNotMatch(html, /1\.970,00\/mês/);
+    assert.match(html, /R\$ 1\.576,00\/ano/);
+    assert.doesNotMatch(html, /1\.576,00\/mês|1\.970,00/);
 });
 
 test('Equipe não recebe aviso ou ações de contratação da Gestão', () => {

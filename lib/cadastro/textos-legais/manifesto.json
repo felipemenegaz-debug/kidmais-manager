@@ -65,6 +65,16 @@
         "versao": "2026-11-17-dpa",
         "sha256": "3b78ffa320658f58ec8277f9385a42908cfeb8618632a00a50a4da9e4e6f5fde"
       }
+    },
+    {
+      "documento": "TERMOS_USO",
+      "versao": "2026-12-01-termos",
+      "sha256": "a67c15e1e24956ec9e10208e9e0f7e2f206bebf6f3616192695835c95bb27077",
+      "arquivo": "TERMOS_USO-2026-12-01-termos.txt",
+      "dpa": {
+        "versao": "2026-11-17-dpa",
+        "sha256": "3b78ffa320658f58ec8277f9385a42908cfeb8618632a00a50a4da9e4e6f5fde"
+      }
     }
   ]
 }

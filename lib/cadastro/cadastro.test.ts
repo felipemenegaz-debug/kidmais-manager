@@ -52,7 +52,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 });
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-11-25-termos');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
     assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-11-17-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
@@ -342,7 +342,7 @@ test('manifesto versão → hash (R-5): conteúdo novo exige versão nova, DPA n
     assert.deepEqual(conferirManifesto(DOCUMENTOS, manifesto, ler), []);
     for (const [documento, versao] of [['TERMOS_USO', '2026-10-20-minuta'], ['PRIVACIDADE', '2026-10-21-minuta5a']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em production guardada: ${documento}@${versao}`);
-    for (const [documento, versao] of [['TERMOS_USO', '2026-11-15-termos'], ['PRIVACIDADE', '2026-11-15-privacidade'], ['DPA', '2026-11-15-dpa'], ['TERMOS_USO', '2026-11-17-termos']])
+    for (const [documento, versao] of [['TERMOS_USO', '2026-11-15-termos'], ['PRIVACIDADE', '2026-11-15-privacidade'], ['DPA', '2026-11-15-dpa'], ['TERMOS_USO', '2026-11-17-termos'], ['TERMOS_USO', '2026-11-25-termos']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em staging guardada: ${documento}@${versao}`);
     // Controle negativo 1: obrigação do DPA alterada mantendo a versão (a mutação da revisão do Astra de 03/11).
     const trocar = (d: TextoLegal, de: string, para: string) => ({ ...d, secoes: d.secoes.map((s) => ({ ...s, paragrafos: s.paragrafos.map((p) => p.replace(de, para)) })) });
@@ -380,7 +380,7 @@ test('R-5 r5.2: a Gupshup deixou de ser usada (decisão de Felipe, só Meta) e n
 
 test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contratante (número próprio), contagem por empresa, teto de no máximo 1.000 com aviso em 80%, número da Demerzel Labs fora, DPA inalterado', () => {
     const t = textoCanonico(DOCUMENTOS.TERMOS_USO);
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-11-25-termos');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
     assert.ok(!t.includes('estão incluídas no plano'), 'não promete mais tarifas da Meta incluídas no plano');
     for (const trecho of [
@@ -400,5 +400,22 @@ test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contra
         'A faixa sem tarifa e os valores são definidos pela Meta e podem mudar.',
         'Os códigos de verificação enviados pela Demerzel Labs não são cobrados do Contratante.',
         'Quaisquer franquias ou pacotes futuros serão informados na página de planos antes da contratação.',
+    ]) assert.ok(t.includes(trecho), trecho);
+});
+
+test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante sem interrupção; interrupção definida; recontratação paga o preço do plano; DPA inalterado', () => {
+    const t = textoCanonico(DOCUMENTOS.TERMOS_USO);
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
+    assert.ok(!t.includes('a assinatura segue pelo preço vigente do plano'), 'não diz mais que volta ao preço cheio');
+    for (const trecho of [
+        'A condição Fundador dá 40% de desconto pelo prazo informado na oferta, de 12 meses.',
+        'a assinatura segue com 20% de desconto sobre o preço vigente do plano enquanto continuar ativa, sem interrupção',
+        'com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado',
+        'Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento',
+        'o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima',
+        'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano;',
+        'no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador',
+        'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
     ]) assert.ok(t.includes(trecho), trecho);
 });

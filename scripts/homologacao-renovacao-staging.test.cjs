@@ -57,11 +57,12 @@ test('fixtures inéditas (≠ rodadas Fundador/planos e Kidmais); e-mail sintét
 
 test('preços independentes: catálogo regular, anual = 10 × mensal, 40% Fundador exato', () => {
     const planos = fs.readFileSync(__dirname + '/../lib/assinatura/planos-comerciais.ts', 'utf8');
-    assert.match(planos, /multiplicadorAnual: 10/); assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20 \}/);
-    for (const [chave, {regular, fundador: f}] of Object.entries(h.PRECOS)) {
+    assert.match(planos, /multiplicadorAnual: 10/); assert.match(planos, /fundador: \{ descontoPercentual: 40, meses: 12, vagas: 20, descontoContinuidadePercentual: 20 \}/);
+    for (const [chave, {regular, fundador: f, continuidade}] of Object.entries(h.PRECOS)) {
         const [plano, ciclo] = chave.split('/');
         const mensal = Number(planos.match(new RegExp(`${plano}: \\{[^}]*mensalCentavos: (\\d+)`))[1]);
         assert.equal(regular, ciclo === 'ANUAL' ? mensal * 10 : mensal, chave); assert.equal(f * 100, regular * 60, chave);
+        assert.equal(continuidade * 100, regular * 80, chave + ': 13º mês em diante com 20% (01/12/2026)');
     }
     assert.deepEqual([RM.fundador, RA.fundador, RF.fundador], [11820, 118200, 23820]);
 });
@@ -235,7 +236,7 @@ test('matriz completa com o processador real: aviso único, preço regular na da
     assert.equal(Object.keys(m.regs).length, 3, 'um registro por fixture, persistido antes do envio');
     x.perder.add('sub_RA');
     await x.etapa(R.R2);
-    assert.deepEqual(x.erros, [['RA','RESPOSTA_PERDIDA_SIMULADA']]); assert.equal(m.subs.sub_RA.valorCentavos, RA.regular, 'PUT aplicado, resposta perdida');
+    assert.deepEqual(x.erros, [['RA','RESPOSTA_PERDIDA_SIMULADA']]); assert.equal(m.subs.sub_RA.valorCentavos, RA.continuidade, 'PUT aplicado, resposta perdida');
     await x.etapa(R.R3);
     for (const k of ['RM','RF']) { assert.equal(m.subs['sub_' + k].valorCentavos, h.FIXTURES.find(f => f.chave === k).fundador, k + ' sem aumento antecipado'); }
     // Salto do próximo vencimento só nas assinaturas mensais das fixtures (no executor: PUT nextDueDate no sandbox).
@@ -244,7 +245,7 @@ test('matriz completa com o processador real: aviso único, preço regular na da
     await x.etapa(R.R4); await x.etapa(R.R5);
     for (const f of [RM, RA]) assert.deepEqual(h.divergenciasPrecoRegular(m.subs['sub_' + f.chave], Object.values(m.pays).filter(p => p.assinaturaId === 'sub_' + f.chave),
         f, x.tempo[f.chave], 'pay_' + f.chave), [], f.chave);
-    assert.equal(m.pays.pay_RM_2.valorCentavos, RM.regular, 'parcela já gerada na data regular corrigida');
+    assert.equal(m.pays.pay_RM_2.valorCentavos, RM.continuidade, 'parcela já gerada na data regular corrigida');
     assert.equal(m.subs.sub_RF.status, 'INACTIVE'); assert.equal(m.subs.sub_RF.valorCentavos, RF.fundador, 'sem aviso: nunca aumenta; geração suspensa');
     assert.deepEqual(x.contagem.precoAssinatura, {sub_RA:1, sub_RM:1}); assert.deepEqual(x.contagem.suspensao, {sub_RF:1});
     assert.deepEqual(Object.fromEntries(Object.entries(x.envios).map(([k, v]) => [k, v.length])), h.ENVIOS);
@@ -296,9 +297,12 @@ test('telas e registros: divergência de qualquer campo para (S2)', () => {
 
 test('preço regular no Asaas: período pago com valor Fundador, nada regular antes, nada Fundador depois', () => {
     const tempo = {primeira:'2027-10-10'};
-    const sub = {status:'ACTIVE', deleted:false, valorCentavos:RM.regular, nextDueDate:'2027-10-10'};
+    // Fundador do 13º mês em diante (01/12/2026): a assinatura vai para a continuidade (20%), nunca para o cheio.
+    const sub = {status:'ACTIVE', deleted:false, valorCentavos:RM.continuidade, nextDueDate:'2027-10-10'};
     const pago = {id:'p1', deleted:false, status:'CONFIRMED', valorCentavos:RM.fundador, dueDate:'2026-10-10'};
     assert.deepEqual(h.divergenciasPrecoRegular(sub, [pago], RM, tempo, 'p1'), []);
+    assert.deepEqual(h.divergenciasPrecoRegular({...sub, valorCentavos:RM.regular}, [pago], RM, tempo, 'p1'), ['assinatura.valorRegular']);
+    assert.deepEqual(h.divergenciasPrecoRegular(sub, [pago, {id:'p5', deleted:false, valorCentavos:RM.regular, dueDate:'2027-10-10'}], RM, tempo, 'p1'), ['regular.2027-10-10']);
     assert.deepEqual(h.divergenciasPrecoRegular({...sub, valorCentavos:RM.fundador}, [pago], RM, tempo, 'p1'), ['assinatura.valorRegular']);
     assert.deepEqual(h.divergenciasPrecoRegular({...sub, nextDueDate:'2027-09-10'}, [pago], RM, tempo, 'p1'), ['assinatura.proximoVencimento']);
     assert.deepEqual(h.divergenciasPrecoRegular(sub, [{...pago, status:'REFUNDED'}], RM, tempo, 'p1'), ['periodoPago']);
