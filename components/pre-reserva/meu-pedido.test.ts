@@ -139,6 +139,8 @@ test("uma leitura anterior perde o direito de aplicar a resposta ao iniciar outr
 function carregarTela(confirmar: typeof dialogo.confirmar = async () => false) {
   return carregarComponente("components/pre-reserva/MeuPedido.tsx", {
     "@/components/JanelaConfirmacao": { dialogo: { confirmar } },
+    // Comprovante do sinal (145): bloco próprio com busca própria, testado em lib/pre-reserva/comprovante.test.ts.
+    "./EnviarComprovante": { EnviarComprovante: () => null },
     "@/components/fechamento/MarcaPublica": { useMarcaPublica: () => ({ nome: "Buffet local", kidmais: false }) },
     "@/components/site/FundoFesta": { default: "fundo" },
     "@/components/site/fonte": { fonteTexto: { variable: "texto" }, fonteTitulo: { variable: "titulo" } },

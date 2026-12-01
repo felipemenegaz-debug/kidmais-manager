@@ -17,6 +17,7 @@ import {
   termosDaOferta, vencimentoDaGarantia,
   type CanalEntrada, type Desafio, type Oferta, type Pedido, type PedidosDaSessao, type Pix,
 } from "./meu-pedido";
+import { EnviarComprovante } from "./EnviarComprovante";
 import familia from "../area-familia/AreaFamilia.module.css";
 import styles from "./MeuPedido.module.css";
 
@@ -267,6 +268,8 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
                         pix={pix?.pedidoId === pedido.id ? pix : null}
                         gravar={(acao) => gravar(pedido.id, acao)}
                         verPix={() => verPix(pedido)}
+                        urlComprovante={apiPublica(`${BASE}/${encodeURIComponent(pedido.id)}/comprovante`, empresa)}
+                        recarregar={() => void carregar()}
                       />
                     </li>
                   ))}
@@ -356,7 +359,7 @@ export function Entrada({ empresa, aviso, aoEntrar }: { empresa: string | null; 
   );
 }
 
-export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix }: {
+export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix, urlComprovante, recarregar }: {
   pedido: Pedido;
   agora: number;
   ocupado: boolean;
@@ -364,6 +367,8 @@ export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix
   pix: PixDoPedido | null;
   gravar: (acao: Acao) => Promise<void>;
   verPix: () => Promise<void>;
+  urlComprovante?: string;
+  recarregar?: () => void;
 }) {
   const { oferta, preReserva } = pedido;
   const { aceite, garantia, dinheiro, aguardandoConferencia, novoAceiteNecessario } = preReserva;
@@ -435,6 +440,9 @@ export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix
             pix ? pix.dados ? <PixDoSinal dados={pix.dados} /> : <p role="status">Montando o Pix…</p>
               : <button type="button" className={familia.botao} disabled={ocupado} onClick={() => void verPix()}>Ver Pix do sinal</button>
           ) : <p className={familia.texto}>{rotuloErro("PIX_INDISPONIVEL")}</p>}
+          {urlComprovante && pedido.status === "AGUARDANDO_CONTRATO" && (
+            <EnviarComprovante url={urlComprovante} aceiteSequencia={aceite.sequencia} desabilitado={ocupado} aoRecusarOferta={recarregar} />
+          )}
         </div>
       )}
       {acoes.desistir && (

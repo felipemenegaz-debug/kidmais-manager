@@ -220,7 +220,9 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   // A 139 (regime de unidades, ativação fechada) exige a 138 no registro e também não tem portão.
   assert.equal(r.ANTECESSORA['139'], '138'); assert.equal(r.PORTOES['139'], undefined);
   // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137 e 140–142 não estão no registro.
-  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-3), ['138', '139', '143']);
+  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-4), ['138', '139', '143', '145']);
+  // A 145 (comprovante do sinal) segue a 136, sem portão, depois da 143 na ORDEM; a 144 não está no registro.
+  assert.equal(r.ANTECESSORA['145'], '136'); assert.equal(r.PORTOES['145'], undefined);
   for (const id of ['137', '140', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {

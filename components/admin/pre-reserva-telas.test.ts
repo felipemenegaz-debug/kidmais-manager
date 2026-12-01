@@ -17,6 +17,8 @@ const deps = {
   '@/components/admin/workspace.module.css': cssFalso,
   './RevisaoComercial.module.css': cssFalso,
   './oportunidades/MotivoPerda': { MotivoPerda },
+  // Comprovantes da família (145): busca própria; sem ela o bloco some e a confirmação segue igual.
+  './ComprovantesDoSinal': { ComprovantesDoSinal: () => null },
 };
 
 function clicar(arvore: unknown, rotulo: string) {

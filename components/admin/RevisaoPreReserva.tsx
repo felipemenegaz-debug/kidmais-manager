@@ -5,6 +5,7 @@ import { adminFetch } from '@/lib/http/admin-fetch';
 import { formatarMoeda } from '@/lib/contratos/documento/formatters';
 import { corpoSinal, formatarInstanteSP, rotuloDestino, rotuloMotivo, type AcaoSinal, type RevisaoPreReserva as Dados } from '@/lib/pre-reserva/apresentacao-admin';
 import styles from './RevisaoComercial.module.css';
+import { ComprovantesDoSinal } from './ComprovantesDoSinal';
 
 export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo = true }: {
   dados: Dados; fechamentoId: string; atualizar: () => Promise<Dados | undefined>;
@@ -88,6 +89,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
       <dd>Recebedor Pix do aceite: {dados.recebedor}.</dd>
       <dd>{dados.destinos.length ? dados.destinos.map(rotuloDestino).join(' · ') : 'Aguardando confirmação do sinal.'}</dd>
     </dl>
+    <ComprovantesDoSinal fechamentoId={fechamentoId} />
     {erro && <p className={styles.error} role="alert">{erro}</p>}
     {mensagem && <p role="status">{mensagem}</p>}
     {!pedidoAtivo && <p role="note">Este pedido não está mais aguardando contrato. Se a família pagou o sinal, registre o Pix abaixo: ele vai para a fila de devolução, sem garantir o horário.</p>}
