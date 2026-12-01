@@ -18,3 +18,18 @@
 export const sqlRecontratada = (alias: string) => `EXISTS (SELECT 1 FROM assinatura_fundadores concessao
     WHERE concessao.empresa_id = ${alias}.empresa_id AND concessao.id = ${alias}.fundador_id AND concessao.estado = 'CONFIRMADA'
       AND concessao.pagamento_confirmacao_id IS DISTINCT FROM ${alias}.pagamento_confirmacao_id)`;
+
+/**
+ * Concessão histórica (revisões do Astra r2 e r3): a concessão `f` está CONFIRMADA e a assinatura em que foi confirmada
+ * já foi interrompida. Vale com qualquer um dos dois sinais persistidos, sem relógio e sem depender da campanha ou dos
+ * novos planos estarem ligados:
+ * - a assinatura da empresa está ENCERRADA, com encerramento posterior à confirmação (um teste encerrado antes da
+ *   contratação não conta; CANCELADA_FIM_PERIODO ainda não é encerramento, porque pode ser reativada);
+ * - existe contratação criada depois da confirmação que não é a original (mesmo sem Fundador, como o anual da recontratação).
+ */
+export const sqlConcessaoInterrompida = (f: string) => `(${f}.estado = 'CONFIRMADA' AND (
+    EXISTS (SELECT 1 FROM empresa_assinaturas encerrada WHERE encerrada.empresa_id = ${f}.empresa_id
+        AND encerrada.situacao = 'ENCERRADA' AND encerrada.encerrada_em > ${f}.confirmada_em)
+    OR EXISTS (SELECT 1 FROM assinatura_contratacoes nova
+        WHERE nova.empresa_id = ${f}.empresa_id AND nova.estado <> 'CANCELADA' AND nova.criada_em > ${f}.confirmada_em
+          AND nova.pagamento_confirmacao_id IS DISTINCT FROM ${f}.pagamento_confirmacao_id)))`;

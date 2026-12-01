@@ -29,13 +29,16 @@ class Banco implements DbExecutor {
     confirmadas = 0;
     propria: { id: string; estado: string; vigente: boolean; beneficio_fim: string | null } | null = null;
     contrato: Oferta | null = null;
+    /** Resultado de sqlConcessaoInterrompida (assinatura encerrada ou contratação posterior): decidido pelo SQL, não aqui. */
+    interrompida = false;
     sql: string[] = [];
     eventos: { id: string; assinatura_provedor_id: string | null; evento_id: string; concluido: boolean }[] = [];
     async query<Row extends object>(sql: string, args: readonly unknown[] = []) {
         if (sql === 'SELECT current_database() AS banco') return { rows: [{ banco: 'kidmais_teste_local' }] as never[], rowCount: 1 };
         this.sql.push(sql);
         let rows: object[] = [];
-        if (sql.includes('AS instalado074')) rows = [{ instalado074: this.instalado }];
+        if (sql.includes('AS concessao_interrompida')) rows = this.propria ? [{ concessao_interrompida: this.interrompida }] : [];
+        else if (sql.includes('AS instalado074')) rows = [{ instalado074: this.instalado }];
         else if (sql.includes('AS instalado090')) rows = [{ instalado090: false }];
         else if (sql.startsWith('SELECT to_regclass')) rows = [{ ok: sql.includes('cobranca_eventos') }];
         else if (sql.startsWith('SELECT to_char((clock_timestamp())')) rows = [{ agora: '2026-10-09T12:00:00.000Z' }];
@@ -370,6 +373,21 @@ test('Astra r1 (P1): recontratação com os 40% vigentes — anual pelo preço d
     mensal.propria = { ...db.propria, estado: 'CONFIRMADA' };
     const m = await prepararOferta(mensal, E, U, { ...pedido, valorEsperadoCentavos: essencial.mensal });
     assert.deepEqual([m.fundador_id, m.valor_final_centavos], ['conc', essencial.mensal]);
+});
+
+test('Astra r3 (P2): assinatura encerrada sem recontratação marca a concessão como histórica mesmo sem campanha ou novos planos', async () => {
+    const db = new Banco();
+    db.propria = { id: 'conc', estado: 'CONFIRMADA', vigente: true, beneficio_fim: '2027-10-09T12:00:00.000Z' };
+    db.linha = { ...db.linha, plano: 'ESSENCIAL', provedor_assinatura_id: 'sub_1', situacao: 'ENCERRADA' };
+    db.interrompida = true;
+    const sem = await consultarOfertas(db, E, {} as typeof env);
+    assert.equal(sem?.habilitado, false, 'novos planos desligados: situacaoFundador nem é consultada');
+    assert.equal(sem?.concessaoInterrompida, true);
+    const consulta = db.sql.find(s => s.includes('AS concessao_interrompida'))!;
+    assert.match(consulta, /encerrada\.situacao = 'ENCERRADA' AND encerrada\.encerrada_em > f\.confirmada_em/);
+    assert.doesNotMatch(consulta, /clock_timestamp|CANCELADA_FIM_PERIODO/);
+    db.interrompida = false;
+    assert.equal((await consultarOfertas(db, E, {} as typeof env))?.concessaoInterrompida, false, 'assinatura mantida: não é histórica');
 });
 
 /** P2-R1 (revisão de 31c5704d): com oferta pendente, a consulta devolve a condição PERSISTIDA dela, não a disponibilidade atual. */

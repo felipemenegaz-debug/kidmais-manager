@@ -38,7 +38,7 @@ test('consulta filtrada pela empresa, sem liberada, sem documento nem id do prov
     assert.doesNotMatch(consulta, /documento_beneficiario/);
     // O id do pagamento só entra na comparação da recontratação (Astra r1); nunca é devolvido.
     assert.doesNotMatch(consulta.replace(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/, '')
-        .replace(/\(f\.estado = 'CONFIRMADA' AND EXISTS \(SELECT 1 FROM assinatura_contratacoes nova[\s\S]*?\)\) AS interrompida/, ''), /pagamento_confirmacao_id/);
+        .replace(/\(f\.estado = 'CONFIRMADA' AND \([\s\S]*?\)\)\) AS interrompida/, ''), /pagamento_confirmacao_id/);
     assert.doesNotMatch(consulta, /interval|\+ ?'?12/i, 'não recalcula o fim: usa o persistido');
     for (const s of sql) assert.doesNotMatch(s, /\b(INSERT|UPDATE|DELETE)\b/);
 });
@@ -112,6 +112,9 @@ test('Astra r2: concessão de assinatura encerrada é apresentada como históric
     // Qualquer contratação posterior à confirmação que não seja a original, inclusive sem Fundador (anual da recontratação).
     assert.match(sql.at(-1)!, /nova\.empresa_id = f\.empresa_id AND nova\.estado <> 'CANCELADA' AND nova\.criada_em > f\.confirmada_em\s+AND nova\.pagamento_confirmacao_id IS DISTINCT FROM f\.pagamento_confirmacao_id/);
     assert.doesNotMatch(sql.at(-1)!, /nova\.fundador_id/);
+    // Astra r3: assinatura encerrada depois da confirmação, sem recontratação, também é histórico (teste encerrado antes não).
+    assert.match(sql.at(-1)!, /encerrada\.situacao = 'ENCERRADA' AND encerrada\.encerrada_em > f\.confirmada_em/);
+    assert.doesNotMatch(sql.at(-1)!, /CANCELADA_FIM_PERIODO/);
 });
 
 test('sinal da recontratação (Astra r1): a primeira contratação nunca é marcada; a nova, mesmo em aberto, é', () => {

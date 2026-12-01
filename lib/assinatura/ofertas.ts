@@ -6,7 +6,7 @@ import { condicoesComerciais, planosComerciais, planoComercialValido, valorComer
 import type { Ciclo } from './configuracao.ts';
 import { ambienteAsaas, type AssinaturaProvedor, type CobrancaProvedor } from './asaas.ts';
 import { pagamentoDaOferta } from './pagamento-oferta.ts';
-import { sqlRecontratada } from './recontratacao-fundador.ts';
+import { sqlConcessaoInterrompida, sqlRecontratada } from './recontratacao-fundador.ts';
 import { campanhaFundadorLigada, faseCampanha, lerCampanhaAtivada, ocupacaoPosJanela, prazoAnunciado, schemaCampanhaInstalado,
     type CampanhaFundador, type ResumoCampanha } from './campanha.ts';
 import { PAGAMENTO_TARDIO } from './textos-fundador.ts';
@@ -207,6 +207,11 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
     // No anual, a recontratação sai sem Fundador (decisão de 01/12/2026, revisão do Astra r1): o preço mostrado é o regular,
     // inclusive com uma recontratação anual já em aberto (que, por isso, não tem fundador_id).
     const fundadorAnual = (campanha?.elegivel ?? false) && !fundadorRecontratacao && !recontratacaoCampanha;
+    // Revisão do Astra r3: o histórico da concessão não depende da campanha nem dos novos planos estarem ligados
+    // (situacaoFundador nem é consultada sem `habilitado`, e com a campanha desligada não devolve `recontratacao`).
+    const concessaoInterrompida = campanha?.recontratacao === true || (await tx.query<{ concessao_interrompida: boolean }>(
+        `SELECT ${sqlConcessaoInterrompida('f')} AS concessao_interrompida FROM assinatura_fundadores f
+          WHERE f.empresa_id = $1::uuid AND f.estado <> 'LIBERADA'`, [empresaId])).rows[0]?.concessao_interrompida === true;
     return {
         // Oferta já aceita e persistida (D1) continua retomável mesmo com a campanha bloqueada, como em prepararOferta, que a
         // devolve antes de olhar a campanha (a vencida é recusada lá). Sem oferta pendente, o bloqueio fecha a venda.
@@ -216,9 +221,9 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
         aguardandoVaga: pendente ? false : campanha?.aguardando ?? false,
         fundador: pendente ? pendente.fundador_id !== null : campanha?.elegivel ?? false,
         fundadorRecontratacao,
-        // Revisão do Astra r2: concessão própria já confirmada e a empresa na tela de contratar = assinatura anterior encerrada,
-        // mesmo sem os 40% vigentes ou com recontratação anual (sem Fundador); a situação do benefício vira histórica.
-        concessaoInterrompida: campanha?.recontratacao === true,
+        // Revisões do Astra r2 e r3: concessão própria já confirmada e a empresa na tela de contratar, ou assinatura encerrada
+        // depois da confirmação, ou contratação posterior (sqlConcessaoInterrompida): a situação do benefício vira histórica.
+        concessaoInterrompida,
         // Indicativo: o checkout recalcula sob trava e pede nova confirmação se a fase ou as vagas mudarem.
         campanha: campanha ? campanha.resumo : null,
         bloqueio: campanha?.bloqueio && !pendente ? { codigo: campanha.bloqueio.codigo, mensagem: campanha.bloqueio.mensagem } : null,
