@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import admin from '@/components/admin/admin.module.css';
 import workspace from '@/components/admin/workspace.module.css';
 import estilos from './desenvolvedor.module.css';
-import { chamar, formatarData, formatarTelefone } from './cliente';
+import { chamar, consultar, formatarData, formatarTelefone } from './cliente';
 import InteressadaForm, { camposVazios, corpoInteressada } from './InteressadaForm';
 
 type Item = { id: string; nome: string; nomeEmpresarial: string | null; responsavelNome: string | null; email: string | null; telefone: string | null; status: string; statusRotulo: string; atualizadoEm: string; empresaId: string | null };
@@ -29,20 +29,24 @@ export default function Interessadas() {
     const [pagina, setPagina] = useState(1);
     const [lista, setLista] = useState<Lista | null>(null);
     const [erro, setErro] = useState('');
-    const consulta = (() => { const q = new URLSearchParams({ status, pagina: String(pagina) }); if (buscaAplicada) q.set('busca', buscaAplicada); return `/api/desenvolvedor/interessadas?${q}`; })();
+    // Identidade da consulta, em memória: comanda o efeito e o "carregando". O descarte de resposta invertida é o `vivo`.
+    const consulta = JSON.stringify({ status, pagina, busca: buscaAplicada });
     const [novaAberta, setNovaAberta] = useState(params.get('nova') === '1');
     const [carregada, setCarregada] = useState<string | null>(null);
     const carregando = carregada !== consulta;
     useEffect(() => {
         let vivo = true;
-        chamar<Lista>(consulta).then((r) => {
+        const pedido = buscaAplicada
+            ? consultar<Lista>('/api/desenvolvedor/interessadas/consulta', { status, pagina, busca: buscaAplicada })
+            : chamar<Lista>(`/api/desenvolvedor/interessadas?${new URLSearchParams({ status, pagina: String(pagina) })}`);
+        pedido.then((r) => {
             if (!vivo) return;
             setCarregada(consulta);
             if (r.ok) { setLista(r.data); setErro(''); }
             else setErro(r.erro);
         });
         return () => { vivo = false; };
-    }, [consulta]);
+    }, [consulta, status, pagina, buscaAplicada]);
     const paginas = lista ? Math.max(1, Math.ceil(lista.total / lista.porPagina)) : 1;
     return <main className={admin.page}>
         <div className={estilos.cabecalho}>

@@ -1,5 +1,5 @@
 'use client';
-import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
+import { adminFetch, consultaAdmin, reautenticarSessao } from '@/lib/http/admin-fetch';
 import { saidaDaSessaoEmAndamento } from '@/lib/http/contexto-empresa-cliente';
 
 /** Chamada às APIs do painel com CSRF; devolve sempre o resultado real (sucesso ou erro com mensagem do servidor). */
@@ -7,10 +7,19 @@ export type Falha = { ok: false; erro: string; codigo: string | null; detalhes: 
 export type Resposta<T> = { ok: true; data: T } | Falha;
 
 export async function chamar<T>(url: string, metodo: 'GET' | 'POST' | 'PATCH' = 'GET', corpo?: unknown): Promise<Resposta<T>> {
+    return resultado<T>(() => metodo === 'GET'
+        ? fetch(url, { cache: 'no-store' })
+        : adminFetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo ?? {}) }));
+}
+
+/** Busca com o termo no corpo, porque dado pessoal não vai em URL. Mesmo envelope e mesmo 401 de `chamar`, com a proteção de sessão e empresa de `consultaAdmin`. */
+export function consultar<T>(url: string, corpo: unknown): Promise<Resposta<T>> {
+    return resultado<T>(() => consultaAdmin(url, corpo));
+}
+
+async function resultado<T>(pedir: () => Promise<Response>): Promise<Resposta<T>> {
     try {
-        const res = metodo === 'GET'
-            ? await fetch(url, { cache: 'no-store' })
-            : await adminFetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo ?? {}) });
+        const res = await pedir();
         if (res.status === 401 || res.redirected) {
             // Helper fora de React (mesmo padrão de admin-fetch): sessão expirada volta ao login — salvo durante a saída
             // iniciada pela própria tela (components/admin/sair.ts), que já navega; uma resposta tardia não muda o destino.

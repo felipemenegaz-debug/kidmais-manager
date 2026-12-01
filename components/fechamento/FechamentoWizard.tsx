@@ -7,7 +7,7 @@ import EscolhaPacote from './EscolhaPacote';
 import ContatoEmpresa from './ContatoEmpresa';
 import ConvidadosChip from './ConvidadosChip';
 import { invalidarPendentes, mensagemHorarioRecusado, soAMaisRecente, travaAposConvidados } from './convidados-trava';
-import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido, type DestinoEnviado, type SalaoPreferido } from './salao-preferido';
+import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, parametrosDaVoltaAosSaloes, situacaoDoPreferido, type DestinoEnviado, type SalaoPreferido } from './salao-preferido';
 import { codigoServidorDoPacoteDaMarca, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, type FatosPacote } from './pacotes-tela';
 import { convidadosDaUrl } from '@/components/disponibilidade/convidados-tela';
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -526,8 +526,9 @@ export default function FechamentoWizard({ empresa = null }: { empresa?: string 
             if (cancelado) return;
             if (situacao.tipo !== "livre") {
               // R-D1: salão que deixou de servir → aviso e volta à escolha (nunca segue com outro em silêncio).
-              params.set("aviso", "salao");
-              router.replace(`${paginaPublica("/saloes", empresa)}?${params.toString()}`);
+              const volta = parametrosDaVoltaAosSaloes(params);
+              volta.set("aviso", "salao");
+              router.replace(`${paginaPublica("/saloes", empresa)}?${volta.toString()}`);
               return;
             }
             setSalaoPreferido(situacao.salao);
@@ -1305,8 +1306,7 @@ export default function FechamentoWizard({ empresa = null }: { empresa?: string 
     motivoForaDoSalao(fatosPacote, id, salaoPreferido) ?? motivoNaoComporta(marca.kidmais, PACOTES_FECHAMENTO_V1, fatosPacote, id, convidados);
   // S-D: "trocar" o salão volta à escolha com o mesmo horário e os convidados atuais.
   const linkTrocarSalao = () => {
-    const p = new URLSearchParams(window.location.search);
-    p.set("convidados", String(convidados));
+    const p = parametrosDaVoltaAosSaloes(new URLSearchParams(window.location.search), { convidados: String(convidados) });
     p.delete("aviso");
     return `${paginaPublica("/saloes", empresa)}?${p.toString()}`;
   };

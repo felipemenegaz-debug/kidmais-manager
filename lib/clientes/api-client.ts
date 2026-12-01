@@ -1,5 +1,5 @@
 import type { ClienteFormData } from "@/components/clientes/types";
-import { adminFetch } from "@/lib/http/admin-fetch";
+import { adminFetch, consultaAdmin } from "@/lib/http/admin-fetch";
 
 export type ClienteApiStatus = "ATIVO" | "INATIVO" | "MESCLADO";
 
@@ -120,17 +120,21 @@ export class CrmApiError extends Error {
   }
 }
 
-async function requestJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
+function requestJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
+  return respostaJson<T>(() => adminFetch(input, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    cache: "no-store",
+  }));
+}
+
+async function respostaJson<T>(pedir: () => Promise<Response>): Promise<T> {
   let response: Response;
   try {
-    response = await adminFetch(input, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        ...(init?.headers ?? {}),
-      },
-      cache: "no-store",
-    });
+    response = await pedir();
   } catch {
     throw new CrmApiError("Não foi possível conectar à API do Kidmais Manager.", { status: 0 });
   }
@@ -219,8 +223,14 @@ export function clienteParaForm(cliente: ClienteApiRecord): ClienteFormData {
 }
 
 export function listarClientesApi(params: { q?: string; limit?: number; offset?: number; incluirInativos?: boolean } = {}) {
+  // Com termo, POST de leitura: nome, documento e telefone não vão em URL. A busca não pagina, então offset fica só no GET.
+  const q = params.q?.trim();
+  if (q) return respostaJson<ClienteListaApiItem[]>(() => consultaAdmin("/api/admin/clientes/consulta", {
+    q,
+    ...(params.limit != null ? { limit: params.limit } : {}),
+    ...(params.incluirInativos ? { incluirInativos: true } : {}),
+  }));
   const search = new URLSearchParams();
-  if (params.q?.trim()) search.set("q", params.q.trim());
   if (params.limit != null) search.set("limit", String(params.limit));
   if (params.offset != null) search.set("offset", String(params.offset));
   if (params.incluirInativos) search.set("incluirInativos", "true");

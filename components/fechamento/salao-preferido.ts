@@ -2,8 +2,24 @@
  * S-D — salão de preferência no assistente (D5.2/R-D1). A situação vem da mesma leitura pública da tela "Conheça os
  * salões" (só salões prontos, situação calculada no servidor); o envio é conferido de novo sob a trava da data.
  */
+import { ehMotivoPreferencia } from "../../lib/agenda/preferencia-salao-textos.ts";
 import { apiPublica, paginaPublica } from "../../lib/fechamentos/rota-publica.ts";
+import { PARAMETROS_DA_VOLTA, valorDoParametro, type ParametroDaVolta } from "../saloes/saloes-tela.ts";
 import type { FatosPacote } from "./pacotes-tela.ts";
+
+/**
+ * O único construtor da URL de volta aos salões: lê só as chaves conhecidas, cada uma pelo seu validador, e devolve a
+ * forma canônica. Chave repetida vale a primeira, como em `get`. A sobreposição passa pelo mesmo filtro: valor inválido não
+ * sobrescreve. Nunca copia a query inteira: um `?nome=` que chegou na URL não vai adiante.
+ */
+export function parametrosDaVoltaAosSaloes(atuais: URLSearchParams, sobreposicao: Partial<Record<ParametroDaVolta, string>> = {}) {
+  const p = new URLSearchParams();
+  for (const k of PARAMETROS_DA_VOLTA) {
+    const v = valorDoParametro(k, sobreposicao[k]) ?? valorDoParametro(k, atuais.get(k));
+    if (v) p.set(k, v);
+  }
+  return p;
+}
 
 export type SalaoPreferido = { id: string; nome: string };
 export type SituacaoDoPreferido = { tipo: "livre"; salao: SalaoPreferido } | { tipo: "indisponivel" };
@@ -39,13 +55,13 @@ export function destinoDaRecusaDoSalao(
   empresa: string | null | undefined, atuais: URLSearchParams, enviado: DestinoEnviado, falha: { codigo?: string; detalhes?: { voltarParaSaloes?: boolean; motivo?: string } } | null,
 ) {
   if (falha?.codigo !== "SALAO_INDISPONIVEL" || falha.detalhes?.voltarParaSaloes !== true) return null;
-  const p = new URLSearchParams(atuais);
-  for (const [k, v] of [["data", enviado.data], ["configuracaoId", enviado.configuracaoId], ["ajuste", enviado.ajuste],
-    ["inicio", enviado.inicio], ["fim", enviado.fim], ["convidados", String(enviado.convidados)]] as const) p.set(k, v);
+  const p = parametrosDaVoltaAosSaloes(atuais, {
+    data: enviado.data, configuracaoId: enviado.configuracaoId, ajuste: enviado.ajuste, inicio: enviado.inicio, fim: enviado.fim, convidados: String(enviado.convidados),
+  });
   p.delete("salao");
   p.set("aviso", "salao-recusado");
-  if (falha.detalhes.motivo && /^[A-Z_]{1,40}$/.test(falha.detalhes.motivo)) p.set("motivo", falha.detalhes.motivo);
-  else p.delete("motivo");
+  p.delete("motivo");
+  if (ehMotivoPreferencia(falha.detalhes.motivo)) p.set("motivo", falha.detalhes.motivo);
   return `${paginaPublica("/saloes", empresa)}?${p.toString()}`;
 }
 

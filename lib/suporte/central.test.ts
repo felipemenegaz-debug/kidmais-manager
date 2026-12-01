@@ -214,11 +214,12 @@ test('botão do suporte: depois de trocar de empresa, o código da anterior nunc
 function montarPagina(arquivo: string, corpus: Corpus | null, extras: Record<string, unknown> = {}) {
     return carregarComponente(arquivo, {
         'next/link': { default: 'a' },
-        'next/navigation': { notFound: () => { throw new Error('NEXT_NOT_FOUND'); } },
+        'next/navigation': { notFound: () => { throw new Error('NEXT_NOT_FOUND'); }, redirect: (destino: string) => { throw new Error(`NEXT_REDIRECT ${destino}`); } },
         '@/components/admin/admin.module.css': cssFalso,
         '@/components/admin/workspace.module.css': cssFalso,
         '@/components/admin/ajuda/ajuda.module.css': cssFalso,
         '@/components/admin/ajuda/CodigoSuporte': { default: 'CodigoSuporte' },
+        '@/components/admin/ajuda/BuscaAjuda': { default: 'BuscaAjuda' },
         '@/lib/suporte/canais': { canaisSuporte: () => ({ configurado: false }) },
         '@/lib/suporte/central': { artigosDaCentral, artigoDaCentral, buscarNaCentral, blocos, rotaDoArtigo, CONSULTA_MAX: 120 },
         '@/lib/suporte/rota': { ROTA_AJUDA: '/admin/ajuda' },
@@ -228,21 +229,32 @@ function montarPagina(arquivo: string, corpus: Corpus | null, extras: Record<str
     });
 }
 
-test('página de ajuda: lista, busca com resultado, busca sem resultado e corpus indisponível', async () => {
+test('página de ajuda: qualquer query volta ao endereço limpo no servidor, com ou sem corpus, sem carregar nada antes', async () => {
+    for (const corpus of [CORPUS, null]) {
+        for (const searchParams of [{ q: 'MARIA_SINTETICA' }, { q: ['MARIA_SINTETICA', 'OUTRA'] }, { q: '' }, { x: '1', q: 'MARIA_SINTETICA' }, { nome: 'MARIA_SINTETICA' }]) {
+            let carregou = 0;
+            const tela = montarPagina('app/admin/ajuda/page.tsx', corpus, { '@/lib/conhecimento/carregar': { carregarCorpusAprovado: () => { carregou += 1; return corpus; } } });
+            await assert.rejects(Promise.resolve().then(() => tela.render('default', { searchParams: Promise.resolve(searchParams) })), (e: Error) => {
+                assert.equal(e.message, 'NEXT_REDIRECT /admin/ajuda', 'o destino não leva nada da query');
+                return true;
+            });
+            assert.equal(carregou, 0);
+        }
+    }
+    const fonte = readFileSync('app/admin/ajuda/page.tsx', 'utf8');
+    assert.doesNotMatch(fonte, /buscarNaCentral|method="get"/, 'a página não busca no servidor');
+    assert.deepEqual(fonte.match(/await searchParams[^;]*;/g), ['await searchParams).length > 0) redirect(ROTA_AJUDA);'], 'a query só é contada, e nenhum valor é lido');
+});
+
+test('página de ajuda: entrega só os artigos publicados ao componente de busca, e corpus indisponível', async () => {
     const tela = montarPagina('app/admin/ajuda/page.tsx', CORPUS);
     const lista = await tela.render('default', { searchParams: Promise.resolve({}) });
-    const hrefs = elementos(lista).map((e) => e.props.href).filter(Boolean);
-    assert.deepEqual(hrefs.filter((h) => String(h).startsWith('/admin/ajuda/')), ['/admin/ajuda/contratos', '/admin/ajuda/festas']);
-    assert.equal(texto(lista).includes('Rascunho') || texto(lista).includes('Regra da empresa'), false);
+    const busca = elementos(lista).find((e) => e.type === 'BuscaAjuda')!;
+    assert.deepEqual((busca.props.artigos as Array<{ href: string }>).map((a) => a.href), ['/admin/ajuda/contratos', '/admin/ajuda/festas']);
+    assert.equal(busca.props.limite, 120);
+    assert.equal(JSON.stringify(busca.props).includes('Rascunho') || JSON.stringify(busca.props).includes('Regra da empresa'), false);
 
-    const achou = await tela.render('default', { searchParams: Promise.resolve({ q: 'enviar contrato' }) });
-    assert(elementos(achou).some((e) => e.props.href === '/admin/ajuda/contratos#secao-0'));
-    const nada = await tela.render('default', { searchParams: Promise.resolve({ q: 'xilofone' }) });
-    assert.match(texto(nada), /Nenhum artigo encontrado para “xilofone”/);
-    const lista2 = await tela.render('default', { searchParams: Promise.resolve({ q: ['a', 'b'] }) });
-    assert(elementos(lista2).some((e) => e.props['data-lista'] !== undefined), 'q repetido vira lista, sem erro');
-
-    const sem = await montarPagina('app/admin/ajuda/page.tsx', null).render('default', {});
+    const sem = await montarPagina('app/admin/ajuda/page.tsx', null).render('default', { searchParams: Promise.resolve({}) });
     assert.equal(elementos(sem).some((e) => e.props['data-central'] !== undefined), false, 'sem corpus, sem seção de artigos');
     assert.match(texto(sem), /Fale com a equipe Kidmais/);
 });

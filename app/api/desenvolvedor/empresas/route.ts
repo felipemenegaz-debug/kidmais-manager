@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { recusaGetAntigo } from '@/lib/http/consulta';
 import { rotaDesenvolvedor } from '@/lib/desenvolvedor/http';
 import { lerJson } from '@/lib/acessos/http';
 import { listarEmpresas, previaProvisionamento, provisionarContratante } from '@/lib/desenvolvedor/empresas';
@@ -9,9 +10,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
     const p = request.nextUrl.searchParams;
-    return rotaDesenvolvedor(request, (sessao) => listarEmpresas(sessao, {
-        busca: p.get('busca') ?? undefined, situacao: p.get('situacao') ?? undefined, pagina: p.get('pagina') ?? undefined,
-    }));
+    return rotaDesenvolvedor(request, async (sessao) => {
+        // Aba antiga: a busca agora é POST .../empresas/consulta, com o termo no corpo. Só depois da concessão.
+        if (p.has('busca')) throw recusaGetAntigo();
+        return listarEmpresas(sessao, { situacao: p.get('situacao') ?? undefined, pagina: p.get('pagina') ?? undefined });
+    });
 }
 
 const corpoSchema = z.object({ acao: z.enum(['previa', 'provisionar']), dados: z.unknown() }).strict();

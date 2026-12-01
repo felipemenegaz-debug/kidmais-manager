@@ -6,6 +6,7 @@ import { db } from '../db/postgres';
 import type { ClienteServiceContext } from '../clientes/services/context';
 import { exigirAcessoComercial } from '../assinatura/paywall.ts';
 import { ambientePoliticaAdminAtual, diagnosticarOrigemRequest, linhaDiagnosticoRecusaOrigemAdmin, origemMutacaoValida, type AmbientePoliticaAdmin } from './admin-origin.ts';
+import { ehConsultaPost } from './consultas-post.ts';
 const sessions = new WeakMap<NextRequest, SessaoAdmin>();
 export function politicaAdmin(request: NextRequest, env: AmbientePoliticaAdmin = ambientePoliticaAdminAtual()) {
     const configured = env.ADMIN_AUTH_ORIGIN || (env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '');
@@ -43,7 +44,10 @@ export async function exigirApiAdminCrmDisponivel(request: NextRequest) {
     }
     await db().query('UPDATE sessoes_administrativas SET ultima_atividade_em=clock_timestamp() WHERE id=$1 AND revogado_em IS NULL', [session.id]);
     // E4: situação comercial da empresa (402 ASSINATURA_NECESSARIA); nunca derruba a sessão.
-    await exigirAcessoComercial(db(), session, request.method, request.nextUrl?.pathname ?? new URL(request.url).pathname);
+    // Consulta com termo no corpo (lib/http/consultas-post.ts): leitura para a cobrança; origem e CSRF seguem o método real.
+    const caminho = request.nextUrl?.pathname ?? new URL(request.url).pathname;
+    if (ehConsultaPost(request.method, caminho)) await exigirAcessoComercial(db(), session, 'GET', caminho);
+    else await exigirAcessoComercial(db(), session, request.method, caminho);
     sessions.set(request, session);
     return session;
 }

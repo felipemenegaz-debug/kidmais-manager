@@ -60,7 +60,7 @@ export function receitaContratadaTexto(l: { receitaContratadaCentavos: number | 
 type ClienteBusca = { id?: string; nomeCompleto?: string; nome_completo?: string };
 
 /**
- * Resultados de `GET /api/admin/clientes?q=…` para os seletores do Marketing. Com termo, o CRM devolve
+ * Resultados de `POST /api/admin/clientes/consulta` para os seletores do Marketing. Com termo, o CRM devolve
  * `{ cliente, cadastroCompleto, camposFaltantes }`; sem termo, o cliente direto (e já houve `{ itens }`). Achado na
  * validação de UI de 15/10/2026: os seletores liam só o formato direto e não mostravam nenhum cliente encontrado.
  */

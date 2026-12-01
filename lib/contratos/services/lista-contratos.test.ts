@@ -102,7 +102,7 @@ test('financeiro SQL: só movimento válido (não NaN, não negativo, 2 casas, a
 
 test('rota da lista: valida busca e cursor antes, lê na transação da empresa comprovada e não mexe na lista antiga', () => {
   const rota = readFileSync('app/api/admin/contratos/lista/route.ts', 'utf8');
-  assert.match(rota, /withTenantTransaction\(sessao, q\.get\('empresaId'\), async \(tx, tenant\) =>/);
+  assert.match(rota, /withTenantTransaction\(sessao, request\.nextUrl\.searchParams\.get\('empresaId'\), async \(tx, tenant\) =>/);
   assert.match(rota, /listarContratosPaginados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /listarContratosImportados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /status: 400/); assert.doesNotMatch(rota, /db\(\)/);

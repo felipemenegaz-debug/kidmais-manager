@@ -48,6 +48,7 @@ function rota(c: Cenario = {}) {
   const authError = (message = 'Autenticação administrativa necessária.', status = 401) => new errosCliente.ClienteServiceError('AUTENTICACAO_ADMINISTRATIVA', message, status);
   const adminCrm = transpilar('lib/http/admin-crm-api.ts', (id) => ({
     'node:crypto': crypto,
+    './consultas-post.ts': { ehConsultaPost: () => false },
     '../autenticacao/service': {
       authError,
       // Mesmo contrato da consulta real: token de 43 caracteres e sessão viva; senão 401.

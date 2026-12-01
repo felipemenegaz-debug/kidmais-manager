@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { adminFetch } from '@/lib/http/admin-fetch';
+import { consultaAdmin } from '@/lib/http/admin-fetch';
 import type { Filtro, FinanceiroLista, ItemLista } from '@/lib/contratos/services/lista-contratos';
 import { dataPorExtenso, tituloFesta } from './contrato-tela';
 import { PREFIXO_IMPORTADO, type AbaLista } from './contrato-url';
@@ -52,8 +52,7 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
   // Só a resposta do último pedido é aplicada (troca rápida de filtro ou busca).
   const pedido = useRef(0);
   async function ler(filtro: Filtro, termo: string, cursor: string | null) {
-    const q = new URLSearchParams({ filtro }); if (termo) q.set('busca', termo); if (cursor) q.set('cursor', cursor);
-    const r = await adminFetch(`/api/admin/contratos/lista?${q}`), b = await r.json().catch(() => null);
+    const r = await consultaAdmin('/api/admin/contratos/lista', { filtro, ...(termo ? { busca: termo } : {}), ...(cursor ? { cursor } : {}) }), b = await r.json().catch(() => null);
     if (!r.ok || !b?.ok) throw new Error(r.status === 400 ? 'Use de 2 a 80 caracteres, ou uma data como 20/04/2027.' : b?.erro || 'Não foi possível carregar os contratos.');
     return b.data as Pagina;
   }

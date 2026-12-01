@@ -1,8 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ROTA_AJUDA } from '@/lib/suporte/rota';
-import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
+import { adminFetch, consultaAdmin, reautenticarSessao } from '@/lib/http/admin-fetch';
 import type { SituacaoPrivacidade } from '@/lib/whatsapp/atendimento/privacidade';
 import styles from './atendimento.module.css';
 
@@ -27,15 +27,19 @@ export default function PrivacidadeAtendimento() {
   const [busca, setBusca] = useState(''), [buscaAplicada, setBuscaAplicada] = useState('');
   const [prazo, setPrazo] = useState(''), [motivo, setMotivo] = useState<'PEDIDO_DO_TITULAR' | 'DECISAO_DA_EMPRESA'>('PEDIDO_DO_TITULAR'), [validade, setValidade] = useState<Record<string, string>>({});
 
+  // Só o último pedido altera a tela: limpar, trocar a busca ou recarregar invalida o que ainda está em voo.
+  const geracao = useRef(0);
   const carregar = useCallback(async () => {
+    const pedido = ++geracao.current;
     try {
-      // M4: com um número completo, a conversa do titular é buscada no servidor (exata), além das 200 mais recentes.
-      const r = await adminFetch(`/api/admin/atendimento/privacidade${buscaAplicada ? `?contato=${encodeURIComponent(buscaAplicada)}` : ''}`); const json = await r.json();
+      // M4: com um número completo, a conversa do titular é buscada no servidor (exata), além das 200 mais recentes. O número vai no corpo.
+      const r = buscaAplicada ? await consultaAdmin('/api/admin/atendimento/privacidade/consulta', { contato: buscaAplicada }) : await adminFetch('/api/admin/atendimento/privacidade'); const json = await r.json();
+      if (pedido !== geracao.current) return;
       if (!r.ok || !json.ok) { setDados(null); setErro(json?.erro || 'Não foi possível carregar a privacidade do atendimento.'); return; }
       setDados(json.data); setErro('');
-    } catch { setErro('Não foi possível carregar a privacidade do atendimento.'); }
+    } catch { if (pedido === geracao.current) setErro('Não foi possível carregar a privacidade do atendimento.'); }
   }, [buscaAplicada]);
-  useEffect(() => { const t = window.setTimeout(() => void carregar(), 0); return () => window.clearTimeout(t); }, [carregar]);
+  useEffect(() => { const t = window.setTimeout(() => void carregar(), 0); return () => { window.clearTimeout(t); geracao.current += 1; }; }, [carregar]);
 
   function pedir(p: Pendente) { setAviso(''); setErro(''); setSenha(''); setPalavra(''); setPendente(p); }
   async function confirmar() {
@@ -84,7 +88,7 @@ export default function PrivacidadeAtendimento() {
       <section className={styles.painel} aria-labelledby="privacidade-conversas" data-secao="conversas"><h2 id="privacidade-conversas">Conversas</h2>
         <label>Motivo da exclusão<select name="motivo" value={motivo} onChange={(e) => setMotivo(e.target.value as typeof motivo)}><option value="PEDIDO_DO_TITULAR">Pedido do cliente</option><option value="DECISAO_DA_EMPRESA">Decisão da empresa</option></select></label>
         <form className={styles.acoes} onSubmit={(e) => { e.preventDefault(); setBuscaAplicada(busca.replace(/\D/g, '')); }}>
-          <label>Número completo do cliente (DDI + DDD + número)<input name="busca" inputMode="numeric" value={busca} onChange={(e) => setBusca(e.target.value)} /></label>
+          <label>Número completo do cliente (DDI + DDD + número)<input inputMode="numeric" value={busca} onChange={(e) => setBusca(e.target.value)} /></label>
           <button type="submit">Buscar</button>{buscaAplicada && <button type="button" onClick={() => { setBusca(''); setBuscaAplicada(''); }}>Ver as mais recentes</button>}
         </form>
         <p className={styles.nota}>{dados.busca === 'NUMERO' ? 'Resultado da busca pelo número informado.' : 'As 200 conversas com atividade mais recente. Para atender um pedido do titular, busque pelo número completo.'}</p>

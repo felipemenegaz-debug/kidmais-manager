@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ContatoLista, DetalheContato } from '@/lib/marketing/contatos';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
-import { adminFetch } from '@/lib/http/admin-fetch';
+import { consultaAdmin } from '@/lib/http/admin-fetch';
 import { clientesDaBusca, dataBr, dataHoraBr, ROTULO_STATUS_CONTATO } from '@/lib/marketing/apresentacao';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
@@ -82,12 +82,14 @@ function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeEditar: 
       recarregar();
     } catch (e) { setAviso(e instanceof Error ? e.message : 'Não foi possível concluir.'); }
   }
+  const ultimaBusca = useRef(0);
   async function buscar() {
     if (busca.trim().length < 2) return;
+    const pedido = ++ultimaBusca.current;
     try {
-      const corpo = await (await adminFetch(`/api/admin/clientes?q=${encodeURIComponent(busca.trim())}&limit=10`)).json();
-      setResultados(clientesDaBusca(corpo).map((c) => ({ id: c.id, nomeCompleto: c.nome })));
-    } catch { setResultados([]); }
+      const corpo = await (await consultaAdmin('/api/admin/clientes/consulta', { q: busca.trim(), limit: 10 })).json();
+      if (pedido === ultimaBusca.current) setResultados(clientesDaBusca(corpo).map((c) => ({ id: c.id, nomeCompleto: c.nome })));
+    } catch { if (pedido === ultimaBusca.current) setResultados([]); }
   }
   const c = dados?.contato;
   return <div className={styles.dialogo} role="dialog" aria-modal="true" aria-labelledby="t-detalhe">

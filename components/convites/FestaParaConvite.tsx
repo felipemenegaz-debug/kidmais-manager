@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminFetch } from '@/lib/http/admin-fetch';
+import { consultaAdmin } from '@/lib/http/admin-fetch';
 import css from './biblioteca.module.css';
 type Festa = { id: string; nome: string; data: string; conviteId: string | null };
 export default function FestaParaConvite({ vincular = false, busy = false, onEscolher }: { vincular?: boolean; busy?: boolean; onEscolher: (festa: Festa) => void }) {
@@ -12,7 +12,7 @@ export default function FestaParaConvite({ vincular = false, busy = false, onEsc
     const timer = setTimeout(async () => {
       setCarregando(true); setErro('');
       try {
-        const r = await adminFetch(`/api/admin/convites/biblioteca?festas=true&busca=${encodeURIComponent(busca)}`, { cache: 'no-store' });
+        const r = await consultaAdmin('/api/admin/convites/biblioteca/festas', { busca });
         const j = await r.json(); if (!r.ok) throw new Error(j.erro);
         if (ativo) setFestas(j.data);
       } catch (e) { if (ativo) setErro((e as Error).message); }

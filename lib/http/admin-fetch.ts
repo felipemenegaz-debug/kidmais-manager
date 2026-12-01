@@ -62,7 +62,32 @@ const empresaDe = (info: InfoSessao) => info.data?.contexto?.empresaAtual?.id ??
  *     escrita confirmada continua "concluída", 5xx continua incerto, recusa continua recusa.
  */
 export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}) {
-    const escrita = !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
+    return executarAdmin(input, init, !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase()));
+}
+
+/** Únicos destinos de consultaAdmin, por caminho exato, sem query. Contrato com as rotas em consultas-rotas.test.ts. */
+export const DESTINOS_DE_CONSULTA: ReadonlySet<string> = new Set([
+    '/api/admin/contratos/lista',
+    '/api/admin/convites/biblioteca/festas',
+    '/api/admin/clientes/consulta',
+    '/api/admin/atendimento/privacidade/consulta',
+    '/api/desenvolvedor/empresas/consulta',
+    '/api/desenvolvedor/interessadas/consulta',
+    '/api/ajuda/busca',
+]);
+
+/**
+ * Consulta com o termo no corpo (POST), porque dado pessoal não vai em URL. Para a tela é uma leitura: nenhum aviso de
+ * escrita, e nada é entregue sem confirmar a sessão depois. Essa classificação vale só aqui no cliente e nunca autoriza
+ * nada no servidor (lib/http/consultas-post.ts). Destino fora da lista é recusado antes de qualquer pedido, porque esta
+ * função envia cabeçalhos de sessão e CSRF e trata a resposta como leitura.
+ */
+export async function consultaAdmin(url: string, corpo: unknown) {
+    if (!DESTINOS_DE_CONSULTA.has(url)) throw new Error('consultaAdmin só serve para as rotas de consulta.');
+    return executarAdmin(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }, false);
+}
+
+async function executarAdmin(input: RequestInfo | URL, init: RequestInit, escrita: boolean) {
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
     const origem = escrita ? 'escrita' as const : 'descarte' as const;
     const previa = await confirmarSessao();

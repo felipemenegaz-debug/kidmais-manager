@@ -9,12 +9,9 @@ import type { SalaoPublico } from "@/lib/agenda/salao-publico";
 import { linkContatoBuffet } from "@/components/disponibilidade/convidados-tela";
 import {
   diferencas, faixaCombinado, linhaNumeros, mesPorExtenso, organizar, selecaoInicial, seguirSemEtapa, seloAlternativa, textoAvisoSalao, motivoDaRecusa,
-  textoSituacao, type ListaPublica,
+  PARAMETROS, textoSituacao, valorDoParametro, type ListaPublica,
 } from "./saloes-tela";
 import styles from "./ConhecaSaloes.module.css";
-
-/** Parâmetros que a disponibilidade passa adiante (o mesmo horário segue para o /fechamento). */
-const PARAMETROS = ["data", "codigoPeriodo", "configuracaoId", "inicio", "fim", "ajuste", "periodo", "convidados"] as const;
 
 function Galeria({ salao, empresa }: { salao: SalaoPublico; empresa: string }) {
   const [atual, setAtual] = useState(0);
@@ -106,7 +103,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
         ["data", "configuracaoId", "inicio", "fim", "convidados"].map((k) => [k, atuais.get(k) ?? ""])));
       const seguir = () => {
         const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
-        for (const k of PARAMETROS) { const v = atuais.get(k); if (v) p.set(k, v); }
+        for (const k of PARAMETROS) { const v = valorDoParametro(k, atuais.get(k)); if (v) p.set(k, v); }
         router.replace(`${paginaPublica("/orcamento", empresa)}?${p}`);
       };
       try {
@@ -144,7 +141,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   function continuar() {
     if (!params || !escolhido) return;
     const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
-    for (const k of PARAMETROS) { const v = params.get(k); if (v) p.set(k, v); }
+    for (const k of PARAMETROS) { const v = valorDoParametro(k, params.get(k)); if (v) p.set(k, v); }
     p.set("salao", escolhido.id);
     router.push(`${paginaPublica("/orcamento", empresa)}?${p}`);
   }

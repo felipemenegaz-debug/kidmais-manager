@@ -1,0 +1,228 @@
+[
+ {
+  "caso": "r3: controle escrita proibida",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(p: URLSearchParams) { p.set('nome','MARCADOR_SINTETICO'); }"
+  }
+ },
+ {
+  "caso": "r3: leitura literal liberada por CHAVE_CALCULADA",
+  "alvo": "components/saloes/ConhecaSaloes.tsx",
+  "arquivos": {
+   "components/saloes/ConhecaSaloes.tsx": "export function ConhecaSaloes(p: URLSearchParams) { return p.get('nome'); }"
+  }
+ },
+ {
+  "caso": "r3: objeto pessoal liberado por CHAVE_CALCULADA",
+  "alvo": "components/saloes/ConhecaSaloes.tsx",
+  "arquivos": {
+   "components/saloes/ConhecaSaloes.tsx": "export function ConhecaSaloes(nome: string) { return '/x?' + new URLSearchParams({nome}); }"
+  }
+ },
+ {
+  "caso": "r3: corpo Gupshup transformado em URL",
+  "alvo": "lib/whatsapp/atendimento/transporte.ts",
+  "arquivos": {
+   "lib/whatsapp/atendimento/transporte.ts": "export function enviarMensagem(telefone: string) { const p=new URLSearchParams({destination:telefone}); return fetch('/x?'+p.toString()); }"
+  }
+ },
+ {
+  "caso": "r3: COMPARACAO permite navegação em função nova",
+  "alvo": "components/admin/marketing/protecao-saida.ts",
+  "arquivos": {
+   "components/admin/marketing/protecao-saida.ts": "export function outra() { const p=new URLSearchParams(window.location.search); window.location.assign('/outro?'+p.toString()); }"
+  }
+ },
+ {
+  "caso": "r3: cópia direta sem binding",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(u:URL) { return '/x?'+u.searchParams.toString(); }"
+  }
+ },
+ {
+  "caso": "r3: Object.fromEntries direto como na base",
+  "alvo": "app/api/admin/configuracoes/saloes/[id]/fotos/route.ts",
+  "arquivos": {
+   "app/api/admin/configuracoes/saloes/[id]/fotos/route.ts": "export function POST(r:{nextUrl:URL}) { return Object.fromEntries(r.nextUrl.searchParams); }"
+  }
+ },
+ {
+  "caso": "r3: desestruturação do receptor",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(p:URLSearchParams) { const {set}=p; set.call(p,'nome','MARCADOR_SINTETICO'); }"
+  }
+ },
+ {
+  "caso": "r3: GET explícito com onSubmit",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export const M=()=> <form method=\"get\" onSubmit={()=>{}}><input name=\"nome\" /></form>;"
+  }
+ },
+ {
+  "caso": "r3: GET com espalhamento de atributos",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "const attrs={method:'get',onSubmit:()=>{}}; export const M=()=> <form {...attrs}><input name=\"nome\" /></form>;"
+  }
+ },
+ {
+  "caso": "r3: operacional acao recebe nome",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(nome:string){return '/x?acao='+encodeURIComponent(nome);}"
+  }
+ },
+ {
+  "caso": "r3: operacional adicionais transporta codigo derivado de nome",
+  "alvo": "components/admin/EdicaoFesta.tsx",
+  "arquivos": {
+   "components/admin/EdicaoFesta.tsx": "export function EdicaoFesta(){return new URLSearchParams({adicionais:JSON.stringify([{codigo:'SERVICO_MARIA_SINTETICA_ABC123',quantidade:1}])}).toString();}"
+  }
+ },
+ {
+  "caso": "BODY objeto intermediário vira URL",
+  "alvo": "lib/whatsapp/atendimento/transporte.ts",
+  "arquivos": {
+   "lib/whatsapp/atendimento/transporte.ts": "export function enviarMensagem(telefone:string) { const envelope={body:new URLSearchParams({destination:telefone})}; return fetch('/x?'+envelope.body); }"
+  }
+ },
+ {
+  "caso": "BODY variável só usada em propriedade mas objeto vira URL",
+  "alvo": "lib/whatsapp/atendimento/transporte.ts",
+  "arquivos": {
+   "lib/whatsapp/atendimento/transporte.ts": "export function enviarMensagem(telefone:string) { const p=new URLSearchParams({destination:telefone}); const envelope={body:p}; return fetch('/x?'+envelope.body); }"
+  }
+ },
+ {
+  "caso": "BODY propriedade com receptor errado",
+  "alvo": "lib/whatsapp/atendimento/transporte.ts",
+  "arquivos": {
+   "lib/whatsapp/atendimento/transporte.ts": "export function enviarMensagem(telefone:string) { const u = new URL('https://example.invalid'); Object.assign(u,{body:new URLSearchParams({destination:telefone})}); return u; }"
+  }
+ },
+ {
+  "caso": "ENUM acao com valor livre no escopo autorizado",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function ListaContratos(nome:string) { return '/x?acao='+encodeURIComponent(nome); }"
+  }
+ },
+ {
+  "caso": "CORPO_RECEBIDO get de query no escopo autorizado",
+  "alvo": "lib/integracoes/gupshup/parser.ts",
+  "arquivos": {
+   "lib/integracoes/gupshup/parser.ts": "export function decodeGupshupBody(u:URL) { return u.searchParams.get('message'); }"
+  }
+ },
+ {
+  "caso": "RETORNO fragmento trocado por query",
+  "alvo": "components/acesso/token.ts",
+  "arquivos": {
+   "components/acesso/token.ts": "export function lerTokenDoFragmento(u:URL) { return u.searchParams.get('t'); }"
+  }
+ },
+ {
+  "caso": "CHAVE_CALCULADA controle trecho original isolado",
+  "alvo": "components/saloes/ConhecaSaloes.tsx",
+  "arquivos": {
+   "components/saloes/ConhecaSaloes.tsx": "export function ConhecaSaloes(atuais:URLSearchParams) { const consulta = new URLSearchParams(Object.fromEntries(\n        [\"data\", \"configuracaoId\", \"inicio\", \"fim\", \"convidados\"].map((k) => [k, atuais.get(k) ?? \"\"]))); return consulta; }"
+  }
+ },
+ {
+  "caso": "CHAVE_CALCULADA constante externa no OAuth",
+  "alvo": "lib/integracoes/oauth/servico.ts",
+  "arquivos": {
+   "lib/integracoes/oauth/servico.ts": "export function iniciarAutorizacao(q:URLSearchParams) { for (const chave of ['nome']) { if (q.getAll(chave).length > 1) return null; } }"
+  }
+ },
+ {
+  "caso": "assinatura OAuth controle",
+  "alvo": "lib/integracoes/oauth/servico.ts",
+  "arquivos": {
+   "lib/integracoes/oauth/servico.ts": "declare function contar(s:string):void; const PARAMETROS_UNICOS:string[]=['client_id']; export function iniciarAutorizacao(query:URLSearchParams) { if (PARAMETROS_UNICOS.some((p) => query.getAll(p).length > 1)) {\n    contar(\"PARAMETRO_DUPLICADO\");\n    return { tipo: \"ERRO\", status: 400, mensagem: \"Pedido de autorização inválido.\" };\n  } }"
+  }
+ },
+ {
+  "caso": "assinatura OAuth lista muda sem mudar assinatura",
+  "alvo": "lib/integracoes/oauth/servico.ts",
+  "arquivos": {
+   "lib/integracoes/oauth/servico.ts": "declare function contar(s:string):void; const PARAMETROS_UNICOS:string[]=['nome']; export function iniciarAutorizacao(query:URLSearchParams) { if (PARAMETROS_UNICOS.some((p) => query.getAll(p).length > 1)) {\n    contar(\"PARAMETRO_DUPLICADO\");\n    return { tipo: \"ERRO\", status: 400, mensagem: \"Pedido de autorização inválido.\" };\n  } }"
+  }
+ },
+ {
+  "caso": "assinatura OAuth duplicada em bloco homônimo",
+  "alvo": "lib/integracoes/oauth/servico.ts",
+  "arquivos": {
+   "lib/integracoes/oauth/servico.ts": "declare function contar(s:string):void; const PARAMETROS_UNICOS:string[]=['client_id']; export function iniciarAutorizacao(query:URLSearchParams) { if (PARAMETROS_UNICOS.some((p) => query.getAll(p).length > 1)) {\n    contar(\"PARAMETRO_DUPLICADO\");\n    return { tipo: \"ERRO\", status: 400, mensagem: \"Pedido de autorização inválido.\" };\n  }\n  { const PARAMETROS_UNICOS:string[]=['nome']; if (PARAMETROS_UNICOS.some((p) => query.getAll(p).length > 1)) {\n    contar(\"PARAMETRO_DUPLICADO\");\n    return { tipo: \"ERRO\", status: 400, mensagem: \"Pedido de autorização inválido.\" };\n  } } }"
+  }
+ },
+ {
+  "caso": "operacionais empresa e pacote com código de nome",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(){ return new URLSearchParams({empresa:'maria-sintetica',pacote:'MARIA_SINTETICA'}).toString(); }"
+  }
+ },
+ {
+  "caso": "assinatura de leitura ignora chave fornecida pelo chamador",
+  "alvo": "lib/marketing/utm.ts",
+  "arquivos": {
+   "lib/marketing/utm.ts": "function valores(parametros:URLSearchParams,chave:string):string[] { if (parametros instanceof URLSearchParams) return parametros.getAll(chave); return []; } export function navegar(p:URLSearchParams) { return '/x?'+valores(p,'nome').join(''); }"
+  }
+ },
+ {
+  "caso": "receptor reconhecido propriedade p serializada",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(u:{p:URLSearchParams}) { return '/x?'+u.p.toString(); }"
+  }
+ },
+ {
+  "caso": "receptor reconhecido retorno de helper serializado",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "declare function obter():URLSearchParams; export function m() { return '/x?'+obter().toString(); }"
+  }
+ },
+ {
+  "caso": "receptor reconhecido via alias de useSearchParams",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "import {useSearchParams as parametros} from 'next/navigation'; export function m() { return '/x?'+parametros().toString(); }"
+  }
+ },
+ {
+  "caso": "receptor reconhecido uso direto de useSearchParams",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "import {useSearchParams} from 'next/navigation'; export function m() { return '/x?'+useSearchParams().toString(); }"
+  }
+ },
+ {
+  "caso": "receptor reconhecido iterador for of",
+  "alvo": "components/admin/ListaContratos.tsx",
+  "arquivos": {
+   "components/admin/ListaContratos.tsx": "export function m(u:{p:URLSearchParams}) { const a=[]; for(const e of u.p) a.push(e); return a; }"
+  }
+ },
+ {
+  "caso": "helper homônimo como método em arquivo autorizado",
+  "alvo": "components/fechamento/FechamentoWizard.tsx",
+  "arquivos": {
+   "components/fechamento/FechamentoWizard.tsx": "import {obj} from './salao-preferido'; export function FechamentoWizard() { const params=new URLSearchParams(window.location.search); return '/x?'+obj.parametrosDaVoltaAosSaloes(params); }",
+   "components/fechamento/salao-preferido.ts": "export const obj={parametrosDaVoltaAosSaloes(p:URLSearchParams){return p.toString();}};"
+  }
+ },
+ {
+  "caso": "helper legítimo alterado para serializar parâmetro",
+  "alvo": "components/fechamento/FechamentoWizard.tsx",
+  "arquivos": {
+   "components/fechamento/FechamentoWizard.tsx": "import {parametrosDaVoltaAosSaloes} from './salao-preferido'; export function FechamentoWizard() { const params=new URLSearchParams(window.location.search); return '/x?'+parametrosDaVoltaAosSaloes(params); }",
+   "components/fechamento/salao-preferido.ts": "export function parametrosDaVoltaAosSaloes(p:URLSearchParams){return p.toString();}"
+  }
+ }
+]

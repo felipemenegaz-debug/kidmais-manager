@@ -98,12 +98,15 @@ function montarAjuda(env: Record<string, string>) {
         '@/components/admin/ajuda/ajuda.module.css': cssFalso,
         '@/lib/suporte/canais': { canaisSuporte: () => canaisSuporte(env) },
         // Central de ajuda (S3) fica fora deste teste: sem corpus, a seção de artigos não aparece (lib/suporte/central.test.ts).
+        'next/navigation': { redirect: (destino: string) => { throw new Error(`NEXT_REDIRECT ${destino}`); } },
+        '@/lib/suporte/rota': { ROTA_AJUDA: '/admin/ajuda' },
         '@/components/admin/ajuda/CodigoSuporte': { default: 'CodigoSuporte' },
+        '@/components/admin/ajuda/BuscaAjuda': { default: 'BuscaAjuda' },
         '@/lib/suporte/central': { artigosDaCentral: () => [], buscarNaCentral: () => [], rotaDoArtigo: (id: string) => id, CONSULTA_MAX: 120 },
         '@/lib/conhecimento/carregar': { carregarCorpusAprovado: () => null },
         '@/lib/financeiro/calculos': { hojeBrasilia: () => '2026-11-01' },
     });
-    return tela.render('default', {}) as Promise<unknown>;
+    return tela.render('default', { searchParams: Promise.resolve({}) }) as Promise<unknown>;
 }
 
 test('página de ajuda: canais configurados viram links; sem canais, orientação sem "a definir"', async () => {

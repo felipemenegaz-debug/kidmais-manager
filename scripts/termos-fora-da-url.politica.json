@@ -1,0 +1,2849 @@
+{
+ "operacionais": [
+  "ajuste",
+  "alvoId",
+  "alvoTipo",
+  "arquivadas",
+  "arte",
+  "ate",
+  "aviso",
+  "baixar",
+  "campanhaId",
+  "clienteId",
+  "codigoPeriodo",
+  "configuracaoId",
+  "contexto",
+  "contratoId",
+  "conversaId",
+  "convidados",
+  "conviteId",
+  "criada",
+  "cursor",
+  "data",
+  "de",
+  "download",
+  "duracao",
+  "empresaId",
+  "estabelecimentoId",
+  "estado",
+  "fechamentoId",
+  "festaId",
+  "filtro",
+  "fim",
+  "geracao",
+  "gerenciar",
+  "id",
+  "importacaoId",
+  "imprimir",
+  "incluirCancelados",
+  "incluirImportados",
+  "incluirInativos",
+  "inicio",
+  "interessada",
+  "limit",
+  "motivo",
+  "nova",
+  "offset",
+  "opcoes",
+  "origem",
+  "pagina",
+  "pendentes",
+  "periodo",
+  "protocolo",
+  "rascunho",
+  "recurso",
+  "salao",
+  "secao",
+  "siteId",
+  "situacao",
+  "status",
+  "tab",
+  "tabelaId",
+  "tela",
+  "tipo",
+  "unidadeId",
+  "versaoId",
+  "visao"
+ ],
+ "classes": {
+  "alvoId": "ID",
+  "campanhaId": "ID",
+  "clienteId": "ID",
+  "configuracaoId": "ID",
+  "contratoId": "ID",
+  "conversaId": "ID",
+  "conviteId": "ID",
+  "empresaId": "ID",
+  "estabelecimentoId": "ID",
+  "fechamentoId": "ID",
+  "festaId": "ID",
+  "geracao": "ID",
+  "id": "ID",
+  "importacaoId": "ID",
+  "interessada": "ID",
+  "rascunho": "ID",
+  "salao": "ID",
+  "siteId": "ID",
+  "tabelaId": "ID",
+  "unidadeId": "ID",
+  "versaoId": "ID",
+  "alvoTipo": "ENUM",
+  "aviso": "ENUM",
+  "codigoPeriodo": "ENUM",
+  "contexto": "ENUM",
+  "estado": "ENUM",
+  "filtro": "ENUM",
+  "motivo": "ENUM",
+  "origem": "ENUM",
+  "recurso": "ENUM",
+  "secao": "ENUM",
+  "situacao": "ENUM",
+  "status": "ENUM",
+  "tab": "ENUM",
+  "tela": "ENUM",
+  "tipo": "ENUM",
+  "visao": "ENUM",
+  "ajuste": "NUMERO",
+  "convidados": "NUMERO",
+  "duracao": "NUMERO",
+  "limit": "NUMERO",
+  "offset": "NUMERO",
+  "pagina": "NUMERO",
+  "ate": "DATA_HORA",
+  "data": "DATA_HORA",
+  "de": "DATA_HORA",
+  "fim": "DATA_HORA",
+  "inicio": "DATA_HORA",
+  "arquivadas": "FLAG",
+  "arte": "FLAG",
+  "baixar": "FLAG",
+  "criada": "FLAG",
+  "download": "FLAG",
+  "gerenciar": "FLAG",
+  "imprimir": "FLAG",
+  "incluirCancelados": "FLAG",
+  "incluirImportados": "FLAG",
+  "incluirInativos": "FLAG",
+  "nova": "FLAG",
+  "opcoes": "FLAG",
+  "pendentes": "FLAG",
+  "cursor": "OPACO",
+  "protocolo": "OPACO",
+  "periodo": "POR_LOCAL"
+ },
+ "classesPorLocal": {
+  "periodo": {
+   "ENUM": [
+    "components/disponibilidade/DisponibilidadePublica.tsx",
+    "components/fechamento/FechamentoWizard.tsx",
+    "components/fechamento/salao-preferido.ts",
+    "components/saloes/ConhecaSaloes.tsx"
+   ],
+   "ID": [
+    "app/api/admin/contratos/versoes/[versaoId]/edicao/route.ts",
+    "components/admin/EdicaoFesta.tsx"
+   ]
+  }
+ },
+ "construtoresFechados": [
+  {
+   "nome": "parametrosDaVoltaAosSaloes",
+   "arq": "components/fechamento/salao-preferido.ts"
+  }
+ ],
+ "excecoes": [
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/integracoes/mcp/config.ts",
+   "escopo": "urlsMcp",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "818f2be3f57aeab7",
+     "n": 1,
+     "t": "if (url.search || url.hash || url.username || url.password) return null;"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/integracoes/oauth/cimd.ts",
+   "escopo": "urlCimdAceita",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "c79513ebb8f8289f",
+     "n": 1,
+     "t": "if (url.protocol !== \"https:\" || url.port !== \"\" || url.username || url.password || url.search || url.hash) return null;"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "comIss",
+   "op": "ESCRITA",
+   "chave": "iss",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "9fd84e818a724d5d",
+     "n": 1,
+     "t": "url.searchParams.set(\"iss\", emissor)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "redirecionarErro",
+   "op": "ESCRITA",
+   "chave": "error",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "9b137270177a74c1",
+     "n": 1,
+     "t": "url.searchParams.set(\"error\", erro)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "redirecionarErro",
+   "op": "ESCRITA",
+   "chave": "state",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "722a050cd566e1ee",
+     "n": 1,
+     "t": "url.searchParams.set(\"state\", state)"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Laço de parâmetros únicos do OAuth",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "getAll",
+   "marcas": [
+    {
+     "a": "212435816422a401",
+     "n": 1,
+     "t": "if (PARAMETROS_UNICOS.some((p) => query.getAll(p).length > 1)) { contar(\"PARAMETRO_DUPLICADO\"); return { tipo: \"ERRO\", s"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "client_id",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "ebc262f4142e4993",
+     "n": 1,
+     "t": "query.get(\"client_id\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "redirect_uri",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "5323cf75cca7cf14",
+     "n": 1,
+     "t": "query.get(\"redirect_uri\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "state",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "529e99ff67ed945f",
+     "n": 1,
+     "t": "query.get(\"state\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "response_type",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "a557984da651737a",
+     "n": 1,
+     "t": "query.get(\"response_type\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "code_challenge",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "beaeb39c737a5974",
+     "n": 1,
+     "t": "query.get(\"code_challenge\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "code_challenge_method",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "2c8b613c9dfb56e6",
+     "n": 1,
+     "t": "query.get(\"code_challenge_method\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "resource",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "b1d964b29ee95955",
+     "n": 1,
+     "t": "query.get(\"resource\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "LEITURA",
+   "chave": "scope",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "a6f19ba9f0758623",
+     "n": 1,
+     "t": "query.get(\"scope\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Pedido opaco kmp_, formato validado",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "iniciarAutorizacao",
+   "op": "ESCRITA",
+   "chave": "pedido",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "57fdc8064a06a8dc",
+     "n": 1,
+     "t": "`${urls.origem}/admin/conexoes-ia/autorizar?pedido=${encodeURIComponent(chave)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Laço de parâmetros únicos do OAuth",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "trocarToken",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "getAll",
+   "marcas": [
+    {
+     "a": "0be5af9193a4397f",
+     "n": 1,
+     "t": "if (unicos.some((p) => form.getAll(p).length > 1)) return recusar(\"TOKEN_PARAMETRO_DUPLICADO\", { error: \"invalid_request"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "trocarToken",
+   "op": "LEITURA",
+   "chave": "grant_type",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "159fad672e2841b7",
+     "n": 1,
+     "t": "form.get(\"grant_type\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "trocarToken",
+   "op": "LEITURA",
+   "chave": "resource",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "c3bf49fbed08cf2b",
+     "n": 1,
+     "t": "form.get(\"resource\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "trocarToken",
+   "op": "LEITURA",
+   "chave": "code_verifier",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "afc0707f54a8af81",
+     "n": 1,
+     "t": "form.get(\"code_verifier\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido do token OAuth, entregue ao servidor OAuth; não vira URL",
+   "arq": "lib/integracoes/oauth/servico.ts",
+   "escopo": "trocarToken",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "b82ffac22d3d207a",
+     "n": 1,
+     "t": "const body = Object.fromEntries(form.entries());"
+    },
+    {
+     "a": "51545ef3e69a5ec1",
+     "n": 1,
+     "t": "const texto = form.toString();"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Token lido do fragmento, não da query. Token segue sensível",
+   "arq": "components/acesso/token.ts",
+   "escopo": "lerTokenDoFragmento",
+   "op": "LEITURA",
+   "chave": "t",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "916ff173c2bc78b5",
+     "n": 1,
+     "t": "new URLSearchParams(hash).get('t')"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Pedido opaco em formato exato",
+   "arq": "lib/http/retorno-login.ts",
+   "escopo": "loginComRetorno",
+   "op": "ESCRITA",
+   "chave": "pedido",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "13ce0c9ec04c40db",
+     "n": 1,
+     "t": "`${CONSENTIMENTO}?pedido=${new URLSearchParams(search).get('pedido') ?? ''}`"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Pedido opaco em formato exato",
+   "arq": "lib/http/retorno-login.ts",
+   "escopo": "loginComRetorno",
+   "op": "LEITURA",
+   "chave": "pedido",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "8c28a8a218434843",
+     "n": 1,
+     "t": "new URLSearchParams(search).get('pedido')"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Pedido opaco em formato exato",
+   "arq": "lib/http/retorno-login.ts",
+   "escopo": "loginComRetorno",
+   "op": "ESCRITA",
+   "chave": "voltar",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "a9c94012bf1226b3",
+     "n": 1,
+     "t": "`/admin/login?voltar=${encodeURIComponent(voltar)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Só repassa a loginComRetorno, que lê pedido",
+   "arq": "lib/http/retorno-login.ts",
+   "escopo": "loginDestaPagina",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "b5479b77147b7515",
+     "n": 1,
+     "t": "return loginComRetorno(window.location.pathname, window.location.search ?? '');"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: saída pública ao WhatsApp",
+   "arq": "lib/site/configuracao.ts",
+   "escopo": "linkWhatsApp",
+   "op": "ESCRITA",
+   "chave": "text",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "80d5412c7759d42f",
+     "n": 1,
+     "t": "`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: linkEmail recebe assunto do chamador",
+   "arq": "lib/site/configuracao.ts",
+   "escopo": "linkEmail",
+   "op": "ESCRITA",
+   "chave": "subject",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "85d4ad4a7481b5b8",
+     "n": 1,
+     "t": "`mailto:${informado}?subject=${encodeURIComponent(assunto)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Assunto fixo em mailto",
+   "arq": "lib/suporte/canais.ts",
+   "escopo": "canaisSuporte",
+   "op": "ESCRITA",
+   "chave": "subject",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "7c0748aea1874e6a",
+     "n": 1,
+     "t": "emailValido ? `mailto:${emailValido}?subject=${encodeURIComponent('Suporte Kidmais Manager')}` : null"
+    }
+   ]
+  },
+  {
+   "tipo": "LIMPEZA_LEGADA",
+   "motivo": "Conta as chaves só para redirecionar ao endereço limpo; nenhum valor é lido nem reemitido",
+   "arq": "app/admin/ajuda/page.tsx",
+   "escopo": "Ajuda",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "fcd9246161a2ef42",
+     "n": 1,
+     "t": "if (Object.keys(await searchParams).length > 0) redirect(ROTA_AJUDA);"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "API Asaas; referência interna, sem nome",
+   "arq": "lib/assinatura/asaas.ts",
+   "escopo": "listarCobrancasPorReferencia",
+   "op": "ESCRITA",
+   "chave": "externalReference",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "a6db3708d400671f",
+     "n": 1,
+     "t": "`/payments?externalReference=${ref(referencia)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "API Asaas; referência interna, sem nome",
+   "arq": "lib/assinatura/asaas.ts",
+   "escopo": "buscarClientePorReferencia",
+   "op": "ESCRITA",
+   "chave": "externalReference",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "0534a5011dd21def",
+     "n": 1,
+     "t": "`/customers?externalReference=${ref(referencia)}&limit=10`"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "API Asaas; referência interna, sem nome",
+   "arq": "lib/assinatura/asaas.ts",
+   "escopo": "listarAssinaturasPorReferencia",
+   "op": "ESCRITA",
+   "chave": "externalReference",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "87d071a9f2c1ab09",
+     "n": 1,
+     "t": "`/subscriptions?externalReference=${ref(referencia)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Assunto fixo em mailto",
+   "arq": "components/admin/ArrependimentoLegal.tsx",
+   "escopo": "ArrependimentoLegal",
+   "op": "ESCRITA",
+   "chave": "subject",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "fa7ed0bf6a0d914f",
+     "n": 1,
+     "t": "`mailto:${consulta.canalOficial}?subject=${encodeURIComponent('Arrependimento — Kidmais Manager')}`"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/whatsapp/atendimento/walle/link-disponibilidade.ts",
+   "escopo": "linkDisponibilidadePublica",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "d313280f39e9ae8f",
+     "n": 1,
+     "t": "if (u.pathname !== '/' || u.search || u.hash || u.username || u.password) return { ok: false, motivo: 'ORIGEM_NAO_SEGURA"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-8: código público da empresa, derivado do nome livre ou informado. Não prova ser marca, nem exclui nome de pessoa",
+   "arq": "lib/fechamentos/rota-publica.ts",
+   "escopo": "apiPublica",
+   "op": "ESCRITA",
+   "chave": "empresa",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "23ee57b18070c200",
+     "n": 1,
+     "t": "`${caminho}${caminho.includes(\"?\") ? \"&\" : \"?\"}empresa=${encodeURIComponent(empresa)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/fechamentos/rota-publica.ts",
+   "escopo": "enderecoPublicoAbsoluto",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "3fa339431be675c1",
+     "n": 1,
+     "t": "if (u.pathname !== \"/\" || u.search || u.hash || u.username || u.password) return null;"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "components/admin/FechamentoAdminWizard.tsx",
+   "escopo": "FechamentoAdminWizard",
+   "op": "ESCRITA",
+   "chave": "pacote",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "c2f65633b1396715",
+     "n": 1,
+     "t": "`/api/admin/fechamentos/adicionais?pacote=${encodeURIComponent(form.pacote)}&data=${encodeURIComponent(form.dataFesta)}&"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Chaves escolhidas pelos dois chamadores de agendaAdmin, que entram na marca: inicio, fim, data e pacote (dívida D-QS-7)",
+   "arq": "components/admin/FechamentoAdminWizard.tsx",
+   "escopo": "FechamentoAdminWizard",
+   "op": "ESCRITA",
+   "naoResolvida": true,
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "ed9a88eca5706303",
+     "n": 1,
+     "t": "new URLSearchParams(unidadeId ? { ...parametros, unidadeId } : parametros)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Pedido opaco kmp_",
+   "arq": "components/admin/ConsentimentoAssistente.tsx",
+   "escopo": "ConsentimentoAssistente",
+   "op": "ESCRITA",
+   "chave": "pedido",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "bbcb0995eff42fb4",
+     "n": 1,
+     "t": "`/api/admin/mcp/consentimento?pedido=${encodeURIComponent(pedidoId)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Pedido opaco kmp_",
+   "arq": "app/admin/conexoes-ia/autorizar/page.tsx",
+   "escopo": "Page",
+   "op": "LEITURA",
+   "chave": "pedido",
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "bb41ae77d0d4ac33",
+     "n": 1,
+     "t": "const p = (await searchParams).pedido;"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e preserva a query preexistente. Não saneia",
+   "arq": "components/admin/modelo-contrato/protegerSaida.ts",
+   "escopo": "deveConfirmarSaida",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "a6f974e64a2d1f6a",
+     "n": 1,
+     "t": "if (url.hash && url.pathname === local.pathname && url.search === local.search) return null;"
+    },
+    {
+     "a": "a410621890d928fe",
+     "n": 1,
+     "t": "return `${url.pathname}${url.search}${url.hash}`;"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "components/admin/ImportarDocumentos.tsx",
+   "escopo": "ImportarDocumentos",
+   "op": "ESCRITA",
+   "chave": "documento",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "c139f415a36682a3",
+     "n": 1,
+     "t": "`/admin/configuracoes/importar-documentos?documento=${aba.documento}`"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "app/admin/configuracoes/importar-documentos/page.tsx",
+   "escopo": "Page",
+   "op": "LEITURA",
+   "chave": "documento",
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "d590ce0018280384",
+     "n": 1,
+     "t": "const { documento } = await searchParams;"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "app/admin/configuracoes/importar-tabela/page.tsx",
+   "escopo": "Page",
+   "op": "ESCRITA",
+   "chave": "documento",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "be3222eb416d1cc0",
+     "n": 1,
+     "t": "'/admin/configuracoes/importar-documentos?documento=tabela'"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "app/admin/configuracoes/modelo-contrato/page.tsx",
+   "escopo": "Page",
+   "op": "ESCRITA",
+   "chave": "documento",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "02f8bcd9c3fd3bf1",
+     "n": 1,
+     "t": "'/admin/configuracoes/importar-documentos?documento=contrato'"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "components/admin/PacotesAdmin.tsx",
+   "escopo": "PacotesAdmin",
+   "op": "ESCRITA",
+   "chave": "documento",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "5c7c386f8a629589",
+     "n": 2,
+     "t": "\"/admin/configuracoes/importar-documentos?documento=tabela\""
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: legenda em query de POST",
+   "arq": "components/admin/SalaoApresentacao.tsx",
+   "escopo": "enviarFoto",
+   "op": "ESCRITA",
+   "chave": "versao",
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "1e61848ac1800e4a",
+     "n": 1,
+     "t": "new URLSearchParams({ versao: String(dados.apresentacao.conteudoVersao), legenda: legendaNova })"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: legenda em query de POST",
+   "arq": "components/admin/SalaoApresentacao.tsx",
+   "escopo": "enviarFoto",
+   "op": "ESCRITA",
+   "chave": "legenda",
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "eabcf1db817ee187",
+     "n": 1,
+     "t": "new URLSearchParams({ versao: String(dados.apresentacao.conteudoVersao), legenda: legendaNova })"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Retorno interno com ids de contrato e versão",
+   "arq": "lib/festas/apresentacao.ts",
+   "escopo": "linksContratoDaFesta",
+   "op": "ESCRITA",
+   "chave": "returnTo",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "3324074a5f265dc8",
+     "n": 1,
+     "t": "params.set('returnTo', retorno)"
+    }
+   ]
+  },
+  {
+   "tipo": "ID_POR_LOCAL",
+   "motivo": "Prévia: pacote é o UUID do pacote da versão, validado por z.uuid no servidor",
+   "arq": "components/admin/EdicaoFesta.tsx",
+   "escopo": "EdicaoFesta",
+   "op": "ESCRITA",
+   "chave": "pacote",
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "92082af3af04c470",
+     "n": 1,
+     "t": "new URLSearchParams({ data: form.dataEvento, periodo: form.configuracaoAgendaId, pacote: form.pacoteId, convidados: Stri"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: adicionais com código derivado do nome livre, na prévia",
+   "arq": "components/admin/EdicaoFesta.tsx",
+   "escopo": "EdicaoFesta",
+   "op": "ESCRITA",
+   "chave": "adicionais",
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "f594c431bbc8447a",
+     "n": 1,
+     "t": "new URLSearchParams({ data: form.dataEvento, periodo: form.configuracaoAgendaId, pacote: form.pacoteId, convidados: Stri"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/contrato-url.ts",
+   "escopo": "urlDaSelecao",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "27827fd7ba416ee1",
+     "n": 1,
+     "t": "const params = new URLSearchParams(atual.toString());"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/contrato-url.ts",
+   "escopo": "listaDaUrl",
+   "op": "LEITURA",
+   "chave": "busca",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "14d5fe342643742f",
+     "n": 1,
+     "t": "params.get('busca')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/contrato-url.ts",
+   "escopo": "urlDaLista",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "b2f6c3a86b748b9e",
+     "n": 1,
+     "t": "const params = new URLSearchParams(atual.toString());"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/contrato-url.ts",
+   "escopo": "urlDaLista",
+   "op": "ESCRITA",
+   "chave": "busca",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "5e72d66f059de3b8",
+     "n": 1,
+     "t": "params.set('busca', busca)"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Discriminador literal da tela, sem valor livre",
+   "arq": "components/admin/ListaContratos.tsx",
+   "escopo": "ListaContratos",
+   "op": "ESCRITA",
+   "chave": "acao",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "4e6df70026b8f820",
+     "n": 1,
+     "t": "\"/clientes?acao=fechamento\""
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Enum tabela|contrato da tela de importação, não documento de pessoa",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "avisoFonteDocumento",
+   "op": "ESCRITA",
+   "chave": "documento",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "e939b13798d22c9d",
+     "n": 1,
+     "t": "\"/admin/configuracoes/importar-documentos?documento=contrato\""
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Validado por retornoFestaSeguro",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "atualizar",
+   "op": "LEITURA",
+   "chave": "returnTo",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "d7a0bfe47f67ce1c",
+     "n": 1,
+     "t": "new URLSearchParams(window.location.search).get('returnTo')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "ContratoAdmin",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "e850fc77fdffed6a",
+     "n": 1,
+     "t": "const params = useSearchParams(), pathname = usePathname(), router = useRouter();"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "fecharMenu",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "bae73b50da2cca7c",
+     "n": 1,
+     "t": "window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "abrirVersao",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "a49e99d686a2b3b0",
+     "n": 1,
+     "t": "const q = new URLSearchParams(params.toString());"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: página de contratos, frente P2-R5-01; sai na composição",
+   "arq": "components/admin/ContratoAdmin.tsx",
+   "escopo": "fecharConsulta",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "bfd13cadba5d9406",
+     "n": 1,
+     "t": "const q = new URLSearchParams(params.toString());"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: compartilhar convite pelo WhatsApp",
+   "arq": "components/convites/ConviteEditor.tsx",
+   "escopo": "ConviteEditor",
+   "op": "ESCRITA",
+   "chave": "text",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "94243dad7b515ed7",
+     "n": 1,
+     "t": "`https://wa.me/?text=${encodeURIComponent(`Você está convidado! ${url}`)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Campos fechados de CAMPOS_UTM e kc",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "valores",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "getAll",
+   "marcas": [
+    {
+     "a": "9709b25458678eaf",
+     "n": 1,
+     "t": "return parametros.getAll(chave);"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Repassa parâmetros à leitura privada, que recebe só CAMPOS_UTM e kc",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "capturarCampanha",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "3300e4bac4f2e0c7",
+     "n": 1,
+     "t": "const lista = valores(parametros, campo);"
+    },
+    {
+     "a": "428b3267edb3b5b1",
+     "n": 1,
+     "t": "const kcs = valores(parametros, \"kc\");"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha e UTM",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "destinoComUtm",
+   "op": "ESCRITA",
+   "chave": "utm_source",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "ed41fa420214027d",
+     "n": 1,
+     "t": "url.searchParams.set(\"utm_source\", campanha.utmSource)"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha e UTM",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "destinoComUtm",
+   "op": "ESCRITA",
+   "chave": "utm_medium",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "7ca941520bed0067",
+     "n": 1,
+     "t": "url.searchParams.set(\"utm_medium\", campanha.utmMedium)"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha e UTM",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "destinoComUtm",
+   "op": "ESCRITA",
+   "chave": "utm_campaign",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "295ed88892aca27a",
+     "n": 1,
+     "t": "url.searchParams.set(\"utm_campaign\", campanha.codigo)"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha e UTM",
+   "arq": "lib/marketing/utm.ts",
+   "escopo": "destinoComUtm",
+   "op": "ESCRITA",
+   "chave": "kc",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "6f37906506afd68a",
+     "n": 1,
+     "t": "url.searchParams.set(\"kc\", campanha.codigo)"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Destino validado por destinoAposLogin",
+   "arq": "app/admin/login/page.tsx",
+   "escopo": "destinoSeguro",
+   "op": "LEITURA",
+   "chave": "voltar",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "f2883d224f6ade7e",
+     "n": 1,
+     "t": "new URLSearchParams(window.location.search).get('voltar')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha",
+   "arq": "components/marketing/site/SitePublicoPagina.tsx",
+   "escopo": "SitePublicoPagina",
+   "op": "ESCRITA",
+   "chave": "kc",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "59c80515f90ff73e",
+     "n": 1,
+     "t": "captura.kc ? `?kc=${encodeURIComponent(captura.kc)}` : ''"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "paginaDe",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "18f217b62876ec3a",
+     "n": 1,
+     "t": "const u = new URL(url ?? window.location.href, window.location.href);"
+    },
+    {
+     "a": "a070f2fd649feb63",
+     "n": 1,
+     "t": "const u = new URL(url ?? window.location.href, window.location.href);"
+    },
+    {
+     "a": "f29ac917484df2e4",
+     "n": 1,
+     "t": "return `${u.pathname}${u.search}`;"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "registrarEstado",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "1d7fdfdce8009bdc",
+     "n": 1,
+     "t": "g.estados.set(i, { estado: window.history.state, url: window.location.href });"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "posicaoAtual",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "1c08db5325796b2c",
+     "n": 1,
+     "t": "const url = window.location.href, pagina = paginaDe(url);"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "instalarIndiceDoHistorico",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "0f34413e2763b80b",
+     "n": 2,
+     "t": "g.paginas.set(g.indiceAtual, paginaDe(window.location.href));"
+    },
+    {
+     "a": "e47013f629082699",
+     "n": 1,
+     "t": "g.inicial = { indice: g.indiceAtual, pagina: paginaDe(window.location.href), url: window.location.href };"
+    },
+    {
+     "a": "b796dcac936a10c3",
+     "n": 1,
+     "t": "g.inicial = { indice: g.indiceAtual, pagina: paginaDe(window.location.href), url: window.location.href };"
+    },
+    {
+     "a": "2aa88330802e3784",
+     "n": 1,
+     "t": "g.atual = { idx: indiceDe(window.history.state), url: window.location.href, pagina: paginaDe(window.location.href), anco"
+    },
+    {
+     "a": "b153566f891d70f1",
+     "n": 1,
+     "t": "g.atual = { idx: indiceDe(window.history.state), url: window.location.href, pagina: paginaDe(window.location.href), anco"
+    },
+    {
+     "a": "678e3c408729e0b1",
+     "n": 1,
+     "t": "g.paginas.set(indice, paginaDe(window.location.href));"
+    },
+    {
+     "a": "b902dc8e683708c1",
+     "n": 1,
+     "t": "g.inicial = { indice: g.inicial!.indice, pagina: paginaDe(window.location.href), url: window.location.href };"
+    },
+    {
+     "a": "a40adbc9a1fbf87e",
+     "n": 1,
+     "t": "g.inicial = { indice: g.inicial!.indice, pagina: paginaDe(window.location.href), url: window.location.href };"
+    },
+    {
+     "a": "b0685e09c6a8257a",
+     "n": 1,
+     "t": "definirAtual(g, { ...g.atual, idx: i2, ancora: i2 ?? g.atual.ancora, url: window.location.href, pagina: paginaDe(window."
+    },
+    {
+     "a": "4a81e58a7ce7b9f2",
+     "n": 1,
+     "t": "definirAtual(g, { ...g.atual, idx: i2, ancora: i2 ?? g.atual.ancora, url: window.location.href, pagina: paginaDe(window."
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "naInicial",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "52872c9e01fc2332",
+     "n": 1,
+     "t": "function naInicial(g: Guardiao, url = window.location.href) { return !!g.inicial && window.history.state === null && url"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "assentarPedido",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "3585ae1a031f294e",
+     "n": 1,
+     "t": "alvo.aoTentarSair({ tipo: 'aqui', url: window.location.href });"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "instalarGuardiaoDeHistorico",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "f88b2ccc4b29c0fd",
+     "n": 1,
+     "t": "g.paginas.set(idx, paginaDe(window.location.href));"
+    },
+    {
+     "a": "2e5e4287214f587d",
+     "n": 1,
+     "t": "const f = { url: window.location.href, anterior: (ant.idx !== null ? { idx: ant.idx } : { url: ant.url }) as Anterior, a"
+    },
+    {
+     "a": "ff3a691b8cd61273",
+     "n": 1,
+     "t": "if (idx === a.indice || (paginaDe(window.location.href) === a.pagina && !a.temPedido())) { e.stopImmediatePropagation();"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "continuarEditando",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "2e17c9552faff2ab",
+     "n": 1,
+     "t": "g.empilharProprio({}, '', new URL(t.a.pagina, window.location.href).href);"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "protegerHistorico",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "59244bccc5a72b3d",
+     "n": 1,
+     "t": "const pagina = paginaDe(window.location.href);"
+    }
+   ]
+  },
+  {
+   "tipo": "COMPARACAO",
+   "motivo": "Guarda de saída: compara e restaura a URL do histórico. Preserva query preexistente, não saneia",
+   "arq": "components/admin/marketing/protecao-saida.ts",
+   "escopo": "aoClicar",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "44a7e1a335e4f8a1",
+     "n": 1,
+     "t": "const destino = new URL(a.href, window.location.href);"
+    },
+    {
+     "a": "c14fc09f666de5ad",
+     "n": 2,
+     "t": "if (destino.pathname === window.location.pathname && destino.search === window.location.search) return;"
+    },
+    {
+     "a": "11458d35e2c86791",
+     "n": 1,
+     "t": "setPendente({ tipo: 'link', href: `${destino.pathname}${destino.search}${destino.hash}` });"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/contratos/acesso-publico/liberacao.ts",
+   "escopo": "linkAcesso",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "c530867c3e6e9272",
+     "n": 1,
+     "t": "if (origem.protocol !== \"https:\" || origem.pathname !== \"/\" || origem.search || origem.hash) throw new Error(\"Origem púb"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/whatsapp/atendimento/prontas-link.ts",
+   "escopo": "origemHttps",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "ca8ba245686aecb1",
+     "n": 1,
+     "t": "return u.protocol === 'https:' && u.pathname === '/' && !u.search && !u.hash;"
+    }
+   ]
+  },
+  {
+   "tipo": "NAO_URL",
+   "motivo": "SQL: \"chave=\" depois de interpolação, não é URL",
+   "arq": "lib/whatsapp/atendimento/prontas-servico.ts",
+   "escopo": "arquivarPronta",
+   "op": "ESCRITA",
+   "chave": "atualizada_por",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "2340ffaad02f27e2",
+     "n": 1,
+     "t": "`UPDATE whatsapp_atendimento_mensagens_prontas SET ativa=false,atalho=NULL,${(await tem082(tx)) ? \"estado='ARQUIVADA',\" "
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "Detecta presença para responder 410; não lê valor",
+   "arq": "app/api/admin/atendimento/privacidade/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "contato",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "02c194ec7e0dd964",
+     "n": 1,
+     "t": "request.nextUrl.searchParams.has('contato')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/whatsapp/atendimento/transporte.ts",
+   "escopo": "enviarMensagem",
+   "op": "ESCRITA",
+   "chave": "channel",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "469be1095af117fb",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': 'KidmaisManager', message: JSON.stringify(me"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/whatsapp/atendimento/transporte.ts",
+   "escopo": "enviarMensagem",
+   "op": "ESCRITA",
+   "chave": "source",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "7a0c3eac9618ddbf",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': 'KidmaisManager', message: JSON.stringify(me"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/whatsapp/atendimento/transporte.ts",
+   "escopo": "enviarMensagem",
+   "op": "ESCRITA",
+   "chave": "destination",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "4345cb66c54ae806",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': 'KidmaisManager', message: JSON.stringify(me"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/whatsapp/atendimento/transporte.ts",
+   "escopo": "enviarMensagem",
+   "op": "ESCRITA",
+   "chave": "src.name",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "98551e80191e77a0",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': 'KidmaisManager', message: JSON.stringify(me"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/whatsapp/atendimento/transporte.ts",
+   "escopo": "enviarMensagem",
+   "op": "ESCRITA",
+   "chave": "message",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "7d151f857952f32d",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: 'whatsapp', source, destination, 'src.name': 'KidmaisManager', message: JSON.stringify(me"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "lib/whatsapp/configuracao.ts",
+   "escopo": "configuracaoWhatsappPublica",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "89c1a63a04853c71",
+     "n": 1,
+     "t": "redirectValido = url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.search;"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Verificação de webhook da Meta",
+   "arq": "lib/integracoes/meta/webhook.ts",
+   "escopo": "verificarWebhookMeta",
+   "op": "LEITURA",
+   "chave": "hub.challenge",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "b163d634268fecfc",
+     "n": 1,
+     "t": "url.searchParams.get('hub.challenge')"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Verificação de webhook da Meta",
+   "arq": "lib/integracoes/meta/webhook.ts",
+   "escopo": "verificarWebhookMeta",
+   "op": "LEITURA",
+   "chave": "hub.mode",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "c97aa4ebb32a4c1c",
+     "n": 1,
+     "t": "url.searchParams.get('hub.mode')"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Verificação de webhook da Meta",
+   "arq": "lib/integracoes/meta/webhook.ts",
+   "escopo": "verificarWebhookMeta",
+   "op": "LEITURA",
+   "chave": "hub.verify_token",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "5d2432b6e2985b41",
+     "n": 1,
+     "t": "url.searchParams.get('hub.verify_token')"
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "Detecta presença para responder 410; não lê valor",
+   "arq": "app/api/admin/clientes/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "q",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "4e0be38043f6f7ab",
+     "n": 1,
+     "t": "searchParams.has(\"q\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: legenda em query de POST, leitura no servidor",
+   "arq": "app/api/admin/configuracoes/saloes/[id]/fotos/route.ts",
+   "escopo": "POST",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "7376e074892b9f66",
+     "n": 1,
+     "t": "const q = consulta.parse(Object.fromEntries(request.nextUrl.searchParams));"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Graph API da Meta",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "wabaPertenceAoNegocio",
+   "op": "ESCRITA",
+   "chave": "fields",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "23f2b03aa8b4d9b2",
+     "n": 1,
+     "t": "`https://graph.facebook.com/${config.graphApiVersion}/${businessId}/owned_whatsapp_business_accounts?fields=id&limit=100"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Graph API da Meta",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "lerNumerosDaWaba",
+   "op": "ESCRITA",
+   "chave": "fields",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "439c58cb499b5526",
+     "n": 1,
+     "t": "`/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,status,account_mode,is_on_biz_app&limit=100`"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Graph API da Meta",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "negocioDonoDaWaba",
+   "op": "ESCRITA",
+   "chave": "fields",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "0707701202bb6c0e",
+     "n": 1,
+     "t": "`https://graph.facebook.com/${config.graphApiVersion}/${wabaId}?fields=id,owner_business_info`"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "OAuth da Meta. Segredos em query seguem como dívida nomeada",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "trocarCodigoEValidarAtivos",
+   "op": "ESCRITA",
+   "chave": "client_id",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "6827de365c43f4c8",
+     "n": 1,
+     "t": "oauth.searchParams.set('client_id', config.appId)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "OAuth da Meta. Segredos em query seguem como dívida nomeada",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "trocarCodigoEValidarAtivos",
+   "op": "ESCRITA",
+   "chave": "client_secret",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "a2ffea95521703e9",
+     "n": 1,
+     "t": "oauth.searchParams.set('client_secret', config.appSecret)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "OAuth da Meta. Segredos em query seguem como dívida nomeada",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "trocarCodigoEValidarAtivos",
+   "op": "ESCRITA",
+   "chave": "code",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "6f84f06414298264",
+     "n": 1,
+     "t": "oauth.searchParams.set('code', input.code)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "OAuth da Meta. Segredos em query seguem como dívida nomeada",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "trocarCodigoEValidarAtivos",
+   "op": "ESCRITA",
+   "chave": "input_token",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "85c26233ab9683fe",
+     "n": 1,
+     "t": "debug.searchParams.set('input_token', accessToken)"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "OAuth da Meta. Segredos em query seguem como dívida nomeada",
+   "arq": "lib/whatsapp/meta-client.ts",
+   "escopo": "trocarCodigoEValidarAtivos",
+   "op": "ESCRITA",
+   "chave": "access_token",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "c4954ff83750a512",
+     "n": 1,
+     "t": "debug.searchParams.set('access_token', `${config.appId}|${config.appSecret}`)"
+    }
+   ]
+  },
+  {
+   "tipo": "VALIDACAO",
+   "motivo": "Só testa se há query, para recusar",
+   "arq": "app/api/admin/configuracoes/whatsapp/demo-ativos/route.ts",
+   "escopo": "POST",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "c08a30d770077a96",
+     "n": 1,
+     "t": "exigirRequisicaoSemParametros(request.nextUrl.search, await request.text());"
+    }
+   ]
+  },
+  {
+   "tipo": "ID_POR_LOCAL",
+   "motivo": "Prévia: UUID validado aqui",
+   "arq": "app/api/admin/contratos/versoes/[versaoId]/edicao/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pacote",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "e18b51092a6a8102",
+     "n": 1,
+     "t": "q.get('pacote')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: leitura da prévia de adicionais",
+   "arq": "app/api/admin/contratos/versoes/[versaoId]/edicao/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "adicionais",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "30af2172a2535b59",
+     "n": 1,
+     "t": "q.has('adicionais')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: leitura da prévia de adicionais",
+   "arq": "app/api/admin/contratos/versoes/[versaoId]/edicao/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "adicionais",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "199fe9944e18c061",
+     "n": 1,
+     "t": "q.get('adicionais')"
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "festas=true segue sendo o discriminador da recusa",
+   "arq": "app/api/admin/convites/biblioteca/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "festas",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "2a0693ba6c684ab7",
+     "n": 1,
+     "t": "r.nextUrl.searchParams.get('festas')"
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "Detecta presença para responder 410; não lê valor",
+   "arq": "app/api/admin/convites/biblioteca/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "busca",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "17ff85c3c1c92aa2",
+     "n": 1,
+     "t": "r.nextUrl.searchParams.has('busca')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-8: código público da empresa, derivado do nome livre ou informado. Não prova ser marca, nem exclui nome de pessoa",
+   "arq": "lib/comercial/cotacao-publica.ts",
+   "escopo": "codigoEmpresaDoPedido",
+   "op": "LEITURA",
+   "chave": "empresa",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "618eebe8fdd4a9db",
+     "n": 1,
+     "t": "new URL(url).searchParams.get(\"empresa\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "app/api/admin/disponibilidade/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pacote",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "b9c84113cf926f01",
+     "n": 1,
+     "t": "q.get(\"pacote\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "app/api/admin/fechamentos/adicionais/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pacote",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "9a94e18344976a78",
+     "n": 1,
+     "t": "parametros.get(\"pacote\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Repassa ao serviço OAuth, sem URL nova",
+   "arq": "lib/integracoes/oauth/rotas.ts",
+   "escopo": "atenderAutorizacao",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "8d6fc1ca057ac82d",
+     "n": 1,
+     "t": "const query = new URL(request.url).searchParams;"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Protocolo OAuth do canal MCP",
+   "arq": "lib/integracoes/oauth/rotas.ts",
+   "escopo": "atenderAutorizacao",
+   "op": "LEITURA",
+   "chave": "client_id",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "1ccf80d388b7dd69",
+     "n": 1,
+     "t": "query.get(\"client_id\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido do pedido de token OAuth",
+   "arq": "lib/integracoes/oauth/rotas.ts",
+   "escopo": "atenderToken",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "37bae978dfd03461",
+     "n": 1,
+     "t": "const form = new URLSearchParams(leitura.texto);"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido do pedido de token OAuth",
+   "arq": "lib/integracoes/oauth/rotas.ts",
+   "escopo": "atenderToken",
+   "op": "LEITURA",
+   "chave": "client_id",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "2e2bd1c862495d13",
+     "n": 1,
+     "t": "form.get(\"client_id\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CONTRATO_EXTERNO",
+   "motivo": "Pedido opaco kmp_",
+   "arq": "app/api/admin/mcp/consentimento/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pedido",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "12b0eab01128f22b",
+     "n": 1,
+     "t": "request.nextUrl.searchParams.get(\"pedido\")"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/identidade/delivery/gupshup.sender.ts",
+   "escopo": "criarGupshupSender",
+   "op": "ESCRITA",
+   "chave": "channel",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "5ecd53ab73776eaa",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: \"whatsapp\", source: validatedConfig.source, destination, \"src.name\": validatedConfig.appN"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/identidade/delivery/gupshup.sender.ts",
+   "escopo": "criarGupshupSender",
+   "op": "ESCRITA",
+   "chave": "source",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "1aad0168e23ba0b0",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: \"whatsapp\", source: validatedConfig.source, destination, \"src.name\": validatedConfig.appN"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/identidade/delivery/gupshup.sender.ts",
+   "escopo": "criarGupshupSender",
+   "op": "ESCRITA",
+   "chave": "destination",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "fc5d4924d37e4c92",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: \"whatsapp\", source: validatedConfig.source, destination, \"src.name\": validatedConfig.appN"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/identidade/delivery/gupshup.sender.ts",
+   "escopo": "criarGupshupSender",
+   "op": "ESCRITA",
+   "chave": "src.name",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "7e5c27e2e6c54f3d",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: \"whatsapp\", source: validatedConfig.source, destination, \"src.name\": validatedConfig.appN"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO",
+   "motivo": "Corpo do envio à Gupshup",
+   "arq": "lib/identidade/delivery/gupshup.sender.ts",
+   "escopo": "criarGupshupSender",
+   "op": "ESCRITA",
+   "chave": "template",
+   "metodo": "construtor",
+   "destino": "BODY",
+   "marcas": [
+    {
+     "a": "0854c874cd597317",
+     "n": 1,
+     "t": "new URLSearchParams({ channel: \"whatsapp\", source: validatedConfig.source, destination, \"src.name\": validatedConfig.appN"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: acao no formato [A-Z0-9_], sem enum",
+   "arq": "app/api/desenvolvedor/auditoria/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "acao",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "745ea4e7425e4b87",
+     "n": 1,
+     "t": "p.get('acao')"
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "Detecta presença para responder 410; não lê valor",
+   "arq": "app/api/desenvolvedor/empresas/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "busca",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "29b4e99d32c032ce",
+     "n": 1,
+     "t": "p.has('busca')"
+    }
+   ]
+  },
+  {
+   "tipo": "RECUSA_LEGADA",
+   "motivo": "Detecta presença para responder 410; não lê valor",
+   "arq": "app/api/desenvolvedor/interessadas/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "busca",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "29b4e99d32c032ce",
+     "n": 1,
+     "t": "p.has('busca')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-8: código público da empresa, derivado do nome livre ou informado. Não prova ser marca, nem exclui nome de pessoa",
+   "arq": "lib/http/limite-publico.ts",
+   "escopo": "limitarPublico",
+   "op": "LEITURA",
+   "chave": "empresa",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "ebb5a90bc8d57cd6",
+     "n": 1,
+     "t": "url?.searchParams.get(\"empresa\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "app/api/fechamentos/adicionais/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pacote",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "9a94e18344976a78",
+     "n": 1,
+     "t": "parametros.get(\"pacote\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "app/api/fechamentos/catalogo/route.ts",
+   "escopo": "GET",
+   "op": "LEITURA",
+   "chave": "pacote",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "d424961ec2aa6259",
+     "n": 1,
+     "t": "request.nextUrl.searchParams.get(\"pacote\")"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-8: código público da empresa, derivado do nome livre ou informado. Não prova ser marca, nem exclui nome de pessoa",
+   "arq": "app/api/fechamentos/tabela-pacotes/route.ts",
+   "escopo": "deOutraEmpresa",
+   "op": "LEITURA",
+   "chave": "empresa",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "79bdfb57fcf63035",
+     "n": 1,
+     "t": "new URL(url).searchParams.has('empresa')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "002a1b35263b868b",
+     "n": 1,
+     "t": "const form = new URLSearchParams(text);"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, chaves do próprio corpo",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "getAll",
+   "marcas": [
+    {
+     "a": "3df710e438eb5192",
+     "n": 1,
+     "t": "if (form.getAll(key).length !== 1) throw new Error('Ambiguous form');"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "message",
+   "metodo": "has",
+   "marcas": [
+    {
+     "a": "d38889b3545c2282",
+     "n": 1,
+     "t": "form.has('message')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "message",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "e53aa20271559a7d",
+     "n": 1,
+     "t": "form.get('message')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "app",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "7e2ea1858fe95253",
+     "n": 1,
+     "t": "form.get('app')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "timestamp",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "9f063d0a4fb2412e",
+     "n": 2,
+     "t": "form.get('timestamp')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "version",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "d012c62aa24024d4",
+     "n": 1,
+     "t": "form.get('version')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "type",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "e1b8851c9183ca73",
+     "n": 1,
+     "t": "form.get('type')"
+    }
+   ]
+  },
+  {
+   "tipo": "CORPO_RECEBIDO",
+   "motivo": "Corpo recebido da Gupshup, não é URL",
+   "arq": "lib/integracoes/gupshup/parser.ts",
+   "escopo": "decodeGupshupBody",
+   "op": "LEITURA",
+   "chave": "payload",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "2df2ffe4b0f9ee9a",
+     "n": 1,
+     "t": "form.get('payload')"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Código literal do pacote da consulta de pizza",
+   "arq": "components/fechamento/AdicionaisPizzaConsulta.tsx",
+   "escopo": "AdicionaisPizzaConsulta",
+   "op": "ESCRITA",
+   "chave": "pacote",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "e5d602e02245a541",
+     "n": 1,
+     "t": "`/api/fechamentos/adicionais?pacote=pizza_party_scienza&data=${encodeURIComponent(data)}&convidados=${convidados}`"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Entrega a query só à leitura do motivo, que devolve texto fixo",
+   "arq": "components/saloes/saloes-tela.ts",
+   "escopo": "textoAvisoSalao",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "motivoDaRecusa",
+     "arq": "components/saloes/saloes-tela.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "f14cf658bd9dfbab",
+     "n": 1,
+     "t": "const motivo = motivoDaRecusa(params);"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Passa a query só ao construtor fechado, com o destino enviado por sobreposição",
+   "arq": "components/fechamento/salao-preferido.ts",
+   "escopo": "destinoDaRecusaDoSalao",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "parametrosDaVoltaAosSaloes",
+     "arq": "components/fechamento/salao-preferido.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "4ecb703c2ad9e82e",
+     "n": 1,
+     "t": "const p = parametrosDaVoltaAosSaloes(atuais, { data: enviado.data, configuracaoId: enviado.configuracaoId, ajuste: envia"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: código de pacote pode ser informado na criação e passa em [A-Z][A-Z0-9_]+, inclusive nome",
+   "arq": "components/fechamento/FechamentoWizard.tsx",
+   "escopo": "FechamentoWizard",
+   "op": "ESCRITA",
+   "chave": "pacote",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "640444446f5d1de0",
+     "n": 1,
+     "t": "`/api/fechamentos/catalogo?pacote=${encodeURIComponent(codigo)}`"
+    },
+    {
+     "a": "d5a88c318172dbf4",
+     "n": 1,
+     "t": "`/api/fechamentos/adicionais?pacote=${encodeURIComponent(form.pacote)}&data=${encodeURIComponent(form.dataFesta)}&convid"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Passa a query só ao construtor fechado",
+   "arq": "components/fechamento/FechamentoWizard.tsx",
+   "escopo": "FechamentoWizard",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "parametrosDaVoltaAosSaloes",
+     "arq": "components/fechamento/salao-preferido.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "97bd1ef14f9042f3",
+     "n": 1,
+     "t": "const params = new URLSearchParams(window.location.search);"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Passa a query só ao construtor fechado",
+   "arq": "components/fechamento/FechamentoWizard.tsx",
+   "escopo": "linkTrocarSalao",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "parametrosDaVoltaAosSaloes",
+     "arq": "components/fechamento/salao-preferido.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "352d58e5b47139ed",
+     "n": 1,
+     "t": "const p = parametrosDaVoltaAosSaloes(new URLSearchParams(window.location.search), { convidados: String(convidados) });"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Passa a query só ao destino da recusa, que usa o construtor fechado",
+   "arq": "components/fechamento/FechamentoWizard.tsx",
+   "escopo": "finalizar",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "destinoDaRecusaDoSalao",
+     "arq": "components/fechamento/salao-preferido.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "617d62b39c993d21",
+     "n": 1,
+     "t": "const volta = destinoDaRecusaDoSalao(empresa, new URLSearchParams(window.location.search), enviado, falha);"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_ESTADO",
+   "motivo": "Lê a query por helpers e guarda em estado, sem reescrever URL; lista fechada conferida por leitura",
+   "arq": "components/saloes/ConhecaSaloes.tsx",
+   "escopo": "ConhecaSaloes",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "08262bef5ac16709",
+     "n": 1,
+     "t": "const motivoSemEtapa = semEtapa && params ? motivoDaRecusa(params) : null;"
+    },
+    {
+     "a": "da6adea8efedc8c9",
+     "n": 1,
+     "t": "const motivoSemEtapa = semEtapa && params ? motivoDaRecusa(params) : null;"
+    },
+    {
+     "a": "e3d61c0a1ff99c9a",
+     "n": 1,
+     "t": "const atuais = new URLSearchParams(window.location.search);"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Laço de cinco chaves literais operacionais, para a API de salões",
+   "arq": "components/saloes/ConhecaSaloes.tsx",
+   "escopo": "ConhecaSaloes",
+   "op": "ESCRITA",
+   "naoResolvida": true,
+   "metodo": "construtor",
+   "marcas": [
+    {
+     "a": "afbb4cbe7dda36c0",
+     "n": 1,
+     "t": "new URLSearchParams(Object.fromEntries([\"data\", \"configuracaoId\", \"inicio\", \"fim\", \"convidados\"].map((k) => [k, atuais.g"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Mesmo laço de chaves literais",
+   "arq": "components/saloes/ConhecaSaloes.tsx",
+   "escopo": "ConhecaSaloes",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "08c6525868cf4424",
+     "n": 1,
+     "t": "const consulta = new URLSearchParams(Object.fromEntries([\"data\", \"configuracaoId\", \"inicio\", \"fim\", \"convidados\"].map((k"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Discriminador literal da tela, sem valor livre",
+   "arq": "components/clientes/ClientesPage.tsx",
+   "escopo": "ClientesPage",
+   "op": "ESCRITA",
+   "chave": "acao",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "97530cb83b1441ee",
+     "n": 1,
+     "t": "selecionarParaFechamento ? \"/clientes\" : \"/clientes?acao=fechamento\""
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Discriminador literal da tela, sem valor livre",
+   "arq": "app/clientes/page.tsx",
+   "escopo": "Page",
+   "op": "LEITURA",
+   "chave": "acao",
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "6daf05e836f84524",
+     "n": 1,
+     "t": "const { acao } = await searchParams;"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: mapa do convite",
+   "arq": "components/convites/ConvitePublico.tsx",
+   "escopo": "ConvitePublico",
+   "op": "ESCRITA",
+   "chave": "api",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "1039cc951f1fafab",
+     "n": 1,
+     "t": "`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${localDoConvite(conteudo)} ${enderecoDoConvite(c"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: mapa do convite",
+   "arq": "components/convites/ConvitePublico.tsx",
+   "escopo": "ConvitePublico",
+   "op": "ESCRITA",
+   "chave": "query",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "c2a8c369bc9c3d92",
+     "n": 1,
+     "t": "`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${localDoConvite(conteudo)} ${enderecoDoConvite(c"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Só caminho, sem query",
+   "arq": "components/desenvolvedor/cliente.ts",
+   "escopo": "resultado",
+   "op": "ESCRITA",
+   "chave": "voltar",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "38f8686b0e15866c",
+     "n": 1,
+     "t": "`/admin/login?voltar=${encodeURIComponent(window.location.pathname)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: acao livre vinda da query e reemitida",
+   "arq": "components/desenvolvedor/Atividade.tsx",
+   "escopo": "Atividade",
+   "op": "LEITURA",
+   "chave": "acao",
+   "metodo": "get",
+   "marcas": [
+    {
+     "a": "ecfbb8b0e22024a6",
+     "n": 1,
+     "t": "params.get('acao')"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-7: acao livre vinda da query e reemitida",
+   "arq": "components/desenvolvedor/Atividade.tsx",
+   "escopo": "Atividade",
+   "op": "ESCRITA",
+   "chave": "acao",
+   "metodo": "set",
+   "marcas": [
+    {
+     "a": "7640c663b83de940",
+     "n": 1,
+     "t": "q.set('acao', acao)"
+    }
+   ]
+  },
+  {
+   "tipo": "RETORNO",
+   "motivo": "Só caminho, sem query",
+   "arq": "lib/desenvolvedor/pagina.ts",
+   "escopo": "exigirDesenvolvedorNaPagina",
+   "op": "ESCRITA",
+   "chave": "voltar",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "658a25a8e3070a54",
+     "n": 1,
+     "t": "`/admin/login?voltar=${encodeURIComponent(caminho)}`"
+    }
+   ]
+  },
+  {
+   "tipo": "ENUM_PONTUAL",
+   "motivo": "Discriminador literal da tela, sem valor livre",
+   "arq": "app/fechamento/page.tsx",
+   "escopo": "FechamentoPage",
+   "op": "ESCRITA",
+   "chave": "acao",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "eeb77f15b0f4a26d",
+     "n": 1,
+     "t": "\"/clientes?acao=fechamento\""
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: campanha",
+   "arq": "lib/marketing/site/rotas-publicas.ts",
+   "escopo": "respostaCliqueCampanha",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "90eea7e227e34f66",
+     "n": 1,
+     "t": "return redirecionar(`${destino.pathname}${destino.search}`);"
+    }
+   ]
+  },
+  {
+   "tipo": "LEITURA_POR_HELPER",
+   "motivo": "Entrega a query só à captura de campanha, que lê chaves fechadas",
+   "arq": "lib/marketing/site/rotas-publicas.ts",
+   "escopo": "respostaWhatsapp",
+   "op": "COPIA",
+   "helpers": [
+    {
+     "nome": "capturarCampanha",
+     "arq": "lib/marketing/utm.ts"
+    }
+   ],
+   "marcas": [
+    {
+     "a": "f0c4c145a7d30464",
+     "n": 1,
+     "t": "const captura = capturarCampanha(request.nextUrl.searchParams);"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida D-QS-6: saída pública ao WhatsApp",
+   "arq": "lib/marketing/site/rotas-publicas.ts",
+   "escopo": "respostaWhatsapp",
+   "op": "ESCRITA",
+   "chave": "text",
+   "metodo": "texto",
+   "marcas": [
+    {
+     "a": "7896d1270d0a4fd3",
+     "n": 1,
+     "t": "`${contato.whatsapp.url}?text=${texto}`"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Entrega searchParams à captura de campanha, que lê chaves fechadas",
+   "arq": "app/s/[slug]/page.tsx",
+   "escopo": "Page",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "a2b7bbb454de21df",
+     "n": 1,
+     "t": "{await searchParams}"
+    }
+   ]
+  },
+  {
+   "tipo": "CHAVE_CALCULADA",
+   "motivo": "Entrega searchParams à captura de campanha, que lê chaves fechadas",
+   "arq": "app/sd/[host]/page.tsx",
+   "escopo": "Page",
+   "op": "LEITURA",
+   "naoResolvida": true,
+   "metodo": "pagina",
+   "marcas": [
+    {
+     "a": "a2b7bbb454de21df",
+     "n": 1,
+     "t": "{await searchParams}"
+    }
+   ]
+  },
+  {
+   "tipo": "DIVIDA",
+   "motivo": "Dívida: reescrita de domínio, GLOBAL no B-23",
+   "arq": "proxy.ts",
+   "escopo": "proxy",
+   "op": "COPIA",
+   "marcas": [
+    {
+     "a": "5611ab82fa2445d3",
+     "n": 1,
+     "t": "const destino = new URL(`${rota.destino}${request.nextUrl.search}`, request.url);"
+    }
+   ]
+  }
+ ]
+}

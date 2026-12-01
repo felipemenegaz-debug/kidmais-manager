@@ -61,9 +61,9 @@ export default function ClienteProfile({ clienteId }: { clienteId: string }) {
 
   function changeTab(nextTab: Tab) {
     setTab(nextTab);
-    const params = new URLSearchParams(searchParams.toString());
-    if (nextTab === "resumo") params.delete("tab");
-    else params.set("tab", nextTab);
+    // Só a aba, valor da união fechada: o resto de uma query antiga não passa adiante.
+    const params = new URLSearchParams();
+    if (nextTab !== "resumo") params.set("tab", nextTab);
     const query = params.toString();
     router.replace(`/clientes/${clienteId}${query ? `?${query}` : ""}`, { scroll: false });
   }

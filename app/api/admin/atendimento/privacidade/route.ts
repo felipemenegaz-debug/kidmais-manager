@@ -1,8 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
-import { isClienteServiceError } from '@/lib/clientes/services/errors';
-import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
+import { recusaGetAntigo } from '@/lib/http/consulta';
+import { erroPrivacidade as erro, respostaPrivacidade as resposta } from '@/lib/whatsapp/atendimento/privacidade-http';
 import {
   configurarRetencao, definirExpiracaoArquivo, excluirConversaAPedido, reativarArquivo, revogarArquivo, situacaoPrivacidade, trocarLinkArquivo,
 } from '@/lib/whatsapp/atendimento/privacidade';
@@ -23,17 +23,13 @@ const acao = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('expiracao'), arquivoId: z.uuid(), expiraEm: z.union([z.literal('agora'), data]) }).strict(),
   z.object({ acao: z.literal('reativar'), arquivoId: z.uuid(), expiraEm: data.nullable() }).strict(),
 ]);
-const resposta = (corpo: unknown, status = 200) => NextResponse.json(corpo, { status, headers: { 'Cache-Control': 'no-store' } });
-function erro(e: unknown) {
-  if (isClienteServiceError(e)) return resposta({ ok: false, erro: e.message, codigo: e.code }, e.httpStatus);
-  // Sem vínculo comprovado com a empresa ativa: acesso negado (nunca 503).
-  if ((e as { code?: unknown })?.code === 'TENANT_NAO_COMPROVADO') return resposta({ ok: false, erro: 'Seu acesso não inclui esta empresa.', codigo: 'ATENDIMENTO_SEM_ACESSO' }, 403);
-  const r = respostaDeErroAtendimento(e);
-  return resposta(r.corpo, r.status);
-}
 export async function GET(request: NextRequest) {
-  // M4: ?contato=<número completo> busca a conversa do titular (exata), além das 200 mais recentes.
-  try { const sessao = await exigirApiAdminCrmDisponivel(request); return resposta({ ok: true, data: await situacaoPrivacidade(sessao, { contato: request.nextUrl.searchParams.get('contato') }) }); }
+  // Só as 200 mais recentes. A busca do titular agora é POST .../privacidade/consulta, com o número no corpo; aba antiga recebe 410.
+  try {
+    const sessao = await exigirApiAdminCrmDisponivel(request);
+    if (request.nextUrl.searchParams.has('contato')) throw recusaGetAntigo();
+    return resposta({ ok: true, data: await situacaoPrivacidade(sessao) });
+  }
   catch (e) { return erro(e); }
 }
 export async function POST(request: NextRequest) {

@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
 import {
-  buscarClientesCrm,
   cadastrarClienteInterno,
   listarClientesCrm,
 } from "@/lib/clientes/services";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { recusaGetAntigo } from "@/lib/http/consulta";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { clienteCadastroSchema } from "./schemas";
@@ -15,15 +15,14 @@ export async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const { searchParams } = new URL(request.url);
-    const q = searchParams.get("q")?.trim() ?? "";
+    // Aba antiga: a busca agora é POST /api/admin/clientes/consulta, com o termo no corpo.
+    if (searchParams.has("q")) throw recusaGetAntigo();
     const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 50) || 50, 1), 200);
     const offset = Math.max(Number(searchParams.get("offset") ?? 0) || 0, 0);
     const incluirInativos = searchParams.get("incluirInativos") === "true";
 
     const data = await withTenantTransaction(sessao, searchParams.get("empresaId"), (tx, tenant) =>
-      q
-        ? buscarClientesCrm(q, tenant.empresaComprovada, limit, incluirInativos, tx)
-        : listarClientesCrm(tenant.empresaComprovada, { limit, offset, status: incluirInativos ? "CANONICOS" : "ATIVO" }, tx),
+      listarClientesCrm(tenant.empresaComprovada, { limit, offset, status: incluirInativos ? "CANONICOS" : "ATIVO" }, tx),
     );
 
     return jsonNoStore({ ok: true, data });

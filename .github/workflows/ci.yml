@@ -41,6 +41,10 @@ jobs:
       - name: Regressão estática, lint, TypeScript e build
         run: npm run check:v1:static
 
+      # Fora do check estático de propósito: o Render não executa este Program. Só lê as fontes, sem banco e sem rede.
+      - name: Trava de termos fora da URL — política por operação e local, marcas e bateria
+        run: node --test scripts/termos-fora-da-url.test.cjs
+
       # Testes locais com ambiente sintético e mocks; não executam operação em produção.
       - name: Testes unitários dos verificadores operacionais
         run: npm run production:test

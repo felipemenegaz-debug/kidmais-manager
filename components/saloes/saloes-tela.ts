@@ -4,8 +4,52 @@
  */
 import type { SalaoPublico } from "../../lib/agenda/salao-publico.ts";
 import { ehMotivoPreferencia, TEXTO_MOTIVO_PREFERENCIA } from "../../lib/agenda/preferencia-salao-textos.ts";
+import { convidadosDaUrl } from "../disponibilidade/convidados-tela.ts";
 
 export type ListaPublica = { saloes: SalaoPublico[]; recomendado: { id: string; motivo: string } | null };
+
+/** Parâmetros que a disponibilidade passa adiante (o mesmo horário segue para o /fechamento). */
+export const PARAMETROS = ["data", "codigoPeriodo", "configuracaoId", "inicio", "fim", "ajuste", "periodo", "convidados"] as const;
+/** Tudo o que pode voltar à tela de salões. Nenhuma outra chave da URL sai daqui: um `?nome=` não é levado adiante. */
+export const PARAMETROS_DA_VOLTA = [...PARAMETROS, "origem", "salao", "aviso", "motivo"] as const;
+export type ParametroDaVolta = (typeof PARAMETROS_DA_VOLTA)[number];
+
+const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FORMATO_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const seFor = (ok: boolean, v: string) => (ok ? v : null);
+const uuid = (v: string) => seFor(FORMATO_UUID.test(v), v.toLowerCase());
+const hora = (v: string) => seFor(FORMATO_HORA.test(v), v);
+/** A regra de `dataDeCalendario` (lib/contratos/services/lista-contratos.ts, módulo de servidor). */
+function dataReal(v: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < "1000-01-01") return null;
+  const t = new Date(`${v}T12:00:00Z`);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === v ? v : null;
+}
+function ajuste(v: string) {
+  if (!/^-?\d{1,4}$/.test(v)) return null;
+  const n = Number(v);
+  return Math.abs(n) <= 1439 ? String(n === 0 ? 0 : n) : null;
+}
+const VALIDADORES: Record<ParametroDaVolta, (v: string) => string | null> = {
+  data: dataReal,
+  configuracaoId: uuid,
+  salao: uuid,
+  inicio: hora,
+  fim: hora,
+  ajuste,
+  convidados: (v) => { const n = convidadosDaUrl(v); return n === null ? null : String(n); },
+  periodo: (v) => seFor(v === "almoco" || v === "noite", v),
+  origem: (v) => seFor(v === "DISPONIBILIDADE" || v === "ATENDIMENTO_KIDMAIS", v),
+  // Nenhum gerador deriva de nome livre (configuracao-unidade.ts). Código legado fora disso sai; o fluxo segue por configuracaoId.
+  codigoPeriodo: (v) => seFor(/^(TURNO_[12]|HORARIO_[1-9]\d{0,2}|HORARIO_LIVRE)$/.test(v), v),
+  aviso: (v) => seFor(v === "salao" || v === "salao-recusado", v),
+  motivo: (v) => seFor(ehMotivoPreferencia(v), v),
+};
+
+/** Valor canônico do parâmetro, ou null fora do formato. O formato vem das fontes; um valor que não cabe nele não circula. */
+export function valorDoParametro(chave: ParametroDaVolta, valor: string | null | undefined) {
+  return valor == null ? null : VALIDADORES[chave](valor);
+}
 
 /**
  * Revisão do Astra (P2-1): a etapa some (404) depois de o cliente ter escolhido um salão (`salao`) ou de o fechamento

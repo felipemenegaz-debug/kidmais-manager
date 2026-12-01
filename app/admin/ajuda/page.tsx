@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import admin from '@/components/admin/admin.module.css';
 import workspace from '@/components/admin/workspace.module.css';
-import ajuda from '@/components/admin/ajuda/ajuda.module.css';
+import BuscaAjuda from '@/components/admin/ajuda/BuscaAjuda';
 import CodigoSuporte from '@/components/admin/ajuda/CodigoSuporte';
 import { canaisSuporte } from '@/lib/suporte/canais';
-import { artigosDaCentral, buscarNaCentral, CONSULTA_MAX, rotaDoArtigo } from '@/lib/suporte/central';
+import { artigosDaCentral, CONSULTA_MAX, rotaDoArtigo } from '@/lib/suporte/central';
+import { ROTA_AJUDA } from '@/lib/suporte/rota';
 import { carregarCorpusAprovado } from '@/lib/conhecimento/carregar';
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 
@@ -14,29 +16,24 @@ export const dynamic = 'force-dynamic';
 /**
  * Ajuda e suporte do Admin. Aberta também com o acesso comercial bloqueado e sem empresa ativa (AdminShell):
  * é a saída de quem não consegue usar o sistema. Só mostra canais configurados; nunca "a definir".
- * Central de ajuda (S3): artigos aprovados e públicos de `conhecimento/`, com busca pelo mesmo índice do MCP.
+ * Central de ajuda (S3): artigos aprovados e públicos de `conhecimento/`, com busca pelo mesmo índice do MCP. O termo
+ * fica em memória no componente e vai no corpo (POST /api/ajuda/busca).
+ *
+ * Esta página não usa nenhum parâmetro de URL. Link ou aba antiga com `?q=` volta ao endereço limpo aqui, antes de
+ * renderizar: com o redirecionamento no servidor o termo não chega ao roteador do cliente nem ao histórico, com ou sem
+ * corpus. Os valores nem são lidos. O próprio pedido de entrada é o limite de transição: o servidor já recebeu essa URL.
  */
-export default async function Ajuda({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+export default async function Ajuda({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+    if (Object.keys(await searchParams).length > 0) redirect(ROTA_AJUDA);
     const canais = canaisSuporte();
-    const bruto = (await searchParams)?.q;
-    const consulta = (typeof bruto === 'string' ? bruto : '').trim().slice(0, CONSULTA_MAX);
     const corpus = carregarCorpusAprovado();
     const hoje = hojeBrasilia();
     const artigos = artigosDaCentral(corpus, hoje);
-    const resultados = consulta ? buscarNaCentral(corpus, hoje, consulta) : [];
     return <main className={admin.page} data-ajuda>
         <h1>Ajuda e suporte</h1>
         {artigos.length > 0 && <section className={workspace.card} aria-labelledby="t-artigos" data-central>
             <h2 id="t-artigos">Como fazer</h2>
-            <form className={ajuda.busca} method="get" action="/admin/ajuda" role="search">
-                <label htmlFor="busca-ajuda">Buscar na ajuda</label>
-                <input id="busca-ajuda" name="q" type="search" defaultValue={consulta} maxLength={CONSULTA_MAX} placeholder="Ex.: enviar contrato para assinatura" />
-                <button type="submit">Buscar</button>
-            </form>
-            {consulta ? (resultados.length > 0
-                ? <ul className={ajuda.resultados} data-resultados>{resultados.map((r) => <li key={r.href}><Link href={r.href}>{r.titulo} — {r.secao}</Link><p className={workspace.muted}>{r.trecho}</p></li>)}</ul>
-                : <p data-sem-resultado>Nenhum artigo encontrado para “{consulta}”. Tente outras palavras ou fale com a equipe abaixo.</p>)
-                : <ul className={ajuda.lista} data-lista>{artigos.map((a) => <li key={a.id}><Link href={rotaDoArtigo(a.id)}>{a.titulo}</Link></li>)}</ul>}
+            <BuscaAjuda artigos={artigos.map((a) => ({ id: a.id, titulo: a.titulo, href: rotaDoArtigo(a.id) }))} limite={CONSULTA_MAX} />
         </section>}
         <section className={workspace.card} aria-labelledby="t-falar" data-canais={canais.configurado ? 'configurados' : 'ausentes'}>
             <h2 id="t-falar">Fale com a equipe Kidmais</h2>

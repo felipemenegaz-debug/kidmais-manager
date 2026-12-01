@@ -1,12 +1,12 @@
 'use client';
 import Link from 'next/link';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Regra, TipoRegra } from '@/lib/marketing/automacoes/regras';
 import type { SugestaoDatas } from '@/lib/marketing/sugestoes';
 import { LIMITE_SIMULACAO } from '@/lib/marketing/automacoes/alvos';
 import { renderizarModelo, validarModelo } from '@/lib/marketing/automacoes/modelo';
 import { EXEMPLO_FICTICIO, QUEM_RECEBE, ROTULO_ESTADO, ROTULO_PRAZO, horarioPermitido, motivoLegivel, oQueFaz, quandoAcontece, resumoRegra, retornoAoSalvarRegra } from '@/lib/marketing/automacoes/explicacao';
-import { adminFetch } from '@/lib/http/admin-fetch';
+import { adminFetch, consultaAdmin } from '@/lib/http/admin-fetch';
 import { clientesDaBusca, dataBr, dataHoraBr } from '@/lib/marketing/apresentacao';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { CabecalhoMarketing, EstadoCarga, enviarMarketing, useMarketing } from './comum';
@@ -242,9 +242,12 @@ function Preferencias({ pode }: { pode: boolean }) {
   const [resultados, setResultados] = useState<Array<{ id: string; nome: string }>>([]);
   const [selecionado, setSelecionado] = useState<PreferenciaUi | null>(null);
   const [erro, setErro] = useState('');
+  const ultimaBusca = useRef(0);
   async function buscar() {
     if (busca.trim().length < 2) return;
-    const corpo = await (await adminFetch(`/api/admin/clientes?q=${encodeURIComponent(busca.trim())}&limit=10`)).json().catch(() => null);
+    const pedido = ++ultimaBusca.current;
+    const corpo = await (await consultaAdmin('/api/admin/clientes/consulta', { q: busca.trim(), limit: 10 })).json().catch(() => null);
+    if (pedido !== ultimaBusca.current) return;
     setResultados(clientesDaBusca(corpo));
   }
   async function abrir(id: string) {
