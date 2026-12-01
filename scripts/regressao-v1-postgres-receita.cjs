@@ -156,6 +156,8 @@ const MODELOS = {
   // Agenda H-2 (143, LOCAL 30/11/2026): a cadeia até a 136 (sem 137–142, que não estão no inventário) e a mesma com a 143.
   "136": { banco: "kidmais_v1_modelo_136", ate: "136", sem: ["098"] },
   "143": { banco: "kidmais_v1_modelo_143", ate: "143", sem: ["098"] },
+  // Comprovante do sinal (145, LOCAL 01/12/2026): o inventário inteiro até a 145.
+  "145": { banco: "kidmais_v1_modelo_145", ate: "145", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

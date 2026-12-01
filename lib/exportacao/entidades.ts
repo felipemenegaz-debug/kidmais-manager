@@ -366,6 +366,10 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     area_familia_avisos_pagamento: 'Área da família: avisos "Já paguei" (só aviso; o pagamento real fica em recebíveis e entra no pacote).',
     festa_pendencias_familia: 'Área da família: o que a família vê de uma pendência e se marcou feito (a pendência em si entra no pacote).',
     area_familia_aviso_empresa: 'Área da família: aviso fixo da empresa mostrado às famílias; texto de comunicação, não dado da festa.',
+    // 145 (comprovante do sinal, LOCAL 01/12/2026): mesmo critério provisório da 125, a rever com o Astra. O sinal confirmado
+    // fica em pre_reserva_recebimentos, que entra no pacote; o arquivo da família é só apoio à conferência no extrato.
+    pre_reserva_comprovantes: 'Pré-reserva: comprovantes do Pix enviados pela família (arquivo bancário de terceiro); só apoio à conferência, o sinal confirmado entra no pacote.',
+    pre_reserva_comprovante_avisos: 'Pré-reserva: registro técnico dos avisos à Gestão sobre comprovantes (chegada e 12 horas); não é dado da festa.',
     // 107 (reparo da deriva da agenda): registro técnico global da migration, sem dado de empresa.
     // 110: caixa de saída simulada do e-mail (só ambiente local/teste; o texto contém o link da pesquisa).
     satisfacao_email_simulado: 'Simulação técnica local de envio de e-mail da pesquisa (contém o link); não existe envio real.',

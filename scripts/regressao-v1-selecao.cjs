@@ -331,6 +331,10 @@ const ESTADO_POSTGRES = {
   "lib/pre-reserva/agenda.postgres.test.ts": { descartavel: "130" },
   "lib/pre-reserva/devolucao.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/meu-pedido.postgres.test.ts": { descartavel: "131" },
+  // Comprovante do sinal (145, LOCAL 01/12/2026): envio, repetição, limite, corrida, Gestão e gatilhos no modelo 145.
+  "lib/pre-reserva/comprovante.postgres.test.ts": { descartavel: "145" },
+  "lib/pre-reserva/comprovante-avisos.postgres.test.ts": { descartavel: "145" },
+  "lib/pre-reserva/comprovante-concorrencia.postgres.test.ts": { descartavel: "145" },
   // Wall-e 1a (132, LOCAL 23/11/2026): modelo 131 + a 132 aplicada pela própria suíte (pré, migration e pós).
   "lib/whatsapp/atendimento/walle/oportunidade.postgres.test.ts": { descartavel: "131" },
   // Homologação da origem kidmaisfestas.com → WhatsApp → painel (LOCAL 24/11/2026): modelo 131 + a 132 aplicada pela própria suíte.
