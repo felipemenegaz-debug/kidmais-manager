@@ -48,7 +48,7 @@ type Pedido = {
   condicaoPagamento: CondicaoPagamento | null;
 };
 
-async function lerPedidosDoTitular(tx: DbExecutor, sessao: SessaoMeuPedido, pedido: string | null, trava?: 'UPDATE' | 'SHARE') {
+export async function lerPedidosDoTitular(tx: DbExecutor, sessao: SessaoMeuPedido, pedido: string | null, trava?: 'UPDATE' | 'SHARE') {
   const { rows } = await tx.query<Pedido>(`SELECT f.id, f.status, f.data_evento::text AS data,
     f.horario_inicio::text AS inicio, f.horario_fim::text AS fim,
     to_char((f.data_evento + f.horario_inicio) AT TIME ZONE 'America/Sao_Paulo' AT TIME ZONE 'UTC',

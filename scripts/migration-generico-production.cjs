@@ -211,6 +211,15 @@ const MIGRATIONS = Object.freeze({
     // ALTER TABLE ADD COLUMN + dois ADD CONSTRAINT em configuracao_agenda (dono da tabela); nada criado no schema (sem tabela, função ou
     // índice), sem chave estrangeira.
     privilegios: {criaNoSchema: false, alteradas: ['configuracao_agenda'], funcoes: [], referenciadas: []}}),
+  '145': congelar({escopo: 'comprovante do sinal enviado pela família (duas tabelas novas com gatilhos de guarda; o código funciona sem elas e a função fica desligada sem PRE_RESERVA_COMPROVANTE=on); exige a 130 e a 131 e, no registro, a 136',
+    arquivos: [['precheck', 'database/checks/20261201_145_precheck.sql', '0f1f911b321ae828436859f5a1f6563227b7117c1465b3f4e6d007e600dd92e6'],
+      ['migration', 'database/migrations/20261201_145_pre_reserva_comprovantes.sql', '1ec4f16b6e5efd6f5a4a474eb88010aff129a9ec8dca48b9c6389eaa8ce1bc1d'],
+      ['postcheck', 'database/checks/20261201_145_postcheck.sql', '0d86cefcf9bdacf7eddcd11df0ebf01a37a5e3a7f5ddb0a98ee59573dc5d2d13']],
+    criados: [tabela('pre_reserva_comprovantes'), tabela('pre_reserva_comprovante_avisos'), funcao('kidmais145_comprovante_guardar()'),
+      funcao('kidmais145_aviso_guardar()'), funcao('kidmais145_recusar_truncate()')],
+    // Só CREATE TABLE (chaves para fechamentos, pre_reserva_aceites e memberships), CREATE FUNCTION e CREATE TRIGGER nas tabelas
+    // novas: não altera tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134, 135 e 138).
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['fechamentos', 'pre_reserva_aceites', 'memberships']}}),
 });
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
  * A 130, a 131, a 132, a 133, a 134, a 135, a 136 e a 143 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
@@ -425,7 +434,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '143']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '143', '145']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
