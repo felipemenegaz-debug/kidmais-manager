@@ -25,6 +25,7 @@ import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao } from './contrato-url';
 import { ETAPAS, chaveConferencia, dataPorExtenso, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta } from './contrato-tela';
 import { referenciaVigente } from '@/lib/contratos/versao-referencia';
+import { chaveDaAssinatura, type ChaveAssinatura } from '@/lib/contratos/assinatura-repeticao';
 import ContratoImportado from './ContratoImportado';
 import RegistrarPapelCliente, { LinhaPapelCliente, type RegistroPapelPainel } from './RegistrarPapelCliente';
 import OrigemHistoricaContrato from './OrigemHistoricaContrato';
@@ -136,7 +137,8 @@ export default function ContratoAdmin() {
     // Voltar/avançar do navegador (popstate) nem sempre dispara hashchange: a aba segue o hash da entrada restaurada (O-3).
     useEffect(()=>{const atualizar=()=>{setDestino(window.location.hash);setRetorno(retornoFestaSeguro(new URLSearchParams(window.location.search).get('returnTo')));};atualizar();window.addEventListener('hashchange',atualizar);window.addEventListener('popstate',atualizar);return()=>{window.removeEventListener('hashchange',atualizar);window.removeEventListener('popstate',atualizar);};},[]);
     const [cid, setCid] = useState(''), [data, setData] = useState<Painel | null>(null);
-    const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO'), [key, setKey] = useState('');
+    const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO');
+    const chaveAssinatura = useRef<ChaveAssinatura | null>(null);
     const [menuAberto, setMenuAberto] = useState(false), [alterarAberto, setAlterarAberto] = useState(false), [filtroHistorico, setFiltroHistorico] = useState<'TUDO'|'VERSOES'|'ASSINATURAS'>('TUDO');
     // Confirmação positiva da agenda (P3-2): presa a contrato + versão + revisão e a uma geração da interação. Qualquer
     // edição, ação ou troca de contrato invalida; resposta de revalidação de uma geração anterior é descartada.
@@ -307,9 +309,9 @@ export default function ContratoAdmin() {
             setSenha('');
             if (!auth.ok)
                 throw Error(auth.erro);
-            const id = key || crypto.randomUUID();
-            setKey(id);
-            await action({ acao: 'assinar', revisao: v.revisao, documentoId: v.documento_revisado_id, chaveIdempotencia: id });
+            // A chave vale para um documento: nova tentativa repete a chave, outra versão recebe chave nova.
+            chaveAssinatura.current = chaveDaAssinatura(chaveAssinatura.current, v.documento_revisado_id!, () => crypto.randomUUID());
+            await action({ acao: 'assinar', revisao: v.revisao, documentoId: v.documento_revisado_id, chaveIdempotencia: chaveAssinatura.current.chave });
           } catch (e) {
             setError(String(e));
           }

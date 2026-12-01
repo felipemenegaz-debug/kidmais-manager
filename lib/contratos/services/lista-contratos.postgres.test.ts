@@ -176,6 +176,7 @@ test("lista de contratos: paridade da versão de referência, números iguais à
       await a.query("SET LOCAL session_replication_role = origin");
       const aguardando = await lista.listarContratosPaginados(tx, A.empresa, { filtro: "aguardando", busca: semBusca, cursor: null, hoje });
       assert.deepEqual(aguardando.itens.map((i) => i.id), [alvos[0]], "L-1: sem edição continua visível"); assert.equal(aguardando.contagens.aguardando, 1);
+      assert.equal(aguardando.itens[0].etapaAssinatura, "BUFFET", "L-1: sem edição falta assinatura do buffet");
       assert.equal(aguardando.contagens.todas, 2 + copias, "L-1: nenhum contrato sumiu de Todas");
       // Percurso completo de "Todas" pelo cursor: sem repetição, total = contagem.
       const vistos = new Map<string, (typeof aguardando.itens)[number]>(), paginaDe = new Map<string, number>();

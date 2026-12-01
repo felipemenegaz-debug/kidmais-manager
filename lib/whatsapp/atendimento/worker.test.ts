@@ -15,7 +15,7 @@ import type { DependenciasWorker } from './worker.ts';
 const agora = new Date();
 const conversa: Conversa = {id:'c',empresa_id:'e',ambiente:'staging',contato:'5561999999999',estado:'IA',responsavel_id:null,nao_contatar:false,versao:3,ultima_entrada_em:agora.toISOString(),interesse:{data:null,convidados:null}};
 const mensagem: Mensagem = {id:'m',conversa_id:'c',empresa_id:'e',ambiente:'staging',direcao:'SAIDA',origem_id:'entrada',autor_usuario_id:null,texto:'Resposta aprovada',estado:'PENDENTE',versao_conversa:3,criada_em:agora.toISOString()};
-const modoRegras={ativo:false}; const audioLigado={ativo:true}; const com144={ativo:true}; const outraOpera={ativo:false}; let limpezas=0; const capturasDoFunil:string[]=[]; const correlacoes:string[]=[];
+const modoRegras={ativo:false}; const audioLigado={ativo:true}; const com144={ativo:true}; const com082={ativo:false}; const outraOpera={ativo:false}; let limpezas=0; const capturasDoFunil:string[]=[]; const correlacoes:string[]=[];
 type Cfg = {ativo:boolean;nome:string;perguntas:{id:string;pergunta:string;resposta:string}[];limites:{respostasPor24h:number}};
 const RELEITURA_ESTADO = "SELECT m.estado,to_jsonb(m)->>'motivo_cancelamento' AS motivo FROM whatsapp_atendimento_mensagens m WHERE m.id=$1 FOR UPDATE";
 function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: unknown[]}>, ativo=true, permitido=true, limite=20, cfg?: (travar:boolean)=>Cfg|null) {
@@ -34,7 +34,7 @@ function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: un
     './teto-mensal.ts':{tetoDoMes:async()=>null,contaNoTeto:()=>false,reservarConsumo:async()=>true,tetoMensal:()=>1000},
     // Wall-e 1a: a captura do funil ao fim do lote tem prova própria em PG; aqui só se registra que ela roda depois das tarefas.
     './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
-    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>false,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
+    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>com082.ativo,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
     // Funções puras reais (montagem do conteúdo); a rede continua proibida.
     './transporte.ts':{...transporte,enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
@@ -198,11 +198,11 @@ test('ordem: a resposta considera a entrada mais recente pelo horário do evento
     if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
     if(sql.includes('SELECT m.*')) return {rows:[entrada]};
     if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
-    if(sql.includes('SELECT texto FROM')) return {rows:[{texto:'Para 40 pessoas'},{texto:'Oi'}]};
+    if(sql.includes('SELECT texto,')) return {rows:[{texto:'Para 40 pessoas'},{texto:'Oi'}]};
     return {rows:[]};
   });
   await worker.processarAtendimento({interpretar:async(_e:string,texto:string)=>{pedido=texto;return {intencao:'OUTRO' as const,perguntaId:null,data:null,convidados:null};},enviar:async()=>'id'} as never);
-  const historico=comandos.find(c=>c.sql.includes('SELECT texto FROM'))!;
+  const historico=comandos.find(c=>c.sql.includes('SELECT texto,'))!;
   assert.doesNotMatch(historico.sql,/criada_em<=/,'não corta entradas mais recentes que chegaram antes');
   assert.match(historico.sql,/ORDER BY criada_em DESC,id DESC LIMIT 8/);
   assert.deepEqual(JSON.parse(pedido).mensagens,['Oi','Para 40 pessoas']);
@@ -304,7 +304,7 @@ test('histórico enviado ao modelo fica na sessão atual (24 h antes da última 
     return {rows:[]};
   });
   await worker.processarAtendimento({interpretar:async()=>({intencao:'OUTRO' as const,perguntaId:null,data:null,convidados:null}),enviar:async()=>'id'});
-  const historico=comandos.find(c=>c.sql.includes('SELECT texto FROM'))!;
+  const historico=comandos.find(c=>c.sql.includes('SELECT texto,'))!;
   assert.match(historico.sql,/criada_em > \$3::timestamptz - interval '24 hours'/);
   assert.deepEqual(historico.args,['c','e',conversa.ultima_entrada_em]);
 });
@@ -531,7 +531,7 @@ test('modo regras: a fase B nunca chama o modelo (porta presente ou nula), encam
         if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
         if(sql.includes('SELECT m.*')) return {rows:[entrada]};
         if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
-        if(sql.includes('SELECT texto FROM')) return {rows:[{texto:'quanto custa a festa?'}]};
+        if(sql.includes('SELECT texto,')) return {rows:[{texto:'quanto custa a festa?'}]};
         return {rows:[]};
       });
       const interpretar=comPorta?async()=>{modelo++;return {intencao:'OUTRO' as const,perguntaId:null,data:null,convidados:null};}:null;
@@ -550,7 +550,7 @@ test('modo regras: a fase B nunca chama o modelo (porta presente ou nula), encam
       if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
       if(sql.includes('SELECT m.*')) return {rows:[parar]};
       if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
-      if(sql.includes('SELECT texto FROM')) return {rows:[{texto:parar.texto}]};
+      if(sql.includes('SELECT texto,')) return {rows:[{texto:parar.texto}]};
       return {rows:[]};
     });
     assert.equal(await worker.processarAtendimento({interpretar:async()=>{modelo++;throw Error('modelo');},enviar:async()=>{throw Error('envio proibido');}}),'PROCESSADA');
@@ -590,7 +590,7 @@ test('pausa antes do limite diário esgotado: nenhuma saída, conversa à equipe
     if(sql.includes("SELECT id FROM empresas")) return {rows:[{id:'e'}]};
     if(sql.includes('SELECT m.*')) return {rows:[entrada]};
     if(sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return {rows:[conversa]};
-    if(sql.includes('SELECT texto FROM')) return {rows:[{texto:entrada.texto}]};
+    if(sql.includes('SELECT texto,')) return {rows:[{texto:entrada.texto}]};
     if(sql.includes('SELECT count(*) AS n')) return {rows:[{n:'3'}]};
     return {rows:[]};
   },true,true,3);
@@ -1087,4 +1087,91 @@ test('Wall-e A1 r3: versão nova da conversa (entrada nova) durante a transcriç
     assert.ok(comandos.some((s) => s.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND empresa_id=$2")), 'versão nova: PROCESSADA');
     assert.ok(comandos.some((s) => s.includes("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'")), 'versão nova: equipe');
   }
+});
+test('Wall-e A1 (D-TA-2): aviso de transcrição na resposta automática da fase B, só para nota de voz transcrita e só enquanto devido', async () => {
+  const resposta = 'Vou encaminhar seu pedido para um atendente. A resposta dependerá do horário da equipe.';
+  const NOTA = { texto: 'quero falar com alguém', texto_origem: 'TRANSCRICAO_AUDIO' }, DIGITADA = { texto: 'quero falar com alguém', texto_origem: null };
+  // `historico`: linhas da leitura do histórico (ORDER BY criada_em DESC: a primeira é a mais recente pelo horário do evento).
+  const casos = [
+    { nome: 'primeira nota transcrita', origem: 'TRANSCRICAO_AUDIO', historico: [NOTA], anterior: false, audio: true, m144: true, m082: true, aviso: true },
+    { nome: 'aviso já aceito pelo provedor', origem: 'TRANSCRICAO_AUDIO', historico: [NOTA], anterior: true, audio: true, m144: true, m082: true, aviso: false },
+    { nome: 'mensagem digitada', origem: null, historico: [DIGITADA], anterior: false, audio: true, m144: true, m082: true, aviso: false },
+    { nome: 'chave do áudio desligada', origem: 'TRANSCRICAO_AUDIO', historico: [NOTA], anterior: false, audio: false, m144: true, m082: true, aviso: false },
+    { nome: '144 ausente', origem: 'TRANSCRICAO_AUDIO', historico: [NOTA], anterior: false, audio: true, m144: false, m082: true, aviso: false },
+    { nome: '082 ausente (sem fonte para a marca)', origem: 'TRANSCRICAO_AUDIO', historico: [NOTA], anterior: false, audio: true, m144: true, m082: false, aviso: false },
+    // r2 (achado 1): a tarefa é da última a CHEGAR, mas a resposta é à mais recente pelo horário do evento; o aviso segue a resposta.
+    { nome: 'ordem invertida: a digitada (evento anterior) disparou, a respondida é a nota', origem: null, historico: [NOTA, { ...DIGITADA, texto: 'oi' }], anterior: false, audio: true, m144: true, m082: true, aviso: true },
+    { nome: 'ordem invertida: a nota (evento anterior) disparou, a respondida é a digitada', origem: 'TRANSCRICAO_AUDIO', historico: [DIGITADA, { ...NOTA, texto: 'oi' }], anterior: false, audio: true, m144: true, m082: true, aviso: false },
+    { nome: 'histórico vazio: vale a própria entrada', origem: 'TRANSCRICAO_AUDIO', historico: [], anterior: false, audio: true, m144: true, m082: true, aviso: true },
+  ] as const;
+  try {
+    for (const caso of casos) {
+      audioLigado.ativo = caso.audio; com144.ativo = caso.m144; com082.ativo = caso.m082;
+      const entrada = { ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: 'quero falar com alguém', texto_origem: caso.origem } as Mensagem;
+      const comandos: { sql: string; args?: unknown[] }[] = [];
+      const worker = carregar(async (sql, args) => {
+        comandos.push({ sql, args });
+        if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+        if (sql.includes('SELECT m.*')) return { rows: [entrada] };
+        if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conversa] };
+        if (sql.includes('SELECT texto,')) return { rows: caso.historico.map((h) => ({ ...h })) };
+        if (sql.includes("fonte->>'avisoTranscricao'='true'")) return { rows: caso.anterior ? [{ '?column?': 1 }] : [] };
+        return { rows: [] };
+      });
+      await worker.processarAtendimento({ interpretar: async () => ({ intencao: 'HUMANO' as const, perguntaId: null, data: null, convidados: null }), enviar: async () => 'id', direitoModelo: async () => true });
+      const leitura = comandos.find((c) => c.sql.includes('SELECT texto,'))!;
+      assert.match(leitura.sql, /SELECT texto,to_jsonb\(m\)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m /, `${caso.nome}: origem lida na mesma linha, sem citar a coluna da 144`);
+      const saida = comandos.find((c) => c.sql.includes("'SAIDA',$5,'PENDENTE',$6"));
+      assert.equal(saida?.args?.[4], caso.aviso ? `${core.AVISO_TRANSCRICAO}\n\n${resposta}` : resposta, caso.nome);
+      // r2 (achados 2 e 3): a saída com o aviso leva a marca em `fonte`; sem o aviso, a fase B continua sem `fonte`.
+      assert.equal(saida?.args?.[6], caso.aviso ? JSON.stringify({ avisoTranscricao: true }) : undefined, `${caso.nome}: marca do aviso`);
+      assert.equal(/,fonte\) VALUES/.test(saida!.sql), caso.aviso, `${caso.nome}: coluna fonte só com o aviso`);
+      const consulta = comandos.find((c) => c.sql.includes("fonte->>'avisoTranscricao'='true'"));
+      // A conferência só roda quando a entrada RESPONDIDA é nota transcrita, com a chave, a 082 e a 144; olha só saídas
+      // automáticas aceitas pelo provedor e com a marca (nunca o começo do texto).
+      const respondida = caso.historico.length ? caso.historico[0].texto_origem : caso.origem;
+      assert.equal(!!consulta, respondida !== null && caso.audio && caso.m144 && caso.m082, `${caso.nome}: conferência do aviso anterior`);
+      if (consulta) {
+        assert.deepEqual(consulta.args, ['c', 'e', 'staging'], `${caso.nome}: escopo da conversa`);
+        assert.match(consulta.sql, /direcao='SAIDA'\s+AND autor_usuario_id IS NULL AND estado IN \('SUBMETIDA','ENTREGUE'\) AND fonte->>'avisoTranscricao'='true' LIMIT 1/, `${caso.nome}: só saída automática aceita e marcada`);
+        assert.doesNotMatch(consulta.sql, /starts_with/, `${caso.nome}: o começo do texto não conta`);
+      }
+    }
+  } finally { audioLigado.ativo = true; com144.ativo = true; com082.ativo = false; }
+});
+test('Wall-e A1 r2 (achado 3): chave do áudio revalidada no despacho — saída marcada sai sem o aviso e o texto gravado acompanha', async () => {
+  const A = core.AVISO_TRANSCRICAO, R = 'Temos o sábado livre.', marca = { avisoTranscricao: true };
+  const foto = { midia_tipo: 'IMAGEM' as const, midia_url: 'https://cdn.exemplo.test/salgados.jpg' };
+  const casos = [
+    { nome: 'texto marcado, chave desligada', m: { texto: `${A}\n\n${R}`, fonte: marca }, audio: false, enviado: { tipo: 'TEXTO', texto: R }, regravado: R },
+    { nome: 'texto marcado, chave ligada', m: { texto: `${A}\n\n${R}`, fonte: marca }, audio: true, enviado: { tipo: 'TEXTO', texto: `${A}\n\n${R}` }, regravado: undefined },
+    { nome: 'mesmo começo sem a marca, chave desligada', m: { texto: `${A}\n\n${R}`, fonte: null }, audio: false, enviado: { tipo: 'TEXTO', texto: `${A}\n\n${R}` }, regravado: undefined },
+    { nome: 'marca com outras chaves (Wall-e), chave desligada', m: { texto: `${A}\n\n${R}`, fonte: { tipo: 'WALLE', fontes: [], ...marca } }, audio: false, enviado: { tipo: 'TEXTO', texto: R }, regravado: R },
+    { nome: 'foto sem legenda original, chave desligada', m: { ...foto, texto: A, fonte: marca }, audio: false, enviado: { tipo: 'IMAGEM', url: foto.midia_url, legenda: null }, regravado: null },
+    { nome: 'foto com legenda, chave desligada', m: { ...foto, texto: `${A}\n\nSalgados`, fonte: marca }, audio: false, enviado: { tipo: 'IMAGEM', url: foto.midia_url, legenda: 'Salgados' }, regravado: 'Salgados' },
+    { nome: 'saída da equipe com a marca (não é do worker), chave desligada', m: { texto: `${A}\n\n${R}`, fonte: marca, autor_usuario_id: 'u', origem_id: null }, audio: false, enviado: { tipo: 'TEXTO', texto: `${A}\n\n${R}` }, regravado: undefined, equipe: true },
+  ];
+  try {
+    for (const caso of casos) {
+      audioLigado.ativo = caso.audio;
+      const saida = { ...mensagem, ...caso.m } as Mensagem;
+      const conv = caso.equipe ? { ...conversa, estado: 'HUMANO' as const, responsavel_id: 'u' } : conversa;
+      const comandos: { sql: string; args?: unknown[] }[] = [];
+      const worker = carregar(async (sql, args) => {
+        comandos.push({ sql, args });
+        if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+        if (sql.includes('SELECT m.*')) return { rows: [saida] };
+        if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conv] };
+        if (sql.includes('FROM usuarios_administrativos')) return { rows: [{ id: 'u' }] };
+        return { rows: [] };
+      });
+      const enviados: unknown[] = [];
+      assert.equal(await worker.processarAtendimento({ interpretar: async () => { throw Error('IA proibida'); }, enviar: async (_c: string, conteudo: unknown) => { enviados.push(conteudo); return 'gs-1'; } } as never), 'SUBMETIDA', caso.nome);
+      assert.deepEqual(enviados, [caso.enviado], `${caso.nome}: o que vai ao provedor`);
+      const regravacao = comandos.filter((c) => c.sql.includes("SET texto=$2,fonte=NULLIF(fonte-'avisoTranscricao','{}'::jsonb) WHERE id=$1 AND estado='PROCESSANDO'"));
+      assert.deepEqual(regravacao.map((c) => c.args), caso.regravado === undefined ? [] : [['m', caso.regravado]], `${caso.nome}: texto e marca gravados iguais ao envio`);
+      // A regravação vem antes de ENVIANDO (na mesma transação travada).
+      if (regravacao.length) assert.ok(comandos.indexOf(regravacao[0]) < comandos.findIndex((c) => c.sql.includes('SET estado=$2,iniciada_em=clock_timestamp()') && c.args?.[1] === 'ENVIANDO'), `${caso.nome}: antes de ENVIANDO`);
+    }
+  } finally { audioLigado.ativo = true; }
 });

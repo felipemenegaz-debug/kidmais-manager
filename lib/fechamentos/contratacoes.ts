@@ -97,3 +97,8 @@ export async function listarContratacoes(tx: DbExecutor, empresaId: string, clie
     const result = await tx.query<ContratacaoRow>(contratacoesSql, [estadosEmContratacao, clienteId ?? null, empresaId]);
     return result.rows.map(classificarContratacao).filter((r): r is Contratacao => r !== null);
 }
+
+export async function listarContratacoesParaGerar(tx: DbExecutor, empresaId: string): Promise<Contratacao[]> {
+    const contratacoes = await listarContratacoes(tx, empresaId);
+    return contratacoes.filter((c) => c.contratoId === null && (c.status === 'AGUARDANDO_CONTRATO' || c.status === 'APROVADO'));
+}

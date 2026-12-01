@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { classificarContratacao, listarContratacoes, contratacoesSql, estadosEmContratacao, type ContratacaoRow } from './contratacoes.ts';
+import { classificarContratacao, listarContratacoes, listarContratacoesParaGerar, contratacoesSql, estadosEmContratacao, type ContratacaoRow } from './contratacoes.ts';
 import type { DbExecutor } from '../db/contracts';
 
 export const fechamento: ContratacaoRow = {
@@ -90,6 +90,29 @@ test('PR-B1: fila de contratações só do tenant comprovado, com filtro na SQL 
     await assert.rejects(listarContratacoes(tx, ''), /Empresa administrativa/);
     const rota = readFileSync('app/api/admin/fechamentos/contratacoes/route.ts', 'utf8');
     assert.match(rota, /withTenantTransaction/); assert.match(rota, /tenant\.empresaComprovada/);
+});
+test('para gerar: inclui apenas os dois status elegíveis sem contrato e sem Festa', async () => {
+    const linhas = [
+        fechamento,
+        { ...fechamento, status: 'APROVADO' },
+        ...estadosEmContratacao.filter((status) => status !== 'AGUARDANDO_CONTRATO' && status !== 'APROVADO')
+            .map((status) => ({ ...fechamento, status })),
+        comContrato,
+        { ...comContrato, status: 'APROVADO', contratoStatus: 'CANCELADO' },
+        { ...fechamento, temFesta: true },
+    ];
+    const empresa = 'aaaaaaaa-0000-4000-8000-00000000000a';
+    const tx = { query: async (sql: string, values: readonly unknown[]) => {
+        assert.equal(sql, contratacoesSql);
+        assert.deepEqual(values, [estadosEmContratacao, null, empresa]);
+        return { rows: linhas };
+    } } as unknown as DbExecutor;
+    const itens = await listarContratacoesParaGerar(tx, empresa);
+    assert.deepEqual(itens.map((i) => [i.status, i.contratoId, i.situacao]), [
+        ['AGUARDANDO_CONTRATO', null, 'Aguardando contrato'],
+        ['APROVADO', null, 'Proposta aprovada'],
+    ]);
+    for (const i of itens) assert.equal(i.acao.href, `/admin/fechamentos/${fechamento.id}/revisao`);
 });
 test('DTO não vaza documentos ou credenciais extras do executor', () => {
     const item = classificarContratacao({ ...fechamento, senha: 'sentinela-nao-real', snapshot: { cpf: 'sentinela-cpf' } } as ContratacaoRow);
