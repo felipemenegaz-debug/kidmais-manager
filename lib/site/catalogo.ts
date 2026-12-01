@@ -127,7 +127,8 @@ export const planos: Plano[] = [
         // 29/11/2026: o Wall-e vem do Profissional ("Tudo do Profissional"), com o mesmo teto de 1.000. Teto maior por empresa
         // não existe no código (pede migration e tela); até lá o Premium não promete nada além do Profissional no Wall-e.
         // D-LAN-4 (23/11/2026): o teste grátis libera tudo do Premium para qualquer buffet (portão do atendimento: TESTE = sim).
-        { texto: `Teste grátis de ${dias(condicoesComerciais.testeDias)} com tudo do Premium, aberto a todos os buffets`, recursos: [] },
+        // 30/11/2026, decisão de Felipe: o item "Teste grátis de N dias com tudo do Premium, aberto a todos os buffets" saiu
+        // deste cartão. O teste vale para todos os planos e já está no bloco do teste (Planos.tsx) e no topo de /conheca.
         // D-LAN-2 (23/11/2026): mesmos canais do Essencial; a prioridade é na fila de resposta.
         { texto: 'Suporte prioritário por WhatsApp em horário comercial e por e-mail fora dele', recursos: ['suporte'] },
         { texto: 'Implantação dedicada, com a conexão do seu WhatsApp', recursos: ['implantacao', 'walle_whatsapp'] },
