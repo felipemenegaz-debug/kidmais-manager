@@ -90,7 +90,17 @@ function ficha(unidades?: Record<string, unknown>) {
     const carregar = async () => { t.render('default', { id: dados.empresa.id }); t.efeitos(); await tique(); await tique(); return t.render('default', { id: dados.empresa.id }); };
     return { t, chamadas, carregar, cartao: (props: Record<string, unknown>) => t.render('CartaoUnidades', props) };
 }
-const BASE = { estado: 'CONTRATO', situacaoGravada: 'ATIVA', plano: 'premium', limitePlano: 2, uso: 1, acimaDoPlano: false, permiteCriar: false, liberacao: null };
+const BASE = { estado: 'CONTRATO', situacaoGravada: 'ATIVA', plano: 'premium', limitePlano: null, uso: 1, acimaDoPlano: false, permiteCriar: false, liberacao: null };
+
+test('CartaoUnidades limite do plano: Premium mostra "Sem limite" sem "(isenta)"; só a ISENTA leva "(isenta)"; número quando há limite', () => {
+    const limite = (unidades: Record<string, unknown>) => {
+        const valores = elementos(ficha().cartao({ unidades, ocupado: false, enviar: () => undefined })).filter((e) => e.type === 'dd').map((e) => texto(e));
+        return valores[1];
+    };
+    assert.equal(limite(BASE), 'Sem limite');
+    assert.equal(limite({ ...BASE, estado: 'ISENTA', plano: null }), 'Sem limite (isenta)');
+    assert.equal(limite({ ...BASE, plano: 'essencial', limitePlano: 1 }), '1');
+});
 
 test('ficha: sem unidades no retorno (chave desligada ou sem 138) não há cartão; com unidades há', async () => {
     const CartaoUnidades = ficha().t.modulo.CartaoUnidades;

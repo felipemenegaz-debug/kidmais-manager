@@ -159,11 +159,12 @@ test("P1 matriz: com o regime vazio os predicados novos = antigos (e = expressõ
     await a.query(`GRANT USAGE ON SCHEMA public TO ${PAPEL_SEM_SELECT}`);
     // Dono antes das fixtures (com eventos de gatilho adiados pendentes o ALTER ... OWNER é recusado).
     await tornarDono(a, PAPEL_APP);
-    const A = await cenario(a, 2), C = await cenario(a, 2);
-    const [P, B] = A.unidades as [string, string];
+    // U2b para N unidades (01/12/2026): A tem principal P, a unidade criada na adoção B e uma terceira T.
+    const A = await cenario(a, 3), C = await cenario(a, 2);
+    const [P, B, T] = A.unidades as [string, string, string];
     const CU = C.unidades[0] as string;
     const EMP: Array<string | null> = [A.empresa, C.empresa, null];
-    const UNI: Array<string | null> = [null, P, B, CU];
+    const UNI: Array<string | null> = [null, P, B, T, CU];
     const lados: Array<[string | null, string | null]> = EMP.flatMap((e) => UNI.map((u) => [e, u] as [string | null, string | null]));
     // As expressões literais da 062 (linhas 214 e 221), em funções temporárias: o "antes" de referência.
     await a.query(`CREATE FUNCTION pg_temp.m062(e1 uuid, u1 uuid, e2 uuid, u2 uuid) RETURNS boolean LANGUAGE sql IMMUTABLE AS
@@ -186,7 +187,7 @@ test("P1 matriz: com o regime vazio os predicados novos = antigos (e = expressõ
           FROM jsonb_to_recordset($1::jsonb) AS x(e1 uuid, u1 uuid, e2 uuid, u2 uuid) ORDER BY x.e1, x.u1, x.e2, x.u2`, [JSON.stringify(entradas.map(([e1, u1, e2, u2]) => ({ e1, u1, e2, u2 })))]);
       return r.rows as Array<{ e1: string | null; u1: string | null; e2: string | null; u2: string | null; m: string; b: string; m0: string; b0: string }>;
     };
-    assert.equal(entradas.length, 144, json.length > 0 ? "12 × 12 entradas" : "");
+    assert.equal(entradas.length, 225, json.length > 0 ? "15 × 15 entradas" : "");
     // Daqui em diante tudo roda como o papel da aplicação, dono do schema: matriz antes, instalação da 139, matriz depois.
     await a.query(`SET LOCAL ROLE ${PAPEL_APP}`);
     const antes = await matriz();
@@ -233,6 +234,16 @@ test("P1 matriz: com o regime vazio os predicados novos = antigos (e = expressõ
     assert.equal(await m(A.empresa, null, A.empresa, null), true);
     assert.equal(await m(C.empresa, null, C.empresa, CU), true);
     assert.equal(await m(null, null, A.empresa, B), true);
+    // Critério 1 (u2bn): a terceira unidade nos dois sentidos de bloqueio_aplica.
+    const b = async (be: string | null, bu: string | null, e: string | null, u: string | null) =>
+      (await a.query("SELECT kidmais062_bloqueio_aplica($1::uuid,$2::uuid,$3::uuid,$4::uuid) AS r", [be, bu, e, u])).rows[0].r;
+    assert.equal(await b(A.empresa, null, A.empresa, T), true, "bloqueio da unidade nula abrange T");
+    assert.equal(await b(A.empresa, T, A.empresa, null), false, "bloqueio de T não alcança a principal nula");
+    assert.equal(await b(A.empresa, T, A.empresa, T), true);
+    assert.equal(await b(A.empresa, T, A.empresa, B), false);
+    assert.equal(await m(A.empresa, null, A.empresa, T), false);
+    assert.equal(await m(A.empresa, B, A.empresa, T), false);
+    assert.equal(await b(C.empresa, CU, C.empresa, null), true, "fora do regime: regra da 062");
     await a.query("ROLLBACK TO SAVEPOINT com_regime");
     assert.deepEqual(await matriz(), antes, "fixture desfeita: volta à inércia");
   });

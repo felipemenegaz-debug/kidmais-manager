@@ -124,7 +124,8 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   assert.match(runner, /receita\.construirModelo\(admin, porta, modelo\)/, "modelos recriados do schema vazio a cada execução");
   assert.match(runner, /for \(const banco of receita\.TRABALHO\) await receita\.removerBanco\(admin, banco\);/, "bancos de trabalho removidos antes de cada suíte");
   assert.match(runner, /receita\.restaurar\(admin, trabalho, estado\.descartavel\)/);
-  assert.match(runner, /\["--experimental-strip-types", "--test", arquivo\]/, "uma suíte por processo");
+  // 01/12/2026 (CI PostgreSQL): os únicos argumentos a mais são os reporters (spec na saída, JUnit em arquivo próprio).
+  assert.match(runner, /\["--experimental-strip-types", "--test", "--test-reporter=spec", "--test-reporter-destination=stdout",\s+"--test-reporter=junit", `--test-reporter-destination=\$\{junit\}`, arquivo\]/, "uma suíte por processo");
   assert.match(runner, /timeout: estado\.limiteMs \?\? LIMITE_POR_SUITE_MS,/, "suíte que não termina falha, não trava o gate");
   // Limite próprio (D-LAN-4 r2, G-VAZIO): sempre finito e no máximo 60 min; o padrão segue valendo para as demais.
   for (const [suite, estado] of Object.entries(ESTADO_POSTGRES)) {

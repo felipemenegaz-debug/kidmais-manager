@@ -12,6 +12,7 @@ import * as caminhoCardapio from "../../comercial/caminho-cardapio.ts";
 import * as cardapioPublico from "../../comercial/cardapio-publico.ts";
 import * as nomePublico from "../../perfil/nome-publico.ts";
 import * as transporte from "./transporte.ts";
+import * as midiaMeta from "./midia-meta.ts";
 import * as arquivos from "./arquivos.ts";
 import * as reautenticacao from "../../perfil/reautenticacao.ts";
 import * as entendimento from "./walle/entendimento.ts";
@@ -39,6 +40,8 @@ import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
  */
 export const cod = (p: string) => `${p}${randomBytes(4).toString("hex")}`;
 /** Transporte real só para montar o conteúdo da linha (081); o envio de rede fica bloqueado (a porta `enviar` é simulada). */
+/** Wall-e A1: download do áudio bloqueado por padrão; as suítes do áudio injetam baixarAudio nas dependências do worker. */
+export const midiaMetaSemRede = { ...midiaMeta, baixarAudioDaEmpresa: async () => { throw new midiaMeta.AudioIndisponivel("REDE_PROIBIDA_NO_HARNESS"); } };
 export const transporteSemRede = { ...transporte, enviarMensagem: async () => { throw new Error("rede proibida no harness"); } };
 
 /**
@@ -73,7 +76,7 @@ export const db = () => ({ query: async (sql: string, v?: unknown[]) => { const 
 export function carregarAtendimento(empresaPiloto: string, ambiente = "staging", trocasWorker: Record<string, unknown> = {}, teto: Record<string, unknown> = tetoMensal,
   // Ecos (R1-5): troca opcional da transação (ex.: relógio fixo na decisão do eco). Padrão: a conexão do harness.
   postgres: { withTransaction: typeof withTransaction; db: typeof db } = { withTransaction, db }) {
-  const configuracao ={ ecosMetaAtivos: (env = process.env) => env.WHATSAPP_ATENDIMENTO_ECOS_META === "true", entendimentoSoRegras: () => modoRegrasReal(process.env), origemMidia: () => "https://midia.kidmais.example", ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
+  const configuracao ={ audioAtivo: (env = process.env) => env.WHATSAPP_ATENDIMENTO_AUDIO === "true", ecosMetaAtivos: (env = process.env) => env.WHATSAPP_ATENDIMENTO_ECOS_META === "true", entendimentoSoRegras: () => modoRegrasReal(process.env), origemMidia: () => "https://midia.kidmais.example", ambienteAtendimento: () => ambiente, empresaPiloto: () => empresaPiloto, atendimentoAtivo: () => true, recepcaoAtiva: () => true, receptorDoNumero: () => true, contatoPermitido: (contato: string) => contato.startsWith("55619") };
   const tenant = { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) };
   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
     "node:crypto": nodeCrypto, "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/entendimento.ts": entendimento, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./teto-mensal.ts": teto,
@@ -86,7 +89,7 @@ export function carregarAtendimento(empresaPiloto: string, ambiente = "staging",
     "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/oportunidade.ts": oportunidade, "./aviso-equipe.ts": avisoEquipe,
   }).modulo as typeof import("./privacidade.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./motivo-falha.ts": motivoFalha,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
     // 3b: ./teto-mensal.ts (e trocas do worker para injetar falhas nos testes).
     "./teto-mensal.ts": teto, ...trocasWorker,
   }).modulo as typeof import("./worker.ts");

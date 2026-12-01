@@ -270,3 +270,5 @@
 .indicadorGeracao i:nth-child(3) { animation-delay: .4s; }
 @keyframes pulsoGeracaoAdmin { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .indicadorGeracao i { animation: none; opacity: .7; } }
+.linkPorta { margin: -8px 0 20px; text-align: right; }
+.linkPorta a { display: inline-flex; align-items: center; min-height: 44px; color: var(--lilac-accent); font-weight: 700; }

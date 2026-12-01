@@ -32,7 +32,7 @@ import * as mappers from "../../clientes/repositories/mappers.ts";
 import * as normalizers from "../../clientes/repositories/normalizers.ts";
 import * as cnpj from "../../cadastro/cnpj.ts";
 import { listarContratacoes } from "../../fechamentos/contratacoes.ts";
-import { cod, transporteSemRede, db as dbBase } from "./harness-postgres.ts";
+import { cod, transporteSemRede, midiaMetaSemRede, db as dbBase } from "./harness-postgres.ts";
 import type { ConteudoSaida } from "./transporte.ts";
 import type { AlvoEnvio, DependenciasWorker, PortaWallE } from "./worker.ts";
 
@@ -119,6 +119,8 @@ const configuracao = {
   receptorDoNumero: () => true,
   contatoPermitido: (contato: string) => contato.startsWith("55619"),
   origemMidia: () => "https://midia.kidmais.example",
+  // Wall-e A1: a chave do áudio segue o ambiente do processo (desligada salvo quando a suíte do áudio liga).
+  audioAtivo: (env = process.env) => env.WHATSAPP_ATENDIMENTO_AUDIO === "true",
 };
 
 export function carregarMultiempresa() {
@@ -133,7 +135,7 @@ export function carregarMultiempresa() {
     "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/oportunidade.ts": oportunidade, "./aviso-equipe.ts": avisoEquipe,
   }).modulo as typeof import("./privacidade.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./motivo-falha.ts": motivoFalha,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
     "./teto-mensal.ts": tetoMensal,
   }).modulo as typeof import("./worker.ts");
   const meta = carregarComponente("lib/whatsapp/atendimento/meta.ts", {

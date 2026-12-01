@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Client } from 'pg';
 import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-descartavel.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
@@ -16,7 +17,7 @@ import { carregarModulo } from '../acessos/teste-carregador.ts';
 const req = createRequire(import.meta.url);
 process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${'x'.repeat(24)}`;
 process.env.ADMIN_AUTH_ORIGIN = 'http://localhost:3000';
-const ENV_ABERTO = { CADASTRO_PUBLICO_ATIVO: 'true', USUARIOS_CRIACAO_DIRETA: 'desativada', EMAIL_PROVIDER: 'arquivo', EMAIL_ARQUIVO_DIR: 'C:\\nao-usado', NODE_ENV: 'development' };
+const ENV_ABERTO = { CADASTRO_PUBLICO_ATIVO: 'true', USUARIOS_CRIACAO_DIRETA: 'desativada', EMAIL_PROVIDER: 'arquivo', EMAIL_ARQUIVO_DIR: path.resolve('nao-usado'), NODE_ENV: 'development' };
 Object.assign(process.env, ENV_ABERTO);
 
 type Fn = (...args: never[]) => Promise<never>;

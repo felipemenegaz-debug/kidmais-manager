@@ -229,6 +229,20 @@ const MIGRATIONS = Object.freeze({
       funcoes: ['kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_fechamento()',
         'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
       referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos']}}),
+  '140': congelar({escopo: 'composição das unidades no regime (U2b para N unidades): C2′, empresa no regime habilita qualquer estabelecimento próprio menos a principal (unidade nula); uma função, um gatilho BEFORE INSERT na habilitação; regime vazio = nada muda; o número de unidades fica com o serviço; exige, no registro, a 139',
+    arquivos: [['precheck', 'database/checks/20261130_140_precheck.sql', 'e0c030fba1a7101824350a682e8340c9c22780ae334948c509acd3b7103603cb'],
+      ['migration', 'database/migrations/20261130_140_unidades_composicao.sql', 'c8256b29ed8fa88390584d25a90162edc1b0bffc0d352bd08c7bce401ad8df55'],
+      ['postcheck', 'database/checks/20261130_140_postcheck.sql', '9e08bbb9be3e7298e87690805a707f4265039ec0b8db2cf3a7e6a8b1eab71a3f']],
+    // Plano U2b-N §4: três sentinelas — a função, o NOME do gatilho C2 ocupado (pg_trigger por tabela e nome) e o VÍNCULO correto
+    // (o mesmo gatilho chamando a função da 140). Uma colisão de nome sozinha dá 1/3 e a função com o nome ligado a outra função dá
+    // 2/3: as duas são ESTADO_PARCIAL antes da reserva. to_regclass/to_regprocedure nulos dão falso, nunca erro.
+    criados: [funcao('kidmais140_composicao_guarda()'),
+      ['nome kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')"],
+      ['vínculo kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"]],
+    // CREATE TRIGGER na habilitação e LOCK ... SHARE no regime (posse das duas); a função nova chama o helper da 139. Sem trava nem
+    // gatilho em estabelecimentos. Sem GRANT, como na 138 e na 139.
+    privilegios: {criaNoSchema: true, alteradas: ['agenda_062_unidades_habilitacao', 'empresa_unidades_regime'], funcoes: [],
+      executadas: ['kidmais139_em_regime(uuid)'], referenciadas: []}}),
   '143': congelar({escopo: 'agenda H-2: minutos "depois" do ajuste do início (coluna nova nula, sem padrão, e dois CHECKs); só com a H-2a no ar em todas as réplicas e, depois dela, nunca a H-1 de volta; exige a 005 e, no registro, a 136',
     arquivos: [['precheck', 'database/checks/20261130_143_precheck.sql', '190c2ea41a43e6678404db048a062ba145ef5fa52df5ed81a910466307f655c4'],
       ['migration', 'database/migrations/20261130_143_ajuste_inicio_depois.sql', 'a604669fac9fe2acca7fad6fcc0fdb692ef46d795f179f1c1ea3e06cd7b65c92'],
@@ -237,6 +251,15 @@ const MIGRATIONS = Object.freeze({
     // ALTER TABLE ADD COLUMN + dois ADD CONSTRAINT em configuracao_agenda (dono da tabela); nada criado no schema (sem tabela, função ou
     // índice), sem chave estrangeira.
     privilegios: {criaNoSchema: false, alteradas: ['configuracao_agenda'], funcoes: [], referenciadas: []}}),
+  '144': congelar({escopo: 'áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 143',
+    arquivos: [['precheck', 'database/checks/20261129_144_precheck.sql', 'a23a3f778552c59133172d6e24385c0345273d13d4d28676e79c3c44a719eb3c'],
+      ['migration', 'database/migrations/20261129_144_whatsapp_audio_transcrito.sql', 'e175212c4c0ff44deb3f1402d9db2f78ce38fd9acb149f67d1081fff4ffb00d7'],
+      ['postcheck', 'database/checks/20261129_144_postcheck.sql', '0edfcd5018e5da8568f59f8eed695d51ef97f1d957f99547e161704e57f8386c']],
+    criados: [coluna('whatsapp_atendimento_mensagens', 'entrada_midia_tipo'), coluna('whatsapp_atendimento_mensagens', 'entrada_midia_id'),
+      coluna('whatsapp_atendimento_mensagens', 'texto_origem'), funcao('kidmais_144_midia_so_pendente()')],
+    // ALTER TABLE ADD COLUMN + ADD CONSTRAINT + CREATE TRIGGER em whatsapp_atendimento_mensagens (dono da tabela) e a função
+    // do gatilho (SECURITY INVOKER, search_path fixo); sem chave estrangeira nova.
+    privilegios: {criaNoSchema: true, alteradas: ['whatsapp_atendimento_mensagens'], funcoes: [], referenciadas: []}}),
   '145': congelar({escopo: 'comprovante do sinal enviado pela família (duas tabelas novas com gatilhos de guarda; o código funciona sem elas e a função fica desligada sem PRE_RESERVA_COMPROVANTE=on); exige a 130 e a 131 e, no registro, a 136',
     arquivos: [['precheck', 'database/checks/20261201_145_precheck.sql', '0f1f911b321ae828436859f5a1f6563227b7117c1465b3f4e6d007e600dd92e6'],
       ['migration', 'database/migrations/20261201_145_pre_reserva_comprovantes.sql', '1ec4f16b6e5efd6f5a4a474eb88010aff129a9ec8dca48b9c6389eaa8ce1bc1d'],
@@ -262,7 +285,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return {corpos: carregar(raiz, id)};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139 e a 143 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140 e a 143 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -481,7 +504,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '143', '145']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
