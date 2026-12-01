@@ -1,0 +1,467 @@
+{
+  "geradoEm": "2026-09-28T11:45:08.829Z",
+  "modo": "APLICACAO",
+  "alvo": {
+    "host": "dpg-daidko3m8hqs73ce4jt0-a.virginia-postgres.render.com",
+    "porta": 5432,
+    "banco": "kidmais_staging_1z91"
+  },
+  "passos": [
+    {
+      "passo": "0_identidade",
+      "ok": true,
+      "ms": 530,
+      "dados": {
+        "banco": "kidmais_staging_1z91",
+        "usuario": "kidmais_staging_1z91_user",
+        "porta": 5432,
+        "versao": "18.6 (Debian 18.6-1.pgdg12+2)",
+        "versao_num": 180006,
+        "isolamento": "read committed",
+        "tls": true,
+        "superusuario": false
+      }
+    },
+    {
+      "passo": "0_estado_e_dono",
+      "ok": true,
+      "ms": 549,
+      "dados": {
+        "uk_pre_053": true,
+        "funcoes_053": 0,
+        "funcoes_054": 0,
+        "colunas_054": 0,
+        "tabelas_de_outro_dono": null,
+        "outras_conexoes": [
+          {
+            "usename": "kidmais_staging_app_v2",
+            "state": "idle",
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "passo": "0_hash_tabelas_intocadas_antes",
+      "ok": true,
+      "ms": 6241,
+      "dados": {
+        "fechamento_revisoes": {
+          "n": 2,
+          "h": "8c4df0345249bd6f9618bb27a0c75c89"
+        },
+        "fechamento_adicionais": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_revisao_adicionais": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_pacote_snapshots": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_pacote_composicao": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "pacotes": {
+          "n": 7,
+          "h": "f386885ff0831adbeb28ca192444a3d7"
+        },
+        "precos_pacote": {
+          "n": 207,
+          "h": "92842c9d444ee7e24ffd42adaaaad34c"
+        },
+        "precos_adicional": {
+          "n": 198,
+          "h": "361ef9b4538ad902fdc5f37bf9847a31"
+        },
+        "regras_desconto_pacote": {
+          "n": 16,
+          "h": "f022d712e1c4b3cd3bae11570ec9134f"
+        },
+        "tabelas_preco": {
+          "n": 3,
+          "h": "4ae827fd2d4fc488826caf94740e6692"
+        },
+        "adicionais": {
+          "n": 33,
+          "h": "31cac7adff778e2c8800a6fbc3ccff44"
+        },
+        "pacote_adicionais": {
+          "n": 229,
+          "h": "d6d7fd87978791266b3cd2d1cf7db363"
+        },
+        "empresas": {
+          "n": 1,
+          "h": "f628a3fb59f7604e2a04743cea9bb352"
+        },
+        "contratos": {
+          "n": 2,
+          "h": "fba78557b9a2fc3d33c48c3eb1372622"
+        },
+        "contrato_fluxos": {
+          "n": 2,
+          "h": "a701739cc540768ea93a609d38f866a4"
+        },
+        "festas": {
+          "n": 1,
+          "h": "f6ee6c7fa67bb8fece19a64f748a8ca7"
+        }
+      }
+    },
+    {
+      "passo": "0_relogio_servidor",
+      "ok": true,
+      "ms": 576,
+      "dados": {
+        "agora": "2026-09-28T11:45:17.748Z"
+      }
+    },
+    {
+      "passo": "1_precheck_053",
+      "ok": true,
+      "ms": 1216,
+      "dados": {
+        "marco": "pre_053",
+        "fechamentos_legado_sem_empresa": "0"
+      }
+    },
+    {
+      "passo": "2_up_053",
+      "ok": true,
+      "ms": 608,
+      "dados": {
+        "aplicada": true
+      }
+    },
+    {
+      "passo": "3_postcheck_053",
+      "ok": true,
+      "ms": 755,
+      "dados": {
+        "marco": "pos_053",
+        "fechamentos_legado_sem_empresa": "0"
+      }
+    },
+    {
+      "passo": "4_precheck_054",
+      "ok": true,
+      "ms": 611,
+      "dados": {
+        "marco": "pre_054",
+        "clientes_total": "3",
+        "fechamentos_total": "2",
+        "clientes_receberao_empresa": "2",
+        "clientes_permanecerao_sem_empresa": "1",
+        "fechamentos_receberao_empresa": "2",
+        "fechamentos_pacote_legado": "0",
+        "clientes_hash": "6645cb79de29d09b843b008a63d19a6a",
+        "fechamentos_hash": "f226d5364831d259ab1678f835ad96e7"
+      }
+    },
+    {
+      "passo": "5_up_054",
+      "ok": true,
+      "ms": 1044,
+      "dados": {
+        "aplicada": true
+      }
+    },
+    {
+      "passo": "6_backfill_imediato_054",
+      "ok": true,
+      "ms": 496,
+      "dados": {
+        "marco": "backfill_imediato_054",
+        "clientes_nulos": "1",
+        "clientes_com_empresa": "2"
+      }
+    },
+    {
+      "passo": "7_postcheck_054",
+      "ok": true,
+      "ms": 576,
+      "dados": {
+        "marco": "pos_054",
+        "clientes_total": "3",
+        "fechamentos_total": "2",
+        "clientes_com_empresa": "2",
+        "clientes_sem_empresa": "1",
+        "fechamentos_com_empresa": "2",
+        "fechamentos_sem_empresa": "0",
+        "clientes_hash": "6645cb79de29d09b843b008a63d19a6a",
+        "fechamentos_hash": "f226d5364831d259ab1678f835ad96e7"
+      }
+    },
+    {
+      "passo": "8_hash_tabelas_intocadas_depois",
+      "ok": true,
+      "ms": 6108,
+      "dados": {
+        "fechamento_revisoes": {
+          "n": 2,
+          "h": "8c4df0345249bd6f9618bb27a0c75c89"
+        },
+        "fechamento_adicionais": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_revisao_adicionais": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_pacote_snapshots": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "fechamento_pacote_composicao": {
+          "n": 0,
+          "h": "d41d8cd98f00b204e9800998ecf8427e"
+        },
+        "pacotes": {
+          "n": 7,
+          "h": "f386885ff0831adbeb28ca192444a3d7"
+        },
+        "precos_pacote": {
+          "n": 207,
+          "h": "92842c9d444ee7e24ffd42adaaaad34c"
+        },
+        "precos_adicional": {
+          "n": 198,
+          "h": "361ef9b4538ad902fdc5f37bf9847a31"
+        },
+        "regras_desconto_pacote": {
+          "n": 16,
+          "h": "f022d712e1c4b3cd3bae11570ec9134f"
+        },
+        "tabelas_preco": {
+          "n": 3,
+          "h": "4ae827fd2d4fc488826caf94740e6692"
+        },
+        "adicionais": {
+          "n": 33,
+          "h": "31cac7adff778e2c8800a6fbc3ccff44"
+        },
+        "pacote_adicionais": {
+          "n": 229,
+          "h": "d6d7fd87978791266b3cd2d1cf7db363"
+        },
+        "empresas": {
+          "n": 1,
+          "h": "f628a3fb59f7604e2a04743cea9bb352"
+        },
+        "contratos": {
+          "n": 2,
+          "h": "fba78557b9a2fc3d33c48c3eb1372622"
+        },
+        "contrato_fluxos": {
+          "n": 2,
+          "h": "a701739cc540768ea93a609d38f866a4"
+        },
+        "festas": {
+          "n": 1,
+          "h": "f6ee6c7fa67bb8fece19a64f748a8ca7"
+        }
+      }
+    },
+    {
+      "passo": "8_provas_finais",
+      "ok": true,
+      "ms": 1074,
+      "dados": {
+        "colunas": [
+          {
+            "tabela": "clientes",
+            "tipo": "uuid",
+            "nula": "YES",
+            "padrao": null
+          },
+          {
+            "tabela": "fechamentos",
+            "tipo": "uuid",
+            "nula": "YES",
+            "padrao": null
+          }
+        ],
+        "gatilhos": [
+          {
+            "tabela": "clientes",
+            "gatilho": "clientes_054_empresa_imutavel_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "clientes",
+            "gatilho": "clientes_atualizado_em_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "clientes",
+            "gatilho": "clientes_validar_cliente_principal_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_adicionais",
+            "gatilho": "fechamento_adicionais_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_pacote_composicao",
+            "gatilho": "fechamento_pacote_composicao_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_pacote_snapshots",
+            "gatilho": "fechamento_pacote_snapshots_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisao_adicionais",
+            "gatilho": "fechamento_revisao_adicionais_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fechamento_revisoes_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fechamento_revisoes_053_filhos_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fechamento_revisoes_054_cliente_coerente_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "festa019_lock_revisao",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fr_agenda_validar_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fr_atualizado_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fr_base_proteger_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fr_preservar_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamento_revisoes",
+            "gatilho": "fr_validar_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_053_empresa_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_053_filhos_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_054_cliente_coerente_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_054_empresa_coerente_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_054_empresa_imutavel_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fechamentos_atualizado_em_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "festa019_fechamento",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "festa019_lock_fechamento",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fr_confirmacao_agenda_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "fechamentos",
+            "gatilho": "fr_fechamento_proteger_trg",
+            "habilitado": "O"
+          },
+          {
+            "tabela": "regras_desconto_pacote",
+            "gatilho": "regras_desconto_pacote_053_utilizada_trg",
+            "habilitado": "O"
+          }
+        ],
+        "contagens": {
+          "fechamentos_com_empresa": 2,
+          "fechamentos_sem_empresa": 0,
+          "clientes_com_empresa": 2,
+          "clientes_sem_empresa": 1,
+          "grupos_ambiguos": 0,
+          "fechamentos_empresa_diferente_do_pacote": 0
+        },
+        "atualizadoDepoisDoInicio": {
+          "clientes": 0,
+          "fechamentos": 0
+        }
+      }
+    }
+  ],
+  "parouEm": null,
+  "decisao": "A_SCHEMA_STAGING_PRONTO_PARA_PR12",
+  "verificacoes": {
+    "colunasEmpresaIdExistem": true,
+    "todosGatilhosHabilitados": true,
+    "gatilhosNaoHabilitados": [],
+    "gruposAmbiguosZero": true,
+    "fechamentosComEmpresaEsperado": true,
+    "clientesComEmpresaEsperado": true,
+    "clientesSemEmpresaEsperado": true,
+    "fechamentoCoerenteComPacote": true,
+    "atualizadoEmPreservado": true,
+    "clientesInalteradosForaEmpresaId": true,
+    "fechamentosInalteradosForaEmpresaId": true,
+    "demaisTabelasInalteradas": true,
+    "tabelasAlteradas": [],
+    "backfillImediato": {
+      "marco": "backfill_imediato_054",
+      "clientes_nulos": "1",
+      "clientes_com_empresa": "2"
+    },
+    "precheck053": {
+      "marco": "pre_053",
+      "fechamentos_legado_sem_empresa": "0"
+    }
+  }
+}

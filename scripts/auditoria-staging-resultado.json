@@ -1,0 +1,773 @@
+{
+  "geradoEm": "2026-09-28T11:29:28.731Z",
+  "modo": "SOMENTE_LEITURA",
+  "alvoDeclarado": {
+    "host": "dpg-daidko3m8hqs73ce4jt0-a.virginia-postgres.render.com",
+    "porta": 5432,
+    "banco": "kidmais_staging_1z91"
+  },
+  "etapas": {
+    "0_identidade": {
+      "ok": true,
+      "dados": {
+        "banco": "kidmais_staging_1z91",
+        "usuario": "kidmais_staging_1z91_user",
+        "porta": 5432,
+        "versao": "18.6 (Debian 18.6-1.pgdg12+2)",
+        "versao_num": 180006,
+        "transacao_somente_leitura": "on",
+        "sessao_somente_leitura": "on",
+        "tls": true,
+        "superusuario": false
+      }
+    },
+    "1_estado_053": {
+      "ok": true,
+      "dados": {
+        "uk_pre_053_presente": true,
+        "fk_053_presente": false,
+        "funcoes_053": "0",
+        "gatilhos_053": "0"
+      }
+    },
+    "2_estado_054": {
+      "ok": true,
+      "dados": {
+        "colunas_empresa_id": null,
+        "funcoes_054": "0",
+        "gatilhos_054": "0",
+        "tabela_pacotes": true,
+        "pacotes_empresa_id": true
+      }
+    },
+    "3a_dependencias_053": {
+      "ok": true,
+      "dados": [
+        {
+          "gatilho": "adicionais_empresa_imutavel_trg",
+          "tabela": "adicionais",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "fechamento_pacote_composicao_imutavel",
+          "tabela": "fechamento_pacote_composicao",
+          "funcao": "public.kidmais_029_fotografia_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "fechamento_pacote_snapshots_imutavel",
+          "tabela": "fechamento_pacote_snapshots",
+          "funcao": "public.kidmais_029_fotografia_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "pacote_adicionais_empresa_trg",
+          "tabela": "pacote_adicionais",
+          "funcao": "public.kidmais_034_pacote_adicionais_empresa()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "pacotes_empresa_imutavel_trg",
+          "tabela": "pacotes",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "precos_adicional_calculo_utilizado_trg",
+          "tabela": "precos_adicional",
+          "funcao": "public.kidmais_030_preco_utilizado()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "precos_adicional_empresa_trg",
+          "tabela": "precos_adicional",
+          "funcao": "public.kidmais_034_precos_adicional_empresa()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "precos_pacote_calculo_utilizado_trg",
+          "tabela": "precos_pacote",
+          "funcao": "public.kidmais_030_preco_utilizado()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "precos_pacote_empresa_trg",
+          "tabela": "precos_pacote",
+          "funcao": "public.kidmais_034_precos_pacote_empresa()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "tabelas_preco_empresa_imutavel_trg",
+          "tabela": "tabelas_preco",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        }
+      ]
+    },
+    "3b_dependencias_054": {
+      "ok": true,
+      "dados": [
+        {
+          "gatilho": "adicionais_empresa_imutavel_trg",
+          "tabela": "adicionais",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "clientes_atualizado_em_trg",
+          "tabela": "clientes",
+          "funcao": "public.kidmais_set_atualizado_em()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "fechamento_adicionais_053_empresa_trg",
+          "tabela": "fechamento_adicionais",
+          "funcao": "public.kidmais_053_fechamento_adicional()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamento_pacote_composicao_053_empresa_trg",
+          "tabela": "fechamento_pacote_composicao",
+          "funcao": "public.kidmais_053_composicao()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamento_pacote_snapshots_053_empresa_trg",
+          "tabela": "fechamento_pacote_snapshots",
+          "funcao": "public.kidmais_053_fotografia()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamento_revisao_adicionais_053_empresa_trg",
+          "tabela": "fechamento_revisao_adicionais",
+          "funcao": "public.kidmais_053_revisao_adicional()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamento_revisoes_053_empresa_trg",
+          "tabela": "fechamento_revisoes",
+          "funcao": "public.kidmais_053_revisao()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamento_revisoes_053_filhos_trg",
+          "tabela": "fechamento_revisoes",
+          "funcao": "public.kidmais_053_revisao_filhos()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamentos_053_empresa_trg",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais_053_fechamento()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamentos_053_filhos_trg",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais_053_fechamento_filhos()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "fechamentos_atualizado_em_trg",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais_set_atualizado_em()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "festa019_fechamento",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais019_validar_contrato()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "festa019_lock_fechamento",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais019_lock_ocupacao()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "fr_confirmacao_agenda_trg",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais_validar_agenda_revisao()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "fr_fechamento_proteger_trg",
+          "tabela": "fechamentos",
+          "funcao": "public.kidmais_proteger_fechamento_em_revisao()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "pacotes_empresa_imutavel_trg",
+          "tabela": "pacotes",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        },
+        {
+          "gatilho": "regras_desconto_pacote_053_utilizada_trg",
+          "tabela": "regras_desconto_pacote",
+          "funcao": "public.kidmais_053_desconto_utilizado()",
+          "funcao_existe": false,
+          "gatilho_existe": false,
+          "conforme": false
+        },
+        {
+          "gatilho": "tabelas_preco_empresa_imutavel_trg",
+          "tabela": "tabelas_preco",
+          "funcao": "public.kidmais_036_empresa_pai_imutavel()",
+          "funcao_existe": true,
+          "gatilho_existe": true,
+          "conforme": true
+        }
+      ]
+    },
+    "3c_funcoes_base": {
+      "ok": true,
+      "dados": {
+        "f034": true,
+        "f030": true,
+        "f036": true,
+        "f014_016_proteger": true,
+        "f019_agenda": true,
+        "f019_contrato": true,
+        "f019_lock": true,
+        "f_atualizado_em": true
+      }
+    },
+    "3d_gatilhos_tabelas_afetadas": {
+      "ok": true,
+      "dados": [
+        {
+          "tabela": "clientes",
+          "gatilho": "clientes_atualizado_em_trg",
+          "funcao": "kidmais_set_atualizado_em",
+          "habilitado": "O",
+          "tipo": 19,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "clientes",
+          "gatilho": "clientes_validar_cliente_principal_trg",
+          "funcao": "kidmais_validar_cliente_principal",
+          "habilitado": "O",
+          "tipo": 23,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": [
+            "cliente_principal_id",
+            "status"
+          ]
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "festa019_lock_revisao",
+          "funcao": "kidmais019_lock_ocupacao",
+          "habilitado": "O",
+          "tipo": 23,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "fr_agenda_validar_trg",
+          "funcao": "kidmais_validar_agenda_revisao",
+          "habilitado": "O",
+          "tipo": 21,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "fr_atualizado_trg",
+          "funcao": "kidmais_set_atualizado_em",
+          "habilitado": "O",
+          "tipo": 19,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "fr_base_proteger_trg",
+          "funcao": "kidmais_proteger_fechamento_em_revisao",
+          "habilitado": "O",
+          "tipo": 21,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "fr_preservar_trg",
+          "funcao": "kidmais_preservar_revisao_operacional",
+          "habilitado": "O",
+          "tipo": 27,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "gatilho": "fr_validar_trg",
+          "funcao": "kidmais_validar_revisao_operacional",
+          "habilitado": "O",
+          "tipo": 21,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamentos",
+          "gatilho": "fechamentos_atualizado_em_trg",
+          "funcao": "kidmais_set_atualizado_em",
+          "habilitado": "O",
+          "tipo": 19,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamentos",
+          "gatilho": "festa019_fechamento",
+          "funcao": "kidmais019_validar_contrato",
+          "habilitado": "O",
+          "tipo": 21,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamentos",
+          "gatilho": "festa019_lock_fechamento",
+          "funcao": "kidmais019_lock_ocupacao",
+          "habilitado": "O",
+          "tipo": 23,
+          "diferivel": false,
+          "inicialmente_diferido": false,
+          "de_restricao": false,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamentos",
+          "gatilho": "fr_confirmacao_agenda_trg",
+          "funcao": "kidmais_validar_agenda_revisao",
+          "habilitado": "O",
+          "tipo": 21,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        },
+        {
+          "tabela": "fechamentos",
+          "gatilho": "fr_fechamento_proteger_trg",
+          "funcao": "kidmais_proteger_fechamento_em_revisao",
+          "habilitado": "O",
+          "tipo": 17,
+          "diferivel": true,
+          "inicialmente_diferido": true,
+          "de_restricao": true,
+          "colunas": []
+        }
+      ]
+    },
+    "4_precheck_053_oficial": {
+      "ok": true,
+      "dados": {
+        "passou": true,
+        "marco": {
+          "marco": "pre_053",
+          "fechamentos_legado_sem_empresa": "0"
+        }
+      }
+    },
+    "5_precheck_054_oficial": {
+      "ok": false,
+      "codigo": "P0001",
+      "mensagem": "054: dependência ausente ou degradada: fechamento_adicionais_053_empresa_trg, fechamento_pacote_composicao_053_empresa_trg, fechamento_pacote_snapshots_053_empresa_trg, fechamento_revisao_adicionais_053_empresa_trg, fechamento_revisoes_053_empresa_trg, fechamento_revisoes_053_filhos_trg, fechamentos_053_empresa_trg, fechamentos_053_filhos_trg, regras_desconto_pacote_053_utilizada_trg."
+    },
+    "6_ambiguidade_054": {
+      "ok": true,
+      "dados": {
+        "clientes_total": "3",
+        "clientes_mesclados": "0",
+        "mesclados_sem_principal": "0",
+        "fechamentos_total": "2",
+        "grupos_ambiguos": "0",
+        "grupos_ambiguos_ids": null,
+        "clientes_receberao_empresa": "2",
+        "clientes_ficarao_sem_empresa": "1",
+        "fechamentos_receberao_empresa": "2",
+        "fechamentos_pacote_legado": "0",
+        "empresas_com_pacote": "1"
+      }
+    },
+    "7a_guarda_014_016_hash_preparacao": {
+      "ok": true,
+      "dados": {
+        "fechamentos_com_preparacao_aberta": "1",
+        "hash_divergente": "0",
+        "fechamentos_com_mais_de_uma_aberta": null,
+        "ids_divergentes": null
+      }
+    },
+    "7b_guarda_019_contrato": {
+      "ok": true,
+      "dados": {
+        "contratos_tocados": "2",
+        "cancelado_com_preparacao_aberta": "0",
+        "assinado_sem_formalizacao": "0",
+        "assinado_sem_festa_ativa": "0",
+        "ids_assinado_problema": null
+      }
+    },
+    "7c_guarda_019_agenda_conflitos": {
+      "ok": true,
+      "dados": {
+        "fechamentos_ocupando_agenda": "1",
+        "conflito_agenda_confirmada": "0",
+        "conflito_entre_contratacoes": "0",
+        "conflito_com_bloqueio": "0"
+      }
+    },
+    "8a_donos_e_privilegios_app": {
+      "ok": true,
+      "dados": [
+        {
+          "tabela": "adicionais",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "clientes",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "contratos",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "empresas",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamento_adicionais",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamento_pacote_composicao",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamento_pacote_snapshots",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamento_revisao_adicionais",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamento_revisoes",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "fechamentos",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "pacote_adicionais",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "pacotes",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "precos_adicional",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "precos_pacote",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "regras_desconto_pacote",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        },
+        {
+          "tabela": "tabelas_preco",
+          "dono": "kidmais_staging_1z91_user",
+          "rls": false,
+          "app_select": true,
+          "app_insert": true,
+          "app_update": true,
+          "app_delete": true,
+          "app_trigger": true,
+          "app_references": true
+        }
+      ]
+    },
+    "8b_papeis": {
+      "ok": true,
+      "dados": [
+        {
+          "papel": "kidmais_staging_1z91_user",
+          "rolsuper": false,
+          "rolcreaterole": true,
+          "rolcreatedb": true,
+          "rolbypassrls": false,
+          "rolcanlogin": false,
+          "dono_de_tabela_afetada": true,
+          "app_e_membro": true,
+          "create_no_schema_public": true,
+          "temp_no_banco": true
+        },
+        {
+          "papel": "kidmais_staging_app_v2",
+          "rolsuper": false,
+          "rolcreaterole": false,
+          "rolcreatedb": false,
+          "rolbypassrls": false,
+          "rolcanlogin": true,
+          "dono_de_tabela_afetada": false,
+          "app_e_membro": true,
+          "create_no_schema_public": true,
+          "temp_no_banco": true
+        }
+      ]
+    },
+    "8c_donos_funcoes_guarda": {
+      "ok": true,
+      "dados": [
+        {
+          "funcao": "kidmais019_lock_ocupacao",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais019_validar_contrato",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_030_preco_utilizado",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_034_recusar_empresa_distinta",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_036_empresa_pai_imutavel",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_proteger_fechamento_em_revisao",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_set_atualizado_em",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        },
+        {
+          "funcao": "kidmais_validar_agenda_revisao",
+          "dono": "kidmais_staging_1z91_user",
+          "security_definer": false
+        }
+      ]
+    },
+    "9_volume_e_atividade": {
+      "ok": true,
+      "dados": {
+        "contratos": "2",
+        "revisoes": "2",
+        "tamanho_fechamentos": "120 kB",
+        "tamanho_clientes": "128 kB",
+        "conexoes": [
+          {
+            "usename": "kidmais_staging_app_v2",
+            "app": "(sem nome)",
+            "state": "idle",
+            "n": 1
+          }
+        ]
+      }
+    }
+  }
+}
