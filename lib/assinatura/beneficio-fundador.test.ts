@@ -37,7 +37,8 @@ test('consulta filtrada pela empresa, sem liberada, sem documento nem id do prov
     assert.match(consulta, /beneficio_fim > clock_timestamp\(\)/);
     assert.doesNotMatch(consulta, /documento_beneficiario/);
     // O id do pagamento só entra na comparação da recontratação (Astra r1); nunca é devolvido.
-    assert.doesNotMatch(consulta.replace(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/, ''), /pagamento_confirmacao_id/);
+    assert.doesNotMatch(consulta.replace(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/, '')
+        .replace(/\(f\.estado = 'CONFIRMADA' AND EXISTS \(SELECT 1 FROM assinatura_contratacoes nova[\s\S]*?\)\) AS interrompida/, ''), /pagamento_confirmacao_id/);
     assert.doesNotMatch(consulta, /interval|\+ ?'?12/i, 'não recalcula o fim: usa o persistido');
     for (const s of sql) assert.doesNotMatch(s, /\b(INSERT|UPDATE|DELETE)\b/);
 });
@@ -54,7 +55,7 @@ test('sem a 090: fase nula; com a 090: fase da concessão', async () => {
 test('Gestão recebe só estado, datas e oferta; vaga e fase ficam para o desenvolvedor', async () => {
     const { tx } = executor({ planos: true, campanha: true, linha: LINHA });
     assert.deepEqual(await consultarBeneficioFundador(tx, 'e1'), { situacao: 'CONFIRMADA_VIGENTE', reservadaEm: LINHA.reservadaEm, confirmadaEm: LINHA.confirmadaEm,
-        beneficioFim: LINHA.beneficioFim, contratacaoId: 'o1', contratacaoEstado: 'CONFIRMADA', recontratada: false });
+        beneficioFim: LINHA.beneficioFim, contratacaoId: 'o1', contratacaoEstado: 'CONFIRMADA', recontratada: false, interrompida: false });
     assert.equal(await consultarBeneficioFundador(executor({ planos: true, campanha: true }).tx, 'e1'), null, 'sem concessão');
 });
 
@@ -94,6 +95,23 @@ test('recontratação depois de interrupção (01/12/2026): texto não promete o
     // Astra r1: sinal persistido, sem relógio; a original compartilha com a concessão o pagamento que a confirmou.
     assert.match(sql.at(-1)!, /concessao\.id = o\.fundador_id AND concessao\.estado = 'CONFIRMADA'\s+AND concessao\.pagamento_confirmacao_id IS DISTINCT FROM o\.pagamento_confirmacao_id/);
     assert.doesNotMatch(sql.at(-1)!.match(/EXISTS \(SELECT 1 FROM assinatura_fundadores concessao[\s\S]*?\) AS recontratada/)![0], /clock_timestamp|now\(\)|beneficio_fim/);
+});
+
+test('Astra r2: concessão de assinatura encerrada é apresentada como histórica, sem prometer os 20%', async () => {
+    const vigente = textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim, interrompida: true })!;
+    assert.match(vigente, /na assinatura anterior, que foi encerrada/);
+    assert.match(vigente, /no anual, a contratação sai pelo preço do plano, sem o desconto Fundador/);
+    assert.doesNotMatch(vigente, /depois, 20%|enquanto a assinatura continuar ativa/);
+    const encerrada = textoBeneficioFundador({ situacao: 'ENCERRADA', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim, interrompida: true })!;
+    assert.match(encerrada, /Vale o preço do plano\.$/);
+    assert.doesNotMatch(encerrada, /vale 20%/);
+    const retomada = textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim, recontratada: true, interrompida: true })!;
+    assert.match(retomada, /depois, o preço do plano/, 'recontratação Fundador confirmada mantém o texto próprio');
+    const { tx, sql } = executor({ planos: true, campanha: true, linha: { ...LINHA, interrompida: true } });
+    assert.equal((await consultarBeneficioFundador(tx, 'e1'))?.interrompida, true);
+    // Qualquer contratação posterior à confirmação que não seja a original, inclusive sem Fundador (anual da recontratação).
+    assert.match(sql.at(-1)!, /nova\.empresa_id = f\.empresa_id AND nova\.estado <> 'CANCELADA' AND nova\.criada_em > f\.confirmada_em\s+AND nova\.pagamento_confirmacao_id IS DISTINCT FROM f\.pagamento_confirmacao_id/);
+    assert.doesNotMatch(sql.at(-1)!, /nova\.fundador_id/);
 });
 
 test('sinal da recontratação (Astra r1): a primeira contratação nunca é marcada; a nova, mesmo em aberto, é', () => {

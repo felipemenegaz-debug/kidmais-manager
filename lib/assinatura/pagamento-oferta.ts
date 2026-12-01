@@ -23,7 +23,9 @@ export function pagamentoDaOferta(oferta: Oferta, assinatura: AssinaturaProvedor
     // - a data de transição é a `primeira_data_regular` do registro vigente da renovação, que pode ter sido reagendada para
     //   garantir o aviso de 30 dias; até ela o provedor segue cobrando o valor Fundador. Sem registro, o fim do benefício.
     const transicao = dataRegularRenovacao ?? beneficioFim?.slice(0,10) ?? null;
-    const regular = oferta.estado !== 'EM_ABERTO' && (
+    // Revisão do Astra r2: o pagamento que confirmou a oferta é a primeira parcela e segue valendo o preço aceito ao ser
+    // reprocessado depois da confirmação (mesmo quando venceu no último dia dos 12 meses e ainda não há registro de renovação).
+    const regular = oferta.estado !== 'EM_ABERTO' && pagamento.id !== oferta.pagamento_confirmacao_id && (
         (transicao !== null && pagamento.dueDate >= transicao)
         || (oferta.ciclo === 'ANUAL' && oferta.estado === 'CONFIRMADA' && dataRegularRenovacao === null
             && pagamento.id !== oferta.pagamento_confirmacao_id));

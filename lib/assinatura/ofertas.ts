@@ -216,6 +216,9 @@ export async function consultarOfertas(tx: DbExecutor, empresaId: string, env: A
         aguardandoVaga: pendente ? false : campanha?.aguardando ?? false,
         fundador: pendente ? pendente.fundador_id !== null : campanha?.elegivel ?? false,
         fundadorRecontratacao,
+        // Revisão do Astra r2: concessão própria já confirmada e a empresa na tela de contratar = assinatura anterior encerrada,
+        // mesmo sem os 40% vigentes ou com recontratação anual (sem Fundador); a situação do benefício vira histórica.
+        concessaoInterrompida: campanha?.recontratacao === true,
         // Indicativo: o checkout recalcula sob trava e pede nova confirmação se a fase ou as vagas mudarem.
         campanha: campanha ? campanha.resumo : null,
         bloqueio: campanha?.bloqueio && !pendente ? { codigo: campanha.bloqueio.codigo, mensagem: campanha.bloqueio.mensagem } : null,

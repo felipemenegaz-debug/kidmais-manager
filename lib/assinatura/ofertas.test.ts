@@ -215,6 +215,11 @@ test('Astra r1 (P2): primeira parcela em aberto vale o preço aceito, mesmo venc
     assert.ok(pagamentoDaOferta(oferta, sub, [ultimoDia], 'cus_1', fim, true), 'recontratação aceita antes do instante do fim');
     assert.equal(pagamentoDaOferta(oferta, sub, [{ ...ultimoDia, valorCentavos: 19700 }], 'cus_1', fim, true), null);
     assert.ok(pagamentoDaOferta(oferta, sub, [ultimoDia], 'cus_1', fim, false, '2027-10-09'));
+    // Astra r2 (P1): a MESMA parcela, reprocessada depois da confirmação, sem registro de renovação, continua aceita.
+    const confirmadaPorEla: Oferta = { ...oferta, estado: 'CONFIRMADA', pagamento_confirmacao_id: ultimoDia.id };
+    assert.ok(pagamentoDaOferta(confirmadaPorEla, sub, [ultimoDia], 'cus_1', fim, true));
+    assert.equal(pagamentoDaOferta(confirmadaPorEla, sub, [{ ...ultimoDia, valorCentavos: 19700 }], 'cus_1', fim, true), null);
+    assert.equal(pagamentoDaOferta(confirmadaPorEla, sub, [{ ...ultimoDia, id: 'pay_seguinte' }], 'cus_1', fim, true), null, 'outra parcela no mesmo vencimento já é regular');
 });
 
 test('segundo pagamento anual do Fundador é o de continuidade (20%) mesmo se primeiro pagamento foi confirmado atrasado', () => {
@@ -351,6 +356,8 @@ test('Astra r1 (P1): recontratação com os 40% vigentes — anual pelo preço d
     const c = await consultarOfertas(db, E, env);
     const essencial = c!.planos.find(p => p.id === 'essencial')!;
     assert.deepEqual([c?.fundador, c?.fundadorRecontratacao], [true, true]);
+    assert.equal(c?.concessaoInterrompida, true, 'Astra r2: tela apresenta a concessão como histórica');
+    assert.equal((await consultarOfertas(new Banco(), E, env))?.concessaoInterrompida, false, 'campanha nova não é interrupção');
     assert.equal(essencial.anual, essencial.anualRegular, 'tela mostra o anual pelo preço do plano');
     assert.notEqual(essencial.mensal, essencial.mensalRegular, 'mensal segue com os 40%');
     await assert.rejects(prepararOferta(db, E, U, { ...pedido, ciclo: 'ANUAL', valorEsperadoCentavos: valorComercial('essencial', 'anual', true) }),
