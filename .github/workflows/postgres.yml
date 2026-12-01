@@ -1,0 +1,140 @@
+name: PostgreSQL descartável
+
+# Regressão *.postgres.test.ts (check:v1:postgres) num PostgreSQL 18 descartável criado dentro de cada job.
+# Plano e decisões: docs/CI_POSTGRES.md. Não substitui o job `ci` (ci.yml), que continua sem banco.
+#
+# Como o cluster do CI é reconhecido: pelas MESMAS travas de um cluster descartável local, sem nada afrouxado. O executor
+# e as suítes só conectam num servidor que se identifica como cluster_name = 'kidmais_descartavel', em 127.0.0.1, na
+# porta autorizada (KIDMAIS_DESCARTAVEL_AUTORIZACAO literal), com o papel kidmais_descartavel, sem senha e sem o banco
+# kidmais_manager; DATABASE_URL e PG* são removidas antes de conectar.
+#
+# Por que não `services: postgres` nem contêiner: o serviço do Actions responde pelo IP da rede do Docker e pela porta
+# 5432 de dentro do contêiner (as travas recusariam) e não aceita `-c cluster_name=...`; e a suíte conferidor-g-vazio
+# roda pg_dump/pg_restore do BINDIR que o próprio servidor informa, que num contêiner não existe no runner. Por isso o
+# PostgreSQL 18 é instalado no runner (pacotes oficiais PGDG) e o cluster é criado com o mesmo initdb e o mesmo
+# postgresql.conf do script local (scripts/pg-descartavel-061.cjs), num diretório temporário do job.
+
+on:
+  schedule:
+    # Todo dia às 06:00 UTC (03:00 em Brasília). O GitHub só agenda pelo arquivo da branch padrão (main); o job testa
+    # staging (checkout abaixo). Até este arquivo chegar a main, só o disparo manual funciona.
+    - cron: '0 6 * * *'
+  # Push em staging só quando muda o próprio gate (workflow, executor, seletor, receita, lista de falhas): a mudança no
+  # gate se prova nele mesmo, e a primeira rodada acontece no merge deste arquivo em staging, antes de ele chegar a main.
+  push:
+    branches: [staging]
+    paths:
+      - .github/workflows/postgres.yml
+      - scripts/regressao-v1-postgres.cjs
+      - scripts/regressao-v1-postgres-receita.cjs
+      - scripts/regressao-v1-postgres-falhas.cjs
+      - scripts/regressao-v1-selecao.cjs
+  workflow_dispatch:
+    inputs:
+      somente:
+        description: 'Opcional: suítes exatas separadas por vírgula (KIDMAIS_POSTGRES_SOMENTE). Vazio = rodada inteira.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres:
+    name: postgres (parte ${{ matrix.parte }}/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3, 4, 5, 6]
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      PG_BIN: /usr/lib/postgresql/18/bin
+      PORTA: '55498'
+    steps:
+      # No noturno, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
+
+      - name: Node do projeto e cache npm
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      # Repositório oficial do PostgreSQL (script do postgresql-common da imagem). Sem cluster automático: o único
+      # cluster deste job é o descartável criado abaixo.
+      - name: Instalar PostgreSQL 18 (PGDG)
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          "$PG_BIN/postgres" --version
+
+      # Mesmo initdb e mesmo postgresql.conf de scripts/pg-descartavel-061.cjs (UTF8, locale builtin C.UTF-8, trust;
+      # só 127.0.0.1, porta própria, cluster_name, lc_messages C). O soquete fica no diretório temporário do job.
+      - name: Criar e subir o cluster descartável (só 127.0.0.1:55498)
+        run: |
+          DIR="$RUNNER_TEMP/pg-descartavel"
+          "$PG_BIN/initdb" -D "$DIR" -U kidmais_descartavel --auth=trust --encoding=UTF8 \
+            --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C
+          printf "\n# cluster sintético kidmais (CI)\nlisten_addresses = '127.0.0.1'\nport = %s\ncluster_name = 'kidmais_descartavel'\nlc_messages = 'C'\nunix_socket_directories = '%s'\n" \
+            "$PORTA" "$RUNNER_TEMP" >> "$DIR/postgresql.conf"
+          "$PG_BIN/pg_ctl" -D "$DIR" -l "$RUNNER_TEMP/pg-descartavel.log" -w -t 120 start
+
+      # Conferência antes de qualquer escrita. A receita prova de novo (endereço, porta, papel, cluster_name, sem
+      # kidmais_manager) antes de criar o primeiro banco; aqui também se exige a versão 18.
+      - name: Conferir identidade e versão do servidor
+        run: |
+          linha=$(env -u PGHOST -u PGPORT -u PGUSER -u PGDATABASE "$PG_BIN/psql" -h 127.0.0.1 -p "$PORTA" -U kidmais_descartavel -d postgres -w -tA -F '|' -c \
+            "SELECT current_setting('cluster_name'), host(inet_server_addr()), inet_server_port(), current_user,
+                    current_setting('server_version_num')::int / 10000,
+                    EXISTS (SELECT 1 FROM pg_database WHERE lower(datname) = 'kidmais_manager'),
+                    current_setting('server_version')")
+          echo "servidor: $linha"
+          case "$linha" in
+            "kidmais_descartavel|127.0.0.1|$PORTA|kidmais_descartavel|18|f|"*) echo "identidade e versão conferidas" ;;
+            *) echo "::error::servidor não é o cluster descartável esperado (PostgreSQL 18)"; exit 1 ;;
+          esac
+
+      - name: Regressão PostgreSQL (parte ${{ matrix.parte }} de 6)
+        env:
+          KIDMAIS_POSTGRES_DESCARTAVEL: kidmais_pacotes_v1_descartavel
+          KIDMAIS_DESCARTAVEL_PORTA: '55498'
+          KIDMAIS_DESCARTAVEL_AUTORIZACAO: 127.0.0.1:55498/kidmais_pacotes_v1_descartavel
+          KIDMAIS_POSTGRES_PARTE: ${{ matrix.parte }}/6
+          KIDMAIS_POSTGRES_SOMENTE: ${{ inputs.somente }}
+          KIDMAIS_POSTGRES_RESULTADOS: ${{ runner.temp }}/resultados.json
+        run: |
+          set -o pipefail
+          npm run check:v1:postgres 2>&1 | tee "$RUNNER_TEMP/check-v1-postgres.log"
+
+      - name: Resumo da parte
+        if: always()
+        run: |
+          {
+            echo "### PostgreSQL descartável — parte ${{ matrix.parte }}/6"
+            echo '```'
+            sed -n '/=== Resumo PostgreSQL descartável ===/,$p' "$RUNNER_TEMP/check-v1-postgres.log" 2>/dev/null | head -n 400 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log do servidor PostgreSQL (só em falha)
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/pg-descartavel.log" || true
+
+      - name: Encerrar o cluster descartável
+        if: always()
+        run: '"$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/pg-descartavel" stop -m fast -w || true'
