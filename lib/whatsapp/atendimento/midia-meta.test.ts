@@ -81,10 +81,16 @@ test('A1 download: redirecionamento só para host da lista, no máximo dois', as
 });
 
 test('A1 download: prazo estourado e respostas fora de 2xx', async () => {
-  const pendurado = falsoFetch([(p) => new Promise<Response>((_ok, falha) => p.init.signal?.addEventListener('abort', () => falha(new Error('abortado'))))]);
-  assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: pendurado.buscar, env, prazoMs: 20 })), 'PRAZO');
-  const penduradoNoDownload = falsoFetch([() => descricao(), (p) => new Promise<Response>((_ok, falha) => p.init.signal?.addEventListener('abort', () => falha(new Error('abortado'))))]);
-  assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: penduradoNoDownload.buscar, env, prazoMs: 20 })), 'PRAZO');
+  // O temporizador de AbortSignal.timeout não segura o laço de eventos. Com o fetch falso (sem socket aberto) nada mais o
+  // segura, e no Node 22 do CI o processo do teste terminava com a promessa pendente (cancelledByParent). O intervalo abaixo
+  // mantém o laço vivo só enquanto o prazo corre; em produção o fetch real tem o socket.
+  const vivo = setInterval(() => {}, 10);
+  try {
+    const pendurado = falsoFetch([(p) => new Promise<Response>((_ok, falha) => p.init.signal?.addEventListener('abort', () => falha(new Error('abortado'))))]);
+    assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: pendurado.buscar, env, prazoMs: 20 })), 'PRAZO');
+    const penduradoNoDownload = falsoFetch([() => descricao(), (p) => new Promise<Response>((_ok, falha) => p.init.signal?.addEventListener('abort', () => falha(new Error('abortado'))))]);
+    assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: penduradoNoDownload.buscar, env, prazoMs: 20 })), 'PRAZO');
+  } finally { clearInterval(vivo); }
   for (const status of [400, 401, 404, 500]) {
     assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: falsoFetch([() => json({ error: {} }, status)]).buscar, env })), 'CONSULTA_HTTP');
     assert.equal(await causa(baixarAudioMeta(conexao, 'm', { buscar: falsoFetch([() => descricao(), () => new Response('x', { status })]).buscar, env })), 'DOWNLOAD_HTTP');
