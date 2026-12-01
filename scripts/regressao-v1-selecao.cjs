@@ -347,8 +347,9 @@ const ESTADO_POSTGRES = {
   // Várias unidades U2a (139, LOCAL 30/11/2026, ativação fechada): modelo 131 + 133 e 138 instaladas pela própria suíte e a 139
   // aplicada por ela (pré, migration, pós, down); inércia antes × depois, regime por fixture (guarda desligada só na transação).
   "lib/disponibilidade/unidades-regime-139.postgres.test.ts": { descartavel: "131" },
-  // Várias unidades U2b (140, LOCAL 30/11/2026): modelo 131 + 133, 138 e 139 instaladas pela própria suíte e a 140 aplicada por ela
-  // (pré, migration, pós, down); inércia com o regime vazio, C1 e C2 com o regime por fixture (guarda da 139 desligada só na transação).
+  // Várias unidades U2b para N (140, LOCAL 01/12/2026): modelo 131 + 133, 138 e 139 instaladas pela própria suíte e a 140 aplicada
+  // por ela (pré, migration, pós, down); inércia com o regime vazio, C2′ com três unidades no regime por fixture (guarda da 139
+  // desligada só na transação).
   "lib/disponibilidade/unidades-composicao-140.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },

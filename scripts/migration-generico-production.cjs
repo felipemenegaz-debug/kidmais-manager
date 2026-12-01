@@ -229,21 +229,19 @@ const MIGRATIONS = Object.freeze({
       funcoes: ['kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_fechamento()',
         'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
       referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos']}}),
-  '140': congelar({escopo: 'composição das unidades no regime (U2b mínima): C1, empresa no regime não recebe estabelecimento novo; C2, só habilita a unidade B registrada (uma função, dois gatilhos BEFORE INSERT; regime vazio = nada muda); exige, no registro, a 139',
-    arquivos: [['precheck', 'database/checks/20261130_140_precheck.sql', '25a0d2d777affe33a0ff0e00a932350a030f5e0b88600e5c1d0b569076fdb14d'],
-      ['migration', 'database/migrations/20261130_140_unidades_composicao.sql', '172d62c1aac1b66968c8b34246cc9d459476c283a97a0294115b916aed1e90f8'],
-      ['postcheck', 'database/checks/20261130_140_postcheck.sql', '9fac70488bfd1fdd1a153acc20f67088f0a6401785dda8518dc257b7fce1a361']],
-    // Plano U2b §4: cinco sentinelas — a função; por gatilho, o NOME ocupado (pg_trigger por tabela e nome) e o VÍNCULO correto (o
-    // mesmo gatilho chamando a função da 140). Uma colisão de nome sozinha dá 1/5 e a função com os dois nomes ligados a outra função dá
-    // 3/5: as duas são ESTADO_PARCIAL antes da reserva. to_regclass/to_regprocedure nulos dão falso, nunca erro.
+  '140': congelar({escopo: 'composição das unidades no regime (U2b para N unidades): C2′, empresa no regime habilita qualquer estabelecimento próprio menos a principal (unidade nula); uma função, um gatilho BEFORE INSERT na habilitação; regime vazio = nada muda; o número de unidades fica com o serviço; exige, no registro, a 139',
+    arquivos: [['precheck', 'database/checks/20261130_140_precheck.sql', 'e0c030fba1a7101824350a682e8340c9c22780ae334948c509acd3b7103603cb'],
+      ['migration', 'database/migrations/20261130_140_unidades_composicao.sql', 'c8256b29ed8fa88390584d25a90162edc1b0bffc0d352bd08c7bce401ad8df55'],
+      ['postcheck', 'database/checks/20261130_140_postcheck.sql', '9e08bbb9be3e7298e87690805a707f4265039ec0b8db2cf3a7e6a8b1eab71a3f']],
+    // Plano U2b-N §4: três sentinelas — a função, o NOME do gatilho C2 ocupado (pg_trigger por tabela e nome) e o VÍNCULO correto
+    // (o mesmo gatilho chamando a função da 140). Uma colisão de nome sozinha dá 1/3 e a função com o nome ligado a outra função dá
+    // 2/3: as duas são ESTADO_PARCIAL antes da reserva. to_regclass/to_regprocedure nulos dão falso, nunca erro.
     criados: [funcao('kidmais140_composicao_guarda()'),
-      ['nome kidmais_140_estabelecimentos_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg')"],
-      ['vínculo kidmais_140_estabelecimentos_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"],
       ['nome kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')"],
       ['vínculo kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"]],
-    // CREATE TRIGGER em estabelecimentos e na habilitação e LOCK ... SHARE no regime (posse das três); a função nova chama o helper da
-    // 139. Sem GRANT, como na 138 e na 139.
-    privilegios: {criaNoSchema: true, alteradas: ['agenda_062_unidades_habilitacao', 'empresa_unidades_regime', 'estabelecimentos'], funcoes: [],
+    // CREATE TRIGGER na habilitação e LOCK ... SHARE no regime (posse das duas); a função nova chama o helper da 139. Sem trava nem
+    // gatilho em estabelecimentos. Sem GRANT, como na 138 e na 139.
+    privilegios: {criaNoSchema: true, alteradas: ['agenda_062_unidades_habilitacao', 'empresa_unidades_regime'], funcoes: [],
       executadas: ['kidmais139_em_regime(uuid)'], referenciadas: []}}),
 });
 /**

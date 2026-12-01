@@ -368,7 +368,7 @@ export function CartaoUnidades({ unidades, ocupado, enviar }: { unidades: Unidad
         <h2 id="t-unidades">Unidades {unidades.acimaDoPlano && <span className={estilos.selo} data-tom="alerta" data-unidades-acima>Acima do plano</span>}</h2>
         <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, margin: 0 }}>
             <div><dt className={workspace.muted}>Em uso</dt><dd style={{ margin: 0 }} data-unidades-uso>{unidades.uso}</dd></div>
-            <div><dt className={workspace.muted}>Limite do plano</dt><dd style={{ margin: 0 }}>{unidades.limitePlano === null ? 'Sem limite (isenta)' : unidades.limitePlano}</dd></div>
+            <div><dt className={workspace.muted}>Limite do plano</dt><dd style={{ margin: 0 }}>{unidades.limitePlano === null ? (unidades.estado === 'ISENTA' ? 'Sem limite (isenta)' : 'Sem limite') : unidades.limitePlano}</dd></div>
             <div><dt className={workspace.muted}>Autorizadas</dt><dd style={{ margin: 0 }}>{l ? l.unidades : 'Sem liberação'}</dd></div>
             {/* Gravada = o que a plataforma liberou (pode_criar). Agora = o resolvedor (permiteCriar): situação comercial e vagas. */}
             <div><dt className={workspace.muted}>Liberação gravada</dt><dd style={{ margin: 0 }} data-unidades-gravada>{l ? (l.podeCriar ? 'Liberada' : 'Revogada') : 'Sem liberação'}</dd></div>

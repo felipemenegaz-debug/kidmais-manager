@@ -2,8 +2,8 @@
 -- pós-filtro) e apaga empresa_unidades_regime, kidmais139_regime_guarda() e kidmais139_em_regime(uuid).
 -- Recusa sem a confirmação explícita: rodar com  SET kidmais.rollback_139 = 'descartar-regime';  na mesma sessão.
 --
--- ORDEM 140 → 139 → 133: rode o down da 140 ANTES deste (com kidmais140_composicao_guarda() ou um dos dois gatilhos da 140
--- presente este down recusa; a
+-- ORDEM 140 → 139 → 133: rode o down da 140 ANTES deste (com kidmais140_composicao_guarda() ou o gatilho C2 da 140
+-- (kidmais_140_habilitacao_regime_trg em agenda_062_unidades_habilitacao) presente este down recusa; a
 -- conferência vem DEPOIS do LOCK ACCESS EXCLUSIVE do regime, o ponto comum com o LOCK ... NOWAIT da 140) e este ANTES do down
 -- da 133 (o down da 133 confere o corpo da 133 e recusaria o da 139).
 -- SÓ PARA CLUSTER DESCARTÁVEL: em staging e production não existe rota de desfazer pelo registro (ele só confere, aplica,
@@ -19,6 +19,10 @@
 -- Sem nenhuma das quatro sentinelas (tabela, guarda, helper e o nome kidmais_139_pk): "nada presente" SÓ se os quatro corpos antigos estão presentes; qualquer outra combinação (sentinela
 -- parcial, ou nenhuma sentinela com algum corpo diferente do antigo) é recusada.
 BEGIN;
+-- READ COMMITTED antes de qualquer leitura (Astra r1 do código da U2b-N, P2): executado direto (psql), o down não herda
+-- default_transaction_isolation da sessão; em REPEATABLE READ a conferência depois da trava leria o catálogo de antes da espera.
+-- SET LOCAL (não SET TRANSACTION): mesmo efeito; com o mesmo nível já em vigor (registro) é aceito depois de consultas.
+SET LOCAL transaction_isolation = 'read committed';
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = public, pg_catalog;
 SET LOCAL quote_all_identifiers = off;
@@ -55,9 +59,8 @@ BEGIN
   IF tabela IS NULL AND guarda IS NULL AND regime IS NULL AND pk IS NULL THEN
     IF to_regprocedure('public.kidmais140_composicao_guarda()') IS NOT NULL
        OR EXISTS (SELECT 1 FROM pg_trigger t
-                   WHERE (t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg')
-                      OR (t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')) THEN
-      RAISE EXCEPTION '139 rollback: REVISAR — sem as sentinelas da 139, mas a 140 (kidmais140_composicao_guarda() ou um dos seus gatilhos) está presente';
+                   WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg') THEN
+      RAISE EXCEPTION '139 rollback: REVISAR — sem as sentinelas da 139, mas a 140 (kidmais140_composicao_guarda() ou o gatilho C2) está presente';
     END IF;
     -- Nenhuma sentinela: só é "nada presente" se os quatro corpos são os antigos (062/133).
     FOR item IN SELECT * FROM (VALUES
@@ -89,12 +92,12 @@ BEGIN
     RAISE EXCEPTION '139 rollback: REVISAR — empresa_unidades_regime, kidmais139_regime_guarda() ou kidmais139_em_regime(uuid) mudou de identidade (OID) antes da trava';
   END IF;
   -- Ordem 140 → 139 (U2b), conferida DEPOIS do LOCK: se a 140 commitou antes, a função aparece aqui; se este LOCK veio
-  -- antes, o LOCK ... NOWAIT da 140 falha e ela aborta inteira. A função OU qualquer um dos dois gatilhos (por tabela e nome):
-  -- com a função renomeada, os gatilhos continuam ligados a ela pelo OID e ela chama o helper que este down apagaria.
+  -- antes, o LOCK ... NOWAIT da 140 falha e ela aborta inteira. A função OU o gatilho C2 (por tabela e nome; os mesmos objetos
+  -- que o down da 140 reconhece como dela): com a função renomeada, o gatilho continua ligado a ela pelo OID e ela chama o helper
+  -- que este down apagaria.
   IF to_regprocedure('public.kidmais140_composicao_guarda()') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_trigger t
-                 WHERE (t.tgrelid = to_regclass('public.estabelecimentos') AND t.tgname = 'kidmais_140_estabelecimentos_regime_trg')
-                    OR (t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')) THEN
+                 WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg') THEN
     RAISE EXCEPTION '139 rollback: a 140 (composição das unidades) está presente; rode antes o down da 140 (ordem 140 → 139 → 133)';
   END IF;
   -- A MESMA forma do postcheck (database/checks/20261130_139_postcheck.sql, até antes de "|dono"), pelos OIDs travados.
