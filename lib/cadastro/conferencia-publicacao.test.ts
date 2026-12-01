@@ -9,7 +9,7 @@ const BOM = {
     SITE_RAZAO_SOCIAL: 'Demerzel Labs Ltda.', SITE_CNPJ: '69.938.612/0001-26', ASSINATURA_COMPROVANTE_EMAIL: 'true',
 };
 const IA_OK = { provedorOpenAi: true, tetoEmpresa: true, tetoCapacidade: true };
-const DESLIGADA = { capacidadeForaDaContratacaoAtiva: false, whatsappIa: IA_OK };
+const DESLIGADA = { capacidadeForaDaContratacaoAtiva: false, whatsappIa: IA_OK, transcricao: { provedorOpenAi: true, origemOficial: true } };
 const MODELO = { WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO: 'modelo', WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO: 'R6-2026-11-03-ata12' };
 const falhas = (env: Record<string, string | undefined>, ia = DESLIGADA) => conferirPublicacao(env, ia).filter((i) => !i.ok).map((i) => i.id);
 
@@ -49,6 +49,20 @@ test('conferência pré-publicação: cada afirmação falsa do texto reprova o 
     assert.deepEqual(falhas({ ...BOM, GUPSHUP_OTP_ENABLED: 'true' }), ['otp-meta']);
     assert.deepEqual(falhas({ ...BOM, SITE_RAZAO_SOCIAL: 'Mary Marra Menegaz – EPP' }), ['site-responsavel']);
     assert.deepEqual(falhas({ ...BOM, SITE_CNPJ: '20.119.900/0001-60' }), ['site-responsavel']);
+});
+
+test('conferência pré-publicação (textos 2026-12-01): com o áudio ligado, a transcrição precisa usar a OpenAI', () => {
+    const OUTRO = { ...DESLIGADA, transcricao: { provedorOpenAi: false, origemOficial: true } };
+    const OUTRA_ORIGEM = { ...DESLIGADA, transcricao: { provedorOpenAi: true, origemOficial: false } };
+    assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }, OUTRO), ['whatsapp-audio-transcricao'], 'chave ligada e provedor diferente da OpenAI');
+    assert.deepEqual(falhas({ ...BOM, ...MODELO, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }, OUTRO), ['whatsapp-audio-transcricao'], 'também com o modelo de conversa ligado e aprovado');
+    assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }), [], 'chave ligada e provedor OpenAI');
+    // r2 (Astra r1, P1): provedor OpenAI apontado para outra origem HTTPS reprova, com ou sem o modelo de conversa.
+    assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }, OUTRA_ORIGEM), ['whatsapp-audio-transcricao'], 'chave ligada e outra origem');
+    assert.deepEqual(falhas({ ...BOM, ...MODELO, WHATSAPP_ATENDIMENTO_AUDIO: 'true' }, OUTRA_ORIGEM), ['whatsapp-audio-transcricao'], 'outra origem com o modelo ligado');
+    for (const desligada of [undefined, '', 'false', 'TRUE', '1', ' true'])
+        for (const ia of [OUTRO, OUTRA_ORIGEM])
+            assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_AUDIO: desligada }, ia), [], `sem a chave (${JSON.stringify(desligada)}) a transcrição não é exigida`);
 });
 
 test('conferência pré-publicação: o resultado não carrega valores do ambiente', () => {

@@ -146,9 +146,17 @@ function duracaoInformada(dados: Record<string, unknown>): number | null {
   return null;
 }
 
+/**
+ * Base efetiva da transcrição pela OpenAI: AI_OPENAI_BASE_URL (vazia/ausente = API oficial), só HTTPS; senão null.
+ * É a MESMA leitura que o transcritor usa para enviar o áudio; a conferência de publicação confere a origem por ela.
+ */
+export function baseDaTranscricaoOpenAI(env: Ambiente): string | null {
+  return baseSegura(env.AI_OPENAI_BASE_URL, "https://api.openai.com/v1");
+}
+
 export function criarTranscritorOpenAI(env: Ambiente, buscar: Buscador): TranscritorAudio {
   const chave = env.OPENAI_API_KEY?.trim() ?? "";
-  const base = baseSegura(env.AI_OPENAI_BASE_URL, "https://api.openai.com/v1");
+  const base = baseDaTranscricaoOpenAI(env);
   return {
     id: "OPENAI",
     modelo: () => modeloDeTranscricao(env),
@@ -220,8 +228,13 @@ export const ADAPTADORES_TRANSCRICAO: Readonly<Partial<Record<IdProvedor, Fabric
  * Transcritor escolhido pelo ambiente (AI_TRANSCRIPTION_PROVIDER, ausente = OPENAI), independente do provedor de
  * conversa. null = indisponível (provedor desconhecido, sem adaptador, FAKE pela variável, sem chave ou modelo inválido).
  */
+/** Nome do provedor de transcrição configurado (ausente = padrão, OPENAI), em maiúsculas; usado também pela conferência de publicação. */
+export function provedorDeTranscricao(env: Ambiente): string {
+  return (env[VARIAVEL_PROVEDOR_TRANSCRICAO]?.trim() ?? PROVEDOR_TRANSCRICAO_PADRAO).toUpperCase();
+}
+
 export function criarTranscritorDoAmbiente(env: Ambiente, buscar: Buscador, adaptadores: Readonly<Partial<Record<string, FabricaTranscritor>>> = ADAPTADORES_TRANSCRICAO): TranscritorAudio | null {
-  const nome = (env[VARIAVEL_PROVEDOR_TRANSCRICAO]?.trim() ?? PROVEDOR_TRANSCRICAO_PADRAO).toUpperCase();
+  const nome = provedorDeTranscricao(env);
   if (nome === "FAKE" || !Object.hasOwn(adaptadores, nome)) return null;
   const fabrica = adaptadores[nome];
   const transcritor = fabrica ? fabrica(env, buscar) : null;

@@ -10,11 +10,15 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 
 | Documento | Versão | Endereço |
 |---|---|---|
-| Termos de uso do iA.Fest | `2026-11-25-termos` | `/termos` |
-| Aviso de privacidade do iA.Fest | `2026-11-17-privacidade` | `/privacidade` |
-| Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-11-17-dpa` | `/acordo-de-tratamento` |
+| Termos de uso do iA.Fest | `2026-12-01-termos` | `/termos` |
+| Aviso de privacidade do iA.Fest | `2026-12-01-privacidade` | `/privacidade` |
+| Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-01-dpa` | `/acordo-de-tratamento` |
 
 As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/textos-legais/manifesto.json`. **Não copiar os hashes para este documento**: eles ainda podem mudar até a publicação. No dia do reaceite, ler os valores do manifesto **no commit que estiver em produção** (seção 4).
+
+As versões 2026-12-01 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Vale o fluxo completo (seções 4 a 9) para todas as empresas, inclusive as que já aceitaram as versões 2026-11-17 ou 2026-11-25; a variante 9.1 não se aplica a elas. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25). Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica a mudança (seção 9).
+
+**A transcrição depende do reaceite, mas o sistema não confere isso:** a chave `WHATSAPP_ATENDIMENTO_AUDIO` é global do ambiente e o worker não consulta o aceite da empresa. Depois de ligada, a própria empresa pode passar a ter transcrição sem nenhuma etapa do operador (ligando o assistente no painel ou mudando de plano). Por isso a chave só é ligada quando **toda empresa `ATIVA` alcançada conforme a seção 10** já tem aceite vigente das versões 2026-12-01, qualquer que seja o plano ou o estado do assistente.
 
 ## 2. O que é e o que não é
 
@@ -82,8 +86,9 @@ Saída: uma linha por documento (`TERMOS_USO`, `PRIVACIDADE`, `DPA`) com `versao
    - os e-mails de envio e de ciência, exportados em `.eml`.
 7. **Registrar no vault** (sem dados pessoais além do cargo): seção 6.
 8. **Se a empresa não assinar:**
-   - o uso continua nas condições aceitas antes;
+   - o uso continua nas condições aceitas antes, inclusive o atendimento pelo WhatsApp sem transcrição de voz;
    - não bloquear exportação nem consulta;
+   - enquanto ela for uma empresa `ATIVA` alcançada conforme a seção 10, a chave `WHATSAPP_ATENDIMENTO_AUDIO` não é ligada em production, **qualquer que seja o plano dela ou o estado do assistente**: ela mesma pode ligar o assistente ou mudar de plano depois, e a transcrição começaria sem nova conferência (seção 10);
    - registrar a recusa ou o silêncio; Felipe decide o próximo passo.
 
 ## 6. Registro (modelo para o vault)
@@ -94,9 +99,9 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 |---|---|
 | Identificador | `REACEITE-AAAAMMDD-NN` |
 | Empresa | id da empresa em produção |
-| Termos | `2026-11-25-termos` · SHA-256 do manifesto |
-| DPA | `2026-11-17-dpa` · SHA-256 do manifesto |
-| Aviso (ciência) | `2026-11-17-privacidade` · SHA-256 do manifesto |
+| Termos | `2026-12-01-termos` · SHA-256 do manifesto |
+| DPA | `2026-12-01-dpa` · SHA-256 do manifesto |
+| Aviso (ciência) | `2026-12-01-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
 | PDF assinado | SHA-256 · local da guarda |
 | Assinaturas | empresa: cargo, data, método · Demerzel Labs: cargo, data, método |
@@ -124,14 +129,20 @@ Fora desta entrega:
 >
 > | Documento | Versão | SHA-256 | Endereço |
 > |---|---|---|---|
-> | Termos de uso | 2026-11-25-termos | [64 caracteres, do manifesto] | [URL]/termos |
-> | Acordo de Tratamento de Dados (integra os Termos) | 2026-11-17-dpa | [64 caracteres, do manifesto] | [URL]/acordo-de-tratamento |
+> | Termos de uso | 2026-12-01-termos | [64 caracteres, do manifesto] | [URL]/termos |
+> | Acordo de Tratamento de Dados (integra os Termos) | 2026-12-01-dpa | [64 caracteres, do manifesto] | [URL]/acordo-de-tratamento |
+>
+> *Escolha da cláusula 1 (conferir na preparação do termo, olhando a vigência das tarifas da Meta dos Termos 2026-11-25 para a Empresa na data da última assinatura). Usar o texto geral acima **só** se essas tarifas já valem para a Empresa no momento da preparação: ela assinou os Termos 2026-11-25 e a data de início pactuada neles já passou. Assim elas continuam valendo na data da última assinatura, e o termo novo não antecipa nada. Em **qualquer outro caso**, usar a variante abaixo, seja qual for a versão aceita antes: último aceite das versões 2026-11-17; Termos 2026-11-25 assinados com início ainda futuro; ou comunicação com data de início futura já enviada (variante 9.1 ou seção 9). Na dúvida, usar a variante: assinada depois da data, ela produz o mesmo efeito do texto geral.*
+>
+> *Variante: trocar "a partir da data da última assinatura" por "a partir da data definida no parágrafo seguinte" e acrescentar:* Para a Empresa, estas versões passam a valer na **mais tardia** entre a data de início comunicada, **[data de início comunicada]**, e a data da última assinatura deste termo. Até lá, valem os documentos aceitos anteriormente, nas condições e nas datas de início em que foram aceitos ([versões aceitas antes, por exemplo: Termos de uso 2026-11-17-termos e Acordo de Tratamento de Dados 2026-11-17-dpa; ou Termos de uso 2026-11-25-termos, a partir de [data pactuada], e Acordo de Tratamento de Dados 2026-11-17-dpa]).
+>
+> *Preenchimento de [data de início comunicada]: nunca anterior a nenhuma data de início já comunicada ou pactuada com a Empresa (comunicação ou termo da variante 9.1, comunicação anterior da seção 9); havendo mais de uma, a mais tardia. Sem nenhuma, é a data de início informada na comunicação da seção 9, com a antecedência dos Termos ("Alterações destes Termos"). A mesma data vai na comunicação.*
 >
 > **2. Substituição.** Estes documentos substituem, para o futuro, os aceitos anteriormente. O aceite anterior permanece registrado como foi feito e não é alterado. As novas condições não se aplicam retroativamente a período já pago nem a tratamentos já concluídos.
 >
 > **3. Papéis.** Para os dados pessoais que a Empresa insere ou recebe no iA.Fest, a Empresa é controladora e a Demerzel Labs é operadora, nos termos do Acordo de Tratamento de Dados. Para dados de conta, assinatura, cobrança, suporte e segurança da plataforma, a Demerzel Labs é controladora.
 >
-> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-11-17-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
+> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-01-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
 >
 > **5. Exportação e acesso.** Este aceite não condiciona o acesso aos dados nem a exportação, que permanecem disponíveis nos termos dos documentos.
 >
@@ -151,23 +162,36 @@ Fora desta entrega:
 >
 > Olá, [nome].
 >
-> A partir de [data], o iA.Fest passa a ser prestado pela Demerzel Labs Ltda., CNPJ 69.938.612/0001-26, e os documentos abaixo foram atualizados:
+> Publicamos novas versões dos documentos do iA.Fest:
 >
-> - **Termos de uso**, versão 2026-11-25-termos — [link]
-> - **Acordo de Tratamento de Dados**, versão 2026-11-17-dpa — [link]
-> - **Aviso de privacidade**, versão 2026-11-17-privacidade — [link]
+> - **Termos de uso**, versão 2026-12-01-termos — [link]
+> - **Acordo de Tratamento de Dados**, versão 2026-12-01-dpa — [link]
+> - **Aviso de privacidade**, versão 2026-12-01-privacidade — [link]
 >
-> **O que muda, em resumo:** [3 a 5 pontos, ex.: nova responsável; devolução no arrependimento e no encerramento antecipado do anual; guarda por até 12 meses após a suspensão, com aviso 30 dias antes da exclusão; relação de prestadores e transferências; aviso de incidente à empresa em até 24 horas].
+> Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**[*, e nunca antes de [data de início comunicada]* (só quando o termo usa a variante da cláusula 1; ver abaixo)]. Até lá, continuam valendo os documentos que você já aceitou.
+>
+> **O que muda: transcrição das mensagens de voz do atendimento pelo WhatsApp.**
+> - Com o assistente ligado, a mensagem de voz gravada pelo cliente no próprio WhatsApp (formato Ogg/Opus), com até 60 segundos e até 1 MiB, pode ser enviada **inteira** à OpenAI, que a converte em texto. O áudio não passa por filtro antes do envio: o que o cliente falar, inclusive informação de saúde, vai junto. A OpenAI já presta o serviço de IA do iA.Fest; a novidade é essa finalidade, a transcrição.
+> - **O iA.Fest não guarda a gravação:** fica registrado na conversa o texto resultante, identificado como transcrito de áudio. A transcrição pode conter erros.
+> - Em regra, a resposta automática a uma mensagem de voz transcrita inclui um aviso de transcrição.
+> - Mensagens de voz mais longas ou maiores, em outro formato, ou de empresa sem o assistente ligado não são enviadas à OpenAI e passam para a sua equipe.
+> - [Pontos adicionais, se houver, sempre conferidos no texto publicado.]
+>
+> *[Só quando o termo usa a variante da cláusula 1 (tarifas da Meta dos Termos 2026-11-25 ainda não valendo para a empresa): incluir aqui os itens "Quem paga", "Teto", "Se a contagem não puder ser feita", "Contagem" e a última frase da comunicação da variante 9.1, sob o título* **Também muda: as tarifas do WhatsApp (Termos 2026-11-25)***, e a frase que couber:*
+> - *quem não assinou os Termos 2026-11-25:* Esta mudança de tarifas passa a valer para a sua empresa na mais tardia entre [data de início comunicada] e a data da assinatura do termo de aceite.
+> - *quem já assinou os Termos 2026-11-25 com início futuro:* Esta mudança de tarifas já foi aceita pela sua empresa e passa a valer na data definida no termo que ela assinou, [data pactuada], como combinado; o novo termo não antecipa essa data.*]*
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-11-17-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-01-privacidade".
 >
-> Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
+> Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
 > Dúvidas e pedidos sobre seus dados: contato@demerzellabs.com.br (encarregado: Felipe Menegaz).
 
 ### 9.1 Variante para quem já aceitou as versões 2026-11-17 (só os Termos mudam)
+
+**Superada pelas versões 2026-12-01**, que mudam também o DPA e o Aviso: usar o fluxo completo. Fica registrada para o caso de um termo dos Termos 2026-11-25 já enviado antes da publicação das 2026-12-01.
 
 Usar com as empresas cujo aceite mais recente é dos Termos `2026-11-17-termos`: a fornecedora já era a Demerzel Labs e o DPA e o Aviso continuam nas mesmas versões. Ajustes em relação ao fluxo completo:
 
@@ -213,3 +237,30 @@ Usar com as empresas cujo aceite mais recente é dos Termos `2026-11-17-termos`:
 > Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
 > Dúvidas: contato@demerzellabs.com.br.
+
+## 10. Ativação da transcrição de voz (WHATSAPP_ATENDIMENTO_AUDIO)
+
+A chave `WHATSAPP_ATENDIMENTO_AUDIO` é **global do ambiente**: ligada, vale para toda empresa com direito ao atendimento com IA e assistente ligado. O worker **não** confere o aceite das versões 2026-12-01 por empresa; quem garante o reaceite é este procedimento. A conferência pré-publicação (`whatsapp-audio-transcricao`) só confere provedor e origem da transcrição (OpenAI na origem oficial `https://api.openai.com`), não os aceites.
+
+Com a chave ligada, a transcrição começa para uma empresa **sem nenhuma etapa do operador** quando ela mesma liga o assistente no painel, conecta o número dela ou ganha direito ao atendimento com IA por mudança de plano. Por isso a conferência não se limita às empresas que hoje têm direito e assistente ligado: alcança **toda empresa que possa passar a ter transcrição por conta própria**.
+
+Antes de ligar a chave em **production** (Felipe; nenhum agente liga a chave):
+
+1. **Listar as empresas alcançadas:** **todas as empresas com status `ATIVA` no ambiente**, qualquer que seja o plano, o direito ao atendimento com IA, a conexão do WhatsApp ou o estado do assistente. Ficam fora só as restrições que o código aplica e cuja retirada depende do operador (conferidas em `lib/whatsapp/atendimento/worker.ts`, `multiempresa.ts` e `lib/desenvolvedor/empresas.ts`):
+   - **empresa com status `SUSPENSA` ou `DESATIVADA`:** o worker só transcreve e responde para empresa com `empresas.status = 'ATIVA'` (portão `empresaAtivaPortao`). `SUSPENSA` só volta a `ATIVA` pela ação **Reativar** do painel do desenvolvedor (`alterarSituacaoEmpresa`, com reautenticação, motivo e código da empresa); para `DESATIVADA` o código não tem caminho de volta. Condição: com a chave ligada, **não reativar** empresa suspensa sem antes fazer, para ela, a conferência do passo 2;
+   - **modo efetivo `PILOTO`** do atendimento (`WHATSAPP_ATENDIMENTO_MULTIEMPRESA` diferente de `true`, ou sem as tabelas da migration 117): só a empresa piloto (`WHATSAPP_ATENDIMENTO_EMPRESA_ID`) opera o atendimento (`empresaOperaAtendimento`); as demais ficam fora enquanto o modo for `PILOTO`. Condição: com a chave ligada, **não passar** para o modo `MULTI` nem trocar a empresa piloto sem antes fazer a conferência do passo 2 para todas as empresas `ATIVA` que passariam a ser alcançadas.
+
+   Plano, concessão, assistente desligado e falta de conexão **não** são exceção: a própria empresa (ou uma mudança de plano) os altera sem passar por esta conferência.
+2. **Conferir o aceite de cada uma.** Vale como evidência de aceite vigente das versões 2026-12-01:
+   - termo de aceite das versões `2026-12-01-termos` e `2026-12-01-dpa` assinado pelas duas partes (seção 6) e já em vigor para ela (quando o termo usou a variante da cláusula 1, a data definida nela já passou); ou
+   - **cadastro que já incorporou as versões vigentes:** empresa criada pelo cadastro público depois da publicação das versões 2026-12-01, com aceite de origem `NOVA_EMPRESA` vinculado a ela em `aceites_documentos_legais`, de `TERMOS_USO` `2026-12-01-termos` com o hash do manifesto (os Termos incorporam o DPA `2026-12-01-dpa` por versão e hash). Empresa criada pelo painel do desenvolvedor (provisionamento de contratante) **não** grava aceite da empresa na criação: precisa do termo de aceite.
+
+   A ciência do Aviso `2026-12-01-privacidade` pelos demais usuários não é condição para ligar.
+3. **Ligar só se todas as empresas alcançadas** (passo 1) tiverem aceite vigente das versões 2026-12-01 (passo 2). Assistente desligado ou falta de direito ao atendimento com IA **não** dispensa o aceite.
+4. **Se alguma estiver pendente, a chave fica desligada** para o ambiente inteiro. A empresa pendente continua com o atendimento anterior: o assistente responde só mensagens de texto e as mensagens de voz passam para a equipe, sem envio à OpenAI. Acesso, consulta e exportação continuam normais (passo 8).
+5. **Registrar a ativação** na nota da tarefa no vault: data e hora, a lista de empresas `ATIVA` com a evidência de cada uma (termo assinado e data de vigência, ou aceite do cadastro com a data), as empresas fora da lista e o motivo (status `SUSPENSA`/`DESATIVADA` ou modo `PILOTO`), e o resultado da conferência pré-publicação.
+6. **Depois de ligada:**
+   - **mudança de plano**, concessão, assistente ligado ou número conectado por uma empresa já conferida **não** exigem nova conferência: ela já tinha aceite vigente;
+   - **empresa nova pelo cadastro público** não exige nova conferência: o cadastro grava o aceite das versões vigentes (2026-12-01, enquanto não houver outras);
+   - **exigem a conferência antes**, porque passam pelo operador: reativar empresa suspensa, passar para o modo `MULTI` ou trocar a empresa piloto, e provisionar empresa pelo painel do desenvolvedor (sem o termo de aceite assinado, não provisionar com a chave ligada);
+   - se uma empresa sem aceite vigente vier a ser alcançada mesmo assim, desligar a chave para o ambiente inteiro até o reaceite.

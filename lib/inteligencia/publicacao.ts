@@ -2,6 +2,7 @@ import type { Workload } from "./contratos.ts";
 import type { Ambiente } from "./flags.ts";
 import { orcamentoDoAmbiente } from "./modelos/orcamento.ts";
 import { ordemProvedores, politicaDoAmbiente } from "./modelos/roteador.ts";
+import { baseDaTranscricaoOpenAI, provedorDeTranscricao } from "./modelos/transcricao.ts";
 
 /**
  * Estado da IA do atendimento pelo WhatsApp para a conferência pré-publicação dos textos legais (D-OF-1). O Core não
@@ -32,4 +33,25 @@ export function estadoWhatsappIaParaPublicacao(env: Ambiente) {
     tetoEmpresa: valido && temLimiteMensal(orcamento.porEmpresa),
     tetoCapacidade: valido && temLimiteMensal(orcamento.porCapacidade?.[CAPACIDADE_WHATSAPP_ATENDIMENTO]),
   };
+}
+
+/** Origem oficial da API da OpenAI (a mesma da base padrão do runtime, https://api.openai.com/v1). */
+export const ORIGEM_OFICIAL_OPENAI = "https://api.openai.com";
+
+/**
+ * Textos legais 2026-12-01: a transcrição das mensagens de voz do atendimento (WHATSAPP_ATENDIMENTO_AUDIO) usa o
+ * provedor de AI_TRANSCRIPTION_PROVIDER (ausente = OPENAI). Os textos só nomeiam a OpenAI; outro provedor reprova.
+ * Textos r2 (Astra r1, P1): o adaptador OPENAI envia o áudio inteiro para a base de AI_OPENAI_BASE_URL, e o runtime
+ * aceita qualquer origem HTTPS. `origemOficial` lê a base pela mesma função do transcritor e só aprova a origem
+ * oficial da API (esquema https, host api.openai.com, porta padrão, sem usuário ou senha na URL). Base inválida ou
+ * sem HTTPS (o runtime não transcreve) também reprova: a conferência não aprova configuração que não entende.
+ */
+export function estadoTranscricaoParaPublicacao(env: Ambiente) {
+  const base = baseDaTranscricaoOpenAI(env);
+  let origemOficial = false;
+  if (base !== null) {
+    const url = new URL(base);
+    origemOficial = url.origin === ORIGEM_OFICIAL_OPENAI && url.username === "" && url.password === "";
+  }
+  return { provedorOpenAi: provedorDeTranscricao(env) === "OPENAI", origemOficial };
 }
