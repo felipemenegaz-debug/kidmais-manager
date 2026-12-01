@@ -404,7 +404,7 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             if (e.estado === 'AGUARDANDO_CLIENTE')
                 return { reutilizado: true };
             if (e.estado !== 'ASSINADA_KIDMAIS')
-                conflito('A assinatura Kidmais deve existir antes da liberação.');
+                conflito('A assinatura do buffet deve existir antes da liberação.');
             await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
             await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
             return { liberado: true };

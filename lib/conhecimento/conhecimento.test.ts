@@ -197,7 +197,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "primeiros-passos": { versao: 2, sha256: "34996b03a309e504e698eb04c70a62c0bbe9764880b47cb2dfc5d099d6e8a2e6", em: "2026-11-07" },
   "privacidade-e-exportacao": { versao: 1, sha256: "0a830cf0c2d5695b6060e2d7d3fc81f8d634b72424ead9e9f16f3eb43ba0934c", em: "2026-11-02" },
   "usuarios-e-acessos": { versao: 2, sha256: "959bd87ed706170f99f60a546149370ed91c6f00dc199917eb3ba59df0515852", em: "2026-11-07" },
-  contratos: { versao: 1, sha256: "a09b2415e0336dc14672f89fa4ba519ce09f706084be12322b2a2bd26aff44d7", em: "2026-11-02" },
+  // 07/11/2026: rótulo do botão "Aprovar e assinar pelo buffet"; Felipe: "pode fazer todos."
+  contratos: { versao: 2, sha256: "d18daca33b9796d143d0dab971bbb1bd5a7f3e1c014e64669401016acfebca03", em: "2026-11-07" },
   "saloes-pacotes-e-itens": { versao: 1, sha256: "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797", em: "2026-11-02" },
 };
 

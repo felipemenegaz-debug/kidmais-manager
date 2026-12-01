@@ -1,5 +1,6 @@
-import { MARCA_CONTRATO_NEUTRA, marcaDoContratoNaTransacao, marcaDoContratoPublico, type MarcaContrato } from '../marca-contrato';
+import { MARCA_CONTRATO_NEUTRA, marcaDoContratoNaTransacao, type MarcaContrato } from '../marca-contrato';
 import { TEXTO_ASSINADO_EM_PAPEL, versaoAssinadaEmPapel } from '../assinatura-papel';
+import { lerMarcaComPrazo } from '../marca-com-prazo';
 import { bloquearAgendaFormalizacao, garantirFestaFormalizada } from '../../festas/formalizacao';
 import { validarAmbienteFesta } from '../../festas/ambiente';
 import { normalizarCpf } from "../../clientes/repositories/normalizers";
@@ -11,7 +12,7 @@ import {
   registrarEventoHistorico,
 } from "../../clientes/repositories";
 import type { DbExecutor } from "../../db/contracts";
-import { db, withTransaction } from "../../db/postgres";
+import { conexaoDescartavelDoPool, db, withTransaction } from "../../db/postgres";
 import { edicaoDaVersao } from './administrativo.service';
 import { adquirirDocumentoParaLeitura, documentoParaLeitura, materializarDocumento, versaoPublicaId, concluirFluxoCliente } from './fluxo-publico';
 import { lerDocumento } from '../storage/postgres';
@@ -101,7 +102,7 @@ async function carregarContratoComVersao(
 
   if (versao.contratoId !== contrato.id) acessoNegado();
   const edicao=await edicaoDaVersao(versao.id,customDb);
-  if(edicao?.estado==='CANCELADA')throw new ContratoServiceError('VERSAO_CONTRATO_DIVERGENTE','Esta versão foi encerrada. Existe uma revisão mais recente; aguarde a liberação do novo acesso pela Kidmais.',409);
+  if(edicao?.estado==='CANCELADA')throw new ContratoServiceError('VERSAO_CONTRATO_DIVERGENTE','Esta versão foi encerrada. Existe uma revisão mais recente; aguarde a liberação do novo acesso pelo buffet.',409);
   if(edicao && !['AGUARDANDO_CLIENTE','CONCLUIDA'].includes(edicao.estado))acessoNegado();
   if (!edicao && versao.numeroVersao !== contrato.versaoAtual) {
     throw new ContratoServiceError(
@@ -265,7 +266,7 @@ export async function iniciarDesafioContrato(
 
 /** Contrato histórico assinado em papel: não há documento eletrônico nem aceite eletrônico a oferecer. */
 function contratoEmPapel(): never {
-  throw new ContratoServiceError('CONTRATO_ASSINADO_EM_PAPEL', 'Este contrato foi assinado em papel. Não há documento nem assinatura eletrônica; o original fica com a Kidmais.', 409);
+  throw new ContratoServiceError('CONTRATO_ASSINADO_EM_PAPEL', 'Este contrato foi assinado em papel. Não há documento nem assinatura eletrônica; o original fica com o buffet.', 409);
 }
 
 export async function obterContextoContratoPublico(input: {
@@ -276,7 +277,7 @@ export async function obterContextoContratoPublico(input: {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
   const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
-  return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await marcaDoContratoPublico(db(), contrato.id));
+  return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)));
 }
 
 /**
@@ -345,6 +346,7 @@ export async function montarContextoContratoPublico(
       salao: salaoDoSnapshot(versao.snapshot)?.nome ?? null,
     },
     assinatura: papel ? { tipo: 'PAPEL' as const, texto: TEXTO_ASSINADO_EM_PAPEL } : { tipo: 'ELETRONICA' as const, texto: null },
+    marca,
     aceitePermitido:
       !papel &&
       modeloOficial.disponivel &&
@@ -369,7 +371,8 @@ export async function gerarPdfContratoPublico(input: {
   return {
     contrato,
     versao,
-    marca: await marcaDoContratoPublico(db(), contrato.id),
+    // Marca opcional (só o nome do arquivo): mesmo orçamento curto do contexto, para não segurar a abertura.
+    marca: await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
     ...documento,
   };
 }
@@ -378,7 +381,9 @@ export async function lerComprovantePublico(input:{contratoId:string;provaToken:
   const {contrato,versao}=await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken,input.acessoToken,contrato,versao);
   const vinculo=await db().query('SELECT id FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND comprovante_documento_id=$2',[versao.id,input.documentoId]);
-  if(!vinculo.rows[0])acessoNegado();return lerDocumento(input.documentoId);
+  // A prova já valeu: documento fora desta versão é só indisponível, sem derrubar a leitura do cliente.
+  if(!vinculo.rows[0])throw new ContratoServiceError('COMPROVANTE_NAO_ENCONTRADO','Este comprovante não está disponível para esta versão do Contrato.',404);
+  return lerDocumento(input.documentoId);
 }
 
 /**
@@ -422,7 +427,8 @@ export async function gerarResumoContratoPublico(input: {
 }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
-  const marca = await marcaDoContratoPublico(db(), contrato.id);
+  // Marca opcional: vencido o orçamento, o Resumo sai neutro em vez de segurar a tela.
+  const marca = await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id));
   const documento = gerarResumoContratacaoPdfDaVersao(versao, marca);
   return { contrato, versao, marca, ...documento };
 }

@@ -56,7 +56,7 @@ export async function versaoPublicaId(contratoId: string, tx: DbExecutor = db())
     }
     if (f.versao_vigente_id)
         return f.versao_vigente_id;
-    conflito('Contrato ainda não liberado pela Kidmais.');
+    conflito('Contrato ainda não liberado pelo buffet.');
 }
 export async function registrarPendenciasDaVigencia(tx: DbExecutor, v: ContratoVersaoRecord, anterior: string | null) {
     return detectarPendenciasFinanceiras(tx,v,anterior);

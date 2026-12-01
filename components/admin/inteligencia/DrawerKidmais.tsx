@@ -75,7 +75,7 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
   const sugestoes = contexto && contexto.tela !== 'dashboard' ? sugestoesPara(contexto.tela) : [...CAPACIDADES_DISPONIVEIS.map((c) => c.pergunta), ...sugestoesPara(null)];
 
   return <div className={styles.camada}>
-    <button type="button" className={styles.cortina} aria-label="Fechar Perguntar ao Kidmais" tabIndex={-1} onClick={onFechar} />
+    <button type="button" className={styles.cortina} aria-label="Fechar Perguntar ao Copiloto" tabIndex={-1} onClick={onFechar} />
     <aside ref={painelRef} className={styles.drawer} role="dialog" aria-modal="true" aria-labelledby="kidmais-drawer-titulo">
       <header className={styles.drawerTopo}>
         <div>

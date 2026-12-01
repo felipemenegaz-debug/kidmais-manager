@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { criarPdfResumo, dimensoesJpeg, nomeArquivoResumo, type ResumoParaPdf } from './resumo-pdf.ts';
+import { criarPdfResumo, dimensoesJpeg, larguraNegrito, nomeArquivoResumo, type ResumoParaPdf } from './resumo-pdf.ts';
 
 function resumo(extra: Partial<ResumoParaPdf> = {}): ResumoParaPdf {
   return {
@@ -46,6 +46,47 @@ test('PDF real: cabeçalho, xref válido e conteúdo do mesmo resumo exibido', (
   assert.equal(paginas(pdf), 1);
 });
 
+test('marca: outra empresa sai com o próprio nome; sem marca, sem nome; nunca Kidmais', () => {
+  const comNome = textoDoPdf(criarPdfResumo(resumo({ marca: { kidmais: false, nome: 'Buffet Fictício' } })));
+  assert.ok(comNome.includes('Buffet Fictício'));
+  for (const texto of [comNome, textoDoPdf(criarPdfResumo(resumo()))]) assert.equal(/kidmais/i.test(texto), false);
+});
+
+test('larguras da F2: tabela completa e valores da fonte', () => {
+  assert.equal(larguraNegrito('W', 1000), 944);
+  assert.equal(larguraNegrito('i', 1000), 278);
+  assert.equal(larguraNegrito('Á', 1000), 722);
+  assert.equal(larguraNegrito('~', 1000), 584);
+  assert.equal(larguraNegrito('€', 1000), 556);
+  assert.equal(larguraNegrito('✓', 1000), 1000);
+});
+
+test('marca: nome de 160 caracteres sai inteiro, entre o topo e a faixa, sem invadir a coluna da direita, com e sem logo', () => {
+  const jpeg = new Uint8Array(readFileSync(new URL('../../public/assets/contratos/kidmais-logo-template-v1.jpg', import.meta.url)));
+  const larga = { bytes: jpeg, largura: 400, altura: 100 };
+  const logos = [null, { ...larga, ...dimensoesJpeg(jpeg) }, larga];
+  const nomes = [
+    'W'.repeat(160),
+    'Á'.repeat(160),
+    Array.from({ length: 9 }, () => 'W'.repeat(17)).join(' ').slice(0, 160),
+    Array.from({ length: 17 }, (_, i) => 'Buffet' + String(i).padStart(2, '0')).join(' ').padEnd(160, 'x'),
+    'Buffet Estrela Encantada',
+  ];
+  for (const logo of logos) for (const nome of nomes) {
+    const bruto = Buffer.from(criarPdfResumo(resumo({ marca: { kidmais: false, nome } }), logo as never)).toString('latin1');
+    const linhas = [...bruto.matchAll(/BT \/F2 ([\d.]+) Tf [^\n]*?1 0 0 1 ([\d.]+) ([\d.]+) Tm \(([^)]*)\) Tj ET/g)]
+      .map((m) => ({ tamanho: Number(m[1]), x: Number(m[2]), y: Number(m[3]), texto: m[4] }))
+      .filter((l) => l.x < 400 && l.y > 748 && l.y < 810);
+    assert.ok(linhas.length > 0, 'nome presente');
+    assert.equal(linhas.map((l) => l.texto).join('').replace(/\s/g, ''), Buffer.from(nome.replace(/\s/g, ''), 'latin1').toString('latin1'));
+    for (const l of linhas) {
+      assert.ok(l.y - l.tamanho * 0.21 >= 750, 'acima da faixa: ' + l.y);
+      assert.ok(l.x + larguraNegrito(l.texto, l.tamanho) <= 400, 'largura: ' + l.texto);
+      if (logo) assert.ok(l.x > 48, 'ao lado da logo');
+    }
+  }
+});
+
 test('não inclui menu, sidebar nem atalhos do Admin', () => {
   const texto = textoDoPdf(criarPdfResumo(resumo()));
   for (const proibido of ['Menu administrativo', 'Dashboard', 'Perguntar ao Kidmais', 'Sair', 'Voltar a Contratos', 'Imprimir']) {
@@ -77,6 +118,19 @@ test('texto é escapado e caracteres fora do Latin-1 não quebram o PDF', () => 
   assert.match(bruto, /Parênteses \\\) \\\( e barra \\\\ - "aspas" \? \?/);
 });
 
+test('glifos WinAnsi fora do Latin-1 saem nos bytes da fonte; acento estranho vira a letra base', () => {
+  const nome = 'Œuvre € Šárka Žofie ™ œ ‰ Ÿ ăn';
+  const pdf = criarPdfResumo(resumo({ marca: { kidmais: false, nome } }));
+  const bytes = Buffer.from(pdf);
+  const esperado = Buffer.concat([Buffer.from([0x8c]), Buffer.from('uvre ', 'latin1'), Buffer.from([0x80]), Buffer.from(' ', 'latin1'), Buffer.from([0x8a]),
+    Buffer.from('árka ', 'latin1'), Buffer.from([0x8e]), Buffer.from('ofie ', 'latin1'), Buffer.from([0x99]), Buffer.from(' ', 'latin1'), Buffer.from([0x9c]),
+    Buffer.from(' ', 'latin1'), Buffer.from([0x89]), Buffer.from(' ', 'latin1'), Buffer.from([0x9f]), Buffer.from(' an', 'latin1')]);
+  assert.ok(bytes.includes(esperado), 'nome com os bytes WinAnsi');
+  assert.ok(!bytes.includes(Buffer.from('?uvre', 'latin1')), 'sem troca por ?');
+  assert.equal(larguraNegrito('Œ€™', 10), (1000 + 556 + 1000) * 10 / 1000);
+  assert.equal(larguraNegrito('œŠ', 10), (944 + 667) * 10 / 1000);
+});
+
 test('nome de arquivo amigável e seguro', () => {
   assert.equal(nomeArquivoResumo('Maria Conceição da Silva', '2027-06-26'), 'Resumo_Contratacao_Maria_Conceicao_da_Silva_2027-06-26.pdf');
   assert.equal(nomeArquivoResumo('../../etc/passwd', 'x'), 'Resumo_Contratacao_etc_passwd_sem_data.pdf');
@@ -101,4 +155,47 @@ test('a tela oferece Baixar PDF e Imprimir sem chamar API de escrita', () => {
   // Baixar não chama window.print.
   const baixar = source.slice(source.indexOf('async function baixarPdf'), source.indexOf('export default function'));
   assert.doesNotMatch(baixar, /print\(/);
+});
+
+/** Oráculo independente: bytes 0x80–0x9F da WinAnsiEncoding (PDF 32000, anexo D). */
+const WIN_ANSI_80_9F: Record<number, string> = {
+  0x80: '€', 0x82: '‚', 0x83: 'ƒ', 0x84: '„', 0x85: '…', 0x86: '†', 0x87: '‡', 0x88: 'ˆ', 0x89: '‰', 0x8a: 'Š', 0x8b: '‹',
+  0x8c: 'Œ', 0x8e: 'Ž', 0x91: '‘', 0x92: '’', 0x93: '“', 0x94: '”', 0x95: '•', 0x96: '–', 0x97: '—', 0x98: '˜', 0x99: '™',
+  0x9a: 'š', 0x9b: '›', 0x9c: 'œ', 0x9e: 'ž', 0x9f: 'Ÿ',
+};
+const decodificarWinAnsi = (latin1: string) => Array.from(latin1, (c) => WIN_ANSI_80_9F[c.charCodeAt(0)] ?? c).join('');
+
+function linhasDoNome(pdf: Uint8Array) {
+  const bruto = Buffer.from(pdf).toString('latin1');
+  return [...bruto.matchAll(/BT \/F2 ([\d.]+) Tf [^\n]*?1 0 0 1 ([\d.]+) ([\d.]+) Tm \((.*?)(?<!\\)\) Tj ET/g)]
+    .map((m) => ({ tamanho: Number(m[1]), x: Number(m[2]), y: Number(m[3]), texto: decodificarWinAnsi(m[4].replace(/\\([()\\])/g, '$1')) }))
+    .filter((l) => l.x < 400 && l.y > 748 && l.y < 810);
+}
+
+test('nome do buffet: glifos WinAnsi preservados sem trocas tipográficas, extraídos e encaixados com e sem logo', () => {
+  const jpeg = new Uint8Array(readFileSync(new URL('../../public/assets/contratos/kidmais-logo-template-v1.jpg', import.meta.url)));
+  const logos = [null, { bytes: jpeg, ...dimensoesJpeg(jpeg) }, { bytes: jpeg, largura: 400, altura: 100 }];
+  const todos = Object.values(WIN_ANSI_80_9F).join('');
+  const casos: Array<[string, string]> = [
+    ['Buffet “Sol” – Festa — Ação… • A·B ‘x’', 'Buffet “Sol” – Festa — Ação… • A·B ‘x’'],
+    ['Buffet Țară 東京', 'Buffet Tara ??'],
+    ['Buffet Œuvre € Šárka • “Festa”—… Łódź Đakovo 東京', 'Buffet Œuvre € Šárka • “Festa”—… Lódz Dakovo ??'],
+    ['Œuvre € ' + todos, 'Œuvre € ' + todos],
+    [(todos + ' ').repeat(6).slice(0, 160), (todos + ' ').repeat(6).slice(0, 160).trim()],
+  ];
+  for (const logo of logos) for (const [nome, esperado] of casos) {
+    const linhas = linhasDoNome(criarPdfResumo(resumo({ marca: { kidmais: false, nome } }), logo as never));
+    assert.ok(linhas.length > 0, 'nome presente');
+    assert.equal(linhas.map((l) => l.texto).join('').replace(/\s/g, ''), esperado.replace(/\s/g, ''), 'nome extraído');
+    for (const l of linhas) {
+      assert.ok(l.y - l.tamanho * 0.21 >= 750, 'acima da faixa: ' + l.y);
+      assert.ok(l.x + larguraNegrito(l.texto, l.tamanho) <= 400, 'largura: ' + l.texto);
+      if (logo) assert.ok(l.x > 48, 'ao lado da logo');
+    }
+  }
+});
+
+test('texto comum do Resumo mantém as trocas tipográficas de antes; só o nome muda', () => {
+  const texto = textoDoPdf(criarPdfResumo(resumo({ secoes: [{ titulo: 'Observações', linhas: [['Equipe', 'A – B “c” …']] }] })));
+  assert.match(texto, /A - B "c" \.\.\./);
 });
