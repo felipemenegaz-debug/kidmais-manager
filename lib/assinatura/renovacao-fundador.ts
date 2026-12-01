@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { MensagemEmail, EnviarEmail } from '../acessos/email.ts';
 import { cicloDoProvedor, type AssinaturaProvedor, type CobrancaProvedor, type ProvedorRenovacao } from './asaas.ts';
 import type { Ciclo } from './configuracao.ts';
-import { condicoesComerciais, valorContinuidadeFundador } from './planos-comerciais.ts';
+import { condicoesComerciais, valorPosBeneficioFundador } from './planos-comerciais.ts';
 
 export const AVISO_FUNDADOR_DIAS = 30;
 /**
@@ -32,6 +32,8 @@ export type ContextoRenovacao = {
     empresaId: string; contratacaoId: string; situacao: string; empresaAtiva: boolean; isenta: boolean;
     assinaturaId: string; clienteId: string; ciclo: Ciclo; plano: string; valorFinal: number; valorRegular: number;
     beneficioFim: string; primeiroPagamentoId: string; destinatarioId: string; email: string; destinatarioValido: boolean;
+    /** Recontratação da mesma concessão depois de uma interrupção (recontratacao-fundador.ts): sem os 20% depois dos 12 meses. */
+    recontratada?: boolean;
     registro: RegistroRenovacao | null;
 };
 export type AlteracaoRenovacao = { estado: EstadoRenovacao; erro?: string | null; tentativa?: boolean; envioId?: string; regular?: boolean };
@@ -108,16 +110,21 @@ export function primeiraRenovacaoRegular(primeiroVencimento: string, beneficioFi
 /**
  * Valor de destino da renovação do 13º mês (decisão de 01/12/2026): 20% de desconto sobre o valor cheio GRAVADO na
  * contratação, não mais o valor cheio. Nome de estado REGULAR (075) mantido: significa "fim dos 12 meses aplicado".
+ * Recontratação depois de uma interrupção (recontratacao-fundador.ts): o valor cheio gravado.
  */
-export const posFundador = (c: Pick<ContextoRenovacao, 'valorRegular'>) => valorContinuidadeFundador(c.valorRegular);
+export const posFundador = (c: Pick<ContextoRenovacao, 'valorRegular' | 'recontratada'>) => valorPosBeneficioFundador(c.valorRegular, c.recontratada === true);
 const reais = (n: number) => (n / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const escapar = (s: string) => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]!));
 export function mensagemRenovacao(c: ContextoRenovacao, id: string, data: string, origem: string, substituta = false): MensagemEmail {
     const u = new URL(origem);
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost','127.0.0.1'].includes(u.hostname))) throw new Error('Origem de aviso inválida.');
     const link = `${u.origin}/admin/assinatura`;
-    const texto = `Os ${condicoesComerciais.fundador.meses} meses com ${condicoesComerciais.fundador.descontoPercentual}% de desconto do seu benefício Fundador do iA.Fest estão terminando. A partir do vencimento ${data.split('-').reverse().join('/')}, o plano ${c.plano} renova por ${reais(posFundador(c))} por ${c.ciclo === 'ANUAL' ? 'ano' : 'mês'}, em lugar de ${reais(c.valorFinal)}: o Fundador continua com ${condicoesComerciais.fundador.descontoContinuidadePercentual}% de desconto sobre o preço do plano (${reais(c.valorRegular)}), enquanto a assinatura continuar ativa, sem interrupção.\n\nVocê pode acompanhar a assinatura ou cancelar a renovação antes desse vencimento em ${link}. O cancelamento preserva o acesso até o fim do período pago.${substituta ? '\n\nEste aviso substitui qualquer data de renovação informada antes.' : ''}`;
-    return { para: c.email, assunto: 'iA.Fest: novo valor do benefício Fundador', texto,
+    const { meses, descontoPercentual, descontoContinuidadePercentual } = condicoesComerciais.fundador;
+    const porque = c.recontratada === true
+        ? `: os ${descontoContinuidadePercentual}% de desconto do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção, e esta assinatura foi contratada de novo depois de um encerramento.`
+        : `: o Fundador continua com ${descontoContinuidadePercentual}% de desconto sobre o preço do plano (${reais(c.valorRegular)}), enquanto a assinatura continuar ativa, sem interrupção.`;
+    const texto = `Os ${meses} meses com ${descontoPercentual}% de desconto do seu benefício Fundador do iA.Fest estão terminando. A partir do vencimento ${data.split('-').reverse().join('/')}, o plano ${c.plano} renova por ${reais(posFundador(c))} por ${c.ciclo === 'ANUAL' ? 'ano' : 'mês'}, em lugar de ${reais(c.valorFinal)}${porque}\n\nVocê pode acompanhar a assinatura ou cancelar a renovação antes desse vencimento em ${link}. O cancelamento preserva o acesso até o fim do período pago.${substituta ? '\n\nEste aviso substitui qualquer data de renovação informada antes.' : ''}`;
+    return { para: c.email, assunto: c.recontratada === true ? 'iA.Fest: fim do desconto Fundador' : 'iA.Fest: novo valor do benefício Fundador', texto,
         html: `<p>${escapar(texto).replace(/\n\n/g,'</p><p>')}</p>`, idempotencia: `kidmais-renovacao/${id}` };
 }
 function identidade(c: ContextoRenovacao, s: AssinaturaProvedor | null) {

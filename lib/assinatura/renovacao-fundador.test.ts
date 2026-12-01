@@ -174,6 +174,27 @@ test('simulação não grava, envia, altera preço ou suspende, inclusive nas fa
     }
 });
 
+test('recontratação depois de interrupção: no 13º mês vai ao cheio, com e-mail que explica o motivo (01/12/2026)', async () => {
+    const f = fixture(); f.c.recontratada = true;
+    assert.equal(await processarRenovacao(E,f.deps),'REGULAR');
+    assert.equal(f.sub.valorCentavos,19700);
+    assert.equal(f.parcelas[2].valorCentavos,19700);
+    const m = mensagemRenovacao(f.c,'id','2027-10-09','https://kidmais.example');
+    assert.equal(m.assunto,'iA.Fest: fim do desconto Fundador');
+    assert.match(m.texto,/renova por R\$\s197,00/);
+    assert.match(m.texto,/valem só para a assinatura mantida sem interrupção/);
+    assert.doesNotMatch(m.texto,/157,60|continua com 20%/);
+    const normal = mensagemRenovacao({ ...f.c, recontratada: false },'id','2027-10-09','https://kidmais.example');
+    assert.equal(normal.assunto,'iA.Fest: novo valor do benefício Fundador');
+    assert.match(normal.texto,/157,60/);
+});
+
+test('recontratação: assinatura já no valor de continuidade (20%) é divergência, não aplicação', async () => {
+    const f = fixture(); f.c.recontratada = true; f.sub.valorCentavos = 15760;
+    assert.notEqual(await processarRenovacao(E,f.deps),'REGULAR');
+    assert.ok(!f.chamadas.includes('preco'));
+});
+
 test('mensagem contém preços, data e cancelamento; HTML é escapado', () => {
     const f = fixture(); f.c.plano = '<script>bad</script>';
     const m = mensagemRenovacao(f.c,'id','2027-10-09','https://kidmais.example');

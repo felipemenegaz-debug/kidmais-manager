@@ -46,3 +46,13 @@ export function valorContinuidadeFundador(valorRegularCentavos: number): number 
         throw new Error('Valor regular inválido.');
     return Math.round(valorRegularCentavos * (100 - condicoesComerciais.fundador.descontoContinuidadePercentual) / 100);
 }
+
+/**
+ * Valor do Fundador depois dos 12 meses: 20% sobre o cheio gravado; na recontratação depois de uma interrupção
+ * (recontratacao-fundador.ts), o cheio gravado.
+ */
+export function valorPosBeneficioFundador(valorRegularCentavos: number, recontratada = false): number {
+    if (typeof recontratada !== 'boolean') throw new Error('Sinal de recontratação inválido.');
+    const continuidade = valorContinuidadeFundador(valorRegularCentavos); // também valida o valor cheio
+    return recontratada ? valorRegularCentavos : continuidade;
+}

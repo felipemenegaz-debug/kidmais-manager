@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { condicoesComerciais, planoComercialValido, planosComerciais, valorComercial, valorContinuidadeFundador, type PlanoComercialId, type CicloComercial } from './planos-comerciais.ts';
+import { condicoesComerciais, planoComercialValido, planosComerciais, valorComercial, valorContinuidadeFundador, valorPosBeneficioFundador, type PlanoComercialId, type CicloComercial } from './planos-comerciais.ts';
 import { precoDoCiclo } from './configuracao.ts';
 
 test('oferta: centavos exatos para três planos, anual 10× e Fundador 60%', () => {
@@ -32,4 +32,13 @@ test('Fundador do 13º mês em diante (01/12/2026): 20% sobre o cheio gravado, n
         assert.ok(valorContinuidadeFundador(valorComercial(id,'mensal')) > valorComercial(id,'mensal',true)
             && valorContinuidadeFundador(valorComercial(id,'mensal')) < valorComercial(id,'mensal'));
     for (const invalido of [0,-1,1.5,Number.NaN,'19700' as unknown as number]) assert.throws(() => valorContinuidadeFundador(invalido));
+});
+
+test('depois dos 12 meses: 20% sem interrupção; recontratação depois de interrupção paga o cheio (01/12/2026)', () => {
+    assert.equal(valorPosBeneficioFundador(19700), 15760);
+    assert.equal(valorPosBeneficioFundador(19700, false), 15760);
+    assert.equal(valorPosBeneficioFundador(19700, true), 19700);
+    assert.equal(valorPosBeneficioFundador(197000, true), 197000);
+    for (const invalido of [0, -1, 1.5]) assert.throws(() => valorPosBeneficioFundador(invalido, true), 'valida o cheio também na recontratação');
+    assert.throws(() => valorPosBeneficioFundador(19700, 'true' as unknown as boolean));
 });

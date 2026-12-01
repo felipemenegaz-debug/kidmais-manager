@@ -6,7 +6,7 @@ import workspace from '@/components/admin/workspace.module.css';
 import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import Assinatura, { reais, type DadosAssinatura } from './Assinatura';
 import { dataCurta } from './AvisoComercial';
-import { valorContinuidadeFundador, type PlanoComercialId } from '@/lib/assinatura/planos-comerciais';
+import { valorContinuidadeFundador, valorPosBeneficioFundador, type PlanoComercialId } from '@/lib/assinatura/planos-comerciais';
 import { EncerramentoComDevolucao } from './AssinaturaEncerramento';
 import { ArrependimentoLegal } from './ArrependimentoLegal';
 import { AVISO_VAGAS_EM_CONFIRMACAO, REGRA_RESERVA, RESUMO_FUNDADOR, regraReservaDaFase, SINTESE_SEM_FUNDADOR, textoPagueAte, textoReservaVencida,
@@ -121,7 +121,9 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
         {dados.gestao && dados.renovacao && dados.renovacao.estado !== 'CANCELADA' && <div role="status" data-aviso-renovacao>
             {dados.renovacao.estado === 'REVISAO'
                 ? <p>A renovação após o Fundador precisa de revisão pelo atendimento. Confira a situação antes de pagar uma nova cobrança.</p>
-                : <p>Depois dos 12 meses com 40% de desconto, a partir de {dados.renovacao.dataRegular.split('-').reverse().join('/')}, o valor será {reais(valorContinuidadeFundador(dados.renovacao.valorRegular))}/{dados.renovacao.ciclo === 'ANUAL' ? 'ano' : 'mês'}: o Fundador continua com 20% de desconto enquanto a assinatura continuar ativa, sem interrupção.
+                : <p>Depois dos 12 meses com 40% de desconto, a partir de {dados.renovacao.dataRegular.split('-').reverse().join('/')}, o valor será {reais(valorPosBeneficioFundador(dados.renovacao.valorRegular, dados.renovacao.recontratada === true))}/{dados.renovacao.ciclo === 'ANUAL' ? 'ano' : 'mês'}{dados.renovacao.recontratada === true
+                    ? ': o preço do plano, porque os 20% de desconto do 13º mês em diante valem só para a assinatura mantida sem interrupção, e esta foi contratada de novo depois de um encerramento.'
+                    : ': o Fundador continua com 20% de desconto enquanto a assinatura continuar ativa, sem interrupção.'}
                     {dados.renovacao.avisoEnviado ? ' O aviso de renovação foi enviado por e-mail à Gestão que contratou.' : ' O aviso será enviado por e-mail com pelo menos 30 dias de antecedência.'}
                     {' '}Você pode cancelar antes da renovação, preservando o período já pago.</p>}
         </div>}
@@ -156,7 +158,8 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
                     <li>Contratante: {dados.contratacao ? linhaContratante(dados.contratacao.contratante) : '—'}.</li>
                     <li>Plano {sintese.nome}, {sintese.ciclo === 'ANUAL' ? 'anual (pagamento único, valor de 10 mensalidades)' : 'mensal'}: {reais(sintese.valor)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}{sintese.ciclo === 'ANUAL' ? `, total do ano ${reais(sintese.valor)}` : ''}.</li>
                     {!dados.ofertas.fundador && dados.ofertas.aguardandoVaga && <li data-sintese-sem-fundador>{SINTESE_SEM_FUNDADOR}</li>}
-                    {dados.ofertas.fundador && <li>Condição Fundador: 40% de desconto por 12 meses sobre {reais(sintese.regular)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}; depois, 20% de desconto ({reais(valorContinuidadeFundador(sintese.regular))}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}) enquanto a assinatura continuar ativa, sem interrupção, com aviso de pelo menos 30 dias antes da mudança de valor. {regraReservaDaFase(dados.ofertas.campanha?.fase)}</li>}
+                    {dados.ofertas.fundador && dados.ofertas.fundadorRecontratacao && <li data-sintese-recontratacao>Condição Fundador retomada: 40% de desconto até o fim dos 12 meses do benefício já confirmado; depois, o preço do plano ({reais(sintese.regular)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}), porque os 20% de desconto do 13º mês em diante valem só para a assinatura mantida sem interrupção. Aviso de pelo menos 30 dias antes da mudança de valor.</li>}
+                    {dados.ofertas.fundador && !dados.ofertas.fundadorRecontratacao && <li>Condição Fundador: 40% de desconto por 12 meses sobre {reais(sintese.regular)}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}; depois, 20% de desconto ({reais(valorContinuidadeFundador(sintese.regular))}/{sintese.ciclo === 'ANUAL' ? 'ano' : 'mês'}) enquanto a assinatura continuar ativa, sem interrupção, com aviso de pelo menos 30 dias antes da mudança de valor. {regraReservaDaFase(dados.ofertas.campanha?.fase)}</li>}
                     <li>Renovação: a assinatura renova ao fim de cada ciclo, no mesmo plano e ciclo, até você cancelar.</li>
                     <li>Cancelamento e devolução: <Link href="/termos#cancelamento" target="_blank">Termos de uso, seção “Cancelamento e devolução”</Link>. Seus direitos legais permanecem preservados.</li>
                     <li>Documentos: {(dados.contratacao?.documentos ?? []).map((d, i) => <span key={d.documento}>{i ? ' · ' : ''}<Link href={d.rota} target="_blank">{d.titulo} (versão {d.versao})</Link></span>)}.</li>
@@ -178,7 +181,7 @@ export function AcoesCobranca({ dados, recarregar }: { dados: DadosAssinatura; r
                 dados.ofertas.planos.map(p => <p key={p.id}><button type="button" disabled={ocupado} onClick={() => setSintese({ ciclo: cicloPlano, plano: p.id, nome: p.nome,
                     valor: cicloPlano === 'ANUAL' ? p.anual : p.mensal, regular: cicloPlano === 'ANUAL' ? p.anualRegular : p.mensalRegular })}>
                     {ocupado ? 'Abrindo…' : `Assinar ${p.nome} — ${reais(cicloPlano === 'ANUAL' ? p.anual : p.mensal)}/${cicloPlano === 'ANUAL' ? 'ano' : 'mês'}`}
-                </button>{dados.ofertas?.fundador && <small style={{ display: 'block' }}>
+                </button>{dados.ofertas?.fundador && !dados.ofertas.fundadorRecontratacao && <small style={{ display: 'block' }}>
                     Após 12 meses: {reais(valorContinuidadeFundador(cicloPlano === 'ANUAL' ? p.anualRegular : p.mensalRegular))}/{cicloPlano === 'ANUAL' ? 'ano' : 'mês'} (20% de desconto enquanto a assinatura continuar ativa), com aviso prévio.
                 </small>}</p>)}
             </>}

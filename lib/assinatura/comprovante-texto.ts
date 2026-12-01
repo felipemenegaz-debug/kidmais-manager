@@ -26,6 +26,13 @@ export function linhaContratante(c: Contratante) {
     return `${c.nome ?? '—'}${doc}${buffet}${c.tipo === 'PF' ? ', pessoa física em nome próprio' : ''}`;
 }
 
+/**
+ * Termos a partir dos quais o comprovante cita os 20% do 13º mês em diante (decisão de Felipe, 01/12/2026). Comprovante de
+ * aceite anterior continua com o texto da época: ele é retrato do que foi aceito.
+ */
+export const TERMOS_FUNDADOR_CONTINUIDADE = '2026-12-01-termos';
+export const LINHA_FUNDADOR_CONTINUIDADE = 'Depois dos 12 meses com 40% de desconto, vale a regra dos Termos de uso: 20% de desconto sobre o preço vigente do plano enquanto a assinatura continuar ativa, sem interrupção; quem contratar de novo depois de uma interrupção paga o preço do plano depois dos 12 meses originais.';
+
 export function linhasComprovante(c: Comprovante) {
     const k = c.condicoes;
     const linhas = [
@@ -34,6 +41,9 @@ export function linhasComprovante(c: Comprovante) {
         `Contratante: ${linhaContratante(c.contratante)}.`,
         `Oferta ${k.ofertaId}: plano ${k.plano.toLowerCase()}, ${k.ciclo === 'ANUAL' ? 'anual' : 'mensal'}, ${reais(k.valorFinalCentavos)}${k.ciclo === 'ANUAL' ? ' por ano' : ' por mês'}${k.descontoPercentual ? ` (${k.descontoPercentual}% de desconto Fundador sobre ${reais(k.valorRegularCentavos)})` : ''}. A assinatura renova ao fim de cada ciclo até ser cancelada.`,
     ];
+    const termos = c.documentos.find(d => d.documento === 'TERMOS_USO');
+    // Versões no formato AAAA-MM-DD-sufixo: a comparação de texto segue a data.
+    if (k.descontoPercentual > 0 && termos && termos.versao >= TERMOS_FUNDADOR_CONTINUIDADE) linhas.push(LINHA_FUNDADOR_CONTINUIDADE);
     if (k.fundador?.reservada)
         linhas.push(k.fundador.pagueAte
             ? `A condição Fundador está reservada: pague até ${k.fundador.pagueAte.split('-').reverse().join('/')}, fim do dia (23h59, horário de Brasília). O benefício começa com a confirmação do pagamento.`
