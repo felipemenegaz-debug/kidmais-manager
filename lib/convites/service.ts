@@ -13,6 +13,7 @@ import { AUTORIZACAO_AINDA_VIGENTE, autorizacaoVigente, conferirImagens, MENSAGE
 import { ehProvedorIA, VERSAO_TEXTOS_IA, type ProvedorIA } from './consentimento-textos';
 import { adicionarReferenciaEstilo, orientacaoFoto, prepararConviteCompleto, type ConviteCompletoPreparado } from './estilos';
 import { dadosFamiliaPublica, listarFamilias, operarFamilia, validarFamilia } from './familias';
+import { montarListaPorta, type RespostaLida } from './lista-porta';
 import { bytesDaLogo, colunasDoConteudo, marcaDoBuffet, mostrarLogoBuffet, paraBuffet, preservarLogoBuffet, semLogoBuffet } from './logo-buffet';
 import { LOGO_AUTO_FAIXA, logoAutomatica, projecaoPublicaLogo, type LogoAuto } from './posicao-logo';
 import sharp from 'sharp';
@@ -160,6 +161,12 @@ async function cotas(tx: DbExecutor, c: Convite): Promise<Cotas> {
     FROM convite_carteiras w LEFT JOIN convite_consumos u ON u.empresa_id=w.empresa_id AND u.mes=date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date WHERE w.empresa_id=$1`, [c.empresa_id])).rows[0];
   return { empresa: w?.limite ?? 0, empresaUsado: w?.usado ?? 0, festa: c.limite_festa, festaUsado: c.usado_festa, cliente: c.limite_cliente, clienteUsado: c.usado_cliente };
 }
+// Respostas visíveis ao buffet: as do link geral e as de famílias ativas (mesmo filtro dos totais do editor).
+async function lerRespostas(tx: DbExecutor, c: Convite): Promise<RespostaLida[]> {
+  return (await tx.query<RespostaLida>(`SELECT r.nome,r.presenca,r.adultos,r.criancas,r.familia_id "familiaId" FROM convite_respostas r
+      LEFT JOIN convite_familias f ON f.id=r.familia_id AND f.convite_id=r.convite_id
+      WHERE r.convite_id=$1 AND (r.familia_id IS NULL OR f.ativa=true) ORDER BY r.atualizado_em DESC LIMIT 2000`, [c.id])).rows;
+}
 export async function consultar(a: Acesso, criar = false) {
   return comConvite(a, criar, async (tx, c, versao, convidadosContratados, _podeAdministrar, bloco) => {
     // Antes de ler cotas: uma geração interrompida pode ter devolvido a reserva ou concluído com a imagem guardada.
@@ -170,9 +177,7 @@ export async function consultar(a: Acesso, criar = false) {
       WHERE g.arte_id=a.id AND g.convite_id=a.convite_id AND g.modelo=$3) completo FROM convite_artes a WHERE a.convite_id=$1 AND a.empresa_id=$2 ORDER BY a.criado_em DESC`,
     [c.id, c.empresa_id, MODELO_COMPLETO])).rows.map(r => ({ id: r.id, origem: r.origem, completo: !!r.completo, url: `data:image/webp;base64,${r.imagem.toString('base64')}` }));
     const familias = await listarFamilias(tx, c);
-    const respostas = (await tx.query<{ nome: string; presenca: boolean; adultos: number; criancas: number; familiaId: string | null }>(`SELECT r.nome,r.presenca,r.adultos,r.criancas,r.familia_id "familiaId" FROM convite_respostas r
-      LEFT JOIN convite_familias f ON f.id=r.familia_id AND f.convite_id=r.convite_id
-      WHERE r.convite_id=$1 AND (r.familia_id IS NULL OR f.ativa=true) ORDER BY r.atualizado_em DESC LIMIT 2000`, [c.id])).rows;
+    const respostas = await lerRespostas(tx, c);
     // Buffet e cliente veem a verificação em linguagem simples; atos do sistema e do operador aparecem como da plataforma.
     const historico = (await tx.query<{ acao: string; ator: string; criado_em: string }>('SELECT acao,split_part(ator,\':\',1) ator,criado_em FROM convite_eventos WHERE convite_id=$1 ORDER BY id DESC LIMIT 20', [c.id])).rows
       .map(h => ({ ...h, acao: HISTORICO_PUBLICO[h.acao] ?? h.acao, ator: ['SISTEMA', 'OPERADOR'].includes(h.ator) ? 'PLATAFORMA' : h.ator }));
@@ -197,6 +202,18 @@ export async function consultar(a: Acesso, criar = false) {
       creditos: a.tipo === 'admin' ? await infoCreditosConvites(tx, c.empresa_id) : null,
       geracaoIncerta: abertas.some(g => g.estado === 'INCERTA'), geracaoEmAndamento: abertas.find(g => g.estado === 'RESERVADA')?.id ?? null,
       autorizacaoIA, artes, respostas, familias, historico };
+  });
+}
+
+// Lista da porta (F0, 01/12/2026): só leitura e só para o buffet com FESTA_CONSULTAR; leve, sem artes, cotas nem
+// histórico. Não reconcilia gerações nem grava nada: é a mesma informação de presença que o editor já mostra.
+export async function consultarListaPorta(a: Acesso) {
+  exigir(a.tipo === 'admin', 'Lista disponível só para o buffet.', 403);
+  return comConvite(a, false, async (tx, c, _versao, convidadosContratados) => {
+    const conteudo = (c.publicado ?? c.rascunho) as Partial<Conteudo> | null;
+    const lista = montarListaPorta(await listarFamilias(tx, c), await lerRespostas(tx, c), convidadosContratados);
+    return { festaId: c.festa_id, festa: { nome: conteudo?.nome ?? '', data: conteudo?.data ?? '', horario: conteudo?.horario ?? '' },
+      publicado: !!c.publicado, ...lista };
   });
 }
 

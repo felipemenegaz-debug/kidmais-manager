@@ -81,7 +81,7 @@ const service = load('lib/convites/service.ts', {
   '../saas/provar-estabelecimento': { provarEstabelecimento: async () => { throw Error('Fixture usa unidade nula'); } },
   '../festas/repository': repository,
   '../assinatura/estado': { lerEstadoComercial: async () => ({ acesso: { nivel: 'COMPLETO' } }) },
-  './domain': domain, './familias': familias,
+  './domain': domain, './familias': familias, './lista-porta': load('lib/convites/lista-porta.ts'),
   './estilos': estilos,
   './imagem': { MODELO: 'provedor-sintetico-sem-rede', iaConfigurada: () => true,
     FalhaProvedorImagem: FalhaSintetica, modeloImagem: () => 'provedor-sintetico-sem-rede',

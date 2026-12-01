@@ -811,6 +811,7 @@ export default function ConviteEditor({ festaId, conviteId }: { festaId?: string
         </details>)}
         <ConviteFamilias familias={dados.familias ?? []} publicado={dados.publicado && !dados.desatualizado} busy={busy} erro={erro} ui={ui} executar={executarFamilia} />
         <ConvitePresencas respostas={dados.respostas} contratados={dados.convidadosContratados ?? null} ui={ui} busy={busy} atualizar={() => void atualizarPresencas()} />
+        {admin && dados.festaId && <p className={ui.linkPorta}><Link href={`/admin/festas/${dados.festaId}/porta`}>Abrir a lista da porta (conferir na entrada ou imprimir) →</Link></p>}
         <details className={ui.painel}><summary>Histórico do convite</summary><ul>{dados.historico.map((h, n) => <li key={n}>{new Date(h.criado_em).toLocaleString('pt-BR')} · {rotuloHistorico(h)}</li>)}</ul></details>
       </div>}
       {dados.laboratorioLocal && <details className={ui.painel}><summary>Histórico do convite</summary><ul>{dados.historico.map((h, n) => <li key={n}>{new Date(h.criado_em).toLocaleString('pt-BR')} · {rotuloHistorico(h)}</li>)}</ul></details>}
