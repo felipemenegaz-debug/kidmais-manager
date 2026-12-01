@@ -8,8 +8,9 @@ export type SinalAguardando = { fechamentoId: string; cliente: string; desde: st
 export const ROTULO_SINAL_AGUARDANDO = 'Sinal aguardando conferência';
 
 // Selo do comprovante do sinal (plano r3.1, S2). Busca própria: para quem não é Gestão (403), sem a 145 ou com falha,
-// a lista fica vazia e as telas seguem como antes.
-export function useSinaisAguardando(): SinalAguardando[] {
+// a lista fica vazia e as telas seguem como antes. `recarga` muda quando a tela recarrega os próprios dados
+// (Atualizar, foco da janela): o selo é buscado de novo no mesmo ciclo, sem ficar com o estado da montagem.
+export function useSinaisAguardando(recarga?: unknown): SinalAguardando[] {
   const [lista, setLista] = useState<SinalAguardando[]>([]);
   useEffect(() => {
     let vivo = true;
@@ -21,6 +22,6 @@ export function useSinaisAguardando(): SinalAguardando[] {
       } catch { /* selo é só um atalho: sem resposta, nada aparece */ }
     })();
     return () => { vivo = false; };
-  }, []);
+  }, [recarga]);
   return lista;
 }

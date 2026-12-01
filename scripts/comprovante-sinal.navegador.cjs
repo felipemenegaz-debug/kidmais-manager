@@ -3,7 +3,9 @@
 // rotas /api simuladas no próprio navegador. Nada sai de 127.0.0.1 e o banco é um endereço inválido.
 // O Painel é a página real /admin/dashboard com os números da vitrine (a prévia /preview-ux é estática no build).
 // Cobre: envio pela família, prazo nos dois textos, revisão da Gestão (baixar e marcar conferido), alerta de arquivo
-// repetido, comprovante de aceite antigo, selo no Painel e a chave desligada (família e Gestão).
+// repetido, comprovante de aceite antigo, selo no Painel, recontagem que falha depois do envio, a chave desligada na família e a
+// Gestão sem a 145 instalada (`disponivel: false`). A chave desligada com a 145 instalada fica no roteiro com banco real
+// (comprovante-sinal.navegador-real.cjs).
 // Uso: npm run build && node --experimental-strip-types --test scripts/comprovante-sinal.navegador.cjs
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -152,6 +154,34 @@ for (const width of [375, 1440]) test('família: prazo futuro, envio do comprova
   } finally { await ctx.close(); }
 });
 
+test('família: a recontagem falha depois do 202 e o recibo continua na tela', async () => {
+  await iniciarServidor();
+  const agora = new Date();
+  const pedido = pedidoDaFamilia(agora, new Date(agora.getTime() - H), new Date(agora.getTime() + 20 * 24 * H));
+  let enviado = false;
+  const { ctx, pagina, erros } = await contexto(375, async (u, req) => {
+    if (u.pathname === '/api/meu-pedido') return { json: { ok: true, data: { pedidos: [pedido], expiraEm: new Date(Date.now() + 30 * 60_000).toISOString() } }, headers: { Date: new Date().toUTCString() } };
+    if (u.pathname === `/api/meu-pedido/${pedidoId}/comprovante`) {
+      if (req.method() === 'POST') { enviado = true; return { status: 202, json: { ok: true, data: { recebido: true } } }; }
+      return enviado ? { status: 503, json: { ok: false, codigo: 'PRE_RESERVA_INDISPONIVEL' } } : ok({ envios: [] });
+    }
+    return null;
+  });
+  try {
+    await pagina.goto(origem + '/meu-pedido');
+    await pagina.getByLabel(/Envie o comprovante do Pix/).setInputFiles({ name: 'comprovante.pdf', mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\n%%EOF\n') });
+    const recontagem = pagina.waitForResponse(r => r.url().endsWith('/comprovante') && r.request().method() === 'GET' && r.status() === 503);
+    await pagina.getByRole('button', { name: 'Enviar comprovante', exact: true }).click();
+    await recontagem;
+    await pagina.waitForTimeout(300);
+    await pagina.getByRole('status').filter({ hasText: 'Comprovante recebido.' }).waitFor();
+    assert.equal(await pagina.locator('[data-bloco="enviar-comprovante"]').count(), 1);
+    await foto(pagina, 375, 'familia-recontagem-falhou');
+    assert.deepEqual(erros, []);
+  } finally { await ctx.close(); }
+});
+
 test('família com a chave desligada: sem bloco de envio e sem prazo', async () => {
   await iniciarServidor();
   const agora = new Date();
@@ -250,7 +280,7 @@ for (const width of [375, 1440]) test('Gestão: selo no Painel, revisão com ale
   } finally { await ctx.close(); }
 });
 
-test('Gestão com a chave desligada: sem selo e sem bloco de comprovantes; a revisão segue como hoje', async () => {
+test('Gestão sem a 145 instalada (disponivel: false): sem selo e sem bloco de comprovantes; a revisão segue como hoje', async () => {
   await iniciarServidor();
   const { ctx, pagina, erros } = await contexto(1440, async u => {
     switch (u.pathname) {
@@ -272,7 +302,7 @@ test('Gestão com a chave desligada: sem selo e sem bloco de comprovantes; a rev
     await pagina.getByText('Cliente e festa').waitFor();
     await pagina.waitForLoadState('networkidle');
     assert.equal(await pagina.locator('[data-bloco="comprovantes-do-sinal"]').count(), 0);
-    await foto(pagina, 1440, 'gestao-chave-desligada');
+    await foto(pagina, 1440, 'gestao-sem-145');
     assert.deepEqual(erros, []);
   } finally { await ctx.close(); }
 });

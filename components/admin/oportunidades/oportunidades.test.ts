@@ -9,12 +9,15 @@ for(const podeEditar of [false,true]) test(`funil: edição ${podeEditar?'dispon
   {id:'contato',tipo:'CONTATO',nome:'Contato recorrente',etapa:'Novo contato',valor:null,responsavelId:'B',href:'/clientes/sintetico',proxima:{id:'acao',tipo:'Ligar',data:'2026-11-14'},sugerirPerda:false},
   {id:'negociacao',tipo:'FECHAMENTO',nome:'Proposta sintética',etapa:'Proposta',valor:'4500',responsavelId:'B',href:'/admin/fechamentos/sintetico/revisao',proxima:null,sugerirPerda:false},
  ]};
+ const recargas:unknown[]=[];
  const c=carregarComponente('components/admin/oportunidades/Oportunidades.tsx',{
   'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,
-  './MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':sinaisFalsos,
+  './MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':{...sinaisFalsos,useSinaisAguardando:(recarga:unknown)=>{recargas.push(recarga);return sinaisFalsos.useSinaisAguardando();}},
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({dados,dadosDe:'/api/admin/oportunidades',carregando:false,falha:null,recarregar:()=>{}})},
  });
  const arvore=c.render(),botoes=elementos(arvore).filter(e=>e.type==='button').map(texto);
+ // O selo é buscado de novo a cada recarga do quadro: o hook recebe os dados do quadro como gatilho.
+ assert.deepEqual(recargas,[dados]);
  assert(texto(arvore).includes('Contato recorrente'));assert(texto(arvore).includes('Proposta sintética'));
  assert.equal(texto(arvore).split('Sinal aguardando conferência').length-1,1,'selo só no cartão da negociação');
  assert(botoes.includes('Atualizar'));

@@ -1,6 +1,7 @@
 // Comprovante do sinal (plano r3.1, 145), sem banco: teto do corpo, formulário com três campos, tipo pelos primeiros
 // bytes, cabeçalhos do download, rota da família (chave desligada e ordem sessão → corpo) e o que o diff não pode tocar.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as cripto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -203,6 +204,15 @@ test('só comprovante.ts escreve nos comprovantes; a 145 não muda confirmação
   const intocados = ['lib/pre-reserva/confirmacao.ts', 'lib/pre-reserva/devolucao.ts', 'lib/pre-reserva/destinacao.ts',
     'app/api/meu-pedido/[pedidoId]/pix/route.ts'];
   for (const f of intocados) assert.doesNotMatch(fs.readFileSync(path.join(RAIZ, f), 'utf8'), /comprovante/i, f);
+  // Além da palavra, o conteúdo: os quatro arquivos são idênticos aos da base revisada (staging e6e58c4a).
+  // Num clone raso sem a base, o git não acha o commit e a comparação fica sem efeito; a busca acima continua valendo.
+  const BASE = process.env.KIDMAIS_BASE_COMPROVANTE ?? 'e6e58c4a1109254e5da2e830e9f352d278231588';
+  let baseDisponivel = true;
+  try { execFileSync('git', ['cat-file', '-e', BASE + '^{commit}'], { cwd: RAIZ, stdio: 'ignore' }); } catch { baseDisponivel = false; }
+  if (baseDisponivel) {
+    const mudou = execFileSync('git', ['diff', '--ignore-cr-at-eol', '--name-only', BASE, '--', ...intocados], { cwd: RAIZ, encoding: 'utf8' }).trim();
+    assert.equal(mudou, '', 'arquivos protegidos mudaram desde a base');
+  }
   const novo = fs.readFileSync(path.join(RAIZ, 'lib/pre-reserva/comprovante.ts'), 'utf8');
   assert.doesNotMatch(novo, /from '\.\/(confirmacao|devolucao|destinacao)\.ts'/);
   assert.doesNotMatch(novo, /pre_reserva_recebimentos\s+SET|INSERT\s+INTO\s+pre_reserva_recebimentos/i);

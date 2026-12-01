@@ -185,6 +185,10 @@ test('comprovante do sinal: envio, repetição, limite, corrida, sinal conferido
 
       await assert.rejects(porTransacao(a)(db => comp.marcarComprovanteConferido(db, gestorExterno, pedido, idRepetido)),
         { code: 'COMPROVANTE_INDISPONIVEL' });
+      // Gestão certa, pedido trocado dentro da mesma empresa: 404 e nada marcado.
+      await assert.rejects(porTransacao(a)(db => comp.marcarComprovanteConferido(db, gestor, pedidoOutro, idRepetido)),
+        { code: 'COMPROVANTE_INDISPONIVEL', httpStatus: 404 });
+      assert.equal((await a.query(`SELECT conferido_em FROM pre_reserva_comprovantes WHERE id=$1`, [idRepetido])).rows[0].conferido_em, null);
       const marcado = await porTransacao(a)(db => comp.marcarComprovanteConferido(db, gestor, pedido, idRepetido));
       assert.equal(marcado.conferido, true);
       await assert.rejects(porTransacao(a)(db => comp.marcarComprovanteConferido(db, gestor, pedido, idRepetido)), { code: 'JA_CONFERIDO' });
@@ -245,6 +249,21 @@ test('comprovante do sinal: envio, repetição, limite, corrida, sinal conferido
       assert.equal(await linhas(2), 1);
     });
 
+    await t.test('recebimento conferido sem garantia (motivo NULL e MENOS_DE_24_HORAS) encerra o aceite no serviço e no gatilho', async () => {
+      for (const [motivo, e2e] of [[null, 'E12345678202612011234Nulo0000001'], ['MENOS_DE_24_HORAS', 'E12345678202612011234Menos000001']] as const) {
+        await a.query('BEGIN');
+        try {
+          await travarConfiguracaoAgenda(tx, empresa, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+          await a.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por,
+              aceite_sequencia, motivo_sem_garantia) VALUES ($1,$2,$3,12000,$4,2,$5)`, [empresa, pedido, e2e, gestor.usuarioId, motivo]);
+          await assert.rejects(comp.enviarComprovante(tx, empresa, sessao, pedido, envio(pdf(), 2), PEPPER),
+            { code: 'SINAL_JA_CONFERIDO', httpStatus: 409 }, String(motivo));
+          await assert.rejects(inserirDireto(a, 2), /o aceite já tem recebimento conferido/, String(motivo));
+        } finally { await a.query('ROLLBACK'); }
+      }
+      assert.equal(await linhas(2), 1);
+    });
+
     await t.test('sinal com garantia encerra os envios no serviço e no gatilho', async () => {
       const garantia = await confirmar(2, 12000, 'E1234567820261201123400011223342');
       assert.ok(garantia.garantiaAte);
@@ -259,7 +278,7 @@ test('comprovante do sinal: envio, repetição, limite, corrida, sinal conferido
         await a.query('ALTER TABLE pre_reserva_comprovantes RENAME TO pre_reserva_comprovantes_fora');
         await assert.rejects(comp.enviarComprovante(tx, empresa, sessao, pedido, envio(pdf(), 2), PEPPER), { code: 'PRE_RESERVA_INDISPONIVEL' });
         assert.deepEqual(await comp.listarComprovantesNaGestao(tx, gestor, pedido), { disponivel: false });
-        assert.deepEqual(await comp.listarComprovantesDaFamilia(tx, empresa, sessao, pedido, PEPPER), { envios: [] });
+        await assert.rejects(comp.listarComprovantesDaFamilia(tx, empresa, sessao, pedido, PEPPER), { code: 'PRE_RESERVA_INDISPONIVEL', httpStatus: 503 });
         await assert.rejects(comp.baixarComprovante(tx, gestor, pedido, idRepetido), { code: 'COMPROVANTE_INDISPONIVEL' });
       } finally { await a.query('ROLLBACK'); }
       const fechado = await porTransacao(a)(async db => {
