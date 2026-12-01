@@ -16,14 +16,14 @@ import type { DbExecutor } from "../db/contracts.ts";
 
 /**
  * Wall-e A1 — áudio vira texto, com recepção, worker e registro de uso REAIS no PostgreSQL descartável
- * (postgres-descartavel; modelo "082", que já tem o atendimento e ia_uso_modelo da 055a; a 137 é aplicada no meio da
+ * (postgres-descartavel; modelo "082", que já tem o atendimento e ia_uso_modelo da 055a; a 144 é aplicada no meio da
  * suíte), só pelo check:v1:postgres. Fica em lib/ia-persistencia porque compõe o adaptador e o registro de uso da IA
  * (o Core não importa a IA, nem em teste: lib/inteligencia/arquitetura.test.ts, regra 10),
  * com opt-in. Dados sintéticos. Download da Meta e transcrição por portas simuladas que contam as chamadas (nenhuma rede);
  * no caso do orçamento, o adaptador OpenAI REAL com um fetch falso e o registro de uso REAL (ia_uso_modelo).
  *
- *  S0 sem a 137: o áudio é guardado sem tipo nem id e vai para a equipe; nada é baixado nem transcrito;
- *  S1 com a 137: áudio → transcrição (tarefa própria, o id some na reserva) → texto + "Transcrito de áudio" de volta na
+ *  S0 sem a 144: o áudio é guardado sem tipo nem id e vai para a equipe; nada é baixado nem transcrito;
+ *  S1 com a 144: áudio → transcrição (tarefa própria, o id some na reserva) → texto + "Transcrito de áudio" de volta na
  *     fila → resposta do Wall-e com o texto transcrito; reentrega do mesmo evento não duplica nem transcreve de novo;
  *  S2 Wall-e desligado (fase B): texto transcrito com dado de saúde vai para a equipe sem o modelo; texto comum vai ao
  *     modelo (que só classifica);
@@ -36,7 +36,7 @@ import type { DbExecutor } from "../db/contracts.ts";
  *  Fim: nenhuma linha com entrada_midia_id preenchido.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
-const M137 = ["database/checks/20261129_137_precheck.sql", "database/migrations/20261129_137_whatsapp_audio_transcrito.sql", "database/checks/20261129_137_postcheck.sql"].map(ler);
+const M144 = ["database/checks/20261129_144_precheck.sql", "database/migrations/20261129_144_whatsapp_audio_transcrito.sql", "database/checks/20261129_144_postcheck.sql"].map(ler);
 const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
 const VARIAVEIS = ["WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO", "WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO", "WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS", "WHATSAPP_ATENDIMENTO_AUDIO", "AI_BUDGET_JSON"] as const;
 const SENSIVEL = "meu filho tem alergia a amendoim, vocês fazem bolo sem?";
@@ -102,9 +102,9 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     } as DependenciasWorker;
     const audio = (at: typeof atA, contato: string, midiaId: string, evento = cod("wamid-")) =>
       at.servico.receberEntrada({ id: evento, app: "KidmaisManager", source: contato, texto: null, timestamp: Date.now(), nomePerfil: null, midia: { tipo: "AUDIO", id: midiaId, mime: "audio/ogg; codecs=opus" } });
-    const tem137 = async () => (await q("SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.whatsapp_atendimento_mensagens'::regclass AND attname='texto_origem' AND NOT attisdropped")).rows[0].n === 1;
+    const tem144 = async () => (await q("SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.whatsapp_atendimento_mensagens'::regclass AND attname='texto_origem' AND NOT attisdropped")).rows[0].n === 1;
     const linhas = async (e: string, contato: string) => {
-      const extra = (await tem137()) ? ", m.entrada_midia_tipo AS tipo, m.entrada_midia_id AS midia, m.texto_origem AS origem" : "";
+      const extra = (await tem144()) ? ", m.entrada_midia_tipo AS tipo, m.entrada_midia_id AS midia, m.texto_origem AS origem" : "";
       return (await q(`SELECT m.direcao, m.estado, m.texto${extra} FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas cv ON cv.id = m.conversa_id
         WHERE cv.empresa_id = $1 AND cv.contato = $2 ORDER BY m.criada_em, m.id`, [e, contato])).rows;
     };
@@ -119,7 +119,7 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
       assert.deepEqual(enviadosPara(contato), [], `${rotulo}: nada enviado ao cliente`);
     };
 
-    // S0 — sem a 137: como antes, o áudio vai para a equipe; nada é baixado nem transcrito.
+    // S0 — sem a 144: como antes, o áudio vai para a equipe; nada é baixado nem transcrito.
     const s0 = "5561900013700";
     await audio(atA, s0, "midia-s0");
     assert.deepEqual(await linhas(A.id, s0), [{ direcao: "ENTRADA", estado: "PROCESSADA", texto: null }], "S0: entrada sem texto, fora da fila");
@@ -127,7 +127,7 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     assert.equal((await conversa(A.id, s0)).estado, "AGUARDANDO_HUMANO");
     assert.deepEqual([chamadas.baixar, chamadas.transcrever, enviadosPara(s0)], [[], [], []], "S0: nenhuma rede, nenhuma transcrição");
 
-    for (const sql of M137) await q(sql);
+    for (const sql of M144) await q(sql);
 
     // S1 — áudio transcrito e respondido pelo Wall-e; o id da mídia some na reserva.
     const s1 = "5561900013701", evento1 = cod("wamid-");
@@ -189,12 +189,12 @@ test("Wall-e A1: áudio vira texto — recepção, transcrição, pipeline norma
     await comEquipe(A.id, s3b, "S3");
     assert.deepEqual(await linhas(A.id, s3b), [{ direcao: "ENTRADA", estado: "PROCESSADA", texto: null, tipo: "AUDIO", midia: null, origem: null }], "S3: entrada encaminhada, id apagado");
     // S3c — conversa já com a equipe (entrada não automática): a recepção não grava o id da mídia por conta própria,
-    // independentemente do gatilho da 137 (desligado só neste passo, no banco descartável, para isolar a regra do serviço).
-    await q("ALTER TABLE whatsapp_atendimento_mensagens DISABLE TRIGGER kidmais_137_midia_so_pendente");
+    // independentemente do gatilho da 144 (desligado só neste passo, no banco descartável, para isolar a regra do serviço).
+    await q("ALTER TABLE whatsapp_atendimento_mensagens DISABLE TRIGGER kidmais_144_midia_so_pendente");
     try {
       await audio(atA, s3b, "midia-s3c");
     } finally {
-      await q("ALTER TABLE whatsapp_atendimento_mensagens ENABLE TRIGGER kidmais_137_midia_so_pendente");
+      await q("ALTER TABLE whatsapp_atendimento_mensagens ENABLE TRIGGER kidmais_144_midia_so_pendente");
     }
     assert.deepEqual((await linhas(A.id, s3b)).map((x) => [x.estado, x.tipo, x.midia]), [["PROCESSADA", "AUDIO", null], ["PROCESSADA", "AUDIO", null]], "S3c: entrada não automática sem id de mídia");
     // S4 — sem direito ao modelo.

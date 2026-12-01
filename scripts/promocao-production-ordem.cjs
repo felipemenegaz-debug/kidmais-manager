@@ -91,7 +91,7 @@ const ORDEM = Object.freeze([
   pelRegistro('136', `campanha com destino no site externo (coluna nova com padrão falso; o código funciona sem ela); exige a 085 e, no registro, a 134; aplicar só por ${REGISTRO} --ambiente production --aplicar-136-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('138', `liberação de unidades por empresa pelo painel (tabela nova; o código funciona sem ela); exige, no registro, a 136; aplicar só por ${REGISTRO} --ambiente production --aplicar-138-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('139', `regime de várias unidades por empresa com ATIVAÇÃO FECHADA (tabela vazia com guarda; os predicados da agenda passam a ler o regime e, vazio, devolvem o mesmo; o código não lê a tabela); exige, no registro, a 138; aplicar só por ${REGISTRO} --ambiente production --aplicar-139-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
-  pelRegistro('137', `áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 139; aplicar só por ${REGISTRO} --ambiente production --aplicar-137-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
+  pelRegistro('144', `áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 139; aplicar só por ${REGISTRO} --ambiente production --aplicar-144-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
 ].map(congelar));
 
 /** Só os passos que rodam (sem a 098 excluída nem a 099/105 já aplicadas). */

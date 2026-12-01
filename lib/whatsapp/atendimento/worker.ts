@@ -1,7 +1,7 @@
 import { withTransaction, db } from '../../db/postgres.ts';
 import { ambienteAtendimento, atendimentoAtivo, audioAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
 import { ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
-import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem137, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
+import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
 import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
@@ -302,9 +302,9 @@ async function reservarDaEmpresa(tx: DbExecutor, empresa: string, ambiente: stri
 }
 /**
  * Wall-e A1 r3 (Astra r2, P1): empresa sem direito (recusa definitiva no MULTI): cada nota de voz sem texto ainda PENDENTE
- * vira PROCESSADA (o gatilho da 137 apaga o id) e a conversa vai para a equipe com o motivo de áudio não transcrito.
+ * vira PROCESSADA (o gatilho da 144 apaga o id) e a conversa vai para a equipe com o motivo de áudio não transcrito.
  * Conversa ocupada por outra transação (SKIP LOCKED) fica para o próximo ciclo. Devolve quantas concluiu. r5: só roda
- * dentro de limparAudiosSemDireito (137 conferida, trava exclusiva das notas de voz da empresa e recusa relida).
+ * dentro de limparAudiosSemDireito (144 conferida, trava exclusiva das notas de voz da empresa e recusa relida).
  *
  * Wall-e A1 r4 (Astra r3, P1): antes dos lotes, UM UPDATE sem LIMIT apaga o id da mídia de TODAS as notas de voz PENDENTES
  * da empresa neste ambiente, inclusive as que ficam para os próximos lotes (mais de 20, ou conversa ocupada). Sem id não há
@@ -351,7 +351,7 @@ async function encaminharAudiosSemDireito(tx: DbExecutor, empresa: string, ambie
 async function limparAudiosSemDireito(empresa: string, ambiente: string) {
   try {
     return await withTransaction(async tx => {
-      if (!(await tem137(tx))) return 0;
+      if (!(await tem144(tx))) return 0;
       if (!(await tentarLimpezaDeAudio(tx, ambiente, empresa))) return 0;
       await travarAudioDaEmpresa(tx, ambiente, empresa, 'EXCLUSIVA');
       if (await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente })) return 0;
@@ -674,12 +674,12 @@ async function encaminharPorLimite(mensagem: Mensagem, origem: Extract<OrigemSem
   return 'ENCAMINHADA' as const;
 }
 /**
- * Wall-e A1: transcreve o áudio de uma entrada PROCESSANDO. O id da mídia veio da linha lida na reserva (o gatilho da 137
+ * Wall-e A1: transcreve o áudio de uma entrada PROCESSANDO. O id da mídia veio da linha lida na reserva (o gatilho da 144
  * o apagou no mesmo UPDATE): um retry, uma recuperação ou uma reentrega nunca transcrevem de novo. Download e modelo fora
  * de qualquer transação e sem trava. Depois, numa transação curta sob a trava da conversa, revalida tudo e: texto válido ⇒
  * grava texto + texto_origem e devolve a entrada para a fila (PENDENTE); senão ⇒ equipe, sem resposta
  * (AUDIO_NAO_TRANSCRITO). Só transcreve com a porta (modo modelo), a chave
- * WHATSAPP_ATENDIMENTO_AUDIO, a 137, o direito da empresa e o portão completo; o orçamento é conferido na porta.
+ * WHATSAPP_ATENDIMENTO_AUDIO, a 144, o direito da empresa e o portão completo; o orçamento é conferido na porta.
  */
 async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Mensagem, opera: (tx: DbExecutor) => Promise<boolean>) {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
@@ -706,7 +706,7 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
   if (midiaId) {
     if (!deps.transcrever || entendimentoSoRegras()) causa = 'SEM_MODELO';
     else if (!audioAtivo()) causa = 'DESLIGADO';
-    else if (!(await tem137(db()))) causa = 'SEM_137';
+    else if (!(await tem144(db()))) causa = 'SEM_144';
     else if (!(await direitoVigente(db()))) causa = 'SEM_DIREITO';
     else if (deps.transcricaoDisponivel && !deps.transcricaoDisponivel()) causa = 'TRANSCRICAO_INDISPONIVEL';
     else if (!(await portaoAntesDoModelo(empresa, opera))) causa = 'PORTAO_ANTES_DO_MODELO';
@@ -736,9 +736,9 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO' AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4", escopo);
       return 'CANCELADA' as const;
     }
-    // Sem a 137 agora (rollback no intervalo), o texto não teria a marca: a equipe recebe o áudio, como antes.
+    // Sem a 144 agora (rollback no intervalo), o texto não teria a marca: a equipe recebe o áudio, como antes.
     if (texto !== null && empresaAtiva && mensagemAindaValida(mensagem, atual) && contatoPermitido(atual.contato) && atendimentoAtivo() && (await configuracaoPortao(tx, empresa))?.ativo
-      && await opera(tx) && await tem137(tx) && await direitoVigente(tx)) {
+      && await opera(tx) && await tem144(tx) && await direitoVigente(tx)) {
       const controlada = await aplicarControlesDaRecepcao(tx, atual, texto, new Date(mensagem.criada_em).toISOString());
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET texto=$5,texto_origem='TRANSCRICAO_AUDIO',estado=$6,iniciada_em=NULL WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND conversa_id=$4 AND estado='PROCESSANDO'",
         [...escopo, texto, controlada ? 'PROCESSADA' : 'PENDENTE']);

@@ -28,7 +28,7 @@ export function portasDeModeloAtendimento(env: NodeJS.ProcessEnv = process.env) 
     console.warn('[Atendimento WhatsApp] modo modelo pedido, mas o modo efetivo é regras: %s', efetivo.motivo);
   }
   // A1: a transcrição de áudio é modelo também: só existe no modo modelo (o worker confere ainda a chave
-  // WHATSAPP_ATENDIMENTO_AUDIO, a 137 e o direito da empresa antes de baixar qualquer áudio).
+  // WHATSAPP_ATENDIMENTO_AUDIO, a 144 e o direito da empresa antes de baixar qualquer áudio).
   return { interpretar: comModelo ? interpretarMensagem : null, entender: comModelo ? entenderComModelo : null, ...(comModelo ? { transcrever: transcreverAudioAtendimento, transcricaoDisponivel: () => transcricaoDisponivelNoAmbiente(env) } : {}) };
 }
 

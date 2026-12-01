@@ -15,7 +15,7 @@ import type { DependenciasWorker } from './worker.ts';
 const agora = new Date();
 const conversa: Conversa = {id:'c',empresa_id:'e',ambiente:'staging',contato:'5561999999999',estado:'IA',responsavel_id:null,nao_contatar:false,versao:3,ultima_entrada_em:agora.toISOString(),interesse:{data:null,convidados:null}};
 const mensagem: Mensagem = {id:'m',conversa_id:'c',empresa_id:'e',ambiente:'staging',direcao:'SAIDA',origem_id:'entrada',autor_usuario_id:null,texto:'Resposta aprovada',estado:'PENDENTE',versao_conversa:3,criada_em:agora.toISOString()};
-const modoRegras={ativo:false}; const audioLigado={ativo:true}; const com137={ativo:true}; const outraOpera={ativo:false}; let limpezas=0; const capturasDoFunil:string[]=[]; const correlacoes:string[]=[];
+const modoRegras={ativo:false}; const audioLigado={ativo:true}; const com144={ativo:true}; const outraOpera={ativo:false}; let limpezas=0; const capturasDoFunil:string[]=[]; const correlacoes:string[]=[];
 type Cfg = {ativo:boolean;nome:string;perguntas:{id:string;pergunta:string;resposta:string}[];limites:{respostasPor24h:number}};
 const RELEITURA_ESTADO = "SELECT m.estado,to_jsonb(m)->>'motivo_cancelamento' AS motivo FROM whatsapp_atendimento_mensagens m WHERE m.id=$1 FOR UPDATE";
 function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: unknown[]}>, ativo=true, permitido=true, limite=20, cfg?: (travar:boolean)=>Cfg|null) {
@@ -34,7 +34,7 @@ function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: un
     './teto-mensal.ts':{tetoDoMes:async()=>null,contaNoTeto:()=>false,reservarConsumo:async()=>true,tetoMensal:()=>1000},
     // Wall-e 1a: a captura do funil ao fim do lote tem prova própria em PG; aqui só se registra que ela roda depois das tarefas.
     './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
-    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>false,tem137:async()=>com137.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
+    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>false,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
     // Funções puras reais (montagem do conteúdo); a rede continua proibida.
     './transporte.ts':{...transporte,enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
@@ -808,9 +808,9 @@ test('Wall-e A1: transcrição indisponível não baixa o áudio (causa TRANSCRI
   // Chave do áudio desligada: nem a checagem importa, nada é baixado.
   audioLigado.ativo = false;
   try { assert.deepEqual(await rodar(true), { baixados: [], causas: ['DESLIGADO'], transcritos: [] }); } finally { audioLigado.ativo = true; }
-  // Sem a 137 no banco (rollback depois da reserva): nada é baixado nem transcrito; a equipe recebe o áudio.
-  com137.ativo = false;
-  try { assert.deepEqual(await rodar(true), { baixados: [], causas: ['SEM_137'], transcritos: [] }); } finally { com137.ativo = true; }
+  // Sem a 144 no banco (rollback depois da reserva): nada é baixado nem transcrito; a equipe recebe o áudio.
+  com144.ativo = false;
+  try { assert.deepEqual(await rodar(true), { baixados: [], causas: ['SEM_144'], transcritos: [] }); } finally { com144.ativo = true; }
 });
 
 // Wall-e A1 (fechamento): o resultado do áudio só é aplicado se a entrada AINDA está PROCESSANDO na transação curta.
@@ -915,7 +915,7 @@ test('Wall-e A1: revogação durante o download ou a transcrição entrega à eq
 });
 
 // Wall-e A1 r3 (Astra r2, P1): empresa NÃO piloto no MULTI que perde o direito entre a recepção da nota e a reserva.
-// Recusa definitiva (C4 = false) ⇒ a nota pendente vira PROCESSADA (o gatilho da 137 apaga o id) e a conversa vai para a
+// Recusa definitiva (C4 = false) ⇒ a nota pendente vira PROCESSADA (o gatilho da 144 apaga o id) e a conversa vai para a
 // equipe; nada é baixado. Falha transitória na leitura do direito ⇒ nada é encaminhado (a empresa fica para o próximo ciclo).
 test('Wall-e A1 r3: sem direito (definitivo) no MULTI encaminha a nota pendente; falha transitória não encaminha', async (t) => {
   const antes = process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA; process.env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA = 'true';
@@ -972,9 +972,9 @@ test('Wall-e A1 r3: sem direito (definitivo) no MULTI encaminha a nota pendente;
   assert.deepEqual(await rodar(() => false), { resultado: 'ENCAMINHADA', baixados: [], ordemDaLimpeza: true, idsApagados: true, selecaoDasNotas: true, processada: true, paraEquipe: true, reservada: false });
   // Leitura do direito que falha: transitória (SAVEPOINT desfeito), nada apagado, encaminhado nem reservado.
   assert.deepEqual(await rodar(() => { throw new Error('falha de leitura'); }), nada);
-  // Sem a 137 (sem marca de áudio): nada a concluir nem apagar; a empresa só é pulada.
-  com137.ativo = false;
-  try { assert.deepEqual(await rodar(() => false), nada); } finally { com137.ativo = true; }
+  // Sem a 144 (sem marca de áudio): nada a concluir nem apagar; a empresa só é pulada.
+  com144.ativo = false;
+  try { assert.deepEqual(await rodar(() => false), nada); } finally { com144.ativo = true; }
   // r5: limpeza da empresa em curso (exclusiva obtida ou na fila) ⇒ a reserva não obtém a compartilhada e pula a empresa,
   // sem ler o direito nem limpar.
   assert.deepEqual(await rodar(() => false, { reserva: false }), nada);

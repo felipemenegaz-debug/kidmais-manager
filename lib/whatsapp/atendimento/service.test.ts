@@ -23,7 +23,7 @@ function carregar(op: Opcoes = {}) {
   const query = async (sql: string, args: unknown[] = []) => {
     comandos.push({ sql, args });
     if (sql.includes("attname='midia_tipo'")) return { rows: [{ existe: op.midia ?? false }] };
-    // Wall-e A1: a 137 (as três colunas) aplicada quando o caso liga o áudio.
+    // Wall-e A1: a 144 (as três colunas) aplicada quando o caso liga o áudio.
     if (sql.includes('SELECT count(*) AS n FROM pg_attribute')) return { rows: [{ n: op.audio ? '3' : '0' }] };
     if (sql.includes('FROM pg_attribute')) return { rows: [{ existe: op.nomePerfil ?? false }] };
     if (sql.includes('FROM whatsapp_atendimento_mensagens_prontas WHERE id=$1')) return { rows: op.prontaMidia ? [{ versao: '3', ativa: true, ...op.prontaMidia }] : [] };

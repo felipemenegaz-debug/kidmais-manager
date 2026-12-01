@@ -80,7 +80,7 @@ export function recepcaoMetaAtiva(env: NodeJS.ProcessEnv = process.env) { return
 export function ecosMetaAtivos(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_ECOS_META === 'true'; }
 /**
  * Wall-e A1 (áudio vira texto): WHATSAPP_ATENDIMENTO_AUDIO. Só exatamente "true" liga; ausente ou qualquer outro valor =
- * desligada, e o áudio vai para a equipe como antes. Ligada, ainda dependem a 137, o modo modelo, o direito da empresa e o
+ * desligada, e o áudio vai para a equipe como antes. Ligada, ainda dependem a 144, o modo modelo, o direito da empresa e o
  * orçamento (preço por minuto e teto de custo).
  */
 export function audioAtivo(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_AUDIO === 'true'; }

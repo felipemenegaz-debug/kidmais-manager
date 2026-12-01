@@ -7,7 +7,7 @@ import { aplicar135, barreira, carregarMultiempresa, cod, comGancho, falhaUmaVez
 import type { AlvoEnvio, DependenciasWorker } from "./worker.ts";
 
 /**
- * Wall-e A1 r3 (Astra r2, achado 1) no PostgreSQL DESCARTÁVEL (modelo 112; a suíte aplica 117, 135 e 137): empresa NÃO piloto
+ * Wall-e A1 r3 (Astra r2, achado 1) no PostgreSQL DESCARTÁVEL (modelo 112; a suíte aplica 117, 135 e 144): empresa NÃO piloto
  * no modo MULTI recebe um áudio e perde o direito ao atendimento (C4: isenção revogada) entre a recepção e a reserva.
  *   definitivo  a nota vai para a equipe (PROCESSADA, id da mídia apagado, conversa AGUARDANDO_HUMANO com origem
  *               AUDIO_NAO_TRANSCRITO); nada é baixado, transcrito nem enviado; a piloto segue sendo atendida;
@@ -28,7 +28,7 @@ import type { AlvoEnvio, DependenciasWorker } from "./worker.ts";
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const M117 = ["database/migrations/20261104_117_atendimento_multiempresa.sql", "database/checks/20261104_117_postcheck.sql"].map(ler);
-const M137 = ["database/checks/20261129_137_precheck.sql", "database/migrations/20261129_137_whatsapp_audio_transcrito.sql", "database/checks/20261129_137_postcheck.sql"].map(ler);
+const M144 = ["database/checks/20261129_144_precheck.sql", "database/migrations/20261129_144_whatsapp_audio_transcrito.sql", "database/checks/20261129_144_postcheck.sql"].map(ler);
 const SEGREDO = Buffer.alloc(32, 7).toString("base64");
 const VARIAVEIS = ["WHATSAPP_CREDENTIAL_ENCRYPTION_KEY", "WHATSAPP_CREDENTIAL_KEY_VERSION", "META_GRAPH_API_VERSION", "WHATSAPP_ATENDIMENTO_MULTIEMPRESA", "WHATSAPP_ATENDIMENTO_AUDIO"] as const;
 const C4_SQL = "FROM assinatura_isencoes WHERE empresa_id";
@@ -46,7 +46,7 @@ test("Wall-e A1 r3: áudio de empresa não piloto sem direito (MULTI) vai para a
   try {
     await aplicar135(q);
     for (const sql of M117) await q(sql);
-    for (const sql of M137) await q(sql);
+    for (const sql of M144) await q(sql);
     const criarUsuario = async (papel: string) => (await q(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness áudio MULTI', $2, $3, true) RETURNING id`, [`${cod("u")}@example.test`, SENHA, papel])).rows[0].id as string;
     const f = fixturesMultiempresa(q, criarUsuario);
     const A = await f.empresa("A piloto"), B = await f.empresa("B");

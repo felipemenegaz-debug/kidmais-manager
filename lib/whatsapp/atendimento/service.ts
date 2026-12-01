@@ -17,7 +17,7 @@ export { registroDaPausa };
 /** `contexto` e `passagem` (082): memória do Wall-e e resumo para a equipe (ausentes sem a 082). */
 export type Conversa = { oportunidade_pendente_em?: string | null; id: string; empresa_id: string; ambiente: string; contato: string; estado: 'IA' | 'HUMANO' | 'AGUARDANDO_HUMANO' | 'ENCERRADA'; responsavel_id: string | null; nao_contatar: boolean; versao: number; ultima_entrada_em: string; atualizada_em?: string; interesse: { data: string | null; convidados: number | null }; contexto?: Record<string, unknown>; passagem?: Record<string, unknown> | null };
 export type Mensagem = { id: string; conversa_id: string; empresa_id: string; ambiente: string; origem_id: string | null; autor_usuario_id: string | null; texto: string | null; direcao: string; estado: string; versao_conversa: number; criada_em: string; midia_tipo?: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO' | null; midia_url?: string | null; midia_arquivo_id?: string | null; midia_nome?: string | null; origem_grupo_id?: string | null; ordem?: number; fonte?: Record<string, unknown> | null;
-  /** Wall-e A1 (137): entrada que chegou como áudio, o id da mídia enquanto PENDENTE e a marca do texto transcrito. */
+  /** Wall-e A1 (144): entrada que chegou como áudio, o id da mídia enquanto PENDENTE e a marca do texto transcrito. */
   entrada_midia_tipo?: 'AUDIO' | null; entrada_midia_id?: string | null; texto_origem?: 'TRANSCRICAO_AUDIO' | null };
 /**
  * Linha da tela de Atendimento (só para quem passa por acessoAtendimento: ADMINISTRATIVO ou REPRESENTANTE da empresa
@@ -60,10 +60,10 @@ export async function temControlesPrivacidade(tx: DbExecutor) {
   return (await tx.query<{ e: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_controles_contato') IS NOT NULL AS e")).rows[0]?.e === true;
 }
 /**
- * Wall-e A1: as três colunas da 137 (áudio vira texto) existem? Consulta só ao catálogo, sem citar as colunas e sem cache:
- * aplicar ou reverter a 137 não exige reiniciar. Sem elas, o áudio vai para a equipe como antes.
+ * Wall-e A1: as três colunas da 144 (áudio vira texto) existem? Consulta só ao catálogo, sem citar as colunas e sem cache:
+ * aplicar ou reverter a 144 não exige reiniciar. Sem elas, o áudio vai para a equipe como antes.
  */
-export async function tem137(tx: DbExecutor) {
+export async function tem144(tx: DbExecutor) {
   const r = await tx.query<{ n: string }>(`SELECT count(*) AS n FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace s ON s.oid=c.relnamespace
     WHERE s.nspname='public' AND c.relname='whatsapp_atendimento_mensagens' AND a.attname IN ('entrada_midia_tipo','entrada_midia_id','texto_origem') AND a.attnum>0 AND NOT a.attisdropped`);
   return Number(r.rows[0]?.n ?? 0) === 3;
@@ -100,7 +100,7 @@ export const LIMITE_LEGENDA_ENVIO = 1024;
 export type MensagemLista = Pick<Mensagem, 'id' | 'conversa_id' | 'direcao' | 'texto' | 'estado' | 'criada_em'> & { humana: boolean; midia_tipo: 'IMAGEM' | 'VIDEO' | 'DOCUMENTO' | null; midia_url: string | null; midia_nome?: string | null; midia_caminho?: string | null; ordem?: number; motivo_cancelamento?: 'ARQUIVO_INDISPONIVEL' | 'ARQUIVO_REVOGADO' | 'GRUPO_INCOMPLETO' | null;
   /** Ecos (F1): 'APP_WHATSAPP' = resposta da equipe enviada pelo app WhatsApp Business ("Equipe · Enviada pelo app"). Null sem a 082. */
   origem?: 'APP_WHATSAPP' | null;
-  /** Wall-e A1 (137): entrada de áudio cujo texto veio da transcrição ("Transcrito de áudio"). False sem a 137. */
+  /** Wall-e A1 (144): entrada de áudio cujo texto veio da transcrição ("Transcrito de áudio"). False sem a 144. */
   transcrita?: boolean };
 /** Situação do canal neste ambiente, em partes separadas: receber, responder e a configuração da empresa. */
 export type EstadoCanal = { ambiente: string; receptor: boolean; recepcao: boolean; envio: boolean };
@@ -145,10 +145,10 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // plano (C4), na MESMA transação. Recusa definitiva: confirma sem gravar. Leitura que falhou: erro (o provedor reenvia).
     // A piloto segue a regra de antes (C3 só decide PENDENTE × PROCESSADA).
     if (!(await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente }))) return;
-    // Wall-e A1: áudio sem texto entra na fila automática só com a chave WHATSAPP_ATENDIMENTO_AUDIO e a 137 (onde o id da
+    // Wall-e A1: áudio sem texto entra na fila automática só com a chave WHATSAPP_ATENDIMENTO_AUDIO e a 144 (onde o id da
     // mídia espera a transcrição). Sem elas, como antes: conteúdo sem texto vai para a equipe.
-    const audio = entrada.texto === null && entrada.midia?.tipo === 'AUDIO' && audioAtivo() && await tem137(tx) ? entrada.midia : null;
-    // Wall-e A1 r5 (Astra r4, P1): o ramo que pode gravar o id da mídia (nota de voz com a chave e a 137) toma a trava das
+    const audio = entrada.texto === null && entrada.midia?.tipo === 'AUDIO' && audioAtivo() && await tem144(tx) ? entrada.midia : null;
+    // Wall-e A1 r5 (Astra r4, P1): o ramo que pode gravar o id da mídia (nota de voz com a chave e a 144) toma a trava das
     // notas de voz da empresa em modo COMPARTILHADO e, já com ela, REVALIDA o direito pelo executor desta transação. A
     // limpeza da recusa (worker.ts, limparAudiosSemDireito) usa a mesma trava em modo EXCLUSIVO: ou esta recepção termina
     // antes (a nota é vista e limpa), ou começa depois e vê a recusa aqui (confirma sem gravar, como a empresa que não
@@ -199,7 +199,7 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
       AND m.direcao='ENTRADA' AND m.estado IN ('PENDENTE','PROCESSANDO') AND m.texto IS NULL
       AND to_jsonb(m)->>'entrada_midia_tipo'='AUDIO' LIMIT 1`, [conversa.id, empresa, ambiente])).rows.length > 0;
     const automatico = !audioInterrompido && automacaoGlobal && atendimentoAtivo() && !!config?.ativo && !conversa.nao_contatar && !semAutomatico(conversa) && estadoAtual === 'IA' && (entrada.texto !== null || audio !== null) && !pausa;
-    // O id da mídia só é gravado na entrada PENDENTE (o gatilho da 137 o apagaria em qualquer outro estado).
+    // O id da mídia só é gravado na entrada PENDENTE (o gatilho da 144 o apagaria em qualquer outro estado).
     if (audio) await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo,entrada_midia_id) VALUES($1,$2,$3,$4,'ENTRADA',NULL,$5,$6,$7,'AUDIO',$8)`, [conversa.id, empresa, ambiente, entrada.id, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em, automatico ? audio.id : null]);
     else await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
     if (audioInterrompido) await encaminharAudioNaoTranscrito(tx, conversa, em);
@@ -579,8 +579,8 @@ export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida
     const juntaArquivo = r082 ? ` LEFT JOIN whatsapp_atendimento_arquivos a ON a.id=m.midia_arquivo_id AND a.empresa_id=m.empresa_id AND a.ambiente=m.ambiente AND ${ARQUIVO_DISPONIVEL_SQL}` : '';
     // Ecos (F1, R3-4): `fonte` só existe com a 082; só a origem do app sai para a tela (as outras fontes não).
     const colunaOrigem = r082 ? "CASE WHEN m.fonte->>'tipo'='APP_WHATSAPP' THEN 'APP_WHATSAPP' END AS origem" : 'NULL::text AS origem';
-    // Wall-e A1: só a marca da transcrição sai para a tela (nunca o id da mídia); sem a 137, nenhuma mensagem é marcada.
-    const colunaTranscrita = (await tem137(tx)) ? "m.texto_origem IS NOT DISTINCT FROM 'TRANSCRICAO_AUDIO' AS transcrita" : 'false AS transcrita';
+    // Wall-e A1: só a marca da transcrição sai para a tela (nunca o id da mídia); sem a 144, nenhuma mensagem é marcada.
+    const colunaTranscrita = (await tem144(tx)) ? "m.texto_origem IS NOT DISTINCT FROM 'TRANSCRICAO_AUDIO' AS transcrita" : 'false AS transcrita';
     type LinhaMensagem = MensagemLista & { arquivo_id?: string | null; arquivo_token?: string | null };
     const mensagens = conversaId ? (await tx.query<LinhaMensagem>(`SELECT m.id,m.conversa_id,m.direcao,m.texto,m.estado,m.criada_em,m.autor_usuario_id IS NOT NULL AS humana,${colunaOrigem},${colunaTranscrita},${colunasMidia} FROM whatsapp_atendimento_mensagens m${juntaArquivo}
       WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.conversa_id=$3 ORDER BY m.criada_em DESC,${r082 ? 'm.ordem DESC,' : ''}m.id DESC LIMIT 100`, [empresa, ambiente, conversaId])).rows.reverse()
