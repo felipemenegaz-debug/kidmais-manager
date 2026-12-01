@@ -33,7 +33,10 @@ test('Gestão vê data, valor mensal e antecedência; cancelamento preserva per�
     const html = renderizar(dados());
     assert.match(html, /data-aviso-renovacao/);
     assert.match(html, /08\/11\/2026/);
-    assert.match(html, /R\$ 197,00\/mês/);
+    // Fundador do 13º mês em diante (01/12/2026): 20% sobre o cheio gravado, nunca o preço cheio.
+    assert.match(html, /R\$ 157,60\/mês/);
+    assert.doesNotMatch(html, /R\$ 197,00\/mês/);
+    assert.match(html, /continua com 20% de desconto enquanto a assinatura continuar ativa, sem interrupção/);
     assert.match(html, /com pelo menos 30 dias de antecedência/);
     assert.match(html, /cancelar antes da renovação, preservando o período já pago/);
     assert.doesNotMatch(html, /foi enviado por e-mail/);
@@ -49,8 +52,8 @@ test('aviso aceito informa o envio, sem afirmar recebimento ou leitura', () => {
 test('renovação anual apresenta total anual, sem tratá-lo como mensalidade', () => {
     const d = dados(); d.renovacao!.ciclo = 'ANUAL'; d.renovacao!.valorRegular = 197000;
     const html = renderizar(d);
-    assert.match(html, /R\$ 1\.970,00\/ano/);
-    assert.doesNotMatch(html, /1\.970,00\/mês/);
+    assert.match(html, /R\$ 1\.576,00\/ano/);
+    assert.doesNotMatch(html, /1\.576,00\/mês|1\.970,00/);
 });
 
 test('Equipe não recebe aviso ou ações de contratação da Gestão', () => {

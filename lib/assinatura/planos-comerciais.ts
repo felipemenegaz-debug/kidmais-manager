@@ -7,7 +7,11 @@ export const condicoesComerciais = {
     versao: '2026-10-20',
     testeDias: 15,
     multiplicadorAnual: 10,
-    fundador: { descontoPercentual: 40, meses: 12, vagas: 20 },
+    /**
+     * Decisão de Felipe (01/12/2026): 40% nos 12 primeiros meses e, do 13º em diante, 20% enquanto a assinatura continuar
+     * ativa sem interrupção (`descontoContinuidadePercentual`).
+     */
+    fundador: { descontoPercentual: 40, meses: 12, vagas: 20, descontoContinuidadePercentual: 20 },
 } as const;
 
 export const planosComerciais = {
@@ -31,4 +35,14 @@ export function valorComercial(plano: PlanoComercialId, ciclo: CicloComercial, f
         throw new Error('Condição comercial inválida.');
     const base = planosComerciais[plano].mensalCentavos * (ciclo === 'anual' ? condicoesComerciais.multiplicadorAnual : 1);
     return Math.round(base * (fundador ? 100 - condicoesComerciais.fundador.descontoPercentual : 100) / 100);
+}
+
+/**
+ * Valor do Fundador do 13º mês em diante, sobre o valor cheio GRAVADO na contratação (nunca recalculado pelo catálogo atual).
+ * Conta fixa e determinística, com o mesmo arredondamento do CHECK da 074a.
+ */
+export function valorContinuidadeFundador(valorRegularCentavos: number): number {
+    if (!Number.isSafeInteger(valorRegularCentavos) || valorRegularCentavos <= 0)
+        throw new Error('Valor regular inválido.');
+    return Math.round(valorRegularCentavos * (100 - condicoesComerciais.fundador.descontoContinuidadePercentual) / 100);
 }

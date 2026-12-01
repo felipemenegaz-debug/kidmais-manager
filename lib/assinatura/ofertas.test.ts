@@ -176,20 +176,26 @@ test('pagamento posterior divergente não pode ampliar acesso por um pagamento a
     assert.equal(pagamentoDaOferta(oferta, sub, [pago, { ...depois, status: 'RECEIVED_IN_CASH' }], 'cus_1'), null);
 });
 
-test('renovação mensal após 12 meses exige preço normal; pagar atrasado não prolonga desconto', () => {
+test('renovação mensal após 12 meses do Fundador exige 20% de desconto (01/12/2026); pagar atrasado não prolonga os 40%', () => {
     const fim = '2027-10-09T12:00:00.000Z';
     const depois = { ...pago, dueDate: '2027-10-09' };
     assert.equal(pagamentoDaOferta(oferta, sub, [depois], 'cus_1', fim), null);
-    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim));
+    assert.ok(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 15760 }], 'cus_1', fim));
+    assert.equal(pagamentoDaOferta(oferta, sub, [{ ...depois, valorCentavos: 19700 }], 'cus_1', fim), null, 'cheio não é o valor do Fundador no 13º mês');
     assert.ok(pagamentoDaOferta(oferta, sub, [{ ...pago, dueDate: '2027-09-09', paymentDate: '2027-10-10' }], 'cus_1', fim));
 });
 
-test('segundo pagamento anual é normal mesmo se primeiro pagamento foi confirmado atrasado', () => {
+test('segundo pagamento anual do Fundador é o de continuidade (20%) mesmo se primeiro pagamento foi confirmado atrasado', () => {
     const anual: Oferta = { ...oferta, ciclo: 'ANUAL', estado: 'CONFIRMADA', pagamento_confirmacao_id: pago.id, valor_final_centavos: 118200, valor_regular_centavos: 197000 };
     const a = { ...sub, cycle: 'YEARLY' };
     const p = { ...pago, id: 'renovacao', dueDate: '2027-10-09', valorCentavos: 118200 };
     assert.equal(pagamentoDaOferta(anual, a, [p], 'cus_1', '2027-10-20T12:00:00.000Z'), null);
-    assert.ok(pagamentoDaOferta(anual, a, [{ ...p, valorCentavos: 197000 }], 'cus_1', '2027-10-20T12:00:00.000Z'));
+    assert.ok(pagamentoDaOferta(anual, a, [{ ...p, valorCentavos: 157600 }], 'cus_1', '2027-10-20T12:00:00.000Z'));
+    assert.equal(pagamentoDaOferta(anual, a, [{ ...p, valorCentavos: 197000 }], 'cus_1', '2027-10-20T12:00:00.000Z'), null);
+    // Sem Fundador, o anual renova pelo valor cheio (regra anterior preservada).
+    const semFundador: Oferta = { ...anual, fundador_id: null, valor_final_centavos: 197000 };
+    assert.ok(pagamentoDaOferta(semFundador, a, [{ ...p, valorCentavos: 197000 }], 'cus_1'));
+    assert.equal(pagamentoDaOferta(semFundador, a, [{ ...p, valorCentavos: 157600 }], 'cus_1'), null);
 });
 
 test('confirmar oferta persiste vaga e contrato uma vez; reentrega não atualiza histórico', async () => {

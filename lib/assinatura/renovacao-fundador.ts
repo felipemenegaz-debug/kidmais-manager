@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { MensagemEmail, EnviarEmail } from '../acessos/email.ts';
 import { cicloDoProvedor, type AssinaturaProvedor, type CobrancaProvedor, type ProvedorRenovacao } from './asaas.ts';
 import type { Ciclo } from './configuracao.ts';
+import { condicoesComerciais, valorContinuidadeFundador } from './planos-comerciais.ts';
 
 export const AVISO_FUNDADOR_DIAS = 30;
 /**
@@ -104,14 +105,19 @@ export function primeiraRenovacaoRegular(primeiroVencimento: string, beneficioFi
     }
     throw new Error('Vigência fora da faixa suportada.');
 }
+/**
+ * Valor de destino da renovação do 13º mês (decisão de 01/12/2026): 20% de desconto sobre o valor cheio GRAVADO na
+ * contratação, não mais o valor cheio. Nome de estado REGULAR (075) mantido: significa "fim dos 12 meses aplicado".
+ */
+export const posFundador = (c: Pick<ContextoRenovacao, 'valorRegular'>) => valorContinuidadeFundador(c.valorRegular);
 const reais = (n: number) => (n / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const escapar = (s: string) => s.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]!));
 export function mensagemRenovacao(c: ContextoRenovacao, id: string, data: string, origem: string, substituta = false): MensagemEmail {
     const u = new URL(origem);
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost','127.0.0.1'].includes(u.hostname))) throw new Error('Origem de aviso inválida.');
     const link = `${u.origin}/admin/assinatura`;
-    const texto = `Seu benefício Fundador do iA.Fest está terminando. A partir do vencimento ${data.split('-').reverse().join('/')}, o plano ${c.plano} renova por ${reais(c.valorRegular)} por ${c.ciclo === 'ANUAL' ? 'ano' : 'mês'}, em lugar de ${reais(c.valorFinal)}.\n\nVocê pode acompanhar a assinatura ou cancelar a renovação antes desse vencimento em ${link}. O cancelamento preserva o acesso até o fim do período pago.${substituta ? '\n\nEste aviso substitui qualquer data de renovação informada antes.' : ''}`;
-    return { para: c.email, assunto: 'iA.Fest: renovação após o benefício Fundador', texto,
+    const texto = `Os ${condicoesComerciais.fundador.meses} meses com ${condicoesComerciais.fundador.descontoPercentual}% de desconto do seu benefício Fundador do iA.Fest estão terminando. A partir do vencimento ${data.split('-').reverse().join('/')}, o plano ${c.plano} renova por ${reais(posFundador(c))} por ${c.ciclo === 'ANUAL' ? 'ano' : 'mês'}, em lugar de ${reais(c.valorFinal)}: o Fundador continua com ${condicoesComerciais.fundador.descontoContinuidadePercentual}% de desconto sobre o preço do plano (${reais(c.valorRegular)}), enquanto a assinatura continuar ativa, sem interrupção.\n\nVocê pode acompanhar a assinatura ou cancelar a renovação antes desse vencimento em ${link}. O cancelamento preserva o acesso até o fim do período pago.${substituta ? '\n\nEste aviso substitui qualquer data de renovação informada antes.' : ''}`;
+    return { para: c.email, assunto: 'iA.Fest: novo valor do benefício Fundador', texto,
         html: `<p>${escapar(texto).replace(/\n\n/g,'</p><p>')}</p>`, idempotencia: `kidmais-renovacao/${id}` };
 }
 function identidade(c: ContextoRenovacao, s: AssinaturaProvedor | null) {
@@ -245,20 +251,20 @@ export async function processarRenovacao(empresaId: string, deps: DepsRenovacao)
         const pagamentos = await p.listarCobrancasDaAssinatura(c.assinaturaId);
         const futuras = pagamentos.filter(x => !x.deleted && x.dueDate >= r!.primeiraDataRegular);
         for (const x of futuras) {
-            if (!identidadePagamento(c,x) || ![c.valorFinal,c.valorRegular].includes(x.valorCentavos ?? -1)) return revisao('COBRANCA_DIVERGENTE');
-            if (x.valorCentavos !== c.valorRegular && !['PENDING','OVERDUE'].includes(x.status)) return revisao('COBRANCA_JA_PROCESSADA');
+            if (!identidadePagamento(c,x) || ![c.valorFinal,posFundador(c)].includes(x.valorCentavos ?? -1)) return revisao('COBRANCA_DIVERGENTE');
+            if (x.valorCentavos !== posFundador(c) && !['PENDING','OVERDUE'].includes(x.status)) return revisao('COBRANCA_JA_PROCESSADA');
         }
-        if (![c.valorFinal,c.valorRegular].includes(s!.valorCentavos ?? -1)) return revisao('PRECO_PROVEDOR_DIVERGENTE');
-        if (deps.simular) return s!.valorCentavos === c.valorRegular && futuras.every(x => x.valorCentavos === c!.valorRegular) ? 'REGULAR' : 'ATUALIZARIA_PRECO';
+        if (![c.valorFinal,posFundador(c)].includes(s!.valorCentavos ?? -1)) return revisao('PRECO_PROVEDOR_DIVERGENTE');
+        if (deps.simular) return s!.valorCentavos === posFundador(c) && futuras.every(x => x.valorCentavos === posFundador(c!)) ? 'REGULAR' : 'ATUALIZARIA_PRECO';
         if (r.estado !== 'REGULAR') await marcar({ estado: 'APLICANDO', erro: null });
         // Retry após resposta perdida relê o valor, então só repete se ainda necessário.
-        if (s!.valorCentavos !== c.valorRegular) await p.atualizarValorAssinatura(c.assinaturaId,c.valorRegular);
+        if (s!.valorCentavos !== posFundador(c)) await p.atualizarValorAssinatura(c.assinaturaId,posFundador(c));
         for (const x of futuras) {
             const atual = await p.obterCobranca(x.id);
             if (!identidadePagamento(c,atual) || atual!.deleted || atual!.dueDate !== x.dueDate) return revisao('COBRANCA_ALTERADA');
-            if (atual!.valorCentavos === c.valorRegular) continue;
+            if (atual!.valorCentavos === posFundador(c)) continue;
             if (atual!.valorCentavos !== c.valorFinal || !['PENDING','OVERDUE'].includes(atual!.status)) return revisao('COBRANCA_JA_PROCESSADA');
-            await p.atualizarValorCobranca(atual!,c.valorRegular);
+            await p.atualizarValorCobranca(atual!,posFundador(c));
         }
         const confirmacao = await p.obterAssinatura(c.assinaturaId);
         const parcelas = await p.listarCobrancasDaAssinatura(c.assinaturaId);
@@ -268,8 +274,8 @@ export async function processarRenovacao(empresaId: string, deps: DepsRenovacao)
             await marcar({ estado: 'CANCELADA' }); return 'CANCELADA';
         }
         if (confirmacao!.deleted || confirmacao!.status !== 'ACTIVE') { await marcar({ estado: 'CANCELADA' }); return 'CANCELADA'; }
-        if (confirmacao!.valorCentavos !== c.valorRegular || parcelas.some(x => !x.deleted && x.dueDate >= r!.primeiraDataRegular
-            && (!identidadePagamento(c!,x) || x.valorCentavos !== c!.valorRegular))) return 'AGUARDANDO_CONFIRMACAO_PRECO';
+        if (confirmacao!.valorCentavos !== posFundador(c) || parcelas.some(x => !x.deleted && x.dueDate >= r!.primeiraDataRegular
+            && (!identidadePagamento(c!,x) || x.valorCentavos !== posFundador(c!)))) return 'AGUARDANDO_CONFIRMACAO_PRECO';
         // B-9: idem para registro já REGULAR. As evidências são imutáveis (075) e ultimo_erro já é nulo.
         if (!(deps.modoAgendado && r.estado === 'REGULAR')) await marcar({ estado: 'REGULAR', regular: true, erro: null });
         return 'REGULAR';
