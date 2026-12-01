@@ -103,3 +103,13 @@ export function skillsEmpresaAtivas(env: Ambiente) {
 export function operacionalAtivo(env: Ambiente) {
   return inteligenciaAtiva(env) && env.AI_OPERACIONAL_ENABLED === "true";
 }
+
+/**
+ * R-5 (textos legais): o texto publicado afirma que assistente administrativo, importação por IA, operacional e
+ * Demerzel estão fora da contratação. A conferência pré-publicação (scripts/conferir-publicacao-textos-legais.mjs)
+ * pergunta aqui, para que só este arquivo leia as flags da IA.
+ */
+export function capacidadeForaDaContratacaoAtiva(env: Ambiente) {
+  return grupoAtivo(env, "READ") || grupoAtivo(env, "ADMIN_ACTIONS") || grupoAtivo(env, "CONTRACT_IMPORT")
+    || operacionalAtivo(env) || demerzelAtivo(env);
+}

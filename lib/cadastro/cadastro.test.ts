@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { DOCUMENTOS, hashDocumento, textoCanonico, versaoVigente } from './documentos-legais.ts';
+import { DOCUMENTOS, DOCUMENTOS_COM_ACEITE, hashDocumento, MARCADORES, marcadoresPendentes, textoCanonico, versaoVigente, type TextoLegal } from './documentos-legais.ts';
+import { conferirManifesto, type EntradaManifesto } from './manifesto-legal.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { rotaSemprePermitida } from '../assinatura/paywall.ts';
 
@@ -17,45 +18,158 @@ const pedido = (o: Record<string, unknown> = {}) => ({
 });
 const codigo = (f: () => unknown) => { try { f(); return 'OK'; } catch (e) { return (e as { code?: string }).code ?? (e as Error).message; } };
 
-test('documentos legais: versão no formato do banco, hash SHA-256 estável do texto exibido, minuta explícita e lacunas marcadas', () => {
+test('documentos legais: versão no formato do banco, hash SHA-256 estável do texto exibido (tabelas incluídas), versão definitiva sem marcadores', () => {
+    assert.deepEqual(Object.keys(DOCUMENTOS).sort(), ['DPA', 'PRIVACIDADE', 'TERMOS_USO']);
+    assert.deepEqual([...DOCUMENTOS_COM_ACEITE], ['TERMOS_USO', 'PRIVACIDADE'], 'só estes têm linha própria na 069 (CHECK aceites_documento_check)');
+    const rotas = new Set<string>();
     for (const d of Object.values(DOCUMENTOS)) {
         assert.match(d.versao, VERSAO_DB);
+        assert.ok(d.versao.length <= 40, 'cabe na coluna e no schema do pedido');
         assert.match(hashDocumento(d), /^[0-9a-f]{64}$/);
         assert.equal(hashDocumento(d), hashDocumento({ ...d, secoes: d.secoes.map((s) => ({ ...s })) }), 'determinístico');
         assert.notEqual(hashDocumento(d), hashDocumento({ ...d, secoes: [...d.secoes, { titulo: 'x', paragrafos: ['y'] }] }), 'mudança no texto muda o hash');
-        assert.equal(d.minuta, true, 'textos legais definitivos dependem de revisão jurídica');
-        assert.match(textoCanonico(d), /\[A DEFINIR\]/);
+        assert.equal(d.minuta, false, 'versão definitiva de 03/11 (R-5): sem parecer jurídico, risco assumido por Felipe');
+        assert.doesNotMatch(textoCanonico(d), /\[A DEFINIR\]/, `${d.documento}: as lacunas L1–L11 viraram texto ou marcador específico`);
+        assert.deepEqual(marcadoresPendentes(d), [], `${d.documento}: a versão publicada não tem marcadores`);
+        assert.doesNotMatch(textoCanonico(d), /minuta|revisão jurídica/i, `${d.documento}: não promete revisão que não existe`);
+        assert.equal(new Set(d.secoes.map((s) => s.titulo)).size, d.secoes.length, `${d.documento}: títulos únicos (chave da tela)`);
+        const ids = d.secoes.flatMap((s) => s.id ? [s.id] : []);
+        assert.equal(new Set(ids).size, ids.length, `${d.documento}: âncoras únicas`);
+        for (const s of d.secoes) {
+            if (!s.tabela) continue;
+            const tabela = s.tabela;
+            assert.ok(tabela.linhas.every((l) => l.length === tabela.colunas.length), `${d.documento}/${s.titulo}: linhas completas`);
+            const semTabela = { ...d, secoes: d.secoes.map((x) => x === s ? { ...x, tabela: undefined } : x) };
+            assert.notEqual(hashDocumento(d), hashDocumento(semTabela), `${d.documento}/${s.titulo}: a tabela entra no hash`);
+            assert.match(textoCanonico(d), new RegExp(tabela.linhas[0].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' \\| ')));
+        }
+        rotas.add(d.rota);
     }
+    assert.deepEqual([...rotas].sort(), ['/acordo-de-tratamento', '/privacidade', '/termos']);
     assert.match(textoCanonico(DOCUMENTOS.TERMOS_USO), /não comprova a existência da empresa nem a autoridade/);
+    // Sem tabela, o texto canônico é o mesmo formato de antes (título, versão, títulos e parágrafos).
+    assert.equal(textoCanonico({ documento: 'TERMOS_USO', titulo: 'T', versao: '2026-01-01', minuta: true, rota: '/termos', secoes: [{ titulo: 'A', paragrafos: ['b', 'c'] }] }), 'T\nVersão 2026-01-01\nA\nb\nc');
 });
 
-test('documentos legais 20/10: canal único de contato e prazos 7/60 consistentes, sem decidir lacunas jurídicas', () => {
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-10-20-minuta');
-    // 21/10: versão mínima só com a seção de IA (L5) ampliada para os convites com IA; o resto é idêntico à minuta5.
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-10-21-minuta5a');
+test('documentos legais 03/11 (R-5, sobre a v2): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-11-03-termos');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-11-03-privacidade');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-11-03-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
         assert.match(texto, /contato@demerzellabs\.com\.br/, `${d.documento}: canal oficial`);
         assert.doesNotMatch(texto, /felipemenegaz@gmail\.com|glass@demerzellabs\.com\.br/, `${d.documento}: contatos anteriores removidos`);
         assert.doesNotMatch(texto, /R\$/, `${d.documento}: os textos legais não citam preços`);
+        assert.doesNotMatch(texto, /Mary Marra|20\.119\.900|EPP/, `${d.documento}: o novo CNPJ substitui a EPP (decisão de Felipe, 21/10)`);
+        assert.ok(texto.includes('Demerzel Labs Ltda., CNPJ 69.938.612/0001-26, com sede no SCRN 704/705, Bloco D, Loja 12, Asa Norte, Brasília/DF, CEP 70730-640 (“Demerzel Labs”)'), `${d.documento}: identifica a responsável pelo CNPJ (D-REC-1, 03/11)`);
+        assert.doesNotMatch(texto, /“Kidmais”|\bKidmais\b(?! Manager| Festas)/, `${d.documento}: o termo definido é a Demerzel Labs, não o buffet`);
+        for (const prefixo of Object.values(MARCADORES)) assert.ok(!texto.includes(prefixo), `${d.documento}: sem ${prefixo}`);
     }
-    const termos = textoCanonico(DOCUMENTOS.TERMOS_USO);
+    const termos = textoCanonico(DOCUMENTOS.TERMOS_USO), privacidade = textoCanonico(DOCUMENTOS.PRIVACIDADE), dpa = textoCanonico(DOCUMENTOS.DPA);
+    // DPA aceito por incorporação: os Termos citam versão e SHA-256 completo; mudar o DPA obriga nova versão dos Termos.
+    assert.ok(termos.includes(`Acordo de Tratamento de Dados, versão ${versaoVigente('DPA').versao}, impressão digital ${versaoVigente('DPA').hash}`));
+    assert.match(termos, /integra estes Termos e é aceito junto com eles, em nome da empresa/);
+    // 7/60 continuam consistentes.
     assert.doesNotMatch(termos, /por um período/, 'somente leitura sempre com o prazo aprovado');
     assert.equal(termos.match(/somente leitura por 60 dias/g)?.length, 2, 'as duas seções citam os mesmos 60 dias');
     assert.equal(termos.match(/7 dias para regularizar/g)?.length, 2);
-    assert.equal(textoCanonico(DOCUMENTOS.TERMOS_USO).match(/\[A DEFINIR\]/g)?.length, 2, 'L1 devolução e L2 retenção continuam abertas');
-    assert.equal(textoCanonico(DOCUMENTOS.PRIVACIDADE).match(/\[A DEFINIR\]/g)?.length, 9, 'L3–L11 continuam abertas');
+    // Decisões de Felipe (L1, L2) e textos da Astra.
+    assert.match(termos, /15 dias de teste grátis, sem cartão e sem cobrança automática/);
+    assert.match(termos, /Nos primeiros 7 dias da primeira ativação paga, devolveremos integralmente o valor pago/);
+    assert.match(termos, /devolução proporcional aos dias não utilizados/);
+    assert.match(termos, /nem cobramos de volta o desconto Fundador/);
+    assert.match(termos, /por até 12 meses contados da suspensão/);
+    assert.match(termos, /pelo menos 30 dias de antecedência da exclusão programada/);
+    assert.match(termos, /continuam sendo dela/);
+    assert.match(termos, /Pessoas ligadas à Demerzel Labs também atuam no mercado de buffets infantis, no buffet Kidmais Festas, que é empresa cliente da plataforma/);
+    assert.match(privacidade, /__Host-kidmais_admin, com validade máxima de 8 horas/);
+    assert.match(privacidade, /Os filtros reduzem a exposição, mas não garantem anonimização/);
+    assert.match(privacidade, /região Virginia, Estados Unidos/);
+    assert.match(privacidade, /Google Gemini e DeepSeek são integrações disponíveis no sistema e não habilitadas/);
+    assert.match(privacidade, /em até 15 dias contados do pedido/);
+    assert.match(privacidade, /O encarregado pelo tratamento de dados pessoais é Felipe Menegaz, que atende pelo mesmo canal, contato@demerzellabs\.com\.br/, 'L11 decidido por Felipe (21/10)');
+    for (const prestador of ['Render', 'Asaas', 'Resend', 'Meta/WhatsApp', 'OpenAI', 'Google Gemini', 'ViaCEP', 'DeepSeek'])
+        assert.ok(DOCUMENTOS.PRIVACIDADE.secoes.some((s) => s.tabela?.linhas.some((l) => l[0] === prestador)), `relação de prestadores: ${prestador}`);
+    // Conteúdo mínimo do anexo de L4 (Astra).
+    for (const titulo of ['Instruções e duração', 'Titulares e dados tratados', 'Uso próprio e confidencialidade', 'Segurança e acesso de suporte', 'Suboperadores',
+        'Transferências internacionais', 'Direitos dos titulares e assistência', 'Incidentes de segurança', 'Término: devolução, exclusão e cópias de segurança'])
+        assert.ok(DOCUMENTOS.DPA.secoes.some((s) => s.titulo === titulo), `DPA: seção ${titulo}`);
+    assert.match(dpa, /pelo menos 30 dias de antecedência\. Nesse prazo, a Empresa pode apresentar objeção fundamentada/);
+    assert.match(dpa, /meta contratual de até 24 horas a partir da ciência/);
+    assert.match(dpa, /não é o prazo legal de comunicação à ANPD/);
+    // Pendências que Felipe precisa ver (não decididas) e controles que ainda não existem.
+    // Decisões de Felipe de 21/10 à tarde (11-DECISOES-FELIPE): L10, L11, tabela de retenção e reajuste saíram de DECISÃO PENDENTE.
+    assert.match(termos, /no máximo uma vez a cada 12 meses, pela variação acumulada do IPCA \(IBGE\)/);
+    assert.match(termos, /com aviso de pelo menos 30 dias antes da primeira cobrança reajustada\. O reajuste não altera o valor de período já pago/);
+    assert.match(privacidade, /O prazo padrão recomendado é de 12 meses sem atividade para eliminar as conversas e suas mídias/, 'L10 descrito como recomendação (P16, 03/11)');
+    assert.match(dpa, /ciclo máximo de 90 dias, incluindo cópias locais/);
+    for (const linha of ['Até 10 anos após o término', 'em regra cinco anos', 'Seis meses', '12 meses, salvo necessidade', 'eliminar 30 dias após a festa', 'Ciclo máximo de 90 dias'])
+        assert.ok(privacidade.includes(linha), `tabela de retenção aprovada: ${linha}`);
+    // Decisões de Felipe de 03/11 (R-5): ponto urgente 4, ECA Digital, Gemini, mecanismo de transferência e processos manuais.
+    assert.match(privacidade, /a função de inteligência artificial no atendimento pelo WhatsApp não está habilitada para nenhuma empresa/, 'P8: IA no WhatsApp desligada até a apuração');
+    assert.match(privacidade, /O Google Gemini não está habilitado para nenhuma empresa/, 'P7');
+    assert.match(termos, /As páginas públicas de convite destinam-se aos responsáveis pelos convidados/, 'T13: ECA Digital');
+    assert.doesNotMatch(termos, /não são indexadas/, 'P3: noindex é instrução aos buscadores, não garantia');
+    assert.match(termos, /Toda alteração do Acordo de Tratamento de Dados e as mudanças relevantes destes Termos .+ exigirão novo aceite/, 'P3: reaceite alinhado ao DPA');
+    assert.match(termos, /encerra o acesso pago na data combinada com a empresa, preservados a somente leitura e a exportação/, 'P2: encerramento anual não corta a consulta');
+    assert.match(privacidade, /Enquanto a empresa não configurar um prazo, as conversas não são eliminadas automaticamente/, 'P16: modo sem prazo');
+    for (const doc of [privacidade, dpa]) {
+        assert.match(doc, /A Meta\/WhatsApp incorpora as cláusulas-padrão contratuais da ANPD \(Resolução CD\/ANPD nº 19\/2024\)/, 'D7: só a Meta já adota as cláusulas-padrão');
+        assert.match(doc, /Os contratos públicos de tratamento de dados de Render, Resend e OpenAI, consultados pela Demerzel Labs, não incluem essas cláusulas-padrão/, 'D7 r4.3: conclusão limitada aos contratos públicos consultados');
+        assert.doesNotMatch(doc, /demais suboperadores sediados fora do Brasil|não divulga/, 'D7 r4.3: sem generalizar além dos quatro examinados');
+        assert.doesNotMatch(doc, /solicitou|solicitadas/, 'D7 r4.2: sem afirmar pedido sem comprovante');
+        assert.doesNotMatch(doc, /art\. 33, IX|execução do contrato com/, 'D7 r4: sem base legal que não cobre crianças e convidados');
+        assert.doesNotMatch(doc, /cláusulas contratuais específicas|quando o prestador as oferecer/, 'D7: sem mecanismo não adotado');
+    }
+    assert.match(termos, /O encerramento antecipado do plano anual é pedido pelo canal oficial/, 'T8: processo manual');
+    assert.match(termos, /A exportação completa dos demais dados .+ pode ser pedida pelo canal oficial e é entregue em até 15 dias/, 'T10: processo manual');
+    assert.match(privacidade, /A importação de documentos por IA não está disponível para as empresas clientes/, 'P9');
+    assert.match(privacidade, /de 1 dia a 10 anos, sob sua responsabilidade/, 'P16: o texto descreve o que o sistema aplica');
+    assert.ok(DOCUMENTOS.PRIVACIDADE.secoes.some((s) => s.id === 'transferencias' && s.tabela?.colunas.includes('Instrumento contratual e situação do mecanismo de transferência')), 'P13: relação de transferências por destinatário');
+    {
+        // R-5 r4.1 (Astra P2-1/P3-2): a coluna não sugere suficiência e a autorização do responsável não volta como mecanismo.
+        const tabela = DOCUMENTOS.PRIVACIDADE.secoes.find((s) => s.id === 'transferencias')?.tabela;
+        assert.ok(tabela, 'tabela de transferências');
+        const col = tabela.colunas.indexOf('Instrumento contratual e situação do mecanismo de transferência');
+        assert.ok(col >= 0 && !tabela.colunas.includes('Mecanismo'), 'P2-1: coluna sem sugestão de mecanismo suficiente');
+        for (const nome of ['Render', 'Resend', 'OpenAI']) {
+            const linha = tabela.linhas.find((l) => l[0] === nome);
+            assert.ok(linha, nome);
+            assert.match(linha[col], /mecanismo do art\. 33 da LGPD ainda não demonstrado/, `P2-1: ${nome}`);
+            assert.doesNotMatch(linha[col], /autoriza|consentimento/i, `P3-2: ${nome} sem autorização como mecanismo`);
+        }
+        assert.doesNotMatch(textoCanonico(DOCUMENTOS.PRIVACIDADE), /mecanismo legal utilizado/, 'P2-1');
+        for (const d of [DOCUMENTOS.PRIVACIDADE, DOCUMENTOS.DPA]) assert.match(textoCanonico(d), /mecanismo de transferência previsto no art\. 33 da LGPD ainda não está demonstrado/, `P2-1: ${d.documento}`);
+    }
+    for (const s of [...DOCUMENTOS.PRIVACIDADE.secoes, ...DOCUMENTOS.DPA.secoes].filter((x) => x.tabela?.colunas[0] === 'Prestador' || x.tabela?.colunas[0] === 'Suboperador'))
+        assert.equal(s.tabela!.colunas[1], 'Entidade e país', `${s.titulo}: P11/D6`);
 });
 
-test('privacidade minuta5a: só a seção de IA muda (convites com IA, L5); sem os acréscimos, o hash volta ao da minuta5', () => {
-    const d = structuredClone(DOCUMENTOS.PRIVACIDADE);
-    const ia = d.secoes.find((x) => x.titulo === 'Recursos de inteligência artificial')!;
-    assert.equal(ia.paragrafos.length, 4);
-    ia.paragrafos.splice(1, 2);
-    ia.paragrafos[1] = ia.paragrafos[1].replace('A ativação de cada recurso depende da verificação de suas condições contratuais e das salvaguardas aplicáveis. ', '');
-    // Hash da 2026-10-20-minuta5 (publicada em 20/10, 7ce0916) — o resto do aviso é idêntico, letra por letra.
-    assert.equal(hashDocumento({ ...d, versao: '2026-10-20-minuta5' }), '06e7b9a5098bd8f6325bca15a67cb472668a7fa5f487df2e08e957e365c2bfcf');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.minuta, true);
+test('privacidade v2 sobre a minuta5a (#199): a seção de IA mantém a âncora e os compromissos dos convites com IA publicados', () => {
+    const ia = DOCUMENTOS.PRIVACIDADE.secoes.find((s) => s.titulo === 'Recursos de inteligência artificial');
+    assert.equal(ia?.id, 'inteligencia-artificial', 'LINK_AVISO_IA do editor de convites');
+    const texto = ia!.paragrafos.join(' ');
+    for (const trecho of [/A geração de imagens e convites utiliza a OpenAI; o provedor utilizado é informado no momento da geração/, /nome e idade da criança, data, local e endereço do evento e fotografia opcional/,
+        /autorização específica do responsável legal/, /a cada geração/, /É possível criar o convite sem IA/, /revogada para usos futuros no editor do convite ou pelo canal de privacidade/,
+        /Provedores, finalidades e condições de armazenamento constam da relação de prestadores/, /A ativação de cada recurso depende da verificação de suas condições contratuais/])
+        assert.match(texto, trecho);
+    const prestadores = textoCanonico(DOCUMENTOS.PRIVACIDADE);
+    assert.match(prestadores, /OpenAI para a geração de convites com IA/, 'R2-P3-2: convites na seção de prestadores');
+    assert.match(prestadores, /Google Gemini \| Google LLC \(Estados Unidos\) \| Geração de artes de convite com IA \| Nenhum \| Integração disponível, não habilitada/);
+    assert.match(prestadores, /OpenAI \| OpenAI OpCo, LLC \(Estados Unidos\) \| Geração de convites com IA/);
+    assert.match(prestadores, /Resend \| Plus Five Five, Inc\., que opera a Resend \(Estados Unidos\)/, 'entidade do DPA público da Resend (31/12/2025)');
+});
+
+test('cadastro: telas e API apontam para o Acordo de Tratamento de Dados; a rota pública existe', () => {
+    assert.match(readFileSync('app/acordo-de-tratamento/page.tsx', 'utf8'), /DOCUMENTOS\.DPA/);
+    assert.match(readFileSync('app/api/cadastro/route.ts', 'utf8'), /acordoTratamento: versaoVigente\('DPA'\)\.versao/);
+    for (const tela of ['app/cadastro/page.tsx', 'app/cadastro/empresa/page.tsx'])
+        assert.match(readFileSync(tela, 'utf8'), /href="\/acordo-de-tratamento"/, tela);
+    assert.match(readFileSync('lib/cadastro/publico.ts', 'utf8'), /acordoTratamento: \{ versao: versaoVigente\('DPA'\)\.versao, hash: versaoVigente\('DPA'\)\.hash \}/);
+    assert.match(readFileSync('components/cadastro/DocumentoLegal.tsx', 'utf8'), /id=\{s\.id\}/);
+    const ancoras = (d: keyof typeof DOCUMENTOS) => DOCUMENTOS[d].secoes.flatMap((s) => s.id ? [s.id] : []);
+    for (const id of ['cancelamento', 'contato']) assert.ok(ancoras('TERMOS_USO').includes(id), `/termos#${id}`);
+    for (const id of ['tratamento-de-dados', 'exclusao-de-dados', 'inteligencia-artificial']) assert.ok(ancoras('PRIVACIDADE').includes(id), `/privacidade#${id}`);
 });
 
 test('cadastro só abre com flag, e-mail configurado e criação direta desligada', () => {
@@ -77,7 +191,13 @@ test('pedido: e-mail normalizado; exige aceites da versão vigente e senha váli
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: '2026-10-15-minuta2' }))), 'DADOS_INVALIDOS', 'a revisão da retenção exige aceite do texto atualizado');
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: '2026-10-15-minuta4' }))), 'DADOS_INVALIDOS', 'a troca do canal de contato exige aceite do texto atualizado');
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ termosVersao: '2026-10-13-minuta' }))), 'DADOS_INVALIDOS', 'termos anteriores ao canal único também exigem novo aceite');
-    assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: '2026-10-20-minuta5' }))), 'DADOS_INVALIDOS', 'a minuta5 (sem os convites com IA na seção de IA) exige aceite do texto atualizado');
+    assert.equal(codigo(() => validarPedidoCadastro(pedido({ termosVersao: '2026-10-20-minuta' }))), 'DADOS_INVALIDOS', 'termos publicados em 20/10 não cobrem o DPA incorporado na v2');
+    assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: '2026-10-20-minuta5' }))), 'DADOS_INVALIDOS', 'o aviso publicado em 20/10 exige aceite do texto v2');
+    assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: '2026-10-21-minuta5a' }))), 'DADOS_INVALIDOS', 'o aviso publicado em 21/10 (#199, convites com IA) exige aceite do texto definitivo');
+    assert.equal(codigo(() => validarPedidoCadastro(pedido({ termosVersao: '2026-10-22-minuta', privacidadeVersao: '2026-10-22-minuta6' }))), 'DADOS_INVALIDOS', 'a minuta v2 (nunca publicada em production) não vale');
+    for (const [termosVersao, privacidadeVersao] of [['2026-10-21-minuta', '2026-10-22-minuta6'], [versaoVigente('TERMOS_USO').versao, '2026-10-21-minuta6']])
+        assert.equal(codigo(() => validarPedidoCadastro(pedido({ termosVersao, privacidadeVersao }))), 'DADOS_INVALIDOS', 'a primeira candidata v2 (21/10, nunca publicada) não vale');
+    assert.equal(codigo(() => validarPedidoCadastro(pedido({ privacidadeVersao: versaoVigente('DPA').versao }))), 'DADOS_INVALIDOS', 'a versão do DPA não substitui a da privacidade');
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ senha: 'curta', confirmacao: 'curta' }))), 'SENHA_INVALIDA');
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ confirmacao: 'outra-senha-1' }))), 'SENHA_INVALIDA');
     assert.equal(codigo(() => validarPedidoCadastro(pedido({ extra: 1 }))), 'DADOS_INVALIDOS', 'campos estranhos recusados');
@@ -117,4 +237,45 @@ test('E2: cadastro público recusa (503) enquanto houver bloqueio de agenda anti
     assert.match(consultas[0], /empresa_id IS NULL AND ativo AND data >= current_date/);
     const fonte = readFileSync(new URL('./publico.ts', import.meta.url), 'utf8');
     assert.match(fonte, /await exigirAgendaSemBloqueioGlobal\(tx\);\s+if \(!await consumirLimite\(tx, 'IDENTIFICADOR', sessao\.usuario_id, REGRA_EMPRESA\)\)/, 'dentro do cadastro da empresa, antes de criá-la');
+});
+
+test('manifesto versão → hash (R-5): conteúdo novo exige versão nova, DPA novo exige Termos novos e o histórico publicado fica guardado', () => {
+    const pasta = 'lib/cadastro/textos-legais';
+    const manifesto = (JSON.parse(readFileSync(`${pasta}/manifesto.json`, 'utf8')) as { versoes: EntradaManifesto[] }).versoes;
+    const ler = (arquivo: string) => { try { return readFileSync(`${pasta}/${arquivo}`, 'utf8'); } catch { return null; } };
+    assert.deepEqual(conferirManifesto(DOCUMENTOS, manifesto, ler), []);
+    for (const [documento, versao] of [['TERMOS_USO', '2026-10-20-minuta'], ['PRIVACIDADE', '2026-10-21-minuta5a']])
+        assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em production guardada: ${documento}@${versao}`);
+    // Controle negativo 1: obrigação do DPA alterada mantendo a versão (a mutação da revisão do Astra de 03/11).
+    const trocar = (d: TextoLegal, de: string, para: string) => ({ ...d, secoes: d.secoes.map((s) => ({ ...s, paragrafos: s.paragrafos.map((p) => p.replace(de, para)) })) });
+    const dpaMutado = trocar(DOCUMENTOS.DPA, 'avisará a Empresa', 'avisará prontamente a Empresa');
+    assert.notEqual(hashDocumento(dpaMutado), hashDocumento(DOCUMENTOS.DPA), 'a mutação muda o texto');
+    assert.ok(conferirManifesto({ ...DOCUMENTOS, DPA: dpaMutado }, manifesto, ler).some((e) => e.startsWith(`DPA@${DOCUMENTOS.DPA.versao}: conteúdo mudou sem nova versão`)));
+    // Controle negativo 2: o mesmo DPA mutado com versão nova registrada, sem nova versão dos Termos.
+    const dpaNovo = { ...dpaMutado, versao: '2099-01-01-dpa' };
+    const comDpaNovo = [...manifesto, { documento: 'DPA' as const, versao: dpaNovo.versao, sha256: hashDocumento(dpaNovo), arquivo: 'novo.txt' }];
+    const lerNovo = (arquivo: string) => arquivo === 'novo.txt' ? textoCanonico(dpaNovo) : ler(arquivo);
+    assert.deepEqual(conferirManifesto({ ...DOCUMENTOS, DPA: dpaNovo }, comDpaNovo, lerNovo), [`TERMOS_USO@${DOCUMENTOS.TERMOS_USO.versao}: o DPA mudou sem nova versão dos Termos`]);
+    // Controle negativo 3: Termos alterados mantendo a versão; 4: versão repetida; 5: texto guardado adulterado.
+    assert.ok(conferirManifesto({ ...DOCUMENTOS, TERMOS_USO: trocar(DOCUMENTOS.TERMOS_USO, 'sem multa', 'sem multa nem aviso') }, manifesto, ler)
+        .some((e) => e.startsWith(`TERMOS_USO@${DOCUMENTOS.TERMOS_USO.versao}: conteúdo mudou sem nova versão`)));
+    assert.ok(conferirManifesto(DOCUMENTOS, [...manifesto, manifesto[0]], ler).some((e) => e.endsWith('versão repetida no manifesto')));
+    assert.ok(conferirManifesto(DOCUMENTOS, manifesto, (a) => (ler(a) ?? '') + ' ').every((e) => /não corresponde ao hash|diverge do publicado/.test(e)));
+    assert.match(readFileSync('.gitattributes', 'utf8'), /^lib\/cadastro\/textos-legais\/\*\.txt -text$/m, 'checkout sem CRLF nos textos canônicos');
+});
+
+test('Termos: devolução por Pix volta à conta de origem, como no estorno do código', () => {
+    const termos = textoCanonico(DOCUMENTOS.TERMOS_USO);
+    assert.match(termos, /no cartão de crédito ou no Pix, o valor volta ao cartão ou à conta que fez o pagamento/);
+    assert.match(termos, /no boleto, ou se o estorno pelo meio original não for possível, pediremos os dados bancários da empresa/);
+    assert.doesNotMatch(termos, /para Pix ou boleto, pediremos os dados bancários/);
+    const codigo = readFileSync('lib/assinatura/devolucao.ts', 'utf8');
+    assert.match(codigo, /FORMAS_ESTORNO_API = new Set\(\['PIX', 'CREDIT_CARD'\]\)/, 'texto depende de Pix e cartão terem estorno pela API');
+});
+
+test('R-5 r5.2: a Gupshup deixou de ser usada (decisão de Felipe, só Meta) e não aparece em nenhum texto legal', () => {
+    for (const d of Object.values(DOCUMENTOS))
+        assert.doesNotMatch(textoCanonico(d), /Gupshup/i, d.documento);
+    const meta = DOCUMENTOS.PRIVACIDADE.secoes.find((s) => s.id === 'prestadores')?.tabela?.linhas.find((l) => l[0] === 'Meta/WhatsApp');
+    assert.match(meta?.[2] ?? '', /códigos de verificação/, 'os códigos de verificação passam a sair só pela Meta');
 });
