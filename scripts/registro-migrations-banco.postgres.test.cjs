@@ -246,6 +246,49 @@ test('136 (destino externo da campanha): sem a 134 = antecessora pendente (3) se
   ok(await rodar(b, ['--conferir-136']), /JA_APLICADA_POSTCHECK_PASS 136/);
 });
 
+test('143 (agenda H-2, depois do ajuste do início): sem a 136 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa sem confirmação e com tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const coluna = async () => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.configuracao_agenda'::regclass AND attname='tolerancia_inicio_depois_minutos' AND NOT attisdropped")).rows[0].n;
+  ok(await rodar(b, ['--aplicar-143-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 136 sem linha/, 3);
+  assert.equal(await coluna(), 0, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  ok(await rodar(b, ['--aplicar-143-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 143/);
+  assert.equal(await coluna(), 1);
+  ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
+  ok(await rodar(b, ['--aplicar-143-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 143/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 143 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '143:CONCLUIDA']);
+  const pos = fs.readFileSync(path.join(raiz, 'database/checks/20261130_143_postcheck.sql'), 'utf8');
+  await sql(b, 'SET quote_all_identifiers = on;\n' + pos);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261130_143_ajuste_inicio_depois_down.sql'), 'utf8');
+  await assert.rejects(sql(b, down), /confirme com SET kidmais.rollback_143/);
+  await assert.rejects(sql(b, "SET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /tentativa ativa no registro/);
+  // Astra r1 (P2): com a trava do registro ocupada (staging:143 ou production:143), o down recusa antes de olhar as tentativas.
+  for (const chave of ['staging:143', 'production:143']) {
+    const dono = await apoio.conectar(P, b);
+    try {
+      await dono.query("SELECT pg_advisory_lock(hashtext('kidmais-migration'), hashtext($1::text))", [chave]);
+      await assert.rejects(sql(b, "SET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /registro de migrations está usando a 143 agora/);
+    } finally { await dono.end(); }
+  }
+  // Astra r2 (P1): o padrão da sessão em REPEATABLE READ não vale (o arquivo fixa READ COMMITTED) e a tentativa ativa segue vista.
+  await assert.rejects(sql(b, "SET default_transaction_isolation = 'repeatable read';\nSET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down), /tentativa ativa no registro/);
+  // Dentro de uma transação REPEATABLE READ que já consultou algo, o BEGIN do arquivo falha antes de qualquer DDL.
+  await assert.rejects(sql(b, "BEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT 1;\nSET kidmais.rollback_143 = 'descartar-ajuste-depois';\n" + down),
+    /SET TRANSACTION ISOLATION LEVEL must be called before any query|precisa ser READ COMMITTED/);
+  // Defesa extra: o bloco que toma as travas recusa qualquer isolamento diferente de READ COMMITTED.
+  assert.match(down, /current_setting\('transaction_isolation'\) IS DISTINCT FROM 'read committed'/);
+  // A consulta às tentativas é um comando separado, depois das duas travas.
+  // Astra r3 (P3): a sequência inteira, sem indexOf: última trava → fim do bloco → novo DO → consulta às tentativas.
+  assert.ok(/^BEGIN ISOLATION LEVEL READ COMMITTED;$/m.test(down));
+  assert.match(down, /hashtext\('production:143'\)\)[^$]*?END IF;\s*END \$\$;\s*(?:--[^\n]*\n\s*)*DO \$\$\s*BEGIN\s*IF to_regclass\('public\.operacao_migration_tentativas'\)/);
+  assert.equal(down.split('operacao_migration_tentativas WHERE').length, 2, 'uma consulta às tentativas só');
+  assert.equal(await coluna(), 1, 'down recusado não mexe');
+  ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
+});
+
 test('138 (liberação de unidades): sem a 136 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa; cada objeto sozinho = estado parcial', {skip: pular}, async () => {
   const b = await comRegistro();
   for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
@@ -413,20 +456,24 @@ test('139 (regime de unidades, P7): sem a 138 = antecessora pendente; sentinelas
   assert.ok((await avisos(b, CONFIRMA139 + DOWN139())).some(m => /nada da 139 presente/.test(m)));
 });
 
-test('144 (áudio do Wall-e, A1): sem a 139 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa', {skip: pular}, async () => {
+test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa', {skip: pular}, async () => {
   const b = await comRegistro();
   for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
   const colunas = async () => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.whatsapp_atendimento_mensagens'::regclass AND attname IN ('entrada_midia_tipo','entrada_midia_id','texto_origem') AND NOT attisdropped")).rows[0].n;
-  ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 139 sem linha/, 3);
+  ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 143 sem linha/, 3);
   assert.equal(await colunas(), 0, 'antecessora pendente: nenhuma DDL');
   for (const m of ['136', '138', '139']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  // Com a 139 e sem a 143 (antecessora da 144 desde o merge da H-2a), ainda pendente e sem DDL.
+  ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 143 sem linha/, 3);
+  assert.equal(await colunas(), 0, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-143-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 143/);
   ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 144/);
   assert.equal(await colunas(), 3);
   ok(await rodar(b, ['--conferir-144']), /JA_APLICADA_POSTCHECK_PASS 144/);
   ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 144/);
   ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 144 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
-  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '138:CONCLUIDA', '139:CONCLUIDA', '144:CONCLUIDA']);
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '138:CONCLUIDA', '139:CONCLUIDA', '143:CONCLUIDA', '144:CONCLUIDA']);
   const pos = fs.readFileSync(path.join(raiz, 'database/checks/20261129_144_postcheck.sql'), 'utf8');
   await sql(b, 'SET quote_all_identifiers = on;\n' + pos);
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261129_144_whatsapp_audio_transcrito_down.sql'), 'utf8');

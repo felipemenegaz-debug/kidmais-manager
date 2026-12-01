@@ -20,6 +20,11 @@ export type LinhaHorarioProjecao = {
   id: string; codigo: string; nome: string; inicio: string; fim: string; dias_semana: number[] | null; capacidade: number;
   ordem_exibicao: number; ativo: boolean; horario_livre: boolean; desativado_a_partir_de: string | null;
   tolerancia_inicio_minutos: number; passo_inicio_minutos: number;
+  /**
+   * H-2 (143): minutos depois, BRUTO (NULL = igual ao antes; sem a coluna, NULL pela leitura tolerante). O NULL é
+   * preservado até a versão: só um valor gravado entra na tupla, então a versão não muda ao aplicar a 143.
+   */
+  tolerancia_inicio_depois_minutos: number | null;
 };
 export type NivelHeranca = "PROPRIO" | "EMPRESA" | "GLOBAL" | "NENHUM";
 export type ProjecaoVersao = {
@@ -72,6 +77,8 @@ function tuplaHorario(h: LinhaHorarioProjecao) {
     inteiro(h.capacidade, "horário.capacidade"), inteiro(h.ordem_exibicao, "horário.ordem"), booleano(h.ativo, "horário.ativo"),
     booleano(h.horario_livre, "horário.livre"), textoOuNulo(h.desativado_a_partir_de, "horário.desativado"),
     inteiro(h.tolerancia_inicio_minutos, "horário.tolerancia"), inteiro(h.passo_inicio_minutos, "horário.passo"),
+    // H-2: só quando gravado (não NULL); a tupla de referência de antes da 143 fica idêntica.
+    ...(h.tolerancia_inicio_depois_minutos == null ? [] : [inteiro(h.tolerancia_inicio_depois_minutos, "horário.depois")]),
   ];
 }
 

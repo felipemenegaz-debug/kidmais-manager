@@ -219,8 +219,11 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.ANTECESSORA['138'], '136'); assert.equal(r.PORTOES['138'], undefined);
   // A 139 (regime de unidades, ativação fechada) exige a 138 no registro e também não tem portão.
   assert.equal(r.ANTECESSORA['139'], '138'); assert.equal(r.PORTOES['139'], undefined);
-  // A 144 (áudio do Wall-e) segue a 139 só por ordem e não tem portão.
-  assert.equal(r.ANTECESSORA['144'], '139'); assert.equal(r.PORTOES['144'], undefined);
+  // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137 e 140–142 não estão no registro.
+  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-4, -1), ['138', '139', '143']);
+  for (const id of ['137', '140', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
+  // A 144 (áudio do Wall-e) segue a 143 só por ordem, é a última da ORDEM e não tem portão.
+  assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-1), '144');
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {
     assert.equal(r.validarPortao(ruim), null, JSON.stringify(ruim));

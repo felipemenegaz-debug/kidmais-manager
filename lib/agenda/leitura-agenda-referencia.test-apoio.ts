@@ -41,6 +41,8 @@ type LinhaHorario = {
   capacidade: number;
   desativado_a_partir_de: string | null;
   tolerancia_inicio_minutos: number;
+  /** H-2 (143): NULL = igual ao antes; sem a coluna, NULL. */
+  tolerancia_inicio_depois_minutos: number | null;
   passo_inicio_minutos: number;
   ordem_exibicao: number;
 };
@@ -49,7 +51,8 @@ async function horariosProprios(db: DbExecutor, empresaId: string, estabelecimen
   const r = await db.query<LinhaHorario>(
     `SELECT id::text AS id, codigo, nome, horario_inicio_padrao::text AS inicio, horario_fim_padrao::text AS fim,
             dias_semana, capacidade, desativado_a_partir_de::text AS desativado_a_partir_de,
-            tolerancia_inicio_minutos, passo_inicio_minutos, ordem_exibicao
+            tolerancia_inicio_minutos, passo_inicio_minutos, ordem_exibicao,
+            (to_jsonb(configuracao_agenda) ->> 'tolerancia_inicio_depois_minutos')::smallint AS tolerancia_inicio_depois_minutos
        FROM configuracao_agenda
       WHERE ativo AND NOT horario_livre
         AND empresa_id = $1::uuid
@@ -101,7 +104,9 @@ export async function lerAgendaReferencia(db: DbExecutor, empresaId: string, est
     horarios = proprios.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.inicio), fim: hora(h.fim),
       dias: h.dias_semana?.map(Number) ?? TODOS_OS_DIAS, capacidade: Number(h.capacidade),
-      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], ajusteInicioMinutos: Number(h.tolerancia_inicio_minutos), herdado: false,
+      desativadoAPartirDe: h.desativado_a_partir_de, saloes: ligacoes.get(h.id) ?? [], ajusteInicioMinutos: Number(h.tolerancia_inicio_minutos),
+      ajusteInicioAntesMinutos: Number(h.tolerancia_inicio_minutos),
+      ajusteInicioDepoisMinutos: h.tolerancia_inicio_depois_minutos == null ? Number(h.tolerancia_inicio_minutos) : Number(h.tolerancia_inicio_depois_minutos), herdado: false,
       festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   } else {
@@ -111,7 +116,8 @@ export async function lerAgendaReferencia(db: DbExecutor, empresaId: string, est
     horarios = herdados.map((h) => ({
       id: h.id, codigo: h.codigo, nome: h.nome, inicio: hora(h.horarioInicioPadrao), fim: hora(h.horarioFimPadrao),
       dias: h.diasSemana ?? TODOS_OS_DIAS, capacidade: 1, desativadoAPartirDe: h.desativadoAPartirDe ?? null,
-      saloes: [], ajusteInicioMinutos: h.toleranciaInicioMinutos, herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
+      saloes: [], ajusteInicioMinutos: h.toleranciaInicioMinutos, ajusteInicioAntesMinutos: h.toleranciaInicioMinutos,
+      ajusteInicioDepoisMinutos: h.toleranciaInicioDepoisMinutos ?? h.toleranciaInicioMinutos, herdado: true, festasFuturas: festas.get(h.id) ?? { quantidade: 0, proxima: null, ultima: null },
     }));
   }
   const c = config.rows[0];
@@ -125,6 +131,11 @@ export async function lerAgendaReferencia(db: DbExecutor, empresaId: string, est
     combinados,
     combinadosDisponiveis: v098,
     maisDeUmSalaoLiberado: maisDeUmSalaoLiberado(),
+    // H-2: presença da coluna da 143, por consulta própria (independente da projeção).
+    ajusteDepoisDisponivel: (await db.query<{ ok: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'configuracao_agenda'
+                       AND column_name = 'tolerancia_inicio_depois_minutos') AS ok`,
+    )).rows[0]?.ok === true,
     horarios,
   };
 }
