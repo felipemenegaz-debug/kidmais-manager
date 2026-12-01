@@ -52,6 +52,12 @@
 .cards { display: none; }
 .card { composes: glass secao from "./visual.module.css"; padding: 16px; margin-bottom: 12px; }
 .card p { margin: 0 0 6px; }
+.dadosCard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.dadosCard > div { min-width: 0; }
+.identidadeCard { grid-column: 1 / -1; }
+.dadosCard dt { color: var(--secondary-text); font-size: 12px; }
+.dadosCard dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.acoesCard { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .dialogo { position: fixed; inset: 0; background: rgba(9,13,27,.72); backdrop-filter: blur(8px); display: grid; place-items: center; z-index: 70; padding: 16px; }
 .dialogo form { width: min(480px, 100%); max-height: min(85vh, 720px); overflow-y: auto; background: color-mix(in srgb, var(--km-card) 92%, black); border: 1px solid var(--km-border); border-radius: var(--km-radius); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 18px 50px -24px rgba(0,0,0,.8); padding: 24px; display: grid; gap: 12px; }
 .dialogo label { display: grid; gap: 6px; font-size: 13px; color: var(--secondary-text); }
