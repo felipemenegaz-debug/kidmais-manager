@@ -24,7 +24,7 @@ const configurada: DadosAgenda = {
     combinadosDisponiveis: true,
     horarios: [
       { id: '77777777-7777-4777-8777-777777777771', codigo: 'TURNO_1', nome: 'Manhã', inicio: '10:00', fim: '14:00', dias: [5, 6, 7], capacidade: 2, desativadoAPartirDe: null, saloes: [salaoPrincipal, salaoKids], ajusteInicioMinutos: 30, ajusteInicioAntesMinutos: 30, ajusteInicioDepoisMinutos: 30, herdado: false, festasFuturas: { quantidade: 4, proxima: '2026-10-25', ultima: '2026-11-22' } },
-      { id: '77777777-7777-4777-8777-777777777772', codigo: 'TURNO_2', nome: 'Tarde', inicio: '15:00', fim: '19:00', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: 2, desativadoAPartirDe: null, saloes: [salaoPrincipal, salaoKids], ajusteInicioMinutos: 60, ajusteInicioAntesMinutos: 60, ajusteInicioDepoisMinutos: 60, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
+      { id: '77777777-7777-4777-8777-777777777772', codigo: 'TURNO_2', nome: 'Tarde', inicio: '15:00', fim: '19:00', dias: [1, 2, 3, 4, 5, 6, 7], capacidade: 2, desativadoAPartirDe: null, saloes: [salaoPrincipal, salaoKids], ajusteInicioMinutos: 0, ajusteInicioAntesMinutos: 0, ajusteInicioDepoisMinutos: 60, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
       { id: '77777777-7777-4777-8777-777777777773', codigo: 'HORARIO_3', nome: 'Noite', inicio: '20:00', fim: '23:30', dias: [5, 6], capacidade: 1, desativadoAPartirDe: '2026-12-01', saloes: [salaoPrincipal], ajusteInicioMinutos: 0, ajusteInicioAntesMinutos: 0, ajusteInicioDepoisMinutos: 0, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
     ],
     // Versão fictícia (a vitrine não grava).
