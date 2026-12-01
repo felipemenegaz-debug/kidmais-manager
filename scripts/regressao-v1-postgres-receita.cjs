@@ -123,6 +123,19 @@ const MODELOS = {
   // Aplicador da 118 (08/11/2026): o esquema do staging ANTES da 118 — inventário até a 117 sem a 098 (114, 112, 116 e 117
   // aplicadas, na ordem do inventário). Base do ensaio do aplicador da 118 com 116 e 117 presentes.
   "117": { banco: "kidmais_v1_modelo_117", ate: "117", sem: ["098"] },
+  // Aplicador da 118 em PRODUÇÃO (09/11/2026): os dois esquemas de production em que a 118 pode entrar. "118-prd-hoje" é a base
+  // de production registrada (Felipe, Shell, 05/11): até a 088, com 099 e 105, sem 089–098, 100 e 102–104. "118-prd-pos-r34" é o
+  // esquema depois da promoção do plano r34: 089–097, 099 e 100 (091 incluída), com a 105 e sem 098, 102, 103 e 104. Nenhum
+  // dos dois tem 106–117 (fora da promoção).
+  "118-prd-hoje": { banco: "kidmais_v1_modelo_118_prd_hoje", ate: "105",
+    sem: ["089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "100", "102", "103", "104"] },
+  // Parecer r1 (P2): "hoje" só tem 089 ausente e 099/105 completas confirmadas (leitura de 05/11); as demais ausências são
+  // premissa. Os modelos da promoção seguem a ORDEM DO RUNBOOK (como os do B-14) e cobrem também o prefixo do E3 (grupo A +
+  // neutras: 089, 092, 093, com 099 e 105) e o pós-E6 com a 091 ADIADA (D-OP-4 (b)).
+  "118-prd-e3": { banco: "kidmais_v1_modelo_118_prd_e3", ate: "105",
+    sem: ["090", "091", "094", "095", "096", "097", "098", "100", "102", "103", "104"], runbook: true },
+  "118-prd-pos-r34": { banco: "kidmais_v1_modelo_118_prd_pos_r34", ate: "105", sem: ["098", "102", "103", "104"], runbook: true },
+  "118-prd-pos-e6-sem-091": { banco: "kidmais_v1_modelo_118_prd_pos_e6_sem_091", ate: "105", sem: ["091", "098", "102", "103", "104"], runbook: true },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
   // revisão do HB-3, P3: a ordem numérica diferia também na 099), e o PH exato do staging (P11 + 102, 103 e 105, sem a

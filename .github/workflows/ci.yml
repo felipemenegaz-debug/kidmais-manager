@@ -255,6 +255,14 @@ jobs:
       - name: Blocos de Shell da 118 (staging)
         run: node --test scripts/bloco-shell-118.test.cjs
 
+      # Aplicador da 118 em PRODUÇÃO: trava de alvo, identidade e papel de produção, núcleo comum com cliente simulado.
+      - name: Aplicador da 118 (production) — cliente simulado
+        run: node --test scripts/migration-118-production.test.cjs scripts/migration-118-production-tls.test.cjs
+
+      # Blocos de Shell da 118 em produção: colagem real em bash e bash -i; PITR conferido contra o relógio do Shell.
+      - name: Blocos de Shell da 118 (production)
+        run: node --test scripts/bloco-shell-118-production.test.cjs
+
       # Aplicador da 114 (trava da configuração nos gatilhos da 019, staging): cliente simulado, sem banco nem rede.
       - name: Aplicador da 114 (staging) — cliente simulado
         run: node --test scripts/migration-114.test.cjs

@@ -461,6 +461,10 @@ const ESTADO_POSTGRES = {
   // documentos reais nas 2 tabelas travadas; papel mínimo, preservação, postcheck real, deriva, down vazio, falha de trava real
   // e retomada; cota (reserva, consumo, liberação), exportação antes e depois e down recusado com histórico.
   "lib/importacao-contrato/aplicador-118.postgres.test.ts": { descartavel: "117" },
+  // 09/11/2026 (aplicador da 118 em PRODUÇÃO): os dois esquemas de production — hoje (até a 088, com 099 e 105) e depois da
+  // promoção r34 (089–097, 099, 100 e 105) —; identidade e papel de produção reais (credencial → SET ROLE dono), recusas sem
+  // efeito, aplicação com o dono da aplicação e cota sem plano confirmado.
+  "lib/importacao-contrato/aplicador-118-production.postgres.test.ts": { descartavel: "118-prd-hoje", tambem: ["118-prd-e3", "118-prd-pos-r34", "118-prd-pos-e6-sem-091"] },
   // 22/10/2026: re-salvar pacote mantendo dia/horário com regra aberta (gatilho de vigência da 006 antes do ON CONFLICT);
   // pacote usado e não usado, manter/remover/acrescentar e casos de borda. Schema vigente (089), sem migration.
   "lib/comercial/pacotes-revigencia.postgres.test.ts": { descartavel: "089" },
