@@ -1,0 +1,13 @@
+[
+ {
+  "number": 234,
+  "state": "closed",
+  "base": "staging",
+  "head_ref": "codex/agenda-um-salao-20261025",
+  "head_sha": "8056167419651784754a44d12224b09d2bcd6413",
+  "merged_at": "2026-10-25T10:46:57Z",
+  "merge_commit_sha": "d29a292a54f7b4bd8b5614e4535d303cb23f0dfc",
+  "updated_at": "2026-10-25T10:46:57Z",
+  "title": "feat(agenda): uma festa por horário na agenda com um salão (migration 100, não aplicada)"
+ }
+]

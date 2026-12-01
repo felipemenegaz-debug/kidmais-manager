@@ -1,0 +1,24 @@
+e40c78f10af764663bdebd4682455759d5011795
+100644 ed2e65e713809616469bd577e98109dc393a0c72 2	components/admin/ListaContratos.tsx
+100644 d6b6af8ae71ac50534d640ac90bedc3fdd388fb2 3	components/admin/ListaContratos.tsx
+100644 3f48695d6eb6ddd64ca397c311dd7c57ba3b8f0d 2	components/admin/lista-contratos-tela.test.ts
+100644 435b563dac59851864bf9fc46fade64e2f33be32 3	components/admin/lista-contratos-tela.test.ts
+100644 8926f4dc127bbe24a24159a8fb93c54dacb2d59c 2	lib/contratos/services/lista-contratos.postgres.test.ts
+100644 997c81cccde68f0b25d06a0a52592b24833c3a28 3	lib/contratos/services/lista-contratos.postgres.test.ts
+100644 e9052cb452a79287bd35e5c30a53f96df48109eb 2	lib/contratos/services/lista-contratos.test.ts
+100644 41585ddbd9c550de2a8d7785ce94c0e5de53d98f 3	lib/contratos/services/lista-contratos.test.ts
+100644 bb257b297dabdb843c02643c2a7d64b93e503900 2	lib/contratos/services/lista-contratos.ts
+100644 7f8a26c7343cbe0304f6f272755bdb61034ee67d 3	lib/contratos/services/lista-contratos.ts
+
+Auto-merging components/admin/ListaContratos.tsx
+CONFLICT (add/add): Merge conflict in components/admin/ListaContratos.tsx
+Auto-merging components/admin/lista-contratos-tela.test.ts
+CONFLICT (add/add): Merge conflict in components/admin/lista-contratos-tela.test.ts
+Auto-merging lib/contratos/services/lista-contratos.postgres.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.postgres.test.ts
+Auto-merging lib/contratos/services/lista-contratos.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.test.ts
+Auto-merging lib/contratos/services/lista-contratos.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.ts
+Auto-merging lib/contratos/services/revisao-pos-assinatura.test.ts
+Auto-merging scripts/regressao-v1-selecao.cjs

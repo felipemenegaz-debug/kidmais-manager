@@ -1,0 +1,139 @@
+--- rodada7/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
++++ rodada8/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
+@@ -1,6 +1,6 @@
+ # Plano da promoção ampla staging → production — 25/10/2026
+ 
+-Estado: **PLANO LOCAL PARA REVISÃO — rodada 7** (rodadas 1 a 6 REPROVADAS na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
++Estado: **PLANO LOCAL PARA REVISÃO — rodada 8** (rodadas 1 a 6 REPROVADAS; rodada 7 APROVADA COM RESSALVAS — 1 P3 na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
+ 
+ Checkout desta preparação: `kidmais-manager-planejamento-production-20261025`, branch local `codex/planejamento-production-20261025` criada sobre `d29a292a54f7b4bd8b5614e4535d303cb23f0dfc`, clone com `core.autocrlf=false`, **sem commit**. Documentos irmãos:
+ 
+@@ -47,6 +47,8 @@
+ 
+ **Atualização às 11:45Z (rodada 4):** staging avançou de novo. A **#235** (`fix(contratos): lista guarda filtro e busca, cancelado e aba por contrato (O-1 a O-3)`, commit `68c983e0`) foi mergeada às 11:45:22Z: `origin/staging` = `05a9df639b5e61b6c6ed2f9833ce971ef939b1ab`, árvore `0e6a5f10bbadf07b7f7e3c6396be60e7d7832a65`. Deploy de staging `dep-dbeunocs728c73dh1jq0` em **build_in_progress** desde 11:45:37Z, disparado por outra sessão; production inalterada (`dep-dbetngivcj2c73e4reeg`, `00d3019a`). CI do novo head **não verificado** (REST pública com limite de taxa excedido às 11:46Z). Delta `d29a292a..05a9df63`: 6 arquivos de Contratos (`ContratoAdmin.tsx`, `ListaContratos.tsx`, `contrato-url.ts` e três testes), sem migration.
+ 
++**Atualização às 12:21Z (rodada 8):** durante a revisão da rodada 7 entraram em staging a **#236** (12:18:47Z — aplicador manual da 100 **em staging** e CONFERIR da 092–094 reconhecendo o corpo da 100; merge `523cae51`) e a **#237** (12:19:26Z — situação atual do benefício Fundador para a Gestão e o desenvolvedor; inclui o commit `99428cf9`). `origin/staging` = `54598a921875e7102a689f526f7a6687cf8d2d4f`, árvore `75b186068ac714034802a9334958b2adb2eebaed`. Deploy de staging `dep-dbev7nnb9u1s73b2tdog` em **build_in_progress** desde 12:19:42Z, disparado por outra sessão; o live continuava `dep-dbeunocs728c73dh1jq0` (`05a9df63`). CI `push` de `54598a92` (run 40192595309) **em andamento** às 12:20Z — não verificado como concluído. Production inalterada. Nenhuma evidência de aplicação da 100 em staging. Delta `05a9df63..54598a92`: 24 arquivos, +1 807/−17, sem migration nova (só o check `database/checks/20261025_094_integridade_apos_100.sql`).
++
+ ### 1.3 Health (GET, 10:54Z e 10:59Z)
+ 
+ - Production `https://manager.kidmaisfestas.com/api/health`: HTTP 200, `status: ready`, database/festa/otp `ready`.
+@@ -103,6 +105,10 @@
+ 
+ `git merge-tree --write-tree origin/production 05a9df63` → código 1, agora com **7** conflitos, todos de Contratos: os 5 anteriores mais `components/admin/ContratoAdmin.tsx` e `components/admin/contrato-tela-interacao.test.ts` (a #235 alterou arquivos que a #232 copiou). Os blobs de production desses dois são idênticos aos de `d29a292a` (antes da #235). Resolvendo os 7 com os blobs de staging num índice temporário, a árvore resultante é **`0e6a5f10…`, idêntica à de staging** — mesma conclusão: nada exclusivo de production se perde. Diff production..staging agora: **513 arquivos**, +44 035 / −1 228; 204 commits exclusivos de staging. Saída: [`merge-tree-simulacao-05a9df63.txt`](evidencias/promocao-production-20261025/merge-tree-simulacao-05a9df63.txt). As listas `diff-name-status.txt`/`diff-numstat.txt` continuam sendo as de `d29a292a`; os 6 arquivos da #235 completam o inventário.
+ 
++### 2.5 Re-simulação com `54598a92` (rodada 8, VERIFICADO)
++
++`git merge-tree --write-tree origin/production 54598a92` → código 1, os **mesmos 7** conflitos de Contratos da §2.4 (as #236/#237 não tocam esses arquivos). Resolvendo-os com os blobs de staging num índice temporário, a árvore é **`75b18606…`, idêntica à de staging**. Diff production..staging: **525 arquivos**, +45 825 / −1 228; 211 commits exclusivos de staging. Saída: [`merge-tree-simulacao-54598a92.txt`](evidencias/promocao-production-20261025/merge-tree-simulacao-54598a92.txt). As §2.1–2.4 continuam como histórico das referências anteriores.
++
+ ---
+ 
+ ## 3. Matriz por módulo / PR
+@@ -125,6 +131,8 @@
+ | Contratos — tela (fase 1) e lista (fase 2) | #226, #230 (cópias na #232) | — | **sim** (deploy `dep-dbetngivcj2c73e4reeg`, 10:47Z) | live staging; production sem aceite logado registrado | **Já em production**; conferência logada pendente |
+ | Contratos — data anômala (P3-R1) | #233 | — | não | live staging desde 10:19Z | **Candidato** |
+ | Contratos — ajustes O-1 a O-3 (filtro/busca preservados, cancelado, aba por contrato) | #235 | — | não | mergeada 11:45Z; deploy de staging em andamento às 11:45Z; homologação **não verificada** | **Candidato, pendente de conferência logada** |
++| Aplicador da 100 em staging e CONFERIR 092–094 com o corpo da 100 | #236 | (ferramenta; 100 continua não aplicada) | não | mergeado 12:18Z; execução em staging **não registrada** | **Candidato (ferramenta de staging)**: fecha a parte de staging do B-3; production continua sem aplicador da 100 e da 092–094 |
++| Situação do benefício Fundador (Gestão e desenvolvedor) | #237 | — | não | mergeado 12:19Z; homologação **não verificada** | **Candidato, pendente de conferência logada** (só leitura de situação; não implementa a renovação, B-9 continua) |
+ | Infra de build / render.yaml | #213, #214 | — | não se aplica | `render.yaml` só declara o serviço de staging | **Sem efeito automático em production**; o build de production é configurado no painel (§6) |
+ | PRs abertas antigas | #168, #144, #128, #80 | — | não | — | **Fora do escopo** (não mergeadas) |
+ 
+@@ -132,7 +140,7 @@
+ 
+ | Clone | Estado | Efeito se entrasse | Corte proposto |
+ | --- | --- | --- | --- |
+-| `kidmais-manager-beneficio-fundador-20261025` | **atualizado na rodada 2:** árvore limpa, commit local `99428cf9` ("situação atual do benefício para a Gestão e o desenvolvedor") sobre `6c16a965`, **não ancestral** de staging | muda `lib/assinatura`, telas e regressão | **Fora** desta candidata; precisa de PR/revisão próprias |
++| `kidmais-manager-beneficio-fundador-20261025` | **atualizado na rodada 8:** o commit `99428cf9` entrou em staging pela **#237** (12:19:26Z) | deixa de ser trabalho local: está na referência atual | **Dentro** da referência `54598a92` (ver §3) |
+ | `kidmais-manager-emails-cobranca-20261019` | 22 sujos: migration **087** (avisos de assinatura), `scripts/assinatura-avisos.cjs`, mudanças em renovação/sincronização | nova migration + novo processo de envio | **Fora**; 087 não está em staging; número 087 fica fora de ordem em relação a 088–100 e exige revisão própria |
+ | `kidmais-manager-acessos-scrypt-20261022` | 19 sujos sobre `f2cd0fc` (scrypt fora da transação) | muda autenticação/convites/recuperação/cadastro; base antiga, precisa reintegrar sobre a regra de origem da #212 | **Fora** |
+ | `kidmais-manager-saloes-fase1-20261023` | 42 sujos sobre `b3735a9` | superado pela #223 | **Fora** (não usar) |
+@@ -189,7 +197,7 @@
+ 
+ 1. **098 PAUSADA** — nada de RETRATO/CONFERIR/APLICAR. Risco de baseline registrado: o RETRATO de staging de 25/10 deu DIVERGENTE (deriva da agenda: 8 nomes, 2 gatilhos e 3 CHECKs ausentes; LIDO). Staging, portanto, **não serve de referência de schema** para production nas tabelas de agenda; a referência precisa sair das migrations da candidata num PG isolado (§8) e do CONFERIR de production.
+ 2. **099 antes do código:** o aplicador de staging não serve (alvo fixo, `conexao-staging.cjs`, TLS que recusa `DATABASE_SSL_REJECT_UNAUTHORIZED=false`, usado em production; sem `--backup`, sem conferência de dono, códigos só 0/1). Falta o par production no padrão 097. E o artefato hoje implantado (`00d3019a`) não contém nenhum aplicador 099: rodar a 099 antes do código exige um mecanismo de entrega (§5, D-OP-2).
+-3. **100 depois da 094** e só sem a 098. Sem aplicador. Depois da 100, o CONFERIR/integridade 092–094 **falha** (compara `kidmais094_conflito_ocupacao` com `b6aac1c0…`; o corpo novo é `805cd427…`). A correção não é ignorar a falha: integridade composta que aceite exatamente `805cd427…` quando a 100 estiver presente e confira todo o resto (backlog B-3). Vale também para staging.
++3. **100 depois da 094** e só sem a 098. Sem aplicador. Depois da 100, o CONFERIR/integridade 092–094 **falha** (compara `kidmais094_conflito_ocupacao` com `b6aac1c0…`; o corpo novo é `805cd427…`). A correção não é ignorar a falha: integridade composta que aceite exatamente `805cd427…` quando a 100 estiver presente e confira todo o resto (backlog B-3). Vale também para staging. **Rodada 8:** a #236 entregou, só para staging, `scripts/migration-100-{comum,staging}.cjs`, `scripts/bloco-shell-100.cjs` e a integridade composta (`database/checks/20261025_094_integridade_apos_100.sql`, escolhida pelo `migration-092-094-comum.cjs` quando o corpo da regra de conflito é exatamente `805cd427…`; qualquer outro corpo cai na integridade da 094 e recusa). **Falta para production:** aplicador de production da 100 e o de 092–094 (B-1), que precisam reutilizar essa integridade composta e os hashes atualizados. O `planoEtapas` da 092–094 não mudou: a separação 092/093 × 094 do B-1 continua necessária.
+ 4. **092–094 sem aplicador de production:** criar `migration-092-094-production.cjs` no modelo 089-production e acrescentar `production` ao `bloco-shell-092-094.cjs`, com testes; **não** adaptar o de staging por substituição textual (o TLS e a identidade são diferentes).
+ 5. **CI:** os testes `scripts/migration-090/091/096/097.test.cjs` e `bloco-shell-090/091/096/097.test.cjs` **não são chamados** pelo `ci.yml` nem por `check:v1:static`/`production:test` (VERIFICADO por grep). Foram executados localmente pelos implementadores (LIDO); na candidata final precisam rodar (backlog B-6).
+ 6. **Sem prova de restauração:** todos os downs recusam quando há dados; a recuperação de dados depois do uso é restore/PITR ou correção para frente (§10).
+@@ -307,7 +315,7 @@
+   - B-9 precisa estar implantado e **executando diariamente** antes de `menor primeiraDataRegular − 30 dias − margem de 14 dias`, e a primeira execução real precisa ser conferida;
+   - janelas já perdidas (se B-5 achar alguma) têm tratamento explícito decidido por Felipe antes de B-9 entrar em production (contato manual e decisão comercial de manter o desconto ou cobrar o regular com novo aviso), sem alteração silenciosa de assinatura.
+   - Decisão D-COM-4: assumir a continuidade LEGADO com esse prazo, ou fechar novas concessões até B-9. Ativar a campanha 090 continua bloqueado até B-9.
+-- A visibilidade do benefício está no **commit local `99428cf9d9f3ff681811f33db2d6ed1c7a11c904`** do clone `kidmais-manager-beneficio-fundador-20261025` (árvore limpa, fora da ancestralidade de staging) — fora da candidata, como na §3.1.
++- A visibilidade do benefício entrou em staging pela **#237** (12:19:26Z, inclui `99428cf9`) e faz parte da referência atual `54598a92`; não está em production e não resolve a renovação (B-9 continua).
+ 
+ ---
+ 
+@@ -335,8 +343,8 @@
+ 
+ ### 8.3 Staging (antes de production; escrita só com autorização)
+ 
+-1. Aplicador da 100 de staging + integridade composta → aplicar a 100 em staging → homologar "uma festa por horário" (Felipe logado).
+-2. Conferência logada do que foi mergeado sem homologação dirigida: #210 (IA 1d), #229, #233, #234, **#235 (Contratos O-1 a O-3: filtro e busca preservados na lista, contrato cancelado, aba por contrato)**, site iA.Fest.
++1. Aplicador da 100 de staging e integridade composta já mergeados (#236) → aplicar a 100 em staging (autorização própria) → CONFERIR 092–094 com `PASS_CORPO_100` → homologar "uma festa por horário" (Felipe logado).
++2. Conferência logada do que foi mergeado sem homologação dirigida: #210 (IA 1d), #229, #233, #234, **#235 (Contratos O-1 a O-3: filtro e busca preservados na lista, contrato cancelado, aba por contrato)**, **#237 (situação do benefício Fundador na Gestão e no desenvolvedor)**, site iA.Fest.
+ 3. G2 do pool com uso real (CPU/conexões do banco) — insumo para production.
+ 
+ ### 8.4 Production (sem dados de negócio criados)
+@@ -395,7 +403,7 @@
+    - **Seguro** — combinação compatível, health `ready` **e nenhuma regressão funcional ou validação obrigatória em aberto**: as verificações da §8.4/E7 que se aplicam ao estado efetivo foram executadas e passaram (o health só cobre banco, manifesto Festa e OTP; não cobre Contratos, autenticação, agenda etc.). Combinações compatíveis: código `00d3019a` com schema até o grupo A (E2b–E4b, ou E5 com build falho e anterior live); código `M` com qualquer prefixo completo de B/C (E5–E7, inclusive migration de E6 que falhou de forma atômica, porque a candidata detecta as ausentes); deploy de env (E4b) falho com o anterior live e valor de env conhecido. Quando o código efetivo é o anterior e o schema só tem o grupo A, a verificação aplicável é a leitura estrita da §8.4 (o comportamento é o já em produção).
+    - **Inseguro** — código antigo com 090 ou 094 aplicada; migration em estado parcial ou COMMIT indeterminado; health 503; **regressão funcional conhecida ou verificação obrigatória falhada/não executada**; consumidores que não retomam; eventos de cobrança possivelmente não entregues **sem B-14 disponível**.
+ 4. **Validação sob contenção (VSC) — antes de qualquer reabertura.** Com a manutenção ainda ON e os consumidores pausados, executar a matriz do estado efetivo por um **acesso de validação comprovado e autorizado** (B-17), separado da reabertura pública:
+-   - código `00d3019a` com schema até o grupo A: leitura estrita da §8.4 (health; rota administrativa sem sessão → 401);
++   - código `00d3019a` com schema até o grupo A: leitura estrita da §8.4 — health (loopback serve) **e** rota administrativa sem sessão → **401 com origem/cabeçalhos aceitos** (403 por origem não conta);
+    - código `M` com qualquer prefixo de B/C: leitura estrita **e** a navegação autenticada da §8.4, por Felipe, coberta pela A7b (que vale para a VSC do ENC, inclusive antes de E7).
+    O resultado entra na classificação do passo 3 (verificação aprovada → pode ser "seguro"; falhada → "inseguro"). **Sem acesso de validação comprovado (B-17), a janela não começa** (bloqueio de E0); o ENC nunca reabre para "testar em público".
+ 5. **Se seguro (reabertura):** health `ready` → retomar os consumidores internos (A3b; se o mecanismo for env, aguardar o deploy decorrente live e saudável) → conferir que voltaram a processar → desligar a manutenção (A3) → health e logs. **Depois da reabertura** (a reentrega de webhooks precisa do web aberto): se B-11/B-14 indicarem eventos não entregues na janela, executar a reconciliação da janela com B-14 (A-B14). O **encerramento definitivo** da janela — registro do estado final (código, schema, consumidores, manutenção, reconciliação) na nota do vault e nas evidências — só acontece com a **reconciliação da janela concluída** ou com o registro de que não houve evento não entregue. Uma falha da reconciliação não fecha o serviço por si só, mas mantém a janela aberta, com responsável (Felipe) e pendência registrada.
+@@ -425,7 +433,7 @@
+ 
+ ## 11. Candidata, escopo e bloqueios
+ 
+-**Candidata: NÃO congelada.** Referência de trabalho atualizada na rodada 4: `05a9df639b5e61b6c6ed2f9833ce971ef939b1ab` (#235), árvore `0e6a5f10bbadf07b7f7e3c6396be60e7d7832a65` (composição com production verificada = mesma árvore). A referência anterior `d29a292a`/`fb88ff5e` vale para as evidências das rodadas 1–3. Staging avançou duas vezes durante esta preparação: mais um motivo para congelar só depois do backlog. Motivos concretos para não congelar:
++**Candidata: NÃO congelada.** Referência de trabalho atualizada na rodada 8: `54598a921875e7102a689f526f7a6687cf8d2d4f` (#237), árvore `75b186068ac714034802a9334958b2adb2eebaed`; antes `05a9df63`/`0e6a5f10` (rodada 4) (composição com production verificada = mesma árvore). A referência anterior `d29a292a`/`fb88ff5e` vale para as evidências das rodadas 1–3. Staging avançou quatro vezes durante esta preparação: mais um motivo para congelar só depois do backlog. Motivos concretos para não congelar:
+ 
+ 1. A trilha operacional exige código novo **na própria árvore** (aplicadores de production 092–094/099/100, integridade composta, testes no CI): a candidata final necessariamente terá outro SHA.
+ 2. A #234 entrou em staging há minutos e não está homologada; a 100 não tem aplicador nem em staging.
+@@ -437,7 +445,7 @@
+ 
+ - B-1 aplicador de production 092–094 + bloco + testes;
+ - B-2 aplicador de production 099 (padrão 097) com precheck da versão do contrato e conferência de dono;
+-- B-3 aplicador da 100 (staging e production) + integridade composta 094+100 no CONFERIR 092–094;
++- B-3 aplicador de production da 100 e uso da integridade composta 094+100 nos aplicadores de production (a parte de staging veio na #236);
+ - B-4 mecanismo de entrega dos aplicadores do grupo A antes do código (D-OP-2);
+ - B-1 com **execuções separadas 092/093 (E3) e 094 (E6)** e prova de que E3 não alcança a 094;
+ - B-5 conferência somente leitura do estado 089–097, 099 e 100 (098 excluída) em production (E1);
+@@ -458,7 +466,7 @@
+ | --- | --- | --- |
+ | B-1 | `scripts/migration-092-094-production.cjs` no modelo 089-production (TLS de production, identidade no servidor, DIR próprio, `--backup`), `production` no `bloco-shell-092-094.cjs`, testes. **Duas execuções distintas**: uma limitada a 092/093 (argumento próprio, marcador próprio, autorização de E3) e outra só da 094 (E6); teste que prova que a execução de E3 nunca alcança a 094, inclusive com 092/093 já completas | implementação + revisão |
+ | B-2 | Aplicador de production 099 + comum (plano, estado parcial, dono, `--backup`, códigos 0–3, JSON); precheck acrescenta convites com `versao_contrato_id` fora do contrato da festa | implementação + revisão |
+-| B-3 | Aplicador da 100 (staging e production) e integridade 094 composta reconhecendo exatamente `805cd427…`; rollback 100 coordenado com código | implementação + revisão |
++| B-3 | Aplicador de **production** da 100 (o de staging e a integridade composta `20261025_094_integridade_apos_100.sql` vieram na #236) e uso dessa integridade composta no aplicador de production da 092–094; rollback 100 coordenado com código | implementação + revisão |
+ | B-4 | Bloco autossuficiente de transferência dos aplicadores do grupo A conferidos por sha (ou decisão por deploy intermediário) | implementação + revisão |
+ | B-5 | Conferência somente leitura agregada de 089–097, 099 e 100 (098 excluída nominalmente) para production, mais a menor `primeiraDataRegular` das concessões Fundador confirmadas pela regra `primeiraRenovacaoRegular` (`renovacao-fundador.ts:53`), com cobertura de todas as confirmadas, a contagem de janelas de aviso já perdidas e parada com datas ausentes ou prazo vencido (prazo de B-9), sem dados de negócio identificáveis | implementação + revisão |
+ | B-6 | `ci.yml` com `migration-090/091/096/097.test.cjs`, `bloco-shell-090/091/096/097.test.cjs` e os novos | implementação |
+@@ -472,7 +480,7 @@
+ | B-14 | Procedimento persistente de recuperação de pagamentos (reentrega/reprocessamento de eventos do Asaas, idempotência, conferência no Asaas, critério de encerramento), com autorização operacional própria — **bloqueia a janela** | implementação + revisão |
+ | B-15 | Inventário somente leitura de documentos legados com DV inválido em `empresa_assinaturas` e prova em PG isolado do efeito do gatilho da 091 sobre o código antigo; tratamento operacional decidido sem alterar dados silenciosamente | implementação + operação autorizada |
+ | B-16 | Barreira de escritores: inventário de todos os consumidores internos/agendadores do web, mecanismo validado em staging que impede novos inícios durante o intervalo crítico, drenagem conferida antes de cada migration e checkpoint E5b — **bloqueia a janela** se não validado | implementação + revisão |
+-| B-17 | Acesso de validação sob contenção: comprovar em staging um caminho que alcance a aplicação com a manutenção ligada, sem reabrir o tráfego público, servindo à leitura estrita (health, 401) e à navegação autenticada da §8.4 (cookies `__Host-` exigem a origem administrativa segura; um acesso só por `localhost` no Shell cobre a leitura estrita, mas não prova a navegação autenticada). Se o maintenance mode do Render não permitir esse caminho, definir e revisar outra barreira equivalente (ex.: bloqueio de tráfego público com exceção controlada) — **bloqueia E0** | pesquisa + implementação + revisão |
++| B-17 | Acesso de validação sob contenção: comprovar em staging um caminho que alcance a aplicação com a manutenção ligada, sem reabrir o tráfego público, servindo à leitura estrita (health, 401) e à navegação autenticada da §8.4 (corrigido na rodada 8: um GET por loopback no Shell prova só o **health**; a recusa 401 da rota administrativa depende da guarda de origem, que no Render exige `x-forwarded-proto=https` e Host igual à origem administrativa configurada — `lib/http/admin-origin.ts:62-70` — e responde **403** antes da sessão sem esses cabeçalhos; uma resposta 403 **não** satisfaz a prova. B-17 tem de comprovar as duas coisas separadamente: health por loopback **e** 401 com origem/cabeçalhos aceitos; e, para a navegação autenticada, os cookies `__Host-` exigem a origem administrativa segura). Se o maintenance mode do Render não permitir esse caminho, definir e revisar outra barreira equivalente (ex.: bloqueio de tráfego público com exceção controlada) — **bloqueia E0** | pesquisa + implementação + revisão |
+ 
+ ---
+ 
+@@ -548,3 +556,5 @@
+ | --- | --- |
+ | P2-1 — verificações exigidas antes da reabertura sem caminho durante a manutenção; A7b restrita a E7 | passo 4 novo: validação sob contenção (VSC) por acesso comprovado (B-17, bloqueia E0), matriz por estado efetivo, separada da reabertura pública; A7b passa a cobrir a VSC do ENC antes de E7 |
+ | P2-2 — ramo de restore exigia reconciliar antes de sair da contenção | ordem explícita: restaurar → identificar → VSC → reabrir com B-14 disponível e A-B14 vigente → reconciliar → encerramento definitivo; reconciliação nunca é requisito para reabrir |
++
++**Rodada 7 — APROVADO COM RESSALVAS** (1 P3; 25/25 hashes; R6 P2-1 e P2-2 fechados; sem regressão nas rodadas 1–5). Na rodada 8: P3 do B-17 corrigido (health por loopback × 401 com origem aceita; 403 não conta) e incorporadas as #236/#237, que entraram em staging durante a revisão (retrato §1.2, re-simulação §2.5, matriz §3/§3.1, §4.3, §7.2, §8.3, §11 e B-3).
+--- rodada7/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
++++ rodada8/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
+@@ -1,6 +1,6 @@
+-# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 7
++# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 8
+ 
+-Rodadas 1–6 REPROVADAS (a 6ª com 2 P2 no ENC). Esta rodada revisa o **delta** da rodada 7 (`delta-rodada6-rodada7.diff`); o histórico está na §14 do plano.
++Rodadas 1–6 REPROVADAS; rodada 7 APROVADA COM RESSALVAS (1 P3). Esta rodada revisa o **delta** da rodada 8 (`delta-rodada7-rodada8.diff`): o P3 do B-17 e a incorporação das #236/#237 (staging `54598a92`); o histórico está na §14 do plano.
+ 
+ Revisor: modelo/agente diferente do autor (Astra), **somente leitura**. Não corrigir em silêncio; devolver parecer com APROVADO / APROVADO COM RESSALVAS / REPROVADO e achados P1/P2/P3.
+ 

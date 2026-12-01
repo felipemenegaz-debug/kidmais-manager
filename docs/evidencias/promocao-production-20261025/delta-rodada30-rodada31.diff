@@ -1,0 +1,89 @@
+--- a/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
++++ b/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
+@@ -501,7 +501,7 @@
+ 
+ Artefatos de comando (para revisão, sem execução): os blocos já existentes `scripts/bloco-shell-089/090/091/095/096/097.cjs` (modo production) e o comando P1 `docs/evidencias/backup-production-comando-codex-20261011.txt` servem de modelo; os de 092–094/100 e as conferências de E1 dependem do backlog (o da 099 já foi usado em production em 31/10; rodada 22). Não há comando pronto para colar nesta entrega, de propósito.
+ 
+-### 9.2 Ramo G-VAZIO: promoção com o domínio de cobrança vazio (rodadas 25 a 30)
++### 9.2 Ramo G-VAZIO: promoção com o domínio de cobrança vazio (rodadas 25 a 31)
+ 
+ **Natureza.** Este texto muda o contrato do plano; não executa nada. D-VZ-1 e D-VZ-2 foram aprovadas por Felipe em 05/11/2026 sobre a direção que o Astra aprovou com ressalvas (`ambientes-locais/revisao-dominio-vazio-r1-astra/RELATORIO.md`). O conferidor, a trava e os ensaios desta seção **não existem**. Nenhum G-VAZIO PASS foi emitido; as contagens de 05/11 são contexto, não gate. Promoção **NO-GO**. D-B23g-0 continua valendo até decisão própria de Felipe (D-VZ-4). A rodada 26 trata os achados de `ambientes-locais/revisao-plano-r25-astra/RELATORIO.md`; a rodada 27, os de `ambientes-locais/revisao-plano-r26-astra/RELATORIO.md`; a rodada 28, os de `ambientes-locais/revisao-plano-r27-astra/RELATORIO.md`; a rodada 29, os de `ambientes-locais/revisao-plano-r28-astra/RELATORIO.md`.
+ 
+@@ -741,7 +741,7 @@
+ | `liberarIntencaoCobranca` (`POST /api/desenvolvedor/empresas/[id]/cobranca/pendencias`) | A função. O `GET` da mesma rota é leitura e fica fora |
+ | `/api/admin/assinatura/` `arrependimento`, `cancelamento`, `checkout`, `devolucao` | Métodos mutadores |
+ | `/api/admin/creditos`, `/api/admin/creditos/devolucao` | Métodos mutadores |
+-| `receberWebhookResend` (`POST /api/integracoes/resend/webhook`, nas duas árvores) | `registrarFalhaEntrega`: renovação `AVISADA` para `REVISAO` e, por `registrarDevolucaoAviso`, aviso `ENVIADO` para `DEVOLVIDO`, com as auditorias. A recusa é o primeiro passo da transação, antes de localizar linha, e responde 503, nunca 2xx |
++| `receberWebhookResend` (`POST /api/integracoes/resend/webhook`, nas duas árvores) | `registrarFalhaEntrega`: renovação `AVISADA` para `REVISAO` ou, sem renovação correspondente, por `registrarDevolucaoAviso`, aviso `ENVIADO` para `DEVOLVIDO`, com as auditorias. A recusa é o primeiro passo da transação, antes de localizar linha, e responde 503, nunca 2xx. Autenticação, corpo inválido e evento que não é de falha seguem com as respostas atuais |
+ | Webhook do Asaas e cadastro | Já em C1 |
+ 
+ A guarda fica nas funções, não na rota inteira: `PATCH` de cadastro, implantação, suspensão e representação em `/api/desenvolvedor/empresas/[id]` não são operações comerciais e seguem como estão.
+@@ -754,20 +754,37 @@
+ 
+ Escritor de objeto admitido sem ponto guardado nem C2, no inventário da candidata, tira o objeto da lista de admitidos. Esse inventário parte dos escritores, não das rotas já conhecidas, e inclui as rotas públicas de integração.
+ 
+-**Falha de entrega não registrada.** Com a L2 fechada, aviso preservado segue `ENVIADO`, ou renovação `AVISADA`, mesmo que o e-mail tenha voltado, e o provedor pode esgotar as reentregas recusadas. O TD lista essas linhas. A conciliação fica para a entrega que abrir a L2, dentro da D-COBRANCA-LIVE.
++**Falha de entrega não registrada.** Com a L2 fechada, aviso preservado segue `ENVIADO`, ou renovação `AVISADA`, mesmo que o e-mail tenha voltado. O provedor pode esgotar as reentregas recusadas ou desativar o endpoint. Essas linhas não provam notificação. A conciliação fica para a entrega que abrir a L2, dentro da D-COBRANCA-LIVE.
++
++**Efeito na reabertura, por renovação `AVISADA` preservada.** Ele existe já na reabertura técnica, não só na abertura comercial:
++
++- **Tela da Gestão** (`AssinaturaAcoes.tsx:118–123` em `753e065d`, `:104–114` em `bb65640a`): continua anunciando a data, o valor futuro, que o aviso foi enviado e que é possível cancelar antes da renovação. Não mostra a necessidade de revisão, mesmo com a data vencida, com o provedor ausente ou com o cancelamento recusado pela L2.
++- **Fila do painel** (`renovacao-operacao.ts:53–62`, em `753e065d`): seleciona `REVISAO`, `AVISANDO` com problema e `APLICANDO` parado. `AVISADA` não gera alerta.
++
++Aviso `ENVIADO` não tem esse efeito: nenhuma tela o lê, e o motor não o reenvia.
++
++**Decisão de Felipe antes do S, por renovação `AVISADA` preservada.** Uma destas, registrada no TD com o critério da VSC da empresa afetada:
++
++| Opção | O que é | Critério da VSC |
++| --- | --- | --- |
++| (a) Aceitar | A tela e a fila ficam como estão, com o efeito declarado | Tela igual à descrita no TD |
++| (b) Atender fora da ferramenta | Comunicação ou atendimento à Gestão, com canal e conteúdo registrados | Tela igual à descrita no TD, e registro da comunicação |
++| (c) Corrigir a tela | Artefato próprio por RC, antes da reabertura | Tela nova conferida no artefato efetivo |
++
++Sem a decisão, o TD não fecha. Corrigir a linha é outra coisa: segue RC, autorização própria e nova LDT. Esta entrega não marca `REVISAO` automaticamente.
+ 
+ **Código sem a guarda, inclusive `bb65640a` e rollback.** Base LDT = `A-FALHA`. Contido até um artefato com a guarda chegar por RC, com identidade e ensaio próprios; a prova de `M` não se herda. A promoção continua cancelada ou encerrada.
+ 
+-A guarda é demonstrada com a linha presente, em staging ou PG descartável, no artefato efetivo. Enquanto a guarda bloquear o arrependimento pela ferramenta, o TD registra o canal de atendimento fora dela, por decisão de Felipe; esse canal não chama `arrependimento-registrar`.
++A guarda é demonstrada com a linha presente, em staging ou PG descartável, no artefato efetivo. Enquanto a guarda bloquear o arrependimento e o cancelamento pela ferramenta, o TD registra o canal de atendimento fora dela, por decisão de Felipe; esse canal não chama as entradas guardadas, e cancelamento no provedor só por RC-E.
+ 
+ **TD, tratamento do dado.** Todos:
+ 
+ 1. Decisão escrita de Felipe, por linha: preservar ou corrigir para frente. Nunca apagar para voltar ao vazio.
+ 2. Nenhum efeito futuro sem dono: provedor listado (§9.2.2) sem assinatura, cobrança ou checkout capaz de cobrar, ou cancelados por RC-E; fila de webhooks conferida; crons gravadores suspensos.
+-3. Compatibilidade: o código efetivo opera com as linhas encontradas, e a VSC inclui a empresa afetada.
++3. Compatibilidade: o código efetivo opera com as linhas encontradas, e a VSC inclui a empresa afetada, com o critério do item 6.
+ 4. Só objetos admitidos, com a guarda demonstrada no código efetivo.
+ 5. Pós-commit do incidente com término provado.
+-6. Avisos `ENVIADO` e renovações `AVISADA` preservados listados, com a falha de entrega fora do registro enquanto a L2 estiver fechada.
++6. Avisos `ENVIADO` e renovações `AVISADA` preservados listados, com a falha de entrega fora do registro enquanto a L2 estiver fechada. Para cada renovação, o efeito na tela e na fila e a decisão de Felipe, com o critério da VSC (§9.2.5, "Decisão de Felipe antes do S").
+ 
+ **Barreira restabelecida.** L1 no alvo fechado, lida por rótulo; C2 reafirmado; crons suspensos; artefato em execução identificado; L2 provada, se o código for `M`; declaração do provedor.
+ 
+@@ -815,7 +832,7 @@
+ **Fecha somente com:**
+ 
+ 1. Procedimento implementado, revisado, ensaiado e entregue para o código, schema e runtime efetivos em production naquele momento. Pode ser o B-14 adaptado ou alternativa equivalente com cobertura revisada.
+-2. Cobertura de janela e de restore; critério de retomada; eventos órfãos e tardios; idempotência; fila; avisos. Toda LDT e toda "perda não descartada" registradas na §9.2.5 entram nesta cobertura.
++2. Cobertura de janela e de restore; critério de retomada; eventos órfãos e tardios; idempotência; fila; avisos. Toda LDT e toda "perda não descartada" registradas na §9.2.5 entram nesta cobertura. A entrega é conciliada antes de retomar qualquer processador que use `AVISADA` ou `aviso_enviado_em` como pré-condição, porque eles não provam notificação; verifica-se também o estado do endpoint do Resend e o que ainda é recuperável.
+ 3. Os achados pendentes da nova base r2 tratados: falha técnica não selável, admissão e H-completa, contenção e crons, schema, runtime.
+ 4. Artefatos e evidências com hash, em manifesto versionado; mudança relevante de código, schema ou runtime invalida o manifesto.
+ 5. **Entrega própria de abertura da L2,** revisada, que define quem valida o manifesto, o vínculo com a identidade efetiva e a invalidação, com recusa antes de efeito. Ensaio: manifesto ausente ou divergente, identidade contraditória, runtime ou schema alterado. Até ela existir, a L2 não abre.
+@@ -1222,3 +1239,7 @@
+ **Rodada 29 — REPROVADA pelo Astra** (06/11/2026; 0 P1, 1 P2, 1 P3; P2-R28-01 e os dois P3 anteriores resolvidos; `revisao-plano-r29-astra/RELATORIO.md`).
+ 
+ **Rodada 30 — só documental (06/11/2026): o P2 e o P3.** P2-R29-01: `receberWebhookResend` entra nos pontos guardados e na C3, nas duas árvores, com recusa no início da transação e resposta 503; escritores fora dos pontos separados em execução por operador, trabalho já iniciado e entrada externa futura; prova com callback e reentrega; falha de entrega não registrada listada no TD. P3-R29-01: rotas de `sincronizarCobrancaEmpresa` e `liberarIntencaoCobranca` separadas. Também: `simular_corte` e `GET` de pendências fora da guarda, guarda nas funções e não na rota inteira, VSC do artefato efetivo na tabela de saída. Nada executado.
++
++**Rodada 30 — REPROVADA pelo Astra** (06/11/2026; 0 P1, 1 P2, 0 P3; Resend e rota resolvidos; `revisao-plano-r30-astra/RELATORIO.md`).
++
++**Rodada 31 — só documental (06/11/2026): o P2.** P2-R30-01: efeito de `AVISADA` preservada na tela da Gestão e na fila do painel, já na reabertura técnica; decisão de Felipe antes do S, por renovação, entre aceitar, atender fora da ferramenta ou corrigir a tela, com critério na VSC; conciliação da entrega antes de retomar processadores, e estado do endpoint do Resend na §9.2.6. Também: canal de atendimento cobre o cancelamento recusado pela L2; alvos do Resend são alternativos; a recusa com 503 vale só para a guarda. Nada executado.
+--- a/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
++++ b/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
+@@ -15,6 +15,7 @@
+ 
+ ## O que conferir (prioridade)
+ 
++0000000000000000. **Rodada 31 (só documental, 06/11/2026):** conferir o P2 de `revisao-plano-r30-astra/RELATORIO.md` contra §9.2.5 (falha de entrega, efeito na reabertura, decisão antes do S, canal de atendimento, TD) e §9.2.6 item 2. Conferidor e trava não existem.
+ 000000000000000. **Rodada 30 (só documental, 06/11/2026):** conferir o P2 e o P3 de `revisao-plano-r29-astra/RELATORIO.md` contra §9.2.4 (demonstrações, C3), §9.2.5 (pontos de entrada guardados, escritores fora dos pontos, falha de entrega, TD, tabela de saída), §12 B-25 e §14. Conferidor e trava não existem.
+ 00000000000000. **Rodada 29 (só documental, 05/11/2026):** conferir os 2 P2 e os 2 P3 de `revisao-plano-r28-astra/RELATORIO.md` contra §9.2.3, §9.2.4 (L2, classes), §9.2.5 (base, função de conformidade, LDT, objetos admitidos, pontos de entrada guardados, tabela de saída), §9.2.6, §12, §14 e D-VZ-5. Conferidor e trava não existem.
+ 0000000000000. **Rodada 28 (só documental, 05/11/2026):** conferir os 4 P2 de `revisao-plano-r27-astra/RELATORIO.md` contra §9.2.2 (cadastro, auditoria), §9.2.3, §9.2.4 (C1, C3, escritores), §9.2.5 (RC-E, ponto S, função de comparação, LDT, C3 com LDT, TD, saída), §12, §14, D-VZ-5 e A-VZ-3. Conferidor e trava não existem.

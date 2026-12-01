@@ -1,0 +1,12 @@
+[
+ {
+  "id": 40186183388,
+  "name": "CI",
+  "event": "push",
+  "head_sha": "d29a292a54f7b4bd8b5614e4535d303cb23f0dfc",
+  "status": "completed",
+  "conclusion": "success",
+  "updated_at": "2026-10-25T10:52:09Z",
+  "url": "https://github.com/felipemenegaz-debug/kidmais-manager/actions/runs/40186183388"
+ }
+]

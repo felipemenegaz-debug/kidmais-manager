@@ -1,0 +1,5 @@
+00d3019ade199ce609eab296050e07f4b379e87b 67e35812ec4ca8ff32f48d9daaa63fa0f72de542 4af73d1e8c4a5dc11f5eab93ae9883f4d59bb35d Merge pull request #232 from felipemenegaz-debug/promocao/producao-contratos-20261025
+4af73d1e8c4a5dc11f5eab93ae9883f4d59bb35d b6c2d6bc820c033a702b3bac38a63557eb5b2fc8 feat(contratos): lista de contratos com busca, filtros e páginas — fase 2
+b6c2d6bc820c033a702b3bac38a63557eb5b2fc8 67e35812ec4ca8ff32f48d9daaa63fa0f72de542 feat(contratos): tela do contrato simplificada — fase 1
+67e35812ec4ca8ff32f48d9daaa63fa0f72de542 aeca2c274b061ceaa1e61b3309e86c163ced4d0f 7a4936699413a3843ba1a8e02b6704cb13f5fafd Merge pull request #209 from felipemenegaz-debug/promocao/producao-20261022
+aeca2c274b061ceaa1e61b3309e86c163ced4d0f 7ce0916f672f4dad9c8bc5e25d5abc6cdf53f824 2139966344468be6d63de39e9799d366b83a1b36 Merge pull request #200 from felipemenegaz-debug/promocao/producao-20261021

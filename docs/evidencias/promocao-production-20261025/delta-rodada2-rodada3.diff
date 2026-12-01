@@ -1,0 +1,152 @@
+--- rodada2/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
++++ rodada3/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
+@@ -1,6 +1,6 @@
+ # Plano da promoção ampla staging → production — 25/10/2026
+ 
+-Estado: **PLANO LOCAL PARA REVISÃO — rodada 2** (a rodada 1 foi REPROVADA na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
++Estado: **PLANO LOCAL PARA REVISÃO — rodada 3** (rodadas 1 e 2 REPROVADAS na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
+ 
+ Checkout desta preparação: `kidmais-manager-planejamento-production-20261025`, branch local `codex/planejamento-production-20261025` criada sobre `d29a292a54f7b4bd8b5614e4535d303cb23f0dfc`, clone com `core.autocrlf=false`, **sem commit**. Documentos irmãos:
+ 
+@@ -295,8 +295,12 @@
+ - A assinatura nasce no Asaas com o valor com desconto; só `processarRenovacao` troca o valor.
+ - No fim do benefício (12 meses após a confirmação) (INFERÊNCIA): sem aviso de 30 dias; o Asaas segue cobrando o desconto; para vencimento ≥ `beneficio_fim`, `pagamentoDaOferta` espera o valor regular → `PAGAMENTO_OFERTA_DIVERGENTE` → evento FALHOU, período não avança, conferência alarma; correção manual.
+ - **Impacto (corrigido na rodada 2):** a justificativa da rodada 1 ("com flags desligadas não há venda Fundador nova") estava errada. A campanha desligada **não** impede concessões: sem campanha 090 ativada, `situacaoFundador` cai no ramo LEGADO e a reserva insere `origem = LEGADO` enquanto houver vaga das 20 (`ofertas.ts:108-114`, `:171`). Quem impede novas concessões é `ASSINATURA_PLANOS_ATIVOS` diferente de `true` (fecha a contratação inteira) — estado em production DESCONHECIDO. O mesmo vale para o código atual de production: **a lacuna de renovação já existe hoje em production**, independentemente desta promoção.
+-- Consequência: a promoção técnica pode seguir separada da campanha 090, mas a renovação precisa de **prazo verificável**: B-9 tem de estar implementado, revisado e implantado antes do **primeiro `beneficio_fim` de production** (12 meses após a primeira concessão LEGADO confirmada em production). Essa data só se obtém por leitura autorizada do banco (incluída em B-5 como contagem/mínimo de datas, sem dados pessoais). Decisão D-COM-4: assumir explicitamente a continuidade LEGADO com esse prazo, ou fechar novas concessões até B-9. Ativar a campanha 090 continua bloqueado até B-9.
+-- A visibilidade do benefício continua proposta local sem commit (`kidmais-manager-beneficio-fundador-20261025`), fora da candidata.
++- **Consequência (corrigida na rodada 3):** a promoção técnica pode seguir separada da campanha 090, mas o prazo de B-9 **não é** `beneficio_fim`. O código só envia o aviso **num único dia**: `limiteAviso = diasAntes(primeiraDataRegular)` (30 dias, `lib/assinatura/renovacao-fundador.ts:42` e `:128-131`); antes dele responde `AGUARDANDO_AVISO`, depois dele `JANELA_AVISO_PERDIDA` e vai para revisão. Exemplo da revisão: benefício terminando em 09/10/2027 e primeira execução em 08/10/2027 → janela perdida; o limite era 09/09/2027. Portanto:
++  - B-5 fornece, por leitura autorizada e sem dados pessoais, a **menor `primeiraDataRegular`** entre as concessões confirmadas de production (equivalente à menor data de cobrança regular) e a quantidade de concessões cuja janela de aviso **já passou**;
++  - B-9 precisa estar implantado e **executando diariamente** antes de `menor primeiraDataRegular − 30 dias − margem de 14 dias`, e a primeira execução real precisa ser conferida;
++  - janelas já perdidas (se B-5 achar alguma) têm tratamento explícito decidido por Felipe antes de B-9 entrar em production (contato manual e decisão comercial de manter o desconto ou cobrar o regular com novo aviso), sem alteração silenciosa de assinatura.
++  - Decisão D-COM-4: assumir a continuidade LEGADO com esse prazo, ou fechar novas concessões até B-9. Ativar a campanha 090 continua bloqueado até B-9.
++- A visibilidade do benefício está no **commit local `99428cf9d9f3ff681811f33db2d6ed1c7a11c904`** do clone `kidmais-manager-beneficio-fundador-20261025` (árvore limpa, fora da ancestralidade de staging) — fora da candidata, como na §3.1.
+ 
+ ---
+ 
+@@ -328,12 +332,17 @@
+ 2. Conferência logada do que foi mergeado sem homologação dirigida: #210 (IA 1d), #229, #233, #234, site iA.Fest.
+ 3. G2 do pool com uso real (CPU/conexões do banco) — insumo para production.
+ 
+-### 8.4 Production (somente leitura e sem criar dados)
++### 8.4 Production (sem dados de negócio criados)
++
++**Leitura estrita (sem nenhuma escrita):**
+ 
+ - `GET /api/health` antes e depois de cada etapa (database/festa/otp `ready`).
+ - Logs sanitizados da janela (erros de inicialização, `Migration 019 não validada`, 5xx).
+ - Autenticação negativa **somente leitura**: rotas administrativas sem sessão → 401. **Removido na rodada 2:** o login com credencial inválida não é somente leitura — antes de conferir a senha, `loginAdmin` grava/atualiza `limites_autenticacao` e, na recusa, registra `ADMIN_LOGIN_RECUSADO` (`lib/autenticacao/service.ts:167-193`); repetições podem bloquear o identificador. Se for desejado, vira operação de escrita com autorização própria, identificador controlado e uma única tentativa.
+-- Leitura logada por Felipe: Dashboard, Festas, Agenda (visualizar), Contratos (lista e tela), Configurações, Assinatura (sem contratar), Convites (galeria, sem criar), páginas legais.
++
++**Navegação autenticada — NÃO é somente leitura (corrigido na rodada 3):** toda requisição administrativa autenticada, inclusive GET/HEAD, executa `UPDATE sessoes_administrativas SET ultima_atividade_em=…` (`lib/http/admin-crm-api.ts:44`), e o login cria sessão. É navegação funcional **sem mutações de negócio**, com escritas técnicas de sessão reconhecidas, que exige autorização própria (A7b) e é feita por Felipe com a própria conta:
++
++- Dashboard, Festas, Agenda (visualizar), Contratos (lista e tela), Configurações, Assinatura (sem contratar), Convites (galeria, sem criar), páginas legais.
+ - Proibido em production: criar festa, contrato, convite, pagamento, contratação, crédito ou qualquer smoke de escrita.
+ 
+ ---
+@@ -347,8 +356,8 @@
+ **Pré-condições da janela (rodada 2, bloqueantes):**
+ 
+ - **B-11 + B-14 resolvidos antes de E3.** O cron de production **não persiste** a reconciliação: tanto `7ce0916f` quanto a candidata recusam `--aplicar` em production e cada item termina em `ROLLBACK` (`scripts/assinatura-reconciliar.cjs:214`). "Conciliar pelo cron depois" não corrige nada. Um pagamento cujo webhook se perca na janela, ou cujo registro se perca num restore, precisa de um **procedimento persistente autorizado** (B-14): reentrega/reprocessamento dos eventos do Asaas, idempotência comprovada, conferência no Asaas e critério de encerramento. Sem B-14, não há janela; encurtar a manutenção não substitui a recuperação.
+-- **Drenagem dos escritores (B-16):** antes de cada migration de E3/E6, provar por leitura somente que não há transação de aplicação em andamento além do Shell (contagem por `application_name`/estado, sem dados de negócio) e que as filas internas (Convites/IA, Marketing) estão sem item em processamento; com a manutenção ligada, aguardar o término das requisições em curso. Operação em andamento que não drenar em 2 min → parar.
+-- **Health durante a manutenção:** confirmar antes (B-11) se o health check do deploy do Render atravessa o maintenance mode; se não atravessar, o deploy E5 roda com a manutenção desligada e o plano conta essa exposição.
++- **Barreira de escritores (B-16, corrigida na rodada 3):** conferir uma vez que não há escritor não basta, porque os consumidores internos do web (Convites/IA, Marketing) podem iniciar um item pendente depois da conferência mesmo com a manutenção bloqueando requisições novas. B-16 precisa: (1) inventariar no código **todos** os consumidores internos e agendadores do web e o gatilho de cada um; (2) entregar um **mecanismo validado** que impeça novos inícios durante todo o intervalo crítico (requisições externas pela manutenção; consumidores internos por chave/pausa própria comprovada em staging), com o efeito de deploy de cada chave explícito; (3) só então conferir a drenagem (sem transação de aplicação além do Shell; nenhum item em processamento) antes de cada migration. Operação em andamento que não drenar em 2 min → parar. **Sem mecanismo validado para os consumidores internos, a janela fica bloqueada.**
++- **Health durante a manutenção:** confirmar antes (B-11) se o health check do deploy do Render atravessa o maintenance mode. A alternativa "E5 sem manutenção" só vale se B-11 provar que é necessária, e então o **checkpoint E5→E6** passa a ser obrigatório: religar a manutenção, reaplicar a pausa dos consumidores internos (B-16), conferir a drenagem e só depois começar a E6. Se a barreira não puder ser restabelecida e comprovada, a E6 não começa (parada segura no fim de E5, com código novo e schema do grupo A).
+ - **Orçamento total da janela:** 120 min do início de E3 ao fim de E7 (E3 ≤ 30, E4/E4b ≤ 10, E5 ≤ 20, E6 ≤ 30, E7 ≤ 30). Estouro em qualquer etapa → parar no checkpoint seguro mais próximo (fim de E3, ou fim de E5 sem E6) e decidir com Felipe.
+ 
+ | Etapa | Ação | Pré-condições | Checkpoint de sucesso | Parar se | Limite | Recuperação após a etapa |
+@@ -360,8 +369,9 @@
+ | **E4** Merge da PR | merge fixado no head aprovado | árvore = `C` | merge SHA `M`, árvore de `M` = árvore de `C` | árvore diferente | — | revert da PR (não força) |
+ | **E4b** Pool antes do deploy | conferir por nome se `DATABASE_POOL_MAX` existe no web de production; se ausente, definir o valor aprovado (vigente: 10) — **mudança de env com efeito de deploy**: fazê-la de modo que o deploy decorrente seja o próprio E5 ou, se o Render disparar deploy do commit anterior, aguardar live e conferir | D-CFG-2 decidida; autorização própria | env presente com o valor aprovado; nenhum deploy inesperado do código novo | deploy inesperado ou valor divergente | 10 min | repor o estado anterior da env (com deploy) |
+ | **E5** Deploy web | "Manual Build" do commit `M` (confirmar head antes e commit real depois) | E3 e E4b concluídas; nenhuma outra env alterada | deploy live com `M`; health `ready`; logs sem erro | build falhou → o anterior continua live; health 503 | 20 min | código anterior: `dep-dbetngivcj2c73e4reeg` (`00d3019a`), compatível com o schema de E3 (exceto avulsos já criados) |
+-| **E6** Grupo B + C (código novo rodando) | drenagem (B-16); 090 → **094 pela execução separada de B-1** → 095 → 096 → 097 → 100 | E5 live e saudável | postchecks PASS; CONFERIR 092–094 com integridade composta PASS; health `ready` (manifesto 094) | qualquer falha; health 503 | 5 min por migration; 30 min total | **ponto sem volta do código**: após 090/094, voltar código exige down antes (só sem dados) ou restore; pagamentos do intervalo pelo procedimento B-14 |
+-| **E7** Verificação | health, logs, autenticação negativa, leitura logada (§8.4); manutenção OFF | E6 PASS | matriz §8.4 PASS | regressão funcional | 30 min | correção para frente; down + código anterior só se nenhum dado novo; restore como último recurso |
++| **E5b** Checkpoint de barreira | religar manutenção (se desligada para o deploy), pausa dos consumidores internos (B-16) e drenagem conferida | E5 live e saudável | barreira ativa e drenagem comprovada | barreira não restabelecida | 10 min | parar no fim de E5 (código novo + schema do grupo A) |
++| **E6** Grupo B + C (código novo rodando) | 090 → **094 pela execução separada de B-1** → 095 → 096 → 097 → 100, com drenagem (B-16) antes de cada uma | E5b concluído | postchecks PASS; CONFERIR 092–094 com integridade composta PASS; health `ready` (manifesto 094) | qualquer falha; health 503 | 5 min por migration; 30 min total | **ponto sem volta do código**: após 090/094, voltar código exige down antes (só sem dados) ou restore; pagamentos do intervalo pelo procedimento B-14 |
++| **E7** Verificação | health, logs e autenticação negativa estrita; navegação autenticada de Felipe com escrita técnica de sessão (§8.4, autorização A7b); manutenção OFF | E6 PASS | matriz §8.4 PASS | regressão funcional | 30 min | correção para frente; down + código anterior só se nenhum dado novo; restore como último recurso |
+ | **E8a** Cron — deploy | conferir o modo vigente por nome; "Manual Build" do cron com head = `M` | E7 PASS | deploy live com `M` (build com os testes do cron) | build falhou | 15 min | redeploy do artefato `dep-dbbjbtgu01pc73e0a4h0` (`7ce0916f`) só com autorização; o cron não grava em production |
+ | **E8b** Cron — primeira execução diária | ler, sem disparar, o resultado da primeira execução agendada às 09:00 UTC seguinte (status e logs sanitizados) | E8a live | execução concluída; nenhum `ERRO_*` novo atribuível à candidata | `ERRO_*` novo, timeout | até 09:30 UTC do dia seguinte; responsável: Felipe (com o agente lendo logs) | voltar o artefato do cron (autorização) e investigar; não muda dados |
+ | **E9** Configuração (cada uma separada, futura) | `ORIGEM_CLIENTE_BORDA` após G1; pool após G2 | G1/G2 aprovados | env aplicada; deploy decorrente live | — | — | remover a env (deploy) |
+@@ -379,7 +389,7 @@
+ | --- | --- | --- | --- | --- |
+ | Após E3 | não mudou | downs possíveis enquanto vazios; preferível manter (compatíveis) | desnecessário | nenhum relevante |
+ | Após E5 (sem E6) | voltar para `00d3019a` (`dep-dbetngivcj2c73e4reeg`) | manter E3 | desnecessário | convites avulsos criados ficam inacessíveis; preços `PONTO` gravados não são lidos pelo código antigo (INFERÊNCIA) |
+-| Após E6 | **não** voltar o código sem antes desfazer 094/090 | down 100 → 094 → 090 → … só sem dados (094 recusa com salão gravado/festas simultâneas; 090 recusa com campanha) | PITR para antes de E6/E5 se necessário | tudo o que o web gravou após o ponto: festas, contratos, pagamentos/webhooks, convites, arrependimentos, comprovantes. Restore exige reconciliar Asaas pelo cron e comunicação a clientes |
++| Após E6 | **não** voltar o código sem antes desfazer 094/090 | down 100 → 094 → 090 → … só sem dados (094 recusa com salão gravado/festas simultâneas; 090 recusa com campanha) | PITR para antes de E6/E5 se necessário | tudo o que o web gravou após o ponto: festas, contratos, pagamentos/webhooks, convites, arrependimentos, comprovantes. Restore exige recuperar o estado de cobranças pelo **procedimento persistente B-14** (o cron só detecta a divergência; em production termina em ROLLBACK) e comunicação a clientes |
+ | Após E8a/E8b | cron: artefato `7ce0916f` | — | — | nenhum (simulação) |
+ 
+ **Reconciliação depois de qualquer recuperação (rodada 2):** o cron de production só **detecta** divergências; não corrige. Depois de um rollback de código, de um restore ou de uma janela com webhooks perdidos, a correção do estado local de cobranças exige o procedimento persistente B-14 (reentrega/reprocessamento idempotente com conferência no Asaas e critério de encerramento). Restore sem B-14 deixa pagamentos reais sem registro.
+@@ -424,18 +434,18 @@
+ | B-2 | Aplicador de production 099 + comum (plano, estado parcial, dono, `--backup`, códigos 0–3, JSON); precheck acrescenta convites com `versao_contrato_id` fora do contrato da festa | implementação + revisão |
+ | B-3 | Aplicador da 100 (staging e production) e integridade 094 composta reconhecendo exatamente `805cd427…`; rollback 100 coordenado com código | implementação + revisão |
+ | B-4 | Bloco autossuficiente de transferência dos aplicadores do grupo A conferidos por sha (ou decisão por deploy intermediário) | implementação + revisão |
+-| B-5 | Conferência somente leitura agregada de 089–097, 099 e 100 (098 excluída nominalmente) para production, mais a data mínima de `beneficio_fim` LEGADO (para o prazo de B-9), sem dados de negócio identificáveis | implementação + revisão |
++| B-5 | Conferência somente leitura agregada de 089–097, 099 e 100 (098 excluída nominalmente) para production, mais a menor `primeiraDataRegular` das concessões Fundador confirmadas e a contagem de janelas de aviso já perdidas (prazo de B-9), sem dados de negócio identificáveis | implementação + revisão |
+ | B-6 | `ci.yml` com `migration-090/091/096/097.test.cjs`, `bloco-shell-090/091/096/097.test.cjs` e os novos | implementação |
+ | B-7 | Se D-COM-1 pedir: corte técnico para não publicar as minutas com marcadores em production | decisão + implementação |
+ | B-8 | G1 de production (inventário + G1-A/G1-B) e G2 (pool) com medição | operação autorizada |
+-| B-9 | Agendamento revisado da renovação Fundador, com prazo: implantado antes do primeiro `beneficio_fim` de production (a lacuna já existe hoje em production) e obrigatório antes de ativar a campanha 090 | implementação + revisão |
++| B-9 | Agendamento revisado da renovação Fundador, executando diariamente; prazo: implantado e com primeira execução conferida antes de `menor primeiraDataRegular − 30 dias − 14 dias de margem` (data de B-5); tratamento explícito das janelas já perdidas; obrigatório antes de ativar a campanha 090 | implementação + revisão |
+ | B-10 | Corrigir comentários do inventário (`check-migrations.mjs`: 089–094 "nunca aplicada fora", 091 "NOT VALID") | documentação |
+ | B-11 | Confirmar reentrega de webhooks do Asaas sob 503/manutenção, risco de pausa da fila e se o health check do deploy atravessa o maintenance mode — **bloqueia a janela** | pesquisa |
+ | B-12 | Prova de restauração do dump P1 num destino isolado autorizado | operação autorizada |
+ | B-13 | Ressalva P3 da revisão delta 4 da #234: provas da 100 para hold/remarcação, cfg distinta e unidades | testes |
+ | B-14 | Procedimento persistente de recuperação de pagamentos (reentrega/reprocessamento de eventos do Asaas, idempotência, conferência no Asaas, critério de encerramento), com autorização operacional própria — **bloqueia a janela** | implementação + revisão |
+ | B-15 | Inventário somente leitura de documentos legados com DV inválido em `empresa_assinaturas` e prova em PG isolado do efeito do gatilho da 091 sobre o código antigo; tratamento operacional decidido sem alterar dados silenciosamente | implementação + operação autorizada |
+-| B-16 | Checkpoint de drenagem de escritores (transações e filas internas) antes de cada migration | implementação + revisão |
++| B-16 | Barreira de escritores: inventário de todos os consumidores internos/agendadores do web, mecanismo validado em staging que impede novos inícios durante o intervalo crítico, drenagem conferida antes de cada migration e checkpoint E5b — **bloqueia a janela** se não validado | implementação + revisão |
+ 
+ ---
+ 
+@@ -459,7 +469,7 @@
+ | Achado | Tratamento |
+ | --- | --- |
+ | P1-1 — B-1 não separava 092/093 de 094 (o núcleo aplica todas as ausentes) | §5 e B-1 exigem duas execuções e teste que prova que E3 não alcança a 094; E3/E6 ajustadas |
+-| P1-2 — cron indicado como recuperação não persiste (ROLLBACK em production) | B-14 novo, bloqueante; §9 pré-condições; §10 parágrafo de reconciliação; "conciliar pelo cron depois" removido |
++| P1-2 — cron indicado como recuperação não persiste (ROLLBACK em production) | B-14 novo, bloqueante; §9 pré-condições; §10 parágrafo de reconciliação; "conciliar pelo cron depois" removido da §9 (a menção na linha "Após E6" da §10 ficou e só foi corrigida na rodada 3) |
+ | P2-3 — campanha desligada não impede concessões LEGADO | §7.2 reescrita; §6 linha de `ASSINATURA_PLANOS_ATIVOS`; B-9 com prazo; D-COM-4 nova |
+ | P2-4 — fixação do pool ficava depois do deploy | etapa E4b antes de E5; D-CFG-2 e autorização A5b |
+ | P2-5 — login inválido classificado como somente leitura grava no banco | removido da §8.4; vira escrita com autorização própria, se desejado |
+@@ -468,3 +478,13 @@
+ | P3-8 — classificação dos commits sem PR | 9 commits sem PR enumerados; `f2badf52` (#216), `d40ef460` (#217), `af993353` (#215) |
+ | P3-9 — VERIFICADO sem rastreabilidade | §4.4 com origem por afirmação |
+ | Observações: B-12 fora de E0; autorizações de deploy de staging, G1/G2 e B-12; 098 nas expressões agregadas; benefício Fundador agora com commit; 32 × 33 marcadores | B-12 bloqueia E0; autorizações A0a/A0d/A-G1/A-G2 nas decisões; "089–097, 099 e 100 (098 excluída)"; §3.1 atualizada; §6.1 explica a diferença |
++
++**Rodada 2 — REPROVADO** (re-revisão, estado remoto conferido às 11:35Z sem mudanças; 19/19 hashes do pacote conferidos). Fechados: P1-1, P2-4, P2-6, P3-9; P3-8 corrigido (REST parcial por limite público). Achados e tratamento na rodada 3 (reconferidos no código pelo autor):
++
++| Achado | Tratamento |
++| --- | --- |
++| P2-1 — prazo de B-9 por `beneficio_fim` perde a janela de aviso (aviso só no dia `primeiraDataRegular − 30`) | §7.2, B-5, B-9 e D-COM-4: prazo pela menor `primeiraDataRegular − 30 − 14 dias`, execução diária conferida, tratamento das janelas já perdidas |
++| P2-2 — navegação autenticada da §8.4 grava `ultima_atividade_em` | §8.4 separada em leitura estrita × navegação autenticada com escrita técnica de sessão, autorização A7b |
++| P2-3 — B-16 só confere ausência momentânea | B-16 exige inventário e mecanismo validado que impeça novos inícios (inclusive consumidores internos); sem ele a janela fica bloqueada; checkpoint E5b entre E5 e E6 |
++| P2-4 — §10 ainda mandava reconciliar pelo cron | linha "Após E6" trocada por B-14; §14 corrigida |
++| P3-5 — benefício Fundador "sem commit" na §7.2 | §7.2 harmonizada com a §3.1 (`99428cf9`) |
+--- rodada2/docs/PLANO_PROMOCAO_PRODUCTION_20261025_DECISOES.md
++++ rodada3/docs/PLANO_PROMOCAO_PRODUCTION_20261025_DECISOES.md
+@@ -18,7 +18,7 @@
+ | D-OP-2 | Como rodar 092/099 antes do código | (a) bloco autossuficiente; (b) deploy intermediário; (c) desvio: código em manutenção e 092/099 logo depois | **(a)** | (c) contraria "099 antes do deploy" |
+ | D-OP-3 | Cron de production | (a) atualizar em E8 com o modo vigente; (b) manter `7ce0916f` | **(a)** | o antigo gera alarmes falsos e fica cego a 089/097 |
+ | D-COM-3 | Liberações comerciais (CPF, Fundador/campanha 090, créditos, comprovante por e-mail, vigia) | — | **fora desta promoção** | dependem de textos finais, B-9, catálogo aprovado, Asaas e V6 |
+-| D-COM-4 | Concessões Fundador LEGADO continuam enquanto `ASSINATURA_PLANOS_ATIVOS=true` (campanha desligada não as impede) e a renovação não está agendada (lacuna que já existe em production) | (a) assumir a continuidade LEGADO com B-9 implantado antes do primeiro `beneficio_fim` de production; (b) fechar novas concessões até B-9 | decisão de Felipe; (a) exige a data de B-5 | define o prazo de B-9 |
++| D-COM-4 | Concessões Fundador LEGADO continuam enquanto `ASSINATURA_PLANOS_ATIVOS=true` (campanha desligada não as impede) e a renovação não está agendada (lacuna que já existe em production); o aviso só sai no dia `primeiraDataRegular − 30` | (a) assumir a continuidade LEGADO com B-9 executando diariamente antes de `menor primeiraDataRegular − 30 − 14 dias` (data de B-5) e tratamento decidido das janelas já perdidas; (b) fechar novas concessões até B-9 | decisão de Felipe; (a) exige a data de B-5 | define o prazo de B-9 |
+ 
+ ## 2. Autorizações operacionais futuras (na ordem do runbook)
+ 
+@@ -40,6 +40,7 @@
+ | A5b | Web production (env) | — | E4b: conferir `DATABASE_POOL_MAX` por nome e, se ausente, definir o valor aprovado (10) | pode disparar deploy | repor a env (com deploy) |
+ | A6 | Web production | `M` | E5: "Manual Build" | indisponibilidade ≈ 10–20 min; código novo | deploy `dep-dbetngivcj2c73e4reeg` (`00d3019a`) enquanto E6 não ocorreu |
+ | A7 | Banco de production | 090, 094, 095, 096, 097, 100 | E6: aplicar grupo B + C | ponto sem volta do código | downs sem dados; restore |
++| A7b | Web production (sessão de Felipe) | `M` | E7: navegação autenticada sem mutações de negócio (login + GETs), com escritas técnicas de sessão (`ultima_atividade_em`, criação de sessão) | grava só estado de sessão | encerrar a sessão |
+ | A8 | Cron production | `M` | E8a: "Manual Build" do cron; E8b: leitura da primeira execução das 09:00 UTC | reconciliador novo; modo inalterado | artefato `dep-dbbjbtgu01pc73e0a4h0` (`7ce0916f`) |
+ | A9 | Web production (env) | — | E9: `ORIGEM_CLIENTE_BORDA` após G1; `DATABASE_POOL_MAX` após G2 | deploy decorrente | remover/repor a env |
+ 
+--- rodada2/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
++++ rodada3/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
+@@ -1,6 +1,6 @@
+-# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 2
++# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 3
+ 
+-Rodada 1: REPROVADO (9 achados). Esta rodada revisa o **delta** da rodada 2; o histórico e o tratamento de cada achado estão na §14 do plano.
++Rodada 1: REPROVADO (9 achados). Rodada 2: REPROVADO (4 P2 + 1 P3). Esta rodada revisa o **delta** da rodada 3 (`delta-rodada2-rodada3.diff`); o histórico está na §14 do plano.
+ 
+ Revisor: modelo/agente diferente do autor (Astra), **somente leitura**. Não corrigir em silêncio; devolver parecer com APROVADO / APROVADO COM RESSALVAS / REPROVADO e achados P1/P2/P3.
+ 

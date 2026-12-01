@@ -1,0 +1,57 @@
+5b8b8e6048b35a545addd939d61945c4ac921404
+.github/workflows/ci.yml
+app/api/admin/contratos/painel/route.ts
+components/admin/ContratoAdmin.tsx
+components/admin/ListaContratos.tsx
+components/admin/cancelar-contrato-festa.test.ts
+components/admin/contrato-tela-interacao.test.ts
+components/admin/lista-contratos-tela.test.ts
+components/convites/ConviteEditor.tsx
+lib/contratos/services/leituras-tela.test.ts
+lib/contratos/services/leituras-tela.ts
+lib/contratos/services/lista-contratos.postgres.test.ts
+lib/contratos/services/lista-contratos.test.ts
+lib/contratos/services/lista-contratos.ts
+scripts/production/check-migrations.mjs
+scripts/production/production.test.mjs
+scripts/regressao-v1-selecao.cjs
+
+Auto-merging .github/workflows/ci.yml
+CONFLICT (content): Merge conflict in .github/workflows/ci.yml
+Auto-merging app/api/admin/contratos/painel/route.ts
+CONFLICT (content): Merge conflict in app/api/admin/contratos/painel/route.ts
+Auto-merging components/admin/AdminShell.tsx
+Auto-merging components/admin/ContratoAdmin.tsx
+CONFLICT (content): Merge conflict in components/admin/ContratoAdmin.tsx
+Auto-merging components/admin/ListaContratos.tsx
+CONFLICT (add/add): Merge conflict in components/admin/ListaContratos.tsx
+Auto-merging components/admin/PerfilEmpresa.tsx
+Auto-merging components/admin/cancelar-contrato-festa.test.ts
+CONFLICT (content): Merge conflict in components/admin/cancelar-contrato-festa.test.ts
+Auto-merging components/admin/contrato-tela-interacao.test.ts
+CONFLICT (add/add): Merge conflict in components/admin/contrato-tela-interacao.test.ts
+Auto-merging components/admin/contratos-ux.module.css
+Auto-merging components/admin/lista-contratos-tela.test.ts
+CONFLICT (add/add): Merge conflict in components/admin/lista-contratos-tela.test.ts
+Auto-merging components/convites/ConviteEditor.tsx
+CONFLICT (content): Merge conflict in components/convites/ConviteEditor.tsx
+Auto-merging lib/admin/navegacao.test.ts
+Auto-merging lib/admin/navegacao.ts
+Auto-merging lib/contratos/services/leituras-tela.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/leituras-tela.test.ts
+Auto-merging lib/contratos/services/leituras-tela.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/leituras-tela.ts
+Auto-merging lib/contratos/services/lista-contratos.postgres.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.postgres.test.ts
+Auto-merging lib/contratos/services/lista-contratos.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.test.ts
+Auto-merging lib/contratos/services/lista-contratos.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.ts
+Auto-merging lib/contratos/services/revisao-pos-assinatura.test.ts
+Auto-merging lib/convites/service.ts
+Auto-merging scripts/production/check-migrations.mjs
+CONFLICT (content): Merge conflict in scripts/production/check-migrations.mjs
+Auto-merging scripts/production/production.test.mjs
+CONFLICT (content): Merge conflict in scripts/production/production.test.mjs
+Auto-merging scripts/regressao-v1-selecao.cjs
+CONFLICT (content): Merge conflict in scripts/regressao-v1-selecao.cjs

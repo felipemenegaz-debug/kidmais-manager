@@ -1,0 +1,226 @@
+--- a/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
++++ b/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
+@@ -19,7 +19,7 @@
+ 
+ > **Rodada 23 (01/11/2026, só documental): base live de production = `5bdd5ac4` (#290, `dep-dbj64imtlv9c73cb98jg`, live 31/10 21:59:28Z).** VERIFICADO (Render MCP, leitura, 01/11): web production live com `5bdd5ac4`; antes `733e39ad` (#288, `dep-dbj2l8nlk1mc7383lh8g`) e `21f86be8` (#285, `dep-dbitet0473hc73ajfuk0`); `4ef9adb6` (`dep-dbi6k87lk1mc73feclu0`) desativado às 12:07Z de 31/10; cron production segue em `7ce0916f` (`dep-dbbjbtgu01pc73e0a4h0`). Onde o plano diz "código de production anterior", "artefato live" ou "primeira linha de recuperação", vale `5bdd5ac4` (§2.8). O B-14 **não aceita** essa base hoje: **B-23b** (§12) bloqueia o E0.
+ 
+-> **Rodada 25 (05/11/2026, só documental): ramo G-VAZIO.** Felipe aprovou D-VZ-1 e D-VZ-2: production com domínio de cobrança vazio promove sem o B-14, com barreira comercial contínua até a recuperação de pagamentos estar pronta (D-COBRANCA-LIVE). Contrato na §9.2; base e composição vigentes na §2.9; estado do backlog na §11.2. Conferidor e trava **ainda não existem**. Promoção **NO-GO**; D-B23g-0 continua. **Rodada 26 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 25 (3 P2 + 1 P3), reescrevendo a §9.2. **Rodada 27 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 26 (2 P2 + 2 P3): saídas do ENC e estados classificados. **Rodada 28 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 27 (4 P2): ponto S em duas dimensões, controles com dado preservado, cancelamento externo e cadastro.
++> **Rodada 25 (05/11/2026, só documental): ramo G-VAZIO.** Felipe aprovou D-VZ-1 e D-VZ-2: production com domínio de cobrança vazio promove sem o B-14, com barreira comercial contínua até a recuperação de pagamentos estar pronta (D-COBRANCA-LIVE). Contrato na §9.2; base e composição vigentes na §2.9; estado do backlog na §11.2. Conferidor e trava **ainda não existem**. Promoção **NO-GO**; D-B23g-0 continua. **Rodada 26 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 25 (3 P2 + 1 P3), reescrevendo a §9.2. **Rodada 27 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 26 (2 P2 + 2 P3): saídas do ENC e estados classificados. **Rodada 28 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 27 (4 P2): ponto S em duas dimensões, controles com dado preservado, cancelamento externo e cadastro. **Rodada 29 (05/11/2026, só documental):** trata o parecer REPROVADO da rodada 28 (2 P2 + 2 P3): função única de conformidade e pontos de entrada guardados.
+ 
+ ---
+ 
+@@ -501,9 +501,9 @@
+ 
+ Artefatos de comando (para revisão, sem execução): os blocos já existentes `scripts/bloco-shell-089/090/091/095/096/097.cjs` (modo production) e o comando P1 `docs/evidencias/backup-production-comando-codex-20261011.txt` servem de modelo; os de 092–094/100 e as conferências de E1 dependem do backlog (o da 099 já foi usado em production em 31/10; rodada 22). Não há comando pronto para colar nesta entrega, de propósito.
+ 
+-### 9.2 Ramo G-VAZIO: promoção com o domínio de cobrança vazio (rodadas 25 a 28)
++### 9.2 Ramo G-VAZIO: promoção com o domínio de cobrança vazio (rodadas 25 a 29)
+ 
+-**Natureza.** Este texto muda o contrato do plano; não executa nada. D-VZ-1 e D-VZ-2 foram aprovadas por Felipe em 05/11/2026 sobre a direção que o Astra aprovou com ressalvas (`ambientes-locais/revisao-dominio-vazio-r1-astra/RELATORIO.md`). O conferidor, a trava e os ensaios desta seção **não existem**. Nenhum G-VAZIO PASS foi emitido; as contagens de 05/11 são contexto, não gate. Promoção **NO-GO**. D-B23g-0 continua valendo até decisão própria de Felipe (D-VZ-4). A rodada 26 trata os achados de `ambientes-locais/revisao-plano-r25-astra/RELATORIO.md`; a rodada 27, os de `ambientes-locais/revisao-plano-r26-astra/RELATORIO.md`; a rodada 28, os de `ambientes-locais/revisao-plano-r27-astra/RELATORIO.md`.
++**Natureza.** Este texto muda o contrato do plano; não executa nada. D-VZ-1 e D-VZ-2 foram aprovadas por Felipe em 05/11/2026 sobre a direção que o Astra aprovou com ressalvas (`ambientes-locais/revisao-dominio-vazio-r1-astra/RELATORIO.md`). O conferidor, a trava e os ensaios desta seção **não existem**. Nenhum G-VAZIO PASS foi emitido; as contagens de 05/11 são contexto, não gate. Promoção **NO-GO**. D-B23g-0 continua valendo até decisão própria de Felipe (D-VZ-4). A rodada 26 trata os achados de `ambientes-locais/revisao-plano-r25-astra/RELATORIO.md`; a rodada 27, os de `ambientes-locais/revisao-plano-r26-astra/RELATORIO.md`; a rodada 28, os de `ambientes-locais/revisao-plano-r27-astra/RELATORIO.md`; a rodada 29, os de `ambientes-locais/revisao-plano-r28-astra/RELATORIO.md`.
+ 
+ #### 9.2.1 Os dois ramos
+ 
+@@ -544,7 +544,7 @@
+ | Exceções comerciais | `empresa_excecoes_comerciais` (067) | CLASSIFICADA, **só em estado terminal** | Terminal: `revogada_em` preenchida, `valida_ate` vencida na leitura ou `tipo = EXTENSAO_TESTE`. Exceção vigente de outro tipo = FALHA, porque `revogar-excecao` a altera sem exigir assinatura, e sem L2 em `bb65640a` ou em rollback. Antes do corte do P1 ela pode chegar a terminal por vencimento ou por revogação que Felipe decida e registre; depois do corte, não. Mesma prova por contagem, hash e classificação |
+ | Continuidades | `empresa_documento_continuidades` (091) | CLASSIFICADA, **só `CONCLUIDA`** | `PENDENTE_PROVEDOR` = FALHA, porque `concluir-continuidade` a altera sem consultar assinatura nem provedor. `CONCLUIDA` é terminal: o gatilho da 091 recusa outra transição. Mesma prova por contagem, hash e classificação |
+ | Histórico de cadastro | `cadastros_empresas` (069) | CLASSIFICADA | **Registro de criação concluída, não fila.** É inserido na mesma transação do teste (`publico.ts:347,352`) e não aceita UPDATE. Com o núcleo vazio, qualquer linha é inconsistência: FALHA até Felipe explicar no P1. Aumento = FALHA |
+-| Cadastro em andamento | `cadastros_publicos` (069), por `situacao` | CLASSIFICADA; **do P3 em diante, sem `PENDENTE` não expirado** | A rota de confirmação não passa pela L1: um `PENDENTE` válido ainda pode virar `CONFIRMADO` ou `SUBSTITUIDO`, e classificar não impede o uso do link. Por isso, medido no P1 e, no P3, `PENDENTE` não expirado = FALHA. O caminho é o vencimento natural (24 h, `VALIDADE_CADASTRO_HORAS`), sem apagar evidência: a preparação da E1 deixa essa margem. Do P3 em diante, a contagem por situação não muda; qualquer mudança = FALHA, porque `SUBSTITUIDO` na confirmação não gera auditoria. `CONFIRMADO` antigo só é registrado: não cria assinatura, e a criação da empresa passa pela guarda de `publico.ts:272` |
++| Cadastro em andamento | `cadastros_publicos` (069), por `situacao` | CLASSIFICADA; **do P3 em diante, sem `PENDENTE` não expirado** | A rota de confirmação não passa pela L1: um `PENDENTE` válido ainda pode virar `CONFIRMADO` ou `SUBSTITUIDO`, e classificar não impede o uso do link. Por isso, medido no P1 e, no P3, `PENDENTE` não expirado = FALHA. O caminho é o vencimento natural (24 h, `VALIDADE_CADASTRO_HORAS`), sem apagar evidência. A margem vem antes do corte do P1 e fora da janela, contada da expiração efetiva do último pedido admitido, com o trabalho em curso já terminado; confirmação depois do corte reprova pela auditoria. Do P3 em diante, a contagem por situação não muda; qualquer mudança = FALHA, porque `SUBSTITUIDO` na confirmação não gera auditoria. `CONFIRMADO` antigo só é registrado: não cria assinatura, e a criação da empresa passa pela guarda de `publico.ts:272` |
+ | Auditoria | desde o corte do P1, com o mesmo corte: contagem por ação e contagem das linhas com `origem = COBRANCA` | nenhuma ação das listas | Relatório em três classes, todas param e vão a R1: **efeito aceito:** `ASSINATURA_*`, `COBRANCA_*`, `CREDITOS_*`, `COMERCIAL_*`, `RENOVACAO_*`, `AVISO_ASSINATURA_*`, `ARREPENDIMENTO_REGISTRADO`, `ENCERRADA`, `EMPRESA_CADASTRADA_PUBLICO`, `CADASTRO_CONFIRMADO`; **efeito incerto:** `*_SEM_CONFIRMACAO`; **tentativa recusada:** `COBRANCA_WEBHOOK_RECUSADO`, `ASSINATURA_SINCRONIZACAO_RECUSADA`. As duas últimas classes têm precedência sobre os padrões amplos. Tentativa recusada nunca é reportada como escrita aceita, e efeito aceito significa ocorrência no domínio auditado, não pagamento. Ação com `origem = COBRANCA` fora das listas = FALHA até ser classificada e a matriz revista. Nunca exigir `auditoria = 0`: login e VSC escrevem nela. Ausência de auditoria não prova nada sozinha |
+ | Excluídos, lista fechada | `contratos`, `contrato_*`, `modelos_contrato_empresa`, `pagamento_*` (financeiro das festas, inclusive `contrato_assinaturas` e `pagamento_credito_reservas`, que não são assinatura do SaaS); `marketing_campanhas`; `mcp_oauth_pedidos`; `plataforma_empresas_cadastro`, `empresa_representacoes`, `aceites_documentos_legais` (cadastro e aceite: não cobram sem os iniciadores da §9.2.4) | — | Fora do predicado, cobertos pelo backup e pela recuperação gerais |
+ 
+@@ -589,17 +589,17 @@
+ 
+ **Detector não é barreira.** Nenhum ponto impede uma escrita; todos só a descobrem depois. O P9 semanal dá uma latência programada de observação, se a coleta ocorrer e o efeito ainda for observável; não garante descobrir todo efeito transitório em sete dias, porque reset de contadores e retenção de logs e do provedor podem deixar o resultado inconclusivo.
+ 
+-**Depois do S.** P7, P8, P9, R1 e R3 usam a função de comparação da §9.2.5, conforme a base que o S fixou.
++**Depois do S.** P7, P8, P9, R1 e R3 usam a função de conformidade da §9.2.5, a mesma do S, na base que ele fixou.
+ 
+ #### 9.2.4 Controles da barreira comercial
+ 
+ **Dono:** Felipe. **Início:** registro antes do P1, com hora, responsável e provas. **Fim:** só com a D-COBRANCA-LIVE fechada; não termina com a promoção, com a retomada dos consumidores nem com a reabertura técnica. Fora do esperado = perda de contenção (§9.2.5, resposta imediata).
+ 
+-Cada caminho pertence a **uma** classe. A garantia de uma classe não se estende às outras.
++Em cada estado, cada caminho pertence a **uma** classe: a classe descreve a garantia naquele estado. A garantia de uma classe não se estende às outras.
+ 
+ **L1, configuração** (web e cada cron, por rótulo, sem valor). `CADASTRO_PUBLICO_ATIVO`, `ASSINATURA_PLANOS_ATIVOS`, `ASSINATURA_CAMPANHA_FUNDADOR_ATIVA`, `CREDITOS_CATALOGO_ATIVO`, `CREDITOS_COMPRA_ATIVA`, `CREDITOS_FRANQUIA_PLANO_ATIVO`, `CREDITOS_CONVITES_CONSUMO_ATIVO`, `CREDITOS_WALLE_CONSUMO_ATIVO`, `ASSINATURA_CONTINUIDADE_ATIVA` desligadas; `ASAAS_API_KEY` e `ASAAS_WEBHOOK_TOKEN` ausentes. Lido em 05/11 só no web e só para cadastro (INATIVO) e chave (AUSENTE); o resto é DESCONHECIDO.
+ 
+-**L2, trava em código** (B-25, a implementar). **Nesta entrega ela é permanentemente fechada em production.** Não há variável, constante ou manifesto que a abra: a abertura é entrega futura própria, dentro da D-COBRANCA-LIVE. A recusa vem antes de qualquer efeito, dentro da transação do iniciador. Fica fechada se **qualquer** sinal indicar production: `current_database()` = `kidmais_production`, `RENDER_SERVICE_ID` = `srv-dak77m2d0e5s73b8rkkg`, `KIDMAIS_DEPLOY_ENV` = `production`, ou ambiente não reconhecido. Só abre com staging declarado **e** banco e serviço que não sejam de production, ou em execução local. Sinais contraditórios = fechada. L2 protege **só** as entradas da classe C1, e **só a partir de `M`**.
++**L2, trava em código** (B-25, a implementar). **Nesta entrega ela é permanentemente fechada em production.** Não há variável, constante ou manifesto que a abra: a abertura é entrega futura própria, dentro da D-COBRANCA-LIVE. A recusa vem antes de qualquer efeito, dentro da transação do iniciador. Fica fechada se **qualquer** sinal indicar production: `current_database()` = `kidmais_production`, `RENDER_SERVICE_ID` = `srv-dak77m2d0e5s73b8rkkg`, `KIDMAIS_DEPLOY_ENV` = `production`, ou ambiente não reconhecido. Só abre com staging declarado **e** banco e serviço que não sejam de production, ou em execução local. Sinais contraditórios = fechada. L2 protege as entradas da classe C1 e os pontos de entrada guardados da §9.2.5, e **só a partir de `M`**. Com domínio vazio, ela é defesa adicional sobre as entradas C3; com LDT, é o controle delas. A recusa em production é incondicional: não consulta a LDT.
+ 
+ **Classe C1: guarda no aplicativo.** Recusa demonstrada em ensaio.
+ 
+@@ -620,7 +620,7 @@
+ | Caminho | Controle | Aquisição e prova | Continuidade |
+ | --- | --- | --- | --- |
+ | SQL direto e scripts (`assinatura-*`, ensaios, `creditos-manutencao`, `creditos-corte-legado`) pelo Shell ou com credencial de banco | Operações de negócio proibidas em production; só as ações autorizadas do runbook (aplicadores, conferidores, RC). Shell e credencial só com Felipe | Antes do P1: declaração de quem tem acesso ao workspace do Render e à credencial do banco, e `ipAllowList` do banco, se aplicável | Repetida em R3 e em cada P9. Vale igual em `bb65640a`, em rollback e depois do P8 |
+-| Painel do provedor e outro integrador | Proibido criar assinatura, cobrança ou checkout. Sem chave entregue a serviço | Declaração do provedor por ponto (§9.2.2) | Idem |
++| Painel do provedor e outro integrador | Proibido criar assinatura, cobrança ou checkout; cancelamento só por RC-E (§9.2.5). Sem chave entregue a serviço | Declaração do provedor por ponto (§9.2.2) | Idem |
+ | Env e serviço no Render (ligar flag, pôr chave, criar cron de renovação, manutenção de créditos ou vigia) | Só Felipe; nada disso enquanto a dívida estiver aberta. Agentes sem operação em production | Lista de serviços e rótulos de L1 antes do P1 | R3, R1, P9. Deploy na janela: D-OP-5 e B-22 |
+ | Crons existentes, avisos `crn-dbkt25m7bikc73fqhlh0` e reconciliação `crn-dbbjbt0u01pc73e0a3m0` | D-VZ-6 | Suspensão **e** prova de que a execução ativa terminou: suspender a agenda não prova drenagem | R1 e P9 |
+ 
+@@ -655,7 +655,7 @@
+ 
+ **E5 sem manutenção.** Proibido neste ramo, salvo se o B-11b provar que é necessário **e** a L2 estiver provada no artefato `M` **e** a L1 for lida antes de abrir.
+ 
+-**Demonstrações exigidas.** Na E0, em staging ou PG descartável: L2 nas entradas C1 com ambiente de production simulado e sinais contraditórios; pré-condições C3, inclusive `revogar-excecao` em linha terminal e `confirmarCadastro` com pedido expirado, nas duas árvores; L2 nas entradas da C3 com LDT, com a linha presente; contingência da §9.2.5. Na preparação da E1, em production: aquisição de C2 e leitura de L1. **Faltando alguma, este ramo não serve.**
++**Demonstrações exigidas.** Na E0, em staging ou PG descartável: L2 nas entradas C1 com ambiente de production simulado e sinais contraditórios; pré-condições C3, inclusive `revogar-excecao` em linha terminal e `confirmarCadastro` com pedido expirado, nas duas árvores; L2 nos pontos de entrada guardados, com a linha presente; contingência da §9.2.5. Na preparação da E1, em production: aquisição de C2 e leitura de L1. **Faltando alguma, este ramo não serve.**
+ 
+ #### 9.2.5 Falhas, recuperação contida e saída do ENC
+ 
+@@ -698,43 +698,62 @@
+ 
+ Sem autorização nomeada, ou se o painel não permitir cumprir estes passos, o estado fica contido até uma entrega própria de recuperação externa.
+ 
+-**Ponto S: duas dimensões, avaliadas nesta ordem.** Aceitar risco histórico não dispensa a segurança atual, e a releitura atual não apaga o histórico.
++**Ponto S: estado atual e histórico, nesta ordem.** Aceitar risco histórico não dispensa a segurança atual, e a releitura atual não apaga o histórico.
+ 
+-1. **Estado atual:**
+-   - `A-FALHA`: ilegível, inconclusivo, divergente da LDT, barreira não restabelecida, ou LDT sem os controles abaixo. Exceção vigente ou continuidade pendente também caem aqui: a LDT não relaxa os estados terminais da §9.2.2.
+-   - `A-VAZIO`: predicado da matriz PASS e barreira restabelecida.
+-   - `A-LDT`: matriz PASS fora dos objetos da LDT, esses objetos exatamente conformes a uma LDT válida, e barreira restabelecida.
+-2. **Histórico:** `H-COBERTO` exige contenção contínua registrada desde o último ponto conforme e, se houve F-C ou perda de barreira, o critério de cobertura abaixo. Faltando, `H-NAO`.
++**Base, exclusiva.** Havendo LDT vigente registrada, a base é LDT; sem ela, é VAZIO. Com LDT vigente não existe `A-VAZIO`, sejam quais forem as linhas. A LDT só se registra se houver linha fora do vazio ou ocorrência de auditoria proibida a tratar.
++
++**Função de conformidade atual.** É uma só, para S, P7, P8, P9, R1 e R3. Em ordem:
++
++1. **Comum às duas bases:** estrutura no prefixo efetivo, papel e RLS, barreira restabelecida, estados terminais de exceções e continuidades, regras de `cadastros_publicos`, nenhum objeto não admitido com linha. Falhou: `A-FALHA`.
++2. **Domínio:** para objeto nominalmente na LDT, "exatamente as linhas da LDT" **substitui** a exigência da matriz, só para ele. Os demais seguem a matriz.
++3. **Auditoria:** ocorrência proibida desde o corte do P1 reprova, exceto as identificadas uma a uma na LDT. Não há novo corte.
++4. **Resultado:** base VAZIO, `A-VAZIO`. Base LDT com LDT válida, `A-LDT`. Qualquer outro caso, `A-FALHA`.
++
++**Histórico.** `H-COBERTO` exige ponto inicial conforme identificado, contenção contínua registrada desde ele e, se houve F-C ou perda de barreira, o critério de cobertura abaixo. Faltando, `H-NAO`.
+ 
+ | Estado atual | Histórico | Resultado |
+ | --- | --- | --- |
+ | `A-FALHA` | qualquer | `S-FALHA`. **Nenhuma decisão reabre** |
+ | `A-VAZIO` | `H-COBERTO` | `S-PASS` |
+ | `A-LDT` | `H-COBERTO` | `S-REG` |
+-| `A-VAZIO` ou `A-LDT` | `H-NAO` | `S-HIST`, com base VAZIO ou LDT, e o marcador **perda não descartada** |
++| `A-VAZIO` ou `A-LDT` | `H-NAO` | `S-HIST`, com a base e o marcador **perda não descartada** |
+ 
+ Cada leitura tem um único resultado. O marcador não sai por releitura: só se resolve dentro da D-COBRANCA-LIVE.
+ 
+-**Função de comparação depois do S.** Vale igual para P7, P8, P9, R1 e R3. Base VAZIO: a matriz. Base LDT: a matriz, mais "sem mudança sobre a LDT" nos objetos dela, com novo corte da auditoria. Não conforme = F-B. O marcador aparece em todo relatório e não muda o resultado da comparação. R3 conforme vale só para mudança ordinária, nunca para promoção. Mudança de código com base LDT exige reavaliar a C3 com LDT antes: rollback para código sem a guarda volta a `A-FALHA`.
++**Depois do S.** Não conforme = F-B. O marcador aparece em todo relatório e não muda o resultado. R3 conforme vale só para mudança ordinária, nunca para promoção. Mudança de código com base LDT exige provar antes a guarda no código novo: rollback para código sem ela volta a `A-FALHA`.
+ 
+-**LDT, linha de base do dado tratado.** Inventário por objeto, depois de preservar o dado: contagem, situação e hash de colunas estáveis, sem dado pessoal, mais as entradas da C3 com LDT que cada objeto reabre e o controle demonstrado de cada uma. É válida só com TD concluído e controles demonstrados. Mudança prevista no TD e autorizada gera nova LDT, vinculada a esse delta, sem substituir as anteriores. Qualquer outra mudança = F-B.
++**LDT, linha de base do dado tratado.** Fixada antes do S, depois de preservar o dado e a evidência. Por objeto: contagem, situação e hash de colunas estáveis, sem dado pessoal. Por auditoria: cada ocorrência tratada, com identificador da linha, ação e hora, ligada ao TD. Esse conjunto não vale como cobertura histórica. É válida só com TD concluído e guarda demonstrada. Mudança prevista no TD e autorizada gera nova LDT, vinculada a esse delta, sem substituir as anteriores. Qualquer outra mudança = F-B.
+ 
+-**C3 com LDT.** Preservar linha torna presente a pré-condição que sustentava a C3, e mudar a régua do detector não recoloca a barreira. Para cada objeto preservado:
++**C3 com LDT.** Preservar linha torna presente a pré-condição que sustentava a C3, e mudar a régua do detector não recoloca a barreira. O controle é a guarda em pontos de entrada, não entrada por entrada.
+ 
+-| Objeto na LDT | Entradas que voltam a operar | A partir de `M` | Em `bb65640a` ou rollback |
+-| --- | --- | --- | --- |
+-| `empresa_assinaturas` | Estender teste, conceder exceção, arrependimento (Gestão e painel; não exige provedor), encerramento e devolução | L2 nessas entradas (B-25) | Sem guarda: contido até entrega própria que a traga, por RC. Só para as entradas de painel, Felipe pode aprovar por escrito um controle de acesso, com alcance declarado. **Não vale para a Gestão**, que o cliente usa |
+-| `ia_credito_pedidos` | Devolução de crédito e operações sobre pedido | L2 nessas entradas (B-25) | Não existem nessa árvore |
+-| `cobranca_eventos` | Processamento e reprocessamento | Webhook em C1; sincronização por L1; scripts em C2 | Igual, sem L2 |
++**Admitidos na LDT nesta entrega:** `empresa_assinaturas`, `cobranca_eventos`, `assinatura_fundadores`, `assinatura_contratacoes`, `assinatura_renovacoes`, `assinatura_avisos`, `assinatura_encerramentos`, `assinatura_comprovantes`, `assinatura_arrependimentos`.
++
++**Não admitidos:** `assinatura_campanhas` e todas as tabelas `ia_credito_*`. Linha neles = `A-FALHA`, contido até entrega própria: carteira nova muda o motor de consumo de Convites, e o ledger tem escritores demais para este desenho.
++
++**Pontos de entrada guardados.** Com L2, a recusa alcança **toda operação mutadora** de cada um:
+ 
+-Objeto novo na LDT que reabra outra entrada, sem controle nesta tabela = `A-FALHA`. O controle é demonstrado com a linha presente, em staging ou PG descartável, no artefato efetivo. Se a guarda bloquear o arrependimento pela ferramenta, o TD registra o canal de atendimento que o substitui, por decisão de Felipe.
++| Ponto de entrada | Alcance, em `753e065d` |
++| --- | --- |
++| `operarComercial` (`/api/desenvolvedor/empresas/[id]`) | Todas as operações: teste, exceções, continuidades, `arrependimento-registrar`, `-comunicar`, `-concluir`, `recuperar-vinculo` |
++| `operarCreditos` (`/api/desenvolvedor/creditos`) | Todas, inclusive `concluir_devolucao`, `concluir_cobranca_extra` e `resolver_bloqueio` |
++| `sincronizarCobrancaEmpresa` e `liberarIntencaoCobranca` (`/api/desenvolvedor/empresas/[id]/cobranca`) | As duas |
++| `/api/admin/assinatura/` `arrependimento`, `cancelamento`, `checkout`, `devolucao` | Métodos mutadores |
++| `/api/admin/creditos`, `/api/admin/creditos/devolucao` | Métodos mutadores |
++| Webhook e cadastro | Já em C1 |
++
++**Escritores fora desses pontos.** Crons e scripts de renovação, avisos e reconciliação ficam em C2. O que corre dentro do webhook fica atrás dele. Pós-commit (`comPosCommit`, `enviarCopiaComprovante`, entrega de renovação) tem o término provado pelo B-16 antes do S; a LDT é fixada só depois. Escritor de objeto admitido sem ponto guardado nem C2, no inventário da candidata, tira o objeto da lista de admitidos.
++
++**Código sem a guarda, inclusive `bb65640a` e rollback.** Base LDT = `A-FALHA`. Contido até um artefato com a guarda chegar por RC, com identidade e ensaio próprios; a prova de `M` não se herda. A promoção continua cancelada ou encerrada.
++
++A guarda é demonstrada com a linha presente, em staging ou PG descartável, no artefato efetivo. Enquanto a guarda bloquear o arrependimento pela ferramenta, o TD registra o canal de atendimento fora dela, por decisão de Felipe; esse canal não chama `arrependimento-registrar`.
+ 
+ **TD, tratamento do dado.** Todos:
+ 
+ 1. Decisão escrita de Felipe, por linha: preservar ou corrigir para frente. Nunca apagar para voltar ao vazio.
+ 2. Nenhum efeito futuro sem dono: provedor listado (§9.2.2) sem assinatura, cobrança ou checkout capaz de cobrar, ou cancelados por RC-E; fila de webhooks conferida; crons gravadores suspensos.
+ 3. Compatibilidade: o código efetivo opera com as linhas encontradas, e a VSC inclui a empresa afetada.
+-4. C3 com LDT atendida para cada objeto preservado.
++4. Só objetos admitidos, com a guarda demonstrada no código efetivo.
++5. Pós-commit do incidente com término provado.
+ 
+ **Barreira restabelecida.** L1 no alvo fechado, lida por rótulo; C2 reafirmado; crons suspensos; artefato em execução identificado; L2 provada, se o código for `M`; declaração do provedor.
+ 
+@@ -744,8 +763,9 @@
+ 
+ | Estado efetivo | Condição da reabertura técnica | S exigido | Fechamento do incidente | Promoção |
+ | --- | --- | --- | --- | --- |
++| **Sucesso:** E6 e E7 concluídos no prefixo final (091 pode estar adiada por D-OP-4), domínio vazio | §9.1 passo 3 "seguro", VSC | `S-PASS` no prefixo final | `E-V` | Concluída; dívida comercial aberta |
+ | Cancelada antes de escrever, domínio vazio | Identidade conferida, VSC do código anterior | `S-PASS` no prefixo inicial | `E-V` | Cancelada |
+-| Parada depois do E3, E5 ou prefixo do E6 compatível, domínio vazio | §9.1 passo 3 "seguro", VSC | `S-PASS` no prefixo efetivo | `E-V` | Nova janela por decisão |
++| Parada ou cancelada depois do E3, E5 ou prefixo parcial do E6 compatível, domínio vazio | §9.1 passo 3 "seguro", VSC | `S-PASS` no prefixo efetivo | `E-V` | Nova janela por decisão |
+ | Prefixo incompatível ou migration parcial | RC até um estado compatível; depois a linha aplicável | Conforme a linha | Conforme a linha | Conforme a linha |
+ | Depois de down ou restore, domínio vazio | VSC | `S-PASS` | `E-V` | Nova janela por decisão |
+ | Dado encontrado antes de escrever (F-A) | Barreira restabelecida (RC, só se houver ação), TD, LDT, VSC do código anterior | `S-REG` | `E-D` | Cancelada; D-COBRANCA-LIVE é pré-requisito |
+@@ -759,7 +779,7 @@
+ - `E-D`: `S-REG`, P7 e P8 conformes, TD concluído.
+ - `E-P`: `S-HIST`, P7 e P8 conformes à base dele, mais a decisão de Felipe. Fecha o incidente por decisão, sem afirmar ausência de perda; P7 e P8 não provam o intervalo, e o marcador passa à D-COBRANCA-LIVE.
+ 
+-Em `E-D` e `E-P`, o P9 segue a função de comparação até a dívida fechar. Nova janela só depois da D-COBRANCA-LIVE. P7 ou P8 não conforme depois da reabertura = F-B, com recontenção.
++Em `E-D` e `E-P`, o P9 segue a função de conformidade até a dívida fechar. Nova janela só depois da D-COBRANCA-LIVE. P7 ou P8 não conforme depois da reabertura = F-B, com recontenção.
+ 
+ **Critério de cobertura do F-C.** Intervalo = da última leitura legível com PASS até a nova leitura. "Sem perda de cobrança" só com **todos**:
+ 
+@@ -788,7 +808,7 @@
+ 6. Decisão sobre os caminhos C2 no novo estado (quem acessa, e como se detecta).
+ 7. Autorização própria de Felipe para cada ativação. R3 PASS imediatamente antes.
+ 
+-**Recusa demonstrada vale para C1.** C2 é controle operacional, com o limite declarado; a dívida não promete impossibilidade técnica de ativação manual.
++**Recusa demonstrada vale para as entradas da L2.** C2 é controle operacional, com o limite declarado; a dívida não promete impossibilidade técnica de ativação manual.
+ 
+ **Consumidores que apontam para esta dívida:** §9/E8c, §9/E10, §9.1, §10, §11, §12, decisões A-VZ e, no B-27, `docs/CADASTRO_PUBLICO_E6_20261007.md`, `docs/PILOTO_GRATUITO_20261022.md`, `docs/LANCAMENTO_VENDA_20261011.md`, `docs/COBRANCA_ASAAS_SANDBOX_20261007.md`, `docs/PACOTES_CREDITOS_IA_20261022.md`, `docs/CRON_ASSINATURA_PRODUCAO_20261020.md`, `docs/AVISOS_ASSINATURA_EMAIL_20261020.md` e `docs/PLANO_RENOVACAO_AGENDADA_B9_20261025.md`. O vault é índice. O aceite da promoção técnica lista esta dívida como aberta, com os bloqueios persistentes.
+ 
+@@ -932,8 +952,8 @@
+ | B-22 | Trava mecânica de deploy durante a janela (staging nos ensaios e production na promoção). **Critério de aceite** (rodada 18, R17-F5), em que conferir o SHA entre colagens só detecta a mudança e não a impede:<br>• **mecanismo** escolhido (D-OP-5);<br>• **abrangência:** web e crons do ambiente, deploy manual, redeploy, Resume, rollback, mudança de env que dispara deploy, merge na branch;<br>• **responsável;**<br>• **aquisição e liberação** registradas;<br>• **prova:** uma tentativa concorrente de deploy **recusada** num ensaio em staging.<br>Sem essa prova, a janela fica bloqueada | processo + implementação + revisão |
+ | B-23 | **Compatibilizar o B-14 com a base de production vigente** (rodada 18, R17-F2): trocar `CODIGO_ANTIGO = '00d3019a'` (`recuperacao-execucao.ts:108`) por uma **lista fechada revisada** de bases antigas (`00d3019a`, `4ef9adb6`), cada uma com a prova de que o diff até ela não toca `lib/assinatura`, `lib/creditos`, migrations nem a entrada do cron (rodada 23: o código, `recuperacao-execucao.ts:108-116`, usa um critério mais largo — `lib/`, `app/api/`, migrations, `scripts/assinatura-*`, cron; a divergência entre os dois textos entra no B-23b) (a prova do cron antigo `7ce0916f`, D-B14-18, continua igual). Também revisar a matriz de modos (`modoAdmitido`), os blocos (`bloco-shell-recuperacao-b14.cjs`), as evidências de recuperação e os artefatos de rollback. Exige PR, revisão focal e homologação mínima em staging. **Regra nova:** depois de congelar `C`, **nenhuma promoção seletiva** para `production` sem refazer o B-23 e a §2.7, porque cada promoção seletiva muda a base antiga. **Bloqueia o E0 só no ramo COM-DADOS (rodada 25: suspenso)** | implementação + revisão |
+ | B-23b | **Base live `5bdd5ac4` no B-14** (rodada 23): a lista `CODIGOS_ANTIGOS` não a aceita e a regra atual (diff desde `00d3019a` sem `lib/`, `app/api/`, migrations, `scripts/assinatura-*` e cron) não a admite (§2.8). Decisão **D-B23-1 = (a)**, critério funcional (Felipe, 01/11/2026), com prova que cobre o grafo de imports **incluindo dependências transitivas** e os **efeitos de SQL/gatilhos** das migrations da base sobre os objetos de cobrança e recuperação (rodada 24, Astra na r23); depois, entrada nova com prova revisada, testes (incluindo SHA com o mesmo prefixo = recusa), revisão do Astra, merge e deploy de staging, e **recongelar a candidata** (blocos e manifestos anteriores deixam de valer). Qualquer deploy seletivo novo em production antes da janela repete este item. **Bloqueia o E0 só no ramo COM-DADOS (rodada 25: suspenso)** | decisão + implementação + revisão |
+-| B-25 | **Trava de cobrança (L2, §9.2.4), permanentemente fechada em production nesta entrega:** recusa antes de efeito nas entradas C1, inclusive pedido de cadastro, `registrar-continuidade` e `concluir-continuidade`, e nas entradas da C3 com LDT (§9.2.5), por `current_database()`, serviço, `KIDMAIS_DEPLOY_ENV` e ambiente não reconhecido; sinais contraditórios fecham. Sem variável, constante ou manifesto que abra. Staging declarado e local seguem funcionando. Prova: cada entrada C1, webhook sem INSERT, serviço de production rotulado como staging. Mecanismo: D-VZ-5. Muda a candidata: vem antes de congelar `C`. **Bloqueia a E0 do ramo VAZIO** | implementação + revisão |
+-| B-26 | **Conferidor G-VAZIO (§9.2.2–§9.2.3):** script somente leitura da matriz fechada, com prefixo efetivo, estrutura e domínio separados, hash dos objetos classificados, estados terminais de exceções e continuidades, estado atual e histórico separados, resultados `S-PASS`, `S-REG`, `S-HIST` e `S-FALHA`, função de comparação por base, marcador de perda não descartada, `PENDENTE` não expirado e contagem por situação de `cadastros_publicos`, classes da auditoria, regra de fechamento por nome, protocolo, papel, identidade e códigos 0/1/3, leitura de L1 por rótulo, entrega para `bb65640a` por colagem conferida, registro da declaração do provedor. Prova em PG descartável para cada estado de prefixo, parcial, RLS induzindo zero e tabela nova. Revisão própria. **Bloqueia a E1 do ramo VAZIO** | implementação + revisão |
++| B-25 | **Trava de cobrança (L2, §9.2.4), permanentemente fechada em production nesta entrega:** recusa antes de efeito nas entradas C1, inclusive pedido de cadastro, `registrar-continuidade` e `concluir-continuidade`, e em todos os pontos de entrada guardados (§9.2.5), incondicional em production, por `current_database()`, serviço, `KIDMAIS_DEPLOY_ENV` e ambiente não reconhecido; sinais contraditórios fecham. Sem variável, constante ou manifesto que abra. Staging declarado e local seguem funcionando. Prova: cada entrada C1, webhook sem INSERT, serviço de production rotulado como staging. Mecanismo: D-VZ-5. Muda a candidata: vem antes de congelar `C`. **Bloqueia a E0 do ramo VAZIO** | implementação + revisão |
++| B-26 | **Conferidor G-VAZIO (§9.2.2–§9.2.3):** script somente leitura da matriz fechada, com prefixo efetivo, estrutura e domínio separados, hash dos objetos classificados, estados terminais de exceções e continuidades, estado atual e histórico separados, resultados `S-PASS`, `S-REG`, `S-HIST` e `S-FALHA`, função única de conformidade, base exclusiva, ocorrências de auditoria tratadas, objetos não admitidos, marcador de perda não descartada, `PENDENTE` não expirado e contagem por situação de `cadastros_publicos`, classes da auditoria, regra de fechamento por nome, protocolo, papel, identidade e códigos 0/1/3, leitura de L1 por rótulo, entrega para `bb65640a` por colagem conferida, registro da declaração do provedor. Prova em PG descartável para cada estado de prefixo, parcial, RLS induzindo zero e tabela nova. Revisão própria. **Bloqueia a E1 do ramo VAZIO** | implementação + revisão |
+ | B-27 | Nota de bloqueio com link para a §9.2.6 nos runbooks de cadastro, piloto, venda, Asaas, créditos, crons e renovação (lista na §9.2.6), mais os documentos do B-14 com a nota de escopo. Requer commit próprio | documentação |
+ | D-COBRANCA-LIVE | Gate de ativação (§9.2.6), com entrega própria de abertura da L2. **Não bloqueia a promoção técnica no ramo VAZIO; bloqueia toda ativação de cobrança em production** | implementação + revisão + ensaio |
+ 
+@@ -1180,3 +1200,7 @@
+ **Rodada 27 — REPROVADA pelo Astra** (05/11/2026; 0 P1, 4 P2, 0 P3 novos; estratégia mantida; `revisao-plano-r27-astra/RELATORIO.md`).
+ 
+ **Rodada 28 — só documental (05/11/2026): os 4 P2.** P2-R27-01: ponto S em duas dimensões, atual primeiro e histórico depois, com uma tabela que dá um único resultado; função de comparação única para P7, P8, P9, R1 e R3; marcador de perda não descartada não sai por releitura. P2-R27-02: "C3 com LDT": cada objeto preservado nomeia as entradas que reabre e o controle; L2 nessas entradas a partir de `M`; em `bb65640a` ou rollback, contido até entrega própria, com controle de acesso possível só no painel. P2-R27-03: RC-E, cancelamento externo por Felipe no painel do provedor, com alvo nomeado, releitura e resposta incerta contida. P2-R27-04: nenhum `PENDENTE` não expirado do P3 em diante, por vencimento natural; contagem por situação fixa; pedido, fim do envio e confirmação com classe própria. Nada executado.
++
++**Rodada 28 — REPROVADA pelo Astra** (05/11/2026; 0 P1, 2 P2, 2 P3; estratégia mantida; `revisao-plano-r28-astra/RELATORIO.md`).
++
++**Rodada 29 — só documental (05/11/2026): os 2 P2 e os 2 P3.** P2-R28-01: base exclusiva; função única de conformidade em S e sucessores; na LDT, a regra substitui a matriz só nos objetos nominais; ocorrências de auditoria tratadas identificadas uma a uma, sem novo corte. P2-R28-02: inventário por pontos de entrada guardados, com toda operação mutadora; lista fechada de objetos admitidos; `assinatura_campanhas` e `ia_credito_*` não admitidos; pós-commit na prova do B-16. Sem a guarda, base LDT é `A-FALHA`: saiu a opção de controle de acesso no painel. P3-R28-01: linha de sucesso na tabela de saída. P3-R28-02: definição de L2 e classe por estado. Nada executado.
+--- a/docs/PLANO_PROMOCAO_PRODUCTION_20261025_DECISOES.md
++++ b/docs/PLANO_PROMOCAO_PRODUCTION_20261025_DECISOES.md
+@@ -30,7 +30,7 @@
+ | D-VZ-2 | Congelamento comercial de production (rodada 25) | até o fim da promoção; até a recuperação estar pronta | **até a D-COBRANCA-LIVE fechar, decidido por Felipe em 05/11/2026** | vale para qualquer dado, chamado de teste ou não |
+ | D-VZ-3 | Fatos de 05/11 (rodada 25) | — | **respondido por Felipe:** nenhuma cobrança no Asaas de production; a única empresa é real; `CADASTRO_PUBLICO_ATIVO` INATIVO e `ASAAS_API_KEY` AUSENTE no web | contexto; os pontos do G-VAZIO refazem a prova; a existência de conta do provedor segue sem resposta |
+ | D-VZ-4 | Substituir D-B23g-0 (rodada 25) | (a) manter o congelamento até a E5; (b) substituir, depois desta revisão, pela regra: promoção seletiva só com reavaliação de delta, entradas, schema e rollback, renovando o que ela afetar e, com `C` congelada, recongelando; (c) manter até a revisão e decidir depois | **recomendação: (b), depois do parecer do Astra. Pendente, Felipe** | o motivo de manter uma base admitida pelo B-14 sai; composição e rollback ficam. Os recortes em andamento dependem desta decisão |
+-| D-VZ-5 | Mecanismo da L2 (B-25; rodada 25) | (a) guarda em código, permanentemente fechada em production, para C1 e, a partir de `M`, para as entradas da C3 com LDT (§9.2.5), com C2 como controle operacional; (b) (a) mais gatilhos de banco; (c) só configuração e proibição | **recomendação: (a). Pendente, Felipe** | Revisada na rodada 26. (b) cobre DML de papéis sujeitos a eles e código antigo, mas exige matriz de tabelas, privilégios, migration, down e restore, muda a composição e não barra o painel externo nem administrador do banco; (c) deixa o piloto sem recusa técnica. Com (a), Shell e provedor seguem sem recusa técnica: limite assumido na §9.2.4 |
++| D-VZ-5 | Mecanismo da L2 (B-25; rodada 25) | (a) guarda em código, permanentemente fechada em production, para C1 e, a partir de `M`, para os pontos de entrada guardados (§9.2.5), com C2 como controle operacional; (b) (a) mais gatilhos de banco; (c) só configuração e proibição | **recomendação: (a). Pendente, Felipe** | Revisada na rodada 26. (b) cobre DML de papéis sujeitos a eles e código antigo, mas exige matriz de tabelas, privilégios, migration, down e restore, muda a composição e não barra o painel externo nem administrador do banco; (c) deixa o piloto sem recusa técnica. Com (a), Shell e provedor seguem sem recusa técnica: limite assumido na §9.2.4 |
+ | D-VZ-6 | Crons de production durante a dívida (rodada 25) | (a) avisos e reconciliação suspensos do início da barreira até a dívida fechar, com E8a/E8b adiadas (substitui D-OP-3 neste ramo); (b) atualizar a reconciliação no E8 e só suspender avisos; (c) manter os dois como estão fora da janela | **recomendação: (a). Pendente, Felipe** | Revisada na rodada 26. Nada a avisar ou reconciliar com o domínio vazio; suspender tira um gravador da conta. Exige prova de término da execução ativa. **Custo:** sai a detecção do reconciliador, que não persiste correções; quem detecta depois do P8 é o P9 semanal de Felipe, e o intervalo entre leituras é o limite assumido. Depende de A-VZ-2 |
+ | D-VZ-7 | E8c no ramo VAZIO (rodada 25) | (a) adiar, pendente de ativação; (b) criar em `aguardando` | **recomendação: (a). Pendente, Felipe** | não há carteira; não conta como concluída por processar zero casos |
+ | D-OP-3 | Cron de production | (a) atualizar em E8 com o modo vigente; (b) manter `7ce0916f` | **(a)** | o antigo gera alarmes falsos e fica cego a 089/097 |
+--- a/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
++++ b/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
+@@ -1,4 +1,4 @@
+-# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 28
++# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 29
+ 
+ Rodadas 1–6 REPROVADAS; rodadas 7 e 8 APROVADAS COM RESSALVAS (P3 documentais). A rodada 9 foi só documental (`delta-rodada8-rodada9.diff`). A **rodada 10** (26/10/2026) também é só documental (`delta-rodada9-rodada10.diff`): a 091 sai do E3 e vai para o E6 (P3-R2-1 da re-revisão do B-4), com tabela, orçamento, E5b, B-15, ENC, recuperação e decisões A4/A7 ajustados. A rodada 10 foi APROVADA COM RESSALVAS (4 P3). A **rodada 11** (26/10/2026), também só documental (`delta-rodada10-rodada11.diff`), trata os 4 P3: D-OP-4 (adiar a 091 é tratamento válido no E1), 091 no fim do E6 com falha atômica = adiada, prova e autorização do estado adiado (§8.2 item 7, A7-091, ENC) e etapa E2c para a colagem do B-4. A rodada 11 foi APROVADA COM RESSALVAS (2 P3). A **rodada 12** (26/10/2026), só documental (`delta-rodada11-rodada12.diff`), classifica a falha da 091 no E6 pelo CONFERIR dela sob contenção e exige B-15 renovado e nova decisão na A7-091. A rodada 12 foi APROVADA COM RESSALVAS (1 P3). A **rodada 13** (26/10/2026), só documental (`delta-rodada12-rodada13.diff`), separa a classificação estrutural da 091 (CONFERIR) da prova de preservação (só no APLICAR) e põe o CONFERIR adicional dentro do tempo da 091/E6. A rodada 13 foi APROVADA sem achados. A **rodada 14** (27/10/2026), só documental (`delta-rodada13-rodada14.diff`), incorpora o B-5 (A1 com Asaas por GET; previsão de papel trocado vinculada ao CONFERIR da 089), a 102/103 (B-18, D-ESC-3), o B-9 já em staging (E8c, A8c, de hora em hora) e o prazo do B-9 em −47 (D-COM-5), além da re-simulação em `9ea280ae` (§2.6). A rodada 14 foi REPROVADA (2 P2, 2 P3). A **rodada 15** (27/10/2026), só documental (`delta-rodada14-rodada15.diff`), divide a A8c em A8c-1/2/3 com as escritas em `assinatura_renovacoes`, põe na E8c a recuperação obrigatória antes da retomada (§4 do plano do B-9) e o sucesso por modo efetivo `aplicar`, registra a 102/103 como "estado não verificado" e marca a §7.2 pré-B-9 como histórico. A rodada 15 foi REPROVADA (1 P2). A **rodada 16** (27/10/2026), só documental (`delta-rodada15-rodada16.diff`), define execução válida na E8c (`CONCLUIDA`, código 0, sem alertas) e exclui `EXECUCAO_SOBREPOSTA` do gate. A **rodada 17** (30/10/2026), só documental (`delta-rodada16-rodada17.diff`), incorpora as migrations 102–109 (§4.5, D-ESC-4…7, D-CFG-3), a re-simulação em `d8943742` × production `4ef9adb6` (§2.7), o estado do backlog (§11.1) e B-19…B-22. A rodada 17 foi REPROVADA (2 P2, 3 P3). A **rodada 18** (30/10/2026), só documental (`delta-rodada17-rodada18.diff`), corrige R17-F1…F5: 104 incompatível com o código antigo, base de production `4ef9adb6` e B-23 (B-14 em production), rastreabilidade de 107/108, B-17 e B-1…B-6, MCP reativo, gates no runbook (E0/E1/E4/E4b), critério do B-22 e D-OP-5. A rodada 18 foi APROVADA COM RESSALVAS (2 P3). A **rodada 19** (30/10/2026), só documental (`delta-rodada18-rodada19.diff`), corrige os 2 P3: referências antigas apresentadas como atuais e a sincronização do B-21/MCP com a E2c e as autorizações. O histórico está na §14 do plano.
+ 
+@@ -15,6 +15,7 @@
+ 
+ ## O que conferir (prioridade)
+ 
++00000000000000. **Rodada 29 (só documental, 05/11/2026):** conferir os 2 P2 e os 2 P3 de `revisao-plano-r28-astra/RELATORIO.md` contra §9.2.3, §9.2.4 (L2, classes), §9.2.5 (base, função de conformidade, LDT, objetos admitidos, pontos de entrada guardados, tabela de saída), §9.2.6, §12, §14 e D-VZ-5. Conferidor e trava não existem.
+ 0000000000000. **Rodada 28 (só documental, 05/11/2026):** conferir os 4 P2 de `revisao-plano-r27-astra/RELATORIO.md` contra §9.2.2 (cadastro, auditoria), §9.2.3, §9.2.4 (C1, C3, escritores), §9.2.5 (RC-E, ponto S, função de comparação, LDT, C3 com LDT, TD, saída), §12, §14, D-VZ-5 e A-VZ-3. Conferidor e trava não existem.
+ 000000000000. **Rodada 27 (só documental, 05/11/2026):** conferir os 2 P2 e os 2 P3 de `revisao-plano-r26-astra/RELATORIO.md` contra §9.1 passos 3, 5 e 6, §9.2.2 (exceções, continuidades, auditoria), §9.2.3, §9.2.4 (L1, C1, C2, C3, escritores), §9.2.5 (S, LDT, TD, precedência, saída, E-V, E-D, E-P), §9.2.6, §12, §14 e A-VZ-3. Conferidor e trava não existem.
+ 00000000000. **Rodada 26 (só documental, 05/11/2026):** conferir os 3 P2 e o P3 de `revisao-plano-r25-astra/RELATORIO.md` contra §9.2 (reescrita), §11.2, §12, §14 e D-VZ-5, D-VZ-6, A-VZ-1, A-VZ-3. A trava é permanentemente fechada nesta entrega; recusa técnica só em C1; C2 é controle humano, com limite declarado. Conferidor e trava não existem.

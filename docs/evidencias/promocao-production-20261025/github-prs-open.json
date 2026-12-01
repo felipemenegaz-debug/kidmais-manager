@@ -1,0 +1,46 @@
+[
+ {
+  "number": 168,
+  "state": "open",
+  "base": "staging",
+  "head_ref": "codex/whatsapp-meta-unificado-20261016",
+  "head_sha": "88e079f0c41a4d6c2e6e5411da841523d69e7ee5",
+  "merged_at": null,
+  "merge_commit_sha": null,
+  "updated_at": "2026-10-16T11:31:59Z",
+  "title": "feat(whatsapp): Meta Cloud API como canal do atendimento"
+ },
+ {
+  "number": 144,
+  "state": "open",
+  "base": "staging",
+  "head_ref": "codex/asaas-dados-teste-20261008",
+  "head_sha": "e65f865a4ed99d510d458c2476e6d0197e5d56fd",
+  "merged_at": null,
+  "merge_commit_sha": "183d771bf2fae8e63c7676cd697b446aa3de74aa",
+  "updated_at": "2026-10-08T14:18:49Z",
+  "title": "docs(cobranca): meios de teste do Asaas sandbox conforme a documentação oficial atual"
+ },
+ {
+  "number": 128,
+  "state": "open",
+  "base": "staging",
+  "head_ref": "codex/venda-reversao-restaurar-20261007",
+  "head_sha": "e20acd395bece984a1cf53747a8346c4c2f79fda",
+  "merged_at": null,
+  "merge_commit_sha": "90afb7c0a7a0e718c76fb0a33a90e5cc05374627",
+  "updated_at": "2026-10-07T12:05:59Z",
+  "title": "docs(venda): reversão da homologação restaura o estado anterior (não apaga indiscriminadamente)"
+ },
+ {
+  "number": 80,
+  "state": "open",
+  "base": "staging",
+  "head_ref": "whatsapp/atendimento-ia-v1",
+  "head_sha": "a9e2d55fa4134359ad9a69e0995426d9726e30b9",
+  "merged_at": null,
+  "merge_commit_sha": null,
+  "updated_at": "2026-10-05T00:44:44Z",
+  "title": "feat(whatsapp): atendimento por IA via Gupshup — V1 desligada por padrão (receptor único, fila durável, tomada humana, tela de Atendimento)"
+ }
+]

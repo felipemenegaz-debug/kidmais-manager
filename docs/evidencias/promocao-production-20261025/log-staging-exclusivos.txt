@@ -1,0 +1,202 @@
+d29a292a54f7b4bd8b5614e4535d303cb23f0dfc 6c16a965a4e0f9c6212f64bc3605e98c3f366438 8056167419651784754a44d12224b09d2bcd6413 Merge pull request #234 from felipemenegaz-debug/codex/agenda-um-salao-20261025
+8056167419651784754a44d12224b09d2bcd6413 deadbb073572ab9dc9b62b0d96ad479d30137ddb 6c16a965a4e0f9c6212f64bc3605e98c3f366438 Merge origin/staging (6c16a965) em codex/agenda-um-salao-20261025
+deadbb073572ab9dc9b62b0d96ad479d30137ddb 9f47df1685eccd769f0d948a61e1219262b4e607 feat(agenda): uma festa por horário na agenda com um salão (migration 100)
+6c16a965a4e0f9c6212f64bc3605e98c3f366438 53f8a66735822b0b5c9a4659e634aab55abeee97 f377516ff9c4d08571bff039ab13113d5aaae077 Merge pull request #233 from felipemenegaz-debug/codex/lista-contratos-data-anomala-20261025
+f377516ff9c4d08571bff039ab13113d5aaae077 53f8a66735822b0b5c9a4659e634aab55abeee97 fix(contratos): data anômala no snapshot não derruba a lista (P3-R1)
+53f8a66735822b0b5c9a4659e634aab55abeee97 9955bca3b45baa0d9199e3bcc8b4a1e83b78bec4 a3aafa048b2bd61a5efc1487a6eaa3b3ce9676b4 Merge pull request #231 from felipemenegaz-debug/codex/fundador-venda-sem-trava-20261024
+9955bca3b45baa0d9199e3bcc8b4a1e83b78bec4 9f47df1685eccd769f0d948a61e1219262b4e607 f932f26c4f0a86b4555f7aa383781802cd95f55d Merge pull request #230 from felipemenegaz-debug/codex/contratos-lista-fase2-20261025
+f932f26c4f0a86b4555f7aa383781802cd95f55d 786be0ba7aa6c0e7776ec50d820311bb0391ab57 9f47df1685eccd769f0d948a61e1219262b4e607 Merge origin/staging (9f47df16) em codex/contratos-lista-fase2-20261025
+786be0ba7aa6c0e7776ec50d820311bb0391ab57 6cd2c7d687c784e6708e51f75f6b665aa4b8f988 feat(contratos): lista de contratos com busca, filtros e páginas — fase 2
+a3aafa048b2bd61a5efc1487a6eaa3b3ce9676b4 331ae3c8161a3421d352f739389adf9706b174b6 docs(fundador): revisão do Astra do delta P2-R1 (aprovado com ressalvas)
+331ae3c8161a3421d352f739389adf9706b174b6 5a3a31cc24a66cdd6411530c07f53abc7954c8fc docs(fundador): mutantes M1–M5 em cópia isolada e reprodução da revisão após a correção P2-R1
+5a3a31cc24a66cdd6411530c07f53abc7954c8fc 31c5704dabb6a55c06daca6b03db7545ad4dad56 fix(fundador): oferta pendente mostra a condição persistida (P2-R1); roteiros na regra da opção A (P3-T1)
+31c5704dabb6a55c06daca6b03db7545ad4dad56 d78e3be717fbecb1f5ecc0b1e80695b209031d9f docs(fundador): validação da opção A do O3 e provas mutantes em cópia isolada
+d78e3be717fbecb1f5ecc0b1e80695b209031d9f 10d36b65d2cfc82401e898a8767b1793036130d3 feat(fundador): vagas em confirmação não travam a venda (O3, opção A)
+9f47df1685eccd769f0d948a61e1219262b4e607 6cd2c7d687c784e6708e51f75f6b665aa4b8f988 a00cdffb111625c51aa2a7a68bad468e23c6c273 Merge pull request #229 from felipemenegaz-debug/codex/layout-grade-conteiner-20261024
+a00cdffb111625c51aa2a7a68bad468e23c6c273 f78ddaa18d74175c8a20f9c51e91d029a0a573bd fix(layout): preços e horários da Agenda seguem a largura do bloco
+6cd2c7d687c784e6708e51f75f6b665aa4b8f988 597f80445cace2e63ad90115a1e39af5b4766de6 10d36b65d2cfc82401e898a8767b1793036130d3 Merge pull request #228 from felipemenegaz-debug/codex/fundador-sintese-legado-20261024
+597f80445cace2e63ad90115a1e39af5b4766de6 03500dfbab22c5b6f002827d11a8992645c7f0ac c23a135f0cc7c9a596edcfbdbed41c74ac81b9e2 Merge pull request #227 from felipemenegaz-debug/codex/aplicador-098-tempo-retrato-20261025
+03500dfbab22c5b6f002827d11a8992645c7f0ac f78ddaa18d74175c8a20f9c51e91d029a0a573bd 960f70e7276fb8590dbbbffe2ffeb0aa4ba4b6ed Merge pull request #226 from felipemenegaz-debug/codex/contratos-tela-fase1-20261023
+c23a135f0cc7c9a596edcfbdbed41c74ac81b9e2 f78ddaa18d74175c8a20f9c51e91d029a0a573bd fix(agenda): limite de 5 min nas leituras com retrato do aplicador 098
+10d36b65d2cfc82401e898a8767b1793036130d3 4689025a60622ffa9343aefc7651adea615eec73 docs(fundador): proposta O3 com os P3 da revisão (contratação local na liberação; vencimento não impede pagar) e testes de concorrência
+4689025a60622ffa9343aefc7651adea615eec73 f78ddaa18d74175c8a20f9c51e91d029a0a573bd fix(fundador): síntese não promete prazo de 7 dias na fase LEGADO (O1); proposta para reservas não pagas (O3)
+960f70e7276fb8590dbbbffe2ffeb0aa4ba4b6ed 83fd19a1c2455fb743aa03b28f78baf39fa4f6f9 f78ddaa18d74175c8a20f9c51e91d029a0a573bd Merge origin/staging (f78ddaa1) em codex/contratos-tela-fase1-20261023
+83fd19a1c2455fb743aa03b28f78baf39fa4f6f9 22d4ac30c0ea0788d1c1c69dc8f8a7817ff3c22d feat(contratos): tela do contrato simplificada — fase 1
+f78ddaa18d74175c8a20f9c51e91d029a0a573bd ac7e0d897ed062ab746b0bfe417807ced64b66b6 d92b18d1cd85e36f616c00af66317404ddecc81b Merge pull request #225 from felipemenegaz-debug/codex/convites-avulsos-20261024
+ac7e0d897ed062ab746b0bfe417807ced64b66b6 22d4ac30c0ea0788d1c1c69dc8f8a7817ff3c22d 7cde534c25911104e825e8b85074f052e167f016 Merge pull request #224 from felipemenegaz-debug/codex/aplicador-098-staging-20261023
+d92b18d1cd85e36f616c00af66317404ddecc81b e64df0812e6f32a4cd56ec3acf2481ebdc11d14a test(convites): include migration 099 in inventory expectations
+e64df0812e6f32a4cd56ec3acf2481ebdc11d14a 22d4ac30c0ea0788d1c1c69dc8f8a7817ff3c22d feat(convites): biblioteca e convites avulsos com vinculo opcional (099)
+7cde534c25911104e825e8b85074f052e167f016 22d4ac30c0ea0788d1c1c69dc8f8a7817ff3c22d feat(agenda): aplicador de staging e blocos de Shell da migration 098
+22d4ac30c0ea0788d1c1c69dc8f8a7817ff3c22d dde49b8a5490219117080aee1f5967f8cd317676 105d25ad0d8e0cfdeeb59e7c4317b91993087e4d Merge pull request #223 from felipemenegaz-debug/codex/saloes-fase1-combinado-20261023
+105d25ad0d8e0cfdeeb59e7c4317b91993087e4d dde49b8a5490219117080aee1f5967f8cd317676 feat(agenda): salão combinado ("salão inteiro") — fase 1 dos salões (migration 098)
+dde49b8a5490219117080aee1f5967f8cd317676 7804da17747fd8837bd137ca452c09b7df05a7ca d71a84f1ffecacdf7bbf36837014855cb9ea6f97 Merge pull request #222 from felipemenegaz-debug/codex/creditos-ia-20261022
+d71a84f1ffecacdf7bbf36837014855cb9ea6f97 8b3081a7639238531ada059af1807ff4ce1bda9a docs(creditos): PR #222 reintegrado com o staging 7804da1 (#221)
+8b3081a7639238531ada059af1807ff4ce1bda9a b788cb89517ce257394c93cf1c108fddf6578b37 7804da17747fd8837bd137ca452c09b7df05a7ca Merge origin/staging (7804da1, #221 CPF/Fundador 090/091/096/097) em codex/creditos-ia-20261022
+b788cb89517ce257394c93cf1c108fddf6578b37 87b30d7e92508e616475f4d5b068821cd740a69e docs(creditos): candidata do PR (R8 aprovado, staging a55ab53)
+7804da17747fd8837bd137ca452c09b7df05a7ca a55ab5325576ef4bde9e60fd1821f190282d0850 4d0347326baec3912597aeb5fe2d4c1a65053361 Merge pull request #221 from felipemenegaz-debug/codex/integracao-cpf-textos-arrependimento-20261023
+87b30d7e92508e616475f4d5b068821cd740a69e 3c4f11b5257c90732d0a50a5f1ff12a0b5842e2f ci(creditos): aplicadores e blocos de Shell da 095 no CI
+3c4f11b5257c90732d0a50a5f1ff12a0b5842e2f fcd2411bf266f2c4267c7cb5dc02dd20de8732e6 test(creditos): hub de Configurações do staging com Créditos de IA
+fcd2411bf266f2c4267c7cb5dc02dd20de8732e6 53a5d1731827fa4762a9c2ea00e33f49182bc317 a55ab5325576ef4bde9e60fd1821f190282d0850 Merge origin/staging (a55ab53, #219/#220) em codex/creditos-ia-20261022
+4d0347326baec3912597aeb5fe2d4c1a65053361 12f6cff634872f8408e163ceaec896af7c9db8b6 docs: integração com o staging a55ab53 e validação do merge 12f6cff
+53a5d1731827fa4762a9c2ea00e33f49182bc317 a287b64190f32086422c500a825ccfb18ce8157a docs(creditos): rodada 10 (P3 do parecer R7)
+12f6cff634872f8408e163ceaec896af7c9db8b6 45cf3850d8289bc0a3d84a80d4c9cb045429822e a55ab5325576ef4bde9e60fd1821f190282d0850 Merge staging a55ab53 (#220) na integração CPF/Fundador + textos + arrependimento
+a287b64190f32086422c500a825ccfb18ce8157a c536a14368fe8c1e380413b449e571c1cdc614ce fix(creditos): P3 do parecer R7 (retenção separada do diagnóstico, perda exportada)
+a55ab5325576ef4bde9e60fd1821f190282d0850 dc906c2f0449e7e96427325ad1b933e76fd5977a 52ca431be4e5f8f7ecdb2dafb11b3d648ff02f5a Merge pull request #220 from felipemenegaz-debug/codex/menu-importar-documentos-20261023
+45cf3850d8289bc0a3d84a80d4c9cb045429822e c2c19fe98ca751c008df0366ae290f132c0d376e fix(email-v6): revalida o pacote para o novo erros.ts (mudança só de tipo)
+52ca431be4e5f8f7ecdb2dafb11b3d648ff02f5a c3e0a36bb246ea90dc7b8d2819a479e93f97df0e feat(menu): Importar documentos em Configurações; sem PDF de Pacotes e sem Importar contratos
+c2c19fe98ca751c008df0366ae290f132c0d376e b4f32c5e3740343e2acafe1dffef05099bb8777e docs: integração atualizada com o staging c3e0a36 e decisões de Felipe
+c536a14368fe8c1e380413b449e571c1cdc614ce a932fce38fb60650d826bad4087e616ae6e61838 test(creditos): E2E repete navegação abortada; docs da rodada 9 (R6)
+dc906c2f0449e7e96427325ad1b933e76fd5977a c3e0a36bb246ea90dc7b8d2819a479e93f97df0e feat(site): publica galeria de recursos com capturas e cabecalho compacto
+b4f32c5e3740343e2acafe1dffef05099bb8777e 92885acb13f048c8d4cb074e787f2dc167118d6f c3e0a36bb246ea90dc7b8d2819a479e93f97df0e merge: atualiza a integração com o staging c3e0a36 (#218, #219, ajustes do site)
+a932fce38fb60650d826bad4087e616ae6e61838 c0207af718c09da66cfc7ececed138370286ff42 fix(creditos): perda definitiva em coluna própria (R6-P2-1)
+92885acb13f048c8d4cb074e787f2dc167118d6f ec30a04c7f13c15d4c0730d34f4934905b7bfe8c docs: P2-I1 corrigido na integração e causa CRLF da classificação do utilitário de e-mail
+c0207af718c09da66cfc7ececed138370286ff42 3152e3f3f8e83acdb757d58db2369a5253e68c27 test(creditos): E2E dispensa o assistente da agenda; docs da rodada 8 (R5)
+c3e0a36bb246ea90dc7b8d2819a479e93f97df0e b3735a9d5d1aa966931de44ff28dd3fd20af72f3 75103fed64807bc06b1931eeeb8cee5252afff9a Merge pull request #219 from felipemenegaz-debug/codex/importar-contrato-festa-20261023
+75103fed64807bc06b1931eeeb8cee5252afff9a b3735a9d5d1aa966931de44ff28dd3fd20af72f3 feat(contratos): atalhos para importar contrato de festa
+ec30a04c7f13c15d4c0730d34f4934905b7bfe8c d2a2c28af051d88822230bec7bee8f35b76dab5c fix(disponibilidade): salões do pacote sem a 093 não abortam a transação (P2-I1)
+d2a2c28af051d88822230bec7bee8f35b76dab5c d6ddbc6272cd75c729fe243d5170ed1113ee0e34 docs: ressalvas da revisão da integração (P2-I1 staging, P3-I1 classificação, blocos de Shell)
+3152e3f3f8e83acdb757d58db2369a5253e68c27 021c9e47605849fd4bdfd1d7d7239f9aa38ee070 b3735a9d5d1aa966931de44ff28dd3fd20af72f3 Merge origin/staging (b3735a9, até #218) em codex/creditos-ia-20261022
+021c9e47605849fd4bdfd1d7d7239f9aa38ee070 712f48675366406d33d93a054bc5892fa62173e8 fix(creditos): P2 do parecer R5 (fila justa das pendências, CANCELAR persistente)
+d6ddbc6272cd75c729fe243d5170ed1113ee0e34 75fd866bc63f07644174a5d232380dba20fb17dc docs: ressalvas P3 da revisão 939c90f e integração com o staging ab0a3d6
+b3735a9d5d1aa966931de44ff28dd3fd20af72f3 509485f040e333f17aeefc66c713de2d0ea515ed e1020aa9a0e06de5ba1545f0ffbaf9f63b014c49 Merge pull request #218 from felipemenegaz-debug/codex/agenda-ajustes-20261023
+e1020aa9a0e06de5ba1545f0ffbaf9f63b014c49 53b02951ad612e0a63441e85d7f1eb30a81e9a98 feat(agenda): ajustes do teste em staging — IA, assistente, Importar documentos e preços
+75fd866bc63f07644174a5d232380dba20fb17dc ab0a3d6b07b6533507e963b57d1ef467b286b90e c81516b6cc011322921982369bfcf83da61a5a24 merge: integra CPF/Fundador, textos/comprovante e arrependimento (090, 091, 096, 097) sobre staging ab0a3d6
+509485f040e333f17aeefc66c713de2d0ea515ed e4fcf9a4f67ba0828a84babfbae4241b494853ca ab0a3d6b07b6533507e963b57d1ef467b286b90e Merge remote-tracking branch 'origin/staging' into codex/iafest-identidade-20261023
+e4fcf9a4f67ba0828a84babfbae4241b494853ca 4dccb120b23743165b00428622212062db0c2fb4 feat(site): adiciona agenda financeiro e importacao ao cabecalho
+ab0a3d6b07b6533507e963b57d1ef467b286b90e 2a9e2dbe336b44cc0002d024e362ab24efdc8b78 7cf4392d71640d910004625568f34646b0995800 Merge pull request #217 from felipemenegaz-debug/codex/tela-cliente-disponivel-20261023
+c81516b6cc011322921982369bfcf83da61a5a24 939c90f36f900f7b1b0d8ae24c005d087ac19472 fix: ressalvas P3 da revisão 939c90f (P3-R1 texto, P3-T1 leitor dos E2E)
+4dccb120b23743165b00428622212062db0c2fb4 2a9e2dbe336b44cc0002d024e362ab24efdc8b78 docs(site): comprova ampliacao publicada em staging
+7cf4392d71640d910004625568f34646b0995800 d40ef4608e5d0b53ec930ee5b13614355cbce282 2a9e2dbe336b44cc0002d024e362ab24efdc8b78 Merge origin/staging (2a9e2db) na branch de documentos da empresa
+d40ef4608e5d0b53ec930ee5b13614355cbce282 f2badf52fb2166d5e3ae8b4c9167d1ffa50a4271 fix(documentos): "Ver tela do cliente" só aparece quando o endereço público abriria
+2a9e2dbe336b44cc0002d024e362ab24efdc8b78 502fe15514d226ef3e7e8188d85363c09072aff1 docs(site): registra ampliacao dos modulos
+502fe15514d226ef3e7e8188d85363c09072aff1 c8529e3a29bab0b14a10a34f7f889a82502a60a2 030e833083226bda712df7333c87c2813da431f6 Merge remote-tracking branch 'origin/staging' into codex/iafest-identidade-20261023
+c8529e3a29bab0b14a10a34f7f889a82502a60a2 5b4ee9e372d20546c34a32d92a6381d2a9248d16 feat(site): detalha importacao financeiro saloes e site do buffet
+939c90f36f900f7b1b0d8ae24c005d087ac19472 359556dda24212944948be99a690c51d00d7d901 docs: vigésima primeira rodada (revisão 2765be2: P2-N6, P3-N1, P3-N2) e ressalvas do §5.1
+359556dda24212944948be99a690c51d00d7d901 108d54940e50928fff4f14c573177a6e4726c1b1 test: E2E de cadastro e CPF/Fundador relêem e-mail em arquivo ainda sendo escrito
+030e833083226bda712df7333c87c2813da431f6 53b02951ad612e0a63441e85d7f1eb30a81e9a98 f2badf52fb2166d5e3ae8b4c9167d1ffa50a4271 Merge pull request #216 from felipemenegaz-debug/codex/documentos-empresa-20261023
+f2badf52fb2166d5e3ae8b4c9167d1ffa50a4271 53b02951ad612e0a63441e85d7f1eb30a81e9a98 fix(documentos): empresa nova não vê a tela do cliente nem o PDF de pacotes da Kidmais
+108d54940e50928fff4f14c573177a6e4726c1b1 2765be21937dd3f70753efafde37a795132f7f0c fix: revisão 2765be2 (P2-N6, P3-N1, P3-N2)
+2765be21937dd3f70753efafde37a795132f7f0c 6bcd5f289f1065c11adec778f510fbeefab04265 docs: vigésima rodada (atendimento pelo canal oficial, resultado ao contratante e procedimentos)
+5b4ee9e372d20546c34a32d92a6381d2a9248d16 53b02951ad612e0a63441e85d7f1eb30a81e9a98 docs(site): registra Marketing publicado em staging
+6bcd5f289f1065c11adec778f510fbeefab04265 d155a62411e49d0ef1cfac605230b893234680e5 feat: arrependimento recebido pelo canal oficial e e-mail do resultado na conclusão (097)
+53b02951ad612e0a63441e85d7f1eb30a81e9a98 fe0878dd9535a0cbe9793315b44b136cc9a17cef feat(site): apresenta campanhas e automacoes do Marketing
+d155a62411e49d0ef1cfac605230b893234680e5 46c6463a114abe23197915edd0d7e9c5d7c9dcbf docs: décima nona rodada (revisão f6b6fbb do grupo C, P2-N4 e P2-N5)
+fe0878dd9535a0cbe9793315b44b136cc9a17cef 69707d0c4e191cc2a6c4c0712258d042e17d9bb8 bbb0b0fcd881660a0bec46d3eb41ee73b5c3c2a4 Merge remote-tracking branch 'origin/staging' into codex/iafest-identidade-20261023
+69707d0c4e191cc2a6c4c0712258d042e17d9bb8 1de567d3c29560c31afce5d935c4b09d9f5e8cb1 fix(site): logo fora do fundo e símbolo à esquerda do nome
+bbb0b0fcd881660a0bec46d3eb41ee73b5c3c2a4 aaaf2696cc7cb2521950ed96cf8af65a0cdbabaf af993353eb0dd8de4c6533ce0b0170ee7a0405fe Merge pull request #215 from felipemenegaz-debug/codex/aplicador-092-094-20261023
+46c6463a114abe23197915edd0d7e9c5d7c9dcbf f6b6fbb69c8cd2e5dd27271f78386fceea371270 fix: revisão f6b6fbb do grupo C (P2-N4, P2-N5)
+af993353eb0dd8de4c6533ce0b0170ee7a0405fe 5ae7e4e02b21f6e4df8a0d1d84a000e6ce9ece13 feat(agenda): aplicador manual da 092–094 em staging
+1de567d3c29560c31afce5d935c4b09d9f5e8cb1 aaaf2696cc7cb2521950ed96cf8af65a0cdbabaf docs(site): registrar identidade iA.Fest publicada em staging
+aaaf2696cc7cb2521950ed96cf8af65a0cdbabaf 8abbf66c0993fa5ee2bc05dbd541397ced959aa5 feat(site): adota iA.Fest e retira Wall-e publicitário da vitrine
+f6b6fbb69c8cd2e5dd27271f78386fceea371270 b4bfcda83c56455118cb0986d66f8cb3fa57c05a docs: décima oitava rodada (revisão 5a129de do grupo C, P2-N3)
+b4bfcda83c56455118cb0986d66f8cb3fa57c05a 5a129de31a9ead2dee009d5fbbaa200723766a4b fix: revisão 5a129de do grupo C (P2-N3)
+5a129de31a9ead2dee009d5fbbaa200723766a4b c5373568590f75473fbe7a26ee526ce323fa50aa docs: décima sétima rodada (revisão d72d8b8 do grupo C, P2-N1 e P2-N2)
+8abbf66c0993fa5ee2bc05dbd541397ced959aa5 5ae7e4e02b21f6e4df8a0d1d84a000e6ce9ece13 8b27659825c78abe9c911ba6e1cc24f60bfd9c8e Merge pull request #214 from felipemenegaz-debug/codex/render-origem-borda-20261023
+8b27659825c78abe9c911ba6e1cc24f60bfd9c8e 5ae7e4e02b21f6e4df8a0d1d84a000e6ce9ece13 chore(render): declara ORIGEM_CLIENTE_BORDA no serviço de staging
+c5373568590f75473fbe7a26ee526ce323fa50aa d72d8b82aaec40dc950c9f57231e67675b63e8ed fix: revisão d72d8b8 do grupo C (P2-N1, P2-N2)
+d72d8b82aaec40dc950c9f57231e67675b63e8ed d9bf69ffbae6c9b95f7bc9f0e23827c63f086beb docs: décima sexta rodada (revisão 8da88ba do grupo C) e operação do arrependimento
+d9bf69ffbae6c9b95f7bc9f0e23827c63f086beb 8da88ba474efdb43082935f0b802f96a41dfdc07 fix: revisão 8da88ba do grupo C (P2-C1, P2-C2, P2-C3, P3-C1)
+5ae7e4e02b21f6e4df8a0d1d84a000e6ce9ece13 afbb220a984f7badb04b4ea0cf7a4ea731a20894 c3b808748bca1563888279da8f529487f310f019 Merge pull request #213 from felipemenegaz-debug/codex/deploy-build-sem-duplicado-20261023
+afbb220a984f7badb04b4ea0cf7a4ea731a20894 455117e85e9be9c8e6c768944d1c257b55dd493f 35434c887de7184424b2b676ceb4e042a4482f35 Merge pull request #212 from felipemenegaz-debug/codex/login-origem-penultimo-20261022
+455117e85e9be9c8e6c768944d1c257b55dd493f 61086558a92af94b5c16a5f06e09efefd2b7d81d 908312c8c295c2a27baff2154bbec5ed6a196270 Merge pull request #211 from felipemenegaz-debug/codex/agenda-precos-20261022
+8da88ba474efdb43082935f0b802f96a41dfdc07 41273b13b39dc95cd6e27bb8e5cdf43c0a607cbe docs: encerramento do cluster e logs preservados (grupo C)
+41273b13b39dc95cd6e27bb8e5cdf43c0a607cbe 122db5ccb4ddcdf26155e9e1d5bf4e27a5b9305c docs: grupo C (097) — rodada 15, etapas, acesso do contratante e validação
+122db5ccb4ddcdf26155e9e1d5bf4e27a5b9305c 57dac44081b01c230e183d41300a5ceb10e0534d feat: manifestações de arrependimento no pacote de exportação quando a 097 está instalada
+57dac44081b01c230e183d41300a5ceb10e0534d e18f843624a5864471422eaeec863933ca4539db test: isolamento entre empresas no E2E do arrependimento (097)
+c3b808748bca1563888279da8f529487f310f019 61086558a92af94b5c16a5f06e09efefd2b7d81d chore(render): build de staging sem o next build repetido; medição do deploy
+e18f843624a5864471422eaeec863933ca4539db 13d2ea0992b92b16b660e33fa7ccc0ac2ebf9d83 wip: 097 fora do escopo da exportação (inventário no schema 089)
+13d2ea0992b92b16b660e33fa7ccc0ac2ebf9d83 ab8a65e93c6742acc84d40b75ae500deed6559ca wip: docs 097 (operação)
+ab8a65e93c6742acc84d40b75ae500deed6559ca a3a510a41b2bb082b62d6dbbc1bccd019b3287b7 wip: testes de unidade e E2E 097
+908312c8c295c2a27baff2154bbec5ed6a196270 1cb701d3b6a675ea6790a10fd698054f97162c77 61086558a92af94b5c16a5f06e09efefd2b7d81d Merge staging (#210, pacotes 1d) em agenda e preços
+a3a510a41b2bb082b62d6dbbc1bccd019b3287b7 2ac0d7081b3c6c6ea0bd8e0b599f6122532b6409 wip: suíte PG 097, postcheck exato e aplicador real
+2ac0d7081b3c6c6ea0bd8e0b599f6122532b6409 c46e2ba95fb092797efe360487f72ab33dde457a wip: registros 097
+c46e2ba95fb092797efe360487f72ab33dde457a 37bdec73b303828df955b7b80e5ba25561465af4 wip: textos conciliados e aplicadores 097
+37bdec73b303828df955b7b80e5ba25561465af4 c1f9b2847c4761823ae4fda01b610d4791f4f2e0 wip: tela, painel e D-C4 do arrependimento
+1cb701d3b6a675ea6790a10fd698054f97162c77 c442cbd3fee90f7fba353ad1bb6c1c5467b25341 test(ci): smoke de staging e inventário de migrations com a 092–094
+c1f9b2847c4761823ae4fda01b610d4791f4f2e0 8f6edc4abedbe59195e58452322d367acee4587f wip: 097 e serviço do arrependimento
+35434c887de7184424b2b676ceb4e042a4482f35 3085c226fdf57c03086ae0af317ca33e45620e96 docs(origem): revisão da rodada 6 aprovada com ressalvas; orçamento por janela
+61086558a92af94b5c16a5f06e09efefd2b7d81d 9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 ca6c255593a42ed6cc98fb809225265450583d2b Merge pull request #210 from felipemenegaz-debug/codex/pacotes-1d-20261022
+c442cbd3fee90f7fba353ad1bb6c1c5467b25341 93ebf52ba50f990b100b80298d79c069a15536bf 9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 Merge origin/staging (9e096a7: #204–#208) em codex/agenda-precos-20261022
+8f6edc4abedbe59195e58452322d367acee4587f 90320597b0e8c6bbe63dac0b199f59cd18247f4c docs: décima quarta rodada, P3-R1 e diagnóstico de lacunas
+90320597b0e8c6bbe63dac0b199f59cd18247f4c 9b84bd9d6df677d7292355ce84ea0fa1e72c93c2 fix(096): postcheck compara a definição exata do CHECK do hash; diagnóstico de lacunas dos aceites (revisão 9b84bd9)
+93ebf52ba50f990b100b80298d79c069a15536bf a1026117226dd1f516d6ca593d1d9cbf8570b423 feat(agenda): horários por unidade, horário livre, capacidade/salões e preço por quantidade cheia
+3085c226fdf57c03086ae0af317ca33e45620e96 2ddac7b7cae5721081c929f71aa2baf276f12c9d fix(origem): contadores agrupados por empresa e teto da carga detectado
+ca6c255593a42ed6cc98fb809225265450583d2b aa3b6760d805262220396f24e66db22e84aed1d2 9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 Merge remote-tracking branch 'origin/staging' into codex/pacotes-1d-20261022
+aa3b6760d805262220396f24e66db22e84aed1d2 7a4936699413a3843ba1a8e02b6704cb13f5fafd feat(inteligencia): IA prepara contratação com os pacotes da empresa (fase 1d)
+9b84bd9d6df677d7292355ce84ea0fa1e72c93c2 0c5c417a8e3a29ce070047da5001892f22aa8f57 docs: décima terceira rodada, correções do grupo B (revisão 00cecac)
+0c5c417a8e3a29ce070047da5001892f22aa8f57 00cecacdfa2e048c78d8f6185cac4e72e57fb3bb fix(assinatura): comprovante com as versões confirmadas, textos históricos e prestadora gravada (revisão 00cecac)
+2ddac7b7cae5721081c929f71aa2baf276f12c9d 931f6692a21e33a2bbfed59bd02a074ab0129fe9 fix(origem): empresa legítima reconhecida antes da cobrança e corpo só depois do limite
+00cecacdfa2e048c78d8f6185cac4e72e57fb3bb b4b0254a67fbe3a8ab1ac79ae2fa823f53e71657 docs: décima segunda rodada, grupo B (textos PF/PJ, síntese, comprovante 096)
+b4b0254a67fbe3a8ab1ac79ae2fa823f53e71657 291d4c6e6ceff03a5395ed4af22fe6556031d880 feat(assinatura): síntese antes de confirmar e comprovante da contratação (migration 096)
+931f6692a21e33a2bbfed59bd02a074ab0129fe9 dd697b284d9215a833497a66cb82314a64feee6c fix(origem): limitador por empresa canônica, cota de e-mail só p/ envio e teto da marca
+291d4c6e6ceff03a5395ed4af22fe6556031d880 210a2e7c1e45c0efda06c4fe8d87ea49f3bd76dc feat(legal): textos v2 para contratante PF/PJ, Fundador, continuidade, síntese, comprovante e CPF
+210a2e7c1e45c0efda06c4fe8d87ea49f3bd76dc a984f5d37b909a9bd27f7ba4c52a651cf13ae95b 155b652cc53ba2b2bdee71ae1ade30e05fe2cc23 merge: textos legais v2 (155b652, local) sobre CPF/Fundador aprovado (a984f5d)
+a984f5d37b909a9bd27f7ba4c52a651cf13ae95b 56cad0915ee24086e8ef69bfb0f9425e1cbe8648 docs: décima primeira rodada, recuperação assistida do vínculo (P2-N3)
+56cad0915ee24086e8ef69bfb0f9425e1cbe8648 6e9d09fe943817fb50d23cc04bc9c00ac351fe91 feat(cpf): recuperação assistida do vínculo após continuidade concluída (revisão 6e9d09f, P2-N3)
+dd697b284d9215a833497a66cb82314a64feee6c 9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 fix(origem): borda confirmada, XFF estrito e limites por fluxo sem origem
+6e9d09fe943817fb50d23cc04bc9c00ac351fe91 ae0aa1b5616d86f68db28662cbd4a023c5e454db docs: décima rodada, P2-1 residual (cliente por referência e reconciliação)
+ae0aa1b5616d86f68db28662cbd4a023c5e454db 7628d3997a93171e6da76c082d334cc81fe8e1e8 fix(cpf): cliente por referência só com documento conferido; reconciliação respeita continuidade (revisão 7628d39)
+712f48675366406d33d93a054bc5892fa62173e8 57a5805c879da358aa4c39d03c2aa1ccc5dde9e9 docs(creditos): rodada 7 (parecer R4)
+57a5805c879da358aa4c39d03c2aa1ccc5dde9e9 e626274825f7e55e80dcad4fd696a9445c50f257 fix(creditos): P2 do parecer R4 (reconciliação justa, conta isolada, retenção por estado, paywall)
+7628d3997a93171e6da76c082d334cc81fe8e1e8 a0bb389eabf7c7931fd2ce6ecb9c8d5f036fc7d8 docs: nona rodada, correções D5 da revisão 2ffe713
+a0bb389eabf7c7931fd2ce6ecb9c8d5f036fc7d8 2ffe713ff30d0986ddbc71b62df20f2c6a40aeb3 fix(cpf): continuidade D5 sem corrida com o checkout, cadeia de documentos e data efetiva (revisão 2ffe713)
+e626274825f7e55e80dcad4fd696a9445c50f257 2318b32c4fe31ea1dbb6e10265224dbd98cfe016 docs(creditos): rodada 6 (integração com staging 9e096a7 e P3)
+2318b32c4fe31ea1dbb6e10265224dbd98cfe016 e68d402588f241b076781939e09e418f1f4c5d22 fix(creditos): P3 residuais das revisões (banco, conta, disputa, Equipe, produção)
+2ffe713ff30d0986ddbc71b62df20f2c6a40aeb3 a10a1c7201d7b7bcb6576947b20f61204b0108aa docs: oitava rodada, grupo A do parecer jurídico (D3 e D5)
+a10a1c7201d7b7bcb6576947b20f61204b0108aa bcb0c6e9a578dc5eab5ceec58aaa5ac04102405b feat(cpf): continuidade assistida do documento da contratante (D5)
+bcb0c6e9a578dc5eab5ceec58aaa5ac04102405b f30e145402bc0325bbeb8610ab51908b12daa8c6 feat(fundador): textos D3 de reserva, prazo até o fim do 7º dia e pagamento tardio
+e68d402588f241b076781939e09e418f1f4c5d22 75212f4f2acc90a26200d4fe238b78eeb948fb59 9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 Merge origin/staging (9e096a7, #203–#208) em codex/creditos-ia-20261022
+75212f4f2acc90a26200d4fe238b78eeb948fb59 491127ff1d62bea97dc5c98d04e81357708153e6 feat(creditos): bloco do WhatsApp.AI sempre visível na página de créditos
+491127ff1d62bea97dc5c98d04e81357708153e6 57088924fa369a7d27be690993229b11f13f19dc feat(creditos): página própria Créditos de IA em Configurações
+f30e145402bc0325bbeb8610ab51908b12daa8c6 f4f3d2645806ec835d3408dcc9c6c5323b049674 docs: sétima rodada, P3-N1
+f4f3d2645806ec835d3408dcc9c6c5323b049674 feb4735c8842f3a2220de2cae12ed3106004c81c test(site): cache do Fundador com relógio controlado (revisão feb4735, P3-N1)
+9e096a72a592e52f5bcc4f2e6d94f28735ab7e65 d9d1011fcfcf19efd4e68855c18ba48792ce79d8 f80982b8a65a0ff3aa2e53b3ab8b8d27cc5319f0 Merge pull request #208 from felipemenegaz-debug/codex/login-limite-pool-20261022
+d9d1011fcfcf19efd4e68855c18ba48792ce79d8 7a4936699413a3843ba1a8e02b6704cb13f5fafd fa46434366001c55fcb646811972997e0b68be6b Merge pull request #207 from felipemenegaz-debug/codex/exportacao-blocos-capacidade-20261022
+f80982b8a65a0ff3aa2e53b3ab8b8d27cc5319f0 993e0e52e9f094ab1add0db2f0f64e05010da89f chore(render): pool de staging em 20 primeiro (gate G2)
+feb4735c8842f3a2220de2cae12ed3106004c81c 3a481f94039449aaf3f9954cd56439a7de5e3ef5 docs: sexta rodada, revisão completa do Astra
+3a481f94039449aaf3f9954cd56439a7de5e3ef5 2a7275c090a5b5d797ef2caa2c59f655c1b891dc fix(site): cache do Fundador não atravessa a mudança de fase (revisão completa P3-1)
+2a7275c090a5b5d797ef2caa2c59f655c1b891dc 1b9cf5c187c8cab9c91968bca87b98b8f027b7a8 fix(cpf): identidade fiscal coerente no painel e no checkout (revisão completa P2-1/P2-2)
+993e0e52e9f094ab1add0db2f0f64e05010da89f a1026117226dd1f516d6ca593d1d9cbf8570b423 fix(autenticacao): limite de login por IP real, só falhas; scrypt fora do pool
+fa46434366001c55fcb646811972997e0b68be6b 326895eaef59eb926e34397220df333cdf754b4e perf(exportacao): PDFs em blocos de 1 MiB na exportação completa
+57088924fa369a7d27be690993229b11f13f19dc 0aa5c3949f7a6f03990e92ce4dbf4173d60b042b feat(creditos): créditos na página onde são usados
+0aa5c3949f7a6f03990e92ce4dbf4173d60b042b 0fad1cb62b97c3bf7ca49a05d06ab2463f3eb160 docs(creditos): D5 revista — sem jurídico (risco assumido), contador com 4 perguntas
+0fad1cb62b97c3bf7ca49a05d06ab2463f3eb160 d6613697a41d51a5864460b993f932d6c3635409 docs(creditos): rodada 5 (P2-N2)
+d6613697a41d51a5864460b993f932d6c3635409 bfcf29a37e4bc61209e80e32705788f67c548896 fix(creditos): ramo REVISAO grava o status lido (P2-N2)
+1b9cf5c187c8cab9c91968bca87b98b8f027b7a8 cd8581a49ddff1c4a1feb312256b237ee04f6a22 docs: quinta rodada, P3 restantes
+cd8581a49ddff1c4a1feb312256b237ee04f6a22 ce0268048f21a7ce21f3fef8b6a76b9918667d58 Ofertas, site e testes: P3 restantes da revisão de db39107..f0e72e9
+ce0268048f21a7ce21f3fef8b6a76b9918667d58 f0e72e99f0a6479a3b7e89aac54347f03f2fd4e0 090 e aplicadores: P3 restantes da revisão de db39107..f0e72e9
+bfcf29a37e4bc61209e80e32705788f67c548896 d05429c42aea76e1579606ed39374df9492ca515 docs(creditos): rodada 4 (revisão do delta 095)
+d05429c42aea76e1579606ed39374df9492ca515 630515f1f2b80246bcc882fde4088c57d035a9c5 fix(creditos): estorno parcial por episódio e P3 da revisão do delta
+630515f1f2b80246bcc882fde4088c57d035a9c5 5a455360f708877f86111c45e7d9de0bf70c67bf docs(creditos): 095, correções P2, hashes e resultados da rodada 3
+5a455360f708877f86111c45e7d9de0bf70c67bf 971ca755e3d0fb3dcb6396794def0035283cf759 feat(creditos): renumera a migration para 095 e corrige os P2 da revisão
+f0e72e99f0a6479a3b7e89aac54347f03f2fd4e0 fb8f7ff0c914e82d3474401f565a560f247be770 docs: quarta rodada, P3 das revisões independentes
+fb8f7ff0c914e82d3474401f565a560f247be770 797803363c5b0128a8b1bb3a7b3ce17b7db68dd6 Ofertas, site e D-C4: P3 das revisões independentes
+797803363c5b0128a8b1bb3a7b3ce17b7db68dd6 db3910713a80bb85c6f01d95a779bf5074716b66 090/091 e aplicadores: P3 das revisões independentes
+db3910713a80bb85c6f01d95a779bf5074716b66 d6a30a1b6249aa7ab280d7ff1836feb211d2c017 docs: resultados da validação da terceira rodada
+d6a30a1b6249aa7ab280d7ff1836feb211d2c017 f2e0d5f5fa668fa7f482228cdc88cd6ea869e10b docs: correções da revisão independente (terceira rodada) e plano atualizado
+f2e0d5f5fa668fa7f482228cdc88cd6ea869e10b 530622520b4a96d5a6ba5a8fab1e38cdc44629c3 Perfil: teste da aplicação PF pelo serviço (CNPJ NULL, PJ sem CNPJ recusado)
+530622520b4a96d5a6ba5a8fab1e38cdc44629c3 df7c48fa7b06529bc3cd2f9a3c05dd376713fef1 D3: data do pagamento (boleto), critério único por dia, recusa visível e prazo junto do link
+df7c48fa7b06529bc3cd2f9a3c05dd376713fef1 2927d4552915a9aef97d2d78bd4b0cd4e7f75bca 091: DV só na inserção (gatilho) e prova de preservação dos aplicadores sem falso alarme
+2927d4552915a9aef97d2d78bd4b0cd4e7f75bca b9812cd33b0dc71787d7cb130fee707c7a575e38 docs: registrar D1–D5, conferência da implementação, Perfil PF e validações da segunda rodada
+b9812cd33b0dc71787d7cb130fee707c7a575e38 d13b6c893170980f07c2d3691b6a9f3e74d009e2 Testes: aplicadores 090/091 em PostgreSQL descartável e E2E de validade e Perfil PF
+d13b6c893170980f07c2d3691b6a9f3e74d009e2 e9f0447cdd7a72329c00702bc8e0e8a77e2bd1e3 Perfil: contratante pessoa física aplica sem CNPJ (impedimento técnico; identificação depende da Astra)
+e9f0447cdd7a72329c00702bc8e0e8a77e2bd1e3 6f53f1e7c4fa05f507b1d5ca60f7cd46b825520c Fundador: aplica as decisões D1–D4 (oferta persistida, calendário, validade de 7 dias, legado)
+971ca755e3d0fb3dcb6396794def0035283cf759 8ab9fc4f3eeef3584539378628397bd1bff5fbbd docs: decisoes D1-D5 dos creditos de IA (delegadas por Felipe) e alerta CRITICO aprovado
+8ab9fc4f3eeef3584539378628397bd1bff5fbbd fb46b6506e1989c9269e6e03717be94be4d7d114 creditos: prova da ordem de travas corte x geracao (M16 equivalente, M17 deadlock) e expiracao sem dependencia de tempo
+fb46b6506e1989c9269e6e03717be94be4d7d114 3a09462f67ba44a42fd23ec3ad49836b45bf5693 docs: pacotes de creditos de IA (implementacao local, testes, limites e pendencias)
+3a09462f67ba44a42fd23ec3ad49836b45bf5693 953e6d9e32be962f8d8238fde6c150ffa82428e5 creditos: testes unitarios, PostgreSQL descartavel, E2E Playwright e dublê Asaas da cobranca avulsa
+953e6d9e32be962f8d8238fde6c150ffa82428e5 e74944864cad5f44edd0202b6e38a4f36eb8abe9 creditos: aplicadores e blocos de Shell da 090 derivados da 089
+e74944864cad5f44edd0202b6e38a4f36eb8abe9 10e4de03ff585643cdcfe25f8ea489b0e86b5e19 creditos: exportacao classifica as tabelas da 090 e retrato de colunas
+10e4de03ff585643cdcfe25f8ea489b0e86b5e19 6c8c26dca844701e0ddd0e7bd032808fcd4e053f creditos: tela Assinatura > Creditos de IA e saldo da empresa no editor de convites
+6c8c26dca844701e0ddd0e7bd032808fcd4e053f f4c2b40e4f5ede1712effcc630923fbba2020078 creditos: dominio, extrato, compra avulsa Asaas, servico unico de pagamento, devolucao, corte do legado e Convites
+f4c2b40e4f5ede1712effcc630923fbba2020078 f3e94ff5756944041b9adb5b859a4da74e93a033 creditos: migration 090 (carteiras, lotes, extrato imutavel, pedidos, devolucoes) com pre/postcheck, rollback e inventario
+f3e94ff5756944041b9adb5b859a4da74e93a033 326895eaef59eb926e34397220df333cdf754b4e docs: planejar pacotes de creditos de IA e cobranca avulsa
+6f53f1e7c4fa05f507b1d5ca60f7cd46b825520c 7b4db68413a93f27e863784c4b9af2391f96055b docs: implementação local de CPF e campanha Fundador (decisões pendentes, validação, homologação)
+7b4db68413a93f27e863784c4b9af2391f96055b 77520e18fcf2443c6f194729fed51fc5bb931fc6 CPF do contratante: migration 091, validação única e jornada PF (desligada)
+77520e18fcf2443c6f194729fed51fc5bb931fc6 afc427ca85f3cc4cb1588908f99f58d01a88e8d4 Site e assinatura: textos Fundador pela campanha persistida, sem data nem estoque fictício
+afc427ca85f3cc4cb1588908f99f58d01a88e8d4 35a429b77e170c710931ccc63b6e1ed7c012b2d1 Campanha Fundador em duas fases: migration 090, domínio e aplicadores (desligada)
+35a429b77e170c710931ccc63b6e1ed7c012b2d1 1a9cfe8048251d6b9a73356779f0754f9d6b05cf Painel: iniciar teste grátis em contratante provisionada (piloto e conversão)
+1a9cfe8048251d6b9a73356779f0754f9d6b05cf 326895eaef59eb926e34397220df333cdf754b4e docs: planejar CPF e campanha Fundador em duas fases
+155b652cc53ba2b2bdee71ae1ade30e05fe2cc23 bfdce9d20c446bbcfd95e2d0d03591bdf4a477f0 feat(legal): decisões de Felipe de 21/10 na v2 (L10, L11, retenção e reajuste)
+bfdce9d20c446bbcfd95e2d0d03591bdf4a477f0 9b0de8acee70e42dcaae8188ea44ce20a600c1fd 2139966344468be6d63de39e9799d366b83a1b36 merge: staging 2139966 (#199, aviso minuta5a e consentimento dos Convites com IA) na v2 dos textos legais
+9b0de8acee70e42dcaae8188ea44ce20a600c1fd 44167269910224a44569a59e9676e938c22feb4d feat(legal): minutas v2 dos Termos, Aviso de privacidade e Acordo de Tratamento de Dados (parecer Astra 21/10)

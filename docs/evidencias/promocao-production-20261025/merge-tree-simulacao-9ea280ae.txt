@@ -1,0 +1,25 @@
+fa5483bdef0bbf0f525686dc8c5cfa40b4839543
+components/admin/ContratoAdmin.tsx
+components/admin/ListaContratos.tsx
+components/admin/contrato-tela-interacao.test.ts
+components/admin/lista-contratos-tela.test.ts
+lib/contratos/services/lista-contratos.postgres.test.ts
+lib/contratos/services/lista-contratos.test.ts
+lib/contratos/services/lista-contratos.ts
+
+Auto-merging components/admin/ContratoAdmin.tsx
+CONFLICT (content): Merge conflict in components/admin/ContratoAdmin.tsx
+Auto-merging components/admin/ListaContratos.tsx
+CONFLICT (add/add): Merge conflict in components/admin/ListaContratos.tsx
+Auto-merging components/admin/contrato-tela-interacao.test.ts
+CONFLICT (add/add): Merge conflict in components/admin/contrato-tela-interacao.test.ts
+Auto-merging components/admin/lista-contratos-tela.test.ts
+CONFLICT (add/add): Merge conflict in components/admin/lista-contratos-tela.test.ts
+Auto-merging lib/contratos/services/lista-contratos.postgres.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.postgres.test.ts
+Auto-merging lib/contratos/services/lista-contratos.test.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.test.ts
+Auto-merging lib/contratos/services/lista-contratos.ts
+CONFLICT (add/add): Merge conflict in lib/contratos/services/lista-contratos.ts
+Auto-merging lib/contratos/services/revisao-pos-assinatura.test.ts
+Auto-merging scripts/regressao-v1-selecao.cjs

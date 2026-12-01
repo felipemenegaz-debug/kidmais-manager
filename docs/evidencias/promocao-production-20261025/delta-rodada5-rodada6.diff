@@ -1,0 +1,49 @@
+--- rodada5/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
++++ rodada6/docs/PLANO_PROMOCAO_PRODUCTION_20261025.md
+@@ -1,6 +1,6 @@
+ # Plano da promoção ampla staging → production — 25/10/2026
+ 
+-Estado: **PLANO LOCAL PARA REVISÃO — rodada 5** (rodadas 1 a 4 REPROVADAS na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
++Estado: **PLANO LOCAL PARA REVISÃO — rodada 6** (rodadas 1 a 5 REPROVADAS na revisão independente de 25/10/2026; correções na §14). Nenhuma operação externa foi executada por esta preparação. Este documento não autoriza merge, deploy, migration, SQL, backup, restore, mudança de env/cron/flags ou teste em banco. Cada etapa do runbook (§9) exige autorização explícita de Felipe para o alvo, a ação e o SHA nomeados, depois da revisão independente ([handoff](PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md)).
+ 
+ Checkout desta preparação: `kidmais-manager-planejamento-production-20261025`, branch local `codex/planejamento-production-20261025` criada sobre `d29a292a54f7b4bd8b5614e4535d303cb23f0dfc`, clone com `core.autocrlf=false`, **sem commit**. Documentos irmãos:
+ 
+@@ -391,11 +391,11 @@
+ 
+ 1. **Congelar.** Não iniciar migration, deploy ou mudança de env novos. Registrar hora UTC, etapa, comando e saída (código e mensagem nomeada). Saída ausente = resultado desconhecido: não repetir.
+ 2. **Identificar o estado efetivo**, sem inferir um plano pelo outro: deploy live e commit (Render); estado de cada migration pelo CONFERIR somente leitura dos aplicadores; marcadores no disco; manutenção (ON/OFF); consumidores internos (pausados/ativos); health.
+-3. **Classificar.**
+-   - **Seguro** — combinação compatível e health `ready`: código `00d3019a` com schema até o grupo A (E2b–E4b, ou E5 com build falho e anterior live); código `M` com qualquer prefixo completo de B/C (E5–E7, inclusive migration de E6 que falhou de forma atômica, porque a candidata detecta as ausentes); deploy de env (E4b) falho com o anterior live e valor de env conhecido.
+-   - **Inseguro** — código antigo com 090 ou 094 aplicada; migration em estado parcial ou COMMIT indeterminado; health 503; consumidores que não retomam; pagamentos possivelmente perdidos na janela sem B-14 concluído.
+-4. **Se seguro:** health `ready` → retomar os consumidores internos (A3b; se o mecanismo for env, aguardar o deploy decorrente live e saudável) → conferir que voltaram a processar → desligar a manutenção (A3) → health e logs → executar B-14 para os eventos de cobrança da janela, se B-11/B-14 indicarem eventos não entregues → registrar o estado final (código, schema, consumidores, manutenção) na nota do vault e nas evidências.
+-5. **Se inseguro: manter contido** — manutenção ON e consumidores pausados — até a recuperação reclassificar o estado como seguro: deploy do código compatível, down autorizado (só sem dados novos), correção para frente ou restore com B-14. Condição de saída explícita: passo 3 dar "seguro". Se a contenção passar de 60 min, Felipe decide e registra a comunicação a clientes; a contenção nunca é encerrada só por tempo.
++3. **Classificar.** Termos de B-14 usados aqui: **"B-14 disponível"** = procedimento implementado, revisado e validado, com autorização A-B14 vigente (pré-condição de E0); **"reconciliação da janela concluída"** = B-14 executado para os eventos de cobrança desta janela até o critério de encerramento do próprio procedimento.
++   - **Seguro** — combinação compatível, health `ready` **e nenhuma regressão funcional ou validação obrigatória em aberto**: as verificações da §8.4/E7 que se aplicam ao estado efetivo foram executadas e passaram (o health só cobre banco, manifesto Festa e OTP; não cobre Contratos, autenticação, agenda etc.). Combinações compatíveis: código `00d3019a` com schema até o grupo A (E2b–E4b, ou E5 com build falho e anterior live); código `M` com qualquer prefixo completo de B/C (E5–E7, inclusive migration de E6 que falhou de forma atômica, porque a candidata detecta as ausentes); deploy de env (E4b) falho com o anterior live e valor de env conhecido. Quando o código efetivo é o anterior e o schema só tem o grupo A, a verificação aplicável é a leitura estrita da §8.4 (o comportamento é o já em produção).
++   - **Inseguro** — código antigo com 090 ou 094 aplicada; migration em estado parcial ou COMMIT indeterminado; health 503; **regressão funcional conhecida ou verificação obrigatória falhada/não executada**; consumidores que não retomam; eventos de cobrança possivelmente não entregues **sem B-14 disponível**.
++4. **Se seguro (reabertura):** health `ready` → retomar os consumidores internos (A3b; se o mecanismo for env, aguardar o deploy decorrente live e saudável) → conferir que voltaram a processar → desligar a manutenção (A3) → health e logs. **Depois da reabertura** (a reentrega de webhooks precisa do web aberto): se B-11/B-14 indicarem eventos não entregues na janela, executar a reconciliação da janela com B-14 (A-B14). O **encerramento definitivo** da janela — registro do estado final (código, schema, consumidores, manutenção, reconciliação) na nota do vault e nas evidências — só acontece com a **reconciliação da janela concluída** ou com o registro de que não houve evento não entregue. Uma falha da reconciliação não fecha o serviço por si só, mas mantém a janela aberta, com responsável (Felipe) e pendência registrada.
++5. **Se inseguro: manter contido** — manutenção ON e consumidores pausados — até a recuperação reclassificar o estado como seguro: deploy do código compatível, down autorizado (só sem dados novos), correção para frente (com nova execução das verificações afetadas da §8.4/E7) ou restore seguido da reconciliação da janela com B-14. Condição de saída explícita: passo 3 dar "seguro", inclusive com as verificações funcionais afetadas repetidas e aprovadas. Se a contenção passar de 60 min, Felipe decide e registra a comunicação a clientes; a contenção nunca é encerrada só por tempo.
+ 6. **Uma janela por vez.** Uma nova janela só começa com o estado final registrado e a revisão do motivo da parada.
+ 
+ Artefatos de comando (para revisão, sem execução): os blocos já existentes `scripts/bloco-shell-089/090/091/095/096/097.cjs` (modo production) e o comando P1 `docs/evidencias/backup-production-comando-codex-20261011.txt` servem de modelo; os de 092–094/099/100 e as conferências de E1 dependem do backlog. Não há comando pronto para colar nesta entrega, de propósito.
+@@ -528,3 +528,10 @@
+ | P2-1 — saídas por falha (E4, E4b, E5, E6) sem encerramento completo; manutenção/consumidores podiam ficar presos | §9.1 ENC: procedimento comum referenciado por todas as saídas E2b–E7, com estado efetivo, classificação seguro/inseguro, retomada e contenção com condição de saída explícita; A3/A3b apontam para o ENC |
+ | P3-2 — referências operacionais com os números de `d29a292a` | §8.1 item 5, E0 e A5 exigem todos os conflitos da simulação da candidata congelada (hoje 7); §2.3 e handoff marcam os números antigos como históricos; #235 incluída na §8.3 |
+ | P3-3 — efeitos da autenticação no navegador, no logout e na seleção de empresa | §8.4 e A7b completas; seleção de empresa só para a empresa da própria conta |
++
++**Rodada 5 — REPROVADO** (1 P2 + 1 P3; 23/23 hashes; estado remoto igual às 12:05–12:07Z). Fechados: R4 P3-2 e R4 P3-3. Tratamento na rodada 6:
++
++| Achado | Tratamento |
++| --- | --- |
++| P2-1 — ENC classificava como seguro com health `ready` mesmo com regressão funcional conhecida | "Seguro" exige as verificações aplicáveis da §8.4/E7 executadas e aprovadas; regressão conhecida ou verificação falhada/não executada é "inseguro"; a saída exige correção e repetição da verificação afetada |
++| P3-2 — "B-14 concluído" com dois sentidos | termos separados: "B-14 disponível" (pré-condição, entra na classificação) × "reconciliação da janela concluída" (após a reabertura, condição do encerramento definitivo); ordem recuperação → reabertura → reconciliação → encerramento explícita |
+--- rodada5/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
++++ rodada6/docs/PLANO_PROMOCAO_PRODUCTION_20261025_HANDOFF_REVISAO.md
+@@ -1,6 +1,6 @@
+-# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 5
++# Handoff — revisão independente do plano de promoção (25/10/2026) — rodada 6
+ 
+-Rodadas 1–4 REPROVADAS (a 4ª com 1 P2 + 2 P3). Esta rodada revisa o **delta** da rodada 5 (`delta-rodada4-rodada5.diff`); o histórico está na §14 do plano.
++Rodadas 1–5 REPROVADAS (a 5ª com 1 P2 + 1 P3). Esta rodada revisa o **delta** da rodada 6 (`delta-rodada5-rodada6.diff`); o histórico está na §14 do plano.
+ 
+ Revisor: modelo/agente diferente do autor (Astra), **somente leitura**. Não corrigir em silêncio; devolver parecer com APROVADO / APROVADO COM RESSALVAS / REPROVADO e achados P1/P2/P3.
+ 
