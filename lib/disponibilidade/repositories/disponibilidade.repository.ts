@@ -13,6 +13,7 @@ import type {
   RegraCapacidadeAgenda,
 } from "./models.ts";
 import { exigirTravaConfiguracao } from "../../agenda/trava-configuracao.ts";
+import { depoisEfetivo } from "../../agenda/ajuste-inicio.ts";
 
 // Escopo (062): toda função abaixo aceita um EscopoAgenda opcional. Sem a 062 instalada as consultas são as
 // anteriores (agenda global) e o escopo é ignorado; com a 062, a comparação passa a ser por recurso
@@ -26,6 +27,8 @@ type ConfiguracaoAgendaRow = {
   horario_inicio_padrao: string;
   horario_fim_padrao: string;
   tolerancia_inicio_minutos: number;
+  /** H-2 (143): NULL = igual ao antes; sem a coluna, também NULL (leitura tolerante por to_jsonb). */
+  tolerancia_inicio_depois_minutos?: number | null;
   passo_inicio_minutos: number;
   ordem_exibicao: number;
   ativo: boolean;
@@ -61,6 +64,8 @@ function mapConfiguracao(row: ConfiguracaoAgendaRow): ConfiguracaoAgendaRecord {
     horarioInicioPadrao: row.horario_inicio_padrao,
     horarioFimPadrao: row.horario_fim_padrao,
     toleranciaInicioMinutos: Number(row.tolerancia_inicio_minutos),
+    toleranciaInicioDepoisMinutos: depoisEfetivo(Number(row.tolerancia_inicio_minutos),
+      row.tolerancia_inicio_depois_minutos == null ? null : Number(row.tolerancia_inicio_depois_minutos)),
     passoInicioMinutos: Number(row.passo_inicio_minutos),
     ordemExibicao: Number(row.ordem_exibicao),
     ativo: row.ativo,
@@ -115,6 +120,7 @@ const configuracaoColumns = `
        horario_inicio_padrao::text AS horario_inicio_padrao,
        horario_fim_padrao::text AS horario_fim_padrao,
        tolerancia_inicio_minutos,
+       (to_jsonb(configuracao_agenda) ->> 'tolerancia_inicio_depois_minutos')::smallint AS tolerancia_inicio_depois_minutos,
        passo_inicio_minutos,
        ordem_exibicao,
        ativo,
@@ -163,7 +169,7 @@ export async function listarConfiguracoesAgendaAtivas(
     `WITH candidatas AS (${candidatasAgendaPorNivel("$1", "$2")}
      )
      SELECT id, codigo, nome, horario_inicio_padrao, horario_fim_padrao, tolerancia_inicio_minutos,
-            passo_inicio_minutos, ordem_exibicao, ativo, dias_semana, desativado_a_partir_de
+            tolerancia_inicio_depois_minutos, passo_inicio_minutos, ordem_exibicao, ativo, dias_semana, desativado_a_partir_de
        FROM candidatas
       WHERE nivel = (SELECT max(nivel) FROM candidatas)
       ORDER BY ordem_exibicao ASC, codigo ASC`,

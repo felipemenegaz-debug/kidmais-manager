@@ -31,12 +31,12 @@ test('a ordem bate com approvedFiles do inventário: mesma ordem relativa a part
   // Fora da cadeia: só a 098 (excluída) e a 099/105 (já aplicadas), marcadas explicitamente e sem aplicador.
   const fora = o.ORDEM.filter(p => p.situacao !== 'APLICAR');
   assert.deepEqual(fora.map(p => [p.id, p.situacao, p.aplicador]), [['098', 'EXCLUIDA', null], ['099', 'JA_APLICADA', null], ['105', 'JA_APLICADA', null],
-    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null]]);
+    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null]]);
   for (const p of fora.filter(x => x.situacao === 'PELO_REGISTRO')) { assert.equal(p.registro, o.REGISTRO); assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-' + (p.id === '129' ? '129-bootstrap' : p.id) + '-autorizado'), p.id); }
   assert.match(fora[0].escopo, /nunca entra/); assert.match(fora[0].escopo, /a 102 e a 108 recusam/);
   // Os passos que rodam, achatados, são o inventário sem 098, 099 e 105, NA MESMA ORDEM.
   const executadas = o.PASSOS.flatMap(p => p.migrations);
-  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136'].includes(id)));
+  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '143'].includes(id)));
   assert.ok(!executadas.includes('098') && !o.PASSOS.some(p => /098/.test(p.id) || /098/.test(arquivoDe(p))));
   // A cadeia pedida, passo a passo.
   assert.deepEqual(o.PASSOS.map(p => p.id), ['089', '090', '091', '092-093', '094', '095', '096', '097', '100', '102-103', '104-106', '107-108', '109',
@@ -150,4 +150,14 @@ test('módulo puro: não conecta, não lê env, não grava; o roteiro em docs/ �
   assert.ok(doc.indexOf('### 1. 089') < doc.indexOf('### 5. 094') && doc.indexOf('### 5. 094') < doc.indexOf('### 23. 115') && doc.indexOf('### 23. 115') < doc.indexOf('### 24. 123') && doc.indexOf('### 24. 123') < doc.indexOf('### 25. 122') && doc.indexOf('### 25. 122') < doc.indexOf('### 26. 124') && doc.indexOf('### 26. 124') < doc.indexOf('### 27. 125'));
   assert.match(doc, /\| 098 \| EXCLUIDA \|/); assert.match(doc, /\| 099 \| JA_APLICADA \|/); assert.match(doc, /\| 105 \| JA_APLICADA \|/);
   assert.doesNotMatch(doc, /SENHA|postgres(ql)?:\/\/|dpg-/);
+});
+
+test('143 (Astra r1, P1): o passo e o roteiro dizem a sequência H-2a em todas as réplicas → 143 → H-2b e o piso de volta H-2a', () => {
+  const p = o.ORDEM.find(x => x.id === '143');
+  assert.ok(p, '143 na ordem');
+  const texto = JSON.stringify(p);
+  assert.match(texto, /SEQUÊNCIA: 1\) código H-2a LIVE em todas as réplicas \(web e worker\), nenhuma H-1 viva; 2\) a 143; 3\) só então a H-2b/);
+  assert.match(texto, /PISO DE VOLTA depois da 143 = H-2a, nunca a H-1/);
+  const linha = o.roteiro().split('\n').filter(l => l.includes('143'));
+  assert.ok(linha.some(l => /SEQUÊNCIA/.test(l) && /PISO DE VOLTA/.test(l)), 'o roteiro gerado traz a sequência e o piso');
 });

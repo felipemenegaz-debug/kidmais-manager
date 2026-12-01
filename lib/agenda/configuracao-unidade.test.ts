@@ -71,10 +71,10 @@ test("ida a mais de um salão: comparação fechada, um caso por campo", () => {
     saloes: [{ id: "s1", nome: "Salão 1", capacidadeConvidados: 80 }],
     combinados: [],
     horarios: [
-      { id: "h1", codigo: "TURNO_1", nome: "Manhã", inicio: "10:00", fim: "14:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, herdado: false, festasFuturas: { quantidade: 2, proxima: null, ultima: null } },
-      { id: "h2", codigo: "TURNO_2", nome: "Tarde", inicio: "15:00", fim: "19:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
+      { id: "h1", codigo: "TURNO_1", nome: "Manhã", inicio: "10:00", fim: "14:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, ajusteInicioAntesMinutos: 30, ajusteInicioDepoisMinutos: 30, herdado: false, festasFuturas: { quantidade: 2, proxima: null, ultima: null } },
+      { id: "h2", codigo: "TURNO_2", nome: "Tarde", inicio: "15:00", fim: "19:00", dias: [6, 7], capacidade: 1, desativadoAPartirDe: null, saloes: [], ajusteInicioMinutos: 30, ajusteInicioAntesMinutos: 30, ajusteInicioDepoisMinutos: 30, herdado: false, festasFuturas: { quantidade: 0, proxima: null, ultima: null } },
     ],
-    versaoAgenda: "v", maisDeUmSalaoLiberado: true,
+    versaoAgenda: "v", maisDeUmSalaoLiberado: true, ajusteDepoisDisponivel: true,
   } as AgendaEscopo;
   const ida = (): SalvarAgenda => ({
     estabelecimentoId: null, modo: "FIXO", capacidadeTipo: "POR_SALAO", limiteFestasDia: 4, intervaloMinimoMinutos: 60,
