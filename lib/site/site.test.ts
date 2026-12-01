@@ -385,6 +385,22 @@ test('cadastro fechado não expõe CTA; aberto mantém /cadastro', () => {
     assert.doesNotMatch(render(Planos, { publicado: true, aberto: false, contato: configuracaoSite({}) }), /href="\/cadastro"/);
 });
 
+test('passo "HOJE" do teste grátis segue o cadastro: aberto manda criar a conta, fechado manda agendar a demonstração', () => {
+    const passoHoje = (props: Record<string, unknown>) => {
+        // O React separa texto e expressões com <!-- -->; sai antes de comparar a frase.
+        const achado = render(Planos, { publicado: true, contato: configuracaoSite({}), ...props }).replace(/<!-- -->/g, '').match(/<b>HOJE<\/b><p>(.*?)<\/p>/);
+        assert.ok(achado, 'passo HOJE presente');
+        return achado[1];
+    };
+    assert.equal(passoHoje({ aberto: true }), 'Crie a conta, confirme o e-mail e cadastre o buffet pelo CNPJ. Sem cartão.');
+    assert.equal(passoHoje({ aberto: true, cpf: true }), 'Crie a conta, confirme o e-mail e cadastre o buffet pelo CNPJ ou pelo CPF de quem contrata. Sem cartão.');
+    for (const cpf of [false, true]) {
+        const fechado = passoHoje({ aberto: false, cpf });
+        assert.equal(fechado, 'Agende a demonstração. A conta do seu buffet é criada com você, sem cartão.');
+        assert.doesNotMatch(fechado, /crie a conta|confirme o e-mail/i, 'cadastro fechado não manda criar a conta');
+    }
+});
+
 test('cadastro fechado: "Agendar demonstração" pelo WhatsApp comercial, e-mail sem WhatsApp, aviso sem canal', () => {
     const whatsapp = configuracaoSite({ SITE_ATENDIMENTO_WHATSAPP: '+55 (61) 90000-0000', SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' });
     const porWhatsapp = render(Cadastro, { aberto: false, contato: whatsapp });
@@ -499,8 +515,10 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     for (const item of porId.premium.itens.filter(i => i.recursos.includes('walle_whatsapp')))
         assert.doesNotMatch(item.texto, /uso justo|ilimitad|sem limite|\d|franquia|teto|mensagens/i, item.texto);
     for (const adicional of adicionais) assert.doesNotMatch(adicional.descricao, /cobrado por uso\./, 'nenhum excedente cobrado automaticamente (D-C6)');
-    // D-LAN-4 (23/11): teste grátis com tudo do Premium, aberto a todos.
-    assert.ok(porId.premium.itens.some(i => i.recursos.length === 0 && i.texto === 'Teste grátis de ' + comercial.testeDias + ' dias com tudo do Premium, aberto a todos os buffets'));
+    // D-LAN-4 (23/11) e decisão de Felipe em 30/11/2026: o teste grátis vale para todos os planos e fica no bloco do teste,
+    // não como item do cartão do Premium.
+    assert.equal(porId.premium.itens.filter(i => /teste grátis/i.test(i.texto)).length, 0, 'cartão do Premium sem item do teste grátis');
+    assert.match(render(Planos, { publicado: true, aberto: true, contato: configuracaoSite({}) }).replace(/<!-- -->/g, ''), new RegExp('DIAS 1 A ' + comercial.testeDias + '</b><p>Use tudo do Premium'));
     // D-LOTE-6: 5 na implantação, 10/mês, 30/mês.
     const importacao = (id: string) => incluido(id, 'importacao')[0].texto;
     assert.match(importacao('essencial'), /até 5 documentos/); assert.match(importacao('profissional'), /até 10 documentos por mês/); assert.match(importacao('premium'), /até 30 documentos por mês/);
