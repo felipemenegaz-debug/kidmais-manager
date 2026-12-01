@@ -22,12 +22,14 @@ test('a tela cobre os estados e não envia concessão nem arquivo', () => {
     assert.match(tela, /Mesmo endereço da sede/);
     assert.match(tela, /reautenticar/);
     assert.doesNotMatch(tela, /type="file"|perfil_empresa_concessoes|INSERT INTO/);
-    assert.match(estilo, /#161022/);
-    assert.match(estilo, /#d7c4f5/);
-    assert.match(estilo, /#6d28d9/);
-    assert.match(estilo, /#3dd68c/);
+    assert.match(estilo, /var\(--main-bg\)/);
+    assert.match(estilo, /var\(--card-bg\)/);
+    assert.match(estilo, /max-width: 1200px/);
     assert.match(estilo, /max-width: 720px/);
     assert.match(estilo, /prefers-reduced-motion/);
+    assert.match(tela, /Endereços/);
+    assert.match(tela, /Marca/);
+    assert.doesNotMatch(tela, /type="file"/);
 });
 
 test('a API usa sessão, origem e CSRF e não concede acesso', () => {

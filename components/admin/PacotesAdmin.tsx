@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
+import { codigoDeNome } from './codigo-pacote';
+import { duracaoEmMinutos, formatarDuracaoFesta, partesDaDuracao } from './duracao-festa';
 import styles from './admin.module.css';
 
 type Pacote = {
@@ -21,7 +23,13 @@ type Catalogo = {
   categorias: { id: string; nome: string }[];
 };
 
-const vazio = { codigo: '', nome: '', descricao: '', duracao: '' };
+const MOTIVO_CRIACAO = 'Criação administrativa';
+const MINUTOS = ['00', '15', '30', '45'];
+const vazio = { nome: '', descricao: '', horas: '', minutos: '00' };
+
+function opcoesMinuto(atual: string) {
+  return MINUTOS.includes(atual) ? MINUTOS : [atual, ...MINUTOS];
+}
 
 export default function PacotesAdmin() {
   const [empresaId, setEmpresaId] = useState('');
@@ -81,7 +89,7 @@ export default function PacotesAdmin() {
       const response = await adminFetch('/api/admin/configuracoes/pacotes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acao, empresaId, motivo, ...extra }),
+        body: JSON.stringify({ acao, empresaId, motivo: MOTIVO_CRIACAO, ...extra }),
       });
       await ler(response);
       setAviso('Pacote salvo.');
@@ -95,6 +103,10 @@ export default function PacotesAdmin() {
   }
 
   async function alterar(id: string, acao: string, extra: Record<string, unknown> = {}) {
+    if (motivo.trim().length < 3) {
+      setErro('Informe o motivo desta alteração.');
+      return;
+    }
     setCarregando(true);
     setErro('');
     setAviso('');
@@ -127,6 +139,10 @@ export default function PacotesAdmin() {
   }
 
   async function salvarComposicao(id: string, corpo: Record<string, unknown>) {
+    if (motivo.trim().length < 3) {
+      setErro('Informe o motivo desta alteração.');
+      return;
+    }
     setCarregando(true);
     setErro('');
     setAviso('');
@@ -134,7 +150,7 @@ export default function PacotesAdmin() {
       const response = await adminFetch(`/api/admin/configuracoes/pacotes/${id}/composicao`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ empresaId, ...corpo }),
+        body: JSON.stringify({ empresaId, motivo, ...corpo }),
       });
       await ler(response);
       setAviso('Composição salva.');
@@ -165,8 +181,12 @@ export default function PacotesAdmin() {
         <ul>
           {pacotes.map((pacote) => (
             <li key={pacote.id}>
-              <button type="button" onClick={() => { setSelecionado(pacote.id); setForm({ codigo: pacote.codigo, nome: pacote.nome, descricao: pacote.descricao ?? '', duracao: pacote.duracaoMinutos?.toString() ?? '' }); }}>
-                {pacote.nome} ({pacote.codigo}) {pacote.ativo ? 'ativo' : 'inativo'} {pacote.utilizado ? '— utilizado' : ''}
+              <button type="button" onClick={() => {
+                const partes = partesDaDuracao(pacote.duracaoMinutos);
+                setSelecionado(pacote.id);
+                setForm({ nome: pacote.nome, descricao: pacote.descricao ?? '', horas: partes.horas, minutos: partes.minutos });
+              }}>
+                {pacote.nome} · {formatarDuracaoFesta(pacote.duracaoMinutos) || 'sem duração'} {pacote.ativo ? 'ativo' : 'inativo'} {pacote.utilizado ? '— utilizado' : ''}
               </button>
             </li>
           ))}
@@ -174,22 +194,39 @@ export default function PacotesAdmin() {
       )}
 
       <h2>{atual ? 'Editar pacote' : 'Criar pacote'}</h2>
+      {atual && <p>Duração da festa: {formatarDuracaoFesta(atual.duracaoMinutos) || 'não informada'}</p>}
       {atual?.utilizado && <p>Este pacote já foi utilizado. Uma mudança futura cria uma revisão e preserva a anterior.</p>}
       <form onSubmit={(event) => {
         event.preventDefault();
         const descricao = form.descricao.trim() ? form.descricao.trim() : null;
-        const duracaoMinutos = form.duracao.trim() ? Number(form.duracao) : null;
+        const informada = form.horas.trim() !== '' || !['', '00', '0'].includes(form.minutos);
+        const duracaoMinutos = duracaoEmMinutos(form.horas, form.minutos);
+        if (informada && duracaoMinutos == null) {
+          setErro('A duração da festa precisa caber em até 24 horas.');
+          return;
+        }
         if (atual?.utilizado) void alterar(atual.id, 'revisar', { nome: form.nome, descricao, duracaoMinutos });
         else if (atual) void alterar(atual.id, 'editar', { nome: form.nome, descricao, duracaoMinutos });
-        else void enviar('criar', { codigo: form.codigo, nome: form.nome, descricao, duracaoMinutos });
+        else void enviar('criar', { codigo: codigoDeNome(form.nome, (pacotes ?? []).map((pacote) => pacote.codigo)), nome: form.nome, descricao, duracaoMinutos });
       }}>
-        {!atual && <label htmlFor="codigo">Código<input id="codigo" value={form.codigo} onChange={(event) => setForm({ ...form, codigo: event.target.value.toUpperCase() })} required /></label>}
-        <label htmlFor="nome">Nome<input id="nome" value={form.nome} onChange={(event) => setForm({ ...form, nome: event.target.value })} required /></label>
+        <label htmlFor="nome">Nome do pacote *
+          <input id="nome" value={form.nome} onChange={(event) => setForm({ ...form, nome: event.target.value })} required />
+        </label>
         <label htmlFor="descricao">Descrição<textarea id="descricao" value={form.descricao} onChange={(event) => setForm({ ...form, descricao: event.target.value })} /></label>
-        <label htmlFor="duracao">Duração em minutos<input id="duracao" inputMode="numeric" value={form.duracao} onChange={(event) => setForm({ ...form, duracao: event.target.value })} /></label>
-        <label htmlFor="motivo">Motivo<input id="motivo" value={motivo} onChange={(event) => setMotivo(event.target.value)} required minLength={3} /></label>
-        <button type="submit" disabled={carregando || !empresaId}>{atual?.utilizado ? 'Criar revisão' : 'Salvar'}</button>
-        {atual && <button type="button" onClick={() => { setSelecionado(null); setForm(vazio); }}>Novo pacote</button>}
+        <fieldset className={styles.duracaoCampos}>
+          <legend>Duração da festa</legend>
+          <label htmlFor="horas">Horas
+            <input id="horas" inputMode="numeric" value={form.horas} onChange={(event) => setForm({ ...form, horas: event.target.value.replace(/\D/g, '').slice(0, 2) })} />
+          </label>
+          <label htmlFor="minutos">Minutos
+            <select id="minutos" value={form.minutos} onChange={(event) => setForm({ ...form, minutos: event.target.value })}>
+              {opcoesMinuto(form.minutos).map((opcao) => <option key={opcao} value={opcao}>{opcao}</option>)}
+            </select>
+          </label>
+        </fieldset>
+        {atual && <label htmlFor="motivo">Motivo<input id="motivo" value={motivo} onChange={(event) => setMotivo(event.target.value)} required minLength={3} /></label>}
+        <button type="button" onClick={() => { setSelecionado(null); setForm(vazio); setMotivo(''); setHistorico(null); }}>Cancelar</button>
+        <button type="submit" disabled={carregando || !empresaId}>{atual?.utilizado ? 'Criar revisão' : atual ? 'Salvar' : 'Criar pacote'}</button>
         {atual && <button type="button" onClick={() => void enviar('duplicar', { origemId: atual.id, codigo: `${atual.codigo}_COPIA` })}>Duplicar</button>}
         {atual && !atual.arquivadoEm && <button type="button" onClick={() => void alterar(atual.id, atual.ativo ? 'desativar' : 'ativar')}>{atual.ativo ? 'Desativar' : 'Ativar'}</button>}
         {atual && !atual.arquivadoEm && <button type="button" onClick={() => { if (window.confirm('Arquivar este pacote? Ele deixa de ser a revisão vigente.')) void alterar(atual.id, 'arquivar'); }}>Arquivar</button>}
@@ -199,7 +236,7 @@ export default function PacotesAdmin() {
       {historico && (
         <section aria-label="Histórico">
           <h2>Histórico</h2>
-          <ul>{historico.map((item) => <li key={item.id}>{item.nome} {item.vigente ? '(vigente)' : '(anterior)'}</li>)}</ul>
+          <ul>{historico.map((item) => <li key={item.id}>{item.nome} · {formatarDuracaoFesta(item.duracaoMinutos) || 'sem duração'} {item.vigente ? '(vigente)' : '(anterior)'}</li>)}</ul>
         </section>
       )}
 

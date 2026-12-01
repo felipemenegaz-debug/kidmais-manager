@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import styles from './admin.module.css';
+import tokens from './tokens.module.css';
 import Link from 'next/link';
 import KidmaisBrand from '@/components/layout/KidmaisBrand';
 import { itemAtivo, itensNavegacao } from '@/lib/admin/navegacao';
@@ -14,7 +15,6 @@ export default function AdminShell({ children }: {
     const [name, setName] = useState<string | null>(null);
     const [configurar, setConfigurar] = useState(false);
     const [aberto, setAberto] = useState(false);
-    const [recolhido, setRecolhido] = useState(false);
     const menuRef = useRef<HTMLButtonElement>(null);
     const painelRef = useRef<HTMLElement>(null);
     const router = useRouter();
@@ -47,7 +47,7 @@ export default function AdminShell({ children }: {
         return () => document.removeEventListener('keydown', tecla);
     }, [aberto]);
     if (path === '/admin/login')
-        return <div className={styles.shell}>{children}</div>;
+        return <div className={`${tokens.tema} ${styles.shell}`}>{children}</div>;
     if (!name)
         return <p>Verificando sessão…</p>;
     const itens = itensNavegacao(configurar);
@@ -56,10 +56,10 @@ export default function AdminShell({ children }: {
         setAberto(false);
         menuRef.current?.focus();
     }
-    return <div className={styles.shell}>
+    return <div className={`${tokens.tema} ${styles.shell}`}>
         <button ref={menuRef} className={styles.menu} type="button" aria-expanded={aberto} aria-controls="menu-admin" onClick={() => setAberto((valor) => !valor)}>{aberto ? 'Fechar menu' : 'Abrir menu'}</button>
         {aberto && <button className={styles.cortina} type="button" aria-label="Fechar menu" onClick={fechar} />}
-        <aside id="menu-admin" ref={painelRef} className={styles.sidebar} data-aberto={aberto} data-recolhido={recolhido}>
+        <aside id="menu-admin" ref={painelRef} className={styles.sidebar} data-aberto={aberto}>
             <KidmaisBrand subtitle="Gestão de festas" href="/admin/contratos" />
             <header className={styles.conta}>
                 <p>{name}</p>
@@ -72,7 +72,6 @@ export default function AdminShell({ children }: {
                     }
                 }}>Sair</button>
             </header>
-            <button className={styles.recolher} type="button" aria-pressed={recolhido} onClick={() => setRecolhido((valor) => !valor)}>{recolhido ? 'Expandir menu' : 'Recolher menu'}</button>
             <nav aria-label="Menu administrativo">
                 {grupos.map((grupo) => {
                     const links = itens.filter((item) => item.grupo === grupo);

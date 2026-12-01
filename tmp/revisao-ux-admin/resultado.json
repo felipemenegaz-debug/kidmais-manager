@@ -1,0 +1,64 @@
+{
+  "perfilDesktop": {
+    "recoler": false,
+    "overflow": false,
+    "fundo": "rgb(9, 13, 27)",
+    "fonte": "Inter, \"Inter Fallback\", Inter, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+    "secoes": [
+      "Identificação",
+      "Endereços",
+      "Contatos",
+      "Marca",
+      "Histórico"
+    ],
+    "arquivo": false,
+    "largura": 1425
+  },
+  "notebook": {
+    "overflow": false,
+    "largura": 1265
+  },
+  "perfilMobileAntes": {
+    "overflow": false,
+    "menu": true,
+    "recoler": false,
+    "sidebarFora": true
+  },
+  "gaveta": {
+    "aberto": true,
+    "perfil": true,
+    "recoler": false
+  },
+  "lista": {
+    "minutosCru": false,
+    "duracaoMinutos": false,
+    "codigoCampo": false,
+    "motivo": false,
+    "criar": true,
+    "cancelar": true,
+    "tres": true,
+    "duas": true,
+    "quatro": true
+  },
+  "formulario": {
+    "nome": "Festa Jardim",
+    "horas": "3",
+    "minutos": "30",
+    "codigo": false,
+    "motivo": false,
+    "overflow": false
+  },
+  "revisao": {
+    "motivo": true,
+    "detalhe": true
+  },
+  "cancelar": {
+    "nome": "",
+    "titulo": true,
+    "motivo": false
+  },
+  "pacoteMobile": {
+    "overflow": false,
+    "menu": true
+  }
+}
