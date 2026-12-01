@@ -72,6 +72,12 @@ jobs:
       - name: Serviço de convites — cotas, idempotência e acesso com dependências simuladas
         run: node --test lib/convites/service.test.cjs lib/convites/biblioteca.test.cjs scripts/migration-099-staging.test.cjs
 
+      - name: Aplicador manual da 099 (produção) e blocos de Shell — trava de alvo/identidade, dono das tabelas e funções, vínculo/versão antes do DDL, transação única sob trava exclusiva, preservação, COMMIT confirmado/desfeito/indeterminado e anti-repetição (cliente simulado; bash e bash -i em diretório temporário)
+        run: node --test scripts/migration-099.test.cjs scripts/bloco-shell-099.test.cjs
+
+      - name: Entrega dos aplicadores do grupo A em produção (B-4) — partes ≤ 40 KB conferidas por sha, lista igual à dos blocos do B-1/B-2, montagem só com todas as partes, aplicador rodando da pasta própria, backup antes de gravar, colagem truncada/interativa e LIMPEZA só do que confere (bash em diretório temporário)
+        run: node --test scripts/bloco-shell-entrega-grupo-a-producao.test.cjs
+
       - name: Convites — migration 084, decisão só do operador e fila do painel (dependências simuladas)
         run: node --test lib/convites/recuperacao.test.cjs lib/desenvolvedor/convites-geracoes.test.cjs
 
@@ -110,6 +116,9 @@ jobs:
 
       - name: Aplicador manual da 092–094 (agenda e preços, staging) — trava de alvo, identidade, hashes, estado por migration, ordem, dependências e privilégios CREATE/DONO/REFERENCES, conferência só leitura, backup obrigatório, falha no meio e anti-repetição (cliente simulado)
         run: node --test scripts/migration-092-094.test.cjs
+
+      - name: Aplicador manual da 092–094 (produção) — trava de alvo/identidade/TLS de produção, escopos separados 092-093 (E3) e 094 (E6), o 092-093 nunca alcança a 094, marcadores por escopo e conferência com o plano de cada escopo (cliente simulado)
+        run: node --test scripts/migration-092-094-production.test.cjs
 
       - name: Blocos de Shell da 092–094 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
         run: node --test scripts/bloco-shell-092-094.test.cjs
