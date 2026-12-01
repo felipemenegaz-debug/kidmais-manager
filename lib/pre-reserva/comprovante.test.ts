@@ -5,6 +5,7 @@ import * as cripto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { z } from 'zod';
 import { carregarComponente } from '../../components/admin/teste-componente.ts';
 
 class ErroFalso extends Error {
@@ -158,6 +159,31 @@ test('rota da família: chave desligada responde 404; ligada, a sessão vem ante
   assert.equal(r.status, 202);
   assert.deepEqual(await r.json(), { ok: true, data: { recebido: true, mensagem: comp.FRASE_RECEBIDO } });
   assert.deepEqual(ordem, ['grupo:PEDIDO', 'sessao', 'corpo', 'enviar']);
+});
+
+test('rota de download da Gestão: responde com os cabeçalhos de anexo, nunca com o tipo do arquivo', async () => {
+  const arquivo = Buffer.from('%PDF-1.4\n<script>alert(1)</script>\n%%EOF\n');
+  const fechamento = '11111111-1111-4111-8111-111111111111', comprovante = '22222222-2222-4222-8222-222222222222';
+  const rota = carregarComponente('app/api/admin/fechamentos/[fechamentoId]/comprovantes/[comprovanteId]/arquivo/route.ts', {
+    zod: { z },
+    '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ usuarioId: 'u' }) },
+    '@/lib/http/api-response': { apiErrorResponse: () => new Response(null, { status: 500 }) },
+    '@/lib/saas/provar-tenant': { withTenantTransaction: (_s: unknown, _e: unknown, fn: (tx: unknown, t: unknown) => unknown) => fn({}, {}) },
+    '@/lib/pre-reserva/comprovante': {
+      baixarComprovante: async (_tx: unknown, _t: unknown, f: string, c: string) => {
+        assert.deepEqual([f, c], [fechamento, comprovante]);
+        return { arquivo, nome: 'comprovante-2026-12-01.pdf' };
+      },
+      cabecalhosDoArquivo: comp.cabecalhosDoArquivo,
+    },
+  }).modulo as typeof import('../../app/api/admin/fechamentos/[fechamentoId]/comprovantes/[comprovanteId]/arquivo/route.ts');
+  const r = await rota.GET(new Request('http://teste.local/') as never, { params: Promise.resolve({ fechamentoId: fechamento, comprovanteId: comprovante }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.fromEntries(r.headers), Object.fromEntries(Object.entries(comp.cabecalhosDoArquivo('comprovante-2026-12-01.pdf', arquivo.byteLength))
+    .map(([k, v]) => [k.toLowerCase(), v])));
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), arquivo);
+  const invalido = await rota.GET(new Request('http://teste.local/') as never, { params: Promise.resolve({ fechamentoId: 'x', comprovanteId: comprovante }) });
+  assert.equal(invalido.status, 500, 'id fora do formato não chega ao banco');
 });
 
 const RAIZ = path.resolve(import.meta.dirname, '..', '..');

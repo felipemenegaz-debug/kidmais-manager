@@ -226,6 +226,8 @@ test('comprovante do sinal: envio, repetição, limite, corrida, sinal conferido
       await a.query('UPDATE pre_reserva_configuracoes SET sinal_centavos=12000 WHERE empresa_id=$1', [empresa]);
       assert.equal((await aceitar()).sequencia, 2);
       await assert.rejects(enviar(envio(pdf(), 1)), { code: 'ACEITE_DESATUALIZADO' });
+      // O gatilho recusa sozinho, sem o serviço na frente: o comprovante precisa ser do último aceite.
+      await assert.rejects(porTransacao(a)(db => inserirDireto(db as never, 1)), /último aceite/);
       const lista = await naGestao();
       assert.ok(lista.disponivel);
       assert.ok(lista.comprovantes.every(c => c.alertas.includes('OFERTA_ANTERIOR')));
