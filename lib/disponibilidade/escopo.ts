@@ -27,7 +27,7 @@ export async function agendaPorEscopoInstalada(db: DbExecutor): Promise<boolean>
  * U2r passo 1: a mesma ida ao banco de `agendaPorEscopoInstalada` também diz se a 139 (regime de unidades) existe.
  * Mesmo texto SQL para as duas perguntas: o executor da Agenda reaproveita a resposta e o número de idas não muda.
  */
-async function capacidadesDaAgenda(db: DbExecutor): Promise<{ porEscopo: boolean; regime: boolean }> {
+export async function capacidadesDaAgenda(db: DbExecutor): Promise<{ porEscopo: boolean; regime: boolean }> {
   const r = await db.query<{ regime: boolean; instalada: boolean }>(SONDAGEM_AGENDA_UNIDADES);
   return { porEscopo: r.rows[0]?.instalada === true, regime: r.rows[0]?.regime === true };
 }
@@ -66,6 +66,19 @@ async function regimeEUnidades(db: DbExecutor, empresaId: string): Promise<{ emR
   );
   const unidades = r.rows.filter((l) => l.id !== null).map((l) => ({ id: l.id as string, codigo: l.codigo as string, nome: l.nome as string }));
   return { emRegime: r.rows[0]?.em_regime === true, unidades };
+}
+
+/**
+ * U2r passo 2: unidades elegíveis e regime com as capacidades já sondadas por quem chama (sem outra ida ao catálogo).
+ * Sem a 139, a consulta de antes; com ela, uma consulta que também lê o regime (o mesmo número de idas). Só chamar com
+ * a 062 instalada (cap.porEscopo).
+ */
+export async function unidadesComRegime(
+  db: DbExecutor,
+  empresaId: string,
+  cap: { regime: boolean },
+): Promise<{ emRegime: boolean; unidades: UnidadeAgenda[] }> {
+  return cap.regime ? regimeEUnidades(db, empresaId) : { emRegime: false, unidades: await unidadesDaEmpresa(db, empresaId) };
 }
 
 /**
@@ -120,10 +133,7 @@ export async function escopoEUnidadesDaEmpresa(
 ): Promise<{ escopo: EscopoAgenda; porEscopo: boolean; unidades: UnidadeAgenda[]; emRegime: boolean }> {
   const cap = await capacidadesDaAgenda(db);
   if (!cap.porEscopo) return { escopo: { empresaId, estabelecimentoId: null }, porEscopo: false, unidades: [], emRegime: false };
-  // Sem a 139, a consulta de antes; com ela, uma consulta que também lê o regime (o mesmo número de idas).
-  const { emRegime, unidades } = cap.regime
-    ? await regimeEUnidades(db, empresaId)
-    : { emRegime: false, unidades: await unidadesDaEmpresa(db, empresaId) };
+  const { emRegime, unidades } = await unidadesComRegime(db, empresaId, cap);
   const unidade = decidirUnidade({ unidades, emRegime, pedida: estabelecimentoId, exigirUnidade: opcoes.exigirUnidade });
   return { escopo: { empresaId, estabelecimentoId: unidade }, porEscopo: true, unidades, emRegime };
 }
