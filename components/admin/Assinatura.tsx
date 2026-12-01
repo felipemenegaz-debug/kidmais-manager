@@ -28,6 +28,8 @@ export type DadosAssinatura = {
     precos: { MENSAL: number | null; ANUAL: number | null } | null;
     /** E8: contratação on-line disponível neste ambiente e se já há assinatura vinculada no provedor. */
     cobranca?: { disponivel: boolean; vinculada: boolean; provedorSituacao: string | null; sincronizadoEm: string | null };
+    /** U1 (138): só com UNIDADES_MULTIPLAS ligada e liberação gravada; ausente ou null = nada muda na tela. */
+    unidades?: { uso: number; autorizadas: number; podeCriar: boolean; permiteCriar: boolean } | null;
 };
 
 const SITUACAO: Record<string, string> = {
@@ -84,6 +86,7 @@ export default function Assinatura({ acoes }: { acoes?: (dados: DadosAssinatura,
                 <li>Assinar a qualquer momento devolve o acesso completo, sem perda de dados.</li>
             </ul>
         </section>}
+        {dados?.unidades && <p className={workspace.muted} style={{ maxWidth: 720 }} data-unidades>Unidades: {dados.unidades.uso} de {dados.unidades.autorizadas}</p>}
         {dados && dados.gestao && <section className={workspace.card} aria-labelledby="t-exportar" style={{ maxWidth: 720 }}>
             <h2 id="t-exportar">Exportar dados</h2>
             <ExportacaoDados />
