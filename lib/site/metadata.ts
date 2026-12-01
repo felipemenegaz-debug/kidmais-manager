@@ -8,7 +8,7 @@ export function metadataSite(rota = ROTA_SITE): Metadata {
     // A descrição para buscadores não tem selo "Em breve": só cita o que está disponível.
     const modulos = statusDosRecursos(['orcamento']) === 'disponivel' ? 'Agenda, orçamento online, contratos e recebimentos' : 'Agenda, clientes, contratos e recebimentos';
     const description = planos
-        ? `Compare os planos Essencial, Profissional e Premium do iA.Fest para buffet infantil, com teste de ${comercial.testeDias} dias e condição de fundador.`
+        ? `Compare os planos Essencial, Profissional e Premium do iA.Fest para buffet infantil, sem taxa de implantação, com teste de ${comercial.testeDias} dias e condição de fundador.`
         : `${modulos} para organizar seu buffet infantil. Conheça os recursos disponíveis e comece seu teste de ${comercial.testeDias} dias.`;
     const url = origem ? `${origem}${rota}` : rota;
     return {

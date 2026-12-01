@@ -258,6 +258,7 @@ export function Duvidas({ config, fundador = textoFundador({ fase: 'LEGADO' }) }
       <div className={cx('faq')}>
         <div>
           <details><summary>Preciso cadastrar cartão para testar?</summary><p>Não. O teste de {dias(comercial.testeDias)} começa sem cartão e nada é cobrado automaticamente quando ele termina.</p></details>
+          <details><summary>Existe taxa de implantação?</summary><p>Não. A implantação assistida está incluída em todos os planos, no mensal e no anual. Nossa equipe orienta a configuração inicial do buffet, dos pacotes e do modelo de contrato. A importação por IA segue a disponibilidade e os limites do plano; implantação gratuita não significa importação ilimitada.</p></details>
           <details><summary>O iA.Fest recebe o pagamento dos meus clientes?</summary><p>Não. O Pix usa a chave da sua empresa e o dinheiro vai direto para você.</p></details>
           <details><summary>Meu cliente pode pagar no cartão?</summary><p><Recurso ids={["cartao"]}>O cartão nas parcelas está em preparação e depende da conexão da conta de pagamento do buffet. O Pix copia e cola usa a chave da empresa. As taxas do cartão são as da conta de pagamento da sua empresa.</Recurso></p></details>
           <details><summary>Meu cliente precisa instalar algum aplicativo?</summary><p>Não. Ele abre o link do contrato no celular e confere tudo por ali.</p></details>

@@ -23,8 +23,9 @@ export const recursos = {
     importacao_contratos: { nome: 'Importação de contratos em PDF', status: 'em_breve', evidencia: semFlags + ' Flags exigidas e pendências detalhadas em docs/SITE_VENDA_20261008.md.' },
     importacao_precos: { nome: 'Importação da tabela de preços por IA', status: 'em_breve', evidencia: 'Sem comprovação de ativação em production.' },
     multiunidade: { nome: 'Unidade extra', status: 'em_breve', evidencia: '11/10/2026: troca entre empresas existe, mas não há fluxo para contratar, cobrar ou provisionar unidade extra (docs/MATRIZ_RECURSOS_PLANOS_20261010.md).' },
+    marketing: { nome: 'Marketing e site do buffet', status: 'em_breve', evidencia: '06/11/2026: incluído no mapa de recursos do Profissional e Premium; ativação em production não confirmada. Automações de mensagens ainda simuladas.' },
     suporte: { nome: 'Suporte', status: 'disponivel', evidencia: 'Oferta proposta na referência; canais dependem da configuração D4.' },
-    implantacao: { nome: 'Implantação assistida', status: 'disponivel', evidencia: 'Oferta proposta na referência; execução humana, sem afirmar IA ativa.' },
+    implantacao: { nome: 'Implantação assistida', status: 'disponivel', evidencia: '06/11/2026: Felipe decidiu não cobrar implantação. Orientação inicial incluída em todos os planos e ciclos; não habilita recursos de IA.' },
 } satisfies Record<string, Recurso>;
 export type RecursoId = keyof typeof recursos;
 export function statusDosRecursos(ids: readonly RecursoId[]): StatusRecurso {
@@ -35,11 +36,12 @@ export function ancoraExibivel(itens: readonly { recursos: RecursoId[] }[]): boo
     return itens.every(item => statusDosRecursos(item.recursos) === 'disponivel');
 }
 export type ItemPlano = { texto: string; recursos: RecursoId[]; excluido?: boolean; introducao?: boolean };
-export type Plano = { id: PlanoComercialId; nome: string; descricao: string; mensalCentavos: number; destaque?: boolean; itens: ItemPlano[] };
+export type Plano = { id: PlanoComercialId; nome: string; descricao: string; descricaoRecursos?: RecursoId[]; mensalCentavos: number; destaque?: boolean; itens: ItemPlano[] };
 export const comercial = condicoesComerciais;
 export const planos: Plano[] = [
     { id: 'essencial', ...planosComerciais.essencial, descricao: 'Organize. Para sair do caderno e da planilha.', itens: [
         { texto: 'Até 3 usuários', recursos: ['permissoes'] },
+        { texto: 'Implantação assistida sem taxa, no mensal e no anual', recursos: ['implantacao'] },
         { texto: 'Agenda, clientes, festas e pacotes', recursos: ['agenda', 'clientes', 'festas'] },
         { texto: 'Contrato com o seu modelo', recursos: ['contratos'] },
         { texto: 'Assinatura do contrato com código pelo WhatsApp', recursos: ['assinatura_whatsapp'] },
@@ -61,12 +63,13 @@ export const planos: Plano[] = [
         { texto: 'Até 10 usuários', recursos: ['permissoes'] },
         { texto: 'Orçamento online pela página do buffet', recursos: ['orcamento'] },
         { texto: 'Financeiro completo: contas a pagar, fluxo de caixa e relatórios', recursos: ['financeiro'] },
-        { texto: 'Importação por IA sempre que precisar: até 10 documentos por mês', recursos: ['importacao_precos', 'importacao_contratos'] },
+        { texto: 'Marketing: site do buffet, campanhas e acompanhamento das origens de venda', recursos: ['marketing'] },
+        { texto: 'Importação por IA: até 10 documentos por mês', recursos: ['importacao_precos', 'importacao_contratos'] },
         { texto: 'Copiloto de IA, franquia maior', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia maior', recursos: ['convite'] },
         { texto: 'Wall-e no WhatsApp como adicional', recursos: ['walle_whatsapp'] },
     ] },
-    { id: 'premium', ...planosComerciais.premium, descricao: 'Atenda 24 h. Para buffets com equipe grande e implantação acompanhada de perto.', itens: [
+    { id: 'premium', ...planosComerciais.premium, descricao: 'Atenda 24 h. Para buffets com equipe grande e atendimento com IA.', descricaoRecursos: ['walle_whatsapp'], itens: [
         { texto: 'Tudo do Profissional, mais:', recursos: [], introducao: true },
         { texto: 'Usuários ilimitados', recursos: ['permissoes'] },
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao_precos', 'importacao_contratos'] },
@@ -82,7 +85,6 @@ export const adicionais: { nome: string; recursos: RecursoId[]; centavos: number
     { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'Outra unidade da operação, com condições próprias. Salões na mesma unidade são organizados na agenda.' },
     { nome: 'Wall-e no WhatsApp', recursos: ['walle_whatsapp'], centavos: 19700, periodo: '/mês', descricao: 'Para o Profissional, com franquia de conversas. Quando a franquia acaba, a conversa passa para a sua equipe; nada é cobrado por uso sem você comprar um pacote.' },
     { nome: 'Créditos extras de IA', recursos: ['copiloto', 'importacao_contratos'], centavos: null, periodo: '', descricao: 'Para quem usa o copiloto e a importação além da franquia do plano. Condições a definir.' },
-    { nome: 'Implantação assistida', recursos: ['implantacao', 'importacao_precos', 'importacao_contratos'], centavos: 99000, periodo: 'avulsa · grátis no plano anual', descricao: 'Nossa equipe importa sua tabela de preços e seus contratos, configura os pacotes e treina a sua equipe.' },
 ];
 export const ancora: { nome: string; centavos: number; recursos: RecursoId[] }[] = [
     { nome: 'Agenda e clientes', centavos: 9700, recursos: ['agenda', 'clientes'] },

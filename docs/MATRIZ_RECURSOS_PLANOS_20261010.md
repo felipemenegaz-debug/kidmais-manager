@@ -1,5 +1,18 @@
 # Recursos por plano — revisão local de 10/10/2026
 
+## Atualização local de 06/11/2026 — implantação sem taxa
+
+Base staging 6e9018bf; branch codex/planos-sem-implantacao-20261106. Pedido de Felipe: não cobrar implantação e ajustar pontos de atenção comerciais.
+
+- Catálogo: excluído adicional de R$990; implantação incluída no Essencial e herdada pelos demais, mensal e anual. Recurso de Marketing adicionado ao Pro com status em_breve; Premium herda. Importação Pro agora informa apenas até 10 documentos/mês.
+- Planos: aviso global sem taxa; gratuidade deixou de ser vantagem exclusiva do anual. Descrição Premium usa Recurso/descricaoRecursos para exibir Em breve junto à promessa de atendimento.
+- FAQ e metadata explicitam implantação sem taxa, com limites de importação preservados.
+- Preços, fórmula anual/Fundador, gates e franquias não mudaram. Propostas de financeiro básico e não acúmulo ficam no Obsidian, ainda não aplicadas.
+- Sem migration, dependência nova, acesso a banco, mensagem, commit, push ou deploy. Dependências locais existentes reutilizadas por junction; nenhum .env copiado.
+- Testes de site/planos: 19/19. Revisão independente de código sem achados bloqueantes, sem homologação visual. TypeScript sem emissão PASS, ESLint dos quatro arquivos PASS, build Next.js --webpack PASS (83 páginas estáticas, saída 0), diff-check PASS. Primeira tentativa interrompida por ENOTFOUND de fontes Google; segunda concluída com rede autorizada e ambiente sem credenciais. Sem QA visual/homologação de serviço.
+
+Registros antigos abaixo são históricos. A oferta avulsa de implantação neles descrita foi superada pela decisão de 06/11.
+
 ## Resultado e alcance
 
 A vitrine diferencia recursos entre Essencial, Profissional e Premium. A implementação comercial consultada aplica preços, condição Fundador e limites de pessoas; não foi encontrada uma autorização central por recurso vinculada ao plano contratado. O paywall atual decide pelo estado da assinatura, não pela lista de módulos do plano. Portanto, a matriz abaixo é um diagnóstico do código, não comprovação de disponibilidade em produção nem autorização para retirar acessos existentes.

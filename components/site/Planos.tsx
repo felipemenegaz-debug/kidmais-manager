@@ -8,13 +8,13 @@ export default function Planos({ publicado, aberto, contato, fundador = textoFun
     const moeda = (centavos: number | null) => precoExibido(centavos, publicado);
     const premium = planos.find(plano => plano.id === 'premium')!;
     return <section className={cx('block')} id="planos" aria-labelledby="t-planos"><div className={cx('wrap')}>
-        <CicloPlanos cabecalho={<div className={cx('head')} style={{ marginBottom: 0 }}><div className={cx('eyebrow')}>Planos</div><h2 id="t-planos">Escolha pelo tamanho do seu buffet.</h2><p className={cx('lead')}>Preço por empresa (uma unidade). Sem taxa sobre as festas. Condições de mudança de plano a definir.</p></div>}>
+        <CicloPlanos cabecalho={<div className={cx('head')} style={{ marginBottom: 0 }}><div className={cx('eyebrow')}>Planos</div><h2 id="t-planos">Escolha pelo tamanho do seu buffet.</h2><p className={cx('lead')}>Preço por empresa (uma unidade). Sem taxa de implantação, no mensal e no anual. Sem taxa sobre as festas. Condições de mudança de plano a definir.</p></div>}>
         <div className={cx('plans')} aria-live="polite">{planos.map(plano => <article key={plano.id} className={cx('plan', plano.destaque ? 'featured' : '')} aria-labelledby={`plano-${plano.id}`}>
             {plano.destaque && <span className={cx('flag')}>Profissional em destaque</span>}
-            <h3 id={`plano-${plano.id}`}>{plano.nome}</h3><p className={cx('for')}>{plano.descricao}</p>
+            <h3 id={`plano-${plano.id}`}>{plano.nome}</h3><p className={cx('for')}><Recurso ids={plano.descricaoRecursos ?? []}>{plano.descricao}</Recurso></p>
             {(['mensal', 'anual'] as Ciclo[]).map(ciclo => <div key={ciclo} data-valor-ciclo={ciclo} className={cx('cycleValue')}>
                 <div className={cx('price', !publicado ? 'priceUndefined' : '')}><span>{moeda(valorPlano(plano, ciclo))}</span>{publicado && <small>/{ciclo === 'anual' ? 'ano' : 'mês'}</small>}</div>
-                <p className={cx('price-sub')}>{publicado ? ciclo === 'anual' ? <>Equivale a {moeda(Math.round(valorPlano(plano, ciclo) / 12))}/mês · <b>implantação assistida grátis</b></> : <>Fundador: <b>{moeda(valorPlano(plano, ciclo, true))}/mês</b> por {comercial.fundador.meses} meses</> : <>Fundador: <b>Preço a definir</b></>}</p>
+                <p className={cx('price-sub')}>{publicado ? ciclo === 'anual' ? <>Equivale a {moeda(Math.round(valorPlano(plano, ciclo) / 12))}/mês</> : <>Fundador: <b>{moeda(valorPlano(plano, ciclo, true))}/mês</b> por {comercial.fundador.meses} meses</> : <>Fundador: <b>Preço a definir</b></>}</p>
             </div>)}
             <ul className={cx('feat')}>{plano.itens.map(item => <li key={item.texto} className={cx(item.excluido ? 'no' : item.introducao ? 'lead-in' : '')}><Recurso ids={item.recursos}>{item.excluido && <span className={cx('srOnly')}>Não incluído: </span>}{item.texto}</Recurso></li>)}</ul>
             <Cadastro aberto={aberto} destaque={plano.destaque}>Testar o {plano.nome}{plano.destaque && <span aria-hidden="true">↗</span>}</Cadastro>
