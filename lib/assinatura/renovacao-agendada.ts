@@ -1,4 +1,4 @@
-import { AVISO_FUNDADOR_DIAS, diaBrasil, diasAntes, inicioJanelaAviso, type ContextoRenovacao, type DepsRenovacao, type EstadoRenovacao }
+import { AVISO_FUNDADOR_DIAS, diaBrasil, diasAntes, inicioJanelaAviso, posFundador, type ContextoRenovacao, type DepsRenovacao, type EstadoRenovacao }
     from './renovacao-fundador.ts';
 import type { ProvedorRenovacao } from './asaas.ts';
 import type { RepositorioRenovacao } from './renovacao-fundador.ts';
@@ -117,14 +117,14 @@ export async function relerPreco(c: ContextoRenovacao, provedor: Pick<ProvedorRe
     try {
         const s = await provedor.obterAssinatura(c.assinaturaId);
         preco.assinatura = !s || s.valorCentavos === undefined ? 'NAO_LIDA'
-            : s.valorCentavos === c.valorRegular ? 'REGULAR' : s.valorCentavos === c.valorFinal ? 'FUNDADOR' : 'DIVERGENTE';
+            : s.valorCentavos === posFundador(c) ? 'REGULAR' : s.valorCentavos === c.valorFinal ? 'FUNDADOR' : 'DIVERGENTE';
         if (preco.assinatura !== 'NAO_LIDA') lidas++;
     } catch { preco.assinatura = 'NAO_LIDA'; }
     try {
         for (const x of await provedor.listarCobrancasDaAssinatura(c.assinaturaId)) {
             if (x.deleted || x.dueDate < r.primeiraDataRegular) continue;
             const p = preco.parcelasDaRenovacao;
-            if (x.valorCentavos === c.valorRegular) p.regulares++; else if (x.valorCentavos === c.valorFinal) p.fundador++; else p.outras++;
+            if (x.valorCentavos === posFundador(c)) p.regulares++; else if (x.valorCentavos === c.valorFinal) p.fundador++; else p.outras++;
         }
         lidas++;
     } catch { preco.parcelasDaRenovacao.naoLidas = 1; }

@@ -39,7 +39,7 @@ test('Gestão: confirmada vigente com datas em Brasília, separada do link do co
     const html = gestao(dados(CONFIRMADA));
     const b = bloco(html);
     assert.match(b, /data-beneficio-fundador="CONFIRMADA_VIGENTE"/);
-    assert.match(b, /confirmada em 25\/10\/2026 às 07:22\. Benefício de 12 meses vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\)/);
+    assert.match(b, /confirmada em 25\/10\/2026 às 07:22\. 40% de desconto vigente até 25\/10\/2027 às 07:22 \(horário de Brasília\)/);
     assert.match(b, /O comprovante registra as condições aceitas na contratação; esta é a situação atual do benefício/);
     assert.doesNotMatch(b, /href=/, 'o link do comprovante fica fora do bloco do benefício');
     assert.match(html, /data-link-comprovante/);
@@ -63,7 +63,7 @@ test('Gestão: reservada não aparece como confirmada; encerrada por prazo não 
     assert.doesNotMatch(r, /confirmada em|vigente/);
     const e = bloco(gestao(dados({ ...CONFIRMADA, situacao: 'ENCERRADA' })));
     assert.match(e, /data-beneficio-fundador="ENCERRADA"/);
-    assert.match(e, /terminou em 25\/10\/2027 às 07:22/);
+    assert.match(e, /terminaram em 25\/10\/2027 às 07:22/);
     assert.doesNotMatch(e, /vigente/);
 });
 

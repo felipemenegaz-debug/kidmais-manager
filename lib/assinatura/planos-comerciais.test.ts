@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planoComercialValido, planosComerciais, valorComercial, type PlanoComercialId, type CicloComercial } from './planos-comerciais.ts';
+import { condicoesComerciais, planoComercialValido, planosComerciais, valorComercial, valorContinuidadeFundador, type PlanoComercialId, type CicloComercial } from './planos-comerciais.ts';
 import { precoDoCiclo } from './configuracao.ts';
 
 test('oferta: centavos exatos para três planos, anual 10× e Fundador 60%', () => {
@@ -22,4 +22,14 @@ test('oferta não aceita identificadores herdados, plano desconhecido ou condiç
 test('catálogo novo não habilita nem reprecifica cobrança legada', () => {
     assert.equal(precoDoCiclo('MENSAL', {}), null);
     assert.equal(precoDoCiclo('MENSAL', { ASSINATURA_PRECO_MENSAL_CENTAVOS: '12990' }), 12990);
+});
+
+test('Fundador do 13º mês em diante (01/12/2026): 20% sobre o cheio gravado, nos três planos e no anual', () => {
+    assert.equal(condicoesComerciais.fundador.descontoContinuidadePercentual, 20);
+    assert.deepEqual(['essencial','profissional','premium'].map(id => valorContinuidadeFundador(valorComercial(id as PlanoComercialId,'mensal'))), [15760,31760,55760]);
+    assert.equal(valorContinuidadeFundador(valorComercial('essencial','anual')), 157600);
+    for (const id of ['essencial','profissional','premium'] as PlanoComercialId[])
+        assert.ok(valorContinuidadeFundador(valorComercial(id,'mensal')) > valorComercial(id,'mensal',true)
+            && valorContinuidadeFundador(valorComercial(id,'mensal')) < valorComercial(id,'mensal'));
+    for (const invalido of [0,-1,1.5,Number.NaN,'19700' as unknown as number]) assert.throws(() => valorContinuidadeFundador(invalido));
 });

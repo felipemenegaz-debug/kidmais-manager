@@ -4,6 +4,7 @@ import { cx } from './estilos';
 import CicloPlanos from './CicloPlanos';
 import { Calculadora } from './interativos';
 import { textoFundador, type TextoFundador } from '@/lib/site/fundador';
+import { valorContinuidadeFundador } from '@/lib/assinatura/planos-comerciais';
 
 /** Itens do plano: "incluído no plano" (aqui) só aparece quando o recurso está disponível (catálogo). */
 export function itensVisiveis(plano: (typeof planos)[number]) {
@@ -24,7 +25,7 @@ export default function Planos({ publicado, aberto, contato, fundador = textoFun
                 <div className={cx('price', !publicado ? 'priceUndefined' : '')}><span>{moeda(valorPlano(plano, ciclo))}</span>{publicado && <small>/{ciclo === 'anual' ? 'ano' : 'mês'}</small>}</div>
                 <p className={cx('price-sub')}>{publicado && ciclo === 'anual' ? <>Total por ano. Equivale a <b>{moeda(Math.round(valorPlano(plano, ciclo) / 12))}/mês</b></>
                     : !fundador.oferta ? (publicado ? 'Valor mensal regular.' : null)
-                    : publicado ? <>Fundador: <b>{moeda(valorPlano(plano, ciclo, true))}/mês</b> por {comercial.fundador.meses} meses</> : <>Fundador: <b>Preço a definir</b></>}</p>
+                    : publicado ? <>Fundador: <b>{moeda(valorPlano(plano, ciclo, true))}/mês</b> por {comercial.fundador.meses} meses; depois, <b>{moeda(valorContinuidadeFundador(valorPlano(plano, ciclo)))}/mês</b></> : <>Fundador: <b>Preço a definir</b></>}</p>
             </div>)}
             <ul className={cx('feat')}>{itensVisiveis(plano).map(item => <li key={item.texto} className={cx(item.excluido ? 'no' : item.introducao ? 'lead-in' : '')}>{item.excluido && <span className={cx('srOnly')}>Não incluído: </span>}{item.texto}</li>)}</ul>
             <Cadastro aberto={aberto} destaque={plano.destaque} contato={contato}>Testar o {plano.nome}{plano.destaque && <span aria-hidden="true">↗</span>}</Cadastro>

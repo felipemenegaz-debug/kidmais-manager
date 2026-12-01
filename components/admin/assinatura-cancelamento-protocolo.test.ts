@@ -3,6 +3,7 @@ import test from 'node:test';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
 import * as textosFundador from '../../lib/assinatura/textos-fundador.ts';
 import * as comprovanteTexto from '../../lib/assinatura/comprovante-texto.ts';
+import * as planosComerciais from '../../lib/assinatura/planos-comerciais.ts';
 
 // O formulário de cancelar ao fim do período só promete "protocolo na hora" quando o servidor confirma o registro de
 // protocolos (089, `instalado` da consulta de devolução). Em production sem a 089 a promessa não se cumpria (03/11/2026).
@@ -22,6 +23,7 @@ function montar(resposta: () => Promise<unknown>) {
         './ArrependimentoLegal': { ArrependimentoLegal: function ArrependimentoLegal() { return null; } },
         '@/lib/assinatura/textos-fundador': textosFundador,
         '@/lib/assinatura/comprovante-texto': comprovanteTexto,
+        '@/lib/assinatura/planos-comerciais': planosComerciais,
     });
     const dados = {
         instalado: true, cobrado: true, gestao: true, agora: '2026-11-03T12:00:00.000Z',

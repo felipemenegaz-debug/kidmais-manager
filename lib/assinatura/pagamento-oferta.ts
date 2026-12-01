@@ -1,6 +1,7 @@
 import type { AssinaturaProvedor, CobrancaProvedor } from './asaas.ts';
 import { cicloDoProvedor } from './asaas.ts';
 import type { Oferta } from './ofertas.ts';
+import { valorContinuidadeFundador } from './planos-comerciais.ts';
 
 /** Prova reconsultada no provedor. Conteúdo de webhook/retorno do navegador não é aceito aqui. */
 export function pagamentoDaOferta(oferta: Oferta, assinatura: AssinaturaProvedor | null, pagamentos: readonly CobrancaProvedor[], clienteId: string | null, beneficioFim: string | null = null) {
@@ -18,7 +19,9 @@ export function pagamentoDaOferta(oferta: Oferta, assinatura: AssinaturaProvedor
     const regular = (beneficioFim && pagamento.dueDate >= beneficioFim.slice(0,10))
         || (oferta.ciclo === 'ANUAL' && oferta.estado === 'CONFIRMADA'
             && pagamento.id !== oferta.pagamento_confirmacao_id);
-    const esperado = regular ? oferta.valor_regular_centavos : oferta.valor_final_centavos;
+    // Fundador do 13º mês em diante (decisão de 01/12/2026): 20% sobre o valor cheio gravado; sem Fundador, o valor cheio.
+    const esperado = !regular ? oferta.valor_final_centavos
+        : oferta.fundador_id ? valorContinuidadeFundador(oferta.valor_regular_centavos) : oferta.valor_regular_centavos;
     if (pagamento.valorCentavos !== esperado) return null;
     return pagamento;
 }

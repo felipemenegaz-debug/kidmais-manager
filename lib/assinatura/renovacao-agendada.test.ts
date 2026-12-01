@@ -57,10 +57,14 @@ test('classificação: tabela completa da §2.5', () => {
 test('releitura de preço: pela leitura, não pelo PUT; parcelas da renovação contadas; leitura que falha é incerta', async () => {
     const avisado = contexto(registro('APLICANDO', { avisoTentadoEm: 'x', avisoEnviadoEm: '2027-09-09T15:00:00Z' }));
     assert.equal(await relerPreco(contexto(registro('PENDENTE')), { obterAssinatura: async () => sub(1), listarCobrancasDaAssinatura: async () => [] }), null, 'sem aviso, nada a conferir');
-    // Retomada depois de queda: assinatura já regular, parcela da renovação ainda Fundador (sem PUT nesta execução).
-    const p = await relerPreco(avisado, { obterAssinatura: async () => sub(19700),
-        listarCobrancasDaAssinatura: async () => [parcela('2027-09-09', 11820), parcela('2027-10-09', 11820), parcela('2027-11-09', 19700), { ...parcela('2027-12-09', 5), deleted: true }] });
+    // Retomada depois de queda: assinatura já no valor pós-Fundador (20%), parcela da renovação ainda Fundador (sem PUT nesta execução).
+    const p = await relerPreco(avisado, { obterAssinatura: async () => sub(15760),
+        listarCobrancasDaAssinatura: async () => [parcela('2027-09-09', 11820), parcela('2027-10-09', 11820), parcela('2027-11-09', 15760), { ...parcela('2027-12-09', 5), deleted: true }] });
     assert.deepEqual(p, { assinatura: 'REGULAR', parcelasDaRenovacao: { regulares: 1, fundador: 1, outras: 0, naoLidas: 0 }, estadoPersistido: 'APLICANDO', confirmado: true });
+    // Fundador do 13º mês em diante: o preço cheio no provedor não é o alvo; nem assinatura nem parcela contam como aplicadas.
+    const cheio = await relerPreco(avisado, { obterAssinatura: async () => sub(19700), listarCobrancasDaAssinatura: async () => [parcela('2027-10-09', 19700)] });
+    assert.notEqual(cheio?.assinatura, 'REGULAR');
+    assert.equal(cheio?.parcelasDaRenovacao.regulares, 0);
     const falha = await relerPreco(avisado, { obterAssinatura: async () => { throw new Error('x'); }, listarCobrancasDaAssinatura: async () => [] });
     assert.deepEqual([falha?.assinatura, falha?.confirmado], ['NAO_LIDA', false]);
 });
@@ -70,7 +74,7 @@ test('execução: alerta de preço não lido, intenção repetida, desconhecido 
     assert.deepEqual([(await executarAgendada(ok.o)).codigo, ok.t.estado.liberada], [0, 1]);
     const repetida = opcoes({ resultados: { [E1]: 'AGUARDANDO_CONFIRMACAO_PRECO' },
         estados: { [E1]: [registro('APLICANDO', { avisoEnviadoEm: 'x' }), registro('APLICANDO', { avisoEnviadoEm: 'x' })] },
-        provedor: { obterAssinatura: async () => sub(19700), listarCobrancasDaAssinatura: async () => [] } });
+        provedor: { obterAssinatura: async () => sub(15760), listarCobrancasDaAssinatura: async () => [] } });
     const r = await executarAgendada(repetida.o);
     assert.deepEqual([r.codigo, r.alertas[0]?.motivo, r.alertas[0]?.precoRemoto?.assinatura], [2, 'INTENCAO_PENDENTE_REPETIDA', 'REGULAR']);
     const naoLido = opcoes({ resultados: { [E1]: 'AGUARDANDO_ULTIMA_PARCELA' }, estados: { [E1]: [registro('AVISADA', { avisoEnviadoEm: 'x' }), registro('AVISADA', { avisoEnviadoEm: 'x' })] },
@@ -102,7 +106,7 @@ test('contador da janela: ausência de avisoEnviadoEm, não o estado; último di
     for (const [estado, enviado, alerta] of [['APLICANDO', true, false], ['REGULAR', true, false], ['AVISANDO', false, true], ['PENDENTE', false, true]] as const) {
         const reg = registro(estado, enviado ? { avisoTentadoEm: 'x', avisoEnviadoEm: '2027-09-07T15:00:00Z', ...(estado === 'REGULAR' ? { precoAplicadoEm: 'y' } : {}) } : {});
         const x = opcoes({ agora: hoje, resultados: { [E1]: 'AGUARDANDO_ULTIMA_PARCELA' }, estados: { [E1]: [registro('AVISADA', { avisoEnviadoEm: 'x' }), reg] },
-            provedor: { obterAssinatura: async () => sub(19700), listarCobrancasDaAssinatura: async () => [] } });
+            provedor: { obterAssinatura: async () => sub(15760), listarCobrancasDaAssinatura: async () => [] } });
         const r = await executarAgendada(x.o);
         assert.equal(r.avisosNaJanela, enviado ? 0 : 1, estado);
         assert.equal(r.alertas.some((a) => a.motivo === 'AVISO_PENDENTE_ULTIMO_DIA'), alerta, estado);
@@ -139,9 +143,9 @@ test('filtro de homologação: fora da seleção é NAO_ELEGIVEL, contado e nunc
 
 test('relatório sanitizado: sem e-mail, valor ou id do provedor', async () => {
     const x = opcoes({ resultados: { [E1]: 'ALERTA_COBRANCA_JA_PROCESSADA' }, estados: { [E1]: [registro('AVISADA', { avisoEnviadoEm: 'x' }), registro('APLICANDO', { avisoEnviadoEm: 'x' })] },
-        provedor: { obterAssinatura: async () => sub(19700), listarCobrancasDaAssinatura: async () => [parcela('2027-10-09', 11820)] } });
+        provedor: { obterAssinatura: async () => sub(15760), listarCobrancasDaAssinatura: async () => [parcela('2027-10-09', 11820)] } });
     const j = JSON.stringify(await executarAgendada(x.o));
-    assert.doesNotMatch(j, /example\.invalid|sub_1|cus_1|11820|19700|2027-10-09/);
+    assert.doesNotMatch(j, /example\.invalid|sub_1|cus_1|11820|15760|19700|2027-10-09/);
 });
 
 // ---- Revisão do B-9 implementado (26/10/2026): três P2 do executor e a verificação da trava antes da primeira empresa.
@@ -150,7 +154,7 @@ test('P2-1: exceção depois do PUT (resposta perdida) ainda relê estado e pre�
     const x = opcoes({
         travarEmpresa: async (_e, f) => { dentro = true; try { return await f(); } finally { dentro = false; } },
         estados: { [E1]: [registro('AVISADA', { avisoEnviadoEm: 'x' }), registro('APLICANDO', { avisoEnviadoEm: 'x' })] },
-        provedor: { obterAssinatura: async () => { leiturasDentro.push(dentro); return sub(19700); }, listarCobrancasDaAssinatura: async () => { leiturasDentro.push(dentro); return []; } },
+        provedor: { obterAssinatura: async () => { leiturasDentro.push(dentro); return sub(15760); }, listarCobrancasDaAssinatura: async () => { leiturasDentro.push(dentro); return []; } },
         processar: async () => { throw new Error('Resposta perdida depois do PUT.'); },
     });
     const r = await executarAgendada(x.o);
@@ -163,7 +167,7 @@ test('P2-2: REVISAO_EXISTENTE não gera nenhuma chamada ao provedor na execuçã
     let chamadas = 0;
     const revisao = registro('REVISAO', { avisoTentadoEm: 'x', avisoEnviadoEm: '2027-09-07T15:00:00Z', ultimoErro: 'JANELA_AVISO_PERDIDA' });
     const x = opcoes({ resultados: { [E1]: 'REVISAO_EXISTENTE' }, estados: { [E1]: [revisao, revisao] },
-        provedor: { obterAssinatura: async () => { chamadas++; return sub(19700); }, listarCobrancasDaAssinatura: async () => { chamadas++; return []; } } });
+        provedor: { obterAssinatura: async () => { chamadas++; return sub(15760); }, listarCobrancasDaAssinatura: async () => { chamadas++; return []; } } });
     const r = await executarAgendada(x.o);
     assert.deepEqual([chamadas, r.alertas[0]?.resultado, r.alertas[0]?.precoRemoto], [0, 'REVISAO_EXISTENTE', null]);
 });
@@ -171,7 +175,7 @@ test('P2-2: REVISAO_EXISTENTE não gera nenhuma chamada ao provedor na execuçã
 test('P2-3: AVISADA → APLICANDO sem alerta sai em emAndamento com estado e preço relido; código 0', async () => {
     const x = opcoes({ resultados: { [E1]: 'AGUARDANDO_CONFIRMACAO_PRECO' },
         estados: { [E1]: [registro('AVISADA', { avisoEnviadoEm: 'x' }), registro('APLICANDO', { avisoEnviadoEm: 'x' })] },
-        provedor: { obterAssinatura: async () => sub(19700), listarCobrancasDaAssinatura: async () => [parcela('2027-10-09', 11820)] } });
+        provedor: { obterAssinatura: async () => sub(15760), listarCobrancasDaAssinatura: async () => [parcela('2027-10-09', 11820)] } });
     const r = await executarAgendada(x.o);
     assert.deepEqual([r.codigo, r.alertas.length, r.emAndamento.length], [0, 0, 1]);
     const i = r.emAndamento[0];
@@ -196,7 +200,7 @@ test('P2-N1: releitura do banco que falha depois de resultado normal é alerta E
         const x = opcoes({
             resultados: { [E1]: resultado },
             ler: async () => { leituras++; if (leituras === 2) throw new Error('timeout transitório'); return contexto(registro(entrada, entrada === 'PENDENTE' ? {} : { avisoEnviadoEm: 'x' })); },
-            provedor: { obterAssinatura: async () => { chamadasProvedor++; return sub(19700); }, listarCobrancasDaAssinatura: async () => { chamadasProvedor++; return []; } },
+            provedor: { obterAssinatura: async () => { chamadasProvedor++; return sub(15760); }, listarCobrancasDaAssinatura: async () => { chamadasProvedor++; return []; } },
         });
         const r = await executarAgendada(x.o);
         const a = r.alertas[0];

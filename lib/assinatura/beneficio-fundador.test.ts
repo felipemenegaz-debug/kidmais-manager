@@ -67,9 +67,12 @@ test('reservada nunca é apresentada como confirmada; vigente e encerrada com as
     assert.match(reservada, /reservada, ainda não confirmada/);
     assert.doesNotMatch(reservada, /confirmada em|vigente|até \d/);
     const vigente = textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim })!;
-    assert.equal(vigente, 'Condição Fundador confirmada em 25/10/2026 às 07:22. Benefício de 12 meses vigente até 25/10/2027 às 07:22 (horário de Brasília).');
+    assert.equal(vigente, 'Condição Fundador confirmada em 25/10/2026 às 07:22. 40% de desconto vigente até 25/10/2027 às 07:22 (horário de Brasília); '
+        + 'depois, 20% de desconto enquanto a assinatura continuar ativa, sem interrupção.');
     const encerrada = textoBeneficioFundador({ situacao: 'ENCERRADA', confirmadaEm: LINHA.confirmadaEm, beneficioFim: LINHA.beneficioFim })!;
-    assert.match(encerrada, /encerrada: o benefício de 12 meses, confirmado em 25\/10\/2026 às 07:22, terminou em 25\/10\/2027 às 07:22/);
+    assert.equal(encerrada, 'Condição Fundador confirmada em 25/10/2026 às 07:22: os 12 meses com 40% de desconto terminaram em 25/10/2027 às 07:22 (horário de Brasília). '
+        + 'Daí em diante, vale 20% de desconto enquanto a assinatura continuar ativa, sem interrupção.');
+    assert.match(reservada, /do 13º mês em diante, 20% de desconto/);
     assert.doesNotMatch(encerrada, /vigente/);
     assert.equal(textoBeneficioFundador({ situacao: 'CONFIRMADA_VIGENTE', confirmadaEm: null, beneficioFim: LINHA.beneficioFim }), null);
     assert.equal(textoBeneficioFundador({ situacao: 'ENCERRADA', confirmadaEm: LINHA.confirmadaEm, beneficioFim: null }), null);

@@ -10,6 +10,10 @@ import { REGRA_APROVADA } from './campanha.ts';
 
 const DIAS = REGRA_APROVADA.validadeDias;
 const { meses } = condicoesComerciais.fundador;
+const { descontoPercentual: PCT, descontoContinuidadePercentual: CONT } = condicoesComerciais.fundador;
+/** Decisão de Felipe (01/12/2026): o Fundador nunca volta ao preço cheio enquanto a assinatura continuar sem interrupção. */
+export const REGRA_CONTINUIDADE = `do ${meses + 1}º mês em diante, ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção`;
+export const RESUMO_FUNDADOR = `${PCT}% de desconto por ${meses} meses e, ${REGRA_CONTINUIDADE}`;
 
 /** AAAA-MM-DD → DD/MM/AAAA. */
 export const dataBr = (iso: string) => iso.split('-').reverse().join('/');
@@ -65,10 +69,10 @@ export function dataHoraBrasilia(iso: string) {
 export type BeneficioTexto = { situacao: 'RESERVADA' | 'CONFIRMADA_VIGENTE' | 'ENCERRADA'; confirmadaEm: string | null; beneficioFim: string | null };
 export function textoBeneficioFundador(b: BeneficioTexto): string | null {
     if (b.situacao === 'RESERVADA')
-        return 'Condição Fundador reservada, ainda não confirmada: o benefício de 12 meses começa com a confirmação do primeiro pagamento.';
+        return `Condição Fundador reservada, ainda não confirmada: os ${meses} meses com ${PCT}% de desconto começam com a confirmação do primeiro pagamento; ${REGRA_CONTINUIDADE}.`;
     const inicio = b.confirmadaEm ? dataHoraBrasilia(b.confirmadaEm) : null, fim = b.beneficioFim ? dataHoraBrasilia(b.beneficioFim) : null;
     if (!inicio || !fim) return null;
     return b.situacao === 'CONFIRMADA_VIGENTE'
-        ? `Condição Fundador confirmada em ${inicio}. Benefício de 12 meses vigente até ${fim} (horário de Brasília).`
-        : `Condição Fundador encerrada: o benefício de 12 meses, confirmado em ${inicio}, terminou em ${fim} (horário de Brasília).`;
+        ? `Condição Fundador confirmada em ${inicio}. ${PCT}% de desconto vigente até ${fim} (horário de Brasília); depois, ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção.`
+        : `Condição Fundador confirmada em ${inicio}: os ${meses} meses com ${PCT}% de desconto terminaram em ${fim} (horário de Brasília). Daí em diante, vale ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção.`;
 }
