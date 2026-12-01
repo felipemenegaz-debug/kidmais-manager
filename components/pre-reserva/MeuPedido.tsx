@@ -441,7 +441,8 @@ export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix
               : <button type="button" className={familia.botao} disabled={ocupado} onClick={() => void verPix()}>Ver Pix do sinal</button>
           ) : <p className={familia.texto}>{rotuloErro("PIX_INDISPONIVEL")}</p>}
           {urlComprovante && pedido.status === "AGUARDANDO_CONTRATO" && (
-            <EnviarComprovante url={urlComprovante} aceiteSequencia={aceite.sequencia} desabilitado={ocupado} aoRecusarOferta={recarregar} />
+            <EnviarComprovante url={urlComprovante} aceiteSequencia={aceite.sequencia} desabilitado={ocupado} aoRecusarOferta={recarregar}
+              prazo={pedido.preReserva.prazoSinal?.texto} />
           )}
         </div>
       )}

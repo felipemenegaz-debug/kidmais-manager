@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { montarBrCodeEstatico, qrSvg, txidDaParcela } from '../pagamentos/pix/brcode.ts';
 import { sinalDaOferta, vencimentoDaGarantia } from './politica.ts';
 import { TEXTO_CONFERENCIA_PIX } from './termos.ts';
+import { prazoDoSinal, textoDoPrazo } from './prazo-do-sinal.ts';
 
 export type RecebedorDaOferta = { nome: string; cidade: string; chave: string };
 
@@ -95,7 +96,7 @@ export function apresentarAceite(a: AceiteDoPedido) {
 type ResultadoDaOferta = { disponivel: false } | { disponivel: true; renovar: boolean };
 
 export function apresentarSituacao(status: string, aceite: AceiteDoPedido | null, sinais: SituacaoDoSinal[],
-  { destinoMudou = false, oferta }: { destinoMudou?: boolean; oferta?: ResultadoDaOferta | null } = {}) {
+  { destinoMudou = false, oferta, agora = new Date() }: { destinoMudou?: boolean; oferta?: ResultadoDaOferta | null; agora?: Date } = {}) {
   const precisaSubstituirAceite = destinoMudou || (oferta?.disponivel === true && oferta.renovar);
   const vigente = precisaSubstituirAceite ? null : aceite;
   const aguardandoConferencia = status === 'AGUARDANDO_CONTRATO' && vigente !== null &&
@@ -106,6 +107,8 @@ export function apresentarSituacao(status: string, aceite: AceiteDoPedido | null
     novoAceiteNecessario: precisaSubstituirAceite && oferta?.disponivel === true,
     aguardandoConferencia,
     mensagemConferencia: aguardandoConferencia ? TEXTO_CONFERENCIA_PIX : null,
+    // Prazo informativo do comprovante (145, §5.2), calculado aqui no servidor; a tela só mostra com a chave ligada.
+    prazoSinal: aguardandoConferencia && vigente ? textoDoPrazo(prazoDoSinal(new Date(vigente.aceitoEm), new Date(vigente.inicioEvento)), agora) : null,
     garantia: garantia ? { situacao: garantia.garantia, ate: garantia.garantiaAte } : null,
     dinheiro: sinais.map(s => ({
       situacao: s.dinheiro, valorCentavos: Number(s.valorCentavos), devolverDesde: s.devolverDesde,

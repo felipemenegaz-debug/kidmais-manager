@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {carregarComponente,cssFalso,elementos,texto} from '../teste-componente.ts';
+// Selo do comprovante do sinal (S2): o id 'contato' também vem na lista para provar que contato não recebe selo.
+const sinaisFalsos={ROTULO_SINAL_AGUARDANDO:'Sinal aguardando conferência',useSinaisAguardando:()=>[{fechamentoId:'negociacao',cliente:'',desde:'',comprovantes:1},{fechamentoId:'contato',cliente:'',desde:'',comprovantes:1}]};
 
 for(const podeEditar of [false,true]) test(`funil: edição ${podeEditar?'disponível para editor':'oculta para leitor'}`,()=>{
  const dados={podeEditar,hoje:'2026-11-14',usuarioId:'B',responsaveis:[{id:'B',nome:'Pessoa B'}],contadores:{fechadas:0,perdidas:0,fechadasSemData:0},itens:[
@@ -9,11 +11,12 @@ for(const podeEditar of [false,true]) test(`funil: edição ${podeEditar?'dispon
  ]};
  const c=carregarComponente('components/admin/oportunidades/Oportunidades.tsx',{
   'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,
-  './MotivoPerda':{MotivoPerda:()=>null},
+  './MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':sinaisFalsos,
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({dados,dadosDe:'/api/admin/oportunidades',carregando:false,falha:null,recarregar:()=>{}})},
  });
  const arvore=c.render(),botoes=elementos(arvore).filter(e=>e.type==='button').map(texto);
  assert(texto(arvore).includes('Contato recorrente'));assert(texto(arvore).includes('Proposta sintética'));
+ assert.equal(texto(arvore).split('Sinal aguardando conferência').length-1,1,'selo só no cartão da negociação');
  assert(botoes.includes('Atualizar'));
  for(const rotulo of ['Novo contato','Feito','Ação ou perda','Definir próxima ação']) assert.equal(botoes.includes(rotulo),podeEditar,rotulo);
 });
@@ -29,7 +32,7 @@ for(const [cenario,estado,ativo] of [
   {id:'contato',tipo:'CONTATO',nome:'Contato parado',etapa:'Novo contato',valor:null,responsavelId:null,href:'/clientes/sintetico',proxima:null,sugerirPerda:true},
  ]};
  const c=carregarComponente('components/admin/oportunidades/Oportunidades.tsx',{
-  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},
+  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':sinaisFalsos,
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({dados,falha:null,recarregar:()=>{},...estado})},
  });
  const arvore=c.render();
@@ -56,7 +59,7 @@ const ORIGENS=[{codigo:'INDICACAO',rotulo:'Indicação',ativa:true,ordem:1,perso
 function novoContato(props:Record<string,unknown>){
  const enviados:Array<{url:string;corpo:Record<string,unknown>}>=[];
  const h=carregarComponente('components/admin/oportunidades/Oportunidades.tsx',{
-  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},
+  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':sinaisFalsos,
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({}),enviarMarketing:async(url:string,corpo:Record<string,unknown>)=>{enviados.push({url,corpo});return {};}},
  });
  const base={fechar:()=>{},salvo:()=>{},...props};
@@ -102,7 +105,7 @@ test('Novo contato sem as listas (resposta sem Marketing de edição): modal com
 test('funil passa as listas da resposta ao Novo contato',()=>{
  const dados={podeEditar:true,hoje:'2026-11-24',usuarioId:'B',responsaveis:[],contadores:{fechadas:0,perdidas:0,fechadasSemData:0},itens:[],origens:ORIGENS,campanhas:[]};
  const c=carregarComponente('components/admin/oportunidades/Oportunidades.tsx',{
-  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},
+  'next/link':{default:'a'},'./oportunidades.module.css':cssFalso,'./MotivoPerda':{MotivoPerda:()=>null},'../SinaisAguardando':sinaisFalsos,
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({dados,dadosDe:'/api/admin/oportunidades',carregando:false,falha:null,recarregar:()=>{}})},
  });
  const botao=elementos(c.render()).find(e=>e.type==='button'&&texto(e)==='Novo contato')!;(botao.props.onClick as ()=>void)();
