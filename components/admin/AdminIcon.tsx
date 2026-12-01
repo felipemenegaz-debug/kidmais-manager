@@ -1,6 +1,6 @@
-import { faAddressCard, faBoxOpen, faBuilding, faCakeCandles, faCalendarDays, faClockRotateLeft, faFileContract, faGear, faPalette, faPowerOff, faTags, faUsers, faUtensils, faCommentDots, faLocationDot, faFilePdf } from '@fortawesome/free-solid-svg-icons';
+import { faAddressCard, faBell, faBoxOpen, faBuilding, faCakeCandles, faCalendarDays, faCalendarPlus, faChevronRight, faClockRotateLeft, faCrown, faFileContract, faFilePdf, faGear, faPalette, faPowerOff, faReceipt, faTableCells, faTags, faUserPlus, faUsers, faUtensils, faCommentDots, faLocationDot } from '@fortawesome/free-solid-svg-icons';
 
-const icons = { profile: faAddressCard, packages: faBoxOpen, building: faBuilding, cake: faCakeCandles, calendar: faCalendarDays, history: faClockRotateLeft, contract: faFileContract, settings: faGear, palette: faPalette, logout: faPowerOff, prices: faTags, users: faUsers, buffet: faUtensils, contact: faCommentDots, location: faLocationDot, pdf: faFilePdf };
+const icons = { profile: faAddressCard, packages: faBoxOpen, building: faBuilding, cake: faCakeCandles, calendar: faCalendarDays, history: faClockRotateLeft, contract: faFileContract, settings: faGear, palette: faPalette, logout: faPowerOff, prices: faTags, users: faUsers, buffet: faUtensils, contact: faCommentDots, location: faLocationDot, pdf: faFilePdf, dashboard: faTableCells, crown: faCrown, bell: faBell, chevron: faChevronRight, userPlus: faUserPlus, calendarPlus: faCalendarPlus, receipt: faReceipt };
 export type AdminIconName = keyof typeof icons;
 
 export function AdminIcon({ name, size = 16 }: { name: AdminIconName; size?: number }) {

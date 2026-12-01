@@ -1,0 +1,116 @@
+.pagina { max-width: 1600px; margin: 0 auto; padding: 32px; color: var(--main-text); }
+.topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 32px; }
+.topo h1 { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+.subtituloCheio, .dataBloco small { margin: 4px 0 0; color: var(--secondary-text); font-size: 14px; }
+.subtituloCurto { display: none; margin: 4px 0 0; color: var(--secondary-text); font-size: 12px; }
+.topoDireita { display: flex; align-items: center; gap: 24px; }
+.dataBloco { text-align: right; }
+.dataBloco p { margin: 0; color: var(--primary-violet); font-size: 10px; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase; }
+.divisor { width: 1px; height: 40px; background: rgba(255,255,255,.05); }
+.sino { position: relative; width: 40px; height: 40px; border: 1px solid rgba(255,255,255,.05); border-radius: 12px; background: var(--card-bg); color: var(--secondary-text); display: grid; place-items: center; cursor: pointer; }
+.ponto { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--emerald-accent); }
+.grade { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }
+.kpis { grid-column: 1 / -1; }
+.agenda, .festas { grid-column: span 8; }
+.atencao, .financeiro { grid-column: span 4; }
+.mes, .acoes { grid-column: span 6; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.cartao { background: rgba(21,27,46,.6); border: 1px solid rgba(255,255,255,.05); border-radius: 24px; padding: 32px; backdrop-filter: blur(12px); }
+.kpis .cartao { border-radius: 24px; padding: 24px; }
+.kpis strong { display: block; font-size: 30px; font-weight: 900; line-height: 1.1; }
+.kpis .cartao > span, .mes p > span { display: block; margin-top: 4px; color: var(--secondary-text); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.receber { border-bottom: 2px solid rgba(93,227,176,.3); }
+.receber strong { color: var(--emerald-accent); }
+.atraso { border-bottom: 2px solid rgba(239,68,68,.3); }
+.atraso strong { color: #f87171; }
+.curto { display: none; }
+.cabecalho, .atencao h2, .festas h2, .financeiro h2, .mes h2, .acoes h2 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 32px; }
+.agenda h2 { margin: 0; color: var(--lilac-accent); font-size: 18px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.atencao h2 { color: #f87171; font-size: 18px; font-weight: 700; text-transform: uppercase; }
+.festas h2, .financeiro h2, .mes h2, .acoes h2 { color: var(--main-text); font-size: 18px; font-weight: 700; text-transform: uppercase; }
+.cabecalho a { color: var(--secondary-text); font-size: 12px; font-weight: 700; text-decoration: none; }
+.agenda ul, .atencao ul, .festaCards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.agenda a, .festaCards a { display: flex; align-items: center; gap: 24px; padding: 20px; border: 1px solid rgba(255,255,255,.05); border-radius: 16px; background: rgba(255,255,255,.02); color: inherit; text-decoration: none; }
+.agenda time { min-width: 48px; text-align: center; font-size: 16px; font-weight: 900; }
+.agenda time small, .agenda a small, .festaCards small, .atencao small { display: block; color: var(--secondary-text); font-size: 12px; font-weight: 700; }
+.agenda time small { font-size: 10px; text-transform: uppercase; }
+.agenda a span, .festaCards a span, .atencao a span { flex: 1; min-width: 0; }
+.agenda a > span { padding-left: 24px; border-left: 1px solid rgba(255,255,255,.05); }
+.agenda strong, .festaCards strong, .atencao strong { display: block; font-size: 16px; }
+.agenda em { font-style: normal; padding: 4px 12px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+.agenda li[data-status=confirmada] em, .tabela td[data-status=confirmada] a, .festaCards em[data-status=confirmada] { color: var(--emerald-accent); background: rgba(93,227,176,.1); }
+.agenda li[data-status=pendente] em, .tabela td[data-status=pendente] a, .festaCards em[data-status=pendente] { color: #fde047; background: rgba(250,204,21,.1); }
+.agenda li[data-status=cancelada] em, .tabela td[data-status=cancelada] a, .festaCards em[data-status=cancelada] { color: #f87171; background: rgba(239,68,68,.1); }
+.agenda li[data-status=proposta] em, .tabela td[data-status=proposta] a, .festaCards em[data-status=proposta] { color: var(--lilac-accent); }
+.agenda li[data-status=cancelada] { opacity: .5; }
+.agenda li[data-status=cancelada] strong { text-decoration: line-through; }
+.tabela td[data-status] a, .festaCards em { background: transparent; font-style: normal; font-size: 14px; font-weight: 700; }
+.atencao a { display: flex; align-items: center; gap: 16px; padding: 16px; border-radius: 16px; color: inherit; text-decoration: none; }
+.atencao a:hover, .agenda a:hover { background: rgba(255,255,255,.03); }
+.atencao i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary-violet); flex: none; }
+.atencao a[data-tom=alerta] i { background: #ef4444; }
+.atencao a[data-tom=aviso] i { background: #facc15; }
+.atencao strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atencao small { font-size: 11px; font-weight: 500; }
+.contorno, .lilas { display: block; margin-top: 24px; padding: 12px; border-radius: 12px; text-align: center; text-decoration: none; font-size: 12px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
+.contorno { border: 1px solid rgba(255,255,255,.05); color: var(--secondary-text); }
+.lilas { margin-top: 40px; background: rgba(124,58,237,.1); border: 1px solid rgba(124,58,237,.2); color: var(--lilac-accent); }
+.tabela { width: 100%; border-collapse: collapse; }
+.tabela th { padding: 0 0 16px; color: var(--secondary-text); font-size: 10px; font-weight: 900; letter-spacing: .12em; text-align: left; text-transform: uppercase; border-bottom: 1px solid rgba(255,255,255,.05); }
+.tabela td { padding: 20px 12px 20px 0; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 14px; }
+.tabela a { color: inherit; text-decoration: none; }
+.tabela td:nth-child(2) a { font-weight: 700; }
+.tabela td:nth-child(3) a { color: var(--secondary-text); }
+.festaCards { display: none; }
+.financeiro dl { margin: 0; display: grid; gap: 24px; }
+.financeiro div { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.financeiro dt { color: var(--secondary-text); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.financeiro dd { margin: 0; font-size: 14px; font-weight: 900; }
+.saldo { padding-top: 24px; border-top: 1px solid rgba(255,255,255,.05); }
+.saldo dt, .saldo dd { color: var(--emerald-accent); }
+.saldo dd { font-size: 18px; }
+.mes > div { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.mes p { margin: 0; }
+.mes strong { display: block; font-size: 24px; font-weight: 900; }
+.pacote strong { color: var(--lilac-accent); }
+.acoes > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.acoes a { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px; border: 1px solid rgba(255,255,255,.05); border-radius: 16px; background: rgba(255,255,255,.02); color: var(--secondary-text); text-align: center; text-decoration: none; font-size: 10px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+.acoes a svg { width: 40px; height: 40px; padding: 10px; border-radius: 12px; background: rgba(124,58,237,.1); color: var(--lilac-accent); box-sizing: border-box; }
+.vazio { margin: 0; color: var(--secondary-text); font-size: 14px; }
+.base { display: none; }
+@media (max-width: 1100px) {
+  .agenda, .festas, .atencao, .financeiro, .mes, .acoes { grid-column: 1 / -1; }
+  .kpis { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 800px) {
+  .pagina { padding: 16px 16px 96px; }
+  .topo h1 { font-size: 24px; }
+  .subtituloCheio, .topoDireita, .tabela, .ticket, .cheio { display: none; }
+  .subtituloCurto, .curto, .festaCards { display: block; }
+  .festaCards { display: grid; }
+  .cartao, .kpis .cartao { padding: 20px; border-radius: 16px; }
+  .kpis { gap: 12px; }
+  .kpis strong, .mes strong { font-size: 24px; }
+  .receber strong, .atraso strong { font-size: 18px; }
+  .cabecalho, .atencao h2, .festas h2, .financeiro h2, .mes h2, .acoes h2 { margin-bottom: 16px; font-size: 14px; }
+  .agenda h2 { font-size: 14px; }
+  .agenda a, .festaCards a { gap: 12px; padding: 16px; }
+  .agenda strong, .festaCards strong { font-size: 12px; }
+  .agenda a small, .festaCards small { font-size: 9px; }
+  .agenda em { padding: 2px 8px; font-size: 8px; }
+  .grade { display: flex; flex-direction: column; gap: 24px; }
+  .kpis { order: 1; }
+  .atencao { order: 2; }
+  .agenda { order: 3; }
+  .festas { order: 4; }
+  .financeiro { order: 5; }
+  .mes { order: 6; }
+  .acoes { order: 7; }
+  .lilas { margin-top: 24px; }
+  .mes > div { gap: 16px; }
+  .pacote { grid-column: 1 / -1; }
+  .acoes a { padding: 16px 8px; }
+  .base { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: flex; justify-content: space-around; align-items: center; height: 64px; padding: 0 16px; background: rgba(9,13,27,.95); border-top: 1px solid rgba(255,255,255,.05); backdrop-filter: blur(12px); }
+  .base a { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--secondary-text); text-decoration: none; font-size: 8px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .base a[aria-current=page] { color: var(--lilac-accent); }
+}

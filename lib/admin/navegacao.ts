@@ -1,8 +1,12 @@
 export type ItemNavegacao = {
     href: string;
     rotulo: string;
-    grupo: 'Operação' | 'Configurações';
+    grupo: 'Principal' | 'Operação' | 'Configurações';
 };
+
+const PRINCIPAL: ItemNavegacao[] = [
+    { href: '/admin/dashboard', rotulo: 'Dashboard', grupo: 'Principal' },
+];
 
 const OPERACAO: ItemNavegacao[] = [
     { href: '/clientes', rotulo: 'Clientes', grupo: 'Operação' },
@@ -22,7 +26,7 @@ const CONFIGURACAO: ItemNavegacao[] = [
 ];
 
 export function itensNavegacao(gestao: boolean) {
-    return gestao ? [...OPERACAO, ...CONFIGURACAO] : [...OPERACAO];
+    return gestao ? [...PRINCIPAL, ...OPERACAO, ...CONFIGURACAO] : [...PRINCIPAL, ...OPERACAO];
 }
 
 export function itemAtivo(caminho: string, href: string, itens: Array<{ href: string }>) {
