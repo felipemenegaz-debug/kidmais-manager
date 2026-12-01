@@ -109,6 +109,18 @@ jobs:
       - name: Blocos de Shell da 089 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
         run: node --test scripts/bloco-shell-089.test.cjs
 
+      - name: Aplicadores manuais da 090 (campanha Fundador, staging e produção) — trava de alvo, identidade, hashes, plano por estado, privilégios, conferência só leitura, backup obrigatório, marcador anti-repetição, falha registrada e códigos de saída (cliente simulado)
+        run: node --test scripts/migration-090.test.cjs
+
+      - name: Blocos de Shell da 090 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
+        run: node --test scripts/bloco-shell-090.test.cjs
+
+      - name: Aplicadores manuais da 091 (documento fiscal CPF/CNPJ, staging e produção) — trava de alvo, identidade, hashes, plano por estado, privilégios, conferência só leitura, backup obrigatório, marcador anti-repetição, falha registrada e códigos de saída (cliente simulado)
+        run: node --test scripts/migration-091.test.cjs
+
+      - name: Blocos de Shell da 091 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
+        run: node --test scripts/bloco-shell-091.test.cjs
+
       - name: Aplicador manual da 092–094 (agenda e preços, staging) — trava de alvo, identidade, hashes, estado por migration, ordem, dependências e privilégios CREATE/DONO/REFERENCES, conferência só leitura, backup obrigatório, falha no meio e anti-repetição (cliente simulado)
         run: node --test scripts/migration-092-094.test.cjs
 
@@ -120,6 +132,18 @@ jobs:
 
       - name: Blocos de Shell da 095 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
         run: node --test scripts/bloco-shell-095.test.cjs
+
+      - name: Aplicadores manuais da 096 (comprovante da contratação e arquivo das versões, staging e produção) — trava de alvo, identidade, hashes, plano por estado, privilégios, conferência só leitura, backup obrigatório, marcador anti-repetição, falha registrada e códigos de saída (cliente simulado)
+        run: node --test scripts/migration-096.test.cjs
+
+      - name: Blocos de Shell da 096 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
+        run: node --test scripts/bloco-shell-096.test.cjs
+
+      - name: Aplicadores manuais da 097 (manifestações do direito de arrependimento, staging e produção) — trava de alvo, identidade, hashes, plano por estado, privilégios, conferência só leitura, backup obrigatório, marcador anti-repetição, falha registrada e códigos de saída (cliente simulado)
+        run: node --test scripts/migration-097.test.cjs
+
+      - name: Blocos de Shell da 097 — arquivos implantados conferidos por sha, guarda de serviço, subshell, backup obrigatório, aplicador real recusando antes de conectar e colagem interativa (bash e bash -i em diretório temporário)
+        run: node --test scripts/bloco-shell-097.test.cjs
 
       - name: Aplicador manual da 098 (salão combinado, staging) — trava de alvo, identidade, hashes, retrato somente leitura (094/098 e tipos divergentes), estado e privilégios CREATE/DONO, conferência só leitura, backup obrigatório, COMMIT confirmado/desfeito/indeterminado, prova de preservação e anti-repetição (cliente simulado)
         run: node --test scripts/migration-098.test.cjs
