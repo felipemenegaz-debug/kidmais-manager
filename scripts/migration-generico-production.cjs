@@ -263,7 +263,7 @@ const MIGRATIONS = Object.freeze({
   '145': congelar({escopo: 'comprovante do sinal enviado pela família (duas tabelas novas com gatilhos de guarda; o código funciona sem elas e a função fica desligada sem PRE_RESERVA_COMPROVANTE=on); exige a 130 e a 131 e, no registro, a 136',
     arquivos: [['precheck', 'database/checks/20261201_145_precheck.sql', '0f1f911b321ae828436859f5a1f6563227b7117c1465b3f4e6d007e600dd92e6'],
       ['migration', 'database/migrations/20261201_145_pre_reserva_comprovantes.sql', '1ec4f16b6e5efd6f5a4a474eb88010aff129a9ec8dca48b9c6389eaa8ce1bc1d'],
-      ['postcheck', 'database/checks/20261201_145_postcheck.sql', '0d86cefcf9bdacf7eddcd11df0ebf01a37a5e3a7f5ddb0a98ee59573dc5d2d13']],
+      ['postcheck', 'database/checks/20261201_145_postcheck.sql', 'f857625581237ceb0d2fd7e454ba0154e77362dec6ce911ff6dad4f1cd120e69']],
     criados: [tabela('pre_reserva_comprovantes'), tabela('pre_reserva_comprovante_avisos'), funcao('kidmais145_comprovante_guardar()'),
       funcao('kidmais145_aviso_guardar()'), funcao('kidmais145_recusar_truncate()')],
     // Só CREATE TABLE (chaves para fechamentos, pre_reserva_aceites e memberships), CREATE FUNCTION e CREATE TRIGGER nas tabelas
