@@ -281,9 +281,10 @@ test('143 (agenda H-2, depois do ajuste do início): sem a 136 = antecessora pen
   // Defesa extra: o bloco que toma as travas recusa qualquer isolamento diferente de READ COMMITTED.
   assert.match(down, /current_setting\('transaction_isolation'\) IS DISTINCT FROM 'read committed'/);
   // A consulta às tentativas é um comando separado, depois das duas travas.
-  const posTravas = down.indexOf("hashtext('production:143')");
+  // Astra r3 (P3): a sequência inteira, sem indexOf: última trava → fim do bloco → novo DO → consulta às tentativas.
   assert.ok(/^BEGIN ISOLATION LEVEL READ COMMITTED;$/m.test(down));
-  assert.ok(posTravas > 0 && down.indexOf('END $$;', posTravas) < down.indexOf('operacao_migration_tentativas WHERE', posTravas));
+  assert.match(down, /hashtext\('production:143'\)\)[^$]*?END IF;\s*END \$\$;\s*(?:--[^\n]*\n\s*)*DO \$\$\s*BEGIN\s*IF to_regclass\('public\.operacao_migration_tentativas'\)/);
+  assert.equal(down.split('operacao_migration_tentativas WHERE').length, 2, 'uma consulta às tentativas só');
   assert.equal(await coluna(), 1, 'down recusado não mexe');
   ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
 });
