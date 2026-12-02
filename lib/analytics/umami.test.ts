@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createElement, type ComponentType } from 'react';
+import { createElement, type ComponentType, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { antesDeEnviarVenda, atributosEvento, configuracaoUmamiVenda, dadosPermitidos, instalarAntesDeEnviar, NOME_ANTES_DE_ENVIAR, NOMES_EVENTOS, referrerLimpoVenda, registrarEvento, urlLimpaVenda, type DadosEvento } from './umami.ts';
+import { antesDeEnviarVenda, atributosEvento, configuracaoUmamiVenda, dadosPermitidos, instalarAntesDeEnviar, NOME_ANTES_DE_ENVIAR, NOMES_EVENTOS, referrerLimpoVenda, registrarEvento, urlLimpaVenda, type ConfiguracaoUmami, type DadosEvento } from './umami.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
+import { NOMES_EVENTOS_PUBLICOS } from './umami-publico.ts';
 
 const ID = '6f1c2b1e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+const HOST_VENDA = 'iafest.demerzellabs.com.br';
 const CONFIG = { src: 'http://localhost:3300/script.js', websiteId: ID, campanhas: [] as string[] };
 const env = (src?: string, id?: string) => ({ NEXT_PUBLIC_UMAMI_SCRIPT_URL: src, NEXT_PUBLIC_UMAMI_VENDA_WEBSITE_ID: id });
 
@@ -46,6 +48,11 @@ test('dados pessoais e chaves fora da lista nunca saem no evento', () => {
     }
     assert.deepEqual(dadosPermitidos('preco-ciclo', { ciclo: 'anual' }), { ciclo: 'anual' });
     assert.deepEqual(atributosEvento('inexistente' as never, {}, CONFIG), {});
+});
+
+test('nomes dos eventos de venda são distintos dos eventos públicos dos buffets', () => {
+    const publicos = new Set<string>(NOMES_EVENTOS_PUBLICOS);
+    assert.deepEqual(NOMES_EVENTOS.filter(nome => publicos.has(nome)), []);
 });
 
 const ligada = (janela: Record<string, unknown>, campanhas: string[] = []) => { instalarAntesDeEnviar(campanhas, janela as never); return janela as never; };
@@ -89,15 +96,26 @@ test('nomes e chaves herdados (toString, constructor) não passam nem quebram', 
 });
 
 test('before-send: URL só com a rota e UTMs seguras; e-mail, telefone e outros parâmetros não saem', () => {
-    const carga = (extra: Record<string, unknown>) => ({ website: ID, hostname: 'iafest.test', screen: '1280x800', language: 'pt-BR', title: 'iA.Fest — maria@exemplo.com', id: 'visitante-1', salt: 's', tag: undefined, referrer: '', ...extra });
+    const carga = (extra: Record<string, unknown>) => ({ website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', title: 'iA.Fest — maria@exemplo.com', id: 'visitante-1', salt: 's', tag: undefined, referrer: '', ...extra });
     const vista = antesDeEnviarVenda('event', carga({ url: 'https://iafest.test/conheca?email=pessoa%40example.org&telefone=61982737487&utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202&utm_term=maria%40x.com&utm_content=61982737487#contato' }), ['umami-venda-20261202']);
-    assert.deepEqual(vista, { website: ID, hostname: 'iafest.test', screen: '1280x800', language: 'pt-BR', url: '/conheca?utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202', title: '/conheca', referrer: '' });
+    assert.deepEqual(vista, { website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', url: '/conheca?utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202', title: '/conheca', referrer: '' });
     const clique = antesDeEnviarVenda('event', carga({ url: '/planos/?nome=Maria+Silva', referrer: 'https://www.google.com/search?q=maria%40x.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp', email: 'maria@exemplo.com' } }));
-    assert.deepEqual(clique, { website: ID, hostname: 'iafest.test', screen: '1280x800', language: 'pt-BR', url: '/planos', title: '/planos', referrer: 'https://www.google.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp' } });
+    assert.deepEqual(clique, { website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', url: '/planos', title: '/planos', referrer: 'https://www.google.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp' } });
     const saida = JSON.stringify([vista, clique]);
     // sem a campanha na lista do servidor, utm_campaign não sai
     assert.equal(urlLimpaVenda('/conheca?utm_source=google&utm_campaign=umami-venda-20261202'), '/conheca?utm_source=google');
     for (const pessoal of ['@', 'pessoa', 'maria', 'Maria', '61982737487', 'telefone', 'visitante-1']) assert.ok(!saida.includes(pessoal), pessoal);
+});
+
+test('before-send: visita e clique omitem host pessoal e preservam o host de venda autorizado', () => {
+    const payloads = [{}, { name: 'cadastro-abrir', data: { local: 'topo' } }];
+    for (const payload of payloads) {
+        const carga = { website: ID, url: '/planos', referrer: '', ...payload };
+        const esperado = { ...carga, title: '/planos' };
+        const pessoal = 'maria-silva.exemplo.test';
+        assert.deepEqual(antesDeEnviarVenda('event', { ...carga, hostname: pessoal, url: `https://${pessoal}/planos` }), esperado);
+        assert.deepEqual(antesDeEnviarVenda('event', { ...carga, hostname: HOST_VENDA, url: `https://${HOST_VENDA}/planos` }), { ...esperado, hostname: HOST_VENDA });
+    }
 });
 
 test('before-send: UTM com valor livre (nome, telefone) não sai, na visita e no clique, pela barreira instalada', () => {
@@ -124,11 +142,14 @@ test('before-send: fora das rotas de venda, tipo diferente de event ou sem websi
     assert.equal(referrerLimpoVenda('/planos?email=x%40y.z'), '/planos');
     assert.equal(referrerLimpoVenda('android-app://com.whatsapp/'), '');
     // r3: só origens conhecidas; um domínio com nome de pessoa não sai, na visita nem no clique
-    for (const pessoal of ['https://maria-silva.exemplo.test/', 'https://maria-silva.google.com.evil.test/', 'https://google.com:8443/', 'https://joao.blogspot.com/post']) {
+    for (const pessoal of ['https://maria-silva.exemplo.test/', 'https://maria-silva.google.com.evil.test/', 'https://www-google.com/', 'https://google.com:8443/', 'https://joao.blogspot.com/post']) {
         assert.equal(referrerLimpoVenda(pessoal), '', pessoal);
         assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal })?.referrer, '', pessoal);
         assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, '', pessoal);
     }
+    const carga = { website: ID, url: '/planos', referrer: 'https://www.google.com/' };
+    assert.equal(antesDeEnviarVenda('event', carga)?.referrer, 'https://www.google.com');
+    assert.equal(antesDeEnviarVenda('event', { ...carga, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://www.google.com');
     assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: 'https://L.Instagram.com/?u=x', name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://l.instagram.com');
     assert.equal(referrerLimpoVenda('http://www.google.com.br/url?q=maria'), 'https://www.google.com.br');
     assert.equal(urlLimpaVenda('/CONHECA?utm_source=Instagram'), '/conheca?utm_source=instagram');
@@ -168,6 +189,44 @@ test('botões do site: HTML igual ao de antes sem Umami; com Umami, eventos cert
     }
 });
 
+test('SiteVenda só monta UmamiVenda com configuração válida em /conheca e /planos', async () => {
+    const renderizados: ConfiguracaoUmami[] = [];
+    const UmamiVenda = ({ config }: { config: ConfiguracaoUmami }) => { renderizados.push(config); return null; };
+    const vazio = () => null;
+    let ambiente = env();
+    const SiteVenda = carregarModulo('components/site/Site.tsx', {
+        ...dubles,
+        'next/image': vazio,
+        'lib/cadastro/publico': { situacaoCadastro: () => ({ ativo: false }) },
+        'lib/site/fundador-servidor': { resumoCampanhaSite: async () => null },
+        'components/site/fonte': { fonteTexto: { variable: '' }, fonteTitulo: { variable: '' } },
+        'components/site/NavegacaoSite': vazio,
+        'components/site/FundoFesta': vazio,
+        'components/site/Planos': vazio,
+        'components/site/secoes': { AntesDepois: vazio, ComoFunciona: vazio, Confianca: vazio, Duvidas: vazio, Hero: vazio, Modulos: vazio, Paineis: vazio, WallE: vazio },
+        'components/site/interativos': { PausaGlobal: vazio },
+        'components/site/UmamiVenda': UmamiVenda,
+        'lib/analytics/umami': { atributosEvento, configuracaoUmamiVenda: () => configuracaoUmamiVenda(ambiente) },
+    }).default as (props: { somentePlanos: boolean }) => Promise<ReactElement>;
+
+    const cenarios = [
+        { descricao: 'variáveis ausentes', ambiente: env(), esperado: [] },
+        { descricao: 'ID ausente', ambiente: env(CONFIG.src), esperado: [] },
+        { descricao: 'URL ausente', ambiente: env(undefined, ID), esperado: [] },
+        { descricao: 'URL inválida', ambiente: env('script.js', ID), esperado: [] },
+        { descricao: 'ID inválido', ambiente: env(CONFIG.src, 'inválido'), esperado: [] },
+        { descricao: 'configuração válida', ambiente: env(CONFIG.src, ID), esperado: [CONFIG] },
+    ];
+    for (const somentePlanos of [false, true]) {
+        for (const cenario of cenarios) {
+            ambiente = cenario.ambiente;
+            renderizados.length = 0;
+            renderToStaticMarkup(await SiteVenda({ somentePlanos }));
+            assert.deepEqual(renderizados, cenario.esperado, `${somentePlanos ? '/planos' : '/conheca'}: ${cenario.descricao}`);
+        }
+    }
+});
+
 function arquivos(pasta: string): string[] {
     return readdirSync(pasta).flatMap(nome => { const caminho = join(pasta, nome); return statSync(caminho).isDirectory() ? arquivos(caminho) : /\.(ts|tsx)$/.test(nome) ? [caminho] : []; });
 }
@@ -182,10 +241,8 @@ test('o script só é montado pelo site de venda: nada no layout raiz, no painel
     assert.match(umami, /strategy="afterInteractive"/);
     assert.match(umami, /data-before-send=\{NOME_ANTES_DE_ENVIAR\}/);
     // a barreira é instalada no render, antes do <Script> (cujo efeito injeta o rastreador)
-    assert.ok(umami.indexOf('instalarAntesDeEnviar(config.campanhas);') < umami.indexOf('return <Script'));
+    const instalacao = umami.indexOf('instalarAntesDeEnviar(config.campanhas);');
+    assert.ok(instalacao >= 0 && instalacao < umami.indexOf('return <Script'));
     const site = readFileSync('components/site/Site.tsx', 'utf8');
-    // desligado: o componente cliente nem entra na árvore (nenhuma referência dele vai para o HTML)
-    assert.ok(site.includes('{umami && <UmamiVenda config={umami} />}'));
-    assert.equal(site.match(/<UmamiVenda/g)?.length, 1);
     assert.match(site, /atributosEvento\('email-clique', \{ local: 'contato', assunto: 'equipe' \}\)/);
 });
