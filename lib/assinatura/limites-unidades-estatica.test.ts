@@ -18,13 +18,17 @@ function listar(dir: string): string[] {
 }
 const fontes = [...listar('lib'), ...listar('app')];
 
-test('a tabela da 138 só aparece em limites-unidades.ts e empresas.ts (e na classificação da exportação)', () => {
+test('a tabela da 138 só aparece em limites-unidades.ts e empresas.ts (e na classificação da exportação e do mapa de dados)', () => {
     const citam = fontes.filter((f) => readFileSync(f, 'utf8').includes('empresa_unidades_liberacao')).sort();
-    assert.deepEqual(citam, ['lib/assinatura/limites-unidades.ts', 'lib/desenvolvedor/empresas.ts', 'lib/exportacao/entidades.ts']);
+    assert.deepEqual(citam, ['lib/assinatura/limites-unidades.ts', 'lib/desenvolvedor/empresas.ts', 'lib/exportacao/entidades.ts', 'lib/guarda/mapa-dados.ts']);
     // A exportação só a classifica como FORA_DO_ESCOPO: nenhuma consulta à tabela sai de lá.
     const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');
     assert.match(exportacao, /^\s+empresa_unidades_liberacao: '[^']+',$/m);
     assert.equal(exportacao.split('empresa_unidades_liberacao').length, 2);
+    // 01/12/2026: o mapa dos dados pessoais (guarda) só classifica a coluna motivo; também não consulta a tabela.
+    const mapa = readFileSync('lib/guarda/mapa-dados.ts', 'utf8');
+    assert.match(mapa, /^\s+empresa_unidades_liberacao: \{ EMPRESA: "motivo" \},$/m);
+    assert.equal(mapa.split('empresa_unidades_liberacao').length, 2);
 });
 
 test('só a ficha (empresas.ts) e Meu plano (consulta.ts) importam o módulo de unidades', () => {
