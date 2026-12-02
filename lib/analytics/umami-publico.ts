@@ -88,8 +88,10 @@ export function rotaPublicaDoCaminho(entrada: unknown): RotaPublica | typeof ROT
  * rota; endereço externo http/https vira só a origem HTTPS se o host for conhecido e vier sem porta ou credenciais.
  */
 export function referrerLimpo(entrada: unknown, origem?: string): string {
-  if (typeof entrada !== "string" || !entrada.trim()) return "";
+  if (typeof entrada !== "string") return "";
   const valor = entrada.trim();
+  // URL ignora controles ASCII iniciais que trim preserva, como U+0000.
+  if (!valor || valor.charCodeAt(0) < 32) return "";
   if (valor.startsWith("/") && !valor.startsWith("//")) return rotaPublicaDoCaminho(valor);
   try {
     const url = new URL(valor);
