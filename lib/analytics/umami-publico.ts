@@ -35,6 +35,12 @@ export function configuracaoUmamiPublico(env: AmbienteUmami): ConfiguracaoUmamiP
   }
 }
 
+// O Next substitui os acessos literais na compilação do cliente.
+const CONFIG = configuracaoUmamiPublico({
+  NEXT_PUBLIC_UMAMI_SCRIPT_URL: process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL,
+  NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: process.env.NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID,
+});
+
 /** Nomes de rota que vão ao Umami (no lugar da URL real). */
 export const ROTAS_PUBLICAS = ["/buffet", "/disponibilidade", "/saloes", "/orcamento", "/meu-pedido", "/minha-festa", "/convite"] as const;
 export type RotaPublica = (typeof ROTAS_PUBLICAS)[number];
@@ -67,26 +73,26 @@ export function rotaPublicaDoCaminho(entrada: unknown): RotaPublica | typeof ROT
   if (primeira === "b") {
     if (!segunda || partes.length > 3) return ROTA_DESCONHECIDA;
     if (!terceira) return "/buffet";
-    return PAGINAS[terceira] ?? ROTA_DESCONHECIDA;
+    return Object.hasOwn(PAGINAS, terceira) ? PAGINAS[terceira] : ROTA_DESCONHECIDA;
   }
   if (primeira === "convite") return partes.length <= 2 ? "/convite" : ROTA_DESCONHECIDA;
   if (partes.length !== 1) return ROTA_DESCONHECIDA;
   if (primeira === "buffet") return "/buffet";
-  return PAGINAS[primeira] ?? ROTA_DESCONHECIDA;
+  return Object.hasOwn(PAGINAS, primeira) ? PAGINAS[primeira] : ROTA_DESCONHECIDA;
 }
 
 /**
  * Referrer para o Umami: vazio continua vazio; caminho da própria origem (o tracker já tira a origem) vira o nome de
  * rota; endereço externo http/https vira só a origem, sem caminho, busca ou fragmento; o resto é descartado.
  */
-export function referrerLimpo(entrada: unknown): string {
+export function referrerLimpo(entrada: unknown, origem?: string): string {
   if (typeof entrada !== "string" || !entrada.trim()) return "";
   const valor = entrada.trim();
   if (valor.startsWith("/") && !valor.startsWith("//")) return rotaPublicaDoCaminho(valor);
   try {
     const url = new URL(valor);
     if (!["http:", "https:"].includes(url.protocol)) return "";
-    return `${url.protocol}//${url.host}`;
+    return url.origin === origem ? rotaPublicaDoCaminho(url.pathname) : url.origin;
   } catch {
     return "";
   }
@@ -170,29 +176,32 @@ export function dadosPermitidosPublico(evento: unknown, dados: unknown): Record<
 }
 
 /** Campos da carga do tracker do Umami que podem seguir como estão (o resto é refeito aqui ou descartado). */
-const CAMPOS_MANTIDOS = ["website", "hostname", "screen", "language", "tag"] as const;
+const CAMPOS_MANTIDOS = ["hostname", "screen", "language"] as const;
 
 /**
  * `data-before-send` do tracker: última barreira antes da rede, para qualquer chamada (inclusive de outro código).
  * Só `event` passa (page view é um `event` sem nome). url e título viram o nome de rota; referrer, só a origem ou a
  * rota; id e salt do visitante saem; nome fora da lista derruba o envio; dados passam pela lista do evento.
  */
-export function antesDeEnviarPublico(tipo: unknown, carga: unknown): Record<string, unknown> | null {
-  if (tipo !== "event" || !carga || typeof carga !== "object") return null;
+export function antesDeEnviarPublico(tipo: unknown, carga: unknown, janela = janelaAtual()): Record<string, unknown> | null {
+  const contexto = janela && contextos.get(janela);
+  if (!contexto || tipo !== "event" || !carga || typeof carga !== "object") return null;
   const entrada = carga as Record<string, unknown>;
-  const saida: Record<string, unknown> = {};
+  if (entrada.website !== contexto.config.websiteId) return null;
+  const saida: Record<string, unknown> = { website: contexto.config.websiteId };
   for (const campo of CAMPOS_MANTIDOS) {
     if (typeof entrada[campo] === "string") saida[campo] = entrada[campo];
   }
-  if (typeof saida.website !== "string") return null;
   const rota = rotaPublicaDoCaminho(entrada.url);
   saida.url = rota;
   saida.title = rota;
-  saida.referrer = referrerLimpo(entrada.referrer);
+  saida.referrer = referrerLimpo(entrada.referrer, janela?.location?.origin);
   if (entrada.name !== undefined) {
     if (!eventoConhecido(entrada.name)) return null;
     saida.name = entrada.name;
     const dados = dadosPermitidosPublico(entrada.name, entrada.data);
+    if (contexto.empresa) dados.empresa = contexto.empresa;
+    else delete dados.empresa;
     if (Object.keys(dados).length) saida.data = dados;
   }
   return saida;
@@ -203,55 +212,93 @@ export const NOME_ANTES_DE_ENVIAR = "kidmaisUmamiPublicoAntesDeEnviar";
 
 type Carga = Record<string, unknown>;
 type Rastreador = { track: (fn: (carga: Carga) => Carga) => unknown };
-type FilaPublica = Array<(carga: Carga) => Carga>;
+type MontarCarga = (carga: Carga) => Carga;
 export type JanelaUmami = {
   umami?: Rastreador;
-  location?: { pathname?: string };
+  location?: { pathname?: string; origin?: string };
+  document?: Document;
   [NOME_ANTES_DE_ENVIAR]?: typeof antesDeEnviarPublico;
-  __kidmaisUmamiPublicoFila?: FilaPublica;
 } & Record<string, unknown>;
 
+type ContextoPublico = {
+  config: ConfiguracaoUmamiPublico;
+  empresa: string | null;
+  fila: MontarCarga[];
+  rastreador?: Rastreador;
+};
+
+const contextos = new WeakMap<JanelaUmami, ContextoPublico>();
 const TETO_FILA = 20;
 
 function janelaAtual(): JanelaUmami | undefined {
   return typeof window === "undefined" ? undefined : (window as unknown as JanelaUmami);
 }
 
-/** Envia já com url/referrer limpos; sem o script ainda carregado, guarda numa fila curta (descarregada no onLoad). */
-function enviar(montar: (carga: Carga) => Carga, janela: JanelaUmami | undefined): boolean {
-  if (!janela) return false;
-  const umami = janela.umami;
-  if (umami && typeof umami.track === "function") {
-    try {
-      umami.track(montar);
-      return true;
-    } catch {
-      return false;
-    }
+/** Configura a janela com o código público da página e carrega uma única instância do script. */
+export function montarUmamiPublico(codigo: string | null | undefined, janela = janelaAtual(), config = CONFIG): boolean {
+  if (!janela?.document || !config) return false;
+  const empresa = empresaDoEvento(codigo);
+  const existente = contextos.get(janela);
+  if (existente) {
+    // A fila pertence ao buffet ativo. Uma navegação não deve reatribuir eventos ao buffet seguinte.
+    if (existente.empresa !== empresa) existente.fila.length = 0;
+    existente.empresa = empresa;
+    return true;
   }
-  const fila = (janela.__kidmaisUmamiPublicoFila ??= []);
-  if (fila.length < TETO_FILA) fila.push(montar);
-  return false;
+  // O tracker do Umami pode reutilizar o global existente. Nesse caso a coleta pública fica desativada.
+  if (janela.umami) return false;
+
+  const contexto: ContextoPublico = { config, empresa, fila: [] };
+  contextos.set(janela, contexto);
+  janela[NOME_ANTES_DE_ENVIAR] = (tipo, carga) => antesDeEnviarPublico(tipo, carga, janela);
+  const script = janela.document.createElement("script");
+  script.id = "umami-publico";
+  script.referrerPolicy = "no-referrer";
+  script.dataset.websiteId = config.websiteId;
+  script.dataset.autoTrack = "false";
+  script.dataset.excludeSearch = "true";
+  script.dataset.excludeHash = "true";
+  script.dataset.doNotTrack = "true";
+  script.dataset.beforeSend = NOME_ANTES_DE_ENVIAR;
+  const falhou = () => {
+    contextos.delete(janela);
+    script.remove();
+  };
+  script.onload = () => {
+    if (typeof janela.umami?.track !== "function") return falhou();
+    contexto.rastreador = janela.umami;
+    for (const montar of contexto.fila.splice(0)) enviar(montar, janela);
+  };
+  script.onerror = falhou;
+  script.src = config.src;
+  janela.document.head.appendChild(script);
+  return true;
 }
 
-/** Descarrega a fila quando o script termina de carregar. Nunca lança erro. */
-export function descarregarFilaPublica(janela: JanelaUmami | undefined = janelaAtual()): number {
-  const fila = janela?.__kidmaisUmamiPublicoFila;
-  if (!janela || !fila?.length || typeof janela.umami?.track !== "function") return 0;
-  janela.__kidmaisUmamiPublicoFila = [];
-  let enviados = 0;
-  for (const montar of fila) if (enviar(montar, janela)) enviados += 1;
-  return enviados;
-}
-
-/** Instala a função de data-before-send na janela (antes de o script carregar). */
-export function instalarAntesDeEnviar(janela: JanelaUmami | undefined = janelaAtual()) {
-  if (janela) janela[NOME_ANTES_DE_ENVIAR] = antesDeEnviarPublico;
+function enviar(montar: MontarCarga, janela: JanelaUmami | undefined): boolean {
+  const contexto = janela && contextos.get(janela);
+  if (!contexto) return false;
+  if (!contexto.rastreador) {
+    if (contexto.fila.length < TETO_FILA) contexto.fila.push(montar);
+    return false;
+  }
+  try {
+    contexto.rastreador.track((carga) => {
+      // Se outro script ocupou o global durante o carregamento, interrompe antes de gerar a carga.
+      if (carga.website !== contexto.config.websiteId) throw new Error("Website do Umami público divergente");
+      const limpa = antesDeEnviarPublico("event", { ...montar(carga), website: contexto.config.websiteId }, janela);
+      if (!limpa) throw new Error("Carga do Umami público inválida");
+      return limpa;
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Page view com o nome de rota (url e título) e referrer limpo. Sem Umami configurado/carregado, não faz nada. */
 export function registrarPaginaPublica(rota: RotaPublica, janela: JanelaUmami | undefined = janelaAtual()): boolean {
-  return enviar((carga) => ({ ...carga, url: rota, title: rota, referrer: referrerLimpo(carga.referrer) }), janela);
+  return enviar((carga) => ({ ...carga, url: rota }), janela);
 }
 
 /**
@@ -260,7 +307,8 @@ export function registrarPaginaPublica(rota: RotaPublica, janela: JanelaUmami | 
  */
 export function registrarEventoPublico<E extends EventoPublico>(evento: E, dados: DadosEventoPublico<E> = {} as DadosEventoPublico<E>, janela: JanelaUmami | undefined = janelaAtual(), rotaDaPagina?: RotaPublica): boolean {
   if (!eventoConhecido(evento)) return false;
-  const limpos = dadosPermitidosPublico(evento, dados);
+  const contexto = janela && contextos.get(janela);
+  if (!contexto || (dados.empresa !== undefined && empresaDoEvento(dados.empresa) !== contexto.empresa)) return false;
   const rota = rotaDaPagina && (ROTAS_PUBLICAS as readonly string[]).includes(rotaDaPagina) ? rotaDaPagina : rotaPublicaDoCaminho(janela?.location?.pathname ?? "");
-  return enviar((carga) => ({ ...carga, url: rota, title: rota, referrer: referrerLimpo(carga.referrer), name: evento, data: limpos }), janela);
+  return enviar((carga) => ({ ...carga, url: rota, name: evento, data: dados }), janela);
 }
