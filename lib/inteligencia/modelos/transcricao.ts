@@ -106,6 +106,8 @@ async function lerLimitado(resposta: Response, max: number): Promise<string | nu
 
 /**
  * Duração de um Ogg/Opus pelo próprio arquivo: granule da última página do fluxo (48 kHz) menos o pre-skip do OpusHead.
+ * Aceita a ausência da marca de fim se o arquivo termina no limite da última página. Se essa página não informa
+ * um granule válido, o de uma página anterior não basta para medir o fluxo inteiro.
  * Recusa outros contêineres, páginas truncadas e mais de um fluxo lógico. Não valida CRC nem decodifica as amostras.
  */
 export function duracaoOggOpus(bytes: Uint8Array): number | null {
@@ -132,8 +134,8 @@ export function duracaoOggOpus(bytes: Uint8Array): number | null {
     fimDoFluxo = (flags & 4) !== 0;
     p = fim;
   }
-  const segundos = (Number(granule) - preSkip) / 48_000;
-  return fimDoFluxo && segundos > 0 ? segundos : null;
+  if (granule <= BigInt(preSkip)) return null;
+  return (Number(granule) - preSkip) / 48_000;
 }
 
 /** Duração informada: `duration` (verbose_json) ou `usage` do tipo duração. Ausente ou inválida ⇒ null. */

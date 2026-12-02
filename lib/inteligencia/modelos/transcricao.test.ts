@@ -17,8 +17,13 @@ const PRECO_ATUAL = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna
 const PRECO_COM_MINUTO = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 }, "OPENAI:whisper-1": { porMinuto: 0.006 }, "OPENAI:gpt-transcribe": { porMinuto: 0.0045 }, "FAKE:transcricao-fake": { porMinuto: 0.006 } } });
 const ORCAMENTO_CUSTO = JSON.stringify({ moeda: "USD", porEmpresa: { custoDiario: 1 } });
 
-/** Ogg/Opus sintético: página 0 com OpusHead (pre-skip 312) e uma última página com a granule de `segundos`. */
-function ogg(segundos: number, { serial = 7, serialFinal = serial, granuleFinal }: { serial?: number; serialFinal?: number; granuleFinal?: bigint } = {}) {
+/** Ogg/Opus sintético com OpusHead (pre-skip 312), OpusTags e uma página de áudio. */
+function ogg(segundos: number, { serial = 7, serialFinal = serial, granuleFinal, marcarFim = true }: {
+  serial?: number;
+  serialFinal?: number;
+  granuleFinal?: bigint;
+  marcarFim?: boolean;
+} = {}) {
   const pagina = (granule: bigint, serialDaPagina: number, corpo: Uint8Array, flags: number) => {
     const p = new Uint8Array(27 + 1 + corpo.length);
     const v = new DataView(p.buffer);
@@ -35,7 +40,13 @@ function ogg(segundos: number, { serial = 7, serialFinal = serial, granuleFinal 
   cabeca.set(new TextEncoder().encode("OpusHead"));
   cabeca[8] = 1; cabeca[9] = 1;
   new DataView(cabeca.buffer).setUint16(10, 312, true);
-  const partes = [pagina(0n, serial, cabeca, 2), pagina(0n, serial, new Uint8Array(40), 0), pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal, new Uint8Array(30), 4)];
+  const tags = new Uint8Array(16);
+  tags.set(new TextEncoder().encode("OpusTags"));
+  const partes = [
+    pagina(0n, serial, cabeca, 2),
+    pagina(0n, serial, tags, 0),
+    pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal, new Uint8Array(30), marcarFim ? 4 : 0),
+  ];
   const bytes = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
   let pos = 0;
   for (const p of partes) { bytes.set(p, pos); pos += p.length; }
@@ -176,6 +187,20 @@ test("A1 provedor de transcrição é papel próprio: conversa em DEEPSEEK e tra
   assert.equal(novo?.id, "DEEPSEEK");
 });
 
+test("A1 duração: aceita Ogg/Opus sem marca de fim quando a última página está inteira e informa a duração", () => {
+  const esperado = (363192 - 312) / 48_000;
+  const semFim = ogg(0, { marcarFim: false, granuleFinal: 363192n });
+  assert.equal(duracaoOggOpus(semFim), esperado);
+  assert.equal(duracaoOggOpus(ogg(0, { granuleFinal: 363192n })), esperado);
+  assert.equal(duracaoOggOpus(new Uint8Array([...semFim, 0])), null, "byte após a última página");
+  assert.equal(duracaoOggOpus(semFim.subarray(0, -1)), null, "corpo da última página truncado");
+  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, granuleFinal: -1n })), null, "granule final igual a -1");
+
+  const fimAntesDoAudio = semFim.slice();
+  fimAntesDoAudio[27 + 1 + 19 + 5] = 4;
+  assert.equal(duracaoOggOpus(fimAntesDoAudio), null, "página do mesmo fluxo depois da marca de fim");
+});
+
 test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva", async () => {
   assert.equal(duracaoOggOpus(ogg(12)), 12);
   assert.equal(duracaoOggOpus(ogg(59.5)), 59.5);
@@ -200,9 +225,11 @@ test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva"
     assert.deepEqual(await transcreverComOrcamento(d, invalido, alvo), { ok: false, causa: "SEM_DURACAO" });
     assert.deepEqual([fake.chamadas.length, registro.reservas.size], [0, 0]);
   }
-  const longo = deps(fake);
-  assert.deepEqual(await transcreverComOrcamento(longo.d, { bytes: ogg(61), mime: "audio/ogg" }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
-  assert.deepEqual([fake.chamadas.length, longo.registro.reservas.size], [0, 0]);
+  for (const marcarFim of [true, false]) {
+    const longo = deps(fake);
+    assert.deepEqual(await transcreverComOrcamento(longo.d, { bytes: ogg(61, { marcarFim }), mime: "audio/ogg" }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
+    assert.deepEqual([fake.chamadas.length, longo.registro.reservas.size], [0, 0]);
+  }
   const curto = deps(fake);
   assert.deepEqual(await transcreverComOrcamento(curto.d, { bytes: ogg(20), mime: "audio/ogg" }, alvo), { ok: true, texto: "oi", segundos: 20 });
   assert.equal(curto.registro.usos[0].custoEstimadoMicros, 2000);
@@ -257,7 +284,7 @@ test("A1 adaptador OPENAI: multipart com áudio, modelo, idioma e formato da res
   const t2 = criarTranscritorOpenAI({ ...env, AI_TRANSCRIPTION_MODEL: "gpt-4o-transcribe" }, buscar);
   proxima = () => resposta({ text: "oi", usage: { type: "duration", seconds: 61 } });
   const d2 = deps(t2, { precos: tabelaDoAmbiente({ AI_PRICING_JSON: JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-4o-transcribe": { porMinuto: 0.006 } } }) }) });
-  assert.deepEqual(await transcreverComOrcamento(d2.d, audio, alvo), { ok: false, causa: "LONGO_DEMAIS" });
+  assert.deepEqual(await transcreverComOrcamento(d2.d, { ...audio, bytes: ogg(20, { marcarFim: false }) }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
   const formGpt4o = pedidos[1].init.body as FormData;
   assert.deepEqual([...formGpt4o.keys()], ["file", "model", "response_format", "language"]);
   assert.equal(formGpt4o.get("model"), "gpt-4o-transcribe");
