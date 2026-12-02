@@ -20,17 +20,35 @@ const IDENTIDADE_DO_DEPLOY = Object.freeze(["RENDER", "RENDER_SERVICE_ID", "KIDM
 // programa TypeScript do repositório inteiro e passou de 2 GB; no build do Render o heap padrão do Node é 2 GB e o teste caiu
 // com "JavaScript heap out of memory" (dep-dbse5agae00c73es56i0, dep-dbsf3c3l550s7389mdl0, dep-dbsfa48n74is739n2pr0).
 // Só o limite sobe; quem usa pouco continua usando pouco. Um NODE_OPTIONS já existente é preservado.
+// TypeScript e build (02/12/2026): o `next build` passou a cair em "Running TypeScript ..." depois de "✓ Compiled
+// successfully", com o heap perto de 2 GB (dep-dc7ou4jlkjfs73bhlg80 e dep-dc7pqih7lnhs73fv2dig; um deploy entre eles
+// passou, estava no limite). As etapas "TypeScript" e "Build de produção" recebem o mesmo teto, com a identidade do deploy
+// intacta. O `npm run build` de production usa o mesmo teto por scripts/build-producao.cjs. O nome ficou para não quebrar
+// quem importa (lib/agenda/guarda-salao-estatica.test.ts).
 const HEAP_DOS_TESTES_MB = 3072;
 function comHeap(nodeOptions = "") {
   if (/--max-old-space-size=/.test(nodeOptions)) return nodeOptions;
   return `${nodeOptions} --max-old-space-size=${HEAP_DOS_TESTES_MB}`.trim();
 }
-function ambienteDosTestes(base = process.env, { semIdentidadeDoDeploy = false } = {}) {
+function ambienteDosTestes(base = process.env, { semIdentidadeDoDeploy = false, heap = semIdentidadeDoDeploy } = {}) {
   const env = { ...base, NEXT_TELEMETRY_DISABLED: "1" };
   for (const chave of TRAVAS_FORA_DOS_TESTES) delete env[chave];
   if (semIdentidadeDoDeploy) for (const chave of IDENTIDADE_DO_DEPLOY) delete env[chave];
-  if (semIdentidadeDoDeploy) env.NODE_OPTIONS = comHeap(env.NODE_OPTIONS);
+  if (heap) env.NODE_OPTIONS = comHeap(env.NODE_OPTIONS);
   return env;
+}
+
+// As etapas do check, em ordem. Função pura (só monta nome, argumentos e opções) para o teste conferir quem recebe o teto.
+function etapasDoCheck(testes) {
+  return [
+    { nome: "Worker de PDF atualizado", argumentos: ["scripts/gerar-pdf-worker.cjs", "--check"], opcoes: {} },
+    { nome: "Testes unitários V1", argumentos: ["--experimental-strip-types", "--test", ...testes], opcoes: { semIdentidadeDoDeploy: true } },
+    { nome: "Harness staging — somente mocks, sem rede/banco", argumentos: ["--test", "scripts/staging-smoke/smoke.test.mjs"], opcoes: { semIdentidadeDoDeploy: true } },
+    { nome: "Lint", argumentos: [path.join(path.dirname(require.resolve("eslint/package.json")), "bin", "eslint.js"), "."], opcoes: {} },
+    { nome: "TypeScript", argumentos: [require.resolve("typescript/lib/tsc.js"), "--noEmit"], opcoes: { heap: true } },
+    { nome: "Build de produção", argumentos: [require.resolve("next/dist/bin/next"), "build"], opcoes: { heap: true } },
+    { nome: "Leitura de PDF no asset de produção", argumentos: ["scripts/verificar-pdf-worker-build.cjs"], opcoes: {} },
+  ];
 }
 
 function executar(nome, argumentos, opcoes = {}) {
@@ -44,26 +62,16 @@ function executar(nome, argumentos, opcoes = {}) {
   if (resultado.status !== 0) process.exit(resultado.status ?? 1);
 }
 
-// Exportado para scripts/regressao-v1-estatica.test.cjs travar o heap dos testes (15/11/2026); o check só roda como
-// programa principal.
-module.exports = { HEAP_DOS_TESTES_MB, ambienteDosTestes, comHeap };
+// Exportado para scripts/regressao-v1-estatica.test.cjs travar o heap dos testes (15/11/2026) e do TypeScript/build
+// (02/12/2026), e para scripts/build-producao.cjs reutilizar o teto; o check só roda como programa principal.
+module.exports = { HEAP_DOS_TESTES_MB, ambienteDosTestes, comHeap, etapasDoCheck };
 if (require.main === module) principal();
 
 function principal() {
   // O filho já usa a raiz como cwd. Caminhos relativos evitam ENAMETOOLONG em worktrees Windows profundas.
   const testes = arquivosDoCheckEstatico(raiz).map(arquivo => path.relative(raiz, arquivo));
 
-  executar("Worker de PDF atualizado", ["scripts/gerar-pdf-worker.cjs", "--check"]);
-
-  executar("Testes unitários V1", ["--experimental-strip-types", "--test", ...testes], { semIdentidadeDoDeploy: true });
-  executar("Harness staging — somente mocks, sem rede/banco", ["--test", "scripts/staging-smoke/smoke.test.mjs"], { semIdentidadeDoDeploy: true });
-  executar("Lint", [
-    path.join(path.dirname(require.resolve("eslint/package.json")), "bin", "eslint.js"),
-    ".",
-  ]);
-  executar("TypeScript", [require.resolve("typescript/lib/tsc.js"), "--noEmit"]);
-  executar("Build de produção", [require.resolve("next/dist/bin/next"), "build"]);
-  executar("Leitura de PDF no asset de produção", ["scripts/verificar-pdf-worker-build.cjs"]);
+  for (const etapa of etapasDoCheck(testes)) executar(etapa.nome, etapa.argumentos, etapa.opcoes);
 
   console.log("\nPASS regressão estática V1: testes, lint, TypeScript e build aprovados.");
 }

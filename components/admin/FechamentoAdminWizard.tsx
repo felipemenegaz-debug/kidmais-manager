@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { adminFetch, AVISO_ENDERECO_MUDOU } from '@/lib/http/admin-fetch';
 import { enderecoFinal } from '@/lib/enderecos/cliente';
-import type { obterContextoFechamentoAdministrativo } from '@/lib/fechamentos/services/fechamento-administrativo.service';
+import type { obterContextoFechamentoAdministrativo, PreviaFechamentoAdministrativo } from '@/lib/fechamentos/services/fechamento-administrativo.service';
 import type { FechamentoAdministrativoInput } from '@/lib/fechamentos/administrativo-schema';
 import { fechamentoAdministrativoSchema } from '@/lib/fechamentos/administrativo-schema';
 import { erroConvidadosEmpresa, erroConvidadosFechamento } from '@/lib/fechamentos/convidados';
@@ -30,6 +30,12 @@ import styles from './revisao-fechamento.module.css';
 type Contexto = Awaited<ReturnType<typeof obterContextoFechamentoAdministrativo>>;
 type Horario = DisponibilidadeDataPublica['periodos'][number]['horarios'][number];
 type AdicionalDisponivel = AdicionalDaEtapa;
+/**
+ * Prévia da revisão (servidor, só leitura): sem ela pronta e com horário livre, não há como confirmar. `pedido` é o corpo exato
+ * que foi calculado (JSON do formulário validado): se o formulário mudar, a prévia deixa de valer e é recalculada.
+ */
+type EstadoPrevia = { estado: 'carregando' } | { estado: 'erro'; mensagem: string } | { estado: 'pronta'; data: PreviaFechamentoAdministrativo; pedido: string };
+const brl = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 /** Pacote da empresa ativa (id = código do pacote, POCKET ou P_…), como /api/admin/disponibilidade devolve. */
 type PacoteDaEmpresa = { id: string; nome: string; convidadosMinimos: number | null; convidadosMaximos: number | null };
 /**
@@ -90,6 +96,12 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     const [avisoPreparacao, setAvisoPreparacao] = useState('');
     /** Resultado incerto ainda não reconciliado: nenhuma nova criação até o servidor confirmar o que aconteceu. */
     const [incerto, setIncerto] = useState(false);
+    const [previa, setPrevia] = useState<EstadoPrevia | null>(null);
+    /** Total de tabela (centavos) visto antes de o servidor recusar com TOTAL_TABELA_MUDOU: mostra "antes × agora". */
+    const [valorMudou, setValorMudou] = useState<number | null>(null);
+    /** PREPARACAO_PRECO_ALTERADO: o preço da preparação não chega à tela, então não há "antes" a mostrar; só a conta atual. */
+    const [precoDaPreparacaoMudou, setPrecoDaPreparacaoMudou] = useState(false);
+    const consultaPrevia = useRef(0);
 
     useEffect(() => {
         let ativo = true;
@@ -237,9 +249,17 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
         if (!revisando) {
             setErro('');
             setRevisando(true);
+            setValorMudou(null); setPrecoDaPreparacaoMudou(false);
+            void carregarPrevia();
             requestAnimationFrame(() => { revisaoRef.current?.focus(); revisaoRef.current?.scrollIntoView({ block: 'start' }); });
             return;
         }
+        // Sem a conta conferida pelo servidor (carregando, erro ou horário ocupado), não confirma às cegas. A prévia vale só
+        // para o pedido exato que foi calculado: formulário diferente ⇒ recalcula e não envia.
+        const atual = fechamentoAdministrativoSchema.safeParse(form);
+        if (previa?.estado === 'pronta' && (!atual.success || previa.pedido !== JSON.stringify(atual.data))) { void carregarPrevia(); return; }
+        const visto = previa?.estado === 'pronta' && previa.data.horario.situacao === 'LIVRE' ? previa.data.conta?.totalTabelaCentavos : undefined;
+        if (visto === undefined || !atual.success) return;
         envioEmCurso.current = true;
         setEnviando(true);
         setErro('');
@@ -249,26 +269,62 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
             if (!pacote) throw Error('Escolha um pacote desta empresa.');
             const mensagem = pacote.erro(form.convidadosPagantes);
             if (mensagem) throw Error(mensagem);
-            const parsed = fechamentoAdministrativoSchema.safeParse(form);
-            if (!parsed.success) throw Error('Confira os campos obrigatórios, horário e condição de pagamento.');
             // Com a preparação (com ou sem as conferências dela): o MESMO envio oficial pela rota da IA, sempre com a
             // operação como âncora; resultado incerto é reconciliado antes de qualquer nova tentativa.
+            // O total de tabela visto vai junto: o servidor recalcula e, se mudou, recusa sem gravar (409 TOTAL_TABELA_MUDOU).
+            const pedido = { ...atual.data, totalTabelaVistoCentavos: visto };
             if (preparacao) {
-                aplicarDesfecho(await enviarPreparado(adminFetch as unknown as Buscador, { clienteId, referencia: preparacao.referencia, formulario: parsed.data, semPreparacao }));
+                const desfecho = await enviarPreparado(adminFetch as unknown as Buscador, { clienteId, referencia: preparacao.referencia, formulario: pedido, semPreparacao });
+                if (desfecho.tipo === 'RECUSADO' && desfecho.codigo === 'TOTAL_TABELA_MUDOU') return valorDaTabelaMudou(visto);
+                aplicarDesfecho(desfecho);
+                // Preço da preparação desatualizado: nada foi criado. Recalcula e mostra só a conta atual (o preço da preparação
+                // não chega à tela: sem "antes") e mantém a escolha do operador: continuar com a preparação ou, explicitamente,
+                // "Enviar sem a preparação".
+                if (desfecho.tipo === 'RECUSADO' && desfecho.codigo === 'PREPARACAO_PRECO_ALTERADO') precoDaPreparacaoAlterado();
                 return;
             }
-            const response = await adminFetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed.data) });
+            const response = await adminFetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pedido) });
             const body = await response.json();
             if (response.status === 401) {
                 router.replace('/admin/login');
                 throw Error('Sessão expirada. Faça login novamente.');
             }
+            if (body?.codigo === 'TOTAL_TABELA_MUDOU') return valorDaTabelaMudou(visto);
             if (!response.ok || !body.ok) throw Error(body.erro ?? 'Não foi possível concluir o Fechamento.');
             setResultado(body.data);
         } catch (error) { setErro(error instanceof Error ? error.message : 'Não foi possível concluir.'); }
         finally { envioEmCurso.current = false; setEnviando(false); }
     }
 
+    /** Conta de tabela, revisão e horário pelo servidor (rota só leitura), com o mesmo formulário que será enviado. */
+    async function carregarPrevia() {
+        const sequencia = ++consultaPrevia.current;
+        setPrevia({ estado: 'carregando' });
+        try {
+            const parsed = fechamentoAdministrativoSchema.safeParse(form);
+            if (!parsed.success) throw Error('Confira os campos obrigatórios, horário e condição de pagamento.');
+            const pedido = JSON.stringify(parsed.data);
+            const response = await adminFetch(`${endpoint}/previa`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: pedido });
+            const body = await response.json().catch(() => null);
+            if (response.status === 401) {
+                router.replace('/admin/login');
+                throw Error('Sessão expirada. Faça login novamente.');
+            }
+            if (!response.ok || !body?.ok) throw Error(typeof body?.erro === 'string' ? body.erro : 'Tente de novo em instantes.');
+            if (sequencia === consultaPrevia.current) setPrevia({ estado: 'pronta', data: body.data, pedido });
+        } catch (error) {
+            if (sequencia === consultaPrevia.current) setPrevia({ estado: 'erro', mensagem: error instanceof Error ? error.message : 'Tente de novo em instantes.' });
+        }
+    }
+    /** O total de tabela mudou entre a conferência e a criação: nada foi gravado; mostra antes × agora e pede nova confirmação. */
+    function valorDaTabelaMudou(antes: number) {
+        setValorMudou(antes); setPrecoDaPreparacaoMudou(false);
+        void carregarPrevia();
+    }
+    function precoDaPreparacaoAlterado() {
+        setValorMudou(null); setPrecoDaPreparacaoMudou(true);
+        void carregarPrevia();
+    }
     function aplicarDesfecho(d: DesfechoEnvio) {
         setIncerto(d.tipo === 'INCERTO');
         if (d.tipo === 'CRIADO') return setResultado(d.data);
@@ -319,6 +375,37 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
         <div><dt>Tema</dt><dd>{form.temaFesta?.trim() || 'Não informado'}</dd></div>
         <div><dt>Pagamento pretendido</dt><dd>{pagamentoNome}</dd></div>
     </dl>;
+    // Quadro único da revisão: conta aberta da tabela (servidor), valor combinado, aprovação e horário.
+    const pedidoAtual = validacao.success ? JSON.stringify(validacao.data) : null;
+    /** Prévia calculada para outro pedido (o formulário mudou depois): não vale; o efeito abaixo recalcula. */
+    const previaVencida = previa?.estado === 'pronta' && previa.pedido !== pedidoAtual;
+    const pronta = previa?.estado === 'pronta' && !previaVencida ? previa.data : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recalcula só quando o pedido muda na revisão; carregarPrevia lê o formulário atual.
+    useEffect(() => { if (revisando && previaVencida) void carregarPrevia(); }, [revisando, previaVencida, pedidoAtual]);
+    const conta = pronta?.conta ?? null;
+    /** Só enquanto a requisição da prévia está em curso (ou vai começar); resposta definitiva sem conta = valor indisponível. */
+    const calculando = !previa || previa.estado === 'carregando' || previaVencida;
+    const podeConfirmar = Boolean(pronta && pronta.horario.situacao === 'LIVRE' && conta);
+    const diferenca = pronta?.diferencaCentavos ?? 0;
+    const quadroValores = <section className={styles.card} aria-label="Valores e pagamento"><h2>Valores e pagamento</h2>
+        {valorMudou !== null && <div role="alert"><p><strong>O valor mudou</strong></p><p>Antes: {brl(valorMudou)} · Agora: {conta ? brl(conta.totalTabelaCentavos) : calculando ? 'calculando…' : 'valor indisponível'}</p><p>Nada foi criado. Confira a conta abaixo e confirme de novo.</p></div>}
+        {precoDaPreparacaoMudou && <div role="alert"><p><strong>O valor mudou</strong></p><p>O valor mudou desde que este atendimento foi preparado. Confira a conta abaixo antes de decidir.</p></div>}
+        {calculando ? <p role="status">Calculando o valor…</p>
+            : previa.estado === 'erro' ? <div role="alert"><p>Não foi possível calcular o valor. {previa.mensagem}</p><p>Sem o valor calculado, o fechamento não pode ser criado.</p><button type="button" onClick={() => void carregarPrevia()}>Tentar de novo</button></div>
+            : !conta ? <p role="alert">Horário ocupado: {previa.data.horario.mensagem ?? 'este horário não está mais livre.'} Volte e escolha outro horário.</p>
+            : <><dl>
+                <div><dt>Valor do pacote</dt><dd>{brl(conta.valorBaseCentavos)}</dd></div>
+                {conta.minimoFaturavelAplicado && <div><dt>Convidados cobrados</dt><dd>{conta.convidadosFaturados} (mínimo do pacote)</dd></div>}
+                {conta.descontoCentavos > 0 && <div><dt>Desconto de {conta.descontoPercentual.toLocaleString('pt-BR')}%{conta.descontoTitulo ? ` (${conta.descontoTitulo})` : ''}</dt><dd>− {brl(conta.descontoCentavos)}</dd></div>}
+                {conta.adicionais.map(a => <div key={a.nome}><dt>{a.nome}{a.quantidade > 1 ? ` × ${a.quantidade}` : ''}</dt><dd>{brl(a.totalCentavos)}</dd></div>)}
+                <div><dt><strong>Total de tabela</strong></dt><dd><strong>{brl(conta.totalTabelaCentavos)}</strong></dd></div>
+                {diferenca !== 0 && pronta?.valorPropostoCentavos != null && <div><dt>Valor combinado</dt><dd>{brl(pronta.valorPropostoCentavos)} ({diferenca > 0 ? '+' : '−'} {brl(Math.abs(diferenca))} em relação à tabela)</dd></div>}
+            </dl>
+            {pronta?.motivosRevisao.includes('NEGOCIACAO') && <p>O valor combinado é diferente da tabela: o fechamento vai para aprovação.</p>}
+            {pronta?.motivosRevisao.includes('PIX_PARCELADO') && <p>A condição de pagamento precisa de aprovação.</p>}
+            <p>Horário: livre.</p></>}
+        <p>Pagamento pretendido: {pagamentoNome}</p>{form.formaPagamento === 'pix_parcelado' && <p>Entrada pretendida: {form.condicaoPixPretendida?.entrada ?? 'Não informada'} · Parcela pretendida: {form.condicaoPixPretendida?.valorParcela ?? 'Não informada'} · Quantidade: {form.condicaoPixPretendida?.quantidadeParcelas ?? 'Não informada'}</p>}
+    </section>;
     if (!contexto) return <main className={styles.page}><p role={erro ? 'alert' : 'status'}>{erro || 'Carregando cliente autorizado…'}</p></main>;
     if (contexto.redirecionadoDe) return <main><h1>Cadastro mesclado</h1><p>Confira o cadastro principal antes de iniciar: {contexto.cliente.nomeCompleto}.</p><Link href={`/admin/clientes/${contexto.cliente.id}/fechamento`}>Abrir cliente principal</Link></main>;
     if (resultado) return <main className={styles.page}><h1>Fechamento criado</h1><p>Protocolo: {resultado.fechamentoId}</p><p>Estado: {resultado.status}</p><p>A revisão comercial, o contrato e as assinaturas continuam pelas etapas administrativas próprias.</p><div className={styles.actions}><Link href={`/admin/fechamentos/${encodeURIComponent(resultado.fechamentoId)}/revisao`}>Revisar condição e gerar contrato</Link><Link href={`/clientes/${clienteId}?tab=eventos`}>Ver contratação no CRM</Link></div></main>;
@@ -338,9 +425,10 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
         {/* Erro que não é de campo (servidor, agenda): aviso fixo, visível de qualquer ponto do formulário. */}
         <AvisoGlobal mensagem={erro} onFechar={() => setErro('')} />
         {avisoPreparacao && <p role="status">{avisoPreparacao}</p>}
-        {preparacao && !semPreparacao && <section className={styles.card} aria-label="Preparado pelo Copiloto">
-            <p>Preparado pelo Copiloto. Confira, complete e conclua: nada foi gravado até você concluir.</p>
-            {preparacao.pendencias.length > 0 && <ul>{preparacao.pendencias.map(p => <li key={p}>{p}</li>)}</ul>}
+        {/* Com operação vinculada e resultado incerto, a reconciliação aparece nos dois modos (com ou sem a preparação). */}
+        {preparacao && (!semPreparacao || incerto) && <section className={styles.card} aria-label="Preparado pelo Copiloto">
+            {semPreparacao ? <p>Envio sem a preparação do Kidmais.</p> : <p>Preparado pelo Copiloto. Confira, complete e conclua: nada foi gravado até você concluir.</p>}
+            {!semPreparacao && preparacao.pendencias.length > 0 && <ul>{preparacao.pendencias.map(p => <li key={p}>{p}</li>)}</ul>}
             {erroPreparacao && !incerto && !semPreparacao && <button type="button" onClick={() => { setSemPreparacao(true); setErroPreparacao(false); setErro(''); }}>Enviar sem a preparação do Kidmais</button>}
             {incerto && <button type="button" onClick={() => void verificarDeNovo()}>Verificar de novo</button>}
         </section>}
@@ -387,15 +475,15 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
                 <label >Valor comercial proposto (R$)<input {...acessibilidade('valorCombinado')} required inputMode="decimal" value={form.valorCombinado} onChange={e => campo('valorCombinado', e.target.value)} />{erroCampo('valorCombinado')}</label>
                 <label >Forma de pagamento pretendida<select {...acessibilidade('formaPagamento')} value={form.formaPagamento} onChange={e => setForm(atual => ({ ...atual, formaPagamento: e.target.value as typeof form.formaPagamento, condicaoPixPretendida: null }))}><option value="pix_avista">PIX à vista</option><option value="pix_parcelado">PIX parcelado</option><option value="cartao_cielo">Cartão Cielo</option></select>{erroCampo('formaPagamento')}</label>
                 {form.formaPagamento === 'pix_parcelado' && (['entrada', 'valorParcela', 'quantidadeParcelas'] as const).map((key, i) => <label key={key}>{['Entrada pretendida (R$)', 'Parcela pretendida (R$)', 'Quantidade pretendida'][i]}<input {...acessibilidade('condicaoPixPretendida')} id={i === 0 ? idFechamento('condicaoPixPretendida') : undefined} inputMode={key === 'quantidadeParcelas' ? 'numeric' : 'decimal'} value={form.condicaoPixPretendida?.[key] ?? ''} onChange={e => campo('condicaoPixPretendida', { ...form.condicaoPixPretendida, [key]: e.target.value === '' ? null : key === 'quantidadeParcelas' ? Number(e.target.value) : e.target.value.replace(',', '.') })} /></label>)}{erroCampo('condicaoPixPretendida')}
-                <p>Confira os dados antes de concluir. Os preços serão calculados pelo servidor; negociação e PIX parcelado seguem para revisão comercial quando exigido.</p>
+                <p>Na próxima etapa você vê o valor de tabela, o desconto e o total antes de confirmar. Valor combinado diferente da tabela e PIX parcelado vão para aprovação.</p>
             </fieldset>
             <div ref={revisaoRef} tabIndex={-1} hidden={!revisando} className={styles.review}>
                 <section className={styles.card}><h2>Cliente e festa</h2>{resumo}</section>
-                <section className={styles.card}><h2>Condições comerciais e pagamento</h2><p>Valor comercial proposto: <strong>R$ {form.valorCombinado}</strong></p><p>{pagamentoNome}</p>{form.formaPagamento === 'pix_parcelado' && <p>Entrada pretendida: {form.condicaoPixPretendida?.entrada ?? 'Não informada'} · Parcela pretendida: {form.condicaoPixPretendida?.valorParcela ?? 'Não informada'} · Quantidade: {form.condicaoPixPretendida?.quantidadeParcelas ?? 'Não informada'}</p>}<p>Preço oficial e disponibilidade são validados pelo servidor ao criar o fechamento.</p></section>
+                {quadroValores}
                 <section className={styles.card}><h2>Detalhes da contratação</h2><p>Buffet: {form.buffetDefinicao === 'agora' ? 'Definido nesta proposta' : 'Definir depois'}</p>{form.buffetDefinicao === 'agora' && buffet.map(([key, label]) => form[key] ? <p key={key}>{label}: {form[key]}</p> : null)}<p>Adicionais: {form.adicionaisSelecionados.length ? form.adicionaisSelecionados.map(id => { const a = adicionaisDisponiveis?.find(a => a.id === id); const ops = (form.adicionaisEscolhas?.[id] ?? []).map(op => a?.escolhas?.itens.find(i => i.id === op)?.nome).filter(Boolean); return `${a?.nome ?? id}${a && aceitaQuantidade(a.unidadeCobranca) ? ` × ${form.adicionaisQuantidades?.[id] ?? 1}` : ''}${ops.length ? ` (${ops.join(', ')})` : ''}`; }).join(', ') : 'Nenhum'}</p><p>Responsável adicional: {contexto.responsaveis.find(r => r.id === form.responsavelAdicionalId)?.nome ?? 'Nenhum'}</p>{form.alteracoesPacote && <p>Alterações do pacote: {form.alteracoesPacote}</p>}{form.observacoesCliente && <p>Observações do cliente: {form.observacoesCliente}</p>}{form.observacoesEquipe && <p>Observações da equipe: {form.observacoesEquipe}</p>}</section>
             </div>
             {tentouRevisar && !revisando && <ResumoErros id="fechamento-erros" erros={errosLista} titulo="Antes de continuar, corrija:" />}
-            <div className={styles.actions}>{revisando && <button type="button" disabled={enviando} onClick={() => { setRevisando(false); requestAnimationFrame(() => edicaoRef.current?.querySelector<HTMLElement>('select, input')?.focus()); }}>Voltar e corrigir</button>}<button type="submit" disabled={enviando || incerto || modeloBloqueiaPj}>{enviando ? 'Criando fechamento…' : revisando ? 'Confirmar e criar fechamento' : 'Revisar contratação'}</button></div>
-        </form><aside className={styles.summary} aria-label="Resumo atualizado"><h2>Resumo da contratação</h2>{resumo}<hr/><p>Valor comercial proposto</p><strong>{form.valorCombinado ? `R$ ${form.valorCombinado}` : 'Valor pendente'}</strong><p>Preço oficial calculado pelo servidor ao concluir.</p>{pendencias.length > 0 && <div className={styles.pending}><strong>Antes de continuar</strong><ul>{pendencias.map(item => <li key={item}>{item}</li>)}</ul></div>}<p>Criar o fechamento inicia a contratação. Revisão comercial, geração do contrato e assinaturas seguem nas etapas próprias.</p></aside></div>
+            <div className={styles.actions}>{revisando && <button type="button" disabled={enviando} onClick={() => { consultaPrevia.current++; setPrevia(null); setValorMudou(null); setRevisando(false); requestAnimationFrame(() => edicaoRef.current?.querySelector<HTMLElement>('select, input')?.focus()); }}>Voltar e corrigir</button>}<button type="submit" disabled={enviando || incerto || modeloBloqueiaPj || (revisando && !podeConfirmar)}>{enviando ? 'Criando fechamento…' : revisando ? 'Confirmar e criar fechamento' : 'Revisar contratação'}</button></div>
+        </form><aside className={styles.summary} aria-label="Resumo atualizado"><h2>Resumo da contratação</h2>{resumo}<hr/>{revisando ? <p>Confira os valores no quadro &quot;Valores e pagamento&quot;.</p> : <><p>Valor comercial proposto</p><strong>{form.valorCombinado ? `R$ ${form.valorCombinado}` : 'Valor pendente'}</strong><p>O total de tabela aparece na revisão, antes de confirmar.</p></>}{pendencias.length > 0 && <div className={styles.pending}><strong>Antes de continuar</strong><ul>{pendencias.map(item => <li key={item}>{item}</li>)}</ul></div>}<p>Criar o fechamento inicia a contratação. Revisão comercial, geração do contrato e assinaturas seguem nas etapas próprias.</p></aside></div>
     </main>;
 }

@@ -16,6 +16,8 @@ const responsavelId = '33333333-3333-4333-8333-333333333333';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const token = 'x'.repeat(43), csrf = 'c'.repeat(43);
 const origin = 'https://admin.example.invalid';
+/** Início da transação de leitura (igual a INICIO_TRANSACAO_LEITURA de lib/db/postgres.ts; conferido no teste de lib/db). */
+const INICIO_LEITURA = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const payload = { pacote: 'pocket', dataFesta: '2027-06-15', horarioBase: 'almoco', ajusteHorario: '0',
     horarioInicio: '11:00', horarioFim: '15:00', statusDisponibilidade: 'disponivel', convidadosPagantes: 20,
     buffetDefinicao: 'depois', valorCombinado: '10000,00', formaPagamento: 'pix_avista',
@@ -54,11 +56,22 @@ function ambiente() {
         consultasPacote: [] as Array<{ empresaId: unknown; codigo: unknown }>, pacotesExtras: [] as any[],
         // Dona da agenda pública (sete ids V1 e regras da Kidmais); por padrão a empresa A, como nos cenários existentes.
         dona: empresaA as string | null,
-        indisponivel: false, pricingError: false, auditError: false, pricingInput: null as any,
+        indisponivel: false, pricingError: false, auditError: false, pricingInput: null as any, pricingChamadas: 0,
+        // F2: tabela do cálculo dublado (reais) e desconto do dia; padrão = 10.000,00 sem desconto, como antes.
+        valorBase: 10000, descontoPercentual: 0,
+        // Revisão F2: qual prova de tenant rodou; erro de agenda escolhido; capacidade do único salão livre e convidados vistos.
+        provas: [] as string[], erroHorario: null as null | [string, number], salaoLivreComporta: null as number | null, convidadosVistos: [] as unknown[],
+        // Revisão F2 r2: transação de leitura aberta (READ ONLY), escritas recusadas nela e escrita tentada pela prova dublada.
+        somenteLeitura: false, recusasLeitura: [] as string[], escreverNaLeitura: false,
         fechamentos: [] as any[], adicionais: [] as any[], aprovacoes: [] as any[], historico: [] as any[], auditoria: [] as any[], sql: [] as string[],
     };
     const tx = { query: async (sql: string, params: unknown[] = []) => {
         state.sql.push(sql);
+        // Revisão F2 r2: dentro da transação READ ONLY o banco recusa escrita e trava (25006); o dublê faz o mesmo e registra.
+        if (state.somenteLeitura && /^\s*(INSERT|UPDATE|DELETE)\b|\bFOR\s+(UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)\b/i.test(sql)) {
+            state.recusasLeitura.push(sql);
+            throw Object.assign(Error('cannot execute ' + sql.trim().split(/\s+/)[0] + ' in a read-only transaction'), { code: '25006' });
+        }
         if (sql.includes('FROM sessoes_administrativas s JOIN usuarios_administrativos')) {
             // Modela os predicados do SELECT real, sem substituir consultarSessao.
             for (const predicate of ['s.revogado_em IS NULL', 'u.ativo', 's.expira_em>clock_timestamp()', "interval '30 minutes'", 's.autenticado_em>=u.senha_alterada_em']) assert(sql.includes(predicate));
@@ -115,14 +128,23 @@ function ambiente() {
         new Function('require', 'exports', 'window', 'fetch', 'requestAnimationFrame', code)((n: string) => n in mocks ? mocks[n] : n.startsWith('@/') ? load(n.slice(2)) : n.startsWith('.') ? load(resolve(dirname(file), n)) : n === 'pg' ? (() => { throw Error('Conexão proibida'); })() : req(n), exports, mocks.__window, mocks.__fetch, (fn: () => void) => fn());
         return exports;
     }
-    mock('lib/db/postgres', { db: () => tx, withTransaction: transacao });
+    // withTransacaoLeitura: registra o início (o mesmo comando do real, conferido em lib/db/transacao-leitura.test.ts) e liga
+    // a recusa de escrita do dublê.
+    const transacaoLeitura = async (fn: any) => {
+        state.sql.push(INICIO_LEITURA); state.somenteLeitura = true;
+        try { const r = await fn(tx); state.sql.push('COMMIT'); return r; } catch (e) { state.sql.push('ROLLBACK'); throw e; } finally { state.somenteLeitura = false; }
+    };
+    mock('lib/db/postgres', { db: () => tx, withTransaction: transacao, withTransacaoLeitura: transacaoLeitura });
     // Prova de tenant real tem teste próprio; aqui só entrega a empresa comprovada da sessão.
-    mock('lib/saas/provar-tenant', { executarNoTenant: async (executor: any, sessao: any, _pedida: any, work: any) => {
-        assert.equal(executor, tx);
+    const provaDublada = (nome: string) => async (executor: any, sessao: any, _pedida: any, work: any) => {
+        assert.equal(executor, tx); state.provas.push(nome);
         // Mesmo erro que provarTenant lança (classe real carregada pelo harness).
         if (state.tenantRecusado) { const { PacoteAdminError } = load('lib/comercial/pacotes-admin'); throw new PacoteAdminError('TENANT_NAO_COMPROVADO', 'A sessão administrativa não comprova a empresa autorizada.', 403); }
+        // Revisão F2 r2: um callback que tentasse gravar dentro da transação da prévia.
+        if (state.escreverNaLeitura) await executor.query('UPDATE empresas SET nome = nome WHERE id = $1::uuid', [state.tenant]);
         return work(executor, { empresaComprovada: state.tenant, membershipId: 'membership', usuarioId: sessao.usuario_id, papelAtual: state.papelNaEmpresa });
-    } });
+    };
+    mock('lib/saas/provar-tenant', { executarNoTenant: provaDublada('COM_TRAVA'), executarNoTenantLeitura: provaDublada('LEITURA') });
     mock('lib/clientes/repositories', {
         buscarClienteCanonicoPorId: async () => state.cliente,
         buscarClientePorId: async () => state.cliente,
@@ -140,16 +162,22 @@ function ambiente() {
         assert.equal(executor, tx); assert.equal(empresaId, state.tenant);
         return { empresaId, estabelecimentoId: unidade ?? null };
     } });
+    const { AvailabilityServiceError } = load('lib/disponibilidade/services/errors');
     mock('lib/disponibilidade/services', { revalidarHorarioSelecionado: async (i: any, executor: any) => {
-        assert.equal(executor, tx);
-        if (state.indisponivel) throw Error('HORARIO_NAO_DISPONIVEL');
+        assert.equal(executor, tx); state.convidadosVistos.push(i.convidados);
+        if (state.erroHorario) throw new AvailabilityServiceError(state.erroHorario[0], 'Erro de agenda dublado: ' + state.erroHorario[0], state.erroHorario[1]);
+        // Capacidade por salão (S-C): o único salão livre comporta N; o real recusa assim quando recebe os convidados.
+        if (state.salaoLivreComporta !== null && typeof i.convidados === 'number' && i.convidados > state.salaoLivreComporta)
+            throw new AvailabilityServiceError('SEM_SALAO_PARA_CONVIDADOS', 'Nenhum salão livre neste horário comporta ' + i.convidados + ' convidados. Escolha outra data ou fale com o buffet.', 409);
+        if (state.indisponivel) throw new AvailabilityServiceError('HORARIO_NAO_DISPONIVEL', 'Este horário não está mais disponível. Escolha uma nova data ou horário para continuar.', 409);
         return { candidato: { inicio: i.inicio, fim: i.fim }, periodo: { configuracaoId: 'agenda-confiavel' } };
     } });
     mock('lib/comercial/services', { calcularResumoComercial: async (input: any) => {
-        state.pricingInput = input;
+        state.pricingInput = input; state.pricingChamadas++;
         if (state.pricingError) throw Error('PACOTE_INDISPONIVEL');
-        return { valorTotalTabela: 10000, valorTabelaPacoteBase: 10000, valorDescontoPacote: 0, valorTabelaPacoteAplicado: 10000, valorAdicionais: 0,
-            pacote: { pacote: state.pacote, tabelaPreco: { id: 'tabela' }, precoRegra: { id: 'preco' }, desconto: { regraId: null, percentual: 0 }, convidadosInformados: 20, convidadosFaturados: 20 }, adicionais: { itens: [] } };
+        const desconto = Math.round(state.valorBase * 100 * state.descontoPercentual / 100) / 100, aplicado = Math.round((state.valorBase - desconto) * 100) / 100;
+        return { valorTotalTabela: aplicado, valorTabelaPacoteBase: state.valorBase, valorDescontoPacote: desconto, valorTabelaPacoteAplicado: aplicado, valorAdicionais: 0,
+            pacote: { pacote: state.pacote, tabelaPreco: { id: 'tabela' }, precoRegra: { id: 'preco' }, desconto: { regraId: state.descontoPercentual ? 'regra-dia' : null, percentual: state.descontoPercentual, titulo: state.descontoPercentual ? 'Desconto do dia' : null, valor: desconto }, convidadosInformados: 20, convidadosFaturados: 20 }, adicionais: { itens: [] } };
     } });
     mock('lib/fechamentos/repositories', {
         criarFechamento: async (i: any, executor: any) => { assert.equal(executor, tx); const f = { ...i, id: 'fechamento-unitario' }; state.fechamentos.push(f); return f; },
@@ -159,13 +187,14 @@ function ambiente() {
     const politica = load('lib/http/admin-origin');
     mock('lib/http/admin-origin.ts', { ...politica, ambientePoliticaAdminAtual: () => ({ ADMIN_AUTH_ORIGIN: origin, NODE_ENV: 'production' }) });
     const route = load('app/api/admin/clientes/[id]/fechamentos/route.ts');
+    const rotaPrevia = load('app/api/admin/clientes/[id]/fechamentos/previa/route.ts');
     const { NextRequest } = req('next/server');
     const chamar = async (body: any = payload, options: any = {}) => {
         const method = options.method ?? 'POST';
         const headers = { origin, 'Content-Type': 'application/json', 'x-csrf-token': csrf,
             cookie: `__Host-kidmais_admin=${options.token ?? token}`, ...options.headers };
-        const request = new NextRequest(origin + '/api/admin/clientes/' + clienteId + '/fechamentos', { method, headers, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) });
-        return route[method](request, { params: Promise.resolve({ id: options.id ?? clienteId }) });
+        const request = new NextRequest(origin + '/api/admin/clientes/' + clienteId + '/fechamentos' + (options.previa ? '/previa' : ''), { method, headers, ...(method === 'POST' ? { body: JSON.stringify(body) } : {}) });
+        return (options.previa ? rotaPrevia : route)[method](request, { params: Promise.resolve({ id: options.id ?? clienteId }) });
     };
     return { state, chamar, load, mock, external: (name: string, value: any) => { mocks[name] = value; } };
 }
@@ -331,8 +360,11 @@ test('POST público usa pacote e unidade do servidor e ignora empresa/unidade fo
 });
 
 /** Executa os handlers reais do formulário com hooks e HTTP em memória. */
-async function formulario() {
+async function formulario(opcoes: { rascunho?: string } = {}) {
     const a = ambiente(), states: any[] = [], refs: any[] = [], deps: any[] = [], effects: any[] = [], redirects: string[] = [];
+    const pedidosPrevia: any[] = [], pedidosCriacao: any[] = [], controlePrevia: { falhar: boolean; segurar: Promise<void> | null } = { falhar: false, segurar: null };
+    // Revisão F2: rota da preparação do Kidmais (IA) dublada; cada envio/situação responde pela fila do teste.
+    const preparacoes = { pedidos: [] as any[], respostas: [] as Array<(corpo: any) => Response | Promise<Response>> };
     a.external('next/navigation', { useRouter: () => ({ replace: (url: string) => redirects.push(url) }) });
     let si = 0, ri = 0, ei = 0;
     a.external('react', {
@@ -353,12 +385,23 @@ async function formulario() {
         if (url.startsWith('/api/admin/disponibilidade?')) return Response.json({ dias: [{ periodos: [{ codigo: 'TURNO_1', horarios: [{ inicio: '11:00', fim: '15:00', ajusteMinutos: 0, status: 'DISPONIVEL' }] }, { codigo: 'TURNO_2', configuracaoId: 'cfg-noite', nome: 'Noite', horarios: [{ inicio: '17:30', fim: '21:30', ajusteMinutos: 30, status: 'DISPONIVEL' }] }] }], unidades: [] });
         // Admin lê adicionais pela rota com Tenant Context; a pública (fechada desde a PR-A) não é usada.
         if (url.startsWith('/api/admin/fechamentos/adicionais?')) return Response.json({ adicionais: [] });
+        if (url === '/api/admin/inteligencia/preparacoes') {
+            const corpo = JSON.parse(init.body); preparacoes.pedidos.push(corpo);
+            if (corpo.acao === 'abrir') return Response.json({ ok: true, data: { disponivel: true, referencia: { operacaoId: opcoes.rascunho, versao: 1, payloadHash: 'a'.repeat(64) }, expiraEm: '', pendencias: [],
+                campos: { pacote: payload.pacote, convidadosPagantes: payload.convidadosPagantes, aniversarianteId, idadeAniversariante: null, temaFesta: null, dataFesta: payload.dataFesta, horarioBase: 'almoco', horarioDesejado: null } } });
+            const resposta = preparacoes.respostas.shift(); assert(resposta, 'resposta da preparação não programada: ' + corpo.acao);
+            return resposta(corpo);
+        }
         assert(!url.startsWith('/api/fechamentos/adicionais'), 'wizard admin não usa a rota pública de adicionais');
-        assert.equal(url, `/api/admin/clientes/${clienteId}/fechamentos`);
-        return a.chamar(init.body ? JSON.parse(init.body) : null, { method: init.method ?? 'GET', headers: Object.fromEntries(new Headers(init.headers)) });
+        // F2: a revisão pede a prévia (só leitura) antes de deixar confirmar; o teste pode atrasar ou derrubar a resposta.
+        const previa = url === `/api/admin/clientes/${clienteId}/fechamentos/previa`;
+        if (!previa) assert.equal(url, `/api/admin/clientes/${clienteId}/fechamentos`);
+        if (previa) { pedidosPrevia.push(JSON.parse(init.body)); if (controlePrevia.falhar) return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); if (controlePrevia.segurar) await controlePrevia.segurar; }
+        else if (init.method === 'POST') pedidosCriacao.push(JSON.parse(init.body));
+        return a.chamar(init.body ? JSON.parse(init.body) : null, { method: init.method ?? 'GET', headers: Object.fromEntries(new Headers(init.headers)), previa });
     });
     const Component = a.load('components/admin/FechamentoAdminWizard.tsx').default;
-    function render() { si = ri = ei = 0; const tree = Component({ clienteId }); while (effects.length) effects.shift()(); return tree; }
+    function render() { si = ri = ei = 0; const tree = Component({ clienteId, rascunho: opcoes.rascunho });while (effects.length) effects.shift()(); return tree; }
     function nodes(root: any): any[] { return !root || typeof root !== 'object' ? [] : Array.isArray(root) ? root.flatMap(nodes) : [root, ...nodes(root.props?.children)]; }
     // Os componentes do mecanismo de erros de formulário (N1/N2) são puros: expandidos para o texto chegar ao teste.
     const PUROS = new Set(['AvisoGlobal', 'ResumoErros', 'MensagemCampo']);
@@ -379,7 +422,9 @@ async function formulario() {
         await new Promise(resolve => setImmediate(resolve));
     }
     async function submit() { await nodes(render()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} }); }
-    return { ...a, render, text, nodes, field, preencher, submit, redirects };
+    /** Espera a prévia da revisão sair de "Calculando o valor…" (resposta do servidor em memória). */
+    async function aguardarPrevia() { for (let i = 0; i < 50 && /Calculando o valor/.test(text(render())); i++) await new Promise(resolve => setImmediate(resolve)); }
+    return { ...a, render, text, nodes, field, preencher, submit, aguardarPrevia, redirects, pedidosPrevia, pedidosCriacao, controlePrevia, preparacoes };
 }
 
 test('fechamento pelo perfil: período Noite consulta os horários do TURNO_2, não só os do almoço', async () => {
@@ -401,7 +446,7 @@ test('fechamento pelo perfil: período Noite consulta os horários do TURNO_2, n
 test('CRM → formulário administrativo → conclusão com GET/POST e núcleo reais, sem OTP', async () => {
     const profile = readFileSync('components/clientes/ClienteProfile.tsx', 'utf8');
     assert.match(profile, /href=\{`\/admin\/clientes\/\$\{clienteId\}\/fechamento`\}/);
-    const a = await formulario(); await a.preencher(); await a.submit();
+    const a = await formulario(); await a.preencher(); await a.submit(); await a.aguardarPrevia();
     assert.match(a.text(a.render()), /Revise antes de criar/);
     assert.equal(a.state.fechamentos.length, 0, 'A conferência não cria o fechamento.');
     await a.submit();
@@ -409,7 +454,7 @@ test('CRM → formulário administrativo → conclusão com GET/POST e núcleo r
     assert.equal(a.state.fechamentos[0].clienteId, clienteId);
 });
 test('sessão expirada durante preenchimento redireciona ao login sem POST de criação', async () => {
-    const a = await formulario(); await a.preencher(); await a.submit(); a.state.sessao.expirada = true; await a.submit();
+    const a = await formulario(); await a.preencher(); await a.submit(); await a.aguardarPrevia(); a.state.sessao.expirada = true; await a.submit();
     assert.deepEqual(a.redirects, ['/admin/login']); assert.equal(a.state.fechamentos.length, 0);
     assert.match(a.text(a.render()), /Faça login para continuar/);
 });
@@ -498,4 +543,307 @@ test('adicional novo do banco usa o próprio código; id antigo segue mapeado; e
     const id = ambiente().load('lib/fechamentos/comercial-input').idDoAdicionalNaTela;
     assert.equal(id('MESA_CAFE'), 'mesa-cafe-p');
     assert.equal(id('COXINHA_AB12CD34'), 'COXINHA_AB12CD34');
+});
+
+// F2: prévia da revisão (só leitura) e total de tabela visto na criação.
+const previa = async (a: any, body: any = payload) => { const r = await a.chamar(body, { previa: true }); return { status: r.status, corpo: await r.json() }; };
+// A única escrita tolerada é a da autenticação (lib/http/admin-crm-api.ts), com o texto exato; qualquer outra conta.
+const ESCRITA_DA_AUTENTICACAO = 'UPDATE sessoes_administrativas SET ultima_atividade_em=clock_timestamp() WHERE id=$1 AND revogado_em IS NULL';
+const escritas = (a: any) => a.state.sql.map((s: string) => s.replace(/\s+/g, ' ').trim()).filter((s: string) => /^(INSERT|DELETE|UPDATE)/.test(s) && s !== ESCRITA_DA_AUTENTICACAO);
+const nadaGravado = (a: any) => { for (const k of ['fechamentos', 'adicionais', 'aprovacoes', 'historico', 'auditoria']) assert.equal(a.state[k].length, 0, k); assert.deepEqual(escritas(a), []); };
+
+test('F2 prévia e criação: mesmo cálculo, mesmo total de tabela; a prévia não grava nada', async () => {
+    const a = ambiente(); a.state.valorBase = 6490; a.state.descontoPercentual = 10;
+    const p = await previa(a, { ...payload, valorCombinado: '5841,00' });
+    assert.equal(p.status, 200);
+    assert.deepEqual(p.corpo.data.conta, { valorBaseCentavos: 649000, descontoCentavos: 64900, descontoPercentual: 10, descontoTitulo: 'Desconto do dia',
+        adicionais: [], adicionaisCentavos: 0, totalTabelaCentavos: 584100, convidadosFaturados: 20, minimoFaturavelAplicado: false });
+    assert.equal(p.corpo.data.horario.situacao, 'LIVRE'); assert.equal(p.corpo.data.valorPropostoCentavos, 584100); assert.equal(p.corpo.data.diferencaCentavos, 0);
+    assert.equal(p.corpo.data.revisaoComercial, 'DISPENSADA'); assert.deepEqual(p.corpo.data.motivosRevisao, []);
+    nadaGravado(a);
+    const entradaPrevia = a.state.pricingInput;
+    const c = await a.chamar({ ...payload, valorCombinado: '5841,00', totalTabelaVistoCentavos: 584100 });
+    assert.equal(c.status, 201);
+    assert.deepEqual(a.state.pricingInput, entradaPrevia, 'mesma entrada do cálculo');
+    assert.equal(a.state.fechamentos[0].valorTabela, 5841); assert.equal(a.state.fechamentos[0].descontoPercentual, 10);
+    assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_CONTRATO'); assert.equal(a.state.fechamentos[0].valorNegociado, null);
+});
+test('F2 negociação legítima: total visto confere e o valor combinado menor vai para aprovação', async () => {
+    const a = ambiente(); a.state.valorBase = 6490; a.state.descontoPercentual = 10;
+    const p = await previa(a, { ...payload, valorCombinado: '5500' });
+    assert.equal(p.corpo.data.revisaoComercial, 'EXIGIDA'); assert.deepEqual(p.corpo.data.motivosRevisao, ['NEGOCIACAO']); assert.equal(p.corpo.data.diferencaCentavos, -34100);
+    assert.equal((await a.chamar({ ...payload, valorCombinado: '5500', totalTabelaVistoCentavos: 584100 })).status, 201);
+    const f = a.state.fechamentos[0];
+    assert.equal(f.status, 'AGUARDANDO_APROVACAO'); assert.equal(f.valorNegociado, 5500); assert.equal(f.valorTabela, 5841); assert.equal(a.state.aprovacoes.length, 1);
+});
+test('F2 total de tabela mudou entre prévia e criação: 409 com os valores novos e nada gravado', async () => {
+    const a = ambiente(); a.state.valorBase = 6490; a.state.descontoPercentual = 10;
+    assert.equal((await previa(a)).corpo.data.conta.totalTabelaCentavos, 584100);
+    a.state.descontoPercentual = 0;
+    const r = await a.chamar({ ...payload, totalTabelaVistoCentavos: 584100 });
+    assert.equal(r.status, 409);
+    const corpo = await r.json();
+    assert.equal(corpo.codigo, 'TOTAL_TABELA_MUDOU'); assert.equal(corpo.detalhes.antesCentavos, 584100);
+    assert.equal(corpo.detalhes.conta.totalTabelaCentavos, 649000); assert.equal(corpo.detalhes.conta.descontoCentavos, 0);
+    nadaGravado(a);
+});
+test('F2 adulterar o total visto não muda o valor gravado nem dispensa a aprovação', async () => {
+    // Total visto = valor combinado (tentando fazer a negociação parecer tabela): recusado, nada gravado.
+    const a = ambiente(); a.state.valorBase = 6490; a.state.descontoPercentual = 10;
+    const r = await a.chamar({ ...payload, valorCombinado: '5000', totalTabelaVistoCentavos: 500000 });
+    assert.equal(r.status, 409); assert.equal((await r.json()).codigo, 'TOTAL_TABELA_MUDOU'); nadaGravado(a);
+    // Total visto correto com valor combinado diferente: a revisão continua exigida e o valor de tabela é o do servidor.
+    assert.equal((await a.chamar({ ...payload, valorCombinado: '5000', totalTabelaVistoCentavos: 584100 })).status, 201);
+    assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_APROVACAO'); assert.equal(a.state.fechamentos[0].valorTabela, 5841); assert.equal(a.state.fechamentos[0].valorNegociado, 5000);
+    // Formato inválido não chega ao cálculo.
+    for (const visto of [0, -1, 1.5, '584100', 1e13]) {
+        const b = ambiente(); assert.equal((await b.chamar({ ...payload, totalTabelaVistoCentavos: visto })).status, 400, String(visto)); nadaGravado(b);
+    }
+});
+test('F2 PIX parcelado com valor de tabela: prévia EXIGIDA por PIX_PARCELADO, criação aguarda aprovação', async () => {
+    const a = ambiente();
+    const corpo = { ...payload, formaPagamento: 'pix_parcelado', condicaoPixPretendida: { entrada: 1000 } };
+    const p = await previa(a, corpo);
+    assert.equal(p.corpo.data.revisaoComercial, 'EXIGIDA'); assert.deepEqual(p.corpo.data.motivosRevisao, ['PIX_PARCELADO']); assert.equal(p.corpo.data.diferencaCentavos, 0);
+    assert.equal((await a.chamar({ ...corpo, totalTabelaVistoCentavos: p.corpo.data.conta.totalTabelaCentavos })).status, 201);
+    assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_APROVACAO'); assert.equal(a.state.fechamentos[0].valorNegociado, null);
+});
+test('F2 prévia isolada por empresa: cliente de outra empresa, tenant não comprovado, papel, CSRF e sessão', async () => {
+    const outra = ambiente(); outra.state.cliente.empresaId = empresaB;
+    const r = await previa(outra); assert.equal(r.status, 404); assert(!JSON.stringify(r.corpo).includes(outra.state.cliente.nomeCompleto));
+    assert.equal(outra.state.pricingChamadas, 0); nadaGravado(outra);
+    const semTenant = ambiente(); semTenant.state.tenantRecusado = true;
+    const t = await previa(semTenant); assert.equal(t.status, 403); assert.equal(t.corpo.codigo, 'TENANT_NAO_COMPROVADO'); assert.equal(semTenant.state.pricingChamadas, 0);
+    const visitante = ambiente(); visitante.state.papelNaEmpresa = 'VISITANTE'; assert.equal((await previa(visitante)).status, 403); assert.equal(visitante.state.pricingChamadas, 0);
+    for (const headers of [{ origin: 'https://outro.example.invalid' }, { 'x-csrf-token': 'forjado' }]) {
+        const c = ambiente(); assert.equal((await c.chamar(payload, { previa: true, headers })).status, 403); assert.equal(c.state.pricingChamadas, 0);
+    }
+    const semSessao = ambiente(); assert.equal((await semSessao.chamar(payload, { previa: true, token: 'y'.repeat(43) })).status, 401); assert.equal(semSessao.state.pricingChamadas, 0);
+});
+test('F2 prévia com horário ocupado: OCUPADO, sem conta e sem cálculo', async () => {
+    const a = ambiente(); a.state.indisponivel = true;
+    const p = await previa(a);
+    assert.equal(p.status, 200); assert.equal(p.corpo.data.horario.situacao, 'OCUPADO'); assert.match(p.corpo.data.horario.mensagem, /não está mais disponível/);
+    assert.equal(p.corpo.data.conta, null); assert.equal(p.corpo.data.revisaoComercial, null); assert.equal(a.state.pricingChamadas, 0); nadaGravado(a);
+});
+test('F2 preço pela data da festa, não pelo relógio: virada do dia entre prévia e criação não muda o total', async (t) => {
+    const a = ambiente(); a.state.valorBase = 6490; a.state.descontoPercentual = 10;
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-06-14T02:59:59.000Z') }); // domingo 23:59:59 em Brasília
+    const p = await previa(a);
+    assert.equal(a.state.pricingInput.data, payload.dataFesta);
+    t.mock.timers.tick(2000); // já é segunda-feira
+    assert.equal((await a.chamar({ ...payload, valorCombinado: '5841', totalTabelaVistoCentavos: p.corpo.data.conta.totalTabelaCentavos })).status, 201);
+    assert.equal(a.state.pricingInput.data, payload.dataFesta);
+    t.mock.timers.reset();
+    // O cálculo real escolhe tabela e desconto do dia da semana pela data informada ($n::date), nunca pelo relógio do banco ou do Node.
+    const repo = readFileSync('lib/comercial/repositories/comercial.repository.ts', 'utf8'), pricing = readFileSync('lib/comercial/services/pricing.service.ts', 'utf8');
+    assert.match(repo, /dia_semana = EXTRACT\(ISODOW FROM \$2::date\)::smallint/);
+    for (const fonte of [repo, pricing]) assert.doesNotMatch(fonte, /CURRENT_DATE|now\(\)|clock_timestamp|Date\.now|new Date\(\)/);
+});
+
+/** Wizard até a revisão, com a prévia já respondida (ou presa/falhando, conforme controlePrevia). */
+async function revisao(ajustar?: (a: any) => void, esperar = true, opcoes: { rascunho?: string } = {}) {
+    const a = await formulario(opcoes); ajustar?.(a); await a.preencher(); await a.submit(); if (esperar) await a.aguardarPrevia(); return a;
+}
+const botaoConfirmar = (a: any) => a.nodes(a.render()).find((n: any) => n.type === 'button' && n.props.type === 'submit');
+test('F2 tela: enquanto calcula, confirmar não cria nada', async () => {
+    let soltar!: () => void;
+    const a = await revisao(x => { x.controlePrevia.segurar = new Promise<void>(r => { soltar = r; }); }, false);
+    assert.match(a.text(a.render()), /Calculando o valor/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 0); assert.equal(a.state.fechamentos.length, 0);
+    soltar(); await a.aguardarPrevia(); assert.match(a.text(a.render()), /Total de tabela/); assert.notEqual(botaoConfirmar(a).props.disabled, true);
+});
+test('F2 tela: erro na prévia não deixa confirmar; "Tentar de novo" recupera', async () => {
+    const a = await revisao(x => { x.controlePrevia.falhar = true; });
+    const texto = a.text(a.render());
+    assert.match(texto, /Não foi possível calcular o valor\.\s+Falha simulada\./); assert.match(texto, /o fechamento não pode ser criado/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 0); assert.equal(a.state.fechamentos.length, 0);
+    a.controlePrevia.falhar = false;
+    await a.nodes(a.render()).find((n: any) => n.type === 'button' && /Tentar de novo/.test(a.text(n))).props.onClick();
+    await a.aguardarPrevia(); assert.match(a.text(a.render()), /Total de tabela/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1);
+});
+test('F2 tela: valor igual à tabela mostra a conta e cria com o total visto', async () => {
+    const a = await revisao();
+    const texto = a.text(a.render());
+    assert.match(texto, /Valor do pacote/); assert.match(texto, /Total de tabela/); assert.match(texto, /10\.000,00/);
+    assert.doesNotMatch(texto, /Valor combinado R\$/); assert.doesNotMatch(texto, /vai para aprovação\./);
+    await a.submit();
+    assert.equal(a.pedidosCriacao.at(-1).totalTabelaVistoCentavos, 1000000); assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_CONTRATO');
+});
+test('F2 tela: valor combinado diferente mostra a diferença e o aviso de aprovação', async () => {
+    const a = await revisao(x => { x.state.valorBase = 11000; x.state.descontoPercentual = 10; }); // tabela 9.900,00; combinado 10.000,00
+    const texto = a.text(a.render());
+    assert.match(texto, /Desconto de\s+10\s*%/); assert.match(texto, /Desconto do dia/); assert.match(texto, /9\.900,00/);
+    assert.match(texto, /Valor combinado/); assert.match(texto, /\+\s+R\$\s100,00\s+em relação à tabela/);
+    assert.match(texto, /O valor combinado é diferente da tabela: o fechamento vai para aprovação\./);
+    await a.submit(); assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_APROVACAO'); assert.equal(a.state.fechamentos[0].valorTabela, 9900);
+});
+test('F2 tela: "O valor mudou" mostra antes × agora, não cria e confirma de novo com o total novo', async () => {
+    const a = await revisao(x => { x.state.valorBase = 11000; x.state.descontoPercentual = 10; });
+    a.state.descontoPercentual = 0; // a tabela passa a 11.000,00 depois da conferência
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0);
+    const texto = a.text(a.render());
+    assert.match(texto, /O valor mudou/); assert.match(texto, /Antes[\s\S]*9\.900,00[\s\S]*Agora[\s\S]*11\.000,00/); assert.match(texto, /Nada foi criado/);
+    assert.equal(a.pedidosCriacao.at(-1).totalTabelaVistoCentavos, 990000);
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).totalTabelaVistoCentavos, 1100000); assert.equal(a.state.fechamentos[0].valorTabela, 11000);
+});
+
+// Revisão F2 (coordenador): prova só de leitura, convidados na agenda, códigos de agenda, pedido exato, preço da preparação, reconciliação.
+test('F2 revisão P1: a prévia usa a prova de tenant SÓ PARA LEITURA; a criação continua com a prova travada', async () => {
+    const a = ambiente();
+    assert.equal((await previa(a)).status, 200); assert.deepEqual(a.state.provas, ['LEITURA']);
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000 })).status, 201); assert.deepEqual(a.state.provas, ['LEITURA', 'COM_TRAVA']);
+    // Mesmas recusas pela prova de leitura: outra empresa (cliente), tenant não comprovado e papel sem permissão.
+    const outra = ambiente(); outra.state.cliente.empresaId = empresaB; assert.equal((await previa(outra)).status, 404); assert.deepEqual(outra.state.provas, ['LEITURA']);
+    const semTenant = ambiente(); semTenant.state.tenantRecusado = true; assert.equal((await previa(semTenant)).corpo.codigo, 'TENANT_NAO_COMPROVADO'); assert.deepEqual(semTenant.state.provas, ['LEITURA']);
+    const visitante = ambiente(); visitante.state.papelNaEmpresa = 'VISITANTE'; assert.equal((await previa(visitante)).status, 403); assert.equal(visitante.state.pricingChamadas, 0);
+    // Nenhuma trava na transação da prévia (a prova real sem trava tem teste próprio em lib/saas/provar-tenant-leitura.test.ts).
+    const so = ambiente(); await previa(so); assert.deepEqual(so.state.sql.filter((s: string) => /FOR\s+(UPDATE|SHARE)|pg_advisory/i.test(s)), []);
+});
+const SESSAO_SQL = 'FROM sessoes_administrativas s JOIN usuarios_administrativos';
+test('F2 revisão r2 P1: a prévia abre REPEATABLE READ READ ONLY ANTES de consultar a sessão; a criação continua em transação normal', async () => {
+    const a = ambiente();
+    assert.equal((await previa(a)).status, 200);
+    const sql = a.state.sql; const inicio = sql.indexOf(INICIO_LEITURA);
+    assert.equal(sql.filter((s: string) => s === INICIO_LEITURA).length, 1); assert.ok(inicio >= 0);
+    // O primeiro comando dentro da transação é a consulta da sessão: autorização e dados no mesmo instantâneo.
+    assert.ok(sql[inicio + 1].includes(SESSAO_SQL), 'sessão consultada dentro da transação de leitura'); assert.equal(sql.at(-1), 'COMMIT');
+    assert.deepEqual(a.state.recusasLeitura, []);
+    // A autenticação da rota (fora da transação de leitura) continua a única escrita.
+    assert.deepEqual(sql.slice(0, inicio).filter((s: string) => /^\s*UPDATE/.test(s)).map((s: string) => s.replace(/\s+/g, ' ').trim()), [ESCRITA_DA_AUTENTICACAO]);
+    const antes = sql.length;
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000 })).status, 201);
+    assert.equal(sql.slice(antes).filter((s: string) => s === INICIO_LEITURA).length, 0, 'a criação não usa a transação de leitura');
+});
+test('F2 revisão r2 P1: escrita tentada dentro da transação da prévia é recusada (25006) e nada é gravado', async () => {
+    const a = ambiente(); a.state.escreverNaLeitura = true;
+    const p = await previa(a);
+    assert.equal(p.status, 500); assert.equal(p.corpo.ok, false);
+    assert.deepEqual(a.state.recusasLeitura, ['UPDATE empresas SET nome = nome WHERE id = $1::uuid']); assert.equal(a.state.sql.at(-1), 'ROLLBACK');
+    assert.equal(a.state.pricingChamadas, 0);
+    for (const k of ['fechamentos', 'adicionais', 'aprovacoes', 'historico', 'auditoria']) assert.equal(a.state[k as 'fechamentos'].length, 0, k);
+});
+test('F2 revisão P2: convidados chegam à agenda; único salão livre comporta 30 e o pedido tem 50 ⇒ prévia ocupada e criação 409', async () => {
+    const a = ambiente(); a.state.salaoLivreComporta = 30;
+    const p = await previa(a, { ...payload, convidadosPagantes: 50 });
+    assert.equal(p.status, 200); assert.equal(p.corpo.data.horario.situacao, 'OCUPADO'); assert.match(p.corpo.data.horario.mensagem, /comporta 50 convidados/);
+    assert.equal(p.corpo.data.conta, null); assert.equal(a.state.pricingChamadas, 0);
+    const c = await a.chamar({ ...payload, convidadosPagantes: 50, totalTabelaVistoCentavos: 1000000 });
+    assert.equal(c.status, 409); assert.equal((await c.json()).codigo, 'SEM_SALAO_PARA_CONVIDADOS'); nadaGravado(a);
+    assert.deepEqual(a.state.convidadosVistos, [50, 50]);
+    // 30 convidados cabem: prévia livre e criação normal, com os convidados na mesma revalidação.
+    const b = ambiente(); b.state.salaoLivreComporta = 30;
+    assert.equal((await previa(b, { ...payload, convidadosPagantes: 30 })).corpo.data.horario.situacao, 'LIVRE');
+    assert.equal((await b.chamar({ ...payload, convidadosPagantes: 30, totalTabelaVistoCentavos: 1000000 })).status, 201);
+    assert.deepEqual(b.state.convidadosVistos, [30, 30]);
+});
+test('F2 revisão P2: só indisponibilidade de horário vira OCUPADO; agenda sem configuração e pacote inválido são erro', async () => {
+    for (const [codigo, status] of [['HORARIO_NAO_DISPONIVEL', 409], ['SEM_SALAO_PARA_CONVIDADOS', 409]] as const) {
+        const a = ambiente(); a.state.erroHorario = [codigo, status];
+        const p = await previa(a); assert.equal(p.status, 200, codigo); assert.equal(p.corpo.data.horario.situacao, 'OCUPADO', codigo); nadaGravado(a);
+    }
+    for (const [codigo, status] of [['AGENDA_NAO_CONFIGURADA', 503], ['PACOTE_DURACAO_INVALIDA', 409], ['TURNO_NAO_CONFIGURADO', 409]] as const) {
+        const a = ambiente(); a.state.erroHorario = [codigo, status];
+        const p = await previa(a); assert.equal(p.status, status, codigo); assert.equal(p.corpo.codigo, codigo); assert.equal(p.corpo.data, undefined, codigo);
+        assert.equal(a.state.pricingChamadas, 0); nadaGravado(a);
+    }
+});
+const botao = (a: any, re: RegExp) => a.nodes(a.render()).find((n: any) => n.type === 'button' && re.test(a.text(n)));
+test('F2 tela revisão P2: agenda sem configuração aparece como erro com "Tentar de novo", não como horário ocupado', async () => {
+    const a = await revisao(x => { x.state.erroHorario = ['AGENDA_NAO_CONFIGURADA', 503]; });
+    const texto = a.text(a.render());
+    assert.match(texto, /Não foi possível calcular o valor\./); assert.match(texto, /Erro de agenda dublado: AGENDA_NAO_CONFIGURADA/); assert.doesNotMatch(texto, /Horário ocupado/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    a.state.erroHorario = null; await botao(a, /Tentar de novo/).props.onClick(); await a.aguardarPrevia();
+    assert.match(a.text(a.render()), /Total de tabela/);
+});
+test('F2 tela revisão P2: formulário muda depois da prévia ⇒ não confirma com a conta antiga; recalcula e envia o pedido calculado', async () => {
+    const a = await revisao();
+    assert.equal(a.pedidosPrevia.length, 1);
+    let soltar!: () => void; a.controlePrevia.segurar = new Promise<void>(r => { soltar = r; });
+    a.field('Valor comercial proposto', '9000,00'); a.state.valorBase = 11000;
+    await a.submit();
+    assert.equal(a.pedidosCriacao.length, 0, 'não envia com a prévia de outro pedido'); assert.equal(a.state.fechamentos.length, 0);
+    assert.match(a.text(a.render()), /Calculando o valor/); assert.equal(botaoConfirmar(a).props.disabled, true);
+    for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(a.pedidosPrevia.at(-1).valorCombinado, '9000,00');
+    soltar(); await a.aguardarPrevia();
+    assert.match(a.text(a.render()), /11\.000,00/);
+    await a.submit();
+    assert.equal(a.pedidosCriacao.length, 1);
+    const { totalTabelaVistoCentavos, ...enviado } = a.pedidosCriacao[0];
+    assert.equal(totalTabelaVistoCentavos, 1100000); assert.deepEqual(enviado, a.pedidosPrevia.at(-1), 'envia exatamente o pedido calculado');
+    assert.equal(a.state.fechamentos[0].valorTabela, 11000); assert.equal(a.state.fechamentos[0].valorNegociado, 9000);
+});
+test('F2 tela revisão P2: mudar o formulário na revisão recalcula sozinho, sem esperar o clique em confirmar', async () => {
+    const a = await revisao();
+    a.field('Valor comercial proposto', '9000,00'); a.state.valorBase = 11000;
+    a.render(); await a.aguardarPrevia();
+    assert.equal(a.pedidosPrevia.length, 2, 'a prévia vencida foi pedida de novo'); assert.equal(a.pedidosPrevia.at(-1).valorCombinado, '9000,00');
+    assert.match(a.text(a.render()), /11\.000,00/); assert.equal(a.pedidosCriacao.length, 0);
+});
+const OPERACAO = '00000000-0000-4000-8000-00000000c0de';
+const recusaPreco = () => Response.json({ ok: false, codigo: 'PREPARACAO_PRECO_ALTERADO', erro: 'O valor de tabela mudou desde a preparação. Confira o valor e envie sem a preparação, ou peça uma nova ao Copiloto.' }, { status: 409 });
+test('F2 tela revisão r2 P2: PREPARACAO_PRECO_ALTERADO explica a recusa SEM "antes" (o preço da preparação não chega à tela) e mantém a escolha', async () => {
+    // O preço já tinha mudado ANTES de abrir a revisão (a prévia já mostra 11.000,00): um "antes" vindo da prévia diria 11.000 → 11.000.
+    const a = await revisao(x => { x.state.valorBase = 11000; }, true, { rascunho: OPERACAO });
+    assert.match(a.text(a.render()), /Preparado pelo Copiloto/); assert.match(a.text(a.render()), /11\.000,00/);
+    a.preparacoes.respostas.push(recusaPreco);
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'concluir'); assert.equal(a.preparacoes.pedidos.at(-1).formulario.totalTabelaVistoCentavos, 1100000);
+    assert.equal(a.pedidosPrevia.length, 2, 'a conta foi recalculada');
+    const texto = a.text(a.render());
+    assert.match(texto, /O valor mudou desde que este atendimento foi preparado\. Confira a conta abaixo antes de decidir\./);
+    assert.doesNotMatch(texto, /Antes:/, 'sem "antes" desconhecido'); assert.match(texto, /Total de tabela[\s\S]*11\.000,00/);
+    assert.match(texto, /valor de tabela mudou desde a preparação/);
+    // A escolha continua do operador: ainda com a preparação, e o botão explícito para enviar sem ela.
+    assert.match(texto, /Preparado pelo Copiloto/); assert(botao(a, /Enviar sem a preparação/));
+    a.preparacoes.respostas.push(recusaPreco);
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'concluir', 'não troca de modo sozinho');
+    botao(a, /Enviar sem a preparação/).props.onClick();
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { fechamentoId: 'fech-prep', status: 'AGUARDANDO_CONTRATO' } }, { status: 201 }));
+    await a.submit();
+    const ultimo = a.preparacoes.pedidos.at(-1);
+    assert.equal(ultimo.acao, 'concluir_sem_preparacao'); assert.equal(ultimo.formulario.totalTabelaVistoCentavos, 1100000);
+    assert.match(a.text(a.render()), /Fechamento criado/);
+});
+test('F2 tela revisão r2 P3: "Agora: calculando…" só durante a requisição; prévia falhou ou horário ocupado ⇒ "valor indisponível"', async () => {
+    for (const [nome, depois] of [
+        ['prévia falhou', (a: any) => { a.state.erroHorario = ['AGENDA_NAO_CONFIGURADA', 503]; }],
+        ['horário ocupado', (a: any) => { a.state.erroHorario = ['HORARIO_NAO_DISPONIVEL', 409]; }],
+    ] as const) {
+        const a = await revisao(x => { x.state.valorBase = 11000; x.state.descontoPercentual = 10; });
+        a.state.descontoPercentual = 0; // TOTAL_TABELA_MUDOU na criação (9.900,00 visto)
+        let soltar!: () => void; a.controlePrevia.segurar = new Promise<void>(r => { soltar = r; });
+        await a.submit();
+        for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+        assert.match(a.text(a.render()), /Antes:\s*R\$\s9\.900,00\s*·\s*Agora:\s*calculando…/, nome + ': em curso');
+        depois(a); soltar(); await a.aguardarPrevia();
+        const texto = a.text(a.render());
+        assert.match(texto, /Agora:\s*valor indisponível/, nome); assert.doesNotMatch(texto, /calculando…/, nome);
+        assert.equal(a.state.fechamentos.length, 0, nome);
+    }
+});
+test('F2 tela revisão P2: resultado incerto depois de "Enviar sem a preparação" mostra "Verificar de novo" e bloqueia novo envio', async () => {
+    const a = await revisao(undefined, true, { rascunho: OPERACAO });
+    a.preparacoes.respostas.push(recusaPreco);
+    await a.submit(); await a.aguardarPrevia();
+    botao(a, /Enviar sem a preparação/).props.onClick();
+    // Envio sem a preparação: resposta perdida e reconciliação fora do ar ⇒ INCERTO.
+    a.preparacoes.respostas.push(() => { throw new Error('resposta perdida'); }, () => Response.json({ ok: false, erro: 'fora' }, { status: 503 }));
+    await a.submit();
+    assert.equal(a.preparacoes.pedidos.at(-2).acao, 'concluir_sem_preparacao'); assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao');
+    assert.match(a.text(a.render()), /Não foi possível confirmar se o Fechamento foi criado/);
+    assert(botao(a, /Verificar de novo/), 'reconciliação visível também sem a preparação');
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    const antes = a.preparacoes.pedidos.length; await a.submit(); assert.equal(a.preparacoes.pedidos.length, antes, 'incerto não envia de novo');
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: 'fech-prep', status: 'AGUARDANDO_CONTRATO' } } }));
+    botao(a, /Verificar de novo/).props.onClick(); for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao'); assert.match(a.text(a.render()), /Fechamento criado[\s\S]*fech-prep/);
 });
