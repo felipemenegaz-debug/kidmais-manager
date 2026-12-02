@@ -24,23 +24,8 @@ const FALHAS_CONHECIDAS = [
   // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa); sem-fonte [082] (01/12/2026, o teste passa
   // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563); candidata-dormente-b19
   // (105) nos 6 modelos (02/12/2026, o teste simula as dependências novas da rota de conexões e espera falhasDisponiveis,
-  // ambos de a924a75d).
-  {
-    suite: "lib/assinatura/comprovante-096.postgres.test.ts",
-    modelo: "089",
-    teste: "4. oferta nova grava o comprovante na mesma transação; retomada não duplica; imutável; síntese e leitura",
-    mensagem: "identidade da Kidmais segue por marcador (decisão de Felipe)",
-    motivo: "o texto de identidade já traz a razão social real; o teste ainda espera o marcador [RAZÃO SOCIAL DO NOVO CNPJ]",
-    desde: "2026-12-01 (base cd76b0bd)",
-  },
-  {
-    suite: "lib/assinatura/comprovante-096.postgres.test.ts",
-    modelo: "089",
-    teste: "5. cópia por e-mail: chave desligada não envia; enviada uma vez; falha registrada sem apagar; registro único",
-    mensagem: "'ENVIADO'",
-    motivo: "envio da cópia fica FALHOU em vez de ENVIADO; provável efeito do teste 4 interrompido no mesmo arquivo (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  },
+  // ambos de a924a75d); comprovante-096 [089] testes 4 e 5 (02/12/2026, o teste 4 espera a identidade real da Demerzel
+  // Labs dos textos legais R-5, decisão de Felipe; o 5 dependia do 4 terminar).
   {
     suite: "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts",
     modelo: "112",

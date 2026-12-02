@@ -186,6 +186,9 @@ Saíram da lista depois (a tabela acima é o retrato de 01/12/2026; a lista no s
 - `candidata-dormente-b19` [b14-P10, P11, P12 e 3 variações], em 02/12/2026: desde `a924a75d` (tela de assistentes
   conectados) a rota de conexões também usa `leitorDeFalhasDaPessoa`, `ajudaDisponivel` e `transacaoDaIdentidade`, e a
   leitura devolve `falhasDisponiveis`. Sem as três na simulação a rota caía em 500; o teste agora as simula e espera o campo.
+- `comprovante-096` [089] testes 4 e 5, em 02/12/2026: desde os textos legais R-5 (`b4997343`) a identidade da Kidmais é a
+  Demerzel Labs (`IDENTIFICACAO_KIDMAIS`), não mais o marcador `[RAZÃO SOCIAL DO NOVO CNPJ]`. Por decisão de Felipe o teste 4
+  passou a esperar a identidade real; o 5 só falhava porque o 4 parava antes de guardar a empresa e a oferta que ele usa.
 
 As três falhas que o pedido citava, e o que a rodada mostrou sobre cada uma:
 
