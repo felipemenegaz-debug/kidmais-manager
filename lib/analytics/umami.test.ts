@@ -123,6 +123,14 @@ test('before-send: fora das rotas de venda, tipo diferente de event ou sem websi
     assert.equal(referrerLimpoVenda('/convite/token-secreto?x=1'), '');
     assert.equal(referrerLimpoVenda('/planos?email=x%40y.z'), '/planos');
     assert.equal(referrerLimpoVenda('android-app://com.whatsapp/'), '');
+    // r3: só origens conhecidas; um domínio com nome de pessoa não sai, na visita nem no clique
+    for (const pessoal of ['https://maria-silva.exemplo.test/', 'https://maria-silva.google.com.evil.test/', 'https://google.com:8443/', 'https://joao.blogspot.com/post']) {
+        assert.equal(referrerLimpoVenda(pessoal), '', pessoal);
+        assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal })?.referrer, '', pessoal);
+        assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, '', pessoal);
+    }
+    assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: 'https://L.Instagram.com/?u=x', name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://l.instagram.com');
+    assert.equal(referrerLimpoVenda('http://www.google.com.br/url?q=maria'), 'https://www.google.com.br');
     assert.equal(urlLimpaVenda('/CONHECA?utm_source=Instagram'), '/conheca?utm_source=instagram');
 });
 
