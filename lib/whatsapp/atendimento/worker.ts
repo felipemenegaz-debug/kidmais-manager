@@ -363,10 +363,15 @@ async function limparAudiosSemDireito(empresa: string, ambiente: string) {
     return 0;
   }
 }
+async function existeEntradaPosteriorTratada(tx: DbExecutor, mensagem: Mensagem) {
+  return (await tx.query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [mensagem.conversa_id, mensagem.empresa_id, mensagem.criada_em])).rows.length > 0;
+}
 async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa, config: ConfiguracaoAtendimento) {
     const valido = mensagemAindaValida(mensagem,conversa);
     if (mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null && (!valido || entradaVencida(mensagem))) {
+      const obsoleta = await existeEntradaPosteriorTratada(tx, mensagem);
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1", [mensagem.id]);
+      if (obsoleta) return 'PROCESSADA' as const;
       await encaminharAudioNaoTranscrito(tx, conversa);
       return 'ENCAMINHADA' as const;
     }
@@ -396,7 +401,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // atual (a última a chegar), mas a resposta considera a entrada mais recente e as anteriores, em ordem.
       // Entrada antiga que chegou atrasada (ex.: retry do provedor) depois de uma mais recente já tratada: vira só
       // histórico. Responder agora repetiria a resposta à mensagem mais recente.
-      if (mensagem.texto !== null && (await db().query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [conversa.id, empresa, mensagem.criada_em])).rows.length) {
+      if (await existeEntradaPosteriorTratada(db(), mensagem)) {
         await db().query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
         return 'PROCESSADA';
       }
