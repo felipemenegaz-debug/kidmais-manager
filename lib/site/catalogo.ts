@@ -121,6 +121,9 @@ export const planos: Plano[] = [
     { id: 'premium', ...planosComerciais.premium, descricao: 'Equipe sem limite. Para buffets grandes, com implantação acompanhada de perto.', descricaoRecursos: ['permissoes', 'implantacao'], descricaoAtual: 'Sem limite de equipe. Para buffets grandes.', descricaoAtualRecursos: ['permissoes'], descricaoMinima: 'Para buffets grandes.', itens: [
         { texto: 'Tudo do Profissional, mais:', recursos: [], introducao: true },
         { texto: 'Usuários ilimitados', recursos: ['permissoes'] },
+        // 02/12/2026 (Felipe): Premium inclui 3 unidades; a partir da 4ª, unidade extra (adicional abaixo). O mesmo número de
+        // LIMITE_UNIDADES.premium (lib/assinatura/limites-unidades.ts). Fica oculto com 'multiunidade' até o fluxo existir em production.
+        { texto: 'Até 3 unidades do buffet na mesma conta; a partir da 4ª, unidade extra', recursos: ['multiunidade'] },
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia ampla', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia ampla', recursos: ['convite', 'creditos'] },
@@ -141,7 +144,7 @@ export function descricaoPlano(plano: Plano): string {
 /** Implantação não é adicional pago (15/11/2026): está incluída em todos os planos.
  * O Wall-e não é adicional: desde 29/11/2026 está incluído no Profissional e no Premium (antes, D-OF-1, só no Premium). */
 export const adicionais: { nome: string; recursos: RecursoId[]; centavos: number | null; periodo: string; descricao: string }[] = [
-    { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'Outra unidade da operação, com condições próprias.' },
+    { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'No Premium, a partir da 4ª unidade da operação.' },
     { nome: 'Créditos extras de IA', recursos: ['creditos', 'copiloto'], centavos: null, periodo: '', descricao: 'Para quem usa a IA além do que o plano inclui. Condições a definir.' },
 ];
 

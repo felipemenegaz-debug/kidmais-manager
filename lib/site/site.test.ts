@@ -9,6 +9,7 @@ import { robotsDaPlataforma, sitemapDaPlataforma } from './indexacao.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { textoFundador } from './fundador.ts';
 import { TETO_MENSAL_PADRAO } from '../whatsapp/atendimento/teto-mensal.ts';
+import { LIMITE_UNIDADES } from '../assinatura/limites-unidades.ts';
 import type { ResumoCampanha } from '../assinatura/campanha.ts';
 
 const semBanco = { db: () => { throw new Error('teste não acessa banco'); }, withTransaction: () => { throw new Error('teste não acessa banco'); } };
@@ -533,6 +534,16 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     for (const plano of planos) for (const item of plano.itens) assert.doesNotMatch(item.texto, /sem cota/);
     // D-PL-4: implantação do Premium com a conexão do WhatsApp, oculta junto com o Wall-e.
     assert.ok(porId.premium.itens.some(i => i.recursos.includes('implantacao') && i.recursos.includes('walle_whatsapp')));
+    // 02/12/2026 (Felipe): Premium com 3 unidades; a 4ª em diante é a unidade extra. Só o Premium promete unidades, o número é o
+    // do código e a linha fica oculta junto com o adicional enquanto 'multiunidade' estiver oculto.
+    const unidades = incluido('premium', 'multiunidade');
+    assert.equal(unidades.length, 1, 'Premium tem a linha de unidades');
+    assert.match(unidades[0].texto, new RegExp('Até ' + LIMITE_UNIDADES.premium + ' unidades'));
+    assert.match(unidades[0].texto, new RegExp('a partir da ' + (Number(LIMITE_UNIDADES.premium) + 1) + 'ª, unidade extra'));
+    for (const id of ['essencial', 'profissional']) assert.equal(incluido(id, 'multiunidade').length, 0, id);
+    const extra = adicionais.find(a => a.recursos.includes('multiunidade'));
+    assert.equal(extra?.centavos, 14700);
+    assert.match(extra!.descricao, new RegExp('a partir da ' + (Number(LIMITE_UNIDADES.premium) + 1) + 'ª unidade'));
     // D-PL-6: linhas completas dos planos quando todos os recursos estiverem disponíveis.
     assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Equipe sem limite']);
 });

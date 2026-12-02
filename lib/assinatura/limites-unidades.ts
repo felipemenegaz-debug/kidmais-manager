@@ -8,11 +8,13 @@ import { empresaIsenta, schemaPlanosInstalado } from './ofertas.ts';
  * só a ficha da plataforma e "Meu plano", e só com UNIDADES_MULTIPLAS=true.
  */
 /**
- * Limite do plano (informativo): null = sem limite. Premium tem unidades ilimitadas (decisão de Felipe, 01/12/2026); sem limite
- * não é permissão: criar continua exigindo a liberação ativa da plataforma (pode_criar) e uso < unidades autorizadas.
+ * Limite do plano (informativo): null = sem limite (só a empresa isenta). Premium inclui 3 unidades; acima disso, cada unidade
+ * é extra (R$ 147/mês) e entra pela liberação da plataforma (decisão de Felipe, 02/12/2026, que substitui a de 01/12 com
+ * unidades ilimitadas). O limite não é permissão: criar continua exigindo a liberação ativa da plataforma (pode_criar) e
+ * uso < unidades autorizadas.
  */
 export const LIMITE_UNIDADES: Readonly<Record<'essencial' | 'profissional' | 'premium', number | null>> =
-    Object.freeze({ essencial: 1, profissional: 1, premium: null });
+    Object.freeze({ essencial: 1, profissional: 1, premium: 3 });
 /** Limite do teste vigente. Questão aberta com Felipe (01/12/2026): continua 2 até ele decidir; os testes leem esta constante. */
 export const LIMITE_UNIDADES_TESTE = 2;
 export const TABELA_UNIDADES = 'empresa_unidades_liberacao';
@@ -140,7 +142,7 @@ export async function resolverUnidades(tx: DbExecutor, empresaId: string, opcoes
         const permite = concede(c);
         // §10.14: enquanto a situação permite e há linha, o teto informativo é o maior entre o limite do plano e o autorizado,
         // MESMO revogada (revogar só desliga a criação: podeCriar decide permiteCriar, não o teto); quando a situação não
-        // permite, só o limite do plano. Sem limite (isenta ou Premium) nunca está acima.
+        // permite, só o limite do plano. Sem limite (isenta) nunca está acima.
         const teto = c.limitePlano === null ? null
             : permite && liberacao ? Math.max(c.limitePlano, liberacao.unidades) : c.limitePlano;
         return {
