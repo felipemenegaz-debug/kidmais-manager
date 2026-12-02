@@ -544,6 +544,10 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     const extra = adicionais.find(a => a.recursos.includes('multiunidade'));
     assert.equal(extra?.centavos, 14700);
     assert.match(extra!.descricao, new RegExp('a partir da ' + (Number(LIMITE_UNIDADES.premium) + 1) + 'ª unidade'));
+    // P2 do Astra (02/12): o catálogo lê o número de um módulo sem banco, o mesmo que define LIMITE_UNIDADES.
+    const fonteLimites = readFileSync(new URL('../assinatura/limites-unidades-planos.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(fonteLimites, /^import /m, 'limites-unidades-planos.ts não importa nada');
+    assert.ok(readFileSync(new URL('./catalogo.ts', import.meta.url), 'utf8').includes("from '../assinatura/limites-unidades-planos.ts'"));
     // D-PL-6: linhas completas dos planos quando todos os recursos estiverem disponíveis.
     assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Equipe sem limite']);
 });

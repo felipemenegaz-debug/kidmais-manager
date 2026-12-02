@@ -1,20 +1,15 @@
 import type { DbExecutor } from '../db/contracts';
 import { lerEstadoComercial, type EstadoComercial } from './estado.ts';
 import { empresaIsenta, schemaPlanosInstalado } from './ofertas.ts';
+import { LIMITE_UNIDADES } from './limites-unidades-planos.ts';
 
 /**
  * Unidades por empresa (U1, migration 138): só LEITURA. A liberação é gravada apenas pelo painel do desenvolvedor
  * (lib/desenvolvedor/empresas.ts). Nenhum caminho de pagamento, oferta, webhook, reconciliação ou login chama este módulo:
  * só a ficha da plataforma e "Meu plano", e só com UNIDADES_MULTIPLAS=true.
  */
-/**
- * Limite do plano (informativo): null = sem limite (só a empresa isenta). Premium inclui 3 unidades; acima disso, cada unidade
- * é extra (R$ 147/mês) e entra pela liberação da plataforma (decisão de Felipe, 02/12/2026, que substitui a de 01/12 com
- * unidades ilimitadas). O limite não é permissão: criar continua exigindo a liberação ativa da plataforma (pode_criar) e
- * uso < unidades autorizadas.
- */
-export const LIMITE_UNIDADES: Readonly<Record<'essencial' | 'profissional' | 'premium', number | null>> =
-    Object.freeze({ essencial: 1, profissional: 1, premium: 3 });
+/** Limite do plano: definido em limites-unidades-planos.ts (sem banco), que o site também lê. */
+export { LIMITE_UNIDADES };
 /** Limite do teste vigente. Questão aberta com Felipe (01/12/2026): continua 2 até ele decidir; os testes leem esta constante. */
 export const LIMITE_UNIDADES_TESTE = 2;
 export const TABELA_UNIDADES = 'empresa_unidades_liberacao';
