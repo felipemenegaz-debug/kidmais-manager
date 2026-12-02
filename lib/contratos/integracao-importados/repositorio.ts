@@ -10,12 +10,36 @@ import { exigirTravaConfiguracao } from '../../agenda/trava-configuracao.ts';
  */
 /** Exige a 061 (vínculo) E a 062 (agenda por empresa e unidade): com agenda global a integração fica indisponível. */
 export async function integracaoDisponivel(tx: DbExecutor) {
-  const r = await tx.query<{ ok: boolean }>(
+  return (await capacidadesIntegracao(tx)).disponivel;
+}
+
+/**
+ * U2r passo 5 (19.1): a MESMA ida ao catálogo de `integracaoDisponivel` traz também se a 139 está instalada, para a
+ * leitura das unidades (`unidadesComRegime`) não precisar de outra sondagem. O predicado `ok` (061/062) não muda.
+ */
+export async function capacidadesIntegracao(tx: DbExecutor): Promise<{ disponivel: boolean; regime: boolean }> {
+  const r = await tx.query<{ ok: boolean; regime?: boolean }>(
     `SELECT to_regclass('public.contrato_importacoes') IS NOT NULL AND to_regclass('public.contrato_importacao_financeiro') IS NOT NULL
         AND to_regclass('public.ia_importacoes') IS NOT NULL
-        AND to_regprocedure('public.kidmais062_ocupacoes_escopo(date,date)') IS NOT NULL AS ok`,
+        AND to_regprocedure('public.kidmais062_ocupacoes_escopo(date,date)') IS NOT NULL AS ok,
+        to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL AS regime`,
   );
-  return r.rows[0]?.ok === true;
+  return { disponivel: r.rows[0]?.ok === true, regime: r.rows[0]?.regime === true };
+}
+
+/**
+ * U2r passo 5 (19.1): nome da unidade principal, lido SÓ com a empresa no regime (o estabelecimento principal; o nome
+ * da empresa se faltar), pelo mesmo JOIN do passo 2 (empresa e `principal_id`).
+ */
+export async function nomeDaPrincipal(tx: DbExecutor, empresaId: string): Promise<string> {
+  const r = await tx.query<{ nome: string | null }>(
+    `SELECT coalesce(e.nome, emp.nome) AS nome FROM public.empresas emp
+       LEFT JOIN public.empresa_unidades_regime r ON r.empresa_id = emp.id
+       LEFT JOIN public.estabelecimentos e ON e.empresa_id = r.empresa_id AND e.id = r.principal_id
+      WHERE emp.id = $1::uuid`,
+    [empresaId],
+  );
+  return r.rows[0]?.nome ?? 'Empresa';
 }
 
 export type ImportacaoParaIntegrar = { id: string; clienteId: string; documentoId: string; status: string; snapshot: SnapshotHistorico | null; recebimentosDocumento?: unknown };

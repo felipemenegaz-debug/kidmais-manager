@@ -94,7 +94,19 @@ export const dataBr = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.
 let seq = 0;
 export const novaParcela = (p: Partial<ParcelaForm> = {}): ParcelaForm => ({ chave: `p${++seq}`, valor: '', vencimento: '', recebida: false, recebidaEm: '', forma: '', aposFestaConfirmada: false, ...p });
 
-export function formInicial(o: { sugestao: Sugestao; estabelecimentos: Array<{ id: string }>; hoje?: string; cliente?: { cadastro?: CadastroContratual } | null; documento?: { aniversariante: string | null } }): FormIntegracao {
+/**
+ * U2r passo 5 (19.3): valor LOCAL da unidade principal no formulário (não vazio, não uuid). No regime a unidade tem três
+ * estados: vazio = ainda não escolheu; PRINCIPAL = a principal (escopo nulo); uuid = a secundária. Nunca vai ao payload:
+ * `decisoesDoForm` o traduz para `estabelecimentoId: null`.
+ */
+export const PRINCIPAL = '__principal__';
+
+/** Unidades que o operador pode escolher: no regime, a principal primeiro e depois as secundárias; fora dele, a lista. */
+export function opcoesDeUnidade(o: { estabelecimentos: Array<{ id: string; nome: string }>; emRegime?: true; principalNome?: string }): Array<{ id: string; nome: string }> {
+  return o.emRegime ? [{ id: PRINCIPAL, nome: o.principalNome ?? '' }, ...o.estabelecimentos] : o.estabelecimentos;
+}
+
+export function formInicial(o: { sugestao: Sugestao; estabelecimentos: Array<{ id: string }>; emRegime?: true; hoje?: string; cliente?: { cadastro?: CadastroContratual } | null; documento?: { aniversariante: string | null } }): FormIntegracao {
   const s = o.sugestao;
   const recebidos = o.hoje && s.recebimentosDocumento ? recebimentosIntegrais(s.recebimentosDocumento, s.valorContratadoCentavos, o.hoje) : null;
   return {
@@ -103,7 +115,8 @@ export function formInicial(o: { sugestao: Sugestao; estabelecimentos: Array<{ i
     aniversarianteId: '',
     formaPagamento: '',
     situacaoContrato: '',
-    estabelecimentoId: o.estabelecimentos.length === 1 ? o.estabelecimentos[0].id : '',
+    // No regime nada é pré-selecionado (a escolha é explícita, mesmo com a principal como única opção).
+    estabelecimentoId: !o.emRegime && o.estabelecimentos.length === 1 ? o.estabelecimentos[0].id : '',
     salaoId: '',
     pacoteReferenciaId: '',
     data: s.evento.data ?? '', horarioInicio: s.evento.horarioInicio ?? '', horarioFim: s.evento.horarioFim ?? '',
@@ -137,23 +150,28 @@ export function camposCorrigidos(f: FormIntegracao, s: Sugestao): CampoDoc[] {
 
 export type EscopoSaloes = { estabelecimentoId: string | null; porSalao: boolean; saloes: Array<{ id: string; nome: string; ordem: number }> };
 
-/** Escopo (unidade ou "sem unidade") escolhido no formulário. */
-export function escopoDoForm(f: Pick<FormIntegracao, 'estabelecimentoId'>, saloes: EscopoSaloes[] | undefined) {
-  return (saloes ?? []).find((e) => e.estabelecimentoId === (f.estabelecimentoId || null)) ?? null;
+/**
+ * Escopo (unidade ou "sem unidade") escolhido no formulário. No regime: vazio não seleciona escopo nenhum e o
+ * sentinela da principal é o escopo nulo. Fora do regime o vazio continua resolvendo para o escopo nulo.
+ */
+export function escopoDoForm(f: Pick<FormIntegracao, 'estabelecimentoId'>, saloes: EscopoSaloes[] | undefined, emRegime = false) {
+  if (emRegime && !f.estabelecimentoId) return null;
+  const alvo = f.estabelecimentoId === PRINCIPAL ? null : f.estabelecimentoId || null;
+  return (saloes ?? []).find((e) => e.estabelecimentoId === alvo) ?? null;
 }
 
 /** Caso V3 na tela: a unidade usa salão e a festa ocupa a agenda (data de hoje em diante). O servidor decide de novo. */
-export function pedeSalao(f: Pick<FormIntegracao, 'estabelecimentoId' | 'data'>, saloes: EscopoSaloes[] | undefined, hoje: string) {
-  return !!escopoDoForm(f, saloes)?.porSalao && /^\d{4}-\d{2}-\d{2}$/.test(f.data) && f.data >= hoje;
+export function pedeSalao(f: Pick<FormIntegracao, 'estabelecimentoId' | 'data'>, saloes: EscopoSaloes[] | undefined, hoje: string, emRegime = false) {
+  return !!escopoDoForm(f, saloes, emRegime)?.porSalao && /^\d{4}-\d{2}-\d{2}$/.test(f.data) && f.data >= hoje;
 }
 
 /**
  * Ao mudar o formulário: outra unidade zera o salão (ele pertence a uma unidade); fora do caso V3 o salão fica vazio
  * (o servidor recusa salão onde a agenda não usa salão). Nada é escolhido automaticamente (D1).
  */
-export function ajustarSalao(anterior: FormIntegracao, novo: FormIntegracao, saloes: EscopoSaloes[] | undefined, hoje: string): FormIntegracao {
+export function ajustarSalao(anterior: FormIntegracao, novo: FormIntegracao, saloes: EscopoSaloes[] | undefined, hoje: string, emRegime = false): FormIntegracao {
   if (!novo.salaoId) return novo;
-  if (novo.estabelecimentoId !== anterior.estabelecimentoId || !pedeSalao(novo, saloes, hoje)) return { ...novo, salaoId: '' };
+  if (novo.estabelecimentoId !== anterior.estabelecimentoId || !pedeSalao(novo, saloes, hoje, emRegime)) return { ...novo, salaoId: '' };
   return novo;
 }
 
@@ -251,7 +269,8 @@ export function decisoesDoForm(f: FormIntegracao, s: Sugestao) {
     ...(f.aniversarianteId ? { aniversarianteId: f.aniversarianteId } : {}),
     formaPagamento: f.formaPagamento || null,
     situacaoContrato: f.situacaoContrato,
-    estabelecimentoId: f.estabelecimentoId || null,
+    // U2r passo 5: o sentinela da principal vira null (a principal na API é o campo presente com null).
+    estabelecimentoId: f.estabelecimentoId === PRINCIPAL ? null : f.estabelecimentoId || null,
     // Ausente (e não nulo) sem salão: o payload e o hash do caso V1 continuam os de antes.
     ...(f.salaoId ? { salaoId: f.salaoId } : {}),
     pacoteReferenciaId: f.pacoteReferenciaId || null,
