@@ -106,6 +106,9 @@ async function lerLimitado(resposta: Response, max: number): Promise<string | nu
 
 /**
  * Duração de um Ogg/Opus pelo próprio arquivo: granule da última página do fluxo (48 kHz) menos o pre-skip do OpusHead.
+ * Aceita a ausência da marca de fim se o arquivo termina no limite da última página e sem pacote pendente.
+ * Exige continuidade dos pacotes e avanço do granule nas páginas de áudio que concluem pacotes sem a marca de fim.
+ * O granule da última página precisa ser válido para medir o fluxo inteiro.
  * Recusa outros contêineres, páginas truncadas e mais de um fluxo lógico. Não valida CRC nem decodifica as amostras.
  */
 export function duracaoOggOpus(bytes: Uint8Array): number | null {
@@ -114,26 +117,83 @@ export function duracaoOggOpus(bytes: Uint8Array): number | null {
   const serial = v.getUint32(14, true);
   let preSkip = 0;
   let granule = 0n;
+  let ultimoGranuleValido = 0n;
   let fimDoFluxo = false;
+  let pacotePendente = false;
+  let antesDoAudio = true;
   for (let p = 0; p < bytes.length;) {
     if (fimDoFluxo || p + 27 > bytes.length || v.getUint32(p) !== 0x4f676753 || bytes[p + 4] !== 0 || v.getUint32(p + 14, true) !== serial) return null;
     const flags = bytes[p + 5];
     if (((flags & 2) !== 0) !== (p === 0)) return null;
-    const inicio = p + 27 + bytes[p + 26];
+    const segmentos = bytes[p + 26];
+    const continuaPacote = (flags & 1) !== 0;
+    if (continuaPacote !== (segmentos > 0 && pacotePendente)) return null;
+    const inicio = p + 27 + segmentos;
     if (inicio > bytes.length) return null;
     let fim = inicio;
-    for (let i = p + 27; i < inicio; i++) fim += bytes[i];
+    let pacotesConcluidos = 0;
+    for (let i = p + 27; i < inicio; i++) {
+      const tamanho = bytes[i];
+      // O OpusHead ocupa sozinho a primeira página.
+      if (p === 0 && i < inicio - 1 && tamanho < 255) return null;
+      if (tamanho < 255) pacotesConcluidos++;
+      fim += tamanho;
+    }
     if (fim > bytes.length) return null;
+    // O OpusTags é o primeiro pacote após o OpusHead e pode continuar em outras páginas.
+    const paginaOpusTags: boolean = p !== 0 && antesDoAudio && segmentos > 0 && (continuaPacote || (
+      bytes[p + 27] >= 8 && new TextDecoder().decode(bytes.subarray(inicio, inicio + 8)) === "OpusTags"
+    ));
+    const audioConcluido = p !== 0 && pacotesConcluidos > Number(paginaOpusTags);
+    if (p !== 0 && segmentos > 0) antesDoAudio = paginaOpusTags && pacotesConcluidos === 0;
+    if (segmentos > 0) pacotePendente = bytes[inicio - 1] === 255;
     if (p === 0) {
-      if (inicio === p + 27 || bytes[p + 27] < 19 || new TextDecoder().decode(bytes.subarray(inicio, inicio + 8)) !== "OpusHead") return null;
+      const tamanho = fim - inicio;
+      if (pacotePendente || tamanho < 19 || new TextDecoder().decode(bytes.subarray(inicio, inicio + 8)) !== "OpusHead") return null;
+      const versao = bytes[inicio + 8];
+      const canais = bytes[inicio + 9];
+      const familia = bytes[inicio + 18];
+      if (versao >= 16 || canais === 0) return null;
+
+      let tamanhoMinimo = 19;
+      if (familia === 0) {
+        if (canais > 2) return null;
+      } else {
+        if (tamanho < 21 || (familia === 1 && canais > 8)) return null;
+        if (familia === 2 || familia === 3) {
+          // Uma ordem ambissônica completa tem (ordem + 1)² canais, com par estéreo opcional.
+          if (!Number.isInteger(Math.sqrt(canais)) && !(canais >= 3 && Number.isInteger(Math.sqrt(canais - 2)))) return null;
+        }
+        const fluxos = bytes[inicio + 19];
+        const acoplados = bytes[inicio + 20];
+        const canaisCodificados = fluxos + acoplados;
+        if (fluxos === 0 || acoplados > fluxos || canaisCodificados > 255) return null;
+
+        // A família 3 usa uma matriz de coeficientes de 16 bits no lugar da tabela de canais.
+        tamanhoMinimo = 21 + (familia === 3 ? 2 * canais * canaisCodificados : canais);
+        if (tamanho < tamanhoMinimo) return null;
+        if (familia !== 3) {
+          for (let i = inicio + 21; i < inicio + tamanhoMinimo; i++) {
+            if (bytes[i] !== 255 && bytes[i] >= canaisCodificados) return null;
+          }
+        }
+      }
+      if (versao <= 1 && tamanho !== tamanhoMinimo) return null;
       preSkip = v.getUint16(inicio + 10, true);
     }
     granule = v.getBigInt64(p + 6, true);
     fimDoFluxo = (flags & 4) !== 0;
+    if (granule === -1n && pacotesConcluidos > 0) return null;
+    if (granule !== -1n) {
+      if (granule < ultimoGranuleValido) return null;
+      if (audioConcluido && !fimDoFluxo && granule === ultimoGranuleValido) return null;
+      ultimoGranuleValido = granule;
+    }
     p = fim;
   }
-  const segundos = (Number(granule) - preSkip) / 48_000;
-  return fimDoFluxo && segundos > 0 ? segundos : null;
+  const amostras = granule - BigInt(preSkip);
+  if ((!fimDoFluxo && pacotePendente) || amostras <= 0n) return null;
+  return Number(amostras) / 48_000;
 }
 
 /** Duração informada: `duration` (verbose_json) ou `usage` do tipo duração. Ausente ou inválida ⇒ null. */
