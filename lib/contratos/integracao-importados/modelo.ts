@@ -120,6 +120,11 @@ export type Referencias = {
    * a categoria da linha de preço se for PADRAO/NOBRE; null quando a linha é GERAL e não há regra (bloqueia).
    */
   categoriaHorario: 'PADRAO' | 'NOBRE' | null;
+  /**
+   * U2r passo 5: presente SÓ com a empresa no regime de unidades (139). A lista acima traz só as secundárias; a unidade
+   * nula é a principal, mostrada com este nome. Fora do regime a chave não existe e nada muda.
+   */
+  regime?: { principalNome: string };
 };
 
 export type ParcelaResumo = { numero: number; valorCentavos: number; vencimento: string; situacao: 'RECEBIDA' | 'A_RECEBER' | 'VENCIDA'; recebidaEm: string | null; forma: FormaFinanceira | null };
@@ -259,9 +264,13 @@ export function avaliarIntegracao(e: { snapshot: SnapshotHistorico; decisoes: De
   if (!dataReal(d.evento.data)) bloqueios.push('Data da festa inexistente.');
   if (minutos(d.evento.horarioFim) <= minutos(d.evento.horarioInicio)) bloqueios.push('O término deve ser depois do início, no mesmo dia.');
 
-  if (r.estabelecimentos.length > 0 && !d.estabelecimentoId) bloqueios.push('Escolha a unidade da festa.');
+  // U2r passo 5: no regime, unidade nula = a principal (sem bloqueio); fora dele, como sempre.
+  if (!r.regime && r.estabelecimentos.length > 0 && !d.estabelecimentoId) bloqueios.push('Escolha a unidade da festa.');
   const unidade = d.estabelecimentoId ? r.estabelecimentos.find((x) => x.id === d.estabelecimentoId) ?? null : null;
   if (d.estabelecimentoId && !unidade) bloqueios.push('Unidade não encontrada nesta empresa.');
+  // Nome mostrado (e amarrado ao hash) da principal: só no regime e só com a unidade nula. A decisão continua nula.
+  const principal = r.regime && !d.estabelecimentoId ? r.regime.principalNome : null;
+  const nomeUnidade = unidade?.nome ?? principal;
   if (!d.pacoteReferenciaId || !r.pacote) bloqueios.push('Escolha o pacote do sistema usado como referência operacional.');
   else if (!r.precoReferencia) bloqueios.push('O pacote de referência não tem linha de preço em nenhuma tabela desta empresa.');
   if (!r.configuracaoAgendaId) bloqueios.push('Agenda sem turno configurado.');
@@ -288,14 +297,14 @@ export function avaliarIntegracao(e: { snapshot: SnapshotHistorico; decisoes: De
         cliente: r.cliente.nome,
         pacoteDocumento: s.pacote?.nome ?? null,
         pacoteReferencia: r.pacote ? `${r.pacote.nome} (${r.pacote.codigo})` : null,
-        unidade: unidade?.nome ?? null,
+        unidade: nomeUnidade ?? null,
         valorContratadoCentavos: d.valorContratadoCentavos,
         conferencia: 'Contrato assinado em papel, conferido por operador autorizado. Sem assinatura digital.',
       },
       festa: { data: d.evento.data, horarioInicio: d.evento.horarioInicio, horarioFim: d.evento.horarioFim, convidados: d.evento.convidados, aniversariante: s.evento?.aniversariante ?? null, tema: s.evento?.tema ?? null, aniversarianteCadastro: null },
       agenda: ocupa
-        ? { ocupa: true, descricao: `Ocupa a agenda em ${dataBr(d.evento.data)}, das ${d.evento.horarioInicio} às ${d.evento.horarioFim}${unidade ? ` (${unidade.nome})` : ''}.` }
-        : { ocupa: false, descricao: `Festa realizada em ${dataBr(d.evento.data)}: vai ao Histórico, sem ocupar agenda.` },
+        ? { ocupa: true, descricao: `Ocupa a agenda em ${dataBr(d.evento.data)}, das ${d.evento.horarioInicio} às ${d.evento.horarioFim}${nomeUnidade ? ` (${nomeUnidade})` : ''}.` }
+        : { ocupa: false, descricao: `Festa realizada em ${dataBr(d.evento.data)}${principal ? ` (${principal})` : ''}: vai ao Histórico, sem ocupar agenda.` },
       financeiro,
       campos,
     },

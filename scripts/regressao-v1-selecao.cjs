@@ -371,6 +371,9 @@ const ESTADO_POSTGRES = {
   // U2r passo 4 (LOCAL 02/12/2026): pré-reserva só na principal no regime (I4) em listagem, aceite, Pix, desistência e
   // confirmação da Gestão; mesmo modelo e base dos passos 1 a 3; inércia contra as cópias fixas de 6cfcafea, sem e com a 139.
   "lib/pre-reserva/regime-unidades-u2r-p4.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 5 (LOCAL 02/12/2026): importação de contrato no regime (principal = unidade nula com o nome dela); mesmo modelo
+  // e base dos passos 1 a 4; API comum e Human Gate do rascunho; inércia contra as cópias fixas de 0bd0ed8c, sem e com a 139.
+  "lib/contratos/integracao-importados/regime-unidades-u2r-p5.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
