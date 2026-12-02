@@ -147,17 +147,19 @@ const HOSTS_VENDA = new Set([
     'kidmais-manager-staging.onrender.com',
     'kidmais-manager-production.onrender.com',
 ]);
-const CAMPOS_MANTIDOS = ['website', 'screen', 'language', 'tag'] as const;
+const IDIOMAS_VENDA = new Set(['pt', 'pt-BR']);
+const DIMENSOES_TELA = /^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$/;
 
 /** `data-before-send` do tracker: só `event` passa (page view é um `event` sem nome), refeito com url, título e referrer limpos. */
-export function antesDeEnviarVenda(tipo: unknown, carga: unknown, campanhas: readonly string[] = []): Record<string, unknown> | null {
+export function antesDeEnviarVenda(tipo: unknown, carga: unknown, config: ConfiguracaoUmami): Record<string, unknown> | null {
     if (tipo !== 'event' || !carga || typeof carga !== 'object') return null;
     const entrada = carga as Record<string, unknown>;
-    const saida: Record<string, unknown> = {};
-    for (const campo of CAMPOS_MANTIDOS) if (typeof entrada[campo] === 'string') saida[campo] = entrada[campo];
-    if (typeof saida.website !== 'string') return null;
+    if (typeof entrada.website !== 'string') return null;
+    const saida: Record<string, unknown> = { website: config.websiteId };
+    if (typeof entrada.screen === 'string' && DIMENSOES_TELA.test(entrada.screen)) saida.screen = entrada.screen;
+    if (typeof entrada.language === 'string' && IDIOMAS_VENDA.has(entrada.language)) saida.language = entrada.language;
     if (typeof entrada.hostname === 'string' && HOSTS_VENDA.has(entrada.hostname)) saida.hostname = entrada.hostname;
-    const url = urlLimpaVenda(entrada.url, campanhas);
+    const url = urlLimpaVenda(entrada.url, config.campanhas);
     if (!url) return null;
     saida.url = url;
     saida.title = url.split('?')[0];
@@ -182,10 +184,10 @@ const BARREIRAS = new WeakSet<object>();
 const janelaAtual = (): JanelaVenda | undefined => typeof window === 'undefined' ? undefined : window as unknown as JanelaVenda;
 
 /** Instala a barreira na janela, com as campanhas autorizadas. Só o componente UmamiVenda chama, e só com a configuração válida. */
-export function instalarAntesDeEnviar(campanhas: readonly string[] = [], janela: JanelaVenda | undefined = janelaAtual()): void {
+export function instalarAntesDeEnviar(config: ConfiguracaoUmami, janela: JanelaVenda | undefined = janelaAtual()): void {
     if (!janela) return;
-    const lista = [...campanhas];
-    const barreira = (tipo: unknown, carga: unknown) => antesDeEnviarVenda(tipo, carga, lista);
+    const configuracao = { ...config, campanhas: [...config.campanhas] };
+    const barreira = (tipo: unknown, carga: unknown) => antesDeEnviarVenda(tipo, carga, configuracao);
     BARREIRAS.add(barreira);
     janela[NOME_ANTES_DE_ENVIAR] = barreira;
 }

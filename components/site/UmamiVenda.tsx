@@ -7,7 +7,7 @@ import { instalarAntesDeEnviar, NOME_ANTES_DE_ENVIAR, type ConfiguracaoUmami } f
  * que injeta o rastreador: nenhuma carga sai sem passar por ela. Detalhes de privacidade em lib/analytics/umami.ts.
  */
 export default function UmamiVenda({ config }: { config: ConfiguracaoUmami }) {
-    instalarAntesDeEnviar(config.campanhas);
+    instalarAntesDeEnviar(config);
     return <Script
         id="umami-venda"
         src={config.src}
