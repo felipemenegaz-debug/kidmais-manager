@@ -374,6 +374,9 @@ const ESTADO_POSTGRES = {
   // U2r passo 5 (LOCAL 02/12/2026): importação de contrato no regime (principal = unidade nula com o nome dela); mesmo modelo
   // e base dos passos 1 a 4; API comum e Human Gate do rascunho; inércia contra as cópias fixas de 0bd0ed8c, sem e com a 139.
   "lib/contratos/integracao-importados/regime-unidades-u2r-p5.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 6 (LOCAL 02/12/2026): os dois espelhos TS da 139 (escopo.ts) contra o SQL em toda a matriz, com a
+  // empresa A no regime por fixture (guarda religada e conferida) e C fora; mesmo modelo e base dos passos 1 a 5.
+  "lib/disponibilidade/espelhos-regime-u2r-p6.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).

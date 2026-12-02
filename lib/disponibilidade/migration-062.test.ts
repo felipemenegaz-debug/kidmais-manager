@@ -76,9 +76,15 @@ test('regras substituídas: mesmas mensagens e gatilhos; muda só o alcance (mes
 test('regras puras da 062 são as mesmas do código (escopo.ts)', () => {
   assert.equal(corpo(M062, 'kidmais062_mesmo_recurso').trim(), 'SELECT (e1 IS NULL OR e2 IS NULL OR e1=e2) AND (u1 IS NULL OR u2 IS NULL OR u1=u2);');
   assert.equal(corpo(M062, 'kidmais062_bloqueio_aplica').trim(), 'SELECT be IS NULL OR e IS NULL OR (be=e AND (bu IS NULL OR u IS NULL OR bu=u));');
+  // U2r passo 6: escopo.ts espelha as duas funções como a 139 as deixou (com emRegime=false, o mesmo valor da 062); a
+  // equivalência em toda a matriz está em escopo.test.ts (tabela e cópia fixa de ba2360e6) e, contra o SQL, na suíte PG p6.
+  const m139 = ler('database/migrations/20261130_139_unidades_regime.sql');
+  assert.match(m139, /WHEN e1 IS NOT NULL AND e1 IS NOT DISTINCT FROM e2 THEN NOT public\.kidmais139_em_regime\(e1\)/);
+  assert.match(m139, /\(u IS NULL AND NOT public\.kidmais139_em_regime\(e\)\)/);
   const ts = ler('lib/disponibilidade/escopo.ts');
-  assert.match(ts, /\(a\.empresaId === null \|\| b\.empresaId === null \|\| a\.empresaId === b\.empresaId\)\s+&& \(a\.estabelecimentoId === null \|\| b\.estabelecimentoId === null \|\| a\.estabelecimentoId === b\.estabelecimentoId\)/);
+  assert.match(ts, /if \(a\.empresaId !== null && a\.empresaId === b\.empresaId\) return !emRegime;/);
   assert.match(ts, /bloqueio\.empresaId === null \|\| alvo\.empresaId === null\s+\|\| \(bloqueio\.empresaId === alvo\.empresaId/);
+  assert.match(ts, /\(alvo\.estabelecimentoId === null && !emRegime\)/);
 });
 
 test('locks: o namespace global por data é mantido (mais grosso que o recurso, seguro com código antigo e novo)', () => {
