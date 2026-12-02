@@ -7,7 +7,7 @@ import { conectarDescartavel, encerrarDescartavel, semTransacaoExplicita } from 
 import { cenario, representante } from "../../scripts/integracao-importados-test-support.ts";
 
 /**
- * U2b para N unidades (140, LOCAL 01/12/2026; Premium com unidades ilimitadas): composição das unidades da empresa no regime.
+ * U2b para N unidades (140, LOCAL 01/12/2026; Premium com 3 unidades desde 02/12/2026; a regra vale para qualquer N): composição das unidades da empresa no regime.
  * Modelo descartável 131; a própria suíte instala a 133, a 138 e a 139 (pré-requisitos) e a 140 (pré, migration, pós) dentro
  * de uma transação desfeita no fim. Um gatilho só, C2', na habilitação: empresa no regime habilita qualquer estabelecimento
  * próprio, menos principal_id (a principal é a unidade nula). Estabelecimentos não ganha gatilho (C1 saiu).
