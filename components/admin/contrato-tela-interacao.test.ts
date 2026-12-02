@@ -424,3 +424,407 @@ test('assinatura: nova tentativa no mesmo documento repete a chave; outra versã
   assert.equal(enviados[2].documentoId, DOC4);
   assert.notEqual(enviados[2].chaveIdempotencia, enviados[0].chaveIdempotencia, 'outra versão recebe chave nova');
 }));
+
+// F1a: contratação sem versão para assinar (V1 substituída e V2 descartada antes da primeira formalização).
+const B1 = '00000000-0000-4000-8000-0000000000b1', B2 = '00000000-0000-4000-8000-0000000000b2';
+const semVersao = () => ({
+  ...dados(), contrato: { id: ID, status: 'AGUARDANDO_ASSINATURA' }, fluxo: { versao_vigente_id: null, versao_em_preparacao_id: null }, revisoesOperacionais: [],
+  versoes: [
+    { id: B2, numero_versao: 2, estado_edicao: 'CANCELADA', status: 'CANCELADA', revisao: 1, origem_versao_id: B1, documento_revisado_id: null, criado_em: '2026-11-10T10:00:00Z', snapshot: snapshot('Premium', 80), motivo_nova_versao: 'Ajuste' },
+    { id: B1, numero_versao: 1, estado_edicao: 'CONCLUIDA', status: 'SUBSTITUIDA', revisao: 1, origem_versao_id: null, documento_revisado_id: null, criado_em: '2026-11-04T10:00:00Z', snapshot: snapshot('Standard', 50) },
+  ],
+});
+function dialogoGravado(respostas: string[]) {
+  const visto = { confirmacoes: [] as string[], avisos: [] as string[] };
+  return { visto, dialogo: {
+    confirmar: async (_t: string, m: string, acao?: () => Promise<void>) => { visto.confirmacoes.push(m); await acao?.(); return true; },
+    perguntar: async () => respostas.shift() ?? null,
+    avisar: async (m: string) => { visto.avisos.push(m); },
+  } };
+}
+const clicarAsync = async (arvore: unknown, rotulo: string) => (achar(arvore, 'button', rotulo).props.onClick as (e: unknown) => Promise<void>)({ currentTarget: null });
+
+test('F1a: sem versão para assinar — selo, data proposta e "Criar nova versão" pelo contrato com motivo, estado visto e a mesma chave na nova tentativa', () => comJanela(async () => {
+  const pedidos: { url: string; corpo: Record<string, unknown> }[] = []; let falhar = true;
+  const d = dialogoGravado(['Cliente voltou', 'Cliente voltou']);
+  const m = montar({ q: `contratoId=${ID}` }, async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: semVersao() });
+    pedidos.push({ url: u, corpo: JSON.parse(String(init.body)) });
+    if (falhar) { falhar = false; return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); }
+    return Response.json({ ok: true, data: { versaoId: 'nova', destinoDisponivel: false } });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  const r = await m.ciclo();
+  assert.ok(elementos(r).some(e => e.type === 'span' && texto(e) === 'Sem versão para assinar'), 'selo no topo');
+  const faixa = achar(r, 'section', 'Sem versão para assinar');
+  assert.match(texto(faixa), /Data proposta — a festa só entra na agenda depois das duas assinaturas./); assert.match(texto(faixa), /Próximo passo: Criar nova versão com estes dados/);
+  assert.doesNotMatch(texto(r), /Conferir|sem versão ativa ou assinada/);
+  assert.equal(achar(faixa, 'button', 'Criar nova versão com estes dados').props.className, 'primario');
+  await clicarAsync(await m.ciclo(), 'Criar nova versão com estes dados');
+  await clicarAsync(await m.ciclo(), 'Criar nova versão com estes dados');
+  assert.equal(pedidos.length, 2);
+  for (const p of pedidos) {
+    assert.equal(p.url, `/api/admin/contratos/${ID}/acoes`);
+    assert.deepEqual({ ...p.corpo, chaveCriacao: typeof p.corpo.chaveCriacao }, { acao: 'retomar_contratacao', motivo: 'Cliente voltou', chaveCriacao: 'string', esperado: { ultimaVersaoId: B2, semVersaoUtilizavel: true } });
+  }
+  assert.equal(pedidos[1].corpo.chaveCriacao, pedidos[0].corpo.chaveCriacao, 'nova tentativa repete a chave');
+  assert.deepEqual(d.visto.confirmacoes, [contratoTela.CONFIRMAR_RETOMADA, contratoTela.CONFIRMAR_RETOMADA]);
+  assert.deepEqual(d.visto.avisos, [contratoTela.AVISO_DESTINO_INDISPONIVEL], 'aviso só quando o destino não está disponível');
+}));
+
+test('F1a: destino disponível não mostra aviso; "Cancelar contratação" sem versão alvo vai pelo contrato com o estado visto', () => comJanela(async () => {
+  const pedidos: { url: string; corpo: Record<string, unknown> }[] = [], navegacoes: string[] = [];
+  const d = dialogoGravado(['Cliente voltou', '1', 'Desistiu da data']);
+  const m = montar({ q: `contratoId=${ID}` }, async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: semVersao() });
+    pedidos.push({ url: u, corpo: JSON.parse(String(init.body)) });
+    return Response.json({ ok: true, data: { versaoId: 'nova', destinoDisponivel: true } });
+  }, navegacoes, { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), 'Criar nova versão com estes dados');
+  assert.deepEqual(d.visto.avisos, []);
+  clicar(await m.ciclo(), 'Mais');
+  await clicarAsync(await m.ciclo(), 'Cancelar contratação');
+  assert.equal(pedidos.length, 2);
+  assert.equal(pedidos[1].url, `/api/admin/contratos/${ID}/acoes`);
+  assert.equal(pedidos[1].corpo.acao, 'cancelar_contratacao');
+  assert.deepEqual(pedidos[1].corpo.esperado, { ultimaVersaoId: B2, semVersaoUtilizavel: true });
+  assert.equal((pedidos[1].corpo.perda as { observacao: string }).observacao, 'Desistiu da data');
+  assert.match(d.visto.confirmacoes.at(-1)!, /Cancelar a contratação de Cliente de teste\?/);
+  assert.equal(navegacoes.length, 1, 'volta à lista depois de cancelar');
+}));
+
+test('F1a: descartar a V2+ envia a edição e o ponteiro vistos; a V1 nativa não oferece descarte', () => comJanela(async () => {
+  const A3 = '00000000-0000-4000-8000-0000000000a3';
+  const pedidos: { url: string; corpo: Record<string, unknown> }[] = [];
+  const d = dialogoGravado(['Mudou de ideia']);
+  const m = montar({ q: `contratoId=${ID}` }, async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: dados() });
+    pedidos.push({ url: u, corpo: JSON.parse(String(init.body)) }); return Response.json({ ok: true, data: {} });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), 'Descartar alteração'); await m.ciclo();
+  assert.equal(pedidos[0].url, `/api/admin/contratos/versoes/${A3}`);
+  assert.deepEqual(pedidos[0].corpo, { acao: 'cancelar_revisao', revisao: 1, motivo: 'Mudou de ideia', esperadoEdicao: { versaoId: A3, revisao: 1, estado: 'EM_ELABORACAO', versaoEmPreparacaoId: A3 } });
+  // V1 nativa em preparação (sem origem, sem revisão operacional): só editar ou cancelar a contratação.
+  const nativa = { ...dados(), contrato: { id: ID, status: 'AGUARDANDO_ASSINATURA' }, fluxo: { versao_vigente_id: null, versao_em_preparacao_id: B1 }, revisoesOperacionais: [],
+    versoes: [{ id: B1, numero_versao: 1, estado_edicao: 'EM_ELABORACAO', status: 'ATIVA', revisao: 1, origem_versao_id: null, documento_revisado_id: null, criado_em: '2026-11-04T10:00:00Z', snapshot: snapshot('Standard', 50) }] };
+  const r = await montar({ q: `contratoId=${ID}` }, async () => Response.json({ ok: true, data: nativa })).ciclo();
+  assert.equal(elementos(r).some(e => e.type === 'button' && /Cancelar revisão|Descartar alteração/.test(texto(e))), false);
+  assert.ok(elementos(r).some(e => e.type === 'button' && texto(e) === 'Editar dados desta revisão'));
+}));
+
+test('P2-b: contrato antigo sem fluxo no mesmo estado — sem "Criar nova versão" nem "Cancelar contratação"; orientação própria de conferir', () => comJanela(async () => {
+  const legado = { ...semVersao(), fluxo: null };
+  const m = montar({ q: `contratoId=${ID}` }, async () => Response.json({ ok: true, data: legado }));
+  const r = await m.ciclo();
+  assert.equal(elementos(r).some(e => e.type === 'button' && /Criar nova versão com estes dados/.test(texto(e))), false);
+  assert.ok(texto(r).includes(versaoReferencia.ORIENTACAO_SEM_FLUXO));
+  assert.equal(elementos(r).some(e => e.type === 'span' && texto(e) === 'Sem versão para assinar'), false);
+  if (elementos(r).some(e => e.type === 'button' && texto(e) === 'Mais')) clicar(r, 'Mais');
+  assert.equal(elementos(await m.ciclo()).some(e => e.type === 'button' && texto(e) === 'Cancelar contratação'), false, 'sem alvo nem fluxo: nada a cancelar por aqui');
+}));
+
+test('P3: recusa com código de estado mudado recarrega a tela; outro erro não recarrega', () => comJanela(async () => {
+  for (const [codigo, recarrega] of [['CONTRATACAO_MUDOU', true], ['MUDOU_DESDE_A_TELA', true], ['BASE_DO_FECHAMENTO_MUDOU', true], ['CONTRATACAO_SEM_FLUXO', true], ['DADOS_CONTRATUAIS_INCONSISTENTES', false]] as const) {
+    let leituras = 0;
+    const d = dialogoGravado(['Cliente voltou']);
+    const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') { leituras++; return Response.json({ ok: true, data: semVersao() }); }
+      return Response.json({ ok: false, erro: 'Recusa simulada.', codigo }, { status: 409 });
+    }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+    await clicarAsync(await m.ciclo(), 'Criar nova versão com estes dados');
+    const antes = leituras; await m.ciclo();
+    assert.equal(leituras > 1, recarrega, `${codigo}: ${antes} leituras`);
+  }
+}));
+
+// Rodada r4 (Astra r3): sem conferência da base; o servidor recusa a retomada com a base mudada.
+const botoes = (r: unknown) => elementos(r).filter(e => e.type === 'button').map(texto);
+const alerta = (r: unknown) => elementos(r).filter(e => e.type === 'p' && (e.props as Record<string, unknown>).role === 'alert').map(texto).join(' ');
+const MSG_BASE = 'O fechamento mudou depois que a versão foi descartada. Não dá para retomar com os dados antigos. Cancele esta contratação e faça um novo fechamento para este cliente.';
+const doOutro = () => ({ ...dados(), contrato: { id: OUTRO, status: 'ASSINADO' } });
+const esperarTiques = async (n = 8) => { for (let i = 0; i < n; i++) await tique(); };
+
+test('r4: retomar com a base mudada (409 BASE_DO_FECHAMENTO_MUDOU) recarrega a tela, mostra a orientação e o cancelamento continua no Mais', () => comJanela(async () => {
+  let leituras = 0;
+  const d = dialogoGravado(['Cliente voltou']);
+  const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') { leituras++; return Response.json({ ok: true, data: semVersao() }); }
+    return Response.json({ ok: false, erro: MSG_BASE, codigo: 'BASE_DO_FECHAMENTO_MUDOU' }, { status: 409 });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+  const r = await m.ciclo();
+  assert.equal(leituras, 2, 'relida depois da recusa');
+  assert.equal(alerta(r), MSG_BASE, 'a recarga não apaga a orientação');
+  assert.deepEqual(d.visto.avisos, []);
+  clicar(r, 'Mais');
+  assert.ok(botoes(await m.ciclo()).includes('Cancelar contratação'));
+}));
+
+test('P3-D r3: o título diz o estado real da última versão e, com retomada, de qual versão a nova é copiada', () => comJanela(async () => {
+  const titulo = async (painel: unknown) => {
+    const r = await montar({ q: `contratoId=${ID}` }, async () => Response.json({ ok: true, data: painel })).ciclo();
+    return texto(elementos(achar(r, 'section', 'Sem versão para assinar')).find(e => e.type === 'h2')!);
+  };
+  assert.equal(await titulo(semVersao()), 'Sem versão para assinar · V2 descartada · a nova versão copia a V2');
+  const substituidas = { ...semVersao(), versoes: semVersao().versoes.map(v => ({ ...v, status: 'SUBSTITUIDA', estado_edicao: 'CONCLUIDA' })) };
+  assert.equal(await titulo(substituidas), 'Sem versão para assinar · V2 substituída');
+  // V2 substituída por cima de uma V1 descartada: o estado é o da V2 e a origem é a V1.
+  const mista = { ...semVersao(), versoes: [{ ...semVersao().versoes[0], status: 'SUBSTITUIDA', estado_edicao: 'CONCLUIDA' }, { ...semVersao().versoes[1], status: 'CANCELADA', estado_edicao: 'CANCELADA' }] };
+  assert.equal(await titulo(mista), 'Sem versão para assinar · V2 substituída · a nova versão copia a V1');
+}));
+
+/** Painel com recarga de A presa depois do POST; B responde na hora. */
+function comRecargaPresa(inicial: string, painelA: () => unknown, respostaPost: unknown) {
+  const url = { q: inicial }, navegacoes: string[] = [], posts: Record<string, unknown>[] = [];
+  let soltar!: () => void; const presa = new Promise<void>(r => { soltar = r; });
+  const fetchFalso = async (u: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json(respostaPost); }
+    if (u.includes(OUTRO)) return Response.json({ ok: true, data: doOutro() });
+    if (posts.length) await presa;
+    return Response.json({ ok: true, data: painelA() });
+  };
+  return { url, navegacoes, posts, soltar: () => soltar(), fetchFalso };
+}
+
+test('P2-B r3: troca de contrato durante a recarga depois da retomada — sem tirar o versaoId da URL e sem aviso na tela do outro', () => comJanela(async () => {
+  const c = comRecargaPresa(`contratoId=${ID}&versaoId=${B2}`, semVersao, { ok: true, data: { versaoId: 'nova', destinoDisponivel: false } });
+  const d = dialogoGravado(['Cliente voltou']);
+  const m = montar(c.url, c.fetchFalso, c.navegacoes, { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  const operacao = clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+  await esperarTiques();
+  assert.equal(c.posts.length, 1);
+  c.url.q = `contratoId=${OUTRO}`; await m.ciclo();
+  c.soltar(); await operacao; const r = await m.ciclo();
+  assert.deepEqual(c.navegacoes.filter(n => n.startsWith('replace')), [], 'nenhuma navegação a partir da resposta de A');
+  assert.deepEqual(d.visto.avisos, [], 'nenhum aviso de A na tela de B');
+  assert.match(texto(r), /Aniversário de Helena/); assert.equal(alerta(r), '');
+}));
+
+test('P2-B r3: troca de contrato durante a recarga depois de cancelar a contratação — B continua na tela, sem voltar à lista', () => comJanela(async () => {
+  const c = comRecargaPresa(`contratoId=${ID}`, semVersao, { ok: true, data: {} });
+  const d = dialogoGravado(['1', 'Desistiu da data']);
+  const m = montar(c.url, c.fetchFalso, c.navegacoes, { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  clicar(await m.ciclo(), 'Mais');
+  const operacao = clicarAsync(await m.ciclo(), 'Cancelar contratação');
+  await esperarTiques();
+  assert.equal(c.posts.length, 1); assert.equal(c.posts[0].acao, 'cancelar_contratacao');
+  c.url.q = `contratoId=${OUTRO}`; await m.ciclo();
+  c.soltar(); await operacao; const r = await m.ciclo();
+  assert.deepEqual(c.navegacoes.filter(n => n.startsWith('replace')), [], 'não volta à lista');
+  assert.match(texto(r), /Aniversário de Helena/, 'o detalhe de B não é apagado');
+  assert.ok(achar(r, 'button', '← Contratos'));
+}));
+
+test('P2-B r3: plano financeiro criado — troca de contrato durante a recarga não leva B para Pagamentos', () => comJanela(async () => {
+  function PlanoFalso() { return null; }
+  const c = comRecargaPresa(`contratoId=${ID}`, dados, { ok: true, data: {} });
+  const m = montar(c.url, c.fetchFalso, c.navegacoes, { './CriarPlanoFinanceiro': { default: PlanoFalso } });
+  const r = await m.ciclo();
+  const onCreated = elementos(r).find(e => e.type === PlanoFalso)!.props.onCreated as () => Promise<void>;
+  c.posts.push({ acao: 'plano' }); // a próxima leitura de A fica presa (o plano foi criado pelo filho)
+  const pendente = onCreated();
+  await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; await m.ciclo();
+  c.soltar(); await pendente; await m.ciclo();
+  const janela = (globalThis as unknown as { window: { location: { hash: string } } }).window;
+  assert.equal(janela.location.hash, '', 'B não muda de aba');
+  // Controle: sem troca, a mesma chamada abre Pagamentos.
+  const c2 = comRecargaPresa(`contratoId=${ID}`, dados, { ok: true, data: {} });
+  const m2 = montar(c2.url, c2.fetchFalso, c2.navegacoes, { './CriarPlanoFinanceiro': { default: PlanoFalso } });
+  const r2 = await m2.ciclo();
+  await (elementos(r2).find(e => e.type === PlanoFalso)!.props.onCreated as () => Promise<void>)();
+  assert.equal(janela.location.hash, 'financeiro');
+}));
+
+test('P2-C r3: troca de contrato durante a reautenticação — sem POST da assinatura de A, a senha digitada em B fica, e B não fica ocupado', () => comJanela(async () => {
+  const DOC3 = '00000000-0000-4000-8000-0000000000d3';
+  const comDoc = (id: string) => { const p = { ...dados(), contrato: { id, status: 'ASSINADO' } }; p.versoes[0] = { ...p.versoes[0], documento_revisado_id: DOC3 as never }; return p; };
+  const url = { q: `contratoId=${ID}` }, posts: Record<string, unknown>[] = [];
+  let soltar!: () => void; const presa = new Promise<void>(r => { soltar = r; });
+  const senhas: string[] = [];
+  const dialogoFalso = { confirmar: async (_t: string, _m: string, acao?: () => Promise<void>) => { await acao?.(); return true; }, perguntar: async () => '', avisar: async () => undefined };
+  const m = montar(url, async (u: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ ok: true, data: {} }); }
+    return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) });
+  }, [], {
+    '@/components/JanelaConfirmacao': { dialogo: dialogoFalso },
+    '@/lib/http/admin-fetch': { adminFetch: async (u: string, init?: RequestInit) => { if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ ok: true, data: {} }); } return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) }); },
+      reautenticarSessao: async (s: string) => { senhas.push(s); await presa; return { ok: true }; } },
+  });
+  const digitar = (r: unknown, valor: string) => (elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.onChange as (e: unknown) => void)({ target: { value: valor } });
+  digitar(await m.ciclo(), 'senha-de-A');
+  const operacao = clicarAsync(await m.ciclo(), 'Aprovar e assinar pelo buffet');
+  await esperarTiques();
+  assert.deepEqual(senhas, ['senha-de-A']);
+  url.q = `contratoId=${OUTRO}`; let r = await m.ciclo();
+  assert.equal(elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.value, '', 'a senha de A não segue para B');
+  digitar(r, 'senha-de-B'); r = await m.ciclo();
+  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, false, 'a reautenticação de A não ocupa B');
+  soltar(); await operacao; r = await m.ciclo();
+  assert.deepEqual(posts, [], 'a assinatura de A não é enviada');
+  assert.equal(elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.value, 'senha-de-B', 'a senha de B não é apagada');
+  assert.equal(alerta(r), '');
+}));
+
+/** Assinatura de A com a reautenticação presa; GET responde na hora para A e para o OUTRO. */
+function comReautenticacaoPresa() {
+  const DOC3 = '00000000-0000-4000-8000-0000000000d3';
+  const comDoc = (id: string) => { const p = { ...dados(), contrato: { id, status: 'ASSINADO' } }; p.versoes[0] = { ...p.versoes[0], documento_revisado_id: DOC3 as never }; return p; };
+  const url = { q: `contratoId=${ID}` }, posts: Record<string, unknown>[] = [], senhas: string[] = [];
+  let soltar!: () => void; const presa = new Promise<void>(r => { soltar = r; });
+  const dialogoFalso = { confirmar: async (_t: string, _m: string, acao?: () => Promise<void>) => { await acao?.(); return true; }, perguntar: async () => '', avisar: async () => undefined };
+  const adminFetch = async (u: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ ok: true, data: {} }); }
+    return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) });
+  };
+  const m = montar(url, adminFetch, [], {
+    '@/components/JanelaConfirmacao': { dialogo: dialogoFalso },
+    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (s: string) => { senhas.push(s); await presa; return { ok: true }; } },
+  });
+  const senha = (r: unknown) => elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props;
+  const digitar = (r: unknown, valor: string) => (senha(r).onChange as (e: unknown) => void)({ target: { value: valor } });
+  return { m, url, posts, senhas, soltar: () => soltar(), senha, digitar };
+}
+
+test('P2 r4: A → B → A durante a reautenticação — zero POSTs de assinatura, a senha da volta fica e A só é liberado pela operação pendente', () => comJanela(async () => {
+  const c = comReautenticacaoPresa();
+  c.digitar(await c.m.ciclo(), 'senha-de-A');
+  const operacao = clicarAsync(await c.m.ciclo(), 'Aprovar e assinar pelo buffet');
+  await esperarTiques();
+  assert.deepEqual(c.senhas, ['senha-de-A']);
+  c.url.q = `contratoId=${OUTRO}`; await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; let r = await c.m.ciclo();
+  assert.equal(c.senha(r).value, '', 'a volta a A começa sem senha');
+  c.digitar(r, 'senha-da-volta'); r = await c.m.ciclo();
+  // Escolha documentada: a ocupação é do contrato. A operação da primeira visita ainda segura A até terminar.
+  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, true, 'A segue ocupado enquanto a operação anterior não termina');
+  c.soltar(); await operacao; r = await c.m.ciclo();
+  assert.deepEqual(c.posts, [], 'a assinatura da primeira visita não é enviada');
+  assert.equal(c.senha(r).value, 'senha-da-volta', 'a senha da visita atual não é apagada');
+  assert.equal(alerta(r), '');
+  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, false, 'terminada a operação anterior, A fica livre');
+}));
+
+test('P2 r4: sair da tela durante a reautenticação — zero POSTs de assinatura', () => comJanela(async () => {
+  const c = comReautenticacaoPresa();
+  c.digitar(await c.m.ciclo(), 'senha-de-A');
+  const operacao = clicarAsync(await c.m.ciclo(), 'Aprovar e assinar pelo buffet');
+  await esperarTiques();
+  assert.deepEqual(c.senhas, ['senha-de-A']);
+  c.m.tela.desmontar();
+  c.soltar(); await operacao; await esperarTiques();
+  assert.deepEqual(c.posts, [], 'a tela desmontada não envia a assinatura');
+}));
+
+test('P3 r4: depois do 409 da base, a faixa indica "Mais → Cancelar contratação" sem o botão que falhou; outra visita volta a oferecer', () => comJanela(async () => {
+  const url = { q: `contratoId=${ID}` }, posts: unknown[] = [];
+  const d = dialogoGravado(['Cliente voltou']);
+  const m = montar(url, async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: u.includes(OUTRO) ? doOutro() : semVersao() });
+    posts.push(init.body);
+    return Response.json({ ok: false, erro: MSG_BASE, codigo: 'BASE_DO_FECHAMENTO_MUDOU' }, { status: 409 });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  const antes = achar(await m.ciclo(), 'section', 'Sem versão para assinar');
+  assert.match(texto(antes), new RegExp(`Próximo passo: ${versaoReferencia.PASSO_RETOMAR}`));
+  await clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+  let r = await m.ciclo();
+  const faixa = achar(r, 'section', 'Sem versão para assinar');
+  assert.ok(texto(faixa).includes(`Próximo passo: ${contratoTela.PASSO_BASE_MUDOU}`));
+  assert.doesNotMatch(texto(faixa), new RegExp(`Próximo passo: ${versaoReferencia.PASSO_RETOMAR}`));
+  assert.equal(botoes(r).includes(versaoReferencia.PASSO_RETOMAR), false, 'o botão que falhou sai');
+  assert.equal(texto(achar(faixa, 'p', contratoTela.ORIENTACAO_BASE_MUDOU)), contratoTela.ORIENTACAO_BASE_MUDOU);
+  assert.match(contratoTela.ORIENTACAO_BASE_MUDOU, /Mais → Cancelar contratação.*novo fechamento/);
+  assert.equal(alerta(r), MSG_BASE);
+  clicar(r, 'Mais');
+  assert.ok(botoes(await m.ciclo()).includes('Cancelar contratação'));
+  // Troca de contrato zera o resultado da visita (a próxima visita só descobre a mudança no clique, como antes).
+  url.q = `contratoId=${OUTRO}`; await m.ciclo();
+  url.q = `contratoId=${ID}`; r = await m.ciclo();
+  assert.ok(botoes(r).includes(versaoReferencia.PASSO_RETOMAR), 'nova visita volta a oferecer a retomada');
+  assert.equal(posts.length, 1);
+}));
+
+test('P3 r4: 409 com recarga falhando mantém a mensagem e o código do servidor e avisa a falha da atualização à parte', () => comJanela(async () => {
+  for (const codigo of contratoTela.CODIGOS_ATUALIZAR_TELA as readonly string[]) {
+    let postou = false;
+    const d = dialogoGravado(['Cliente voltou']);
+    const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') {
+        if (postou) return Response.json({ ok: false, erro: 'Falha simulada da leitura.' }, { status: 500 });
+        return Response.json({ ok: true, data: semVersao() });
+      }
+      postou = true;
+      return Response.json({ ok: false, erro: 'Mensagem do servidor.', codigo }, { status: 409 });
+    }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+    await clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+    const r = await m.ciclo();
+    assert.equal(alerta(r), `Mensagem do servidor. ${contratoTela.FALHA_ATUALIZAR_TELA}`, codigo);
+    // O código chega ao handler: com a base mudada, a faixa passa a indicar o cancelamento mesmo sem a recarga.
+    assert.equal(texto(r).includes(`Próximo passo: ${contratoTela.PASSO_BASE_MUDOU}`), codigo === 'BASE_DO_FECHAMENTO_MUDOU', codigo);
+  }
+}));
+
+test('P2 r2: resposta atrasada depois de trocar de contrato não recarrega nem mostra erro na tela do outro', () => comJanela(async () => {
+  for (const falha of ['recusa', 'rede'] as const) {
+    const url = { q: `contratoId=${ID}` }; const leituras = { [ID]: 0, [OUTRO]: 0 } as Record<string, number>;
+    let soltar!: () => void; const pendente = new Promise<void>(r => { soltar = r; });
+    const d = dialogoGravado(['Mudou de ideia']);
+    const m = montar(url, async (u: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') {
+        const id = u.includes(OUTRO) ? OUTRO : ID; leituras[id]++;
+        return Response.json({ ok: true, data: { ...dados(), contrato: { id, status: 'ASSINADO' } } });
+      }
+      await pendente;
+      if (falha === 'rede') throw new Error('Falha de rede atrasada.');
+      return Response.json({ ok: false, erro: 'Recusa atrasada.', codigo: 'MUDOU_DESDE_A_TELA' }, { status: 409 });
+    }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+    const operacao = clicarAsync(await m.ciclo(), 'Descartar alteração');
+    await tique();
+    url.q = `contratoId=${OUTRO}`; await m.ciclo();
+    assert.equal(leituras[OUTRO], 1);
+    const antes = leituras[ID];
+    soltar(); await operacao; const r = await m.ciclo();
+    assert.equal(leituras[ID], antes, `${falha}: sem recarga do contrato anterior`);
+    assert.doesNotMatch(alerta(r), /atrasada/, `${falha}: sem mensagem na tela do outro contrato`);
+  }
+}));
+
+test('P2 r2: sem versão descartada para copiar — sem "Criar nova versão", orientação própria e cancelar pelo Mais', () => comJanela(async () => {
+  const semOrigem = { ...semVersao(), versoes: semVersao().versoes.map(v => ({ ...v, status: 'SUBSTITUIDA', estado_edicao: 'CONCLUIDA' })) };
+  assert.equal(versaoReferencia.origemDaRetomada(semOrigem.versoes), null);
+  const m = montar({ q: `contratoId=${ID}` }, async () => Response.json({ ok: true, data: semOrigem }));
+  const r = await m.ciclo();
+  assert.equal(botoes(r).includes(versaoReferencia.PASSO_RETOMAR), false);
+  assert.equal(texto(achar(r, 'p', versaoReferencia.ORIENTACAO_SEM_ORIGEM)), versaoReferencia.ORIENTACAO_SEM_ORIGEM);
+  assert.ok(texto(r).includes(`Próximo passo: ${contratoTela.PASSO_SEM_ORIGEM}`));
+  clicar(r, 'Mais');
+  assert.ok(botoes(await m.ciclo()).includes('Cancelar contratação'));
+}));
+
+test('P3 r2: cancelada em outra aba — 409 CONTRATACAO_MUDOU com mensagem própria, a tela recarrega e fica sem ações', () => comJanela(async () => {
+  let cancelado = false;
+  const d = dialogoGravado(['Cliente voltou']);
+  const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: cancelado ? { ...semVersao(), contrato: { id: ID, status: 'CANCELADO' } } : semVersao() });
+    cancelado = true;
+    return Response.json({ ok: false, erro: 'Esta contratação foi cancelada em outra tela.', codigo: 'CONTRATACAO_MUDOU' }, { status: 409 });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+  const r = await m.ciclo();
+  assert.match(alerta(r), /cancelada em outra tela/);
+  assert.equal(botoes(r).includes(versaoReferencia.PASSO_RETOMAR), false);
+  clicar(r, 'Mais');
+  const menu = await m.ciclo();
+  assert.equal(botoes(menu).includes('Cancelar contratação'), false);
+  assert.match(texto(menu), /Contratação cancelada\./);
+}));
+
+test('P3 r2: retomar pelo link da fila (?versaoId= da descartada) tira o versaoId da URL', () => comJanela(async () => {
+  const navegacoes: string[] = [];
+  const d = dialogoGravado(['Cliente voltou']);
+  const m = montar({ q: `contratoId=${ID}&versaoId=${B2}` }, async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: semVersao() });
+    return Response.json({ ok: true, data: { versaoId: 'nova', destinoDisponivel: true } });
+  }, navegacoes, { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), versaoReferencia.PASSO_RETOMAR);
+  assert.deepEqual(navegacoes.filter(n => n.startsWith('replace')), [`replace /admin/contratos?contratoId=${ID}`]);
+}));
