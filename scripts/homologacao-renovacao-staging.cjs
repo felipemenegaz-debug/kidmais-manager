@@ -28,10 +28,11 @@ const DIA_MS = 86400000;
 const MODO_EMAIL = 'SINK';
 const DESTINO_AUTORIZADO = 'felipemenegaz@gmail.com';
 const REMETENTE_TESTE = 'Kidmais Manager — Teste <onboarding@resend.dev>';
-/** Centavos fixados aqui (independentes do código): regular e com 40% Fundador. Anual = 10 × mensal. */
+/** Centavos fixados aqui (independentes do código): regular, com 40% Fundador e, do 13º mês em diante, com 20% (continuidade,
+ * decisão de Felipe em 01/12/2026: o Fundador não volta ao cheio sem interrupção). Anual = 10 × mensal. */
 const PRECOS = Object.freeze({
-    'essencial/MENSAL': {regular:19700, fundador:11820}, 'essencial/ANUAL': {regular:197000, fundador:118200},
-    'profissional/MENSAL': {regular:39700, fundador:23820},
+    'essencial/MENSAL': {regular:19700, fundador:11820, continuidade:15760}, 'essencial/ANUAL': {regular:197000, fundador:118200, continuidade:157600},
+    'profissional/MENSAL': {regular:39700, fundador:23820, continuidade:31760},
 });
 const emailDe = (chave, usuario, modo = MODO_EMAIL) => modo === 'RESEND' && chave === 'RM' ? DESTINO_AUTORIZADO : `hml-renovacao-${usuario.slice(0, 8)}@example.invalid`;
 const emailEncerrado = usuario => `hml-renovacao-${usuario.slice(0, 8)}-encerrado@example.invalid`;
@@ -238,13 +239,13 @@ function conferirTela(chave, dto, esperado, f, tempo) {
 function divergenciasPrecoRegular(sub, cobrancas, f, tempo, primeiroPagamentoId) {
     const d = [];
     if (!sub || sub.deleted || sub.status !== 'ACTIVE') d.push('assinatura.ativa');
-    if (sub?.valorCentavos !== f.regular) d.push('assinatura.valorRegular');
+    if (sub?.valorCentavos !== f.continuidade) d.push('assinatura.valorRegular');
     if (!(typeof sub?.nextDueDate === 'string' && sub.nextDueDate >= tempo.primeira)) d.push('assinatura.proximoVencimento');
     const primeira = cobrancas.find(c => c.id === primeiroPagamentoId);
     if (!primeira || primeira.deleted || !['RECEIVED','CONFIRMED'].includes(primeira.status) || primeira.valorCentavos !== f.fundador) d.push('periodoPago');
     for (const c of cobrancas.filter(x => !x.deleted)) {
         if (c.dueDate < tempo.primeira && c.valorCentavos !== f.fundador) d.push('antes.' + c.dueDate);
-        if (c.dueDate >= tempo.primeira && c.valorCentavos !== f.regular) d.push('regular.' + c.dueDate);
+        if (c.dueDate >= tempo.primeira && c.valorCentavos !== f.continuidade) d.push('regular.' + c.dueDate);
     }
     return d;
 }
@@ -578,7 +579,7 @@ async function main() {
         perder.add(r.RA.assinaturaId);
         await etapaRodada(RODADAS[3]);
         conferir('R2.erros', JSON.stringify((r.errosReprocessaveis ?? []).map(e => [e.chave, e.mensagem])), JSON.stringify([['RA','RESPOSTA_PERDIDA_SIMULADA']]));
-        conferir('RA.precoAplicadoNoProvedor', (await p.obterAssinatura(r.RA.assinaturaId))?.valorCentavos, FIXTURES[1].regular);
+        conferir('RA.precoAplicadoNoProvedor', (await p.obterAssinatura(r.RA.assinaturaId))?.valorCentavos, FIXTURES[1].continuidade);
         // R3: retomadas. RM aguarda a última parcela Fundador sem aumento; RA conclui sem 2º PUT; RF perde a janela.
         await etapaRodada(RODADAS[4]);
         for (const f of [FIXTURES[0], FIXTURES[2]]) {

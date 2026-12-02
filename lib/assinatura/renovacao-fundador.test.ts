@@ -75,7 +75,8 @@ test('avisa 30 dias antes, aumenta próximas e somente parcelas da renovação; 
     const f = fixture();
     assert.equal(await processarRenovacao(E,f.deps),'REGULAR');
     assert.equal(f.parcelas[1].valorCentavos,11820, 'vencida antiga não muda');
-    assert.equal(f.parcelas[2].valorCentavos,19700);
+    assert.equal(f.parcelas[2].valorCentavos,15760, '13º mês: 20% de desconto, nunca o cheio');
+    assert.equal(f.sub.valorCentavos,15760);
     assert.equal(f.c.registro?.estado,'REGULAR');
     assert.ok(f.chamadas.indexOf('enviar') < f.chamadas.indexOf('preco'));
     assert.ok(f.chamadas.indexOf('estado:APLICANDO') < f.chamadas.indexOf('preco'));
@@ -171,6 +172,27 @@ test('simulação não grava, envia, altera preço ou suspende, inclusive nas fa
         await processarRenovacao(E,f.deps);
         assert.deepEqual(f.chamadas,[]); assert.equal(JSON.stringify(f.c),antes);
     }
+});
+
+test('recontratação depois de interrupção: no 13º mês vai ao cheio, com e-mail que explica o motivo (01/12/2026)', async () => {
+    const f = fixture(); f.c.recontratada = true;
+    assert.equal(await processarRenovacao(E,f.deps),'REGULAR');
+    assert.equal(f.sub.valorCentavos,19700);
+    assert.equal(f.parcelas[2].valorCentavos,19700);
+    const m = mensagemRenovacao(f.c,'id','2027-10-09','https://kidmais.example');
+    assert.equal(m.assunto,'iA.Fest: fim do desconto Fundador');
+    assert.match(m.texto,/renova por R\$\s197,00/);
+    assert.match(m.texto,/valem só para a assinatura mantida sem interrupção/);
+    assert.doesNotMatch(m.texto,/157,60|continua com 20%/);
+    const normal = mensagemRenovacao({ ...f.c, recontratada: false },'id','2027-10-09','https://kidmais.example');
+    assert.equal(normal.assunto,'iA.Fest: novo valor do benefício Fundador');
+    assert.match(normal.texto,/157,60/);
+});
+
+test('recontratação: assinatura já no valor de continuidade (20%) é divergência, não aplicação', async () => {
+    const f = fixture(); f.c.recontratada = true; f.sub.valorCentavos = 15760;
+    assert.notEqual(await processarRenovacao(E,f.deps),'REGULAR');
+    assert.ok(!f.chamadas.includes('preco'));
 });
 
 test('mensagem contém preços, data e cancelamento; HTML é escapado', () => {
@@ -428,4 +450,32 @@ test('meia-noite do −30: envio aceito depois da virada é recusado pela guarda
     f.dia('2027-09-10T15:00:00Z');
     assert.equal(await processarRenovacao(E, f.deps), 'ALERTA_JANELA_AVISO_PERDIDA');
     assert.equal(f.c.registro?.estado, 'AVISANDO'); semRevisao(f.chamadas);
+});
+
+test('13º mês (decisão de 01/12/2026): os três planos passam a 80% do cheio gravado, nunca ao cheio', async () => {
+    for (const [regular, final, continuidade] of [[19700,11820,15760],[39700,23820,31760],[69700,41820,55760]]) {
+        const f = fixture();
+        f.c.valorRegular = regular; f.c.valorFinal = final; f.sub.valorCentavos = final;
+        for (const p of f.parcelas) p.valorCentavos = final;
+        assert.equal(await processarRenovacao(E,f.deps),'REGULAR');
+        assert.equal(f.sub.valorCentavos,continuidade);
+        assert.equal(f.parcelas[2].valorCentavos,continuidade);
+        assert.equal(f.parcelas[1].valorCentavos,final, 'vencida antiga não muda');
+    }
+});
+
+test('13º mês: assinatura já no preço cheio (regra antiga) é divergência, não é aceita como aplicada', async () => {
+    const f = fixture();
+    f.sub.valorCentavos = 19700;
+    assert.equal(await processarRenovacao(E,f.deps),'PRECO_PROVEDOR_DIVERGENTE');
+    assert.equal(f.chamadas.includes('preco'),false);
+});
+
+test('aviso do 13º mês diz o novo valor com 20% e a condição de continuidade', () => {
+    const f = fixture();
+    const m = mensagemRenovacao(f.c,'44444444-4444-4444-8444-444444444444','2027-10-09','https://kidmais.example');
+    assert.match(m.texto, /Os 12 meses com 40% de desconto/);
+    assert.match(m.texto, /renova por R\$\s157,60 por mês, em lugar de R\$\s118,20/);
+    assert.match(m.texto, /20% de desconto sobre o preço do plano \(R\$\s197,00\), enquanto a assinatura continuar ativa, sem interrupção/);
+    assert.equal(m.assunto, 'iA.Fest: novo valor do benefício Fundador');
 });

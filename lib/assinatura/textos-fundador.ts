@@ -10,6 +10,19 @@ import { REGRA_APROVADA } from './campanha.ts';
 
 const DIAS = REGRA_APROVADA.validadeDias;
 const { meses } = condicoesComerciais.fundador;
+const { descontoPercentual: PCT, descontoContinuidadePercentual: CONT } = condicoesComerciais.fundador;
+/** Decisão de Felipe (01/12/2026): o Fundador nunca volta ao preço cheio enquanto a assinatura continuar sem interrupção. */
+export const REGRA_CONTINUIDADE = `do ${meses + 1}º mês em diante, ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção`;
+export const RESUMO_FUNDADOR = `${PCT}% de desconto por ${meses} meses e, ${REGRA_CONTINUIDADE}`;
+/**
+ * Recontratação depois de interrupção (recontratacao-fundador.ts; revisão do Astra r1): a tela nunca promete os 20% nem
+ * 12 meses novos a quem já teve a assinatura encerrada. No anual a recontratação sai sem Fundador (decisão de 01/12/2026).
+ */
+export const RESUMO_FUNDADOR_RETOMADO = `condição retomada: ${PCT}% de desconto só até o fim dos ${meses} meses do benefício já confirmado `
+    + `e, depois, o preço do plano, porque os ${CONT}% de desconto do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção. `
+    + `No anual, a nova contratação sai pelo preço do plano, sem o desconto Fundador`;
+export const SINTESE_ANUAL_RECONTRATACAO = `Sem desconto Fundador no anual: um ano inteiro com ${PCT}% passaria do fim dos ${meses} meses do benefício já confirmado. `
+    + `Para manter os ${PCT}% até esse fim, escolha o ciclo mensal.`;
 
 /** AAAA-MM-DD → DD/MM/AAAA. */
 export const dataBr = (iso: string) => iso.split('-').reverse().join('/');
@@ -62,13 +75,27 @@ export function dataHoraBrasilia(iso: string) {
         hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).formatToParts(d).map((x) => [x.type, x.value]));
     return `${p.day}/${p.month}/${p.year} às ${p.hour}:${p.minute}`;
 }
-export type BeneficioTexto = { situacao: 'RESERVADA' | 'CONFIRMADA_VIGENTE' | 'ENCERRADA'; confirmadaEm: string | null; beneficioFim: string | null };
+export type BeneficioTexto = { situacao: 'RESERVADA' | 'CONFIRMADA_VIGENTE' | 'ENCERRADA'; confirmadaEm: string | null; beneficioFim: string | null; recontratada?: boolean;
+    /** Assinatura anterior encerrada e ainda não retomada por uma contratação Fundador (Astra r2): concessão histórica. */
+    interrompida?: boolean };
+/** Recontratação depois de interrupção (decisão de 01/12/2026): mantém os 40% até o fim dos 12 meses e depois paga o preço do plano. */
+export const REGRA_RECONTRATADA = `os ${CONT}% do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção, e esta foi contratada de novo depois de um encerramento`;
 export function textoBeneficioFundador(b: BeneficioTexto): string | null {
     if (b.situacao === 'RESERVADA')
-        return 'Condição Fundador reservada, ainda não confirmada: o benefício de 12 meses começa com a confirmação do primeiro pagamento.';
+        return `Condição Fundador reservada, ainda não confirmada: os ${meses} meses com ${PCT}% de desconto começam com a confirmação do primeiro pagamento; ${REGRA_CONTINUIDADE}.`;
     const inicio = b.confirmadaEm ? dataHoraBrasilia(b.confirmadaEm) : null, fim = b.beneficioFim ? dataHoraBrasilia(b.beneficioFim) : null;
     if (!inicio || !fim) return null;
+    if (b.recontratada === true)
+        return b.situacao === 'CONFIRMADA_VIGENTE'
+            ? `Condição Fundador confirmada em ${inicio}. ${PCT}% de desconto vigente até ${fim} (horário de Brasília); depois, o preço do plano: ${REGRA_RECONTRATADA}.`
+            : `Condição Fundador confirmada em ${inicio}: os ${meses} meses com ${PCT}% de desconto terminaram em ${fim} (horário de Brasília). Daí em diante, vale o preço do plano: ${REGRA_RECONTRATADA}.`;
+    if (b.interrompida === true)
+        return b.situacao === 'CONFIRMADA_VIGENTE'
+            ? `Condição Fundador confirmada em ${inicio}, na assinatura anterior, que foi encerrada: os ${CONT}% do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção. `
+                + `Numa contratação mensal, os ${PCT}% valem até ${fim} (horário de Brasília) e, depois, vale o preço do plano; no anual, a contratação sai pelo preço do plano, sem o desconto Fundador.`
+            : `Condição Fundador confirmada em ${inicio}, na assinatura anterior, que foi encerrada: os ${meses} meses com ${PCT}% de desconto terminaram em ${fim} (horário de Brasília) `
+                + `e os ${CONT}% do ${meses + 1}º mês em diante valem só para a assinatura mantida sem interrupção. Vale o preço do plano.`;
     return b.situacao === 'CONFIRMADA_VIGENTE'
-        ? `Condição Fundador confirmada em ${inicio}. Benefício de 12 meses vigente até ${fim} (horário de Brasília).`
-        : `Condição Fundador encerrada: o benefício de 12 meses, confirmado em ${inicio}, terminou em ${fim} (horário de Brasília).`;
+        ? `Condição Fundador confirmada em ${inicio}. ${PCT}% de desconto vigente até ${fim} (horário de Brasília); depois, ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção.`
+        : `Condição Fundador confirmada em ${inicio}: os ${meses} meses com ${PCT}% de desconto terminaram em ${fim} (horário de Brasília). Daí em diante, vale ${CONT}% de desconto enquanto a assinatura continuar ativa, sem interrupção.`;
 }

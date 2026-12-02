@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import { schemaCampanhaInstalado } from './campanha.ts';
 import { schemaPlanosInstalado } from './ofertas.ts';
+import { sqlConcessaoInterrompida, sqlRecontratada } from './recontratacao-fundador.ts';
 
 /**
  * Situação ATUAL do benefício Fundador da empresa (diagnóstico de 25/10/2026): só leitura das datas persistidas da
@@ -17,6 +18,13 @@ export type BeneficioFundador = {
     /** Contratação (oferta) que usa a concessão: a atual da assinatura, senão a em aberto. */
     contratacaoId: string | null;
     contratacaoEstado: string | null;
+    /** Contratação refeita depois de uma interrupção (recontratacao-fundador.ts): sem os 20% depois dos 12 meses. */
+    recontratada?: boolean;
+    /**
+     * Revisões do Astra r2 e r3: houve interrupção (sqlConcessaoInterrompida): assinatura ENCERRADA depois da confirmação,
+     * ou contratação posterior que não é a original. A concessão passa a ser apresentada como histórica.
+     */
+    interrompida?: boolean;
 };
 /** Ficha do desenvolvedor: mais a vaga e a fase (090) da concessão. */
 export type BeneficioFundadorDesenvolvedor = BeneficioFundador & { vaga: number | null; origem: string | null };
@@ -30,9 +38,11 @@ async function lerBeneficio(tx: DbExecutor, empresaId: string): Promise<Benefici
     return (await tx.query<BeneficioFundadorDesenvolvedor>(`SELECT
             CASE WHEN f.estado = 'RESERVADA' THEN 'RESERVADA' WHEN f.beneficio_fim > clock_timestamp() THEN 'CONFIRMADA_VIGENTE' ELSE 'ENCERRADA' END AS situacao,
             ${ISO('f.reservada_em')} AS "reservadaEm", ${ISO('f.confirmada_em')} AS "confirmadaEm", ${ISO('f.beneficio_fim')} AS "beneficioFim",
-            c.id AS "contratacaoId", c.estado AS "contratacaoEstado", f.vaga::int AS vaga, ${origem} AS origem
+            c.id AS "contratacaoId", c.estado AS "contratacaoEstado", COALESCE(c.recontratada, false) AS recontratada,
+            ${sqlConcessaoInterrompida('f')} AS interrompida,
+            f.vaga::int AS vaga, ${origem} AS origem
            FROM assinatura_fundadores f
-           LEFT JOIN LATERAL (SELECT o.id, o.estado FROM assinatura_contratacoes o
+           LEFT JOIN LATERAL (SELECT o.id, o.estado, ${sqlRecontratada('o')} AS recontratada FROM assinatura_contratacoes o
                 LEFT JOIN empresa_assinaturas a ON a.empresa_id = o.empresa_id AND a.contratacao_atual_id = o.id
                WHERE o.empresa_id = f.empresa_id AND o.fundador_id = f.id AND o.estado <> 'CANCELADA'
                ORDER BY (a.contratacao_atual_id IS NOT NULL) DESC, (o.estado = 'EM_ABERTO') DESC, o.criada_em DESC LIMIT 1) c ON true
@@ -44,7 +54,7 @@ export async function consultarBeneficioFundador(tx: DbExecutor, empresaId: stri
     const b = await lerBeneficio(tx, empresaId);
     if (!b) return null;
     return { situacao: b.situacao, reservadaEm: b.reservadaEm, confirmadaEm: b.confirmadaEm, beneficioFim: b.beneficioFim,
-        contratacaoId: b.contratacaoId, contratacaoEstado: b.contratacaoEstado };
+        contratacaoId: b.contratacaoId, contratacaoEstado: b.contratacaoEstado, recontratada: b.recontratada === true, interrompida: b.interrompida === true };
 }
 
 /** Ficha da empresa no painel do desenvolvedor (autorizada pelo chamador). */

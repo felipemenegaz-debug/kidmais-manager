@@ -30,11 +30,12 @@ const DIA_MS = 86400000;
 const MODO_EMAIL = 'SINK';
 /** Início antes das 20h BRT: a rodada (~30 min) termina antes da virada do dia e da borda UTC do benefício (21h BRT). */
 const HORA_LIMITE_BRT = 20;
-/** Centavos fixados aqui (independentes do código): regular e com 40% Fundador. Anual = 10 × mensal. */
+/** Centavos fixados aqui (independentes do código): regular, com 40% Fundador e, do 13º mês em diante, com 20% (continuidade,
+ * decisão de Felipe em 01/12/2026: o Fundador não volta ao cheio sem interrupção). Anual = 10 × mensal. */
 const PRECOS = Object.freeze({
-    'essencial/MENSAL': Object.freeze({regular:19700, fundador:11820}),
-    'profissional/ANUAL': Object.freeze({regular:397000, fundador:238200}),
-    'premium/MENSAL': Object.freeze({regular:69700, fundador:41820}),
+    'essencial/MENSAL': Object.freeze({regular:19700, fundador:11820, continuidade:15760}),
+    'profissional/ANUAL': Object.freeze({regular:397000, fundador:238200, continuidade:317600}),
+    'premium/MENSAL': Object.freeze({regular:69700, fundador:41820, continuidade:55760}),
 });
 /** Faixa única do pacote das fixtures: 20–30 convidados, valor fixo. */
 const FAIXA_POCKET = Object.freeze({min:20, max:30, valor:'1500.00'});
@@ -316,13 +317,13 @@ function conferirTela(chave, dto, esperado, f, tempo) {
 function divergenciasPrecoRegular(sub, cobrancas, f, tempo, primeiroPagamentoId) {
     const d = [];
     if (!sub || sub.deleted || sub.status !== 'ACTIVE') d.push('assinatura.ativa');
-    if (sub?.valorCentavos !== f.regular) d.push('assinatura.valorRegular');
+    if (sub?.valorCentavos !== f.continuidade) d.push('assinatura.valorRegular');
     if (!(typeof sub?.nextDueDate === 'string' && sub.nextDueDate >= tempo.primeira)) d.push('assinatura.proximoVencimento');
     const primeira = cobrancas.find(c => c.id === primeiroPagamentoId);
     if (!primeira || primeira.deleted || !['RECEIVED','CONFIRMED'].includes(primeira.status) || primeira.valorCentavos !== f.fundador) d.push('periodoPago');
     for (const c of cobrancas.filter(x => !x.deleted)) {
         if (c.dueDate < tempo.primeira && c.valorCentavos !== f.fundador) d.push('antes.' + c.dueDate);
-        if (c.dueDate >= tempo.primeira && c.valorCentavos !== f.regular) d.push('regular.' + c.dueDate);
+        if (c.dueDate >= tempo.primeira && c.valorCentavos !== f.continuidade) d.push('regular.' + c.dueDate);
     }
     return d;
 }
@@ -811,7 +812,7 @@ async function main() {
         perder.add(r.F2.assinaturaId);
         await etapaRodada(RODADAS[3]);
         conferir('R2.erros', JSON.stringify((r.errosReprocessaveis ?? []).map(e => [e.chave, e.mensagem])), JSON.stringify([['F2','RESPOSTA_PERDIDA_SIMULADA']]));
-        conferir('F2.precoAplicadoNoProvedor', (await p.obterAssinatura(esc.assinatura(r.F2.assinaturaId)))?.valorCentavos, F2.regular);
+        conferir('F2.precoAplicadoNoProvedor', (await p.obterAssinatura(esc.assinatura(r.F2.assinaturaId)))?.valorCentavos, F2.continuidade);
         r.resultados.emailsR2 = contarEmails(); salvar();
         conferir('R2.emails', JSON.stringify(r.resultados.emailsR2), JSON.stringify({F1:{tentativas:1, entregas:0}, F2:{tentativas:1, entregas:1}, F5:{tentativas:1, entregas:1}}));
         await etapaRodada(RODADAS[4]);

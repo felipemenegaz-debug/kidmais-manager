@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import type { CapacidadeRenovacao, ContextoRenovacao, RegistroRenovacao, RepositorioRenovacao } from './renovacao-fundador.ts';
 import { AVISO_FUNDADOR_DIAS } from './renovacao-fundador.ts';
+import { sqlRecontratada } from './recontratacao-fundador.ts';
 
 type Transacao = <T>(f: (tx: DbExecutor) => Promise<T>) => Promise<T>;
 const ISO = (c: string) => `to_char(${c} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -26,7 +27,7 @@ export function repositorioRenovacao(withTransaction: Transacao, opcoes: { capac
             const c = (await tx.query<Omit<ContextoRenovacao,'registro'>>(`SELECT a.empresa_id AS "empresaId", c.id AS "contratacaoId",
                 a.situacao, (e.status = 'ATIVA') AS "empresaAtiva", EXISTS (SELECT 1 FROM assinatura_isencoes i WHERE i.empresa_id = a.empresa_id) AS isenta,
                 a.provedor_assinatura_id AS "assinaturaId", a.provedor_cliente_id AS "clienteId", c.ciclo, c.plano,
-                c.valor_final_centavos AS "valorFinal", c.valor_regular_centavos AS "valorRegular",
+                c.valor_final_centavos AS "valorFinal", c.valor_regular_centavos AS "valorRegular", ${sqlRecontratada('c')} AS recontratada,
                 ${ISO('f.beneficio_fim')} AS "beneficioFim", c.pagamento_confirmacao_id AS "primeiroPagamentoId",
                 c.criada_por AS "destinatarioId", u.email,
                 (u.ativo AND EXISTS (SELECT 1 FROM memberships m WHERE m.empresa_id = a.empresa_id AND m.usuario_id = u.id
@@ -99,8 +100,9 @@ export async function substituirRenovacao(tx: DbExecutor, empresaId: string, ant
 /** DTO da tela: nunca expõe destinatário, mensagem completa ou erro interno. */
 export async function consultarRenovacao(tx: DbExecutor, empresaId: string) {
     if (!await renovacaoInstalada(tx)) return null;
-    return (await tx.query<{ estado: string; dataRegular: string; valorRegular: number; avisoEnviado: boolean; ciclo: string }>(`SELECT r.estado,
-        r.primeira_data_regular::text AS "dataRegular", c.valor_regular_centavos AS "valorRegular", c.ciclo,
+    // recontratada: sem os 20% depois dos 12 meses (recontratacao-fundador.ts); a tela calcula o valor com valorPosBeneficioFundador.
+    return (await tx.query<{ estado: string; dataRegular: string; valorRegular: number; avisoEnviado: boolean; ciclo: string; recontratada: boolean }>(`SELECT r.estado,
+        r.primeira_data_regular::text AS "dataRegular", c.valor_regular_centavos AS "valorRegular", c.ciclo, ${sqlRecontratada('c')} AS recontratada,
         (r.aviso_enviado_em IS NOT NULL) AS "avisoEnviado" FROM assinatura_renovacoes r
         JOIN empresa_assinaturas a ON a.empresa_id = r.empresa_id AND a.contratacao_atual_id = r.contratacao_id
         JOIN assinatura_contratacoes c ON c.id = r.contratacao_id AND c.empresa_id = r.empresa_id

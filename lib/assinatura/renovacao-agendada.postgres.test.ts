@@ -211,7 +211,8 @@ test('2. fluxo aplicar: registro, janela −34/−33, aviso uma vez, última par
     const r4 = await relatorio(rodar('aplicar', { empresas: [A], agora: meioDia(pdr, 1) }));
     assert.deepEqual([r4.resultados.REGULAR, r4.codigo], [1, 0]);
     e = lerEstado();
-    assert.deepEqual([(await registro(A)).estado, e.subs[sub].valorCentavos, e.pagamentos[sub].find((p) => p.dueDate === pdr)?.valorCentavos, e.envios.length], ['REGULAR', 19700, 19700, 1]);
+    assert.deepEqual([(await registro(A)).estado, e.subs[sub].valorCentavos, e.pagamentos[sub].find((p) => p.dueDate === pdr)?.valorCentavos, e.envios.length], ['REGULAR', 15760, 15760, 1],
+        'Fundador sem interrupção: do 13º mês em diante, 20% sobre 19700');
 });
 
 test('3. sobreposição: outra sessão com a trava → EXECUCAO_SOBREPOSTA, saída 0, nada processado', { skip: !opt() }, async () => {
@@ -278,7 +279,7 @@ test('7. SIGKILL durante o envio e durante o PUT: trava cai com a conexão; reto
     const putsAntes = lerEstado().puts;
     const r = await relatorio(rodar('aplicar', { empresas: [D], agora: meioDia(pdr, 32) }));
     e = lerEstado();
-    assert.deepEqual([r.resultados.REGULAR, (await registro(D)).estado, e.puts, e.pagamentos[sub].find((p) => p.dueDate === pdr)?.valorCentavos], [1, 'REGULAR', putsAntes, 19700],
+    assert.deepEqual([r.resultados.REGULAR, (await registro(D)).estado, e.puts, e.pagamentos[sub].find((p) => p.dueDate === pdr)?.valorCentavos], [1, 'REGULAR', putsAntes, 15760],
         'releitura viu a assinatura já regular: nenhum PUT de assinatura repetido');
     const chaves = e.envios.filter((k) => k.includes('kidmais-renovacao/'));
     assert.ok(chaves.length >= 2 && new Set(chaves.slice(-2)).size === 1, 'mesma chave depois da queda');
