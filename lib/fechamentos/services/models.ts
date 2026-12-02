@@ -23,6 +23,8 @@ export type CriarFechamentoComercialInput = {
   /** Valor efetivamente proposto pelo cliente/atendimento. */
   valorProposto?: number;
   totalExibidoCentavos?: number;
+  /** Painel: total de TABELA que a prévia mostrou (centavos). Diferente do recalculado = 409 TOTAL_TABELA_MUDOU; nunca vira valor gravado. */
+  totalTabelaVistoCentavos?: number;
 
   origemFechamento: OrigemFechamento;
   clienteId?: string | null;
