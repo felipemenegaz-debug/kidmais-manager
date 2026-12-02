@@ -28,7 +28,7 @@ export function Hero({ aberto, config }: { aberto: boolean; config: Configuracao
                 {demo ? <h1 id="t-hero">Monte uma festa agora.<br /><em>O contrato sai pronto.</em></h1> : <h1 id="t-hero">O sistema do seu<br /><em>buffet infantil.</em></h1>}
                 <p className={cx('lead')}>{demo ? `Escolha a data, o pacote${visivel(['horarios']) ? ' e o horário' : ''} aqui ao lado. ` : ''}{juntos ? `No iA.Fest, você tem ${juntos} no mesmo lugar.` : 'Feito dentro de um buffet infantil, para a rotina de quem vende festas.'}</p>
                 {/* Cadastro fechado: "Agendar demonstração" já leva ao mesmo canal; "Falar com a equipe" fica para quando o teste abre sozinho. */}
-                <div className={cx('actions')}><Cadastro aberto={aberto} contato={config} />{(aberto || !(config.demonstracao || config.demonstracaoEmail)) && <Contato config={config} />}</div>
+                <div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="topo" />{(aberto || !(config.demonstracao || config.demonstracaoEmail)) && <Contato config={config} local="topo" />}</div>
                 <div className={cx('fineprint')}><span>{dias(comercial.testeDias)} grátis</span><span>Sem cartão</span>{visivel(['implantacao']) && <span>Implantação guiada incluída</span>}</div>
             </div>
             {demo && <div className={cx('halo')} data-fundo-proteger><div className={cx('app', 'demoCaixa')}><DemoFesta horarios={visivel(['horarios'])} pix={visivel(['pix'])} /></div></div>}
