@@ -9,7 +9,7 @@
     "test:comercial:pagamento": "node --experimental-strip-types --test lib/comercial/condicao-pagamento.test.ts",
     "test:comercial:pagamento:integration": "node --env-file=.env.local scripts/condicao-pagamento.integration.cjs",
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/build-producao.cjs",
     "start": "next start",
     "lint": "eslint",
     "test:disponibilidade": "node --experimental-strip-types --test lib/disponibilidade/services/horario.utils.test.ts",
