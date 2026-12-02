@@ -15,7 +15,8 @@ const { FALHAS_CONHECIDAS, lerJunit, classificar, aprovada } = require("./regres
 // 12 em 01/12/2026: falhas da base cd76b0bd medidas na rodada completa local (docs/CI_POSTGRES.md, seção 13).
 // 11 em 01/12/2026: mapa-dados [130] saiu (operacao_migration_tentativas classificada em lib/guarda/mapa-dados.ts).
 // 10 em 01/12/2026: sem-fonte [082] saiu (o teste passa o node:crypto real, como os vizinhos desde eb38e563).
-const TETO = 10;
+// 4 em 02/12/2026: candidata-dormente-b19 (105) saiu nos 6 modelos (rota de conexões e falhasDisponiveis de a924a75d).
+const TETO = 4;
 
 function planosReais() {
   return listarTestesPostgres(raiz).flatMap((arquivo) => {
