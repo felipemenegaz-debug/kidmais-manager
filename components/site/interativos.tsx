@@ -9,6 +9,7 @@ import { custoPorFesta, precoExibido, type Modulo, type Plano } from '@/lib/site
 import { EVENTO_PAUSA, pausaAtual } from './pausa';
 import { MOVIMENTO_REDUZIDO, PausaGlobal as PausaBase } from './PausaGlobal';
 import { cx } from './estilos';
+import { registrarEvento } from '@/lib/analytics/umami';
 
 const brl = (centavos: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(centavos / 100);
 function semAnimacao() { return pausaAtual() === true || (typeof matchMedia !== 'undefined' && matchMedia(MOVIMENTO_REDUZIDO).matches); }
@@ -222,7 +223,7 @@ export function Calculadora({ planos, publicado, adicionaisVisiveis }: { planos:
         <div>
             <label htmlFor={`${ids}-festas`} className={cx('calcRotulo')}>Festas por mês no seu buffet: <b>{festas}</b></label>
             <input id={`${ids}-festas`} type="range" min={2} max={40} value={festas} onChange={e => setFestas(Number(e.target.value))} />
-            <div className={cx('fila')} role="group" aria-label="Plano">{planos.map(p => <button key={p.id} type="button" className={cx('bt')} aria-pressed={p.id === id} onClick={() => setId(p.id)}>{p.nome}</button>)}</div>
+            <div className={cx('fila')} role="group" aria-label="Plano">{planos.map(p => <button key={p.id} type="button" className={cx('bt')} aria-pressed={p.id === id} onClick={() => { setId(p.id); registrarEvento('plano-escolher', { local: 'calculadora', plano: p.id }); }}>{p.nome}</button>)}</div>
         </div>
         <div aria-live="polite" aria-atomic="true">
             <div className={cx('num')}>{precoExibido(custoPorFesta(plano, festas), publicado)}</div>
