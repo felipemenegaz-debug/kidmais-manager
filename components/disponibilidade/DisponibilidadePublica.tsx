@@ -20,6 +20,8 @@ import type {
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { avisoDescontoAgenda, descontoDoDia } from "./desconto-tela";
 import styles from "./DisponibilidadePublica.module.css";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 
 const MESES = [
   "Janeiro",
@@ -107,6 +109,8 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const [convidados, setConvidados] = useState<number | null>(null);
   const [convidadosTexto, setConvidadosTexto] = useState("");
   const [erroConvidados, setErroConvidados] = useState("");
+  // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
+  const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   const whats = marca.kidmais ? CONTATO_KIDMAIS.whatsappUrl : marca.contato?.whatsapp?.url;
   const contatoBuffet = whats
     ? whatsappComMensagem(whats, dataSelecionada && convidados ? `Olá! Gostaria de consultar a data ${formatarData(dataSelecionada)} para ${convidados} convidados.` : undefined)
@@ -249,15 +253,18 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
       const temSaloes = await fetch(apiPublica(`/api/publico/saloes?${consulta}`, empresa), { cache: "no-store" })
         .then((r) => r.ok).catch(() => false);
       if (temSaloes) {
+        registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "saloes" });
         router.push(`${paginaPublica("/saloes", empresa, base)}?${params.toString()}`);
         return;
       }
     }
+    registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "orcamento" });
     router.push(`${paginaPublica("/orcamento", empresa, base)}?${params.toString()}`);
   }
 
   return (
     <main className={`${styles.page} ${fonteTexto.variable} ${fonteTitulo.variable}`} data-site-venda>
+      <UmamiPublico rota="/disponibilidade" empresa={empresaEvento} />
       <FundoFesta />
 
       <div className={styles.shell}>

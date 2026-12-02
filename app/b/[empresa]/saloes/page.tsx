@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import ConhecaSaloes from "@/components/saloes/ConhecaSaloes";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
 import { MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
 import { codigoDaEmpresaLegada, exigirEmpresaPublica } from "../empresa-publica";
 
@@ -11,5 +12,5 @@ export default async function SaloesDaEmpresaPage({ params }: { params: Promise<
   if (await codigoDaEmpresaLegada(params)) notFound();
 
   const empresa = await exigirEmpresaPublica(params);
-  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><ConhecaSaloes empresa={empresa.codigo} /></MarcaPublicaProvider>;
+  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><UmamiPublico rota="/saloes" empresa={empresa.codigo} /><ConhecaSaloes empresa={empresa.codigo} /></MarcaPublicaProvider>;
 }

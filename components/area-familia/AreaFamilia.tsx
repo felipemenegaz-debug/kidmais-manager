@@ -10,6 +10,8 @@ import { useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import FundoFesta from "@/components/site/FundoFesta";
 import { PausaGlobal } from "@/components/site/PausaGlobal";
 import styles from "./AreaFamilia.module.css";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { registrarEventoPublico } from "@/lib/analytics/umami-publico";
 
 type Sessao = { papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"; primeiroNome: string } | null;
 type Dados = MinhaFesta | null;
@@ -31,10 +33,11 @@ export default function AreaFamilia({ empresa, sessao, dados = null, logo = null
   const base = `/b/${empresa}/minha-festa`;
   return (
     <main className={styles.page} data-site-venda data-area-familia>
+      <UmamiPublico rota="/minha-festa" empresa={empresa} dados={{ sessao: sessao ? "logado" : "entrada" }} />
       <FundoFesta />
       <Topo logo={logo} />
       <div className={sessao ? styles.shell : `${styles.shell} ${styles.shellEstreito}`}>
-        {sessao ? <Logado base={base} sessao={sessao} dados={dados} /> : <section className={styles.cartao}><Entrada base={base} /></section>}
+        {sessao ? <Logado base={base} sessao={sessao} dados={dados} /> : <section className={styles.cartao}><Entrada base={base} empresa={empresa} /></section>}
       </div>
     </main>
   );
@@ -433,7 +436,7 @@ function Documentos({ base, dados }: { base: string; dados: MinhaFesta }) {
   );
 }
 
-function Entrada({ base }: { base: string }) {
+function Entrada({ base, empresa }: { base: string; empresa: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [documento, setDocumento] = useState("");
   const [validacao, setValidacao] = useState<{ id: string; destino: string } | null>(null);
@@ -464,6 +467,7 @@ function Entrada({ base }: { base: string }) {
     setOcupado(true); setErro(null);
     const r = await postar(`${base}/api/confirmar`, { validacaoId: validacao.id, codigo: codigo.trim(), lembrar });
     if (!r.ok) { setOcupado(false); setErro(r.json?.erro ?? "Não foi possível entrar."); return; }
+    registrarEventoPublico("minha-festa-entrou", { empresa });
     window.location.replace(base);
   }
 

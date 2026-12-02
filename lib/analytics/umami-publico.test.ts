@@ -1,0 +1,219 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  antesDeEnviarPublico,
+  configuracaoUmamiPublico,
+  dadosPermitidosPublico,
+  descarregarFilaPublica,
+  empresaDoEvento,
+  EMPRESA_GLOBAL,
+  instalarAntesDeEnviar,
+  NOME_ANTES_DE_ENVIAR,
+  NOMES_EVENTOS_PUBLICOS,
+  referrerLimpo,
+  registrarEventoPublico,
+  registrarPaginaPublica,
+  ROTA_DESCONHECIDA,
+  ROTAS_PUBLICAS,
+  rotaPublicaDoCaminho,
+  type JanelaUmami,
+} from "./umami-publico.ts";
+
+const TOKEN = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0fGh2";
+const SAIDAS = new Set<string>([...ROTAS_PUBLICAS, ROTA_DESCONHECIDA]);
+const SEGREDOS = [TOKEN, "123.456.789-09", "12345678909", "Maria", "maria@exemplo.com", "61999998888", "2026-12-20", "acesso-familia-xyz"];
+
+function semSegredo(valor: unknown) {
+  const texto = JSON.stringify(valor);
+  for (const s of SEGREDOS) assert.ok(!texto.toLowerCase().includes(s.toLowerCase()), `vazou ${s} em ${texto}`);
+}
+
+test("caminhos com token viram nome de rota genérico", () => {
+  const casos: Array<[string, string]> = [
+    [`/convite/${TOKEN}`, "/convite"],
+    [`/convite/${TOKEN}#familia=acesso-familia-xyz`, "/convite"],
+    [`/convite/${TOKEN}?nome=Maria`, "/convite"],
+    [`/b/kidmais/minha-festa#${TOKEN}`, "/minha-festa"],
+    ["/b/kidmais/minha-festa", "/minha-festa"],
+    ["/b/kidmais/orcamento?data=2026-12-20&configuracaoId=9&convidados=80&cpf=123.456.789-09", "/orcamento"],
+    ["/b/kidmais/fechamento?nome=Maria&email=maria@exemplo.com", "/orcamento"],
+    ["/fechamento?telefone=61999998888", "/orcamento"],
+    ["/b/kidmais/meu-pedido?t=" + TOKEN, "/meu-pedido"],
+    ["/meu-pedido", "/meu-pedido"],
+    ["/b/kidmais/disponibilidade", "/disponibilidade"],
+    ["/disponibilidade?data=2026-12-20", "/disponibilidade"],
+    ["/b/kidmais/saloes", "/saloes"],
+    ["/b/kidmais", "/buffet"],
+    ["/b/kidmais/", "/buffet"],
+    ["/B/KIDMAIS/MINHA-FESTA", "/minha-festa"],
+  ];
+  for (const [entrada, esperado] of casos) {
+    assert.equal(rotaPublicaDoCaminho(entrada), esperado, entrada);
+  }
+});
+
+test("URL inteira, codificação, barras duplas e travessia nunca copiam trecho", () => {
+  const casos = [
+    `https://app.iafest.com.br/convite/${TOKEN}?x=1#familia=acesso-familia-xyz`,
+    `http://localhost:3000/b/kidmais/minha-festa#${TOKEN}`,
+    `/convite/${TOKEN}/extra`,
+    `/convite/${encodeURIComponent(TOKEN + "/123.456.789-09")}`,
+    `//evil.example/${TOKEN}`,
+    `/b/kidmais/../../convite/${TOKEN}`,
+    `/b/kidmais/%2e%2e/${TOKEN}`,
+    `/b/kidmais/minha-festa/${TOKEN}`,
+    `/${TOKEN}`,
+    "/b",
+    "",
+    "javascript:alert(1)",
+    "/painel/clientes/Maria",
+    "/p/satisfacao/" + TOKEN,
+  ];
+  for (const entrada of casos) {
+    const saida = rotaPublicaDoCaminho(entrada);
+    assert.ok(SAIDAS.has(saida), `${entrada} → ${saida}`);
+    semSegredo(saida);
+  }
+  assert.equal(rotaPublicaDoCaminho(`/b/kidmais/../../convite/${TOKEN}`), "/convite");
+  assert.equal(rotaPublicaDoCaminho(`/${TOKEN}`), ROTA_DESCONHECIDA);
+  for (const valor of [null, undefined, 42, {}, []]) assert.equal(rotaPublicaDoCaminho(valor), ROTA_DESCONHECIDA);
+});
+
+test("limpar a rota de novo dá o mesmo valor", () => {
+  for (const rota of SAIDAS) assert.equal(rotaPublicaDoCaminho(rota), rota);
+  for (const entrada of [`/convite/${TOKEN}`, "/b/x/orcamento?cpf=1", "/qualquer/coisa"]) {
+    const uma = rotaPublicaDoCaminho(entrada);
+    assert.equal(rotaPublicaDoCaminho(uma), uma);
+  }
+});
+
+test("referrer: externo só a origem, interno o nome de rota, resto vazio", () => {
+  assert.equal(referrerLimpo(`https://www.google.com/search?q=Maria+${TOKEN}`), "https://www.google.com");
+  assert.equal(referrerLimpo(`https://l.instagram.com:8443/x/${TOKEN}#a`), "https://l.instagram.com:8443");
+  assert.equal(referrerLimpo(`/convite/${TOKEN}`), "/convite");
+  assert.equal(referrerLimpo(`/b/kidmais/minha-festa#${TOKEN}`), "/minha-festa");
+  assert.equal(referrerLimpo(`//evil.example/${TOKEN}`), "");
+  assert.equal(referrerLimpo(`https://user:senha@site.com/${TOKEN}`), "https://site.com");
+  assert.equal(referrerLimpo("android-app://com.whatsapp/" + TOKEN), "");
+  assert.equal(referrerLimpo("javascript:alert(1)"), "");
+  assert.equal(referrerLimpo(""), "");
+  assert.equal(referrerLimpo(undefined), "");
+  assert.equal(referrerLimpo("lixo " + TOKEN), "");
+});
+
+test("código da empresa: só letras, números e hífen", () => {
+  assert.equal(empresaDoEvento(" Kidmais "), "kidmais");
+  assert.equal(empresaDoEvento("buffet-alegria-2"), "buffet-alegria-2");
+  // Rótulo global: aceito como está e nunca confundido com o código "kidmais" de um buffet.
+  assert.equal(empresaDoEvento(EMPRESA_GLOBAL), "_global");
+  assert.notEqual(empresaDoEvento(EMPRESA_GLOBAL), empresaDoEvento("kidmais"));
+  for (const parecido of ["_outro", "__global", "_global-x", "global_"]) assert.equal(empresaDoEvento(parecido), null, parecido);
+  assert.deepEqual(dadosPermitidosPublico("pedido-enviado", { empresa: EMPRESA_GLOBAL }), { empresa: "_global" });
+  for (const ruim of ["", "-x", "maria@exemplo.com", "123.456.789-09", "a/b", "a b", "x".repeat(64), null, 7, {}]) {
+    assert.equal(empresaDoEvento(ruim), null, String(ruim));
+  }
+});
+
+test("dados do evento: só a lista do evento e empresa válida", () => {
+  assert.deepEqual(dadosPermitidosPublico("presenca-respondida", { resposta: "sim", link: "familia", empresa: "kidmais", nome: "Maria", adultos: "3" }), { resposta: "sim", link: "familia", empresa: "kidmais" });
+  assert.deepEqual(dadosPermitidosPublico("presenca-respondida", { resposta: "talvez", link: TOKEN }), {});
+  assert.deepEqual(dadosPermitidosPublico("pedido-enviado", { email: "maria@exemplo.com", telefone: "61999998888", cpf: "12345678909", empresa: "Maria Silva" }), {});
+  assert.deepEqual(dadosPermitidosPublico("inventado", { empresa: "kidmais" }), {});
+  assert.deepEqual(dadosPermitidosPublico("pedido-enviado", ["kidmais"]), {});
+  assert.deepEqual(dadosPermitidosPublico("constructor", { empresa: "kidmais" }), {});
+  assert.deepEqual(dadosPermitidosPublico("data-escolhida", { seguinte: "toString" }), {});
+});
+
+test("antes de enviar: limpa url, título e referrer, tira id e salt, recusa evento fora da lista", () => {
+  const carga = {
+    website: "0d9c1f4e-7a55-4f0e-9a1b-2c3d4e5f6a7b", hostname: "app.iafest.com.br", screen: "390x844", language: "pt-BR",
+    url: `/convite/${TOKEN}?nome=Maria#familia=acesso-familia-xyz`, title: "Aniversário da Maria", referrer: `https://wa.me/${TOKEN}`,
+    id: "visitante-123", salt: "s", tag: "t", name: "presenca-respondida",
+    data: { resposta: "sim", link: "familia", empresa: "kidmais", nome: "Maria", email: "maria@exemplo.com" },
+  };
+  const saida = antesDeEnviarPublico("event", carga);
+  assert.deepEqual(saida, {
+    website: carga.website, hostname: carga.hostname, screen: carga.screen, language: carga.language, tag: "t",
+    url: "/convite", title: "/convite", referrer: "https://wa.me", name: "presenca-respondida",
+    data: { resposta: "sim", link: "familia", empresa: "kidmais" },
+  });
+  semSegredo(saida);
+
+  const vista = antesDeEnviarPublico("event", { website: carga.website, url: `/b/kidmais/minha-festa#${TOKEN}`, referrer: `/convite/${TOKEN}` });
+  assert.deepEqual(vista, { website: carga.website, url: "/minha-festa", title: "/minha-festa", referrer: "/convite" });
+
+  assert.equal(antesDeEnviarPublico("event", { ...carga, name: "cpf-123.456.789-09" }), null);
+  assert.equal(antesDeEnviarPublico("identify", { website: carga.website, data: { nome: "Maria" } }), null);
+  assert.equal(antesDeEnviarPublico("event", { url: "/convite" }), null);
+  assert.equal(antesDeEnviarPublico("event", null), null);
+  const semDados = antesDeEnviarPublico("event", { website: carga.website, url: "/meu-pedido", name: "pedido-enviado", data: { nome: "Maria" } });
+  assert.equal(semDados && "data" in semDados, false);
+});
+
+test("todos os eventos declarados passam pelo antes de enviar", () => {
+  for (const nome of NOMES_EVENTOS_PUBLICOS) {
+    assert.ok(nome.length <= 50, nome);
+    assert.ok(antesDeEnviarPublico("event", { website: "w", url: "/meu-pedido", name: nome }), nome);
+  }
+});
+
+test("configuração: exige UUID e endereço http(s) sem credencial", () => {
+  const id = "0D9C1F4E-7A55-4F0E-9A1B-2C3D4E5F6A7B";
+  assert.deepEqual(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: id, NEXT_PUBLIC_UMAMI_SCRIPT_URL: "http://localhost:3300/script.js" }), { src: "http://localhost:3300/script.js", websiteId: id.toLowerCase() });
+  assert.equal(configuracaoUmamiPublico({}), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: id }), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_SCRIPT_URL: "https://u.example/script.js" }), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: "abc", NEXT_PUBLIC_UMAMI_SCRIPT_URL: "https://u.example/script.js" }), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: id, NEXT_PUBLIC_UMAMI_SCRIPT_URL: "javascript:alert(1)" }), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: id, NEXT_PUBLIC_UMAMI_SCRIPT_URL: "https://a:b@u.example/script.js" }), null);
+  assert.equal(configuracaoUmamiPublico({ NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: id, NEXT_PUBLIC_UMAMI_SCRIPT_URL: "/script.js" }), null);
+});
+
+function rastreadorFalso(janela: JanelaUmami) {
+  const enviados: unknown[] = [];
+  janela.umami = {
+    track(fn) {
+      // Como o tracker 3.x: monta a carga com a URL real e passa pelo data-before-send.
+      const real = { website: "w", hostname: "h", url: `/convite/${TOKEN}?nome=Maria`, referrer: `https://wa.me/${TOKEN}`, title: "Convite da Maria", id: "visitante" };
+      const antes = janela[NOME_ANTES_DE_ENVIAR] as ((t: string, c: unknown) => unknown) | undefined;
+      const carga = fn(real);
+      const final = antes ? antes("event", carga) : carga;
+      if (final) enviados.push(final);
+    },
+  };
+  return enviados;
+}
+
+test("fila: guarda antes do script, descarrega no carregamento, com teto", () => {
+  const janela: JanelaUmami = { location: { pathname: `/convite/${TOKEN}` } };
+  instalarAntesDeEnviar(janela);
+  assert.equal(registrarPaginaPublica("/convite", janela), false);
+  assert.equal(registrarEventoPublico("convite-aberto", { empresa: "kidmais", link: "familia" }, janela), false);
+  for (let i = 0; i < 40; i++) registrarEventoPublico("convite-aberto", {}, janela);
+  assert.equal(janela.__kidmaisUmamiPublicoFila?.length, 20);
+  assert.equal(descarregarFilaPublica(janela), 0, "sem o script, nada sai");
+  const enviados = rastreadorFalso(janela);
+  assert.equal(descarregarFilaPublica(janela), 20);
+  assert.equal(descarregarFilaPublica(janela), 0);
+  assert.equal(enviados.length, 20);
+  assert.deepEqual(enviados[0], { website: "w", hostname: "h", url: "/convite", title: "/convite", referrer: "https://wa.me" });
+  assert.deepEqual(enviados[1], { website: "w", hostname: "h", url: "/convite", title: "/convite", referrer: "https://wa.me", name: "convite-aberto", data: { empresa: "kidmais", link: "familia" } });
+  semSegredo(enviados);
+});
+
+test("com o script carregado, envia já limpo e nunca lança erro", () => {
+  const janela: JanelaUmami = { location: { pathname: `/b/kidmais/minha-festa` } };
+  instalarAntesDeEnviar(janela);
+  const enviados = rastreadorFalso(janela);
+  assert.equal(registrarEventoPublico("minha-festa-entrou", { empresa: "kidmais", nome: "Maria" } as never, janela), true);
+  assert.deepEqual(enviados.at(-1), { website: "w", hostname: "h", url: "/minha-festa", title: "/minha-festa", referrer: "https://wa.me", name: "minha-festa-entrou", data: { empresa: "kidmais" } });
+  janela.location = { pathname: "/" };
+  registrarEventoPublico("buffet-visto", { empresa: "kidmais" }, janela, "/buffet");
+  assert.equal((enviados.at(-1) as { url: string }).url, "/buffet", "abertura usa a rota da página");
+  registrarEventoPublico("buffet-visto", {}, janela, "/convite/x" as never);
+  assert.equal((enviados.at(-1) as { url: string }).url, "/outra", "rota fora da lista cai no caminho limpo");
+  janela.umami = { track() { throw new Error("falha"); } };
+  assert.equal(registrarPaginaPublica("/buffet", janela), false);
+  assert.equal(registrarEventoPublico("inventado" as never, {}, janela), false);
+  assert.equal(registrarPaginaPublica("/buffet", undefined), false);
+});

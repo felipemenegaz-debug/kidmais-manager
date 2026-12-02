@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import { dialogo } from "../JanelaConfirmacao.ts";
 import { achar, carregarComponente, cssFalso, elementos, talvez, texto, tique } from "../admin/teste-componente.ts";
+import * as umamiPublico from "../../lib/analytics/umami-publico.ts";
 import * as formato from "../../lib/area-familia/formato.ts";
 import { origemPublicaValida } from "../../lib/area-familia/regras-http.ts";
 import { decidirEndereco, type AmbienteEnderecos } from "../../lib/enderecos/roteamento.ts";
@@ -141,6 +142,9 @@ function carregarTela(confirmar: typeof dialogo.confirmar = async () => false) {
     "@/components/JanelaConfirmacao": { dialogo: { confirmar } },
     // Comprovante do sinal (145): bloco próprio com busca própria, testado em lib/pre-reserva/comprovante.test.ts.
     "./EnviarComprovante": { EnviarComprovante: () => null },
+    // Umami das páginas públicas: sem script carregado não envia nada; o componente do script é testado à parte.
+    "@/components/analytics/UmamiPublico": { default: () => null },
+    "@/lib/analytics/umami-publico": umamiPublico,
     "@/components/fechamento/MarcaPublica": { useMarcaPublica: () => ({ nome: "Buffet local", kidmais: false }) },
     "@/components/site/FundoFesta": { default: "fundo" },
     "@/components/site/fonte": { fonteTexto: { variable: "texto" }, fonteTitulo: { variable: "titulo" } },
