@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { carregarComponente, cssFalso, elementos, tique } from '../admin/teste-componente.ts';
+import * as rotas from '../../lib/fechamentos/rota-publica.ts';
+import * as saloesTela from './saloes-tela.ts';
 import { diferencas, faixaCombinado, linhaNumeros, mesPorExtenso, organizar, selecaoInicial, seguirSemEtapa, seloAlternativa, textoAvisoSalao, motivoDaRecusa, textoSituacao, type ListaPublica } from './saloes-tela.ts';
 import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido } from '../fechamento/salao-preferido.ts';
 import { soAMaisRecente } from '../fechamento/convidados-trava.ts';
@@ -75,6 +78,42 @@ test('S-D (revisão P2-1): sem a etapa, só segue sozinho se nada foi escolhido 
     assert.equal(seguirSemEtapa(new URLSearchParams('data=2026-11-14&salao=s1')), false, 'salão escolhido');
     assert.equal(seguirSemEtapa(new URLSearchParams('data=2026-11-14&aviso=salao')), false, 'aviso do fechamento');
     assert.equal(seguirSemEtapa(new URLSearchParams('salao=s1&aviso=salao')), false);
+});
+
+test('Umami: monta a abertura de salões só quando a lista é exibida', async (t) => {
+    const empresa = 'buffet-a';
+    const lista: ListaPublica = { saloes: [salao('a', 'A', 'livre', 200)], recomendado: null };
+    const casos = [
+        { nome: 'lista carregada', status: 200, busca: '', abertura: true, destino: null },
+        { nome: 'encaminhamento ao orçamento', status: 404, busca: '', abertura: false, destino: '/b/buffet-a/orcamento?origem=DISPONIBILIDADE' },
+        { nome: 'aviso de etapa indisponível', status: 404, busca: '?salao=a', abertura: false, destino: null },
+        { nome: 'falha na consulta', status: 500, busca: '', abertura: false, destino: null },
+    ];
+    for (const { nome, status, busca, abertura, destino } of casos) {
+        await t.test(nome, async (caso) => {
+            Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { search: busca } } });
+            caso.after(() => { Reflect.deleteProperty(globalThis, 'window'); });
+            caso.mock.method(globalThis, 'fetch', async () => Response.json({ data: lista }, { status }));
+            const UmamiPublico = () => null;
+            const replace = caso.mock.fn();
+            const tela = carregarComponente('components/saloes/ConhecaSaloes.tsx', {
+                'next/navigation': { useRouter: () => ({ replace }) },
+                '@/components/analytics/UmamiPublico': { default: UmamiPublico },
+                '@/components/fechamento/FestaDecoracao': { default: () => null },
+                '@/components/fechamento/MarcaPublica': { useMarcaPublica: () => ({ kidmais: true }), MarcaPublicaCabecalho: () => null },
+                '@/components/disponibilidade/convidados-tela': {},
+                '@/lib/fechamentos/rota-publica': rotas,
+                './saloes-tela': saloesTela,
+                './ConhecaSaloes.module.css': cssFalso,
+            });
+            const rastreadores = () => elementos(tela.render('default', { empresa })).filter((e) => e.type === UmamiPublico);
+            assert.deepEqual(rastreadores(), [], 'a consulta ainda não foi resolvida');
+            tela.efeitos();
+            await tique();
+            assert.deepEqual(rastreadores().map((e) => e.props), abertura ? [{ rota: '/saloes', empresa }] : []);
+            assert.deepEqual(replace.mock.calls.map((chamada) => chamada.arguments), destino ? [[destino]] : []);
+        });
+    }
 });
 
 test('S-D (revisão P2-2): 120 → 80 com respostas invertidas — o 120 atrasado (horário e salão) é descartado', async () => {
