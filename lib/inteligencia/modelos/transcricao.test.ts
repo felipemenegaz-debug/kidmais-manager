@@ -14,7 +14,7 @@ const alvo = { empresaId: EMPRESA, capacidade: "whatsapp_atendimento", correlati
 const audio = { bytes: ogg(20), mime: "audio/ogg; codecs=opus" };
 /** O AI_PRICING_JSON que o Wall-e usa hoje (só preço por token): continua válido. */
 const PRECO_ATUAL = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 } } });
-const PRECO_COM_MINUTO = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 }, "OPENAI:whisper-1": { porMinuto: 0.006 }, "OPENAI:gpt-4o-mini-transcribe": { porMinuto: 0.003 }, "FAKE:transcricao-fake": { porMinuto: 0.006 } } });
+const PRECO_COM_MINUTO = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 }, "OPENAI:whisper-1": { porMinuto: 0.006 }, "OPENAI:gpt-transcribe": { porMinuto: 0.0045 }, "FAKE:transcricao-fake": { porMinuto: 0.006 } } });
 const ORCAMENTO_CUSTO = JSON.stringify({ moeda: "USD", porEmpresa: { custoDiario: 1 } });
 
 /** Ogg/Opus sintético: página 0 com OpusHead (pre-skip 312) e uma última página com a granule de `segundos`. */
@@ -134,19 +134,21 @@ test("A1 adaptador: sem porMinuto recusa sempre (qualquer orçamento); sem teto 
 test("A1 provedor de transcrição é papel próprio: conversa em DEEPSEEK e transcrição em OPENAI transcreve; DEEPSEEK, desconhecido, FAKE, sem chave ou modelo inválido = indisponível", async () => {
   const proibido: Buscador = async () => { throw new Error("não pode chamar"); };
   const conversa = { AI_PROVIDER_PRIMARY: "DEEPSEEK", AI_PROVIDER_FALLBACK: "OPENAI", DEEPSEEK_API_KEY: CHAVE, AI_DEEPSEEK_MODEL_ECONOMY: "deepseek-chat", AI_OPENAI_MODEL_ECONOMY: "gpt-6-luna" };
-  // Sem as variáveis da transcrição: OPENAI com gpt-4o-mini-transcribe, qualquer que seja o primário da conversa.
+  // Sem as variáveis da transcrição: OPENAI com gpt-transcribe, qualquer que seja o primário da conversa.
   const pedidos: FormData[] = [];
-  const buscar: Buscador = async (_url, init) => { pedidos.push(init.body as FormData); return new Response(JSON.stringify({ text: "festa dia 20", usage: { type: "tokens", input_tokens: 90, output_tokens: 4 } }), { status: 200 }); };
+  const buscar: Buscador = async (_url, init) => { pedidos.push(init.body as FormData); return Response.json({ text: "festa dia 20", languages: [{ code: "pt" }] }); };
   const t = criarTranscritorDoAmbiente({ ...conversa, OPENAI_API_KEY: CHAVE }, buscar);
   assert.ok(t);
   assert.deepEqual([t.id, t.modelo()], ["OPENAI", MODELO_TRANSCRICAO_PADRAO]);
-  assert.equal(MODELO_TRANSCRICAO_PADRAO, "gpt-4o-mini-transcribe");
+  assert.equal(MODELO_TRANSCRICAO_PADRAO, "gpt-transcribe");
   const { d, registro } = deps(t);
-  // O modelo não informa duração: vale a medida no Ogg (12 s) para o custo pelo porMinuto do par OPENAI:gpt-4o-mini-transcribe.
+  // A duração de 12 s medida no Ogg custa 900 micros a US$ 0,0045 por minuto.
   assert.deepEqual(await transcreverComOrcamento(d, { bytes: ogg(12), mime: "audio/ogg; codecs=opus" }, alvo), { ok: true, texto: "festa dia 20", segundos: 12 });
-  assert.deepEqual([pedidos[0].get("model"), pedidos[0].get("response_format")], ["gpt-4o-mini-transcribe", "json"]);
+  assert.deepEqual([...pedidos[0].keys()], ["file", "model", "languages"]);
+  assert.equal(pedidos[0].get("model"), "gpt-transcribe");
+  assert.equal(pedidos[0].get("languages"), '["pt"]');
   const u = registro.usos[0];
-  assert.deepEqual([u.provedor, u.modelo, u.tokensEntrada, u.tokensSaida, u.custoEstimadoMicros, u.sucesso], ["OPENAI", "gpt-4o-mini-transcribe", 0, 0, Math.ceil((12 / 60) * 0.003 * 1e6), true]);
+  assert.deepEqual([u.provedor, u.modelo, u.tokensEntrada, u.tokensSaida, u.custoEstimadoMicros, u.sucesso], ["OPENAI", "gpt-transcribe", 0, 0, 900, true]);
   // AI_TRANSCRIPTION_MODEL troca o modelo; o preço é procurado pelo par provedor+modelo da transcrição.
   const w = criarTranscritorDoAmbiente({ ...conversa, OPENAI_API_KEY: CHAVE, AI_TRANSCRIPTION_PROVIDER: " openai ", AI_TRANSCRIPTION_MODEL: "whisper-1" }, proibido);
   assert.deepEqual([w?.id, w?.modelo()], ["OPENAI", "whisper-1"]);
@@ -208,6 +210,26 @@ test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva"
   assert.deepEqual(await transcreverComOrcamento(deps(informado).d, audio, alvo), { ok: true, texto: "oi", segundos: 20 });
 });
 
+test("A1 adaptador OPENAI: variante de gpt-transcribe aceita resposta com languages vazio ou ausente e exige text", async () => {
+  const modelo = "gpt-transcribe-variante-teste";
+  const precos = tabelaDoAmbiente({ AI_PRICING_JSON: JSON.stringify({ moeda: "USD", modelos: { [`OPENAI:${modelo}`]: { porMinuto: 0.0045 } } }) });
+  const pedidos: FormData[] = [];
+  for (const corpo of [{ text: "oi", languages: [] }, { text: "oi" }, { languages: [{ code: "pt" }] }]) {
+    const t = criarTranscritorOpenAI({ OPENAI_API_KEY: CHAVE, AI_TRANSCRIPTION_MODEL: modelo }, async (_url, init) => {
+      pedidos.push(init.body as FormData);
+      return Response.json(corpo);
+    });
+    const esperado = corpo.text === undefined ? { ok: false, causa: "TEXTO_INVALIDO" } : { ok: true, texto: "oi", segundos: 20 };
+    assert.deepEqual(await transcreverComOrcamento(deps(t, { precos }).d, audio, alvo), esperado);
+  }
+  assert.equal(pedidos.length, 3);
+  for (const form of pedidos) {
+    assert.deepEqual([...form.keys()], ["file", "model", "languages"]);
+    assert.equal(form.get("model"), modelo);
+    assert.equal(form.get("languages"), '["pt"]');
+  }
+});
+
 test("A1 adaptador OPENAI: multipart com áudio, modelo, idioma e formato da resposta, com redirecionamento recusado", async () => {
   const pedidos: Array<{ url: string; init: RequestInit }> = [];
   const resposta = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { "content-type": "application/json" } });
@@ -222,6 +244,7 @@ test("A1 adaptador OPENAI: multipart com áudio, modelo, idioma e formato da res
   assert.equal(pedidos[0].init.redirect, "error");
   assert.equal((pedidos[0].init.headers as Record<string, string>).authorization, `Bearer ${CHAVE}`);
   const form = pedidos[0].init.body as FormData;
+  assert.deepEqual([...form.keys()], ["file", "model", "response_format", "language"]);
   assert.equal(form.get("model"), "whisper-1");
   assert.equal(form.get("response_format"), "verbose_json");
   assert.equal(form.get("language"), "pt");
@@ -230,12 +253,16 @@ test("A1 adaptador OPENAI: multipart com áudio, modelo, idioma e formato da res
   assert.deepEqual(new Uint8Array(await arquivo.arrayBuffer()), audio.bytes);
   assert.equal(registro.usos[0].custoEstimadoMicros, 2000);
 
-  // Modelo que não é whisper: json, duração em usage.type = duration.
+  // Família gpt-4o: json, duração em usage.type = duration.
   const t2 = criarTranscritorOpenAI({ ...env, AI_TRANSCRIPTION_MODEL: "gpt-4o-transcribe" }, buscar);
   proxima = () => resposta({ text: "oi", usage: { type: "duration", seconds: 61 } });
   const d2 = deps(t2, { precos: tabelaDoAmbiente({ AI_PRICING_JSON: JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-4o-transcribe": { porMinuto: 0.006 } } }) }) });
   assert.deepEqual(await transcreverComOrcamento(d2.d, audio, alvo), { ok: false, causa: "LONGO_DEMAIS" });
-  assert.equal((pedidos[1].init.body as FormData).get("response_format"), "json");
+  const formGpt4o = pedidos[1].init.body as FormData;
+  assert.deepEqual([...formGpt4o.keys()], ["file", "model", "response_format", "language"]);
+  assert.equal(formGpt4o.get("model"), "gpt-4o-transcribe");
+  assert.equal(formGpt4o.get("response_format"), "json");
+  assert.equal(formGpt4o.get("language"), "pt");
   // Com usage por tokens, basta a duração local já conferida.
   proxima = () => resposta({ text: "oi", usage: { type: "tokens", input_tokens: 10, output_tokens: 2 } });
   const d3 = deps(t2, { precos: d2.d.precos });
@@ -299,7 +326,7 @@ test('A1 fechamento: transcricaoDisponivel (sem rede) exige transcritor disponí
   const env = { OPENAI_API_KEY: 'sk-' + 'x'.repeat(30) } as never;
   const t = m.criarTranscritorDoAmbiente(env, semRede);
   assert.ok(t);
-  const comMinuto = precos({ 'OPENAI:gpt-4o-mini-transcribe': { porMinuto: 0.003 } });
+  const comMinuto = precos({ 'OPENAI:gpt-transcribe': { porMinuto: 0.0045 } });
   assert.ok(comMinuto, 'tabela válida');
   assert.equal(m.transcricaoDisponivel(t, comMinuto), true);
   for (const variavel of ["AI_TRANSCRIPTION_PROVIDER", "AI_TRANSCRIPTION_MODEL"]) {
@@ -309,7 +336,7 @@ test('A1 fechamento: transcricaoDisponivel (sem rede) exige transcritor disponí
   }
   assert.equal(m.transcricaoDisponivel(t, null), false, 'sem tabela de preços');
   assert.equal(m.transcricaoDisponivel(t, precos({ 'OPENAI:whisper-1': { porMinuto: 0.006 } })), false, 'porMinuto de outro modelo não serve');
-  assert.equal(m.transcricaoDisponivel(t, precos({ 'OPENAI:gpt-4o-mini-transcribe': { entrada: 1, saida: 1 } })), false, 'sem porMinuto');
+  assert.equal(m.transcricaoDisponivel(t, precos({ 'OPENAI:gpt-transcribe': { entrada: 1, saida: 1 } })), false, 'sem porMinuto');
   assert.equal(m.transcricaoDisponivel(null, comMinuto), false, 'sem transcritor (provedor sem adaptador, sem chave, modelo inválido)');
   assert.equal(m.transcricaoDisponivel(m.criarTranscritorDoAmbiente({ ...env as object, AI_TRANSCRIPTION_PROVIDER: 'DEEPSEEK' } as never, semRede), comMinuto), false);
   assert.equal(m.transcricaoDisponivel(m.criarTranscritorOpenAI({} as never, semRede), comMinuto), false, 'transcritor sem chave');
