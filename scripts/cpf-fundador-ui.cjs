@@ -197,7 +197,7 @@ async function principal() {
     await page.goto(`${base}/admin/assinatura/comprovante`);
     await page.getByRole('heading', { name: 'Comprovante da contratação' }).waitFor();
     await page.getByText(/Ainda não há comprovante registrado|Recebemos sua confirmação/).first().waitFor();
-    const versaoTermos = fs.readFileSync('lib/cadastro/documentos-legais.ts', 'utf8').match(/documento: 'TERMOS_USO', titulo: 'Termos de uso do Kidmais Manager', versao: '([^']+)'/)[1];
+    const versaoTermos = fs.readFileSync('lib/cadastro/documentos-legais-termos.ts', 'utf8').match(/documento: 'TERMOS_USO', titulo: 'Termos de uso do Kidmais Manager', versao: '([^']+)'/)[1];
     await page.goto(`${base}/documentos/termos_uso/${versaoTermos}`);
     await page.getByRole('heading', { name: 'Termos de uso do Kidmais Manager' }).waitFor();
     assert.equal((await page.goto(`${base}/documentos/termos_uso/1999-01-01`)).status(), 404, 'versão inexistente');
