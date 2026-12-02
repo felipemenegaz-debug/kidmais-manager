@@ -183,6 +183,9 @@ Saíram da lista depois (a tabela acima é o retrato de 01/12/2026; a lista no s
 - `mapa-dados` [130], em 01/12/2026: a coluna nova foi classificada em `lib/guarda/mapa-dados.ts` (#581).
 - `sem-fonte` [082], em 01/12/2026: o teste passa o `node:crypto` real ao `service.ts`, como `resultado.postgres` e
   `service.test` já faziam desde `eb38e563`.
+- `candidata-dormente-b19` [b14-P10, P11, P12 e 3 variações], em 02/12/2026: desde `a924a75d` (tela de assistentes
+  conectados) a rota de conexões também usa `leitorDeFalhasDaPessoa`, `ajudaDisponivel` e `transacaoDaIdentidade`, e a
+  leitura devolve `falhasDisponiveis`. Sem as três na simulação a rota caía em 500; o teste agora as simula e espera o campo.
 
 As três falhas que o pedido citava, e o que a rodada mostrou sobre cada uma:
 
