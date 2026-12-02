@@ -226,17 +226,74 @@ test("heap: os passos de teste sobem o teto para HEAP_DOS_TESTES_MB e preservam 
   assert.equal(runner.ambienteDosTestes({}, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, teto);
   assert.equal(runner.ambienteDosTestes({ NODE_OPTIONS: "--enable-source-maps" }, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, `--enable-source-maps ${teto}`);
   assert.equal(runner.ambienteDosTestes({ NODE_OPTIONS: "--max-old-space-size=4096" }, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, "--max-old-space-size=4096");
-  // Lint, TypeScript e build não recebem o teto.
+  // Sem opção, a etapa não recebe o teto (worker de PDF, lint, leitura do asset).
   assert.equal(runner.ambienteDosTestes({}).NODE_OPTIONS, undefined);
-  // Os dois passos de teste do check usam o ambiente com o teto.
-  const fonte = fs.readFileSync(path.join(raiz, "scripts", "regressao-v1-estatica.cjs"), "utf8");
-  const passos = fonte.split(/\r?\n/).filter((linha) => linha.trim().startsWith("executar("));
-  const comTeto = passos.filter((linha) => linha.includes("{ semIdentidadeDoDeploy: true }"));
-  assert.deepEqual(comTeto.map((linha) => linha.trim().match(/^executar\("([^"]+)"/)[1]), [
+  // Só os dois passos de teste do check tiram a identidade do deploy.
+  const etapas = runner.etapasDoCheck(["a.test.ts"]);
+  assert.deepEqual(etapas.filter((etapa) => etapa.opcoes.semIdentidadeDoDeploy).map((etapa) => etapa.nome), [
     "Testes unitários V1",
     "Harness staging — somente mocks, sem rede/banco",
   ]);
+  const fonte = fs.readFileSync(path.join(raiz, "scripts", "regressao-v1-estatica.cjs"), "utf8");
+  assert.ok(fonte.includes("for (const etapa of etapasDoCheck(testes)) executar(etapa.nome, etapa.argumentos, etapa.opcoes);"), "o check executa as etapas da função pura");
   assert.ok(fonte.includes("if (require.main === module) principal();"), "o check só roda como programa principal");
+});
+
+// Heap do TypeScript e do build (02/12/2026): o `next build` caiu sem memória em "Running TypeScript ..." com o heap
+// padrão de 2 GB do Render (dep-dc7ou4jlkjfs73bhlg80, dep-dc7pqih7lnhs73fv2dig).
+test("heap: TypeScript e Build de produção recebem o teto e conservam identidade do deploy e travas do build", () => {
+  const runner = require("./regressao-v1-estatica.cjs");
+  const teto = `--max-old-space-size=${runner.HEAP_DOS_TESTES_MB}`;
+  const etapas = runner.etapasDoCheck(["a.test.ts"]);
+  const ambienteDe = (nome, base) => runner.ambienteDosTestes(base, etapas.find((etapa) => etapa.nome === nome).opcoes);
+  assert.deepEqual(etapas.map((etapa) => etapa.nome), [
+    "Worker de PDF atualizado",
+    "Testes unitários V1",
+    "Harness staging — somente mocks, sem rede/banco",
+    "Lint",
+    "TypeScript",
+    "Build de produção",
+    "Leitura de PDF no asset de produção",
+  ]);
+  const comTeto = etapas.filter((etapa) => ambienteDe(etapa.nome, {}).NODE_OPTIONS === teto).map((etapa) => etapa.nome);
+  assert.deepEqual(comTeto, ["Testes unitários V1", "Harness staging — somente mocks, sem rede/banco", "TypeScript", "Build de produção"]);
+  assert.deepEqual(etapas.find((etapa) => etapa.nome === "Build de produção").argumentos.slice(-1), ["build"]);
+  assert.deepEqual(etapas.find((etapa) => etapa.nome === "TypeScript").argumentos.slice(-1), ["--noEmit"]);
+  const deploy = { RENDER: "true", RENDER_SERVICE_ID: "srv-x", KIDMAIS_DEPLOY_ENV: "production", ASSINATURA_AVISOS_EMAIL: "ligado" };
+  for (const nome of ["TypeScript", "Build de produção"]) {
+    const env = ambienteDe(nome, deploy);
+    assert.equal(env.RENDER, "true", nome);
+    assert.equal(env.RENDER_SERVICE_ID, "srv-x", nome);
+    assert.equal(env.KIDMAIS_DEPLOY_ENV, "production", nome);
+    // As travas de produto continuam fora de todas as etapas, como antes.
+    assert.equal(env.ASSINATURA_AVISOS_EMAIL, undefined, nome);
+    assert.equal(env.NODE_OPTIONS, teto, nome);
+    assert.equal(ambienteDe(nome, { NODE_OPTIONS: "--max-old-space-size=4096" }).NODE_OPTIONS, "--max-old-space-size=4096", nome);
+    assert.equal(ambienteDe(nome, { NODE_OPTIONS: "--enable-source-maps" }).NODE_OPTIONS, `--enable-source-maps ${teto}`, nome);
+  }
+});
+
+test("heap: npm run build passa por scripts/build-producao.cjs, que aplica o teto sem mexer no ambiente e repassa o código de saída", () => {
+  const runner = require("./regressao-v1-estatica.cjs");
+  const build = require("./build-producao.cjs");
+  const pacote = JSON.parse(fs.readFileSync(path.join(raiz, "package.json"), "utf8"));
+  assert.equal(pacote.scripts.build, "node scripts/build-producao.cjs");
+  const teto = `--max-old-space-size=${runner.HEAP_DOS_TESTES_MB}`;
+  const base = { RENDER: "true", RENDER_SERVICE_ID: "srv-x", KIDMAIS_DEPLOY_ENV: "production", ASSINATURA_AVISOS_EMAIL: "ligado", IDENTIDADE_OTP_EMAIL_RESERVA: "ligado" };
+  assert.deepEqual(build.ambienteDoBuild(base), { ...base, NODE_OPTIONS: teto }, "ambiente intacto: só o teto entra");
+  assert.equal(build.ambienteDoBuild({ NODE_OPTIONS: "--max-old-space-size=4096" }).NODE_OPTIONS, "--max-old-space-size=4096");
+  const chamadas = [];
+  const falso = (comando, argumentos, opcoes) => { chamadas.push({ comando, argumentos, opcoes }); return { status: 7 }; };
+  assert.equal(build.rodarBuild(["--webpack"], base, falso), 7, "código de saída repassado");
+  assert.equal(build.rodarBuild([], base, () => ({ status: null })), 1, "morte por sinal vira falha");
+  assert.throws(() => build.rodarBuild([], base, () => ({ error: new Error("spawn falhou") })), /spawn falhou/);
+  assert.equal(chamadas.length, 1);
+  assert.equal(chamadas[0].comando, process.execPath);
+  assert.deepEqual(chamadas[0].argumentos.slice(1), ["build", "--webpack"]);
+  assert.match(chamadas[0].argumentos[0], /next[\\/]dist[\\/]bin[\\/]next$/);
+  assert.equal(chamadas[0].opcoes.stdio, "inherit");
+  assert.equal(chamadas[0].opcoes.cwd, raiz);
+  assert.deepEqual(chamadas[0].opcoes.env, { ...base, NODE_OPTIONS: teto });
 });
 
 test("heap: o arquivo de teste que o node --test executa recebe o teto de verdade", () => {
