@@ -17,36 +17,47 @@ const PRECO_ATUAL = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna
 const PRECO_COM_MINUTO = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 }, "OPENAI:whisper-1": { porMinuto: 0.006 }, "OPENAI:gpt-transcribe": { porMinuto: 0.0045 }, "FAKE:transcricao-fake": { porMinuto: 0.006 } } });
 const ORCAMENTO_CUSTO = JSON.stringify({ moeda: "USD", porEmpresa: { custoDiario: 1 } });
 
-/** Ogg/Opus sintético com OpusHead (pre-skip 312), OpusTags e uma página de áudio. */
-function ogg(segundos: number, { serial = 7, serialFinal = serial, granuleFinal, marcarFim = true }: {
+/** Ogg/Opus sintético com OpusHead (pre-skip 312), OpusTags e páginas de áudio. */
+function ogg(segundos: number, {
+  serial = 7, serialFinal = serial, granuleAnterior, granuleFinal, marcarFim = true,
+  pacotePendente = false, canais = 1, mapeamento = [0],
+}: {
   serial?: number;
   serialFinal?: number;
+  granuleAnterior?: bigint;
   granuleFinal?: bigint;
   marcarFim?: boolean;
+  pacotePendente?: boolean;
+  canais?: number;
+  mapeamento?: number[];
 } = {}) {
-  const pagina = (granule: bigint, serialDaPagina: number, corpo: Uint8Array, flags: number) => {
-    const p = new Uint8Array(27 + 1 + corpo.length);
+  const pagina = (granule: bigint, serialDaPagina: number, corpo: Uint8Array, flags: number, segmentos = [corpo.length]) => {
+    const p = new Uint8Array(27 + segmentos.length + corpo.length);
     const v = new DataView(p.buffer);
     p.set([0x4f, 0x67, 0x67, 0x53, 0]);
     p[5] = flags;
     v.setBigUint64(6, granule, true);
     v.setUint32(14, serialDaPagina, true);
-    p[26] = 1;
-    p[27] = corpo.length;
-    p.set(corpo, 28);
+    p[26] = segmentos.length;
+    p.set(segmentos, 27);
+    p.set(corpo, 27 + segmentos.length);
     return p;
   };
-  const cabeca = new Uint8Array(19);
+  const cabeca = new Uint8Array(18 + mapeamento.length);
   cabeca.set(new TextEncoder().encode("OpusHead"));
-  cabeca[8] = 1; cabeca[9] = 1;
+  cabeca[8] = 1; cabeca[9] = canais;
   new DataView(cabeca.buffer).setUint16(10, 312, true);
+  cabeca.set(mapeamento, 18);
   const tags = new Uint8Array(16);
   tags.set(new TextEncoder().encode("OpusTags"));
   const partes = [
     pagina(0n, serial, cabeca, 2),
     pagina(0n, serial, tags, 0),
-    pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal, new Uint8Array(30), marcarFim ? 4 : 0),
   ];
+  if (granuleAnterior !== undefined) partes.push(pagina(granuleAnterior, serial, new Uint8Array(30), 0));
+  const segmentosFinais = pacotePendente ? [30, 255] : [30];
+  partes.push(pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal,
+    new Uint8Array(pacotePendente ? 285 : 30), marcarFim ? 4 : 0, segmentosFinais));
   const bytes = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
   let pos = 0;
   for (const p of partes) { bytes.set(p, pos); pos += p.length; }
@@ -189,16 +200,46 @@ test("A1 provedor de transcrição é papel próprio: conversa em DEEPSEEK e tra
 
 test("A1 duração: aceita Ogg/Opus sem marca de fim quando a última página está inteira e informa a duração", () => {
   const esperado = (363192 - 312) / 48_000;
-  const semFim = ogg(0, { marcarFim: false, granuleFinal: 363192n });
+  const semFim = ogg(0, { marcarFim: false, granuleAnterior: 192312n, granuleFinal: 363192n });
   assert.equal(duracaoOggOpus(semFim), esperado);
-  assert.equal(duracaoOggOpus(ogg(0, { granuleFinal: 363192n })), esperado);
+  assert.equal(duracaoOggOpus(ogg(0, { granuleAnterior: 192312n, granuleFinal: 363192n })), esperado);
   assert.equal(duracaoOggOpus(new Uint8Array([...semFim, 0])), null, "byte após a última página");
   assert.equal(duracaoOggOpus(semFim.subarray(0, -1)), null, "corpo da última página truncado");
-  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, granuleFinal: -1n })), null, "granule final igual a -1");
+  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, granuleAnterior: 192312n, granuleFinal: -1n })), null, "granule final igual a -1");
+  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, granuleFinal: -1n })), null, "sem granule de áudio válido");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim: false, pacotePendente: true })), null, "pacote pendente após pacote completo");
 
   const fimAntesDoAudio = semFim.slice();
   fimAntesDoAudio[27 + 1 + 19 + 5] = 4;
   assert.equal(duracaoOggOpus(fimAntesDoAudio), null, "página do mesmo fluxo depois da marca de fim");
+});
+
+test("A1 duração: recusa granule regressivo antes de reservar ou chamar o provedor", async () => {
+  const bytes = ogg(20, { marcarFim: false, granuleAnterior: 61n * 48_000n + 312n });
+  assert.equal(duracaoOggOpus(bytes), null);
+  const fake = criarTranscritorFake(() => ({ texto: "oi", segundos: null, modelo: "transcricao-fake" }));
+  const { d, registro } = deps(fake);
+  let reservas = 0;
+  const reservar = registro.reservar;
+  registro.reservar = (pedido) => { reservas++; return reservar(pedido); };
+  assert.deepEqual(await transcreverComOrcamento(d, { bytes, mime: "audio/ogg" }, alvo), { ok: false, causa: "SEM_DURACAO" });
+  assert.equal(reservas, 0);
+  assert.equal(fake.chamadas.length, 0);
+});
+
+test("A1 duração: valida a versão e o mapeamento de canais do OpusHead", () => {
+  const marcarFim = false;
+  const incompativel = ogg(20, { marcarFim });
+  incompativel[28 + 8] = 16;
+  assert.equal(duracaoOggOpus(incompativel), null, "versão incompatível");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais: 0 })), null, "zero canais");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais: 3 })), null, "família 0 com três canais");
+
+  const canais = 3;
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento: [1, 2, 1, 0, 2, 1] })), 20);
+  for (const mapeamento of [[1, 2, 1, 0, 2], [1, 0, 0, 0, 2, 1], [1, 1, 2, 0, 2, 1], [1, 2, 1, 0, 3, 1]]) {
+    assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento })), null, mapeamento.join(", "));
+  }
 });
 
 test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva", async () => {
