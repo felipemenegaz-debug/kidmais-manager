@@ -170,6 +170,27 @@ test('avisos do comprovante: regra de pendente, chegada por hora com trava, 12 h
       assert.deepEqual(await aguardando(), []);
     });
 
+    await t.test('pedido recusado, cancelado ou expirado: sem selo, sem aviso de 12 h e o worker não envia', async () => {
+      const c = await enviar(1);
+      assert.deepEqual((await aguardando()).map(p => p.comprovantes), [1]);
+      await semGatilhos(a, `UPDATE pre_reserva_comprovantes SET enviado_em = enviado_em - interval '13 hours' WHERE id=$1`, [c]);
+      const statusAntes = (await a.query<{ status: string }>('SELECT status FROM fechamentos WHERE id=$1', [pedido])).rows[0].status;
+      caixa.length = 0;
+      for (const status of ['CANCELADO', 'RECUSADO', 'EXPIRADO']) {
+        await semGatilhos(a, 'UPDATE fechamentos SET status=$2 WHERE id=$1', [pedido, status]);
+        assert.deepEqual(await aguardando(), [], `${status}: fora do selo`);
+        assert.equal(await porTransacao(a)(db => avisos.autorizarAvisoDozeHoras(db, empresa, c)), false, `${status}: sem aviso de 12 h`);
+        assert.deepEqual(await processar(), { desligado: false, instalada: true, enviados: 0, falhas: 0 });
+      }
+      assert.equal(caixa.length, 0);
+      assert.equal(await contarAvisos('DOZE_HORAS'), 1, 'só o aviso de 12 h do c1, de antes');
+      // Pedido de volta ao estado anterior: o mesmo comprovante volta a ser pendente (a regra olha o estado atual).
+      await semGatilhos(a, 'UPDATE fechamentos SET status=$2 WHERE id=$1', [pedido, statusAntes]);
+      assert.deepEqual((await aguardando()).map(p => p.comprovantes), [1]);
+      await porTransacao(a)(db => comp.marcarComprovanteConferido(db, gestor, pedido, c));
+      assert.deepEqual(await aguardando(), []);
+    });
+
     await t.test('aceite novo: recebimento do aceite anterior não encerra; recebimento conferido do mesmo aceite encerra', async () => {
       // Comprovante do aceite nº 1 sem marcação: pendente até chegar o aceite novo; depois dele, não conta mais.
       await enviar(1);

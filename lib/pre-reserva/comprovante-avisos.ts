@@ -13,8 +13,12 @@ const HORA = 3_600_000;
  * Comprovante pendente (§5.1), numa regra só para o selo, o e-mail de chegada e o aviso de 12 h. Alias `c` para
  * pre_reserva_comprovantes. É do aceite atual do pedido, não foi marcado como conferido e o aceite não tem recebimento
  * conferido pela mesma regra de sinaisConferidos (meu-pedido.ts): só VALOR_DIVERGENTE não encerra; NULL encerra.
+ * Pedido recusado ou cancelado (a recusa grava CANCELADO), recusado ou expirado não tem comprovante pendente.
  */
 export const SQL_COMPROVANTE_PENDENTE = `(c.conferido_em IS NULL
+  AND EXISTS (SELECT 1 FROM fechamentos fp
+               WHERE fp.empresa_id = c.empresa_id AND fp.id = c.fechamento_id
+                 AND fp.status NOT IN ('CANCELADO', 'RECUSADO', 'EXPIRADO'))
   AND c.aceite_sequencia = (SELECT max(a.sequencia) FROM pre_reserva_aceites a
                              WHERE a.empresa_id = c.empresa_id AND a.fechamento_id = c.fechamento_id)
   AND NOT EXISTS (SELECT 1 FROM pre_reserva_recebimentos r

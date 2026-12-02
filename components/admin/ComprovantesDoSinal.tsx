@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { formatarInstanteSP } from '@/lib/pre-reserva/apresentacao-admin';
+import styles from './RevisaoComercial.module.css';
 
 type Comprovante = {
   id: string; enviadoEm: string; aceiteSequencia: number; tipo: string; tamanho: number;
@@ -89,7 +90,7 @@ export function ComprovantesDoSinal({ fechamentoId }: { fechamentoId: string }) 
         {c.conferidoEm
           ? <p>Marcado como conferido{c.conferidoPor ? ` por ${c.conferidoPor}` : ''} em {formatarInstanteSP(c.conferidoEm)}.</p>
           : null}
-        <div>
+        <div className={styles.actions}>
           <button type="button" disabled={ocupado !== null} onClick={() => void baixar(c)}>Baixar comprovante</button>
           {!c.conferidoEm && <button type="button" disabled={ocupado !== null} onClick={() => void marcar(c)}>Marcar como conferido</button>}
         </div>
