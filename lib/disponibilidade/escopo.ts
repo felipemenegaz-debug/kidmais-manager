@@ -197,15 +197,31 @@ export async function escopoPublico(
   }
 }
 
-/** Mesmo recurso (espelho de kidmais062_mesmo_recurso, para testes e montagem de tela). */
-export function mesmoRecurso(a: EscopoAgenda, b: EscopoAgenda): boolean {
-  return (a.empresaId === null || b.empresaId === null || a.empresaId === b.empresaId)
-    && (a.estabelecimentoId === null || b.estabelecimentoId === null || a.estabelecimentoId === b.estabelecimentoId);
+/**
+ * Mesmo recurso: espelho de kidmais062_mesmo_recurso como a 139 a deixou, ramo a ramo e na mesma ordem. Só para testes e
+ * montagem de tela. `emRegime` (obrigatório) diz se a empresa comum aos dois lados está no regime de várias unidades; só
+ * é consultado no ramo em que o SQL chama kidmais139_em_regime (mesma empresa não nula nos dois lados, uma unidade nula e
+ * a outra não). Quem chamar com empresa que possa estar no regime tem de ler o regime no banco (`empresaEmRegime` ou
+ * `unidadesComRegime`). Com `emRegime=false`, o mesmo resultado da 062.
+ */
+export function mesmoRecurso(a: EscopoAgenda, b: EscopoAgenda, emRegime: boolean): boolean {
+  if (a.empresaId !== null && b.empresaId !== null && a.empresaId !== b.empresaId) return false;
+  if (a.estabelecimentoId !== null && b.estabelecimentoId !== null) return a.estabelecimentoId === b.estabelecimentoId;
+  if (a.estabelecimentoId === null && b.estabelecimentoId === null) return true;
+  if (a.empresaId !== null && a.empresaId === b.empresaId) return !emRegime;
+  return true;
 }
 
-/** Bloqueio alcança o escopo? (espelho de kidmais062_bloqueio_aplica). */
-export function bloqueioAplica(bloqueio: EscopoAgenda, alvo: EscopoAgenda): boolean {
+/**
+ * Bloqueio alcança o escopo? Espelho de kidmais062_bloqueio_aplica como a 139 a deixou. Só para testes e montagem de tela.
+ * `emRegime` (obrigatório) diz se a empresa do alvo, igual à do bloqueio, está no regime; só é consultado quando o alvo não
+ * tem unidade e o bloqueio tem (no regime, o alvo nulo é a principal e o bloqueio de B não o alcança). Quem chamar com
+ * empresa que possa estar no regime tem de ler o regime no banco (`empresaEmRegime` ou `unidadesComRegime`).
+ */
+export function bloqueioAplica(bloqueio: EscopoAgenda, alvo: EscopoAgenda, emRegime: boolean): boolean {
   return bloqueio.empresaId === null || alvo.empresaId === null
     || (bloqueio.empresaId === alvo.empresaId
-      && (bloqueio.estabelecimentoId === null || alvo.estabelecimentoId === null || bloqueio.estabelecimentoId === alvo.estabelecimentoId));
+      && (bloqueio.estabelecimentoId === null
+        || (alvo.estabelecimentoId !== null && bloqueio.estabelecimentoId === alvo.estabelecimentoId)
+        || (alvo.estabelecimentoId === null && !emRegime)));
 }
