@@ -35,6 +35,7 @@ const CASOS_REFERRER = [
   ["https://maria-silva.google.com.evil.test/", ""],
   ["https://google.com:8443/", ""],
   ["https://google.com:443/", ""],
+  ["\u0000https://google.com:443/", ""],
   ["https://user:pw@google.com/", ""],
   ["https://user@google.com/", ""],
   ["https://:pw@google.com/", ""],
