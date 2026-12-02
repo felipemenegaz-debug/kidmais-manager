@@ -116,6 +116,17 @@ export function urlLimpaVenda(entrada: unknown, campanhas: readonly string[] = [
 }
 
 /** Referrer: vazio continua vazio; da própria origem (o tracker já tira a origem), só se for rota de venda; externo http/https, só a origem. */
+/**
+ * Origens externas que podem aparecer no referrer (buscadores e redes). Qualquer outra vira vazio: o próprio domínio
+ * pode carregar nome de pessoa (ex.: maria-silva.exemplo.test).
+ */
+export const ORIGENS_REFERRER = [
+    'google.com', 'google.com.br', 'bing.com', 'duckduckgo.com', 'search.yahoo.com', 'br.search.yahoo.com', 'yandex.com', 'ecosia.org',
+    'instagram.com', 'l.instagram.com', 'facebook.com', 'm.facebook.com', 'l.facebook.com', 'lm.facebook.com',
+    'youtube.com', 'm.youtube.com', 'tiktok.com', 'linkedin.com', 'lnkd.in', 't.co', 'x.com', 'web.whatsapp.com',
+    'chatgpt.com', 'kidmaisfestas.com',
+] as const;
+
 export function referrerLimpoVenda(entrada: unknown): string {
     if (typeof entrada !== 'string' || !entrada.trim()) return '';
     const valor = entrada.trim();
@@ -124,7 +135,9 @@ export function referrerLimpoVenda(entrada: unknown): string {
     }
     try {
         const url = new URL(valor);
-        return ['http:', 'https:'].includes(url.protocol) ? `${url.protocol}//${url.host}` : '';
+        if (!['http:', 'https:'].includes(url.protocol) || url.port) return '';
+        const host = url.hostname.toLowerCase().replace(/^www./, '');
+        return (ORIGENS_REFERRER as readonly string[]).includes(host) ? `https://${url.hostname.toLowerCase()}` : '';
     } catch { return ''; }
 }
 
