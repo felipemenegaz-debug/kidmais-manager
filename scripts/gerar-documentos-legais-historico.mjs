@@ -3,7 +3,7 @@
 // (revisão 00cecac, P2-B2). Só lê o Git e escreve o arquivo; não conecta a nada.
 //   node --experimental-strip-types scripts/gerar-documentos-legais-historico.mjs [base]
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,8 +17,14 @@ const vistos = new Map();
 let n = 0;
 try {
   for (const c of commits) {
-    const f = join(dir, `d${n++}.ts`);
-    writeFileSync(f, git('show', `${c}:${ARQ}`));
+    // Desde 01/12/2026 os textos ficam em módulos irmãos (documentos-legais-comum/-dpa/-termos/-privacidade.ts, para caber
+    // nos blocos do B-14): grava o módulo e os irmãos daquele commit numa pasta própria (o catálogo -historico fica fora).
+    const sub = join(dir, `d${n++}`);
+    mkdirSync(sub);
+    const irmaos = git('ls-tree', '--name-only', c, 'lib/cadastro/').split('\n')
+      .filter((p) => /^lib\/cadastro\/documentos-legais(?:-[a-z]+)?\.ts$/.test(p) && !p.includes('-historico'));
+    for (const p of irmaos) writeFileSync(join(sub, p.slice('lib/cadastro/'.length)), git('show', `${c}:${p}`));
+    const f = join(sub, 'documentos-legais.ts');
     const m = await import(pathToFileURL(f).href);
     for (const d of Object.values(m.DOCUMENTOS ?? {})) {
       const conteudo = m.textoCanonico(d), hash = m.hashDocumento(d), chave = `${d.documento}|${d.versao}`;

@@ -80,6 +80,8 @@ export default function PrivacidadeAtendimento() {
       <li key={id}><Link href={`/admin/marketing/origens?contato=${id}`}>Abrir cartão {i + 1} a revisar nas Origens</Link></li>)}</ul>}
     {!dados && !erro && <p aria-live="polite">Carregando…</p>}
     <p className={styles.nota} data-limites>O que é apagado aqui sai do sistema. Não alcança cópias que o WhatsApp, o cliente ou os backups já guardaram, nem uma mensagem cujo envio já começou.</p>
+    {/* Wall-e A1: texto factual sobre a transcrição de áudio (a chave é do ambiente; desligada, nada disso acontece). */}
+    <p className={styles.nota} data-audio>Áudio do cliente, quando a transcrição está ligada: o áudio é buscado na Meta só na memória e enviado ao provedor de IA configurado para a transcrição (OpenAI, na configuração padrão) para virar texto, sem ocultar dados pessoais falados nele. O sistema não guarda o áudio; guarda só o texto transcrito, marcado como &quot;Transcrito de áudio&quot;, que é apagado aqui como qualquer mensagem. Áudio que não é transcrito vai para a equipe.</p>
     {pendente && <section className={styles.dialogo} role="dialog" aria-modal="true" aria-labelledby="privacidade-confirmar"><h2 id="privacidade-confirmar">{pendente.titulo}</h2><p>{pendente.explicacao}</p>
       {pendente.palavra && <label>Digite {pendente.palavra} para confirmar<input name="confirmacao" value={palavra} disabled={ocupado} onChange={(e) => setPalavra(e.target.value)} /></label>}
       <label>Sua senha<input type="password" name="senha" autoComplete="current-password" value={senha} disabled={ocupado} onChange={(e) => setSenha(e.target.value)} /></label>

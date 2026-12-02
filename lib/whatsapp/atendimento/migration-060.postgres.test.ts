@@ -16,7 +16,7 @@ import * as entendimento from "./walle/entendimento.ts";
 import * as supressao from "../../satisfacao/supressao.ts";
 import * as preferencias from "../../marketing/automacoes/preferencias.ts";
 import type { ConteudoSaida } from "./transporte.ts";
-import { transporteSemRede } from "./harness-postgres.ts";
+import { midiaMetaSemRede, transporteSemRede } from "./harness-postgres.ts";
 import * as multiempresa from "./multiempresa.ts";
 import * as avisoEquipe from "./aviso-equipe.ts";
 import * as motivoFalha from "./motivo-falha.ts";
@@ -95,7 +95,7 @@ function carregar(empresaPiloto: string) {
     "./teto-mensal.ts": tetoMensal,
   }).modulo as Servico;
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./motivo-falha.ts": motivoFalha, "./walle/oportunidade.ts": oportunidade, "./teto-mensal.ts": tetoMensal,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./motivo-falha.ts": motivoFalha, "./walle/oportunidade.ts": oportunidade, "./teto-mensal.ts": tetoMensal, "./midia-meta.ts": midiaMetaSemRede,
   }).modulo as Worker;
   return { servico, worker };
 }

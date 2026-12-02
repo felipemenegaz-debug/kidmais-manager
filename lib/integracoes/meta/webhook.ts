@@ -77,8 +77,13 @@ async function lerCorpoLimitado(request: Request): Promise<Uint8Array> {
   }
 }
 
-/** Mensagem recebida pelo número conectado `phoneNumberId` (da conta `wabaId`). `texto` null = conteúdo sem texto. */
-export type EntradaMeta = { phoneNumberId: string; wabaId: string; id: string; contato: string; texto: string | null; timestamp: number; nomePerfil: unknown };
+/**
+ * Mensagem recebida pelo número conectado `phoneNumberId` (da conta `wabaId`). `texto` null = conteúdo sem texto.
+ * A1 (áudio vira texto): `midia` só para `type==='audio'` com id de mídia válido (1–512, sem U+0000); `mime` é o
+ * `mime_type` informado pela Meta, ou null quando ausente ou fora do formato. Áudio continua com `texto` null.
+ */
+export type MidiaEntradaMeta = { tipo: 'AUDIO'; id: string; mime: string | null };
+export type EntradaMeta = { phoneNumberId: string; wabaId: string; id: string; contato: string; texto: string | null; timestamp: number; nomePerfil: unknown; midia?: MidiaEntradaMeta };
 /** Status de uma mensagem enviada pelo número conectado. `sent` não muda nada no atendimento e não é devolvido. */
 export type StatusMeta = { phoneNumberId: string; wabaId: string; id: string; tipo: 'delivered' | 'read' | 'failed' };
 /**
@@ -99,7 +104,7 @@ const valorMensagens = z.object({
   messages: z.array(z.unknown()).max(100).optional(),
   statuses: z.array(z.unknown()).max(100).optional(),
 });
-const mensagem = z.object({ from: z.string().regex(/^\d{8,15}$/), id: z.string().min(1).max(512), timestamp: segundos, type: z.string().max(64), text: z.object({ body: z.unknown() }).optional().catch(undefined) });
+const mensagem = z.object({ from: z.string().regex(/^\d{8,15}$/), id: z.string().min(1).max(512), timestamp: segundos, type: z.string().max(64), text: z.object({ body: z.unknown() }).optional().catch(undefined), audio: z.object({ id: z.unknown(), mime_type: z.unknown() }).partial().optional().catch(undefined) });
 const status = z.object({ id: z.string().min(1).max(512), status: z.string().max(32) });
 const valorEcos = z.object({
   messaging_product: z.literal('whatsapp'),
@@ -115,6 +120,12 @@ const textoOuNulo = (tipo: string, corpo: unknown) => {
   const t = tipo === 'text' && typeof corpo === 'string' ? corpo.trim() : '';
   return t.length >= 1 && t.length <= 4000 ? t : null;
 };
+/** A1: id de mídia do áudio (1–512, sem U+0000) e mime (até 128, só ASCII visível e espaço) ou nada. */
+function midiaDoAudio(tipo: string, audio: { id?: unknown; mime_type?: unknown } | undefined): MidiaEntradaMeta | undefined {
+  if (tipo !== 'audio' || typeof audio?.id !== 'string' || audio.id.length < 1 || audio.id.length > 512 || !semNulo(audio.id)) return undefined;
+  const mime = typeof audio.mime_type === 'string' && /^[\x20-\x7e]{1,128}$/.test(audio.mime_type) ? audio.mime_type : null;
+  return { tipo: 'AUDIO', id: audio.id, mime };
+}
 const envelope = z.object({
   object: z.literal('whatsapp_business_account'),
   entry: z.array(z.object({ id: idMeta, changes: z.array(z.object({ field: z.string(), value: z.unknown() })).max(100) })).min(1).max(100),
@@ -150,7 +161,8 @@ export function eventosMeta(valor: unknown): Required<EventosMeta> | null {
       if (!m.success) continue;
       const corpo = m.data.type === 'text' && typeof m.data.text?.body === 'string' ? m.data.text.body.trim() : '';
       const nome = v.data.contacts?.find((c) => c.wa_id === m.data.from)?.profile?.name;
-      eventos.entradas.push({ phoneNumberId, wabaId, id: m.data.id, contato: m.data.from, texto: corpo.length >= 1 && corpo.length <= 4000 ? corpo : null, timestamp: Number(m.data.timestamp) * 1000, nomePerfil: nome });
+      const midia = midiaDoAudio(m.data.type, m.data.audio);
+      eventos.entradas.push({ phoneNumberId, wabaId, id: m.data.id, contato: m.data.from, texto: corpo.length >= 1 && corpo.length <= 4000 ? corpo : null, timestamp: Number(m.data.timestamp) * 1000, nomePerfil: nome, ...(midia ? { midia } : {}) });
     }
     for (const item of v.data.statuses ?? []) {
       const s = status.safeParse(item);

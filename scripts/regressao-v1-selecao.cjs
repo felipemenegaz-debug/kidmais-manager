@@ -192,6 +192,10 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/revogacao-envio.postgres.test.ts": { descartavel: "082" },
   // D2/D3: exclusão (pedido e retenção), PARAR preservado, tarefas pendentes, revogação/troca de link/expiração de arquivos.
   "lib/whatsapp/atendimento/privacidade.postgres.test.ts": { descartavel: "082" },
+  // Wall-e A1 (29/11, LOCAL): áudio vira texto — recepção, transcrição, pipeline, falhas para a equipe, reentrega, uso
+  // (ia_uso_modelo, por isso o 082) e duas empresas; a 144 é aplicada pela suíte. A 144 sozinha (pré/pós/down) no 131.
+  "lib/ia-persistencia/audio-transcrito.postgres.test.ts": { descartavel: "082" },
+  "lib/whatsapp/atendimento/migration-144.postgres.test.ts": { descartavel: "131" },
   // 26/11 ecos do app WhatsApp Business (F1): 131 (082+117), 112 (082 sem a 117), 079 (sem a 082: eco não grava); a 135 é aplicada pela suíte no 131.
   "lib/whatsapp/atendimento/ecos.postgres.test.ts": { descartavel: "131", tambem: ["112", "079"] },
   // Modelo 082: o "atual" não tem as tabelas do atendimento nem ia_uso_modelo (055a).
@@ -346,7 +350,8 @@ const ESTADO_POSTGRES = {
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "130" },
+  // 01/12/2026: modelo 130 -> 145 para cobrir a 144 (áudio do atendimento) e as colunas 131-145.
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "145" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.
@@ -560,6 +565,8 @@ const ESTADO_POSTGRES = {
   // E-ME1 r2 (revisão Astra 04/11): corridas, portões/revogações/isolamento e rollback §6, cada uma aplica a 117 sobre o 112.
   "lib/whatsapp/atendimento/multiempresa-corridas.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-portoes.postgres.test.ts": { descartavel: "112" },
+  // 30/11/2026 (LOCAL): Wall-e A1 r3 — áudio de empresa não piloto sem direito no MULTI vai para a equipe (a suíte aplica 117, 135 e 144).
+  "lib/whatsapp/atendimento/audio-multiempresa.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-rollback.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts": { descartavel: "112" },
   // 04/11/2026 (E-ME2, aplicador da 117 em staging): modelo 112 (sem a 117), com empresa e mensagens reais nas 2 tabelas

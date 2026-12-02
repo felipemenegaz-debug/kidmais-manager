@@ -78,6 +78,12 @@ export function recepcaoMetaAtiva(env: NodeJS.ProcessEnv = process.env) { return
  * histórico do Atendimento como "Equipe · Enviada pelo app". Desligada por padrão; exige também a recepção da Meta.
  */
 export function ecosMetaAtivos(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_ECOS_META === 'true'; }
+/**
+ * Wall-e A1 (áudio vira texto): WHATSAPP_ATENDIMENTO_AUDIO. Só exatamente "true" liga; ausente ou qualquer outro valor =
+ * desligada, e o áudio vai para a equipe como antes. Ligada, ainda dependem a 144, o modo modelo, o direito da empresa e o
+ * orçamento (preço por minuto e teto de custo).
+ */
+export function audioAtivo(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_AUDIO === 'true'; }
 
 /**
  * Contatos que o canal pode receber e responder (WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS: números com DDI, só

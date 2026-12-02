@@ -75,6 +75,28 @@
         "versao": "2026-11-17-dpa",
         "sha256": "3b78ffa320658f58ec8277f9385a42908cfeb8618632a00a50a4da9e4e6f5fde"
       }
+    },
+    {
+      "documento": "TERMOS_USO",
+      "versao": "2026-12-02-termos",
+      "sha256": "524847fa7e3c44968ed7b089a31f0cec57b35d9a2a752225ec32c1737c46cc31",
+      "arquivo": "TERMOS_USO-2026-12-02-termos.txt",
+      "dpa": {
+        "versao": "2026-12-02-dpa",
+        "sha256": "dbd2faf35d612fe1e20ac3f46d016b62cf2bc373178d5bfb0387be69dba5cbcb"
+      }
+    },
+    {
+      "documento": "PRIVACIDADE",
+      "versao": "2026-12-02-privacidade",
+      "sha256": "715289ae57fbc2f964415f6db93c7e50adb7948c1511d5108aef647ad45c5adb",
+      "arquivo": "PRIVACIDADE-2026-12-02-privacidade.txt"
+    },
+    {
+      "documento": "DPA",
+      "versao": "2026-12-02-dpa",
+      "sha256": "dbd2faf35d612fe1e20ac3f46d016b62cf2bc373178d5bfb0387be69dba5cbcb",
+      "arquivo": "DPA-2026-12-02-dpa.txt"
     }
   ]
 }

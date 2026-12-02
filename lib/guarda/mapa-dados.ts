@@ -4,8 +4,8 @@ import type { Medida } from "./plano-lote.ts";
  * Guarda fase 3 (20/11/2026): mapa FECHADO dos dados por tabela e coluna, para a anonimização (fase 4) saber o que cada
  * medida alcança. Só classificação: nada aqui lê ou altera o banco.
  *
- * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 130, todas
- * as migrations menos a 098). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
+ * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 145, todas
+ * as migrations menos a 098; a 131–145 entrou em 01/12/2026). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
  * classificação ou se o mapa citar coluna que não existe. Coluna numérica, data e uuid ficam fora: não guardam texto
  * pessoal (os vínculos por id são resolvidos pela fase 4 a partir das tabelas classificadas).
  *
@@ -44,7 +44,9 @@ export const TIPOS_CONFERIDOS = Object.freeze({
 const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
 // <mapa>
   pre_reserva_aceites: { EMPRESA: "recebedor chave_pix", CONTRATO: "termos_aceitos", SEM_DADO_PESSOAL: "termos_versao" },
-  pre_reserva_recebimentos: { CONTRATO: "end_to_end_id referencia_devolucao", SEM_DADO_PESSOAL: "encerramento credito_reversao_motivo" },
+  pre_reserva_recebimentos: { CONTRATO: "end_to_end_id referencia_devolucao", SEM_DADO_PESSOAL: "encerramento credito_reversao_motivo motivo_sem_garantia" },
+  pre_reserva_comprovantes: { CONTRATO: "arquivo", SEM_DADO_PESSOAL: "arquivo_sha256 arquivo_tipo chave_idempotencia" },
+  pre_reserva_comprovante_avisos: { SEM_DADO_PESSOAL: "tipo" },
   aceites_documentos_legais: { EMPRESA: "documento hash_conteudo ip origem user_agent versao" },
   adicionais: { SEM_DADO_PESSOAL: "categoria codigo descricao nome observacoes unidade_cobranca" },
   adicional_categorias: { SEM_DADO_PESSOAL: "codigo nome" },
@@ -227,6 +229,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   perfil_empresas: { EMPRESA: "cnpj codigo nome_comercial razao_social sede_bairro sede_cep sede_cidade sede_complemento sede_logradouro sede_numero sede_pais sede_uf" },
   perfil_unidades: { EMPRESA: "bairro cep cidade codigo complemento email_comercial instagram logradouro nome numero pais referencia_chegada site telefone uf whatsapp" },
   plataforma_desenvolvedores: { EMPRESA: "concedido_por motivo motivo_revogacao revogado_por" },
+  plataforma_empresas_uso: { SEM_DADO_PESSOAL: "uso" },
   plataforma_empresas_cadastro: { EMPRESA: "documento_fiscal email implantacao nome_empresarial observacoes responsavel_nome telefone" },
   plataforma_interessadas: { EMPRESA: "documento_fiscal email nome nome_empresarial observacoes responsavel_nome status telefone" },
   possiveis_duplicidades_cliente: { CLIENTE: "motivos observacoes", SEM_DADO_PESSOAL: "status" },
@@ -256,11 +259,15 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   validacoes_identidade_cliente: { SEM_DADO_PESSOAL: "canal codigo_hash finalidade status token_prova_hash" },
   whatsapp_atendimento_arquivos: { CAMPANHA: "conteudo nome", SEM_DADO_PESSOAL: "ambiente mime sha256 tipo token" },
   whatsapp_atendimento_auditoria: { SEM_DADO_PESSOAL: "acao ambiente" },
+  whatsapp_atendimento_consumo_mensal: { SEM_DADO_PESSOAL: "ambiente mes" },
   whatsapp_atendimento_config: { EMPRESA: "ambiente configuracao" },
   whatsapp_atendimento_controles_contato: { CAMPANHA: "contato", SEM_DADO_PESSOAL: "ambiente" },
   whatsapp_atendimento_conversas: { CAMPANHA: "contato contexto interesse nome_perfil passagem", SEM_DADO_PESSOAL: "ambiente estado" },
   whatsapp_atendimento_eventos_excluidos: { SEM_DADO_PESSOAL: "ambiente evento_sha256 provedor" },
-  whatsapp_atendimento_mensagens: { CAMPANHA: "midia_nome midia_url texto", SEM_DADO_PESSOAL: "ambiente direcao estado externa_id fonte midia_tipo motivo_cancelamento provedor_id" },
+  // entrada_midia_id (144): referência da Meta que recupera a gravação de voz enquanto a entrada está pendente (o worker a
+  // apaga ao sair de pendente); fica com as demais referências de mídia da conversa (textos r2, Astra r1, P2-5).
+  whatsapp_atendimento_mensagens: { CAMPANHA: "entrada_midia_id midia_nome midia_url texto", SEM_DADO_PESSOAL: "ambiente direcao entrada_midia_tipo estado externa_id fonte midia_tipo motivo_cancelamento provedor_id texto_origem" },
+  whatsapp_atendimento_oportunidades: { SEM_DADO_PESSOAL: "ambiente" },
   whatsapp_atendimento_mensagens_prontas: { EMPRESA: "ambiente atalho categoria estado finalidade link midia_url pacote_codigo texto tipo titulo" },
   whatsapp_atendimento_mensagens_prontas_favoritas: { EMPRESA: "ambiente" },
   whatsapp_atendimento_privacidade: { HISTORICO: "motivo", SEM_DADO_PESSOAL: "acao ambiente origem" },

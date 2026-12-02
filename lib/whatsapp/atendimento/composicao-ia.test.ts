@@ -37,6 +37,8 @@ test('modo regras com orçamento válido: a composition root não monta modelo p
     { KIDMAIS_DEPLOY_ENV: 'staging', WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO: 'R6-2026-11-03-ata12', WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS: '5561900000101' }]) {
     const comModelo = modelo.portasDeModeloAtendimento({ ...pedido, ...extra });
     assert.equal(typeof comModelo.interpretar, 'function'); assert.equal(typeof comModelo.entender, 'function');
+    // Wall-e A1: a porta da transcrição existe só no modo modelo (nas chamadas em regras acima, nem a chave aparece).
+    assert.equal(typeof comModelo.transcrever, 'function');
   }
 });
 

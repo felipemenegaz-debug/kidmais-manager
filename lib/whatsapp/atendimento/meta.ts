@@ -49,7 +49,8 @@ async function esquemaDosEcos() {
 
 /** Entrada da Meta no formato do atendimento: `source` é o wa_id (só dígitos, com DDI) e o horário vem em ms. */
 export function entradaMeta(e: EventosMeta['entradas'][number]): Entrada {
-  return { id: e.id, app: APP_META, source: e.contato, texto: e.texto, timestamp: e.timestamp, nomePerfil: nomePerfilSeguro(e.nomePerfil) };
+  // A1: áudio sem texto leva o id da mídia (o webhook já validou); com texto, a mídia não importa.
+  return { id: e.id, app: APP_META, source: e.contato, texto: e.texto, timestamp: e.timestamp, nomePerfil: nomePerfilSeguro(e.nomePerfil), ...(e.midia && e.texto === null ? { midia: e.midia } : {}) };
 }
 
 /**
