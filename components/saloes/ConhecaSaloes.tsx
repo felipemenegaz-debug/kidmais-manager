@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
 import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
@@ -186,6 +187,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
 
         {organizados ? (
           <div className={styles.lista}>
+            <UmamiPublico rota="/saloes" empresa={empresa} />
             {organizados.principais.map((s) => (
               <Cartao key={s.id} salao={s} empresa={empresa} recomendado={s.id === lista?.recomendado?.id}
                 motivo={s.id === lista?.recomendado?.id ? lista?.recomendado?.motivo ?? null : null}

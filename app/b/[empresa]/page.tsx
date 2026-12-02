@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
 import ContatoEmpresa from "@/components/fechamento/ContatoEmpresa";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
 import { MarcaPublicaCabecalho, MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
@@ -25,6 +26,7 @@ export default async function PaginaDoBuffet({ params }: { params: Promise<{ emp
   return (
     <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}>
       <main className={base.page}>
+        <UmamiPublico rota="/buffet" empresa={empresa.codigo} />
         <FestaDecoracao />
         <div className={base.shell}>
           <header className={base.header}>
