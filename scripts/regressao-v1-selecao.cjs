@@ -368,6 +368,9 @@ const ESTADO_POSTGRES = {
   // U2r passo 3 (LOCAL 01/12/2026): "marcar livre" recusa com bloqueio conflitante remanescente e os escritores legados
   // fechados no regime; mesmo modelo e base dos passos 1 e 2; inércia da rota da disponibilidade de cbd60862 × a nova.
   "lib/disponibilidade/livre-legados-u2r-p3.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 4 (LOCAL 02/12/2026): pré-reserva só na principal no regime (I4) em listagem, aceite, Pix, desistência e
+  // confirmação da Gestão; mesmo modelo e base dos passos 1 a 3; inércia contra as cópias fixas de 6cfcafea, sem e com a 139.
+  "lib/pre-reserva/regime-unidades-u2r-p4.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).

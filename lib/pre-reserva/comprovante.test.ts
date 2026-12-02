@@ -206,7 +206,8 @@ test('só comprovante.ts escreve nos comprovantes; a 145 não muda confirmação
   // Além da palavra, o conteúdo: sha256 (fim de linha LF) de cada arquivo na base revisada, staging e6e58c4a. Não depende
   // do histórico do git, então vale igual num clone raso (CI). Se a base mudar de propósito, o hash novo passa por revisão.
   const base: Record<string, string> = {
-    'lib/pre-reserva/confirmacao.ts': 'c32f8f0abee75428ec2afb0118827c7536bda917167107c23f8abb56033b0466',
+    // U2r passo 4 (LOCAL 02/12/2026): I4 na confirmação (PEDIDO_INELEGIVEL em B no regime), sem tocar em comprovantes.
+    'lib/pre-reserva/confirmacao.ts': '65551a716a4cb9c97a54ef92b06a45aa056c3f9ea21091e94f170ebc1c52c0e3',
     'lib/pre-reserva/devolucao.ts': '246748dd8eb0900d260398175ad6628ca7fd7e5e6d8815f26a0c5fe6e42ef2e4',
     'lib/pre-reserva/destinacao.ts': '609ae635a4ea4fdec3b346b731bc95c55b10818adf972c1b7b9b9578bedbdc5b',
     'app/api/meu-pedido/[pedidoId]/pix/route.ts': '9ff2579101e1a6f7e65240f3b295497844c3f1a63c48193194e0ff0e4c991929',

@@ -96,10 +96,12 @@ export function apresentarAceite(a: AceiteDoPedido) {
 type ResultadoDaOferta = { disponivel: false } | { disponivel: true; renovar: boolean };
 
 export function apresentarSituacao(status: string, aceite: AceiteDoPedido | null, sinais: SituacaoDoSinal[],
-  { destinoMudou = false, oferta, agora = new Date() }: { destinoMudou?: boolean; oferta?: ResultadoDaOferta | null; agora?: Date } = {}) {
+  { destinoMudou = false, oferta, agora = new Date(), secundariaNoRegime = false }:
+    { destinoMudou?: boolean; oferta?: ResultadoDaOferta | null; agora?: Date; secundariaNoRegime?: boolean } = {}) {
   const precisaSubstituirAceite = destinoMudou || (oferta?.disponivel === true && oferta.renovar);
   const vigente = precisaSubstituirAceite ? null : aceite;
-  const aguardandoConferencia = status === 'AGUARDANDO_CONTRATO' && vigente !== null &&
+  // U2r I4: unidade não principal no regime não expõe o Pix do sinal; dinheiro e garantia continuam abaixo.
+  const aguardandoConferencia = !secundariaNoRegime && status === 'AGUARDANDO_CONTRATO' && vigente !== null &&
     !sinais.some(s => s.garantiaAte !== null) && !sinalJaConferido(vigente, sinais);
   const garantia = sinais.find(s => s.garantiaAte !== null) ?? sinais.find(s => s.aceiteSequencia === aceite?.sequencia);
   return {
