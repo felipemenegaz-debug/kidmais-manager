@@ -119,7 +119,8 @@ test('1. sem a 090/096: reservada nunca aparece como confirmada; só a Gestão r
     A.oferta = (await oferta(A.empresaId)).id;
     const b = await somenteLeitura(() => consultarBeneficioFundador(client as never, A.empresaId));
     const p = await persistido(A.empresaId);
-    assert.deepEqual(b, { situacao: 'RESERVADA', reservadaEm: p.r, confirmadaEm: null, beneficioFim: null, contratacaoId: A.oferta, contratacaoEstado: 'EM_ABERTO' });
+    assert.deepEqual(b, { situacao: 'RESERVADA', reservadaEm: p.r, confirmadaEm: null, beneficioFim: null, contratacaoId: A.oferta, contratacaoEstado: 'EM_ABERTO',
+        recontratada: false, interrompida: false });
     const g = await gestao(A.empresaId);
     assert.deepEqual(g.fundador, b);
     assert.equal((await gestao(A.empresaId, 'EQUIPE')).fundador, null, 'Equipe não recebe');
@@ -143,7 +144,8 @@ test('2. com a 096: confirmada vigente com as datas persistidas, oferta vinculad
     assert.equal(p.estado, 'CONFIRMADA');
     assert.equal(p.f, p.doze, 'gatilho 074a: fim = confirmação + 12 meses (UTC)');
     const b = await somenteLeitura(() => consultarBeneficioFundador(client as never, B.empresaId));
-    assert.deepEqual(b, { situacao: 'CONFIRMADA_VIGENTE', reservadaEm: p.r, confirmadaEm: p.c, beneficioFim: p.f, contratacaoId: B.oferta, contratacaoEstado: 'CONFIRMADA' },
+    assert.deepEqual(b, { situacao: 'CONFIRMADA_VIGENTE', reservadaEm: p.r, confirmadaEm: p.c, beneficioFim: p.f, contratacaoId: B.oferta, contratacaoEstado: 'CONFIRMADA',
+        recontratada: false, interrompida: false },
         'datas persistidas, sem recálculo');
     // Comprovante: o retrato do aceite segue "reservada", igual ao de antes da confirmação.
     assert.deepEqual(await emTx(() => lerComprovante(client as never, B.empresaId)), comprovanteAntes);
@@ -221,7 +223,8 @@ test('4. limites do prazo: fim no futuro → vigente; fim alcançado → encerra
     const antes = await retrato();
     b = await somenteLeitura(() => consultarBeneficioFundador(client as never, e.empresaId));
     const p = await persistido(e.empresaId);
-    assert.deepEqual(b, { situacao: 'ENCERRADA', reservadaEm: p.r, confirmadaEm: p.c, beneficioFim: p.f, contratacaoId: ofertaE, contratacaoEstado: 'CONFIRMADA' });
+    assert.deepEqual(b, { situacao: 'ENCERRADA', reservadaEm: p.r, confirmadaEm: p.c, beneficioFim: p.f, contratacaoId: ofertaE, contratacaoEstado: 'CONFIRMADA',
+        recontratada: false, interrompida: false });
     assert.equal((await gestao(e.empresaId)).fundador?.situacao, 'ENCERRADA');
     assert.equal((await somenteLeitura(() => comercialDaEmpresa(client as never, e.empresaId))).fundador?.situacao, 'ENCERRADA');
     assert.deepEqual(await retrato(), antes, 'consultas não gravam');
@@ -237,6 +240,6 @@ test('5. com a 090: o desenvolvedor vê fase e vaga; a Gestão não recebe vaga 
     assert.ok(Number.isInteger(dev?.vaga));
     const g = await gestao(B.empresaId);
     assert.equal(g.fundador?.situacao, 'CONFIRMADA_VIGENTE');
-    assert.deepEqual(Object.keys(g.fundador!).sort(), ['beneficioFim', 'confirmadaEm', 'contratacaoEstado', 'contratacaoId', 'reservadaEm', 'situacao']);
+    assert.deepEqual(Object.keys(g.fundador!).sort(), ['beneficioFim', 'confirmadaEm', 'contratacaoEstado', 'contratacaoId', 'interrompida', 'recontratada', 'reservadaEm', 'situacao']);
     semVazamento([dev, g.fundador], B.documento, B.pagamento);
 });
