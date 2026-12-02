@@ -55,7 +55,9 @@ test('nomes dos eventos de venda são distintos dos eventos públicos dos buffet
     assert.deepEqual(NOMES_EVENTOS.filter(nome => publicos.has(nome)), []);
 });
 
-const ligada = (janela: Record<string, unknown>, campanhas: string[] = []) => { instalarAntesDeEnviar(campanhas, janela as never); return janela as never; };
+const ligada = (janela: Record<string, unknown>, campanhas: string[] = []) => { instalarAntesDeEnviar({ ...CONFIG, campanhas }, janela as never); return janela as never; };
+
+const filtrarVenda = (tipo: unknown, carga: unknown) => antesDeEnviarVenda(tipo, carga, CONFIG);
 
 test('registrarEvento: sem o script ou sem a configuração de venda não faz nada; com os dois, envia só os dados permitidos', () => {
     assert.equal(registrarEvento('preco-ciclo', { ciclo: 'mensal' }, undefined), false);
@@ -92,19 +94,35 @@ test('nomes e chaves herdados (toString, constructor) não passam nem quebram', 
     assert.deepEqual(atributosEvento('constructor' as never, {}, CONFIG), {});
     assert.deepEqual(dadosPermitidos('preco-ciclo', { constructor: 'x', toString: 'anual', ciclo: 'mensal' } as never), { ciclo: 'mensal' });
     assert.deepEqual(atributosEvento('plano-escolher', { constructor: 'x', plano: 'premium' } as never, CONFIG), { 'data-umami-event': 'plano-escolher', 'data-umami-event-plano': 'premium' });
-    assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/conheca', name: 'hasOwnProperty' }), null);
+    assert.equal(filtrarVenda('event', { website: ID, url: '/conheca', name: 'hasOwnProperty' }), null);
 });
 
 test('before-send: URL só com a rota e UTMs seguras; e-mail, telefone e outros parâmetros não saem', () => {
     const carga = (extra: Record<string, unknown>) => ({ website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', title: 'iA.Fest — maria@exemplo.com', id: 'visitante-1', salt: 's', tag: undefined, referrer: '', ...extra });
-    const vista = antesDeEnviarVenda('event', carga({ url: 'https://iafest.test/conheca?email=pessoa%40example.org&telefone=61982737487&utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202&utm_term=maria%40x.com&utm_content=61982737487#contato' }), ['umami-venda-20261202']);
+    const vista = antesDeEnviarVenda('event', carga({ url: 'https://iafest.test/conheca?email=pessoa%40example.org&telefone=61982737487&utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202&utm_term=maria%40x.com&utm_content=61982737487#contato' }), { ...CONFIG, campanhas: ['umami-venda-20261202'] });
     assert.deepEqual(vista, { website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', url: '/conheca?utm_source=google&utm_medium=cpc&utm_campaign=umami-venda-20261202', title: '/conheca', referrer: '' });
-    const clique = antesDeEnviarVenda('event', carga({ url: '/planos/?nome=Maria+Silva', referrer: 'https://www.google.com/search?q=maria%40x.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp', email: 'maria@exemplo.com' } }));
+    const clique = filtrarVenda('event', carga({ url: '/planos/?nome=Maria+Silva', referrer: 'https://www.google.com/search?q=maria%40x.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp', email: 'maria@exemplo.com' } }));
     assert.deepEqual(clique, { website: ID, hostname: HOST_VENDA, screen: '1280x800', language: 'pt-BR', url: '/planos', title: '/planos', referrer: 'https://www.google.com', name: 'demonstracao-abrir', data: { local: 'plano-premium', canal: 'whatsapp' } });
     const saida = JSON.stringify([vista, clique]);
     // sem a campanha na lista do servidor, utm_campaign não sai
     assert.equal(urlLimpaVenda('/conheca?utm_source=google&utm_campaign=umami-venda-20261202'), '/conheca?utm_source=google');
     for (const pessoal of ['@', 'pessoa', 'maria', 'Maria', '61982737487', 'telefone', 'visitante-1']) assert.ok(!saida.includes(pessoal), pessoal);
+});
+
+test('before-send instalado: visita e clique usam o ID configurado e descartam metadados pessoais', () => {
+    const janela = ligada({}) as Record<string, unknown>;
+    const barreira = janela[NOME_ANTES_DE_ENVIAR] as typeof filtrarVenda;
+    const carga = {
+        website: 'Maria Silva', url: '/planos', screen: '61982737487x800',
+        language: 'pt-BR-x-maria-silva', tag: 'pessoa@example.org',
+    };
+    const esperado = { website: ID, url: '/planos', title: '/planos', referrer: '' };
+    const clique = { name: 'cadastro-abrir', data: { local: 'topo' } };
+    assert.deepEqual(barreira('event', carga), esperado);
+    assert.deepEqual(barreira('event', { ...carga, ...clique }), { ...esperado, ...clique });
+    for (const screen of ['0x800', '1280x0', '1280x800.5', '1280x800\n', '1280x800-pessoa']) {
+        assert.deepEqual(barreira('event', { ...carga, screen }), esperado);
+    }
 });
 
 test('before-send: visita e clique omitem host pessoal e preservam o host de venda autorizado', () => {
@@ -113,8 +131,8 @@ test('before-send: visita e clique omitem host pessoal e preservam o host de ven
         const carga = { website: ID, url: '/planos', referrer: '', ...payload };
         const esperado = { ...carga, title: '/planos' };
         const pessoal = 'maria-silva.exemplo.test';
-        assert.deepEqual(antesDeEnviarVenda('event', { ...carga, hostname: pessoal, url: `https://${pessoal}/planos` }), esperado);
-        assert.deepEqual(antesDeEnviarVenda('event', { ...carga, hostname: HOST_VENDA, url: `https://${HOST_VENDA}/planos` }), { ...esperado, hostname: HOST_VENDA });
+        assert.deepEqual(filtrarVenda('event', { ...carga, hostname: pessoal, url: `https://${pessoal}/planos` }), esperado);
+        assert.deepEqual(filtrarVenda('event', { ...carga, hostname: HOST_VENDA, url: `https://${HOST_VENDA}/planos` }), { ...esperado, hostname: HOST_VENDA });
     }
 });
 
@@ -132,25 +150,25 @@ test('before-send: UTM com valor livre (nome, telefone) não sai, na visita e no
 
 test('before-send: fora das rotas de venda, tipo diferente de event ou sem website, nada é enviado', () => {
     for (const url of ['/admin', '/admin/login', '/cadastro?email=x%40y.z', '/convite/abc123', '/b/kidmais', '/', '/conheca-x', 'javascript:alert(1)', '', 42]) {
-        assert.equal(antesDeEnviarVenda('event', { website: ID, url }), null, String(url));
+        assert.equal(filtrarVenda('event', { website: ID, url }), null, String(url));
     }
-    assert.equal(antesDeEnviarVenda('identify', { website: ID, url: '/conheca', data: { email: 'x@y.z' } }), null);
-    assert.equal(antesDeEnviarVenda('event', { url: '/conheca' }), null);
-    assert.equal(antesDeEnviarVenda('event', null), null);
-    assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/conheca', name: 'pedido-enviado' }), null);
+    assert.equal(filtrarVenda('identify', { website: ID, url: '/conheca', data: { email: 'x@y.z' } }), null);
+    assert.equal(filtrarVenda('event', { url: '/conheca' }), null);
+    assert.equal(filtrarVenda('event', null), null);
+    assert.equal(filtrarVenda('event', { website: ID, url: '/conheca', name: 'pedido-enviado' }), null);
     assert.equal(referrerLimpoVenda('/convite/token-secreto?x=1'), '');
     assert.equal(referrerLimpoVenda('/planos?email=x%40y.z'), '/planos');
     assert.equal(referrerLimpoVenda('android-app://com.whatsapp/'), '');
     // r3: só origens conhecidas; um domínio com nome de pessoa não sai, na visita nem no clique
     for (const pessoal of ['https://maria-silva.exemplo.test/', 'https://maria-silva.google.com.evil.test/', 'https://www-google.com/', 'https://google.com:8443/', 'https://joao.blogspot.com/post']) {
         assert.equal(referrerLimpoVenda(pessoal), '', pessoal);
-        assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal })?.referrer, '', pessoal);
-        assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: pessoal, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, '', pessoal);
+        assert.equal(filtrarVenda('event', { website: ID, url: '/planos', referrer: pessoal })?.referrer, '', pessoal);
+        assert.equal(filtrarVenda('event', { website: ID, url: '/planos', referrer: pessoal, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, '', pessoal);
     }
     const carga = { website: ID, url: '/planos', referrer: 'https://www.google.com/' };
-    assert.equal(antesDeEnviarVenda('event', carga)?.referrer, 'https://www.google.com');
-    assert.equal(antesDeEnviarVenda('event', { ...carga, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://www.google.com');
-    assert.equal(antesDeEnviarVenda('event', { website: ID, url: '/planos', referrer: 'https://L.Instagram.com/?u=x', name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://l.instagram.com');
+    assert.equal(filtrarVenda('event', carga)?.referrer, 'https://www.google.com');
+    assert.equal(filtrarVenda('event', { ...carga, name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://www.google.com');
+    assert.equal(filtrarVenda('event', { website: ID, url: '/planos', referrer: 'https://L.Instagram.com/?u=x', name: 'cadastro-abrir', data: { local: 'topo' } })?.referrer, 'https://l.instagram.com');
     assert.equal(referrerLimpoVenda('http://www.google.com.br/url?q=maria'), 'https://www.google.com.br');
     assert.equal(urlLimpaVenda('/CONHECA?utm_source=Instagram'), '/conheca?utm_source=instagram');
 });
@@ -241,7 +259,7 @@ test('o script só é montado pelo site de venda: nada no layout raiz, no painel
     assert.match(umami, /strategy="afterInteractive"/);
     assert.match(umami, /data-before-send=\{NOME_ANTES_DE_ENVIAR\}/);
     // a barreira é instalada no render, antes do <Script> (cujo efeito injeta o rastreador)
-    const instalacao = umami.indexOf('instalarAntesDeEnviar(config.campanhas);');
+    const instalacao = umami.indexOf('instalarAntesDeEnviar(config);');
     assert.ok(instalacao >= 0 && instalacao < umami.indexOf('return <Script'));
     const site = readFileSync('components/site/Site.tsx', 'utf8');
     assert.match(site, /atributosEvento\('email-clique', \{ local: 'contato', assunto: 'equipe' \}\)/);
