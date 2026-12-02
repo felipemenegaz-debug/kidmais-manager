@@ -155,8 +155,8 @@ export function baseDaTranscricaoOpenAI(env: Ambiente): string | null {
 }
 
 function adicionarIdiomasGptTranscribe(formulario: FormData): void {
-  // Formato multipart presumido: lista de códigos serializada como JSON.
-  formulario.append("languages", JSON.stringify(["pt"]));
+  // O multipart usa um campo languages[] por código de idioma.
+  formulario.append("languages[]", "pt");
 }
 
 export function criarTranscritorOpenAI(env: Ambiente, buscar: Buscador): TranscritorAudio {

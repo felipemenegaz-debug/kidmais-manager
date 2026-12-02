@@ -144,9 +144,9 @@ test("A1 provedor de transcrição é papel próprio: conversa em DEEPSEEK e tra
   const { d, registro } = deps(t);
   // A duração de 12 s medida no Ogg custa 900 micros a US$ 0,0045 por minuto.
   assert.deepEqual(await transcreverComOrcamento(d, { bytes: ogg(12), mime: "audio/ogg; codecs=opus" }, alvo), { ok: true, texto: "festa dia 20", segundos: 12 });
-  assert.deepEqual([...pedidos[0].keys()], ["file", "model", "languages"]);
+  assert.deepEqual([...pedidos[0].keys()], ["file", "model", "languages[]"]);
   assert.equal(pedidos[0].get("model"), "gpt-transcribe");
-  assert.equal(pedidos[0].get("languages"), '["pt"]');
+  assert.equal(pedidos[0].get("languages[]"), "pt");
   const u = registro.usos[0];
   assert.deepEqual([u.provedor, u.modelo, u.tokensEntrada, u.tokensSaida, u.custoEstimadoMicros, u.sucesso], ["OPENAI", "gpt-transcribe", 0, 0, 900, true]);
   // AI_TRANSCRIPTION_MODEL troca o modelo; o preço é procurado pelo par provedor+modelo da transcrição.
@@ -224,9 +224,9 @@ test("A1 adaptador OPENAI: variante de gpt-transcribe aceita resposta com langua
   }
   assert.equal(pedidos.length, 3);
   for (const form of pedidos) {
-    assert.deepEqual([...form.keys()], ["file", "model", "languages"]);
+    assert.deepEqual([...form.keys()], ["file", "model", "languages[]"]);
     assert.equal(form.get("model"), modelo);
-    assert.equal(form.get("languages"), '["pt"]');
+    assert.equal(form.get("languages[]"), "pt");
   }
 });
 
