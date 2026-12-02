@@ -365,6 +365,9 @@ const ESTADO_POSTGRES = {
   // U2r passo 2 (LOCAL 01/12/2026): lista de escopos do painel com a principal; mesmo modelo e base do passo 1; inércia de
   // configuracao-unidade.ts e da rota da agenda de 73959dc7 × as novas; GET e escritor no regime; Salões do dia; Pacotes.
   "lib/agenda/escopos-painel-u2r.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 3 (LOCAL 01/12/2026): "marcar livre" recusa com bloqueio conflitante remanescente e os escritores legados
+  // fechados no regime; mesmo modelo e base dos passos 1 e 2; inércia da rota da disponibilidade de cbd60862 × a nova.
+  "lib/disponibilidade/livre-legados-u2r-p3.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
