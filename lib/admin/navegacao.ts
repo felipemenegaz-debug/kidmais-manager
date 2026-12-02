@@ -85,6 +85,7 @@ const CONFIGURACAO: Array<ItemNavegacao & { autoridade: 'empresa' | 'plataforma'
     { href: '/admin/configuracoes/descontos', rotulo: 'Descontos e formas de pagamento', grupo: 'Configurações', autoridade: 'empresa' },
     // 083: o WhatsApp é da EMPRESA (cada uma conecta o próprio número): Gestão na empresa selecionada.
     { href: '/admin/configuracoes/whatsapp', rotulo: 'WhatsApp', grupo: 'Configurações', autoridade: 'empresa' },
+    { href: '/admin/configuracoes/meta', rotulo: 'Meta', grupo: 'Configurações', autoridade: 'empresa' },
     // 095: compra e devolução de créditos são da Gestão da empresa (lib/creditos/compra.ts exigirGestao).
     { href: '/admin/configuracoes/creditos', rotulo: 'IA e créditos', grupo: 'Configurações', autoridade: 'empresa' },
 ];

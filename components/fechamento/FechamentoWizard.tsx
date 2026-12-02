@@ -25,6 +25,7 @@ import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
+import { eventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
 import { focarPrimeiroErro, mapaErros, propsCampo, type ErroCampo } from "@/lib/ui/erros-formulario";
@@ -304,6 +305,12 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   const envioEmCurso = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [concluido, setConcluido] = useState(false);
+  // Meta (147): início da pré-reserva. Só sai se a página tiver pixel e a pessoa tiver aceitado os cookies.
+  const idCheckoutMeta = useRef<string | null>(null);
+  useEffect(() => {
+    idCheckoutMeta.current ??= idDeOcorrenciaMeta("checkout");
+    eventoMeta("InitiateCheckout", {}, idCheckoutMeta.current);
+  }, []);
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});
@@ -1575,6 +1582,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
         throw new Error(
           falha?.erro || "Não foi possível enviar o fechamento para conferência.",
         );
+      }
+      // Meta (147): o mesmo event_id do servidor (lead-<pedido>), para a Meta juntar navegador e servidor.
+      const enviadoOk = await resposta.json().catch(() => null) as { fechamentoId?: unknown; metaEventId?: unknown } | null;
+      if (typeof enviadoOk?.fechamentoId === "string") {
+        eventoMeta("Lead", {}, typeof enviadoOk.metaEventId === "string" ? enviadoOk.metaEventId : `lead-${enviadoOk.fechamentoId}`);
       }
       setConcluido(true);
       window.scrollTo({ top: 0, behavior: "smooth" });

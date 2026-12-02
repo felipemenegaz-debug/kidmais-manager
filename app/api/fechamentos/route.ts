@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
 import { FORMA_PAGAMENTO_BANCO, traduzirAdicionais } from "@/lib/fechamentos/comercial-input";
@@ -10,6 +10,8 @@ import {
 import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { registrarLeadPublico, sinaisDaRequisicao, urlDoPedidoPublico } from "@/lib/marketing/meta/lead-publico";
+import { eventIdDe } from "@/lib/marketing/meta/normalizacao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
 import { apiErrorResponse } from "@/lib/http/api-response";
@@ -316,6 +318,17 @@ export async function POST(request: NextRequest) {
 
     const fechamento = resultado.fechamento;
     const resumo = resultado.resumoComercial;
+    // Meta (147): só com consentimento. O id do Lead é determinístico e sai já na resposta (o pixel repete o mesmo id);
+    // a gravação na fila roda depois da resposta, numa transação própria, sem atrasar nem derrubar o pedido.
+    const meta = requestMetadata(request);
+    const sinaisMeta = sinaisDaRequisicao({ cookie: request.headers.get("cookie"), ip: meta.ip, navegador: meta.userAgent });
+    const metaEventId = sinaisMeta.consentiu ? eventIdDe("Lead", fechamento.id) : null;
+    if (metaEventId) {
+      const urlOrigem = urlDoPedidoPublico(request.headers.get("referer"), request.headers.get("x-forwarded-host") ?? request.headers.get("host"));
+      const empresaMeta = escopo.empresaId;
+      const pedidoMeta = fechamento.id;
+      after(() => registrarLeadPublico(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, urlOrigem));
+    }
 
     return NextResponse.json(
       {
@@ -325,6 +338,7 @@ export async function POST(request: NextRequest) {
         status: fechamento.status,
         negociacaoNecessaria: resultado.negociacaoNecessaria,
         persistido: true,
+        ...(metaEventId ? { metaEventId } : {}),
         // Endereço por empresa: nada sobre o cadastro (CPF gravado ou não) sai na resposta pública.
         crm: escopo.porCodigo ? undefined : {
           clienteNovo: resultado.cliente.novo,

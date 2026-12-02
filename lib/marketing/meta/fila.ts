@@ -1,0 +1,330 @@
+import { randomUUID } from 'node:crypto';
+import type { DbExecutor } from '../../db/contracts.ts';
+import { decifrarTokenMeta, CredencialMetaError } from './credencial.ts';
+import { escopoDaEmpresaMeta, escopoGlobalMeta } from './escopo.ts';
+import { enviarEventos, type DependenciasGraph, type ResultadoEnvio } from './graph.ts';
+import { eventIdDe, fbcDoFbclid, fbcValido, fbpValido } from './normalizacao.ts';
+import { eventoTemIdentificador, montarCorpo, montarEvento, type EventoCapi } from './payload.ts';
+
+/**
+ * Fila da Conversions API (147).
+ *
+ *   Lead            — só com consentimento (Aceitar na página). Gravado depois da resposta do pedido público
+ *                     (registrarLeadDoPedido), numa transação própria; nunca derruba nem atrasa a família.
+ *   SinalConfirmado — varredura: recebimento com garantia (pre_reserva_recebimentos) depois de `ligado_em`.
+ *   Purchase        — varredura: contrato ASSINADO depois de `ligado_em`, por qualquer caminho (site, papel, negociação
+ *                     fechada fora do site). Contrato importado (festa antiga) fica de fora.
+ *
+ * Deduplicação: UNIQUE (empresa_id, event_id) + ON CONFLICT DO NOTHING; o event_id é determinístico.
+ * Envio: a reserva é feita por empresa, logo antes do envio dela, com um `posse_id` novo; concluir ou descartar exige
+ * esse id (uma conclusão atrasada, depois de outra instância reservar de novo, não altera nada). Espera crescente, teto
+ * de tentativas. A linha guarda só ids, valor e a URL pública do pedido; e-mail e telefone são lidos no envio e vão com
+ * hash. O erro é só um código. Alcance: RLS da 147 (escopo.ts).
+ */
+
+export const MAX_TENTATIVAS = 8;
+export const POSSE_MINUTOS = 5;
+export const LOTE = 50;
+export const EMPRESAS_POR_CICLO = 20;
+export const RETENCAO_SINAIS_DIAS = 90;
+/** Chave da versão do token ausente no ambiente: problema de configuração; o evento espera sem gastar tentativa. */
+export const ESPERA_CONFIGURACAO_MINUTOS = 30;
+
+/** Espera antes da tentativa n (1, 2, 4, 8… minutos, até 6 h). */
+export function esperaMinutos(tentativas: number) {
+  return Math.min(2 ** Math.max(0, tentativas - 1), 360);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lead: sinais do navegador + evento, no momento do pedido público
+
+export type SinaisDoPedido = { consentiu: boolean; fbcCookie: string | null; fbpCookie: string | null; fbclid: string | null;
+  fbclidEmMs: number | null; ip: string | null; navegador: string | null; agoraMs: number };
+
+/** fbc: cookie do pixel quando válido; senão, montado do fbclid guardado pela página depois do Aceitar. */
+export function sinaisParaGravar(s: SinaisDoPedido) {
+  if (!s.consentiu) return null;
+  const fbc = fbcValido(s.fbcCookie) ?? fbcDoFbclid(s.fbclid, s.fbclidEmMs ?? s.agoraMs);
+  const fbp = fbpValido(s.fbpCookie);
+  const ip = s.ip && /^[0-9a-fA-F:.]{3,45}$/.test(s.ip) ? s.ip : null;
+  const navegador = s.navegador ? s.navegador.slice(0, 512) : null;
+  return { fbc, fbp, ip, navegador };
+}
+
+/** URL pública do pedido sem consulta nem fragmento (nada pessoal); null se não for http(s). */
+export function urlOrigemCanonica(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const limpa = `${u.origin}${u.pathname}`;
+    return limpa.length <= 500 && !/[\s?#]/.test(limpa.slice(u.origin.length)) ? limpa : null;
+  } catch { return null; }
+}
+
+export async function empresaLigada(tx: DbExecutor, empresaId: string) {
+  const { rows } = await tx.query<{ ligado: boolean }>(
+    `SELECT ligado FROM meta_capi_configuracoes WHERE empresa_id=$1`, [empresaId]);
+  return rows[0]?.ligado === true;
+}
+
+/**
+ * Sem consentimento, nada: nem sinais nem Lead (os hashes do contato também são dado da pessoa). Com consentimento e a
+ * integração ligada, grava os sinais e o Lead. O INSERT … SELECT (e o gatilho da 147) conferem que o pedido é da empresa.
+ * Devolve o event_id gravado, ou null.
+ */
+export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, fechamentoId: string, s: SinaisDoPedido, urlOrigem: string | null = null) {
+  if (!s.consentiu) return null;
+  await escopoDaEmpresaMeta(tx, empresaId);
+  if (!(await empresaLigada(tx, empresaId))) return null;
+  const sinais = sinaisParaGravar(s);
+  if (sinais && (sinais.fbc || sinais.fbp || sinais.ip)) {
+    await tx.query(
+      `INSERT INTO meta_capi_sinais (empresa_id, fechamento_id, fbc, fbp, ip, navegador)
+       SELECT f.empresa_id, f.id, $3, $4, $5::inet, $6 FROM fechamentos f WHERE f.empresa_id=$1 AND f.id=$2
+       ON CONFLICT (empresa_id, fechamento_id) DO NOTHING`,
+      [empresaId, fechamentoId, sinais.fbc, sinais.fbp, sinais.ip, sinais.navegador]);
+  }
+  const eventId = eventIdDe('Lead', fechamentoId);
+  await tx.query(
+    `INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, ocorrido_em, url_origem)
+     SELECT f.empresa_id, $3, 'Lead', f.id, clock_timestamp(), $4 FROM fechamentos f WHERE f.empresa_id=$1 AND f.id=$2
+     ON CONFLICT (empresa_id, event_id) DO NOTHING`,
+    [empresaId, fechamentoId, eventId, urlOrigemCanonica(urlOrigem)]);
+  return eventId;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Varredura do sinal e do contrato (todas as empresas ligadas)
+
+export const SQL_VARRER_SINAL = `
+  INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, valor_centavos, ocorrido_em)
+  SELECT DISTINCT ON (r.empresa_id, r.fechamento_id) r.empresa_id, 'sinal-' || r.fechamento_id::text, 'SinalConfirmado',
+         r.fechamento_id, r.valor_centavos, r.confirmado_em
+    FROM pre_reserva_recebimentos r
+    JOIN meta_capi_configuracoes c ON c.empresa_id = r.empresa_id AND c.ligado
+   WHERE r.garantia_ate IS NOT NULL AND r.confirmado_em >= c.ligado_em
+   ORDER BY r.empresa_id, r.fechamento_id, r.confirmado_em
+  ON CONFLICT (empresa_id, event_id) DO NOTHING`;
+
+// Valor: comercial.valorFinalContrato da primeira versão assinada; reserva no valor aprovado/negociado do pedido.
+export const SQL_VARRER_CONTRATO = `
+  INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, contrato_id, valor_centavos, ocorrido_em)
+  SELECT f.empresa_id, 'purchase-' || ct.id::text, 'Purchase', f.id, ct.id,
+         NULLIF(round(coalesce(
+           (SELECT CASE WHEN (v.snapshot->'comercial'->>'valorFinalContrato') ~ '^[0-9]+(\\.[0-9]+)?$'
+                        THEN (v.snapshot->'comercial'->>'valorFinalContrato')::numeric END
+              FROM contrato_versoes v WHERE v.contrato_id = ct.id AND v.status = 'ASSINADA' ORDER BY v.numero_versao LIMIT 1),
+           f.valor_aprovado, f.valor_negociado, 0) * 100)::bigint, 0),
+         ct.assinado_em
+    FROM contratos ct
+    JOIN fechamentos f ON f.id = ct.fechamento_id
+    JOIN meta_capi_configuracoes c ON c.empresa_id = f.empresa_id AND c.ligado
+   WHERE ct.status = 'ASSINADO' AND ct.assinado_em >= c.ligado_em
+     AND NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = f.id)
+  ON CONFLICT (empresa_id, event_id) DO NOTHING`;
+
+export async function varrer(tx: DbExecutor) {
+  await escopoGlobalMeta(tx);
+  const sinal = await tx.query(SQL_VARRER_SINAL);
+  const contrato = await tx.query(SQL_VARRER_CONTRATO);
+  // Retenção dos sinais do navegador (D-META-4).
+  await tx.query(`DELETE FROM meta_capi_sinais WHERE capturado_em < clock_timestamp() - make_interval(days => $1)`, [RETENCAO_SINAIS_DIAS]);
+  return { sinais: sinal.rowCount ?? 0, contratos: contrato.rowCount ?? 0 };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Envio
+
+type Reservado = { id: string; empresa_id: string; event_id: string; evento: 'Lead' | 'SinalConfirmado' | 'Purchase';
+  fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null };
+
+const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= clock_timestamp() AND (posse_ate IS NULL OR posse_ate < clock_timestamp())`;
+
+/** Empresas com evento a enviar agora. A reserva de cada uma é feita só na vez dela (perto do envio). */
+export async function empresasComFila(tx: DbExecutor, limite = EMPRESAS_POR_CICLO) {
+  await escopoGlobalMeta(tx);
+  const { rows } = await tx.query<{ empresa_id: string }>(
+    `SELECT DISTINCT empresa_id::text FROM meta_capi_eventos WHERE ${ELEGIVEL} LIMIT $1`, [limite]);
+  return rows.map((r) => r.empresa_id);
+}
+
+export async function reservar(tx: DbExecutor, empresaId: string, posseId: string, limite = LOTE) {
+  const { rows } = await tx.query<Reservado>(`
+    UPDATE meta_capi_eventos e SET posse_ate = clock_timestamp() + make_interval(mins => $3), posse_id = $2
+     WHERE e.id IN (SELECT id FROM meta_capi_eventos
+                     WHERE empresa_id = $1 AND ${ELEGIVEL}
+                     ORDER BY proxima_tentativa_em LIMIT $4 FOR UPDATE SKIP LOCKED)
+    RETURNING e.id::text, e.empresa_id::text, e.event_id, e.evento, e.fechamento_id::text, e.valor_centavos::text,
+              e.ocorrido_em, e.tentativas, e.url_origem`, [empresaId, posseId, POSSE_MINUTOS, limite]);
+  return rows;
+}
+
+type Config = { pixel_id: string; token_cifrado: Buffer; token_iv: Buffer; token_tag: Buffer; token_chave_versao: number; codigo_teste: string | null; ligado: boolean };
+type Contato = { cliente_id: string | null; email: string | null; telefone: string | null; whatsapp: string | null };
+type Sinais = { fbc: string | null; fbp: string | null; ip: string | null; navegador: string | null };
+
+export type Transacao = <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+export type DependenciasFila = { transacao: Transacao; graph: DependenciasGraph; env?: Record<string, string | undefined> };
+
+type Conclusao =
+  | { ok: true; simulado: boolean }
+  | { ok: false; erro: string; definitivo: boolean; tentativas: number }
+  | { adiar: string }
+  | { descartar: string };
+
+/** Só altera a linha se a posse ainda for desta reserva. Devolve se alterou. */
+export async function concluir(tx: DbExecutor, id: string, posseId: string, r: Conclusao) {
+  if ('descartar' in r) {
+    const u = await tx.query(`UPDATE meta_capi_eventos SET estado='DESCARTADO', posse_ate=NULL, posse_id=NULL, ultimo_erro=$3,
+      ultimo_erro_em=clock_timestamp() WHERE id=$1 AND posse_id=$2`, [id, posseId, r.descartar]);
+    return (u.rowCount ?? 0) > 0;
+  }
+  if ('adiar' in r) {
+    const u = await tx.query(`UPDATE meta_capi_eventos SET posse_ate=NULL, posse_id=NULL, ultimo_erro=$3, ultimo_erro_em=clock_timestamp(),
+      proxima_tentativa_em=clock_timestamp() + make_interval(mins => $4) WHERE id=$1 AND posse_id=$2`,
+    [id, posseId, r.adiar, ESPERA_CONFIGURACAO_MINUTOS]);
+    return (u.rowCount ?? 0) > 0;
+  }
+  if (r.ok) {
+    const u = await tx.query(`UPDATE meta_capi_eventos SET estado='ENVIADO', simulado=$3, enviado_em=clock_timestamp(), posse_ate=NULL,
+      posse_id=NULL, tentativas=tentativas+1, ultimo_erro=NULL WHERE id=$1 AND posse_id=$2`, [id, posseId, r.simulado]);
+    return (u.rowCount ?? 0) > 0;
+  }
+  const esgotou = r.definitivo || r.tentativas + 1 >= MAX_TENTATIVAS;
+  const u = await tx.query(`UPDATE meta_capi_eventos SET estado=$3, tentativas=tentativas+1, posse_ate=NULL, posse_id=NULL, ultimo_erro=$4,
+      ultimo_erro_em=clock_timestamp(), proxima_tentativa_em=clock_timestamp() + make_interval(mins => $5) WHERE id=$1 AND posse_id=$2`,
+  [id, posseId, esgotou ? 'ERRO' : 'PENDENTE', r.erro.slice(0, 64), esperaMinutos(r.tentativas + 1)]);
+  return (u.rowCount ?? 0) > 0;
+}
+
+type ParaEnviar = { id: string; tentativas: number; evento: EventoCapi };
+
+/**
+ * Envia e devolve o resultado de cada evento. Confirmação só com `events_received` igual ao enviado; qualquer outra
+ * (corpo ilegível, 0, parcial) é inconclusiva e volta para a fila com os mesmos event_id (a Meta deduplica).
+ * Rejeição de conteúdo num lote com mais de um evento: divide ao meio até isolar o evento ruim.
+ */
+export async function enviarComDivisao(graph: DependenciasGraph, pixelId: string, token: string, codigoTeste: string | null, eventos: ParaEnviar[]):
+  Promise<Array<{ e: ParaEnviar; r: ResultadoEnvio }>> {
+  const r = await enviarEventos(graph, pixelId, token, montarCorpo(eventos.map((x) => x.evento), codigoTeste));
+  if (r.ok) {
+    if (r.recebidos === eventos.length) return eventos.map((e) => ({ e, r }));
+    const inconclusivo: ResultadoEnvio = { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA', definitivo: false };
+    return eventos.map((e) => ({ e, r: inconclusivo }));
+  }
+  if (r.payload && eventos.length > 1) {
+    const meio = Math.ceil(eventos.length / 2);
+    return [
+      ...(await enviarComDivisao(graph, pixelId, token, codigoTeste, eventos.slice(0, meio))),
+      ...(await enviarComDivisao(graph, pixelId, token, codigoTeste, eventos.slice(meio))),
+    ];
+  }
+  return eventos.map((e) => ({ e, r }));
+}
+
+/** Por empresa: reserva, monta, envia fora da transação e conclui sob a mesma posse. Empresa desligada: descarta. */
+export async function processarCiclo(deps: DependenciasFila) {
+  const resumo = { varridos: 0, enviados: 0, simulados: 0, falhas: 0, descartados: 0 };
+  const v = await deps.transacao((tx) => varrer(tx));
+  resumo.varridos = v.sinais + v.contratos;
+  const empresas = await deps.transacao((tx) => empresasComFila(tx));
+
+  for (const empresaId of empresas) {
+    const posseId = randomUUID();
+    const preparo = await deps.transacao(async (tx) => {
+      await escopoGlobalMeta(tx);
+      const lote = await reservar(tx, empresaId, posseId);
+      if (!lote.length) return { tipo: 'nada' } as const;
+      const c = (await tx.query<Config>(`SELECT pixel_id, token_cifrado, token_iv, token_tag, token_chave_versao, codigo_teste, ligado
+        FROM meta_capi_configuracoes WHERE empresa_id=$1`, [empresaId])).rows[0];
+      if (!c?.ligado || !c.pixel_id || !c.token_cifrado) {
+        for (const r of lote) await concluir(tx, r.id, posseId, { descartar: 'DESLIGADO' });
+        return { tipo: 'descartar', n: lote.length } as const;
+      }
+      let token: string;
+      try {
+        token = decifrarTokenMeta({ cifrado: c.token_cifrado, iv: c.token_iv, tag: c.token_tag, versao: c.token_chave_versao }, empresaId, deps.env);
+      } catch (erro) {
+        const codigo = erro instanceof CredencialMetaError ? erro.code : 'TOKEN_INTEGRIDADE';
+        for (const r of lote) {
+          await concluir(tx, r.id, posseId, codigo === 'CHAVE_INDISPONIVEL'
+            ? { adiar: codigo }
+            : { ok: false, erro: codigo, definitivo: false, tentativas: r.tentativas });
+        }
+        return { tipo: 'falhar', n: lote.length } as const;
+      }
+      const eventos: ParaEnviar[] = [];
+      let descartados = 0;
+      for (const r of lote) {
+        const contato = (await tx.query<Contato>(`SELECT cl.id::text AS cliente_id, cl.email, cl.telefone, cl.whatsapp
+          FROM fechamentos f LEFT JOIN clientes cl ON cl.id = f.cliente_id WHERE f.empresa_id=$1 AND f.id=$2`, [empresaId, r.fechamento_id])).rows[0];
+        const sinais = (await tx.query<Sinais>(`SELECT fbc, fbp, host(ip) AS ip, navegador FROM meta_capi_sinais
+          WHERE empresa_id=$1 AND fechamento_id=$2`, [empresaId, r.fechamento_id])).rows[0] ?? null;
+        const evento = montarEvento({
+          evento: r.evento, eventId: r.event_id, ocorridoEm: new Date(r.ocorrido_em),
+          contato: { clienteId: contato?.cliente_id ?? null, email: contato?.email ?? null, telefone: contato?.telefone ?? null, whatsapp: contato?.whatsapp ?? null },
+          sinais, valorCentavos: r.valor_centavos === null ? null : Number(r.valor_centavos), urlOrigem: r.url_origem,
+        });
+        if (!eventoTemIdentificador(evento)) {
+          await concluir(tx, r.id, posseId, { descartar: 'SEM_IDENTIFICADOR' });
+          descartados++;
+          continue;
+        }
+        eventos.push({ id: r.id, tentativas: r.tentativas, evento });
+      }
+      return { tipo: 'enviar', pixelId: c.pixel_id, token, codigoTeste: c.codigo_teste, eventos, descartados } as const;
+    });
+    if (preparo.tipo === 'nada') continue;
+    if (preparo.tipo === 'descartar') { resumo.descartados += preparo.n; continue; }
+    if (preparo.tipo === 'falhar') { resumo.falhas += preparo.n; continue; }
+    resumo.descartados += preparo.descartados;
+    if (!preparo.eventos.length) continue;
+
+    // A rede fica FORA da transação: nenhuma trava do banco espera a Meta.
+    const resultados = await enviarComDivisao(deps.graph, preparo.pixelId, preparo.token, preparo.codigoTeste, preparo.eventos);
+    await deps.transacao(async (tx) => {
+      await escopoGlobalMeta(tx);
+      for (const { e, r } of resultados) {
+        await concluir(tx, e.id, posseId, r.ok ? { ok: true, simulado: r.simulado } : { ok: false, erro: r.erro, definitivo: r.definitivo, tentativas: e.tentativas });
+      }
+    });
+    for (const { r } of resultados) {
+      if (!r.ok) resumo.falhas++;
+      else if (r.simulado) resumo.simulados++;
+      else resumo.enviados++;
+    }
+  }
+  return resumo;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Painel de status (por empresa)
+
+export type PainelMeta = {
+  ultimoEnviado: { evento: string; enviadoEm: string; simulado: boolean } | null;
+  pendentes: number;
+  comErro: Array<{ evento: string; erro: string; tentativas: number; quando: string }>;
+  contagem: Record<string, number>;
+};
+
+export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<PainelMeta> {
+  await escopoDaEmpresaMeta(tx, empresaId);
+  const ultimo = (await tx.query<{ evento: string; enviado_em: string; simulado: boolean }>(
+    `SELECT evento, enviado_em::text, simulado FROM meta_capi_eventos WHERE empresa_id=$1 AND estado='ENVIADO'
+      ORDER BY enviado_em DESC LIMIT 1`, [empresaId])).rows[0];
+  const erros = (await tx.query<{ evento: string; ultimo_erro: string; tentativas: number; quando: string }>(
+    `SELECT evento, coalesce(ultimo_erro,'DESCONHECIDO') AS ultimo_erro, tentativas, coalesce(ultimo_erro_em, criado_em)::text AS quando
+       FROM meta_capi_eventos WHERE empresa_id=$1 AND (estado='ERRO' OR (estado='PENDENTE' AND ultimo_erro IS NOT NULL))
+      ORDER BY coalesce(ultimo_erro_em, criado_em) DESC LIMIT 20`, [empresaId])).rows;
+  const contagem = (await tx.query<{ estado: string; n: string }>(
+    `SELECT estado, count(*)::text AS n FROM meta_capi_eventos WHERE empresa_id=$1 AND criado_em > clock_timestamp() - interval '30 days'
+      GROUP BY estado`, [empresaId])).rows;
+  const mapa = Object.fromEntries(contagem.map((c) => [c.estado, Number(c.n)]));
+  return {
+    ultimoEnviado: ultimo ? { evento: ultimo.evento, enviadoEm: ultimo.enviado_em, simulado: ultimo.simulado } : null,
+    pendentes: mapa.PENDENTE ?? 0,
+    comErro: erros.map((e) => ({ evento: e.evento, erro: e.ultimo_erro, tentativas: e.tentativas, quando: e.quando })),
+    contagem: mapa,
+  };
+}

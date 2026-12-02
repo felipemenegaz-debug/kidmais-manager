@@ -1,0 +1,12 @@
+-- Antes da 147: tabelas e funções não podem existir; empresas, fechamentos, contratos e a 145 precisam existir.
+SELECT to_regclass('public.meta_capi_configuracoes') IS NULL AS sem_configuracoes,
+       to_regclass('public.meta_capi_sinais') IS NULL AS sem_sinais,
+       to_regclass('public.meta_capi_eventos') IS NULL AS sem_eventos,
+       to_regprocedure('public.kidmais147_pedido_da_empresa()') IS NULL AND to_regprocedure('public.kidmais147_alcance(uuid)') IS NULL AS sem_funcoes,
+       to_regclass('public.empresas') IS NOT NULL AS com_empresas,
+       to_regclass('public.fechamentos') IS NOT NULL AND to_regclass('public.contratos') IS NOT NULL AS com_fechamentos_contratos,
+       to_regclass('public.pre_reserva_comprovantes') IS NOT NULL AS com_145,
+       -- Registro (129): a 145 concluída e não arquivada. NULL quando o registro não existe; precisa ser true em staging e production.
+       CASE WHEN to_regclass('public.operacao_migration_tentativas') IS NULL THEN NULL
+            ELSE (SELECT count(*) > 0 FROM operacao_migration_tentativas
+                   WHERE migration = '145' AND situacao = 'CONCLUIDA' AND arquivada_em IS NULL) END AS registro_145;

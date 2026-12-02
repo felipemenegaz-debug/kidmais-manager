@@ -23,6 +23,15 @@ function props(empresa: string, busca: Record<string, string | string[]> = {}): 
   return { params: Promise.resolve({ empresa }), searchParams: Promise.resolve(busca) };
 }
 
+/** A tela do legado vem num fragmento com o <PixelMeta> (147) depois dela; a tela continua sendo o primeiro elemento. */
+function telaPrincipal(elemento: ReactElement): ReactElement {
+  const filhos = (elemento.props as { children?: unknown }).children;
+  if (typeof elemento.type !== "symbol" || !Array.isArray(filhos)) return elemento;
+  assert.equal(filhos.length, 2);
+  assert.equal((filhos[1] as ReactElement).type, "PixelMeta");
+  return filhos[0] as ReactElement;
+}
+
 function carregar(rota: string, status = "ATIVA") {
   const consultasNormais: string[] = [];
   const arquivo = rota ? `${RAIZ}/${rota}/page.tsx` : `${RAIZ}/page.tsx`;
@@ -62,6 +71,9 @@ function carregar(rota: string, status = "ATIVA") {
     "lib/convites/logo-buffet": { marcaDoBuffet: async () => ({ logoDataUrl: "logo-outro-buffet" }) },
     "lib/perfil/nome-publico": { nomePublicoDaEmpresa: async () => "Outro Buffet" },
     "lib/perfil/contato-publico": { contatoPublicoDaEmpresa: () => null },
+    // Meta (147): o aviso de cookies e o pixel ficam ao lado da tela; sem pixel configurado o componente não mostra nada.
+    "components/marketing/meta/PixelMeta": "PixelMeta",
+    "lib/marketing/meta/pixel-publico": { pixelPublicoDaEmpresa: async () => null, empresaDaPaginaLegada: () => ID },
   }) as Pagina;
   return { pagina, consultasNormais };
 }
@@ -76,7 +88,7 @@ test("o legado abre as telas globais só com a base, herda os metadados e recusa
     } else if (rota === "saloes") {
       await assert.rejects(pagina.default(entrada), { message: "404" });
     } else {
-      const tela = await pagina.default(entrada);
+      const tela = telaPrincipal(await pagina.default(entrada));
       assert.equal(tela.type, rota === "disponibilidade" ? "DisponibilidadePublica" : "FechamentoWizard");
       assert.deepEqual(tela.props, { base: CODIGO });
     }
@@ -89,7 +101,7 @@ test("fechamento e orçamento do legado reconhecem o atalho do painel pelo prime
     const { pagina } = carregar(rota);
     await assert.rejects(pagina.default(props(CODIGO, { contexto: ["ADMIN", "PUBLICO"] })), { message: "redirect:/clientes?acao=fechamento" });
     await assert.rejects(pagina.default(props(CODIGO, { origem: "ATENDIMENTO_KIDMAIS" })), { message: "redirect:/clientes?acao=fechamento" });
-    const tela = await pagina.default(props(CODIGO, { contexto: ["PUBLICO", "ADMIN"], origem: ["SITE", "ATENDIMENTO_KIDMAIS"] }));
+    const tela = telaPrincipal(await pagina.default(props(CODIGO, { contexto: ["PUBLICO", "ADMIN"], origem: ["SITE", "ATENDIMENTO_KIDMAIS"] })));
     assert.equal(tela.type, "FechamentoWizard");
   }
 });
