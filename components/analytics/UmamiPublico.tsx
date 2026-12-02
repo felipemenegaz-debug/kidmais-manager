@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import {
   montarUmamiPublico,
+  registrarEntradaMinhaFestaPendente,
   registrarEventoPublico,
   registrarPaginaPublica,
   type EventoPublico,
@@ -35,7 +36,10 @@ export default function UmamiPublico({ rota, empresa, dados }: {
   const extras = dados ? JSON.stringify(dados) : "";
   useEffect(() => {
     const chave = `${rota}|${empresa ?? ""}|${extras}`;
-    if (ultimaVista.current === chave || !montarUmamiPublico(empresa)) return;
+    if (ultimaVista.current === chave) return;
+    const montado = montarUmamiPublico(empresa);
+    if (rota === "/minha-festa") registrarEntradaMinhaFestaPendente(empresa);
+    if (!montado) return;
     ultimaVista.current = chave;
     registrarPaginaPublica(rota);
     registrarEventoPublico(ABERTURA[rota], { ...(extras ? JSON.parse(extras) : {}), empresa } as never, undefined, rota);

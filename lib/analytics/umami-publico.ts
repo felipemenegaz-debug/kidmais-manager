@@ -175,9 +175,6 @@ export function dadosPermitidosPublico(evento: unknown, dados: unknown): Record<
   return saida;
 }
 
-/** Campos da carga do tracker do Umami que podem seguir como estão (o resto é refeito aqui ou descartado). */
-const CAMPOS_MANTIDOS = ["hostname", "screen", "language"] as const;
-
 /**
  * `data-before-send` do tracker: última barreira antes da rede, para qualquer chamada (inclusive de outro código).
  * Só `event` passa (page view é um `event` sem nome). url e título viram o nome de rota; referrer, só a origem ou a
@@ -189,9 +186,9 @@ export function antesDeEnviarPublico(tipo: unknown, carga: unknown, janela = jan
   const entrada = carga as Record<string, unknown>;
   if (entrada.website !== contexto.config.websiteId) return null;
   const saida: Record<string, unknown> = { website: contexto.config.websiteId };
-  for (const campo of CAMPOS_MANTIDOS) {
-    if (typeof entrada[campo] === "string") saida[campo] = entrada[campo];
-  }
+  if (janela?.location?.hostname) saida.hostname = janela.location.hostname;
+  if (janela?.screen) saida.screen = `${janela.screen.width}x${janela.screen.height}`;
+  if (janela?.navigator?.language) saida.language = janela.navigator.language;
   const rota = rotaPublicaDoCaminho(entrada.url);
   saida.url = rota;
   saida.title = rota;
@@ -215,7 +212,10 @@ type Rastreador = { track: (fn: (carga: Carga) => Carga) => unknown };
 type MontarCarga = (carga: Carga) => Carga;
 export type JanelaUmami = {
   umami?: Rastreador;
-  location?: { pathname?: string; origin?: string };
+  location?: Partial<Pick<Location, "pathname" | "origin" | "hostname">>;
+  screen?: Pick<Screen, "width" | "height">;
+  navigator?: Pick<Navigator, "language">;
+  sessionStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   document?: Document;
   [NOME_ANTES_DE_ENVIAR]?: typeof antesDeEnviarPublico;
 } & Record<string, unknown>;
@@ -311,4 +311,26 @@ export function registrarEventoPublico<E extends EventoPublico>(evento: E, dados
   if (!contexto || (dados.empresa !== undefined && empresaDoEvento(dados.empresa) !== contexto.empresa)) return false;
   const rota = rotaDaPagina && (ROTAS_PUBLICAS as readonly string[]).includes(rotaDaPagina) ? rotaDaPagina : rotaPublicaDoCaminho(janela?.location?.pathname ?? "");
   return enviar((carga) => ({ ...carga, url: rota, name: evento, data: dados }), janela);
+}
+
+const ENTRADA_MINHA_FESTA = "iafest-umami-minha-festa-entrou";
+
+/** Preserva a confirmação até o próximo documento da mesma aba. */
+export function marcarEntradaMinhaFesta(janela = janelaAtual()): void {
+  try {
+    janela?.sessionStorage?.setItem(ENTRADA_MINHA_FESTA, "1");
+  } catch {
+    // O navegador pode bloquear o armazenamento. A entrada deve continuar.
+  }
+}
+
+export function registrarEntradaMinhaFestaPendente(empresa: string | null | undefined, janela = janelaAtual()): void {
+  try {
+    const storage = janela?.sessionStorage;
+    if (storage?.getItem(ENTRADA_MINHA_FESTA) !== "1") return;
+    storage.removeItem(ENTRADA_MINHA_FESTA);
+  } catch {
+    return;
+  }
+  registrarEventoPublico("minha-festa-entrou", { empresa: empresa ?? undefined }, janela, "/minha-festa");
 }
