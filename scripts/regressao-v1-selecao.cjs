@@ -479,6 +479,8 @@ const ESTADO_POSTGRES = {
   // 16/11/2026: D1 Descontos e formas de pagamento: com a 077 (122) e sem ela (075).
   "lib/comercial/regras-pagamento-admin.postgres.test.ts": { descartavel: "122", tambem: ["075"] },
   "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122" },
+  // 01/12/2026: F2 prévia do fechamento administrativo prova o tenant sem trava (NOWAIT de outra conexão passa).
+  "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).
   "lib/comercial/descontos-dia-admin.postgres.test.ts": { descartavel: "122" },
   // Canal MCP (105): persistência OAuth, atomicidade (código, pedido, refresh), revogação entre conexões, trava FOR SHARE.

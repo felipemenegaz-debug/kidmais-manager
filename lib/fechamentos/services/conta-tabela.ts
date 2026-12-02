@@ -1,0 +1,56 @@
+import { FechamentoServiceError } from "./errors.ts";
+import { centavosComerciais } from "../../comercial/condicao-pagamento.ts";
+import type { ResumoComercial } from "../../comercial/services";
+import type { FormaPagamentoPretendida } from "../repositories";
+
+/**
+ * Conta aberta da tabela, em centavos inteiros, a partir do MESMO cálculo da criação (`calcularResumoComercial`).
+ * A prévia do painel mostra esta conta; a criação confere o total visto contra ela (tabela com tabela).
+ */
+export type ContaTabela = {
+  valorBaseCentavos: number;
+  descontoCentavos: number;
+  descontoPercentual: number;
+  descontoTitulo: string | null;
+  adicionais: Array<{ nome: string; quantidade: number; totalCentavos: number }>;
+  adicionaisCentavos: number;
+  totalTabelaCentavos: number;
+  convidadosFaturados: number;
+  minimoFaturavelAplicado: boolean;
+};
+
+const centavos = (valor: number) => Math.round(valor * 100);
+
+export function contaDeTabela(resumo: ResumoComercial): ContaTabela {
+  const p = resumo.pacote;
+  return {
+    valorBaseCentavos: centavos(resumo.valorTabelaPacoteBase),
+    descontoCentavos: centavos(resumo.valorDescontoPacote),
+    descontoPercentual: p.desconto.percentual,
+    descontoTitulo: p.desconto.titulo ?? null,
+    adicionais: resumo.adicionais.itens.map(i => ({ nome: i.nome, quantidade: i.quantidade, totalCentavos: centavos(i.valorTotal) })),
+    adicionaisCentavos: centavos(resumo.valorAdicionais),
+    totalTabelaCentavos: centavosComerciais(Math.round((resumo.valorTotalTabela + Number.EPSILON) * 100) / 100),
+    convidadosFaturados: p.convidadosFaturados,
+    minimoFaturavelAplicado: Boolean(p.minimoFaturavelAplicado),
+  };
+}
+
+export type MotivoRevisao = "NEGOCIACAO" | "PIX_PARCELADO";
+
+/** Regra única da revisão comercial (criação e prévia): valor diferente da tabela e/ou PIX parcelado. */
+export function revisaoComercial(valorTabela: number, valorProposto: number, forma: FormaPagamentoPretendida | null | undefined) {
+  const negociacao = centavosComerciais(valorProposto) !== centavosComerciais(valorTabela);
+  const motivos: MotivoRevisao[] = [...(negociacao ? ["NEGOCIACAO" as const] : []), ...(forma === "PIX_PARCELADO" ? ["PIX_PARCELADO" as const] : [])];
+  return { negociacao, exigida: motivos.length > 0, motivos };
+}
+
+/**
+ * Total de tabela que a pessoa viu na prévia × o recalculado agora. Só tabela com tabela: o valor combinado não entra.
+ * Diferente ⇒ 409 TOTAL_TABELA_MUDOU com a conta nova; nada é gravado. Ausente (outros chamadores) ⇒ sem conferência.
+ */
+export function conferirTotalTabelaVisto(vistoCentavos: number | undefined, conta: ContaTabela) {
+  if (vistoCentavos === undefined || vistoCentavos === conta.totalTabelaCentavos) return;
+  throw new FechamentoServiceError("TOTAL_TABELA_MUDOU", "O valor de tabela mudou desde a conferência. Confira o novo total e confirme de novo.", 409,
+    { antesCentavos: vistoCentavos, conta });
+}

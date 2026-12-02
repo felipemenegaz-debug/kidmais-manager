@@ -9,7 +9,15 @@ export type SessaoParaTenant = {
   empresa_ativa_id?: string | null;
 };
 
+/**
+ * Marca SÓ DE TIPO (não existe em tempo de execução) que separa a prova travada da prova de leitura. Opcional em
+ * TenantComprovado — nenhum chamador muda — e obrigatória com outro literal em TenantLido: a prova de leitura não
+ * compila onde se exige a travada, e vice-versa.
+ */
+declare const provaDoTenant: unique symbol;
+
 export type TenantComprovado = {
+  readonly [provaDoTenant]?: "TRAVADA";
   empresaComprovada: string;
   membershipId: string;
   usuarioId: string;
@@ -92,14 +100,7 @@ export async function provarTenant(
 
   // Uma troca revoga a sessão antiga. Revalidar depois da trava do usuário impede que uma
   // requisição já autenticada opere com o contexto anterior após o commit da troca.
-  if (sessao.id && sessao.empresa_ativa_id !== undefined) {
-    const atual = await tx.query<{ empresa_ativa_id: string | null }>(
-      `SELECT to_jsonb(s)->>'empresa_ativa_id' AS empresa_ativa_id FROM sessoes_administrativas s
-        WHERE s.id=$1::uuid AND s.usuario_id=$2::uuid AND s.revogado_em IS NULL AND s.expira_em>clock_timestamp()`,
-      [sessao.id, sessao.usuario_id],
-    );
-    if (!atual.rows[0] || atual.rows[0].empresa_ativa_id !== sessao.empresa_ativa_id) recusar();
-  }
+  await sessaoContinuaNaEmpresa(tx, sessao);
 
   const empresasTravadas = await travarEmpresasDoUsuario(tx, sessao.usuario_id);
   if (empresasTravadas.length === 0) recusar();
@@ -115,19 +116,23 @@ export async function provarTenant(
       FOR UPDATE OF m`,
     [sessao.usuario_id, empresasTravadas],
   );
+  return escolherMembership(sessao, empresaSolicitada, memberships.rows);
+}
+
+/** Seleção comum às duas provas (com e sem trava): mesmos predicados, mesmas recusas. */
+function escolherMembership(sessao: SessaoParaTenant, empresaSolicitada: string | null | undefined, linhas: LinhaMembership[]): TenantComprovado {
   const explicita = selecao(empresaSolicitada);
   const selecionada = sessao.empresa_ativa_id ?? null;
   // Parâmetros de uma página antiga não podem mudar a empresa da sessão.
   if (selecionada && explicita && selecionada !== explicita) recusar();
   const pedida = selecionada ?? explicita;
-  const linhas = memberships.rows;
   if (sessao.id && sessao.empresa_ativa_id === null && explicita &&
       (linhas.length !== 1 || linhas[0].empresa_id !== explicita)) recusar();
   const escolhida = pedida == null
     ? (linhas.length === 1 ? linhas[0] : null)
     : linhas.find((linha) => linha.empresa_id === pedida) ?? null;
   if (!escolhida) recusar();
-  // 056: o papel é o DESTA membership (empresa comprovada), travada até o commit; nunca o da identidade global.
+  // 056: o papel é o DESTA membership (empresa comprovada); nunca o da identidade global.
   const papelAtual = escolhida.papel;
   if (typeof papelAtual !== "string" || papelAtual === "") recusar();
   return {
@@ -136,6 +141,78 @@ export async function provarTenant(
     usuarioId: sessao.usuario_id,
     papelAtual,
   };
+}
+
+async function sessaoContinuaNaEmpresa(tx: DbExecutor, sessao: SessaoParaTenant): Promise<void> {
+  if (sessao.id && sessao.empresa_ativa_id !== undefined) {
+    const atual = await tx.query<{ empresa_ativa_id: string | null }>(
+      `SELECT to_jsonb(s)->>'empresa_ativa_id' AS empresa_ativa_id FROM sessoes_administrativas s
+        WHERE s.id=$1::uuid AND s.usuario_id=$2::uuid AND s.revogado_em IS NULL AND s.expira_em>clock_timestamp()`,
+      [sessao.id, sessao.usuario_id],
+    );
+    if (!atual.rows[0] || atual.rows[0].empresa_ativa_id !== sessao.empresa_ativa_id) recusar();
+  }
+}
+
+/**
+ * Tenant da prova de LEITURA: mesmos campos de TenantComprovado, mas NADA fica travado. Vale como instantâneo
+ * consistente (sessão, empresa, membership e papel lidos no mesmo instante que os dados, numa transação
+ * REPEATABLE READ READ ONLY — withTransacaoLeitura); não segura nada até o commit. Nunca usar para gravar.
+ */
+export type TenantLido = {
+  /** Marca só de tipo: impede passar a prova de leitura a quem exige TenantComprovado (travada). */
+  readonly [provaDoTenant]: "LEITURA";
+  empresaComprovada: string;
+  membershipId: string;
+  usuarioId: string;
+  /** Papel desta membership no instantâneo da transação de leitura (sem trava: uma mudança concorrente não espera). */
+  papelAtual: string;
+};
+
+/**
+ * Prova de tenant SÓ PARA LEITURA (prévias): mesmos predicados e recusas de provarTenant — usuário ativo,
+ * sessão ainda na mesma empresa, membership ATIVA de empresa ATIVA, empresa pedida/selecionada, papel desta
+ * membership — mas SEM FOR UPDATE/FOR SHARE. Não bloqueia criações concorrentes da mesma empresa.
+ * Chamar dentro de withTransacaoLeitura, com a sessão consultada NA MESMA transação: o instantâneo único é o que
+ * impede uma troca de empresa confirmada no meio da leitura de misturar a autorização de A com dados lidos depois.
+ * Nunca use para gravar (a escrita continua em executarNoTenant, com trava).
+ */
+export async function provarTenantParaLeitura(
+  tx: DbExecutor,
+  sessao: SessaoParaTenant,
+  empresaSolicitada?: string | null,
+): Promise<TenantLido> {
+  const usuario = await tx.query<{ ativo: boolean }>(
+    `SELECT ativo FROM usuarios_administrativos WHERE id = $1::uuid`,
+    [sessao.usuario_id],
+  );
+  if (!usuario.rows[0]?.ativo) recusar();
+  await sessaoContinuaNaEmpresa(tx, sessao);
+  const memberships = await tx.query<LinhaMembership>(
+    `SELECT m.id::text AS id, m.empresa_id::text AS empresa_id, m.papel
+       FROM memberships m
+       JOIN empresas e ON e.id = m.empresa_id
+      WHERE m.usuario_id = $1::uuid
+        AND m.status = 'ATIVA'
+        AND e.status = 'ATIVA'
+      ORDER BY m.id`,
+    [sessao.usuario_id],
+  );
+  // Mesmos campos; a marca de leitura é só de tipo (nenhum campo novo em tempo de execução).
+  return escolherMembership(sessao, empresaSolicitada, memberships.rows) as Omit<TenantComprovado, typeof provaDoTenant> as TenantLido;
+}
+
+/**
+ * Leitura no tenant: prova sem travas e executa, no instantâneo da transação de leitura (withTransacaoLeitura). Sem
+ * revalidação travada: não há o que proteger até o commit, e o READ ONLY do banco recusa qualquer escrita do `work`.
+ */
+export async function executarNoTenantLeitura<T>(
+  tx: DbExecutor,
+  sessao: SessaoParaTenant,
+  empresaSolicitada: string | null | undefined,
+  work: (tx: DbExecutor, tenant: TenantLido) => Promise<T>,
+): Promise<T> {
+  return work(tx, await provarTenantParaLeitura(tx, sessao, empresaSolicitada));
 }
 
 /**

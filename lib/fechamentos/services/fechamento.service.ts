@@ -2,7 +2,8 @@ import { valorParaGravar } from "./valor-para-gravar";
 import { buscarClientePorId } from "../../clientes/repositories";
 import { calcularResumoComercial } from "../../comercial/services";
 import { observacoesDasEscolhas } from "../../comercial/adicionais-escolhas";
-import { centavosComerciais, validarPretensaoPix, type CondicaoPagamento } from "../../comercial/condicao-pagamento";
+import { validarPretensaoPix, type CondicaoPagamento } from "../../comercial/condicao-pagamento";
+import { conferirTotalTabelaVisto, contaDeTabela, revisaoComercial } from "./conta-tabela";
 import { regraConferidaNaCriacao, RegrasPagamentoMudaramError } from "../../comercial/regras-pagamento";
 
 import type { DbExecutor } from "../../db/contracts";
@@ -66,11 +67,15 @@ function validarInput(input: CriarFechamentoComercialInput) {
   }
 }
 
-async function criarFechamentoComercialNaTransacao(
-  input: CriarFechamentoComercialInput,
+/**
+ * Preço de tabela do Fechamento: a ÚNICA chamada do cálculo usada pela criação e pela prévia do painel. Depende da data
+ * da festa (tabela, desconto do dia da semana e vigências comparados com `data`), nunca do relógio.
+ */
+export function calcularResumoDoFechamento(
+  input: Pick<CriarFechamentoComercialInput, "dataEvento" | "configuracaoAgendaId" | "pacoteId" | "convidados" | "adicionais">,
   tx: DbExecutor,
-): Promise<CriarFechamentoComercialResult> {
-  const resumoComercial = await calcularResumoComercial(
+) {
+  return calcularResumoComercial(
     {
       data: input.dataEvento,
       configuracaoAgendaId: input.configuracaoAgendaId,
@@ -80,6 +85,15 @@ async function criarFechamentoComercialNaTransacao(
     },
     tx,
   );
+}
+
+async function criarFechamentoComercialNaTransacao(
+  input: CriarFechamentoComercialInput,
+  tx: DbExecutor,
+): Promise<CriarFechamentoComercialResult> {
+  const resumoComercial = await calcularResumoDoFechamento(input, tx);
+  // Painel: o total de tabela visto na prévia tem de ser o de agora (tabela × tabela; a proposta não entra). Antes de gravar.
+  if (input.totalTabelaVistoCentavos !== undefined) conferirTotalTabelaVisto(input.totalTabelaVistoCentavos, contaDeTabela(resumoComercial));
 
   // Nova associação cliente↔fechamento: as duas empresas comprovadas e iguais. A empresa do
   // fechamento é a do pacote gravado; a do cliente é imutável. A 054 repete no banco.
@@ -97,12 +111,13 @@ async function criarFechamentoComercialNaTransacao(
 
   const valorTabela = arredondarDinheiro(resumoComercial.valorTotalTabela);
   const valorProposto = valorParaGravar(input.origemFechamento, valorTabela, input.valorProposto, input.totalExibidoCentavos);
-  const negociacaoNecessaria = centavosComerciais(valorProposto) !== centavosComerciais(valorTabela);
+  const revisao = revisaoComercial(valorTabela, valorProposto, input.formaPagamentoPretendida);
+  const negociacaoNecessaria = revisao.negociacao;
   const pretendida = validarPretensaoPix(input.condicaoPixPretendida);
   if (pretendida && input.formaPagamentoPretendida !== "PIX_PARCELADO") {
     throw new FechamentoServiceError("DADOS_INVALIDOS", "A condição de PIX parcelado exige essa forma de pagamento.");
   }
-  const revisaoNecessaria = negociacaoNecessaria || input.formaPagamentoPretendida === "PIX_PARCELADO";
+  const revisaoNecessaria = revisao.exigida;
   const regraDaCondicao = input.formaPagamentoPretendida
     ? await regraConferidaNaCriacao(tx, resumoComercial.pacote.pacote.empresaId ?? null, input.formaPagamentoPretendida,
       input.descontoFormaPagamentoExibido).catch((erro: unknown) => {
