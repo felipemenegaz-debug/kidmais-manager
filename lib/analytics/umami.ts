@@ -1,13 +1,18 @@
 /**
- * Umami no site de venda (/conheca e /planos). Sem cookies; só entra quando as duas variáveis públicas existem.
- * Sem elas (padrão em staging e production até a decisão da hospedagem), nada é carregado e nenhum atributo vai ao HTML.
- * As UTMs da URL o próprio Umami lê. Os eventos levam só valores de uma lista fechada: nada de nome, e-mail, telefone ou CNPJ.
- * As páginas públicas dos buffets usam outro arquivo.
+ * Umami no site de venda (/conheca e /planos). Sem cookies. Só entra quando as duas variáveis públicas existem;
+ * sem elas (padrão em staging e production até a decisão da hospedagem), nada é carregado e nenhum atributo vai ao HTML.
+ * Toda carga passa pelo `data-before-send` (antesDeEnviarVenda), última barreira antes da rede:
+ *   - url vira só a rota (/conheca ou /planos) mais as UTMs com valor seguro; qualquer outro parâmetro sai;
+ *   - título vira a rota; referrer externo vira só a origem; o da própria origem, só se for rota do site de venda;
+ *   - id e salt do visitante saem; nome de evento fora da lista derruba o envio; dados passam pela lista do evento.
+ * Os eventos levam só valores de uma lista fechada: nada de nome, e-mail, telefone ou CNPJ.
+ * As páginas públicas dos buffets usam outro arquivo (umami-publico.ts), com outra função de before-send.
  */
 export type AmbienteUmami = Record<string, string | undefined>;
 export type ConfiguracaoUmami = { src: string; websiteId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const proprio = (objeto: object, chave: unknown): boolean => typeof chave === 'string' && Object.prototype.hasOwnProperty.call(objeto, chave);
 
 /** Endereço do script (http/https, sem usuário e senha) e website ID (UUID). Qualquer coisa fora disso desliga o Umami. */
 export function configuracaoUmamiVenda(env: AmbienteUmami = process.env): ConfiguracaoUmami | null {
@@ -44,13 +49,17 @@ export type EventoVenda = keyof typeof EVENTOS;
 export const NOMES_EVENTOS = Object.keys(EVENTOS) as EventoVenda[];
 export type DadosEvento<E extends EventoVenda> = { [P in keyof (typeof EVENTOS)[E]]?: (typeof EVENTOS)[E][P] extends readonly (infer V)[] ? V : never };
 
+export function eventoConhecido(nome: unknown): nome is EventoVenda {
+    return proprio(EVENTOS, nome);
+}
+
 /** Mantém só as propriedades e valores da lista do evento; o resto é descartado em silêncio. */
 export function dadosPermitidos<E extends EventoVenda>(evento: E, dados: DadosEvento<E> = {} as DadosEvento<E>): Record<string, string> {
-    const permitidas = EVENTOS[evento] as Record<string, readonly string[]> | undefined;
-    if (!permitidas) return {};
+    if (!eventoConhecido(evento) || !dados || typeof dados !== 'object') return {};
+    const permitidas = EVENTOS[evento] as Record<string, readonly string[]>;
     const saida: Record<string, string> = {};
     for (const [chave, valor] of Object.entries(dados as Record<string, unknown>)) {
-        if (typeof valor === 'string' && permitidas[chave]?.includes(valor)) saida[chave] = valor;
+        if (typeof valor === 'string' && proprio(permitidas, chave) && permitidas[chave].includes(valor)) saida[chave] = valor;
     }
     return saida;
 }
@@ -60,17 +69,101 @@ export function dadosPermitidos<E extends EventoVenda>(evento: E, dados: DadosEv
  * de servidor. Sem configuração, devolve {} e o HTML sai igual ao de antes.
  */
 export function atributosEvento<E extends EventoVenda>(evento: E, dados?: DadosEvento<E>, config: ConfiguracaoUmami | null = configuracaoUmamiVenda()): Record<string, string> {
-    if (!config || !(evento in EVENTOS)) return {};
+    if (!config || !eventoConhecido(evento)) return {};
     const atributos: Record<string, string> = { 'data-umami-event': evento };
     for (const [chave, valor] of Object.entries(dadosPermitidos(evento, dados))) atributos[`data-umami-event-${chave}`] = valor;
     return atributos;
 }
 
-type Rastreador = { track: (evento: string, dados?: Record<string, string>) => unknown };
+/* ---------- Barreira antes da rede (data-before-send) ---------- */
 
-/** Registro pelo código (componentes de cliente). Sem o script carregado, não faz nada; nunca lança erro. */
-export function registrarEvento<E extends EventoVenda>(evento: E, dados?: DadosEvento<E>, janela: { umami?: Rastreador } | undefined = typeof window === 'undefined' ? undefined : window as unknown as { umami?: Rastreador }): boolean {
-    const umami = janela?.umami;
-    if (!umami || typeof umami.track !== 'function' || !(evento in EVENTOS)) return false;
-    try { umami.track(evento, dadosPermitidos(evento, dados)); return true; } catch { return false; }
+export const ROTAS_VENDA = ['/conheca', '/planos'] as const;
+const UTMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const;
+/** Valor de UTM aceito: letras, números, ponto, hífen e sublinhado (sem @, espaço ou +), até 64, e nunca 9+ dígitos seguidos (telefone, CPF, CNPJ). */
+const VALOR_UTM = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const valorUtmSeguro = (valor: string) => VALOR_UTM.test(valor) && !/\d{9,}/.test(valor);
+
+function rotaVenda(caminho: string): string | null {
+    const limpo = caminho.replace(/\/+$/, '').toLowerCase() || '/';
+    return (ROTAS_VENDA as readonly string[]).includes(limpo) ? limpo : null;
+}
+
+/** URL para o Umami: só a rota do site de venda e as UTMs com valor seguro. Fora das rotas de venda: null (não envia). */
+export function urlLimpaVenda(entrada: unknown): string | null {
+    if (typeof entrada !== 'string' || !entrada.trim()) return null;
+    let url: URL;
+    try { url = new URL(entrada.trim(), 'http://rota.invalid'); } catch { return null; }
+    const rota = rotaVenda(url.pathname);
+    if (!rota) return null;
+    const utms = new URLSearchParams();
+    for (const chave of UTMS) {
+        const valor = url.searchParams.get(chave)?.trim();
+        if (valor && valorUtmSeguro(valor)) utms.set(chave, valor.toLowerCase());
+    }
+    const busca = utms.toString();
+    return busca ? `${rota}?${busca}` : rota;
+}
+
+/** Referrer: vazio continua vazio; da própria origem (o tracker já tira a origem), só se for rota de venda; externo http/https, só a origem. */
+export function referrerLimpoVenda(entrada: unknown): string {
+    if (typeof entrada !== 'string' || !entrada.trim()) return '';
+    const valor = entrada.trim();
+    if (valor.startsWith('/') && !valor.startsWith('//')) {
+        try { return rotaVenda(new URL(valor, 'http://rota.invalid').pathname) ?? ''; } catch { return ''; }
+    }
+    try {
+        const url = new URL(valor);
+        return ['http:', 'https:'].includes(url.protocol) ? `${url.protocol}//${url.host}` : '';
+    } catch { return ''; }
+}
+
+const CAMPOS_MANTIDOS = ['website', 'hostname', 'screen', 'language', 'tag'] as const;
+
+/** `data-before-send` do tracker: só `event` passa (page view é um `event` sem nome), refeito com url, título e referrer limpos. */
+export function antesDeEnviarVenda(tipo: unknown, carga: unknown): Record<string, unknown> | null {
+    if (tipo !== 'event' || !carga || typeof carga !== 'object') return null;
+    const entrada = carga as Record<string, unknown>;
+    const saida: Record<string, unknown> = {};
+    for (const campo of CAMPOS_MANTIDOS) if (typeof entrada[campo] === 'string') saida[campo] = entrada[campo];
+    if (typeof saida.website !== 'string') return null;
+    const url = urlLimpaVenda(entrada.url);
+    if (!url) return null;
+    saida.url = url;
+    saida.title = url.split('?')[0];
+    saida.referrer = referrerLimpoVenda(entrada.referrer);
+    if (entrada.name !== undefined) {
+        if (!eventoConhecido(entrada.name)) return null;
+        saida.name = entrada.name;
+        const dados = dadosPermitidos(entrada.name, entrada.data as never);
+        if (Object.keys(dados).length) saida.data = dados;
+    }
+    return saida;
+}
+
+/** Nome da função global que o script lê em data-before-send (diferente do das páginas públicas). */
+export const NOME_ANTES_DE_ENVIAR = 'iafestUmamiVendaAntesDeEnviar';
+
+type Rastreador = { track: (evento: string, dados?: Record<string, string>) => unknown };
+export type JanelaVenda = { umami?: Rastreador; [NOME_ANTES_DE_ENVIAR]?: unknown };
+
+const janelaAtual = (): JanelaVenda | undefined => typeof window === 'undefined' ? undefined : window as unknown as JanelaVenda;
+
+/** Instala a barreira na janela. Só o componente UmamiVenda chama, e só com a configuração válida. */
+export function instalarAntesDeEnviar(janela: JanelaVenda | undefined = janelaAtual()): void {
+    if (janela) janela[NOME_ANTES_DE_ENVIAR] = antesDeEnviarVenda;
+}
+
+/**
+ * Registro pelo código (componentes de cliente). Só envia se o site de venda instalou a barreira (configuração válida)
+ * e o script carregou. Nunca lança erro, nem por getter, nem por Promise rejeitada.
+ */
+export function registrarEvento<E extends EventoVenda>(evento: E, dados?: DadosEvento<E>, janela: JanelaVenda | undefined = janelaAtual()): boolean {
+    try {
+        if (!janela || janela[NOME_ANTES_DE_ENVIAR] !== antesDeEnviarVenda || !eventoConhecido(evento)) return false;
+        const umami = janela.umami;
+        if (!umami || typeof umami.track !== 'function') return false;
+        const retorno = umami.track(evento, dadosPermitidos(evento, dados)) as { then?: unknown } | undefined;
+        if (retorno && typeof retorno.then === 'function') (retorno as Promise<unknown>).then(undefined, () => undefined);
+        return true;
+    } catch { return false; }
 }

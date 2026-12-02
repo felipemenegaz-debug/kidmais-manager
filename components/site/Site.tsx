@@ -14,7 +14,7 @@ import Planos from './Planos';
 import { AntesDepois, ComoFunciona, Confianca, Duvidas, Hero, Modulos, Paineis, WallE } from './secoes';
 import { PausaGlobal } from './interativos';
 import UmamiVenda from './UmamiVenda';
-import { configuracaoUmamiVenda } from '@/lib/analytics/umami';
+import { atributosEvento, configuracaoUmamiVenda } from '@/lib/analytics/umami';
 import { filtrar, modulos, paineis, RECURSOS_SECAO_WALLE, visivel } from '@/lib/site/catalogo';
 
 /** Links do menu e do rodapé: só para seções que aparecem na página. */
@@ -38,7 +38,7 @@ export function Rodape({ config, prefixo = '' }: { config: ConfiguracaoSite; pre
         <div><Marca href={`${prefixo}#topo`} /><p style={{ marginTop: 14, maxWidth: '34ch' }}>Gestão para buffets infantis e espaços de festa.</p></div>
         <div><h4>Produto</h4><ul>{linksSite().map(([id, nome]) => <li key={id}><a href={`${id === 'planos' ? '' : prefixo}#${id}`}>{nome}</a></li>)}<li><a href="/admin/login">Entrar</a></li></ul></div>
         <div><h4>Legal</h4><ul><li><a href="/termos">Termos de uso</a></li><li><a href="/privacidade">Privacidade</a></li><li><a href="/termos#cancelamento">Cancelamento</a></li><li><a href="/privacidade#tratamento-de-dados">Tratamento de dados</a></li></ul></div>
-        <div><h4>Atendimento</h4><ul><li>E-mail: {config.emailHref ? <a href={config.emailHref}>{config.email}</a> : config.email}</li>{config.whatsapp !== 'a definir' && <li>WhatsApp: {config.whatsapp}</li>}{config.horario !== 'a definir' && <li>Horário: {config.horario}</li>}<li>Cancelamento pelos mesmos canais</li></ul></div>
+        <div><h4>Atendimento</h4><ul><li>E-mail: {config.emailHref ? <a href={config.emailHref} {...atributosEvento('email-clique', { local: 'contato', assunto: 'equipe' })}>{config.email}</a> : config.email}</li>{config.whatsapp !== 'a definir' && <li>WhatsApp: {config.whatsapp}</li>}{config.horario !== 'a definir' && <li>Horário: {config.horario}</li>}<li>Cancelamento pelos mesmos canais</li></ul></div>
     </div><div className={cx('legal')}><span>iA.Fest é um produto de {config.razaoSocial} · CNPJ {config.cnpj} · {config.endereco} · {config.encarregado !== 'a definir' ? <>Encarregado de dados: {config.encarregado}</> : <>Privacidade e dados pessoais: {config.email}</>}</span><span>© {new Date().getFullYear()} iA.Fest</span></div></div></footer>;
 }
 export default async function SiteVenda({ somentePlanos = false }: { somentePlanos?: boolean }) {
