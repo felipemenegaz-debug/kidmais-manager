@@ -178,6 +178,12 @@ Falhas da base (todas em `scripts/regressao-v1-postgres-falhas.cjs`, com o motiv
 | `atendimento/sem-fonte` [082] | dependência não prevista `node:crypto` | o módulo agora importa `node:crypto`; o carregador estrito do teste não prevê |
 | `atendimento/walle/walle-worker` [atual] | W15 | a resposta não explica a pendência como o teste espera |
 
+Saíram da lista depois (a tabela acima é o retrato de 01/12/2026; a lista no script é a fonte atual):
+
+- `mapa-dados` [130], em 01/12/2026: a coluna nova foi classificada em `lib/guarda/mapa-dados.ts` (#581).
+- `sem-fonte` [082], em 01/12/2026: o teste passa o `node:crypto` real ao `service.ts`, como `resultado.postgres` e
+  `service.test` já faziam desde `eb38e563`.
+
 As três falhas que o pedido citava, e o que a rodada mostrou sobre cada uma:
 
 - **Caso 10:** continua falhando.

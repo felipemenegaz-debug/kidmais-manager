@@ -21,7 +21,8 @@
 const FALHAS_CONHECIDAS = [
   // Rodada completa de 01/12/2026 na base cd76b0bd (cluster local 18, 400 execuções): estas 12 falhas se repetiram com o
   // executor original da base, sem nenhuma mudança desta tarefa. Nenhuma suíte foi alterada para passar.
-  // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa).
+  // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa); sem-fonte [082] (01/12/2026, o teste passa
+  // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563).
   {
     suite: "lib/assinatura/comprovante-096.postgres.test.ts",
     modelo: "089",
@@ -61,14 +62,6 @@ const FALHAS_CONHECIDAS = [
     mensagem: "Trava da configuração da agenda ausente nesta transação.",
     motivo: "caso 10: o teste cria bloqueio de agenda sem a trava de configuração exigida desde a mudança da agenda",
     desde: "2026-12-01 (base cd76b0bd; já conhecida em 30/11)",
-  },
-  {
-    suite: "lib/whatsapp/atendimento/sem-fonte.postgres.test.ts",
-    modelo: "082",
-    teste: "sem fonte: escopo por empresa e ambiente, papel pela rota e texto publicado validado",
-    mensagem: "dependência não prevista: node:crypto",
-    motivo: "o módulo carregado agora importa node:crypto e o carregador estrito do teste não o prevê",
-    desde: "2026-12-01 (base cd76b0bd)",
   },
   {
     suite: "lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts",
