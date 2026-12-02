@@ -22,7 +22,9 @@ const FALHAS_CONHECIDAS = [
   // Rodada completa de 01/12/2026 na base cd76b0bd (cluster local 18, 400 execuções): estas 12 falhas se repetiram com o
   // executor original da base, sem nenhuma mudança desta tarefa. Nenhuma suíte foi alterada para passar.
   // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa); sem-fonte [082] (01/12/2026, o teste passa
-  // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563).
+  // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563); candidata-dormente-b19
+  // (105) nos 6 modelos (02/12/2026, o teste simula as dependências novas da rota de conexões e espera falhasDisponiveis,
+  // ambos de a924a75d).
   {
     suite: "lib/assinatura/comprovante-096.postgres.test.ts",
     modelo: "089",
@@ -39,22 +41,6 @@ const FALHAS_CONHECIDAS = [
     motivo: "envio da cópia fica FALHOU em vez de ENVIADO; provável efeito do teste 4 interrompido no mesmo arquivo (a investigar)",
     desde: "2026-12-01 (base cd76b0bd)",
   },
-  ...["b14-P10", "b14-P11"].map((modelo) => ({
-    suite: "lib/promocao/candidata-dormente-b19.postgres.test.ts",
-    modelo,
-    teste: "B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexões: 503 SchemaMcpAusente sem a 105, lista e 404 com ela",
-    mensagem: "500 !== 503",
-    motivo: "sem a 105, a rota responde 500 em vez de 503 SchemaMcpAusente (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  })),
-  ...["b14-P12", "b14-P12-sem091", "b14-P12-118", "b14-P12-118-sem091"].map((modelo) => ({
-    suite: "lib/promocao/candidata-dormente-b19.postgres.test.ts",
-    modelo,
-    teste: "B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexões: 503 SchemaMcpAusente sem a 105, lista e 404 com ela",
-    mensagem: "105 presente: lista (vazia), canal desligado",
-    motivo: "com a 105, a lista de conexões não responde como o teste espera (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  })),
   {
     suite: "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts",
     modelo: "112",
