@@ -3,7 +3,7 @@
  * sem elas (padrão em staging e production até a decisão da hospedagem), nada é carregado e nenhum atributo vai ao HTML.
  * Toda carga passa pelo `data-before-send` (antesDeEnviarVenda), última barreira antes da rede:
  *   - url vira só a rota (/conheca ou /planos) mais as UTMs com valor seguro; qualquer outro parâmetro sai;
- *   - título vira a rota; referrer externo vira só a origem; o da própria origem, só se for rota do site de venda;
+ *   - título vira a rota; hostname e referrer externo passam por listas de hosts; referrer local só leva rotas de venda;
  *   - id e salt do visitante saem; nome de evento fora da lista derruba o envio; dados passam pela lista do evento.
  * Os eventos levam só valores de uma lista fechada: nada de nome, e-mail, telefone ou CNPJ.
  * As páginas públicas dos buffets usam outro arquivo (umami-publico.ts), com outra função de before-send.
@@ -115,7 +115,6 @@ export function urlLimpaVenda(entrada: unknown, campanhas: readonly string[] = [
     return busca ? `${rota}?${busca}` : rota;
 }
 
-/** Referrer: vazio continua vazio; da própria origem (o tracker já tira a origem), só se for rota de venda; externo http/https, só a origem. */
 /**
  * Origens externas que podem aparecer no referrer (buscadores e redes). Qualquer outra vira vazio: o próprio domínio
  * pode carregar nome de pessoa (ex.: maria-silva.exemplo.test).
@@ -136,12 +135,19 @@ export function referrerLimpoVenda(entrada: unknown): string {
     try {
         const url = new URL(valor);
         if (!['http:', 'https:'].includes(url.protocol) || url.port) return '';
-        const host = url.hostname.toLowerCase().replace(/^www./, '');
+        const host = url.hostname.replace(/^www\./, '');
         return (ORIGENS_REFERRER as readonly string[]).includes(host) ? `https://${url.hostname.toLowerCase()}` : '';
     } catch { return ''; }
 }
 
-const CAMPOS_MANTIDOS = ['website', 'hostname', 'screen', 'language', 'tag'] as const;
+const HOSTS_VENDA = new Set([
+    'manager.kidmaisfestas.com',
+    'iafest.demerzellabs.com.br',
+    'staging-iafest.demerzellabs.com.br',
+    'kidmais-manager-staging.onrender.com',
+    'kidmais-manager-production.onrender.com',
+]);
+const CAMPOS_MANTIDOS = ['website', 'screen', 'language', 'tag'] as const;
 
 /** `data-before-send` do tracker: só `event` passa (page view é um `event` sem nome), refeito com url, título e referrer limpos. */
 export function antesDeEnviarVenda(tipo: unknown, carga: unknown, campanhas: readonly string[] = []): Record<string, unknown> | null {
@@ -150,6 +156,7 @@ export function antesDeEnviarVenda(tipo: unknown, carga: unknown, campanhas: rea
     const saida: Record<string, unknown> = {};
     for (const campo of CAMPOS_MANTIDOS) if (typeof entrada[campo] === 'string') saida[campo] = entrada[campo];
     if (typeof saida.website !== 'string') return null;
+    if (typeof entrada.hostname === 'string' && HOSTS_VENDA.has(entrada.hostname)) saida.hostname = entrada.hostname;
     const url = urlLimpaVenda(entrada.url, campanhas);
     if (!url) return null;
     saida.url = url;
