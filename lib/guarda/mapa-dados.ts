@@ -202,6 +202,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   memberships: { EMPRESA: "papel status" },
   mesclagens_clientes: { HISTORICO: "motivo resolucao_campos" },
   modelos_contrato_empresa: { EMPRESA: "conteudo conteudo_sha256 situacao" },
+  // 129: registro técnico global das tentativas de migration (ambiente, backup, situação); sem dado de cliente nem da empresa.
+  operacao_migration_tentativas: { SEM_DADO_PESSOAL: "ambiente arquivada_motivo backup detalhe migration situacao" },
   operacional_parametros_consumo: { SEM_DADO_PESSOAL: "arredondamento base categoria distribuicao origem" },
   oportunidades_acoes: { CAMPANHA: "observacao resultado", SEM_DADO_PESSOAL: "tipo" },
   oportunidades_marcos: { SEM_DADO_PESSOAL: "etapa" },
