@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import type { Filtro, FinanceiroLista, ItemLista } from '@/lib/contratos/services/lista-contratos';
 import type { Contratacao } from '@/lib/fechamentos/contratacoes';
-import { dataPorExtenso, tituloFesta } from './contrato-tela';
+import { dataPorExtenso, rotuloContrato, tituloFesta } from './contrato-tela';
 import { PREFIXO_IMPORTADO, type AbaLista } from './contrato-url';
 import styles from './contratos-ux.module.css';
 
@@ -29,6 +29,8 @@ const textoEtapaAssinatura = {
 function situacao(i: ItemLista) {
   // Cancelado é a situação principal, mesmo sem versão de referência válida (o valor continua oculto).
   if (i.cancelado) return { texto: 'Cancelado', tom: 'neutro' };
+  // F1a: versões descartadas antes da primeira formalização não são cancelamento; a contratação pode ser retomada.
+  if (i.semVersao) return { texto: rotuloContrato(i.status, true), tom: 'alerta' };
   if (i.referencia.diagnostico) return { texto: 'Conferir', tom: 'alerta' };
   if (i.alteracao) return { texto: 'Alteração em andamento', tom: 'alerta' };
   if (i.etapaAssinatura) return { texto: textoEtapaAssinatura[i.etapaAssinatura], tom: 'info' };

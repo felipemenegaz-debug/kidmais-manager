@@ -104,6 +104,11 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
         depsAnteriores.set(efeito.indice, efeito.deps);
       }
     },
+    /** Desmonta: roda a limpeza de todos os efeitos ativos, como o React ao tirar o componente da tela. */
+    desmontar() {
+      for (const limpeza of limpezas.values()) limpeza();
+      limpezas.clear();
+    },
   };
 }
 

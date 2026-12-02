@@ -126,3 +126,46 @@ test('CRM mantém cartões; Em contratação da Central aponta para Oportunidade
     assert.match(central, /\['Hoje','Próximas','Pendências','Histórico'\]/);
     assert.match(central, /pertenceVisao\(estadoDerivado/);
 });
+
+test('F1a: fila — sem versão utilizável fica com o próximo passo "retomar" e o link da última versão descartada; mesmos casos da tela e da lista', async () => {
+  const { semVersaoUtilizavelSql } = await import('../contratos/versao-referencia.ts');
+  const casos = [
+    { nome: 'V1+V2 descartadas', row: { ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoUtilizavel: true, retomavel: true }, situacao: 'Sem versão para assinar' },
+    { nome: 'cancelado de verdade', row: { ...comContrato, contratoStatus: 'CANCELADO', versaoId: 'v1', edicaoEstado: 'CANCELADA', semVersaoUtilizavel: false }, situacao: null },
+    { nome: 'aguardando normal', row: { ...comContrato, versaoId: 'v1', edicaoEstado: 'AGUARDANDO_CLIENTE', documentoRevisado: true, semVersaoUtilizavel: false }, situacao: 'Aguardando assinatura do cliente' },
+    { nome: 'assinado', row: { ...comContrato, contratoStatus: 'ASSINADO', versaoId: 'v1', edicaoEstado: 'CONCLUIDA', semVersaoUtilizavel: false }, situacao: 'Formalizado — Festa pendente' },
+  ];
+  for (const c of casos) assert.equal(classificarContratacao(c.row)?.situacao ?? null, c.situacao, c.nome);
+  const retomar = classificarContratacao(casos[0].row)!;
+  assert.equal(retomar.acao.titulo, 'Criar nova versão com estes dados');
+  assert.equal(retomar.acao.href, '/admin/contratos?contratoId=contrato-sintetico&versaoId=v2');
+  assert.match(retomar.proximoPasso, /criar nova versão/);
+  assert.equal(retomar.acessoPublico, null);
+  assert.doesNotMatch(JSON.stringify(retomar), /semVersaoUtilizavel|retomavel/);
+  // P2 do Astra r2: sem versão CANCELADA para copiar (ex.: só SUBSTITUIDA), a fila não oferece retomar — mesmo critério do
+  // servidor (origemDaRetomada) em SQL; o contrato continua na fila com a orientação (cancelar pelo Mais ou suporte).
+  const { existeOrigemDaRetomadaSql, ORIENTACAO_SEM_ORIGEM } = await import('../contratos/versao-referencia.ts');
+  assert.ok(contratacoesSql.includes('COALESCE(' + existeOrigemDaRetomadaSql('c') + ', false) AS "retomavel"'));
+  assert.match(existeOrigemDaRetomadaSql('c'), /rv\.status = 'CANCELADA'/);
+  const semOrigem = classificarContratacao({ ...casos[0].row, retomavel: false })!;
+  assert.equal(semOrigem.situacao, 'Sem versão para assinar'); assert.equal(semOrigem.acao.titulo, 'Abrir contrato');
+  assert.equal(semOrigem.proximoPasso, ORIENTACAO_SEM_ORIGEM); assert.notEqual(semOrigem.acao.titulo, retomar.acao.titulo); assert.doesNotMatch(semOrigem.proximoPasso, /criar nova versão com os dados/i);
+  // Sem a marca (linha antiga), edição descartada continua fora da fila.
+  assert.equal(classificarContratacao({ ...comContrato, edicaoEstado: 'CANCELADA' }), null);
+  // Mesma regra SQL da lista/tela; a versão do link é a maior (descartada), e não versao_atual, só nesse caso.
+  const regra = semVersaoUtilizavelSql('c', 'cf');
+  assert.ok(contratacoesSql.includes('COALESCE(' + regra + ', false) AS "semVersaoUtilizavel"'));
+  assert.ok(contratacoesSql.includes('CASE WHEN ' + regra + ' THEN (SELECT max(uv.numero_versao)'));
+  assert.match(contratacoesSql, /ELSE c\.versao_atual END/);
+  assert.doesNotMatch(contratacoesSql, /\b(?:INSERT|UPDATE|DELETE)\b/);
+  // P2-b do Astra r1: só com a linha do fluxo; contrato antigo sem fluxo no mesmo estado fica "Conferir", sem retomar.
+  assert.match(regra, /cf\.contrato_id IS NOT NULL/);
+  const { semVersaoSemFluxoSql, ORIENTACAO_SEM_FLUXO, PASSO_RETOMAR } = await import('../contratos/versao-referencia.ts');
+  assert.ok(contratacoesSql.includes('COALESCE(' + semVersaoSemFluxoSql('c', 'cf') + ', false) AS "semVersaoSemFluxo"'));
+  const legado = classificarContratacao({ ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoSemFluxo: true })!;
+  assert.equal(legado.situacao, 'Conferir'); assert.equal(legado.proximoPasso, ORIENTACAO_SEM_FLUXO);
+  assert.notEqual(legado.acao.titulo, PASSO_RETOMAR); assert.equal(legado.acao.titulo, 'Abrir contrato'); assert.doesNotMatch(JSON.stringify(legado), /semVersaoSemFluxo|Criar nova versão/);
+  // "Para gerar" não muda: contrato existente (inclusive sem versão utilizável) nunca entra.
+  const tx = { query: async () => ({ rows: [fechamento, casos[0].row] }) } as unknown as DbExecutor;
+  assert.deepEqual((await listarContratacoesParaGerar(tx, 'aaaaaaaa-0000-4000-8000-00000000000a')).map(i => i.contratoId), [null]);
+});
