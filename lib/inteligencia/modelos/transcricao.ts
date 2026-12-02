@@ -11,7 +11,7 @@ import { ErroModelo, type Buscador } from "./tipos.ts";
  * - O áudio chega aqui já baixado (bytes em memória) e sai só para o provedor; nada é gravado.
  * - O provedor de TRANSCRIÇÃO é um papel próprio (decisão de 29/11/2026), separado do provedor de conversa: nunca lê
  *   AI_PROVIDER_PRIMARY nem o roteador. AI_TRANSCRIPTION_PROVIDER (ausente = OPENAI) escolhe o adaptador no mapa
- *   ADAPTADORES_TRANSCRICAO; AI_TRANSCRIPTION_MODEL (ausente = gpt-4o-mini-transcribe) é o modelo. Valor desconhecido,
+ *   ADAPTADORES_TRANSCRICAO; AI_TRANSCRIPTION_MODEL (ausente = gpt-transcribe) é o modelo. Valor desconhecido,
  *   provedor sem adaptador (hoje DEEPSEEK), modelo inválido ou sem a chave do próprio provedor ⇒ indisponível (o áudio
  *   vai para a equipe), nunca erro. Novo provedor = um arquivo com a fábrica + uma entrada no mapa. FAKE só nos testes
  *   (injetado; nunca escolhido pela variável).
@@ -38,7 +38,7 @@ const MODELO_VALIDO = /^[A-Za-z0-9._:\-/]{1,120}$/;
 export const VARIAVEL_PROVEDOR_TRANSCRICAO = "AI_TRANSCRIPTION_PROVIDER";
 export const VARIAVEL_MODELO_TRANSCRICAO = "AI_TRANSCRIPTION_MODEL";
 export const PROVEDOR_TRANSCRICAO_PADRAO = "OPENAI";
-export const MODELO_TRANSCRICAO_PADRAO = "gpt-4o-mini-transcribe";
+export const MODELO_TRANSCRICAO_PADRAO = "gpt-transcribe";
 
 /** Modelo de transcrição configurado (ausente = padrão); fora do formato ⇒ null (indisponível). */
 export function modeloDeTranscricao(env: Ambiente): string | null {
@@ -154,6 +154,11 @@ export function baseDaTranscricaoOpenAI(env: Ambiente): string | null {
   return baseSegura(env.AI_OPENAI_BASE_URL, "https://api.openai.com/v1");
 }
 
+function adicionarIdiomasGptTranscribe(formulario: FormData): void {
+  // O multipart usa um campo languages[] por código de idioma.
+  formulario.append("languages[]", "pt");
+}
+
 export function criarTranscritorOpenAI(env: Ambiente, buscar: Buscador): TranscritorAudio {
   const chave = env.OPENAI_API_KEY?.trim() ?? "";
   const base = baseDaTranscricaoOpenAI(env);
@@ -170,9 +175,13 @@ export function criarTranscritorOpenAI(env: Ambiente, buscar: Buscador): Transcr
       copia.set(audio.bytes);
       formulario.append("file", new Blob([copia.buffer], { type: audio.mime?.split(";")[0]?.trim() || "application/octet-stream" }), `audio.${extensao}`);
       formulario.append("model", nomeModelo);
-      // whisper-1 só informa a duração em verbose_json; os demais modelos usam json (a duração vem em `usage`, se vier).
-      formulario.append("response_format", nomeModelo.startsWith("whisper") ? "verbose_json" : "json");
-      formulario.append("language", "pt");
+      if (nomeModelo.startsWith("gpt-transcribe")) {
+        adicionarIdiomasGptTranscribe(formulario);
+      } else {
+        // whisper-1 informa a duração em verbose_json. Nos outros modelos deste ramo, ela pode vir em `usage`.
+        formulario.append("response_format", nomeModelo.startsWith("whisper") ? "verbose_json" : "json");
+        formulario.append("language", "pt");
+      }
       let resposta: Response;
       try {
         resposta = await buscar(`${base}/audio/transcriptions`, { method: "POST", redirect: "error", headers: { authorization: `Bearer ${chave}` }, body: formulario, signal: sinal });
