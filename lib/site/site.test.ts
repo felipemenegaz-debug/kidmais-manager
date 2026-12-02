@@ -453,8 +453,8 @@ test('contato por e-mail: sem WhatsApp, o visitante ainda tem uma ação clicáv
 
 test('rodapé: e-mail de atendimento clicável e ano corrente', () => {
     const html = render(Rodape, { config: configuracaoSite({ SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' }) });
-    assert.match(html, /E-mail: <a href="mailto:contato@exemplo\.com\.br\?subject=[^"]*">contato@exemplo\.com\.br<\/a>/);
-    assert.match(html, new RegExp(`© ${new Date().getFullYear()} iA.Fest`));
+    assert.match(html, /E-mail: <a\b[^>]*\shref="mailto:contato@exemplo\.com\.br\?subject=[^">]+"[^>]*>contato@exemplo\.com\.br<\/a>/);
+    assert.match(html, new RegExp(`© ${new Date().getFullYear()} iA\\.Fest`));
 });
 
 test('metadados: /planos tem título e descrição próprios, sem recurso oculto', () => {
