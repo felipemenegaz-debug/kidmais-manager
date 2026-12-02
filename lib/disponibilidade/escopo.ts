@@ -33,6 +33,16 @@ export async function capacidadesDaAgenda(db: DbExecutor): Promise<{ porEscopo: 
 }
 
 /**
+ * U2r passo 4 (I4): a empresa está no regime de várias unidades? A sondagem de sempre e, só com a 139 instalada, a função
+ * do banco. Sem cache: quem chama lê no máximo uma vez por requisição, e só quando algum pedido em jogo tem unidade.
+ */
+export async function empresaEmRegime(db: DbExecutor, empresaId: string): Promise<boolean> {
+  if (!(await capacidadesDaAgenda(db)).regime) return false;
+  const r = await db.query<{ em_regime: boolean }>("SELECT public.kidmais139_em_regime($1::uuid) AS em_regime", [empresaId]);
+  return r.rows[0]?.em_regime === true;
+}
+
+/**
  * Unidades ELEGÍVEIS para agenda (D6): regra única no banco, kidmais062_unidade_agendavel. Hoje só ATIVO, que a 043
  * ainda não permite (toda unidade nasce e fica SUSPENSO, sem distinguir suspensão administrativa): lista vazia e
  * agenda separada por empresa. Só chamada com a 062 instalada.

@@ -7,6 +7,7 @@ import { CondicaoPagamentoError, type CondicaoPagamento } from '../comercial/con
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import { valorFinalContrato } from '../contratos/services/snapshot-core.ts';
 import { adquirirLockConfirmacaoAgenda, verificarConflitoAgendaParaConfirmacao } from '../disponibilidade/repositories/disponibilidade.repository.ts';
+import { empresaEmRegime } from '../disponibilidade/escopo.ts';
 import { normalizarChavePix, textoBrCode, type TipoChavePix } from '../pagamentos/pix/brcode.ts';
 import { pixInstalado, recebedorDoPerfil } from '../pagamentos/pix/recebimento.ts';
 import { exigirSessaoMeuPedido, travarContatoDaSessao, type SessaoMeuPedido } from './acesso-pedido.ts';
@@ -143,7 +144,7 @@ function podeRenovarOferta(conferidos: SituacaoDoSinal[]) {
 }
 
 async function prepararOferta(tx: DbExecutor, sessao: SessaoMeuPedido, pedido: Pedido, aceite: AceiteDoPedido | null, sinais: SituacaoDoSinal[],
-  config: Awaited<ReturnType<typeof configuracaoDaOferta>>, pepper: string, travar: boolean) {
+  config: Awaited<ReturnType<typeof configuracaoDaOferta>>, pepper: string, travar: boolean, secundariaNoRegime: boolean) {
   const { empresaId } = sessao;
   const precoCentavos = precoAceitoDoPedido(pedido);
   const resultado = avaliarOferta({
@@ -151,6 +152,8 @@ async function prepararOferta(tx: DbExecutor, sessao: SessaoMeuPedido, pedido: P
     agora: new Date(), inicioEvento: pedido.inicioEvento,
   });
   if (resultado.motivo) return { disponivel: false, motivo: resultado.motivo } as const;
+  // U2r I4: no regime, pré-reserva só na principal (unidade nula). Mesmo resultado de unidade não agendável, antes das travas.
+  if (secundariaNoRegime) return { disponivel: false, motivo: 'HORARIO_INDISPONIVEL' } as const;
   if (travar) {
     await adquirirLockConfirmacaoAgenda(pedido.data, tx);
     if (pedido.estabelecimentoId) await tx.query('SELECT kidmais062_travar_habilitacao($1::uuid)', [pedido.estabelecimentoId]);
@@ -212,12 +215,15 @@ export async function listarMeuPedido(tx: DbExecutor, empresaId: string, acesso:
   await travarContatoDaSessao(tx, sessao, pepper);
   const pedidos = await lerPedidosDoTitular(tx, sessao, null);
   const config = await configuracaoDaOferta(tx, empresaId, false);
+  // U2r I4: o regime é lido uma vez por requisição, e só quando algum pedido tem unidade.
+  const emRegime = pedidos.some(p => p.estabelecimentoId !== null) && await empresaEmRegime(tx, empresaId);
   const saida = [];
   for (const pedido of pedidos) {
     const { aceite, sinais } = await lerAceiteESinais(tx, sessao, pedido.id);
-    const atual = await prepararOferta(tx, sessao, pedido, aceite, sinais, config, pepper, false);
+    const secundariaNoRegime = emRegime && pedido.estabelecimentoId !== null;
+    const atual = await prepararOferta(tx, sessao, pedido, aceite, sinais, config, pepper, false, secundariaNoRegime);
     const preReserva = apresentarSituacao(pedido.status, aceite, sinais, {
-      destinoMudou: await destinoMudou(tx, empresaId, pedido, aceite), oferta: atual,
+      destinoMudou: await destinoMudou(tx, empresaId, pedido, aceite), oferta: atual, secundariaNoRegime,
     });
     saida.push({
       id: pedido.id, protocolo: 'KM-' + pedido.id.slice(0, 8).toUpperCase(), status: pedido.status,
@@ -246,7 +252,9 @@ export async function aceitarOfertaMeuPedido(tx: DbExecutor, empresaId: string, 
     throw new PacoteAdminError('TERMOS_DESATUALIZADOS', 'A versão dos termos mudou.', 409);
   const { aceite, sinais } = await lerAceiteESinais(tx, sessao, pedidoId);
   const config = await configuracaoDaOferta(tx, empresaId, true);
-  const atual = await prepararOferta(tx, sessao, pedido, aceite, sinais, config, pepper, true);
+  // U2r I4: antes das travas de data e de habilitação (dentro de prepararOferta), só com unidade.
+  const secundariaNoRegime = pedido.estabelecimentoId !== null && await empresaEmRegime(tx, empresaId);
+  const atual = await prepararOferta(tx, sessao, pedido, aceite, sinais, config, pepper, true, secundariaNoRegime);
   exigirSessaoMeuPedido(sessao, empresaId);
   if (!atual.disponivel)
     throw new PacoteAdminError(atual.motivo, 'A oferta de pré-reserva não está disponível para este pedido.', 409);
@@ -278,6 +286,9 @@ export async function pixMeuPedido(tx: DbExecutor, empresaId: string, acesso: Se
     throw new PacoteAdminError('PIX_NAO_PENDENTE', 'O Pix desse aceite já foi conferido.', 409);
   if (await destinoMudou(tx, empresaId, pedido, aceite))
     throw new PacoteAdminError('DESTINO_MUDOU', 'O horário ou local do aceite mudou. O Pix desse aceite está indisponível.', 409);
+  // U2r I4: o Pix não depende da oferta atual; só a unidade não principal no regime deixa de mostrá-lo.
+  if (pedido.estabelecimentoId !== null && await empresaEmRegime(tx, empresaId))
+    throw new PacoteAdminError('HORARIO_INDISPONIVEL', 'A pré-reserva não está disponível para este pedido.', 409);
   exigirSessaoMeuPedido(sessao, empresaId);
   const pix = montarPixDoAceite(pedidoId, aceite);
   if (!pix) throw new PacoteAdminError('PIX_INDISPONIVEL', 'O Pix desse aceite está indisponível.', 409);
@@ -288,9 +299,14 @@ export async function desistirMeuPedido(tx: DbExecutor, empresaId: string, acess
   await desistirDaGarantia(tx, empresaId, pedidoId, { sessao: acesso, pepper });
   const pedido = await lerPedidoDoTitular(tx, acesso, pedidoId);
   const { aceite, sinais } = await lerAceiteESinais(tx, acesso, pedidoId);
+  // U2r I4: a mesma decisão da listagem para a resposta da desistência (uma leitura, só com unidade).
+  const secundariaNoRegime = pedido.estabelecimentoId !== null && await empresaEmRegime(tx, empresaId);
   const mudou = await destinoMudou(tx, empresaId, pedido, aceite);
   const oferta = (mudou || (aceite && sinalJaConferido(aceite, sinais))) && !sinais.some(s => s.garantiaAte !== null)
-    ? await prepararOferta(tx, acesso, pedido, aceite, sinais, await configuracaoDaOferta(tx, empresaId, false), pepper, false)
+    ? await prepararOferta(tx, acesso, pedido, aceite, sinais, await configuracaoDaOferta(tx, empresaId, false), pepper, false, secundariaNoRegime)
     : null;
-  return { status: pedido.status, preReserva: apresentarSituacao(pedido.status, aceite, sinais, { destinoMudou: mudou, oferta }) };
+  return {
+    status: pedido.status,
+    preReserva: apresentarSituacao(pedido.status, aceite, sinais, { destinoMudou: mudou, oferta, secundariaNoRegime }),
+  };
 }
