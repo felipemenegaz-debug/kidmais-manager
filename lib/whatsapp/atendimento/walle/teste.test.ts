@@ -246,7 +246,7 @@ test('composição: a caixa usa a porta da fila em modo sem efeito, e a rota "te
   const direitoModeloAtendimento = async () => true;
   const modelo = carregarComponente('app/api/admin/inteligencia/whatsapp/modelo.ts', {
     'node:crypto': { randomUUID: () => 'u' }, '@/lib/db/postgres': {}, '@/lib/ia-persistencia/uso': {}, '@/lib/inteligencia/modelos/orcamento.ts': {},
-    '@/lib/inteligencia/modelos/precos.ts': {}, '@/lib/inteligencia/modelos/roteador.ts': {}, '@/lib/whatsapp/atendimento/core': {},
+    '@/lib/inteligencia/modelos/precos.ts': {}, '@/lib/inteligencia/modelos/roteador.ts': {}, '@/lib/inteligencia/modelos/transcricao.ts': {}, '@/lib/whatsapp/atendimento/core': {},
     '@/lib/inteligencia/flags': { inteligenciaAtiva: () => false }, '@/lib/whatsapp/atendimento/worker': {}, '@/lib/whatsapp/atendimento/meta': {},
     '@/lib/whatsapp/atendimento/walle/porta': { criarPortaWallE: (entender: unknown, opcoes: Record<string, unknown>) => { chamadas.push({ entender, opcoes }); return { porta: 'teste' }; }, direitoModeloAtendimento },
     '@/lib/inteligencia/jev/motor': { triagemMensagem: () => ({ intent: 'OUTRO', reasonCodes: [] }) },
