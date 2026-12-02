@@ -25,6 +25,8 @@ import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
 import { focarPrimeiroErro, mapaErros, propsCampo, type ErroCampo } from "@/lib/ui/erros-formulario";
@@ -289,6 +291,8 @@ async function lerErroApi(resposta: Response, fallback: string) {
 
 export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
   const marca = useMarcaPublica();
+  // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
+  const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   // Endereço por empresa: regras entregues pela página (servidor). Endereço atual: regras da empresa configurada,
   // lidas em /api/fechamentos/pacotes; até chegarem (ou antes da 077), o legado — o mesmo que o servidor aplica.
   const [regrasDoServidor, setRegrasDoServidor] = useState<RegrasPagamento | null>(null);
@@ -1409,9 +1413,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
     if (etapa === 0 && preselecaoDisponibilidade) {
       const aindaDisponivel = await revalidarHorarioAtual();
       if (!aindaDisponivel) return;
+      if (!origemInterna && !editandoRevisao) registrarEventoPublico("pacote-escolhido", { empresa: empresaEvento });
       const proxima = origemInterna ? etapaAposPacote : 4;
       setEtapa(editandoRevisao ? 8 : proxima);
     } else {
+      if (etapa === 0 && !origemInterna && !editandoRevisao) registrarEventoPublico("pacote-escolhido", { empresa: empresaEvento });
       setEtapa(origemInterna ? Math.min(etapa + 1, ETAPAS.length - 1) : editandoRevisao ? 8 : indicesEtapasVisiveis[etapaVisualAtual + 1]);
     }
 
@@ -1577,6 +1583,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
         );
       }
       setConcluido(true);
+      if (!origemInterna) registrarEventoPublico("pedido-enviado", { empresa: empresaEvento });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       setErro(
@@ -1698,6 +1705,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   return (
     <main className={classePagina} data-site-venda={origemInterna ? undefined : true}>
       {fundo}
+      {!origemInterna && <UmamiPublico rota="/orcamento" empresa={empresaEvento} dados={{ origem: preselecaoDisponibilidade ? "disponibilidade" : "direto" }} />}
 
       <div className={styles.shell}>
         <header className={styles.header}>

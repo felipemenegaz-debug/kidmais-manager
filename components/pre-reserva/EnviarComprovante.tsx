@@ -19,13 +19,15 @@ async function lerEnvios(url: string): Promise<Envios | null> {
  * Envio do comprovante do Pix do sinal (plano r3.1, 145). Com a chave PRE_RESERVA_COMPROVANTE desligada a rota
  * responde 404 e este bloco não aparece. A família não vê estado por arquivo: a confirmação aparece no próprio pedido.
  */
-export function EnviarComprovante({ url, aceiteSequencia, desabilitado, aoRecusarOferta, prazo }: {
+export function EnviarComprovante({ url, aceiteSequencia, desabilitado, aoRecusarOferta, prazo, aoEnviar }: {
   url: string;
   aceiteSequencia: number;
   desabilitado: boolean;
   aoRecusarOferta?: () => void;
   /** Texto do prazo informativo (§5.2), já calculado no servidor. */
   prazo?: string | null;
+  /** Comprovante aceito pelo servidor (202). Usado só para a medição do funil; nunca recebe o arquivo. */
+  aoEnviar?: () => void;
 }) {
   const [ligado, setLigado] = useState(false);
   const [envios, setEnvios] = useState(0);
@@ -71,6 +73,7 @@ export function EnviarComprovante({ url, aceiteSequencia, desabilitado, aoRecusa
       const json = await resposta?.json().catch(() => null) as { ok?: boolean; codigo?: string; erro?: string } | null;
       if (resposta?.status === 202 && json?.ok) {
         setMensagem(FRASE_RECEBIDO);
+        aoEnviar?.();
         setArquivo(null);
         setChave("");
         // Recontagem que falha não esconde o recibo: o envio já foi gravado.
