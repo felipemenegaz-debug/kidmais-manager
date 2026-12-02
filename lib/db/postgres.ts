@@ -100,6 +100,38 @@ export async function withTransaction<T>(
   }
 }
 
+/** Início da transação de leitura: um instantâneo para a transação inteira (desde a 1ª consulta) e nenhuma escrita. */
+export const INICIO_TRANSACAO_LEITURA = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
+/**
+ * Irmã de withTransaction SÓ PARA LEITURA (prévias): REPEATABLE READ + READ ONLY. Autorização e dados vêm do mesmo
+ * instantâneo, e o próprio banco recusa INSERT/UPDATE/DELETE e SELECT ... FOR UPDATE/SHARE (25006). withTransaction não muda.
+ */
+export async function withTransacaoLeitura<T>(
+  work: (tx: DbExecutor) => Promise<T>,
+): Promise<T> {
+  const client = await getPool().connect();
+  // Se o ROLLBACK falhar, a conexão tem estado incerto: vai para release(erro), e o pool a descarta. O erro original sobe.
+  let descartar: Error | undefined;
+
+  try {
+    await client.query(INICIO_TRANSACAO_LEITURA);
+    const result = await work(executorFrom(client));
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (falhaDoRollback) {
+      descartar = falhaDoRollback instanceof Error ? falhaDoRollback : new Error(String(falhaDoRollback));
+    }
+    throw error;
+  } finally {
+    if (descartar) client.release(descartar);
+    else client.release();
+  }
+}
+
 /**
  * Conexão do pool para uma transação com prazo do lado da aplicação (lib/db/transacao-com-prazo.ts): no prazo vencido,
  * é descartada (soquete destruído, removida do pool) em vez de voltar ao pool com estado incerto.

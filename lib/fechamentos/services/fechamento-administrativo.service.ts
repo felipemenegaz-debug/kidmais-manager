@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { consultarSessao, authError, type SessaoAdmin } from '../../autenticacao/service';
-import { withTransaction } from '../../db/postgres';
+import { withTransaction, withTransacaoLeitura } from '../../db/postgres';
 import type { DbExecutor } from '../../db/contracts';
 import { buscarClienteCanonicoPorId, buscarClientePorId, listarAniversariantesDoCliente, listarResponsaveisDoCliente,
     registrarAuditoria, registrarEventoHistorico } from '../../clientes/repositories';
-import { executarNoTenant, type TenantComprovado } from '../../saas/provar-tenant';
+import { executarNoTenant, executarNoTenantLeitura, type TenantComprovado, type TenantLido } from '../../saas/provar-tenant';
 import { validarCadastroBasicoCliente, camposFaltantesParaContrato } from '../../clientes/services/validators';
 import { revalidarHorarioSelecionado } from '../../disponibilidade/services';
 import { escopoDaEmpresa } from '../../disponibilidade/escopo';
@@ -15,7 +15,10 @@ import { erroConvidadosEmpresa, erroConvidadosFechamento } from '../convidados';
 import { ehDonaDaConfigLegada } from '../../disponibilidade/config-legada';
 import { fechamentoAdministrativoSchema } from '../administrativo-schema';
 import { periodoDoPedido } from '../comercial-schema';
-import { criarFechamentoComercial } from './fechamento.service';
+import { calcularResumoDoFechamento, criarFechamentoComercial } from './fechamento.service';
+import { contaDeTabela, revisaoComercial, type ContaTabela, type MotivoRevisao } from './conta-tabela';
+import { valorParaGravar } from './valor-para-gravar';
+import { isAvailabilityServiceError } from '../../disponibilidade/services/errors';
 import { FechamentoServiceError } from './errors';
 import { travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { exigirModeloCompativelNoFechamento, trechosIncompativeisDoContratante } from './modelo-pj';
@@ -59,7 +62,7 @@ async function carregarCliente(id: string, empresaId: string, tx: DbExecutor, es
  * Papel NESTA empresa: o da membership comprovada (UX/056), nunca o papel global da identidade. No estágio sem o
  * Tenant Context do UX (FECHAMENTO sozinho), o papel da sessão, como na base.
  */
-function papelNestaEmpresa(sessao: SessaoAdmin, tenant: TenantComprovado): string {
+function papelNestaEmpresa(sessao: SessaoAdmin, tenant: Pick<TenantComprovado | TenantLido, 'papelAtual'>): string {
     let papel: string = sessao.papel;
     papel = tenant.papelAtual; // @pr:UX
     return papel;
@@ -145,33 +148,7 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
                 throw new FechamentoServiceError('DADOS_INVALIDOS', 'Selecione um responsável ativo deste cliente.', 409);
             }
         }
-        // Dona da agenda pública: os sete ids V1 e as regras da Kidmais (Pizza Party sob consulta, Compacta com 40), como
-        // antes. Demais empresas: o código do pacote delas (POCKET, P_…), com só o mínimo e o máximo cadastrados.
-        const dona = await ehDonaDaConfigLegada(tx, empresaId);
-        const codigoPacote = codigoDoPacoteDaTela(input.pacote, !dona);
-        if (!codigoPacote) throw new FechamentoServiceError('PACOTE_FORA_ESCOPO_V1', 'Pacote fora do escopo V1.', 409);
-        if (dona && input.pacote === 'pizza_party_scienza') throw new FechamentoServiceError('DADOS_INVALIDOS', 'O Pizza Party está sob consulta. Confirme com a equipe antes de continuar.', 409);
-        // Pacote da empresa COMPROVADA (Tenant Context), nunca do catálogo público sem tenant (que continua recusado).
-        const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigoPacote, tx);
-        if (!pacote) throw new FechamentoServiceError('DADOS_INVALIDOS', 'Pacote não disponível.', 404);
-        const erroConvidados = dona
-            ? erroConvidadosFechamento(input.convidadosPagantes, {
-                id: input.pacote, nome: pacote.nome, minPagantes: pacote.convidadosMinimos ?? 1, maxPagantes: pacote.convidadosMaximos ?? 150,
-            })
-            : erroConvidadosEmpresa(input.convidadosPagantes, {
-                nome: pacote.nome, minPagantes: pacote.convidadosMinimos ?? 1, maxPagantes: pacote.convidadosMaximos ?? 150,
-                limiteCadastrado: pacote.convidadosMaximos !== null,
-            });
-        if (erroConvidados) throw new FechamentoServiceError('DADOS_INVALIDOS', erroConvidados);
-        // Recurso de agenda (062): unidade da empresa comprovada; com mais de uma, a escolha é obrigatória.
-        const escopo = await escopoDaEmpresa(tx, empresaId, input.estabelecimentoId, { exigirUnidade: true });
-        const horario = await revalidarHorarioSelecionado({ data: input.dataFesta,
-            ...periodoDoPedido(input), pacoteCodigo: codigoPacote,
-            inicio: input.horarioInicio, fim: input.horarioFim, ajusteMinutos: Number(input.ajusteHorario), incluirCombinados: true }, tx, escopo);
-        const valorProposto = moedaParaNumeroServidor(input.valorCombinado);
-        if (valorProposto === null) throw new FechamentoServiceError('VALOR_PROPOSTO_INVALIDO', 'Informe um valor combinado válido.');
-        const adicionais = traduzirAdicionais(input.adicionaisSelecionados, input.adicionaisQuantidades, input.adicionaisEscolhas);
-        if (!adicionais.ok) throw new FechamentoServiceError('DADOS_INVALIDOS', adicionais.erro, 409);
+        const { pacote, escopo, horario, valorProposto, adicionais } = await pedidoComercialDoPainel(input, empresaId, tx);
         const resultado = await criarFechamentoComercial({
             clienteId: cliente.id, aniversarianteId: aniversariante.id,
             responsavelAdicionalId: input.responsavelAdicionalId,
@@ -189,6 +166,7 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
             buffetSalgados: input.buffetSalgados, buffetBebidas: input.buffetBebidas, buffetDoces: input.buffetDoces,
             buffetBolo: input.buffetBolo, buffetOutros: input.buffetOutros, buffetLembrancinha: input.buffetLembrancinha,
             buffetEmpratado: input.buffetEmpratado, buffetBombom: input.buffetBombom,
+            totalTabelaVistoCentavos: input.totalTabelaVistoCentavos,
         }, tx);
         const evento = { clienteId: cliente.id, usuarioId: sessao.usuario_id,
             entidadeTipo: 'FECHAMENTO', entidadeId: resultado.fechamento.id, origem: 'ATENDIMENTO_KIDMAIS' };
@@ -199,4 +177,104 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
         const saida = { fechamentoId: resultado.fechamento.id, status: resultado.fechamento.status, clienteId: cliente.id };
         if (vinculo) await vinculo.concluir(tx, saida);
         return saida;
+}
+
+type PedidoPainel = ReturnType<typeof fechamentoAdministrativoSchema.parse>;
+
+/** Pacote (empresa comprovada), convidados e unidade: as mesmas conferências na criação e na prévia. */
+async function pacoteDoPainel(input: PedidoPainel, empresaId: string, tx: DbExecutor) {
+    // Dona da agenda pública: os sete ids V1 e as regras da Kidmais (Pizza Party sob consulta, Compacta com 40), como
+    // antes. Demais empresas: o código do pacote delas (POCKET, P_…), com só o mínimo e o máximo cadastrados.
+    const dona = await ehDonaDaConfigLegada(tx, empresaId);
+    const codigoPacote = codigoDoPacoteDaTela(input.pacote, !dona);
+    if (!codigoPacote) throw new FechamentoServiceError('PACOTE_FORA_ESCOPO_V1', 'Pacote fora do escopo V1.', 409);
+    if (dona && input.pacote === 'pizza_party_scienza') throw new FechamentoServiceError('DADOS_INVALIDOS', 'O Pizza Party está sob consulta. Confirme com a equipe antes de continuar.', 409);
+    // Pacote da empresa COMPROVADA (Tenant Context), nunca do catálogo público sem tenant (que continua recusado).
+    const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigoPacote, tx);
+    if (!pacote) throw new FechamentoServiceError('DADOS_INVALIDOS', 'Pacote não disponível.', 404);
+    const erroConvidados = dona
+        ? erroConvidadosFechamento(input.convidadosPagantes, {
+            id: input.pacote, nome: pacote.nome, minPagantes: pacote.convidadosMinimos ?? 1, maxPagantes: pacote.convidadosMaximos ?? 150,
+        })
+        : erroConvidadosEmpresa(input.convidadosPagantes, {
+            nome: pacote.nome, minPagantes: pacote.convidadosMinimos ?? 1, maxPagantes: pacote.convidadosMaximos ?? 150,
+            limiteCadastrado: pacote.convidadosMaximos !== null,
+        });
+    if (erroConvidados) throw new FechamentoServiceError('DADOS_INVALIDOS', erroConvidados);
+    // Recurso de agenda (062): unidade da empresa comprovada; com mais de uma, a escolha é obrigatória.
+    const escopo = await escopoDaEmpresa(tx, empresaId, input.estabelecimentoId, { exigirUnidade: true });
+    const valorProposto = moedaParaNumeroServidor(input.valorCombinado);
+    if (valorProposto === null) throw new FechamentoServiceError('VALOR_PROPOSTO_INVALIDO', 'Informe um valor combinado válido.');
+    const adicionais = traduzirAdicionais(input.adicionaisSelecionados, input.adicionaisQuantidades, input.adicionaisEscolhas);
+    if (!adicionais.ok) throw new FechamentoServiceError('DADOS_INVALIDOS', adicionais.erro, 409);
+    return { codigoPacote, pacote, escopo, valorProposto, adicionais };
+}
+
+/**
+ * Horário escolhido: a MESMA revalidação da criação (agenda da empresa comprovada, combinados incluídos), com os convidados
+ * pagantes — como o fluxo público: com capacidade por salão, um horário cujo único salão livre não comporta o pedido é
+ * SEM_SALAO_PARA_CONVIDADOS (409) antes de gravar, em vez de um fechamento que só falharia na emissão do contrato.
+ */
+function horarioDoPainel(input: PedidoPainel, codigoPacote: string, escopo: Awaited<ReturnType<typeof escopoDaEmpresa>>, tx: DbExecutor) {
+    return revalidarHorarioSelecionado({ data: input.dataFesta,
+        ...periodoDoPedido(input), pacoteCodigo: codigoPacote,
+        inicio: input.horarioInicio, fim: input.horarioFim, ajusteMinutos: Number(input.ajusteHorario), incluirCombinados: true,
+        convidados: input.convidadosPagantes }, tx, escopo);
+}
+
+async function pedidoComercialDoPainel(input: PedidoPainel, empresaId: string, tx: DbExecutor) {
+    const base = await pacoteDoPainel(input, empresaId, tx);
+    return { ...base, horario: await horarioDoPainel(input, base.codigoPacote, base.escopo, tx) };
+}
+
+export type PreviaFechamentoAdministrativo = {
+    horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null };
+    /** Conta de tabela (centavos); null quando o horário não está livre (a criação seria recusada). */
+    conta: ContaTabela | null;
+    valorPropostoCentavos: number | null;
+    /** Valor combinado − total de tabela, em centavos (negativo = abaixo da tabela). */
+    diferencaCentavos: number | null;
+    revisaoComercial: 'DISPENSADA' | 'EXIGIDA' | null;
+    motivosRevisao: MotivoRevisao[];
+};
+
+/** Recusas de horário que a revisão mostra como "ocupado"; o resto (agenda sem configuração, pacote inválido...) é erro. */
+const HORARIO_INDISPONIVEL = new Set(['HORARIO_NAO_DISPONIVEL', 'SEM_SALAO_PARA_CONVIDADOS']);
+
+/**
+ * Prévia da revisão do painel, SÓ LEITURA: mesma sessão, papel e empresa comprovada da criação; mesmas conferências de
+ * pacote, unidade e horário; o mesmo cálculo de tabela (`calcularResumoDoFechamento`) e a mesma regra de revisão.
+ * Prova de tenant SÓ PARA LEITURA (executarNoTenantLeitura): nenhum FOR UPDATE/SHARE em usuário, empresa ou membership, então
+ * abrir a revisão não faz uma criação da mesma empresa esperar. Não trava agenda, não grava fechamento, histórico nem auditoria.
+ * Tudo numa transação REPEATABLE READ READ ONLY aberta ANTES de consultar a sessão (withTransacaoLeitura): sessão, tenant,
+ * pacote, agenda e preços saem do mesmo instantâneo (uma troca de empresa confirmada no meio não mistura A com dados lidos
+ * depois), e o banco recusa qualquer escrita ou trava neste caminho (25006).
+ * A única escrita da rota é a da autenticação (exigirApiAdminCrmDisponivel: ultima_atividade_em da sessão, em outra conexão).
+ */
+export async function previaFechamentoAdministrativo(id: string, raw: unknown, contexto: Contexto): Promise<PreviaFechamentoAdministrativo> {
+    return withTransacaoLeitura(async tx => {
+        const sessao = await consultarSessao(contexto.token, tx);
+        return executarNoTenantLeitura(tx, sessao, contexto.empresaSolicitada, async (t, tenant) => {
+            exigirPapelFechamento(papelNestaEmpresa(sessao, tenant));
+            const input = fechamentoAdministrativoSchema.parse(raw);
+            await carregarCliente(id, tenant.empresaComprovada, t, false);
+            const { codigoPacote, pacote, escopo, valorProposto, adicionais } = await pacoteDoPainel(input, tenant.empresaComprovada, t);
+            let horario: Awaited<ReturnType<typeof horarioDoPainel>>;
+            try { horario = await horarioDoPainel(input, codigoPacote, escopo, t); }
+            catch (erro) {
+                if (!isAvailabilityServiceError(erro) || !HORARIO_INDISPONIVEL.has(erro.code)) throw erro;
+                return { horario: { situacao: 'OCUPADO', mensagem: erro.message }, conta: null, valorPropostoCentavos: null, diferencaCentavos: null, revisaoComercial: null, motivosRevisao: [] };
+            }
+            const resumo = await calcularResumoDoFechamento({ dataEvento: input.dataFesta, configuracaoAgendaId: horario.periodo.configuracaoId,
+                pacoteId: pacote.id, convidados: input.convidadosPagantes, adicionais: adicionais.itens }, t);
+            const conta = contaDeTabela(resumo);
+            const valorTabela = conta.totalTabelaCentavos / 100;
+            // Mesma normalização e mesma regra da criação (origem do painel = ATENDIMENTO_KIDMAIS).
+            const gravado = valorParaGravar('ATENDIMENTO_KIDMAIS', valorTabela, valorProposto);
+            const revisao = revisaoComercial(valorTabela, gravado, FORMA_PAGAMENTO_BANCO[input.formaPagamento]);
+            const propostoCentavos = Math.round(gravado * 100);
+            return { horario: { situacao: 'LIVRE', mensagem: null }, conta, valorPropostoCentavos: propostoCentavos,
+                diferencaCentavos: propostoCentavos - conta.totalTabelaCentavos, revisaoComercial: revisao.exigida ? 'EXIGIDA' : 'DISPENSADA', motivosRevisao: revisao.motivos };
+        });
+    });
 }

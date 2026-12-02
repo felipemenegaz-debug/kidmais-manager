@@ -13,5 +13,10 @@ export const fechamentoAdministrativoSchema = z.object({
     observacoesEquipe: z.string().trim().max(2000).optional(),
     /** Unidade da festa (062). Conferida no servidor contra a empresa comprovada; obrigatória com mais de uma. */
     estabelecimentoId: z.string().uuid().nullable().optional(),
+    /**
+     * Total de TABELA (centavos) que a prévia mostrou na revisão. O servidor recalcula e, se mudou, recusa com 409
+     * TOTAL_TABELA_MUDOU; nunca é gravado nem decide a revisão comercial. Opcional: outros chamadores seguem sem ele.
+     */
+    totalTabelaVistoCentavos: z.number().int().min(1).max(999999999999).optional(),
 }).strict().refine(temPeriodoDoPedido, mensagemPeriodoDoPedido);
 export type FechamentoAdministrativoInput = z.infer<typeof fechamentoAdministrativoSchema>;
