@@ -11,11 +11,13 @@
  *     histórico e sem leitura de cliques. Toda chamada passa pelo `data-before-send` (antesDeEnviarPublico), que limpa
  *     url, referrer e título de qualquer carga, descarta o id de visitante e só deixa passar eventos da lista fechada,
  *     com propriedades e valores da lista. Erros, performance e identify nunca saem.
- *   - O referrer vira só a origem (https://exemplo.com) quando é de fora; da própria origem, o nome de rota limpo.
+ *   - O referrer externo só inclui origens da lista do site de venda. Da própria origem, sai o nome de rota limpo.
  *   - Nome, telefone, e-mail, CPF, valores e datas da festa nunca entram em evento: as propriedades aceitas são o código
  *     público do buffet (`empresa`, o mesmo de /b/<código>) e valores de listas fechadas.
  * Sem as duas variáveis públicas (endereço do script e website ID), nada é carregado.
  */
+import { ORIGENS_REFERRER } from "./umami.ts";
+
 export type AmbienteUmami = Record<string, string | undefined>;
 export type ConfiguracaoUmamiPublico = { src: string; websiteId: string };
 
@@ -83,7 +85,7 @@ export function rotaPublicaDoCaminho(entrada: unknown): RotaPublica | typeof ROT
 
 /**
  * Referrer para o Umami: vazio continua vazio; caminho da própria origem (o tracker já tira a origem) vira o nome de
- * rota; endereço externo http/https vira só a origem, sem caminho, busca ou fragmento; o resto é descartado.
+ * rota; endereço externo http/https vira só a origem HTTPS se o host for conhecido e vier sem porta ou credenciais.
  */
 export function referrerLimpo(entrada: unknown, origem?: string): string {
   if (typeof entrada !== "string" || !entrada.trim()) return "";
@@ -92,7 +94,11 @@ export function referrerLimpo(entrada: unknown, origem?: string): string {
   try {
     const url = new URL(valor);
     if (!["http:", "https:"].includes(url.protocol)) return "";
-    return url.origin === origem ? rotaPublicaDoCaminho(url.pathname) : url.origin;
+    if (url.origin === origem) return rotaPublicaDoCaminho(url.pathname);
+    // URL remove portas padrão. Confira a autoridade original, ignorando os mesmos espaços internos que URL ignora.
+    if (/^https?:[/\\]*[^/\\?#]*[:@]/i.test(valor.replace(/[\t\r\n]/g, ""))) return "";
+    const host = url.hostname.replace(/^www\./, "");
+    return (ORIGENS_REFERRER as readonly string[]).includes(host) ? `https://${url.hostname}` : "";
   } catch {
     return "";
   }
@@ -177,8 +183,8 @@ export function dadosPermitidosPublico(evento: unknown, dados: unknown): Record<
 
 /**
  * `data-before-send` do tracker: última barreira antes da rede, para qualquer chamada (inclusive de outro código).
- * Só `event` passa (page view é um `event` sem nome). url e título viram o nome de rota; referrer, só a origem ou a
- * rota; id e salt do visitante saem; nome fora da lista derruba o envio; dados passam pela lista do evento.
+ * Só `event` passa (page view é um `event` sem nome). url e título viram o nome de rota; referrer vira origem
+ * conhecida, rota ou vazio; id e salt do visitante saem; nome fora da lista derruba o envio; dados passam pela lista do evento.
  */
 export function antesDeEnviarPublico(tipo: unknown, carga: unknown, janela = janelaAtual()): Record<string, unknown> | null {
   const contexto = janela && contextos.get(janela);

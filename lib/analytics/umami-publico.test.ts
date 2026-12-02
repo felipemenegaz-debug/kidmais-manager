@@ -29,6 +29,21 @@ const CONFIG = {
   websiteId: "0d9c1f4e-7a55-4f0e-9a1b-2c3d4e5f6a7b",
 };
 const ORIGEM = "https://app.iafest.com.br";
+const CASOS_REFERRER = [
+  ["https://maria-silva.blogspot.com/post", ""],
+  ["https://www-google.com/", ""],
+  ["https://maria-silva.google.com.evil.test/", ""],
+  ["https://google.com:8443/", ""],
+  ["https://google.com:443/", ""],
+  ["https://user:pw@google.com/", ""],
+  ["https://user@google.com/", ""],
+  ["https://:pw@google.com/", ""],
+  ["https://www.google.com/search?q=x", "https://www.google.com"],
+  [`https://l.instagram.com/?u=${TOKEN}`, "https://l.instagram.com"],
+  [`${ORIGEM}/convite/${TOKEN}?nome=Maria#familia=acesso-familia-xyz`, "/convite"],
+  ["android-app://com.whatsapp/", ""],
+  ["", ""],
+] as const;
 
 function criarJanela(pathname = `/convite/${TOKEN}`) {
   const scripts: HTMLScriptElement[] = [];
@@ -108,22 +123,30 @@ test("limpar a rota de novo dá o mesmo valor", () => {
   }
 });
 
-test("referrer: externo só a origem, interno o nome de rota, resto vazio", () => {
-  assert.equal(referrerLimpo(`https://www.google.com/search?q=Maria+${TOKEN}`), "https://www.google.com");
-  assert.equal(referrerLimpo(`https://l.instagram.com:8443/x/${TOKEN}#a`), "https://l.instagram.com:8443");
+test("referrer: origem externa conhecida ou nome de rota local", () => {
+  for (const [entrada, esperado] of CASOS_REFERRER) {
+    assert.equal(referrerLimpo(entrada, ORIGEM), esperado, entrada);
+  }
   assert.equal(referrerLimpo(`/convite/${TOKEN}`), "/convite");
-  const caminhoConvite = `/convite/${TOKEN}?nome=Maria#familia=acesso-familia-xyz`;
-  assert.equal(referrerLimpo(ORIGEM + caminhoConvite, ORIGEM), "/convite");
-  assert.equal(referrerLimpo("https://outro.example" + caminhoConvite, ORIGEM), "https://outro.example");
   assert.equal(referrerLimpo(`/b/kidmais/minha-festa#${TOKEN}`), "/minha-festa");
   assert.equal(referrerLimpo(`//evil.example/${TOKEN}`), "");
-  assert.equal(referrerLimpo(`https://user:senha@site.com/${TOKEN}`), "https://site.com");
-  assert.equal(referrerLimpo("android-app://com.whatsapp/" + TOKEN), "");
   assert.equal(referrerLimpo("javascript:alert(1)"), "");
-  assert.equal(referrerLimpo(""), "");
   assert.equal(referrerLimpo(undefined), "");
   assert.equal(referrerLimpo("lixo " + TOKEN), "");
 });
+
+for (const [tipo, dados] of [["visita", {}], ["clique", { name: "data-escolhida" }]] as const) {
+  test(`antes de enviar: referrer no payload de ${tipo}`, () => {
+    const { janela } = criarJanela();
+    montarUmamiPublico("kidmais", janela, CONFIG);
+    for (const [referrer, esperado] of CASOS_REFERRER) {
+      const carga = { website: CONFIG.websiteId, url: "/disponibilidade", referrer, ...dados };
+      const saida = antesDeEnviarPublico("event", carga, janela);
+      assert.ok(saida);
+      assert.equal(saida.referrer, esperado, referrer);
+    }
+  });
+}
 
 test("código da empresa: só letras, números e hífen", () => {
   assert.equal(empresaDoEvento(" Kidmais "), "kidmais");
@@ -165,7 +188,7 @@ test("antes de enviar: limpa rota e referrer, refaz metadados e recusa evento fo
   const saida = antes("event", carga);
   assert.deepEqual(saida, {
     website: carga.website, ...metadados,
-    url: "/convite", title: "/convite", referrer: "https://wa.me", name: "presenca-respondida",
+    url: "/convite", title: "/convite", referrer: "", name: "presenca-respondida",
     data: { resposta: "sim", link: "familia", empresa: "kidmais" },
   });
   semSegredo(saida);
@@ -225,7 +248,7 @@ function rastreadorFalso(janela: JanelaUmami, website = CONFIG.websiteId) {
   janela.umami = {
     track(fn) {
       // Como o tracker 3.x: monta a carga com a URL real e passa pelo data-before-send.
-      const real = { website, hostname: "h", url: `/convite/${TOKEN}?nome=Maria`, referrer: `https://wa.me/${TOKEN}`, title: "Convite da Maria", id: "visitante" };
+      const real = { website, hostname: "h", url: `/convite/${TOKEN}?nome=Maria`, referrer: `https://l.instagram.com/?u=${TOKEN}`, title: "Convite da Maria", id: "visitante" };
       const antes = janela[NOME_ANTES_DE_ENVIAR] as ((t: string, c: unknown) => unknown) | undefined;
       const carga = fn(real);
       const final = antes ? antes("event", carga) : carga;
@@ -251,8 +274,8 @@ test("fila: guarda antes do script, descarrega no carregamento, com teto", () =>
   assert.deepEqual(enviados, [], "antes do load, nada sai");
   scripts[0].onload?.(new Event("load"));
   assert.equal(enviados.length, 20);
-  assert.deepEqual(enviados[0], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://wa.me" });
-  assert.deepEqual(enviados[1], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://wa.me", name: "convite-aberto", data: { empresa: "kidmais", link: "familia" } });
+  assert.deepEqual(enviados[0], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com" });
+  assert.deepEqual(enviados[1], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com", name: "convite-aberto", data: { empresa: "kidmais", link: "familia" } });
   semSegredo(enviados);
 });
 
@@ -282,7 +305,7 @@ test("entrada da Minha festa sobrevive ao replace e ao script tardio, sem repeti
   assert.deepEqual(depois.enviados, []);
   depois.script.onload?.(new Event("load"));
   assert.deepEqual(depois.enviados, [{
-    website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://wa.me",
+    website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://l.instagram.com",
     name: "minha-festa-entrou", data: { empresa: "kidmais" },
   }]);
 
@@ -348,7 +371,7 @@ test("com o script carregado, envia já limpo e nunca lança erro", () => {
   const rastreador = janela.umami!;
   janela.umami = { track() { assert.fail("o outro rastreador não deve ser chamado"); } };
   assert.equal(registrarEventoPublico("minha-festa-entrou", { empresa: "kidmais", nome: "Maria" } as never, janela), true);
-  assert.deepEqual(enviados.at(-1), { website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://wa.me", name: "minha-festa-entrou", data: { empresa: "kidmais" } });
+  assert.deepEqual(enviados.at(-1), { website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://l.instagram.com", name: "minha-festa-entrou", data: { empresa: "kidmais" } });
   janela.location = { pathname: "/" };
   registrarEventoPublico("buffet-visto", { empresa: "kidmais" }, janela, "/buffet");
   assert.equal((enviados.at(-1) as { url: string }).url, "/buffet", "abertura usa a rota da página");
