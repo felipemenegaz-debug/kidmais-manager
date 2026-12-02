@@ -282,6 +282,44 @@ test('entrada antiga que chega depois de uma mais recente já tratada vira só h
   assert.deepEqual(comandos.find(c=>c.sql.includes("criada_em>$3 AND estado IN"))?.args,['c','e',atrasada.criada_em]);
   assert.equal(comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),false);
 });
+test('Wall-e A1: nota de voz atrasada após texto já tratado vira só histórico', async () => {
+  for (const atrasoMinutos of [1, 16]) {
+    const entradaAudio: Mensagem = {
+      ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO',
+      entrada_midia_id: 'midia-1', criada_em: new Date(agora.getTime() - atrasoMinutos * 60_000).toISOString(),
+    };
+    let estadoMensagem = entradaAudio.estado;
+    const comandos: string[] = [];
+    const chamadas = { download: 0, transcricao: 0 };
+    const worker = carregar(async (sql, args) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entradaAudio] };
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conversa] };
+      if (sql.includes("criada_em>$3 AND estado IN ('PROCESSADA','FALHOU')")) {
+        assert.deepEqual(args, [conversa.id, conversa.empresa_id, entradaAudio.criada_em]);
+        return { rows: [{ '?column?': 1 }] };
+      }
+      if (sql.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA'")) {
+        assert.deepEqual(args, [entradaAudio.id]);
+        estadoMensagem = 'PROCESSADA';
+      }
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [{ estado: 'PROCESSANDO', vazia: true }] };
+      return { rows: [] };
+    });
+    const resultado = await worker.processarAtendimento({
+      interpretar: null,
+      enviar: async () => { throw new Error('envio proibido'); },
+      direitoModelo: async () => true,
+      baixarAudio: async () => { chamadas.download++; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      transcrever: async () => { chamadas.transcricao++; return { ok: false, causa: 'SEM_PRECO' }; },
+    });
+    assert.equal(resultado, 'PROCESSADA');
+    assert.equal(estadoMensagem, 'PROCESSADA');
+    assert.deepEqual(chamadas, { download: 0, transcricao: 0 });
+    assert.ok(!comandos.some(sql => sql.startsWith('UPDATE whatsapp_atendimento_conversas')));
+  }
+});
 test('outro worker com tarefa ativa na mesma conversa não encerra o lote como fila vazia',async()=>{
   let reservas=0;
   const worker=carregar(async(sql)=>{
