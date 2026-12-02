@@ -6,9 +6,8 @@ import { instalarAntesDeEnviar, NOME_ANTES_DE_ENVIAR, type ConfiguracaoUmami } f
  * Script do Umami do site de venda. A barreira (data-before-send) é instalada no render, antes do efeito do <Script>
  * que injeta o rastreador: nenhuma carga sai sem passar por ela. Detalhes de privacidade em lib/analytics/umami.ts.
  */
-export default function UmamiVenda({ config }: { config: ConfiguracaoUmami | null }) {
-    if (!config) return null;
-    instalarAntesDeEnviar();
+export default function UmamiVenda({ config }: { config: ConfiguracaoUmami }) {
+    instalarAntesDeEnviar(config.campanhas);
     return <Script
         id="umami-venda"
         src={config.src}

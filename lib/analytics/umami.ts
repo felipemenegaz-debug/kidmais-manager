@@ -9,10 +9,18 @@
  * As páginas públicas dos buffets usam outro arquivo (umami-publico.ts), com outra função de before-send.
  */
 export type AmbienteUmami = Record<string, string | undefined>;
-export type ConfiguracaoUmami = { src: string; websiteId: string };
+/** `campanhas`: valores de utm_campaign autorizados (UMAMI_VENDA_CAMPANHAS, separados por vírgula); os demais não saem. */
+export type ConfiguracaoUmami = { src: string; websiteId: string; campanhas: string[] };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CAMPANHA = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const proprio = (objeto: object, chave: unknown): boolean => typeof chave === 'string' && Object.prototype.hasOwnProperty.call(objeto, chave);
+
+/** Lista de campanhas autorizadas: minúsculas, letras, números, hífen e sublinhado; o que não cabe é ignorado. */
+export function campanhasAutorizadas(valor: string | undefined): string[] {
+    const lista = (valor ?? '').split(',').map(v => v.trim().toLowerCase()).filter(v => CAMPANHA.test(v));
+    return [...new Set(lista)].slice(0, 100);
+}
 
 /** Endereço do script (http/https, sem usuário e senha) e website ID (UUID). Qualquer coisa fora disso desliga o Umami. */
 export function configuracaoUmamiVenda(env: AmbienteUmami = process.env): ConfiguracaoUmami | null {
@@ -22,7 +30,7 @@ export function configuracaoUmamiVenda(env: AmbienteUmami = process.env): Config
     try {
         const url = new URL(endereco);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-        return { src: url.href, websiteId: websiteId.toLowerCase() };
+        return { src: url.href, websiteId: websiteId.toLowerCase(), campanhas: campanhasAutorizadas(env.UMAMI_VENDA_CAMPANHAS) };
     } catch { return null; }
 }
 
@@ -78,27 +86,30 @@ export function atributosEvento<E extends EventoVenda>(evento: E, dados?: DadosE
 /* ---------- Barreira antes da rede (data-before-send) ---------- */
 
 export const ROTAS_VENDA = ['/conheca', '/planos'] as const;
-const UTMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const;
-/** Valor de UTM aceito: letras, números, ponto, hífen e sublinhado (sem @, espaço ou +), até 64, e nunca 9+ dígitos seguidos (telefone, CPF, CNPJ). */
-const VALOR_UTM = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const valorUtmSeguro = (valor: string) => VALOR_UTM.test(valor) && !/\d{9,}/.test(valor);
+/**
+ * UTMs: só valores autorizados de antemão. utm_source e utm_medium por listas fixas; utm_campaign pela lista do servidor
+ * (UMAMI_VENDA_CAMPANHAS); utm_term e utm_content nunca saem (texto livre).
+ */
+export const FONTES_UTM = ['google', 'instagram', 'facebook', 'meta', 'whatsapp', 'email', 'youtube', 'tiktok', 'linkedin', 'bing', 'kidmais', 'indicacao', 'site'] as const;
+export const MEIOS_UTM = ['cpc', 'pago', 'social', 'organico', 'organic', 'email', 'whatsapp', 'referral', 'indicacao', 'display', 'video', 'bio', 'stories', 'qr'] as const;
 
 function rotaVenda(caminho: string): string | null {
     const limpo = caminho.replace(/\/+$/, '').toLowerCase() || '/';
     return (ROTAS_VENDA as readonly string[]).includes(limpo) ? limpo : null;
 }
 
-/** URL para o Umami: só a rota do site de venda e as UTMs com valor seguro. Fora das rotas de venda: null (não envia). */
-export function urlLimpaVenda(entrada: unknown): string | null {
+/** URL para o Umami: só a rota do site de venda e as UTMs autorizadas. Fora das rotas de venda: null (não envia). */
+export function urlLimpaVenda(entrada: unknown, campanhas: readonly string[] = []): string | null {
     if (typeof entrada !== 'string' || !entrada.trim()) return null;
     let url: URL;
     try { url = new URL(entrada.trim(), 'http://rota.invalid'); } catch { return null; }
     const rota = rotaVenda(url.pathname);
     if (!rota) return null;
+    const permitidos: Record<string, readonly string[]> = { utm_source: FONTES_UTM, utm_medium: MEIOS_UTM, utm_campaign: campanhas };
     const utms = new URLSearchParams();
-    for (const chave of UTMS) {
-        const valor = url.searchParams.get(chave)?.trim();
-        if (valor && valorUtmSeguro(valor)) utms.set(chave, valor.toLowerCase());
+    for (const [chave, lista] of Object.entries(permitidos)) {
+        const valor = url.searchParams.get(chave)?.trim().toLowerCase();
+        if (valor && lista.includes(valor)) utms.set(chave, valor);
     }
     const busca = utms.toString();
     return busca ? `${rota}?${busca}` : rota;
@@ -120,13 +131,13 @@ export function referrerLimpoVenda(entrada: unknown): string {
 const CAMPOS_MANTIDOS = ['website', 'hostname', 'screen', 'language', 'tag'] as const;
 
 /** `data-before-send` do tracker: só `event` passa (page view é um `event` sem nome), refeito com url, título e referrer limpos. */
-export function antesDeEnviarVenda(tipo: unknown, carga: unknown): Record<string, unknown> | null {
+export function antesDeEnviarVenda(tipo: unknown, carga: unknown, campanhas: readonly string[] = []): Record<string, unknown> | null {
     if (tipo !== 'event' || !carga || typeof carga !== 'object') return null;
     const entrada = carga as Record<string, unknown>;
     const saida: Record<string, unknown> = {};
     for (const campo of CAMPOS_MANTIDOS) if (typeof entrada[campo] === 'string') saida[campo] = entrada[campo];
     if (typeof saida.website !== 'string') return null;
-    const url = urlLimpaVenda(entrada.url);
+    const url = urlLimpaVenda(entrada.url, campanhas);
     if (!url) return null;
     saida.url = url;
     saida.title = url.split('?')[0];
@@ -145,13 +156,24 @@ export const NOME_ANTES_DE_ENVIAR = 'iafestUmamiVendaAntesDeEnviar';
 
 type Rastreador = { track: (evento: string, dados?: Record<string, string>) => unknown };
 export type JanelaVenda = { umami?: Rastreador; [NOME_ANTES_DE_ENVIAR]?: unknown };
+/** Barreiras instaladas por este módulo: privado, nenhum outro script consegue se passar por uma delas. */
+const BARREIRAS = new WeakSet<object>();
 
 const janelaAtual = (): JanelaVenda | undefined => typeof window === 'undefined' ? undefined : window as unknown as JanelaVenda;
 
-/** Instala a barreira na janela. Só o componente UmamiVenda chama, e só com a configuração válida. */
-export function instalarAntesDeEnviar(janela: JanelaVenda | undefined = janelaAtual()): void {
-    if (janela) janela[NOME_ANTES_DE_ENVIAR] = antesDeEnviarVenda;
+/** Instala a barreira na janela, com as campanhas autorizadas. Só o componente UmamiVenda chama, e só com a configuração válida. */
+export function instalarAntesDeEnviar(campanhas: readonly string[] = [], janela: JanelaVenda | undefined = janelaAtual()): void {
+    if (!janela) return;
+    const lista = [...campanhas];
+    const barreira = (tipo: unknown, carga: unknown) => antesDeEnviarVenda(tipo, carga, lista);
+    BARREIRAS.add(barreira);
+    janela[NOME_ANTES_DE_ENVIAR] = barreira;
 }
+
+const barreiraInstalada = (janela: JanelaVenda) => {
+    const barreira = janela[NOME_ANTES_DE_ENVIAR];
+    return typeof barreira === 'function' && BARREIRAS.has(barreira);
+};
 
 /**
  * Registro pelo código (componentes de cliente). Só envia se o site de venda instalou a barreira (configuração válida)
@@ -159,7 +181,7 @@ export function instalarAntesDeEnviar(janela: JanelaVenda | undefined = janelaAt
  */
 export function registrarEvento<E extends EventoVenda>(evento: E, dados?: DadosEvento<E>, janela: JanelaVenda | undefined = janelaAtual()): boolean {
     try {
-        if (!janela || janela[NOME_ANTES_DE_ENVIAR] !== antesDeEnviarVenda || !eventoConhecido(evento)) return false;
+        if (!janela || !barreiraInstalada(janela) || !eventoConhecido(evento)) return false;
         const umami = janela.umami;
         if (!umami || typeof umami.track !== 'function') return false;
         const retorno = umami.track(evento, dadosPermitidos(evento, dados)) as { then?: unknown } | undefined;

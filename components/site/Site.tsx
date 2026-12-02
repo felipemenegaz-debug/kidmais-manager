@@ -45,6 +45,7 @@ export default async function SiteVenda({ somentePlanos = false }: { somentePlan
     const config = configuracaoSite();
     const fundador = textoFundador(await resumoCampanhaSite());
     const aberto = situacaoCadastro().ativo;
+    const umami = configuracaoUmamiVenda();
     const prefixo = somentePlanos ? ROTA_SITE : '';
     return <div className={`${cx('site')} ${fonteTitulo.variable} ${fonteTexto.variable}`} data-site-venda>
         <a href="#topo" className={cx('btn', 'skip')}>Ir para o conteúdo</a>
@@ -58,6 +59,6 @@ export default async function SiteVenda({ somentePlanos = false }: { somentePlan
             </div></section></SecaoAnimada></>}
         </main>
         <Rodape config={config} prefixo={prefixo} /><Contato config={config} flutuante /><BarraCelular aberto={aberto} config={config} />
-        <UmamiVenda config={configuracaoUmamiVenda()} />
+        {umami && <UmamiVenda config={umami} />}
     </div>;
 }
