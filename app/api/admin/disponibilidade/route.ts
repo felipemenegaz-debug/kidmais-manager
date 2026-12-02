@@ -11,10 +11,10 @@ import {
   ocupacoesPorEmpresaInstaladas,
   listarConfiguracoesAgendaAtivas,
   listarTodosBloqueiosAtivos,
+  type BloqueioAgendaRecord,
 } from "@/lib/disponibilidade/repositories";
 import {
   agendaPorEscopoInstalada,
-  escopoDaEmpresa,
   escopoEUnidadesDaEmpresa,
   unidadesDaEmpresa,
   type EscopoAgenda,
@@ -23,6 +23,8 @@ import {
 import { comSondagensDeCatalogoReutilizadas } from "@/lib/db/sondagens-catalogo";
 import {
   AvailabilityServiceError,
+  bloqueioConflitaComCandidato,
+  horaParaMinutos as minutosDoHorario,
   consultarDisponibilidadeData,
   consultarDisponibilidadePeriodo,
   duracaoAceita,
@@ -138,9 +140,39 @@ function horaParaMinutos(hora: string) {
  * Agenda da empresa COMPROVADA (Tenant Context) e da unidade escolhida (062). Sem a 062 instalada tudo continua
  * global, como antes; com ela, bloqueios e ocupações são os do recurso (os bloqueios sem dono continuam valendo
  * para todas as empresas e aparecem como GLOBAL, sem desativação pelo painel).
+ * U2r passo 3: devolve também `emRegime` (139), lido nas mesmas consultas de antes (escopoDaEmpresa já delegava a
+ * escopoEUnidadesDaEmpresa), com a mesma normalização da unidade.
  */
 async function escopoDoPedido(tx: DbExecutor, empresaId: string, unidadeId: string | null | undefined) {
-  return escopoDaEmpresa(tx, empresaId, unidadeSchema.parse(unidadeId || null));
+  const lido = await escopoEUnidadesDaEmpresa(tx, empresaId, unidadeSchema.parse(unidadeId || null));
+  return { escopo: lido.escopo, emRegime: lido.emRegime };
+}
+
+/**
+ * U2r passo 3 (critérios 22 e 23): "marcar livre" só desativa os bloqueios exatos do escopo; se, na lista que o banco diz
+ * alcançar o escopo (kidmais062_bloqueio_aplica), sobrar um bloqueio ativo que conflita com o intervalo pedido pela
+ * semântica da disponibilidade (dia inteiro ou sobreposição; encostar não conflita), recusa e a transação desfaz tudo.
+ * GLOBAL conflitante tem precedência (texto de antes).
+ */
+function recusaDoLivre(restantes: BloqueioAgendaRecord[], inicio: string, fim: string, escopo: EscopoAgenda, emRegime: boolean) {
+  const pedido = { inicioMinutos: minutosDoHorario(inicio), fimMinutos: minutosDoHorario(fim) };
+  const conflitantes = restantes.filter((b) => bloqueioConflitaComCandidato(b, pedido));
+  if (conflitantes.some((b) => b.alcance === "GLOBAL")) {
+    return new AvailabilityServiceError(
+      "BLOQUEIO_SEM_DONO",
+      "Este horário tem um bloqueio anterior à separação da agenda por empresa. Ele só pode ser liberado depois da atribuição do dono.",
+      409,
+    );
+  }
+  if (!conflitantes.length) return null;
+  const daEmpresaVistoDaUnidade = emRegime && escopo.estabelecimentoId !== null && conflitantes.some((b) => b.alcance === "EMPRESA");
+  return new AvailabilityServiceError(
+    "BLOQUEIO_DE_OUTRO_ALCANCE",
+    daEmpresaVistoDaUnidade
+      ? "Este horário está bloqueado para todas as unidades. Libere o bloqueio na unidade principal."
+      : "Este horário continua bloqueado por outro bloqueio desta data. Desative esse bloqueio na lista de bloqueios do dia.",
+    409,
+  );
 }
 
 async function preReservasDaAgenda(
@@ -297,7 +329,7 @@ export async function POST(request: NextRequest) {
     const op = parsed.data;
     const contexto = contextoCrmDaRequest(request);
     return await withTenantTransaction(sessao, alvo.success ? alvo.data.empresaId : null, async (tx, tenant) => {
-      const escopo = await escopoDoPedido(tx, tenant.empresaComprovada, alvo.success ? alvo.data.unidadeId : null);
+      const { escopo, emRegime } = await escopoDoPedido(tx, tenant.empresaComprovada, alvo.success ? alvo.data.unidadeId : null);
       // Liberar agenda com mais de um salão (rev. 3): empresa (FOR UPDATE do tenant) → configuração → resto como hoje.
       await travarConfiguracaoAgenda(tx, tenant.empresaComprovada, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
       const comEscopo = { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId };
@@ -334,17 +366,12 @@ export async function POST(request: NextRequest) {
           tx,
           escopo,
         );
-        // Com a 062, "livre" não desfaz bloqueio sem dono (vale para todas as empresas): recusa e nada muda.
+        // Com a 062, "livre" não responde sucesso com o horário ainda bloqueado: sobrando bloqueio conflitante (sem dono,
+        // de outro alcance, de dia inteiro ou sobreposto), recusa e nada muda (U2r passo 3, critérios 22 e 23).
         if (op.status === "livre" && (await agendaPorEscopoInstalada(tx))) {
           const restantes = await listarBloqueiosAtivosPorPeriodo(op.data, op.data, tx, escopo);
-          if (restantes.some((b) => b.alcance === "GLOBAL" && !b.diaInteiro
-            && b.horarioInicio === config.horarioInicioPadrao && b.horarioFim === config.horarioFimPadrao)) {
-            throw new AvailabilityServiceError(
-              "BLOQUEIO_SEM_DONO",
-              "Este horário tem um bloqueio anterior à separação da agenda por empresa. Ele só pode ser liberado depois da atribuição do dono.",
-              409,
-            );
-          }
+          const recusa = recusaDoLivre(restantes, config.horarioInicioPadrao, config.horarioFimPadrao, escopo, emRegime);
+          if (recusa) throw recusa;
         }
 
         if (op.status === "bloqueado") {
@@ -451,13 +478,13 @@ export async function POST(request: NextRequest) {
         );
       } else if (op.tipo === "resolver_bloqueio_legado") {
         if (!await agendaPorEscopoInstalada(tx)) throw new AvailabilityServiceError("AGENDA_SEM_ESCOPO", "Use a desativação normal nesta agenda.", 409);
-        await resolverEDesativarBloqueioLegado(tx, escopo, sessao, op.bloqueioId, op.motivo);
+        await resolverEDesativarBloqueioLegado(tx, escopo, emRegime, sessao, op.bloqueioId, op.motivo);
       } else if (op.tipo === "desativar_bloqueio") {
         // Bloqueio anterior à separação por empresa (sem dono): a própria empresa libera, com a decisão registrada;
         // bloqueio de agenda nunca pertence a contrato, então nenhuma reserva é afetada por esta liberação.
         const legado = (await agendaPorEscopoInstalada(tx)) && (await bloqueioLegadoSemDono(tx, op.bloqueioId));
         if (legado) {
-          await liberarBloqueioLegadoPelaEmpresa(tx, escopo, sessao.usuario_id, op.bloqueioId, op.motivo);
+          await liberarBloqueioLegadoPelaEmpresa(tx, escopo, emRegime, sessao.usuario_id, op.bloqueioId, op.motivo);
         } else if (!(await desativarBloqueioAgendaPorId(op.bloqueioId, tx, escopo))) {
           return NextResponse.json(
             {
