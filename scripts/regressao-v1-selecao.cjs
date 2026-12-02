@@ -377,6 +377,9 @@ const ESTADO_POSTGRES = {
   // U2r passo 6 (LOCAL 02/12/2026): os dois espelhos TS da 139 (escopo.ts) contra o SQL em toda a matriz, com a
   // empresa A no regime por fixture (guarda religada e conferida) e C fora; mesmo modelo e base dos passos 1 a 5.
   "lib/disponibilidade/espelhos-regime-u2r-p6.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 7a (LOCAL 02/12/2026): datas livres do MCP no regime (PRINCIPAL, sem nomes, mesmas idas) pela composição
+  // real e pelo cliente oficial, e inércia contra as cópias fixas de 575a0b26 sem a 139 e fora do regime.
+  "lib/integracoes/mcp/regime-unidades-u2r-p7a.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
