@@ -63,13 +63,14 @@ function validarSerie(corpo: unknown, inicioMs: number, fimMs: number): LinhaUma
   const { pageviews, sessions } = corpo as Record<string, unknown>;
   const vistas = validarLinhasXY(pageviews);
   const visitas = validarLinhasXY(sessions);
-  const data = /^\d{4}-\d{2}-\d{2}(?:[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  const data = /^\d{4}-\d{2}-\d{2}(?:[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/;
   if (!vistas || !visitas) return null;
   for (const serie of [vistas, visitas]) {
     const dias = new Set<string>();
     for (const linha of serie) {
+      if (!data.test(linha.value)) return null;
       const dia = linha.value.slice(0, 10);
-      if (!data.test(linha.value) || !dataCivilValida(dia) || dias.has(dia)) return null;
+      if (!dataCivilValida(dia) || dias.has(dia)) return null;
       const inicioDoDia = inicioDoDiaSaoPaulo(dia);
       if (inicioDoDia < inicioMs || inicioDoDia > fimMs) return null;
       dias.add(dia);

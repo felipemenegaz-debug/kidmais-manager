@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { iniciarSondagemVisitas } from '../../components/admin/sondagem-visitas.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { itensNavegacao, VISITAS_MARKETING } from '../admin/navegacao.ts';
 import { COTA_EMPRESA, CORPO_MAX, JANELA_COTA_MS, TIMEOUT_MS, criarLeitorUmami } from './funil-publico-umami.ts';
@@ -517,9 +518,72 @@ test('401, 500, timeout, corpo grande e formato errado afetam apenas o bloco da 
   assert.deepEqual(falhas.sort(), ['UMAMI_CORPO_GRANDE', 'UMAMI_FORMATO', 'UMAMI_HTTP_401', 'UMAMI_HTTP_500', 'UMAMI_TIMEOUT']);
 });
 
-test('dias repetidos ou fora da janela em qualquer série invalidam apenas o bloco diário', async () => {
+test('a mesma sondagem reexibe a aba após 204 e respeita o prazo das falhas transitórias', async (t) => {
+  const agora = Date.UTC(2026, 11, 4);
+  const fusoAnterior = process.env.TZ;
+  process.env.TZ = 'America/Sao_Paulo';
+  t.after(() => {
+    if (fusoAnterior === undefined) delete process.env.TZ;
+    else process.env.TZ = fusoAnterior;
+  });
+  assert.equal(new Date(agora).getTimezoneOffset(), 180);
+  const casos = [
+    { status: 429, retryAfter: '3', espera: 3000 },
+    { status: 408, retryAfter: new Date(agora + 7000).toUTCString(), espera: 7000 },
+    { status: 429, retryAfter: 'Fri Dec  4 00:00:07 2026', espera: 7000 },
+    { status: 429, retryAfter: '3600', espera: 60_000 },
+    { status: 429, retryAfter: '-3', espera: 15_000 },
+    { status: 503, retryAfter: null, espera: 15_000 },
+    { status: null, retryAfter: null, espera: 15_000 },
+  ];
+  for (const { status, retryAfter, espera } of casos) {
+    await t.test(`${status ?? 'rede'} / Retry-After ${retryAfter}`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: agora });
+      let chamadas = 0;
+      let marketingVisitas: boolean | undefined;
+      const abaVisivel = () => itensNavegacao({ gestaoEmpresa: false, plataforma: false, marketing: true, marketingVisitas }).includes(VISITAS_MARKETING);
+      const parar = iniciarSondagemVisitas(async () => {
+        if (++chamadas === 2) return new Response(null, { status: 204 });
+        if (status === null) throw new Error('queda de rede');
+        return new Response(null, { status, headers: retryAfter === null ? {} : { 'Retry-After': retryAfter } });
+      }, (disponivel) => { marketingVisitas = disponivel; });
+      t.after(parar);
+
+      await Promise.resolve();
+      assert.equal(marketingVisitas, false);
+      assert.equal(abaVisivel(), false);
+      t.mock.timers.tick(espera - 1);
+      assert.equal(chamadas, 1);
+      t.mock.timers.tick(1);
+      await Promise.resolve();
+      assert.equal(chamadas, 2);
+      assert.equal(abaVisivel(), true);
+      t.mock.timers.tick(60_000);
+      assert.equal(chamadas, 2);
+    });
+  }
+});
+
+test('401, 403 e 404 ocultam a aba e encerram a sondagem mesmo com Retry-After', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const status of [401, 403, 404]) {
+    const sondar = t.mock.fn(async () => new Response(null, { status, headers: { 'Retry-After': '1' } }));
+    const atualizar = t.mock.fn<(disponivel: boolean) => void>();
+    t.after(iniciarSondagemVisitas(sondar, atualizar));
+    await Promise.resolve();
+    assert.deepEqual(atualizar.mock.calls.map(({ arguments: args }) => args), [[false]]);
+    t.mock.timers.tick(60_000);
+    assert.equal(sondar.mock.callCount(), 1);
+  }
+});
+
+test('dias repetidos, fora da janela ou com fuso inválido em qualquer série invalidam apenas o bloco diário', async () => {
+  const datasInvalidas = [
+    '2026-12-04T00:00:00-03:00', '2026-12-03', '2026-12-07',
+    '2026-12-05T00:00:00+99:99', '2026-12-05T00:00:00+03:75', '2026-12-05T00:00:00+24:00',
+  ];
   for (const serie of ['pageviews', 'sessions'] as const) {
-    for (const x of ['2026-12-04T00:00:00-03:00', '2026-12-03', '2026-12-07']) {
+    for (const x of datasInvalidas) {
       const { leitor, falhas, avancar } = leitorFalso((url) => {
         if (!url.pathname.endsWith('/pageviews') || url.searchParams.get('tag') !== 'buffet-a') {
           return respostaUmami(url);
