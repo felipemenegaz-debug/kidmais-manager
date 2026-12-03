@@ -10,9 +10,9 @@ import { buscarFechamentoPorId, listarAdicionaisDoFechamento, type FechamentoAdi
 import { buscarResponsavelPorId, registrarAuditoria } from '../../clientes/repositories';
 import { validarCadastroBasicoCliente } from '../../clientes/services/validators';
 import { adquirirLockConfirmacaoAgenda } from '../../disponibilidade/repositories';
-import { consultarDisponibilidadeData, duracaoDoIntervalo } from '../../disponibilidade/services';
+import { AvailabilityServiceError, consultarDisponibilidadeData, duracaoDoIntervalo } from '../../disponibilidade/services';
 import { montarSnapshotContratoV1 } from './contrato.service';
-import { escolherSalao, escolherSalaoParaEmissao } from '../../agenda/salao-festa.ts';
+import { escolherSalao, escolherSalaoParaEmissao, escopoPorSalao, salaoServeNoDestino } from '../../agenda/salao-festa.ts';
 import { recusarEstadoDocumental } from '../../agenda/estado-documental.ts';
 import { referenciaParaCaminho } from './salao-contrato.ts';
 import { salaoDoSnapshot, type ContratoSnapshot } from '../repositories/models';
@@ -94,6 +94,61 @@ export async function prepararEdicaoInicial(tx: DbExecutor, v: ContratoVersaoRec
     return { proposta, snapshot: { ...snapshot, documental: { observacoes: e.dados_fonte.observacoesDocumentais ?? '' } } };
 }
 
+/**
+ * Data/horário da proposta livre no destino: a mesma regra da aplicação após a segunda assinatura. Só leitura (sem trava
+ * de agenda); F1a usa como aviso informativo na retomada da contratação. `excluirProprio` (só o aviso da F1a): a ocupação
+ * da própria contratação (ex.: PRE_RESERVA da garantia ativa, na kidmais094_ocupacoes) não conta contra ela mesma; a
+ * aplicação após a segunda assinatura chama sem ele e segue exatamente como antes.
+ */
+export async function horarioDaPropostaLivre(tx: DbExecutor, f: Fonte['fechamento'], horarioPersonalizado: boolean | 'FORA_DA_GRADE', excluirProprio = false) {
+    // Horário livre: duração do próprio intervalo da proposta (parecer do Astra, P2).
+    const disponibilidade = await consultarDisponibilidadeData(f.dataEvento, tx, excluirProprio ? f.id : undefined, { fechamentoId: f.id },
+        { duracaoMinutos: duracaoDoIntervalo(f.horarioInicio, f.horarioFim), incluirCombinados: true });
+    const periodo = disponibilidade.periodos.find(p => p.configuracaoId === f.configuracaoAgendaId);
+    const mesmoIntervalo = (h: { inicio: string; fim: string }) => h.inicio === f.horarioInicio.slice(0, 5) && h.fim === f.horarioFim.slice(0, 5);
+    const oficial = periodo?.horarios.some(h => h.status === 'DISPONIVEL' && mesmoIntervalo(h)) === true;
+    // F1a (P2-e do Astra r1): sem proposta, a regra do horário personalizado só vale quando o intervalo não é uma opção da grade.
+    const personalizado = horarioPersonalizado === 'FORA_DA_GRADE' ? !(periodo?.horarios.some(mesmoIntervalo) === true) : horarioPersonalizado;
+    return oficial || (personalizado && await horarioPersonalizadoLivre(tx, f.id, f, Boolean(periodo)));
+}
+/**
+ * F1a: só informativa; data recusada pela consulta (passada, fora do período) conta como indisponível. A própria
+ * contratação nunca conta contra si mesma (excluída das ocupações da consulta oficial, como já era no horário personalizado).
+ */
+export async function destinoDaPropostaDisponivel(tx: DbExecutor, f: Fonte['fechamento'], horarioPersonalizado: boolean | 'FORA_DA_GRADE') {
+    try { return await horarioDaPropostaLivre(tx, f, horarioPersonalizado, true); }
+    catch (erro) { if (erro instanceof AvailabilityServiceError) return false; throw erro; }
+}
+/**
+ * F1a (P2-e do Astra r1): aviso da retomada sobre o destino que o SNAPSHOT documenta (data, horário, configuração e salão),
+ * não sobre o fechamento atual. `base` é a proposta da versão descartada ou, sem ela, o fechamento (id, empresa e demais
+ * campos usados pela consulta). Com proposta vale a regra de horário dela; sem proposta, a personalizada só fora da grade.
+ * Salão fixado no snapshot (V3) e escopo ainda POR_SALAO: a regra estrita da emissão, sem contar a própria contratação.
+ * Só leitura e informativa: nenhuma trava de agenda; recusa da consulta conta como indisponível.
+ */
+export async function destinoDoSnapshotDisponivel(tx: DbExecutor, base: Fonte['fechamento'], snapshot: ContratoSnapshot,
+    horarioPersonalizado: boolean | 'FORA_DA_GRADE') {
+    const ev = snapshot.evento;
+    const f = { ...base, dataEvento: ev.data, horarioInicio: ev.horarioInicio, horarioFim: ev.horarioFim, pacoteId: ev.pacote.id,
+        convidados: ev.convidados, configuracaoAgendaId: snapshot.schemaVersao === 3 ? snapshot.evento.configuracaoAgendaId : base.configuracaoAgendaId };
+    if (!(await destinoDaPropostaDisponivel(tx, f, horarioPersonalizado))) return false;
+    const salao = salaoDoSnapshot(snapshot);
+    if (!salao) return true;
+    const escopo = (await tx.query<{ empresa: string; unidade: string | null }>(
+        'SELECT empresa_id::text AS empresa, estabelecimento_id::text AS unidade FROM fechamentos WHERE id=$1', [base.id])).rows[0];
+    if (!escopo || !(await escopoPorSalao(tx, escopo.empresa, escopo.unidade))) return true;
+    return salaoServeNoDestino(tx, { fechamentoId: base.id, data: f.dataEvento, inicio: f.horarioInicio, fim: f.horarioFim,
+        configuracaoId: f.configuracaoAgendaId, pacoteId: f.pacoteId, empresaId: escopo.empresa, estabelecimentoId: escopo.unidade,
+        convidados: f.convidados }, salao.id);
+}
+/**
+ * Base da proposta: fechamento e adicionais gravados agora, na mesma fórmula de prepararEdicaoInicial e da checagem
+ * de baseHash em aplicarRevisaoInicial. F1a: a retomada recusa quando difere de proposta.baseHash.
+ */
+export async function hashDaBaseDoFechamento(tx: DbExecutor, fechamentoId: string) {
+    return hashSnapshotContrato({ fechamento: await buscarFechamentoPorId(fechamentoId, tx), adicionais: await listarAdicionaisDoFechamento(fechamentoId, tx) });
+}
+
 /** Executada após a segunda assinatura, dentro da transação que cria a Festa. */
 export async function aplicarRevisaoInicial(tx: DbExecutor, v: ContratoVersaoRecord, proposta: RevisaoInicial) {
     const fluxo = (await tx.query<{ versao_vigente_id: string | null; versao_em_preparacao_id: string | null }>(
@@ -109,12 +164,7 @@ export async function aplicarRevisaoInicial(tx: DbExecutor, v: ContratoVersaoRec
         recusar('O fechamento mudou durante a preparação. Revise a proposta antes de formalizar.');
     for (const dia of [...new Set([atual.dataEvento, proposta.fechamento.dataEvento])].sort()) await adquirirLockConfirmacaoAgenda(dia, tx);
     const f = proposta.fechamento;
-    // Horário livre: duração do próprio intervalo da proposta (parecer do Astra, P2).
-    const disponibilidade = await consultarDisponibilidadeData(f.dataEvento, tx, undefined, { fechamentoId: f.id },
-        { duracaoMinutos: duracaoDoIntervalo(f.horarioInicio, f.horarioFim), incluirCombinados: true });
-    const periodo = disponibilidade.periodos.find(p => p.configuracaoId === f.configuracaoAgendaId);
-    const oficial = periodo?.horarios.some(h => h.status === 'DISPONIVEL' && h.inicio === f.horarioInicio.slice(0, 5) && h.fim === f.horarioFim.slice(0, 5)) === true;
-    if (!oficial && !(proposta.horarioPersonalizado && await horarioPersonalizadoLivre(tx, f.id, f, Boolean(periodo))))
+    if (!(await horarioDaPropostaLivre(tx, f, Boolean(proposta.horarioPersonalizado))))
         recusar('Data/horário da proposta indisponível. Nenhuma alteração foi aplicada.');
     // D-LIB-4 (entrada 3): estado documental exigido antes de qualquer escrita (dupla prova nativa, sem vigente).
     const referencia = await referenciaParaCaminho(tx, { fechamentoId: f.id, versaoId: v.id }, 'APLICACAO_REVISAO_INICIAL');

@@ -70,8 +70,8 @@ test('consulta: presa à empresa, contagens sem cursor, página de 50 + 1 e pró
   chamadas.length = 0;
   await listarContratosPaginados(tx as never, EMPRESA, { filtro: 'proximas', busca: { texto: null, data: null }, cursor: null, hoje: '2026-10-25' });
   assert.match(chamadas[1].sql, /b\.data_evento ASC, b\.id ASC/); assert.match(chamadas[1].sql, /b\.futura/);
-  // L-1: referência sem edição (estado NULL) não vira NULL no filtro.
-  assert.match(chamadas[1].sql, /b\.estado_referencia IS NOT DISTINCT FROM 'CANCELADA'/); assert.doesNotMatch(chamadas[1].sql, /b\.estado_referencia = 'CANCELADA'/);
+  // F1a: cancelado é só o contrato CANCELADO (sem versão utilizável fica fora de Canceladas); o filtro não depende da edição da referência.
+  assert.match(chamadas[1].sql, /NOT \(b\.status = 'CANCELADO'\)/); assert.doesNotMatch(chamadas[1].sql, /b\.estado_referencia (?:=|IS NOT DISTINCT FROM) 'CANCELADA'/);
 });
 
 test('data do evento (P3-R1): o snapshot só chega ao cast ::date pelo CASE seguro; "próximas" usa a data validada', async () => {
@@ -107,7 +107,7 @@ test('etapa de assinatura: prioriza a edição em preparação e só aparece qua
   ];
   const tx = { query: async (sql: string) => {
     if (sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd')) return { rows: [] };
-    assert.match(sql, /SELECT b\.id, [^\n]*b\.estado_preparacao, b\.estado_referencia\s+FROM base b/);
+    assert.match(sql, /SELECT b\.id, [^\n]*b\.estado_preparacao, b\.estado_referencia, b\.tem_fluxo\s+FROM base b/);
     return { rows: linhas };
   } };
   const r = await listarContratosPaginados(tx as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' });
@@ -135,4 +135,40 @@ test('rota da lista: valida busca e cursor antes, lê na transação da empresa 
   // Busca e cursor são decodificados ANTES da transação: entrada inválida responde 400 sem consulta.
   assert.ok(rota.indexOf('decodificarCursor(') < rota.indexOf('withTenantTransaction('), 'validação antes da transação');
   assert.match(readFileSync('app/api/admin/contratos/painel/route.ts', 'utf8'), /listarContratosDoTenant\(tx, tenant\.empresaComprovada/);
+});
+
+test('F1a: classificação da lista — sem versão utilizável sai de Canceladas, fica em Todas e Aguardando com o selo; mesmos casos da tela e da fila', async () => {
+  // Mesmos casos de contrato-tela.test.ts e contratacoes.test.ts: V1+V2 descartadas, cancelado de verdade, aguardando normal, assinado.
+  const casos = [
+    { nome: 'V1+V2 descartadas', linha: { status: 'AGUARDANDO_ASSINATURA', prioridade: 5, estado_referencia: 'CANCELADA', estado_preparacao: null, versao_vigente_id: null, tem_fluxo: true }, semVersao: true, cancelado: false, etapa: null },
+    { nome: 'cancelado de verdade', linha: { status: 'CANCELADO', prioridade: 5, estado_referencia: 'CANCELADA', estado_preparacao: null, versao_vigente_id: null, tem_fluxo: true }, semVersao: false, cancelado: true, etapa: null },
+    { nome: 'aguardando normal', linha: { status: 'AGUARDANDO_ASSINATURA', prioridade: 3, estado_referencia: 'AGUARDANDO_CLIENTE', estado_preparacao: 'AGUARDANDO_CLIENTE', versao_vigente_id: null, tem_fluxo: true }, semVersao: false, cancelado: false, etapa: 'CLIENTE' },
+    { nome: 'assinado', linha: { status: 'ASSINADO', prioridade: 1, estado_referencia: 'CONCLUIDA', estado_preparacao: null, versao_vigente_id: UUID, tem_fluxo: true }, semVersao: false, cancelado: false, etapa: null },
+  ];
+  const sqls: string[] = [];
+  const tx = { query: async (sql: string) => { sqls.push(sql); return { rows: sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd') ? [] : casos.map((c, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, snapshot: null, ...c.linha })) }; } };
+  const r = await listarContratosPaginados(tx as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' });
+  for (const [i, c] of casos.entries()) {
+    const item = r.itens[i];
+    assert.deepEqual([item.semVersao, item.cancelado, item.etapaAssinatura], [c.semVersao, c.cancelado, c.etapa], c.nome);
+    if (c.semVersao) assert.equal(item.aguardandoCliente, true, 'segue em Aguardando assinatura');
+  }
+  // P2-b do Astra r1: o mesmo estado sem a linha do fluxo (contrato antigo) não é "sem versão" (nada de retomar): fica "Conferir".
+  const legado = { query: async (sql: string) => ({ rows: sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd') ? [] : [{ id: UUID, snapshot: null, ...casos[0].linha, tem_fluxo: false }] }) };
+  const itemLegado = (await listarContratosPaginados(legado as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' })).itens[0];
+  assert.deepEqual([itemLegado.semVersao, itemLegado.cancelado, itemLegado.referencia.diagnostico], [false, false, true]);
+  // A página lê a coluna do fluxo (sem ela, todo contrato pareceria legado).
+  assert.match(sqls.find(s => s.includes('FROM base b WHERE'))!, /b\.tem_fluxo/);
+  assert.match(sqls[0], /\(cf\.contrato_id IS NOT NULL\) AS tem_fluxo/);
+  // Filtros: só o contrato CANCELADO vai para Canceladas; Todas e Aguardando não olham a edição da referência.
+  for (const filtro of ['todas', 'aguardando', 'canceladas'] as const) {
+    sqls.length = 0;
+    await listarContratosPaginados(tx as never, EMPRESA, { filtro, busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' });
+    const pagina = sqls.find(s => s.includes('FROM base b WHERE'))!;
+    assert.doesNotMatch(pagina, /estado_referencia[^\n]*'CANCELADA'/, filtro);
+    assert.match(pagina, filtro === 'canceladas' ? /FROM base b WHERE \(b\.status = 'CANCELADO'\)/ : /NOT \(b\.status = 'CANCELADO'\)/, filtro);
+  }
+  // Contrato sem nenhuma versão (prioridade nula) não é "sem versão utilizável" (a regra SQL exige versão).
+  const vazio = { query: async (sql: string) => ({ rows: sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd') ? [] : [{ id: UUID, status: 'AGUARDANDO_ASSINATURA', prioridade: null, snapshot: null }] }) };
+  assert.equal((await listarContratosPaginados(vazio as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' })).itens[0].semVersao, false);
 });

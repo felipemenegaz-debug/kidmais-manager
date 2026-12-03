@@ -28,7 +28,12 @@ export type ContratoServiceErrorCode =
   | "ARQUIVO_PAPEL_INVALIDO"
   | "FORMALIZACAO_AGENDA_RECUSADA"
   | "ASSINATURA_PAPEL_NAO_ENCONTRADA"
-  | "ASSINATURA_PAPEL_INDISPONIVEL";
+  | "ASSINATURA_PAPEL_INDISPONIVEL"
+  // F1a (retomar a contratação): estado diferente do visto pela tela, base do fechamento mudada, contrato sem fluxo.
+  | "CONTRATACAO_MUDOU"
+  | "MUDOU_DESDE_A_TELA"
+  | "BASE_DO_FECHAMENTO_MUDOU"
+  | "CONTRATACAO_SEM_FLUXO";
 
 export class ContratoServiceError extends Error {
   public readonly code: ContratoServiceErrorCode;
