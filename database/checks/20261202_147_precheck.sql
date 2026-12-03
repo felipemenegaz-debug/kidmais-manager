@@ -8,6 +8,8 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NULL AS sem_configuracoe
        to_regclass('public.pre_reserva_comprovantes') IS NOT NULL AS com_145,
        to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS com_pre_reserva_recebimentos,
        to_regclass('public.contrato_versoes') IS NOT NULL AS com_contrato_versoes,
+       to_regclass('public.contrato_importacoes') IS NOT NULL AS com_contrato_importacoes,
+       to_regclass('public.clientes') IS NOT NULL AS com_clientes,
        -- Registro (129): a 145 concluída e não arquivada. NULL quando o registro não existe; precisa ser true em staging e production.
        CASE WHEN to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
          (xpath('/row/concluida/text()', query_to_xml(

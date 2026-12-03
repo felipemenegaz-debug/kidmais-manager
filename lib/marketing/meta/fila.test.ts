@@ -9,7 +9,7 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { cifrarTokenMeta } from './credencial.ts';
 import { registrarLeadPublico } from './lead-publico.ts';
 import {
-  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
+  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, ESPERA_LIMITE_GRAPH_MINUTOS, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
   SQL_VARRER_SINAL, concluir, empresasComFila, esperaMinutos, painelMeta, processarCiclo,
   registrarLeadDoPedido, urlOrigemCanonica, varrer,
 } from './fila.ts';
@@ -94,11 +94,14 @@ test('varredura limita os candidatos novos antes de montar eventos e alcança re
       : /AND NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = f\.empresa_id AND e\.event_id = 'purchase-' \|\| ct\.id::text\s*\)\s*ORDER BY/;
     assert.match(sql, dedup);
     assert.doesNotMatch(sql, /confirmado_em\s*[><]=?\s*\$|assinado_em\s*[><]=?\s*\$/);
-    assert.match(sql, /ORDER BY [^\n]+\s+LIMIT \$1/);
+    assert.doesNotMatch(sql, /\b(?:DISTINCT|GROUP BY|ROW_NUMBER)\b/i);
+    assert.match(sql, /AND (?:r\.confirmado_em|ct\.assinado_em) >= \(SELECT min\(ligado_em\) FROM meta_capi_configuracoes WHERE ligado\)/);
     if (tipo === 'sinal') {
-      assert.match(sql, /FROM candidatos c\s+ORDER BY c\.confirmado_em, c\.empresa_id, c\.fechamento_id\s+LIMIT \$1/);
+      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*FROM pre_reserva_recebimentos r[\s\S]*ORDER BY r\.confirmado_em, r\.end_to_end_id, r\.empresa_id\s+LIMIT \$1\s*\)\s*INSERT/);
+      assert.doesNotMatch(sql.split('LIMIT $1')[0], /pre_reserva_recebimentos anterior/);
+      assert.match(sql, /FROM candidatos c\s+WHERE NOT EXISTS \(\s*SELECT 1 FROM pre_reserva_recebimentos anterior\s+WHERE anterior\.empresa_id = c\.empresa_id AND anterior\.fechamento_id = c\.fechamento_id\s+AND anterior\.garantia_ate IS NOT NULL AND anterior\.confirmado_em >= c\.ligado_em\s+AND \(anterior\.confirmado_em, anterior\.end_to_end_id\) < \(c\.confirmado_em, c\.end_to_end_id\)\s*\)/);
     } else {
-      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*LIMIT \$1\s*\)[\s\S]*FROM contrato_versoes[\s\S]*FROM candidatos c/);
+      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*ORDER BY ct\.assinado_em, ct\.id\s+LIMIT \$1\s*\)[\s\S]*FROM contrato_versoes[\s\S]*FROM candidatos c/);
     }
     assert.deepEqual(valores, [EVENTOS_POR_VARREDURA]);
     const candidatos = fontes[tipo].filter(({ id }) => !enfileirados.has(`${tipo}-${id}`))
@@ -150,7 +153,7 @@ function cenario(opcoes: Opcoes = {}) {
       return { rowCount: 1 };
     }
     if (sql.includes('INSERT INTO meta_capi_eventos')) return { rowCount: 0 };
-    if (sql.includes('GROUP BY e.empresa_id')) return { rows: [{ empresa_id: EMP }] };
+    if (sql.includes('CROSS JOIN LATERAL')) return { rows: [{ empresa_id: EMP }] };
     if (ehRenovacao(sql)) return { rowCount: ++renovacoes === opcoes.perderPosseNaRenovacao ? 0 : (v[2] as string[]).length };
     if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) {
       assert.match(sql, /RETURNING[\s\S]*e\.ativacao/);
@@ -310,6 +313,7 @@ test('reserva por empresa, perto do envio: uma reserva por empresa listada, com 
   assert.equal(reservas.length, 1);
   assert.equal(reservas[0].valores[0], EMP);
   assert.match(reservas[0].sql, /WHERE empresa_id = \$1/);
+  assert.match(reservas[0].sql, /ORDER BY proxima_tentativa_em, id LIMIT \$4 FOR UPDATE SKIP LOCKED/);
 });
 
 test('seleção de empresas aplica o limite depois de priorizar o evento elegível mais antigo', async () => {
@@ -317,7 +321,8 @@ test('seleção de empresas aplica o limite depois de priorizar o evento elegív
   eventos[20].proxima = 1;
   const b = bancoFalso((sql, v) => {
     if (sql.includes('set_config')) return;
-    assert.match(sql, /WHERE estado = 'PENDENTE'[\s\S]*posse_ate[\s\S]*GROUP BY e\.empresa_id ORDER BY min\(e\.proxima_tentativa_em\), e\.empresa_id LIMIT \$1/);
+    assert.match(sql, /CROSS JOIN LATERAL \([\s\S]*WHERE empresa_id = c\.id AND estado = 'PENDENTE' AND proxima_tentativa_em <= statement_timestamp\(\)[\s\S]*posse_ate[\s\S]*ORDER BY proxima_tentativa_em, id LIMIT 1\s*\) e\s*ORDER BY e\.proxima_tentativa_em, c\.id LIMIT \$1/);
+    assert.doesNotMatch(sql, /\bGROUP BY\b/);
     assert.deepEqual(v, [EMPRESAS_POR_CICLO]);
     return { rows: [...eventos].sort((a, b) => a.proxima - b.proxima || a.empresa_id.localeCompare(b.empresa_id)).slice(0, Number(v[0])) };
   });
@@ -356,6 +361,23 @@ test('rejeição de conteúdo divide o lote: o evento bom vai, só o ruim vira E
   assert.equal(r.falhas, 1);
   assert.deepEqual(b.chamadas.find((c) => c.sql.includes("estado='ENVIADO'"))!.valores[0], '1');
   assert.deepEqual(falhas(b).map((c) => [c.valores[0], c.valores[2], c.valores[3]]), [['2', 'ERRO', 'HTTP_400:META_100']]);
+});
+
+test('limitação da Graph adia todos os eventos ainda reservados e preserva as tentativas', async () => {
+  for (const dividir of [false, true]) {
+    const b = cenario({ doisComContato: true, tentativas: MAX_TENTATIVAS - 1 });
+    const g = graphFalso((c) => dividir && c.data.length > 1
+      ? { status: 400, json: { error: { code: 100 } } }
+      : { status: 400, json: { error: { code: 4 } } });
+    await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+    assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), dividir ? [2, 1] : [2]);
+    const adiados = b.chamadas.filter(({ sql }) => sql.includes('ultimo_erro=$3'));
+    assert.deepEqual(adiados.map(({ valores }) => valores), ['1', '2'].map((id) =>
+      [id, posseDa(b), 'HTTP_400:META_4', ESPERA_LIMITE_GRAPH_MINUTOS]));
+    assert.ok(adiados.every(({ sql }) => /SET posse_ate=NULL, posse_id=NULL[\s\S]*proxima_tentativa_em=clock_timestamp\(\) \+ make_interval\(mins => \$4\) WHERE id=\$1 AND posse_id=\$2/.test(sql)));
+    assert.ok(adiados.every(({ sql }) => !/\bestado\s*=|\btentativas\s*=/.test(sql)));
+    assert.equal(falhas(b).length, 0);
+  }
 });
 
 test('divisão conclui cada sublote e para se perder a posse do restante', async () => {

@@ -8,12 +8,32 @@ test('precheck verifica todas as relações e funções exigidas pelo bloco inic
   const bloco = readFileSync(migration, 'utf8').split('DO $$')[1].split('END $$;')[0];
   const precheck = readFileSync('database/checks/20261202_147_precheck.sql', 'utf8');
   const predicados = /to_reg(?:class|procedure)\('[^']+'\) IS (?:NOT )?NULL/g;
-  const exigencias = bloco.match(predicados) ?? [];
+  const exigencias: string[] = bloco.match(predicados) ?? [];
   const verificacoes = new Set<string>(precheck.match(predicados) ?? []);
   assert.ok(exigencias.length > 0);
+  for (const relacao of ['contrato_importacoes', 'clientes']) {
+    assert.ok(exigencias.includes(`to_regclass('public.${relacao}') IS NULL`), `147 sem pré-requisito: ${relacao}`);
+  }
   for (const falha of exigencias) {
     const sucesso = falha.endsWith('IS NULL') ? falha.replace('IS NULL', 'IS NOT NULL') : falha.replace('IS NOT NULL', 'IS NULL');
     assert.ok(verificacoes.has(sucesso), `Precheck sem verificação: ${sucesso}`);
+  }
+});
+
+test('a 147 cria índices na ordem das consultas limitadas e verifica e desfaz os índices externos à fila', () => {
+  const sql = readFileSync(migration, 'utf8');
+  const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
+  const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
+  for (const [nome, tabela, colunas, filtro] of [
+    ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'confirmado_em, end_to_end_id, empresa_id', 'garantia_ate IS NOT NULL'],
+    ['kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', 'empresa_id, fechamento_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
+    ['kidmais147_contratos_varredura', 'contratos', 'assinado_em, id', "status = 'ASSINADO'"],
+    ['kidmais147_versoes_assinadas', 'contrato_versoes', 'contrato_id, numero_versao', "status = 'ASSINADA'"],
+    ['kidmais147_eventos_fila', 'meta_capi_eventos', 'empresa_id, proxima_tentativa_em, id', "estado = 'PENDENTE'"],
+  ]) {
+    assert.ok(sql.replace(/\s+/g, ' ').includes(`CREATE INDEX ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
+    assert.ok(postcheck.includes(`to_regclass('public.${nome}')`), nome);
+    if (tabela !== 'meta_capi_eventos') assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
   }
 });
 

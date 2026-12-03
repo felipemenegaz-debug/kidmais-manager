@@ -29,6 +29,7 @@ export const EMPRESAS_POR_CICLO = 20;
 export const EVENTOS_POR_VARREDURA = 50;
 /** Chave da versão do token ausente no ambiente: problema de configuração; o evento espera sem gastar tentativa. */
 export const ESPERA_CONFIGURACAO_MINUTOS = 30;
+export const ESPERA_LIMITE_GRAPH_MINUTOS = 30;
 
 /** Espera antes da tentativa n (1, 2, 4, 8… minutos, até 6 h). */
 export function esperaMinutos(tentativas: number) {
@@ -69,24 +70,30 @@ export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, f
 // Varredura do sinal e do contrato (todas as empresas ligadas)
 
 export const SQL_VARRER_SINAL = `
-  WITH candidatos AS (
-    SELECT DISTINCT ON (r.empresa_id, r.fechamento_id) r.empresa_id, r.fechamento_id,
-           r.valor_centavos, r.confirmado_em, c.ativacao
+  WITH candidatos AS MATERIALIZED (
+    SELECT r.empresa_id, r.fechamento_id,
+           r.valor_centavos, r.confirmado_em, r.end_to_end_id, c.ativacao, c.ligado_em
       FROM pre_reserva_recebimentos r
       JOIN meta_capi_configuracoes c ON c.empresa_id = r.empresa_id AND c.ligado
      WHERE r.garantia_ate IS NOT NULL AND r.confirmado_em >= c.ligado_em
+       AND r.confirmado_em >= (SELECT min(ligado_em) FROM meta_capi_configuracoes WHERE ligado)
        AND NOT EXISTS (
          SELECT 1 FROM meta_capi_eventos e
           WHERE e.empresa_id = r.empresa_id AND e.event_id = 'sinal-' || r.fechamento_id::text
        )
-     ORDER BY r.empresa_id, r.fechamento_id, r.confirmado_em
+     ORDER BY r.confirmado_em, r.end_to_end_id, r.empresa_id
+     LIMIT $1
   )
   INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, valor_centavos, ocorrido_em, ativacao)
   SELECT c.empresa_id, 'sinal-' || c.fechamento_id::text, 'SinalConfirmado',
          c.fechamento_id, c.valor_centavos, c.confirmado_em, c.ativacao
     FROM candidatos c
-   ORDER BY c.confirmado_em, c.empresa_id, c.fechamento_id
-   LIMIT $1
+   WHERE NOT EXISTS (
+     SELECT 1 FROM pre_reserva_recebimentos anterior
+      WHERE anterior.empresa_id = c.empresa_id AND anterior.fechamento_id = c.fechamento_id
+        AND anterior.garantia_ate IS NOT NULL AND anterior.confirmado_em >= c.ligado_em
+        AND (anterior.confirmado_em, anterior.end_to_end_id) < (c.confirmado_em, c.end_to_end_id)
+   )
   ON CONFLICT (empresa_id, event_id) DO NOTHING`;
 
 // Valor: comercial.valorFinalContrato da primeira versão assinada; reserva no valor aprovado/negociado do pedido.
@@ -98,6 +105,7 @@ export const SQL_VARRER_CONTRATO = `
       JOIN fechamentos f ON f.id = ct.fechamento_id
       JOIN meta_capi_configuracoes c ON c.empresa_id = f.empresa_id AND c.ligado
      WHERE ct.status = 'ASSINADO' AND ct.assinado_em >= c.ligado_em
+       AND ct.assinado_em >= (SELECT min(ligado_em) FROM meta_capi_configuracoes WHERE ligado)
        AND NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = f.id)
        AND NOT EXISTS (
          SELECT 1 FROM meta_capi_eventos e
@@ -131,14 +139,19 @@ type Reservado = { id: string; empresa_id: string; ativacao: number; event_id: s
   fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null;
   hashes_lead: HashesContato | null };
 
-const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= clock_timestamp() AND (posse_ate IS NULL OR posse_ate < clock_timestamp())`;
+const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= statement_timestamp() AND (posse_ate IS NULL OR posse_ate < statement_timestamp())`;
 
 /** Empresas com evento a enviar agora. A reserva de cada uma é feita só na vez dela (perto do envio). */
 export async function empresasComFila(tx: DbExecutor, limite = EMPRESAS_POR_CICLO) {
   await escopoGlobalMeta(tx);
   const { rows } = await tx.query<{ empresa_id: string }>(
-    `SELECT e.empresa_id::text FROM meta_capi_eventos e WHERE ${ELEGIVEL}
-      GROUP BY e.empresa_id ORDER BY min(e.proxima_tentativa_em), e.empresa_id LIMIT $1`, [limite]);
+    `SELECT c.id::text AS empresa_id FROM empresas c
+      CROSS JOIN LATERAL (
+        SELECT proxima_tentativa_em FROM meta_capi_eventos
+         WHERE empresa_id = c.id AND ${ELEGIVEL}
+         ORDER BY proxima_tentativa_em, id LIMIT 1
+      ) e
+      ORDER BY e.proxima_tentativa_em, c.id LIMIT $1`, [limite]);
   return rows.map((r) => r.empresa_id);
 }
 
@@ -147,7 +160,7 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
     UPDATE meta_capi_eventos e SET posse_ate = clock_timestamp() + make_interval(mins => $3), posse_id = $2
      WHERE e.id IN (SELECT id FROM meta_capi_eventos
                      WHERE empresa_id = $1 AND ${ELEGIVEL}
-                     ORDER BY proxima_tentativa_em LIMIT $4 FOR UPDATE SKIP LOCKED)
+                     ORDER BY proxima_tentativa_em, id LIMIT $4 FOR UPDATE SKIP LOCKED)
     RETURNING e.id::text, e.empresa_id::text, e.event_id, e.evento, e.fechamento_id::text, e.valor_centavos::text,
               e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao, e.hashes_lead`, [empresaId, posseId, POSSE_MINUTOS, limite]);
   return rows;
@@ -163,7 +176,7 @@ export type DependenciasFila = { transacao: Transacao; graph: DependenciasGraph;
 type Conclusao =
   | { ok: true; simulado: boolean }
   | { ok: false; erro: string; definitivo: boolean; tentativas: number }
-  | { adiar: string }
+  | { adiar: string; esperaMinutos?: number }
   | { descartar: string };
 
 /** Só altera a linha se a posse ainda for desta reserva. Devolve se alterou. */
@@ -176,7 +189,7 @@ export async function concluir(tx: DbExecutor, id: string, posseId: string, r: C
   if ('adiar' in r) {
     const u = await tx.query(`UPDATE meta_capi_eventos SET posse_ate=NULL, posse_id=NULL, ultimo_erro=$3, ultimo_erro_em=clock_timestamp(),
       proxima_tentativa_em=clock_timestamp() + make_interval(mins => $4) WHERE id=$1 AND posse_id=$2`,
-    [id, posseId, r.adiar, ESPERA_CONFIGURACAO_MINUTOS]);
+    [id, posseId, r.adiar, r.esperaMinutos ?? ESPERA_CONFIGURACAO_MINUTOS]);
     return (u.rowCount ?? 0) > 0;
   }
   if (r.ok) {
@@ -309,20 +322,26 @@ export async function processarCiclo(deps: DependenciasFila) {
       }
       if (r.ok && r.recebidos !== lote.length) r = { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA', definitivo: false };
       const resultado = r;
+      const limitado = !resultado.ok && resultado.limitado;
+      // Se a limitação chegou durante a divisão, também adia os sublotes ainda não tentados.
+      const aConcluir = limitado ? lote.concat(sublotes.flat()) : lote;
       const concluidos = await deps.transacao(async (tx) => {
         await escopoGlobalMeta(tx);
         let total = 0;
-        for (const e of lote) {
-          if (await concluir(tx, e.id, posseId, resultado.ok
+        for (const e of aConcluir) {
+          const conclusao: Conclusao = resultado.ok
             ? { ok: true, simulado: resultado.simulado }
-            : { ok: false, erro: resultado.erro, definitivo: resultado.definitivo, tentativas: e.tentativas })) total++;
+            : resultado.limitado
+              ? { adiar: resultado.erro, esperaMinutos: ESPERA_LIMITE_GRAPH_MINUTOS }
+              : { ok: false, erro: resultado.erro, definitivo: resultado.definitivo, tentativas: e.tentativas };
+          if (await concluir(tx, e.id, posseId, conclusao)) total++;
         }
         return total;
       });
       if (!resultado.ok) resumo.falhas += concluidos;
       else if (resultado.simulado) resumo.simulados += concluidos;
       else resumo.enviados += concluidos;
-      if (concluidos !== lote.length) break;
+      if (limitado || concluidos !== lote.length) break;
     }
   }
   return resumo;

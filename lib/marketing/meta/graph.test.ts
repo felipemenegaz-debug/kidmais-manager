@@ -68,7 +68,7 @@ test('erro da Meta vira só código; token inválido (190) é definitivo; 500 e 
   assert.deepEqual(a, { ok: false, erro: 'HTTP_400:META_190', definitivo: true });
   assert.ok(!JSON.stringify(a).includes('ana@'));
   assert.deepEqual(await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_500:META_2', definitivo: false });
-  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_429', definitivo: false });
+  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_429', definitivo: false, limitado: true });
 });
 
 test('rede fora e demora viram REDE e TEMPO', async () => {
@@ -89,4 +89,39 @@ test('400 com is_transient tenta de novo; 400 de conteúdo é marcado para divid
   assert.deepEqual(codigoDeErro(400, { error: { code: 100 } }), { erro: 'HTTP_400:META_100', definitivo: true, payload: true });
   assert.deepEqual(codigoDeErro(400, { error: { code: 190 } }), { erro: 'HTTP_400:META_190', definitivo: true, payload: false });
   assert.deepEqual(codigoDeErro(403, {}), { erro: 'HTTP_403', definitivo: true, payload: false });
+});
+
+test('limites da Graph têm precedência sobre erros de conteúdo e de credencial', async () => {
+  for (const code of [4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006]) {
+    assert.deepEqual(codigoDeErro(400, { error: { code } }), { erro: `HTTP_400:META_${code}`, definitivo: false, payload: false, limitado: true });
+  }
+  for (const error_subcode of [80004, 2446079]) {
+    assert.deepEqual(codigoDeErro(400, { error: { code: 100, error_subcode } }), { erro: 'HTTP_400:META_100', definitivo: false, payload: false, limitado: true });
+  }
+  assert.deepEqual(codigoDeErro(429, { error: { code: 190 } }), { erro: 'HTTP_429:META_190', definitivo: false, payload: false, limitado: true });
+  assert.deepEqual(codigoDeErro(429, { error: { code: { toString: null } } }), { erro: 'HTTP_429', definitivo: false, payload: false, limitado: true });
+  const deps = real(async () => Response.json({ error: { code: 4 }, events_received: 1 }));
+  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), { ok: false, erro: 'HTTP_200:META_4', definitivo: false, limitado: true });
+});
+
+test('timeout na leitura de uma resposta 400 não aciona a divisão e HTTP 429 ainda adia o lote', async () => {
+  for (const status of [400, 429]) {
+    const deps = real(async (_url, init) => new Response(new ReadableStream({
+      start(controller) {
+        init?.signal?.addEventListener('abort', () => controller.error(init.signal?.reason), { once: true });
+      },
+    }), { status }));
+    assert.deepEqual(await enviarEventos({ ...deps, tempoLimiteMs: 20 }, '123456789', 'tok', corpo), status === 429
+      ? { ok: false, erro: 'HTTP_429', definitivo: false, limitado: true }
+      : { ok: false, erro: 'TEMPO', definitivo: false });
+  }
+});
+
+test('falhas de serviço e timeout não são tratadas como erros definitivos de conteúdo', () => {
+  for (const status of [408, 500, 503]) {
+    assert.deepEqual(codigoDeErro(status, { error: { code: 100 } }), { erro: `HTTP_${status}:META_100`, definitivo: false, payload: false });
+  }
+  for (const code of [1, 2]) {
+    assert.deepEqual(codigoDeErro(400, { error: { code } }), { erro: `HTTP_400:META_${code}`, definitivo: false, payload: false });
+  }
 });

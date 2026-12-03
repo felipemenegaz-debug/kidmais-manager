@@ -12,7 +12,7 @@
 --   meta_capi_eventos       — fila de envio à Meta. O Lead guarda os hashes do pedido aceito. Erro só como código.
 --
 -- Trava: ADD UNIQUE pega ACCESS EXCLUSIVE em fechamentos e constrói o índice até o COMMIT.
--- As FKs também travam empresas e contratos até o COMMIT.
+-- As FKs também travam empresas e contratos até o COMMIT. Os índices da varredura bloqueiam escritas nas tabelas indexadas.
 -- Rollback: database/rollback/20261202_147_meta_capi_down.sql.
 -- =============================================================================
 
@@ -23,13 +23,15 @@ SET LOCAL search_path = public, pg_catalog;
 
 DO $$
 BEGIN
-  IF to_regclass('public.empresas') IS NULL OR to_regclass('public.fechamentos') IS NULL THEN
-    RAISE EXCEPTION '147: exige empresas e fechamentos';
+  IF to_regclass('public.empresas') IS NULL OR to_regclass('public.fechamentos') IS NULL
+     OR to_regclass('public.clientes') IS NULL THEN
+    RAISE EXCEPTION '147: exige empresas, fechamentos e clientes';
   END IF;
   -- Antecessora no registro: 145 (comprovante do sinal). A varredura do sinal lê pre_reserva_recebimentos.
   IF to_regclass('public.pre_reserva_comprovantes') IS NULL OR to_regclass('public.pre_reserva_recebimentos') IS NULL
-     OR to_regclass('public.contratos') IS NULL OR to_regclass('public.contrato_versoes') IS NULL THEN
-    RAISE EXCEPTION '147: exige a 145 (pre_reserva_comprovantes) e contratos';
+     OR to_regclass('public.contratos') IS NULL OR to_regclass('public.contrato_versoes') IS NULL
+     OR to_regclass('public.contrato_importacoes') IS NULL THEN
+    RAISE EXCEPTION '147: exige a 145 (pre_reserva_comprovantes), contratos, contrato_versoes e contrato_importacoes';
   END IF;
   IF to_regprocedure('public.kidmais147_alcance(uuid)') IS NOT NULL THEN
     RAISE EXCEPTION '147: função kidmais147_* já existe';
@@ -112,11 +114,18 @@ CREATE TABLE meta_capi_eventos (
   CONSTRAINT kidmais147_eventos_contrato_fk FOREIGN KEY (fechamento_id, contrato_id)
     REFERENCES contratos(fechamento_id, id) ON UPDATE RESTRICT ON DELETE RESTRICT
 );
-CREATE INDEX kidmais147_eventos_fila ON meta_capi_eventos (empresa_id, proxima_tentativa_em) WHERE estado = 'PENDENTE';
+CREATE INDEX kidmais147_eventos_fila ON meta_capi_eventos (empresa_id, proxima_tentativa_em, id) WHERE estado = 'PENDENTE';
 CREATE INDEX kidmais147_eventos_painel ON meta_capi_eventos (empresa_id, criado_em DESC);
 CREATE INDEX kidmais147_eventos_fechamento ON meta_capi_eventos (empresa_id, fechamento_id);
 CREATE INDEX kidmais147_eventos_contrato ON meta_capi_eventos (fechamento_id, contrato_id) WHERE contrato_id IS NOT NULL;
 COMMENT ON TABLE meta_capi_eventos IS '147: fila da CAPI com hashes de contato do Lead. Deduplicação por (empresa_id, event_id). Erro só como código.';
+
+CREATE INDEX kidmais147_sinais_varredura ON pre_reserva_recebimentos (confirmado_em, end_to_end_id, empresa_id)
+  WHERE garantia_ate IS NOT NULL;
+CREATE INDEX kidmais147_sinais_anteriores ON pre_reserva_recebimentos (empresa_id, fechamento_id, confirmado_em, end_to_end_id)
+  WHERE garantia_ate IS NOT NULL;
+CREATE INDEX kidmais147_contratos_varredura ON contratos (assinado_em, id) WHERE status = 'ASSINADO';
+CREATE INDEX kidmais147_versoes_assinadas ON contrato_versoes (contrato_id, numero_versao) WHERE status = 'ASSINADA';
 
 -- Isolamento por empresa também no banco (RLS forçada, vale para o dono). Cada transação da aplicação declara a empresa com
 -- set_config('kidmais.meta_empresa', <uuid>, true); só o ciclo da fila declara set_config('kidmais.meta_global', 'on', true),

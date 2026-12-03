@@ -19,7 +19,7 @@ export function modoEnvio(env: Record<string, string | undefined> = process.env)
 
 export type ResultadoEnvio =
   | { ok: true; simulado: boolean; recebidos: number | null }
-  | { ok: false; erro: string; definitivo: boolean; payload?: boolean };
+  | { ok: false; erro: string; definitivo: boolean; payload?: boolean; limitado?: boolean };
 
 export type DependenciasGraph = {
   modo: ModoEnvio;
@@ -38,17 +38,28 @@ export function dependenciasGraph(env: Record<string, string | undefined> = proc
 const DEFINITIVOS_META = new Set([100, 190, 200, 803]);
 /** Erros da credencial ou da permissão: valem para o lote inteiro, dividir não adianta. */
 const DA_CREDENCIAL = new Set([190, 200, 803]);
+const LIMITES_META = new Set([4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006]);
+const SUBCODIGOS_DE_LIMITE = new Set([...LIMITES_META, 2446079]);
 
-export function codigoDeErro(status: number, corpo: unknown): { erro: string; definitivo: boolean; payload: boolean } {
+function numeroDoCodigo(valor: unknown) {
+  return typeof valor === 'number' || typeof valor === 'string' ? Number(valor) : NaN;
+}
+
+export function codigoDeErro(status: number, corpo: unknown): { erro: string; definitivo: boolean; payload: boolean; limitado?: boolean } {
   const e = typeof corpo === 'object' && corpo !== null && 'error' in corpo
-    ? (corpo as { error?: { code?: unknown; is_transient?: unknown } }).error
+    ? (corpo as { error?: { code?: unknown; error_subcode?: unknown; is_transient?: unknown } }).error
     : undefined;
-  const codigo = Number(e?.code);
+  const codigo = numeroDoCodigo(e?.code);
   const meta = Number.isSafeInteger(codigo) && codigo > 0 && codigo < 1_000_000 ? codigo : null;
   const erro = meta === null ? `HTTP_${status}` : `HTTP_${status}:META_${meta}`;
-  // A própria Meta diz que é passageiro: tenta de novo com espera, mesmo em 4xx.
-  if (e?.is_transient === true) return { erro, definitivo: false, payload: false };
-  const definitivo = (meta !== null && DEFINITIVOS_META.has(meta)) || (status >= 400 && status < 500 && status !== 429 && status !== 408);
+  if (status === 429 || LIMITES_META.has(codigo) || SUBCODIGOS_DE_LIMITE.has(numeroDoCodigo(e?.error_subcode))) {
+    return { erro, definitivo: false, payload: false, limitado: true };
+  }
+  // Falhas de serviço e de tempo têm precedência sobre uma rejeição definitiva do corpo.
+  if (status >= 500 || status === 408 || codigo === 1 || codigo === 2 || e?.is_transient === true) {
+    return { erro, definitivo: false, payload: false };
+  }
+  const definitivo = (meta !== null && DEFINITIVOS_META.has(meta)) || (status >= 400 && status < 500);
   // Rejeição do conteúdo (400 que não é da credencial): um evento ruim pode estar derrubando o lote.
   const payload = definitivo && status === 400 && !(meta !== null && DA_CREDENCIAL.has(meta));
   return { erro, definitivo, payload };
@@ -74,10 +85,15 @@ export async function enviarEventos(
       signal: controle.signal,
     });
     let json: unknown = null;
-    try { json = await resposta.json(); } catch { json = null; }
-    if (!resposta.ok) {
+    try {
+      json = await resposta.json();
+    } catch {
+      if (controle.signal.aborted && resposta.status !== 429) return { ok: false, erro: 'TEMPO', definitivo: false };
+    }
+    if (!resposta.ok || (typeof json === 'object' && json !== null && 'error' in json && json.error != null)) {
       const c = codigoDeErro(resposta.status, json);
-      return c.payload ? { ok: false, erro: c.erro, definitivo: c.definitivo, payload: true } : { ok: false, erro: c.erro, definitivo: c.definitivo };
+      return { ok: false, erro: c.erro, definitivo: c.definitivo,
+        ...(c.payload && { payload: true }), ...(c.limitado && { limitado: true }) };
     }
     const recebidos = typeof json === 'object' && json !== null && 'events_received' in json
       ? (json as { events_received?: unknown }).events_received

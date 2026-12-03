@@ -15,4 +15,8 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AS configuracoe
        (SELECT count(*) FROM pg_attribute WHERE attrelid IN (to_regclass('public.meta_capi_eventos'), to_regclass('public.meta_capi_configuracoes'))
           AND attname = 'ativacao' AND atttypid = 'integer'::regtype AND attnotnull AND NOT attisdropped) = 2 AS ativacoes_obrigatorias,
        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.meta_capi_eventos')
-          AND attname = 'hashes_lead' AND atttypid = 'jsonb'::regtype AND NOT attisdropped) AS hashes_lead;
+          AND attname = 'hashes_lead' AND atttypid = 'jsonb'::regtype AND NOT attisdropped) AS hashes_lead,
+       (SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid IN (
+          to_regclass('public.kidmais147_eventos_fila'), to_regclass('public.kidmais147_sinais_varredura'),
+          to_regclass('public.kidmais147_sinais_anteriores'), to_regclass('public.kidmais147_contratos_varredura'),
+          to_regclass('public.kidmais147_versoes_assinadas'))) = 5 AS indices_da_fila;
