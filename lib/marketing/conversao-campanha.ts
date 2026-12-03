@@ -20,7 +20,13 @@ import { ORIGEM_DESCONHECIDA } from "./origens.ts";
  *   linha             atribuição efetiva da oportunidade (SQL_ATRIBUICAO_OPORTUNIDADE): campanha; origem conhecida sem
  *                     campanha (indicação, orgânico...); origem desconhecida (inclusive contato só de WhatsApp sem
  *                     atribuição, na leitura); origem não registrada; "anterior à medição" quando a oportunidade começou
- *                     antes do primeiro contato registrado da empresa ("medido desde");
+ *                     antes do primeiro contato registrado da empresa ("medido desde") E não tem campanha nem origem
+ *                     (atribuição registrada vence; decisão de 03/12/2026);
+ *   atribuição        a VIGENTE no momento da leitura: a data de referência corta os fatos (contatos, propostas,
+ *                     contratos, lançamentos), não a atribuição — uma correção feita depois reapresenta todo período
+ *                     (e aparece em `correcoesDepoisDoPeriodo`);
+ *   id da pessoa      opaco e estável (`cliente:<uuid>` ou `pessoa:<id da primeira oportunidade>`); a chave por telefone
+ *                     é só interna e nunca sai do módulo;
  *   proposta enviada  primeira evidência: REGISTRADA (ação "Enviar proposta" FEITA), IDENTIFICADA_NA_CONVERSA (regra
  *                     única de mensagem-proposta.ts) e, sem nenhuma das duas, INFERIDA_PELA_ETAPA (negociação chegou a
  *                     AGUARDANDO_CONTRATO ou além, ou tem contrato): sem data, só entra na safra. Revisão não conta de novo;
@@ -35,7 +41,7 @@ import { ORIGEM_DESCONHECIDA } from "./origens.ts";
  *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
  * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois da data de referência não entram.
  */
-export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.1";
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.2";
 export const UNIVERSO = "contatos registrados";
 
 export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
@@ -44,8 +50,13 @@ export type ValorReais = number | null | typeof SEM_PERMISSAO_FINANCEIRO;
 export type Leitura = "SAFRA" | "MOVIMENTO";
 export type Unidade = "PESSOA" | "PEDIDO" | "OPORTUNIDADE" | "CONTRATO" | "LANCAMENTO" | "SINAL";
 export type NivelProposta = "REGISTRADA" | "IDENTIFICADA_NA_CONVERSA" | "INFERIDA_PELA_ETAPA";
-export type TipoLinha = "CAMPANHA" | "ORIGEM" | "DESCONHECIDA" | "NAO_REGISTRADA" | "ANTERIOR_A_MEDICAO";
+export type TipoLinha = "CAMPANHA" | "ORIGEM" | "DESCONHECIDA" | "NAO_REGISTRADA" | "ANTERIOR_A_MEDICAO" | "TOTAL";
 export const LINHA_TOTAL = "total";
+/** Notas do cabeçalho: o que a leitura corta e o que não corta (vão junto para a tela, o Copiloto e o MCP). */
+export const NOTAS_DEFINICOES = [
+  "A data de referência corta os fatos (contatos, propostas, contratos, cancelamentos e lançamentos); a campanha de cada oportunidade é a atribuição vigente no momento da leitura, mesmo que corrigida depois do período.",
+  "Contratos importados não têm data de assinatura confiável: ficam fora de todo período e aparecem como lacuna.",
+] as const;
 
 export type FiltroConversao = {
   /** Empresa COMPROVADA pelo servidor (sessão/tenant), nunca vinda do pedido. */
@@ -276,9 +287,9 @@ export function chavesDePessoa(ops: OportunidadeBase[]): Map<string, string> {
 
 export type LinhaRef = { chave: string; tipo: TipoLinha; campanhaId: string | null; campanhaNome: string | null; comoConheceu: string | null };
 
-/** Linha da oportunidade: anterior à medição tem precedência (a atribuição antiga não tem como ser conferida). */
+/** Linha da oportunidade: atribuição registrada vence; "anterior à medição" só sem campanha e sem origem (decisão de 03/12/2026). */
 export function linhaDaOportunidade(op: OportunidadeBase, medidoDesde: string | null): LinhaRef {
-  if (!medidoDesde || op.inicioEm < medidoDesde) return { chave: "anterior", tipo: "ANTERIOR_A_MEDICAO", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
+  if ((!medidoDesde || op.inicioEm < medidoDesde) && !op.campanhaId && !op.origemCodigo) return { chave: "anterior", tipo: "ANTERIOR_A_MEDICAO", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
   if (op.campanhaId) return { chave: `campanha:${op.campanhaId}`, tipo: "CAMPANHA", campanhaId: op.campanhaId, campanhaNome: op.campanhaNome, comoConheceu: op.origemCodigo };
   if (op.origemCodigo === ORIGEM_DESCONHECIDA) return { chave: "desconhecida", tipo: "DESCONHECIDA", campanhaId: null, campanhaNome: null, comoConheceu: ORIGEM_DESCONHECIDA };
   if (!op.origemCodigo) return { chave: "nao_registrada", tipo: "NAO_REGISTRADA", campanhaId: null, campanhaNome: null, comoConheceu: null };
@@ -307,6 +318,8 @@ export function taxa(numerador: number, denominador: number): Taxa {
 export type ItemDetalhe = {
   tipo: Unidade; id: string; nome: string; data: string | null; oportunidadeIds: string[];
   nivel?: NivelProposta; motivo?: string | null; lancamento?: LancamentoBase["tipo"]; contratoId?: string;
+  /** Contrato importado (sem data de assinatura confiável): só aparece em cancelamentos do movimento e na lacuna. */
+  importado?: true;
   valorCentavos?: ValorReais;
 };
 
@@ -329,7 +342,7 @@ export const INDICADORES_SAFRA = {
 export const INDICADORES_MOVIMENTO = {
   propostas: { unidade: "OPORTUNIDADE", valor: false, descricao: "Oportunidades com a PRIMEIRA proposta datada no período (inferida fica fora)." },
   contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos com assinatura no período, qualquer status atual; vendas contratadas." },
-  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos com cancelamento no período; valor contratado." },
+  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos com cancelamento no período; valor contratado. Inclui contrato importado (a data do cancelamento é confiável), marcado como importado: ele não aparece em contratos, que exigem data de assinatura confiável." },
   recebimentos: { unidade: "LANCAMENTO", valor: true, descricao: "Recebimentos confirmados no período." },
   estornos: { unidade: "LANCAMENTO", valor: true, descricao: "Estornos confirmados no período (valor positivo)." },
   devolucoes: { unidade: "LANCAMENTO", valor: true, descricao: "Devoluções concluídas no período (valor positivo)." },
@@ -358,7 +371,7 @@ const noPeriodo = (d: string | null, de: string, ate: string) => Boolean(d && d 
 const ate = (d: string | null, ref: string) => Boolean(d && d <= ref);
 const porData = (a: ItemDetalhe, b: ItemDetalhe) => (a.data ?? "").localeCompare(b.data ?? "") || a.id.localeCompare(b.id);
 const itemContrato = (c: ContratoBase, data: string | null): ItemDetalhe =>
-  ({ tipo: "CONTRATO", id: c.id, nome: c.nome, data, oportunidadeIds: [c.oportunidadeId], contratoId: c.id, valorCentavos: c.valorCentavos });
+  ({ tipo: "CONTRATO", id: c.id, nome: c.nome, data, oportunidadeIds: [c.oportunidadeId], contratoId: c.id, ...(c.importado ? { importado: true as const } : {}), valorCentavos: c.valorCentavos });
 const itemLancamento = (l: LancamentoBase, nome: string, oportunidadeId: string, sinal: 1 | -1): ItemDetalhe =>
   ({ tipo: "LANCAMENTO", id: l.id, nome, data: l.em, oportunidadeIds: [oportunidadeId], lancamento: l.tipo, contratoId: l.contratoId, valorCentavos: sinal * l.centavos });
 
@@ -390,8 +403,10 @@ function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: Indicador
   const itens: ItemDetalhe[] = [];
   for (const [chave, dela] of grupos) {
     const ordenadas = [...dela].sort((a, b) => (a.contatoEm ?? "").localeCompare(b.contatoEm ?? "") || a.id.localeCompare(b.id));
+    // id exposto opaco e estável: nunca a chave por telefone (que é só interna).
+    const idPessoa = chave.startsWith("cliente:") ? chave : `pessoa:${ordenadas[0].id}`;
     const item = (extra: Partial<ItemDetalhe> = {}): ItemDetalhe =>
-      ({ tipo: "PESSOA", id: chave, nome: ordenadas[0].nome, data: ordenadas[0].contatoEm, oportunidadeIds: ordenadas.map((o) => o.id), ...extra });
+      ({ tipo: "PESSOA", id: idPessoa, nome: ordenadas[0].nome, data: ordenadas[0].contatoEm, oportunidadeIds: ordenadas.map((o) => o.id), ...extra });
     if (indicador === "contatos") { itens.push(item()); continue; }
     const evidencias = dela.map(evidenciaProposta).filter((e): e is NonNullable<typeof e> => e !== null && (e.data === null || e.data <= ref));
     const nivel = evidencias.sort((a, b) => FORCA[b.nivel] - FORCA[a.nivel])[0]?.nivel;
@@ -466,6 +481,8 @@ export type Correcao = Omit<CorrecaoBase, "alvoId" | "id"> & { id: string };
 export type Cabecalho = {
   filtros: { de: string; ate: string; unidadeId: string | null; referencia: string };
   lidoEm: string; versaoDefinicoes: string; universo: string; medidoDesde: string | null;
+  /** O que a data de referência corta (fatos) e o que não corta (atribuição vigente na leitura). */
+  notas: readonly string[];
   permissoes: { valores: boolean };
   cobertura: { parcial: boolean; motivos: Array<{ codigo: string; quantidade: number | null; descricao: string }> };
 };
@@ -520,10 +537,10 @@ function bloco(ctx: Contexto, leitura: Leitura, cods: string[]): BlocoLeitura {
     }
     return linha;
   };
-  const ordem: Record<TipoLinha, number> = { CAMPANHA: 0, ORIGEM: 1, DESCONHECIDA: 2, NAO_REGISTRADA: 3, ANTERIOR_A_MEDICAO: 4 };
+  const ordem: Record<TipoLinha, number> = { CAMPANHA: 0, ORIGEM: 1, DESCONHECIDA: 2, NAO_REGISTRADA: 3, ANTERIOR_A_MEDICAO: 4, TOTAL: 5 };
   const linhas = [...refs.values()].map(montar).filter((l): l is LinhaResultado => l !== null)
     .sort((a, b) => ordem[a.tipo] - ordem[b.tipo] || (a.campanhaNome ?? a.comoConheceu ?? "").localeCompare(b.campanhaNome ?? b.comoConheceu ?? "") || a.chave.localeCompare(b.chave));
-  const total = montar({ chave: LINHA_TOTAL, tipo: "CAMPANHA", campanhaId: null, campanhaNome: null, comoConheceu: null })!;
+  const total = montar({ chave: LINHA_TOTAL, tipo: "TOTAL", campanhaId: null, campanhaNome: null, comoConheceu: null })!;
   return { leitura, unidades, linhas, total };
 }
 
@@ -539,12 +556,13 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
       descricao: base.conversasSemCartao === null ? "Conversas do WhatsApp sem cartão: não mensurável nesta leitura (ambiente ou filtro de unidade)."
         : "Conversas do WhatsApp com mensagem recebida no período e sem cartão de oportunidade: não entram nos contatos registrados." },
     { codigo: "ANTERIOR_A_MEDICAO", quantidade: anterioresNoPeriodo.size,
-      descricao: "Oportunidades iniciadas antes do primeiro contato registrado com fatos no período: linha \"anterior à medição\", sem campanha conferível." },
+      descricao: "Oportunidades iniciadas antes do primeiro contato registrado, sem campanha e sem origem, com fatos no período: linha \"anterior à medição\". Quem tem atribuição registrada fica na linha dela." },
     { codigo: "SEM_DATA_DE_ASSINATURA", quantidade: semData, descricao: "Contratos importados sem data de assinatura confiável: fora de todo período (lacuna)." },
   ];
   return {
     filtros: { de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId ?? null, referencia: filtro.referencia },
     lidoEm: (filtro.agora ?? new Date()).toISOString(), versaoDefinicoes: VERSAO_DEFINICOES, universo: UNIVERSO, medidoDesde: base.medidoDesde,
+    notas: [...NOTAS_DEFINICOES],
     permissoes: { valores: filtro.permissoes.valores },
     cobertura: { parcial: motivos.some((m) => m.quantidade === null || m.quantidade > 0), motivos },
   };

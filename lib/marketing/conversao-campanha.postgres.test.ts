@@ -183,6 +183,8 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
           for (const [codigo, ind] of Object.entries(l.indicadores)) {
             const d = await detalheConversaoCampanha(tx, { ...filtro(e, de, ate, extra), leitura: b.leitura, indicador: codigo, linha: l.chave });
             assert.equal(d.itens.length, ind.quantidade, `${b.leitura}/${l.chave}/${codigo}`);
+            assert.ok(!/119(0000000|1111000)d/.test(JSON.stringify(d)), `${b.leitura}/${l.chave}/${codigo}: telefone no detalhe`);
+            for (const i of d.itens) if (i.tipo === "PESSOA") assert.match(i.id, /^(cliente|pessoa):/);
             assert.deepEqual(d.valorCentavos, ind.valorCentavos, `${b.leitura}/${l.chave}/${codigo} valor`);
             if (typeof ind.valorCentavos === "number") {
               assert.equal(d.itens.reduce((s, i) => s + (i.valorCentavos as number ?? 0), 0), ind.valorCentavos, `${b.leitura}/${l.chave}/${codigo} soma`);
@@ -202,6 +204,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const r = await ler(A, ...NOV);
       assert.equal(r.medidoDesde, "2026-11-01");
       assert.equal(r.universo, "contatos registrados");
+      assert.equal(r.safra.total.tipo, "TOTAL");
       const l = linha(r, "SAFRA", ig)!;
       const n = (c0: string) => l.indicadores[c0].quantidade;
       assert.deepEqual([n("pedidos"), n("contatos"), n("proposta"), n("propostaRegistrada"), n("propostaInferidaPelaEtapa"), n("propostaIdentificadaNaConversa")], [5, 4, 3, 2, 1, 0]);
@@ -413,6 +416,39 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const r = await ler(A, ...DEZ, { unidadeId: randomUUID() });
       assert.equal(r.movimento.total.indicadores.contratos.quantidade, 0);
       assert.equal(r.cobertura.motivos[0].quantidade, null);
+    });
+
+    await t.test("filtro de unidade real: pessoa de outra unidade não entra em contagem nenhuma (nem a 2ª festa da Ana)", async () => {
+      const unidade = (codigo: string) => id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, $3, 'SUSPENSO') RETURNING id::text AS id`,
+        [A, codigo, "Sintético " + codigo]);
+      const U1 = await unidade("conv-u1"), U2 = await unidade("conv-u2");
+      // Ana (1ª festa) na U1; a 2ª festa da Ana e a Dora na U2; o resto sem unidade.
+      await replica(async () => {
+        await c.query(`UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [fAna, U1]);
+        await c.query(`UPDATE marketing_contatos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [kAna, U1]);
+        await c.query(`UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = ANY($1::uuid[])`, [[fAna2, fDora], U2]);
+        await c.query(`UPDATE marketing_contatos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [kDora, U2]);
+      });
+      const permitidas = new Map([[U1, new Set([fAna])], [U2, new Set([fAna2, fDora])]]);
+      for (const [u, ops] of permitidas) {
+        for (const [de, ate] of [NOV, DEZ, JAN]) {
+          const r = await ler(A, de, ate, { unidadeId: u });
+          for (const b of [r.safra, r.movimento]) for (const l of [...b.linhas, b.total]) for (const codigo of Object.keys(l.indicadores)) {
+            const d = await detalheConversaoCampanha(tx, { ...filtro(A, de, ate, { unidadeId: u }), leitura: b.leitura, indicador: codigo, linha: l.chave });
+            for (const i of d.itens) assert.ok(i.oportunidadeIds.every((o) => ops.has(o)), `${u === U1 ? "U1" : "U2"} ${de} ${b.leitura}/${l.chave}/${codigo}: ${i.nome}`);
+          }
+          await conferirDetalhe(r, A, de, ate, { unidadeId: u });
+        }
+      }
+      const dez1 = await ler(A, ...DEZ, { unidadeId: U1 });
+      assert.deepEqual(qv(dez1, "MOVIMENTO", LINHA_TOTAL, "contratos"), [1, 800_000], "só o contrato da Ana na U1");
+      const jan1 = await ler(A, ...JAN, { unidadeId: U1 });
+      assert.deepEqual([qv(jan1, "MOVIMENTO", LINHA_TOTAL, "contratos"), qv(jan1, "MOVIMENTO", LINHA_TOTAL, "cancelamentos")], [[0, 0], [0, 0]], "2ª festa e Dora são da U2");
+      const jan2 = await ler(A, ...JAN, { unidadeId: U2 });
+      assert.deepEqual([qv(jan2, "MOVIMENTO", LINHA_TOTAL, "contratos"), qv(jan2, "MOVIMENTO", LINHA_TOTAL, "cancelamentos")], [[1, 500_000], [1, 600_000]]);
+      const nov2 = await ler(A, ...NOV, { unidadeId: U2 });
+      assert.equal(nov2.safra.total.indicadores.contatos.quantidade, 1, "só a Dora: a Ana da U2 começou em janeiro");
+      assert.equal(nov2.safra.total.indicadores.pedidos.quantidade, 1);
     });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);

@@ -38,9 +38,15 @@ test("pessoa: cliente principal; telefone liga ao único cliente com ele; sem te
   });
 });
 
-test("linha: anterior à medição antes da campanha; campanha; desconhecida; não registrada; origem própria", () => {
-  assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31" }), "2026-11-01").tipo, "ANTERIOR_A_MEDICAO");
-  assert.equal(linhaDaOportunidade(op("a"), null).tipo, "ANTERIOR_A_MEDICAO", "sem medição nada é conferível");
+test("linha: atribuição registrada vence; anterior à medição só sem campanha e sem origem; desconhecida; não registrada; origem própria", () => {
+  // Decisão de 03/12/2026: só vai para "anterior" quem começou antes de medidoDesde E não tem campanha nem origem.
+  const semNada = { campanhaId: null, campanhaNome: null, origemCodigo: null };
+  assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31", ...semNada }), "2026-11-01").tipo, "ANTERIOR_A_MEDICAO");
+  assert.equal(linhaDaOportunidade(op("a", semNada), null).tipo, "ANTERIOR_A_MEDICAO", "sem medição e sem atribuição");
+  assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31" }), "2026-11-01").chave, "campanha:ig", "campanha registrada vence a medição");
+  assert.equal(linhaDaOportunidade(op("a"), null).chave, "campanha:ig");
+  assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31", campanhaId: null, origemCodigo: "INDICACAO" }), "2026-11-01").chave, "origem:INDICACAO", "origem registrada vence");
+  assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31", campanhaId: null, origemCodigo: "DESCONHECIDA" }), "2026-11-01").chave, "desconhecida");
   assert.deepEqual(linhaDaOportunidade(op("a"), "2026-11-01"), { chave: "campanha:ig", tipo: "CAMPANHA", campanhaId: "ig", campanhaNome: "IG", comoConheceu: "INSTAGRAM" });
   assert.equal(linhaDaOportunidade(op("a", { campanhaId: null, origemCodigo: "DESCONHECIDA" }), "2026-11-01").chave, "desconhecida");
   assert.equal(linhaDaOportunidade(op("a", { campanhaId: null, origemCodigo: null }), "2026-11-01").chave, "nao_registrada");
@@ -97,7 +103,11 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.equal(r.movimento.total.indicadores.contratos.quantidade, 1);
   assert.equal(r.cobertura.parcial, true);
   assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]), [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.1");
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.2");
+  assert.equal(r.safra.total.tipo, "TOTAL");
+  assert.equal(r.movimento.total.tipo, "TOTAL");
+  assert.ok(r.safra.linhas.every((l) => l.tipo !== "TOTAL"));
+  assert.ok(r.notas.some((n) => n.includes("atribuição vigente no momento da leitura")));
   assert.equal(r.lidoEm, "2027-01-31T15:00:00.000Z");
 });
 
@@ -131,4 +141,33 @@ test("filtro inválido: período, referência e indicador", () => {
   assert.throws(() => montarResumoConversao(base(), filtro({ referencia: "2026-11-29" })), /referência/);
   assert.throws(() => montarDetalheConversao(base(), filtro(), { leitura: "SAFRA", indicador: "inexistente", linha: LINHA_TOTAL }), MarketingError);
   assert.throws(() => montarDetalheConversao(base(), filtro(), { leitura: "X" as "SAFRA", indicador: "pedidos", linha: LINHA_TOTAL }), MarketingError);
+});
+
+test("movimento: cancelamento de contrato importado conta e vem marcado como importado; não entra em contratos", () => {
+  const b = base();
+  b.contratos[2].canceladoEm = "2026-11-28"; // ct3, importado
+  const r = montarResumoConversao(b, filtro());
+  assert.equal(r.movimento.total.indicadores.cancelamentos.quantidade, 1);
+  assert.equal(r.movimento.total.indicadores.contratos.quantidade, 1);
+  const d = montarDetalheConversao(b, filtro(), { leitura: "MOVIMENTO", indicador: "cancelamentos", linha: LINHA_TOTAL });
+  assert.deepEqual(d.itens.map((i) => [i.id, i.importado ?? false]), [["ct3", true]]);
+  const c = montarDetalheConversao(b, filtro(), { leitura: "MOVIMENTO", indicador: "contratos", linha: LINHA_TOTAL });
+  assert.ok(c.itens.every((i) => i.importado === undefined));
+});
+
+test("pessoa: id exposto é opaco e nenhum item de detalhe carrega dígitos de telefone", () => {
+  const b = base();
+  b.oportunidades.push(op("k5", { nome: "Duda", telefone: "+55 11 97777-6666" }), op("k6", { nome: "Duda", telefone: "11977776666", contatoEm: "2026-11-12", inicioEm: "2026-11-12" }));
+  const digitos = b.oportunidades.flatMap((o) => [o.telefone, o.clienteTelefone]).map(normalizarTelefone).filter((t): t is string => !!t);
+  assert.ok(digitos.length >= 3);
+  const r = montarResumoConversao(b, filtro());
+  const json = [JSON.stringify(r)];
+  for (const bloco of [r.safra, r.movimento]) for (const linha of [...bloco.linhas, bloco.total]) for (const codigo of Object.keys(linha.indicadores)) {
+    const d = montarDetalheConversao(b, filtro(), { leitura: bloco.leitura, indicador: codigo, linha: linha.chave });
+    json.push(JSON.stringify(d));
+    for (const i of d.itens) if (i.tipo === "PESSOA") assert.match(i.id, /^(cliente|pessoa):/);
+  }
+  for (const t of digitos) for (const j of json) assert.ok(!j.replace(/D/g, "").includes(t), "telefone vazou: " + t);
+  const contatos = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL });
+  assert.ok(contatos.itens.some((i) => i.id === "pessoa:k5" && i.oportunidadeIds.length === 2), "as duas oportunidades do mesmo telefone são uma pessoa com id da primeira");
 });
