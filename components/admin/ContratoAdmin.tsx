@@ -23,7 +23,8 @@ import PagamentosResumo from './PagamentosResumo';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao } from './contrato-url';
-import { AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ETAPAS, FALHA_ATUALIZAR_TELA, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, chaveRecusaBase, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, tituloFesta, tituloSemVersao } from './contrato-tela';
+import { AVISO_CONFIRMANDO_DESCARTE, AVISO_DESCARTE_DESFEITO, AVISO_DESCARTE_PENDENTE, AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ESPERA_DESCARTE_MS, ETAPAS, FALHA_ATUALIZAR_TELA, FALHA_CONFIRMAR_DESCARTE, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, avisoDataPassada, chaveRecusaBase, contagemDescarte, DESCARTE_SEM_ATUALIZAR, festaPassada, limiteDescarte, linkSaiDaTela, segundosAteLimite, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, textosDescarte, tituloFesta, tituloSemVersao } from './contrato-tela';
+import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, ROTULO_SEM_VERSAO, origemDaRetomada, referenciaVigente } from '@/lib/contratos/versao-referencia';
 import { chaveDaAssinatura, type ChaveAssinatura } from '@/lib/contratos/assinatura-repeticao';
 import ContratoImportado from './ContratoImportado';
@@ -136,6 +137,10 @@ export default function ContratoAdmin() {
     const operacaoEmCurso=useRef(new Set<string>());
     const pedidoRevisao=useRef<{intencao:string;chave:string}|null>(null);
     const pedidoRetomada=useRef<{intencao:string;chave:string}|null>(null);
+    // F1b (D6): descarte confirmado e ainda não enviado. O relógio vive na ref; o estado só alimenta o aviso e a contagem.
+    // Sair da visita (troca de contrato, lista, desmontagem) ou `pagehide` cancela sem pedido; só o fim da espera envia.
+    const descartePendente=useRef<{selecao:string;relogio:ReturnType<typeof setInterval>}|null>(null);
+    const [descarte,setDescarte]=useState<{contrato:string;visita:number;fase:'ESPERA'|'ENVIANDO';restantes:number}|null>(null),[avisoDescarte,setAvisoDescarte]=useState('');
     // Voltar/avançar do navegador (popstate) nem sempre dispara hashchange: a aba segue o hash da entrada restaurada (O-3).
     useEffect(()=>{const atualizar=()=>{setDestino(window.location.hash);setRetorno(retornoFestaSeguro(new URLSearchParams(window.location.search).get('returnTo')));};atualizar();window.addEventListener('hashchange',atualizar);window.addEventListener('popstate',atualizar);return()=>{window.removeEventListener('hashchange',atualizar);window.removeEventListener('popstate',atualizar);};},[]);
     const [cid, setCid] = useState(''), [data, setData] = useState<Painel | null>(null);
@@ -192,7 +197,7 @@ export default function ContratoAdmin() {
     if (versaoAplicada !== urlVersao) { setVersaoAplicada(urlVersao); setConferido(null); }
     if (chaveAplicada !== chaveUrl) {
         // P2-C do Astra r3: a senha digitada para um contrato não segue para o próximo.
-        setChaveAplicada(chaveUrl); setVisitaTela(n => n + 1); setRecusaBase(''); setCid(urlContrato); setData(null); setEditando(false); setMenuAberto(false); setAlterarAberto(false); setConferido(null); setSenha(''); setError(urlInvalida ? MENSAGEM_LINK_INVALIDO : '');
+        setChaveAplicada(chaveUrl); setVisitaTela(n => n + 1); setRecusaBase(''); setAvisoDescarte(''); setCid(urlContrato); setData(null); setEditando(false); setMenuAberto(false); setAlterarAberto(false); setConferido(null); setSenha(''); setError(urlInvalida ? MENSAGEM_LINK_INVALIDO : '');
     }
     const busy = !!cid && ocupados.has(cid);
     // P2 do Astra r2/r4: toda resposta de operação e todo retorno de componente filho só recarrega e mostra mensagem se a
@@ -200,6 +205,28 @@ export default function ContratoAdmin() {
     // continuação da primeira não age sobre a atual; desmontada a tela, nenhuma visita vale (o load atrasado de A também
     // invalidaria, pelo sequenciador, o carregamento pendente de B).
     useEffect(() => { visitaAtual.current = visitaTela; return () => { visitaAtual.current = -1; }; }, [visitaTela]);
+    // F1b: o descarte pendente é da visita. Ao sair dela (inclusive A → B → A e desmontagem) ou da página (`pagehide`), o
+    // relógio para e o contrato é liberado sem pedido. Trocar de aba do navegador (visibilitychange) não cancela.
+    // Depois de enviado, a ref já está vazia: quem libera a ocupação é o próprio envio, ao receber a resposta.
+    // P1 do Astra r1: a saída cancela no gesto, antes de a navegação terminar — "← Contratos" (trocarSelecao), clique em
+    // link da página que troque de tela (inclusive o menu do painel; regra em linkSaiDaTela) e
+    // Voltar/Avançar do navegador. A limpeza fica em efeito de layout (troca já efetivada e desmontagem) e o envio ainda
+    // confere o contrato em tela.
+    const largarDescarte = useCallback(() => { const p = descartePendente.current; if (!p) return; descartePendente.current = null; clearInterval(p.relogio); operacaoEmCurso.current.delete(p.selecao); setOcupados(new Set(operacaoEmCurso.current)); setDescarte(null); }, []);
+    useLayoutEffect(() => {
+        const aoClicarLink = (e: Event) => {
+            const alvo = e.target as Element | null;
+            const link = typeof alvo?.closest === 'function' ? alvo.closest('a[href]') : null, m = e as MouseEvent;
+            if (link && linkSaiDaTela({ href: link.getAttribute('href'), target: link.getAttribute('target'), download: link.hasAttribute('download'), button: m.button, ctrlKey: m.ctrlKey, metaKey: m.metaKey, shiftKey: m.shiftKey, altKey: m.altKey })) largarDescarte();
+        };
+        const pagina = typeof document === 'undefined' ? null : document;
+        window.addEventListener('pagehide', largarDescarte); window.addEventListener('popstate', largarDescarte);
+        pagina?.addEventListener('click', aoClicarLink, true);
+        return () => { window.removeEventListener('pagehide', largarDescarte); window.removeEventListener('popstate', largarDescarte); pagina?.removeEventListener('click', aoClicarLink, true); largarDescarte(); };
+    }, [visitaTela, largarDescarte]);
+    // Contrato em tela agora (ou '' desmontada): o fim da espera e a resposta do descarte conferem por aqui.
+    const cidAtual = useRef('');
+    useLayoutEffect(() => { cidAtual.current = cid; return () => { cidAtual.current = ''; }; }, [cid]);
     // P2-B/C do Astra r3: todo handler assíncrono captura a visita no início (`const vale = capturarSelecao()`) e consulta
     // `vale()` depois de CADA await, antes de qualquer efeito (navegação, URL, editor, diálogo, senha, próximo POST).
     // A visita capturada é a do render que produziu o handler (o mesmo dos `v`/`data` que ele usa).
@@ -276,11 +303,14 @@ export default function ContratoAdmin() {
     const desocupar = (selecao: string) => { operacaoEmCurso.current.delete(selecao); setOcupados(new Set(operacaoEmCurso.current)); };
     // POST + recarga de uma operação já ocupada. Só devolve ok quando a recarga aplicou e a visita ainda é a mesma:
     // o chamador pode navegar, fechar o editor ou abrir avisos sem conferir de novo.
-    const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string}> => {
-        setError(''); setConferido(null);
+    // F1b: `incerta` = sem resposta JSON do servidor (rede ou corpo não-JSON); não se sabe se a operação foi gravada.
+    // P2 do Astra r4: `semReleitura` = o servidor confirmou (b.ok) e só a recarga seguinte falhou; mensagem e retorno iguais aos de antes.
+    const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string;incerta?:boolean;semReleitura?:boolean}> => {
+        setError(''); setConferido(null); setAvisoDescarte('');
+        let respondeu = false;
         try {
             const r = await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            const b = await r.json();
+            const b = await r.json(); respondeu = true;
             // P2 do Astra r2: a visita mudou durante a operação — nada de recarga nem mensagem na tela de outra visita.
             if (!vale()) return {ok:false};
             if (!b.ok) {
@@ -294,13 +324,16 @@ export default function ContratoAdmin() {
                 throw Object.assign(Error(b.erro), { codigo });
             }
             // P2-B do Astra r3: troca durante a recarga (ou recarga superada) não produz efeito nenhum.
-            if (!await load(selecao) || !vale()) return {ok:false};
+            let aplicou: boolean;
+            try { aplicou = await load(selecao); }
+            catch (e) { if (!vale()) return {ok:false}; setError(e instanceof Error ? e.message : 'Falha na operação.'); return {ok:false,codigo:(e as {codigo?:string}).codigo,semReleitura:true}; }
+            if (!aplicou || !vale()) return {ok:false};
             return {ok:true,data:b.data};
         }
         catch (e) {
             if (!vale()) return {ok:false};
             setError(e instanceof Error ? e.message : 'Falha na operação.');
-            return {ok:false,codigo:(e as {codigo?:string}).codigo};
+            return {ok:false,codigo:(e as {codigo?:string}).codigo,incerta:!respondeu};
         }
     };
     const executar = async (body: Record<string, unknown>, url = v ? `/api/admin/contratos/versoes/${v.id}` : ''):Promise<{ok:boolean;data?:unknown;codigo?:string}> => {
@@ -338,11 +371,56 @@ export default function ContratoAdmin() {
     }
     async function cancelarRevisao(gatilho: HTMLButtonElement){
         if(!v||!data)return;
-        const vale=capturarSelecao();
-        const motivo=await dialogo.perguntar('Informar motivo', 'Por que esta alteração será descartada? O contrato assinado, o histórico e os documentos serão preservados.', '', gatilho);
-        if(!motivo||motivo.trim().length<3||!vale())return;
-        if(!await dialogo.confirmar("Descartar alteração", `Descartar a alteração (V${v.numero_versao})? As mudanças preparadas nela serão descartadas.`, undefined, gatilho)||!vale())return;
-        await action({acao:'cancelar_revisao',revisao:v.revisao,motivo:motivo.trim(),esperadoEdicao:esperadoDaEdicao(data,v)});
+        const vale=capturarSelecao(), selecao=cid, visita=visitaTela;
+        const textos=textosDescarte(v,alteracao,ref);
+        const motivo=(await dialogo.perguntar('Informar motivo', textos.motivo, '', gatilho))?.trim();
+        if(!motivo||motivo.length<3||!vale())return;
+        if(motivo.length>500){await dialogo.avisar('Use até 500 caracteres no motivo.', gatilho);return;}
+        if(!await dialogo.confirmar(textos.botao, textos.confirmacao, undefined, gatilho)||!vale())return;
+        // F1b (D6): pedido montado com o que a tela viu NO CLIQUE; nada é enviado antes do fim da espera.
+        const corpo={acao:'cancelar_revisao',revisao:v.revisao,motivo,esperadoEdicao:esperadoDaEdicao(data,v)}, url=`/api/admin/contratos/versoes/${v.id}`;
+        if(!ocupar(selecao))return;
+        setAvisoDescarte('');
+        // P2 do Astra r1: a espera é pelo relógio (instante limite), não pelo número de chamadas do intervalo; com a aba
+        // suspensa, o primeiro callback depois do prazo envia uma única vez.
+        const limite=limiteDescarte();
+        const pendente={selecao,relogio:setInterval(()=>{
+            if(descartePendente.current!==pendente)return;
+            const restantes=segundosAteLimite(limite);
+            if(restantes>0)setDescarte({contrato:selecao,visita,fase:'ESPERA',restantes});
+            else void gravarDescarte(vale,selecao,visita,corpo,url);
+        },1000)};
+        descartePendente.current=pendente;
+        setDescarte({contrato:selecao,visita,fase:'ESPERA',restantes:Math.ceil(ESPERA_DESCARTE_MS/1000)});
+    }
+    function desfazerDescarte(){
+        const p=descartePendente.current;
+        if(!p)return;
+        descartePendente.current=null; clearInterval(p.relogio); desocupar(p.selecao);
+        setDescarte(null); setAvisoDescarte(AVISO_DESCARTE_DESFEITO);
+    }
+    // Fim da espera: um único POST igual ao de antes da F1b. A ocupação do contrato (feita no clique) segue até a resposta.
+    async function gravarDescarte(vale:()=>boolean,selecao:string,visita:number,corpo:Record<string,unknown>,url:string){
+        const p=descartePendente.current;
+        if(p){clearInterval(p.relogio);descartePendente.current=null;}
+        try{
+            if(!vale()||cidAtual.current!==selecao)return;
+            setDescarte({contrato:selecao,visita,fase:'ENVIANDO',restantes:0});
+            const r=await enviar(vale,selecao,corpo,url);
+            // P2 do Astra r1: A → B → A com o POST em trânsito — a volta pode ter lido A antes da gravação. Se A está em tela
+            // em outra visita, relê antes de liberar. P2 do Astra r3: se essa releitura falha, a tela fica sem dados e pede recarga.
+            if(!vale()&&visitaAtual.current!==-1&&cidAtual.current===selecao){try{await load(selecao);}catch{if(visitaAtual.current!==-1&&cidAtual.current===selecao){setData(null);setError(DESCARTE_SEM_ATUALIZAR);}}return;}
+            // P2 do Astra r4: descarte gravado e releitura falhou na mesma visita — sem dados na tela, sem ações sobre a versão antiga.
+            if(r.semReleitura&&vale()){setData(null);setError(DESCARTE_SEM_ATUALIZAR);return;}
+            // Sem resposta do servidor, não se sabe se gravou: a tela relê o contrato, sem reenvio automático.
+            if(!r.incerta||!vale())return;
+            setError(FALHA_CONFIRMAR_DESCARTE);
+            try{await load(selecao);}
+            catch{if(vale())setError(`${FALHA_CONFIRMAR_DESCARTE} ${FALHA_ATUALIZAR_TELA}`);}
+        }finally{
+            desocupar(selecao);
+            setDescarte(atual=>atual?.contrato===selecao&&atual.visita===visita?null:atual);
+        }
     }
     async function recusarComercial(gatilho: HTMLButtonElement){
         if(!v)return;
@@ -424,7 +502,7 @@ export default function ContratoAdmin() {
     }
     function abrirVersao(id: string) { router.push(urlComVersao(pathname, params, id), { scroll: false }); }
     // Abrir outro contrato ou voltar à lista começa no Resumo (a URL nova não tem hash; a aba anterior não passa adiante).
-    function trocarSelecao(selecao: string) { setDestino(''); router.push(urlDaSelecao(pathname, params, selecao), { scroll: false }); }
+    function trocarSelecao(selecao: string) { largarDescarte(); setDestino(''); router.push(urlDaSelecao(pathname, params, selecao), { scroll: false }); }
     function fecharConsulta() { router.push(urlSemVersao(pathname, params), { scroll: false }); }
     const docUrl = (id: string) => `/api/admin/contratos/documentos/${id}`;
     // Faixa: preparação aberta sobre o alvo (alteração de contrato assinado ou contratação inicial).
@@ -438,6 +516,9 @@ export default function ContratoAdmin() {
     const conferenciaValida = conferido && !editando && conferido.chave === chaveAgenda ? conferido : null;
     const snap = ref?.snapshot;
     const titulo = snap ? tituloFesta(snap) : null;
+    // F1b: na faixa "Sem versão para assinar", festa com data anterior a hoje (dia de São Paulo) sugere cancelar.
+    const dataPassada = semVersao && !!snap && festaPassada(snap.evento.data, hojeSaoPaulo());
+    const descarteNaTela = descarte && descarte.contrato === cid && descarte.visita === visitaTela ? descarte : null;
     const etapa = etapaAtual(v, temVigente, data?.tela?.estadoFesta ?? null);
     const proximoHistorico = data?.contrato.status === 'CANCELADO' ? 'Contratação cancelada. Consulte os registros preservados.' : data?.origemHistorica && ref?.estado_edicao === 'CONCLUIDA' ? (data.origemHistorica.caminhoFinanceiro === 'CONFERIR_HISTORICO' ? 'Conferir os pagamentos do contrato histórico.' : data.origemHistorica.caminhoFinanceiro === 'PLANO_NA_VERSAO_VIGENTE' ? 'Registrar os pagamentos no Financeiro: criar o plano na versão vigente e lançar os recebimentos com a data real.' : data.origemHistorica.caminhoFinanceiro === 'AGUARDAR_REVISAO' ? 'Concluir ou cancelar a revisão aberta antes de registrar os pagamentos.' : 'Contrato histórico conferido. Mudanças seguem uma nova revisão do contrato.') : null;
     const deltaValor = alteracao && v && ref ? v.snapshot.comercial.valorFinalContrato - ref.snapshot.comercial.valorFinalContrato : 0;
@@ -457,7 +538,7 @@ export default function ContratoAdmin() {
  {data.origemHistorica?.documento && data.origemHistorica.podeVerOriginal && <><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original`} target="_blank" rel="noreferrer">Ver documento original</a><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original?baixar=1`}>Baixar original</a></>}
  {ref.documento_revisado_id && <a target="_blank" rel="noreferrer" href={`/admin/contratos/imprimir?contratoId=${cid}&versaoId=${ref.id}`}>Imprimir contrato completo — V{ref.numero_versao}</a>}
  <p className={styles.discreto}>Referência interna: {cid.slice(0, 8)}</p>
- <div id="cancelar-contrato" tabIndex={-1} className={`${styles.actions} ${styles.anchor}`}>{pred.cancelamento==='FESTA'&&data.festaId ? <CancelarContratoFesta key={data.festaId} festaId={data.festaId} nome={snap.contratante.nomeCompleto} onCancelado={()=>recarregarSeAtual()}/> : pred.cancelamento==='CONTRATACAO_INICIAL' && (v || semVersao) ? <button type="button" className={styles.perigo} disabled={busy} onClick={cancelarContratacao}>Cancelar contratação</button> : <p className={styles.discreto}>{data.contrato.status==='CANCELADO'?'Contratação cancelada.':'Cancelamento indisponível para este contrato.'}</p>}</div>
+ <div id="cancelar-contrato" tabIndex={-1} className={`${styles.actions} ${styles.anchor}`}>{pred.cancelamento==='FESTA'&&data.festaId ? <CancelarContratoFesta key={data.festaId} festaId={data.festaId} nome={snap.contratante.nomeCompleto} bloqueado={busy} onCancelado={()=>recarregarSeAtual()}/> : pred.cancelamento==='CONTRATACAO_INICIAL' && (v || semVersao) ? <button type="button" className={styles.perigo} disabled={busy} onClick={cancelarContratacao}>Cancelar contratação</button> : <p className={styles.discreto}>{data.contrato.status==='CANCELADO'?'Contratação cancelada.':'Cancelamento indisponível para este contrato.'}</p>}</div>
  </div>}
  <ol className={styles.etapas} aria-label="Etapas do contrato">{ETAPAS.map((nome, i) => (i < 5 || etapa.mostrarFesta) && <li key={nome} data-situacao={i === etapa.atual ? 'atual' : i < etapa.concluidas ? 'feita' : 'pendente'} aria-current={i === etapa.atual ? 'step' : undefined}>{nome}</li>)}</ol>
  </header>
@@ -480,8 +561,12 @@ export default function ContratoAdmin() {
  {pred.podeEditar && <button type="button" disabled={busy} onClick={() => { invalidarConferencia(); setEditando(!editando); }}>{editando ? 'Fechar edição' : 'Editar dados desta revisão'}</button>}
  {pred.podeRevalidar && <button type="button" disabled={busy} onClick={() => void revalidar()}>Revalidar destino</button>}
  {pred.podeRecusarComercial && <button type="button" disabled={busy} onClick={evento => void recusarComercial(evento.currentTarget)}>Recusar condição comercial</button>}
- {pred.podeCancelarRevisao && <button type="button" disabled={busy} onClick={evento => void cancelarRevisao(evento.currentTarget)}>{alteracao ? 'Descartar alteração' : 'Cancelar revisão'}</button>}
+ {pred.podeCancelarRevisao && <button type="button" disabled={busy} onClick={evento => void cancelarRevisao(evento.currentTarget)}>{textosDescarte(v, alteracao, ref).botao}</button>}
  </div>
+ {/* F1b: a contagem fica fora da região anunciada (o leitor de tela não repete a cada segundo); "Desfazer" não depende de `busy`. */}
+ {descarteNaTela?.fase === 'ESPERA' && <div className={styles.notice} data-testid="descarte-pendente"><p role="status">{AVISO_DESCARTE_PENDENTE}</p><p data-testid="descarte-contagem">{contagemDescarte(descarteNaTela.restantes)}</p><div className={styles.actions}><button type="button" onClick={desfazerDescarte}>Desfazer</button></div></div>}
+ {descarteNaTela?.fase === 'ENVIANDO' && <p className={styles.notice} role="status" data-testid="descarte-enviando">{AVISO_CONFIRMANDO_DESCARTE}</p>}
+ {avisoDescarte && <p className={styles.notice} role="status" data-testid="descarte-desfeito">{avisoDescarte}</p>}
  {pred.podeSubstituir && <details><summary>Criar nova revisão</summary><p>Esta versão e a assinatura do buffet serão preservadas. O acesso anterior será encerrado. A nova revisão exigirá novo PDF e nova assinatura do buffet antes da liberação ao cliente.</p><label>Motivo <input value={motivo} maxLength={500} onChange={e => setMotivo(e.target.value)}/></label><button type="button" disabled={busy || motivo.trim().length < 3} onClick={criarRevisao}>Criar nova revisão</button></details>}
  {editando && <EdicaoFesta key={vid} versaoId={vid} revisao={v.revisao} serverError={error} onSave={action} onClose={()=>{invalidarConferencia();setEditando(false);}}/>}
  <details><summary>Ver diferenças</summary>{origem&&<p>Versão anterior preservada: V{origem.numero_versao} → nova versão: V{v.numero_versao} · {rotuloVersao(v)} · motivo: {v.motivo_nova_versao} · criada em {instante(v.criado_em)}</p>}{analise&&<><p>{analise.natureza==='MATERIAL'?'Alteração material':analise.natureza==='DOCUMENTAL'?'Alteração documental / não material':'Nenhuma alteração de conteúdo'}. Esta revisão exige nova assinatura do buffet e do cliente para entrar em vigor, inclusive em correções documentais.</p>{analise.alteraAgenda&&<p>A data e o horário vigentes continuam ocupados até a formalização desta revisão. O destino será revalidado; conflitos impedem a troca.</p>}{analise.reclassificacaoHistorica&&<p data-reclassificacao>Reclassificação do contrato histórico: R$ {analise.reclassificacaoHistorica.valor.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})} de adicionais sem itens passam a compor o pacote. O valor do contrato não muda.</p>}{analise.impactoFinanceiro&&<p>Há impacto financeiro. Recebimentos anteriores são preservados. Após formalização, confira as pendências e ajuste as obrigações futuras pelo fluxo financeiro existente; não há quitação ou estorno automático.</p>}</>}{(analise?.campos ?? v.alteracoes?.campos)?.length ? <div className={styles.tableWrap}><table><thead><tr><th>Campo</th><th>Antes</th><th>Depois</th></tr></thead><tbody>{(analise?.campos ?? v.alteracoes?.campos ?? []).map(d=><tr key={d.campo}><td>{rotuloCampo(d.campo)}</td><td>{valorDiferenca(d.antes,d.campo)}</td><td>{valorDiferenca(d.depois,d.campo)}</td></tr>)}</tbody></table></div>:<p>Nenhuma diferença registrada nesta elaboração.</p>}</details>
@@ -489,11 +574,14 @@ export default function ContratoAdmin() {
  {semVersao && <section aria-label={ROTULO_SEM_VERSAO} className={styles.faixa} data-testid="sem-versao">
  <h2>{tituloSemVersao(ref, origemDaRetomada(data.versoes))}</h2>
  <p className={styles.discreto}>{RESERVA_SEM_VERSAO}</p>
- <p className={styles.discreto}>Próximo passo: {baseRecusada ? PASSO_BASE_MUDOU : proximoPasso(null, [], true, !!origemDaRetomada(data.versoes))}</p>
+ <p className={styles.discreto}>Próximo passo: {baseRecusada || (dataPassada && origemDaRetomada(data.versoes)) ? PASSO_BASE_MUDOU : proximoPasso(null, [], true, !!origemDaRetomada(data.versoes))}</p>
  {/* P2 do Astra r2: retomar só quando há versão descartada para copiar (mesmo critério do servidor); senão, orientação e cancelar pelo Mais.
-     P3 do Astra r4: depois da recusa por base mudada nesta visita, o botão que falhou sai e fica a orientação de cancelar. */}
+     P3 do Astra r4: depois da recusa por base mudada nesta visita, o botão que falhou sai e fica a orientação de cancelar.
+     F1b: festa com data passada sugere cancelar; "Criar nova versão" continua, como botão secundário (festa adiada). */}
  {baseRecusada ? <p className={styles.notice} role="status" data-testid="base-mudou">{ORIENTACAO_BASE_MUDOU}</p>
-   : origemDaRetomada(data.versoes) ? <div className={styles.actions}><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={retomarContratacao}>{PASSO_RETOMAR}</button></div>
+   : origemDaRetomada(data.versoes) ? (dataPassada
+     ? <><p className={styles.notice} role="status" data-testid="data-passada">{avisoDataPassada(snap.evento.data)}</p><div className={styles.actions}><button type="button" disabled={busy} onClick={retomarContratacao}>{PASSO_RETOMAR}</button></div></>
+     : <div className={styles.actions}><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={retomarContratacao}>{PASSO_RETOMAR}</button></div>)
    : <p className={styles.notice} role="status" data-testid="sem-origem">{ORIENTACAO_SEM_ORIGEM}</p>}
  </section>}
  {!faixa && proximoHistorico && <div className={styles.next}><div><strong>Próximo passo</strong><p>{proximoHistorico}</p></div><a href="#financeiro" onClick={e=>{e.preventDefault();abrirAba('#financeiro');}}>Ver pagamentos</a></div>}
