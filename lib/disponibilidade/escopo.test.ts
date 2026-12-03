@@ -87,7 +87,7 @@ function banco(parcial: Partial<Estado> = {}): Estado & { db: DbExecutor } {
         const [ini, fim] = text.includes('BETWEEN') ? [v[0], v[1]] : [null, null];
         const alvo = temEscopo ? { empresaId: v[text.includes('BETWEEN') ? 2 : 0] as string | null, estabelecimentoId: v[text.includes('BETWEEN') ? 3 : 1] as string | null } : null;
         return linhas(e.bloqueios.filter((b) => b.ativo && (!ini || (b.data >= ini && b.data <= (fim as string)))
-          && (!alvo || bloqueioAplica({ empresaId: b.empresa_id, estabelecimentoId: b.estabelecimento_id }, alvo, false))).map((b) => linhaBloqueio(b, e.v062)));
+          && (!alvo || bloqueioAplica({ empresaId: b.empresa_id, estabelecimentoId: b.estabelecimento_id }, alvo, null))).map((b) => linhaBloqueio(b, e.v062)));
       }
       if (text.includes('SELECT EXISTS')) return linhas([{ existe: false }]);
       if (text.includes('pg_advisory_xact_lock') || text.includes('SELECT id FROM bloqueios_agenda')) return linhas([]);
@@ -112,10 +112,10 @@ test('regras puras espelham a 062: mesmo recurso e alcance de bloqueio (nulo = a
   assert.equal(mesmoRecurso(r(A, A1), r(B, B1), false), false, 'empresas diferentes');
   assert.equal(mesmoRecurso(r(A, null), r(A, A2), false), true, 'contratação sem unidade alcança todas as unidades da empresa');
   assert.equal(mesmoRecurso(r(null, null), r(B, B1), false), true, 'legado sem empresa conflita com todos');
-  assert.equal(bloqueioAplica(r(null, null), r(B, B1), false), true, 'bloqueio sem dono é global');
-  assert.equal(bloqueioAplica(r(A, null), r(A, A2), false), true, 'bloqueio da empresa inteira');
-  assert.equal(bloqueioAplica(r(A, A1), r(A, A2), false), false, 'bloqueio de outra unidade');
-  assert.equal(bloqueioAplica(r(A, A1), r(B, B1), false), false, 'bloqueio de outra empresa');
+  assert.equal(bloqueioAplica(r(null, null), r(B, B1), null), true, 'bloqueio sem dono é global');
+  assert.equal(bloqueioAplica(r(A, null), r(A, A2), null), true, 'bloqueio da empresa inteira');
+  assert.equal(bloqueioAplica(r(A, A1), r(A, A2), null), false, 'bloqueio de outra unidade');
+  assert.equal(bloqueioAplica(r(A, A1), r(B, B1), null), false, 'bloqueio de outra empresa');
 });
 
 test('sem a 062 instalada: consultas globais anteriores, escopo ignorado e nada gravado com empresa', async () => {
@@ -255,10 +255,17 @@ const ESPERADO = {
   },
 } as const;
 
+/**
+ * D1 P2: o espelho do bloqueio recebe o principal_id do regime (ou null fora dele). Com um principal que não é nenhum dos
+ * lados (nenhum bloqueio foi gravado com o id dele), a tabela "noRegime" da 139 vale igual; com null, a "foraDoRegime".
+ */
+const PRINCIPAL_FORA_DOS_LADOS = '99999999-9999-4999-8999-999999999999';
+const comRegime = (a: EscopoAgenda, b: EscopoAgenda, emRegime: boolean) => bloqueioAplica(a, b, emRegime ? PRINCIPAL_FORA_DOS_LADOS : null);
+
 test('U2r p6 (21.3 item 1): matriz completa dos espelhos da 139 contra a tabela escrita à mão', () => {
   let casas = 0;
   for (const funcao of ['mesmoRecurso', 'bloqueioAplica'] as const) {
-    const espelho = funcao === 'mesmoRecurso' ? mesmoRecurso : bloqueioAplica;
+    const espelho = funcao === 'mesmoRecurso' ? mesmoRecurso : comRegime;
     for (const emRegime of [false, true]) {
       const tabela = ESPERADO[funcao][emRegime ? 'noRegime' : 'foraDoRegime'];
       assert.equal(tabela.length, LADOS.length);
@@ -272,13 +279,29 @@ test('U2r p6 (21.3 item 1): matriz completa dos espelhos da 139 contra a tabela 
   assert.equal(casas, 2 * 2 * 81);
 });
 
+test('D1 P2 (150): bloqueio gravado com o id da principal alcança a consulta da empresa (a principal); o de outra unidade não', () => {
+  // Principal = U1. Linha = bloqueio, coluna = alvo. Em relação à tabela "noRegime", só mudam as casas em que o bloqueio
+  // tem a unidade U1 e o alvo é a mesma empresa com unidade nula: (A,U1)x(A,nula) e, como o espelho compara só o id que
+  // recebe, (C,U1)x(C,nula). Nada mais muda, inclusive (A,U2)x(A,nula), que segue falso (o bloqueio de B não vale na principal).
+  const esperado = ESPERADO.bloqueioAplica.noRegime.map((l) => l.split(''));
+  esperado[4][3] = 'V';
+  esperado[7][6] = 'V';
+  LADOS.forEach((a, i) => LADOS.forEach((b, j) => {
+    assert.equal(bloqueioAplica(a, b, A1), esperado[i][j] === 'V', 'bloqueioAplica' + nomeLado(a) + nomeLado(b) + ' principal=U1');
+  }));
+  assert.equal(bloqueioAplica({ empresaId: A, estabelecimentoId: A1 }, { empresaId: A, estabelecimentoId: null }, A1), true, 'só esta, vista da principal');
+  assert.equal(bloqueioAplica({ empresaId: A, estabelecimentoId: A2 }, { empresaId: A, estabelecimentoId: null }, A1), false, 'só esta de B não vale na principal');
+  assert.equal(bloqueioAplica({ empresaId: A, estabelecimentoId: null }, { empresaId: A, estabelecimentoId: A2 }, A1), true, 'todas vale em B');
+  assert.equal(bloqueioAplica({ empresaId: A, estabelecimentoId: A1 }, { empresaId: A, estabelecimentoId: A2 }, A1), false, 'só esta da principal não vale em B');
+});
+
 test('U2r p6: mesmoRecurso é simétrico e, fora das casas de mesma empresa com uma unidade nula, não depende de emRegime', () => {
   for (const a of LADOS) for (const b of LADOS) {
     for (const emRegime of [false, true]) assert.equal(mesmoRecurso(a, b, emRegime), mesmoRecurso(b, a, emRegime), `simetria ${nomeLado(a)}${nomeLado(b)}`);
     const consulta = a.empresaId !== null && a.empresaId === b.empresaId && (a.estabelecimentoId === null) !== (b.estabelecimentoId === null);
     if (!consulta) assert.equal(mesmoRecurso(a, b, true), mesmoRecurso(a, b, false), `ramo sem regime ${nomeLado(a)}${nomeLado(b)}`);
     const consultaBloqueio = a.empresaId !== null && a.empresaId === b.empresaId && a.estabelecimentoId !== null && b.estabelecimentoId === null;
-    if (!consultaBloqueio) assert.equal(bloqueioAplica(a, b, true), bloqueioAplica(a, b, false), `bloqueio sem regime ${nomeLado(a)}${nomeLado(b)}`);
+    if (!consultaBloqueio) assert.equal(bloqueioAplica(a, b, PRINCIPAL_FORA_DOS_LADOS), bloqueioAplica(a, b, null), `bloqueio sem regime ${nomeLado(a)}${nomeLado(b)}`);
   }
 });
 
@@ -301,7 +324,7 @@ test('U2r p6 (21.3 item 3): com emRegime=false, igual à implementação de ba23
   let casas = 0;
   for (const a of LADOS) for (const b of LADOS) {
     assert.equal(mesmoRecurso(a, b, false), anterior.mesmoRecurso(a, b), `mesmoRecurso${nomeLado(a)}${nomeLado(b)}`);
-    assert.equal(bloqueioAplica(a, b, false), anterior.bloqueioAplica(a, b), `bloqueioAplica${nomeLado(a)}${nomeLado(b)}`);
+    assert.equal(bloqueioAplica(a, b, null), anterior.bloqueioAplica(a, b), `bloqueioAplica${nomeLado(a)}${nomeLado(b)}`);
     casas++;
   }
   assert.equal(casas, 81);
