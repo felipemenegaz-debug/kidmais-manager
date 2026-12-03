@@ -451,10 +451,38 @@ test('contato por e-mail: sem WhatsApp, o visitante ainda tem uma ação clicáv
     assert.match(render(Planos, { publicado: false, aberto: false, contato: soEmail }), /mailto:[^"]*Quero%20ser%20fundador/);
 });
 
+const linkEmailRodape = /E-mail: <a href="mailto:contato@exemplo\.com\.br\?subject=[^"]*"([^>]*)>contato@exemplo\.com\.br<\/a>/;
+
 test('rodapé: e-mail de atendimento clicável e ano corrente', () => {
     const html = render(Rodape, { config: configuracaoSite({ SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' }) });
-    assert.match(html, /E-mail: <a\b[^>]*\shref="mailto:contato@exemplo\.com\.br\?subject=[^">]+"[^>]*>contato@exemplo\.com\.br<\/a>/);
-    assert.match(html, new RegExp(`© ${new Date().getFullYear()} iA\\.Fest`));
+    assert.match(html, linkEmailRodape);
+    assert.match(html, new RegExp(`© ${new Date().getFullYear()} iA.Fest`));
+});
+
+test('rodapé: o link de e-mail só tem atributos de evento quando o Umami está configurado', (t) => {
+    const ambiente = {
+        NEXT_PUBLIC_UMAMI_SCRIPT_URL: 'https://cloud.umami.is/script.js',
+        NEXT_PUBLIC_UMAMI_VENDA_WEBSITE_ID: '11111111-2222-4333-8444-555555555555',
+        NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    };
+    for (const [chave, valor] of Object.entries(ambiente)) {
+        const anterior = process.env[chave];
+        t.after(() => {
+            if (anterior === undefined) delete process.env[chave];
+            else process.env[chave] = anterior;
+        });
+        process.env[chave] = valor;
+    }
+
+    const config = configuracaoSite({ SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' });
+    const comUmami = render(Rodape, { config }).match(linkEmailRodape);
+    assert.ok(comUmami, 'link de e-mail com Umami');
+    assert.match(comUmami[1], /\sdata-umami-event="email-clique"/);
+
+    for (const chave of Object.keys(ambiente)) delete process.env[chave];
+    const semUmami = render(Rodape, { config }).match(linkEmailRodape);
+    assert.ok(semUmami, 'link de e-mail sem Umami');
+    assert.doesNotMatch(semUmami[1], /\sdata-umami-event[\w-]*=/);
 });
 
 test('metadados: /planos tem título e descrição próprios, sem recurso oculto', () => {
