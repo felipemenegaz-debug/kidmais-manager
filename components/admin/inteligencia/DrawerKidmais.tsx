@@ -1,4 +1,5 @@
 'use client';
+import FilaComercial from '../marketing/FilaComercial';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { CAPACIDADES_DISPONIVEIS, LIMITE_PERGUNTA, sugestoesPara } from './perguntas';
@@ -27,6 +28,7 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
   onFechar(): void;
 }) {
   const [texto, setTexto] = useState('');
+  const [verFila,setVerFila] = useState(false);
   const painelRef = useRef<HTMLElement>(null);
   const campoRef = useRef<HTMLInputElement>(null);
   const fimRef = useRef<HTMLDivElement>(null);
@@ -86,7 +88,10 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
       </header>
 
       <div className={styles.historico} aria-live="polite">
+        <details onToggle={e=>setVerFila(e.currentTarget.open)}><summary>Revisar follow-up comercial</summary>
+          {verFila && <FilaComercial noCopiloto />}</details>
         {mensagens.length === 0 && <div className={styles.inicio}>
+
           <p>O que vamos preparar?</p>
           {sugestoes.map((pergunta) => <button key={pergunta} type="button" className={styles.sugestao} onClick={() => enviar(pergunta)}>
             <strong>{pergunta}</strong>

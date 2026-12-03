@@ -157,6 +157,7 @@ const MODELOS = {
   "136": { banco: "kidmais_v1_modelo_136", ate: "136", sem: ["098"] },
   "143": { banco: "kidmais_v1_modelo_143", ate: "143", sem: ["098"] },
   // Comprovante do sinal (145, LOCAL 01/12/2026): o inventário inteiro até a 145.
+  "148": { banco: "kidmais_v1_modelo_148", ate: "148", sem: ["098"] },
   "145": { banco: "kidmais_v1_modelo_145", ate: "145", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations

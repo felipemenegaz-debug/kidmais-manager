@@ -33,11 +33,14 @@ export const DADOS_QUE_SAEM: Readonly<Record<string, string>> = {
     'agenda:read': 'horários, convidados e situação do contrato (assinado ou pendente) de cada festa, dia a dia, até 62 dias por consulta, de até 1 ano atrás a 2 anos à frente; datas e horários livres; e o total de contratos aguardando assinatura, com até 100 deles detalhados em dias desde a criação e dias até a festa ou desde que ela passou. Sem nomes de clientes nem pacotes',
     'financeiro:read': 'totais de contas a receber em aberto, vencidos por faixa de atraso e a vencer',
     'conhecimento:read': 'trechos da documentação aprovada do iA.Fest',
+    'oportunidades:read': 'nome do contato, vínculo da conversa, responsável, campanha, motivo, prazo e rascunho do cartão',
+    'oportunidades:write': 'junto com a consulta de follow-up, permite salvar o rascunho, adiar e concluir a ação comercial',
     'clientes:read': 'nome do aniversariante (a criança) e do cliente de uma festa procurada pelo nome, com data, horário, convidados, situação do contrato e a contagem de pendências, tarefas e itens de buffet a definir (sem o texto delas); e, junto com o resumo dos recebíveis, o nome de cada família com saldo em aberto, vencido, maior atraso e próximo vencimento. Nome cadastrado com contato, documento ou símbolos sai omitido. Sem CPF, telefone, e-mail, endereço nem data de nascimento',
 };
 
 /** Etapa 0b: o aviso de "sem nomes" só vale enquanto `clientes:read` não está marcado. */
 export function avisoDeNomes(marcados: readonly string[]) {
+    if (marcados.includes('oportunidades:read')) return 'O assistente recebe os nomes e rascunhos das oportunidades da empresa.';
     return marcados.includes('clientes:read')
         ? 'Com esta permissão saem nomes de clientes e de aniversariantes (crianças) nas consultas de festa e de famílias. Junto com o financeiro, o assistente fica sabendo quanto uma família específica deve, há quantos dias está em atraso e quando vence a próxima parcela. Contatos, documentos, endereço e data de nascimento não são enviados.'
         : 'Nomes, contatos, documentos e dados de crianças não são enviados.';
@@ -57,7 +60,7 @@ export function FormularioConsentimento({ pedido, empresa, enviar, ocupado, troc
     const pedidos = ORDEM_ESCOPOS.filter((e) => pedido.escopos.includes(e));
     const variasEmpresas = (pedido.empresas ?? []).length > 1;
     return <section className={workspace.card} aria-labelledby="t-consentimento" style={{ maxWidth: 760 }} data-consentimento>
-        <h2 id="t-consentimento">{pedido.clienteNome} quer consultar o iA.Fest</h2>
+        <h2 id="t-consentimento">{pedido.clienteNome} quer acessar o iA.Fest</h2>
         <p>Aplicativo: <strong data-client-host>{pedido.clientHost}</strong> · retorno para <strong data-redirect-host>{pedido.redirectHost}</strong></p>
         {pedido.usuario && <p>Usuário do iA.Fest: <strong data-usuario>{pedido.usuario.nome}{pedido.usuario.email ? ` · ${pedido.usuario.email}` : ''}</strong></p>}
         <p>Empresa: <strong data-empresa>{empresa.nome}</strong></p>
@@ -71,15 +74,15 @@ export function FormularioConsentimento({ pedido, empresa, enviar, ocupado, troc
         <p className={workspace.muted} data-prazo-pedido>Este pedido fica aberto até {formatarDataHora(pedido.expiraEm)}, enquanto não for respondido: Permitir ou Não permitir o encerra. Trocar de conta ou de empresa não o cancela, e nada é autorizado até você decidir.</p>
         {!pedido.empresaNoPiloto && <p role="alert" data-fora-do-piloto>Esta empresa ainda não participa do piloto de conexões com assistentes. Troque de empresa ou de conta, ou recuse o pedido.</p>}
         <fieldset style={{ border: 0, padding: 0, margin: '16px 0' }}>
-            <legend style={{ fontWeight: 800 }}>Permitir somente leitura de:</legend>
+            <legend style={{ fontWeight: 800 }}>Permissões solicitadas</legend>
             {pedidos.map((e) => <label key={e} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                 <input type="checkbox" checked={marcados.includes(e)} data-escopo={e} style={{ flexShrink: 0, marginTop: 2 }}
                     onChange={(ev) => setMarcados((m) => ev.target.checked ? [...m, e] : m.filter((x) => x !== e))} />
-                <span><strong>{ROTULO_ESCOPO[e] ?? e}</strong><br /><span className={workspace.muted}>Sai do iA.Fest: {DADOS_QUE_SAEM[e] ?? 'dados desta permissão'}.</span></span>
+                <span><strong>{ROTULO_ESCOPO[e] ?? e}</strong><br /><span className={workspace.muted}>{e.endsWith(':write') ? 'O que permite' : 'Sai do iA.Fest'}: {DADOS_QUE_SAEM[e] ?? 'dados desta permissão'}.</span></span>
             </label>)}
         </fieldset>
         <ul className={workspace.muted}>
-            <li>Nada é alterado no iA.Fest: sem envio de mensagens, cobranças, contratos ou cadastros.</li>
+            <li>{marcados.includes('oportunidades:write') ? 'O assistente pode alterar as ações comerciais. Nenhuma mensagem é enviada ao cliente.' : 'Nada é alterado no iA.Fest: sem envio de mensagens, cobranças, contratos ou cadastros.'}</li>
             <li data-aviso-nomes>{avisoDeNomes(marcados)}</li>
             <li>O acesso vale enquanto você não desconectar (renovação automática por até 30 dias sem uso). Desconecte quando quiser em Assistentes conectados.</li>
             <li>O que o assistente já recebeu fica no histórico dele, conforme as regras do fabricante.</li>

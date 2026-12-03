@@ -26,3 +26,7 @@ export type Acao = { id: string; tipo: string; data: string; observacao: string 
 export type Oportunidade = { id: string; tipo: Alvo['tipo']; nome: string; clienteId: string | null; status: string; etapa: string; valor: string | null; dataEvento: string | null; responsavelId: string | null; proxima: Acao | null; sugerirPerda: boolean; href: string;
   /** Wall-e 1a: canal do contato (WHATSAPP, FORMULARIO_SITE…), se o cartão nasceu de uma conversa do Wall-e e qual. */
   canal?: string | null; origemWalle?: boolean; conversaId?: string | null };
+export const paginaFollowupSchema = z.object({ inicio:z.number().int().min(0).default(0), limite:z.number().int().min(1).max(100).default(25) }).strict();
+export const atualizarSchema = z.object({ alvo: alvoSchema, versao: z.string().regex(/^[0-9a-f]{64}$/),
+  operacao: z.enum(['revisar','adiar','concluir']), data: z.iso.date().optional(),
+  rascunho: z.string().trim().max(1000), responsavelId: z.string().uuid() }).strict();

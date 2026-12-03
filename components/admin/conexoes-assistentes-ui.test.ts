@@ -89,9 +89,9 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     const tres = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read'] })]));
     assert.match(tres, /Qual o resumo de contas a receber/);
     assert.match(tres, /Quantas festas tenho hoje/);
-    assert.equal(tres.match(/data-escopo-faltando[^>]*>([^<]*)</)?.[1].match(/Não concedidas: ([^.]*)./)?.[1], 'Consultar festas e famílias pelo nome');
+    assert.equal(tres.match(/data-escopo-faltando[^>]*>([^<]*)</)?.[1].match(/Não concedidas: ([^.]*)./)?.[1], 'Consultar festas e famílias pelo nome; Consultar follow-up comercial; Atualizar follow-up comercial');
     assert.doesNotMatch(tres, /data-nomes-concedidos/);
-    const todos = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read'] })]));
+    const todos = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read', 'oportunidades:read', 'oportunidades:write'] })]));
     assert.doesNotMatch(todos, /data-escopo-faltando/);
     assert.match(todos, /data-nomes-concedidos/);
     assert.match(todos, /Não vê CPF, telefone, e-mail, endereço nem data de nascimento/);
@@ -102,8 +102,8 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     const abertura = fonte.match(/<h1>Assistentes conectados<\/h1>\s*<p[^>]*>([^<]*)<\/p>/)?.[1] ?? '';
     assert.match(abertura, /Só se você marcar a permissão de nomes/);
     assert.match(abertura, /quanto cada família deve \(saldo, atraso e próximo vencimento\)/);
-    assert.match(abertura, /Sem essa permissão, não vê nomes de clientes nem de aniversariantes/);
-    assert.match(abertura, /Em nenhum caso vê CPF, telefone, e-mail, endereço ou data de nascimento/);
+    assert.match(abertura, /consulta de follow-up tem permissão própria e inclui nomes, campanhas e rascunhos/);
+    assert.match(abertura, /permitir a edição do follow-up, o assistente poderá revisar, adiar e concluir ações/);
 });
 
 test('causa comprovada fica separada das sugestões; falha temporária não pede reconexão', () => {

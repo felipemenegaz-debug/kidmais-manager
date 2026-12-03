@@ -127,7 +127,7 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
     metadata:{anteriorId:aberta?.id ?? null,acaoId:nova.id,...cmd.proxima}},tx);
   return { id: nova.id };
 }
-async function concluirAcao(tx: DbExecutor,empresaId: string,usuarioId: string,clienteId: string,alvo: Alvo,id: string) {
+export async function concluirAcao(tx: DbExecutor,empresaId: string,usuarioId: string,clienteId: string,alvo: Alvo,id: string) {
   await tx.query("UPDATE oportunidades_acoes SET encerrada_em=clock_timestamp(),resultado='FEITA' WHERE empresa_id=$1::uuid AND id=$2::uuid",[empresaId,id]);
   await registrarEventoHistorico({clienteId,usuarioId,tipoEvento:'OPORTUNIDADE_ACAO_FEITA',origem:'CRM_INTERNO',entidadeTipo:alvo.tipo,entidadeId:alvo.id,metadata:{acaoId:id}},tx);
 }

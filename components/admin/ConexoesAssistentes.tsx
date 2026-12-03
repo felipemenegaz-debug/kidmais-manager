@@ -160,7 +160,7 @@ export function GuiaConexao({ assistente, estado, passo, irPara, fechar, atualiz
             <h3>Autorize as permissões</h3>
             <p>Inicie a conexão no {guia.nome}. Ele abrirá a tela de autorização do iA.Fest. Confira o usuário e a empresa, marque só o que deseja liberar e clique em Permitir.</p>
             <ul className={estilos.lista}>{ORDEM_ESCOPOS.map((e) => <li key={e}>{ROTULO_ESCOPO[e]}</li>)}</ul>
-            <p className={workspace.muted}>Tudo é somente leitura. Para começar, basta a ajuda e documentação.</p>
+            <p className={workspace.muted}>Para começar, basta a ajuda e documentação. Você escolhe as permissões da conexão.</p>
             <SituacaoAgora situacao={cartao.situacao} />
             {cartao.ativa && bloqueio && <p className={workspace.muted} data-bloqueio-consulta>{bloqueio}</p>}
             {!cartao.ativa && <p className={workspace.muted} data-outro-usuario>Se você autorizou e nada apareceu, a autorização pode ter sido dada com outro usuário ou empresa: ela só aparece para quem autorizou.</p>}
@@ -335,7 +335,7 @@ export default function ConexoesAssistentes() {
     const avisos = avisosDaVista(vista);
     return <main className={admin.page} data-conexoes-ia>
         <h1>Assistentes conectados</h1>
-        <p className={workspace.muted} style={{ maxWidth: 760 }}>Converse com o ChatGPT ou o Claude da sua própria assinatura sobre a documentação do iA.Fest e, se você permitir, a agenda (festas por período, datas livres e contratos pendentes) e o resumo dos recebíveis. Só se você marcar a permissão de nomes, o assistente também consulta uma festa pelo nome do aniversariante ou do cliente e, junto com o financeiro, quanto cada família deve (saldo, atraso e próximo vencimento). Sem essa permissão, não vê nomes de clientes nem de aniversariantes. Em nenhum caso vê CPF, telefone, e-mail, endereço ou data de nascimento. O assistente só consulta: não envia mensagens nem altera cadastros.</p>
+        <p className={workspace.muted} style={{ maxWidth: 760 }}>Converse com o ChatGPT ou o Claude da sua própria assinatura sobre a documentação do iA.Fest e, se você permitir, a agenda (festas por período, datas livres e contratos pendentes) e o resumo dos recebíveis. Só se você marcar a permissão de nomes, o assistente também consulta uma festa pelo nome do aniversariante ou do cliente e, junto com o financeiro, quanto cada família deve (saldo, atraso e próximo vencimento). A consulta de follow-up tem permissão própria e inclui nomes, campanhas e rascunhos comerciais. Se você também permitir a edição do follow-up, o assistente poderá revisar, adiar e concluir ações no funil.</p>
         <p role="alert">{avisos}</p>
         <CorpoConexoes vista={vista} revogar={(id) => void controlador.current?.revogar(id)} atualizar={() => controlador.current?.atualizar()} />
     </main>;

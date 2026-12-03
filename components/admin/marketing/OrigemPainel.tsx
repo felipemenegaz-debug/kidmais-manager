@@ -20,7 +20,7 @@ function rotulo(codigo: string, origens: OpcaoOrigem[]) {
  * Origem manual no CRM (recurso básico): mostra a origem vigente e o histórico, registra a primeira e corrige com
  * motivo (nada é apagado). Cliente: primeira origem; negociação: origem desta negociação.
  */
-export default function OrigemPainel({ alvoTipo, alvoId, titulo }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string }) {
+export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void }) {
   const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/atribuicoes?alvoTipo=${alvoTipo}&alvoId=${encodeURIComponent(alvoId)}`);
   const [editando, setEditando] = useState(false);
   const [origem, setOrigem] = useState('');
@@ -54,7 +54,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo }: { alvoTipo: A
         alvoTipo, alvoId, origemCodigo: origem, canalAtendimento: canal || null, campanhaId: campanhaId || null, detalhe: detalhe || null,
         ...(v ? { corrigeId: v.id, motivo: pedeMotivo ? motivo : 'Origem informada pela equipe (antes sem evidência).' } : {}),
       });
-      setEditando(false); recarregar();
+      setEditando(false); recarregar(); aoSalvar?.();
     } catch (erro) { setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.'); }
     finally { setEnviando(false); }
   }

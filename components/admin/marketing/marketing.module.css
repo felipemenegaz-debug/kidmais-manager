@@ -119,3 +119,6 @@
   .historico .tarefa, .cabecalhoCampanha { grid-template-columns: minmax(0, 1fr); }
   .tarefaAcoes, .acoesCampanha { justify-content: flex-end; }
 }
+
+.acoesFollowup { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; border: 0; min-width: 0; }
+.acoesFollowup label:has(textarea) { flex: 1 1 20rem; }

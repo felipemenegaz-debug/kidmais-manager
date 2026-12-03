@@ -167,7 +167,7 @@ test("sem DDL em request: nenhum CREATE/ALTER/DROP fora da migration", () => {
   }
 });
 
-test("lista fechada: exatamente nove ferramentas (4 do MVP + 3 da etapa 0a + 2 da 0b), todas de leitura (A8)", () => {
+test("catálogo legado: nove leituras, sem concessão implícita de follow-up", () => {
   assert.deepEqual([...FERRAMENTAS_MCP], [
     "kidmais_consultar_agenda", "kidmais_consultar_recebiveis_resumo", "kidmais_buscar_conhecimento", "kidmais_obter_trecho",
     "kidmais_consultar_agenda_periodo", "kidmais_consultar_datas_livres", "kidmais_consultar_contratos_pendentes",

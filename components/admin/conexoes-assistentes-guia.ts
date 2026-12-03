@@ -70,6 +70,8 @@ export const ROTULO_ESCOPO: Readonly<Record<string, string>> = {
     'conhecimento:read': 'Consultar ajuda e documentação',
     'agenda:read': 'Consultar agenda, datas livres e contratos pendentes (sem nomes)',
     'financeiro:read': 'Consultar resumo dos recebíveis',
+    'oportunidades:read': 'Consultar follow-up comercial',
+    'oportunidades:write': 'Atualizar follow-up comercial',
     'clientes:read': 'Consultar festas e famílias pelo nome',
 };
 
@@ -81,7 +83,7 @@ export const AVISO_AGENDA_AMPLIADA = 'A permissão de agenda foi ampliada e vale
 /** Etapa 0b: aparece só quando a pessoa concedeu clientes:read (nunca concedida por padrão). */
 export const AVISO_NOMES_CONCEDIDOS = 'Esta conexão vê nomes: o assistente pode consultar uma festa pelo nome do aniversariante (a criança) ou do cliente e, com a permissão do financeiro, quanto cada família deve, com atraso e próximo vencimento. Não vê CPF, telefone, e-mail, endereço nem data de nascimento. Se não quiser, desconecte e reconecte sem marcar essa permissão.';
 
-export const ORDEM_ESCOPOS: readonly string[] = ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read'];
+export const ORDEM_ESCOPOS: readonly string[] = ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read', 'oportunidades:read', 'oportunidades:write'];
 
 /** Começa só com a ajuda: agenda, financeiro e nomes (clientes:read) exigem marcação da própria pessoa, mesmo que o assistente peça tudo. */
 export const ESCOPOS_INICIAIS: readonly string[] = ['conhecimento:read'];
@@ -104,6 +106,8 @@ export const EXEMPLOS_POR_ESCOPO: Readonly<Record<string, readonly string[]>> = 
     'financeiro:read': [
         'Qual o resumo de contas a receber no iA.Fest: em aberto, vencido e vencendo em 7 dias? Diga a data de referência.',
     ],
+    'oportunidades:read': ['Quais propostas estão aguardando cliente e têm retomada devida?'],
+    'oportunidades:write': ['Adie o retorno desta oportunidade para a data combinada.'],
     'clientes:read': [
         'Como está a festa da Alice no iA.Fest: quantos dias faltam e quantas pendências abertas?',
         'Quais famílias têm parcelas vencidas no iA.Fest e há quantos dias? (precisa também do resumo dos recebíveis)',

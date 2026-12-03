@@ -52,6 +52,7 @@ const RETRATO_COM_GATILHOS = "retrato do catálogo (funções/gatilhos de fecham
 // 114 (gatilhos da 019 com a verificação da trava da configuração); o classificador dos combinados quebrava só lá.
 const ESTADO_POSTGRES = {
   "lib/oportunidades/recusar-pedido.postgres.test.ts": { descartavel: "122" },
+  "lib/oportunidades/followup.postgres.test.ts": { descartavel: "148" },
   "lib/oportunidades/funil.postgres.test.ts": { descartavel: "122" },
     "lib/oportunidades/atribuicao.postgres.test.ts": { descartavel: "122" },
   // Postcheck da 122 reprova os CHECKs de perda ausentes, NOT VALID ou trocados (Astra, 15/11/2026, P2).

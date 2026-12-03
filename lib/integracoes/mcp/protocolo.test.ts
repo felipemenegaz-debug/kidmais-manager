@@ -116,8 +116,8 @@ async function autorizar(a: Ambiente, extra: Record<string, string> = {}, omitir
   return { r, p, location: r.headers.get("location") };
 }
 
-async function conectar(a: Ambiente, opcoes: { usuario?: string; empresa?: string; escopos?: string[] } = {}) {
-  const { location, p } = await autorizar(a);
+async function conectar(a: Ambiente, opcoes: { usuario?: string; empresa?: string; escopos?: string[]; pedidos?: string[] } = {}) {
+  const { location, p } = await autorizar(a, opcoes.pedidos ? {scope:opcoes.pedidos.join(' ')} : {});
   assert.ok(location?.includes("/admin/conexoes-ia/autorizar?pedido="), String(location));
   const pedido = new URL(location!).searchParams.get("pedido")!;
   const usuario = opcoes.usuario ?? UA;
@@ -1026,4 +1026,28 @@ test("experiência: leitura normal das falhas informa disponibilidade", async ()
   } finally {
     await descer(a);
   }
+});
+
+test('follow-up exige escopos próprios e usa usuário e empresa da concessão', async()=>{
+  const escritas:boolean[]=[];
+  const a=await subir({agendaExtra:{followup:async(_tx,tenant,escrita)=>{
+    assert.equal(tenant.usuarioId,UA);assert.equal(tenant.empresaComprovada,A);
+    escritas.push(escrita);return {registrada:true};
+  }}});
+  try {
+    for (const escopos of [['oportunidades:read'],['oportunidades:read','oportunidades:write']]) {
+      const token=await conectar(a,{escopos,pedidos:escopos});
+      const cliente=await clienteMcp(a,token.acesso);
+      try {
+        const nomes=(await cliente.listTools()).tools.map(t=>t.name);
+        assert.ok(nomes.includes('iafest_listar_followup'));
+        assert.equal(nomes.includes('iafest_atualizar_followup'),escopos.length===2);
+        assert.ok(!(await cliente.callTool({name:'iafest_listar_followup',arguments:{}})).isError);
+        if (escopos.length===2) assert.ok(!(await cliente.callTool({name:'iafest_atualizar_followup',arguments:{
+          operacao:'concluir',alvo:{tipo:'CONTATO',id:UA},versao:'a'.repeat(64),rascunho:'Teste',responsavelId:UA
+        }})).isError);
+      } finally {await cliente.close();}
+    }
+    assert.deepEqual(escritas,[false,false,true]);
+  } finally {await descer(a);}
 });
