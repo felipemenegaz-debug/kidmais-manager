@@ -1408,6 +1408,99 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
           agora + ": conversão");
         assert.deepEqual([p.periodo.de, p.periodo.ate], [DEZ[0], DEZ[1]], "o painel devolve o período pedido");
       }
+
+      // Focal r3 (P2): sem filtro.agora, o painel captura UM instante na entrada. O relógio controlado marca 23:59:59 de
+      // 09/12 em São Paulo e vira para 00:00:01 de 10/12 na primeira consulta ao banco: a resposta inteira fica em 09/12
+      // (a assinatura do Kai, em 10/12, não entra em "contatos com contrato", como não entra em contratos).
+      const DataReal = Date;
+      let instante = DataReal.parse("2026-12-10T02:59:59Z");
+      class Relogio extends DataReal {
+        constructor(...a: unknown[]) {
+          super(a.length === 0 ? instante : 0);
+          if (a.length) return Reflect.construct(DataReal, a, new.target) as Relogio;
+        }
+        static now() { return instante; }
+      }
+      const txVirada = { query: (sql: string, v?: unknown[]) => { instante = DataReal.parse("2026-12-10T03:00:01Z"); return tx.query(sql, v as never); } } as unknown as typeof tx;
+      globalThis.Date = Relogio as DateConstructor;
+      let virada: Awaited<ReturnType<typeof painelMarketing>>;
+      try {
+        virada = await painelMarketing(txVirada, J, { de: DEZ[0], ate: DEZ[1], unidadeId: null });
+      } finally {
+        globalThis.Date = DataReal;
+      }
+      assert.equal(instante, DataReal.parse("2026-12-10T03:00:01Z"), "o relógio virou durante a leitura");
+      assert.deepEqual([virada.total.contratos, virada.total.cancelamentos, virada.total.contatos, virada.total.contatosComContrato], [1, 0, 1, 0],
+        "virada da meia-noite: um só dia de referência (09/12)");
+
+      // ---- (f) Focal r3 (P1): base SEM a 132 — a cadeia (motivo c) é verificada em marketing_atribuicoes mesmo sem a
+      // tabela dos cartões; 100 elos (origem comprovada no limite) fica visível, 101 elos fica oculta para todos ----
+      const K = await empresa(c, "Buffet Kilo sintético");
+      const gestorK = await usuario("Gestão Kilo");
+      await vincular(c, K, gestorK, "REPRESENTANTE_AUTORIZADO", "Gestão Kilo");
+      await travarConfiguracaoAgenda(tx, K, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bK = await comercial(c, K);
+      const C100 = await campanha(K, gestorK, "c100-k", "Campanha Cem Elos Kilo", "GOOGLE");
+      const C101 = await campanha(K, gestorK, "c101-k", "Campanha Cento e Um Elos Kilo", "GOOGLE");
+      const cadeia = async (alvoTipo: string, alvoId: string, elos: number, campanhaId: string) => {
+        const ids = Array.from({ length: elos }, () => randomUUID());
+        await replica(async () => {
+          for (let i = 0; i < elos; i++) {
+            const vigente = i === elos - 1;
+            await c.query(`INSERT INTO marketing_atribuicoes (id, empresa_id, alvo_tipo, alvo_id, origem_codigo, canal_atendimento, campanha_id, metodo, substitui_id, motivo,
+                vigente, substituida_em, registrado_em)
+              VALUES ($1::uuid, $2::uuid, $3, $4::uuid, 'GOOGLE', 'WHATSAPP', $5::uuid, 'INFORMADO', $6::uuid, $7, $8, $9::timestamptz, $10::timestamptz)`,
+              [ids[i], K, alvoTipo, alvoId, campanhaId, i ? ids[i - 1] : null, i ? "Correção " + i : null, vigente, vigente ? null : dia("2026-11-07"), dia("2026-11-06")]);
+          }
+        });
+        return ids[elos - 1];
+      };
+      const cli100 = await cliente(c, K, "Cem Elos", "11955550012");
+      const cli101 = await cliente(c, K, "Cento e Um Elos", "11955550013");
+      const vig100 = await cadeia("CLIENTE", cli100, LIMITE_CADEIA_ATRIBUICAO, C100);
+      const vig101 = await cadeia("CLIENTE", cli101, LIMITE_CADEIA_ATRIBUICAO + 1, C101);
+      const f100 = await negociacao(K, bK, cli100, "2026-11-10");
+      await contrato(f100, 3100, "2026-11-12");
+      const f101 = await negociacao(K, bK, cli101, "2026-11-10");
+      await contrato(f101, 3200, "2026-11-12");
+      const k100 = await contato(K, "Cem Elos", "11955550012", "2026-11-09", { clienteId: cli100 });
+      const k101 = await contato(K, "Cento e Um Elos", "11955550013", "2026-11-09", { clienteId: cli101 });
+      const kc100 = await cadeia("CONTATO", k100, LIMITE_CADEIA_ATRIBUICAO, C100);
+      const kc101 = await cadeia("CONTATO", k101, LIMITE_CADEIA_ATRIBUICAO + 1, C101);
+      await fixarRelogio();
+      const { listarContatos } = carregarComBanco("lib/marketing/contatos.ts", c, () => null) as typeof import("./contatos.ts");
+      const { tabelaAnonimizacaoExiste } = await import("./atribuicao.ts");
+      await c.query("SAVEPOINT sem_132");
+      try {
+        await c.query("ALTER TABLE whatsapp_atendimento_oportunidades RENAME TO wao_fora_do_teste_sem_132");
+        assert.equal(await tabelaAnonimizacaoExiste(tx), false, "base sem a 132");
+        const clsK = await classificarAtribuicoes(tx, K, [vig100, vig101, kc100, kc101]);
+        assert.deepEqual([vig100, vig101, kc100, kc101].map((x) => clsK.inacessiveis.has(x)), [false, true, false, true], "sem a 132: 101 elos inacessível, 100 visível");
+        for (const revisarPrivacidade of [false, true]) {
+          const rot = "sem a 132, revisar=" + revisarPrivacidade + ": ";
+          const v100 = await lerAtribuicoesVisiveis(tx, K, "CLIENTE", cli100, { revisarPrivacidade });
+          const v101 = await lerAtribuicoesVisiveis(tx, K, "CLIENTE", cli101, { revisarPrivacidade });
+          assert.equal(v100.vigente?.campanhaId, C100, rot + "100 elos: histórico com a campanha");
+          assert.deepEqual([v101.vigente?.origemCodigo, v101.vigente?.campanhaId ?? null, v101.vigente?.motivo ?? null, JSON.stringify(v101.vigente?.utm ?? {})],
+            ["GOOGLE", null, null, "{}"], rot + "101 elos: histórico sem campanha nem textos");
+          const lista = await listarContatos(tx, K, { revisarPrivacidade });
+          assert.equal(lista.find((l) => l.id === k100)?.campanhaId, C100, rot + "lista: 100 elos com a campanha");
+          assert.deepEqual([lista.find((l) => l.id === k101)?.campanhaId ?? null, lista.find((l) => l.id === k101)?.campanhaNome ?? null], [null, null],
+            rot + "lista: 101 elos sem a campanha");
+          const d101 = await detalheContato(tx, K, k101, { revisarPrivacidade });
+          const vigD101 = d101.atribuicoes.find((a) => a.id === kc101);
+          assert.deepEqual([vigD101?.campanhaId ?? null, vigD101?.motivo ?? null], [null, null], rot + "detalhe: a vigente de 101 elos sem campanha nem motivo");
+          assert.equal(d101.origemCliente?.campanhaId ?? null, null, rot + "detalhe: origem do cliente de 101 elos sem a campanha");
+          const d100 = await detalheContato(tx, K, k100, { revisarPrivacidade });
+          assert.equal(d100.origemCliente?.campanhaId, C100, rot + "detalhe: origem do cliente de 100 elos com a campanha");
+        }
+        const pK = await painelMarketing(tx, K, { de: NOV[0], ate: NOV[1], unidadeId: null, agora: em(REF) });
+        assert.equal(pK.linhas.find((l) => l.chave === "c:" + C101)?.contratos ?? 0, 0, "painel sem a 132: a campanha de 101 elos não recebe o contrato");
+        assert.equal(pK.linhas.find((l) => l.chave === "c:" + C100)?.contratos, 1, "painel sem a 132: a campanha de 100 elos recebe o contrato");
+        assert.equal(pK.total.contratos, 2, "painel sem a 132: os dois contratos contam");
+      } finally {
+        await c.query("ROLLBACK TO SAVEPOINT sem_132");
+      }
     });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);

@@ -117,7 +117,9 @@ type Agregado = { campanha_id: string | null; origem_codigo: string | null; n: s
 export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro: FiltroPeriodo): Promise<PainelMarketing> {
   // Rodada 6 (P2): todo fato (cliques, contatos, negociações, assinaturas, cancelamentos, recebimentos) vai até o fim
   // EFETIVO (fimEfetivoDosFatos, o mesmo da conversão por campanha); o período devolvido continua o pedido.
-  const p = [empresaId, filtro.de, fimEfetivoDosFatos(filtro.ate, filtro.agora), filtro.unidadeId];
+  // Focal r3 (P2): UM instante por leitura, capturado na entrada; o fim efetivo e o limite das assinaturas usam o mesmo.
+  const agora = filtro.agora ?? new Date();
+  const p = [empresaId, filtro.de, fimEfetivoDosFatos(filtro.ate, agora), filtro.unidadeId];
   // Rodada 5 (P2): a MESMA seleção de cartões visíveis (ambiente do deploy, $5) e a MESMA ocultação de campanha da
   // conversão por campanha, por código compartilhado (atribuicao.ts): cartão de outro ambiente não conta nem fornece
   // origem (a negociação dele entra como sem cartão, como na conversão); cartão anonimizado e atribuição com origem em
@@ -141,7 +143,7 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
 
   // Foco r2 (P2): "contatos com contrato" conta a assinatura já ocorrida até o fim do dia da LEITURA (São Paulo, o mesmo
   // relógio de fimEfetivoDosFatos), inclusive depois do período pedido; assinatura futura não conta.
-  const hoje = hojeSaoPaulo(filtro.agora ?? new Date());
+  const hoje = hojeSaoPaulo(agora);
   const ph = `$${pa.length + 1}`;
   const contatos = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n,

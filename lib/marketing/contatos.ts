@@ -173,9 +173,9 @@ export type ContatoLista = {
 const CORTE_AMBIENTE_WALLE = ' AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id = k.id AND wo.ambiente IS DISTINCT FROM $9::text)';
 const ANONIMIZADO_WALLE = 'EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = k.id AND wa.anonimizado_em IS NOT NULL)';
 /** Regra única pela ORIGEM (atribuicao.ts, sqlAtribuicaoOculta) sobre a atribuição vigente do cartão. */
-const ocultaPelaOrigem = (ambiente: string | null) => `(a.id IS NOT NULL AND ${sqlAtribuicaoOculta('a.id', ambiente)})`;
+const ocultaPelaOrigem = (ambiente: string | null, com132 = true) => `(a.id IS NOT NULL AND ${sqlAtribuicaoOculta('a.id', ambiente, 'TODOS', com132)})`;
 /** Foco r2 (P1): só os motivos (b) outro ambiente e (c) procedência não comprovada, que a revisão de privacidade não abre. */
-const inacessivelPelaOrigem = (ambiente: string | null) => `(a.id IS NOT NULL AND ${sqlAtribuicaoInacessivel('a.id', ambiente)})`;
+const inacessivelPelaOrigem = (ambiente: string | null, com132 = true) => `(a.id IS NOT NULL AND ${sqlAtribuicaoInacessivel('a.id', ambiente, com132)})`;
 const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false', inacessivel = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
             k.cliente_id::text, c.nome_completo AS cliente_nome, k.vinculo_cliente, k.fechamento_id::text, a.origem_codigo, a.metodo,
             a.campanha_id::text, cp.nome AS campanha_nome, k.estabelecimento_id::text, ${anonimizado} AS anonimizado,
@@ -209,7 +209,9 @@ export async function listarContatos(
     fechamento_id: string | null; origem_codigo: string | null; metodo: string | null; campanha_id: string | null; campanha_nome: string | null;
     estabelecimento_id: string | null; anonimizado: boolean; atribuicao_oculta: boolean; atribuicao_inacessivel: boolean;
   }>(
-    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente)) : sqlListaContatos(''),
+    // Focal r3 (P1): sem a 132, a cadeia sem origem comprovada (c) continua cortada; só os cartões (a, b) não existem.
+    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente))
+      : sqlListaContatos('', 'false', ocultaPelaOrigem(ambiente, false), inacessivelPelaOrigem(ambiente, false)),
     [empresaId, filtros.de ?? null, filtros.ate ?? null, filtros.status ?? null, filtros.unidadeId ?? null, filtros.campanhaId ?? null,
       Math.min(Math.max(filtros.limite ?? 200, 1), 500), filtros.id ?? null, ...(com132 ? [ambiente] : [])],
   );

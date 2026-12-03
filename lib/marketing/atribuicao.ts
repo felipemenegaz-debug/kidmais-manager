@@ -85,8 +85,8 @@ function literalAmbiente(ambiente: string | null) {
 export type MotivosOcultacao = "TODOS" | "INACESSIVEL";
 
 /** Motivos (b) e (c): a atribuição não é devolvida com campanha nem textos a NINGUÉM, nem na revisão de privacidade. */
-export const sqlAtribuicaoInacessivel = (id: string, ambiente: string | null = ambienteDoDeploy()) =>
-  sqlAtribuicaoOculta(id, ambiente, "INACESSIVEL");
+export const sqlAtribuicaoInacessivel = (id: string, ambiente: string | null = ambienteDoDeploy(), com132 = true) =>
+  sqlAtribuicaoOculta(id, ambiente, "INACESSIVEL", com132);
 
 /**
  * Regra ÚNICA de visibilidade de uma atribuição pela ORIGEM: decide, pelo id da atribuição, se ela está ligada a cartão do
@@ -104,14 +104,24 @@ export const sqlAtribuicaoInacessivel = (id: string, ambiente: string | null = a
  * origem, canal, método e datas, e a oportunidade continua contando. Leitores: histórico/trilha
  * (`lerAtribuicoesVisiveis`), conversão por campanha (atribuição efetiva e correções), painel legado (metricas.ts),
  * lista e detalhe de contatos (contatos.ts) e fila comercial/MCP do follow-up (fila-comercial.ts).
- * `id`: expressão SQL do id da atribuição (pode ser nula: ⇒ false). `ambiente`: o do deploy. Só usar com a tabela 132.
+ * `id`: expressão SQL do id da atribuição (pode ser nula: ⇒ false). `ambiente`: o do deploy. `com132`: a tabela dos
+ * cartões existe nesta base; sem ela (false) só a cadeia é verificada (motivo c), sem citar a tabela.
  */
-export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambienteDoDeploy(), motivos: MotivosOcultacao = "TODOS") {
+export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambienteDoDeploy(), motivos: MotivosOcultacao = "TODOS", com132 = true) {
   // Foco r2 (P1): os três motivos são distintos. (a) cartão do ambiente ATUAL anonimizado — o único que a revisão de
   // privacidade (Gestão) pode abrir; (b) cartão de OUTRO ambiente e (c) procedência não comprovada — nunca devolvidos.
   const cartaoNaoVisivel = motivos === "TODOS"
     ? `(wan.anonimizado_em IS NOT NULL OR wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)})`
     : `wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)}`;
+  // Focal r3 (P1): a cadeia (motivo c, limite e falha fechada) é verificada em marketing_atribuicoes mesmo sem a 132;
+  // só a consulta aos cartões (motivos a e b) depende da existência da tabela.
+  const cartoes = !com132 ? "" : `
+      OR EXISTS (SELECT 1 FROM cadeia_an ca JOIN whatsapp_atendimento_oportunidades wan
+             ON ${cartaoNaoVisivel} AND (
+          wan.contato_id = ca.contato_id
+          OR (ca.alvo_tipo = 'CONTATO' AND wan.contato_id = ca.alvo_id)
+          OR (ca.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
+                WHERE kan.empresa_id = ca.empresa_id AND kan.fechamento_id = ca.alvo_id))))`;
   return `EXISTS (WITH RECURSIVE cadeia_an AS (
       SELECT c0.id, c0.empresa_id, c0.contato_id, c0.alvo_tipo, c0.alvo_id, c0.substitui_id, 1 AS passo, ARRAY[c0.id] AS caminho
         FROM marketing_atribuicoes c0 WHERE c0.id = ${id}
@@ -121,13 +131,7 @@ export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambien
        WHERE ca.passo < ${LIMITE_CADEIA_ATRIBUICAO} AND cs.id <> ALL (ca.caminho))
     SELECT 1 WHERE EXISTS (SELECT 1 FROM cadeia_an) AND (
       -- Origem não provada (nenhum elo sem anterior): falha fechada.
-      NOT EXISTS (SELECT 1 FROM cadeia_an co WHERE co.substitui_id IS NULL)
-      OR EXISTS (SELECT 1 FROM cadeia_an ca JOIN whatsapp_atendimento_oportunidades wan
-             ON ${cartaoNaoVisivel} AND (
-          wan.contato_id = ca.contato_id
-          OR (ca.alvo_tipo = 'CONTATO' AND wan.contato_id = ca.alvo_id)
-          OR (ca.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
-                WHERE kan.empresa_id = ca.empresa_id AND kan.fechamento_id = ca.alvo_id))))))`;
+      NOT EXISTS (SELECT 1 FROM cadeia_an co WHERE co.substitui_id IS NULL)${cartoes}))`;
 }
 
 /**
@@ -157,13 +161,15 @@ export async function atribuicoesOcultas(tx: DbExecutor, empresaId: string, ids:
 
 /**
  * Foco r2 (P1): `ocultas` = qualquer motivo; `inacessiveis` = só (b) outro ambiente e (c) procedência não comprovada,
- * que a revisão de privacidade NÃO abre. Sem a 132: nenhum cartão, nada a ocultar.
+ * que a revisão de privacidade NÃO abre. Focal r3 (P1): sem a 132 não há cartão (nem a nem b), mas a cadeia (c) é
+ * verificada do mesmo jeito.
  */
 export async function classificarAtribuicoes(tx: DbExecutor, empresaId: string, ids: readonly string[], ambiente: string | null = ambienteDoDeploy()) {
   const vazio = { ocultas: new Set<string>(), inacessiveis: new Set<string>() };
-  if (!ids.length || !(await tabelaAnonimizacaoExiste(tx))) return vazio;
+  if (!ids.length) return vazio;
+  const com132 = await tabelaAnonimizacaoExiste(tx);
   const r = await tx.query<{ id: string; oculta: boolean; inacessivel: boolean }>(
-    `SELECT a.id::text, ${sqlAtribuicaoOculta("a.id", ambiente)} AS oculta, ${sqlAtribuicaoInacessivel("a.id", ambiente)} AS inacessivel
+    `SELECT a.id::text, ${sqlAtribuicaoOculta("a.id", ambiente, "TODOS", com132)} AS oculta, ${sqlAtribuicaoInacessivel("a.id", ambiente, com132)} AS inacessivel
        FROM marketing_atribuicoes a WHERE a.empresa_id = $1::uuid AND a.id = ANY($2::uuid[])`,
     [empresaId, [...ids]]);
   for (const x of r.rows) {
@@ -308,11 +314,17 @@ export const sqlAtribuicaoOportunidadeVisivelCom132 = (ambiente: string | null =
            (coalesce(${sqlCartaoAnonimizado("k.id")}, false) OR (y.atribuicao_id IS NOT NULL AND ${sqlAtribuicaoOculta("y.atribuicao_id", ambiente)})) AS oculta
       FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y) v`;
 
-/** Base sem a 132 (sem cartões do Wall-e): as mesmas colunas da versão visível, sem nada oculto e sem citar a tabela. */
-export const SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132 = `SELECT y.atribuicao_id, y.campanha_id, y.origem_codigo, y.canal_atendimento, y.fonte, false AS oculta
-      FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y`;
+/**
+ * Base sem a 132 (sem cartões do Wall-e): as mesmas colunas da versão visível, sem citar a tabela. Focal r3 (P1): a
+ * cadeia sem origem comprovada (motivo c) oculta a campanha também aqui; cartão anonimizado ou de outro ambiente não existe.
+ */
+export const SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132 = `SELECT v.atribuicao_id, CASE WHEN v.oculta THEN NULL ELSE v.campanha_id END AS campanha_id,
+       v.origem_codigo, v.canal_atendimento, v.fonte, v.oculta FROM (
+    SELECT y.atribuicao_id, y.campanha_id, y.origem_codigo, y.canal_atendimento, y.fonte,
+           (y.atribuicao_id IS NOT NULL AND ${sqlAtribuicaoOculta("y.atribuicao_id", null, "TODOS", false)}) AS oculta
+      FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y) v`;
 
-/** A atribuição visível que serve a ESTA base: com a 132, a regra de visibilidade; sem ela, a efetiva (nada a ocultar). */
+/** A atribuição visível que serve a ESTA base: com a 132, a regra inteira; sem ela, só o corte da cadeia (motivo c). */
 export const sqlAtribuicaoOportunidadeVisivel = (com132: boolean, ambiente: string | null = ambienteDoDeploy()) =>
   (com132 ? sqlAtribuicaoOportunidadeVisivelCom132(ambiente) : SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132);
 

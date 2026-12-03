@@ -120,7 +120,7 @@ test('r4: reuso do site/manual recortado; Origens corta por ambiente; travas do 
   const fonte = readFileSync('lib/marketing/contatos.ts', 'utf8');
   assert.equal(fonte.includes('cartaoWalleAberto'), false, 'sem reuso do cartão do Wall-e pelo site ou registro manual');
   // Rodada 5 da conversão por campanha: a lista recebe também a regra única pela origem (ocultaPelaOrigem, com o ambiente).
-  assert.ok(fonte.includes("com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente)) : sqlListaContatos('')"), 'lista por ambiente');
+  assert.ok(fonte.includes("com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente))"), 'lista por ambiente');
   const op = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const anon = op.slice(op.indexOf('export async function anonimizarOportunidadesDaConversa('));
   const trava = anon.indexOf('ORDER BY id FOR UPDATE');
