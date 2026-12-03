@@ -119,3 +119,16 @@
   .historico .tarefa, .cabecalhoCampanha { grid-template-columns: minmax(0, 1fr); }
   .tarefaAcoes, .acoesCampanha { justify-content: flex-end; }
 }
+
+/* Funil das páginas públicas: barras violeta → verde-água (site) e lilás (sistema). Lista sem fundo branco. */
+.funilPublico { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
+.funilPublico li { display: grid; grid-template-columns: minmax(160px, 220px) 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.03); border: 1px solid var(--km-border); }
+.funilRotulo { color: var(--km-text); font-weight: 600; font-size: 14px; }
+.funilBarras { display: grid; gap: 4px; min-width: 0; }
+.funilTrilho { display: block; height: 8px; }
+.funilBarraSite, .funilBarraBanco { display: block; height: 8px; border-radius: 999px; min-width: 2px; } /* só é desenhada para valor positivo */
+.funilBarraSite { background: linear-gradient(90deg, var(--km-violet), var(--km-teal)); }
+.funilBarraBanco { background: var(--km-lilac); opacity: .7; }
+.funilNumeros { display: flex; gap: 14px; color: var(--km-text-2); font-size: 13px; white-space: nowrap; }
+.funilNumeros strong { color: var(--km-text); font-size: 15px; margin-left: 4px; }
+@media (max-width: 800px) { .funilPublico li { grid-template-columns: 1fr; gap: 6px; } }

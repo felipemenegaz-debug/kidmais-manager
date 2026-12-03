@@ -23,14 +23,28 @@ export async function rotaMarketing<T>(
   opcoes: { capacidade: CapacidadeMarketing | null; plano?: boolean },
   work: (ctx: ContextoMarketing) => Promise<T>,
 ) {
+  return rotaMarketingDepois(request, guarda, opcoes, work, async (data) => data);
+}
+
+/**
+ * Mesmo molde em duas fases: `work` roda na transação de tenant (guarda, plano, capacidade, SQL); `depois` roda só
+ * depois do COMMIT, já sem conexão presa, e recebe apenas o que a fase 1 devolveu (rede externa vai aqui).
+ */
+export async function rotaMarketingDepois<T, R>(
+  request: NextRequest,
+  guarda: Guarda,
+  opcoes: { capacidade: CapacidadeMarketing | null; plano?: boolean },
+  work: (ctx: ContextoMarketing) => Promise<T>,
+  depois: (resultado: T) => Promise<R>,
+) {
   try {
     const sessao = await guarda(request);
-    const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
+    const fase1 = await withTenantTransaction(sessao, null, async (tx, tenant) => {
       if (opcoes.plano !== false) await exigirRecursoPlano(tx, tenant.empresaComprovada, "MARKETING");
       const capacidades = opcoes.capacidade ? await exigirCapacidadeMarketing(tx, tenant, opcoes.capacidade) : await capacidadesDoTenant(tx, tenant).catch(() => []);
       return work({ tx, tenant, sessao, capacidades });
     });
-    return jsonNoStore({ ok: true, data });
+    return jsonNoStore({ ok: true, data: await depois(fase1) });
   } catch (error) {
     return apiErrorResponse(error);
   }
