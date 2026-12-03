@@ -100,7 +100,7 @@ const ORDEM = Object.freeze([
   pelRegistro('143', `agenda H-2: minutos "depois" do ajuste do início (coluna nova nula e dois CHECKs; trava configuracao_agenda até o COMMIT: fora do horário de uso); SEQUÊNCIA: 1) código H-2a LIVE em todas as réplicas (web e worker), nenhuma H-1 viva; 2) a 143; 3) só então a H-2b; PISO DE VOLTA depois da 143 = H-2a, nunca a H-1 (a H-1 lê só o "antes": com 0/60 gravado tiraria o +30 e o +60 da disponibilidade); exige a 005 e, no registro, a 136; aplicar só por ${REGISTRO} --ambiente production --aplicar-143-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('144', `áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 143; aplicar só por ${REGISTRO} --ambiente production --aplicar-144-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('145', `comprovante do sinal enviado pela família (duas tabelas novas com gatilhos de guarda; o código funciona sem elas e a função fica desligada sem PRE_RESERVA_COMPROVANTE=on); exige a 130 e a 131 e, no registro, a 136; aplicar só por ${REGISTRO} --ambiente production --aplicar-145-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
-  semAplicador('147', 'Conversions API da Meta por empresa (duas tabelas novas e UNIQUE (empresa_id, id) em fechamentos; o código funciona sem elas e a função fica desligada sem META_CAPI_EMBUTIDO=on); NÃO aplicada em ambiente nenhum: sem aplicador de production até ser validada em PostgreSQL e autorizada por Felipe (o genérico e o registro recusam)'),
+  semAplicador('147', 'Conversions API da Meta por empresa (três tabelas novas: configurações, cursores e eventos; UNIQUE (empresa_id, id) em fechamentos; o código funciona sem elas e a função fica desligada sem META_CAPI_EMBUTIDO=on); NÃO aplicada em ambiente nenhum: sem aplicador de production até ser validada em PostgreSQL e autorizada por Felipe (o genérico e o registro recusam)'),
   pelRegistro('150', `bloqueio só da unidade principal no regime (D1: cria o helper kidmais150_principal_ou_fora e troca o predicado kidmais062_bloqueio_aplica e kidmais062_unidade_ativa(); fora do regime e com o regime vazio nada muda); exige, no registro, a 140; aplicar só por ${REGISTRO} --ambiente production --aplicar-150-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
 ].map(congelar));
 
@@ -108,6 +108,8 @@ const ORDEM = Object.freeze([
 const PASSOS = Object.freeze(ORDEM.filter(p => p.situacao === 'APLICAR'));
 /** Migrations do inventário sem aplicador de production: a cadeia termina PARADA enquanto houver alguma. */
 const PENDENTES_SEM_APLICADOR = Object.freeze(ORDEM.filter(p => p.situacao === 'SEM_APLICADOR').map(p => p.id));
+/** As que vão pelo registro no banco (129 bootstrap e as 130+ marcadas PELO_REGISTRO); uma SEM_APLICADOR nunca está aqui. */
+const IDS_PELO_REGISTRO = Object.freeze(ORDEM.filter(p => p.situacao === 'PELO_REGISTRO').map(p => p.id));
 const arquivoDe = p => (p.aplicador === 'generico' ? p.arquivo : p.aplicador);
 /** Linha de comando de um passo numa fase (o registro do backup entra só no APLICAR). */
 function comando(p, fase) {
@@ -160,7 +162,7 @@ function roteiro() {
     '- Cada passo tem três fases, nesta ordem: **CONFERIR** (só leitura) → **APLICAR** (uma vez; marcador exclusivo no disco persistente) → **CONFERIR** de novo.',
     '- **Qualquer código de saída diferente de 0 para a cadeia.** Não repetir o passo, não seguir para o próximo: copiar a saída e o marcador e decidir com Felipe. `proximoPasso()` deste script devolve PARAR nesses casos.',
     '- A 098 é histórica e **nunca** entra (a 102 e a 108 recusam se ela existir). A 099 e a 105 já estão em production.',
-    `- A 129 e a 130+ ficam **fora desta cadeia** (PELO_REGISTRO): bootstrap da 129 e cada 130+ só por \`${REGISTRO}\`, com o registro de tentativas no banco no lugar do marcador em disco; o genérico recusa aplicá-las (ID_PELO_REGISTRO).`,
+    `- As PELO_REGISTRO (${IDS_PELO_REGISTRO.join(', ')}) ficam **fora desta cadeia**: bootstrap da 129 e cada uma das outras só por \`${REGISTRO}\`, com o registro de tentativas no banco no lugar do marcador em disco; o genérico recusa aplicá-las (ID_PELO_REGISTRO).`,
     `- **SEM_APLICADOR** (${PENDENTES_SEM_APLICADOR.join(', ') || 'nenhuma'}): está no inventário, mas não tem aplicador de production nem autorização. Enquanto houver uma, a cadeia **não termina CONCLUIDA**: depois do último passo \`proximoPasso()\` devolve PARAR MIGRATION_SEM_APLICADOR com a lista, e a promoção fica incompleta até Felipe decidir.`,
     '- O aplicador da 092–094 de production tem dois escopos: 092-093 e 094. O 094 exige antes o deploy do código novo.',
     `- Os adaptadores de ${PENDENTES_DO_OUTRO_LOTE.map(a => '`' + a + '`').join(', ')} são do outro lote desta promoção: os comandos deles abaixo usam as flags do núcleo e precisam ser conferidos contra o adaptador entregue.`, '',
@@ -201,4 +203,4 @@ if (require.main === module) {
   if (process.argv[2] === '--roteiro') process.stdout.write(roteiro());
   else console.log(JSON.stringify({ordem: ORDEM, pontoSemVoltaPorDeploy: PONTO_SEM_VOLTA_POR_DEPLOY, pendentesDoOutroLote: PENDENTES_DO_OUTRO_LOTE}, null, 2));
 }
-module.exports = {ORDEM, PASSOS, PENDENTES_SEM_APLICADOR, FASES, GENERICO, REGISTRO, PENDENTES_DO_OUTRO_LOTE, PONTO_SEM_VOLTA_POR_DEPLOY, SIGNIFICADO, comando, volta, proximoPasso, roteiro};
+module.exports = {IDS_PELO_REGISTRO, ORDEM, PASSOS, PENDENTES_SEM_APLICADOR, FASES, GENERICO, REGISTRO, PENDENTES_DO_OUTRO_LOTE, PONTO_SEM_VOLTA_POR_DEPLOY, SIGNIFICADO, comando, volta, proximoPasso, roteiro};

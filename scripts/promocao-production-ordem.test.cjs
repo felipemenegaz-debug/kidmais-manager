@@ -178,6 +178,12 @@ test('SEM_APLICADOR (147): bloqueio visível — nunca CONCLUIDA, lembrado em ca
   const r = o.roteiro();
   assert.ok(r.includes('**SEM_APLICADOR** (147)')); assert.ok(r.includes('**não termina CONCLUIDA**'));
   assert.ok(r.includes('| 147 | SEM_APLICADOR | Conversions API da Meta'));
+  assert.match(p147.escopo, /três tabelas novas: configurações, cursores e eventos/);
+  // A regra do registro lista só as PELO_REGISTRO, sem a 147 (antes dizia "cada 130+", o que a incluía).
+  assert.ok(!o.IDS_PELO_REGISTRO.includes('147') && o.IDS_PELO_REGISTRO.includes('145') && o.IDS_PELO_REGISTRO.includes('150'));
+  const regraRegistro = r.split('\n').find(l => l.startsWith('- As PELO_REGISTRO ('));
+  assert.ok(regraRegistro, 'regra do registro no roteiro');
+  assert.ok(regraRegistro.includes(`(${o.IDS_PELO_REGISTRO.join(', ')})`) && !/\b147\b/.test(regraRegistro) && !regraRegistro.includes('130+'));
   // Nenhum aplicador de production conhece a 147: nem o genérico nem o registro.
   const gen = require('./migration-generico-production.cjs'), reg = require('./registro-migrations-banco.cjs');
   assert.ok(!gen.IDS.includes('147') && !gen.SO_PELO_REGISTRO.includes('147'));
