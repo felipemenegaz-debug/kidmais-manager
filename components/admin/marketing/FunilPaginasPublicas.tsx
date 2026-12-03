@@ -21,10 +21,10 @@ export default function FunilPaginasPublicas({ de, ate, comUnidade, noPainelVisi
   // A rota do funil agrupa falhas de leitura no mesmo aviso. Limita as tentativas extras ao painel de visitas.
   const leituraFalhou = dados?.ligado && dados.site.aviso === 'Os números do site não puderam ser lidos agora.';
   useReconsultaVisitas(noPainelVisitas && leituraFalhou && !carregando && !falha ? dados : null, recarregar, 2);
-  if (noPainelVisitas && falha && !carregando) return <section className={styles.cartao} aria-labelledby="t-funil-publico" data-testid="funil-paginas-publicas">
+  if (noPainelVisitas && !carregando && (falha || dados?.ligado === false)) return <section className={styles.cartao} aria-labelledby="t-funil-publico" data-testid="funil-paginas-publicas">
     <h2 id="t-funil-publico">Funil das páginas públicas</h2>
     <p>—</p>
-    <p className={styles.aviso}>O funil das páginas públicas está indisponível no momento.</p>
+    <p className={styles.aviso}>{falha ? 'O funil das páginas públicas está indisponível no momento.' : 'A medição do funil das páginas públicas está desligada.'}</p>
   </section>;
   if (!dados || !dados.ligado) return null;
   const referencia = referenciaDasBarras(dados.etapas);

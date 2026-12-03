@@ -272,6 +272,31 @@ test('falha HTTP da rota do funil mostra aviso e travessão em Visitas e mantém
   });
 });
 
+test('painel ligado com medição do funil desligada preserva o cartão em Visitas', async () => {
+  const { leitor, chamadas } = leitorFalso();
+  await comEnv({ UMAMI_FUNIL_MEDICAO_DESDE: undefined }, async () => {
+    const painel = ligado((await (await carregarRota(leitor, A)('GET')).json()).data);
+    assert.ok(painel.blocos.porDia.dados);
+    const totalChamadas = chamadas.length;
+    const resposta = await carregarRota(leitor, A, undefined, [], 'funil-publico')('GET');
+    const corpo = await resposta.json();
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(corpo.data, { ligado: false });
+    assert.equal(chamadas.length, totalChamadas);
+
+    const { default: Funil } = carregarModulo('components/admin/marketing/FunilPaginasPublicas.tsx', {
+      'marketing.module.css': { cartao: 'cartao', aviso: 'aviso' },
+      comum: { useMarketing: () => ({ dados: corpo.data, carregando: false, falha: null, recarregar: () => {} }) },
+    }) as { default: React.ComponentType<{ de: string; ate: string; comUnidade: boolean; noPainelVisitas?: boolean }> };
+    const props = { ...PERIODO, comUnidade: false };
+    const visitas = renderToStaticMarkup(React.createElement(Funil, { ...props, noPainelVisitas: true }));
+    assert.match(visitas, /data-testid="funil-paginas-publicas"/);
+    assert.match(visitas, /<p>—<\/p>/);
+    assert.match(visitas, /class="aviso">A medição do funil das páginas públicas está desligada\./);
+    assert.equal(renderToStaticMarkup(React.createElement(Funil, props)), '');
+  });
+});
+
 test('mescla todas as páginas das duas tags antes de decidir quais cidades entram em Outras', async () => {
   const { leitor, chamadas, avancar } = leitorFalso((url) => {
     if (url.searchParams.get('type') !== 'city') return respostaUmami(url);
@@ -449,6 +474,30 @@ test('401, 500, timeout, corpo grande e formato errado afetam apenas o bloco da 
   }
   assert.deepEqual(cancelados.sort(), ['401', '500']);
   assert.deepEqual(falhas.sort(), ['UMAMI_CORPO_GRANDE', 'UMAMI_FORMATO', 'UMAMI_HTTP_401', 'UMAMI_HTTP_500', 'UMAMI_TIMEOUT']);
+});
+
+test('dias repetidos ou fora da janela em qualquer série invalidam apenas o bloco diário', async () => {
+  for (const serie of ['pageviews', 'sessions'] as const) {
+    for (const x of ['2026-12-04T00:00:00-03:00', '2026-12-03', '2026-12-07']) {
+      const { leitor, falhas, avancar } = leitorFalso((url) => {
+        if (!url.pathname.endsWith('/pageviews') || url.searchParams.get('tag') !== 'buffet-a') {
+          return respostaUmami(url);
+        }
+        const diaMedido = { x: '2026-12-04 00:00:00', y: 8 };
+        const corpo = { pageviews: [diaMedido], sessions: [diaMedido] };
+        corpo[serie].push({ x, y: 8 });
+        return Response.json(corpo);
+      });
+      const consultar = async () => ligado(await montarPainelVisitas(CFG, A, ['buffet-a', '_global'], PERIODO, leitor));
+      await consultar();
+      avancar(JANELA_COTA_MS);
+      const { porDia, ...outros } = (await consultar()).blocos;
+      assert.equal(porDia.dados, null, `${serie}: ${x}`);
+      assert.ok(porDia.aviso);
+      assert.deepEqual(falhas, ['UMAMI_FORMATO']);
+      assert.ok(Object.values(outros).every(({ dados, aviso }) => dados !== null && aviso === null));
+    }
+  }
 });
 
 test('painel e funil compartilham a cota; cache do painel vale 15 minutos e não empresta métricas a outra empresa', async () => {

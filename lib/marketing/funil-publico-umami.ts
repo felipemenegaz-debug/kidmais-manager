@@ -1,4 +1,4 @@
-import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, dataCivilValida, type ConfiguracaoFunilPublico, type EtapaFunilPublico, type LinhaUmami } from "./funil-publico.ts";
+import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, dataCivilValida, inicioDoDiaSaoPaulo, type ConfiguracaoFunilPublico, type EtapaFunilPublico, type LinhaUmami } from "./funil-publico.ts";
 import { JANELA_COTA_MS } from "./umami-cota.ts";
 
 export { JANELA_COTA_MS } from "./umami-cota.ts";
@@ -58,14 +58,25 @@ function validarLinhasXY(corpo: unknown): LinhaUmami[] | null {
   return linhas;
 }
 
-function validarSerie(corpo: unknown): LinhaUmami[] | null {
+function validarSerie(corpo: unknown, inicioMs: number, fimMs: number): LinhaUmami[] | null {
   if (!corpo || typeof corpo !== "object") return null;
   const { pageviews, sessions } = corpo as Record<string, unknown>;
   const vistas = validarLinhasXY(pageviews);
   const visitas = validarLinhasXY(sessions);
   const data = /^\d{4}-\d{2}-\d{2}(?:[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-  if (!vistas || !visitas || ![...vistas, ...visitas].every(({ value }) => data.test(value) && dataCivilValida(value.slice(0, 10)))) return null;
-  return visitas.map(({ value, total }) => ({ value: value.slice(0, 10), total }));
+  if (!vistas || !visitas) return null;
+  for (const serie of [vistas, visitas]) {
+    const dias = new Set<string>();
+    for (const linha of serie) {
+      const dia = linha.value.slice(0, 10);
+      if (!data.test(linha.value) || !dataCivilValida(dia) || dias.has(dia)) return null;
+      const inicioDoDia = inicioDoDiaSaoPaulo(dia);
+      if (inicioDoDia < inicioMs || inicioDoDia > fimMs) return null;
+      dias.add(dia);
+      linha.value = dia;
+    }
+  }
+  return visitas;
 }
 
 export function validarLinhas(corpo: unknown): LinhaUmami[] | null {
@@ -221,7 +232,7 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
 
   function lerSerie(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number) {
     return lerPainel(painelLinhas, cfg, empresaId, tag, inicioMs, fimMs, "pageviews",
-      { unit: "day", timezone: "America/Sao_Paulo" }, validarSerie);
+      { unit: "day", timezone: "America/Sao_Paulo" }, (corpo) => validarSerie(corpo, inicioMs, fimMs));
   }
 
   function lerMetrica(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number, type: MetricaPainelUmami) {
