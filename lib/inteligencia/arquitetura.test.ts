@@ -87,8 +87,9 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
   // Modelo de contrato da empresa (072): só o esquema puro da leitura; publicar e gerar contrato seguem no Core.
   "lib/contratos/modelo-empresa/leitura": ["INSTRUCAO_LEITURA_CONTRATO", "LEITURA_CONTRATO_JSON_SCHEMA", "leituraContratoSchema", "LeituraContrato"],
   // Conversão por campanha (F2): o caminho único dos três canais até o módulo da F1 (só leitura; nenhuma conta na IA).
-  "lib/marketing/conversao-canais": ["entradaDetalheConversaoCopiloto", "entradaResumoConversaoCopiloto", "exigirLeituraConversao", "lerConversaoNoTenant", "paraPedido"],
-  "lib/marketing/conversao-campanha": ["DetalheConversao", "ResumoConversao"],
+  // Rodada 1 do Astra: período padrão (pergunta sem datas pelo /conversa) e ocultador de dados pessoais do texto livre.
+  "lib/marketing/conversao-canais": ["entradaDetalheConversaoCopiloto", "entradaResumoConversaoCopiloto", "exigirLeituraConversao", "lerConversaoNoTenant", "mascararConversaoParaIa", "paraPedido", "periodoDoPedido"],
+  "lib/marketing/conversao-campanha": ["DetalheConversao", "LinhaResultado", "ResumoConversao", "ValorReais"],
   // Porta financeira única (F2): papel que lê valores em reais, a mesma das rotas GET do Financeiro.
   "lib/financeiro/leitura": ["PAPEIS_LEITURA_FINANCEIRA", "podeLerFinanceiro"],
 };

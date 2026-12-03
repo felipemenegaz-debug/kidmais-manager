@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  chavesDePessoa, evidenciaProposta, LINHA_TOTAL, linhaDaOportunidade, montarDetalheConversao, montarResumoConversao, normalizarTelefone,
+  chavesDePessoa, dataCivil, evidenciaProposta, LINHA_TOTAL, linhaDaOportunidade, montarDetalheConversao, montarResumoConversao, normalizarTelefone,
   SEM_PERMISSAO_FINANCEIRO, taxa, type BaseConversao, type FiltroConversao, type OportunidadeBase,
 } from "./conversao-campanha.ts";
 import { MarketingError } from "./erros.ts";
@@ -9,7 +9,8 @@ import { MarketingError } from "./erros.ts";
 const op = (id: string, extra: Partial<OportunidadeBase> = {}): OportunidadeBase => ({
   id, tipo: "CONTATO", contatoId: id, fechamentoId: null, clienteId: null, nome: id, clienteChave: null, telefone: null, clienteTelefone: null,
   contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "FORMULARIO_SITE", campanhaId: "ig", campanhaNome: "IG", origemCodigo: "INSTAGRAM",
-  fonteAtribuicao: "CONTATO", propostaRegistradaEm: null, propostaConversaEm: null, propostaInferida: false, perdida: false, perdidaEm: null, perdaMotivo: null,
+  fonteAtribuicao: "CONTATO", atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null,
+  perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false,
   ...extra,
 });
 const filtro = (extra: Partial<FiltroConversao> = {}): FiltroConversao =>
@@ -21,6 +22,9 @@ test("telefone normalizado: só dígitos e sem o 55 do Brasil", () => {
   assert.equal(normalizarTelefone("551133334444"), "1133334444");
   assert.equal(normalizarTelefone(null), null);
   assert.equal(normalizarTelefone(" - "), null);
+  // Rodada 1 do Astra (P2-e): o sentinela de anonimização do Wall-e é telefone ausente.
+  assert.equal(normalizarTelefone("0000000000"), null);
+  assert.equal(normalizarTelefone("+55 00000-00000"), null);
 });
 
 test("pessoa: cliente principal; telefone liga ao único cliente com ele; sem telefone, a própria oportunidade", () => {
@@ -42,7 +46,9 @@ test("linha: atribuição registrada vence; anterior à medição só sem campan
   // Decisão de 03/12/2026: só vai para "anterior" quem começou antes de medidoDesde E não tem campanha nem origem.
   const semNada = { campanhaId: null, campanhaNome: null, origemCodigo: null };
   assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31", ...semNada }), "2026-11-01").tipo, "ANTERIOR_A_MEDICAO");
-  assert.equal(linhaDaOportunidade(op("a", semNada), null).tipo, "ANTERIOR_A_MEDICAO", "sem medição e sem atribuição");
+  // Rodada 1 do Astra (P2-h): sem primeiro contato não há medição; nada vai para "anterior" (fica em não registrada).
+  assert.equal(linhaDaOportunidade(op("a", semNada), null).tipo, "NAO_REGISTRADA", "sem medição e sem atribuição");
+  assert.equal(linhaDaOportunidade(op("a", { ...semNada, inicioEm: null }), "2026-11-01").tipo, "NAO_REGISTRADA", "sem início conhecido");
   assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31" }), "2026-11-01").chave, "campanha:ig", "campanha registrada vence a medição");
   assert.equal(linhaDaOportunidade(op("a"), null).chave, "campanha:ig");
   assert.equal(linhaDaOportunidade(op("a", { inicioEm: "2026-10-31", campanhaId: null, origemCodigo: "INDICACAO" }), "2026-11-01").chave, "origem:INDICACAO", "origem registrada vence");
@@ -54,10 +60,51 @@ test("linha: atribuição registrada vence; anterior à medição só sem campan
 });
 
 test("proposta: primeira evidência datada; nível mais forte; inferida sem data", () => {
-  assert.deepEqual(evidenciaProposta(op("a", { propostaRegistradaEm: "2026-11-20", propostaConversaEm: "2026-11-18" })), { nivel: "REGISTRADA", data: "2026-11-18" });
-  assert.deepEqual(evidenciaProposta(op("a", { propostaConversaEm: "2026-11-18", propostaInferida: true })), { nivel: "IDENTIFICADA_NA_CONVERSA", data: "2026-11-18" });
-  assert.deepEqual(evidenciaProposta(op("a", { propostaInferida: true })), { nivel: "INFERIDA_PELA_ETAPA", data: null });
-  assert.equal(evidenciaProposta(op("a")), null);
+  const R = "2027-01-31";
+  assert.deepEqual(evidenciaProposta(op("a", { propostaRegistradaEm: "2026-11-20", propostaConversaEm: "2026-11-18" }), R),
+    { nivel: "REGISTRADA", data: "2026-11-18", nivelDaData: "IDENTIFICADA_NA_CONVERSA" });
+  assert.deepEqual(evidenciaProposta(op("a", { propostaConversaEm: "2026-11-18", propostaInferidaEm: "2026-11-25" }), R),
+    { nivel: "IDENTIFICADA_NA_CONVERSA", data: "2026-11-18", nivelDaData: "IDENTIFICADA_NA_CONVERSA" });
+  assert.deepEqual(evidenciaProposta(op("a", { propostaInferidaEm: "2026-11-25" }), R), { nivel: "INFERIDA_PELA_ETAPA", data: null, nivelDaData: null });
+  assert.equal(evidenciaProposta(op("a"), R), null);
+});
+
+test("rodada 1 (P1-5): só a evidência disponível até a referência; nível e data escolhidos depois do corte", () => {
+  const o = op("a", { propostaConversaEm: "2026-11-20", propostaRegistradaEm: "2026-12-10", propostaInferidaEm: "2026-12-05" });
+  // Antes: a ação FEITA de dezembro e o marco de dezembro ainda não existiam.
+  assert.deepEqual(evidenciaProposta(o, "2026-11-30"), { nivel: "IDENTIFICADA_NA_CONVERSA", data: "2026-11-20", nivelDaData: "IDENTIFICADA_NA_CONVERSA" });
+  // Depois: o registro promove o nível, mas a data continua a primeira (novembro).
+  assert.deepEqual(evidenciaProposta(o, "2026-12-31"), { nivel: "REGISTRADA", data: "2026-11-20", nivelDaData: "IDENTIFICADA_NA_CONVERSA" });
+  // Só inferida: entra só quando o marco/contrato já existia.
+  const inferida = op("b", { propostaInferidaEm: "2026-12-05" });
+  assert.equal(evidenciaProposta(inferida, "2026-12-04"), null);
+  assert.deepEqual(evidenciaProposta(inferida, "2026-12-05"), { nivel: "INFERIDA_PELA_ETAPA", data: null, nivelDaData: null });
+  // No resumo: a mesma safra lida com referências antes e depois.
+  const b: BaseConversao = { medidoDesde: "2026-11-01", oportunidades: [o, inferida], contratos: [], lancamentos: [], sinais: [], correcoes: [], conversasSemCartao: 0 };
+  const antes = montarResumoConversao(b, filtro({ referencia: "2026-11-30" })).safra.total.indicadores;
+  const depois = montarResumoConversao(b, filtro({ referencia: "2026-12-31" })).safra.total.indicadores;
+  assert.deepEqual([antes.proposta.quantidade, antes.propostaRegistrada.quantidade, antes.propostaIdentificadaNaConversa.quantidade, antes.propostaInferidaPelaEtapa.quantidade], [1, 0, 1, 0]);
+  assert.deepEqual([depois.proposta.quantidade, depois.propostaRegistrada.quantidade, depois.propostaIdentificadaNaConversa.quantidade, depois.propostaInferidaPelaEtapa.quantidade], [2, 1, 0, 1]);
+  // Movimento de dezembro: a primeira proposta de "a" é de novembro (fora); a inferida não tem data de envio (fora).
+  const dez = montarResumoConversao(b, filtro({ de: "2026-12-01", ate: "2026-12-31", referencia: "2026-12-31" }));
+  assert.equal(dez.movimento.total.indicadores.propostas.quantidade, 0);
+  const nov = montarDetalheConversao(b, filtro({ referencia: "2026-12-31" }), { leitura: "MOVIMENTO", indicador: "propostas", linha: LINHA_TOTAL });
+  assert.deepEqual(nov.itens.map((i) => [i.id, i.data, i.nivel]), [["a", "2026-11-20", "IDENTIFICADA_NA_CONVERSA"]], "nível da evidência que dá a data");
+  // Assinatura e perda depois da referência não contam.
+  const c: BaseConversao = { ...b, oportunidades: [op("x", { perdida: true, perdidaEm: "2026-12-10" }), op("y", { contatoEm: "2026-11-11" })],
+    contratos: [{ id: "cy", oportunidadeId: "y", nome: "y", assinadoEm: "2026-12-02", canceladoEm: null, valorCentavos: 1, importado: false }] };
+  const t = (ref: string) => { const i = montarResumoConversao(c, filtro({ referencia: ref })).safra.total.indicadores; return [i.assinaram.quantidade, i.emAberto.quantidade, i.perdidas.quantidade]; };
+  assert.deepEqual(t("2026-11-30"), [0, 2, 0]);
+  assert.deepEqual(t("2026-12-31"), [1, 0, 1]);
+});
+
+test("rodada 1 (P2-a): item de proposta da safra com a primeira data datada e o nível; null quando só inferida", () => {
+  const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [], correcoes: [], oportunidades: [
+    op("a", { clienteChave: "c1", propostaRegistradaEm: "2026-11-22" }), op("a2", { clienteChave: "c1", contatoEm: "2026-11-12", propostaConversaEm: "2026-11-15" }),
+    op("b", { propostaInferidaEm: "2026-11-25" }),
+  ] };
+  const d = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "proposta", linha: LINHA_TOTAL });
+  assert.deepEqual(d.itens.map((i) => [i.id, i.data, i.nivel]), [["cliente:c1", "2026-11-15", "REGISTRADA"], ["pessoa:b", null, "INFERIDA_PELA_ETAPA"]].sort((x, y) => String(x[1] ?? "").localeCompare(String(y[1] ?? ""))));
 });
 
 test("taxa: denominador 0 sem dados; base pequena abaixo de 10", () => {
@@ -96,6 +143,9 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.equal(total.pedidos.quantidade, 4);
   assert.equal(total.contatos.quantidade, 3, "Ana conta uma vez");
   assert.deepEqual([total.assinaram.quantidade, total.cancelaram.quantidade, total.perdidas.quantidade, total.emAberto.quantidade], [1, 1, 1, 1]);
+  // Partição (rodada 1, P1-6): Ana assinou (k2) e tem k1 aberta ⇒ só em assinaram, com outrasEmAberto = 1.
+  const assinaram = montarDetalheConversao(base(), filtro(), { leitura: "SAFRA", indicador: "assinaram", linha: LINHA_TOTAL }).itens;
+  assert.deepEqual(assinaram.map((i) => [i.nome, i.outrasEmAberto]), [["Ana", 1]]);
   assert.deepEqual([total.contratos.quantidade, total.contratos.valorCentavos], [1, 500000], "ct2 é posterior à referência; ct3 é importado");
   assert.equal(total.recebidoLiquido.valorCentavos, 60000);
   assert.deepEqual(r.safra.linhas.map((l) => l.chave), ["campanha:ig", "origem:INDICACAO", "anterior"]);
@@ -104,8 +154,10 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.equal(r.lacunas.semDataDeAssinatura.valorCentavos, null, "valor desconhecido não vira zero");
   assert.equal(r.movimento.total.indicadores.contratos.quantidade, 1);
   assert.equal(r.cobertura.parcial, true);
-  assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]), [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.3");
+  assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]),
+    [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1], ["PROPOSTA_SO_INFERIDA", 0]]);
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.4");
+  assert.deepEqual([r.lacunas.semDataDeAssinatura.semValor], [1], "subtotal visível do item sem valor (rodada 1, P2-c)");
   assert.equal(r.safra.total.tipo, "TOTAL");
   assert.equal(r.movimento.total.tipo, "TOTAL");
   assert.ok(r.safra.linhas.every((l) => l.tipo !== "TOTAL"));
@@ -184,7 +236,106 @@ test("pessoa: id exposto é opaco e nenhum item de detalhe carrega dígitos de t
     json.push(JSON.stringify(d));
     for (const i of d.itens) if (i.tipo === "PESSOA") assert.match(i.id, /^(cliente|pessoa):/);
   }
-  for (const t of digitos) for (const j of json) assert.ok(!j.replace(/D/g, "").includes(t), "telefone vazou: " + t);
+  // Rodada 1 do Astra (P3-4): \D (não-dígito), não a letra D: o controle precisa conseguir falhar.
+  for (const t of digitos) for (const j of json) assert.ok(!j.replace(/\D/g, "").includes(t), "telefone vazou: " + t);
+  assert.ok(JSON.stringify(b.oportunidades).replace(/\D/g, "").includes(digitos[0]), "controle positivo: na base os dígitos aparecem");
   const contatos = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL });
   assert.ok(contatos.itens.some((i) => i.id === "pessoa:k5" && i.oportunidadeIds.length === 2), "as duas oportunidades do mesmo telefone são uma pessoa com id da primeira");
+});
+
+test("rodada 1 (P1-6): safra é partição — assinaram + em aberto + perdidas = contatos, por linha e no total", () => {
+  const b = base();
+  b.oportunidades.push(
+    // Família com uma assinada e uma em aberto (mesmo cliente, linhas diferentes).
+    op("f1", { clienteChave: "fam", nome: "Família", tipo: "FECHAMENTO", fechamentoId: "f1" }),
+    op("f2", { clienteChave: "fam", nome: "Família", campanhaId: null, origemCodigo: "INDICACAO", contatoEm: "2026-11-12", inicioEm: "2026-11-12" }),
+    // Pessoa com uma perdida e uma aberta: em aberto.
+    op("g1", { telefone: "11922223333", perdida: true, perdidaEm: "2026-11-20" }), op("g2", { telefone: "11922223333", contatoEm: "2026-11-21", inicioEm: "2026-11-21" }),
+  );
+  b.contratos.push({ id: "cf", oportunidadeId: "f1", nome: "Família", assinadoEm: "2026-11-28", canceladoEm: null, valorCentavos: 100, importado: false });
+  const r = montarResumoConversao(b, filtro());
+  for (const l of [...r.safra.linhas, r.safra.total]) {
+    const n = (c: string) => l.indicadores[c].quantidade;
+    assert.equal(n("assinaram") + n("emAberto") + n("perdidas"), n("contatos"), "partição na linha " + l.chave);
+  }
+  const d = (indicador: string, linha = LINHA_TOTAL) => montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador, linha }).itens;
+  const familia = d("assinaram").find((i) => i.id === "cliente:fam");
+  assert.equal(familia?.outrasEmAberto, 1, "a família assinou e ainda tem uma em aberto");
+  assert.ok(!d("emAberto").some((i) => i.id === "cliente:fam"), "quem assinou não aparece em aberto");
+  assert.ok(d("emAberto").some((i) => i.oportunidadeIds.includes("g1")), "perdida + aberta = em aberto");
+  // Na linha da 2ª oportunidade (só a aberta), a família está em aberto: a pessoa é avaliada pelas oportunidades da linha.
+  assert.ok(d("emAberto", "origem:INDICACAO").some((i) => i.id === "cliente:fam"));
+});
+
+test("rodada 1 (P2-d): correções só na cadeia de atribuição que dá o crédito", () => {
+  const b = base();
+  // k1 herda a atribuição do cliente; k2 (2ª negociação) tem campanha própria.
+  b.oportunidades[0].atribuicaoAlvo = "CLIENTE:ana";
+  b.oportunidades[1].atribuicaoAlvo = "FECHAMENTO:f2";
+  const corr = (id: string, alvoTipo: "CLIENTE" | "FECHAMENTO" | "CONTATO", alvoId: string) => ({
+    id, alvoTipo, alvoId, data: "2026-12-10", registradoEm: "2026-12-10T12:00:00Z", motivo: "ajuste", autor: null, anonimizada: false,
+    anterior: { campanhaId: null, campanhaNome: null, origemCodigo: "INSTAGRAM" }, nova: { campanhaId: "ig", campanhaNome: "IG", origemCodigo: "INSTAGRAM" },
+  });
+  b.correcoes = [corr("x1", "CLIENTE", "ana"), corr("x2", "CONTATO", "k9"), corr("x3", "FECHAMENTO", "f2")];
+  const ids = (bb: BaseConversao) => montarResumoConversao(bb, filtro()).correcoesDepoisDoPeriodo.itens.map((c) => c.id);
+  assert.deepEqual(ids(b), ["x1", "x3"], "correção de contato sem crédito na leitura fica fora");
+  // Só a 2ª negociação presente: a correção do cliente (que credita a 1ª) não aparece.
+  const so2 = { ...b, oportunidades: b.oportunidades.filter((o) => o.id !== "k1") };
+  assert.deepEqual(ids(so2), ["x3"]);
+  assert.ok(!("alvoId" in montarResumoConversao(b, filtro()).correcoesDepoisDoPeriodo.itens[0]));
+});
+
+test("rodada 1 (P2-e): dois cartões anonimizados (telefone sentinela) na mesma safra são duas pessoas", () => {
+  const b = base();
+  b.oportunidades.push(op("w1", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, campanhaId: null }),
+    op("w2", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, campanhaId: null }));
+  const contatos = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL }).itens;
+  assert.deepEqual(contatos.filter((i) => i.oportunidadeIds.some((o) => o.startsWith("w"))).map((i) => i.id), ["pessoa:w1", "pessoa:w2"]);
+});
+
+test("rodada 1 (P2-f, P2-h): cobertura com proposta só inferida e sem primeiro contato", () => {
+  const b = base();
+  b.oportunidades.push(op("i1", { propostaInferidaEm: "2026-11-26" }));
+  const r = montarResumoConversao(b, filtro());
+  const m = Object.fromEntries(r.cobertura.motivos.map((x) => [x.codigo, x.quantidade]));
+  assert.equal(m.PROPOSTA_SO_INFERIDA, 1);
+  assert.equal(m.PROPOSTA_HISTORICO_SEM_EVIDENCIA, null, "histórico sem evidência: quantidade não mensurável");
+  assert.equal(r.cobertura.parcial, true);
+  const sem = montarResumoConversao({ ...base(), medidoDesde: null }, filtro());
+  assert.ok(!sem.safra.linhas.some((l) => l.tipo === "ANTERIOR_A_MEDICAO"), "sem medição nada vai para anterior");
+  assert.ok(sem.safra.linhas.some((l) => l.chave === "nao_registrada"));
+  assert.equal(sem.cobertura.motivos.find((x) => x.codigo === "SEM_PRIMEIRO_CONTATO")?.quantidade, null);
+  assert.equal(sem.cobertura.motivos.find((x) => x.codigo === "ANTERIOR_A_MEDICAO")?.quantidade, 0);
+});
+
+test("rodada 1 (P3-2, P3-3): data civil real e só chaves próprias do catálogo", () => {
+  assert.throws(() => montarResumoConversao(base(), filtro({ de: "2026-02-31", ate: "2026-03-10", referencia: "2027-01-31" })), /Período inválido/);
+  assert.throws(() => montarResumoConversao(base(), filtro({ referencia: "2027-02-31" })), /referência/);
+  assert.equal(dataCivil("2028-02-29"), true);
+  assert.equal(dataCivil("2027-02-29"), false);
+  for (const indicador of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    assert.throws(() => montarDetalheConversao(base(), filtro(), { leitura: "SAFRA", indicador, linha: LINHA_TOTAL }), MarketingError, indicador);
+    assert.throws(() => montarDetalheConversao(base(), filtro(), { leitura: "MOVIMENTO", indicador, linha: LINHA_TOTAL }), MarketingError, indicador);
+  }
+});
+
+test("rodada 1 (P2-i): o resumo lê cada oportunidade um número fixo de vezes, sem depender da quantidade de linhas", () => {
+  const leituras = (campanhas: number, n: number) => {
+    let lidas = 0;
+    const ops = Array.from({ length: n }, (_, i) => {
+      const o = op("o" + i, { campanhaId: "c" + (i % campanhas), campanhaNome: "C" + (i % campanhas) });
+      const v = o.contatoEm;
+      Object.defineProperty(o, "contatoEm", { get() { lidas++; return v; }, enumerable: true });
+      return o;
+    });
+    const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, sinais: [], lancamentos: [], oportunidades: ops, contratos: [], correcoes: [] };
+    const r = montarResumoConversao(b, filtro());
+    assert.equal(r.safra.total.indicadores.contatos.quantidade, n);
+    return lidas / n;
+  };
+  const poucas = leituras(2, 2000);
+  const muitas = leituras(40, 2000);
+  // Antes: cada par linha–indicador filtrava todas as oportunidades (leituras crescendo com linhas × indicadores).
+  assert.equal(muitas, poucas, "40 linhas leem o mesmo que 2 linhas");
+  assert.ok(poucas <= 10, "leituras por oportunidade: " + poucas);
 });

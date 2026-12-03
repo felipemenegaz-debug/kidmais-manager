@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createElement,type ComponentType} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {carregarModulo} from '../../../lib/acessos/teste-carregador.ts';
-import {celulaTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
+import {autoriaTexto,celulaTexto,itemTexto,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
 
 const SEM={indisponivel:'SEM_PERMISSAO_FINANCEIRO'} as const;
 const taxa=(n:number,d:number)=>({numerador:n,denominador:d,valor:d>=10&&d>0?n/d:null,semDados:d===0,basePequena:d>0&&d<10});
@@ -14,18 +14,21 @@ function resumo(valores:boolean){
   const v=(c:number)=>valores?c:SEM;
   const safraInd={contatos:{unidade:'PESSOA',quantidade:3},proposta:{unidade:'PESSOA',quantidade:2},assinaram:{unidade:'PESSOA',quantidade:2},
     cancelaram:{unidade:'PESSOA',quantidade:0},emAberto:{unidade:'PESSOA',quantidade:1},perdidas:{unidade:'PESSOA',quantidade:0},
-    contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:0},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)}};
+    contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:1},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
+    pedidos:{unidade:'OPORTUNIDADE',quantidade:4},propostaRegistrada:{unidade:'PESSOA',quantidade:1},propostaIdentificadaNaConversa:{unidade:'PESSOA',quantidade:1},
+    propostaInferidaPelaEtapa:{unidade:'PESSOA',quantidade:0}};
   const movInd={propostas:{unidade:'OPORTUNIDADE',quantidade:2},contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:0},
     cancelamentos:{unidade:'CONTRATO',quantidade:0,valorCentavos:v(0)},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
-    recebidoSemContratoVinculado:{unidade:'SINAL',quantidade:0,valorCentavos:v(0)}};
+    recebidoSemContratoVinculado:{unidade:'SINAL',quantidade:0,valorCentavos:v(0)},recebimentos:{unidade:'LANCAMENTO',quantidade:3,valorCentavos:v(150000)},
+    estornos:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(30000)},devolucoes:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(20000)}};
   const taxas={contatoProposta:taxa(2,3),propostaContrato:taxa(2,2),contatoContrato:taxa(2,3)};
   const camp=linha('campanha:c1','CAMPANHA',{campanhaId:'c1',campanhaNome:'Dezembro',porOndeChegou:['WHATSAPP']},safraInd,taxas);
   return {filtros:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null,referencia:'2026-12-31'},lidoEm:'2026-12-03T12:00:00.000Z',
-    versaoDefinicoes:'conversao-campanha/2026-12-03.3',universo:'contatos registrados',medidoDesde:'2026-10-01',notas:['Nota da referência.'],
+    versaoDefinicoes:'conversao-campanha/2026-12-03.4',universo:'contatos registrados',medidoDesde:'2026-10-01',notas:['Nota da referência.'],
     permissoes:{valores},cobertura:{parcial:true,motivos:[{codigo:'CONVERSAS_WHATSAPP_SEM_CARTAO',quantidade:4,descricao:'Conversas sem cartão.'},{codigo:'ANTERIOR_A_MEDICAO',quantidade:0,descricao:'Não aparece.'}]},
     safra:{leitura:'SAFRA',unidades:{},linhas:[camp],total:linha('total','TOTAL',{},safraInd,taxas)},
     movimento:{leitura:'MOVIMENTO',unidades:{},linhas:[linha('campanha:c1','CAMPANHA',{campanhaId:'c1',campanhaNome:'Dezembro'},movInd)],total:linha('total','TOTAL',{},movInd)},
-    lacunas:{semDataDeAssinatura:{quantidade:1,valorCentavos:v(70000),itens:[{tipo:'CONTRATO',id:'ct9',nome:'Família Importada',data:null,oportunidadeIds:['o9'],importado:true,valorCentavos:v(70000)}]},
+    lacunas:{semDataDeAssinatura:{quantidade:1,valorCentavos:v(70000),semValor:2,itens:[{tipo:'CONTRATO',id:'ct9',nome:'Família Importada',data:null,oportunidadeIds:['o9'],importado:true,valorCentavos:v(70000)}]},
       semCampanha:{quantidade:1,itens:[{id:'k5',alvoTipo:'CONTATO',nome:'Contato sem origem',data:'2026-12-05',linha:'NAO_REGISTRADA'}]}},
     correcoesDepoisDoPeriodo:{quantidade:1,itens:[{id:'x1',alvoTipo:'CONTATO',data:'2027-01-02',registradoEm:'2027-01-02T10:00:00Z',motivo:'link errado',autor:null,
       anterior:{campanhaId:null,campanhaNome:null,origemCodigo:'INSTAGRAM'},nova:{campanhaId:'c1',campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'}}]}};
@@ -48,7 +51,7 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
   for(const t of ['Contatos que entraram no período','O que aconteceu no período','Medido desde 01/10/2026','Universo: contatos registrados',
     'Cobertura parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WHATSAPP',
     'Sem data de assinatura','Família Importada','Contato sem origem','Informar origem e campanha','Atribuições corrigidas depois do período',
-    'link errado','Como conheceu','Por onde chegou','Campanha</dt>','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.3','Nota da referência.']) {
+    'link errado','Como conheceu','Por onde chegou','Campanha</dt>','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.4','Nota da referência.']) {
     assert.ok(html.includes(t),t);
   }
   assert.ok(html.includes('R$'),'com permissão mostra reais');
@@ -106,8 +109,46 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
   assert.match(taxaTexto(taxa(5,10)),/^50%.*\(5 de 10\)$/);
   assert.equal(unidadeTexto('PESSOA',1),'1 pessoa');
   assert.equal(unidadeTexto('OPORTUNIDADE',2),'2 propostas');
-  assert.deepEqual(celulaTexto({unidade:'CONTRATO',quantidade:1,valorCentavos:SEM}),{quantidade:'1 contrato',valor:'sem acesso ao Financeiro'});
+  assert.deepEqual(celulaTexto({unidade:'CONTRATO',quantidade:1,valorCentavos:SEM}),{quantidade:'1 contrato',valor:'sem acesso ao Financeiro',semValor:null});
+  assert.deepEqual(celulaTexto({unidade:'CONTRATO',quantidade:3,valorCentavos:100,semValor:2}).semValor,'2 itens sem valor registrado');
   assert.equal(urlConversao(''),'/api/admin/marketing/conversao');
   assert.equal(nomeDaLinhaConversao({tipo:'ORIGEM',campanhaNome:null,comoConheceu:'INSTAGRAM'},[{codigo:'INSTAGRAM',rotulo:'Instagram'}]),'Instagram');
   assert.equal(nomeDaLinhaConversao({tipo:'NAO_REGISTRADA',campanhaNome:null,comoConheceu:null},[]),'Origem não registrada');
+});
+
+test('rodada 1 (P2-b, P2-c, P2-g, P3-1): seções expansíveis, subtotal sem valor, autoria da correção e taxa que abre as listas',()=>{
+  const {modulo}=carregar(resumo(true));
+  const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  for(const t of ['<details','Pedidos (inclusive repetidos): 4','Proposta enviada · registrada: 1','Proposta enviada · identificada na conversa: 1',
+    'Proposta enviada · inferida pela etapa (sem data de envio): 0','Recebimentos: 3','Estornos: 1','Devoluções: 1',
+    '1 item sem valor registrado','2 itens sem valor registrado','por autor não registrado, 02/01/2027',
+    'Dezembro: numerador. Ver lista','Dezembro: denominador. Ver lista']) assert.ok(html.includes(t),t);
+  assert.ok((html.match(/numerador<\/button>/g)??[]).length>=6,'cada taxa tem numerador e denominador clicáveis (3 taxas × 2 linhas)');
+  assert.ok((html.match(/denominador<\/button>/g)??[]).length>=6);
+  assert.ok(!html.includes('Medição ausente'));
+  const com=resumo(true) as ReturnType<typeof resumo>&{correcoesDepoisDoPeriodo:{itens:Array<Record<string,unknown>>}};
+  (com.correcoesDepoisDoPeriodo.itens[0] as Record<string,unknown>).autor='Gestora Ana';
+  const html2=renderToStaticMarkup(createElement(carregar(com).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(html2.includes('por Gestora Ana, 02/01/2027'));
+});
+
+test('rodada 1 (P2-h): sem primeiro contato o cabeçalho avisa que não há medição',()=>{
+  const r={...resumo(true),medidoDesde:null};
+  const html=renderToStaticMarkup(createElement(carregar(r).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(html.includes('Medição ausente.'));
+  assert.ok(!html.includes('Medido desde'));
+});
+
+test('rodada 1 (P2-a, P1-6): lista com nível da proposta, "sem data" na inferida e outras em aberto',()=>{
+  const det={...resumo(true),leitura:'SAFRA',indicador:'proposta',linha:'total',unidade:'PESSOA',quantidade:2,
+    itens:[{tipo:'PESSOA',id:'p1',nome:'Família Um',data:'2026-12-10',nivel:'REGISTRADA',oportunidadeIds:['o1']},
+      {tipo:'PESSOA',id:'p2',nome:'Família Dois',data:null,nivel:'INFERIDA_PELA_ETAPA',oportunidadeIds:['o2'],outrasEmAberto:2}]};
+  const html=renderToStaticMarkup(createElement(carregar(det).modulo.Detalhe as ComponentType<Record<string,unknown>>,{consulta:'',
+    pedido:{leitura:'SAFRA',indicador:'proposta',linha:'total',titulo:'Proposta enviada · Total'},fechar:()=>{}}));
+  assert.ok(html.includes('Família Um · 10/12/2026 · proposta registrada'));
+  assert.ok(html.includes('Família Dois · sem data · proposta inferida pela etapa · 2 outras em aberto'));
+  const br=(d:string)=>d.split('-').reverse().join('/');
+  assert.equal(itemTexto({nome:'A',data:'2026-12-01',outrasEmAberto:1},br),'A · 01/12/2026 · 1 outra em aberto');
+  assert.equal(semValorTexto(0),null);
+  assert.equal(autoriaTexto({autor:null,registradoEm:'2027-01-02T10:00:00Z'}),'autor não registrado, 02/01/2027, 07:00');
 });

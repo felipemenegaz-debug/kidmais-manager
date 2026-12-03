@@ -5,8 +5,9 @@ import { exigirRecursoPlano } from "../assinatura/recursos-plano.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { exigirCapacidadeMarketing } from "./capacidades.ts";
+import { ocultarDadosPessoais } from "../whatsapp/atendimento/core.ts";
 import {
-  detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type Leitura, type ResumoConversao,
+  dataCivil, detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type ItemDetalhe, type Leitura, type ResumoConversao,
 } from "./conversao-campanha.ts";
 import { MarketingError } from "./erros.ts";
 import { periodoPadrao } from "./metricas.ts";
@@ -23,7 +24,7 @@ import { hojeSaoPaulo } from "./utm.ts";
  * Referência: padrão = hoje em São Paulo; quando o período termina depois de hoje, o padrão é o fim do período (a
  * referência nunca pode ser anterior ao fim).
  */
-const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(dataCivil, "Data inexistente.");
 export const entradaResumoConversao = z.object({
   de: data, ate: data, unidadeId: z.string().uuid().optional(), referencia: data.optional(),
 }).strict();
@@ -33,14 +34,46 @@ const pedidoDetalhe = {
   linha: z.string().min(1).max(120),
 };
 export const entradaDetalheConversao = entradaResumoConversao.extend(pedidoDetalhe).strict();
-/** Copiloto: sem unidade (a unidade é a comprovada na tela). */
-export const entradaResumoConversaoCopiloto = entradaResumoConversao.omit({ unidadeId: true }).strict();
+/**
+ * Copiloto: sem unidade (a unidade é a comprovada na tela). Período opcional: a pergunta em texto livre ("como está a
+ * conversão por campanha?") chega pelo /conversa sem datas e usa o mesmo período padrão do painel.
+ */
+export const entradaResumoConversaoCopiloto = z.object({ de: data.optional(), ate: data.optional(), referencia: data.optional() }).strict();
 export const entradaDetalheConversaoCopiloto = entradaResumoConversaoCopiloto.extend(pedidoDetalhe).strict();
 
 export type PedidoConversao = {
   de: string; ate: string; unidadeId?: string | null; referencia?: string;
   detalhe?: { leitura: Leitura; indicador: string; linha: string };
 };
+
+/** Período padrão do painel (/api/admin/marketing/resumo) quando o pedido não traz datas (Copiloto pelo /conversa). */
+export function periodoDoPedido(entrada: { de?: string; ate?: string }, agora: Date = new Date()) {
+  const padrao = periodoPadrao(hojeSaoPaulo(agora));
+  return { de: entrada.de ?? padrao.de, ate: entrada.ate ?? padrao.ate };
+}
+
+/**
+ * Canais de IA (Copiloto e MCP): o texto livre (nome e motivos de perda/correção) passa pelo MESMO ocultador de dados
+ * pessoais do Wall-e (e-mail, telefone, CPF e afins). A TELA recebe o texto completo. Todo o resto (números, ids, datas,
+ * níveis) é idêntico ao do painel: Copiloto/MCP = mascararConversaoParaIa(painel).
+ */
+export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConversao>(r: T): T {
+  const livre = (t: string) => ocultarDadosPessoais(t);
+  const item = (i: ItemDetalhe): ItemDetalhe => ({ ...i, nome: livre(i.nome), ...(typeof i.motivo === "string" ? { motivo: livre(i.motivo) } : {}) });
+  if ("indicador" in r) return { ...r, itens: r.itens.map(item) };
+  const resumo = r as ResumoConversao;
+  return {
+    ...resumo,
+    lacunas: {
+      semDataDeAssinatura: { ...resumo.lacunas.semDataDeAssinatura, itens: resumo.lacunas.semDataDeAssinatura.itens.map(item) },
+      semCampanha: { ...resumo.lacunas.semCampanha, itens: resumo.lacunas.semCampanha.itens.map((i) => ({ ...i, nome: livre(i.nome) })) },
+    },
+    correcoesDepoisDoPeriodo: {
+      ...resumo.correcoesDepoisDoPeriodo,
+      itens: resumo.correcoesDepoisDoPeriodo.itens.map((c) => ({ ...c, motivo: typeof c.motivo === "string" ? livre(c.motivo) : c.motivo })),
+    },
+  } as T;
+}
 
 /** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): Copiloto e MCP. */
 export async function exigirLeituraConversao(tx: DbExecutor, tenant: TenantComprovado) {

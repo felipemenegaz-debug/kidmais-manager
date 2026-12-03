@@ -345,6 +345,7 @@ const FONTES: Readonly<Record<string, string>> = {
   'operador.informado': 'Informado por você',
   'operacional.calculo': 'Cálculo do iA.Fest',
   'operacional.parametro_ausente': 'Regra da empresa',
+  'marketing.conversao_campanha': 'Marketing · Conversão por campanha',
 };
 
 export function rotuloFonte(fonte: string) {

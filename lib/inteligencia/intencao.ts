@@ -283,6 +283,17 @@ export function interpretarDeterministico(texto: string, contexto: ContextoTela 
   const ancora = interpretarLeituraAncora(texto, n, contexto);
   if (ancora) return ancora;
 
+  // Conversão por campanha (rodada 1 do Astra, P1-1): a pergunta em texto livre chega ao módulo único pelo /conversa.
+  // "Quem assinou/perdeu/está em aberto…" abre a lista do total da safra; o resto, o resumo (período padrão do painel).
+  if (/\bconvers(ao|oes)\b/.test(n) && /\bcampanh\w*/.test(n)) {
+    const indicador = /\bassin\w*/.test(n) ? "assinaram" : /\bperd\w*/.test(n) ? "perdidas" : /\bem aberto\b/.test(n) ? "emAberto"
+      : /\bpropost\w*/.test(n) ? "proposta" : null;
+    if (indicador && /\b(quem|quais|lista\w*|detalh\w*|nomes?)\b/.test(n)) {
+      return { tipo: "leitura", capacidade: "detalhar_conversao_campanhas", parametros: { leitura: "SAFRA", indicador, linha: "total" }, origem };
+    }
+    return { tipo: "leitura", capacidade: "conversao_campanhas", parametros: {}, origem };
+  }
+
   // Copiloto por tela: pergunta sobre ESTE contrato/cliente vai para o resumo dele (sem ele aberto, pede contexto).
   if (/\b(este|esse|deste|desse|neste|nesse) contrato\b/.test(n) || (contexto?.tela === "contrato" && contexto.entidadeId && tem(n, /\bassin\w*/, /\b(situacao|status|valor|vigente|versao|pendent\w*|falta\w*)\b/))) {
     return leituraComEntidade("resumir_contrato", "contrato", contexto, origem);

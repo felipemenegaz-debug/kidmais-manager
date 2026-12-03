@@ -3,7 +3,8 @@ import { useState } from 'react';
 import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
-  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, TAXAS_SAFRA, TEXTO_SEM_PERMISSAO, celulaTexto, nomeDaLinhaConversao, taxaTexto, unidadeTexto, urlConversao, valorTexto,
+  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, SECOES_MOVIMENTO, SECOES_SAFRA, TAXAS_SAFRA, TERMOS_DA_TAXA, TEXTO_SEM_PERMISSAO, autoriaTexto, celulaTexto,
+  itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
 import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
@@ -29,8 +30,9 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [] }: {
     <section className={styles.cartao} aria-labelledby="t-conversao">
       <h2 id="t-conversao">Conversão por campanha</h2>
       <p className={styles.muted}>
-        Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : 'Ainda não há contato registrado.'} Situação até {dataBr(r.filtros.referencia)}.
+        Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : ''} Situação até {dataBr(r.filtros.referencia)}.
       </p>
+      {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado: não há início de medição e negociações sem origem ficam em “origem não registrada”.</p>}
       {r.cobertura.parcial && <div className={styles.aviso} role="note"><strong>Cobertura parcial.</strong><ul>
         {r.cobertura.motivos.filter((m) => m.quantidade === null || m.quantidade > 0).map((m) => <li key={m.codigo}>{m.quantidade === null ? '' : `${m.quantidade} · `}{m.descricao}</li>)}
       </ul></div>}
@@ -44,7 +46,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [] }: {
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Atribuições corrigidas depois do período</h2>
       <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
-      <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {c.anterior.campanhaNome ?? c.anterior.origemCodigo} → {c.nova.campanhaNome ?? c.nova.origemCodigo}{c.motivo ? ` (${c.motivo})` : ''}</li>)}</ul>
+      <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {c.anterior.campanhaNome ?? c.anterior.origemCodigo} → {c.nova.campanhaNome ?? c.nova.origemCodigo}{c.motivo ? ` (${c.motivo})` : ''} · por {autoriaTexto(c)}</li>)}</ul>
     </section>}
     <section className={styles.cartao} aria-labelledby="t-contagem">
       <details className={styles.definicoes}>
@@ -86,13 +88,43 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: strin
               <button type="button" className={styles.numero} aria-label={`${c.rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
                 onClick={() => abrir({ leitura: bloco.leitura, indicador: c.indicador, linha: l.chave, titulo: `${c.rotulo} · ${nome}` })}>{t.quantidade}</button>
               {t.valor && <small className={t.valor === TEXTO_SEM_PERMISSAO ? styles.indisponivel : styles.muted}><br />{t.valor}</small>}
+              {t.semValor && <small className={styles.muted}><br />{t.semValor}</small>}
             </td>;
           })}
-          {safra && TAXAS_SAFRA.map((t) => <td key={t.taxa} className={styles.num}>{taxaTexto(l.taxas?.[t.taxa])}</td>)}
+          {safra && TAXAS_SAFRA.map((t) => {
+            // Taxa clicável: abre a lista do numerador e a do denominador (os mesmos indicadores da tabela).
+            const termos = TERMOS_DA_TAXA[t.taxa];
+            return <td key={t.taxa} className={styles.num}>{taxaTexto(l.taxas?.[t.taxa])}<small className={styles.muted}><br />
+              <button type="button" className={styles.numero} aria-label={`${t.rotulo} · ${nome}: numerador. Ver lista`}
+                onClick={() => abrir({ leitura: bloco.leitura, indicador: termos.numerador, linha: l.chave, titulo: `${t.rotulo} (numerador) · ${nome}` })}>numerador</button>{' / '}
+              <button type="button" className={styles.numero} aria-label={`${t.rotulo} · ${nome}: denominador. Ver lista`}
+                onClick={() => abrir({ leitura: bloco.leitura, indicador: termos.denominador, linha: l.chave, titulo: `${t.rotulo} (denominador) · ${nome}` })}>denominador</button>
+            </small></td>;
+          })}
         </tr>;
       })}</tbody>
     </table></div>}
+    {bloco.linhas.length > 0 && (safra ? SECOES_SAFRA : SECOES_MOVIMENTO).map((sec) => <Secao key={sec.indicador} rotulo={sec.rotulo} leitura={bloco.leitura} indicador={sec.indicador} bloco={bloco} origens={origens} abrir={abrir} />)}
   </section>;
+}
+
+/**
+ * Seção expansível com a sua própria lista (rodada 1 do Astra, P2-b): a contagem de cada linha vem do módulo e cada uma
+ * abre a lista que a reproduz (o mesmo detalhe dos números da tabela).
+ */
+function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: string; leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; bloco: BlocoLeitura; origens: Rotulos; abrir: (p: Pedido) => void }) {
+  const total = celulaTexto(bloco.total.indicadores[indicador]);
+  return <details className={styles.definicoes}>
+    <summary>{rotulo}: {total.quantidade}{total.valor ? ` · ${total.valor}` : ''}{total.semValor ? ` · ${total.semValor}` : ''}</summary>
+    <ul>{[...bloco.linhas, bloco.total].map((l) => {
+      const nome = nomeDaLinhaConversao(l, origens);
+      const t = celulaTexto(l.indicadores[indicador]);
+      return <li key={l.chave}>{nome}:{' '}
+        <button type="button" className={styles.numero} aria-label={`${rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
+          onClick={() => abrir({ leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nome}` })}>{t.quantidade}</button>{t.valor ? ` · ${t.valor}` : ''}
+      </li>;
+    })}</ul>
+  </details>;
 }
 
 export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido: Pedido; fechar: () => void }) {
@@ -100,10 +132,8 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   return <section className={styles.cartao} aria-labelledby="t-detalhe">
     <div className={styles.acoes}><h2 id="t-detalhe">{pedido.titulo}</h2><button type="button" className={styles.secundario} onClick={fechar}>Fechar lista</button></div>
     {!dados ? <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar} /> : <>
-      <p className={styles.muted}>{unidadeTexto(dados.unidade, dados.quantidade)}{dados.valorCentavos !== undefined ? ` · ${valorTexto(dados.valorCentavos)}` : ''}</p>
-      {dados.itens.length === 0 ? <p className={styles.vazio}>Sem dados.</p> : <ul>{dados.itens.map((i) => <li key={`${i.tipo}:${i.id}`}>
-        {i.nome} · {dataBr(i.data)}{i.importado ? ' · importado' : ''}{i.motivo ? ` · ${i.motivo}` : ''}{i.valorCentavos !== undefined ? ` · ${valorTexto(i.valorCentavos)}` : ''}
-      </li>)}</ul>}
+      <p className={styles.muted}>{unidadeTexto(dados.unidade, dados.quantidade)}{dados.valorCentavos !== undefined ? ` · ${valorTexto(dados.valorCentavos)}` : ''}{semValorTexto(dados.semValor) ? ` · ${semValorTexto(dados.semValor)}` : ''}</p>
+      {dados.itens.length === 0 ? <p className={styles.vazio}>Sem dados.</p> : <ul>{dados.itens.map((i) => <li key={`${i.tipo}:${i.id}`}>{itemTexto(i, dataBr)}</li>)}</ul>}
     </>}
   </section>;
 }
@@ -115,7 +145,7 @@ function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () =
   return <section className={styles.cartao} aria-labelledby="t-lacunas">
     <h2 id="t-lacunas">O que falta para os números ficarem completos</h2>
     {semData.quantidade > 0 && <>
-      <h3>Sem data de assinatura ({unidadeTexto('CONTRATO', semData.quantidade)}{semData.valorCentavos !== undefined ? ` · ${valorTexto(semData.valorCentavos)}` : ''})</h3>
+      <h3>Sem data de assinatura ({unidadeTexto('CONTRATO', semData.quantidade)}{semData.valorCentavos !== undefined ? ` · ${valorTexto(semData.valorCentavos)}` : ''}{semValorTexto(semData.semValor) ? ` · ${semValorTexto(semData.semValor)}` : ''})</h3>
       <p className={styles.muted}>Contratos importados sem data de assinatura confiável ficam fora de todo período.</p>
       <ul>{semData.itens.map((i) => <li key={i.id}>{i.nome}{i.valorCentavos !== undefined ? ` · ${valorTexto(i.valorCentavos)}` : ''}</li>)}</ul>
     </>}

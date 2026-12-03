@@ -108,10 +108,9 @@ export const saidaAtencaoSchema = z.object({
  * Conversão por campanha: o JSON do módulo único (lib/marketing/conversao-campanha.ts) sem transformação, igual ao da
  * tela e do MCP. O envelope é fechado; o conteúdo passa pela checagem de chaves proibidas como as demais saídas.
  */
-export const saidaConversaoSchema = z.object({
+export const saidaConversaoSchema = saidaLeituraSchema.extend({
+  // Rodada 1 do Astra (P1-1): o contrato que o cliente aceita (resumo, fatos, itens) + o JSON do módulo, já mascarado.
   capacidade: z.enum(["conversao_campanhas", "detalhar_conversao_campanhas"]),
-  estado: z.literal("informativo"),
-  itens: z.array(z.never()).max(0),
   conversao: z.object({
     versaoDefinicoes: z.string().max(60), universo: z.string().max(60), lidoEm: z.string().max(40),
     permissoes: z.object({ valores: z.boolean() }).strict(),

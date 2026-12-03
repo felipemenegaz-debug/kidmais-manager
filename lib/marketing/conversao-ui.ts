@@ -1,4 +1,4 @@
-import type { Indicador, LinhaRef, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
+import type { Correcao, Indicador, ItemDetalhe, LinhaRef, NivelProposta, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
 import { percentual, reais } from "./apresentacao.ts";
 
 /**
@@ -62,8 +62,8 @@ export const COLUNAS_MOVIMENTO = [
 
 /** Quantidade e, quando o indicador tem valor, o valor (ou o texto de valor indisponível). */
 export function celulaTexto(ind: Indicador | undefined) {
-  if (!ind) return { quantidade: "sem dados", valor: null };
-  return { quantidade: unidadeTexto(ind.unidade, ind.quantidade), valor: valorTexto(ind.valorCentavos) };
+  if (!ind) return { quantidade: "sem dados", valor: null, semValor: null };
+  return { quantidade: unidadeTexto(ind.unidade, ind.quantidade), valor: valorTexto(ind.valorCentavos), semValor: semValorTexto(ind.semValor) };
 }
 
 export function urlConversao(consulta: string, detalhe?: { leitura: "SAFRA" | "MOVIMENTO"; indicador: string; linha: string }) {
@@ -71,4 +71,58 @@ export function urlConversao(consulta: string, detalhe?: { leitura: "SAFRA" | "M
   if (detalhe) { p.set("leitura", detalhe.leitura); p.set("indicador", detalhe.indicador); p.set("linha", detalhe.linha); }
   const q = p.toString();
   return `/api/admin/marketing/conversao${detalhe ? "/detalhe" : ""}${q ? `?${q}` : ""}`;
+}
+
+/**
+ * Rodada 1 do Astra (P3-1): cada taxa abre a lista do numerador e a do denominador (os mesmos indicadores do módulo).
+ */
+export const TERMOS_DA_TAXA: Record<(typeof TAXAS_SAFRA)[number]["taxa"], { numerador: string; denominador: string }> = {
+  contatoProposta: { numerador: "proposta", denominador: "contatos" },
+  propostaContrato: { numerador: "assinaram", denominador: "proposta" },
+  contatoContrato: { numerador: "assinaram", denominador: "contatos" },
+};
+
+/**
+ * Rodada 1 do Astra (P2-b): seções expansíveis, cada uma com a sua lista. Pedidos e os três níveis de "Proposta enviada"
+ * na safra; recebimentos, estornos e devoluções separados no movimento.
+ */
+export const SECOES_SAFRA = [
+  { indicador: "pedidos", rotulo: "Pedidos (inclusive repetidos)" },
+  { indicador: "propostaRegistrada", rotulo: "Proposta enviada · registrada" },
+  { indicador: "propostaIdentificadaNaConversa", rotulo: "Proposta enviada · identificada na conversa" },
+  { indicador: "propostaInferidaPelaEtapa", rotulo: "Proposta enviada · inferida pela etapa (sem data de envio)" },
+] as const;
+export const SECOES_MOVIMENTO = [
+  { indicador: "recebimentos", rotulo: "Recebimentos" },
+  { indicador: "estornos", rotulo: "Estornos" },
+  { indicador: "devolucoes", rotulo: "Devoluções" },
+] as const;
+
+export const ROTULO_NIVEL: Record<NivelProposta, string> = {
+  REGISTRADA: "proposta registrada", IDENTIFICADA_NA_CONVERSA: "proposta identificada na conversa", INFERIDA_PELA_ETAPA: "proposta inferida pela etapa",
+};
+
+/** Rodada 1 do Astra (P2-c): subtotal visível dos itens sem valor (nunca somados como zero). */
+export function semValorTexto(semValor: number | undefined) {
+  return semValor ? `${semValor} ${semValor === 1 ? "item sem valor registrado" : "itens sem valor registrado"}` : null;
+}
+
+/** Uma linha da lista do detalhe: nome, data (ou "sem data"), nível da proposta, outras em aberto, motivo e valor. */
+export function itemTexto(i: Pick<ItemDetalhe, "nome" | "data" | "nivel" | "importado" | "motivo" | "outrasEmAberto" | "valorCentavos">, dataBr: (d: string) => string) {
+  const partes = [i.nome, i.data ? dataBr(i.data) : "sem data"];
+  if (i.nivel) partes.push(ROTULO_NIVEL[i.nivel]);
+  if (typeof i.outrasEmAberto === "number" && i.outrasEmAberto > 0) partes.push(`${i.outrasEmAberto} outra${i.outrasEmAberto === 1 ? "" : "s"} em aberto`);
+  if (i.importado) partes.push("importado");
+  if (i.motivo) partes.push(i.motivo);
+  const v = valorTexto(i.valorCentavos);
+  if (v) partes.push(v);
+  return partes.join(" · ");
+}
+
+/** Rodada 1 do Astra (P2-g): quem corrigiu e quando; sem autor, "autor não registrado". */
+export function autoriaTexto(c: Pick<Correcao, "autor" | "registradoEm">) {
+  const quando = new Date(c.registradoEm);
+  const instante = Number.isNaN(quando.getTime()) ? c.registradoEm
+    : quando.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return `${c.autor ?? "autor não registrado"}, ${instante}`;
 }
