@@ -1166,6 +1166,34 @@ test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; 
   ok(await rodar(b, ['--conferir-144']), /JA_APLICADA_POSTCHECK_PASS 144/);
 });
 
+test('147 (Meta CAPI): exige 145 concluída, aplica pelo registro e confere as chaves externas no postcheck', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const id of ['130', '131', '133', '134', '136']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  const aplicar147 = ['--aplicar-147-autorizado', '--backup', BACKUP];
+  ok(await rodar(b, aplicar147), /ANTECESSORA_PENDENTE 145 sem linha/, 3);
+  assert.equal((await sql(b, "SELECT to_regclass('public.meta_capi_eventos') t")).rows[0].t, null);
+  const tentativas = async () => (await sql(b, "SELECT situacao FROM operacao_migration_tentativas WHERE migration = '147'")).rows;
+  assert.deepEqual(await tentativas(), []);
+  await assert.rejects(gen.aplicarNoCliente({query: () => assert.fail('não pode enviar SQL')}, {id: '147', raiz}), /ID_PELO_REGISTRO 147/);
+
+  ok(await rodar(b, ['--aplicar-145-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 145/);
+  ok(await rodar(b, aplicar147), /APLICADA_POSTCHECK_PASS 147/);
+  ok(await rodar(b, aplicar147), /JA_APLICADA_POSTCHECK_PASS 147/);
+  assert.deepEqual(await tentativas(), [{situacao: 'CONCLUIDA'}]);
+  ok(await rodar(b, ['--conferir-147']), /POSTCHECK 147 PASS[\s\S]*JA_APLICADA_POSTCHECK_PASS 147/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '145,147']), /POSTCHECK 145 PASS[\s\S]*POSTCHECK 147 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  assert.equal((await genConferir(b, '147')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+
+  const pos = fs.readFileSync(path.join(raiz, 'database/checks/20261202_147_postcheck.sql'), 'utf8');
+  const [evidencia] = (await sql(b, pos)).rows;
+  assert.equal(evidencia.indices_externos_conferidos, true);
+  assert.equal(evidencia.chave_fechamentos, true);
+  await sql(b, "DROP INDEX public.kidmais147_versoes_assinadas; CREATE INDEX kidmais147_versoes_assinadas ON public.contrato_versoes (contrato_id) WHERE status = 'ASSINADA'");
+  ok(await rodar(b, ['--conferir-147']), /POSTCHECK 147 FALHOU.*indices_externos_conferidos/, 3);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

@@ -29,7 +29,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '150']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '150']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -43,10 +43,11 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // nenhum objeto da 138, da 139 nem da 143), sem portão: o código antigo ignora as colunas novas e o novo confere o catálogo antes de usá-las.
 // A 145 (comprovante do sinal) segue a 136 só por ordem: usa só objetos da 130 e da 131 (conferidos pelo precheck) e
 // é independente da 138, 139, 140, 143 e 144; sem portão.
+// A 147 (Meta CAPI) exige a 145 concluída no registro, também conferida pelo precheck; sem portão.
 // A 150 (bloqueio só da unidade principal no regime, D1) segue a 140: cria o helper kidmais150_principal_ou_fora, troca o corpo do
 // predicado que a 139 deixou e o da kidmais062_unidade_ativa() da 062, e lê empresa_unidades_regime; com a 140 concluída, a 139 está pela cadeia. Com a 150 presente,
 // a evidência VIGENTE da 133 e da 139 é o postcheck da 150 (gen.SUCESSORA_DE_CORPO 133 → 139 → 150); sem portão.
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '150': '140'});
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '150': '140'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -77,7 +78,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AMBIENTES_VALIDOS = Object.freeze(['production', 'staging']);
 /** Chave da trava advisory (sessão ou transação) de uma migration: a mesma para o registro e para o adaptador genérico de staging. */
 const chaveTrava = (amb, id) => { assert.ok(AMBIENTES_VALIDOS.includes(amb), 'AMBIENTE_INVALIDO'); return amb + ':' + id; };
-/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145 e 150 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
+/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145, 147 e 150 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
 const CHAVES_TRAVA = Object.freeze(AMBIENTES_VALIDOS.flatMap(a => ['129', ...ORDEM].map(id => chaveTrava(a, id))));
 const raizPadrao = path.resolve(__dirname, '..');
 const curta = e => String(e?.message ?? e).replace(/postgres(?:ql)?:\/\/\S+/gi, '<url>').replace(/\s+/g, ' ').slice(0, 300);
@@ -145,7 +146,8 @@ function lerDivergencias(r) {
   return linha.divergencias;
 }
 /** Postcheck concluído → {aprovado, motivo}; nunca lança por reprovação (o exigirAprovado que lança fica no APLICAR e nos legados). */
-function avaliarPostcheck(r) {
+function avaliarPostcheck(r, id) {
+  if (id === '147') return gen.avaliarCheck147(r);
   for (const x of [].concat(r ?? [])) for (const linha of x?.rows ?? [])
     if (linha && Object.hasOwn(linha, 'aprovado') && linha.aprovado !== true)
       return {aprovado: false, motivo: Array.isArray(linha.divergencias) && linha.divergencias.length ? linha.divergencias.join('; ') : 'aprovado=false'};
@@ -504,8 +506,8 @@ async function travar(ctx, db, id) {
   if (ok !== true) throw recusa(`EXECUTOR_ATIVO ${ctx.ambiente.nome}:${id}`, 1);
 }
 /** Postcheck READ ONLY em C → {aprovado, motivo}; P0001 = reprovação; outro erro propaga. */
-async function postcheckEmC(db, corpos) {
-  try { return avaliarPostcheck(await lerEmC(db, corpos.postcheck)); }
+async function postcheckEmC(db, corpos, id) {
+  try { return avaliarPostcheck(await lerEmC(db, corpos.postcheck), id); }
   catch (e) { if (sqlstateDe(e) === 'P0001') return {aprovado: false, motivo: curta(e)}; throw e; }
 }
 /**
@@ -520,7 +522,7 @@ async function corposVigentes(lerLinha, raiz, id, proprios) {
 async function postcheckVigenteEmC(db, raiz, id, proprios) {
   const v = await corposVigentes(async sql => (await lerEmC(db, sql)).rows?.[0], raiz, id, proprios);
   if (v.falha) return {aprovado: false, motivo: v.falha};
-  const pc = await postcheckEmC(db, v.corpos);
+  const pc = await postcheckEmC(db, v.corpos, v.via ?? id);
   return v.via && pc.aprovado ? {...pc, vigente: v.via} : pc;
 }
 async function estadoEmC(db, id) { return lerEstadoDe(id, (await lerEmC(db, sqlEstadoDe(id))).rows?.[0]); }
@@ -623,11 +625,11 @@ async function aplicar(ctx, {id, backup, portao}) {
       fase = 'identidade';
       try { ctx.ambiente.identidade((await db.query(ctx.ambiente.sqlIdentidade)).rows?.[0]); } catch (e) { if (sqlstateDe(e)) throw e; throw new Error('IDENTIDADE_RECUSADA ' + curta(e)); }
       if (pt) { fase = 'portao'; await db.query(pt.set); }
-      fase = 'precheck'; gen.exigirAprovado(await db.query(corpos.precheck), `precheck ${id}`);
+      fase = 'precheck'; gen.exigirAprovado(await db.query(corpos.precheck), `precheck ${id}`, id);
       // Gancho só de teste: outra sessão muda o catálogo e confirma entre o precheck e a migration, na mesma transação do corpo.
       await g.entrePrecheckEMigration?.({id, u, db});
       fase = 'migration'; await db.query(corpos.migration);
-      fase = 'postcheck'; gen.exigirAprovado(await db.query(corpos.postcheck), `postcheck ${id}`);
+      fase = 'postcheck'; gen.exigirAprovado(await db.query(corpos.postcheck), `postcheck ${id}`, id);
       fase = 'evidencia';
       const ev = await db.query(SQL.corpo, [amb, id, u, 1, 'INICIADA']);
       if (ev.rowCount !== 1) throw new Error('REGISTRO_DESATUALIZADO na evidência');

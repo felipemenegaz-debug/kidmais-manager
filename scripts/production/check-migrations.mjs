@@ -296,9 +296,9 @@ const approvedFiles = [
   // 145: comprovante do sinal enviado pela família com conferência pela Gestão (plano r3.1 S1), LOCAL 01/12/2026, vault "Plano tecnico
   // sinal com comprovante assistido 20261201". Duas tabelas novas com gatilhos de guarda; o código funciona sem elas. Exige 130 e 131 (e a 136 no registro).
   '20261201_145_pre_reserva_comprovantes.sql',
-  // 147: Conversions API (CAPI) da Meta por empresa, LOCAL 02/12/2026. Duas tabelas
-  // novas (configuração com token cifrado e fila de eventos). Adiciona UNIQUE (empresa_id, id)
-  // a fechamentos, com ACCESS EXCLUSIVE até o commit. O código funciona sem as novas tabelas. Exige empresas, fechamentos e a 145 no registro.
+  // 147: Conversions API (CAPI) da Meta por empresa, LOCAL 02/12/2026. Três tabelas novas (configurações, cursores e eventos)
+  // com RLS forçada. Adiciona uma chave única a fechamentos (ACCESS EXCLUSIVE até o commit) e índices em pre_reserva_recebimentos,
+  // contratos e contrato_versoes. O código funciona sem as novas tabelas. Aplicação pelo registro, com a 145 concluída.
   '20261202_147_meta_capi.sql',
   // 150: bloqueio só da unidade principal no regime de várias unidades (D1, passo P1), LOCAL 03/12/2026, plano
   // orquestracao/loop/unidades-d1-20261203/plano-tecnico.md §7. Cria o helper kidmais150_principal_ou_fora e troca dois

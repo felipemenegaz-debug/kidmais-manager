@@ -31,7 +31,7 @@ test('a ordem bate com approvedFiles do inventário: mesma ordem relativa a part
   // Fora da cadeia: só a 098 (excluída) e a 099/105 (já aplicadas), marcadas explicitamente e sem aplicador.
   const fora = o.ORDEM.filter(p => p.situacao !== 'APLICAR');
   assert.deepEqual(fora.map(p => [p.id, p.situacao, p.aplicador]), [['098', 'EXCLUIDA', null], ['099', 'JA_APLICADA', null], ['105', 'JA_APLICADA', null],
-    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'SEM_APLICADOR', null], ['150', 'PELO_REGISTRO', null]]);
+    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null]]);
   for (const p of fora.filter(x => x.situacao === 'PELO_REGISTRO')) { assert.equal(p.registro, o.REGISTRO); assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-' + (p.id === '129' ? '129-bootstrap' : p.id) + '-autorizado'), p.id); }
   assert.match(fora[0].escopo, /nunca entra/); assert.match(fora[0].escopo, /a 102 e a 108 recusam/);
   // Os passos que rodam, achatados, são o inventário sem 098, 099 e 105, NA MESMA ORDEM.
@@ -89,9 +89,7 @@ test('proximoPasso: começa no CONFERIR da 089, segue CONFERIR → APLICAR → C
     assert.equal(r.acao, 'EXECUTAR'); assert.deepEqual({id: r.id, fase: r.fase}, SEQUENCIA[n]);
     assert.equal(r.exige !== undefined, r.fase === 'APLICAR', 'autorização e backup lembrados só no APLICAR');
   }
-  // Com a 147 SEM_APLICADOR, a cadeia toda com 0 NÃO conclui: para nomeando a pendente.
-  assert.deepEqual(o.proximoPasso(ok(SEQUENCIA, SEQUENCIA.length)), {acao: 'PARAR', motivo: 'MIGRATION_SEM_APLICADOR', passos: 30, pendentes: ['147'],
-    significado: 'migration(s) 147 sem aplicador de production: a promoção NÃO está completa'});
+  assert.deepEqual(o.proximoPasso(ok(SEQUENCIA, SEQUENCIA.length)), {acao: 'CONCLUIDA', passos: o.PASSOS.length});
   // O 094 lembra o deploy do código novo antes do CONFERIR dele.
   const i094 = SEQUENCIA.findIndex(x => x.id === '094');
   assert.match(o.proximoPasso(ok(SEQUENCIA, i094)).exigeAntes, /código NOVO já implantado/);
@@ -164,28 +162,28 @@ test('143 (Astra r1, P1): o passo e o roteiro dizem a sequência H-2a em todas a
   assert.ok(linha.some(l => /SEQUÊNCIA/.test(l) && /PISO DE VOLTA/.test(l)), 'o roteiro gerado traz a sequência e o piso');
 });
 
-test('SEM_APLICADOR (147): bloqueio visível — nunca CONCLUIDA, lembrado em cada EXECUTAR, no roteiro e sem caminho de aplicação', () => {
-  assert.deepEqual(o.PENDENTES_SEM_APLICADOR, ['147']);
+test('147 vai pelo registro e mantém o escopo, a antecessora e a autorização no roteiro', () => {
+  assert.deepEqual(o.PENDENTES_SEM_APLICADOR, []);
   const p147 = o.ORDEM.find(p => p.id === '147');
-  assert.deepEqual([p147.situacao, p147.aplicador, p147.registro], ['SEM_APLICADOR', null, undefined]);
-  assert.match(p147.escopo, /NÃO aplicada em ambiente nenhum/); assert.match(p147.escopo, /autorizada por Felipe/);
-  assert.ok(!o.PASSOS.some(p => p.migrations.includes('147')), 'a 147 não é passo da cadeia');
-  // Do primeiro EXECUTAR ao último, a pendente vem junto; no fim, PARAR (nunca CONCLUIDA).
-  for (let n = 0; n < SEQUENCIA.length; n++) assert.deepEqual(o.proximoPasso(ok(SEQUENCIA, n)).pendentesSemAplicador, ['147'], 'EXECUTAR ' + n);
-  const fim = o.proximoPasso(ok(SEQUENCIA, SEQUENCIA.length));
-  assert.equal(fim.acao, 'PARAR'); assert.equal(fim.motivo, 'MIGRATION_SEM_APLICADOR'); assert.deepEqual(fim.pendentes, ['147']);
-  // Roteiro: a regra e a linha da tabela "Fora da cadeia".
-  const r = o.roteiro();
-  assert.ok(r.includes('**SEM_APLICADOR** (147)')); assert.ok(r.includes('**não termina CONCLUIDA**'));
-  assert.ok(r.includes('| 147 | SEM_APLICADOR | Conversions API da Meta'));
+  assert.deepEqual([p147.situacao, p147.aplicador, p147.registro], ['PELO_REGISTRO', null, o.REGISTRO]);
   assert.match(p147.escopo, /três tabelas novas: configurações, cursores e eventos/);
-  // A regra do registro lista só as PELO_REGISTRO, sem a 147 (antes dizia "cada 130+", o que a incluía).
-  assert.ok(!o.IDS_PELO_REGISTRO.includes('147') && o.IDS_PELO_REGISTRO.includes('145') && o.IDS_PELO_REGISTRO.includes('150'));
+  assert.match(p147.escopo, /exige, no registro, a 145/);
+  assert.ok(p147.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-147-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
+  assert.ok(!o.PASSOS.some(p => p.migrations.includes('147')));
+  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-3), ['145', '147', '150']);
+  assert.ok(o.roteiro().includes('| 147 | PELO_REGISTRO | Conversions API da Meta'));
+});
+
+test('SEM_APLICADOR sintética: bloqueio visível em cada EXECUTAR, no roteiro e ao fim da cadeia', () => {
+  const pendente = o.semAplicador('999', 'migration sintética');
+  const ordem = [...o.ORDEM, pendente];
+  assert.deepEqual([pendente.situacao, pendente.aplicador, pendente.registro], ['SEM_APLICADOR', null, undefined]);
+  for (let n = 0; n < SEQUENCIA.length; n++) assert.deepEqual(o.proximoPasso(ok(SEQUENCIA, n), ordem).pendentesSemAplicador, ['999'], 'EXECUTAR ' + n);
+  assert.deepEqual(o.proximoPasso(ok(SEQUENCIA, SEQUENCIA.length), ordem), {acao: 'PARAR', motivo: 'MIGRATION_SEM_APLICADOR',
+    passos: o.PASSOS.length, pendentes: ['999'], significado: 'migration(s) 999 sem aplicador de production: a promoção NÃO está completa'});
+  const r = o.roteiro(ordem);
+  assert.ok(r.includes('**SEM_APLICADOR** (999)')); assert.ok(r.includes('**não termina CONCLUIDA**'));
+  assert.ok(r.includes('| 999 | SEM_APLICADOR | migration sintética'));
   const regraRegistro = r.split('\n').find(l => l.startsWith('- As PELO_REGISTRO ('));
-  assert.ok(regraRegistro, 'regra do registro no roteiro');
-  assert.ok(regraRegistro.includes(`(${o.IDS_PELO_REGISTRO.join(', ')})`) && !/\b147\b/.test(regraRegistro) && !regraRegistro.includes('130+'));
-  // Nenhum aplicador de production conhece a 147: nem o genérico nem o registro.
-  const gen = require('./migration-generico-production.cjs'), reg = require('./registro-migrations-banco.cjs');
-  assert.ok(!gen.IDS.includes('147') && !gen.SO_PELO_REGISTRO.includes('147'));
-  assert.ok(!reg.ORDEM.includes('147'));
+  assert.ok(regraRegistro.includes(`(${o.IDS_PELO_REGISTRO.join(', ')})`) && !/\b999\b/.test(regraRegistro));
 });

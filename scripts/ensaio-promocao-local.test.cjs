@@ -116,35 +116,42 @@ test('cliente do ensaio: 127.0.0.1, papel do descartável, sem connectionString 
   assert.deepEqual(e.ENV_DOS_NUCLEOS, {WHATSAPP_ATENDIMENTO_MULTIEMPRESA: 'false'});
 });
 
-test('ordem: a cadeia é a de PASSOS × FASES de promocao-production-ordem, decidida por proximoPasso, e com a 147 SEM_APLICADOR termina PARADA nomeando-a', async () => {
+const dadosComPendente = [...ordem.ORDEM, ordem.semAplicador('999', 'migration sintética')];
+const ordemComPendente = {...ordem, proximoPasso: feitos => ordem.proximoPasso(feitos, dadosComPendente)};
+
+test('ordem: percorre PASSOS × FASES; conclui com todos em 0 e para se houver SEM_APLICADOR', async () => {
   const vistos = [];
-  const r = await e.percorrer(ordem, async (p, fase) => { vistos.push(`${p.id} ${fase}`); return {passo: p.id, fase, codigo: 0, resultado: 'OK'}; });
-  // Tudo com 0, mas a 147 não tem aplicador: PARADA com ela nomeada (não o último passo), nunca CONCLUIDA.
-  assert.equal(r.situacao, 'PARADA'); assert.deepEqual(r.pendentesSemAplicador, ['147']);
-  assert.deepEqual([r.parada.motivo, r.parada.passo, r.parada.fase, r.parada.codigo], ['MIGRATION_SEM_APLICADOR', '147', null, null]);
+  const concluida = await e.percorrer(ordem, async (p, fase) => {
+    vistos.push(`${p.id} ${fase}`);
+    return {passo: p.id, fase, codigo: 0, resultado: 'OK'};
+  });
+  assert.equal(concluida.situacao, 'CONCLUIDA');
+  const r = await e.percorrer(ordemComPendente, async (p, fase) => ({passo: p.id, fase, codigo: 0, resultado: 'OK'}));
+  assert.equal(r.situacao, 'PARADA'); assert.deepEqual(r.pendentesSemAplicador, ['999']);
+  assert.deepEqual([r.parada.motivo, r.parada.passo, r.parada.fase, r.parada.codigo], ['MIGRATION_SEM_APLICADOR', '999', null, null]);
   const texto = e.relatorioTexto({modo: 'cadeia', situacao: r.situacao, alvo: {host: 'h', porta: 1, banco: 'b'}, versaoPg: 180000, inicio: '-', fim: '-',
     passos: [], parada: r.parada, pendentesSemAplicador: r.pendentesSemAplicador, contagens: {antes: {tabelas: 0, linhas: {}}, depois: {tabelas: 0, linhas: {}}}, valoresDeEnsaio: [], naoExercido: []});
-  assert.match(texto, /PENDENTE: migration\(s\) 147 SEM APLICADOR de production — a promoção NÃO está completa/);
+  assert.match(texto, /PENDENTE: migration\(s\) 999 SEM APLICADOR de production — a promoção NÃO está completa/);
   assert.match(texto, /situação PARADA/);
   assert.deepEqual(vistos, ordem.PASSOS.flatMap(p => ordem.FASES.map(f => `${p.id} ${f}`)));
   assert.equal(r.linhas.length, ordem.PASSOS.length * 3);
   assert.ok(!vistos.some(v => /^(098|099|105) /.test(v)), '098 excluída; 099 e 105 já aplicadas');
 });
 
-test('principal: com os passos já em 0 e a 147 SEM_APLICADOR, sai com código 2, PARADA e a linha PENDENTE no relatório gravado', async () => {
-  // A ordem real, com o histórico de todos os passos em 0 já embutido: o primeiro proximoPasso é o PARAR MIGRATION_SEM_APLICADOR.
+test('principal: com os passos já em 0 e uma migration SEM_APLICADOR, sai com código 2, PARADA e a linha PENDENTE no relatório gravado', async () => {
+  // O histórico em 0 leva a ordem sintética direto à decisão de encerramento.
   const tudoEmZero = ordem.PASSOS.flatMap(p => ordem.FASES.map(fase => ({id: p.id, fase, codigo: 0})));
-  const ordemNoFim = {...ordem, proximoPasso: feitos => ordem.proximoPasso([...tudoEmZero, ...feitos])};
+  const ordemNoFim = {...ordemComPendente, proximoPasso: feitos => ordemComPendente.proximoPasso([...tudoEmZero, ...feitos])};
   const {Cliente} = clienteSimulado();
   const pasta = path.join(novaPasta(), 'sem-aplicador');
   const {codigo, saida, texto} = await e.principal(['--porta', PORTA, '--banco', BANCO], ENV, {Client: Cliente, pasta, ordem: ordemNoFim});
   assert.equal(codigo, 2); assert.equal(saida.situacao, 'PARADA'); assert.deepEqual(saida.passos, []);
-  assert.deepEqual(saida.pendentesSemAplicador, ['147']);
-  assert.deepEqual([saida.parada.motivo, saida.parada.passo], ['MIGRATION_SEM_APLICADOR', '147']);
-  const linha = /PENDENTE: migration\(s\) 147 SEM APLICADOR de production — a promoção NÃO está completa/;
+  assert.deepEqual(saida.pendentesSemAplicador, ['999']);
+  assert.deepEqual([saida.parada.motivo, saida.parada.passo], ['MIGRATION_SEM_APLICADOR', '999']);
+  const linha = /PENDENTE: migration\(s\) 999 SEM APLICADOR de production — a promoção NÃO está completa/;
   assert.match(texto, linha);
   assert.match(fs.readFileSync(path.join(pasta, 'relatorio.txt'), 'utf8'), linha);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pasta, 'relatorio.json'), 'utf8')).pendentesSemAplicador, ['147']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pasta, 'relatorio.json'), 'utf8')).pendentesSemAplicador, ['999']);
 });
 
 test('todo passo da ordem tem núcleo de ensaio e as flags do passo são aceitas por ele (cliente que não conecta: FALHA 2, nunca recusa 1)', async () => {

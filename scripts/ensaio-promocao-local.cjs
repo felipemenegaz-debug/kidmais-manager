@@ -389,7 +389,8 @@ async function rodarFase(p, fase, ctx) {
 
 /**
  * A cadeia inteira: `proximoPasso` recebe os resultados já obtidos e diz o próximo, CONCLUIDA ou PARAR. Nada é pulado nem
- * repetido; a primeira fase com código diferente de 0 encerra.
+ * repetido; a primeira fase com código diferente de 0 encerra. Mesmo com todas as fases em 0, uma migration
+ * SEM_APLICADOR na ordem recebida deixa o ensaio PARADA.
  */
 async function percorrer(ordem, rodar) {
   const resultados = [], linhas = [];
