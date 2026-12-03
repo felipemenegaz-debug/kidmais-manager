@@ -11,6 +11,7 @@ import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { registrarLeadPublico, sinaisDaRequisicao, urlDoPedidoPublico } from "@/lib/marketing/meta/lead-publico";
+import { configuracaoSite } from "@/lib/site/configuracao";
 import { eventIdDe } from "@/lib/marketing/meta/normalizacao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
@@ -135,9 +136,9 @@ export async function POST(request: NextRequest) {
 
   // Pacote antes de qualquer operação, pelo endereço (sem banco): endereço atual (dona da agenda pública) = só os sete
   // ids V1, como antes (fora deles: 400 "Dados inválidos."); /b/<código> = id V1 ou código do pacote (POCKET, P_…).
-  let enderecoDaEmpresa: boolean;
+  let codigoEmpresa: string | null;
   try {
-    enderecoDaEmpresa = codigoEmpresaDoPedido(request.nextUrl) !== null;
+    codigoEmpresa = codigoEmpresaDoPedido(request.nextUrl);
   } catch (error) {
     // Mesmo formato da recusa do escopo abaixo (código de empresa inválido = 404 do escopo).
     if (isAvailabilityServiceError(error)) {
@@ -145,6 +146,7 @@ export async function POST(request: NextRequest) {
     }
     return apiErrorResponse(error);
   }
+  const enderecoDaEmpresa = codigoEmpresa !== null;
   const codigoPacote = codigoDoPacoteDaTela(dados.data.pacote, enderecoDaEmpresa);
   if (!codigoPacote) {
     return enderecoDaEmpresa
@@ -324,7 +326,12 @@ export async function POST(request: NextRequest) {
     const sinaisMeta = sinaisDaRequisicao({ cookie: request.headers.get("cookie"), ip: meta.ip, navegador: meta.userAgent });
     const metaEventId = sinaisMeta.consentiu ? eventIdDe("Lead", fechamento.id) : null;
     if (metaEventId) {
-      const urlOrigem = urlDoPedidoPublico(request.headers.get("referer"), request.headers.get("x-forwarded-host") ?? request.headers.get("host"));
+      const urlOrigem = urlDoPedidoPublico(
+        request.headers.get("referer"),
+        request.headers.get("x-forwarded-host") ?? request.headers.get("host"),
+        configuracaoSite().origem,
+        codigoEmpresa,
+      );
       const empresaMeta = escopo.empresaId;
       const pedidoMeta = fechamento.id;
       after(() => registrarLeadPublico(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, urlOrigem));

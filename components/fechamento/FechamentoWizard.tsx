@@ -25,7 +25,7 @@ import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
-import { eventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
+import { useEventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
 import { focarPrimeiroErro, mapaErros, propsCampo, type ErroCampo } from "@/lib/ui/erros-formulario";
@@ -289,6 +289,7 @@ async function lerErroApi(resposta: Response, fallback: string) {
 
 
 export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
+  const eventoMeta = useEventoMeta();
   const marca = useMarcaPublica();
   // Endereço por empresa: regras entregues pela página (servidor). Endereço atual: regras da empresa configurada,
   // lidas em /api/fechamentos/pacotes; até chegarem (ou antes da 077), o legado — o mesmo que o servidor aplica.
@@ -310,7 +311,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   useEffect(() => {
     idCheckoutMeta.current ??= idDeOcorrenciaMeta("checkout");
     eventoMeta("InitiateCheckout", {}, idCheckoutMeta.current);
-  }, []);
+  }, [eventoMeta]);
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});

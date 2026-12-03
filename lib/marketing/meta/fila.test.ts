@@ -40,6 +40,9 @@ test('sinais: sem consentimento nada é gravado; fbc do cookie vence o fbclid; I
   assert.deepEqual(sinaisParaGravar(sinaisBase), { fbc: 'fb.1.1764633600000.IwAR_abc123XYZ', fbp: 'fb.1.1764633600000.987', ip: '200.1.2.3', navegador: 'Mozilla/5.0' });
   assert.equal(sinaisParaGravar({ ...sinaisBase, fbcCookie: 'fb.1.1764000000000.Outro' })!.fbc, 'fb.1.1764000000000.Outro');
   assert.equal(sinaisParaGravar({ ...sinaisBase, ip: "1.2.3.4'; drop" })!.ip, null);
+  assert.equal(sinaisParaGravar({ ...sinaisBase, ip: '999.999.999.999' })!.ip, null);
+  assert.equal(sinaisParaGravar({ ...sinaisBase, ip: 'fe80::1%eth0' })!.ip, null);
+  assert.equal(sinaisParaGravar({ ...sinaisBase, ip: '2001:db8::1' })!.ip, '2001:db8::1');
   assert.equal(sinaisParaGravar({ ...sinaisBase, navegador: 'x'.repeat(900) })!.navegador!.length, 512);
 });
 
@@ -64,13 +67,22 @@ test('Lead: empresa desligada não grava nada', async () => {
 
 test('Lead: ligada declara o alcance da empresa e grava sinais e evento, deduplicado, com a URL limpa', async () => {
   const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true }] } : undefined);
-  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase, 'https://iafest.com.br/b/kidmais/disponibilidade?fbclid=x'), `lead-${PED}`);
+  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase,
+    'https://iafest.com.br/b/kidmais/disponibilidade?fbclid=x', { META_CAPI_EMBUTIDO: 'on' }), `lead-${PED}`);
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
   const [sinais, evento] = b.chamadas.filter((c) => c.sql.includes('INSERT'));
   assert.match(sinais.sql, /INSERT INTO meta_capi_sinais[\s\S]*FROM fechamentos f WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, fechamento_id\) DO NOTHING/);
   assert.deepEqual(sinais.valores, [EMP, PED, 'fb.1.1764633600000.IwAR_abc123XYZ', 'fb.1.1764633600000.987', '200.1.2.3', 'Mozilla/5.0']);
   assert.match(evento.sql, /INSERT INTO meta_capi_eventos[\s\S]*WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
   assert.deepEqual(evento.valores, [EMP, PED, `lead-${PED}`, 'https://iafest.com.br/b/kidmais/disponibilidade']);
+});
+
+test('Lead: sem ciclo de retenção grava o evento sem armazenar sinais', async () => {
+  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true }] } : undefined);
+  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase, 'https://iafest.com.br/fechamento', {}), `lead-${PED}`);
+  const gravacoes = b.chamadas.filter((c) => c.sql.includes('INSERT'));
+  assert.equal(gravacoes.length, 1);
+  assert.match(gravacoes[0].sql, /INSERT INTO meta_capi_eventos/);
 });
 
 test('varredura: sinal com garantia e contrato assinado depois de ligar; importado fora; dedup por event_id', () => {
@@ -88,8 +100,10 @@ test('espera cresce e para em 6 horas', () => {
   assert.deepEqual([1, 2, 3, 4, 10, 20].map(esperaMinutos), [1, 2, 4, 8, 360, 360]);
 });
 
-type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean };
+type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean; perderPosseNaRenovacao?: number };
+const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
+  let renovacoes = 0;
   const cif = opcoes.cifrado ?? cifrarTokenMeta(TOKEN, EMP, env);
   const reservados = [
     { id: '1', empresa_id: EMP, event_id: `purchase-${PED}`, evento: 'Purchase', fechamento_id: PED, valor_centavos: '850000', ocorrido_em: new Date('2026-12-02T12:00:00Z'), tentativas: opcoes.tentativas ?? 0, url_origem: null },
@@ -98,6 +112,7 @@ function cenario(opcoes: Opcoes = {}) {
   return bancoFalso((sql, v) => {
     if (sql.includes('INSERT INTO meta_capi_eventos')) return { rowCount: 0 };
     if (sql.includes('SELECT DISTINCT empresa_id')) return { rows: [{ empresa_id: EMP }] };
+    if (ehRenovacao(sql)) return { rowCount: ++renovacoes === opcoes.perderPosseNaRenovacao ? 0 : (v[2] as string[]).length };
     if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) return { rows: reservados };
     if (sql.includes('FROM meta_capi_configuracoes WHERE empresa_id')) {
       return { rows: [{ pixel_id: '123456789012', token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
@@ -124,7 +139,8 @@ function graphFalso(responder: (corpo: Corpo) => { status?: number; json: unknow
   }) as unknown as typeof fetch };
   return { deps, enviados };
 }
-const posseDa = (b: ReturnType<typeof bancoFalso>) => b.chamadas.find((c) => c.sql.includes('UPDATE meta_capi_eventos e SET posse_ate'))!.valores[1];
+const ehReserva = (sql: string) => sql.includes('UPDATE meta_capi_eventos e SET posse_ate') && !ehRenovacao(sql);
+const posseDa = (b: ReturnType<typeof bancoFalso>) => b.chamadas.find((c) => ehReserva(c.sql))!.valores[1];
 const falhas = (b: ReturnType<typeof bancoFalso>) => b.chamadas.filter((c) => c.sql.includes('ultimo_erro=$4'));
 
 test('ciclo: alcance global, envia o lote da empresa com hash, descarta evento sem identificador, marca ENVIADO sob a posse', async () => {
@@ -171,7 +187,7 @@ test('posse: conclusão de uma reserva vencida (posse_id trocado) não altera a 
 test('reserva por empresa, perto do envio: uma reserva por empresa listada, com posse própria', async () => {
   const b = cenario();
   await processarCiclo({ transacao: b.transacao, graph: graphFalso().deps, env });
-  const reservas = b.chamadas.filter((c) => c.sql.includes('UPDATE meta_capi_eventos e SET posse_ate'));
+  const reservas = b.chamadas.filter((c) => ehReserva(c.sql));
   assert.equal(reservas.length, 1);
   assert.equal(reservas[0].valores[0], EMP);
   assert.match(reservas[0].sql, /WHERE empresa_id = \$1/);
@@ -209,6 +225,23 @@ test('rejeição de conteúdo divide o lote: o evento bom vai, só o ruim vira E
   assert.equal(r.falhas, 1);
   assert.deepEqual(b.chamadas.find((c) => c.sql.includes("estado='ENVIADO'"))!.valores[0], '1');
   assert.deepEqual(falhas(b).map((c) => [c.valores[0], c.valores[2], c.valores[3]]), [['2', 'ERRO', 'HTTP_400:META_100']]);
+});
+
+test('divisão conclui cada sublote e para se perder a posse do restante', async () => {
+  const b = cenario({ doisComContato: true, perderPosseNaRenovacao: 3 });
+  const g = graphFalso((c) => c.data.length > 1
+    ? { status: 400, json: { error: { code: 100 } } }
+    : { json: { events_received: 1 } });
+  const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+  assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2, 1]);
+  assert.equal(r.enviados, 1);
+  const renovacoes = b.chamadas.filter((c) => ehRenovacao(c.sql));
+  assert.deepEqual(renovacoes.map((c) => c.valores.slice(0, 3)), [
+    [EMP, posseDa(b), ['1', '2']], [EMP, posseDa(b), ['2', '1']], [EMP, posseDa(b), ['2']],
+  ]);
+  assert.ok(renovacoes.every((c) => /posse_ate > clock_timestamp\(\)/.test(c.sql)));
+  const conclusao = b.chamadas.findIndex((c) => c.sql.includes("estado='ENVIADO'"));
+  assert.ok(conclusao >= 0 && conclusao < b.chamadas.indexOf(renovacoes[2]));
 });
 
 test('falha temporária volta para a fila com espera; esgotou as tentativas vira ERRO; erro só em código', async () => {
@@ -267,11 +300,13 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
     if (sql.includes("estado='ENVIADO'")) return { rows: [{ evento: 'Purchase', enviado_em: '2026-12-02 12:00:00+00', simulado: true }] };
     if (sql.includes("estado='ERRO'")) return { rows: [{ evento: 'Lead', ultimo_erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02 12:01:00+00' }] };
     if (sql.includes('GROUP BY estado')) return { rows: [{ estado: 'PENDENTE', n: '3' }, { estado: 'ENVIADO', n: '5' }] };
+    if (sql.includes("estado='PENDENTE'")) return { rows: [{ n: '4' }] };
     return undefined;
   });
   const p = await painelMeta(b.tx, EMP);
   assert.deepEqual(p.ultimoEnviado, { evento: 'Purchase', enviadoEm: '2026-12-02 12:00:00+00', simulado: true });
-  assert.equal(p.pendentes, 3);
+  assert.equal(p.pendentes, 4);
+  assert.equal(p.contagem.PENDENTE, 3);
   assert.deepEqual(p.comErro, [{ evento: 'Lead', erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02 12:01:00+00' }]);
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
   assert.ok(b.chamadas.slice(1).every((c) => c.valores[0] === EMP && /empresa_id=\$1/.test(c.sql)));

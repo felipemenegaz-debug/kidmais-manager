@@ -1,76 +1,115 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { COOKIE_CONSENTIMENTO, cookieDeConsentimento, cookieDoFbclid, lerCookie } from '@/lib/marketing/meta/consentimento';
 import styles from './PixelMeta.module.css';
 
-/**
- * Aviso de cookies + pixel da Meta nas páginas públicas. Sem pixel configurado e ligado, não renderiza nada.
- * O script da Meta (connect.facebook.net) só é inserido depois do Aceitar; Recusar grava a escolha e nada carrega.
- * Os eventos da página (ViewContent, InitiateCheckout, Lead) passam por `eventoMeta`, que espera o pixel e some sem
- * consentimento.
- *
- * Várias empresas na mesma aba (navegação do Next sem recarregar): cada evento sai com `trackSingle` para o pixel da
- * página atual, nunca `track` (que iria para todos os pixels já iniciados). Ao trocar de página ou de pixel, os eventos
- * pendentes da página anterior são descartados. O envio confere o cookie 'aceito' na hora de sair.
- */
-
-type Fbq = ((...args: unknown[]) => void) & { callMethod?: (...a: unknown[]) => void; queue: unknown[]; loaded: boolean; version: string; push: unknown };
-type Pendente = { pixel: string | null; evento: string; dados: Record<string, unknown>; eventId?: string };
-type EstadoMeta = { pixelAtual: string | null; iniciados: string[]; pendentes: Pendente[] };
-type JanelaMeta = Window & { fbq?: Fbq; _fbq?: Fbq; __iafestMeta?: EstadoMeta };
+type Fbq = ((...args: unknown[]) => void) & {
+  callMethod?: (...args: unknown[]) => void;
+  queue: unknown[];
+  loaded: boolean;
+  version: string;
+  push: unknown;
+};
+type JanelaMeta = Window & { fbq?: Fbq; _fbq?: Fbq };
+type EventoMeta = 'ViewContent' | 'InitiateCheckout' | 'Lead';
+type Pendente = { evento: EventoMeta; dados: Record<string, unknown>; eventId: string };
+type RegistrarEvento = (evento: EventoMeta, dados: Record<string, unknown>, eventId: string) => void;
 
 export const SCRIPT_META = 'https://connect.facebook.net/en_US/fbevents.js';
+const ContextoMeta = createContext<RegistrarEvento>(() => {});
+const iniciados = new Set<string>();
+let paginaAtual: symbol | null = null;
+let carregamento: Promise<void> | undefined;
 
-function seguro() { return typeof location !== 'undefined' && location.protocol === 'https:'; }
-
-function estado() {
-  return ((window as JanelaMeta).__iafestMeta ??= { pixelAtual: null, iniciados: [], pendentes: [] });
-}
-
+function seguro() { return location.protocol === 'https:'; }
 function aceitoAgora() { return lerCookie(document.cookie, COOKIE_CONSENTIMENTO) === 'aceito'; }
 
-function carregarPixel(pixelId: string, src: string) {
+function carregarSdk(src: string) {
   const w = window as JanelaMeta;
+  if (w.fbq?.callMethod) return Promise.resolve();
   if (!w.fbq) {
-    const fbq = function (...args: unknown[]) { if (fbq.callMethod) fbq.callMethod(...args); else fbq.queue.push(args); } as Fbq;
+    const fbq = function (...args: unknown[]) {
+      if (fbq.callMethod) fbq.callMethod(...args);
+    } as Fbq;
     fbq.push = fbq; fbq.loaded = true; fbq.version = '2.0'; fbq.queue = [];
     w.fbq = fbq; w._fbq = fbq;
-    const s = document.createElement('script');
-    s.async = true; s.src = src; s.dataset.metaPixel = '1';
-    document.head.appendChild(s);
   }
-  const m = estado();
-  if (!m.iniciados.includes(pixelId)) { w.fbq!('init', pixelId); m.iniciados.push(pixelId); }
-  w.fbq!('trackSingle', pixelId, 'PageView');
+  return carregamento ??= new Promise<void>((resolve) => {
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = src;
+    script.dataset.metaPixel = '1';
+    script.onload = () => resolve();
+    script.onerror = () => {
+      script.remove();
+      carregamento = undefined;
+      resolve();
+    };
+    document.head.appendChild(script);
+  });
 }
 
-function descarregarPendentes() {
-  const w = window as JanelaMeta;
-  const m = w.__iafestMeta;
-  if (!m || !w.fbq || !m.pixelAtual || !m.iniciados.includes(m.pixelAtual) || !aceitoAgora()) return;
-  const pixel = m.pixelAtual;
-  for (const p of m.pendentes.splice(0)) {
-    if (p.pixel !== null && p.pixel !== pixel) continue; // de outra página/empresa: não sai
-    w.fbq('trackSingle', pixel, p.evento, p.dados, p.eventId ? { eventID: p.eventId } : undefined);
+function criarPaginaMeta(pixelId: string) {
+  const id = Symbol();
+  const pendentes: Pendente[] = [];
+  let pageViewEmitido = false;
+  function ativa() { return paginaAtual === id; }
+  function limpar() { pendentes.length = 0; }
+
+  function executar(...args: unknown[]) {
+    const fbq = (window as JanelaMeta).fbq;
+    if (!ativa() || !fbq?.callMethod || !aceitoAgora()) return false;
+    fbq(...args);
+    return true;
   }
+
+  function descarregarPendentes() {
+    if (!ativa()) return;
+    if (decisaoDoCookie() === 'recusado') limpar();
+    if (!iniciados.has(pixelId)) {
+      if (!executar('set', 'autoConfig', false, pixelId) || !executar('init', pixelId)) return;
+      iniciados.add(pixelId);
+    }
+    if (!pageViewEmitido) {
+      if (!executar('trackSingle', pixelId, 'PageView')) return;
+      pageViewEmitido = true;
+    }
+    while (pendentes.length) {
+      const p = pendentes[0];
+      if (!executar('trackSingle', pixelId, p.evento, p.dados, { eventID: p.eventId })) return;
+      pendentes.shift();
+    }
+  }
+
+  const registrar: RegistrarEvento = (evento, dados, eventId) => {
+    if (!ativa()) return;
+    if (decisaoDoCookie() === 'recusado') {
+      limpar();
+      return;
+    }
+    if (!pendentes.some((p) => p.eventId === eventId)) pendentes.push({ evento, dados, eventId });
+    if (pendentes.length > 20) pendentes.shift();
+    descarregarPendentes();
+  };
+  return {
+    ativa, limpar, registrar, descarregarPendentes,
+    entrar() {
+      paginaAtual = id;
+      return () => {
+        if (ativa()) paginaAtual = null;
+        limpar();
+      };
+    },
+  };
 }
 
-/** Dispara um evento padrão; antes do Aceitar fica guardado na página e só sai se a pessoa aceitar. */
-export function eventoMeta(evento: 'ViewContent' | 'InitiateCheckout' | 'Lead', dados: Record<string, unknown> = {}, eventId?: string) {
-  if (typeof window === 'undefined') return;
-  if (lerCookie(document.cookie, COOKIE_CONSENTIMENTO) === 'recusado') return;
-  // A fila existe mesmo antes do componente montar (efeitos dos filhos rodam antes); sem pixel na página, nada a lê.
-  const m = estado();
-  m.pendentes.push({ pixel: m.pixelAtual, evento, dados, eventId });
-  if (m.pendentes.length > 20) m.pendentes.shift();
-  descarregarPendentes();
+/** A função fica vinculada à página que a obteve, inclusive quando usada após um await. */
+export function useEventoMeta() {
+  return useContext(ContextoMeta);
 }
 
-/**
- * Id de uma ocorrência lógica (uma visita à tela, um início de pedido). Guardado num useRef pela tela, o mesmo id
- * volta se o efeito rodar de novo, e a Meta descarta a repetição.
- */
+/** Id de uma ocorrência lógica, preservado pela tela se o efeito rodar novamente. */
 export function idDeOcorrenciaMeta(prefixo: 'view' | 'checkout') {
   const c = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -91,43 +130,45 @@ function decisaoDoCookie(): 'aceito' | 'recusado' | null {
   return atual === 'aceito' || atual === 'recusado' ? atual : null;
 }
 
-/** `scriptSrc` existe só para a prova local (página de preview) trocar o script da Meta por um inerte. */
-export default function PixelMeta({ pixelId, scriptSrc = SCRIPT_META }: { pixelId: string | null; scriptSrc?: string }) {
-  // No servidor e na hidratação a decisão é 'lendo' (nada aparece); no navegador vem do cookie.
+function PixelDaPagina({ pixelId, scriptSrc, children }: { pixelId: string; scriptSrc: string; children?: ReactNode }) {
+  const [pagina] = useState(() => criarPaginaMeta(pixelId));
   const lida = useSyncExternalStore(semAssinatura, decisaoDoCookie, () => 'lendo' as const);
   const [escolha, setEscolha] = useState<'aceito' | 'recusado' | null>(null);
   const decisao = escolha ?? lida;
 
-  useEffect(() => {
-    const m = estado();
-    // Pendentes de outro pixel (página anterior) não servem a esta; os sem pixel (filhos montados antes) passam a ser desta.
-    m.pendentes = m.pendentes.filter((p) => p.pixel === null || p.pixel === pixelId).map((p) => ({ ...p, pixel: pixelId }));
-    m.pixelAtual = pixelId;
-    if (pixelId && lida === 'aceito') { guardarFbclid(); carregarPixel(pixelId, scriptSrc); descarregarPendentes(); }
-    return () => {
-      // Saiu da página (ou trocou de pixel): nada guardado aqui sai depois para outra empresa.
-      const atual = estado();
-      atual.pixelAtual = null;
-      atual.pendentes = [];
-    };
-  }, [pixelId, scriptSrc, lida]);
+  useLayoutEffect(() => pagina.entrar(), [pagina]);
 
-  if (!pixelId || decisao !== null) return null;
+  useEffect(() => {
+    if (!pagina.ativa()) return;
+    if (decisaoDoCookie() === 'recusado') pagina.limpar();
+    if (decisao !== 'aceito' || !aceitoAgora()) return;
+    guardarFbclid();
+    void carregarSdk(scriptSrc).then(pagina.descarregarPendentes);
+  }, [pagina, scriptSrc, decisao]);
 
   function decidir(valor: 'aceito' | 'recusado') {
     document.cookie = cookieDeConsentimento(valor, seguro());
+    if (valor === 'recusado') pagina.limpar();
     setEscolha(valor);
-    // Relê o cookie: se o navegador não gravou (cookies bloqueados), nada carrega.
-    if (decisaoDoCookie() === 'aceito' && pixelId) { guardarFbclid(); carregarPixel(pixelId, scriptSrc); descarregarPendentes(); }
-    else estado().pendentes = [];
   }
 
-  return <aside className={styles.aviso} role="dialog" aria-live="polite" aria-label="Aviso de cookies" data-aviso-cookies>
-    <p>Usamos cookies da Meta para medir os anúncios que trouxeram você até aqui. Só ativamos se você aceitar.
-      {' '}<a href="/privacidade" target="_blank" rel="noopener">Saiba mais</a></p>
-    <div className={styles.botoes}>
-      <button type="button" className={styles.recusar} onClick={() => decidir('recusado')}>Recusar</button>
-      <button type="button" className={styles.aceitar} onClick={() => decidir('aceito')}>Aceitar</button>
-    </div>
-  </aside>;
+  return <ContextoMeta.Provider value={pagina.registrar}>
+    {children}
+    {decisao === null && <aside className={styles.aviso} role="dialog" aria-live="polite" aria-label="Aviso de cookies" data-aviso-cookies>
+      <p>Usamos cookies da Meta para medir os anúncios que trouxeram você até aqui. Só ativamos se você aceitar.
+        {' '}<a href="/privacidade" target="_blank" rel="noopener">Saiba mais</a></p>
+      <div className={styles.botoes}>
+        <button type="button" className={styles.recusar} onClick={() => decidir('recusado')}>Recusar</button>
+        <button type="button" className={styles.aceitar} onClick={() => decidir('aceito')}>Aceitar</button>
+      </div>
+    </aside>}
+  </ContextoMeta.Provider>;
+}
+
+/** `scriptSrc` permite usar um SDK inerte na prova local. */
+export default function PixelMeta({ pixelId, children, scriptSrc = SCRIPT_META }: {
+  pixelId: string | null; children?: ReactNode; scriptSrc?: string;
+}) {
+  if (!pixelId) return children ?? null;
+  return <PixelDaPagina key={pixelId} pixelId={pixelId} scriptSrc={scriptSrc}>{children}</PixelDaPagina>;
 }

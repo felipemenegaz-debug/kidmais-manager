@@ -80,9 +80,9 @@ export async function enviarEventos(
       return c.payload ? { ok: false, erro: c.erro, definitivo: c.definitivo, payload: true } : { ok: false, erro: c.erro, definitivo: c.definitivo };
     }
     const recebidos = typeof json === 'object' && json !== null && 'events_received' in json
-      ? Number((json as { events_received?: unknown }).events_received)
-      : NaN;
-    return { ok: true, simulado: false, recebidos: Number.isSafeInteger(recebidos) ? recebidos : null };
+      ? (json as { events_received?: unknown }).events_received
+      : null;
+    return { ok: true, simulado: false, recebidos: typeof recebidos === 'number' && Number.isSafeInteger(recebidos) && recebidos >= 0 ? recebidos : null };
   } catch (erro) {
     const abortado = erro instanceof Error && erro.name === 'AbortError';
     return { ok: false, erro: abortado ? 'TEMPO' : 'REDE', definitivo: false };

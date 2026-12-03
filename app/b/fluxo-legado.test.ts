@@ -23,13 +23,13 @@ function props(empresa: string, busca: Record<string, string | string[]> = {}): 
   return { params: Promise.resolve({ empresa }), searchParams: Promise.resolve(busca) };
 }
 
-/** A tela do legado vem num fragmento com o <PixelMeta> (147) depois dela; a tela continua sendo o primeiro elemento. */
+/** Nas rotas com pixel, a tela é filha do componente que possui a fila daquela página. */
 function telaPrincipal(elemento: ReactElement): ReactElement {
-  const filhos = (elemento.props as { children?: unknown }).children;
-  if (typeof elemento.type !== "symbol" || !Array.isArray(filhos)) return elemento;
-  assert.equal(filhos.length, 2);
-  assert.equal((filhos[1] as ReactElement).type, "PixelMeta");
-  return filhos[0] as ReactElement;
+  if (elemento.type !== "PixelMeta") return elemento;
+  const { children, pixelId } = elemento.props as { children: ReactElement; pixelId: string | null };
+  assert.equal(pixelId, null);
+  assert.equal(elemento.key, CODIGO);
+  return children;
 }
 
 function carregar(rota: string, status = "ATIVA") {
@@ -71,7 +71,7 @@ function carregar(rota: string, status = "ATIVA") {
     "lib/convites/logo-buffet": { marcaDoBuffet: async () => ({ logoDataUrl: "logo-outro-buffet" }) },
     "lib/perfil/nome-publico": { nomePublicoDaEmpresa: async () => "Outro Buffet" },
     "lib/perfil/contato-publico": { contatoPublicoDaEmpresa: () => null },
-    // Meta (147): o aviso de cookies e o pixel ficam ao lado da tela; sem pixel configurado o componente não mostra nada.
+    // Meta (147): o componente fornece o contexto da página quando há pixel.
     "components/marketing/meta/PixelMeta": "PixelMeta",
     "lib/marketing/meta/pixel-publico": { pixelPublicoDaEmpresa: async () => null, empresaDaPaginaLegada: () => ID },
   }) as Pagina;

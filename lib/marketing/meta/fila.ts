@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { DbExecutor } from '../../db/contracts.ts';
+import { cicloMetaLigado } from './ciclo-embutido.ts';
 import { decifrarTokenMeta, CredencialMetaError } from './credencial.ts';
 import { escopoDaEmpresaMeta, escopoGlobalMeta } from './escopo.ts';
 import { enviarEventos, type DependenciasGraph, type ResultadoEnvio } from './graph.ts';
@@ -46,7 +48,7 @@ export function sinaisParaGravar(s: SinaisDoPedido) {
   if (!s.consentiu) return null;
   const fbc = fbcValido(s.fbcCookie) ?? fbcDoFbclid(s.fbclid, s.fbclidEmMs ?? s.agoraMs);
   const fbp = fbpValido(s.fbpCookie);
-  const ip = s.ip && /^[0-9a-fA-F:.]{3,45}$/.test(s.ip) ? s.ip : null;
+  const ip = s.ip && !s.ip.includes('%') && isIP(s.ip) ? s.ip : null;
   const navegador = s.navegador ? s.navegador.slice(0, 512) : null;
   return { fbc, fbp, ip, navegador };
 }
@@ -70,14 +72,16 @@ export async function empresaLigada(tx: DbExecutor, empresaId: string) {
 
 /**
  * Sem consentimento, nada: nem sinais nem Lead (os hashes do contato também são dado da pessoa). Com consentimento e a
- * integração ligada, grava os sinais e o Lead. O INSERT … SELECT (e o gatilho da 147) conferem que o pedido é da empresa.
+ * integração ligada, grava o Lead. Os sinais só são armazenados quando o ciclo de retenção está habilitado.
+ * O INSERT … SELECT e a FK da 147 conferem que o pedido é da empresa.
  * Devolve o event_id gravado, ou null.
  */
-export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, fechamentoId: string, s: SinaisDoPedido, urlOrigem: string | null = null) {
+export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, fechamentoId: string, s: SinaisDoPedido,
+  urlOrigem: string | null = null, env: Record<string, string | undefined> = process.env) {
   if (!s.consentiu) return null;
   await escopoDaEmpresaMeta(tx, empresaId);
   if (!(await empresaLigada(tx, empresaId))) return null;
-  const sinais = sinaisParaGravar(s);
+  const sinais = cicloMetaLigado(env) ? sinaisParaGravar(s) : null;
   if (sinais && (sinais.fbc || sinais.fbp || sinais.ip)) {
     await tx.query(
       `INSERT INTO meta_capi_sinais (empresa_id, fechamento_id, fbc, fbp, ip, navegador)
@@ -200,27 +204,19 @@ export async function concluir(tx: DbExecutor, id: string, posseId: string, r: C
 
 type ParaEnviar = { id: string; tentativas: number; evento: EventoCapi };
 
-/**
- * Envia e devolve o resultado de cada evento. Confirmação só com `events_received` igual ao enviado; qualquer outra
- * (corpo ilegível, 0, parcial) é inconclusiva e volta para a fila com os mesmos event_id (a Meta deduplica).
- * Rejeição de conteúdo num lote com mais de um evento: divide ao meio até isolar o evento ruim.
- */
-export async function enviarComDivisao(graph: DependenciasGraph, pixelId: string, token: string, codigoTeste: string | null, eventos: ParaEnviar[]):
-  Promise<Array<{ e: ParaEnviar; r: ResultadoEnvio }>> {
-  const r = await enviarEventos(graph, pixelId, token, montarCorpo(eventos.map((x) => x.evento), codigoTeste));
-  if (r.ok) {
-    if (r.recebidos === eventos.length) return eventos.map((e) => ({ e, r }));
-    const inconclusivo: ResultadoEnvio = { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA', definitivo: false };
-    return eventos.map((e) => ({ e, r: inconclusivo }));
-  }
-  if (r.payload && eventos.length > 1) {
-    const meio = Math.ceil(eventos.length / 2);
-    return [
-      ...(await enviarComDivisao(graph, pixelId, token, codigoTeste, eventos.slice(0, meio))),
-      ...(await enviarComDivisao(graph, pixelId, token, codigoTeste, eventos.slice(meio))),
-    ];
-  }
-  return eventos.map((e) => ({ e, r }));
+/** Renova o conjunto inteiro ou nenhum, e somente enquanto a posse ainda estiver vigente. */
+async function renovarPosse(tx: DbExecutor, empresaId: string, posseId: string, ids: string[]) {
+  const { rowCount } = await tx.query(`
+    WITH reservados AS (
+      SELECT id FROM meta_capi_eventos
+       WHERE empresa_id=$1 AND posse_id=$2 AND id=ANY($3::uuid[])
+         AND estado='PENDENTE' AND posse_ate > clock_timestamp()
+       FOR UPDATE
+    )
+    UPDATE meta_capi_eventos e SET posse_ate=clock_timestamp() + make_interval(mins => $4)
+     FROM reservados r WHERE e.id=r.id AND (SELECT count(*) FROM reservados)=cardinality($3::uuid[])`,
+  [empresaId, posseId, ids, POSSE_MINUTOS]);
+  return rowCount === ids.length;
 }
 
 /** Por empresa: reserva, monta, envia fora da transação e conclui sob a mesma posse. Empresa desligada: descarta. */
@@ -281,18 +277,40 @@ export async function processarCiclo(deps: DependenciasFila) {
     resumo.descartados += preparo.descartados;
     if (!preparo.eventos.length) continue;
 
-    // A rede fica FORA da transação: nenhuma trava do banco espera a Meta.
-    const resultados = await enviarComDivisao(deps.graph, preparo.pixelId, preparo.token, preparo.codigoTeste, preparo.eventos);
-    await deps.transacao(async (tx) => {
-      await escopoGlobalMeta(tx);
-      for (const { e, r } of resultados) {
-        await concluir(tx, e.id, posseId, r.ok ? { ok: true, simulado: r.simulado } : { ok: false, erro: r.erro, definitivo: r.definitivo, tentativas: e.tentativas });
+    const sublotes = [preparo.eventos];
+    while (sublotes.length) {
+      const ids = sublotes.flatMap((lote) => lote.map((e) => e.id));
+      const renovada = await deps.transacao(async (tx) => {
+        await escopoGlobalMeta(tx);
+        return renovarPosse(tx, empresaId, posseId, ids);
+      });
+      if (!renovada) break;
+
+      // Cada requisição fica fora da transação e começa com a posse renovada.
+      const lote = sublotes.pop()!;
+      let r: ResultadoEnvio = await enviarEventos(deps.graph, preparo.pixelId, preparo.token,
+        montarCorpo(lote.map((e) => e.evento), preparo.codigoTeste));
+      if (!r.ok && r.payload && lote.length > 1) {
+        const meio = Math.ceil(lote.length / 2);
+        sublotes.push(lote.slice(meio), lote.slice(0, meio));
+        continue;
       }
-    });
-    for (const { r } of resultados) {
-      if (!r.ok) resumo.falhas++;
-      else if (r.simulado) resumo.simulados++;
-      else resumo.enviados++;
+      if (r.ok && r.recebidos !== lote.length) r = { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA', definitivo: false };
+      const resultado = r;
+      const concluidos = await deps.transacao(async (tx) => {
+        await escopoGlobalMeta(tx);
+        let total = 0;
+        for (const e of lote) {
+          if (await concluir(tx, e.id, posseId, resultado.ok
+            ? { ok: true, simulado: resultado.simulado }
+            : { ok: false, erro: resultado.erro, definitivo: resultado.definitivo, tentativas: e.tentativas })) total++;
+        }
+        return total;
+      });
+      if (!resultado.ok) resumo.falhas += concluidos;
+      else if (resultado.simulado) resumo.simulados += concluidos;
+      else resumo.enviados += concluidos;
+      if (concluidos !== lote.length) break;
     }
   }
   return resumo;
@@ -321,9 +339,11 @@ export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<Pai
     `SELECT estado, count(*)::text AS n FROM meta_capi_eventos WHERE empresa_id=$1 AND criado_em > clock_timestamp() - interval '30 days'
       GROUP BY estado`, [empresaId])).rows;
   const mapa = Object.fromEntries(contagem.map((c) => [c.estado, Number(c.n)]));
+  const pendentes = (await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM meta_capi_eventos WHERE empresa_id=$1 AND estado='PENDENTE'`, [empresaId])).rows[0];
   return {
     ultimoEnviado: ultimo ? { evento: ultimo.evento, enviadoEm: ultimo.enviado_em, simulado: ultimo.simulado } : null,
-    pendentes: mapa.PENDENTE ?? 0,
+    pendentes: Number(pendentes?.n ?? 0),
     comErro: erros.map((e) => ({ evento: e.evento, erro: e.ultimo_erro, tentativas: e.tentativas, quando: e.quando })),
     contagem: mapa,
   };

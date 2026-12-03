@@ -42,6 +42,15 @@ test('simulado não chama a rede', async () => {
   assert.equal(chamou, false);
 });
 
+test('contagem da Graph exige um número inteiro seguro no JSON', async () => {
+  for (const valor of [true, [1], '1', null, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const deps = real('http://graph.falso', {
+      fetch: async () => Response.json({ events_received: valor }),
+    });
+    assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), { ok: true, simulado: false, recebidos: null });
+  }
+});
+
 test('real: POST /<versão>/<pixel>/events, token só no cabeçalho, corpo com test_event_code', async () => {
   const s = await servidorFalso((_q, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ events_received: 1, fbtrace_id: 'x' })); });
   try {

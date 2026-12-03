@@ -2,11 +2,15 @@
 SELECT to_regclass('public.meta_capi_configuracoes') IS NULL AS sem_configuracoes,
        to_regclass('public.meta_capi_sinais') IS NULL AS sem_sinais,
        to_regclass('public.meta_capi_eventos') IS NULL AS sem_eventos,
-       to_regprocedure('public.kidmais147_pedido_da_empresa()') IS NULL AND to_regprocedure('public.kidmais147_alcance(uuid)') IS NULL AS sem_funcoes,
+       to_regprocedure('public.kidmais147_alcance(uuid)') IS NULL AS sem_funcoes,
+       to_regclass('public.kidmais147_fechamentos_empresa_id_uk') IS NULL AS sem_chave_147,
        to_regclass('public.empresas') IS NOT NULL AS com_empresas,
        to_regclass('public.fechamentos') IS NOT NULL AND to_regclass('public.contratos') IS NOT NULL AS com_fechamentos_contratos,
        to_regclass('public.pre_reserva_comprovantes') IS NOT NULL AS com_145,
        -- Registro (129): a 145 concluída e não arquivada. NULL quando o registro não existe; precisa ser true em staging e production.
-       CASE WHEN to_regclass('public.operacao_migration_tentativas') IS NULL THEN NULL
-            ELSE (SELECT count(*) > 0 FROM operacao_migration_tentativas
-                   WHERE migration = '145' AND situacao = 'CONCLUIDA' AND arquivada_em IS NULL) END AS registro_145;
+       CASE WHEN to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
+         (xpath('/row/concluida/text()', query_to_xml(
+           $$SELECT EXISTS (SELECT 1 FROM public.operacao_migration_tentativas
+                             WHERE migration = '145' AND situacao = 'CONCLUIDA' AND arquivada_em IS NULL) AS concluida$$,
+           false, true, '')))[1]::text::boolean
+       END AS registro_145;

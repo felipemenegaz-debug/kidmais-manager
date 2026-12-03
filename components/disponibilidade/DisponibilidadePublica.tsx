@@ -20,7 +20,7 @@ import type {
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { avisoDescontoAgenda, descontoDoDia } from "./desconto-tela";
 import styles from "./DisponibilidadePublica.module.css";
-import { eventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
+import { useEventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
 
 const MESES = [
   "Janeiro",
@@ -92,6 +92,7 @@ class AgendaPublicaIndisponivel extends Error {
 }
 
 export default function DisponibilidadePublica({ empresa = null, base }: { empresa?: string | null; base?: string | null } = {}) {
+  const eventoMeta = useEventoMeta();
   const marca = useMarcaPublica();
   const router = useRouter();
   // Meta (147): consulta de datas. Só sai com pixel na página e cookies aceitos.
@@ -99,7 +100,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   useEffect(() => {
     idVistaMeta.current ??= idDeOcorrenciaMeta("view");
     eventoMeta("ViewContent", { content_category: "disponibilidade" }, idVistaMeta.current);
-  }, []);
+  }, [eventoMeta]);
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
   const [ano, setAno] = useState(agora.getFullYear());

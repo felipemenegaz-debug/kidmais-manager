@@ -6,13 +6,14 @@
 -- do Astra e o sim de Felipe antes de qualquer ambiente. Número 147: a 146 está reservada no plano do fluxo de contratos
 -- (Fila única); repetir a busca de colisão em todos os clones antes de congelar.
 --
--- O que muda: três tabelas novas, sem tocar nenhuma tabela existente.
+-- O que muda: três tabelas novas e uma chave única em fechamentos para as FKs compostas.
 --   meta_capi_configuracoes — uma linha por empresa: ID do conjunto de dados (pixel), token cifrado (AES-256-GCM no
 --                             servidor; o banco só vê bytes), código de teste e chave liga/desliga (desligada por padrão).
 --   meta_capi_sinais        — fbc/fbp/IP/navegador do pedido público, gravados só com consentimento. Apagáveis (retenção).
 --   meta_capi_eventos       — fila de envio à Meta. Só ids e valor; o payload é montado no envio. Erro só como código.
 --
--- Trava: CREATE TABLE com FK pega SHARE ROW EXCLUSIVE em empresas e fechamentos até o COMMIT (tabelas novas, rápido).
+-- Trava: ADD UNIQUE pega ACCESS EXCLUSIVE em fechamentos e constrói o índice até o COMMIT.
+-- As FKs também travam empresas e contratos até o COMMIT.
 -- Rollback: database/rollback/20261202_147_meta_capi_down.sql.
 -- =============================================================================
 
@@ -31,7 +32,7 @@ BEGIN
      OR to_regclass('public.contratos') IS NULL OR to_regclass('public.contrato_versoes') IS NULL THEN
     RAISE EXCEPTION '147: exige a 145 (pre_reserva_comprovantes) e contratos';
   END IF;
-  IF to_regprocedure('public.kidmais147_pedido_da_empresa()') IS NOT NULL OR to_regprocedure('public.kidmais147_alcance(uuid)') IS NOT NULL THEN
+  IF to_regprocedure('public.kidmais147_alcance(uuid)') IS NOT NULL THEN
     RAISE EXCEPTION '147: função kidmais147_* já existe';
   END IF;
   IF to_regclass('public.meta_capi_configuracoes') IS NOT NULL OR to_regclass('public.meta_capi_sinais') IS NOT NULL
@@ -39,6 +40,8 @@ BEGIN
     RAISE EXCEPTION '147: tabela meta_capi_* já existe';
   END IF;
 END $$;
+
+ALTER TABLE fechamentos ADD CONSTRAINT kidmais147_fechamentos_empresa_id_uk UNIQUE (empresa_id, id);
 
 CREATE TABLE meta_capi_configuracoes (
   empresa_id uuid PRIMARY KEY REFERENCES empresas(id) ON DELETE RESTRICT,
@@ -73,8 +76,8 @@ CREATE TABLE meta_capi_sinais (
   navegador text CONSTRAINT kidmais147_navegador CHECK (navegador IS NULL OR char_length(navegador) <= 512),
   capturado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (empresa_id, fechamento_id),
-  -- fechamentos não tem UNIQUE (empresa_id, id): a coerência empresa × pedido é imposta pelo gatilho kidmais147_pedido_da_empresa.
-  CONSTRAINT kidmais147_sinais_fechamento_fk FOREIGN KEY (fechamento_id) REFERENCES fechamentos(id) ON DELETE CASCADE
+  CONSTRAINT kidmais147_sinais_fechamento_fk FOREIGN KEY (empresa_id, fechamento_id)
+    REFERENCES fechamentos(empresa_id, id) ON UPDATE RESTRICT ON DELETE CASCADE
 );
 CREATE INDEX kidmais147_sinais_capturado ON meta_capi_sinais (capturado_em);
 COMMENT ON TABLE meta_capi_sinais IS '147: sinais do navegador (fbc/fbp/IP/navegador) do pedido público, só com consentimento. Retenção de 90 dias.';
@@ -105,28 +108,17 @@ CREATE TABLE meta_capi_eventos (
   CONSTRAINT kidmais147_dedup UNIQUE (empresa_id, event_id),
   CONSTRAINT kidmais147_enviado_par CHECK ((estado = 'ENVIADO') = (enviado_em IS NOT NULL)),
   CONSTRAINT kidmais147_posse_par CHECK ((posse_ate IS NULL) = (posse_id IS NULL)),
-  CONSTRAINT kidmais147_eventos_fechamento_fk FOREIGN KEY (fechamento_id) REFERENCES fechamentos(id) ON DELETE RESTRICT
+  CONSTRAINT kidmais147_eventos_fechamento_fk FOREIGN KEY (empresa_id, fechamento_id)
+    REFERENCES fechamentos(empresa_id, id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+  -- A 014 criou a chave única (fechamento_id, id) em contratos. contrato_id nulo é permitido para Lead e sinal.
+  CONSTRAINT kidmais147_eventos_contrato_fk FOREIGN KEY (fechamento_id, contrato_id)
+    REFERENCES contratos(fechamento_id, id) ON UPDATE RESTRICT ON DELETE RESTRICT
 );
 CREATE INDEX kidmais147_eventos_fila ON meta_capi_eventos (empresa_id, proxima_tentativa_em) WHERE estado = 'PENDENTE';
 CREATE INDEX kidmais147_eventos_painel ON meta_capi_eventos (empresa_id, criado_em DESC);
+CREATE INDEX kidmais147_eventos_fechamento ON meta_capi_eventos (empresa_id, fechamento_id);
+CREATE INDEX kidmais147_eventos_contrato ON meta_capi_eventos (fechamento_id, contrato_id) WHERE contrato_id IS NOT NULL;
 COMMENT ON TABLE meta_capi_eventos IS '147: fila de eventos da CAPI. Deduplicação por (empresa_id, event_id). Sem dado pessoal; erro só como código.';
-
--- Coerência empresa × pedido (e × contrato) no banco: o pedido precisa ser da mesma empresa da linha.
-CREATE FUNCTION kidmais147_pedido_da_empresa() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM fechamentos f WHERE f.id = NEW.fechamento_id AND f.empresa_id = NEW.empresa_id) THEN
-    RAISE EXCEPTION '147: pedido de outra empresa' USING ERRCODE = '23503';
-  END IF;
-  IF TG_TABLE_NAME = 'meta_capi_eventos' AND NEW.contrato_id IS NOT NULL
-     AND NOT EXISTS (SELECT 1 FROM contratos ct WHERE ct.id = NEW.contrato_id AND ct.fechamento_id = NEW.fechamento_id) THEN
-    RAISE EXCEPTION '147: contrato de outro pedido' USING ERRCODE = '23503';
-  END IF;
-  RETURN NEW;
-END $f$;
-CREATE TRIGGER kidmais147_sinais_empresa BEFORE INSERT OR UPDATE OF empresa_id, fechamento_id ON meta_capi_sinais
-  FOR EACH ROW EXECUTE FUNCTION kidmais147_pedido_da_empresa();
-CREATE TRIGGER kidmais147_eventos_empresa BEFORE INSERT OR UPDATE OF empresa_id, fechamento_id, contrato_id ON meta_capi_eventos
-  FOR EACH ROW EXECUTE FUNCTION kidmais147_pedido_da_empresa();
 
 -- Isolamento por empresa também no banco (RLS forçada, vale para o dono). Cada transação da aplicação declara a empresa com
 -- set_config('kidmais.meta_empresa', <uuid>, true); só o ciclo da fila declara set_config('kidmais.meta_global', 'on', true),

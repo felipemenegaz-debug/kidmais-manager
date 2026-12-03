@@ -107,7 +107,7 @@ export function MetaConfiguracao() {
         {!dados && !erro && <p role="status">Carregando…</p>}
         {dados && !dados.instalada && <p role="alert">A integração com a Meta ainda não está disponível neste ambiente.</p>}
         {dados?.instalada && <>
-          {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Modo de teste: os eventos são registrados aqui, mas nada é enviado à Meta.</p>}
+          {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API pelo servidor são simulados. Com a integração ligada, o pixel público envia eventos à Meta após o aceite dos cookies.</p>}
           {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
           <form onSubmit={salvar}>
             <label>ID do conjunto de dados (pixel)

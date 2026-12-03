@@ -23,13 +23,16 @@ export function sinaisDaRequisicao(cabecalhos: { cookie: string | null; ip: stri
 
 /**
  * URL pública da página que fez o pedido (Referer), só do mesmo host da requisição e sem consulta nem fragmento.
- * Outro host, ausente ou inválido: null (o Lead vai sem event_source_url).
+ * Sem Referer confiável, usa a origem configurada e o código já verificado pela rota.
  */
-export function urlDoPedidoPublico(referer: string | null, host: string | null) {
+export function urlDoPedidoPublico(referer: string | null, host: string | null, origem: string | null = null, codigoEmpresa: string | null = null) {
   const url = urlOrigemCanonica(referer);
-  if (!url || !host) return null;
-  const alvo = host.split(',')[0].trim().toLowerCase();
-  return new URL(url).host.toLowerCase() === alvo ? url : null;
+  const alvo = host?.split(',')[0].trim().toLowerCase();
+  if (url && new URL(url).host === alvo) return url;
+  const base = urlOrigemCanonica(origem);
+  if (!base) return null;
+  const caminho = codigoEmpresa ? `/b/${encodeURIComponent(codigoEmpresa)}/fechamento` : '/fechamento';
+  return urlOrigemCanonica(new URL(caminho, base).href);
 }
 
 export async function registrarLeadPublico(
@@ -37,7 +40,7 @@ export async function registrarLeadPublico(
   empresaId: string, fechamentoId: string, sinais: SinaisDoPedido, urlOrigem: string | null,
   log: (m: string) => void = (m) => console.warn(m),
 ) {
-  if (!sinais.consentiu) return null;
+  if (!sinais.consentiu || !urlOrigem) return null;
   try {
     return await transacao(async (tx) => {
       const { rows } = await tx.query<{ ok: boolean }>("SELECT to_regclass('public.meta_capi_eventos') IS NOT NULL AS ok");
