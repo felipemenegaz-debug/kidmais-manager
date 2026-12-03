@@ -90,7 +90,7 @@ export type DesfechoEnvio =
     | { tipo: 'INCERTO'; erro: string }
     | { tipo: 'SESSAO' };
 
-const MENSAGEM_INCERTO = 'Não foi possível confirmar se o Fechamento foi criado. Verifique de novo antes de enviar outra vez.';
+export const MENSAGEM_INCERTO = 'Não foi possível confirmar se o Fechamento foi criado. Verifique de novo antes de enviar outra vez.';
 const INCERTOS = new Set(['PREPARACAO_CONCORRENTE', 'PREPARACAO_FALHOU']);
 
 async function postar(buscar: Buscador, corpo: object) {
