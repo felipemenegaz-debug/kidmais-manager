@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  ESPERA_MS, PRIMEIRA_ESPERA_MS, avisosEmbutidosLigados, cicloEmbutido, iniciarAvisosEmbutidos,
+  avisosEmbutidosLigados, cicloEmbutido, iniciarAvisosEmbutidos,
 } from './comprovante-avisos-embutido.ts';
 
 const LIGADO = { PRE_RESERVA_COMPROVANTE: 'on', PRE_RESERVA_COMPROVANTE_AVISOS_EMBUTIDO: 'on' };
@@ -40,14 +40,14 @@ test('primeiro ciclo depois de 1 minuto, próximo só quando o anterior termina,
   const processar = () => { chamadas++; return new Promise<{ desligado: boolean; enviados: number; falhas: number }>((ok) => { soltar = () => ok({ desligado: false, enviados: 1, falhas: 0 }); }); };
   const logs: string[] = [];
   assert.equal(iniciarAvisosEmbutidos(LIGADO, { processar, agendar: r.agendar, log: (m) => logs.push(m) }), true);
-  assert.deepEqual(r.fila.map((x) => [x.ms, x.unref]), [[PRIMEIRA_ESPERA_MS, 1]]);
+  assert.deepEqual(r.fila.map((x) => [x.ms, x.unref]), [[60_000, 1]]);
   r.fila[0].fn();
   assert.equal(chamadas, 1);
   await new Promise((ok) => setImmediate(ok));
   assert.equal(r.fila.length, 1, 'não agenda outro enquanto o ciclo roda');
   soltar();
   await new Promise((ok) => setImmediate(ok));
-  assert.deepEqual(r.fila.map((x) => [x.ms, x.unref]), [[PRIMEIRA_ESPERA_MS, 1], [ESPERA_MS, 1]]);
+  assert.deepEqual(r.fila.map((x) => [x.ms, x.unref]), [[60_000, 1], [300_000, 1]]);
   assert.ok(logs.some((m) => m.includes('1 enviado(s), 0 falha(s)')));
 });
 
