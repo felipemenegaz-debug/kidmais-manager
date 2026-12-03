@@ -960,7 +960,8 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       if (referencia) contexto.campanhaSitePendente = referencia;
     }
     delete contexto.ultimoEntendimento;
-    const interesse = { data: dataDeInteresse(contexto.data ?? null, hoje), convidados: contexto.convidados ?? null };
+    // U2r 7b: passagem do regime de várias unidades ⇒ o interesse fica o da conversa relida sob a trava (nada recalculado).
+    const interesse = resultado.manterInteresse ? atual.interesse : { data: dataDeInteresse(contexto.data ?? null, hoje), convidados: contexto.convidados ?? null };
     // A marca de "sem automático" (rodada 22) nunca é apagada pela memória nova do Wall-e.
     // Wall-e 1a (r2): pedido de festa nova MARCA a conversa nesta mesma instrução (com a 132): a marca só se perde se a
     // resposta inteira for desfeita. O cartão é gravado ao fim do lote, fora desta transação.

@@ -380,6 +380,10 @@ const ESTADO_POSTGRES = {
   // U2r passo 7a (LOCAL 02/12/2026): datas livres do MCP no regime (PRINCIPAL, sem nomes, mesmas idas) pela composição
   // real e pelo cliente oficial, e inércia contra as cópias fixas de 575a0b26 sem a 139 e fora do regime.
   "lib/integracoes/mcp/regime-unidades-u2r-p7a.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 7b (LOCAL 03/12/2026, decisão de Felipe): Wall-e no regime só passa à equipe. Catálogo mínimo com as idas
+  // contadas, porta sem ida depois do catálogo, inércia contra 8a222af3 (sem a 062, sem a 139, fora do regime) e worker
+  // real com 132 e 144 (interesse relido sob a trava, aviso do áudio).
+  "lib/whatsapp/atendimento/walle/regime-unidades-u2r-p7b.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
