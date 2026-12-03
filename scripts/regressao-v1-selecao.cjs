@@ -339,6 +339,8 @@ const ESTADO_POSTGRES = {
   "lib/pre-reserva/comprovante.postgres.test.ts": { descartavel: "145" },
   "lib/pre-reserva/comprovante-avisos.postgres.test.ts": { descartavel: "145" },
   "lib/pre-reserva/comprovante-concorrencia.postgres.test.ts": { descartavel: "145" },
+  // Aceite no convite da Gestão (149, LOCAL 03/12/2026): caixa do primeiro representante, gravação, versão e ficha no modelo 149.
+  "lib/acessos/aceite-convite.postgres.test.ts": { descartavel: "149" },
   // Wall-e 1a (132, LOCAL 23/11/2026): modelo 131 + a 132 aplicada pela própria suíte (pré, migration e pós).
   "lib/whatsapp/atendimento/walle/oportunidade.postgres.test.ts": { descartavel: "131" },
   // Homologação da origem kidmaisfestas.com → WhatsApp → painel (LOCAL 24/11/2026): modelo 131 + a 132 aplicada pela própria suíte.
@@ -359,6 +361,9 @@ const ESTADO_POSTGRES = {
   // por ela (pré, migration, pós, down); inércia com o regime vazio, C2′ com três unidades no regime por fixture (guarda da 139
   // desligada só na transação).
   "lib/disponibilidade/unidades-composicao-140.postgres.test.ts": { descartavel: "131" },
+  // D1 P1 (150, LOCAL 03/12/2026): bloqueio só da unidade principal no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela
+  // própria suíte e a 150 aplicada por ela com o regime vazio (pré, migration, pós, down); regime semeado depois (C5).
+  "lib/disponibilidade/bloqueio-so-principal-150.postgres.test.ts": { descartavel: "131" },
   // U2r passo 1 (LOCAL 01/12/2026): resolvedor de unidade no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela própria
   // suíte; inércia do escopo.ts de f1126657 × o novo (idas, saída e textos SQL), principal fora pela identidade, turnos.
   "lib/disponibilidade/unidades-resolvedor-u2r.postgres.test.ts": { descartavel: "131" },

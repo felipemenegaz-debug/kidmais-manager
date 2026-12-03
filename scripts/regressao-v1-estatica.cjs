@@ -25,7 +25,11 @@ const IDENTIDADE_DO_DEPLOY = Object.freeze(["RENDER", "RENDER_SERVICE_ID", "KIDM
 // passou, estava no limite). As etapas "TypeScript" e "Build de produção" recebem o mesmo teto, com a identidade do deploy
 // intacta. O `npm run build` de production usa o mesmo teto por scripts/build-producao.cjs. O nome ficou para não quebrar
 // quem importa (lib/agenda/guarda-salao-estatica.test.ts).
-const HEAP_DOS_TESTES_MB = 3072;
+// 4 GB (03/12/2026): o aviso de 85% da guarda disparou (estimativa de 2.605 MiB em staging, 2.613 na #639, contra 2.611).
+// Pico real medido da análise: cerca de 2.550 MiB com teto de 3 GB e 2.560 com teto de 4 GB, ou seja, o teto maior não
+// aumenta o consumo. O build do Render (pipeline Starter: 2 CPU e 8 GB) roda um arquivo de teste por vez e as etapas em
+// sequência, então 4 GB de heap cabem com folga. O teto só vale para o build e os testes; o `next start` não passa por aqui.
+const HEAP_DOS_TESTES_MB = 4096;
 function comHeap(nodeOptions = "") {
   if (/--max-old-space-size=/.test(nodeOptions)) return nodeOptions;
   return `${nodeOptions} --max-old-space-size=${HEAP_DOS_TESTES_MB}`.trim();
