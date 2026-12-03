@@ -94,6 +94,30 @@ export const SQL_ORIGEM_NEGOCIACAO = `SELECT x.id, x.campanha_id, x.origem_codig
                         AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))
   ) x ORDER BY x.herdada LIMIT 1`;
 
+/**
+ * Atribuição EFETIVA da oportunidade (decisão de Felipe, 03/12/2026: uma campanha de entrada por oportunidade, 100% do
+ * crédito). Oportunidade = negociação `f` e o contato `k` vinculado a ela (`marketing_contatos.fechamento_id` é único),
+ * ou o contato sozinho, ou a negociação sozinha. Ordem:
+ *   1. a da negociação (SQL_ORIGEM_NEGOCIACAO: própria ou, na primeira negociação, a herdada do cliente);
+ *   2. sem ela, a vigente do contato;
+ *   3. sem nenhuma, contato que chegou pelo WhatsApp conta como origem DESCONHECIDA, canal WhatsApp — só na LEITURA
+ *      (nada é gravado).
+ * Contato e contrato da mesma oportunidade passam pela MESMA regra: nunca caem em campanhas diferentes. Uso:
+ * `LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true`, com `f` e `k` (ambos podem ser nulos no LEFT JOIN).
+ * Colunas: atribuicao_id, campanha_id, origem_codigo, canal_atendimento, fonte (NEGOCIACAO | CLIENTE_HERDADA | CONTATO |
+ * WHATSAPP_SEM_ATRIBUICAO).
+ */
+export const SQL_ATRIBUICAO_OPORTUNIDADE = `SELECT y.atribuicao_id, y.campanha_id, y.origem_codigo, y.canal_atendimento, y.fonte FROM (
+    SELECT n.id AS atribuicao_id, n.campanha_id, n.origem_codigo, an.canal_atendimento,
+           CASE WHEN n.herdada THEN 'CLIENTE_HERDADA' ELSE 'NEGOCIACAO' END AS fonte, 1 AS ordem
+      FROM (${SQL_ORIGEM_NEGOCIACAO}) n JOIN marketing_atribuicoes an ON an.id = n.id
+    UNION ALL
+    SELECT ak.id, ak.campanha_id, ak.origem_codigo, ak.canal_atendimento, 'CONTATO', 2 FROM marketing_atribuicoes ak
+     WHERE ak.empresa_id = k.empresa_id AND ak.alvo_tipo = 'CONTATO' AND ak.alvo_id = k.id AND ak.vigente
+    UNION ALL
+    SELECT NULL::uuid, NULL::uuid, '${ORIGEM_DESCONHECIDA}', 'WHATSAPP', 'WHATSAPP_SEM_ATRIBUICAO', 3 WHERE k.canal_atendimento = 'WHATSAPP'
+  ) y ORDER BY y.ordem LIMIT 1`;
+
 /** Origem do cliente que a negociação herda no painel (sem origem própria e primeira do cliente); senão `null`. */
 export async function origemHerdadaDoCliente(tx: DbExecutor, empresaId: string, fechamentoId: string) {
   const r = await tx.query<{ id: string; herdada: boolean }>(

@@ -51,9 +51,13 @@ test('origem da negociação: uma só regra de herança (primeira negociação, 
   const atrib = readFileSync('lib/marketing/atribuicao.ts', 'utf8');
   assert.ok(atrib.includes("AND a1.origem_codigo <> '${ORIGEM_DESCONHECIDA}'"), 'desconhecida não é herdada');
   assert.ok(atrib.includes('AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))'), 'só a primeira negociação do cliente');
-  const metricas = readFileSync('lib/marketing/metricas.ts', 'utf8');
-  assert.ok(metricas.includes('LEFT JOIN LATERAL (${SQL_ORIGEM_NEGOCIACAO}) a ON true'));
-  assert.doesNotMatch(metricas, /alvo_tipo = 'FECHAMENTO'/, 'nenhuma junção paralela que ignore a herança');
+  // Desde 03/12/2026 a regra única é a atribuição EFETIVA da oportunidade, que começa pela da negociação (com a herança).
+  assert.ok(atrib.includes('FROM (${SQL_ORIGEM_NEGOCIACAO}) n JOIN marketing_atribuicoes an ON an.id = n.id'), 'a efetiva parte da negociação com herança');
+  for (const arquivo of ['lib/marketing/metricas.ts', 'lib/marketing/conversao-campanha.ts']) {
+    const fonte = readFileSync(arquivo, 'utf8');
+    assert.ok(fonte.includes('LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true'), arquivo);
+    assert.doesNotMatch(fonte, /alvo_tipo = 'FECHAMENTO'/, `${arquivo}: nenhuma junção paralela que ignore a herança`);
+  }
   assert.ok(readFileSync('components/festas/FestaConsole.tsx', 'utf8')
     .includes('<OrigemPainel key={data.contrato.fechamento_id} alvoTipo="FECHAMENTO" alvoId={data.contrato.fechamento_id}/>'), 'festa mostra a origem da negociação');
 });

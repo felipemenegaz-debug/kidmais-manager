@@ -2,6 +2,7 @@ import { SQL_ORIGEM_NEGOCIACAO } from '../marketing/atribuicao.ts';
 import type { Alvo, TIPOS_ACAO } from './modelo.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
+import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
 
 // Só compromissos afirmativos com data explícita. A data da festa e perguntas sobre disponibilidade não são retornos.
 const fraseRetorno = /(?:^|[.!]\s+)(?:eu (?:te |lhe )?retorno|(?:te |lhe )retorno|(?:vou |vamos )(?:te |lhe )?(?:retornar|ligar|chamar)|(?:pode me (?:chamar|ligar)|me (?:chame|ligue)))\s+(?:no dia |dia |na |no )?(hoje|amanhã|amanha|segunda(?:-feira)?|terça(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sábado|domingo|\d{2}\/\d{2}\/\d{4})[.! ]*$/i;
@@ -61,9 +62,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
   LEFT JOIN LATERAL (SELECT max(criada_em) FILTER (WHERE direcao='ENTRADA') AS entrada,
     max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE','PENDENTE','ENVIANDO','INCERTO')
       AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS saida,
-    max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE')
-      AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')
-      AND texto ~* '^(olá[!,. ]+)?(segue|envio|enviei|encaminho|encaminhei) (a |o |nossa |nosso |sua |seu )(proposta|orçamento)([[:space:][:punct:]]|$)') AS proposta
+    max(criada_em) FILTER (WHERE ${SQL_MENSAGEM_PROPOSTA}) AS proposta
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
   LEFT JOIN LATERAL (SELECT texto,criada_em FROM whatsapp_atendimento_mensagens
     WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2 AND

@@ -1,0 +1,421 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Client } from "pg";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { cenario, representante } from "../../scripts/integracao-importados-test-support.ts";
+import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
+import { corrigirAtribuicao } from "./atribuicao.ts";
+import { painelMarketing } from "./metricas.ts";
+import { cliente, comercial, empresa, executor, SENHA_FALSA, vincular } from "./harness-postgres.ts";
+import {
+  detalheConversaoCampanha, LINHA_TOTAL, resumoConversaoCampanha, SEM_PERMISSAO_FINANCEIRO, type FiltroConversao, type Leitura, type ResumoConversao,
+} from "./conversao-campanha.ts";
+
+/**
+ * Conversão por campanha (F1, decisões de Felipe de 03/12/2026) no modelo 148, numa transação desfeita no fim.
+ * Empresa A = conjunto de aceite da seção 7 (medida desde 01/11/2026, campanhas IG e GG; leitura em 31/01/2027).
+ * Empresa B = Hugo, só para isolamento. Empresa C = casos extras (duas festas, parcelas, estorno, só WhatsApp, origem
+ * desconhecida, proposta identificada na conversa, sinal da pré-reserva, importado sem data, conversa sem cartão).
+ */
+const dia = (d: string) => `${d}T12:00:00-03:00`;
+const REF = "2027-01-31";
+
+test("conversão por campanha: conjunto de aceite, correção, isolamento, permissão e casos extras", { timeout: 300_000 }, async (t) => {
+  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const anterior = process.env.KIDMAIS_DEPLOY_ENV;
+  t.after(() => { if (anterior === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = anterior; });
+  process.env.KIDMAIS_DEPLOY_ENV = "staging"; // Só o discriminador das conversas sintéticas.
+  const c: Client = await conectarDescartavel();
+  const tx = executor(c);
+  const id = async (sql: string, v: unknown[]) => (await c.query<{ id: string }>(sql, v)).rows[0].id as string;
+  const replica = async <T>(fn: () => Promise<T>) => {
+    await c.query("SET session_replication_role = replica");
+    try { return await fn(); } finally { await c.query("SET session_replication_role = origin"); }
+  };
+  try {
+    await c.query("BEGIN");
+
+    // ---------- fixtures ----------
+    const usuario = async (nome: string) => id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`,
+      [`${randomUUID()}@conversao.test`, nome, SENHA_FALSA]);
+    const campanha = (e: string, u: string, codigo: string, nome: string, origem: string) => id(`INSERT INTO marketing_campanhas
+      (empresa_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, criada_por, atualizada_por)
+      VALUES ($1::uuid, $2, $3, $4, $4, '2026-10-01', lower($4), 'social', $5::uuid, $5::uuid) RETURNING id::text AS id`, [e, codigo, nome, origem, u]);
+    type Base = Awaited<ReturnType<typeof comercial>>;
+    let dataEvento = 0;
+    const negociacao = (e: string, b: Base, clienteId: string | null, iniciado: string, status = "AGUARDANDO_CONTRATO") => {
+      const data = new Date(Date.UTC(2027, 5, 1) + dataEvento++ * 86_400_000).toISOString().slice(0, 10);
+      return id(`INSERT INTO fechamentos (data_evento, horario_inicio, horario_fim, configuracao_agenda_id, empresa_id, pacote_id, tabela_preco_id, preco_pacote_id,
+          categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados, valor_pacote_base, valor_pacote_aplicado, valor_tabela, origem_fechamento, cliente_id, status,
+          atualizado_em, iniciado_em)
+        VALUES ($1::date, '14:00', '18:00', $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, 'PADRAO', 'PADRAO', 50, 50, 4500, 4500, 4500, 'ATENDIMENTO_KIDMAIS', $7::uuid, $8,
+          $9::timestamptz, $9::timestamptz) RETURNING id::text AS id`, [data, b.agenda, e, b.pacote, b.tabela, b.preco, clienteId, status, dia(iniciado)]);
+    };
+    const contato = (e: string, nome: string, telefone: string | null, recebido: string,
+      o: { clienteId?: string | null; fechamentoId?: string | null; canal?: string; status?: string; perda?: [string, string] } = {}) =>
+      id(`INSERT INTO marketing_contatos (empresa_id, cliente_id, fechamento_id, canal_atendimento, nome, telefone, email, chave_idempotencia, vinculo_cliente, status, recebido_em,
+          perda_motivo, perdida_em)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz, $12, $13::timestamptz) RETURNING id::text AS id`,
+      [e, o.clienteId ?? null, o.fechamentoId ?? null, o.canal ?? "FORMULARIO_SITE", nome, telefone, telefone ? null : "sem.telefone@conversao.test",
+        randomUUID().replace(/-/g, ""), o.clienteId ? "MANUAL" : "SEM_CLIENTE", o.status ?? (o.fechamentoId ? "CONVERTIDO" : "EM_ATENDIMENTO"), dia(recebido),
+        o.perda?.[0] ?? null, o.perda ? dia(o.perda[1]) : null]);
+    const atribuir = (e: string, alvoTipo: string, alvoId: string, origem: string, campanhaId: string | null, canal: string | null, contatoId: string | null, quando: string) =>
+      id(`INSERT INTO marketing_atribuicoes (empresa_id, alvo_tipo, alvo_id, origem_codigo, canal_atendimento, campanha_id, metodo, contato_id, registrado_em)
+        VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6::uuid, $7, $8::uuid, $9::timestamptz) RETURNING id::text AS id`,
+      [e, alvoTipo, alvoId, origem, canal, campanhaId, origem === "DESCONHECIDA" ? "DESCONHECIDO" : campanhaId ? "CAPTURADO" : "INFORMADO", contatoId, dia(quando)]);
+    const contrato = async (fechamentoId: string, valor: number, assinado: string, cancelado: string | null = null) => {
+      const ct = await id(`INSERT INTO contratos (fechamento_id, status, assinado_em) VALUES ($1::uuid, 'ASSINADO', $2::timestamptz) RETURNING id::text AS id`, [fechamentoId, dia(assinado)]);
+      const versao = await id(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+        VALUES ($1::uuid, 1, 'ASSINADA', $2::jsonb, $3, $4::timestamptz, 1, $5, 'OTP') RETURNING id::text AS id`,
+        [ct, JSON.stringify({ comercial: { valorFinalContrato: valor } }), "a".repeat(64), dia(assinado), "c".repeat(64)]);
+      const pagamento = await id(`INSERT INTO pagamentos (contrato_versao_id, valor_total_contratado) VALUES ($1::uuid, $2) RETURNING id::text AS id`, [versao, valor]);
+      if (cancelado) await c.query(`UPDATE contratos SET status = 'CANCELADO', cancelado_em = $2::timestamptz WHERE id = $1::uuid`, [ct, dia(cancelado)]);
+      return { ct, versao, pagamento };
+    };
+    const receber = (pagamento: string, valor: number, quando: string) => id(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+      VALUES ($1::uuid, 'CONFIRMADO', 'PIX', $2, $3::timestamptz, $3::timestamptz, $4, '{"forma":"PIX"}'::jsonb) RETURNING id::text AS id`, [pagamento, valor, dia(quando), randomUUID()]);
+    const devolver = (pagamento: string, ct: string, centavos: number, quando: string) => replica(async () => {
+      await c.query(`INSERT INTO pagamento_gestoes (pagamento_id, contrato_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, [pagamento, ct]);
+      await c.query(`INSERT INTO pagamento_devolucoes (pagamento_id, reserva_id, evento_solicitacao_id, evento_conclusao_id, estado, valor_centavos, beneficiario_snapshot, motivo,
+          devolvido_em, meio_devolucao, observacao_execucao)
+        VALUES ($1::uuid, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'CONCLUIDA', $2, '{}'::jsonb, 'Cancelamento sintético', $3::timestamptz, 'PIX', 'Devolvido')`,
+      [pagamento, centavos, dia(quando)]);
+    });
+    const estornar = (recebimento: string, valor: number, quando: string) => replica(() => c.query(`INSERT INTO pagamento_estornos (recebimento_id, parcela_id, valor, status, confirmado_em)
+      VALUES ($1::uuid, gen_random_uuid(), $2, 'CONFIRMADO', $3::timestamptz)`, [recebimento, valor, dia(quando)]));
+    const propostaFeita = (e: string, responsavel: string, alvo: { contato?: string; fechamento?: string }, quando: string) =>
+      c.query(`INSERT INTO oportunidades_acoes (empresa_id, contato_id, fechamento_id, responsavel_id, tipo, data, criada_por, criada_em, encerrada_em, resultado)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Enviar proposta', $5::date, $4::uuid, $6::timestamptz, $6::timestamptz, 'FEITA')`,
+      [e, alvo.contato ?? null, alvo.fechamento ?? null, responsavel, quando, dia(quando)]);
+
+    // ---------- Empresa A: conjunto de aceite ----------
+    const A = await empresa(c, "Buffet Alfa sintético");
+    const gestorA = await usuario("Gestão Alfa");
+    await vincular(c, A, gestorA, "REPRESENTANTE_AUTORIZADO", "Gestão Alfa");
+    await travarConfiguracaoAgenda(tx, A, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    const bA = await comercial(c, A);
+    const IG = await campanha(A, gestorA, "ig-nov", "Instagram Novembro", "INSTAGRAM");
+    const GG = await campanha(A, gestorA, "gg-dez", "Google Dezembro", "GOOGLE");
+    // Íris: primeiro contato registrado da empresa (medido desde 01/11), por indicação.
+    const iris = await contato(A, "Íris Indicação", "11900000009", "2026-11-01");
+    await atribuir(A, "CONTATO", iris, "INDICACAO", null, "FORMULARIO_SITE", iris, "2026-11-01");
+    // Ana: pedido 12/11 IG; propostas 20/11 e 28/11; contrato 09/12 R$ 8.000; sinal R$ 2.000 em 10/01; 2ª festa: contrato 20/01 R$ 5.000 sem origem.
+    const ana = await cliente(c, A, "Ana Aceite", "11900000001");
+    const fAna = await negociacao(A, bA, ana, "2026-11-12");
+    const kAna = await contato(A, "Ana Aceite", "11900000001", "2026-11-12", { clienteId: ana, fechamentoId: fAna });
+    await atribuir(A, "CONTATO", kAna, "INSTAGRAM", IG, "FORMULARIO_SITE", kAna, "2026-11-12");
+    const atribAna = await atribuir(A, "FECHAMENTO", fAna, "INSTAGRAM", IG, "FORMULARIO_SITE", kAna, "2026-11-12");
+    await propostaFeita(A, gestorA, { fechamento: fAna }, "2026-11-20");
+    await propostaFeita(A, gestorA, { fechamento: fAna }, "2026-11-28");
+    const ctAna = await contrato(fAna, 8000, "2026-12-09");
+    await receber(ctAna.pagamento, 2000, "2027-01-10");
+    const fAna2 = await negociacao(A, bA, ana, "2027-01-15");
+    await contrato(fAna2, 5000, "2027-01-20");
+    // Bruno: pedidos 15/11 (repetido, descartado) e 18/11 IG; proposta 22/11; perdido 30/11 por Preço.
+    const bruno = await cliente(c, A, "Bruno Aceite", "11900000002");
+    const kBruno1 = await contato(A, "Bruno Aceite", "11900000002", "2026-11-15", { clienteId: bruno, status: "DESCARTADO", perda: ["Outro", "2026-11-18"] });
+    await atribuir(A, "CONTATO", kBruno1, "INSTAGRAM", IG, "FORMULARIO_SITE", kBruno1, "2026-11-15");
+    const fBruno = await negociacao(A, bA, bruno, "2026-11-18", "RASCUNHO");
+    const kBruno2 = await contato(A, "Bruno Aceite", "11900000002", "2026-11-18", { clienteId: bruno, fechamentoId: fBruno });
+    await atribuir(A, "CONTATO", kBruno2, "INSTAGRAM", IG, "FORMULARIO_SITE", kBruno2, "2026-11-18");
+    await propostaFeita(A, gestorA, { fechamento: fBruno }, "2026-11-22");
+    await c.query(`UPDATE fechamentos SET status = 'CANCELADO', perda_motivo = 'Preço', perdida_em = $2::timestamptz WHERE id = $1::uuid`, [fBruno, dia("2026-11-30")]);
+    // Carla: pedido 20/11 IG; em aberto.
+    const kCarla = await contato(A, "Carla Aceite", "11900000003", "2026-11-20");
+    await atribuir(A, "CONTATO", kCarla, "INSTAGRAM", IG, "FORMULARIO_SITE", kCarla, "2026-11-20");
+    // Dora: pedido 25/11 IG; contrato 15/12 R$ 6.000 sem registro de proposta; recebeu R$ 1.500 em 16/12; cancelou 20/01; devolução R$ 1.500 em 22/01.
+    const dora = await cliente(c, A, "Dora Aceite", "11900000004");
+    const fDora = await negociacao(A, bA, dora, "2026-11-25");
+    const kDora = await contato(A, "Dora Aceite", "11900000004", "2026-11-25", { clienteId: dora, fechamentoId: fDora });
+    await atribuir(A, "CONTATO", kDora, "INSTAGRAM", IG, "FORMULARIO_SITE", kDora, "2026-11-25");
+    const ctDora = await contrato(fDora, 6000, "2026-12-15", "2027-01-20");
+    await receber(ctDora.pagamento, 1500, "2026-12-16");
+    await devolver(ctDora.pagamento, ctDora.ct, 150000, "2027-01-22");
+    // Edu: WhatsApp 03/12 sem campanha; contrato 18/12 R$ 7.000; pago R$ 7.000 em 18/12.
+    const edu = await cliente(c, A, "Edu Aceite", "11900000005");
+    const fEdu = await negociacao(A, bA, edu, "2026-12-03");
+    await contato(A, "Edu Aceite", "11900000005", "2026-12-03", { clienteId: edu, fechamentoId: fEdu, canal: "WHATSAPP" });
+    const ctEdu = await contrato(fEdu, 7000, "2026-12-18");
+    await receber(ctEdu.pagamento, 7000, "2026-12-18");
+    // Fábio: pedido 02/12 GG; proposta 05/12; em aberto.
+    const kFabio = await contato(A, "Fábio Aceite", "11900000006", "2026-12-02");
+    await atribuir(A, "CONTATO", kFabio, "GOOGLE", GG, "FORMULARIO_SITE", kFabio, "2026-12-02");
+    await propostaFeita(A, gestorA, { contato: kFabio }, "2026-12-05");
+    // Gil: contrato 10/10 R$ 9.000 (antes da medição); parcela R$ 3.000 em 05/12.
+    const gil = await cliente(c, A, "Gil Aceite", "11900000007");
+    const fGil = await negociacao(A, bA, gil, "2026-10-05");
+    const ctGil = await contrato(fGil, 9000, "2026-10-10");
+    await receber(ctGil.pagamento, 3000, "2026-12-05");
+
+    // ---------- Empresa B: Hugo (isolamento) ----------
+    const B = await empresa(c, "Buffet Beta sintético");
+    const gestorB = await usuario("Gestão Beta");
+    await vincular(c, B, gestorB, "REPRESENTANTE_AUTORIZADO", "Gestão Beta");
+    await travarConfiguracaoAgenda(tx, B, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    const bB = await comercial(c, B);
+    const IGB = await campanha(B, gestorB, "ig-nov", "Instagram Novembro", "INSTAGRAM");
+    const hugo = await cliente(c, B, "Hugo Outra Empresa", "11900000008");
+    const fHugo = await negociacao(B, bB, hugo, "2026-11-12");
+    const kHugo = await contato(B, "Hugo Outra Empresa", "11900000008", "2026-11-12", { clienteId: hugo, fechamentoId: fHugo });
+    await atribuir(B, "CONTATO", kHugo, "INSTAGRAM", IGB, "FORMULARIO_SITE", kHugo, "2026-11-12");
+    const ctHugo = await contrato(fHugo, 50000, "2026-12-09");
+    await receber(ctHugo.pagamento, 10000, "2026-12-10");
+
+    // ---------- leitura ----------
+    const filtro = (e: string, de: string, ate: string, extra: Partial<FiltroConversao> = {}): FiltroConversao =>
+      ({ empresaId: e, de, ate, referencia: REF, permissoes: { valores: true }, agora: new Date("2027-01-31T20:00:00Z"), ...extra });
+    const ler = (e: string, de: string, ate: string, extra: Partial<FiltroConversao> = {}) => resumoConversaoCampanha(tx, filtro(e, de, ate, extra));
+    const NOV = ["2026-11-01", "2026-11-30"] as const, DEZ = ["2026-12-01", "2026-12-31"] as const, JAN = ["2027-01-01", "2027-01-31"] as const;
+    const linha = (r: ResumoConversao, leitura: Leitura, chave: string) => {
+      const b = leitura === "SAFRA" ? r.safra : r.movimento;
+      return chave === LINHA_TOTAL ? b.total : b.linhas.find((l) => l.chave === chave);
+    };
+    const qv = (r: ResumoConversao, leitura: Leitura, chave: string, ind: string) => {
+      const l = linha(r, leitura, chave);
+      return l ? [l.indicadores[ind].quantidade, l.indicadores[ind].valorCentavos] : null;
+    };
+    const ig = `campanha:${IG}`, gg = `campanha:${GG}`;
+    /** Detalhe = resumo em toda linha e indicador; soma das linhas = total para contratos e lançamentos; pessoas únicas no total. */
+    const conferirDetalhe = async (r: ResumoConversao, e: string, de: string, ate: string, extra: Partial<FiltroConversao> = {}) => {
+      for (const b of [r.safra, r.movimento]) {
+        for (const l of [...b.linhas, b.total]) {
+          for (const [codigo, ind] of Object.entries(l.indicadores)) {
+            const d = await detalheConversaoCampanha(tx, { ...filtro(e, de, ate, extra), leitura: b.leitura, indicador: codigo, linha: l.chave });
+            assert.equal(d.itens.length, ind.quantidade, `${b.leitura}/${l.chave}/${codigo}`);
+            assert.deepEqual(d.valorCentavos, ind.valorCentavos, `${b.leitura}/${l.chave}/${codigo} valor`);
+            if (typeof ind.valorCentavos === "number") {
+              assert.equal(d.itens.reduce((s, i) => s + (i.valorCentavos as number ?? 0), 0), ind.valorCentavos, `${b.leitura}/${l.chave}/${codigo} soma`);
+            }
+          }
+        }
+        for (const [codigo, ind] of Object.entries(b.total.indicadores)) {
+          const soma = b.linhas.reduce((s, l) => s + l.indicadores[codigo].quantidade, 0);
+          if (ind.unidade === "PESSOA") assert.ok(soma >= ind.quantidade, `${b.leitura}/${codigo}: pessoa conta uma vez no total`);
+          else assert.equal(soma, ind.quantidade, `${b.leitura}/${codigo}: soma das linhas = total`);
+          if (typeof ind.valorCentavos === "number") assert.equal(b.linhas.reduce((s, l) => s + (l.indicadores[codigo].valorCentavos as number ?? 0), 0), ind.valorCentavos);
+        }
+      }
+    };
+
+    await t.test("safra de novembro, IG: 5 pedidos, 4 pessoas, propostas, contratos, perdas, valores", async () => {
+      const r = await ler(A, ...NOV);
+      assert.equal(r.medidoDesde, "2026-11-01");
+      assert.equal(r.universo, "contatos registrados");
+      const l = linha(r, "SAFRA", ig)!;
+      const n = (c0: string) => l.indicadores[c0].quantidade;
+      assert.deepEqual([n("pedidos"), n("contatos"), n("proposta"), n("propostaRegistrada"), n("propostaInferidaPelaEtapa"), n("propostaIdentificadaNaConversa")], [5, 4, 3, 2, 1, 0]);
+      assert.deepEqual([n("assinaram"), n("cancelaram"), n("perdidas"), n("emAberto")], [2, 1, 1, 1]);
+      assert.equal(l.taxas!.contatoProposta.valor, 0.75);
+      assert.equal(l.taxas!.contatoContrato.valor, 0.5);
+      assert.equal(Math.round(l.taxas!.propostaContrato.valor! * 100), 67);
+      assert.ok(l.taxas!.contatoProposta.basePequena);
+      assert.deepEqual(qv(r, "SAFRA", ig, "contratos"), [2, 1_400_000]);
+      assert.deepEqual(qv(r, "SAFRA", ig, "cancelamentos"), [1, 600_000]);
+      assert.equal(l.indicadores.recebidoLiquido.valorCentavos, 200_000);
+      const perdida = await detalheConversaoCampanha(tx, { ...filtro(A, ...NOV), leitura: "SAFRA", indicador: "perdidas", linha: ig });
+      assert.deepEqual(perdida.itens.map((i) => [i.nome, i.motivo]), [["Bruno Aceite", "Preço"]]);
+      assert.deepEqual(l.porOndeChegou, ["FORMULARIO_SITE"]);
+      assert.equal(linha(r, "SAFRA", "origem:INDICACAO")!.indicadores.contatos.quantidade, 1, "indicação em linha própria");
+      await conferirDetalhe(r, A, ...NOV);
+    });
+
+    await t.test("movimento de dezembro: 3 contratos R$ 21.000 e recebido R$ 11.500 por linha", async () => {
+      const r = await ler(A, ...DEZ);
+      assert.deepEqual(qv(r, "MOVIMENTO", LINHA_TOTAL, "contratos"), [3, 2_100_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", ig, "contratos"), [2, 1_400_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", "desconhecida", "contratos"), [1, 700_000], "Edu: só WhatsApp, sem campanha");
+      assert.deepEqual(linha(r, "MOVIMENTO", "desconhecida")!.porOndeChegou, ["WHATSAPP"]);
+      assert.deepEqual(qv(r, "MOVIMENTO", gg, "contratos"), [0, 0], "GG aparece pela proposta do Fábio, sem contrato");
+      assert.deepEqual(qv(r, "MOVIMENTO", LINHA_TOTAL, "recebidoLiquido"), [3, 1_150_000]);
+      assert.equal(linha(r, "MOVIMENTO", ig)!.indicadores.recebidoLiquido.valorCentavos, 150_000);
+      assert.equal(linha(r, "MOVIMENTO", "desconhecida")!.indicadores.recebidoLiquido.valorCentavos, 700_000);
+      assert.equal(linha(r, "MOVIMENTO", "anterior")!.indicadores.recebidoLiquido.valorCentavos, 300_000);
+      assert.equal(linha(r, "MOVIMENTO", "anterior")!.indicadores.contratos.quantidade, 0, "contrato do Gil é de outubro");
+      assert.deepEqual(r.cobertura.motivos.find((m) => m.codigo === "ANTERIOR_A_MEDICAO")!.quantidade, 1);
+      assert.equal(r.correcoesDepoisDoPeriodo.quantidade, 0);
+      await conferirDetalhe(r, A, ...DEZ);
+    });
+
+    await t.test("movimento de janeiro: contrato da 2ª festa sem origem; cancelamento e devolução na IG", async () => {
+      const r = await ler(A, ...JAN);
+      assert.deepEqual(qv(r, "MOVIMENTO", LINHA_TOTAL, "contratos"), [1, 500_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", "nao_registrada", "contratos"), [1, 500_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", ig, "cancelamentos"), [1, 600_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", ig, "recebidoLiquido"), [2, 50_000]);
+      assert.deepEqual(qv(r, "MOVIMENTO", ig, "devolucoes"), [1, 150_000]);
+      await conferirDetalhe(r, A, ...JAN);
+    });
+
+    await t.test("dezembro relido depois do cancelamento: igual", async () => {
+      const antes = await ler(A, ...DEZ, { referencia: "2026-12-31" });
+      const depois = await ler(A, ...DEZ);
+      assert.deepEqual(depois.movimento, antes.movimento);
+    });
+
+    await t.test("safra de dezembro GG: 0 de 1; safra de janeiro GG: sem dados", async () => {
+      const dez = linha(await ler(A, ...DEZ), "SAFRA", gg)!;
+      assert.deepEqual(dez.taxas!.contatoContrato, { numerador: 0, denominador: 1, valor: 0, semDados: false, basePequena: true });
+      const jan = await ler(A, ...JAN);
+      assert.equal(linha(jan, "SAFRA", gg), undefined);
+      assert.equal(jan.safra.total.taxas!.contatoContrato.semDados, true);
+      assert.equal(jan.safra.total.taxas!.contatoContrato.valor, null);
+    });
+
+    await t.test("Empresa B não aparece; B lê só o Hugo", async () => {
+      for (const [de, ate] of [NOV, DEZ, JAN]) {
+        const r = await ler(A, de, ate);
+        const nomes = await Promise.all(["contratos", "recebidoLiquido"].map((ind) =>
+          detalheConversaoCampanha(tx, { ...filtro(A, de, ate), leitura: "MOVIMENTO", indicador: ind, linha: LINHA_TOTAL })));
+        assert.ok(nomes.flatMap((d) => d.itens).every((i) => i.nome !== "Hugo Outra Empresa"));
+        assert.ok(r.movimento.linhas.every((l) => l.campanhaId !== IGB));
+      }
+      const rb = await ler(B, ...DEZ);
+      assert.deepEqual(qv(rb, "MOVIMENTO", LINHA_TOTAL, "contratos"), [1, 5_000_000]);
+      assert.deepEqual(rb.movimento.linhas.map((l) => l.chave), [`campanha:${IGB}`]);
+    });
+
+    await t.test("sem permissão financeira: quantidades iguais, valores indisponíveis no resumo e no detalhe", async () => {
+      const r = await ler(A, ...DEZ, { permissoes: { valores: false } });
+      assert.deepEqual(qv(r, "MOVIMENTO", LINHA_TOTAL, "contratos"), [3, SEM_PERMISSAO_FINANCEIRO]);
+      assert.deepEqual(r.permissoes, { valores: false });
+      const d = await detalheConversaoCampanha(tx, { ...filtro(A, ...DEZ, { permissoes: { valores: false } }), leitura: "MOVIMENTO", indicador: "contratos", linha: LINHA_TOTAL });
+      assert.equal(d.itens.length, 3);
+      assert.ok(d.itens.every((i) => i.valorCentavos === SEM_PERMISSAO_FINANCEIRO));
+      await conferirDetalhe(r, A, ...DEZ, { permissoes: { valores: false } });
+    });
+
+    /** Painel atual (metricas.ts): as mesmas regras corrigidas em 03/12/2026, para não divergir do módulo novo. */
+    const painelLinha = async (e: string, de: string, ate: string, campanhaId: string | null, origem: string | null = null) =>
+      (await painelMarketing(tx, e, { de, ate, unidadeId: null })).linhas.find((l) => (campanhaId ? l.campanhaId === campanhaId : !l.campanhaId && l.origemCodigo === origem));
+
+    await t.test("painel atual: contrato cancelado depois fica no mês da assinatura; só WhatsApp sem atribuição é DESCONHECIDA", async () => {
+      assert.equal((await painelLinha(A, ...DEZ, IG))!.contratos, 2, "Ana e Dora (Dora cancelou em janeiro e continua em dezembro)");
+      assert.equal((await painelLinha(A, ...JAN, IG))!.cancelamentos, 1, "o cancelamento da Dora conta em janeiro");
+      const desconhecida = await painelLinha(A, ...DEZ, null, "DESCONHECIDA");
+      assert.deepEqual([desconhecida?.contatos, desconhecida?.contratos], [1, 1], "Edu: contato e contrato na mesma linha");
+    });
+
+    await t.test("Ana corrigida para GG em fevereiro: todos os períodos reapresentados, trilha da correção", async () => {
+      await corrigirAtribuicao(tx, A, { alvoTipo: "FECHAMENTO", alvoId: fAna, origemCodigo: "GOOGLE", campanhaId: GG, metodo: "INFORMADO", canalAtendimento: "FORMULARIO_SITE",
+        contatoId: kAna, registradoPor: gestorA, motivo: "Cliente contou que veio pelo Google", idEsperado: atribAna });
+      // A correção acontece "em fevereiro": data da troca levada para 10/02/2027 (o relógio do teste é o de hoje).
+      await replica(() => c.query(`UPDATE marketing_atribuicoes SET registrado_em = CASE WHEN id = $1::uuid THEN registrado_em ELSE $2::timestamptz END,
+          substituida_em = CASE WHEN id = $1::uuid THEN $2::timestamptz END
+        WHERE id = $1::uuid OR substitui_id = $1::uuid`, [atribAna, dia("2027-02-10")]));
+      const dez = await ler(A, ...DEZ, { referencia: "2027-02-28" });
+      assert.deepEqual(qv(dez, "MOVIMENTO", LINHA_TOTAL, "contratos"), [3, 2_100_000]);
+      assert.deepEqual(qv(dez, "MOVIMENTO", ig, "contratos"), [1, 600_000]);
+      assert.deepEqual(qv(dez, "MOVIMENTO", gg, "contratos"), [1, 800_000]);
+      assert.equal(dez.correcoesDepoisDoPeriodo.quantidade, 1);
+      const [corr] = dez.correcoesDepoisDoPeriodo.itens;
+      assert.deepEqual([corr.alvoTipo, corr.data, corr.anterior.campanhaNome, corr.nova.campanhaNome, corr.motivo, corr.autor],
+        ["FECHAMENTO", "2027-02-10", "Instagram Novembro", "Google Dezembro", "Cliente contou que veio pelo Google", "Gestão Alfa"]);
+      const nov = await ler(A, ...NOV, { referencia: "2027-02-28" });
+      assert.equal(linha(nov, "SAFRA", ig)!.indicadores.contatos.quantidade, 3);
+      assert.equal(linha(nov, "SAFRA", gg)!.indicadores.contatos.quantidade, 1);
+      assert.equal(nov.safra.total.indicadores.contatos.quantidade, 5, "Ana, Bruno, Carla, Dora e Íris: o total não muda");
+      await conferirDetalhe(nov, A, ...NOV, { referencia: "2027-02-28" });
+      // Painel atual: o contato da Ana segue a negociação corrigida (atribuição do próprio contato continua IG).
+      assert.deepEqual([(await painelLinha(A, ...NOV, IG))!.contatos, (await painelLinha(A, ...NOV, GG))?.contatos], [4, 1]);
+      assert.equal((await painelLinha(A, ...DEZ, GG))!.contratos, 1, "contrato da Ana na mesma campanha do contato");
+      const fev = await ler(A, "2027-02-01", "2027-02-28", { referencia: "2027-02-28" });
+      assert.equal(fev.correcoesDepoisDoPeriodo.quantidade, 0, "correção dentro do período não é posterior a ele");
+    });
+
+    // ---------- Empresa C: casos extras ----------
+    const cC = await cenario(c, 0);
+    const C = cC.empresa;
+    const gestorC = await representante(c, cC);
+    await travarConfiguracaoAgenda(tx, C, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    const bC = await comercial(c, C);
+    // Lia: duas festas no mês (uma pessoa, dois contratos), parcelas em meses diferentes e estorno em dezembro.
+    const lia = await cliente(c, C, "Lia Duas Festas", "11911110001");
+    const fLia1 = await negociacao(C, bC, lia, "2026-11-01");
+    const kLia1 = await contato(C, "Lia Duas Festas", "11911110001", "2026-11-01", { clienteId: lia, fechamentoId: fLia1 });
+    await atribuir(C, "CONTATO", kLia1, "INDICACAO", null, "FORMULARIO_SITE", kLia1, "2026-11-01");
+    const fLia2 = await negociacao(C, bC, lia, "2026-11-20");
+    const kLia2 = await contato(C, "Lia Duas Festas", "11911110001", "2026-11-20", { clienteId: lia, fechamentoId: fLia2 });
+    await atribuir(C, "CONTATO", kLia2, "INDICACAO", null, "FORMULARIO_SITE", kLia2, "2026-11-20");
+    const ctLia1 = await contrato(fLia1, 1000, "2026-11-10");
+    await contrato(fLia2, 2000, "2026-11-25");
+    const parcelaNov = await receber(ctLia1.pagamento, 500, "2026-11-10");
+    await receber(ctLia1.pagamento, 500, "2026-12-10");
+    await estornar(parcelaNov, 200, "2026-12-12");
+    // Mel: só WhatsApp, sem cliente e sem atribuição; proposta identificada na conversa.
+    const kMel = await contato(C, "Mel WhatsApp", "11911110002", "2026-11-06", { canal: "WHATSAPP" });
+    const cvMel = await id(`INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato) VALUES ($1::uuid, 'staging', '5511911110002') RETURNING id::text AS id`, [C]);
+    await c.query(`INSERT INTO whatsapp_atendimento_oportunidades (empresa_id, ambiente, contato_id, conversa_id) VALUES ($1::uuid, 'staging', $2::uuid, $3::uuid)`, [C, kMel, cvMel]);
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens (empresa_id, ambiente, conversa_id, direcao, texto, estado, versao_conversa, criada_em, autor_usuario_id)
+      VALUES ($1::uuid, 'staging', $2::uuid, 'SAIDA', 'Segue a proposta da festa.', 'ENTREGUE', 0, $3::timestamptz, $4::uuid)`, [C, cvMel, dia("2026-11-08"), gestorC.usuarioId]);
+    // Nina: origem informada como desconhecida.
+    const kNina = await contato(C, "Nina Desconhecida", "11911110003", "2026-11-07");
+    await atribuir(C, "CONTATO", kNina, "DESCONHECIDA", null, "FORMULARIO_SITE", kNina, "2026-11-07");
+    // Otto: sinal Pix da pré-reserva conferido em 10/11, sem contrato.
+    const otto = await cliente(c, C, "Otto Sinal", "11911110004");
+    const fOtto = await negociacao(C, bC, otto, "2026-11-09");
+    await contato(C, "Otto Sinal", "11911110004", "2026-11-09", { clienteId: otto, fechamentoId: fOtto });
+    const evento = (await c.query<{ d: string }>(`SELECT data_evento::text AS d FROM fechamentos WHERE id = $1::uuid`, [fOtto])).rows[0].d;
+    await c.query(`INSERT INTO pre_reserva_aceites (empresa_id, fechamento_id, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, ($4::date + time '18:00') AT TIME ZONE 'UTC', ($4::date + time '21:00') AT TIME ZONE 'UTC', 25000, 10000, 'Teste', 'pix@example.test', '1', 'Teste')`,
+    [C, fOtto, otto, evento]);
+    await c.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, confirmado_em, sinal_garantido_centavos, garantia_ate)
+      VALUES ($1::uuid, $2::uuid, 'E12345678202612030000Ab123456789', 10000, $3::uuid, $4::timestamptz, 10000, clock_timestamp() + interval '1 day')`, [C, fOtto, gestorC.usuarioId, dia("2026-11-10")]);
+    // Paulo: contrato importado (sem data de assinatura confiável): só na lacuna.
+    const paulo = await cliente(c, C, "Paulo Importado", "11911110005");
+    const fPaulo = await negociacao(C, bC, paulo, "2026-11-11");
+    await contato(C, "Paulo Importado", "11911110005", "2026-11-11", { clienteId: paulo, fechamentoId: fPaulo });
+    const ctPaulo = await contrato(fPaulo, 3000, "2026-11-12");
+    await replica(() => c.query(`INSERT INTO contrato_importacoes (empresa_id, importacao_id, cliente_id, fechamento_id, contrato_id, contrato_versao_id, documento_original_id, documento_sha256,
+        situacao_contrato, financeiro_declarado, agenda_a_partir_de, data_evento, horario_inicio, horario_fim, decisoes, declaracao, chave_idempotencia, payload_hash,
+        conferido_por, conferido_papel, conferido_em, request_id)
+      VALUES ($1::uuid, gen_random_uuid(), $2::uuid, $3::uuid, $4::uuid, $5::uuid, gen_random_uuid(), repeat('a', 64), 'VIGENTE', 'CONFERIDO', '2026-11-12', '2027-06-01', '14:00', '18:00',
+        '{}'::jsonb, 'Declaração sintética de importação', gen_random_uuid(), repeat('b', 64), $6::uuid, 'REPRESENTANTE_AUTORIZADO', now(), gen_random_uuid())`,
+    [C, paulo, fPaulo, ctPaulo.ct, ctPaulo.versao, gestorC.usuarioId]));
+    // Conversa do WhatsApp sem cartão com mensagem recebida em novembro.
+    const cvSolta = await id(`INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato) VALUES ($1::uuid, 'staging', '5511911110009') RETURNING id::text AS id`, [C]);
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens (empresa_id, ambiente, conversa_id, direcao, externa_id, estado, versao_conversa, criada_em)
+      VALUES ($1::uuid, 'staging', $2::uuid, 'ENTRADA', 'solta', 'PROCESSADA', 0, $3::timestamptz)`, [C, cvSolta, dia("2026-11-15")]);
+
+    await t.test("extras: duas festas, parcelas, estorno, só WhatsApp, desconhecida, conversa, sinal, importado, cobertura", async () => {
+      const nov = await ler(C, ...NOV);
+      const indicacao = linha(nov, "SAFRA", "origem:INDICACAO")!;
+      assert.deepEqual([indicacao.indicadores.pedidos.quantidade, indicacao.indicadores.contatos.quantidade, indicacao.indicadores.contratos.quantidade], [2, 1, 2], "Lia: uma pessoa, dois contratos");
+      assert.equal(indicacao.indicadores.contratos.valorCentavos, 300_000);
+      assert.equal(indicacao.indicadores.recebidoLiquido.valorCentavos, 80_000, "500 + 500 − 200 até a referência");
+      const desconhecida = linha(nov, "SAFRA", "desconhecida")!;
+      assert.equal(desconhecida.indicadores.contatos.quantidade, 2, "Mel (só WhatsApp) e Nina (informada desconhecida)");
+      assert.deepEqual(desconhecida.porOndeChegou, ["FORMULARIO_SITE", "WHATSAPP"]);
+      assert.equal(desconhecida.indicadores.propostaIdentificadaNaConversa.quantidade, 1);
+      assert.deepEqual(qv(nov, "MOVIMENTO", "desconhecida", "propostas"), [1, undefined]);
+      assert.deepEqual(qv(nov, "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado"), [1, 10_000]);
+      assert.deepEqual(qv(nov, "MOVIMENTO", LINHA_TOTAL, "recebimentos"), [1, 50_000], "o sinal fica fora do recebido");
+      assert.deepEqual(qv(nov, "MOVIMENTO", LINHA_TOTAL, "contratos"), [2, 300_000], "o importado não entra");
+      assert.equal(nov.lacunas.semDataDeAssinatura.quantidade, 1);
+      assert.deepEqual(nov.lacunas.semDataDeAssinatura.itens.map((i) => [i.nome, i.valorCentavos]), [["Paulo Importado", 300_000]]);
+      assert.deepEqual(nov.cobertura.motivos.map((m) => [m.codigo, m.quantidade]),
+        [["CONVERSAS_WHATSAPP_SEM_CARTAO", 1], ["ANTERIOR_A_MEDICAO", 0], ["SEM_DATA_DE_ASSINATURA", 1]]);
+      assert.equal(nov.cobertura.parcial, true);
+      const painelNov = await painelMarketing(tx, C, { de: NOV[0], ate: NOV[1], unidadeId: null });
+      assert.equal(painelNov.total.contratos, 2, "painel atual: o importado não entra em período nenhum");
+      await conferirDetalhe(nov, C, ...NOV);
+      const dez = await ler(C, ...DEZ);
+      assert.deepEqual([qv(dez, "MOVIMENTO", LINHA_TOTAL, "recebimentos"), qv(dez, "MOVIMENTO", LINHA_TOTAL, "estornos"), qv(dez, "MOVIMENTO", LINHA_TOTAL, "recebidoLiquido")],
+        [[1, 50_000], [1, 20_000], [2, 30_000]]);
+      await conferirDetalhe(dez, C, ...DEZ);
+      const semAmbiente = await (async () => { delete process.env.KIDMAIS_DEPLOY_ENV; try { return await ler(C, ...NOV); } finally { process.env.KIDMAIS_DEPLOY_ENV = "staging"; } })();
+      assert.equal(semAmbiente.cobertura.motivos[0].quantidade, null, "sem ambiente a conversa sem cartão não é mensurável");
+    });
+
+    await t.test("filtro de unidade e filtro inválido", async () => {
+      await assert.rejects(ler(A, "2026-12-01", "2026-11-01"), /Período inválido/);
+      await assert.rejects(ler(A, ...DEZ, { referencia: "2026-12-30" }), /referência/);
+      const r = await ler(A, ...DEZ, { unidadeId: randomUUID() });
+      assert.equal(r.movimento.total.indicadores.contratos.quantidade, 0);
+      assert.equal(r.cobertura.motivos[0].quantidade, null);
+    });
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});

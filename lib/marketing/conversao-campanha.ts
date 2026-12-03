@@ -1,0 +1,594 @@
+import type { DbExecutor } from "../db/contracts.ts";
+import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
+import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
+import { SITUACOES_SINAL_PREVISTO, SQL_SINAL_SEM_BAIXA } from "../financeiro/sinais-pre-reserva.ts";
+import { SQL_ATRIBUICAO_OPORTUNIDADE } from "./atribuicao.ts";
+import { MarketingError } from "./erros.ts";
+import { SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
+import { ORIGEM_DESCONHECIDA } from "./origens.ts";
+
+/**
+ * Conversão por campanha (decisões de Felipe de 03/12/2026; nota "Revisao conversao por campanha 20261203").
+ * Módulo ÚNICO de leitura: a rota do painel, o Copiloto e o MCP chamam `resumoConversaoCampanha` e
+ * `detalheConversaoCampanha` e não calculam nada. Resumo e detalhe saem da MESMA base (`carregarBaseConversao`) e das
+ * MESMAS funções puras (`itensDoIndicador`): cada número do resumo é o tamanho (ou a soma) da lista do detalhe.
+ *
+ * Definições (versão VERSAO_DEFINICOES):
+ *   oportunidade      negociação com o contato vinculado a ela, contato sem negociação ou negociação sem contato;
+ *   pessoa            cliente (o principal, se mesclado); sem cliente, telefone normalizado — que aponta para o cliente
+ *                     quando exatamente um cliente tem aquele telefone; sem telefone, a própria oportunidade;
+ *   linha             atribuição efetiva da oportunidade (SQL_ATRIBUICAO_OPORTUNIDADE): campanha; origem conhecida sem
+ *                     campanha (indicação, orgânico...); origem desconhecida (inclusive contato só de WhatsApp sem
+ *                     atribuição, na leitura); origem não registrada; "anterior à medição" quando a oportunidade começou
+ *                     antes do primeiro contato registrado da empresa ("medido desde");
+ *   proposta enviada  primeira evidência: REGISTRADA (ação "Enviar proposta" FEITA), IDENTIFICADA_NA_CONVERSA (regra
+ *                     única de mensagem-proposta.ts) e, sem nenhuma das duas, INFERIDA_PELA_ETAPA (negociação chegou a
+ *                     AGUARDANDO_CONTRATO ou além, ou tem contrato): sem data, só entra na safra. Revisão não conta de novo;
+ *   contrato          conta pela data `assinado_em`, qualquer que seja o status atual; cancelamento conta pela data
+ *                     `cancelado_em`, com valor, sem tirar o contrato do mês da assinatura. Contrato importado não tem
+ *                     data de assinatura confiável: fica fora de todo período, na lacuna "sem data de assinatura";
+ *   recebido          recebimentos CONFIRMADOS − estornos CONFIRMADOS − devoluções CONCLUÍDAS, cada um pela própria data;
+ *                     sinal Pix da pré-reserva ainda sem baixa no plano do contrato fica FORA do recebido, em "recebido
+ *                     sem contrato vinculado";
+ *   taxa              denominador 0 → valor null ("sem dados"); denominador < 10 → basePequena (a tela mostra "2 de 3");
+ *   valores           sem a permissão financeira resolvida pelo servidor, todo valor em reais vem como
+ *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
+ * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois da data de referência não entram.
+ */
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.1";
+export const UNIVERSO = "contatos registrados";
+
+export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
+export type ValorReais = number | null | typeof SEM_PERMISSAO_FINANCEIRO;
+
+export type Leitura = "SAFRA" | "MOVIMENTO";
+export type Unidade = "PESSOA" | "PEDIDO" | "OPORTUNIDADE" | "CONTRATO" | "LANCAMENTO" | "SINAL";
+export type NivelProposta = "REGISTRADA" | "IDENTIFICADA_NA_CONVERSA" | "INFERIDA_PELA_ETAPA";
+export type TipoLinha = "CAMPANHA" | "ORIGEM" | "DESCONHECIDA" | "NAO_REGISTRADA" | "ANTERIOR_A_MEDICAO";
+export const LINHA_TOTAL = "total";
+
+export type FiltroConversao = {
+  /** Empresa COMPROVADA pelo servidor (sessão/tenant), nunca vinda do pedido. */
+  empresaId: string;
+  de: string;
+  ate: string;
+  unidadeId?: string | null;
+  /** Data de referência (inclusiva): fatos posteriores não entram. Precisa ser igual ou posterior a `ate`. */
+  referencia: string;
+  /** Permissões já resolvidas pelo servidor. `valores`: pode ver valores em reais. */
+  permissoes: { valores: boolean };
+  /** Instante da leitura (testes); padrão: agora. */
+  agora?: Date;
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Base (uma ida ao banco por tabela; tudo o mais é puro)
+// ---------------------------------------------------------------------------------------------------------------
+export type OportunidadeBase = {
+  id: string; tipo: "CONTATO" | "FECHAMENTO"; contatoId: string | null; fechamentoId: string | null; clienteId: string | null;
+  nome: string; clienteChave: string | null; telefone: string | null; clienteTelefone: string | null;
+  contatoEm: string | null; inicioEm: string; canal: string | null;
+  campanhaId: string | null; campanhaNome: string | null; origemCodigo: string | null; fonteAtribuicao: string | null;
+  propostaRegistradaEm: string | null; propostaConversaEm: string | null; propostaInferida: boolean;
+  perdida: boolean; perdidaEm: string | null; perdaMotivo: string | null;
+};
+export type ContratoBase = {
+  id: string; oportunidadeId: string; nome: string; assinadoEm: string | null; canceladoEm: string | null;
+  valorCentavos: number | null; importado: boolean;
+};
+export type LancamentoBase = { id: string; contratoId: string; tipo: "RECEBIMENTO" | "ESTORNO" | "DEVOLUCAO"; em: string; centavos: number };
+export type SinalBase = { id: string; oportunidadeId: string; nome: string; em: string; centavos: number };
+export type CorrecaoBase = {
+  id: string; alvoTipo: "CLIENTE" | "FECHAMENTO" | "CONTATO"; alvoId: string; data: string; registradoEm: string; motivo: string | null;
+  autor: string | null; anterior: { campanhaId: string | null; campanhaNome: string | null; origemCodigo: string };
+  nova: { campanhaId: string | null; campanhaNome: string | null; origemCodigo: string };
+};
+export type BaseConversao = {
+  medidoDesde: string | null;
+  oportunidades: OportunidadeBase[];
+  contratos: ContratoBase[];
+  lancamentos: LancamentoBase[];
+  sinais: SinalBase[];
+  correcoes: CorrecaoBase[];
+  /** Conversas do WhatsApp com mensagem recebida no período e sem cartão; null quando não mensurável. */
+  conversasSemCartao: number | null;
+};
+
+const SP = "America/Sao_Paulo";
+const dia = (coluna: string) => `((${coluna}) AT TIME ZONE '${SP}')::date::text`;
+
+export function validarFiltro(f: FiltroConversao) {
+  if (!validarPeriodo(f.de, f.ate)) throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.referencia) || f.referencia < f.ate) {
+    throw new MarketingError("MARKETING_REFERENCIA_INVALIDA", "A data de referência precisa ser igual ou posterior ao fim do período.", 400);
+  }
+}
+
+export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao): Promise<BaseConversao> {
+  validarFiltro(filtro);
+  const empresa = filtro.empresaId;
+  const ambiente = ambienteDoDeploy();
+  const medido = await tx.query<{ d: string | null }>(
+    `SELECT ${dia("min(recebido_em)")} AS d FROM marketing_contatos WHERE empresa_id = $1::uuid`, [empresa]);
+
+  const ops = await tx.query<Record<string, string | boolean | null>>(
+    `WITH base AS (
+       SELECT k.id AS contato_id, f.id AS fechamento_id FROM marketing_contatos k
+         LEFT JOIN fechamentos f ON f.id = k.fechamento_id AND f.empresa_id = k.empresa_id
+        WHERE k.empresa_id = $1::uuid
+       UNION ALL
+       SELECT NULL::uuid, f.id FROM fechamentos f
+        WHERE f.empresa_id = $1::uuid AND NOT EXISTS (SELECT 1 FROM marketing_contatos k0 WHERE k0.empresa_id = $1::uuid AND k0.fechamento_id = f.id)
+     )
+     SELECT coalesce(f.id, k.id)::text AS id, CASE WHEN f.id IS NULL THEN 'CONTATO' ELSE 'FECHAMENTO' END AS tipo,
+            k.id::text AS contato_id, f.id::text AS fechamento_id, cl.id::text AS cliente_id,
+            coalesce(cl.nome_completo, k.nome, 'Sem nome') AS nome, coalesce(clp.id, cl.id)::text AS cliente_chave,
+            k.telefone, coalesce(clp.telefone, cl.telefone) AS cliente_telefone,
+            ${dia("k.recebido_em")} AS contato_em, ${dia("least(k.recebido_em, f.iniciado_em)")} AS inicio_em,
+            coalesce(k.canal_atendimento, a.canal_atendimento) AS canal,
+            a.campanha_id::text AS campanha_id, cp.nome AS campanha_nome, a.origem_codigo, a.fonte AS fonte_atribuicao,
+            ${dia("pr.registrada")} AS proposta_registrada_em, ${dia("pc.conversa")} AS proposta_conversa_em,
+            coalesce(f.status IN ('AGUARDANDO_CONTRATO','CONTRATO_ASSINADO','AGUARDANDO_PAGAMENTO','CONFIRMADO')
+              OR EXISTS (SELECT 1 FROM contratos ct WHERE ct.fechamento_id = f.id)
+              OR EXISTS (SELECT 1 FROM oportunidades_marcos mc WHERE mc.empresa_id = $1::uuid AND mc.fechamento_id = f.id
+                          AND mc.etapa IN ('Contrato','Sinal','Fechada')), false) AS proposta_inferida,
+            CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
+            CASE WHEN f.id IS NOT NULL THEN ${dia("f.perdida_em")} ELSE ${dia("k.perdida_em")} END AS perdida_em,
+            CASE WHEN f.id IS NOT NULL THEN f.perda_motivo ELSE k.perda_motivo END AS perda_motivo
+       FROM base b
+       LEFT JOIN marketing_contatos k ON k.id = b.contato_id
+       LEFT JOIN fechamentos f ON f.id = b.fechamento_id
+       LEFT JOIN clientes cl ON cl.id = coalesce(f.cliente_id, k.cliente_id) AND cl.empresa_id = $1::uuid
+       LEFT JOIN clientes clp ON clp.id = cl.cliente_principal_id AND clp.empresa_id = $1::uuid
+       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true
+       LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = $1::uuid
+       LEFT JOIN LATERAL (SELECT min(oa.encerrada_em) AS registrada FROM oportunidades_acoes oa
+          WHERE oa.empresa_id = $1::uuid AND oa.tipo = 'Enviar proposta' AND oa.resultado = 'FEITA'
+            AND (oa.contato_id = k.id OR oa.fechamento_id = f.id)) pr ON true
+       LEFT JOIN LATERAL (SELECT min(criada_em) AS conversa FROM whatsapp_atendimento_mensagens
+          WHERE empresa_id = $1::uuid AND ambiente = $3::text
+            AND conversa_id IN (SELECT w.conversa_id FROM whatsapp_atendimento_oportunidades w
+                                 WHERE w.empresa_id = $1::uuid AND w.ambiente = $3::text AND w.contato_id = k.id)
+            AND ${SQL_MENSAGEM_PROPOSTA}) pc ON true
+      WHERE ($2::uuid IS NULL OR coalesce(f.estabelecimento_id, k.estabelecimento_id) = $2::uuid)
+      ORDER BY 1`, [empresa, filtro.unidadeId ?? null, ambiente]);
+
+  const contratos = await tx.query<Record<string, string | boolean | null>>(
+    `SELECT ct.id::text, ct.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
+            ${dia("ct.assinado_em")} AS assinado_em, ${dia("ct.cancelado_em")} AS cancelado_em,
+            (${SQL_VALOR_CONTRATADO})::text AS valor, ${SQL_CONTRATO_IMPORTADO} AS importado
+       FROM contratos ct JOIN fechamentos f ON f.id = ct.fechamento_id
+       LEFT JOIN clientes cl ON cl.id = f.cliente_id AND cl.empresa_id = $1::uuid
+      WHERE f.empresa_id = $1::uuid ORDER BY 1`, [empresa]);
+
+  const lancamentos = await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
+    `SELECT m.id::text, m.contrato_id::text, m.tipo, ${dia("m.em")} AS em, round(m.centavos)::text AS centavos FROM (
+       SELECT r.id, v.contrato_id, 'RECEBIMENTO' AS tipo, r.recebido_em AS em, r.valor_bruto * 100 AS centavos
+         FROM pagamento_recebimentos r JOIN pagamentos pg ON pg.id = r.pagamento_id JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
+        WHERE r.status = 'CONFIRMADO'
+       UNION ALL
+       SELECT es.id, v.contrato_id, 'ESTORNO', es.confirmado_em, es.valor * 100
+         FROM pagamento_estornos es JOIN pagamento_recebimentos r ON r.id = es.recebimento_id JOIN pagamentos pg ON pg.id = r.pagamento_id
+         JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
+        WHERE es.status = 'CONFIRMADO'
+       UNION ALL
+       SELECT d.id, g.contrato_id, 'DEVOLUCAO', d.devolvido_em, d.valor_centavos
+         FROM pagamento_devolucoes d JOIN pagamento_gestoes g ON g.pagamento_id = d.pagamento_id
+        WHERE d.estado = 'CONCLUIDA'
+     ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id
+      WHERE f.empresa_id = $1::uuid AND m.em IS NOT NULL ORDER BY 1`, [empresa]);
+
+  const instalada = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_situacoes') IS NOT NULL AS ok")).rows[0]?.ok;
+  const sinais = instalada ? await tx.query<{ id: string; oportunidade_id: string; nome: string; em: string; centavos: string }>(
+    `SELECT r.end_to_end_id AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
+            ${dia("r.confirmado_em")} AS em, r.valor_centavos::text AS centavos
+       FROM pre_reserva_situacoes s JOIN pre_reserva_recebimentos r USING (empresa_id, end_to_end_id)
+       JOIN fechamentos f ON f.empresa_id = r.empresa_id AND f.id = r.fechamento_id
+       LEFT JOIN clientes cl ON cl.id = f.cliente_id AND cl.empresa_id = $1::uuid
+      WHERE s.empresa_id = $1::uuid AND s.dinheiro = ANY($2::text[]) AND ${SQL_SINAL_SEM_BAIXA} ORDER BY 1`,
+    [empresa, [...SITUACOES_SINAL_PREVISTO]]) : { rows: [] };
+
+  const correcoes = await tx.query<Record<string, string | null>>(
+    `SELECT a.id::text, a.alvo_tipo, a.alvo_id::text, ${dia("a.registrado_em")} AS data, a.registrado_em::text AS registrado_em, a.motivo,
+            u.nome AS autor, ant.campanha_id::text AS ant_campanha_id, cpa.nome AS ant_campanha_nome, ant.origem_codigo AS ant_origem,
+            a.campanha_id::text AS nova_campanha_id, cpn.nome AS nova_campanha_nome, a.origem_codigo AS nova_origem
+       FROM marketing_atribuicoes a
+       JOIN marketing_atribuicoes ant ON ant.id = a.substitui_id AND ant.empresa_id = a.empresa_id
+       LEFT JOIN marketing_campanhas cpa ON cpa.id = ant.campanha_id AND cpa.empresa_id = a.empresa_id
+       LEFT JOIN marketing_campanhas cpn ON cpn.id = a.campanha_id AND cpn.empresa_id = a.empresa_id
+       LEFT JOIN usuarios_administrativos u ON u.id = a.registrado_por
+      WHERE a.empresa_id = $1::uuid ORDER BY a.registrado_em, a.id`, [empresa]);
+
+  // Conversas sem cartão: só mensurável com o ambiente do deploy e sem filtro de unidade (a conversa não tem unidade).
+  let conversasSemCartao: number | null = null;
+  if (ambiente && !filtro.unidadeId) {
+    const r = await tx.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM whatsapp_atendimento_conversas cv
+        WHERE cv.empresa_id = $1::uuid AND cv.ambiente = $2::text
+          AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades w WHERE w.empresa_id = $1::uuid AND w.conversa_id = cv.id)
+          AND EXISTS (SELECT 1 FROM whatsapp_atendimento_mensagens m WHERE m.empresa_id = $1::uuid AND m.ambiente = $2::text
+                       AND m.conversa_id = cv.id AND m.direcao = 'ENTRADA'
+                       AND m.criada_em >= ($3::date::timestamp AT TIME ZONE '${SP}') AND m.criada_em < (($4::date + 1)::timestamp AT TIME ZONE '${SP}'))`,
+      [empresa, ambiente, filtro.de, filtro.ate]);
+    conversasSemCartao = r.rows[0]?.n ?? 0;
+  }
+
+  const txt = (v: unknown) => (v === null || v === undefined ? null : String(v));
+  return {
+    medidoDesde: medido.rows[0]?.d ?? null,
+    oportunidades: ops.rows.map((r) => ({
+      id: String(r.id), tipo: r.tipo as OportunidadeBase["tipo"], contatoId: txt(r.contato_id), fechamentoId: txt(r.fechamento_id),
+      clienteId: txt(r.cliente_id), nome: String(r.nome), clienteChave: txt(r.cliente_chave), telefone: txt(r.telefone),
+      clienteTelefone: txt(r.cliente_telefone), contatoEm: txt(r.contato_em), inicioEm: String(r.inicio_em), canal: txt(r.canal),
+      campanhaId: txt(r.campanha_id), campanhaNome: txt(r.campanha_nome), origemCodigo: txt(r.origem_codigo), fonteAtribuicao: txt(r.fonte_atribuicao),
+      propostaRegistradaEm: txt(r.proposta_registrada_em), propostaConversaEm: txt(r.proposta_conversa_em), propostaInferida: r.proposta_inferida === true,
+      perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo),
+    })),
+    contratos: contratos.rows.map((r) => ({
+      id: String(r.id), oportunidadeId: String(r.oportunidade_id), nome: String(r.nome), assinadoEm: txt(r.assinado_em),
+      canceladoEm: txt(r.cancelado_em), valorCentavos: r.valor === null ? null : Number(r.valor), importado: r.importado === true,
+    })),
+    lancamentos: lancamentos.rows.map((r) => ({ id: r.id, contratoId: r.contrato_id, tipo: r.tipo, em: r.em, centavos: Number(r.centavos) })),
+    sinais: sinais.rows.map((r) => ({ id: r.id, oportunidadeId: r.oportunidade_id, nome: r.nome, em: r.em, centavos: Number(r.centavos) })),
+    correcoes: correcoes.rows.map((r) => ({
+      id: String(r.id), alvoTipo: r.alvo_tipo as CorrecaoBase["alvoTipo"], alvoId: String(r.alvo_id), data: String(r.data),
+      registradoEm: String(r.registrado_em), motivo: r.motivo, autor: r.autor,
+      anterior: { campanhaId: r.ant_campanha_id, campanhaNome: r.ant_campanha_nome, origemCodigo: String(r.ant_origem) },
+      nova: { campanhaId: r.nova_campanha_id, campanhaNome: r.nova_campanha_nome, origemCodigo: String(r.nova_origem) },
+    })),
+    conversasSemCartao,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Regras puras
+// ---------------------------------------------------------------------------------------------------------------
+/** Telefone só com dígitos, sem o 55 do Brasil (a mesma normalização da trava do funil). */
+export function normalizarTelefone(telefone: string | null): string | null {
+  const d = (telefone ?? "").replace(/\D/g, "");
+  if (!d) return null;
+  return /^55\d{10,11}$/.test(d) ? d.slice(2) : d;
+}
+
+/** Chave da pessoa de cada oportunidade: cliente (principal); senão telefone (o do cliente único com ele); senão a oportunidade. */
+export function chavesDePessoa(ops: OportunidadeBase[]): Map<string, string> {
+  const clientesDoTelefone = new Map<string, Set<string>>();
+  for (const o of ops) {
+    if (!o.clienteChave) continue;
+    for (const t of [normalizarTelefone(o.telefone), normalizarTelefone(o.clienteTelefone)]) {
+      if (!t) continue;
+      const s = clientesDoTelefone.get(t) ?? new Set<string>();
+      s.add(o.clienteChave);
+      clientesDoTelefone.set(t, s);
+    }
+  }
+  const chaves = new Map<string, string>();
+  for (const o of ops) {
+    if (o.clienteChave) { chaves.set(o.id, `cliente:${o.clienteChave}`); continue; }
+    const t = normalizarTelefone(o.telefone);
+    const clientes = t ? clientesDoTelefone.get(t) : undefined;
+    if (clientes && clientes.size === 1) chaves.set(o.id, `cliente:${[...clientes][0]}`);
+    else if (t) chaves.set(o.id, `telefone:${t}`);
+    else chaves.set(o.id, `oportunidade:${o.id}`);
+  }
+  return chaves;
+}
+
+export type LinhaRef = { chave: string; tipo: TipoLinha; campanhaId: string | null; campanhaNome: string | null; comoConheceu: string | null };
+
+/** Linha da oportunidade: anterior à medição tem precedência (a atribuição antiga não tem como ser conferida). */
+export function linhaDaOportunidade(op: OportunidadeBase, medidoDesde: string | null): LinhaRef {
+  if (!medidoDesde || op.inicioEm < medidoDesde) return { chave: "anterior", tipo: "ANTERIOR_A_MEDICAO", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
+  if (op.campanhaId) return { chave: `campanha:${op.campanhaId}`, tipo: "CAMPANHA", campanhaId: op.campanhaId, campanhaNome: op.campanhaNome, comoConheceu: op.origemCodigo };
+  if (op.origemCodigo === ORIGEM_DESCONHECIDA) return { chave: "desconhecida", tipo: "DESCONHECIDA", campanhaId: null, campanhaNome: null, comoConheceu: ORIGEM_DESCONHECIDA };
+  if (!op.origemCodigo) return { chave: "nao_registrada", tipo: "NAO_REGISTRADA", campanhaId: null, campanhaNome: null, comoConheceu: null };
+  return { chave: `origem:${op.origemCodigo}`, tipo: "ORIGEM", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
+}
+
+const FORCA: Record<NivelProposta, number> = { REGISTRADA: 3, IDENTIFICADA_NA_CONVERSA: 2, INFERIDA_PELA_ETAPA: 1 };
+
+/** Evidência de proposta: data = primeira evidência datada; nível = o mais forte disponível. */
+export function evidenciaProposta(op: OportunidadeBase): { nivel: NivelProposta; data: string | null } | null {
+  const datas = [op.propostaRegistradaEm, op.propostaConversaEm].filter((d): d is string => Boolean(d)).sort();
+  if (op.propostaRegistradaEm) return { nivel: "REGISTRADA", data: datas[0] };
+  if (op.propostaConversaEm) return { nivel: "IDENTIFICADA_NA_CONVERSA", data: datas[0] };
+  if (op.propostaInferida) return { nivel: "INFERIDA_PELA_ETAPA", data: null };
+  return null;
+}
+
+export type Taxa = { numerador: number; denominador: number; valor: number | null; semDados: boolean; basePequena: boolean };
+export function taxa(numerador: number, denominador: number): Taxa {
+  return { numerador, denominador, valor: denominador > 0 ? numerador / denominador : null, semDados: denominador === 0, basePequena: denominador > 0 && denominador < 10 };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Indicadores: a lista de itens É o número.
+// ---------------------------------------------------------------------------------------------------------------
+export type ItemDetalhe = {
+  tipo: Unidade; id: string; nome: string; data: string | null; oportunidadeIds: string[];
+  nivel?: NivelProposta; motivo?: string | null; lancamento?: LancamentoBase["tipo"]; contratoId?: string;
+  valorCentavos?: ValorReais;
+};
+
+type Def = { unidade: Unidade; valor: boolean; descricao: string };
+export const INDICADORES_SAFRA = {
+  pedidos: { unidade: "PEDIDO", valor: false, descricao: "Contatos registrados no período (pedidos, inclusive repetidos)." },
+  contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato registrado no período." },
+  proposta: { unidade: "PESSOA", valor: false, descricao: "Pessoas com proposta enviada até a data de referência." },
+  propostaRegistrada: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte REGISTRADA." },
+  propostaIdentificadaNaConversa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte IDENTIFICADA_NA_CONVERSA." },
+  propostaInferidaPelaEtapa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: só INFERIDA_PELA_ETAPA (sem data)." },
+  assinaram: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contrato assinado até a data de referência." },
+  cancelaram: { unidade: "PESSOA", valor: false, descricao: "Das que assinaram, pessoas com contrato cancelado até a data de referência." },
+  emAberto: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato com alguma oportunidade em aberto." },
+  perdidas: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato com todas as oportunidades perdidas (motivo quando registrado)." },
+  contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos assinados da safra até a data de referência; valor contratado." },
+  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos da safra cancelados até a data de referência; valor contratado." },
+  recebidoLiquido: { unidade: "LANCAMENTO", valor: true, descricao: "Recebido − estornos − devoluções dos contratos da safra até a data de referência." },
+} as const satisfies Record<string, Def>;
+export const INDICADORES_MOVIMENTO = {
+  propostas: { unidade: "OPORTUNIDADE", valor: false, descricao: "Oportunidades com a PRIMEIRA proposta datada no período (inferida fica fora)." },
+  contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos com assinatura no período, qualquer status atual; vendas contratadas." },
+  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos com cancelamento no período; valor contratado." },
+  recebimentos: { unidade: "LANCAMENTO", valor: true, descricao: "Recebimentos confirmados no período." },
+  estornos: { unidade: "LANCAMENTO", valor: true, descricao: "Estornos confirmados no período (valor positivo)." },
+  devolucoes: { unidade: "LANCAMENTO", valor: true, descricao: "Devoluções concluídas no período (valor positivo)." },
+  recebidoLiquido: { unidade: "LANCAMENTO", valor: true, descricao: "Recebimentos − estornos − devoluções no período." },
+  recebidoSemContratoVinculado: { unidade: "SINAL", valor: true, descricao: "Sinal Pix da pré-reserva confirmado no período e ainda sem baixa no plano do contrato; fora do recebido." },
+} as const satisfies Record<string, Def>;
+export type IndicadorSafra = keyof typeof INDICADORES_SAFRA;
+export type IndicadorMovimento = keyof typeof INDICADORES_MOVIMENTO;
+
+type Contexto = {
+  base: BaseConversao; filtro: FiltroConversao; pessoa: Map<string, string>; linha: Map<string, LinhaRef>;
+  contratosDa: Map<string, ContratoBase[]>; lancamentosDo: Map<string, LancamentoBase[]>;
+};
+
+function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
+  const linha = new Map(base.oportunidades.map((o) => [o.id, linhaDaOportunidade(o, base.medidoDesde)]));
+  const ids = new Set(base.oportunidades.map((o) => o.id));
+  const contratosDa = new Map<string, ContratoBase[]>();
+  for (const c of base.contratos) if (ids.has(c.oportunidadeId)) contratosDa.set(c.oportunidadeId, [...(contratosDa.get(c.oportunidadeId) ?? []), c]);
+  const lancamentosDo = new Map<string, LancamentoBase[]>();
+  for (const l of base.lancamentos) lancamentosDo.set(l.contratoId, [...(lancamentosDo.get(l.contratoId) ?? []), l]);
+  return { base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo };
+}
+
+const noPeriodo = (d: string | null, de: string, ate: string) => Boolean(d && d >= de && d <= ate);
+const ate = (d: string | null, ref: string) => Boolean(d && d <= ref);
+const porData = (a: ItemDetalhe, b: ItemDetalhe) => (a.data ?? "").localeCompare(b.data ?? "") || a.id.localeCompare(b.id);
+const itemContrato = (c: ContratoBase, data: string | null): ItemDetalhe =>
+  ({ tipo: "CONTRATO", id: c.id, nome: c.nome, data, oportunidadeIds: [c.oportunidadeId], contratoId: c.id, valorCentavos: c.valorCentavos });
+const itemLancamento = (l: LancamentoBase, nome: string, oportunidadeId: string, sinal: 1 | -1): ItemDetalhe =>
+  ({ tipo: "LANCAMENTO", id: l.id, nome, data: l.em, oportunidadeIds: [oportunidadeId], lancamento: l.tipo, contratoId: l.contratoId, valorCentavos: sinal * l.centavos });
+
+/** Oportunidades da leitura na linha (`total` = todas). Safra: só as que têm contato no período. */
+function oportunidadesDa(ctx: Contexto, leitura: Leitura, linha: string) {
+  return ctx.base.oportunidades.filter((o) => (linha === LINHA_TOTAL || ctx.linha.get(o.id)!.chave === linha)
+    && (leitura === "MOVIMENTO" || noPeriodo(o.contatoEm, ctx.filtro.de, ctx.filtro.ate)));
+}
+
+function contratosAssinadosAte(ctx: Contexto, ops: OportunidadeBase[]) {
+  return ops.flatMap((o) => (ctx.contratosDa.get(o.id) ?? []).filter((c) => !c.importado && ate(c.assinadoEm, ctx.filtro.referencia)));
+}
+
+function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorSafra): ItemDetalhe[] {
+  const ref = ctx.filtro.referencia;
+  if (indicador === "pedidos") {
+    return ops.map((o) => ({ tipo: "PEDIDO" as const, id: o.contatoId!, nome: o.nome, data: o.contatoEm, oportunidadeIds: [o.id] })).sort(porData);
+  }
+  const assinados = contratosAssinadosAte(ctx, ops);
+  if (indicador === "contratos") return assinados.map((c) => itemContrato(c, c.assinadoEm)).sort(porData);
+  if (indicador === "cancelamentos") return assinados.filter((c) => ate(c.canceladoEm, ref)).map((c) => itemContrato(c, c.canceladoEm)).sort(porData);
+  if (indicador === "recebidoLiquido") {
+    return assinados.flatMap((c) => (ctx.lancamentosDo.get(c.id) ?? []).filter((l) => ate(l.em, ref))
+      .map((l) => itemLancamento(l, c.nome, c.oportunidadeId, l.tipo === "RECEBIMENTO" ? 1 : -1))).sort(porData);
+  }
+  // Indicadores por pessoa.
+  const grupos = new Map<string, OportunidadeBase[]>();
+  for (const o of ops) { const p = ctx.pessoa.get(o.id)!; grupos.set(p, [...(grupos.get(p) ?? []), o]); }
+  const itens: ItemDetalhe[] = [];
+  for (const [chave, dela] of grupos) {
+    const ordenadas = [...dela].sort((a, b) => (a.contatoEm ?? "").localeCompare(b.contatoEm ?? "") || a.id.localeCompare(b.id));
+    const item = (extra: Partial<ItemDetalhe> = {}): ItemDetalhe =>
+      ({ tipo: "PESSOA", id: chave, nome: ordenadas[0].nome, data: ordenadas[0].contatoEm, oportunidadeIds: ordenadas.map((o) => o.id), ...extra });
+    if (indicador === "contatos") { itens.push(item()); continue; }
+    const evidencias = dela.map(evidenciaProposta).filter((e): e is NonNullable<typeof e> => e !== null && (e.data === null || e.data <= ref));
+    const nivel = evidencias.sort((a, b) => FORCA[b.nivel] - FORCA[a.nivel])[0]?.nivel;
+    const contratos = contratosAssinadosAte(ctx, dela);
+    const assinou = contratos.length > 0;
+    if (indicador === "proposta" && nivel) itens.push(item({ nivel }));
+    if (indicador === "propostaRegistrada" && nivel === "REGISTRADA") itens.push(item({ nivel }));
+    if (indicador === "propostaIdentificadaNaConversa" && nivel === "IDENTIFICADA_NA_CONVERSA") itens.push(item({ nivel }));
+    if (indicador === "propostaInferidaPelaEtapa" && nivel === "INFERIDA_PELA_ETAPA") itens.push(item({ nivel }));
+    if (indicador === "assinaram" && assinou) itens.push(item({ data: contratos.map((c) => c.assinadoEm!).sort()[0] }));
+    if (indicador === "cancelaram" && contratos.some((c) => ate(c.canceladoEm, ref))) {
+      itens.push(item({ data: contratos.map((c) => c.canceladoEm).filter((d): d is string => ate(d, ref)).sort()[0] }));
+    }
+    if (assinou || (indicador !== "emAberto" && indicador !== "perdidas")) continue;
+    const perdida = (o: OportunidadeBase) => o.perdida && (o.perdidaEm === null || o.perdidaEm <= ref);
+    const aberta = dela.some((o) => !perdida(o));
+    if (indicador === "emAberto" && aberta) itens.push(item());
+    if (indicador === "perdidas" && !aberta) {
+      const ultima = [...dela].sort((a, b) => (b.perdidaEm ?? "").localeCompare(a.perdidaEm ?? "") || Number(Boolean(b.perdaMotivo)) - Number(Boolean(a.perdaMotivo)))[0];
+      itens.push(item({ data: ultima.perdidaEm, motivo: ultima.perdaMotivo }));
+    }
+  }
+  return itens.sort(porData);
+}
+
+function itensMovimento(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorMovimento): ItemDetalhe[] {
+  const { de, ate: fim } = ctx.filtro;
+  if (indicador === "propostas") {
+    return ops.flatMap((o) => {
+      const e = evidenciaProposta(o);
+      return e && e.data && noPeriodo(e.data, de, fim) ? [{ tipo: "OPORTUNIDADE" as const, id: o.id, nome: o.nome, data: e.data, oportunidadeIds: [o.id], nivel: e.nivel }] : [];
+    }).sort(porData);
+  }
+  if (indicador === "recebidoSemContratoVinculado") {
+    const ids = new Set(ops.map((o) => o.id));
+    return ctx.base.sinais.filter((s) => ids.has(s.oportunidadeId) && noPeriodo(s.em, de, fim))
+      .map((s) => ({ tipo: "SINAL" as const, id: s.id, nome: s.nome, data: s.em, oportunidadeIds: [s.oportunidadeId], valorCentavos: s.centavos })).sort(porData);
+  }
+  const contratos = ops.flatMap((o) => ctx.contratosDa.get(o.id) ?? []);
+  if (indicador === "contratos") return contratos.filter((c) => !c.importado && noPeriodo(c.assinadoEm, de, fim)).map((c) => itemContrato(c, c.assinadoEm)).sort(porData);
+  if (indicador === "cancelamentos") return contratos.filter((c) => noPeriodo(c.canceladoEm, de, fim)).map((c) => itemContrato(c, c.canceladoEm)).sort(porData);
+  const tipos: Record<string, LancamentoBase["tipo"][]> = {
+    recebimentos: ["RECEBIMENTO"], estornos: ["ESTORNO"], devolucoes: ["DEVOLUCAO"], recebidoLiquido: ["RECEBIMENTO", "ESTORNO", "DEVOLUCAO"],
+  };
+  const liquido = indicador === "recebidoLiquido";
+  return contratos.flatMap((c) => (ctx.lancamentosDo.get(c.id) ?? []).filter((l) => tipos[indicador].includes(l.tipo) && noPeriodo(l.em, de, fim))
+    .map((l) => itemLancamento(l, c.nome, c.oportunidadeId, liquido && l.tipo !== "RECEBIMENTO" ? -1 : 1))).sort(porData);
+}
+
+/** Itens de um indicador numa linha (ou `total`). É a ÚNICA fonte dos números do resumo e das listas do detalhe. */
+export function itensDoIndicador(base: BaseConversao, filtro: FiltroConversao, leitura: Leitura, indicador: string, linha: string): ItemDetalhe[] {
+  return itensComContexto(contexto(base, filtro), leitura, indicador, linha);
+}
+
+function itensComContexto(ctx: Contexto, leitura: Leitura, indicador: string, linha: string): ItemDetalhe[] {
+  const ops = oportunidadesDa(ctx, leitura, linha);
+  if (leitura === "SAFRA") {
+    if (!(indicador in INDICADORES_SAFRA)) throw new MarketingError("MARKETING_INDICADOR_INVALIDO", "Indicador desconhecido.", 400);
+    return itensSafra(ctx, ops, indicador as IndicadorSafra);
+  }
+  if (!(indicador in INDICADORES_MOVIMENTO)) throw new MarketingError("MARKETING_INDICADOR_INVALIDO", "Indicador desconhecido.", 400);
+  return itensMovimento(ctx, ops, indicador as IndicadorMovimento);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Resumo e detalhe
+// ---------------------------------------------------------------------------------------------------------------
+export type Indicador = { unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; semValor?: number };
+export type LinhaResultado = LinhaRef & { porOndeChegou: string[]; indicadores: Record<string, Indicador>; taxas?: Record<string, Taxa> };
+export type BlocoLeitura = { leitura: Leitura; unidades: Record<string, Unidade>; linhas: LinhaResultado[]; total: LinhaResultado };
+export type Correcao = Omit<CorrecaoBase, "alvoId" | "id"> & { id: string };
+export type Cabecalho = {
+  filtros: { de: string; ate: string; unidadeId: string | null; referencia: string };
+  lidoEm: string; versaoDefinicoes: string; universo: string; medidoDesde: string | null;
+  permissoes: { valores: boolean };
+  cobertura: { parcial: boolean; motivos: Array<{ codigo: string; quantidade: number | null; descricao: string }> };
+};
+export type ResumoConversao = Cabecalho & {
+  safra: BlocoLeitura; movimento: BlocoLeitura;
+  lacunas: { semDataDeAssinatura: { quantidade: number; valorCentavos: ValorReais; itens: ItemDetalhe[] } };
+  correcoesDepoisDoPeriodo: { quantidade: number; itens: Correcao[] };
+};
+export type DetalheConversao = Cabecalho & {
+  leitura: Leitura; indicador: string; linha: string; unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; itens: ItemDetalhe[];
+};
+
+const ocultar = (v: ValorReais | undefined, valores: boolean): ValorReais | undefined => (v === undefined ? undefined : valores ? v : SEM_PERMISSAO_FINANCEIRO);
+const somar = (itens: ItemDetalhe[]) => {
+  const conhecidos = itens.filter((i) => typeof i.valorCentavos === "number");
+  const semValor = itens.length - conhecidos.length;
+  return { valor: itens.length > 0 && conhecidos.length === 0 ? null : conhecidos.reduce((s, i) => s + (i.valorCentavos as number), 0), semValor };
+};
+
+function indicador(ctx: Contexto, leitura: Leitura, codigo: string, linha: string): { ind: Indicador; itens: ItemDetalhe[] } {
+  const def: Def = leitura === "SAFRA" ? INDICADORES_SAFRA[codigo as IndicadorSafra] : INDICADORES_MOVIMENTO[codigo as IndicadorMovimento];
+  const itens = itensComContexto(ctx, leitura, codigo, linha);
+  const ind: Indicador = { unidade: def.unidade, quantidade: itens.length };
+  if (def.valor) {
+    const { valor, semValor } = somar(itens);
+    ind.valorCentavos = ocultar(valor, ctx.filtro.permissoes.valores);
+    if (def.unidade === "CONTRATO") ind.semValor = semValor;
+  }
+  return { ind, itens };
+}
+
+function bloco(ctx: Contexto, leitura: Leitura, cods: string[]): BlocoLeitura {
+  const unidades = Object.fromEntries(cods.map((c) => [c, (leitura === "SAFRA" ? INDICADORES_SAFRA[c as IndicadorSafra] : INDICADORES_MOVIMENTO[c as IndicadorMovimento]).unidade]));
+  const refs = new Map<string, LinhaRef>();
+  for (const o of ctx.base.oportunidades) { const l = ctx.linha.get(o.id)!; refs.set(l.chave, l); }
+  const montar = (ref: LinhaRef): LinhaResultado | null => {
+    const indicadores: Record<string, Indicador> = {};
+    const usadas = new Set<string>();
+    let algum = false;
+    for (const c of cods) {
+      const { ind, itens } = indicador(ctx, leitura, c, ref.chave);
+      indicadores[c] = ind;
+      if (itens.length > 0) algum = true;
+      for (const i of itens) for (const o of i.oportunidadeIds) usadas.add(o);
+    }
+    if (!algum && ref.chave !== LINHA_TOTAL) return null;
+    const porOndeChegou = [...new Set(ctx.base.oportunidades.filter((o) => usadas.has(o.id) && o.canal).map((o) => o.canal!))].sort();
+    const linha: LinhaResultado = { ...ref, porOndeChegou, indicadores };
+    if (leitura === "SAFRA") {
+      const n = (c: string) => indicadores[c].quantidade;
+      linha.taxas = { contatoProposta: taxa(n("proposta"), n("contatos")), propostaContrato: taxa(n("assinaram"), n("proposta")), contatoContrato: taxa(n("assinaram"), n("contatos")) };
+    }
+    return linha;
+  };
+  const ordem: Record<TipoLinha, number> = { CAMPANHA: 0, ORIGEM: 1, DESCONHECIDA: 2, NAO_REGISTRADA: 3, ANTERIOR_A_MEDICAO: 4 };
+  const linhas = [...refs.values()].map(montar).filter((l): l is LinhaResultado => l !== null)
+    .sort((a, b) => ordem[a.tipo] - ordem[b.tipo] || (a.campanhaNome ?? a.comoConheceu ?? "").localeCompare(b.campanhaNome ?? b.comoConheceu ?? "") || a.chave.localeCompare(b.chave));
+  const total = montar({ chave: LINHA_TOTAL, tipo: "CAMPANHA", campanhaId: null, campanhaNome: null, comoConheceu: null })!;
+  return { leitura, unidades, linhas, total };
+}
+
+function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto): Cabecalho {
+  const anteriores = new Set(base.oportunidades.filter((o) => ctx.linha.get(o.id)!.tipo === "ANTERIOR_A_MEDICAO").map((o) => o.id));
+  const anterioresNoPeriodo = new Set([
+    ...Object.keys(INDICADORES_SAFRA).flatMap((c) => itensComContexto(ctx, "SAFRA", c, "anterior")),
+    ...Object.keys(INDICADORES_MOVIMENTO).flatMap((c) => itensComContexto(ctx, "MOVIMENTO", c, "anterior")),
+  ].flatMap((i) => i.oportunidadeIds).filter((id) => anteriores.has(id)));
+  const semData = base.contratos.filter((c) => c.importado && base.oportunidades.some((o) => o.id === c.oportunidadeId)).length;
+  const motivos = [
+    { codigo: "CONVERSAS_WHATSAPP_SEM_CARTAO", quantidade: base.conversasSemCartao,
+      descricao: base.conversasSemCartao === null ? "Conversas do WhatsApp sem cartão: não mensurável nesta leitura (ambiente ou filtro de unidade)."
+        : "Conversas do WhatsApp com mensagem recebida no período e sem cartão de oportunidade: não entram nos contatos registrados." },
+    { codigo: "ANTERIOR_A_MEDICAO", quantidade: anterioresNoPeriodo.size,
+      descricao: "Oportunidades iniciadas antes do primeiro contato registrado com fatos no período: linha \"anterior à medição\", sem campanha conferível." },
+    { codigo: "SEM_DATA_DE_ASSINATURA", quantidade: semData, descricao: "Contratos importados sem data de assinatura confiável: fora de todo período (lacuna)." },
+  ];
+  return {
+    filtros: { de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId ?? null, referencia: filtro.referencia },
+    lidoEm: (filtro.agora ?? new Date()).toISOString(), versaoDefinicoes: VERSAO_DEFINICOES, universo: UNIVERSO, medidoDesde: base.medidoDesde,
+    permissoes: { valores: filtro.permissoes.valores },
+    cobertura: { parcial: motivos.some((m) => m.quantidade === null || m.quantidade > 0), motivos },
+  };
+}
+
+/** Resumo puro (testado sem banco) a partir da base. */
+export function montarResumoConversao(base: BaseConversao, filtro: FiltroConversao): ResumoConversao {
+  validarFiltro(filtro);
+  const ctx = contexto(base, filtro);
+  const safra = bloco(ctx, "SAFRA", Object.keys(INDICADORES_SAFRA));
+  const movimento = bloco(ctx, "MOVIMENTO", Object.keys(INDICADORES_MOVIMENTO));
+  const ids = new Set(base.oportunidades.map((o) => o.id));
+  const lacuna = base.contratos.filter((c) => c.importado && ids.has(c.oportunidadeId)).map((c) => itemContrato(c, null)).sort(porData);
+  // Correções registradas depois do fim do período em alvos das oportunidades que aparecem nesta leitura.
+  const presentes = new Set([safra, movimento].flatMap((b) => b.linhas.flatMap((l) => Object.keys(l.indicadores)
+    .flatMap((c) => itensComContexto(ctx, b.leitura, c, l.chave)).flatMap((i) => i.oportunidadeIds))));
+  const alvos = new Set(base.oportunidades.filter((o) => presentes.has(o.id)).flatMap((o) => [o.contatoId, o.fechamentoId, o.clienteId]).filter(Boolean) as string[]);
+  const correcoes = base.correcoes.filter((c) => c.data > filtro.ate && alvos.has(c.alvoId)).map(({ alvoId: _alvo, ...c }) => c); // eslint-disable-line @typescript-eslint/no-unused-vars
+  const somaLacuna = somar(lacuna).valor;
+  return {
+    ...cabecalho(base, filtro, ctx),
+    safra, movimento,
+    lacunas: { semDataDeAssinatura: { quantidade: lacuna.length, valorCentavos: ocultar(somaLacuna, filtro.permissoes.valores)!, itens: lacuna.map((i) => ({ ...i, valorCentavos: ocultar(i.valorCentavos, filtro.permissoes.valores) })) } },
+    correcoesDepoisDoPeriodo: { quantidade: correcoes.length, itens: correcoes },
+  };
+}
+
+/** Detalhe puro: a lista que reproduz exatamente o número do resumo (mesmos filtros, permissões e referência). */
+export function montarDetalheConversao(base: BaseConversao, filtro: FiltroConversao, pedido: { leitura: Leitura; indicador: string; linha: string }): DetalheConversao {
+  validarFiltro(filtro);
+  const ctx = contexto(base, filtro);
+  if (pedido.leitura !== "SAFRA" && pedido.leitura !== "MOVIMENTO") throw new MarketingError("MARKETING_LEITURA_INVALIDA", "Leitura desconhecida.", 400);
+  const { ind, itens } = indicador(ctx, pedido.leitura, pedido.indicador, pedido.linha);
+  return {
+    ...cabecalho(base, filtro, ctx), leitura: pedido.leitura, indicador: pedido.indicador, linha: pedido.linha,
+    unidade: ind.unidade, quantidade: ind.quantidade, valorCentavos: ind.valorCentavos,
+    itens: itens.map((i) => (i.valorCentavos === undefined ? i : { ...i, valorCentavos: ocultar(i.valorCentavos, filtro.permissoes.valores) })),
+  };
+}
+
+export async function resumoConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao): Promise<ResumoConversao> {
+  return montarResumoConversao(await carregarBaseConversao(tx, filtro), filtro);
+}
+
+export async function detalheConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao & { leitura: Leitura; indicador: string; linha: string }): Promise<DetalheConversao> {
+  return montarDetalheConversao(await carregarBaseConversao(tx, filtro), filtro, filtro);
+}

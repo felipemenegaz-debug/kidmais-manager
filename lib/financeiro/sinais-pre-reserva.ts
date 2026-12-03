@@ -11,6 +11,12 @@ export type SinalPreReservaPrevisto = { data: string; descricao: string; entrada
 
 type Linha = { data: string; valor_centavos: string; dinheiro: string; cliente: string | null };
 
+/** Condição sobre o sinal `r` (pre_reserva_recebimentos): ainda não virou baixa PRE_RESERVA no plano do contrato. */
+export const SQL_SINAL_SEM_BAIXA = `NOT EXISTS (SELECT FROM pagamento_recebimentos baixa
+          JOIN pagamentos p ON p.id = baixa.pagamento_id JOIN contrato_versoes v ON v.id = p.contrato_versao_id
+          WHERE r.contrato_id IS NOT NULL AND v.contrato_id = r.contrato_id AND baixa.chave_idempotencia = 'PRE_RESERVA:' || r.contrato_id::text
+            AND baixa.meio_pagamento = 'PIX' AND baixa.metadata_provedor->>'origem' = 'PRE_RESERVA')`;
+
 export const SITUACOES_SINAL_PREVISTO = ["EM_GARANTIA", "CREDITO_CONTRATO"] as const;
 
 export function linhaSinalPrevisto(linha: Linha): SinalPreReservaPrevisto {
@@ -37,10 +43,7 @@ export async function sinaisPreReservaPrevistos(tx: DbExecutor, empresaId: strin
        LEFT JOIN clientes cliente ON cliente.id = f.cliente_id AND cliente.empresa_id = $1::uuid
       WHERE s.empresa_id = $1::uuid AND s.dinheiro = ANY($4::text[])
         AND ${data} >= $2::date AND ${data} <= $3::date
-        AND NOT EXISTS (SELECT FROM pagamento_recebimentos baixa
-          JOIN pagamentos p ON p.id = baixa.pagamento_id JOIN contrato_versoes v ON v.id = p.contrato_versao_id
-          WHERE r.contrato_id IS NOT NULL AND v.contrato_id = r.contrato_id AND baixa.chave_idempotencia = 'PRE_RESERVA:' || r.contrato_id::text
-            AND baixa.meio_pagamento = 'PIX' AND baixa.metadata_provedor->>'origem' = 'PRE_RESERVA')
+        AND ${SQL_SINAL_SEM_BAIXA}
       ORDER BY r.confirmado_em, r.end_to_end_id`,
     [empresaId, inicio, fim, [...SITUACOES_SINAL_PREVISTO]],
   );

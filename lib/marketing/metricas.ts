@@ -1,11 +1,14 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
-import { SQL_ORIGEM_NEGOCIACAO } from "./atribuicao.ts";
+import { SQL_ATRIBUICAO_OPORTUNIDADE } from "./atribuicao.ts";
 
 /**
  * Painel de Marketing — definições (também mostradas na tela; docs/MARKETING_LOCAL_20261014.md):
  *
- * Modelo de atribuição: TOQUE ÚNICO pela origem VIGENTE da negociação (fechamento). Cada contrato conta para no máximo
+ * Modelo de atribuição (decisão de 03/12/2026): TOQUE ÚNICO pela atribuição EFETIVA da oportunidade
+ * (SQL_ATRIBUICAO_OPORTUNIDADE em atribuicao.ts): a da negociação; sem ela, a do contato vinculado; contato só de
+ * WhatsApp sem atribuição conta como DESCONHECIDA na leitura. Contato, negociação e contrato da mesma oportunidade caem
+ * SEMPRE na mesma linha. Origem da negociação = a VIGENTE da negociação (fechamento). Cada contrato conta para no máximo
  * uma campanha/origem; receita nunca é somada a várias campanhas. Negociação sem origem própria que é a PRIMEIRA do
  * cliente conta pela primeira origem do cliente (herdada na leitura, nada é gravado; SQL_ORIGEM_NEGOCIACAO em
  * atribuicao.ts; decisão de 30/10/2026). Contrato sem origem de negociação (nem herdada) vai para
@@ -14,10 +17,13 @@ import { SQL_ORIGEM_NEGOCIACAO } from "./atribuicao.ts";
  *
  * Período (datas em America/Sao_Paulo, inclusivas):
  *   cliques             eventos de clique no período (link de campanha e botão de WhatsApp contados separadamente);
- *   contatos            contatos recebidos no período, pela origem do CONTATO;
+ *   contatos            contatos recebidos no período, pela atribuição efetiva da oportunidade (a da negociação quando o
+ *                       contato está vinculado a uma);
  *   negociações         fechamentos iniciados no período, pela origem da negociação;
- *   contratos           contratos ASSINADOS no período (status atual ASSINADO), pela origem da negociação;
- *   cancelamentos       contratos cancelados no período (linha separada; não são descontados de "contratos");
+ *   contratos           contratos com `assinado_em` no período, QUALQUER que seja o status atual (decisão de 03/12/2026: o
+ *                       cancelamento posterior não tira o contrato do mês da assinatura). Contrato importado não tem data
+ *                       de assinatura confiável e não entra em período nenhum (lacuna em conversao-campanha.ts);
+ *   cancelamentos       contratos com `cancelado_em` no período (linha separada; não são descontados de "contratos");
  *   receita contratada  soma do valor contratado vigente dos contratos assinados no período (ajuste contratual > valor do
  *                       pagamento > snapshot da versão), em centavos. Contrato SEM valor legível nas três fontes não vira
  *                       zero (correção R3): é contado em `contratosSemValor`; a receita fica COMPLETA (todos com valor),
@@ -25,8 +31,8 @@ import { SQL_ORIGEM_NEGOCIACAO } from "./atribuicao.ts";
  *                       legível é zero real. Sem contrato no período, 0 (não há receita a somar);
  *   receita recebida    recebimentos CONFIRMADOS no período − estornos CONFIRMADOS no período − devoluções CONCLUÍDAS no
  *                       período, de qualquer contrato, pela origem da negociação do contrato;
- *   conversão           dos contatos RECEBIDOS no período, quantos estão vinculados a negociação com contrato ASSINADO
- *                       hoje ÷ contatos recebidos no período. Sem contato no período: indisponível (null), nunca 0%.
+ *   conversão           dos contatos RECEBIDOS no período, quantos estão vinculados a negociação com contrato assinado
+ *                       (com data de assinatura, mesmo que cancelado depois) ÷ contatos recebidos no período. Sem contato no período: indisponível (null), nunca 0%.
  */
 export type SituacaoReceita = "COMPLETA" | "PARCIAL" | "INDISPONIVEL";
 
@@ -86,11 +92,20 @@ export const SQL_VALOR_CONTRATADO = `COALESCE(
                THEN round((v.snapshot->'comercial'->>'valorFinalContrato')::numeric * 100)::bigint END
      FROM contrato_versoes v WHERE v.contrato_id = ct.id AND v.status IN ('ASSINADA', 'ATIVA') ORDER BY v.numero_versao DESC LIMIT 1))`;
 
+/**
+ * Contrato `ct` integrado pela importação (061): `assinado_em` recebe o instante da INTEGRAÇÃO (repositorio.ts,
+ * inserirContrato), não a data em que a família assinou, e não há data original gravada. Sem data de assinatura
+ * confiável, o contrato não entra em período nenhum (decisão de 03/12/2026) e aparece como lacuna.
+ */
+export const SQL_CONTRATO_IMPORTADO = `EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.contrato_id = ct.id)`;
+
 type Agregado = { campanha_id: string | null; origem_codigo: string | null; n: string; extra?: string | null; valor?: string | null };
 
 export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro: FiltroPeriodo): Promise<PainelMarketing> {
   const p = [empresaId, filtro.de, filtro.ate, filtro.unidadeId];
-  const atribFechamento = `LEFT JOIN LATERAL (${SQL_ORIGEM_NEGOCIACAO}) a ON true`;
+  // Atribuição efetiva da oportunidade (negociação + contato vinculado), a MESMA para contato, negociação e contrato.
+  const atribFechamento = `LEFT JOIN marketing_contatos k ON k.empresa_id = f.empresa_id AND k.fechamento_id = f.id
+       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true`;
 
   const cliques = await tx.query<{ campanha_id: string | null; tipo: string; n: string }>(
     `SELECT e.campanha_id::text, e.tipo, count(*)::text AS n
@@ -101,9 +116,11 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
 
   const contatos = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n,
-            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contratos ct WHERE ct.fechamento_id = k.fechamento_id AND ct.status = 'ASSINADO'))::text AS extra
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contratos ct WHERE ct.fechamento_id = k.fechamento_id AND ct.assinado_em IS NOT NULL
+              AND NOT ${SQL_CONTRATO_IMPORTADO}))::text AS extra
        FROM marketing_contatos k
-       LEFT JOIN marketing_atribuicoes a ON a.empresa_id = k.empresa_id AND a.alvo_tipo = 'CONTATO' AND a.alvo_id = k.id AND a.vigente
+       LEFT JOIN fechamentos f ON f.id = k.fechamento_id AND f.empresa_id = k.empresa_id
+       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true
       WHERE k.empresa_id = $1::uuid AND ${periodo("k.recebido_em", "$2", "$3")}
         AND ($4::uuid IS NULL OR k.estabelecimento_id = $4::uuid)
       GROUP BY a.campanha_id, a.origem_codigo`, p);
@@ -119,14 +136,14 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n, COALESCE(sum(${SQL_VALOR_CONTRATADO}), 0)::text AS valor,
             count(*) FILTER (WHERE ${SQL_VALOR_CONTRATADO} IS NULL)::text AS extra
        FROM contratos ct JOIN fechamentos f ON f.id = ct.fechamento_id ${atribFechamento}
-      WHERE f.empresa_id = $1::uuid AND ct.status = 'ASSINADO' AND ${periodo("ct.assinado_em", "$2", "$3")}
+      WHERE f.empresa_id = $1::uuid AND ct.assinado_em IS NOT NULL AND NOT ${SQL_CONTRATO_IMPORTADO} AND ${periodo("ct.assinado_em", "$2", "$3")}
         AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
       GROUP BY a.campanha_id, a.origem_codigo`, p);
 
   const cancelados = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n
        FROM contratos ct JOIN fechamentos f ON f.id = ct.fechamento_id ${atribFechamento}
-      WHERE f.empresa_id = $1::uuid AND ct.status = 'CANCELADO' AND ${periodo("ct.cancelado_em", "$2", "$3")}
+      WHERE f.empresa_id = $1::uuid AND ct.cancelado_em IS NOT NULL AND ${periodo("ct.cancelado_em", "$2", "$3")}
         AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
       GROUP BY a.campanha_id, a.origem_codigo`, p);
 
@@ -152,12 +169,12 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
 
   const semOrigem = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM fechamentos f ${atribFechamento}
-      WHERE f.empresa_id = $1::uuid AND a.id IS NULL AND ${periodo("f.iniciado_em", "$2", "$3")}
+      WHERE f.empresa_id = $1::uuid AND a.fonte IS NULL AND ${periodo("f.iniciado_em", "$2", "$3")}
         AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)`, p);
 
   const herdadas = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM fechamentos f ${atribFechamento}
-      WHERE f.empresa_id = $1::uuid AND a.herdada AND ${periodo("f.iniciado_em", "$2", "$3")}
+      WHERE f.empresa_id = $1::uuid AND a.fonte = 'CLIENTE_HERDADA' AND ${periodo("f.iniciado_em", "$2", "$3")}
         AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)`, p);
 
   const campanhas = await tx.query<{ id: string; nome: string; origem_codigo: string; orcamento_centavos: string | null }>(
