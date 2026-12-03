@@ -1,0 +1,107 @@
+import { z } from "zod";
+import type { DbExecutor } from "../db/contracts.ts";
+import { podeLerFinanceiro } from "../financeiro/leitura.ts";
+import { exigirRecursoPlano } from "../assinatura/recursos-plano.ts";
+import type { TenantComprovado } from "../saas/provar-tenant.ts";
+import { exigirUnidadeDaEmpresa } from "./campanhas.ts";
+import { exigirCapacidadeMarketing } from "./capacidades.ts";
+import {
+  detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type Leitura, type ResumoConversao,
+} from "./conversao-campanha.ts";
+import { MarketingError } from "./erros.ts";
+import { periodoPadrao } from "./metricas.ts";
+import { hojeSaoPaulo } from "./utm.ts";
+
+/**
+ * Conversão por campanha (F2): o ÚNICO caminho dos três canais (painel, Copiloto e MCP) até o módulo da F1.
+ * Nenhum canal soma, divide ou arredonda: todos devolvem exatamente o JSON de `resumoConversaoCampanha` /
+ * `detalheConversaoCampanha`. Cada canal decide só QUEM pode (sessão, tenant, plano, capacidade, escopo) e se os valores
+ * em reais aparecem (`valores`, decidido pela porta financeira única `podeLerFinanceiro`).
+ *
+ * Unidade: no painel e no MCP vem do pedido e é provada aqui (`exigirUnidadeDaEmpresa`); no Copiloto vem só da unidade
+ * comprovada no contexto da tela, nunca do modelo.
+ * Referência: padrão = hoje em São Paulo; quando o período termina depois de hoje, o padrão é o fim do período (a
+ * referência nunca pode ser anterior ao fim).
+ */
+const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const entradaResumoConversao = z.object({
+  de: data, ate: data, unidadeId: z.string().uuid().optional(), referencia: data.optional(),
+}).strict();
+const pedidoDetalhe = {
+  leitura: z.enum(["SAFRA", "MOVIMENTO"]),
+  indicador: z.string().min(1).max(64).regex(/^[A-Za-z]+$/),
+  linha: z.string().min(1).max(120),
+};
+export const entradaDetalheConversao = entradaResumoConversao.extend(pedidoDetalhe).strict();
+/** Copiloto: sem unidade (a unidade é a comprovada na tela). */
+export const entradaResumoConversaoCopiloto = entradaResumoConversao.omit({ unidadeId: true }).strict();
+export const entradaDetalheConversaoCopiloto = entradaResumoConversaoCopiloto.extend(pedidoDetalhe).strict();
+
+export type PedidoConversao = {
+  de: string; ate: string; unidadeId?: string | null; referencia?: string;
+  detalhe?: { leitura: Leitura; indicador: string; linha: string };
+};
+
+/** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): Copiloto e MCP. */
+export async function exigirLeituraConversao(tx: DbExecutor, tenant: TenantComprovado) {
+  await exigirRecursoPlano(tx, tenant.empresaComprovada, "MARKETING");
+  await exigirCapacidadeMarketing(tx, tenant, "MARKETING_VISUALIZAR");
+}
+
+export function referenciaPadrao(ate: string, agora: Date = new Date()) {
+  const hoje = hojeSaoPaulo(agora);
+  return ate > hoje ? ate : hoje;
+}
+
+export async function lerConversaoNoTenant(
+  tx: DbExecutor, tenant: TenantComprovado, pedido: PedidoConversao, opcoes: { valores: boolean; agora?: Date },
+): Promise<ResumoConversao | DetalheConversao> {
+  const empresaId = tenant.empresaComprovada;
+  const unidadeId = await exigirUnidadeDaEmpresa(tx, empresaId, pedido.unidadeId ?? null);
+  const agora = opcoes.agora ?? new Date();
+  const filtro = {
+    empresaId, de: pedido.de, ate: pedido.ate, unidadeId, referencia: pedido.referencia ?? referenciaPadrao(pedido.ate, agora),
+    permissoes: { valores: opcoes.valores }, agora,
+  };
+  return pedido.detalhe ? detalheConversaoCampanha(tx, { ...filtro, ...pedido.detalhe }) : resumoConversaoCampanha(tx, filtro);
+}
+
+/**
+ * Corpo das rotas do painel (resumo e detalhe), já dentro de `rotaMarketing` (plano MARKETING + MARKETING_VISUALIZAR):
+ * pedido da URL + porta financeira única. O teste de paridade chama esta mesma função com o relógio fixo.
+ */
+export function conversaoDoPainel(tx: DbExecutor, tenant: TenantComprovado, parametros: URLSearchParams, detalhe: boolean, agora: Date = new Date()) {
+  return lerConversaoNoTenant(tx, tenant, pedidoDaUrl(parametros, detalhe, agora), { valores: podeLerFinanceiro(tenant), agora });
+}
+
+/** Pedido do painel a partir da URL: período padrão igual ao de /api/admin/marketing/resumo; unidade malformada recusa. */
+export function pedidoDaUrl(parametros: URLSearchParams, detalhe: boolean, agora: Date = new Date()): PedidoConversao {
+  const padrao = periodoPadrao(hojeSaoPaulo(agora));
+  const bruto: Record<string, string> = {
+    de: parametros.get("de") || padrao.de,
+    ate: parametros.get("ate") || padrao.ate,
+  };
+  for (const chave of ["unidadeId", "referencia", ...(detalhe ? ["leitura", "indicador", "linha"] : [])]) {
+    const v = parametros.get(chave);
+    if (v) bruto[chave] = v;
+  }
+  const lido = (detalhe ? entradaDetalheConversao : entradaResumoConversao).safeParse(bruto);
+  if (!lido.success) {
+    const campo = String(lido.error.issues[0]?.path[0] ?? "");
+    if (campo === "unidadeId") throw new MarketingError("MARKETING_UNIDADE_INVALIDA", "Unidade não encontrada nesta empresa.", 404);
+    if (campo === "referencia") throw new MarketingError("MARKETING_REFERENCIA_INVALIDA", "Data de referência inválida.", 400);
+    if (campo === "de" || campo === "ate") throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
+    if (campo === "leitura") throw new MarketingError("MARKETING_LEITURA_INVALIDA", "Leitura desconhecida.", 400);
+    throw new MarketingError("MARKETING_INDICADOR_INVALIDO", "Indicador desconhecido.", 400);
+  }
+  return paraPedido(lido.data);
+}
+
+/** Entrada já validada por um dos schemas acima ⇒ pedido do módulo (sem transformar nada). */
+export function paraPedido(entrada: { de: string; ate: string; unidadeId?: string | null; referencia?: string; leitura?: Leitura; indicador?: string; linha?: string }): PedidoConversao {
+  return {
+    de: entrada.de, ate: entrada.ate, unidadeId: entrada.unidadeId ?? null,
+    ...(entrada.referencia ? { referencia: entrada.referencia } : {}),
+    ...(entrada.leitura && entrada.indicador && entrada.linha ? { detalhe: { leitura: entrada.leitura, indicador: entrada.indicador, linha: entrada.linha } } : {}),
+  };
+}

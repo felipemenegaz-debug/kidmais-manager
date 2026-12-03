@@ -62,7 +62,9 @@ test("proposta: primeira evidência datada; nível mais forte; inferida sem data
 
 test("taxa: denominador 0 sem dados; base pequena abaixo de 10", () => {
   assert.deepEqual(taxa(0, 0), { numerador: 0, denominador: 0, valor: null, semDados: true, basePequena: false });
-  assert.deepEqual(taxa(0, 1), { numerador: 0, denominador: 1, valor: 0, semDados: false, basePequena: true });
+  assert.deepEqual(taxa(0, 1), { numerador: 0, denominador: 1, valor: null, semDados: false, basePequena: true }, "base pequena: só n de d");
+  assert.deepEqual(taxa(2, 3), { numerador: 2, denominador: 3, valor: null, semDados: false, basePequena: true });
+  assert.deepEqual(taxa(9, 9).valor, null);
   assert.deepEqual(taxa(5, 10), { numerador: 5, denominador: 10, valor: 0.5, semDados: false, basePequena: false });
 });
 
@@ -97,18 +99,33 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.deepEqual([total.contratos.quantidade, total.contratos.valorCentavos], [1, 500000], "ct2 é posterior à referência; ct3 é importado");
   assert.equal(total.recebidoLiquido.valorCentavos, 60000);
   assert.deepEqual(r.safra.linhas.map((l) => l.chave), ["campanha:ig", "origem:INDICACAO", "anterior"]);
-  assert.equal(r.safra.linhas[0].taxas!.contatoContrato.valor, 1);
+  assert.deepEqual(r.safra.linhas[0].taxas!.contatoContrato, { numerador: 1, denominador: 1, valor: null, semDados: false, basePequena: true });
   assert.equal(r.lacunas.semDataDeAssinatura.quantidade, 1);
   assert.equal(r.lacunas.semDataDeAssinatura.valorCentavos, null, "valor desconhecido não vira zero");
   assert.equal(r.movimento.total.indicadores.contratos.quantidade, 1);
   assert.equal(r.cobertura.parcial, true);
   assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]), [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.2");
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.3");
   assert.equal(r.safra.total.tipo, "TOTAL");
   assert.equal(r.movimento.total.tipo, "TOTAL");
   assert.ok(r.safra.linhas.every((l) => l.tipo !== "TOTAL"));
   assert.ok(r.notas.some((n) => n.includes("atribuição vigente no momento da leitura")));
   assert.equal(r.lidoEm, "2027-01-31T15:00:00.000Z");
+  // Lacuna sem campanha: k4 é "anterior" (fora); k1/k2 têm campanha; k3 tem origem. Nada aqui.
+  assert.deepEqual(r.lacunas.semCampanha, { quantidade: 0, itens: [] });
+});
+
+test("lacuna sem campanha: só oportunidades da leitura sem campanha e sem origem, com o alvo do editor", () => {
+  const b = base();
+  b.oportunidades.push(
+    op("k5", { nome: "Duda", campanhaId: null, origemCodigo: "DESCONHECIDA", contatoEm: "2026-11-05", inicioEm: "2026-11-05" }),
+    op("k6", { nome: "Eva", campanhaId: null, origemCodigo: null, tipo: "FECHAMENTO", fechamentoId: "f6", contatoEm: "2026-11-06", inicioEm: "2026-11-06" }),
+    op("k7", { nome: "Fora", campanhaId: null, origemCodigo: null, contatoEm: "2026-12-20", inicioEm: "2026-12-20" }),
+  );
+  const r = montarResumoConversao(b, filtro());
+  assert.deepEqual(r.lacunas.semCampanha.itens.map((i) => [i.id, i.alvoTipo, i.linha]), [["k5", "CONTATO", "DESCONHECIDA"], ["k6", "FECHAMENTO", "NAO_REGISTRADA"]]);
+  assert.equal(r.lacunas.semCampanha.quantidade, 2);
+  assert.ok(!JSON.stringify(r.lacunas.semCampanha).includes("1190"), "sem telefone");
 });
 
 test("detalhe reproduz o resumo em toda linha e indicador; sem permissão os valores ficam indisponíveis, nunca zero", () => {

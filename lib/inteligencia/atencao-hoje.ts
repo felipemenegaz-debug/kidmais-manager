@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { Papel } from "../autenticacao/service.ts";
 import { reaisDe } from "../financeiro/calculos.ts";
+import { PAPEIS_LEITURA_FINANCEIRA } from "../financeiro/leitura.ts";
 import { listarRecebiveis, pendenciasDoCaixa, type Recebivel } from "../financeiro/servico.ts";
 import type { DbExecutor } from "../db/contracts.ts";
 import type { ContextoFerramenta, Ferramenta } from "./ferramentas.ts";
@@ -16,7 +16,7 @@ import type { ContextoFerramenta, Ferramenta } from "./ferramentas.ts";
  */
 
 /** Paridade com /api/admin/dashboard e /api/admin/financeiro: exigem só sessão e tenant comprovado. */
-const PAPEIS_FINANCEIRO: readonly Papel[] = ["ADMINISTRATIVO", "REPRESENTANTE_AUTORIZADO"];
+const PAPEIS_FINANCEIRO = PAPEIS_LEITURA_FINANCEIRA;
 const FONTE = "financeiro.recebiveis";
 const DESTINO = "/admin/financeiro/contas-receber";
 const FONTE_CAIXA = "financeiro.caixa.abertura";

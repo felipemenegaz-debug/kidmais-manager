@@ -41,7 +41,7 @@ import { ORIGEM_DESCONHECIDA } from "./origens.ts";
  *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
  * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois da data de referência não entram.
  */
-export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.2";
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.3";
 export const UNIVERSO = "contatos registrados";
 
 export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
@@ -307,9 +307,15 @@ export function evidenciaProposta(op: OportunidadeBase): { nivel: NivelProposta;
   return null;
 }
 
+/**
+ * Taxa: denominador 0 ⇒ sem dados (valor null). Base pequena (denominador abaixo de 10) ⇒ valor null em TODOS os canais
+ * (tela mostra só "n de d"; Copiloto e MCP recebem valor null com basePequena true): numerador e denominador seguem.
+ */
+export const BASE_MINIMA_TAXA = 10;
 export type Taxa = { numerador: number; denominador: number; valor: number | null; semDados: boolean; basePequena: boolean };
 export function taxa(numerador: number, denominador: number): Taxa {
-  return { numerador, denominador, valor: denominador > 0 ? numerador / denominador : null, semDados: denominador === 0, basePequena: denominador > 0 && denominador < 10 };
+  const basePequena = denominador > 0 && denominador < BASE_MINIMA_TAXA;
+  return { numerador, denominador, valor: denominador > 0 && !basePequena ? numerador / denominador : null, semDados: denominador === 0, basePequena };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -486,9 +492,14 @@ export type Cabecalho = {
   permissoes: { valores: boolean };
   cobertura: { parcial: boolean; motivos: Array<{ codigo: string; quantidade: number | null; descricao: string }> };
 };
+/** Oportunidade da leitura sem campanha e sem origem conhecida: alvo do editor de origem e campanha que já existe. */
+export type ItemSemCampanha = { id: string; alvoTipo: "CONTATO" | "FECHAMENTO"; nome: string; data: string | null; linha: TipoLinha };
 export type ResumoConversao = Cabecalho & {
   safra: BlocoLeitura; movimento: BlocoLeitura;
-  lacunas: { semDataDeAssinatura: { quantidade: number; valorCentavos: ValorReais; itens: ItemDetalhe[] } };
+  lacunas: {
+    semDataDeAssinatura: { quantidade: number; valorCentavos: ValorReais; itens: ItemDetalhe[] };
+    semCampanha: { quantidade: number; itens: ItemSemCampanha[] };
+  };
   correcoesDepoisDoPeriodo: { quantidade: number; itens: Correcao[] };
 };
 export type DetalheConversao = Cabecalho & {
@@ -582,10 +593,18 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
   const alvos = new Set(base.oportunidades.filter((o) => presentes.has(o.id)).flatMap((o) => [o.contatoId, o.fechamentoId, o.clienteId]).filter(Boolean) as string[]);
   const correcoes = base.correcoes.filter((c) => c.data > filtro.ate && alvos.has(c.alvoId)).map(({ alvoId: _alvo, ...c }) => c); // eslint-disable-line @typescript-eslint/no-unused-vars
   const somaLacuna = somar(lacuna).valor;
+  // Sem campanha e sem origem conhecida (desconhecida ou não registrada), entre as oportunidades presentes na leitura.
+  const semCampanha: ItemSemCampanha[] = base.oportunidades
+    .filter((o) => presentes.has(o.id) && (ctx.linha.get(o.id)!.tipo === "DESCONHECIDA" || ctx.linha.get(o.id)!.tipo === "NAO_REGISTRADA"))
+    .map((o) => ({ id: o.id, alvoTipo: o.tipo === "FECHAMENTO" ? "FECHAMENTO" as const : "CONTATO" as const, nome: o.nome, data: o.contatoEm ?? o.inicioEm.slice(0, 10), linha: ctx.linha.get(o.id)!.tipo }))
+    .sort((a, b) => (a.data ?? "").localeCompare(b.data ?? "") || a.id.localeCompare(b.id));
   return {
     ...cabecalho(base, filtro, ctx),
     safra, movimento,
-    lacunas: { semDataDeAssinatura: { quantidade: lacuna.length, valorCentavos: ocultar(somaLacuna, filtro.permissoes.valores)!, itens: lacuna.map((i) => ({ ...i, valorCentavos: ocultar(i.valorCentavos, filtro.permissoes.valores) })) } },
+    lacunas: {
+      semDataDeAssinatura: { quantidade: lacuna.length, valorCentavos: ocultar(somaLacuna, filtro.permissoes.valores)!, itens: lacuna.map((i) => ({ ...i, valorCentavos: ocultar(i.valorCentavos, filtro.permissoes.valores) })) },
+      semCampanha: { quantidade: semCampanha.length, itens: semCampanha },
+    },
     correcoesDepoisDoPeriodo: { quantidade: correcoes.length, itens: correcoes },
   };
 }

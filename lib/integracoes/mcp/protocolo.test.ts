@@ -1051,3 +1051,38 @@ test('follow-up exige escopos próprios e usa usuário e empresa da concessão',
     assert.deepEqual(escritas,[false,false,true]);
   } finally {await descer(a);}
 });
+
+test('conversão por campanha: só com oportunidades:read; valores só com financeiro:read; entrada estrita; evento auditado', async()=>{
+  const chamadas:Array<{detalhe:boolean;valores:boolean;input:unknown}>=[];
+  const eventos:Array<{capacidade:string;resultado:string}>=[];
+  const vazio={leitura:'SAFRA',unidades:{},linhas:[],total:{}};
+  const a=await subir({agendaExtra:{
+    registrar(e){eventos.push({capacidade:e.capacidade,resultado:e.resultado});},
+    conversao:async(_tx,tenant,detalhe,input,opcoes)=>{
+      assert.equal(tenant.usuarioId,UA);assert.equal(tenant.empresaComprovada,A);
+      assert.ok(opcoes.agora instanceof Date);
+      chamadas.push({detalhe,valores:opcoes.valores,input});
+      return (detalhe?{itens:[]}:{safra:vazio,movimento:{...vazio,leitura:'MOVIMENTO'}}) as never;
+    },
+  }});
+  try {
+    for (const escopos of [['agenda:read'],['oportunidades:read'],['oportunidades:read','financeiro:read']]) {
+      const token=await conectar(a,{escopos,pedidos:escopos});
+      const cliente=await clienteMcp(a,token.acesso);
+      try {
+        const nomes=(await cliente.listTools()).tools.map(t=>t.name);
+        const visivel=escopos.includes('oportunidades:read');
+        assert.equal(nomes.includes('iafest_consultar_conversao_campanhas'),visivel,escopos.join());
+        assert.equal(nomes.includes('iafest_detalhar_conversao_campanhas'),visivel,escopos.join());
+        if (!visivel) continue;
+        assert.ok(!(await cliente.callTool({name:'iafest_consultar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31'}})).isError);
+        assert.ok(!(await cliente.callTool({name:'iafest_detalhar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31',leitura:'SAFRA',indicador:'contratos',linha:'total'}})).isError);
+        // Schema estrito: empresa ou campo desconhecido no pedido são recusados antes de qualquer leitura.
+        assert.ok((await cliente.callTool({name:'iafest_consultar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31',empresaId:B}})).isError);
+      } finally {await cliente.close();}
+    }
+    assert.deepEqual(chamadas.map(c=>[c.detalhe,c.valores]),[[false,false],[true,false],[false,true],[true,true]]);
+    assert.ok(eventos.some(e=>e.capacidade==='iafest_consultar_conversao_campanhas'&&e.resultado==='SEM_DADOS'));
+    assert.ok(eventos.some(e=>e.capacidade==='iafest_detalhar_conversao_campanhas'));
+  } finally {await descer(a);}
+});

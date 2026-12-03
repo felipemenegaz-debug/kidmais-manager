@@ -7,7 +7,9 @@ import { cenario, representante } from "../../scripts/integracao-importados-test
 import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
 import { corrigirAtribuicao } from "./atribuicao.ts";
 import { painelMarketing } from "./metricas.ts";
-import { cliente, comercial, empresa, executor, SENHA_FALSA, vincular } from "./harness-postgres.ts";
+import { carregarComBanco, cliente, comercial, empresa, executor, pedido, SENHA_FALSA, vincular, type Resposta } from "./harness-postgres.ts";
+import { conversaoDoPainel, exigirLeituraConversao } from "./conversao-canais.ts";
+import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import {
   detalheConversaoCampanha, LINHA_TOTAL, resumoConversaoCampanha, SEM_PERMISSAO_FINANCEIRO, type FiltroConversao, type Leitura, type ResumoConversao,
 } from "./conversao-campanha.ts";
@@ -92,7 +94,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
     // ---------- Empresa A: conjunto de aceite ----------
     const A = await empresa(c, "Buffet Alfa sintético");
     const gestorA = await usuario("Gestão Alfa");
-    await vincular(c, A, gestorA, "REPRESENTANTE_AUTORIZADO", "Gestão Alfa");
+    const vinculoA = await vincular(c, A, gestorA, "REPRESENTANTE_AUTORIZADO", "Gestão Alfa");
     await travarConfiguracaoAgenda(tx, A, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
     const bA = await comercial(c, A);
     const IG = await campanha(A, gestorA, "ig-nov", "Instagram Novembro", "INSTAGRAM");
@@ -151,7 +153,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
     // ---------- Empresa B: Hugo (isolamento) ----------
     const B = await empresa(c, "Buffet Beta sintético");
     const gestorB = await usuario("Gestão Beta");
-    await vincular(c, B, gestorB, "REPRESENTANTE_AUTORIZADO", "Gestão Beta");
+    const vinculoB = await vincular(c, B, gestorB, "REPRESENTANTE_AUTORIZADO", "Gestão Beta");
     await travarConfiguracaoAgenda(tx, B, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
     const bB = await comercial(c, B);
     const IGB = await campanha(B, gestorB, "ig-nov", "Instagram Novembro", "INSTAGRAM");
@@ -209,10 +211,10 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const n = (c0: string) => l.indicadores[c0].quantidade;
       assert.deepEqual([n("pedidos"), n("contatos"), n("proposta"), n("propostaRegistrada"), n("propostaInferidaPelaEtapa"), n("propostaIdentificadaNaConversa")], [5, 4, 3, 2, 1, 0]);
       assert.deepEqual([n("assinaram"), n("cancelaram"), n("perdidas"), n("emAberto")], [2, 1, 1, 1]);
-      assert.equal(l.taxas!.contatoProposta.valor, 0.75);
-      assert.equal(l.taxas!.contatoContrato.valor, 0.5);
-      assert.equal(Math.round(l.taxas!.propostaContrato.valor! * 100), 67);
-      assert.ok(l.taxas!.contatoProposta.basePequena);
+      // Base pequena (abaixo de 10): só "n de d", valor null em todos os canais.
+      assert.deepEqual(l.taxas!.contatoProposta, { numerador: 3, denominador: 4, valor: null, semDados: false, basePequena: true });
+      assert.deepEqual(l.taxas!.contatoContrato, { numerador: 2, denominador: 4, valor: null, semDados: false, basePequena: true });
+      assert.deepEqual(l.taxas!.propostaContrato, { numerador: 2, denominador: 3, valor: null, semDados: false, basePequena: true });
       assert.deepEqual(qv(r, "SAFRA", ig, "contratos"), [2, 1_400_000]);
       assert.deepEqual(qv(r, "SAFRA", ig, "cancelamentos"), [1, 600_000]);
       assert.equal(l.indicadores.recebidoLiquido.valorCentavos, 200_000);
@@ -258,7 +260,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
 
     await t.test("safra de dezembro GG: 0 de 1; safra de janeiro GG: sem dados", async () => {
       const dez = linha(await ler(A, ...DEZ), "SAFRA", gg)!;
-      assert.deepEqual(dez.taxas!.contatoContrato, { numerador: 0, denominador: 1, valor: 0, semDados: false, basePequena: true });
+      assert.deepEqual(dez.taxas!.contatoContrato, { numerador: 0, denominador: 1, valor: null, semDados: false, basePequena: true });
       const jan = await ler(A, ...JAN);
       assert.equal(linha(jan, "SAFRA", gg), undefined);
       assert.equal(jan.safra.total.taxas!.contatoContrato.semDados, true);
@@ -408,6 +410,146 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       await conferirDetalhe(dez, C, ...DEZ);
       const semAmbiente = await (async () => { delete process.env.KIDMAIS_DEPLOY_ENV; try { return await ler(C, ...NOV); } finally { process.env.KIDMAIS_DEPLOY_ENV = "staging"; } })();
       assert.equal(semAmbiente.cobertura.motivos[0].quantidade, null, "sem ambiente a conversa sem cartão não é mensurável");
+    });
+
+
+    await t.test("paridade F2: painel, Copiloto e MCP devolvem o mesmo JSON; permissões e isolamento nos três canais", async (tt) => {
+      // Relógio fixo para os três canais (a rota real usa new Date()): só o Date é dublado.
+      const AGORA = new Date("2027-01-31T20:00:00Z");
+      tt.mock.timers.enable({ apis: ["Date"], now: AGORA.getTime() });
+      const tenantDe = (e: string, membershipId: string, usuarioId: string, papelAtual: string): TenantComprovado =>
+        ({ empresaComprovada: e, membershipId, usuarioId, papelAtual });
+      const gestaoA = tenantDe(A, vinculoA.membership, gestorA, "REPRESENTANTE_AUTORIZADO");
+      const gestaoB = tenantDe(B, vinculoB.membership, gestorB, "REPRESENTANTE_AUTORIZADO");
+      type Pedido = { de: string; ate: string; leitura?: Leitura; indicador?: string; linha?: string; unidadeId?: string; empresaId?: string };
+      type Sessao = typeof vinculoA.sessao;
+      const json = (v: unknown) => JSON.parse(JSON.stringify(v));
+      // Módulos da IA e do MCP carregados como em followup.postgres.test.ts (o Core não importa a IA; ver arquitetura.test.ts).
+      const cache = new Map();
+      const { conversaoCampanhas, detalharConversaoCampanhas } = carregarComBanco("lib/inteligencia/leituras/conversao-campanha.ts", c, () => null, {}, cache) as
+        typeof import("../inteligencia/leituras/conversao-campanha.ts");
+      const { registrarConversao } = carregarComBanco("lib/integracoes/mcp/conversao.ts", c, () => null, {}, cache) as typeof import("../integracoes/mcp/conversao.ts");
+      const { conversaoNoTenant } = carregarComBanco("lib/integracoes/mcp/conversao-tenant.ts", c, () => null, {}, cache) as typeof import("../integracoes/mcp/conversao-tenant.ts");
+      // Painel: a rota real (sessão → tenant → plano → MARKETING_VISUALIZAR → conversaoDoPainel).
+      type Rota = { GET: (r: unknown) => Promise<Resposta> };
+      const rota = (sessao: Sessao, detalhe: boolean) =>
+        carregarComBanco("app/api/admin/marketing/conversao/" + (detalhe ? "detalhe/" : "") + "route.ts", c, () => sessao) as Rota;
+      const painelHttp = async (sessao: Sessao, p: Pedido) => {
+        const r = await rota(sessao, Boolean(p.leitura)).GET(pedido("http://127.0.0.1:3000/api/admin/marketing/conversao?" + new URLSearchParams({ ...p, referencia: REF })));
+        const j = await r.json();
+        return { status: r.status, codigo: j.codigo, data: j.data };
+      };
+      const painel = async (sessao: Sessao, p: Pedido) => {
+        const r = await painelHttp(sessao, p);
+        assert.equal(r.status, 200, JSON.stringify(r));
+        return json(r.data);
+      };
+      // Copiloto: a ferramenta registrada, com o contexto que o gateway monta (sem unidade na tela).
+      const copiloto = async (tenant: TenantComprovado, p: Pedido) => {
+        const f = p.leitura ? detalharConversaoCampanhas : conversaoCampanhas;
+        const executar = f.preparar({ ...p, referencia: REF }) as unknown as (tx: unknown, tenant: TenantComprovado, contexto: unknown) => Promise<{ conversao: unknown }>;
+        const r = await executar(tx, tenant, { hoje: REF, geradoEm: new Date().toISOString(), portas: { festas: null, clientes: null } });
+        return json(r.conversao);
+      };
+      // MCP: o handler real de registrarConversao, com a dependência real (conversaoNoTenant) e o relógio fixo.
+      const mcp = async (tenant: TenantComprovado, p: Pedido, escopos: string[]) => {
+        const ferramentas: Record<string, (input: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>> = {};
+        const servidor = { registerTool: (nome: string, _def: unknown, h: (input: unknown) => Promise<never>) => { ferramentas[nome] = h; } };
+        const eventos: unknown[] = [];
+        const deps = {
+          env: { MCP_ENABLED: "true", INTELIGENCIA_ENABLED: "true", MCP_TENANT_ALLOWLIST: tenant.empresaComprovada },
+          withTenantTransaction: (_s: unknown, _e: string, fn: (tx: unknown, tenant: TenantComprovado) => Promise<unknown>) => fn(tx, tenant),
+          concessaoVigente: async () => true, leituraComercialPermitida: async () => true,
+          conversao: conversaoNoTenant, agora: () => new Date(), registrar: (e: unknown) => eventos.push(e),
+        };
+        registrarConversao(servidor as never, { concessaoId: randomUUID(), usuarioId: tenant.usuarioId, empresaId: tenant.empresaComprovada, clientId: "cliente-sintetico",
+          escopos: escopos as never, papel: "REPRESENTANTE_AUTORIZADO" }, deps as never);
+        const nome = p.leitura ? "iafest_detalhar_conversao_campanhas" : "iafest_consultar_conversao_campanhas";
+        if (!ferramentas[nome]) return { ausente: true };
+        const r = await ferramentas[nome]({ ...p, referencia: REF });
+        assert.equal(eventos.length, 1, "evento auditado");
+        return r.isError ? { erro: r.content[0].text } : JSON.parse(r.content[0].text);
+      };
+      const TODOS = ["oportunidades:read", "financeiro:read"];
+      const pedidos: Pedido[] = [
+        { de: NOV[0], ate: NOV[1] }, { de: DEZ[0], ate: DEZ[1] },
+        { de: DEZ[0], ate: DEZ[1], leitura: "MOVIMENTO", indicador: "contratos", linha: LINHA_TOTAL },
+        { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "contatos", linha: ig },
+        { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "recebidoLiquido", linha: ig },
+        { de: JAN[0], ate: JAN[1], leitura: "MOVIMENTO", indicador: "cancelamentos", linha: LINHA_TOTAL },
+      ];
+      const nomeDe = (p: Pedido) => [p.de, p.leitura ?? "RESUMO", p.indicador, p.linha].join("/");
+      for (const p of pedidos) {
+        const daTela = await painel(vinculoA.sessao, p);
+        assert.equal(daTela.lidoEm, AGORA.toISOString(), nomeDe(p) + ": relógio fixo");
+        assert.deepEqual(await copiloto(gestaoA, p), daTela, nomeDe(p) + ": Copiloto = painel");
+        assert.deepEqual(await mcp(gestaoA, p, TODOS), daTela, nomeDe(p) + ": MCP = painel");
+        assert.equal(daTela.permissoes.valores, true);
+        assert.ok(!/119000000/.test(JSON.stringify(daTela)), nomeDe(p) + ": nenhum telefone");
+        assert.ok(!JSON.stringify(daTela).includes("Hugo"), nomeDe(p) + ": nada da empresa B");
+      }
+      const contratosDez = await painel(vinculoA.sessao, pedidos[2]);
+      assert.deepEqual([contratosDez.quantidade, contratosDez.valorCentavos], [3, 2_100_000], "um detalhe com valor: Ana, Dora e Edu em dezembro");
+      assert.equal(contratosDez.itens.reduce((s: number, i: { valorCentavos: number }) => s + i.valorCentavos, 0), 2_100_000);
+
+      // Sem Financeiro: todo valor indisponível (nunca 0) e nenhuma lista carrega valor, nos três canais.
+      // Hoje todo papel de membership (ADMINISTRATIVO, REPRESENTANTE_AUTORIZADO) lê o Financeiro: na tela e no Copiloto o caso
+      // é exercitado com um papel sintético fora da porta financeira, no corpo da rota (conversaoDoPainel) e na ferramenta,
+      // com a capacidade MARKETING_VISUALIZAR concedida à membership. No MCP o discriminador é o escopo financeiro:read.
+      const adm = await usuario("Administrativo Alfa");
+      const vinculoAdm = await vincular(c, A, adm, "ADMINISTRATIVO", "Administrativo Alfa");
+      await c.query(`INSERT INTO marketing_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo)
+        VALUES ($1::uuid, $2::uuid, 'MARKETING_VISUALIZAR', $3::uuid, 'Paridade sintética')`, [A, vinculoAdm.membership, gestorA]);
+      const semFinanceiro = tenantDe(A, vinculoAdm.membership, adm, "OPERACIONAL");
+      const marca = SEM_PERMISSAO_FINANCEIRO.indisponivel;
+      const semValor = (v: unknown, nome: string) => {
+        const texto = JSON.stringify(v);
+        assert.ok(!/"valorCentavos":-?\d/.test(texto), nome + ": nenhum valor numérico");
+        assert.ok(texto.includes(marca), nome + ": valor marcado como indisponível");
+      };
+      const contagens = (v: unknown) => JSON.stringify(v, (k, x) => (k === "valorCentavos" || k === "permissoes" ? undefined : x));
+      for (const p of pedidos) {
+        await exigirLeituraConversao(tx, semFinanceiro);
+        const daTela = json(await conversaoDoPainel(tx, semFinanceiro, new URLSearchParams({ ...p, referencia: REF }), Boolean(p.leitura)));
+        assert.equal(daTela.permissoes.valores, false);
+        if (p.indicador !== "contatos") semValor(daTela, nomeDe(p) + " painel");
+        assert.deepEqual(await copiloto(semFinanceiro, p), daTela, nomeDe(p) + ": Copiloto sem Financeiro = painel sem Financeiro");
+        const peloMcp = await mcp(gestaoA, p, ["oportunidades:read"]);
+        assert.deepEqual(peloMcp, daTela, nomeDe(p) + ": MCP sem financeiro:read = painel sem Financeiro");
+        // Mesmas contagens com e sem Financeiro: só os valores mudam.
+        assert.equal(contagens(daTela), contagens(await painel(vinculoA.sessao, p)), nomeDe(p) + ": contagens iguais sem Financeiro");
+      }
+
+      // Sem leitura comercial: membership ADMINISTRATIVO sem MARKETING_VISUALIZAR ⇒ rota 403 e Copiloto nega;
+      // MCP sem oportunidades:read ⇒ ferramenta ausente.
+      await c.query(`UPDATE marketing_membership_capacidades SET revogado_por = $2::uuid, revogado_em = now(), motivo_revogacao = 'Fim da paridade'
+        WHERE membership_id = $1::uuid`, [vinculoAdm.membership, gestorA]);
+      const semCapacidade = tenantDe(A, vinculoAdm.membership, adm, "ADMINISTRATIVO");
+      for (const p of [pedidos[0], pedidos[2]]) {
+        const negado = await painelHttp(vinculoAdm.sessao, p);
+        assert.deepEqual([negado.status, negado.codigo, negado.data], [403, "MARKETING_SEM_PERMISSAO", undefined]);
+        await assert.rejects(copiloto(semCapacidade, p), (e: { code?: string }) => e.code === "MARKETING_SEM_PERMISSAO");
+        assert.deepEqual(await mcp(gestaoA, p, ["financeiro:read"]), { ausente: true });
+        assert.deepEqual(await mcp(gestaoA, p, ["agenda:read"]), { ausente: true });
+      }
+      // Empresa no pedido: recusada pelo schema estrito do MCP (a empresa vem só do token).
+      assert.match(String((await mcp(gestaoA, { ...pedidos[0], empresaId: B }, TODOS)).erro), /Consulta indisponível/);
+
+      // Outra empresa: B lê só o Hugo, igual nos três canais; nada de A vaza.
+      for (const p of [pedidos[0], pedidos[1], pedidos[2]]) {
+        const deB = await painel(vinculoB.sessao, p);
+        assert.deepEqual(await copiloto(gestaoB, p), deB);
+        assert.deepEqual(await mcp(gestaoB, p, TODOS), deB);
+        for (const nome of ["Ana", "Bruno", "Carla", "Dora", "Edu", "Fábio", "Gil", "Íris", IG, GG]) assert.ok(!JSON.stringify(deB).includes(nome), "B não vê " + nome);
+      }
+      const contratosB = await painel(vinculoB.sessao, pedidos[2]);
+      assert.deepEqual([contratosB.quantidade, contratosB.valorCentavos, contratosB.itens.map((i: { nome: string }) => i.nome)], [1, 5_000_000, ["Hugo Outra Empresa"]]);
+      // Unidade de outra empresa: recusada no painel e no MCP (o Copiloto não aceita unidade no pedido).
+      const unidadeB = await id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, 'conv-b1', 'Sintético B1', 'SUSPENSO') RETURNING id::text AS id`, [B]);
+      const outraUnidade = await painelHttp(vinculoA.sessao, { ...pedidos[0], unidadeId: unidadeB });
+      assert.deepEqual([outraUnidade.status, outraUnidade.data], [404, undefined]);
+      assert.match(String((await mcp(gestaoA, { ...pedidos[0], unidadeId: unidadeB }, TODOS)).erro), /Consulta indisponível/);
+      assert.throws(() => conversaoCampanhas.preparar({ ...pedidos[0], unidadeId: unidadeB }));
     });
 
     await t.test("filtro de unidade e filtro inválido", async () => {

@@ -18,6 +18,7 @@ import { ondeEncontrar } from "./leituras/navegacao.ts";
 import { pacotesDisponiveis } from "./leituras/pacotes.ts";
 import { compararVersoesContrato } from "./leituras/versoes-contrato.ts";
 import { calcularConsumo, contextoOperacionalFesta } from "./leituras/operacional.ts";
+import { conversaoCampanhas, detalharConversaoCampanhas } from "./leituras/conversao-campanha.ts";
 
 /** Reexportado por conveniência de tipo: a classe é a mesma dos contratos estáveis. */
 export type ClasseFerramenta = ClasseAcao;
@@ -187,6 +188,9 @@ export const ferramentas: Readonly<Record<string, Ferramenta>> = Object.freeze({
   ultimo_contrato: ultimoContrato,
   pacotes_disponiveis: pacotesDisponiveis,
   comparar_versoes_contrato: compararVersoesContrato,
+  // Marketing (F2 da conversão por campanha): leitura pura do módulo único, mesmo JSON da tela e do MCP.
+  conversao_campanhas: conversaoCampanhas,
+  detalhar_conversao_campanhas: detalharConversaoCampanhas,
   // IA operacional (AI_OPERACIONAL_ENABLED): fora do catálogo e recusadas pelo gateway com a flag desligada.
   contexto_operacional_festa: contextoOperacionalFesta,
   calcular_consumo: calcularConsumo,

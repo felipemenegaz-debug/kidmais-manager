@@ -1,0 +1,149 @@
+'use client';
+import { useState } from 'react';
+import OrigemPainel from './OrigemPainel';
+import type { BlocoLeitura, DetalheConversao, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
+import {
+  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, TAXAS_SAFRA, TEXTO_SEM_PERMISSAO, celulaTexto, nomeDaLinhaConversao, taxaTexto, unidadeTexto, urlConversao, valorTexto,
+} from '@/lib/marketing/conversao-ui';
+import { dataBr, reais } from '@/lib/marketing/apresentacao';
+import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
+import { EstadoCarga, useMarketing } from './comum';
+import styles from './marketing.module.css';
+
+type Rotulos = Array<{ codigo: string; rotulo: string }>;
+/** Cliques e orçamento da campanha (painel antigo): eventos de divulgação que a conversão não mede. */
+export type CliquesCampanha = { chave: string; campanhaId: string | null; nome: string; cliquesLink: number; cliquesWhatsapp: number; orcamentoCentavos: number | null };
+type Pedido = { leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; linha: string; titulo: string };
+
+/**
+ * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do Copiloto e do MCP). A tela não soma nem
+ * divide nada; cada número abre a lista que o reproduz.
+ */
+export default function ConversaoCampanha({ consulta, origens, cliques = [] }: { consulta: string; origens: Rotulos; cliques?: CliquesCampanha[] }) {
+  const { dados, falha, carregando, recarregar } = useMarketing<ResumoConversao>(urlConversao(consulta));
+  const [pedido, setPedido] = useState<Pedido | null>(null);
+  const abrir = (p: Pedido) => setPedido(p);
+  if (!dados) return <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar} />;
+  const r = dados;
+  return <>
+    <section className={styles.cartao} aria-labelledby="t-conversao">
+      <h2 id="t-conversao">Conversão por campanha</h2>
+      <p className={styles.muted}>
+        Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : 'Ainda não há contato registrado.'} Situação até {dataBr(r.filtros.referencia)}.
+      </p>
+      {r.cobertura.parcial && <div className={styles.aviso} role="note"><strong>Cobertura parcial.</strong><ul>
+        {r.cobertura.motivos.filter((m) => m.quantidade === null || m.quantidade > 0).map((m) => <li key={m.codigo}>{m.quantidade === null ? '' : `${m.quantidade} · `}{m.descricao}</li>)}
+      </ul></div>}
+      {!r.permissoes.valores && <p className={styles.aviso} role="note">Valores em reais ocultos: seu acesso nesta empresa não inclui o Financeiro. As contagens continuam completas.</p>}
+    </section>
+    <Bloco titulo="Contatos que entraram no período" id="t-safra" descricao="Pessoas cujo contato foi registrado no período, acompanhadas até a data de referência." bloco={r.safra} origens={origens} abrir={abrir} />
+    <Bloco titulo="O que aconteceu no período" id="t-movimento" descricao="Fatos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
+    {pedido && <Detalhe consulta={consulta} pedido={pedido} fechar={() => setPedido(null)} />}
+    <Lacunas resumo={r} aoSalvar={recarregar} />
+    <Cliques cliques={cliques} movimento={r.movimento} />
+    {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
+      <h2 id="t-correcoes">Atribuições corrigidas depois do período</h2>
+      <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
+      <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {c.anterior.campanhaNome ?? c.anterior.origemCodigo} → {c.nova.campanhaNome ?? c.nova.origemCodigo}{c.motivo ? ` (${c.motivo})` : ''}</li>)}</ul>
+    </section>}
+    <section className={styles.cartao} aria-labelledby="t-contagem">
+      <details className={styles.definicoes}>
+        <summary id="t-contagem">Como estes números são contados</summary>
+        <dl>
+          <dt>Como conheceu</dt><dd>A origem registrada no contato ou na negociação (indicação, Instagram, Google…). “Desconhecida” é só quando não há evidência; nada é estimado.</dd>
+          <dt>Por onde chegou</dt><dd>O canal de atendimento por onde o contato falou com o buffet (site, WhatsApp…). Aparece abaixo do nome da linha e não muda a atribuição.</dd>
+          <dt>Campanha</dt><dd>A divulgação vinculada ao contato. Quem tem campanha conta na linha da campanha; sem campanha, conta pela origem.</dd>
+          <dt>Contatos que entraram</dt><dd>Cada pessoa com contato registrado no período, acompanhada até a data de referência (proposta, contrato, cancelamento, perda). Uma pessoa em aberto tem alguma oportunidade ainda aberta.</dd>
+          <dt>O que aconteceu</dt><dd>Propostas, contratos assinados, cancelamentos e recebimentos com data no período, de contatos de qualquer época.</dd>
+          <dt>Taxas</dt><dd>Com menos de 10 na base, só a contagem aparece (por exemplo “2 de 3”).</dd>
+          <dt>Atribuição</dt><dd>Toque único: cada oportunidade conta para uma só linha, pela atribuição vigente na leitura. Registra de onde o contato veio; não prova que a campanha causou a venda.</dd>
+          <dt>Cliques</dt><dd>Clique no link da campanha e no botão de WhatsApp são eventos separados. Clique não é contato nem conversa.</dd>
+        </dl>
+        <ul>{r.notas.map((n) => <li key={n}>{n}</li>)}</ul>
+        <p>Definições: {r.versaoDefinicoes}.</p>
+      </details>
+    </section>
+  </>;
+}
+
+function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: string; id: string; descricao: string; bloco: BlocoLeitura; origens: Rotulos; abrir: (p: Pedido) => void }) {
+  const safra = bloco.leitura === 'SAFRA';
+  const colunas = safra ? COLUNAS_SAFRA : COLUNAS_MOVIMENTO;
+  const linhas: LinhaResultado[] = [...bloco.linhas, bloco.total];
+  return <section className={styles.cartao} aria-labelledby={id}>
+    <h2 id={id}>{titulo}</h2>
+    <p className={styles.muted}>{descricao}</p>
+    {bloco.linhas.length === 0 ? <p className={styles.vazio}>Sem dados no período.</p> : <div className={styles.tabelaWrap}><table className={styles.tabela}>
+      <thead><tr><th>Campanha ou origem</th>{colunas.map((c) => <th key={c.indicador} className={styles.num}>{c.rotulo}</th>)}
+        {safra && TAXAS_SAFRA.map((t) => <th key={t.taxa} className={styles.num}>{t.rotulo}</th>)}</tr></thead>
+      <tbody>{linhas.map((l) => {
+        const nome = nomeDaLinhaConversao(l, origens);
+        return <tr key={l.chave}>
+          <td><strong>{nome}</strong>{l.porOndeChegou.length > 0 && <small className={styles.muted}><br />chegou por {l.porOndeChegou.join(', ')}</small>}</td>
+          {colunas.map((c) => {
+            const t = celulaTexto(l.indicadores[c.indicador]);
+            return <td key={c.indicador} className={styles.num}>
+              <button type="button" className={styles.numero} aria-label={`${c.rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
+                onClick={() => abrir({ leitura: bloco.leitura, indicador: c.indicador, linha: l.chave, titulo: `${c.rotulo} · ${nome}` })}>{t.quantidade}</button>
+              {t.valor && <small className={t.valor === TEXTO_SEM_PERMISSAO ? styles.indisponivel : styles.muted}><br />{t.valor}</small>}
+            </td>;
+          })}
+          {safra && TAXAS_SAFRA.map((t) => <td key={t.taxa} className={styles.num}>{taxaTexto(l.taxas?.[t.taxa])}</td>)}
+        </tr>;
+      })}</tbody>
+    </table></div>}
+  </section>;
+}
+
+export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido: Pedido; fechar: () => void }) {
+  const { dados, falha, carregando, recarregar } = useMarketing<DetalheConversao>(urlConversao(consulta, pedido));
+  return <section className={styles.cartao} aria-labelledby="t-detalhe">
+    <div className={styles.acoes}><h2 id="t-detalhe">{pedido.titulo}</h2><button type="button" className={styles.secundario} onClick={fechar}>Fechar lista</button></div>
+    {!dados ? <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar} /> : <>
+      <p className={styles.muted}>{unidadeTexto(dados.unidade, dados.quantidade)}{dados.valorCentavos !== undefined ? ` · ${valorTexto(dados.valorCentavos)}` : ''}</p>
+      {dados.itens.length === 0 ? <p className={styles.vazio}>Sem dados.</p> : <ul>{dados.itens.map((i) => <li key={`${i.tipo}:${i.id}`}>
+        {i.nome} · {dataBr(i.data)}{i.importado ? ' · importado' : ''}{i.motivo ? ` · ${i.motivo}` : ''}{i.valorCentavos !== undefined ? ` · ${valorTexto(i.valorCentavos)}` : ''}
+      </li>)}</ul>}
+    </>}
+  </section>;
+}
+
+function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () => void }) {
+  const [aberto, setAberto] = useState<string | null>(null);
+  const { semDataDeAssinatura: semData, semCampanha } = resumo.lacunas;
+  if (semData.quantidade === 0 && semCampanha.quantidade === 0) return null;
+  return <section className={styles.cartao} aria-labelledby="t-lacunas">
+    <h2 id="t-lacunas">O que falta para os números ficarem completos</h2>
+    {semData.quantidade > 0 && <>
+      <h3>Sem data de assinatura ({unidadeTexto('CONTRATO', semData.quantidade)}{semData.valorCentavos !== undefined ? ` · ${valorTexto(semData.valorCentavos)}` : ''})</h3>
+      <p className={styles.muted}>Contratos importados sem data de assinatura confiável ficam fora de todo período.</p>
+      <ul>{semData.itens.map((i) => <li key={i.id}>{i.nome}{i.valorCentavos !== undefined ? ` · ${valorTexto(i.valorCentavos)}` : ''}</li>)}</ul>
+    </>}
+    {semCampanha.quantidade > 0 && <>
+      <h3>Sem campanha nem origem ({semCampanha.quantidade})</h3>
+      <p className={styles.muted}>Informe a origem e, se houver, a campanha. A correção vale na próxima leitura, inclusive para períodos passados.</p>
+      <ul>{semCampanha.itens.map((i: ItemSemCampanha) => <li key={i.id}>
+        {i.nome} · {dataBr(i.data)}{' '}
+        <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
+        {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvar} />}
+      </li>)}</ul>
+    </>}
+  </section>;
+}
+
+/** Cliques e custo estimado: o divisor é a MESMA contagem de contratos assinados do bloco "O que aconteceu no período". */
+function Cliques({ cliques, movimento }: { cliques: CliquesCampanha[]; movimento: BlocoLeitura }) {
+  const linhas = cliques.filter((c) => c.cliquesLink > 0 || c.cliquesWhatsapp > 0 || c.orcamentoCentavos !== null);
+  if (linhas.length === 0) return null;
+  const contratos = (c: CliquesCampanha) => (c.campanhaId ? movimento.linhas.find((l) => l.campanhaId === c.campanhaId)?.indicadores.contratos?.quantidade ?? 0 : 0);
+  return <section className={styles.cartao} aria-labelledby="t-cliques">
+    <details className={styles.definicoes}>
+      <summary id="t-cliques">Cliques e custo estimado</summary>
+      <ul>{linhas.map((c) => {
+        const custo = c.orcamentoCentavos === null ? null : custoEstimadoPorContrato({ orcamentoCentavos: c.orcamentoCentavos, contratos: contratos(c) });
+        return <li key={c.chave}><strong>{c.nome}</strong>: {c.cliquesLink} cliques no link · {c.cliquesWhatsapp} cliques no WhatsApp{c.orcamentoCentavos !== null ? ` · custo por contrato*: ${custo === null ? "—" : reais(custo)}` : ""}</li>;
+      })}</ul>
+      <p>* Estimativa: orçamento total da campanha dividido pelos contratos assinados no período (bloco “O que aconteceu no período”). Não representa gasto realizado.</p>
+    </details>
+  </section>;
+}

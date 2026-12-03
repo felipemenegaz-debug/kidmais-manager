@@ -86,6 +86,11 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
   "lib/disponibilidade/services/horario.utils": ["DURACAO_MAXIMA_MINUTOS", "DURACAO_MINIMA_MINUTOS"],
   // Modelo de contrato da empresa (072): só o esquema puro da leitura; publicar e gerar contrato seguem no Core.
   "lib/contratos/modelo-empresa/leitura": ["INSTRUCAO_LEITURA_CONTRATO", "LEITURA_CONTRATO_JSON_SCHEMA", "leituraContratoSchema", "LeituraContrato"],
+  // Conversão por campanha (F2): o caminho único dos três canais até o módulo da F1 (só leitura; nenhuma conta na IA).
+  "lib/marketing/conversao-canais": ["entradaDetalheConversaoCopiloto", "entradaResumoConversaoCopiloto", "exigirLeituraConversao", "lerConversaoNoTenant", "paraPedido"],
+  "lib/marketing/conversao-campanha": ["DetalheConversao", "ResumoConversao"],
+  // Porta financeira única (F2): papel que lê valores em reais, a mesma das rotas GET do Financeiro.
+  "lib/financeiro/leitura": ["PAPEIS_LEITURA_FINANCEIRA", "podeLerFinanceiro"],
 };
 
 /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */

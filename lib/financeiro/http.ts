@@ -6,6 +6,7 @@ import { apiErrorResponse, jsonNoStore } from "../http/api-response.ts";
 import type { DbExecutor } from "../db/contracts.ts";
 import { exigirRecursoPlano, type RecursoPlano } from "../assinatura/recursos-plano.ts";
 import { withTenantTransaction, type TenantComprovado } from "../saas/provar-tenant.ts";
+import { exigirLeituraFinanceira } from "./leitura.ts";
 
 export function hojeIso() {
   return hojeBrasilia();
@@ -33,6 +34,7 @@ export async function consultarFinanceiro<T>(
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), async (tx, tenant) => {
+      exigirLeituraFinanceira(tenant);
       if (recurso) await exigirRecursoPlano(tx, tenant.empresaComprovada, recurso);
       // Depois de sessão, tenant e plano: 401, 402 e 403 continuam como antes. Só então a versão da tela.
       if (versaoFinanceiraRecusada(request.nextUrl.pathname, request.headers.get(CABECALHO_VERSAO_FINANCEIRO))) {
