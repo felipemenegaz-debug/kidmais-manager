@@ -16,8 +16,9 @@ import { documentoFiscalValido, emailObrigatorio, mascararDocumento, nomeObrigat
 import { exigirReautenticacaoRecente } from '../desenvolvedor/autorizacao.ts';
 import { iniciarTeste } from '../assinatura/servico.ts';
 import { documentoVinculado, exigirDocumentoContratante, travarDocumento } from '../assinatura/documento-contratante.ts';
-import { versaoVigente, type DocumentoLegal } from './documentos-legais.ts';
+import { versaoVigente } from './documentos-legais.ts';
 import { arquivarVersoesVigentes, comprovanteInstalado } from '../assinatura/comprovante.ts';
+import { exigirVersoesVigentes, registrarAceites } from './aceites-legais.ts';
 
 /**
  * Cadastro público (E6), em três passos:
@@ -97,19 +98,6 @@ export function exigirCadastroAtivo(env: Ambiente = process.env) {
 }
 
 const aceiteSchema = { aceiteTermos: z.literal(true), aceitePrivacidade: z.literal(true), termosVersao: z.string().max(40), privacidadeVersao: z.string().max(40) };
-function exigirVersoesVigentes(termosVersao: string, privacidadeVersao: string) {
-    if (termosVersao !== versaoVigente('TERMOS_USO').versao || privacidadeVersao !== versaoVigente('PRIVACIDADE').versao)
-        throw erroAcesso('DADOS_INVALIDOS', 'Os termos ou o aviso de privacidade foram atualizados. Recarregue a página e leia a versão atual.', 409);
-}
-async function registrarAceites(tx: DbExecutor, usuarioId: string, empresaId: string | null, origem: 'CADASTRO' | 'NOVA_EMPRESA', ctx: ContextoRequisicao, versoes?: Record<DocumentoLegal, { versao: string; hash: string }>) {
-    // 096: o texto integral das versões vigentes fica arquivado junto com o aceite (sem a 096, nada muda).
-    if (await comprovanteInstalado(tx)) await arquivarVersoesVigentes(tx);
-    for (const documento of ['TERMOS_USO', 'PRIVACIDADE'] as const) {
-        const v = versoes?.[documento] ?? versaoVigente(documento);
-        await tx.query(`INSERT INTO aceites_documentos_legais (usuario_id, empresa_id, documento, versao, hash_conteudo, origem, ip, user_agent)
-                        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::inet, $8)`, [usuarioId, empresaId, documento, v.versao, v.hash, origem, ctx.ip, ctx.userAgent?.slice(0, 1000) ?? null]);
-    }
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // 1. Pedido de conta

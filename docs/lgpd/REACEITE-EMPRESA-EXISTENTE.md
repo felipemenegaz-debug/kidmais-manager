@@ -18,9 +18,9 @@ As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/tex
 
 Antes delas vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de desconto do 13º mês em diante, sem interrupção; variante 9.2), com o DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` inalterados. Os Termos 2026-12-02 são os 2026-12-01 com a frase da transcrição de voz no parágrafo do atendimento com IA e o DPA 2026-12-02 incorporado.
 
-As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Vale o fluxo completo (seções 4 a 9) para todas as empresas, inclusive as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
+As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
-**A transcrição depende do reaceite, mas o sistema não confere isso:** a chave `WHATSAPP_ATENDIMENTO_AUDIO` é global do ambiente e o worker não consulta o aceite da empresa. Depois de ligada, a própria empresa pode passar a ter transcrição sem nenhuma etapa do operador (ligando o assistente no painel ou mudando de plano). Por isso a chave só é ligada quando **toda empresa `ATIVA` alcançada conforme a seção 10** já tem aceite vigente das versões 2026-12-02, qualquer que seja o plano ou o estado do assistente.
+**A transcrição depende da conferência da seção 10:** a chave `WHATSAPP_ATENDIMENTO_AUDIO` é global do ambiente e o worker não consulta o aceite da empresa. Depois de ligada, a própria empresa pode passar a ter transcrição sem nenhuma etapa do operador (ligando o assistente no painel ou mudando de plano). Por isso a chave só é ligada quando **toda empresa `ATIVA` alcançada** tem a evidência exigida pelo passo 2 da seção 10 para as versões 2026-12-02, qualquer que seja o plano ou o estado do assistente.
 
 ## 2. O que é e o que não é
 
@@ -87,10 +87,10 @@ Saída: uma linha por documento (`TERMOS_USO`, `PRIVACIDADE`, `DPA`) com `versao
    - o PDF assinado e o relatório de validação;
    - os e-mails de envio e de ciência, exportados em `.eml`.
 7. **Registrar no vault** (sem dados pessoais além do cargo): seção 6.
-8. **Se a empresa não assinar:**
+8. **Se a empresa cliente não assinar o termo de reaceite:**
    - o uso continua nas condições aceitas antes, inclusive o atendimento pelo WhatsApp sem transcrição de voz;
    - não bloquear exportação nem consulta;
-   - enquanto ela for uma empresa `ATIVA` alcançada conforme a seção 10, a chave `WHATSAPP_ATENDIMENTO_AUDIO` não é ligada em production, **qualquer que seja o plano dela ou o estado do assistente**: ela mesma pode ligar o assistente ou mudar de plano depois, e a transcrição começaria sem nova conferência (seção 10);
+   - enquanto ela for uma empresa `ATIVA` alcançada e estiver sem aceite vigente conforme o passo 2 da seção 10, a chave `WHATSAPP_ATENDIMENTO_AUDIO` fica desligada em production, **qualquer que seja o plano dela ou o estado do assistente**. A própria empresa pode ligar o assistente ou mudar de plano depois, e a transcrição começaria sem nova conferência;
    - registrar a recusa ou o silêncio; Felipe decide o próximo passo.
 
 ## 6. Registro (modelo para o vault)
@@ -291,7 +291,7 @@ Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTE
 
 ## 10. Ativação da transcrição de voz (WHATSAPP_ATENDIMENTO_AUDIO)
 
-A chave `WHATSAPP_ATENDIMENTO_AUDIO` é **global do ambiente**: ligada, vale para toda empresa com direito ao atendimento com IA e assistente ligado. O worker **não** confere o aceite das versões 2026-12-02 por empresa; quem garante o reaceite é este procedimento. A conferência pré-publicação (`whatsapp-audio-transcricao`) só confere provedor e origem da transcrição (OpenAI na origem oficial `https://api.openai.com`), não os aceites.
+A chave `WHATSAPP_ATENDIMENTO_AUDIO` é **global do ambiente**: ligada, vale para toda empresa com direito ao atendimento com IA e assistente ligado. O worker **não** confere as evidências do passo 2 por empresa. A conferência pré-publicação (`whatsapp-audio-transcricao`) só confere provedor e origem da transcrição (OpenAI na origem oficial `https://api.openai.com`).
 
 Com a chave ligada, a transcrição começa para uma empresa **sem nenhuma etapa do operador** quando ela mesma liga o assistente no painel, conecta o número dela ou ganha direito ao atendimento com IA por mudança de plano. Por isso a conferência não se limita às empresas que hoje têm direito e assistente ligado: alcança **toda empresa que possa passar a ter transcrição por conta própria**.
 
@@ -302,16 +302,41 @@ Antes de ligar a chave em **production** (Felipe; nenhum agente liga a chave):
    - **modo efetivo `PILOTO`** do atendimento (`WHATSAPP_ATENDIMENTO_MULTIEMPRESA` diferente de `true`, ou sem as tabelas da migration 117): só a empresa piloto (`WHATSAPP_ATENDIMENTO_EMPRESA_ID`) opera o atendimento (`empresaOperaAtendimento`); as demais ficam fora enquanto o modo for `PILOTO`. Condição: com a chave ligada, **não passar** para o modo `MULTI` nem trocar a empresa piloto sem antes fazer a conferência do passo 2 para todas as empresas `ATIVA` que passariam a ser alcançadas.
 
    Plano, concessão, assistente desligado e falta de conexão **não** são exceção: a própria empresa (ou uma mudança de plano) os altera sem passar por esta conferência.
-2. **Conferir o aceite de cada uma.** Vale como evidência de aceite vigente das versões 2026-12-02:
-   - termo de aceite das versões `2026-12-02-termos` e `2026-12-02-dpa` assinado pelas duas partes (seção 6) e já em vigor para ela (quando o termo usou a variante da cláusula 1, a data definida nela já passou); ou
-   - **cadastro que já incorporou as versões vigentes:** empresa criada pelo cadastro público depois da publicação das versões 2026-12-02, com aceite de origem `NOVA_EMPRESA` vinculado a ela em `aceites_documentos_legais`, de `TERMOS_USO` `2026-12-02-termos` com o hash do manifesto (os Termos incorporam o DPA `2026-12-02-dpa` por versão e hash). Aceite (no cadastro ou por termo) dos Termos `2026-12-01-termos` da condição Fundador **não** vale: eles incorporam o DPA `2026-11-17-dpa`, sem a transcrição. Empresa criada pelo painel do desenvolvedor (provisionamento de contratante) **não** grava aceite da empresa na criação: precisa do termo de aceite.
+2. **Conferir a evidência de cada empresa para as versões 2026-12-02.** Para empresas clientes, é obrigatório comprovar o aceite vigente. Para conta interna de teste da Demerzel Labs, conferir as condições da terceira evidência.
+   - **Termo de aceite** das versões `2026-12-02-termos` e `2026-12-02-dpa` assinado pelas duas partes (seção 6) e já em vigor para ela (quando o termo usou a variante da cláusula 1, a data definida nela já passou).
+   - **Cadastro que já incorporou as versões vigentes:** empresa criada pelo cadastro público depois da publicação das versões 2026-12-02, com aceite de origem `NOVA_EMPRESA` vinculado a ela em `aceites_documentos_legais`, de `TERMOS_USO` `2026-12-02-termos` com o hash do manifesto (os Termos incorporam o DPA `2026-12-02-dpa` por versão e hash). Aceite (no cadastro ou por termo) dos Termos `2026-12-01-termos` da condição Fundador **não** vale: eles incorporam o DPA `2026-11-17-dpa`, sem a transcrição. Empresa cliente criada pelo painel do desenvolvedor (provisionamento de contratante) **não** grava aceite da empresa na criação: precisa do termo de aceite.
+   - **Conta interna de teste da Demerzel Labs.** A declaração do modelo da seção 10.1 vale como evidência para a ativação somente se **todas** as condições abaixo forem cumpridas:
+     1. No painel do desenvolvedor, abrir **Contratantes** (`/desenvolvedor/empresas`), localizar a conta pelo código e conferir **Uso da empresa: Interna** na ficha. A ação **Marcar como interna…** da ficha, com motivo e confirmação, grava `uso = 'INTERNA'` para o `empresa_id` em `plataforma_empresas_uso` (migration 134). `lib/desenvolvedor/empresas.ts` grava a marca em `alterarUsoEmpresa` e lê o uso para a lista e a ficha. Sem a tabela ou sem linha para a empresa, o uso é `CLIENTE`.
+     2. Conferir a declaração assinada eletronicamente pelo representante legal da Demerzel Labs (gov.br ou ICP-Brasil) e validar a assinatura conforme o passo 4 da seção 5. Conferir se o código coincide com o da ficha e se a declaração identifica a conta como própria da Demerzel Labs, sem cliente, contratante ou terceiro titular da conta, com dados de contratante fictícios. A declaração deve afirmar que a Demerzel Labs é a única responsável (controladora) pelos dados da conta. Conferir as versões e os SHA-256 completos dos Termos, do DPA e do Aviso vigentes conforme a seção 4. A declaração deve restringir o uso a testes da própria Demerzel Labs, com número de WhatsApp não divulgado a clientes e mensagens só de pessoas da Demerzel Labs ou previamente informadas do teste e da transcrição.
+     3. Guardar a declaração assinada e o relatório de validação na mesma pasta privada dos termos (seção 5, passo 6). No registro de ativação (passo 5), identificar a declaração e o relatório como evidência da empresa.
 
-   A ciência do Aviso `2026-12-02-privacidade` pelos demais usuários não é condição para ligar.
-3. **Ligar só se todas as empresas alcançadas** (passo 1) tiverem aceite vigente das versões 2026-12-02 (passo 2). Assistente desligado ou falta de direito ao atendimento com IA **não** dispensa o aceite.
+   A declaração não vale para empresa de cliente nem para conta de demonstração entregue a terceiro. A marca `INTERNA` sozinha não é evidência. A ciência do Aviso `2026-12-02-privacidade` pelos demais usuários não é condição para ligar.
+3. **Ligar só se todas as empresas alcançadas** (passo 1) tiverem a evidência exigida pelo passo 2 para as versões 2026-12-02. Assistente desligado ou falta de direito ao atendimento com IA **não** dispensa a conferência.
 4. **Se alguma estiver pendente, a chave fica desligada** para o ambiente inteiro. A empresa pendente continua com o atendimento anterior: o assistente responde só mensagens de texto e as mensagens de voz passam para a equipe, sem envio à OpenAI. Acesso, consulta e exportação continuam normais (passo 8).
-5. **Registrar a ativação** na nota da tarefa no vault: data e hora, a lista de empresas `ATIVA` com a evidência de cada uma (termo assinado e data de vigência, ou aceite do cadastro com a data), as empresas fora da lista e o motivo (status `SUSPENSA`/`DESATIVADA` ou modo `PILOTO`), e o resultado da conferência pré-publicação.
+5. **Registrar a ativação** na nota da tarefa no vault. Anotar data e hora, a lista de empresas `ATIVA` e a evidência de cada uma, as empresas fora da lista e o motivo (status `SUSPENSA`/`DESATIVADA` ou modo `PILOTO`), e o resultado da conferência pré-publicação. Para cada evidência, anotar o termo assinado e a data de vigência, o aceite do cadastro e sua data, ou o código da conta interna, a data da conferência da marca `INTERNA` e as referências à declaração assinada e ao relatório de validação guardados na pasta privada.
 6. **Depois de ligada:**
-   - **mudança de plano**, concessão, assistente ligado ou número conectado por uma empresa já conferida **não** exigem nova conferência: ela já tinha aceite vigente;
+   - **mudança de plano**, concessão, assistente ligado ou número conectado por uma empresa já conferida dispensam nova conferência enquanto a evidência do passo 2 continuar válida;
    - **empresa nova pelo cadastro público** não exige nova conferência: o cadastro grava o aceite das versões vigentes (2026-12-02, enquanto não houver outras);
-   - **exigem a conferência antes**, porque passam pelo operador: reativar empresa suspensa, passar para o modo `MULTI` ou trocar a empresa piloto, e provisionar empresa pelo painel do desenvolvedor (sem o termo de aceite assinado, não provisionar com a chave ligada);
-   - se uma empresa sem aceite vigente vier a ser alcançada mesmo assim, desligar a chave para o ambiente inteiro até o reaceite.
+   - **exigem a conferência do passo 2 antes**, porque passam pelo operador: reativar empresa suspensa, passar para o modo `MULTI` ou trocar a empresa piloto, e provisionar empresa pelo painel do desenvolvedor. Com a chave ligada, o provisionamento de empresa cliente exige o termo de aceite assinado. Para conta interna de teste, cumprir todas as condições do passo 2 antes de ela ser alcançada;
+   - a evidência de conta interna perde a validade se a conta for cedida a cliente, usada em atendimento real ou perder a marca `INTERNA`. Se a conta já estiver alcançada ou vier a ser alcançada, desligar a chave para o ambiente inteiro até haver aceite vigente do contratante;
+   - se uma empresa alcançada não tiver nenhuma das evidências aplicáveis do passo 2, desligar a chave para o ambiente inteiro até cumprir o passo 2.
+
+### 10.1 Modelo da declaração de conta interna de teste da Demerzel Labs
+
+> **DECLARAÇÃO DE CONTA INTERNA DE TESTE DA DEMERZEL LABS**
+>
+> A Demerzel Labs Ltda., por seu representante legal [nome e cargo], declara que a empresa de código [código da empresa] no iA.Fest é conta própria para testes, sem cliente, contratante ou terceiro titular da conta. Os dados de contratante cadastrados são fictícios. A Demerzel Labs é a única responsável (controladora) pelo tratamento dos dados da conta.
+>
+> Esta declaração refere-se aos documentos vigentes abaixo, identificados pela versão e pelo SHA-256 do texto canônico.
+>
+> | Documento | Versão | SHA-256 |
+> |---|---|---|
+> | Termos de uso | [versão vigente] | [SHA-256 completo dos Termos] |
+> | Acordo de Tratamento de Dados (DPA) | [versão vigente] | [SHA-256 completo do DPA] |
+> | Aviso de privacidade | [versão vigente] | [SHA-256 completo do Aviso] |
+>
+> A conta é usada exclusivamente para testes da própria Demerzel Labs. O número de WhatsApp da conta não é divulgado a clientes. As mensagens de teste são enviadas apenas por pessoas da Demerzel Labs ou por pessoas previamente informadas do teste e da transcrição de voz.
+>
+> [Local], [data].
+>
+> [Assinatura eletrônica do representante legal da Demerzel Labs, via gov.br ou ICP-Brasil]

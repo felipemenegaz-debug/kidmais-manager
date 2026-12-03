@@ -1,0 +1,43 @@
+.grafico { overflow-x: auto; }
+.dias {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  padding: 0 0 6px;
+  margin: 0;
+}
+.dias li {
+  flex: 1 0 38px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--km-text-2);
+}
+.trilho {
+  height: 128px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px solid var(--km-border);
+}
+.barra {
+  width: min(100%, 28px);
+  border-radius: 5px 5px 0 0;
+  background: linear-gradient(var(--km-teal), var(--km-violet));
+}
+.ranking {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.ranking li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--km-border);
+  overflow-wrap: anywhere;
+}
+.ranking li:last-child { border-bottom: 0; }

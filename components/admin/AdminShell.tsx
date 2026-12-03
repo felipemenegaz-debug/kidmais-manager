@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { trocarEmpresaAtiva } from '@/lib/http/admin-fetch';
+import { adminFetch, trocarEmpresaAtiva } from '@/lib/http/admin-fetch';
 import { encerrarBuscasDaAba, marcaDaSessao, registrarContextoEmpresa, reiniciarContextoEmpresa, saidaDaSessaoEmAndamento, sessaoObsoletaDesde } from '@/lib/http/contexto-empresa-cliente';
 import { conferirLeituraDaSessao, enderecoFinal } from '@/lib/enderecos/cliente';
 import styles from './shell.module.css';
@@ -9,7 +9,7 @@ import tokens from './tokens.module.css';
 import admin from './admin.module.css';
 import Link from 'next/link';
 import { AdminIcon, type AdminIconName } from './AdminIcon';
-import { itemAtivo, itensNavegacao, type MenuSatisfacaoNavegacao, type PermissoesNavegacao } from '@/lib/admin/navegacao';
+import { itemAtivo, itensNavegacao, VISITAS_MARKETING, type MenuSatisfacaoNavegacao, type PermissoesNavegacao } from '@/lib/admin/navegacao';
 import { lembrarCsrf, sairDaSessao } from './sair';
 import { PermissoesAdminContext } from './PermissoesAdmin';
 
@@ -35,6 +35,7 @@ const ROTAS_ABERTAS_SEM_EMPRESA = ['/admin/conexoes-ia', '/admin/perfil', ROTA_A
 
 /** Depois deste tempo sem resposta da verificação da sessão, a tela oferece saídas em vez de ficar só "Verificando sessão…". */
 const DEMORA_VERIFICACAO_MS = 8000;
+const ESPERA_NOVA_SONDAGEM_VISITAS_MS = 15000;
 /** Depois de pedir a navegação da troca: se a página ainda existir (navegação cancelada), o seletor volta a funcionar. */
 const ESPERA_NAVEGACAO_DA_TROCA_MS = 4000;
 
@@ -48,9 +49,31 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const path = vitrine?.caminho ?? pathReal;
     const [name, setName] = useState<string | null>(vitrine?.nome ?? null);
     // D7: Configurações da empresa seguem o papel NA EMPRESA selecionada; as da instalação, a autoridade de plataforma.
-    const [permissoes, setPermissoes] = useState<PermissoesNavegacao>({ gestaoEmpresa: Boolean(vitrine), plataforma: Boolean(vitrine) });
+    const [permissoesSessao, setPermissoes] = useState<PermissoesNavegacao>({ gestaoEmpresa: Boolean(vitrine), plataforma: Boolean(vitrine) });
     const [empresa, setEmpresa] = useState<{ nome: string; selecaoNecessaria: boolean; desenvolvedor: boolean } | null>(null);
     const [contexto, setContexto] = useState<ContextoSessaoCliente | null>(null);
+    const [empresaComVisitas, setEmpresaComVisitas] = useState<string | null>(null);
+    const empresaMarketing = permissoesSessao.marketing && contexto?.empresaAtual?.id;
+    useEffect(() => {
+        if (!empresaMarketing) return;
+        const empresaId = empresaMarketing;
+        const controle = new AbortController();
+        let novaSondagem: number | undefined;
+        async function sondar() {
+            try {
+                const resposta = await adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal: controle.signal });
+                if (controle.signal.aborted) return;
+                setEmpresaComVisitas(resposta.status === 204 ? empresaId : null);
+                if (resposta.status < 500) return;
+            } catch {
+                if (controle.signal.aborted) return;
+                setEmpresaComVisitas(null);
+            }
+            novaSondagem = window.setTimeout(sondar, ESPERA_NOVA_SONDAGEM_VISITAS_MS);
+        }
+        void sondar();
+        return () => { controle.abort(); window.clearTimeout(novaSondagem); };
+    }, [empresaMarketing]);
     const [comercial, setComercial] = useState<ComercialCliente | null>(null);
     const [cadastroAberto, setCadastroAberto] = useState(false);
     const [trocando, setTrocando] = useState(false);
@@ -95,6 +118,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setContexto(c ?? null);
                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
                 setCadastroAberto(b.data.cadastroAberto === true);
+                setEmpresaComVisitas((confirmada) => b.data.recursos?.marketing === true && confirmada === c?.empresaAtual?.id ? confirmada : null);
                 setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao) });
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
             }
@@ -173,6 +197,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 <p><button type="button" onClick={() => window.location.reload()}>Tentar novamente</button> <a href="/admin/login" style={{ marginLeft: 12 }}>Ir para o login</a></p></div>}
         </div></div>;
     const semEmpresa = !vitrine && contexto !== null && contexto.empresas.length === 0;
+    const permissoes = { ...permissoesSessao, marketingVisitas: Boolean(empresaMarketing && empresaComVisitas === empresaMarketing) };
     const itens = semEmpresa ? [] : itensNavegacao(permissoes);
     const grupos = ['Principal', 'Operação', 'Marketing', 'Satisfação', 'Financeiro', 'Configurações'] as const;
     async function escolherEmpresa(id: string) {
@@ -287,6 +312,7 @@ function iconeDaRota(href: string): AdminIconName {
     if (href.includes('/marketing/campanhas')) return 'campaign';
     if (href.includes('/marketing/origens')) return 'origin';
     if (href.includes('/marketing/site')) return 'site';
+    if (href === VISITAS_MARKETING.href) return 'site';
     if (href.includes('/marketing/automacoes')) return 'automation';
     if (href.includes('perfil-empresa')) return 'profile';
     if (href.includes('tabelas-preco') || href.includes('configuracoes/descontos')) return 'prices';

@@ -140,3 +140,16 @@ KIDMAIS_FESTA_ISOLADO=false
 # Várias unidades por empresa (U1, migration 138): mantenha false até a 138 aplicada pelo registro e a decisão de ligar.
 # Ligada, a ficha da plataforma mostra o cartão "Unidades" e "Meu plano" mostra "Unidades: uso de autorizadas".
 UNIDADES_MULTIPLAS=false
+
+# Funil das páginas públicas (Marketing → Resultados), leitura do Umami. Só no servidor; sem as quatro, a seção fica oculta.
+# Base aceita: só https://api.umami.is/v1 (Umami Cloud; ligar quando o plano Pro for assinado). A base local
+# (http://localhost:3300/api) só vale fora do Render. A chave nunca vai ao navegador, ao log nem ao cache.
+# UMAMI_FUNIL_MEDICAO_DESDE: primeiro dia civil INTEIRO de São Paulo em que a medição das páginas públicas já estava no ar
+# com empresa=_global e as 5 etapas (na prática, o dia seguinte ao deploy da medição). Antes dela o site aparece sem número.
+# UMAMI_API_URL=https://api.umami.is/v1
+# UMAMI_API_KEY=<CHAVE_DE_API_DO_UMAMI>
+# UMAMI_FUNIL_WEBSITE_ID=<UUID_DO_SITE_IAFEST>
+# UMAMI_FUNIL_MEDICAO_DESDE=AAAA-MM-DD
+# Site e visitas (Marketing) usa a mesma base, chave e site. Deixe a linha abaixo desativada até o 5º pagante
+# e a contratação do Umami Pro com chave de API. A data é o primeiro dia civil inteiro medido em São Paulo.
+# UMAMI_PAINEL_MEDICAO_DESDE=2026-12-04

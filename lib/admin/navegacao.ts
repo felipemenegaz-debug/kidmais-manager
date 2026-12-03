@@ -26,10 +26,12 @@ const OPERACAO: ItemNavegacao[] = [
  * Marketing (goal local 14/10/2026): aparece com o recurso MARKETING no plano e alguma capacidade de Marketing na
  * empresa (Gestão tem todas). A barreira está nas APIs (lib/marketing/http.ts); o menu só acompanha.
  */
+export const VISITAS_MARKETING = { href: '/admin/marketing/visitas', rotulo: 'Site e visitas', grupo: 'Marketing' } as const;
 const MARKETING: ItemNavegacao[] = [
     { href: '/admin/marketing', rotulo: 'Resultados', grupo: 'Marketing' },
     { href: '/admin/marketing/origens', rotulo: 'Pedidos e contatos', grupo: 'Marketing' },
     { href: '/admin/marketing/site', rotulo: 'Site do buffet', grupo: 'Marketing' },
+    VISITAS_MARKETING,
     { href: '/admin/marketing/automacoes', rotulo: 'Acompanhamento', grupo: 'Marketing' },
 ];
 
@@ -94,7 +96,7 @@ const CONFIGURACAO: Array<ItemNavegacao & { autoridade: 'empresa' | 'plataforma'
 /** `marketing: false` = plano sem Marketing ou pessoa sem capacidade nesta empresa. Ausente = mostrado (compatibilidade). */
 export type MenuSatisfacaoNavegacao = { ver: boolean; tratar: boolean; retornosAbertos: number };
 /** `satisfacao`: permissões do menu Satisfação devolvidas pelo servidor; ausente ou null = grupo oculto. */
-export type PermissoesNavegacao = { gestaoEmpresa: boolean; plataforma: boolean; financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: MenuSatisfacaoNavegacao | null };
+export type PermissoesNavegacao = { gestaoEmpresa: boolean; plataforma: boolean; financeiroCompleto?: boolean; marketing?: boolean; marketingVisitas?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: MenuSatisfacaoNavegacao | null };
 
 /** Telas do financeiro completo; a mesma matriz de lib/assinatura/recursos-plano.ts recusa as APIs no servidor. */
 export const ROTAS_FINANCEIRO_COMPLETO = ['/admin/financeiro/contas-pagar', '/admin/financeiro/fluxo-caixa', '/admin/financeiro/relatorios'] as const;
@@ -108,7 +110,10 @@ export function itensNavegacao(permissoes: boolean | PermissoesNavegacao): ItemN
     // Fatia 8: selo "aguardando" no Atendimento WhatsApp (conversas esperando a equipe; 0 = sem número).
     const operacao = OPERACAO.filter(item=>item.href!=='/admin/oportunidades'||p.marketing!==false)
         .map(item => item.href === '/admin/atendimento' ? { ...item, contador: p.atendimentoAguardando ?? 0, rotuloContador: 'aguardando' } : item);
-    const base = [...PRINCIPAL, ...operacao, ...(p.marketing === false ? [] : MARKETING.map(i=>i.href==='/admin/marketing/origens'?{...i,contador:p.pedidosNovos??0}:i)), ...itensSatisfacao(p.satisfacao), ...financeiro];
+    const marketing = p.marketing === false ? [] : MARKETING
+        .filter((item) => item !== VISITAS_MARKETING || p.marketingVisitas === true)
+        .map((item) => item.href === '/admin/marketing/origens' ? { ...item, contador: p.pedidosNovos ?? 0 } : item);
+    const base = [...PRINCIPAL, ...operacao, ...marketing, ...itensSatisfacao(p.satisfacao), ...financeiro];
     if (p.gestaoEmpresa) base.push(DEVOLUCOES_PRE_RESERVA);
     const config = CONFIGURACAO
         .filter((item) => (item.autoridade === 'empresa' ? p.gestaoEmpresa : p.plataforma))
