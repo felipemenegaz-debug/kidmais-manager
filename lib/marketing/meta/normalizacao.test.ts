@@ -1,8 +1,8 @@
-// Meta CAPI (147): normalização e hash de contato, fbc/fbp e event_id.
+// Meta CAPI (147): normalização e hash de contato e event_id.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { eventIdDe, fbcDoFbclid, fbcValido, fbpValido, hashEmail, hashesDistintos, hashTelefone, normalizarEmail, normalizarTelefone, sha256Hex } from './normalizacao.ts';
+import { eventIdDe, hashEmail, hashesDistintos, hashTelefone, normalizarEmail, normalizarTelefone, sha256Hex } from './normalizacao.ts';
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
@@ -33,21 +33,6 @@ test('hash é SHA-256 hexadecimal minúsculo e não guarda o valor em claro', ()
   assert.match(h, /^[0-9a-f]{64}$/);
   assert.ok(!h.includes('99876'));
   assert.deepEqual(hashesDistintos([h, null, h]), [h]);
-});
-
-test('fbclid vira fbc no formato da Meta; fbc/fbp fora do formato são ignorados', () => {
-  assert.equal(fbcDoFbclid('AbC_123-x', 1764633600000), 'fb.1.1764633600000.AbC_123-x');
-  assert.equal(fbcDoFbclid('com espaço', 1764633600000), null);
-  assert.equal(fbcDoFbclid('abc', 0), null);
-  assert.equal(fbcValido('fb.1.1764633600000.AbC'), 'fb.1.1764633600000.AbC');
-  assert.equal(fbcValido('fb.1.x.AbC'), null);
-  const longo = 'a'.repeat(500);
-  assert.equal(fbcDoFbclid(longo, 1764633600000), `fb.1.1764633600000.${longo}`);
-  assert.equal(fbcDoFbclid(`${longo}a`, 1764633600000), null);
-  assert.equal(fbcValido(`fb.1.1764633600000.${longo}`), `fb.1.1764633600000.${longo}`);
-  assert.equal(fbcValido(`fb.1.1764633600000.${longo}a`), null);
-  assert.equal(fbpValido('fb.1.1764633600000.1234567890'), 'fb.1.1764633600000.1234567890');
-  assert.equal(fbpValido('<script>'), null);
 });
 
 test('event_id é determinístico por evento e exige uuid', () => {

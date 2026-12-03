@@ -18,11 +18,13 @@ test('regexes SQL da 147 respeitam o limite de repetição do PostgreSQL', () =>
     }
   }
   const sql = readFileSync(migration, 'utf8');
-  assert.match(sql, /char_length\(split_part\(fbc, '\.', 4\)\) <= 500/);
   assert.match(sql, /char_length\(url_origem\) <= 500/);
 });
 
-test('exportação descreve a fila como histórico técnico e limita a retenção de 90 dias aos sinais', () => {
-  const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');
-  assert.match(exportacao, /A fila é histórico técnico de entrega\. Só os sinais têm retenção de 90 dias\./);
+test('a 147, a exportação e a fila dispensam armazenamento de identificadores do navegador', () => {
+  for (const arquivo of [migration, 'database/checks/20261202_147_precheck.sql', 'database/checks/20261202_147_postcheck.sql',
+    'database/rollback/20261202_147_meta_capi_down.sql', 'lib/exportacao/entidades.ts', 'lib/marketing/meta/fila.ts']) {
+    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /meta_capi_sinais|\b_?(?:fbp|fbc|fbclid)\b/, arquivo);
+  }
+  assert.match(readFileSync(migration, 'utf8'), /ativacao integer NOT NULL CONSTRAINT kidmais147_eventos_ativacao/);
 });

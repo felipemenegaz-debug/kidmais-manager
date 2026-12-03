@@ -49,30 +49,7 @@ export function hashesDistintos(valores: Array<string | null>) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// fbclid → fbc, e validação de fbc/fbp (formatos documentados pela Meta: fb.<subdomínio>.<ms>.<valor>)
-
-const FBC = /^fb\.[0-9]\.[0-9]{10,16}\.([A-Za-z0-9_-]+)$/;
-export const FBP = /^fb\.[0-9]\.[0-9]{10,16}\.[0-9]{1,24}$/;
-const FBCLID = /^[A-Za-z0-9_-]+$/;
-
-export function fbcDoFbclid(fbclid: string | null | undefined, capturadoEmMs: number): string | null {
-  if (typeof fbclid !== 'string' || fbclid.length > 500 || !FBCLID.test(fbclid)
-      || !Number.isSafeInteger(capturadoEmMs) || capturadoEmMs <= 0) return null;
-  return `fb.1.${capturadoEmMs}.${fbclid}`;
-}
-
-export function fbcValido(v: string | null | undefined) {
-  if (typeof v !== 'string') return null;
-  const partes = v.match(FBC);
-  return partes && partes[1].length <= 500 ? v : null;
-}
-
-export function fbpValido(v: string | null | undefined) {
-  return typeof v === 'string' && FBP.test(v) ? v : null;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// event_id: o mesmo no navegador e no servidor para a Meta deduplicar o Lead; determinístico para a varredura.
+// event_id determinístico para deduplicar pedidos e varreduras na fila.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

@@ -1,15 +1,14 @@
 -- =============================================================================
--- Kidmais Manager / iA.Fest — Migration 147: pixel da Meta e Conversions API (CAPI) por empresa
+-- Kidmais Manager / iA.Fest — Migration 147: Conversions API (CAPI) da Meta por empresa
 -- Arquivo: 20261202_147_meta_capi.sql — LOCAL, PREPARADA, não aplicada em staging nem em production.
 --
 -- Plano: vault "Meta pixel e CAPI local 20261202". Classe A (credencial por empresa e dado pessoal com hash): exige revisão
 -- do Astra e o sim de Felipe antes de qualquer ambiente. Número 147: a 146 está reservada no plano do fluxo de contratos
 -- (Fila única); repetir a busca de colisão em todos os clones antes de congelar.
 --
--- O que muda: três tabelas novas e uma chave única em fechamentos para as FKs compostas.
+-- O que muda: duas tabelas novas e uma chave única em fechamentos para as FKs compostas.
 --   meta_capi_configuracoes — uma linha por empresa: ID do conjunto de dados (pixel), token cifrado (AES-256-GCM no
 --                             servidor; o banco só vê bytes), código de teste e chave liga/desliga (desligada por padrão).
---   meta_capi_sinais        — fbc/fbp/IP/navegador do pedido público, gravados só com consentimento. Apagáveis (retenção).
 --   meta_capi_eventos       — fila de envio à Meta. Só ids e valor; o payload é montado no envio. Erro só como código.
 --
 -- Trava: ADD UNIQUE pega ACCESS EXCLUSIVE em fechamentos e constrói o índice até o COMMIT.
@@ -35,7 +34,7 @@ BEGIN
   IF to_regprocedure('public.kidmais147_alcance(uuid)') IS NOT NULL THEN
     RAISE EXCEPTION '147: função kidmais147_* já existe';
   END IF;
-  IF to_regclass('public.meta_capi_configuracoes') IS NOT NULL OR to_regclass('public.meta_capi_sinais') IS NOT NULL
+  IF to_regclass('public.meta_capi_configuracoes') IS NOT NULL
      OR to_regclass('public.meta_capi_eventos') IS NOT NULL THEN
     RAISE EXCEPTION '147: tabela meta_capi_* já existe';
   END IF;
@@ -54,6 +53,7 @@ CREATE TABLE meta_capi_configuracoes (
   codigo_teste text CONSTRAINT kidmais147_codigo_teste CHECK (codigo_teste IS NULL OR codigo_teste ~ '^[A-Za-z0-9_-]{4,40}$'),
   ligado boolean NOT NULL DEFAULT false,
   ligado_em timestamptz,
+  ativacao integer NOT NULL DEFAULT 0 CHECK (ativacao >= 0),
   versao integer NOT NULL DEFAULT 1 CHECK (versao > 0),
   atualizado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   atualizado_por uuid,
@@ -63,31 +63,15 @@ CREATE TABLE meta_capi_configuracoes (
         AND octet_length(token_iv) = 12 AND octet_length(token_tag) = 16
         AND token_chave_versao > 0 AND token_salvo_em IS NOT NULL)),
   -- Ligar exige pixel e token, e marca desde quando a varredura vale (nada anterior é enviado).
-  CONSTRAINT kidmais147_ligado_exige CHECK (NOT ligado OR (pixel_id IS NOT NULL AND token_cifrado IS NOT NULL AND ligado_em IS NOT NULL))
+  CONSTRAINT kidmais147_ligado_exige CHECK (NOT ligado OR (pixel_id IS NOT NULL AND token_cifrado IS NOT NULL AND ligado_em IS NOT NULL AND ativacao > 0))
 );
-COMMENT ON TABLE meta_capi_configuracoes IS '147: pixel e CAPI da Meta por empresa. Token só cifrado; nunca devolvido pela API.';
-
-CREATE TABLE meta_capi_sinais (
-  empresa_id uuid NOT NULL,
-  fechamento_id uuid NOT NULL,
-  pixel_id text NOT NULL CONSTRAINT kidmais147_sinais_pixel CHECK (pixel_id ~ '^[0-9]{5,20}$'),
-  fbc text CONSTRAINT kidmais147_fbc CHECK (fbc IS NULL OR (
-    fbc ~ '^fb\.[0-9]\.[0-9]{10,16}\.[A-Za-z0-9_-]+$' AND char_length(split_part(fbc, '.', 4)) <= 500)),
-  fbp text CONSTRAINT kidmais147_fbp CHECK (fbp IS NULL OR fbp ~ '^fb\.[0-9]\.[0-9]{10,16}\.[0-9]{1,24}$'),
-  ip inet,
-  navegador text CONSTRAINT kidmais147_navegador CHECK (navegador IS NULL OR char_length(navegador) <= 512),
-  capturado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY (empresa_id, fechamento_id),
-  CONSTRAINT kidmais147_sinais_fechamento_fk FOREIGN KEY (empresa_id, fechamento_id)
-    REFERENCES fechamentos(empresa_id, id) ON UPDATE RESTRICT ON DELETE CASCADE
-);
-CREATE INDEX kidmais147_sinais_capturado ON meta_capi_sinais (capturado_em);
-COMMENT ON TABLE meta_capi_sinais IS '147: sinais do navegador (fbc/fbp/IP/navegador) do pedido público, só com consentimento. Retenção de 90 dias.';
+COMMENT ON TABLE meta_capi_configuracoes IS '147: Conversions API da Meta por empresa. Token só cifrado; nunca devolvido pela API.';
 
 CREATE TABLE meta_capi_eventos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   empresa_id uuid NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
-  pixel_id text NOT NULL CONSTRAINT kidmais147_eventos_pixel CHECK (pixel_id ~ '^[0-9]{5,20}$'),
+  -- Cada novo período ligado tem sua própria fila elegível, inclusive se só o token mudou.
+  ativacao integer NOT NULL CONSTRAINT kidmais147_eventos_ativacao CHECK (ativacao > 0),
   event_id text NOT NULL CONSTRAINT kidmais147_event_id CHECK (event_id ~ '^(lead|sinal|purchase)-[0-9a-f-]{36}$'),
   evento text NOT NULL CONSTRAINT kidmais147_evento CHECK (evento IN ('Lead','SinalConfirmado','Purchase')),
   fechamento_id uuid NOT NULL,
@@ -133,13 +117,9 @@ CREATE FUNCTION kidmais147_alcance(empresa uuid) RETURNS boolean LANGUAGE sql ST
 $f$;
 ALTER TABLE meta_capi_configuracoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_configuracoes FORCE ROW LEVEL SECURITY;
-ALTER TABLE meta_capi_sinais ENABLE ROW LEVEL SECURITY;
-ALTER TABLE meta_capi_sinais FORCE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_eventos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_eventos FORCE ROW LEVEL SECURITY;
 CREATE POLICY kidmais147_configuracoes_empresa ON meta_capi_configuracoes
-  USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));
-CREATE POLICY kidmais147_sinais_empresa ON meta_capi_sinais
   USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));
 CREATE POLICY kidmais147_eventos_empresa ON meta_capi_eventos
   USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));

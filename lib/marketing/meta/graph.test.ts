@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { codigoDeErro, dependenciasGraph, enviarEventos, modoEnvio, type DependenciasGraph } from './graph.ts';
+import { montarCorpo, montarEvento } from './payload.ts';
 
 const corpo = { data: [{ event_name: 'Lead', event_id: 'lead-1' }], test_event_code: 'TEST1' };
 const falhaDeRede = async () => { throw new TypeError('rede'); };
@@ -36,13 +37,20 @@ test('real: POST /<versão>/<pixel>/events, token só no cabeçalho, corpo com t
     pedidos.push(new Request(url, init));
     return Response.json({ events_received: 1, fbtrace_id: 'x' });
   });
-  const r = await enviarEventos(deps, '123456789012', 'TOKEN_SECRETO_DE_TESTE_123', corpo);
+  const evento = montarEvento({ evento: 'Lead', eventId: 'lead-1', ocorridoEm: new Date('2026-12-02T12:00:00Z'),
+    contato: { clienteId: null, email: 'email@exemplo.test', telefone: null, whatsapp: null },
+    urlOrigem: 'https://app.exemplo/b/kidmais/fechamento', valorCentavos: null });
+  const corpoLead = montarCorpo([evento], 'TEST1');
+  const r = await enviarEventos(deps, '123456789012', 'TOKEN_SECRETO_DE_TESTE_123', corpoLead);
   assert.deepEqual(r, { ok: true, simulado: false, recebidos: 1 });
   assert.equal(pedidos.length, 1);
   assert.equal(pedidos[0].method, 'POST');
   assert.equal(pedidos[0].url, 'http://graph.falso/v23.0/123456789012/events');
   assert.equal(pedidos[0].headers.get('authorization'), 'Bearer TOKEN_SECRETO_DE_TESTE_123');
-  assert.deepEqual(await pedidos[0].json(), corpo);
+  assert.equal(pedidos[0].headers.get('cookie'), null);
+  const enviado = await pedidos[0].json();
+  assert.deepEqual(enviado, corpoLead);
+  assert.deepEqual(Object.keys(enviado.data[0].user_data), ['em']);
 });
 
 test('erro da Meta vira só código; token inválido (190) é definitivo; 500 e 429 tentam de novo', async () => {

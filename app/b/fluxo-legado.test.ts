@@ -23,15 +23,6 @@ function props(empresa: string, busca: Record<string, string | string[]> = {}): 
   return { params: Promise.resolve({ empresa }), searchParams: Promise.resolve(busca) };
 }
 
-/** Nas rotas com pixel, a tela é filha do componente que possui a fila daquela página. */
-function telaPrincipal(elemento: ReactElement): ReactElement {
-  if (elemento.type !== "PixelMeta") return elemento;
-  const { children, pixelId } = elemento.props as { children: ReactElement; pixelId: string | null };
-  assert.equal(pixelId, null);
-  assert.equal(elemento.key, CODIGO);
-  return children;
-}
-
 function carregar(rota: string, status = "ATIVA") {
   const consultasNormais: string[] = [];
   const arquivo = rota ? `${RAIZ}/${rota}/page.tsx` : `${RAIZ}/page.tsx`;
@@ -55,6 +46,7 @@ function carregar(rota: string, status = "ATIVA") {
     "next/headers": { headers: async () => new Headers() },
     "components/pre-reserva/MeuPedido": "MeuPedido",
     "components/pre-reserva/origem-meu-pedido": { destinoMeuPedido: () => ({ tipo: "PASSAR" }) },
+    "lib/marketing/meta/lead-publico": { ativacaoMetaPublica: async () => undefined },
     "lib/db/postgres": { db: () => ({}) },
     "lib/comercial/empresa-publica-legada": {
       modoEmpresaPublicaLegada: (codigo: string) => modoEmpresaPublicaLegada(codigo, {
@@ -71,9 +63,6 @@ function carregar(rota: string, status = "ATIVA") {
     "lib/convites/logo-buffet": { marcaDoBuffet: async () => ({ logoDataUrl: "logo-outro-buffet" }) },
     "lib/perfil/nome-publico": { nomePublicoDaEmpresa: async () => "Outro Buffet" },
     "lib/perfil/contato-publico": { contatoPublicoDaEmpresa: () => null },
-    // Meta (147): o componente fornece o contexto da página quando há pixel.
-    "components/marketing/meta/PixelMeta": "PixelMeta",
-    "lib/marketing/meta/pixel-publico": { pixelPublicoDaEmpresa: async () => ({ pixelId: null }), empresaDaPaginaLegada: () => ID },
   }) as Pagina;
   return { pagina, consultasNormais };
 }
@@ -88,7 +77,7 @@ test("o legado abre as telas globais só com a base, herda os metadados e recusa
     } else if (rota === "saloes") {
       await assert.rejects(pagina.default(entrada), { message: "404" });
     } else {
-      const tela = telaPrincipal(await pagina.default(entrada));
+      const tela = await pagina.default(entrada);
       assert.equal(tela.type, rota === "disponibilidade" ? "DisponibilidadePublica" : "FechamentoWizard");
       assert.deepEqual(tela.props, { base: CODIGO });
     }
@@ -101,7 +90,7 @@ test("fechamento e orçamento do legado reconhecem o atalho do painel pelo prime
     const { pagina } = carregar(rota);
     await assert.rejects(pagina.default(props(CODIGO, { contexto: ["ADMIN", "PUBLICO"] })), { message: "redirect:/clientes?acao=fechamento" });
     await assert.rejects(pagina.default(props(CODIGO, { origem: "ATENDIMENTO_KIDMAIS" })), { message: "redirect:/clientes?acao=fechamento" });
-    const tela = telaPrincipal(await pagina.default(props(CODIGO, { contexto: ["PUBLICO", "ADMIN"], origem: ["SITE", "ATENDIMENTO_KIDMAIS"] })));
+    const tela = await pagina.default(props(CODIGO, { contexto: ["PUBLICO", "ADMIN"], origem: ["SITE", "ATENDIMENTO_KIDMAIS"] }));
     assert.equal(tela.type, "FechamentoWizard");
   }
 });

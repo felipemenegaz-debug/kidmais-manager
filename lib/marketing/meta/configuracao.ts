@@ -11,7 +11,7 @@ import { modoEnvio } from './graph.ts';
 
 /**
  * Configurações → Meta, por empresa (147). Só a Gestão lê e grava. O token entra uma vez, sai cifrado para o banco e
- * nunca volta: a leitura devolve só `tokenSalvoEm`. Trocar o pixel não apaga o token; apagar o token desliga a chave.
+ * nunca volta: a leitura devolve só `tokenSalvoEm`. Para trocar o pixel ou o token, é preciso desligar e salvar primeiro.
  * Ligar exige pixel e token; `ligado_em` marca desde quando a varredura do sinal e do contrato vale.
  *
  * Concorrência: a linha existente só muda com UPDATE condicionado à versão lida (0 linhas = 409); a primeira gravação é
@@ -33,11 +33,11 @@ export type ConfiguracaoMeta = {
 
 export async function tabelasMetaInstaladas(tx: DbExecutor) {
   const { rows } = await tx.query<{ ok: boolean }>(
-    "SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AND to_regclass('public.meta_capi_eventos') IS NOT NULL AND to_regclass('public.meta_capi_sinais') IS NOT NULL AS ok");
+    "SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AND to_regclass('public.meta_capi_eventos') IS NOT NULL AS ok");
   return rows[0]?.ok === true;
 }
 
-type Linha = { pixel_id: string | null; token_salvo_em: string | null; codigo_teste: string | null; ligado: boolean; ligado_em: string | null; versao: number };
+type Linha = { pixel_id: string | null; token_salvo_em: Date | null; codigo_teste: string | null; ligado: boolean; ligado_em: Date | null; versao: number };
 
 export async function lerConfiguracaoMeta(tx: DbExecutor, tenant: TenantComprovado, env: Record<string, string | undefined> = process.env): Promise<ConfiguracaoMeta> {
   exigirGestaoNoTenant(tenant, 'Somente a Gestão consulta a integração com a Meta.');
@@ -47,12 +47,12 @@ export async function lerConfiguracaoMeta(tx: DbExecutor, tenant: TenantComprova
   }
   await escopoDaEmpresaMeta(tx, tenant.empresaComprovada);
   const { rows } = await tx.query<Linha>(
-    `SELECT pixel_id, token_salvo_em::text, codigo_teste, ligado, ligado_em::text, versao
+    `SELECT pixel_id, token_salvo_em, codigo_teste, ligado, ligado_em, versao
        FROM meta_capi_configuracoes WHERE empresa_id=$1`, [tenant.empresaComprovada]);
   const l = rows[0];
   return {
-    instalada: true, pixelId: l?.pixel_id ?? null, tokenSalvoEm: l?.token_salvo_em ?? null, codigoTeste: l?.codigo_teste ?? null,
-    ligado: l?.ligado ?? false, ligadoEm: l?.ligado_em ?? null, versao: l?.versao ?? 0, ...base,
+    instalada: true, pixelId: l?.pixel_id ?? null, tokenSalvoEm: l?.token_salvo_em?.toISOString() ?? null, codigoTeste: l?.codigo_teste ?? null,
+    ligado: l?.ligado ?? false, ligadoEm: l?.ligado_em?.toISOString() ?? null, versao: l?.versao ?? 0, ...base,
   };
 }
 
@@ -79,6 +79,10 @@ export async function salvarConfiguracaoMeta(
   if (!antes.instalada) throw new PacoteAdminError('META_INDISPONIVEL', 'A integração com a Meta ainda não está disponível neste ambiente.', 503);
   exigirReautenticacaoPerfil(sessao);
   if (dados.versao !== antes.versao) throw new PacoteAdminError('META_VERSAO', 'Atualize a tela antes de salvar.', 409);
+
+  if (antes.ligado && (dados.pixelId !== antes.pixelId || dados.token !== undefined)) {
+    throw new PacoteAdminError('META_DESLIGUE_PARA_ALTERAR', 'Desligue a integração e salve antes de alterar o ID do conjunto de dados ou o token.', 409);
+  }
 
   let token: { cifrado: Buffer; iv: Buffer; tag: Buffer; versao: number } | null | undefined;
   if (typeof dados.token === 'string') {
@@ -120,9 +124,9 @@ export async function gravarConfiguracao(tx: DbExecutor, g: Gravacao) {
   if (g.versaoLida === 0) {
     return tx.query<{ versao: number }>(`
       INSERT INTO meta_capi_configuracoes (empresa_id, pixel_id, token_cifrado, token_iv, token_tag, token_chave_versao, token_salvo_em,
-        codigo_teste, ligado, ligado_em, atualizado_por)
+        codigo_teste, ligado, ligado_em, ativacao, atualizado_por)
       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $3::bytea IS NULL THEN NULL ELSE clock_timestamp() END,
-        $7, $8, CASE WHEN $8 THEN clock_timestamp() END, $9)
+        $7, $8, CASE WHEN $8 THEN clock_timestamp() END, CASE WHEN $8 THEN 1 ELSE 0 END, $9)
       ON CONFLICT (empresa_id) DO NOTHING
       RETURNING versao`,
     [g.empresa, g.pixelId, t?.cifrado ?? null, t?.iv ?? null, t?.tag ?? null, t?.versao ?? null, g.codigoTeste, g.ligado, g.usuarioId]);
@@ -140,6 +144,7 @@ export async function gravarConfiguracao(tx: DbExecutor, g: Gravacao) {
       ligado = $10,
       -- Religar marca um novo início: nada do período desligado é enviado depois.
       ligado_em = CASE WHEN NOT $10 THEN NULL WHEN ligado THEN ligado_em ELSE clock_timestamp() END,
+      ativacao = CASE WHEN $10 AND NOT ligado THEN ativacao + 1 ELSE ativacao END,
       atualizado_por = $11, atualizado_em = clock_timestamp(), versao = versao + 1
      WHERE empresa_id = $1 AND versao = $2
     RETURNING versao`,

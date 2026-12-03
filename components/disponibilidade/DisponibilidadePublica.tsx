@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
@@ -20,7 +20,6 @@ import type {
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { avisoDescontoAgenda, descontoDoDia } from "./desconto-tela";
 import styles from "./DisponibilidadePublica.module.css";
-import { useEventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
 
 const MESES = [
   "Janeiro",
@@ -92,15 +91,8 @@ class AgendaPublicaIndisponivel extends Error {
 }
 
 export default function DisponibilidadePublica({ empresa = null, base }: { empresa?: string | null; base?: string | null } = {}) {
-  const eventoMeta = useEventoMeta();
   const marca = useMarcaPublica();
   const router = useRouter();
-  // Meta (147): consulta de datas. Só sai com pixel na página e cookies aceitos.
-  const idVistaMeta = useRef<string | null>(null);
-  useEffect(() => {
-    idVistaMeta.current ??= idDeOcorrenciaMeta("view");
-    eventoMeta("ViewContent", { content_category: "disponibilidade" }, idVistaMeta.current);
-  }, [eventoMeta]);
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
   const [ano, setAno] = useState(agora.getFullYear());

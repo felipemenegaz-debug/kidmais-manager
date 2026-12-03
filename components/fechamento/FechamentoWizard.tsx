@@ -25,7 +25,6 @@ import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
-import { useEventoMeta, idDeOcorrenciaMeta } from "@/components/marketing/meta/PixelMeta";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
 import { focarPrimeiroErro, mapaErros, propsCampo, type ErroCampo } from "@/lib/ui/erros-formulario";
@@ -288,8 +287,7 @@ async function lerErroApi(resposta: Response, fallback: string) {
 }
 
 
-export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
-  const eventoMeta = useEventoMeta();
+export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta }: { empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number } = {}) {
   const marca = useMarcaPublica();
   // Endereço por empresa: regras entregues pela página (servidor). Endereço atual: regras da empresa configurada,
   // lidas em /api/fechamentos/pacotes; até chegarem (ou antes da 077), o legado — o mesmo que o servidor aplica.
@@ -306,12 +304,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   const envioEmCurso = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [concluido, setConcluido] = useState(false);
-  // Meta (147): início da pré-reserva. Só sai se a página tiver pixel e a pessoa tiver aceitado os cookies.
-  const idCheckoutMeta = useRef<string | null>(null);
-  useEffect(() => {
-    idCheckoutMeta.current ??= idDeOcorrenciaMeta("checkout");
-    eventoMeta("InitiateCheckout", {}, idCheckoutMeta.current);
-  }, [eventoMeta]);
+  const [consentimentoMeta, setConsentimentoMeta] = useState<number>();
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});
@@ -1557,6 +1550,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
           ...(!origemInterna && totalCalculado !== null ? { totalExibidoCentavos: Math.round(totalCalculado * 100) } : {}),
           totalCalculado,
           valorInformado,
+          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta ? { consentimentoMeta } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -1583,11 +1577,6 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
         throw new Error(
           falha?.erro || "Não foi possível enviar o fechamento para conferência.",
         );
-      }
-      // Meta (147): o mesmo event_id do servidor (lead-<pedido>), para a Meta juntar navegador e servidor.
-      const enviadoOk = await resposta.json().catch(() => null) as { fechamentoId?: unknown; metaEventId?: unknown } | null;
-      if (typeof enviadoOk?.fechamentoId === "string") {
-        eventoMeta("Lead", {}, typeof enviadoOk.metaEventId === "string" ? enviadoOk.metaEventId : `lead-${enviadoOk.fechamentoId}`);
       }
       setConcluido(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3406,6 +3395,14 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
                 </span>
               </div>
             </section>
+          )}
+
+          {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
+            <label>
+              <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
+                onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
+              {' '}Aceito que os dados deste pedido sejam enviados à Meta para medir anúncios.
+            </label>
           )}
 
           <ResumoErros id="fechamento-publico-erros" erros={errosCampo} titulo="Confira os campos marcados:" />

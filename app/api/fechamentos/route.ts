@@ -10,9 +10,8 @@ import {
 import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { registrarLeadPublico, sinaisDaRequisicao } from "@/lib/marketing/meta/lead-publico";
+import { registrarLeadPublico } from "@/lib/marketing/meta/lead-publico";
 import { configuracaoSite } from "@/lib/site/configuracao";
-import { eventIdDe } from "@/lib/marketing/meta/normalizacao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
 import { apiErrorResponse } from "@/lib/http/api-response";
@@ -36,6 +35,7 @@ export const dynamic = "force-dynamic";
 const fechamentoSchema = z.object({
   identidadeTipo: z.enum(["NOVO_CLIENTE", "CLIENTE_EXISTENTE"]),
   provaIdentidade: z.string().trim().min(32).max(512).nullable().optional(),
+  consentimentoMeta: z.number().int().positive().max(2147483647).optional(),
   solicitarAtualizacaoCadastro: z.boolean().default(false),
   aniversarianteIdExistente: z.string().uuid().nullable().optional(),
 
@@ -136,9 +136,9 @@ export async function POST(request: NextRequest) {
 
   // Pacote antes de qualquer operação, pelo endereço (sem banco): endereço atual (dona da agenda pública) = só os sete
   // ids V1, como antes (fora deles: 400 "Dados inválidos."); /b/<código> = id V1 ou código do pacote (POCKET, P_…).
-  let codigoEmpresa: string | null;
+  let enderecoDaEmpresa: boolean;
   try {
-    codigoEmpresa = codigoEmpresaDoPedido(request.nextUrl);
+    enderecoDaEmpresa = codigoEmpresaDoPedido(request.nextUrl) !== null;
   } catch (error) {
     // Mesmo formato da recusa do escopo abaixo (código de empresa inválido = 404 do escopo).
     if (isAvailabilityServiceError(error)) {
@@ -146,7 +146,6 @@ export async function POST(request: NextRequest) {
     }
     return apiErrorResponse(error);
   }
-  const enderecoDaEmpresa = codigoEmpresa !== null;
   const codigoPacote = codigoDoPacoteDaTela(dados.data.pacote, enderecoDaEmpresa);
   if (!codigoPacote) {
     return enderecoDaEmpresa
@@ -320,16 +319,11 @@ export async function POST(request: NextRequest) {
 
     const fechamento = resultado.fechamento;
     const resumo = resultado.resumoComercial;
-    // Meta (147): só com consentimento. O id do Lead é determinístico e sai já na resposta (o pixel repete o mesmo id);
-    // a gravação na fila roda depois da resposta, numa transação própria, sem atrasar nem derrubar o pedido.
-    const meta = requestMetadata(request);
-    const sinaisMeta = sinaisDaRequisicao({ cookie: request.headers.get("cookie"), ip: meta.ip, navegador: meta.userAgent });
-    const metaEventId = sinaisMeta.consentiu ? eventIdDe("Lead", fechamento.id) : null;
-    if (metaEventId) {
-        const origem = configuracaoSite().origem;
-      const empresaMeta = escopo.empresaId;
-      const pedidoMeta = fechamento.id;
-        after(() => registrarLeadPublico(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, origem));
+    const consentimentoMeta = dados.data.consentimentoMeta;
+    if (consentimentoMeta !== undefined) {
+      const empresaId = escopo.empresaId;
+      const origem = configuracaoSite().origem;
+      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, origem));
     }
 
     return NextResponse.json(
@@ -340,7 +334,6 @@ export async function POST(request: NextRequest) {
         status: fechamento.status,
         negociacaoNecessaria: resultado.negociacaoNecessaria,
         persistido: true,
-        ...(metaEventId ? { metaEventId } : {}),
         // Endereço por empresa: nada sobre o cadastro (CPF gravado ou não) sai na resposta pública.
         crm: escopo.porCodigo ? undefined : {
           clienteNovo: resultado.cliente.novo,

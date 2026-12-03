@@ -4,11 +4,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
+import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { cifrarTokenMeta } from './credencial.ts';
+import { registrarLeadPublico } from './lead-publico.ts';
 import {
   EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, MAX_TENTATIVAS, SQL_VARRER_CONTRATO, SQL_VARRER_SINAL, concluir, empresasComFila, esperaMinutos, painelMeta, processarCiclo,
-  registrarLeadDoPedido, sinaisParaGravar, urlOrigemCanonica, type SinaisDoPedido,
+  registrarLeadDoPedido, urlOrigemCanonica,
 } from './fila.ts';
 import type { DependenciasGraph } from './graph.ts';
 
@@ -33,62 +35,37 @@ function bancoFalso(responder: (sql: string, v: unknown[]) => { rows?: unknown[]
 }
 const ehEscopo = (c: Chamada) => c.sql.includes('set_config');
 
-const sinaisBase: SinaisDoPedido = { consentiu: true, fbcCookie: null, fbpCookie: 'fb.1.1764633600000.987',
-  clique: { empresaId: EMP, pixelId: PIXEL, fbclid: 'IwAR_abc123XYZ', ms: 1764633600000 },
-  ip: '200.1.2.3', navegador: 'Mozilla/5.0' };
-
-test('sinais: consentimento obrigatório, IP validado e navegador limitado', () => {
-  const gravar = (mudancas: Partial<SinaisDoPedido> = {}) => sinaisParaGravar({ ...sinaisBase, ...mudancas }, EMP, PIXEL);
-  assert.equal(gravar({ consentiu: false }), null);
-  assert.deepEqual(gravar(), { fbc: 'fb.1.1764633600000.IwAR_abc123XYZ', fbp: 'fb.1.1764633600000.987', ip: '200.1.2.3', navegador: 'Mozilla/5.0' });
-  for (const ip of ["1.2.3.4'; drop", '999.999.999.999', 'fe80::1%eth0']) assert.equal(gravar({ ip })!.ip, null);
-  assert.equal(gravar({ ip: '2001:db8::1' })!.ip, '2001:db8::1');
-  assert.equal(gravar({ navegador: 'x'.repeat(900) })!.navegador!.length, 512);
-});
-
 test('URL de origem: sem consulta nem fragmento; só http(s)', () => {
-  assert.equal(urlOrigemCanonica('https://iafest.com.br/b/kidmais/disponibilidade?fbclid=IwAR&email=a@b.c#x'), 'https://iafest.com.br/b/kidmais/disponibilidade');
+  assert.equal(urlOrigemCanonica('https://iafest.com.br/b/kidmais/disponibilidade?email=a@b.c#x'), 'https://iafest.com.br/b/kidmais/disponibilidade');
   assert.equal(urlOrigemCanonica('javascript:alert(1)'), null);
   assert.equal(urlOrigemCanonica('não é url'), null);
   assert.equal(urlOrigemCanonica(null), null);
 });
 
 test('Lead: sem consentimento não grava nada nem consulta o banco', async () => {
-  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true }] } : undefined);
-  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, { ...sinaisBase, consentiu: false }), null);
+  const b = bancoFalso(() => assert.fail('consulta sem aceite'));
+  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, undefined), null);
   assert.equal(b.chamadas.length, 0);
 });
 
-test('Lead: empresa desligada não grava nada', async () => {
-  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: false }] } : undefined);
-  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase), null);
-  assert.equal(b.chamadas.filter((c) => c.sql.includes('INSERT')).length, 0);
-});
-
-test('Lead: ligada declara o alcance da empresa e grava sinais e evento, deduplicado, com a URL limpa', async () => {
-  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true, pixel_id: PIXEL }] } : undefined);
-  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase,
-    'https://iafest.com.br/b/kidmais/disponibilidade?fbclid=x', { META_CAPI_EMBUTIDO: 'on' }), `lead-${PED}`);
+test('Lead: a inserção exige pedido e aceite da ativação vigente da empresa', async () => {
+  const b = bancoFalso((sql, v) => {
+    if (!sql.includes('INSERT')) return;
+    assert.match(sql, /JOIN meta_capi_configuracoes c ON c\.empresa_id=f\.empresa_id AND c\.ligado/);
+    assert.match(sql, /WHERE f\.empresa_id=\$1 AND f\.id=\$2 AND c\.ativacao=\$5 AND f\.criado_em >= c\.ligado_em/);
+    assert.match(sql, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
+    assert.deepEqual(v.slice(0, 4), [EMP, PED, `lead-${PED}`, 'https://iafest.com.br/b/kidmais/fechamento']);
+    return { rowCount: v[4] === 2 ? 1 : 0 };
+  });
+  const url = 'https://iafest.com.br/b/kidmais/fechamento?email=x#y';
+  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, 1, url), null);
+  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, 2, url), `lead-${PED}`);
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
-  const [sinais, evento] = b.chamadas.filter((c) => c.sql.includes('INSERT'));
-  assert.match(sinais.sql, /INSERT INTO meta_capi_sinais[\s\S]*FROM fechamentos f WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, fechamento_id\) DO NOTHING/);
-  assert.deepEqual(sinais.valores, [EMP, PED, PIXEL, 'fb.1.1764633600000.IwAR_abc123XYZ', 'fb.1.1764633600000.987', '200.1.2.3', 'Mozilla/5.0']);
-  assert.match(evento.sql, /INSERT INTO meta_capi_eventos[\s\S]*WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
-  assert.match(evento.sql, /url_origem, pixel_id\)\s+SELECT .*\$4, \$5 FROM fechamentos/);
-  assert.deepEqual(evento.valores, [EMP, PED, `lead-${PED}`, 'https://iafest.com.br/b/kidmais/disponibilidade', PIXEL]);
-});
-
-test('Lead: sem ciclo de retenção grava o evento sem armazenar sinais', async () => {
-  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true, pixel_id: PIXEL }] } : undefined);
-  assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase, 'https://iafest.com.br/fechamento', {}), `lead-${PED}`);
-  const gravacoes = b.chamadas.filter((c) => c.sql.includes('INSERT'));
-  assert.equal(gravacoes.length, 1);
-  assert.match(gravacoes[0].sql, /INSERT INTO meta_capi_eventos/);
 });
 
 test('varredura: sinal com garantia e contrato assinado depois de ligar; importado fora; dedup por event_id', () => {
-  assert.match(SQL_VARRER_SINAL, /ocorrido_em, pixel_id\)[\s\S]*r\.confirmado_em, c\.pixel_id/);
-  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, pixel_id\)[\s\S]*ct\.assinado_em, c\.pixel_id/);
+  assert.match(SQL_VARRER_SINAL, /ocorrido_em, ativacao\)[\s\S]*r\.confirmado_em, c\.ativacao/);
+  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, ativacao\)[\s\S]*ct\.assinado_em, c\.ativacao/);
   assert.match(SQL_VARRER_SINAL, /garantia_ate IS NOT NULL AND r\.confirmado_em >= c\.ligado_em/);
   assert.match(SQL_VARRER_SINAL, /'sinal-' \|\| r\.fechamento_id::text/);
   assert.match(SQL_VARRER_SINAL, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
@@ -104,38 +81,43 @@ test('espera cresce e para em 6 horas', () => {
 });
 
 type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean;
-  perderPosseNaRenovacao?: number; pixelAtual?: () => string; configAtual?: () => { ligado: boolean; versao: number } };
+  perderPosseNaRenovacao?: number; ativacaoAtual?: () => number; configAtual?: () => { ligado: boolean; versao: number };
+  leadDoFormulario?: boolean };
 const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
   let renovacoes = 0;
+  let leadGravado = false;
   const cif = opcoes.cifrado ?? cifrarTokenMeta(TOKEN, EMP, env);
   const reservados = [
     { id: '1', empresa_id: EMP, event_id: `purchase-${PED}`, evento: 'Purchase', fechamento_id: PED, valor_centavos: '850000', ocorrido_em: new Date('2026-12-02T12:00:00Z'), tentativas: opcoes.tentativas ?? 0, url_origem: null },
     { id: '2', empresa_id: EMP, event_id: `lead-${PED2}`, evento: 'Lead', fechamento_id: PED2, valor_centavos: null, ocorrido_em: new Date('2026-12-02T12:00:00Z'), tentativas: 0, url_origem: 'https://iafest.com.br/b/kidmais/disponibilidade' },
   ];
   return bancoFalso((sql, v) => {
+    if (sql.includes('to_regclass')) return { rows: [{ ok: true }] };
+    if (sql.includes('FROM public.empresas')) return { rows: [{ codigo: 'buffet-b' }] };
+    if (sql.includes("SELECT f.empresa_id, $3, 'Lead'")) {
+      assert.deepEqual(v, [EMP, PED2, 'lead-' + PED2, 'https://iafest.com.br/b/buffet-b/fechamento', 1]);
+      leadGravado = true;
+      return { rowCount: 1 };
+    }
     if (sql.includes('INSERT INTO meta_capi_eventos')) return { rowCount: 0 };
     if (sql.includes('GROUP BY e.empresa_id')) return { rows: [{ empresa_id: EMP }] };
     if (ehRenovacao(sql)) return { rowCount: ++renovacoes === opcoes.perderPosseNaRenovacao ? 0 : (v[2] as string[]).length };
     if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) {
-      assert.match(sql, /RETURNING[\s\S]*e\.pixel_id/);
-      return { rows: reservados.map((r) => ({ ...r, pixel_id: PIXEL })) };
+      assert.match(sql, /RETURNING[\s\S]*e\.ativacao/);
+      const lote = opcoes.leadDoFormulario ? (leadGravado ? [reservados[1]] : []) : reservados;
+      return { rows: lote.map((r) => ({ ...r, ativacao: 1 })) };
     }
     if (sql.includes('FOR SHARE')) return { rows: [opcoes.configAtual?.() ?? { ligado: true, versao: 1 }] };
     if (sql.includes("estado='DESCARTADO'") && sql.includes('ANY')) return { rowCount: (v[2] as string[]).length };
     if (sql.includes('FROM meta_capi_configuracoes WHERE empresa_id')) {
-      return { rows: [{ pixel_id: opcoes.pixelAtual?.() ?? PIXEL, token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
+      return { rows: [{ pixel_id: PIXEL, ativacao: opcoes.ativacaoAtual?.() ?? 1, token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
         codigo_teste: 'TEST77', ligado: opcoes.ligado ?? true, versao: 1 }] };
     }
     if (sql.includes('LEFT JOIN clientes')) {
       return v[1] === PED || opcoes.doisComContato
         ? { rows: [{ cliente_id: 'c1', email: 'Ana@Ex.com', telefone: '6133445566', whatsapp: '61998765432' }] }
         : { rows: [{ cliente_id: null, email: null, telefone: null, whatsapp: null }] };
-    }
-    if (sql.startsWith('SELECT fbc, fbp')) {
-      assert.match(sql, /WHERE empresa_id=\$1 AND fechamento_id=\$2 AND pixel_id=\$3/);
-      assert.equal(v[2], PIXEL);
-      return { rows: [] };
     }
     return undefined;
   });
@@ -186,6 +168,61 @@ test('Lead da fila leva a URL pública guardada como event_source_url', async ()
   await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
   const lead = g.enviados[0].corpo.data.find((e) => e.event_id === `lead-${PED2}`)!;
   assert.equal(lead.event_source_url, 'https://iafest.com.br/b/kidmais/disponibilidade');
+});
+
+test('pedido em B com cookies de A só gera Lead com aceite do pedido e envia apenas hashes', async () => {
+  const banco = cenario({ doisComContato: true, leadDoFormulario: true });
+  const tarefas: Array<() => Promise<unknown>> = [];
+  const rota = carregarModulo('app/api/fechamentos/route.ts', {
+    'next/server': { NextResponse: Response, after: (fn: () => Promise<unknown>) => tarefas.push(fn) },
+    'lib/db/postgres': { db: () => banco.tx, withTransaction: banco.transacao },
+    'lib/http/limite-publico': { limitarPublico: () => null },
+    'lib/http/api-response': { apiErrorResponse: (erro: unknown) => { throw erro; } },
+    'lib/comercial/cotacao-publica': {
+      codigoEmpresaDoPedido: () => 'buffet-b', escopoCotacaoPublica: () => ({ empresaId: EMP, porCodigo: true }),
+    },
+    'lib/disponibilidade/escopo': { escopoDaEmpresa: () => ({ estabelecimentoId: 'unidade-1' }) },
+    'lib/disponibilidade/services': { isAvailabilityServiceError: () => false,
+      revalidarHorarioSelecionado: () => ({ candidato: { inicio: '12:00', fim: '16:00' }, periodo: { configuracaoId: 'turno-1' } }) },
+    'lib/agenda/combinados-publicos': { combinadosPublicos: () => false },
+    'lib/comercial/repositories': { buscarPacoteVigenteDaEmpresaPorCodigo: () => ({ id: 'pacote-1' }) },
+    'lib/fechamentos/services': { criarFechamentoPublicoComIdentidade: () => ({
+      fechamento: { id: PED2, status: 'PENDENTE' },
+      resumoComercial: { pacote: { pacote: { codigo: 'POCKET' }, tabelaPreco: {} }, adicionais: { itens: [] } },
+    }) },
+    'lib/site/configuracao': { configuracaoSite: () => ({ origem: 'https://iafest.com.br' }) },
+    'lib/marketing/meta/lead-publico': { registrarLeadPublico },
+  }) as { POST: (r: Request & { nextUrl: URL }) => Promise<Response> };
+
+  const enviarPedido = (consentimentoMeta?: number) => {
+    const nextUrl = new URL('https://iafest.com.br/api/fechamentos?empresa=buffet-b&fbclid=clique-de-A');
+    const req = new Request(nextUrl, { method: 'POST',
+      headers: { cookie: 'iafest_consentimento=aceito; _fbp=fb.1.1764633600000.987; _fbc=fb.1.1764633600000.clique-de-A; iafest_fbclid=clique-de-A' },
+      body: JSON.stringify({ consentimentoMeta, identidadeTipo: 'NOVO_CLIENTE', dataFesta: '2026-11-14', horarioBase: 'almoco',
+        ajusteHorario: '0', horarioInicio: '12:00', horarioFim: '16:00', statusDisponibilidade: 'disponivel', convidadosPagantes: 40,
+        buffetDefinicao: 'depois', adicionaisSelecionados: [], pacote: 'pocket', formaPagamento: 'pix_avista', nomeCliente: 'Cliente Sintético',
+        cpf: '00000000191', email: 'cliente@buffet.test', cep: '70000000', logradouro: 'Rua Sintética', numero: '1', bairro: 'Centro',
+        cidade: 'Brasília', uf: 'DF', nomeAniversariante: 'Aniversariante', idadeAniversariante: 6 }),
+    });
+    return rota.POST(Object.assign(req, { nextUrl }));
+  };
+  const graph = graphFalso();
+  assert.equal((await enviarPedido()).status, 201);
+  assert.equal(tarefas.length, 0);
+  assert.equal(banco.chamadas.length, 0);
+  await processarCiclo({ transacao: banco.transacao, graph: graph.deps, env });
+  assert.equal(graph.enviados.length, 0);
+
+  const resposta = await enviarPedido(1);
+  assert.equal(resposta.status, 201);
+  assert.equal((await resposta.json()).metaEventId, undefined);
+  assert.equal(tarefas.length, 1);
+  assert.equal(await tarefas[0](), 'lead-' + PED2);
+  await processarCiclo({ transacao: banco.transacao, graph: graph.deps, env });
+  assert.equal(graph.enviados.length, 1);
+  const corpo = graph.enviados[0].corpo;
+  assert.deepEqual(corpo.data.map((e) => e.event_id), ['lead-' + PED2]);
+  assert.doesNotMatch(JSON.stringify(corpo), /fbp|fbc|fbclid|clique-de-A|client_ip_address|client_user_agent/);
 });
 
 test('posse: conclusão de uma reserva vencida (posse_id trocado) não altera a linha', async () => {
@@ -303,9 +340,9 @@ test('falha temporária volta para a fila com espera; esgotou as tentativas vira
   assert.deepEqual(falhas(e)[0].valores.slice(2, 4), ['PENDENTE', 'HTTP_400:META_2']);
 });
 
-test('troca de pixel após erro transitório descarta os eventos na nova reserva', async () => {
-  let pixelAtual = PIXEL;
-  const b = cenario({ doisComContato: true, pixelAtual: () => pixelAtual });
+test('reativação com o mesmo pixel descarta os eventos pendentes da ativação anterior sob nova posse', async () => {
+  let ativacaoAtual = 1;
+  const b = cenario({ doisComContato: true, ativacaoAtual: () => ativacaoAtual });
   const g = graphFalso(() => ({ status: 500, json: {} }));
   const primeira = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
   assert.equal(primeira.falhas, 2);
@@ -314,14 +351,14 @@ test('troca de pixel após erro transitório descarta os eventos na nova reserva
   const posseAnterior = posseDa(b);
   b.chamadas.length = 0;
 
-  pixelAtual = '999999';
+  ativacaoAtual = 2;
   const nova = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
   assert.equal(g.enviados.length, 1);
   assert.equal(nova.descartados, 2);
   assert.notEqual(posseDa(b), posseAnterior);
   const descartes = b.chamadas.filter((c) => c.sql.includes("estado='DESCARTADO'"));
   assert.ok(descartes.every((c) => /WHERE id=\$1 AND posse_id=\$2/.test(c.sql)));
-  assert.deepEqual(descartes.map((c) => c.valores), [['1', posseDa(b), 'PIXEL_ALTERADO'], ['2', posseDa(b), 'PIXEL_ALTERADO']]);
+  assert.deepEqual(descartes.map((c) => c.valores), [['1', posseDa(b), 'ATIVACAO_ENCERRADA'], ['2', posseDa(b), 'ATIVACAO_ENCERRADA']]);
 });
 
 test('empresa desligada depois de enfileirar: descarta sob a posse, não envia', async () => {
@@ -362,17 +399,18 @@ test('rotação: token de versão sem chave no ambiente espera sem gastar tentat
 
 test('painel: declara o alcance da empresa e filtra sempre pela empresa', async () => {
   const b = bancoFalso((sql) => {
-    if (sql.includes("estado='ENVIADO'")) return { rows: [{ evento: 'Purchase', enviado_em: '2026-12-02 12:00:00+00', simulado: true }] };
-    if (sql.includes("estado='ERRO'")) return { rows: [{ evento: 'Lead', ultimo_erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02 12:01:00+00' }] };
+    if (sql.includes("estado='ENVIADO'")) return { rows: [{ evento: 'Purchase', enviado_em: new Date('2026-12-02T12:00:00Z'), simulado: true }] };
+    if (sql.includes("estado='ERRO'")) return { rows: [{ evento: 'Lead', ultimo_erro: 'HTTP_400:META_190', tentativas: 1, quando: new Date('2026-12-02T09:01:00-03:00') }] };
     if (sql.includes('GROUP BY estado')) return { rows: [{ estado: 'PENDENTE', n: '3' }, { estado: 'ENVIADO', n: '5' }] };
     if (sql.includes("estado='PENDENTE'")) return { rows: [{ n: '4' }] };
     return undefined;
   });
   const p = await painelMeta(b.tx, EMP);
-  assert.deepEqual(p.ultimoEnviado, { evento: 'Purchase', enviadoEm: '2026-12-02 12:00:00+00', simulado: true });
+  assert.ok(b.chamadas.every(({ sql }) => !/(enviado_em|criado_em\))::text/.test(sql)));
+  assert.deepEqual(p.ultimoEnviado, { evento: 'Purchase', enviadoEm: '2026-12-02T12:00:00.000Z', simulado: true });
   assert.equal(p.pendentes, 4);
   assert.equal(p.contagem.PENDENTE, 3);
-  assert.deepEqual(p.comErro, [{ evento: 'Lead', erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02 12:01:00+00' }]);
+  assert.deepEqual(p.comErro, [{ evento: 'Lead', erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02T12:01:00.000Z' }]);
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
   assert.ok(b.chamadas.slice(1).every((c) => c.valores[0] === EMP && /empresa_id=\$1/.test(c.sql)));
 });

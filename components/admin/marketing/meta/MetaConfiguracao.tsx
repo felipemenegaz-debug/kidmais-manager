@@ -12,7 +12,8 @@ type Dados = ConfiguracaoMeta & { empresaId: string; painel: PainelMeta | null }
 
 const NOMES: Record<string, string> = { Lead: 'Pré-reserva enviada', SinalConfirmado: 'Sinal confirmado', Purchase: 'Contrato fechado' };
 const ERROS: Record<string, string> = {
-  DESLIGADO: 'A integração estava desligada.', SEM_IDENTIFICADOR: 'O cliente não tinha e-mail, telefone nem clique do anúncio.',
+  DESLIGADO: 'A integração estava desligada.', SEM_IDENTIFICADOR: 'O pedido não tinha um identificador de cliente válido.',
+  ATIVACAO_ENCERRADA: 'O evento pertencia a uma ativação anterior.',
   TOKEN_INTEGRIDADE: 'O token guardado não abriu. Cole o token de novo.', CHAVE_INDISPONIVEL: 'A guarda segura do token não está configurada.',
   PIXEL_INVALIDO: 'O ID do conjunto de dados está errado.', REDE: 'Sem conexão com a Meta. Vamos tentar de novo.', TEMPO: 'A Meta demorou demais. Vamos tentar de novo.',
 };
@@ -26,7 +27,7 @@ function textoDoErro(codigo: string) {
 
 function quando(iso: string | null) {
   if (!iso) return '';
-  const d = new Date(iso.replace(' ', 'T'));
+  const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
@@ -97,32 +98,32 @@ export function MetaConfiguracao() {
 
   const painel = dados?.painel ?? null;
   return <main className={styles.page} data-admin-workspace data-meta-configuracao>
-    <header className={styles.header}><h1>Meta: pixel e conversões</h1></header>
+    <header className={styles.header}><h1>Meta: conversões</h1></header>
     <div className={styles.content}>
       <section className={styles.card} aria-labelledby="meta-titulo">
         <h2 id="meta-titulo">Conexão com a Meta</h2>
-        <p className={styles.muted}>O pixel só carrega na página pública depois que a família clica em Aceitar no aviso de cookies.
-          O servidor envia à Meta a pré-reserva, o sinal confirmado e o contrato fechado, com e-mail e telefone em código (hash), nunca em claro.</p>
+        <p className={styles.muted}>A Conversions API pode enviar à Meta a pré-reserva com consentimento, o sinal confirmado e o contrato fechado. Os dados de contato são enviados com hash.</p>
         {erro && <p role="alert">{erro}</p>}
         {mensagem && <p role="status">{mensagem}</p>}
         {!dados && !erro && <p role="status">Carregando…</p>}
         {dados && !dados.instalada && <p role="alert">A integração com a Meta ainda não está disponível neste ambiente.</p>}
         {dados?.instalada && <>
-          {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API pelo servidor são simulados. Com a integração ligada, o pixel público envia eventos à Meta após o aceite dos cookies.</p>}
+          {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API são simulados.</p>}
           {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
           <form onSubmit={salvar}>
             <label>ID do conjunto de dados (pixel)
-              <input inputMode="numeric" value={pixelId} maxLength={20} disabled={salvando} placeholder="ex.: 123456789012345"
+              <input inputMode="numeric" value={pixelId} maxLength={20} disabled={salvando || dados.ligado} placeholder="ex.: 123456789012345"
                 onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ''))} />
             </label>
             <label>Token da Conversions API
-              <input type="password" autoComplete="off" value={token} disabled={salvando || apagarToken || !dados.guardaSegura}
+              <input type="password" autoComplete="off" value={token} disabled={salvando || dados.ligado || apagarToken || !dados.guardaSegura}
                 placeholder={dados.tokenSalvoEm ? `Token guardado em ${quando(dados.tokenSalvoEm)}. Cole outro para trocar.` : 'Cole o token gerado no Gerenciador de Eventos'}
                 onChange={(e) => setToken(e.target.value)} />
             </label>
-            {dados.tokenSalvoEm && <label><input type="checkbox" checked={apagarToken} disabled={salvando}
+            {dados.tokenSalvoEm && <label><input type="checkbox" checked={apagarToken} disabled={salvando || dados.ligado}
               onChange={(e) => { setApagarToken(e.target.checked); if (e.target.checked) setLigado(false); }} /> Apagar o token guardado</label>}
             <p className={styles.muted}>O token fica guardado cifrado e não aparece de novo nesta tela.</p>
+            {dados.ligado && <p className={styles.muted}>Desligue a integração e salve para editar o ID ou o token.</p>}
             <label>Código de teste (opcional)
               <input value={codigoTeste} maxLength={40} disabled={salvando} placeholder="ex.: TEST12345"
                 onChange={(e) => setCodigoTeste(e.target.value)} />
