@@ -27,20 +27,24 @@ import { atualizarClienteInterno } from '../../clientes/services';
 import { buscarClientePorId, buscarAniversariantePorId } from '../../clientes/repositories';
 import { atualizarAniversarianteInterno } from '../../clientes/services/aniversariante.service';
 import { diferencasContratuais } from './alteracoes';
-import { exigirVersaoEditavel, fonteDaRevisaoInicial, prepararEdicaoInicial, type RevisaoInicial } from './revisao-inicial';
+import { ORIENTACAO_SEM_ORIGEM, origemDaRetomada } from '../versao-referencia';
+import { destinoDoSnapshotDisponivel,hashDaBaseDoFechamento, exigirVersaoEditavel, fonteDaRevisaoInicial, prepararEdicaoInicial, type RevisaoInicial } from './revisao-inicial';
 import { travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { perdaSchema } from '../../oportunidades/modelo';
 import { encerrarGarantia } from '../../pre-reserva/destinacao.ts';
 import { gravarPerda } from '../../oportunidades/perda';
 import { MENSAGEM_CHAVE_JA_USADA, chaveDeAssinaturaJaUsada, repeticaoDaAssinatura } from '../assinatura-repeticao';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
+const perdaInformada=z.object({motivo:z.enum(['Preço','Data ocupada','Fechou com outro buffet','Desistiu da festa','Parou de responder','Outro']),observacao:z.string().trim().max(1000).optional()}).strict();
 export const acaoContratoSchema = z.discriminatedUnion('acao', [
     edicaoFestaSchema,
     z.object({acao:z.literal('recusar_comercial'),revisao:z.number().int().positive(),motivo:z.string().trim().min(3).max(500),chaveDecisao:uuid}).strict(),
     // S-E restante ("Desistir da troca", P1-3): esperado = o que o card leu; cancela só a troca observada (comparação atômica).
+    // F1a: esperadoEdicao = versão, revisão e estado da edição e ponteiro da preparação vistos pela tela (descarte da V2+ sem revisão operacional).
     z.object({ acao: z.literal('cancelar_revisao'), revisao: z.number().int().positive(), motivo: z.string().trim().min(3).max(500),
-        esperado: z.object({ revisaoId: uuid, revisaoOperacional: z.number().int().positive(), estado: z.enum(['EM_ELABORACAO', 'CONGELADA']), salaoDestinoId: uuid }).strict().optional() }).strict(),
-    z.object({ acao: z.literal('cancelar_contratacao'), motivo: z.string().trim().min(3).max(500), perda: z.object({motivo:z.enum(['Preço','Data ocupada','Fechou com outro buffet','Desistiu da festa','Parou de responder','Outro']),observacao:z.string().trim().max(1000).optional()}).strict().optional() }).strict(),
+        esperado: z.object({ revisaoId: uuid, revisaoOperacional: z.number().int().positive(), estado: z.enum(['EM_ELABORACAO', 'CONGELADA']), salaoDestinoId: uuid }).strict().optional(),
+        esperadoEdicao: z.object({ versaoId: uuid, revisao: z.number().int().positive(), estado: z.enum(['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE']), versaoEmPreparacaoId: uuid.nullable() }).strict().optional() }).strict(),
+    z.object({ acao: z.literal('cancelar_contratacao'), motivo: z.string().trim().min(3).max(500), perda: perdaInformada.optional() }).strict(),
     z.object({ acao: z.literal('revalidar_destino'), revisao: z.number().int().positive() }).strict(),
     z.object({ acao: z.literal('salvar'), revisao: z.number().int().positive(), observacoesDocumentais: z.string().trim().max(2000) }).strict(),
     z.object({ acao: z.literal('gerar_pdf'), revisao: z.number().int().positive() }).strict(),
@@ -49,6 +53,12 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('liberar'), revisao: z.number().int().positive() }).strict(),
     z.object({ acao: z.literal('nova_versao'), tipo: z.enum(['NOVA_VERSAO', 'RETIFICACAO', 'ADITIVO']), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid.optional() }).strict(),
     z.object({ acao: z.literal('substituir_preparacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid }).strict(),
+]);
+/** F1a: ações pelo contrato quando não há versão utilizável; esperado = o que a tela viu (última versão e estado "sem versão"). */
+const esperadoSemVersao = z.object({ ultimaVersaoId: uuid, semVersaoUtilizavel: z.literal(true) }).strict();
+export const acaoContratoPorContratoSchema = z.discriminatedUnion('acao', [
+    z.object({ acao: z.literal('retomar_contratacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid, esperado: esperadoSemVersao }).strict(),
+    z.object({ acao: z.literal('cancelar_contratacao'), motivo: z.string().trim().min(3).max(500), perda: perdaInformada.optional(), esperado: esperadoSemVersao }).strict(),
 ]);
 export type Edicao = {
     contrato_versao_id: string;
@@ -73,6 +83,19 @@ export function conflito(message: string): never { throw new ContratoServiceErro
  * com hash v1 nem o congelamento.
  */
 const MUDOU_DESDE_A_TELA = 'A revisão mudou desde que você abriu a tela. Confira o salão da festa de novo antes de desistir.';
+/** F1a: descarte da V2+ sem revisão operacional com a edição ou o ponteiro diferentes do que a tela viu. */
+const VERSAO_MUDOU_DESDE_A_TELA = 'Esta versão mudou desde que você abriu a tela. Atualize a tela antes de descartar.';
+/** F1a: a contratação sem versão utilizável ganhou versão ou preparação (ou mudou de estado) depois da leitura da tela. */
+const CONTRATACAO_MUDOU = 'A contratação mudou desde que você abriu a tela. Atualize a tela antes de continuar.';
+/** F1a (decisão de Felipe, 02/12): retomada recusada quando o fechamento mudou depois do descarte da proposta. */
+export const BASE_DO_FECHAMENTO_MUDOU = 'O fechamento mudou depois que a versão foi descartada. Não dá para retomar com os dados antigos. Cancele esta contratação e faça um novo fechamento para este cliente.';
+/** F1a (P2-b do Astra r1): contrato antigo sem registro do fluxo de assinatura; a retomada e o cancelamento pelo contrato não o criam. */
+export const CONTRATACAO_SEM_FLUXO = 'Este contrato antigo não tem o registro do fluxo de assinatura. Retomar ou cancelar por aqui não é possível; peça ajuda ao suporte para conferir.';
+/** P3 do Astra r1: os 409 de estado visto pela tela saem com código próprio (a tela pode atualizar sem ler a mensagem). */
+const mudouDesdeATela = (message: string): never => { throw new ContratoServiceError('MUDOU_DESDE_A_TELA', message, 409); };
+/** P3 do Astra r2: a contratação foi cancelada (em outra tela) depois da leitura desta. */
+export const CONTRATACAO_CANCELADA = 'Esta contratação foi cancelada em outra tela. A tela foi atualizada: o histórico fica disponível só para consulta.';
+const contratacaoMudou = (): never => { throw new ContratoServiceError('CONTRATACAO_MUDOU', CONTRATACAO_MUDOU, 409); };
 
 /**
  * Contrato da versão no tenant comprovado, antes de qualquer lock de domínio: prova o tenant da
@@ -80,10 +103,11 @@ const MUDOU_DESDE_A_TELA = 'A revisão mudou desde que você abriu a tela. Confi
  * a empresa gravada do fechamento. A empresa nunca é lida do alvo nem do payload. Outra empresa,
  * legado sem empresa ou inexistente respondem igual — e nada do alvo fica travado.
  */
-export async function contratoDoTenant(tx: DbExecutor, s: SessaoAdmin, versaoId: string, empresaSolicitada?: string | null) {
+export async function contratoDoTenant(tx: DbExecutor, s: SessaoAdmin, versaoId: string | { contratoId: string }, empresaSolicitada?: string | null) {
     const tenant = await provarTenant(tx, s, empresaSolicitada);
-    const versao = await buscarVersaoPorId(versaoId, tx);
-    const contrato = versao ? (await tx.query<{ id: string; fechamento_id: string; status: string }>('SELECT id,fechamento_id,status FROM contratos WHERE id=$1', [versao.contratoId])).rows[0] : undefined;
+    // F1a: ações pelo contrato (sem versão utilizável) localizam o contrato direto, com a mesma comparação de empresa.
+    const contratoId = typeof versaoId === 'string' ? (await buscarVersaoPorId(versaoId, tx))?.contratoId : versaoId.contratoId;
+    const contrato = contratoId ? (await tx.query<{ id: string; fechamento_id: string; status: string }>('SELECT id,fechamento_id,status FROM contratos WHERE id=$1', [contratoId])).rows[0] : undefined;
     const empresaFechamento = contrato ? await empresaDoFechamentoSemTrava(contrato.fechamento_id, tx) : undefined;
     if (!contrato || !empresaFechamento || empresaFechamento !== tenant.empresaComprovada) conflito('Versão não encontrada.');
     // 056: o tenant comprovado (membership e papel NESTA empresa) acompanha a autorização das ações.
@@ -111,6 +135,54 @@ export async function iniciarEdicao(tx: DbExecutor, v: ContratoVersaoRecord, usu
 async function evento(tx: DbExecutor, v: ContratoVersaoRecord, s: SessaoAdmin, acao: string, detail: Record<string, unknown> = {}) {
     await registrarAuditoria({ atorTipo: 'USUARIO', usuarioId: s.usuario_id, acao, entidadeTipo: 'CONTRATO_VERSAO', entidadeId: v.id, clienteId: v.snapshot.contratante.clienteId, origem: 'CONTRATO_ADMIN', dadosDepois: detail }, tx);
     await registrarEventoHistorico({ clienteId: v.snapshot.contratante.clienteId, tipoEvento: acao, origem: 'CONTRATO_ADMIN', entidadeTipo: 'CONTRATO_VERSAO', entidadeId: v.id, usuarioId: s.usuario_id, metadata: detail }, tx);
+}
+type ContextoAcao = { requestId: string; ip: string | null; userAgent: string | null };
+type Fluxo = { versao_vigente_id: string | null; versao_em_preparacao_id: string | null };
+/**
+ * F1a: ordem comum de travas das ações por versão e por contrato, depois da sessão e do tenant (contratoDoTenant):
+ * configuração da agenda → fechamento (no tenant) → contrato (mesmo fechamento) → fluxo.
+ */
+async function travarContratacao(tx: DbExecutor, c: { id: string; fechamento_id: string }, empresaAutorizada: string) {
+    // Liberar agenda com mais de um salão (rev. 3): empresa → configuração da agenda → resto como hoje.
+    await travarConfiguracaoAgenda(tx, empresaAutorizada, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
+    // Primeiro lock já no escopo do tenant: revalida a empresa do fechamento atomicamente.
+    const fechamentoTravado = (await tx.query('SELECT id FROM fechamentos WHERE id=$1 AND empresa_id=$2::uuid FOR UPDATE', [c.fechamento_id, empresaAutorizada])).rows[0];
+    if (!fechamentoTravado) conflito('Versão não encontrada.');
+    const travado = (await tx.query<{ fechamento_id: string }>('SELECT id,fechamento_id FROM contratos WHERE id=$1 FOR UPDATE', [c.id])).rows[0];
+    if (travado && travado.fechamento_id !== c.fechamento_id) conflito('Versão não encontrada.');
+    return (await tx.query<Fluxo>('SELECT * FROM contrato_fluxos WHERE contrato_id=$1 FOR UPDATE', [c.id])).rows[0] as Fluxo | undefined;
+}
+/** Cancelamento da contratação antes da formalização; o mesmo corpo pela versão e pelo contrato (sem versão utilizável). */
+async function cancelarContratacaoInicial(tx: DbExecutor, a: { c: { id: string; fechamento_id: string }; f: Fluxo | undefined; v: ContratoVersaoRecord; s: SessaoAdmin;
+    tenant: { membershipId: string; empresaComprovada: string }; empresaAutorizada: string; statusAtual: string; rc: ContextoAcao & { usuarioId: string };
+    context: ContextoAcao; motivo: string; perda: unknown }) {
+    const { c, f, v, s, tenant, empresaAutorizada, statusAtual, rc, context } = a;
+    // P2 do Astra r3: legado sem contrato_fluxos e sem versão utilizável é recusado pelas duas entradas (versão e contrato);
+    // legado sem fluxo com versão ATIVA ou ASSINADA segue cancelável pela versão, como antes.
+    if(!f&&!(await tx.query("SELECT 1 FROM contrato_versoes WHERE contrato_id=$1 AND status IN ('ATIVA','ASSINADA') LIMIT 1",[c.id])).rows.length)
+        throw new ContratoServiceError('CONTRATACAO_SEM_FLUXO',CONTRATACAO_SEM_FLUXO,409);
+    // P2-d do Astra r1: o cliente da perda e do evento vem do snapshot; pelo contrato também só com o hash preservado.
+    if (hashSnapshotContrato(v.snapshot) !== v.snapshotHash)
+        conflito('O snapshot da versão não corresponde ao hash preservado.');
+    if(statusAtual!=='AGUARDANDO_ASSINATURA'||f?.versao_vigente_id)
+        conflito('Esta contratação já foi assinada pelas duas partes. Use o fluxo de cancelamento da Festa.');
+    // Motivo da perda (Funil) só depois da recusa do contrato assinado: quem está no fluxo errado recebe a orientação certa.
+    const perda=perdaSchema.parse(a.perda);
+    if(!(await tx.query("SELECT 1 FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND capacidade='FESTA_CORRIGIR' AND revogado_em IS NULL",[tenant.membershipId,tenant.empresaComprovada])).rows.length)
+        throw authError('Somente a Gestão pode cancelar a contratação.',403);
+    if((await tx.query("SELECT 1 FROM contrato_assinaturas WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id=$1) AND parte='CLIENTE' LIMIT 1",[c.id])).rows.length)
+        conflito('Já existe assinatura do cliente. Confira a contratação antes de cancelar.');
+    if((await tx.query('SELECT 1 FROM festas WHERE contrato_id=$1 LIMIT 1',[c.id])).rows.length ||
+        (await tx.query('SELECT 1 FROM pagamentos p JOIN contrato_versoes cv ON cv.id=p.contrato_versao_id WHERE cv.contrato_id=$1 LIMIT 1',[c.id])).rows.length)
+        conflito('Há Festa ou plano financeiro associado. Use o fluxo de cancelamento da Festa.');
+    const aberta=f?.versao_em_preparacao_id ? await buscarRevisaoDaVersao(f.versao_em_preparacao_id,tx,true):null;
+    if(aberta && ['EM_ELABORACAO','CONGELADA'].includes(aberta.estado))await cancelarPreparacao(tx,aberta,rc,a.motivo);
+    await tx.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1",[c.id]);
+    await tx.query("UPDATE fechamentos SET status='CANCELADO' WHERE id=$1",[c.fechamento_id]);
+    await encerrarGarantia(tx, empresaAutorizada, c.fechamento_id, 'RECUSA');
+    await gravarPerda(tx,empresaAutorizada,s.usuario_id,{tipo:'FECHAMENTO',id:c.fechamento_id},v.snapshot.contratante.clienteId,perda);
+    await evento(tx,v,s,'CONTRATO_CANCELADO_ANTES_DA_FORMALIZACAO',{contratoId:c.id,motivo:a.motivo,...context});
+    return {cancelada:true};
 }
 export async function fontesEdicao(fechamentoId:string,tx:DbExecutor=db()) {
     const fechamento=await buscarFechamentoPorId(fechamentoId,tx);
@@ -188,45 +260,17 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         // do fechamento, independente do payload; tentativa A→B é recusada sem travar nada de B.
         const s = await consultarSessao(token, tx, true);
         const { contrato: c, empresaAutorizada, tenant } = await contratoDoTenant(tx, s, versaoId, empresaSolicitada);
-        // Liberar agenda com mais de um salão (rev. 3): empresa → configuração da agenda → resto como hoje.
-        await travarConfiguracaoAgenda(tx, empresaAutorizada, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
-        // Primeiro lock já no escopo do tenant: revalida a empresa do fechamento atomicamente.
-        const fechamentoTravado = (await tx.query('SELECT id FROM fechamentos WHERE id=$1 AND empresa_id=$2::uuid FOR UPDATE', [c.fechamento_id, empresaAutorizada])).rows[0];
-        if (!fechamentoTravado) conflito('Versão não encontrada.');
-        const travado = (await tx.query<{ fechamento_id: string }>('SELECT id,fechamento_id FROM contratos WHERE id=$1 FOR UPDATE', [c.id])).rows[0];
-        if (travado && travado.fechamento_id !== c.fechamento_id) conflito('Versão não encontrada.');
-        const f = (await tx.query<{
-            versao_vigente_id: string | null;
-            versao_em_preparacao_id: string | null;
-        }>('SELECT * FROM contrato_fluxos WHERE contrato_id=$1 FOR UPDATE', [c.id])).rows[0];
+        const f = (await travarContratacao(tx, c, empresaAutorizada))!;
         const v = (await buscarVersaoPorId(versaoId, tx, { forUpdate: true }))!;
         if (!v || v.contratoId !== c.id) conflito('Versão não encontrada.');
         const statusAtual=(await tx.query<{status:string}>('SELECT status FROM contratos WHERE id=$1',[c.id])).rows[0].status;
-        if(statusAtual==='CANCELADO')conflito('Contratação cancelada: histórico disponível somente para consulta.');
+        // Mesma família (P3 do Astra r2), pela versão: cancelada em outra tela → a tela recarrega em vez de erro genérico.
+        if(statusAtual==='CANCELADO')throw new ContratoServiceError('CONTRATACAO_MUDOU',CONTRATACAO_CANCELADA,409);
         const rc = {...context,usuarioId:s.usuario_id};
         if (hashSnapshotContrato(v.snapshot) !== v.snapshotHash)
             conflito('O snapshot da versão não corresponde ao hash preservado.');
-        if(input.acao==='cancelar_contratacao') {
-            if(statusAtual!=='AGUARDANDO_ASSINATURA'||f?.versao_vigente_id)
-                conflito('Esta contratação já foi assinada pelas duas partes. Use o fluxo de cancelamento da Festa.');
-            // Motivo da perda (Funil) só depois da recusa do contrato assinado: quem está no fluxo errado recebe a orientação certa.
-            const perda=perdaSchema.parse(input.perda);
-            if(!(await tx.query("SELECT 1 FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND capacidade='FESTA_CORRIGIR' AND revogado_em IS NULL",[tenant.membershipId,tenant.empresaComprovada])).rows.length)
-                throw authError('Somente a Gestão pode cancelar a contratação.',403);
-            if((await tx.query("SELECT 1 FROM contrato_assinaturas WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id=$1) AND parte='CLIENTE' LIMIT 1",[c.id])).rows.length)
-                conflito('Já existe assinatura do cliente. Confira a contratação antes de cancelar.');
-            if((await tx.query('SELECT 1 FROM festas WHERE contrato_id=$1 LIMIT 1',[c.id])).rows.length ||
-                (await tx.query('SELECT 1 FROM pagamentos p JOIN contrato_versoes cv ON cv.id=p.contrato_versao_id WHERE cv.contrato_id=$1 LIMIT 1',[c.id])).rows.length)
-                conflito('Há Festa ou plano financeiro associado. Use o fluxo de cancelamento da Festa.');
-            const aberta=f?.versao_em_preparacao_id ? await buscarRevisaoDaVersao(f.versao_em_preparacao_id,tx,true):null;
-            if(aberta && ['EM_ELABORACAO','CONGELADA'].includes(aberta.estado))await cancelarPreparacao(tx,aberta,rc,input.motivo);
-            await tx.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1",[c.id]);
-            await tx.query("UPDATE fechamentos SET status='CANCELADO' WHERE id=$1",[c.fechamento_id]);
-            await encerrarGarantia(tx, empresaAutorizada, c.fechamento_id, 'RECUSA');
-            await gravarPerda(tx,empresaAutorizada,s.usuario_id,{tipo:'FECHAMENTO',id:c.fechamento_id},v.snapshot.contratante.clienteId,perda);
-            await evento(tx,v,s,'CONTRATO_CANCELADO_ANTES_DA_FORMALIZACAO',{contratoId:c.id,motivo:input.motivo,...context});
-            return {cancelada:true};
-        }
+        if(input.acao==='cancelar_contratacao')
+            return cancelarContratacaoInicial(tx,{c,f,v,s,tenant,empresaAutorizada,statusAtual,rc,context,motivo:input.motivo,perda:input.perda});
         if(input.acao==='substituir_preparacao') {
             const anterior=(await tx.query<{usuario_id:string;dados_depois:{origem:string;motivo:string;versaoId:string}}>(
                 "SELECT usuario_id,dados_depois FROM auditoria WHERE acao='CONTRATO_PREPARACAO_SUBSTITUIDA' AND entidade_id=$1 AND dados_depois->>'chaveCriacao'=$2",[v.id,input.chaveCriacao])).rows[0];
@@ -308,11 +352,16 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         }
         // S-E restante (P1-3): com esperado, a revisão travada precisa ser a mesma que o card leu (identidade revisão/versão),
         // inclusive na repetição de uma desistência já feita (mesmo motivo e autor => reutilizado; outro => recusa).
-        if(input.acao==='cancelar_revisao' && input.esperado && (!preparacao || preparacao.id!==input.esperado.revisaoId)) conflito(MUDOU_DESDE_A_TELA);
+        if(input.acao==='cancelar_revisao' && input.esperado && (!preparacao || preparacao.id!==input.esperado.revisaoId)) mudouDesdeATela(MUDOU_DESDE_A_TELA);
         if(input.acao==='cancelar_revisao' && preparacao?.estado==='CANCELADA')return cancelarPreparacao(tx,preparacao,rc,input.motivo);
+        // F1a: descarte da V2+ antes da primeira formalização compara, já travado, a edição e o ponteiro que a tela viu.
+        // P2-c do Astra r1: sem revisão operacional, o estado visto é obrigatório (liberar muda o estado sem mudar a revisão).
+        if(input.acao==='cancelar_revisao' && !preparacao && !input.esperadoEdicao) mudouDesdeATela(VERSAO_MUDOU_DESDE_A_TELA);
+        if(input.acao==='cancelar_revisao' && input.esperadoEdicao){const x=input.esperadoEdicao;
+            if(x.versaoId!==v.id||!e||e.revisao!==x.revisao||e.estado!==x.estado||(f?.versao_em_preparacao_id??null)!==x.versaoEmPreparacaoId)mudouDesdeATela(VERSAO_MUDOU_DESDE_A_TELA);}
         if (!e || e.revisao !== input.revisao)
             conflito('Revisão mudou ou versão legada sem edição. Atualize a tela.');
-        if(input.acao==='cancelar_revisao' && input.esperado && !await trocaConfere(tx, preparacao!, input.esperado)) conflito(MUDOU_DESDE_A_TELA);
+        if(input.acao==='cancelar_revisao' && input.esperado && !await trocaConfere(tx, preparacao!, input.esperado)) mudouDesdeATela(MUDOU_DESDE_A_TELA);
         if(input.acao==='cancelar_revisao'){if(!preparacao){if(!e.origem_versao_id||!['EM_ELABORACAO','ASSINADA_KIDMAIS','AGUARDANDO_CLIENTE'].includes(e.estado)||f?.versao_em_preparacao_id!==v.id)conflito('Sem proposta legada aberta para cancelar.');await tx.query("UPDATE contrato_edicoes SET estado='CANCELADA',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1",[v.id,s.usuario_id]);await tx.query("UPDATE contrato_versoes SET status='CANCELADA' WHERE id=$1",[v.id]);await tx.query('UPDATE contrato_fluxos SET versao_em_preparacao_id=NULL WHERE contrato_id=$1',[c.id]);await evento(tx,v,s,'CONTRATO_PROPOSTA_LEGADA_CANCELADA',{motivo:input.motivo,...context});return {cancelada:true};}return cancelarPreparacao(tx,preparacao,rc,input.motivo);}
         if(input.acao==='recusar_comercial'){if(!preparacao)conflito('Sem preparação operacional.');return recusarComercialPreparacao(tx,preparacao,rc,input.chaveDecisao,input.motivo);}
         if(input.acao==='revalidar_destino'){if(!preparacao||!['EM_ELABORACAO','CONGELADA'].includes(preparacao.estado))conflito('Sem preparação aberta.');const relida=(await revalidarAgendaRevisao(tx,preparacao,rc)).revisao;
@@ -341,7 +390,10 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             const atual=(await carregarSnapshot(festaAtual,tx,undefined,{salao:await salaoDaEmissao(tx,festaAtual,v.snapshot)})).snapshot;
             const gravado={...v.snapshot} as typeof v.snapshot & {documental?:unknown};
             delete gravado.documental;
-            if(hashSnapshotContrato(atual)!==hashSnapshotContrato(gravado)) conflito('Dados de origem mudaram. Salve a revisão para atualizar o documento antes de gerar, revisar ou assinar.');
+            // Mesma família do P1 (Astra r1): na V2+ (com origem) "Salvar" mantém o snapshot; só "Editar festa" relê o fechamento.
+            if(hashSnapshotContrato(atual)!==hashSnapshotContrato(gravado)) conflito(e.origem_versao_id
+                ? 'Dados de origem mudaram. Abra "Editar festa", confira os dados e salve antes de gerar, revisar ou assinar.'
+                : 'Dados de origem mudaram. Salve a revisão para atualizar o documento antes de gerar, revisar ou assinar.');
         }
         if(input.acao==='editar_festa') {
             // empresaAutorizada já foi provada no início, para toda ação e qualquer payload.
@@ -442,6 +494,75 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
    aprovado_comercial_por_usuario_id=$3,aprovado_comercial_em=clock_timestamp(),atualizado_por_usuario_id=$3 WHERE contrato_versao_id=$1`, [v.id, d.id, s.usuario_id]);
         await evento(tx, v, s, 'CONTRATO_DOCUMENTO_REVISADO', { documentoId: d.id });
         return { revisado: true };
+    });
+}
+/**
+ * F1a: ações pelo contrato quando todas as versões foram descartadas antes da primeira formalização (sem versão utilizável).
+ * Mesma sessão, tenant e ordem de travas de operarContrato; o estado visto pela tela é comparado sob trava (409 se mudou).
+ * retomar_contratacao: nova versão max+1 com o snapshot da maior CANCELADA (sem recalcular preço), edição NOVA_VERSAO com
+ * origem e motivo, ponteiro da preparação e contratos.versao_atual; sem revisão operacional; fechamento, revisão comercial e
+ * garantia da pré-reserva intactos. A disponibilidade do destino é só informativa (destinoDisponivel).
+ */
+export async function operarContratoPorContrato(contratoId: string, input: z.infer<typeof acaoContratoPorContratoSchema>, token: string, context: ContextoAcao, empresaSolicitada?: string | null) {
+    input=acaoContratoPorContratoSchema.parse(input);
+    return withTransaction(async (tx) => {
+        const s = await consultarSessao(token, tx, true);
+        const { contrato: c, empresaAutorizada, tenant } = await contratoDoTenant(tx, s, { contratoId }, empresaSolicitada);
+        // P2-a do Astra r1: a chave da retomada vale dentro da empresa comprovada; pedidos com a mesma (empresa, chave) se
+        // serializam ANTES da leitura da chave. É a primeira trava de domínio (vem antes da configuração da agenda).
+        if(input.acao==='retomar_contratacao')
+            await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:contrato-retomada:' || $1::text || ':' || $2::text, 0))",[empresaAutorizada,input.chaveCriacao]);
+        const f = await travarContratacao(tx, c, empresaAutorizada);
+        const versoes = (await tx.query<{ id: string; numero_versao: number; status: string }>('SELECT id,numero_versao,status FROM contrato_versoes WHERE contrato_id=$1 ORDER BY numero_versao DESC FOR UPDATE', [c.id])).rows;
+        const statusAtual=(await tx.query<{status:string}>('SELECT status FROM contratos WHERE id=$1',[c.id])).rows[0].status;
+        const rc = {...context,usuarioId:s.usuario_id};
+        // A chave vem antes da recusa por estado: a repetição do mesmo pedido devolve a mesma versão.
+        if(input.acao==='retomar_contratacao') {
+            // Só eventos de contratos desta empresa (contrato do evento → fechamento → empresa); outra empresa não reaproveita nem recusa.
+            const anteriores=(await tx.query<{usuario_id:string;dados_depois:{contratoId:string;ultimaVersaoId:string;motivo:string;versaoId:string;destinoDisponivel:boolean}}>(
+                `SELECT a.usuario_id,a.dados_depois FROM auditoria a
+                   JOIN contratos ct ON ct.id::text=a.dados_depois->>'contratoId'
+                   JOIN fechamentos fe ON fe.id=ct.fechamento_id AND fe.empresa_id=$2::uuid
+                  WHERE a.acao='CONTRATO_CONTRATACAO_RETOMADA' AND a.dados_depois->>'chaveCriacao'=$1`,[input.chaveCriacao,empresaAutorizada])).rows;
+            if(anteriores.length>1)conflito('Chave usada por outro pedido.');
+            const anterior=anteriores[0];
+            if(anterior){const d=anterior.dados_depois;if(d.contratoId!==c.id||d.ultimaVersaoId!==input.esperado.ultimaVersaoId||anterior.usuario_id!==s.usuario_id||d.motivo!==input.motivo)conflito('Chave usada por outro pedido.');
+                return {versaoId:d.versaoId,reutilizado:true,destinoDisponivel:d.destinoDisponivel};}
+        }
+        // P3 do Astra r2: cancelada em outra tela depois da leitura desta — código de estado visto (a tela recarrega e
+        // mostra o contrato cancelado, sem ações), com mensagem própria do cancelamento.
+        if(statusAtual==='CANCELADO')throw new ContratoServiceError('CONTRATACAO_MUDOU',CONTRATACAO_CANCELADA,409);
+        // P2-b do Astra r1 (opção conservadora): contrato antigo sem contrato_fluxos não ganha fluxo por aqui.
+        if(!f)throw new ContratoServiceError('CONTRATACAO_SEM_FLUXO',CONTRATACAO_SEM_FLUXO,409);
+        if(statusAtual!=='AGUARDANDO_ASSINATURA'||f.versao_vigente_id||f.versao_em_preparacao_id||versoes[0]?.id!==input.esperado.ultimaVersaoId
+            ||versoes.some(x=>x.status==='ATIVA'||x.status==='ASSINADA'))
+            contratacaoMudou();
+        if(input.acao==='cancelar_contratacao') {
+            const v=(await buscarVersaoPorId(versoes[0].id,tx))!;
+            return cancelarContratacaoInicial(tx,{c,f,v,s,tenant,empresaAutorizada,statusAtual,rc,context,motivo:input.motivo,perda:input.perda});
+        }
+        // P2 do Astra r2: a mesma escolha que a tela, a lista e a fila usam para oferecer a retomada (origemDaRetomada).
+        const origemId=origemDaRetomada(versoes)?.id;
+        if(!origemId)conflito(ORIENTACAO_SEM_ORIGEM);
+        const origem=(await buscarVersaoPorId(origemId,tx))!;
+        if(hashSnapshotContrato(origem.snapshot)!==origem.snapshotHash)conflito('O snapshot da versão não corresponde ao hash preservado.');
+        const descartada=await edicaoDaVersao(origem.id,tx);
+        const proposta=descartada?.dados_fonte?.revisaoInicial;
+        // Decisão de Felipe (02/12): base da proposta comparada já com o fechamento travado (travarContratacao). Mudou depois
+        // do descarte (fechamento ou adicionais) = retomada recusada, nada escrito; a saída é cancelar e gerar de novo.
+        if(proposta && await hashDaBaseDoFechamento(tx,c.fechamento_id)!==proposta.baseHash)
+            throw new ContratoServiceError('BASE_DO_FECHAMENTO_MUDOU',BASE_DO_FECHAMENTO_MUDOU,409);
+        // P2-e do Astra r1: aviso informativo (sem trava, sem escrita) sobre o destino documentado no snapshot.
+        const base=proposta?.fechamento ?? await buscarFechamentoPorId(c.fechamento_id,tx);
+        const destinoDisponivel=base ? await destinoDoSnapshotDisponivel(tx,base,origem.snapshot,proposta ? Boolean(proposta.horarioPersonalizado) : 'FORA_DA_GRADE') : false;
+        const snapshot=structuredClone(origem.snapshot);
+        const next=await criarContratoVersao({contratoId:c.id,numeroVersao:versoes[0].numero_versao+1,snapshot,snapshotHash:hashSnapshotContrato(snapshot),motivoNovaVersao:input.motivo,geradoPorUsuarioId:s.usuario_id},tx);
+        await iniciarEdicao(tx,next,s.usuario_id,origem.id,'NOVA_VERSAO');
+        await tx.query('UPDATE contrato_edicoes SET dados_fonte=$2 WHERE contrato_versao_id=$1',
+            [next.id,{schemaVersao:1,observacoesDocumentais:descartada?.dados_fonte?.observacoesDocumentais ?? '',...(proposta ? {revisaoInicial:proposta} : {})}]);
+        await tx.query('UPDATE contratos SET versao_atual=$2 WHERE id=$1',[c.id,next.numeroVersao]);
+        await evento(tx,origem,s,'CONTRATO_CONTRATACAO_RETOMADA',{contratoId:c.id,origem:origem.id,ultimaVersaoId:input.esperado.ultimaVersaoId,versaoId:next.id,motivo:input.motivo,chaveCriacao:input.chaveCriacao,destinoDisponivel});
+        return {versaoId:next.id,destinoDisponivel};
     });
 }
 /** D1: todas as consultas no `tx` do chamador (a transação da prova de tenant nas rotas do Admin). */
