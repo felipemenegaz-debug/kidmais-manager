@@ -4,7 +4,9 @@ import Link from 'next/link';
 import admin from '@/components/admin/admin.module.css';
 import { postarPublico, useTokenDoFragmento } from '@/components/acesso/token';
 
-type Consulta = { situacao: 'INVALIDO' } | { situacao: 'PENDENTE' | 'EXPIRADO' | 'ACEITO' | 'CANCELADO' | 'EMPRESA_INDISPONIVEL'; empresa: string; email: string; nivel: string; contaExistente: boolean };
+type AceiteEmpresa = { razaoSocial: string | null; documento: { rotulo: 'CNPJ' | 'CPF'; texto: string } | null; bloqueio: string | null; termos: { versao: string }; privacidade: { versao: string } };
+type Consulta = { situacao: 'INVALIDO' } | { situacao: 'PENDENTE' | 'EXPIRADO' | 'ACEITO' | 'CANCELADO' | 'EMPRESA_INDISPONIVEL'; empresa: string; email: string; nivel: string; contaExistente: boolean; aceiteEmpresa?: AceiteEmpresa };
+type Aceito = { empresa: string; contaNova: boolean; aceiteEmpresa?: { registrado: true; comprovante: { enviado: boolean; destino: string; motivo?: string } } };
 const MENSAGEM: Record<string, string> = {
     INVALIDO: 'Este link de convite é inválido. Confira se abriu o link completo do e-mail.',
     EXPIRADO: 'Este convite expirou. Peça um novo convite a quem enviou.',
@@ -21,7 +23,8 @@ export default function AceitarConvite() {
     const [senha, setSenha] = useState('');
     const [confirmacao, setConfirmacao] = useState('');
     const [ocupado, setOcupado] = useState(false);
-    const [aceito, setAceito] = useState<{ empresa: string; contaNova: boolean } | null>(null);
+    const [aceito, setAceito] = useState<Aceito | null>(null);
+    const [aceiteMarcado, setAceiteMarcado] = useState(false);
     useEffect(() => {
         if (!token) return;
         let vivo = true;
@@ -40,6 +43,9 @@ export default function AceitarConvite() {
         {erro && !consulta && <p role="alert">{erro}</p>}
         {aceito ? <>
             <p role="status">Pronto! Seu acesso a <b>{aceito.empresa}</b> está ativo{aceito.contaNova ? ' e sua conta foi criada' : ''}.</p>
+            {aceito.aceiteEmpresa && <p>Registramos o aceite dos Termos de Uso e do Aviso de Privacidade em nome da empresa. {aceito.aceiteEmpresa.comprovante.enviado
+                ? <>Enviamos o comprovante para {aceito.aceiteEmpresa.comprovante.destino}.</>
+                : <>Não conseguimos enviar o comprovante por e-mail agora; o aceite está registrado e a equipe iA.Fest pode reenviá-lo.</>}</p>}
             <p><Link href="/admin/login">Entrar no iA.Fest</Link></p>
         </> : consulta && consulta.situacao !== 'PENDENTE' ? <>
             <p role="alert">{MENSAGEM[consulta.situacao]}</p>
@@ -49,8 +55,10 @@ export default function AceitarConvite() {
             if (!consulta.contaExistente && senha !== confirmacao) { setErro('A senha e a confirmação não conferem.'); return; }
             setOcupado(true);
             setErro('');
-            const dados = consulta.contaExistente ? { token, senha } : { token, nome: nome.trim(), senha, confirmacao };
-            const r = await postarPublico<{ empresa: string; contaNova: boolean }>('/api/acesso/convite', { acao: 'aceitar', dados });
+            const base = consulta.contaExistente ? { token, senha } : { token, nome: nome.trim(), senha, confirmacao };
+            const a = consulta.aceiteEmpresa;
+            const dados = a ? { ...base, aceiteEmpresa: aceiteMarcado, termosVersao: a.termos.versao, privacidadeVersao: a.privacidade.versao } : base;
+            const r = await postarPublico<Aceito>('/api/acesso/convite', { acao: 'aceitar', dados });
             setOcupado(false);
             if (r.ok) { setAceito(r.data); setSenha(''); setConfirmacao(''); }
             else setErro(r.erro);
@@ -67,8 +75,12 @@ export default function AceitarConvite() {
                 <small>Entre 8 e 128 caracteres.</small>
                 <label>Confirme a senha<input type="password" autoComplete="new-password" value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} required maxLength={128} /></label>
             </>}
+            {consulta.aceiteEmpresa && (consulta.aceiteEmpresa.bloqueio
+                ? <p role="alert">{consulta.aceiteEmpresa.bloqueio}</p>
+                : <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={aceiteMarcado} onChange={(e) => setAceiteMarcado(e.target.checked)} required style={{ width: 'auto' }} />
+                    <span>Li e aceito os <Link href="/termos" target="_blank">Termos de Uso</Link> (versão {consulta.aceiteEmpresa.termos.versao}) e o <Link href="/privacidade" target="_blank">Aviso de Privacidade</Link> (versão {consulta.aceiteEmpresa.privacidade.versao}), em nome de <b>{consulta.aceiteEmpresa.razaoSocial}</b>{consulta.aceiteEmpresa.documento ? <>, {consulta.aceiteEmpresa.documento.rotulo} {consulta.aceiteEmpresa.documento.texto}</> : null}.</span></label>)}
             <p role="alert">{erro}</p>
-            <button type="submit" disabled={ocupado || !senha || (!consulta.contaExistente && (!nome.trim() || !confirmacao))}>{ocupado ? 'Confirmando…' : 'Aceitar convite'}</button>
+            <button type="submit" disabled={ocupado || !senha || (!consulta.contaExistente && (!nome.trim() || !confirmacao)) || (!!consulta.aceiteEmpresa && (!!consulta.aceiteEmpresa.bloqueio || !aceiteMarcado))}>{ocupado ? 'Confirmando…' : 'Aceitar convite'}</button>
         </form>}
     </main>;
 }

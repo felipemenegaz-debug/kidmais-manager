@@ -209,6 +209,27 @@ async function whatsappDaEmpresa(tx: DbExecutor, empresaId: string) {
     return { conectado: Boolean(c), numeroExibicao: c?.numero_exibicao ?? null, nomeVerificado: c?.nome_verificado ?? null, conectadoEm: c?.meta_validada_em ?? null };
 }
 
+/**
+ * Último aceite dos Termos com esta empresa (qualquer origem: cadastro público, nova empresa ou convite da Gestão, 149),
+ * com o Aviso de Privacidade gravado junto e o nome de quem aceitou. `null` = sem aceite registrado.
+ */
+export async function aceiteDaEmpresa(tx: Pick<DbExecutor, 'query'>, empresaId: string) {
+    // Sem a 069 (bancos antigos), não há aceite a mostrar: a ficha segue como antes.
+    if ((await tx.query<{ ok: boolean }>("SELECT to_regclass('public.aceites_documentos_legais') IS NOT NULL AS ok")).rows[0]?.ok !== true)
+        return null;
+    const a =(await tx.query<{ termos: string; privacidade: string | null; aceito_em: string; nome: string | null; origem: string }>(
+        `SELECT t.versao AS termos, p.versao AS privacidade, to_json(t.aceito_em) #>> '{}' AS aceito_em, u.nome, t.origem
+           FROM aceites_documentos_legais t
+           JOIN usuarios_administrativos u ON u.id = t.usuario_id
+           LEFT JOIN LATERAL (SELECT p.versao FROM aceites_documentos_legais p
+                               WHERE p.empresa_id = t.empresa_id AND p.usuario_id = t.usuario_id AND p.origem = t.origem AND p.documento = 'PRIVACIDADE'
+                                 AND p.aceito_em BETWEEN t.aceito_em - interval '1 minute' AND t.aceito_em + interval '1 minute'
+                               ORDER BY abs(extract(epoch FROM p.aceito_em - t.aceito_em)) LIMIT 1) p ON true
+          WHERE t.empresa_id = $1::uuid AND t.documento = 'TERMOS_USO'
+          ORDER BY t.aceito_em DESC LIMIT 1`, [empresaId])).rows[0];
+    return a ? { termosVersao: a.termos, privacidadeVersao: a.privacidade, aceitoEm: a.aceito_em, nome: a.nome, origem: a.origem } : null;
+}
+
 export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: PainelDeps = painelDepsPadrao, env: Record<string, string | undefined> = process.env) {
     const uuid = z.string().uuid().parse(id);
     return deps.withTransaction(async (tx) => {
@@ -235,6 +256,7 @@ export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: Painel
             comercial: await comercialDaEmpresa(tx, uuid),
             representacao: await representacaoDaEmpresa(tx, uuid),
             whatsapp: await whatsappDaEmpresa(tx, uuid),
+            aceite: await aceiteDaEmpresa(tx, uuid),
             usoDisponivel: instalado,
             ...(unidades ? { unidades } : {}),
         };

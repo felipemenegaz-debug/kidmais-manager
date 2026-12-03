@@ -177,3 +177,12 @@ export function textoResultadoArrependimento(d: { operacao?: string; protocolo?:
     const motivo = email === 'FALHOU' ? 'o envio do e-mail falhou' : email === 'SEM_DESTINATARIO' ? 'não há e-mail do solicitante' : 'o envio do e-mail não foi registrado';
     return { tipo: 'alerta', texto: `${base} Atenção: ${motivo}; responda ao solicitante pelo canal oficial, citando o protocolo.` };
 }
+
+export type AceiteFicha = { termosVersao: string; privacidadeVersao: string | null; aceitoEm: string; nome: string | null; origem: string };
+
+/** "Aceite: versões X/Y em DD/MM por [nome]" ou "Sem aceite registrado" (F2 do aceite no convite). */
+export function textoAceite(a: AceiteFicha | null | undefined) {
+    if (!a) return 'Sem aceite registrado';
+    const quando = new Date(a.aceitoEm).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+    return `versões ${a.termosVersao}/${a.privacidadeVersao ?? '—'} em ${quando} por ${a.nome ?? '—'}`;
+}
