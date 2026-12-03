@@ -55,9 +55,10 @@ function leitorFalso(responder: (url: URL, init?: RequestInit) => Response | Pro
   return { leitor, chamadas, falhas, avancar: (ms: number) => { agora += ms; } };
 }
 
-function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: string, papel = 'REPRESENTANTE_AUTORIZADO', log: string[] = [], rotaNome = 'visitas') {
+function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: string, papel = 'REPRESENTANTE_AUTORIZADO', log: string[] = [], rotaNome = 'visitas', erroConsulta?: Error) {
   const tx = { async query(sql: string, params: string[]) {
     log.push(sql);
+    if (erroConsulta) throw erroConsulta;
     if (/FROM empresas WHERE id/.test(sql)) {
       assert.deepEqual(params, [empresa]);
       return { rows: [{ codigo: empresa === A ? 'buffet-a' : 'buffet-b', status: 'ATIVA' }] };
@@ -243,6 +244,34 @@ for (const legada of [false, true]) {
   });
 }
 
+test('falha HTTP da rota do funil mostra aviso e travessão em Visitas e mantém Resultados como antes', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { leitor, chamadas } = leitorFalso();
+  await comEnv({ UMAMI_FUNIL_MEDICAO_DESDE: '2026-12-01' }, async () => {
+    const resposta = await carregarRota(leitor, A, undefined, [], 'funil-publico', new Error('Falha simulada no banco'))('GET');
+    const corpo = await resposta.json();
+    assert.equal(resposta.status, 500);
+    assert.equal(corpo.ok, false);
+    assert.equal(chamadas.length, 0);
+    const { default: Funil } = carregarModulo('components/admin/marketing/FunilPaginasPublicas.tsx', {
+      'marketing.module.css': { cartao: 'cartao', aviso: 'aviso' },
+      comum: { useMarketing(url: string) {
+        assert.equal(url, '/api/admin/marketing/funil-publico' + QS);
+        return {
+          dados: null, carregando: false, recarregar: () => {},
+          falha: { mensagem: corpo.erro, codigo: corpo.codigo, status: resposta.status },
+        };
+      } },
+    }) as { default: React.ComponentType<{ de: string; ate: string; comUnidade: boolean; noPainelVisitas?: boolean }> };
+    const props = { ...PERIODO, comUnidade: false };
+    const visitas = renderToStaticMarkup(React.createElement(Funil, { ...props, noPainelVisitas: true }));
+    assert.match(visitas, /data-testid="funil-paginas-publicas"/);
+    assert.match(visitas, /<p>—<\/p>/);
+    assert.match(visitas, /class="aviso">O funil das páginas públicas está indisponível no momento\./);
+    assert.equal(renderToStaticMarkup(React.createElement(Funil, props)), '');
+  });
+});
+
 test('mescla todas as páginas das duas tags antes de decidir quais cidades entram em Outras', async () => {
   const { leitor, chamadas, avancar } = leitorFalso((url) => {
     if (url.searchParams.get('type') !== 'city') return respostaUmami(url);
@@ -282,6 +311,51 @@ test('origens ficam indisponíveis se o offset for ignorado ou o total de bytes 
     assert.equal(chamadas.length, 7);
     assert.deepEqual(falhas, [bytes ? 'UMAMI_CORPO_GRANDE' : 'UMAMI_FORMATO']);
   }
+});
+
+test('2.000 cidades completam a leitura após a página vazia e a renovação da cota', async () => {
+  const { leitor, chamadas, avancar } = leitorFalso((url) => {
+    const offset = Number(url.searchParams.get('offset'));
+    const quantidade = Math.min(100, 2_000 - offset);
+    return Response.json(Array.from({ length: quantidade }, (_, i) => ({ x: 'Cidade ' + (offset + i), y: 5 })));
+  });
+  const consultar = () => leitor.lerMetrica(CFG, A, 'buffet-a', 1, 2, 'city');
+  for (const janela of [1, 2]) {
+    assert.deepEqual(await consultar(), { ok: false, codigo: 'UMAMI_COTA' });
+    assert.equal(chamadas.length, janela * COTA_EMPRESA);
+    avancar(JANELA_COTA_MS);
+  }
+  const leitura = await consultar();
+  assert.ok(leitura.ok);
+  assert.deepEqual(leitura.dados, Array.from({ length: 2_000 }, (_, i) => ({ value: 'Cidade ' + i, total: 5 })));
+  assert.deepEqual(chamadas.map(({ url }) => Number(url.searchParams.get('offset'))),
+    Array.from({ length: 21 }, (_, i) => i * 100));
+});
+
+test('sobreposição invalida as páginas e a consulta se recupera após expirar a falha', async () => {
+  let ordenacaoEstavel = false;
+  const { leitor, chamadas, avancar } = leitorFalso((url) => {
+    const offset = url.searchParams.get('offset');
+    if (offset === '0') {
+      const inicio = ordenacaoEstavel ? 100 : 0;
+      return Response.json(Array.from({ length: 100 }, (_, i) => ({ x: 'Cidade ' + (inicio + i), y: 5 })));
+    }
+    assert.equal(offset, '100');
+    return Response.json([ordenacaoEstavel ? { x: 'Cidade 0', y: 6 } : { x: 'Cidade 99', y: 5 }]);
+  });
+  const consultar = () => leitor.lerMetrica(CFG, A, 'buffet-a', 1, 2, 'city');
+  assert.deepEqual(await consultar(), { ok: false, codigo: 'UMAMI_FORMATO' });
+  ordenacaoEstavel = true;
+  avancar(59_999);
+  assert.deepEqual(await consultar(), { ok: false, codigo: 'UMAMI_FORMATO' });
+  assert.equal(chamadas.length, 2);
+  avancar(1);
+  const leitura = await consultar();
+  assert.ok(leitura.ok);
+  assert.equal(leitura.dados.length, 101);
+  assert.deepEqual(leitura.dados[0], { value: 'Cidade 100', total: 5 });
+  assert.deepEqual(leitura.dados.at(-1), { value: 'Cidade 0', total: 6 });
+  assert.deepEqual(chamadas.map(({ url }) => url.searchParams.get('offset')), ['0', '100', '0', '100']);
 });
 
 test('desligado com configuração incompleta ou inválida, sem consulta de empresa nem Umami', async () => {

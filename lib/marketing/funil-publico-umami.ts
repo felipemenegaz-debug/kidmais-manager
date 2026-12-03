@@ -27,7 +27,6 @@ type Dependencias = { fetch: typeof fetch; agora: () => number; registrar: (codi
 export type MetricaPainelUmami = "path" | "referrer" | "device" | "city";
 const VALIDADE_PAINEL_MS = 15 * 60_000;
 const LINHAS_POR_PAGINA = 100;
-const MAX_PAGINAS = 20;
 const CAMPOS_STATS = ["pageviews", "visitors", "visits", "bounces", "totaltime"] as const;
 export type EstatisticasUmami = Record<(typeof CAMPOS_STATS)[number], number>;
 
@@ -139,7 +138,7 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   function criarCache<T>() {
     const cache = new Map<string, { leitura: LeituraUmami<T>; expiraEm: number }>();
     const emVoo = new Map<string, Promise<LeituraUmami<T>>>();
-    async function ler(chave: string, empresaId: string | null, validade: () => number, buscarDados: () => Promise<LeituraUmami<T>>, registrarFalhas = true) {
+    async function ler(chave: string, empresaId: string | null, validade: () => number, buscarDados: () => Promise<LeituraUmami<T>>) {
       const guardada = cache.get(chave);
       if (guardada && guardada.expiraEm > d.agora()) return guardada.leitura;
       const voando = emVoo.get(chave);
@@ -147,7 +146,7 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
       if (empresaId !== null && !podeGastar(empresaId)) return { ok: false, codigo: "UMAMI_COTA" } as const;
       const promessa = buscarDados().then((leitura) => {
         if (!leitura.ok && leitura.codigo === "UMAMI_COTA") return leitura;
-        if (!leitura.ok && registrarFalhas) d.registrar(leitura.codigo);
+        if (!leitura.ok) d.registrar(leitura.codigo);
         cache.delete(chave);
         cache.set(chave, { leitura, expiraEm: d.agora() + (leitura.ok ? validade() : VALIDADE_FALHA_MS) });
         while (cache.size > MAX_ENTRADAS) cache.delete(cache.keys().next().value as string);
@@ -163,7 +162,12 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   const painelLinhas = criarCache<LinhaUmami[]>();
   const painelStats = criarCache<EstatisticasUmami>();
   const metricas = criarCache<LinhaUmami[]>();
-  const paginasMetricas = criarCache<{ linhas: LinhaUmami[]; chaves: (string | null)[]; bytes: number }>();
+  const metricasEmProgresso = new Map<string, {
+    linhas: LinhaUmami[];
+    chaves: Set<string | null>;
+    bytesRestantes: number;
+    expiraEm: number;
+  }>();
 
   async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown, bytes: number) => T | null, maxBytes = CORPO_MAX): Promise<LeituraUmami<T>> {
     const url = `${cfg.base}/websites/${encodeURIComponent(cfg.websiteId)}/${recurso}?${new URLSearchParams(params)}`;
@@ -223,31 +227,37 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   function lerMetrica(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number, type: MetricaPainelUmami) {
     const params = { type, tag, startAt: String(inicioMs), endAt: String(fimMs), limit: String(LINHAS_POR_PAGINA) };
     const chave = JSON.stringify([cfg.base, cfg.websiteId, empresaId, params]);
-    // O resultado completo tem cache próprio. Páginas já lidas ficam disponíveis se a cota interromper a leitura.
+    // Guarda o prefixo da consulta para retomar após a renovação da cota.
     return metricas.ler(chave, null, () => VALIDADE_PAINEL_MS, async () => {
-      const linhas: LinhaUmami[] = [];
-      const chaves = new Set<string | null>();
-      let bytesRestantes = CORPO_MAX;
-      for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
-        const offset = String(pagina * LINHAS_POR_PAGINA);
-        const leitura = await paginasMetricas.ler(JSON.stringify([chave, offset]), empresaId, () => VALIDADE_PAINEL_MS,
-          () => buscar(cfg, "metrics", { ...params, offset }, (corpo, bytes) => {
-            const linhas = validarLinhasXY(corpo);
-            if (!linhas || linhas.length > LINHAS_POR_PAGINA) return null;
-            return { linhas, chaves: (corpo as { x: string | null }[]).map(({ x }) => x), bytes };
-          }, bytesRestantes), false);
-        if (!leitura.ok) return leitura;
-        bytesRestantes -= leitura.dados.bytes;
-        if (bytesRestantes < 0) return { ok: false, codigo: "UMAMI_CORPO_GRANDE" };
-        for (const valor of leitura.dados.chaves) {
-          // Um offset ignorado ou uma mudança na ordenação pode repetir linhas entre páginas.
-          if (chaves.has(valor)) return { ok: false, codigo: "UMAMI_FORMATO" };
-          chaves.add(valor);
+      const guardada = metricasEmProgresso.get(chave);
+      metricasEmProgresso.delete(chave);
+      const progresso = guardada && guardada.expiraEm > d.agora() ? guardada : {
+        linhas: [], chaves: new Set<string | null>(), bytesRestantes: CORPO_MAX, expiraEm: d.agora() + VALIDADE_PAINEL_MS,
+      };
+      for (;;) {
+        if (!podeGastar(empresaId)) {
+          metricasEmProgresso.set(chave, progresso);
+          while (metricasEmProgresso.size > MAX_ENTRADAS) {
+            metricasEmProgresso.delete(metricasEmProgresso.keys().next().value as string);
+          }
+          return { ok: false, codigo: "UMAMI_COTA" };
         }
-        linhas.push(...leitura.dados.linhas);
-        if (leitura.dados.linhas.length < LINHAS_POR_PAGINA) return { ok: true, dados: linhas };
+        const offset = String(progresso.linhas.length);
+        const leitura = await buscar(cfg, "metrics", { ...params, offset }, (corpo, bytes) => {
+          const linhas = validarLinhasXY(corpo);
+          if (!linhas || linhas.length > LINHAS_POR_PAGINA) return null;
+          return { linhas, chaves: (corpo as { x: string | null }[]).map(({ x }) => x), bytes };
+        }, progresso.bytesRestantes);
+        if (!leitura.ok) return leitura;
+        progresso.bytesRestantes -= leitura.dados.bytes;
+        for (const valor of leitura.dados.chaves) {
+          // Uma sobreposição invalida todas as páginas acumuladas.
+          if (progresso.chaves.has(valor)) return { ok: false, codigo: "UMAMI_FORMATO" };
+          progresso.chaves.add(valor);
+        }
+        progresso.linhas.push(...leitura.dados.linhas);
+        if (leitura.dados.linhas.length < LINHAS_POR_PAGINA) return { ok: true, dados: progresso.linhas };
       }
-      return { ok: false, codigo: "UMAMI_FORMATO" };
     });
   }
 

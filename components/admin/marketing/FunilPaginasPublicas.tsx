@@ -11,8 +11,7 @@ const SITUACAO = { OK: 'site medido', PARCIAL: 'site parcial', INDISPONIVEL: 'si
 const numero = (n: number | null) => (n === null ? '—' : n.toLocaleString('pt-BR'));
 
 /**
- * Funil das páginas públicas (Umami + banco). Some por completo quando a medição está desligada ou a leitura falha:
- * os números do banco já aparecem no restante de Resultados.
+ * Funil das páginas públicas (Umami + banco). Em Resultados, os números do banco também aparecem no restante da tela.
  */
 export default function FunilPaginasPublicas({ de, ate, comUnidade, noPainelVisitas = false }: {
   de: string; ate: string; comUnidade: boolean; noPainelVisitas?: boolean;
@@ -22,6 +21,11 @@ export default function FunilPaginasPublicas({ de, ate, comUnidade, noPainelVisi
   // A rota do funil agrupa falhas de leitura no mesmo aviso. Limita as tentativas extras ao painel de visitas.
   const leituraFalhou = dados?.ligado && dados.site.aviso === 'Os números do site não puderam ser lidos agora.';
   useReconsultaVisitas(noPainelVisitas && leituraFalhou && !carregando && !falha ? dados : null, recarregar, 2);
+  if (noPainelVisitas && falha && !carregando) return <section className={styles.cartao} aria-labelledby="t-funil-publico" data-testid="funil-paginas-publicas">
+    <h2 id="t-funil-publico">Funil das páginas públicas</h2>
+    <p>—</p>
+    <p className={styles.aviso}>O funil das páginas públicas está indisponível no momento.</p>
+  </section>;
   if (!dados || !dados.ligado) return null;
   const referencia = referenciaDasBarras(dados.etapas);
   return <section className={styles.cartao} aria-labelledby="t-funil-publico" data-testid="funil-paginas-publicas">
