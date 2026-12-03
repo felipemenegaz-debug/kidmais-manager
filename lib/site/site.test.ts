@@ -9,6 +9,7 @@ import { robotsDaPlataforma, sitemapDaPlataforma } from './indexacao.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { textoFundador } from './fundador.ts';
 import { TETO_MENSAL_PADRAO } from '../whatsapp/atendimento/teto-mensal.ts';
+import { LIMITE_UNIDADES } from '../assinatura/limites-unidades.ts';
 import type { ResumoCampanha } from '../assinatura/campanha.ts';
 
 const semBanco = { db: () => { throw new Error('teste não acessa banco'); }, withTransaction: () => { throw new Error('teste não acessa banco'); } };
@@ -450,10 +451,38 @@ test('contato por e-mail: sem WhatsApp, o visitante ainda tem uma ação clicáv
     assert.match(render(Planos, { publicado: false, aberto: false, contato: soEmail }), /mailto:[^"]*Quero%20ser%20fundador/);
 });
 
+const linkEmailRodape = /E-mail: <a href="mailto:contato@exemplo\.com\.br\?subject=[^"]*"([^>]*)>contato@exemplo\.com\.br<\/a>/;
+
 test('rodapé: e-mail de atendimento clicável e ano corrente', () => {
     const html = render(Rodape, { config: configuracaoSite({ SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' }) });
-    assert.match(html, /E-mail: <a href="mailto:contato@exemplo\.com\.br\?subject=[^"]*">contato@exemplo\.com\.br<\/a>/);
+    assert.match(html, linkEmailRodape);
     assert.match(html, new RegExp(`© ${new Date().getFullYear()} iA.Fest`));
+});
+
+test('rodapé: o link de e-mail só tem atributos de evento quando o Umami está configurado', (t) => {
+    const ambiente = {
+        NEXT_PUBLIC_UMAMI_SCRIPT_URL: 'https://cloud.umami.is/script.js',
+        NEXT_PUBLIC_UMAMI_VENDA_WEBSITE_ID: '11111111-2222-4333-8444-555555555555',
+        NEXT_PUBLIC_UMAMI_PUBLICO_WEBSITE_ID: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    };
+    for (const [chave, valor] of Object.entries(ambiente)) {
+        const anterior = process.env[chave];
+        t.after(() => {
+            if (anterior === undefined) delete process.env[chave];
+            else process.env[chave] = anterior;
+        });
+        process.env[chave] = valor;
+    }
+
+    const config = configuracaoSite({ SITE_ATENDIMENTO_EMAIL: 'contato@exemplo.com.br' });
+    const comUmami = render(Rodape, { config }).match(linkEmailRodape);
+    assert.ok(comUmami, 'link de e-mail com Umami');
+    assert.match(comUmami[1], /\sdata-umami-event="email-clique"/);
+
+    for (const chave of Object.keys(ambiente)) delete process.env[chave];
+    const semUmami = render(Rodape, { config }).match(linkEmailRodape);
+    assert.ok(semUmami, 'link de e-mail sem Umami');
+    assert.doesNotMatch(semUmami[1], /\sdata-umami-event[\w-]*=/);
 });
 
 test('metadados: /planos tem título e descrição próprios, sem recurso oculto', () => {
@@ -533,6 +562,20 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     for (const plano of planos) for (const item of plano.itens) assert.doesNotMatch(item.texto, /sem cota/);
     // D-PL-4: implantação do Premium com a conexão do WhatsApp, oculta junto com o Wall-e.
     assert.ok(porId.premium.itens.some(i => i.recursos.includes('implantacao') && i.recursos.includes('walle_whatsapp')));
+    // 02/12/2026 (Felipe): Premium com 3 unidades; a 4ª em diante é a unidade extra. Só o Premium promete unidades, o número é o
+    // do código e a linha fica oculta junto com o adicional enquanto 'multiunidade' estiver oculto.
+    const unidades = incluido('premium', 'multiunidade');
+    assert.equal(unidades.length, 1, 'Premium tem a linha de unidades');
+    assert.match(unidades[0].texto, new RegExp('Até ' + LIMITE_UNIDADES.premium + ' unidades'));
+    assert.match(unidades[0].texto, new RegExp('a partir da ' + (Number(LIMITE_UNIDADES.premium) + 1) + 'ª, unidade extra'));
+    for (const id of ['essencial', 'profissional']) assert.equal(incluido(id, 'multiunidade').length, 0, id);
+    const extra = adicionais.find(a => a.recursos.includes('multiunidade'));
+    assert.equal(extra?.centavos, 14700);
+    assert.match(extra!.descricao, new RegExp('a partir da ' + (Number(LIMITE_UNIDADES.premium) + 1) + 'ª unidade'));
+    // P2 do Astra (02/12): o catálogo lê o número de um módulo sem banco, o mesmo que define LIMITE_UNIDADES.
+    const fonteLimites = readFileSync(new URL('../assinatura/limites-unidades-planos.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(fonteLimites, /^import /m, 'limites-unidades-planos.ts não importa nada');
+    assert.ok(readFileSync(new URL('./catalogo.ts', import.meta.url), 'utf8').includes("from '../assinatura/limites-unidades-planos.ts'"));
     // D-PL-6: linhas completas dos planos quando todos os recursos estiverem disponíveis.
     assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Equipe sem limite']);
 });

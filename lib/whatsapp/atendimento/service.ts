@@ -113,6 +113,10 @@ export async function configuracao(tx: DbExecutor, empresaId: string, travar = f
   const parsed = configuracaoSchema.safeParse(r.rows[0]?.configuracao);
   return parsed.success ? parsed.data : null;
 }
+
+export async function existeEntradaPosteriorTratada(tx: DbExecutor, mensagem: Pick<Mensagem, 'conversa_id' | 'empresa_id' | 'criada_em'>) {
+  return (await tx.query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [mensagem.conversa_id, mensagem.empresa_id, mensagem.criada_em])).rows.length > 0;
+}
 /**
  * `automacaoGlobal`: estado da chave GLOBAL da IA, decidido na composition root da IA (app/api/admin/inteligencia/whatsapp/
  * automacao.ts) e entregue pelo webhook — o Core não lê a chave. Desligada: a entrada nasce PROCESSADA e a conversa vai
@@ -154,7 +158,7 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // antes (a nota é vista e limpa), ou começa depois e vê a recusa aqui (confirma sem gravar, como a empresa que não
     // opera acima). Texto não toma a trava.
     // Ordem de travas da recepção (r5): [empresa ATIVA e direito: só leitura] → notas de voz da empresa (compartilhada, só
-    // áudio) → contato (wa:<ambiente>:<empresa>:<contato>) → conversa (upsert) → mensagem nova. A trava do áudio é a
+    // áudio) → contato (wa:<ambiente>:<empresa>:<contato>) → conversa → mensagem nova. A trava do áudio é a
     // PRIMEIRA desta transação: enquanto espera por ela, a recepção não segura nada que a limpeza possa esperar.
     if (audio) {
       await travarAudioDaEmpresa(tx, ambiente, empresa, 'COMPARTILHADA');
@@ -168,6 +172,18 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // evento fica em whatsapp_atendimento_eventos_excluidos por um prazo técnico; nenhum texto ou nome é guardado de novo).
     const privacidade082 = await temControlesPrivacidade(tx);
     if (privacidade082 && (await tx.query("SELECT 1 FROM whatsapp_atendimento_eventos_excluidos WHERE empresa_id=$1 AND ambiente=$2 AND provedor='GUPSHUP' AND evento_sha256=encode(sha256(convert_to($3,'UTF8')),'hex')", [empresa, ambiente, entrada.id])).rows.length) return;
+    // Uma nota atrasada entra só no histórico. A trava da conversa sincroniza a leitura com a conclusão da entrada
+    // posterior pelo worker e preserva a versão à qual sua resposta pendente pertence.
+    if (audio) {
+      const existente = (await tx.query<Pick<Conversa, 'id' | 'versao'>>(`SELECT id,versao FROM whatsapp_atendimento_conversas
+        WHERE empresa_id=$1 AND ambiente=$2 AND contato=$3 FOR UPDATE`, [empresa, ambiente, entrada.source])).rows[0];
+      if (existente && await existeEntradaPosteriorTratada(tx, { conversa_id: existente.id, empresa_id: empresa, criada_em: em })) {
+        await tx.query(`UPDATE whatsapp_atendimento_conversas SET ultima_entrada_em=GREATEST(ultima_entrada_em,$2) WHERE id=$1`, [existente.id, em]);
+        await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo)
+          VALUES($1,$2,$3,$4,'ENTRADA',NULL,'PROCESSADA',$5,$6,'AUDIO')`, [existente.id, empresa, ambiente, entrada.id, existente.versao, em]);
+        return;
+      }
+    }
     let conversa = (await tx.query<Conversa & { criada: boolean }>(`INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato,ultima_entrada_em) VALUES($1,$2,$3,$4)
       ON CONFLICT(empresa_id,ambiente,contato) DO UPDATE SET ultima_entrada_em=GREATEST(whatsapp_atendimento_conversas.ultima_entrada_em,EXCLUDED.ultima_entrada_em),versao=whatsapp_atendimento_conversas.versao+1,atualizada_em=clock_timestamp()
       RETURNING *,(xmax = 0) AS criada`, [empresa, ambiente, entrada.source, em])).rows[0];

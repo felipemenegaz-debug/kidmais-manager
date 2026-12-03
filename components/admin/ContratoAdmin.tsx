@@ -23,8 +23,8 @@ import PagamentosResumo from './PagamentosResumo';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao } from './contrato-url';
-import { ETAPAS, chaveConferencia, dataPorExtenso, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta } from './contrato-tela';
-import { referenciaVigente } from '@/lib/contratos/versao-referencia';
+import { AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ETAPAS, FALHA_ATUALIZAR_TELA, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, chaveRecusaBase, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, tituloFesta, tituloSemVersao } from './contrato-tela';
+import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, ROTULO_SEM_VERSAO, origemDaRetomada, referenciaVigente } from '@/lib/contratos/versao-referencia';
 import { chaveDaAssinatura, type ChaveAssinatura } from '@/lib/contratos/assinatura-repeticao';
 import ContratoImportado from './ContratoImportado';
 import RegistrarPapelCliente, { LinhaPapelCliente, type RegistroPapelPainel } from './RegistrarPapelCliente';
@@ -132,13 +132,20 @@ export default function ContratoAdmin() {
     // a URL já atualizada, mesmo logo depois da primeira busca.
     const [buscaLista,setBuscaLista]=useState(()=>lerBuscaDaAba(TELA_BUSCA));
     const posicionado=useRef('');
-    const operacaoEmCurso=useRef(false);
+    // P2-C do Astra r3: operação em curso por contrato (a de A não bloqueia nem libera os botões de B).
+    const operacaoEmCurso=useRef(new Set<string>());
     const pedidoRevisao=useRef<{intencao:string;chave:string}|null>(null);
+    const pedidoRetomada=useRef<{intencao:string;chave:string}|null>(null);
     // Voltar/avançar do navegador (popstate) nem sempre dispara hashchange: a aba segue o hash da entrada restaurada (O-3).
     useEffect(()=>{const atualizar=()=>{setDestino(window.location.hash);setRetorno(retornoFestaSeguro(new URLSearchParams(window.location.search).get('returnTo')));};atualizar();window.addEventListener('hashchange',atualizar);window.addEventListener('popstate',atualizar);return()=>{window.removeEventListener('hashchange',atualizar);window.removeEventListener('popstate',atualizar);};},[]);
     const [cid, setCid] = useState(''), [data, setData] = useState<Painel | null>(null);
-    const [note, setNote] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO');
+    const [note, setNote] = useState(''), [error, setError] = useState(''), [ocupados, setOcupados] = useState<ReadonlySet<string>>(() => new Set()), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO');
     const chaveAssinatura = useRef<ChaveAssinatura | null>(null);
+    // P2 do Astra r4: geração da visita ao contrato. Sobe a cada troca de contrato (inclusive A → B → A); a geração em vigor
+    // fica em `visitaAtual` e vira -1 quando a tela desmonta. Trocar só de versão no mesmo contrato não muda a visita.
+    const [visitaTela, setVisitaTela] = useState(0), visitaAtual = useRef(0);
+    // P3 do Astra r4: retomada recusada por base mudada nesta visita, presa a contrato + última versão (`contrato|versão`).
+    const [recusaBase, setRecusaBase] = useState('');
     const [menuAberto, setMenuAberto] = useState(false), [alterarAberto, setAlterarAberto] = useState(false), [filtroHistorico, setFiltroHistorico] = useState<'TUDO'|'VERSOES'|'ASSINATURAS'>('TUDO');
     // Confirmação positiva da agenda (P3-2): presa a contrato + versão + revisão e a uma geração da interação. Qualquer
     // edição, ação ou troca de contrato invalida; resposta de revalidação de uma geração anterior é descartada.
@@ -184,8 +191,20 @@ export default function ContratoAdmin() {
     const [versaoAplicada, setVersaoAplicada] = useState(urlVersao);
     if (versaoAplicada !== urlVersao) { setVersaoAplicada(urlVersao); setConferido(null); }
     if (chaveAplicada !== chaveUrl) {
-        setChaveAplicada(chaveUrl); setCid(urlContrato); setData(null); setEditando(false); setMenuAberto(false); setAlterarAberto(false); setConferido(null); setError(urlInvalida ? MENSAGEM_LINK_INVALIDO : '');
+        // P2-C do Astra r3: a senha digitada para um contrato não segue para o próximo.
+        setChaveAplicada(chaveUrl); setVisitaTela(n => n + 1); setRecusaBase(''); setCid(urlContrato); setData(null); setEditando(false); setMenuAberto(false); setAlterarAberto(false); setConferido(null); setSenha(''); setError(urlInvalida ? MENSAGEM_LINK_INVALIDO : '');
     }
+    const busy = !!cid && ocupados.has(cid);
+    // P2 do Astra r2/r4: toda resposta de operação e todo retorno de componente filho só recarrega e mostra mensagem se a
+    // VISITA que a iniciou ainda é a da tela. A guarda é a geração, não o id: em A → B → A a volta é outra visita, e a
+    // continuação da primeira não age sobre a atual; desmontada a tela, nenhuma visita vale (o load atrasado de A também
+    // invalidaria, pelo sequenciador, o carregamento pendente de B).
+    useEffect(() => { visitaAtual.current = visitaTela; return () => { visitaAtual.current = -1; }; }, [visitaTela]);
+    // P2-B/C do Astra r3: todo handler assíncrono captura a visita no início (`const vale = capturarSelecao()`) e consulta
+    // `vale()` depois de CADA await, antes de qualquer efeito (navegação, URL, editor, diálogo, senha, próximo POST).
+    // A visita capturada é a do render que produziu o handler (o mesmo dos `v`/`data` que ele usa).
+    const capturarSelecao = () => { const selecao = cid, visita = visitaTela; return () => !!selecao && visitaAtual.current === visita; };
+    const recarregarSeAtual = async () => { const vale = capturarSelecao(), selecao = cid; if (vale()) await load(selecao); };
     // Contrato pedido pela URL: carregado pelo detalhe do tenant mesmo se os filtros da lista o ocultarem.
     useEffect(() => {
         if (!urlContrato) { sequencia.current.iniciar(); return; }
@@ -197,6 +216,9 @@ export default function ContratoAdmin() {
     const v = refs?.alvo ?? null, vid = v?.id ?? '';
     const temVigente = !!referencia && referenciaVigente(referencia.origem);
     const pred = data ? predicados(data, v) : null;
+    // F1a: AGUARDANDO_ASSINATURA sem versão utilizável — ações pelo contrato (não há versão alvo).
+    const semVersao = !!data && semVersaoParaAssinar(data, referencia), semFluxo = !!data && semVersaoSemFluxoNaTela(data, referencia), porContrato = `/api/admin/contratos/${cid}/acoes`;
+    const baseRecusada = !!data && semVersao && !!recusaBase && recusaBase === chaveRecusaBase(cid, esperadoSemVersao(data)?.ultimaVersaoId ?? '');
     const docs = data?.documentos.filter(d => d.contrato_versao_id === vid) ?? [], signatures = data?.assinaturas.filter(s => s.contrato_versao_id === vid) ?? [];
     // `?versaoId=` de outra versão (nem a de referência, nem o alvo): painel só de leitura.
     const consultada = data && urlVersao && urlVersao !== vid && urlVersao !== ref?.id ? data.versoes.find(x => x.id === urlVersao) ?? null : null;
@@ -245,22 +267,47 @@ export default function ContratoAdmin() {
         }))));
         return parar;
     },[cid,vid,data,destino,financeiroKey,financeiroPronto]);
-    const executar = async (body: Record<string, unknown>):Promise<{ok:boolean;data?:unknown}> => { if (!v || operacaoEmCurso.current)
-        return {ok:false}; operacaoEmCurso.current=true; setBusy(true); setError(''); setConferido(null); try {
-        const r = await adminFetch(`/api/admin/contratos/versoes/${v.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        const b = await r.json();
-        if (!b.ok)
-            throw Error(b.erro);
-        await load(cid);
-        return {ok:true,data:b.data};
-    }
-    catch (e) {
-        setError(e instanceof Error ? e.message : 'Falha na operação.');
-        return {ok:false};
-    }
-    finally {
-        operacaoEmCurso.current=false; setBusy(false);
-    } };
+    // P2-C do Astra r3: ocupado por operação + contrato; `ocupar` recusa a segunda operação no mesmo contrato.
+    // P2 do Astra r4: a ocupação é do CONTRATO, não da visita. Em A → B → A, a operação de A ainda pendente mantém os botões
+    // de A ocupados na volta (o POST pode estar no servidor; liberar antes permitiria repetir a ação) e só ela libera, no
+    // `finally`, mesmo que a visita tenha mudado. Como `ocupar` recusa enquanto o contrato está ocupado, só a operação que
+    // ocupou chega ao `desocupar` com o contrato ocupado: nenhuma libera a ocupação de outra.
+    const ocupar = (selecao: string) => { if (!selecao || operacaoEmCurso.current.has(selecao)) return false; operacaoEmCurso.current.add(selecao); setOcupados(new Set(operacaoEmCurso.current)); return true; };
+    const desocupar = (selecao: string) => { operacaoEmCurso.current.delete(selecao); setOcupados(new Set(operacaoEmCurso.current)); };
+    // POST + recarga de uma operação já ocupada. Só devolve ok quando a recarga aplicou e a visita ainda é a mesma:
+    // o chamador pode navegar, fechar o editor ou abrir avisos sem conferir de novo.
+    const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string}> => {
+        setError(''); setConferido(null);
+        try {
+            const r = await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const b = await r.json();
+            // P2 do Astra r2: a visita mudou durante a operação — nada de recarga nem mensagem na tela de outra visita.
+            if (!vale()) return {ok:false};
+            if (!b.ok) {
+                const codigo = b.codigo as string | undefined;
+                // P3 do Astra r1: estado diferente do visto (ou base mudada) atualiza o painel antes de mostrar a mensagem.
+                // P3 do Astra r4: se a recarga falha, a mensagem e o código do servidor ficam; a falha da recarga vem à parte.
+                if (CODIGOS_ATUALIZAR_TELA.includes(codigo)) {
+                    try { await load(selecao); }
+                    catch { if (!vale()) return {ok:false}; setError(`${b.erro} ${FALHA_ATUALIZAR_TELA}`); return {ok:false,codigo}; }
+                }
+                throw Object.assign(Error(b.erro), { codigo });
+            }
+            // P2-B do Astra r3: troca durante a recarga (ou recarga superada) não produz efeito nenhum.
+            if (!await load(selecao) || !vale()) return {ok:false};
+            return {ok:true,data:b.data};
+        }
+        catch (e) {
+            if (!vale()) return {ok:false};
+            setError(e instanceof Error ? e.message : 'Falha na operação.');
+            return {ok:false,codigo:(e as {codigo?:string}).codigo};
+        }
+    };
+    const executar = async (body: Record<string, unknown>, url = v ? `/api/admin/contratos/versoes/${v.id}` : ''):Promise<{ok:boolean;data?:unknown;codigo?:string}> => {
+        const vale = capturarSelecao(), selecao = cid;
+        if (!url || !vale() || !ocupar(selecao)) return {ok:false};
+        try { return await enviar(vale, selecao, body, url); } finally { desocupar(selecao); }
+    };
     const action = async (body: Record<string, unknown>):Promise<boolean> => (await executar(body)).ok;
     async function revalidar(){
         if(!v)return;
@@ -270,50 +317,96 @@ export default function ContratoAdmin() {
         if(r.ok&&(r.data as {revalidado?:boolean}|undefined)?.revalidado===true&&chaveAtual.current===chave&&geracaoAtual.current===inicio)setConferido({chave,em:new Date()});
     }
     async function cancelarContratacao({ currentTarget: gatilho }: React.MouseEvent<HTMLButtonElement>){
-        if(!v||!data)return;
+        if(!data||(!v&&!semVersao))return;
+        const vale=capturarSelecao();
         const escolha=await dialogo.perguntar('Escolher motivo', 'Motivo da perda (digite o número):\n'+MOTIVOS_PERDA.map((m,i)=>`${i+1}. ${m}`).join('\n'), '', gatilho);
         const perdaMotivo=MOTIVOS_PERDA[Number(escolha)-1];
-        if(!perdaMotivo)return;
+        if(!perdaMotivo||!vale())return;
         const observacao=await dialogo.perguntar('Continuar', perdaMotivo === 'Outro' ? 'Explique o motivo da perda (obrigatório).' : 'Observação (opcional). O histórico e os documentos serão preservados.', '', gatilho);
-        if(observacao===null)return;
+        if(observacao===null||!vale())return;
         if(perdaMotivo==='Outro' && !observacao.trim()){await dialogo.avisar('Explique o motivo Outro.', gatilho);return;}
         if(observacao.trim().length>1000){await dialogo.avisar('Use até 1.000 caracteres na observação.', gatilho);return;}
         const motivo=observacao.trim().length >= 3 && observacao.trim().length <= 500 ? observacao.trim() : perdaMotivo;
-        if(!await dialogo.confirmar("Cancelar contratação", `Cancelar a contratação de ${v.snapshot.contratante.nomeCompleto}? A festa sairá das listas ativas.`, undefined, gatilho))return;
-        if(await action({acao:'cancelar_contratacao',motivo:motivo.trim(),perda:{motivo:perdaMotivo,observacao:observacao.trim()}})){
-            if(enderecoFinal())return;
-            setCid('');setData(null);
-            router.replace(urlDaSelecao(pathname, params, ''), { scroll: false });
-        }
+        if(!await dialogo.confirmar("Cancelar contratação", `Cancelar a contratação de ${(v ?? ref)?.snapshot.contratante.nomeCompleto}? A festa sairá das listas ativas.`, undefined, gatilho)||!vale())return;
+        const pedido={acao:'cancelar_contratacao',motivo:motivo.trim(),perda:{motivo:perdaMotivo,observacao:observacao.trim()}};
+        const ok=semVersao ? (await executar({...pedido,esperado:esperadoSemVersao(data)},porContrato)).ok : await action(pedido);
+        // `ok` já garante recarga aplicada nesta seleção; a conferência repete a regra do auxiliar para quem lê o handler.
+        if(!ok||!vale())return;
+        if(enderecoFinal())return;
+        setCid('');setData(null);
+        router.replace(urlDaSelecao(pathname, params, ''), { scroll: false });
     }
     async function cancelarRevisao(gatilho: HTMLButtonElement){
-        if(!v)return;
+        if(!v||!data)return;
+        const vale=capturarSelecao();
         const motivo=await dialogo.perguntar('Informar motivo', 'Por que esta alteração será descartada? O contrato assinado, o histórico e os documentos serão preservados.', '', gatilho);
-        if(!motivo||motivo.trim().length<3)return;
-        if(!await dialogo.confirmar("Descartar alteração", `Descartar a alteração (V${v.numero_versao})? As mudanças preparadas nela serão descartadas.`, undefined, gatilho))return;
-        await action({acao:'cancelar_revisao',revisao:v.revisao,motivo:motivo.trim()});
+        if(!motivo||motivo.trim().length<3||!vale())return;
+        if(!await dialogo.confirmar("Descartar alteração", `Descartar a alteração (V${v.numero_versao})? As mudanças preparadas nela serão descartadas.`, undefined, gatilho)||!vale())return;
+        await action({acao:'cancelar_revisao',revisao:v.revisao,motivo:motivo.trim(),esperadoEdicao:esperadoDaEdicao(data,v)});
+    }
+    async function recusarComercial(gatilho: HTMLButtonElement){
+        if(!v)return;
+        const vale=capturarSelecao();
+        const m=await dialogo.perguntar('Recusar condição comercial', 'Motivo da recusa comercial. A reserva e a preparação serão mantidas.', '', gatilho);
+        if(!m||m.trim().length<3||!vale())return;
+        await action({ acao: 'recusar_comercial', revisao: v.revisao, motivo: m, chaveDecisao: crypto.randomUUID() });
+    }
+    async function retomarContratacao({ currentTarget: gatilho }: React.MouseEvent<HTMLButtonElement>){
+        const esperado=data&&semVersao?esperadoSemVersao(data):null;
+        if(!esperado)return;
+        const vale=capturarSelecao();
+        const motivo=(await dialogo.perguntar('Informar motivo', 'Por que a contratação será retomada com uma nova versão?', '', gatilho))?.trim();
+        if(!motivo||motivo.length<3||!vale())return;
+        if(motivo.length>500){await dialogo.avisar('Use até 500 caracteres no motivo.', gatilho);return;}
+        if(!await dialogo.confirmar(PASSO_RETOMAR, CONFIRMAR_RETOMADA, undefined, gatilho)||!vale())return;
+        // Mesma intenção repete a chave (nova tentativa); outra versão de origem ou outro motivo recebe chave nova.
+        const intencao=JSON.stringify({contrato:cid,ultima:esperado.ultimaVersaoId,motivo});
+        if(pedidoRetomada.current?.intencao!==intencao)pedidoRetomada.current={intencao,chave:crypto.randomUUID()};
+        const r=await executar({acao:'retomar_contratacao',motivo,chaveCriacao:pedidoRetomada.current.chave,esperado},porContrato);
+        if(!vale())return;
+        // P3 do Astra r4: a base só é conferida no clique; recusada, a faixa desta visita passa a indicar o cancelamento.
+        if(r.codigo==='BASE_DO_FECHAMENTO_MUDOU')setRecusaBase(chaveRecusaBase(cid,esperado.ultimaVersaoId));
+        if(!r.ok)return;
+        pedidoRetomada.current=null;
+        // P3 do Astra r2: vindo do link da fila (`?versaoId=` = versão descartada), a consulta da versão antiga sai da URL;
+        // a tela mostra a versão nova e as ações dela, sem "Consultando V2" ao lado.
+        if(urlVersao)router.replace(urlSemVersao(pathname, params), { scroll: false });
+        if((r.data as {destinoDisponivel?:boolean}|undefined)?.destinoDisponivel===false)await dialogo.avisar(AVISO_DESTINO_INDISPONIVEL, gatilho);
     }
     async function criarRevisao(){
         if(!v||!pred)return;
+        const vale=capturarSelecao();
         const intencao=JSON.stringify({versao:v.id,tipo,motivo:motivo.trim()});
         if(pedidoRevisao.current?.intencao!==intencao)pedidoRevisao.current={intencao,chave:crypto.randomUUID()};
-        if(await action(pred.podeSubstituir?{acao:'substituir_preparacao',motivo:motivo.trim(),chaveCriacao:pedidoRevisao.current.chave}:{acao:'nova_versao',tipo,motivo:motivo.trim(),chaveCriacao:pedidoRevisao.current.chave})){pedidoRevisao.current=null;setMotivo('');setAlterarAberto(false);setEditando(true);window.history.replaceState(window.history.state,'','#alteracoes');setDestino('#alteracoes');}
+        const ok=await action(pred.podeSubstituir?{acao:'substituir_preparacao',motivo:motivo.trim(),chaveCriacao:pedidoRevisao.current.chave}:{acao:'nova_versao',tipo,motivo:motivo.trim(),chaveCriacao:pedidoRevisao.current.chave});
+        if(!ok||!vale())return;
+        pedidoRevisao.current=null;setMotivo('');setAlterarAberto(false);setEditando(true);
+        // Mesma família (P3 do Astra r2): a consulta de outra versão não fica ao lado da revisão recém-criada.
+        if(urlVersao)router.replace(urlSemVersao(pathname, params)+'#alteracoes',{scroll:false});else window.history.replaceState(window.history.state,'','#alteracoes');setDestino('#alteracoes');
     }
     async function assinar({ currentTarget: gatilho }: React.MouseEvent<HTMLButtonElement>){
         if(!v?.documento_revisado_id)return;
+        const vale=capturarSelecao(), selecao=cid, versao=v, documentoId=v.documento_revisado_id;
         await dialogo.confirmar("Aprovar e assinar pelo buffet", `${resumoRevisao(v)}\n\nO conteúdo será congelado.`, async () => {
-          setError('');
+          // P2-C do Astra r3: a reautenticação já conta como operação deste contrato (botões de A ocupados, B livre).
+          if(!vale()||!ocupar(selecao))return;
           try {
+            setError('');
             // Renovação anunciada: a reautenticação troca a sessão; sem o anúncio a página seria descartada antes de assinar.
             const auth = await reautenticarSessao(senha);
+            // Troca durante a reautenticação (inclusive A → B → A, P2 do Astra r4) ou tela desmontada: nem a senha da
+            // visita atual é limpa, nem a assinatura da visita anterior é enviada.
+            if (!vale()) return;
             setSenha('');
             if (!auth.ok)
                 throw Error(auth.erro);
             // A chave vale para um documento: nova tentativa repete a chave, outra versão recebe chave nova.
-            chaveAssinatura.current = chaveDaAssinatura(chaveAssinatura.current, v.documento_revisado_id!, () => crypto.randomUUID());
-            await action({ acao: 'assinar', revisao: v.revisao, documentoId: v.documento_revisado_id, chaveIdempotencia: chaveAssinatura.current.chave });
+            chaveAssinatura.current = chaveDaAssinatura(chaveAssinatura.current, documentoId, () => crypto.randomUUID());
+            await enviar(vale, selecao, { acao: 'assinar', revisao: versao.revisao, documentoId, chaveIdempotencia: chaveAssinatura.current.chave }, `/api/admin/contratos/versoes/${versao.id}`);
           } catch (e) {
-            setError(String(e));
+            if(vale())setError(String(e));
+          } finally {
+            desocupar(selecao);
           }
         }, gatilho);
     }
@@ -354,17 +447,17 @@ export default function ContratoAdmin() {
  {!urlContrato && !urlImportacao ? <ListaContratos filtroInicial={lista.aba} buscaInicial={lista.emUso ? buscaLista : ''} onFiltro={(aba, busca) => { setBuscaLista(busca); setUsoProprio(true); guardarBuscaNaAba(TELA_BUSCA, busca); window.history.replaceState(null, '', urlDaLista(pathname, params, aba, Boolean(busca))); }} onAbrir={selecao => trocarSelecao(selecao)} /> : <button type="button" className={styles.voltarLista} onClick={() => trocarSelecao('')}>← Contratos</button>}
  {urlImportacao && <ContratoImportado key={urlImportacao} importacaoId={urlImportacao} />}
  {data && ref && snap && titulo && pred && <><header className={styles.overview}><div className={styles.hero}><div>
- <div className={styles.chips}><span className={styles.badge}>{rotuloContrato(data.contrato.status)}</span>{data.origemHistorica && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{!data.origemHistorica && data.assinaturaPapel?.registros.some(r => r.versaoId === ref.id) && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{referencia?.diagnostico && <span className={styles.chipAlerta}>Conferir</span>}</div>
+ <div className={styles.chips}><span className={styles.badge}>{rotuloContrato(data.contrato.status, semVersao)}</span>{data.origemHistorica && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{!data.origemHistorica && data.assinaturaPapel?.registros.some(r => r.versaoId === ref.id) && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{referencia?.diagnostico && !semVersao && <span className={styles.chipAlerta}>Conferir</span>}</div>
  <h2>{titulo.titulo}{titulo.idade ? ` · ${titulo.idade}` : ''}</h2>
  <p>{[titulo.aniversariante ? snap.contratante.nomeCompleto : null, dataPorExtenso(snap.evento.data), faixaHorario(snap.evento.horarioInicio, snap.evento.horarioFim), titulo.tema ? `Tema ${titulo.tema}` : null].filter(Boolean).join(' · ')}</p></div>
  <div className={styles.total}><span>{temVigente ? 'Valor do contrato' : 'Valor proposto'}</span><strong>{formatarMoeda(snap.comercial.valorFinalContrato)}</strong>
  <div className={styles.actions}>{pred.podeRevisar && <button type="button" disabled={busy} aria-expanded={alterarAberto} onClick={()=>setAlterarAberto(!alterarAberto)}>Alterar contrato</button>}<button type="button" aria-expanded={menuVisivel} aria-controls="menu-mais" onClick={()=>menuVisivel?fecharMenu():setMenuAberto(true)}>Mais</button></div></div></div>
- {referencia?.diagnostico && <p className={styles.notice}>Contrato sem versão ativa ou assinada — conferir.</p>}
+ {referencia?.diagnostico && !semVersao && <p className={styles.notice}>{semFluxo ? ORIENTACAO_SEM_FLUXO : 'Contrato sem versão ativa ou assinada — conferir.'}</p>}
  {menuVisivel && <div id="menu-mais" className={styles.menuMais} role="group" aria-label="Mais ações">
  {data.origemHistorica?.documento && data.origemHistorica.podeVerOriginal && <><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original`} target="_blank" rel="noreferrer">Ver documento original</a><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original?baixar=1`}>Baixar original</a></>}
  {ref.documento_revisado_id && <a target="_blank" rel="noreferrer" href={`/admin/contratos/imprimir?contratoId=${cid}&versaoId=${ref.id}`}>Imprimir contrato completo — V{ref.numero_versao}</a>}
  <p className={styles.discreto}>Referência interna: {cid.slice(0, 8)}</p>
- <div id="cancelar-contrato" tabIndex={-1} className={`${styles.actions} ${styles.anchor}`}>{pred.cancelamento==='FESTA'&&data.festaId ? <CancelarContratoFesta key={data.festaId} festaId={data.festaId} nome={snap.contratante.nomeCompleto} onCancelado={async()=>{await load(cid);}}/> : pred.cancelamento==='CONTRATACAO_INICIAL' ? <button type="button" className={styles.perigo} disabled={busy} onClick={cancelarContratacao}>Cancelar contratação</button> : <p className={styles.discreto}>{data.contrato.status==='CANCELADO'?'Contratação cancelada.':'Cancelamento indisponível para este contrato.'}</p>}</div>
+ <div id="cancelar-contrato" tabIndex={-1} className={`${styles.actions} ${styles.anchor}`}>{pred.cancelamento==='FESTA'&&data.festaId ? <CancelarContratoFesta key={data.festaId} festaId={data.festaId} nome={snap.contratante.nomeCompleto} onCancelado={()=>recarregarSeAtual()}/> : pred.cancelamento==='CONTRATACAO_INICIAL' && (v || semVersao) ? <button type="button" className={styles.perigo} disabled={busy} onClick={cancelarContratacao}>Cancelar contratação</button> : <p className={styles.discreto}>{data.contrato.status==='CANCELADO'?'Contratação cancelada.':'Cancelamento indisponível para este contrato.'}</p>}</div>
  </div>}
  <ol className={styles.etapas} aria-label="Etapas do contrato">{ETAPAS.map((nome, i) => (i < 5 || etapa.mostrarFesta) && <li key={nome} data-situacao={i === etapa.atual ? 'atual' : i < etapa.concluidas ? 'feita' : 'pendente'} aria-current={i === etapa.atual ? 'step' : undefined}>{nome}</li>)}</ol>
  </header>
@@ -379,19 +472,29 @@ export default function ContratoAdmin() {
  <p className={styles.discreto}>Próximo passo: {proximoPasso(v, docs)}</p>
  <div className={styles.actions}>
  {pred.podeGerarPdf && !pdfDaRevisao && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Preparar documento</button>}
- {pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={evento => dialogo.confirmar('Confirmar revisão do PDF', `${resumoRevisao(v)}\n\nConfirmo que revisei o PDF da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`, () => action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }), evento.currentTarget)}>Confirmar revisão do PDF</button></>}
+ {pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={evento => { const vale = capturarSelecao(); void dialogo.confirmar('Confirmar revisão do PDF', `${resumoRevisao(v)}\n\nConfirmo que revisei o PDF da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`, async () => { if (vale()) await action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }); }, evento.currentTarget); }}>Confirmar revisão do PDF</button></>}
  {pred.podeAssinar && <><label>Confirme sua senha <input type="password" value={senha} autoComplete="current-password" onChange={e => setSenha(e.target.value)}/></label><button type="button" data-km-primario className={classePrimaria} disabled={busy || !senha} onClick={assinar}>Aprovar e assinar pelo buffet</button></>}
  {pred.podeLiberar && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => action({ acao: 'liberar', revisao: v.revisao })}>Liberar para o cliente</button>}
  {pred.podeAbrirPublico && <a className={styles.documentButton} href={`/contrato/${cid}`} target="_blank" rel="noreferrer">Abrir página do cliente ↗</a>}
- {!alteracao && data.assinaturaPapel?.podeRegistrar && v.numero_versao === 1 && v.estado_edicao === 'AGUARDANDO_CLIENTE' && data.contrato.status !== 'CANCELADO' && <RegistrarPapelCliente key={v.id} versaoId={v.id} onRegistrado={() => load(cid)} />}
+ {!alteracao && data.assinaturaPapel?.podeRegistrar && v.numero_versao === 1 && v.estado_edicao === 'AGUARDANDO_CLIENTE' && data.contrato.status !== 'CANCELADO' && <RegistrarPapelCliente key={v.id} versaoId={v.id} onRegistrado={() => recarregarSeAtual()} />}
  {pred.podeEditar && <button type="button" disabled={busy} onClick={() => { invalidarConferencia(); setEditando(!editando); }}>{editando ? 'Fechar edição' : 'Editar dados desta revisão'}</button>}
  {pred.podeRevalidar && <button type="button" disabled={busy} onClick={() => void revalidar()}>Revalidar destino</button>}
- {pred.podeRecusarComercial && <button type="button" disabled={busy} onClick={async (evento) => { const m = await dialogo.perguntar('Recusar condição comercial', 'Motivo da recusa comercial. A reserva e a preparação serão mantidas.', '', evento.currentTarget); if (m && m.trim().length >= 3) action({ acao: 'recusar_comercial', revisao: v.revisao, motivo: m, chaveDecisao: crypto.randomUUID() }); }}>Recusar condição comercial</button>}
+ {pred.podeRecusarComercial && <button type="button" disabled={busy} onClick={evento => void recusarComercial(evento.currentTarget)}>Recusar condição comercial</button>}
  {pred.podeCancelarRevisao && <button type="button" disabled={busy} onClick={evento => void cancelarRevisao(evento.currentTarget)}>{alteracao ? 'Descartar alteração' : 'Cancelar revisão'}</button>}
  </div>
  {pred.podeSubstituir && <details><summary>Criar nova revisão</summary><p>Esta versão e a assinatura do buffet serão preservadas. O acesso anterior será encerrado. A nova revisão exigirá novo PDF e nova assinatura do buffet antes da liberação ao cliente.</p><label>Motivo <input value={motivo} maxLength={500} onChange={e => setMotivo(e.target.value)}/></label><button type="button" disabled={busy || motivo.trim().length < 3} onClick={criarRevisao}>Criar nova revisão</button></details>}
  {editando && <EdicaoFesta key={vid} versaoId={vid} revisao={v.revisao} serverError={error} onSave={action} onClose={()=>{invalidarConferencia();setEditando(false);}}/>}
  <details><summary>Ver diferenças</summary>{origem&&<p>Versão anterior preservada: V{origem.numero_versao} → nova versão: V{v.numero_versao} · {rotuloVersao(v)} · motivo: {v.motivo_nova_versao} · criada em {instante(v.criado_em)}</p>}{analise&&<><p>{analise.natureza==='MATERIAL'?'Alteração material':analise.natureza==='DOCUMENTAL'?'Alteração documental / não material':'Nenhuma alteração de conteúdo'}. Esta revisão exige nova assinatura do buffet e do cliente para entrar em vigor, inclusive em correções documentais.</p>{analise.alteraAgenda&&<p>A data e o horário vigentes continuam ocupados até a formalização desta revisão. O destino será revalidado; conflitos impedem a troca.</p>}{analise.reclassificacaoHistorica&&<p data-reclassificacao>Reclassificação do contrato histórico: R$ {analise.reclassificacaoHistorica.valor.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})} de adicionais sem itens passam a compor o pacote. O valor do contrato não muda.</p>}{analise.impactoFinanceiro&&<p>Há impacto financeiro. Recebimentos anteriores são preservados. Após formalização, confira as pendências e ajuste as obrigações futuras pelo fluxo financeiro existente; não há quitação ou estorno automático.</p>}</>}{(analise?.campos ?? v.alteracoes?.campos)?.length ? <div className={styles.tableWrap}><table><thead><tr><th>Campo</th><th>Antes</th><th>Depois</th></tr></thead><tbody>{(analise?.campos ?? v.alteracoes?.campos ?? []).map(d=><tr key={d.campo}><td>{rotuloCampo(d.campo)}</td><td>{valorDiferenca(d.antes,d.campo)}</td><td>{valorDiferenca(d.depois,d.campo)}</td></tr>)}</tbody></table></div>:<p>Nenhuma diferença registrada nesta elaboração.</p>}</details>
+ </section>}
+ {semVersao && <section aria-label={ROTULO_SEM_VERSAO} className={styles.faixa} data-testid="sem-versao">
+ <h2>{tituloSemVersao(ref, origemDaRetomada(data.versoes))}</h2>
+ <p className={styles.discreto}>{RESERVA_SEM_VERSAO}</p>
+ <p className={styles.discreto}>Próximo passo: {baseRecusada ? PASSO_BASE_MUDOU : proximoPasso(null, [], true, !!origemDaRetomada(data.versoes))}</p>
+ {/* P2 do Astra r2: retomar só quando há versão descartada para copiar (mesmo critério do servidor); senão, orientação e cancelar pelo Mais.
+     P3 do Astra r4: depois da recusa por base mudada nesta visita, o botão que falhou sai e fica a orientação de cancelar. */}
+ {baseRecusada ? <p className={styles.notice} role="status" data-testid="base-mudou">{ORIENTACAO_BASE_MUDOU}</p>
+   : origemDaRetomada(data.versoes) ? <div className={styles.actions}><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={retomarContratacao}>{PASSO_RETOMAR}</button></div>
+   : <p className={styles.notice} role="status" data-testid="sem-origem">{ORIENTACAO_SEM_ORIGEM}</p>}
  </section>}
  {!faixa && proximoHistorico && <div className={styles.next}><div><strong>Próximo passo</strong><p>{proximoHistorico}</p></div><a href="#financeiro" onClick={e=>{e.preventDefault();abrirAba('#financeiro');}}>Ver pagamentos</a></div>}
  {versaoDesconhecida && <p className={styles.notice} role="status">Versão não encontrada neste contrato. Mostrando o contrato atual.</p>}
@@ -423,7 +526,7 @@ export default function ContratoAdmin() {
  <section id="painel-documentos" role="tabpanel" aria-labelledby="aba-documentos" className={styles.panel} hidden={aba !== 'documentos'}>
  <h2 id="documentacao">Documentos</h2>
  {v && avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote.codigo)}
- {v?.estado_edicao === 'EM_ELABORACAO' && <details className={styles.documentDetails} open><summary>Observações do documento</summary><label>Observações exclusivamente documentais<textarea value={note} maxLength={2000} onChange={e => { setNote(e.target.value); invalidarConferencia(); }} style={{ width: '100%', minHeight: 90 }}/></label><p>Não use observações para mudar valores, datas, partes ou obrigações operacionais.</p><button type="button" disabled={busy} onClick={() => action({ acao: 'salvar', revisao: v.revisao, observacoesDocumentais: note })}>Salvar revisão</button> <button type="button" disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Gerar PDF da revisão</button></details>}
+ {v?.estado_edicao === 'EM_ELABORACAO' && <details className={styles.documentDetails} open><summary>Observações do documento</summary><label>Observações exclusivamente documentais<textarea value={note} maxLength={2000} onChange={e => { setNote(e.target.value); invalidarConferencia(); }} style={{ width: '100%', minHeight: 90 }}/></label><p>Não use observações para mudar valores, datas, partes ou obrigações operacionais.</p><button type="button" disabled={busy} onClick={() => action({ acao: 'salvar', revisao: v.revisao, observacoesDocumentais: note })}>Salvar revisão</button>{/* Mesma família (P2 do Astra r2): a aba Documentos não oferece o PDF que o servidor recusaria. */}{pred.podeGerarPdf && <> <button type="button" disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Gerar PDF da revisão</button></>}</details>}
  {faixa && v && v.id !== ref.id && <><h3>Da alteração · {rotuloVersao(v)}</h3><ListaDocumentos docs={docs} vazio="Nenhum documento gerado nesta alteração." docUrl={docUrl} /><Comprovantes v={v} assinaturas={signatures} docUrl={docUrl} papel={data.assinaturaPapel?.registros.find(r => r.versaoId === v.id)} /></>}
  <h3>{temVigente ? `Contrato que vale hoje · V${ref.numero_versao}` : `Contrato em preparação · V${ref.numero_versao}`}</h3>
  <ListaDocumentos docs={data.documentos.filter(d => d.contrato_versao_id === ref.id)} vazio={ref.estado_edicao ? 'Nenhum documento gerado.' : 'Documento anterior disponível no arquivo preservado. Ainda não importado para impressão nesta tela.'} docUrl={docUrl} />
@@ -431,7 +534,7 @@ export default function ContratoAdmin() {
  <div className={styles.documentList}><article className={styles.documentRow} aria-label="Resumo da contratação"><div><h3>Resumo da contratação</h3><p>Informações comerciais e operacionais</p></div><div className={styles.documentActions}><a className={styles.documentButton} target="_blank" rel="noreferrer" href={`/admin/contratos/resumo?contratoId=${cid}&versaoId=${ref.id}`}>Visualizar resumo</a><a className={styles.documentButton} target="_blank" rel="noreferrer" href={`/admin/contratos/resumo?contratoId=${cid}&versaoId=${ref.id}&baixar=1`}>Baixar PDF do resumo</a><a className={styles.documentButton} target="_blank" rel="noreferrer" href={`/admin/contratos/resumo?contratoId=${cid}&versaoId=${ref.id}&imprimir=1`}>Imprimir resumo</a></div></article></div>
  {ref.documento_revisado_id && <a className={styles.documentButton} target="_blank" rel="noreferrer" href={`/admin/contratos/imprimir?contratoId=${cid}&versaoId=${ref.id}`}>Imprimir contrato completo — V{ref.numero_versao}</a>}
  </section>
- <section id="painel-financeiro" role="tabpanel" aria-labelledby="aba-financeiro" className={styles.panel} hidden={aba !== 'financeiro'}><section id="financeiro" tabIndex={-1} aria-label="Pagamentos" className={`${styles.anchor} ${destino==='#financeiro'?styles.financialAnchor:''}`}>{saida==='CARREGAR'?<PagamentosResumo key={financeiroKey} contratoId={cid} temVigente={temVigente} onReady={financeiroCarregado}/>:saida==='MULTIPLOS'?<p className={styles.notice} role="status">Pagamentos precisam de conferência: há mais de uma obrigação registrada.</p>:saida==='AGUARDAR_REVISAO'?<p role="status">Há uma revisão do contrato em andamento. Conclua ou cancele a revisão para registrar os pagamentos.</p>:saida==='CONFERIR_HISTORICO'&&data.origemHistorica?<IntegracaoContrato key={`fin:${data.origemHistorica.importacaoId}`} importacaoId={data.origemHistorica.importacaoId} modoInicial="financeiro"/>:<CriarPlanoFinanceiro key={financeiroKey} contexto={contextoCriacao(data)} onCreated={async()=>{await load(cid);window.location.hash='financeiro';}}/>}</section></section>
+ <section id="painel-financeiro" role="tabpanel" aria-labelledby="aba-financeiro" className={styles.panel} hidden={aba !== 'financeiro'}><section id="financeiro" tabIndex={-1} aria-label="Pagamentos" className={`${styles.anchor} ${destino==='#financeiro'?styles.financialAnchor:''}`}>{saida==='CARREGAR'?<PagamentosResumo key={financeiroKey} contratoId={cid} temVigente={temVigente} onReady={financeiroCarregado}/>:saida==='MULTIPLOS'?<p className={styles.notice} role="status">Pagamentos precisam de conferência: há mais de uma obrigação registrada.</p>:saida==='AGUARDAR_REVISAO'?<p role="status">Há uma revisão do contrato em andamento. Conclua ou cancele a revisão para registrar os pagamentos.</p>:saida==='CONFERIR_HISTORICO'&&data.origemHistorica?<IntegracaoContrato key={`fin:${data.origemHistorica.importacaoId}`} importacaoId={data.origemHistorica.importacaoId} modoInicial="financeiro"/>:<CriarPlanoFinanceiro key={financeiroKey} contexto={contextoCriacao(data)} onCreated={async()=>{const vale=capturarSelecao();if(!vale())return;if(!await load(cid)||!vale())return;window.location.hash='financeiro';}}/>}</section></section>
  <section id="painel-historico" role="tabpanel" aria-labelledby="aba-historico" className={styles.panel} hidden={aba !== 'historico'}><h2 id="historico">Histórico</h2>
  <div className={styles.chips} role="group" aria-label="Filtrar histórico">{([['TUDO','Tudo'],['VERSOES','Versões do contrato'],['ASSINATURAS','Assinaturas']] as const).map(([id, rotulo]) => <button key={id} type="button" aria-pressed={filtroHistorico === id} onClick={() => setFiltroHistorico(id)}>{rotulo}</button>)}</div>
  {data.origemHistorica && filtroHistorico !== 'ASSINATURAS' && <OrigemHistoricaContrato origem={data.origemHistorica} />}

@@ -9,6 +9,7 @@ import { salvarPacoteComercial } from "../../comercial/pacote-comercial.ts";
 import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { criarBloqueioAgenda } from "../../disponibilidade/repositories/disponibilidade.repository.ts";
+import { travarConfiguracaoAgenda } from "../../agenda/trava-configuracao.ts";
 import type { Interpretacao } from "./core.ts";
 import { carregarMultiempresa, cod, fixturesMultiempresa, flags, semGanchos, SENHA } from "./harness-multiempresa.ts";
 import type { ConteudoSaida } from "./transporte.ts";
@@ -55,6 +56,8 @@ async function contratacao(c: Client, empresaId: string, clienteId: string, data
   const id = async (sql: string, v: unknown[]) => (await c.query<{ id: string }>(sql, v)).rows[0].id;
   await c.query("BEGIN");
   try {
+    // A festa e o contrato pedem a trava da configuração da agenda (migration 114), tomada como a entrada, antes de tudo.
+    await travarConfiguracaoAgenda(c as unknown as DbExecutor, empresaId, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
     const u = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Assinante E-ME1', $2, 'ADMINISTRATIVO', true) RETURNING id`, [`${cod("ass")}@example.test`, SENHA]);
     const m = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [empresaId, u]);
     await c.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
@@ -149,10 +152,14 @@ test("E-ME1 r3: caso 10 completo — pacotes, preços, orçamento, agenda, contr
       for (const r of (await q("SELECT id FROM pacotes WHERE empresa_id=$1 UNION ALL SELECT id FROM tabelas_preco WHERE empresa_id=$1", [e])).rows) idsDe[e].add(String(r.id));
     }
     const dA = somarDias(hoje, 41), dB = somarDias(hoje, 43), dPreco = somarDias(hoje, 50);
-    await q("BEGIN");
-    await criarBloqueioAgenda({ data: dA, diaInteiro: true, motivo: "Festa sintética de A", usuarioId: sA.usuario_id, empresaId: A }, ex);
-    await criarBloqueioAgenda({ data: dB, diaInteiro: true, motivo: "Festa sintética de B", usuarioId: sB.usuario_id, empresaId: B }, ex);
-    await q("COMMIT");
+    // Liberar agenda com mais de um salão (rev. 3): o bloqueio exige a trava da configuração da empresa na mesma
+    // transação; a fixture a toma como a entrada, uma transação por empresa (como agenda-062 e concorrencia-ida-saloes).
+    for (const [d, e, s, r] of [[dA, A, sA, "A"], [dB, B, sB, "B"]] as const) {
+      await q("BEGIN");
+      await travarConfiguracaoAgenda(ex, e, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      await criarBloqueioAgenda({ data: d, diaInteiro: true, motivo: `Festa sintética de ${r}`, usuarioId: s.usuario_id, empresaId: e }, ex);
+      await q("COMMIT");
+    }
     // Tabela de preços (pronta PRECOS com PDF próprio) de cada empresa: o Wall-e só calcula com a tabela publicada.
     for (const [e, s, r] of [[A, sA, "A"], [B, sB, "B"]] as const) {
       const arq = await biblioteca.salvarArquivo(s as never, { nome: `tabela-${r}.pdf`, bytes: Buffer.from(`%PDF-1.4

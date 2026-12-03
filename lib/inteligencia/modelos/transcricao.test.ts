@@ -17,25 +17,52 @@ const PRECO_ATUAL = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna
 const PRECO_COM_MINUTO = JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-6-luna": { entrada: 0.10, saida: 0.50, cache: 0.01 }, "OPENAI:whisper-1": { porMinuto: 0.006 }, "OPENAI:gpt-transcribe": { porMinuto: 0.0045 }, "FAKE:transcricao-fake": { porMinuto: 0.006 } } });
 const ORCAMENTO_CUSTO = JSON.stringify({ moeda: "USD", porEmpresa: { custoDiario: 1 } });
 
-/** Ogg/Opus sintético: página 0 com OpusHead (pre-skip 312) e uma última página com a granule de `segundos`. */
-function ogg(segundos: number, { serial = 7, serialFinal = serial, granuleFinal }: { serial?: number; serialFinal?: number; granuleFinal?: bigint } = {}) {
-  const pagina = (granule: bigint, serialDaPagina: number, corpo: Uint8Array, flags: number) => {
-    const p = new Uint8Array(27 + 1 + corpo.length);
+/** Ogg/Opus sintético com OpusHead (pre-skip 312), OpusTags e páginas de áudio. */
+function ogg(segundos: number, {
+  serial = 7, serialFinal = serial, paginasAnteriores = [], granuleFinal, marcarFim = true,
+  pacotePendente = false, continuarPacote = false, canais = 1, mapeamento = [0],
+}: {
+  serial?: number;
+  serialFinal?: number;
+  paginasAnteriores?: { granule: bigint; segmentos?: number[] }[];
+  granuleFinal?: bigint;
+  marcarFim?: boolean;
+  pacotePendente?: boolean;
+  continuarPacote?: boolean;
+  canais?: number;
+  mapeamento?: number[];
+} = {}) {
+  const pagina = (granule: bigint, serialDaPagina: number, corpo: Uint8Array, flags: number, segmentos = [corpo.length]) => {
+    const p = new Uint8Array(27 + segmentos.length + corpo.length);
     const v = new DataView(p.buffer);
     p.set([0x4f, 0x67, 0x67, 0x53, 0]);
     p[5] = flags;
     v.setBigUint64(6, granule, true);
     v.setUint32(14, serialDaPagina, true);
-    p[26] = 1;
-    p[27] = corpo.length;
-    p.set(corpo, 28);
+    p[26] = segmentos.length;
+    p.set(segmentos, 27);
+    p.set(corpo, 27 + segmentos.length);
     return p;
   };
-  const cabeca = new Uint8Array(19);
+  const cabeca = new Uint8Array(18 + mapeamento.length);
   cabeca.set(new TextEncoder().encode("OpusHead"));
-  cabeca[8] = 1; cabeca[9] = 1;
+  cabeca[8] = 1; cabeca[9] = canais;
   new DataView(cabeca.buffer).setUint16(10, 312, true);
-  const partes = [pagina(0n, serial, cabeca, 2), pagina(0n, serial, new Uint8Array(40), 0), pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal, new Uint8Array(30), 4)];
+  cabeca.set(mapeamento, 18);
+  const tags = new Uint8Array(16);
+  tags.set(new TextEncoder().encode("OpusTags"));
+  const partes = [
+    pagina(0n, serial, cabeca, 2),
+    pagina(0n, serial, tags, 0),
+  ];
+  for (const { granule, segmentos = [30] } of paginasAnteriores) {
+    const corpo = new Uint8Array(segmentos.reduce((total, tamanho) => total + tamanho, 0));
+    partes.push(pagina(granule, serial, corpo, 0, segmentos));
+  }
+  const segmentosFinais = pacotePendente ? [30, 255] : [30];
+  const flagsFinais = (marcarFim ? 4 : 0) | (continuarPacote ? 1 : 0);
+  partes.push(pagina(granuleFinal ?? BigInt(Math.round(312 + segundos * 48_000)), serialFinal,
+    new Uint8Array(pacotePendente ? 285 : 30), flagsFinais, segmentosFinais));
   const bytes = new Uint8Array(partes.reduce((n, p) => n + p.length, 0));
   let pos = 0;
   for (const p of partes) { bytes.set(p, pos); pos += p.length; }
@@ -176,6 +203,85 @@ test("A1 provedor de transcrição é papel próprio: conversa em DEEPSEEK e tra
   assert.equal(novo?.id, "DEEPSEEK");
 });
 
+test("A1 duração: aceita Ogg/Opus sem marca de fim quando a última página está inteira e informa a duração", () => {
+  // Sete páginas no mesmo serial: OpusHead, OpusTags e cinco páginas de áudio.
+  const paginasAnteriores = [72_000n, 144_000n, 216_000n, 288_000n].map(granule => ({ granule }));
+  const granuleFinal = 363_192n;
+  const semFim = ogg(0, { marcarFim: false, paginasAnteriores, granuleFinal });
+  assert.equal(duracaoOggOpus(semFim), 7.56);
+  assert.equal(duracaoOggOpus(ogg(0, { paginasAnteriores, granuleFinal })), 7.56);
+  assert.equal(duracaoOggOpus(new Uint8Array([...semFim, 0])), null, "byte após a última página");
+  assert.equal(duracaoOggOpus(semFim.subarray(0, -1)), null, "corpo da última página truncado");
+  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, paginasAnteriores, granuleFinal: -1n })), null, "granule final igual a -1");
+  assert.equal(duracaoOggOpus(ogg(0, { marcarFim: false, granuleFinal: -1n })), null, "sem granule de áudio válido");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim: false, pacotePendente: true })), null, "pacote pendente após pacote completo");
+
+  const fimAntesDoAudio = semFim.slice();
+  fimAntesDoAudio[27 + 1 + 19 + 5] = 4;
+  assert.equal(duracaoOggOpus(fimAntesDoAudio), null, "página do mesmo fluxo depois da marca de fim");
+});
+
+test("A1 duração: recusa granule regressivo ou repetido em página de áudio sem fim antes da reserva", async () => {
+  const fake = criarTranscritorFake(() => ({ texto: "oi", segundos: null, modelo: "transcricao-fake" }));
+  const { d, registro } = deps(fake);
+  let reservas = 0;
+  const reservar = registro.reservar;
+  registro.reservar = (pedido) => { reservas++; return reservar(pedido); };
+  const granuleRepetido = 20n * 48_000n + 312n;
+  for (const granule of [61n * 48_000n + 312n, granuleRepetido]) {
+    const bytes = ogg(20, { marcarFim: false, paginasAnteriores: [{ granule }] });
+    assert.equal(duracaoOggOpus(bytes), null);
+    assert.deepEqual(await transcreverComOrcamento(d, { bytes, mime: "audio/ogg" }, alvo), { ok: false, causa: "SEM_DURACAO" });
+  }
+  assert.equal(reservas, 0);
+  assert.equal(fake.chamadas.length, 0);
+  assert.equal(duracaoOggOpus(ogg(20, { paginasAnteriores: [{ granule: granuleRepetido }] })), 20);
+});
+
+test("A1 duração: granule -1 intermediário exige que nenhum pacote termine na página", () => {
+  const marcarFim = false;
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, paginasAnteriores: [{ granule: -1n }] })), null);
+  for (const [segmentos, esperado] of [[[30, 255], null], [[255], 20]] as const) {
+    const paginasAnteriores = [{ granule: -1n, segmentos: [...segmentos] }];
+    assert.equal(duracaoOggOpus(ogg(20, { marcarFim, paginasAnteriores, continuarPacote: true })), esperado);
+  }
+});
+
+test("A1 duração: bit de continuação precisa corresponder ao pacote pendente", () => {
+  const marcarFim = false;
+  const paginasAnteriores = [{ granule: 48_000n, segmentos: [30, 255] }];
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, paginasAnteriores })), null);
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, paginasAnteriores, continuarPacote: true })), 20);
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, continuarPacote: true })), null);
+});
+
+test("A1 duração: valida a versão e o mapeamento de canais do OpusHead", () => {
+  const marcarFim = false;
+  const incompativel = ogg(20, { marcarFim });
+  incompativel[28 + 8] = 16;
+  assert.equal(duracaoOggOpus(incompativel), null, "versão incompatível");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais: 0 })), null, "zero canais");
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais: 3 })), null, "família 0 com três canais");
+
+  const canais = 3;
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento: [1, 2, 1, 0, 2, 1] })), 20);
+  for (const mapeamento of [[1, 2, 1, 0, 2], [1, 0, 0, 0, 2, 1], [1, 1, 2, 0, 2, 1], [1, 2, 1, 0, 3, 1]]) {
+    assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento })), null, mapeamento.join(", "));
+  }
+});
+
+test("A1 duração: mapeamento ambissônico exige ordem completa com par estéreo opcional", () => {
+  const marcarFim = false;
+  for (const [canais, esperado] of [[4, 20], [5, null], [6, 20]] as const) {
+    const acoplados = canais === 6 ? 1 : 0;
+    const mapeamento = [2, canais - acoplados, acoplados, ...Array.from({ length: canais }, (_, canal) => canal)];
+    assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento })), esperado, `família 2 com ${canais} canais`);
+  }
+  const canais = 5;
+  const mapeamento = [3, canais, 0, ...new Uint8Array(2 * canais * canais)];
+  assert.equal(duracaoOggOpus(ogg(20, { marcarFim, canais, mapeamento })), null, "família 3 com cinco canais");
+});
+
 test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva", async () => {
   assert.equal(duracaoOggOpus(ogg(12)), 12);
   assert.equal(duracaoOggOpus(ogg(59.5)), 59.5);
@@ -200,9 +306,11 @@ test("A1 duração: exige Ogg/Opus de fluxo único e até 60 s antes da reserva"
     assert.deepEqual(await transcreverComOrcamento(d, invalido, alvo), { ok: false, causa: "SEM_DURACAO" });
     assert.deepEqual([fake.chamadas.length, registro.reservas.size], [0, 0]);
   }
-  const longo = deps(fake);
-  assert.deepEqual(await transcreverComOrcamento(longo.d, { bytes: ogg(61), mime: "audio/ogg" }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
-  assert.deepEqual([fake.chamadas.length, longo.registro.reservas.size], [0, 0]);
+  for (const marcarFim of [true, false]) {
+    const longo = deps(fake);
+    assert.deepEqual(await transcreverComOrcamento(longo.d, { bytes: ogg(61, { marcarFim }), mime: "audio/ogg" }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
+    assert.deepEqual([fake.chamadas.length, longo.registro.reservas.size], [0, 0]);
+  }
   const curto = deps(fake);
   assert.deepEqual(await transcreverComOrcamento(curto.d, { bytes: ogg(20), mime: "audio/ogg" }, alvo), { ok: true, texto: "oi", segundos: 20 });
   assert.equal(curto.registro.usos[0].custoEstimadoMicros, 2000);
@@ -257,7 +365,7 @@ test("A1 adaptador OPENAI: multipart com áudio, modelo, idioma e formato da res
   const t2 = criarTranscritorOpenAI({ ...env, AI_TRANSCRIPTION_MODEL: "gpt-4o-transcribe" }, buscar);
   proxima = () => resposta({ text: "oi", usage: { type: "duration", seconds: 61 } });
   const d2 = deps(t2, { precos: tabelaDoAmbiente({ AI_PRICING_JSON: JSON.stringify({ moeda: "USD", modelos: { "OPENAI:gpt-4o-transcribe": { porMinuto: 0.006 } } }) }) });
-  assert.deepEqual(await transcreverComOrcamento(d2.d, audio, alvo), { ok: false, causa: "LONGO_DEMAIS" });
+  assert.deepEqual(await transcreverComOrcamento(d2.d, { ...audio, bytes: ogg(20, { marcarFim: false }) }, alvo), { ok: false, causa: "LONGO_DEMAIS" });
   const formGpt4o = pedidos[1].init.body as FormData;
   assert.deepEqual([...formGpt4o.keys()], ["file", "model", "response_format", "language"]);
   assert.equal(formGpt4o.get("model"), "gpt-4o-transcribe");

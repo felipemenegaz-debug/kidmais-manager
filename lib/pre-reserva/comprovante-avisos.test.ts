@@ -53,6 +53,8 @@ test('regra de comprovante pendente: aceite atual, sem marcação e sem recebime
   assert.match(sql, /c\.aceite_sequencia = \(SELECT max\(a\.sequencia\) FROM pre_reserva_aceites a WHERE a\.empresa_id = c\.empresa_id AND a\.fechamento_id = c\.fechamento_id\)/);
   assert.match(sql, /r\.aceite_sequencia = c\.aceite_sequencia/);
   assert.match(sql, /r\.motivo_sem_garantia IS DISTINCT FROM 'VALOR_DIVERGENTE'/, 'NULL encerra; só divergente não encerra');
+  assert.match(sql, /fp\.empresa_id = c\.empresa_id AND fp\.id = c\.fechamento_id AND fp\.status NOT IN \('CANCELADO', 'RECUSADO', 'EXPIRADO'\)/,
+    'pedido recusado (a recusa grava CANCELADO), recusado ou expirado não tem comprovante pendente');
   // A mesma regra serve o selo, o e-mail de chegada e o aviso de 12 h: nenhuma outra cópia da condição no código.
   const fonte = readFileSync(new URL('./comprovante-avisos.ts', import.meta.url), 'utf8');
   assert.equal(fonte.match(/conferido_em IS NULL/g)?.length, 1);

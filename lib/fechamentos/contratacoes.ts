@@ -1,4 +1,5 @@
 import type { DbExecutor } from '../db/contracts';
+import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, ROTULO_SEM_VERSAO, existeOrigemDaRetomadaSql, semVersaoSemFluxoSql, semVersaoUtilizavelSql } from '../contratos/versao-referencia.ts';
 
 export const estadosEmContratacao = ['RASCUNHO', 'AGUARDANDO_APROVACAO', 'APROVADO', 'AGUARDANDO_CONTRATO', 'CONTRATO_ASSINADO', 'AGUARDANDO_PAGAMENTO', 'CONFIRMADO'];
 export type ContratacaoRow = {
@@ -6,14 +7,20 @@ export type ContratacaoRow = {
     pacote: string; convidados: number; criadoEm: string; status: string; formaPagamento: string | null;
     contratoId: string | null; contratoStatus: string | null; versaoId: string | null;
     edicaoEstado: string | null; documentoRevisado: boolean; valorContratual: string | null; temFesta: boolean;
+    /** F1a: AGUARDANDO_ASSINATURA sem versão utilizável (mesma regra da lista e da tela). */
+    semVersaoUtilizavel?: boolean;
+    /** P2-b do Astra r1: contrato antigo sem contrato_fluxos no mesmo estado — "Conferir", sem retomar nem cancelar. */
+    semVersaoSemFluxo?: boolean;
+    /** P2 do Astra r2: há versão CANCELADA para copiar (mesmo critério do servidor e da tela). */
+    retomavel?: boolean;
 };
-export type Contratacao = Omit<ContratacaoRow, 'temFesta' | 'documentoRevisado'> & {
+export type Contratacao = Omit<ContratacaoRow, 'temFesta' | 'documentoRevisado' | 'semVersaoUtilizavel' | 'semVersaoSemFluxo' | 'retomavel'> & {
     situacao: string; proximoPasso: string; acao: { titulo: string; href: string }; acessoPublico: string | null;
 };
 
 /** Presentation only. Never advances a contract, creates Festa or reserves an interval. */
 export function classificarContratacao(row: ContratacaoRow): Contratacao | null {
-    if (row.temFesta || row.contratoStatus === 'CANCELADO' || (row.edicaoEstado === 'CANCELADA' && row.contratoStatus !== 'ASSINADO') || !estadosEmContratacao.includes(row.status)) return null;
+    if (row.temFesta || row.contratoStatus === 'CANCELADO' || (row.edicaoEstado === 'CANCELADA' && row.contratoStatus !== 'ASSINADO' && !row.semVersaoUtilizavel && !row.semVersaoSemFluxo) || !estadosEmContratacao.includes(row.status)) return null;
     let situacao = 'Fechamento em preparação', titulo = 'Abrir revisão', proximoPasso = 'Conferir os dados do fechamento.';
     const href = row.contratoId
         ? `/admin/contratos?contratoId=${encodeURIComponent(row.contratoId)}${row.versaoId ? `&versaoId=${encodeURIComponent(row.versaoId)}` : ''}`
@@ -23,7 +30,17 @@ export function classificarContratacao(row: ContratacaoRow): Contratacao | null 
         titulo = 'Abrir contrato';
         situacao = 'Contrato em elaboração';
         proximoPasso = 'Conferir o contrato e preparar o documento para assinatura.';
-        if (row.edicaoEstado === 'AGUARDANDO_CLIENTE') {
+        if (row.semVersaoUtilizavel) {
+            situacao = ROTULO_SEM_VERSAO;
+            // P2 do Astra r2: retomar só com versão descartada para copiar (existeOrigemDaRetomadaSql = origemDaRetomada).
+            if (row.retomavel) {
+                titulo = PASSO_RETOMAR;
+                proximoPasso = 'Abrir o contrato e criar nova versão com os dados da versão descartada.';
+            } else proximoPasso = ORIENTACAO_SEM_ORIGEM;
+        } else if (row.semVersaoSemFluxo) {
+            situacao = 'Conferir';
+            proximoPasso = ORIENTACAO_SEM_FLUXO;
+        } else if (row.edicaoEstado === 'AGUARDANDO_CLIENTE') {
             situacao = 'Aguardando assinatura do cliente';
             proximoPasso = 'Acompanhar a assinatura do cliente pelo acesso público.';
             acessoPublico = `/contrato/${encodeURIComponent(row.contratoId)}`;
@@ -66,6 +83,8 @@ export function classificarContratacao(row: ContratacaoRow): Contratacao | null 
         situacao, proximoPasso, acao: { titulo, href }, acessoPublico };
 }
 
+/** Sem versão utilizável: a fila aponta para a última versão (a descartada), não para versao_atual. */
+const SEM_VERSAO = semVersaoUtilizavelSql('c', 'cf');
 export const contratacoesSql = `WITH fila AS (
  SELECT f.id, f.cliente_id AS "clienteId", COALESCE(cl.nome_completo,'Cliente não vinculado') AS cliente, cl.status AS "clienteStatus",
  f.data_evento::text AS data, f.horario_inicio::text AS inicio, f.horario_fim::text AS fim,
@@ -74,7 +93,10 @@ export const contratacoesSql = `WITH fila AS (
  c.id AS "contratoId", c.status AS "contratoStatus", v.id AS "versaoId", e.estado AS "edicaoEstado",
  (e.documento_revisado_id IS NOT NULL) AS "documentoRevisado",
  v.snapshot->'comercial'->>'valorFinalContrato' AS "valorContratual",
- EXISTS(SELECT 1 FROM public.festas ft WHERE ft.contrato_id=c.id) AS "temFesta"
+ EXISTS(SELECT 1 FROM public.festas ft WHERE ft.contrato_id=c.id) AS "temFesta",
+ COALESCE(${SEM_VERSAO}, false) AS "semVersaoUtilizavel",
+ COALESCE(${semVersaoSemFluxoSql('c', 'cf')}, false) AS "semVersaoSemFluxo",
+ COALESCE(${existeOrigemDaRetomadaSql('c')}, false) AS "retomavel"
  FROM public.fechamentos f
  LEFT JOIN public.clientes cl ON cl.id=f.cliente_id
  LEFT JOIN public.pacotes p ON p.id=f.pacote_id
@@ -82,7 +104,7 @@ export const contratacoesSql = `WITH fila AS (
  LEFT JOIN public.contrato_fluxos cf ON cf.contrato_id=c.id
  LEFT JOIN public.contrato_versoes v ON v.contrato_id=c.id AND
  (v.id=COALESCE(cf.versao_em_preparacao_id,cf.versao_vigente_id)
-  OR (cf.versao_em_preparacao_id IS NULL AND cf.versao_vigente_id IS NULL AND v.numero_versao=c.versao_atual))
+  OR (cf.versao_em_preparacao_id IS NULL AND cf.versao_vigente_id IS NULL AND v.numero_versao=CASE WHEN ${SEM_VERSAO} THEN (SELECT max(uv.numero_versao) FROM public.contrato_versoes uv WHERE uv.contrato_id=c.id) ELSE c.versao_atual END))
  LEFT JOIN public.contrato_edicoes e ON e.contrato_versao_id=v.id
  WHERE f.empresa_id=$3::uuid AND f.status=ANY($1::text[]) AND ($2::uuid IS NULL OR f.cliente_id=$2::uuid)
  ) SELECT * FROM fila WHERE NOT "temFesta" AND "contratoStatus" IS DISTINCT FROM 'CANCELADO'

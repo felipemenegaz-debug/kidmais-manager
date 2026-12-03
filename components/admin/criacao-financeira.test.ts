@@ -147,7 +147,7 @@ test('creation hands back to existing panel; receipt and revision mechanisms sta
   assert.match(source, /saida==='CARREGAR'\?<PagamentosResumo/);
   assert.match(readFileSync('components/admin/PagamentosResumo.tsx', 'utf8'), /<FinanceiroContrato key=\{contratoId\} contratoId=\{contratoId\}/);
   assert.match(source, /contexto=\{contextoCriacao\(data\)\}/);
-  assert.match(source, /onCreated=\{async\(\)=>\{await load\(cid\)/);
+  assert.match(source, /onCreated=\{async\(\)=>\{const vale=capturarSelecao\(\);if\(!vale\(\)\)return;if\(!await load\(cid\)\|\|!vale\(\)\)return;window\.location\.hash='financeiro'/);
   const panel = readFileSync('components/admin/FinanceiroContrato.tsx', 'utf8');
   for (const text of ['Registrar recebimento', 'CARTAO', 'registrarMovimento', 'Reprogramar cronograma', 'pendencias']) assert(panel.includes(text));
 });

@@ -22,46 +22,17 @@ const FALHAS_CONHECIDAS = [
   // Rodada completa de 01/12/2026 na base cd76b0bd (cluster local 18, 400 execuções): estas 12 falhas se repetiram com o
   // executor original da base, sem nenhuma mudança desta tarefa. Nenhuma suíte foi alterada para passar.
   // Saíram depois: mapa-dados [130] (01/12/2026, coluna classificada no mapa); sem-fonte [082] (01/12/2026, o teste passa
-  // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563).
-  {
-    suite: "lib/assinatura/comprovante-096.postgres.test.ts",
-    modelo: "089",
-    teste: "4. oferta nova grava o comprovante na mesma transação; retomada não duplica; imutável; síntese e leitura",
-    mensagem: "identidade da Kidmais segue por marcador (decisão de Felipe)",
-    motivo: "o texto de identidade já traz a razão social real; o teste ainda espera o marcador [RAZÃO SOCIAL DO NOVO CNPJ]",
-    desde: "2026-12-01 (base cd76b0bd)",
-  },
-  {
-    suite: "lib/assinatura/comprovante-096.postgres.test.ts",
-    modelo: "089",
-    teste: "5. cópia por e-mail: chave desligada não envia; enviada uma vez; falha registrada sem apagar; registro único",
-    mensagem: "'ENVIADO'",
-    motivo: "envio da cópia fica FALHOU em vez de ENVIADO; provável efeito do teste 4 interrompido no mesmo arquivo (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  },
-  ...["b14-P10", "b14-P11"].map((modelo) => ({
-    suite: "lib/promocao/candidata-dormente-b19.postgres.test.ts",
-    modelo,
-    teste: "B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexões: 503 SchemaMcpAusente sem a 105, lista e 404 com ela",
-    mensagem: "500 !== 503",
-    motivo: "sem a 105, a rota responde 500 em vez de 503 SchemaMcpAusente (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  })),
-  ...["b14-P12", "b14-P12-sem091", "b14-P12-118", "b14-P12-118-sem091"].map((modelo) => ({
-    suite: "lib/promocao/candidata-dormente-b19.postgres.test.ts",
-    modelo,
-    teste: "B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexões: 503 SchemaMcpAusente sem a 105, lista e 404 com ela",
-    mensagem: "105 presente: lista (vazia), canal desligado",
-    motivo: "com a 105, a lista de conexões não responde como o teste espera (a investigar)",
-    desde: "2026-12-01 (base cd76b0bd)",
-  })),
+  // o node:crypto real ao service.ts, como resultado.postgres e service.test já faziam desde eb38e563); candidata-dormente-b19
+  // (105) nos 6 modelos (02/12/2026, o teste simula as dependências novas da rota de conexões e espera falhasDisponiveis,
+  // ambos de a924a75d); comprovante-096 [089] testes 4 e 5 (02/12/2026, o teste 4 espera a identidade real da Demerzel
+  // Labs dos textos legais R-5, decisão de Felipe; o 5 dependia do 4 terminar).
   {
     suite: "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts",
     modelo: "112",
     teste: "E-ME1 r3: caso 10 completo — pacotes, preços, orçamento, agenda, contratos e link isolados entre empresas no MULTI",
-    mensagem: "Trava da configuração da agenda ausente nesta transação.",
-    motivo: "caso 10: o teste cria bloqueio de agenda sem a trava de configuração exigida desde a mudança da agenda",
-    desde: "2026-12-01 (base cd76b0bd; já conhecida em 30/11)",
+    mensagem: "10-P: B lista o próprio pacote",
+    motivo: "caso 10: o Wall-e não responde à empresa B (lotes SEM_TAREFA); antes a falta da trava da agenda no teste escondia isto (03/12/2026: o teste passou a tomar a trava)",
+    desde: "2026-12-03 (staging 3638021f; antes, desde 30/11, parava na trava da agenda)",
   },
   {
     suite: "lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts",

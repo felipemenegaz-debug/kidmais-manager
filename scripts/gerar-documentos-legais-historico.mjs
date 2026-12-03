@@ -9,9 +9,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ARQ = 'lib/cadastro/documentos-legais.ts';
+const CAMINHOS = [ARQ, ...['comum', 'termos', 'privacidade', 'dpa'].map((sufixo) => `lib/cadastro/documentos-legais-${sufixo}.ts`)];
 const BASE = process.argv[2] ?? '326895e';
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-const commits = git('log', '--format=%H', BASE, '--', ARQ).trim().split('\n').filter(Boolean);
+const commits = git('log', '--format=%H', BASE, '--', ...CAMINHOS).trim().split('\n').filter(Boolean);
 const dir = mkdtempSync(join(tmpdir(), 'hist-docs-'));
 const vistos = new Map();
 let n = 0;

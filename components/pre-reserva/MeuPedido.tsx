@@ -18,6 +18,8 @@ import {
   type CanalEntrada, type Desafio, type Oferta, type Pedido, type PedidosDaSessao, type Pix,
 } from "./meu-pedido";
 import { EnviarComprovante } from "./EnviarComprovante";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import familia from "../area-familia/AreaFamilia.module.css";
 import styles from "./MeuPedido.module.css";
 
@@ -47,6 +49,8 @@ async function requisitar<T>(url: string, corpo?: object): Promise<Resposta<T>> 
 
 export default function MeuPedido({ empresa, logo }: { empresa: string | null; logo?: string | null }) {
   const marca = useMarcaPublica();
+  // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
+  const empresaEvento = empresa ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   const imagem = logo ?? (marca.kidmais ? "/assets/kidmais-logo-horizontal.png" : null);
   const leitura = useRef(0);
   const lendoPedidos = useRef(false);
@@ -190,6 +194,7 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
     setErroAcao(null);
     try {
       const resposta = await requisitar(apiPublica(`${BASE}/${encodeURIComponent(pedido.id)}/${acao.tipo}`, empresa), corpo);
+      if (resposta.ok && acao.tipo === "aceite") registrarEventoPublico("pre-reserva-aceita", { empresa: empresaEvento });
       if (!resposta.ok && resposta.codigo === "SESSAO_ENCERRADA") {
         encerrarSessao(true);
       } else if (!resposta.ok && sessaoAtiva.current) {
@@ -214,7 +219,10 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
     if (!atual()) return;
     if (!resposta.ok && resposta.codigo === "SESSAO_ENCERRADA") return encerrarSessao(true);
     if (resposta.ok && resposta.data.aceiteSequencia === aceite.sequencia) {
-      if (agoraParaAgir() !== null) setPix({ pedidoId: pedido.id, dados: resposta.data });
+      if (agoraParaAgir() !== null) {
+        setPix({ pedidoId: pedido.id, dados: resposta.data });
+        registrarEventoPublico("pix-sinal-visto", { empresa: empresaEvento });
+      }
       return;
     }
     setPix(null);
@@ -225,6 +233,7 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
 
   return (
     <main className={`${familia.page} ${styles.page} ${fonteTitulo.variable} ${fonteTexto.variable}`} data-site-venda>
+      <UmamiPublico rota="/meu-pedido" empresa={empresaEvento} />
       <FundoFesta />
       <header className={familia.topo}>
         <div className={familia.topoInterno}>
@@ -270,6 +279,7 @@ export default function MeuPedido({ empresa, logo }: { empresa: string | null; l
                         verPix={() => verPix(pedido)}
                         urlComprovante={apiPublica(`${BASE}/${encodeURIComponent(pedido.id)}/comprovante`, empresa)}
                         recarregar={() => void carregar()}
+                        aoEnviarComprovante={() => registrarEventoPublico("comprovante-enviado", { empresa: empresaEvento })}
                       />
                     </li>
                   ))}
@@ -359,7 +369,7 @@ export function Entrada({ empresa, aviso, aoEntrar }: { empresa: string | null; 
   );
 }
 
-export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix, urlComprovante, recarregar }: {
+export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix, urlComprovante, recarregar, aoEnviarComprovante }: {
   pedido: Pedido;
   agora: number;
   ocupado: boolean;
@@ -369,6 +379,8 @@ export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix
   verPix: () => Promise<void>;
   urlComprovante?: string;
   recarregar?: () => void;
+  /** Comprovante recebido pelo servidor (202): só para a medição do funil. */
+  aoEnviarComprovante?: () => void;
 }) {
   const { oferta, preReserva } = pedido;
   const { aceite, garantia, dinheiro, aguardandoConferencia, novoAceiteNecessario } = preReserva;
@@ -442,7 +454,7 @@ export function CartaoPedido({ pedido, agora, ocupado, erro, pix, gravar, verPix
           ) : <p className={familia.texto}>{rotuloErro("PIX_INDISPONIVEL")}</p>}
           {urlComprovante && pedido.status === "AGUARDANDO_CONTRATO" && (
             <EnviarComprovante url={urlComprovante} aceiteSequencia={aceite.sequencia} desabilitado={ocupado} aoRecusarOferta={recarregar}
-              prazo={pedido.preReserva.prazoSinal?.texto} />
+              prazo={pedido.preReserva.prazoSinal?.texto} aoEnviar={aoEnviarComprovante} />
           )}
         </div>
       )}

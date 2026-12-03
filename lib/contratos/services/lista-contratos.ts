@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { posicaoEconomica, reaisCentavos } from '../../pagamentos/services/alteracao-financeira-core.ts';
 import { situacaoCobranca } from '../../pagamentos/services/cancelamento-core.ts';
-import type { OrigemReferencia } from '../versao-referencia.ts';
+import { contratoCancelado, contratoCanceladoSql, semVersaoUtilizavel, type OrigemReferencia } from '../versao-referencia.ts';
 
 /**
  * Lista de contratos da empresa comprovada (plano "Contratos: tela simplificada", fase 2 — rev. 3 §N8 + rev. 4).
@@ -29,8 +29,9 @@ export const PRIORIDADE_REFERENCIA_SQL = `CASE WHEN v.id = cf.versao_vigente_id 
 export const ORIGEM_POR_PRIORIDADE: Record<number, OrigemReferencia> = { 1: 'VIGENTE_FLUXO', 2: 'VIGENTE_LEGADA', 3: 'PREPARACAO_INICIAL', 4: 'ATIVA_SEM_FLUXO', 5: 'SEM_VERSAO_VALIDA' };
 
 const EDICAO_ABERTA = `('EM_ELABORACAO','ASSINADA_KIDMAIS','AGUARDANDO_CLIENTE')`;
-// Sempre booleano: referência sem edição (estado NULL) não é cancelada — mesma semântica `IS DISTINCT FROM` da lista antiga.
-const CANCELADO = `(b.status = 'CANCELADO' OR (b.status <> 'ASSINADO' AND b.estado_referencia IS NOT DISTINCT FROM 'CANCELADA'))`;
+// F1a: só o contrato realmente CANCELADO (definição comum). Sem versão utilizável (versões descartadas antes da primeira
+// formalização) não é cancelamento: segue em Todas e Aguardando assinatura, com o selo "Sem versão para assinar".
+const CANCELADO = contratoCanceladoSql('b');
 const CONDICAO: Record<Filtro, string> = {
   proximas: `NOT ${CANCELADO} AND b.futura`,
   aguardando: `NOT ${CANCELADO} AND (b.status = 'AGUARDANDO_ASSINATURA' OR b.estado_preparacao = 'AGUARDANDO_CLIENTE')`,
@@ -98,7 +99,7 @@ function condicaoCursor(asc: boolean) {
 const BASE_SQL = `WITH base AS (
   SELECT c.id, c.status, ref.id AS versao_id, ref.prioridade, ref.snapshot,
          de.data AS data_evento, ref.snapshot->'evento'->>'data' IS NOT NULL AND de.data IS NULL AS data_invalida,
-         cf.versao_vigente_id, prep.estado AS estado_preparacao, ref_e.estado AS estado_referencia,
+         cf.versao_vigente_id, (cf.contrato_id IS NOT NULL) AS tem_fluxo, prep.estado AS estado_preparacao, ref_e.estado AS estado_referencia,
          COALESCE(de.data >= $3::date, false) AS futura
     FROM contratos c
     JOIN fechamentos fech ON fech.id = c.fechamento_id AND fech.empresa_id = $1::uuid
@@ -117,7 +118,7 @@ const BASE_SQL = `WITH base AS (
 )`;
 
 type SnapshotLista = { contratante?: { nomeCompleto?: unknown }; aniversariante?: { nome?: unknown; idadeNoEvento?: unknown }; evento?: { pacote?: { nome?: unknown }; convidados?: unknown }; comercial?: { valorFinalContrato?: unknown } };
-type LinhaBase = { id: string; status: string; versao_id: string | null; prioridade: number | null; snapshot: SnapshotLista | null; data_evento: string | null; data_invalida: boolean; versao_vigente_id: string | null; estado_preparacao: string | null; estado_referencia: string | null };
+type LinhaBase = { id: string; status: string; versao_id: string | null; prioridade: number | null; snapshot: SnapshotLista | null; data_evento: string | null; data_invalida: boolean; versao_vigente_id: string | null; tem_fluxo: boolean; estado_preparacao: string | null; estado_referencia: string | null };
 /** rec/est: somas em CENTAVOS dos movimentos confirmados; `invalido`: algum movimento confirmado que `reaisCentavos` recusaria. */
 type LinhaFinanceira = { contrato_id: string; n: number; status: string; valor_total_contratado: string; rec: string | null; est: string | null; dev: string | null; aj: string | null; res: string | null; invalido: boolean };
 
@@ -139,7 +140,7 @@ export function financeiroDaLinha(statusContrato: string, origem: OrigemReferenc
 }
 
 export type ItemLista = {
-  id: string; origem: 'CORE'; status: string; cancelado: boolean; alteracao: boolean; aguardandoCliente: boolean;
+  id: string; origem: 'CORE'; status: string; cancelado: boolean; semVersao: boolean; alteracao: boolean; aguardandoCliente: boolean;
   etapaAssinatura: 'BUFFET' | 'LIBERAR' | 'CLIENTE' | null;
   contratante: string | null; aniversariante: string | null; idade: number | null; dataEvento: string | null; dataInvalida: boolean; pacote: string | null; convidados: number | null;
   valor: number | null; referencia: { origem: OrigemReferencia; diagnostico: boolean }; financeiro: FinanceiroLista;
@@ -159,24 +160,25 @@ export async function listarContratosPaginados(tx: DbExecutor, empresaId: string
     `${BASE_SQL} SELECT ${FILTROS.map(f => `count(*) FILTER (WHERE ${CONDICAO[f]})::int AS ${f}`).join(', ')} FROM base b
       WHERE $4::int IS NULL AND $5::date IS NULL AND $6::uuid IS NULL`, semCursor)).rows[0] ?? Object.fromEntries(FILTROS.map(f => [f, 0])) as Record<Filtro, number>;
   const linhas = (await tx.query<LinhaBase>(
-    `${BASE_SQL} SELECT b.id, b.status, b.versao_id, b.prioridade, b.snapshot, b.data_evento::text AS data_evento, b.data_invalida, b.versao_vigente_id, b.estado_preparacao, b.estado_referencia
+    `${BASE_SQL} SELECT b.id, b.status, b.versao_id, b.prioridade, b.snapshot, b.data_evento::text AS data_evento, b.data_invalida, b.versao_vigente_id, b.estado_preparacao, b.estado_referencia, b.tem_fluxo
        FROM base b WHERE ${CONDICAO[entrada.filtro]} AND ${condicaoCursor(asc)}
       ORDER BY ${ordem} LIMIT ${limite + 1}`, params)).rows;
   const pagina = linhas.slice(0, limite);
   const fin = pagina.length ? (await tx.query<LinhaFinanceira>(FINANCEIRO_SQL, [pagina.map(l => l.id), empresaId])).rows : [];
   const itens: ItemLista[] = pagina.map((l) => {
     const s: SnapshotLista = l.snapshot ?? {}, origem = ORIGEM_POR_PRIORIDADE[l.prioridade ?? 5];
-    const cancelado = l.status === 'CANCELADO' || (l.status !== 'ASSINADO' && l.estado_referencia === 'CANCELADA');
+    // Sem versões (prioridade nula) não é "sem versão utilizável": mesma regra de semVersaoUtilizavelSql (exige versão).
+    const cancelado = contratoCancelado(l.status), semVersao = l.prioridade != null && semVersaoUtilizavel(l.status, origem, l.tem_fluxo === true);
     const aguardandoCliente = !cancelado && (l.status === 'AGUARDANDO_ASSINATURA' || l.estado_preparacao === 'AGUARDANDO_CLIENTE');
     let etapaAssinatura: ItemLista['etapaAssinatura'] = null;
-    if (aguardandoCliente) {
+    if (aguardandoCliente && !semVersao) {
       const estado = l.estado_preparacao ?? l.estado_referencia;
       if (estado === 'AGUARDANDO_CLIENTE') etapaAssinatura = 'CLIENTE';
       else if (estado === 'ASSINADA_KIDMAIS') etapaAssinatura = 'LIBERAR';
       else etapaAssinatura = 'BUFFET';
     }
     return {
-      id: l.id, origem: 'CORE', status: l.status, cancelado,
+      id: l.id, origem: 'CORE', status: l.status, cancelado, semVersao,
       alteracao: !cancelado && !!l.versao_vigente_id && ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(l.estado_preparacao ?? ''),
       aguardandoCliente, etapaAssinatura,
       contratante: texto(s.contratante?.nomeCompleto), aniversariante: texto(s.aniversariante?.nome), idade: inteiro(s.aniversariante?.idadeNoEvento),
