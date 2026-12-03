@@ -220,11 +220,11 @@ test("isolamento: o conector exige opt-in antes de abrir conexão e confere a id
 // (dep-dbsf3c3l550s7389mdl0). O teto está no runner; estes testes impedem que uma refatoração o tire sem ninguém ver.
 test("heap: os passos de teste sobem o teto para HEAP_DOS_TESTES_MB e preservam um NODE_OPTIONS explícito", () => {
   const runner = require("./regressao-v1-estatica.cjs");
-  assert.ok(runner.HEAP_DOS_TESTES_MB >= 3072, "o teto não pode voltar abaixo de 3 GB");
+  assert.ok(runner.HEAP_DOS_TESTES_MB >= 4096, "o teto não pode voltar abaixo de 4 GB (03/12/2026)");
   const teto = `--max-old-space-size=${runner.HEAP_DOS_TESTES_MB}`;
   assert.equal(runner.ambienteDosTestes({}, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, teto);
   assert.equal(runner.ambienteDosTestes({ NODE_OPTIONS: "--enable-source-maps" }, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, `--enable-source-maps ${teto}`);
-  assert.equal(runner.ambienteDosTestes({ NODE_OPTIONS: "--max-old-space-size=4096" }, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, "--max-old-space-size=4096");
+  assert.equal(runner.ambienteDosTestes({ NODE_OPTIONS: "--max-old-space-size=6144" }, { semIdentidadeDoDeploy: true }).NODE_OPTIONS, "--max-old-space-size=6144");
   // Sem opção, a etapa não recebe o teto (worker de PDF, lint, leitura do asset).
   assert.equal(runner.ambienteDosTestes({}).NODE_OPTIONS, undefined);
   // Só os dois passos de teste do check tiram a identidade do deploy.
@@ -267,7 +267,7 @@ test("heap: TypeScript e Build de produção recebem o teto e conservam identida
     // As travas de produto continuam fora de todas as etapas, como antes.
     assert.equal(env.ASSINATURA_AVISOS_EMAIL, undefined, nome);
     assert.equal(env.NODE_OPTIONS, teto, nome);
-    assert.equal(ambienteDe(nome, { NODE_OPTIONS: "--max-old-space-size=4096" }).NODE_OPTIONS, "--max-old-space-size=4096", nome);
+    assert.equal(ambienteDe(nome, { NODE_OPTIONS: "--max-old-space-size=6144" }).NODE_OPTIONS, "--max-old-space-size=6144", nome);
     assert.equal(ambienteDe(nome, { NODE_OPTIONS: "--enable-source-maps" }).NODE_OPTIONS, `--enable-source-maps ${teto}`, nome);
   }
 });
@@ -280,7 +280,7 @@ test("heap: npm run build passa por scripts/build-producao.cjs, que aplica o tet
   const teto = `--max-old-space-size=${runner.HEAP_DOS_TESTES_MB}`;
   const base = { RENDER: "true", RENDER_SERVICE_ID: "srv-x", KIDMAIS_DEPLOY_ENV: "production", ASSINATURA_AVISOS_EMAIL: "ligado", IDENTIDADE_OTP_EMAIL_RESERVA: "ligado" };
   assert.deepEqual(build.ambienteDoBuild(base), { ...base, NODE_OPTIONS: teto }, "ambiente intacto: só o teto entra");
-  assert.equal(build.ambienteDoBuild({ NODE_OPTIONS: "--max-old-space-size=4096" }).NODE_OPTIONS, "--max-old-space-size=4096");
+  assert.equal(build.ambienteDoBuild({ NODE_OPTIONS: "--max-old-space-size=6144" }).NODE_OPTIONS, "--max-old-space-size=6144");
   const chamadas = [];
   const falso = (comando, argumentos, opcoes) => { chamadas.push({ comando, argumentos, opcoes }); return { status: 7 }; };
   assert.equal(build.rodarBuild(["--webpack"], base, falso), 7, "código de saída repassado");
