@@ -7,11 +7,11 @@ import { exigirOutraGestao, marcarAtor, revogarAssinaturaDaMembership, ultimaAdm
 import { ClienteServiceError } from '../clientes/services/errors.ts';
 import { erroAcesso } from '../acessos/erros.ts';
 import { emailObrigatorio, textoOpcional } from '../acessos/validacao.ts';
-import { cancelarConviteNaTransacao, criarConviteNaTransacao, enviarConvite, renovarConviteNaTransacao } from '../acessos/convites.ts';
+import { cancelarConviteNaTransacao, criarConviteNaTransacao, enviarConvite, processarComprovanteAceite, renovarConviteNaTransacao } from '../acessos/convites.ts';
 import { abrirPedidoNaTransacao, enviarPedido, INTERVALO_PEDIDOS_SEGUNDOS } from '../acessos/recuperacao.ts';
 import { criarEnviarEmail } from '../acessos/email.ts';
 import { encerrarSessoesSemAcesso, exigirDesenvolvedorNaTransacao, exigirReautenticacaoRecente } from './autorizacao.ts';
-import { auditarPainel, type ContextoPainel } from './auditoria.ts';
+import { auditarPainel, ORIGEM_PAINEL, type ContextoPainel } from './auditoria.ts';
 import { registrarEnvio, type EmpresasDeps } from './empresas.ts';
 import { painelDepsPadrao } from './interessadas.ts';
 import { exigirVaga } from '../assinatura/limites-usuarios.ts';
@@ -86,6 +86,26 @@ export async function reenviarConvite(sessao: SessaoAdmin, empresaIdRaw: string,
     const envio = await enviarConvite(deps, { conviteId: renovado.id, email: renovado.email, empresaNome: renovado.empresaNome, papel: renovado.papel, token: renovado.token });
     await registrarEnvio(deps, sessao, ctx, empresaId, renovado.id, envio);
     return { conviteId: renovado.id, expiraEm: renovado.expiraEm, envio };
+}
+
+/**
+ * Reenvia o comprovante do aceite pela empresa (F2) de um convite JÁ aceito desta empresa. Usa só o que ficou gravado
+ * no aceite e a mesma chave idempotente; o resultado entra na auditoria e fecha a pendência quando enviado.
+ */
+export async function reenviarComprovante(sessao: SessaoAdmin, empresaIdRaw: string, conviteIdRaw: string, ctx: ContextoPainel, deps: EmpresasDeps = vinculosDepsPadrao()) {
+    const empresaId = uuid.parse(empresaIdRaw), conviteId = uuid.parse(conviteIdRaw);
+    await deps.withTransaction(async (tx) => {
+        await exigirDesenvolvedorNaTransacao(tx, sessao);
+        const c = (await tx.query<{ status: string }>('SELECT status FROM convites_acesso WHERE id = $1::uuid AND empresa_id = $2::uuid', [conviteId, empresaId])).rows[0];
+        if (!c)
+            throw erroAcesso('NAO_ENCONTRADO', 'Convite não encontrado nesta empresa.', 404);
+        if (c.status !== 'ACEITO')
+            throw erroAcesso('CONFLITO', 'Só um convite aceito tem comprovante.', 409);
+    });
+    const envio = await processarComprovanteAceite(deps, conviteId, ctx, { origem: ORIGEM_PAINEL, atorTipo: 'USUARIO', usuarioId: sessao.usuario_id });
+    if (!envio)
+        throw erroAcesso('CONFLITO', 'Este convite não tem aceite pela empresa registrado.', 409);
+    return { conviteId, envio };
 }
 
 export async function cancelarConvite(sessao: SessaoAdmin, empresaIdRaw: string, conviteIdRaw: string, ctx: ContextoPainel, deps: EmpresasDeps = vinculosDepsPadrao()) {

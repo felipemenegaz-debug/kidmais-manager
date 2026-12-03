@@ -4,7 +4,7 @@ import Link from 'next/link';
 import admin from '@/components/admin/admin.module.css';
 import workspace from '@/components/admin/workspace.module.css';
 import estilos from './desenvolvedor.module.css';
-import { chamar, formatarData, formatarDocumento, formatarTelefone, rotuloAcao, type Resposta } from './cliente';
+import { chamar, formatarData, formatarDocumento, formatarTelefone, rotuloAcao, textoAceite, type AceiteFicha, type Resposta } from './cliente';
 import { useReautenticacao } from './Reautenticacao';
 import ComercialEmpresa, { type Comercial } from './ComercialEmpresa';
 import RepresentacaoEmpresa, { type Representacao } from './RepresentacaoEmpresa';
@@ -21,7 +21,7 @@ type Convite = { id: string; email: string; nomeSugerido: string | null; nivel: 
 type Atividade = { id: string; acao: string; origem: string; criado_em: string; ator: string | null; resultado: string | null };
 type Pendencia = { codigo: string; titulo: string; atendida: boolean; obrigatoria: boolean; detalhe: string; acao: 'CONVITES' | 'VINCULOS' | 'CADASTRO' | 'PERFIL' | 'PLATAFORMA' | null };
 type Implantacao = { itens: Pendencia[]; podeConcluir: boolean; pendentesObrigatorias: string[] };
-type Ficha = { empresa: Empresa; membros: Membro[]; convites: Convite[]; atividade: Atividade[]; implantacao: Implantacao | null; envioEmail: { configurado: boolean; motivo: string | null }; comercial: Comercial; representacao: Representacao ; whatsapp?: { conectado: boolean; numeroExibicao: string | null; nomeVerificado: string | null; conectadoEm: string | null } | null; usoDisponivel?: boolean; unidades?: UnidadesFicha };
+type Ficha = { empresa: Empresa; membros: Membro[]; convites: Convite[]; atividade: Atividade[]; implantacao: Implantacao | null; envioEmail: { configurado: boolean; motivo: string | null }; comercial: Comercial; representacao: Representacao ; whatsapp?: { conectado: boolean; numeroExibicao: string | null; nomeVerificado: string | null; conectadoEm: string | null } | null; aceite?: AceiteFicha | null; usoDisponivel?: boolean; unidades?: UnidadesFicha };
 type Envio = { enviado: boolean; destino: string; motivo?: string };
 
 const VINCULO: Record<Membro['statusVinculo'], { rotulo: string; tom?: string }> = {
@@ -130,6 +130,14 @@ export default function EmpresaFicha({ id }: { id: string }) {
                 <div><dt>Telefone</dt><dd>{formatarTelefone(e.cadastro.telefone)}</dd></div>
                 <div><dt>Origem</dt><dd>{e.cadastro.interessadaId ? <Link href={`/desenvolvedor/interessadas/${e.cadastro.interessadaId}`}>Interessada convertida</Link> : e.cadastro.origem === 'CADASTRO_PUBLICO' ? 'Cadastro público (pela própria empresa)' : 'Cadastro direto'}</dd></div>
                 <div style={{ gridColumn: '1 / -1' }}><dt>Observações administrativas</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{e.cadastro.observacoes ?? '—'}</dd></div>
+            </dl>}
+            {/* Fora do bloco do cadastro: empresa legada sem cadastro administrativo também mostra a situação do aceite. */}
+            {!editando && <dl className={estilos.ficha}>
+                <div><dt>Aceite dos Termos e do Aviso de Privacidade</dt><dd data-aceite-empresa>{textoAceite(ficha.aceite)}
+                    {ficha.aceite?.comprovante && !ficha.aceite.comprovante.enviado && <> · <span className={estilos.textoAlerta} data-comprovante-pendente>comprovante não enviado</span>{' '}
+                        <button type="button" disabled={ocupado} onClick={() => operar(() => chamar<{ envio: Envio }>(`${base}/convites`, 'POST', { acao: 'reenviar-comprovante', conviteId: ficha.aceite!.comprovante!.conviteId }),
+                            (d) => ({ tipo: d.envio.enviado ? 'ok' : 'alerta', texto: textoEnvio(d.envio, 'Comprovante') }))}>Reenviar comprovante</button></>}
+                </dd></div>
             </dl>}
             {!editando && <div className={estilos.acoesLinha} style={{ marginTop: 12 }}><button type="button" onClick={() => setEditando(true)}>{e.cadastro ? 'Editar cadastro' : 'Completar cadastro'}</button></div>}
             {e.cadastro && e.status === 'ATIVA' && <>

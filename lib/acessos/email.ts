@@ -126,11 +126,11 @@ function escapar(texto: string) {
     return texto.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
-function corpo(paragrafos: string[], link: string, botao: string) {
-    const texto = `${paragrafos.join('\n\n')}\n\n${link}\n\nSe você não esperava esta mensagem, ignore-a.`;
+function corpo(paragrafos: string[], link: string, botao: string, aviso = 'Se você não esperava esta mensagem, ignore-a.') {
+    const texto = `${paragrafos.join('\n\n')}\n\n${link}\n\n${aviso}`;
     const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">${paragrafos.map((p) => `<p>${escapar(p)}</p>`).join('')}`
         + `<p><a href="${escapar(link)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#7C3AED;color:#fff;text-decoration:none">${escapar(botao)}</a></p>`
-        + `<p style="color:#555;font-size:13px">Se você não esperava esta mensagem, ignore-a.</p></div>`;
+        + `<p style="color:#555;font-size:13px">${escapar(aviso)}</p></div>`;
     return { texto, html };
 }
 
@@ -148,4 +148,24 @@ export function mensagemRecuperacao(input: { para: string; link: string; validad
         `O link vale por ${input.validadeMinutos} minutos e só pode ser usado uma vez. Ninguém da equipe iA.Fest vê ou escolhe a sua senha.`,
     ], input.link, 'Definir nova senha');
     return { para: input.para, assunto: 'Redefinição de senha do iA.Fest', texto, html };
+}
+
+/**
+ * Comprovante do aceite dos textos legais em nome da empresa (F2 do aceite no convite): data e hora em Brasília,
+ * versões, SHA-256 completo e os links das páginas públicas. O hash identifica o texto exato aceito (arquivado pela 096).
+ */
+export function mensagemComprovanteAceite(input: {
+    para: string; empresa: string; razaoSocial: string; documento: string | null; aceitoEm: string;
+    termos: { versao: string; hash: string }; privacidade: { versao: string; hash: string }; origem: string;
+}): MensagemEmail {
+    const quando = new Date(input.aceitoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+    const { texto, html } = corpo([
+        `Registramos o aceite dos Termos de Uso e do Aviso de Privacidade do iA.Fest em nome de ${input.razaoSocial}${input.documento ? `, ${input.documento}` : ''} (${input.empresa}).`,
+        `Data e hora do aceite: ${quando} (horário de Brasília).`,
+        `Termos de Uso: versão ${input.termos.versao}, SHA-256 ${input.termos.hash}. Texto em ${input.origem}/termos.`,
+        `Aviso de Privacidade: versão ${input.privacidade.versao}, SHA-256 ${input.privacidade.hash}. Texto em ${input.origem}/privacidade.`,
+        `O Acordo de Tratamento de Dados faz parte dos Termos de Uso e está em ${input.origem}/acordo-de-tratamento.`,
+        'O SHA-256 identifica o texto exato que foi aceito. Guarde este e-mail como comprovante.',
+    ], `${input.origem}/termos`, 'Ler os Termos de Uso', 'Se você não reconhece este aceite, fale com a equipe iA.Fest.');
+    return { para: input.para, assunto: `Comprovante do aceite dos Termos do iA.Fest (${input.empresa})`, texto, html };
 }
