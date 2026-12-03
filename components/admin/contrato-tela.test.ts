@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AVISO_DESCARTE_PENDENTE, ESPERA_DESCARTE_MS, FRASE_ASSINATURA_BUFFET, FRASE_LINK_CLIENTE, avisoDataPassada, contagemDescarte, festaPassada, linkSaiDaTela, textosDescarte } from './contrato-tela.ts';
 import { AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, RESERVA_SEM_VERSAO, semVersaoSemFluxoNaTela, CONFIRMAR_RETOMADA, esperadoDaEdicao, esperadoSemVersao, proximoPasso, rotuloContrato, semVersaoParaAssinar, chaveConferencia, dataPorExtenso, erroPagamentos, etapaAtual, faixaHorario, predicados, referenciasDaTela, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta, tituloSemVersao, type PainelTela, type RevisaoOperacionalTela, type VersaoTela } from './contrato-tela.ts';
 import { ORIENTACAO_SEM_FLUXO } from '../../lib/contratos/versao-referencia.ts';
 
@@ -187,4 +188,60 @@ test('P3-D r3: título sem versão — substituída não é "descartada"; com re
 test('P2-f: textos neutros da faixa; códigos que pedem recarregar a tela (inclusive a base mudada na retomada)', () => {
   assert.equal(RESERVA_SEM_VERSAO, 'Data proposta — a festa só entra na agenda depois das duas assinaturas.');
   for (const codigo of ['MUDOU_DESDE_A_TELA', 'CONTRATACAO_MUDOU', 'BASE_DO_FECHAMENTO_MUDOU', 'CONTRATACAO_SEM_FLUXO']) assert.ok(CODIGOS_ATUALIZAR_TELA.includes(codigo), codigo);
+});
+
+test('F1b: textos do descarte por caso — alteração (há assinado valendo) e versão antes da primeira assinatura, com as frases extras', () => {
+  // P2 do Astra r1: na alteração, os avisos também seguem o estado da versão descartada; a V1 continua valendo.
+  const baseAlt = 'Descartar a alteração (V3)? As mudanças preparadas nela se perdem. O contrato assinado (V1) continua valendo. Histórico e documentos ficam guardados.';
+  const alteracao = (estado: string) => textosDescarte({ numero_versao: 3, estado_edicao: estado }, true, { numero_versao: 1 });
+  const alt = alteracao('AGUARDANDO_CLIENTE');
+  assert.deepEqual(alt, {
+    botao: 'Descartar alteração',
+    motivo: 'Por que esta alteração será descartada?',
+    confirmacao: `${baseAlt} A assinatura do buffet nesta versão deixa de valer. O link enviado à cliente deixa de funcionar.`,
+  });
+  assert.equal(alteracao('ASSINADA_KIDMAIS').confirmacao, `${baseAlt} A assinatura do buffet nesta versão deixa de valer.`);
+  assert.equal(alteracao('EM_ELABORACAO').confirmacao, baseAlt);
+  const base = 'Descartar a V2? O contrato fica sem versão para assinar. Depois, você pode criar nova versão com os mesmos dados ou cancelar a contratação. Histórico e documentos ficam guardados.';
+  const versao = (estado: string) => textosDescarte({ numero_versao: 2, estado_edicao: estado }, false, null);
+  assert.deepEqual(versao('EM_ELABORACAO'), { botao: 'Descartar versão', motivo: 'Por que esta versão será descartada?', confirmacao: base });
+  assert.equal(versao('ASSINADA_KIDMAIS').confirmacao, `${base} A assinatura do buffet nesta versão deixa de valer.`);
+  assert.equal(versao('AGUARDANDO_CLIENTE').confirmacao, `${base} A assinatura do buffet nesta versão deixa de valer. O link enviado à cliente deixa de funcionar.`);
+  assert.equal(FRASE_ASSINATURA_BUFFET, 'A assinatura do buffet nesta versão deixa de valer.');
+  assert.equal(FRASE_LINK_CLIENTE, 'O link enviado à cliente deixa de funcionar.');
+  assert.doesNotMatch(JSON.stringify([alt, versao('AGUARDANDO_CLIENTE')]), /reserva|Cancelar revisão/i);
+});
+
+test('F1b: espera de 10 s, aviso e contagem', () => {
+  assert.equal(ESPERA_DESCARTE_MS, 10_000);
+  assert.equal(AVISO_DESCARTE_PENDENTE, 'Descarte pendente: será gravado em 10 segundos. Se você sair desta tela, a versão não é descartada.');
+  assert.equal(contagemDescarte(10), 'Faltam 10 segundos');
+  assert.equal(contagemDescarte(1), 'Falta 1 segundo');
+});
+
+test('F1b (P2 do Astra r3): só o clique simples em link que sai da tela na aba atual cancela o descarte pendente', () => {
+  const simples = { href: '/admin/festas', target: null, download: false, button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
+  assert.equal(linkSaiDaTela(simples), true, 'link comum');
+  assert.equal(linkSaiDaTela({ ...simples, href: 'https://exemplo.com/x' }), true, 'endereço completo fora da API');
+  assert.equal(linkSaiDaTela({ ...simples, button: 1 }), false, 'botão do meio');
+  assert.equal(linkSaiDaTela({ ...simples, ctrlKey: true }), false, 'Ctrl+clique');
+  assert.equal(linkSaiDaTela({ ...simples, metaKey: true }), false, 'Cmd+clique');
+  assert.equal(linkSaiDaTela({ ...simples, shiftKey: true }), false, 'Shift+clique');
+  assert.equal(linkSaiDaTela({ ...simples, altKey: true }), false, 'Alt+clique');
+  assert.equal(linkSaiDaTela({ ...simples, target: '_blank' }), false, 'nova aba');
+  assert.equal(linkSaiDaTela({ ...simples, download: true }), false, 'download');
+  assert.equal(linkSaiDaTela({ ...simples, href: '#historico' }), false, 'atalho da própria tela');
+  assert.equal(linkSaiDaTela({ ...simples, href: '/api/admin/contratos/versoes/x/pdf' }), false, 'Baixar PDF');
+  assert.equal(linkSaiDaTela({ ...simples, href: 'https://exemplo.com/api/x' }), false, 'caminho /api/ em endereço completo');
+  assert.equal(linkSaiDaTela({ ...simples, href: null }), false, 'sem href');
+  assert.equal(linkSaiDaTela({ ...simples, href: '' }), false, 'href vazio');
+});
+
+test('F1b: festa passada é a de data anterior a hoje (São Paulo); hoje e futuro não contam; data ausente ou inválida também não', () => {
+  assert.equal(festaPassada('2027-04-20', '2027-04-21'), true);
+  assert.equal(festaPassada('2027-04-20', '2027-04-20'), false, 'festa hoje não é passada');
+  assert.equal(festaPassada('2027-04-20', '2027-04-19'), false);
+  assert.equal(festaPassada('2026-12-31', '2027-01-01'), true, 'virada de ano');
+  for (const invalida of [null, undefined, '', 'amanhã']) assert.equal(festaPassada(invalida, '2027-04-21'), false, String(invalida));
+  assert.equal(avisoDataPassada('2027-04-20'), 'A data desta festa já passou (ter, 20 abr 2027). O mais comum é cancelar a contratação.');
 });
