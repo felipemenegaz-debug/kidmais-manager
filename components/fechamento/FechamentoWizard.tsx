@@ -289,7 +289,7 @@ async function lerErroApi(resposta: Response, fallback: string) {
 }
 
 
-export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
+export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta }: { empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number } = {}) {
   const marca = useMarcaPublica();
   // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
   const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
@@ -308,6 +308,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   const envioEmCurso = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [concluido, setConcluido] = useState(false);
+  const [consentimentoMeta, setConsentimentoMeta] = useState<number>();
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});
@@ -1555,6 +1556,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
           ...(!origemInterna && totalCalculado !== null ? { totalExibidoCentavos: Math.round(totalCalculado * 100) } : {}),
           totalCalculado,
           valorInformado,
+          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta ? { consentimentoMeta } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -3401,6 +3403,14 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
                 </span>
               </div>
             </section>
+          )}
+
+          {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
+            <label>
+              <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
+                onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
+              {' '}Aceito que os dados deste pedido sejam enviados à Meta para medir anúncios.
+            </label>
           )}
 
           <ResumoErros id="fechamento-publico-erros" erros={errosCampo} titulo="Confira os campos marcados:" />

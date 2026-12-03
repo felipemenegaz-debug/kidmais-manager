@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
 import { FORMA_PAGAMENTO_BANCO, traduzirAdicionais } from "@/lib/fechamentos/comercial-input";
@@ -10,6 +10,9 @@ import {
 import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { registrarLeadPublico } from "@/lib/marketing/meta/lead-publico";
+import { hashesDoContato } from "@/lib/marketing/meta/payload";
+import { configuracaoSite } from "@/lib/site/configuracao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
 import { apiErrorResponse } from "@/lib/http/api-response";
@@ -33,6 +36,7 @@ export const dynamic = "force-dynamic";
 const fechamentoSchema = z.object({
   identidadeTipo: z.enum(["NOVO_CLIENTE", "CLIENTE_EXISTENTE"]),
   provaIdentidade: z.string().trim().min(32).max(512).nullable().optional(),
+  consentimentoMeta: z.number().int().positive().max(2147483647).optional(),
   solicitarAtualizacaoCadastro: z.boolean().default(false),
   aniversarianteIdExistente: z.string().uuid().nullable().optional(),
 
@@ -316,6 +320,18 @@ export async function POST(request: NextRequest) {
 
     const fechamento = resultado.fechamento;
     const resumo = resultado.resumoComercial;
+    const consentimentoMeta = dados.data.consentimentoMeta;
+    if (consentimentoMeta !== undefined) {
+      const empresaId = escopo.empresaId;
+      const origem = configuracaoSite().origem;
+      const hashesContato = hashesDoContato({
+        clienteId: fechamento.clienteId,
+        email: dados.data.email,
+        telefone: dados.data.telefone,
+        whatsapp: dados.data.whatsapp,
+      });
+      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, hashesContato, origem));
+    }
 
     return NextResponse.json(
       {

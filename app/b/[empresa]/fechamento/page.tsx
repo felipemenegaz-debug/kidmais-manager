@@ -1,3 +1,5 @@
+import { withTransaction } from "@/lib/db/postgres";
+import { ativacaoMetaPublica } from "@/lib/marketing/meta/lead-publico";
 import FechamentoWizard from "@/components/fechamento/FechamentoWizard";
 import { MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
 import { codigoDaEmpresaLegada, exigirEmpresaPublica, logoDoAssistente, redirecionarAtalhoDoPainel, type BuscaFechamento } from "../empresa-publica";
@@ -12,10 +14,12 @@ export default async function FechamentoDaEmpresaPage({ params, searchParams }: 
   const codigo = await codigoDaEmpresaLegada(params);
   if (codigo) {
     await redirecionarAtalhoDoPainel(searchParams);
-    return <FechamentoWizard base={codigo} />;
+    const ativacaoMeta = await ativacaoMetaPublica(withTransaction, process.env.AGENDA_PUBLICA_EMPRESA_ID?.trim().toLowerCase());
+    return <FechamentoWizard key={codigo} base={codigo} {...(ativacaoMeta === undefined ? {} : { ativacaoMeta })} />;
   }
 
   const empresa = await exigirEmpresaPublica(params);
   const logo = await logoDoAssistente(empresa.id);
-  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><FechamentoWizard empresa={empresa.codigo} logo={logo} /></MarcaPublicaProvider>;
+  const ativacaoMeta = await ativacaoMetaPublica(withTransaction, empresa.id);
+  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><FechamentoWizard key={empresa.id} empresa={empresa.codigo} logo={logo} {...(ativacaoMeta === undefined ? {} : { ativacaoMeta })} /></MarcaPublicaProvider>;
 }
