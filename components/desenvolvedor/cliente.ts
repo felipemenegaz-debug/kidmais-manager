@@ -101,6 +101,8 @@ const ACOES: Record<string, string> = {
     CONVITE_CANCELADO: 'Convite cancelado',
     CONVITE_ACEITO: 'Convite aceito',
     CONVITE_ACEITE_RECUSADO: 'Aceite de convite recusado',
+    ACEITE_EMPRESA_COMPROVANTE_PENDENTE: 'Comprovante do aceite aguardando envio',
+    ACEITE_EMPRESA_COMPROVANTE: 'Envio do comprovante do aceite',
     MEMBERSHIP_TRANSICAO: 'Vínculo mudou de situação',
     MEMBERSHIP_PAPEL_ALTERADO: 'Papel alterado',
     MEMBERSHIP_DESATIVADA: 'Vínculo desativado',
@@ -178,7 +180,9 @@ export function textoResultadoArrependimento(d: { operacao?: string; protocolo?:
     return { tipo: 'alerta', texto: `${base} Atenção: ${motivo}; responda ao solicitante pelo canal oficial, citando o protocolo.` };
 }
 
-export type AceiteFicha = { termosVersao: string; privacidadeVersao: string | null; aceitoEm: string; nome: string | null; origem: string };
+export type AceiteFicha = { termosVersao: string; privacidadeVersao: string | null; aceitoEm: string; nome: string | null; origem: string;
+    /** Só no aceite pelo convite da Gestão: `enviado: false` = pendência aberta (o Painel oferece o reenvio). */
+    comprovante?: { conviteId: string; enviado: boolean } | null };
 
 /** "Aceite: versões X/Y em DD/MM por [nome]" ou "Sem aceite registrado" (F2 do aceite no convite). */
 export function textoAceite(a: AceiteFicha | null | undefined) {

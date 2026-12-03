@@ -129,8 +129,15 @@ export default function EmpresaFicha({ id }: { id: string }) {
                 <div><dt>E-mail</dt><dd>{e.cadastro.email ?? '—'}</dd></div>
                 <div><dt>Telefone</dt><dd>{formatarTelefone(e.cadastro.telefone)}</dd></div>
                 <div><dt>Origem</dt><dd>{e.cadastro.interessadaId ? <Link href={`/desenvolvedor/interessadas/${e.cadastro.interessadaId}`}>Interessada convertida</Link> : e.cadastro.origem === 'CADASTRO_PUBLICO' ? 'Cadastro público (pela própria empresa)' : 'Cadastro direto'}</dd></div>
-                <div><dt>Aceite dos Termos e do Aviso de Privacidade</dt><dd data-aceite-empresa>{textoAceite(ficha.aceite)}</dd></div>
                 <div style={{ gridColumn: '1 / -1' }}><dt>Observações administrativas</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{e.cadastro.observacoes ?? '—'}</dd></div>
+            </dl>}
+            {/* Fora do bloco do cadastro: empresa legada sem cadastro administrativo também mostra a situação do aceite. */}
+            {!editando && <dl className={estilos.ficha}>
+                <div><dt>Aceite dos Termos e do Aviso de Privacidade</dt><dd data-aceite-empresa>{textoAceite(ficha.aceite)}
+                    {ficha.aceite?.comprovante && !ficha.aceite.comprovante.enviado && <> · <span className={estilos.textoAlerta} data-comprovante-pendente>comprovante não enviado</span>{' '}
+                        <button type="button" disabled={ocupado} onClick={() => operar(() => chamar<{ envio: Envio }>(`${base}/convites`, 'POST', { acao: 'reenviar-comprovante', conviteId: ficha.aceite!.comprovante!.conviteId }),
+                            (d) => ({ tipo: d.envio.enviado ? 'ok' : 'alerta', texto: textoEnvio(d.envio, 'Comprovante') }))}>Reenviar comprovante</button></>}
+                </dd></div>
             </dl>}
             {!editando && <div className={estilos.acoesLinha} style={{ marginTop: 12 }}><button type="button" onClick={() => setEditando(true)}>{e.cadastro ? 'Editar cadastro' : 'Completar cadastro'}</button></div>}
             {e.cadastro && e.status === 'ATIVA' && <>

@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-descartavel.ts';
+import type { Client as ClientPg } from 'pg';
 import { carregarModulo } from './teste-carregador.ts';
 import { versaoVigente } from '../cadastro/documentos-legais.ts';
 
@@ -19,6 +20,9 @@ import { versaoVigente } from '../cadastro/documentos-legais.ts';
  * e com versão velha (409) não gravam nada → aceite com caixa grava os dois documentos com a versão e o hash vigentes
  * NA MESMA transação do vínculo, audita a declaração e manda o comprovante → segundo representante e Equipe não pedem
  * → empresa sem razão social/documento fica bloqueada → a ficha do Painel mostra o aceite (ou "sem aceite").
+ * Astra r1: razão social alterada depois da consulta (selo) recusa com 409; falha da auditoria DEPOIS dos dois INSERTs
+ * desfaz aceite, conta, vínculo e convite; dois representantes aceitando ao mesmo tempo, em conexões independentes,
+ * gravam um único par de aceites; comprovante que falhou fica pendente na ficha e o reenvio pelo Painel fecha.
  */
 const req = createRequire(import.meta.url);
 process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${'x'.repeat(24)}`;
@@ -55,7 +59,9 @@ const sufixo = randomBytes(3).toString('hex');
 const email = (nome: string) => `p149-${nome}-${sufixo}@exemplo.test`;
 const ctx = () => ({ requestId: randomUUID(), ip: null, userAgent: 'teste-149' });
 const enviados: Array<{ para: string; assunto: string; texto: string; idempotencia?: string }> = [];
+let emailFalha = false;
 const enviarEmail = async (m: { para: string; assunto: string; texto: string }) => {
+    if (emailFalha && /^Comprovante/.test(m.assunto)) throw Object.assign(new Error('Provedor sintético fora do ar.'), { code: 'EMAIL_FALHOU', httpStatus: 502 });
     enviados.push(m);
     return { provedor: 'arquivo' as const, idExterno: null };
 };
@@ -67,8 +73,8 @@ const tokenDe = (para: string) => {
 };
 
 let svc: { auth: Mod; senha: { criarHashSenha: Fn; conferirSenha: Fn }; empresas: Mod; vinculos: Mod; convites: Mod };
-const deps = () => ({
-    withTransaction, enviarEmail, gerarToken: () => randomBytes(32).toString('base64url'),
+const deps = (wt: typeof withTransaction = withTransaction) => ({
+    withTransaction: wt, enviarEmail, gerarToken: () => randomBytes(32).toString('base64url'),
     registrarAuditoria: (carregar('lib/clientes/repositories/auditoria.repository.ts') as unknown as { registrarAuditoria: Fn }).registrarAuditoria,
     criarHashSenha: svc.senha.criarHashSenha, conferirSenha: svc.senha.conferirSenha,
 });
@@ -161,7 +167,10 @@ test('sem a 149 o convite não pede a caixa e CONVITE_GESTAO é recusado pelo CH
     finally { await client.query(UP); }
     await client.query(POS);
     const com = await consultar(token);
-    assert.deepEqual(com.aceiteEmpresa, {
+    const { selo, ...resto } = com.aceiteEmpresa as { selo: string } & Record<string, unknown>;
+    assert.match(selo, /^[A-Za-z0-9_-]{43}$/, 'selo opaco (SHA-256 em base64url)');
+    assert.ok(!selo.includes('11222333000181'));
+    assert.deepEqual(resto, {
         razaoSocial: 'Buffet A Sintético Ltda', documento: { rotulo: 'CNPJ', texto: '11.222.333/0001-81' }, bloqueio: null,
         termos: { versao: TERMOS.versao }, privacidade: { versao: PRIVACIDADE.versao },
     });
@@ -178,7 +187,34 @@ test('aceite do primeiro representante: sem caixa (400) e versão velha (409) n�
     assert.equal(await contar("SELECT count(*)::int AS n FROM memberships WHERE empresa_id = $1", [ids.a]), 0);
     assert.equal((await consultar(token)).situacao, 'PENDENTE', 'o convite continua válido');
 
-    const r = await svc.convites.aceitarConvite({ ...corpo, aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao } as never, ctx() as never, deps() as never) as unknown as
+    // Selo: a razão social muda depois que a tela foi aberta → 409 e nada gravado; de volta ao original, o selo antigo vale.
+    const selo = String((await consultar(token)).aceiteEmpresa?.selo);
+    const marcado = { ...corpo, aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao, seloAceite: selo };
+    await client.query("UPDATE plataforma_empresas_cadastro SET nome_empresarial = 'Outra Razão Sintética Ltda' WHERE empresa_id = $1", [ids.a]);
+    assert.equal(await codigoErro(svc.convites.aceitarConvite(marcado as never, ctx() as never, deps() as never)), '409 DADOS_INVALIDOS');
+    assert.notEqual((await consultar(token)).aceiteEmpresa?.selo, selo, 'a tela recebe um selo novo');
+    await client.query("UPDATE plataforma_empresas_cadastro SET nome_empresarial = 'Buffet A Sintético Ltda' WHERE empresa_id = $1", [ids.a]);
+    assert.equal((await aceitesDe(ids.a)).rows.length, 0);
+
+    // Falha DEPOIS dos dois INSERTs (na auditoria da pendência do comprovante): tudo desfeito.
+    const reg = deps().registrarAuditoria;
+    const quebrada = { ...deps(), registrarAuditoria: (async (input: { acao: string }, tx: unknown) => {
+        if (input.acao === 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE') {
+            const n = await contar('SELECT count(*)::int AS n FROM aceites_documentos_legais WHERE empresa_id = $1', [ids.a]);
+            assert.equal(n, 2, 'os dois aceites já estavam gravados na transação');
+            throw new Error('auditoria sintética fora do ar');
+        }
+        return (reg as unknown as (i: unknown, t: unknown) => Promise<unknown>)(input, tx);
+    }) as unknown as Fn };
+    assert.match(await codigoErro(svc.convites.aceitarConvite(marcado as never, ctx() as never, quebrada as never)), /auditoria sintética fora do ar/);
+    assert.equal((await aceitesDe(ids.a)).rows.length, 0, 'sem aceite');
+    assert.equal(await contar('SELECT count(*)::int AS n FROM memberships WHERE empresa_id = $1', [ids.a]), 0, 'sem vínculo novo');
+    assert.equal(await contar('SELECT count(*)::int AS n FROM usuarios_administrativos WHERE email = $1', [email('rep-a')]), 0, 'sem conta nova');
+    assert.equal((await consultar(token)).situacao, 'PENDENTE', 'convite não concluído');
+    assert.equal(await contar("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'CONVITE_ACEITO' AND dados_depois->>'empresaId' = $1", [ids.a]), 0);
+    assert.equal(enviados.filter((e) => e.para === email('rep-a') && /^Comprovante/.test(e.assunto)).length, 0);
+
+    const r = await svc.convites.aceitarConvite(marcado as never, ctx() as never, deps() as never) as unknown as
         { aceito: boolean; contaNova: boolean; aceiteEmpresa: { registrado: boolean; comprovante: { enviado: boolean } } };
     assert.deepEqual([r.aceito, r.contaNova, r.aceiteEmpresa.registrado, r.aceiteEmpresa.comprovante.enviado], [true, true, true, true]);
     const rep = (await client.query<{ id: string; xmin: string }>('SELECT u.id, m.xmin::text FROM usuarios_administrativos u JOIN memberships m ON m.usuario_id = u.id WHERE u.email = $1 AND m.status = \'ATIVA\'', [email('rep-a')])).rows[0];
@@ -201,6 +237,9 @@ test('aceite do primeiro representante: sem caixa (400) e versão velha (409) n�
     assert.equal(comprovante.length, 1);
     assert.ok(comprovante[0].texto.includes(TERMOS.hash) && comprovante[0].texto.includes(PRIVACIDADE.hash));
     assert.equal(await contar("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE' AND dados_depois->>'empresaId' = $1 AND dados_depois->>'enviado' = 'true'", [ids.a]), 1);
+    // Pendência gravada na mesma transação do aceite.
+    const pend = (await client.query<{ x: string }>("SELECT xmin::text AS x FROM auditoria WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE' AND dados_depois->>'empresaId' = $1", [ids.a])).rows;
+    assert.deepEqual(pend.map((l) => l.x), [rep.xmin]);
     // Nenhuma senha, token ou hash de senha na auditoria do aceite.
     const textoAud = (await client.query<{ t: string }>("SELECT string_agg(dados_depois::text, ' ') AS t FROM auditoria WHERE dados_depois->>'empresaId' = $1", [ids.a])).rows[0].t;
     assert.ok(!textoAud.includes('senha-rep-a-149') && !textoAud.includes(token));
@@ -245,7 +284,72 @@ test('ficha do Painel: aceite com versões, data e nome; empresa sem aceite volt
     assert.equal(fichaA.aceite?.privacidadeVersao, PRIVACIDADE.versao);
     assert.equal(fichaA.aceite?.nome, 'Rep A Sintético');
     assert.equal(fichaA.aceite?.origem, 'CONVITE_GESTAO');
+    assert.equal((fichaA.aceite as unknown as { comprovante: { enviado: boolean } }).comprovante.enviado, true);
     assert.ok(!Number.isNaN(new Date(fichaA.aceite!.aceitoEm).getTime()), 'data legível no navegador');
     const fichaB = await svc.empresas.obterEmpresa(dev as never, ids.b as never) as unknown as { aceite: unknown };
     assert.equal(fichaB.aceite, null);
+});
+
+test('dois representantes da mesma empresa aceitando ao mesmo tempo, em conexões independentes: um só par de aceites; comprovante que falha fica pendente e o Painel reenvia', { skip: !opt(), timeout: 300_000 }, async () => {
+    const dev = await sessaoDev();
+    const r = await svc.empresas.provisionarContratante(dev as never, { nome: 'Buffet C 149', codigo: `p149-c-${sufixo}`, responsavelNome: 'Rep C1',
+        email: email('rep-c1'), confirmar: true, nomeEmpresarial: 'Buffet C Sintético Ltda', documentoFiscal: '11222333000262' } as never, ctx() as never, deps() as never) as unknown as { empresaId: string };
+    ids.c = r.empresaId;
+    await svc.vinculos.convidarUsuario(dev as never, ids.c as never, { email: email('rep-c2'), nivel: 'GESTAO' } as never, ctx() as never, deps() as never);
+    const pessoas = ['rep-c1', 'rep-c2'];
+    const corpos = await Promise.all(pessoas.map(async (p) => {
+        const token = tokenDe(email(p));
+        const tela = await consultar(token);
+        assert.ok(tela.aceiteEmpresa && !tela.aceiteEmpresa.bloqueio, `${p} vê a caixa`);
+        return { token, nome: `Pessoa ${p}`, senha: `senha-${p}-149`, confirmacao: `senha-${p}-149`, aceiteEmpresa: true,
+            termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao, seloAceite: String(tela.aceiteEmpresa.selo) };
+    }));
+    const conexoes: ClientPg[] = [await conectarDescartavel({ travar: false }), await conectarDescartavel({ travar: false })];
+    const bloqueio = await conectarDescartavel({ travar: false });
+    const emTx = (c: ClientPg) => async <T>(work: (tx: ClientPg) => Promise<T>) => {
+        await c.query('BEGIN');
+        try { const v = await work(c); await c.query('COMMIT'); return v; }
+        catch (e) { await c.query('ROLLBACK'); throw e; }
+    };
+    try {
+        // Uma terceira conexão segura a empresa; as duas tentativas ficam esperando a mesma trava e só então ela é solta.
+        await bloqueio.query('BEGIN');
+        await bloqueio.query('SELECT id FROM empresas WHERE id = $1 FOR UPDATE', [ids.c]);
+        emailFalha = true;
+        const tentativas = corpos.map((corpo, i) => svc.convites.aceitarConvite(corpo as never, ctx() as never, deps(emTx(conexoes[i]) as never) as never)
+            .then((v) => v as unknown as { aceito: boolean; aceiteEmpresa?: { comprovante: { enviado: boolean } } }));
+        const pids = conexoes.map((c) => (c as unknown as { processID: number }).processID);
+        for (let i = 0; i < 100; i++) {
+            const n = await contar("SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ANY($1::int[]) AND wait_event_type = 'Lock'", [pids]);
+            if (n === 2) break;
+            await new Promise((res) => setTimeout(res, 50));
+        }
+        assert.equal(await contar("SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ANY($1::int[]) AND wait_event_type = 'Lock'", [pids]), 2, 'as duas esperam a trava da empresa');
+        await bloqueio.query('ROLLBACK');
+        const resultados = await Promise.all(tentativas);
+        emailFalha = false;
+        assert.deepEqual(resultados.map((x) => x.aceito), [true, true]);
+        assert.equal(resultados.filter((x) => x.aceiteEmpresa).length, 1, 'só o primeiro aceita em nome da empresa');
+        assert.equal(resultados.find((x) => x.aceiteEmpresa)!.aceiteEmpresa!.comprovante.enviado, false);
+    }
+    finally {
+        emailFalha = false;
+        await bloqueio.query('ROLLBACK').catch(() => undefined);
+        for (const c of [...conexoes, bloqueio]) await encerrarDescartavel(c as never, false);
+    }
+    const aceites = (await aceitesDe(ids.c)).rows;
+    assert.equal(aceites.length, 2, 'um único par de aceites');
+    assert.equal(new Set(aceites.map((l) => l.usuario_id)).size, 1);
+    assert.equal(await contar("SELECT count(*)::int AS n FROM memberships WHERE empresa_id = $1 AND status = 'ATIVA' AND papel = 'REPRESENTANTE_AUTORIZADO'", [ids.c]), 2);
+
+    // O comprovante falhou: a pendência continua aberta na ficha; o reenvio pelo Painel envia e fecha.
+    const ficha = async () => (await svc.empresas.obterEmpresa(dev as never, ids.c as never) as unknown as { aceite: { comprovante: { conviteId: string; enviado: boolean } } }).aceite.comprovante;
+    const antes = await ficha();
+    assert.equal(antes.enviado, false);
+    const reenvio = await svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, deps() as never) as unknown as { envio: { enviado: boolean } };
+    assert.equal(reenvio.envio.enviado, true);
+    assert.equal((await ficha()).enviado, true);
+    assert.equal(await codigoErro(svc.vinculos.reenviarComprovante(dev as never, ids.a as never, antes.conviteId as never, ctx() as never, deps() as never)), '404 NAO_ENCONTRADO', 'convite de outra empresa');
+    const comprovantes = enviados.filter((e) => /^Comprovante/.test(e.assunto) && e.idempotencia === `aceite-convite:${antes.conviteId}`);
+    assert.equal(comprovantes.length, 1);
 });

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import admin from '@/components/admin/admin.module.css';
 import { postarPublico, useTokenDoFragmento } from '@/components/acesso/token';
 
-type AceiteEmpresa = { razaoSocial: string | null; documento: { rotulo: 'CNPJ' | 'CPF'; texto: string } | null; bloqueio: string | null; termos: { versao: string }; privacidade: { versao: string } };
+type AceiteEmpresa = { razaoSocial: string | null; documento: { rotulo: 'CNPJ' | 'CPF'; texto: string } | null; bloqueio: string | null; selo: string; termos: { versao: string }; privacidade: { versao: string } };
 type Consulta = { situacao: 'INVALIDO' } | { situacao: 'PENDENTE' | 'EXPIRADO' | 'ACEITO' | 'CANCELADO' | 'EMPRESA_INDISPONIVEL'; empresa: string; email: string; nivel: string; contaExistente: boolean; aceiteEmpresa?: AceiteEmpresa };
 type Aceito = { empresa: string; contaNova: boolean; aceiteEmpresa?: { registrado: true; comprovante: { enviado: boolean; destino: string; motivo?: string } } };
 const MENSAGEM: Record<string, string> = {
@@ -25,6 +25,7 @@ export default function AceitarConvite() {
     const [ocupado, setOcupado] = useState(false);
     const [aceito, setAceito] = useState<Aceito | null>(null);
     const [aceiteMarcado, setAceiteMarcado] = useState(false);
+    const [recarga, setRecarga] = useState(0);
     useEffect(() => {
         if (!token) return;
         let vivo = true;
@@ -34,7 +35,7 @@ export default function AceitarConvite() {
             else setErro(r.erro);
         });
         return () => { vivo = false; };
-    }, [token]);
+    }, [token, recarga]);
     const consulta: Consulta | null = token === null ? { situacao: 'INVALIDO' } : consultaServidor;
     return <main className={`${admin.page} ${admin.login}`}>
         <h1>iA.Fest</h1>
@@ -57,11 +58,15 @@ export default function AceitarConvite() {
             setErro('');
             const base = consulta.contaExistente ? { token, senha } : { token, nome: nome.trim(), senha, confirmacao };
             const a = consulta.aceiteEmpresa;
-            const dados = a ? { ...base, aceiteEmpresa: aceiteMarcado, termosVersao: a.termos.versao, privacidadeVersao: a.privacidade.versao } : base;
+            const dados = a ? { ...base, aceiteEmpresa: aceiteMarcado, termosVersao: a.termos.versao, privacidadeVersao: a.privacidade.versao, seloAceite: a.selo } : base;
             const r = await postarPublico<Aceito>('/api/acesso/convite', { acao: 'aceitar', dados });
             setOcupado(false);
             if (r.ok) { setAceito(r.data); setSenha(''); setConfirmacao(''); }
-            else setErro(r.erro);
+            else {
+                setErro(r.erro);
+                // Dados da empresa ou textos mudaram: mostrar os atuais e exigir nova marcação da caixa.
+                if (a && r.status === 409) { setAceiteMarcado(false); setRecarga((n) => n + 1); }
+            }
         }}>
             <p>Você foi convidado para acessar <b>{consulta.empresa}</b> como <b>{consulta.nivel}</b>.</p>
             <p>E-mail do convite: <b>{consulta.email}</b></p>

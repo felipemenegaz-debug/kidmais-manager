@@ -29,35 +29,44 @@ const textoAceite = (carregarModulo('components/desenvolvedor/cliente.ts', {
 }) as Record<string, (a: unknown) => string>).textoAceite;
 const aceiteEmpresa = carregarModulo('lib/acessos/aceite-empresa.ts', {}) as unknown as Record<string, (...a: never[]) => unknown>;
 
-type Cenario = { papel?: string; instalada?: boolean; jaTem?: boolean; razao?: string | null; documento?: string | null; envioFalha?: boolean; expira?: boolean };
+type Cenario = { papel?: string; instalada?: boolean; jaTem?: boolean; razao?: string | null; documento?: string | null; envioFalha?: boolean; expira?: boolean;
+    vinculo?: { id: string; status: string; papel: string }; falhaAuditoria?: string[] };
 
 function montar(o: Cenario = {}) {
+    const auditoria: Array<Record<string, unknown>> = [];
+    const emails: Array<Record<string, unknown>> = [];
+    const declaracao = () => (auditoria.find((a) => a.acao === 'CONVITE_ACEITO')?.dadosDepois as { aceiteEmpresa?: unknown } | undefined)?.aceiteEmpresa ?? null;
     const falso = executorFalso([
         [/FROM convites_acesso c WHERE c.token_hash/, () => [{ id: 'c1', empresa_id: EMPRESA, email: 'rep@example.invalid', empresa_nome: 'Buffet Sintético',
             status: 'PENDENTE', expirado: false, papel: o.papel ?? 'REPRESENTANTE_AUTORIZADO', criado_por: USUARIO, conta: true }]],
-        [/FROM convites_acesso c JOIN empresas e/, () => [{ id: 'c1', empresa_id: EMPRESA, email: 'rep@example.invalid', empresa_nome: 'Buffet Sintético', empresa_status: 'ATIVA',
+        [/FROM convites_acesso c JOIN empresas e ON e.id = c.empresa_id WHERE c.token_hash/, () => [{ id: 'c1', empresa_id: EMPRESA, email: 'rep@example.invalid', empresa_nome: 'Buffet Sintético', empresa_status: 'ATIVA',
             status: 'PENDENTE', expirado: false, papel: o.papel ?? 'REPRESENTANTE_AUTORIZADO', criado_por: USUARIO, conta: true }]],
+        [/-> 'aceiteEmpresa' AS declaracao/, () => [{ email: 'rep@example.invalid', empresa: 'Buffet Sintético', empresa_id: EMPRESA, usuario_id: USUARIO,
+            declaracao: declaracao(), aceito_em: '2026-12-03T15:04:05Z' }]],
         [/SELECT id, senha_hash, ativo FROM usuarios_administrativos/, () => [{ id: USUARIO, senha_hash: 'h', ativo: true }]],
         [/SELECT nome, status FROM empresas/, () => [{ nome: 'Buffet Sintético', status: 'ATIVA' }]],
         [/FROM pg_constraint/, () => [{ ok: o.instalada ?? true }]],
-        [/AS ja_tem/, () => [{ ja_tem: o.jaTem ?? false, nome_empresarial: o.razao === undefined ? 'Buffet Sintético Ltda' : o.razao,
+        [/AS ja_tem/, () => [{ ja_tem: o.jaTem ?? false }]],
+        [/FROM plataforma_empresas_cadastro WHERE empresa_id/, () => [{ nome_empresarial: o.razao === undefined ? 'Buffet Sintético Ltda' : o.razao,
             documento_fiscal: o.documento === undefined ? '11222333000181' : o.documento }]],
+        [/SELECT id, status, papel FROM memberships/, () => o.vinculo ? [o.vinculo] : []],
         [/INSERT INTO memberships/, () => [{ id: 'm1' }]],
         [/UPDATE convites_acesso SET status = 'ACEITO'/, () => o.expira ? [] : [{ id: 'c1' }]],
-        [/to_char\(max\(aceito_em\)/, () => [{ t: '2026-12-03T15:04:05Z' }]],
     ]);
     const tx = { ...falso, query: async (sql: string, params: unknown[] = []) => {
         const r = await falso.query(sql, params); return { ...r, rowCount: r.rows.length };
     } };
-    const auditoria: Array<Record<string, unknown>> = [];
-    const emails: Array<Record<string, unknown>> = [];
     let commits = 0, rollbacks = 0;
     const deps = {
         withTransaction: async (w: (t: typeof tx) => Promise<unknown>) => {
-            try { const r = await w(tx); commits++; return r; } catch (e) { rollbacks++; throw e; }
+            const antes = auditoria.length;
+            try { const r = await w(tx); commits++; return r; } catch (e) { rollbacks++; auditoria.length = antes; throw e; }
         },
         conferirSenha: async () => true,
-        registrarAuditoria: async (input: Record<string, unknown>) => { auditoria.push(input); },
+        registrarAuditoria: async (input: Record<string, unknown>) => {
+            if (o.falhaAuditoria?.includes(String(input.acao))) throw new Error('auditoria indisponível');
+            auditoria.push(input);
+        },
         enviarEmail: async (m: Record<string, unknown>) => { if (o.envioFalha) throw new Error('falhou'); emails.push(m); return { provedor: 'arquivo', idExterno: 'x' }; },
     };
     const aceitar = (extra: Record<string, unknown> = {}) => mod.aceitarConvite({ token: 'T'.repeat(43), senha: 'senha-sintetica', ...extra } as never, ctx as never, deps as never);
@@ -65,7 +74,8 @@ function montar(o: Cenario = {}) {
     return { tx, deps, auditoria, emails, aceitar, consultar, commits: () => commits, rollbacks: () => rollbacks };
 }
 
-const marcado = { aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao };
+const selo = (aceiteEmpresa.seloDoAceite as (c: string, n: string | null, d: string | null) => string)('c1', 'Buffet Sintético Ltda', '11222333000181');
+const marcado = { aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao, seloAceite: selo };
 const inseridos = (tx: { executados: Array<{ sql: string; params: unknown[] }> }) => tx.executados.filter((q) => /INSERT INTO aceites_documentos_legais/.test(q.sql));
 
 test('primeiro representante: sem a caixa marcada, 400 e nada gravado', async () => {
@@ -82,7 +92,10 @@ test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO 
     assert.equal(r.aceito, true);
     assert.deepEqual(r.aceiteEmpresa.registrado, true);
     assert.equal(r.aceiteEmpresa.comprovante.enviado, true);
-    assert.equal(c.commits(), 2, 'transação do aceite + auditoria do envio');
+    assert.equal(c.commits(), 3, 'transação do aceite + leitura do que foi gravado + auditoria do envio');
+    // Pendência durável gravada na transação do aceite, antes do envio.
+    const ordem = c.auditoria.map((a) => a.acao);
+    assert.deepEqual(ordem, ['CONVITE_ACEITO', 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE', 'ACEITE_EMPRESA_COMPROVANTE']);
     const ins = inseridos(c.tx);
     assert.deepEqual(ins.map((q) => [q.params[2], q.params[3], q.params[4], q.params[5], q.params[1]]), [
         ['TERMOS_USO', TERMOS.versao, TERMOS.hash, 'CONVITE_GESTAO', EMPRESA],
@@ -94,6 +107,7 @@ test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO 
     assert.equal(decl.razaoSocial, 'Buffet Sintético Ltda');
     assert.equal(decl.documento, 'CNPJ 11.222.333/0001-81');
     assert.deepEqual(decl.termos, { versao: TERMOS.versao, hash: TERMOS.hash });
+    assert.equal(decl.selo, selo);
     const envio = c.auditoria.find((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE')!;
     assert.equal((envio.dadosDepois as { enviado: boolean }).enviado, true);
     assert.equal(c.emails.length, 1);
@@ -143,10 +157,95 @@ test('convite comum de equipe, empresa que já tem representante ativo ou banco 
         const tela = await montar(o).consultar() as { aceiteEmpresa?: unknown };
         assert.equal(tela.aceiteEmpresa, undefined);
     }
-    // Caixa marcada num convite comum é ignorada (não vira aceite em nome da empresa).
+    // Caixa marcada, desmarcada (`false`) ou com selo qualquer num convite comum é ignorada: nem vira aceite em nome
+    // da empresa nem recusa o convite antes de o servidor decidir a regra.
+    for (const extra of [marcado, { aceiteEmpresa: false }, { aceiteEmpresa: false, termosVersao: 'x', privacidadeVersao: 'y', seloAceite: 'z' }]) {
+        const comum = montar({ papel: 'ADMINISTRATIVO' });
+        const r = await comum.aceitar(extra) as { aceito: boolean };
+        assert.equal(r.aceito, true, JSON.stringify(extra));
+        assert.equal(inseridos(comum.tx).length, 0);
+    }
+});
+
+test('razão social, documento ou selo diferentes do que a tela mostrou: 409, nada gravado e nova marcação exigida', async () => {
+    const c = montar();
+    const tela = await c.consultar() as { aceiteEmpresa: { selo: string } };
+    assert.equal(tela.aceiteEmpresa.selo, selo);
+    for (const muda of [{ razao: 'Outra Razão Ltda' }, { documento: '11444777000161' }] as Cenario[]) {
+        const d = montar(muda);
+        await assert.rejects(d.aceitar(marcado), { code: 'DADOS_INVALIDOS', httpStatus: 409, message: /mudaram desde que você abriu/ });
+        assert.equal(inseridos(d.tx).length, 0);
+        assert.ok(!d.tx.executados.some((q) => /INSERT INTO memberships|UPDATE convites_acesso SET status/.test(q.sql)));
+        assert.equal(d.auditoria.length, 0);
+    }
+    for (const seloAceite of [undefined, 'forjado', selo.slice(1)]) {
+        const d = montar();
+        await assert.rejects(d.aceitar({ ...marcado, seloAceite }), { httpStatus: 409, message: /mudaram desde que você abriu/ });
+        assert.equal(inseridos(d.tx).length, 0);
+    }
+    // O cadastro é lido em FOR SHARE no aceite (não muda até o commit) e sem trava na consulta.
+    const cadastro = (x: ReturnType<typeof montar>) => x.tx.executados.filter((q) => /FROM plataforma_empresas_cadastro/.test(q.sql)).map((q) => /FOR SHARE/.test(q.sql));
+    const e = montar();
+    await e.consultar();
+    await e.aceitar(marcado);
+    assert.deepEqual(cadastro(e), [false, true]);
+});
+
+test('destinatário com vínculo ativo de outro papel: 409 antes de gravar a declaração em nome da empresa', async () => {
+    const c = montar({ vinculo: { id: 'm0', status: 'ATIVA', papel: 'ADMINISTRATIVO' } });
+    await assert.rejects(c.aceitar(marcado), { code: 'CONFLITO', httpStatus: 409, message: /outro nível/ });
+    assert.equal(inseridos(c.tx).length, 0);
+    assert.ok(!c.tx.executados.some((q) => /UPDATE memberships|UPDATE convites_acesso SET status/.test(q.sql)));
+    assert.equal(c.auditoria.filter((a) => a.acao === 'CONVITE_ACEITO').length, 0);
+    assert.equal(c.emails.length, 0);
+    // Vínculo PENDENTE vira o papel do convite: segue normal.
+    const p = montar({ vinculo: { id: 'm0', status: 'PENDENTE', papel: 'ADMINISTRATIVO' } });
+    assert.equal(((await p.aceitar(marcado)) as { aceito: boolean }).aceito, true);
+    assert.equal(inseridos(p.tx).length, 2);
+});
+
+test('auditoria do aceite falha depois dos INSERTs: transação inteira desfeita, nada enviado', async () => {
+    const c = montar({ falhaAuditoria: ['ACEITE_EMPRESA_COMPROVANTE_PENDENTE'] });
+    await assert.rejects(c.aceitar(marcado), /auditoria indisponível/);
+    assert.equal(inseridos(c.tx).length, 2, 'os INSERTs aconteceram antes da falha');
+    assert.equal(c.commits(), 0);
+    assert.equal(c.rollbacks(), 1);
+    assert.equal(c.auditoria.length, 0);
+    assert.equal(c.emails.length, 0);
+});
+
+test('resultado do comprovante não grava nem na segunda tentativa: o aceite vale, a pendência segue aberta e o aviso não traz dado pessoal', async () => {
+    const c = montar({ falhaAuditoria: ['ACEITE_EMPRESA_COMPROVANTE'] });
+    const avisos: string[] = [];
+    const original = console.warn;
+    console.warn = (m: string) => { avisos.push(String(m)); };
+    try {
+        const r = await c.aceitar(marcado) as { aceito: boolean; aceiteEmpresa: { comprovante: { enviado: boolean } } };
+        assert.equal(r.aceito, true);
+        assert.equal(r.aceiteEmpresa.comprovante.enviado, true);
+    }
+    finally { console.warn = original; }
+    assert.deepEqual(c.auditoria.map((a) => a.acao), ['CONVITE_ACEITO', 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE']);
+    assert.equal(c.rollbacks(), 2, 'duas tentativas de gravar o resultado');
+    assert.equal(avisos.length, 1);
+    assert.doesNotMatch(avisos[0], /rep@|example|Buffet|11\.222|senha/i);
+});
+
+test('reprocessar o comprovante usa só o que ficou gravado e a mesma chave idempotente', async () => {
+    const c = montar();
+    await c.aceitar(marcado);
+    const r = await mod.processarComprovanteAceite(c.deps as never, 'c1' as never, ctx as never, { origem: 'PAINEL_DESENVOLVEDOR', atorTipo: 'USUARIO', usuarioId: USUARIO } as never) as { enviado: boolean };
+    assert.equal(r.enviado, true);
+    assert.equal(c.emails.length, 2);
+    assert.equal(c.emails[1].idempotencia, 'aceite-convite:c1');
+    assert.equal(c.emails[1].texto, c.emails[0].texto);
+    const ultimo = c.auditoria.at(-1)!;
+    assert.equal(ultimo.acao, 'ACEITE_EMPRESA_COMPROVANTE');
+    assert.equal(ultimo.atorTipo, 'USUARIO');
+    // Convite sem aceite pela empresa: nada a enviar.
     const comum = montar({ papel: 'ADMINISTRATIVO' });
-    await comum.aceitar(marcado);
-    assert.equal(inseridos(comum.tx).length, 0);
+    await comum.aceitar();
+    assert.equal(await mod.processarComprovanteAceite(comum.deps as never, 'c1' as never, ctx as never, { origem: 'X', atorTipo: 'SISTEMA' } as never), null);
 });
 
 test('expiração na conclusão aborta: aceites gravados na mesma transação são desfeitos e nada é enviado', async () => {
@@ -160,7 +259,7 @@ test('expiração na conclusão aborta: aceites gravados na mesma transação s�
 test('consulta do convite do primeiro representante traz razão social, CNPJ e versões vigentes', async () => {
     const tela = await montar().consultar() as { aceiteEmpresa: Record<string, unknown> };
     assert.deepEqual(tela.aceiteEmpresa, {
-        razaoSocial: 'Buffet Sintético Ltda', documento: { rotulo: 'CNPJ', texto: '11.222.333/0001-81' }, bloqueio: null,
+        razaoSocial: 'Buffet Sintético Ltda', documento: { rotulo: 'CNPJ', texto: '11.222.333/0001-81' }, bloqueio: null, selo,
         termos: { versao: TERMOS.versao }, privacidade: { versao: PRIVACIDADE.versao },
     });
     assert.equal(aceiteEmpresa.textoDaCaixa(tela.aceiteEmpresa as never),

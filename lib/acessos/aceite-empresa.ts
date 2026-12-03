@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
 import { versaoVigente } from '../cadastro/documentos-legais.ts';
 import { origemConviteInstalada, type VersoesAceitas } from '../cadastro/aceites-legais.ts';
@@ -19,10 +20,17 @@ export type AceiteEmpresaExigido = {
     documento: DocumentoExibido | null;
     /** Preenchido quando o aceite não pode ser feito agora (dados da empresa incompletos). */
     bloqueio: string | null;
+    /**
+     * Selo opaco emitido pelo servidor: SHA-256 do convite, da razão social e do documento como estão no banco e das
+     * versões e hashes vigentes. A tela devolve o selo que recebeu; no aceite o servidor recalcula sob trava e, se a
+     * identidade fiscal ou os textos mudaram desde a consulta, recusa (409) e exige nova marcação.
+     */
+    selo: string;
 };
 export type AceiteEmpresaTela = AceiteEmpresaExigido & { termos: { versao: string }; privacidade: { versao: string } };
 
 export const MENSAGEM_EMPRESA_INCOMPLETA = 'Os dados da empresa estão incompletos (razão social ou CNPJ). Fale com a equipe iA.Fest para concluir o cadastro antes de aceitar.';
+export const MENSAGEM_DADOS_MUDARAM = 'Os dados da empresa ou os textos legais mudaram desde que você abriu o convite. Confira as informações atualizadas e marque a caixa de novo.';
 
 /** CNPJ aparece inteiro e formatado (dado público da empresa); CPF de titular pessoa física aparece mascarado. */
 export function documentoParaExibir(documento: string | null): DocumentoExibido | null {
@@ -38,26 +46,38 @@ export function textoDaCaixa(a: AceiteEmpresaTela) {
     return `Li e aceito os Termos de Uso (versão ${a.termos.versao}) e o Aviso de Privacidade (versão ${a.privacidade.versao}), em nome de ${a.razaoSocial ?? '—'}${doc}.`;
 }
 
+/** Selo do que a tela mostra (ver `AceiteEmpresaExigido.selo`). Não carrega dado legível: só o hash. */
+export function seloDoAceite(conviteId: string, nomeEmpresarial: string | null, documentoFiscal: string | null) {
+    const termos = versaoVigente('TERMOS_USO'), privacidade = versaoVigente('PRIVACIDADE');
+    const base = JSON.stringify(['aceite-convite-gestao/v1', conviteId, nomeEmpresarial, documentoFiscal, termos.versao, termos.hash, privacidade.versao, privacidade.hash]);
+    return createHash('sha256').update(base).digest('base64url');
+}
+
 /**
- * Decide se este convite pede o aceite pela empresa. `null` = não pede. Leitura só; no aceite, o chamador já travou a
- * empresa (FOR UPDATE), o que serializa dois representantes convidados ao mesmo tempo.
+ * Decide se este convite pede o aceite pela empresa. `null` = não pede. Na consulta é só leitura. No aceite
+ * (`travar`), o chamador já travou a empresa (FOR UPDATE), o que serializa dois representantes convidados ao mesmo
+ * tempo, e aqui o cadastro fica em FOR SHARE: razão social e documento não mudam até o commit do aceite.
  */
-export async function avaliarAceiteEmpresa(tx: Pick<DbExecutor, 'query'>, convite: { empresa_id: string; papel: string }): Promise<AceiteEmpresaExigido | null> {
+export async function avaliarAceiteEmpresa(tx: Pick<DbExecutor, 'query'>, convite: { id: string; empresa_id: string; papel: string }, opcoes: { travar?: boolean } = {}): Promise<AceiteEmpresaExigido | null> {
     if (convite.papel !== 'REPRESENTANTE_AUTORIZADO')
         return null;
     if (!await origemConviteInstalada(tx))
         return null;
-    const r = (await tx.query<{ ja_tem: boolean; nome_empresarial: string | null; documento_fiscal: string | null }>(
-        `SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.empresa_id = $1::uuid AND m.status = 'ATIVA' AND m.papel = 'REPRESENTANTE_AUTORIZADO') AS ja_tem,
-                c.nome_empresarial, c.documento_fiscal
-           FROM (SELECT 1) x LEFT JOIN plataforma_empresas_cadastro c ON c.empresa_id = $1::uuid`, [convite.empresa_id])).rows[0];
-    if (!r || r.ja_tem)
+    const jaTem = (await tx.query<{ ja_tem: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.empresa_id = $1::uuid AND m.status = 'ATIVA' AND m.papel = 'REPRESENTANTE_AUTORIZADO') AS ja_tem`,
+        [convite.empresa_id])).rows[0]?.ja_tem === true;
+    if (jaTem)
         return null;
-    const documento = documentoParaExibir(r.documento_fiscal);
+    const c = (await tx.query<{ nome_empresarial: string | null; documento_fiscal: string | null }>(
+        `SELECT nome_empresarial, documento_fiscal FROM plataforma_empresas_cadastro WHERE empresa_id = $1::uuid${opcoes.travar ? ' FOR SHARE' : ''}`,
+        [convite.empresa_id])).rows[0];
+    const nome = c?.nome_empresarial ?? null, fiscal = c?.documento_fiscal ?? null;
+    const documento = documentoParaExibir(fiscal);
     return {
-        razaoSocial: r.nome_empresarial,
+        razaoSocial: nome,
         documento,
-        bloqueio: r.nome_empresarial && documento ? null : MENSAGEM_EMPRESA_INCOMPLETA,
+        bloqueio: nome && documento ? null : MENSAGEM_EMPRESA_INCOMPLETA,
+        selo: seloDoAceite(convite.id, nome, fiscal),
     };
 }
 
@@ -65,11 +85,12 @@ export function paraTela(a: AceiteEmpresaExigido): AceiteEmpresaTela {
     return { ...a, termos: { versao: versaoVigente('TERMOS_USO').versao }, privacidade: { versao: versaoVigente('PRIVACIDADE').versao } };
 }
 
-/** O que vai para a auditoria do aceite (sem CPF inteiro; CNPJ é dado da empresa). */
+/** O que vai para a auditoria do aceite (sem CPF inteiro; CNPJ é dado da empresa). Também é a fonte do comprovante. */
 export function declaracaoAuditada(a: AceiteEmpresaExigido, versoes: VersoesAceitas) {
     const dpa = versaoVigente('DPA');
     return {
         origem: 'CONVITE_GESTAO' as const,
+        selo: a.selo,
         razaoSocial: a.razaoSocial,
         documento: a.documento ? `${a.documento.rotulo} ${a.documento.texto}` : null,
         termos: versoes.TERMOS_USO,
@@ -77,3 +98,4 @@ export function declaracaoAuditada(a: AceiteEmpresaExigido, versoes: VersoesAcei
         acordoTratamento: { versao: dpa.versao, hash: dpa.hash, por: 'incorporação aos Termos' },
     };
 }
+export type DeclaracaoAuditada = ReturnType<typeof declaracaoAuditada>;

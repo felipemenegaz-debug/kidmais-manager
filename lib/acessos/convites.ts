@@ -10,8 +10,8 @@ import { nomePapelSistema, type NivelSistema } from '../autenticacao/papeis.ts';
 import { concederPerfilFesta, inserirIdentidadeNeutra, marcarAtor } from '../autenticacao/usuarios.ts';
 import { erroAcesso, isAcessoServiceError } from './erros.ts';
 import { criarEnviarEmail, linkComToken, mensagemComprovanteAceite, mensagemConvite, origemPublica, type EnviarEmail } from './email.ts';
-import { avaliarAceiteEmpresa, declaracaoAuditada, MENSAGEM_EMPRESA_INCOMPLETA, paraTela, type AceiteEmpresaExigido, type AceiteEmpresaTela } from './aceite-empresa.ts';
-import { MENSAGEM_VERSAO_MUDOU, registrarAceites, versoesConferem, type VersoesAceitas } from '../cadastro/aceites-legais.ts';
+import { avaliarAceiteEmpresa, declaracaoAuditada, MENSAGEM_DADOS_MUDARAM, MENSAGEM_EMPRESA_INCOMPLETA, paraTela, type AceiteEmpresaTela, type DeclaracaoAuditada } from './aceite-empresa.ts';
+import { MENSAGEM_VERSAO_MUDOU, registrarAceites, versoesConferem } from '../cadastro/aceites-legais.ts';
 import { validarNovaSenha, type ContextoRequisicao } from './senha-propria.ts';
 import { mascararEmail, nomeObrigatorio } from './validacao.ts';
 import { exigirVaga } from '../assinatura/limites-usuarios.ts';
@@ -208,43 +208,68 @@ const aceiteSchema = z.object({
     nome: nomeObrigatorio(2, 120).optional(),
     senha: z.string().max(512),
     confirmacao: z.string().max(512).optional(),
-    // Aceite pela empresa (só conta quando o servidor decide que este convite o exige; senão é ignorado).
-    aceiteEmpresa: z.literal(true).optional(),
+    // Aceite pela empresa. Só é conferido quando o servidor decide que este convite o exige; senão é ignorado (inclusive
+    // `false`). O selo é o que a consulta emitiu para a razão social, o documento e os textos que a tela mostrou.
+    aceiteEmpresa: z.boolean().optional(),
     termosVersao: z.string().max(40).optional(),
     privacidadeVersao: z.string().max(40).optional(),
+    seloAceite: z.string().max(64).optional(),
 }).strict();
 
 export type ResultadoComprovante = { enviado: true; destino: string } | { enviado: false; destino: string; motivo: string };
-type DadosComprovante = { conviteId: string; usuarioId: string; empresaId: string; para: string; empresa: string; aceite: AceiteEmpresaExigido; versoes: VersoesAceitas; aceitoEm: string };
+export type AtorComprovante = { origem: string; atorTipo: 'SISTEMA' } | { origem: string; atorTipo: 'USUARIO'; usuarioId: string };
+
+/** Pendência do comprovante: gravada na MESMA transação do aceite; resolvida só por um resultado `enviado: true`. */
+export const ACAO_COMPROVANTE_PENDENTE = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE';
+export const ACAO_COMPROVANTE_RESULTADO = 'ACEITE_EMPRESA_COMPROVANTE';
+
+type FonteComprovante = { email: string; empresa: string; empresa_id: string; usuario_id: string; declaracao: DeclaracaoAuditada | null; aceito_em: string | null };
 
 /**
- * F2: comprovante do aceite pela empresa, DEPOIS do commit. Nunca lança: o aceite já está gravado e o resultado do
- * envio vai para a auditoria e para a tela.
+ * F2: envia o comprovante de um convite JÁ aceito, montado só com o que ficou gravado (a declaração auditada no
+ * aceite e a data dos aceites), com a chave idempotente do convite. Usado logo depois do commit e no reenvio pelo
+ * Painel. Nunca lança por falha de envio; `null` = este convite não tem aceite pela empresa. O resultado vai para a
+ * auditoria (com nova tentativa); se nem assim gravar, a pendência continua aberta e o Painel mostra o reenvio.
  */
-async function enviarComprovante(deps: Pick<ConvitesDeps, 'withTransaction' | 'registrarAuditoria' | 'enviarEmail'>, d: DadosComprovante, ctx: ContextoRequisicao): Promise<ResultadoComprovante> {
-    const destino = mascararEmail(d.para);
+export async function processarComprovanteAceite(deps: Pick<ConvitesDeps, 'withTransaction' | 'registrarAuditoria' | 'enviarEmail'>, conviteId: string, ctx: ContextoRequisicao, ator: AtorComprovante): Promise<ResultadoComprovante | null> {
+    const f = await deps.withTransaction(async (tx) => (await tx.query<FonteComprovante>(
+        `SELECT c.email, e.nome AS empresa, c.empresa_id, c.aceito_usuario_id AS usuario_id, a.dados_depois -> 'aceiteEmpresa' AS declaracao,
+                (SELECT to_char(max(x.aceito_em) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM aceites_documentos_legais x
+                  WHERE x.usuario_id = c.aceito_usuario_id AND x.empresa_id = c.empresa_id AND x.origem = 'CONVITE_GESTAO') AS aceito_em
+           FROM convites_acesso c JOIN empresas e ON e.id = c.empresa_id
+           JOIN LATERAL (SELECT dados_depois FROM auditoria WHERE acao = 'CONVITE_ACEITO' AND entidade_tipo = 'CONVITE_ACESSO' AND entidade_id = c.id
+                          ORDER BY criado_em DESC LIMIT 1) a ON true
+          WHERE c.id = $1::uuid AND c.status = 'ACEITO'`, [conviteId])).rows[0]);
+    if (!f?.declaracao || !f.aceito_em)
+        return null;
+    const d = f.declaracao;
+    const destino = mascararEmail(f.email);
     let resultado: ResultadoComprovante;
     try {
         await deps.enviarEmail({ ...mensagemComprovanteAceite({
-            para: d.para, empresa: d.empresa, razaoSocial: d.aceite.razaoSocial ?? d.empresa,
-            documento: d.aceite.documento ? `${d.aceite.documento.rotulo} ${d.aceite.documento.texto}` : null,
-            aceitoEm: d.aceitoEm, termos: d.versoes.TERMOS_USO, privacidade: d.versoes.PRIVACIDADE, origem: origemPublica(),
-        }), idempotencia: `aceite-convite:${d.conviteId}` });
+            para: f.email, empresa: f.empresa, razaoSocial: d.razaoSocial ?? f.empresa, documento: d.documento,
+            aceitoEm: f.aceito_em, termos: d.termos, privacidade: d.privacidade, origem: origemPublica(),
+        }), idempotencia: `aceite-convite:${conviteId}` });
         resultado = { enviado: true, destino };
     }
     catch (error) {
         resultado = { enviado: false, destino, motivo: isAcessoServiceError(error) ? error.message : 'Falha inesperada no envio. Nada foi enviado.' };
     }
-    try {
-        await deps.withTransaction((tx) => deps.registrarAuditoria({
-            atorTipo: 'SISTEMA', acao: 'ACEITE_EMPRESA_COMPROVANTE', entidadeTipo: 'CONVITE_ACESSO', entidadeId: d.conviteId,
-            dadosDepois: { empresaId: d.empresaId, usuarioId: d.usuarioId, enviado: resultado.enviado, destino, motivo: resultado.enviado ? null : resultado.motivo },
-            origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
-        }, tx));
+    const registro = {
+        atorTipo: ator.atorTipo, usuarioId: ator.atorTipo === 'USUARIO' ? ator.usuarioId : null, acao: ACAO_COMPROVANTE_RESULTADO, entidadeTipo: 'CONVITE_ACESSO', entidadeId: conviteId,
+        dadosDepois: { empresaId: f.empresa_id, usuarioId: f.usuario_id, enviado: resultado.enviado, destino, motivo: resultado.enviado ? null : resultado.motivo, idempotencia: `aceite-convite:${conviteId}` },
+        origem: ator.origem, requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
+    } as const;
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        try {
+            await deps.withTransaction((tx) => deps.registrarAuditoria(registro, tx));
+            return resultado;
+        }
+        catch {
+            // tenta de novo uma vez; a pendência gravada no aceite continua sendo a prova de que falta o resultado.
+        }
     }
-    catch {
-        // A auditoria do envio é complementar: o aceite e a auditoria CONVITE_ACEITO já estão gravados.
-    }
+    console.warn(`[acessos] resultado do comprovante do convite ${conviteId} não foi registrado; a pendência segue aberta no Painel.`);
     return resultado;
 }
 
@@ -276,7 +301,7 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
             return { tipo: 'empresa' as const };
         // F1 (149): o primeiro representante aceita os textos legais em nome da empresa. Decidido aqui, com a empresa e
         // o convite travados; o que o navegador mandou só vale como a marcação da caixa e as versões que ele viu.
-        const aceiteEmpresa = await avaliarAceiteEmpresa(tx, c);
+        const aceiteEmpresa = await avaliarAceiteEmpresa(tx, c, { travar: true });
         if (aceiteEmpresa) {
             if (aceiteEmpresa.bloqueio)
                 return { tipo: 'empresa-incompleta' as const };
@@ -284,6 +309,9 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
                 return { tipo: 'aceite-empresa' as const };
             if (!versoesConferem(input.termosVersao ?? '', input.privacidadeVersao ?? ''))
                 return { tipo: 'versao' as const };
+            // Razão social, documento ou textos mudaram depois que a tela foi aberta: a marcação não vale para eles.
+            if (input.seloAceite !== aceiteEmpresa.selo)
+                return { tipo: 'dados-mudaram' as const };
         }
         let usuarioId: string;
         let contaNova = false;
@@ -305,9 +333,14 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
             contaNova = true;
         }
         await marcarAtor(tx, usuarioId);
-        const vinculo = (await tx.query<{ id: string; status: string }>('SELECT id, status FROM memberships WHERE empresa_id = $1 AND usuario_id = $2 FOR UPDATE', [c.empresa_id, usuarioId])).rows[0];
+        const vinculo = (await tx.query<{ id: string; status: string; papel: string }>('SELECT id, status, papel FROM memberships WHERE empresa_id = $1 AND usuario_id = $2 FOR UPDATE', [c.empresa_id, usuarioId])).rows[0];
         if (vinculo && vinculo.status !== 'PENDENTE' && vinculo.status !== 'ATIVA')
             return { tipo: 'vinculo' as const, status: vinculo.status };
+        // Vínculo ATIVO é preservado com o papel que já tem. Com o aceite pela empresa em jogo, esse papel não é o de
+        // representante (senão a empresa já teria representante e o aceite não seria pedido): a declaração em nome da
+        // empresa não pode ser gravada por quem continuará com outro papel.
+        if (aceiteEmpresa && vinculo?.status === 'ATIVA' && vinculo.papel !== c.papel)
+            return { tipo: 'papel-conflito' as const };
         // Aceitar troca a reserva válida pelo vínculo, sem somar duas vezes.
         if (vinculo?.status !== 'ATIVA') await exigirVaga(tx, c.empresa_id, 0);
         let membershipId = vinculo?.id;
@@ -331,32 +364,37 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
             `UPDATE plataforma_empresas_cadastro SET implantacao = 'EM_CONFIGURACAO', atualizado_por = $2
               WHERE empresa_id = $1 AND implantacao = 'AGUARDANDO_PRIMEIRO_ACESSO' RETURNING implantacao`, [c.empresa_id, usuarioId])).rows[0];
         // Mesma transação do aceite do convite: ou os dois ficam gravados, ou nenhum.
-        let comprovante: DadosComprovante | null = null;
-        if (aceiteEmpresa) {
-            const versoes = await registrarAceites(tx, usuarioId, c.empresa_id, 'CONVITE_GESTAO', ctx);
-            const aceitoEm = (await tx.query<{ t: string }>(
-                `SELECT to_char(max(aceito_em) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS t FROM aceites_documentos_legais
-                  WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid AND origem = 'CONVITE_GESTAO'`, [usuarioId, c.empresa_id])).rows[0].t;
-            comprovante = { conviteId: c.id, usuarioId, empresaId: c.empresa_id, para: c.email, empresa: empresa.nome, aceite: aceiteEmpresa, versoes, aceitoEm };
-        }
+        const declaracao = aceiteEmpresa ? declaracaoAuditada(aceiteEmpresa, await registrarAceites(tx, usuarioId, c.empresa_id, 'CONVITE_GESTAO', ctx)) : null;
         await deps.registrarAuditoria({
             atorTipo: 'USUARIO', usuarioId, acao: 'CONVITE_ACEITO', entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
             dadosDepois: { empresaId: c.empresa_id, membershipId, papel: c.papel, contaNova, vinculoJaAtivo: vinculo?.status === 'ATIVA', implantacao: implantacao?.implantacao ?? null,
-                aceiteEmpresa: comprovante ? declaracaoAuditada(comprovante.aceite, comprovante.versoes) : null, resultado: 'SUCESSO' },
+                aceiteEmpresa: declaracao, resultado: 'SUCESSO' },
             origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
         }, tx);
-        return { tipo: 'ok' as const, empresa: empresa.nome, contaNova, comprovante };
+        if (declaracao) {
+            // Pendência durável do comprovante, na mesma transação: se o processo cair depois do commit, ela continua
+            // aberta (sem resultado `enviado: true`) e o Painel mostra o reenvio.
+            await deps.registrarAuditoria({
+                atorTipo: 'SISTEMA', acao: ACAO_COMPROVANTE_PENDENTE, entidadeTipo: 'CONVITE_ACESSO', entidadeId: c.id,
+                dadosDepois: { empresaId: c.empresa_id, usuarioId, idempotencia: `aceite-convite:${c.id}` },
+                origem: 'CONVITE_PUBLICO', requestId: ctx.requestId, ip: ctx.ip, userAgent: ctx.userAgent,
+            }, tx);
+        }
+        return { tipo: 'ok' as const, empresa: empresa.nome, contaNova, conviteId: c.id, comAceiteEmpresa: declaracao !== null };
     });
     switch (resultado.tipo) {
         case 'ok': {
-            if (!resultado.comprovante)
+            if (!resultado.comAceiteEmpresa)
                 return { aceito: true as const, empresa: resultado.empresa, contaNova: resultado.contaNova };
-            const envio = await enviarComprovante(deps, resultado.comprovante, ctx);
+            const envio = await processarComprovanteAceite(deps, resultado.conviteId, ctx, { origem: 'CONVITE_PUBLICO', atorTipo: 'SISTEMA' })
+                ?? { enviado: false as const, destino: '', motivo: 'Comprovante indisponível.' };
             return { aceito: true as const, empresa: resultado.empresa, contaNova: resultado.contaNova, aceiteEmpresa: { registrado: true as const, comprovante: envio } };
         }
         case 'empresa-incompleta': throw erroAcesso('CONFLITO', MENSAGEM_EMPRESA_INCOMPLETA, 409);
         case 'aceite-empresa': throw erroAcesso('DADOS_INVALIDOS', 'Para aceitar o convite, marque a caixa de aceite dos Termos de Uso e do Aviso de Privacidade em nome da empresa.', 400);
         case 'versao': throw erroAcesso('DADOS_INVALIDOS', MENSAGEM_VERSAO_MUDOU, 409);
+        case 'dados-mudaram': throw erroAcesso('DADOS_INVALIDOS', MENSAGEM_DADOS_MUDARAM, 409);
+        case 'papel-conflito': throw erroAcesso('CONFLITO', 'Você já tem acesso a esta empresa com outro nível. Peça à equipe iA.Fest para ajustar o seu acesso antes de aceitar em nome da empresa.', 409);
         case 'limite': throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde 15 minutos e tente novamente.', 429, resultado.aguardar ? { retryAfterSegundos: resultado.aguardar } : undefined);
         case 'link': throw erroAcesso('LINK_INVALIDO', 'Este convite é inválido, já foi usado ou expirou. Peça um novo convite.', 410);
         case 'empresa': throw erroAcesso('CONFLITO', 'O acesso a esta empresa está indisponível no momento.', 409);
