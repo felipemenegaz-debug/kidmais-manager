@@ -70,7 +70,9 @@ COMMENT ON TABLE meta_capi_configuracoes IS '147: pixel e CAPI da Meta por empre
 CREATE TABLE meta_capi_sinais (
   empresa_id uuid NOT NULL,
   fechamento_id uuid NOT NULL,
-  fbc text CONSTRAINT kidmais147_fbc CHECK (fbc IS NULL OR fbc ~ '^fb\.[0-9]\.[0-9]{10,16}\.[A-Za-z0-9_-]{1,500}$'),
+  pixel_id text NOT NULL CONSTRAINT kidmais147_sinais_pixel CHECK (pixel_id ~ '^[0-9]{5,20}$'),
+  fbc text CONSTRAINT kidmais147_fbc CHECK (fbc IS NULL OR (
+    fbc ~ '^fb\.[0-9]\.[0-9]{10,16}\.[A-Za-z0-9_-]+$' AND char_length(split_part(fbc, '.', 4)) <= 500)),
   fbp text CONSTRAINT kidmais147_fbp CHECK (fbp IS NULL OR fbp ~ '^fb\.[0-9]\.[0-9]{10,16}\.[0-9]{1,24}$'),
   ip inet,
   navegador text CONSTRAINT kidmais147_navegador CHECK (navegador IS NULL OR char_length(navegador) <= 512),
@@ -85,6 +87,7 @@ COMMENT ON TABLE meta_capi_sinais IS '147: sinais do navegador (fbc/fbp/IP/naveg
 CREATE TABLE meta_capi_eventos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   empresa_id uuid NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
+  pixel_id text NOT NULL CONSTRAINT kidmais147_eventos_pixel CHECK (pixel_id ~ '^[0-9]{5,20}$'),
   event_id text NOT NULL CONSTRAINT kidmais147_event_id CHECK (event_id ~ '^(lead|sinal|purchase)-[0-9a-f-]{36}$'),
   evento text NOT NULL CONSTRAINT kidmais147_evento CHECK (evento IN ('Lead','SinalConfirmado','Purchase')),
   fechamento_id uuid NOT NULL,
@@ -103,7 +106,8 @@ CREATE TABLE meta_capi_eventos (
   -- reservou depois da expiração troca o id, e a conclusão atrasada não altera nada).
   posse_id uuid,
   -- URL pública do pedido (só o Lead), sem consulta nem fragmento: vira event_source_url.
-  url_origem text CONSTRAINT kidmais147_url CHECK (url_origem IS NULL OR url_origem ~ '^https?://[^?#[:space:]]{1,500}$'),
+  url_origem text CONSTRAINT kidmais147_url CHECK (url_origem IS NULL OR (
+    char_length(url_origem) <= 500 AND url_origem ~ '^https?://[^?#[:space:]]+$')),
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais147_dedup UNIQUE (empresa_id, event_id),
   CONSTRAINT kidmais147_enviado_par CHECK ((estado = 'ENVIADO') = (enviado_em IS NOT NULL)),

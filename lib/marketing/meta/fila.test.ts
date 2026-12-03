@@ -72,13 +72,14 @@ test('Lead: ligada declara o alcance da empresa e grava sinais e evento, dedupli
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
   const [sinais, evento] = b.chamadas.filter((c) => c.sql.includes('INSERT'));
   assert.match(sinais.sql, /INSERT INTO meta_capi_sinais[\s\S]*FROM fechamentos f WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, fechamento_id\) DO NOTHING/);
-  assert.deepEqual(sinais.valores, [EMP, PED, 'fb.1.1764633600000.IwAR_abc123XYZ', 'fb.1.1764633600000.987', '200.1.2.3', 'Mozilla/5.0']);
+  assert.deepEqual(sinais.valores, [EMP, PED, PIXEL, 'fb.1.1764633600000.IwAR_abc123XYZ', 'fb.1.1764633600000.987', '200.1.2.3', 'Mozilla/5.0']);
   assert.match(evento.sql, /INSERT INTO meta_capi_eventos[\s\S]*WHERE f\.empresa_id=\$1 AND f\.id=\$2[\s\S]*ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
-  assert.deepEqual(evento.valores, [EMP, PED, `lead-${PED}`, 'https://iafest.com.br/b/kidmais/disponibilidade']);
+  assert.match(evento.sql, /url_origem, pixel_id\)\s+SELECT .*\$4, \$5 FROM fechamentos/);
+  assert.deepEqual(evento.valores, [EMP, PED, `lead-${PED}`, 'https://iafest.com.br/b/kidmais/disponibilidade', PIXEL]);
 });
 
 test('Lead: sem ciclo de retenção grava o evento sem armazenar sinais', async () => {
-  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true }] } : undefined);
+  const b = bancoFalso((sql) => sql.includes('SELECT ligado') ? { rows: [{ ligado: true, pixel_id: PIXEL }] } : undefined);
   assert.equal(await registrarLeadDoPedido(b.tx, EMP, PED, sinaisBase, 'https://iafest.com.br/fechamento', {}), `lead-${PED}`);
   const gravacoes = b.chamadas.filter((c) => c.sql.includes('INSERT'));
   assert.equal(gravacoes.length, 1);
@@ -86,6 +87,8 @@ test('Lead: sem ciclo de retenção grava o evento sem armazenar sinais', async 
 });
 
 test('varredura: sinal com garantia e contrato assinado depois de ligar; importado fora; dedup por event_id', () => {
+  assert.match(SQL_VARRER_SINAL, /ocorrido_em, pixel_id\)[\s\S]*r\.confirmado_em, c\.pixel_id/);
+  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, pixel_id\)[\s\S]*ct\.assinado_em, c\.pixel_id/);
   assert.match(SQL_VARRER_SINAL, /garantia_ate IS NOT NULL AND r\.confirmado_em >= c\.ligado_em/);
   assert.match(SQL_VARRER_SINAL, /'sinal-' \|\| r\.fechamento_id::text/);
   assert.match(SQL_VARRER_SINAL, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
@@ -101,7 +104,7 @@ test('espera cresce e para em 6 horas', () => {
 });
 
 type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean;
-  perderPosseNaRenovacao?: number; configAtual?: () => { ligado: boolean; versao: number } };
+  perderPosseNaRenovacao?: number; pixelAtual?: () => string; configAtual?: () => { ligado: boolean; versao: number } };
 const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
   let renovacoes = 0;
@@ -114,11 +117,14 @@ function cenario(opcoes: Opcoes = {}) {
     if (sql.includes('INSERT INTO meta_capi_eventos')) return { rowCount: 0 };
     if (sql.includes('GROUP BY e.empresa_id')) return { rows: [{ empresa_id: EMP }] };
     if (ehRenovacao(sql)) return { rowCount: ++renovacoes === opcoes.perderPosseNaRenovacao ? 0 : (v[2] as string[]).length };
-    if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) return { rows: reservados };
+    if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) {
+      assert.match(sql, /RETURNING[\s\S]*e\.pixel_id/);
+      return { rows: reservados.map((r) => ({ ...r, pixel_id: PIXEL })) };
+    }
     if (sql.includes('FOR SHARE')) return { rows: [opcoes.configAtual?.() ?? { ligado: true, versao: 1 }] };
     if (sql.includes("estado='DESCARTADO'") && sql.includes('ANY')) return { rowCount: (v[2] as string[]).length };
     if (sql.includes('FROM meta_capi_configuracoes WHERE empresa_id')) {
-      return { rows: [{ pixel_id: PIXEL, token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
+      return { rows: [{ pixel_id: opcoes.pixelAtual?.() ?? PIXEL, token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
         codigo_teste: 'TEST77', ligado: opcoes.ligado ?? true, versao: 1 }] };
     }
     if (sql.includes('LEFT JOIN clientes')) {
@@ -126,7 +132,11 @@ function cenario(opcoes: Opcoes = {}) {
         ? { rows: [{ cliente_id: 'c1', email: 'Ana@Ex.com', telefone: '6133445566', whatsapp: '61998765432' }] }
         : { rows: [{ cliente_id: null, email: null, telefone: null, whatsapp: null }] };
     }
-    if (sql.includes('FROM meta_capi_sinais')) return { rows: [] };
+    if (sql.startsWith('SELECT fbc, fbp')) {
+      assert.match(sql, /WHERE empresa_id=\$1 AND fechamento_id=\$2 AND pixel_id=\$3/);
+      assert.equal(v[2], PIXEL);
+      return { rows: [] };
+    }
     return undefined;
   });
 }
@@ -291,6 +301,27 @@ test('falha temporária volta para a fila com espera; esgotou as tentativas vira
   const e = cenario();
   await processarCiclo({ transacao: e.transacao, graph: graphFalso(() => ({ status: 400, json: { error: { code: 2, is_transient: true } } })).deps, env });
   assert.deepEqual(falhas(e)[0].valores.slice(2, 4), ['PENDENTE', 'HTTP_400:META_2']);
+});
+
+test('troca de pixel após erro transitório descarta os eventos na nova reserva', async () => {
+  let pixelAtual = PIXEL;
+  const b = cenario({ doisComContato: true, pixelAtual: () => pixelAtual });
+  const g = graphFalso(() => ({ status: 500, json: {} }));
+  const primeira = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+  assert.equal(primeira.falhas, 2);
+  assert.ok(falhas(b).every((c) => c.valores[2] === 'PENDENTE'));
+  assert.deepEqual(g.enviados[0].corpo.data.map((e) => e.event_id), [`purchase-${PED}`, `lead-${PED2}`]);
+  const posseAnterior = posseDa(b);
+  b.chamadas.length = 0;
+
+  pixelAtual = '999999';
+  const nova = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+  assert.equal(g.enviados.length, 1);
+  assert.equal(nova.descartados, 2);
+  assert.notEqual(posseDa(b), posseAnterior);
+  const descartes = b.chamadas.filter((c) => c.sql.includes("estado='DESCARTADO'"));
+  assert.ok(descartes.every((c) => /WHERE id=\$1 AND posse_id=\$2/.test(c.sql)));
+  assert.deepEqual(descartes.map((c) => c.valores), [['1', posseDa(b), 'PIXEL_ALTERADO'], ['2', posseDa(b), 'PIXEL_ALTERADO']]);
 });
 
 test('empresa desligada depois de enfileirar: descarta sob a posse, não envia', async () => {

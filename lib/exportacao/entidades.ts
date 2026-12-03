@@ -374,7 +374,8 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     // 110: caixa de saída simulada do e-mail (só ambiente local/teste; o texto contém o link da pesquisa).
     satisfacao_email_simulado: 'Simulação técnica local de envio de e-mail da pesquisa (contém o link); não existe envio real.',
     // 147 (Meta pixel e CAPI, LOCAL 02/12/2026): critério provisório, a rever com o Astra. A configuração guarda o token cifrado
-    // (credencial); a fila e os sinais são técnicos e de curta duração (90 dias), e a negociação de origem já entra no pacote.
+    // (credencial). A fila é histórico técnico de entrega. Só os sinais têm retenção de 90 dias.
+    // A negociação de origem já entra no pacote.
     meta_capi_configuracoes: 'Meta: ID do pixel e token da Conversions API cifrado por empresa; credencial de integração, não dado da festa.',
     meta_capi_eventos: 'Meta: fila técnica de eventos enviados à Conversions API (ids, estado e código de erro); não é dado da festa.',
     meta_capi_sinais: 'Meta: fbc, fbp, IP e navegador do pedido, só com consentimento e por 90 dias; dado técnico de atribuição.',

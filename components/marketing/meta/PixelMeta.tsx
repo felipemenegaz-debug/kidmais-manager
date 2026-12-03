@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { COOKIE_CONSENTIMENTO, cookieDeConsentimento, cookieDoFbclid, lerCookie } from '@/lib/marketing/meta/consentimento';
+import { COOKIE_CONSENTIMENTO, cookieDeConsentimento, cookieDoFbclid, lerCookie, sdkMetaPodeUsarPagina } from '@/lib/marketing/meta/consentimento';
 import styles from './PixelMeta.module.css';
 
 type Fbq = ((...args: unknown[]) => void) & {
@@ -51,7 +51,7 @@ function carregarSdk(src: string) {
   });
 }
 
-function criarPaginaMeta(pixelId: string, scriptSrc: string) {
+function criarPaginaMeta(pixelId: string, scriptSrc: string, empresaIdDeCaptura?: string) {
   const id = Symbol();
   const pendentes: Pendente[] = [];
   let pageViewEmitido = false;
@@ -59,10 +59,11 @@ function criarPaginaMeta(pixelId: string, scriptSrc: string) {
   let aguardandoSdk = false;
   function ativa() { return paginaAtual === id; }
   function limpar() { pendentes.length = 0; }
+  function atribuicaoSegura() { return sdkMetaPodeUsarPagina(document.cookie, pixelId, empresaIdDeCaptura); }
 
   function executar(...args: unknown[]) {
     const fbq = (window as JanelaMeta).fbq;
-    if (!ativa() || !fbq?.callMethod || !aceitoAgora()) return false;
+    if (!ativa() || !fbq?.callMethod || !aceitoAgora() || !atribuicaoSegura()) return false;
     fbq(...args);
     return true;
   }
@@ -74,7 +75,9 @@ function criarPaginaMeta(pixelId: string, scriptSrc: string) {
       return;
     }
     if (!iniciados.has(pixelId)) {
-      if (!executar('set', 'autoConfig', false, pixelId) || !executar('init', pixelId)) return;
+      // O host é compartilhado. Desabilita cookies próprios do SDK e deixa o clique validado a cargo da CAPI.
+      if (!executar('set', 'autoConfig', false, pixelId) || !executar('set', 'firstPartyCookies', false, pixelId)
+          || !executar('init', pixelId)) return;
       iniciados.add(pixelId);
     }
     if (!pageViewEmitido) {
@@ -89,7 +92,7 @@ function criarPaginaMeta(pixelId: string, scriptSrc: string) {
   }
 
   function ativar() {
-    if (!ativa() || !aceitoAgora()) return;
+    if (!ativa() || !aceitoAgora() || !atribuicaoSegura()) return;
     if ((window as JanelaMeta).fbq?.callMethod) {
       descarregarPendentes();
       return;
@@ -155,7 +158,7 @@ function decisaoDoCookie(): 'aceito' | 'recusado' | null {
 function PixelDaPagina({ pixelId, empresaIdDeCaptura, scriptSrc, children }: {
   pixelId: string; empresaIdDeCaptura?: string; scriptSrc: string; children?: ReactNode;
 }) {
-  const [pagina] = useState(() => criarPaginaMeta(pixelId, scriptSrc));
+  const [pagina] = useState(() => criarPaginaMeta(pixelId, scriptSrc, empresaIdDeCaptura));
   const lida = useSyncExternalStore(semAssinatura, decisaoDoCookie, () => 'lendo' as const);
   const [escolha, setEscolha] = useState<'aceito' | 'recusado' | null>(null);
   const decisao = escolha ?? lida;

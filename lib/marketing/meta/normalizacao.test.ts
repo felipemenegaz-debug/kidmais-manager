@@ -21,6 +21,8 @@ test('telefone: só dígitos, 55 no número brasileiro sem DDI, zeros à esquerd
   assert.equal(normalizarTelefone('+55 61 99876-5432'), '5561998765432');
   assert.equal(normalizarTelefone('061998765432'), '5561998765432');
   assert.equal(normalizarTelefone('+1 415 555 0100 22'), '141555501002' + '2');
+  assert.equal(normalizarTelefone(' +1 (415) 555-0100'), '14155550100');
+  assert.equal(hashTelefone('+1 415 555 0100'), sha('14155550100'));
   assert.equal(normalizarTelefone('12345'), null);
   assert.equal(normalizarTelefone(undefined), null);
   assert.equal(hashTelefone('(61) 99876-5432'), sha('5561998765432'));
@@ -39,6 +41,11 @@ test('fbclid vira fbc no formato da Meta; fbc/fbp fora do formato são ignorados
   assert.equal(fbcDoFbclid('abc', 0), null);
   assert.equal(fbcValido('fb.1.1764633600000.AbC'), 'fb.1.1764633600000.AbC');
   assert.equal(fbcValido('fb.1.x.AbC'), null);
+  const longo = 'a'.repeat(500);
+  assert.equal(fbcDoFbclid(longo, 1764633600000), `fb.1.1764633600000.${longo}`);
+  assert.equal(fbcDoFbclid(`${longo}a`, 1764633600000), null);
+  assert.equal(fbcValido(`fb.1.1764633600000.${longo}`), `fb.1.1764633600000.${longo}`);
+  assert.equal(fbcValido(`fb.1.1764633600000.${longo}a`), null);
   assert.equal(fbpValido('fb.1.1764633600000.1234567890'), 'fb.1.1764633600000.1234567890');
   assert.equal(fbpValido('<script>'), null);
 });

@@ -10,4 +10,8 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AS configuracoe
            AND conname IN ('kidmais147_sinais_fechamento_fk','kidmais147_eventos_fechamento_fk','kidmais147_eventos_contrato_fk')) = 3 AS fks_compostas,
        (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'kidmais147_token_completo')
          LIKE '%token_iv IS NOT NULL%token_tag IS NOT NULL%token_chave_versao IS NOT NULL%' AS credencial_sem_nulos,
-       (SELECT count(*) FROM pg_constraint WHERE conname IN ('kidmais147_ligado_exige','kidmais147_posse_par','kidmais147_dedup','kidmais147_url')) = 4 AS restricoes;
+       (SELECT count(*) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND convalidated
+          AND conname IN ('kidmais147_ligado_exige','kidmais147_posse_par','kidmais147_dedup','kidmais147_url',
+                          'kidmais147_fbc','kidmais147_eventos_pixel','kidmais147_sinais_pixel')) = 7 AS restricoes,
+       (SELECT count(*) FROM pg_attribute WHERE attrelid IN (to_regclass('public.meta_capi_eventos'), to_regclass('public.meta_capi_sinais'))
+          AND attname = 'pixel_id' AND atttypid = 'text'::regtype AND attnotnull AND NOT attisdropped) = 2 AS pixels_obrigatorios;

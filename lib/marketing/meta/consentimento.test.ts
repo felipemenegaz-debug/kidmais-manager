@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { DbExecutor } from '../../db/contracts.ts';
-import { consentimentoDoCookie, cookieDeConsentimento, cookieDoFbclid, fbclidDoCookie, lerCookie } from './consentimento.ts';
+import { consentimentoDoCookie, cookieDeConsentimento, cookieDoFbclid, fbclidDoCookie, lerCookie, sdkMetaPodeUsarPagina } from './consentimento.ts';
 import { sinaisParaGravar } from './fila.ts';
 import { registrarLeadPublico, sinaisDaRequisicao, urlDoPedidoPublico } from './lead-publico.ts';
 
@@ -28,6 +28,8 @@ test('cookies gravados: 180 dias de escolha, fbclid só no formato, Secure em ht
   assert.equal(cookieDoFbclid(A, PIXEL, 'a;b=c', MS, false), null);
   assert.deepEqual(fbclidDoCookie(`${A}.${PIXEL}.${CLIQUE}.${MS}`), { empresaId: A, pixelId: PIXEL, fbclid: CLIQUE, ms: MS });
   assert.equal(fbclidDoCookie(`${CLIQUE}.${MS}`), null);
+  assert.ok(cookieDoFbclid(A, PIXEL, 'a'.repeat(500), MS, false));
+  assert.equal(cookieDoFbclid(A, PIXEL, 'a'.repeat(501), MS, false), null);
 });
 
 test('servidor: sem Aceitar não há consentimento, mesmo com cookies da Meta presentes', () => {
@@ -53,10 +55,30 @@ test('componente: um único caminho de ativação carrega o SDK após consultar 
   assert.equal(fonte.match(/'https:\/\/connect\.facebook\.net/g)?.length, 1);
   assert.equal(fonte.match(/document\.createElement\('script'\)/g)?.length, 1);
   assert.equal(fonte.match(/carregarSdk\(scriptSrc\)/g)?.length, 1);
-  assert.match(fonte, /function ativar\(\) \{\s+if \(!ativa\(\) \|\| !aceitoAgora\(\)\) return;/);
+  assert.match(fonte, /function ativar\(\) \{\s+if \(!ativa\(\) \|\| !aceitoAgora\(\) \|\| !atribuicaoSegura\(\)\) return;/);
   assert.match(fonte, /if \(aguardandoSdk \|\| tentativasSdk >= 2\) return;/);
   assert.ok(fonte.includes("window.addEventListener('online', pagina.ativar)"));
   assert.doesNotMatch(fonte, /fbq\.queue\.push/);
+});
+
+test('SDK em host compartilhado: bloqueia clique alheio, _fbc sem vínculo e _fbp preexistente', () => {
+  const capturado = cookieDoFbclid(A, PIXEL, CLIQUE, MS, true)!.split(';')[0];
+  const fbc = `_fbc=fb.1.${MS}.${CLIQUE}`;
+  const cookies = `${capturado}; ${fbc}`;
+  assert.equal(sdkMetaPodeUsarPagina('', PIXEL, B), true);
+  assert.equal(sdkMetaPodeUsarPagina(cookies, PIXEL, A), true);
+  assert.equal(sdkMetaPodeUsarPagina(cookies, '999999', A), false);
+  assert.equal(sdkMetaPodeUsarPagina(cookies, PIXEL, B), false);
+  assert.equal(sdkMetaPodeUsarPagina(capturado, PIXEL, B), false);
+  assert.equal(sdkMetaPodeUsarPagina(fbc, PIXEL, B), false);
+  assert.equal(sdkMetaPodeUsarPagina(`${cookies}; ${fbc}`, PIXEL, A), false);
+  assert.equal(sdkMetaPodeUsarPagina(`${cookies}.cauda`, PIXEL, A), false);
+  assert.equal(sdkMetaPodeUsarPagina(`${capturado}; _fbc=fb.1.${MS}.outroClique`, PIXEL, A), false);
+  assert.equal(sdkMetaPodeUsarPagina(`_fbp=fb.1.${MS}.1`, PIXEL, B), false);
+
+  const fonte = readFileSync('components/marketing/meta/PixelMeta.tsx', 'utf8');
+  assert.match(fonte, /atribuicaoSegura\(\) \{ return sdkMetaPodeUsarPagina\(document\.cookie, pixelId, empresaIdDeCaptura\)/);
+  assert.match(fonte, /executar\('set', 'firstPartyCookies', false, pixelId\)[\s\S]*?executar\('init', pixelId\)/);
 });
 
 test('URL do pedido: origem configurada e fechamento da empresa comprovada', async () => {
@@ -72,7 +94,7 @@ test('URL do pedido: origem configurada e fechamento da empresa comprovada', asy
       return { rows: [{ codigo: 'outro-buffet' }] };
     }
     if (sql.includes('SELECT ligado')) return { rows: [{ ligado: true, pixel_id: PIXEL }] };
-    if (sql.includes('INSERT INTO meta_capi_eventos')) assert.deepEqual(valores, [B, PEDIDO, `lead-${PEDIDO}`, 'https://iafest.com.br/b/outro-buffet/fechamento']);
+    if (sql.includes('INSERT INTO meta_capi_eventos')) assert.deepEqual(valores, [B, PEDIDO, `lead-${PEDIDO}`, 'https://iafest.com.br/b/outro-buffet/fechamento', PIXEL]);
     return { rows: [] };
   } } as unknown as DbExecutor;
   assert.equal(await registrarLeadPublico((fn) => fn(tx), B, PEDIDO,
@@ -93,7 +115,7 @@ test('Lead público sem consentimento nem abre transação', async () => {
 test('componente: eventos só com trackSingle no pixel da página, conferindo o Aceitar na hora de sair; ids por ocorrência', () => {
   const fonte = readFileSync('components/marketing/meta/PixelMeta.tsx', 'utf8');
   assert.equal(fonte.match(/fbq!?\('track',/g), null);
-  assert.match(fonte, /!ativa\(\) \|\| !fbq\?\.callMethod \|\| !aceitoAgora\(\)/);
+  assert.match(fonte, /!ativa\(\) \|\| !fbq\?\.callMethod \|\| !aceitoAgora\(\) \|\| !atribuicaoSegura\(\)/);
   assert.ok(fonte.includes("executar('trackSingle', pixelId, p.evento"));
   assert.match(fonte, /if \(!pageViewEmitido\)[\s\S]*?'trackSingle', pixelId, 'PageView'[\s\S]*?pageViewEmitido = true/);
   assert.ok(fonte.includes('useLayoutEffect(() => pagina.entrar(), [pagina])'));

@@ -1,5 +1,5 @@
 -- Rollback da 147 (pixel da Meta e CAPI). Apaga as três tabelas novas, a função de RLS e a chave única em fechamentos.
--- A fila e os sinais são descartáveis; a configuração guarda o token cifrado de cada
+-- A remoção das tabelas apaga a fila, os sinais e seus vínculos de pixel. A configuração guarda o token cifrado de cada
 -- empresa (refazer o cadastro depois).
 BEGIN;
 SET LOCAL lock_timeout = '5s';

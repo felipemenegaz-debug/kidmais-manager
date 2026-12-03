@@ -23,7 +23,9 @@ export function normalizarEmail(email: string | null | undefined): string | null
 /** Brasil: DDD + número (10 ou 11 dígitos) ganha 55; número já com 55 (12 ou 13 dígitos) fica como está. */
 export function normalizarTelefone(telefone: string | null | undefined): string | null {
   if (typeof telefone !== 'string') return null;
+  const ddiExplicito = telefone.trimStart().startsWith('+');
   const digitos = telefone.replace(/\D/g, '').replace(/^0+/, '');
+  if (ddiExplicito) return digitos.length >= 8 && digitos.length <= 15 ? digitos : null;
   if (digitos.length === 10 || digitos.length === 11) return `55${digitos}`;
   if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55')) return digitos;
   // Estrangeiro já com DDI (12 a 15 dígitos, sem 55): vai como veio.
@@ -49,17 +51,20 @@ export function hashesDistintos(valores: Array<string | null>) {
 // ---------------------------------------------------------------------------------------------------------------------
 // fbclid → fbc, e validação de fbc/fbp (formatos documentados pela Meta: fb.<subdomínio>.<ms>.<valor>)
 
-export const FBC = /^fb\.[0-9]\.[0-9]{10,16}\.[A-Za-z0-9_-]{1,500}$/;
+const FBC = /^fb\.[0-9]\.[0-9]{10,16}\.([A-Za-z0-9_-]+)$/;
 export const FBP = /^fb\.[0-9]\.[0-9]{10,16}\.[0-9]{1,24}$/;
-export const FBCLID = /^[A-Za-z0-9_-]{1,500}$/;
+const FBCLID = /^[A-Za-z0-9_-]+$/;
 
 export function fbcDoFbclid(fbclid: string | null | undefined, capturadoEmMs: number): string | null {
-  if (typeof fbclid !== 'string' || !FBCLID.test(fbclid) || !Number.isSafeInteger(capturadoEmMs) || capturadoEmMs <= 0) return null;
+  if (typeof fbclid !== 'string' || fbclid.length > 500 || !FBCLID.test(fbclid)
+      || !Number.isSafeInteger(capturadoEmMs) || capturadoEmMs <= 0) return null;
   return `fb.1.${capturadoEmMs}.${fbclid}`;
 }
 
 export function fbcValido(v: string | null | undefined) {
-  return typeof v === 'string' && FBC.test(v) ? v : null;
+  if (typeof v !== 'string') return null;
+  const partes = v.match(FBC);
+  return partes && partes[1].length <= 500 ? v : null;
 }
 
 export function fbpValido(v: string | null | undefined) {
