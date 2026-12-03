@@ -181,8 +181,11 @@ test('sem a 149 o convite não pede a caixa e CONVITE_GESTAO é recusado pelo CH
 test('aceite do primeiro representante: sem caixa (400) e versão velha (409) não gravam; com caixa grava os dois na mesma transação, audita e manda comprovante', { skip: !opt(), timeout: 300_000 }, async () => {
     const token = tokenDe(email('rep-a'));
     const corpo = { token, nome: 'Rep A Sintético', senha: 'senha-rep-a-149', confirmacao: 'senha-rep-a-149' };
-    assert.equal(await codigoErro(svc.convites.aceitarConvite(corpo as never, ctx() as never, deps() as never)), '400 DADOS_INVALIDOS');
-    assert.equal(await codigoErro(svc.convites.aceitarConvite({ ...corpo, aceiteEmpresa: true, termosVersao: 'velha', privacidadeVersao: PRIVACIDADE.versao } as never, ctx() as never, deps() as never)), '409 DADOS_INVALIDOS');
+    const selo0 = String((await consultar(token)).aceiteEmpresa?.selo);
+    // Sem caixa nem selo (tela aberta antes da exigência): 409 de conflito pedindo recarga, não 400 (Astra r3).
+    assert.equal(await codigoErro(svc.convites.aceitarConvite(corpo as never, ctx() as never, deps() as never)), '409 CONFLITO');
+    assert.equal(await codigoErro(svc.convites.aceitarConvite({ ...corpo, seloAceite: selo0, aceiteEmpresa: false } as never, ctx() as never, deps() as never)), '400 DADOS_INVALIDOS');
+    assert.equal(await codigoErro(svc.convites.aceitarConvite({ ...corpo, seloAceite: selo0, aceiteEmpresa: true, termosVersao: 'velha', privacidadeVersao: PRIVACIDADE.versao } as never, ctx() as never, deps() as never)), '409 DADOS_INVALIDOS');
     assert.equal((await aceitesDe(ids.a)).rows.length, 0);
     assert.equal(await contar("SELECT count(*)::int AS n FROM memberships WHERE empresa_id = $1", [ids.a]), 0);
     assert.equal((await consultar(token)).situacao, 'PENDENTE', 'o convite continua válido');
@@ -194,6 +197,11 @@ test('aceite do primeiro representante: sem caixa (400) e versão velha (409) n�
     assert.equal(await codigoErro(svc.convites.aceitarConvite(marcado as never, ctx() as never, deps() as never)), '409 DADOS_INVALIDOS');
     assert.notEqual((await consultar(token)).aceiteEmpresa?.selo, selo, 'a tela recebe um selo novo');
     await client.query("UPDATE plataforma_empresas_cadastro SET nome_empresarial = 'Buffet A Sintético Ltda' WHERE empresa_id = $1", [ids.a]);
+    // O nome exibido da empresa também entra no selo (Astra r3): trocado entre a tela e o envio → 409, nada gravado.
+    const nomeA = (await client.query<{ nome: string }>('SELECT nome FROM empresas WHERE id = $1', [ids.a])).rows[0].nome;
+    await client.query("UPDATE empresas SET nome = 'Nome Trocado A 149' WHERE id = $1", [ids.a]);
+    assert.equal(await codigoErro(svc.convites.aceitarConvite(marcado as never, ctx() as never, deps() as never)), '409 DADOS_INVALIDOS');
+    await client.query('UPDATE empresas SET nome = $2 WHERE id = $1', [ids.a, nomeA]);
     assert.equal((await aceitesDe(ids.a)).rows.length, 0);
 
     // Falha DEPOIS dos dois INSERTs (na auditoria da pendência do comprovante): tudo desfeito.
@@ -352,8 +360,35 @@ test('dois representantes da mesma empresa aceitando ao mesmo tempo, em conexõe
     assert.match(instante, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     await client.query("UPDATE empresas SET nome = 'Nome Novo C 149' WHERE id = $1", [ids.c]);
     await client.query("UPDATE plataforma_empresas_cadastro SET nome_empresarial = 'Razão Nova C Ltda' WHERE empresa_id = $1", [ids.c]);
-    const reenvio = await svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, deps() as never) as unknown as { envio: { enviado: boolean } };
-    assert.equal(reenvio.envio.enviado, true);
+    // Dois reenvios ao mesmo tempo, em conexões independentes (Astra r3): o segundo espera a trava do convite e, ao
+    // obtê-la, consulta o resultado num comando novo (snapshot novo em READ COMMITTED) — o provedor é chamado uma vez.
+    const conexoesR: ClientPg[] = [await conectarDescartavel({ travar: false }), await conectarDescartavel({ travar: false })];
+    let soltar: () => void = () => undefined;
+    const portao = new Promise<void>((res) => { soltar = res; });
+    let chamadasProvedor = 0;
+    const enviarSegurado = async (m: { para: string; assunto: string; texto: string }) => {
+        if (/^Comprovante/.test(m.assunto)) { chamadasProvedor++; if (chamadasProvedor === 1) await portao; }
+        return enviarEmail(m);
+    };
+    const depsR = (i: number) => ({ ...deps(emTx(conexoesR[i]) as never), enviarEmail: enviarSegurado });
+    try {
+        const primeiro = svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, depsR(0) as never) as unknown as Promise<{ envio: { enviado: boolean } }>;
+        for (let i = 0; i < 100 && chamadasProvedor === 0; i++) await new Promise((res) => setTimeout(res, 50));
+        assert.equal(chamadasProvedor, 1, 'o primeiro chegou ao provedor segurando a trava');
+        const segundo = svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, depsR(1) as never) as unknown as Promise<{ envio: { enviado: boolean } }>;
+        const pid = (conexoesR[1] as unknown as { processID: number }).processID;
+        const esperando = () => contar("SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [pid]);
+        for (let i = 0; i < 100 && (await esperando()) === 0; i++) await new Promise((res) => setTimeout(res, 50));
+        assert.equal(await esperando(), 1, 'o segundo espera a trava do convite');
+        soltar();
+        const [a, b] = await Promise.all([primeiro, segundo]);
+        assert.deepEqual([a.envio.enviado, b.envio.enviado], [true, true]);
+        assert.equal(chamadasProvedor, 1, 'provedor chamado uma única vez');
+    }
+    finally {
+        soltar();
+        for (const c of conexoesR) await encerrarDescartavel(c as never, false);
+    }
     assert.equal((await ficha()).enviado, true);
     assert.equal(await codigoErro(svc.vinculos.reenviarComprovante(dev as never, ids.a as never, antes.conviteId as never, ctx() as never, deps() as never)), '404 NAO_ENCONTRADO', 'convite de outra empresa');
     const comprovantes = () => enviados.filter((e) => /^Comprovante/.test(e.assunto) && e.idempotencia === `aceite-convite:${antes.conviteId}`);
@@ -375,4 +410,18 @@ test('dois representantes da mesma empresa aceitando ao mesmo tempo, em conexõe
         SELECT ator_tipo, acao, entidade_tipo, $2::uuid, dados_depois, origem, criado_em - interval '1 day' FROM auditoria
          WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE' AND entidade_id = $1::uuid`, [antes.conviteId, outroConvite]);
     assert.deepEqual(await ficha(), { conviteId: outroConvite, enviado: false }, 'a pendência antiga não fica escondida');
+
+    // Aceite mais recente de outra origem (Astra r3): a pendência do convite continua visível na ficha.
+    await client.query(`INSERT INTO aceites_documentos_legais (usuario_id, empresa_id, documento, versao, hash_conteudo, origem, aceito_em, user_agent)
+        SELECT usuario_id, empresa_id, documento, versao, hash_conteudo, 'NOVA_EMPRESA', clock_timestamp() + interval '1 hour', user_agent
+          FROM aceites_documentos_legais WHERE empresa_id = $1`, [ids.c]);
+    const fichaC = await svc.empresas.obterEmpresa(dev as never, ids.c as never) as unknown as { aceite: { origem: string; comprovante: unknown } };
+    assert.equal(fichaC.aceite.origem, 'NOVA_EMPRESA');
+    assert.deepEqual(fichaC.aceite.comprovante, { conviteId: outroConvite, enviado: false }, 'pendência visível com aceite de outra origem');
+
+    // Os dois enviados: vale o envio mais recente, mesmo com a pendência mais antiga (Astra r3).
+    await client.query(`INSERT INTO auditoria (ator_tipo, acao, entidade_tipo, entidade_id, dados_depois, origem, criado_em)
+        SELECT ator_tipo, acao, entidade_tipo, $2::uuid, dados_depois, origem, now() + interval '1 hour' FROM auditoria
+         WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE' AND entidade_id = $1::uuid AND dados_depois ->> 'enviado' = 'true' LIMIT 1`, [antes.conviteId, outroConvite]);
+    assert.deepEqual(await ficha(), { conviteId: outroConvite, enviado: true }, 'envio mais recente primeiro');
 });

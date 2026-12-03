@@ -43,10 +43,10 @@ function montar(o: Cenario = {}) {
             status: 'PENDENTE', expirado: false, papel: o.papel ?? 'REPRESENTANTE_AUTORIZADO', criado_por: USUARIO, conta: true }]],
         [/-> 'aceiteEmpresa' AS declaracao/, () => {
             if (o.falhaLeitura) throw new Error('leitura indisponível');
-            return [{ email: 'rep@example.invalid', empresa_id: EMPRESA, usuario_id: USUARIO, declaracao: declaracao(),
-                ja_enviado: auditoria.some((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE' && (a.dadosDepois as { enviado?: boolean }).enviado === true) }];
+            return [{ email: 'rep@example.invalid', empresa_id: EMPRESA, usuario_id: USUARIO, declaracao: declaracao() }];
         }],
-        [/AS t FROM aceites_documentos_legais/, () => [{ t: '2026-12-03T15:04:05Z' }]],
+        [/AS ja_enviado/, () => [{ ja_enviado: auditoria.some((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE' && (a.dadosDepois as { enviado?: boolean }).enviado === true) }]],
+        [/INSERT INTO aceites_documentos_legais[\s\S]*RETURNING/, () => [{ t: '2026-12-03T15:04:05Z' }]],
         [/SELECT id, senha_hash, ativo FROM usuarios_administrativos/, () => [{ id: USUARIO, senha_hash: 'h', ativo: true }]],
         [/SELECT nome, status FROM empresas/, () => [{ nome: o.nomeEmpresa ?? 'Buffet Sintético', status: 'ATIVA' }]],
         [/FROM pg_constraint/, () => [{ ok: o.instalada ?? true }]],
@@ -78,16 +78,25 @@ function montar(o: Cenario = {}) {
     return { tx, deps, auditoria, emails, aceitar, consultar, commits: () => commits, rollbacks: () => rollbacks };
 }
 
-const selo = (aceiteEmpresa.seloDoAceite as (c: string, n: string | null, d: string | null) => string)('c1', 'Buffet Sintético Ltda', '11222333000181');
+const selo = (aceiteEmpresa.seloDoAceite as (c: string, e: string, n: string | null, d: string | null) => string)('c1', 'Buffet Sintético', 'Buffet Sintético Ltda', '11222333000181');
 const marcado = { aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao, seloAceite: selo };
 const inseridos = (tx: { executados: Array<{ sql: string; params: unknown[] }> }) => tx.executados.filter((q) => /INSERT INTO aceites_documentos_legais/.test(q.sql));
 
-test('primeiro representante: sem a caixa marcada, 400 e nada gravado', async () => {
+test('primeiro representante: caixa na tela e desmarcada, 400 e nada gravado', async () => {
     const c = montar();
-    await assert.rejects(c.aceitar(), { code: 'DADOS_INVALIDOS', httpStatus: 400, message: /marque a caixa/ });
+    await assert.rejects(c.aceitar({ aceiteEmpresa: false, seloAceite: selo }), { code: 'DADOS_INVALIDOS', httpStatus: 400, message: /marque a caixa/ });
     assert.equal(inseridos(c.tx).length, 0);
     assert.ok(!c.tx.executados.some((q) => /INSERT INTO memberships|UPDATE convites_acesso SET status/.test(q.sql)));
     assert.equal(c.emails.length, 0);
+});
+
+test('a exigência apareceu depois de abrir a tela (sem caixa, sem selo): 409 de conflito pedindo recarga, nada gravado', async () => {
+    for (const extra of [{}, { aceiteEmpresa: false }, { aceiteEmpresa: true, termosVersao: TERMOS.versao, privacidadeVersao: PRIVACIDADE.versao }]) {
+        const c = montar();
+        await assert.rejects(c.aceitar(extra), { code: 'CONFLITO', httpStatus: 409, message: /Recarregue a página/ });
+        assert.equal(inseridos(c.tx).length, 0);
+        assert.ok(!c.tx.executados.some((q) => /INSERT INTO memberships|UPDATE convites_acesso SET status/.test(q.sql)));
+    }
 });
 
 test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO na mesma transação, audita e manda o comprovante', async () => {
@@ -114,7 +123,8 @@ test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO 
     assert.equal(decl.selo, selo);
     // Nome exibido e instante deste aceite ficam gravados na declaração: o reenvio não relê nada que mude depois.
     assert.equal(decl.empresa, 'Buffet Sintético');
-    assert.equal(decl.aceitoEm, '2026-12-03T15:04:05Z');
+    assert.equal(decl.aceitoEm, '2026-12-03T15:04:05Z', 'instante devolvido pelos INSERTs deste aceite');
+    assert.ok(!c.tx.executados.some((q) => /max(aceito_em)/.test(q.sql)), 'nada de varrer o histórico do usuário');
     const envio = c.auditoria.find((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE')!;
     assert.equal((envio.dadosDepois as { enviado: boolean }).enviado, true);
     assert.equal(c.emails.length, 1);
@@ -178,7 +188,7 @@ test('razão social, documento ou selo diferentes do que a tela mostrou: 409, na
     const c = montar();
     const tela = await c.consultar() as { aceiteEmpresa: { selo: string } };
     assert.equal(tela.aceiteEmpresa.selo, selo);
-    for (const muda of [{ razao: 'Outra Razão Ltda' }, { documento: '11444777000161' }] as Cenario[]) {
+    for (const muda of [{ razao: 'Outra Razão Ltda' }, { documento: '11444777000161' }, { nomeEmpresa: 'Nome Novo da Empresa' }] as Cenario[]) {
         const d = montar(muda);
         await assert.rejects(d.aceitar(marcado), { code: 'DADOS_INVALIDOS', httpStatus: 409, message: /mudaram desde que você abriu/ });
         assert.equal(inseridos(d.tx).length, 0);
@@ -287,7 +297,7 @@ test('selo muda quando só o DPA muda (versão ou hash), com Termos, Privacidade
     const real = versaoVigente as (t: string) => { versao: string; hash: string };
     const comDpa = (dpa: { versao?: string; hash?: string }) => (carregarModulo('lib/acessos/aceite-empresa.ts', {
         'cadastro/documentos-legais': { versaoVigente: (t: string) => t === 'DPA' ? { ...real('DPA'), ...dpa } : real(t) },
-    }, new Map()) as unknown as { seloDoAceite: (c: string, n: string, d: string) => string }).seloDoAceite('c1', 'Buffet Sintético Ltda', '11222333000181');
+    }, new Map()) as unknown as { seloDoAceite: (c: string, e: string, n: string, d: string) => string }).seloDoAceite('c1', 'Buffet Sintético', 'Buffet Sintético Ltda', '11222333000181');
     assert.equal(comDpa({}), selo);
     assert.notEqual(comDpa({ hash: '0'.repeat(64) }), selo);
     assert.notEqual(comDpa({ versao: '9.9' }), selo);

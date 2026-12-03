@@ -66,9 +66,9 @@ export default function AceitarConvite() {
             if (r.ok) { setAceito(r.data); setSenha(''); setConfirmacao(''); }
             else {
                 setErro(r.erro);
-                // Dados da empresa ou textos mudaram: tirar o formulário antigo da tela (nada pode ser marcado sobre ele),
-                // buscar os dados atuais e exigir nova marcação da caixa.
-                if (a && r.status === 409) { setMarcadoNoSelo(null); setConsulta(null); setRecarga((n) => n + 1); }
+                // Algo mudou desde que a tela foi aberta (dados da empresa, textos ou a própria exigência da caixa): tirar o
+                // formulário antigo da tela (nada pode ser marcado sobre ele), buscar os dados atuais e exigir nova marcação.
+                if (r.status === 409) { setMarcadoNoSelo(null); setConsulta(null); setRecarga((n) => n + 1); }
             }
         }}>
             <p>Você foi convidado para acessar <b>{consulta.empresa}</b> como <b>{consulta.nivel}</b>.</p>

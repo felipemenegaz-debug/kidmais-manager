@@ -61,3 +61,29 @@ test('409 depois de marcar: o formulário antigo some na recarga e o conteúdo n
     assert.equal(botao(a).props.disabled, true);
     assert.match(texto(a), /mudaram desde que você abriu/, 'o aviso continua visível');
 });
+
+test('exigência surgiu depois de abrir a tela (Astra r3): o 409 sem caixa na tela recarrega e mostra a caixa desmarcada', async () => {
+    const semExigencia = { situacao: 'PENDENTE', empresa: 'Buffet Sintético', email: 'r***@example.invalid', nivel: 'Gestão', contaExistente: true };
+    const m = montar([
+        { ok: true, data: semExigencia },
+        { ok: false, erro: 'As condições deste convite mudaram desde que você abriu a página. Recarregue a página e confira as informações.', status: 409 },
+        { ok: true, data: aceite('selo-3', 'Buffet Sintético Ltda') },
+    ]);
+    m.render(); m.t.efeitos(); await tique();
+    let a = m.render();
+    assert.equal(caixa(a), undefined, 'tela aberta sem exigência');
+    (senha(a).props.onChange as (e: unknown) => void)({ target: { value: 'senha-sintetica' } });
+    a = m.render();
+    await (form(a)!.props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault() {} });
+    assert.equal(m.chamadas[1].dados.seloAceite, undefined);
+
+    a = m.render();
+    assert.equal(form(a), undefined, 'durante a recarga não há formulário');
+    assert.match(texto(a), /Recarregue a página/);
+
+    m.t.efeitos(); await tique();
+    a = m.render();
+    assert.equal(m.chamadas.length, 3, 'recarregou a consulta');
+    assert.equal(caixa(a)!.props.checked, false, 'a caixa agora aparece, desmarcada');
+    assert.equal(botao(a).props.disabled, true);
+});

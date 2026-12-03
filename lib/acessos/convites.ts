@@ -10,7 +10,7 @@ import { nomePapelSistema, type NivelSistema } from '../autenticacao/papeis.ts';
 import { concederPerfilFesta, inserirIdentidadeNeutra, marcarAtor } from '../autenticacao/usuarios.ts';
 import { erroAcesso, isAcessoServiceError } from './erros.ts';
 import { criarEnviarEmail, linkComToken, mensagemComprovanteAceite, mensagemConvite, origemPublica, type EnviarEmail } from './email.ts';
-import { avaliarAceiteEmpresa, declaracaoAuditada, MENSAGEM_DADOS_MUDARAM, MENSAGEM_EMPRESA_INCOMPLETA, paraTela, type AceiteEmpresaTela, type DeclaracaoAuditada } from './aceite-empresa.ts';
+import { avaliarAceiteEmpresa, declaracaoAuditada, MENSAGEM_DADOS_MUDARAM, MENSAGEM_EMPRESA_INCOMPLETA, MENSAGEM_EXIGENCIA_MUDOU, paraTela, type AceiteEmpresaTela, type DeclaracaoAuditada } from './aceite-empresa.ts';
 import { MENSAGEM_VERSAO_MUDOU, registrarAceites, versoesConferem } from '../cadastro/aceites-legais.ts';
 import { validarNovaSenha, type ContextoRequisicao } from './senha-propria.ts';
 import { mascararEmail, nomeObrigatorio } from './validacao.ts';
@@ -223,7 +223,7 @@ export type AtorComprovante = { origem: string; atorTipo: 'SISTEMA' } | { origem
 export const ACAO_COMPROVANTE_PENDENTE = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE';
 export const ACAO_COMPROVANTE_RESULTADO = 'ACEITE_EMPRESA_COMPROVANTE';
 
-type FonteComprovante = { email: string; empresa_id: string; usuario_id: string; declaracao: DeclaracaoAuditada | null; ja_enviado: boolean };
+type FonteComprovante = { email: string; empresa_id: string; usuario_id: string; declaracao: DeclaracaoAuditada | null };
 
 /**
  * F2: envia o comprovante de um convite JÁ aceito, montado só com a declaração gravada na transação do aceite
@@ -241,9 +241,7 @@ export async function processarComprovanteAceite(deps: Pick<ConvitesDeps, 'withT
     try {
         const saida = await deps.withTransaction(async (tx) => {
             const f = (await tx.query<FonteComprovante>(
-                `SELECT c.email, c.empresa_id, c.aceito_usuario_id AS usuario_id, a.dados_depois -> 'aceiteEmpresa' AS declaracao,
-                        EXISTS (SELECT 1 FROM auditoria r WHERE r.acao = '${ACAO_COMPROVANTE_RESULTADO}' AND r.entidade_tipo = 'CONVITE_ACESSO'
-                                  AND r.entidade_id = c.id AND r.dados_depois ->> 'enviado' = 'true') AS ja_enviado
+                `SELECT c.email, c.empresa_id, c.aceito_usuario_id AS usuario_id, a.dados_depois -> 'aceiteEmpresa' AS declaracao
                    FROM convites_acesso c
                    JOIN LATERAL (SELECT dados_depois FROM auditoria WHERE acao = 'CONVITE_ACEITO' AND entidade_tipo = 'CONVITE_ACESSO' AND entidade_id = c.id
                                   ORDER BY criado_em DESC LIMIT 1) a ON true
@@ -252,7 +250,13 @@ export async function processarComprovanteAceite(deps: Pick<ConvitesDeps, 'withT
             if (!f || !d?.empresa || !d.aceitoEm)
                 return { nulo: true as const };
             const destino = mascararEmail(f.email);
-            if (f.ja_enviado)
+            // Comando SEPARADO, depois da trava: em READ COMMITTED cada comando lê o que já foi confirmado. Um reenvio
+            // concorrente que esperou a trava enxerga aqui o resultado gravado pelo primeiro (no mesmo comando da trava,
+            // o EXISTS usaria a foto anterior à espera).
+            const jaEnviado = (await tx.query<{ ja_enviado: boolean }>(
+                `SELECT EXISTS (SELECT 1 FROM auditoria r WHERE r.acao = '${ACAO_COMPROVANTE_RESULTADO}' AND r.entidade_tipo = 'CONVITE_ACESSO'
+                                  AND r.entidade_id = $1::uuid AND r.dados_depois ->> 'enviado' = 'true') AS ja_enviado`, [conviteId])).rows[0]?.ja_enviado === true;
+            if (jaEnviado)
                 return { nulo: false as const, resultado: { enviado: true as const, destino } };
             try {
                 await deps.enviarEmail({ ...mensagemComprovanteAceite({
@@ -318,10 +322,14 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
             return { tipo: 'empresa' as const };
         // F1 (149): o primeiro representante aceita os textos legais em nome da empresa. Decidido aqui, com a empresa e
         // o convite travados; o que o navegador mandou só vale como a marcação da caixa e as versões que ele viu.
-        const aceiteEmpresa = await avaliarAceiteEmpresa(tx, c, { travar: true });
+        const aceiteEmpresa = await avaliarAceiteEmpresa(tx, { ...c, empresa_nome: empresa.nome }, { travar: true });
         if (aceiteEmpresa) {
             if (aceiteEmpresa.bloqueio)
                 return { tipo: 'empresa-incompleta' as const };
+            // A tela não mostrou a caixa (sem selo): a exigência apareceu depois que ela foi aberta (ex.: o representante
+            // ativo deixou de estar ativo). Pedir para marcar uma caixa que não está na tela não teria saída: 409 e recarga.
+            if (input.seloAceite === undefined)
+                return { tipo: 'exigencia-mudou' as const };
             if (input.aceiteEmpresa !== true)
                 return { tipo: 'aceite-empresa' as const };
             if (!versoesConferem(input.termosVersao ?? '', input.privacidadeVersao ?? ''))
@@ -383,11 +391,9 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
         // Mesma transação do aceite do convite: ou os dois ficam gravados, ou nenhum.
         let declaracao: DeclaracaoAuditada | null = null;
         if (aceiteEmpresa) {
-            const versoes = await registrarAceites(tx, usuarioId, c.empresa_id, 'CONVITE_GESTAO', ctx);
-            // Instante dos registros deste convite (os mais recentes do usuário na empresa, gravados agora com clock_timestamp()).
-            const aceitoEm = (await tx.query<{ t: string }>(
-                `SELECT to_char(max(aceito_em) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS t FROM aceites_documentos_legais
-                  WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid AND origem = 'CONVITE_GESTAO'`, [usuarioId, c.empresa_id])).rows[0].t;
+            const { versoes, aceitoEm } = await registrarAceites(tx, usuarioId, c.empresa_id, 'CONVITE_GESTAO', ctx);
+            if (!aceitoEm)
+                throw new Error('Aceite gravado sem instante.');
             declaracao = declaracaoAuditada(aceiteEmpresa, versoes, { empresa: empresa.nome, aceitoEm });
         }
         await deps.registrarAuditoria({
@@ -421,6 +427,7 @@ export async function aceitarConvite(raw: unknown, ctx: ContextoRequisicao, deps
         case 'aceite-empresa': throw erroAcesso('DADOS_INVALIDOS', 'Para aceitar o convite, marque a caixa de aceite dos Termos de Uso e do Aviso de Privacidade em nome da empresa.', 400);
         case 'versao': throw erroAcesso('DADOS_INVALIDOS', MENSAGEM_VERSAO_MUDOU, 409);
         case 'dados-mudaram': throw erroAcesso('DADOS_INVALIDOS', MENSAGEM_DADOS_MUDARAM, 409);
+        case 'exigencia-mudou': throw erroAcesso('CONFLITO', MENSAGEM_EXIGENCIA_MUDOU, 409);
         case 'papel-conflito': throw erroAcesso('CONFLITO', 'Você já tem acesso a esta empresa com outro nível. Peça à equipe iA.Fest para ajustar o seu acesso antes de aceitar em nome da empresa.', 409);
         case 'limite': throw erroAcesso('LIMITE_TENTATIVAS', 'Muitas tentativas. Aguarde 15 minutos e tente novamente.', 429, resultado.aguardar ? { retryAfterSegundos: resultado.aguardar } : undefined);
         case 'link': throw erroAcesso('LINK_INVALIDO', 'Este convite é inválido, já foi usado ou expirou. Peça um novo convite.', 410);

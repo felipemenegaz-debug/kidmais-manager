@@ -27,13 +27,17 @@ export async function registrarAceites(tx: DbExecutor, usuarioId: string, empres
     // 096: o texto integral das versões vigentes fica arquivado junto com o aceite (sem a 096, nada muda).
     if (await comprovanteInstalado(tx)) await arquivarVersoesVigentes(tx);
     const gravadas = {} as VersoesAceitas;
+    // Instante gravado pelos próprios INSERTs deste aceite (nunca o histórico do usuário), em UTC com segundos.
+    let aceitoEm: string | null = null;
     for (const documento of ['TERMOS_USO', 'PRIVACIDADE'] as const) {
         const v = versoes?.[documento] ?? versaoVigente(documento);
-        await tx.query(`INSERT INTO aceites_documentos_legais (usuario_id, empresa_id, documento, versao, hash_conteudo, origem, ip, user_agent)
-                        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::inet, $8)`, [usuarioId, empresaId, documento, v.versao, v.hash, origem, ctx.ip, ctx.userAgent?.slice(0, 1000) ?? null]);
+        const r = await tx.query<{ t: string }>(`INSERT INTO aceites_documentos_legais (usuario_id, empresa_id, documento, versao, hash_conteudo, origem, ip, user_agent)
+                        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::inet, $8)
+                        RETURNING to_char(aceito_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS t`, [usuarioId, empresaId, documento, v.versao, v.hash, origem, ctx.ip, ctx.userAgent?.slice(0, 1000) ?? null]);
         gravadas[documento] = { versao: v.versao, hash: v.hash };
+        aceitoEm = r.rows[0]?.t ?? aceitoEm;
     }
-    return gravadas;
+    return { versoes: gravadas, aceitoEm };
 }
 
 /**

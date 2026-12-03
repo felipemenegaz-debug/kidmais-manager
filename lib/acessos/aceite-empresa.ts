@@ -31,6 +31,7 @@ export type AceiteEmpresaExigido = {
 export type AceiteEmpresaTela = AceiteEmpresaExigido & { termos: { versao: string }; privacidade: { versao: string } };
 
 export const MENSAGEM_EMPRESA_INCOMPLETA = 'Os dados da empresa estão incompletos (razão social ou CNPJ). Fale com a equipe iA.Fest para concluir o cadastro antes de aceitar.';
+export const MENSAGEM_EXIGENCIA_MUDOU = 'As condições deste convite mudaram desde que você abriu a página. Recarregue a página e confira as informações.';
 export const MENSAGEM_DADOS_MUDARAM = 'Os dados da empresa ou os textos legais mudaram desde que você abriu o convite. Confira as informações atualizadas e marque a caixa de novo.';
 
 /** CNPJ aparece inteiro e formatado (dado público da empresa); CPF de titular pessoa física aparece mascarado. */
@@ -48,9 +49,9 @@ export function textoDaCaixa(a: AceiteEmpresaTela) {
 }
 
 /** Selo do que a tela mostra (ver `AceiteEmpresaExigido.selo`). Não carrega dado legível: só o hash. */
-export function seloDoAceite(conviteId: string, nomeEmpresarial: string | null, documentoFiscal: string | null) {
+export function seloDoAceite(conviteId: string, empresaNome: string, nomeEmpresarial: string | null, documentoFiscal: string | null) {
     const termos = versaoVigente('TERMOS_USO'), privacidade = versaoVigente('PRIVACIDADE'), dpa = versaoVigente('DPA');
-    const base = JSON.stringify(['aceite-convite-gestao/v2', conviteId, nomeEmpresarial, documentoFiscal, termos.versao, termos.hash, privacidade.versao, privacidade.hash, dpa.versao, dpa.hash]);
+    const base = JSON.stringify(['aceite-convite-gestao/v3', conviteId, empresaNome, nomeEmpresarial, documentoFiscal, termos.versao, termos.hash, privacidade.versao, privacidade.hash, dpa.versao, dpa.hash]);
     return createHash('sha256').update(base).digest('base64url');
 }
 
@@ -59,7 +60,7 @@ export function seloDoAceite(conviteId: string, nomeEmpresarial: string | null, 
  * (`travar`), o chamador já travou a empresa (FOR UPDATE), o que serializa dois representantes convidados ao mesmo
  * tempo, e aqui o cadastro fica em FOR SHARE: razão social e documento não mudam até o commit do aceite.
  */
-export async function avaliarAceiteEmpresa(tx: Pick<DbExecutor, 'query'>, convite: { id: string; empresa_id: string; papel: string }, opcoes: { travar?: boolean } = {}): Promise<AceiteEmpresaExigido | null> {
+export async function avaliarAceiteEmpresa(tx: Pick<DbExecutor, 'query'>, convite: { id: string; empresa_id: string; papel: string; empresa_nome: string }, opcoes: { travar?: boolean } = {}): Promise<AceiteEmpresaExigido | null> {
     if (convite.papel !== 'REPRESENTANTE_AUTORIZADO')
         return null;
     if (!await origemConviteInstalada(tx))
@@ -78,7 +79,7 @@ export async function avaliarAceiteEmpresa(tx: Pick<DbExecutor, 'query'>, convit
         razaoSocial: nome,
         documento,
         bloqueio: nome && documento ? null : MENSAGEM_EMPRESA_INCOMPLETA,
-        selo: seloDoAceite(convite.id, nome, fiscal),
+        selo: seloDoAceite(convite.id, convite.empresa_nome, nome, fiscal),
     };
 }
 
