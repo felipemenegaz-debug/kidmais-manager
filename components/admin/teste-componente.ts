@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as modeloOportunidades from '../../lib/oportunidades/modelo.ts';
 import * as ajusteInicio from '../../lib/agenda/ajuste-inicio.ts';
+import * as sondagemVisitas from './sondagem-visitas.ts';
 
 /**
  * Renderiza um componente TSX real com hooks isolados, sem DOM (mesma técnica de criacao-financeira.test.ts).
@@ -77,7 +78,7 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   new Function('require', 'exports', ts.transpileModule(readFileSync('components/identidade/reserva-email.ts', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText)((id: string) => { assert(id === 'react', `dependência não prevista: ${id}`); return hooks; }, reservaEmail);
-  const todos: Record<string, unknown> = { '@/components/JanelaConfirmacao': { dialogo }, react: hooks, 'react/jsx-runtime': jsx, '@/lib/enderecos/cliente': { enderecoFinal: () => false }, '@/lib/http/busca-na-aba': { lerBuscaDaAba: () => '', guardarBuscaNaAba: () => undefined }, '@/components/identidade/reserva-email': reservaEmail, ...deps };
+  const todos: Record<string, unknown> = { '@/components/JanelaConfirmacao': { dialogo }, react: hooks, 'react/jsx-runtime': jsx, '@/lib/enderecos/cliente': { enderecoFinal: () => false }, '@/lib/http/busca-na-aba': { lerBuscaDaAba: () => '', guardarBuscaNaAba: () => undefined }, '@/components/identidade/reserva-email': reservaEmail, './sondagem-visitas': sondagemVisitas, ...deps };
   todos['@/lib/oportunidades/modelo'] ??= modeloOportunidades;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
   new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);

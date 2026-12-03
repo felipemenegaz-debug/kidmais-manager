@@ -252,5 +252,5 @@ test('8.4 (parte estática): chaves do adaptador e do registro são distintas e 
   const s = require('./migration-generico-staging.cjs');
   const todas = [...s.CHAVES_TRAVA, ...reg.CHAVES_TRAVA];
   assert.equal(new Set(todas).size, todas.length);
-  assert.deepEqual([...reg.CHAVES_TRAVA].sort(), ['production:129', 'production:130', 'production:131', 'production:132', 'production:133', 'production:134', 'production:135', 'production:136', 'production:143', 'production:144', 'production:145', 'staging:129', 'staging:130', 'staging:131', 'staging:132', 'staging:133', 'staging:134', 'staging:135', 'staging:136', 'staging:143', 'staging:144', 'staging:145']);
+  assert.deepEqual([...reg.CHAVES_TRAVA].sort(), ['production:129', 'production:130', 'production:131', 'production:132', 'production:133', 'production:134', 'production:135', 'production:136', 'production:138', 'production:139', 'production:140', 'production:143', 'production:144', 'production:145', 'production:149', 'production:150', 'staging:129', 'staging:130', 'staging:131', 'staging:132', 'staging:133', 'staging:134', 'staging:135', 'staging:136', 'staging:138', 'staging:139', 'staging:140', 'staging:143', 'staging:144', 'staging:145', 'staging:149', 'staging:150']);
 });

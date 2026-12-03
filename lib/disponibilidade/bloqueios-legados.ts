@@ -12,13 +12,24 @@ export async function podeResolverBloqueioLegado(tx: DbExecutor, usuarioId: stri
   return temConcessaoDesenvolvedor(tx, usuarioId, true);
 }
 
+/**
+ * U2r passo 3 (critérios 24 e 25): no regime de várias unidades (139) a unidade nula é ambígua (principal ou todas) e a
+ * tabela de resolução não é fechada pela 139; os dois escritores abaixo recusam. `emRegime` vem de quem chama, lido na
+ * mesma transação do tenant (escopoEUnidadesDaEmpresa), sem ida nova ao banco.
+ */
+function exigirForaDoRegime(emRegime: boolean) {
+  if (emRegime) throw new AvailabilityServiceError('RESOLUCAO_FECHADA_NO_REGIME',
+    'A liberação de bloqueios antigos pelo painel está fechada para empresas com mais de uma unidade.', 409);
+}
+
 /** Chamar na mesma transação do tenant comprovado. Resolução individual, com motivo e histórico preservado. */
-export async function resolverEDesativarBloqueioLegado(tx: DbExecutor, escopo: EscopoAgenda,
+export async function resolverEDesativarBloqueioLegado(tx: DbExecutor, escopo: EscopoAgenda, emRegime: boolean,
   sessao: { usuario_id: string; autenticado_em: string; consultado_em?: string }, bloqueioId: string, motivo: string) {
   if (!await podeResolverBloqueioLegado(tx, sessao.usuario_id))
     throw new AvailabilityServiceError('SEM_AUTORIDADE', 'A atribuição de bloqueios antigos exige autorização da plataforma.', 403);
   if (!reautenticacaoPerfilRecente(sessao.autenticado_em, Date.parse(sessao.consultado_em ?? '')))
     throw new AvailabilityServiceError('REAUTENTICACAO', 'Entre novamente para confirmar sua senha antes de atribuir este bloqueio.', 403);
+  exigirForaDoRegime(emRegime);
   if (!escopo.empresaId || !escopo.estabelecimentoId || motivo.trim().length < 5 || motivo.trim().length > 1000)
     throw new AvailabilityServiceError('RESOLUCAO_INVALIDA', 'Selecione uma unidade e informe o motivo da atribuição (5 a 1000 caracteres).', 400);
   // Mesma ordem do reparo 062: habilitação da unidade antes da data e do bloqueio; a configuração já travada pela entrada (rev. 3).
@@ -55,8 +66,9 @@ export const MOTIVO_LIBERACAO_PADRAO = 'Liberado pela empresa no painel da agend
  * Fora disso a decisão continua com a plataforma (resolverEDesativarBloqueioLegado). A decisão é gravada em
  * agenda_062_bloqueios_resolucao (empresa, unidade, quem decidiu, motivo) e o registro fica atribuído e inativo.
  */
-export async function liberarBloqueioLegadoPelaEmpresa(tx: DbExecutor, escopo: EscopoAgenda, usuarioId: string, bloqueioId: string,
+export async function liberarBloqueioLegadoPelaEmpresa(tx: DbExecutor, escopo: EscopoAgenda, emRegime: boolean, usuarioId: string, bloqueioId: string,
   motivo: string = MOTIVO_LIBERACAO_PADRAO) {
+  exigirForaDoRegime(emRegime);
   const justificativa = motivo.trim();
   if (!escopo.empresaId || justificativa.length < 5 || justificativa.length > 1000)
     throw new AvailabilityServiceError('RESOLUCAO_INVALIDA', 'Selecione a empresa e informe o motivo da liberação (5 a 1000 caracteres).', 400);

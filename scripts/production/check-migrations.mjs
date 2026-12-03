@@ -278,8 +278,17 @@ const approvedFiles = [
   // 136: destino externo explícito por campanha (origem kidmaisfestas.com → WhatsApp, Astra r1 P2), LOCAL 24/11/2026,
   // vault "Origem kidmaisfestas.com → WhatsApp". Coluna nova com padrão falso; sem ela nenhuma campanha é externa. Exige 085 (e a 134 no registro).
   '20261124_136_campanha_destino_externo.sql',
+  // 138: liberação de unidades por empresa pelo painel do desenvolvedor (U1), LOCAL 30/11/2026, vault "Várias unidades Premium".
+  // Tabela nova com gatilho de guarda; sem ela o código não mostra unidades. Exige empresas, usuarios_administrativos e estabelecimentos (e a 136 no registro).
+  '20261130_138_unidades_liberacao.sql',
+  // 139: regime de várias unidades por empresa (U2a, ATIVAÇÃO FECHADA), LOCAL 30/11/2026, vault "Várias unidades Premium".
+  // Tabela vazia com guarda por instrução; os predicados da agenda passam a ler o regime e, vazio, devolvem o mesmo. Exige a 138 no registro.
+  '20261130_139_unidades_regime.sql',
+  // 140: composição das unidades no regime (U2b para N unidades), LOCAL 01/12/2026. Uma função e um gatilho BEFORE INSERT na
+  // habilitação da 062 (no regime, qualquer unidade própria menos a principal); com o regime vazio nada muda. Exige a 139 no registro.
+  '20261130_140_unidades_composicao.sql',
   // 143: minutos "depois" do ajuste do início da festa (agenda H-2, D-H2-1), LOCAL 30/11/2026, vault "Agenda ajuste do inicio H-2
-  // plano 20261130". Coluna nova nula sem padrão (NULL = igual ao antes) + dois CHECKs; 138–142 reservadas. Exige 005 (e a 136 no registro).
+  // plano 20261130". Coluna nova nula sem padrão (NULL = igual ao antes) + dois CHECKs; 137, 141 e 142 fora daqui. Exige 005 (e a 136 no registro).
   '20261130_143_ajuste_inicio_depois.sql',
   // 144: áudio do cliente no WhatsApp vira texto (Wall-e A1), LOCAL 29/11/2026. Três colunas novas nulas e um gatilho em
   // whatsapp_atendimento_mensagens; sem elas o áudio vai para a equipe como antes. Exige 060 (e a 143 no registro).
@@ -287,6 +296,13 @@ const approvedFiles = [
   // 145: comprovante do sinal enviado pela família com conferência pela Gestão (plano r3.1 S1), LOCAL 01/12/2026, vault "Plano tecnico
   // sinal com comprovante assistido 20261201". Duas tabelas novas com gatilhos de guarda; o código funciona sem elas. Exige 130 e 131 (e a 136 no registro).
   '20261201_145_pre_reserva_comprovantes.sql',
+  // 149: origem CONVITE_GESTAO no aceite dos textos legais (F1 do aceite no convite), LOCAL 03/12/2026, vault "Plano aceite
+  // no convite F1 F2 20261203". Troca só o CHECK aceites_origem_check da 069 (mais largo); o código funciona sem ela.
+  '20261203_149_aceite_convite_gestao.sql',
+  // 150: bloqueio só da unidade principal no regime de várias unidades (D1, passo P1), LOCAL 03/12/2026, plano
+  // orquestracao/loop/unidades-d1-20261203/plano-tecnico.md §7. Cria o helper kidmais150_principal_ou_fora e troca dois
+  // corpos (predicado e kidmais062_unidade_ativa()); com o regime vazio nada muda. Exige a 139 e a 140 (e a 140 no registro).
+  '20261203_150_bloqueio_so_principal.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,
 // except these explicit, reviewed shapes (anything else falls back to the default and fails closed):
@@ -315,7 +331,7 @@ const checkFiles = {
   '081': ['20261011_081_postcheck.sql'],
   '082': ['20261011_082_postcheck.sql'],
 };
-const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '143', '144', '145'];
+const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '149', '150'];
 const idLabel = id => /^\d+$/.test(id) ? String(Number(id)) : id.replace(/^0+/, '');
 const requiredChecks = file => {
   const id = file.split('_')[1];
@@ -363,7 +379,7 @@ function inspectInventory(entries, hasCheck) {
   r.pending.push('073_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   for (const id of ['074', '074A', '075', '076', '077', '078']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('079_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
-  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '143', '144', '145']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '149', '150']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   return r;
 }
 async function check(env, options = {}) {

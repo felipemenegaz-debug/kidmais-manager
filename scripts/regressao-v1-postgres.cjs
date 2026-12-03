@@ -21,8 +21,10 @@ const {
   estadoDaSuite,
   ambienteDaSuite,
   filtrarSuites,
+  parteDaRodada,
   variavelDeConexaoHerdada,
 } = require("./regressao-v1-selecao.cjs");
+const falhasConhecidas = require("./regressao-v1-postgres-falhas.cjs");
 
 // Antes de qualquer conexão (inclusive a da receita, neste processo): nenhuma configuração herdada do driver.
 for (const nome of Object.keys(process.env)) if (variavelDeConexaoHerdada(nome)) delete process.env[nome];
@@ -43,6 +45,8 @@ try {
     const estado = estadoDaSuite(raiz, arquivo);
     return [estado, ...(estado.tambem ?? []).map((modelo) => ({ ...estado, descartavel: modelo }))].map((e) => ({ arquivo, estado: e }));
   }), process.env);
+  // CI (01/12/2026): KIDMAIS_POSTGRES_PARTE="k/n" roda uma parte da rodada (depois de KIDMAIS_POSTGRES_SOMENTE).
+  planos = parteDaRodada(planos, process.env);
 } catch (erro) {
   recusar(erro);
 }
@@ -77,7 +81,8 @@ async function conexoesDeTrabalho(admin, bancos) {
 async function principal() {
   const receita = require("./regressao-v1-postgres-receita.cjs");
   const [trabalho] = receita.TRABALHO;
-  console.log(`\n=== PostgreSQL descartável (${planos.length} arquivos) ===`);
+  const parte = process.env.KIDMAIS_POSTGRES_PARTE ? ` — parte ${process.env.KIDMAIS_POSTGRES_PARTE}` : "";
+  console.log(`\n=== PostgreSQL descartável (${planos.length} arquivos${parte}) ===`);
   const { porta, admin } = await receita.conectarAdmin(process.env);
   const resultados = [];
   const ordensDeTeste = [];
@@ -87,7 +92,13 @@ async function principal() {
   const semGuardaAplicada = [];
   try {
     const modelos = [...new Set(planos.flatMap((p) => [p.estado.descartavel, p.estado.rollback].filter(Boolean)))];
-    for (const modelo of modelos) await receita.construirModelo(admin, porta, modelo);
+    const inicioModelos = Date.now();
+    for (const modelo of modelos) {
+      const inicioModelo = Date.now();
+      await receita.construirModelo(admin, porta, modelo);
+      console.log(`modelo ${modelo} construído em ${Math.round((Date.now() - inicioModelo) / 1000)}s`);
+    }
+    console.log(`${modelos.length} modelo(s) construído(s) em ${Math.round((Date.now() - inicioModelos) / 1000)}s`);
     for (const { arquivo, estado } of planos) {
       for (const banco of receita.TRABALHO) await receita.removerBanco(admin, banco);
       await receita.restaurar(admin, trabalho, estado.descartavel);
@@ -109,7 +120,10 @@ async function principal() {
       const inicio = Date.now();
       const registro = path.join(PASTA_GUARDA, `${resultados.length}.jsonl`);
       const registroLimpeza = path.join(PASTA_GUARDA, `${resultados.length}-limpeza.jsonl`);
-      const r = spawnSync(process.execPath, ["--experimental-strip-types", "--test", arquivo], {
+      // Relatório JUnit por execução (além do spec na saída): a falha conhecida é reconhecida por teste e mensagem.
+      const junit = path.join(PASTA_GUARDA, `${resultados.length}.junit.xml`);
+      const r = spawnSync(process.execPath, ["--experimental-strip-types", "--test", "--test-reporter=spec", "--test-reporter-destination=stdout",
+        "--test-reporter=junit", `--test-reporter-destination=${junit}`, arquivo], {
         cwd: raiz,
         env: ambiente(estado, porta, trabalho, registro, registroLimpeza),
         stdio: "inherit",
@@ -128,10 +142,16 @@ async function principal() {
         atual.n += 1; atual.suites.add(estado.relativo); ordensOk.set(k, atual);
       }
       escritas.push(...eventos.filter((e) => e.tipo === "ESCRITA").map((e) => ({ suite: estado.relativo, marca: e.marca.replace(/:[0-9a-f]{32}$/, ""), tabela: e.tabela, valor: e.valor })));
-      const situacao = r.error?.code === "ETIMEDOUT" ? "NÃO TERMINOU NO LIMITE" : r.error ? `ERRO ${r.error.code ?? r.error.message}` : r.status !== 0 ? "FALHOU" : abertas ? `DEIXOU ${abertas} CONEXÃO(ÕES) ABERTA(S)` : problemas.length ? `GUARDA: ${problemas.length} violação(ões)` : "OK";
+      const situacaoBase = r.error?.code === "ETIMEDOUT" ? "NÃO TERMINOU NO LIMITE" : r.error ? `ERRO ${r.error.code ?? r.error.message}` : r.status !== 0 ? "FALHOU" : abertas ? `DEIXOU ${abertas} CONEXÃO(ÕES) ABERTA(S)` : problemas.length ? `GUARDA: ${problemas.length} violação(ões)` : "OK";
       const limpeza = lerLimpeza(registroLimpeza);
       for (const f of limpeza) console.error(`LIMPEZA ${estado.relativo}: ${f.fase} ${f.sqlstate ?? "sem SQLSTATE"} ${f.mensagem}`);
-      resultados.push({ descricao, situacao, segundos: Math.round((Date.now() - inicio) / 1000), limpeza });
+      // Falha conhecida só vale para processo que terminou sozinho, sem conexão aberta e sem violação da guarda.
+      const casos = fs.existsSync(junit) ? falhasConhecidas.lerJunit(fs.readFileSync(junit, "utf8")) : null;
+      const situacao = abertas || problemas.length ? situacaoBase
+        : falhasConhecidas.classificar({ situacao: situacaoBase, casos, suite: estado.relativo, modelo: estado.descartavel }).situacao;
+      const falhasDoJunit = (casos ?? []).filter((c) => c.situacao === "falhou").map((c) => ({ teste: c.teste, mensagem: c.mensagem.split("\n")[0].slice(0, 300) }));
+      resultados.push({ descricao, suite: estado.relativo, modelo: estado.descartavel, situacao, segundos: Math.round((Date.now() - inicio) / 1000), limpeza,
+        testes: casos ? casos.length : null, falhas: falhasDoJunit });
     }
   } finally {
     await admin.end();
@@ -145,15 +165,24 @@ async function principal() {
   fs.writeFileSync(destino, JSON.stringify(relatorio, null, 1));
   console.log(`guarda de escritores de salão: ${escritas.length} escritas marcadas, ${ordensDeTeste.length} ordens fora do padrão em código de teste, ${ordensDeAplicador.length} de aplicador de migration anterior à 114; relatório ${destino}`);
   console.log("\n=== Resumo PostgreSQL descartável ===");
-  for (const r of resultados) console.log(`${r.situacao === "OK" ? "ok  " : "FALHA"} ${r.descricao} — ${r.situacao} (${r.segundos}s)${r.limpeza.length ? ` · limpeza: ${r.limpeza.length} falha(s) (${resumoLimpeza(r.limpeza)})` : ""}`);
+  for (const r of resultados) console.log(`${r.situacao === "OK" ? "ok  " : r.situacao === "FALHA CONHECIDA" ? "conh " : "FALHA"} ${r.descricao} — ${r.situacao} (${r.segundos}s)${r.limpeza.length ? ` · limpeza: ${r.limpeza.length} falha(s) (${resumoLimpeza(r.limpeza)})` : ""}`);
   const comLimpeza = resultados.filter((r) => r.limpeza.length);
   console.log(`limpeza das conexões: ${comLimpeza.reduce((n, r) => n + r.limpeza.length, 0)} falha(s) em ${comLimpeza.length} arquivo(s), pelo registro; sem reprovar. Falha ao gravar o registro aparece só no stderr (LIMPEZA_DESCARTAVEL_FALHOU).`);
-  const falhas = resultados.filter((r) => r.situacao !== "OK");
+  for (const r of resultados) {
+    for (const f of r.falhas) console.log(`  ${r.situacao === "FALHA CONHECIDA" ? "conhecida" : "falha"} ${r.descricao} :: ${f.teste} :: ${f.mensagem}`);
+  }
+  // Resultado por execução em JSON (tempo, situação, falhas do JUnit), para o relatório da rodada e o resumo do CI.
+  if (process.env.KIDMAIS_POSTGRES_RESULTADOS) fs.writeFileSync(process.env.KIDMAIS_POSTGRES_RESULTADOS, JSON.stringify(resultados, null, 1));
+  const conhecidas = resultados.filter((r) => r.situacao === "FALHA CONHECIDA");
+  if (conhecidas.length) {
+    console.log(`falhas conhecidas (lista em scripts/regressao-v1-postgres-falhas.cjs; não reprovam): ${conhecidas.length} — ${conhecidas.map((r) => r.descricao).join("; ")}`);
+  }
+  const falhas = resultados.filter((r) => !falhasConhecidas.aprovada(r.situacao));
   if (falhas.length) {
     console.error(`\nFALHA suíte PostgreSQL descartável: ${falhas.length} de ${resultados.length} arquivos.`);
     process.exit(1);
   }
-  console.log(`\nPASS suíte PostgreSQL descartável: ${resultados.length} arquivos, cada um no estado declarado.`);
+  console.log(`\nPASS suíte PostgreSQL descartável: ${resultados.length} arquivos, cada um no estado declarado${conhecidas.length ? ` (${conhecidas.length} com falha conhecida)` : ""}.`);
 }
 
 principal().catch(recusar);

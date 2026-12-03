@@ -1,5 +1,6 @@
 import { condicoesComerciais, planosComerciais, valorComercial, type PlanoComercialId } from '../assinatura/planos-comerciais.ts';
 import { dias } from '../assinatura/texto.ts';
+import { PRIMEIRA_UNIDADE_EXTRA_PREMIUM, UNIDADES_INCLUIDAS_PREMIUM } from '../assinatura/limites-unidades-planos.ts';
 /**
  * Fonte única da vitrine (/conheca e /planos). Regra de 15/11/2026 (Felipe): não existe selo "Em breve".
  * Cada recurso aparece no site só com evidência de estar LIVE em production; o resto não aparece.
@@ -121,13 +122,17 @@ export const planos: Plano[] = [
     { id: 'premium', ...planosComerciais.premium, descricao: 'Equipe sem limite. Para buffets grandes, com implantação acompanhada de perto.', descricaoRecursos: ['permissoes', 'implantacao'], descricaoAtual: 'Sem limite de equipe. Para buffets grandes.', descricaoAtualRecursos: ['permissoes'], descricaoMinima: 'Para buffets grandes.', itens: [
         { texto: 'Tudo do Profissional, mais:', recursos: [], introducao: true },
         { texto: 'Usuários ilimitados', recursos: ['permissoes'] },
+        // 02/12/2026 (Felipe): Premium inclui 3 unidades; a partir da 4ª, unidade extra (adicional abaixo). Os números vêm
+        // de lib/assinatura/limites-unidades-planos.ts, a mesma fonte de LIMITE_UNIDADES.premium. Fica oculto com 'multiunidade' até o fluxo existir em production.
+        { texto: `Até ${UNIDADES_INCLUIDAS_PREMIUM} unidades do buffet na mesma conta; a partir da ${PRIMEIRA_UNIDADE_EXTRA_PREMIUM}ª, unidade extra`, recursos: ['multiunidade'] },
         { texto: 'Importação por IA: até 30 documentos por mês', recursos: ['importacao'] },
         { texto: 'Copiloto de IA, franquia ampla', recursos: ['copiloto'] },
         { texto: 'Convite da festa com IA, franquia ampla', recursos: ['convite', 'creditos'] },
         // 29/11/2026: o Wall-e vem do Profissional ("Tudo do Profissional"), com o mesmo teto de 1.000. Teto maior por empresa
         // não existe no código (pede migration e tela); até lá o Premium não promete nada além do Profissional no Wall-e.
         // D-LAN-4 (23/11/2026): o teste grátis libera tudo do Premium para qualquer buffet (portão do atendimento: TESTE = sim).
-        { texto: `Teste grátis de ${dias(condicoesComerciais.testeDias)} com tudo do Premium, aberto a todos os buffets`, recursos: [] },
+        // 30/11/2026, decisão de Felipe: o item "Teste grátis de N dias com tudo do Premium, aberto a todos os buffets" saiu
+        // deste cartão. O teste vale para todos os planos e já está no bloco do teste (Planos.tsx) e no topo de /conheca.
         // D-LAN-2 (23/11/2026): mesmos canais do Essencial; a prioridade é na fila de resposta.
         { texto: 'Suporte prioritário por WhatsApp em horário comercial e por e-mail fora dele', recursos: ['suporte'] },
         { texto: 'Implantação dedicada, com a conexão do seu WhatsApp', recursos: ['implantacao', 'walle_whatsapp'] },
@@ -140,7 +145,7 @@ export function descricaoPlano(plano: Plano): string {
 /** Implantação não é adicional pago (15/11/2026): está incluída em todos os planos.
  * O Wall-e não é adicional: desde 29/11/2026 está incluído no Profissional e no Premium (antes, D-OF-1, só no Premium). */
 export const adicionais: { nome: string; recursos: RecursoId[]; centavos: number | null; periodo: string; descricao: string }[] = [
-    { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: 'Outra unidade da operação, com condições próprias.' },
+    { nome: 'Unidade extra', recursos: ['multiunidade'], centavos: 14700, periodo: '/mês', descricao: `No Premium, a partir da ${PRIMEIRA_UNIDADE_EXTRA_PREMIUM}ª unidade da operação.` },
     { nome: 'Créditos extras de IA', recursos: ['creditos', 'copiloto'], centavos: null, periodo: '', descricao: 'Para quem usa a IA além do que o plano inclui. Condições a definir.' },
 ];
 

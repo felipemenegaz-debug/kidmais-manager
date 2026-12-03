@@ -111,6 +111,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   empresa_regras_pagamento: { EMPRESA: "cartao_rotulo motivo" },
   empresa_representacoes: { EMPRESA: "descricao_evidencia motivo_decisao qualificacao situacao" },
   empresa_socios: { EMPRESA: "fonte nome qualificacao" },
+  empresa_unidades_liberacao: { EMPRESA: "motivo" },
+  empresa_unidades_regime: { EMPRESA: "motivo" },
   empresas: { EMPRESA: "codigo nome status" },
   estabelecimentos: { EMPRESA: "codigo nome status" },
   eventos_historico_cliente: { HISTORICO: "detalhe metadata", SEM_DADO_PESSOAL: "entidade_tipo origem tipo_evento" },

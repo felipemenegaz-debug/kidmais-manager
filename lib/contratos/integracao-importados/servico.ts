@@ -14,10 +14,11 @@ import { reautenticacaoPerfilRecente } from '../../perfil/reautenticacao.ts';
 import { hashSnapshotContrato } from '../services/snapshot-core.ts';
 import {
   resolverAniversariante, agendaComSalao, avaliarFinanceiro, avaliarIntegracao, centavosParaReais, DECLARACAO_CONFERENCIA, decisoesSchema, financeiroSchema, hashCanonico, hashResumo,
-  montarSnapshotVersao, reais, sugestaoInicial, type DecisoesFinanceiras, type DecisoesIntegracao, type Referencias, type ResumoFinanceiro,
+  montarSnapshotVersao, reais, sugestaoInicial, type DecisoesFinanceiras, type DecisoesIntegracao, type Referencias, type ResumoFinanceiro, type ResumoIntegracao,
 } from './modelo.ts';
 import * as repo from './repositorio.ts';
 import { travarConfiguracaoAgenda } from '../../agenda/trava-configuracao.ts';
+import { unidadesComRegime } from '../../disponibilidade/escopo.ts';
 
 /**
  * Integração do contrato importado ao Core, na transação do tenant comprovado (`withTenantTransaction`).
@@ -109,9 +110,30 @@ function exigirPapel(tenant: TenantComprovado) {
 export const integracaoLigada = (env: Record<string, string | undefined> = process.env) => env.CONTRACT_IMPORT_INTEGRATION_ENABLED === 'true';
 
 async function exigirDisponivel(tx: DbExecutor) {
-  if (!integracaoLigada() || !await repo.integracaoDisponivel(tx)) {
+  const cap = integracaoLigada() ? await repo.capacidadesIntegracao(tx) : null;
+  if (!cap?.disponivel) {
     throw new IntegracaoImportadoError('INTEGRACAO_INDISPONIVEL', 'A integração de contratos importados ainda não está disponível neste ambiente.', 503);
   }
+  return cap;
+}
+
+type CapacidadeIntegracao = { regime: boolean };
+
+/**
+ * U2r passo 5 (19.1): unidades da integração pela leitura do passo 2, com a capacidade já lida na sondagem da
+ * integração (nenhuma ida a mais). Fora do regime, a mesma lista e ordem de sempre, só id e nome; no regime, as
+ * secundárias (a principal sai pela identidade) e o nome da principal, lido só aqui (uma ida a mais, só no regime).
+ */
+async function unidadesDaIntegracao(tx: DbExecutor, empresaId: string, cap: CapacidadeIntegracao) {
+  const { emRegime, unidades } = await unidadesComRegime(tx, empresaId, cap);
+  const estabelecimentos = unidades.map((u) => ({ id: u.id, nome: u.nome }));
+  if (!emRegime) return { estabelecimentos, regime: null };
+  return { estabelecimentos, regime: { principalNome: await repo.nomeDaPrincipal(tx, empresaId) } };
+}
+
+/** Marca do regime no DTO das opções: só quando verdadeiro, para a forma legada não mudar fora dele (19.2). */
+function marcaDoRegime(regime: { principalNome: string } | null) {
+  return regime ? { emRegime: true as const, principalNome: regime.principalNome } : {};
 }
 
 async function importacaoConfirmada(tx: DbExecutor, empresaId: string, importacaoId: string, travar: boolean) {
@@ -184,7 +206,7 @@ function mensagemDuplicidade(vinculos: Array<{ alcance: repo.AlcanceDuplicidade 
   return `Há ${quantas} nesta empresa ${outraData ? 'neste dia ou em data próxima (a data do documento pode ter sido lida ou corrigida de outro jeito)' : 'neste dia'}. Confira se é o mesmo contrato; se for outro, confirme "É outro contrato" e explique o motivo.`;
 }
 
-async function preparar(tx: DbExecutor, tenant: TenantComprovado, importacaoId: string, decisoes: DecisoesIntegracao, hoje: string, travar: boolean, fonte?: FonteIntegracaoRascunho) {
+async function preparar(tx: DbExecutor, tenant: TenantComprovado, cap: CapacidadeIntegracao, importacaoId: string, decisoes: DecisoesIntegracao, hoje: string, travar: boolean, fonte?: FonteIntegracaoRascunho) {
   const empresaId = tenant.empresaComprovada;
   const importacao = fonte?.importacao ?? await importacaoConfirmada(tx, empresaId, importacaoId, travar);
   const clienteAtual = fonte?.cliente ?? await repo.clienteDaEmpresa(tx, empresaId, importacao.clienteId, travar);
@@ -194,7 +216,7 @@ async function preparar(tx: DbExecutor, tenant: TenantComprovado, importacaoId: 
   const cadastro = cadastroContratualDoTipo(clienteAtual.tipoPessoa).safeParse(formularioCadastro(cliente));
   const documento = await repo.documentoOriginal(tx, empresaId, importacao.id);
   if (!documento) throw new IntegracaoImportadoError('DOCUMENTO_ORIGINAL_AUSENTE', 'O documento original desta importação não foi encontrado. Ele é obrigatório para a conferência.', 409);
-  const estabelecimentos = await repo.estabelecimentosAtivos(tx, empresaId);
+  const { estabelecimentos, regime } = await unidadesDaIntegracao(tx, empresaId, cap);
   const pacote = decisoes.pacoteReferenciaId ? await repo.pacoteDaEmpresa(tx, empresaId, decisoes.pacoteReferenciaId) : null;
   const configuracaoAgendaId = await repo.configuracaoAgenda(tx, decisoes.evento.horarioInicio, empresaId, decisoes.estabelecimentoId);
   // Categoria do HORÁRIO: a regra do fechamento comum para a data e o turno, quando existe. Só a ausência COMPROVADA de
@@ -207,6 +229,7 @@ async function preparar(tx: DbExecutor, tenant: TenantComprovado, importacaoId: 
   const referencias: Referencias = {
     cliente: { id: cliente.id, nome: cliente.nomeCompleto, status: cliente.status },
     estabelecimentos, pacote, precoReferencia, configuracaoAgendaId, categoriaHorario,
+    ...(regime ? { regime } : {}),
   };
   const avaliacao = avaliarIntegracao({ snapshot: importacao.snapshot, decisoes, referencias, hoje });
   avaliacao.resumo.cadastro = formularioCadastro(cliente);
@@ -281,11 +304,12 @@ async function conflito(tx: DbExecutor, p: Preparo, d: DecisoesIntegracao): Prom
 export async function opcoesIntegracao(tx: DbExecutor, tenant: TenantComprovado, importacaoId: string, hoje: string) {
   exigirPapel(tenant);
   const empresaId = tenant.empresaComprovada;
-  const disponivel = integracaoLigada() && await repo.integracaoDisponivel(tx);
+  const cap = integracaoLigada() ? await repo.capacidadesIntegracao(tx) : null;
+  const disponivel = cap?.disponivel === true;
   const importacao = await importacaoConfirmada(tx, empresaId, importacaoId, false);
   const vinculo = disponivel ? await repo.vinculoDaImportacao(tx, empresaId, importacaoId) : null;
   const cliente = await repo.clienteDaEmpresa(tx, empresaId, importacao.clienteId, false);
-  const estabelecimentos = disponivel ? await repo.estabelecimentosAtivos(tx, empresaId) : [];
+  const { estabelecimentos, regime } = cap?.disponivel ? await unidadesDaIntegracao(tx, empresaId, cap) : { estabelecimentos: [], regime: null };
   return {
     disponivel,
     hoje,
@@ -303,6 +327,7 @@ export async function opcoesIntegracao(tx: DbExecutor, tenant: TenantComprovado,
     },
     sugestao: { ...sugestaoInicial(importacao.snapshot), recebimentosDocumento: leituraRecebimentosGuardada(importacao.recebimentosDocumento) },
     estabelecimentos,
+    ...marcaDoRegime(regime),
     saloes: disponivel ? await saloesDoEscopoImportacao(tx, empresaId, estabelecimentos) : [],
     pacotes: disponivel ? await repo.pacotesDaEmpresa(tx, empresaId) : [],
     formas: FORMAS,
@@ -310,13 +335,22 @@ export async function opcoesIntegracao(tx: DbExecutor, tenant: TenantComprovado,
   };
 }
 
-export async function simularIntegracao(tx: DbExecutor, tenant: TenantComprovado, importacaoId: string, bruto: unknown, hoje: string, fonte?: FonteIntegracaoRascunho) {
+/**
+ * Resultado da simulação, escrito por extenso: a marca `emRegime` (critério 30) entra só quando verdadeira, e os campos
+ * opcionais `undefined` repetem a forma que o TypeScript inferia antes para quem lê sem estreitar.
+ */
+type ResultadoSimulacao =
+  | { integrada: true; contratoId: string; pronto?: undefined; bloqueios?: undefined; avisos?: undefined; resumo?: undefined; resumoHash?: undefined; possiveisVinculos?: undefined; emRegime?: undefined }
+  | { integrada: false; contratoId?: undefined; pronto: boolean; bloqueios: string[]; avisos: string[]; resumo: ResumoIntegracao; resumoHash: string;
+      possiveisVinculos: Awaited<ReturnType<typeof repo.possiveisVinculos>>; emRegime?: true };
+
+export async function simularIntegracao(tx: DbExecutor, tenant: TenantComprovado, importacaoId: string, bruto: unknown, hoje: string, fonte?: FonteIntegracaoRascunho): Promise<ResultadoSimulacao> {
   exigirPapel(tenant);
-  await exigirDisponivel(tx);
+  const cap = await exigirDisponivel(tx);
   const decisoes = decisoesSchema.parse(bruto);
   const vinculo = await repo.vinculoDaImportacao(tx, tenant.empresaComprovada, importacaoId);
   if (vinculo) return { integrada: true as const, contratoId: vinculo.contratoId };
-  const p = await preparar(tx, tenant, importacaoId, decisoes, hoje, false, fonte);
+  const p = await preparar(tx, tenant, cap, importacaoId, decisoes, hoje, false, fonte);
   const motivoConflito = await conflito(tx, p, decisoes);
   if (motivoConflito) p.avaliacao.bloqueios.push(motivoConflito.mensagem);
   if (!decisoes.conferenciaDeclarada) p.avaliacao.avisos.push('Para confirmar, declare a conferência do documento original.');
@@ -328,21 +362,23 @@ export async function simularIntegracao(tx: DbExecutor, tenant: TenantComprovado
     resumo: p.avaliacao.resumo,
     resumoHash: hashDaRevisao(importacaoId, decisoes, p.avaliacao.resumo, p.vinculos),
     possiveisVinculos: p.vinculos,
+    // Critério 30: a tela compara com as opções carregadas; só quando verdadeiro, para a forma legada não mudar.
+    ...(p.referencias.regime ? { emRegime: true as const } : {}),
   };
 }
 
 export async function opcoesIntegracaoRascunho(tx: DbExecutor, tenant: TenantComprovado, fonte: FonteIntegracaoRascunho, hoje: string) {
   exigirPapel(tenant);
-  await exigirDisponivel(tx);
+  const cap = await exigirDisponivel(tx);
   const empresaId = tenant.empresaComprovada, snapshot = fonte.importacao.snapshot;
-  const estabelecimentos = await repo.estabelecimentosAtivos(tx, empresaId);
+  const { estabelecimentos, regime } = await unidadesDaIntegracao(tx, empresaId, cap);
   return {
     disponivel: true, hoje, integracao: null,
     cliente: { id: fonte.clienteNovo ? null : fonte.cliente.id, nome: fonte.cliente.nomeCompleto, ativo: fonte.cliente.status === 'ATIVO', cadastro: formularioCadastro(fonte.cliente), ...dadosPjDaTela(fonte.cliente) },
     documento: { pacote: snapshot.pacote?.nome ?? null, aniversariante: snapshot.evento?.aniversariante ?? null, tema: snapshot.evento?.tema ?? null },
     sugestao: { ...sugestaoInicial(snapshot), recebimentosDocumento: leituraRecebimentosGuardada(fonte.importacao.recebimentosDocumento) },
     // Mesma origem das opções da tela comum (P2-4).
-    estabelecimentos, saloes: await saloesDoEscopoImportacao(tx, empresaId, estabelecimentos), pacotes: await repo.pacotesDaEmpresa(tx, empresaId),
+    estabelecimentos, ...marcaDoRegime(regime), saloes: await saloesDoEscopoImportacao(tx, empresaId, estabelecimentos), pacotes: await repo.pacotesDaEmpresa(tx, empresaId),
     formas: FORMAS, declaracao: DECLARACAO_CONFERENCIA,
   };
 }
@@ -452,7 +488,7 @@ export function hashDaRevisao(importacaoId: string, decisoes: DecisoesIntegracao
 
 export async function confirmarIntegracao(tx: DbExecutor, tenant: TenantComprovado, ctx: ContextoIntegracao, importacaoId: string, pedido: PedidoConfirmacao, hoje: string, core: Core) {
   exigirPapel(tenant);
-  await exigirDisponivel(tx);
+  const cap = await exigirDisponivel(tx);
   const decisoes = decisoesSchema.parse(pedido.decisoes);
   const empresaId = tenant.empresaComprovada;
   // Liberar agenda com mais de um salão (rev. 3): empresa (FOR UPDATE do tenant) → configuração → resto como hoje.
@@ -471,7 +507,7 @@ export async function confirmarIntegracao(tx: DbExecutor, tenant: TenantComprova
   if (await repo.chaveUsadaEmOutra(tx, pedido.chave, importacaoId)) throw new IntegracaoImportadoError('IDEMPOTENCIA_CONFLITANTE', 'Esta confirmação já foi usada para outra operação. Recarregue e confirme de novo.', 409);
   exigirAutenticacaoRecente(ctx);
 
-  const p = await preparar(tx, tenant, importacaoId, decisoes, hoje, true);
+  const p = await preparar(tx, tenant, cap, importacaoId, decisoes, hoje, true);
   if (!decisoes.conferenciaDeclarada) p.avaliacao.bloqueios.push('Declare a conferência do documento original antes de confirmar.');
   if (p.avaliacao.bloqueios.length) throw new IntegracaoImportadoError('INTEGRACAO_BLOQUEADA', p.avaliacao.bloqueios[0], 422, { bloqueios: p.avaliacao.bloqueios });
   const resumoHash = hashDaRevisao(importacaoId, decisoes, p.avaliacao.resumo, p.vinculos);

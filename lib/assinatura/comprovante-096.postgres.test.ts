@@ -140,7 +140,8 @@ test('4. oferta nova grava o comprovante na mesma transação; retomada não dup
         VALUES ($1, $2, $3, '{}', '{}', '1999-01-01', '1999-01-01', '1999-01-01')`, [o.id, empresaId, usuario]), /versões do comprovante não arquivadas|duplicate key/);
     const s = await emTx(() => sinteseContratacao(client as never, empresaId));
     assert.equal(s.comprovante?.contratacaoId, o.id);
-    assert.match(s.fornecedora, /\[RAZÃO SOCIAL DO NOVO CNPJ\]/, 'identidade da Kidmais segue por marcador (decisão de Felipe)');
+    // A identidade deixou de ser marcador com os textos legais R-5 (b4997343): a fornecedora é a Demerzel Labs (decisão de Felipe, 02/12/2026).
+    assert.equal(s.fornecedora, IDENTIFICACAO_KIDMAIS, 'identidade da Kidmais: Demerzel Labs desde os textos legais R-5');
     assert.deepEqual(s.documentos.map((d) => d.documento).sort(), ['DPA', 'PRIVACIDADE', 'TERMOS_USO']);
     assert.equal((await q('SELECT prestadora FROM assinatura_comprovantes WHERE contratacao_id = $1', [o.id])).rows[0].prestadora, IDENTIFICACAO_KIDMAIS, 'snapshot da prestadora');
     empresaB = empresaId; ofertaB = o.id;

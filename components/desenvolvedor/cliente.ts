@@ -78,6 +78,8 @@ const ACOES: Record<string, string> = {
     EMPRESA_PROVISIONADA: 'Contratante provisionada',
     EMPRESA_CADASTRO_ATUALIZADO: 'Cadastro da empresa atualizado',
     EMPRESA_USO_ALTERADO: 'Uso da empresa alterado (Cliente/Interna)',
+    EMPRESA_UNIDADES_LIBERADAS: 'Unidades liberadas',
+    EMPRESA_UNIDADES_REVOGADAS: 'Liberação de unidades revogada',
     EMPRESA_CADASTRO_CRIADO: 'Cadastro da empresa criado',
     EMPRESA_IMPLANTACAO_ALTERADA: 'Implantação atualizada',
     EMPRESA_IMPLANTACAO_RECUSADA: 'Conclusão da implantação recusada',
@@ -99,6 +101,8 @@ const ACOES: Record<string, string> = {
     CONVITE_CANCELADO: 'Convite cancelado',
     CONVITE_ACEITO: 'Convite aceito',
     CONVITE_ACEITE_RECUSADO: 'Aceite de convite recusado',
+    ACEITE_EMPRESA_COMPROVANTE_PENDENTE: 'Comprovante do aceite aguardando envio',
+    ACEITE_EMPRESA_COMPROVANTE: 'Envio do comprovante do aceite',
     MEMBERSHIP_TRANSICAO: 'Vínculo mudou de situação',
     MEMBERSHIP_PAPEL_ALTERADO: 'Papel alterado',
     MEMBERSHIP_DESATIVADA: 'Vínculo desativado',
@@ -174,4 +178,15 @@ export function textoResultadoArrependimento(d: { operacao?: string; protocolo?:
     if (email === 'ENVIADO') return { tipo: 'ok', texto: `${base} ${enviado}` };
     const motivo = email === 'FALHOU' ? 'o envio do e-mail falhou' : email === 'SEM_DESTINATARIO' ? 'não há e-mail do solicitante' : 'o envio do e-mail não foi registrado';
     return { tipo: 'alerta', texto: `${base} Atenção: ${motivo}; responda ao solicitante pelo canal oficial, citando o protocolo.` };
+}
+
+export type AceiteFicha = { termosVersao: string; privacidadeVersao: string | null; aceitoEm: string; nome: string | null; origem: string;
+    /** Só no aceite pelo convite da Gestão: `enviado: false` = pendência aberta (o Painel oferece o reenvio). */
+    comprovante?: { conviteId: string; enviado: boolean } | null };
+
+/** "Aceite: versões X/Y em DD/MM por [nome]" ou "Sem aceite registrado" (F2 do aceite no convite). */
+export function textoAceite(a: AceiteFicha | null | undefined) {
+    if (!a) return 'Sem aceite registrado';
+    const quando = new Date(a.aceitoEm).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+    return `versões ${a.termosVersao}/${a.privacidadeVersao ?? '—'} em ${quando} por ${a.nome ?? '—'}`;
 }

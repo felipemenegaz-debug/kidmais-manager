@@ -1,13 +1,14 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  AgendaConfiguracaoError,
   agendaConfiguravelInstalada,
   cancelarDesativacao,
   criarSalaoCombinado,
   desativarHorarioAPartirDe,
   desativarSalao,
   escopoJaConfigurado,
-  escoposDaEmpresa,
+  escoposERegimeDaEmpresa,
   lerAgendaEscopo,
   salvarAgendaEscopo,
 } from "@/lib/agenda/configuracao-unidade";
@@ -81,10 +82,14 @@ export async function GET(request: NextRequest) {
       const empresaId = tenant.empresaComprovada;
       const gestao = tenant.papelAtual === "REPRESENTANTE_AUTORIZADO";
       if (!(await agendaConfiguravelInstalada(tx))) return { instalada: false, gestao, escopos: [], agenda: null };
-      const escopos = await escoposDaEmpresa(tx, empresaId);
-      if (parametros.get("pendentes") === "1") return { instalada: true, gestao, escopos, pendentes: escopos.filter((e) => !e.configurado) };
+      const { escopos, emRegime } = await escoposERegimeDaEmpresa(tx, empresaId);
       const pedida = parametros.get("unidadeId");
-      const escolhido = escopos.find((e) => e.estabelecimentoId === (pedida || null)) ?? escopos[0];
+      const achado = escopos.find((e) => e.estabelecimentoId === (pedida || null));
+      // U2r passo 2 (critério 18): no regime da 139 a unidade inválida (inclusive o id da principal) é recusada, sem cair
+      // na primeira da lista, também no pedido de pendências; fora dele, o retorno de antes.
+      if (emRegime && !achado) throw new AgendaConfiguracaoError("UNIDADE_INVALIDA", "Escolha uma unidade ativa desta empresa.", 409);
+      if (parametros.get("pendentes") === "1") return { instalada: true, gestao, escopos, pendentes: escopos.filter((e) => !e.configurado) };
+      const escolhido = achado ?? escopos[0];
       const agenda = escolhido ? await lerAgendaEscopo(tx, empresaId, escolhido.estabelecimentoId) : null;
       return { instalada: true, gestao, escopos, agenda };
     });

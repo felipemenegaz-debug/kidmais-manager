@@ -279,7 +279,7 @@ test("B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexõ
   const c = await cenario(a, 0);
   const repo = criarRepositorioOAuthPostgres(() => tx, porTransacao(a));
   if (com105) {
-    assert.deepEqual(await conexoesDaPessoa({}, repo, c.usuario), { canal: { ativo: false, urlServidor: null }, conexoes: [] }, "105 presente: lista (vazia), canal desligado");
+    assert.deepEqual(await conexoesDaPessoa({}, repo, c.usuario), { canal: { ativo: false, urlServidor: null }, conexoes: [], falhasDisponiveis: true }, "105 presente: lista (vazia), canal desligado");
   } else {
     await assert.rejects(conexoesDaPessoa({}, repo, c.usuario), SchemaMcpAusente);
     await assert.rejects(conexoesDaPessoa({ MCP_ENABLED: "false" }, repo, c.usuario), SchemaMcpAusente);
@@ -290,7 +290,10 @@ test("B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexõ
   const postgresDaRota = carregarModulo("lib/integracoes/oauth/postgres.ts", {}, cache) as { criarRepositorioOAuthPostgres: typeof criarRepositorioOAuthPostgres };
   const repoDaRota = postgresDaRota.criarRepositorioOAuthPostgres(() => tx, porTransacao(a));
   const rota = carregarComBanco("app/api/admin/mcp/conexoes/route.ts", a, () => ({ usuario_id: c.usuario, empresa_ativa_id: c.empresa }), {
-    "mcp/dependencias": { repositorioDaPessoa: () => repoDaRota },
+    // Desde a tela de assistentes conectados (a924a75d) a rota também lê falhas, ajuda e identidade. As falhas usam o mesmo
+    // repositório; a identidade fica indisponível (a rota segue com identidade nula, como quando a vaga própria está ocupada).
+    "mcp/dependencias": { repositorioDaPessoa: () => repoDaRota, leitorDeFalhasDaPessoa: () => repoDaRota, ajudaDisponivel: () => false,
+      transacaoDaIdentidade: async () => { throw new Error("identidade fora deste teste"); } },
     // O carregador de rotas não transpila este módulo; a rota só o usa em `instanceof` (prazo vencido → 503 próprio).
     "db/transacao-com-prazo": { PrazoDaTransacaoVencido: class PrazoDaTransacaoVencido extends Error {} },
   }, cache) as unknown as { GET: (r: unknown) => Promise<Response>; POST: (r: unknown) => Promise<Response> };

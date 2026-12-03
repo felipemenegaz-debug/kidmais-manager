@@ -460,3 +460,487 @@ test('RESULTADO_INCERTO: não re-simula nem repete; confirmar fica desabilitado 
   await tique();
   assert.equal(chamadas.filter((c) => c.fn === 'simular').length, antes + 1, 'só o operador pede a nova revisão');
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// U2r passo 5, critério 30: a empresa entra no regime de várias unidades com a tela aberta. A simulação nova (marca
+// emRegime) com as opções antigas recarrega as opções pelo mesmo carregador, preserva o que foi digitado, limpa unidade
+// e salão, volta à festa e não habilita a confirmação. Nas duas ordens e com zero, uma e duas secundárias.
+// ---------------------------------------------------------------------------------------------------------------------
+const PRINCIPAL_ID = 'u1';
+const LEGADAS = [{ id: PRINCIPAL_ID, nome: 'Sede Principal' }, { id: 'u2', nome: 'Unidade Lago' }];
+const SECUNDARIAS: Record<0 | 1 | 2, Array<{ id: string; nome: string }>> = { 0: [], 1: [{ id: 'u2', nome: 'Unidade Lago' }], 2: [{ id: 'u2', nome: 'Unidade Lago' }, { id: 'u3', nome: 'Unidade Rio' }] };
+const SALOES_LEGADOS = [{ estabelecimentoId: PRINCIPAL_ID, porSalao: true, saloes: [{ id: 's-p', nome: 'Salão da Sede', ordem: 1 }] }];
+const SALOES_REGIME = [{ estabelecimentoId: null, porSalao: true, saloes: [{ id: 's-p', nome: 'Salão da Sede', ordem: 1 }] }];
+type EstadoRegime = { regime: boolean; secundarias: 0 | 1 | 2; rascunho?: boolean; confirmar?: () => Promise<unknown>;
+  /** Releitura das opções sob controle do teste (pendente ou com falha); sem ela, a resposta do servidor sintético. */
+  ler?: () => Promise<unknown> | undefined;
+  /** Simulação sob controle do teste (respostas adiadas, resolvidas fora de ordem). */
+  sim?: () => Promise<unknown> | undefined;
+  /** Reautenticação sob controle do teste (pendente enquanto a tela muda). */
+  auth?: () => Promise<unknown> | undefined };
+
+/**
+ * Tela com um servidor sintético que entra no regime quando `estado.regime` vira verdadeiro: opções e simulação passam a
+ * vir na forma do regime (marca, nome da principal, só as secundárias, escopo nulo de salões).
+ */
+function montarRegime(estado: EstadoRegime) {
+  const chamadas: Array<{ fn: string; args: unknown[] }> = [];
+  const passos: string[] = [];
+  const base = () => estado.rascunho ? { ...structuredClone(opcoes), sugestao: { ...structuredClone(opcoes.sugestao), parcelasPrevistas: [] } } : structuredClone(opcoes);
+  const dadosOpcoes = () => estado.regime
+    ? { ...base(), estabelecimentos: structuredClone(SECUNDARIAS[estado.secundarias]), emRegime: true, principalNome: 'Sede Principal', saloes: structuredClone(SALOES_REGIME) }
+    : { ...base(), estabelecimentos: structuredClone(LEGADAS), saloes: structuredClone(SALOES_LEGADOS) };
+  const simulacao = () => ({ ok: true, dados: { integrada: false, pronto: true, bloqueios: [], avisos: [], resumo, resumoHash: (estado.regime ? 'e' : 'b').repeat(64),
+    planoHash: 'd'.repeat(64), possiveisVinculos: [], ...(estado.regime ? { emRegime: true } : {}) } });
+  const confirmacao = () => (estado.confirmar ?? (async () => ({ ok: true, dados: {} })))();
+  const tela = carregarComponente('components/admin/importacao/IntegracaoContrato.tsx', {
+    'next/link': { default: 'a' },
+    '../CamposCadastroContratual': { default: 'fieldset' },
+    '@/lib/clientes/cadastro-contratual': cadastro,
+    '@/lib/http/admin-fetch': { adminFetch: async () => new Response(), reautenticarSessao: async (...args: unknown[]) => { chamadas.push({ fn: 'reautenticar', args }); return (await estado.auth?.()) ?? { ok: true }; } },
+    './integracao-form': form,
+    './importacao.module.css': cssFalso, './integracao.module.css': cssFalso,
+    '@/components/ui/ErrosFormulario': ErrosFormulario, '@/lib/ui/erros-formulario': errosFormulario,
+    './cliente-integracao': {
+      lerOpcoes: async () => { chamadas.push({ fn: 'lerOpcoes', args: [] }); return (await estado.ler?.()) ?? { ok: true, dados: dadosOpcoes() }; },
+      lerOpcoesRascunho: async () => { chamadas.push({ fn: 'lerOpcoesRascunho', args: [] }); return (await estado.ler?.()) ?? { ok: true, dados: dadosOpcoes() }; },
+      simular: async (...args: unknown[]) => { chamadas.push({ fn: 'simular', args }); return (await estado.sim?.()) ?? simulacao(); },
+      simularRascunho: async (...args: unknown[]) => { chamadas.push({ fn: 'simularRascunho', args }); return (await estado.sim?.()) ?? simulacao(); },
+      confirmar: async (...args: unknown[]) => { chamadas.push({ fn: 'confirmar', args }); return confirmacao(); },
+      confirmarRascunho: async (...args: unknown[]) => { chamadas.push({ fn: 'confirmarRascunho', args }); return confirmacao(); },
+      novaChave: () => '88888888-8888-4888-8888-888888888888',
+      simularFinanceiro: async () => { throw Error('não usado'); }, conferirFinanceiro: async () => { throw Error('não usado'); },
+    },
+  });
+  const renderOriginal = tela.render;
+  tela.render = (componente = 'default', props = {}) => renderOriginal(componente, { ...props, onPasso: (p: string) => passos.push(p), ...(estado.rascunho ? { versaoRascunho: 7 } : {}) });
+  return { tela, chamadas, passos };
+}
+const seletorUnidade = (a: unknown) => elementos(a).find((e) => e.type === 'select' && e.props.id === 'int-estabelecimentoId');
+const valoresDe = (sel: Elemento | undefined) => elementos(sel?.props.children).filter((e) => e.type === 'option').map((e) => e.props.value);
+const seletorPacote = (a: unknown) => elementos(a).find((e) => e.type === 'select' && elementos(e.props.children).some((o) => o.props?.value === 'p1'))!;
+const seletorSalao = (a: unknown) => elementos(a).find((e) => e.type === 'select' && e.props['aria-label'] === 'Salão da festa');
+const mudar = (el: Elemento | undefined, valor: unknown, marcado?: boolean) => (el!.props.onChange as (e: unknown) => void)(evento(valor, marcado));
+const clicar = (a: unknown, rotulo: string) => (achar(a, 'button', rotulo).props.onClick as () => void)();
+
+/** Festa preenchida com as opções legadas: Vigente, pacote, a principal pelo id (legado) e o salão dela. */
+async function festaLegada(tela: ReturnType<typeof montarRegime>['tela']) {
+  await carregar(tela);
+  mudar(radio(ver(tela), /Vigente/), 'on');
+  mudar(seletorPacote(ver(tela)), 'p1');
+  mudar(seletorUnidade(ver(tela)), PRINCIPAL_ID);
+  mudar(seletorSalao(ver(tela)), 's-p');
+  assert.equal(seletorSalao(ver(tela))!.props.value, 's-p');
+}
+/** O que a tela mostra depois da recarga para o regime (critério 30). */
+function conferirRecarga(a: unknown, passos: string[], secundarias: 0 | 1 | 2, caso: string) {
+  assert.equal(passos.at(-1), 'festa', `${caso}: volta à festa`);
+  assert.match(texto(a), /A empresa passou a usar várias unidades\. Escolha de novo a unidade da festa\./, caso);
+  const sel = seletorUnidade(a);
+  assert.ok(sel, `${caso}: o seletor aparece mesmo com zero secundárias (a principal é opção)`);
+  assert.equal(sel!.props.value, '', `${caso}: unidade limpa`);
+  assert.deepEqual(valoresDe(sel), ['', form.PRINCIPAL, ...SECUNDARIAS[secundarias].map((u) => u.id)], `${caso}: opções novas, a principal primeiro e pelo sentinela`);
+  assert.equal(texto(elementos(sel!.props.children).find((e) => e.props?.value === form.PRINCIPAL)), 'Sede Principal');
+  assert.equal(seletorSalao(a), undefined, `${caso}: salão limpo (sem unidade escolhida não há seletor de salão)`);
+  assert.equal(radio(a, /Vigente/).props.checked, true, `${caso}: situação preservada`);
+  assert.equal(seletorPacote(a).props.value, 'p1', `${caso}: pacote preservado`);
+  assert.equal(elementos(a).some((e) => e.type === 'button' && /Confirmar integração/.test(texto(e))), false, `${caso}: nenhuma confirmação disponível`);
+}
+
+for (const secundarias of [0, 1, 2] as const) {
+  test(`U2r p5 critério 30, ordem 1 (${secundarias} secundária(s)): entrada no regime entre a carga das opções e a 1ª simulação`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    await festaLegada(tela);
+    clicar(ver(tela), 'Continuar para pagamentos');
+    mudar(radio(ver(tela), /Ainda não conferi/), 'on');
+    estado.regime = true; // a empresa entra no regime aqui
+    clicar(ver(tela), 'Revisar e confirmar');
+    await tique(); await tique();
+    const a = ver(tela);
+    assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoes', 'simular', 'lerOpcoes'], 'recarrega pelo mesmo carregador; nada confirmado');
+    assert.equal((chamadas[1].args[2] as { estabelecimentoId: string | null }).estabelecimentoId, PRINCIPAL_ID, 'a simulação recusada levava o id legado');
+    conferirRecarga(a, passos, secundarias, 'ordem 1');
+    // Sem escolha não avança (item 5); com a principal escolhida a simulação leva null, o salão dela e os pagamentos preservados.
+    clicar(a, 'Continuar para pagamentos');
+    assert.match(texto(ver(tela)), /Escolha a unidade\./);
+    assert.equal(passos.at(-1), 'festa');
+    mudar(seletorUnidade(ver(tela)), form.PRINCIPAL);
+    clicar(ver(tela), 'Continuar para pagamentos');
+    assert.match(texto(ver(tela)), /Escolha o salão da festa\./, 'principal POR_SALAO pede o salão de novo');
+    mudar(seletorSalao(ver(tela)), 's-p');
+    clicar(ver(tela), 'Continuar para pagamentos');
+    clicar(ver(tela), 'Revisar e confirmar');
+    await tique(); await tique();
+    const d = chamadas.at(-1)!.args[2] as { estabelecimentoId: string | null; salaoId?: string; financeiro: unknown };
+    assert.deepEqual([chamadas.at(-1)!.fn, d.estabelecimentoId, d.salaoId, d.financeiro], ['simular', null, 's-p', { situacao: 'NAO_CONFERIDO' }]);
+    assert.match(texto(ver(tela)), /Revisão final/);
+    assert.equal(chamadas.filter((c) => c.fn === 'lerOpcoes').length, 2, 'simulação no regime com opções do regime: sem nova recarga');
+  });
+
+  test(`U2r p5 critério 30, ordem 2 (${secundarias} secundária(s)): entrada no regime depois de uma simulação (recusa → nova simulação)`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias };
+    estado.confirmar = async () => { estado.regime = true; return { ok: false, mensagem: 'Os dados mudaram desde a revisão.', codigo: 'RESUMO_DESATUALIZADO', detalhes: null }; };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    await festaLegada(tela);
+    clicar(ver(tela), 'Continuar para pagamentos');
+    mudar(radio(ver(tela), /Ainda não conferi/), 'on');
+    clicar(ver(tela), 'Revisar e confirmar');
+    await tique();
+    const declaracao = elementos(ver(tela)).find((e) => e.type === 'label' && /Conferi o documento original/.test(texto(e)))!;
+    mudar(elementos(declaracao.props.children).find((e) => e.type === 'input'), 'on', true);
+    await tique();
+    mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+    clicar(ver(tela), 'Confirmar integração');
+    for (let i = 0; i < 6; i++) await tique();
+    const a = ver(tela);
+    // A 2ª simulação é a da declaração marcada (comportamento existente); a da recusa é a que traz a marca do regime.
+    assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoes', 'simular', 'simular', 'reautenticar', 'confirmar', 'simular', 'lerOpcoes'], 'uma confirmação recusada; a nova simulação recarrega as opções');
+    conferirRecarga(a, passos, secundarias, 'ordem 2');
+    assert.equal(chamadas.filter((c) => c.fn === 'confirmar').length, 1, 'nada é confirmado de novo sozinho');
+  });
+}
+
+test('U2r p5 critério 30 no Human Gate (rascunho): a recarga usa lerOpcoesRascunho, nunca a entrada comum', async () => {
+  const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho: true };
+  const { tela, chamadas, passos } = montarRegime(estado);
+  await festaLegada(tela);
+  estado.regime = true;
+  clicar(ver(tela), 'Revisar e concluir');
+  await tique(); await tique();
+  assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoesRascunho', 'simularRascunho', 'lerOpcoesRascunho']);
+  conferirRecarga(ver(tela), passos, 1, 'rascunho');
+});
+
+test('U2r p5: opções e simulação na mesma forma (as duas no regime, ou as duas fora) não recarregam', async () => {
+  for (const regime of [true, false]) {
+    const { tela, chamadas } = montarRegime({ regime, secundarias: 1 });
+    await carregar(tela);
+    const sel = seletorUnidade(ver(tela));
+    assert.deepEqual(valoresDe(sel), regime ? ['', form.PRINCIPAL, 'u2'] : ['', PRINCIPAL_ID, 'u2']);
+    assert.equal(sel!.props.value, '', 'sem pré-seleção com mais de uma opção');
+    mudar(radio(ver(tela), /Vigente/), 'on');
+    mudar(seletorPacote(ver(tela)), 'p1');
+    mudar(seletorUnidade(ver(tela)), 'u2');
+    clicar(ver(tela), 'Continuar para pagamentos');
+    mudar(radio(ver(tela), /Ainda não conferi/), 'on');
+    clicar(ver(tela), 'Revisar e confirmar');
+    await tique(); await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoes', 'simular'], `regime=${regime}`);
+    assert.match(texto(ver(tela)), /Revisão final/);
+  }
+});
+
+// Astra r1 do código (P3): a 2ª ordem no Human Gate. Recusa da confirmação → simularRascunho → lerOpcoesRascunho.
+test('U2r p5 critério 30, ordem 2 no Human Gate (rascunho): recusa → simularRascunho → lerOpcoesRascunho, sem nova confirmação', async () => {
+  const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho: true };
+  estado.confirmar = async () => { estado.regime = true; return { ok: false, mensagem: 'Os dados mudaram desde a revisão.', codigo: 'RESUMO_DESATUALIZADO', detalhes: null }; };
+  const { tela, chamadas, passos } = montarRegime(estado);
+  await festaLegada(tela);
+  clicar(ver(tela), 'Revisar e concluir');
+  await tique();
+  const declaracao = elementos(ver(tela)).find((e) => e.type === 'label' && /Conferi o documento original/.test(texto(e)))!;
+  mudar(elementos(declaracao.props.children).find((e) => e.type === 'input'), 'on', true);
+  await tique();
+  mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+  clicar(ver(tela), 'Confirmar integração');
+  for (let i = 0; i < 6; i++) await tique();
+  assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoesRascunho', 'simularRascunho', 'simularRascunho', 'reautenticar', 'confirmarRascunho', 'simularRascunho', 'lerOpcoesRascunho'],
+    'recusa, nova simulação pelo rascunho e releitura pelo carregador do rascunho; nunca a entrada comum');
+  const conf = chamadas.find((c) => c.fn === 'confirmarRascunho')!;
+  assert.equal(conf.args[4], 'b'.repeat(64), 'enviou o hash do resumo exibido (fora do regime)');
+  assert.equal((conf.args[3] as { estabelecimentoId: string | null }).estabelecimentoId, PRINCIPAL_ID, 'a confirmação recusada levava o id legado');
+  conferirRecarga(ver(tela), passos, 1, 'rascunho ordem 2');
+  assert.equal(chamadas.filter((c) => c.fn === 'confirmarRascunho').length, 1, 'nada é confirmado de novo sozinho');
+});
+
+// Astra r1 do código (P2): edição feita enquanto a releitura está pendente não é sobrescrita pelo formulário antigo.
+test('U2r p5 critério 30: pagamento editado com a releitura pendente é preservado; só unidade e salão são limpos', async () => {
+  const estado: EstadoRegime = { regime: false, secundarias: 1 };
+  const { tela, chamadas, passos } = montarRegime(estado);
+  await festaLegada(tela);
+  clicar(ver(tela), 'Continuar para pagamentos');
+  mudar(radio(ver(tela), /Ainda não conferi/), 'on');
+  let liberar!: (v: unknown) => void;
+  estado.regime = true;
+  estado.ler = () => new Promise((r) => { liberar = r; });
+  clicar(ver(tela), 'Revisar e confirmar');
+  await tique(); await tique();
+  assert.deepEqual(chamadas.map((c) => c.fn), ['lerOpcoes', 'simular', 'lerOpcoes'], 'a releitura começou e está pendente');
+  let a = ver(tela);
+  assert.match(texto(a), /Atualizando as unidades/);
+  // Pendente: o operador volta e altera um pagamento.
+  clicar(a, 'Voltar e corrigir');
+  assert.equal(passos.at(-1), 'pagamentos');
+  assert.equal(achar(ver(tela), 'button', 'Revisar e confirmar').props.disabled, true, 'sem simular com opções invalidadas');
+  mudar(radio(ver(tela), /Parte foi paga/), 'on');
+  if (!elementos(ver(tela)).some((e) => e.type === 'input' && e.props['aria-label'] === 'Valor da parcela 1')) clicar(ver(tela), 'Adicionar parcela');
+  mudar(achar(ver(tela), 'input', 'Valor da parcela 1'), '1.234,56');
+  clicar(ver(tela), 'Voltar');
+  a = ver(tela);
+  assert.equal(seletorUnidade(a), undefined, 'opções legadas invalidadas: sem seletor de unidade');
+  assert.equal(seletorSalao(a), undefined, 'nem de salão');
+  assert.equal(achar(a, 'button', 'Continuar para pagamentos').props.disabled, true, 'avanço bloqueado');
+  estado.ler = undefined;
+  liberar({ ok: true, dados: { ...structuredClone(opcoes), estabelecimentos: structuredClone(SECUNDARIAS[1]), emRegime: true, principalNome: 'Sede Principal', saloes: structuredClone(SALOES_REGIME) } });
+  await tique(); await tique();
+  a = ver(tela);
+  conferirRecarga(a, passos, 1, 'releitura pendente');
+  mudar(seletorUnidade(a), form.PRINCIPAL);
+  mudar(seletorSalao(ver(tela)), 's-p');
+  clicar(ver(tela), 'Continuar para pagamentos');
+  a = ver(tela);
+  assert.equal(radio(a, /Parte foi paga/).props.checked, true, 'situação dos pagamentos editada durante a espera foi preservada');
+  assert.equal(achar(a, 'input', 'Valor da parcela 1').props.value, '1.234,56', 'valor editado durante a espera foi preservado');
+});
+
+// Astra r1 do código (P2): falha da releitura não devolve as opções legadas; o avanço fica bloqueado até a nova tentativa.
+for (const rascunho of [false, true]) {
+  test(`U2r p5 critério 30: falha da releitura bloqueia o avanço e oferece nova tentativa (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 2, rascunho };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    const ler = rascunho ? 'lerOpcoesRascunho' : 'lerOpcoes', sim = rascunho ? 'simularRascunho' : 'simular';
+    const botaoFesta = rascunho ? 'Revisar e concluir' : 'Continuar para pagamentos';
+    await festaLegada(tela);
+    if (!rascunho) { clicar(ver(tela), botaoFesta); mudar(radio(ver(tela), /Ainda não conferi/), 'on'); }
+    estado.regime = true;
+    estado.ler = async () => ({ ok: false, mensagem: 'Falha sintética ao ler as opções.' });
+    clicar(ver(tela), rascunho ? botaoFesta : 'Revisar e confirmar');
+    await tique(); await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, ler]);
+    const a = ver(tela);
+    assert.equal(passos.at(-1), 'festa');
+    assert.match(texto(a), /Falha sintética ao ler as opções\./);
+    assert.equal(seletorUnidade(a), undefined, 'opções legadas invalidadas: sem seletor de unidade');
+    assert.equal(seletorSalao(a), undefined, 'salão limpo e sem seletor');
+    assert.equal(radio(a, /Vigente/).props.checked, true, 'situação preservada');
+    assert.equal(seletorPacote(a).props.value, 'p1', 'pacote preservado');
+    assert.equal(achar(a, 'button', botaoFesta).props.disabled, true, 'avanço bloqueado');
+    clicar(a, botaoFesta);
+    await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, ler], 'nem o clique forçado avança ou simula');
+    assert.equal(passos.at(-1), 'festa');
+    // Nova tentativa da própria carga, agora com sucesso.
+    estado.ler = undefined;
+    clicar(a, 'Carregar as unidades de novo');
+    await tique(); await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, ler, ler], 'a nova tentativa usa o mesmo carregador');
+    conferirRecarga(ver(tela), passos, 2, 'nova tentativa');
+    mudar(seletorUnidade(ver(tela)), form.PRINCIPAL);
+    mudar(seletorSalao(ver(tela)), 's-p');
+    clicar(ver(tela), botaoFesta);
+    if (!rascunho) clicar(ver(tela), 'Revisar e confirmar');
+    await tique(); await tique();
+    const d = chamadas.at(-1)!;
+    assert.equal(d.fn, sim);
+    assert.equal((d.args[rascunho ? 3 : 2] as { estabelecimentoId: string | null }).estabelecimentoId, null, 'a principal vai como null');
+    assert.match(texto(ver(tela)), /Revisão final/);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Astra r2 do código (P2): respostas de simulação fora de ordem e releitura repetida. Só a resposta mais recente aplica
+// efeitos; a releitura supera as simulações pendentes; a confirmação fica bloqueada enquanto a releitura existir.
+// ---------------------------------------------------------------------------------------------------------------------
+function adiado() { let resolver!: (v: unknown) => void; const promessa = new Promise<unknown>((r) => { resolver = r; }); return { promessa, resolver }; }
+const simulacaoCom = (regime: boolean, hash: string) => ({ ok: true, dados: { integrada: false, pronto: true, bloqueios: [], avisos: [], resumo, resumoHash: hash.repeat(64),
+  planoHash: 'd'.repeat(64), possiveisVinculos: [], ...(regime ? { emRegime: true } : {}) } });
+const opcoesDoRegime = (secundarias: 0 | 1 | 2, rascunho = false) => ({ ok: true, dados: { ...structuredClone(opcoes),
+  ...(rascunho ? { sugestao: { ...structuredClone(opcoes.sugestao), parcelasPrevistas: [] } } : {}),
+  estabelecimentos: structuredClone(SECUNDARIAS[secundarias]), emRegime: true, principalNome: 'Sede Principal', saloes: structuredClone(SALOES_REGIME) } });
+/** Até a revisão legada, pela entrada comum ou pelo rascunho. */
+async function revisaoLegada(tela: ReturnType<typeof montarRegime>['tela'], rascunho: boolean) {
+  await festaLegada(tela);
+  if (rascunho) clicar(ver(tela), 'Revisar e concluir');
+  else { clicar(ver(tela), 'Continuar para pagamentos'); mudar(radio(ver(tela), /Ainda não conferi/), 'on'); clicar(ver(tela), 'Revisar e confirmar'); }
+  await tique(); await tique();
+  assert.match(texto(ver(tela)), /Revisão final/);
+}
+const declaracaoDa = (tela: ReturnType<typeof montarRegime>['tela']) => elementos(elementos(ver(tela)).find((e) => e.type === 'label' && /Conferi o documento original/.test(texto(e)))!.props.children).find((e) => e.type === 'input');
+/** Revisão reinstalada ou confirmação possível: campo de senha presente ou botão de confirmar habilitado. */
+const temConfirmacao = (a: unknown) => elementos(a).some((e) => (e.type === 'button' && /Confirmar integração/.test(texto(e)) && !e.props.disabled) || (e.type === 'input' && e.props['aria-label'] === 'Senha para confirmar'));
+
+for (const rascunho of [false, true]) for (const depois of [false, true]) {
+  test(`U2r p5 critério 30 (Astra r2): simulação legada atrasada não reinstala a revisão; releitura ${depois ? 'já concluída' : 'pendente'} (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    const sim = rascunho ? 'simularRascunho' : 'simular', ler = rascunho ? 'lerOpcoesRascunho' : 'lerOpcoes', conf = rascunho ? 'confirmarRascunho' : 'confirmar';
+    await revisaoLegada(tela, rascunho);
+    const A = adiado(), B = adiado(), L = adiado();
+    const fila = [A, B];
+    estado.sim = () => fila.shift()?.promessa;
+    mudar(declaracaoDa(tela), 'on', true); // simulação A: legada, com a declaração marcada, pendente
+    await tique();
+    clicar(ver(tela), 'Voltar e corrigir');
+    estado.regime = true;
+    estado.ler = () => L.promessa;
+    clicar(ver(tela), 'Revisar e confirmar'); // simulação B: já no regime, pendente
+    await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, sim], 'A e B pendentes');
+    B.resolver(simulacaoCom(true, 'e')); // a mais nova responde primeiro e inicia a releitura
+    await tique(); await tique();
+    assert.equal(chamadas.at(-1)!.fn, ler, 'releitura iniciada');
+    if (depois) { L.resolver(opcoesDoRegime(1, rascunho)); await tique(); await tique(); }
+    A.resolver(simulacaoCom(false, 'b')); // a antiga chega por último
+    await tique(); await tique();
+    const a = ver(tela);
+    assert.equal(temConfirmacao(a), false, 'a revisão legada não é reinstalada: sem senha nem confirmar');
+    assert.equal(chamadas.some((c) => c.fn === conf || c.fn === 'reautenticar'), false, 'nada confirmado');
+    if (!depois) {
+      assert.match(texto(a), /Atualizando as unidades/);
+      L.resolver(opcoesDoRegime(1, rascunho)); await tique(); await tique();
+    }
+    conferirRecarga(ver(tela), passos, 1, `ordem inversa ${depois ? 'depois' : 'durante'}`);
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, sim, ler], 'só a releitura; nenhuma chamada a mais');
+  });
+}
+
+test('U2r p5 (Astra r2): duas simulações legadas em ordem inversa: a mais nova vence e é a confirmada', async () => {
+  const estado: EstadoRegime = { regime: false, secundarias: 1 };
+  const { tela, chamadas } = montarRegime(estado);
+  await revisaoLegada(tela, false);
+  const A = adiado(), B = adiado();
+  const fila = [A, B];
+  estado.sim = () => fila.shift()?.promessa;
+  mudar(declaracaoDa(tela), 'on', true);
+  await tique();
+  clicar(ver(tela), 'Voltar e corrigir');
+  clicar(ver(tela), 'Revisar e confirmar');
+  await tique();
+  B.resolver(simulacaoCom(false, 'c')); await tique(); await tique();
+  A.resolver(simulacaoCom(false, 'f')); await tique(); await tique();
+  mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+  clicar(ver(tela), 'Confirmar integração');
+  await tique(); await tique();
+  assert.equal(chamadas.filter((c) => c.fn === 'confirmar').length, 1);
+  assert.equal(chamadas.find((c) => c.fn === 'confirmar')!.args[3], 'c'.repeat(64), 'confirma o hash da simulação mais nova');
+  assert.equal(chamadas.filter((c) => c.fn === 'lerOpcoes').length, 1, 'sem regime, nenhuma releitura');
+});
+
+test('U2r p5 (Astra r2): releitura pedida duas vezes: a resposta de opções antiga não sobrescreve a nova', async () => {
+  const estado: EstadoRegime = { regime: false, secundarias: 1 };
+  const { tela, passos } = montarRegime(estado);
+  await festaLegada(tela);
+  clicar(ver(tela), 'Continuar para pagamentos');
+  mudar(radio(ver(tela), /Ainda não conferi/), 'on');
+  estado.regime = true;
+  estado.ler = async () => ({ ok: false, mensagem: 'Falha sintética ao ler as opções.' });
+  clicar(ver(tela), 'Revisar e confirmar');
+  await tique(); await tique();
+  const L1 = adiado(), L2 = adiado();
+  const filaL = [L1, L2];
+  estado.ler = () => filaL.shift()?.promessa;
+  const nova = achar(ver(tela), 'button', 'Carregar as unidades de novo').props.onClick as () => void;
+  nova(); nova(); // clique duplo: duas releituras pendentes
+  await tique();
+  L2.resolver(opcoesDoRegime(2)); await tique(); await tique();
+  L1.resolver(opcoesDoRegime(1)); await tique(); await tique();
+  conferirRecarga(ver(tela), passos, 2, 'duas releituras');
+});
+
+for (const rascunho of [false, true]) {
+  test(`U2r p5 (Astra r2): confirmação bloqueada durante a releitura, mesmo pelo handler de um render anterior (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    await revisaoLegada(tela, rascunho);
+    mudar(declaracaoDa(tela), 'on', true);
+    await tique();
+    mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+    const confirmarAntigo = achar(ver(tela), 'button', 'Confirmar integração').props.onClick as () => void;
+    estado.regime = true;
+    const L = adiado();
+    estado.ler = () => L.promessa;
+    mudar(declaracaoDa(tela), 'on', false); // nova simulação, já no regime: releitura pendente
+    await tique(); await tique();
+    assert.match(texto(ver(tela)), /Atualizando as unidades/);
+    confirmarAntigo();
+    await tique(); await tique();
+    assert.equal(chamadas.some((c) => /reautenticar|confirmar/.test(c.fn)), false, 'o handler antigo não autentica nem confirma durante a releitura');
+    L.resolver(opcoesDoRegime(1, rascunho)); await tique(); await tique();
+    conferirRecarga(ver(tela), passos, 1, 'handler antigo');
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Astra r3 do código (P2): a confirmação reconfere a geração da revisão depois de cada await. Uma revisão superada
+// durante a reautenticação (ou durante o envio) não envia decisão nem simula de novo com o formulário capturado.
+// ---------------------------------------------------------------------------------------------------------------------
+/** Revisão legada com a declaração marcada e a senha informada, pronta para confirmar. */
+async function prontaParaConfirmar(tela: ReturnType<typeof montarRegime>['tela'], rascunho: boolean) {
+  await revisaoLegada(tela, rascunho);
+  mudar(declaracaoDa(tela), 'on', true);
+  await tique(); await tique();
+  mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+  assert.equal(achar(ver(tela), 'button', 'Confirmar integração').props.disabled, false, 'confirmação habilitada antes do clique');
+}
+
+for (const rascunho of [false, true]) for (const releituraConcluida of [false, true]) {
+  test(`U2r p5 critério 30 (Astra r3): regime detectado com a reautenticação pendente não envia a decisão; releitura ${releituraConcluida ? 'já concluída' : 'pendente'} (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho };
+    const { tela, chamadas, passos } = montarRegime(estado);
+    const sim = rascunho ? 'simularRascunho' : 'simular', ler = rascunho ? 'lerOpcoesRascunho' : 'lerOpcoes', conf = rascunho ? 'confirmarRascunho' : 'confirmar';
+    await prontaParaConfirmar(tela, rascunho);
+    const Auth = adiado(), L = adiado();
+    estado.auth = () => Auth.promessa;
+    clicar(ver(tela), 'Confirmar integração');
+    await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, 'reautenticar'], 'autenticação pendente');
+    estado.regime = true;
+    estado.ler = () => L.promessa;
+    mudar(declaracaoDa(tela), 'on', false); // o checkbox continua ativo: nova simulação, que detecta o regime
+    await tique(); await tique();
+    assert.equal(chamadas.at(-1)!.fn, ler, 'releitura iniciada');
+    if (releituraConcluida) { L.resolver(opcoesDoRegime(1, rascunho)); await tique(); await tique(); }
+    Auth.resolver({ ok: true }); // a autenticação conclui depois
+    await tique(); await tique();
+    assert.equal(chamadas.some((c) => c.fn === conf), false, `${conf} nunca é chamado com a revisão superada`);
+    if (!releituraConcluida) { L.resolver(opcoesDoRegime(1, rascunho)); await tique(); await tique(); }
+    conferirRecarga(ver(tela), passos, 1, `reautenticação pendente, releitura ${releituraConcluida ? 'concluída' : 'pendente'}`);
+    assert.doesNotMatch(texto(ver(tela)), /A revisão mudou enquanto a senha era conferida/, 'a mensagem da releitura prevalece');
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, 'reautenticar', sim, ler], 'nenhum envio, nenhuma chamada a mais');
+  });
+
+  test(`U2r p5 (Astra r3): revisão refeita com o MESMO hash durante a reautenticação não é enviada; a nova confirmação funciona (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho };
+    const { tela, chamadas } = montarRegime(estado);
+    const sim = rascunho ? 'simularRascunho' : 'simular', ler = rascunho ? 'lerOpcoesRascunho' : 'lerOpcoes', conf = rascunho ? 'confirmarRascunho' : 'confirmar';
+    await prontaParaConfirmar(tela, rascunho);
+    const Auth = adiado();
+    estado.auth = () => Auth.promessa;
+    clicar(ver(tela), 'Confirmar integração');
+    await tique();
+    mudar(declaracaoDa(tela), 'on', false); await tique(); await tique(); // revisão refeita, mesmo hash 'b'
+    mudar(declaracaoDa(tela), 'on', true); await tique(); await tique();  // e de novo, ainda o mesmo hash
+    Auth.resolver({ ok: true });
+    await tique(); await tique();
+    assert.equal(chamadas.some((c) => c.fn === conf), false, 'a decisão capturada antes da mudança não é enviada');
+    assert.match(texto(ver(tela)), /A revisão mudou enquanto a senha era conferida\. Confira a revisão e confirme de novo\./);
+    // Nova confirmação, agora sobre a revisão vigente.
+    estado.auth = undefined;
+    mudar(achar(ver(tela), 'input', 'Senha para confirmar'), 'senha');
+    clicar(ver(tela), 'Confirmar integração');
+    await tique(); await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, 'reautenticar', sim, sim, 'reautenticar', conf]);
+    assert.equal(chamadas.at(-1)!.args[rascunho ? 4 : 3], 'b'.repeat(64), 'confirma o hash da revisão vigente');
+  });
+
+  test(`U2r p5 (Astra r3): recusa de uma revisão superada durante o envio não simula de novo com o formulário capturado (${rascunho ? 'rascunho' : 'tela comum'})`, async () => {
+    const estado: EstadoRegime = { regime: false, secundarias: 1, rascunho };
+    const { tela, chamadas } = montarRegime(estado);
+    const sim = rascunho ? 'simularRascunho' : 'simular', ler = rascunho ? 'lerOpcoesRascunho' : 'lerOpcoes', conf = rascunho ? 'confirmarRascunho' : 'confirmar';
+    await prontaParaConfirmar(tela, rascunho);
+    const C = adiado();
+    estado.confirmar = () => C.promessa as Promise<unknown>;
+    clicar(ver(tela), 'Confirmar integração');
+    await tique(); await tique();
+    assert.equal(chamadas.at(-1)!.fn, conf, 'envio pendente');
+    mudar(declaracaoDa(tela), 'on', false); await tique(); await tique(); // revisão superada durante o envio
+    C.resolver({ ok: false, codigo: 'RESUMO_DESATUALIZADO', mensagem: 'Resumo desatualizado sintético.', detalhes: { bloqueios: ['Bloqueio da revisão antiga.'] } });
+    await tique(); await tique();
+    assert.deepEqual(chamadas.map((c) => c.fn), [ler, sim, sim, 'reautenticar', conf, sim], 'nenhuma simulação com o formulário capturado');
+    const a = ver(tela);
+    assert.match(texto(a), /Resumo desatualizado sintético\./, 'o motivo da recusa continua visível');
+    assert.doesNotMatch(texto(a), /Bloqueio da revisão antiga\./, 'os bloqueios da revisão superada não substituem os da vigente');
+    assert.equal(declaracaoDa(tela)!.props.checked, false, 'o formulário vigente é mantido');
+  });
+}
