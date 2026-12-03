@@ -26,6 +26,7 @@ import { artigoDaRota, rotaDaAjuda, type ArtigoPublicado } from '@/lib/suporte/a
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { EmpresaSuporteContext } from './ajuda/CodigoSuporte';
 import { CONSENTIMENTO_MCP, loginDestaPagina } from '@/lib/http/retorno-login';
+import { iniciarSondagemVisitas } from './sondagem-visitas';
 
 /** Telas que continuam abertas com o acesso comercial BLOQUEADO: conta e cobrança (as APIs seguem a mesma lista). */
 // Créditos de IA: saldo e devolução de pacote pago continuam acessíveis com a empresa bloqueada (a compra recusa no servidor).
@@ -35,7 +36,6 @@ const ROTAS_ABERTAS_SEM_EMPRESA = ['/admin/conexoes-ia', '/admin/perfil', ROTA_A
 
 /** Depois deste tempo sem resposta da verificação da sessão, a tela oferece saídas em vez de ficar só "Verificando sessão…". */
 const DEMORA_VERIFICACAO_MS = 8000;
-const ESPERA_NOVA_SONDAGEM_VISITAS_MS = 15000;
 /** Depois de pedir a navegação da troca: se a página ainda existir (navegação cancelada), o seletor volta a funcionar. */
 const ESPERA_NAVEGACAO_DA_TROCA_MS = 4000;
 
@@ -56,23 +56,10 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const empresaMarketing = permissoesSessao.marketing && contexto?.empresaAtual?.id;
     useEffect(() => {
         if (!empresaMarketing) return;
-        const empresaId = empresaMarketing;
-        const controle = new AbortController();
-        let novaSondagem: number | undefined;
-        async function sondar() {
-            try {
-                const resposta = await adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal: controle.signal });
-                if (controle.signal.aborted) return;
-                setEmpresaComVisitas(resposta.status === 204 ? empresaId : null);
-                if (resposta.status < 500) return;
-            } catch {
-                if (controle.signal.aborted) return;
-                setEmpresaComVisitas(null);
-            }
-            novaSondagem = window.setTimeout(sondar, ESPERA_NOVA_SONDAGEM_VISITAS_MS);
-        }
-        void sondar();
-        return () => { controle.abort(); window.clearTimeout(novaSondagem); };
+        return iniciarSondagemVisitas(
+            (signal) => adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal }),
+            (disponivel) => setEmpresaComVisitas(disponivel ? empresaMarketing : null),
+        );
     }, [empresaMarketing]);
     const [comercial, setComercial] = useState<ComercialCliente | null>(null);
     const [cadastroAberto, setCadastroAberto] = useState(false);
