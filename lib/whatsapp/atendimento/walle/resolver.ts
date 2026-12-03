@@ -1307,6 +1307,29 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     const aviso = `${seguranca}${PASSAGEM_AO_CLIENTE.INSTRUCAO_SUSPEITA} ${fechoDaPassagem(entrada.config, entrada.agora)}`;
     return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto: comPendente(semDadosDaMensagem(e.ctx, entrada.contexto), [], 'OUTRO'), passagem };
   }
+  // U2r 7b (decisão de Felipe, 03/12/2026): empresa no regime de várias unidades não tem resposta automática; toda
+  // mensagem que chega aqui recebe a frase fixa de passagem e vai à equipe, sem consultar nenhuma fonte. PARAR inequívoco,
+  // PARAR ambíguo e instrução suspeita já retornaram acima, como fora do regime. O resumo usa só o contexto ANTERIOR (a
+  // mensagem não altera dados da festa) e nunca o turno ou a unidade (o código antigo pode ser de outra unidade).
+  if (catalogos.emRegime) {
+    const tem = (tipo: TipoIntencao) => entendimento.intencoes.some((i) => i.tipo === tipo && !i.soModelo);
+    const candidatos: Array<MotivoPassagem | false | undefined> = [s?.reclamacao && 'RECLAMACAO', s?.pagamentoAcao && 'PAGAMENTO', entendimento.alergia && 'RESTRICAO_ALIMENTAR',
+      tem('CONTRATO_PROPRIO') && 'CONTRATO_PROPRIO', 'INFORMACAO_INDISPONIVEL', tem('CONTRATAR') && 'CONTRATACAO', tem('NEGOCIACAO') && 'NEGOCIACAO', tem('HUMANO') && 'PEDIDO_CLIENTE'];
+    const motivos = candidatos.filter((m): m is MotivoPassagem => !!m);
+    const motivo = motivos[0];
+    const anterior = entrada.contexto;
+    const passagem: Passagem = {
+      motivo, motivos, em: e.agora,
+      coletado: { data: anterior.data ?? null, turno: null, convidados: anterior.convidados ?? null, pacote: nomePacote(catalogos, anterior.pacote), unidade: null, tema: anterior.tema ?? null },
+      enviados: [...new Map((anterior.enviados ?? []).map((x) => [x.prontaId, x])).values()].map((x) => ({ titulo: x.finalidade, finalidade: x.finalidade })),
+      pendentes: [], ultimaMensagem: trechoParaRegistro(entrada.texto),
+    };
+    const seguranca = motivos.includes('CONTRATO_PROPRIO') || motivos.includes('PAGAMENTO') ? 'Por segurança, não consulto nem informo dados de contratos ou pagamentos por aqui.\n\n' : '';
+    const aviso = `${seguranca}${PASSAGEM_AO_CLIENTE[motivo]} ${fechoDaPassagem(entrada.config, entrada.agora)}`;
+    const contexto: ContextoWallE = { ...anterior, pendente: null };
+    delete contexto.ultimoEntendimento;
+    return { saidas: opcoes.sugestao ? [] : [{ texto: aviso, anexo: null, fontes: [] }], contexto, passagem, manterInteresse: true };
+  }
   if (s?.reclamacao) passar(e, 'RECLAMACAO');
   // Rodada 15: passar da capacidade cadastrada pagando a diferença ("a premium pra 170? a gente paga a diferença") é
   // exceção da equipe; o pagamento não muda o limite (e não é pedido de pagamento de uma festa).

@@ -108,3 +108,69 @@ test('motivoSeguro: códigos passam; texto livre vira o tipo do erro', () => {
   assert.equal(motivoSeguro('texto solto'), 'ERRO_string');
   assert.equal(motivoSeguro(undefined), 'ERRO_undefined');
 });
+
+/**
+ * U2r 7b (V2, unidade): no regime de várias unidades (catálogo com `emRegime`) a porta não chama o modelo nem o direito ao
+ * modelo, não procura o link público nem o do contrato e entende pelas regras ('REGRAS'), na porta normal e na sem efeito.
+ * As fontes entregues ao resolvedor ficam sobre um executor que recusa qualquer ida. Fora do regime, o modelo é chamado.
+ */
+function carregarPortaRegime(emRegime: boolean) {
+  const reg = { origem: [] as string[], banco: 0, transacoes: 0, link: 0, linkContrato: 0, fontesEx: [] as Array<{ query: (s: string) => Promise<unknown> }>, opcoesFontes: [] as Array<Record<string, unknown>> };
+  const catalogo = { pacotes: [{ codigo: 'COMPLETA', nome: 'Completa' }], unidades: [], unidadesAgenda: [], turnos: [], perguntas: [], itensBuffet: [], hoje: '2026-10-09', ...(emRegime ? { emRegime: true } : {}) };
+  const executor = { query: async () => { reg.banco++; throw new Error('banco proibido no teste'); } };
+  const modulo = carregarComponente('lib/whatsapp/atendimento/walle/porta.ts', {
+    '../../../db/postgres.ts': { db: () => executor, withTransaction: async (fn: (tx: unknown) => Promise<unknown>) => { reg.transacoes++; return fn({ query: async () => ({ rows: [] }) }); } },
+    '../../../clientes/repositories/cliente.repository': { buscarClientesPorContatoExato: async () => { reg.linkContrato++; return []; } },
+    '../../../fechamentos/contratacoes.ts': { listarContratacoes: async () => { reg.linkContrato++; return []; } },
+    '../core.ts': { ocultarDadosPessoais: (t: string) => t, dadoSensivel: () => false },
+    '../configuracao.ts': { entendimentoSoRegras: () => false },
+    '../multiempresa.ts': { direitoAtendimentoWhatsApp: async () => { throw new Error('banco proibido no teste'); } },
+    '../motivo-falha.ts': { motivoSeguro },
+    '../prontas-link.ts': { resolverLinkFechamento: async () => { reg.linkContrato++; return { ok: false }; } },
+    './contexto.ts': { lerContexto: (c: unknown) => (c ?? {}) },
+    './entendimento.ts': {
+      ESQUEMA_JSON_MODELO: {}, esquemaModelo: { parse: (v: unknown) => v },
+      entenderPorRegras: () => ({ origem: 'regras', sinais: {} }),
+      revalidarEntendimento: () => ({ origem: 'modelo', sinais: {} }),
+      juntarSinais: (a: unknown) => a,
+    },
+    './fontes-postgres.ts': { catalogosWallE: async () => catalogo, fontesPostgres: (ex: { query: (s: string) => Promise<unknown> }, o: Record<string, unknown>) => { reg.fontesEx.push(ex); reg.opcoesFontes.push(o); return {}; } },
+    './link-disponibilidade.ts': { ambienteDoLink: () => ({}), linkDisponibilidadeDaEmpresa: async () => { reg.link++; return { ok: true, link: 'https://kidmais.example.test/d' }; } },
+    './resolver.ts': { resolverWallE: async (e: { entendimento: { origem: string } }) => { reg.origem.push(e.entendimento.origem); return { saidas: [], contexto: {}, passagem: null }; } },
+  }).modulo as typeof import('./porta.ts');
+  return { modulo, reg };
+}
+
+test('U2r 7b V2: no regime a porta não chama o modelo nem o direito, nem procura links; entende pelas regras', async () => {
+  for (const semEfeito of [false, true]) {
+    const { modulo, reg } = carregarPortaRegime(true);
+    let modelo = 0, direito = 0;
+    const porta = modulo.criarPortaWallE(async () => { modelo++; return {} as never; }, { semEfeito, direitoModelo: async () => { direito++; return true; } });
+    const r = await porta.responder(entrada);
+    const nome = semEfeito ? 'sem efeito' : 'normal';
+    assert.equal(modelo, 0, `${nome}: modelo não chamado`);
+    assert.equal(direito, 0, `${nome}: direito ao modelo não consultado`);
+    assert.equal(r.entendidoPor, 'REGRAS', nome);
+    assert.deepEqual(reg.origem, ['regras'], nome);
+    assert.equal(reg.link, 0, `${nome}: link público não procurado`);
+    assert.equal(reg.linkContrato, 0, `${nome}: link do contrato não procurado`);
+    // Só o catálogo passou pelo banco: na sem efeito, uma transação (somente leitura) só para ele; na normal, nenhuma.
+    assert.equal(reg.transacoes, semEfeito ? 1 : 0, nome);
+    assert.equal(reg.opcoesFontes.length, 1, nome);
+    assert.equal(reg.opcoesFontes[0].linkDisponibilidade, null, nome);
+    assert.equal(await (reg.opcoesFontes[0].linkContratoProprio as () => Promise<unknown>)(), null, nome);
+    await assert.rejects(reg.fontesEx[0].query('SELECT 1'), /WALLE_REGIME_SEM_LEITURA/, `${nome}: as fontes recusam qualquer ida`);
+    assert.equal(reg.banco, 0, nome);
+    if (semEfeito) assert.deepEqual({ titulosProntas: r.titulosProntas, nomesPacotes: r.nomesPacotes }, { titulosProntas: {}, nomesPacotes: { COMPLETA: 'Completa' } });
+    else assert.equal('titulosProntas' in r, false);
+  }
+  // Fora do regime (mesmo dublê, sem a marca): o modelo e o link são usados, como hoje.
+  const { modulo, reg } = carregarPortaRegime(false);
+  let modelo = 0;
+  const porta = modulo.criarPortaWallE(async () => { modelo++; return {} as never; });
+  const r = await porta.responder(entrada);
+  assert.equal(modelo, 1);
+  assert.equal(r.entendidoPor, 'MODELO');
+  assert.deepEqual(reg.origem, ['modelo']);
+  assert.equal(reg.link, 1);
+});
