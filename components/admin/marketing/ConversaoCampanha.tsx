@@ -1,10 +1,10 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
-  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, SECOES_MOVIMENTO, SECOES_SAFRA, TAXAS_SAFRA, TERMOS_DA_TAXA, TEXTO_SEM_PERMISSAO, autoriaTexto, celulaTexto,
-  cliquesDoMesmoPeriodo, consultaDosFiltros, estadoDaCarga, itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorComSubtotalTexto, valorTexto,
+  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, SECOES_MOVIMENTO, SECOES_SAFRA, TAXAS_SAFRA, TEXTO_SEM_PERMISSAO, autoriaTexto, canaisTexto, celulaTexto,
+  cliquesDoMesmoPeriodo, consultaDosFiltros, devolverFoco, estadoDaCarga, itemTexto, levarAoDetalhe, linksDaTaxa, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorComSubtotalTexto, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
 import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
@@ -15,6 +15,8 @@ type Rotulos = Array<{ codigo: string; rotulo: string }>;
 /** Cliques e orçamento da campanha (painel antigo): eventos de divulgação que a conversão não mede. */
 export type CliquesCampanha = { chave: string; campanhaId: string | null; nome: string; cliquesLink: number; cliquesWhatsapp: number; orcamentoCentavos: number | null };
 type Pedido = { leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; linha: string; titulo: string };
+/** Abre a lista; `origem` é o número clicado, que recebe o foco de volta em "Fechar lista". */
+type Abrir = (p: Pedido, origem?: HTMLElement | null) => void;
 
 /**
  * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do MCP). A tela não soma nem
@@ -28,11 +30,13 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   // Rodada 2 (classe 6): a lista aberta pertence a UMA leitura do resumo (URL + lidoEm). Resumo recarregado (filtro
   // trocado ou origem corrigida) ⇒ a lista antiga deixa de valer e some, em vez de ficar com números de outra leitura.
   const [aberto, setAberto] = useState<{ pedido: Pedido; leituraDoResumo: string } | null>(null);
+  const origemDaLista = useRef<HTMLElement | null>(null);
   const estado = estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
   if (estado !== 'PRONTO' || !dados) return <EstadoCarga carregando={estado === 'CARREGANDO'} falha={falha} aoTentar={recarregar} />;
   const r = dados;
   const leituraDoResumo = `${dadosDe}|${r.lidoEm}`;
-  const abrir = (p: Pedido) => setAberto({ pedido: p, leituraDoResumo });
+  const abrir: Abrir = (p, origem) => { origemDaLista.current = origem ?? null; setAberto({ pedido: p, leituraDoResumo }); };
+  const fechar = () => { setAberto(null); devolverFoco(origemDaLista.current); };
   const pedido = aberto && aberto.leituraDoResumo === leituraDoResumo ? aberto.pedido : null;
   return <>
     <section className={styles.cartao} aria-labelledby="t-conversao">
@@ -48,7 +52,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     </section>
     <Bloco titulo="Contatos que entraram no período" id="t-safra" descricao="Pessoas cujo contato foi registrado no período, acompanhadas até hoje." bloco={r.safra} origens={origens} abrir={abrir} />
     <Bloco titulo="O que aconteceu no período" id="t-movimento" descricao="Fatos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
-    {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={() => setAberto(null)} />}
+    {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
     <Lacunas resumo={r} aoSalvar={recarregar} />
     {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
@@ -78,7 +82,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   </>;
 }
 
-function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: string; id: string; descricao: string; bloco: BlocoLeitura; origens: Rotulos; abrir: (p: Pedido) => void }) {
+function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: string; id: string; descricao: string; bloco: BlocoLeitura; origens: Rotulos; abrir: Abrir }) {
   const safra = bloco.leitura === 'SAFRA';
   const colunas = safra ? COLUNAS_SAFRA : COLUNAS_MOVIMENTO;
   const linhas: LinhaResultado[] = [...bloco.linhas, bloco.total];
@@ -91,25 +95,24 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: strin
       <tbody>{linhas.map((l) => {
         const nome = nomeDaLinhaConversao(l, origens);
         return <tr key={l.chave}>
-          <td><strong>{nome}</strong>{l.porOndeChegou.length > 0 && <small className={styles.muted}><br />chegou por {l.porOndeChegou.join(', ')}</small>}</td>
+          <td><strong>{nome}</strong>{l.porOndeChegou.length > 0 && <small className={styles.muted}><br />chegou por {canaisTexto(l.porOndeChegou)}</small>}</td>
           {colunas.map((c) => {
             const t = celulaTexto(l.indicadores[c.indicador]);
             return <td key={c.indicador} className={styles.num}>
               <button type="button" className={styles.numero} aria-label={`${c.rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
-                onClick={() => abrir({ leitura: bloco.leitura, indicador: c.indicador, linha: l.chave, titulo: `${c.rotulo} · ${nome}` })}>{t.quantidade}</button>
+                onClick={(e) => abrir({ leitura: bloco.leitura, indicador: c.indicador, linha: l.chave, titulo: `${c.rotulo} · ${nome}` }, e.currentTarget)}>{t.quantidade}</button>
               {t.valor && <small className={t.valor === TEXTO_SEM_PERMISSAO ? styles.indisponivel : styles.muted}><br />{t.valor}</small>}
               {t.semValor && <small className={styles.muted}><br />{t.semValor}</small>}
             </td>;
           })}
           {safra && TAXAS_SAFRA.map((t) => {
-            // Taxa clicável: abre a lista do numerador e a do denominador (os mesmos indicadores da tabela).
-            const termos = TERMOS_DA_TAXA[t.taxa];
-            return <td key={t.taxa} className={styles.num}>{taxaTexto(l.taxas?.[t.taxa])}<small className={styles.muted}><br />
-              <button type="button" className={styles.numero} aria-label={`${t.rotulo} · ${nome}: numerador. Ver lista`}
-                onClick={() => abrir({ leitura: bloco.leitura, indicador: termos.numerador, linha: l.chave, titulo: `${t.rotulo} (numerador) · ${nome}` })}>numerador</button>{' / '}
-              <button type="button" className={styles.numero} aria-label={`${t.rotulo} · ${nome}: denominador. Ver lista`}
-                onClick={() => abrir({ leitura: bloco.leitura, indicador: termos.denominador, linha: l.chave, titulo: `${t.rotulo} (denominador) · ${nome}` })}>denominador</button>
-            </small></td>;
+            // Taxa clicável: dois links curtos com a contagem ("ver os 3" e "ver os 4") abrem a lista do numerador e a do
+            // denominador (os mesmos indicadores da tabela); o nome acessível diz qual é qual.
+            const links = linksDaTaxa(l.taxas?.[t.taxa], t.taxa, nome);
+            return <td key={t.taxa} className={styles.num}>{taxaTexto(l.taxas?.[t.taxa])}{links.length > 0 && <small className={styles.muted}><br />
+              {links.map((k, i) => <span key={k.papel}>{i > 0 ? ' · ' : ''}<button type="button" className={styles.numero} aria-label={k.rotuloAcessivel}
+                onClick={(e) => abrir({ leitura: bloco.leitura, indicador: k.indicador, linha: l.chave, titulo: `${t.rotulo} (${k.papel}) · ${nome}` }, e.currentTarget)}>{k.texto}</button></span>)}
+            </small>}</td>;
           })}
         </tr>;
       })}</tbody>
@@ -122,7 +125,7 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: strin
  * Seção expansível com a sua própria lista (rodada 1 do Astra, P2-b): a contagem de cada linha vem do módulo e cada uma
  * abre a lista que a reproduz (o mesmo detalhe dos números da tabela).
  */
-function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: string; leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; bloco: BlocoLeitura; origens: Rotulos; abrir: (p: Pedido) => void }) {
+function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: string; leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; bloco: BlocoLeitura; origens: Rotulos; abrir: Abrir }) {
   const total = celulaTexto(bloco.total.indicadores[indicador]);
   const valorTotal = valorComSubtotalTexto(bloco.total.indicadores[indicador]);
   return <details className={styles.definicoes}>
@@ -134,7 +137,7 @@ function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: 
       const valor = valorComSubtotalTexto(l.indicadores[indicador]);
       return <li key={l.chave}>{nome}:{' '}
         <button type="button" className={styles.numero} aria-label={`${rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
-          onClick={() => abrir({ leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nome}` })}>{t.quantidade}</button>{valor ? ` · ${valor}` : ''}
+          onClick={(e) => abrir({ leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nome}` }, e.currentTarget)}>{t.quantidade}</button>{valor ? ` · ${valor}` : ''}
       </li>;
     })}</ul>
   </details>;
@@ -145,8 +148,14 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<DetalheConversao>(url);
   // Rodada 2 (classe 6): a lista só aparece quando é a resposta da URL pedida agora (indicador trocado ⇒ carregando ou falha).
   const estado = estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
+  // Homologação visual (03/12): a lista fica longe do número clicado; ao montar (abrir ou trocar de indicador, pela `key`),
+  // rola o título para a área visível e leva o foco a ele. O estado da carga é anunciado numa região educada.
+  const titulo = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => { levarAoDetalhe(titulo.current); }, []);
+  const anuncio = estado === 'CARREGANDO' ? 'Carregando a lista…' : estado === 'FALHA' || !dados ? 'Não foi possível carregar a lista.' : `Lista carregada: ${unidadeTexto(dados.unidade, dados.quantidade)}.`;
   return <section className={styles.cartao} aria-labelledby="t-detalhe">
-    <div className={styles.acoes}><h2 id="t-detalhe">{pedido.titulo}</h2><button type="button" className={styles.secundario} onClick={fechar}>Fechar lista</button></div>
+    <div className={styles.acoes}><h2 id="t-detalhe" ref={titulo} tabIndex={-1}>{pedido.titulo}</h2><button type="button" className={styles.secundario} onClick={fechar}>Fechar lista</button></div>
+    <p className={styles.srOnly} aria-live="polite">{anuncio}</p>
     {estado !== 'PRONTO' || !dados ? <EstadoCarga carregando={estado === 'CARREGANDO'} falha={falha} aoTentar={recarregar} /> : <>
       <p className={styles.muted}>{unidadeTexto(dados.unidade, dados.quantidade)}{dados.valorCentavos !== undefined ? ` · ${valorTexto(dados.valorCentavos)}` : ''}{semValorTexto(dados.semValor) ? ` · ${semValorTexto(dados.semValor)}` : ''}</p>
       {dados.itens.length === 0 ? <p className={styles.vazio}>Sem dados.</p> : <ul>{dados.itens.map((i) => <li key={`${i.tipo}:${i.id}`}>{itemTexto(i, dataBr)}</li>)}</ul>}

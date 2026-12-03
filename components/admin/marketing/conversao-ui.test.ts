@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createElement,type ComponentType} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {carregarModulo} from '../../../lib/acessos/teste-carregador.ts';
-import {autoriaTexto,celulaTexto,itemTexto,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
+import {autoriaTexto,canaisTexto,celulaTexto,devolverFoco,itemTexto,levarAoDetalhe,linksDaTaxa,prefereMenosMovimento,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
 
 const SEM={indisponivel:'SEM_PERMISSAO_FINANCEIRO'} as const;
 const taxa=(n:number,d:number)=>({numerador:n,denominador:d,valor:d>=10&&d>0?n/d:null,semDados:d===0,basePequena:d>0&&d<10});
@@ -51,7 +51,7 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
     periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null}}));
   assert.deepEqual(urls,['/api/admin/marketing/conversao?de=2026-12-01&ate=2026-12-31']);
   for(const t of ['Contatos que entraram no período','O que aconteceu no período','Medido desde 01/10/2026','Universo: contatos registrados',
-    'Cobertura sempre parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WHATSAPP',
+    'Cobertura sempre parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WhatsApp',
     'Sem data de assinatura','Família Importada','Contato sem origem','Informar origem e campanha','Atribuições corrigidas depois do período',
     'link errado','Como conheceu','Por onde chegou','Campanha</dt>','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.4','Nota da referência.']) {
     assert.ok(html.includes(t),t);
@@ -134,9 +134,11 @@ test('rodada 1 (P2-b, P2-c, P2-g, P3-1): seções expansíveis, subtotal sem val
   for(const t of ['<details','Pedidos (inclusive repetidos): 4','Proposta enviada · registrada: 1','Proposta enviada · identificada na conversa: 1',
     'Proposta enviada · inferida pela etapa (sem data de envio): 0','Recebimentos: 3','Estornos: 1','Devoluções: 1',
     '1 item sem valor registrado','2 itens sem valor registrado','por autor não registrado, 02/01/2027',
-    'Dezembro: numerador. Ver lista','Dezembro: denominador. Ver lista']) assert.ok(html.includes(t),t);
-  assert.ok((html.match(/numerador<\/button>/g)??[]).length>=6,'cada taxa tem numerador e denominador clicáveis (3 taxas × 2 linhas)');
-  assert.ok((html.match(/denominador<\/button>/g)??[]).length>=6);
+    'Contato → proposta · Dezembro: ver os 2 de “Com proposta” (numerador da taxa). Ver lista',
+    'Contato → proposta · Dezembro: ver os 3 de “Contatos” (denominador da taxa). Ver lista']) assert.ok(html.includes(t),t);
+  // Homologação visual (03/12): cada taxa abre as duas listas por links curtos com a contagem (3 taxas × 2 linhas × 2).
+  assert.equal((html.match(/aria-label="[^"]*\((numerador|denominador) da taxa\)\. Ver lista"/g)??[]).length,12);
+  assert.ok(!/>numerador<|>denominador</.test(html),'sem as palavras técnicas visíveis');
   assert.ok(!html.includes('Medição ausente'));
   const com=resumo(true) as ReturnType<typeof resumo>&{correcoesDepoisDoPeriodo:{itens:Array<Record<string,unknown>>}};
   (com.correcoesDepoisDoPeriodo.itens[0] as Record<string,unknown>).autor='Gestora Ana';
@@ -180,4 +182,133 @@ test('rodada 3: estado atual no cabeçalho e nas definições; trilha com a obse
   // Por linha (campanha) e no total: subtotal e contagem sem valor.
   assert.equal((bloco.match(/subtotal R\$\s?800,00 · 1 item sem valor registrado/g)??[]).length,3,'resumo + Dezembro + Total');
   assert.ok(bloco.includes('Dezembro:'));
+});
+
+// ---------- Homologação visual (03/12): canal com rótulo, links da taxa, rolagem e foco da lista ----------
+
+test('homologação: "chegou por" usa os rótulos do cadastro; código desconhecido vira "Outro"; repetidos uma vez',()=>{
+  assert.equal(canaisTexto(['FORMULARIO_SITE']),'Formulário do site');
+  assert.equal(canaisTexto(['WHATSAPP','FORMULARIO_SITE']),'WhatsApp, Formulário do site');
+  assert.equal(canaisTexto(['CANAL_NOVO','OUTRO','EMAIL']),'Outro, E-mail');
+  assert.equal(canaisTexto([]),'');
+  const {modulo}=carregar(resumo(true));
+  const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(html.includes('chegou por WhatsApp'));
+  assert.ok(!html.includes('WHATSAPP'),'nenhum código cru na tela');
+});
+
+test('homologação: legenda da taxa vira "ver os N" com nome acessível completo; sem base não há link',()=>{
+  const l=linksDaTaxa(taxa(3,4),'contatoProposta','Instagram');
+  assert.deepEqual(l.map((k)=>[k.papel,k.indicador,k.texto]),[['numerador','proposta','ver os 3'],['denominador','contatos','ver os 4']]);
+  assert.equal(l[0].rotuloAcessivel,'Contato → proposta · Instagram: ver os 3 de “Com proposta” (numerador da taxa). Ver lista');
+  assert.equal(l[1].rotuloAcessivel,'Contato → proposta · Instagram: ver os 4 de “Contatos” (denominador da taxa). Ver lista');
+  assert.deepEqual(linksDaTaxa(taxa(1,2),'propostaContrato','X').map((k)=>[k.indicador,k.texto]),[['assinaram','ver o 1'],['proposta','ver os 2']]);
+  assert.deepEqual(linksDaTaxa(taxa(0,0),'contatoContrato','X'),[]);
+  assert.deepEqual(linksDaTaxa(undefined,'contatoContrato','X'),[]);
+  const {modulo}=carregar(resumo(true));
+  const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(/>ver os 2<\/button>/.test(html)&&/>ver os 3<\/button>/.test(html),'links curtos visíveis com a contagem');
+});
+
+function elementoFalso(eventos:string[],nome:string,conectado=true){
+  return {isConnected:conectado,focus:(o?:{preventScroll?:boolean})=>eventos.push(`foco:${nome}${o?.preventScroll?':sem-rolar':''}`),
+    scrollIntoView:(o:{behavior:string;block:string})=>eventos.push(`rolar:${nome}:${o.behavior}:${o.block}`)};
+}
+
+test('homologação: levarAoDetalhe rola e foca o título (sem animação com prefers-reduced-motion); devolverFoco só se o número segue na página',()=>{
+  const ev:string[]=[];
+  const reduzido={matchMedia:(q:string)=>({matches:q==='(prefers-reduced-motion: reduce)'})};
+  const normal={matchMedia:()=>({matches:false})};
+  assert.equal(prefereMenosMovimento(reduzido),true);
+  assert.equal(prefereMenosMovimento(normal),false);
+  assert.equal(prefereMenosMovimento(null),false);
+  levarAoDetalhe(elementoFalso(ev,'titulo'),normal);
+  levarAoDetalhe(elementoFalso(ev,'titulo'),reduzido);
+  assert.deepEqual(ev,['rolar:titulo:smooth:start','foco:titulo:sem-rolar','rolar:titulo:auto:start','foco:titulo:sem-rolar']);
+  ev.length=0;
+  devolverFoco(elementoFalso(ev,'numero'));
+  devolverFoco(elementoFalso(ev,'sumiu',false));
+  devolverFoco(null);
+  assert.doesNotThrow(()=>levarAoDetalhe(null));
+  assert.deepEqual(ev,['foco:numero']);
+  // Marcação: título focável e região educada com o estado da carga.
+  const det={...resumo(true),leitura:'SAFRA',indicador:'contratos',linha:'campanha:c1',unidade:'CONTRATO',quantidade:2,valorCentavos:500000,itens:[]};
+  const comClasse=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{'marketing.module.css':{srOnly:'srOnly'},OrigemPainel:()=>null,
+    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>({dados:det,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}});
+  const html=renderToStaticMarkup(createElement(comClasse.Detalhe as ComponentType<Record<string,unknown>>,{consulta:'',
+    pedido:{leitura:'SAFRA',indicador:'contratos',linha:'campanha:c1',titulo:'Contratos · Dezembro'},fechar:()=>{}}));
+  assert.match(html,/<h2 id="t-detalhe" tabindex="-1">Contratos · Dezembro<\/h2>/);
+  assert.match(html,/<p class="srOnly" aria-live="polite">Lista carregada: 2 contratos\.<\/p>/);
+});
+
+/**
+ * Dublê mínimo do React para a fiação de foco e rolagem (o projeto não tem DOM de teste): hooks por componente e ordem,
+ * efeitos rodados depois de cada renderização, `ref` de elemento ligado a um elemento falso e remontagem pela `key`.
+ */
+function montar(dados:unknown,detalhe:unknown,eventos:string[]){
+  const slots=new Map<string,unknown>();const efeitos:Array<()=>void>=[];let atual={nome:'',i:0};
+  const chave=()=>`${atual.nome}:${atual.i++}`;
+  const react={
+    useState:(ini:unknown)=>{const k=chave();if(!slots.has(k))slots.set(k,ini);return [slots.get(k),(v:unknown)=>slots.set(k,v)];},
+    useRef:(ini:unknown)=>{const k=chave();if(!slots.has(k))slots.set(k,{current:ini});return slots.get(k);},
+    useEffect:(fn:()=>void,deps:unknown[])=>{const k=chave();const antes=slots.get(k) as unknown[]|undefined;
+      if(!antes||antes.length!==deps.length||deps.some((d,i)=>d!==antes[i])){slots.set(k,deps);efeitos.push(fn);}},
+  };
+  const modulo=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{react,'marketing.module.css':{srOnly:'srOnly'},OrigemPainel:()=>null,
+    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>({dados:url.includes('/detalhe')?detalhe:dados,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}});
+  const chaves=new Map<string,unknown>();
+  type No={type:unknown;key?:unknown;props:Record<string,unknown>};
+  let arvore:unknown=null;
+  const expandir=(n:unknown,vistos:Set<string>):unknown=>{
+    if(n===null||n===undefined||typeof n!=='object')return n;
+    if(Array.isArray(n))return n.map((x)=>expandir(x,vistos));
+    const no=n as No;
+    if(typeof no.type==='function'){
+      const nome=(no.type as {name:string}).name;vistos.add(nome);
+      if(chaves.has(nome)&&chaves.get(nome)!==no.key)for(const k of [...slots.keys()])if(k.startsWith(nome+':'))slots.delete(k);
+      chaves.set(nome,no.key);atual={nome,i:0};
+      return expandir((no.type as (p:unknown)=>unknown)(no.props),vistos);
+    }
+    const ref=no.props?.ref as {current:unknown}|undefined;
+    if(ref&&typeof ref==='object')ref.current=elementoFalso(eventos,`${String(no.type)}#${String(no.props.id??'')}`);
+    return {type:no.type,props:{...no.props,children:expandir(no.props?.children,vistos)}};
+  };
+  const renderizar=()=>{
+    const vistos=new Set<string>();
+    arvore=expandir({type:modulo.default,key:null,props:{consulta:'',origens:[]}},vistos);
+    for(const nome of [...chaves.keys()])if(!vistos.has(nome)){chaves.delete(nome);for(const k of [...slots.keys()])if(k.startsWith(nome+':'))slots.delete(k);}
+    while(efeitos.length)efeitos.shift()!();
+  };
+  const botoes=()=>{const out:No[]=[];const andar=(n:unknown)=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(andar);return;}
+    const no=n as No;if(no.type==='button')out.push(no);andar(no.props?.children);};andar(arvore);return out;};
+  const botao=(f:(b:No)=>boolean)=>{const b=botoes().find(f);assert.ok(b,'botão não encontrado');return b!;};
+  const texto=(b:No)=>String(Array.isArray(b.props.children)?b.props.children.join(''):b.props.children);
+  return {renderizar,botao,texto,temDetalhe:()=>chaves.has('Detalhe')};
+}
+
+test('homologação: abrir a lista rola e foca o título; trocar de indicador repete; "Fechar lista" devolve o foco ao número',()=>{
+  const ev:string[]=[];
+  const det={...resumo(true),leitura:'SAFRA',indicador:'contatos',linha:'campanha:c1',unidade:'PESSOA',quantidade:3,itens:[]};
+  const m=montar(resumo(true),det,ev);
+  m.renderizar();
+  assert.deepEqual(ev,[],'nada rola nem recebe foco antes do clique');
+  const numero=elementoFalso(ev,'numero-contatos');
+  (m.botao((b)=>String(b.props['aria-label']).startsWith('Contatos · Dezembro: 3 pessoas')).props.onClick as (e:unknown)=>void)({currentTarget:numero});
+  m.renderizar();
+  assert.ok(m.temDetalhe());
+  assert.deepEqual(ev,['rolar:h2#t-detalhe:smooth:start','foco:h2#t-detalhe:sem-rolar']);
+  ev.length=0;
+  m.renderizar();
+  assert.deepEqual(ev,[],'re-renderizar a mesma lista não rola de novo');
+  const link=elementoFalso(ev,'link-taxa');
+  const verOs=m.botao((b)=>String(b.props['aria-label']).startsWith('Contato → proposta · Dezembro: ver os 2 de “Com proposta”'));
+  assert.equal(m.texto(verOs),'ver os 2');
+  (verOs.props.onClick as (e:unknown)=>void)({currentTarget:link});
+  m.renderizar();
+  assert.deepEqual(ev,['rolar:h2#t-detalhe:smooth:start','foco:h2#t-detalhe:sem-rolar'],'outro indicador: rola e foca de novo');
+  ev.length=0;
+  (m.botao((b)=>m.texto(b)==='Fechar lista').props.onClick as ()=>void)();
+  m.renderizar();
+  assert.equal(m.temDetalhe(),false);
+  assert.deepEqual(ev,['foco:link-taxa'],'o foco volta ao link que abriu a lista');
 });

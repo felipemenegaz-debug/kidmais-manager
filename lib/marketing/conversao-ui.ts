@@ -1,5 +1,6 @@
 import type { Correcao, Indicador, ItemDetalhe, LinhaRef, NivelProposta, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
 import { percentual, reais } from "./apresentacao.ts";
+import { ROTULO_CANAL_ATENDIMENTO } from "./origens.ts";
 
 /**
  * Apresentação da conversão por campanha (F2). Só formata o que o módulo da F1 devolveu: nenhuma conta nova aqui.
@@ -159,6 +160,56 @@ export function consultaDosFiltros(f: { de: string; ate: string; unidadeId: stri
  */
 export function cliquesDoMesmoPeriodo(cliques: { de: string; ate: string; unidadeId: string | null } | null, conversao: { de: string; ate: string; unidadeId: string | null }) {
   return cliques !== null && cliques.de === conversao.de && cliques.ate === conversao.ate && (cliques.unidadeId ?? null) === (conversao.unidadeId ?? null);
+}
+
+/**
+ * Homologação visual (03/12): "por onde chegou" com os rótulos do cadastro (Formulário do site, WhatsApp…), nunca o
+ * código cru. Código fora da lista cai em "Outro"; repetidos aparecem uma vez.
+ */
+export function canaisTexto(codigos: readonly string[]) {
+  const rotulos = codigos.map((c) => (ROTULO_CANAL_ATENDIMENTO as Record<string, string>)[c] ?? ROTULO_CANAL_ATENDIMENTO.OUTRO);
+  return [...new Set(rotulos)].join(", ");
+}
+
+/**
+ * Homologação visual (03/12): abaixo da taxa, dois links curtos com a contagem ("ver os 3" e "ver os 4") no lugar de
+ * "numerador / denominador". O nome acessível diz a taxa, a linha, a coluna da lista e o papel na conta.
+ * Sem base (denominador 0) ou sem taxa, não há lista a abrir.
+ */
+export function linksDaTaxa(t: Taxa | undefined, taxa: (typeof TAXAS_SAFRA)[number]["taxa"], nome: string) {
+  if (!t || t.semDados) return [];
+  const rotuloTaxa = TAXAS_SAFRA.find((x) => x.taxa === taxa)!.rotulo;
+  const coluna = (indicador: string) => COLUNAS_SAFRA.find((c) => c.indicador === indicador)?.rotulo ?? indicador;
+  const termos = TERMOS_DA_TAXA[taxa];
+  return ([["numerador", termos.numerador, t.numerador], ["denominador", termos.denominador, t.denominador]] as const).map(([papel, indicador, n]) => ({
+    papel, indicador,
+    texto: `ver ${n === 1 ? "o" : "os"} ${n}`,
+    rotuloAcessivel: `${rotuloTaxa} · ${nome}: ver ${n === 1 ? "o" : "os"} ${n} de “${coluna(indicador)}” (${papel} da taxa). Ver lista`,
+  }));
+}
+
+type JanelaMovimento = { matchMedia?: (consulta: string) => { matches: boolean } } | null | undefined;
+type Focavel = { focus: (opcoes?: { preventScroll?: boolean }) => void; isConnected?: boolean };
+type Rolavel = Focavel & { scrollIntoView: (opcoes: { behavior: "auto" | "smooth"; block: "start" }) => void };
+
+/** Quem pediu menos movimento no sistema não recebe rolagem animada. Sem janela (servidor/teste) ⇒ false. */
+export function prefereMenosMovimento(janela: JanelaMovimento = typeof window === "undefined" ? null : window) {
+  return typeof janela?.matchMedia === "function" && janela.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Homologação visual (03/12): a lista abre longe do número clicado. Ao abrir (ou trocar de indicador), rola o título
+ * da lista para o topo da área visível e leva o foco a ele (sem um segundo salto de rolagem).
+ */
+export function levarAoDetalhe(titulo: Rolavel | null | undefined, janela: JanelaMovimento = typeof window === "undefined" ? null : window) {
+  if (!titulo) return;
+  titulo.scrollIntoView({ behavior: prefereMenosMovimento(janela) ? "auto" : "smooth", block: "start" });
+  titulo.focus({ preventScroll: true });
+}
+
+/** "Fechar lista" devolve o foco ao número que a abriu, se ele ainda está na página. */
+export function devolverFoco(origem: Focavel | null | undefined) {
+  if (origem && origem.isConnected !== false) origem.focus();
 }
 
 export type EstadoDaCarga = "PRONTO" | "CARREGANDO" | "FALHA";
