@@ -120,6 +120,8 @@
 .semFonte{margin:10px 0 14px;padding:14px;border-radius:12px;border:1px solid var(--km-border);background:var(--km-card-2);display:grid;gap:8px}.semFonte h4{margin:0}
 .listaSemFonte{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .itemSemFonte{display:grid;gap:6px;padding:12px;border-radius:10px;border:1px solid var(--km-border);background:var(--km-card);overflow-wrap:anywhere}.itemSemFonte q{color:var(--km-text);font-weight:600}.itemSemFonte button{justify-self:start;min-height:44px}
+/* Wall-e A1: entrada de áudio que o Wall-e leu pela transcrição (o texto pode ter erros de reconhecimento). */
+.transcrito{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--km-teal);color:var(--km-text);font-size:12px;font-weight:600}
 .seloSemFonte{justify-self:start;padding:4px 10px;border-radius:999px;border:1px solid var(--km-teal);color:var(--km-teal);font-size:.85rem;font-weight:600}
 .limiteEsgotado{margin:0;padding:10px 12px;border-radius:10px;border:1px solid var(--km-orange);color:var(--km-text)}
 .testeWallE{margin-top:16px}.testeWallE form{display:grid;gap:10px}.testeWallE button{justify-self:start;min-height:44px}

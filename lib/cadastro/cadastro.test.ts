@@ -52,9 +52,9 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 });
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-11-17-privacidade');
-    assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-02-privacidade');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-02-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
         assert.match(texto, /contato@demerzellabs\.com\.br/, `${d.documento}: canal oficial`);
@@ -109,7 +109,7 @@ test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guard
     // D-OF-1 (13/11, rodada R-5 sobre staging 15/11): a IA do atendimento pode ser ligada pela empresa cujo plano a inclui; substitui a P8.
     assert.doesNotMatch(privacidade, /não está habilitada para nenhuma empresa/, 'D-OF-1: a P8 (IA no WhatsApp desligada) saiu');
     assert.match(privacidade, /a inteligência artificial só funciona para a empresa cliente cujo plano inclui esse recurso e que liga o assistente no painel/, 'D-OF-1: plano + assistente ligado');
-    assert.match(privacidade, /Mensagens com termos de saúde não são enviadas ao modelo: são tratadas pelas regras automáticas ou passam para a equipe da empresa, e o cliente pode pedir atendimento humano a qualquer momento/, 'D-OF-1: saúde fora do modelo');
+    assert.match(privacidade, /Mensagens com termos de saúde não são enviadas ao modelo de conversa: são tratadas pelas regras automáticas ou passam para a equipe da empresa, e o cliente pode pedir atendimento humano a qualquer momento/, 'D-OF-1: saúde fora do modelo');
     assert.doesNotMatch(privacidade, /saúde não são enviadas ao modelo e vão para a equipe/, 'r3 P2-1: saúde não promete passagem à equipe');
     assert.match(privacidade, /O número de respostas automáticas por conversa é limitado; atingido esse limite, ou se o provedor de IA estiver indisponível, a conversa passa para a equipe da empresa/, 'D-OF-1: limite e indisponibilidade');
     for (const doc of [privacidade, dpa]) assert.match(doc, /assistente do atendimento pelo WhatsApp/, 'D-OF-1: OpenAI no atendimento na relação de prestadores');
@@ -342,7 +342,8 @@ test('manifesto versão → hash (R-5): conteúdo novo exige versão nova, DPA n
     assert.deepEqual(conferirManifesto(DOCUMENTOS, manifesto, ler), []);
     for (const [documento, versao] of [['TERMOS_USO', '2026-10-20-minuta'], ['PRIVACIDADE', '2026-10-21-minuta5a']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em production guardada: ${documento}@${versao}`);
-    for (const [documento, versao] of [['TERMOS_USO', '2026-11-15-termos'], ['PRIVACIDADE', '2026-11-15-privacidade'], ['DPA', '2026-11-15-dpa'], ['TERMOS_USO', '2026-11-17-termos'], ['TERMOS_USO', '2026-11-25-termos']])
+    for (const [documento, versao] of [['TERMOS_USO', '2026-11-15-termos'], ['PRIVACIDADE', '2026-11-15-privacidade'], ['DPA', '2026-11-15-dpa'], ['TERMOS_USO', '2026-11-17-termos'],
+        ['PRIVACIDADE', '2026-11-17-privacidade'], ['DPA', '2026-11-17-dpa'], ['TERMOS_USO', '2026-11-25-termos'], ['TERMOS_USO', '2026-12-01-termos']])
         assert.ok(manifesto.some((e) => e.documento === documento && e.versao === versao), `versão publicada em staging guardada: ${documento}@${versao}`);
     // Controle negativo 1: obrigação do DPA alterada mantendo a versão (a mutação da revisão do Astra de 03/11).
     const trocar = (d: TextoLegal, de: string, para: string) => ({ ...d, secoes: d.secoes.map((s) => ({ ...s, paragrafos: s.paragrafos.map((p) => p.replace(de, para)) })) });
@@ -378,10 +379,10 @@ test('R-5 r5.2: a Gupshup deixou de ser usada (decisão de Felipe, só Meta) e n
     assert.match(meta?.[2] ?? '', /códigos de verificação/, 'os códigos de verificação passam a sair só pela Meta');
 });
 
-test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contratante (número próprio), contagem por empresa, teto de no máximo 1.000 com aviso em 80%, número da Demerzel Labs fora, DPA inalterado', () => {
+test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contratante (número próprio), contagem por empresa, teto de no máximo 1.000 com aviso em 80%, número da Demerzel Labs fora (mantido nos Termos 2026-12-01 e 2026-12-02)', () => {
     const t = textoCanonico(DOCUMENTOS.TERMOS_USO);
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
-    assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-02-dpa');
     assert.ok(!t.includes('estão incluídas no plano'), 'não promete mais tarifas da Meta incluídas no plano');
     for (const trecho of [
         'sem cobrança adicional da Demerzel Labs',
@@ -403,19 +404,102 @@ test('Termos 25/11 (r2): tarifas da Meta na conta do WhatsApp Business do Contra
     ]) assert.ok(t.includes(trecho), trecho);
 });
 
-test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante sem interrupção; interrupção definida; recontratação paga o preço do plano; DPA inalterado', () => {
-    const t = textoCanonico(DOCUMENTOS.TERMOS_USO);
-    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-01-termos');
-    assert.equal(DOCUMENTOS.DPA.versao, '2026-11-17-dpa');
-    assert.ok(!t.includes('a assinatura segue pelo preço vigente do plano'), 'não diz mais que volta ao preço cheio');
+test('textos 2026-12-02: transcrição das mensagens de voz do atendimento (D-TA-1 áudio inteiro, D-TA-2 aviso na conversa, D-TA-3 saúde dita)', () => {
+    const privacidade = textoCanonico(DOCUMENTOS.PRIVACIDADE), termos = textoCanonico(DOCUMENTOS.TERMOS_USO), dpa = textoCanonico(DOCUMENTOS.DPA);
     for (const trecho of [
-        'A condição Fundador dá 40% de desconto pelo prazo informado na oferta, de 12 meses.',
-        'a assinatura segue com 20% de desconto sobre o preço vigente do plano enquanto continuar ativa, sem interrupção',
-        'com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado',
-        'Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento',
-        'o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima',
-        'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano;',
-        'no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador',
-        'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
-    ]) assert.ok(t.includes(trecho), trecho);
+        'Quando a empresa cliente usa o assistente com inteligência artificial, mensagens de voz curtas enviadas pelo cliente podem ser convertidas em texto, como descrito na seção seguinte.',
+        'a mensagem de voz gravada pelo cliente no próprio WhatsApp (formato Ogg/Opus), com até 60 segundos e até 1 MiB (cerca de 1 megabyte), pode ser encaminhada ao provedor de transcrição indicado na relação de prestadores',
+        'O arquivo de áudio é usado só para essa conversão e não é guardado pelo iA.Fest',
+        'O áudio é enviado inteiro: os filtros de dados pessoais e a regra de termos de saúde descritos acima se aplicam ao texto depois de transcrito, e não ao áudio.',
+        'inclusive dados pessoais ou de saúde e vozes de outras pessoas, chegam ao provedor de transcrição',
+        'Em regra, a resposta automática a uma mensagem de voz traz um aviso de que o áudio foi transcrito automaticamente, enquanto esse aviso ainda não tiver sido enviado naquela conversa; por isso o aviso pode aparecer mais de uma vez.',
+        'O aviso pode não acompanhar a resposta quando não couber na mensagem ou quando a transcrição for desligada antes do envio; nesses casos, o aviso pode aparecer em uma resposta automática posterior a outra mensagem de voz.',
+        'Mensagens de voz mais longas ou maiores, em outro formato, ou de empresa sem o assistente ligado não são enviadas ao provedor e passam para a equipe da empresa.',
+        'OpenAI para a geração de convites com IA, para o assistente do atendimento pelo WhatsApp e para a transcrição de mensagens de voz desse atendimento; e ViaCEP',
+        'podem ser enviados textos, mensagens de voz, documentos, imagens e dados da festa',
+    ]) assert.ok(privacidade.includes(trecho), trecho);
+    assert.doesNotMatch(privacidade, /Mensagens com termos de saúde não são enviadas ao modelo:/, 'D-TA-3: o áudio com saúde vai ao provedor de transcrição');
+    // r2 (Astra r1, P2-3 e P2-4): o texto não promete envio nem aviso que o sistema pode não fazer.
+    assert.doesNotMatch(privacidade, /é encaminhada ao provedor de transcrição|a resposta leva um aviso/);
+    // r3 (Astra r2, P2): duas respostas seguidas sem espaço para o aviso também saem sem ele; o texto não promete a seguinte.
+    assert.doesNotMatch(privacidade, /segue na próxima resposta automática/);
+    // Os dois limites do texto são os do código e são inclusivos (recusa só acima de 60 s e acima de 1 MiB; só Ogg/Opus tem a duração medida).
+    const transcricao = readFileSync('lib/inteligencia/modelos/transcricao.ts', 'utf8');
+    for (const trecho of ['export const SEGUNDOS_MAXIMOS_AUDIO = 60;', 'export const BYTES_MAXIMOS_AUDIO = 1024 * 1024;', 'audio.bytes.byteLength > BYTES_MAXIMOS_AUDIO) return { ok: false, causa: "GRANDE_DEMAIS" }',
+        'if (medida > SEGUNDOS_MAXIMOS_AUDIO) return { ok: false, causa: "LONGO_DEMAIS" }', 'if (medida === null) return { ok: false, causa: "SEM_DURACAO" }'])
+        assert.ok(transcricao.includes(trecho), trecho);
+    const linha = (d: TextoLegal, secao: string) => d.secoes.find((x) => x.id === secao)?.tabela?.linhas.find((l) => l[0] === 'OpenAI') ?? [];
+    const prestador = linha(DOCUMENTOS.PRIVACIDADE, 'prestadores');
+    assert.equal(prestador[2], 'Geração de convites com IA, assistente do atendimento pelo WhatsApp e transcrição de mensagens de voz');
+    assert.ok(prestador[3]?.endsWith('; mensagens de voz de até 60 segundos, sem filtros, para transcrição'));
+    assert.ok(prestador[4]?.endsWith('não prometemos retenção zero. A transcrição só ocorre quando a empresa liga o assistente; o iA.Fest não guarda o áudio'));
+    const transferencia = DOCUMENTOS.PRIVACIDADE.secoes.flatMap((x) => x.tabela?.linhas ?? []).filter((l) => l[0] === 'OpenAI' && l[1] === 'Estados Unidos');
+    assert.equal(transferencia.length, 1);
+    assert.ok(transferencia[0][2].endsWith('; mensagens de voz do atendimento, sem filtros'));
+    assert.equal(transferencia[0][3], 'Geração de convites com IA, assistente do atendimento pelo WhatsApp e transcrição de mensagens de voz');
+    assert.match(transferencia[0][4], /mecanismo do art. 33 da LGPD ainda não demonstrado/, 'mecanismo sem mudança');
+    const sub = DOCUMENTOS.DPA.secoes.flatMap((x) => x.tabela?.linhas ?? []).find((l) => l[0] === 'OpenAI');
+    assert.deepEqual(sub?.slice(2), ['Geração de convites com inteligência artificial, assistente do atendimento pelo WhatsApp e transcrição de mensagens de voz do atendimento',
+        'Dados selecionados da festa e, com confirmação a cada geração, fotografia e imagens da galeria; mensagens da conversa, com filtros; mensagens de voz de até 60 segundos, sem filtros',
+        'Ativo para convites com IA e para o atendimento, inclusive a transcrição de voz, quando o Contratante liga o assistente']);
+    assert.ok(DOCUMENTOS.DPA.secoes.find((x) => x.id === 'instrucoes')?.paragrafos.includes('Ao ligar o assistente do atendimento pelo WhatsApp, o Contratante instrui a Demerzel Labs a encaminhar ao suboperador de transcrição as mensagens de voz recebidas de seus clientes, para conversão em texto. Cabe ao Contratante, como controlador, informar seus clientes sobre esse tratamento e definir a base legal aplicável, inclusive quando a gravação contiver dados sensíveis ou de crianças.'));
+    assert.ok(termos.includes('um teto mensal de processamento. A transcrição de mensagens de voz faz parte desse atendimento e conta no mesmo teto. Quando um limite'));
+    // Nenhuma afirmação nova sobre a OpenAI. r3 (Astra r2, P3): só as afirmações protegidas (treinamento, retenção e
+    // local) vinculadas ao prestador entram na comparação: as linhas da tabela cuja primeira célula é "OpenAI" e, no texto
+    // corrido, as frases que nomeiam a OpenAI ou o provedor/suboperador de transcrição. Cada uma é partida em cláusulas
+    // (células, frases e partes separadas por ponto e vírgula) e as que falam de treinamento, retenção ou local têm de ser
+    // as MESMAS, palavra por palavra, das versões anteriores. Outras cláusulas do documento (por exemplo o título "Cookies e
+    // armazenamento no navegador") ficam fora.
+    const anterior = (arquivo: string) => readFileSync(`lib/cadastro/textos-legais/${arquivo}`, "utf8");
+    const pares = [[privacidade, anterior("PRIVACIDADE-2026-11-17-privacidade.txt")], [termos, anterior("TERMOS_USO-2026-12-01-termos.txt")], [dpa, anterior("DPA-2026-11-17-dpa.txt")]];
+    // Merge de staging (01/12/2026): os Termos 2026-12-02 são os 2026-12-01 do Fundador mais só a frase do áudio, com a
+    // versão e o DPA incorporado novos.
+    const fundador = anterior("TERMOS_USO-2026-12-01-termos.txt");
+    const frase = 'um teto mensal de processamento. A transcrição de mensagens de voz faz parte desse atendimento e conta no mesmo teto. Quando um limite';
+    assert.equal(fundador.split('um teto mensal de processamento. Quando um limite').length, 2);
+    assert.equal(fundador.replace('Versão 2026-12-01-termos', 'Versão 2026-12-02-termos')
+        .replace('um teto mensal de processamento. Quando um limite', () => frase)
+        .replace('2026-11-17-dpa, impressão digital 3b78ffa320658f58ec8277f9385a42908cfeb8618632a00a50a4da9e4e6f5fde', () => `2026-12-02-dpa, impressão digital ${hashDocumento(DOCUMENTOS.DPA)}`), termos);
+    const PRESTADOR = /OpenAI|provedor de transcrição|suboperador de transcrição/;
+    const PROTEGIDA = /trein|retenç|retid|mantid[oa]s? temporariamente|monitoramento de abuso|resid[eê]ncia|Estados Unidos/i;
+    const partes = (s: string) => s.split(/ \| |(?<=[.;:])\s+/).map((c) => c.trim().replace(/[.;:]$/, '')).filter(Boolean);
+    const afirmacoesOpenAi = (t: string) => t.split('\n').flatMap((linha) => linha.startsWith('OpenAI | ')
+        ? partes(linha)
+        : partes(linha).filter((frase) => PRESTADOR.test(frase))).filter((c) => PROTEGIDA.test(c)).sort();
+    for (const [texto, antigo] of pares) assert.deepEqual(afirmacoesOpenAi(texto), afirmacoesOpenAi(antigo));
+    // O filtro seleciona de fato as afirmações (filtro vazio reprova): a do treinamento e a da retenção estão no Aviso, e o
+    // local da OpenAI no Aviso e no DPA.
+    const doAviso = afirmacoesOpenAi(pares[0][1]);
+    assert.ok(doAviso.some((c) => c.startsWith('A OpenAI informa que dados enviados à API não são usados para treinar modelos por padrão')), 'treinamento');
+    assert.ok(doAviso.includes('não prometemos retenção zero'), 'retenção');
+    for (const antigo of [pares[0][1], pares[2][1]]) assert.ok(afirmacoesOpenAi(antigo).includes('OpenAI OpCo, LLC (Estados Unidos)'), 'local');
+    // Controle negativo: a inversão de sentido sobre o treinamento reprova.
+    const invertido = privacidade.replace('dados enviados à API não são usados para treinar', 'dados enviados à API são usados para treinar');
+    assert.notEqual(invertido, privacidade);
+    assert.notDeepEqual(afirmacoesOpenAi(invertido), afirmacoesOpenAi(pares[0][1]));
+    // Controle: editar um título sem relação com a OpenAI não muda a comparação.
+    const titulo = privacidade.replace('Cookies e armazenamento no navegador', 'Cookies e dados guardados no navegador');
+    assert.notEqual(titulo, privacidade);
+    assert.deepEqual(afirmacoesOpenAi(titulo), afirmacoesOpenAi(pares[0][1]));
+});
+
+test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante sem interrupção; interrupção definida; recontratação paga o preço do plano; DPA inalterado (mantido nos Termos 2026-12-02)', () => {
+    // Os Termos 2026-12-01 (Fundador, com o DPA 2026-11-17) ficam guardados; os 2026-12-02 (áudio) mantêm a cláusula.
+    const guardado = readFileSync('lib/cadastro/textos-legais/TERMOS_USO-2026-12-01-termos.txt', 'utf8');
+    const manifesto = (JSON.parse(readFileSync('lib/cadastro/textos-legais/manifesto.json', 'utf8')) as { versoes: EntradaManifesto[] }).versoes;
+    assert.equal(manifesto.find((e) => e.documento === 'TERMOS_USO' && e.versao === '2026-12-01-termos')?.dpa?.versao, '2026-11-17-dpa');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
+    for (const t of [guardado, textoCanonico(DOCUMENTOS.TERMOS_USO)]) {
+        assert.ok(!t.includes('a assinatura segue pelo preço vigente do plano'), 'não diz mais que volta ao preço cheio');
+        for (const trecho of [
+            'A condição Fundador dá 40% de desconto pelo prazo informado na oferta, de 12 meses.',
+            'a assinatura segue com 20% de desconto sobre o preço vigente do plano enquanto continuar ativa, sem interrupção',
+            'com aviso de pelo menos 30 dias enviado ao e-mail do responsável cadastrado',
+            'Interrupção é o encerramento da assinatura, por cancelamento ou por falta de pagamento',
+            'o atraso pago antes do encerramento não é interrupção, nem a formalização de CPF para CNPJ descrita acima',
+            'Quem contratar de novo depois de uma interrupção mantém os 40% até o fim dos 12 meses originais e, depois, paga o preço vigente do plano;',
+            'no ciclo anual, essa nova contratação sai pelo preço vigente do plano, sem o desconto Fundador',
+            'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
+        ]) assert.ok(t.includes(trecho), trecho);
+    }
 });

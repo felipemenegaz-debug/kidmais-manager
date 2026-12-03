@@ -18,6 +18,9 @@ test("classes válidas e colunas-chave do cliente, do contrato e das campanhas n
   for (const c of ["nome", "email", "telefone", "mensagem"]) assert.equal(MAPA.marketing_contatos[c], "CAMPANHA");
   assert.equal(MAPA.whatsapp_atendimento_conversas.contato, "CAMPANHA");
   assert.equal(MAPA.whatsapp_atendimento_mensagens.texto, "CAMPANHA");
+  // Textos r2 (Astra r1, P2-5): a referência da mídia de voz recebida é dado da conversa, como as demais referências de mídia.
+  for (const c of ["entrada_midia_id", "midia_url", "midia_nome"]) assert.equal(MAPA.whatsapp_atendimento_mensagens[c], "CAMPANHA", c);
+  for (const c of ["entrada_midia_tipo", "texto_origem"]) assert.equal(MAPA.whatsapp_atendimento_mensagens[c], "SEM_DADO_PESSOAL", c);
   assert.equal(MAPA.satisfacao_respostas.comentario, "CAMPANHA");
   assert.equal(MAPA.usuarios_administrativos.email, "EMPRESA");
 });

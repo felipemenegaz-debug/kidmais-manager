@@ -14,6 +14,11 @@ export type EstadoIa = {
     capacidadeForaDaContratacaoAtiva: boolean;
     /** D-OF-1: calculado por lib/inteligencia/publicacao.ts (provedor do atendimento e tetos mensais do AI_BUDGET_JSON). */
     whatsappIa: { provedorOpenAi: boolean; tetoEmpresa: boolean; tetoCapacidade: boolean };
+    /**
+     * Textos 2026-12-02: calculado por lib/inteligencia/publicacao.ts (provedor de AI_TRANSCRIPTION_PROVIDER e origem
+     * efetiva de AI_OPENAI_BASE_URL, lida pela mesma função do transcritor).
+     */
+    transcricao: { provedorOpenAi: boolean; origemOficial: boolean };
 };
 
 const ligado = (v: string | undefined) => v === 'true';
@@ -27,6 +32,13 @@ export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia
             ok: env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO !== 'modelo'
                 || (FORMATO_AUTORIZACAO_IA.test(env.WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO ?? '')
                     && ia.whatsappIa.provedorOpenAi && ia.whatsappIa.tetoEmpresa && ia.whatsappIa.tetoCapacidade) },
+        // Textos 2026-12-02: as mensagens de voz vão ao provedor de transcrição, e os textos só nomeiam a OpenAI.
+        // r2 (Astra r1, P1): o áudio inteiro vai para a origem de AI_OPENAI_BASE_URL; só a origem oficial da API aprova.
+        // A chave é global do ambiente e este item não confere aceites: antes de ligá-la em production, conferir o aceite
+        // vigente das versões 2026-12-02 de toda empresa ATIVA alcançada conforme a seção 10, qualquer que seja o plano ou o estado do
+        // assistente (docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md, seção 10).
+        { id: 'whatsapp-audio-transcricao', afirmacao: 'Com a transcrição das mensagens de voz ligada (WHATSAPP_ATENDIMENTO_AUDIO): provedor de transcrição OpenAI, na origem oficial https://api.openai.com',
+            ok: !ligado(env.WHATSAPP_ATENDIMENTO_AUDIO) || (ia.transcricao.provedorOpenAi && ia.transcricao.origemOficial) },
         { id: 'assistente-importacao', afirmacao: 'Assistente administrativo e importação de documentos por IA fora da contratação',
             ok: !ia.capacidadeForaDaContratacaoAtiva },
         { id: 'whatsapp-canal-meta', afirmacao: 'O atendimento pelo WhatsApp envia só pela Meta (sem a variável o código envia pela Gupshup, que saiu dos textos)',
