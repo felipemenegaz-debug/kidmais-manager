@@ -520,19 +520,24 @@ test('401, 500, timeout, corpo grande e formato errado afetam apenas o bloco da 
 
 test('a mesma sondagem reexibe a aba após 204 e respeita o prazo das falhas transitórias', async (t) => {
   const agora = Date.UTC(2026, 11, 4);
-  const fusoAnterior = process.env.TZ;
-  process.env.TZ = 'America/Sao_Paulo';
-  t.after(() => {
-    if (fusoAnterior === undefined) delete process.env.TZ;
-    else process.env.TZ = fusoAnterior;
-  });
-  assert.equal(new Date(agora).getTimezoneOffset(), 180);
   const casos = [
-    { status: 429, retryAfter: '3', espera: 3000 },
-    { status: 408, retryAfter: new Date(agora + 7000).toUTCString(), espera: 7000 },
-    { status: 429, retryAfter: 'Fri Dec  4 00:00:07 2026', espera: 7000 },
-    { status: 429, retryAfter: '3600', espera: 60_000 },
+    { status: 429, retryAfter: '0', espera: 5_000 },
+    { status: 429, retryAfter: '3', espera: 5_000 },
+    { status: 429, retryAfter: new Date(agora - 1000).toUTCString(), espera: 15_000 },
+    { status: 429, retryAfter: new Date(agora + 2000).toUTCString(), espera: 15_000 },
+    { status: 429, retryAfter: '10', espera: 10_000 },
+    { status: 408, retryAfter: new Date(agora + 7000).toUTCString(), espera: 15_000 },
+    { status: 429, retryAfter: 'Friday, 04-Dec-26 00:00:07 GMT', espera: 15_000 },
+    { status: 429, retryAfter: 'Fri Dec  4 00:00:07 2026', espera: 15_000 },
+    { status: 429, retryAfter: '60', espera: 60_000 },
+    { status: 429, retryAfter: '3600', espera: null },
+    { status: 429, retryAfter: new Date(agora + 7_200_000).toUTCString(), espera: 15_000 },
+    { status: 429, retryAfter: 'inválido', espera: 15_000 },
+    { status: 429, retryAfter: 'Fri, 2099', espera: 15_000 },
+    { status: 429, retryAfter: 'Fri, 31 Feb 2028 00:00:00 GMT', espera: 15_000 },
+    { status: 429, retryAfter: 'Tuesday, 01-Jan-75 00:00:00 GMT', espera: 15_000 },
     { status: 429, retryAfter: '-3', espera: 15_000 },
+    { status: 429, retryAfter: '', espera: 15_000 },
     { status: 503, retryAfter: null, espera: 15_000 },
     { status: null, retryAfter: null, espera: 15_000 },
   ];
@@ -552,6 +557,13 @@ test('a mesma sondagem reexibe a aba após 204 e respeita o prazo das falhas tra
       await Promise.resolve();
       assert.equal(marketingVisitas, false);
       assert.equal(abaVisivel(), false);
+      if (espera === null) {
+        t.mock.timers.tick(7_200_001);
+        await Promise.resolve();
+        assert.equal(chamadas, 1);
+        assert.equal(abaVisivel(), false);
+        return;
+      }
       t.mock.timers.tick(espera - 1);
       assert.equal(chamadas, 1);
       t.mock.timers.tick(1);
@@ -562,6 +574,21 @@ test('a mesma sondagem reexibe a aba após 204 e respeita o prazo das falhas tra
       assert.equal(chamadas, 2);
     });
   }
+});
+
+test('429 persistente com Retry-After zero faz três sondagens em 12 segundos', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sondar = t.mock.fn(async () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } }));
+  const atualizar = t.mock.fn<(disponivel: boolean) => void>();
+  t.after(iniciarSondagemVisitas(sondar, atualizar));
+
+  await Promise.resolve();
+  for (let segundos = 0; segundos < 12; segundos++) {
+    t.mock.timers.tick(1000);
+    await Promise.resolve();
+  }
+  assert.equal(sondar.mock.callCount(), 3);
+  assert.deepEqual(atualizar.mock.calls.map(({ arguments: args }) => args), [[false], [false], [false]]);
 });
 
 test('401, 403 e 404 ocultam a aba e encerram a sondagem mesmo com Retry-After', async (t) => {
