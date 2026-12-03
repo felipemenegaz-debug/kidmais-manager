@@ -149,13 +149,19 @@ export const SQL_VARRER_SINAL = sqlVarredura(
    )`);
 
 // Valor: comercial.valorFinalContrato da primeira versão assinada; reserva no valor aprovado/negociado do pedido.
-// O fechamento comprova a titularidade da assinatura antes de ela entrar na página do cursor.
+// Plano esperado nas duas faixas: índice de fechamentos por (empresa_id, id), lookup lateral pelo índice de
+// contratos assinados por fechamento_id e ordenação top-N por (assinado_em, id). O OFFSET mantém o lookup
+// correlacionado. Como a data da assinatura fica no contrato, a ordenação ainda pode ler os fechamentos da empresa.
 export const SQL_VARRER_CONTRATO = sqlVarredura(
   'Purchase', 'ct.assinado_em', 'ct.id', '00000000-0000-0000-0000-000000000000', '::uuid', `
-    ct.fechamento_id, f.valor_aprovado, f.valor_negociado
-      FROM contratos ct
-      JOIN fechamentos f ON f.id = ct.fechamento_id AND f.empresa_id = $1
-     WHERE ct.status = 'ASSINADO'`, `
+    f.id AS fechamento_id, f.valor_aprovado, f.valor_negociado
+      FROM fechamentos f
+      CROSS JOIN LATERAL (
+        SELECT assinado_em, id FROM contratos
+         WHERE fechamento_id = f.id AND status = 'ASSINADO'
+        OFFSET 0
+      ) ct
+     WHERE f.empresa_id = $1`, `
   INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, contrato_id, valor_centavos, ocorrido_em, ativacao)
   SELECT p.empresa_id, 'purchase-' || c.chave::text, 'Purchase', c.fechamento_id, c.chave,
          NULLIF(round(coalesce(
@@ -400,7 +406,7 @@ export type PainelMeta = {
   erroCredencial: string | null;
   ultimoEnviado: { evento: string; enviadoEm: string; simulado: boolean } | null;
   pendentes: number;
-  comErro: Array<{ evento: string; erro: string; tentativas: number; quando: string }>;
+  comErro: Array<{ evento: string; estado: 'PENDENTE' | 'ERRO'; erro: string; tentativas: number; quando: string }>;
   contagem: Record<string, number>;
 };
 
@@ -411,8 +417,8 @@ export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<Pai
   const ultimo = (await tx.query<{ evento: string; enviado_em: Date; simulado: boolean }>(
     `SELECT evento, enviado_em, simulado FROM meta_capi_eventos WHERE empresa_id=$1 AND estado='ENVIADO'
       ORDER BY enviado_em DESC LIMIT 1`, [empresaId])).rows[0];
-  const erros = (await tx.query<{ evento: string; ultimo_erro: string; tentativas: number; quando: Date }>(
-    `SELECT evento, coalesce(ultimo_erro,'DESCONHECIDO') AS ultimo_erro, tentativas, coalesce(ultimo_erro_em, criado_em) AS quando
+  const erros = (await tx.query<{ evento: string; estado: 'PENDENTE' | 'ERRO'; ultimo_erro: string; tentativas: number; quando: Date }>(
+    `SELECT evento, estado, coalesce(ultimo_erro,'DESCONHECIDO') AS ultimo_erro, tentativas, coalesce(ultimo_erro_em, criado_em) AS quando
        FROM meta_capi_eventos WHERE empresa_id=$1 AND (estado='ERRO' OR (estado='PENDENTE' AND ultimo_erro IS NOT NULL))
       ORDER BY coalesce(ultimo_erro_em, criado_em) DESC LIMIT 20`, [empresaId])).rows;
   const contagem = (await tx.query<{ estado: string; n: string }>(
@@ -425,7 +431,7 @@ export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<Pai
     erroCredencial: config?.erro_credencial ?? null,
     ultimoEnviado: ultimo ? { evento: ultimo.evento, enviadoEm: ultimo.enviado_em.toISOString(), simulado: ultimo.simulado } : null,
     pendentes: Number(pendentes?.n ?? 0),
-    comErro: erros.map((e) => ({ evento: e.evento, erro: e.ultimo_erro, tentativas: e.tentativas, quando: e.quando.toISOString() })),
+    comErro: erros.map((e) => ({ evento: e.evento, estado: e.estado, erro: e.ultimo_erro, tentativas: e.tentativas, quando: e.quando.toISOString() })),
     contagem: mapa,
   };
 }

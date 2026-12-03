@@ -27,15 +27,31 @@ test('a 147 cria índices na ordem das consultas limitadas e verifica e desfaz o
   for (const [nome, tabela, colunas, filtro] of [
     ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'empresa_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
     ['kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', 'empresa_id, fechamento_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
-    ['kidmais147_contratos_varredura', 'contratos', 'assinado_em, id', "status = 'ASSINADO'"],
+    ['kidmais147_contratos_fechamento_assinado', 'contratos', 'fechamento_id, assinado_em, id', "status = 'ASSINADO'"],
     ['kidmais147_versoes_assinadas', 'contrato_versoes', 'contrato_id, numero_versao', "status = 'ASSINADA'"],
     ['kidmais147_eventos_fila', 'meta_capi_eventos', 'empresa_id, proxima_tentativa_em, id', "estado = 'PENDENTE'"],
     ['kidmais147_configuracoes_varredura', 'meta_capi_configuracoes', 'varrido_em, empresa_id', 'ligado'],
   ]) {
-    assert.ok(sql.replace(/\s+/g, ' ').includes(`CREATE INDEX ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
+    const criarIndice = tabela === 'contratos' ? 'CREATE INDEX IF NOT EXISTS' : 'CREATE INDEX';
+    assert.ok(sql.replace(/\s+/g, ' ').includes(`${criarIndice} ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
     assert.ok(postcheck.includes(`to_regclass('public.${nome}')`), nome);
     if (!tabela.startsWith('meta_capi_')) assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
   }
+  assert.match(sql, /ALTER TABLE fechamentos ADD CONSTRAINT kidmais147_fechamentos_empresa_id_uk UNIQUE \(empresa_id, id\)/);
+});
+
+test('postcheck confere políticas e constraints na relação pública correta', () => {
+  const sql = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
+  const politicas = sql.match(/FROM pg_policy[\s\S]+?AS politicas/)?.[0] ?? '';
+  assert.match(politicas, /WHERE \(polname, polrelid\) IN/);
+  for (const tabela of ['configuracoes', 'eventos', 'cursores']) {
+    assert.ok(politicas.includes(`('kidmais147_${tabela}_empresa', to_regclass('public.meta_capi_${tabela}'))`), tabela);
+  }
+  assert.match(sql, /WHERE conname = 'kidmais147_token_completo'\s+AND conrelid = to_regclass\('public\.meta_capi_configuracoes'\)/);
+  assert.match(sql, /conrelid = to_regclass\('public\.meta_capi_eventos'\)[^;]*?AS fks_compostas/);
+  assert.match(sql, /conrelid = to_regclass\('public\.meta_capi_configuracoes'\) AND conname IN \('kidmais147_ligado_exige'/);
+  assert.match(sql, /conrelid = to_regclass\('public\.meta_capi_eventos'\) AND conname IN \('kidmais147_posse_par'/);
+  assert.match(sql, /conrelid = to_regclass\('public\.meta_capi_cursores'\) AND conname IN \('kidmais147_cursores_chaves'/);
 });
 
 test('regexes SQL da 147 respeitam o limite de repetição do PostgreSQL', () => {

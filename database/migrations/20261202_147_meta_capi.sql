@@ -150,7 +150,8 @@ CREATE INDEX kidmais147_sinais_varredura ON pre_reserva_recebimentos (empresa_id
   WHERE garantia_ate IS NOT NULL;
 CREATE INDEX kidmais147_sinais_anteriores ON pre_reserva_recebimentos (empresa_id, fechamento_id, confirmado_em, end_to_end_id)
   WHERE garantia_ate IS NOT NULL;
-CREATE INDEX kidmais147_contratos_varredura ON contratos (assinado_em, id) WHERE status = 'ASSINADO';
+CREATE INDEX IF NOT EXISTS kidmais147_contratos_fechamento_assinado ON contratos (fechamento_id, assinado_em, id)
+  WHERE status = 'ASSINADO';
 CREATE INDEX kidmais147_versoes_assinadas ON contrato_versoes (contrato_id, numero_versao) WHERE status = 'ASSINADA';
 
 -- Isolamento por empresa também no banco (RLS forçada, vale para o dono). Cada transação da aplicação declara a empresa com

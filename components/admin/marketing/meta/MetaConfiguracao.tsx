@@ -15,7 +15,7 @@ const ERROS: Record<string, string> = {
   DESLIGADO: 'A integração estava desligada.', SEM_IDENTIFICADOR: 'O pedido não tinha um identificador de cliente válido.',
   ATIVACAO_ENCERRADA: 'O evento pertencia a uma ativação anterior.',
   TOKEN_INTEGRIDADE: 'O token guardado não abriu. Cole o token de novo.', CHAVE_INDISPONIVEL: 'A guarda segura do token não está configurada.',
-  PIXEL_INVALIDO: 'O ID do conjunto de dados está errado.', REDE: 'Sem conexão com a Meta. Vamos tentar de novo.', TEMPO: 'A Meta demorou demais. Vamos tentar de novo.',
+  PIXEL_INVALIDO: 'O ID do conjunto de dados está errado.', REDE: 'Sem conexão com a Meta.', TEMPO: 'A Meta demorou demais.',
 };
 
 function textoDoErro(codigo: string) {
@@ -150,7 +150,9 @@ export function MetaConfiguracao() {
         {painel.comErro.length === 0
           ? <p className={styles.muted}>Nenhum evento com erro.</p>
           : <ul>{painel.comErro.map((e, i) => <li key={i}>
-              <strong>{NOMES[e.evento] ?? e.evento}</strong> · {quando(e.quando)} · {textoDoErro(e.erro)}{e.tentativas > 1 ? ` (${e.tentativas} tentativas)` : ''}
+              <strong>{NOMES[e.evento] ?? e.evento}</strong> · {quando(e.quando)} · {textoDoErro(e.erro)}{' '}
+              {e.estado === 'PENDENTE' ? 'Vamos tentar de novo.' : 'As tentativas se esgotaram. Não haverá nova tentativa.'}
+              {e.tentativas > 1 ? ` (${e.tentativas} tentativas)` : ''}
             </li>)}</ul>}
       </section>}
     </div>

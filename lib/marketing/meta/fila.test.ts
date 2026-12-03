@@ -3,6 +3,7 @@
 // Banco FALSO (DbExecutor em memória por padrão de SQL); a Graph API é um fetch injetado. Nada toca Postgres nem a Meta.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
@@ -71,7 +72,7 @@ test('varredura lê páginas por chave antes da deduplicação e salva o último
   for (const [sql, select, ordenacao] of [
     [SQL_VARRER_SINAL, /FROM pre_reserva_recebimentos r\s+WHERE r\.empresa_id = \$1 AND r\.garantia_ate IS NOT NULL/,
       /ORDER BY r\.confirmado_em, r\.end_to_end_id/],
-    [SQL_VARRER_CONTRATO, /FROM contratos ct\s+JOIN fechamentos f ON f\.id = ct\.fechamento_id AND f\.empresa_id = \$1\s+WHERE ct\.status = 'ASSINADO'/,
+    [SQL_VARRER_CONTRATO, /FROM fechamentos f\s+CROSS JOIN LATERAL \(\s*SELECT assinado_em, id FROM contratos\s+WHERE fechamento_id = f\.id AND status = 'ASSINADO'\s+OFFSET 0\s*\) ct\s+WHERE f\.empresa_id = \$1/,
       /ORDER BY ct\.assinado_em, ct\.id/],
   ] as const) {
     const [leitura, restante] = sql.split('LIMIT faixa.limite');
@@ -173,7 +174,7 @@ test('Purchase: o cursor visível à empresa A só avança por contratos da pró
     if (sql.includes('ORDER BY varrido_em, empresa_id')) return { rows: [EMP, empresaB].map((empresa_id) => ({ empresa_id })) };
     if (sql === SQL_VARRER_CONTRATO) {
       const [empresa, limite] = valores as [string, number];
-      assert.match(sql.split('LIMIT faixa.limite')[0], /JOIN fechamentos f ON f\.id = ct\.fechamento_id AND f\.empresa_id = \$1/);
+      assert.match(sql.split('LIMIT faixa.limite')[0], /\) ct\s+WHERE f\.empresa_id = \$1/);
       assert.match(sql, /SELECT p\.empresa_id, 'Purchase', p\.ativacao, coalesce\(nova\.data, p\.ultima_data\),\s+coalesce\(nova\.chave::text, p\.ultimo_id\)/);
       const cursor = cursores.get(empresa);
       const ultimo = assinados.filter((c) => c.empresa === empresa && (!cursor || c.data > cursor.ultima_data))
@@ -576,7 +577,14 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
   const b = bancoFalso((sql) => {
     if (sql.includes("SELECT erro_credencial")) return { rows: [{ erro_credencial: "HTTP_400:META_10" }] };
     if (sql.includes("estado='ENVIADO'")) return { rows: [{ evento: 'Purchase', enviado_em: new Date('2026-12-02T12:00:00Z'), simulado: true }] };
-    if (sql.includes("estado='ERRO'")) return { rows: [{ evento: 'Lead', ultimo_erro: 'HTTP_400:META_190', tentativas: 1, quando: new Date('2026-12-02T09:01:00-03:00') }] };
+    if (sql.includes("estado='ERRO'")) {
+      assert.match(sql, /SELECT evento, estado,/);
+      const quando = new Date('2026-12-02T09:01:00-03:00');
+      return { rows: [
+        { evento: 'Lead', estado: 'PENDENTE', ultimo_erro: 'REDE', tentativas: MAX_TENTATIVAS - 1, quando },
+        { evento: 'Lead', estado: 'ERRO', ultimo_erro: 'TEMPO', tentativas: MAX_TENTATIVAS, quando },
+      ] };
+    }
     if (sql.includes('GROUP BY estado')) return { rows: [{ estado: 'PENDENTE', n: '3' }, { estado: 'ENVIADO', n: '5' }] };
     if (sql.includes("estado='PENDENTE'")) return { rows: [{ n: '4' }] };
     return undefined;
@@ -587,7 +595,17 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
   assert.equal(p.erroCredencial, "HTTP_400:META_10");
   assert.equal(p.pendentes, 4);
   assert.equal(p.contagem.PENDENTE, 3);
-  assert.deepEqual(p.comErro, [{ evento: 'Lead', erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02T12:01:00.000Z' }]);
+  assert.deepEqual(p.comErro, [
+    { evento: 'Lead', estado: 'PENDENTE', erro: 'REDE', tentativas: MAX_TENTATIVAS - 1, quando: '2026-12-02T12:01:00.000Z' },
+    { evento: 'Lead', estado: 'ERRO', erro: 'TEMPO', tentativas: MAX_TENTATIVAS, quando: '2026-12-02T12:01:00.000Z' },
+  ]);
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
   assert.ok(b.chamadas.slice(1).every((c) => c.valores[0] === EMP && /empresa_id=\$1/.test(c.sql)));
+});
+
+test('painel só promete nova tentativa quando o evento está PENDENTE', () => {
+  const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
+  assert.match(componente, /painel\.comErro\.map\(\(e, i\) =>[\s\S]*?textoDoErro\(e\.erro\)[\s\S]*?e\.estado === 'PENDENTE' \? 'Vamos tentar de novo\.' : 'As tentativas se esgotaram\. Não haverá nova tentativa\.'/);
+  assert.match(componente, /REDE: 'Sem conexão com a Meta\.', TEMPO: 'A Meta demorou demais\.'/);
+  assert.equal(componente.match(/Vamos tentar de novo\./g)?.length, 1);
 });

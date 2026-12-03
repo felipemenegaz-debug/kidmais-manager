@@ -5,7 +5,7 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = public, pg_catalog;
 DROP INDEX IF EXISTS kidmais147_sinais_varredura, kidmais147_sinais_anteriores,
-                     kidmais147_contratos_varredura, kidmais147_versoes_assinadas;
+                     kidmais147_contratos_fechamento_assinado, kidmais147_versoes_assinadas;
 DROP TABLE IF EXISTS meta_capi_eventos;
 DROP TABLE IF EXISTS meta_capi_cursores;
 DROP TABLE IF EXISTS meta_capi_configuracoes;
