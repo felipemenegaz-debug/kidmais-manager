@@ -71,34 +71,51 @@ export async function exigirAlvoDaEmpresa(
   }
 }
 
+/** Limite operacional da busca pela origem na cadeia de correções; a busca que para nele sem chegar à origem OCULTA. */
+export const LIMITE_CADEIA_ATRIBUICAO = 100;
+
+/** O ambiente do deploy como literal SQL: só os valores de `ambienteDoDeploy` (staging, production ou nenhum). */
+function literalAmbiente(ambiente: string | null) {
+  if (ambiente === null) return "NULL::text";
+  if (ambiente !== "staging" && ambiente !== "production") throw new Error("Ambiente do deploy inválido.");
+  return `'${ambiente}'::text`;
+}
+
 /**
- * Regra ÚNICA de visibilidade de uma atribuição pela ORIGEM (rodada 5): decide, pelo id da atribuição, se ela está ligada a
- * cartão do Wall-e anonimizado a pedido do titular (132). Percorre a CADEIA de correções (`substitui_id`, recursiva) e,
- * em cada elo, reconhece o cartão:
+ * Regra ÚNICA de visibilidade de uma atribuição pela ORIGEM: decide, pelo id da atribuição, se ela está ligada a cartão do
+ * Wall-e NÃO VISÍVEL nesta leitura — anonimizado a pedido do titular (132) OU de OUTRO ambiente (staging x production na
+ * mesma base; rodada 6). Percorre a CADEIA de correções (`substitui_id`, recursiva, com detecção de ciclo pelo id) e, em
+ * cada elo, reconhece o cartão:
  *   - pelo contato que registrou a atribuição (`contato_id`) — inclusive a atribuição CLIENTE registrada por um cartão
- *     anonimizado e herdada pela primeira negociação, ou vista pelo detalhe de OUTRO cartão do mesmo cliente;
+ *     não visível e herdada pela primeira negociação, ou vista pelo detalhe de OUTRO cartão do mesmo cliente;
  *   - pelo alvo CONTATO;
  *   - pelo alvo FECHAMENTO, via o cartão vinculado à negociação (`marketing_contatos.fechamento_id`), mesmo com
  *     `contato_id` nulo (correção manual).
- * Ligada a anonimizado ⇒ fora da revisão de privacidade, sem campanha (id e nome) e sem textos livres (motivo, detalhe,
- * UTM); ficam origem, canal, método e datas, e a oportunidade continua contando. Leitores: histórico/trilha
+ * Falha fechada: a busca que termina sem provar a origem (ciclo, elo ausente ou mais de LIMITE_CADEIA_ATRIBUICAO elos)
+ * também oculta.
+ * Oculta ⇒ fora da revisão de privacidade, sem campanha (id e nome) e sem textos livres (motivo, detalhe, UTM); ficam
+ * origem, canal, método e datas, e a oportunidade continua contando. Leitores: histórico/trilha
  * (`lerAtribuicoesVisiveis`), conversão por campanha (atribuição efetiva e correções), painel legado (metricas.ts),
  * lista e detalhe de contatos (contatos.ts) e fila comercial/MCP do follow-up (fila-comercial.ts).
- * `id`: expressão SQL do id da atribuição (pode ser nula: ⇒ false). Só usar com a tabela 132 instalada.
+ * `id`: expressão SQL do id da atribuição (pode ser nula: ⇒ false). `ambiente`: o do deploy. Só usar com a tabela 132.
  */
-export function sqlAtribuicaoOculta(id: string) {
+export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambienteDoDeploy()) {
   return `EXISTS (WITH RECURSIVE cadeia_an AS (
-      SELECT c0.id, c0.empresa_id, c0.contato_id, c0.alvo_tipo, c0.alvo_id, c0.substitui_id, 1 AS passo
+      SELECT c0.id, c0.empresa_id, c0.contato_id, c0.alvo_tipo, c0.alvo_id, c0.substitui_id, 1 AS passo, ARRAY[c0.id] AS caminho
         FROM marketing_atribuicoes c0 WHERE c0.id = ${id}
       UNION ALL
-      SELECT cs.id, cs.empresa_id, cs.contato_id, cs.alvo_tipo, cs.alvo_id, cs.substitui_id, ca.passo + 1
+      SELECT cs.id, cs.empresa_id, cs.contato_id, cs.alvo_tipo, cs.alvo_id, cs.substitui_id, ca.passo + 1, ca.caminho || cs.id
         FROM marketing_atribuicoes cs JOIN cadeia_an ca ON cs.id = ca.substitui_id AND cs.empresa_id = ca.empresa_id
-       WHERE ca.passo < 100)
-    SELECT 1 FROM cadeia_an ca JOIN whatsapp_atendimento_oportunidades wan ON wan.anonimizado_em IS NOT NULL AND (
-        wan.contato_id = ca.contato_id
-        OR (ca.alvo_tipo = 'CONTATO' AND wan.contato_id = ca.alvo_id)
-        OR (ca.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
-              WHERE kan.empresa_id = ca.empresa_id AND kan.fechamento_id = ca.alvo_id))))`;
+       WHERE ca.passo < ${LIMITE_CADEIA_ATRIBUICAO} AND cs.id <> ALL (ca.caminho))
+    SELECT 1 WHERE EXISTS (SELECT 1 FROM cadeia_an) AND (
+      -- Origem não provada (nenhum elo sem anterior): falha fechada.
+      NOT EXISTS (SELECT 1 FROM cadeia_an co WHERE co.substitui_id IS NULL)
+      OR EXISTS (SELECT 1 FROM cadeia_an ca JOIN whatsapp_atendimento_oportunidades wan
+             ON (wan.anonimizado_em IS NOT NULL OR wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)}) AND (
+          wan.contato_id = ca.contato_id
+          OR (ca.alvo_tipo = 'CONTATO' AND wan.contato_id = ca.alvo_id)
+          OR (ca.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
+                WHERE kan.empresa_id = ca.empresa_id AND kan.fechamento_id = ca.alvo_id))))))`;
 }
 
 /**
@@ -114,8 +131,8 @@ export const sqlCartaoAnonimizado = (contato: string) =>
   `EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = ${contato} AND wa.anonimizado_em IS NOT NULL)`;
 
 /** A mesma regra, com a atribuição no alias `a` de marketing_atribuicoes (histórico e trilha). */
-export function sqlAtribuicaoLigadaAAnonimizado(a = "a") {
-  return sqlAtribuicaoOculta(`${a}.id`);
+export function sqlAtribuicaoLigadaAAnonimizado(a = "a", ambiente: string | null = ambienteDoDeploy()) {
+  return sqlAtribuicaoOculta(`${a}.id`, ambiente);
 }
 
 /** Corte aplicado a uma atribuição oculta: sem campanha e sem textos livres da equipe. */
@@ -249,13 +266,13 @@ export const SQL_ATRIBUICAO_OPORTUNIDADE = `SELECT y.atribuicao_id, y.campanha_i
 /**
  * Atribuição efetiva da oportunidade (SQL_ATRIBUICAO_OPORTUNIDADE, mesmos aliases `k` e `f`) já com a regra de
  * visibilidade aplicada, comum à conversão por campanha e ao painel legado: o cartão da oportunidade anonimizado OU a
- * atribuição efetiva com origem em cartão anonimizado (sqlAtribuicaoOculta, inclusive a herdada do cliente) ⇒
+ * atribuição efetiva com origem não visível (sqlAtribuicaoOculta: cartão anonimizado ou de outro ambiente, inclusive a herdada do cliente) ⇒
  * `campanha_id` NULL e `oculta` true. A oportunidade continua contando, pela origem, em linha sem campanha.
  */
-export const SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL = `SELECT v.atribuicao_id, CASE WHEN v.oculta THEN NULL ELSE v.campanha_id END AS campanha_id,
+export const sqlAtribuicaoOportunidadeVisivelCom132 = (ambiente: string | null = ambienteDoDeploy()) => `SELECT v.atribuicao_id, CASE WHEN v.oculta THEN NULL ELSE v.campanha_id END AS campanha_id,
        v.origem_codigo, v.canal_atendimento, v.fonte, v.oculta FROM (
     SELECT y.atribuicao_id, y.campanha_id, y.origem_codigo, y.canal_atendimento, y.fonte,
-           (coalesce(${sqlCartaoAnonimizado("k.id")}, false) OR (y.atribuicao_id IS NOT NULL AND ${sqlAtribuicaoOculta("y.atribuicao_id")})) AS oculta
+           (coalesce(${sqlCartaoAnonimizado("k.id")}, false) OR (y.atribuicao_id IS NOT NULL AND ${sqlAtribuicaoOculta("y.atribuicao_id", ambiente)})) AS oculta
       FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y) v`;
 
 /** Base sem a 132 (sem cartões do Wall-e): as mesmas colunas da versão visível, sem nada oculto e sem citar a tabela. */
@@ -263,7 +280,8 @@ export const SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132 = `SELECT y.atribuicao_id, y.ca
       FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y`;
 
 /** A atribuição visível que serve a ESTA base: com a 132, a regra de visibilidade; sem ela, a efetiva (nada a ocultar). */
-export const sqlAtribuicaoOportunidadeVisivel = (com132: boolean) => (com132 ? SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL : SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132);
+export const sqlAtribuicaoOportunidadeVisivel = (com132: boolean, ambiente: string | null = ambienteDoDeploy()) =>
+  (com132 ? sqlAtribuicaoOportunidadeVisivelCom132(ambiente) : SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132);
 
 /** Origem do cliente que a negociação herda no painel (sem origem própria e primeira do cliente); senão `null`. */
 export async function origemHerdadaDoCliente(tx: DbExecutor, empresaId: string, fechamentoId: string) {

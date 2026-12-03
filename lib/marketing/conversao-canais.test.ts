@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  entradaDetalheConversao, entradaDetalheConversaoCopiloto, entradaResumoConversao, entradaResumoConversaoCopiloto, codigoEstruturalParaIa, mascararConversaoParaIa, paraPedido, pedidoDaUrl,
-  FORMATO_CHAVE_LINHA, periodoDoPedido,
+  entradaDetalheConversao, entradaResumoConversao, codigoEstruturalParaIa, mascararConversaoParaIa, paraPedido, pedidoDaUrl,
+  FORMATO_CHAVE_LINHA,
 } from "./conversao-canais.ts";
 import { chaveOrigem, montarResumoConversao, type BaseConversao } from "./conversao-campanha.ts";
 import { MarketingError } from "./erros.ts";
@@ -31,21 +31,18 @@ test("pedido da URL: período padrão igual ao do resumo; unidade e detalhe vali
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ leitura: "SAFRA", indicador: "contratos" }), true, AGORA)), "MARKETING_LINHA_INVALIDA:400");
 });
 
-test("schemas estritos: empresa nunca vem do pedido; Copiloto não aceita unidade (vem da tela)", () => {
+test("schemas estritos: empresa nunca vem do pedido", () => {
   const p = { de: "2026-11-01", ate: "2026-11-30" };
   assert.ok(entradaResumoConversao.safeParse(p).success);
   assert.ok(entradaResumoConversao.safeParse({ ...p, unidadeId: UNIDADE }).success);
-  for (const schema of [entradaResumoConversao, entradaDetalheConversao, entradaResumoConversaoCopiloto, entradaDetalheConversaoCopiloto]) {
+  for (const schema of [entradaResumoConversao, entradaDetalheConversao]) {
     assert.equal(schema.safeParse({ ...p, empresaId: UNIDADE, leitura: "SAFRA", indicador: "contratos", linha: "total" }).success, false);
   }
-  assert.equal(entradaResumoConversaoCopiloto.safeParse({ ...p, unidadeId: UNIDADE }).success, false);
-  assert.equal(entradaDetalheConversaoCopiloto.safeParse({ ...p, unidadeId: UNIDADE, leitura: "SAFRA", indicador: "contratos", linha: "total" }).success, false);
   assert.equal(entradaResumoConversao.safeParse({ ...p, unidadeId: "abc" }).success, false);
   assert.deepEqual(paraPedido(p), { ...p, unidadeId: null });
   // Simplificação 1: referência não é entrada pública em nenhum canal.
-  for (const schema of [entradaResumoConversao, entradaResumoConversaoCopiloto]) assert.equal(schema.safeParse({ ...p, referencia: "2026-12-01" }).success, false);
-  // Simplificação 2: o Copiloto não aceita campanha.
-  assert.equal(entradaResumoConversaoCopiloto.safeParse({ ...p, campanha: "Primavera" }).success, false);
+  assert.equal(entradaResumoConversao.safeParse({ ...p, referencia: "2026-12-01" }).success, false);
+  assert.equal(entradaResumoConversao.safeParse({ ...p, campanha: "Primavera" }).success, false);
 });
 
 test("porta financeira única: papéis administrativos leem valores; os demais não", () => {
@@ -55,18 +52,9 @@ test("porta financeira única: papéis administrativos leem valores; os demais n
 });
 
 test("rodada 1 (P3-2): data civil real nos schemas e na URL", () => {
-  for (const schema of [entradaResumoConversao, entradaResumoConversaoCopiloto]) {
-    assert.equal(schema.safeParse({ de: "2027-02-01", ate: "2027-02-31" }).success, false);
-    assert.equal(schema.safeParse({ de: "2028-02-01", ate: "2028-02-29" }).success, true);
-  }
+  assert.equal(entradaResumoConversao.safeParse({ de: "2027-02-01", ate: "2027-02-31" }).success, false);
+  assert.equal(entradaResumoConversao.safeParse({ de: "2028-02-01", ate: "2028-02-29" }).success, true);
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ de: "2027-02-01", ate: "2027-02-31" }), false, AGORA)), "MARKETING_PERIODO_INVALIDO:400");
-});
-
-test("rodada 1 (P1-1): Copiloto com período opcional = período padrão do painel", () => {
-  assert.ok(entradaResumoConversaoCopiloto.safeParse({}).success);
-  assert.deepEqual(periodoDoPedido({}, AGORA), { de: "2026-11-03", ate: "2026-12-02" });
-  assert.deepEqual(periodoDoPedido({}, AGORA), (({ de, ate }) => ({ de, ate }))(pedidoDaUrl(new URLSearchParams(), false, AGORA)));
-  assert.deepEqual(periodoDoPedido({ de: "2026-10-01", ate: "2026-10-31" }, AGORA), { de: "2026-10-01", ate: "2026-10-31" });
 });
 
 test("rodada 1 (P1-4): mascarador da IA no resumo — nome das lacunas e motivo das correções; números iguais", () => {
@@ -76,7 +64,7 @@ test("rodada 1 (P1-4): mascarador da IA no resumo — nome das lacunas e motivo 
     oportunidades: [{ id: "k1", tipo: "CONTATO", contatoId: "k1", fechamentoId: null, clienteId: null, nome: "Bia " + pii, clienteChave: null, telefone: null,
       clienteTelefone: null, contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: null, campanhaNome: null, origemCodigo: null,
       fonteAtribuicao: "CONTATO", atribuicaoAlvo: "CONTATO:k1", propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null, perdida: false,
-      perdidaEm: null, perdaMotivo: null, anonimizado: false }],
+      perdidaEm: null, perdaMotivo: null, anonimizado: false, atribuicaoOculta: false }],
     contratos: [{ id: "c1", oportunidadeId: "k1", nome: "Bia " + pii, assinadoEm: null, canceladoEm: null, valorCentavos: 100, importado: true }],
     correcoes: [{ id: "x1", alvoTipo: "CONTATO", alvoId: "k1", data: "2026-12-10", registradoEm: "2026-12-10T10:00:00Z", motivo: "pediu " + pii, autor: "Gestora",
       anonimizada: false, anterior: { campanhaId: null, campanhaNome: null, origemCodigo: "DESCONHECIDA" }, nova: { campanhaId: null, campanhaNome: null, origemCodigo: "INSTAGRAM" } }],
@@ -98,7 +86,7 @@ function baseComDadosPessoais(pii: string): BaseConversao {
     id, tipo: "CONTATO" as const, contatoId: id, fechamentoId: null, clienteId: null, nome: "Bia " + pii, clienteChave: null, telefone: null,
     clienteTelefone: null, contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: "c-" + id, campanhaNome: "Promo " + pii,
     origemCodigo: "INSTAGRAM", fonteAtribuicao: "CONTATO", atribuicaoAlvo: "CONTATO:" + id, propostaRegistradaEm: "2026-11-12", propostaConversaEm: null,
-    propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, ...extra,
+    propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, atribuicaoOculta: false, ...extra,
   });
   return {
     medidoDesde: "2026-11-01", conversasSemCartao: 0,
@@ -156,7 +144,7 @@ test("revisão adversarial (classe 2): código de origem personalizada derivado 
     medidoDesde: "2026-11-01", conversasSemCartao: 0, correcoes: [], sinais: [], lancamentos: [], contratos: [],
     oportunidades: [{ id: "k1", tipo: "CONTATO", contatoId: "k1", fechamentoId: null, clienteId: null, nome: "Ana", clienteChave: null, telefone: null, clienteTelefone: null,
       contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: null, campanhaNome: null, origemCodigo: ORIGEM, fonteAtribuicao: "CONTATO",
-      atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false }],
+      atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, atribuicaoOculta: false }],
   } as BaseConversao;
   const painel = montarResumoConversao(base, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: false }, agora: AGORA });
   assert.ok(JSON.stringify(painel).includes("99876_5432"), "a tela mantém o código");
@@ -168,14 +156,14 @@ test("revisão adversarial (classe 2): código de origem personalizada derivado 
   assert.ok(!/"chave":"origem:P_/.test(ia));
 });
 
-test("rodada 3 (simplificação 3): chave pública da linha validada pelo formato nos três canais; erro genérico sem eco", () => {
+test("rodada 3 (simplificação 3): chave pública da linha validada pelo formato nos dois canais; erro genérico sem eco", () => {
   const validas = ["total", "desconhecida", "nao_registrada", "anterior", "campanha:22222222-2222-4222-8222-222222222222", chaveOrigem("P_X_1"), chaveOrigem("INSTAGRAM")];
   const invalidas = ["origem:P_INDICACAO_BIA_61", "origem:INSTAGRAM", "campanha:x", "<script>alert(1)</script>", "TOTAL", "origem:" + "a".repeat(13), "x".repeat(65)];
   for (const v of validas) assert.match(v, FORMATO_CHAVE_LINHA);
   const base = { de: "2026-11-01", ate: "2026-11-30", leitura: "SAFRA", indicador: "contratos" };
   for (const linha of invalidas) {
     assert.doesNotMatch(linha, FORMATO_CHAVE_LINHA);
-    for (const schema of [entradaDetalheConversao, entradaDetalheConversaoCopiloto]) assert.equal(schema.safeParse({ ...base, linha }).success, false, linha);
+    assert.equal(entradaDetalheConversao.safeParse({ ...base, linha }).success, false, linha);
     try { pedidoDaUrl(new URLSearchParams({ ...base, linha }), true, AGORA); assert.fail("aceitou " + linha); } catch (e) {
       assert.ok(e instanceof MarketingError && e.code === "MARKETING_LINHA_INVALIDA" && e.message === "Linha desconhecida.", linha);
       assert.ok(!JSON.stringify({ m: e.message, d: e.details }).includes(linha), "ecoou " + linha);

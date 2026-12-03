@@ -60,7 +60,7 @@ export type EventoFerramenta = {
 
 export type DependenciasFerramentasMcp = {
   followup?: typeof import('./followup-tenant.ts').followupNoTenant;
-  /** Conversão por campanha (F2): a mesma leitura do painel e do Copiloto. */
+  /** Conversão por campanha (F2): a mesma leitura do painel. */
   conversao?: typeof import('./conversao-tenant.ts').conversaoNoTenant;
   env: AmbienteMcp;
   agora(): Date;

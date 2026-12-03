@@ -139,7 +139,3 @@
 @media (max-width: 800px) {
   .complemento, .sugestaoTexto { padding: 12px; }
 }
-
-.tabelaConversao { display: grid; gap: 8px; }
-.acoesLinha { display: flex; flex-wrap: wrap; gap: 6px; }
-.paginacao { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--km-text-2); font-size: 13px; }

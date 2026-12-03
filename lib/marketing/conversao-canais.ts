@@ -14,13 +14,13 @@ import { periodoPadrao } from "./metricas.ts";
 import { hojeSaoPaulo } from "./utm.ts";
 
 /**
- * Conversão por campanha (F2): o ÚNICO caminho dos três canais (painel, Copiloto e MCP) até o módulo da F1.
+ * Conversão por campanha (F2): o ÚNICO caminho dos dois canais (painel e MCP) até o módulo da F1.
  * Nenhum canal soma, divide ou arredonda: todos devolvem exatamente o JSON de `resumoConversaoCampanha` /
  * `detalheConversaoCampanha`. Cada canal decide só QUEM pode (sessão, tenant, plano, capacidade, escopo) e se os valores
  * em reais aparecem (`valores`, decidido pela porta financeira única `podeLerFinanceiro`).
  *
- * Unidade: no painel e no MCP vem do pedido e é provada aqui (`exigirUnidadeDaEmpresa`); no Copiloto vem só da unidade
- * comprovada no contexto da tela, nunca do modelo.
+ * Unidade: no painel e no MCP vem do pedido e é provada aqui (`exigirUnidadeDaEmpresa`).
+ * A pergunta em linguagem natural pelo Copiloto não faz parte desta entrega.
  * Estado atual (rodada 3, simplificação 1): nenhum canal recebe data de referência. A leitura é sempre do estado atual
  * dos registros; a referência é hoje em São Paulo pelo relógio da leitura e volta no cabeçalho (`filtros.referencia`),
  * junto com `lidoEm`.
@@ -39,30 +39,10 @@ const pedidoDetalhe = {
   linha: z.string().max(64).regex(FORMATO_CHAVE_LINHA),
 };
 export const entradaDetalheConversao = entradaResumoConversao.extend(pedidoDetalhe).strict();
-/**
- * Copiloto: sem unidade (a unidade é a comprovada na tela) e sem filtro de campanha (simplificação 2: a resposta traz
- * sempre a tabela de todas as linhas). Período opcional: sem datas, usa o mesmo período padrão do painel e diz qual usou.
- */
-const baseConversaoCopiloto = z.object({
-  de: data.optional(), ate: data.optional(),
-}).strict();
-type PeriodoCopiloto = { de?: string; ate?: string };
-const periodoCoerente = <T extends z.ZodType<PeriodoCopiloto>>(schema: T) => schema
-  .refine((p) => !p.de === !p.ate, "Período incompleto: informe início e fim.")
-  .refine((p) => !p.de || !p.ate || p.de <= p.ate, "Início depois do fim.");
-export const entradaResumoConversaoCopiloto = periodoCoerente(baseConversaoCopiloto);
-export const entradaDetalheConversaoCopiloto = periodoCoerente(baseConversaoCopiloto.extend(pedidoDetalhe).strict());
-
 export type PedidoConversao = {
   de: string; ate: string; unidadeId?: string | null;
   detalhe?: { leitura: Leitura; indicador: string; linha: string };
 };
-
-/** Período padrão do painel (/api/admin/marketing/resumo) quando o pedido não traz datas (Copiloto pelo /conversa). */
-export function periodoDoPedido(entrada: { de?: string; ate?: string }, agora: Date = new Date()) {
-  const padrao = periodoPadrao(hojeSaoPaulo(agora));
-  return { de: entrada.de ?? padrao.de, ate: entrada.ate ?? padrao.ate };
-}
 
 /**
  * Campos ESTRUTURAIS da resposta (ids, códigos, datas, níveis, enums): os únicos textos que saem para os canais de IA
@@ -101,19 +81,16 @@ function mascararProfundo(valor: unknown, chave: string | null, livre: (t: strin
 }
 
 /**
- * Canais de IA (Copiloto e MCP): TODO texto livre da resposta passa pelo MESMO ocultador de dados pessoais do Wall-e
+ * Canal de IA (MCP): TODO texto livre da resposta passa pelo MESMO ocultador de dados pessoais do Wall-e
  * (e-mail, telefone, CPF e afins), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
  * estão. A TELA recebe o texto completo. Números, ids, datas e níveis são idênticos aos do painel:
- * Copiloto/MCP = mascararConversaoParaIa(painel).
+ * MCP = mascararConversaoParaIa(painel).
  */
 export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConversao>(r: T): T {
   return mascararProfundo(r, null, (t) => ocultarDadosPessoais(t)) as T;
 }
 
-/** Texto do operador ecoado de volta à IA: o mesmo ocultador (o operador pode ter colado um telefone na pergunta). */
-export const textoLivreParaIa = (t: string) => ocultarDadosPessoais(t);
-
-/** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): Copiloto e MCP. */
+/** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): MCP. */
 export async function exigirLeituraConversao(tx: DbExecutor, tenant: TenantComprovado) {
   await exigirRecursoPlano(tx, tenant.empresaComprovada, "MARKETING");
   await exigirCapacidadeMarketing(tx, tenant, "MARKETING_VISUALIZAR");

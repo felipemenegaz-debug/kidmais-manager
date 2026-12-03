@@ -3,6 +3,7 @@ import { ORIGEM_DESCONHECIDA } from "./origens.ts";
 import { sqlAtribuicaoOportunidadeVisivel, sqlCorteAmbienteCartao, tabelaAnonimizacaoExiste } from "./atribuicao.ts";
 import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
+import { hojeSaoPaulo } from "./utm.ts";
 
 /**
  * Painel de Marketing — definições (também mostradas na tela; docs/MARKETING_LOCAL_20261014.md):
@@ -44,7 +45,17 @@ export function situacaoReceita(contratos: number, semValor: number): SituacaoRe
   return semValor >= contratos ? "INDISPONIVEL" : "PARCIAL";
 }
 
-export type FiltroPeriodo = { de: string; ate: string; unidadeId: string | null };
+export type FiltroPeriodo = { de: string; ate: string; unidadeId: string | null; /** Relógio da leitura (testes); padrão: agora. */ agora?: Date };
+
+/**
+ * Fim EFETIVO dos fatos de uma leitura de Marketing = o menor entre o fim pedido e hoje em São Paulo (relógio da leitura).
+ * Código ÚNICO do painel legado (painelMarketing) e da conversão por campanha (fimDosFatos): nenhum fato posterior a hoje
+ * entra em período nenhum; o cabeçalho mantém o período pedido.
+ */
+export function fimEfetivoDosFatos(ate: string, agora: Date = new Date()) {
+  const hoje = hojeSaoPaulo(agora);
+  return ate < hoje ? ate : hoje;
+}
 
 export type LinhaPainel = {
   chave: string;
@@ -104,7 +115,9 @@ export const SQL_CONTRATO_IMPORTADO = `EXISTS (SELECT 1 FROM contrato_importacoe
 type Agregado = { campanha_id: string | null; origem_codigo: string | null; n: string; extra?: string | null; valor?: string | null };
 
 export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro: FiltroPeriodo): Promise<PainelMarketing> {
-  const p = [empresaId, filtro.de, filtro.ate, filtro.unidadeId];
+  // Rodada 6 (P2): todo fato (cliques, contatos, negociações, assinaturas, cancelamentos, recebimentos) vai até o fim
+  // EFETIVO (fimEfetivoDosFatos, o mesmo da conversão por campanha); o período devolvido continua o pedido.
+  const p = [empresaId, filtro.de, fimEfetivoDosFatos(filtro.ate, filtro.agora), filtro.unidadeId];
   // Rodada 5 (P2): a MESMA seleção de cartões visíveis (ambiente do deploy, $5) e a MESMA ocultação de campanha da
   // conversão por campanha, por código compartilhado (atribuicao.ts): cartão de outro ambiente não conta nem fornece
   // origem (a negociação dele entra como sem cartão, como na conversão); cartão anonimizado e atribuição com origem em
@@ -194,7 +207,7 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
   const campanhas = await tx.query<{ id: string; nome: string; origem_codigo: string; orcamento_centavos: string | null }>(
     `SELECT id::text, nome, origem_codigo, orcamento_centavos::text FROM marketing_campanhas WHERE empresa_id = $1::uuid`, [empresaId]);
 
-  return montarPainel(filtro, {
+  return montarPainel({ de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId }, {
     cliques: cliques.rows, contatos: contatos.rows, negociacoes: negociacoes.rows, contratos: contratos.rows, cancelados: cancelados.rows,
     recebido: recebido.rows, campanhas: campanhas.rows, negociacoesSemOrigem: Number(semOrigem.rows[0]?.n ?? 0),
     negociacoesHerdadas: Number(herdadas.rows[0]?.n ?? 0),

@@ -349,7 +349,7 @@ test('Preview: mostra campos preenchidos, avisos e "nada foi gravado"; Confirmar
 });
 
 test('Leitura genérica: resumo, links de origem e fatos classificados (dado, cálculo, sem dados)', () => {
-  const tela = carregarComponente('components/admin/inteligencia/RespostaLeitura.tsx', { 'next/link': { default: 'a' }, './cliente-inteligencia': cliente, './inteligencia.module.css': cssFalso, './TabelaConversao': { default: function TabelaConversao() {} } });
+  const tela = carregarComponente('components/admin/inteligencia/RespostaLeitura.tsx', { 'next/link': { default: 'a' }, './cliente-inteligencia': cliente, './inteligencia.module.css': cssFalso });
   const arvore = tela.render('default', { dados: {
     capacidade: 'contratos_pendentes', estado: 'atencao', resumo: '2 contratos aguardam assinatura.',
     fatos: [{ natureza: 'FATO', texto: '2 contratos.', fonte: 'contratos.aguardando_assinatura' }, { natureza: 'CALCULO', texto: 'Soma: 60.', fonte: 'festas.agenda' }, { natureza: 'AUSENCIA', texto: 'Sem plano.', fonte: 'festas.detalhe' }],
@@ -564,12 +564,6 @@ test('V1 drawer: selo em texto, Cancelar na espera, "Tentar de novo" só em erro
     assert.deepEqual(elementos(arvore).filter((e) => e.type === Selo).map((e) => e.props.categoria), ['erro', 'erro', 'sugestao', 'informacao']);
     assert.equal(achar(arvore, Agente).props.sugestao, agenteV1.sugestao);
     assert.ok(achar(arvore, Complemento));
-    // Rodada 5: a leitura recebe o canal da conversa (os botões da tabela de conversão perguntam por ele).
-    const perguntadas: string[] = [];
-    const comCanal = tela.render('default', { ...base, onPerguntar: (p: string) => perguntadas.push(p), mensagens });
-    const leituraEl = elementos(comCanal).find((e) => typeof e.type === 'function' && (e.type as { name: string }).name === 'RespostaLeitura');
-    (leituraEl!.props.aoPerguntar as (t: string) => void)('Lista da conversão por campanha: linha total, safra, indicador contatos');
-    assert.deepEqual(perguntadas, ['Lista da conversão por campanha: linha total, safra, indicador contatos']);
   } finally {
     navegador.restaurar();
   }
@@ -775,50 +769,4 @@ test("conversa adaptativa: histórico enviado = últimas trocas concluídas (per
   assert.equal(enviado[1].pergunta.length, 300);
   assert.equal(enviado[2].resposta, "Quantos convidados?");
   assert.equal(enviado.some((x) => x.pergunta === "em curso" || x.pergunta === "cancelada"), false);
-});
-
-test('rodada 5 (P2): conversão por campanha no Copiloto — todas as 101 linhas em páginas e a última pede a própria lista pela conversa', () => {
-  const linhas = Array.from({ length: 101 }, (_, i) => ({
-    chave: `campanha:cccccccc-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, tipo: 'CAMPANHA', campanhaId: 'x', campanhaNome: `C${String(i + 1).padStart(3, '0')}`, comoConheceu: null,
-    porOndeChegou: [], indicadores: { contatos: { unidade: 'PESSOA', quantidade: 1 }, assinaram: { unidade: 'PESSOA', quantidade: 0 } },
-  }));
-  const dadosConversao = {
-    capacidade: 'conversao_campanhas', estado: 'informativo', resumo: 'Conversão por campanha.', fatos: [], evidencias: [],
-    itens: linhas.slice(0, 100).map((l) => ({ id: l.chave, prioridade: 'media', titulo: `Campanha ${l.campanhaNome}`, detalhe: '' })),
-    referencia: { hoje: '2026-12-02', geradoEm: '2026-12-02T15:00:00.000Z', fontes: ['marketing.conversao_campanha'] },
-    conversao: { filtros: { de: '2026-11-01', ate: '2026-11-30' }, safra: { linhas }, movimento: { linhas: [{ ...linhas[100], indicadores: { contratos: { unidade: 'CONTRATO', quantidade: 2 } } }] } },
-  } as unknown as cliente.RespostaLeitura;
-  // RespostaLeitura troca a lista genérica (limitada a 100) pela tabela completa e repassa o canal da conversa.
-  const leitura = carregarComponente('components/admin/inteligencia/RespostaLeitura.tsx', { 'next/link': { default: 'a' }, './cliente-inteligencia': cliente, './inteligencia.module.css': cssFalso, './TabelaConversao': { default: function TabelaConversao() {} } });
-  const perguntas: string[] = [];
-  const aoPerguntar = (t: string) => { perguntas.push(t); };
-  const arvore = leitura.render('default', { dados: dadosConversao, aoPerguntar });
-  const tabelaEl = elementos(arvore).find((e) => typeof e.type === 'function' && (e.type as { name: string }).name === 'TabelaConversao');
-  assert.ok(tabelaEl, 'a tabela aparece');
-  assert.equal(tabelaEl!.props.aoPerguntar, aoPerguntar);
-  assert.equal((tabelaEl!.props.tabela as cliente.TabelaConversaoUI).linhas.length, 101);
-  assert.equal(elementos(arvore).filter((e) => e.type === 'li').length, 0, 'sem a lista genérica duplicada');
-  // A tabela: 20 por página; avança até a última página e pede a lista da 101ª linha.
-  const tela = carregarComponente('components/admin/inteligencia/TabelaConversao.tsx', { './cliente-inteligencia': cliente, './inteligencia.module.css': cssFalso });
-  const props = { tabela: cliente.linhasConversaoCopiloto(dadosConversao)!, aoPerguntar };
-  let t = tela.render('default', props);
-  assert.equal(elementos(t).filter((e) => e.type === 'li').length, 20);
-  assert.match(texto(t), /Página 1 de 6 · 101 linhas/);
-  for (let i = 0; i < 5; i += 1) { (achar(t, 'button', 'Próxima').props.onClick as () => void)(); t = tela.render('default', props); }
-  assert.match(texto(t), /Página 6 de 6/);
-  const lis = elementos(t).filter((e) => e.type === 'li');
-  assert.equal(lis.length, 1);
-  assert.match(texto(lis[0]), /Campanha C101/);
-  assert.match(texto(lis[0]), /Movimento: 2 contratos/);
-  assert.equal(achar(t, 'button', 'Próxima').props.disabled, true);
-  (achar(t, 'button', 'Ver contatos').props.onClick as () => void)();
-  (achar(t, 'button', 'Ver contratos').props.onClick as () => void)();
-  assert.deepEqual(perguntas, [
-    'Lista da conversão por campanha: linha campanha:cccccccc-0000-4000-8000-000000000101, safra, indicador contatos, de 01/11/2026 a 30/11/2026',
-    'Lista da conversão por campanha: linha campanha:cccccccc-0000-4000-8000-000000000101, movimento, indicador contratos, de 01/11/2026 a 30/11/2026',
-  ]);
-  // Sem canal (seção de agente): só a tabela, sem botões; outra capacidade não vira tabela.
-  assert.equal(elementos(tela.render('default', { tabela: props.tabela })).filter((e) => e.type === 'button' && /Ver /.test(texto(e))).length, 0);
-  assert.equal(cliente.linhasConversaoCopiloto({ ...dadosConversao, capacidade: 'contratos_pendentes' }), null);
-  assert.equal(cliente.linhasConversaoCopiloto({ capacidade: 'conversao_campanhas', conversao: { filtros: { de: '2026-11-01', ate: '2026-11-30' }, safra: { linhas: [{ chave: 'campanha:Festa' }] } } })!.linhas.length, 0, 'chave fora do formato público não vira botão');
 });

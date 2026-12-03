@@ -38,102 +38,6 @@ export type Intencao =
 
 type Entidade = "festa" | "cliente" | "contrato";
 
-const SUGESTOES_PERIODO = ["Conversão por campanha de 01/11/2026 a 30/11/2026", "Conversão por campanha em novembro de 2026", "Conversão por campanha"];
-const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-const DATA_COMPLETA = String.raw`(?<![\d/-])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\d/-])`;
-/** Duas datas completas ligadas como UM intervalo: "de 01/11/2026 a 30/11/2026", "01/11/2026 até 30/11/2026", "entre 01/11/2026 e 30/11/2026". */
-const INTERVALO_NO_TEXTO = new RegExp(String.raw`(?:\b(?:de|entre)\s+)?${DATA_COMPLETA}\s+(?:a|ao|ate|e)\s+${DATA_COMPLETA}`, "g");
-/** Um mês com ano: "novembro de 2026", "novembro/2026" ou "11/2026" (texto já normalizado: minúsculo e sem acento). */
-const MES_ANO_NO_TEXTO = new RegExp(String.raw`\b(${MESES.join("|")})\s*(?:de\s+|\/\s*)(\d{4})(?![\d/-])|(?<![\d/-])(\d{1,2})\/(\d{4})(?![\d/-])`, "g");
-/**
- * Rodada 5 (lista de aceitação): vocabulário temporal amplo. Depois de retirar a ÚNICA expressão aceita, sobrou qualquer
- * um destes (ou qualquer dígito) ⇒ pede as datas. Erra para o lado seguro de propósito: nome de campanha com mês, estação,
- * dia da semana ou número também pede (a resposta traz todas as campanhas, então basta perguntar sem o nome).
- */
-const VOCABULARIO_TEMPORAL = [
-  "hoje", "ontem", "anteontem", "amanha", "agora", "atual", "atualmente", "corrente", "recentes?", "recentemente",
-  "segunda", "terca", "quarta", "quinta", "sexta", "sabados?", "domingos?", "feiras?", "seg", "qua", "qui", "sex", "sab", "dom",
-  "dias?", "diari[oa]s?", "semanas?", "semanal", "quinzenas?", "quinzenal", "mes", "meses", "mensal", "bimestres?", "bimestral",
-  "trimestres?", "trimestral", "semestres?", "semestral", "anos?", "anual", "periodos?", "temporadas?", "epocas?",
-  ...MESES, "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
-  "verao", "outono", "inverno", "primavera", "natal", "pascoa", "carnaval", "feriados?", "ferias", "vesperas?",
-  "antes", "depois", "apos", "desde", "ate", "entre", "partir", "durante", "daqui", "anterior(?:es)?", "inicio", "comeco", "fim", "final", "meados", "metade",
-  "ultim[oa]s?", "passad[oa]s?", "proxim[oa]s?", "seguintes?", "vindour[oa]s?", "retrasad[oa]s?",
-  // Varredura da rodada 5: qualificador DEPOIS da expressão, exclusão e eventos/horas sem data.
-  "diante", "exceto", "menos", "sem", "salvo", "fora", "excluindo", "tirando", "inclusive", "exclusive", "posterior(?:es)?", "anteriormente",
-  "sempre", "historico", "black", "friday", "reveillon", "virada", "manha", "tarde", "noite", "madrugada", "horas?", "minutos?",
-];
-const MARCA_TEMPORAL = new RegExp(String.raw`\b(?:${VOCABULARIO_TEMPORAL.join("|")})\b|\d`);
-
-function dataCompleta(d: string, m: string, a: string): string | null {
-  const iso = `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
-  const t = new Date(`${iso}T00:00:00Z`);
-  return a !== "0000" && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === iso ? iso : null;
-}
-
-function mesDoTexto(nome: string | undefined, numero: string | undefined, ano: string): { de: string; ate: string } | null {
-  const mes = nome ? MESES.indexOf(nome) + 1 : Number(numero);
-  if (ano === "0000" || !(mes >= 1 && mes <= 12)) return null;
-  const ultimo = new Date(Date.UTC(Number(ano), mes, 0)).getUTCDate();
-  const mm = String(mes).padStart(2, "0");
-  return { de: `${ano}-${mm}-01`, ate: `${ano}-${mm}-${String(ultimo).padStart(2, "0")}` };
-}
-
-/**
- * Conversão por campanha — período por LISTA DE ACEITAÇÃO (rodada 5; substitui a detecção de expressões ruins das
- * rodadas 1–4). A leitura só é autorizada quando, retirada da pergunta a ÚNICA expressão de período aceita — (a) duas datas
- * completas dd/mm/aaaa ligadas como um intervalo, ou (b) um mês com ano —, o texto restante não tem NENHUM vocábulo
- * temporal nem dígito. Sem expressão e sem resto temporal ⇒ período padrão do painel, dito na resposta. Mais de uma
- * expressão, resto temporal (inclusive qualificador colado: "antes de novembro de 2026", "até 30/11/2026"), data
- * inexistente ou início depois do fim ⇒ pede as datas, sem ler nada. A campanha citada nunca filtra.
- */
-/**
- * Rodada 5 (P2, tabela do Copiloto): pedido da lista de UMA linha pelo mesmo canal (/conversa). O cliente do Copiloto
- * monta o texto a partir da tabela devolvida em `conversao` ("Lista da conversão por campanha: linha <chave>, safra,
- * indicador contatos, de 01/11/2026 a 30/11/2026"). Só a chave pública literal (mesmo formato aceito pelo schema da
- * ferramenta); a leitura e o indicador são palavras fixas; o resto do texto passa pela MESMA lista de aceitação do
- * período (a chave sai antes, porque tem dígitos). Sem "linha <chave>": null (a pergunta segue as regras de sempre).
- */
-const LINHA_PEDIDA = /\blinha\s+(total|desconhecida|nao_registrada|anterior|campanha:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|origem:[0-9a-f]{12})(?![\w:-])/;
-const LEITURA_PEDIDA = /\b(safra|movimento)\b/i;
-const INDICADOR_PEDIDO = /\bindicador\s+([A-Za-z]{1,64})\b/;
-export function linhaPedidaDaConversao(texto: string): { resto: string; linha: string; leitura: "SAFRA" | "MOVIMENTO"; indicador: string } | null {
-  const linha = LINHA_PEDIDA.exec(texto);
-  if (!linha) return null;
-  const semLinha = texto.replace(LINHA_PEDIDA, " ");
-  const leitura = LEITURA_PEDIDA.exec(semLinha);
-  const indicador = INDICADOR_PEDIDO.exec(semLinha);
-  if (!leitura || !indicador) return null;
-  const resto = semLinha.replace(LEITURA_PEDIDA, " ").replace(INDICADOR_PEDIDO, " ");
-  return { resto, linha: linha[1], leitura: leitura[1].toUpperCase() as "SAFRA" | "MOVIMENTO", indicador: indicador[1] };
-}
-
-export function filtrosConversaoDoTexto(texto: string): { tipo: "filtros"; parametros: Record<string, string> } | Extract<Intencao, { tipo: "esclarecer" }> {
-  const pedir = (): Extract<Intencao, { tipo: "esclarecer" }> => ({
-    tipo: "esclarecer",
-    mensagem: "Para a conversão por campanha, diga o período com duas datas completas (de 01/11/2026 a 30/11/2026) ou um mês com o ano (novembro de 2026), sem outras palavras de tempo. Sem período, uso o padrão do painel. Se o nome da campanha tem mês, estação, dia ou número, pergunte sem ele: a resposta sempre traz todas as campanhas.",
-    sugestoes: SUGESTOES_PERIODO,
-  });
-  const n = normalizar(texto).replace(/\b(?:bom dia|boa tarde|boa noite)\b/g, " ");
-  const intervalos = [...n.matchAll(INTERVALO_NO_TEXTO)];
-  const semIntervalo = n.replace(INTERVALO_NO_TEXTO, " ");
-  const meses = [...semIntervalo.matchAll(MES_ANO_NO_TEXTO)];
-  const resto = semIntervalo.replace(MES_ANO_NO_TEXTO, " ");
-  if (intervalos.length + meses.length > 1 || MARCA_TEMPORAL.test(resto)) return pedir();
-  if (meses.length === 1) {
-    const m = meses[0];
-    const periodo = mesDoTexto(m[1], m[3], m[2] ?? m[4]);
-    return periodo ? { tipo: "filtros", parametros: periodo } : pedir();
-  }
-  if (intervalos.length === 1) {
-    const i = intervalos[0];
-    const de = dataCompleta(i[1], i[2], i[3]);
-    const ate = dataCompleta(i[4], i[5], i[6]);
-    return de && ate && de <= ate ? { tipo: "filtros", parametros: { de, ate } } : pedir();
-  }
-  return { tipo: "filtros", parametros: {} };
-}
-
 const tem = (n: string, ...padroes: RegExp[]) => padroes.some((p) => p.test(n));
 
 function leituraComEntidade(capacidade: string, entidade: Entidade, contexto: ContextoTela | null, origem: OrigemChamada): Intencao {
@@ -379,25 +283,6 @@ export function interpretarDeterministico(texto: string, contexto: ContextoTela 
   const ancora = interpretarLeituraAncora(texto, n, contexto);
   if (ancora) return ancora;
 
-  // Conversão por campanha (rodada 1 do Astra, P1-1): a pergunta em texto livre chega ao módulo único pelo /conversa.
-  // "Quem assinou/perdeu/está em aberto…" abre a lista do total da safra; o resto, o resumo (período padrão do painel).
-  if (/\bconvers(ao|oes)\b/.test(n) && /\bcampanh\w*/.test(n)) {
-    const indicador = /\bassin\w*/.test(n) ? "assinaram" : /\bperd\w*/.test(n) ? "perdidas" : /\bem aberto\b/.test(n) ? "emAberto"
-      : /\bpropost\w*/.test(n) ? "proposta" : null;
-    // Rodada 3 (simplificação 2): só o período segue para a leitura (três formas aceitas); campanha citada não filtra.
-    // Rodada 5: a lista de uma linha da tabela (chave pública literal) chega pelo mesmo canal; o período é o mesmo aceito.
-    const pedidaLinha = linhaPedidaDaConversao(texto);
-    const filtros = filtrosConversaoDoTexto(pedidaLinha?.resto ?? texto);
-    if (filtros.tipo === "esclarecer") return filtros;
-    if (pedidaLinha) {
-      return { tipo: "leitura", capacidade: "detalhar_conversao_campanhas", parametros: { ...filtros.parametros, leitura: pedidaLinha.leitura, indicador: pedidaLinha.indicador, linha: pedidaLinha.linha }, origem };
-    }
-    if (indicador && /\b(quem|quais|lista\w*|detalh\w*|nomes?)\b/.test(n)) {
-      return { tipo: "leitura", capacidade: "detalhar_conversao_campanhas", parametros: { ...filtros.parametros, leitura: "SAFRA", indicador, linha: "total" }, origem };
-    }
-    return { tipo: "leitura", capacidade: "conversao_campanhas", parametros: filtros.parametros, origem };
-  }
-
   // Copiloto por tela: pergunta sobre ESTE contrato/cliente vai para o resumo dele (sem ele aberto, pede contexto).
   if (/\b(este|esse|deste|desse|neste|nesse) contrato\b/.test(n) || (contexto?.tela === "contrato" && contexto.entidadeId && tem(n, /\bassin\w*/, /\b(situacao|status|valor|vigente|versao|pendent\w*|falta\w*)\b/))) {
     return leituraComEntidade("resumir_contrato", "contrato", contexto, origem);
@@ -485,11 +370,5 @@ export async function interpretarComModelo(
   const origem: OrigemChamada = "INTENCAO_MODELO";
   if (item.tipo === "acao") return { intencao: { tipo: "acao", capacidade, origem }, roteado };
   if (item.entidade) return { intencao: leituraComEntidade(capacidade, item.entidade, contexto, origem), roteado };
-  // Rodada 5 (P1 período): a conversão classificada pelo modelo passa pela MESMA lista de aceitação do período; o modelo
-  // não escolhe período nem linha. O detalhe sem indicador vira o resumo do período aceito.
-  if (capacidade === "conversao_campanhas" || capacidade === "detalhar_conversao_campanhas") {
-    const filtros = filtrosConversaoDoTexto(texto);
-    return { intencao: filtros.tipo === "esclarecer" ? filtros : { tipo: "leitura", capacidade: "conversao_campanhas", parametros: filtros.parametros, origem }, roteado };
-  }
   return { intencao: { tipo: "leitura", capacidade, parametros: capacidade === "agenda_do_dia" && dia === "amanha" ? { dia: "amanha" } : {}, origem }, roteado };
 }

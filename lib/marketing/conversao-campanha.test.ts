@@ -10,7 +10,7 @@ const op = (id: string, extra: Partial<OportunidadeBase> = {}): OportunidadeBase
   id, tipo: "CONTATO", contatoId: id, fechamentoId: null, clienteId: null, nome: id, clienteChave: null, telefone: null, clienteTelefone: null,
   contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "FORMULARIO_SITE", campanhaId: "ig", campanhaNome: "IG", origemCodigo: "INSTAGRAM",
   fonteAtribuicao: "CONTATO", atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null,
-  perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false,
+  perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, atribuicaoOculta: false,
   ...extra,
 });
 const filtro = (extra: Partial<FiltroConversao> = {}): FiltroConversao =>
@@ -288,8 +288,8 @@ test("rodada 1 (P2-d): correções só na cadeia de atribuição que dá o créd
 
 test("rodada 1 (P2-e): dois cartões anonimizados (telefone sentinela) na mesma safra são duas pessoas", () => {
   const b = base();
-  b.oportunidades.push(op("w1", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, campanhaId: null }),
-    op("w2", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, campanhaId: null }));
+  b.oportunidades.push(op("w1", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, atribuicaoOculta: true, campanhaId: null }),
+    op("w2", { nome: "Anonimizado", telefone: "0000000000", anonimizado: true, atribuicaoOculta: true, campanhaId: null }));
   const contatos = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL }).itens;
   assert.deepEqual(contatos.filter((i) => i.oportunidadeIds.some((o) => o.startsWith("w"))).map((i) => i.id), ["pessoa:w1", "pessoa:w2"]);
 });
@@ -402,7 +402,7 @@ test("rodada 3 (P1 privacidade): correção ligada a cartão anonimizado sai sem
   // (a) correção de FECHAMENTO sem contato_id cujo cartão vinculado foi anonimizado: o SQL marca anonimizada = true.
   const neg = op("n1", { tipo: "FECHAMENTO", fechamentoId: "n1", contatoId: null, atribuicaoAlvo: "FECHAMENTO:n1" });
   // (b) correção de CONTATO de uma oportunidade cujo cartão é anonimizado (marca vinda da oportunidade presente).
-  const anon = op("k2", { nome: "Anonimizado", anonimizado: true, contatoEm: "2026-11-12" });
+  const anon = op("k2", { nome: "Anonimizado", anonimizado: true, atribuicaoOculta: true, contatoEm: "2026-11-12" });
   const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [],
     correcoes: [corr("fech", "FECHAMENTO", "n1", true), corr("cont", "CONTATO", "k2", false)], oportunidades: [neg, anon] };
   const itens = montarResumoConversao(b, filtro()).correcoesDepoisDoPeriodo.itens;
@@ -419,7 +419,7 @@ test("rodada 3 (P1 privacidade): correção ligada a cartão anonimizado sai sem
 test("rodada 3 (P1 privacidade): pessoa com cartão anonimizado sai com o nome anonimizado, mesmo com cliente identificado", () => {
   const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [], correcoes: [], oportunidades: [
     op("k1", { clienteChave: "ana", clienteId: "ana", nome: "Ana Identificada" }),
-    op("k2", { clienteChave: "ana", clienteId: "ana", nome: "Anonimizado", anonimizado: true, contatoEm: "2026-11-12" }),
+    op("k2", { clienteChave: "ana", clienteId: "ana", nome: "Anonimizado", anonimizado: true, atribuicaoOculta: true, contatoEm: "2026-11-12" }),
   ] };
   const itens = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL }).itens;
   assert.deepEqual(itens.map((i) => [i.id, i.nome]), [["cliente:ana", "Anonimizado"]], "a chave continua a do cliente");
@@ -483,9 +483,28 @@ test("rodada 2 (P3): ano 0000 recusado em de e ate", () => {
   assert.throws(() => montarResumoConversao(base(), filtro({ de: "2026-11-01", ate: "0000-11-30" })), /Período inválido/);
 });
 
+test("rodada 6 (P2): cartão comum com atribuição oculta por herança — sem aviso de anonimização, editor disponível, nome próprio; textos cortados", () => {
+  const b = base();
+  // Cartão comum (não anonimizado) cuja atribuição efetiva vem de origem não visível: campanha e textos ocultos.
+  b.oportunidades.push(op("comum", { clienteChave: "bia", clienteId: "bia", nome: "Bia Própria", campanhaId: null, campanhaNome: null,
+    origemCodigo: "DESCONHECIDA", atribuicaoOculta: true, atribuicaoAlvo: "CLIENTE:bia", contatoEm: "2026-11-20" }));
+  b.correcoes.push({ id: "cb", alvoTipo: "CONTATO", alvoId: "comum", data: "2026-12-10", registradoEm: "2026-12-10T12:00:00Z",
+    motivo: "Texto da equipe sobre a Bia", autor: null, anonimizada: false,
+    anterior: { campanhaId: "ig", campanhaNome: "IG Secreta", origemCodigo: "INSTAGRAM" }, nova: { campanhaId: null, campanhaNome: null, origemCodigo: "DESCONHECIDA" } });
+  const r = montarResumoConversao(b, filtro());
+  const item = r.lacunas.semCampanha.itens.find((i) => i.id === "comum");
+  assert.ok(item, "conta na lacuna");
+  assert.equal(item!.anonimizado, false, "sem aviso de anonimização e com editor");
+  assert.equal(item!.nome, "Bia Própria");
+  const pessoa = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL }).itens.find((i) => i.id === "cliente:bia");
+  assert.equal(pessoa?.nome, "Bia Própria", "nome próprio pela regra normal");
+  const c = r.correcoesDepoisDoPeriodo.itens.find((x) => x.id === "cb");
+  assert.ok(c && c.motivo === null && c.anterior.campanhaNome === null && c.anonimizada === true, "campanha e texto da correção ocultos");
+});
+
 test("rodada 2 (P1 privacidade): lacuna sem campanha marca o cartão anonimizado (conta, mas sem editor)", () => {
   const b = base();
-  b.oportunidades.push(op("anon", { nome: "Anonimizado", campanhaId: null, origemCodigo: "DESCONHECIDA", anonimizado: true }));
+  b.oportunidades.push(op("anon", { nome: "Anonimizado", campanhaId: null, origemCodigo: "DESCONHECIDA", anonimizado: true, atribuicaoOculta: true }));
   const r = montarResumoConversao(b, filtro());
   const item = r.lacunas.semCampanha.itens.find((i) => i.id === "anon");
   assert.ok(item, "o cartão anonimizado conta na lacuna");

@@ -17,7 +17,7 @@ export type CliquesCampanha = { chave: string; campanhaId: string | null; nome: 
 type Pedido = { leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; linha: string; titulo: string };
 
 /**
- * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do Copiloto e do MCP). A tela não soma nem
+ * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do MCP). A tela não soma nem
  * divide nada; cada número abre a lista que o reproduz.
  */
 export default function ConversaoCampanha({ consulta, origens, cliques = [], periodoDosCliques = null }: {

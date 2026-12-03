@@ -345,7 +345,6 @@ const FONTES: Readonly<Record<string, string>> = {
   'operador.informado': 'Informado por você',
   'operacional.calculo': 'Cálculo do iA.Fest',
   'operacional.parametro_ausente': 'Regra da empresa',
-  'marketing.conversao_campanha': 'Marketing · Conversão por campanha',
 };
 
 export function rotuloFonte(fonte: string) {
@@ -364,79 +363,4 @@ export function horaReferencia(geradoEm: string) {
   const data = new Date(geradoEm);
   if (Number.isNaN(data.getTime())) return '';
   return data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
-}
-
-/**
- * Rodada 5 (P2, tabela do Copiloto): TODAS as linhas da conversão por campanha vêm em `dados.conversao` (o JSON do
- * módulo, já mascarado); a lista genérica `itens` é limitada a 100 pelo schema. Aqui só se lê o que veio: rótulo,
- * quantidades e a chave pública da linha, que o cliente devolve pelo MESMO canal (/conversa) para pedir a lista.
- */
-type IndicadorConversaoUI = { quantidade?: unknown };
-type LinhaConversaoBruta = { chave?: unknown; tipo?: unknown; campanhaNome?: unknown; comoConheceu?: unknown; indicadores?: Record<string, IndicadorConversaoUI> };
-export type LinhaConversaoUI = {
-  chave: string;
-  rotulo: string;
-  contatos: number | null;
-  assinaram: number | null;
-  contratosMovimento: number | null;
-  temSafra: boolean;
-  temMovimento: boolean;
-};
-export type TabelaConversaoUI = { de: string; ate: string; linhas: LinhaConversaoUI[] };
-export const LINHAS_POR_PAGINA = 20;
-const CHAVE_LINHA = /^(total|desconhecida|nao_registrada|anterior|campanha:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|origem:[0-9a-f]{12})$/;
-
-function rotuloLinhaConversao(l: LinhaConversaoBruta) {
-  const nome = (v: unknown, padrao: string) => (typeof v === 'string' && v.trim() ? v : padrao);
-  if (l.tipo === 'CAMPANHA') return `Campanha ${nome(l.campanhaNome, 'sem nome')}`;
-  if (l.tipo === 'ORIGEM') return `Origem ${nome(l.comoConheceu, 'registrada')}`;
-  if (l.tipo === 'DESCONHECIDA') return 'Origem desconhecida';
-  if (l.tipo === 'NAO_REGISTRADA') return 'Origem não registrada';
-  if (l.tipo === 'ANTERIOR_A_MEDICAO') return 'Anterior à medição';
-  return 'Total';
-}
-const quantidadeDe = (l: LinhaConversaoBruta | undefined, codigo: string) => {
-  const q = l?.indicadores?.[codigo]?.quantidade;
-  return typeof q === 'number' && Number.isFinite(q) ? q : null;
-};
-const dataBr = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : iso);
-
-/** União das linhas da safra e do movimento por chave (na ordem da safra), sem limite. null quando não é a conversão. */
-export function linhasConversaoCopiloto(dados: unknown): TabelaConversaoUI | null {
-  if (!dados || typeof dados !== 'object') return null;
-  const d = dados as { capacidade?: unknown; conversao?: unknown };
-  if (d.capacidade !== 'conversao_campanhas' || !d.conversao || typeof d.conversao !== 'object') return null;
-  const c = d.conversao as { filtros?: { de?: unknown; ate?: unknown }; safra?: { linhas?: unknown }; movimento?: { linhas?: unknown } };
-  const de = c.filtros?.de, ate = c.filtros?.ate;
-  if (typeof de !== 'string' || typeof ate !== 'string') return null;
-  const lista = (v: unknown) => (Array.isArray(v) ? (v as LinhaConversaoBruta[]) : []);
-  const porChave = new Map<string, { ref: LinhaConversaoBruta; safra?: LinhaConversaoBruta; movimento?: LinhaConversaoBruta }>();
-  for (const l of lista(c.safra?.linhas)) if (typeof l.chave === 'string' && CHAVE_LINHA.test(l.chave)) porChave.set(l.chave, { ref: l, safra: l });
-  for (const l of lista(c.movimento?.linhas)) {
-    if (typeof l.chave !== 'string' || !CHAVE_LINHA.test(l.chave)) continue;
-    const e = porChave.get(l.chave);
-    if (e) e.movimento = l; else porChave.set(l.chave, { ref: l, movimento: l });
-  }
-  const linhas = [...porChave.entries()].map(([chave, e]) => ({
-    chave,
-    rotulo: rotuloLinhaConversao(e.ref),
-    contatos: quantidadeDe(e.safra, 'contatos'),
-    assinaram: quantidadeDe(e.safra, 'assinaram'),
-    contratosMovimento: quantidadeDe(e.movimento, 'contratos'),
-    temSafra: Boolean(e.safra),
-    temMovimento: Boolean(e.movimento),
-  }));
-  return { de, ate, linhas };
-}
-
-/** Página `pagina` (1-based, limitada ao intervalo válido). */
-export function paginar<T>(itens: readonly T[], pagina: number, tamanho = LINHAS_POR_PAGINA): { itens: T[]; pagina: number; paginas: number } {
-  const paginas = Math.max(1, Math.ceil(itens.length / tamanho));
-  const atual = Math.min(Math.max(1, Math.trunc(pagina) || 1), paginas);
-  return { itens: itens.slice((atual - 1) * tamanho, atual * tamanho), pagina: atual, paginas };
-}
-
-/** Texto enviado pelo /conversa para a lista de UMA linha (a mesma regra determinística do roteador o reconhece). */
-export function perguntaDetalheConversao(chave: string, leitura: 'safra' | 'movimento', indicador: string, de: string, ate: string) {
-  return `Lista da conversão por campanha: linha ${chave}, ${leitura}, indicador ${indicador}, de ${dataBr(de)} a ${dataBr(ate)}`;
 }

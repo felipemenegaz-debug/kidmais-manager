@@ -25,7 +25,7 @@ export type ClasseV1 = (typeof CLASSES_V1)[number];
 export const DOMINIOS = ["FINANCEIRO", "CONTRATOS", "FESTAS", "CLIENTES", "COMERCIAL", "NAVEGACAO", "ATENDIMENTO", "OPERACAO", "PLATAFORMA"] as const;
 export type Dominio = (typeof DOMINIOS)[number];
 
-export type SaidaDeclarada = "RESPOSTA_LEITURA" | "ATENCAO_HOJE" | "CONVERSAO_CAMPANHA" | "RASCUNHO_HUMAN_GATE" | "SUGESTAO" | "RECUSA";
+export type SaidaDeclarada = "RESPOSTA_LEITURA" | "ATENCAO_HOJE" | "RASCUNHO_HUMAN_GATE" | "SUGESTAO" | "RECUSA";
 
 export type Manifesto = {
   nome: string;
@@ -104,21 +104,6 @@ export const saidaAtencaoSchema = z.object({
   }).strict()).max(10),
 }).strict();
 
-/**
- * Conversão por campanha: o JSON do módulo único (lib/marketing/conversao-campanha.ts) sem transformação, igual ao da
- * tela e do MCP. O envelope é fechado; o conteúdo passa pela checagem de chaves proibidas como as demais saídas.
- */
-export const saidaConversaoSchema = saidaLeituraSchema.extend({
-  // Rodada 1 do Astra (P1-1): o contrato que o cliente aceita (resumo, fatos, itens) + o JSON do módulo, já mascarado.
-  capacidade: z.enum(["conversao_campanhas", "detalhar_conversao_campanhas"]),
-  conversao: z.object({
-    versaoDefinicoes: z.string().max(60), universo: z.string().max(60), lidoEm: z.string().max(40),
-    permissoes: z.object({ valores: z.boolean() }).strict(),
-  // Rodada 3 (simplificação 2): o Copiloto não filtra por campanha; o período não resolvido pede as datas na intenção,
-  // antes de qualquer ferramenta. O campo segue opcional por compatibilidade do envelope.
-  }).passthrough().optional(),
-}).strict();
-
 /** Chaves que nunca podem aparecer numa saída de ferramenta (minimização; defesa em profundidade). */
 const CHAVES_PROIBIDAS = /^(cpf|cnpj|rg|documento|senha|password|hash|senha_hash|password_hash|token|session|sessao|otp|api_?key|secret|segredo|database_url|connection_?string|telefone|email|endereco)$/i;
 
@@ -144,7 +129,6 @@ export function saidaValida(saida: SaidaDeclarada, dados: unknown): boolean {
   if (chaveProibida(dados)) return false;
   if (saida === "RESPOSTA_LEITURA") return saidaLeituraSchema.safeParse(dados).success;
   if (saida === "ATENCAO_HOJE") return saidaAtencaoSchema.safeParse(dados).success;
-  if (saida === "CONVERSAO_CAMPANHA") return saidaConversaoSchema.safeParse(dados).success;
   return false;
 }
 
@@ -190,9 +174,6 @@ const LEITURAS: Readonly<Record<string, Meta>> = Object.freeze({
   ultimo_contrato: { dominio: "CONTRATOS", prazoMs: 4000, produz: ["CONTRATO"] },
   pacotes_disponiveis: { dominio: "COMERCIAL", prazoMs: 4000 },
   comparar_versoes_contrato: { dominio: "CONTRATOS", prazoMs: 4000 },
-  // Marketing: conversão por campanha (resumo e detalhe). Empresa; a unidade comprovada na tela, se houver, filtra.
-  conversao_campanhas: { dominio: "COMERCIAL", prazoMs: 10000, saida: "CONVERSAO_CAMPANHA" },
-  detalhar_conversao_campanhas: { dominio: "COMERCIAL", prazoMs: 10000, saida: "CONVERSAO_CAMPANHA" },
   // IA operacional: projeção operacional da festa e cálculo determinístico de consumo (sem escrita).
   contexto_operacional_festa: { dominio: "OPERACAO", prazoMs: 6000, produz: ["FESTA"] },
   calcular_consumo: { dominio: "OPERACAO", prazoMs: 6000, produz: ["FESTA"] },

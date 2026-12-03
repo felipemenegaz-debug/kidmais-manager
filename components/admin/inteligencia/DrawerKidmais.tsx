@@ -108,7 +108,7 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
             {onCancelar && <button type="button" className={styles.botaoDiscreto} aria-label="Cancelar a pergunta" onClick={onCancelar}>Cancelar</button>}
           </div>}
           {mensagem.fase === 'resposta' && <RespostaAtencao dados={mensagem.dados} aoNavegar={onFechar} />}
-          {mensagem.fase === 'leitura' && <RespostaLeitura dados={mensagem.dados} aoNavegar={onFechar} aoPerguntar={enviar} />}
+          {mensagem.fase === 'leitura' && <RespostaLeitura dados={mensagem.dados} aoNavegar={onFechar} />}
           {(mensagem.fase === 'resposta' || mensagem.fase === 'leitura') && mensagem.complemento && <ComplementoKidmais complemento={mensagem.complemento} aoNavegar={onFechar} />}
           {mensagem.fase === 'agente' && <RespostaAgente agente={mensagem.agente} resumo={mensagem.resumo} secoes={mensagem.secoes} sugestao={mensagem.sugestao} aoNavegar={onFechar} />}
           {mensagem.fase === 'cancelada' && <p className={styles.nota} role="status">Pergunta cancelada. Nada foi alterado.</p>}

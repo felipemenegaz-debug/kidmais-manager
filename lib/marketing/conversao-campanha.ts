@@ -3,15 +3,15 @@ import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
-import { SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL, sqlAtribuicaoLigadaAAnonimizado, sqlCartaoAnonimizado, sqlCorteAmbienteCartao } from "./atribuicao.ts";
+import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao } from "./atribuicao.ts";
 import { MarketingError } from "./erros.ts";
-import { dataCivilValida, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
+import { dataCivilValida, fimEfetivoDosFatos, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
 import { hojeSaoPaulo } from "./utm.ts";
 
 /**
  * Conversão por campanha (decisões de Felipe de 03/12/2026; nota "Revisao conversao por campanha 20261203").
- * Módulo ÚNICO de leitura: a rota do painel, o Copiloto e o MCP chamam `resumoConversaoCampanha` e
+ * Módulo ÚNICO de leitura: a rota do painel e o MCP chamam `resumoConversaoCampanha` e
  * `detalheConversaoCampanha` e não calculam nada. Resumo e detalhe saem da MESMA base (`carregarBaseConversao`) e das
  * MESMAS funções puras (`itensDoIndicador`): cada número do resumo é o tamanho (ou a soma) da lista do detalhe.
  *
@@ -73,7 +73,7 @@ export type Unidade = "PESSOA" | "PEDIDO" | "OPORTUNIDADE" | "CONTRATO" | "LANCA
 export type NivelProposta = "REGISTRADA" | "IDENTIFICADA_NA_CONVERSA" | "INFERIDA_PELA_ETAPA";
 export type TipoLinha = "CAMPANHA" | "ORIGEM" | "DESCONHECIDA" | "NAO_REGISTRADA" | "ANTERIOR_A_MEDICAO" | "TOTAL";
 export const LINHA_TOTAL = "total";
-/** Notas do cabeçalho: o que a leitura corta e o que não corta (vão junto para a tela, o Copiloto e o MCP). */
+/** Notas do cabeçalho: o que a leitura corta e o que não corta (vão junto para a tela e o MCP). */
 export const NOTAS_DEFINICOES = [
   "Os números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje).",
   "Contratos importados não têm data de assinatura confiável: ficam fora de todo período e aparecem como lacuna a partir do dia em que foram integrados.",
@@ -104,11 +104,10 @@ export function referenciaDaLeitura(filtro: Pick<FiltroConversao, "agora">) {
  * Rodada 5 (P2): último dia em que um fato pode ser SELECIONADO pelo período = o menor entre o fim pedido e hoje.
  * Vale para a safra (contato no período), o movimento (proposta, assinatura, cancelamento, lançamento e sinal, cada
  * data separadamente), a cobertura (conversas sem cartão) e a trilha de correções. O cabeçalho mantém o período pedido
- * e informa o corte (`corteDeFatos`).
+ * e informa o corte (`corteDeFatos`). Código compartilhado com o painel legado (metricas.ts, fimEfetivoDosFatos).
  */
 export function fimDosFatos(filtro: Pick<FiltroConversao, "ate" | "agora">) {
-  const hoje = referenciaDaLeitura(filtro);
-  return filtro.ate < hoje ? filtro.ate : hoje;
+  return fimEfetivoDosFatos(filtro.ate, filtro.agora ?? new Date());
 }
 
 /** Fixa o relógio da leitura UMA vez: a situação do Pix, a data de referência e o `lidoEm` saem do mesmo instante. */
@@ -130,8 +129,13 @@ export type OportunidadeBase = {
   /** Data do primeiro marco (Contrato, Sinal, Fechada) ou contrato criado que sustenta a inferência; null sem inferência. */
   propostaInferidaEm: string | null;
   perdida: boolean; perdidaEm: string | null; perdaMotivo: string | null;
-  /** Cartão do Wall-e anonimizado OU atribuição efetiva com origem em cartão anonimizado (sqlAtribuicaoOculta): conta, mas sem campanha. */
+  /** Rodada 6 (P2): só o CARTÃO desta oportunidade anonimizado a pedido do titular — decide o nome, o aviso e o editor. */
   anonimizado: boolean;
+  /**
+   * Campanha e textos ocultos: o cartão anonimizado OU a atribuição efetiva com origem não visível (sqlAtribuicaoOculta:
+   * cartão anonimizado ou de outro ambiente, inclusive herdada). Conta, mas sem campanha e sem motivo de correção.
+   */
+  atribuicaoOculta: boolean;
   /**
    * Interno: cliente da negociação e se ela é a primeira dele (a única que pode herdar a origem do cliente). A trilha
    * lista as correções de qualquer nível ligado à oportunidade: negociação, contato e o cliente quando há herança possível.
@@ -192,8 +196,10 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   // Instante da leitura (o mesmo do `lidoEm`): a situação ATUAL da garantia do Pix é avaliada nele, não no fim do dia.
   const instante = (filtro.agora ?? new Date()).toISOString();
   const ambiente = ambienteDoDeploy();
+  // Rodada 6 (P2): "medido desde" = o primeiro contato VISÍVEL recebido até hoje em São Paulo (cartão futuro não abre medição).
   const medido = await tx.query<{ d: string | null }>(
-    `SELECT ${dia("min(k.recebido_em)")} AS d FROM marketing_contatos k WHERE k.empresa_id = $1::uuid${corteAmbiente("k", "$2")}`, [empresa, ambiente]);
+    `SELECT ${dia("min(k.recebido_em)")} AS d FROM marketing_contatos k WHERE k.empresa_id = $1::uuid${corteAmbiente("k", "$2")}
+        AND k.recebido_em < ${fimDoDia("$3")}`, [empresa, ambiente, hoje]);
 
   const ops = await tx.query<Record<string, string | boolean | null>>(
     `WITH base AS (
@@ -220,7 +226,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
               (SELECT min(mc.ocorrido_em) FROM oportunidades_marcos mc WHERE mc.empresa_id = $1::uuid AND mc.fechamento_id = f.id AND mc.etapa IN ('Contrato','Sinal','Fechada')),
               (SELECT min(ct.criado_em) FROM contratos ct WHERE ct.fechamento_id = f.id))`)} AS proposta_inferida_em,
             coalesce(${anonimizado("k.id")}, false) AS anonimizado,
-            -- A regra única de visibilidade (SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL, a mesma do painel legado): cartão
+            -- A regra única de visibilidade (sqlAtribuicaoOportunidadeVisivelCom132, a mesma do painel legado): cartão
             -- anonimizado ou atribuição efetiva com origem em cartão anonimizado (herdada do cliente inclusive) ⇒ conta, sem campanha.
             coalesce(a.oculta, false) AS atribuicao_oculta,
             CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
@@ -234,7 +240,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN fechamentos f ON f.id = b.fechamento_id
        LEFT JOIN clientes cl ON cl.id = coalesce(f.cliente_id, k.cliente_id) AND cl.empresa_id = $1::uuid
        LEFT JOIN clientes clp ON clp.id = cl.cliente_principal_id AND clp.empresa_id = $1::uuid
-       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL}) a ON true
+       LEFT JOIN LATERAL (${sqlAtribuicaoOportunidadeVisivelCom132(ambiente)}) a ON true
        LEFT JOIN marketing_atribuicoes ae ON ae.id = a.atribuicao_id AND ae.empresa_id = $1::uuid
        LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = $1::uuid
        LEFT JOIN LATERAL (SELECT min(oa.encerrada_em) AS registrada FROM oportunidades_acoes oa
@@ -303,7 +309,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
     `SELECT a.id::text, a.alvo_tipo, a.alvo_id::text, ${dia("a.registrado_em")} AS data, a.registrado_em::text AS registrado_em, a.motivo,
             u.nome AS autor, ant.campanha_id::text AS ant_campanha_id, cpa.nome AS ant_campanha_nome, ant.origem_codigo AS ant_origem,
             a.campanha_id::text AS nova_campanha_id, cpn.nome AS nova_campanha_nome, a.origem_codigo AS nova_origem,
-            ${sqlAtribuicaoLigadaAAnonimizado("a")} AS anonimizada
+            ${sqlAtribuicaoLigadaAAnonimizado("a", ambiente)} AS anonimizada
        FROM marketing_atribuicoes a
        JOIN marketing_atribuicoes ant ON ant.id = a.substitui_id AND ant.empresa_id = a.empresa_id
        LEFT JOIN marketing_campanhas cpa ON cpa.id = ant.campanha_id AND cpa.empresa_id = a.empresa_id
@@ -331,7 +337,8 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   return {
     medidoDesde: medido.rows[0]?.d ?? null,
     oportunidades: ops.rows.map((r) => {
-      // Cartão anonimizado: conta, mas a campanha some (a regra do detalhe de Marketing fora da revisão de privacidade).
+      // Cartão anonimizado ou atribuição oculta: conta, mas a campanha some (a regra do detalhe de Marketing fora da revisão
+      // de privacidade). O nome, o aviso e o editor seguem só o cartão anonimizado.
       const oculto = r.anonimizado === true || r.atribuicao_oculta === true;
       return {
         id: String(r.id), tipo: r.tipo as OportunidadeBase["tipo"], contatoId: txt(r.contato_id), fechamentoId: txt(r.fechamento_id),
@@ -340,7 +347,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         campanhaId: oculto ? null : txt(r.campanha_id), campanhaNome: oculto ? null : txt(r.campanha_nome), origemCodigo: txt(r.origem_codigo),
         fonteAtribuicao: txt(r.fonte_atribuicao), atribuicaoAlvo: txt(r.atribuicao_alvo),
         propostaRegistradaEm: txt(r.proposta_registrada_em), propostaConversaEm: txt(r.proposta_conversa_em), propostaInferidaEm: txt(r.proposta_inferida_em),
-        perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: oculto,
+        perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: r.anonimizado === true, atribuicaoOculta: oculto,
         cadeia: { primeiraDoCliente: r.cad_primeira === true, clienteId: txt(r.cad_cliente) },
       };
     }),
@@ -454,7 +461,7 @@ export function evidenciaProposta(op: OportunidadeBase, referencia: string): Evi
 
 /**
  * Taxa: denominador 0 ⇒ sem dados (valor null). Base pequena (denominador abaixo de 10) ⇒ valor null em TODOS os canais
- * (tela mostra só "n de d"; Copiloto e MCP recebem valor null com basePequena true): numerador e denominador seguem.
+ * (tela mostra só "n de d"; o MCP recebe valor null com basePequena true): numerador e denominador seguem.
  */
 export const BASE_MINIMA_TAXA = 10;
 export type Taxa = { numerador: number; denominador: number; valor: number | null; semDados: boolean; basePequena: boolean };
@@ -854,7 +861,7 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
     // A mesma regra de visibilidade: correção ligada a uma oportunidade de cartão anonimizado (inclusive a do cliente que
     // a negociação do cartão herda) sai sem motivo e sem campanha.
     // O corte vale também aqui (não só no SQL do carregamento): correção marcada anonimizada nunca sai com o texto.
-    if (!c.anonimizada && !ligadas.some((o) => o.anonimizado)) return [c];
+    if (!c.anonimizada && !ligadas.some((o) => o.atribuicaoOculta)) return [c];
     return [{ ...c, motivo: null, anonimizada: true, anterior: { ...c.anterior, campanhaId: null, campanhaNome: null }, nova: { ...c.nova, campanhaId: null, campanhaNome: null } }];
   });
   const somaLacuna = somar(lacuna);

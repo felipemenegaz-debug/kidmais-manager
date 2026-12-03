@@ -139,13 +139,7 @@ export function catalogoDisponivel(env: DependenciasGateway["env"], papel: strin
  */
 const CAPACIDADES_NAVEGACAO: ReadonlySet<string> = new Set(["abrir_tela", "abrir_festa"]);
 /** Buscas com parâmetro extraído do texto (PR 4): só por regra; o modelo de intenção não as preenche. */
-/**
- * Conversão por campanha (rodada 5, P1 período): o período sai só da lista de aceitação das regras
- * (`filtrosConversaoDoTexto`). Nenhum caminho de modelo (classificador, auxiliar, Luna, Planner) escolhe estas leituras,
- * porque chegaria com período vazio (padrão) mesmo quando a pergunta trouxe outro período.
- */
-const CONVERSAO_SO_POR_REGRA: ReadonlySet<string> = new Set(["conversao_campanhas", "detalhar_conversao_campanhas"]);
-const SO_POR_REGRA: ReadonlySet<string> = new Set([...CAPACIDADES_NAVEGACAO, "buscar_clientes", "buscar_catalogo", ...CONVERSAO_SO_POR_REGRA]);
+const SO_POR_REGRA: ReadonlySet<string> = new Set([...CAPACIDADES_NAVEGACAO, "buscar_clientes", "buscar_catalogo"]);
 /** Só como passo de plano (IA operacional): exige categoria + festa vinda do Core; o classificador nunca a escolhe. */
 const SO_PLANO: ReadonlySet<string> = new Set(["calcular_consumo"]);
 const paraClassificador = (catalogo: CapacidadeCatalogo[]) => catalogo.filter((c) => !SO_PLANO.has(c.id));
@@ -1076,9 +1070,7 @@ function portasOrquestracao(e: Execucao, usos: ModelUsage[]): PortasOrquestracao
       let modelo: PortaModeloClassificacao | null = null;
       if (opcoes.explicar && "fatos" in dados && deps.roteador && copilotoModeloAtivo(deps.env) && deps.roteador.disponivelPara("TEXTO_CURTO")) {
         try {
-          const autorizado = construirContextoAutorizado({ sessao, tenant: comprovado, contexto: e.contexto, capacidades: [...catalogoDisponivel(deps.env, comprovado.papelAtual, deps.acoes).filter((c) => c.tipo === "leitura").map((c) => c.id),
-            // A conversão (só por regra) já foi lida pela porta autorizada neste pedido: pode ser explicada.
-            ...(CONVERSAO_SO_POR_REGRA.has(dados.capacidade) ? [dados.capacidade] : [])] });
+          const autorizado = construirContextoAutorizado({ sessao, tenant: comprovado, contexto: e.contexto, capacidades: catalogoDisponivel(deps.env, comprovado.papelAtual, deps.acoes).filter((c) => c.tipo === "leitura").map((c) => c.id) });
           contextoModelo = construirContextoModelo(autorizado, [{ empresaId: rastreio.empresaId ?? "", estabelecimentoId: rastreio.estabelecimentoId ?? null, capacidade: dados.capacidade, resposta: dados }], { finalidade: "EXPLICAR_DADOS" });
         } catch (erro) {
           if (!(erro instanceof ContextoRecusado)) throw erro;
