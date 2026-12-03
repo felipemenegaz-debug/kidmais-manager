@@ -95,7 +95,7 @@ test("F1/F2: a rota da Agenda usa o executor só no GET e reaproveita escopo, un
   const post = rota.slice(rota.indexOf("export async function POST"));
   assert.match(get, /const tx = comSondagensDeCatalogoReutilizadas\(transacao\);/);
   assert.doesNotMatch(post, /comSondagensDeCatalogoReutilizadas/, "gravação não usa o executor de leitura");
-  assert.match(get, /montarConfigAdmin\(tx, escopo, tenant\.empresaComprovada, \{ dona, porEscopo: lido\.porEscopo, unidades: lido\.unidades \}\)/);
+  assert.match(get, /montarConfigAdmin\(tx, escopo, tenant\.empresaComprovada, \{ dona, porEscopo: lido\.porEscopo, unidades: lido\.unidades, regime: regimeDaTela\(lido\) \}\)/);
   assert.match(get, /podeResolverLegado: lido\.porEscopo && await podeResolverBloqueioLegado/);
   assert.doesNotMatch(get, /agendaPorEscopoInstalada\(/);
   assert.equal((get.match(/ehDonaDaConfigLegada\(/g) ?? []).length, 1);
