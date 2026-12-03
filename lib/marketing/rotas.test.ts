@@ -21,7 +21,7 @@ test('cobertura: toda API administrativa de Marketing passa pela guarda; plano e
     assert.ok(!/empresaId\s*:\s*(corpo|input|acao)\./.test(f), `${r}: empresa nunca vem do corpo`);
     if (basicas.includes(r)) { assert.match(f, /plano: false/, r); continue; }
     assert.ok(!/plano: false/.test(f), `${r}: Marketing exige o plano`);
-    assert.ok(/rotaMarketing\(/.test(f) || /exigirRecursoPlano\(tx, tenant\.empresaComprovada, "MARKETING"\)/.test(f), `${r}: plano MARKETING`);
+    assert.ok(/rotaMarketing(Depois)?\(/.test(f) || /exigirRecursoPlano\(tx, tenant\.empresaComprovada, "MARKETING"\)/.test(f), `${r}: plano MARKETING`);
     assert.ok(/MARKETING_(VISUALIZAR|CAMPANHAS_EDITAR|SITE_EDITAR|SITE_PUBLICAR|DOMINIO_CONFIGURAR|AUTOMACOES_GERIR)|exigirGestaoNoTenant/.test(f), `${r}: capacidade ou Gestão`);
   }
   // Contato captado (dado do Marketing) não fica aberto pela rota básica de origem.

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import RelatorioFunil from '../oportunidades/RelatorioFunil';
+import FunilPaginasPublicas from './FunilPaginasPublicas';
 import {finsDeSemanaLivres,custoEstimadoPorContrato} from '@/lib/marketing/resultados-ui';
 import { useState } from 'react';
 import type { PainelMarketing, LinhaPainel } from '@/lib/marketing/metricas';
@@ -83,6 +84,7 @@ export default function MarketingVisao() {
         <AtribuicaoExplicada />
       </section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
+      <FunilPaginasPublicas de={de} ate={ate} comUnidade={Boolean(unidadeId)}/>
       <section className={styles.cartao} aria-labelledby="t-datas">
         <h2 id="t-datas">Datas vagas para divulgar <span className={styles.selo}>sugestão</span></h2>
         <p className={styles.muted}>Lido da agenda atual{dados.sugestoes.escopo === 'EMPRESA' && unidadeId ? ' (agenda da empresa: esta unidade não tem agenda própria)' : ''}. Nada é reservado, bloqueado ou precificado por aqui.</p>
