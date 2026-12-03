@@ -150,3 +150,6 @@ UNIDADES_MULTIPLAS=false
 # UMAMI_API_KEY=<CHAVE_DE_API_DO_UMAMI>
 # UMAMI_FUNIL_WEBSITE_ID=<UUID_DO_SITE_IAFEST>
 # UMAMI_FUNIL_MEDICAO_DESDE=AAAA-MM-DD
+# Site e visitas (Marketing) usa a mesma base, chave e site. Deixe a linha abaixo desativada até o 5º pagante
+# e a contratação do Umami Pro com chave de API. A data é o primeiro dia civil inteiro medido em São Paulo.
+# UMAMI_PAINEL_MEDICAO_DESDE=2026-12-04

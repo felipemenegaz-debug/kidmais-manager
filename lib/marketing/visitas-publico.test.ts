@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { carregarModulo } from '../acessos/teste-carregador.ts';
+import { itensNavegacao, VISITAS_MARKETING } from '../admin/navegacao.ts';
+import { COTA_EMPRESA, CORPO_MAX, JANELA_COTA_MS, TIMEOUT_MS, criarLeitorUmami } from './funil-publico-umami.ts';
+import { configuracaoPainelVisitas, montarPainelVisitas, resolverPeriodoVisitas, type RespostaVisitas } from './visitas-publico.ts';
+
+const A = '11111111-1111-4111-8111-111111111111';
+const B = '22222222-2222-4222-8222-222222222222';
+const ENV = {
+  UMAMI_API_URL: 'https://api.umami.is/v1',
+  UMAMI_API_KEY: 'chave-sintetica',
+  UMAMI_FUNIL_WEBSITE_ID: '11111111-2222-4333-8444-555555555555',
+  UMAMI_PAINEL_MEDICAO_DESDE: '2026-12-04',
+};
+const CFG = configuracaoPainelVisitas(ENV)!;
+const PERIODO = { de: '2026-12-04', ate: '2026-12-05' };
+const QS = '?de=2026-12-04&ate=2026-12-05';
+const TAGS = new Map([['buffet-a', 8], ['buffet-b', 41], ['_global', 5]]);
+
+function respostaUmami(url: URL) {
+  const n = TAGS.get(url.searchParams.get('tag') ?? '') ?? 0;
+  if (url.pathname.endsWith('/event-data/values')) return Response.json([]);
+  if (url.pathname.endsWith('/stats')) {
+    return Response.json({ pageviews: n * 3, visitors: n, visits: n * 2, bounces: n, totaltime: n * 60 });
+  }
+  if (url.pathname.endsWith('/pageviews')) {
+    const x = new Date(Number(url.searchParams.get('startAt'))).toISOString().slice(0, 10) + ' 00:00:00';
+    return Response.json({ pageviews: [{ x, y: n * 3 }], sessions: [{ x, y: n * 2 }] });
+  }
+  switch (url.searchParams.get('type')) {
+    case 'path': return Response.json([{ x: '/buffet', y: n }, { x: '/orcamento', y: 4 }, { x: '/outra', y: 2 }]);
+    case 'referrer': return Response.json([{ x: '', y: 9 }, ...Array.from({ length: 7 }, (_, i) => ({ x: 'https://origem' + i + '.test/caminho', y: 7 - i }))]);
+    case 'device': return Response.json([{ x: 'mobile', y: n }, { x: 'desktop', y: 4 }, { x: 'tablet', y: 2 }]);
+    case 'city': return Response.json([{ x: 'Recife', y: n }, { x: 'Olinda', y: 4 }, { x: 'Paulista', y: 1 }]);
+    default: throw new Error('Endpoint inesperado');
+  }
+}
+
+function leitorFalso(responder: (url: URL, init?: RequestInit) => Response | Promise<Response> = respostaUmami) {
+  const chamadas: { url: URL; init?: RequestInit }[] = [];
+  const falhas: string[] = [];
+  let agora = 0;
+  const leitor = criarLeitorUmami({
+    agora: () => agora, registrar: (codigo) => falhas.push(codigo),
+    fetch: async (entrada, init) => {
+      const url = new URL(String(entrada));
+      chamadas.push({ url, init });
+      return responder(url, init);
+    },
+  });
+  return { leitor, chamadas, falhas, avancar: (ms: number) => { agora += ms; } };
+}
+
+function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: string, papel = 'REPRESENTANTE_AUTORIZADO', log: string[] = []) {
+  const tx = { async query(sql: string, params: string[]) {
+    log.push(sql);
+    if (/FROM empresas WHERE id/.test(sql)) {
+      assert.deepEqual(params, [empresa]);
+      return { rows: [{ codigo: empresa === A ? 'buffet-a' : 'buffet-b', status: 'ATIVA' }] };
+    }
+    return { rows: [] };
+  } };
+  const rota = carregarModulo('app/api/admin/marketing/visitas/route.ts', {
+    'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ empresa_ativa_id: empresa }) },
+    'db/postgres': { db: () => tx },
+    'saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (t: unknown, tenant: unknown) => unknown) => {
+      log.push('BEGIN');
+      try { return await work(tx, { empresaComprovada: empresa, membershipId: 'm', papelAtual: papel }); }
+      finally { log.push('COMMIT'); }
+    } },
+    'assinatura/recursos-plano': { exigirRecursoPlano: async (_tx: unknown, id: string, recurso: string) => {
+      assert.equal(id, empresa);
+      assert.equal(recurso, 'MARKETING');
+    } },
+    'clientes/services': { isClienteServiceError: () => false },
+    'lib/marketing/funil-publico-umami': { leitorUmamiDoProcesso: () => leitor },
+  }) as Record<'GET' | 'HEAD', (request: unknown) => Promise<Response>>;
+  return (method: 'GET' | 'HEAD', qs = QS, headers = new Headers()) =>
+    rota[method]({ method, nextUrl: new URL('http://painel.test/api/admin/marketing/visitas' + qs), headers });
+}
+
+async function comEnv(alteracoes: Record<string, string | undefined>, work: () => Promise<void>) {
+  const chaves = [...Object.keys(ENV), 'UMAMI_FUNIL_MEDICAO_DESDE', 'RENDER', 'RENDER_SERVICE_ID', 'KIDMAIS_DEPLOY_ENV',
+    'AGENDA_PUBLICA_EMPRESA_ID', 'AGENDA_PUBLICA_EMPRESA_CODIGO'];
+  const antes = chaves.map((chave) => [chave, process.env[chave]] as const);
+  const valores: Record<string, string | undefined> = { ...ENV, ...alteracoes };
+  try {
+    for (const chave of chaves) {
+      const valor = valores[chave];
+      if (valor === undefined) delete process.env[chave];
+      else process.env[chave] = valor;
+    }
+    await work();
+  } finally {
+    for (const [chave, valor] of antes) {
+      if (valor === undefined) delete process.env[chave];
+      else process.env[chave] = valor;
+    }
+  }
+}
+
+function ligado(dados: RespostaVisitas) {
+  assert.ok(dados.ligado);
+  return dados;
+}
+
+test('rota só lê a tag da sessão, mesmo com empresa, tag e cabeçalhos forjados', async () => {
+  const log: string[] = [];
+  const { leitor, chamadas } = leitorFalso((url) => {
+    assert.equal(log.at(-1), 'COMMIT');
+    return respostaUmami(url);
+  });
+  await comEnv({}, async () => {
+    const consulta = QS + '&empresa=' + B + '&tag=buffet-b';
+    const headers = new Headers({ 'x-empresa': B, 'x-empresa-id': B, 'x-umami-tag': 'buffet-b', tag: 'buffet-b' });
+    const rotaA = carregarRota(leitor, A, undefined, log);
+    assert.equal((await rotaA('HEAD')).status, 204);
+    assert.equal(chamadas.length, 0);
+    const respA = await rotaA('GET', consulta, headers);
+    assert.equal(respA.status, 200);
+    const a = ligado((await respA.json()).data);
+    assert.equal(a.blocos.resumo.dados?.atual.visitantes, 8);
+    assert.equal(a.blocos.porDia.dados?.[0].visitas, 16);
+    assert.equal(a.blocos.paginas.dados?.[0].total, 8);
+    assert.equal(chamadas.length, 6);
+    assert.ok(chamadas.every(({ url }) => url.searchParams.get('tag') === 'buffet-a'));
+    const serie = chamadas.find(({ url }) => url.pathname.endsWith('/pageviews'));
+    assert.equal(serie?.url.searchParams.get('unit'), 'day');
+    assert.equal(serie?.url.searchParams.get('timezone'), 'America/Sao_Paulo');
+    assert.equal(new Headers(serie?.init?.headers).get('x-umami-api-key'), ENV.UMAMI_API_KEY);
+
+    const respB = await carregarRota(leitor, B, undefined, log)('GET', QS + '&tag=buffet-a');
+    const b = ligado((await respB.json()).data);
+    assert.equal(b.blocos.resumo.dados?.atual.visitantes, 41);
+    assert.ok(chamadas.slice(6).every(({ url }) => url.searchParams.get('tag') === 'buffet-b'));
+    for (const proibido of [...Object.values(ENV).slice(0, 3), 'buffet-a', 'buffet-b', '_global']) {
+      assert.ok(!JSON.stringify([a, b]).includes(proibido));
+    }
+    const negado = carregarRota(leitor, B, 'ADMINISTRATIVO');
+    assert.equal((await negado('GET')).status, 403);
+    assert.equal((await negado('HEAD')).status, 403);
+    assert.equal(chamadas.length, 12);
+  });
+});
+
+test('empresa legada soma as duas tags e completa os blocos após renovar a cota', async () => {
+  const { leitor, chamadas, avancar } = leitorFalso();
+  await comEnv({ AGENDA_PUBLICA_EMPRESA_ID: A, AGENDA_PUBLICA_EMPRESA_CODIGO: 'buffet-a' }, async () => {
+    const rota = carregarRota(leitor, A);
+    const parcial = ligado((await (await rota('GET')).json()).data);
+    assert.deepEqual(parcial.blocos.resumo.dados?.atual, { visitantes: 13, visitas: 26, rejeicao: 0.5, tempoMedio: 30 });
+    assert.deepEqual(parcial.blocos.porDia.dados, [{ data: '2026-12-04', visitas: 26 }, { data: '2026-12-05', visitas: 0 }]);
+    assert.deepEqual(parcial.blocos.cidades.dados, [
+      { rotulo: 'Recife', total: 13 }, { rotulo: 'Olinda', total: 8 }, { rotulo: 'Outras', total: 2 },
+    ]);
+    assert.equal(parcial.blocos.aparelhos.dados, null);
+    assert.equal(chamadas.length, COTA_EMPRESA);
+    assert.deepEqual(chamadas.filter(({ url }) => url.pathname.endsWith('/stats')).map(({ url }) => url.searchParams.get('tag')), ['buffet-a', '_global']);
+    avancar(JANELA_COTA_MS);
+    const completo = ligado((await (await rota('GET')).json()).data);
+    assert.deepEqual(completo.blocos.aparelhos.dados, [
+      { rotulo: 'Celular', total: 13 }, { rotulo: 'Computador', total: 8 }, { rotulo: 'Tablet', total: 4 },
+    ]);
+    assert.equal(chamadas.length, 12);
+  });
+});
+
+test('desligado com configuração incompleta ou inválida, sem consulta de empresa nem Umami', async () => {
+  for (const alteracoes of [
+    { UMAMI_API_KEY: undefined }, { UMAMI_FUNIL_WEBSITE_ID: undefined }, { UMAMI_PAINEL_MEDICAO_DESDE: undefined },
+    { UMAMI_PAINEL_MEDICAO_DESDE: '2026-02-30' }, { UMAMI_API_URL: 'http://localhost:3300/api', RENDER: 'true' },
+  ]) {
+    await comEnv(alteracoes, async () => {
+      const { leitor, chamadas } = leitorFalso();
+      const log: string[] = [];
+      const rota = carregarRota(leitor, A, undefined, log);
+      const resp = await rota('GET', '?de=invalida');
+      assert.equal(resp.status, 200);
+      assert.deepEqual((await resp.json()).data, { ligado: false });
+      assert.equal((await rota('HEAD')).status, 404);
+      assert.ok(!log.some((linha) => linha.includes('FROM empresas')));
+      assert.equal(chamadas.length, 0);
+    });
+  }
+  const permissoes = { gestaoEmpresa: true, plataforma: false, marketing: true };
+  assert.ok(!itensNavegacao(permissoes).includes(VISITAS_MARKETING));
+  assert.ok(itensNavegacao({ ...permissoes, marketingVisitas: true }).includes(VISITAS_MARKETING));
+  assert.ok(!itensNavegacao({ ...permissoes, marketing: false, marketingVisitas: true }).includes(VISITAS_MARKETING));
+});
+
+test('períodos, corte, nomes públicos, origens limitadas e cidades com pelo menos cinco', async () => {
+  for (const [dias, de] of [[7, '2026-12-25'], [30, '2026-12-02'], [90, '2026-10-03']]) {
+    assert.deepEqual(resolverPeriodoVisitas(new URLSearchParams('dias=' + dias), '2026-12-31'), { de, ate: '2026-12-31' });
+  }
+  for (const params of ['dias=8', 'de=2026-02-30', 'de=2026-12-31&ate=2026-12-30']) {
+    assert.throws(() => resolverPeriodoVisitas(new URLSearchParams(params), '2026-12-31'), { code: 'PERIODO_INVALIDO' });
+  }
+  const { leitor, chamadas } = leitorFalso();
+  const semCobertura = ligado(await montarPainelVisitas(CFG, A, ['buffet-a'], { de: '2026-12-01', ate: '2026-12-03' }, leitor));
+  assert.equal(semCobertura.desde, null);
+  assert.equal(chamadas.length, 0);
+
+  const dados = ligado(await montarPainelVisitas(CFG, A, ['buffet-a'], { ...PERIODO, de: '2026-12-01' }, leitor));
+  assert.equal(dados.desde, '2026-12-04');
+  assert.ok(chamadas.every(({ url }) => Number(url.searchParams.get('startAt')) === Date.parse('2026-12-04T03:00:00Z')));
+  assert.equal(dados.blocos.resumo.dados?.variacao, null);
+  assert.equal(dados.blocos.resumo.aviso, null);
+  assert.deepEqual(dados.blocos.paginas.dados?.map(({ rotulo }) => rotulo), ['Perfil do buffet', 'Orçamento', 'Outras']);
+  assert.equal(dados.blocos.origens.dados?.length, 7);
+  assert.equal(dados.blocos.origens.dados?.[0].rotulo, 'Direto ou WhatsApp');
+  assert.deepEqual(dados.blocos.origens.dados?.at(-1), { rotulo: 'Outras', total: 3 });
+  assert.deepEqual(dados.blocos.cidades.dados, [{ rotulo: 'Recife', total: 8 }, { rotulo: 'Outras', total: 5 }]);
+});
+
+test('comparação de mesma duração, contada a partir do primeiro dia medido', async () => {
+  const { leitor, chamadas } = leitorFalso((url) => {
+    if (url.pathname.endsWith('/stats') && Number(url.searchParams.get('startAt')) === Date.parse('2026-12-04T03:00:00Z')) {
+      return Response.json({ pageviews: 16, visitors: 5, visits: 8, bounces: 2, totaltime: 160 });
+    }
+    return respostaUmami(url);
+  });
+  const dados = ligado(await montarPainelVisitas(CFG, A, ['buffet-a'], { de: '2026-12-06', ate: '2026-12-07' }, leitor));
+  assert.deepEqual(dados.blocos.resumo.dados?.variacao, { visitantes: 3, visitas: 8, rejeicao: 0.25, tempoMedio: 10 });
+  const stats = chamadas.filter(({ url }) => url.pathname.endsWith('/stats'));
+  assert.equal(stats.length, 2);
+  const janelas = stats.map(({ url }) => Number(url.searchParams.get('endAt')) - Number(url.searchParams.get('startAt')));
+  assert.deepEqual(janelas, [172_799_999, 172_799_999]);
+});
+
+test('401, 500, timeout, corpo grande e formato errado afetam apenas o bloco da chamada', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cancelados: string[] = [];
+  function erro(codigo: number) {
+    const corpo = new ReadableStream({ cancel() { cancelados.push(String(codigo)); } });
+    return new Response(corpo, { status: codigo });
+  }
+  const { leitor, falhas } = leitorFalso((url, init) => {
+    if (url.pathname.endsWith('/pageviews')) return new Promise((_resolver, rejeitar) => {
+      init?.signal?.addEventListener('abort', () => rejeitar(new Error('abortado')), { once: true });
+    });
+    switch (url.searchParams.get('type')) {
+      case 'path': return erro(401);
+      case 'referrer': return erro(500);
+      case 'device': return new Response('á'.repeat(CORPO_MAX / 2 + 1));
+      case 'city': return Response.json([{ x: 'Cidade', y: '5' }]);
+      default: return respostaUmami(url);
+    }
+  });
+  const consulta = montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor);
+  t.mock.timers.tick(TIMEOUT_MS);
+  const dados = ligado(await consulta);
+  assert.equal(dados.blocos.resumo.dados?.atual.visitantes, 8);
+  for (const id of ['porDia', 'paginas', 'origens', 'aparelhos', 'cidades'] as const) {
+    assert.equal(dados.blocos[id].dados, null);
+    assert.ok(dados.blocos[id].aviso);
+  }
+  assert.deepEqual(cancelados.sort(), ['401', '500']);
+  assert.deepEqual(falhas.sort(), ['UMAMI_CORPO_GRANDE', 'UMAMI_FORMATO', 'UMAMI_HTTP_401', 'UMAMI_HTTP_500', 'UMAMI_TIMEOUT']);
+});
+
+test('painel e funil compartilham a cota; cache do painel vale 15 minutos e não empresta métricas a outra empresa', async () => {
+  const { leitor, chamadas, avancar } = leitorFalso();
+  await leitor.lerFunil(CFG, A, ['buffet-a'], 1, 2);
+  await leitor.lerFunil(CFG, A, ['buffet-a'], 3, 4);
+  const semCota = ligado(await montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor));
+  assert.ok(Object.values(semCota.blocos).every(({ dados, aviso }) => dados === null && aviso));
+  assert.equal(chamadas.length, COTA_EMPRESA);
+
+  avancar(JANELA_COTA_MS);
+  await Promise.all([
+    montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor),
+    montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor),
+  ]);
+  assert.equal(chamadas.length, COTA_EMPRESA + 6);
+  avancar(15 * 60_000 - 1);
+  await montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor);
+  assert.equal(chamadas.length, COTA_EMPRESA + 6);
+  await leitor.lerEstatisticas(CFG, B, 'buffet-a', Date.parse('2026-12-04T03:00:00Z'), Date.parse('2026-12-06T02:59:59.999Z'));
+  assert.equal(chamadas.length, COTA_EMPRESA + 7);
+  avancar(1);
+  await montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor);
+  assert.equal(chamadas.length, COTA_EMPRESA + 13);
+});

@@ -1,4 +1,4 @@
-import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, type ConfiguracaoFunilPublico, type EtapaFunilPublico, type LinhaUmami } from "./funil-publico.ts";
+import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, dataCivilValida, type ConfiguracaoFunilPublico, type EtapaFunilPublico, type LinhaUmami } from "./funil-publico.ts";
 
 /**
  * Leitura do Umami para o funil público. Só servidor; a chave nunca sai daqui (nem em log nem em erro).
@@ -17,10 +17,53 @@ const VALIDADE_FECHADO_MS = 60 * 60_000;
 const VALIDADE_FALHA_MS = 60_000;
 
 export type CodigoFalhaUmami = "UMAMI_TIMEOUT" | "UMAMI_REDE" | "UMAMI_FORMATO" | "UMAMI_CORPO_GRANDE" | "UMAMI_COTA" | `UMAMI_HTTP_${number}`;
-export type LeituraEtapa = { ok: true; linhas: LinhaUmami[] } | { ok: false; codigo: CodigoFalhaUmami };
+type FalhaUmami = { ok: false; codigo: CodigoFalhaUmami };
+type LeituraUmami<T> = { ok: true; dados: T } | FalhaUmami;
+export type LeituraEtapa = { ok: true; linhas: LinhaUmami[] } | FalhaUmami;
 
-type Entrada = { leitura: LeituraEtapa; expiraEm: number };
 type Dependencias = { fetch: typeof fetch; agora: () => number; registrar: (codigo: CodigoFalhaUmami) => void };
+export type MetricaPainelUmami = "path" | "referrer" | "device" | "city";
+const VALIDADE_PAINEL_MS = 15 * 60_000;
+const CAMPOS_STATS = ["pageviews", "visitors", "visits", "bounces", "totaltime"] as const;
+export type EstatisticasUmami = Record<(typeof CAMPOS_STATS)[number], number>;
+
+function contagem(valor: unknown): valor is number {
+  return typeof valor === "number" && Number.isSafeInteger(valor) && valor >= 0;
+}
+
+function validarStats(corpo: unknown): EstatisticasUmami | null {
+  if (!corpo || typeof corpo !== "object") return null;
+  const campos = corpo as Record<string, unknown>;
+  const dados = {} as EstatisticasUmami;
+  for (const campo of CAMPOS_STATS) {
+    const valor = campos[campo];
+    if (!contagem(valor)) return null;
+    dados[campo] = valor;
+  }
+  return dados.visits >= dados.bounces ? dados : null;
+}
+
+function validarLinhasXY(corpo: unknown): LinhaUmami[] | null {
+  if (!Array.isArray(corpo)) return null;
+  const linhas: LinhaUmami[] = [];
+  for (const item of corpo) {
+    if (!item || typeof item !== "object") return null;
+    const { x, y } = item as Record<string, unknown>;
+    if ((typeof x !== "string" && x !== null) || !contagem(y)) return null;
+    linhas.push({ value: x ?? "", total: y });
+  }
+  return linhas;
+}
+
+function validarSerie(corpo: unknown): LinhaUmami[] | null {
+  if (!corpo || typeof corpo !== "object") return null;
+  const { pageviews, sessions } = corpo as Record<string, unknown>;
+  const vistas = validarLinhasXY(pageviews);
+  const visitas = validarLinhasXY(sessions);
+  const data = /^\d{4}-\d{2}-\d{2}(?:[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+  if (!vistas || !visitas || ![...vistas, ...visitas].every(({ value }) => data.test(value) && dataCivilValida(value.slice(0, 10)))) return null;
+  return visitas.map(({ value, total }) => ({ value: value.slice(0, 10), total }));
+}
 
 export function validarLinhas(corpo: unknown): LinhaUmami[] | null {
   if (!Array.isArray(corpo)) return null;
@@ -72,8 +115,6 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
     agora: deps.agora ?? Date.now,
     registrar: deps.registrar ?? ((codigo) => console.warn(`[marketing/funil-publico] ${codigo}`)),
   };
-  const cache = new Map<string, Entrada>();
-  const emVoo = new Map<string, Promise<LeituraEtapa>>();
   // Janela móvel única (no máximo COTA_PROCESSO registros): a empresa vai junto do instante e sai com ele (Astra r3 P3).
   const uso: { em: number; empresaId: string }[] = [];
 
@@ -86,16 +127,34 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
     return true;
   }
 
-  function guardar(chave: string, leitura: LeituraEtapa, fimMs: number) {
-    const validade = !leitura.ok ? VALIDADE_FALHA_MS : fimMs >= d.agora() ? VALIDADE_ABERTO_MS : VALIDADE_FECHADO_MS;
-    cache.delete(chave);
-    cache.set(chave, { leitura, expiraEm: d.agora() + validade });
-    while (cache.size > MAX_ENTRADAS) cache.delete(cache.keys().next().value as string);
+  function criarCache<T>() {
+    const cache = new Map<string, { leitura: LeituraUmami<T>; expiraEm: number }>();
+    const emVoo = new Map<string, Promise<LeituraUmami<T>>>();
+    async function ler(chave: string, empresaId: string, validade: () => number, buscarDados: () => Promise<LeituraUmami<T>>) {
+      const guardada = cache.get(chave);
+      if (guardada && guardada.expiraEm > d.agora()) return guardada.leitura;
+      const voando = emVoo.get(chave);
+      if (voando) return voando;
+      if (!podeGastar(empresaId)) return { ok: false, codigo: "UMAMI_COTA" } as const;
+      const promessa = buscarDados().then((leitura) => {
+        if (!leitura.ok) d.registrar(leitura.codigo);
+        cache.delete(chave);
+        cache.set(chave, { leitura, expiraEm: d.agora() + (leitura.ok ? validade() : VALIDADE_FALHA_MS) });
+        while (cache.size > MAX_ENTRADAS) cache.delete(cache.keys().next().value as string);
+        return leitura;
+      }).finally(() => emVoo.delete(chave));
+      emVoo.set(chave, promessa);
+      return promessa;
+    }
+    return { ler, cache, emVoo };
   }
 
-  async function buscar(cfg: ConfiguracaoFunilPublico, evento: EtapaFunilPublico, inicioMs: number, fimMs: number): Promise<LeituraEtapa> {
-    const url = `${cfg.base}/websites/${encodeURIComponent(cfg.websiteId)}/event-data/values?`
-      + new URLSearchParams({ startAt: String(inicioMs), endAt: String(fimMs), eventName: evento, propertyName: "empresa" }).toString();
+  const funil = criarCache<LinhaUmami[]>();
+  const painelLinhas = criarCache<LinhaUmami[]>();
+  const painelStats = criarCache<EstatisticasUmami>();
+
+  async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown) => T | null): Promise<LeituraUmami<T>> {
+    const url = `${cfg.base}/websites/${encodeURIComponent(cfg.websiteId)}/${recurso}?${new URLSearchParams(params)}`;
     const controle = new AbortController();
     const relogio = setTimeout(() => controle.abort(), TIMEOUT_MS);
     try {
@@ -111,8 +170,8 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
       if (texto === null) return { ok: false, codigo: "UMAMI_CORPO_GRANDE" };
       let corpo: unknown;
       try { corpo = JSON.parse(texto); } catch { return { ok: false, codigo: "UMAMI_FORMATO" }; }
-      const linhas = validarLinhas(corpo);
-      return linhas ? { ok: true, linhas } : { ok: false, codigo: "UMAMI_FORMATO" };
+      const dados = validar(corpo);
+      return dados === null ? { ok: false, codigo: "UMAMI_FORMATO" } : { ok: true, dados };
     } catch {
       return { ok: false, codigo: controle.signal.aborted ? "UMAMI_TIMEOUT" : "UMAMI_REDE" };
     } finally {
@@ -123,18 +182,34 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   async function lerEtapa(cfg: ConfiguracaoFunilPublico, empresaId: string, evento: EtapaFunilPublico, inicioMs: number, fimMs: number): Promise<LeituraEtapa> {
     // A chave do cache nunca leva a chave da API nem a empresa: a lista é a mesma para todos os buffets.
     const chave = `${cfg.base}|${cfg.websiteId}|${evento}|${inicioMs}|${fimMs}`;
-    const guardada = cache.get(chave);
-    if (guardada && guardada.expiraEm > d.agora()) return guardada.leitura;
-    const voando = emVoo.get(chave);
-    if (voando) return voando;
-    if (!podeGastar(empresaId)) return { ok: false, codigo: "UMAMI_COTA" };
-    const promessa = buscar(cfg, evento, inicioMs, fimMs).then((leitura) => {
-      if (!leitura.ok) d.registrar(leitura.codigo);
-      guardar(chave, leitura, fimMs);
-      return leitura;
-    }).finally(() => emVoo.delete(chave));
-    emVoo.set(chave, promessa);
-    return promessa;
+    const leitura = await funil.ler(chave, empresaId, () => fimMs >= d.agora() ? VALIDADE_ABERTO_MS : VALIDADE_FECHADO_MS,
+      () => buscar(cfg, "event-data/values", {
+        startAt: String(inicioMs), endAt: String(fimMs), eventName: evento, propertyName: "empresa",
+      }, validarLinhas));
+    return leitura.ok ? { ok: true, linhas: leitura.dados } : leitura;
+  }
+
+  function lerPainel<T>(
+    cache: ReturnType<typeof criarCache<T>>, cfg: ConfiguracaoFunilPublico,
+    empresaId: string, tag: string, inicioMs: number, fimMs: number,
+    recurso: string, opcoes: Record<string, string>, validar: (corpo: unknown) => T | null,
+  ) {
+    const params = { ...opcoes, startAt: String(inicioMs), endAt: String(fimMs), tag };
+    const chave = JSON.stringify([cfg.base, cfg.websiteId, empresaId, recurso, params]);
+    return cache.ler(chave, empresaId, () => VALIDADE_PAINEL_MS, () => buscar(cfg, recurso, params, validar));
+  }
+
+  function lerEstatisticas(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number) {
+    return lerPainel(painelStats, cfg, empresaId, tag, inicioMs, fimMs, "stats", {}, validarStats);
+  }
+
+  function lerSerie(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number) {
+    return lerPainel(painelLinhas, cfg, empresaId, tag, inicioMs, fimMs, "pageviews",
+      { unit: "day", timezone: "America/Sao_Paulo" }, validarSerie);
+  }
+
+  function lerMetrica(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number, type: MetricaPainelUmami) {
+    return lerPainel(painelLinhas, cfg, empresaId, tag, inicioMs, fimMs, "metrics", { type }, validarLinhasXY);
   }
 
   /**
@@ -153,11 +228,12 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
     return { site, falhas, falhou: falhas.length > 0 };
   }
 
-  return { lerEtapa, lerFunil, _estado: { cache, emVoo, uso } };
+  return { lerEtapa, lerFunil, lerEstatisticas, lerSerie, lerMetrica, _estado: { cache: funil.cache, emVoo: funil.emVoo, uso } };
 }
 
-let leitorDoProcesso: ReturnType<typeof criarLeitorUmami> | null = null;
+// As duas rotas podem ser empacotadas em pontos de entrada distintos no mesmo processo.
+const estadoDoProcesso = globalThis as typeof globalThis & { leitorUmamiMarketing?: ReturnType<typeof criarLeitorUmami> };
 export function leitorUmamiDoProcesso() {
-  leitorDoProcesso ??= criarLeitorUmami();
-  return leitorDoProcesso;
+  estadoDoProcesso.leitorUmamiMarketing ??= criarLeitorUmami();
+  return estadoDoProcesso.leitorUmamiMarketing;
 }

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { trocarEmpresaAtiva } from '@/lib/http/admin-fetch';
+import { adminFetch, trocarEmpresaAtiva } from '@/lib/http/admin-fetch';
 import { encerrarBuscasDaAba, marcaDaSessao, registrarContextoEmpresa, reiniciarContextoEmpresa, saidaDaSessaoEmAndamento, sessaoObsoletaDesde } from '@/lib/http/contexto-empresa-cliente';
 import { conferirLeituraDaSessao, enderecoFinal } from '@/lib/enderecos/cliente';
 import styles from './shell.module.css';
@@ -9,7 +9,7 @@ import tokens from './tokens.module.css';
 import admin from './admin.module.css';
 import Link from 'next/link';
 import { AdminIcon, type AdminIconName } from './AdminIcon';
-import { itemAtivo, itensNavegacao, type MenuSatisfacaoNavegacao, type PermissoesNavegacao } from '@/lib/admin/navegacao';
+import { itemAtivo, itensNavegacao, VISITAS_MARKETING, type MenuSatisfacaoNavegacao, type PermissoesNavegacao } from '@/lib/admin/navegacao';
 import { lembrarCsrf, sairDaSessao } from './sair';
 import { PermissoesAdminContext } from './PermissoesAdmin';
 
@@ -48,9 +48,21 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const path = vitrine?.caminho ?? pathReal;
     const [name, setName] = useState<string | null>(vitrine?.nome ?? null);
     // D7: Configurações da empresa seguem o papel NA EMPRESA selecionada; as da instalação, a autoridade de plataforma.
-    const [permissoes, setPermissoes] = useState<PermissoesNavegacao>({ gestaoEmpresa: Boolean(vitrine), plataforma: Boolean(vitrine) });
+    const [permissoesSessao, setPermissoes] = useState<PermissoesNavegacao>({ gestaoEmpresa: Boolean(vitrine), plataforma: Boolean(vitrine) });
     const [empresa, setEmpresa] = useState<{ nome: string; selecaoNecessaria: boolean; desenvolvedor: boolean } | null>(null);
     const [contexto, setContexto] = useState<ContextoSessaoCliente | null>(null);
+    const [empresaComVisitas, setEmpresaComVisitas] = useState<string | null>(null);
+    const empresaMarketing = permissoesSessao.marketing && contexto?.empresaAtual?.id;
+    useEffect(() => {
+        if (!empresaMarketing) return;
+        const controle = new AbortController();
+        adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal: controle.signal }).then((resposta) => {
+            if (!controle.signal.aborted) setEmpresaComVisitas(resposta.status === 204 ? empresaMarketing : null);
+        }).catch(() => {
+            if (!controle.signal.aborted) setEmpresaComVisitas(null);
+        });
+        return () => controle.abort();
+    }, [empresaMarketing]);
     const [comercial, setComercial] = useState<ComercialCliente | null>(null);
     const [cadastroAberto, setCadastroAberto] = useState(false);
     const [trocando, setTrocando] = useState(false);
@@ -173,6 +185,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 <p><button type="button" onClick={() => window.location.reload()}>Tentar novamente</button> <a href="/admin/login" style={{ marginLeft: 12 }}>Ir para o login</a></p></div>}
         </div></div>;
     const semEmpresa = !vitrine && contexto !== null && contexto.empresas.length === 0;
+    const permissoes = { ...permissoesSessao, marketingVisitas: Boolean(empresaMarketing && empresaComVisitas === empresaMarketing) };
     const itens = semEmpresa ? [] : itensNavegacao(permissoes);
     const grupos = ['Principal', 'Operação', 'Marketing', 'Satisfação', 'Financeiro', 'Configurações'] as const;
     async function escolherEmpresa(id: string) {
@@ -287,6 +300,7 @@ function iconeDaRota(href: string): AdminIconName {
     if (href.includes('/marketing/campanhas')) return 'campaign';
     if (href.includes('/marketing/origens')) return 'origin';
     if (href.includes('/marketing/site')) return 'site';
+    if (href === VISITAS_MARKETING.href) return 'site';
     if (href.includes('/marketing/automacoes')) return 'automation';
     if (href.includes('perfil-empresa')) return 'profile';
     if (href.includes('tabelas-preco') || href.includes('configuracoes/descontos')) return 'prices';
