@@ -35,6 +35,7 @@ export function dependenciasGraph(env: Record<string, string | undefined> = proc
 }
 
 const DA_CREDENCIAL = new Set([10, 102, 190, 803]);
+const CODIGOS_DE_LIMITE = new Set([4, 17, 32, 613, 80004]);
 const SUBCODIGOS_DE_LIMITE = new Set([4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 2446079]);
 
 function numeroDoCodigo(valor: unknown) {
@@ -48,7 +49,7 @@ function codigoDeErro(status: number, corpo: unknown): ResultadoEnvio {
   const codigo = numeroDoCodigo(e?.code);
   const meta = Number.isSafeInteger(codigo) && codigo > 0 && codigo < 1_000_000 ? codigo : null;
   const erro = meta === null ? `HTTP_${status}` : `HTTP_${status}:META_${meta}`;
-  const limitado = status === 429 || SUBCODIGOS_DE_LIMITE.has(numeroDoCodigo(e?.error_subcode));
+  const limitado = status === 429 || CODIGOS_DE_LIMITE.has(codigo) || SUBCODIGOS_DE_LIMITE.has(numeroDoCodigo(e?.error_subcode));
   const credencial = !limitado && (status === 401 || status === 403 || (status < 500 &&
     (DA_CREDENCIAL.has(codigo) || (meta !== null && meta >= 200 && meta <= 299))));
   return { ok: false, erro, ...(credencial && { credencial: true }) };
@@ -69,10 +70,13 @@ export async function enviarEventos(
     // Token no cabeçalho, não na URL: URL aparece em logs de proxy.
     const resposta = await deps.fetch(url, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify(corpo),
       signal: controle.signal,
     });
+    if (resposta.type === 'opaqueredirect') return { ok: false, erro: 'REDIRECIONAMENTO' };
+    if (resposta.status >= 300 && resposta.status < 400) return { ok: false, erro: `HTTP_${resposta.status}` };
     let json: unknown;
     try {
       json = await resposta.json();

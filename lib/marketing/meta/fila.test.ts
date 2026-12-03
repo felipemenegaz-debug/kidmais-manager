@@ -7,6 +7,7 @@ import test from 'node:test';
 import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { cifrarTokenMeta } from './credencial.ts';
+import { escopoDaEmpresaMeta } from './escopo.ts';
 import { registrarLeadPublico } from './lead-publico.ts';
 import {
   EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, EVENTOS_POR_RECONCILIACAO, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
@@ -70,35 +71,39 @@ test('varredura lê páginas por chave antes da deduplicação e salva o último
   for (const [sql, select, ordenacao] of [
     [SQL_VARRER_SINAL, /FROM pre_reserva_recebimentos r\s+WHERE r\.empresa_id = \$1 AND r\.garantia_ate IS NOT NULL/,
       /ORDER BY r\.confirmado_em, r\.end_to_end_id/],
-    [SQL_VARRER_CONTRATO, /FROM contratos ct\s+WHERE ct\.status = 'ASSINADO'/, /ORDER BY ct\.assinado_em, ct\.id/],
+    [SQL_VARRER_CONTRATO, /FROM contratos ct\s+JOIN fechamentos f ON f\.id = ct\.fechamento_id AND f\.empresa_id = \$1\s+WHERE ct\.status = 'ASSINADO'/,
+      /ORDER BY ct\.assinado_em, ct\.id/],
   ] as const) {
     const [leitura, restante] = sql.split('LIMIT faixa.limite');
     assert.match(leitura, /(?:r\.confirmado_em, r\.end_to_end_id|ct\.assinado_em, ct\.id)\) >= \(faixa\.inicio, faixa\.inicio_id/);
     assert.match(leitura, /p\.evento = '[^']+' AND p\.ativacao = c\.ativacao/);
     assert.match(leitura, /coalesce\(ultima_data, ligado_em\)/);
-    assert.match(leitura, /ultima_data - interval '24 hours'/);
-    assert.match(leitura, /revisao_data IS NOT NULL AND revisao_data >= janela\.inicio/);
-    assert.match(leitura, /ultima_data, ultimo_id, \$3::int/);
+    assert.match(leitura, /coalesce\(p\.revisao_fim_data, p\.ultima_data\) AS revisao_fim_data/);
+    assert.match(leitura, /coalesce\(p\.revisao_fim_id, p\.ultimo_id\) AS revisao_fim_id/);
+    assert.match(leitura, /coalesce\(revisao_data, greatest\(ligado_em, revisao_fim_data - interval '24 hours'\)\)/);
+    assert.match(leitura, /coalesce\(revisao_id, '[^']*'\), revisao_id IS NOT NULL, revisao_fim_data, revisao_fim_id, \$3::int/);
     assert.match(leitura, /\) <= \(faixa\.fim, faixa\.fim_id/);
     assert.match(leitura, select);
     assert.match(leitura, ordenacao);
-    assert.doesNotMatch(leitura, /NOT EXISTS|DISTINCT|GROUP BY|ROW_NUMBER|JOIN fechamentos/);
+    assert.doesNotMatch(leitura, /NOT EXISTS|DISTINCT|GROUP BY|ROW_NUMBER/);
     assert.match(restante, /FROM candidatos WHERE NOT revisao ORDER BY data DESC, chave DESC LIMIT 1/);
     assert.match(restante, /FROM candidatos WHERE revisao ORDER BY data DESC, chave DESC LIMIT 1/);
-    assert.match(restante, /INSERT INTO meta_capi_cursores[\s\S]*ON CONFLICT \(empresa_id, evento\) DO UPDATE SET ativacao = EXCLUDED.ativacao/);
+    assert.match(restante, /revisao ON \(revisao\.data, revisao\.chave\) < \(p\.revisao_fim_data, p\.revisao_fim_id/);
+    assert.match(restante, /INSERT INTO meta_capi_cursores[\s\S]*CASE WHEN revisao\.data IS NOT NULL THEN p\.revisao_fim_data END,[\s\S]*CASE WHEN revisao\.data IS NOT NULL THEN p\.revisao_fim_id END/);
+    assert.match(restante, /ON CONFLICT \(empresa_id, evento\) DO UPDATE SET ativacao = EXCLUDED.ativacao[\s\S]*revisao_fim_data = EXCLUDED\.revisao_fim_data, revisao_fim_id = EXCLUDED\.revisao_fim_id/);
     assert.match(restante, /NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = p\.empresa_id AND e\.event_id = '[^']+' \|\| c\.\w+::text\s*OFFSET 0/);
     assert.match(restante, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
   }
   assert.match(SQL_VARRER_SINAL, /anterior\.confirmado_em >= p\.ligado_em[\s\S]*< \(c\.data, c\.chave\)/);
-  assert.match(SQL_VARRER_CONTRATO, /WHERE empresa_id = p\.empresa_id AND id = c\.fechamento_id LIMIT 1/);
   assert.match(SQL_VARRER_CONTRATO, /NOT EXISTS \(SELECT 1 FROM contrato_importacoes/);
   assert.match(SQL_VARRER_CONTRATO, /valorFinalContrato[\s\S]*status = 'ASSINADA' ORDER BY v\.numero_versao LIMIT 1/);
 });
 
-test('histórico enfileirado não impede o cursor de avançar e a reconciliação paginada encontra registros tardios', async () => {
+test('reconciliação alcança tardio atrás da página revista mesmo com avanço principal em todo ciclo', async () => {
+  const tamanhoJanela = EVENTOS_POR_RECONCILIACAO * 3;
   const fontes = [SQL_VARRER_SINAL, SQL_VARRER_CONTRATO].map((sql) => {
-    const chaves = Array.from({ length: EVENTOS_POR_VARREDURA * 3 }, (_, i) => i * 2);
-    return { sql, chaves, fila: new Set(chaves), avanco: -1, revisao: -1, lidas: 0 };
+    const chaves = Array.from({ length: tamanhoJanela }, (_, i) => i * 2);
+    return { sql, chaves, fila: new Set(chaves), avanco: -1, revisao: -1, fimRevisao: null as number | null, lidas: 0 };
   });
   const b = bancoFalso((sql, valores) => {
     if (sql.includes('set_config')) return;
@@ -116,27 +121,82 @@ test('histórico enfileirado não impede o cursor de avançar e a reconciliaçã
     assert.deepEqual(valores, [EMP, EVENTOS_POR_VARREDURA, EVENTOS_POR_RECONCILIACAO]);
     // Todos na mesma data: o id desempata o avanço e a revisão.
     const nova = fonte.chaves.filter((id) => id > fonte.avanco).slice(0, Number(valores[1]));
-    const revisada = fonte.chaves.filter((id) => id > fonte.revisao && id <= fonte.avanco).slice(0, Number(valores[2]));
+    const fim = fonte.fimRevisao ?? fonte.avanco;
+    const revisada = fonte.chaves.filter((id) => id > fonte.revisao && id <= fim).slice(0, Number(valores[2]));
     fonte.avanco = nova.at(-1) ?? fonte.avanco;
-    fonte.revisao = revisada.at(-1) ?? -1;
+    const ultimaRevisada = revisada.at(-1);
+    fonte.fimRevisao = ultimaRevisada !== undefined && ultimaRevisada < fim ? fim : null;
+    fonte.revisao = fonte.fimRevisao === null ? -1 : ultimaRevisada!;
     fonte.lidas = nova.length + revisada.length;
     const antes = fonte.fila.size;
     for (const id of [...nova, ...revisada]) fonte.fila.add(id);
     return { rowCount: fonte.fila.size - antes };
   });
-  assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
-  assert.ok(fontes.every((f) => f.lidas === EVENTOS_POR_VARREDURA && f.avanco === 98));
-  for (const f of fontes) {
-    f.chaves.splice(30, 0, 59);
+  const paginasPrincipais = Math.ceil(tamanhoJanela / EVENTOS_POR_VARREDURA);
+  for (let i = 0; i < paginasPrincipais; i++) {
+    assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
+    assert.ok(fontes.every((f) => f.lidas <= EVENTOS_POR_VARREDURA + EVENTOS_POR_RECONCILIACAO));
   }
-  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 1 });
-  assert.ok(fontes.every((f) => f.lidas === EVENTOS_POR_VARREDURA + EVENTOS_POR_RECONCILIACAO && f.avanco === 198));
-  for (const f of fontes) f.chaves.splice(71, 0, 139);
-  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 1 });
-  assert.ok(fontes.every((f) => f.lidas <= EVENTOS_POR_VARREDURA + EVENTOS_POR_RECONCILIACAO && f.avanco === 298
-    && f.fila.has(59) && f.fila.has(139)));
-  assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
-  assert.ok(fontes.every((f) => f.lidas <= EVENTOS_POR_RECONCILIACAO && f.avanco === 298));
+  const fimHistorico = (tamanhoJanela - 1) * 2;
+  assert.ok(fontes.every((f) => f.avanco === fimHistorico));
+  // Isola a passagem que começa no fim do histórico, com exatamente três páginas cheias.
+  for (let i = 0; i < tamanhoJanela && fontes.some((f) => f.fimRevisao !== null); i++) await varrer(b.tx);
+  await varrer(b.tx);
+  for (const f of fontes) {
+    assert.equal(f.fimRevisao, fimHistorico);
+    assert.ok(f.revisao > 3);
+    f.chaves.splice(2, 0, 3);
+  }
+  const paginasRevisao = Math.ceil(tamanhoJanela / EVENTOS_POR_RECONCILIACAO);
+  for (let i = 1; i <= paginasRevisao; i++) {
+    for (const f of fontes) f.chaves.push(fimHistorico + i * 2);
+    const novos = i === paginasRevisao ? 2 : 1;
+    assert.deepEqual(await varrer(b.tx), { sinais: novos, contratos: novos });
+    assert.ok(fontes.every((f) => f.avanco === fimHistorico + i * 2 && f.lidas <= 1 + EVENTOS_POR_RECONCILIACAO));
+    if (i === paginasRevisao - 1) assert.ok(fontes.every((f) => f.fimRevisao === null));
+  }
+  assert.ok(fontes.every((f) => f.fila.has(3)));
+});
+
+test('Purchase: o cursor visível à empresa A só avança por contratos da própria empresa', async () => {
+  const empresaB = '22222222-2222-4222-8222-222222222222';
+  const contratoA = { empresa: EMP, id: PED, data: '2026-12-02T12:00:00Z' };
+  const contratoB = { empresa: empresaB, id: PED2, data: '2026-12-02T13:00:00Z' };
+  const assinados = [contratoB];
+  const cursores = new Map<string, { ultima_data: string; ultimo_id: string }>();
+  let escopo: unknown;
+  const b = bancoFalso((sql, valores) => {
+    if (sql.includes('set_config')) {
+      escopo = valores[0];
+      return;
+    }
+    if (sql.includes('ORDER BY varrido_em, empresa_id')) return { rows: [EMP, empresaB].map((empresa_id) => ({ empresa_id })) };
+    if (sql === SQL_VARRER_CONTRATO) {
+      const [empresa, limite] = valores as [string, number];
+      assert.match(sql.split('LIMIT faixa.limite')[0], /JOIN fechamentos f ON f\.id = ct\.fechamento_id AND f\.empresa_id = \$1/);
+      assert.match(sql, /SELECT p\.empresa_id, 'Purchase', p\.ativacao, coalesce\(nova\.data, p\.ultima_data\),\s+coalesce\(nova\.chave::text, p\.ultimo_id\)/);
+      const cursor = cursores.get(empresa);
+      const ultimo = assinados.filter((c) => c.empresa === empresa && (!cursor || c.data > cursor.ultima_data))
+        .slice(0, limite).at(-1);
+      if (ultimo) cursores.set(empresa, { ultima_data: ultimo.data, ultimo_id: ultimo.id });
+      return { rowCount: Number(Boolean(ultimo)) };
+    }
+    if (sql.includes('SELECT ultima_data, ultimo_id FROM meta_capi_cursores')) {
+      const cursor = cursores.get(String(escopo));
+      return { rows: cursor ? [cursor] : [] };
+    }
+    return { rowCount: 0 };
+  });
+  const lerCursorDeA = async () => {
+    await escopoDaEmpresaMeta(b.tx, EMP);
+    return (await b.tx.query("SELECT ultima_data, ultimo_id FROM meta_capi_cursores WHERE evento = 'Purchase'")).rows;
+  };
+  assert.equal((await varrer(b.tx)).contratos, 1);
+  assert.deepEqual(await lerCursorDeA(), []);
+
+  assinados.unshift(contratoA);
+  assert.equal((await varrer(b.tx)).contratos, 1);
+  assert.deepEqual(await lerCursorDeA(), [{ ultima_data: contratoA.data, ultimo_id: contratoA.id }]);
 });
 
 test('espera cresce e para em 6 horas', () => {
@@ -194,13 +254,15 @@ function cenario(opcoes: Opcoes = {}) {
 }
 
 type Corpo = { data: Array<{ event_id: string; user_data: HashesContato; custom_data?: unknown; event_source_url?: string }>; test_event_code?: string };
-function graphFalso(responder: (corpo: Corpo) => { status?: number; json?: unknown; bruto?: string } = (c) => ({ json: { events_received: c.data.length } })) {
-  const enviados: Array<{ url: string; corpo: Corpo; auth: string }> = [];
+function graphFalso(responder: (corpo: Corpo) => { status?: number; json?: unknown; bruto?: string; location?: string } = (c) => ({ json: { events_received: c.data.length } })) {
+  const enviados: Array<{ url: string; corpo: Corpo; auth: string; redirect: RequestRedirect | undefined }> = [];
   const deps: DependenciasGraph = { modo: 'REAL', base: 'http://graph.falso', versao: 'v23.0', fetch: (async (url: string, init: RequestInit) => {
     const corpo = JSON.parse(String(init.body)) as Corpo;
-    enviados.push({ url, corpo, auth: String((init.headers as Record<string, string>).authorization) });
+    enviados.push({ url, corpo, auth: String((init.headers as Record<string, string>).authorization), redirect: init.redirect });
     const r = responder(corpo);
-    return new Response(r.bruto ?? JSON.stringify(r.json), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
+    return new Response(r.bruto ?? JSON.stringify(r.json), {
+      status: r.status ?? 200, headers: { 'content-type': 'application/json', ...(r.location && { location: r.location }) },
+    });
   }) as unknown as typeof fetch };
   return { deps, enviados };
 }
@@ -374,12 +436,15 @@ test('erro de conteúdo, permissão, corpo ilegível e limitação tentam o lote
     [{ status: 400, json: { error: { code: 190 } } }, 'HTTP_400:META_190', true],
     [{ status: 400, bruto: '{"error":' }, 'HTTP_400', false],
     [{ status: 400, json: { error: { code: 4 } } }, 'HTTP_400:META_4', false],
+    [{ status: 403, json: { error: { code: 4 } } }, 'HTTP_403:META_4', false],
     [{ status: 429, json: {} }, 'HTTP_429', false],
+    [{ status: 307, location: 'http://outro.falso/events', json: { error: { code: 190 } } }, 'HTTP_307', false],
   ] as const) {
     const b = cenario({ doisComContato: true, tentativas: 2 });
     const g = graphFalso(() => resposta);
     const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
     assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2]);
+    assert.equal(g.enviados[0].redirect, 'manual');
     assert.equal(r.enviados, 0);
     assert.equal(r.falhas, 2);
     assert.deepEqual(falhas(b).map((c) => c.valores), [

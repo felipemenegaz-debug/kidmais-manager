@@ -83,11 +83,15 @@ CREATE TABLE meta_capi_cursores (
   ultimo_id text,
   revisao_data timestamptz,
   revisao_id text,
+  revisao_fim_data timestamptz,
+  revisao_fim_id text,
   PRIMARY KEY (empresa_id, evento),
   CONSTRAINT kidmais147_cursores_chaves CHECK (
     (ultima_data IS NULL) = (ultimo_id IS NULL)
     AND (revisao_data IS NULL) = (revisao_id IS NULL)
-    AND (revisao_data IS NULL OR (ultima_data IS NOT NULL AND revisao_data <= ultima_data))
+    AND (revisao_data IS NULL) = (revisao_fim_data IS NULL)
+    AND (revisao_data IS NULL) = (revisao_fim_id IS NULL)
+    AND (revisao_data IS NULL OR (ultima_data IS NOT NULL AND revisao_data <= revisao_fim_data AND revisao_fim_data <= ultima_data))
   )
 );
 

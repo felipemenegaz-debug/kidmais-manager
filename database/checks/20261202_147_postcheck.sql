@@ -19,6 +19,9 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AS configuracoe
           AND attname = 'ativacao' AND atttypid = 'integer'::regtype AND attnotnull AND NOT attisdropped) = 2 AS ativacoes_obrigatorias,
        EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.meta_capi_eventos')
           AND attname = 'hashes_lead' AND atttypid = 'jsonb'::regtype AND NOT attisdropped) AS hashes_lead,
+       (SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass('public.meta_capi_cursores') AND NOT attisdropped
+          AND ((attname = 'revisao_fim_data' AND atttypid = 'timestamptz'::regtype)
+            OR (attname = 'revisao_fim_id' AND atttypid = 'text'::regtype))) = 2 AS limite_fixo_reconciliacao,
        (SELECT count(*) FROM pg_index WHERE indisvalid AND indexrelid IN (
           to_regclass('public.kidmais147_eventos_fila'), to_regclass('public.kidmais147_sinais_varredura'),
           to_regclass('public.kidmais147_sinais_anteriores'), to_regclass('public.kidmais147_contratos_varredura'),

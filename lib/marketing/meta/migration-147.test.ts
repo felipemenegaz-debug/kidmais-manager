@@ -81,6 +81,9 @@ test('a 147 guarda hashes somente para Lead e a fila fica fora da exportação',
 test('cursores têm chave por empresa e evento, RLS, checks, rollback e registro no inventário de exportação', () => {
   const sql = readFileSync(migration, 'utf8');
   assert.match(sql, /CREATE TABLE meta_capi_cursores \([\s\S]*?PRIMARY KEY \(empresa_id, evento\)/);
+  assert.match(sql, /revisao_fim_data timestamptz,\s+revisao_fim_id text/);
+  assert.match(sql, /\(revisao_data IS NULL\) = \(revisao_fim_data IS NULL\)\s+AND \(revisao_data IS NULL\) = \(revisao_fim_id IS NULL\)/);
+  assert.match(sql, /revisao_data <= revisao_fim_data AND revisao_fim_data <= ultima_data/);
   assert.match(sql, /ALTER TABLE meta_capi_cursores ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /ALTER TABLE meta_capi_cursores FORCE ROW LEVEL SECURITY/);
   assert.match(sql, /CREATE POLICY kidmais147_cursores_empresa ON meta_capi_cursores\s+USING \(kidmais147_alcance\(empresa_id\)\) WITH CHECK \(kidmais147_alcance\(empresa_id\)\)/);
@@ -88,6 +91,8 @@ test('cursores têm chave por empresa e evento, RLS, checks, rollback e registro
   assert.match(postcheck, /to_regclass\('public.meta_capi_cursores'\) IS NOT NULL/);
   assert.match(postcheck, /'kidmais147_cursores_empresa'/);
   assert.match(postcheck, /'kidmais147_erro_credencial'/);
+  assert.match(postcheck, /attname = 'revisao_fim_data' AND atttypid = 'timestamptz'::regtype/);
+  assert.match(postcheck, /attname = 'revisao_fim_id' AND atttypid = 'text'::regtype/);
   const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
   assert.match(rollback, /DROP TABLE IF EXISTS meta_capi_cursores;\s*DROP TABLE IF EXISTS meta_capi_configuracoes;/);
   const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');

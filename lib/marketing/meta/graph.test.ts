@@ -58,6 +58,7 @@ test('Graph: erros retornam só código e identificam falhas de credencial', asy
     [400, 10, true], [400, 190, true], [400, 200, true], [400, 250, true], [401, null, true], [403, null, true],
     [400, 100, false], [500, 2, false], [429, 190, false], [408, null, false],
     ...[4, 17, 32, 613, 80004].map((code) => [400, code, false] as const),
+    ...[4, 17, 32, 613, 80004].map((code) => [403, code, false] as const),
   ] as const) {
     const deps = real(async () => Response.json({ error: { code, message: 'eco: ana@ex.com' } }, { status }));
     const erro = code === null ? `HTTP_${status}` : `HTTP_${status}:META_${code}`;
@@ -66,8 +67,27 @@ test('Graph: erros retornam só código e identificam falhas de credencial', asy
 });
 
 test('Graph: erro no JSON prevalece sobre a contagem; subcódigo de limite não sinaliza credencial', async () => {
-  const deps = real(async () => Response.json({ error: { code: 190, error_subcode: 2446079 }, events_received: 1 }));
-  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), { ok: false, erro: 'HTTP_200:META_190' });
+  for (const status of [200, 403]) {
+    const deps = real(async () => Response.json({ error: { code: 190, error_subcode: 2446079 }, events_received: 1 }, { status }));
+    assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), { ok: false, erro: `HTTP_${status}:META_190` });
+  }
+});
+
+test('Graph: redirecionamentos falham sem ler o corpo nem repetir o POST', async () => {
+  const opaco = Object.defineProperty(Response.error(), 'type', { value: 'opaqueredirect' });
+  for (const resposta of [new Response(null, { status: 300 }), Response.redirect('https://outro.test', 308), opaco]) {
+    resposta.json = async () => assert.fail('corpo de redirecionamento lido');
+    let chamadas = 0;
+    const deps = real(async (_url, init) => {
+      chamadas++;
+      assert.equal(init?.redirect, 'manual');
+      return resposta;
+    });
+    assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), {
+      ok: false, erro: resposta.type === 'opaqueredirect' ? 'REDIRECIONAMENTO' : `HTTP_${resposta.status}`,
+    });
+    assert.equal(chamadas, 1);
+  }
 });
 
 test('Graph: contagem diferente ou resposta ilegível é falha do lote', async () => {

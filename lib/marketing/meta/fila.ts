@@ -69,6 +69,7 @@ export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, f
 // ---------------------------------------------------------------------------------------------------------------------
 // Varredura do sinal e do contrato. Os cursores ficam no SQL para preservar a precisão do timestamptz.
 // Cada faixa lê uma página da origem antes de testar deduplicação, importação ou valor.
+// A revisão mantém o mesmo fim entre páginas. Ao alcançá-lo ou ler uma página vazia, libera a próxima janela.
 function sqlVarredura(
   evento: 'SinalConfirmado' | 'Purchase', data: string, id: string, idMinimo: string, tipoId: string,
   origem: string, insercao: string,
@@ -76,7 +77,9 @@ function sqlVarredura(
   const chave = `(${data}, ${id})`;
   return `
   WITH progresso AS MATERIALIZED (
-    SELECT c.empresa_id, c.ativacao, c.ligado_em, p.ultima_data, p.ultimo_id, p.revisao_data, p.revisao_id
+    SELECT c.empresa_id, c.ativacao, c.ligado_em, p.ultima_data, p.ultimo_id, p.revisao_data, p.revisao_id,
+           coalesce(p.revisao_fim_data, p.ultima_data) AS revisao_fim_data,
+           coalesce(p.revisao_fim_id, p.ultimo_id) AS revisao_fim_id
       FROM meta_capi_configuracoes c
       LEFT JOIN meta_capi_cursores p ON p.empresa_id = c.empresa_id AND p.evento = '${evento}' AND p.ativacao = c.ativacao
      WHERE c.empresa_id = $1 AND c.ligado
@@ -86,13 +89,9 @@ function sqlVarredura(
            'infinity'::timestamptz AS fim, '${idMinimo}' AS fim_id, $2::int AS limite
       FROM progresso
     UNION ALL
-    SELECT true, greatest(revisao_data, janela.inicio),
-           CASE WHEN revisao_data >= janela.inicio THEN revisao_id ELSE '${idMinimo}' END,
-           revisao_data IS NOT NULL AND revisao_data >= janela.inicio, ultima_data, ultimo_id, $3::int
+    SELECT true, coalesce(revisao_data, greatest(ligado_em, revisao_fim_data - interval '24 hours')),
+           coalesce(revisao_id, '${idMinimo}'), revisao_id IS NOT NULL, revisao_fim_data, revisao_fim_id, $3::int
       FROM progresso
-      CROSS JOIN LATERAL (
-        SELECT greatest(ligado_em, ultima_data - interval '24 hours') AS inicio
-      ) janela
      WHERE ultima_data IS NOT NULL
   ), candidatos AS MATERIALIZED (
     SELECT faixa.revisao, origem.*
@@ -106,19 +105,23 @@ function sqlVarredura(
          LIMIT faixa.limite
       ) origem
   ), gravar_cursor AS (
-    INSERT INTO meta_capi_cursores (empresa_id, evento, ativacao, ultima_data, ultimo_id, revisao_data, revisao_id)
+    INSERT INTO meta_capi_cursores (empresa_id, evento, ativacao, ultima_data, ultimo_id,
+                                   revisao_data, revisao_id, revisao_fim_data, revisao_fim_id)
     SELECT p.empresa_id, '${evento}', p.ativacao, coalesce(nova.data, p.ultima_data),
-           coalesce(nova.chave::text, p.ultimo_id), revisao.data, revisao.chave::text
+           coalesce(nova.chave::text, p.ultimo_id), revisao.data, revisao.chave::text,
+           CASE WHEN revisao.data IS NOT NULL THEN p.revisao_fim_data END,
+           CASE WHEN revisao.data IS NOT NULL THEN p.revisao_fim_id END
       FROM progresso p
       LEFT JOIN LATERAL (
         SELECT data, chave FROM candidatos WHERE NOT revisao ORDER BY data DESC, chave DESC LIMIT 1
       ) nova ON true
       LEFT JOIN LATERAL (
         SELECT data, chave FROM candidatos WHERE revisao ORDER BY data DESC, chave DESC LIMIT 1
-      ) revisao ON true
+      ) revisao ON (revisao.data, revisao.chave) < (p.revisao_fim_data, p.revisao_fim_id${tipoId})
     ON CONFLICT (empresa_id, evento) DO UPDATE SET ativacao = EXCLUDED.ativacao,
       ultima_data = EXCLUDED.ultima_data, ultimo_id = EXCLUDED.ultimo_id,
-      revisao_data = EXCLUDED.revisao_data, revisao_id = EXCLUDED.revisao_id
+      revisao_data = EXCLUDED.revisao_data, revisao_id = EXCLUDED.revisao_id,
+      revisao_fim_data = EXCLUDED.revisao_fim_data, revisao_fim_id = EXCLUDED.revisao_fim_id
   )
   ${insercao}
   ON CONFLICT (empresa_id, event_id) DO NOTHING`;
@@ -146,12 +149,12 @@ export const SQL_VARRER_SINAL = sqlVarredura(
    )`);
 
 // Valor: comercial.valorFinalContrato da primeira versão assinada; reserva no valor aprovado/negociado do pedido.
-// Contratos não têm empresa_id. A página do índice de assinaturas é global, com cursor por empresa;
-// a titularidade é comprovada pelo fechamento só depois do LIMIT, sem percorrer contratos de terceiros à procura de 50 próprios.
+// O fechamento comprova a titularidade da assinatura antes de ela entrar na página do cursor.
 export const SQL_VARRER_CONTRATO = sqlVarredura(
   'Purchase', 'ct.assinado_em', 'ct.id', '00000000-0000-0000-0000-000000000000', '::uuid', `
-    ct.fechamento_id
+    ct.fechamento_id, f.valor_aprovado, f.valor_negociado
       FROM contratos ct
+      JOIN fechamentos f ON f.id = ct.fechamento_id AND f.empresa_id = $1
      WHERE ct.status = 'ASSINADO'`, `
   INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, contrato_id, valor_centavos, ocorrido_em, ativacao)
   SELECT p.empresa_id, 'purchase-' || c.chave::text, 'Purchase', c.fechamento_id, c.chave,
@@ -159,13 +162,9 @@ export const SQL_VARRER_CONTRATO = sqlVarredura(
            (SELECT CASE WHEN (v.snapshot->'comercial'->>'valorFinalContrato') ~ '^[0-9]+(\\.[0-9]+)?$'
                         THEN (v.snapshot->'comercial'->>'valorFinalContrato')::numeric END
               FROM contrato_versoes v WHERE v.contrato_id = c.chave AND v.status = 'ASSINADA' ORDER BY v.numero_versao LIMIT 1),
-           f.valor_aprovado, f.valor_negociado, 0) * 100)::bigint, 0),
+           c.valor_aprovado, c.valor_negociado, 0) * 100)::bigint, 0),
          c.data, p.ativacao
     FROM candidatos c CROSS JOIN progresso p
-    CROSS JOIN LATERAL (
-      SELECT valor_aprovado, valor_negociado FROM fechamentos
-       WHERE empresa_id = p.empresa_id AND id = c.fechamento_id LIMIT 1
-    ) f
    WHERE NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = c.fechamento_id OFFSET 0)
      AND NOT EXISTS (
        SELECT 1 FROM meta_capi_eventos e
