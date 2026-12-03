@@ -252,3 +252,17 @@ test('O-1: a recarga do bfcache fica só na tela de contratos', () => {
   assert.match(contrato, /window\.removeEventListener\('pageshow', restaurada\)/, 'ao sair da tela de contratos, a recarga deixa de valer');
   assert.doesNotMatch(readFileSync('components/admin/AdminShell.tsx', 'utf8'), /pageshow/, 'o painel inteiro não recarrega');
 });
+
+test('F1a: sem versão para assinar aparece com o selo próprio (não "Cancelado" nem "Conferir"); cancelado de verdade continua "Cancelado"', async () => {
+  const sem = { referencia: { origem: 'SEM_VERSAO_VALIDA', diagnostico: true } };
+  const m = montar(async () => ok({ itens: [
+    item(1, { ...sem, status: 'AGUARDANDO_ASSINATURA', aguardandoCliente: true, semVersao: true }),
+    item(2, { ...sem, status: 'CANCELADO', cancelado: true, semVersao: false }),
+    item(3, { status: 'AGUARDANDO_ASSINATURA', aguardandoCliente: true, etapaAssinatura: 'CLIENTE', semVersao: false }),
+    item(4, { semVersao: false }),
+  ], proximoCursor: null, contagens, importados: [] }), 'aguardando');
+  const linhas = elementos(await m.ciclo()).filter(e => e.type === 'button' && /Cliente \d/.test(texto(e))).map(texto);
+  assert.match(linhas[0], /Sem versão para assinar/); assert.doesNotMatch(linhas[0], /Cancelado|Conferir|Com a cliente/);
+  assert.match(linhas[1], /Cancelado/); assert.doesNotMatch(linhas[1], /Sem versão para assinar/);
+  assert.match(linhas[2], /Com a cliente/); assert.match(linhas[3], /Assinado/);
+});

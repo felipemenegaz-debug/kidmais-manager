@@ -1,7 +1,7 @@
 import { withTransaction, db } from '../../db/postgres.ts';
 import { ambienteAtendimento, atendimentoAtivo, audioAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
 import { comAvisoDeTranscricao, LIMITE_TEXTO_SAIDA, MARCA_AVISO_TRANSCRICAO, semAvisoDeTranscricao, temMarcaDeAviso, ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
-import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, LIMITE_LEGENDA_ENVIO, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
+import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, existeEntradaPosteriorTratada, LIMITE_LEGENDA_ENVIO, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
 import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
@@ -101,9 +101,9 @@ async function encaminharSemResposta(tx: DbExecutor, conversa: Conversa, entrada
 /**
  * Revisão final (M3): chave GLOBAL da IA desligada (lida só na composition root, que chama processarLote com
  * `semAutomacao`; o Core não lê a chave). Nada automático sai,
- * e nada fica esperando uma resposta automática para quando a IA voltar: cada entrada PENDENTE vai para a equipe sem
- * resposta (encaminharSemResposta) e cada saída AUTOMÁTICA na fila é cancelada (a conversa que estava com a IA vai para a
- * equipe). Saídas do atendente não são tocadas. Mesma ordem de travas da reserva (mensagem → conversa), SKIP LOCKED.
+ * e nada fica esperando uma resposta automática para quando a IA voltar: entradas válidas vão para a equipe sem resposta,
+ * notas atrasadas com a chave do áudio ligada ficam como histórico e saídas AUTOMÁTICAS na fila são canceladas.
+ * Saídas do atendente não são tocadas. Mesma ordem de travas da reserva (mensagem → conversa), SKIP LOCKED.
  * Com o atendimento desligado (flag/receptor) não consulta o banco, como o processador normal.
  */
 export async function encaminharFilaSemAutomacao(opcoes: { maxTarefas?: number; ate?: number; relogio?: () => number } = {}) {
@@ -130,8 +130,9 @@ export async function encaminharFilaSemAutomacao(opcoes: { maxTarefas?: number; 
       // Entrada válida: equipe, sem resposta. Saída automática com a conversa ainda na IA: a conversa vai para a equipe
       // (o cliente ficaria sem resposta) e a saída é cancelada junto. Demais casos (obsoletas): canceladas.
       if (conversa && conversa.empresa_id === mensagem.empresa_id && conversa.ambiente === mensagem.ambiente && mensagem.entrada_midia_tipo === 'AUDIO' && mensagem.texto === null) {
+        const atrasada = audioAtivo() && await existeEntradaPosteriorTratada(tx, mensagem);
         await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
-        await encaminharAudioNaoTranscrito(tx, conversa);
+        if (!atrasada) await encaminharAudioNaoTranscrito(tx, conversa);
       } else if (mensagem.direcao === 'ENTRADA' && valida) await encaminharSemResposta(tx, conversa, mensagem, 'AUTOMACAO_DESLIGADA');
       else if (mensagem.direcao === 'SAIDA' && valida && conversa.estado === 'IA') await encaminharSemResposta(tx, conversa, null, 'AUTOMACAO_DESLIGADA');
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PENDENTE'", [mensagem.id]);
@@ -243,16 +244,16 @@ export async function processarAtendimento(deps: DependenciasWorker) {
   // A tarefa reservada vem primeiro (uma limpeza que espere a linha de uma nota não atrasa a tarefa de outra empresa); a
   // limpeza roda mesmo se a tarefa falhar.
   let resultado: Exclude<typeof tarefa, object | typeof SEM_DIREITO> | Awaited<ReturnType<typeof executarTarefa>> = null;
-  let encaminhadas = 0;
+  let notasConcluidas = 0;
   try {
     // Mensagem obsoleta cancelada (ou entrada vencida encaminhada) na reserva: conta como tarefa; o lote segue para a próxima.
     // (SEM_DIREITO só sai da reserva de empresa não piloto no MULTI, que o laço acima consome; aqui vira "sem tarefa".)
     resultado = !tarefa || tarefa === SEM_DIREITO ? null : typeof tarefa === 'string' ? tarefa : await executarTarefa(deps, tarefa);
   } finally {
-    for (const empresa of recusadas) encaminhadas += await limparAudiosSemDireito(empresa, ambiente);
+    for (const empresa of recusadas) notasConcluidas += await limparAudiosSemDireito(empresa, ambiente);
   }
   if (resultado) return resultado;
-  return encaminhadas ? 'ENCAMINHADA' as const : 'SEM_TAREFA' as const;
+  return notasConcluidas ? 'ENCAMINHADA' as const : 'SEM_TAREFA' as const;
 }
 /**
  * Reserva a tarefa mais antiga de UMA empresa (regras de antes). Empresa que não é a piloto (só no MULTI) passa também
@@ -302,7 +303,8 @@ async function reservarDaEmpresa(tx: DbExecutor, empresa: string, ambiente: stri
 }
 /**
  * Wall-e A1 r3 (Astra r2, P1): empresa sem direito (recusa definitiva no MULTI): cada nota de voz sem texto ainda PENDENTE
- * vira PROCESSADA (o gatilho da 144 apaga o id) e a conversa vai para a equipe com o motivo de áudio não transcrito.
+ * vira PROCESSADA (o gatilho da 144 apaga o id). Com a chave do áudio ligada, a nota atrasada fica só no histórico.
+ * As demais seguem o encaminhamento à equipe por áudio não transcrito.
  * Conversa ocupada por outra transação (SKIP LOCKED) fica para o próximo ciclo. Devolve quantas concluiu. r5: só roda
  * dentro de limparAudiosSemDireito (144 conferida, trava exclusiva das notas de voz da empresa e recusa relida).
  *
@@ -323,15 +325,16 @@ async function encaminharAudiosSemDireito(tx: DbExecutor, empresa: string, ambie
   const notas = (await tx.query<Mensagem>(`SELECT m.* FROM whatsapp_atendimento_mensagens m
     WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.estado='PENDENTE' AND m.direcao='ENTRADA' AND m.texto IS NULL AND m.entrada_midia_tipo='AUDIO'
     ORDER BY m.criada_em,m.id FOR UPDATE OF m SKIP LOCKED LIMIT ${TENTATIVAS_POR_EMPRESA}`, [empresa, ambiente])).rows;
-  let encaminhadas = 0;
+  let concluidas = 0;
   for (const nota of notas) {
     const conversa = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE SKIP LOCKED', [nota.conversa_id, empresa, ambiente])).rows[0];
     if (!conversa) continue;
+    const atrasada = audioAtivo() && await existeEntradaPosteriorTratada(tx, nota);
     if (!(await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA' WHERE id=$1 AND estado='PENDENTE' RETURNING id", [nota.id])).rows.length) continue;
-    await encaminharAudioNaoTranscrito(tx, conversa);
-    encaminhadas++;
+    if (!atrasada) await encaminharAudioNaoTranscrito(tx, conversa);
+    concluidas++;
   }
-  return encaminhadas;
+  return concluidas;
 }
 /**
  * Wall-e A1 r5 (Astra r4, P1 e P2): limpeza da recusa definitiva de UMA empresa, em transação PRÓPRIA, depois da reserva
@@ -346,7 +349,7 @@ async function encaminharAudiosSemDireito(tx: DbExecutor, empresa: string, ambie
  * exclusiva, a reserva da empresa (tentativa compartilhada) e a recepção de áudio dela (compartilhada) não acontecem:
  * nenhuma nota é reservada nem gravada com id entre a recusa lida aqui e o fim da limpeza; a recepção que esperava relê o
  * direito depois e não grava. Direito de volta antes desta transação ⇒ nada é limpo (as notas seguem o fluxo normal).
- * Falha transitória: nada é limpo (próximo ciclo). Devolve quantas notas passou à equipe.
+ * Falha transitória: nada é limpo (próximo ciclo). Devolve quantas notas concluiu.
  */
 async function limparAudiosSemDireito(empresa: string, ambiente: string) {
   try {
@@ -362,9 +365,6 @@ async function limparAudiosSemDireito(empresa: string, ambiente: string) {
     console.warn('[Atendimento WhatsApp] notas de voz de empresa sem direito não encaminhadas (%s); tenta no próximo ciclo.', motivoSeguro(erro));
     return 0;
   }
-}
-async function existeEntradaPosteriorTratada(tx: DbExecutor, mensagem: Mensagem) {
-  return (await tx.query("SELECT 1 FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND criada_em>$3 AND estado IN ('PROCESSADA','FALHOU') LIMIT 1", [mensagem.conversa_id, mensagem.empresa_id, mensagem.criada_em])).rows.length > 0;
 }
 async function reservarMensagem(tx: DbExecutor, mensagem: Mensagem, conversa: Conversa, config: ConfiguracaoAtendimento) {
     const valido = mensagemAindaValida(mensagem,conversa);

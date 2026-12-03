@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chaveConferencia, dataPorExtenso, erroPagamentos, etapaAtual, faixaHorario, predicados, referenciasDaTela, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta, type PainelTela, type RevisaoOperacionalTela, type VersaoTela } from './contrato-tela.ts';
+import { AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, RESERVA_SEM_VERSAO, semVersaoSemFluxoNaTela, CONFIRMAR_RETOMADA, esperadoDaEdicao, esperadoSemVersao, proximoPasso, rotuloContrato, semVersaoParaAssinar, chaveConferencia, dataPorExtenso, erroPagamentos, etapaAtual, faixaHorario, predicados, referenciasDaTela, rotuloVersao, saidaPagamentos, situacaoReserva, tituloFesta, tituloSemVersao, type PainelTela, type RevisaoOperacionalTela, type VersaoTela } from './contrato-tela.ts';
+import { ORIENTACAO_SEM_FLUXO } from '../../lib/contratos/versao-referencia.ts';
 
 type Dados = PainelTela<VersaoTela>;
 const STATUS_V = ['ATIVA', 'SUBSTITUIDA', 'ASSINADA', 'CANCELADA'];
@@ -15,7 +16,9 @@ function antigo(data: Dados, v: VersaoTela) {
   return {
     podeSubstituir: v?.status === 'ATIVA' && data?.contrato.status !== 'CANCELADO' && data?.fluxo?.versao_em_preparacao_id === v.id && ['ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(v.estado_edicao ?? ''),
     podeRevisar: data?.contrato.status === 'ASSINADO' && v?.status === 'ASSINADA' && (!data.fluxo || data.fluxo.versao_vigente_id === v.id),
-    podeCancelarRevisao: v?.status === 'ATIVA' && data?.contrato.status !== 'CANCELADO' && data?.fluxo?.versao_em_preparacao_id === v.id && ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(v.estado_edicao ?? ''),
+    podeCancelarRevisao: v?.status === 'ATIVA' && data?.contrato.status !== 'CANCELADO' && data?.fluxo?.versao_em_preparacao_id === v.id && ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(v.estado_edicao ?? '')
+      // F1a (mudança intencional): a V1 nativa, sem origem e sem revisão operacional, não oferece descarte.
+      && (!!v.origem_versao_id ||data.revisoesOperacionais.some(r => r.contrato_versao_id === v.id)),
     podeEditar: v.estado_edicao === 'EM_ELABORACAO',
     podeRevisarPdf: docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) && v.estado_edicao === 'EM_ELABORACAO',
     podeAssinar: v.estado_edicao === 'EM_ELABORACAO' && !!v.documento_revisado_id,
@@ -31,7 +34,7 @@ function aleatorio(semente: number) { let s = semente; return () => { s = (s * 1
 function painel(r: () => number): Dados {
   const um = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
   const n = 1 + Math.floor(r() * 3);
-  const versoes: VersaoTela[] = Array.from({ length: n }, (_, i) => ({ id: `v${i + 1}`, numero_versao: i + 1, status: um(STATUS_V), estado_edicao: um(EDICAO), revisao: 1 + Math.floor(r() * 2), documento_revisado_id: r() < 0.4 ? `d${i}` : null }));
+  const versoes: VersaoTela[] = Array.from({ length: n }, (_, i) => ({ id: `v${i + 1}`, numero_versao: i + 1, status: um(STATUS_V), estado_edicao: um(EDICAO), revisao: 1 + Math.floor(r() * 2), documento_revisado_id: r() < 0.4 ? `d${i}` : null, origem_versao_id: i > 0 && r() < 0.5 ? `v${i}` : null }));
   const ponteiro = () => r() < 0.3 ? null : um(versoes).id;
   return {
     contrato: { status: um(STATUS_C) },
@@ -127,4 +130,61 @@ test('título (D6), datas e horários em pt-BR, etapas e chave da confirmação'
   assert.deepEqual(etapaAtual(ver(1, 'ASSINADA', 'CONCLUIDA'), true, 'REALIZADA'), { atual: -1, concluidas: 6, mostrarFesta: true });
   for (const e of ['CANCELADA', 'REMOVIDA', null]) assert.equal(etapaAtual(ver(1, 'ASSINADA', 'CONCLUIDA'), true, e).mostrarFesta, false);
   assert.notEqual(chaveConferencia('c', 'v', 1), chaveConferencia('c', 'v', 2)); assert.notEqual(chaveConferencia('c', 'v', 1), chaveConferencia('c2', 'v', 1));
+});
+
+test('F1a: V1 nativa não oferece descarte; V2 (com origem) e revisão operacional oferecem', () => {
+  const v1 = ver(1, 'ATIVA', 'EM_ELABORACAO');
+  assert.equal(predicados(base([v1], { versao_vigente_id: null, versao_em_preparacao_id: 'v1' }, 'AGUARDANDO_ASSINATURA'), v1).podeCancelarRevisao, false);
+  const v2 = { ...ver(2, 'ATIVA', 'ASSINADA_KIDMAIS'), origem_versao_id: 'v1' };
+  assert.equal(predicados(base([v2, ver(1, 'SUBSTITUIDA', 'CONCLUIDA')], { versao_vigente_id: null, versao_em_preparacao_id: 'v2' }, 'AGUARDANDO_ASSINATURA'), v2).podeCancelarRevisao, true);
+  const op: RevisaoOperacionalTela = { contrato_versao_id: 'v1', estado: 'EM_ELABORACAO', hold_destino_adquirido_em: null, ocupa_vigente: false, slot_alterado: false, data_evento: '', data_vigente: '', horario_inicio: '', horario_fim: '' };
+  assert.equal(predicados(base([v1], { versao_vigente_id: null, versao_em_preparacao_id: 'v1' }, 'AGUARDANDO_ASSINATURA', [op]), v1).podeCancelarRevisao, true);
+  // Estado visto pela tela no descarte.
+  assert.deepEqual(esperadoDaEdicao({ fluxo: { versao_vigente_id: null, versao_em_preparacao_id: 'v2' } }, v2), { versaoId: 'v2', revisao: 1, estado: 'ASSINADA_KIDMAIS', versaoEmPreparacaoId: 'v2' });
+  assert.equal(esperadoDaEdicao({ fluxo: null }, ver(2, 'CANCELADA', 'CANCELADA')), undefined);
+});
+
+/** Casos comuns da classificação F1a (os mesmos em lista-contratos.test.ts e contratacoes.test.ts). */
+const CASOS_F1A = [
+  { nome: 'V1+V2 descartadas', status: 'AGUARDANDO_ASSINATURA', versoes: [ver(2, 'CANCELADA', 'CANCELADA'), ver(1, 'SUBSTITUIDA', 'CONCLUIDA')], fluxo: { versao_vigente_id: null, versao_em_preparacao_id: null }, semVersao: true, cancelado: false },
+  { nome: 'cancelado de verdade', status: 'CANCELADO', versoes: [ver(1, 'CANCELADA', 'CANCELADA')], fluxo: { versao_vigente_id: null, versao_em_preparacao_id: null }, semVersao: false, cancelado: true },
+  { nome: 'aguardando normal', status: 'AGUARDANDO_ASSINATURA', versoes: [ver(1, 'ATIVA', 'AGUARDANDO_CLIENTE')], fluxo: { versao_vigente_id: null, versao_em_preparacao_id: 'v1' }, semVersao: false, cancelado: false },
+  { nome: 'assinado', status: 'ASSINADO', versoes: [ver(2, 'CANCELADA', 'CANCELADA'), ver(1, 'ASSINADA', 'CONCLUIDA')], fluxo: { versao_vigente_id: 'v1', versao_em_preparacao_id: null }, semVersao: false, cancelado: false },
+] as const;
+
+test('F1a: classificação da tela — sem versão para assinar tem selo, próximo passo e estado visto; os demais casos não', () => {
+  for (const c of CASOS_F1A) {
+    const data = base([...c.versoes], c.fluxo, c.status);
+    const { referencia, alvo } = referenciasDaTela(data);
+    assert.equal(semVersaoParaAssinar(data, referencia), c.semVersao, c.nome);
+    assert.equal(rotuloContrato(c.status, semVersaoParaAssinar(data, referencia)), c.semVersao ? 'Sem versão para assinar' : c.cancelado ? 'Cancelado' : c.status === 'ASSINADO' ? 'Assinado' : 'Aguardando assinatura', c.nome);
+    if (c.semVersao) {
+      assert.equal(alvo, null, 'sem versão alvo: ações pelo contrato');
+      assert.equal(predicados(data, alvo).cancelamento, 'CONTRATACAO_INICIAL', 'cancelar contratação continua disponível');
+      assert.equal(proximoPasso(alvo, [], true), 'Criar nova versão com estes dados');
+      assert.deepEqual(esperadoSemVersao(data), { ultimaVersaoId: 'v2', semVersaoUtilizavel: true });
+    }
+  }
+  assert.equal(proximoPasso(ver(1, 'ATIVA', 'AGUARDANDO_CLIENTE'), []), 'Acompanhar assinatura do cliente');
+  assert.match(CONFIRMAR_RETOMADA, /não aceita assinatura em papel/); assert.match(AVISO_DESTINO_INDISPONIVEL, /Edite a festa antes de enviar à cliente/);
+});
+
+test('P2-b: o mesmo estado sem a linha do fluxo (contrato antigo) não é "sem versão para assinar": orientação própria, sem retomar', () => {
+  const data = base([ver(2, 'CANCELADA', 'CANCELADA'), ver(1, 'SUBSTITUIDA', 'CONCLUIDA')], null, 'AGUARDANDO_ASSINATURA');
+  const { referencia } = referenciasDaTela(data);
+  assert.equal(semVersaoParaAssinar(data, referencia), false);
+  assert.equal(semVersaoSemFluxoNaTela(data, referencia), true);
+  assert.equal(semVersaoSemFluxoNaTela(base([ver(2, 'CANCELADA', 'CANCELADA')], { versao_vigente_id: null, versao_em_preparacao_id: null }, 'AGUARDANDO_ASSINATURA'), referencia), false);
+  assert.match(ORIENTACAO_SEM_FLUXO, /suporte/);
+});
+
+test('P3-D r3: título sem versão — substituída não é "descartada"; com retomada, o número da versão de origem', () => {
+  assert.equal(tituloSemVersao({ numero_versao: 2, status: 'CANCELADA', estado_edicao: 'CANCELADA' }, { numero_versao: 2 }), 'Sem versão para assinar · V2 descartada · a nova versão copia a V2');
+  assert.equal(tituloSemVersao({ numero_versao: 3, status: 'SUBSTITUIDA', estado_edicao: 'CONCLUIDA' }, null), 'Sem versão para assinar · V3 substituída');
+  assert.equal(tituloSemVersao({ numero_versao: 3, status: 'SUBSTITUIDA', estado_edicao: 'ASSINADA_KIDMAIS' }, { numero_versao: 2 }), 'Sem versão para assinar · V3 substituída · a nova versão copia a V2');
+});
+
+test('P2-f: textos neutros da faixa; códigos que pedem recarregar a tela (inclusive a base mudada na retomada)', () => {
+  assert.equal(RESERVA_SEM_VERSAO, 'Data proposta — a festa só entra na agenda depois das duas assinaturas.');
+  for (const codigo of ['MUDOU_DESDE_A_TELA', 'CONTRATACAO_MUDOU', 'BASE_DO_FECHAMENTO_MUDOU', 'CONTRATACAO_SEM_FLUXO']) assert.ok(CODIGOS_ATUALIZAR_TELA.includes(codigo), codigo);
 });
