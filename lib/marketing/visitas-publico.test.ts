@@ -520,9 +520,17 @@ test('401, 500, timeout, corpo grande e formato errado afetam apenas o bloco da 
 
 test('a mesma sondagem reexibe a aba após 204 e respeita o prazo das falhas transitórias', async (t) => {
   const agora = Date.UTC(2026, 11, 4);
+  const fusoAnterior = process.env.TZ;
+  process.env.TZ = 'America/Sao_Paulo';
+  t.after(() => {
+    if (fusoAnterior === undefined) delete process.env.TZ;
+    else process.env.TZ = fusoAnterior;
+  });
+  assert.equal(new Date(agora).getTimezoneOffset(), 180);
   const casos = [
     { status: 429, retryAfter: '3', espera: 3000 },
     { status: 408, retryAfter: new Date(agora + 7000).toUTCString(), espera: 7000 },
+    { status: 429, retryAfter: 'Fri Dec  4 00:00:07 2026', espera: 7000 },
     { status: 429, retryAfter: '3600', espera: 60_000 },
     { status: 429, retryAfter: '-3', espera: 15_000 },
     { status: 503, retryAfter: null, espera: 15_000 },

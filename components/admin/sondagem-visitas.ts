@@ -5,7 +5,12 @@ function esperaDaSondagem(retryAfter: string | null): number {
     const valor = retryAfter?.trim() ?? '';
     if (/^\d+$/.test(valor)) return Math.min(Number(valor) * 1000, ESPERA_MAXIMA_MS);
     if (/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*(?:,| )/.test(valor)) {
-        const data = Date.parse(valor);
+        // O formato HTTP asctime representa UTC mesmo sem indicar o fuso.
+        const dataHttp = valor.replace(
+            /^(\w{3}) (\w{3}) ( \d|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/,
+            (_, semana, mes, dia: string, hora, ano) => `${semana}, ${dia.trim().padStart(2, '0')} ${mes} ${ano} ${hora} GMT`,
+        );
+        const data = Date.parse(dataHttp);
         if (Number.isFinite(data)) return Math.min(Math.max(data - Date.now(), 0), ESPERA_MAXIMA_MS);
     }
     return ESPERA_PADRAO_MS;
