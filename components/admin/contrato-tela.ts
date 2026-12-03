@@ -123,6 +123,53 @@ export const ORIENTACAO_BASE_MUDOU = 'O fechamento mudou e não dá para criar n
 /** Recusa por base mudada presa ao contrato e à última versão vistos (outra versão depois disso volta a oferecer a retomada). */
 export const chaveRecusaBase = (contratoId: string, ultimaVersaoId: string) => `${contratoId}|${ultimaVersaoId}`;
 export const AVISO_DESTINO_INDISPONIVEL ='O horário desta proposta não está mais disponível. Edite a festa antes de enviar à cliente.';
+
+/**
+ * F1b (seção 16 do plano): textos do descarte por caso. "Alteração" = há contrato assinado valendo (o descarte só tira a
+ * mudança preparada); "versão" = V2+ antes da primeira assinatura da cliente (o contrato fica sem versão para assinar).
+ */
+export function textosDescarte(v: Pick<VersaoTela, 'numero_versao' | 'estado_edicao'>, alteracao: boolean, vigente: Pick<VersaoTela, 'numero_versao'> | null) {
+  // P2 do Astra r1 da F1b: os avisos dependem do estado da versão descartada, nos dois casos.
+  const extras = v.estado_edicao === 'ASSINADA_KIDMAIS' ? [FRASE_ASSINATURA_BUFFET]
+    : v.estado_edicao === 'AGUARDANDO_CLIENTE' ? [FRASE_ASSINATURA_BUFFET, FRASE_LINK_CLIENTE] : [];
+  if (alteracao) return {
+    botao: 'Descartar alteração',
+    motivo: 'Por que esta alteração será descartada?',
+    confirmacao: [`Descartar a alteração (V${v.numero_versao})? As mudanças preparadas nela se perdem. O contrato assinado (V${vigente?.numero_versao ?? '?'}) continua valendo. Histórico e documentos ficam guardados.`, ...extras].join(' '),
+  };
+  return {
+    botao: 'Descartar versão',
+    motivo: 'Por que esta versão será descartada?',
+    confirmacao: [`Descartar a V${v.numero_versao}? O contrato fica sem versão para assinar. Depois, você pode criar nova versão com os mesmos dados ou cancelar a contratação. Histórico e documentos ficam guardados.`, ...extras].join(' '),
+  };
+}
+export const FRASE_ASSINATURA_BUFFET = 'A assinatura do buffet nesta versão deixa de valer.';
+export const FRASE_LINK_CLIENTE = 'O link enviado à cliente deixa de funcionar.';
+/** F1b (D6): espera antes de gravar o descarte; até lá, "Desfazer" não envia nada. */
+export const ESPERA_DESCARTE_MS = 10_000;
+/** P2 do Astra r1: a espera segue o relógio, não o número de chamadas do intervalo (aba suspensa atrasa as chamadas).
+ * P2 do Astra r3: relógio monotônico (performance.now), que não muda quando o relógio do sistema é ajustado. */
+export const limiteDescarte = () => performance.now() + ESPERA_DESCARTE_MS;
+export const segundosAteLimite = (limite: number) => Math.ceil((limite - performance.now()) / 1000);
+/** P2 do Astra r3: o descarte foi gravado, mas a releitura falhou; a tela fica sem dados (sem ações sobre a versão antiga). */
+export const DESCARTE_SEM_ATUALIZAR = 'O descarte foi enviado, mas não foi possível atualizar a tela. Recarregue a página.';
+/** P2 do Astra r3: o clique num link só cancela o descarte pendente quando sai da tela na aba atual — clique simples (botão
+ * principal, sem Ctrl/Cmd/Shift/Alt) num link sem nova aba nem download, que não seja atalho da própria tela (#...) nem
+ * arquivo baixado pela API (/api/..., como "Baixar PDF"). */
+export function linkSaiDaTela(c: { href: string | null; target: string | null; download: boolean; button: number; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) {
+  if (c.button !== 0 || c.ctrlKey || c.metaKey || c.shiftKey || c.altKey) return false;
+  if (!c.href || c.target === '_blank' || c.download || c.href.startsWith('#')) return false;
+  try { return !new URL(c.href, 'http://tela.local/').pathname.startsWith('/api/'); } catch { return false; }
+}
+export const AVISO_DESCARTE_PENDENTE = 'Descarte pendente: será gravado em 10 segundos. Se você sair desta tela, a versão não é descartada.';
+export const AVISO_DESCARTE_DESFEITO = 'Descarte desfeito. Nada foi alterado.';
+export const AVISO_CONFIRMANDO_DESCARTE = 'Confirmando o descarte…';
+export const FALHA_CONFIRMAR_DESCARTE = 'Não foi possível confirmar o descarte. Confira a situação abaixo.';
+/** Contagem visível da espera (fora da região anunciada pelo leitor de tela). */
+export const contagemDescarte = (segundos: number) => segundos === 1 ? 'Falta 1 segundo' : `Faltam ${segundos} segundos`;
+/** F1b: festa com data anterior a hoje (dia de São Paulo, aaaa-mm-dd); a festa de hoje não conta como passada. */
+export const festaPassada = (dataEvento: string | null | undefined, hoje: string) => /^\d{4}-\d{2}-\d{2}/.test(dataEvento ?? '') && dataEvento!.slice(0, 10) < hoje;
+export const avisoDataPassada = (dataEvento: string) => `A data desta festa já passou (${dataPorExtenso(dataEvento)}). O mais comum é cancelar a contratação.`;
 /** Situação de uma versão em linguagem simples: assinada vale mais que o estado da edição. */
 export const rotuloVersao = (v: Pick<VersaoTela, 'status' | 'estado_edicao'>) =>
   v.status === 'ASSINADA' ? 'Assinada' : v.estado_edicao ? ROTULO_EDICAO[v.estado_edicao] ?? humano(v.estado_edicao) : ROTULO_VERSAO[v.status] ?? humano(v.status);
