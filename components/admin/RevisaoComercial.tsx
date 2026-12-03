@@ -6,13 +6,12 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AprovacaoNegociacaoRecord, FechamentoRecord } from "@/lib/fechamentos/repositories/models";
 import { calcularCondicaoComercial, centavosComerciais } from "@/lib/comercial/condicao-pagamento";
 import { formatarMoeda, formatarCondicaoPix, formatarFormaPagamento } from "@/lib/contratos/documento/formatters";
-import { pedidoDaUrl } from "./contrato-url";
+import { LISTA_CONTRATOS as listaContratos, urlDoContrato } from "./contrato-url";
 import { RevisaoPreReserva } from "./RevisaoPreReserva";
 import type { RevisaoPreReserva as DadosPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import styles from "./RevisaoComercial.module.css";
 
 type Dados = { recusa?: 'SEM_CONTRATO' | 'COM_PREPARACAO' | 'INDISPONIVEL'; fechamento: FechamentoRecord; aprovacoes: AprovacaoNegociacaoRecord[]; preReserva?: DadosPreReserva };
-const listaContratos = "/admin/contratos";
 const urlFechamento = (id: string) => `/api/admin/fechamentos/${encodeURIComponent(id)}`;
 
 function permiteAtalho(dados: Dados | null) {
@@ -20,13 +19,6 @@ function permiteAtalho(dados: Dados | null) {
   const { status } = dados.fechamento;
   if (status === "AGUARDANDO_CONTRATO") return dados.recusa !== "SEM_CONTRATO";
   return ["CONTRATO_ASSINADO", "AGUARDANDO_PAGAMENTO", "CONFIRMADO"].includes(status);
-}
-
-function urlDoContrato(id: unknown) {
-  if (typeof id !== "string") return listaContratos;
-  const params = new URLSearchParams({ contratoId: id });
-  const pedido = pedidoDaUrl(params);
-  return pedido.tipo === "contrato" ? `${listaContratos}?contratoId=${encodeURIComponent(pedido.contratoId)}` : listaContratos;
 }
 
 export default function RevisaoComercial({ fechamentoId }: { fechamentoId: string }) {
