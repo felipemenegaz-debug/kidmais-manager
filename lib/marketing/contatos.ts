@@ -7,7 +7,7 @@ import { registrarEventoHistorico } from "../clientes/repositories/historico.rep
 import { registrarAuditoria } from "../clientes/repositories/auditoria.repository.ts";
 import { MarketingError, naoEncontrado } from "./erros.ts";
 import {
-  atribuicaoDesconhecida, atribuicaoVigente, atribuicoesOcultas, cortarAtribuicao, historicoAtribuicao, registrarSeAusente, sqlAtribuicaoOculta, type Atribuicao, type NovaAtribuicao,
+  atribuicaoDesconhecida, atribuicaoVigente, classificarAtribuicoes, cortarAtribuicao, historicoAtribuicao, registrarSeAusente, sqlAtribuicaoInacessivel, sqlAtribuicaoOculta, type Atribuicao, type NovaAtribuicao,
 } from "./atribuicao.ts";
 import { campanhaPorCodigo, exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { CANAIS_ATENDIMENTO, CODIGO_ORIGEM, exigirOrigemValida, type CanalAtendimento } from "./origens.ts";
@@ -174,10 +174,12 @@ const CORTE_AMBIENTE_WALLE = ' AND NOT EXISTS (SELECT 1 FROM whatsapp_atendiment
 const ANONIMIZADO_WALLE = 'EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = k.id AND wa.anonimizado_em IS NOT NULL)';
 /** Regra única pela ORIGEM (atribuicao.ts, sqlAtribuicaoOculta) sobre a atribuição vigente do cartão. */
 const ocultaPelaOrigem = (ambiente: string | null) => `(a.id IS NOT NULL AND ${sqlAtribuicaoOculta('a.id', ambiente)})`;
-const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
+/** Foco r2 (P1): só os motivos (b) outro ambiente e (c) procedência não comprovada, que a revisão de privacidade não abre. */
+const inacessivelPelaOrigem = (ambiente: string | null) => `(a.id IS NOT NULL AND ${sqlAtribuicaoInacessivel('a.id', ambiente)})`;
+const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false', inacessivel = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
             k.cliente_id::text, c.nome_completo AS cliente_nome, k.vinculo_cliente, k.fechamento_id::text, a.origem_codigo, a.metodo,
             a.campanha_id::text, cp.nome AS campanha_nome, k.estabelecimento_id::text, ${anonimizado} AS anonimizado,
-            ${oculta} AS atribuicao_oculta
+            ${oculta} AS atribuicao_oculta, ${inacessivel} AS atribuicao_inacessivel
        FROM marketing_contatos k
        LEFT JOIN clientes c ON c.id = k.cliente_id AND c.empresa_id = k.empresa_id
        LEFT JOIN marketing_atribuicoes a ON a.empresa_id = k.empresa_id AND a.alvo_tipo = 'CONTATO' AND a.alvo_id = k.id AND a.vigente
@@ -205,14 +207,15 @@ export async function listarContatos(
     id: string; nome: string; telefone: string | null; email: string | null; canal_atendimento: CanalAtendimento; status: StatusContato; recebido_em: string;
     data_desejada: string | null; convidados: number | null; cliente_id: string | null; cliente_nome: string | null; vinculo_cliente: string;
     fechamento_id: string | null; origem_codigo: string | null; metodo: string | null; campanha_id: string | null; campanha_nome: string | null;
-    estabelecimento_id: string | null; anonimizado: boolean; atribuicao_oculta: boolean;
+    estabelecimento_id: string | null; anonimizado: boolean; atribuicao_oculta: boolean; atribuicao_inacessivel: boolean;
   }>(
-    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente)) : sqlListaContatos(''),
+    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente)) : sqlListaContatos(''),
     [empresaId, filtros.de ?? null, filtros.ate ?? null, filtros.status ?? null, filtros.unidadeId ?? null, filtros.campanhaId ?? null,
       Math.min(Math.max(filtros.limite ?? 200, 1), 500), filtros.id ?? null, ...(com132 ? [ambiente] : [])],
   );
   return r.rows.map((l) => {
-    const cortarCampanha = (l.anonimizado === true || l.atribuicao_oculta === true) && filtros.revisarPrivacidade !== true;
+    // Foco r2 (P1): a revisão abre só o motivo (a); origem de outro ambiente ou não comprovada fica cortada para todos.
+    const cortarCampanha = l.atribuicao_inacessivel === true || ((l.anonimizado === true || l.atribuicao_oculta === true) && filtros.revisarPrivacidade !== true);
     return {
       id: l.id, nome: l.nome, telefone: l.telefone, email: l.email, canal: l.canal_atendimento, status: l.status, recebidoEm: l.recebido_em,
       dataDesejada: l.data_desejada, convidados: l.convidados, clienteId: l.cliente_id, clienteNome: l.cliente_nome, vinculoCliente: l.vinculo_cliente,
@@ -242,11 +245,13 @@ export type DetalheContato = ContatoLista & {
  * que cita o cartão. Só da empresa (atribuição pela empresa; histórico pelo cliente da empresa); o ambiente já foi conferido
  * pelo detalhe. Rótulos fixos; o texto livre vem como está, para a equipe conferir se cita o titular.
  */
-async function registrosParaRevisar(tx: DbExecutor, empresaId: string, contatoId: string): Promise<RegistroParaRevisar[]> {
+async function registrosParaRevisar(tx: DbExecutor, empresaId: string, contatoId: string, ambiente: string | null = ambienteDoDeploy()): Promise<RegistroParaRevisar[]> {
   const r = await tx.query<RegistroParaRevisar>(
     `SELECT 'ATRIBUICAO' AS tipo, a.id::text AS id, a.registrado_em::text AS quando,
             'Origem ' || a.origem_codigo || CASE a.alvo_tipo WHEN 'CONTATO' THEN ' deste contato' WHEN 'CLIENTE' THEN ' do cliente' WHEN 'FECHAMENTO' THEN ' da negociação' ELSE ' de outro registro' END AS rotulo,
-            NULLIF(concat_ws(' · ', a.detalhe, a.motivo, 'Campanha ' || cp.nome, 'UTM ' || NULLIF(COALESCE(a.utm, '{}'::jsonb), '{}'::jsonb)::text), '') AS texto, u.nome AS por
+            -- Foco r2 (P1): atribuição de origem em outro ambiente ou não comprovada não devolve texto nem à revisão.
+            CASE WHEN ${sqlAtribuicaoInacessivel('a.id', ambiente)} THEN NULL
+                 ELSE NULLIF(concat_ws(' · ', a.detalhe, a.motivo, 'Campanha ' || cp.nome, 'UTM ' || NULLIF(COALESCE(a.utm, '{}'::jsonb), '{}'::jsonb)::text), '') END AS texto, u.nome AS por
        FROM marketing_atribuicoes a LEFT JOIN usuarios_administrativos u ON u.id = a.registrado_por
        LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = a.empresa_id
       WHERE a.empresa_id = $1::uuid AND (a.contato_id = $2::uuid OR (a.alvo_tipo = 'CONTATO' AND a.alvo_id = $2::uuid))
@@ -279,8 +284,10 @@ export async function detalheContato(tx: DbExecutor, empresaId: string, contatoI
   // ORIGEM, pela regra única (sqlAtribuicaoOculta): o detalhe de um cartão comum de um cliente cuja origem veio de um
   // cartão anonimizado não devolve a campanha nem os textos daquele cartão. Só a Gestão em revisão recebe tudo.
   const vigenteCliente = base.clienteId ? await atribuicaoVigente(tx, empresaId, "CLIENTE", base.clienteId) : null;
-  const ocultas = await atribuicoesOcultas(tx, empresaId, [...historico.map((a) => a.id), ...(vigenteCliente ? [vigenteCliente.id] : [])]);
-  const cortar = (a: Atribuicao) => ((base.anonimizado && !revisar) || (ocultas.has(a.id) && opcoes.revisarPrivacidade !== true) ? cortarAtribuicao(a) : a);
+  const { ocultas, inacessiveis } = await classificarAtribuicoes(tx, empresaId, [...historico.map((a) => a.id), ...(vigenteCliente ? [vigenteCliente.id] : [])]);
+  // Foco r2 (P1): a revisão de privacidade abre só o motivo (a), cartão anonimizado do ambiente atual; origem em cartão de
+  // outro ambiente (b) e procedência não comprovada (c) saem cortadas para todos, inclusive para a Gestão em revisão.
+  const cortar = (a: Atribuicao) => (inacessiveis.has(a.id) || (base.anonimizado && !revisar) || (ocultas.has(a.id) && opcoes.revisarPrivacidade !== true) ? cortarAtribuicao(a) : a);
   const atribuicoes = historico.map(cortar);
   // Conversão por campanha (rodada 2, revisão adversarial da classe 1): a origem herdada do CLIENTE leva os mesmos textos
   // livres e a campanha; no cartão anonimizado sem revisão sai com o mesmo corte das atribuições do contato.

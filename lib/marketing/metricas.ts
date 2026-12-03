@@ -139,16 +139,21 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
         AND ($4::uuid IS NULL OR s.estabelecimento_id = $4::uuid)
       GROUP BY e.campanha_id, e.tipo`, p);
 
+  // Foco r2 (P2): "contatos com contrato" conta a assinatura já ocorrida até o fim do dia da LEITURA (São Paulo, o mesmo
+  // relógio de fimEfetivoDosFatos), inclusive depois do período pedido; assinatura futura não conta.
+  const hoje = hojeSaoPaulo(filtro.agora ?? new Date());
+  const ph = `$${pa.length + 1}`;
   const contatos = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n,
             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contratos ct WHERE ct.fechamento_id = k.fechamento_id AND ct.assinado_em IS NOT NULL
+              AND ct.assinado_em < ((${ph}::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo')
               AND NOT ${SQL_CONTRATO_IMPORTADO}))::text AS extra
        FROM marketing_contatos k
        LEFT JOIN fechamentos f ON f.id = k.fechamento_id AND f.empresa_id = k.empresa_id
        LEFT JOIN LATERAL (${ATRIB}) a ON true
       WHERE k.empresa_id = $1::uuid AND ${periodo("k.recebido_em", "$2", "$3")}${corte}
         AND ($4::uuid IS NULL OR k.estabelecimento_id = $4::uuid)
-      GROUP BY a.campanha_id, a.origem_codigo`, pa);
+      GROUP BY a.campanha_id, a.origem_codigo`, [...pa, hoje]);
 
   const negociacoes = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n

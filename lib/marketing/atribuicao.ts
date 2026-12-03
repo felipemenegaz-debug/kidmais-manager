@@ -81,6 +81,13 @@ function literalAmbiente(ambiente: string | null) {
   return `'${ambiente}'::text`;
 }
 
+/** "TODOS": (a) + (b) + (c). "INACESSIVEL": só (b) outro ambiente e (c) procedência não comprovada. */
+export type MotivosOcultacao = "TODOS" | "INACESSIVEL";
+
+/** Motivos (b) e (c): a atribuição não é devolvida com campanha nem textos a NINGUÉM, nem na revisão de privacidade. */
+export const sqlAtribuicaoInacessivel = (id: string, ambiente: string | null = ambienteDoDeploy()) =>
+  sqlAtribuicaoOculta(id, ambiente, "INACESSIVEL");
+
 /**
  * Regra ÚNICA de visibilidade de uma atribuição pela ORIGEM: decide, pelo id da atribuição, se ela está ligada a cartão do
  * Wall-e NÃO VISÍVEL nesta leitura — anonimizado a pedido do titular (132) OU de OUTRO ambiente (staging x production na
@@ -99,7 +106,12 @@ function literalAmbiente(ambiente: string | null) {
  * lista e detalhe de contatos (contatos.ts) e fila comercial/MCP do follow-up (fila-comercial.ts).
  * `id`: expressão SQL do id da atribuição (pode ser nula: ⇒ false). `ambiente`: o do deploy. Só usar com a tabela 132.
  */
-export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambienteDoDeploy()) {
+export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambienteDoDeploy(), motivos: MotivosOcultacao = "TODOS") {
+  // Foco r2 (P1): os três motivos são distintos. (a) cartão do ambiente ATUAL anonimizado — o único que a revisão de
+  // privacidade (Gestão) pode abrir; (b) cartão de OUTRO ambiente e (c) procedência não comprovada — nunca devolvidos.
+  const cartaoNaoVisivel = motivos === "TODOS"
+    ? `(wan.anonimizado_em IS NOT NULL OR wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)})`
+    : `wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)}`;
   return `EXISTS (WITH RECURSIVE cadeia_an AS (
       SELECT c0.id, c0.empresa_id, c0.contato_id, c0.alvo_tipo, c0.alvo_id, c0.substitui_id, 1 AS passo, ARRAY[c0.id] AS caminho
         FROM marketing_atribuicoes c0 WHERE c0.id = ${id}
@@ -111,7 +123,7 @@ export function sqlAtribuicaoOculta(id: string, ambiente: string | null = ambien
       -- Origem não provada (nenhum elo sem anterior): falha fechada.
       NOT EXISTS (SELECT 1 FROM cadeia_an co WHERE co.substitui_id IS NULL)
       OR EXISTS (SELECT 1 FROM cadeia_an ca JOIN whatsapp_atendimento_oportunidades wan
-             ON (wan.anonimizado_em IS NOT NULL OR wan.ambiente IS DISTINCT FROM ${literalAmbiente(ambiente)}) AND (
+             ON ${cartaoNaoVisivel} AND (
           wan.contato_id = ca.contato_id
           OR (ca.alvo_tipo = 'CONTATO' AND wan.contato_id = ca.alvo_id)
           OR (ca.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
@@ -138,13 +150,27 @@ export function sqlAtribuicaoLigadaAAnonimizado(a = "a", ambiente: string | null
 /** Corte aplicado a uma atribuição oculta: sem campanha e sem textos livres da equipe. */
 export const cortarAtribuicao = (a: Atribuicao): Atribuicao => ({ ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null });
 
-/** Ids, entre `ids`, das atribuições ocultas pela regra única (sem a 132: nenhum). */
+/** Ids, entre `ids`, das atribuições ocultas pela regra única (sem a 132: nenhum), por qualquer dos três motivos. */
 export async function atribuicoesOcultas(tx: DbExecutor, empresaId: string, ids: readonly string[]): Promise<Set<string>> {
-  if (!ids.length || !(await tabelaAnonimizacaoExiste(tx))) return new Set();
-  const r = await tx.query<{ id: string }>(
-    `SELECT a.id::text FROM marketing_atribuicoes a WHERE a.empresa_id = $1::uuid AND a.id = ANY($2::uuid[]) AND ${sqlAtribuicaoOculta("a.id")}`,
+  return (await classificarAtribuicoes(tx, empresaId, ids)).ocultas;
+}
+
+/**
+ * Foco r2 (P1): `ocultas` = qualquer motivo; `inacessiveis` = só (b) outro ambiente e (c) procedência não comprovada,
+ * que a revisão de privacidade NÃO abre. Sem a 132: nenhum cartão, nada a ocultar.
+ */
+export async function classificarAtribuicoes(tx: DbExecutor, empresaId: string, ids: readonly string[], ambiente: string | null = ambienteDoDeploy()) {
+  const vazio = { ocultas: new Set<string>(), inacessiveis: new Set<string>() };
+  if (!ids.length || !(await tabelaAnonimizacaoExiste(tx))) return vazio;
+  const r = await tx.query<{ id: string; oculta: boolean; inacessivel: boolean }>(
+    `SELECT a.id::text, ${sqlAtribuicaoOculta("a.id", ambiente)} AS oculta, ${sqlAtribuicaoInacessivel("a.id", ambiente)} AS inacessivel
+       FROM marketing_atribuicoes a WHERE a.empresa_id = $1::uuid AND a.id = ANY($2::uuid[])`,
     [empresaId, [...ids]]);
-  return new Set(r.rows.map((x) => x.id));
+  for (const x of r.rows) {
+    if (x.oculta || x.inacessivel) vazio.ocultas.add(x.id);
+    if (x.inacessivel) vazio.inacessiveis.add(x.id);
+  }
+  return vazio;
 }
 
 export async function atribuicaoVigente(tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string) {
@@ -180,18 +206,25 @@ export async function lerAtribuicoesVisiveis(
   const herdadaBruta = alvoTipo === "FECHAMENTO" && !vigenteBruta ? await origemHerdadaDoCliente(tx, empresaId, alvoId) : null;
   const ids = [...historico, ...(herdadaBruta ? [herdadaBruta] : [])].map((a) => a.id);
   // Sem a 132 (base antiga) não existe anonimização do Wall-e: nada a cortar, e a consulta não pode citar a tabela.
-  const r = !(await tabelaAnonimizacaoExiste(tx)) ? { rows: [] as { alvo: boolean }[] } : await tx.query<{ alvo: boolean }>(
-    `SELECT CASE $2::text
-              WHEN 'CONTATO' THEN EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa
-                                          WHERE wa.contato_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
-              WHEN 'FECHAMENTO' THEN EXISTS (SELECT 1 FROM marketing_contatos k JOIN whatsapp_atendimento_oportunidades wa ON wa.contato_id = k.id
-                                             WHERE k.empresa_id = $1::uuid AND k.fechamento_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
-              ELSE false END AS alvo`,
-    [empresaId, alvoTipo, alvoId],
+  // Foco r2 (P1): o alvo anonimizado é separado pelo ambiente do cartão — (a) do ambiente atual, que a revisão abre, e
+  // (b) de outro ambiente, que ninguém recebe.
+  const ambiente = ambienteDoDeploy();
+  const r = !(await tabelaAnonimizacaoExiste(tx)) ? { rows: [] as { alvo: boolean; outro: boolean }[] } : await tx.query<{ alvo: boolean; outro: boolean }>(
+    `WITH cartoes AS (
+       SELECT wa.anonimizado_em, wa.ambiente FROM whatsapp_atendimento_oportunidades wa
+        WHERE wa.anonimizado_em IS NOT NULL AND CASE $2::text
+              WHEN 'CONTATO' THEN wa.contato_id = $3::uuid
+              WHEN 'FECHAMENTO' THEN wa.contato_id IN (SELECT k.id FROM marketing_contatos k WHERE k.empresa_id = $1::uuid AND k.fechamento_id = $3::uuid)
+              ELSE false END)
+     SELECT EXISTS (SELECT 1 FROM cartoes) AS alvo, EXISTS (SELECT 1 FROM cartoes WHERE ambiente IS DISTINCT FROM $4::text) AS outro`,
+    [empresaId, alvoTipo, alvoId, ambiente],
   );
   const alvoAnonimizado = r.rows[0]?.alvo === true;
-  const ligadas = await atribuicoesOcultas(tx, empresaId, ids);
-  const cortar = (a: Atribuicao): Atribuicao => !opcoes.revisarPrivacidade && (alvoAnonimizado || ligadas.has(a.id)) ? cortarAtribuicao(a) : a;
+  const alvoDeOutroAmbiente = r.rows[0]?.outro === true;
+  const { ocultas: ligadas, inacessiveis } = await classificarAtribuicoes(tx, empresaId, ids, ambiente);
+  // A revisão de privacidade abre só o motivo (a); (b) e (c) ficam cortados para todos.
+  const cortar = (a: Atribuicao): Atribuicao =>
+    alvoDeOutroAmbiente || inacessiveis.has(a.id) || (!opcoes.revisarPrivacidade && (alvoAnonimizado || ligadas.has(a.id))) ? cortarAtribuicao(a) : a;
   return {
     historico: historico.map(cortar),
     vigente: vigenteBruta ? cortar(vigenteBruta) : null,

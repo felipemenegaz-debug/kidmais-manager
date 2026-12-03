@@ -1308,15 +1308,21 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.ok(movIG.itens.some((i) => i.oportunidadeIds.includes(fLia)), "a oportunidade da Lia conta, na origem sem campanha");
       const painelNov = await painelMarketing(tx, H, { de: NOV[0], ate: NOV[1], unidadeId: null, agora: em(REF) });
       assert.equal(painelNov.linhas.find((l) => l.chave === `c:${OUT}`)?.contratos ?? 0, 0, "painel: a campanha de outro ambiente não recebe o contrato");
-      const detLia = await detalheContato(tx, H, kLia2, { revisarPrivacidade: false });
-      const visLia = await lerAtribuicoesVisiveis(tx, H, "CLIENTE", lia, { revisarPrivacidade: false });
-      assert.equal(detLia.origemCliente?.campanhaId ?? null, null, "detalhe do cartão visível: sem a campanha");
-      assert.equal(visLia.vigente?.campanhaId ?? null, null, "histórico: sem a campanha");
-      for (const v of [detLia, visLia]) {
-        const texto = JSON.stringify(v);
-        assert.ok(!texto.includes("Texto da equipe sobre a Lia") && !texto.includes("lia-secreta") && !texto.includes("Campanha Outro Ambiente Hotel"), "sem os textos");
+      // Foco r2 (P1): as MESMAS asserções com a revisão de privacidade (REPRESENTANTE_AUTORIZADO): outro ambiente (b) não abre.
+      for (const revisarPrivacidade of [false, true]) {
+        const detLia = await detalheContato(tx, H, kLia2, { revisarPrivacidade });
+        const visLia = await lerAtribuicoesVisiveis(tx, H, "CLIENTE", lia, { revisarPrivacidade });
+        const visFLia = await lerAtribuicoesVisiveis(tx, H, "FECHAMENTO", fLia, { revisarPrivacidade });
+        assert.equal(detLia.origemCliente?.campanhaId ?? null, null, `revisar=${revisarPrivacidade}: detalhe do cartão visível sem a campanha`);
+        assert.equal(visLia.vigente?.campanhaId ?? null, null, `revisar=${revisarPrivacidade}: histórico sem a campanha`);
+        assert.equal(visFLia.herdadaDoCliente?.campanhaId ?? null, null, `revisar=${revisarPrivacidade}: herdada pela negociação sem a campanha`);
+        for (const v of [detLia, visLia, visFLia]) {
+          const texto = JSON.stringify(v);
+          assert.ok(!texto.includes("Texto da equipe sobre a Lia") && !texto.includes("lia-secreta") && !texto.includes("Campanha Outro Ambiente Hotel"),
+            `revisar=${revisarPrivacidade}: sem os textos`);
+        }
+        assert.equal(visLia.vigente?.origemCodigo, "INSTAGRAM", `revisar=${revisarPrivacidade}: a origem fica`);
       }
-      assert.equal(visLia.vigente?.origemCodigo, "INSTAGRAM", "a origem fica");
 
       // ---- (b) cadeia longa: busca até a origem com limite; sem prova da origem, oculta ----
       const ocultas = await atribuicoesOcultas(tx, H, [vigLu, vigMia, vigTeo, cx]);
@@ -1325,6 +1331,17 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.ok(ocultas.has(cx), "ciclo: oculta (falha fechada)");
       assert.equal(ocultas.has(vigTeo), false, "controle: cadeia no limite com a origem provada fica visível");
       assert.ok(linha(r, "MOVIMENTO", cur), "controle: a campanha da cadeia no limite recebe o contrato");
+      // Foco r2 (P1): procedência não comprovada (c) também não abre na revisão de privacidade; o controle segue visível.
+      const { classificarAtribuicoes } = await import("./atribuicao.ts");
+      const classes = await classificarAtribuicoes(tx, H, [vigLu, vigMia, vigTeo, cx]);
+      assert.deepEqual([vigLu, vigMia, cx, vigTeo].map((id) => classes.inacessiveis.has(id)), [true, true, true, false], "inacessíveis: (c) sim, controle não");
+      for (const [alvo, rotulo] of [[mia, "Mia"], [lu, "Lu"]] as const) {
+        const vis = await lerAtribuicoesVisiveis(tx, H, "CLIENTE", alvo, { revisarPrivacidade: true });
+        assert.deepEqual([vis.vigente?.origemCodigo, vis.vigente?.campanhaId, vis.vigente?.motivo], ["GOOGLE", null, null], rotulo + ": revisão não abre (c)");
+      }
+      const visZe = await lerAtribuicoesVisiveis(tx, H, "CLIENTE", ze, { revisarPrivacidade: true });
+      assert.ok(visZe.historico.length === 2 && visZe.historico.every((a) => a.campanhaId === null && a.motivo === null), "Zé (ciclo): revisão não abre (c)");
+      assert.equal((await lerAtribuicoesVisiveis(tx, H, "CLIENTE", teo, { revisarPrivacidade: true })).vigente?.campanhaId, CUR, "controle com revisão: visível");
       const movGG = await detalheConversaoCampanha(tx, { ...filtro(H, ...NOV), leitura: "MOVIMENTO", indicador: "contratos", linha: chaveOrigem("GOOGLE") });
       assert.ok(movGG.itens.some((i) => i.oportunidadeIds.includes(fLu)), "a oportunidade do Lu conta, na origem sem campanha");
       assert.equal(painelNov.linhas.find((l) => l.chave === `c:${LON}`)?.contratos ?? 0, 0, "painel: a campanha da cadeia longa não recebe o contrato");
@@ -1339,6 +1356,10 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const pessoas = await detalheConversaoCampanha(tx, { ...filtro(H, ...NOV), leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL });
       assert.ok(pessoas.itens.some((i) => i.id === `cliente:${nina}` && i.nome === "Nina Própria"), "nome próprio no detalhe");
       assert.ok(r.lacunas.semCampanha.itens.every((i) => i.id !== fNina || i.anonimizado === false), "sem aviso de anonimização");
+      // Foco r2 (P1): o motivo (a), cartão anonimizado do ambiente atual, continua aberto só para a revisão de privacidade.
+      assert.equal((await lerAtribuicoesVisiveis(tx, H, "CLIENTE", nina, { revisarPrivacidade: false })).vigente?.campanhaId ?? null, null, "(a) sem revisão: cortada");
+      assert.equal((await lerAtribuicoesVisiveis(tx, H, "CLIENTE", nina, { revisarPrivacidade: true })).vigente?.campanhaId, NIN, "(a) com revisão: devolvida");
+      assert.equal((await detalheContato(tx, H, kNina, { revisarPrivacidade: true })).origemCliente?.campanhaId, NIN, "(a) no detalhe com revisão: devolvida");
 
       // ---- (d) medido desde = primeiro contato visível até hoje ----
       const I = await empresa(c, "Buffet Índia sintético");
@@ -1369,14 +1390,22 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const fJo = await negociacao(J, bJ, jo, "2026-11-21");
       await contrato(fJo, 2600, "2026-12-02", "2026-12-20");
       await contato(J, "Jade Futura", "11955550010", "2026-12-10");
+      // Foco r2 (P2): o mesmo contato (recebido em 02/12) com assinatura em 10/12, lido antes e depois da assinatura:
+      // "contatos com contrato" (painel) e "assinaram" (safra da conversão) só contam depois de 10/12.
+      const kai = await cliente(c, J, "Kai Assinatura", "11955550011");
+      const fKai = await negociacao(J, bJ, kai, "2026-12-02");
+      await contato(J, "Kai Assinatura", "11955550011", "2026-12-02", { clienteId: kai, fechamentoId: fKai });
+      await contrato(fKai, 2700, "2026-12-10");
       await fixarRelogio();
-      for (const [agora, esperado] of [["2026-12-03T15:00:00Z", [1, 0, 0]], ["2026-12-21T20:00:00Z", [1, 1, 1]]] as const) {
+      for (const [agora, esperado] of [["2026-12-03T15:00:00Z", [1, 0, 1, 0]], ["2026-12-10T02:00:00Z", [1, 0, 1, 0]],
+        ["2026-12-11T15:00:00Z", [2, 0, 2, 1]], ["2026-12-21T20:00:00Z", [2, 1, 2, 1]]] as const) {
         const relogio = new Date(agora);
         const p = await painelMarketing(tx, J, { de: DEZ[0], ate: DEZ[1], unidadeId: null, agora: relogio });
         const cv = await ler(J, ...DEZ, { agora: relogio });
         const q = (b: ResumoConversao["movimento"], ind: string) => b.total.indicadores[ind].quantidade;
-        assert.deepEqual([p.total.contratos, p.total.cancelamentos, p.total.contatos], esperado, agora + ": painel");
-        assert.deepEqual([q(cv.movimento, "contratos"), q(cv.movimento, "cancelamentos"), q(cv.safra, "contatos")], esperado, agora + ": conversão");
+        assert.deepEqual([p.total.contratos, p.total.cancelamentos, p.total.contatos, p.total.contatosComContrato], esperado, agora + ": painel");
+        assert.deepEqual([q(cv.movimento, "contratos"), q(cv.movimento, "cancelamentos"), q(cv.safra, "contatos"), q(cv.safra, "assinaram")], esperado,
+          agora + ": conversão");
         assert.deepEqual([p.periodo.de, p.periodo.ate], [DEZ[0], DEZ[1]], "o painel devolve o período pedido");
       }
     });
