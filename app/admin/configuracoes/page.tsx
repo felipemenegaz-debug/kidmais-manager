@@ -13,6 +13,7 @@ const cards: CartaoConfiguracao[] = [
   { route:'creditos', title:'IA e créditos', text:'Créditos de convite e do WhatsApp.AI: saldo, pacotes, pedidos, devoluções e extrato.', icon:'wallet' },
   { route:'descontos', title:'Descontos e formas de pagamento', text:'Desconto do Pix à vista e do Pix parcelado e o nome do cartão que o cliente vê. Vale para fechamentos novos.', icon:'prices' },
   { route:'whatsapp', title:'WhatsApp', text:'Conecte o WhatsApp Business da empresa ao iA.Fest pelo fluxo oficial da Meta.', icon:'contact' },
+  { route:'meta', title:'Meta: conversões', text:'Envio de conversões de pré-reserva, sinal e contrato para medir os anúncios da Meta. Começa desligado.', icon:'contact' },
 ];
 
 export default function Page() {

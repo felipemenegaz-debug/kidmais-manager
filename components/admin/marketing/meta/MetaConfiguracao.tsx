@@ -1,0 +1,160 @@
+'use client';
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { AdminPrimaryButton } from '@/components/admin/AdminPrimaryButton';
+import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
+import type { ConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
+import type { PainelMeta } from '@/lib/marketing/meta/fila';
+import styles from '@/components/admin/workspace.module.css';
+
+const url = '/api/admin/configuracoes/meta';
+type Dados = ConfiguracaoMeta & { empresaId: string; painel: PainelMeta | null };
+
+const NOMES: Record<string, string> = { Lead: 'Pré-reserva enviada', SinalConfirmado: 'Sinal confirmado', Purchase: 'Contrato fechado' };
+const ERROS: Record<string, string> = {
+  DESLIGADO: 'A integração estava desligada.', SEM_IDENTIFICADOR: 'O pedido não tinha um identificador de cliente válido.',
+  ATIVACAO_ENCERRADA: 'O evento pertencia a uma ativação anterior.',
+  TOKEN_INTEGRIDADE: 'O token guardado não abriu. Cole o token de novo.', CHAVE_INDISPONIVEL: 'A guarda segura do token não está configurada.',
+  PIXEL_INVALIDO: 'O ID do conjunto de dados está errado.', REDE: 'Sem conexão com a Meta.', TEMPO: 'A Meta demorou demais.',
+};
+
+function textoDoErro(codigo: string) {
+  if (ERROS[codigo]) return ERROS[codigo];
+  if (/META_190/.test(codigo)) return 'A Meta recusou o token (vencido ou sem permissão). Gere outro no Gerenciador de Negócios.';
+  if (/META_100/.test(codigo)) return 'A Meta recusou um campo do evento.';
+  return `A Meta respondeu com erro (${codigo}).`;
+}
+
+function quando(iso: string | null) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+async function buscar(): Promise<Dados> {
+  const resposta = await adminFetch(url, { cache: 'no-store' });
+  const json = await resposta.json();
+  if (!resposta.ok) throw new Error(json.erro ?? 'Não foi possível carregar a integração com a Meta.');
+  return json.data;
+}
+
+/**
+ * Configurações → Meta (147). Uma seção por empresa: ID do conjunto de dados (pixel), token da Conversions API colado uma
+ * vez (nunca volta para a tela), código de teste e a chave, desligada por padrão. Embaixo, o painel de status.
+ */
+export function MetaConfiguracao() {
+  const [dados, setDados] = useState<Dados | null>(null);
+  const [pixelId, setPixelId] = useState('');
+  const [token, setToken] = useState('');
+  const [apagarToken, setApagarToken] = useState(false);
+  const [codigoTeste, setCodigoTeste] = useState('');
+  const [ligado, setLigado] = useState(false);
+  const [senha, setSenha] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [mensagem, setMensagem] = useState('');
+
+  function aplicar(d: Dados) {
+    setDados(d);
+    setPixelId(d.pixelId ?? '');
+    setCodigoTeste(d.codigoTeste ?? '');
+    setLigado(d.ligado);
+    setToken('');
+    setApagarToken(false);
+  }
+
+  useEffect(() => {
+    let ativo = true;
+    void buscar().then((d) => { if (ativo) aplicar(d); }).catch((e: Error) => { if (ativo) setErro(e.message); });
+    return () => { ativo = false; };
+  }, []);
+
+  async function salvar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (!dados || salvando) return;
+    setSalvando(true); setErro(''); setMensagem('');
+    try {
+      const corpo: Record<string, unknown> = {
+        empresaId: dados.empresaId,
+        pixelId: pixelId.trim() || null, codigoTeste: codigoTeste.trim() || null, ligado, versao: dados.versao,
+      };
+      if (apagarToken) corpo.token = null; else if (token.trim()) corpo.token = token.trim();
+      const auth = await reautenticarSessao(senha);
+      if (!auth.ok) throw new Error(auth.erro);
+      const resposta = await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+      const json = await resposta.json();
+      if (!resposta.ok) {
+        if (resposta.status === 409) { try { aplicar(await buscar()); } catch { /* mantém a tela */ } }
+        throw new Error(json.erro ?? 'Não foi possível salvar.');
+      }
+      aplicar(json.data);
+      setMensagem(json.data.ligado ? 'Integração com a Meta ligada.' : 'Configuração salva. A integração está desligada.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível salvar.');
+    } finally {
+      setSenha(''); setToken(''); setSalvando(false);
+    }
+  }
+
+  const painel = dados?.painel ?? null;
+  return <main className={styles.page} data-admin-workspace data-meta-configuracao>
+    <header className={styles.header}><h1>Meta: conversões</h1></header>
+    <div className={styles.content}>
+      <section className={styles.card} aria-labelledby="meta-titulo">
+        <h2 id="meta-titulo">Conexão com a Meta</h2>
+        <p className={styles.muted}>A Conversions API pode enviar à Meta a pré-reserva com consentimento, o sinal confirmado e o contrato fechado. Os dados de contato são enviados com hash.</p>
+        {erro && <p role="alert">{erro}</p>}
+        {mensagem && <p role="status">{mensagem}</p>}
+        {!dados && !erro && <p role="status">Carregando…</p>}
+        {dados && !dados.instalada && <p role="alert">A integração com a Meta ainda não está disponível neste ambiente.</p>}
+        {dados?.instalada && <>
+          {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API são simulados.</p>}
+          {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
+          <form onSubmit={salvar}>
+            <label>ID do conjunto de dados (pixel)
+              <input inputMode="numeric" value={pixelId} maxLength={20} disabled={salvando || dados.ligado} placeholder="ex.: 123456789012345"
+                onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ''))} />
+            </label>
+            <label>Token da Conversions API
+              <input type="password" autoComplete="off" value={token} disabled={salvando || dados.ligado || apagarToken || !dados.guardaSegura}
+                placeholder={dados.tokenSalvoEm ? `Token guardado em ${quando(dados.tokenSalvoEm)}. Cole outro para trocar.` : 'Cole o token gerado no Gerenciador de Eventos'}
+                onChange={(e) => setToken(e.target.value)} />
+            </label>
+            {dados.tokenSalvoEm && <label><input type="checkbox" checked={apagarToken} disabled={salvando || dados.ligado}
+              onChange={(e) => { setApagarToken(e.target.checked); if (e.target.checked) setLigado(false); }} /> Apagar o token guardado</label>}
+            <p className={styles.muted}>O token fica guardado cifrado e não aparece de novo nesta tela.</p>
+            {dados.ligado && <p className={styles.muted}>Desligue a integração e salve para editar o ID ou o token.</p>}
+            <label>Código de teste (opcional)
+              <input value={codigoTeste} maxLength={40} disabled={salvando} placeholder="ex.: TEST12345"
+                onChange={(e) => setCodigoTeste(e.target.value)} />
+            </label>
+            <p className={styles.muted}>Com o código, os eventos aparecem em Eventos de teste no Gerenciador de Eventos da Meta. Apague quando terminar o teste.</p>
+            <label><input type="checkbox" checked={ligado} disabled={salvando || apagarToken}
+              onChange={(e) => setLigado(e.target.checked)} /> Integração ligada</label>
+            <label>Sua senha para salvar
+              <input type="password" autoComplete="current-password" value={senha} required disabled={salvando}
+                onChange={(e) => setSenha(e.target.value)} />
+            </label>
+            <AdminPrimaryButton type="submit" carregando={salvando}>Salvar</AdminPrimaryButton>
+          </form>
+        </>}
+      </section>
+
+      {painel && <section className={styles.card} aria-labelledby="meta-status" data-meta-painel>
+        <h2 id="meta-status">Status dos envios</h2>
+        {painel.erroCredencial && <p role="alert">A Meta recusou a credencial ou a permissão da integração. Código {painel.erroCredencial}.</p>}
+        <p>{painel.ultimoEnviado
+          ? <>Último evento: <strong>{NOMES[painel.ultimoEnviado.evento] ?? painel.ultimoEnviado.evento}</strong> em {quando(painel.ultimoEnviado.enviadoEm)}{painel.ultimoEnviado.simulado ? ' (modo de teste)' : ''}.</>
+          : 'Nenhum evento enviado ainda.'}</p>
+        {painel.pendentes > 0 && <p className={styles.muted}>{painel.pendentes} evento(s) na fila.</p>}
+        {painel.comErro.length === 0
+          ? <p className={styles.muted}>Nenhum evento com erro.</p>
+          : <ul>{painel.comErro.map((e, i) => <li key={i}>
+              <strong>{NOMES[e.evento] ?? e.evento}</strong> · {quando(e.quando)} · {textoDoErro(e.erro)}{' '}
+              {e.estado === 'PENDENTE' ? 'Vamos tentar de novo.' : 'As tentativas se esgotaram. Não haverá nova tentativa.'}
+              {e.tentativas > 1 ? ` (${e.tentativas} tentativas)` : ''}
+            </li>)}</ul>}
+      </section>}
+    </div>
+  </main>;
+}

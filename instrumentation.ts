@@ -18,4 +18,16 @@ export async function register() {
       log: (m) => console.info(m),
     });
   }
+  // Fila da Conversions API da Meta (147) no próprio web: só com META_CAPI_EMBUTIDO=on; envio real só com META_CAPI_ENVIO=real.
+  const { cicloMetaLigado, iniciarCicloMeta } = await import('./lib/marketing/meta/ciclo-embutido');
+  if (cicloMetaLigado(process.env)) {
+    const [{ withTransaction }, { processarCiclo }, { dependenciasGraph }] = await Promise.all([
+      import('./lib/db/postgres'), import('./lib/marketing/meta/fila'), import('./lib/marketing/meta/graph'),
+    ]);
+    iniciarCicloMeta(process.env, {
+      processar: () => processarCiclo({ transacao: withTransaction, graph: dependenciasGraph(process.env), env: process.env }),
+      agendar: (fn, ms) => setTimeout(fn, ms),
+      log: (m) => console.info(m),
+    });
+  }
 }
