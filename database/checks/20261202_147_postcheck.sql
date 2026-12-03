@@ -32,14 +32,15 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AS configuracoe
           to_regclass('public.kidmais147_sinais_anteriores'), to_regclass('public.kidmais147_contratos_fechamento_assinado'),
           to_regclass('public.kidmais147_versoes_assinadas'),
           to_regclass('public.kidmais147_configuracoes_varredura'))) = 6 AS indices_da_fila,
-       -- Índices em tabelas de fora da 147: tabela e chaves conferidas (o rollback os apaga pelo nome).
+       -- Índices em tabelas de fora da 147: tabela, chaves e predicado canônico do PostgreSQL 18.
        (SELECT count(*) FROM (VALUES
-          ('kidmais147_sinais_varredura', 'pre_reserva_recebimentos', '(empresa_id, confirmado_em, end_to_end_id)'),
-          ('kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', '(empresa_id, fechamento_id, confirmado_em, end_to_end_id)'),
-          ('kidmais147_contratos_fechamento_assinado', 'contratos', '(fechamento_id, assinado_em, id)'),
-          ('kidmais147_versoes_assinadas', 'contrato_versoes', '(contrato_id, numero_versao)')) AS e(nome, tabela, chaves)
+          ('kidmais147_sinais_varredura', 'pre_reserva_recebimentos', '(empresa_id, confirmado_em, end_to_end_id)', $$(garantia_ate IS NOT NULL)$$),
+          ('kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', '(empresa_id, fechamento_id, confirmado_em, end_to_end_id)', $$(garantia_ate IS NOT NULL)$$),
+          ('kidmais147_contratos_fechamento_assinado', 'contratos', '(fechamento_id, assinado_em, id)', $$((status)::text = 'ASSINADO'::text)$$),
+          ('kidmais147_versoes_assinadas', 'contrato_versoes', '(contrato_id, numero_versao)', $$((status)::text = 'ASSINADA'::text)$$)) AS e(nome, tabela, chaves, predicado)
          JOIN pg_index i ON i.indexrelid = to_regclass('public.' || e.nome)
         WHERE i.indisvalid AND i.indrelid = to_regclass('public.' || e.tabela)
-          AND position(' USING btree ' || e.chaves || ' WHERE ' IN pg_get_indexdef(i.indexrelid)) > 0) = 4 AS indices_externos_conferidos,
+          AND position(' USING btree ' || e.chaves || ' WHERE ' IN pg_get_indexdef(i.indexrelid)) > 0
+          AND pg_get_expr(i.indpred, i.indrelid) = e.predicado) = 4 AS indices_externos_conferidos,
        (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'kidmais147_fechamentos_empresa_id_uk'
           AND conrelid = to_regclass('public.fechamentos') AND contype = 'u') = 'UNIQUE (empresa_id, id)' AS chave_fechamentos;

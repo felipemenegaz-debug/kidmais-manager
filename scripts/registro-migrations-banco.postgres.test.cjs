@@ -1166,7 +1166,7 @@ test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; 
   ok(await rodar(b, ['--conferir-144']), /JA_APLICADA_POSTCHECK_PASS 144/);
 });
 
-test('147 (Meta CAPI): exige 145 concluída, aplica pelo registro e confere as chaves externas no postcheck', {skip: pular}, async () => {
+test('147 (Meta CAPI): exige 145 concluída, aplica pelo registro e recusa deriva nas chaves e nos predicados dos índices externos', {skip: pular}, async () => {
   const b = await comRegistro();
   for (const id of ['130', '131', '133', '134', '136']) {
     ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
@@ -1190,6 +1190,17 @@ test('147 (Meta CAPI): exige 145 concluída, aplica pelo registro e confere as c
   const [evidencia] = (await sql(b, pos)).rows;
   assert.equal(evidencia.indices_externos_conferidos, true);
   assert.equal(evidencia.chave_fechamentos, true);
+
+  const recriarVarredura = `DROP INDEX public.kidmais147_sinais_varredura;
+    CREATE INDEX kidmais147_sinais_varredura ON public.pre_reserva_recebimentos (empresa_id, confirmado_em, end_to_end_id)
+    WHERE garantia_ate IS`;
+  await sql(b, `${recriarVarredura} NULL`);
+  const derivaPredicado = await rodar(b, ['--conferir-147']);
+  ok(derivaPredicado, /POSTCHECK 147 FALHOU indices_externos_conferidos/, 3);
+  assert.doesNotMatch(derivaPredicado.texto, /POSTCHECK 147 PASS|JA_APLICADA_POSTCHECK_PASS 147/);
+  await sql(b, `${recriarVarredura} NOT NULL`);
+  ok(await rodar(b, ['--conferir-147']), /JA_APLICADA_POSTCHECK_PASS 147/);
+
   await sql(b, "DROP INDEX public.kidmais147_versoes_assinadas; CREATE INDEX kidmais147_versoes_assinadas ON public.contrato_versoes (contrato_id) WHERE status = 'ASSINADA'");
   ok(await rodar(b, ['--conferir-147']), /POSTCHECK 147 FALHOU.*indices_externos_conferidos/, 3);
 });

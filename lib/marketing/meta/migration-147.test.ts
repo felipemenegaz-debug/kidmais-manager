@@ -24,18 +24,22 @@ test('a 147 cria índices na ordem das consultas limitadas e verifica e desfaz o
   const sql = readFileSync(migration, 'utf8');
   const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
   const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
-  for (const [nome, tabela, colunas, filtro] of [
-    ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'empresa_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
-    ['kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', 'empresa_id, fechamento_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
-    ['kidmais147_contratos_fechamento_assinado', 'contratos', 'fechamento_id, assinado_em, id', "status = 'ASSINADO'"],
-    ['kidmais147_versoes_assinadas', 'contrato_versoes', 'contrato_id, numero_versao', "status = 'ASSINADA'"],
+  for (const [nome, tabela, colunas, filtro, predicado] of [
+    ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'empresa_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL', '(garantia_ate IS NOT NULL)'],
+    ['kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', 'empresa_id, fechamento_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL', '(garantia_ate IS NOT NULL)'],
+    ['kidmais147_contratos_fechamento_assinado', 'contratos', 'fechamento_id, assinado_em, id', "status = 'ASSINADO'", "((status)::text = 'ASSINADO'::text)"],
+    ['kidmais147_versoes_assinadas', 'contrato_versoes', 'contrato_id, numero_versao', "status = 'ASSINADA'", "((status)::text = 'ASSINADA'::text)"],
     ['kidmais147_eventos_fila', 'meta_capi_eventos', 'empresa_id, proxima_tentativa_em, id', "estado = 'PENDENTE'"],
     ['kidmais147_configuracoes_varredura', 'meta_capi_configuracoes', 'varrido_em, empresa_id', 'ligado'],
   ]) {
     assert.ok(sql.replace(/\s+/g, ' ').includes(`CREATE INDEX ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
     assert.ok(postcheck.includes(`to_regclass('public.${nome}')`), nome);
-    if (!tabela.startsWith('meta_capi_')) assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
+    if (predicado) {
+      assert.ok(postcheck.includes(`('${nome}', '${tabela}', '(${colunas})', $$${predicado}$$)`), nome);
+      assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
+    }
   }
+  assert.match(postcheck, /pg_get_expr\(i\.indpred, i\.indrelid\) = e\.predicado/);
   assert.match(sql, /ALTER TABLE fechamentos ADD CONSTRAINT kidmais147_fechamentos_empresa_id_uk UNIQUE \(empresa_id, id\)/);
 });
 

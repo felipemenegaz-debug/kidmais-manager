@@ -275,8 +275,8 @@ const MIGRATIONS = Object.freeze({
   '147': congelar({escopo: 'Conversions API da Meta por empresa (três tabelas novas: configurações, cursores e eventos; altera fechamentos com UNIQUE (empresa_id, id) e cria índices em pre_reserva_recebimentos, contratos e contrato_versoes; o código funciona sem elas e a função fica desligada sem META_CAPI_EMBUTIDO=on); exige, no registro, a 145',
     arquivos: [['precheck', 'database/checks/20261202_147_precheck.sql', '9e72662cc7a87e6133f0819c97a187624b20d3c5b9f4a678c90d5c75e52a646a'],
       ['migration', 'database/migrations/20261202_147_meta_capi.sql', '22a705f19fa12749e9b977762826dc5a42e00aeaa695177e6913e766fb458992'],
-      ['postcheck', 'database/checks/20261202_147_postcheck.sql', 'e05ec1d0d8217cd4c4577a265450658b8756dc090c44aafebb85f4bfecb6b94a']],
-    // O rollback remove os índices externos pelo nome. O pré protege o prefixo e o pós confere tabelas e chaves.
+      ['postcheck', 'database/checks/20261202_147_postcheck.sql', '720eaf8700c33d987f992ce638abf43d4c1734d42d42f7d2cd58b099011ac097']],
+    // O rollback remove os índices externos pelo nome. O pré protege o prefixo e o pós confere tabelas, chaves e predicados.
     criados: [tabela('meta_capi_configuracoes'), tabela('meta_capi_cursores'), tabela('meta_capi_eventos'), funcao('kidmais147_alcance(uuid)'),
       tabela('kidmais147_sinais_varredura'), tabela('kidmais147_sinais_anteriores'), tabela('kidmais147_contratos_fechamento_assinado'),
       tabela('kidmais147_versoes_assinadas'), ['kidmais147_fechamentos_empresa_id_uk', "EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais147_fechamentos_empresa_id_uk' AND conrelid = to_regclass('public.fechamentos') AND contype = 'u')"]],
