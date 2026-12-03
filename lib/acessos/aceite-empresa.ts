@@ -22,7 +22,8 @@ export type AceiteEmpresaExigido = {
     bloqueio: string | null;
     /**
      * Selo opaco emitido pelo servidor: SHA-256 do convite, da razão social e do documento como estão no banco e das
-     * versões e hashes vigentes. A tela devolve o selo que recebeu; no aceite o servidor recalcula sob trava e, se a
+     * versões e hashes vigentes dos Termos, do Aviso de Privacidade e do DPA incorporado aos Termos (tudo o que vai para a
+     * declaração). A tela devolve o selo que recebeu; no aceite o servidor recalcula sob trava e, se a
      * identidade fiscal ou os textos mudaram desde a consulta, recusa (409) e exige nova marcação.
      */
     selo: string;
@@ -48,8 +49,8 @@ export function textoDaCaixa(a: AceiteEmpresaTela) {
 
 /** Selo do que a tela mostra (ver `AceiteEmpresaExigido.selo`). Não carrega dado legível: só o hash. */
 export function seloDoAceite(conviteId: string, nomeEmpresarial: string | null, documentoFiscal: string | null) {
-    const termos = versaoVigente('TERMOS_USO'), privacidade = versaoVigente('PRIVACIDADE');
-    const base = JSON.stringify(['aceite-convite-gestao/v1', conviteId, nomeEmpresarial, documentoFiscal, termos.versao, termos.hash, privacidade.versao, privacidade.hash]);
+    const termos = versaoVigente('TERMOS_USO'), privacidade = versaoVigente('PRIVACIDADE'), dpa = versaoVigente('DPA');
+    const base = JSON.stringify(['aceite-convite-gestao/v2', conviteId, nomeEmpresarial, documentoFiscal, termos.versao, termos.hash, privacidade.versao, privacidade.hash, dpa.versao, dpa.hash]);
     return createHash('sha256').update(base).digest('base64url');
 }
 
@@ -85,12 +86,17 @@ export function paraTela(a: AceiteEmpresaExigido): AceiteEmpresaTela {
     return { ...a, termos: { versao: versaoVigente('TERMOS_USO').versao }, privacidade: { versao: versaoVigente('PRIVACIDADE').versao } };
 }
 
-/** O que vai para a auditoria do aceite (sem CPF inteiro; CNPJ é dado da empresa). Também é a fonte do comprovante. */
-export function declaracaoAuditada(a: AceiteEmpresaExigido, versoes: VersoesAceitas) {
+/**
+ * O que vai para a auditoria do aceite (sem CPF inteiro; CNPJ é dado da empresa). Também é a ÚNICA fonte do
+ * comprovante: o nome da empresa e o instante gravados aqui, na transação do aceite, são os que o reenvio usa.
+ */
+export function declaracaoAuditada(a: AceiteEmpresaExigido, versoes: VersoesAceitas, gravado: { empresa: string; aceitoEm: string }) {
     const dpa = versaoVigente('DPA');
     return {
         origem: 'CONVITE_GESTAO' as const,
         selo: a.selo,
+        empresa: gravado.empresa,
+        aceitoEm: gravado.aceitoEm,
         razaoSocial: a.razaoSocial,
         documento: a.documento ? `${a.documento.rotulo} ${a.documento.texto}` : null,
         termos: versoes.TERMOS_USO,

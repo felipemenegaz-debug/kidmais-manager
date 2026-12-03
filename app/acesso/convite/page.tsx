@@ -24,7 +24,8 @@ export default function AceitarConvite() {
     const [confirmacao, setConfirmacao] = useState('');
     const [ocupado, setOcupado] = useState(false);
     const [aceito, setAceito] = useState<Aceito | null>(null);
-    const [aceiteMarcado, setAceiteMarcado] = useState(false);
+    // A marcação vale só para o selo do que estava na tela quando a pessoa marcou: conteúdo novo (selo novo) chega desmarcado.
+    const [marcadoNoSelo, setMarcadoNoSelo] = useState<string | null>(null);
     const [recarga, setRecarga] = useState(0);
     useEffect(() => {
         if (!token) return;
@@ -32,11 +33,12 @@ export default function AceitarConvite() {
         postarPublico<Consulta>('/api/acesso/convite', { acao: 'consultar', dados: { token } }).then((r) => {
             if (!vivo) return;
             if (r.ok) setConsulta(r.data);
-            else setErro(r.erro);
+            else setErro((antes) => antes ? `${antes} ${r.erro}` : r.erro);
         });
         return () => { vivo = false; };
     }, [token, recarga]);
     const consulta: Consulta | null = token === null ? { situacao: 'INVALIDO' } : consultaServidor;
+    const aceiteMarcado = !!consulta && consulta.situacao === 'PENDENTE' && !!consulta.aceiteEmpresa && marcadoNoSelo === consulta.aceiteEmpresa.selo;
     return <main className={`${admin.page} ${admin.login}`}>
         <h1>iA.Fest</h1>
         <h2>Convite de acesso</h2>
@@ -58,14 +60,15 @@ export default function AceitarConvite() {
             setErro('');
             const base = consulta.contaExistente ? { token, senha } : { token, nome: nome.trim(), senha, confirmacao };
             const a = consulta.aceiteEmpresa;
-            const dados = a ? { ...base, aceiteEmpresa: aceiteMarcado, termosVersao: a.termos.versao, privacidadeVersao: a.privacidade.versao, seloAceite: a.selo } : base;
+            const dados = a ? { ...base, aceiteEmpresa: marcadoNoSelo === a.selo, termosVersao: a.termos.versao, privacidadeVersao: a.privacidade.versao, seloAceite: a.selo } : base;
             const r = await postarPublico<Aceito>('/api/acesso/convite', { acao: 'aceitar', dados });
             setOcupado(false);
             if (r.ok) { setAceito(r.data); setSenha(''); setConfirmacao(''); }
             else {
                 setErro(r.erro);
-                // Dados da empresa ou textos mudaram: mostrar os atuais e exigir nova marcação da caixa.
-                if (a && r.status === 409) { setAceiteMarcado(false); setRecarga((n) => n + 1); }
+                // Dados da empresa ou textos mudaram: tirar o formulário antigo da tela (nada pode ser marcado sobre ele),
+                // buscar os dados atuais e exigir nova marcação da caixa.
+                if (a && r.status === 409) { setMarcadoNoSelo(null); setConsulta(null); setRecarga((n) => n + 1); }
             }
         }}>
             <p>Você foi convidado para acessar <b>{consulta.empresa}</b> como <b>{consulta.nivel}</b>.</p>
@@ -82,7 +85,7 @@ export default function AceitarConvite() {
             </>}
             {consulta.aceiteEmpresa && (consulta.aceiteEmpresa.bloqueio
                 ? <p role="alert">{consulta.aceiteEmpresa.bloqueio}</p>
-                : <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={aceiteMarcado} onChange={(e) => setAceiteMarcado(e.target.checked)} required style={{ width: 'auto' }} />
+                : <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={aceiteMarcado} onChange={(e) => setMarcadoNoSelo(e.target.checked && consulta.aceiteEmpresa ? consulta.aceiteEmpresa.selo : null)} required style={{ width: 'auto' }} />
                     <span>Li e aceito os <Link href="/termos" target="_blank">Termos de Uso</Link> (versão {consulta.aceiteEmpresa.termos.versao}) e o <Link href="/privacidade" target="_blank">Aviso de Privacidade</Link> (versão {consulta.aceiteEmpresa.privacidade.versao}), em nome de <b>{consulta.aceiteEmpresa.razaoSocial}</b>{consulta.aceiteEmpresa.documento ? <>, {consulta.aceiteEmpresa.documento.rotulo} {consulta.aceiteEmpresa.documento.texto}</> : null}.</span></label>)}
             <p role="alert">{erro}</p>
             <button type="submit" disabled={ocupado || !senha || (!consulta.contaExistente && (!nome.trim() || !confirmacao)) || (!!consulta.aceiteEmpresa && (!!consulta.aceiteEmpresa.bloqueio || !aceiteMarcado))}>{ocupado ? 'Confirmando…' : 'Aceitar convite'}</button>

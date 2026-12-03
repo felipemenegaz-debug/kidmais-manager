@@ -30,7 +30,7 @@ const textoAceite = (carregarModulo('components/desenvolvedor/cliente.ts', {
 const aceiteEmpresa = carregarModulo('lib/acessos/aceite-empresa.ts', {}) as unknown as Record<string, (...a: never[]) => unknown>;
 
 type Cenario = { papel?: string; instalada?: boolean; jaTem?: boolean; razao?: string | null; documento?: string | null; envioFalha?: boolean; expira?: boolean;
-    vinculo?: { id: string; status: string; papel: string }; falhaAuditoria?: string[] };
+    vinculo?: { id: string; status: string; papel: string }; falhaAuditoria?: string[]; nomeEmpresa?: string; falhaLeitura?: boolean };
 
 function montar(o: Cenario = {}) {
     const auditoria: Array<Record<string, unknown>> = [];
@@ -41,10 +41,14 @@ function montar(o: Cenario = {}) {
             status: 'PENDENTE', expirado: false, papel: o.papel ?? 'REPRESENTANTE_AUTORIZADO', criado_por: USUARIO, conta: true }]],
         [/FROM convites_acesso c JOIN empresas e ON e.id = c.empresa_id WHERE c.token_hash/, () => [{ id: 'c1', empresa_id: EMPRESA, email: 'rep@example.invalid', empresa_nome: 'Buffet Sintético', empresa_status: 'ATIVA',
             status: 'PENDENTE', expirado: false, papel: o.papel ?? 'REPRESENTANTE_AUTORIZADO', criado_por: USUARIO, conta: true }]],
-        [/-> 'aceiteEmpresa' AS declaracao/, () => [{ email: 'rep@example.invalid', empresa: 'Buffet Sintético', empresa_id: EMPRESA, usuario_id: USUARIO,
-            declaracao: declaracao(), aceito_em: '2026-12-03T15:04:05Z' }]],
+        [/-> 'aceiteEmpresa' AS declaracao/, () => {
+            if (o.falhaLeitura) throw new Error('leitura indisponível');
+            return [{ email: 'rep@example.invalid', empresa_id: EMPRESA, usuario_id: USUARIO, declaracao: declaracao(),
+                ja_enviado: auditoria.some((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE' && (a.dadosDepois as { enviado?: boolean }).enviado === true) }];
+        }],
+        [/AS t FROM aceites_documentos_legais/, () => [{ t: '2026-12-03T15:04:05Z' }]],
         [/SELECT id, senha_hash, ativo FROM usuarios_administrativos/, () => [{ id: USUARIO, senha_hash: 'h', ativo: true }]],
-        [/SELECT nome, status FROM empresas/, () => [{ nome: 'Buffet Sintético', status: 'ATIVA' }]],
+        [/SELECT nome, status FROM empresas/, () => [{ nome: o.nomeEmpresa ?? 'Buffet Sintético', status: 'ATIVA' }]],
         [/FROM pg_constraint/, () => [{ ok: o.instalada ?? true }]],
         [/AS ja_tem/, () => [{ ja_tem: o.jaTem ?? false }]],
         [/FROM plataforma_empresas_cadastro WHERE empresa_id/, () => [{ nome_empresarial: o.razao === undefined ? 'Buffet Sintético Ltda' : o.razao,
@@ -92,7 +96,7 @@ test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO 
     assert.equal(r.aceito, true);
     assert.deepEqual(r.aceiteEmpresa.registrado, true);
     assert.equal(r.aceiteEmpresa.comprovante.enviado, true);
-    assert.equal(c.commits(), 3, 'transação do aceite + leitura do que foi gravado + auditoria do envio');
+    assert.equal(c.commits(), 2, 'transação do aceite + transação do envio (leitura travada, envio e resultado)');
     // Pendência durável gravada na transação do aceite, antes do envio.
     const ordem = c.auditoria.map((a) => a.acao);
     assert.deepEqual(ordem, ['CONVITE_ACEITO', 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE', 'ACEITE_EMPRESA_COMPROVANTE']);
@@ -108,6 +112,9 @@ test('primeiro representante: com a caixa, grava os dois aceites CONVITE_GESTAO 
     assert.equal(decl.documento, 'CNPJ 11.222.333/0001-81');
     assert.deepEqual(decl.termos, { versao: TERMOS.versao, hash: TERMOS.hash });
     assert.equal(decl.selo, selo);
+    // Nome exibido e instante deste aceite ficam gravados na declaração: o reenvio não relê nada que mude depois.
+    assert.equal(decl.empresa, 'Buffet Sintético');
+    assert.equal(decl.aceitoEm, '2026-12-03T15:04:05Z');
     const envio = c.auditoria.find((a) => a.acao === 'ACEITE_EMPRESA_COMPROVANTE')!;
     assert.equal((envio.dadosDepois as { enviado: boolean }).enviado, true);
     assert.equal(c.emails.length, 1);
@@ -231,21 +238,59 @@ test('resultado do comprovante não grava nem na segunda tentativa: o aceite val
     assert.doesNotMatch(avisos[0], /rep@|example|Buffet|11\.222|senha/i);
 });
 
-test('reprocessar o comprovante usa só o que ficou gravado e a mesma chave idempotente', async () => {
+test('reenvio depois de sucesso não chama o provedor de novo; depois de falha envia com a mesma chave e o que ficou gravado', async () => {
+    const reprocessar = (deps: unknown) => mod.processarComprovanteAceite(deps as never, 'c1' as never, ctx as never,
+        { origem: 'PAINEL_DESENVOLVEDOR', atorTipo: 'USUARIO', usuarioId: USUARIO } as never) as Promise<{ enviado: boolean } | null>;
     const c = montar();
     await c.aceitar(marcado);
-    const r = await mod.processarComprovanteAceite(c.deps as never, 'c1' as never, ctx as never, { origem: 'PAINEL_DESENVOLVEDOR', atorTipo: 'USUARIO', usuarioId: USUARIO } as never) as { enviado: boolean };
-    assert.equal(r.enviado, true);
-    assert.equal(c.emails.length, 2);
-    assert.equal(c.emails[1].idempotencia, 'aceite-convite:c1');
-    assert.equal(c.emails[1].texto, c.emails[0].texto);
-    const ultimo = c.auditoria.at(-1)!;
+    const auditadas = c.auditoria.length;
+    assert.equal((await reprocessar(c.deps))!.enviado, true);
+    assert.equal(c.emails.length, 1, 'já enviado: devolve o sucesso gravado sem novo envio');
+    assert.equal(c.auditoria.length, auditadas);
+    // Primeiro envio falhou; depois disso o nome da empresa mudou. O reenvio usa o nome e o instante gravados no aceite.
+    const o: Cenario = { envioFalha: true };
+    const f = montar(o);
+    await f.aceitar(marcado);
+    assert.equal(f.emails.length, 0);
+    o.envioFalha = false;
+    o.nomeEmpresa = 'Nome Novo Depois do Aceite';
+    assert.equal((await reprocessar(f.deps))!.enviado, true);
+    assert.equal(f.emails.length, 1);
+    assert.equal(f.emails[0].idempotencia, 'aceite-convite:c1');
+    assert.match(String(f.emails[0].assunto), /\(Buffet Sintético\)/);
+    assert.ok(String(f.emails[0].texto).includes('03/12/2026'));
+    const ultimo = f.auditoria.at(-1)!;
     assert.equal(ultimo.acao, 'ACEITE_EMPRESA_COMPROVANTE');
     assert.equal(ultimo.atorTipo, 'USUARIO');
+    assert.equal((ultimo.dadosDepois as { enviado: boolean }).enviado, true);
+    assert.equal((await reprocessar(f.deps))!.enviado, true);
+    assert.equal(f.emails.length, 1, 'depois do sucesso, nada de novo envio');
     // Convite sem aceite pela empresa: nada a enviar.
     const comum = montar({ papel: 'ADMINISTRATIVO' });
     await comum.aceitar();
     assert.equal(await mod.processarComprovanteAceite(comum.deps as never, 'c1' as never, ctx as never, { origem: 'X', atorTipo: 'SISTEMA' } as never), null);
+});
+
+test('leitura do comprovante falha depois do commit: a resposta segue aceito, com o comprovante pendente', async () => {
+    const c = montar({ falhaLeitura: true });
+    const r = await c.aceitar(marcado) as { aceito: boolean; aceiteEmpresa: { registrado: boolean; comprovante: { enviado: boolean; destino: string; motivo?: string } } };
+    assert.equal(r.aceito, true);
+    assert.equal(r.aceiteEmpresa.registrado, true);
+    assert.equal(r.aceiteEmpresa.comprovante.enviado, false);
+    assert.equal(r.aceiteEmpresa.comprovante.destino, 'r***@example.invalid');
+    assert.match(r.aceiteEmpresa.comprovante.motivo!, /reenviá-lo/);
+    assert.equal(c.emails.length, 0);
+    assert.deepEqual(c.auditoria.map((a) => a.acao), ['CONVITE_ACEITO', 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE']);
+});
+
+test('selo muda quando só o DPA muda (versão ou hash), com Termos, Privacidade e cadastro iguais', () => {
+    const real = versaoVigente as (t: string) => { versao: string; hash: string };
+    const comDpa = (dpa: { versao?: string; hash?: string }) => (carregarModulo('lib/acessos/aceite-empresa.ts', {
+        'cadastro/documentos-legais': { versaoVigente: (t: string) => t === 'DPA' ? { ...real('DPA'), ...dpa } : real(t) },
+    }, new Map()) as unknown as { seloDoAceite: (c: string, n: string, d: string) => string }).seloDoAceite('c1', 'Buffet Sintético Ltda', '11222333000181');
+    assert.equal(comDpa({}), selo);
+    assert.notEqual(comDpa({ hash: '0'.repeat(64) }), selo);
+    assert.notEqual(comDpa({ versao: '9.9' }), selo);
 });
 
 test('expiração na conclusão aborta: aceites gravados na mesma transação são desfeitos e nada é enviado', async () => {

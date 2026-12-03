@@ -229,12 +229,16 @@ export async function aceiteDaEmpresa(tx: Pick<DbExecutor, 'query'>, empresaId: 
           ORDER BY t.aceito_em DESC LIMIT 1`, [empresaId])).rows[0];
     if (!a) return null;
     // Comprovante do aceite pelo convite da Gestão: a pendência gravada no aceite só se fecha com um resultado enviado.
+    // Qualquer convite da empresa com pendência aberta aparece primeiro (a mais antiga), mesmo que outro mais novo já
+    // tenha sido enviado; sem nenhuma aberta, mostra o último enviado.
     const p = a.origem === 'CONVITE_GESTAO' ? (await tx.query<{ convite_id: string; enviado: boolean }>(
-        `SELECT p.entidade_id::text AS convite_id,
-                EXISTS (SELECT 1 FROM auditoria r WHERE r.acao = 'ACEITE_EMPRESA_COMPROVANTE' AND r.entidade_tipo = 'CONVITE_ACESSO'
-                          AND r.entidade_id = p.entidade_id AND r.dados_depois ->> 'enviado' = 'true') AS enviado
-           FROM convites_acesso c JOIN auditoria p ON p.entidade_tipo = 'CONVITE_ACESSO' AND p.entidade_id = c.id AND p.acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE'
-          WHERE c.empresa_id = $1::uuid ORDER BY p.criado_em DESC LIMIT 1`, [empresaId])).rows[0] : undefined;
+        `SELECT convite_id, enviado FROM (
+            SELECT p.entidade_id::text AS convite_id, extract(epoch FROM p.criado_em) AS t,
+                   EXISTS (SELECT 1 FROM auditoria r WHERE r.acao = 'ACEITE_EMPRESA_COMPROVANTE' AND r.entidade_tipo = 'CONVITE_ACESSO'
+                             AND r.entidade_id = p.entidade_id AND r.dados_depois ->> 'enviado' = 'true') AS enviado
+              FROM convites_acesso c JOIN auditoria p ON p.entidade_tipo = 'CONVITE_ACESSO' AND p.entidade_id = c.id AND p.acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE'
+             WHERE c.empresa_id = $1::uuid) x
+          ORDER BY enviado, CASE WHEN enviado THEN -t ELSE t END LIMIT 1`, [empresaId])).rows[0] : undefined;
     return { termosVersao: a.termos, privacidadeVersao: a.privacidade, aceitoEm: a.aceito_em, nome: a.nome, origem: a.origem,
         comprovante: p ? { conviteId: p.convite_id, enviado: p.enviado } : null };
 }

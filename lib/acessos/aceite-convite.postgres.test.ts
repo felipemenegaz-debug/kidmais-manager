@@ -346,10 +346,33 @@ test('dois representantes da mesma empresa aceitando ao mesmo tempo, em conexõe
     const ficha = async () => (await svc.empresas.obterEmpresa(dev as never, ids.c as never) as unknown as { aceite: { comprovante: { conviteId: string; enviado: boolean } } }).aceite.comprovante;
     const antes = await ficha();
     assert.equal(antes.enviado, false);
+    // Nome da empresa e razão social mudam depois do aceite: o reenvio usa o nome e o instante gravados na declaração.
+    const instante = (await client.query<{ t: string }>(
+        "SELECT dados_depois -> 'aceiteEmpresa' ->> 'aceitoEm' AS t FROM auditoria WHERE acao = 'CONVITE_ACEITO' AND entidade_id = $1::uuid", [antes.conviteId])).rows[0].t;
+    assert.match(instante, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    await client.query("UPDATE empresas SET nome = 'Nome Novo C 149' WHERE id = $1", [ids.c]);
+    await client.query("UPDATE plataforma_empresas_cadastro SET nome_empresarial = 'Razão Nova C Ltda' WHERE empresa_id = $1", [ids.c]);
     const reenvio = await svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, deps() as never) as unknown as { envio: { enviado: boolean } };
     assert.equal(reenvio.envio.enviado, true);
     assert.equal((await ficha()).enviado, true);
     assert.equal(await codigoErro(svc.vinculos.reenviarComprovante(dev as never, ids.a as never, antes.conviteId as never, ctx() as never, deps() as never)), '404 NAO_ENCONTRADO', 'convite de outra empresa');
-    const comprovantes = enviados.filter((e) => /^Comprovante/.test(e.assunto) && e.idempotencia === `aceite-convite:${antes.conviteId}`);
-    assert.equal(comprovantes.length, 1);
+    const comprovantes = () => enviados.filter((e) => /^Comprovante/.test(e.assunto) && e.idempotencia === `aceite-convite:${antes.conviteId}`);
+    assert.equal(comprovantes().length, 1);
+    assert.match(comprovantes()[0].assunto, /\(Buffet C 149\)/);
+    assert.ok(comprovantes()[0].texto.includes('Buffet C Sintético Ltda') && !comprovantes()[0].texto.includes('Razão Nova'));
+    // Segundo reenvio depois do sucesso: devolve o sucesso gravado sem chamar o provedor nem gravar outro resultado.
+    const resultados = () => contar("SELECT count(*)::int AS n FROM auditoria WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE' AND entidade_id = $1::uuid", [antes.conviteId]);
+    const nResultados = await resultados();
+    const outra = await svc.vinculos.reenviarComprovante(dev as never, ids.c as never, antes.conviteId as never, ctx() as never, deps() as never) as unknown as { envio: { enviado: boolean } };
+    assert.equal(outra.envio.enviado, true);
+    assert.equal(comprovantes().length, 1, 'provedor não chamado de novo');
+    assert.equal(await resultados(), nResultados);
+
+    // Ficha com dois convites: uma pendência MAIS ANTIGA ainda aberta aparece antes do convite mais novo já enviado.
+    const outroConvite = (await client.query<{ id: string }>(
+        "SELECT id::text FROM convites_acesso WHERE empresa_id = $1 AND id <> $2::uuid AND status = 'ACEITO' LIMIT 1", [ids.c, antes.conviteId])).rows[0].id;
+    await client.query(`INSERT INTO auditoria (ator_tipo, acao, entidade_tipo, entidade_id, dados_depois, origem, criado_em)
+        SELECT ator_tipo, acao, entidade_tipo, $2::uuid, dados_depois, origem, criado_em - interval '1 day' FROM auditoria
+         WHERE acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE' AND entidade_id = $1::uuid`, [antes.conviteId, outroConvite]);
+    assert.deepEqual(await ficha(), { conviteId: outroConvite, enviado: false }, 'a pendência antiga não fica escondida');
 });
