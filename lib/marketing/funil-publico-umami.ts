@@ -1,4 +1,7 @@
 import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, dataCivilValida, type ConfiguracaoFunilPublico, type EtapaFunilPublico, type LinhaUmami } from "./funil-publico.ts";
+import { JANELA_COTA_MS } from "./umami-cota.ts";
+
+export { JANELA_COTA_MS } from "./umami-cota.ts";
 
 /**
  * Leitura do Umami para o funil público. Só servidor; a chave nunca sai daqui (nem em log nem em erro).
@@ -8,7 +11,6 @@ import { BASE_CLOUD, ETAPAS_FUNIL_PUBLICO, contarDaLista, dataCivilValida, type 
  */
 export const TIMEOUT_MS = 5_000;
 export const CORPO_MAX = 1_000_000;
-export const JANELA_COTA_MS = 15_000;
 export const COTA_PROCESSO = 20;
 export const COTA_EMPRESA = 10;
 export const MAX_ENTRADAS = 200;
@@ -24,6 +26,8 @@ export type LeituraEtapa = { ok: true; linhas: LinhaUmami[] } | FalhaUmami;
 type Dependencias = { fetch: typeof fetch; agora: () => number; registrar: (codigo: CodigoFalhaUmami) => void };
 export type MetricaPainelUmami = "path" | "referrer" | "device" | "city";
 const VALIDADE_PAINEL_MS = 15 * 60_000;
+const LINHAS_POR_PAGINA = 100;
+const MAX_PAGINAS = 20;
 const CAMPOS_STATS = ["pageviews", "visitors", "visits", "bounces", "totaltime"] as const;
 export type EstatisticasUmami = Record<(typeof CAMPOS_STATS)[number], number>;
 
@@ -81,8 +85,8 @@ export function validarLinhas(corpo: unknown): LinhaUmami[] | null {
  * Lê o corpo contando BYTES (não unidades UTF-16) e cancela o stream assim que passa do teto, sem carregar o resto
  * (Astra r3 P2: sem Content-Length, text() carregaria tudo antes da conferência). null = passou do teto.
  */
-export async function lerCorpoLimitado(resposta: Response, maxBytes: number): Promise<string | null> {
-  if (!resposta.body) return "";
+async function lerBytesLimitados(resposta: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!resposta.body) return new Uint8Array();
   const leitor = resposta.body.getReader();
   const partes: Uint8Array[] = [];
   let total = 0;
@@ -96,7 +100,12 @@ export async function lerCorpoLimitado(resposta: Response, maxBytes: number): Pr
   const junto = new Uint8Array(total);
   let pos = 0;
   for (const p of partes) { junto.set(p, pos); pos += p.byteLength; }
-  return new TextDecoder("utf-8").decode(junto);
+  return junto;
+}
+
+export async function lerCorpoLimitado(resposta: Response, maxBytes: number): Promise<string | null> {
+  const bytes = await lerBytesLimitados(resposta, maxBytes);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
 }
 
 /**
@@ -130,14 +139,15 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   function criarCache<T>() {
     const cache = new Map<string, { leitura: LeituraUmami<T>; expiraEm: number }>();
     const emVoo = new Map<string, Promise<LeituraUmami<T>>>();
-    async function ler(chave: string, empresaId: string, validade: () => number, buscarDados: () => Promise<LeituraUmami<T>>) {
+    async function ler(chave: string, empresaId: string | null, validade: () => number, buscarDados: () => Promise<LeituraUmami<T>>, registrarFalhas = true) {
       const guardada = cache.get(chave);
       if (guardada && guardada.expiraEm > d.agora()) return guardada.leitura;
       const voando = emVoo.get(chave);
       if (voando) return voando;
-      if (!podeGastar(empresaId)) return { ok: false, codigo: "UMAMI_COTA" } as const;
+      if (empresaId !== null && !podeGastar(empresaId)) return { ok: false, codigo: "UMAMI_COTA" } as const;
       const promessa = buscarDados().then((leitura) => {
-        if (!leitura.ok) d.registrar(leitura.codigo);
+        if (!leitura.ok && leitura.codigo === "UMAMI_COTA") return leitura;
+        if (!leitura.ok && registrarFalhas) d.registrar(leitura.codigo);
         cache.delete(chave);
         cache.set(chave, { leitura, expiraEm: d.agora() + (leitura.ok ? validade() : VALIDADE_FALHA_MS) });
         while (cache.size > MAX_ENTRADAS) cache.delete(cache.keys().next().value as string);
@@ -152,8 +162,10 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   const funil = criarCache<LinhaUmami[]>();
   const painelLinhas = criarCache<LinhaUmami[]>();
   const painelStats = criarCache<EstatisticasUmami>();
+  const metricas = criarCache<LinhaUmami[]>();
+  const paginasMetricas = criarCache<{ linhas: LinhaUmami[]; chaves: (string | null)[]; bytes: number }>();
 
-  async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown) => T | null): Promise<LeituraUmami<T>> {
+  async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown, bytes: number) => T | null, maxBytes = CORPO_MAX): Promise<LeituraUmami<T>> {
     const url = `${cfg.base}/websites/${encodeURIComponent(cfg.websiteId)}/${recurso}?${new URLSearchParams(params)}`;
     const controle = new AbortController();
     const relogio = setTimeout(() => controle.abort(), TIMEOUT_MS);
@@ -165,12 +177,12 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
       // Astra r4 P2: erro HTTP libera a conexão já (o corpo não é lido; o timeout é desarmado no finally).
       if (!resposta.ok) { void resposta.body?.cancel().catch(() => {}); return { ok: false, codigo: `UMAMI_HTTP_${resposta.status}` }; }
       const tamanho = Number(resposta.headers.get("content-length") ?? "0");
-      if (tamanho > CORPO_MAX) { void resposta.body?.cancel().catch(() => {}); return { ok: false, codigo: "UMAMI_CORPO_GRANDE" }; }
-      const texto = await lerCorpoLimitado(resposta, CORPO_MAX);
-      if (texto === null) return { ok: false, codigo: "UMAMI_CORPO_GRANDE" };
+      if (tamanho > maxBytes) { void resposta.body?.cancel().catch(() => {}); return { ok: false, codigo: "UMAMI_CORPO_GRANDE" }; }
+      const bytes = await lerBytesLimitados(resposta, maxBytes);
+      if (bytes === null) return { ok: false, codigo: "UMAMI_CORPO_GRANDE" };
       let corpo: unknown;
-      try { corpo = JSON.parse(texto); } catch { return { ok: false, codigo: "UMAMI_FORMATO" }; }
-      const dados = validar(corpo);
+      try { corpo = JSON.parse(new TextDecoder().decode(bytes)); } catch { return { ok: false, codigo: "UMAMI_FORMATO" }; }
+      const dados = validar(corpo, bytes.byteLength);
       return dados === null ? { ok: false, codigo: "UMAMI_FORMATO" } : { ok: true, dados };
     } catch {
       return { ok: false, codigo: controle.signal.aborted ? "UMAMI_TIMEOUT" : "UMAMI_REDE" };
@@ -209,7 +221,34 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   }
 
   function lerMetrica(cfg: ConfiguracaoFunilPublico, empresaId: string, tag: string, inicioMs: number, fimMs: number, type: MetricaPainelUmami) {
-    return lerPainel(painelLinhas, cfg, empresaId, tag, inicioMs, fimMs, "metrics", { type }, validarLinhasXY);
+    const params = { type, tag, startAt: String(inicioMs), endAt: String(fimMs), limit: String(LINHAS_POR_PAGINA) };
+    const chave = JSON.stringify([cfg.base, cfg.websiteId, empresaId, params]);
+    // O resultado completo tem cache próprio. Páginas já lidas ficam disponíveis se a cota interromper a leitura.
+    return metricas.ler(chave, null, () => VALIDADE_PAINEL_MS, async () => {
+      const linhas: LinhaUmami[] = [];
+      const chaves = new Set<string | null>();
+      let bytesRestantes = CORPO_MAX;
+      for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
+        const offset = String(pagina * LINHAS_POR_PAGINA);
+        const leitura = await paginasMetricas.ler(JSON.stringify([chave, offset]), empresaId, () => VALIDADE_PAINEL_MS,
+          () => buscar(cfg, "metrics", { ...params, offset }, (corpo, bytes) => {
+            const linhas = validarLinhasXY(corpo);
+            if (!linhas || linhas.length > LINHAS_POR_PAGINA) return null;
+            return { linhas, chaves: (corpo as { x: string | null }[]).map(({ x }) => x), bytes };
+          }, bytesRestantes), false);
+        if (!leitura.ok) return leitura;
+        bytesRestantes -= leitura.dados.bytes;
+        if (bytesRestantes < 0) return { ok: false, codigo: "UMAMI_CORPO_GRANDE" };
+        for (const valor of leitura.dados.chaves) {
+          // Um offset ignorado ou uma mudança na ordenação pode repetir linhas entre páginas.
+          if (chaves.has(valor)) return { ok: false, codigo: "UMAMI_FORMATO" };
+          chaves.add(valor);
+        }
+        linhas.push(...leitura.dados.linhas);
+        if (leitura.dados.linhas.length < LINHAS_POR_PAGINA) return { ok: true, dados: linhas };
+      }
+      return { ok: false, codigo: "UMAMI_FORMATO" };
+    });
   }
 
   /**

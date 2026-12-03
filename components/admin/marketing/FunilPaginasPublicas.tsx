@@ -3,6 +3,7 @@ import type { RespostaFunilPublico } from '@/lib/marketing/funil-publico';
 import { larguraBarra, referenciaDasBarras } from '@/lib/marketing/funil-publico-barras';
 import { dataBr } from '@/lib/marketing/apresentacao';
 import { useMarketing } from './comum';
+import { useReconsultaVisitas } from './useReconsultaVisitas';
 import styles from './marketing.module.css';
 
 const SELO = { OK: styles.seloAtivo, PARCIAL: styles.seloAlerta, INDISPONIVEL: styles.selo } as const;
@@ -13,9 +14,14 @@ const numero = (n: number | null) => (n === null ? '—' : n.toLocaleString('pt-
  * Funil das páginas públicas (Umami + banco). Some por completo quando a medição está desligada ou a leitura falha:
  * os números do banco já aparecem no restante de Resultados.
  */
-export default function FunilPaginasPublicas({ de, ate, comUnidade }: { de: string; ate: string; comUnidade: boolean }) {
+export default function FunilPaginasPublicas({ de, ate, comUnidade, noPainelVisitas = false }: {
+  de: string; ate: string; comUnidade: boolean; noPainelVisitas?: boolean;
+}) {
   const consulta = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}) }).toString();
-  const { dados } = useMarketing<RespostaFunilPublico>(`/api/admin/marketing/funil-publico${consulta ? `?${consulta}` : ''}`);
+  const { dados, carregando, falha, recarregar } = useMarketing<RespostaFunilPublico>(`/api/admin/marketing/funil-publico${consulta ? `?${consulta}` : ''}`);
+  // A rota do funil agrupa falhas de leitura no mesmo aviso. Limita as tentativas extras ao painel de visitas.
+  const leituraFalhou = dados?.ligado && dados.site.aviso === 'Os números do site não puderam ser lidos agora.';
+  useReconsultaVisitas(noPainelVisitas && leituraFalhou && !carregando && !falha ? dados : null, recarregar, 2);
   if (!dados || !dados.ligado) return null;
   const referencia = referenciaDasBarras(dados.etapas);
   return <section className={styles.cartao} aria-labelledby="t-funil-publico" data-testid="funil-paginas-publicas">

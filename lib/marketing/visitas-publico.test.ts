@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { itensNavegacao, VISITAS_MARKETING } from '../admin/navegacao.ts';
 import { COTA_EMPRESA, CORPO_MAX, JANELA_COTA_MS, TIMEOUT_MS, criarLeitorUmami } from './funil-publico-umami.ts';
+import type { RespostaFunilPublico } from './funil-publico.ts';
 import { configuracaoPainelVisitas, montarPainelVisitas, resolverPeriodoVisitas, type RespostaVisitas } from './visitas-publico.ts';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -52,7 +55,7 @@ function leitorFalso(responder: (url: URL, init?: RequestInit) => Response | Pro
   return { leitor, chamadas, falhas, avancar: (ms: number) => { agora += ms; } };
 }
 
-function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: string, papel = 'REPRESENTANTE_AUTORIZADO', log: string[] = []) {
+function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: string, papel = 'REPRESENTANTE_AUTORIZADO', log: string[] = [], rotaNome = 'visitas') {
   const tx = { async query(sql: string, params: string[]) {
     log.push(sql);
     if (/FROM empresas WHERE id/.test(sql)) {
@@ -61,7 +64,7 @@ function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: stri
     }
     return { rows: [] };
   } };
-  const rota = carregarModulo('app/api/admin/marketing/visitas/route.ts', {
+  const rota = carregarModulo(`app/api/admin/marketing/${rotaNome}/route.ts`, {
     'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ empresa_ativa_id: empresa }) },
     'db/postgres': { db: () => tx },
     'saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (t: unknown, tenant: unknown) => unknown) => {
@@ -77,7 +80,7 @@ function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: stri
     'lib/marketing/funil-publico-umami': { leitorUmamiDoProcesso: () => leitor },
   }) as Record<'GET' | 'HEAD', (request: unknown) => Promise<Response>>;
   return (method: 'GET' | 'HEAD', qs = QS, headers = new Headers()) =>
-    rota[method]({ method, nextUrl: new URL('http://painel.test/api/admin/marketing/visitas' + qs), headers });
+    rota[method]({ method, nextUrl: new URL(`http://painel.test/api/admin/marketing/${rotaNome}` + qs), headers });
 }
 
 async function comEnv(alteracoes: Record<string, string | undefined>, work: () => Promise<void>) {
@@ -155,6 +158,7 @@ test('empresa legada soma as duas tags e completa os blocos após renovar a cota
       { rotulo: 'Recife', total: 13 }, { rotulo: 'Olinda', total: 8 }, { rotulo: 'Outras', total: 2 },
     ]);
     assert.equal(parcial.blocos.aparelhos.dados, null);
+    assert.equal(parcial.aguardaCota, true);
     assert.equal(chamadas.length, COTA_EMPRESA);
     assert.deepEqual(chamadas.filter(({ url }) => url.pathname.endsWith('/stats')).map(({ url }) => url.searchParams.get('tag')), ['buffet-a', '_global']);
     avancar(JANELA_COTA_MS);
@@ -163,7 +167,121 @@ test('empresa legada soma as duas tags e completa os blocos após renovar a cota
       { rotulo: 'Celular', total: 13 }, { rotulo: 'Computador', total: 8 }, { rotulo: 'Tablet', total: 4 },
     ]);
     assert.equal(chamadas.length, 12);
+    assert.equal(completo.aguardaCota, undefined);
   });
+});
+
+for (const legada of [false, true]) {
+  test(`primeira abertura completa painel e funil sem clique (empresa ${legada ? 'legada' : 'comum'})`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { leitor, chamadas, avancar } = leitorFalso((url) => url.pathname.endsWith('/event-data/values')
+      ? Response.json([{ value: 'buffet-a', total: 8 }, { value: '_global', total: 5 }])
+      : respostaUmami(url));
+    const envLegada = legada ? { AGENDA_PUBLICA_EMPRESA_ID: A, AGENDA_PUBLICA_EMPRESA_CODIGO: 'buffet-a' } : {};
+    await comEnv({ ...envLegada, UMAMI_FUNIL_MEDICAO_DESDE: '2026-12-01' }, async () => {
+      const rotaPainel = carregarRota(leitor, A);
+      const rotaFunil = carregarRota(leitor, A, undefined, [], 'funil-publico');
+      const semCobertura = await (await rotaPainel('GET', '?de=2026-12-01&ate=2026-12-03')).json();
+      assert.equal(chamadas.length, 0);
+      const consulta = '?de=2026-12-01&ate=2026-12-05';
+      let painel = ligado((await (await rotaPainel('GET', consulta)).json()).data);
+      let funil: Extract<RespostaFunilPublico, { ligado: true }> | null = null;
+      let consultaFunil: string | undefined;
+      const efeitos: React.EffectCallback[] = [];
+      const pendentes: Promise<void>[] = [];
+      const { default: MarketingVisitas } = carregarModulo('components/admin/marketing/MarketingVisitas.tsx', {
+        react: { ...React, useEffect: (efeito: React.EffectCallback) => efeitos.push(efeito) },
+        'marketing.module.css': {},
+        'visitas.module.css': {},
+        comum: {
+          CabecalhoMarketing: () => null,
+          EstadoCarga: () => null,
+          useMarketing(url: string) {
+            if (url.includes('/funil-publico')) {
+              consultaFunil = new URL(url, 'http://painel.test').search;
+              const qs = consultaFunil;
+              return { dados: funil, recarregar: () => {
+                pendentes.push(rotaFunil('GET', qs).then(async (resp) => { funil = (await resp.json()).data; }));
+              } };
+            }
+            return { dados: painel, dadosDe: url, recarregar: () => {
+              pendentes.push(rotaPainel('GET', consulta).then(async (resp) => { painel = ligado((await resp.json()).data); }));
+            } };
+          },
+        },
+      }) as { default: React.ComponentType<{ avisoDesligado: string }> };
+      const renderizar = () => renderToStaticMarkup(React.createElement(MarketingVisitas, { avisoDesligado: 'Desligado' }));
+      const parcial = painel;
+      painel = semCobertura.data;
+      renderizar();
+      assert.equal(consultaFunil, undefined, 'sem cobertura, a tela não monta o funil');
+      painel = parcial;
+      renderizar();
+      assert.equal(consultaFunil, QS, 'o funil usa o início efetivamente medido pelo painel');
+      const primeiraResposta = (await (await rotaFunil('GET', consultaFunil)).json()).data as Extract<RespostaFunilPublico, { ligado: true }>;
+      funil = primeiraResposta;
+      assert.equal(primeiraResposta.etapas.filter(({ site }) => site === null).length, legada ? 5 : 1);
+      assert.equal(chamadas.length, COTA_EMPRESA);
+      assert.equal(painel.aguardaCota, legada ? true : undefined);
+
+      efeitos.length = 0;
+      renderizar();
+      const limpezas = efeitos.map((efeito) => efeito());
+      t.mock.timers.tick(JANELA_COTA_MS - 1);
+      assert.equal(pendentes.length, 0);
+      avancar(JANELA_COTA_MS);
+      t.mock.timers.tick(1);
+      assert.equal(pendentes.length, legada ? 2 : 1);
+      await Promise.all(pendentes);
+      limpezas.forEach((limpar) => limpar?.());
+      assert.ok(Object.values(painel.blocos).every(({ dados, aviso }) => dados !== null && aviso === null));
+      assert.equal(painel.aguardaCota, undefined);
+      assert.deepEqual(funil.etapas.map(({ site }) => site), Array(5).fill(legada ? 13 : 8));
+      assert.equal(chamadas.length, legada ? 17 : 11, 'só as leituras que faltavam gastaram cota');
+      assert.match(renderizar(), /Funil das páginas públicas/);
+    });
+  });
+}
+
+test('mescla todas as páginas das duas tags antes de decidir quais cidades entram em Outras', async () => {
+  const { leitor, chamadas, avancar } = leitorFalso((url) => {
+    if (url.searchParams.get('type') !== 'city') return respostaUmami(url);
+    if (url.searchParams.get('tag') === 'buffet-a') return Response.json([{ x: 'Recife', y: 2 }]);
+    assert.equal(url.searchParams.get('limit'), '100');
+    return url.searchParams.get('offset') === '0'
+      ? Response.json(Array.from({ length: 100 }, (_, i) => ({ x: 'Cidade ' + i, y: 3 })))
+      : Response.json([{ x: 'Recife', y: 3 }, { x: 'Olinda', y: 1 }]);
+  });
+  const consultar = async () => ligado(await montarPainelVisitas(CFG, A, ['buffet-a', '_global'], PERIODO, leitor));
+  const parcial = await consultar();
+  assert.equal(parcial.blocos.cidades.dados, null);
+  assert.equal(parcial.aguardaCota, true);
+  assert.equal(chamadas.length, COTA_EMPRESA);
+  avancar(JANELA_COTA_MS);
+  const completo = await consultar();
+  assert.deepEqual(completo.blocos.cidades.dados, [{ rotulo: 'Recife', total: 5 }, { rotulo: 'Outras', total: 301 }]);
+  assert.equal(completo.aguardaCota, undefined);
+  assert.deepEqual(chamadas.filter(({ url }) => url.searchParams.get('type') === 'city')
+    .map(({ url }) => [url.searchParams.get('tag'), url.searchParams.get('offset')]), [
+    ['buffet-a', '0'], ['_global', '0'], ['_global', '100'],
+  ]);
+});
+
+test('origens ficam indisponíveis se o offset for ignorado ou o total de bytes exceder o teto', async () => {
+  for (const bytes of [false, true]) {
+    const { leitor, chamadas, falhas } = leitorFalso((url) => {
+      if (url.searchParams.get('type') !== 'referrer') return respostaUmami(url);
+      const prefixo = bytes ? 'a'.repeat(5_100) + url.searchParams.get('offset') : '';
+      return Response.json(Array.from({ length: 100 }, (_, i) => ({ x: prefixo + 'origem' + i, y: 1 })));
+    });
+    const dados = ligado(await montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor));
+    assert.equal(dados.blocos.origens.dados, null);
+    assert.ok(dados.blocos.origens.aviso);
+    assert.equal(dados.aguardaCota, undefined);
+    assert.ok(dados.blocos.cidades.dados);
+    assert.equal(chamadas.length, 7);
+    assert.deepEqual(falhas, [bytes ? 'UMAMI_CORPO_GRANDE' : 'UMAMI_FORMATO']);
+  }
 });
 
 test('desligado com configuração incompleta ou inválida, sem consulta de empresa nem Umami', async () => {

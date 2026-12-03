@@ -2,7 +2,7 @@ import {
   configuracaoFunilPublico, dataCivilValida, inicioDoDiaSaoPaulo, janelaDoSite, resolverPeriodoFunil,
   type AmbienteFunil, type ConfiguracaoFunilPublico, type LinhaUmami, type PeriodoFunil,
 } from './funil-publico.ts';
-import type { criarLeitorUmami, EstatisticasUmami, MetricaPainelUmami } from './funil-publico-umami.ts';
+import type { CodigoFalhaUmami, criarLeitorUmami, EstatisticasUmami, MetricaPainelUmami } from './funil-publico-umami.ts';
 import { MarketingError } from './erros.ts';
 
 const DIA_MS = 86_400_000;
@@ -44,7 +44,7 @@ type BlocosVisitas = {
 };
 export type RespostaVisitas =
   | { ligado: false }
-  | { ligado: true; medicaoDesde: string; periodo: PeriodoFunil; desde: string | null; aviso: string | null; blocos: BlocosVisitas };
+  | { ligado: true; medicaoDesde: string; periodo: PeriodoFunil; desde: string | null; aviso: string | null; blocos: BlocosVisitas; aguardaCota?: true };
 
 type Leitor = Pick<ReturnType<typeof criarLeitorUmami>, 'lerEstatisticas' | 'lerSerie' | 'lerMetrica'>;
 const PAGINAS = new Map([
@@ -109,15 +109,7 @@ function bloco<T>(dados: T | null, aviso: string | null = dados === null ? INDIS
   return { dados, aviso };
 }
 
-async function porTag<T>(valores: readonly string[], ler: (tag: string) => Promise<{ ok: true; dados: T } | { ok: false }>) {
-  const leituras = await Promise.all(valores.map(ler));
-  const dados: T[] = [];
-  for (const leitura of leituras) {
-    if (!leitura.ok) return null;
-    dados.push(leitura.dados);
-  }
-  return dados;
-}
+type Leitura<T> = { ok: true; dados: T } | { ok: false; codigo: CodigoFalhaUmami };
 
 export async function montarPainelVisitas(
   cfg: ConfiguracaoFunilPublico, empresaId: string, valores: readonly string[], periodo: PeriodoFunil, leitor: Leitor,
@@ -138,15 +130,21 @@ export async function montarPainelVisitas(
   const fimMs = ultimoDia + DIA_MS - 1;
   const dias = (ultimoDia - inicioDoDiaSaoPaulo(periodo.de)) / DIA_MS + 1;
   const anterior = janelaDoSite({ de: deslocarDia(periodo.de, -dias), ate: deslocarDia(periodo.de, -1) }, cfg.medicaoDesde);
-  const metricas = (tipo: MetricaPainelUmami) => porTag(valores, (tag) => leitor.lerMetrica(cfg, empresaId, tag, inicioMs, fimMs, tipo));
+  const estadoCota: { aguardaCota?: true } = {};
+  async function porTag<T>(ler: (tag: string) => Promise<Leitura<T>>) {
+    const leituras = await Promise.all(valores.map(ler));
+    if (leituras.some((leitura) => !leitura.ok && leitura.codigo === 'UMAMI_COTA')) estadoCota.aguardaCota = true;
+    return leituras.every((leitura) => leitura.ok) ? leituras.map(({ dados }) => dados) : null;
+  }
+  const metricas = (tipo: MetricaPainelUmami) => porTag((tag) => leitor.lerMetrica(cfg, empresaId, tag, inicioMs, fimMs, tipo));
 
   // Blocos atuais têm prioridade sobre a comparação quando a cota está perto do teto.
   const [atual, serie, paginas, origens, cidades, aparelhos, passado] = await Promise.all([
-    porTag(valores, (tag) => leitor.lerEstatisticas(cfg, empresaId, tag, inicioMs, fimMs)),
-    porTag(valores, (tag) => leitor.lerSerie(cfg, empresaId, tag, inicioMs, fimMs)),
+    porTag((tag) => leitor.lerEstatisticas(cfg, empresaId, tag, inicioMs, fimMs)),
+    porTag((tag) => leitor.lerSerie(cfg, empresaId, tag, inicioMs, fimMs)),
     metricas('path'), metricas('referrer'), metricas('city'), metricas('device'),
     anterior.situacao === 'COMPLETA'
-      ? porTag(valores, (tag) => leitor.lerEstatisticas(cfg, empresaId, tag, anterior.inicioMs, anterior.fimMs))
+      ? porTag((tag) => leitor.lerEstatisticas(cfg, empresaId, tag, anterior.inicioMs, anterior.fimMs))
       : null,
   ]);
 
@@ -161,6 +159,7 @@ export async function montarPainelVisitas(
   }
   return {
     ...resposta, desde,
+    ...estadoCota,
     aviso: janela.situacao === 'PARCIAL' ? 'Este período inclui dias anteriores ao início da medição.' : null,
     blocos: {
       resumo: resumo ? bloco(

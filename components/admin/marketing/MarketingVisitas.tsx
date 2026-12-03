@@ -5,6 +5,7 @@ import type { RespostaVisitas } from '@/lib/marketing/visitas-publico';
 import { dataBr } from '@/lib/marketing/apresentacao';
 import FunilPaginasPublicas from './FunilPaginasPublicas';
 import { CabecalhoMarketing, EstadoCarga, useMarketing } from './comum';
+import { useReconsultaVisitas } from './useReconsultaVisitas';
 import styles from './marketing.module.css';
 import visitas from './visitas.module.css';
 
@@ -72,9 +73,17 @@ function Ranking({ titulo, bloco }: { titulo: string; bloco: Blocos['paginas'] }
 export default function MarketingVisitas({ avisoDesligado }: { avisoDesligado: string }) {
   const [modo, setModo] = useState('30');
   const [consulta, setConsulta] = useState('dias=30');
+  const [versaoFunil, setVersaoFunil] = useState(0);
   const url = '/api/admin/marketing/visitas?' + consulta;
   const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<RespostaVisitas>(url);
   const painel = dados?.ligado ? dados : null;
+  const atual = dadosDe === url && !falha ? painel : null;
+  useReconsultaVisitas(atual?.aguardaCota && !carregando ? atual : null, recarregar);
+
+  function atualizar() {
+    setVersaoFunil((versao) => versao + 1);
+    recarregar();
+  }
 
   function aplicar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -88,10 +97,9 @@ export default function MarketingVisitas({ avisoDesligado }: { avisoDesligado: s
   if (dados?.ligado === false && dadosDe === url && !falha) {
     return <main className={styles.pagina}><p className={styles.muted}>{avisoDesligado}</p></main>;
   }
-  const atual = dadosDe === url && !falha ? painel : null;
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Site e visitas" descricao="Veja como as pessoas chegam ao site público e quais páginas acessam."
-      acao={atual && <button type="button" className={styles.secundario} disabled={carregando} onClick={recarregar}>Atualizar dados</button>} />
+      acao={atual && <button type="button" className={styles.secundario} disabled={carregando} onClick={atualizar}>Atualizar dados</button>} />
     <form className={styles.filtros} onSubmit={aplicar}>
       <label>Período
         <select value={modo} onChange={(e) => setModo(e.target.value)}>
@@ -119,7 +127,7 @@ export default function MarketingVisitas({ avisoDesligado }: { avisoDesligado: s
         <Ranking titulo="Aparelho" bloco={atual.blocos.aparelhos} />
         <Ranking titulo="Cidades" bloco={atual.blocos.cidades} />
       </div>
-      {!carregando && <FunilPaginasPublicas key={consulta} de={atual.periodo.de} ate={atual.periodo.ate} comUnidade={false} />}
+      {atual.desde && <FunilPaginasPublicas key={`${consulta}:${atual.desde}:${atual.periodo.ate}:${versaoFunil}`} de={atual.desde} ate={atual.periodo.ate} comUnidade={false} noPainelVisitas />}
     </>}
   </main>;
 }
