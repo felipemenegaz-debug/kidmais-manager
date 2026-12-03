@@ -273,7 +273,11 @@ export async function detalheContato(tx: DbExecutor, empresaId: string, contatoI
   const revisar = base.anonimizado && opcoes.revisarPrivacidade === true;
   const historico = await historicoAtribuicao(tx, empresaId, "CONTATO", contatoId);
   const atribuicoes = base.anonimizado && !revisar ? historico.map((a) => ({ ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null })) : historico;
-  const origemCliente = base.clienteId ? await atribuicaoVigente(tx, empresaId, "CLIENTE", base.clienteId) : null;
+  // Conversão por campanha (rodada 2, revisão adversarial da classe 1): a origem herdada do CLIENTE leva os mesmos textos
+  // livres e a campanha; no cartão anonimizado sem revisão sai com o mesmo corte das atribuições do contato.
+  const vigenteCliente = base.clienteId ? await atribuicaoVigente(tx, empresaId, "CLIENTE", base.clienteId) : null;
+  const origemCliente = vigenteCliente && base.anonimizado && !revisar
+    ? { ...vigenteCliente, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null } : vigenteCliente;
   const fechamentos = base.clienteId ? (await tx.query<{ id: string; data_evento: string; status: string; origem_definida: boolean; outro: boolean }>(
     `SELECT f.id::text, f.data_evento::text, f.status,
             EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id = f.empresa_id AND a.alvo_tipo = 'FECHAMENTO' AND a.alvo_id = f.id AND a.vigente) AS origem_definida,

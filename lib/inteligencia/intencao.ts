@@ -38,6 +38,47 @@ export type Intencao =
 
 type Entidade = "festa" | "cliente" | "contrato";
 
+const DATA_NO_TEXTO = /(?<![\d/-])(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?![\d/-])/g;
+const DATA_INCOMPLETA = /(?<![\d/-])\d{1,2}\/\d{1,2}(?:\/\d{1,3})?(?![\d/-])/;
+const CAMPANHA_NO_TEXTO =/\b(?:da|na|pela|para a|sobre a|com a)\s+campanha\s+["“']?(.+?)["”']?(?=\s+(?:(?:de|entre|desde|em|no per[ií]odo de|a partir de)\s+)?\d{1,4}[/-]|\s*[?!.,;]|\s*$)/i;
+
+/** "dd/mm/aaaa" ou "aaaa-mm-dd" ⇒ "aaaa-mm-dd" se a data civil existe (ano aceito pelo banco); senão null. */
+function dataDoTexto(m: RegExpMatchArray): string | null {
+  const [a, mes, d] = m[4] ? [m[4], m[5], m[6]] : [m[3], m[2], m[1]];
+  const iso = `${a}-${mes.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  const t = new Date(`${iso}T00:00:00Z`);
+  return a !== "0000" && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+const SUGESTOES_PERIODO = ["Conversão por campanha de 01/11/2026 a 30/11/2026", "Conversão por campanha"];
+
+/**
+ * Conversão por campanha: período (duas datas, início e fim) e campanha citada ("da campanha X"). Uma data só, mais de
+ * duas, data inexistente ou início depois do fim ⇒ pergunta o período, nunca adivinha. Sem datas ⇒ período padrão.
+ */
+export function filtrosConversaoDoTexto(texto: string): { tipo: "filtros"; parametros: Record<string, string> } | Extract<Intencao, { tipo: "esclarecer" }> {
+  const datas = [...texto.matchAll(DATA_NO_TEXTO)];
+  const parametros: Record<string, string> = {};
+  // Revisão adversarial da classe 3: data sem ano ("01/11") ou com ano curto ("01/11/26") não casa com DATA_NO_TEXTO e
+  // caía calada no período padrão. Qualquer resto com cara de data ⇒ pergunta o período.
+  const dataIncompleta = DATA_INCOMPLETA.test(texto.replace(DATA_NO_TEXTO, " "));
+  if (datas.length || dataIncompleta) {
+    const lidas = datas.map(dataDoTexto);
+    if (dataIncompleta || datas.length !== 2 || lidas.some((d) => d === null) || (lidas[0] as string) > (lidas[1] as string)) {
+      return {
+        tipo: "esclarecer",
+        mensagem: "Para a conversão por campanha, diga o período com início e fim (datas que existem, início antes do fim), por exemplo de 01/11/2026 a 30/11/2026.",
+        sugestoes: SUGESTOES_PERIODO,
+      };
+    }
+    parametros.de = lidas[0] as string;
+    parametros.ate = lidas[1] as string;
+  }
+  const campanha = CAMPANHA_NO_TEXTO.exec(texto)?.[1]?.trim();
+  if (campanha) parametros.campanha = campanha.slice(0, 120);
+  return { tipo: "filtros", parametros };
+}
+
 const tem = (n: string, ...padroes: RegExp[]) => padroes.some((p) => p.test(n));
 
 function leituraComEntidade(capacidade: string, entidade: Entidade, contexto: ContextoTela | null, origem: OrigemChamada): Intencao {
@@ -288,10 +329,13 @@ export function interpretarDeterministico(texto: string, contexto: ContextoTela 
   if (/\bconvers(ao|oes)\b/.test(n) && /\bcampanh\w*/.test(n)) {
     const indicador = /\bassin\w*/.test(n) ? "assinaram" : /\bperd\w*/.test(n) ? "perdidas" : /\bem aberto\b/.test(n) ? "emAberto"
       : /\bpropost\w*/.test(n) ? "proposta" : null;
+    // Rodada 2 (classe 5): o período e a campanha ditos na pergunta seguem para a leitura; incompleto ⇒ pergunta.
+    const filtros = filtrosConversaoDoTexto(texto);
+    if (filtros.tipo === "esclarecer") return filtros;
     if (indicador && /\b(quem|quais|lista\w*|detalh\w*|nomes?)\b/.test(n)) {
-      return { tipo: "leitura", capacidade: "detalhar_conversao_campanhas", parametros: { leitura: "SAFRA", indicador, linha: "total" }, origem };
+      return { tipo: "leitura", capacidade: "detalhar_conversao_campanhas", parametros: { ...filtros.parametros, leitura: "SAFRA", indicador, linha: "total" }, origem };
     }
-    return { tipo: "leitura", capacidade: "conversao_campanhas", parametros: {}, origem };
+    return { tipo: "leitura", capacidade: "conversao_campanhas", parametros: filtros.parametros, origem };
   }
 
   // Copiloto por tela: pergunta sobre ESTE contrato/cliente vai para o resumo dele (sem ele aberto, pede contexto).

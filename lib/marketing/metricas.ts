@@ -273,8 +273,19 @@ export function periodoPadrao(hojeIso: string) {
   return { de: inicio.toISOString().slice(0, 10), ate: hojeIso };
 }
 
+/**
+ * Data civil real AAAA-MM-DD, anos 0001–9999. Revisão adversarial da classe 7 (conversão por campanha): o painel antigo,
+ * na mesma tela, aceitava 2026-02-31 (o Date do JavaScript rola para 03/03) e 0000-01-01, e o PostgreSQL recusava no cast
+ * (erro 500 em vez de 400). Esta é a regra única; `dataCivil` da conversão usa a mesma.
+ */
+export function dataCivilValida(texto: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto) || texto.startsWith("0000")) return false;
+  const d = new Date(`${texto}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === texto;
+}
+
 export function validarPeriodo(de: string, ate: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(de) || !/^\d{4}-\d{2}-\d{2}$/.test(ate) || de > ate) return false;
+  if (!dataCivilValida(de) || !dataCivilValida(ate) || de > ate) return false;
   const dias = (Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000;
   return Number.isFinite(dias) && dias <= 731;
 }

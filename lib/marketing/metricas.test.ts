@@ -53,10 +53,21 @@ test('origem da negociação: uma só regra de herança (primeira negociação, 
   assert.ok(atrib.includes('AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))'), 'só a primeira negociação do cliente');
   // Desde 03/12/2026 a regra única é a atribuição EFETIVA da oportunidade, que começa pela da negociação (com a herança).
   assert.ok(atrib.includes('FROM (${SQL_ORIGEM_NEGOCIACAO}) n JOIN marketing_atribuicoes an ON an.id = n.id'), 'a efetiva parte da negociação com herança');
+  // Conversão por campanha (rodada 2, classe 7): as vigentes de cada nível da cadeia são lidas SÓ para a trilha decidir se
+  // uma correção mudou a efetiva (aliases fa/ca/ka, colunas cad_*). O crédito da linha continua vindo da efetiva (alias a).
+  const SO_TRILHA = /^\s*LEFT JOIN marketing_atribuicoes (fa|ca|ka) ON .*$/gm;
   for (const arquivo of ['lib/marketing/metricas.ts', 'lib/marketing/conversao-campanha.ts']) {
     const fonte = readFileSync(arquivo, 'utf8');
     assert.ok(fonte.includes('LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true'), arquivo);
-    assert.doesNotMatch(fonte, /alvo_tipo = 'FECHAMENTO'/, `${arquivo}: nenhuma junção paralela que ignore a herança`);
+    const conversao = arquivo.endsWith('conversao-campanha.ts');
+    assert.equal((fonte.match(SO_TRILHA) ?? []).length, conversao ? 3 : 0, `${arquivo}: só as junções da trilha`);
+    if (conversao) {
+      for (const alias of ['fa', 'ca', 'ka']) {
+        const usos = fonte.match(new RegExp(`\\b${alias}\\.(campanha_id|origem_codigo)\\b[^,\\n]*`, 'g')) ?? [];
+        assert.ok(usos.length === 2 && usos.every((u) => / AS cad_[fck]_(campanha|origem)$/.test(u)), `${alias}: só nas colunas da cadeia: ${usos}`);
+      }
+    }
+    assert.doesNotMatch(fonte.replace(SO_TRILHA, ''), /alvo_tipo = 'FECHAMENTO'/, `${arquivo}: nenhuma junção paralela que ignore a herança`);
   }
   assert.ok(readFileSync('components/festas/FestaConsole.tsx', 'utf8')
     .includes('<OrigemPainel key={data.contrato.fechamento_id} alvoTipo="FECHAMENTO" alvoId={data.contrato.fechamento_id}/>'), 'festa mostra a origem da negociação');
@@ -75,6 +86,10 @@ test('período: padrão de 30 dias e limite de 2 anos', () => {
   assert.equal(validarPeriodo('2026-10-31', '2026-10-01'), false);
   assert.equal(validarPeriodo('2020-01-01', '2026-10-01'), false);
   assert.equal(validarPeriodo('2026-13-01', '2026-10-01'), false);
+  // Revisão adversarial da classe 7: data inexistente e ano zero são 400 no painel, não erro do PostgreSQL.
+  assert.equal(validarPeriodo('2026-02-01', '2026-02-31'), false);
+  assert.equal(validarPeriodo('0000-01-01', '0000-01-31'), false);
+  assert.equal(validarPeriodo('2028-02-01', '2028-02-29'), true, 'bissexto');
 });
 
 test('apresentação: valor desconhecido é "indisponível"; domínio simulado nunca aparece como ativo real', () => {

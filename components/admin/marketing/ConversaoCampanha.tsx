@@ -4,7 +4,7 @@ import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
   COLUNAS_MOVIMENTO, COLUNAS_SAFRA, SECOES_MOVIMENTO, SECOES_SAFRA, TAXAS_SAFRA, TERMOS_DA_TAXA, TEXTO_SEM_PERMISSAO, autoriaTexto, celulaTexto,
-  itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorTexto,
+  cliquesDoMesmoPeriodo, consultaDosFiltros, estadoDaCarga, itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
 import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
@@ -20,12 +20,20 @@ type Pedido = { leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; linha: string
  * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do Copiloto e do MCP). A tela não soma nem
  * divide nada; cada número abre a lista que o reproduz.
  */
-export default function ConversaoCampanha({ consulta, origens, cliques = [] }: { consulta: string; origens: Rotulos; cliques?: CliquesCampanha[] }) {
-  const { dados, falha, carregando, recarregar } = useMarketing<ResumoConversao>(urlConversao(consulta));
-  const [pedido, setPedido] = useState<Pedido | null>(null);
-  const abrir = (p: Pedido) => setPedido(p);
-  if (!dados) return <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar} />;
+export default function ConversaoCampanha({ consulta, origens, cliques = [], periodoDosCliques = null }: {
+  consulta: string; origens: Rotulos; cliques?: CliquesCampanha[]; periodoDosCliques?: { de: string; ate: string; unidadeId: string | null } | null;
+}) {
+  const url = urlConversao(consulta);
+  const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<ResumoConversao>(url);
+  // Rodada 2 (classe 6): a lista aberta pertence a UMA leitura do resumo (URL + lidoEm). Resumo recarregado (filtro
+  // trocado ou origem corrigida) ⇒ a lista antiga deixa de valer e some, em vez de ficar com números de outra leitura.
+  const [aberto, setAberto] = useState<{ pedido: Pedido; leituraDoResumo: string } | null>(null);
+  const estado = estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
+  if (estado !== 'PRONTO' || !dados) return <EstadoCarga carregando={estado === 'CARREGANDO'} falha={falha} aoTentar={recarregar} />;
   const r = dados;
+  const leituraDoResumo = `${dadosDe}|${r.lidoEm}`;
+  const abrir = (p: Pedido) => setAberto({ pedido: p, leituraDoResumo });
+  const pedido = aberto && aberto.leituraDoResumo === leituraDoResumo ? aberto.pedido : null;
   return <>
     <section className={styles.cartao} aria-labelledby="t-conversao">
       <h2 id="t-conversao">Conversão por campanha</h2>
@@ -33,16 +41,16 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [] }: {
         Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : ''} Situação até {dataBr(r.filtros.referencia)}.
       </p>
       {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado: não há início de medição e negociações sem origem ficam em “origem não registrada”.</p>}
-      {r.cobertura.parcial && <div className={styles.aviso} role="note"><strong>Cobertura parcial.</strong><ul>
+      <div className={styles.aviso} role="note"><strong>Cobertura sempre parcial.</strong> Estes números contam só o que foi registrado no sistema; o que ficou fora está abaixo.<ul>
         {r.cobertura.motivos.filter((m) => m.quantidade === null || m.quantidade > 0).map((m) => <li key={m.codigo}>{m.quantidade === null ? '' : `${m.quantidade} · `}{m.descricao}</li>)}
-      </ul></div>}
+      </ul></div>
       {!r.permissoes.valores && <p className={styles.aviso} role="note">Valores em reais ocultos: seu acesso nesta empresa não inclui o Financeiro. As contagens continuam completas.</p>}
     </section>
     <Bloco titulo="Contatos que entraram no período" id="t-safra" descricao="Pessoas cujo contato foi registrado no período, acompanhadas até a data de referência." bloco={r.safra} origens={origens} abrir={abrir} />
     <Bloco titulo="O que aconteceu no período" id="t-movimento" descricao="Fatos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
-    {pedido && <Detalhe consulta={consulta} pedido={pedido} fechar={() => setPedido(null)} />}
+    {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={() => setAberto(null)} />}
     <Lacunas resumo={r} aoSalvar={recarregar} />
-    <Cliques cliques={cliques} movimento={r.movimento} />
+    {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Atribuições corrigidas depois do período</h2>
       <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
@@ -128,10 +136,13 @@ function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: 
 }
 
 export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido: Pedido; fechar: () => void }) {
-  const { dados, falha, carregando, recarregar } = useMarketing<DetalheConversao>(urlConversao(consulta, pedido));
+  const url = urlConversao(consulta, pedido);
+  const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<DetalheConversao>(url);
+  // Rodada 2 (classe 6): a lista só aparece quando é a resposta da URL pedida agora (indicador trocado ⇒ carregando ou falha).
+  const estado = estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
   return <section className={styles.cartao} aria-labelledby="t-detalhe">
     <div className={styles.acoes}><h2 id="t-detalhe">{pedido.titulo}</h2><button type="button" className={styles.secundario} onClick={fechar}>Fechar lista</button></div>
-    {!dados ? <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar} /> : <>
+    {estado !== 'PRONTO' || !dados ? <EstadoCarga carregando={estado === 'CARREGANDO'} falha={falha} aoTentar={recarregar} /> : <>
       <p className={styles.muted}>{unidadeTexto(dados.unidade, dados.quantidade)}{dados.valorCentavos !== undefined ? ` · ${valorTexto(dados.valorCentavos)}` : ''}{semValorTexto(dados.semValor) ? ` · ${semValorTexto(dados.semValor)}` : ''}</p>
       {dados.itens.length === 0 ? <p className={styles.vazio}>Sem dados.</p> : <ul>{dados.itens.map((i) => <li key={`${i.tipo}:${i.id}`}>{itemTexto(i, dataBr)}</li>)}</ul>}
     </>}
@@ -154,8 +165,11 @@ function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () =
       <p className={styles.muted}>Informe a origem e, se houver, a campanha. A correção vale na próxima leitura, inclusive para períodos passados.</p>
       <ul>{semCampanha.itens.map((i: ItemSemCampanha) => <li key={i.id}>
         {i.nome} · {dataBr(i.data)}{' '}
-        <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
-        {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvar} />}
+        {/* Rodada 2 (classe 1): cartão anonimizado conta, mas não abre editor nem histórico de origem. */}
+        {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small> : <>
+          <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
+          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvar} />}
+        </>}
       </li>)}</ul>
     </>}
   </section>;

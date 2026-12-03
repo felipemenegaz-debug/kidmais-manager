@@ -91,6 +91,8 @@ export const SECOES_SAFRA = [
   { indicador: "propostaRegistrada", rotulo: "Proposta enviada · registrada" },
   { indicador: "propostaIdentificadaNaConversa", rotulo: "Proposta enviada · identificada na conversa" },
   { indicador: "propostaInferidaPelaEtapa", rotulo: "Proposta enviada · inferida pela etapa (sem data de envio)" },
+  // Rodada 2 (classe 6): cancelamentos da safra com quantidade, valor, subtotal sem valor e lista.
+  { indicador: "cancelamentos", rotulo: "Cancelamentos da safra" },
 ] as const;
 export const SECOES_MOVIMENTO = [
   { indicador: "recebimentos", rotulo: "Recebimentos" },
@@ -125,4 +127,34 @@ export function autoriaTexto(c: Pick<Correcao, "autor" | "registradoEm">) {
   const instante = Number.isNaN(quando.getTime()) ? c.registradoEm
     : quando.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   return `${c.autor ?? "autor não registrado"}, ${instante}`;
+}
+
+/**
+ * Rodada 2 (classe 6): o detalhe usa os filtros EFETIVOS que o resumo devolveu (período, unidade e referência já
+ * resolvidos pelo servidor), nunca a consulta da página, que pode ter mudado ou omitir o padrão.
+ */
+export function consultaDosFiltros(f: { de: string; ate: string; unidadeId: string | null; referencia: string }) {
+  const p = new URLSearchParams({ de: f.de, ate: f.ate, referencia: f.referencia });
+  if (f.unidadeId) p.set("unidadeId", f.unidadeId);
+  return p.toString();
+}
+
+/**
+ * Revisão adversarial da classe 6: cliques e orçamento vêm do painel antigo (outra consulta). O custo por contrato divide
+ * o orçamento pelos contratos do movimento; só vale quando os dois leram o MESMO período e a mesma unidade. Painel antigo
+ * ainda com o filtro anterior (resposta atrasada) ⇒ a seção não aparece, em vez de misturar dois períodos.
+ */
+export function cliquesDoMesmoPeriodo(cliques: { de: string; ate: string; unidadeId: string | null } | null, conversao: { de: string; ate: string; unidadeId: string | null }) {
+  return cliques !== null && cliques.de === conversao.de && cliques.ate === conversao.ate && (cliques.unidadeId ?? null) === (conversao.unidadeId ?? null);
+}
+
+export type EstadoDaCarga = "PRONTO" | "CARREGANDO" | "FALHA";
+/**
+ * Rodada 2 (classe 6): só mostra dados que são da URL pedida AGORA. Enquanto a resposta da URL atual não chega, carrega
+ * (nunca mostra a lista ou o resumo anterior com o título novo); a falha da URL atual vence dados antigos.
+ */
+export function estadoDaCarga(c: { url: string; dadosDe: string | null; temDados: boolean; falha: unknown; carregando: boolean }): EstadoDaCarga {
+  if (c.carregando) return "CARREGANDO";
+  if (c.falha) return "FALHA";
+  return c.temDados && c.dadosDe === c.url ? "PRONTO" : "CARREGANDO";
 }

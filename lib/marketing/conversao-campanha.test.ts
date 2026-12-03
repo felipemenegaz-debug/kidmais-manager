@@ -155,8 +155,9 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.equal(r.movimento.total.indicadores.contratos.quantidade, 1);
   assert.equal(r.cobertura.parcial, true);
   assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]),
-    [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1], ["PROPOSTA_SO_INFERIDA", 0]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.4");
+    [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1], ["PROPOSTA_SO_INFERIDA", 0],
+      ["PROPOSTA_HISTORICO_SEM_EVIDENCIA", null], ["PERDA_SEM_DATA", 0]]);
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.5");
   assert.deepEqual([r.lacunas.semDataDeAssinatura.semValor], [1], "subtotal visível do item sem valor (rodada 1, P2-c)");
   assert.equal(r.safra.total.tipo, "TOTAL");
   assert.equal(r.movimento.total.tipo, "TOTAL");
@@ -338,4 +339,105 @@ test("rodada 1 (P2-i): o resumo lê cada oportunidade um número fixo de vezes, 
   // Antes: cada par linha–indicador filtrava todas as oportunidades (leituras crescendo com linhas × indicadores).
   assert.equal(muitas, poucas, "40 linhas leem o mesmo que 2 linhas");
   assert.ok(poucas <= 10, "leituras por oportunidade: " + poucas);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rodada 2 do Astra
+// ---------------------------------------------------------------------------------------------------------------
+test("rodada 2 (P2 cobertura): limitação histórica sempre presente, com quantidade nula, mesmo sem nenhuma inferência", () => {
+  const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [], correcoes: [],
+    oportunidades: [op("so-contato")] };
+  const r = montarResumoConversao(b, filtro());
+  const m = Object.fromEntries(r.cobertura.motivos.map((x) => [x.codigo, x.quantidade]));
+  assert.equal(m.PROPOSTA_SO_INFERIDA, 0, "nenhuma inferência observável");
+  assert.ok("PROPOSTA_HISTORICO_SEM_EVIDENCIA" in m, "a limitação aparece mesmo assim");
+  assert.equal(m.PROPOSTA_HISTORICO_SEM_EVIDENCIA, null);
+  assert.equal(r.cobertura.parcial, true, "nunca cobertura completa");
+});
+
+test("rodada 2 (P2 perda sem data): não retroage; só conta com referência hoje ou depois", () => {
+  const b: BaseConversao = { medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [], correcoes: [],
+    oportunidades: [op("legado", { tipo: "FECHAMENTO", fechamentoId: "fl", perdida: true, perdidaEm: null })] };
+  const estado = (referencia: string, agora: string) => {
+    const r = montarResumoConversao(b, filtro({ referencia, agora: new Date(agora) }));
+    const t = r.safra.total.indicadores;
+    return { perdidas: t.perdidas.quantidade, emAberto: t.emAberto.quantidade, motivo: r.cobertura.motivos.find((x) => x.codigo === "PERDA_SEM_DATA")?.quantidade };
+  };
+  // Releitura de 30/11 feita em janeiro: a perda sem data pode ter ocorrido depois de 30/11, então fica em aberto.
+  assert.deepEqual(estado("2026-11-30", "2027-01-31T15:00:00Z"), { perdidas: 0, emAberto: 1, motivo: 1 });
+  // Referência hoje (São Paulo): a perda já existe.
+  assert.deepEqual(estado("2027-01-31", "2027-01-31T15:00:00Z"), { perdidas: 1, emAberto: 0, motivo: 1 });
+  // 01/02 00:30 UTC ainda é 31/01 em São Paulo.
+  assert.deepEqual(estado("2027-01-31", "2027-02-01T00:30:00Z"), { perdidas: 1, emAberto: 0, motivo: 1 });
+  // Perda datada segue pela própria data.
+  const datada = { ...b, oportunidades: [op("d", { perdida: true, perdidaEm: "2026-11-20" })] };
+  assert.equal(montarResumoConversao(datada, filtro({ referencia: "2026-11-30" })).safra.total.indicadores.perdidas.quantidade, 1);
+});
+
+test("rodada 2 (P2 trilha): retirar a herança do cliente na 1ª negociação aparece; 2ª com campanha própria não", () => {
+  const ig = { campanhaId: "ig", origemCodigo: "INSTAGRAM" };
+  const desconhecida = { campanhaId: null, origemCodigo: "DESCONHECIDA" };
+  const gg = { campanhaId: "gg", origemCodigo: "GOOGLE" };
+  // Estado DEPOIS da correção (vigente na leitura): o cliente virou DESCONHECIDA, então a 1ª negociação não herda nada.
+  const primeira = op("n1", { tipo: "FECHAMENTO", fechamentoId: "n1", contatoId: null, campanhaId: null, campanhaNome: null, origemCodigo: null,
+    atribuicaoAlvo: null, cadeia: { fechamento: null, cliente: desconhecida, contato: null, primeiraDoCliente: true, clienteId: "cli", whatsapp: false } });
+  const segunda = op("n2", { tipo: "FECHAMENTO", fechamentoId: "n2", contatoId: null, campanhaId: "gg", campanhaNome: "GG", origemCodigo: "GOOGLE",
+    atribuicaoAlvo: "FECHAMENTO:n2", contatoEm: "2026-11-12", cadeia: { fechamento: gg, cliente: desconhecida, contato: null, primeiraDoCliente: false, clienteId: "cli", whatsapp: false } });
+  const correcao = {
+    id: "retira", alvoTipo: "CLIENTE" as const, alvoId: "cli", data: "2026-12-10", registradoEm: "2026-12-10T12:00:00Z", motivo: "corrigido", autor: null,
+    anonimizada: false, anterior: { ...ig, campanhaNome: "IG" }, nova: { ...desconhecida, campanhaNome: null }, estados: { anterior: ig, nova: desconhecida },
+  };
+  const b = (ops: OportunidadeBase[]): BaseConversao => ({ medidoDesde: "2026-11-01", conversasSemCartao: 0, contratos: [], lancamentos: [], sinais: [], correcoes: [correcao], oportunidades: ops });
+  const ids = (bb: BaseConversao) => montarResumoConversao(bb, filtro()).correcoesDepoisDoPeriodo.itens.map((c) => c.id);
+  assert.deepEqual(ids(b([primeira, segunda])), ["retira"], "a venda saiu de IG por causa desta correção");
+  assert.deepEqual(ids(b([segunda])), [], "a 2ª negociação tem campanha própria: a correção do cliente não muda a efetiva");
+  // Correção que não muda a efetiva (contato corrigido, mas a negociação própria vence nos dois lados).
+  const k = op("n3", { tipo: "FECHAMENTO", fechamentoId: "n3", contatoId: "k3", cadeia: { fechamento: gg, cliente: null, contato: desconhecida, primeiraDoCliente: true, clienteId: null, whatsapp: false } });
+  const corrContato = { ...correcao, id: "contato", alvoTipo: "CONTATO" as const, alvoId: "k3" };
+  assert.deepEqual(montarResumoConversao({ ...b([k]), correcoes: [corrContato] }, filtro()).correcoesDepoisDoPeriodo.itens.map((c) => c.id), []);
+  const saida = montarResumoConversao(b([primeira]), filtro()).correcoesDepoisDoPeriodo.itens[0];
+  assert.ok(!("estados" in saida) && !("alvoId" in saida), "estado interno não sai do módulo");
+});
+
+test("rodada 2 (P2 desempenho): sinais indexados por oportunidade e movimento só com fatos do período", () => {
+  const medir = (n: number) => {
+    let lidas = 0;
+    const ops: OportunidadeBase[] = [];
+    const sinais: BaseConversao["sinais"] = [];
+    for (let i = 0; i < n; i++) {
+      ops.push(op("o" + i, { campanhaId: "c" + i, campanhaNome: "C" + i }));
+      const s = { id: "s" + i, oportunidadeId: "o" + i, nome: "o" + i, em: "2026-11-15", centavos: 100 };
+      Object.defineProperty(s, "oportunidadeId", { get() { lidas++; return "o" + i; }, enumerable: true });
+      sinais.push(s);
+    }
+    // Campanhas históricas sem fato no período: não viram linha do movimento.
+    for (let i = 0; i < n; i++) ops.push(op("h" + i, { campanhaId: "hist" + i, campanhaNome: "H" + i, contatoEm: "2025-01-10", inicioEm: "2025-01-10" }));
+    const r = montarResumoConversao({ medidoDesde: "2025-01-01", conversasSemCartao: 0, contratos: [], lancamentos: [], correcoes: [], oportunidades: ops, sinais }, filtro());
+    assert.equal(r.movimento.total.indicadores.recebidoSemContratoVinculado.quantidade, n);
+    assert.equal(r.movimento.linhas.length, n, "só as campanhas com sinal no período");
+    assert.ok(r.movimento.linhas.every((l) => !String(l.campanhaId).startsWith("hist")));
+    return lidas / n;
+  };
+  const pequeno = medir(20);
+  const grande = medir(400);
+  assert.equal(grande, pequeno, "leituras por sinal não crescem com a quantidade de campanhas");
+  // Índice (1) + item da linha e do total: um número fixo, independente de N.
+  assert.ok(pequeno <= 4, "leituras por sinal: " + pequeno);
+});
+
+test("rodada 2 (P3): ano 0000 recusado em de, ate e referência", () => {
+  assert.equal(dataCivil("0000-01-01"), false);
+  assert.equal(dataCivil("0001-01-01"), true);
+  assert.throws(() => montarResumoConversao(base(), filtro({ de: "0000-01-01", ate: "0000-12-31", referencia: "0000-12-31" })), /Período inválido/);
+  assert.throws(() => montarResumoConversao(base(), filtro({ de: "2026-11-01", ate: "0000-11-30" })), /Período inválido/);
+  assert.throws(() => montarResumoConversao(base(), filtro({ referencia: "0000-12-31" })), /referência/);
+});
+
+test("rodada 2 (P1 privacidade): lacuna sem campanha marca o cartão anonimizado (conta, mas sem editor)", () => {
+  const b = base();
+  b.oportunidades.push(op("anon", { nome: "Anonimizado", campanhaId: null, origemCodigo: "DESCONHECIDA", anonimizado: true }));
+  const r = montarResumoConversao(b, filtro());
+  const item = r.lacunas.semCampanha.itens.find((i) => i.id === "anon");
+  assert.ok(item, "o cartão anonimizado conta na lacuna");
+  assert.equal(item!.anonimizado, true);
 });

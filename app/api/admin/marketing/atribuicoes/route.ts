@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { MarketingError } from "@/lib/marketing/erros";
 import { lerCorpo, parametroUuid, rotaMarketing } from "@/lib/marketing/http";
-import { ALVOS, esquemaOrigemManual, exigirAlvoDaEmpresa, historicoAtribuicao, origemHerdadaDoCliente, registrarOrigemManual, type AlvoAtribuicao } from "@/lib/marketing/atribuicao";
+import { ALVOS, esquemaOrigemManual, exigirAlvoDaEmpresa, lerAtribuicoesVisiveis, registrarOrigemManual, type AlvoAtribuicao } from "@/lib/marketing/atribuicao";
 import { lerOrigens } from "@/lib/marketing/origens";
 import { exigirCapacidadeMarketing } from "@/lib/marketing/capacidades";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
@@ -31,13 +31,13 @@ export async function GET(request: NextRequest) {
     const empresaId = tenant.empresaComprovada;
     await exigirMarketingSeContato(tx, tenant, alvoTipo!, false);
     await exigirAlvoDaEmpresa(tx, empresaId, alvoTipo as AlvoAtribuicao, alvoId);
-    const historico = await historicoAtribuicao(tx, empresaId, alvoTipo as AlvoAtribuicao, alvoId);
     const campanhas = (await tx.query<{ id: string; nome: string }>(
       "SELECT id::text, nome FROM marketing_campanhas WHERE empresa_id = $1::uuid AND status <> 'ARQUIVADA' ORDER BY nome", [empresaId])).rows;
-    const vigente = historico.find((a) => a.vigente) ?? null;
-    // Sem origem própria, a primeira negociação do cliente conta no painel pela origem do cliente: a tela mostra isso.
-    const herdadaDoCliente = alvoTipo === "FECHAMENTO" && !vigente ? await origemHerdadaDoCliente(tx, empresaId, alvoId) : null;
-    return { vigente, herdadaDoCliente, historico, origens: await lerOrigens(tx, empresaId), campanhas };
+    // Cartão anonimizado (ou negociação ligada a ele): o MESMO corte do detalhe de Marketing, na própria leitura; só a
+    // Gestão em revisão de privacidade recebe motivo, detalhe e campanha. Contato anonimizado é só leitura.
+    const { vigente, herdadaDoCliente, historico, somenteLeitura } = await lerAtribuicoesVisiveis(tx, empresaId, alvoTipo as AlvoAtribuicao, alvoId,
+      { revisarPrivacidade: tenant.papelAtual === "REPRESENTANTE_AUTORIZADO" });
+    return { vigente, herdadaDoCliente, historico, somenteLeitura, origens: await lerOrigens(tx, empresaId), campanhas };
   });
 }
 

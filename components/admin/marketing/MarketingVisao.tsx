@@ -32,7 +32,8 @@ export default function MarketingVisao() {
   const [ate, setAte] = useState('');
   const [unidadeId, setUnidadeId] = useState('');
   const consulta = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}), ...(unidadeId ? { unidadeId } : {}) }).toString();
-  const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/resumo${consulta ? `?${consulta}` : ''}`);
+  const urlResumo = `/api/admin/marketing/resumo${consulta ? `?${consulta}` : ''}`;
+  const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<Dados>(urlResumo);
   const p = dados?.painel;
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Resultados" descricao="Veja de onde vieram os contatos e o que cada campanha rendeu." acao={<Link className={styles.secundario} href="/admin/marketing/campanhas">Campanhas</Link>} />
@@ -46,7 +47,7 @@ export default function MarketingVisao() {
     </form>
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
     {dados && p && <>
-      <ConversaoCampanha consulta={consulta} origens={dados.origens} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))} />
+      <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))} />
       <section className={styles.cartao} aria-label="Atribuição"><AtribuicaoExplicada /></section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
       <section className={styles.cartao} aria-labelledby="t-datas">

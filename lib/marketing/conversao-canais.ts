@@ -7,7 +7,7 @@ import { exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { exigirCapacidadeMarketing } from "./capacidades.ts";
 import { ocultarDadosPessoais } from "../whatsapp/atendimento/core.ts";
 import {
-  dataCivil, detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type ItemDetalhe, type Leitura, type ResumoConversao,
+  dataCivil, detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type Leitura, type ResumoConversao,
 } from "./conversao-campanha.ts";
 import { MarketingError } from "./erros.ts";
 import { periodoPadrao } from "./metricas.ts";
@@ -38,8 +38,17 @@ export const entradaDetalheConversao = entradaResumoConversao.extend(pedidoDetal
  * Copiloto: sem unidade (a unidade é a comprovada na tela). Período opcional: a pergunta em texto livre ("como está a
  * conversão por campanha?") chega pelo /conversa sem datas e usa o mesmo período padrão do painel.
  */
-export const entradaResumoConversaoCopiloto = z.object({ de: data.optional(), ate: data.optional(), referencia: data.optional() }).strict();
-export const entradaDetalheConversaoCopiloto = entradaResumoConversaoCopiloto.extend(pedidoDetalhe).strict();
+const baseConversaoCopiloto = z.object({
+  de: data.optional(), ate: data.optional(), referencia: data.optional(),
+  /** Rodada 2 (classe 5): nome (ou código) da campanha como o operador escreveu; resolvido só dentro do tenant. */
+  campanha: z.string().trim().min(1).max(120).optional(),
+}).strict();
+type PeriodoCopiloto = { de?: string; ate?: string };
+const periodoCoerente = <T extends z.ZodType<PeriodoCopiloto>>(schema: T) => schema
+  .refine((p) => !p.de === !p.ate, "Período incompleto: informe início e fim.")
+  .refine((p) => !p.de || !p.ate || p.de <= p.ate, "Início depois do fim.");
+export const entradaResumoConversaoCopiloto = periodoCoerente(baseConversaoCopiloto);
+export const entradaDetalheConversaoCopiloto = periodoCoerente(baseConversaoCopiloto.extend(pedidoDetalhe).strict());
 
 export type PedidoConversao = {
   de: string; ate: string; unidadeId?: string | null; referencia?: string;
@@ -53,27 +62,74 @@ export function periodoDoPedido(entrada: { de?: string; ate?: string }, agora: D
 }
 
 /**
- * Canais de IA (Copiloto e MCP): o texto livre (nome e motivos de perda/correção) passa pelo MESMO ocultador de dados
- * pessoais do Wall-e (e-mail, telefone, CPF e afins). A TELA recebe o texto completo. Todo o resto (números, ids, datas,
- * níveis) é idêntico ao do painel: Copiloto/MCP = mascararConversaoParaIa(painel).
+ * Campos ESTRUTURAIS da resposta (ids, códigos, datas, níveis, enums): os únicos textos que saem para os canais de IA
+ * sem passar pelo ocultador. Qualquer outro texto — nome da pessoa, nome de campanha (nas linhas, na trilha e nos
+ * itens), autor, motivo, descrição, notas e qualquer campo futuro — é texto livre e é mascarado. Lista de permissão,
+ * não de bloqueio: campo novo nasce mascarado.
+ */
+export const CAMPOS_ESTRUTURAIS_CONVERSAO: ReadonlySet<string> = new Set([
+  "id", "chave", "tipo", "alvoTipo", "leitura", "indicador", "linha", "unidade", "nivel", "nivelDaData", "lancamento",
+  "contratoId", "oportunidadeIds", "data", "de", "ate", "referencia", "unidadeId", "lidoEm", "registradoEm",
+  "versaoDefinicoes", "codigo", "campanhaId", "origemCodigo", "comoConheceu", "medidoDesde", "indisponivel", "porOndeChegou",
+]);
+/** Objetos cujos VALORES são enums do módulo indexados por código de indicador (ex.: `unidades.pedidos = "PEDIDO"`). */
+const MAPAS_ESTRUTURAIS = new Set(["unidades"]);
+
+/**
+ * Revisão adversarial da classe 2: a origem PERSONALIZADA tem código derivado do rótulo digitado pela empresa
+ * (`codigoPersonalizado`: "Indicação Bia 61 99876-5432" ⇒ "P_INDICACAO_BIA_61_99876_5432"). Esse código sai em campos
+ * estruturais (origemCodigo, comoConheceu, chave e linha "origem:P_…"), que não passam pelo ocultador. Dentro de um código
+ * P_, qualquer sequência de números com 6 dígitos ou mais (telefone, CPF, CNPJ, mesmo separada por "_") vira OCULTO.
+ * O código das origens padrão e os ids não têm "P_" nem dígitos assim e ficam iguais.
+ */
+export function codigoEstruturalParaIa(valor: string) {
+  return valor.replace(/\bP_[A-Z0-9_]+/g, (codigo) =>
+    codigo.replace(/\d+(?:_\d+)*/g, (numeros) => (numeros.replace(/_/g, "").length >= 6 ? "OCULTO" : numeros)));
+}
+
+function mascararProfundo(valor: unknown, chave: string | null, livre: (t: string) => string): unknown {
+  if (typeof valor === "string") return chave !== null && CAMPOS_ESTRUTURAIS_CONVERSAO.has(chave) ? codigoEstruturalParaIa(valor) : livre(valor);
+  if (Array.isArray(valor)) return valor.map((v) => mascararProfundo(v, chave, livre));
+  if (valor && typeof valor === "object") {
+    const mapa = chave !== null && MAPAS_ESTRUTURAIS.has(chave);
+    return Object.fromEntries(Object.entries(valor).map(([k, v]) => [k, mapa && typeof v === "string" ? v : mascararProfundo(v, k, livre)]));
+  }
+  return valor;
+}
+
+/**
+ * Canais de IA (Copiloto e MCP): TODO texto livre da resposta passa pelo MESMO ocultador de dados pessoais do Wall-e
+ * (e-mail, telefone, CPF e afins), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
+ * estão. A TELA recebe o texto completo. Números, ids, datas e níveis são idênticos aos do painel:
+ * Copiloto/MCP = mascararConversaoParaIa(painel).
  */
 export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConversao>(r: T): T {
-  const livre = (t: string) => ocultarDadosPessoais(t);
-  const item = (i: ItemDetalhe): ItemDetalhe => ({ ...i, nome: livre(i.nome), ...(typeof i.motivo === "string" ? { motivo: livre(i.motivo) } : {}) });
-  if ("indicador" in r) return { ...r, itens: r.itens.map(item) };
-  const resumo = r as ResumoConversao;
-  return {
-    ...resumo,
-    lacunas: {
-      semDataDeAssinatura: { ...resumo.lacunas.semDataDeAssinatura, itens: resumo.lacunas.semDataDeAssinatura.itens.map(item) },
-      semCampanha: { ...resumo.lacunas.semCampanha, itens: resumo.lacunas.semCampanha.itens.map((i) => ({ ...i, nome: livre(i.nome) })) },
-    },
-    correcoesDepoisDoPeriodo: {
-      ...resumo.correcoesDepoisDoPeriodo,
-      itens: resumo.correcoesDepoisDoPeriodo.itens.map((c) => ({ ...c, motivo: typeof c.motivo === "string" ? livre(c.motivo) : c.motivo })),
-    },
-  } as T;
+  return mascararProfundo(r, null, (t) => ocultarDadosPessoais(t)) as T;
 }
+
+export type CampanhaResolvida = { tipo: "UMA"; id: string; nome: string } | { tipo: "NENHUMA" } | { tipo: "VARIAS"; nomes: string[] };
+
+const normalizarNome = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/["“”']/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Copiloto (rodada 2, classe 5): campanha citada pelo operador ⇒ uma campanha DO TENANT comprovado. Igualdade do nome
+ * ou do código normalizados (sem acento, caixa, aspas, espaços extras); sem igualdade, nome ou código que contém o texto.
+ * Arquivadas entram (o período pode ser antigo). Nomes devolvidos já passam pelo ocultador (saem para a IA).
+ */
+export async function resolverCampanhaConversao(tx: DbExecutor, empresaId: string, citada: string): Promise<CampanhaResolvida> {
+  const alvo = normalizarNome(citada);
+  if (!alvo) return { tipo: "NENHUMA" };
+  const { rows } = await tx.query<{ id: string; nome: string; codigo: string }>(
+    "SELECT id::text AS id, nome, codigo FROM marketing_campanhas WHERE empresa_id = $1::uuid ORDER BY nome, id", [empresaId]);
+  const iguais = rows.filter((c) => normalizarNome(c.nome) === alvo || normalizarNome(c.codigo) === alvo);
+  const candidatas = iguais.length ? iguais : rows.filter((c) => normalizarNome(c.nome).includes(alvo) || normalizarNome(c.codigo).includes(alvo));
+  if (candidatas.length === 1) return { tipo: "UMA", id: candidatas[0].id, nome: ocultarDadosPessoais(candidatas[0].nome) };
+  if (!candidatas.length) return { tipo: "NENHUMA" };
+  return { tipo: "VARIAS", nomes: candidatas.slice(0, 10).map((c) => ocultarDadosPessoais(c.nome)) };
+}
+
+/** Texto do operador ecoado de volta à IA: o mesmo ocultador (o operador pode ter colado um telefone na pergunta). */
+export const textoLivreParaIa = (t: string) => ocultarDadosPessoais(t);
 
 /** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): Copiloto e MCP. */
 export async function exigirLeituraConversao(tx: DbExecutor, tenant: TenantComprovado) {

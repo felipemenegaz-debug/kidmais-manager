@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  entradaDetalheConversao, entradaDetalheConversaoCopiloto, entradaResumoConversao, entradaResumoConversaoCopiloto, mascararConversaoParaIa, paraPedido, pedidoDaUrl,
+  entradaDetalheConversao, entradaDetalheConversaoCopiloto, entradaResumoConversao, entradaResumoConversaoCopiloto, codigoEstruturalParaIa, mascararConversaoParaIa, paraPedido, pedidoDaUrl,
   periodoDoPedido, referenciaPadrao,
 } from "./conversao-canais.ts";
 import { montarResumoConversao, type BaseConversao } from "./conversao-campanha.ts";
@@ -89,4 +89,75 @@ test("rodada 1 (P1-4): mascarador da IA no resumo — nome das lacunas e motivo 
   assert.deepEqual(ia.safra, painel.safra);
   assert.deepEqual(ia.movimento, painel.movimento);
   assert.equal(ia.lacunas.semDataDeAssinatura.quantidade, painel.lacunas.semDataDeAssinatura.quantidade);
+});
+
+/** Base com dado pessoal fictício em TODO texto livre: nome, campanha, autor, motivo da perda e motivo da correção. */
+function baseComDadosPessoais(pii: string): BaseConversao {
+  const op = (id: string, extra: Partial<BaseConversao["oportunidades"][number]>) => ({
+    id, tipo: "CONTATO" as const, contatoId: id, fechamentoId: null, clienteId: null, nome: "Bia " + pii, clienteChave: null, telefone: null,
+    clienteTelefone: null, contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: "c-" + id, campanhaNome: "Promo " + pii,
+    origemCodigo: "INSTAGRAM", fonteAtribuicao: "CONTATO", atribuicaoAlvo: "CONTATO:" + id, propostaRegistradaEm: "2026-11-12", propostaConversaEm: null,
+    propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, ...extra,
+  });
+  return {
+    medidoDesde: "2026-11-01", conversasSemCartao: 0,
+    oportunidades: [op("k1", {}), op("k2", { perdida: true, perdidaEm: "2026-11-20", perdaMotivo: "caro " + pii }),
+      op("k3", { campanhaId: null, campanhaNome: null, origemCodigo: null, atribuicaoAlvo: null })],
+    contratos: [{ id: "c1", oportunidadeId: "k1", nome: "Bia " + pii, assinadoEm: "2026-11-15", canceladoEm: "2026-11-25", valorCentavos: 100, importado: false },
+      { id: "c2", oportunidadeId: "k1", nome: "Bia " + pii, assinadoEm: null, canceladoEm: null, valorCentavos: 100, importado: false }],
+    lancamentos: [{ id: "l1", contratoId: "c1", tipo: "RECEBIMENTO", em: "2026-11-16", centavos: 50 }],
+    sinais: [{ id: "s1", oportunidadeId: "k1", nome: "Bia " + pii, em: "2026-11-14", centavos: 30 }],
+    correcoes: [{ id: "x1", alvoTipo: "CONTATO", alvoId: "k1", data: "2026-12-10", registradoEm: "2026-12-10T10:00:00Z", motivo: "pediu " + pii, autor: "Gestora " + pii,
+      anonimizada: false, anterior: { campanhaId: "c-old", campanhaNome: "Antiga " + pii, origemCodigo: "DESCONHECIDA" },
+      nova: { campanhaId: "c-k1", campanhaNome: "Promo " + pii, origemCodigo: "INSTAGRAM" } }],
+  };
+}
+const DADOS_PESSOAIS_FICTICIOS = ["bia.teste@exemplo.com", "(61) 99876-5432", "987.654.321-00"];
+const PEDACOS_VAZADOS = ["bia.teste@exemplo.com", "99876-5432", "987.654.321-00", "98765432100"];
+
+test("rodada 2 (classe 2): mascarador profundo — JSON completo do resumo e de todo detalhe sem e-mail, telefone ou CPF", async () => {
+  const { INDICADORES_SAFRA, INDICADORES_MOVIMENTO, montarDetalheConversao } = await import("./conversao-campanha.ts");
+  const b = baseComDadosPessoais(DADOS_PESSOAIS_FICTICIOS.join(" "));
+  const filtro = { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", referencia: "2026-12-31", permissoes: { valores: true }, agora: AGORA };
+  const painel = montarResumoConversao(b, filtro);
+  const telas = [painel, ...(["SAFRA", "MOVIMENTO"] as const).flatMap((leitura) =>
+    Object.keys(leitura === "SAFRA" ? INDICADORES_SAFRA : INDICADORES_MOVIMENTO).flatMap((indicador) =>
+      ["total", "campanha:c-k1", "nao_registrada"].map((linha) => montarDetalheConversao(b, filtro, { leitura, indicador, linha }))))];
+  const textoTela = JSON.stringify(telas);
+  for (const campo of ["Bia ", "Promo ", "Gestora ", "pediu ", "caro ", "Antiga "]) assert.ok(textoTela.includes(campo + DADOS_PESSOAIS_FICTICIOS[0]), "a tela mantém " + campo);
+  for (const t of telas) {
+    const ia = mascararConversaoParaIa(t);
+    const json = JSON.stringify(ia);
+    for (const v of PEDACOS_VAZADOS) assert.ok(!json.includes(v), "vazou " + v + " em " + ("indicador" in t ? t.indicador : "resumo"));
+    // Estrutura intacta: mascarar só troca texto livre; números, ids, datas e códigos idênticos.
+    const numeros = (x: unknown): unknown => JSON.parse(JSON.stringify(x), (_k, v) => (typeof v === "string" ? undefined : v));
+    assert.deepEqual(numeros(ia), numeros(t));
+  }
+  const ia = mascararConversaoParaIa(painel);
+  const linha = ia.safra.linhas.find((l) => l.campanhaId === "c-k1");
+  assert.ok(linha?.campanhaNome?.startsWith("Promo "), "nome de campanha mascarado, não apagado");
+  assert.equal(linha?.chave, "campanha:c-k1");
+  assert.equal(ia.correcoesDepoisDoPeriodo.itens[0].autor?.startsWith("Gestora "), true);
+  assert.equal(ia.filtros.de, "2026-11-01");
+  // Campo futuro (descrição, nota) nasce mascarado: lista de permissão, não de bloqueio.
+  const futuro = mascararConversaoParaIa({ ...painel, descricao: "campanha " + DADOS_PESSOAIS_FICTICIOS.join(" "), notas: ["ligar " + DADOS_PESSOAIS_FICTICIOS[1]] } as typeof painel);
+  for (const v of PEDACOS_VAZADOS) assert.ok(!JSON.stringify(futuro).includes(v), "campo novo vazou " + v);
+});
+
+test("revisão adversarial (classe 2): código de origem personalizada derivado de texto com telefone ou CPF não sai para a IA", () => {
+  const ORIGEM = "P_INDICACAO_BIA_61_99876_5432";
+  assert.equal(codigoEstruturalParaIa(ORIGEM), "P_INDICACAO_BIA_OCULTO");
+  assert.equal(codigoEstruturalParaIa("origem:P_CPF_987_654_321_00"), "origem:P_CPF_OCULTO");
+  for (const igual of ["origem:INSTAGRAM", "P_PROMO_2026", "campanha:11111111-1111-4111-8111-111111111111", "2026-11-30", "SEM_P_123456"]) assert.equal(codigoEstruturalParaIa(igual), igual);
+  const base: BaseConversao = {
+    medidoDesde: "2026-11-01", conversasSemCartao: 0, correcoes: [], sinais: [], lancamentos: [], contratos: [],
+    oportunidades: [{ id: "k1", tipo: "CONTATO", contatoId: "k1", fechamentoId: null, clienteId: null, nome: "Ana", clienteChave: null, telefone: null, clienteTelefone: null,
+      contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: null, campanhaNome: null, origemCodigo: ORIGEM, fonteAtribuicao: "CONTATO",
+      atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false }],
+  } as BaseConversao;
+  const painel = montarResumoConversao(base, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", referencia: "2026-12-02", permissoes: { valores: false }, agora: AGORA });
+  assert.ok(JSON.stringify(painel).includes("99876_5432"), "a tela mantém o código");
+  const ia = JSON.stringify(mascararConversaoParaIa(painel));
+  for (const v of ["99876", "5432", "61_99876"]) assert.ok(!ia.includes(v), "vazou " + v);
+  assert.ok(ia.includes("origem:P_INDICACAO_BIA_OCULTO"));
 });

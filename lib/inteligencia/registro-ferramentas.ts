@@ -114,7 +114,8 @@ export const saidaConversaoSchema = saidaLeituraSchema.extend({
   conversao: z.object({
     versaoDefinicoes: z.string().max(60), universo: z.string().max(60), lidoEm: z.string().max(40),
     permissoes: z.object({ valores: z.boolean() }).strict(),
-  }).passthrough(),
+  // Rodada 2 (classe 5): campanha citada sem correspondência única ⇒ pergunta qual, sem ler a conversão.
+  }).passthrough().optional(),
 }).strict();
 
 /** Chaves que nunca podem aparecer numa saída de ferramenta (minimização; defesa em profundidade). */

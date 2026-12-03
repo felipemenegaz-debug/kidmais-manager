@@ -33,11 +33,12 @@ function resumo(valores:boolean){
     correcoesDepoisDoPeriodo:{quantidade:1,itens:[{id:'x1',alvoTipo:'CONTATO',data:'2027-01-02',registradoEm:'2027-01-02T10:00:00Z',motivo:'link errado',autor:null,
       anterior:{campanhaId:null,campanhaNome:null,origemCodigo:'INSTAGRAM'},nova:{campanhaId:'c1',campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'}}]}};
 }
-function carregar(dados:unknown,urls:string[]=[]){
+// Rodada 2 (classe 6): `dadosDe` é a URL a que os dados respondem; por padrão, a mesma pedida (resposta atual).
+function carregar(dados:unknown,urls:string[]=[],dadosDe:(url:string)=>string|null=(url)=>url){
   const origens:Array<{alvoTipo:string;alvoId:string}>=[];
   const modulo=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{
     'marketing.module.css':{},OrigemPainel:(p:{alvoTipo:string;alvoId:string})=>{origens.push(p);return null;},
-    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>{urls.push(url);return {dados,falha:null,carregando:false,recarregar:()=>{}};}},
+    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>{urls.push(url);return {dados,dadosDe:dadosDe(url),falha:null,carregando:false,recarregar:()=>{}};}},
   });
   return {modulo,origens};
 }
@@ -46,10 +47,11 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
   const urls:string[]=[];
   const {modulo}=carregar(resumo(true),urls);
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'de=2026-12-01&ate=2026-12-31',origens:[],
-    cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}]}));
+    cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}],
+    periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null}}));
   assert.deepEqual(urls,['/api/admin/marketing/conversao?de=2026-12-01&ate=2026-12-31']);
   for(const t of ['Contatos que entraram no período','O que aconteceu no período','Medido desde 01/10/2026','Universo: contatos registrados',
-    'Cobertura parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WHATSAPP',
+    'Cobertura sempre parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WHATSAPP',
     'Sem data de assinatura','Família Importada','Contato sem origem','Informar origem e campanha','Atribuições corrigidas depois do período',
     'link errado','Como conheceu','Por onde chegou','Campanha</dt>','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.4','Nota da referência.']) {
     assert.ok(html.includes(t),t);
@@ -62,6 +64,16 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
   assert.ok(html.match(/class="numero"|<button type="button"[^>]*aria-label="[^"]*Ver lista"/g)!.length>=20,'números clicáveis');
   // A tabela antiga "Por campanha e origem" não existe mais neste componente.
   assert.ok(!html.includes('Por campanha e origem'));
+});
+
+test('rodada 2 (classe 6): resposta de outra URL não aparece; cliques de outro período não entram no custo',()=>{
+  const props={consulta:'de=2026-12-01&ate=2026-12-31',origens:[],cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}]};
+  const velho=renderToStaticMarkup(createElement(carregar(resumo(true),[],()=> '/api/admin/marketing/conversao?de=2026-11-01&ate=2026-11-30').modulo.default as ComponentType<Record<string,unknown>>,props));
+  assert.ok(!velho.includes('Contatos que entraram no período'),'dados da URL anterior não ficam sob o filtro novo');
+  const outro=renderToStaticMarkup(createElement(carregar(resumo(true)).modulo.default as ComponentType<Record<string,unknown>>,
+    {...props,periodoDosCliques:{de:'2026-11-01',ate:'2026-11-30',unidadeId:null}}));
+  assert.ok(outro.includes('Contatos que entraram no período'));
+  assert.ok(!outro.includes('7 cliques no link')&&!/custo por contrato/.test(outro),'cliques de outro período não aparecem');
 });
 
 test('conversão sem Financeiro: nenhum R$ (nem R$ 0), texto claro e contagens completas',()=>{

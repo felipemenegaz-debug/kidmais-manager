@@ -6,7 +6,7 @@ import { dataHoraBr } from '@/lib/marketing/apresentacao';
 import { enviarMarketing, useMarketing } from './comum';
 import styles from './marketing.module.css';
 
-type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }> };
+type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }> };
 
 const CANAIS: Array<[string, string]> = [['', 'Não informado'], ['WHATSAPP', 'WhatsApp'], ['TELEFONE', 'Telefone'], ['PRESENCIAL', 'Presencial'], ['EMAIL', 'E-mail'], ['FORMULARIO_SITE', 'Formulário do site'], ['OUTRO', 'Outro']];
 const METODO: Record<string, string> = { CAPTURADO: 'capturada pelo link', INFORMADO: 'informada', HERDADO: 'herdada do contato', DESCONHECIDO: 'sem evidência' };
@@ -66,8 +66,9 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       : dados.herdadaDoCliente ? <p><strong>{rotulo(dados.herdadaDoCliente.origemCodigo, dados.origens)}</strong>{dados.herdadaDoCliente.campanhaNome ? ` · campanha ${dados.herdadaDoCliente.campanhaNome}` : ''}
         <br /><span className={styles.muted}>herdada do cliente: é a primeira negociação dele e não tem origem própria. Informe outra se esta negociação veio por outro caminho.</span></p>
       : <p className={styles.muted}>Não registrada. {alvoTipo === 'CLIENTE' ? 'Sem evidência, a origem fica desconhecida (nada é presumido).' : 'Informe como este contato chegou.'}</p>}
-    {!editando && <button type="button" className={styles.secundario} onClick={abrir}>{pedeMotivo ? 'Corrigir origem' : 'Informar origem'}</button>}
-    {editando && <form onSubmit={salvar} className={styles.editor} style={{ marginTop: 12 }}>
+    {dados.somenteLeitura && <p className={styles.muted}>Contato anonimizado a pedido do titular: só leitura.</p>}
+    {!editando && !dados.somenteLeitura && <button type="button" className={styles.secundario} onClick={abrir}>{pedeMotivo ? 'Corrigir origem' : 'Informar origem'}</button>}
+    {editando && !dados.somenteLeitura && <form onSubmit={salvar} className={styles.editor} style={{ marginTop: 12 }}>
       <div className={styles.grade2}>
         <label className={styles.campo}>Origem<select value={origem} onChange={(e) => setOrigem(e.target.value)} required>
           <option value="">Escolha…</option>{dados.origens.filter((o) => o.ativa || o.codigo === origem).map((o) => <option key={o.codigo} value={o.codigo}>{o.rotulo}</option>)}

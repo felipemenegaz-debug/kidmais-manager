@@ -71,6 +71,63 @@ export async function historicoAtribuicao(tx: DbExecutor, empresaId: string, alv
   return r.rows.map(mapear);
 }
 
+/**
+ * Visibilidade do histórico de atribuições ligado a cartão do Wall-e anonimizado a pedido do titular (132): a MESMA
+ * regra do detalhe de Marketing (contatos.ts, detalheContato). Fora da revisão de privacidade (Gestão), cada atribuição
+ * do alvo anonimizado — e cada atribuição registrada a partir de um cartão anonimizado (`contato_id`) — sai sem os textos
+ * livres da equipe (motivo, detalhe, UTM) e sem a campanha (id e nome); ficam origem, canal, método e datas.
+ * Alvo anonimizado: o próprio CONTATO, ou a NEGOCIAÇÃO vinculada a um cartão anonimizado. `somenteLeitura`: o contato
+ * anonimizado não aceita nova origem nem correção (a mesma trava de `exigirContatoEditavel`), nem para a Gestão.
+ * Este corte é da LEITURA de atribuições: vale para qualquer tela que a chame, não só para a conversão por campanha.
+ */
+export async function lerAtribuicoesVisiveis(
+  tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string, opcoes: { revisarPrivacidade: boolean },
+) {
+  const historico = await historicoAtribuicao(tx, empresaId, alvoTipo, alvoId);
+  const vigenteBruta = historico.find((a) => a.vigente) ?? null;
+  // Sem origem própria, a primeira negociação do cliente conta no painel pela origem do cliente.
+  const herdadaBruta = alvoTipo === "FECHAMENTO" && !vigenteBruta ? await origemHerdadaDoCliente(tx, empresaId, alvoId) : null;
+  const contatos = [...new Set([...historico, ...(herdadaBruta ? [herdadaBruta] : [])].map((a) => a.contatoId).filter((c): c is string => c !== null))];
+  // Sem a 132 (base antiga) não existe anonimização do Wall-e: nada a cortar, e a consulta não pode citar a tabela.
+  const r = !(await tabelaAnonimizacaoExiste(tx)) ? { rows: [] as { alvo: boolean; contatos: string[] | null }[] } : await tx.query<{ alvo: boolean; contatos: string[] | null }>(
+    `SELECT CASE $2::text
+              WHEN 'CONTATO' THEN EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa
+                                          WHERE wa.contato_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
+              WHEN 'FECHAMENTO' THEN EXISTS (SELECT 1 FROM marketing_contatos k JOIN whatsapp_atendimento_oportunidades wa ON wa.contato_id = k.id
+                                             WHERE k.empresa_id = $1::uuid AND k.fechamento_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
+              ELSE false END AS alvo,
+            (SELECT array_agg(DISTINCT wa.contato_id::text) FROM whatsapp_atendimento_oportunidades wa
+              WHERE wa.contato_id = ANY($4::uuid[]) AND wa.anonimizado_em IS NOT NULL) AS contatos`,
+    [empresaId, alvoTipo, alvoId, contatos],
+  );
+  const alvoAnonimizado = r.rows[0]?.alvo === true;
+  const anonimizados = new Set(r.rows[0]?.contatos ?? []);
+  const cortar = (a: Atribuicao): Atribuicao =>
+    !opcoes.revisarPrivacidade && (alvoAnonimizado || (a.contatoId !== null && anonimizados.has(a.contatoId)))
+      ? { ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null } : a;
+  return {
+    historico: historico.map(cortar),
+    vigente: vigenteBruta ? cortar(vigenteBruta) : null,
+    herdadaDoCliente: herdadaBruta ? cortar(herdadaBruta) : null,
+    alvoAnonimizado,
+    /** Contato anonimizado não aceita nova origem nem correção, nem para a Gestão (a trava de `exigirContatoEditavel`). */
+    somenteLeitura: alvoTipo === "CONTATO" && alvoAnonimizado,
+  };
+}
+
+async function tabelaAnonimizacaoExiste(tx: DbExecutor) {
+  const r = await tx.query<{ ok: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok");
+  return r.rows[0]?.ok === true;
+}
+
+/** Trava de escrita: contato anonimizado a pedido do titular é só leitura (409), a mesma de `exigirContatoEditavel`. */
+export async function exigirAlvoEditavel(tx: DbExecutor, alvoTipo: AlvoAtribuicao, alvoId: string) {
+  if (alvoTipo !== "CONTATO" || !(await tabelaAnonimizacaoExiste(tx))) return;
+  const r = await tx.query<{ ok: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades WHERE contato_id = $1::uuid AND anonimizado_em IS NOT NULL) AS ok", [alvoId]);
+  if (r.rows[0]?.ok) throw new MarketingError("MARKETING_CONTATO_ANONIMIZADO", "Este contato foi anonimizado a pedido do titular e não pode ser alterado.", 409);
+}
+
 /** Primeira origem do cliente = a primeira linha (sem `substitui_id`) e, se corrigida, a vigente da cadeia. */
 export async function primeiraOrigemCliente(tx: DbExecutor, empresaId: string, clienteId: string) {
   return atribuicaoVigente(tx, empresaId, "CLIENTE", clienteId);
@@ -193,6 +250,7 @@ async function exigirCampanhaDaEmpresa(tx: DbExecutor, empresaId: string, campan
 
 export async function registrarOrigemManual(tx: DbExecutor, empresaId: string, usuarioId: string, input: OrigemManual) {
   await exigirAlvoDaEmpresa(tx, empresaId, input.alvoTipo, input.alvoId);
+  await exigirAlvoEditavel(tx, input.alvoTipo, input.alvoId);
   const corrigindo = Boolean(input.corrigeId);
   await exigirOrigemValida(tx, empresaId, input.origemCodigo, { permitirInativa: corrigindo });
   const campanhaId = await exigirCampanhaDaEmpresa(tx, empresaId, input.campanhaId);
