@@ -18,8 +18,8 @@ export function modoEnvio(env: Record<string, string | undefined> = process.env)
 }
 
 export type ResultadoEnvio =
-  | { ok: true; simulado: boolean; recebidos: number | null }
-  | { ok: false; erro: string; definitivo: boolean; payload?: boolean; limitado?: boolean };
+  | { ok: true; simulado: boolean }
+  | { ok: false; erro: string; credencial?: boolean };
 
 export type DependenciasGraph = {
   modo: ModoEnvio;
@@ -34,35 +34,24 @@ export function dependenciasGraph(env: Record<string, string | undefined> = proc
   return { modo: modoEnvio(env), fetch: globalThis.fetch, base: GRAPH_BASE_PADRAO, versao };
 }
 
-/** Códigos da Meta que não melhoram com nova tentativa (token inválido/expirado, permissão, parâmetro). */
-const DEFINITIVOS_META = new Set([100, 190, 200, 803]);
-/** Erros da credencial ou da permissão: valem para o lote inteiro, dividir não adianta. */
-const DA_CREDENCIAL = new Set([190, 200, 803]);
-const LIMITES_META = new Set([4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006]);
-const SUBCODIGOS_DE_LIMITE = new Set([...LIMITES_META, 2446079]);
+const DA_CREDENCIAL = new Set([10, 102, 190, 803]);
+const SUBCODIGOS_DE_LIMITE = new Set([4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 2446079]);
 
 function numeroDoCodigo(valor: unknown) {
   return typeof valor === 'number' || typeof valor === 'string' ? Number(valor) : NaN;
 }
 
-export function codigoDeErro(status: number, corpo: unknown): { erro: string; definitivo: boolean; payload: boolean; limitado?: boolean } {
+function codigoDeErro(status: number, corpo: unknown): ResultadoEnvio {
   const e = typeof corpo === 'object' && corpo !== null && 'error' in corpo
-    ? (corpo as { error?: { code?: unknown; error_subcode?: unknown; is_transient?: unknown } }).error
+    ? (corpo as { error?: { code?: unknown; error_subcode?: unknown } }).error
     : undefined;
   const codigo = numeroDoCodigo(e?.code);
   const meta = Number.isSafeInteger(codigo) && codigo > 0 && codigo < 1_000_000 ? codigo : null;
   const erro = meta === null ? `HTTP_${status}` : `HTTP_${status}:META_${meta}`;
-  if (status === 429 || LIMITES_META.has(codigo) || SUBCODIGOS_DE_LIMITE.has(numeroDoCodigo(e?.error_subcode))) {
-    return { erro, definitivo: false, payload: false, limitado: true };
-  }
-  // Falhas de serviço e de tempo têm precedência sobre uma rejeição definitiva do corpo.
-  if (status >= 500 || status === 408 || codigo === 1 || codigo === 2 || e?.is_transient === true) {
-    return { erro, definitivo: false, payload: false };
-  }
-  const definitivo = (meta !== null && DEFINITIVOS_META.has(meta)) || (status >= 400 && status < 500);
-  // Rejeição do conteúdo (400 que não é da credencial): um evento ruim pode estar derrubando o lote.
-  const payload = definitivo && status === 400 && !(meta !== null && DA_CREDENCIAL.has(meta));
-  return { erro, definitivo, payload };
+  const limitado = status === 429 || SUBCODIGOS_DE_LIMITE.has(numeroDoCodigo(e?.error_subcode));
+  const credencial = !limitado && (status === 401 || status === 403 || (status < 500 &&
+    (DA_CREDENCIAL.has(codigo) || (meta !== null && meta >= 200 && meta <= 299))));
+  return { ok: false, erro, ...(credencial && { credencial: true }) };
 }
 
 export async function enviarEventos(
@@ -71,8 +60,8 @@ export async function enviarEventos(
   token: string,
   corpo: { data: unknown[]; test_event_code?: string },
 ): Promise<ResultadoEnvio> {
-  if (!/^[0-9]{5,20}$/.test(pixelId)) return { ok: false, erro: 'PIXEL_INVALIDO', definitivo: true };
-  if (deps.modo === 'SIMULADO') return { ok: true, simulado: true, recebidos: corpo.data.length };
+  if (!/^[0-9]{5,20}$/.test(pixelId)) return { ok: false, erro: 'PIXEL_INVALIDO' };
+  if (deps.modo === 'SIMULADO') return { ok: true, simulado: true };
   const url = `${deps.base.replace(/\/+$/, '')}/${deps.versao}/${pixelId}/events`;
   const controle = new AbortController();
   const tempo = setTimeout(() => controle.abort(), deps.tempoLimiteMs ?? TEMPO_LIMITE_MS);
@@ -84,24 +73,25 @@ export async function enviarEventos(
       body: JSON.stringify(corpo),
       signal: controle.signal,
     });
-    let json: unknown = null;
+    let json: unknown;
     try {
       json = await resposta.json();
     } catch {
-      if (controle.signal.aborted && resposta.status !== 429) return { ok: false, erro: 'TEMPO', definitivo: false };
+      if (controle.signal.aborted && resposta.status !== 429) return { ok: false, erro: 'TEMPO' };
+      return resposta.ok ? { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA' } : codigoDeErro(resposta.status, null);
     }
     if (!resposta.ok || (typeof json === 'object' && json !== null && 'error' in json && json.error != null)) {
-      const c = codigoDeErro(resposta.status, json);
-      return { ok: false, erro: c.erro, definitivo: c.definitivo,
-        ...(c.payload && { payload: true }), ...(c.limitado && { limitado: true }) };
+      return codigoDeErro(resposta.status, json);
     }
     const recebidos = typeof json === 'object' && json !== null && 'events_received' in json
       ? (json as { events_received?: unknown }).events_received
       : null;
-    return { ok: true, simulado: false, recebidos: typeof recebidos === 'number' && Number.isSafeInteger(recebidos) && recebidos >= 0 ? recebidos : null };
+    return recebidos === corpo.data.length
+      ? { ok: true, simulado: false }
+      : { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA' };
   } catch (erro) {
-    const abortado = erro instanceof Error && erro.name === 'AbortError';
-    return { ok: false, erro: abortado ? 'TEMPO' : 'REDE', definitivo: false };
+    const abortado = controle.signal.aborted || (erro instanceof Error && erro.name === 'AbortError');
+    return { ok: false, erro: abortado ? 'TEMPO' : 'REDE' };
   } finally {
     clearTimeout(tempo);
   }

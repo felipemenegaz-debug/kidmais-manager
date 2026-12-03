@@ -1,6 +1,7 @@
 -- Antes da 147: tabelas e funções não podem existir; empresas, fechamentos, contratos e a 145 precisam existir.
 SELECT to_regclass('public.meta_capi_configuracoes') IS NULL AS sem_configuracoes,
        to_regclass('public.meta_capi_eventos') IS NULL AS sem_eventos,
+       to_regclass('public.meta_capi_cursores') IS NULL AS sem_cursores,
        to_regprocedure('public.kidmais147_alcance(uuid)') IS NULL AS sem_funcoes,
        to_regclass('public.kidmais147_fechamentos_empresa_id_uk') IS NULL AS sem_chave_147,
        to_regclass('public.empresas') IS NOT NULL AS com_empresas,

@@ -33,7 +33,9 @@ export type ConfiguracaoMeta = {
 
 export async function tabelasMetaInstaladas(tx: DbExecutor) {
   const { rows } = await tx.query<{ ok: boolean }>(
-    "SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AND to_regclass('public.meta_capi_eventos') IS NOT NULL AS ok");
+    `SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL
+        AND to_regclass('public.meta_capi_eventos') IS NOT NULL
+        AND to_regclass('public.meta_capi_cursores') IS NOT NULL AS ok`);
   return rows[0]?.ok === true;
 }
 
@@ -145,6 +147,8 @@ export async function gravarConfiguracao(tx: DbExecutor, g: Gravacao) {
       -- Religar marca um novo início: nada do período desligado é enviado depois.
       ligado_em = CASE WHEN NOT $10 THEN NULL WHEN ligado THEN ligado_em ELSE clock_timestamp() END,
       ativacao = CASE WHEN $10 AND NOT ligado THEN ativacao + 1 ELSE ativacao END,
+      varrido_em = CASE WHEN $10 AND NOT ligado THEN '-infinity'::timestamptz ELSE varrido_em END,
+      erro_credencial = CASE WHEN $10 AND ligado THEN erro_credencial END,
       atualizado_por = $11, atualizado_em = clock_timestamp(), versao = versao + 1
      WHERE empresa_id = $1 AND versao = $2
     RETURNING versao`,

@@ -142,6 +142,7 @@ export function MetaConfiguracao() {
 
       {painel && <section className={styles.card} aria-labelledby="meta-status" data-meta-painel>
         <h2 id="meta-status">Status dos envios</h2>
+        {painel.erroCredencial && <p role="alert">A Meta recusou a credencial ou a permissão da integração. Código {painel.erroCredencial}.</p>}
         <p>{painel.ultimoEnviado
           ? <>Último evento: <strong>{NOMES[painel.ultimoEnviado.evento] ?? painel.ultimoEnviado.evento}</strong> em {quando(painel.ultimoEnviado.enviadoEm)}{painel.ultimoEnviado.simulado ? ' (modo de teste)' : ''}.</>
           : 'Nenhum evento enviado ainda.'}</p>

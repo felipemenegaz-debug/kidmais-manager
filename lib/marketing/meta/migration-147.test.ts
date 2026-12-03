@@ -25,15 +25,16 @@ test('a 147 cria índices na ordem das consultas limitadas e verifica e desfaz o
   const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
   const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
   for (const [nome, tabela, colunas, filtro] of [
-    ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'confirmado_em, end_to_end_id, empresa_id', 'garantia_ate IS NOT NULL'],
+    ['kidmais147_sinais_varredura', 'pre_reserva_recebimentos', 'empresa_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
     ['kidmais147_sinais_anteriores', 'pre_reserva_recebimentos', 'empresa_id, fechamento_id, confirmado_em, end_to_end_id', 'garantia_ate IS NOT NULL'],
     ['kidmais147_contratos_varredura', 'contratos', 'assinado_em, id', "status = 'ASSINADO'"],
     ['kidmais147_versoes_assinadas', 'contrato_versoes', 'contrato_id, numero_versao', "status = 'ASSINADA'"],
     ['kidmais147_eventos_fila', 'meta_capi_eventos', 'empresa_id, proxima_tentativa_em, id', "estado = 'PENDENTE'"],
+    ['kidmais147_configuracoes_varredura', 'meta_capi_configuracoes', 'varrido_em, empresa_id', 'ligado'],
   ]) {
     assert.ok(sql.replace(/\s+/g, ' ').includes(`CREATE INDEX ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
     assert.ok(postcheck.includes(`to_regclass('public.${nome}')`), nome);
-    if (tabela !== 'meta_capi_eventos') assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
+    if (!tabela.startsWith('meta_capi_')) assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
   }
 });
 
@@ -75,4 +76,21 @@ test('a 147 guarda hashes somente para Lead e a fila fica fora da exportação',
   const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');
   assert.doesNotMatch(exportacao, /tabela:\s*'meta_capi_eventos'/);
   assert.match(exportacao, /FORA_DO_ESCOPO[\s\S]*meta_capi_eventos:/);
+});
+
+test('cursores têm chave por empresa e evento, RLS, checks, rollback e registro no inventário de exportação', () => {
+  const sql = readFileSync(migration, 'utf8');
+  assert.match(sql, /CREATE TABLE meta_capi_cursores \([\s\S]*?PRIMARY KEY \(empresa_id, evento\)/);
+  assert.match(sql, /ALTER TABLE meta_capi_cursores ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /ALTER TABLE meta_capi_cursores FORCE ROW LEVEL SECURITY/);
+  assert.match(sql, /CREATE POLICY kidmais147_cursores_empresa ON meta_capi_cursores\s+USING \(kidmais147_alcance\(empresa_id\)\) WITH CHECK \(kidmais147_alcance\(empresa_id\)\)/);
+  const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
+  assert.match(postcheck, /to_regclass\('public.meta_capi_cursores'\) IS NOT NULL/);
+  assert.match(postcheck, /'kidmais147_cursores_empresa'/);
+  assert.match(postcheck, /'kidmais147_erro_credencial'/);
+  const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
+  assert.match(rollback, /DROP TABLE IF EXISTS meta_capi_cursores;\s*DROP TABLE IF EXISTS meta_capi_configuracoes;/);
+  const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');
+  assert.doesNotMatch(exportacao, /tabela:\s*'meta_capi_cursores'/);
+  assert.match(exportacao, /FORA_DO_ESCOPO[\s\S]*meta_capi_cursores:/);
 });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { decifrarTokenMeta, CredencialMetaError } from './credencial.ts';
 import { escopoDaEmpresaMeta, escopoGlobalMeta } from './escopo.ts';
-import { enviarEventos, type DependenciasGraph, type ResultadoEnvio } from './graph.ts';
+import { enviarEventos, type DependenciasGraph } from './graph.ts';
 import { eventIdDe } from './normalizacao.ts';
 import { eventoTemIdentificador, hashesDoContato, montarCorpo, montarEvento, type EventoCapi, type HashesContato } from './payload.ts';
 
@@ -24,12 +24,12 @@ import { eventoTemIdentificador, hashesDoContato, montarCorpo, montarEvento, typ
 
 export const MAX_TENTATIVAS = 8;
 export const POSSE_MINUTOS = 5;
-export const LOTE = 50;
+export const LOTE = 20;
 export const EMPRESAS_POR_CICLO = 20;
 export const EVENTOS_POR_VARREDURA = 50;
+export const EVENTOS_POR_RECONCILIACAO = 50;
 /** Chave da versão do token ausente no ambiente: problema de configuração; o evento espera sem gastar tentativa. */
 export const ESPERA_CONFIGURACAO_MINUTOS = 30;
-export const ESPERA_LIMITE_GRAPH_MINUTOS = 30;
 
 /** Espera antes da tentativa n (1, 2, 4, 8… minutos, até 6 h). */
 export function esperaMinutos(tentativas: number) {
@@ -67,69 +67,126 @@ export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, f
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Varredura do sinal e do contrato (todas as empresas ligadas)
-
-export const SQL_VARRER_SINAL = `
-  WITH candidatos AS MATERIALIZED (
-    SELECT r.empresa_id, r.fechamento_id,
-           r.valor_centavos, r.confirmado_em, r.end_to_end_id, c.ativacao, c.ligado_em
-      FROM pre_reserva_recebimentos r
-      JOIN meta_capi_configuracoes c ON c.empresa_id = r.empresa_id AND c.ligado
-     WHERE r.garantia_ate IS NOT NULL AND r.confirmado_em >= c.ligado_em
-       AND r.confirmado_em >= (SELECT min(ligado_em) FROM meta_capi_configuracoes WHERE ligado)
-       AND NOT EXISTS (
-         SELECT 1 FROM meta_capi_eventos e
-          WHERE e.empresa_id = r.empresa_id AND e.event_id = 'sinal-' || r.fechamento_id::text
-       )
-     ORDER BY r.confirmado_em, r.end_to_end_id, r.empresa_id
-     LIMIT $1
+// Varredura do sinal e do contrato. Os cursores ficam no SQL para preservar a precisão do timestamptz.
+// Cada faixa lê uma página da origem antes de testar deduplicação, importação ou valor.
+function sqlVarredura(
+  evento: 'SinalConfirmado' | 'Purchase', data: string, id: string, idMinimo: string, tipoId: string,
+  origem: string, insercao: string,
+) {
+  const chave = `(${data}, ${id})`;
+  return `
+  WITH progresso AS MATERIALIZED (
+    SELECT c.empresa_id, c.ativacao, c.ligado_em, p.ultima_data, p.ultimo_id, p.revisao_data, p.revisao_id
+      FROM meta_capi_configuracoes c
+      LEFT JOIN meta_capi_cursores p ON p.empresa_id = c.empresa_id AND p.evento = '${evento}' AND p.ativacao = c.ativacao
+     WHERE c.empresa_id = $1 AND c.ligado
+  ), faixas AS (
+    SELECT false AS revisao, coalesce(ultima_data, ligado_em) AS inicio,
+           coalesce(ultimo_id, '${idMinimo}') AS inicio_id, ultimo_id IS NOT NULL AS exclusivo,
+           'infinity'::timestamptz AS fim, '${idMinimo}' AS fim_id, $2::int AS limite
+      FROM progresso
+    UNION ALL
+    SELECT true, greatest(revisao_data, janela.inicio),
+           CASE WHEN revisao_data >= janela.inicio THEN revisao_id ELSE '${idMinimo}' END,
+           revisao_data IS NOT NULL AND revisao_data >= janela.inicio, ultima_data, ultimo_id, $3::int
+      FROM progresso
+      CROSS JOIN LATERAL (
+        SELECT greatest(ligado_em, ultima_data - interval '24 hours') AS inicio
+      ) janela
+     WHERE ultima_data IS NOT NULL
+  ), candidatos AS MATERIALIZED (
+    SELECT faixa.revisao, origem.*
+      FROM faixas faixa
+      CROSS JOIN LATERAL (
+        SELECT ${data} AS data, ${id} AS chave, ${origem}
+           AND ${chave} >= (faixa.inicio, faixa.inicio_id${tipoId})
+           AND ${chave} <= (faixa.fim, faixa.fim_id${tipoId})
+           AND (NOT faixa.exclusivo OR ${chave} <> (faixa.inicio, faixa.inicio_id${tipoId}))
+         ORDER BY ${data}, ${id}
+         LIMIT faixa.limite
+      ) origem
+  ), gravar_cursor AS (
+    INSERT INTO meta_capi_cursores (empresa_id, evento, ativacao, ultima_data, ultimo_id, revisao_data, revisao_id)
+    SELECT p.empresa_id, '${evento}', p.ativacao, coalesce(nova.data, p.ultima_data),
+           coalesce(nova.chave::text, p.ultimo_id), revisao.data, revisao.chave::text
+      FROM progresso p
+      LEFT JOIN LATERAL (
+        SELECT data, chave FROM candidatos WHERE NOT revisao ORDER BY data DESC, chave DESC LIMIT 1
+      ) nova ON true
+      LEFT JOIN LATERAL (
+        SELECT data, chave FROM candidatos WHERE revisao ORDER BY data DESC, chave DESC LIMIT 1
+      ) revisao ON true
+    ON CONFLICT (empresa_id, evento) DO UPDATE SET ativacao = EXCLUDED.ativacao,
+      ultima_data = EXCLUDED.ultima_data, ultimo_id = EXCLUDED.ultimo_id,
+      revisao_data = EXCLUDED.revisao_data, revisao_id = EXCLUDED.revisao_id
   )
-  INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, valor_centavos, ocorrido_em, ativacao)
-  SELECT c.empresa_id, 'sinal-' || c.fechamento_id::text, 'SinalConfirmado',
-         c.fechamento_id, c.valor_centavos, c.confirmado_em, c.ativacao
-    FROM candidatos c
-   WHERE NOT EXISTS (
-     SELECT 1 FROM pre_reserva_recebimentos anterior
-      WHERE anterior.empresa_id = c.empresa_id AND anterior.fechamento_id = c.fechamento_id
-        AND anterior.garantia_ate IS NOT NULL AND anterior.confirmado_em >= c.ligado_em
-        AND (anterior.confirmado_em, anterior.end_to_end_id) < (c.confirmado_em, c.end_to_end_id)
-   )
+  ${insercao}
   ON CONFLICT (empresa_id, event_id) DO NOTHING`;
+}
+
+export const SQL_VARRER_SINAL = sqlVarredura(
+  'SinalConfirmado', 'r.confirmado_em', 'r.end_to_end_id', '', ' COLLATE "C"', `
+    r.fechamento_id, r.valor_centavos
+      FROM pre_reserva_recebimentos r
+     WHERE r.empresa_id = $1 AND r.garantia_ate IS NOT NULL`, `
+  INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, valor_centavos, ocorrido_em, ativacao)
+  SELECT p.empresa_id, 'sinal-' || c.fechamento_id::text, 'SinalConfirmado',
+         c.fechamento_id, c.valor_centavos, c.data, p.ativacao
+    FROM candidatos c CROSS JOIN progresso p
+   WHERE NOT EXISTS (
+     SELECT 1 FROM meta_capi_eventos e
+      WHERE e.empresa_id = p.empresa_id AND e.event_id = 'sinal-' || c.fechamento_id::text
+     OFFSET 0
+   ) AND NOT EXISTS (
+     SELECT 1 FROM pre_reserva_recebimentos anterior
+      WHERE anterior.empresa_id = p.empresa_id AND anterior.fechamento_id = c.fechamento_id
+        AND anterior.garantia_ate IS NOT NULL AND anterior.confirmado_em >= p.ligado_em
+        AND (anterior.confirmado_em, anterior.end_to_end_id) < (c.data, c.chave)
+      OFFSET 0
+   )`);
 
 // Valor: comercial.valorFinalContrato da primeira versão assinada; reserva no valor aprovado/negociado do pedido.
-export const SQL_VARRER_CONTRATO = `
-  WITH candidatos AS MATERIALIZED (
-    SELECT f.empresa_id, f.id AS fechamento_id, ct.id AS contrato_id, 'purchase-' || ct.id::text AS event_id,
-           ct.assinado_em, c.ativacao, f.valor_aprovado, f.valor_negociado
+// Contratos não têm empresa_id. A página do índice de assinaturas é global, com cursor por empresa;
+// a titularidade é comprovada pelo fechamento só depois do LIMIT, sem percorrer contratos de terceiros à procura de 50 próprios.
+export const SQL_VARRER_CONTRATO = sqlVarredura(
+  'Purchase', 'ct.assinado_em', 'ct.id', '00000000-0000-0000-0000-000000000000', '::uuid', `
+    ct.fechamento_id
       FROM contratos ct
-      JOIN fechamentos f ON f.id = ct.fechamento_id
-      JOIN meta_capi_configuracoes c ON c.empresa_id = f.empresa_id AND c.ligado
-     WHERE ct.status = 'ASSINADO' AND ct.assinado_em >= c.ligado_em
-       AND ct.assinado_em >= (SELECT min(ligado_em) FROM meta_capi_configuracoes WHERE ligado)
-       AND NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = f.id)
-       AND NOT EXISTS (
-         SELECT 1 FROM meta_capi_eventos e
-          WHERE e.empresa_id = f.empresa_id AND e.event_id = 'purchase-' || ct.id::text
-       )
-     ORDER BY ct.assinado_em, ct.id
-     LIMIT $1
-  )
+     WHERE ct.status = 'ASSINADO'`, `
   INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, contrato_id, valor_centavos, ocorrido_em, ativacao)
-  SELECT c.empresa_id, c.event_id, 'Purchase', c.fechamento_id, c.contrato_id,
+  SELECT p.empresa_id, 'purchase-' || c.chave::text, 'Purchase', c.fechamento_id, c.chave,
          NULLIF(round(coalesce(
            (SELECT CASE WHEN (v.snapshot->'comercial'->>'valorFinalContrato') ~ '^[0-9]+(\\.[0-9]+)?$'
                         THEN (v.snapshot->'comercial'->>'valorFinalContrato')::numeric END
-              FROM contrato_versoes v WHERE v.contrato_id = c.contrato_id AND v.status = 'ASSINADA' ORDER BY v.numero_versao LIMIT 1),
-           c.valor_aprovado, c.valor_negociado, 0) * 100)::bigint, 0),
-         c.assinado_em, c.ativacao
-    FROM candidatos c
-  ON CONFLICT (empresa_id, event_id) DO NOTHING`;
+              FROM contrato_versoes v WHERE v.contrato_id = c.chave AND v.status = 'ASSINADA' ORDER BY v.numero_versao LIMIT 1),
+           f.valor_aprovado, f.valor_negociado, 0) * 100)::bigint, 0),
+         c.data, p.ativacao
+    FROM candidatos c CROSS JOIN progresso p
+    CROSS JOIN LATERAL (
+      SELECT valor_aprovado, valor_negociado FROM fechamentos
+       WHERE empresa_id = p.empresa_id AND id = c.fechamento_id LIMIT 1
+    ) f
+   WHERE NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = c.fechamento_id OFFSET 0)
+     AND NOT EXISTS (
+       SELECT 1 FROM meta_capi_eventos e
+        WHERE e.empresa_id = p.empresa_id AND e.event_id = 'purchase-' || c.chave::text
+       OFFSET 0
+     )`);
 
 export async function varrer(tx: DbExecutor) {
   await escopoGlobalMeta(tx);
-  const sinal = await tx.query(SQL_VARRER_SINAL, [EVENTOS_POR_VARREDURA]);
-  const contrato = await tx.query(SQL_VARRER_CONTRATO, [EVENTOS_POR_VARREDURA]);
-  return { sinais: sinal.rowCount ?? 0, contratos: contrato.rowCount ?? 0 };
+  const { rows: empresas } = await tx.query<{ empresa_id: string }>(`
+    SELECT empresa_id FROM meta_capi_configuracoes WHERE ligado
+     ORDER BY varrido_em, empresa_id LIMIT $1 FOR NO KEY UPDATE SKIP LOCKED`, [EMPRESAS_POR_CICLO]);
+  let sinais = 0;
+  let contratos = 0;
+  for (const { empresa_id } of empresas) {
+    const limites = [empresa_id, EVENTOS_POR_VARREDURA, EVENTOS_POR_RECONCILIACAO];
+    sinais += (await tx.query(SQL_VARRER_SINAL, limites)).rowCount ?? 0;
+    contratos += (await tx.query(SQL_VARRER_CONTRATO, limites)).rowCount ?? 0;
+    await tx.query('UPDATE meta_capi_configuracoes SET varrido_em = statement_timestamp() WHERE empresa_id = $1', [empresa_id]);
+  }
+  return { sinais, contratos };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -175,8 +232,8 @@ export type DependenciasFila = { transacao: Transacao; graph: DependenciasGraph;
 
 type Conclusao =
   | { ok: true; simulado: boolean }
-  | { ok: false; erro: string; definitivo: boolean; tentativas: number }
-  | { adiar: string; esperaMinutos?: number }
+  | { ok: false; erro: string; tentativas: number }
+  | { adiar: string }
   | { descartar: string };
 
 /** Só altera a linha se a posse ainda for desta reserva. Devolve se alterou. */
@@ -189,7 +246,7 @@ export async function concluir(tx: DbExecutor, id: string, posseId: string, r: C
   if ('adiar' in r) {
     const u = await tx.query(`UPDATE meta_capi_eventos SET posse_ate=NULL, posse_id=NULL, ultimo_erro=$3, ultimo_erro_em=clock_timestamp(),
       proxima_tentativa_em=clock_timestamp() + make_interval(mins => $4) WHERE id=$1 AND posse_id=$2`,
-    [id, posseId, r.adiar, r.esperaMinutos ?? ESPERA_CONFIGURACAO_MINUTOS]);
+    [id, posseId, r.adiar, ESPERA_CONFIGURACAO_MINUTOS]);
     return (u.rowCount ?? 0) > 0;
   }
   if (r.ok) {
@@ -197,7 +254,7 @@ export async function concluir(tx: DbExecutor, id: string, posseId: string, r: C
       posse_id=NULL, tentativas=tentativas+1, ultimo_erro=NULL WHERE id=$1 AND posse_id=$2`, [id, posseId, r.simulado]);
     return (u.rowCount ?? 0) > 0;
   }
-  const esgotou = r.definitivo || r.tentativas + 1 >= MAX_TENTATIVAS;
+  const esgotou = r.tentativas + 1 >= MAX_TENTATIVAS;
   const u = await tx.query(`UPDATE meta_capi_eventos SET estado=$3, tentativas=tentativas+1, posse_ate=NULL, posse_id=NULL, ultimo_erro=$4,
       ultimo_erro_em=clock_timestamp(), proxima_tentativa_em=clock_timestamp() + make_interval(mins => $5) WHERE id=$1 AND posse_id=$2`,
   [id, posseId, esgotou ? 'ERRO' : 'PENDENTE', r.erro.slice(0, 64), esperaMinutos(r.tentativas + 1)]);
@@ -255,7 +312,7 @@ export async function processarCiclo(deps: DependenciasFila) {
         for (const r of vigentes) {
           await concluir(tx, r.id, posseId, codigo === 'CHAVE_INDISPONIVEL'
             ? { adiar: codigo }
-            : { ok: false, erro: codigo, definitivo: false, tentativas: r.tentativas });
+            : { ok: false, erro: codigo, tentativas: r.tentativas });
         }
         return { tipo: 'falhar', n: vigentes.length, descartados } as const;
       }
@@ -288,61 +345,51 @@ export async function processarCiclo(deps: DependenciasFila) {
     if (preparo.tipo === 'falhar') { resumo.falhas += preparo.n; continue; }
     if (!preparo.eventos.length) continue;
 
-    const sublotes = [preparo.eventos];
-    while (sublotes.length) {
-      const ids = sublotes.flatMap((lote) => lote.map((e) => e.id));
-      const renovacao = await deps.transacao(async (tx) => {
-        await escopoGlobalMeta(tx);
-        if (!(await renovarPosse(tx, empresaId, posseId, ids))) return { permiteEnvio: false, descartados: 0 } as const;
-        const atual = (await tx.query<Pick<Config, 'ligado' | 'ativacao' | 'codigo_teste'>>(
-          `SELECT ligado, ativacao, codigo_teste FROM meta_capi_configuracoes WHERE empresa_id=$1 FOR SHARE`, [empresaId])).rows[0];
-        if (atual?.ligado && atual.ativacao === preparo.ativacao) {
-          return { permiteEnvio: true, codigoTeste: atual.codigo_teste, descartados: 0 } as const;
-        }
-
-        const { rowCount } = await tx.query(`
-          UPDATE meta_capi_eventos SET estado='DESCARTADO', posse_ate=NULL, posse_id=NULL, ultimo_erro=$4,
-            ultimo_erro_em=clock_timestamp()
-           WHERE empresa_id=$1 AND posse_id=$2 AND id=ANY($3::uuid[])
-             AND estado='PENDENTE' AND posse_ate > clock_timestamp()`,
-        [empresaId, posseId, ids, atual?.ligado ? 'CONFIGURACAO_ALTERADA' : 'DESLIGADO']);
-        return { permiteEnvio: false, descartados: rowCount ?? 0 } as const;
-      });
-      resumo.descartados += renovacao.descartados;
-      if (!renovacao.permiteEnvio) break;
-
-      // Cada requisição fica fora da transação e começa com a posse renovada.
-      const lote = sublotes.pop()!;
-      let r: ResultadoEnvio = await enviarEventos(deps.graph, preparo.pixelId, preparo.token,
-        montarCorpo(lote.map((e) => e.evento), renovacao.codigoTeste));
-      if (!r.ok && r.payload && lote.length > 1) {
-        const meio = Math.ceil(lote.length / 2);
-        sublotes.push(lote.slice(meio), lote.slice(0, meio));
-        continue;
+    const lote = preparo.eventos;
+    const ids = lote.map((e) => e.id);
+    const renovacao = await deps.transacao(async (tx) => {
+      await escopoGlobalMeta(tx);
+      if (!(await renovarPosse(tx, empresaId, posseId, ids))) return { permiteEnvio: false, descartados: 0 } as const;
+      const atual = (await tx.query<Pick<Config, 'ligado' | 'ativacao' | 'codigo_teste'>>(
+        `SELECT ligado, ativacao, codigo_teste FROM meta_capi_configuracoes WHERE empresa_id=$1 FOR SHARE`, [empresaId])).rows[0];
+      if (atual?.ligado && atual.ativacao === preparo.ativacao) {
+        return { permiteEnvio: true, codigoTeste: atual.codigo_teste, descartados: 0 } as const;
       }
-      if (r.ok && r.recebidos !== lote.length) r = { ok: false, erro: 'CONFIRMACAO_INCONCLUSIVA', definitivo: false };
-      const resultado = r;
-      const limitado = !resultado.ok && resultado.limitado;
-      // Se a limitação chegou durante a divisão, também adia os sublotes ainda não tentados.
-      const aConcluir = limitado ? lote.concat(sublotes.flat()) : lote;
-      const concluidos = await deps.transacao(async (tx) => {
-        await escopoGlobalMeta(tx);
-        let total = 0;
-        for (const e of aConcluir) {
-          const conclusao: Conclusao = resultado.ok
-            ? { ok: true, simulado: resultado.simulado }
-            : resultado.limitado
-              ? { adiar: resultado.erro, esperaMinutos: ESPERA_LIMITE_GRAPH_MINUTOS }
-              : { ok: false, erro: resultado.erro, definitivo: resultado.definitivo, tentativas: e.tentativas };
-          if (await concluir(tx, e.id, posseId, conclusao)) total++;
-        }
-        return total;
-      });
-      if (!resultado.ok) resumo.falhas += concluidos;
-      else if (resultado.simulado) resumo.simulados += concluidos;
-      else resumo.enviados += concluidos;
-      if (limitado || concluidos !== lote.length) break;
-    }
+
+      const { rowCount } = await tx.query(`
+        UPDATE meta_capi_eventos SET estado='DESCARTADO', posse_ate=NULL, posse_id=NULL, ultimo_erro=$4,
+          ultimo_erro_em=clock_timestamp()
+         WHERE empresa_id=$1 AND posse_id=$2 AND id=ANY($3::uuid[])
+           AND estado='PENDENTE' AND posse_ate > clock_timestamp()`,
+      [empresaId, posseId, ids, atual?.ligado ? 'CONFIGURACAO_ALTERADA' : 'DESLIGADO']);
+      return { permiteEnvio: false, descartados: rowCount ?? 0 } as const;
+    });
+    resumo.descartados += renovacao.descartados;
+    if (!renovacao.permiteEnvio) continue;
+
+    // Uma requisição por empresa, fora da transação. O mesmo resultado vale para todo o lote.
+    const resultado = await enviarEventos(deps.graph, preparo.pixelId, preparo.token,
+      montarCorpo(lote.map((e) => e.evento), renovacao.codigoTeste));
+    const concluidos = await deps.transacao(async (tx) => {
+      await escopoGlobalMeta(tx);
+      let total = 0;
+      for (const e of lote) {
+        const conclusao: Conclusao = resultado.ok
+          ? { ok: true, simulado: resultado.simulado }
+          : { ok: false, erro: resultado.erro, tentativas: e.tentativas };
+        if (await concluir(tx, e.id, posseId, conclusao)) total++;
+      }
+      if (total && (resultado.ok ? !resultado.simulado : resultado.credencial)) {
+        await tx.query(`
+          UPDATE meta_capi_configuracoes SET erro_credencial = $3
+           WHERE empresa_id = $1 AND ativacao = $2 AND ligado AND erro_credencial IS DISTINCT FROM $3`,
+        [empresaId, preparo.ativacao, resultado.ok ? null : resultado.erro]);
+      }
+      return total;
+    });
+    if (!resultado.ok) resumo.falhas += concluidos;
+    else if (resultado.simulado) resumo.simulados += concluidos;
+    else resumo.enviados += concluidos;
   }
   return resumo;
 }
@@ -351,6 +398,7 @@ export async function processarCiclo(deps: DependenciasFila) {
 // Painel de status (por empresa)
 
 export type PainelMeta = {
+  erroCredencial: string | null;
   ultimoEnviado: { evento: string; enviadoEm: string; simulado: boolean } | null;
   pendentes: number;
   comErro: Array<{ evento: string; erro: string; tentativas: number; quando: string }>;
@@ -359,6 +407,8 @@ export type PainelMeta = {
 
 export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<PainelMeta> {
   await escopoDaEmpresaMeta(tx, empresaId);
+  const config = (await tx.query<{ erro_credencial: string | null }>(
+    'SELECT erro_credencial FROM meta_capi_configuracoes WHERE empresa_id=$1', [empresaId])).rows[0];
   const ultimo = (await tx.query<{ evento: string; enviado_em: Date; simulado: boolean }>(
     `SELECT evento, enviado_em, simulado FROM meta_capi_eventos WHERE empresa_id=$1 AND estado='ENVIADO'
       ORDER BY enviado_em DESC LIMIT 1`, [empresaId])).rows[0];
@@ -373,6 +423,7 @@ export async function painelMeta(tx: DbExecutor, empresaId: string): Promise<Pai
   const pendentes = (await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM meta_capi_eventos WHERE empresa_id=$1 AND estado='PENDENTE'`, [empresaId])).rows[0];
   return {
+    erroCredencial: config?.erro_credencial ?? null,
     ultimoEnviado: ultimo ? { evento: ultimo.evento, enviadoEm: ultimo.enviado_em.toISOString(), simulado: ultimo.simulado } : null,
     pendentes: Number(pendentes?.n ?? 0),
     comErro: erros.map((e) => ({ evento: e.evento, erro: e.ultimo_erro, tentativas: e.tentativas, quando: e.quando.toISOString() })),

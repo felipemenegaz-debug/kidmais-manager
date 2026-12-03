@@ -6,10 +6,11 @@
 -- do Astra e o sim de Felipe antes de qualquer ambiente. Número 147: a 146 está reservada no plano do fluxo de contratos
 -- (Fila única); repetir a busca de colisão em todos os clones antes de congelar.
 --
--- O que muda: duas tabelas novas e uma chave única em fechamentos para as FKs compostas.
+-- O que muda: três tabelas novas e uma chave única em fechamentos para as FKs compostas.
 --   meta_capi_configuracoes — uma linha por empresa: ID do conjunto de dados (pixel), token cifrado (AES-256-GCM no
 --                             servidor; o banco só vê bytes), código de teste e chave liga/desliga (desligada por padrão).
 --   meta_capi_eventos       — fila de envio à Meta. O Lead guarda os hashes do pedido aceito. Erro só como código.
+--   meta_capi_cursores      — posição da varredura e da reconciliação por empresa e tipo de evento.
 --
 -- Trava: ADD UNIQUE pega ACCESS EXCLUSIVE em fechamentos e constrói o índice até o COMMIT.
 -- As FKs também travam empresas e contratos até o COMMIT. Os índices da varredura bloqueiam escritas nas tabelas indexadas.
@@ -37,7 +38,8 @@ BEGIN
     RAISE EXCEPTION '147: função kidmais147_* já existe';
   END IF;
   IF to_regclass('public.meta_capi_configuracoes') IS NOT NULL
-     OR to_regclass('public.meta_capi_eventos') IS NOT NULL THEN
+     OR to_regclass('public.meta_capi_eventos') IS NOT NULL
+     OR to_regclass('public.meta_capi_cursores') IS NOT NULL THEN
     RAISE EXCEPTION '147: tabela meta_capi_* já existe';
   END IF;
 END $$;
@@ -56,6 +58,9 @@ CREATE TABLE meta_capi_configuracoes (
   ligado boolean NOT NULL DEFAULT false,
   ligado_em timestamptz,
   ativacao integer NOT NULL DEFAULT 0 CHECK (ativacao >= 0),
+  varrido_em timestamptz NOT NULL DEFAULT '-infinity',
+  erro_credencial text CONSTRAINT kidmais147_erro_credencial CHECK (
+    erro_credencial IS NULL OR erro_credencial ~ '^HTTP_[0-9]{3}(:META_[0-9]{1,6})?$'),
   versao integer NOT NULL DEFAULT 1 CHECK (versao > 0),
   atualizado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   atualizado_por uuid,
@@ -67,7 +72,24 @@ CREATE TABLE meta_capi_configuracoes (
   -- Ligar exige pixel e token, e marca desde quando a varredura vale (nada anterior é enviado).
   CONSTRAINT kidmais147_ligado_exige CHECK (NOT ligado OR (pixel_id IS NOT NULL AND token_cifrado IS NOT NULL AND ligado_em IS NOT NULL AND ativacao > 0))
 );
+CREATE INDEX kidmais147_configuracoes_varredura ON meta_capi_configuracoes (varrido_em, empresa_id) WHERE ligado;
 COMMENT ON TABLE meta_capi_configuracoes IS '147: Conversions API da Meta por empresa. Token só cifrado; nunca devolvido pela API.';
+
+CREATE TABLE meta_capi_cursores (
+  empresa_id uuid NOT NULL REFERENCES meta_capi_configuracoes(empresa_id) ON DELETE RESTRICT,
+  evento text NOT NULL CHECK (evento IN ('SinalConfirmado', 'Purchase')),
+  ativacao integer NOT NULL CHECK (ativacao > 0),
+  ultima_data timestamptz,
+  ultimo_id text,
+  revisao_data timestamptz,
+  revisao_id text,
+  PRIMARY KEY (empresa_id, evento),
+  CONSTRAINT kidmais147_cursores_chaves CHECK (
+    (ultima_data IS NULL) = (ultimo_id IS NULL)
+    AND (revisao_data IS NULL) = (revisao_id IS NULL)
+    AND (revisao_data IS NULL OR (ultima_data IS NOT NULL AND revisao_data <= ultima_data))
+  )
+);
 
 CREATE TABLE meta_capi_eventos (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -120,7 +142,7 @@ CREATE INDEX kidmais147_eventos_fechamento ON meta_capi_eventos (empresa_id, fec
 CREATE INDEX kidmais147_eventos_contrato ON meta_capi_eventos (fechamento_id, contrato_id) WHERE contrato_id IS NOT NULL;
 COMMENT ON TABLE meta_capi_eventos IS '147: fila da CAPI com hashes de contato do Lead. Deduplicação por (empresa_id, event_id). Erro só como código.';
 
-CREATE INDEX kidmais147_sinais_varredura ON pre_reserva_recebimentos (confirmado_em, end_to_end_id, empresa_id)
+CREATE INDEX kidmais147_sinais_varredura ON pre_reserva_recebimentos (empresa_id, confirmado_em, end_to_end_id)
   WHERE garantia_ate IS NOT NULL;
 CREATE INDEX kidmais147_sinais_anteriores ON pre_reserva_recebimentos (empresa_id, fechamento_id, confirmado_em, end_to_end_id)
   WHERE garantia_ate IS NOT NULL;
@@ -138,9 +160,13 @@ ALTER TABLE meta_capi_configuracoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_configuracoes FORCE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_eventos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE meta_capi_eventos FORCE ROW LEVEL SECURITY;
+ALTER TABLE meta_capi_cursores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE meta_capi_cursores FORCE ROW LEVEL SECURITY;
 CREATE POLICY kidmais147_configuracoes_empresa ON meta_capi_configuracoes
   USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));
 CREATE POLICY kidmais147_eventos_empresa ON meta_capi_eventos
+  USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));
+CREATE POLICY kidmais147_cursores_empresa ON meta_capi_cursores
   USING (kidmais147_alcance(empresa_id)) WITH CHECK (kidmais147_alcance(empresa_id));
 
 COMMIT;

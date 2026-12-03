@@ -1,5 +1,5 @@
 // Meta CAPI (147): fila — Lead só com consentimento, deduplicação, varredura, posse da reserva, envio, confirmação pela
-// contagem, divisão do lote, nova tentativa, rotação da chave e erro só em código.
+// contagem, nova tentativa do lote, rotação da chave e erro só em código.
 // Banco FALSO (DbExecutor em memória por padrão de SQL); a Graph API é um fetch injetado. Nada toca Postgres nem a Meta.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -9,7 +9,7 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { cifrarTokenMeta } from './credencial.ts';
 import { registrarLeadPublico } from './lead-publico.ts';
 import {
-  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, ESPERA_LIMITE_GRAPH_MINUTOS, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
+  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, EVENTOS_POR_RECONCILIACAO, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
   SQL_VARRER_SINAL, concluir, empresasComFila, esperaMinutos, painelMeta, processarCiclo,
   registrarLeadDoPedido, urlOrigemCanonica, varrer,
 } from './fila.ts';
@@ -66,62 +66,77 @@ test('Lead: a inserção exige pedido e aceite da ativação vigente da empresa'
   assert.ok(ehEscopo(b.chamadas[0]) && b.chamadas[0].valores[0] === EMP);
 });
 
-test('varredura: sinal com garantia e contrato assinado depois de ligar; importado fora; dedup por event_id', () => {
-  assert.match(SQL_VARRER_SINAL, /ocorrido_em, ativacao\)[\s\S]*c\.confirmado_em, c\.ativacao/);
-  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, ativacao\)[\s\S]*c\.assinado_em, c\.ativacao/);
-  assert.match(SQL_VARRER_SINAL, /garantia_ate IS NOT NULL AND r\.confirmado_em >= c\.ligado_em/);
-  assert.match(SQL_VARRER_SINAL, /'sinal-' \|\| r\.fechamento_id::text/);
-  assert.match(SQL_VARRER_SINAL, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
-  assert.match(SQL_VARRER_CONTRATO, /ct\.status = 'ASSINADO' AND ct\.assinado_em >= c\.ligado_em/);
+test('varredura lê páginas por chave antes da deduplicação e salva o último registro lido', () => {
+  for (const [sql, select, ordenacao] of [
+    [SQL_VARRER_SINAL, /FROM pre_reserva_recebimentos r\s+WHERE r\.empresa_id = \$1 AND r\.garantia_ate IS NOT NULL/,
+      /ORDER BY r\.confirmado_em, r\.end_to_end_id/],
+    [SQL_VARRER_CONTRATO, /FROM contratos ct\s+WHERE ct\.status = 'ASSINADO'/, /ORDER BY ct\.assinado_em, ct\.id/],
+  ] as const) {
+    const [leitura, restante] = sql.split('LIMIT faixa.limite');
+    assert.match(leitura, /(?:r\.confirmado_em, r\.end_to_end_id|ct\.assinado_em, ct\.id)\) >= \(faixa\.inicio, faixa\.inicio_id/);
+    assert.match(leitura, /p\.evento = '[^']+' AND p\.ativacao = c\.ativacao/);
+    assert.match(leitura, /coalesce\(ultima_data, ligado_em\)/);
+    assert.match(leitura, /ultima_data - interval '24 hours'/);
+    assert.match(leitura, /revisao_data IS NOT NULL AND revisao_data >= janela\.inicio/);
+    assert.match(leitura, /ultima_data, ultimo_id, \$3::int/);
+    assert.match(leitura, /\) <= \(faixa\.fim, faixa\.fim_id/);
+    assert.match(leitura, select);
+    assert.match(leitura, ordenacao);
+    assert.doesNotMatch(leitura, /NOT EXISTS|DISTINCT|GROUP BY|ROW_NUMBER|JOIN fechamentos/);
+    assert.match(restante, /FROM candidatos WHERE NOT revisao ORDER BY data DESC, chave DESC LIMIT 1/);
+    assert.match(restante, /FROM candidatos WHERE revisao ORDER BY data DESC, chave DESC LIMIT 1/);
+    assert.match(restante, /INSERT INTO meta_capi_cursores[\s\S]*ON CONFLICT \(empresa_id, evento\) DO UPDATE SET ativacao = EXCLUDED.ativacao/);
+    assert.match(restante, /NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = p\.empresa_id AND e\.event_id = '[^']+' \|\| c\.\w+::text\s*OFFSET 0/);
+    assert.match(restante, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
+  }
+  assert.match(SQL_VARRER_SINAL, /anterior\.confirmado_em >= p\.ligado_em[\s\S]*< \(c\.data, c\.chave\)/);
+  assert.match(SQL_VARRER_CONTRATO, /WHERE empresa_id = p\.empresa_id AND id = c\.fechamento_id LIMIT 1/);
   assert.match(SQL_VARRER_CONTRATO, /NOT EXISTS \(SELECT 1 FROM contrato_importacoes/);
-  assert.match(SQL_VARRER_CONTRATO, /'purchase-' \|\| ct\.id::text/);
   assert.match(SQL_VARRER_CONTRATO, /valorFinalContrato[\s\S]*status = 'ASSINADA' ORDER BY v\.numero_versao LIMIT 1/);
-  assert.match(SQL_VARRER_CONTRATO, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
 });
 
-test('varredura limita os candidatos novos antes de montar eventos e alcança registros tardios', async () => {
-  const fontes = {
-    sinal: Array.from({ length: EVENTOS_POR_VARREDURA + 1 }, (_, i) => ({ id: i, instante: i })),
-    purchase: [{ id: 0, instante: 1 }],
-  };
-  const enfileirados = new Set<string>();
-  const preparados: string[] = [];
+test('histórico enfileirado não impede o cursor de avançar e a reconciliação paginada encontra registros tardios', async () => {
+  const fontes = [SQL_VARRER_SINAL, SQL_VARRER_CONTRATO].map((sql) => {
+    const chaves = Array.from({ length: EVENTOS_POR_VARREDURA * 3 }, (_, i) => i * 2);
+    return { sql, chaves, fila: new Set(chaves), avanco: -1, revisao: -1, lidas: 0 };
+  });
   const b = bancoFalso((sql, valores) => {
     if (sql.includes('set_config')) return;
-    const tipo = sql.includes('pre_reserva_recebimentos') ? 'sinal' : 'purchase';
-    const dedup = tipo === 'sinal'
-      ? /AND NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = r\.empresa_id AND e\.event_id = 'sinal-' \|\| r\.fechamento_id::text\s*\)\s*ORDER BY/
-      : /AND NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = f\.empresa_id AND e\.event_id = 'purchase-' \|\| ct\.id::text\s*\)\s*ORDER BY/;
-    assert.match(sql, dedup);
-    assert.doesNotMatch(sql, /confirmado_em\s*[><]=?\s*\$|assinado_em\s*[><]=?\s*\$/);
-    assert.doesNotMatch(sql, /\b(?:DISTINCT|GROUP BY|ROW_NUMBER)\b/i);
-    assert.match(sql, /AND (?:r\.confirmado_em|ct\.assinado_em) >= \(SELECT min\(ligado_em\) FROM meta_capi_configuracoes WHERE ligado\)/);
-    if (tipo === 'sinal') {
-      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*FROM pre_reserva_recebimentos r[\s\S]*ORDER BY r\.confirmado_em, r\.end_to_end_id, r\.empresa_id\s+LIMIT \$1\s*\)\s*INSERT/);
-      assert.doesNotMatch(sql.split('LIMIT $1')[0], /pre_reserva_recebimentos anterior/);
-      assert.match(sql, /FROM candidatos c\s+WHERE NOT EXISTS \(\s*SELECT 1 FROM pre_reserva_recebimentos anterior\s+WHERE anterior\.empresa_id = c\.empresa_id AND anterior\.fechamento_id = c\.fechamento_id\s+AND anterior\.garantia_ate IS NOT NULL AND anterior\.confirmado_em >= c\.ligado_em\s+AND \(anterior\.confirmado_em, anterior\.end_to_end_id\) < \(c\.confirmado_em, c\.end_to_end_id\)\s*\)/);
-    } else {
-      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*ORDER BY ct\.assinado_em, ct\.id\s+LIMIT \$1\s*\)[\s\S]*FROM contrato_versoes[\s\S]*FROM candidatos c/);
+    if (sql.includes('ORDER BY varrido_em, empresa_id')) {
+      assert.match(sql, /LIMIT \$1 FOR NO KEY UPDATE SKIP LOCKED/);
+      assert.deepEqual(valores, [EMPRESAS_POR_CICLO]);
+      return { rows: [{ empresa_id: EMP }] };
     }
-    assert.deepEqual(valores, [EVENTOS_POR_VARREDURA]);
-    const candidatos = fontes[tipo].filter(({ id }) => !enfileirados.has(`${tipo}-${id}`))
-      .sort((a, b) => a.instante - b.instante).slice(0, Number(valores[0]));
-    for (const { id } of candidatos) {
-      const chave = `${tipo}-${id}`;
-      enfileirados.add(chave);
-      preparados.push(chave);
+    if (sql.includes('SET varrido_em')) {
+      assert.deepEqual(valores, [EMP]);
+      return;
     }
-    return { rowCount: candidatos.length };
+    const fonte = fontes.find((f) => f.sql === sql)!;
+    assert.ok(fonte);
+    assert.deepEqual(valores, [EMP, EVENTOS_POR_VARREDURA, EVENTOS_POR_RECONCILIACAO]);
+    // Todos na mesma data: o id desempata o avanço e a revisão.
+    const nova = fonte.chaves.filter((id) => id > fonte.avanco).slice(0, Number(valores[1]));
+    const revisada = fonte.chaves.filter((id) => id > fonte.revisao && id <= fonte.avanco).slice(0, Number(valores[2]));
+    fonte.avanco = nova.at(-1) ?? fonte.avanco;
+    fonte.revisao = revisada.at(-1) ?? -1;
+    fonte.lidas = nova.length + revisada.length;
+    const antes = fonte.fila.size;
+    for (const id of [...nova, ...revisada]) fonte.fila.add(id);
+    return { rowCount: fonte.fila.size - antes };
   });
-  assert.deepEqual(await varrer(b.tx), { sinais: EVENTOS_POR_VARREDURA, contratos: 1 });
-  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 0 });
-  preparados.length = 0;
   assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
-  assert.deepEqual(preparados, []);
-  fontes.sinal.push({ id: 100, instante: 0 });
-  fontes.purchase.push({ id: 100, instante: 0 });
+  assert.ok(fontes.every((f) => f.lidas === EVENTOS_POR_VARREDURA && f.avanco === 98));
+  for (const f of fontes) {
+    f.chaves.splice(30, 0, 59);
+  }
   assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 1 });
-  assert.deepEqual(preparados, ['sinal-100', 'purchase-100']);
+  assert.ok(fontes.every((f) => f.lidas === EVENTOS_POR_VARREDURA + EVENTOS_POR_RECONCILIACAO && f.avanco === 198));
+  for (const f of fontes) f.chaves.splice(71, 0, 139);
+  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 1 });
+  assert.ok(fontes.every((f) => f.lidas <= EVENTOS_POR_VARREDURA + EVENTOS_POR_RECONCILIACAO && f.avanco === 298
+    && f.fila.has(59) && f.fila.has(139)));
+  assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
+  assert.ok(fontes.every((f) => f.lidas <= EVENTOS_POR_RECONCILIACAO && f.avanco === 298));
 });
 
 test('espera cresce e para em 6 horas', () => {
@@ -152,6 +167,7 @@ function cenario(opcoes: Opcoes = {}) {
       leadGravado = true;
       return { rowCount: 1 };
     }
+    if (sql.includes('ORDER BY varrido_em, empresa_id')) return { rows: [] };
     if (sql.includes('INSERT INTO meta_capi_eventos')) return { rowCount: 0 };
     if (sql.includes('CROSS JOIN LATERAL')) return { rows: [{ empresa_id: EMP }] };
     if (ehRenovacao(sql)) return { rowCount: ++renovacoes === opcoes.perderPosseNaRenovacao ? 0 : (v[2] as string[]).length };
@@ -178,13 +194,13 @@ function cenario(opcoes: Opcoes = {}) {
 }
 
 type Corpo = { data: Array<{ event_id: string; user_data: HashesContato; custom_data?: unknown; event_source_url?: string }>; test_event_code?: string };
-function graphFalso(responder: (corpo: Corpo) => { status?: number; json: unknown } = (c) => ({ json: { events_received: c.data.length } })) {
+function graphFalso(responder: (corpo: Corpo) => { status?: number; json?: unknown; bruto?: string } = (c) => ({ json: { events_received: c.data.length } })) {
   const enviados: Array<{ url: string; corpo: Corpo; auth: string }> = [];
   const deps: DependenciasGraph = { modo: 'REAL', base: 'http://graph.falso', versao: 'v23.0', fetch: (async (url: string, init: RequestInit) => {
     const corpo = JSON.parse(String(init.body)) as Corpo;
     enviados.push({ url, corpo, auth: String((init.headers as Record<string, string>).authorization) });
     const r = responder(corpo);
-    return new Response(JSON.stringify(r.json), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
+    return new Response(r.bruto ?? JSON.stringify(r.json), { status: r.status ?? 200, headers: { 'content-type': 'application/json' } });
   }) as unknown as typeof fetch };
   return { deps, enviados };
 }
@@ -214,6 +230,7 @@ test('ciclo: alcance global, envia o lote da empresa com hash, descarta evento s
   const enviado = b.chamadas.find((c) => c.sql.includes("estado='ENVIADO'"))!;
   assert.match(enviado.sql, /WHERE id=\$1 AND posse_id=\$2/);
   assert.deepEqual(enviado.valores, ['1', posse, false]);
+  assert.deepEqual(b.chamadas.find((c) => c.sql.includes('SET erro_credencial'))?.valores, [EMP, 1, null]);
 });
 
 test('Lead da fila leva a URL pública guardada como event_source_url', async () => {
@@ -302,7 +319,7 @@ test('posse: conclusão de uma reserva vencida (posse_id trocado) não altera a 
   assert.equal(await concluir(b.tx, '1', 'antiga', { ok: true, simulado: false }), false);
   assert.equal(await concluir(b.tx, '1', 'atual', { ok: true, simulado: false }), true);
   assert.equal(await concluir(b.tx, '1', 'antiga', { descartar: 'DESLIGADO' }), false);
-  assert.equal(await concluir(b.tx, '1', 'antiga', { ok: false, erro: 'HTTP_500', definitivo: false, tentativas: 0 }), false);
+  assert.equal(await concluir(b.tx, '1', 'antiga', { ok: false, erro: 'HTTP_500', tentativas: 0 }), false);
   assert.ok(b.chamadas.every((c) => /WHERE id=\$1 AND posse_id=\$2/.test(c.sql)));
 });
 
@@ -335,6 +352,7 @@ test('ciclo simulado: nada sai, evento marcado como simulado', async () => {
   const r = await processarCiclo({ transacao: b.transacao, env, graph: { modo: 'SIMULADO', base: 'http://x', versao: 'v23.0', fetch: (async () => { chamou = true; }) as unknown as typeof fetch } });
   assert.equal(chamou, false);
   assert.equal(r.simulados, 1);
+  assert.ok(!b.chamadas.some((c) => c.sql.includes('SET erro_credencial')));
   assert.deepEqual(b.chamadas.find((c) => c.sql.includes("estado='ENVIADO'"))!.valores, ['1', posseDa(b), true]);
 });
 
@@ -349,52 +367,43 @@ test('confirmação inconclusiva (events_received diferente do enviado): volta p
   assert.equal(falhas(c)[0].valores[3], 'CONFIRMACAO_INCONCLUSIVA');
 });
 
-test('rejeição de conteúdo divide o lote: o evento bom vai, só o ruim vira ERRO', async () => {
-  const b = cenario({ doisComContato: true });
-  const ruim = `lead-${PED2}`;
-  const g = graphFalso((c) => c.data.some((e) => e.event_id === ruim)
-    ? { status: 400, json: { error: { code: 100 } } }
-    : { json: { events_received: c.data.length } });
-  const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
-  assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2, 1, 1]);
-  assert.equal(r.enviados, 1);
-  assert.equal(r.falhas, 1);
-  assert.deepEqual(b.chamadas.find((c) => c.sql.includes("estado='ENVIADO'"))!.valores[0], '1');
-  assert.deepEqual(falhas(b).map((c) => [c.valores[0], c.valores[2], c.valores[3]]), [['2', 'ERRO', 'HTTP_400:META_100']]);
-});
-
-test('limitação da Graph adia todos os eventos ainda reservados e preserva as tentativas', async () => {
-  for (const dividir of [false, true]) {
-    const b = cenario({ doisComContato: true, tentativas: MAX_TENTATIVAS - 1 });
-    const g = graphFalso((c) => dividir && c.data.length > 1
-      ? { status: 400, json: { error: { code: 100 } } }
-      : { status: 400, json: { error: { code: 4 } } });
-    await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
-    assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), dividir ? [2, 1] : [2]);
-    const adiados = b.chamadas.filter(({ sql }) => sql.includes('ultimo_erro=$3'));
-    assert.deepEqual(adiados.map(({ valores }) => valores), ['1', '2'].map((id) =>
-      [id, posseDa(b), 'HTTP_400:META_4', ESPERA_LIMITE_GRAPH_MINUTOS]));
-    assert.ok(adiados.every(({ sql }) => /SET posse_ate=NULL, posse_id=NULL[\s\S]*proxima_tentativa_em=clock_timestamp\(\) \+ make_interval\(mins => \$4\) WHERE id=\$1 AND posse_id=\$2/.test(sql)));
-    assert.ok(adiados.every(({ sql }) => !/\bestado\s*=|\btentativas\s*=/.test(sql)));
-    assert.equal(falhas(b).length, 0);
+test('erro de conteúdo, permissão, corpo ilegível e limitação tentam o lote inteiro uma vez', async () => {
+  for (const [resposta, erro, credencial] of [
+    [{ status: 400, json: { error: { code: 100 } } }, 'HTTP_400:META_100', false],
+    [{ status: 400, json: { error: { code: 10 } } }, 'HTTP_400:META_10', true],
+    [{ status: 400, json: { error: { code: 190 } } }, 'HTTP_400:META_190', true],
+    [{ status: 400, bruto: '{"error":' }, 'HTTP_400', false],
+    [{ status: 400, json: { error: { code: 4 } } }, 'HTTP_400:META_4', false],
+    [{ status: 429, json: {} }, 'HTTP_429', false],
+  ] as const) {
+    const b = cenario({ doisComContato: true, tentativas: 2 });
+    const g = graphFalso(() => resposta);
+    const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+    assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2]);
+    assert.equal(r.enviados, 0);
+    assert.equal(r.falhas, 2);
+    assert.deepEqual(falhas(b).map((c) => c.valores), [
+      ['1', posseDa(b), 'PENDENTE', erro, 4], ['2', posseDa(b), 'PENDENTE', erro, 1],
+    ]);
+    assert.ok(falhas(b).every((c) => /tentativas=tentativas\+1[\s\S]*WHERE id=\$1 AND posse_id=\$2/.test(c.sql)));
+    const configs = b.chamadas.filter((c) => c.sql.includes('SET erro_credencial'));
+    assert.equal(configs.length, Number(credencial));
+    if (credencial) {
+      assert.deepEqual(configs[0].valores, [EMP, 1, erro]);
+      assert.match(configs[0].sql, /SET erro_credencial = \$3\s+WHERE empresa_id = \$1 AND ativacao = \$2 AND ligado/);
+    }
   }
 });
 
-test('divisão conclui cada sublote e para se perder a posse do restante', async () => {
-  const b = cenario({ doisComContato: true, perderPosseNaRenovacao: 3 });
-  const g = graphFalso((c) => c.data.length > 1
-    ? { status: 400, json: { error: { code: 100 } } }
-    : { json: { events_received: 1 } });
+test('sem renovar a posse de todos os eventos, o lote inteiro fica sem envio', async () => {
+  const b = cenario({ doisComContato: true, perderPosseNaRenovacao: 1 });
+  const g = graphFalso();
   const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
-  assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2, 1]);
-  assert.equal(r.enviados, 1);
-  const renovacoes = b.chamadas.filter((c) => ehRenovacao(c.sql));
-  assert.deepEqual(renovacoes.map((c) => c.valores.slice(0, 3)), [
-    [EMP, posseDa(b), ['1', '2']], [EMP, posseDa(b), ['2', '1']], [EMP, posseDa(b), ['2']],
-  ]);
-  assert.ok(renovacoes.every((c) => /posse_ate > clock_timestamp\(\)/.test(c.sql)));
-  const conclusao = b.chamadas.findIndex((c) => c.sql.includes("estado='ENVIADO'"));
-  assert.ok(conclusao >= 0 && conclusao < b.chamadas.indexOf(renovacoes[2]));
+  assert.equal(g.enviados.length, 0);
+  assert.equal(r.enviados, 0);
+  const [renovacao] = b.chamadas.filter((c) => ehRenovacao(c.sql));
+  assert.deepEqual(renovacao.valores.slice(0, 3), [EMP, posseDa(b), ['1', '2']]);
+  assert.match(renovacao.sql, /posse_ate > clock_timestamp\(\)[\s\S]*cardinality/);
 });
 
 test('salvar após a reserva preserva o lote na mesma ativação e usa o código de teste vigente', async () => {
@@ -411,24 +420,18 @@ test('salvar após a reserva preserva o lote na mesma ativação e usa o código
   }
 });
 
-test('divisão para após desligar ou mudar a ativação e descarta só os eventos restantes sob a posse vigente', async () => {
+test('desligar ou mudar de ativação após a reserva descarta o lote inteiro sob a posse', async () => {
   for (const ligado of [false, true]) {
-    let versao = 1;
     const b = cenario({ doisComContato: true, configAtual: () => ({
-      ligado: versao === 1 || ligado, ativacao: ligado ? versao : 1, versao, codigo_teste: 'TEST77',
+      ligado, ativacao: ligado ? 2 : 1, versao: 2, codigo_teste: 'TEST77',
     }) });
-    const g = graphFalso((c) => {
-      if (c.data.length > 1) return { status: 400, json: { error: { code: 100 } } };
-      versao = 2;
-      return { json: { events_received: 1 } };
-    });
+    const g = graphFalso();
     const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
-    assert.deepEqual(g.enviados.map((e) => e.corpo.data.length), [2, 1]);
-    assert.equal(r.enviados, 1);
-    assert.equal(r.descartados, 1);
+    assert.equal(g.enviados.length, 0);
+    assert.equal(r.descartados, 2);
     const descarte = b.chamadas.find((c) => c.sql.includes("estado='DESCARTADO'"))!;
     assert.match(descarte.sql, /empresa_id=\$1 AND posse_id=\$2 AND id=ANY[\s\S]*posse_ate > clock_timestamp/);
-    assert.deepEqual(descarte.valores, [EMP, posseDa(b), ['2'], ligado ? 'CONFIGURACAO_ALTERADA' : 'DESLIGADO']);
+    assert.deepEqual(descarte.valores, [EMP, posseDa(b), ['1', '2'], ligado ? 'CONFIGURACAO_ALTERADA' : 'DESLIGADO']);
   }
 });
 
@@ -439,7 +442,7 @@ test('falha temporária volta para a fila com espera; esgotou as tentativas vira
   const c = cenario({ tentativas: MAX_TENTATIVAS - 1 });
   await processarCiclo({ transacao: c.transacao, graph: graphFalso(() => ({ status: 500, json: {} })).deps, env });
   assert.equal(falhas(c)[0].valores[2], 'ERRO');
-  const d = cenario();
+  const d = cenario({ tentativas: MAX_TENTATIVAS - 1 });
   await processarCiclo({ transacao: d.transacao, graph: graphFalso(() => ({ status: 400, json: { error: { code: 190 } } })).deps, env });
   assert.deepEqual(falhas(d)[0].valores.slice(2, 4), ['ERRO', 'HTTP_400:META_190']);
   const e = cenario();
@@ -506,6 +509,7 @@ test('rotação: token de versão sem chave no ambiente espera sem gastar tentat
 
 test('painel: declara o alcance da empresa e filtra sempre pela empresa', async () => {
   const b = bancoFalso((sql) => {
+    if (sql.includes("SELECT erro_credencial")) return { rows: [{ erro_credencial: "HTTP_400:META_10" }] };
     if (sql.includes("estado='ENVIADO'")) return { rows: [{ evento: 'Purchase', enviado_em: new Date('2026-12-02T12:00:00Z'), simulado: true }] };
     if (sql.includes("estado='ERRO'")) return { rows: [{ evento: 'Lead', ultimo_erro: 'HTTP_400:META_190', tentativas: 1, quando: new Date('2026-12-02T09:01:00-03:00') }] };
     if (sql.includes('GROUP BY estado')) return { rows: [{ estado: 'PENDENTE', n: '3' }, { estado: 'ENVIADO', n: '5' }] };
@@ -515,6 +519,7 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
   const p = await painelMeta(b.tx, EMP);
   assert.ok(b.chamadas.every(({ sql }) => !/(enviado_em|criado_em\))::text/.test(sql)));
   assert.deepEqual(p.ultimoEnviado, { evento: 'Purchase', enviadoEm: '2026-12-02T12:00:00.000Z', simulado: true });
+  assert.equal(p.erroCredencial, "HTTP_400:META_10");
   assert.equal(p.pendentes, 4);
   assert.equal(p.contagem.PENDENTE, 3);
   assert.deepEqual(p.comErro, [{ evento: 'Lead', erro: 'HTTP_400:META_190', tentativas: 1, quando: '2026-12-02T12:01:00.000Z' }]);
