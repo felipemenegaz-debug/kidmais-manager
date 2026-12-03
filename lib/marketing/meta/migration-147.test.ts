@@ -32,12 +32,24 @@ test('a 147 cria índices na ordem das consultas limitadas e verifica e desfaz o
     ['kidmais147_eventos_fila', 'meta_capi_eventos', 'empresa_id, proxima_tentativa_em, id', "estado = 'PENDENTE'"],
     ['kidmais147_configuracoes_varredura', 'meta_capi_configuracoes', 'varrido_em, empresa_id', 'ligado'],
   ]) {
-    const criarIndice = tabela === 'contratos' ? 'CREATE INDEX IF NOT EXISTS' : 'CREATE INDEX';
-    assert.ok(sql.replace(/\s+/g, ' ').includes(`${criarIndice} ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
+    assert.ok(sql.replace(/\s+/g, ' ').includes(`CREATE INDEX ${nome} ON ${tabela} (${colunas}) WHERE ${filtro};`), nome);
     assert.ok(postcheck.includes(`to_regclass('public.${nome}')`), nome);
     if (!tabela.startsWith('meta_capi_')) assert.ok(rollback.match(/DROP INDEX IF EXISTS [^;]+/)?.[0].includes(nome), nome);
   }
   assert.match(sql, /ALTER TABLE fechamentos ADD CONSTRAINT kidmais147_fechamentos_empresa_id_uk UNIQUE \(empresa_id, id\)/);
+});
+
+test('a 147 recusa colisão de nome kidmais147_* na migration e no precheck, e o postcheck confere tabela e chaves', () => {
+  const sql = readFileSync(migration, 'utf8');
+  const bloco = sql.split('DO $$')[1].split('END $$;')[0];
+  assert.doesNotMatch(sql, /IF NOT EXISTS/);
+  const colisao = "EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND starts_with(relname, 'kidmais147_'))";
+  assert.ok(bloco.includes(`IF ${colisao} THEN`), 'migration sem recusa de colisão');
+  const precheck = readFileSync('database/checks/20261202_147_precheck.sql', 'utf8');
+  assert.ok(precheck.includes(`NOT ${colisao} AS sem_relacoes_147`), 'precheck sem recusa de colisão');
+  const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
+  assert.match(postcheck, /\) = 4 AS indices_externos_conferidos/);
+  assert.match(postcheck, /= 'UNIQUE \(empresa_id, id\)' AS chave_fechamentos/);
 });
 
 test('postcheck confere políticas e constraints na relação pública correta', () => {

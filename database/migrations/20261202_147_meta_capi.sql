@@ -42,6 +42,10 @@ BEGIN
      OR to_regclass('public.meta_capi_cursores') IS NOT NULL THEN
     RAISE EXCEPTION '147: tabela meta_capi_* já existe';
   END IF;
+  -- Colisão de nome: um índice ou relação kidmais147_* preexistente seria aceito em silêncio e apagado pelo rollback.
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND starts_with(relname, 'kidmais147_')) THEN
+    RAISE EXCEPTION '147: relação kidmais147_* já existe (colisão de nome)';
+  END IF;
 END $$;
 
 ALTER TABLE fechamentos ADD CONSTRAINT kidmais147_fechamentos_empresa_id_uk UNIQUE (empresa_id, id);
@@ -150,7 +154,7 @@ CREATE INDEX kidmais147_sinais_varredura ON pre_reserva_recebimentos (empresa_id
   WHERE garantia_ate IS NOT NULL;
 CREATE INDEX kidmais147_sinais_anteriores ON pre_reserva_recebimentos (empresa_id, fechamento_id, confirmado_em, end_to_end_id)
   WHERE garantia_ate IS NOT NULL;
-CREATE INDEX IF NOT EXISTS kidmais147_contratos_fechamento_assinado ON contratos (fechamento_id, assinado_em, id)
+CREATE INDEX kidmais147_contratos_fechamento_assinado ON contratos (fechamento_id, assinado_em, id)
   WHERE status = 'ASSINADO';
 CREATE INDEX kidmais147_versoes_assinadas ON contrato_versoes (contrato_id, numero_versao) WHERE status = 'ASSINADA';
 
