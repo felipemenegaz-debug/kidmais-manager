@@ -11,6 +11,8 @@
  *     histórico e sem leitura de cliques. Toda chamada passa pelo `data-before-send` (antesDeEnviarPublico), que limpa
  *     url, referrer e título de qualquer carga, descarta o id de visitante e só deixa passar eventos da lista fechada,
  *     com propriedades e valores da lista. Erros, performance e identify nunca saem.
+ *   - A `tag` de visitas e eventos é o código público do buffet do contexto, incluindo `_global` nas rotas legadas.
+ *     Sem empresa no contexto, a carga sai sem `tag`.
  *   - O referrer externo só inclui origens da lista do site de venda. Da própria origem, sai o nome de rota limpo.
  *   - Nome, telefone, e-mail, CPF, valores e datas da festa nunca entram em evento: as propriedades aceitas são o código
  *     público do buffet (`empresa`, o mesmo de /b/<código>) e valores de listas fechadas.
@@ -187,6 +189,7 @@ export function dadosPermitidosPublico(evento: unknown, dados: unknown): Record<
  * `data-before-send` do tracker: última barreira antes da rede, para qualquer chamada (inclusive de outro código).
  * Só `event` passa (page view é um `event` sem nome). url e título viram o nome de rota; referrer vira origem
  * conhecida, rota ou vazio; id e salt do visitante saem; nome fora da lista derruba o envio; dados passam pela lista do evento.
+ * A `tag` é o código público do buffet do contexto, quando presente. O campo da carga de entrada é descartado.
  */
 export function antesDeEnviarPublico(tipo: unknown, carga: unknown, janela = janelaAtual()): Record<string, unknown> | null {
   const contexto = janela && contextos.get(janela);
@@ -201,6 +204,7 @@ export function antesDeEnviarPublico(tipo: unknown, carga: unknown, janela = jan
   saida.url = rota;
   saida.title = rota;
   saida.referrer = referrerLimpo(entrada.referrer, janela?.location?.origin);
+  if (contexto.empresa) saida.tag = contexto.empresa;
   if (entrada.name !== undefined) {
     if (!eventoConhecido(entrada.name)) return null;
     saida.name = entrada.name;

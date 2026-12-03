@@ -189,7 +189,7 @@ test("antes de enviar: limpa rota e referrer, refaz metadados e recusa evento fo
   const saida = antes("event", carga);
   assert.deepEqual(saida, {
     website: carga.website, ...metadados,
-    url: "/convite", title: "/convite", referrer: "", name: "presenca-respondida",
+    url: "/convite", title: "/convite", referrer: "", tag: "kidmais", name: "presenca-respondida",
     data: { resposta: "sim", link: "familia", empresa: "kidmais" },
   });
   semSegredo(saida);
@@ -198,7 +198,7 @@ test("antes de enviar: limpa rota e referrer, refaz metadados e recusa evento fo
     website: carga.website, url: `/b/kidmais/minha-festa#${TOKEN}`,
     referrer: `${ORIGEM}/convite/${TOKEN}`, tag: "acesso-familia-xyz",
   });
-  assert.deepEqual(vista, { website: carga.website, ...metadados, url: "/minha-festa", title: "/minha-festa", referrer: "/convite" });
+  assert.deepEqual(vista, { website: carga.website, ...metadados, url: "/minha-festa", title: "/minha-festa", referrer: "/convite", tag: "kidmais" });
   semSegredo(vista);
 
   assert.equal(antes("event", { ...carga, name: "cpf-123.456.789-09" }), null);
@@ -221,6 +221,60 @@ test("antes de enviar: apenas o código da página pode virar empresa", () => {
       semSegredo(saida);
     }
   }
+});
+
+test("visita recebe a tag do buffet do contexto", () => {
+  const { janela } = criarJanela();
+  montarUmamiPublico("buffet-a", janela, CONFIG);
+  const carga = { website: CONFIG.websiteId, url: "/b/buffet-a" };
+  assert.equal(antesDeEnviarPublico("event", carga, janela)?.tag, "buffet-a");
+});
+
+test("evento nomeado recebe a mesma tag de data.empresa", () => {
+  const { janela } = criarJanela();
+  montarUmamiPublico("buffet-a", janela, CONFIG);
+  const carga = { website: CONFIG.websiteId, url: "/b/buffet-a", name: "buffet-visto" };
+  const saida = antesDeEnviarPublico("event", carga, janela);
+  assert.ok(saida);
+  assert.equal(saida.tag, "buffet-a");
+  assert.deepEqual(saida.data, { empresa: saida.tag });
+});
+
+test("tag forjada na carga é substituída pela do contexto", () => {
+  const { janela } = criarJanela();
+  montarUmamiPublico("buffet-a", janela, CONFIG);
+  for (const tag of ["outro-buffet", { empresa: "outro-buffet" }]) {
+    const carga = { website: CONFIG.websiteId, url: "/b/buffet-a", tag };
+    assert.equal(antesDeEnviarPublico("event", carga, janela)?.tag, "buffet-a");
+  }
+});
+
+test("sem empresa no contexto, a carga sai sem tag", () => {
+  const { janela } = criarJanela();
+  montarUmamiPublico(null, janela, CONFIG);
+  for (const name of [undefined, "convite-aberto"]) {
+    const carga = { website: CONFIG.websiteId, url: "/convite", name, tag: "outro-buffet" };
+    const saida = antesDeEnviarPublico("event", carga, janela);
+    assert.ok(saida);
+    assert.equal(Object.hasOwn(saida, "tag"), false);
+  }
+});
+
+test("rota global legada recebe a tag _global", () => {
+  const { janela } = criarJanela();
+  montarUmamiPublico(EMPRESA_GLOBAL, janela, CONFIG);
+  const carga = { website: CONFIG.websiteId, url: "/disponibilidade" };
+  assert.equal(antesDeEnviarPublico("event", carga, janela)?.tag, "_global");
+});
+
+test("trocar de buffet na mesma janela atualiza a tag", () => {
+  const { janela } = criarJanela();
+  const carga = { website: CONFIG.websiteId, url: "/disponibilidade" };
+  montarUmamiPublico("buffet-a", janela, CONFIG);
+  const antes = janela[NOME_ANTES_DE_ENVIAR]!;
+  assert.equal(antes("event", carga)?.tag, "buffet-a");
+  montarUmamiPublico("buffet-b", janela, CONFIG);
+  assert.equal(antes("event", carga)?.tag, "buffet-b");
 });
 
 test("todos os eventos declarados passam pelo antes de enviar", () => {
@@ -275,8 +329,8 @@ test("fila: guarda antes do script, descarrega no carregamento, com teto", () =>
   assert.deepEqual(enviados, [], "antes do load, nada sai");
   scripts[0].onload?.(new Event("load"));
   assert.equal(enviados.length, 20);
-  assert.deepEqual(enviados[0], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com" });
-  assert.deepEqual(enviados[1], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com", name: "convite-aberto", data: { empresa: "kidmais", link: "familia" } });
+  assert.deepEqual(enviados[0], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com", tag: "kidmais" });
+  assert.deepEqual(enviados[1], { website: CONFIG.websiteId, url: "/convite", title: "/convite", referrer: "https://l.instagram.com", tag: "kidmais", name: "convite-aberto", data: { empresa: "kidmais", link: "familia" } });
   semSegredo(enviados);
 });
 
@@ -307,7 +361,7 @@ test("entrada da Minha festa sobrevive ao replace e ao script tardio, sem repeti
   depois.script.onload?.(new Event("load"));
   assert.deepEqual(depois.enviados, [{
     website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://l.instagram.com",
-    name: "minha-festa-entrou", data: { empresa: "kidmais" },
+    tag: "kidmais", name: "minha-festa-entrou", data: { empresa: "kidmais" },
   }]);
 
   const recarga = criarDocumento();
@@ -372,7 +426,7 @@ test("com o script carregado, envia já limpo e nunca lança erro", () => {
   const rastreador = janela.umami!;
   janela.umami = { track() { assert.fail("o outro rastreador não deve ser chamado"); } };
   assert.equal(registrarEventoPublico("minha-festa-entrou", { empresa: "kidmais", nome: "Maria" } as never, janela), true);
-  assert.deepEqual(enviados.at(-1), { website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://l.instagram.com", name: "minha-festa-entrou", data: { empresa: "kidmais" } });
+  assert.deepEqual(enviados.at(-1), { website: CONFIG.websiteId, url: "/minha-festa", title: "/minha-festa", referrer: "https://l.instagram.com", tag: "kidmais", name: "minha-festa-entrou", data: { empresa: "kidmais" } });
   janela.location = { pathname: "/" };
   registrarEventoPublico("buffet-visto", { empresa: "kidmais" }, janela, "/buffet");
   assert.equal((enviados.at(-1) as { url: string }).url, "/buffet", "abertura usa a rota da página");

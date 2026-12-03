@@ -12,6 +12,9 @@ export type AmbienteUmami = Record<string, string | undefined>;
 /** `campanhas`: valores de utm_campaign autorizados (UMAMI_VENDA_CAMPANHAS, separados por vírgula); os demais não saem. */
 export type ConfiguracaoUmami = { src: string; websiteId: string; campanhas: string[] };
 
+/** Chave do localStorage lida pelo script oficial do Umami para desativar a contagem. */
+export const CHAVE_UMAMI_DESLIGADO = 'umami.disabled';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAMPANHA = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const proprio = (objeto: object, chave: unknown): boolean => typeof chave === 'string' && Object.prototype.hasOwnProperty.call(objeto, chave);

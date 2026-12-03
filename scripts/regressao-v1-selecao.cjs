@@ -361,6 +361,9 @@ const ESTADO_POSTGRES = {
   // por ela (pré, migration, pós, down); inércia com o regime vazio, C2′ com três unidades no regime por fixture (guarda da 139
   // desligada só na transação).
   "lib/disponibilidade/unidades-composicao-140.postgres.test.ts": { descartavel: "131" },
+  // D1 P1 (150, LOCAL 03/12/2026): bloqueio só da unidade principal no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela
+  // própria suíte e a 150 aplicada por ela com o regime vazio (pré, migration, pós, down); regime semeado depois (C5).
+  "lib/disponibilidade/bloqueio-so-principal-150.postgres.test.ts": { descartavel: "131" },
   // U2r passo 1 (LOCAL 01/12/2026): resolvedor de unidade no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela própria
   // suíte; inércia do escopo.ts de f1126657 × o novo (idas, saída e textos SQL), principal fora pela identidade, turnos.
   "lib/disponibilidade/unidades-resolvedor-u2r.postgres.test.ts": { descartavel: "131" },
@@ -382,6 +385,10 @@ const ESTADO_POSTGRES = {
   // U2r passo 7a (LOCAL 02/12/2026): datas livres do MCP no regime (PRINCIPAL, sem nomes, mesmas idas) pela composição
   // real e pelo cliente oficial, e inércia contra as cópias fixas de 575a0b26 sem a 139 e fora do regime.
   "lib/integracoes/mcp/regime-unidades-u2r-p7a.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 7b (LOCAL 03/12/2026, decisão de Felipe): Wall-e no regime só passa à equipe. Catálogo mínimo com as idas
+  // contadas, porta sem ida depois do catálogo, inércia contra 8a222af3 (sem a 062, sem a 139, fora do regime) e worker
+  // real com 132 e 144 (interesse relido sob a trava, aviso do áudio).
+  "lib/whatsapp/atendimento/walle/regime-unidades-u2r-p7b.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).

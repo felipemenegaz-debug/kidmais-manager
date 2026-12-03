@@ -75,6 +75,8 @@ export async function lerSemEfeito<T>(ler: (ex: DbExecutor) => Promise<T>): Prom
   return (lido as { valor: T }).valor;
 }
 function lerDireto<T>(ler: (ex: DbExecutor) => Promise<T>) { return ler(db()); }
+/** U2r 7b: executor das fontes no regime de várias unidades, onde nenhuma fonte é consultada; qualquer ida é recusada. */
+const SEM_LEITURA: DbExecutor = { query: () => Promise.reject(new Error('WALLE_REGIME_SEM_LEITURA')) };
 
 /**
  * Porta do Wall-e para o worker: entende (modelo revalidado ou regras) e resolve só com as fontes oficiais da empresa,
@@ -90,6 +92,17 @@ export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais
   return { async responder(e) {
     const catalogos = await ler((ex) => catalogosWallE(ex, e.empresa, e.config, e.hoje));
     const contexto = lerContexto(e.contexto);
+    // U2r 7b (31.2): no regime de várias unidades o Wall-e só passa à equipe. Nada de modelo (o catálogo não sai do
+    // servidor), de direito ao modelo, de link público ou de link do contrato: entende pelas regras locais e chama o
+    // resolvedor, que retorna a passagem sem consultar fonte. Nenhuma consulta depois do catálogo, inclusive no modo sem
+    // efeito (sem a transação somente leitura): as fontes ficam sobre um executor que recusa qualquer ida.
+    if (catalogos.emRegime) {
+      const entendimento = entenderPorRegras(e.texto, catalogos, contexto);
+      if (opcoes.sinais) entendimento.sinais = juntarSinais(entendimento.sinais, opcoes.sinais(e.texto), e.texto);
+      const fontes = fontesPostgres(SEM_LEITURA, { empresaId: e.empresa, ambiente: e.ambiente, hoje: e.hoje, linkContratoProprio: async () => null, linkDisponibilidade: null });
+      const resultado = await resolverWallE({ texto: e.texto, entendimento, contexto, config: e.config, catalogos, agora: e.agora }, fontes);
+      return { ...resultado, entendidoPor: 'REGRAS' as const, ...(opcoes.semEfeito ? { titulosProntas: {}, nomesPacotes: Object.fromEntries(catalogos.pacotes.map((p) => [p.codigo, p.nome])) } : {}) };
+    }
     // Proteção final: em modo regras o modelo nunca é chamado, mesmo que a porta tenha sido montada com ele.
     // D1: mensagem com dado de saúde (alergia, condição, medicação…) também não: entende pelas regras (alergia segue
     // para a equipe pelo próprio resolvedor).

@@ -30,9 +30,9 @@ const FALHAS_CONHECIDAS = [
     suite: "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts",
     modelo: "112",
     teste: "E-ME1 r3: caso 10 completo — pacotes, preços, orçamento, agenda, contratos e link isolados entre empresas no MULTI",
-    mensagem: "Trava da configuração da agenda ausente nesta transação.",
-    motivo: "caso 10: o teste cria bloqueio de agenda sem a trava de configuração exigida desde a mudança da agenda",
-    desde: "2026-12-01 (base cd76b0bd; já conhecida em 30/11)",
+    mensagem: "10-P: B lista o próprio pacote",
+    motivo: "caso 10: o Wall-e não responde à empresa B (lotes SEM_TAREFA); antes a falta da trava da agenda no teste escondia isto (03/12/2026: o teste passou a tomar a trava)",
+    desde: "2026-12-03 (staging 3638021f; antes, desde 30/11, parava na trava da agenda)",
   },
   {
     suite: "lib/whatsapp/atendimento/walle/walle-worker.postgres.test.ts",

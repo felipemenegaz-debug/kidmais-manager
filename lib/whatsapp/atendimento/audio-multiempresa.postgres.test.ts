@@ -70,9 +70,9 @@ test("Wall-e A1 r3: áudio de empresa não piloto sem direito (MULTI) vai para a
       baixarAudio: async (_e: string, id: string) => { chamadas.baixar++; baixados.push(id); return { bytes: new Uint8Array([79, 103, 103, 83]), mime: "audio/ogg" } as never; },
       transcrever: async (e: string) => { chamadas.transcrever++; transcritas.push(e); return { ok: true, texto: "não deveria transcrever" }; },
     };
-    const audio = (e: string, contato: string, midiaId: string) => meta.receberEventosMeta({ entradas: [{ phoneNumberId: f.numero(e), wabaId: f.waba(e), id: cod("wamid.in."), contato, texto: null, timestamp: Date.now(), nomePerfil: "Cliente Sintético", midia: { tipo: "AUDIO", id: midiaId, mime: "audio/ogg; codecs=opus" } }] as never, status: [] }, { automacaoGlobal: true });
+    const audio = (e: string, contato: string, midiaId: string, timestamp = Date.now()) => meta.receberEventosMeta({ entradas: [{ phoneNumberId: f.numero(e), wabaId: f.waba(e), id: cod("wamid.in."), contato, texto: null, timestamp, nomePerfil: "Cliente Sintético", midia: { tipo: "AUDIO", id: midiaId, mime: "audio/ogg; codecs=opus" } }] as never, status: [] }, { automacaoGlobal: true });
     const nota = async (e: string, contato: string) => (await q("SELECT m.estado, m.texto, m.entrada_midia_tipo AS tipo, m.entrada_midia_id AS midia, m.texto_origem AS origem FROM whatsapp_atendimento_mensagens m JOIN whatsapp_atendimento_conversas c ON c.id=m.conversa_id WHERE m.empresa_id=$1 AND c.contato=$2 AND m.direcao='ENTRADA' ORDER BY m.criada_em", [e, contato])).rows;
-    const conversa = async (e: string, contato: string) => (await q("SELECT estado, passagem FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND contato=$2", [e, contato])).rows[0];
+    const conversa = async (e: string, contato: string) => (await q("SELECT id, estado, passagem, versao, ultima_entrada_em FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND contato=$2", [e, contato])).rows[0];
     const lote = () => worker.processarLote(deps, { maxTarefas: 10 });
 
     // ——— definitivo: revogação entre a recepção e a reserva ———
@@ -376,6 +376,68 @@ test("Wall-e A1 r3: áudio de empresa não piloto sem direito (MULTI) vai para a
         if (aberta) await x.query("ROLLBACK");
         await x.end();
       }
+    });
+    await t.test("nota atrasada recebida preserva a resposta pendente e ela sai uma única vez", async () => {
+      const contato = "5561910137441";
+      const timestampAudio = Date.now() - 60_000;
+      const enviosAntes = envios.length;
+      const chamadasAntes = [chamadas.baixar, chamadas.transcrever];
+      await servico.salvarConfiguracao(sA as never, { ...config, wallE: { ativo: true } });
+      await texto(A, contato);
+      await worker.processarLote({ ...deps, wallE: { responder: async () => ({
+        saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: {} as never, passagem: null,
+      }) } }, { maxTarefas: 1 });
+      const antes = await conversa(A, contato);
+      const saidas = async () => (await q("SELECT id, estado, versao_conversa FROM whatsapp_atendimento_mensagens WHERE conversa_id=$1 AND direcao='SAIDA'", [antes.id])).rows;
+      assert.deepEqual((await nota(A, contato)).map((m) => m.estado), ["PROCESSADA"]);
+      const pendentes = await saidas();
+      assert.deepEqual(pendentes.map((m) => [m.estado, m.versao_conversa]), [["PENDENTE", antes.versao]]);
+
+      await audio(A, contato, "midia-atrasada-recepcao", timestampAudio);
+      assert.deepEqual(await conversa(A, contato), antes);
+      assert.deepEqual((await nota(A, contato))[0], { estado: "PROCESSADA", texto: null, tipo: "AUDIO", midia: null, origem: null });
+      assert.deepEqual(await saidas(), pendentes);
+
+      await lote();
+      await lote();
+      assert.deepEqual(await saidas(), [{ ...pendentes[0], estado: "SUBMETIDA" }]);
+      assert.deepEqual(envios.slice(enviosAntes).map((alvo) => alvo.saidaId), [pendentes[0].id]);
+      assert.equal((await conversa(A, contato)).estado, "IA");
+      assert.deepEqual([chamadas.baixar, chamadas.transcrever], chamadasAntes);
+    });
+
+    // Simula uma nota que já estava pendente quando a entrada posterior terminou.
+    const notaPendenteComTextoTratado = async (empresa: string, contato: string, estado: "FALHOU" | "PROCESSADA") => {
+      await audio(empresa, contato, "midia-atrasada-pendente", Date.now() - 60_000);
+      const cv = await conversa(empresa, contato);
+      assert.equal((await nota(empresa, contato))[0].estado, "PENDENTE");
+      await q(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em)
+        VALUES($1,$2,$3,$4,'ENTRADA','Texto sintético',$5,$6,clock_timestamp())`, [cv.id, empresa, flags.ambiente, cod("wamid.in."), estado, cv.versao]);
+      return cv;
+    };
+
+    await t.test("revogação MULTI conclui a nota atrasada sem encaminhar a conversa", async () => {
+      const contato = "5561910137442";
+      const antes = await notaPendenteComTextoTratado(B, contato, "FALHOU");
+      await f.revogarIsencao(B);
+      try { await lote(); } finally { await f.restaurarIsencao(B); }
+      assert.deepEqual((await nota(B, contato))[0], { estado: "PROCESSADA", texto: null, tipo: "AUDIO", midia: null, origem: null });
+      assert.equal(antes.estado, "IA");
+      assert.deepEqual(await conversa(B, contato), antes);
+    });
+
+    await t.test("desligamento global conclui ambas as notas e encaminha só a que não está atrasada", async () => {
+      const atrasada = "5561910137443", regular = "5561910137444";
+      const antes = await notaPendenteComTextoTratado(A, atrasada, "PROCESSADA");
+      await audio(A, regular, "midia-regular-sem-automacao");
+      await worker.processarLote(deps, { semAutomacao: true });
+      for (const contato of [atrasada, regular]) {
+        assert.deepEqual((await nota(A, contato))[0], { estado: "PROCESSADA", texto: null, tipo: "AUDIO", midia: null, origem: null });
+      }
+      assert.equal(antes.estado, "IA");
+      assert.deepEqual(await conversa(A, atrasada), antes);
+      const cv = await conversa(A, regular);
+      assert.deepEqual([cv.estado, cv.passagem?.origem], ["AGUARDANDO_HUMANO", "AUDIO_NAO_TRANSCRITO"]);
     });
   } finally {
     semGanchos();
