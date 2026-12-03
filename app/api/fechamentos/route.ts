@@ -11,6 +11,7 @@ import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { registrarLeadPublico } from "@/lib/marketing/meta/lead-publico";
+import { hashesDoContato } from "@/lib/marketing/meta/payload";
 import { configuracaoSite } from "@/lib/site/configuracao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
@@ -323,7 +324,13 @@ export async function POST(request: NextRequest) {
     if (consentimentoMeta !== undefined) {
       const empresaId = escopo.empresaId;
       const origem = configuracaoSite().origem;
-      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, origem));
+      const hashesContato = hashesDoContato({
+        clienteId: fechamento.clienteId,
+        email: dados.data.email,
+        telefone: dados.data.telefone,
+        whatsapp: dados.data.whatsapp,
+      });
+      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, hashesContato, origem));
     }
 
     return NextResponse.json(

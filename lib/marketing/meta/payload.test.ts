@@ -1,12 +1,14 @@
 // Meta CAPI (147): corpo do evento — hashes, valor em BRL, código de teste.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eventoTemIdentificador, montarCorpo, montarEvento, type EntradaEvento } from './payload.ts';
+import { eventoTemIdentificador, hashesDoContato, montarCorpo, montarEvento, type EntradaEvento } from './payload.ts';
 import { sha256Hex } from './normalizacao.ts';
 
 const base: EntradaEvento = {
   evento: 'Lead', eventId: 'lead-3f2504e0-4f89-41d3-9a0c-0305e82c3301', ocorridoEm: new Date('2026-12-02T12:00:00Z'),
-  contato: { clienteId: 'AAAAAAAA-0000-4000-8000-000000000001', email: ' Ana@Ex.com ', telefone: '(61) 3344-5566', whatsapp: '61 99876-5432' },
+  hashesContato: hashesDoContato({
+    clienteId: 'AAAAAAAA-0000-4000-8000-000000000001', email: ' Ana@Ex.com ', telefone: '(61) 3344-5566', whatsapp: '61 99876-5432',
+  }),
   valorCentavos: null, urlOrigem: 'https://app.exemplo/b/kidmais/fechamento',
 };
 
@@ -26,8 +28,8 @@ test('Lead: website, hashes de e-mail/telefones/cliente, URL de origem', () => {
 });
 
 test('telefone e WhatsApp iguais viram um hash só', () => {
-  const e = montarEvento({ ...base, contato: { ...base.contato, telefone: '61998765432', whatsapp: '+55 (61) 99876-5432' } });
-  assert.equal((e.user_data.ph as string[]).length, 1);
+  const hashes = hashesDoContato({ clienteId: null, email: null, telefone: '61998765432', whatsapp: '+55 (61) 99876-5432' });
+  assert.deepEqual(hashes.ph, [sha256Hex('5561998765432')]);
 });
 
 test('Purchase: system_generated, valor em reais BRL, sem URL', () => {
@@ -43,9 +45,10 @@ test('SinalConfirmado leva o valor do sinal; sem valor, sem custom_data', () => 
 });
 
 test('sem nenhum identificador o evento não serve', () => {
-  const e = montarEvento({ ...base, contato: { clienteId: null, email: 'x', telefone: '1', whatsapp: null } });
+  const e = montarEvento({ ...base, hashesContato: hashesDoContato({ clienteId: null, email: 'x', telefone: '1' }) });
   assert.deepEqual(e.user_data, {});
   assert.equal(eventoTemIdentificador(e), false);
+  assert.equal(eventoTemIdentificador(montarEvento({ ...base, hashesContato: { em: [] } })), false);
   assert.equal(eventoTemIdentificador(montarEvento(base)), true);
 });
 

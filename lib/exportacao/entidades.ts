@@ -375,7 +375,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     satisfacao_email_simulado: 'Simulação técnica local de envio de e-mail da pesquisa (contém o link); não existe envio real.',
     // 147: credencial da Conversions API e histórico técnico da fila. A negociação de origem já entra no pacote.
     meta_capi_configuracoes: 'Meta: ID do pixel e token da Conversions API cifrado por empresa; credencial de integração, não dado da festa.',
-    meta_capi_eventos: 'Meta: fila técnica de eventos enviados à Conversions API (ids, estado e código de erro); não é dado da festa.',
+    meta_capi_eventos: 'Meta: fila técnica da Conversions API, com hashes de contato dos Leads, estado e código de erro.',
     kidmais107_reparos: 'Registro técnico da migration 107 (nomes de índices, CHECKs e gatilhos reparados); não é dado da empresa.',
     // 129 (registro de migrations no banco, 21/11/2026): tentativas de aplicação de migration, global e sem empresa.
     operacao_migration_tentativas: 'Registro técnico global das tentativas de aplicar migration (ambiente, backup, situação); não é dado da empresa.',

@@ -11,6 +11,8 @@ SELECT to_regclass('public.meta_capi_configuracoes') IS NOT NULL AS configuracoe
          LIKE '%token_iv IS NOT NULL%token_tag IS NOT NULL%token_chave_versao IS NOT NULL%' AS credencial_sem_nulos,
        (SELECT count(*) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND convalidated
           AND conname IN ('kidmais147_ligado_exige','kidmais147_posse_par','kidmais147_dedup','kidmais147_url',
-                          'kidmais147_eventos_ativacao')) = 5 AS restricoes,
+                          'kidmais147_eventos_ativacao','kidmais147_hashes_lead')) = 6 AS restricoes,
        (SELECT count(*) FROM pg_attribute WHERE attrelid IN (to_regclass('public.meta_capi_eventos'), to_regclass('public.meta_capi_configuracoes'))
-          AND attname = 'ativacao' AND atttypid = 'integer'::regtype AND attnotnull AND NOT attisdropped) = 2 AS ativacoes_obrigatorias;
+          AND attname = 'ativacao' AND atttypid = 'integer'::regtype AND attnotnull AND NOT attisdropped) = 2 AS ativacoes_obrigatorias,
+       EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.meta_capi_eventos')
+          AND attname = 'hashes_lead' AND atttypid = 'jsonb'::regtype AND NOT attisdropped) AS hashes_lead;

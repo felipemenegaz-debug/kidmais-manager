@@ -41,3 +41,18 @@ test('a 147, a exportação e a fila dispensam armazenamento de identificadores 
   }
   assert.match(readFileSync(migration, 'utf8'), /ativacao integer NOT NULL CONSTRAINT kidmais147_eventos_ativacao/);
 });
+
+test('a 147 guarda hashes somente para Lead e a fila fica fora da exportação', () => {
+  const sql = readFileSync(migration, 'utf8');
+  assert.match(sql, /hashes_lead jsonb CONSTRAINT kidmais147_hashes_lead CHECK/);
+  assert.match(sql, /WHEN evento <> 'Lead' THEN hashes_lead IS NULL[\s\S]*?WHEN jsonb_typeof\(hashes_lead\) = 'object'[\s\S]*?ELSE false/);
+  assert.match(sql, /hashes_lead - ARRAY\['em', 'ph', 'external_id'\] = '\{\}'::jsonb/);
+  const postcheck = readFileSync('database/checks/20261202_147_postcheck.sql', 'utf8');
+  assert.match(postcheck, /'kidmais147_hashes_lead'/);
+  assert.match(postcheck, /attname = 'hashes_lead' AND atttypid = 'jsonb'::regtype/);
+  const rollback = readFileSync('database/rollback/20261202_147_meta_capi_down.sql', 'utf8');
+  assert.match(rollback, /DROP TABLE IF EXISTS meta_capi_eventos;/);
+  const exportacao = readFileSync('lib/exportacao/entidades.ts', 'utf8');
+  assert.doesNotMatch(exportacao, /tabela:\s*'meta_capi_eventos'/);
+  assert.match(exportacao, /FORA_DO_ESCOPO[\s\S]*meta_capi_eventos:/);
+});

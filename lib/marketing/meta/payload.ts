@@ -1,17 +1,19 @@
 import { hashEmail, hashesDistintos, hashTelefone, sha256Hex, type EventoServidor } from './normalizacao.ts';
 
 /**
- * Montagem do corpo da Conversions API (POST /<versão>/<pixel>/events). Função pura: recebe o que foi lido do banco no
- * momento do envio e devolve o JSON. Nada em claro de contato sai daqui: e-mail, telefone e o id do cliente vão em SHA-256.
+ * Montagem do corpo da Conversions API (POST /<versão>/<pixel>/events) a partir dos identificadores em SHA-256.
  */
 
-export type ContatoCliente = { clienteId: string | null; email: string | null; telefone: string | null; whatsapp: string | null };
+export type ContatoCliente = {
+  clienteId: string | null; email: string | null; telefone?: string | null; whatsapp?: string | null;
+};
+export type HashesContato = Partial<Record<'em' | 'ph' | 'external_id', string[]>>;
 
 export type EntradaEvento = {
   evento: EventoServidor;
   eventId: string;
   ocorridoEm: Date;
-  contato: ContatoCliente;
+  hashesContato: HashesContato;
   valorCentavos: number | null;
   urlOrigem: string | null;
 };
@@ -22,25 +24,28 @@ export type EventoCapi = {
   event_id: string;
   action_source: 'website' | 'system_generated';
   event_source_url?: string;
-  user_data: Record<string, string | string[]>;
+  user_data: HashesContato;
   custom_data?: { currency: 'BRL'; value: number };
 };
 
+export function hashesDoContato(contato: ContatoCliente): HashesContato {
+  const hashes: HashesContato = {};
+  const em = hashEmail(contato.email);
+  const ph = hashesDistintos([hashTelefone(contato.whatsapp), hashTelefone(contato.telefone)]);
+  if (em) hashes.em = [em];
+  if (ph.length) hashes.ph = ph;
+  if (contato.clienteId) hashes.external_id = [sha256Hex(contato.clienteId.toLowerCase())];
+  return hashes;
+}
+
 export function montarEvento(e: EntradaEvento): EventoCapi {
   const website = e.evento === 'Lead';
-  const user_data: Record<string, string | string[]> = {};
-  const em = hashesDistintos([hashEmail(e.contato.email)]);
-  const ph = hashesDistintos([hashTelefone(e.contato.whatsapp), hashTelefone(e.contato.telefone)]);
-  if (em.length) user_data.em = em;
-  if (ph.length) user_data.ph = ph;
-  if (e.contato.clienteId) user_data.external_id = [sha256Hex(e.contato.clienteId.toLowerCase())];
-
   const evento: EventoCapi = {
     event_name: e.evento,
     event_time: Math.floor(e.ocorridoEm.getTime() / 1000),
     event_id: e.eventId,
     action_source: website ? 'website' : 'system_generated',
-    user_data,
+    user_data: e.hashesContato,
   };
   if (website && e.urlOrigem) evento.event_source_url = e.urlOrigem;
   if (e.valorCentavos !== null && (e.evento === 'Purchase' || e.evento === 'SinalConfirmado')) {
@@ -52,7 +57,7 @@ export function montarEvento(e: EntradaEvento): EventoCapi {
 /** Sem nenhum identificador de pessoa a Meta recusa o evento: melhor descartar antes do que gastar tentativas. */
 export function eventoTemIdentificador(e: EventoCapi) {
   const u = e.user_data;
-  return Boolean(u.em || u.ph || u.external_id);
+  return Boolean(u.em?.length || u.ph?.length || u.external_id?.length);
 }
 
 export function montarCorpo(eventos: EventoCapi[], codigoTeste: string | null) {

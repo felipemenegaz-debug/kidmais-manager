@@ -9,7 +9,7 @@
 -- O que muda: duas tabelas novas e uma chave única em fechamentos para as FKs compostas.
 --   meta_capi_configuracoes — uma linha por empresa: ID do conjunto de dados (pixel), token cifrado (AES-256-GCM no
 --                             servidor; o banco só vê bytes), código de teste e chave liga/desliga (desligada por padrão).
---   meta_capi_eventos       — fila de envio à Meta. Só ids e valor; o payload é montado no envio. Erro só como código.
+--   meta_capi_eventos       — fila de envio à Meta. O Lead guarda os hashes do pedido aceito. Erro só como código.
 --
 -- Trava: ADD UNIQUE pega ACCESS EXCLUSIVE em fechamentos e constrói o índice até o COMMIT.
 -- As FKs também travam empresas e contratos até o COMMIT.
@@ -92,6 +92,16 @@ CREATE TABLE meta_capi_eventos (
   -- URL pública do pedido (só o Lead), sem consulta nem fragmento: vira event_source_url.
   url_origem text CONSTRAINT kidmais147_url CHECK (url_origem IS NULL OR (
     char_length(url_origem) <= 500 AND url_origem ~ '^https?://[^?#[:space:]]+$')),
+  hashes_lead jsonb CONSTRAINT kidmais147_hashes_lead CHECK (
+    CASE
+      WHEN evento <> 'Lead' THEN hashes_lead IS NULL
+      WHEN jsonb_typeof(hashes_lead) = 'object' THEN
+        hashes_lead - ARRAY['em', 'ph', 'external_id'] = '{}'::jsonb
+        AND coalesce((hashes_lead->'em')::text, '[]') ~ $re$^\[("[0-9a-f]{64}")?\]$$re$
+        AND coalesce((hashes_lead->'ph')::text, '[]') ~ $re$^\[("[0-9a-f]{64}"(, "[0-9a-f]{64}")?)?\]$$re$
+        AND coalesce((hashes_lead->'external_id')::text, '[]') ~ $re$^\[("[0-9a-f]{64}")?\]$$re$
+      ELSE false
+    END),
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais147_dedup UNIQUE (empresa_id, event_id),
   CONSTRAINT kidmais147_enviado_par CHECK ((estado = 'ENVIADO') = (enviado_em IS NOT NULL)),
@@ -106,7 +116,7 @@ CREATE INDEX kidmais147_eventos_fila ON meta_capi_eventos (empresa_id, proxima_t
 CREATE INDEX kidmais147_eventos_painel ON meta_capi_eventos (empresa_id, criado_em DESC);
 CREATE INDEX kidmais147_eventos_fechamento ON meta_capi_eventos (empresa_id, fechamento_id);
 CREATE INDEX kidmais147_eventos_contrato ON meta_capi_eventos (fechamento_id, contrato_id) WHERE contrato_id IS NOT NULL;
-COMMENT ON TABLE meta_capi_eventos IS '147: fila de eventos da CAPI. Deduplicação por (empresa_id, event_id). Sem dado pessoal; erro só como código.';
+COMMENT ON TABLE meta_capi_eventos IS '147: fila da CAPI com hashes de contato do Lead. Deduplicação por (empresa_id, event_id). Erro só como código.';
 
 -- Isolamento por empresa também no banco (RLS forçada, vale para o dono). Cada transação da aplicação declara a empresa com
 -- set_config('kidmais.meta_empresa', <uuid>, true); só o ciclo da fila declara set_config('kidmais.meta_global', 'on', true),

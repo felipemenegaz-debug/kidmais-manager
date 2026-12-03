@@ -1,6 +1,7 @@
 import { CODIGO_EMPRESA_PUBLICA } from '../../http/empresas-publicas.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 import { registrarLeadDoPedido, urlOrigemCanonica, type Transacao } from './fila.ts';
+import type { HashesContato } from './payload.ts';
 
 /** Identifica a ativação da empresa para apresentar o aceite opcional no fechamento. */
 export async function ativacaoMetaPublica(transacao: Transacao, empresaId: string | undefined) {
@@ -29,7 +30,7 @@ export function urlDoPedidoPublico(origem: string | null, codigoEmpresa: string 
 /** Executado depois da resposta. Uma falha na integração não interfere no pedido. */
 export async function registrarLeadPublico(
   transacao: Transacao,
-  empresaId: string, fechamentoId: string, consentimento: number | undefined, origem: string | null,
+  empresaId: string, fechamentoId: string, consentimento: number | undefined, hashesContato: HashesContato, origem: string | null,
   log: (m: string) => void = (m) => console.warn(m),
 ) {
   if (consentimento === undefined) return null;
@@ -40,7 +41,7 @@ export async function registrarLeadPublico(
       const empresa = (await tx.query<{ codigo: string }>('SELECT codigo FROM public.empresas WHERE id=$1', [empresaId])).rows[0];
       const urlOrigem = urlDoPedidoPublico(origem, empresa?.codigo ?? null);
       if (!urlOrigem) return null;
-      return registrarLeadDoPedido(tx, empresaId, fechamentoId, consentimento, urlOrigem);
+      return registrarLeadDoPedido(tx, empresaId, fechamentoId, consentimento, hashesContato, urlOrigem);
     });
   } catch {
     // Sem detalhe: o erro pode carregar dados do pedido.

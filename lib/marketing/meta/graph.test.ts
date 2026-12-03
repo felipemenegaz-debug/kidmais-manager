@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { codigoDeErro, dependenciasGraph, enviarEventos, modoEnvio, type DependenciasGraph } from './graph.ts';
-import { montarCorpo, montarEvento } from './payload.ts';
+import { hashesDoContato, montarCorpo, montarEvento } from './payload.ts';
 
 const corpo = { data: [{ event_name: 'Lead', event_id: 'lead-1' }], test_event_code: 'TEST1' };
 const falhaDeRede = async () => { throw new TypeError('rede'); };
@@ -38,7 +38,7 @@ test('real: POST /<versão>/<pixel>/events, token só no cabeçalho, corpo com t
     return Response.json({ events_received: 1, fbtrace_id: 'x' });
   });
   const evento = montarEvento({ evento: 'Lead', eventId: 'lead-1', ocorridoEm: new Date('2026-12-02T12:00:00Z'),
-    contato: { clienteId: null, email: 'email@exemplo.test', telefone: null, whatsapp: null },
+    hashesContato: hashesDoContato({ clienteId: null, email: 'email@exemplo.test' }),
     urlOrigem: 'https://app.exemplo/b/kidmais/fechamento', valorCentavos: null });
   const corpoLead = montarCorpo([evento], 'TEST1');
   const r = await enviarEventos(deps, '123456789012', 'TOKEN_SECRETO_DE_TESTE_123', corpoLead);

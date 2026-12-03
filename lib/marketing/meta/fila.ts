@@ -4,7 +4,7 @@ import { decifrarTokenMeta, CredencialMetaError } from './credencial.ts';
 import { escopoDaEmpresaMeta, escopoGlobalMeta } from './escopo.ts';
 import { enviarEventos, type DependenciasGraph, type ResultadoEnvio } from './graph.ts';
 import { eventIdDe } from './normalizacao.ts';
-import { eventoTemIdentificador, montarCorpo, montarEvento, type EventoCapi } from './payload.ts';
+import { eventoTemIdentificador, hashesDoContato, montarCorpo, montarEvento, type EventoCapi, type HashesContato } from './payload.ts';
 
 /**
  * Fila da Conversions API (147).
@@ -18,8 +18,8 @@ import { eventoTemIdentificador, montarCorpo, montarEvento, type EventoCapi } fr
  * Deduplicação: UNIQUE (empresa_id, event_id) + ON CONFLICT DO NOTHING; o event_id é determinístico.
  * Envio: a reserva é feita por empresa, logo antes do envio dela, com um `posse_id` novo; concluir ou descartar exige
  * esse id (uma conclusão atrasada, depois de outra instância reservar de novo, não altera nada). Espera crescente, teto
- * de tentativas. A linha guarda só ids, valor e a URL pública do pedido; e-mail e telefone são lidos no envio e vão com
- * hash. O erro é só um código. Alcance: RLS da 147 (escopo.ts).
+ * de tentativas. O Lead guarda os hashes do pedido aceito e os reutiliza em cada tentativa. Para sinal e contrato,
+ * os identificadores são calculados no preparo. O erro é só um código. Alcance: RLS da 147 (escopo.ts).
  */
 
 export const MAX_TENTATIVAS = 8;
@@ -51,17 +51,17 @@ export function urlOrigemCanonica(url: string | null | undefined) {
 
 /** Enfileira um Lead da empresa quando o pedido e o aceite pertencem à ativação vigente. */
 export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, fechamentoId: string,
-  consentimento: number | undefined, urlOrigem: string | null = null) {
+  consentimento: number | undefined, hashesContato: HashesContato, urlOrigem: string | null = null) {
   if (consentimento === undefined) return null;
   await escopoDaEmpresaMeta(tx, empresaId);
   const eventId = eventIdDe('Lead', fechamentoId);
   const { rowCount } = await tx.query(
-    `INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, ocorrido_em, url_origem, ativacao)
-     SELECT f.empresa_id, $3, 'Lead', f.id, f.criado_em, $4, c.ativacao
+    `INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, ocorrido_em, url_origem, ativacao, hashes_lead)
+     SELECT f.empresa_id, $3, 'Lead', f.id, f.criado_em, $4, c.ativacao, $6
        FROM fechamentos f JOIN meta_capi_configuracoes c ON c.empresa_id=f.empresa_id AND c.ligado
       WHERE f.empresa_id=$1 AND f.id=$2 AND c.ativacao=$5 AND f.criado_em >= c.ligado_em
      ON CONFLICT (empresa_id, event_id) DO NOTHING`,
-    [empresaId, fechamentoId, eventId, urlOrigemCanonica(urlOrigem), consentimento]);
+    [empresaId, fechamentoId, eventId, urlOrigemCanonica(urlOrigem), consentimento, hashesContato]);
   return rowCount ? eventId : null;
 }
 
@@ -128,7 +128,8 @@ export async function varrer(tx: DbExecutor) {
 // Envio
 
 type Reservado = { id: string; empresa_id: string; ativacao: number; event_id: string; evento: 'Lead' | 'SinalConfirmado' | 'Purchase';
-  fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null };
+  fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null;
+  hashes_lead: HashesContato | null };
 
 const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= clock_timestamp() AND (posse_ate IS NULL OR posse_ate < clock_timestamp())`;
 
@@ -148,7 +149,7 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
                      WHERE empresa_id = $1 AND ${ELEGIVEL}
                      ORDER BY proxima_tentativa_em LIMIT $4 FOR UPDATE SKIP LOCKED)
     RETURNING e.id::text, e.empresa_id::text, e.event_id, e.evento, e.fechamento_id::text, e.valor_centavos::text,
-              e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao`, [empresaId, posseId, POSSE_MINUTOS, limite]);
+              e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao, e.hashes_lead`, [empresaId, posseId, POSSE_MINUTOS, limite]);
   return rows;
 }
 
@@ -247,11 +248,16 @@ export async function processarCiclo(deps: DependenciasFila) {
       }
       const eventos: ParaEnviar[] = [];
       for (const r of vigentes) {
-        const contato = (await tx.query<Contato>(`SELECT cl.id::text AS cliente_id, cl.email, cl.telefone, cl.whatsapp
-          FROM fechamentos f LEFT JOIN clientes cl ON cl.id = f.cliente_id WHERE f.empresa_id=$1 AND f.id=$2`, [empresaId, r.fechamento_id])).rows[0];
+        let hashesContato = r.hashes_lead ?? {};
+        if (r.evento !== 'Lead') {
+          const contato = (await tx.query<Contato>(`SELECT cl.id::text AS cliente_id, cl.email, cl.telefone, cl.whatsapp
+            FROM fechamentos f LEFT JOIN clientes cl ON cl.id = f.cliente_id WHERE f.empresa_id=$1 AND f.id=$2`, [empresaId, r.fechamento_id])).rows[0];
+          hashesContato = hashesDoContato({ clienteId: contato?.cliente_id ?? null, email: contato?.email ?? null,
+            telefone: contato?.telefone, whatsapp: contato?.whatsapp });
+        }
         const evento = montarEvento({
           evento: r.evento, eventId: r.event_id, ocorridoEm: new Date(r.ocorrido_em),
-          contato: { clienteId: contato?.cliente_id ?? null, email: contato?.email ?? null, telefone: contato?.telefone ?? null, whatsapp: contato?.whatsapp ?? null },
+          hashesContato,
           valorCentavos: r.valor_centavos === null ? null : Number(r.valor_centavos), urlOrigem: r.url_origem,
         });
         if (!eventoTemIdentificador(evento)) {

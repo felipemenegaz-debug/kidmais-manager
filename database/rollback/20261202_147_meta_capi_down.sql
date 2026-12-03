@@ -1,5 +1,5 @@
 -- Rollback da 147 (Conversions API da Meta). Apaga as duas tabelas novas, a função de RLS e a chave única em fechamentos.
--- A remoção das tabelas apaga a fila e seus vínculos de ativação. A configuração guarda o token cifrado de cada
+-- A remoção das tabelas apaga a fila, os hashes de contato dos Leads e os vínculos de ativação. A configuração guarda o token cifrado de cada
 -- empresa (refazer o cadastro depois).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
