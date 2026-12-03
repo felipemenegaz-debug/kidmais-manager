@@ -27,6 +27,7 @@ export async function POST(request: NextRequest, context: Context) {
     try {
         const { id, credencial } = await autorizar(request, context);
         const data = await criarFechamentoAdministrativo(id, await request.json(), credencial);
-        return jsonNoStore({ ok: true, data }, { status: 201 });
+        // F3a-1: a mesma intenção repetida devolve o fechamento já criado (200, `reutilizado`), sem criar outro.
+        return jsonNoStore({ ok: true, data }, { status: data.reutilizado ? 200 : 201 });
     } catch (error) { return apiErrorResponse(error); }
 }
