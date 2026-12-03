@@ -16,7 +16,7 @@ function resumo(valores:boolean){
     cancelaram:{unidade:'PESSOA',quantidade:0},emAberto:{unidade:'PESSOA',quantidade:1},perdidas:{unidade:'PESSOA',quantidade:0},
     contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:1},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
     pedidos:{unidade:'OPORTUNIDADE',quantidade:4},propostaRegistrada:{unidade:'PESSOA',quantidade:1},propostaIdentificadaNaConversa:{unidade:'PESSOA',quantidade:1},
-    propostaInferidaPelaEtapa:{unidade:'PESSOA',quantidade:0}};
+    propostaInferidaPelaEtapa:{unidade:'PESSOA',quantidade:0},cancelamentos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(80000),semValor:1}};
   const movInd={propostas:{unidade:'OPORTUNIDADE',quantidade:2},contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:0},
     cancelamentos:{unidade:'CONTRATO',quantidade:0,valorCentavos:v(0)},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
     recebidoSemContratoVinculado:{unidade:'SINAL',quantidade:0,valorCentavos:v(0)},recebimentos:{unidade:'LANCAMENTO',quantidade:3,valorCentavos:v(150000)},
@@ -30,7 +30,7 @@ function resumo(valores:boolean){
     movimento:{leitura:'MOVIMENTO',unidades:{},linhas:[linha('campanha:c1','CAMPANHA',{campanhaId:'c1',campanhaNome:'Dezembro'},movInd)],total:linha('total','TOTAL',{},movInd)},
     lacunas:{semDataDeAssinatura:{quantidade:1,valorCentavos:v(70000),semValor:2,itens:[{tipo:'CONTRATO',id:'ct9',nome:'Família Importada',data:null,oportunidadeIds:['o9'],importado:true,valorCentavos:v(70000)}]},
       semCampanha:{quantidade:1,itens:[{id:'k5',alvoTipo:'CONTATO',nome:'Contato sem origem',data:'2026-12-05',linha:'NAO_REGISTRADA'}]}},
-    correcoesDepoisDoPeriodo:{quantidade:1,itens:[{id:'x1',alvoTipo:'CONTATO',data:'2027-01-02',registradoEm:'2027-01-02T10:00:00Z',motivo:'link errado',autor:null,
+    correcoesDepoisDoPeriodo:{quantidade:1,observacao:'A lista mostra as alterações, não reconstrói o crédito de cada data.',itens:[{id:'x1',alvoTipo:'CONTATO',data:'2027-01-02',registradoEm:'2027-01-02T10:00:00Z',motivo:'link errado',autor:null,
       anterior:{campanhaId:null,campanhaNome:null,origemCodigo:'INSTAGRAM'},nova:{campanhaId:'c1',campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'}}]}};
 }
 // Rodada 2 (classe 6): `dadosDe` é a URL a que os dados respondem; por padrão, a mesma pedida (resposta atual).
@@ -163,4 +163,21 @@ test('rodada 1 (P2-a, P1-6): lista com nível da proposta, "sem data" na inferid
   assert.equal(itemTexto({nome:'A',data:'2026-12-01',outrasEmAberto:1},br),'A · 01/12/2026 · 1 outra em aberto');
   assert.equal(semValorTexto(0),null);
   assert.equal(autoriaTexto({autor:null,registradoEm:'2027-01-02T10:00:00Z'}),'autor não registrado, 02/01/2027, 07:00');
+});
+
+test('rodada 3: estado atual no cabeçalho e nas definições; trilha com a observação; cancelamentos da safra com subtotal e contagem sem valor por linha',()=>{
+  const {modulo}=carregar(resumo(true));
+  const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  for(const t of ['Situação de hoje (31/12/2026): os números refletem o estado atual dos registros.',
+    'números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje)',
+    'A lista mostra as alterações, não reconstrói o crédito de cada data.','acompanhadas até hoje']) assert.ok(html.includes(t),t);
+  assert.ok(!html.includes('data de referência'));
+  const sec=html.slice(html.indexOf('Cancelamentos da safra'));
+  assert.ok(sec.length>0);
+  const fim=sec.indexOf('</details>');
+  const bloco=sec.slice(0,fim);
+  assert.match(bloco,/Cancelamentos da safra: 2 contratos · subtotal R\$\s?800,00 · 1 item sem valor registrado/);
+  // Por linha (campanha) e no total: subtotal e contagem sem valor.
+  assert.equal((bloco.match(/subtotal R\$\s?800,00 · 1 item sem valor registrado/g)??[]).length,3,'resumo + Dezembro + Total');
+  assert.ok(bloco.includes('Dezembro:'));
 });

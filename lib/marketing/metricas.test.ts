@@ -53,22 +53,19 @@ test('origem da negociação: uma só regra de herança (primeira negociação, 
   assert.ok(atrib.includes('AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))'), 'só a primeira negociação do cliente');
   // Desde 03/12/2026 a regra única é a atribuição EFETIVA da oportunidade, que começa pela da negociação (com a herança).
   assert.ok(atrib.includes('FROM (${SQL_ORIGEM_NEGOCIACAO}) n JOIN marketing_atribuicoes an ON an.id = n.id'), 'a efetiva parte da negociação com herança');
-  // Conversão por campanha (rodada 2, classe 7): as vigentes de cada nível da cadeia são lidas SÓ para a trilha decidir se
-  // uma correção mudou a efetiva (aliases fa/ca/ka, colunas cad_*). O crédito da linha continua vindo da efetiva (alias a).
+  // Conversão por campanha (rodada 3, simplificação 1): a trilha lista as correções de qualquer nível ligado à oportunidade
+  // sem reconstruir o crédito de cada data, então não há junções paralelas por nível (fa/ca/ka). O crédito vem só da efetiva (alias a).
   const SO_TRILHA = /^\s*LEFT JOIN marketing_atribuicoes (fa|ca|ka) ON .*$/gm;
   for (const arquivo of ['lib/marketing/metricas.ts', 'lib/marketing/conversao-campanha.ts']) {
     const fonte = readFileSync(arquivo, 'utf8');
     assert.ok(fonte.includes('LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true'), arquivo);
-    const conversao = arquivo.endsWith('conversao-campanha.ts');
-    assert.equal((fonte.match(SO_TRILHA) ?? []).length, conversao ? 3 : 0, `${arquivo}: só as junções da trilha`);
-    if (conversao) {
-      for (const alias of ['fa', 'ca', 'ka']) {
-        const usos = fonte.match(new RegExp(`\\b${alias}\\.(campanha_id|origem_codigo)\\b[^,\\n]*`, 'g')) ?? [];
-        assert.ok(usos.length === 2 && usos.every((u) => / AS cad_[fck]_(campanha|origem)$/.test(u)), `${alias}: só nas colunas da cadeia: ${usos}`);
-      }
-    }
+    assert.equal((fonte.match(SO_TRILHA) ?? []).length, 0, `${arquivo}: nenhuma junção por nível paralela à efetiva`);
     assert.doesNotMatch(fonte.replace(SO_TRILHA, ''), /alvo_tipo = 'FECHAMENTO'/, `${arquivo}: nenhuma junção paralela que ignore a herança`);
   }
+  // Rodada 3 (P2): a receita do painel usa a mesma data civil de recebimento do Financeiro e da conversão.
+  const metricas = readFileSync('lib/marketing/metricas.ts', 'utf8');
+  assert.ok(metricas.includes('${sqlDataRecebimento("r", "v")} BETWEEN $2::date AND $3::date'), 'metricas: sqlDataRecebimento');
+  assert.doesNotMatch(metricas, /recebido_em AT TIME ZONE/, 'metricas: nenhuma data de recebimento própria');
   assert.ok(readFileSync('components/festas/FestaConsole.tsx', 'utf8')
     .includes('<OrigemPainel key={data.contrato.fechamento_id} alvoTipo="FECHAMENTO" alvoId={data.contrato.fechamento_id}/>'), 'festa mostra a origem da negociação');
 });

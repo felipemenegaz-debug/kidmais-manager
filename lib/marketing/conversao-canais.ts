@@ -21,27 +21,30 @@ import { hojeSaoPaulo } from "./utm.ts";
  *
  * Unidade: no painel e no MCP vem do pedido e é provada aqui (`exigirUnidadeDaEmpresa`); no Copiloto vem só da unidade
  * comprovada no contexto da tela, nunca do modelo.
- * Referência: padrão = hoje em São Paulo; quando o período termina depois de hoje, o padrão é o fim do período (a
- * referência nunca pode ser anterior ao fim).
+ * Estado atual (rodada 3, simplificação 1): nenhum canal recebe data de referência. A leitura é sempre do estado atual
+ * dos registros; a referência é hoje em São Paulo pelo relógio da leitura e volta no cabeçalho (`filtros.referencia`),
+ * junto com `lidoEm`.
+ * Linha (simplificação 3): chave PÚBLICA opaca devolvida pelo resumo (`campanha:<uuid>`, `origem:<hash>`, `desconhecida`,
+ * `nao_registrada`, `anterior`, `total`); o detalhe confere que ela existe na leitura e recusa sem ecoar o texto.
  */
 const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(dataCivil, "Data inexistente.");
 export const entradaResumoConversao = z.object({
-  de: data, ate: data, unidadeId: z.string().uuid().optional(), referencia: data.optional(),
+  de: data, ate: data, unidadeId: z.string().uuid().optional(),
 }).strict();
+/** Formato das chaves públicas de linha (o conjunto real é conferido pelo módulo na leitura). */
+export const FORMATO_CHAVE_LINHA = /^(total|desconhecida|nao_registrada|anterior|campanha:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|origem:[0-9a-f]{12})$/;
 const pedidoDetalhe = {
   leitura: z.enum(["SAFRA", "MOVIMENTO"]),
   indicador: z.string().min(1).max(64).regex(/^[A-Za-z]+$/),
-  linha: z.string().min(1).max(120),
+  linha: z.string().max(64).regex(FORMATO_CHAVE_LINHA),
 };
 export const entradaDetalheConversao = entradaResumoConversao.extend(pedidoDetalhe).strict();
 /**
- * Copiloto: sem unidade (a unidade é a comprovada na tela). Período opcional: a pergunta em texto livre ("como está a
- * conversão por campanha?") chega pelo /conversa sem datas e usa o mesmo período padrão do painel.
+ * Copiloto: sem unidade (a unidade é a comprovada na tela) e sem filtro de campanha (simplificação 2: a resposta traz
+ * sempre a tabela de todas as linhas). Período opcional: sem datas, usa o mesmo período padrão do painel e diz qual usou.
  */
 const baseConversaoCopiloto = z.object({
-  de: data.optional(), ate: data.optional(), referencia: data.optional(),
-  /** Rodada 2 (classe 5): nome (ou código) da campanha como o operador escreveu; resolvido só dentro do tenant. */
-  campanha: z.string().trim().min(1).max(120).optional(),
+  de: data.optional(), ate: data.optional(),
 }).strict();
 type PeriodoCopiloto = { de?: string; ate?: string };
 const periodoCoerente = <T extends z.ZodType<PeriodoCopiloto>>(schema: T) => schema
@@ -51,7 +54,7 @@ export const entradaResumoConversaoCopiloto = periodoCoerente(baseConversaoCopil
 export const entradaDetalheConversaoCopiloto = periodoCoerente(baseConversaoCopiloto.extend(pedidoDetalhe).strict());
 
 export type PedidoConversao = {
-  de: string; ate: string; unidadeId?: string | null; referencia?: string;
+  de: string; ate: string; unidadeId?: string | null;
   detalhe?: { leitura: Leitura; indicador: string; linha: string };
 };
 
@@ -77,8 +80,8 @@ const MAPAS_ESTRUTURAIS = new Set(["unidades"]);
 
 /**
  * Revisão adversarial da classe 2: a origem PERSONALIZADA tem código derivado do rótulo digitado pela empresa
- * (`codigoPersonalizado`: "Indicação Bia 61 99876-5432" ⇒ "P_INDICACAO_BIA_61_99876_5432"). Esse código sai em campos
- * estruturais (origemCodigo, comoConheceu, chave e linha "origem:P_…"), que não passam pelo ocultador. Dentro de um código
+ * (`codigoPersonalizado`: "Indicação Bia 61 99876-5432" ⇒ "P_INDICACAO_BIA_61_99876_5432"). Esse código sai nos rótulos
+ * estruturais (origemCodigo, comoConheceu), que não passam pelo ocultador; a chave da linha já é opaca (`origem:<hash>`). Dentro de um código
  * P_, qualquer sequência de números com 6 dígitos ou mais (telefone, CPF, CNPJ, mesmo separada por "_") vira OCULTO.
  * O código das origens padrão e os ids não têm "P_" nem dígitos assim e ficam iguais.
  */
@@ -107,27 +110,6 @@ export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConve
   return mascararProfundo(r, null, (t) => ocultarDadosPessoais(t)) as T;
 }
 
-export type CampanhaResolvida = { tipo: "UMA"; id: string; nome: string } | { tipo: "NENHUMA" } | { tipo: "VARIAS"; nomes: string[] };
-
-const normalizarNome = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/["“”']/g, "").replace(/\s+/g, " ").trim();
-
-/**
- * Copiloto (rodada 2, classe 5): campanha citada pelo operador ⇒ uma campanha DO TENANT comprovado. Igualdade do nome
- * ou do código normalizados (sem acento, caixa, aspas, espaços extras); sem igualdade, nome ou código que contém o texto.
- * Arquivadas entram (o período pode ser antigo). Nomes devolvidos já passam pelo ocultador (saem para a IA).
- */
-export async function resolverCampanhaConversao(tx: DbExecutor, empresaId: string, citada: string): Promise<CampanhaResolvida> {
-  const alvo = normalizarNome(citada);
-  if (!alvo) return { tipo: "NENHUMA" };
-  const { rows } = await tx.query<{ id: string; nome: string; codigo: string }>(
-    "SELECT id::text AS id, nome, codigo FROM marketing_campanhas WHERE empresa_id = $1::uuid ORDER BY nome, id", [empresaId]);
-  const iguais = rows.filter((c) => normalizarNome(c.nome) === alvo || normalizarNome(c.codigo) === alvo);
-  const candidatas = iguais.length ? iguais : rows.filter((c) => normalizarNome(c.nome).includes(alvo) || normalizarNome(c.codigo).includes(alvo));
-  if (candidatas.length === 1) return { tipo: "UMA", id: candidatas[0].id, nome: ocultarDadosPessoais(candidatas[0].nome) };
-  if (!candidatas.length) return { tipo: "NENHUMA" };
-  return { tipo: "VARIAS", nomes: candidatas.slice(0, 10).map((c) => ocultarDadosPessoais(c.nome)) };
-}
-
 /** Texto do operador ecoado de volta à IA: o mesmo ocultador (o operador pode ter colado um telefone na pergunta). */
 export const textoLivreParaIa = (t: string) => ocultarDadosPessoais(t);
 
@@ -137,11 +119,6 @@ export async function exigirLeituraConversao(tx: DbExecutor, tenant: TenantCompr
   await exigirCapacidadeMarketing(tx, tenant, "MARKETING_VISUALIZAR");
 }
 
-export function referenciaPadrao(ate: string, agora: Date = new Date()) {
-  const hoje = hojeSaoPaulo(agora);
-  return ate > hoje ? ate : hoje;
-}
-
 export async function lerConversaoNoTenant(
   tx: DbExecutor, tenant: TenantComprovado, pedido: PedidoConversao, opcoes: { valores: boolean; agora?: Date },
 ): Promise<ResumoConversao | DetalheConversao> {
@@ -149,8 +126,7 @@ export async function lerConversaoNoTenant(
   const unidadeId = await exigirUnidadeDaEmpresa(tx, empresaId, pedido.unidadeId ?? null);
   const agora = opcoes.agora ?? new Date();
   const filtro = {
-    empresaId, de: pedido.de, ate: pedido.ate, unidadeId, referencia: pedido.referencia ?? referenciaPadrao(pedido.ate, agora),
-    permissoes: { valores: opcoes.valores }, agora,
+    empresaId, de: pedido.de, ate: pedido.ate, unidadeId, permissoes: { valores: opcoes.valores }, agora,
   };
   return pedido.detalhe ? detalheConversaoCampanha(tx, { ...filtro, ...pedido.detalhe }) : resumoConversaoCampanha(tx, filtro);
 }
@@ -170,7 +146,7 @@ export function pedidoDaUrl(parametros: URLSearchParams, detalhe: boolean, agora
     de: parametros.get("de") || padrao.de,
     ate: parametros.get("ate") || padrao.ate,
   };
-  for (const chave of ["unidadeId", "referencia", ...(detalhe ? ["leitura", "indicador", "linha"] : [])]) {
+  for (const chave of ["unidadeId", ...(detalhe ? ["leitura", "indicador", "linha"] : [])]) {
     const v = parametros.get(chave);
     if (v) bruto[chave] = v;
   }
@@ -178,19 +154,18 @@ export function pedidoDaUrl(parametros: URLSearchParams, detalhe: boolean, agora
   if (!lido.success) {
     const campo = String(lido.error.issues[0]?.path[0] ?? "");
     if (campo === "unidadeId") throw new MarketingError("MARKETING_UNIDADE_INVALIDA", "Unidade não encontrada nesta empresa.", 404);
-    if (campo === "referencia") throw new MarketingError("MARKETING_REFERENCIA_INVALIDA", "Data de referência inválida.", 400);
     if (campo === "de" || campo === "ate") throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
     if (campo === "leitura") throw new MarketingError("MARKETING_LEITURA_INVALIDA", "Leitura desconhecida.", 400);
+    if (campo === "linha") throw new MarketingError("MARKETING_LINHA_INVALIDA", "Linha desconhecida.", 400);
     throw new MarketingError("MARKETING_INDICADOR_INVALIDO", "Indicador desconhecido.", 400);
   }
   return paraPedido(lido.data);
 }
 
 /** Entrada já validada por um dos schemas acima ⇒ pedido do módulo (sem transformar nada). */
-export function paraPedido(entrada: { de: string; ate: string; unidadeId?: string | null; referencia?: string; leitura?: Leitura; indicador?: string; linha?: string }): PedidoConversao {
+export function paraPedido(entrada: { de: string; ate: string; unidadeId?: string | null; leitura?: Leitura; indicador?: string; linha?: string }): PedidoConversao {
   return {
     de: entrada.de, ate: entrada.ate, unidadeId: entrada.unidadeId ?? null,
-    ...(entrada.referencia ? { referencia: entrada.referencia } : {}),
     ...(entrada.leitura && entrada.indicador && entrada.linha ? { detalhe: { leitura: entrada.leitura, indicador: entrada.indicador, linha: entrada.linha } } : {}),
   };
 }

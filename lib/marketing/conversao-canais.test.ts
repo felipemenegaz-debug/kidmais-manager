@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   entradaDetalheConversao, entradaDetalheConversaoCopiloto, entradaResumoConversao, entradaResumoConversaoCopiloto, codigoEstruturalParaIa, mascararConversaoParaIa, paraPedido, pedidoDaUrl,
-  periodoDoPedido, referenciaPadrao,
+  FORMATO_CHAVE_LINHA, periodoDoPedido,
 } from "./conversao-canais.ts";
-import { montarResumoConversao, type BaseConversao } from "./conversao-campanha.ts";
+import { chaveOrigem, montarResumoConversao, type BaseConversao } from "./conversao-campanha.ts";
 import { MarketingError } from "./erros.ts";
 import { podeLerFinanceiro, PAPEIS_LEITURA_FINANCEIRA } from "../financeiro/leitura.ts";
 
@@ -12,25 +12,23 @@ const AGORA = new Date("2026-12-03T02:30:00Z"); // 02/12 23:30 em São Paulo
 const UNIDADE = "11111111-1111-4111-8111-111111111111";
 const codigo = (fn: () => unknown) => { try { fn(); } catch (e) { return e instanceof MarketingError ? `${e.code}:${e.httpStatus}` : String(e); } return "ok"; };
 
-test("referência padrão: hoje em São Paulo; nunca antes do fim do período", () => {
-  assert.equal(referenciaPadrao("2026-11-30", AGORA), "2026-12-02");
-  assert.equal(referenciaPadrao("2026-12-31", AGORA), "2026-12-31");
-});
-
-test("pedido da URL: período padrão igual ao do resumo; unidade, referência e detalhe validados", () => {
+test("pedido da URL: período padrão igual ao do resumo; unidade e detalhe validados; referência não é parâmetro (rodada 3)", () => {
   assert.deepEqual(pedidoDaUrl(new URLSearchParams(), false, AGORA), { de: "2026-11-03", ate: "2026-12-02", unidadeId: null });
-  assert.deepEqual(pedidoDaUrl(new URLSearchParams({ de: "2026-11-01", ate: "2026-11-30", unidadeId: UNIDADE, referencia: "2026-12-01" }), false, AGORA),
-    { de: "2026-11-01", ate: "2026-11-30", unidadeId: UNIDADE, referencia: "2026-12-01" });
-  const det = pedidoDaUrl(new URLSearchParams({ de: "2026-11-01", ate: "2026-11-30", leitura: "SAFRA", indicador: "contratos", linha: "campanha:x" }), true, AGORA);
-  assert.deepEqual(det.detalhe, { leitura: "SAFRA", indicador: "contratos", linha: "campanha:x" });
+  // Simplificação 1: "referencia" na URL é ignorada (a leitura é sempre a de hoje), inclusive malformada.
+  for (const referencia of ["2026-12-01", "01/12/2026", "2027-02-31"]) {
+    assert.deepEqual(pedidoDaUrl(new URLSearchParams({ de: "2026-11-01", ate: "2026-11-30", unidadeId: UNIDADE, referencia }), false, AGORA),
+      { de: "2026-11-01", ate: "2026-11-30", unidadeId: UNIDADE });
+  }
+  const CAMPANHA = "campanha:22222222-2222-4222-8222-222222222222";
+  const det = pedidoDaUrl(new URLSearchParams({ de: "2026-11-01", ate: "2026-11-30", leitura: "SAFRA", indicador: "contratos", linha: CAMPANHA }), true, AGORA);
+  assert.deepEqual(det.detalhe, { leitura: "SAFRA", indicador: "contratos", linha: CAMPANHA });
   // Parâmetros do detalhe são ignorados no resumo (não viram pedido de detalhe).
   assert.equal(pedidoDaUrl(new URLSearchParams({ leitura: "SAFRA", indicador: "contratos", linha: "total" }), false, AGORA).detalhe, undefined);
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ unidadeId: "abc" }), false, AGORA)), "MARKETING_UNIDADE_INVALIDA:404");
-  assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ referencia: "01/12/2026" }), false, AGORA)), "MARKETING_REFERENCIA_INVALIDA:400");
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ de: "2026-1-01" }), false, AGORA)), "MARKETING_PERIODO_INVALIDO:400");
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ leitura: "OUTRA", indicador: "contratos", linha: "total" }), true, AGORA)), "MARKETING_LEITURA_INVALIDA:400");
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ leitura: "SAFRA", indicador: "x;drop", linha: "total" }), true, AGORA)), "MARKETING_INDICADOR_INVALIDO:400");
-  assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ leitura: "SAFRA", indicador: "contratos" }), true, AGORA)), "MARKETING_INDICADOR_INVALIDO:400");
+  assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ leitura: "SAFRA", indicador: "contratos" }), true, AGORA)), "MARKETING_LINHA_INVALIDA:400");
 });
 
 test("schemas estritos: empresa nunca vem do pedido; Copiloto não aceita unidade (vem da tela)", () => {
@@ -43,7 +41,11 @@ test("schemas estritos: empresa nunca vem do pedido; Copiloto não aceita unidad
   assert.equal(entradaResumoConversaoCopiloto.safeParse({ ...p, unidadeId: UNIDADE }).success, false);
   assert.equal(entradaDetalheConversaoCopiloto.safeParse({ ...p, unidadeId: UNIDADE, leitura: "SAFRA", indicador: "contratos", linha: "total" }).success, false);
   assert.equal(entradaResumoConversao.safeParse({ ...p, unidadeId: "abc" }).success, false);
-  assert.deepEqual(paraPedido({ ...p, referencia: "2026-12-01" }), { ...p, unidadeId: null, referencia: "2026-12-01" });
+  assert.deepEqual(paraPedido(p), { ...p, unidadeId: null });
+  // Simplificação 1: referência não é entrada pública em nenhum canal.
+  for (const schema of [entradaResumoConversao, entradaResumoConversaoCopiloto]) assert.equal(schema.safeParse({ ...p, referencia: "2026-12-01" }).success, false);
+  // Simplificação 2: o Copiloto não aceita campanha.
+  assert.equal(entradaResumoConversaoCopiloto.safeParse({ ...p, campanha: "Primavera" }).success, false);
 });
 
 test("porta financeira única: papéis administrativos leem valores; os demais não", () => {
@@ -58,7 +60,6 @@ test("rodada 1 (P3-2): data civil real nos schemas e na URL", () => {
     assert.equal(schema.safeParse({ de: "2028-02-01", ate: "2028-02-29" }).success, true);
   }
   assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ de: "2027-02-01", ate: "2027-02-31" }), false, AGORA)), "MARKETING_PERIODO_INVALIDO:400");
-  assert.equal(codigo(() => pedidoDaUrl(new URLSearchParams({ referencia: "2027-02-31" }), false, AGORA)), "MARKETING_REFERENCIA_INVALIDA:400");
 });
 
 test("rodada 1 (P1-1): Copiloto com período opcional = período padrão do painel", () => {
@@ -80,7 +81,7 @@ test("rodada 1 (P1-4): mascarador da IA no resumo — nome das lacunas e motivo 
     correcoes: [{ id: "x1", alvoTipo: "CONTATO", alvoId: "k1", data: "2026-12-10", registradoEm: "2026-12-10T10:00:00Z", motivo: "pediu " + pii, autor: "Gestora",
       anonimizada: false, anterior: { campanhaId: null, campanhaNome: null, origemCodigo: "DESCONHECIDA" }, nova: { campanhaId: null, campanhaNome: null, origemCodigo: "INSTAGRAM" } }],
   };
-  const painel = montarResumoConversao(b, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", referencia: "2026-12-31", permissoes: { valores: true }, agora: AGORA });
+  const painel = montarResumoConversao(b, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: true }, agora: AGORA });
   assert.ok(JSON.stringify(painel).includes("bia@exemplo.com"), "a tela mantém o texto integral");
   const ia = mascararConversaoParaIa(painel);
   const json = JSON.stringify(ia);
@@ -118,11 +119,13 @@ const PEDACOS_VAZADOS = ["bia.teste@exemplo.com", "99876-5432", "987.654.321-00"
 test("rodada 2 (classe 2): mascarador profundo — JSON completo do resumo e de todo detalhe sem e-mail, telefone ou CPF", async () => {
   const { INDICADORES_SAFRA, INDICADORES_MOVIMENTO, montarDetalheConversao } = await import("./conversao-campanha.ts");
   const b = baseComDadosPessoais(DADOS_PESSOAIS_FICTICIOS.join(" "));
-  const filtro = { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", referencia: "2026-12-31", permissoes: { valores: true }, agora: AGORA };
+  const filtro = { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: true }, agora: AGORA };
   const painel = montarResumoConversao(b, filtro);
   const telas = [painel, ...(["SAFRA", "MOVIMENTO"] as const).flatMap((leitura) =>
     Object.keys(leitura === "SAFRA" ? INDICADORES_SAFRA : INDICADORES_MOVIMENTO).flatMap((indicador) =>
-      ["total", "campanha:c-k1", "nao_registrada"].map((linha) => montarDetalheConversao(b, filtro, { leitura, indicador, linha }))))];
+      // Rodada 3: só as chaves que existem em cada leitura (outra chave é recusada).
+      [...(leitura === "SAFRA" ? painel.safra : painel.movimento).linhas.map((l) => l.chave), "total"].map((linha) => montarDetalheConversao(b, filtro, { leitura, indicador, linha }))))];
+  assert.ok(painel.safra.linhas.some((l) => l.chave === "nao_registrada") && painel.safra.linhas.some((l) => l.chave === "campanha:c-k1"));
   const textoTela = JSON.stringify(telas);
   for (const campo of ["Bia ", "Promo ", "Gestora ", "pediu ", "caro ", "Antiga "]) assert.ok(textoTela.includes(campo + DADOS_PESSOAIS_FICTICIOS[0]), "a tela mantém " + campo);
   for (const t of telas) {
@@ -155,9 +158,27 @@ test("revisão adversarial (classe 2): código de origem personalizada derivado 
       contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "WHATSAPP", campanhaId: null, campanhaNome: null, origemCodigo: ORIGEM, fonteAtribuicao: "CONTATO",
       atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null, perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false }],
   } as BaseConversao;
-  const painel = montarResumoConversao(base, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", referencia: "2026-12-02", permissoes: { valores: false }, agora: AGORA });
+  const painel = montarResumoConversao(base, { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: false }, agora: AGORA });
   assert.ok(JSON.stringify(painel).includes("99876_5432"), "a tela mantém o código");
   const ia = JSON.stringify(mascararConversaoParaIa(painel));
   for (const v of ["99876", "5432", "61_99876"]) assert.ok(!ia.includes(v), "vazou " + v);
-  assert.ok(ia.includes("origem:P_INDICACAO_BIA_OCULTO"));
+  assert.ok(ia.includes("P_INDICACAO_BIA_OCULTO"), "o rótulo estrutural sai ocultado");
+  // Rodada 3 (simplificação 3): a chave da linha é opaca, nunca o código P_.
+  assert.ok(ia.includes(JSON.stringify(chaveOrigem(ORIGEM))));
+  assert.ok(!/"chave":"origem:P_/.test(ia));
+});
+
+test("rodada 3 (simplificação 3): chave pública da linha validada pelo formato nos três canais; erro genérico sem eco", () => {
+  const validas = ["total", "desconhecida", "nao_registrada", "anterior", "campanha:22222222-2222-4222-8222-222222222222", chaveOrigem("P_X_1"), chaveOrigem("INSTAGRAM")];
+  const invalidas = ["origem:P_INDICACAO_BIA_61", "origem:INSTAGRAM", "campanha:x", "<script>alert(1)</script>", "TOTAL", "origem:" + "a".repeat(13), "x".repeat(65)];
+  for (const v of validas) assert.match(v, FORMATO_CHAVE_LINHA);
+  const base = { de: "2026-11-01", ate: "2026-11-30", leitura: "SAFRA", indicador: "contratos" };
+  for (const linha of invalidas) {
+    assert.doesNotMatch(linha, FORMATO_CHAVE_LINHA);
+    for (const schema of [entradaDetalheConversao, entradaDetalheConversaoCopiloto]) assert.equal(schema.safeParse({ ...base, linha }).success, false, linha);
+    try { pedidoDaUrl(new URLSearchParams({ ...base, linha }), true, AGORA); assert.fail("aceitou " + linha); } catch (e) {
+      assert.ok(e instanceof MarketingError && e.code === "MARKETING_LINHA_INVALIDA" && e.message === "Linha desconhecida.", linha);
+      assert.ok(!JSON.stringify({ m: e.message, d: e.details }).includes(linha), "ecoou " + linha);
+    }
+  }
 });

@@ -4,7 +4,7 @@ import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
   COLUNAS_MOVIMENTO, COLUNAS_SAFRA, SECOES_MOVIMENTO, SECOES_SAFRA, TAXAS_SAFRA, TERMOS_DA_TAXA, TEXTO_SEM_PERMISSAO, autoriaTexto, celulaTexto,
-  cliquesDoMesmoPeriodo, consultaDosFiltros, estadoDaCarga, itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorTexto,
+  cliquesDoMesmoPeriodo, consultaDosFiltros, estadoDaCarga, itemTexto, nomeDaLinhaConversao, semValorTexto, taxaTexto, unidadeTexto, urlConversao, valorComSubtotalTexto, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
 import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
@@ -38,7 +38,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     <section className={styles.cartao} aria-labelledby="t-conversao">
       <h2 id="t-conversao">Conversão por campanha</h2>
       <p className={styles.muted}>
-        Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : ''} Situação até {dataBr(r.filtros.referencia)}.
+        Universo: {r.universo}. {r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)}.` : ''} Situação de hoje ({dataBr(r.filtros.referencia)}): os números refletem o estado atual dos registros.
       </p>
       {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado: não há início de medição e negociações sem origem ficam em “origem não registrada”.</p>}
       <div className={styles.aviso} role="note"><strong>Cobertura sempre parcial.</strong> Estes números contam só o que foi registrado no sistema; o que ficou fora está abaixo.<ul>
@@ -46,7 +46,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
       </ul></div>
       {!r.permissoes.valores && <p className={styles.aviso} role="note">Valores em reais ocultos: seu acesso nesta empresa não inclui o Financeiro. As contagens continuam completas.</p>}
     </section>
-    <Bloco titulo="Contatos que entraram no período" id="t-safra" descricao="Pessoas cujo contato foi registrado no período, acompanhadas até a data de referência." bloco={r.safra} origens={origens} abrir={abrir} />
+    <Bloco titulo="Contatos que entraram no período" id="t-safra" descricao="Pessoas cujo contato foi registrado no período, acompanhadas até hoje." bloco={r.safra} origens={origens} abrir={abrir} />
     <Bloco titulo="O que aconteceu no período" id="t-movimento" descricao="Fatos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={() => setAberto(null)} />}
     <Lacunas resumo={r} aoSalvar={recarregar} />
@@ -54,19 +54,21 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Atribuições corrigidas depois do período</h2>
       <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
+      <p className={styles.muted}>{r.correcoesDepoisDoPeriodo.observacao}</p>
       <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {c.anterior.campanhaNome ?? c.anterior.origemCodigo} → {c.nova.campanhaNome ?? c.nova.origemCodigo}{c.motivo ? ` (${c.motivo})` : ''} · por {autoriaTexto(c)}</li>)}</ul>
     </section>}
     <section className={styles.cartao} aria-labelledby="t-contagem">
       <details className={styles.definicoes}>
         <summary id="t-contagem">Como estes números são contados</summary>
         <dl>
+          <dt>Estado atual</dt><dd>Os números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje).</dd>
           <dt>Como conheceu</dt><dd>A origem registrada no contato ou na negociação (indicação, Instagram, Google…). “Desconhecida” é só quando não há evidência; nada é estimado.</dd>
           <dt>Por onde chegou</dt><dd>O canal de atendimento por onde o contato falou com o buffet (site, WhatsApp…). Aparece abaixo do nome da linha e não muda a atribuição.</dd>
           <dt>Campanha</dt><dd>A divulgação vinculada ao contato. Quem tem campanha conta na linha da campanha; sem campanha, conta pela origem.</dd>
-          <dt>Contatos que entraram</dt><dd>Cada pessoa com contato registrado no período, acompanhada até a data de referência (proposta, contrato, cancelamento, perda). Uma pessoa em aberto tem alguma oportunidade ainda aberta.</dd>
+          <dt>Contatos que entraram</dt><dd>Cada pessoa com contato registrado no período, acompanhada até hoje (proposta, contrato, cancelamento, perda). Uma pessoa em aberto tem alguma oportunidade ainda aberta.</dd>
           <dt>O que aconteceu</dt><dd>Propostas, contratos assinados, cancelamentos e recebimentos com data no período, de contatos de qualquer época.</dd>
           <dt>Taxas</dt><dd>Com menos de 10 na base, só a contagem aparece (por exemplo “2 de 3”).</dd>
-          <dt>Atribuição</dt><dd>Toque único: cada oportunidade conta para uma só linha, pela atribuição vigente na leitura. Registra de onde o contato veio; não prova que a campanha causou a venda.</dd>
+          <dt>Atribuição</dt><dd>Toque único: cada oportunidade conta para uma só linha, pela atribuição vigente hoje. Registra de onde o contato veio; não prova que a campanha causou a venda.</dd>
           <dt>Cliques</dt><dd>Clique no link da campanha e no botão de WhatsApp são eventos separados. Clique não é contato nem conversa.</dd>
         </dl>
         <ul>{r.notas.map((n) => <li key={n}>{n}</li>)}</ul>
@@ -122,14 +124,17 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: strin
  */
 function Secao({ rotulo, leitura, indicador, bloco, origens, abrir }: { rotulo: string; leitura: 'SAFRA' | 'MOVIMENTO'; indicador: string; bloco: BlocoLeitura; origens: Rotulos; abrir: (p: Pedido) => void }) {
   const total = celulaTexto(bloco.total.indicadores[indicador]);
+  const valorTotal = valorComSubtotalTexto(bloco.total.indicadores[indicador]);
   return <details className={styles.definicoes}>
-    <summary>{rotulo}: {total.quantidade}{total.valor ? ` · ${total.valor}` : ''}{total.semValor ? ` · ${total.semValor}` : ''}</summary>
+    <summary>{rotulo}: {total.quantidade}{valorTotal ? ` · ${valorTotal}` : ''}</summary>
     <ul>{[...bloco.linhas, bloco.total].map((l) => {
       const nome = nomeDaLinhaConversao(l, origens);
       const t = celulaTexto(l.indicadores[indicador]);
+      // Rodada 3: por linha, o valor com subtotal e a contagem sem valor (antes só o valor, sem dizer que era parcial).
+      const valor = valorComSubtotalTexto(l.indicadores[indicador]);
       return <li key={l.chave}>{nome}:{' '}
         <button type="button" className={styles.numero} aria-label={`${rotulo} · ${nome}: ${t.quantidade}. Ver lista`}
-          onClick={() => abrir({ leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nome}` })}>{t.quantidade}</button>{t.valor ? ` · ${t.valor}` : ''}
+          onClick={() => abrir({ leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nome}` })}>{t.quantidade}</button>{valor ? ` · ${valor}` : ''}
       </li>;
     })}</ul>
   </details>;

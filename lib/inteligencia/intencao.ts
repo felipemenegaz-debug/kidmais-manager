@@ -39,8 +39,6 @@ export type Intencao =
 type Entidade = "festa" | "cliente" | "contrato";
 
 const DATA_NO_TEXTO = /(?<![\d/-])(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?![\d/-])/g;
-const DATA_INCOMPLETA = /(?<![\d/-])\d{1,2}\/\d{1,2}(?:\/\d{1,3})?(?![\d/-])/;
-const CAMPANHA_NO_TEXTO =/\b(?:da|na|pela|para a|sobre a|com a)\s+campanha\s+["“']?(.+?)["”']?(?=\s+(?:(?:de|entre|desde|em|no per[ií]odo de|a partir de)\s+)?\d{1,4}[/-]|\s*[?!.,;]|\s*$)/i;
 
 /** "dd/mm/aaaa" ou "aaaa-mm-dd" ⇒ "aaaa-mm-dd" se a data civil existe (ano aceito pelo banco); senão null. */
 function dataDoTexto(m: RegExpMatchArray): string | null {
@@ -50,33 +48,52 @@ function dataDoTexto(m: RegExpMatchArray): string | null {
   return a !== "0000" && !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
-const SUGESTOES_PERIODO = ["Conversão por campanha de 01/11/2026 a 30/11/2026", "Conversão por campanha"];
+const SUGESTOES_PERIODO = ["Conversão por campanha de 01/11/2026 a 30/11/2026", "Conversão por campanha em novembro de 2026", "Conversão por campanha"];
+const MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+/** "novembro de 2026", "novembro/2026" ou "11/2026" (texto já normalizado: minúsculo e sem acento). */
+const MES_ANO_NO_TEXTO = new RegExp(String.raw`\b(${MESES.join("|")})\s*(?:de\s+|\/\s*)(\d{4})(?![\d/-])|(?<![\d/-])(\d{1,2})\/(\d{4})(?![\d/-])`, "g");
+/**
+ * Qualquer outra marca de tempo que sobrar depois de tirar as formas aceitas: nome de mês sem ano, palavra de período
+ * relativo ou qualquer dígito (data incompleta, ano solto, "últimos 30 dias"). Sobrou ⇒ pergunta as datas, nunca adivinha.
+ */
+const MARCA_TEMPORAL = new RegExp(String.raw`\b(?:${MESES.join("|")}|hoje|ontem|amanha|semanas?|mes|meses|anos?|bimestres?|trimestres?|semestres?|quinzenas?|dias?|passad[oa]s?|ultim[oa]s?|proxim[oa]s?|anterior|atual|corrente|recentes?|recentemente|desde)\b|\d`);
+
+function mesDoTexto(nome: string | undefined, numero: string | undefined, ano: string): { de: string; ate: string } | null {
+  const mes = nome ? MESES.indexOf(nome) + 1 : Number(numero);
+  if (ano === "0000" || !(mes >= 1 && mes <= 12)) return null;
+  const ultimo = new Date(Date.UTC(Number(ano), mes, 0)).getUTCDate();
+  const mm = String(mes).padStart(2, "0");
+  return { de: `${ano}-${mm}-01`, ate: `${ano}-${mm}-${String(ultimo).padStart(2, "0")}` };
+}
 
 /**
- * Conversão por campanha: período (duas datas, início e fim) e campanha citada ("da campanha X"). Uma data só, mais de
- * duas, data inexistente ou início depois do fim ⇒ pergunta o período, nunca adivinha. Sem datas ⇒ período padrão.
+ * Conversão por campanha (rodada 3, simplificação 2): o Copiloto aceita só três formas de período e não filtra por
+ * campanha (a resposta traz todas as linhas). (a) duas datas completas, início e fim; (b) um mês com ano ("novembro de
+ * 2026", "novembro/2026", "11/2026") ⇒ do dia 1 ao último dia do mês civil; (c) nenhuma expressão de tempo ⇒ período
+ * padrão do painel, dito na resposta. Qualquer outra expressão de tempo (uma data só, mês sem ano, "semana passada",
+ * "últimos 30 dias", data inexistente, início depois do fim, mistura de formas) ⇒ pede as datas, sem ler nada.
  */
 export function filtrosConversaoDoTexto(texto: string): { tipo: "filtros"; parametros: Record<string, string> } | Extract<Intencao, { tipo: "esclarecer" }> {
-  const datas = [...texto.matchAll(DATA_NO_TEXTO)];
-  const parametros: Record<string, string> = {};
-  // Revisão adversarial da classe 3: data sem ano ("01/11") ou com ano curto ("01/11/26") não casa com DATA_NO_TEXTO e
-  // caía calada no período padrão. Qualquer resto com cara de data ⇒ pergunta o período.
-  const dataIncompleta = DATA_INCOMPLETA.test(texto.replace(DATA_NO_TEXTO, " "));
-  if (datas.length || dataIncompleta) {
-    const lidas = datas.map(dataDoTexto);
-    if (dataIncompleta || datas.length !== 2 || lidas.some((d) => d === null) || (lidas[0] as string) > (lidas[1] as string)) {
-      return {
-        tipo: "esclarecer",
-        mensagem: "Para a conversão por campanha, diga o período com início e fim (datas que existem, início antes do fim), por exemplo de 01/11/2026 a 30/11/2026.",
-        sugestoes: SUGESTOES_PERIODO,
-      };
-    }
-    parametros.de = lidas[0] as string;
-    parametros.ate = lidas[1] as string;
+  const pedir = (): Extract<Intencao, { tipo: "esclarecer" }> => ({
+    tipo: "esclarecer",
+    mensagem: "Para a conversão por campanha, diga o período com duas datas completas (de 01/11/2026 a 30/11/2026) ou um mês com o ano (novembro de 2026). Sem período, uso o padrão do painel. Se o nome da campanha tem mês ou número, pergunte sem ele: a resposta sempre traz todas as campanhas.",
+    sugestoes: SUGESTOES_PERIODO,
+  });
+  const n = normalizar(texto);
+  const datas = [...n.matchAll(DATA_NO_TEXTO)];
+  const semDatas = n.replace(DATA_NO_TEXTO, " ");
+  const meses = [...semDatas.matchAll(MES_ANO_NO_TEXTO)];
+  const resto = semDatas.replace(MES_ANO_NO_TEXTO, " ");
+  if (MARCA_TEMPORAL.test(resto) || (datas.length && meses.length) || meses.length > 1) return pedir();
+  if (meses.length === 1) {
+    const m = meses[0];
+    const periodo = mesDoTexto(m[1], m[3], m[2] ?? m[4]);
+    return periodo ? { tipo: "filtros", parametros: periodo } : pedir();
   }
-  const campanha = CAMPANHA_NO_TEXTO.exec(texto)?.[1]?.trim();
-  if (campanha) parametros.campanha = campanha.slice(0, 120);
-  return { tipo: "filtros", parametros };
+  if (!datas.length) return { tipo: "filtros", parametros: {} };
+  const lidas = datas.map(dataDoTexto);
+  if (datas.length !== 2 || lidas.some((d) => d === null) || (lidas[0] as string) > (lidas[1] as string)) return pedir();
+  return { tipo: "filtros", parametros: { de: lidas[0] as string, ate: lidas[1] as string } };
 }
 
 const tem = (n: string, ...padroes: RegExp[]) => padroes.some((p) => p.test(n));
@@ -329,7 +346,7 @@ export function interpretarDeterministico(texto: string, contexto: ContextoTela 
   if (/\bconvers(ao|oes)\b/.test(n) && /\bcampanh\w*/.test(n)) {
     const indicador = /\bassin\w*/.test(n) ? "assinaram" : /\bperd\w*/.test(n) ? "perdidas" : /\bem aberto\b/.test(n) ? "emAberto"
       : /\bpropost\w*/.test(n) ? "proposta" : null;
-    // Rodada 2 (classe 5): o período e a campanha ditos na pergunta seguem para a leitura; incompleto ⇒ pergunta.
+    // Rodada 3 (simplificação 2): só o período segue para a leitura (três formas aceitas); campanha citada não filtra.
     const filtros = filtrosConversaoDoTexto(texto);
     if (filtros.tipo === "esclarecer") return filtros;
     if (indicador && /\b(quem|quais|lista\w*|detalh\w*|nomes?)\b/.test(n)) {

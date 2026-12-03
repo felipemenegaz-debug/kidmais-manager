@@ -114,7 +114,8 @@ export const saidaConversaoSchema = saidaLeituraSchema.extend({
   conversao: z.object({
     versaoDefinicoes: z.string().max(60), universo: z.string().max(60), lidoEm: z.string().max(40),
     permissoes: z.object({ valores: z.boolean() }).strict(),
-  // Rodada 2 (classe 5): campanha citada sem correspondência única ⇒ pergunta qual, sem ler a conversão.
+  // Rodada 3 (simplificação 2): o Copiloto não filtra por campanha; o período não resolvido pede as datas na intenção,
+  // antes de qualquer ferramenta. O campo segue opcional por compatibilidade do envelope.
   }).passthrough().optional(),
 }).strict();
 

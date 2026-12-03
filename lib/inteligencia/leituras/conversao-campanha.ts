@@ -2,7 +2,7 @@ import { reaisDe } from "../../financeiro/calculos.ts";
 import { podeLerFinanceiro } from "../../financeiro/leitura.ts";
 import {
   entradaDetalheConversaoCopiloto, entradaResumoConversaoCopiloto, exigirLeituraConversao, lerConversaoNoTenant, mascararConversaoParaIa,
-  paraPedido, periodoDoPedido, resolverCampanhaConversao, textoLivreParaIa, type CampanhaResolvida,
+  paraPedido, periodoDoPedido,
 } from "../../marketing/conversao-canais.ts";
 import type { DetalheConversao, Indicador, LinhaResultado, ResumoConversao, ValorReais } from "../../marketing/conversao-campanha.ts";
 import type { Fato, ItemResposta, RespostaLeitura } from "../contratos.ts";
@@ -15,26 +15,17 @@ import { ausencia, calculo, fato, montarResposta, PAPEIS_ADMIN, plural } from ".
  * do JSON do módulo (quantidade, valorCentavos, numerador/denominador das taxas), nunca produzido por modelo.
  * - Contagens e taxas: plano MARKETING + capacidade MARKETING_VISUALIZAR (a mesma porta da tela de Marketing).
  * - Valores em reais: a mesma porta das leituras do Financeiro (`podeLerFinanceiro`); sem ela, valor indisponível.
- * - Unidade: só a comprovada no contexto da tela; período opcional (padrão do painel), referência e (no detalhe) o número.
+ * - Unidade: só a comprovada no contexto da tela; período opcional (padrão do painel, dito na resposta) e, no detalhe,
+ *   a chave da linha devolvida pelo resumo. A situação é sempre a de hoje (estado atual dos registros).
  * - Minimização: TODO texto livre passa pelo ocultador de dados pessoais (`mascararConversaoParaIa`); nunca telefone,
  *   e-mail ou CPF. `conversao` leva o JSON do módulo já mascarado (Copiloto = mascararConversaoParaIa(painel)).
- * - Rodada 2 (classe 5): o período dito na pergunta é mantido; a campanha citada é resolvida pelo nome (ou código) só
- *   dentro do tenant. Nenhuma ou mais de uma ⇒ pergunta qual, sem `conversao` (nada é lido nem adivinhado).
+ * - Rodada 3 (simplificação 2): o Copiloto NÃO filtra por campanha. O resumo traz sempre a tabela com todas as linhas
+ *   (campanhas e origens) nas duas leituras, e o texto diz isso; a campanha citada na pergunta é só mais uma linha.
  */
 export type ResultadoConversaoCopiloto = RespostaLeitura & {
   capacidade: "conversao_campanhas" | "detalhar_conversao_campanhas";
   conversao?: ResumoConversao | DetalheConversao;
 };
-
-/** Pede a campanha que falta (nenhuma ou várias): nada lido, nada adivinhado. Texto do operador e nomes já mascarados. */
-export function respostaCampanhaNaoResolvida(r: Exclude<CampanhaResolvida, { tipo: "UMA" }>, citada: string, capacidade: ResultadoConversaoCopiloto["capacidade"], contexto: ContextoFerramenta): RespostaLeitura {
-  const dita = textoLivreParaIa(citada).slice(0, 120);
-  const resumo = r.tipo === "NENHUMA"
-    ? `Não encontrei campanha "${dita}" nesta empresa. Diga o nome da campanha como está em Marketing > Campanhas, ou pergunte sem campanha para ver todas.`
-    : `Encontrei ${r.nomes.length} campanhas para "${dita}": ${r.nomes.join("; ")}. Diga qual delas, com o nome completo.`;
-  const itens: ItemResposta[] = r.tipo === "VARIAS" ? r.nomes.map((nome, i) => ({ id: `campanha-${i + 1}`, prioridade: "media", titulo: corte(nome), detalhe: "Repita a pergunta com este nome." })) : [];
-  return montarResposta(capacidade, contexto, { estado: "sem_dados", resumo: corte(resumo), fatos: [ausencia(corte(resumo), FONTE)], itens, fontes: [FONTE] });
-}
 
 const FONTE = "marketing.conversao_campanha";
 const MAX_ITENS = 100;
@@ -75,12 +66,11 @@ function contratosTexto(ind: Indicador | undefined) {
 }
 
 /** União das linhas da safra e do movimento (uma campanha pode estar só no movimento), na ordem da safra. */
-function linhasDasDuasLeituras(r: ResumoConversao, campanhaId: string | null) {
+function linhasDasDuasLeituras(r: ResumoConversao) {
   const porChave = new Map<string, { ref: LinhaResultado; safra?: LinhaResultado; movimento?: LinhaResultado }>();
   for (const l of r.safra.linhas) porChave.set(l.chave, { ref: l, safra: l });
   for (const l of r.movimento.linhas) { const e = porChave.get(l.chave); if (e) e.movimento = l; else porChave.set(l.chave, { ref: l, movimento: l }); }
-  const todas = [...porChave.values()];
-  return campanhaId ? todas.filter((e) => e.ref.campanhaId === campanhaId) : todas;
+  return [...porChave.values()];
 }
 
 function linhaDuasLeituras(e: { safra?: LinhaResultado; movimento?: LinhaResultado }) {
@@ -99,20 +89,21 @@ function cobertura(r: ResumoConversao | DetalheConversao): Fato[] {
   return fatos;
 }
 
-function respostaResumo(r: ResumoConversao, contexto: ContextoFerramenta, campanha: { id: string; nome: string } | null = null): RespostaLeitura {
+/** Período dito na resposta: o pedido, ou o padrão do painel quando a pergunta não trouxe datas (simplificação 2, forma c). */
+function periodoTexto(r: ResumoConversao | DetalheConversao, padrao: boolean) {
+  return `de ${r.filtros.de} a ${r.filtros.ate}${padrao ? " (período padrão do painel; a pergunta não trouxe datas)" : ""}, situação de hoje (${r.filtros.referencia})`;
+}
+
+function respostaResumo(r: ResumoConversao, contexto: ContextoFerramenta, padrao: boolean): RespostaLeitura {
   const total = r.safra.total;
   const mov = r.movimento.total.indicadores;
-  const todas = linhasDasDuasLeituras(r, campanha?.id ?? null);
-  const periodo = `de ${r.filtros.de} a ${r.filtros.ate} (referência ${r.filtros.referencia})`;
-  const resumo = campanha
-    ? (todas.length
-      ? `Campanha ${campanha.nome} ${periodo}: ${linhaDuasLeituras(todas[0])}.`
-      : `Campanha ${campanha.nome} ${periodo}: nenhum contato nem contrato atribuído a ela neste período.`)
-    : `Conversão por campanha ${periodo}: ${linhaTexto(total)}; contratos da safra: ${contratosTexto(total.indicadores.contratos)}. `
-      + `No período (movimento), ${contratosTexto(mov.contratos)} com assinatura.`;
+  const todas = linhasDasDuasLeituras(r);
+  const resumo = `Conversão por campanha ${periodoTexto(r, padrao)}. A tabela traz todas as ${todas.length} ${plural(todas.length, "linha", "linhas")} `
+    + `(campanhas e origens), sem filtro de campanha. Total: ${linhaTexto(total)}; contratos da safra: ${contratosTexto(total.indicadores.contratos)}. `
+    + `No período (movimento), ${contratosTexto(mov.contratos)} com assinatura.`;
   const linhas = todas.slice(0, MAX_FATOS_LINHAS);
   const fatos: Fato[] = [
-    ...(campanha ? [] : [calculo(`Total: safra ${linhaTexto(total)}, ${contratosTexto(total.indicadores.contratos)}; ${taxaTexto(total)}; movimento ${contratosTexto(mov.contratos)}.`, FONTE)]),
+    calculo(`Total: safra ${linhaTexto(total)}, ${contratosTexto(total.indicadores.contratos)}; ${taxaTexto(total)}; movimento ${contratosTexto(mov.contratos)}.`, FONTE),
     ...linhas.map((e) => calculo(`${rotuloLinha(e.ref)}: ${linhaDuasLeituras(e)}${e.safra ? `; ${taxaTexto(e.safra)}` : ""}.`, FONTE)),
     fato(`Movimento no período: ${mov.propostas.quantidade} ${plural(mov.propostas.quantidade, "proposta datada", "propostas datadas")}, `
       + `${mov.contratos.quantidade} ${plural(mov.contratos.quantidade, "contrato", "contratos")}, ${mov.cancelamentos.quantidade} `
@@ -121,21 +112,21 @@ function respostaResumo(r: ResumoConversao, contexto: ContextoFerramenta, campan
   ];
   if (todas.length > linhas.length) fatos.push(ausencia(`Mais ${todas.length - linhas.length} linhas na tela de Marketing.`, FONTE));
   if (r.lacunas.semCampanha.quantidade > 0) fatos.push(fato(`${r.lacunas.semCampanha.quantidade} oportunidades sem campanha e sem origem conhecida.`, FONTE));
-  if (r.correcoesDepoisDoPeriodo.quantidade > 0) fatos.push(fato(`${r.correcoesDepoisDoPeriodo.quantidade} correções de atribuição registradas depois do período.`, FONTE));
+  if (r.correcoesDepoisDoPeriodo.quantidade > 0) {
+    fatos.push(fato(`${r.correcoesDepoisDoPeriodo.quantidade} correções de atribuição registradas depois do período. ${r.correcoesDepoisDoPeriodo.observacao}`, FONTE));
+  }
+  // O id do item é a chave pública da linha (a mesma da tela e do MCP): o detalhe pelo Copiloto usa essa chave literal.
   const itens: ItemResposta[] = todas.slice(0, MAX_ITENS).map((e) => ({
-    id: e.ref.chave.slice(0, 80), prioridade: "media", titulo: corte(rotuloLinha(e.ref)), detalhe: corte(`${linhaDuasLeituras(e)}.`),
+    id: e.ref.chave, prioridade: "media", titulo: corte(rotuloLinha(e.ref)), detalhe: corte(`${linhaDuasLeituras(e)}.`),
   }));
   return montarResposta("conversao_campanhas", contexto, { estado: "informativo", resumo, fatos: fatos.slice(0, 60), itens, fontes: [FONTE] });
 }
 
-/**
- * Revisão adversarial da classe 5: a lista pedida para uma campanha diz QUAL campanha (o nome resolvido, não a chave com o id)
- * e a referência usada, como o resumo; sem isso o operador não confere se a pergunta foi entendida.
- */
-function respostaDetalhe(r: DetalheConversao, contexto: ContextoFerramenta, campanha: { id: string; nome: string } | null = null): RespostaLeitura {
+/** A lista diz QUAL linha (nome da campanha ou origem, pela `linhaRef` do módulo) e o período usado, como o resumo. */
+function respostaDetalhe(r: DetalheConversao, contexto: ContextoFerramenta, padrao: boolean): RespostaLeitura {
   const valor = valorTexto(r.valorCentavos);
-  const linha = campanha && r.linha === `campanha:${campanha.id}` ? `campanha ${campanha.nome}` : r.linha === "total" ? "total" : `linha ${r.linha}`;
-  const resumo = `${r.indicador} (${r.leitura === "SAFRA" ? "safra" : "movimento"}, ${linha}) de ${r.filtros.de} a ${r.filtros.ate} (referência ${r.filtros.referencia}): `
+  const linha = rotuloLinha({ ...r.linhaRef, porOndeChegou: [], indicadores: {} }).toLowerCase();
+  const resumo = `${r.indicador} (${r.leitura === "SAFRA" ? "safra" : "movimento"}, ${linha}) ${periodoTexto(r, padrao)}: `
     + `${r.quantidade} ${plural(r.quantidade, "item", "itens")}${valor ? ` (${valor})` : ""}.`;
   const fatos: Fato[] = [fato(resumo, FONTE), ...cobertura(r)];
   if (typeof r.semValor === "number" && r.semValor > 0) fatos.push(ausencia(`${r.semValor} ${plural(r.semValor, "item sem valor", "itens sem valor")} registrado.`, FONTE));
@@ -150,8 +141,8 @@ function respostaDetalhe(r: DetalheConversao, contexto: ContextoFerramenta, camp
 }
 
 /** Resposta no contrato do cliente a partir do JSON do módulo JÁ mascarado (pura; usada pela ferramenta e pelos testes). */
-export function respostaConversao(conversao: ResumoConversao | DetalheConversao, contexto: ContextoFerramenta, campanha: { id: string; nome: string } | null = null): RespostaLeitura {
-  return "indicador" in conversao ? respostaDetalhe(conversao, contexto, campanha) : respostaResumo(conversao, contexto, campanha);
+export function respostaConversao(conversao: ResumoConversao | DetalheConversao, contexto: ContextoFerramenta, padrao = false): RespostaLeitura {
+  return "indicador" in conversao ? respostaDetalhe(conversao, contexto, padrao) : respostaResumo(conversao, contexto, padrao);
 }
 
 function ferramenta(detalhe: boolean): Ferramenta<ResultadoConversaoCopiloto> {
@@ -165,27 +156,20 @@ function ferramenta(detalhe: boolean): Ferramenta<ResultadoConversaoCopiloto> {
     entrada,
     papeis: PAPEIS_ADMIN,
     descricao: detalhe
-      ? "Lista que reproduz um número da conversão por campanha (leitura SAFRA ou MOVIMENTO, indicador e linha), no período informado."
-      : "Conversão por campanha no período: contatos que entraram (safra) e o que aconteceu no período (movimento), por campanha e origem.",
+      ? "Lista que reproduz um número da conversão por campanha (leitura SAFRA ou MOVIMENTO, indicador e a chave da linha exatamente como veio no id do item do resumo), no período informado."
+      : "Conversão por campanha no período: contatos que entraram (safra) e o que aconteceu no período (movimento), em tabela com todas as campanhas e origens (sem filtro de campanha).",
     preparar(parametros) {
       const p = entrada.parse(parametros ?? {});
       return async (tx, tenant, contexto) => {
         await exigirLeituraConversao(tx, tenant);
         const agora = new Date(contexto.geradoEm);
-        const { campanha: citada, ...pedido } = p as typeof p & { linha?: string };
-        let campanha: { id: string; nome: string } | null = null;
-        if (citada) {
-          const achada = await resolverCampanhaConversao(tx, tenant.empresaComprovada, citada);
-          if (achada.tipo !== "UMA") return { ...respostaCampanhaNaoResolvida(achada, citada, capacidade, contexto), capacidade };
-          campanha = { id: achada.id, nome: achada.nome };
-          // Detalhe pedido para uma campanha: a lista é a da linha dela (a mesma chave da tela).
-          if (detalhe) pedido.linha = `campanha:${achada.id}`;
-        }
+        const pedido = p as typeof p & { linha?: string };
+        const padrao = pedido.de === undefined && pedido.ate === undefined;
         const lida = await lerConversaoNoTenant(tx, tenant, paraPedido({ ...pedido, ...periodoDoPedido(pedido, agora), unidadeId: contexto.estabelecimento ?? null }), {
           valores: podeLerFinanceiro(tenant), agora,
         });
         const conversao = mascararConversaoParaIa(lida);
-        return { ...respostaConversao(conversao, contexto, campanha), capacidade, conversao };
+        return { ...respostaConversao(conversao, contexto, padrao), capacidade, conversao };
       };
     },
   };

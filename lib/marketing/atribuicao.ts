@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DbExecutor } from "../db/contracts.ts";
+import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { MarketingError, naoEncontrado } from "./erros.ts";
 import { CANAIS_ATENDIMENTO, CODIGO_ORIGEM, ORIGEM_DESCONHECIDA, exigirOrigemValida, type CanalAtendimento, type MetodoAtribuicao } from "./origens.ts";
 import type { Utm } from "./utm.ts";
@@ -51,11 +52,43 @@ export type NovaAtribuicao = {
   registradoPor?: string | null;
 };
 
-/** Confere que o alvo é da empresa ANTES de qualquer escrita (o gatilho da 085 confere de novo). */
-export async function exigirAlvoDaEmpresa(tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string) {
+/**
+ * Confere que o alvo é da empresa ANTES de qualquer leitura ou escrita de atribuições (o gatilho da 085 confere de novo).
+ * Alvo CONTATO: o MESMO corte de ambiente do detalhe do Marketing (contatos.ts, CORTE_AMBIENTE_WALLE, e
+ * `exigirContatoEditavel`): cartão do Wall-e de outro ambiente é alvo inexistente (404 igual ao de outra empresa).
+ */
+export async function exigirAlvoDaEmpresa(
+  tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string, ambiente: string | null = ambienteDoDeploy(),
+) {
   const tabela = alvoTipo === "CLIENTE" ? "clientes" : alvoTipo === "FECHAMENTO" ? "fechamentos" : "marketing_contatos";
   const r = await tx.query<{ ok: boolean }>(`SELECT true AS ok FROM ${tabela} WHERE id = $1::uuid AND empresa_id = $2::uuid`, [alvoId, empresaId]);
   if (r.rows.length !== 1) naoEncontrado();
+  if (alvoTipo === "CONTATO" && await tabelaAnonimizacaoExiste(tx)) {
+    const outro = await tx.query<{ ok: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id = $1::uuid AND wo.ambiente IS DISTINCT FROM $2::text) AS ok",
+      [alvoId, ambiente]);
+    if (outro.rows[0]?.ok) naoEncontrado();
+  }
+}
+
+/**
+ * Regra ÚNICA de visibilidade de uma atribuição (alias `a` de marketing_atribuicoes) ligada a cartão do Wall-e
+ * anonimizado (132), usada pelo histórico de atribuições e pela trilha da conversão por campanha. Reconhece o cartão:
+ *   - pelo contato que registrou a atribuição (`a.contato_id`);
+ *   - pelo alvo CONTATO;
+ *   - pelo alvo FECHAMENTO, via o cartão vinculado à negociação (`marketing_contatos.fechamento_id`), mesmo com
+ *     `contato_id` nulo (correção manual);
+ *   - pela atribuição substituída (`a.substitui_id`), quando ela veio de um cartão anonimizado.
+ * Ligada a anonimizado ⇒ fora da revisão de privacidade, sem campanha e sem textos livres (motivo, detalhe, UTM).
+ * Só usar com a tabela 132 instalada.
+ */
+export function sqlAtribuicaoLigadaAAnonimizado(a = "a") {
+  return `EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wan WHERE wan.anonimizado_em IS NOT NULL AND (
+      wan.contato_id = ${a}.contato_id
+      OR (${a}.alvo_tipo = 'CONTATO' AND wan.contato_id = ${a}.alvo_id)
+      OR (${a}.alvo_tipo = 'FECHAMENTO' AND wan.contato_id IN (SELECT kan.id FROM marketing_contatos kan
+            WHERE kan.empresa_id = ${a}.empresa_id AND kan.fechamento_id = ${a}.alvo_id))
+      OR wan.contato_id = (SELECT san.contato_id FROM marketing_atribuicoes san WHERE san.id = ${a}.substitui_id AND san.empresa_id = ${a}.empresa_id)))`;
 }
 
 export async function atribuicaoVigente(tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string) {
@@ -73,9 +106,10 @@ export async function historicoAtribuicao(tx: DbExecutor, empresaId: string, alv
 
 /**
  * Visibilidade do histórico de atribuições ligado a cartão do Wall-e anonimizado a pedido do titular (132): a MESMA
- * regra do detalhe de Marketing (contatos.ts, detalheContato). Fora da revisão de privacidade (Gestão), cada atribuição
- * do alvo anonimizado — e cada atribuição registrada a partir de um cartão anonimizado (`contato_id`) — sai sem os textos
- * livres da equipe (motivo, detalhe, UTM) e sem a campanha (id e nome); ficam origem, canal, método e datas.
+ * regra do detalhe de Marketing (contatos.ts, detalheContato) e da trilha da conversão (`sqlAtribuicaoLigadaAAnonimizado`).
+ * Fora da revisão de privacidade (Gestão), cada atribuição do alvo anonimizado — e cada atribuição ligada a um cartão
+ * anonimizado pela regra única — sai sem os textos livres da equipe (motivo, detalhe, UTM) e sem a campanha (id e nome);
+ * ficam origem, canal, método e datas. Alvo CONTATO de outro ambiente: inexistente (`exigirAlvoDaEmpresa`).
  * Alvo anonimizado: o próprio CONTATO, ou a NEGOCIAÇÃO vinculada a um cartão anonimizado. `somenteLeitura`: o contato
  * anonimizado não aceita nova origem nem correção (a mesma trava de `exigirContatoEditavel`), nem para a Gestão.
  * Este corte é da LEITURA de atribuições: vale para qualquer tela que a chame, não só para a conversão por campanha.
@@ -83,27 +117,28 @@ export async function historicoAtribuicao(tx: DbExecutor, empresaId: string, alv
 export async function lerAtribuicoesVisiveis(
   tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string, opcoes: { revisarPrivacidade: boolean },
 ) {
+  await exigirAlvoDaEmpresa(tx, empresaId, alvoTipo, alvoId);
   const historico = await historicoAtribuicao(tx, empresaId, alvoTipo, alvoId);
   const vigenteBruta = historico.find((a) => a.vigente) ?? null;
   // Sem origem própria, a primeira negociação do cliente conta no painel pela origem do cliente.
   const herdadaBruta = alvoTipo === "FECHAMENTO" && !vigenteBruta ? await origemHerdadaDoCliente(tx, empresaId, alvoId) : null;
-  const contatos = [...new Set([...historico, ...(herdadaBruta ? [herdadaBruta] : [])].map((a) => a.contatoId).filter((c): c is string => c !== null))];
+  const ids = [...historico, ...(herdadaBruta ? [herdadaBruta] : [])].map((a) => a.id);
   // Sem a 132 (base antiga) não existe anonimização do Wall-e: nada a cortar, e a consulta não pode citar a tabela.
-  const r = !(await tabelaAnonimizacaoExiste(tx)) ? { rows: [] as { alvo: boolean; contatos: string[] | null }[] } : await tx.query<{ alvo: boolean; contatos: string[] | null }>(
+  const r = !(await tabelaAnonimizacaoExiste(tx)) ? { rows: [] as { alvo: boolean; ligadas: string[] | null }[] } : await tx.query<{ alvo: boolean; ligadas: string[] | null }>(
     `SELECT CASE $2::text
               WHEN 'CONTATO' THEN EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa
                                           WHERE wa.contato_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
               WHEN 'FECHAMENTO' THEN EXISTS (SELECT 1 FROM marketing_contatos k JOIN whatsapp_atendimento_oportunidades wa ON wa.contato_id = k.id
                                              WHERE k.empresa_id = $1::uuid AND k.fechamento_id = $3::uuid AND wa.anonimizado_em IS NOT NULL)
               ELSE false END AS alvo,
-            (SELECT array_agg(DISTINCT wa.contato_id::text) FROM whatsapp_atendimento_oportunidades wa
-              WHERE wa.contato_id = ANY($4::uuid[]) AND wa.anonimizado_em IS NOT NULL) AS contatos`,
-    [empresaId, alvoTipo, alvoId, contatos],
+            (SELECT array_agg(a.id::text) FROM marketing_atribuicoes a
+              WHERE a.empresa_id = $1::uuid AND a.id = ANY($4::uuid[]) AND ${sqlAtribuicaoLigadaAAnonimizado("a")}) AS ligadas`,
+    [empresaId, alvoTipo, alvoId, ids],
   );
   const alvoAnonimizado = r.rows[0]?.alvo === true;
-  const anonimizados = new Set(r.rows[0]?.contatos ?? []);
+  const ligadas = new Set(r.rows[0]?.ligadas ?? []);
   const cortar = (a: Atribuicao): Atribuicao =>
-    !opcoes.revisarPrivacidade && (alvoAnonimizado || (a.contatoId !== null && anonimizados.has(a.contatoId)))
+    !opcoes.revisarPrivacidade && (alvoAnonimizado || ligadas.has(a.id))
       ? { ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null } : a;
   return {
     historico: historico.map(cortar),

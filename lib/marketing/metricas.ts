@@ -1,6 +1,7 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
 import { SQL_ATRIBUICAO_OPORTUNIDADE } from "./atribuicao.ts";
+import { sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
 
 /**
  * Painel de Marketing — definições (também mostradas na tela; docs/MARKETING_LOCAL_20261014.md):
@@ -29,7 +30,7 @@ import { SQL_ATRIBUICAO_OPORTUNIDADE } from "./atribuicao.ts";
  *                       zero (correção R3): é contado em `contratosSemValor`; a receita fica COMPLETA (todos com valor),
  *                       PARCIAL (subtotal só dos conhecidos) ou INDISPONIVEL (nenhum valor conhecido → null). Valor 0
  *                       legível é zero real. Sem contrato no período, 0 (não há receita a somar);
- *   receita recebida    recebimentos CONFIRMADOS no período − estornos CONFIRMADOS no período − devoluções CONCLUÍDAS no
+ *   receita recebida    recebimentos CONFIRMADOS no período (pela data civil do Financeiro, sqlDataRecebimento) − estornos CONFIRMADOS no período − devoluções CONCLUÍDAS no
  *                       período, de qualquer contrato, pela origem da negociação do contrato;
  *   conversão           dos contatos RECEBIDOS no período, quantos estão vinculados a negociação com contrato assinado
  *                       (com data de assinatura, mesmo que cancelado depois) ÷ contatos recebidos no período. Sem contato no período: indisponível (null), nunca 0%.
@@ -151,7 +152,9 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
     `WITH movimentos AS (
        SELECT v.contrato_id, r.valor_bruto * 100 AS centavos
          FROM pagamento_recebimentos r JOIN pagamentos pg ON pg.id = r.pagamento_id JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
-        WHERE r.status = 'CONFIRMADO' AND ${periodo("r.recebido_em", "$2", "$3")}
+        -- Data civil do recebimento = a do Financeiro e da conversão por campanha (sqlDataRecebimento): a baixa manual à
+        -- meia-noite UTC vale o próprio dia; os dois endpoints da tela não divergem na virada do mês.
+        WHERE r.status = 'CONFIRMADO' AND r.recebido_em IS NOT NULL AND ${sqlDataRecebimento("r", "v")} BETWEEN $2::date AND $3::date
        UNION ALL
        SELECT v.contrato_id, -es.valor * 100
          FROM pagamento_estornos es JOIN pagamento_recebimentos r ON r.id = es.recebimento_id JOIN pagamentos pg ON pg.id = r.pagamento_id

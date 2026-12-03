@@ -3,7 +3,7 @@ import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
-import { SQL_ATRIBUICAO_OPORTUNIDADE } from "./atribuicao.ts";
+import { SQL_ATRIBUICAO_OPORTUNIDADE, sqlAtribuicaoLigadaAAnonimizado } from "./atribuicao.ts";
 import { MarketingError } from "./erros.ts";
 import { dataCivilValida, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
@@ -28,12 +28,16 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                     (data conhecida) antes do primeiro contato registrado da empresa ("medido desde") E não tem
  *                     campanha nem origem (atribuição registrada vence; decisão de 03/12/2026). Sem primeiro contato
  *                     não há medição: nada vai para "anterior" e o cabeçalho avisa;
- *   atribuição        a VIGENTE no momento da leitura: a data de referência corta os fatos (contatos, propostas,
- *                     contratos, lançamentos), não a atribuição — uma correção feita depois reapresenta todo período
- *                     (e aparece em `correcoesDepoisDoPeriodo`);
+ *   estado atual      a leitura é SEMPRE do estado atual dos registros (rodada 3, simplificação 1: sem releitura
+ *                     histórica). A data de referência é hoje em São Paulo, derivada do relógio da leitura (`agora`, só
+ *                     injetável em teste); nenhum canal a recebe. Reler um período passado mostra os fatos daquele período
+ *                     como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada
+ *                     hoje). Só o período pedido (de–até) e o corte de fatos futuros em relação a hoje são aplicados;
+ *   atribuição        a VIGENTE no momento da leitura; correções registradas depois do fim do período aparecem em
+ *                     `correcoesDepoisDoPeriodo` (lista das alterações, não reconstrução do crédito de cada data);
  *   id da pessoa      opaco e estável (`cliente:<uuid>` ou `pessoa:<id da primeira oportunidade>`); a chave por telefone
  *                     é só interna e nunca sai do módulo;
- *   proposta enviada  só evidência disponível até a referência: REGISTRADA (ação "Enviar proposta" FEITA),
+ *   proposta enviada  só evidência registrada até hoje: REGISTRADA (ação "Enviar proposta" FEITA),
  *                     IDENTIFICADA_NA_CONVERSA (regra única de mensagem-proposta.ts) e, sem nenhuma das duas,
  *                     INFERIDA_PELA_ETAPA (marco Contrato/Sinal/Fechada ou contrato criado, datada pelo primeiro deles):
  *                     sem data de envio, só entra na safra. Nível e primeira data escolhidos DEPOIS do corte. Revisão não
@@ -48,17 +52,17 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                     meia-noite UTC = a data escolhida; Pix da pré-reserva = instante real em São Paulo); estorno e
  *                     devolução pelo instante real em São Paulo. A seleção e o corte usam a mesma data civil;
  *                     sinal Pix da pré-reserva confirmado no período fica FORA do recebido, em "recebido sem contrato
- *                     vinculado", quando NA REFERÊNCIA ainda estava em garantia ou como crédito do contrato e sem baixa
- *                     (situação reconstruída pelas datas da formalização, reversão, devolução e da garantia);
- *   perda             pela data `perdida_em`; perda legada sem data não retroage: só conta como perdida numa leitura
- *                     com referência hoje ou depois (limitação PERDA_SEM_DATA na cobertura);
+ *                     vinculado", quando HOJE está em garantia ou como crédito do contrato e sem baixa CONFIRMADA; com a
+ *                     baixa, ele aparece só nos recebimentos, pela data do Pix (nunca nos dois lugares);
+ *   perda             pela data `perdida_em`; perda legada sem data conta como perdida no estado atual, sem data
+ *                     (limitação PERDA_SEM_DATA na cobertura);
  *   importado         a lacuna só existe a partir do instante da integração (`contrato_importacoes.conferido_em`);
  *   taxa              denominador 0 → valor null ("sem dados"); denominador < 10 → basePequena (a tela mostra "2 de 3");
  *   valores           sem a permissão financeira resolvida pelo servidor, todo valor em reais vem como
  *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
- * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois da data de referência não entram.
+ * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois de hoje não entram.
  */
-export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.5";
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.6";
 export const UNIVERSO = "contatos registrados";
 
 export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
@@ -71,7 +75,7 @@ export type TipoLinha = "CAMPANHA" | "ORIGEM" | "DESCONHECIDA" | "NAO_REGISTRADA
 export const LINHA_TOTAL = "total";
 /** Notas do cabeçalho: o que a leitura corta e o que não corta (vão junto para a tela, o Copiloto e o MCP). */
 export const NOTAS_DEFINICOES = [
-  "A data de referência corta os fatos (contatos, propostas, contratos, cancelamentos e lançamentos); a campanha de cada oportunidade é a atribuição vigente no momento da leitura, mesmo que corrigida depois do período.",
+  "Os números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje).",
   "Contratos importados não têm data de assinatura confiável: ficam fora de todo período e aparecem como lacuna a partir do dia em que foram integrados.",
   "A cobertura é sempre parcial: propostas enviadas sem nenhum registro, mensagem ou etapa não são mensuráveis.",
 ] as const;
@@ -82,13 +86,19 @@ export type FiltroConversao = {
   de: string;
   ate: string;
   unidadeId?: string | null;
-  /** Data de referência (inclusiva): fatos posteriores não entram. Precisa ser igual ou posterior a `ate`. */
-  referencia: string;
   /** Permissões já resolvidas pelo servidor. `valores`: pode ver valores em reais. */
   permissoes: { valores: boolean };
-  /** Instante da leitura (testes); padrão: agora. */
+  /**
+   * Relógio da leitura (só teste e paridade entre canais); padrão: agora. A data de referência é hoje em São Paulo
+   * derivada dele: fatos depois dela não entram. Nenhum canal público a recebe (rodada 3, simplificação 1).
+   */
   agora?: Date;
 };
+
+/** Data de referência da leitura: hoje em São Paulo pelo relógio da leitura. */
+export function referenciaDaLeitura(filtro: Pick<FiltroConversao, "agora">) {
+  return hojeSaoPaulo(filtro.agora ?? new Date());
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Base (uma ida ao banco por tabela; tudo o mais é puro)
@@ -107,17 +117,12 @@ export type OportunidadeBase = {
   /** Cartão do Wall-e anonimizado: conta, mas sem campanha (regra do detalhe de Marketing). */
   anonimizado: boolean;
   /**
-   * Interno (nunca sai do módulo): as vigentes de cada nível da cadeia de crédito, para a trilha decidir se uma correção
-   * MUDOU a atribuição efetiva (estado anterior × novo). Ausente: a trilha usa só `atribuicaoAlvo`.
+   * Interno: cliente da negociação e se ela é a primeira dele (a única que pode herdar a origem do cliente). A trilha
+   * lista as correções de qualquer nível ligado à oportunidade: negociação, contato e o cliente quando há herança possível.
    */
   cadeia?: CadeiaAtribuicao;
 };
-export type NivelAtribuicao = { campanhaId: string | null; origemCodigo: string };
-export type CadeiaAtribuicao = {
-  fechamento: NivelAtribuicao | null; cliente: NivelAtribuicao | null; contato: NivelAtribuicao | null;
-  /** É a primeira negociação do cliente (a única que herda a origem do cliente). */
-  primeiraDoCliente: boolean; clienteId: string | null; whatsapp: boolean;
-};
+export type CadeiaAtribuicao = { primeiraDoCliente: boolean; clienteId: string | null };
 export type ContratoBase = {
   id: string; oportunidadeId: string; nome: string; assinadoEm: string | null; canceladoEm: string | null;
   valorCentavos: number | null; importado: boolean;
@@ -128,10 +133,8 @@ export type CorrecaoBase = {
   id: string; alvoTipo: "CLIENTE" | "FECHAMENTO" | "CONTATO"; alvoId: string; data: string; registradoEm: string; motivo: string | null;
   autor: string | null; anterior: { campanhaId: string | null; campanhaNome: string | null; origemCodigo: string };
   nova: { campanhaId: string | null; campanhaNome: string | null; origemCodigo: string };
-  /** Correção de cartão anonimizado: motivo e campanhas já chegam cortados (só a origem fica). */
+  /** Correção ligada a cartão anonimizado: motivo e campanhas já chegam cortados (só a origem fica). */
   anonimizada: boolean;
-  /** Interno (nunca sai do módulo): estado anterior e novo do nível corrigido, sem corte, para a trilha. */
-  estados?: { anterior: NivelAtribuicao; nova: NivelAtribuicao };
 };
 export type BaseConversao = {
   medidoDesde: string | null;
@@ -154,7 +157,7 @@ const fimDoDia = (parametro: string) => `((${parametro}::date + 1)::timestamp AT
  */
 const corteAmbiente = (alias: string, parametro: string) =>
   ` AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id = ${alias}.id AND wo.ambiente IS DISTINCT FROM ${parametro}::text)`;
-/** A mesma condição de anonimização da lista de contatos (contatos.ts, ANONIMIZADO_WALLE). */
+/** A mesma condição de anonimização da lista de contatos (contatos.ts, ANONIMIZADO_WALLE), sobre o cartão. */
 const anonimizado = (contato: string) =>
   `EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = ${contato} AND wa.anonimizado_em IS NOT NULL)`;
 
@@ -166,14 +169,12 @@ export function dataCivil(texto: string) {
 
 export function validarFiltro(f: FiltroConversao) {
   if (!dataCivil(f.de) || !dataCivil(f.ate) || !validarPeriodo(f.de, f.ate)) throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
-  if (!dataCivil(f.referencia) || f.referencia < f.ate) {
-    throw new MarketingError("MARKETING_REFERENCIA_INVALIDA", "A data de referência precisa ser igual ou posterior ao fim do período.", 400);
-  }
 }
 
 export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao): Promise<BaseConversao> {
   validarFiltro(filtro);
   const empresa = filtro.empresaId;
+  const hoje = referenciaDaLeitura(filtro);
   const ambiente = ambienteDoDeploy();
   const medido = await tx.query<{ d: string | null }>(
     `SELECT ${dia("min(k.recebido_em)")} AS d FROM marketing_contatos k WHERE k.empresa_id = $1::uuid${corteAmbiente("k", "$2")}`, [empresa, ambiente]);
@@ -190,7 +191,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
      )
      SELECT coalesce(f.id, k.id)::text AS id, CASE WHEN f.id IS NULL THEN 'CONTATO' ELSE 'FECHAMENTO' END AS tipo,
             k.id::text AS contato_id, f.id::text AS fechamento_id, cl.id::text AS cliente_id,
-            coalesce(cl.nome_completo, k.nome, 'Sem nome') AS nome, coalesce(clp.id, cl.id)::text AS cliente_chave,
+            -- Cartão anonimizado: a saída usa o nome anonimizado do cartão, mesmo com cliente identificado vinculado (a chave
+            -- interna de pessoa continua a do cliente, para deduplicar).
+            CASE WHEN coalesce(${anonimizado("k.id")}, false) THEN coalesce(k.nome, 'Sem nome') ELSE coalesce(cl.nome_completo, k.nome, 'Sem nome') END AS nome, coalesce(clp.id, cl.id)::text AS cliente_chave,
             k.telefone, coalesce(clp.telefone, cl.telefone) AS cliente_telefone,
             ${dia("k.recebido_em")} AS contato_em, ${dia("least(k.recebido_em, f.iniciado_em)")} AS inicio_em,
             coalesce(k.canal_atendimento, a.canal_atendimento) AS canal,
@@ -204,12 +207,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
             CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
             CASE WHEN f.id IS NOT NULL THEN ${dia("f.perdida_em")} ELSE ${dia("k.perdida_em")} END AS perdida_em,
             CASE WHEN f.id IS NOT NULL THEN f.perda_motivo ELSE k.perda_motivo END AS perda_motivo,
-            fa.campanha_id::text AS cad_f_campanha, fa.origem_codigo AS cad_f_origem,
-            ca.campanha_id::text AS cad_c_campanha, ca.origem_codigo AS cad_c_origem,
-            ka.campanha_id::text AS cad_k_campanha, ka.origem_codigo AS cad_k_origem, f.cliente_id::text AS cad_cliente,
+            f.cliente_id::text AS cad_cliente,
             (f.id IS NOT NULL AND f.cliente_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fechamentos f0 WHERE f0.empresa_id = f.empresa_id
-               AND f0.cliente_id = f.cliente_id AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))) AS cad_primeira,
-            coalesce(k.canal_atendimento = 'WHATSAPP', false) AS cad_whatsapp
+               AND f0.cliente_id = f.cliente_id AND (f0.iniciado_em, f0.id) < (f.iniciado_em, f.id))) AS cad_primeira
        FROM base b
        LEFT JOIN marketing_contatos k ON k.id = b.contato_id
        LEFT JOIN fechamentos f ON f.id = b.fechamento_id
@@ -218,10 +218,6 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true
        LEFT JOIN marketing_atribuicoes ae ON ae.id = a.atribuicao_id AND ae.empresa_id = $1::uuid
        LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = $1::uuid
-       -- Vigentes de cada nível da cadeia (só para a trilha decidir se uma correção mudou a atribuição efetiva).
-       LEFT JOIN marketing_atribuicoes fa ON fa.empresa_id = $1::uuid AND fa.alvo_tipo = 'FECHAMENTO' AND fa.alvo_id = f.id AND fa.vigente
-       LEFT JOIN marketing_atribuicoes ca ON ca.empresa_id = $1::uuid AND ca.alvo_tipo = 'CLIENTE' AND ca.alvo_id = f.cliente_id AND ca.vigente
-       LEFT JOIN marketing_atribuicoes ka ON ka.empresa_id = $1::uuid AND ka.alvo_tipo = 'CONTATO' AND ka.alvo_id = k.id AND ka.vigente
        LEFT JOIN LATERAL (SELECT min(oa.encerrada_em) AS registrada FROM oportunidades_acoes oa
           WHERE oa.empresa_id = $1::uuid AND oa.tipo = 'Enviar proposta' AND oa.resultado = 'FEITA'
             AND (oa.contato_id = k.id OR oa.fechamento_id = f.id)) pr ON true
@@ -244,12 +240,12 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
                  -- Importado: existe para a leitura só a partir do instante da integração (nunca vira data de assinatura).
                  THEN EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.contrato_id = ct.id AND ci.conferido_em < ${fimDoDia("$2")})
                  ELSE (ct.assinado_em < ${fimDoDia("$2")} OR ct.cancelado_em < ${fimDoDia("$2")}) END
-      ORDER BY 1`, [empresa, filtro.referencia]);
+      ORDER BY 1`, [empresa, hoje]);
 
   const lancamentos = await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
     // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
     // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
-    // instante real. O corte pela referência usa essa mesma data civil.
+    // instante real. O corte de fatos futuros (depois de hoje) usa essa mesma data civil.
     `SELECT m.id::text, m.contrato_id::text, m.tipo, m.dia::text AS em, round(m.centavos)::text AS centavos FROM (
        SELECT r.id, v.contrato_id, 'RECEBIMENTO' AS tipo, ${sqlDataRecebimento("r", "v")} AS dia, r.valor_bruto * 100 AS centavos
          FROM pagamento_recebimentos r JOIN pagamentos pg ON pg.id = r.pagamento_id JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
@@ -264,10 +260,11 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
          FROM pagamento_devolucoes d JOIN pagamento_gestoes g ON g.pagamento_id = d.pagamento_id
         WHERE d.estado = 'CONCLUIDA' AND d.devolvido_em IS NOT NULL
      ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id
-      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date ORDER BY 1`, [empresa, filtro.referencia]);
+      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date ORDER BY 1`, [empresa, hoje]);
 
   // Sinal da pré-reserva: parte da confirmação do Pix (data de Brasília do instante real) e é classificado pela situação
-  // NA REFERÊNCIA (garantia, formalização, reversão, devolução e baixa, cada um pela própria data), não pela de hoje.
+  // ATUAL (fim de hoje no relógio da leitura). Com a baixa PRE_RESERVA CONFIRMADA, o sinal sai daqui e entra só nos
+  // recebimentos, pela data do Pix (sqlDataRecebimento): o sinal de novembro baixado em dezembro aparece uma vez, em novembro.
   const instalada = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS ok")).rows[0]?.ok;
   const sinais = instalada ? await tx.query<{ id: string; oportunidade_id: string; nome: string; em: string; centavos: string }>(
     `SELECT r.end_to_end_id AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
@@ -279,15 +276,14 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         AND r.confirmado_em >= ($3::date::timestamp AT TIME ZONE '${SP}') AND r.confirmado_em < ${fimDoDia("$4")}
         AND ${sqlSituacaoSinalNoInstante(fimDoDia("$5"))} = ANY($2::text[])
         AND ${sqlSinalSemBaixaNoInstante(fimDoDia("$5"))} ORDER BY 1`,
-    [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, filtro.ate, filtro.referencia]) : { rows: [] };
+    [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, filtro.ate, hoje]) : { rows: [] };
 
   // Só as correções registradas depois do fim do período (as únicas que a leitura mostra).
   const correcoes = await tx.query<Record<string, string | boolean | null>>(
     `SELECT a.id::text, a.alvo_tipo, a.alvo_id::text, ${dia("a.registrado_em")} AS data, a.registrado_em::text AS registrado_em, a.motivo,
             u.nome AS autor, ant.campanha_id::text AS ant_campanha_id, cpa.nome AS ant_campanha_nome, ant.origem_codigo AS ant_origem,
             a.campanha_id::text AS nova_campanha_id, cpn.nome AS nova_campanha_nome, a.origem_codigo AS nova_origem,
-            EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.anonimizado_em IS NOT NULL
-                     AND (wa.contato_id = a.contato_id OR (a.alvo_tipo = 'CONTATO' AND wa.contato_id = a.alvo_id))) AS anonimizada
+            ${sqlAtribuicaoLigadaAAnonimizado("a")} AS anonimizada
        FROM marketing_atribuicoes a
        JOIN marketing_atribuicoes ant ON ant.id = a.substitui_id AND ant.empresa_id = a.empresa_id
        LEFT JOIN marketing_campanhas cpa ON cpa.id = ant.campanha_id AND cpa.empresa_id = a.empresa_id
@@ -310,8 +306,8 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   }
 
   const txt = (v: unknown) => (v === null || v === undefined ? null : String(v));
-  const nivel = (campanha: unknown, origem: unknown): NivelAtribuicao | null =>
-    origem === null || origem === undefined ? null : { campanhaId: txt(campanha), origemCodigo: String(origem) };
+  // Nome anonimizado da oportunidade ligada a cartão anonimizado: contratos e sinais dela saem com ele (nunca o do cliente).
+  const nomeAnonimizado = new Map(ops.rows.filter((r) => r.anonimizado === true).map((r) => [String(r.id), String(r.nome)]));
   return {
     medidoDesde: medido.rows[0]?.d ?? null,
     oportunidades: ops.rows.map((r) => {
@@ -325,19 +321,15 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         fonteAtribuicao: txt(r.fonte_atribuicao), atribuicaoAlvo: txt(r.atribuicao_alvo),
         propostaRegistradaEm: txt(r.proposta_registrada_em), propostaConversaEm: txt(r.proposta_conversa_em), propostaInferidaEm: txt(r.proposta_inferida_em),
         perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: oculto,
-        cadeia: {
-          fechamento: nivel(r.cad_f_campanha, r.cad_f_origem), cliente: nivel(r.cad_c_campanha, r.cad_c_origem),
-          contato: nivel(r.cad_k_campanha, r.cad_k_origem), primeiraDoCliente: r.cad_primeira === true,
-          clienteId: txt(r.cad_cliente), whatsapp: r.cad_whatsapp === true,
-        },
+        cadeia: { primeiraDoCliente: r.cad_primeira === true, clienteId: txt(r.cad_cliente) },
       };
     }),
     contratos: contratos.rows.map((r) => ({
-      id: String(r.id), oportunidadeId: String(r.oportunidade_id), nome: String(r.nome), assinadoEm: txt(r.assinado_em),
+      id: String(r.id), oportunidadeId: String(r.oportunidade_id), nome: nomeAnonimizado.get(String(r.oportunidade_id)) ?? String(r.nome), assinadoEm: txt(r.assinado_em),
       canceladoEm: txt(r.cancelado_em), valorCentavos: r.valor === null ? null : Number(r.valor), importado: r.importado === true,
     })),
     lancamentos: lancamentos.rows.map((r) => ({ id: r.id, contratoId: r.contrato_id, tipo: r.tipo, em: r.em, centavos: Number(r.centavos) })),
-    sinais: sinais.rows.map((r) => ({ id: r.id, oportunidadeId: r.oportunidade_id, nome: r.nome, em: r.em, centavos: Number(r.centavos) })),
+    sinais: sinais.rows.map((r) => ({ id: r.id, oportunidadeId: r.oportunidade_id, nome: nomeAnonimizado.get(r.oportunidade_id) ?? r.nome, em: r.em, centavos: Number(r.centavos) })),
     correcoes: correcoes.rows.map((r) => {
       const oculta = r.anonimizada === true;
       return {
@@ -346,8 +338,6 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         anterior: { campanhaId: oculta ? null : txt(r.ant_campanha_id), campanhaNome: oculta ? null : txt(r.ant_campanha_nome), origemCodigo: String(r.ant_origem) },
         nova: { campanhaId: oculta ? null : txt(r.nova_campanha_id), campanhaNome: oculta ? null : txt(r.nova_campanha_nome), origemCodigo: String(r.nova_origem) },
         anonimizada: oculta,
-        // Interno (sai antes da resposta): estado bruto de cada lado, para a trilha decidir se a efetiva mudou.
-        estados: { anterior: nivel(r.ant_campanha_id, r.ant_origem)!, nova: nivel(r.nova_campanha_id, r.nova_origem)! },
       };
     }),
     conversasSemCartao,
@@ -389,6 +379,17 @@ export function chavesDePessoa(ops: OportunidadeBase[]): Map<string, string> {
   return chaves;
 }
 
+/**
+ * Chave PÚBLICA de uma linha de origem sem campanha: opaca e estável dentro do tenant (hash curto do código, nunca o
+ * código `P_...`), igual nos três canais e distinta por origem. FNV-1a de 64 bits em JavaScript puro (sem node:crypto:
+ * a tela também importa este módulo), 12 dígitos hexadecimais.
+ */
+export function chaveOrigem(codigo: string) {
+  let h = 0xcbf29ce484222325n;
+  for (const b of new TextEncoder().encode(codigo)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n);
+  return `origem:${h.toString(16).padStart(16, "0").slice(0, 12)}`;
+}
+
 export type LinhaRef = { chave: string; tipo: TipoLinha; campanhaId: string | null; campanhaNome: string | null; comoConheceu: string | null };
 
 /** Linha da oportunidade: atribuição registrada vence; "anterior à medição" só sem campanha e sem origem (decisão de 03/12/2026). */
@@ -398,24 +399,24 @@ export function linhaDaOportunidade(op: OportunidadeBase, medidoDesde: string | 
   if (op.campanhaId) return { chave: `campanha:${op.campanhaId}`, tipo: "CAMPANHA", campanhaId: op.campanhaId, campanhaNome: op.campanhaNome, comoConheceu: op.origemCodigo };
   if (op.origemCodigo === ORIGEM_DESCONHECIDA) return { chave: "desconhecida", tipo: "DESCONHECIDA", campanhaId: null, campanhaNome: null, comoConheceu: ORIGEM_DESCONHECIDA };
   if (!op.origemCodigo) return { chave: "nao_registrada", tipo: "NAO_REGISTRADA", campanhaId: null, campanhaNome: null, comoConheceu: null };
-  return { chave: `origem:${op.origemCodigo}`, tipo: "ORIGEM", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
+  return { chave: chaveOrigem(op.origemCodigo), tipo: "ORIGEM", campanhaId: null, campanhaNome: null, comoConheceu: op.origemCodigo };
 }
 
 const FORCA: Record<NivelProposta, number> = { REGISTRADA: 3, IDENTIFICADA_NA_CONVERSA: 2, INFERIDA_PELA_ETAPA: 1 };
 
 export type EvidenciaProposta = {
-  /** Nível mais forte disponível até a referência. */
+  /** Nível mais forte disponível até hoje. */
   nivel: NivelProposta;
-  /** Primeira evidência DATADA até a referência (envio); null quando só inferida. */
+  /** Primeira evidência DATADA até hoje (envio); null quando só inferida. */
   data: string | null;
   /** Nível da evidência que dá a data (o movimento conta por ela); null quando só inferida. */
   nivelDaData: NivelProposta | null;
 };
 
 /**
- * Evidência de proposta com corte temporal: só entra o que existia até `referencia`; nível e primeira data são escolhidos
- * DEPOIS do corte (uma ação FEITA em dezembro não promove a conversa de novembro numa leitura com referência em novembro).
- * A inferência é datada pelo marco/contrato que a sustenta, mas nunca dá data de envio.
+ * Evidência de proposta com corte de fatos futuros: só entra o que existe até `referencia` (hoje na leitura); nível e
+ * primeira data são escolhidos DEPOIS do corte. A inferência é datada pelo marco/contrato que a sustenta, mas nunca dá
+ * data de envio.
  */
 export function evidenciaProposta(op: OportunidadeBase, referencia: string): EvidenciaProposta | null {
   const dentro = (d: string | null): d is string => d !== null && d <= referencia;
@@ -459,17 +460,17 @@ type Def = { unidade: Unidade; valor: boolean; descricao: string };
 export const INDICADORES_SAFRA = {
   pedidos: { unidade: "PEDIDO", valor: false, descricao: "Contatos registrados no período (pedidos, inclusive repetidos)." },
   contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato registrado no período. Cada uma está em exatamente um estado: assinaram, em aberto ou perdidas." },
-  proposta: { unidade: "PESSOA", valor: false, descricao: "Pessoas com proposta enviada até a data de referência (evidência disponível até ela)." },
+  proposta: { unidade: "PESSOA", valor: false, descricao: "Pessoas com proposta enviada até hoje (evidência disponível até ela)." },
   propostaRegistrada: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte REGISTRADA." },
   propostaIdentificadaNaConversa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte IDENTIFICADA_NA_CONVERSA." },
-  propostaInferidaPelaEtapa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: só INFERIDA_PELA_ETAPA (marco ou contrato até a referência; sem data de envio)." },
-  assinaram: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contrato assinado até a data de referência (estado que vence os outros); outrasEmAberto diz quantas outras oportunidades dela seguem abertas." },
-  cancelaram: { unidade: "PESSOA", valor: false, descricao: "Das que assinaram, pessoas com contrato cancelado até a data de referência." },
+  propostaInferidaPelaEtapa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: só INFERIDA_PELA_ETAPA (marco ou contrato registrado; sem data de envio)." },
+  assinaram: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contrato assinado até hoje (estado que vence os outros); outrasEmAberto diz quantas outras oportunidades dela seguem abertas." },
+  cancelaram: { unidade: "PESSOA", valor: false, descricao: "Das que assinaram, pessoas com contrato cancelado até hoje." },
   emAberto: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato assinado com ao menos uma oportunidade em aberto (quem assinou fica em assinaram, com outrasEmAberto)." },
   perdidas: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato assinado e sem oportunidade aberta: todas perdidas (motivo quando registrado)." },
-  contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos assinados da safra até a data de referência; valor contratado." },
-  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos da safra cancelados até a data de referência; valor contratado." },
-  recebidoLiquido: { unidade: "LANCAMENTO", valor: true, descricao: "Recebido − estornos − devoluções dos contratos da safra até a data de referência." },
+  contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos assinados da safra até hoje; valor contratado." },
+  cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos da safra cancelados até hoje; valor contratado." },
+  recebidoLiquido: { unidade: "LANCAMENTO", valor: true, descricao: "Recebido − estornos − devoluções dos contratos da safra até hoje." },
 } as const satisfies Record<string, Def>;
 export const INDICADORES_MOVIMENTO = {
   propostas: { unidade: "OPORTUNIDADE", valor: false, descricao: "Oportunidades com a PRIMEIRA proposta datada no período, com o nível da evidência que dá a data (inferida fica fora)." },
@@ -494,7 +495,7 @@ type Contexto = {
   contratosDa: Map<string, ContratoBase[]>; lancamentosDo: Map<string, LancamentoBase[]>;
   /** Sinais da pré-reserva por oportunidade (índice feito uma vez: nenhuma linha percorre todos os sinais). */
   sinaisDa: Map<string, SinalBase[]>;
-  /** Hoje em São Paulo: perda sem data só vale quando a referência é hoje ou depois. */
+  /** Hoje em São Paulo pelo relógio da leitura: a data de referência (fatos depois dela não entram). */
   hoje: string;
   /** Índice feito UMA vez por leitura e linha (`total` = todas): oportunidades elegíveis. */
   porLinha: Record<Leitura, Map<string, OportunidadeBase[]>>;
@@ -521,7 +522,8 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     const lista = m.get(chave);
     if (lista) lista.push(o); else m.set(chave, [o]);
   };
-  const { de, ate: fim, referencia } = filtro;
+  const { de, ate: fim } = filtro;
+  const referencia = referenciaDaLeitura(filtro);
   // Movimento: só oportunidades com ALGUM fato no período (proposta datada, assinatura, cancelamento, lançamento ou sinal).
   // As linhas do movimento nascem desses fatos; nenhuma campanha histórica sem fato vira linha candidata.
   const temFatoNoPeriodo = (o: OportunidadeBase) => {
@@ -541,7 +543,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
   }
   return {
     base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, sinaisDa,
-    hoje: hojeSaoPaulo(filtro.agora ?? new Date()), porLinha, oportunidade, itens: new Map(),
+    hoje: referencia, porLinha, oportunidade, itens: new Map(),
   };
 }
 
@@ -552,21 +554,20 @@ const itemLancamento = (l: LancamentoBase, nome: string, oportunidadeId: string,
   ({ tipo: "LANCAMENTO", id: l.id, nome, data: l.em, oportunidadeIds: [oportunidadeId], lancamento: l.tipo, contratoId: l.contratoId, valorCentavos: sinal * l.centavos });
 
 function contratosAssinadosAte(ctx: Contexto, ops: OportunidadeBase[]) {
-  return ops.flatMap((o) => (ctx.contratosDa.get(o.id) ?? []).filter((c) => !c.importado && ate(c.assinadoEm, ctx.filtro.referencia)));
+  return ops.flatMap((o) => (ctx.contratosDa.get(o.id) ?? []).filter((c) => !c.importado && ate(c.assinadoEm, ctx.hoje)));
 }
 
 type EstadoOportunidade = "ASSINOU" | "ABERTA" | "PERDIDA";
-/** Estado de UMA oportunidade na referência; a pessoa é avaliada depois (assinou > em aberto > perdida). */
+/** Estado ATUAL de UMA oportunidade; a pessoa é avaliada depois (assinou > em aberto > perdida). */
 function estadoDa(ctx: Contexto, o: OportunidadeBase): EstadoOportunidade {
   if (contratosAssinadosAte(ctx, [o]).length > 0) return "ASSINOU";
   if (!o.perdida) return "ABERTA";
-  // Perda datada: vale a partir da própria data. Perda SEM data (legado): não se sabe quando ocorreu, então não retroage;
-  // só vale numa leitura com referência hoje ou depois (limitação PERDA_SEM_DATA na cobertura).
-  return (o.perdidaEm === null ? ctx.filtro.referencia >= ctx.hoje : o.perdidaEm <= ctx.filtro.referencia) ? "PERDIDA" : "ABERTA";
+  // Estado atual: perda datada até hoje vale; perda SEM data (legado) também vale, sem data (limitação PERDA_SEM_DATA).
+  return o.perdidaEm === null || o.perdidaEm <= ctx.hoje ? "PERDIDA" : "ABERTA";
 }
 
 function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorSafra): ItemDetalhe[] {
-  const ref = ctx.filtro.referencia;
+  const ref = ctx.hoje;
   if (indicador === "pedidos") {
     return ops.map((o) => ({ tipo: "PEDIDO" as const, id: o.contatoId!, nome: o.nome, data: o.contatoEm, oportunidadeIds: [o.id] })).sort(porData);
   }
@@ -585,11 +586,13 @@ function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: Indicador
     const ordenadas = [...dela].sort((a, b) => (a.contatoEm ?? "").localeCompare(b.contatoEm ?? "") || a.id.localeCompare(b.id));
     // id exposto opaco e estável: nunca a chave por telefone (que é só interna).
     const idPessoa = chave.startsWith("cliente:") ? chave : `pessoa:${ordenadas[0].id}`;
+    // Pessoa com alguma oportunidade ligada a cartão anonimizado: sai com o nome anonimizado (nunca o do cliente).
+    const nome = (ordenadas.find((o) => o.anonimizado) ?? ordenadas[0]).nome;
     const item = (extra: Partial<ItemDetalhe> = {}): ItemDetalhe =>
-      ({ tipo: "PESSOA", id: idPessoa, nome: ordenadas[0].nome, data: ordenadas[0].contatoEm, oportunidadeIds: ordenadas.map((o) => o.id), ...extra });
+      ({ tipo: "PESSOA", id: idPessoa, nome, data: ordenadas[0].contatoEm, oportunidadeIds: ordenadas.map((o) => o.id), ...extra });
     if (indicador === "contatos") { itens.push(item()); continue; }
     if (indicador.startsWith("proposta")) {
-      // Evidência cortada na referência ANTES de escolher nível e data; data do item = primeira evidência datada (null se só inferida).
+      // Evidência cortada em hoje ANTES de escolher nível e data; data do item = primeira evidência datada (null se só inferida).
       const evidencias = dela.map((o) => evidenciaProposta(o, ref)).filter((e): e is EvidenciaProposta => e !== null);
       if (evidencias.length === 0) continue;
       const nivel = [...evidencias].sort((a, b) => FORCA[b.nivel] - FORCA[a.nivel])[0].nivel;
@@ -621,7 +624,8 @@ function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: Indicador
 }
 
 function itensMovimento(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorMovimento): ItemDetalhe[] {
-  const { de, ate: fim, referencia } = ctx.filtro;
+  const { de, ate: fim } = ctx.filtro;
+  const referencia = ctx.hoje;
   if (indicador === "propostas") {
     return ops.flatMap((o) => {
       const e = evidenciaProposta(o, referencia);
@@ -666,11 +670,11 @@ function itensComContexto(ctx: Contexto, leitura: Leitura, indicador: string, li
 export type Indicador = { unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; semValor?: number };
 export type LinhaResultado = LinhaRef & { porOndeChegou: string[]; indicadores: Record<string, Indicador>; taxas?: Record<string, Taxa> };
 export type BlocoLeitura = { leitura: Leitura; unidades: Record<string, Unidade>; linhas: LinhaResultado[]; total: LinhaResultado };
-export type Correcao = Omit<CorrecaoBase, "alvoId" | "id" | "estados"> & { id: string };
+export type Correcao = Omit<CorrecaoBase, "alvoId" | "id"> & { id: string };
 export type Cabecalho = {
   filtros: { de: string; ate: string; unidadeId: string | null; referencia: string };
   lidoEm: string; versaoDefinicoes: string; universo: string; medidoDesde: string | null;
-  /** O que a data de referência corta (fatos) e o que não corta (atribuição vigente na leitura). */
+  /** Como os números são contados: estado atual dos registros (sem releitura histórica). */
   notas: readonly string[];
   permissoes: { valores: boolean };
   cobertura: { parcial: boolean; motivos: Array<{ codigo: string; quantidade: number | null; descricao: string }> };
@@ -687,10 +691,11 @@ export type ResumoConversao = Cabecalho & {
     semDataDeAssinatura: { quantidade: number; valorCentavos: ValorReais; semValor: number; itens: ItemDetalhe[] };
     semCampanha: { quantidade: number; itens: ItemSemCampanha[] };
   };
-  correcoesDepoisDoPeriodo: { quantidade: number; itens: Correcao[] };
+  correcoesDepoisDoPeriodo: { quantidade: number; observacao: string; itens: Correcao[] };
 };
 export type DetalheConversao = Cabecalho & {
-  leitura: Leitura; indicador: string; linha: string; unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; semValor?: number; itens: ItemDetalhe[];
+  /** `linhaRef`: tipo e nome da linha pedida (a chave opaca não diz qual é a campanha ou origem). */
+  leitura: Leitura; indicador: string; linha: string; linhaRef: LinhaRef; unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; semValor?: number; itens: ItemDetalhe[];
 };
 
 const ocultar = (v: ValorReais | undefined, valores: boolean): ValorReais | undefined => (v === undefined ? undefined : valores ? v : SEM_PERMISSAO_FINANCEIRO);
@@ -768,13 +773,13 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
     descricao: "Propostas enviadas sem registro, sem mensagem identificável e sem etapa que as sustente não são mensuráveis: a parcela histórica sem evidência não tem quantidade, e a cobertura é sempre parcial." });
   const perdasSemData = (ctx.porLinha.SAFRA.get(LINHA_TOTAL) ?? []).filter((o) => o.perdida && o.perdidaEm === null).length;
   motivos.push({ codigo: "PERDA_SEM_DATA", quantidade: perdasSemData,
-    descricao: "Oportunidades da safra perdidas sem data registrada (legado): a perda não retroage; só conta como perdida numa leitura com referência hoje ou depois, antes disso fica em aberto." });
+    descricao: "Oportunidades da safra perdidas sem data registrada (legado): contam como perdidas no estado atual, sem data da perda." });
   if (!base.medidoDesde) {
     motivos.push({ codigo: "SEM_PRIMEIRO_CONTATO", quantidade: null,
       descricao: "A empresa ainda não registrou nenhum contato visível: não há início de medição, e negociações sem origem ficam em \"origem não registrada\"." });
   }
   return {
-    filtros: { de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId ?? null, referencia: filtro.referencia },
+    filtros: { de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId ?? null, referencia: ctx.hoje },
     lidoEm: (filtro.agora ?? new Date()).toISOString(), versaoDefinicoes: VERSAO_DEFINICOES, universo: UNIVERSO, medidoDesde: base.medidoDesde,
     notas: [...NOTAS_DEFINICOES],
     permissoes: { valores: filtro.permissoes.valores },
@@ -782,40 +787,21 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
   };
 }
 
-/** Chave do alvo de uma correção, no mesmo formato de `OportunidadeBase.atribuicaoAlvo`. */
-const alvoDaCorrecao = (c: CorrecaoBase) => `${c.alvoTipo}:${c.alvoId}`;
-
-type NiveisCadeia = Pick<CadeiaAtribuicao, "fechamento" | "cliente" | "contato">;
 /**
- * Atribuição efetiva a partir dos níveis da cadeia: a MESMA ordem de SQL_ATRIBUICAO_OPORTUNIDADE (negociação própria →
- * herdada do cliente na primeira negociação, se a origem não for desconhecida → contato → WhatsApp desconhecida).
+ * Níveis de atribuição ligados à oportunidade (rodada 3, simplificação 1): a negociação, o contato vinculado e o cliente
+ * quando há herança possível (primeira negociação dele). A trilha lista as correções desses níveis registradas depois do
+ * fim do período; ela mostra as alterações, não reconstrói o crédito de cada data.
  */
-function efetivaDaCadeia(cadeia: CadeiaAtribuicao, niveis: NiveisCadeia): string | null {
-  const chave = (n: NivelAtribuicao) => `${n.origemCodigo}|${n.campanhaId ?? ""}`;
-  if (niveis.fechamento) return chave(niveis.fechamento);
-  if (cadeia.primeiraDoCliente && niveis.cliente && niveis.cliente.origemCodigo !== ORIGEM_DESCONHECIDA) return chave(niveis.cliente);
-  if (niveis.contato) return chave(niveis.contato);
-  return cadeia.whatsapp ? `${ORIGEM_DESCONHECIDA}|` : null;
+function niveisDaOportunidade(o: OportunidadeBase): string[] {
+  const alvos = new Set<string>();
+  if (o.fechamentoId) alvos.add(`FECHAMENTO:${o.fechamentoId}`);
+  if (o.contatoId) alvos.add(`CONTATO:${o.contatoId}`);
+  if (o.tipo === "FECHAMENTO" && o.cadeia?.primeiraDoCliente && o.cadeia.clienteId) alvos.add(`CLIENTE:${o.cadeia.clienteId}`);
+  if (o.atribuicaoAlvo) alvos.add(o.atribuicaoAlvo);
+  return [...alvos];
 }
 
-/**
- * A correção `c` mudou a atribuição efetiva da oportunidade `o`? O alvo precisa estar na cadeia de `o` (a própria
- * negociação, o cliente quando é a primeira negociação dele, o contato) e a efetiva com o lado ANTERIOR no nível
- * corrigido precisa diferir da efetiva com o lado NOVO (demais níveis como estão na leitura). Assim a retirada da herança
- * do cliente entra (a efetiva muda), e a segunda negociação com campanha própria fica fora (a própria vence nos dois lados).
- * Sem cadeia/estados (bases antigas dos testes puros): o alvo que dá o crédito hoje.
- */
-function correcaoMudouEfetiva(c: CorrecaoBase, o: OportunidadeBase): boolean {
-  const cad = o.cadeia;
-  if (!cad || !c.estados) return o.atribuicaoAlvo === alvoDaCorrecao(c);
-  const nivel: keyof NiveisCadeia | null =
-    c.alvoTipo === "FECHAMENTO" && o.tipo === "FECHAMENTO" && c.alvoId === o.fechamentoId ? "fechamento"
-      : c.alvoTipo === "CLIENTE" && o.tipo === "FECHAMENTO" && cad.clienteId !== null && c.alvoId === cad.clienteId && cad.primeiraDoCliente ? "cliente"
-        : c.alvoTipo === "CONTATO" && o.contatoId !== null && c.alvoId === o.contatoId ? "contato" : null;
-  if (!nivel) return false;
-  const niveis: NiveisCadeia = { fechamento: cad.fechamento, cliente: cad.cliente, contato: cad.contato };
-  return efetivaDaCadeia(cad, { ...niveis, [nivel]: c.estados.anterior }) !== efetivaDaCadeia(cad, { ...niveis, [nivel]: c.estados.nova });
-}
+export const OBSERVACAO_CORRECOES = "A lista mostra as correções de origem ou campanha registradas depois do fim do período em qualquer nível ligado às oportunidades lidas (negociação, contato vinculado e cliente quando há herança possível). Ela mostra as alterações, não reconstrói o crédito de cada data: os números usam a atribuição vigente hoje.";
 
 /** Resumo puro (testado sem banco) a partir da base. */
 export function montarResumoConversao(base: BaseConversao, filtro: FiltroConversao): ResumoConversao {
@@ -827,22 +813,21 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
   // Oportunidades presentes: as dos itens já calculados do TOTAL (toda oportunidade de uma linha também está no total).
   const presentes = new Set([safra, movimento].flatMap((b) => Object.keys(b.total.indicadores)
     .flatMap((c) => itensComContexto(ctx, b.leitura, c, LINHA_TOTAL)).flatMap((i) => i.oportunidadeIds)));
-  // Correções posteriores ao período que MUDARAM a atribuição efetiva de uma oportunidade presente (lado anterior × novo).
-  // Índice por alvo: cada correção olha só as oportunidades da própria cadeia.
+  // Correções posteriores ao período em qualquer nível ligado a uma oportunidade presente (lista, sem reconstrução).
   const porAlvo = new Map<string, OportunidadeBase[]>();
-  const indexar = (chave: string, o: OportunidadeBase) => { const l = porAlvo.get(chave); if (l) l.push(o); else porAlvo.set(chave, [o]); };
   for (const id of presentes) {
     const o = ctx.oportunidade.get(id)!;
-    const alvos = new Set<string>();
-    if (o.fechamentoId) alvos.add(`FECHAMENTO:${o.fechamentoId}`);
-    if (o.contatoId) alvos.add(`CONTATO:${o.contatoId}`);
-    if (o.cadeia?.clienteId) alvos.add(`CLIENTE:${o.cadeia.clienteId}`);
-    if (o.atribuicaoAlvo) alvos.add(o.atribuicaoAlvo);
-    for (const a of alvos) indexar(a, o);
+    for (const a of niveisDaOportunidade(o)) { const l = porAlvo.get(a); if (l) l.push(o); else porAlvo.set(a, [o]); }
   }
-  const correcoes = base.correcoes
-    .filter((c) => c.data > filtro.ate && (porAlvo.get(alvoDaCorrecao(c)) ?? []).some((o) => correcaoMudouEfetiva(c, o)))
-    .map(({ alvoId: _alvo, estados: _estados, ...c }) => c); // eslint-disable-line @typescript-eslint/no-unused-vars
+  const correcoes: Correcao[] = base.correcoes.flatMap(({ alvoId, ...c }) => {
+    const ligadas = c.data > filtro.ate ? porAlvo.get(`${c.alvoTipo}:${alvoId}`) ?? [] : [];
+    if (ligadas.length === 0) return [];
+    // A mesma regra de visibilidade: correção ligada a uma oportunidade de cartão anonimizado (inclusive a do cliente que
+    // a negociação do cartão herda) sai sem motivo e sem campanha.
+    // O corte vale também aqui (não só no SQL do carregamento): correção marcada anonimizada nunca sai com o texto.
+    if (!c.anonimizada && !ligadas.some((o) => o.anonimizado)) return [c];
+    return [{ ...c, motivo: null, anonimizada: true, anterior: { ...c.anterior, campanhaId: null, campanhaNome: null }, nova: { ...c.nova, campanhaId: null, campanhaNome: null } }];
+  });
   const somaLacuna = somar(lacuna);
   // Sem campanha e sem origem conhecida (desconhecida ou não registrada), entre as oportunidades presentes na leitura.
   const semCampanha: ItemSemCampanha[] = [...presentes].map((id) => ctx.oportunidade.get(id)!)
@@ -859,18 +844,29 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
       },
       semCampanha: { quantidade: semCampanha.length, itens: semCampanha },
     },
-    correcoesDepoisDoPeriodo: { quantidade: correcoes.length, itens: correcoes },
+    correcoesDepoisDoPeriodo: { quantidade: correcoes.length, observacao: OBSERVACAO_CORRECOES, itens: correcoes },
   };
 }
 
-/** Detalhe puro: a lista que reproduz exatamente o número do resumo (mesmos filtros, permissões e referência). */
+/**
+ * Detalhe puro: a lista que reproduz exatamente o número do resumo (mesmos filtros e permissões). `linha` é a chave
+ * PÚBLICA devolvida pelo resumo: validada contra as chaves que existem nesta leitura; fora do conjunto, erro genérico
+ * sem ecoar o texto recebido.
+ */
 export function montarDetalheConversao(base: BaseConversao, filtro: FiltroConversao, pedido: { leitura: Leitura; indicador: string; linha: string }): DetalheConversao {
   validarFiltro(filtro);
   const ctx = contexto(base, filtro);
   if (pedido.leitura !== "SAFRA" && pedido.leitura !== "MOVIMENTO") throw new MarketingError("MARKETING_LEITURA_INVALIDA", "Leitura desconhecida.", 400);
+  // Chave existente nesta leitura = em qualquer um dos dois blocos do mesmo período (o resumo lista a linha se ela aparece
+  // na safra OU no movimento); no bloco em que ela não tem oportunidade, a lista é vazia (0), igual ao número do resumo.
+  const opsDaLinha = [...(ctx.porLinha.SAFRA.get(pedido.linha) ?? []), ...(ctx.porLinha.MOVIMENTO.get(pedido.linha) ?? [])];
+  if (pedido.linha !== LINHA_TOTAL && !opsDaLinha.length) throw new MarketingError("MARKETING_LINHA_INVALIDA", "Linha desconhecida.", 400);
   const { ind, itens } = indicador(ctx, pedido.leitura, pedido.indicador, pedido.linha);
+  const linhaRef: LinhaRef = pedido.linha === LINHA_TOTAL
+    ? { chave: LINHA_TOTAL, tipo: "TOTAL", campanhaId: null, campanhaNome: null, comoConheceu: null }
+    : ctx.linha.get(opsDaLinha[0].id)!;
   return {
-    ...cabecalho(base, filtro, ctx), leitura: pedido.leitura, indicador: pedido.indicador, linha: pedido.linha,
+    ...cabecalho(base, filtro, ctx), leitura: pedido.leitura, indicador: pedido.indicador, linha: pedido.linha, linhaRef,
     unidade: ind.unidade, quantidade: ind.quantidade, valorCentavos: ind.valorCentavos, ...(ind.semValor !== undefined ? { semValor: ind.semValor } : {}),
     itens: itens.map((i) => (i.valorCentavos === undefined ? i : { ...i, valorCentavos: ocultar(i.valorCentavos, filtro.permissoes.valores) })),
   };

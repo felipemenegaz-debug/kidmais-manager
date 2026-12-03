@@ -104,6 +104,18 @@ export const ROTULO_NIVEL: Record<NivelProposta, string> = {
   REGISTRADA: "proposta registrada", IDENTIFICADA_NA_CONVERSA: "proposta identificada na conversa", INFERIDA_PELA_ETAPA: "proposta inferida pela etapa",
 };
 
+/**
+ * Rodada 3 (P2 da tela): valor de uma célula ou linha de seção com o subtotal explícito. Com item sem valor, o valor
+ * mostrado é SUBTOTAL dos itens com valor e a contagem dos sem valor vem junto, por linha (campanha ou origem) e no total.
+ */
+export function valorComSubtotalTexto(ind: Pick<Indicador, "valorCentavos" | "semValor"> | undefined): string | null {
+  if (!ind) return null;
+  const valor = valorTexto(ind.valorCentavos);
+  const sem = semValorTexto(ind.semValor);
+  if (!sem) return valor;
+  return valor && valor !== TEXTO_SEM_VALOR ? `subtotal ${valor} · ${sem}` : sem;
+}
+
 /** Rodada 1 do Astra (P2-c): subtotal visível dos itens sem valor (nunca somados como zero). */
 export function semValorTexto(semValor: number | undefined) {
   return semValor ? `${semValor} ${semValor === 1 ? "item sem valor registrado" : "itens sem valor registrado"}` : null;
@@ -130,11 +142,12 @@ export function autoriaTexto(c: Pick<Correcao, "autor" | "registradoEm">) {
 }
 
 /**
- * Rodada 2 (classe 6): o detalhe usa os filtros EFETIVOS que o resumo devolveu (período, unidade e referência já
- * resolvidos pelo servidor), nunca a consulta da página, que pode ter mudado ou omitir o padrão.
+ * Rodada 2 (classe 6): o detalhe usa os filtros EFETIVOS que o resumo devolveu (período e unidade já resolvidos pelo
+ * servidor), nunca a consulta da página, que pode ter mudado ou omitir o padrão. Rodada 3: sem referência (a leitura é
+ * sempre a de hoje).
  */
-export function consultaDosFiltros(f: { de: string; ate: string; unidadeId: string | null; referencia: string }) {
-  const p = new URLSearchParams({ de: f.de, ate: f.ate, referencia: f.referencia });
+export function consultaDosFiltros(f: { de: string; ate: string; unidadeId: string | null }) {
+  const p = new URLSearchParams({ de: f.de, ate: f.ate });
   if (f.unidadeId) p.set("unidadeId", f.unidadeId);
   return p.toString();
 }

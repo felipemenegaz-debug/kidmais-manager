@@ -11,7 +11,7 @@ import { carregarComBanco, cliente, comercial, empresa, executor, pedido, SENHA_
 import { conversaoDoPainel, exigirLeituraConversao, mascararConversaoParaIa } from "./conversao-canais.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import {
-  detalheConversaoCampanha, LINHA_TOTAL, resumoConversaoCampanha, SEM_PERMISSAO_FINANCEIRO, type FiltroConversao, type Leitura, type ResumoConversao,
+  chaveOrigem, detalheConversaoCampanha, LINHA_TOTAL, resumoConversaoCampanha, SEM_PERMISSAO_FINANCEIRO, type FiltroConversao, type Leitura, type ResumoConversao,
 } from "./conversao-campanha.ts";
 
 /**
@@ -186,7 +186,9 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
 
     // ---------- leitura ----------
     const filtro = (e: string, de: string, ate: string, extra: Partial<FiltroConversao> = {}): FiltroConversao =>
-      ({ empresaId: e, de, ate, referencia: REF, permissoes: { valores: true }, agora: new Date("2027-01-31T20:00:00Z"), ...extra });
+      ({ empresaId: e, de, ate, permissoes: { valores: true }, agora: new Date("2027-01-31T20:00:00Z"), ...extra });
+    /** Rodada 3 (simplificação 1): a leitura é sempre o estado atual; o relógio injetável (agora) só fixa o "hoje" do teste. */
+    const em = (d: string) => new Date(d + "T20:00:00Z");
     const ler = (e: string, de: string, ate: string, extra: Partial<FiltroConversao> = {}) => resumoConversaoCampanha(tx, filtro(e, de, ate, extra));
     const NOV = ["2026-11-01", "2026-11-30"] as const, DEZ = ["2026-12-01", "2026-12-31"] as const, JAN = ["2027-01-01", "2027-01-31"] as const;
     const linha = (r: ResumoConversao, leitura: Leitura, chave: string) => {
@@ -246,13 +248,13 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const perdida = await detalheConversaoCampanha(tx, { ...filtro(A, ...NOV), leitura: "SAFRA", indicador: "perdidas", linha: ig });
       assert.deepEqual(perdida.itens.map((i) => [i.nome, i.motivo]), [["Bruno Aceite", "Preço"]]);
       assert.deepEqual(l.porOndeChegou, ["FORMULARIO_SITE"]);
-      assert.equal(linha(r, "SAFRA", "origem:INDICACAO")!.indicadores.contatos.quantidade, 1, "indicação em linha própria");
+      assert.equal(linha(r, "SAFRA", chaveOrigem("INDICACAO"))!.indicadores.contatos.quantidade, 1, "indicação em linha própria");
       await conferirDetalhe(r, A, ...NOV);
     });
 
     await t.test("rodada 1 (P1-5, P1-6): referência antes e depois na mesma safra; partição por pessoa", async () => {
       await fixarRelogio();
-      const antes = linha(await ler(A, ...NOV, { referencia: "2026-11-30" }), "SAFRA", ig)!;
+      const antes = linha(await ler(A, ...NOV, { agora: em("2026-11-30") }), "SAFRA", ig)!;
       const depois = linha(await ler(A, ...NOV), "SAFRA", ig)!;
       const n = (l: typeof antes, c0: string) => l.indicadores[c0].quantidade;
       const props = (l: typeof antes) => ["proposta", "propostaRegistrada", "propostaIdentificadaNaConversa", "propostaInferidaPelaEtapa"].map((c0) => n(l, c0));
@@ -263,7 +265,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.deepEqual(props(depois), [3, 2, 0, 1]);
       assert.deepEqual(desfecho(depois), [2, 1, 1]);
       for (const l of [antes, depois]) assert.equal(desfecho(l).reduce((s, x) => s + x, 0), n(l, "contatos"), "assinaram + em aberto + perdidas = contatos");
-      const doraAntes = await detalheConversaoCampanha(tx, { ...filtro(A, ...NOV, { referencia: "2026-11-30" }), leitura: "SAFRA", indicador: "propostaInferidaPelaEtapa", linha: ig });
+      const doraAntes = await detalheConversaoCampanha(tx, { ...filtro(A, ...NOV, { agora: em("2026-11-30") }), leitura: "SAFRA", indicador: "propostaInferidaPelaEtapa", linha: ig });
       assert.equal(doraAntes.itens.length, 0);
       const doraDepois = await detalheConversaoCampanha(tx, { ...filtro(A, ...NOV), leitura: "SAFRA", indicador: "proposta", linha: ig });
       assert.deepEqual(doraDepois.itens.map((i) => [i.nome, i.data, i.nivel]),
@@ -301,7 +303,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
     });
 
     await t.test("dezembro relido depois do cancelamento: igual", async () => {
-      const antes = await ler(A, ...DEZ, { referencia: "2026-12-31" });
+      const antes = await ler(A, ...DEZ, { agora: em("2026-12-31") });
       const depois = await ler(A, ...DEZ);
       assert.deepEqual(depois.movimento, antes.movimento);
     });
@@ -356,7 +358,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       await replica(() => c.query(`UPDATE marketing_atribuicoes SET registrado_em = CASE WHEN id = $1::uuid THEN registrado_em ELSE $2::timestamptz END,
           substituida_em = CASE WHEN id = $1::uuid THEN $2::timestamptz END
         WHERE id = $1::uuid OR substitui_id = $1::uuid`, [atribAna, dia("2027-02-10")]));
-      const dez = await ler(A, ...DEZ, { referencia: "2027-02-28" });
+      const dez = await ler(A, ...DEZ, { agora: em("2027-02-28") });
       assert.deepEqual(qv(dez, "MOVIMENTO", LINHA_TOTAL, "contratos"), [3, 2_100_000]);
       assert.deepEqual(qv(dez, "MOVIMENTO", ig, "contratos"), [1, 600_000]);
       assert.deepEqual(qv(dez, "MOVIMENTO", gg, "contratos"), [1, 800_000]);
@@ -364,15 +366,15 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const [corr] = dez.correcoesDepoisDoPeriodo.itens;
       assert.deepEqual([corr.alvoTipo, corr.data, corr.anterior.campanhaNome, corr.nova.campanhaNome, corr.motivo, corr.autor],
         ["FECHAMENTO", "2027-02-10", "Instagram Novembro", "Google Dezembro", "Cliente contou que veio pelo Google", "Gestão Alfa"]);
-      const nov = await ler(A, ...NOV, { referencia: "2027-02-28" });
+      const nov = await ler(A, ...NOV, { agora: em("2027-02-28") });
       assert.equal(linha(nov, "SAFRA", ig)!.indicadores.contatos.quantidade, 3);
       assert.equal(linha(nov, "SAFRA", gg)!.indicadores.contatos.quantidade, 1);
       assert.equal(nov.safra.total.indicadores.contatos.quantidade, 5, "Ana, Bruno, Carla, Dora e Íris: o total não muda");
-      await conferirDetalhe(nov, A, ...NOV, { referencia: "2027-02-28" });
+      await conferirDetalhe(nov, A, ...NOV, { agora: em("2027-02-28") });
       // Painel atual: o contato da Ana segue a negociação corrigida (atribuição do próprio contato continua IG).
       assert.deepEqual([(await painelLinha(A, ...NOV, IG))!.contatos, (await painelLinha(A, ...NOV, GG))?.contatos], [4, 1]);
       assert.equal((await painelLinha(A, ...DEZ, GG))!.contratos, 1, "contrato da Ana na mesma campanha do contato");
-      const fev = await ler(A, "2027-02-01", "2027-02-28", { referencia: "2027-02-28" });
+      const fev = await ler(A, "2027-02-01", "2027-02-28", { agora: em("2027-02-28") });
       assert.equal(fev.correcoesDepoisDoPeriodo.quantidade, 0, "correção dentro do período não é posterior a ele");
     });
 
@@ -434,7 +436,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
 
     await t.test("extras: duas festas, parcelas, estorno, só WhatsApp, desconhecida, conversa, sinal, importado, cobertura", async () => {
       const nov = await ler(C, ...NOV);
-      const indicacao = linha(nov, "SAFRA", "origem:INDICACAO")!;
+      const indicacao = linha(nov, "SAFRA", chaveOrigem("INDICACAO"))!;
       assert.deepEqual([indicacao.indicadores.pedidos.quantidade, indicacao.indicadores.contatos.quantidade, indicacao.indicadores.contratos.quantidade], [2, 1, 2], "Lia: uma pessoa, dois contratos");
       assert.equal(indicacao.indicadores.contratos.valorCentavos, 300_000);
       assert.equal(indicacao.indicadores.recebidoLiquido.valorCentavos, 80_000, "500 + 500 − 200 até a referência");
@@ -445,12 +447,12 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.deepEqual(qv(nov, "MOVIMENTO", "desconhecida", "propostas"), [1, undefined]);
       // Rodada 2 (classe 4): o sinal parte da confirmação do Pix (10/11) e é classificado pela situação NA referência:
       // em garantia até 15/12 conta; na mesma leitura com referência depois do vencimento (a devolver), não conta.
-      assert.deepEqual(qv(await ler(C, ...NOV, { referencia: "2026-12-10" }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado"), [1, 10_000], "antes do vencimento");
+      assert.deepEqual(qv(await ler(C, ...NOV, { agora: em("2026-12-10") }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado"), [1, 10_000], "antes do vencimento");
       assert.equal(qv(nov, "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")![0], 0, "referência 31/01: garantia vencida em 15/12, a devolver");
-      assert.equal(qv(await ler(C, ...NOV, { referencia: "2026-12-15" }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")![0], 0, "vence às 12:00 de 15/12: fim do dia já vencido");
-      assert.equal(qv(await ler(C, "2026-10-01", "2026-10-31", { referencia: "2026-12-10" }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")?.[0] ?? 0, 0, "antes da confirmação do Pix, nada");
+      assert.equal(qv(await ler(C, ...NOV, { agora: em("2026-12-15") }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")![0], 0, "vence às 12:00 de 15/12: fim do dia já vencido");
+      assert.equal(qv(await ler(C, "2026-10-01", "2026-10-31", { agora: em("2026-12-10") }), "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")?.[0] ?? 0, 0, "antes da confirmação do Pix, nada");
       // Rodada 2 (classe 3): o importado só existe a partir da integração (02/12): com referência 30/11 não há lacuna.
-      const novAntesDaIntegracao = await ler(C, ...NOV, { referencia: "2026-11-30" });
+      const novAntesDaIntegracao = await ler(C, ...NOV, { agora: em("2026-11-30") });
       assert.equal(novAntesDaIntegracao.lacunas.semDataDeAssinatura.quantidade, 0, "antes da integração");
       assert.deepEqual(qv(novAntesDaIntegracao, "MOVIMENTO", LINHA_TOTAL, "contratos"), [2, 300_000]);
       assert.deepEqual(qv(nov, "MOVIMENTO", LINHA_TOTAL, "recebimentos"), [1, 50_000], "o sinal fica fora do recebido");
@@ -498,7 +500,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const rota = (sessao: Sessao, detalhe: boolean) =>
         carregarComBanco("app/api/admin/marketing/conversao/" + (detalhe ? "detalhe/" : "") + "route.ts", c, () => sessao) as Rota;
       const painelHttp = async (sessao: Sessao, p: Pedido) => {
-        const r = await rota(sessao, Boolean(p.leitura)).GET(pedido("http://127.0.0.1:3000/api/admin/marketing/conversao?" + new URLSearchParams({ ...p, referencia: REF })));
+        const r = await rota(sessao, Boolean(p.leitura)).GET(pedido("http://127.0.0.1:3000/api/admin/marketing/conversao?" + new URLSearchParams(p)));
         const j = await r.json();
         return { status: r.status, codigo: j.codigo, data: j.data };
       };
@@ -510,7 +512,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       // Copiloto: a ferramenta registrada, com o contexto que o gateway monta (sem unidade na tela).
       const copiloto = async (tenant: TenantComprovado, p: Pedido) => {
         const f = p.leitura ? detalharConversaoCampanhas : conversaoCampanhas;
-        const executar = f.preparar({ ...p, referencia: REF }) as unknown as (tx: unknown, tenant: TenantComprovado, contexto: unknown) => Promise<{ conversao: unknown }>;
+        const executar = f.preparar(p) as unknown as (tx: unknown, tenant: TenantComprovado, contexto: unknown) => Promise<{ conversao: unknown }>;
         const r = await executar(tx, tenant, { hoje: REF, geradoEm: new Date().toISOString(), portas: { festas: null, clientes: null } });
         return json(r.conversao);
       };
@@ -529,7 +531,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
           escopos: escopos as never, papel: "REPRESENTANTE_AUTORIZADO" }, deps as never);
         const nome = p.leitura ? "iafest_detalhar_conversao_campanhas" : "iafest_consultar_conversao_campanhas";
         if (!ferramentas[nome]) return { ausente: true };
-        const r = await ferramentas[nome]({ ...p, referencia: REF });
+        const r = await ferramentas[nome](p);
         assert.equal(eventos.length, 1, "evento auditado");
         return r.isError ? { erro: r.content[0].text } : JSON.parse(r.content[0].text);
       };
@@ -540,6 +542,8 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
         { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "contatos", linha: ig },
         { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "recebidoLiquido", linha: ig },
         { de: JAN[0], ate: JAN[1], leitura: "MOVIMENTO", indicador: "cancelamentos", linha: LINHA_TOTAL },
+        // Simplificação 3: a chave opaca da origem (origem:<hash>) é a mesma nos três canais.
+        { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "contatos", linha: chaveOrigem("INDICACAO") },
       ];
       const nomeDe = (p: Pedido) => [p.de, p.leitura ?? "RESUMO", p.indicador, p.linha].join("/");
       for (const p of pedidos) {
@@ -573,7 +577,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const contagens = (v: unknown) => JSON.stringify(v, (k, x) => (k === "valorCentavos" || k === "permissoes" ? undefined : x));
       for (const p of pedidos) {
         await exigirLeituraConversao(tx, semFinanceiro);
-        const daTela = json(await conversaoDoPainel(tx, semFinanceiro, new URLSearchParams({ ...p, referencia: REF }), Boolean(p.leitura)));
+        const daTela = json(await conversaoDoPainel(tx, semFinanceiro, new URLSearchParams(p), Boolean(p.leitura)));
         assert.equal(daTela.permissoes.valores, false);
         if (p.indicador !== "contatos") semValor(daTela, nomeDe(p) + " painel");
         assert.deepEqual(await copiloto(semFinanceiro, p), json(mascararConversaoParaIa(daTela)), nomeDe(p) + ": Copiloto sem Financeiro = mascarador(painel sem Financeiro)");
@@ -630,7 +634,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
         const r = await atenderConversa({ lerCorpo: async () => JSON.parse(String(init.body)), empresaSolicitada: A }, depsConversa as never);
         return { status: r.status, json: async () => r.corpo } as unknown as Response;
       };
-      // Período padrão do Copiloto em 31/01/2027 = o da tela (02/01 a 31/01); referência = fim do período.
+      // Período padrão do Copiloto em 31/01/2027 = o da tela (02/01 a 31/01); situação de hoje (31/01/2027).
       const PADRAO = { de: "2027-01-02", ate: "2027-01-31" };
       const resumoTela = await painel(vinculoA.sessao, PADRAO);
       const conversas = [
@@ -650,62 +654,94 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const resumoIa = await clienteIa.conversar(buscar, { texto: "Como está a conversão por campanha?" });
       assert.ok(resumoIa.tipo === "ok" && JSON.stringify(resumoIa.resposta).includes(contatosJan), "o número do resumo vem do módulo");
 
-      // Rodada 2 (classe 5): pelo caminho da conversa, com duas campanhas e período fora do padrão. O período dito é mantido,
-      // a campanha é resolvida pelo nome dentro da empresa e o resumo fala só dela; ambígua ou inexistente pede o filtro.
-      type Dados = { resumo: string; fatos: unknown[]; itens: Array<{ titulo: string; detalhe: string }>; conversao?: unknown };
+      // Rodada 3 (simplificação 2): pelo caminho da conversa (POST /conversa → tela). O Copiloto NÃO filtra por campanha:
+      // a resposta traz sempre a tabela de todas as linhas; o período aceito é o de duas datas completas, "mês de aaaa"
+      // ou nenhum (padrão dito na resposta); qualquer outra expressão temporal pede as datas sem executar.
+      type Dados = { resumo: string; fatos: unknown[]; itens: Array<{ id: string; titulo: string; detalhe: string }>; conversao?: unknown };
+      const conversaCrua = async (texto: string) => telaIa.mensagemDaConversa(1, texto, await clienteIa.conversar(buscar, { texto }));
       const perguntar = async (texto: string) => {
-        const resultado = await clienteIa.conversar(buscar, { texto });
-        assert.equal(resultado.tipo, "ok", texto + ": " + JSON.stringify(resultado));
-        // O que a tela mostra: a mensagem montada pelo cliente da tela a partir da resposta do /conversa.
-        const mensagem = telaIa.mensagemDaConversa(1, texto, resultado);
+        const mensagem = await conversaCrua(texto);
         assert.equal(mensagem.fase, "leitura", texto + ": " + JSON.stringify(mensagem));
         return (mensagem as unknown as { dados: Dados }).dados;
       };
-      const daTelaSemRef = async (p: Record<string, string>, detalhe: boolean) =>
+      const daTelaPelaUrl = async (p: Record<string, string>, detalhe: boolean) =>
         json(mascararConversaoParaIa(await conversaoDoPainel(tx, gestaoA, new URLSearchParams(p), detalhe)));
-      const casos = [
-        ["Qual a conversão da campanha Instagram Novembro de 01/11/2026 a 30/11/2026?", "Instagram Novembro", "Google Dezembro", { de: NOV[0], ate: NOV[1] }],
-        ["Como foi a conversão da campanha Google Dezembro entre 2026-12-01 e 2026-12-31?", "Google Dezembro", "Instagram Novembro", { de: DEZ[0], ate: DEZ[1] }],
-      ] as const;
-      for (const [texto, citada, outra, periodo] of casos) {
-        const r = await perguntar(texto);
-        const esperado = await daTelaSemRef(periodo, false);
-        assert.ok(r.conversao, texto + ": sem conversao: " + r.resumo);
-        assert.deepEqual(json(r.conversao), esperado, texto + ": período dito, números do módulo");
-        assert.deepEqual([esperado.filtros.de, esperado.filtros.ate], [periodo.de, periodo.ate]);
-        assert.ok(r.resumo.startsWith(`Campanha ${citada} de ${periodo.de} a ${periodo.ate}`), texto + ": " + r.resumo);
-        assert.ok(!JSON.stringify([r.resumo, r.fatos, r.itens]).includes(outra), texto + ": só a campanha citada");
-        assert.ok(/safra: /.test(r.resumo) || /nenhum contato/.test(r.resumo), texto + ": " + r.resumo);
+      // "Conversão por campanha em novembro de 2026" consulta 01/11/2026 a 30/11/2026.
+      const novembro = await perguntar("Conversão por campanha em novembro de 2026");
+      const novTela = await daTelaPelaUrl({ de: NOV[0], ate: NOV[1] }, false);
+      assert.deepEqual([novTela.filtros.de, novTela.filtros.ate], [NOV[0], NOV[1]]);
+      assert.deepEqual(json(novembro.conversao), novTela, "mês de aaaa: mesmo JSON da tela de 01/11 a 30/11");
+      assert.ok(novembro.resumo.startsWith(`Conversão por campanha de ${NOV[0]} a ${NOV[1]}, situação de hoje (${REF}).`), novembro.resumo);
+      for (const texto of ["conversão por campanha de novembro/2026", "conversão por campanha de 01/11/2026 a 30/11/2026"]) {
+        assert.deepEqual(json((await perguntar(texto)).conversao), novTela, texto);
       }
-      // Dezembro na Google Dezembro: a linha aparece nas duas leituras (safra e movimento) no mesmo texto.
-      const dezGG = await perguntar("Qual a conversão da campanha Google Dezembro de 01/12/2026 a 31/12/2026?");
-      assert.match(dezGG.resumo, /safra: .*movimento: /, "as duas leituras: " + dezGG.resumo);
-      // Detalhe pela conversa: a lista é a da linha da campanha citada, no período dito.
-      const quem = await perguntar("Quem assinou na conversão da campanha Instagram Novembro de 01/11/2026 a 30/11/2026?");
-      assert.deepEqual(json(quem.conversao), await daTelaSemRef({ de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "assinaram", linha: ig }, true));
-      // Inexistente e ambígua (as duas têm "o"): sem números, pede o filtro.
-      const nenhuma = await perguntar("Qual a conversão da campanha Inexistente de 01/11/2026 a 30/11/2026?");
-      assert.equal(nenhuma.conversao, undefined);
-      assert.match(nenhuma.resumo, /Não encontrei campanha/);
-      const varias = await perguntar("Qual a conversão da campanha o de 01/11/2026 a 30/11/2026?");
-      assert.equal(varias.conversao, undefined);
-      assert.match(varias.resumo, /Encontrei 2 campanhas/);
-      assert.ok(varias.resumo.includes("Google Dezembro") && varias.resumo.includes("Instagram Novembro"));
-      // Outra empresa: o nome é resolvido só dentro da empresa. B tem a própria "Instagram Novembro" (IGB) e não tem "Google Dezembro".
-      type Executar = (tx: unknown, t: TenantComprovado, cx: unknown) => Promise<{ conversao?: { safra: { linhas: Array<{ chave: string }> } }; resumo: string }>;
+      // Sem expressão temporal: o padrão do painel, dito na resposta.
+      const padrao = await perguntar("Como está a conversão por campanha?");
+      assert.ok(padrao.resumo.includes(`de ${PADRAO.de} a ${PADRAO.ate} (período padrão do painel; a pergunta não trouxe datas)`), padrao.resumo);
+      // Pergunta que cita a campanha A (Instagram Novembro): a tabela inteira, A e B (Google Dezembro) com os próprios números.
+      const citaA = await perguntar("Qual a conversão da campanha do Instagram de 01/12/2026 a 31/12/2026?");
+      // Limitação conhecida (fail-closed): nome de campanha com mês ("Instagram Novembro") é marca de tempo sem ano ⇒ pede as
+      // datas e diz para perguntar sem o nome (a resposta traz todas as campanhas de qualquer jeito).
+      const comMes = await conversaCrua("Qual a conversão da campanha Instagram Novembro de 01/12/2026 a 31/12/2026?");
+      assert.equal(comMes.fase, "nao_suportado");
+      assert.match((comMes as { mensagem: string }).mensagem, /pergunte sem ele: a resposta sempre traz todas as campanhas/);
+      const dezTela = await daTelaPelaUrl({ de: DEZ[0], ate: DEZ[1] }, false);
+      assert.deepEqual(json(citaA.conversao), dezTela, "a campanha citada não filtra: o JSON é o da tela inteira");
+      assert.match(citaA.resumo, /A tabela traz todas as \d+ linhas \(campanhas e origens\), sem filtro de campanha\./);
+      const itemDe = (d: Dados, titulo: string) => d.itens.find((i) => i.titulo === titulo);
+      const itemIG = itemDe(citaA, "Campanha Instagram Novembro"), itemGG = itemDe(citaA, "Campanha Google Dezembro");
+      assert.ok(itemIG && itemGG, "A e B na tabela: " + JSON.stringify(citaA.itens.map((i) => i.titulo)));
+      assert.deepEqual([itemIG!.id, itemGG!.id], [ig, gg], "o id do item é a chave pública da linha");
+      // Cada linha com os próprios números (os da tela para aquela chave), não os do total nem os da outra campanha.
+      type LinhaTela = { chave: string; indicadores: Record<string, { quantidade: number }> };
+      for (const item of [itemIG!, itemGG!]) {
+        const safra = (dezTela.safra.linhas as LinhaTela[]).find((l) => l.chave === item.id);
+        const mov = (dezTela.movimento.linhas as LinhaTela[]).find((l) => l.chave === item.id);
+        const nC = safra?.indicadores.contatos.quantidade, nM = mov?.indicadores.contratos.quantidade ?? 0;
+        assert.ok(safra ? item.detalhe.startsWith(`safra: ` + nC + (nC === 1 ? " pessoa" : " pessoas")) : item.detalhe.startsWith("safra: nenhum contato"), item.titulo + ": " + item.detalhe);
+        assert.ok(item.detalhe.includes(`movimento: ` + nM + (nM === 1 ? " contrato" : " contratos")), item.titulo + ": " + item.detalhe);
+      }
+      assert.notEqual(itemIG!.detalhe, itemGG!.detalhe, "números próprios de cada campanha");
+      // Detalhe pelo Copiloto com a chave literal do item do resumo: a mesma lista da tela, nos três canais.
+      for (const item of [itemIG!, itemGG!]) {
+        const p = { de: DEZ[0], ate: DEZ[1], leitura: "SAFRA" as const, indicador: "contatos", linha: item.id };
+        const daTela = await painel(vinculoA.sessao, p);
+        assert.deepEqual(await copiloto(gestaoA, p), json(mascararConversaoParaIa(daTela)), item.titulo);
+        assert.deepEqual(await mcp(gestaoA, p, TODOS), json(mascararConversaoParaIa(daTela)), item.titulo);
+      }
+      // "Quem assinou…" abre a lista do total no período dito (sem filtro de campanha).
+      const quem = await perguntar("Quem assinou na conversão da campanha do Instagram em novembro de 2026?");
+      assert.deepEqual(json(quem.conversao), await daTelaPelaUrl({ de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "assinaram", linha: LINHA_TOTAL }, true));
+      // Expressão temporal não resolvida: pede as datas, sem números.
+      for (const texto of ["Conversão por campanha em novembro", "Conversão por campanha da semana passada", "Conversão por campanha dos últimos 30 dias",
+        "Conversão por campanha de 01/11 a 30/11"]) {
+        const m = await conversaCrua(texto);
+        assert.equal(m.fase, "nao_suportado", texto + ": " + JSON.stringify(m));
+        assert.match((m as { mensagem: string }).mensagem, /duas datas completas/, texto);
+        assert.ok(!JSON.stringify(m).includes("conversao\""), texto + ": nada executado");
+      }
+      // Outra empresa (B) pela mesma pergunta: só a própria campanha, nunca a de A.
+      type Executar = (tx: unknown, t: TenantComprovado, cx: unknown) => Promise<{ conversao?: unknown; resumo: string }>;
       const contextoB = { hoje: REF, geradoEm: new Date().toISOString(), portas: { festas: null, clientes: null } };
-      const pelaB = (campanha: string) => (conversaoCampanhas.preparar({ de: NOV[0], ate: DEZ[1], campanha }) as unknown as Executar)(tx, gestaoB, contextoB);
-      const igDeB = await pelaB("Instagram Novembro");
-      assert.ok(igDeB.resumo.startsWith("Campanha Instagram Novembro") && !igDeB.resumo.includes("Ana"), igDeB.resumo);
-      assert.ok(!JSON.stringify(igDeB).includes(IG) && JSON.stringify(igDeB).includes(IGB), "a campanha resolvida é a de B, nunca a de A");
-      const ggDeB = await pelaB("Google Dezembro");
-      assert.equal(ggDeB.conversao, undefined, "campanha só de A não é achada por B");
-      assert.match(ggDeB.resumo, /Não encontrei campanha/);
+      const deB = await (conversaoCampanhas.preparar({ de: NOV[0], ate: DEZ[1] }) as unknown as Executar)(tx, gestaoB, contextoB);
+      assert.ok(!JSON.stringify(deB).includes(IG) && JSON.stringify(deB).includes(IGB), "B vê só a campanha dela");
+      assert.throws(() => conversaoCampanhas.preparar({ de: NOV[0], ate: DEZ[1], campanha: "Instagram Novembro" }), "o Copiloto não aceita filtro de campanha");
+      // Simplificação 3: chave fora das existentes na leitura (bem formada ou não) ⇒ erro genérico, sem eco, nos três canais.
+      for (const linhaRuim of ["origem:000000000000", "origem:" + "INDICACAO", "campanha:" + IGB, "P_ALFA"]) {
+        const p = { de: NOV[0], ate: NOV[1], leitura: "SAFRA" as const, indicador: "contatos", linha: linhaRuim };
+        const http = await painelHttp(vinculoA.sessao, p);
+        assert.deepEqual([http.status, http.codigo, http.data], [400, "MARKETING_LINHA_INVALIDA", undefined], linhaRuim);
+        const peloMcp = await mcp(gestaoA, p, TODOS);
+        assert.ok("erro" in peloMcp && !String(peloMcp.erro).includes(linhaRuim), linhaRuim + ": MCP sem eco " + JSON.stringify(peloMcp));
+        const peloCopiloto = await copiloto(gestaoA, p).then(() => "executou", (e: Error) => e.message);
+        assert.ok(peloCopiloto !== "executou" && !peloCopiloto.includes(linhaRuim), linhaRuim + ": Copiloto " + peloCopiloto);
+      }
     });
 
     await t.test("filtro de unidade e filtro inválido", async () => {
       await assert.rejects(ler(A, "2026-12-01", "2026-11-01"), /Período inválido/);
-      await assert.rejects(ler(A, ...DEZ, { referencia: "2026-12-30" }), /referência/);
+      // Rodada 3 (simplificação 1): período que passa de hoje é aceito; o que acontece depois de hoje não entra.
+      assert.deepEqual(qv(await ler(A, ...DEZ, { agora: em("2026-12-17") }), "MOVIMENTO", LINHA_TOTAL, "contratos"), [2, 1_400_000], "Edu (18/12) ainda não assinou em 17/12");
       const r = await ler(A, ...DEZ, { unidadeId: randomUUID() });
       assert.equal(r.movimento.total.indicadores.contratos.quantidade, 0);
       assert.equal(r.cobertura.motivos[0].quantidade, null);
@@ -826,8 +862,8 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       // P1-3 + P2-e: os anonimizados CONTAM (duas pessoas), sem campanha, e a correção chega sem motivo e sem campanha.
       const an = contatosNov.itens.filter((i) => i.oportunidadeIds.some((o) => o === kAn1 || o === kAn2));
       assert.deepEqual(an.map((i) => i.id).sort(), [`pessoa:${kAn1}`, `pessoa:${kAn2}`].sort(), "duas pessoas, sem fundir pelo telefone sentinela");
-      assert.equal(linha(nov, "SAFRA", "origem:INSTAGRAM")!.indicadores.contatos.quantidade, 1, "o anonimizado sem correção conta na origem, sem a campanha");
-      assert.equal(linha(nov, "SAFRA", "origem:GOOGLE")!.indicadores.contatos.quantidade, 1, "o anonimizado corrigido conta na origem nova, sem a campanha");
+      assert.equal(linha(nov, "SAFRA", chaveOrigem("INSTAGRAM"))!.indicadores.contatos.quantidade, 1, "o anonimizado sem correção conta na origem, sem a campanha");
+      assert.equal(linha(nov, "SAFRA", chaveOrigem("GOOGLE"))!.indicadores.contatos.quantidade, 1, "o anonimizado corrigido conta na origem nova, sem a campanha");
       const igLinha = await detalheConversaoCampanha(tx, { ...filtro(D, ...NOV), leitura: "SAFRA", indicador: "contatos", linha: `campanha:${IGD}` });
       assert.ok(!igLinha.itens.some((i) => i.oportunidadeIds.includes(kAn1) || i.oportunidadeIds.includes(kAn2)), "a campanha não identifica o anonimizado");
       const corrAn = nov.correcoesDepoisDoPeriodo.itens.filter((x) => x.anonimizada);
@@ -865,19 +901,19 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
         { de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "contatos", linha: LINHA_TOTAL }];
       for (const p of pedidosD) {
         const detalhe = "leitura" in p;
-        const daTela = j(await conversaoDoPainel(tx, tenantD, new URLSearchParams({ ...p, referencia: REF }), detalhe));
+        const daTela = j(await conversaoDoPainel(tx, tenantD, new URLSearchParams(p), detalhe));
         assert.ok(JSON.stringify(daTela).includes("rui.ficticio@exemplo.test"), "a tela mantém o texto integral");
         const f = detalhe ? detalharConversaoCampanhas : conversaoCampanhas;
-        const saida = j(await (f.preparar({ ...p, referencia: REF }) as unknown as Executar)(tx, tenantD, contexto));
+        const saida = j(await (f.preparar(p) as unknown as Executar)(tx, tenantD, contexto));
         assert.deepEqual(saida.conversao, j(mascararConversaoParaIa(daTela)), "Copiloto = mascarador(painel)");
-        const peloMcp = j(await conversaoNoTenant(tx, tenantD, detalhe, { ...p, referencia: REF }, { valores: true, agora: new Date() }));
+        const peloMcp = j(await conversaoNoTenant(tx, tenantD, detalhe, p, { valores: true, agora: new Date() }));
         assert.deepEqual(peloMcp, j(mascararConversaoParaIa(daTela)), "MCP = mascarador(painel)");
         for (const [canal, v] of [["Copiloto", saida], ["MCP", peloMcp]] as const) {
           const texto = JSON.stringify(v);
           for (const dado of ["rui.ficticio@exemplo.test", "98765-4321", "111.444.777-35"]) assert.ok(!texto.includes(dado), `${canal}: ${dado} em ${JSON.stringify(p)}`);
         }
       }
-      const perdidaIa = j(await (detalharConversaoCampanhas.preparar({ de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "perdidas", linha: LINHA_TOTAL, referencia: REF }) as unknown as Executar)(tx, tenantD, contexto));
+      const perdidaIa = j(await (detalharConversaoCampanhas.preparar({ de: NOV[0], ate: NOV[1], leitura: "SAFRA", indicador: "perdidas", linha: LINHA_TOTAL }) as unknown as Executar)(tx, tenantD, contexto));
       assert.ok((perdidaIa.itens as Array<{ titulo: string; detalhe: string }>).some((i) => i.titulo.startsWith("Rui") && i.detalhe.includes("Preço")),
         "nome e motivo seguem para a IA, sem o dado pessoal");
     });
@@ -937,17 +973,19 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const jan = await ler(E, ...JAN);
       assert.deepEqual(qv(dez, "MOVIMENTO", LINHA_TOTAL, "recebimentos"), [1, 20_000], "baixa do sinal Pix à 00:00Z = 31/12 em Brasília");
       assert.deepEqual(qv(jan, "MOVIMENTO", LINHA_TOTAL, "recebimentos"), [1, 30_000], "baixa manual à 00:00Z = o próprio 01/01");
-      assert.equal(linha(await ler(E, ...NOV, { referencia: "2026-12-31" }), "SAFRA", igE)!.indicadores.recebidoLiquido.valorCentavos, 20_000, "referência 31/12: só o Pix");
-      assert.equal(linha(await ler(E, ...NOV, { referencia: "2027-01-01" }), "SAFRA", igE)!.indicadores.recebidoLiquido.valorCentavos, 50_000, "referência 01/01: as duas");
+      assert.equal(linha(await ler(E, ...NOV, { agora: em("2026-12-31") }), "SAFRA", igE)!.indicadores.recebidoLiquido.valorCentavos, 20_000, "referência 31/12: só o Pix");
+      assert.equal(linha(await ler(E, ...NOV, { agora: em("2027-01-01") }), "SAFRA", igE)!.indicadores.recebidoLiquido.valorCentavos, 50_000, "referência 01/01: as duas");
 
-      // Classe 3: perda sem data não retroage; só conta como perdida com referência hoje (31/01/2027) ou depois.
+      // Classe 3 (rodada 3, simplificação 1): a leitura é sempre o estado atual; a perda legada sem data conta como perdida
+      // em qualquer "hoje" (não há reconstrução de uma data passada), sem data da perda e com a limitação declarada.
       const nomes = async (referencia: string, indicador: string) => (await detalheConversaoCampanha(tx,
-        { ...filtro(E, ...NOV, { referencia }), leitura: "SAFRA", indicador, linha: LINHA_TOTAL })).itens.map((i) => i.nome);
-      assert.ok((await nomes(REF, "perdidas")).includes("Lena Legado"), "referência hoje: perdida");
-      assert.ok(!(await nomes("2026-12-31", "perdidas")).includes("Lena Legado"), "referência passada: não retroage");
-      assert.ok((await nomes("2026-12-31", "emAberto")).includes("Lena Legado"), "referência passada: em aberto");
+        { ...filtro(E, ...NOV, { agora: em(referencia) }), leitura: "SAFRA", indicador, linha: LINHA_TOTAL })).itens.map((i) => i.nome);
+      for (const hoje of [REF, "2026-12-31"]) {
+        assert.ok((await nomes(hoje, "perdidas")).includes("Lena Legado"), "estado atual: perdida em " + hoje);
+        assert.ok(!(await nomes(hoje, "emAberto")).includes("Lena Legado"), "estado atual: não em aberto em " + hoje);
+      }
       for (const referencia of [REF, "2026-12-31"]) {
-        const r = await ler(E, ...NOV, { referencia });
+        const r = await ler(E, ...NOV, { agora: em(referencia) });
         assert.equal(r.cobertura.motivos.find((m) => m.codigo === "PERDA_SEM_DATA")!.quantidade, 1, "limitação declarada em " + referencia);
       }
 
@@ -961,7 +999,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
         WHERE id = $1::uuid OR substitui_id = $1::uuid`, [atribHelio, dia("2027-01-10")]));
       const depois = await ler(E, ...NOV);
       assert.equal(linha(depois, "SAFRA", `campanha:${PIIE}`), undefined, "sem a herança a campanha sai");
-      assert.equal(linha(depois, "SAFRA", "origem:GOOGLE")!.indicadores.contatos.quantidade, 1, "efetiva = a do contato");
+      assert.equal(linha(depois, "SAFRA", chaveOrigem("GOOGLE"))!.indicadores.contatos.quantidade, 1, "efetiva = a do contato");
       const trilha = depois.correcoesDepoisDoPeriodo.itens.filter((x) => x.alvoTipo === "CLIENTE");
       assert.equal(trilha.length, 1, "a retirada da herança mudou a efetiva: entra na trilha");
       assert.deepEqual([trilha[0].anterior.campanhaNome, trilha[0].nova.origemCodigo, trilha[0].nova.campanhaNome, trilha[0].data],
@@ -985,7 +1023,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
 
       // Classe 2: JSON inteiro sem dado pessoal na saída para a IA (nome de campanha, autor e motivo da trilha); a tela mantém.
       const leituras = [antes, depois,
-        ...await Promise.all([["SAFRA", "contatos", LINHA_TOTAL], ["SAFRA", "contatos", "origem:GOOGLE"], ["SAFRA", "assinaram", igE], ["MOVIMENTO", "recebimentos", LINHA_TOTAL]]
+        ...await Promise.all([["SAFRA", "contatos", LINHA_TOTAL], ["SAFRA", "contatos", chaveOrigem("GOOGLE")], ["SAFRA", "assinaram", igE], ["MOVIMENTO", "recebimentos", LINHA_TOTAL]]
           .map(([leitura, indicador, l]) => detalheConversaoCampanha(tx, { ...filtro(E, ...NOV), leitura: leitura as Leitura, indicador, linha: l })))];
       assert.ok(JSON.stringify(depois).includes(PII_E[0]) && JSON.stringify(antes).includes(PII_E[2]), "a tela mantém o texto integral");
       for (const r of leituras) {
@@ -1020,14 +1058,146 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
           encerramento, encerrado_em, contrato_id)
         VALUES ($1::uuid, $2::uuid, 'E12345678202611100000Sf123456789', 10000, $3::uuid, $4::timestamptz, 10000, $5::timestamptz, 'FORMALIZACAO', $6::timestamptz, $7::uuid)`,
       [E, sofia.f, gestorE, dia("2026-11-10"), dia("2026-12-30"), dia("2026-11-20"), ctSofia.ct]);
-      const sinaisSofia = async () => (await detalheConversaoCampanha(tx, { ...filtro(E, ...NOV, { referencia: "2026-11-30" }), leitura: "MOVIMENTO",
+      const sinaisSofia = async () => (await detalheConversaoCampanha(tx, { ...filtro(E, ...NOV, { agora: em("2026-11-30") }), leitura: "MOVIMENTO",
         indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL })).itens.filter((i) => i.nome === "Sofia Sinal").length;
       assert.equal(await sinaisSofia(), 1, "crédito no contrato, sem baixa: conta");
       await c.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, cancelado_em, chave_idempotencia, metadata_provedor)
         VALUES ($1::uuid, 'CANCELADO', 'PIX', 100, $2::timestamptz, $2::timestamptz, $3, '{"origem":"PRE_RESERVA"}'::jsonb)`,
       [ctSofia.pagamento, dia("2026-11-21"), "PRE_RESERVA:" + ctSofia.ct]);
       assert.equal(await sinaisSofia(), 1, "baixa cancelada não tira o sinal");
-      assert.equal(qv(await ler(E, ...NOV, { referencia: "2026-11-30" }), "MOVIMENTO", LINHA_TOTAL, "recebimentos")?.[0] ?? 0, 0, "e não entra nos recebimentos");
+      assert.equal(qv(await ler(E, ...NOV, { agora: em("2026-11-30") }), "MOVIMENTO", LINHA_TOTAL, "recebimentos")?.[0] ?? 0, 0, "e não entra nos recebimentos");
+    });
+    // ---------- Empresa F: rodada 3 do Astra (nome anonimizado com cliente, correção de FECHAMENTO sem contato, ambiente na
+    // escrita/leitura de atribuições, data do recebimento no painel atual, sinal de novembro baixado em dezembro) ----------
+    await t.test("rodada 3: anonimizado com cliente, correção sem contato, ambiente nas atribuições, metricas e sinal nov/dez", async () => {
+      const F = await empresa(c, "Buffet Foxtrot sintético");
+      const gestorF = await usuario("Gestão Foxtrot");
+      await vincular(c, F, gestorF, "REPRESENTANTE_AUTORIZADO", "Gestão Foxtrot");
+      await travarConfiguracaoAgenda(tx, F, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bF = await comercial(c, F);
+      const IGF = await campanha(F, gestorF, "ig-f", "Instagram Foxtrot", "INSTAGRAM");
+      const GGF = await campanha(F, gestorF, "gg-f", "Google Foxtrot", "GOOGLE");
+      const cartaoF = (k: string, ambiente: "staging" | "production", anonimizadoEm: string | null = null) =>
+        c.query(`INSERT INTO whatsapp_atendimento_oportunidades (empresa_id, ambiente, contato_id, anonimizado_em) VALUES ($1::uuid, $2, $3::uuid, $4::timestamptz)`,
+          [F, ambiente, k, anonimizadoEm]);
+      // P1 (nome): cartão anonimizado ligado a cliente identificado, com contrato. A chave da pessoa segue a do cliente.
+      const zeca = await cliente(c, F, "Zeca Identificado", "11955550001");
+      const fZeca = await negociacao(F, bF, zeca, "2026-11-05");
+      const kZeca = await contato(F, "Contato anonimizado", "0000000000", "2026-11-05", { clienteId: zeca, fechamentoId: fZeca, canal: "WHATSAPP" });
+      await cartaoF(kZeca, "staging", dia("2026-12-20"));
+      await atribuir(F, "CONTATO", kZeca, "INSTAGRAM", IGF, "WHATSAPP", kZeca, "2026-11-05");
+      await contrato(fZeca, 2000, "2026-11-20");
+      // P1 (trilha): correção manual de FECHAMENTO com contato_id nulo, negociação com cartão anonimizado.
+      const yara = await cliente(c, F, "Yara Identificada", "11955550002");
+      const fYara = await negociacao(F, bF, yara, "2026-11-06");
+      const kYara = await contato(F, "Contato anonimizado", "0000000000", "2026-11-06", { clienteId: yara, fechamentoId: fYara, canal: "WHATSAPP" });
+      await cartaoF(kYara, "staging", dia("2026-12-20"));
+      const atribYara = await atribuir(F, "FECHAMENTO", fYara, "INSTAGRAM", IGF, "WHATSAPP", null, "2026-11-06");
+      // P2 (ambiente): cartão de production (contato existe, mas de outro ambiente) e um de staging comum (controle).
+      const kProdF = await contato(F, "Pietra Produção", "11955550003", "2026-11-07", { canal: "WHATSAPP" });
+      await cartaoF(kProdF, "production");
+      const atribProdF = await atribuir(F, "CONTATO", kProdF, "INSTAGRAM", IGF, "WHATSAPP", kProdF, "2026-11-07");
+      const kStgF = await contato(F, "Sônia Staging", "11955550004", "2026-11-07", { canal: "WHATSAPP" });
+      await cartaoF(kStgF, "staging");
+      const atribStgF = await atribuir(F, "CONTATO", kStgF, "INSTAGRAM", IGF, "WHATSAPP", kStgF, "2026-11-07");
+      // P2 (metricas): baixa manual da data 01/12 gravada à meia-noite UTC (21:00 de 30/11 em Brasília).
+      const wagner = await cliente(c, F, "Wagner Virada", "11955550005");
+      const fWagner = await negociacao(F, bF, wagner, "2026-11-08");
+      const kWagner = await contato(F, "Wagner Virada", "11955550005", "2026-11-08", { clienteId: wagner, fechamentoId: fWagner });
+      await atribuir(F, "CONTATO", kWagner, "INSTAGRAM", IGF, "FORMULARIO_SITE", kWagner, "2026-11-08");
+      const ctWagner = await contrato(fWagner, 1000, "2026-11-20");
+      await c.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+        VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 500, '2026-12-01T00:00:00Z', '2026-12-01T13:00:00Z', $2, '{"forma":"PIX"}'::jsonb)`, [ctWagner.pagamento, randomUUID()]);
+      // P1 (sinais): sinal Pix confirmado em 25/11, contrato assinado em 05/12 (formalização) e baixa do sinal no pagamento
+      // conferida em 05/12 com o instante real do Pix (25/11), como o serviço de pagamento grava.
+      const vera = await cliente(c, F, "Vera Sinal", "11955550006");
+      const fVera = await negociacao(F, bF, vera, "2026-11-09");
+      const kVera = await contato(F, "Vera Sinal", "11955550006", "2026-11-09", { clienteId: vera, fechamentoId: fVera });
+      await atribuir(F, "CONTATO", kVera, "INSTAGRAM", IGF, "FORMULARIO_SITE", kVera, "2026-11-09");
+      const ctVera = await contrato(fVera, 3000, "2026-12-05");
+      const eventoV = (await c.query<{ d: string }>(`SELECT data_evento::text AS d FROM fechamentos WHERE id = $1::uuid`, [fVera])).rows[0].d;
+      await c.query(`INSERT INTO pre_reserva_aceites (empresa_id, fechamento_id, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, ($4::date + time '18:00') AT TIME ZONE 'UTC', ($4::date + time '21:00') AT TIME ZONE 'UTC', 300000, 10000, 'Teste', 'pix@example.test', '1', 'Teste')`,
+      [F, fVera, vera, eventoV]);
+      await c.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, confirmado_em, sinal_garantido_centavos, garantia_ate,
+          encerramento, encerrado_em, contrato_id)
+        VALUES ($1::uuid, $2::uuid, 'E12345678202611250000Vr123456789', 10000, $3::uuid, $4::timestamptz, 10000, $5::timestamptz, 'FORMALIZACAO', $6::timestamptz, $7::uuid)`,
+      [F, fVera, gestorF, dia("2026-11-25"), dia("2027-03-01"), dia("2026-12-05"), ctVera.ct]);
+      await fixarRelogio();
+      // Correção da Yara "em janeiro", como a correção real grava, sem contato (correção manual pela tela da negociação).
+      await replica(async () => {
+        await c.query(`UPDATE marketing_atribuicoes SET vigente = false, substituida_em = $2::timestamptz WHERE id = $1::uuid`, [atribYara, dia("2027-01-10")]);
+        await c.query(`INSERT INTO marketing_atribuicoes (empresa_id, alvo_tipo, alvo_id, origem_codigo, canal_atendimento, campanha_id, metodo, contato_id, substitui_id, motivo,
+            registrado_por, registrado_em)
+          VALUES ($1::uuid, 'FECHAMENTO', $2::uuid, 'GOOGLE', 'WHATSAPP', $3::uuid, 'INFORMADO', NULL, $4::uuid, 'Motivo identificável da Yara', $5::uuid, $6::timestamptz)`,
+        [F, fYara, GGF, atribYara, gestorF, dia("2027-01-10")]);
+      });
+
+      const nov = await ler(F, ...NOV);
+      const dez = await ler(F, ...DEZ);
+      // Nome: o cartão anonimizado ligado a cliente identificado sai com o nome anonimizado em toda lista; a chave é a do cliente.
+      const textoNov = JSON.stringify(nov);
+      const listas = await Promise.all(([["SAFRA", "contatos"], ["SAFRA", "assinaram"], ["SAFRA", "contratos"], ["MOVIMENTO", "contratos"]] as const)
+        .map(([leitura, indicador]) => detalheConversaoCampanha(tx, { ...filtro(F, ...NOV), leitura, indicador, linha: LINHA_TOTAL })));
+      for (const nome of ["Zeca Identificado", "Yara Identificada"]) {
+        assert.ok(!textoNov.includes(nome) && !JSON.stringify(listas).includes(nome), "nome do cliente do cartão anonimizado: " + nome);
+      }
+      const doZeca = listas.flatMap((d) => d.itens).filter((i) => i.oportunidadeIds.includes(kZeca) || i.oportunidadeIds.includes(fZeca));
+      assert.ok(doZeca.length >= 3, "Zeca aparece em contatos, assinaram e contratos");
+      assert.ok(doZeca.every((i) => i.nome === "Contato anonimizado"), JSON.stringify(doZeca.map((i) => i.nome)));
+      assert.ok(doZeca.filter((i) => i.tipo === "PESSOA").every((i) => i.id === `cliente:${zeca}`), "a chave da pessoa segue a do cliente");
+      // Trilha: a correção de FECHAMENTO sem contato numa negociação de cartão anonimizado sai sem motivo e sem campanha.
+      const corrYara = nov.correcoesDepoisDoPeriodo.itens.filter((x) => x.alvoTipo === "FECHAMENTO");
+      assert.equal(corrYara.length, 1, "a correção aparece (a oportunidade conta), cortada");
+      assert.deepEqual([corrYara[0].anonimizada, corrYara[0].motivo, corrYara[0].anterior.campanhaNome, corrYara[0].nova.campanhaNome, corrYara[0].nova.origemCodigo],
+        [true, null, null, null, "GOOGLE"]);
+      assert.ok(!textoNov.includes("Motivo identificável da Yara") && !textoNov.includes("Google Foxtrot"), "nem motivo nem campanha no JSON");
+      assert.ok(nov.correcoesDepoisDoPeriodo.observacao.length > 0);
+      // Histórico de atribuições: a MESMA regra (reconhece o cartão pela negociação vinculada, sem contato_id).
+      const vistoYara = await lerAtribuicoesVisiveis(tx, F, "FECHAMENTO", fYara, { revisarPrivacidade: false });
+      assert.deepEqual([vistoYara.vigente?.origemCodigo, vistoYara.vigente?.campanhaId, vistoYara.vigente?.campanhaNome, vistoYara.vigente?.motivo ?? null],
+        ["GOOGLE", null, null, null]);
+      assert.ok(vistoYara.historico.length >= 2 && vistoYara.historico.every((a) => a.campanhaId === null && a.campanhaNome === null && a.motivo === null),
+        JSON.stringify(vistoYara.historico));
+      assert.equal((await lerAtribuicoesVisiveis(tx, F, "FECHAMENTO", fYara, { revisarPrivacidade: true })).vigente?.campanhaId, GGF, "revisão de privacidade vê");
+      // Ambiente: contato de outro ambiente é alvo inexistente na leitura e na escrita (registro e correção); o de staging segue.
+      const inexistente = (e: { message?: string }) => /indisponível nesta empresa/.test(String(e.message));
+      await assert.rejects(lerAtribuicoesVisiveis(tx, F, "CONTATO", kProdF, { revisarPrivacidade: false }), inexistente);
+      await assert.rejects(lerAtribuicoesVisiveis(tx, F, "CONTATO", kProdF, { revisarPrivacidade: true }), inexistente);
+      await assert.rejects(registrarOrigemManual(tx, F, gestorF, { alvoTipo: "CONTATO", alvoId: kProdF, origemCodigo: "GOOGLE" }), inexistente);
+      await assert.rejects(registrarOrigemManual(tx, F, gestorF, { alvoTipo: "CONTATO", alvoId: kProdF, origemCodigo: "GOOGLE", corrigeId: atribProdF, motivo: "Correção cruzada" }),
+        inexistente);
+      assert.equal((await c.query(`SELECT count(*)::int AS n FROM marketing_atribuicoes WHERE alvo_id = $1::uuid`, [kProdF])).rows[0].n, 1, "nada gravado no outro ambiente");
+      const vistoStg = await lerAtribuicoesVisiveis(tx, F, "CONTATO", kStgF, { revisarPrivacidade: false });
+      assert.equal(vistoStg.vigente?.campanhaId, IGF, "controle: o cartão do ambiente atual é lido");
+      await registrarOrigemManual(tx, F, gestorF, { alvoTipo: "CONTATO", alvoId: kStgF, origemCodigo: "GOOGLE", corrigeId: atribStgF, motivo: "Controle do ambiente" });
+      assert.equal((await lerAtribuicoesVisiveis(tx, F, "CONTATO", kStgF, { revisarPrivacidade: false })).vigente?.origemCodigo, "GOOGLE", "controle: escrita no ambiente atual");
+      // metricas (P2): a baixa manual de 01/12 (00:00Z) é de dezembro no painel atual, como no Financeiro e na conversão.
+      const painelNovF = await painelMarketing(tx, F, { de: NOV[0], ate: NOV[1], unidadeId: null });
+      const painelDezF = await painelMarketing(tx, F, { de: DEZ[0], ate: DEZ[1], unidadeId: null });
+      assert.equal(painelNovF.total.receitaRecebidaCentavos, 0, "não cai em 30/11");
+      assert.equal(painelDezF.total.receitaRecebidaCentavos, 50_000, "baixa manual de 01/12");
+      const recebDez = await detalheConversaoCampanha(tx, { ...filtro(F, ...DEZ), leitura: "MOVIMENTO", indicador: "recebimentos", linha: LINHA_TOTAL });
+      assert.ok(recebDez.itens.some((i) => i.nome === "Wagner Virada" && i.valorCentavos === 50_000), "a conversão concorda com o painel");
+      // Sinal de novembro baixado em dezembro, lido hoje: antes da baixa, só no "recebido sem contrato" de novembro.
+      const sinalEm = async (mes: readonly [string, string]) => {
+        const out: string[] = [];
+        for (const indicador of ["recebimentos", "recebidoSemContratoVinculado"]) {
+          const d = await detalheConversaoCampanha(tx, { ...filtro(F, ...mes), leitura: "MOVIMENTO", indicador, linha: LINHA_TOTAL });
+          for (const i of d.itens) if (i.nome === "Vera Sinal") out.push(`${indicador}:${String(i.data).slice(0, 10)}:${i.valorCentavos}`);
+        }
+        return out;
+      };
+      assert.deepEqual([await sinalEm(NOV), await sinalEm(DEZ)], [["recebidoSemContratoVinculado:2026-11-25:10000"], []], "sem baixa: novembro, sem contrato vinculado");
+      await c.query(`INSERT INTO pagamento_recebimentos (pagamento_id, status, meio_pagamento, valor_bruto, recebido_em, confirmado_em, chave_idempotencia, metadata_provedor)
+        VALUES ($1::uuid, 'CONFIRMADO', 'PIX', 100, $2::timestamptz, $3::timestamptz, $4, '{"origem":"PRE_RESERVA"}'::jsonb)`,
+      [ctVera.pagamento, dia("2026-11-25"), dia("2026-12-05"), "PRE_RESERVA:" + ctVera.ct]);
+      assert.deepEqual([await sinalEm(NOV), await sinalEm(DEZ)], [["recebimentos:2026-11-25:10000"], []],
+        "com a baixa: um só lugar em cada mês (novembro nos recebimentos, pelo instante do Pix; dezembro nada)");
+      assert.deepEqual(qv(await ler(F, ...DEZ), "MOVIMENTO", LINHA_TOTAL, "recebimentos"), [1, 50_000], "dezembro: só a baixa do Wagner");
+      assert.ok(dez.movimento.total.indicadores.contratos.quantidade >= 1, "o contrato da Vera é de dezembro (fato próprio, não o sinal)");
+      await conferirDetalhe(await ler(F, ...NOV), F, ...NOV);
+      await conferirDetalhe(await ler(F, ...DEZ), F, ...DEZ);
     });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
