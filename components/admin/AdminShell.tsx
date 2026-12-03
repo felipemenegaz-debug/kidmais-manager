@@ -35,6 +35,7 @@ const ROTAS_ABERTAS_SEM_EMPRESA = ['/admin/conexoes-ia', '/admin/perfil', ROTA_A
 
 /** Depois deste tempo sem resposta da verificação da sessão, a tela oferece saídas em vez de ficar só "Verificando sessão…". */
 const DEMORA_VERIFICACAO_MS = 8000;
+const ESPERA_NOVA_SONDAGEM_VISITAS_MS = 15000;
 /** Depois de pedir a navegação da troca: se a página ainda existir (navegação cancelada), o seletor volta a funcionar. */
 const ESPERA_NAVEGACAO_DA_TROCA_MS = 4000;
 
@@ -55,13 +56,23 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const empresaMarketing = permissoesSessao.marketing && contexto?.empresaAtual?.id;
     useEffect(() => {
         if (!empresaMarketing) return;
+        const empresaId = empresaMarketing;
         const controle = new AbortController();
-        adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal: controle.signal }).then((resposta) => {
-            if (!controle.signal.aborted) setEmpresaComVisitas(resposta.status === 204 ? empresaMarketing : null);
-        }).catch(() => {
-            if (!controle.signal.aborted) setEmpresaComVisitas(null);
-        });
-        return () => controle.abort();
+        let novaSondagem: number | undefined;
+        async function sondar() {
+            try {
+                const resposta = await adminFetch('/api/admin/marketing/visitas', { method: 'HEAD', signal: controle.signal });
+                if (controle.signal.aborted) return;
+                setEmpresaComVisitas(resposta.status === 204 ? empresaId : null);
+                if (resposta.status < 500) return;
+            } catch {
+                if (controle.signal.aborted) return;
+                setEmpresaComVisitas(null);
+            }
+            novaSondagem = window.setTimeout(sondar, ESPERA_NOVA_SONDAGEM_VISITAS_MS);
+        }
+        void sondar();
+        return () => { controle.abort(); window.clearTimeout(novaSondagem); };
     }, [empresaMarketing]);
     const [comercial, setComercial] = useState<ComercialCliente | null>(null);
     const [cadastroAberto, setCadastroAberto] = useState(false);
@@ -107,6 +118,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setContexto(c ?? null);
                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
                 setCadastroAberto(b.data.cadastroAberto === true);
+                setEmpresaComVisitas((confirmada) => b.data.recursos?.marketing === true && confirmada === c?.empresaAtual?.id ? confirmada : null);
                 setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao) });
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
             }

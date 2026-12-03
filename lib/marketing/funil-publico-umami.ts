@@ -23,7 +23,7 @@ type FalhaUmami = { ok: false; codigo: CodigoFalhaUmami };
 type LeituraUmami<T> = { ok: true; dados: T } | FalhaUmami;
 export type LeituraEtapa = { ok: true; linhas: LinhaUmami[] } | FalhaUmami;
 
-type Dependencias = { fetch: typeof fetch; agora: () => number; registrar: (codigo: CodigoFalhaUmami) => void };
+type Dependencias = { fetch: typeof fetch; agora: () => number; agoraMonotono: () => number; registrar: (codigo: CodigoFalhaUmami) => void };
 export type MetricaPainelUmami = "path" | "referrer" | "device" | "city";
 const VALIDADE_PAINEL_MS = 15 * 60_000;
 const LINHAS_POR_PAGINA = 100;
@@ -132,6 +132,7 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
   const d: Dependencias = {
     fetch: deps.fetch ?? ((...a) => fetch(...a)),
     agora: deps.agora ?? Date.now,
+    agoraMonotono: deps.agoraMonotono ?? (() => performance.now()),
     registrar: deps.registrar ?? ((codigo) => console.warn(`[marketing/funil-publico] ${codigo}`)),
   };
   // Janela móvel única (no máximo COTA_PROCESSO registros): a empresa vai junto do instante e sai com ele (Astra r3 P3).
@@ -180,10 +181,10 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
     expiraEm: number;
   }>();
 
-  async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown, bytes: number) => T | null, maxBytes = CORPO_MAX): Promise<LeituraUmami<T>> {
+  async function buscar<T>(cfg: ConfiguracaoFunilPublico, recurso: string, params: Record<string, string>, validar: (corpo: unknown, bytes: number) => T | null, maxBytes = CORPO_MAX, timeoutMs = TIMEOUT_MS): Promise<LeituraUmami<T>> {
     const url = `${cfg.base}/websites/${encodeURIComponent(cfg.websiteId)}/${recurso}?${new URLSearchParams(params)}`;
     const controle = new AbortController();
-    const relogio = setTimeout(() => controle.abort(), TIMEOUT_MS);
+    const relogio = setTimeout(() => controle.abort(), Math.ceil(timeoutMs));
     try {
       const resposta = await d.fetch(url, {
         method: "GET", cache: "no-store", redirect: "error", signal: controle.signal,
@@ -240,12 +241,15 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
     const chave = JSON.stringify([cfg.base, cfg.websiteId, empresaId, params]);
     // Guarda o prefixo da consulta para retomar após a renovação da cota.
     return metricas.ler(chave, null, () => VALIDADE_PAINEL_MS, async () => {
+      const prazo = d.agoraMonotono() + TIMEOUT_MS;
       const guardada = metricasEmProgresso.get(chave);
       metricasEmProgresso.delete(chave);
       const progresso = guardada && guardada.expiraEm > d.agora() ? guardada : {
         linhas: [], chaves: new Set<string | null>(), bytesRestantes: CORPO_MAX, expiraEm: d.agora() + VALIDADE_PAINEL_MS,
       };
       for (;;) {
+        const restante = prazo - d.agoraMonotono();
+        if (restante <= 0) return { ok: false, codigo: "UMAMI_TIMEOUT" };
         if (!podeGastar(empresaId)) {
           metricasEmProgresso.set(chave, progresso);
           while (metricasEmProgresso.size > MAX_ENTRADAS) {
@@ -258,7 +262,8 @@ export function criarLeitorUmami(deps: Partial<Dependencias> = {}) {
           const linhas = validarLinhasXY(corpo);
           if (!linhas || linhas.length > LINHAS_POR_PAGINA) return null;
           return { linhas, chaves: (corpo as { x: string | null }[]).map(({ x }) => x), bytes };
-        }, progresso.bytesRestantes);
+        }, progresso.bytesRestantes, restante);
+        if (d.agoraMonotono() >= prazo) return { ok: false, codigo: "UMAMI_TIMEOUT" };
         if (!leitura.ok) return leitura;
         progresso.bytesRestantes -= leitura.dados.bytes;
         for (const valor of leitura.dados.chaves) {

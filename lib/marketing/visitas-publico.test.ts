@@ -45,7 +45,7 @@ function leitorFalso(responder: (url: URL, init?: RequestInit) => Response | Pro
   const falhas: string[] = [];
   let agora = 0;
   const leitor = criarLeitorUmami({
-    agora: () => agora, registrar: (codigo) => falhas.push(codigo),
+    agora: () => agora, agoraMonotono: () => agora, registrar: (codigo) => falhas.push(codigo),
     fetch: async (entrada, init) => {
       const url = new URL(String(entrada));
       chamadas.push({ url, init });
@@ -336,6 +336,47 @@ test('origens ficam indisponíveis se o offset for ignorado ou o total de bytes 
     assert.equal(chamadas.length, 7);
     assert.deepEqual(falhas, [bytes ? 'UMAMI_CORPO_GRANDE' : 'UMAMI_FORMATO']);
   }
+});
+
+test('paginação de cidades respeita 5 s no total e preserva os outros blocos', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const demoraPagina = 1_850;
+  const { leitor, chamadas, falhas, avancar } = leitorFalso((url, init) => {
+    if (url.searchParams.get('type') !== 'city') return respostaUmami(url);
+    const offset = Number(url.searchParams.get('offset'));
+    const linhas = Array.from({ length: offset < 200 ? 100 : 1 }, (_, i) => ({ x: 'Cidade ' + (offset + i), y: 5 }));
+    return new Promise((resolver, rejeitar) => {
+      const timer = setTimeout(() => resolver(Response.json(linhas)), demoraPagina);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        rejeitar(new Error('abortado'));
+      }, { once: true });
+    });
+  });
+
+  let concluiu = false;
+  const consulta = montarPainelVisitas(CFG, A, ['buffet-a'], PERIODO, leitor)
+    .then((dados) => { concluiu = true; return ligado(dados); });
+  async function passarTempo(ms: number) {
+    avancar(ms);
+    t.mock.timers.tick(ms);
+    await new Promise<void>((resolver) => setImmediate(resolver));
+  }
+  await passarTempo(demoraPagina);
+  await passarTempo(demoraPagina);
+  const cidades = chamadas.filter(({ url }) => url.searchParams.get('type') === 'city');
+  assert.deepEqual(cidades.map(({ url }) => url.searchParams.get('offset')), ['0', '100', '200']);
+  await passarTempo(TIMEOUT_MS - 2 * demoraPagina - 1);
+  assert.equal(concluiu, false);
+  await passarTempo(1);
+  assert.equal(cidades.at(-1)?.init?.signal?.aborted, true);
+  assert.equal(concluiu, true);
+  const painel = await consulta;
+  const { cidades: blocoCidades, ...outros } = painel.blocos;
+  assert.equal(blocoCidades.dados, null);
+  assert.ok(blocoCidades.aviso);
+  assert.ok(Object.values(outros).every(({ dados, aviso }) => dados !== null && aviso === null));
+  assert.deepEqual(falhas, ['UMAMI_TIMEOUT']);
 });
 
 test('2.000 cidades completam a leitura após a página vazia e a renovação da cota', async () => {
