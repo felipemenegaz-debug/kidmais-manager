@@ -2,12 +2,15 @@
 import { useState, useRef } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 
-export default function CancelarContratoFesta({ festaId, nome, onCancelado }: { festaId: string; nome: string; onCancelado(): Promise<void> }) {
+// `bloqueado`: o contrato está ocupado por outra operação da tela (ex.: descarte pendente ou em envio); nada aqui age.
+export default function CancelarContratoFesta({ festaId, nome, onCancelado, bloqueado = false }: { festaId: string; nome: string; onCancelado(): Promise<void>; bloqueado?: boolean }) {
   const [aberto, setAberto] = useState(false), [motivo, setMotivo] = useState(''), [confirmado, setConfirmado] = useState(false);
-  const [erro, setErro] = useState(''), [busy, setBusy] = useState(false);
+  const [erro, setErro] = useState(''), [ocupado, setBusy] = useState(false);
+  const busy = ocupado || bloqueado;
   const [contexto, setContexto] = useState<{ revisao: number; versaoId: string; pode: boolean } | null>(null);
   const pedido = useRef<{ motivo: string; chave: string } | null>(null), enviando = useRef(false);
   async function abrir() {
+    if (bloqueado) return;
     setAberto(true); setBusy(true); setErro(''); setContexto(null);
     try {
       const r = await adminFetch('/api/admin/festas?id=' + festaId); const b = await r.json();
@@ -17,7 +20,7 @@ export default function CancelarContratoFesta({ festaId, nome, onCancelado }: { 
     finally { setBusy(false); }
   }
   async function cancelar() {
-    if (!contexto?.pode || !confirmado || motivo.trim().length < 3 || enviando.current) return;
+    if (bloqueado || !contexto?.pode || !confirmado || motivo.trim().length < 3 || enviando.current) return;
     enviando.current = true; setBusy(true); setErro('');
     if (pedido.current?.motivo !== motivo.trim()) pedido.current = { motivo: motivo.trim(), chave: crypto.randomUUID() };
     try {
