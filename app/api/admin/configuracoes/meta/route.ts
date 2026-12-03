@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
       const config = await lerConfiguracaoMeta(tx, tenant);
       const painel = config.instalada ? await painelMeta(tx, tenant.empresaComprovada) : null;
-      return { ...config, painel };
+      return { ...config, empresaId: tenant.empresaComprovada, painel };
     });
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     const entrada: unknown = await request.json();
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
       const config = await salvarConfiguracaoMeta(tx, tenant, sessao, entrada);
-      return { ...config, painel: await painelMeta(tx, tenant.empresaComprovada) };
+      return { ...config, empresaId: tenant.empresaComprovada, painel: await painelMeta(tx, tenant.empresaComprovada) };
     });
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }

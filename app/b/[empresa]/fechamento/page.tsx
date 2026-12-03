@@ -14,7 +14,7 @@ export default async function FechamentoDaEmpresaPage({ params, searchParams }: 
   const codigo = await codigoDaEmpresaLegada(params);
   if (codigo) {
     await redirecionarAtalhoDoPainel(searchParams);
-    return <PixelMeta key={codigo} pixelId={await pixelPublicoDaEmpresa(empresaDaPaginaLegada())}>
+    return <PixelMeta key={codigo} {...await pixelPublicoDaEmpresa(empresaDaPaginaLegada())}>
       <FechamentoWizard base={codigo} />
     </PixelMeta>;
   }
@@ -22,7 +22,7 @@ export default async function FechamentoDaEmpresaPage({ params, searchParams }: 
   const empresa = await exigirEmpresaPublica(params);
   const logo = await logoDoAssistente(empresa.id);
   return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}>
-    <PixelMeta key={empresa.id} pixelId={await pixelPublicoDaEmpresa(empresa.id)}>
+    <PixelMeta key={empresa.id} {...await pixelPublicoDaEmpresa(empresa.id)}>
       <FechamentoWizard empresa={empresa.codigo} logo={logo} />
     </PixelMeta>
   </MarcaPublicaProvider>;

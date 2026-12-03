@@ -8,7 +8,7 @@ import type { PainelMeta } from '@/lib/marketing/meta/fila';
 import styles from '@/components/admin/workspace.module.css';
 
 const url = '/api/admin/configuracoes/meta';
-type Dados = ConfiguracaoMeta & { painel: PainelMeta | null };
+type Dados = ConfiguracaoMeta & { empresaId: string; painel: PainelMeta | null };
 
 const NOMES: Record<string, string> = { Lead: 'Pré-reserva enviada', SinalConfirmado: 'Sinal confirmado', Purchase: 'Contrato fechado' };
 const ERROS: Record<string, string> = {
@@ -74,6 +74,7 @@ export function MetaConfiguracao() {
     setSalvando(true); setErro(''); setMensagem('');
     try {
       const corpo: Record<string, unknown> = {
+        empresaId: dados.empresaId,
         pixelId: pixelId.trim() || null, codigoTeste: codigoTeste.trim() || null, ligado, versao: dados.versao,
       };
       if (apagarToken) corpo.token = null; else if (token.trim()) corpo.token = token.trim();

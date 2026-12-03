@@ -3,8 +3,8 @@
  * pedido. Sem dependência de servidor: usado no navegador e na rota.
  *
  *   iafest_consentimento = aceito | recusado  (180 dias; sem cookie = ainda não decidiu → pixel não carrega)
- *   iafest_fbclid        = <fbclid>.<ms>       (gravado SÓ depois do Aceitar, 90 dias; vira o fbc no servidor)
- *   _fbc / _fbp          = cookies do próprio pixel da Meta, que só existem se o pixel carregou (depois do Aceitar)
+ *   iafest_fbclid        = <empresa>.<pixel>.<fbclid>.<ms> (90 dias, só com aceite e retenção ativa)
+ *   _fbc / _fbp          = cookies do SDK da Meta; o servidor só usa _fbc se corresponder ao clique da empresa
  */
 
 export const COOKIE_CONSENTIMENTO = 'iafest_consentimento';
@@ -28,17 +28,19 @@ export function consentimentoDoCookie(cabecalho: string | null | undefined): Con
   return v === 'aceito' || v === 'recusado' ? v : null;
 }
 
-/** `<fbclid>.<ms>` → partes; qualquer coisa fora do formato vira null. */
+const FORMATO_CLIQUE = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([0-9]{5,20})\.([A-Za-z0-9_-]{10,500})\.([0-9]{13})$/;
+
 export function fbclidDoCookie(valor: string | null) {
-  const m = valor?.match(/^([A-Za-z0-9_-]{10,500})\.([0-9]{13})$/);
-  return m ? { fbclid: m[1], ms: Number(m[2]) } : null;
+  const m = valor?.match(FORMATO_CLIQUE);
+  return m ? { empresaId: m[1], pixelId: m[2], fbclid: m[3], ms: Number(m[4]) } : null;
 }
 
 export function cookieDeConsentimento(valor: 'aceito' | 'recusado', seguro: boolean) {
   return `${COOKIE_CONSENTIMENTO}=${valor}; Path=/; Max-Age=${180 * 86400}; SameSite=Lax${seguro ? '; Secure' : ''}`;
 }
 
-export function cookieDoFbclid(fbclid: string, ms: number, seguro: boolean) {
-  if (!/^[A-Za-z0-9_-]{10,500}$/.test(fbclid)) return null;
-  return `${COOKIE_FBCLID}=${fbclid}.${ms}; Path=/; Max-Age=${90 * 86400}; SameSite=Lax${seguro ? '; Secure' : ''}`;
+export function cookieDoFbclid(empresaId: string, pixelId: string, fbclid: string, ms: number, seguro: boolean) {
+  const valor = `${empresaId}.${pixelId}.${fbclid}.${ms}`;
+  if (!FORMATO_CLIQUE.test(valor)) return null;
+  return `${COOKIE_FBCLID}=${valor}; Path=/; Max-Age=${90 * 86400}; SameSite=Lax${seguro ? '; Secure' : ''}`;
 }

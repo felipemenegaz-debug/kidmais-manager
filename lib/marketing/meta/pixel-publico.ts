@@ -1,12 +1,13 @@
 import { withTransaction } from '../../db/postgres.ts';
+import { cicloMetaLigado } from './ciclo-embutido.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 
 /**
  * Pixel que a página pública da empresa carrega (depois do Aceitar): só com a integração LIGADA. Qualquer falha
- * (147 ausente, banco fora) devolve null e a página abre sem aviso de cookies e sem pixel.
+ * (147 ausente, banco fora) abre a página sem aviso de cookies e sem pixel.
  */
 export async function pixelPublicoDaEmpresa(empresaId: string | null | undefined) {
-  if (!empresaId) return null;
+  if (!empresaId) return { pixelId: null };
   try {
     return await withTransaction(async (tx) => {
       await escopoDaEmpresaMeta(tx, empresaId);
@@ -14,10 +15,11 @@ export async function pixelPublicoDaEmpresa(empresaId: string | null | undefined
         `SELECT c.pixel_id FROM meta_capi_configuracoes c
           WHERE c.empresa_id=$1 AND c.ligado AND c.pixel_id IS NOT NULL`,
         [empresaId]);
-      return rows[0]?.pixel_id ?? null;
+      const pixelId = rows[0]?.pixel_id ?? null;
+      return { pixelId, empresaIdDeCaptura: pixelId && cicloMetaLigado(process.env) ? empresaId : undefined };
     });
   } catch {
-    return null;
+    return { pixelId: null };
   }
 }
 

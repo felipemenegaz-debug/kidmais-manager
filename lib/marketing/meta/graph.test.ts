@@ -1,30 +1,11 @@
-// Meta CAPI (147): cliente da Graph API contra um servidor FALSO local (node:http). Nenhum teste toca a Meta.
+// Meta CAPI (147): cliente da Graph API com fetch injetado, sem abrir conexões.
 import assert from 'node:assert/strict';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { codigoDeErro, dependenciasGraph, enviarEventos, modoEnvio, type DependenciasGraph } from './graph.ts';
 
-type Pedido = { url: string; metodo: string; auth: string | undefined; corpo: unknown };
-
-async function servidorFalso(responder: (req: IncomingMessage, res: ServerResponse, corpo: unknown) => void) {
-  const pedidos: Pedido[] = [];
-  const srv = createServer((req, res) => {
-    let dados = '';
-    req.on('data', (c) => { dados += c; });
-    req.on('end', () => {
-      const corpo = dados ? JSON.parse(dados) : null;
-      pedidos.push({ url: req.url ?? '', metodo: req.method ?? '', auth: req.headers.authorization, corpo });
-      responder(req, res, corpo);
-    });
-  });
-  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
-  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
-  return { pedidos, base, fechar: () => new Promise<void>((ok) => srv.close(() => ok())) };
-}
-
 const corpo = { data: [{ event_name: 'Lead', event_id: 'lead-1' }], test_event_code: 'TEST1' };
-const real = (base: string, extra: Partial<DependenciasGraph> = {}): DependenciasGraph => ({ modo: 'REAL', fetch: globalThis.fetch, base, versao: 'v23.0', ...extra });
+const falhaDeRede = async () => { throw new TypeError('rede'); };
+const real = (fetch: typeof globalThis.fetch = falhaDeRede): DependenciasGraph => ({ modo: 'REAL', fetch, base: 'http://graph.falso', versao: 'v23.0' });
 
 test('modo padrão é SIMULADO; só META_CAPI_ENVIO=real liga a rede', () => {
   assert.equal(modoEnvio({}), 'SIMULADO');
@@ -44,25 +25,24 @@ test('simulado não chama a rede', async () => {
 
 test('contagem da Graph exige um número inteiro seguro no JSON', async () => {
   for (const valor of [true, [1], '1', null, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    const deps = real('http://graph.falso', {
-      fetch: async () => Response.json({ events_received: valor }),
-    });
+    const deps = real(async () => Response.json({ events_received: valor }));
     assert.deepEqual(await enviarEventos(deps, '123456789', 'tok', corpo), { ok: true, simulado: false, recebidos: null });
   }
 });
 
 test('real: POST /<versão>/<pixel>/events, token só no cabeçalho, corpo com test_event_code', async () => {
-  const s = await servidorFalso((_q, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ events_received: 1, fbtrace_id: 'x' })); });
-  try {
-    const r = await enviarEventos(real(s.base), '123456789012', 'TOKEN_SECRETO_DE_TESTE_123', corpo);
-    assert.deepEqual(r, { ok: true, simulado: false, recebidos: 1 });
-    assert.equal(s.pedidos.length, 1);
-    assert.equal(s.pedidos[0].metodo, 'POST');
-    assert.equal(s.pedidos[0].url, '/v23.0/123456789012/events');
-    assert.ok(!s.pedidos[0].url.includes('TOKEN'));
-    assert.equal(s.pedidos[0].auth, 'Bearer TOKEN_SECRETO_DE_TESTE_123');
-    assert.deepEqual(s.pedidos[0].corpo, corpo);
-  } finally { await s.fechar(); }
+  const pedidos: Request[] = [];
+  const deps = real(async (url, init) => {
+    pedidos.push(new Request(url, init));
+    return Response.json({ events_received: 1, fbtrace_id: 'x' });
+  });
+  const r = await enviarEventos(deps, '123456789012', 'TOKEN_SECRETO_DE_TESTE_123', corpo);
+  assert.deepEqual(r, { ok: true, simulado: false, recebidos: 1 });
+  assert.equal(pedidos.length, 1);
+  assert.equal(pedidos[0].method, 'POST');
+  assert.equal(pedidos[0].url, 'http://graph.falso/v23.0/123456789012/events');
+  assert.equal(pedidos[0].headers.get('authorization'), 'Bearer TOKEN_SECRETO_DE_TESTE_123');
+  assert.deepEqual(await pedidos[0].json(), corpo);
 });
 
 test('erro da Meta vira só código; token inválido (190) é definitivo; 500 e 429 tentam de novo', async () => {
@@ -72,26 +52,27 @@ test('erro da Meta vira só código; token inválido (190) é definitivo; 500 e 
     [429, {}],
   ] as const;
   let i = 0;
-  const s = await servidorFalso((_q, res) => { const [st, j] = respostas[i++]; res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); });
-  try {
-    const a = await enviarEventos(real(s.base), '123456789', 'tok_de_teste_123456789', corpo);
-    assert.deepEqual(a, { ok: false, erro: 'HTTP_400:META_190', definitivo: true });
-    assert.ok(!JSON.stringify(a).includes('ana@'));
-    assert.deepEqual(await enviarEventos(real(s.base), '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_500:META_2', definitivo: false });
-    assert.deepEqual(await enviarEventos(real(s.base), '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_429', definitivo: false });
-  } finally { await s.fechar(); }
+  const deps = real(async () => {
+    const [status, json] = respostas[i++];
+    return Response.json(json, { status });
+  });
+  const a = await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo);
+  assert.deepEqual(a, { ok: false, erro: 'HTTP_400:META_190', definitivo: true });
+  assert.ok(!JSON.stringify(a).includes('ana@'));
+  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_500:META_2', definitivo: false });
+  assert.deepEqual(await enviarEventos(deps, '123456789', 'tok_de_teste_123456789', corpo), { ok: false, erro: 'HTTP_429', definitivo: false });
 });
 
 test('rede fora e demora viram REDE e TEMPO', async () => {
-  const s = await servidorFalso(() => { /* nunca responde */ });
-  try {
-    assert.deepEqual(await enviarEventos(real(s.base, { tempoLimiteMs: 100 }), '123456789', 't', corpo), { ok: false, erro: 'TEMPO', definitivo: false });
-  } finally { s.fechar(); }
-  assert.deepEqual(await enviarEventos(real('http://127.0.0.1:1'), '123456789', 't', corpo), { ok: false, erro: 'REDE', definitivo: false });
+  const esperaAbortar: typeof fetch = async (_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+  });
+  assert.deepEqual(await enviarEventos({ ...real(esperaAbortar), tempoLimiteMs: 20 }, '123456789', 't', corpo), { ok: false, erro: 'TEMPO', definitivo: false });
+  assert.deepEqual(await enviarEventos(real(), '123456789', 't', corpo), { ok: false, erro: 'REDE', definitivo: false });
 });
 
 test('pixel fora do formato não sai', async () => {
-  assert.deepEqual(await enviarEventos(real('http://x'), '12/../me', 't', corpo), { ok: false, erro: 'PIXEL_INVALIDO', definitivo: true });
+  assert.deepEqual(await enviarEventos(real(), '12/../me', 't', corpo), { ok: false, erro: 'PIXEL_INVALIDO', definitivo: true });
   assert.deepEqual(codigoDeErro(503, 'texto'), { erro: 'HTTP_503', definitivo: false, payload: false });
 });
 

@@ -40,20 +40,23 @@ function carregarSdk(src: string) {
     script.async = true;
     script.src = src;
     script.dataset.metaPixel = '1';
-    script.onload = () => resolve();
-    script.onerror = () => {
+    function falhou() {
       script.remove();
       carregamento = undefined;
       resolve();
-    };
+    }
+    script.onload = () => w.fbq?.callMethod ? resolve() : falhou();
+    script.onerror = falhou;
     document.head.appendChild(script);
   });
 }
 
-function criarPaginaMeta(pixelId: string) {
+function criarPaginaMeta(pixelId: string, scriptSrc: string) {
   const id = Symbol();
   const pendentes: Pendente[] = [];
   let pageViewEmitido = false;
+  let tentativasSdk = 0;
+  let aguardandoSdk = false;
   function ativa() { return paginaAtual === id; }
   function limpar() { pendentes.length = 0; }
 
@@ -66,7 +69,10 @@ function criarPaginaMeta(pixelId: string) {
 
   function descarregarPendentes() {
     if (!ativa()) return;
-    if (decisaoDoCookie() === 'recusado') limpar();
+    if (!aceitoAgora()) {
+      if (decisaoDoCookie() === 'recusado') limpar();
+      return;
+    }
     if (!iniciados.has(pixelId)) {
       if (!executar('set', 'autoConfig', false, pixelId) || !executar('init', pixelId)) return;
       iniciados.add(pixelId);
@@ -82,6 +88,22 @@ function criarPaginaMeta(pixelId: string) {
     }
   }
 
+  function ativar() {
+    if (!ativa() || !aceitoAgora()) return;
+    if ((window as JanelaMeta).fbq?.callMethod) {
+      descarregarPendentes();
+      return;
+    }
+    // Uma tentativa inicial e uma nova tentativa por página, acionada por evento ou reconexão.
+    if (aguardandoSdk || tentativasSdk >= 2) return;
+    tentativasSdk++;
+    aguardandoSdk = true;
+    void carregarSdk(scriptSrc).then(() => {
+      aguardandoSdk = false;
+      descarregarPendentes();
+    });
+  }
+
   const registrar: RegistrarEvento = (evento, dados, eventId) => {
     if (!ativa()) return;
     if (decisaoDoCookie() === 'recusado') {
@@ -90,10 +112,10 @@ function criarPaginaMeta(pixelId: string) {
     }
     if (!pendentes.some((p) => p.eventId === eventId)) pendentes.push({ evento, dados, eventId });
     if (pendentes.length > 20) pendentes.shift();
-    descarregarPendentes();
+    ativar();
   };
   return {
-    ativa, limpar, registrar, descarregarPendentes,
+    ativa, ativar, limpar, registrar,
     entrar() {
       paginaAtual = id;
       return () => {
@@ -117,9 +139,9 @@ export function idDeOcorrenciaMeta(prefixo: 'view' | 'checkout') {
   return `${prefixo}-${c}`;
 }
 
-function guardarFbclid() {
+function guardarFbclid(empresaId: string, pixelId: string) {
   const fbclid = new URLSearchParams(location.search).get('fbclid');
-  const cookie = fbclid ? cookieDoFbclid(fbclid, Date.now(), seguro()) : null;
+  const cookie = fbclid ? cookieDoFbclid(empresaId, pixelId, fbclid, Date.now(), seguro()) : null;
   if (cookie) document.cookie = cookie;
 }
 
@@ -130,8 +152,10 @@ function decisaoDoCookie(): 'aceito' | 'recusado' | null {
   return atual === 'aceito' || atual === 'recusado' ? atual : null;
 }
 
-function PixelDaPagina({ pixelId, scriptSrc, children }: { pixelId: string; scriptSrc: string; children?: ReactNode }) {
-  const [pagina] = useState(() => criarPaginaMeta(pixelId));
+function PixelDaPagina({ pixelId, empresaIdDeCaptura, scriptSrc, children }: {
+  pixelId: string; empresaIdDeCaptura?: string; scriptSrc: string; children?: ReactNode;
+}) {
+  const [pagina] = useState(() => criarPaginaMeta(pixelId, scriptSrc));
   const lida = useSyncExternalStore(semAssinatura, decisaoDoCookie, () => 'lendo' as const);
   const [escolha, setEscolha] = useState<'aceito' | 'recusado' | null>(null);
   const decisao = escolha ?? lida;
@@ -142,9 +166,11 @@ function PixelDaPagina({ pixelId, scriptSrc, children }: { pixelId: string; scri
     if (!pagina.ativa()) return;
     if (decisaoDoCookie() === 'recusado') pagina.limpar();
     if (decisao !== 'aceito' || !aceitoAgora()) return;
-    guardarFbclid();
-    void carregarSdk(scriptSrc).then(pagina.descarregarPendentes);
-  }, [pagina, scriptSrc, decisao]);
+    if (empresaIdDeCaptura) guardarFbclid(empresaIdDeCaptura, pixelId);
+    pagina.ativar();
+    window.addEventListener('online', pagina.ativar);
+    return () => window.removeEventListener('online', pagina.ativar);
+  }, [pagina, empresaIdDeCaptura, pixelId, decisao]);
 
   function decidir(valor: 'aceito' | 'recusado') {
     document.cookie = cookieDeConsentimento(valor, seguro());
@@ -166,9 +192,10 @@ function PixelDaPagina({ pixelId, scriptSrc, children }: { pixelId: string; scri
 }
 
 /** `scriptSrc` permite usar um SDK inerte na prova local. */
-export default function PixelMeta({ pixelId, children, scriptSrc = SCRIPT_META }: {
-  pixelId: string | null; children?: ReactNode; scriptSrc?: string;
+export default function PixelMeta({ pixelId, empresaIdDeCaptura, children, scriptSrc = SCRIPT_META }: {
+  pixelId: string | null; empresaIdDeCaptura?: string; children?: ReactNode; scriptSrc?: string;
 }) {
   if (!pixelId) return children ?? null;
-  return <PixelDaPagina key={pixelId} pixelId={pixelId} scriptSrc={scriptSrc}>{children}</PixelDaPagina>;
+  return <PixelDaPagina key={JSON.stringify([pixelId, empresaIdDeCaptura, scriptSrc])}
+    pixelId={pixelId} empresaIdDeCaptura={empresaIdDeCaptura} scriptSrc={scriptSrc}>{children}</PixelDaPagina>;
 }

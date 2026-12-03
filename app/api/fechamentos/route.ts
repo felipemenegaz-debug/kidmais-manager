@@ -10,7 +10,7 @@ import {
 import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { registrarLeadPublico, sinaisDaRequisicao, urlDoPedidoPublico } from "@/lib/marketing/meta/lead-publico";
+import { registrarLeadPublico, sinaisDaRequisicao } from "@/lib/marketing/meta/lead-publico";
 import { configuracaoSite } from "@/lib/site/configuracao";
 import { eventIdDe } from "@/lib/marketing/meta/normalizacao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
@@ -326,15 +326,10 @@ export async function POST(request: NextRequest) {
     const sinaisMeta = sinaisDaRequisicao({ cookie: request.headers.get("cookie"), ip: meta.ip, navegador: meta.userAgent });
     const metaEventId = sinaisMeta.consentiu ? eventIdDe("Lead", fechamento.id) : null;
     if (metaEventId) {
-      const urlOrigem = urlDoPedidoPublico(
-        request.headers.get("referer"),
-        request.headers.get("x-forwarded-host") ?? request.headers.get("host"),
-        configuracaoSite().origem,
-        codigoEmpresa,
-      );
+        const origem = configuracaoSite().origem;
       const empresaMeta = escopo.empresaId;
       const pedidoMeta = fechamento.id;
-      after(() => registrarLeadPublico(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, urlOrigem));
+        after(() => registrarLeadPublico(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, origem));
     }
 
     return NextResponse.json(

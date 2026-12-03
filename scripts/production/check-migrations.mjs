@@ -297,7 +297,8 @@ const approvedFiles = [
   // sinal com comprovante assistido 20261201". Duas tabelas novas com gatilhos de guarda; o código funciona sem elas. Exige 130 e 131 (e a 136 no registro).
   '20261201_145_pre_reserva_comprovantes.sql',
   // 147: Meta pixel e Conversions API (CAPI) por empresa, LOCAL 02/12/2026, vault "Meta pixel e CAPI local 20261202". Três tabelas
-  // novas (configuração com token cifrado, sinais com consentimento, fila de eventos); nenhuma existente alterada; o código funciona sem elas. Exige empresas e fechamentos (e a 145 no registro).
+  // novas (configuração com token cifrado, sinais com consentimento, fila de eventos). Adiciona UNIQUE (empresa_id, id)
+  // a fechamentos, com ACCESS EXCLUSIVE até o commit. O código funciona sem as novas tabelas. Exige empresas, fechamentos e a 145 no registro.
   '20261202_147_meta_capi.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,

@@ -73,7 +73,7 @@ function carregar(rota: string, status = "ATIVA") {
     "lib/perfil/contato-publico": { contatoPublicoDaEmpresa: () => null },
     // Meta (147): o componente fornece o contexto da página quando há pixel.
     "components/marketing/meta/PixelMeta": "PixelMeta",
-    "lib/marketing/meta/pixel-publico": { pixelPublicoDaEmpresa: async () => null, empresaDaPaginaLegada: () => ID },
+    "lib/marketing/meta/pixel-publico": { pixelPublicoDaEmpresa: async () => ({ pixelId: null }), empresaDaPaginaLegada: () => ID },
   }) as Pagina;
   return { pagina, consultasNormais };
 }

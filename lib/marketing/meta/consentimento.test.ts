@@ -2,8 +2,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import type { DbExecutor } from '../../db/contracts.ts';
 import { consentimentoDoCookie, cookieDeConsentimento, cookieDoFbclid, fbclidDoCookie, lerCookie } from './consentimento.ts';
+import { sinaisParaGravar } from './fila.ts';
 import { registrarLeadPublico, sinaisDaRequisicao, urlDoPedidoPublico } from './lead-publico.ts';
+
+const A = '11111111-1111-4111-8111-111111111111';
+const B = '22222222-2222-4222-8222-222222222222';
+const PEDIDO = '33333333-3333-4333-8333-333333333333';
+const PIXEL = '123456789012';
+const CLIQUE = 'IwAR_abc123XYZ';
+const MS = 1764633600000;
 
 test('consentimento: só aceito/recusado; sem cookie = não decidiu', () => {
   assert.equal(consentimentoDoCookie(null), null);
@@ -15,20 +24,28 @@ test('consentimento: só aceito/recusado; sem cookie = não decidiu', () => {
 
 test('cookies gravados: 180 dias de escolha, fbclid só no formato, Secure em https', () => {
   assert.equal(cookieDeConsentimento('aceito', true), 'iafest_consentimento=aceito; Path=/; Max-Age=15552000; SameSite=Lax; Secure');
-  assert.equal(cookieDoFbclid('IwAR_abc123XYZ', 1764633600000, false), 'iafest_fbclid=IwAR_abc123XYZ.1764633600000; Path=/; Max-Age=7776000; SameSite=Lax');
-  assert.equal(cookieDoFbclid('a;b=c', 1, false), null);
-  assert.deepEqual(fbclidDoCookie('IwAR_abc123XYZ.1764633600000'), { fbclid: 'IwAR_abc123XYZ', ms: 1764633600000 });
-  assert.equal(fbclidDoCookie('IwAR_abc123XYZ'), null);
+  assert.equal(cookieDoFbclid(A, PIXEL, CLIQUE, MS, false), `iafest_fbclid=${A}.${PIXEL}.${CLIQUE}.${MS}; Path=/; Max-Age=7776000; SameSite=Lax`);
+  assert.equal(cookieDoFbclid(A, PIXEL, 'a;b=c', MS, false), null);
+  assert.deepEqual(fbclidDoCookie(`${A}.${PIXEL}.${CLIQUE}.${MS}`), { empresaId: A, pixelId: PIXEL, fbclid: CLIQUE, ms: MS });
+  assert.equal(fbclidDoCookie(`${CLIQUE}.${MS}`), null);
 });
 
 test('servidor: sem Aceitar não há consentimento, mesmo com cookies da Meta presentes', () => {
-  const s = sinaisDaRequisicao({ cookie: '_fbp=fb.1.1764633600000.1; iafest_fbclid=IwAR_abc123XYZ.1764633600000', ip: '1.2.3.4', navegador: 'UA' }, 1);
+  const s = sinaisDaRequisicao({ cookie: '_fbp=fb.1.1764633600000.1', ip: '1.2.3.4', navegador: 'UA' });
   assert.equal(s.consentiu, false);
-  const a = sinaisDaRequisicao({ cookie: 'iafest_consentimento=aceito; _fbp=fb.1.1764633600000.1; iafest_fbclid=IwAR_abc123XYZ.1764633600000', ip: null, navegador: null }, 1);
-  assert.equal(a.consentiu, true);
-  assert.equal(a.fbclid, 'IwAR_abc123XYZ');
-  assert.equal(a.fbclidEmMs, 1764633600000);
-  assert.equal(a.fbpCookie, 'fb.1.1764633600000.1');
+});
+
+test('anúncio de A, visita direta e pedido em B: nenhum dos cookies de clique de A entra no Lead de B', () => {
+  const capturado = cookieDoFbclid(A, PIXEL, CLIQUE, MS, true)!.split(';')[0];
+  const fbc = `fb.2.${MS + 1}.${CLIQUE}`;
+  const cookie = `iafest_consentimento=aceito; ${capturado}; _fbc=${fbc}; _fbp=fb.1.${MS}.1`;
+  const s = sinaisDaRequisicao({ cookie, ip: null, navegador: null });
+  assert.equal(sinaisParaGravar(s, A, PIXEL)?.fbc, fbc);
+  assert.equal(sinaisParaGravar(s, B, PIXEL)?.fbc, null);
+  assert.equal(sinaisParaGravar(s, A, '555555')?.fbc, null);
+  assert.equal(sinaisParaGravar({ ...s, clique: null }, A, PIXEL)?.fbc, null);
+  assert.equal(sinaisParaGravar({ ...s, fbcCookie: `fb.1.${MS}.CliqueHerdado` }, A, PIXEL)?.fbc, `fb.1.${MS}.${CLIQUE}`);
+  assert.equal(s.fbpCookie, `fb.1.${MS}.1`);
 });
 
 test('componente: um único caminho de ativação carrega o SDK após consultar o cookie', () => {
@@ -36,25 +53,39 @@ test('componente: um único caminho de ativação carrega o SDK após consultar 
   assert.equal(fonte.match(/'https:\/\/connect\.facebook\.net/g)?.length, 1);
   assert.equal(fonte.match(/document\.createElement\('script'\)/g)?.length, 1);
   assert.equal(fonte.match(/carregarSdk\(scriptSrc\)/g)?.length, 1);
-  assert.match(fonte, /if \(decisao !== 'aceito' \|\| !aceitoAgora\(\)\) return;\s+guardarFbclid\(\);\s+void carregarSdk/);
+  assert.match(fonte, /function ativar\(\) \{\s+if \(!ativa\(\) \|\| !aceitoAgora\(\)\) return;/);
+  assert.match(fonte, /if \(aguardandoSdk \|\| tentativasSdk >= 2\) return;/);
+  assert.ok(fonte.includes("window.addEventListener('online', pagina.ativar)"));
   assert.doesNotMatch(fonte, /fbq\.queue\.push/);
 });
 
-test('URL do pedido: só do mesmo host, sem consulta', () => {
-  assert.equal(urlDoPedidoPublico('https://iafest.com.br/b/kidmais/fechamento?fbclid=x&email=a', 'iafest.com.br'), 'https://iafest.com.br/b/kidmais/fechamento');
-  assert.equal(urlDoPedidoPublico('https://outro.com/b/kidmais/fechamento', 'iafest.com.br'), null);
-  assert.equal(urlDoPedidoPublico(null, 'iafest.com.br'), null);
-  assert.equal(urlDoPedidoPublico('https://iafest.com.br/x', null), null);
-  assert.equal(urlDoPedidoPublico(null, 'host-nao-confiavel.example', 'https://iafest.com.br', 'outro-buffet'),
-    'https://iafest.com.br/b/outro-buffet/fechamento');
-  assert.equal(urlDoPedidoPublico('https://outro.com/x', 'iafest.com.br', 'https://iafest.com.br'), 'https://iafest.com.br/fechamento');
-  assert.equal(urlDoPedidoPublico(null, 'iafest.com.br', 'invalida'), null);
+test('URL do pedido: origem configurada e fechamento da empresa comprovada', async () => {
+  assert.equal(urlDoPedidoPublico('https://iafest.com.br/x?fbclid=x#a', 'outro-buffet'), 'https://iafest.com.br/b/outro-buffet/fechamento');
+  assert.equal(urlDoPedidoPublico('https://iafest.com.br', '../outra-empresa'), null);
+  assert.equal(urlDoPedidoPublico('https://iafest.com.br', null), null);
+  assert.equal(urlDoPedidoPublico('invalida', 'outro-buffet'), null);
+
+  const tx = { async query(sql: string, valores: unknown[]) {
+    if (sql.includes('to_regclass')) return { rows: [{ ok: true }] };
+    if (sql.includes('FROM public.empresas')) {
+      assert.deepEqual(valores, [B]);
+      return { rows: [{ codigo: 'outro-buffet' }] };
+    }
+    if (sql.includes('SELECT ligado')) return { rows: [{ ligado: true, pixel_id: PIXEL }] };
+    if (sql.includes('INSERT INTO meta_capi_eventos')) assert.deepEqual(valores, [B, PEDIDO, `lead-${PEDIDO}`, 'https://iafest.com.br/b/outro-buffet/fechamento']);
+    return { rows: [] };
+  } } as unknown as DbExecutor;
+  assert.equal(await registrarLeadPublico((fn) => fn(tx), B, PEDIDO,
+    sinaisDaRequisicao({ cookie: 'iafest_consentimento=aceito', ip: null, navegador: null }), 'https://iafest.com.br'), `lead-${PEDIDO}`);
+  const rota = readFileSync('app/api/fechamentos/route.ts', 'utf8');
+  assert.match(rota, /empresaMeta = escopo\.empresaId;[\s\S]*after\(\(\) => registrarLeadPublico\(withTransaction, empresaMeta, pedidoMeta, sinaisMeta, origem\)\)/);
+  assert.doesNotMatch(rota, /headers\.get\("(referer|host|x-forwarded-host)"\)/);
 });
 
 test('Lead público sem consentimento nem abre transação', async () => {
   let abriu = false;
   const r = await registrarLeadPublico(async () => { abriu = true; return null as never; }, '11111111-1111-4111-8111-111111111111', 'p',
-    sinaisDaRequisicao({ cookie: null, ip: null, navegador: null }, 1), 'https://iafest.com.br/fechamento');
+    sinaisDaRequisicao({ cookie: null, ip: null, navegador: null }), 'https://iafest.com.br');
   assert.equal(r, null);
   assert.equal(abriu, false);
 });

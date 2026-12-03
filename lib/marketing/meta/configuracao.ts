@@ -57,6 +57,7 @@ export async function lerConfiguracaoMeta(tx: DbExecutor, tenant: TenantComprova
 }
 
 const entrada = z.object({
+  empresaId: z.string(),
   pixelId: z.string().trim().regex(/^[0-9]{5,20}$/, 'O ID do conjunto de dados tem só números.').nullable(),
   // undefined = manter o token guardado; null = apagar; texto = trocar.
   token: z.string().trim().min(1).max(1024).nullable().optional(),
@@ -68,12 +69,16 @@ const entrada = z.object({
 export async function salvarConfiguracaoMeta(
   tx: DbExecutor, tenant: TenantComprovado, sessao: SessaoAdmin, raw: unknown, env: Record<string, string | undefined> = process.env,
 ) {
+  exigirGestaoNoTenant(tenant, 'Somente a Gestão grava a integração com a Meta.');
+  const dados = entrada.parse(raw);
+  const empresa = tenant.empresaComprovada;
+  if (dados.empresaId !== empresa) {
+    throw new PacoteAdminError('META_EMPRESA', 'A empresa ativa mudou. Confira a configuração antes de salvar.', 409);
+  }
   const antes = await lerConfiguracaoMeta(tx, tenant, env);
   if (!antes.instalada) throw new PacoteAdminError('META_INDISPONIVEL', 'A integração com a Meta ainda não está disponível neste ambiente.', 503);
   exigirReautenticacaoPerfil(sessao);
-  const dados = entrada.parse(raw);
   if (dados.versao !== antes.versao) throw new PacoteAdminError('META_VERSAO', 'Atualize a tela antes de salvar.', 409);
-  const empresa = tenant.empresaComprovada;
 
   let token: { cifrado: Buffer; iv: Buffer; tag: Buffer; versao: number } | null | undefined;
   if (typeof dados.token === 'string') {

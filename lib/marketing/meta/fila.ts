@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { cicloMetaLigado } from './ciclo-embutido.ts';
+import type { fbclidDoCookie } from './consentimento.ts';
 import { decifrarTokenMeta, CredencialMetaError } from './credencial.ts';
 import { escopoDaEmpresaMeta, escopoGlobalMeta } from './escopo.ts';
 import { enviarEventos, type DependenciasGraph, type ResultadoEnvio } from './graph.ts';
@@ -40,13 +41,15 @@ export function esperaMinutos(tentativas: number) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Lead: sinais do navegador + evento, no momento do pedido público
 
-export type SinaisDoPedido = { consentiu: boolean; fbcCookie: string | null; fbpCookie: string | null; fbclid: string | null;
-  fbclidEmMs: number | null; ip: string | null; navegador: string | null; agoraMs: number };
+export type SinaisDoPedido = { consentiu: boolean; fbcCookie: string | null; fbpCookie: string | null;
+  clique: ReturnType<typeof fbclidDoCookie>; ip: string | null; navegador: string | null };
 
-/** fbc: cookie do pixel quando válido; senão, montado do fbclid guardado pela página depois do Aceitar. */
-export function sinaisParaGravar(s: SinaisDoPedido) {
+/** Usa o clique capturado pela empresa e pixel do pedido. O _fbc do host só serve quando contém esse mesmo clique. */
+export function sinaisParaGravar(s: SinaisDoPedido, empresaId: string, pixelId: string) {
   if (!s.consentiu) return null;
-  const fbc = fbcValido(s.fbcCookie) ?? fbcDoFbclid(s.fbclid, s.fbclidEmMs ?? s.agoraMs);
+  const clique = s.clique?.empresaId === empresaId && s.clique.pixelId === pixelId ? s.clique : null;
+  const fbcCookie = fbcValido(s.fbcCookie);
+  const fbc = clique && (fbcCookie?.split('.')[3] === clique.fbclid ? fbcCookie : fbcDoFbclid(clique.fbclid, clique.ms));
   const fbp = fbpValido(s.fbpCookie);
   const ip = s.ip && !s.ip.includes('%') && isIP(s.ip) ? s.ip : null;
   const navegador = s.navegador ? s.navegador.slice(0, 512) : null;
@@ -64,12 +67,6 @@ export function urlOrigemCanonica(url: string | null | undefined) {
   } catch { return null; }
 }
 
-export async function empresaLigada(tx: DbExecutor, empresaId: string) {
-  const { rows } = await tx.query<{ ligado: boolean }>(
-    `SELECT ligado FROM meta_capi_configuracoes WHERE empresa_id=$1`, [empresaId]);
-  return rows[0]?.ligado === true;
-}
-
 /**
  * Sem consentimento, nada: nem sinais nem Lead (os hashes do contato também são dado da pessoa). Com consentimento e a
  * integração ligada, grava o Lead. Os sinais só são armazenados quando o ciclo de retenção está habilitado.
@@ -80,8 +77,10 @@ export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, f
   urlOrigem: string | null = null, env: Record<string, string | undefined> = process.env) {
   if (!s.consentiu) return null;
   await escopoDaEmpresaMeta(tx, empresaId);
-  if (!(await empresaLigada(tx, empresaId))) return null;
-  const sinais = cicloMetaLigado(env) ? sinaisParaGravar(s) : null;
+  const config = (await tx.query<{ ligado: boolean; pixel_id: string }>(
+    `SELECT ligado, pixel_id FROM meta_capi_configuracoes WHERE empresa_id=$1`, [empresaId])).rows[0];
+  if (!config?.ligado) return null;
+  const sinais = cicloMetaLigado(env) ? sinaisParaGravar(s, empresaId, config.pixel_id) : null;
   if (sinais && (sinais.fbc || sinais.fbp || sinais.ip)) {
     await tx.query(
       `INSERT INTO meta_capi_sinais (empresa_id, fechamento_id, fbc, fbp, ip, navegador)
@@ -149,7 +148,8 @@ const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= clock_timestam
 export async function empresasComFila(tx: DbExecutor, limite = EMPRESAS_POR_CICLO) {
   await escopoGlobalMeta(tx);
   const { rows } = await tx.query<{ empresa_id: string }>(
-    `SELECT DISTINCT empresa_id::text FROM meta_capi_eventos WHERE ${ELEGIVEL} LIMIT $1`, [limite]);
+    `SELECT e.empresa_id::text FROM meta_capi_eventos e WHERE ${ELEGIVEL}
+      GROUP BY e.empresa_id ORDER BY min(e.proxima_tentativa_em), e.empresa_id LIMIT $1`, [limite]);
   return rows.map((r) => r.empresa_id);
 }
 
@@ -164,7 +164,8 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
   return rows;
 }
 
-type Config = { pixel_id: string; token_cifrado: Buffer; token_iv: Buffer; token_tag: Buffer; token_chave_versao: number; codigo_teste: string | null; ligado: boolean };
+type Config = { pixel_id: string; token_cifrado: Buffer; token_iv: Buffer; token_tag: Buffer; token_chave_versao: number;
+  codigo_teste: string | null; ligado: boolean; versao: number };
 type Contato = { cliente_id: string | null; email: string | null; telefone: string | null; whatsapp: string | null };
 type Sinais = { fbc: string | null; fbp: string | null; ip: string | null; navegador: string | null };
 
@@ -232,7 +233,7 @@ export async function processarCiclo(deps: DependenciasFila) {
       await escopoGlobalMeta(tx);
       const lote = await reservar(tx, empresaId, posseId);
       if (!lote.length) return { tipo: 'nada' } as const;
-      const c = (await tx.query<Config>(`SELECT pixel_id, token_cifrado, token_iv, token_tag, token_chave_versao, codigo_teste, ligado
+      const c = (await tx.query<Config>(`SELECT pixel_id, token_cifrado, token_iv, token_tag, token_chave_versao, codigo_teste, ligado, versao
         FROM meta_capi_configuracoes WHERE empresa_id=$1`, [empresaId])).rows[0];
       if (!c?.ligado || !c.pixel_id || !c.token_cifrado) {
         for (const r of lote) await concluir(tx, r.id, posseId, { descartar: 'DESLIGADO' });
@@ -269,7 +270,7 @@ export async function processarCiclo(deps: DependenciasFila) {
         }
         eventos.push({ id: r.id, tentativas: r.tentativas, evento });
       }
-      return { tipo: 'enviar', pixelId: c.pixel_id, token, codigoTeste: c.codigo_teste, eventos, descartados } as const;
+      return { tipo: 'enviar', pixelId: c.pixel_id, token, codigoTeste: c.codigo_teste, versao: c.versao, eventos, descartados } as const;
     });
     if (preparo.tipo === 'nada') continue;
     if (preparo.tipo === 'descartar') { resumo.descartados += preparo.n; continue; }
@@ -280,11 +281,23 @@ export async function processarCiclo(deps: DependenciasFila) {
     const sublotes = [preparo.eventos];
     while (sublotes.length) {
       const ids = sublotes.flatMap((lote) => lote.map((e) => e.id));
-      const renovada = await deps.transacao(async (tx) => {
+      const renovacao = await deps.transacao(async (tx) => {
         await escopoGlobalMeta(tx);
-        return renovarPosse(tx, empresaId, posseId, ids);
+        if (!(await renovarPosse(tx, empresaId, posseId, ids))) return { permiteEnvio: false, descartados: 0 };
+        const atual = (await tx.query<Pick<Config, 'ligado' | 'versao'>>(
+          `SELECT ligado, versao FROM meta_capi_configuracoes WHERE empresa_id=$1 FOR SHARE`, [empresaId])).rows[0];
+        if (atual?.ligado && atual.versao === preparo.versao) return { permiteEnvio: true, descartados: 0 };
+
+        const { rowCount } = await tx.query(`
+          UPDATE meta_capi_eventos SET estado='DESCARTADO', posse_ate=NULL, posse_id=NULL, ultimo_erro=$4,
+            ultimo_erro_em=clock_timestamp()
+           WHERE empresa_id=$1 AND posse_id=$2 AND id=ANY($3::uuid[])
+             AND estado='PENDENTE' AND posse_ate > clock_timestamp()`,
+        [empresaId, posseId, ids, atual?.ligado ? 'CONFIGURACAO_ALTERADA' : 'DESLIGADO']);
+        return { permiteEnvio: false, descartados: rowCount ?? 0 };
       });
-      if (!renovada) break;
+      resumo.descartados += renovacao.descartados;
+      if (!renovacao.permiteEnvio) break;
 
       // Cada requisição fica fora da transação e começa com a posse renovada.
       const lote = sublotes.pop()!;
