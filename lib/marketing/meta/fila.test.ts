@@ -9,8 +9,9 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { cifrarTokenMeta } from './credencial.ts';
 import { registrarLeadPublico } from './lead-publico.ts';
 import {
-  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, MAX_TENTATIVAS, SQL_VARRER_CONTRATO, SQL_VARRER_SINAL, concluir, empresasComFila, esperaMinutos, painelMeta, processarCiclo,
-  registrarLeadDoPedido, urlOrigemCanonica,
+  EMPRESAS_POR_CICLO, ESPERA_CONFIGURACAO_MINUTOS, EVENTOS_POR_VARREDURA, MAX_TENTATIVAS, SQL_VARRER_CONTRATO,
+  SQL_VARRER_SINAL, concluir, empresasComFila, esperaMinutos, painelMeta, processarCiclo,
+  registrarLeadDoPedido, urlOrigemCanonica, varrer,
 } from './fila.ts';
 import type { DependenciasGraph } from './graph.ts';
 
@@ -64,8 +65,8 @@ test('Lead: a inserção exige pedido e aceite da ativação vigente da empresa'
 });
 
 test('varredura: sinal com garantia e contrato assinado depois de ligar; importado fora; dedup por event_id', () => {
-  assert.match(SQL_VARRER_SINAL, /ocorrido_em, ativacao\)[\s\S]*r\.confirmado_em, c\.ativacao/);
-  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, ativacao\)[\s\S]*ct\.assinado_em, c\.ativacao/);
+  assert.match(SQL_VARRER_SINAL, /ocorrido_em, ativacao\)[\s\S]*c\.confirmado_em, c\.ativacao/);
+  assert.match(SQL_VARRER_CONTRATO, /ocorrido_em, ativacao\)[\s\S]*c\.assinado_em, c\.ativacao/);
   assert.match(SQL_VARRER_SINAL, /garantia_ate IS NOT NULL AND r\.confirmado_em >= c\.ligado_em/);
   assert.match(SQL_VARRER_SINAL, /'sinal-' \|\| r\.fechamento_id::text/);
   assert.match(SQL_VARRER_SINAL, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
@@ -76,12 +77,55 @@ test('varredura: sinal com garantia e contrato assinado depois de ligar; importa
   assert.match(SQL_VARRER_CONTRATO, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
 });
 
+test('varredura limita os candidatos novos antes de montar eventos e alcança registros tardios', async () => {
+  const fontes = {
+    sinal: Array.from({ length: EVENTOS_POR_VARREDURA + 1 }, (_, i) => ({ id: i, instante: i })),
+    purchase: [{ id: 0, instante: 1 }],
+  };
+  const enfileirados = new Set<string>();
+  const preparados: string[] = [];
+  const b = bancoFalso((sql, valores) => {
+    if (sql.includes('set_config')) return;
+    const tipo = sql.includes('pre_reserva_recebimentos') ? 'sinal' : 'purchase';
+    const dedup = tipo === 'sinal'
+      ? /AND NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = r\.empresa_id AND e\.event_id = 'sinal-' \|\| r\.fechamento_id::text\s*\)\s*ORDER BY/
+      : /AND NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = f\.empresa_id AND e\.event_id = 'purchase-' \|\| ct\.id::text\s*\)\s*ORDER BY/;
+    assert.match(sql, dedup);
+    assert.doesNotMatch(sql, /confirmado_em\s*[><]=?\s*\$|assinado_em\s*[><]=?\s*\$/);
+    assert.match(sql, /ORDER BY [^\n]+\s+LIMIT \$1/);
+    if (tipo === 'sinal') {
+      assert.match(sql, /FROM candidatos c\s+ORDER BY c\.confirmado_em, c\.empresa_id, c\.fechamento_id\s+LIMIT \$1/);
+    } else {
+      assert.match(sql, /WITH candidatos AS MATERIALIZED \([\s\S]*LIMIT \$1\s*\)[\s\S]*FROM contrato_versoes[\s\S]*FROM candidatos c/);
+    }
+    assert.deepEqual(valores, [EVENTOS_POR_VARREDURA]);
+    const candidatos = fontes[tipo].filter(({ id }) => !enfileirados.has(`${tipo}-${id}`))
+      .sort((a, b) => a.instante - b.instante).slice(0, Number(valores[0]));
+    for (const { id } of candidatos) {
+      const chave = `${tipo}-${id}`;
+      enfileirados.add(chave);
+      preparados.push(chave);
+    }
+    return { rowCount: candidatos.length };
+  });
+  assert.deepEqual(await varrer(b.tx), { sinais: EVENTOS_POR_VARREDURA, contratos: 1 });
+  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 0 });
+  preparados.length = 0;
+  assert.deepEqual(await varrer(b.tx), { sinais: 0, contratos: 0 });
+  assert.deepEqual(preparados, []);
+  fontes.sinal.push({ id: 100, instante: 0 });
+  fontes.purchase.push({ id: 100, instante: 0 });
+  assert.deepEqual(await varrer(b.tx), { sinais: 1, contratos: 1 });
+  assert.deepEqual(preparados, ['sinal-100', 'purchase-100']);
+});
+
 test('espera cresce e para em 6 horas', () => {
   assert.deepEqual([1, 2, 3, 4, 10, 20].map(esperaMinutos), [1, 2, 4, 8, 360, 360]);
 });
 
 type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean;
-  perderPosseNaRenovacao?: number; ativacaoAtual?: () => number; configAtual?: () => { ligado: boolean; versao: number };
+  perderPosseNaRenovacao?: number; ativacaoAtual?: () => number;
+  configAtual?: () => { ligado: boolean; ativacao: number; versao: number; codigo_teste: string | null };
   leadDoFormulario?: boolean };
 const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
@@ -108,7 +152,9 @@ function cenario(opcoes: Opcoes = {}) {
       const lote = opcoes.leadDoFormulario ? (leadGravado ? [reservados[1]] : []) : reservados;
       return { rows: lote.map((r) => ({ ...r, ativacao: 1 })) };
     }
-    if (sql.includes('FOR SHARE')) return { rows: [opcoes.configAtual?.() ?? { ligado: true, versao: 1 }] };
+    if (sql.includes('FOR SHARE')) {
+      return { rows: [opcoes.configAtual?.() ?? { ligado: true, ativacao: 1, versao: 1, codigo_teste: 'TEST77' }] };
+    }
     if (sql.includes("estado='DESCARTADO'") && sql.includes('ANY')) return { rowCount: (v[2] as string[]).length };
     if (sql.includes('FROM meta_capi_configuracoes WHERE empresa_id')) {
       return { rows: [{ pixel_id: PIXEL, ativacao: opcoes.ativacaoAtual?.() ?? 1, token_cifrado: cif.cifrado, token_iv: cif.iv, token_tag: cif.tag, token_chave_versao: cif.versao,
@@ -306,10 +352,26 @@ test('divisão conclui cada sublote e para se perder a posse do restante', async
   assert.ok(conclusao >= 0 && conclusao < b.chamadas.indexOf(renovacoes[2]));
 });
 
-test('divisão para após desligar ou mudar a configuração e descarta só os eventos restantes sob a posse vigente', async () => {
+test('salvar após a reserva preserva o lote na mesma ativação e usa o código de teste vigente', async () => {
+  for (const codigo_teste of ['TEST77', null]) {
+    const b = cenario({ doisComContato: true, configAtual: () => ({
+      ligado: true, ativacao: 1, versao: 2, codigo_teste,
+    }) });
+    const g = graphFalso();
+    const r = await processarCiclo({ transacao: b.transacao, graph: g.deps, env });
+    assert.equal(r.enviados, 2);
+    assert.equal(r.descartados, 0);
+    assert.equal(g.enviados[0].corpo.test_event_code, codigo_teste ?? undefined);
+    assert.ok(b.chamadas.findIndex((c) => ehReserva(c.sql)) < b.chamadas.findIndex((c) => c.sql.includes('FOR SHARE')));
+  }
+});
+
+test('divisão para após desligar ou mudar a ativação e descarta só os eventos restantes sob a posse vigente', async () => {
   for (const ligado of [false, true]) {
     let versao = 1;
-    const b = cenario({ doisComContato: true, configAtual: () => ({ ligado: versao === 1 || ligado, versao }) });
+    const b = cenario({ doisComContato: true, configAtual: () => ({
+      ligado: versao === 1 || ligado, ativacao: ligado ? versao : 1, versao, codigo_teste: 'TEST77',
+    }) });
     const g = graphFalso((c) => {
       if (c.data.length > 1) return { status: 400, json: { error: { code: 100 } } };
       versao = 2;

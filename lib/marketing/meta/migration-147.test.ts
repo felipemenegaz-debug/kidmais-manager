@@ -4,6 +4,19 @@ import test from 'node:test';
 
 const migration = 'database/migrations/20261202_147_meta_capi.sql';
 
+test('precheck verifica todas as relações e funções exigidas pelo bloco inicial da 147', () => {
+  const bloco = readFileSync(migration, 'utf8').split('DO $$')[1].split('END $$;')[0];
+  const precheck = readFileSync('database/checks/20261202_147_precheck.sql', 'utf8');
+  const predicados = /to_reg(?:class|procedure)\('[^']+'\) IS (?:NOT )?NULL/g;
+  const exigencias = bloco.match(predicados) ?? [];
+  const verificacoes = new Set<string>(precheck.match(predicados) ?? []);
+  assert.ok(exigencias.length > 0);
+  for (const falha of exigencias) {
+    const sucesso = falha.endsWith('IS NULL') ? falha.replace('IS NULL', 'IS NOT NULL') : falha.replace('IS NOT NULL', 'IS NULL');
+    assert.ok(verificacoes.has(sucesso), `Precheck sem verificação: ${sucesso}`);
+  }
+});
+
 test('regexes SQL da 147 respeitam o limite de repetição do PostgreSQL', () => {
   const arquivos = ['checks', 'migrations', 'rollback'].flatMap((pasta) =>
     readdirSync(`database/${pasta}`)
