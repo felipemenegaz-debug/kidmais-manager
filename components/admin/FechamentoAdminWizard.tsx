@@ -24,7 +24,9 @@ import CalendarioDisponibilidade, { type ConsultaAgendaMes } from '@/components/
 import { candidatosDisponiveis, horarioLegadoDoCodigo, periodoDoTurno, rotuloPeriodo } from '@/components/fechamento/periodos';
 import { PACOTES_FECHAMENTO_V1 } from '@/components/fechamento/data';
 import { aceitaQuantidade, mensagemFalhaAdicionais, pendenciaEscolhas, rotuloUnidade, totalDoAdicional, type AdicionalDaEtapa } from '@/components/fechamento/adicionais-etapa';
-import { ENDPOINT_PREPARACOES, enviarPreparado, formularioPreparado, preparacaoValida, reconciliar, type Buscador, type DesfechoEnvio, type PreparacaoAplicada } from './fechamento-preparacao';
+import { ENDPOINT_PREPARACOES, MENSAGEM_INCERTO, enviarPreparado, formularioPreparado, preparacaoValida, reconciliar, type Buscador, type DesfechoEnvio, type PreparacaoAplicada, type ResultadoFechamento } from './fechamento-preparacao';
+import { concluirFechamento, continuarDepoisDeCriar, criarChaveiro, MENSAGEM_NAO_CONFIRMADO, resultadoValido, rotuloConfirmar, textoFalhaContrato, textoMotivos, type Conclusao } from './fechamento-conclusao';
+import { LISTA_CONTRATOS } from './contrato-url';
 import styles from './revisao-fechamento.module.css';
 
 type Contexto = Awaited<ReturnType<typeof obterContextoFechamentoAdministrativo>>;
@@ -78,7 +80,19 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     const [tentouRevisar, setTentouRevisar] = useState(false);
     const revisaoRef = useRef<HTMLDivElement>(null);
     const edicaoRef = useRef<HTMLFieldSetElement>(null);
-    const [resultado, setResultado] = useState<{ fechamentoId: string; status: string } | null>(null);
+    /**
+     * F3a-1: depois de criado. GERANDO/ABRINDO: contrato em geração ou abrindo; FALHOU: fechamento criado e contrato não
+     * gerado (motivo do servidor, "Tentar gerar de novo"); APROVACAO: aguardando aprovação; CRIADO: estado inesperado.
+     */
+    const [conclusao, setConclusao] = useState<{ etapa: 'GERANDO' | 'ABRINDO' | 'FALHOU' | 'APROVACAO' | 'CRIADO'; fechamento: ResultadoFechamento; erro?: string; motivos?: readonly string[] } | null>(null);
+    /** Criação sem resposta confirmada: formulário travado; "Tentar de novo" reenvia o MESMO pedido com a MESMA chave. */
+    const [criacaoIncerta, setCriacaoIncerta] = useState(false);
+    const criacaoPendente = useRef<{ corpo: object; visto: number; motivos: readonly string[] } | null>(null);
+    const motivosEnviados = useRef<readonly string[]>([]);
+    /** Chave da intenção por pedido (só memória): a mesma enquanto o pedido não muda. */
+    const chaveiro = useRef(criarChaveiro(() => globalThis.crypto.randomUUID()));
+    /** Saiu da tela: nenhum estado, navegação ou pedido novo depois disso. */
+    const montado = useRef(false);
     // Pacotes da empresa ativa: undefined = carregando; null = dona da agenda pública (catálogo V1, regras da Kidmais);
     // lista = pacotes dela (inclusive os de "Novo pacote"), com as regras de disponibilidade de cada um.
     const [pacotesEmpresa, setPacotesEmpresa] = useState<PacoteDaEmpresa[] | null | undefined>(undefined);
@@ -103,6 +117,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     const [precoDaPreparacaoMudou, setPrecoDaPreparacaoMudou] = useState(false);
     const consultaPrevia = useRef(0);
 
+    useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
     useEffect(() => {
         let ativo = true;
         void adminFetch(endpoint).then(async response => {
@@ -236,7 +251,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     async function concluir(event: FormEvent) {
         event.preventDefault();
         // Incerto: só "Verificar de novo" (reconciliação) libera outra tentativa.
-        if (envioEmCurso.current || resultado || incerto) return;
+        if (envioEmCurso.current || conclusao || incerto || criacaoIncerta) return;
         setTentouRevisar(true);
         if (pendencias.length) {
             // N1/N2: sem mensagem no topo; o resumo fica junto do botão e o primeiro campo pendente recebe rolagem e foco
@@ -273,27 +288,77 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
             // operação como âncora; resultado incerto é reconciliado antes de qualquer nova tentativa.
             // O total de tabela visto vai junto: o servidor recalcula e, se mudou, recusa sem gravar (409 TOTAL_TABELA_MUDOU).
             const pedido = { ...atual.data, totalTabelaVistoCentavos: visto };
+            const motivos = previa?.estado === 'pronta' ? previa.data.motivosRevisao : [];
             if (preparacao) {
+                // Motivos do pedido ENVIADO: "Verificar de novo" usa estes, não os da prévia aberta depois (pode ter mudado).
+                motivosEnviados.current = motivos;
                 const desfecho = await enviarPreparado(adminFetch as unknown as Buscador, { clienteId, referencia: preparacao.referencia, formulario: pedido, semPreparacao });
+                if (!montado.current) return;
                 if (desfecho.tipo === 'RECUSADO' && desfecho.codigo === 'TOTAL_TABELA_MUDOU') return valorDaTabelaMudou(visto);
-                aplicarDesfecho(desfecho);
+                await aplicarDesfecho(desfecho, motivos);
                 // Preço da preparação desatualizado: nada foi criado. Recalcula e mostra só a conta atual (o preço da preparação
                 // não chega à tela: sem "antes") e mantém a escolha do operador: continuar com a preparação ou, explicitamente,
                 // "Enviar sem a preparação".
                 if (desfecho.tipo === 'RECUSADO' && desfecho.codigo === 'PREPARACAO_PRECO_ALTERADO') precoDaPreparacaoAlterado();
                 return;
             }
-            const response = await adminFetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pedido) });
-            const body = await response.json();
-            if (response.status === 401) {
-                router.replace('/admin/login');
-                throw Error('Sessão expirada. Faça login novamente.');
-            }
-            if (body?.codigo === 'TOTAL_TABELA_MUDOU') return valorDaTabelaMudou(visto);
-            if (!response.ok || !body.ok) throw Error(body.erro ?? 'Não foi possível concluir o Fechamento.');
-            setResultado(body.data);
-        } catch (error) { setErro(error instanceof Error ? error.message : 'Não foi possível concluir.'); }
-        finally { envioEmCurso.current = false; setEnviando(false); }
+            // F3a-1: a chave da intenção vale para este pedido (sem o total visto); repetir o mesmo pedido nunca cria outro.
+            await enviarAoPainel({ ...pedido, chaveIntencao: chaveiro.current.para(JSON.stringify(atual.data)) }, visto, motivos);
+        } catch (error) { if (montado.current) setErro(error instanceof Error ? error.message : 'Não foi possível concluir.'); }
+        finally { envioEmCurso.current = false; if (montado.current) setEnviando(false); }
+    }
+
+    /** Envio direto pelo endpoint do painel e, se o fechamento sai pronto para contrato, a geração na sequência. */
+    async function enviarAoPainel(corpo: object, visto: number, motivos: readonly string[]) {
+        const fim = await concluirFechamento(adminFetch as unknown as Buscador, { endpoint, corpo, ativo: () => montado.current,
+            aoGerar: fechamento => setConclusao({ etapa: 'GERANDO', fechamento }) });
+        if (!montado.current) return;
+        // Com criação incerta pendente, só destrava o que prova o destino da primeira tentativa: o fechamento devolvido
+        // (qualquer conclusão) ou VALOR_MUDOU (o serviço só recusa o total visto depois de buscar a chave). RECUSADO nunca
+        // destrava: a recusa pode vir antes da busca da chave (CSRF, papel, cliente) e só esclarece a repetição. Sem
+        // pendente (primeira tentativa) não há trava, e a recusa só mostra o motivo. NAO_ENVIADO, NAO_CONFIRMADO e SESSAO
+        // também mantêm o pendente (corpo e chave) e a trava.
+        const destravar = () => { criacaoPendente.current = null; setCriacaoIncerta(false); };
+        switch (fim.tipo) {
+            case 'VALOR_MUDOU': destravar(); return valorDaTabelaMudou(visto);
+            case 'SESSAO': router.replace('/admin/login'); return setErro('Sessão expirada. Faça login novamente.');
+            case 'RECUSADO': return setErro(fim.erro);
+            case 'NAO_ENVIADO': return setErro(fim.erro);
+            case 'NAO_CONFIRMADO': criacaoPendente.current ??= { corpo, visto, motivos }; setErro(''); return setCriacaoIncerta(true);
+            default: destravar(); return aplicarConclusao(fim, motivos);
+        }
+    }
+    async function tentarCriarDeNovo() {
+        const pendente = criacaoPendente.current;
+        if (!pendente || envioEmCurso.current) return;
+        envioEmCurso.current = true; setEnviando(true);
+        try { await enviarAoPainel(pendente.corpo, pendente.visto, pendente.motivos); }
+        finally { envioEmCurso.current = false; if (montado.current) setEnviando(false); }
+    }
+    /** Fechamento já existe (painel ou preparação do Kidmais): gera o contrato quando ele está pronto para isso. */
+    async function seguirDepoisDeCriar(fechamento: ResultadoFechamento, motivos: readonly string[]) {
+        const fim = await continuarDepoisDeCriar(adminFetch as unknown as Buscador, fechamento, { ativo: () => montado.current,
+            aoGerar: f => setConclusao({ etapa: 'GERANDO', fechamento: f }) });
+        if (montado.current) aplicarConclusao(fim, motivos);
+    }
+    function aplicarConclusao(fim: Conclusao, motivos: readonly string[]) {
+        switch (fim.tipo) {
+            case 'CONTRATO': setConclusao({ etapa: 'ABRINDO', fechamento: fim.fechamento }); return router.replace(fim.url);
+            case 'CONTRATO_FALHOU': return setConclusao({ etapa: 'FALHOU', fechamento: fim.fechamento, erro: fim.erro });
+            case 'SESSAO_NO_CONTRATO':
+                setConclusao({ etapa: 'FALHOU', fechamento: fim.fechamento, erro: 'Sessão expirada. Faça login novamente.' });
+                return router.replace('/admin/login');
+            case 'APROVACAO': return setConclusao({ etapa: 'APROVACAO', fechamento: fim.fechamento, motivos });
+            case 'CRIADO': return setConclusao({ etapa: 'CRIADO', fechamento: fim.fechamento });
+            case 'INTERROMPIDO': return;
+        }
+    }
+    /** Contrato recusado ou sem resposta: tenta de novo sem recriar o fechamento (a geração devolve o contrato existente). */
+    async function tentarGerarDeNovo() {
+        if (conclusao?.etapa !== 'FALHOU' || envioEmCurso.current) return;
+        envioEmCurso.current = true; setEnviando(true);
+        try { await seguirDepoisDeCriar(conclusao.fechamento, []); }
+        finally { envioEmCurso.current = false; if (montado.current) setEnviando(false); }
     }
 
     /** Conta de tabela, revisão e horário pelo servidor (rota só leitura), com o mesmo formulário que será enviado. */
@@ -325,9 +390,16 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
         setValorMudou(null); setPrecoDaPreparacaoMudou(true);
         void carregarPrevia();
     }
-    function aplicarDesfecho(d: DesfechoEnvio) {
+    async function aplicarDesfecho(d: DesfechoEnvio, motivos: readonly string[]) {
+        // F3a-1: o criado da preparação/reconciliação passa pela mesma validação do envio direto (id UUID e status);
+        // inválido é incerto: nada de contrato, e "Verificar de novo" reconcilia pela operação.
+        if (d.tipo === 'CRIADO') {
+            const criado = resultadoValido(d.data);
+            if (!criado) return aplicarDesfecho({ tipo: 'INCERTO', erro: MENSAGEM_INCERTO }, motivos);
+            setIncerto(false);
+            return seguirDepoisDeCriar(criado, motivos);
+        }
         setIncerto(d.tipo === 'INCERTO');
-        if (d.tipo === 'CRIADO') return setResultado(d.data);
         if (d.tipo === 'SESSAO') {
             // A resposta 401 foi lida antes, e a aba chegou ao estado final da troca de host depois: a tela fica.
             if (enderecoFinal()) return setErro(AVISO_ENDERECO_MUDOU);
@@ -340,8 +412,11 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     async function verificarDeNovo() {
         if (!preparacao || envioEmCurso.current) return;
         envioEmCurso.current = true; setEnviando(true);
-        try { aplicarDesfecho(await reconciliar(adminFetch as unknown as Buscador, clienteId, preparacao.referencia.operacaoId)); }
-        finally { envioEmCurso.current = false; setEnviando(false); }
+        try {
+            const desfecho = await reconciliar(adminFetch as unknown as Buscador, clienteId, preparacao.referencia.operacaoId);
+            if (montado.current) await aplicarDesfecho(desfecho, motivosEnviados.current);
+        }
+        finally { envioEmCurso.current = false; if (montado.current) setEnviando(false); }
     }
 
     const validacao = fechamentoAdministrativoSchema.safeParse(form);
@@ -408,7 +483,15 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     </section>;
     if (!contexto) return <main className={styles.page}><p role={erro ? 'alert' : 'status'}>{erro || 'Carregando cliente autorizado…'}</p></main>;
     if (contexto.redirecionadoDe) return <main><h1>Cadastro mesclado</h1><p>Confira o cadastro principal antes de iniciar: {contexto.cliente.nomeCompleto}.</p><Link href={`/admin/clientes/${contexto.cliente.id}/fechamento`}>Abrir cliente principal</Link></main>;
-    if (resultado) return <main className={styles.page}><h1>Fechamento criado</h1><p>Protocolo: {resultado.fechamentoId}</p><p>Estado: {resultado.status}</p><p>A revisão comercial, o contrato e as assinaturas continuam pelas etapas administrativas próprias.</p><div className={styles.actions}><Link href={`/admin/fechamentos/${encodeURIComponent(resultado.fechamentoId)}/revisao`}>Revisar condição e gerar contrato</Link><Link href={`/clientes/${clienteId}?tab=eventos`}>Ver contratação no CRM</Link></div></main>;
+    if (conclusao) {
+        const { etapa, fechamento } = conclusao;
+        const urlRevisao = `/admin/fechamentos/${encodeURIComponent(fechamento.fechamentoId)}/revisao`;
+        const crm = <Link href={`/clientes/${clienteId}?tab=eventos`}>Ver contratação no CRM</Link>;
+        if (etapa === 'GERANDO' || etapa === 'ABRINDO') return <main className={styles.page}><h1>Fechamento criado</h1><p role="status">{etapa === 'GERANDO' ? 'Gerando o contrato…' : 'Abrindo o contrato…'}</p></main>;
+        if (etapa === 'FALHOU') return <main className={styles.page}><h1>Fechamento criado</h1><p role="alert">{textoFalhaContrato(conclusao.erro ?? '')}</p><p>Protocolo: {fechamento.fechamentoId}</p><div className={styles.actions}><button type="button" disabled={enviando} onClick={() => void tentarGerarDeNovo()}>{enviando ? 'Gerando o contrato…' : 'Tentar gerar de novo'}</button><Link href={urlRevisao}>Abrir a revisão do fechamento</Link>{crm}</div></main>;
+        if (etapa === 'APROVACAO') return <main className={styles.page}><h1>Fechamento criado</h1><p role="status">Fechamento criado. Aguardando aprovação.</p>{textoMotivos(conclusao.motivos) && <p>{textoMotivos(conclusao.motivos)}</p>}<p>Protocolo: {fechamento.fechamentoId}</p><p>Depois da aprovação, o contrato é gerado pela revisão do fechamento.</p><div className={styles.actions}><Link href={urlRevisao}>Abrir a revisão do fechamento</Link>{crm}</div></main>;
+        return <main className={styles.page}><h1>Fechamento criado</h1><p>Protocolo: {fechamento.fechamentoId}</p><p>Estado: {fechamento.status}</p><p>A revisão comercial, o contrato e as assinaturas continuam pelas etapas administrativas próprias.</p><div className={styles.actions}><Link href={urlRevisao}>Revisar condição e gerar contrato</Link>{crm}</div></main>;
+    }
     return <main className={styles.page}>
         <h1>{revisando ? 'Revise antes de criar' : 'Preparar contratação'}</h1><p className={styles.intro}>Confira cliente, festa e pagamento. O contrato segue pelo fluxo comercial existente.</p>
         <section className={styles.card}><h2>Cliente</h2><p>Cliente: <strong>{contexto.cliente.nomeCompleto}</strong> — cadastro completo.</p>
@@ -483,7 +566,8 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
                 <section className={styles.card}><h2>Detalhes da contratação</h2><p>Buffet: {form.buffetDefinicao === 'agora' ? 'Definido nesta proposta' : 'Definir depois'}</p>{form.buffetDefinicao === 'agora' && buffet.map(([key, label]) => form[key] ? <p key={key}>{label}: {form[key]}</p> : null)}<p>Adicionais: {form.adicionaisSelecionados.length ? form.adicionaisSelecionados.map(id => { const a = adicionaisDisponiveis?.find(a => a.id === id); const ops = (form.adicionaisEscolhas?.[id] ?? []).map(op => a?.escolhas?.itens.find(i => i.id === op)?.nome).filter(Boolean); return `${a?.nome ?? id}${a && aceitaQuantidade(a.unidadeCobranca) ? ` × ${form.adicionaisQuantidades?.[id] ?? 1}` : ''}${ops.length ? ` (${ops.join(', ')})` : ''}`; }).join(', ') : 'Nenhum'}</p><p>Responsável adicional: {contexto.responsaveis.find(r => r.id === form.responsavelAdicionalId)?.nome ?? 'Nenhum'}</p>{form.alteracoesPacote && <p>Alterações do pacote: {form.alteracoesPacote}</p>}{form.observacoesCliente && <p>Observações do cliente: {form.observacoesCliente}</p>}{form.observacoesEquipe && <p>Observações da equipe: {form.observacoesEquipe}</p>}</section>
             </div>
             {tentouRevisar && !revisando && <ResumoErros id="fechamento-erros" erros={errosLista} titulo="Antes de continuar, corrija:" />}
-            <div className={styles.actions}>{revisando && <button type="button" disabled={enviando} onClick={() => { consultaPrevia.current++; setPrevia(null); setValorMudou(null); setRevisando(false); requestAnimationFrame(() => edicaoRef.current?.querySelector<HTMLElement>('select, input')?.focus()); }}>Voltar e corrigir</button>}<button type="submit" disabled={enviando || incerto || modeloBloqueiaPj || (revisando && !podeConfirmar)}>{enviando ? 'Criando fechamento…' : revisando ? 'Confirmar e criar fechamento' : 'Revisar contratação'}</button></div>
-        </form><aside className={styles.summary} aria-label="Resumo atualizado"><h2>Resumo da contratação</h2>{resumo}<hr/>{revisando ? <p>Confira os valores no quadro &quot;Valores e pagamento&quot;.</p> : <><p>Valor comercial proposto</p><strong>{form.valorCombinado ? `R$ ${form.valorCombinado}` : 'Valor pendente'}</strong><p>O total de tabela aparece na revisão, antes de confirmar.</p></>}{pendencias.length > 0 && <div className={styles.pending}><strong>Antes de continuar</strong><ul>{pendencias.map(item => <li key={item}>{item}</li>)}</ul></div>}<p>Criar o fechamento inicia a contratação. Revisão comercial, geração do contrato e assinaturas seguem nas etapas próprias.</p></aside></div>
+            {criacaoIncerta && <div role="alert"><p>{MENSAGEM_NAO_CONFIRMADO}</p><p>Tentar de novo envia o mesmo pedido: se ele já foi criado, nada é criado em dobro.</p><p>Se não der para confirmar, confira em <Link href={LISTA_CONTRATOS}>Contratos</Link>, na aba Para gerar, se o fechamento foi criado antes de começar outro.</p><button type="button" disabled={enviando} onClick={() => void tentarCriarDeNovo()}>{enviando ? 'Criando fechamento…' : 'Tentar de novo'}</button></div>}
+            <div className={styles.actions}>{revisando && <button type="button" disabled={enviando || criacaoIncerta} onClick={() => { consultaPrevia.current++; setPrevia(null); setValorMudou(null); setRevisando(false); requestAnimationFrame(() => edicaoRef.current?.querySelector<HTMLElement>('select, input')?.focus()); }}>Voltar e corrigir</button>}<button type="submit" disabled={enviando || incerto || criacaoIncerta || modeloBloqueiaPj || (revisando && !podeConfirmar)}>{enviando ? 'Criando fechamento…' : revisando ? rotuloConfirmar(pronta?.revisaoComercial) : 'Revisar contratação'}</button></div>
+        </form><aside className={styles.summary} aria-label="Resumo atualizado"><h2>Resumo da contratação</h2>{resumo}<hr/>{revisando ? <p>Confira os valores no quadro &quot;Valores e pagamento&quot;.</p> : <><p>Valor comercial proposto</p><strong>{form.valorCombinado ? `R$ ${form.valorCombinado}` : 'Valor pendente'}</strong><p>O total de tabela aparece na revisão, antes de confirmar.</p></>}{pendencias.length > 0 && <div className={styles.pending}><strong>Antes de continuar</strong><ul>{pendencias.map(item => <li key={item}>{item}</li>)}</ul></div>}<p>Sem aprovação pendente, confirmar cria o fechamento e já gera o contrato. Com aprovação, o contrato é gerado depois dela; as assinaturas seguem na tela do contrato.</p></aside></div>
     </main>;
 }

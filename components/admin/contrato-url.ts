@@ -7,6 +7,8 @@ import type { ContextoContrato } from './financeiro-apresentacao';
  * ocultam; a lista só serve para escolher.
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** O mesmo critério de `pedidoDaUrl`: um id que passa aqui abre o contrato pela URL (F3a-1 usa na conclusão do fechamento). */
+export const ehUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
 export type PedidoContrato =
   | { tipo: 'nenhum' }
@@ -30,6 +32,14 @@ export function pedidoDaUrl(params: Pick<URLSearchParams, 'get'>): PedidoContrat
   if (!UUID.test(contratoId)) return { tipo: 'invalido' };
   const versaoId = params.get('versaoId')?.trim() ?? '';
   return { tipo: 'contrato', contratoId: contratoId.toLowerCase(), versaoId: UUID.test(versaoId) ? versaoId.toLowerCase() : null };
+}
+
+export const LISTA_CONTRATOS = '/admin/contratos';
+/** Endereço do contrato recém-gerado (id vindo do servidor); id ausente ou inválido cai na lista. */
+export function urlDoContrato(id: unknown): string {
+  if (typeof id !== 'string') return LISTA_CONTRATOS;
+  const pedido = pedidoDaUrl(new URLSearchParams({ contratoId: id }));
+  return pedido.tipo === 'contrato' ? `${LISTA_CONTRATOS}?contratoId=${encodeURIComponent(pedido.contratoId)}` : LISTA_CONTRATOS;
 }
 
 /**
