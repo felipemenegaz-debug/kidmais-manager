@@ -396,6 +396,11 @@ async function percorrer(ordem, rodar) {
   for (;;) {
     const prox = ordem.proximoPasso(resultados);
     if (prox.acao === 'CONCLUIDA') return {situacao: 'CONCLUIDA', linhas};
+    if (prox.motivo === 'MIGRATION_SEM_APLICADOR') {
+      // Cadeia toda com 0, mas há migration sem aplicador: PARADA nomeando as pendentes, nunca CONCLUIDA nem o último passo.
+      return {situacao: 'PARADA', linhas, pendentesSemAplicador: prox.pendentes,
+        parada: {motivo: prox.motivo, passo: prox.pendentes.join('+'), fase: null, codigo: null, significado: prox.significado, mensagem: null}};
+    }
     if (prox.acao !== 'EXECUTAR') {
       const ultima = linhas.at(-1) ?? null;
       return {situacao: 'PARADA', linhas, parada: {motivo: prox.motivo, passo: prox.id ?? ultima?.passo ?? null, fase: prox.fase ?? ultima?.fase ?? null,
@@ -567,6 +572,7 @@ function relatorioTexto(r) {
       : '  o passo 107-108 não foi alcançado: nada foi medido nem aceito.');
     if (x.medido) L.push(`  casou com variante do arquivo de esperados: F0 ${x.casouComArquivo.F0 ?? 'nenhuma'} · F1 ${x.casouComArquivo.F1 ?? 'nenhuma'} · F2 ${x.casouComArquivo.F2 ?? 'nenhuma'}`);
   }
+  if (r.pendentesSemAplicador) L.push('', `PENDENTE: migration(s) ${r.pendentesSemAplicador.join(', ')} SEM APLICADOR de production — a promoção NÃO está completa`);
   if (r.parada) L.push('', `PAROU: passo ${r.parada.passo}, fase ${r.parada.fase}, código ${r.parada.codigo} (${r.parada.motivo}${r.parada.significado ? ': ' + r.parada.significado : ''})`,
     `mensagem do núcleo: ${r.parada.mensagem ?? '-'}`);
   if (r.saidaCrua) L.push('', `saída crua: ${r.saidaCrua.ocorrencias} ocorrência(s) em ${r.saidaCrua.arquivo}, na pasta do ensaio (tem dado de cliente: não copiar nem colar para fora da pasta)`);
@@ -636,7 +642,7 @@ async function principal(argv, env, deps = {}) {
     throw new Error(`${mensagemSegura(curta(e))} [pasta do ensaio: ${pasta}]`);
   }
   const relatorio = {ferramenta: 'ensaio-promocao-local', modo: args.modo, situacao: feito.situacao, alvo, versaoPg: id.versaoPg, inicio, fim: new Date().toISOString(),
-    passos: feito.linhas, ...(feito.parada ? {parada: feito.parada} : {}), contagens: {antes, depois},
+    passos: feito.linhas, ...(feito.parada ? {parada: feito.parada} : {}), ...(feito.pendentesSemAplicador ? {pendentesSemAplicador: feito.pendentesSemAplicador} : {}), contagens: {antes, depois},
     ...(copia ? {retratoDaCopia: {origem: 'MEDIDO_NA_COPIA', variante: 'copia', confereProduction: false, medido: retratosCopia.medido() !== null,
       ...(retratosCopia.medido() ? {hashes: retratosCopia.medido().hashes, casouComArquivo: retratosCopia.medido().casouComArquivo} : {})}} : {}),
     ...(cru.ocorrencias ? {saidaCrua: {arquivo: ARQUIVO_CRU, ocorrencias: cru.ocorrencias}} : {}), valoresDeEnsaio: valoresDeEnsaio(copia), naoExercido: naoExercido(copia)};

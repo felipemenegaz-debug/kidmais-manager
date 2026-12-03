@@ -116,10 +116,16 @@ test('cliente do ensaio: 127.0.0.1, papel do descartável, sem connectionString 
   assert.deepEqual(e.ENV_DOS_NUCLEOS, {WHATSAPP_ATENDIMENTO_MULTIEMPRESA: 'false'});
 });
 
-test('ordem: a cadeia é a de PASSOS × FASES de promocao-production-ordem, decidida por proximoPasso, e termina CONCLUIDA', async () => {
+test('ordem: a cadeia é a de PASSOS × FASES de promocao-production-ordem, decidida por proximoPasso, e com a 147 SEM_APLICADOR termina PARADA nomeando-a', async () => {
   const vistos = [];
   const r = await e.percorrer(ordem, async (p, fase) => { vistos.push(`${p.id} ${fase}`); return {passo: p.id, fase, codigo: 0, resultado: 'OK'}; });
-  assert.equal(r.situacao, 'CONCLUIDA');
+  // Tudo com 0, mas a 147 não tem aplicador: PARADA com ela nomeada (não o último passo), nunca CONCLUIDA.
+  assert.equal(r.situacao, 'PARADA'); assert.deepEqual(r.pendentesSemAplicador, ['147']);
+  assert.deepEqual([r.parada.motivo, r.parada.passo, r.parada.fase, r.parada.codigo], ['MIGRATION_SEM_APLICADOR', '147', null, null]);
+  const texto = e.relatorioTexto({modo: 'cadeia', situacao: r.situacao, alvo: {host: 'h', porta: 1, banco: 'b'}, versaoPg: 180000, inicio: '-', fim: '-',
+    passos: [], parada: r.parada, pendentesSemAplicador: r.pendentesSemAplicador, contagens: {antes: {tabelas: 0, linhas: {}}, depois: {tabelas: 0, linhas: {}}}, valoresDeEnsaio: [], naoExercido: []});
+  assert.match(texto, /PENDENTE: migration\(s\) 147 SEM APLICADOR de production — a promoção NÃO está completa/);
+  assert.match(texto, /situação PARADA/);
   assert.deepEqual(vistos, ordem.PASSOS.flatMap(p => ordem.FASES.map(f => `${p.id} ${f}`)));
   assert.equal(r.linhas.length, ordem.PASSOS.length * 3);
   assert.ok(!vistos.some(v => /^(098|099|105) /.test(v)), '098 excluída; 099 e 105 já aplicadas');
