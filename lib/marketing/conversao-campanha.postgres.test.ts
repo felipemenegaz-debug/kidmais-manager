@@ -1199,6 +1199,161 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       await conferirDetalhe(await ler(F, ...NOV), F, ...NOV);
       await conferirDetalhe(await ler(F, ...DEZ), F, ...DEZ);
     });
+    await t.test("rodada 5: origem anonimizada por herança (conversão, detalhe do cartão, fila), metricas = conversão, Pix às 18h e corte em hoje", async () => {
+      const G = await empresa(c, "Buffet Golf sintético");
+      const gestorG = await usuario("Gestão Golf");
+      await vincular(c, G, gestorG, "REPRESENTANTE_AUTORIZADO", "Gestão Golf");
+      await travarConfiguracaoAgenda(tx, G, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bG = await comercial(c, G);
+      const HER = await campanha(G, gestorG, "her-g", "Campanha Herdada Golf", "INSTAGRAM");
+      const VIS = await campanha(G, gestorG, "vis-g", "Campanha Visível Golf", "GOOGLE");
+      const cartaoG = (k: string, ambiente: "staging" | "production", anonimizadoEm: string | null = null) =>
+        c.query(`INSERT INTO whatsapp_atendimento_oportunidades (empresa_id, ambiente, contato_id, anonimizado_em) VALUES ($1::uuid, $2, $3::uuid, $4::timestamptz)`,
+          [G, ambiente, k, anonimizadoEm]);
+      const { detalheContato } = carregarComBanco("lib/marketing/contatos.ts", c, () => null) as typeof import("./contatos.ts");
+      const { filaComercial } = await import("../oportunidades/fila-comercial.ts");
+
+      // (P1-a) Gabi: cartão anonimizado registrou a atribuição do CLIENTE; a 1ª negociação, sem cartão, herda dela.
+      const gabi = await cliente(c, G, "Gabi Herança", "11966660001");
+      const kGabi = await contato(G, "Contato anonimizado", "0000000000", "2026-11-05", { clienteId: gabi, canal: "WHATSAPP" });
+      await cartaoG(kGabi, "staging", dia("2026-12-02"));
+      await atribuir(G, "CLIENTE", gabi, "INSTAGRAM", HER, "WHATSAPP", kGabi, "2026-11-05");
+      const fGabi = await negociacao(G, bG, gabi, "2026-11-06");
+      await contrato(fGabi, 4000, "2026-11-15");
+      // (P1-b) Duda: o cartão anonimizado registrou a atribuição do CLIENTE; o 2º cartão do mesmo cliente é comum.
+      const duda = await cliente(c, G, "Duda Dois Cartões", "11966660002");
+      const kDuda1 = await contato(G, "Contato anonimizado", "0000000000", "2026-11-07", { clienteId: duda, canal: "WHATSAPP" });
+      await cartaoG(kDuda1, "staging", dia("2026-12-02"));
+      await atribuir(G, "CLIENTE", duda, "GOOGLE", VIS, "WHATSAPP", kDuda1, "2026-11-07");
+      const kDuda2 = await contato(G, "Duda Dois Cartões", "11966660002", "2026-11-08", { clienteId: duda, canal: "WHATSAPP" });
+      await cartaoG(kDuda2, "staging");
+      // Fila (follow-up/MCP): negociação herdando de cartão anonimizado × controle com cartão comum.
+      const hana = await cliente(c, G, "Hana Fila", "11966660003");
+      const kHana = await contato(G, "Contato anonimizado", "0000000000", "2026-11-09", { clienteId: hana, canal: "WHATSAPP" });
+      await cartaoG(kHana, "staging", dia("2026-12-02"));
+      await atribuir(G, "CLIENTE", hana, "GOOGLE", VIS, "WHATSAPP", kHana, "2026-11-09");
+      const fHana = await negociacao(G, bG, hana, "2026-11-10", "RASCUNHO");
+      const ivo = await cliente(c, G, "Ivo Fila", "11966660004");
+      const kIvo = await contato(G, "Ivo Fila", "11966660004", "2026-11-09", { clienteId: ivo, canal: "WHATSAPP" });
+      await cartaoG(kIvo, "staging");
+      await atribuir(G, "CLIENTE", ivo, "GOOGLE", VIS, "WHATSAPP", kIvo, "2026-11-09");
+      const fIvo = await negociacao(G, bG, ivo, "2026-11-10", "RASCUNHO");
+      for (const f of [fHana, fIvo]) {
+        await c.query(`INSERT INTO oportunidades_acoes (empresa_id, fechamento_id, responsavel_id, tipo, data, criada_por, criada_em)
+          VALUES ($1::uuid, $2::uuid, $3::uuid, 'WhatsApp', '2026-11-20', $3::uuid, $4::timestamptz)`, [G, f, gestorG, dia("2026-11-10")]);
+      }
+      // (P2 metricas) janeiro: cartão comum (staging), cartão de outro ambiente (production) e cartão anonimizado, todos na VIS.
+      const kVisG = await contato(G, "Vânia Visível", "11966660005", "2027-01-05", { canal: "WHATSAPP" });
+      await cartaoG(kVisG, "staging");
+      await atribuir(G, "CONTATO", kVisG, "GOOGLE", VIS, "WHATSAPP", kVisG, "2027-01-05");
+      const kProdG = await contato(G, "Paula Produção", "11966660006", "2027-01-06", { canal: "WHATSAPP" });
+      await cartaoG(kProdG, "production");
+      await atribuir(G, "CONTATO", kProdG, "GOOGLE", VIS, "WHATSAPP", kProdG, "2027-01-06");
+      const kAnG = await contato(G, "Contato anonimizado", "0000000000", "2027-01-07", { canal: "WHATSAPP" });
+      await cartaoG(kAnG, "staging", dia("2027-01-20"));
+      await atribuir(G, "CONTATO", kAnG, "GOOGLE", VIS, "WHATSAPP", kAnG, "2027-01-07");
+      // (P2 Pix) Pia: sinal confirmado em 01/12 com garantia até 03/12 às 18h (Brasília), sem contrato.
+      const pia = await cliente(c, G, "Pia Sinal", "11966660007");
+      const fPia = await negociacao(G, bG, pia, "2026-11-20");
+      const eventoP = (await c.query<{ d: string }>(`SELECT data_evento::text AS d FROM fechamentos WHERE id = $1::uuid`, [fPia])).rows[0].d;
+      await c.query(`INSERT INTO pre_reserva_aceites (empresa_id, fechamento_id, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, ($4::date + time '18:00') AT TIME ZONE 'UTC', ($4::date + time '21:00') AT TIME ZONE 'UTC', 300000, 10000, 'Teste', 'pix@example.test', '1', 'Teste')`,
+      [G, fPia, pia, eventoP]);
+      await c.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, confirmado_em, sinal_garantido_centavos, garantia_ate)
+        VALUES ($1::uuid, $2::uuid, 'E12345678202612010000Pi123456789', 10000, $3::uuid, $4::timestamptz, 10000, '2026-12-03T18:00:00-03:00')`,
+      [G, fPia, gestorG, dia("2026-12-01")]);
+      // (P2 corte) Rui: assinou 02/12 e cancelou 20/12; Tito: assinou 10/12; contato futuro de 10/12.
+      const rui = await cliente(c, G, "Rui Corte", "11966660008");
+      const fRui = await negociacao(G, bG, rui, "2026-11-21");
+      await contrato(fRui, 2500, "2026-12-02", "2026-12-20");
+      const tito = await cliente(c, G, "Tito Corte", "11966660009");
+      const fTito = await negociacao(G, bG, tito, "2026-11-22");
+      await contrato(fTito, 3500, "2026-12-10");
+      const kFut = await contato(G, "Fábio Futuro", "11966660010", "2026-12-10");
+      await atribuir(G, "CONTATO", kFut, "GOOGLE", VIS, "FORMULARIO_SITE", kFut, "2026-12-10");
+      await fixarRelogio();
+
+      // ---- P1-a: conversão (atribuição efetiva) ----
+      const her = `campanha:${HER}`, vis = `campanha:${VIS}`, oIG = chaveOrigem("INSTAGRAM"), oGG = chaveOrigem("GOOGLE");
+      for (const mes of [NOV, DEZ] as ReadonlyArray<readonly [string, string]>) {
+        const r = await ler(G, ...mes);
+        assert.equal(linha(r, "SAFRA", her), undefined, "nenhuma linha da campanha herdada do anonimizado (safra)");
+        assert.equal(linha(r, "MOVIMENTO", her), undefined, "nenhuma linha da campanha herdada do anonimizado (movimento)");
+        assert.ok(!JSON.stringify(r).includes("Campanha Herdada Golf"), "nome da campanha fora do JSON");
+        await conferirDetalhe(r, G, ...mes);
+      }
+      const movNovIG = await detalheConversaoCampanha(tx, { ...filtro(G, ...NOV), leitura: "MOVIMENTO", indicador: "contratos", linha: oIG });
+      assert.ok(movNovIG.itens.some((i) => i.oportunidadeIds.includes(fGabi)), "a oportunidade conta, na linha da origem sem campanha");
+      assert.ok(!JSON.stringify(movNovIG).includes("Campanha Herdada Golf"));
+      const painelNovG = await painelMarketing(tx, G, { de: NOV[0], ate: NOV[1], unidadeId: null });
+      assert.equal(painelNovG.linhas.find((l) => l.chave === `c:${HER}`)?.contratos ?? 0, 0, "painel: a campanha herdada do anonimizado não recebe o contrato");
+
+      // ---- P1-b: detalhe do cartão comum = histórico visível do CLIENTE ----
+      const detDuda = await detalheContato(tx, G, kDuda2, { revisarPrivacidade: false });
+      const visCliente = await lerAtribuicoesVisiveis(tx, G, "CLIENTE", duda, { revisarPrivacidade: false });
+      assert.equal(detDuda.origemCliente?.campanhaId ?? null, null, "detalhe do cartão comum não mostra a campanha do anonimizado");
+      assert.equal(visCliente.vigente?.campanhaId ?? null, null, "histórico visível do cliente também não");
+      assert.equal(detDuda.origemCliente?.origemCodigo ?? null, visCliente.vigente?.origemCodigo ?? null, "mesma regra: mesma origem");
+      assert.ok(!JSON.stringify(detDuda).includes("Campanha Visível Golf"), "nome da campanha fora do detalhe");
+      const detDudaRev = await detalheContato(tx, G, kDuda2, { revisarPrivacidade: true });
+      const visClienteRev = await lerAtribuicoesVisiveis(tx, G, "CLIENTE", duda, { revisarPrivacidade: true });
+      assert.deepEqual([detDudaRev.origemCliente?.campanhaId, visClienteRev.vigente?.campanhaId], [VIS, VIS], "revisão de privacidade vê nos dois");
+
+      // ---- P1 (demais leitores): fila de follow-up/MCP ----
+      const fila = await filaComercial(tx, G, "2026-12-03", Date.parse("2026-12-03T15:00:00Z"));
+      const doHana = fila.find((l) => l.id === fHana), doIvo = fila.find((l) => l.id === fIvo);
+      assert.ok(doHana && doIvo, "as duas negociações estão na fila: " + JSON.stringify(fila.map((l) => l.id)));
+      assert.equal(doHana!.campanha, null, "fila: a campanha herdada do cartão anonimizado some");
+      assert.equal(doIvo!.campanha, "Campanha Visível Golf", "controle: cartão comum mostra a campanha");
+
+      // ---- P2 metricas = conversão (ambiente e anonimizado) ----
+      const painelJan = await painelMarketing(tx, G, { de: JAN[0], ate: JAN[1], unidadeId: null });
+      const convJan = await ler(G, ...JAN);
+      const pVis = painelJan.linhas.find((l) => l.chave === `c:${VIS}`);
+      assert.equal(pVis?.contatos, 1, "painel: só o cartão comum na campanha");
+      assert.equal(linha(convJan, "SAFRA", vis)?.indicadores.contatos.quantidade, 1, "conversão: só o cartão comum na campanha");
+      const pGoogle = painelJan.linhas.filter((l) => l.campanhaId === null && l.origemCodigo === "GOOGLE").reduce((s, l) => s + l.contatos, 0);
+      assert.equal(pGoogle, 1, "painel: o anonimizado conta na origem, sem campanha");
+      assert.equal(linha(convJan, "SAFRA", oGG)?.indicadores.contatos.quantidade, 1, "conversão: o anonimizado conta na origem, sem campanha");
+      assert.equal(painelJan.total.contatos, convJan.safra.total.indicadores.contatos.quantidade, "mesmo total (o de production não entra em nenhum)");
+      assert.equal(painelJan.total.contatos, 2);
+      assert.ok(!JSON.stringify(convJan).includes("Paula Produção") && !JSON.stringify(painelJan).includes("Paula Produção"));
+      await conferirDetalhe(convJan, G, ...JAN);
+
+      // ---- P2 Pix no instante da leitura: mesmo dia, antes e depois das 18h ----
+      const sinalPia = async (agora: string) => (await detalheConversaoCampanha(tx, { ...filtro(G, ...DEZ, { agora: new Date(agora) }), leitura: "MOVIMENTO",
+        indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL })).itens.filter((i) => i.nome === "Pia Sinal").length;
+      assert.equal(await sinalPia("2026-12-03T13:00:00Z"), 1, "às 10h a garantia ainda vale");
+      assert.equal(await sinalPia("2026-12-03T22:00:00Z"), 0, "às 19h a garantia venceu");
+      const resumo10h = await ler(G, ...DEZ, { agora: new Date("2026-12-03T13:00:00Z") });
+      const resumo19h = await ler(G, ...DEZ, { agora: new Date("2026-12-03T22:00:00Z") });
+      assert.deepEqual([qv(resumo10h, "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")?.[0], qv(resumo19h, "MOVIMENTO", LINHA_TOTAL, "recebidoSemContratoVinculado")?.[0]],
+        [1, 0], "o resumo segue o mesmo instante");
+
+      // ---- P2 corte dos fatos em min(fim pedido, hoje) ----
+      const hoje3 = { agora: new Date("2026-12-03T15:00:00Z") }, depois = { agora: new Date("2026-12-21T20:00:00Z") };
+      const cortado = await ler(G, ...DEZ, hoje3);
+      assert.deepEqual([cortado.filtros.de, cortado.filtros.ate], ["2026-12-01", "2026-12-31"], "o cabeçalho mantém o período pedido");
+      assert.equal(cortado.corteDeFatos?.ate, "2026-12-03", "e informa o corte");
+      assert.ok(cortado.notas.some((n) => n.includes("03/12/2026")), "nota do corte");
+      const ids = async (extra: Partial<FiltroConversao>, leitura: Leitura, indicador: string) =>
+        (await detalheConversaoCampanha(tx, { ...filtro(G, ...DEZ, extra), leitura, indicador, linha: LINHA_TOTAL })).itens.flatMap((i) => i.oportunidadeIds);
+      const contratosCortados = await ids(hoje3, "MOVIMENTO", "contratos");
+      assert.ok(contratosCortados.includes(fRui), "assinatura de 02/12 (antes de hoje) entra");
+      assert.ok(!contratosCortados.includes(fTito), "assinatura de 10/12 (depois de hoje) fica fora");
+      assert.ok(!(await ids(hoje3, "MOVIMENTO", "cancelamentos")).includes(fRui), "cancelamento de 20/12 do mesmo contrato fica fora");
+      assert.ok(!(await ids(hoje3, "SAFRA", "contatos")).includes(kFut), "contato de 10/12 fica fora da safra");
+      await conferirDetalhe(cortado, G, ...DEZ, hoje3);
+      // Controle: lido em 21/12, tudo entra; e novembro lido em 03/12 não tem corte.
+      const inteiro = await ler(G, ...DEZ, depois);
+      assert.equal(inteiro.corteDeFatos?.ate, "2026-12-21");
+      const contratosDepois = await ids(depois, "MOVIMENTO", "contratos");
+      assert.ok(contratosDepois.includes(fRui) && contratosDepois.includes(fTito), "controle: as duas assinaturas");
+      assert.ok((await ids(depois, "MOVIMENTO", "cancelamentos")).includes(fRui), "controle: o cancelamento de 20/12");
+      assert.ok((await ids(depois, "SAFRA", "contatos")).includes(kFut), "controle: o contato de 10/12");
+      assert.equal((await ler(G, ...NOV, hoje3)).corteDeFatos, null, "período inteiro antes de hoje: sem corte");
+      assert.equal((await ler(G, ...DEZ)).corteDeFatos, null, "lido em 31/01: dezembro sem corte");
+    });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(c);

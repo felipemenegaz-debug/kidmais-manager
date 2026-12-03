@@ -3,7 +3,7 @@ import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
-import { SQL_ATRIBUICAO_OPORTUNIDADE, sqlAtribuicaoLigadaAAnonimizado } from "./atribuicao.ts";
+import { SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL, sqlAtribuicaoLigadaAAnonimizado, sqlCartaoAnonimizado, sqlCorteAmbienteCartao } from "./atribuicao.ts";
 import { MarketingError } from "./erros.ts";
 import { dataCivilValida, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
@@ -100,6 +100,22 @@ export function referenciaDaLeitura(filtro: Pick<FiltroConversao, "agora">) {
   return hojeSaoPaulo(filtro.agora ?? new Date());
 }
 
+/**
+ * Rodada 5 (P2): último dia em que um fato pode ser SELECIONADO pelo período = o menor entre o fim pedido e hoje.
+ * Vale para a safra (contato no período), o movimento (proposta, assinatura, cancelamento, lançamento e sinal, cada
+ * data separadamente), a cobertura (conversas sem cartão) e a trilha de correções. O cabeçalho mantém o período pedido
+ * e informa o corte (`corteDeFatos`).
+ */
+export function fimDosFatos(filtro: Pick<FiltroConversao, "ate" | "agora">) {
+  const hoje = referenciaDaLeitura(filtro);
+  return filtro.ate < hoje ? filtro.ate : hoje;
+}
+
+/** Fixa o relógio da leitura UMA vez: a situação do Pix, a data de referência e o `lidoEm` saem do mesmo instante. */
+function comRelogio<T extends FiltroConversao>(filtro: T): T {
+  return filtro.agora ? filtro : { ...filtro, agora: new Date() };
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Base (uma ida ao banco por tabela; tudo o mais é puro)
 // ---------------------------------------------------------------------------------------------------------------
@@ -114,7 +130,7 @@ export type OportunidadeBase = {
   /** Data do primeiro marco (Contrato, Sinal, Fechada) ou contrato criado que sustenta a inferência; null sem inferência. */
   propostaInferidaEm: string | null;
   perdida: boolean; perdidaEm: string | null; perdaMotivo: string | null;
-  /** Cartão do Wall-e anonimizado: conta, mas sem campanha (regra do detalhe de Marketing). */
+  /** Cartão do Wall-e anonimizado OU atribuição efetiva com origem em cartão anonimizado (sqlAtribuicaoOculta): conta, mas sem campanha. */
   anonimizado: boolean;
   /**
    * Interno: cliente da negociação e se ela é a primeira dele (a única que pode herdar a origem do cliente). A trilha
@@ -152,14 +168,11 @@ const dia = (coluna: string) => `((${coluna}) AT TIME ZONE '${SP}')::date::text`
 /** Instante em que termina (exclusivo) o dia civil `parametro` em São Paulo: só os fatos necessários saem do banco. */
 const fimDoDia = (parametro: string) => `((${parametro}::date + 1)::timestamp AT TIME ZONE '${SP}')`;
 /**
- * O MESMO corte de ambiente da lista de contatos do Marketing (contatos.ts, CORTE_AMBIENTE_WALLE) e de
- * `exigirContatoEditavel`: cartão do Wall-e de outro ambiente não é visível.
+ * Seleção de cartões visíveis e anonimização: código COMPARTILHADO com o painel legado (metricas.ts) e a mesma condição
+ * da lista de contatos (atribuicao.ts, sqlCorteAmbienteCartao e sqlCartaoAnonimizado).
  */
-const corteAmbiente = (alias: string, parametro: string) =>
-  ` AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id = ${alias}.id AND wo.ambiente IS DISTINCT FROM ${parametro}::text)`;
-/** A mesma condição de anonimização da lista de contatos (contatos.ts, ANONIMIZADO_WALLE), sobre o cartão. */
-const anonimizado = (contato: string) =>
-  `EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = ${contato} AND wa.anonimizado_em IS NOT NULL)`;
+const corteAmbiente = sqlCorteAmbienteCartao;
+const anonimizado = sqlCartaoAnonimizado;
 
 /** Data civil real AAAA-MM-DD (2027-02-31 não existe). Caminho comum aos três canais (validarFiltro). */
 /** Ano 0000 existe no Date do JavaScript, mas o PostgreSQL recusa no cast para date. Uma só regra com o painel antigo. */
@@ -175,6 +188,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   validarFiltro(filtro);
   const empresa = filtro.empresaId;
   const hoje = referenciaDaLeitura(filtro);
+  const fim = fimDosFatos(filtro);
+  // Instante da leitura (o mesmo do `lidoEm`): a situação ATUAL da garantia do Pix é avaliada nele, não no fim do dia.
+  const instante = (filtro.agora ?? new Date()).toISOString();
   const ambiente = ambienteDoDeploy();
   const medido = await tx.query<{ d: string | null }>(
     `SELECT ${dia("min(k.recebido_em)")} AS d FROM marketing_contatos k WHERE k.empresa_id = $1::uuid${corteAmbiente("k", "$2")}`, [empresa, ambiente]);
@@ -204,6 +220,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
               (SELECT min(mc.ocorrido_em) FROM oportunidades_marcos mc WHERE mc.empresa_id = $1::uuid AND mc.fechamento_id = f.id AND mc.etapa IN ('Contrato','Sinal','Fechada')),
               (SELECT min(ct.criado_em) FROM contratos ct WHERE ct.fechamento_id = f.id))`)} AS proposta_inferida_em,
             coalesce(${anonimizado("k.id")}, false) AS anonimizado,
+            -- A regra única de visibilidade (SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL, a mesma do painel legado): cartão
+            -- anonimizado ou atribuição efetiva com origem em cartão anonimizado (herdada do cliente inclusive) ⇒ conta, sem campanha.
+            coalesce(a.oculta, false) AS atribuicao_oculta,
             CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
             CASE WHEN f.id IS NOT NULL THEN ${dia("f.perdida_em")} ELSE ${dia("k.perdida_em")} END AS perdida_em,
             CASE WHEN f.id IS NOT NULL THEN f.perda_motivo ELSE k.perda_motivo END AS perda_motivo,
@@ -215,7 +234,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN fechamentos f ON f.id = b.fechamento_id
        LEFT JOIN clientes cl ON cl.id = coalesce(f.cliente_id, k.cliente_id) AND cl.empresa_id = $1::uuid
        LEFT JOIN clientes clp ON clp.id = cl.cliente_principal_id AND clp.empresa_id = $1::uuid
-       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true
+       LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL}) a ON true
        LEFT JOIN marketing_atribuicoes ae ON ae.id = a.atribuicao_id AND ae.empresa_id = $1::uuid
        LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = $1::uuid
        LEFT JOIN LATERAL (SELECT min(oa.encerrada_em) AS registrada FROM oportunidades_acoes oa
@@ -263,7 +282,8 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
       WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date ORDER BY 1`, [empresa, hoje]);
 
   // Sinal da pré-reserva: parte da confirmação do Pix (data de Brasília do instante real) e é classificado pela situação
-  // ATUAL (fim de hoje no relógio da leitura). Com a baixa PRE_RESERVA CONFIRMADA, o sinal sai daqui e entra só nos
+  // ATUAL no INSTANTE da leitura (`lidoEm`, rodada 5): a garantia que vence hoje às 18h ainda vale numa leitura às 10h.
+  // Os limites civis (de e fim dos fatos) só escolhem o período do Pix. Com a baixa PRE_RESERVA CONFIRMADA, o sinal sai daqui e entra só nos
   // recebimentos, pela data do Pix (sqlDataRecebimento): o sinal de novembro baixado em dezembro aparece uma vez, em novembro.
   const instalada = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS ok")).rows[0]?.ok;
   const sinais = instalada ? await tx.query<{ id: string; oportunidade_id: string; nome: string; em: string; centavos: string }>(
@@ -274,9 +294,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN clientes cl ON cl.id = f.cliente_id AND cl.empresa_id = $1::uuid
       WHERE r.empresa_id = $1::uuid AND r.confirmado_em IS NOT NULL
         AND r.confirmado_em >= ($3::date::timestamp AT TIME ZONE '${SP}') AND r.confirmado_em < ${fimDoDia("$4")}
-        AND ${sqlSituacaoSinalNoInstante(fimDoDia("$5"))} = ANY($2::text[])
-        AND ${sqlSinalSemBaixaNoInstante(fimDoDia("$5"))} ORDER BY 1`,
-    [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, filtro.ate, hoje]) : { rows: [] };
+        AND ${sqlSituacaoSinalNoInstante("$5::timestamptz")} = ANY($2::text[])
+        AND ${sqlSinalSemBaixaNoInstante("$5::timestamptz")} ORDER BY 1`,
+    [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, fim, instante]) : { rows: [] };
 
   // Só as correções registradas depois do fim do período (as únicas que a leitura mostra).
   const correcoes = await tx.query<Record<string, string | boolean | null>>(
@@ -289,7 +309,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN marketing_campanhas cpa ON cpa.id = ant.campanha_id AND cpa.empresa_id = a.empresa_id
        LEFT JOIN marketing_campanhas cpn ON cpn.id = a.campanha_id AND cpn.empresa_id = a.empresa_id
        LEFT JOIN usuarios_administrativos u ON u.id = a.registrado_por
-      WHERE a.empresa_id = $1::uuid AND a.registrado_em >= ${fimDoDia("$2")} ORDER BY a.registrado_em, a.id`, [empresa, filtro.ate]);
+      WHERE a.empresa_id = $1::uuid AND a.registrado_em >= ${fimDoDia("$2")} ORDER BY a.registrado_em, a.id`, [empresa, fim]);
 
   // Conversas sem cartão: só mensurável com o ambiente do deploy e sem filtro de unidade (a conversa não tem unidade).
   let conversasSemCartao: number | null = null;
@@ -301,7 +321,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
           AND EXISTS (SELECT 1 FROM whatsapp_atendimento_mensagens m WHERE m.empresa_id = $1::uuid AND m.ambiente = $2::text
                        AND m.conversa_id = cv.id AND m.direcao = 'ENTRADA'
                        AND m.criada_em >= ($3::date::timestamp AT TIME ZONE '${SP}') AND m.criada_em < (($4::date + 1)::timestamp AT TIME ZONE '${SP}'))`,
-      [empresa, ambiente, filtro.de, filtro.ate]);
+      [empresa, ambiente, filtro.de, fim]);
     conversasSemCartao = r.rows[0]?.n ?? 0;
   }
 
@@ -312,7 +332,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
     medidoDesde: medido.rows[0]?.d ?? null,
     oportunidades: ops.rows.map((r) => {
       // Cartão anonimizado: conta, mas a campanha some (a regra do detalhe de Marketing fora da revisão de privacidade).
-      const oculto = r.anonimizado === true;
+      const oculto = r.anonimizado === true || r.atribuicao_oculta === true;
       return {
         id: String(r.id), tipo: r.tipo as OportunidadeBase["tipo"], contatoId: txt(r.contato_id), fechamentoId: txt(r.fechamento_id),
         clienteId: txt(r.cliente_id), nome: String(r.nome), clienteChave: txt(r.cliente_chave), telefone: txt(r.telefone),
@@ -497,6 +517,8 @@ type Contexto = {
   sinaisDa: Map<string, SinalBase[]>;
   /** Hoje em São Paulo pelo relógio da leitura: a data de referência (fatos depois dela não entram). */
   hoje: string;
+  /** min(fim pedido, hoje): último dia em que um fato é selecionado pelo período (fimDosFatos). */
+  fim: string;
   /** Índice feito UMA vez por leitura e linha (`total` = todas): oportunidades elegíveis. */
   porLinha: Record<Leitura, Map<string, OportunidadeBase[]>>;
   oportunidade: Map<string, OportunidadeBase>;
@@ -522,8 +544,9 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     const lista = m.get(chave);
     if (lista) lista.push(o); else m.set(chave, [o]);
   };
-  const { de, ate: fim } = filtro;
+  const de = filtro.de;
   const referencia = referenciaDaLeitura(filtro);
+  const fim = fimDosFatos(filtro);
   // Movimento: só oportunidades com ALGUM fato no período (proposta datada, assinatura, cancelamento, lançamento ou sinal).
   // As linhas do movimento nascem desses fatos; nenhuma campanha histórica sem fato vira linha candidata.
   const temFatoNoPeriodo = (o: OportunidadeBase) => {
@@ -543,7 +566,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
   }
   return {
     base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, sinaisDa,
-    hoje: referencia, porLinha, oportunidade, itens: new Map(),
+    hoje: referencia, fim, porLinha, oportunidade, itens: new Map(),
   };
 }
 
@@ -624,7 +647,8 @@ function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: Indicador
 }
 
 function itensMovimento(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorMovimento): ItemDetalhe[] {
-  const { de, ate: fim } = ctx.filtro;
+  const { de } = ctx.filtro;
+  const { fim } = ctx;
   const referencia = ctx.hoje;
   if (indicador === "propostas") {
     return ops.flatMap((o) => {
@@ -673,6 +697,8 @@ export type BlocoLeitura = { leitura: Leitura; unidades: Record<string, Unidade>
 export type Correcao = Omit<CorrecaoBase, "alvoId" | "id"> & { id: string };
 export type Cabecalho = {
   filtros: { de: string; ate: string; unidadeId: string | null; referencia: string };
+  /** Período pedido terminando depois de hoje: os fatos são selecionados só até `ate` (= hoje); null sem corte. */
+  corteDeFatos: { ate: string; descricao: string } | null;
   lidoEm: string; versaoDefinicoes: string; universo: string; medidoDesde: string | null;
   /** Como os números são contados: estado atual dos registros (sem releitura histórica). */
   notas: readonly string[];
@@ -698,6 +724,8 @@ export type DetalheConversao = Cabecalho & {
   leitura: Leitura; indicador: string; linha: string; linhaRef: LinhaRef; unidade: Unidade; quantidade: number; valorCentavos?: ValorReais; semValor?: number; itens: ItemDetalhe[];
 };
 
+const corteDescricao = (fim: string) =>
+  `O período pedido termina depois de hoje: os fatos (contatos, propostas, assinaturas, cancelamentos, lançamentos e sinais) foram selecionados só até ${fim.split("-").reverse().join("/")}.`;
 const ocultar = (v: ValorReais | undefined, valores: boolean): ValorReais | undefined => (v === undefined ? undefined : valores ? v : SEM_PERMISSAO_FINANCEIRO);
 const somar = (itens: ItemDetalhe[]) => {
   const conhecidos = itens.filter((i) => typeof i.valorCentavos === "number");
@@ -780,8 +808,9 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
   }
   return {
     filtros: { de: filtro.de, ate: filtro.ate, unidadeId: filtro.unidadeId ?? null, referencia: ctx.hoje },
+    corteDeFatos: ctx.fim < filtro.ate ? { ate: ctx.fim, descricao: corteDescricao(ctx.fim) } : null,
     lidoEm: (filtro.agora ?? new Date()).toISOString(), versaoDefinicoes: VERSAO_DEFINICOES, universo: UNIVERSO, medidoDesde: base.medidoDesde,
-    notas: [...NOTAS_DEFINICOES],
+    notas: ctx.fim < filtro.ate ? [...NOTAS_DEFINICOES, corteDescricao(ctx.fim)] : [...NOTAS_DEFINICOES],
     permissoes: { valores: filtro.permissoes.valores },
     cobertura: { parcial: motivos.some((m) => m.quantidade === null || m.quantidade > 0), motivos },
   };
@@ -820,7 +849,7 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
     for (const a of niveisDaOportunidade(o)) { const l = porAlvo.get(a); if (l) l.push(o); else porAlvo.set(a, [o]); }
   }
   const correcoes: Correcao[] = base.correcoes.flatMap(({ alvoId, ...c }) => {
-    const ligadas = c.data > filtro.ate ? porAlvo.get(`${c.alvoTipo}:${alvoId}`) ?? [] : [];
+    const ligadas = c.data > ctx.fim ? porAlvo.get(`${c.alvoTipo}:${alvoId}`) ?? [] : [];
     if (ligadas.length === 0) return [];
     // A mesma regra de visibilidade: correção ligada a uma oportunidade de cartão anonimizado (inclusive a do cliente que
     // a negociação do cartão herda) sai sem motivo e sem campanha.
@@ -873,9 +902,11 @@ export function montarDetalheConversao(base: BaseConversao, filtro: FiltroConver
 }
 
 export async function resumoConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao): Promise<ResumoConversao> {
-  return montarResumoConversao(await carregarBaseConversao(tx, filtro), filtro);
+  const f = comRelogio(filtro);
+  return montarResumoConversao(await carregarBaseConversao(tx, f), f);
 }
 
 export async function detalheConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao & { leitura: Leitura; indicador: string; linha: string }): Promise<DetalheConversao> {
-  return montarDetalheConversao(await carregarBaseConversao(tx, filtro), filtro, filtro);
+  const f = comRelogio(filtro);
+  return montarDetalheConversao(await carregarBaseConversao(tx, f), f, f);
 }

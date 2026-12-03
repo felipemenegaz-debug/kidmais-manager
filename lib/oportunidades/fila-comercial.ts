@@ -1,4 +1,4 @@
-import { SQL_ORIGEM_NEGOCIACAO } from '../marketing/atribuicao.ts';
+import { SQL_ORIGEM_NEGOCIACAO, sqlAtribuicaoOculta } from "../marketing/atribuicao.ts";
 import type { Alvo, TIPOS_ACAO } from './modelo.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
@@ -80,7 +80,9 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
   LEFT JOIN marketing_atribuicoes at ON at.empresa_id=$1 AND at.vigente AND at.alvo_id=a.id AND at.alvo_tipo=a.tipo
   LEFT JOIN fechamentos f ON a.tipo='FECHAMENTO' AND f.id=a.id AND f.empresa_id=$1
   LEFT JOIN LATERAL (${SQL_ORIGEM_NEGOCIACAO}) herdada ON f.id IS NOT NULL
+  -- Rodada 5 (P1): a campanha some quando a atribuição que a fornece vem de cartão anonimizado (regra única pela origem).
   LEFT JOIN marketing_campanhas cp ON cp.id=coalesce(at.campanha_id,herdada.campanha_id) AND cp.empresa_id=$1
+    AND NOT ${sqlAtribuicaoOculta("CASE WHEN at.campanha_id IS NOT NULL THEN at.id ELSE herdada.id END")}
   WHERE w.anonimizado_em IS NULL AND (w.contato_id IS NULL OR w.ambiente=$2)
     AND NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA'
   ORDER BY p.data NULLS LAST,a.id`, [empresa, ambienteDoDeploy(), fraseRetorno.source,alvo?.id ?? null,alvo?.tipo ?? null]);

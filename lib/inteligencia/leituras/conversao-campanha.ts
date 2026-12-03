@@ -110,7 +110,7 @@ function respostaResumo(r: ResumoConversao, contexto: ContextoFerramenta, padrao
       + `${plural(mov.cancelamentos.quantidade, "cancelamento", "cancelamentos")}; recebido líquido ${valorTexto(mov.recebidoLiquido.valorCentavos) ?? "—"}.`, FONTE),
     ...cobertura(r),
   ];
-  if (todas.length > linhas.length) fatos.push(ausencia(`Mais ${todas.length - linhas.length} linhas na tela de Marketing.`, FONTE));
+  if (todas.length > linhas.length) fatos.push(ausencia(`Mais ${todas.length - linhas.length} linhas além destes fatos: todas estão na tabela da resposta e na tela de Marketing.`, FONTE));
   if (r.lacunas.semCampanha.quantidade > 0) fatos.push(fato(`${r.lacunas.semCampanha.quantidade} oportunidades sem campanha e sem origem conhecida.`, FONTE));
   if (r.correcoesDepoisDoPeriodo.quantidade > 0) {
     fatos.push(fato(`${r.correcoesDepoisDoPeriodo.quantidade} correções de atribuição registradas depois do período. ${r.correcoesDepoisDoPeriodo.observacao}`, FONTE));

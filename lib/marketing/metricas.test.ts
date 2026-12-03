@@ -56,9 +56,15 @@ test('origem da negociação: uma só regra de herança (primeira negociação, 
   // Conversão por campanha (rodada 3, simplificação 1): a trilha lista as correções de qualquer nível ligado à oportunidade
   // sem reconstruir o crédito de cada data, então não há junções paralelas por nível (fa/ca/ka). O crédito vem só da efetiva (alias a).
   const SO_TRILHA = /^\s*LEFT JOIN marketing_atribuicoes (fa|ca|ka) ON .*$/gm;
+  assert.ok(atrib.includes('FROM (${SQL_ATRIBUICAO_OPORTUNIDADE}) y) v`;'), 'a visível envolve a efetiva');
+  assert.ok(atrib.includes('(com132 ? SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL : SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132)'), 'sem a 132, a efetiva sem ocultação');
+  assert.ok(readFileSync('lib/marketing/metricas.ts', 'utf8').includes('const ATRIB = sqlAtribuicaoOportunidadeVisivel(com132);'), 'metricas: regra pela base');
   for (const arquivo of ['lib/marketing/metricas.ts', 'lib/marketing/conversao-campanha.ts']) {
     const fonte = readFileSync(arquivo, 'utf8');
-    assert.ok(fonte.includes('LEFT JOIN LATERAL (${SQL_ATRIBUICAO_OPORTUNIDADE}) a ON true'), arquivo);
+    // Rodada 5: a mesma efetiva, pela regra única de visibilidade (SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL envolve a efetiva).
+    // Painel legado: a mesma regra pela base (sqlAtribuicaoOportunidadeVisivel: sem a 132 não há o que ocultar).
+    const atribUsada = arquivo.endsWith('metricas.ts') ? '${ATRIB}' : '${SQL_ATRIBUICAO_OPORTUNIDADE_VISIVEL}';
+    assert.ok(fonte.includes('LEFT JOIN LATERAL (' + atribUsada + ') a ON true'), arquivo);
     assert.equal((fonte.match(SO_TRILHA) ?? []).length, 0, `${arquivo}: nenhuma junção por nível paralela à efetiva`);
     assert.doesNotMatch(fonte.replace(SO_TRILHA, ''), /alvo_tipo = 'FECHAMENTO'/, `${arquivo}: nenhuma junção paralela que ignore a herança`);
   }

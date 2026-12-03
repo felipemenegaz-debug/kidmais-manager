@@ -136,7 +136,7 @@ test("rodada 3 (simplificação 2): sem expressão temporal usa o período padr�
 });
 
 test("rodada 3 (simplificação 2): pergunta que cita a campanha A traz a tabela inteira, A e B com os próprios números", async () => {
-  const { intencao, resposta } = await pelaConversa("Qual a conversão da campanha Primavera Kids em novembro de 2026?");
+  const { intencao, resposta } = await pelaConversa("Qual a conversão da campanha Kids em novembro de 2026?");
   assert.deepEqual(intencao.tipo === "leitura" && intencao.parametros, { de: "2026-11-01", ate: "2026-11-30" }, "a campanha citada não vira filtro");
   const r = resposta!;
   assert.ok(r.resumo.includes("A tabela traz todas as 2 linhas (campanhas e origens), sem filtro de campanha."), r.resumo);
@@ -211,4 +211,135 @@ test("rodada 2 (classe 2): texto apresentado (resumo, fatos, itens) sem e-mail, 
   const texto = saidas.map((s) => [s.resumo, ...s.fatos.map((f) => f.texto), ...s.itens.flatMap((i) => [i.titulo, i.detalhe])].join("\n")).join("\n");
   for (const v of ["bia.teste@exemplo.com", "99876-5432", "987.654.321-00"]) assert.ok(!texto.includes(v) && !JSON.stringify(saidas).includes(v), "vazou " + v);
   assert.ok(texto.includes("Promo") && texto.includes("caro"), "o texto livre segue, sem o dado pessoal");
+});
+
+/**
+ * Rodada 5 (P1, lista de aceitação do período): tabela de casos pelo roteador real (interpretarDeterministico) e pelo
+ * caminho da conversa (intenção → schema → período → módulo → resposta). Exportada para o relato.
+ */
+export const CASOS_PERIODO_R5: ReadonlyArray<readonly [string, { de?: string; ate?: string } | "PEDE_DATAS"]> = [
+  // Os 3 casos do Astra (r4).
+  ["Conversão por campanha de anteontem", "PEDE_DATAS"],
+  ["Conversão por campanha de segunda a sexta", "PEDE_DATAS"],
+  ["Conversão por campanha antes de novembro de 2026", "PEDE_DATAS"],
+  // Variações (qualificador colado, vocábulo temporal, dígito sobrando, mais de uma expressão).
+  ["conversão por campanha até 30/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha desde 01/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha depois de novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha a partir de 01/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha após 01/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha de hoje", "PEDE_DATAS"],
+  ["conversão por campanha de amanhã", "PEDE_DATAS"],
+  ["conversão por campanha no fim de semana", "PEDE_DATAS"],
+  ["conversão por campanha neste trimestre", "PEDE_DATAS"],
+  ["conversão por campanha do último semestre", "PEDE_DATAS"],
+  ["conversão por campanha do ano passado", "PEDE_DATAS"],
+  ["conversão por campanha de terça", "PEDE_DATAS"],
+  ["conversão por campanha no Natal", "PEDE_DATAS"],
+  ["conversão por campanha da primavera", "PEDE_DATAS"],
+  ["conversão por campanha do início de novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha do fim de novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha em meados de novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha dos próximos 7 dias", "PEDE_DATAS"],
+  ["conversão por campanha em novembro de 2026 até agora", "PEDE_DATAS"],
+  ["conversão por campanha de 01/11/2026 a 30/11/2026 e dezembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha de 01/11/2026 a 15/11/2026 e de 16/11/2026 a 30/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha em 30/11/2026", "PEDE_DATAS"],
+  ["conversão por campanha durante novembro de 2026", "PEDE_DATAS"],
+  ["conversão da campanha Black 2026", "PEDE_DATAS"],
+  ["conversão por campanha recente", "PEDE_DATAS"],
+  ["conversão por campanha de nov de 2026", "PEDE_DATAS"],
+  ["conversão por campanha de 1º de novembro de 2026 a 30 de novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha entre novembro de 2026 e dezembro de 2026", "PEDE_DATAS"],
+  // Varredura adversarial (qualificador depois da expressão, exclusão, evento e hora sem data).
+  ["conversão por campanha novembro de 2026 em diante", "PEDE_DATAS"],
+  ["conversão por campanha exceto novembro de 2026", "PEDE_DATAS"],
+  ["conversão por campanha em novembro de 2026 sem dezembro", "PEDE_DATAS"],
+  ["conversão por campanha da black friday", "PEDE_DATAS"],
+  ["conversão por campanha de sempre", "PEDE_DATAS"],
+  ["conversão por campanha de novembro de 2026 pela manhã", "PEDE_DATAS"],
+  ["conversão por campanha das últimas 48 horas", "PEDE_DATAS"],
+  // Positivos.
+  ["conversão por campanha, novembro de 2026, por favor", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["Conversão por campanha em novembro de 2026", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["conversão por campanha de Novembro/2026", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["conversão por campanha 11/2026", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["Conversão por campanha de 01/11/2026 a 30/11/2026", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["conversão por campanha entre 01/11/2026 e 15/11/2026", { de: "2026-11-01", ate: "2026-11-15" }],
+  ["conversão por campanha 01/11/2026 até 30/11/2026", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["Qual a conversão da campanha Kids em novembro de 2026?", { de: "2026-11-01", ate: "2026-11-30" }],
+  ["Conversão por campanha", {}],
+  ["bom dia, como está a conversão por campanha?", {}],
+];
+
+test("rodada 5 (P1): período por lista de aceitação — tabela de casos pelo roteador e pelo caminho da conversa", async () => {
+  const pedem = CASOS_PERIODO_R5.filter(([, e]) => e === "PEDE_DATAS").length;
+  assert.ok(pedem >= 23, "3 casos do Astra + pelo menos 20 variações");
+  for (const [texto, esperado] of CASOS_PERIODO_R5) {
+    const { intencao, filtro, resposta } = await pelaConversa(texto);
+    if (esperado === "PEDE_DATAS") {
+      assert.equal(intencao.tipo, "esclarecer", texto);
+      assert.ok(intencao.tipo === "esclarecer" && intencao.mensagem.includes("duas datas completas"), texto);
+      continue;
+    }
+    assert.equal(intencao.tipo, "leitura", texto);
+    assert.ok(intencao.tipo === "leitura" && intencao.capacidade === "conversao_campanhas", texto);
+    assert.deepEqual(intencao.tipo === "leitura" && intencao.parametros, esperado, texto);
+    if (esperado.de) assert.deepEqual([filtro!.de, filtro!.ate], [esperado.de, esperado.ate], texto);
+    else assert.ok(resposta!.resumo.includes("(período padrão do painel; a pergunta não trouxe datas)"), "padrão dito: " + texto);
+  }
+});
+
+const CAMPANHAS_101 = Array.from({ length: 101 }, (_, i) => ({
+  id: `cccccccc-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, nome: `C${String(i + 1).padStart(3, "0")}`,
+}));
+const BASE_101: BaseConversao = {
+  medidoDesde: "2026-09-01", conversasSemCartao: 0, correcoes: [], sinais: [], lancamentos: [], contratos: [],
+  oportunidades: CAMPANHAS_101.map((c, i) => opCampanha(`o${i + 1}`, c.id, c.nome, "2026-11-10")),
+};
+
+test("rodada 5 (P2): resposta com 101 linhas — a tabela do cliente traz todas e a última é detalhada pelo mesmo canal", async () => {
+  const { linhasConversaoCopiloto, paginar, perguntaDetalheConversao, LINHAS_POR_PAGINA } = await import("../../../components/admin/inteligencia/cliente-inteligencia.ts");
+  const { intencao, filtro } = await pelaConversa("Conversão por campanha em novembro de 2026", BASE_101);
+  assert.ok(intencao.tipo === "leitura" && intencao.capacidade === "conversao_campanhas");
+  // A saída real da ferramenta: resposta + o JSON do módulo mascarado (o que o /conversa devolve ao cliente).
+  const conversao = mascararConversaoParaIa(montarResumoConversao(BASE_101, filtro!));
+  const dados = { ...respostaConversao(conversao, CONTEXTO), capacidade: "conversao_campanhas" as const, conversao };
+  assert.equal(saidaValida("CONVERSAO_CAMPANHA", dados), true);
+  assert.equal(dados.itens.length, 100, "a lista genérica é limitada pelo schema");
+  assert.ok(!dados.itens.some((i) => i.titulo === "Campanha C101"), "a 101ª linha NÃO está na lista genérica");
+  const tabela = linhasConversaoCopiloto(dados)!;
+  assert.equal(tabela.linhas.length, 101, "a tabela do cliente traz todas");
+  const ultima = paginar(tabela.linhas, Math.ceil(101 / LINHAS_POR_PAGINA));
+  assert.deepEqual([ultima.pagina, ultima.paginas, ultima.itens.length], [6, 6, 1]);
+  const l = ultima.itens[0];
+  assert.deepEqual([l.rotulo, l.chave, l.contatos], ["Campanha C101", "campanha:" + CAMPANHAS_101[100].id, 1]);
+  // Detalhe pelo MESMO canal: o texto que o botão envia passa pelo roteador real, pelo schema e pelo módulo.
+  const texto = perguntaDetalheConversao(l.chave, "safra", "contatos", tabela.de, tabela.ate);
+  assert.equal(texto, `Lista da conversão por campanha: linha ${l.chave}, safra, indicador contatos, de 01/11/2026 a 30/11/2026`);
+  const det = await pelaConversa(texto, BASE_101);
+  assert.ok(det.intencao.tipo === "leitura" && det.intencao.capacidade === "detalhar_conversao_campanhas", JSON.stringify(det.intencao));
+  assert.deepEqual(det.intencao.tipo === "leitura" && det.intencao.parametros, { de: "2026-11-01", ate: "2026-11-30", leitura: "SAFRA", indicador: "contatos", linha: l.chave });
+  assert.ok(det.resposta!.resumo.startsWith("contatos (safra, campanha c101) de 2026-11-01 a 2026-11-30") && det.resposta!.resumo.includes(": 1 item"), det.resposta!.resumo);
+  const mov = await pelaConversa(perguntaDetalheConversao(l.chave, "movimento", "contratos", tabela.de, tabela.ate), BASE_101);
+  assert.deepEqual(mov.intencao.tipo === "leitura" && mov.intencao.parametros, { de: "2026-11-01", ate: "2026-11-30", leitura: "MOVIMENTO", indicador: "contratos", linha: l.chave });
+});
+
+test("rodada 5: lista de uma linha pelo texto — chave literal, período pela mesma lista de aceitação", async () => {
+  const chave = "campanha:" + CB;
+  const base = `Lista da conversão por campanha: linha ${chave}, movimento, indicador contratos`;
+  const semPeriodo = await pelaConversa(base);
+  assert.deepEqual(semPeriodo.intencao.tipo === "leitura" && semPeriodo.intencao.parametros, { leitura: "MOVIMENTO", indicador: "contratos", linha: chave }, "sem período: o padrão");
+  for (const ruim of [`${base}, desde 01/11/2026`, `${base}, de ontem`, `${base}, antes de novembro de 2026`, `${base}, de 01/11/2026 a 30/11/2026 e dezembro de 2026`]) {
+    assert.equal((await pelaConversa(ruim)).intencao.tipo, "esclarecer", ruim);
+  }
+  // Chave fora do formato público não vira linha: o pedido cai no resumo (nunca traduz nome em chave).
+  const nome = await pelaConversa("Lista da conversão por campanha: linha Festa de Verão, movimento, indicador contratos, de 01/11/2026 a 30/11/2026");
+  assert.ok(nome.intencao.tipo !== "leitura" || nome.intencao.capacidade !== "detalhar_conversao_campanhas" || (nome.intencao.parametros as { linha?: string }).linha === "total");
+  // Indicador inexistente: a intenção repassa a palavra literal e o MÓDULO recusa (400), sem lista nenhuma.
+  const { interpretarDeterministico } = await import("../intencao.ts");
+  const inv = interpretarDeterministico(`Lista da conversão por campanha: linha ${chave}, safra, indicador inexistente, de 01/11/2026 a 30/11/2026`, null);
+  assert.ok(inv.tipo === "leitura");
+  const filtro = { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: true }, agora: AGORA };
+  assert.throws(() => montarDetalheConversao(BASE_AB, filtro, { leitura: "SAFRA", indicador: "inexistente", linha: chave }), /Indicador desconhecido/);
 });

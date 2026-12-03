@@ -7,7 +7,7 @@ import { registrarEventoHistorico } from "../clientes/repositories/historico.rep
 import { registrarAuditoria } from "../clientes/repositories/auditoria.repository.ts";
 import { MarketingError, naoEncontrado } from "./erros.ts";
 import {
-  atribuicaoDesconhecida, atribuicaoVigente, historicoAtribuicao, registrarSeAusente, type Atribuicao, type NovaAtribuicao,
+  atribuicaoDesconhecida, atribuicaoVigente, atribuicoesOcultas, cortarAtribuicao, historicoAtribuicao, registrarSeAusente, sqlAtribuicaoOculta, type Atribuicao, type NovaAtribuicao,
 } from "./atribuicao.ts";
 import { campanhaPorCodigo, exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { CANAIS_ATENDIMENTO, CODIGO_ORIGEM, exigirOrigemValida, type CanalAtendimento } from "./origens.ts";
@@ -172,9 +172,12 @@ export type ContatoLista = {
 /** r3 (P1): cartão do Wall-e de OUTRO ambiente (staging x production na mesma base) não aparece na lista nem no detalhe. */
 const CORTE_AMBIENTE_WALLE = ' AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id = k.id AND wo.ambiente IS DISTINCT FROM $9::text)';
 const ANONIMIZADO_WALLE = 'EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wa WHERE wa.contato_id = k.id AND wa.anonimizado_em IS NOT NULL)';
-const sqlListaContatos = (corte: string, anonimizado = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
+/** Regra única pela ORIGEM (atribuicao.ts, sqlAtribuicaoOculta) sobre a atribuição vigente do cartão. */
+const OCULTA_PELA_ORIGEM = `(a.id IS NOT NULL AND ${sqlAtribuicaoOculta('a.id')})`;
+const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
             k.cliente_id::text, c.nome_completo AS cliente_nome, k.vinculo_cliente, k.fechamento_id::text, a.origem_codigo, a.metodo,
-            a.campanha_id::text, cp.nome AS campanha_nome, k.estabelecimento_id::text, ${anonimizado} AS anonimizado
+            a.campanha_id::text, cp.nome AS campanha_nome, k.estabelecimento_id::text, ${anonimizado} AS anonimizado,
+            ${oculta} AS atribuicao_oculta
        FROM marketing_contatos k
        LEFT JOIN clientes c ON c.id = k.cliente_id AND c.empresa_id = k.empresa_id
        LEFT JOIN marketing_atribuicoes a ON a.empresa_id = k.empresa_id AND a.alvo_tipo = 'CONTATO' AND a.alvo_id = k.id AND a.vigente
@@ -184,7 +187,7 @@ const sqlListaContatos = (corte: string, anonimizado = 'false') => `SELECT k.id:
         AND ($3::date IS NULL OR k.recebido_em < (($3::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'))
         AND ($4::text IS NULL OR k.status = $4)
         AND ($5::uuid IS NULL OR k.estabelecimento_id = $5::uuid)
-        AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado}))
+        AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado} AND NOT ${oculta}))
         AND ($8::uuid IS NULL OR k.id = $8::uuid)${corte}
       ORDER BY k.recebido_em DESC, k.id
       LIMIT $7`;
@@ -202,14 +205,14 @@ export async function listarContatos(
     id: string; nome: string; telefone: string | null; email: string | null; canal_atendimento: CanalAtendimento; status: StatusContato; recebido_em: string;
     data_desejada: string | null; convidados: number | null; cliente_id: string | null; cliente_nome: string | null; vinculo_cliente: string;
     fechamento_id: string | null; origem_codigo: string | null; metodo: string | null; campanha_id: string | null; campanha_nome: string | null;
-    estabelecimento_id: string | null; anonimizado: boolean;
+    estabelecimento_id: string | null; anonimizado: boolean; atribuicao_oculta: boolean;
   }>(
-    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE) : sqlListaContatos(''),
+    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, OCULTA_PELA_ORIGEM) : sqlListaContatos(''),
     [empresaId, filtros.de ?? null, filtros.ate ?? null, filtros.status ?? null, filtros.unidadeId ?? null, filtros.campanhaId ?? null,
       Math.min(Math.max(filtros.limite ?? 200, 1), 500), filtros.id ?? null, ...(com132 ? [ambiente] : [])],
   );
   return r.rows.map((l) => {
-    const cortarCampanha = l.anonimizado === true && filtros.revisarPrivacidade !== true;
+    const cortarCampanha = (l.anonimizado === true || l.atribuicao_oculta === true) && filtros.revisarPrivacidade !== true;
     return {
       id: l.id, nome: l.nome, telefone: l.telefone, email: l.email, canal: l.canal_atendimento, status: l.status, recebidoEm: l.recebido_em,
       dataDesejada: l.data_desejada, convidados: l.convidados, clienteId: l.cliente_id, clienteNome: l.cliente_nome, vinculoCliente: l.vinculo_cliente,
@@ -272,12 +275,16 @@ export async function detalheContato(tx: DbExecutor, empresaId: string, contatoI
   const mensagem = await tx.query<{ mensagem: string | null }>(`SELECT mensagem FROM marketing_contatos WHERE id = $1::uuid AND empresa_id = $2::uuid`, [contatoId, empresaId]);
   const revisar = base.anonimizado && opcoes.revisarPrivacidade === true;
   const historico = await historicoAtribuicao(tx, empresaId, "CONTATO", contatoId);
-  const atribuicoes = base.anonimizado && !revisar ? historico.map((a) => ({ ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null })) : historico;
+  // Rodada 5 (P1): a visibilidade de CADA atribuição mostrada (histórico do cartão e origem do cliente) é decidida pela
+  // ORIGEM, pela regra única (sqlAtribuicaoOculta): o detalhe de um cartão comum de um cliente cuja origem veio de um
+  // cartão anonimizado não devolve a campanha nem os textos daquele cartão. Só a Gestão em revisão recebe tudo.
+  const vigenteCliente = base.clienteId ? await atribuicaoVigente(tx, empresaId, "CLIENTE", base.clienteId) : null;
+  const ocultas = await atribuicoesOcultas(tx, empresaId, [...historico.map((a) => a.id), ...(vigenteCliente ? [vigenteCliente.id] : [])]);
+  const cortar = (a: Atribuicao) => ((base.anonimizado && !revisar) || (ocultas.has(a.id) && opcoes.revisarPrivacidade !== true) ? cortarAtribuicao(a) : a);
+  const atribuicoes = historico.map(cortar);
   // Conversão por campanha (rodada 2, revisão adversarial da classe 1): a origem herdada do CLIENTE leva os mesmos textos
   // livres e a campanha; no cartão anonimizado sem revisão sai com o mesmo corte das atribuições do contato.
-  const vigenteCliente = base.clienteId ? await atribuicaoVigente(tx, empresaId, "CLIENTE", base.clienteId) : null;
-  const origemCliente = vigenteCliente && base.anonimizado && !revisar
-    ? { ...vigenteCliente, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null } : vigenteCliente;
+  const origemCliente = vigenteCliente ? cortar(vigenteCliente) : null;
   const fechamentos = base.clienteId ? (await tx.query<{ id: string; data_evento: string; status: string; origem_definida: boolean; outro: boolean }>(
     `SELECT f.id::text, f.data_evento::text, f.status,
             EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id = f.empresa_id AND a.alvo_tipo = 'FECHAMENTO' AND a.alvo_id = f.id AND a.vigente) AS origem_definida,
