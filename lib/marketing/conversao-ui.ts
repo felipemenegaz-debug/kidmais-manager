@@ -36,30 +36,34 @@ export function taxaTexto(t: Taxa | undefined) {
 export function nomeDaLinhaConversao(l: Pick<LinhaRef, "tipo" | "campanhaNome" | "comoConheceu">, rotulos: Array<{ codigo: string; rotulo: string }>) {
   const rotulo = (codigo: string | null) => (codigo ? rotulos.find((o) => o.codigo === codigo)?.rotulo ?? codigo : null);
   const fixos: Record<TipoLinha, string> = {
-    CAMPANHA: "Campanha", ORIGEM: "Origem", DESCONHECIDA: "Desconhecida (sem evidência)", NAO_REGISTRADA: "Origem não registrada",
-    ANTERIOR_A_MEDICAO: "Anterior à medição", TOTAL: "Total",
+    CAMPANHA: "Campanha", ORIGEM: "Origem", DESCONHECIDA: "Origem desconhecida", NAO_REGISTRADA: "Sem origem informada",
+    ANTERIOR_A_MEDICAO: "De antes da medição", TOTAL: "Total",
   };
   if (l.tipo === "CAMPANHA") return l.campanhaNome ?? fixos.CAMPANHA;
   if (l.tipo === "ORIGEM") return rotulo(l.comoConheceu) ?? fixos.ORIGEM;
   return fixos[l.tipo];
 }
 
-/** Colunas de cada bloco (os indicadores vêm do módulo; a tela escolhe só quais mostrar). */
-export const COLUNAS_SAFRA = [
-  { indicador: "contatos", rotulo: "Contatos" }, { indicador: "proposta", rotulo: "Com proposta" },
-  { indicador: "assinaram", rotulo: "Assinaram" }, { indicador: "cancelaram", rotulo: "Cancelaram" },
-  { indicador: "emAberto", rotulo: "Em aberto" }, { indicador: "perdidas", rotulo: "Perdidas" },
-  { indicador: "contratos", rotulo: "Contratos" }, { indicador: "recebidoLiquido", rotulo: "Recebido líquido" },
-] as const;
+/**
+ * Colunas da tabela de cada bloco (os indicadores vêm do módulo; a tela escolhe só quais mostrar). `tipo`: só a
+ * contagem, só o valor (contagem embaixo) ou contagem com o valor embaixo.
+ */
+export type TipoColuna = "QUANTIDADE" | "VALOR" | "QUANTIDADE_E_VALOR";
+export const COLUNAS_SAFRA: ReadonlyArray<{ indicador: string; rotulo: string; tipo: TipoColuna }> = [
+  { indicador: "contatos", rotulo: "Contatos", tipo: "QUANTIDADE" }, { indicador: "proposta", rotulo: "Com proposta", tipo: "QUANTIDADE" },
+  { indicador: "assinaram", rotulo: "Fecharam", tipo: "QUANTIDADE" }, { indicador: "contratos", rotulo: "Valor dos contratos", tipo: "VALOR" },
+];
 export const TAXAS_SAFRA = [
   { taxa: "contatoProposta", rotulo: "Contato → proposta" }, { taxa: "propostaContrato", rotulo: "Proposta → contrato" },
   { taxa: "contatoContrato", rotulo: "Contato → contrato" },
 ] as const;
-export const COLUNAS_MOVIMENTO = [
-  { indicador: "propostas", rotulo: "Propostas" }, { indicador: "contratos", rotulo: "Contratos assinados" },
-  { indicador: "cancelamentos", rotulo: "Cancelamentos" }, { indicador: "recebidoLiquido", rotulo: "Recebido líquido" },
-  { indicador: "recebidoSemContratoVinculado", rotulo: "Sinal sem contrato" },
-] as const;
+/** Única taxa na tabela (só o texto); as outras duas ficam em "Mais detalhes". */
+export const TAXA_PRINCIPAL = { taxa: "contatoContrato", rotulo: "Conversão" } as const;
+export const TAXAS_DETALHE = TAXAS_SAFRA.filter((t) => t.taxa !== TAXA_PRINCIPAL.taxa);
+export const COLUNAS_MOVIMENTO: ReadonlyArray<{ indicador: string; rotulo: string; tipo: TipoColuna }> = [
+  { indicador: "propostas", rotulo: "Propostas enviadas", tipo: "QUANTIDADE" }, { indicador: "contratos", rotulo: "Contratos assinados", tipo: "QUANTIDADE_E_VALOR" },
+  { indicador: "recebidoLiquido", rotulo: "Recebido", tipo: "VALOR" },
+];
 
 /** Quantidade e, quando o indicador tem valor, o valor (ou o texto de valor indisponível). */
 export function celulaTexto(ind: Indicador | undefined) {
@@ -84,25 +88,80 @@ export const TERMOS_DA_TAXA: Record<(typeof TAXAS_SAFRA)[number]["taxa"], { nume
 };
 
 /**
- * Rodada 1 do Astra (P2-b): seções expansíveis, cada uma com a sua lista. Pedidos e os três níveis de "Proposta enviada"
- * na safra; recebimentos, estornos e devoluções separados no movimento.
+ * "Mais detalhes" de cada bloco: o que não está na tabela, cada item com a sua lista. Na safra, os três níveis de
+ * proposta seguem separados; no movimento, recebimentos, estornos e devoluções.
  */
-export const SECOES_SAFRA = [
-  { indicador: "pedidos", rotulo: "Pedidos (inclusive repetidos)" },
+export const DETALHES_SAFRA = [
+  { indicador: "cancelaram", rotulo: "Cancelaram" },
+  { indicador: "emAberto", rotulo: "Em aberto" },
+  { indicador: "perdidas", rotulo: "Perdidas" },
+  { indicador: "recebidoLiquido", rotulo: "Recebido" },
+  { indicador: "pedidos", rotulo: "Pedidos de contato (a mesma pessoa pode pedir mais de uma vez)" },
   { indicador: "propostaRegistrada", rotulo: "Proposta enviada · registrada" },
-  { indicador: "propostaIdentificadaNaConversa", rotulo: "Proposta enviada · identificada na conversa" },
-  { indicador: "propostaInferidaPelaEtapa", rotulo: "Proposta enviada · inferida pela etapa (sem data de envio)" },
-  // Rodada 2 (classe 6): cancelamentos da safra com quantidade, valor, subtotal sem valor e lista.
-  { indicador: "cancelamentos", rotulo: "Cancelamentos da safra" },
+  { indicador: "propostaIdentificadaNaConversa", rotulo: "Proposta enviada · vista na conversa" },
+  { indicador: "propostaInferidaPelaEtapa", rotulo: "Proposta enviada · sem registro de envio" },
+  { indicador: "cancelamentos", rotulo: "Contratos cancelados" },
 ] as const;
-export const SECOES_MOVIMENTO = [
+export const DETALHES_MOVIMENTO = [
+  { indicador: "cancelamentos", rotulo: "Cancelamentos" },
+  { indicador: "recebidoSemContratoVinculado", rotulo: "Sinal sem contrato" },
   { indicador: "recebimentos", rotulo: "Recebimentos" },
   { indicador: "estornos", rotulo: "Estornos" },
   { indicador: "devolucoes", rotulo: "Devoluções" },
 ] as const;
 
+/** Regra dos zeros: item com total zero sai de "Mais detalhes" (lista vazia) e entra numa linha só. */
+export function separarPorOcorrencia<T extends { indicador: string; rotulo: string }>(itens: readonly T[], total: Record<string, Indicador | undefined>) {
+  const com = itens.filter((i) => (total[i.indicador]?.quantidade ?? 0) > 0);
+  return { com, sem: itens.filter((i) => !com.includes(i)).map((i) => i.rotulo) };
+}
+
+export function semOcorrenciasTexto(rotulos: readonly string[]) {
+  if (rotulos.length === 0) return null;
+  const lista = rotulos.length === 1 ? rotulos[0] : `${rotulos.slice(0, -1).join(", ")} e ${rotulos[rotulos.length - 1]}`;
+  return `Sem ocorrências no período: ${lista}.`;
+}
+
+/**
+ * Valor de uma célula: null quando a quantidade é zero (a tela mostra "—", nunca "R$ 0,00"). `reais` só com valor
+ * conhecido; `nota` diz por que não há valor ou que o valor é subtotal.
+ */
+export function valorDaCelula(ind: Indicador | undefined) {
+  if (!ind || ind.quantidade === 0) return null;
+  const v = ind.valorCentavos;
+  const sem = semValorTexto(ind.semValor);
+  const nota = v !== null && typeof v === "object" ? [TEXTO_SEM_PERMISSAO, sem].filter(Boolean).join(" · ")
+    : v === null ? TEXTO_SEM_VALOR
+    : sem ? `subtotal · ${sem}` : null;
+  return { quantidade: unidadeTexto(ind.unidade, ind.quantidade), reais: typeof v === "number" ? reais(v) : null, nota };
+}
+
+/** Taxa com numerador e denominador separados (cada um abre a sua lista); sem base, null. */
+export function partesDaTaxa(t: Taxa | undefined) {
+  if (!t || t.semDados) return null;
+  return { porcentagem: t.valor === null ? null : percentual(t.valor), numerador: t.numerador, denominador: t.denominador };
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+/** Motivos da cobertura parcial em linguagem simples, pelo código; código desconhecido usa a descrição do servidor. */
+const TEXTO_MOTIVO: Record<string, (n: number | null) => string> = {
+  CONVERSAS_WHATSAPP_SEM_CARTAO: (n) => n === null ? "Conversas do WhatsApp que não viraram cartão: com este filtro, não dá para contar."
+    : `${plural(n, "conversa", "conversas")} do WhatsApp no período que não ${n === 1 ? "virou" : "viraram"} cartão.`,
+  ANTERIOR_A_MEDICAO: (n) => `${plural(n ?? 0, "negociação começou", "negociações começaram")} antes da medição, sem origem: aparecem em “De antes da medição”.`,
+  SEM_DATA_DE_ASSINATURA: (n) => `${plural(n ?? 0, "contrato importado", "contratos importados")} sem data de assinatura: não entram em nenhum período.`,
+  PROPOSTA_SO_INFERIDA: (n) => `${plural(n ?? 0, "pessoa", "pessoas")} com proposta sem registro de envio: contam em “Com proposta”, não em “Propostas enviadas”.`,
+  PROPOSTA_HISTORICO_SEM_EVIDENCIA: () => "Propostas enviadas sem nenhum registro no sistema não têm como ser contadas.",
+  PERDA_SEM_DATA: (n) => `${plural(n ?? 0, "negociação perdida", "negociações perdidas")} sem a data da perda (registros antigos): contam como perdidas.`,
+  SEM_PRIMEIRO_CONTATO: () => "Ainda não há contato registrado: negociações sem origem ficam em “Sem origem informada”.",
+};
+export function motivoTexto(m: { codigo: string; quantidade: number | null; descricao: string }) {
+  const texto = TEXTO_MOTIVO[m.codigo];
+  if (texto) return texto(m.quantidade);
+  return `${m.quantidade === null ? "" : `${m.quantidade} · `}${m.descricao}`;
+}
+
 export const ROTULO_NIVEL: Record<NivelProposta, string> = {
-  REGISTRADA: "proposta registrada", IDENTIFICADA_NA_CONVERSA: "proposta identificada na conversa", INFERIDA_PELA_ETAPA: "proposta inferida pela etapa",
+  REGISTRADA: "proposta registrada", IDENTIFICADA_NA_CONVERSA: "proposta vista na conversa", INFERIDA_PELA_ETAPA: "proposta sem registro de envio",
 };
 
 /**

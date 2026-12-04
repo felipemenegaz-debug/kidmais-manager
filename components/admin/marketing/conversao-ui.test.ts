@@ -50,14 +50,15 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
     cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}],
     periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null}}));
   assert.deepEqual(urls,['/api/admin/marketing/conversao?de=2026-12-01&ate=2026-12-31']);
-  for(const t of ['Contatos que entraram no período','O que aconteceu no período','Medido desde 01/10/2026','Universo: contatos registrados',
-    'Cobertura sempre parcial','4 · Conversas sem cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WhatsApp',
-    'Sem data de assinatura','Família Importada','Contato sem origem','Informar origem e campanha','Atribuições corrigidas depois do período',
-    'link errado','Como conheceu','Por onde chegou','Campanha</dt>','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.4','Nota da referência.']) {
+  for(const t of ['Quem entrou em contato no período','Fechado e recebido no período','Medido desde 01/10/2026 · números de hoje',
+    'Conta só o que foi registrado no sistema.','O que fica de fora','4 conversas do WhatsApp no período que não viraram cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WhatsApp',
+    'Sem data de assinatura','Família Importada','Contato sem origem','Informar origem e campanha','Para completar os números','Origens corrigidas depois do período',
+    'link errado','De onde veio</dt>','Fechado e recebido</dt>','Cliques</dt>','Mais detalhes','7 cliques no link','2 cliques no WhatsApp','conversao-campanha/2026-12-03.4','Nota da referência.']) {
     assert.ok(html.includes(t),t);
   }
   assert.ok(html.includes('R$'),'com permissão mostra reais');
-  assert.ok(!html.includes('Não aparece.'),'motivo zerado não entra no aviso');
+  assert.ok(!html.includes('Não aparece.')&&!html.includes('antes da medição, sem origem'),'motivo zerado não entra no aviso');
+  for(const t of ['Universo','Recebido líquido','Cobertura sempre parcial','Situação de hoje']) assert.ok(!html.includes(t),`sem “${t}” na tela`);
   assert.ok(!html.includes('Valores em reais ocultos'));
   // custo estimado usa a mesma contagem de contratos do bloco de movimento (2): R$ 1.000,00 / 2.
   assert.match(html,/custo por contrato\*: R\$\s?500,00/);
@@ -69,10 +70,10 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
 test('rodada 2 (classe 6): resposta de outra URL não aparece; cliques de outro período não entram no custo',()=>{
   const props={consulta:'de=2026-12-01&ate=2026-12-31',origens:[],cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}]};
   const velho=renderToStaticMarkup(createElement(carregar(resumo(true),[],()=> '/api/admin/marketing/conversao?de=2026-11-01&ate=2026-11-30').modulo.default as ComponentType<Record<string,unknown>>,props));
-  assert.ok(!velho.includes('Contatos que entraram no período'),'dados da URL anterior não ficam sob o filtro novo');
+  assert.ok(!velho.includes('Quem entrou em contato no período'),'dados da URL anterior não ficam sob o filtro novo');
   const outro=renderToStaticMarkup(createElement(carregar(resumo(true)).modulo.default as ComponentType<Record<string,unknown>>,
     {...props,periodoDosCliques:{de:'2026-11-01',ate:'2026-11-30',unidadeId:null}}));
-  assert.ok(outro.includes('Contatos que entraram no período'));
+  assert.ok(outro.includes('Quem entrou em contato no período'));
   assert.ok(!outro.includes('7 cliques no link')&&!/custo por contrato/.test(outro),'cliques de outro período não aparecem');
 });
 
@@ -91,7 +92,7 @@ test('conversão sem dados: "Sem dados no período" e sem lacunas',()=>{
   const {modulo}=carregar(r);
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
   assert.equal(html.split('Sem dados no período.').length-1,2);
-  assert.ok(!html.includes('O que falta para os números ficarem completos'));
+  assert.ok(!html.includes('Para completar os números'));
 });
 
 test('detalhe: lista do número clicado, com a mesma consulta e o pedido, sem R$ quando oculto',()=>{
@@ -125,19 +126,31 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
   assert.deepEqual(celulaTexto({unidade:'CONTRATO',quantidade:3,valorCentavos:100,semValor:2}).semValor,'2 itens sem valor registrado');
   assert.equal(urlConversao(''),'/api/admin/marketing/conversao');
   assert.equal(nomeDaLinhaConversao({tipo:'ORIGEM',campanhaNome:null,comoConheceu:'INSTAGRAM'},[{codigo:'INSTAGRAM',rotulo:'Instagram'}]),'Instagram');
-  assert.equal(nomeDaLinhaConversao({tipo:'NAO_REGISTRADA',campanhaNome:null,comoConheceu:null},[]),'Origem não registrada');
+  assert.equal(nomeDaLinhaConversao({tipo:'NAO_REGISTRADA',campanhaNome:null,comoConheceu:null},[]),'Sem origem informada');
+  assert.equal(nomeDaLinhaConversao({tipo:'DESCONHECIDA',campanhaNome:null,comoConheceu:null},[]),'Origem desconhecida');
+  assert.equal(nomeDaLinhaConversao({tipo:'ANTERIOR_A_MEDICAO',campanhaNome:null,comoConheceu:null},[]),'De antes da medição');
 });
 
-test('rodada 1 (P2-b, P2-c, P2-g, P3-1): seções expansíveis, subtotal sem valor, autoria da correção e taxa que abre as listas',()=>{
+test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta separados, zeros numa linha, taxas que abrem as listas',()=>{
   const {modulo}=carregar(resumo(true));
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
-  for(const t of ['<details','Pedidos (inclusive repetidos): 4','Proposta enviada · registrada: 1','Proposta enviada · identificada na conversa: 1',
-    'Proposta enviada · inferida pela etapa (sem data de envio): 0','Recebimentos: 3','Estornos: 1','Devoluções: 1',
+  for(const t of ['<details','<summary>Mais detalhes</summary>','Pedidos de contato (a mesma pessoa pode pedir mais de uma vez)',
+    'aria-label="Pedidos de contato (a mesma pessoa pode pedir mais de uma vez) · Total: 4 propostas. Ver lista">4</button>',
+    'aria-label="Proposta enviada · registrada · Total: 1 pessoa. Ver lista">1</button>',
+    'aria-label="Proposta enviada · vista na conversa · Dezembro: 1 pessoa. Ver lista">1</button>',
+    'aria-label="Em aberto · Total: 1 pessoa. Ver lista">1</button>',
+    'aria-label="Recebimentos · Total: 3 lançamentos. Ver lista">3</button>','aria-label="Estornos · Total: 1 lançamento. Ver lista">1</button>',
+    'aria-label="Devoluções · Total: 1 lançamento. Ver lista">1</button>',
+    // Zeros: a proposta sem registro de envio continua distinguível, na linha "Sem ocorrências".
+    'Sem ocorrências no período: Cancelaram, Perdidas e Proposta enviada · sem registro de envio.',
+    'Sem ocorrências no período: Cancelamentos e Sinal sem contrato.',
     '1 item sem valor registrado','2 itens sem valor registrado','por autor não registrado, 02/01/2027',
-    'Contato → proposta · Dezembro: ver os 2 de “Com proposta” (numerador da taxa). Ver lista',
-    'Contato → proposta · Dezembro: ver os 3 de “Contatos” (denominador da taxa). Ver lista']) assert.ok(html.includes(t),t);
-  // Homologação visual (03/12): cada taxa abre as duas listas por links curtos com a contagem (3 taxas × 2 linhas × 2).
-  assert.equal((html.match(/aria-label="[^"]*\((numerador|denominador) da taxa\)\. Ver lista"/g)??[]).length,12);
+    'Contato → proposta · Dezembro: ver os 2 de “Com proposta” (numerador da taxa). Ver lista">2</button> de ',
+    'Contato → proposta · Dezembro: ver os 3 de “Contatos” (denominador da taxa). Ver lista">3</button>']) assert.ok(html.includes(t),t);
+  assert.ok(!html.includes('aria-label="Cancelaram'),'indicador zerado não vira botão de lista vazia');
+  // Duas taxas em "Mais detalhes" × 2 linhas × numerador e denominador; a da tabela é só texto.
+  assert.equal((html.match(/aria-label="[^"]*\((numerador|denominador) da taxa\)\. Ver lista"/g)??[]).length,8);
+  assert.ok(!/>ver os? \d/.test(html),'sem os links "ver os N" visíveis');
   assert.ok(!/>numerador<|>denominador</.test(html),'sem as palavras técnicas visíveis');
   assert.ok(!html.includes('Medição ausente'));
   const com=resumo(true) as ReturnType<typeof resumo>&{correcoesDepoisDoPeriodo:{itens:Array<Record<string,unknown>>}};
@@ -160,29 +173,58 @@ test('rodada 1 (P2-a, P1-6): lista com nível da proposta, "sem data" na inferid
   const html=renderToStaticMarkup(createElement(carregar(det).modulo.Detalhe as ComponentType<Record<string,unknown>>,{consulta:'',
     pedido:{leitura:'SAFRA',indicador:'proposta',linha:'total',titulo:'Proposta enviada · Total'},fechar:()=>{}}));
   assert.ok(html.includes('Família Um · 10/12/2026 · proposta registrada'));
-  assert.ok(html.includes('Família Dois · sem data · proposta inferida pela etapa · 2 outras em aberto'));
+  assert.ok(html.includes('Família Dois · sem data · proposta sem registro de envio · 2 outras em aberto'));
   const br=(d:string)=>d.split('-').reverse().join('/');
   assert.equal(itemTexto({nome:'A',data:'2026-12-01',outrasEmAberto:1},br),'A · 01/12/2026 · 1 outra em aberto');
   assert.equal(semValorTexto(0),null);
   assert.equal(autoriaTexto({autor:null,registradoEm:'2027-01-02T10:00:00Z'}),'autor não registrado, 02/01/2027, 07:00');
 });
 
-test('rodada 3: estado atual no cabeçalho e nas definições; trilha com a observação; cancelamentos da safra com subtotal e contagem sem valor por linha',()=>{
+test('números de hoje no cabeçalho e no glossário; trilha com a observação; contratos cancelados com subtotal e contagem sem valor por linha',()=>{
   const {modulo}=carregar(resumo(true));
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
-  for(const t of ['Situação de hoje (31/12/2026): os números refletem o estado atual dos registros.',
-    'números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje)',
-    'A lista mostra as alterações, não reconstrói o crédito de cada data.','acompanhadas até hoje']) assert.ok(html.includes(t),t);
+  for(const t of ['Medido desde 01/10/2026 · números de hoje','Os números mostram os registros como estão hoje',
+    'A lista mostra as alterações, não reconstrói o crédito de cada data.','acompanhada até hoje']) assert.ok(html.includes(t),t);
   assert.ok(!html.includes('data de referência'));
-  const sec=html.slice(html.indexOf('Cancelamentos da safra'));
-  assert.ok(sec.length>0);
-  const fim=sec.indexOf('</details>');
-  const bloco=sec.slice(0,fim);
-  assert.match(bloco,/Cancelamentos da safra: 2 contratos · subtotal R\$\s?800,00 · 1 item sem valor registrado/);
+  assert.equal((html.match(/<dt>/g)??[]).length,6,'glossário com no máximo 6 itens');
+  const ini=html.indexOf('<strong>Contratos cancelados</strong>');
+  assert.ok(ini>0);
+  const bloco=html.slice(ini,html.indexOf('</li>',ini));
+  assert.match(bloco,/Total: <button[^>]*aria-label="Contratos cancelados · Total: 2 contratos\. Ver lista">2<\/button> · subtotal R\$\s?800,00 · 1 item sem valor registrado/);
   // Por linha (campanha) e no total: subtotal e contagem sem valor.
-  assert.equal((bloco.match(/subtotal R\$\s?800,00 · 1 item sem valor registrado/g)??[]).length,3,'resumo + Dezembro + Total');
+  assert.equal((bloco.match(/subtotal R\$\s?800,00 · 1 item sem valor registrado/g)??[]).length,2,'Total + Dezembro');
   assert.ok(bloco.includes('Dezembro:'));
 });
+
+test('tabela simplificada: 5 colunas além do nome, células só com o número, Total destacado sem "chegou por", zeros sem R$ 0,00',()=>{
+  const r=resumo(true) as ReturnType<typeof resumo>&{movimento:{total:{indicadores:Record<string,unknown>}}};
+  const {modulo}=carregarModulo2(r);
+  const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  const safra=html.slice(html.indexOf('id="t-safra"'),html.indexOf('id="t-movimento"'));
+  const cab=safra.slice(safra.indexOf('<thead>'),safra.indexOf('</thead>'));
+  assert.deepEqual([...cab.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m)=>m[1]),['De onde veio','Contatos','Com proposta','Fecharam','Valor dos contratos','Conversão']);
+  const mov=html.slice(html.indexOf('id="t-movimento"'));
+  const cabMov=mov.slice(mov.indexOf('<thead>'),mov.indexOf('</thead>'));
+  assert.deepEqual([...cabMov.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m)=>m[1]),['De onde veio','Propostas enviadas','Contratos assinados','Recebido']);
+  assert.ok(safra.includes('aria-label="Contatos · Dezembro: 3 pessoas. Ver lista">3</button>'),'célula só com o número; unidade no nome acessível');
+  assert.ok(!/>\d+ pessoas?</.test(safra),'sem "pessoas" repetido nas células');
+  // Resumo do Total em cartões: mesmos botões da linha Total.
+  for(const t of ['Fecharam contrato','aria-label="Contatos · Total: 3 pessoas. Ver lista">3</button>','de contato a contrato']) assert.ok(safra.includes(t),t);
+  assert.match(safra,/class="linhaTotal"><td><strong>Total<\/strong><\/td>/);
+  assert.ok(safra.includes('chegou por WhatsApp'));
+  // Zeros no movimento: recebido zerado mostra "—", nunca "R$ 0,00" nem "0 lançamentos".
+  const z=resumo(true) as unknown as {movimento:{linhas:Array<{indicadores:Record<string,unknown>}>;total:{indicadores:Record<string,unknown>}}};
+  for(const ind of [z.movimento.total.indicadores,z.movimento.linhas[0].indicadores]) ind.recebidoLiquido={unidade:'LANCAMENTO',quantidade:0,valorCentavos:0};
+  const h2=renderToStaticMarkup(createElement(carregarModulo2(z).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  const mov2=h2.slice(h2.indexOf('id="t-movimento"'),h2.indexOf('Mais detalhes',h2.indexOf('id="t-movimento"')));
+  assert.ok(!/R\$\s?0,00/.test(mov2)&&!mov2.includes('0 lançamentos'),'zero sem R$ 0,00');
+  assert.ok(mov2.includes('<span class="muted">—</span>'));
+});
+
+function carregarModulo2(dados:unknown){
+  return {modulo:carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{'marketing.module.css':{linhaTotal:'linhaTotal',muted:'muted'},OrigemPainel:()=>null,
+    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>({dados,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}})};
+}
 
 // ---------- Homologação visual (03/12): canal com rótulo, links da taxa, rolagem e foco da lista ----------
 
@@ -207,7 +249,7 @@ test('homologação: legenda da taxa vira "ver os N" com nome acessível complet
   assert.deepEqual(linksDaTaxa(undefined,'contatoContrato','X'),[]);
   const {modulo}=carregar(resumo(true));
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
-  assert.ok(/>ver os 2<\/button>/.test(html)&&/>ver os 3<\/button>/.test(html),'links curtos visíveis com a contagem');
+  assert.ok(html.includes('(numerador da taxa). Ver lista">2</button> de <button'),'numerador e denominador são os próprios números da taxa');
 });
 
 function elementoFalso(eventos:string[],nome:string,conectado=true){
@@ -302,7 +344,7 @@ test('homologação: abrir a lista rola e foca o título; trocar de indicador re
   assert.deepEqual(ev,[],'re-renderizar a mesma lista não rola de novo');
   const link=elementoFalso(ev,'link-taxa');
   const verOs=m.botao((b)=>String(b.props['aria-label']).startsWith('Contato → proposta · Dezembro: ver os 2 de “Com proposta”'));
-  assert.equal(m.texto(verOs),'ver os 2');
+  assert.equal(m.texto(verOs),'2');
   (verOs.props.onClick as (e:unknown)=>void)({currentTarget:link});
   m.renderizar();
   assert.deepEqual(ev,['rolar:h2#t-detalhe:smooth:start','foco:h2#t-detalhe:sem-rolar'],'outro indicador: rola e foca de novo');
