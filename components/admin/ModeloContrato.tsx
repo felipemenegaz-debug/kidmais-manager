@@ -13,6 +13,11 @@ import {
 import { detectarValoresFixos, versaoTexto, type ValorFixo } from '@/lib/contratos/modelo-empresa/valores-fixos';
 import { criarControleSalvamento, mensagemEncerrado, MENSAGEM_CONFLITO, type ControleSalvamento, type EstadoSalvamento as EstadoDoSalvamento, type RespostaServidor } from './modelo-contrato/controleSalvamento';
 import { PERGUNTA_SAIDA, PERGUNTA_SAIDA_ENVIO, deveConfirmarSaida, registrarPerguntaDasAbas } from './modelo-contrato/protegerSaida';
+import {
+  AVISO_CORRECAO, BOTAO_CORRIGIR, BOTAO_CORRIGIR_ULTIMA, BOTAO_DESATIVAR, TITULO_DESATIVAR,
+  avisoCorrecaoAberta, avisoDesativado, avisoOrigemCorrecao, desfechoRascunhoEncerrado, estadoSemModelo, mensagemDesativar, mensagemDoErro,
+  versoesAnteriores, type SemModeloProprio,
+} from './modelo-contrato/emUso';
 import { AvisoPendencias, BlocoIdentificacao, ClausulaLeitura, ContadorPublicar, EstadoSalvamento, ListaValoresFixos, PainelObrigatorios } from './modelo-contrato/partes';
 import styles from './workspace.module.css';
 import imp from './importacao-tabela.module.css';
@@ -25,14 +30,16 @@ type Origem = { origem: string; perfilVersao: number | null };
 type Painel = {
   migracaoPendente: boolean;
   ativo: { id: string; versao: number; aprovadoEm: string; conteudo: ConteudoModelo & { contratadaOrigem?: Origem } } | null;
-  versoes: Array<{ versao: number; situacao: string; aprovadoEm: string }>;
+  versoes: Array<{ id: string; versao: number; situacao: string; aprovadoEm: string }>;
   rascunhos: Array<{ id: string; arquivoNome: string; criadoEm: string }>;
   campos: Campo[];
   identificacao: string[];
   perfilVersaoAtual: number | null;
+  /** Próximos contratos sem modelo próprio (servidor, mesma regra do gerar_pdf). Ausente: assume o caso que recusa. */
+  semModeloProprio?: SemModeloProprio;
 };
 type Rascunho = {
-  id: string; situacao: string; arquivoNome: string; versao: number; avisos: string[];
+  id: string; situacao: string; arquivoNome: string; versao: number; avisos: string[]; correcao?: boolean; correcaoDe?: { modeloId: string; versao: number } | null;
   revisao: { conteudo: ConteudoModelo; avisos: string[]; envioId?: string } | null;
   contratadaEfetiva: ContratadaEfetiva | null;
 };
@@ -104,7 +111,7 @@ export default function ModeloContrato() {
   async function carregarPainel() { setPainel(await lerJson(await adminFetch(API))); }
   useEffect(() => {
     let vivo = true;
-    adminFetch(API).then(lerJson).then((d) => { if (vivo) setPainel(d); }).catch((e) => { if (vivo) setErro(e.message); });
+    adminFetch(API).then(lerJson).then((d) => { if (vivo) setPainel(d); }).catch((e) => { if (vivo) setErro(mensagemDoErro(e)); });
     return () => { vivo = false; };
   }, []);
 
@@ -149,7 +156,7 @@ export default function ModeloContrato() {
     // Conta as operações em andamento: a que termina primeiro não libera a tela enquanto outra segue pendente (revisão Astra R4, P3).
     operacoesRef.current++;
     setOcupado(true); setErro('');
-    try { return await trabalho(vigente); } catch (e) { if (vigente()) setErro((e as Error).message); return undefined; } finally {
+    try { return await trabalho(vigente); } catch (e) { if (vigente()) setErro(mensagemDoErro(e)); return undefined; } finally {
       operacoesRef.current--;
       if (operacoesRef.current === 0) setOcupado(false);
     }
@@ -185,16 +192,61 @@ export default function ModeloContrato() {
     const lido: Rascunho = await lerJson(await adminFetch(`${API_LEITURA}?id=${rascunho.id}`, { method: 'POST' }));
     if (vale()) await abrirLido(lido, vale);
   }));
+  /**
+   * Caminho único de abertura pelo GET (continuar, recarregar, ler, corrigir): só RASCUNHO abre o editor. Publicado ou
+   * descartado em outra tela não abre (fecha o mesmo rascunho se estava aberto), recarrega o painel e diz o desfecho
+   * (só afirma a atualização se a recarga deu certo). null: o pedido deixou de valer.
+   * O desfecho só é escrito se, DEPOIS da recarga, nenhum outro rascunho foi aberto nem pedido (QA Sol r4, P3): o pedido
+   * é renovado depois do eventual abrir(null), que já o invalidaria.
+   */
+  async function abrirPeloGet(r: Rascunho, vale: () => boolean): Promise<'ABERTO' | 'ENCERRADO' | null> {
+    if (!vale()) return null;
+    if (r.situacao === 'RASCUNHO') { abrir(r); return 'ABERTO'; }
+    if (rascunhoRef.current?.id === r.id) abrir(null);
+    const segue = pedirAbertura(capturarAbertura());
+    const atualizado = await carregarPainel().then(() => true, () => false);
+    if (segue()) setAviso(desfechoRascunhoEncerrado(r.situacao, Boolean(r.correcao), atualizado));
+    return 'ENCERRADO';
+  }
   /** A leitura pela IA não traz a contratada efetiva: abre pelo GET do rascunho, que compõe (Gestão) (revisão Astra P2-2). */
   async function abrirLido(lido: Rascunho, vale: () => boolean) {
     const completo: Rascunho = lido.revisao ? await lerJson(await adminFetch(`${API}/${lido.id}`)) : lido;
-    if (vale()) abrir(completo);
+    await abrirPeloGet(completo, vale);
   }
   const abrirRascunho = (id: string) => executar(async (vigente) => {
     const vale = pedirAbertura(vigente);
     const r: Rascunho = await lerJson(await adminFetch(`${API}/${id}`));
-    if (vale()) abrir(r);
+    await abrirPeloGet(r, vale);
   });
+  /**
+   * Abre um rascunho com o texto da versão em uso (sem IA, sem PDF); a versão em uso continua valendo até publicar.
+   * Sem modelo em uso, parte da última versão do histórico. Se outra tela encerrou a correção entre o POST e o GET,
+   * o editor não abre: o painel é recarregado e o desfecho é dito.
+   */
+  const corrigir = () => executar(async (vigente) => {
+    const origem = painel?.ativo ?? painel?.versoes[0];
+    if (!origem) return;
+    const vale = pedirAbertura(vigente);
+    const aberto: { id: string; reaberto: boolean } = await lerJson(await adminFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'corrigir', modeloId: origem.id }) }));
+    const r: Rascunho = await lerJson(await adminFetch(`${API}/${aberto.id}`));
+    const desfecho = await abrirPeloGet(r, vale);
+    if (desfecho === 'ENCERRADO') return;
+    if (desfecho === 'ABERTO') setAviso(avisoCorrecaoAberta(aberto.reaberto));
+    await carregarPainel();
+  });
+  const deixarDeUsar = (gatilho: HTMLButtonElement) => {
+    const ativo = painel?.ativo;
+    if (!ativo || operacoesRef.current) return;
+    const sem = painel?.semModeloProprio ?? 'SEM_CONTRATO';
+    return dialogo.confirmar(TITULO_DESATIVAR, mensagemDesativar(sem), async () => {
+      if (operacoesRef.current) return;
+      await executar(async (vigente) => {
+        const d: { versao: number } = await lerJson(await adminFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'desativar', modeloId: ativo.id }) }));
+        if (vigente()) setAviso(avisoDesativado(d.versao, sem));
+        await carregarPainel();
+      });
+    }, gatilho);
+  };
 
   const alterado = Boolean(est && est.revisaoLocal !== est.revisaoSalva);
   const envioNaoConfirmado = Boolean(est && (est.enviando || est.pendentes.length > 0));
@@ -330,9 +382,7 @@ export default function ModeloContrato() {
     if (!rascunho) return;
     const vale = pedirAbertura(vigente);
     const r: Rascunho = await lerJson(await adminFetch(`${API}/${rascunho.id}`));
-    if (!vale()) return;
-    abrir(r);
-    setAviso(`Recarregado da versão salva às ${hora(new Date())}.`);
+    if (await abrirPeloGet(r, vale) === 'ABERTO') setAviso(`Recarregado da versão salva às ${hora(new Date())}.`);
   });
   function voltarLista() {
     if (alterado) { setSaida({ lista: true }); return; }
@@ -423,9 +473,20 @@ export default function ModeloContrato() {
               <p>Versão {painel.ativo.versao}, aprovada em {new Date(painel.ativo.aprovadoEm).toLocaleString('pt-BR')}. Os contratos gerados no admin desta empresa usam este texto, com os dados de cada festa.</p>
               <p className={imp.ajuda}>{origemPublicada(origem)}{!origem && ' Publicado pela regra anterior: para republicar, o texto precisa dos 7 dados da festa e do valor.'}</p>
               {perfilMudou && <p className={imp.alerta}>! O Perfil da empresa mudou depois da publicação. Publique de novo para atualizar os dados da empresa nos próximos contratos.</p>}
+              <div className={styles.actions}>
+                <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR}</button>
+                <button type="button" disabled={ocupado} onClick={(evento) => void deixarDeUsar(evento.currentTarget)}>{BOTAO_DESATIVAR}</button>
+              </div>
             </>
-            : <p>Esta empresa ainda não tem modelo próprio. Envie o contrato que a loja já usa para gerar os contratos no padrão dela.</p>}
-          {painel && painel.versoes.length > 1 && <p className={imp.ajuda}>Versões anteriores: {painel.versoes.filter((v) => v.situacao !== 'ATIVO').map((v) => v.versao).join(', ')}. Contratos já gerados guardam o próprio PDF e não mudam.</p>}
+            : painel && painel.versoes.length > 0
+              ? <>
+                <p className={imp.alerta}>{estadoSemModelo(painel.semModeloProprio ?? 'SEM_CONTRATO')}</p>
+                <div className={styles.actions}>
+                  <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR_ULTIMA}</button>
+                </div>
+              </>
+              : <p>Esta empresa ainda não tem modelo próprio. Envie o contrato que a loja já usa para gerar os contratos no padrão dela.</p>}
+          {painel && versoesAnteriores(painel.versoes).length > 0 && <p className={imp.ajuda}>Versões anteriores: {versoesAnteriores(painel.versoes).join(', ')}. Contratos já gerados guardam o próprio PDF e não mudam.</p>}
         </section>
         <div className={imp.colunas}>
           <section className={imp.card}>
@@ -488,6 +549,8 @@ export default function ModeloContrato() {
       </div>
       <p role="alert">{erro}</p>
       {aviso && <p role="status">{aviso}</p>}
+      {rascunho.correcao && <p className={imp.ajuda}>{AVISO_CORRECAO}</p>}
+      {rascunho.correcao && painel && avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo) && <p className={imp.alerta}>{avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo)}</p>}
       <AvisoPendencias pendencias={pendencias} razaoSocialAConferir={razaoSocialAConferir} perfilComErro={contratada?.estado === 'ERRO'} />
       {encerrado && <section className={imp.alerta} role="alert">
         <strong>✕ {mensagemEncerrado(encerrado)}</strong> O texto abaixo fica só para consulta.

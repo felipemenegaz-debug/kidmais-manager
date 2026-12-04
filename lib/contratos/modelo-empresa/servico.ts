@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DbExecutor } from "../../db/contracts.ts";
 import type { ArquivoValidado } from "../../importacao-contrato/arquivo.ts";
 import { PacoteAdminError } from "../../comercial/pacotes-admin.ts";
+import { exigirGestaoNoTenant, type TenantComprovado } from "../../saas/provar-tenant.ts";
 import { gerarPdfContratoOficial } from "../documento/oficial/pdf.ts";
 import { CAMPOS_OBRIGATORIOS, REGRA_OBRIGATORIOS } from "./campos.ts";
 import { conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
@@ -59,13 +60,24 @@ export async function trechosModeloAtivoIncompativeisPj(tx: DbExecutor, empresaI
   return modelo ? trechosIncompativeisPj(modelo.conteudo) : [];
 }
 
-type LinhaImp = { id: string; situacao: string; arquivo_nome: string; versao: number; modelo: string | null; avisos: string[]; revisao: RevisaoModelo | null; criado_em: Date; publicado_em: Date | null; resultado: Record<string, unknown> | null };
-const COLUNAS = `id::text AS id, situacao, arquivo_nome, versao, modelo, avisos, revisao, criado_em, publicado_em, resultado`;
+type LinhaImp = { id: string; situacao: string; arquivo_nome: string; versao: number; modelo: string | null; metodo: string | null; avisos: string[]; revisao: RevisaoModelo | null; criado_em: Date; publicado_em: Date | null; resultado: Record<string, unknown> | null; origem: { modeloId?: unknown; versao?: unknown } | null };
+// origem: só do rascunho de correção (de qual versão partiu); a leitura da IA das importações comuns não sai daqui.
+const COLUNAS = `id::text AS id, situacao, arquivo_nome, versao, modelo, metodo, avisos, revisao, criado_em, publicado_em, resultado,
+  CASE WHEN metodo = 'CORRECAO' THEN leitura END AS origem`;
+
+/**
+ * Rascunho de CORREÇÃO do modelo em uso (sem migration): mesma tabela e mesmas situações das importações, marcado por
+ * `metodo`. Não tem PDF: as colunas obrigatórias do arquivo guardam o texto da versão corrigida (JSON, com o próprio
+ * SHA-256), e `leitura` guarda de qual versão ele partiu. Nunca vai à IA (ver arquivoDaImportacaoContrato).
+ */
+export const METODO_CORRECAO = "CORRECAO";
 
 function resumo(l: LinhaImp) {
   return {
     id: l.id, situacao: l.situacao, arquivoNome: l.arquivo_nome, versao: Number(l.versao), modelo: l.modelo, avisos: l.avisos ?? [],
     revisao: l.revisao, resultado: l.resultado, criadoEm: new Date(l.criado_em).toISOString(), publicadoEm: l.publicado_em ? new Date(l.publicado_em).toISOString() : null,
+    correcao: l.metodo === METODO_CORRECAO,
+    correcaoDe: l.metodo === METODO_CORRECAO && l.origem ? { modeloId: String(l.origem.modeloId), versao: Number(l.origem.versao) } : null,
   };
 }
 
@@ -81,13 +93,15 @@ export async function registrarImportacaoContrato(tx: DbExecutor, ctx: Contexto,
 }
 
 export async function arquivoDaImportacaoContrato(tx: DbExecutor, empresaId: string, id: string): Promise<ArquivoValidado> {
-  const r = await tx.query<{ arquivo_nome: string; arquivo_bytes: Buffer; arquivo_sha256: string; situacao: string }>(
-    `SELECT arquivo_nome, arquivo_bytes, arquivo_sha256, situacao FROM importacoes_comerciais
+  const r = await tx.query<{ arquivo_nome: string; arquivo_bytes: Buffer; arquivo_sha256: string; situacao: string; metodo: string | null }>(
+    `SELECT arquivo_nome, arquivo_bytes, arquivo_sha256, situacao, metodo FROM importacoes_comerciais
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'MODELO_CONTRATO'`,
     [id, empresaId],
   );
   const l = r.rows[0] ?? recusar("NAO_ENCONTRADO", "Importação não encontrada nesta empresa.", 404);
   if (l.situacao !== "RASCUNHO") recusar("IMPORTACAO_ENCERRADA", "Esta importação já foi publicada ou descartada.", 409);
+  // Rascunho de correção não tem PDF: o arquivo guardado é o texto da versão corrigida, nunca vai à IA.
+  if (l.metodo === METODO_CORRECAO) recusar("CORRECAO_SEM_PDF", "Este rascunho corrige o modelo em uso e não tem PDF para ler de novo.", 409);
   const bytes = new Uint8Array(l.arquivo_bytes);
   return { contentType: "application/pdf", nomeSeguro: l.arquivo_nome, tamanhoBytes: bytes.length, sha256: l.arquivo_sha256, bytes };
 }
@@ -116,15 +130,16 @@ export async function lerImportacaoContrato(tx: DbExecutor, empresaId: string, i
 export async function painelModeloContrato(tx: DbExecutor, empresaId: string) {
   if (!(await migration072Aplicada(tx))) return { migracaoPendente: true, ativo: null, versoes: [], rascunhos: [] };
   const ativo = await modeloContratoAtivo(tx, empresaId);
-  const versoes = await tx.query<{ versao: number; situacao: string; aprovado_em: Date }>(
-    `SELECT versao, situacao, aprovado_em FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid ORDER BY versao DESC LIMIT 20`, [empresaId]);
+  // id: sem modelo ativo, a tela corrige a última versão pelo histórico (conferida no servidor).
+  const versoes = await tx.query<{ id: string; versao: number; situacao: string; aprovado_em: Date }>(
+    `SELECT id::text AS id, versao, situacao, aprovado_em FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid ORDER BY versao DESC LIMIT 20`, [empresaId]);
   const rascunhos = await tx.query<LinhaImp>(
     `SELECT ${COLUNAS} FROM importacoes_comerciais WHERE empresa_id = $1::uuid AND tipo = 'MODELO_CONTRATO' AND situacao = 'RASCUNHO' ORDER BY criado_em DESC LIMIT 10`,
     [empresaId]);
   return {
     migracaoPendente: false,
     ativo,
-    versoes: versoes.rows.map((v) => ({ versao: Number(v.versao), situacao: v.situacao, aprovadoEm: new Date(v.aprovado_em).toISOString() })),
+    versoes: versoes.rows.map((v) => ({ id: v.id, versao: Number(v.versao), situacao: v.situacao, aprovadoEm: new Date(v.aprovado_em).toISOString() })),
     rascunhos: rascunhos.rows.map((l) => ({ ...resumo(l), revisao: null })),
   };
 }
@@ -249,4 +264,79 @@ export async function publicarModeloContrato(
       }), ctx.requestId],
   );
   return { modeloId: novo.rows[0].id, versao: proxima };
+}
+
+type Autor = { usuarioId: string; requestId: string };
+
+/**
+ * Modelo ATIVO travado e igual ao que a tela mostrou; senão 409 sem gravar nada. Mesma trava consultiva de
+ * publicarModeloContrato (mesma chave): publicar, corrigir e deixar de usar da mesma empresa nunca se cruzam.
+ */
+async function ativoConferido(tx: DbExecutor, empresaId: string, modeloId: string, semAtivo?: "ULTIMA_VERSAO") {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('kidmais-072-modelo-contrato'), hashtext($1))`, [empresaId]);
+  const r = await tx.query<{ id: string; versao: number }>(
+    `SELECT id::text AS id, versao FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid AND situacao = 'ATIVO' FOR UPDATE`, [empresaId]);
+  let alvo = r.rows[0];
+  // Sem modelo em uso, a correção parte da última versão do histórico (a tela mostra qual); deixar de usar exige o ativo.
+  if (!alvo && semAtivo === "ULTIMA_VERSAO") {
+    const ultima = await tx.query<{ id: string; versao: number }>(
+      `SELECT id::text AS id, versao FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid ORDER BY versao DESC LIMIT 1`, [empresaId]);
+    alvo = ultima.rows[0] ?? recusar("SEM_VERSAO_PUBLICADA", "Esta empresa ainda não publicou modelo próprio para corrigir. Recarregue a tela.", 409);
+  }
+  if (!alvo) recusar("SEM_MODELO_ATIVO", "Esta empresa não está usando modelo próprio agora. Recarregue a tela.", 409);
+  // O banco devolve o uuid em minúsculas; o schema aceita as duas grafias.
+  if (alvo.id !== modeloId.toLowerCase()) recusar("MODELO_EM_USO_MUDOU", "O modelo em uso mudou desde que a tela abriu. Recarregue e confira.", 409);
+  return { id: alvo.id, versao: Number(alvo.versao) };
+}
+
+/**
+ * "Corrigir modelo em uso": abre um RASCUNHO com o conteúdo da versão ATIVA (sem a origem da contratada, que a
+ * publicação recompõe), para a mesma revisão e a mesma `publicarModeloContrato`. A ativa continua valendo até lá.
+ * Sem modelo ativo (depois de "deixar de usar"), parte da ÚLTIMA versão; até publicar, vale a regra sem modelo próprio (documento/fonte.ts).
+ * Sem IA e sem PDF. Já havendo rascunho de correção aberto para esta versão, devolve o mesmo (não duplica).
+ */
+export async function corrigirModeloEmUso(tx: DbExecutor, tenant: TenantComprovado, autor: Autor, modeloId: string) {
+  exigirGestaoNoTenant(tenant, "Apenas o proprietário pode corrigir o modelo de contrato.");
+  await exigir072(tx);
+  const empresaId = tenant.empresaComprovada;
+  const ativo = await ativoConferido(tx, empresaId, modeloId, "ULTIMA_VERSAO");
+  const aberto = await tx.query<{ id: string }>(
+    `SELECT id::text AS id FROM importacoes_comerciais
+      WHERE empresa_id = $1::uuid AND tipo = 'MODELO_CONTRATO' AND situacao = 'RASCUNHO' AND metodo = $2 AND leitura->>'modeloId' = $3
+      ORDER BY criado_em DESC LIMIT 1`,
+    [empresaId, METODO_CORRECAO, ativo.id]);
+  if (aberto.rows[0]) return { id: aberto.rows[0].id, reaberto: true };
+  const lido = await tx.query<{ conteudo: ConteudoModelo }>(`SELECT conteudo FROM modelos_contrato_empresa WHERE id = $1::uuid`, [ativo.id]);
+  const texto = { ...lido.rows[0].conteudo };
+  delete texto.contratadaOrigem;
+  const conteudo = conteudoRascunhoSchema.parse(texto);
+  const bytes = Buffer.from(JSON.stringify(conteudo), "utf8");
+  const r = await tx.query<{ id: string }>(
+    `INSERT INTO importacoes_comerciais (empresa_id, tipo, arquivo_nome, arquivo_sha256, arquivo_bytes, criado_por, metodo, leitura, revisao)
+     VALUES ($1::uuid, 'MODELO_CONTRATO', $2, $3, $4, $5::uuid, $6, $7::jsonb, $8::jsonb) RETURNING id::text AS id`,
+    [empresaId, `Correção da versão ${ativo.versao}`, createHash("sha256").update(bytes).digest("hex"), bytes, autor.usuarioId, METODO_CORRECAO,
+      JSON.stringify({ modeloId: ativo.id, versao: ativo.versao }), JSON.stringify({ conteudo, avisos: [] })],
+  );
+  return { id: r.rows[0].id, reaberto: false };
+}
+
+/**
+ * "Deixar de usar este modelo": a versão ATIVA passa a SUBSTITUIDO (única transição que a 072 aceita; nada é apagado)
+ * e a empresa fica sem modelo próprio (`modeloContratoAtivo` → null): pela regra de documento/fonte.ts, outro buffet não
+ * gera contratos novos até publicar; a Kidmais volta ao modelo oficial nos pacotes que têm. Histórico, hash e contratos gerados
+ * ficam. A próxima publicação segue a numeração. Auditoria: quem, quando (o registro) e qual versão.
+ */
+export async function desativarModeloContrato(tx: DbExecutor, tenant: TenantComprovado, autor: Autor, modeloId: string) {
+  exigirGestaoNoTenant(tenant, "Apenas o proprietário pode deixar de usar o modelo de contrato.");
+  await exigir072(tx);
+  const empresaId = tenant.empresaComprovada;
+  const ativo = await ativoConferido(tx, empresaId, modeloId);
+  await tx.query(`UPDATE modelos_contrato_empresa SET situacao = 'SUBSTITUIDO', substituido_em = clock_timestamp() WHERE id = $1::uuid AND situacao = 'ATIVO'`, [ativo.id]);
+  await tx.query(
+    `INSERT INTO auditoria (ator_tipo, usuario_id, acao, entidade_tipo, entidade_id, dados_antes, dados_depois, justificativa, origem, request_id)
+     VALUES ('USUARIO', $1::uuid, 'MODELO_CONTRATO_DESATIVADO', 'MODELO_CONTRATO', $2::uuid, $3::jsonb, $4::jsonb, 'Empresa deixou de usar o modelo de contrato próprio', 'COMERCIAL', $5::uuid)`,
+    [autor.usuarioId, ativo.id, JSON.stringify({ empresaId, versao: ativo.versao, situacao: "ATIVO" }),
+      JSON.stringify({ empresaId, versao: ativo.versao, situacao: "SUBSTITUIDO", modeloEmUso: null }), autor.requestId],
+  );
+  return { modeloId: ativo.id, versao: ativo.versao, desativado: true };
 }
