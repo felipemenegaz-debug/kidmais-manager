@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { consultarSessao, authError, type SessaoAdmin } from '../../autenticacao/service';
 import { withTransaction, withTransacaoLeitura } from '../../db/postgres';
@@ -35,6 +36,11 @@ export function exigirPapelFechamento(papel: string) {
  * responde como inexistente: esta rota não contorna o GET/PATCH principal do cliente.
  */
 async function carregarCliente(id: string, empresaId: string, tx: DbExecutor, escrita: boolean) {
+    const { cliente, seletor } = await comprovarCliente(id, empresaId, tx, escrita);
+    return { ...await exigirClienteParaCriar(cliente, tx), redirecionadoDe: cliente.id !== seletor ? seletor : null };
+}
+/** Trava (na escrita) e comprova o cliente canônico da empresa. F3a-1: basta isso para achar a intenção já criada. */
+async function comprovarCliente(id: string, empresaId: string, tx: DbExecutor, escrita: boolean) {
     const seletor = z.string().uuid().parse(id).toLowerCase();
     // Mesma ordem de lock da edição cadastral. Releitura no POST evita usar o GET como autorização.
     if (escrita) await tx.query('SELECT id FROM clientes WHERE id=$1 AND empresa_id=$2::uuid FOR UPDATE', [seletor, empresaId]);
@@ -47,6 +53,10 @@ async function carregarCliente(id: string, empresaId: string, tx: DbExecutor, es
     if (escrita && cliente.id !== seletor) {
         throw new FechamentoServiceError('DADOS_INVALIDOS', 'Cadastro mesclado. Abra e confira o cliente principal antes de concluir.', 409);
     }
+    return { cliente, seletor };
+}
+/** Exigências para iniciar um Fechamento (cliente ativo, cadastro completo) e o que a tela/criação usa do cliente. */
+async function exigirClienteParaCriar(cliente: NonNullable<Awaited<ReturnType<typeof buscarClienteCanonicoPorId>>>, tx: DbExecutor) {
     if (cliente.status !== 'ATIVO') throw new FechamentoServiceError('DADOS_INVALIDOS', 'O cliente precisa estar ativo.', 409);
     validarCadastroBasicoCliente(cliente);
     const faltantes = camposFaltantesParaContrato(cliente);
@@ -55,7 +65,7 @@ async function carregarCliente(id: string, empresaId: string, tx: DbExecutor, es
     const responsaveis = (await listarResponsaveisDoCliente(cliente.id, {}, tx)).filter(r => r.ativo);
     // R2-2: na revisão a tela mostra o bloqueio (PJ × modelo que qualifica PF); no envio, o servidor recusa.
     const modeloIncompativelPj = await trechosIncompativeisDoContratante(tx, cliente);
-    return { cliente, aniversariantes, responsaveis, modeloIncompativelPj, redirecionadoDe: cliente.id !== seletor ? seletor : null };
+    return { cliente, aniversariantes, responsaveis, modeloIncompativelPj };
 }
 
 /**
@@ -89,7 +99,8 @@ export async function clienteParaPreparacao(id: string, empresaId: string, tx: D
 
 /** Escopo comprovado (empresa, usuário, cliente) para leituras/vínculos de uma preparação externa (ex.: Kidmais). */
 export type EscopoPreparacao = { empresaId: string; usuarioId: string; clienteId: string };
-export type ResultadoFechamentoAdministrativo = { fechamentoId: string; status: string; clienteId: string };
+/** `reutilizado`: a mesma intenção (F3a-1) já tinha criado este fechamento; nada foi gravado agora. */
+export type ResultadoFechamentoAdministrativo = { fechamentoId: string; status: string; clienteId: string; reutilizado?: true };
 /**
  * Preparação externa vinculada ao envio OFICIAL: `validar` antes da criação e `concluir` depois, na mesma transação
  * (qualquer falha desfaz tudo). `repetido` ⇒ a preparação já virou este Fechamento: devolve-o, sem criar outro.
@@ -126,7 +137,16 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
         const input = fechamentoAdministrativoSchema.parse(raw);
         // Liberar agenda com mais de um salão (rev. 3): empresa (FOR UPDATE do tenant) → configuração → resto como hoje.
         await travarConfiguracaoAgenda(tx, empresaId, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
-        const { cliente, aniversariantes, responsaveis } = await carregarCliente(id, empresaId, tx, true);
+        const { cliente: comprovado } = await comprovarCliente(id, empresaId, tx, true);
+        // F3a-1: com o cliente travado e comprovado, a mesma intenção (chave da tela) já criada devolve o fechamento, antes
+        // das exigências de criação (ativo, cadastro, modelo, horário, preço). Só no envio direto do painel; a preparação
+        // Kidmais tem a dela.
+        const intencao = input.chaveIntencao && !vinculo ? { chave: input.chaveIntencao.toLowerCase(), resumo: resumoDoPedido(input) } : null;
+        if (intencao) {
+            const repetido = await fechamentoDaIntencao(tx, empresaId, comprovado.id, sessao.usuario_id, intencao);
+            if (repetido) return repetido;
+        }
+        const { cliente, aniversariantes, responsaveis } = await exigirClienteParaCriar(comprovado, tx);
         await exigirModeloCompativelNoFechamento(tx, cliente);
         // Preparação vinculada (Kidmais): conferida e travada AQUI; reenvio da mesma preparação devolve o já criado.
         if (vinculo) {
@@ -173,10 +193,54 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
         await registrarEventoHistorico({ ...evento, clienteOrigemId: cliente.id, tipoEvento: 'FECHAMENTO_CRIADO',
             detalhe: 'Fechamento criado pela equipe autenticada.', metadata: { requestId: contexto.requestId, aniversarianteId: aniversariante.id } }, tx);
         await registrarAuditoria({ ...evento, atorTipo: 'USUARIO', acao: 'FECHAMENTO_CRIADO', requestId: contexto.requestId,
-            userAgent: contexto.userAgent, dadosDepois: { status: resultado.fechamento.status, aniversarianteId: aniversariante.id } }, tx);
+            userAgent: contexto.userAgent, dadosDepois: { status: resultado.fechamento.status, aniversarianteId: aniversariante.id,
+                ...(intencao ? { chaveIntencao: intencao.chave, resumoPedido: intencao.resumo } : {}) } }, tx);
         const saida = { fechamentoId: resultado.fechamento.id, status: resultado.fechamento.status, clienteId: cliente.id };
         if (vinculo) await vinculo.concluir(tx, saida);
         return saida;
+}
+
+/** JSON com chaves em ordem, sem `undefined`: o mesmo pedido dá sempre o mesmo texto. */
+function serializacaoEstavel(valor: unknown): string {
+    if (Array.isArray(valor)) return `[${valor.map(v => serializacaoEstavel(v === undefined ? null : v)).join(',')}]`;
+    if (valor && typeof valor === 'object') {
+        const pares = Object.keys(valor as Record<string, unknown>).sort()
+            .filter(k => (valor as Record<string, unknown>)[k] !== undefined)
+            .map(k => `${JSON.stringify(k)}:${serializacaoEstavel((valor as Record<string, unknown>)[k])}`);
+        return `{${pares.join(',')}}`;
+    }
+    return JSON.stringify(valor) ?? 'null';
+}
+
+/**
+ * Resumo (sha256) do pedido validado, sem o total visto e sem a própria chave: repetir depois de mudar a tabela é o
+ * MESMO pedido (devolve o já criado); mudar qualquer campo do pedido é outro.
+ */
+export function resumoDoPedido(input: PedidoPainel): string {
+    const pedido: Record<string, unknown> = { ...input };
+    delete pedido.totalTabelaVistoCentavos;
+    delete pedido.chaveIntencao;
+    return createHash('sha256').update(serializacaoEstavel(pedido)).digest('hex');
+}
+
+/**
+ * Fechamento já criado com esta intenção no cliente (auditoria FECHAMENTO_CRIADO). Mesmo autor e mesmo pedido ⇒ o
+ * fechamento com o estado ATUAL e `reutilizado`, sem gravar nada; qualquer divergência ⇒ 409, nunca outro fechamento.
+ */
+async function fechamentoDaIntencao(tx: DbExecutor, empresaId: string, clienteId: string, usuarioId: string,
+    intencao: { chave: string; resumo: string }): Promise<ResultadoFechamentoAdministrativo | null> {
+    const { rows } = await tx.query<{ entidade_id: string | null; usuario_id: string | null; resumo: string | null }>(
+        `SELECT entidade_id::text AS entidade_id, usuario_id::text AS usuario_id, dados_depois->>'resumoPedido' AS resumo
+           FROM auditoria WHERE cliente_id=$1 AND acao='FECHAMENTO_CRIADO' AND dados_depois->>'chaveIntencao'=$2`,
+        [clienteId, intencao.chave]);
+    if (!rows.length) return null;
+    const usada = () => new FechamentoServiceError('INTENCAO_JA_USADA', 'Esta confirmação já foi usada em outro pedido.', 409);
+    const [linha] = rows;
+    if (rows.length > 1 || !linha.entidade_id || linha.usuario_id !== usuarioId || linha.resumo !== intencao.resumo) throw usada();
+    const atual = await tx.query<{ status: string }>(
+        'SELECT status FROM fechamentos WHERE id=$1 AND empresa_id=$2::uuid AND cliente_id=$3', [linha.entidade_id, empresaId, clienteId]);
+    if (!atual.rows[0]) throw usada();
+    return { fechamentoId: linha.entidade_id, status: atual.rows[0].status, clienteId, reutilizado: true };
 }
 
 type PedidoPainel = ReturnType<typeof fechamentoAdministrativoSchema.parse>;
