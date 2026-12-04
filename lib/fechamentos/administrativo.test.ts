@@ -72,6 +72,10 @@ function ambiente() {
             state.recusasLeitura.push(sql);
             throw Object.assign(Error('cannot execute ' + sql.trim().split(/\s+/)[0] + ' in a read-only transaction'), { code: '25006' });
         }
+        // F2b: 077 (regras de pagamento por empresa) só quando o teste liga state.regras; senão ausente (percentual legado).
+        // Depois da proteção READ ONLY (Astra r2, P3): a leitura das regras passa pela mesma recusa de escrita e trava.
+        if (sql.includes("to_regclass('public.empresa_regras_pagamento')")) return { rows: [{ ok: Boolean((state as any).regras) }] };
+        if (sql.includes('FROM public.empresa_regras_pagamento')) return { rows: params[0] === empresaA && (state as any).regras ? [(state as any).regras] : [] };
         if (sql.includes('FROM sessoes_administrativas s JOIN usuarios_administrativos')) {
             // Modela os predicados do SELECT real, sem substituir consultarSessao.
             for (const predicate of ['s.revogado_em IS NULL', 'u.ativo', 's.expira_em>clock_timestamp()', "interval '30 minutes'", 's.autenticado_em>=u.senha_alterada_em']) assert(sql.includes(predicate));
@@ -418,7 +422,7 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 /** Executa os handlers reais do formulário com hooks e HTTP em memória. */
 async function formulario(opcoes: { rascunho?: string } = {}) {
     const a = ambiente(), states: any[] = [], refs: any[] = [], deps: any[] = [], effects: any[] = [], redirects: string[] = [];
-    const pedidosPrevia: any[] = [], pedidosCriacao: any[] = [], controlePrevia: { falhar: boolean; segurar: Promise<void> | null } = { falhar: false, segurar: null };
+    const pedidosPrevia: any[] = [], pedidosCriacao: any[] = [], controlePrevia: { falhar: boolean; segurar: Promise<void> | null; semPagamento?: boolean } = { falhar: false, segurar: null };
     // Revisão F2: rota da preparação do Kidmais (IA) dublada; cada envio/situação responde pela fila do teste.
     const preparacoes = { pedidos: [] as any[], respostas: [] as Array<(corpo: any) => Response | Promise<Response>> };
     // F3a-1: geração do contrato logo depois de criar (padrão: gerado); a criação pode perder a resposta depois de gravar.
@@ -466,6 +470,7 @@ async function formulario(opcoes: { rascunho?: string } = {}) {
         if (previa) { pedidosPrevia.push(JSON.parse(init.body)); if (controlePrevia.falhar) return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); if (controlePrevia.segurar) await controlePrevia.segurar; }
         else if (init.method === 'POST') { pedidosCriacao.push(JSON.parse(init.body)); const recusa = controleCriacao.recusar.shift(); if (recusa) return recusa(); }
         const resposta = await a.chamar(init.body ? JSON.parse(init.body) : null, { method: init.method ?? 'GET', headers: Object.fromEntries(new Headers(init.headers)), previa });
+        if (previa && controlePrevia.semPagamento && resposta.ok) { const b = await resposta.json(); delete b.data.pagamento; return Response.json(b, { status: resposta.status }); }
         if (!previa && init.method === 'POST' && controleCriacao.perderResposta > 0) { controleCriacao.perderResposta--; throw new TypeError('resposta perdida depois de gravar'); }
         return resposta;
     });
@@ -858,8 +863,9 @@ test('F2 tela revisão P2: formulário muda depois da prévia ⇒ não confirma 
     assert.match(a.text(a.render()), /11\.000,00/);
     await a.submit();
     assert.equal(a.pedidosCriacao.length, 1);
-    const { totalTabelaVistoCentavos, chaveIntencao, ...enviado } = a.pedidosCriacao[0];
+    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, ...enviado } = a.pedidosCriacao[0];
     assert.equal(totalTabelaVistoCentavos, 1100000); assert.deepEqual(enviado, a.pedidosPrevia.at(-1), 'envia exatamente o pedido calculado');
+    assert.equal(descontoFormaPagamentoExibido, 10, 'F2b: o percentual da forma que a revisão mostrou (legado, sem a 077)');
     assert.match(chaveIntencao, UUID_V4);
     assert.equal(a.state.fechamentos[0].valorTabela, 11000); assert.equal(a.state.fechamentos[0].valorNegociado, 9000);
 });
@@ -1068,4 +1074,76 @@ test('F3a-1 tela: estado inesperado depois de criar fica na tela de criado, sem 
     await a.submit();
     assert.deepEqual(a.contratos.pedidos, []); assert.deepEqual(a.redirects, []);
     assert.match(a.text(a.render()), /Fechamento criado[\s\S]*88888888-8888-4888-8888-888888888888/);
+});
+
+// F2b: desconto da forma de pagamento na prévia e conferência do percentual visto na criação.
+const REGRAS_5 = { pix_avista_percentual: 5, pix_parcelado_percentual: 3, cartao_rotulo: 'Cartão', desconto_dia_util: false };
+test('F2b prévia: desconto da forma e valor do contrato pela regra da empresa (077), pelo legado sem a 077 e no cartão', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const p = await previa(a, { ...payload, valorCombinado: '3800,00' });
+    assert.equal(p.status, 200);
+    assert.deepEqual(p.corpo.data.pagamento, { descontoPercentual: 5, descontoCentavos: 19000, valorContratoCentavos: 361000 });
+    nadaGravado(a);
+    const legado = ambiente(); legado.state.valorBase = 3800; legado.state.descontoPercentual = 0;
+    assert.deepEqual((await previa(legado, { ...payload, valorCombinado: '3800,00' })).corpo.data.pagamento, { descontoPercentual: 10, descontoCentavos: 38000, valorContratoCentavos: 342000 });
+    const cartao = ambiente(); cartao.state.valorBase = 3800; cartao.state.descontoPercentual = 0; (cartao.state as any).regras = REGRAS_5;
+    assert.deepEqual((await previa(cartao, { ...payload, valorCombinado: '3800,00', formaPagamento: 'cartao_cielo' })).corpo.data.pagamento, { descontoPercentual: 0, descontoCentavos: 0, valorContratoCentavos: 380000 });
+});
+test('F2b prévia: com valor combinado, o desconto da forma sai do combinado (antes do desconto)', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const p = await previa(a, { ...payload, valorCombinado: '3500,00' });
+    assert.equal(p.corpo.data.revisaoComercial, 'EXIGIDA');
+    assert.deepEqual(p.corpo.data.pagamento, { descontoPercentual: 5, descontoCentavos: 17500, valorContratoCentavos: 332500 });
+});
+test('F2b criação: percentual visto igual ⇒ 201; diferente ⇒ 409 REGRAS_PAGAMENTO_MUDARAM e nada gravado; ausente ⇒ sem conferência', async () => {
+    const base = (regras: any) => { const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = regras; return a; };
+    const corpo = { ...payload, valorCombinado: '3800,00', totalTabelaVistoCentavos: 380000 };
+    assert.equal((await base(REGRAS_5).chamar({ ...corpo, descontoFormaPagamentoExibido: 5 })).status, 201);
+    const errado = base(REGRAS_5); const r = await errado.chamar({ ...corpo, descontoFormaPagamentoExibido: 10 });
+    assert.equal(r.status, 409); const c = await r.json(); assert.equal(c.codigo, 'REGRAS_PAGAMENTO_MUDARAM');
+    assert.equal(errado.state.fechamentos.length, 0); assert.equal(errado.state.auditoria.length, 0);
+    assert.equal((await base(REGRAS_5).chamar(corpo)).status, 201);
+    assert.equal((await base(undefined).chamar({ ...corpo, descontoFormaPagamentoExibido: 10 })).status, 201, 'sem a 077 vale o legado');
+    for (const ruim of [-1, 101, 2.5, '5']) assert.equal((await base(REGRAS_5).chamar({ ...corpo, descontoFormaPagamentoExibido: ruim })).status, 400, String(ruim));
+});
+test('F2b criação: repetir com a mesma chave depois de a regra mudar devolve o fechamento já criado (o percentual visto fica fora do resumo)', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const corpo = { ...payload, valorCombinado: '3800,00', totalTabelaVistoCentavos: 380000, chaveIntencao: CHAVE };
+    assert.equal((await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 5 })).status, 201);
+    (a.state as any).regras = { ...REGRAS_5, pix_avista_percentual: 8 };
+    const r2 = await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 5 });
+    assert.equal(r2.status, 200); const d2 = (await r2.json()).data; assert.equal(d2.reutilizado, true);
+    // Astra r1 (P3): com o percentual NOVO e a mesma chave, também reutiliza: o percentual visto não entra no resumo do pedido.
+    const r3 = await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 8 });
+    assert.equal(r3.status, 200); const d3 = (await r3.json()).data; assert.equal(d3.reutilizado, true); assert.equal(d3.fechamentoId, d2.fechamentoId);
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.auditoria.length, 1);
+});
+test('F2b tela: mostra o desconto da forma e o valor do contrato; desconto mudou ⇒ aviso, nada criado, confirma de novo com o novo', async () => {
+    const a = await revisao(x => { x.state.regras = REGRAS_5; }); // tabela e combinado 10.000,00; PIX à vista 5%
+    const texto = a.text(a.render());
+    assert.match(texto, /Desconto\s+PIX à vista\s+5\s*%\s*−\s*R\$\s500,00/); assert.match(texto, /Valor do contrato\s*R\$\s9\.500,00/);
+    (a.state as any).regras = { ...REGRAS_5, pix_avista_percentual: 8 }; // a regra muda depois da revisão
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 5);
+    const depois = a.text(a.render());
+    assert.match(depois, /O desconto desta forma de pagamento mudou\. Confira o novo valor e confirme de novo\./); assert.match(depois, /Valor do contrato\s*R\$\s9\.200,00/);
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 8);
+});
+test('F2b tela: cartão sem desconto não mostra a linha do desconto; aprovação exigida avisa "se aprovado como está"', async () => {
+    const c = await revisao(x => { x.state.regras = REGRAS_5; x.field('Forma de pagamento', 'cartao_cielo'); });
+    const t = c.text(c.render()); assert.doesNotMatch(t, /Desconto Cartão/); assert.match(t, /Valor do contrato\s*R\$\s10\.000,00/);
+    const n = await revisao(x => { x.state.regras = REGRAS_5; x.state.valorBase = 11000; });
+    assert.match(n.text(n.render()), /Valor do contrato \(se aprovado como está\)\s*R\$\s9\.500,00/);
+});
+test('F2b tela (Astra r1): prévia LIVRE sem o valor do contrato não deixa confirmar; "Tentar de novo" recupera', async () => {
+    const a = await revisao(x => { x.controlePrevia.semPagamento = true; });
+    const texto = a.text(a.render());
+    assert.match(texto, /Não foi possível calcular o valor\.\s+O valor do contrato não veio completo\./); assert.doesNotMatch(texto, /Valor do contrato\s*R\$/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 0); assert.equal(a.state.fechamentos.length, 0);
+    a.controlePrevia.semPagamento = false;
+    await botao(a, /Tentar de novo/).props.onClick(); await a.aguardarPrevia();
+    assert.match(a.text(a.render()), /Valor do contrato\s*R\$\s9\.000,00/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 10);
 });
