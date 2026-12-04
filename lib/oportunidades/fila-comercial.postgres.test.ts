@@ -115,6 +115,12 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
       VALUES($1,'staging',$2,'SAIDA','TE RETORNO AMANHÃ.','ENTREGUE',0,now()-interval '2 days',$3)`, [e, cv, u]);
     assert.equal((await doAlvo(k.id))?.motivo, 'Retorno vencido', 'a promessa em maiúsculas é reconhecida');
     await c.query('ROLLBACK TO SAVEPOINT envio');
+    // Espaços antes da promessa: a seleção apara o texto como a extração; sem isso a promessa nem chegava ao extrator.
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+      VALUES($1,'staging',$2,'SAIDA','  Eu te retorno hoje.','ENTREGUE',0,now()-interval '2 days',$3)`, [e, cv, u]);
+    assert.equal((await doAlvo(k.id))?.motivo, 'Retorno vencido', 'promessa com espaços iniciais entra na fila');
+    await c.query('ROLLBACK TO SAVEPOINT envio');
+
 
     // Campanha registrada só no contato vinculado à negociação aparece na fila do painel e no MCP.
     const campanha = (await c.query(`INSERT INTO marketing_campanhas (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por)

@@ -65,10 +65,12 @@ const inf = (c: string) => `coalesce(${c}, '-infinity'::timestamptz)`;
  * JavaScript iguala. Como a expressão só tem letras minúsculas, casar sobre o texto em minúsculas dá o mesmo resultado.
  */
 const sqlMinusculas = (texto: string) => `translate(lower(${texto}), 'ÃÇÁÂÀÉÊÍÓÔÕÚ', 'ãçáâàéêíóôõú')`;
+/** O texto como `dataPrometida` o lê (`frase.trim()`), em minúsculas. A seleção e a extração da promessa usam este mesmo. */
+const sqlNormalizado = (texto: string) => `regexp_replace(${sqlMinusculas(texto)}, '^\\s+|\\s+$', '', 'g')`;
 
 /** `dataPrometida` em SQL. `frase`, `dia` (date) e `regex` (o parâmetro com FRASE_RETORNO) são expressões SQL. */
 export function sqlDataPrometida(frase: string, dia: string, regex: string) {
-  const termo = `(regexp_match(regexp_replace(${sqlMinusculas(frase)}, '^\\s+|\\s+$', '', 'g'), ${regex}, 'i'))[1]`;
+  const termo = `(regexp_match(${sqlNormalizado(frase)}, ${regex}, 'i'))[1]`;
   return `(SELECT CASE
       WHEN t.termo IS NULL THEN NULL
       -- Só dígitos ASCII chegam ao ::int (o \\d do PostgreSQL pode aceitar outros dígitos; o do JavaScript não).
@@ -149,7 +151,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
       ((direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')
         AND texto !~* '(pode me|me chame|me ligue)') OR
        (direcao='ENTRADA' AND texto ~* '(pode me|me chame|me ligue)'))
-      AND ${sqlMinusculas('texto')} ~* $3
+      AND ${sqlNormalizado('texto')} ~* $3
     ORDER BY criada_em DESC,id DESC LIMIT 1) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
