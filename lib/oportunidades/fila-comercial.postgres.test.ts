@@ -38,12 +38,14 @@ test('fila comercial: a regra em SQL é a mesma da referência (datas prometidas
             for (const feita of [null, 20, 50])
               for (const proposta of [null, 40, 48, 72])
                 for (const prometidaEm of [null, 3, 70])
-                  sinais.push({ data, entrada: h(entrada), saida: h(saida), envio: h(envio), feita: h(feita), proposta: h(proposta), prometidaEm: h(prometidaEm) });
-    const col = { data: 'x.data', entrada: 'x.entrada', saida: 'x.saida', envio: 'x.envio', proposta: 'x.proposta', feita: 'x.feita', prometidaEm: 'x."prometidaEm"' };
+                  for (const acaoCriadaEm of [null, 2, 10])
+                    sinais.push({ data, entrada: h(entrada), saida: h(saida), envio: h(envio), feita: h(feita), proposta: h(proposta),
+                      prometidaEm: h(prometidaEm), acaoCriadaEm: h(acaoCriadaEm) });
+    const col = { data: 'x.data', entrada: 'x.entrada', saida: 'x.saida', envio: 'x.envio', proposta: 'x.proposta', feita: 'x.feita', prometidaEm: 'x."prometidaEm"', acaoCriadaEm: 'x."acaoCriadaEm"' };
     const motivo = sqlMotivo(col, '$2::text', '$3::timestamptz');
     const linhas = (await c.query<{ motivo: string | null; fila: string | null }>(`SELECT ${motivo} AS motivo, ${sqlFilaDoItem(col, `(${motivo})`)} AS fila
       FROM jsonb_to_recordset($1::jsonb) AS x(i int, data text, entrada timestamptz, saida timestamptz, envio timestamptz, proposta timestamptz,
-        feita timestamptz, "prometidaEm" timestamptz) ORDER BY x.i`, [JSON.stringify(sinais.map((s, i) => ({ ...s, i }))), hoje, new Date(agora).toISOString()])).rows;
+        feita timestamptz, "prometidaEm" timestamptz, "acaoCriadaEm" timestamptz) ORDER BY x.i`, [JSON.stringify(sinais.map((s, i) => ({ ...s, i }))), hoje, new Date(agora).toISOString()])).rows;
     let classificados = 0;
     sinais.forEach((s, i) => {
       const esperado = classificar(s, hoje, agora);
@@ -121,6 +123,18 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.equal((await doAlvo(k.id))?.motivo, 'Retorno vencido', 'promessa com espaços iniciais entra na fila');
     await c.query('ROLLBACK TO SAVEPOINT envio');
 
+    // O retorno agendado só é cumprido por resposta posterior ao agendamento.
+    const kr = await post(op, { acao: 'registrar', nome: 'Resposta antes do agendamento', telefone: '11999991004', canal: 'WHATSAPP', chave: randomUUID() });
+    const cvr = (await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511999991004') RETURNING id", [e])).rows[0].id;
+    await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, kr.id, cvr]);
+    const respostaR = (intervalo: string) => c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+      VALUES($1,'staging',$2,'SAIDA','Olá! Tudo certo por aqui.','ENTREGUE',0,now()-$3::interval,$4)`, [e, cvr, intervalo, u]);
+    await respostaR('5 hours');
+    await c.query(`INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por,criada_em)
+      VALUES($1,$2,$3,'Ligar',$4::date-1,$3,now()-interval '4 hours')`, [e, kr.id, u, hoje]);
+    assert.equal((await doAlvo(kr.id))?.motivo, 'Retorno vencido', 'resposta anterior ao agendamento não cumpre o retorno');
+    await respostaR('3 hours');
+    assert.equal(await doAlvo(kr.id), undefined, 'resposta posterior ao agendamento cumpre o retorno');
 
     // Campanha registrada só no contato vinculado à negociação aparece na fila do painel e no MCP.
     const campanha = (await c.query(`INSERT INTO marketing_campanhas (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por)

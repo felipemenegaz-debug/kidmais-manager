@@ -32,10 +32,12 @@ export function dataPrometida(frase:string, dia:string) {
 /**
  * `saida`: resposta comprovada da equipe (submetida, entregue ou eco do app do WhatsApp). `envio`: mensagem da equipe
  * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado.
+ * `prometidaEm` e `acaoCriadaEm`: quando nasceram a promessa e a ação aberta. Só uma saída posterior a esses compromissos
+ * cumpre o retorno: o que a equipe disse antes de agendar não responde ao agendamento.
  */
 export type Sinal = {
   data: string | null; entrada: string | null; saida: string | null; envio?: string | null;
-  proposta: string | null; feita: string | null; prometidaEm?: string | null;
+  proposta: string | null; feita: string | null; prometidaEm?: string | null; acaoCriadaEm?: string | null;
 };
 export function classificar(s: Sinal, hoje: string, agora: number) {
   const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
@@ -43,7 +45,7 @@ export function classificar(s: Sinal, hoje: string, agora: number) {
   if (s.data && s.data > hoje) return null;
   // Uma interação recente (inclusive envio ainda em andamento) dá tempo à conversa mesmo quando há tarefa agendada.
   if (agora - Math.max(entrada, saida, instante(s.envio)) < 3_600_000) return null;
-  if (s.data && saida > instante(s.prometidaEm) && saida >= entrada && saida >= Date.parse(s.data+'T00:00:00-03:00')) return null;
+  if (s.data && saida > Math.max(instante(s.prometidaEm), instante(s.acaoCriadaEm)) && saida >= entrada && saida >= Date.parse(s.data+'T00:00:00-03:00')) return null;
   if (s.data) return s.data < hoje ? 'Retorno vencido' : 'Retorno para hoje';
   if (entrada > Math.max(saida, feita)) return 'Mensagem aguardando resposta';
   const proposta = instante(s.proposta);
@@ -84,13 +86,13 @@ export function sqlDataPrometida(frase: string, dia: string, regex: string) {
     END FROM (SELECT ${termo} AS termo) t)`;
 }
 
-type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string };
+type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string; acaoCriadaEm: string };
 /** `classificar` em SQL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
 export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
   return `CASE
     WHEN ${s.data} > ${hoje} THEN NULL
     WHEN greatest(${inf(s.entrada)}, ${inf(s.saida)}, ${inf(s.envio)}) > ${agora} - interval '1 hour' THEN NULL
-    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > ${inf(s.prometidaEm)} AND ${inf(s.saida)} >= ${inf(s.entrada)}
+    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)}) AND ${inf(s.saida)} >= ${inf(s.entrada)}
       AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz THEN NULL
     WHEN ${s.data} IS NOT NULL THEN CASE WHEN ${s.data} < ${hoje} THEN 'Retorno vencido' ELSE 'Retorno para hoje' END
     WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta'
@@ -109,10 +111,10 @@ type Item = { id: string; tipo: 'CONTATO' | 'FECHAMENTO'; nome: string;
   conversa: string | null; responsavel: string | null; responsavelId: string | null; data: string | null;
   tipoAcao: (typeof TIPOS_ACAO)[number] | null; acao: string | null; observacao: string | null; rascunho: string | null;
   feita: string | null; proposta: string | null; entrada: string | null; saida: string | null; campanha: string | null;
-  prometidaEm: string | null; motivo: string; fila: 'Propostas a retomar' | 'Follow-up' };
+  prometidaEm: string | null; acaoCriadaEm: string | null; motivo: string; fila: 'Propostas a retomar' | 'Follow-up' };
 export type Pagina = { inicio: number; limite: number };
 
-const COLUNAS: ColunasSinal = { data: 'e.data', entrada: 'e.entrada', saida: 'e.saida', envio: 'e.envio', proposta: 'e.proposta', feita: 'e.feita', prometidaEm: 'e."prometidaEm"' };
+const COLUNAS: ColunasSinal = { data: 'e.data', entrada: 'e.entrada', saida: 'e.saida', envio: 'e.envio', proposta: 'e.proposta', feita: 'e.feita', prometidaEm: 'e."prometidaEm"', acaoCriadaEm: 'e."acaoCriadaEm"' };
 const ORDEM = (x: string) => `${x}.ordem_data NULLS LAST, ${x}.id, ${x}.conversa NULLS LAST, ${x}.acao NULLS LAST`;
 
 /**
@@ -131,7 +133,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     WHERE f.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='FECHAMENTO' AND f.id=$4)) AND f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO')
   ), base AS (
   SELECT a.id,a.tipo,coalesce(a.nome,'Sem cliente') AS nome,cv.id AS conversa,u.nome AS responsavel,
-    u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,
+    u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,p.criada_em AS "acaoCriadaEm",
     h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,
     promessa.criada_em AS "prometidaEm",
     CASE WHEN promessa.criada_em > ${inf('h.feita')}
@@ -177,7 +179,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     SELECT e.*, ${sqlFilaDoItem(COLUNAS, 'e.motivo')} AS fila FROM cl e WHERE e.motivo IS NOT NULL
   )
   SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",pg.data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
-    pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
+    pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg."acaoCriadaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
   FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $9::int OFFSET $8::int) pg ON true
   ORDER BY ${ORDEM('pg')}`, [empresa, ambiente, FRASE_RETORNO, alvo?.id ?? null, alvo?.tipo ?? null,
     hoje, new Date(agora).toISOString(), pagina?.inicio ?? 0, pagina?.limite ?? null]);

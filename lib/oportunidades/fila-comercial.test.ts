@@ -20,6 +20,8 @@ const casos:[string,Partial<Sinal>,string|null][]=[
   ['já respondida',{entrada:horas(5),saida:horas(3)},null],
   ['retorno combinado para depois',{entrada:horas(8),data:'2026-12-04'},null],
   ['retorno de hoje respondido',{data:hoje,saida:horas(2)},null],
+  ['resposta anterior ao agendamento não cumpre',{data:'2026-12-01',saida:horas(5),acaoCriadaEm:horas(4)},'Retorno vencido'],
+  ['resposta posterior ao agendamento cumpre',{data:'2026-12-01',saida:horas(3),acaoCriadaEm:horas(4)},null],
   ['enviada e sem retorno',{proposta:horas(50),feita:horas(50)},'Proposta aguardando cliente'],
   ['proposta recente',{proposta:horas(40)},null],
   ['ação posterior concluída',{proposta:horas(50),feita:horas(20)},null],
