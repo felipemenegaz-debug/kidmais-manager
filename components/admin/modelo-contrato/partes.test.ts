@@ -5,13 +5,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import { carregarComponente, cssFalso } from '../teste-componente.ts';
 import * as protegerSaida from './protegerSaida.ts';
-import { comporContratada, erroContratada, type PerfilSede } from '../../../lib/contratos/modelo-empresa/contratada.ts';
+import * as contratadaMod from '../../../lib/contratos/modelo-empresa/contratada.ts';
+import { comporContratada, erroContratada, mensagemPendencias, pendenciasPublicacao, type PerfilSede } from '../../../lib/contratos/modelo-empresa/contratada.ts';
 import { diagnosticoModelo, type ConteudoModelo } from '../../../lib/contratos/modelo-empresa/conteudo.ts';
 import { detectarValoresFixos } from '../../../lib/contratos/modelo-empresa/valores-fixos.ts';
 import { CAMPOS_CONTRATO, CAMPOS_IDENTIFICACAO } from '../../../lib/contratos/modelo-empresa/campos.ts';
 
 /** Partes de apresentação da revisão do modelo de contrato (plano v3): render estático, estados em texto e ícone. */
-const m = carregarComponente('components/admin/modelo-contrato/partes.tsx', { './protegerSaida': protegerSaida, '../modelo-contrato.module.css': cssFalso });
+const m = carregarComponente('components/admin/modelo-contrato/partes.tsx', { './protegerSaida': protegerSaida, '../modelo-contrato.module.css': cssFalso, '@/lib/contratos/modelo-empresa/contratada': contratadaMod });
 const html = (nome: string, props: object) => renderToStaticMarkup(m.render(nome, props) as ReactElement);
 const ROTULOS = Object.fromEntries(CAMPOS_CONTRATO.map((c) => [c.chave, c.rotulo]));
 
@@ -44,6 +45,7 @@ test('BlocoIdentificacao: as 4 origens e a prévia sem perfil; perfil = dados s�
   const erro = html('BlocoIdentificacao', { ...base, contratada: erroContratada('Não foi possível ler os dados da empresa no perfil.') });
   assert.match(erro, /✕ Erro: Não foi possível ler/);
   assert.doesNotMatch(erro, /<input/, 'erro não cai no bloco do modelo');
+  assert.match(erro, />Atualizar dados da empresa<\/button>/, 'o botão que o aviso de erro cita existe nesse estado');
   const semGestao = html('BlocoIdentificacao', { ...base, contratada: null });
   assert.match(semGestao, /Prévia sem os dados do perfil/);
   assert.doesNotMatch(semGestao, /Atualizar dados da empresa/);
@@ -130,4 +132,43 @@ test('ListaValoresFixos: todos os valores que continuam nas cláusulas, inclusiv
   assert.match(h, /Cláusula 2: <span class="tracejado">28\/10\/2026<\/span> \(parece ser: Data da festa\)/);
   assert.match(h, /Cláusula 2: <span class="tracejado">01\/10\/2026<\/span><\/span>/);
   assert.equal(html('ListaValoresFixos', { valoresFixos: [] }), '');
+});
+
+test('AvisoPendencias: o que falta (um, outro, ambos) e onde resolver; nada sem pendência', () => {
+  const vazio = (nome: string, cidade: string) => ({ ...MODELO, contratada: { ...MODELO.contratada, nome }, cidadeAssinatura: cidade });
+  const ambos = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', ''), null) });
+  assert.match(ambos, /! Modelo importado\. Antes de publicar, preencha a razão social da contratada e a cidade da assinatura\./);
+  assert.match(ambos, /Razão social: em “1\. Identificação”.*Cidade da assinatura: em “Outros textos”/);
+  const nome = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio(' ', 'Goiânia/GO'), null) });
+  assert.match(nome, /Modelo importado\. Antes de publicar, preencha a razão social da contratada\.<\/strong>/);
+  assert.doesNotMatch(nome, /cidade da assinatura/i);
+  const cidade = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('Buffet', ''), null) });
+  assert.match(cidade, /Modelo importado\. Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
+  assert.doesNotMatch(cidade, /razão social/i);
+  // Perfil completo fornece a razão social: não é pendência.
+  assert.equal(html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', 'Goiânia/GO'), comporContratada(PERFIL, vazio('', ''))) }), '');
+  assert.equal(html('AvisoPendencias', { pendencias: [] }), '');
+  assert.equal(mensagemPendencias(['cidade_assinatura']), 'Antes de publicar, preencha a cidade da assinatura.');
+});
+
+test('ContadorPublicar: com pendência não diz "Pronto para publicar"', () => {
+  const h = html('ContadorPublicar', { incluidos: 7, total: 7, outrosProblemas: 0, contratadaErro: false, semPerfil: false, pendencias: ['razao_social'] });
+  assert.match(h, /! Antes de publicar, preencha a razão social da contratada\./);
+  assert.doesNotMatch(h, /Pronto para publicar/);
+});
+test('AvisoPendencias sem a contratada efetiva (sem Gestão): razão social "a conferir", nunca pendência afirmada', () => {
+  const so = html('AvisoPendencias', { pendencias: [], razaoSocialAConferir: true });
+  assert.match(so, /<strong>! Modelo importado\.<\/strong>/);
+  assert.match(so, /Razão social em branco no modelo: quem gere a empresa confere esse dado \(Perfil da empresa\) antes de publicar\./);
+  assert.doesNotMatch(so, /preencha a razão social/);
+  const comCidade = html('AvisoPendencias', { pendencias: ['cidade_assinatura'], razaoSocialAConferir: true });
+  assert.match(comCidade, /Modelo importado\. Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
+  assert.match(comCidade, /Cidade da assinatura: em “Outros textos”.*quem gere a empresa confere/);
+});
+
+test('AvisoPendencias com erro na leitura do perfil: orienta "Atualizar dados da empresa", sem apontar o campo oculto', () => {
+  const erro = html('AvisoPendencias', { pendencias: ['cidade_assinatura'], razaoSocialAConferir: true, perfilComErro: true });
+  assert.match(erro, /os dados da empresa não puderam ser lidos: use “Atualizar dados da empresa” para conferir a razão social\./);
+  assert.doesNotMatch(erro, /preencha a razão social|Contratada \(nome ou razão social\)|quem gere a empresa confere/);
+  assert.match(erro, /Antes de publicar, preencha a cidade da assinatura\./);
 });

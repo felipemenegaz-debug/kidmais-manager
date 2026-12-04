@@ -4,9 +4,9 @@ import type { ArquivoValidado } from "../../importacao-contrato/arquivo.ts";
 import { PacoteAdminError } from "../../comercial/pacotes-admin.ts";
 import { gerarPdfContratoOficial } from "../documento/oficial/pdf.ts";
 import { CAMPOS_OBRIGATORIOS, REGRA_OBRIGATORIOS } from "./campos.ts";
-import { conteudoModeloSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
+import { conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
 import { trechosIncompativeisPj, type TrechoIncompativelPj } from "./compatibilidade-pj.ts";
-import { aplicarContratada, contratadaEfetiva, type ContratadaConferida } from "./contratada.ts";
+import { CODIGO_PENDENCIA, MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL, aplicarContratada, contratadaEfetiva, mensagemPendencias, pendenciasPublicacao, type ContratadaConferida } from "./contratada.ts";
 import { SNAPSHOT_EXEMPLO } from "./exemplo.ts";
 import type { LeituraContrato } from "./leitura.ts";
 import { renderizarModeloEmpresa } from "./renderizar.ts";
@@ -131,7 +131,8 @@ export async function painelModeloContrato(tx: DbExecutor, empresaId: string) {
 
 export async function salvarRevisaoContrato(tx: DbExecutor, ctx: Contexto, id: string, versao: number, revisao: RevisaoModelo) {
   await exigir072(tx);
-  const conteudo = conteudoModeloSchema.parse(revisao.conteudo);
+  // Rascunho: razão social e cidade da assinatura podem ficar vazias (pendências da publicação, nunca inventadas).
+  const conteudo = conteudoRascunhoSchema.parse(revisao.conteudo);
   const r = await tx.query<LinhaImp>(
     `UPDATE importacoes_comerciais SET revisao = $4::jsonb, versao = versao + 1
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'MODELO_CONTRATO' AND versao = $3 AND situacao = 'RASCUNHO'
@@ -147,10 +148,20 @@ export async function salvarRevisaoContrato(tx: DbExecutor, ctx: Contexto, id: s
 
 /**
  * PDF de prévia com dados fictícios, no mesmo gerador do contrato real. Não grava nada. Quem chama já compôs a
- * contratada (Gestão) ou usa o bloco do modelo (sem Gestão: aviso "sem os dados do perfil").
+ * contratada (Gestão) ou usa o bloco do modelo (sem Gestão: aviso "sem os dados do perfil"). Rascunho com razão
+ * social ou cidade da assinatura vazia ou com 1 caractere (valor já composto) é recusado com a mesma mensagem da publicação.
  */
 export function previaModeloContrato(conteudo: ConteudoModelo, opcoes: { semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null } } = {}) {
-  const valido = conteudoModeloSchema.parse(conteudo);
+  const rascunho = conteudoEdicaoSchema.parse(conteudo);
+  const pendencias = pendenciasPublicacao(rascunho, null);
+  // Sem Gestão a prévia usa o bloco do modelo; o perfil pode fornecer a razão social na publicação (não é pendência
+  // confirmada). A cidade continua pendência confirmada. Não consulta nem expõe o perfil.
+  if (opcoes.semPerfil && pendencias.includes("razao_social")) {
+    const cidade = mensagemPendencias(pendencias.filter((p) => p !== "razao_social"));
+    recusar(CODIGO_PENDENCIA, `${MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL}${cidade ? ` ${cidade}` : ""}`, 409);
+  }
+  if (pendencias.length) recusar(CODIGO_PENDENCIA, mensagemPendencias(pendencias), 409);
+  const valido = conteudoModeloSchema.parse(rascunho);
   const problemas = problemasDoConteudo(valido);
   if (problemas.some((p) => p.includes("não existe"))) recusar("CAMPO_DESCONHECIDO", problemas.join(" "), 409);
   const documento = renderizarModeloEmpresa(
@@ -192,15 +203,20 @@ export async function publicarModeloContrato(
   if (l.situacao !== "RASCUNHO") recusar("IMPORTACAO_ENCERRADA", "Esta importação já foi publicada ou descartada.", 409);
   if (Number(l.versao) !== versao) recusar("VERSAO_DESATUALIZADA", "O rascunho mudou desde que você abriu. Recarregue antes de publicar.", 409);
   if (!l.revisao) recusar("SEM_LEITURA", "Este rascunho ainda não tem texto lido do PDF.", 409);
-  const conteudo = conteudoModeloSchema.parse(l.revisao.conteudo);
-  const problemas = problemasDoConteudo(conteudo);
-  if (problemas.length) recusar("MODELO_INCOMPLETO", problemas.slice(0, 4).join(" "), 409);
+  // Leitura do rascunho gravado: 1 caractere (gravado por um caminho antigo) vira pendência nomeada, não "Dados inválidos".
+  const conteudo = conteudoEdicaoSchema.parse(l.revisao.conteudo);
   await tx.query(`SELECT pg_advisory_xact_lock(hashtext('kidmais-072-modelo-contrato'), hashtext($1))`, [ctx.empresaId]);
   // Contratada recomposta sob a trava, a partir do perfil aplicado agora; nunca se publica o que não foi visto.
   const efetiva = await contratadaEfetiva(tx, ctx.empresaId, conteudo);
   if (efetiva.estado === "ERRO") recusar("PERFIL_INDISPONIVEL", efetiva.erro, 409);
   if (efetiva.origem !== conferida.origem || efetiva.perfilVersao !== conferida.perfilVersao || efetiva.sha256 !== conferida.sha256)
     recusar("CONTRATADA_MUDOU", "Os dados da empresa mudaram desde a prévia. Confira e publique de novo.", 409);
+  // Valores EFETIVOS (razão social do perfil quando ele é a origem; cidade da assinatura sempre do modelo).
+  const pendencias = pendenciasPublicacao(conteudo, efetiva);
+  if (pendencias.length) recusar(CODIGO_PENDENCIA, mensagemPendencias(pendencias), 409);
+  // Cláusulas depois da contratada e das pendências: a mesma resposta da prévia para o mesmo conteúdo (revisão Astra r1).
+  const problemas = problemasDoConteudo(conteudo);
+  if (problemas.length) recusar("MODELO_INCOMPLETO", problemas.slice(0, 4).join(" "), 409);
   // O conteúdo FINAL (com a contratada efetiva) passa de novo pelo schema e pela prova de renderização antes do hash.
   const final = conteudoModeloSchema.parse(aplicarContratada(conteudo, efetiva));
   const problemasFinal = problemasDoConteudo(final);

@@ -20,7 +20,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elem
 function Botao(props: { children?: unknown }) { return props.children; }
 const Partes = {
   BlocoIdentificacao: function BlocoIdentificacao() {}, ClausulaLeitura: function ClausulaLeitura() {}, ContadorPublicar: function ContadorPublicar() {},
-  EstadoSalvamento: function EstadoSalvamento() {}, ListaValoresFixos: function ListaValoresFixos() {}, PainelObrigatorios: function PainelObrigatorios() {},
+  EstadoSalvamento: function EstadoSalvamento() {}, ListaValoresFixos: function ListaValoresFixos() {}, PainelObrigatorios: function PainelObrigatorios() {}, AvisoPendencias: function AvisoPendencias() {},
 };
 
 const D1 = (titulo: string): ConteudoModelo => ({
@@ -372,4 +372,96 @@ test('A3: leitura sobreposta a abrir rascunho — "Lendo" não fica preso nem so
   t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato/A').responder(rascunho('A', 'a.pdf', 4));
   await t.atualizar();
   assert.doesNotMatch(texto(t.arvore), LENDO, 'nada preso depois das duas respostas');
+});
+
+// Staging 03/12/2026: PDF com razão social e cidade da assinatura em branco abre como rascunho; a tela diz o que falta
+// pelo valor EFETIVO e libera Publicar quando o buffet completa os campos.
+const incompleto = (id: string, nome: string, cidade: string, contratada?: unknown) => ({
+  id, situacao: 'RASCUNHO', arquivoNome: 'v.pdf', versao: 2, avisos: [],
+  revisao: { conteudo: { ...D1('Contrato v.pdf'), contratada: { ...D1('x').contratada, nome }, cidadeAssinatura: cidade }, avisos: [] },
+  contratadaEfetiva: contratada,
+});
+async function abrirIncompleto(resposta: unknown) {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato').responder(PAINEL);
+  await t.atualizar();
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[0]);
+  await t.atualizar();
+  t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato/A').responder(resposta);
+  await t.atualizar();
+  return t;
+}
+const pendenciasDe = (t: ReturnType<typeof montar>) => t.parte('AvisoPendencias')!.props.pendencias;
+
+test('vazios: sem perfil, nome e cidade em branco → as duas pendências e Publicar travado; completar no editor libera', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  assert.deepEqual(pendenciasDe(t), ['razao_social', 'cidade_assinatura']);
+  assert.deepEqual(t.parte('ContadorPublicar')!.props.pendencias, ['razao_social', 'cidade_assinatura']);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'Buffet Alegria');
+  await t.atualizar();
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura'], 'só a cidade falta');
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const cidade = elementos(t.arvore).find((e) => e.type === 'label' && texto(e).startsWith('Cidade da assinatura'))!;
+  (achar(cidade, 'input').props.onChange as (e: unknown) => void)({ target: { value: 'Goiânia/GO' } });
+  await t.atualizar();
+  assert.deepEqual(pendenciasDe(t), []);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, false);
+});
+
+test('vazios: perfil completo fornece a razão social → só a cidade pendente; com a cidade, só a razão social do modelo em branco não trava', async () => {
+  const doPerfil = contratadaMod.comporContratada(PERFIL, D1('x'));
+  const t = await abrirIncompleto(incompleto('A', '', '  ', doPerfil));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const t2 = await abrirIncompleto(incompleto('A', '', 'Goiânia/GO', doPerfil));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(achar(t2.arvore, Botao, 'Publicar modelo').props.disabled, false);
+});
+test('vazios sem Gestão (GET sem contratada efetiva): só a cidade é pendência; a razão social fica "a conferir"', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', undefined));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  assert.equal(t.parte('AvisoPendencias')!.props.razaoSocialAConferir, true);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true, 'sem Gestão não publica (como antes)');
+  const t2 = await abrirIncompleto(incompleto('A', 'Buffet Alegria', 'Goiânia/GO', undefined));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(t2.parte('AvisoPendencias')!.props.razaoSocialAConferir, false);
+});
+
+test('vazios com erro na leitura do perfil: só a cidade é pendência; a razão social fica "a conferir" por "Atualizar dados da empresa"', async () => {
+  const erro = contratadaMod.erroContratada('Não foi possível ler os dados da empresa no perfil.');
+  const t = await abrirIncompleto(incompleto('A', '', '', erro));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  const aviso = t.parte('AvisoPendencias')!;
+  assert.equal(aviso.props.razaoSocialAConferir, true);
+  assert.equal(aviso.props.perfilComErro, true);
+  // O botão "Atualizar dados da empresa" é do BlocoIdentificacao (desenhado com contratada não nula, inclusive ERRO).
+  const bloco = t.parte('BlocoIdentificacao')!;
+  assert.equal((bloco.props.contratada as { estado: string }).estado, 'ERRO');
+  assert.equal(typeof bloco.props.onAtualizar, 'function');
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const t2 = await abrirIncompleto(incompleto('A', 'Buffet Alegria', 'Goiânia/GO', erro));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(t2.parte('AvisoPendencias')!.props.razaoSocialAConferir, false);
+});
+
+test('1 caractere: digitar a 1ª letra não salva sozinho; "Salvar rascunho" avisa o campo, não envia e mantém a edição', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  const patches = () => t.pedidos.filter((p) => p.metodo === 'PATCH').length;
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'B');
+  await t.atualizar();
+  assert.equal(patches(), 0, 'sem salvamento automático');
+  assert.equal(t.parte('EstadoSalvamento')!.props.alterado, true);
+  clicar(t.botao('Salvar rascunho'));
+  await t.atualizar();
+  assert.equal(patches(), 0, 'não envia 1 caractere');
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert')), /Razão social da contratada: Use pelo menos 2 caracteres ou deixe em branco/);
+  assert.equal(t.parte('EstadoSalvamento')!.props.alterado, true, 'edição preservada');
+  assert.equal((t.parte('BlocoIdentificacao')!.props.modelo as { nome: string }).nome, 'B');
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'Bu');
+  await t.atualizar();
+  clicar(t.botao('Salvar rascunho'));
+  await t.atualizar();
+  assert.equal(patches(), 1, 'com 2 caracteres salva');
 });

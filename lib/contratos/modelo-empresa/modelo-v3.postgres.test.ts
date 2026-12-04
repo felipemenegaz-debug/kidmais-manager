@@ -8,7 +8,7 @@ import type { Client } from "pg";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import type { ConteudoModelo } from "./conteudo.ts";
-import { aplicarContratada, conferidaDe, contratadaEfetiva } from "./contratada.ts";
+import { CODIGO_PENDENCIA, aplicarContratada, conferidaDe, contratadaEfetiva } from "./contratada.ts";
 import { SNAPSHOT_EXEMPLO } from "./exemplo.ts";
 import { renderizarModeloEmpresa } from "./renderizar.ts";
 import {
@@ -237,4 +237,111 @@ test("descartar: PATCH e publicação depois são recusados; o conteúdo continu
   const linha = (await client.query<{ situacao: string; revisao: { conteudo: ConteudoModelo } }>(`SELECT situacao, revisao FROM importacoes_comerciais WHERE id = $1::uuid`, [r.id])).rows[0];
   assert.equal(linha.situacao, "DESCARTADA");
   assert.equal(linha.revisao.conteudo.titulo, D1.titulo, "sem exclusão física");
+});
+
+// Staging 03/12/2026: PDF com razão social e cidade da assinatura em branco. O rascunho aceita os dois vazios (leitura,
+// gravação, salvar, reabrir); a publicação recusa pelo valor EFETIVO, com código próprio, sem alterar o rascunho.
+const TRES: ConteudoModelo = { ...D1, clausulas: [...D1.clausulas, { titulo: null, texto: "Foro da comarca." }] };
+const semDados = (nome: string, cidade: string, base: ConteudoModelo = TRES): ConteudoModelo => ({ ...base, contratada: { ...base.contratada, nome }, cidadeAssinatura: cidade });
+const pendente = (msg: string) => (e: { code?: string; message?: string }) => e.code === CODIGO_PENDENCIA && e.message === msg;
+const estadoDo = async (id: string) => (await client.query<{ situacao: string; versao: number; revisao: unknown }>(`SELECT situacao, versao, revisao FROM importacoes_comerciais WHERE id = $1::uuid`, [id])).rows[0];
+
+test("vazios: rascunho com razão social e cidade em branco é gravado, salvo com a ordem trocada e reaberto sem inventar valor", async () => {
+  const empresa = await empresaComPerfil("V1", null);
+  const r = await rascunho(empresa, semDados("", ""));
+  const lido = await emTransacao(() => lerImportacaoContrato(tx, empresa, r.id));
+  assert.equal(lido.situacao, "RASCUNHO");
+  assert.equal(lido.revisao?.conteudo.contratada.nome, "");
+  assert.equal(lido.revisao?.conteudo.cidadeAssinatura, "");
+  assert.deepEqual(lido.revisao?.conteudo.clausulas, TRES.clausulas);
+  const trocada = { ...semDados("   ", " "), clausulas: [TRES.clausulas[2], TRES.clausulas[0], TRES.clausulas[1]] };
+  const s = await emTransacao(() => salvarRevisaoContrato(tx, ctx(empresa), r.id, r.versao, { conteudo: trocada, avisos: ["Razão social em branco no PDF."] }));
+  const reaberto = await emTransacao(() => lerImportacaoContrato(tx, empresa, r.id));
+  assert.equal(reaberto.versao, s.versao);
+  assert.equal(reaberto.revisao?.conteudo.contratada.nome, "", "só espaços = vazio");
+  assert.equal(reaberto.revisao?.conteudo.cidadeAssinatura, "");
+  assert.deepEqual(reaberto.revisao?.conteudo.clausulas, trocada.clausulas, "cláusulas e ordem preservadas");
+  assert.deepEqual(reaberto.revisao?.avisos, ["Razão social em branco no PDF."]);
+  assert.doesNotMatch(JSON.stringify((await estadoDo(r.id)).revisao), /A preencher/);
+});
+
+test("vazios: publicação bloqueada para cada campo e para os dois (sem perfil), rascunho inalterado e nada publicado", async () => {
+  const empresa = await empresaComPerfil("V2", null);
+  for (const [nome, cidade, msg] of [
+    ["", "Goiânia/GO", "Antes de publicar, preencha a razão social da contratada."],
+    ["Buffet Alegria", "", "Antes de publicar, preencha a cidade da assinatura."],
+    ["", "", "Antes de publicar, preencha a razão social da contratada e a cidade da assinatura."],
+    // 1 caractere gravado por um caminho antigo (a gravação da leitura não confere o conteúdo): vira pendência nomeada.
+    [" B ", "G", "Antes de publicar, preencha a razão social da contratada e a cidade da assinatura."],
+  ] as const) {
+    const conteudo = semDados(nome, cidade);
+    const r = await rascunho(empresa, conteudo);
+    const antes = await estadoDo(r.id);
+    const conferida = await vista(empresa, conteudo);
+    assert.equal(conferida.origem, "MODELO_SEM_PERFIL");
+    await assert.rejects(emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r.id, r.versao, { revisadoPorPessoa: true }, conferida)), pendente(msg));
+    assert.deepEqual(await estadoDo(r.id), antes, "rascunho inalterado");
+  }
+  assert.equal((await client.query(`SELECT 1 FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid`, [empresa])).rowCount, 0);
+});
+
+test("vazios: perfil completo fornece a razão social; a cidade não vem da sede; com a cidade publica com origem PERFIL", async () => {
+  const empresa = await empresaComPerfil("V3", { razao_social: "Buffet V3 Festas Ltda", cnpj: "11222333000181", ...SEDE });
+  const r1 = await rascunho(empresa, semDados("", ""));
+  const c1 = await vista(empresa, semDados("", ""));
+  assert.equal(c1.origem, "PERFIL");
+  const antes = await estadoDo(r1.id);
+  await assert.rejects(emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r1.id, r1.versao, { revisadoPorPessoa: true }, c1)), pendente("Antes de publicar, preencha a cidade da assinatura."));
+  assert.deepEqual(await estadoDo(r1.id), antes);
+  const r2 = await rascunho(empresa, semDados("", "Goiânia/GO"));
+  const c2 = await vista(empresa, semDados("", "Goiânia/GO"));
+  const pub = await emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r2.id, r2.versao, { revisadoPorPessoa: true }, c2));
+  const linha = (await client.query<{ conteudo: ConteudoModelo }>(`SELECT conteudo FROM modelos_contrato_empresa WHERE id = $1::uuid`, [pub.modeloId])).rows[0];
+  assert.equal(linha.conteudo.contratada.nome, "Buffet V3 Festas Ltda");
+  assert.equal(linha.conteudo.cidadeAssinatura, "Goiânia/GO");
+  assert.deepEqual(linha.conteudo.contratadaOrigem, { origem: "PERFIL", perfilVersao: 3 });
+  assert.deepEqual(linha.conteudo.clausulas, TRES.clausulas);
+  assert.equal((await modeloContratoAtivo(tx, empresa))?.conteudo.contratada.nome, "Buffet V3 Festas Ltda");
+});
+
+test("vazios: buffet completa os dois campos no editor (salvar) e publica com os valores digitados", async () => {
+  const empresa = await empresaComPerfil("V4", null);
+  const r = await rascunho(empresa, semDados("", ""));
+  const completo = semDados("Buffet Alegria Ltda", "Anápolis/GO");
+  const s = await emTransacao(() => salvarRevisaoContrato(tx, ctx(empresa), r.id, r.versao, { conteudo: completo, avisos: [] }));
+  const c = await vista(empresa, completo);
+  const pub = await emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r.id, s.versao, { revisadoPorPessoa: true }, c));
+  assert.equal(pub.versao, 1);
+  const ativo = await modeloContratoAtivo(tx, empresa);
+  assert.equal(ativo?.conteudo.contratada.nome, "Buffet Alegria Ltda");
+  assert.equal(ativo?.conteudo.cidadeAssinatura, "Anápolis/GO");
+  assert.equal(ativo?.conteudo.contratadaOrigem?.origem, "MODELO_SEM_PERFIL");
+  assert.deepEqual(ativo?.conteudo.clausulas, TRES.clausulas);
+  assert.equal((await estadoDo(r.id)).situacao, "PUBLICADA");
+});
+test("vazios: cidade vazia E obrigatório faltando → publicar devolve a pendência (como a prévia); preenchida a cidade, MODELO_INCOMPLETO", async () => {
+  const empresa = await empresaComPerfil("V5", null);
+  const semPagamento: ConteudoModelo = { ...semDados("Buffet Alegria Ltda", ""), clausulas: [{ titulo: "Valor", texto: "Total de {{valor.total}}." }, TRES.clausulas[0]] };
+  const r = await rascunho(empresa, semPagamento);
+  const antes = await estadoDo(r.id);
+  const c1 = await vista(empresa, semPagamento);
+  await assert.rejects(emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r.id, r.versao, { revisadoPorPessoa: true }, c1)),
+    pendente("Antes de publicar, preencha a cidade da assinatura."));
+  assert.deepEqual(await estadoDo(r.id), antes);
+  const comCidade = { ...semPagamento, cidadeAssinatura: "Goiânia/GO" };
+  const s = await emTransacao(() => salvarRevisaoContrato(tx, ctx(empresa), r.id, r.versao, { conteudo: comCidade, avisos: [] }));
+  const c2 = await vista(empresa, comCidade);
+  await assert.rejects(emTransacao(() => publicarModeloContrato(tx, ctx(empresa), r.id, s.versao, { revisadoPorPessoa: true }, c2)),
+    (e: { code?: string; message?: string }) => e.code === "MODELO_INCOMPLETO" && /Falta nas cláusulas: Condição de pagamento/.test(e.message ?? ""));
+  assert.equal((await client.query(`SELECT 1 FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid`, [empresa])).rowCount, 0);
+});
+
+test("vazios: Salvar com 1 caractere na razão social ou na cidade é recusado e o rascunho não muda", async () => {
+  const empresa = await empresaComPerfil("V6", null);
+  const r = await rascunho(empresa, semDados("", ""));
+  const antes = await estadoDo(r.id);
+  for (const c of [semDados("A", ""), semDados("", "G"), semDados(" B ", "Goiânia/GO")]) {
+    await assert.rejects(emTransacao(() => salvarRevisaoContrato(tx, ctx(empresa), r.id, r.versao, { conteudo: c, avisos: [] })), /pelo menos 2 caracteres/);
+  }
+  assert.deepEqual(await estadoDo(r.id), antes);
 });
