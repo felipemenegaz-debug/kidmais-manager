@@ -36,10 +36,26 @@ export function pedidoDaUrl(params: Pick<URLSearchParams, 'get'>): PedidoContrat
 
 export const LISTA_CONTRATOS = '/admin/contratos';
 /** Endereço do contrato recém-gerado (id vindo do servidor); id ausente ou inválido cai na lista. */
-export function urlDoContrato(id: unknown): string {
+export function urlDoContrato(id: unknown, opcoes: { pdfAuto?: boolean } = {}): string {
   if (typeof id !== 'string') return LISTA_CONTRATOS;
   const pedido = pedidoDaUrl(new URLSearchParams({ contratoId: id }));
-  return pedido.tipo === 'contrato' ? `${LISTA_CONTRATOS}?contratoId=${encodeURIComponent(pedido.contratoId)}` : LISTA_CONTRATOS;
+  return pedido.tipo === 'contrato' ? `${LISTA_CONTRATOS}?contratoId=${encodeURIComponent(pedido.contratoId)}${opcoes.pdfAuto ? `&${PARAMETRO_PDF}=auto` : ''}` : LISTA_CONTRATOS;
+}
+
+/**
+ * F3a-2: marcador do contrato recém-gerado (`&pdf=auto`). A tela do contrato, ao vê-lo, prepara o PDF da revisão uma vez
+ * (se ainda não há) e tira o marcador do endereço; recarregar não duplica, porque o servidor reaproveita o documento.
+ */
+export const PARAMETRO_PDF = 'pdf';
+/** F3a-2 (Astra r7): o atalho que abriu o contrato recém-gerado perde o marcador depois de usado uma vez. */
+export const hrefSemPdfAuto = (href: string) => href.replace(`&${PARAMETRO_PDF}=auto`, '');
+export const pdfAutoDaUrl = (params: Pick<URLSearchParams, 'get'>) => params.get(PARAMETRO_PDF) === 'auto';
+export function urlSemPdfAuto(pathname: string, atual: Pick<URLSearchParams, 'toString'>): string {
+  const params = new URLSearchParams(atual.toString());
+  params.delete(PARAMETRO_PDF);
+  params.delete('busca');
+  const q = params.toString();
+  return q ? `${pathname}?${q}` : pathname;
 }
 
 /**
@@ -50,6 +66,8 @@ export function urlDaSelecao(pathname: string, atual: Pick<URLSearchParams, 'toS
   const params = new URLSearchParams(atual.toString());
   params.delete('versaoId');
   params.delete('busca');
+  // P2 do Astra r1: o marcador do contrato recém-gerado (`pdf=auto`) vale só para ele; trocar de seleção o descarta.
+  params.delete(PARAMETRO_PDF);
   if (selecao.startsWith(PREFIXO_IMPORTADO)) {
     params.delete('contratoId');
     params.set('importacaoId', selecao.slice(PREFIXO_IMPORTADO.length));

@@ -245,3 +245,15 @@ test('F1b: festa passada é a de data anterior a hoje (São Paulo); hoje e futur
   for (const invalida of [null, undefined, '', 'amanhã']) assert.equal(festaPassada(invalida, '2027-04-21'), false, String(invalida));
   assert.equal(avisoDataPassada('2027-04-20'), 'A data desta festa já passou (ter, 20 abr 2027). O mais comum é cancelar a contratação.');
 });
+
+test('F3a-2: regras do PDF automático — marcador só sem PDF da revisão; revisão nova do salvar gera, reutilizado e lixo não', async () => {
+  const t = await import('./contrato-tela.ts');
+  assert.equal(t.deveGerarPdfAuto({ marcador: true, podeGerarPdf: true, temPdfDaRevisao: false }), true);
+  assert.equal(t.deveGerarPdfAuto({ marcador: true, podeGerarPdf: true, temPdfDaRevisao: true }), false);
+  assert.equal(t.deveGerarPdfAuto({ marcador: true, podeGerarPdf: false, temPdfDaRevisao: false }), false);
+  assert.equal(t.deveGerarPdfAuto({ marcador: false, podeGerarPdf: true, temPdfDaRevisao: false }), false);
+  assert.equal(t.revisaoParaPdf({ revisao: 4 }), 4);
+  for (const r of [{ revisao: 4, reutilizado: true }, { revisao: 0 }, { revisao: '4' }, { revisao: 1.5 }, null, 'x', {}]) assert.equal(t.revisaoParaPdf(r), null, JSON.stringify(r));
+  assert.equal(t.mensagemPdfFalhou('Cadastro mudou.'), 'O contrato foi salvo, mas o documento não foi gerado: Cadastro mudou.');
+  assert.equal(t.mensagemPdfFalhou(' '), 'O contrato foi salvo, mas o documento não foi gerado: falha na operação.');
+});

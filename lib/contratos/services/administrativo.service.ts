@@ -47,7 +47,7 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('cancelar_contratacao'), motivo: z.string().trim().min(3).max(500), perda: perdaInformada.optional() }).strict(),
     z.object({ acao: z.literal('revalidar_destino'), revisao: z.number().int().positive() }).strict(),
     z.object({ acao: z.literal('salvar'), revisao: z.number().int().positive(), observacoesDocumentais: z.string().trim().max(2000) }).strict(),
-    z.object({ acao: z.literal('gerar_pdf'), revisao: z.number().int().positive() }).strict(),
+    z.object({ acao: z.literal('gerar_pdf'), revisao: z.number().int().positive(), novo: z.literal(true).optional() }).strict(),
     z.object({ acao: z.literal('revisar'), revisao: z.number().int().positive(), documentoId: uuid }).strict(),
     z.object({ acao: z.literal('assinar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('liberar'), revisao: z.number().int().positive() }).strict(),
@@ -75,6 +75,15 @@ export type Edicao = {
         revisaoInicial?: RevisaoInicial;
     };
 };
+/** F3a-2: "Gerar PDF de novo" depois de "Confirmar revisão do PDF". */
+/** F3a-2 (Astra r4): só o PDF mais recente da revisão pode ser conferido; a tela que mostrava o anterior é relida. */
+export const MENSAGEM_PDF_SUBSTITUIDO = 'Há um PDF mais novo desta revisão. A tela foi atualizada: abra o PDF novo e confirme a revisão dele.';
+export const MENSAGEM_PDF_JA_CONFERIDO = 'A revisão deste PDF já foi confirmada. Para gerar outro PDF, salve uma nova revisão do contrato.';
+/** PDF mais recente (o que a tela mostra) da versão, revisão e snapshot. */
+async function ultimoPdfDaRevisao(tx: DbExecutor, versaoId: string, revisao: number, snapshotHash: string) {
+    return (await tx.query<{ id: string }>(`SELECT id FROM contrato_documentos WHERE contrato_versao_id=$1 AND categoria='CONTRATO' AND revisao=$2 AND snapshot_hash=$3
+ ORDER BY criado_em DESC, id DESC LIMIT 1`, [versaoId, revisao, snapshotHash])).rows[0];
+}
 export function conflito(message: string): never { throw new ContratoServiceError('DADOS_CONTRATUAIS_INCONSISTENTES', message, 409); }
 
 /**
@@ -223,7 +232,7 @@ export function comprovantePdf(input: {
  * com executor falso (plano UX achados Frente C, revisão do código R1); operarContrato a chama depois do tenant, dos locks
  * e das conferências de estado, como antes.
  */
-export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRecord, e: { revisao: number; dados_fonte: { observacoesDocumentais?: string | null } }, s: SessaoAdmin, empresaAutorizada: string) {
+export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRecord, e: { revisao: number; dados_fonte: { observacoesDocumentais?: string | null } }, s: SessaoAdmin, empresaAutorizada: string, opcoes: { novo?: boolean } = {}) {
     // 072: empresa com modelo próprio publicado gera no padrão dela (sem a logo da Kidmais). Sem modelo, o texto
     // oficial (com CNPJ, endereço e regras da Kidmais) só vale para a própria Kidmais. Antes da 072, nada muda.
     // A decisão é a mesma função que a tela usa para avisar antes (fonteDoDocumentoContrato).
@@ -240,6 +249,13 @@ export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRe
         : renderizarContratoOficial({ snapshot: v.snapshot, numeroVersao: v.numeroVersao, snapshotHash: v.snapshotHash });
     if (!rendered)
         conflito(MENSAGEM_SEM_TEMPLATE_OFICIAL);
+    // F3a-2: repetir sem pedir documento novo devolve o PDF já gerado da mesma versão, revisão e snapshot (a tela chama
+    // sozinha depois de gerar ou salvar, e recarregar não duplica). `novo` ("Gerar PDF de novo") grava outro.
+    // P2 do Astra r1: o reuso vem depois das mesmas recusas da geração (sem modelo, PJ incompatível, sem template oficial).
+    if (!opcoes.novo) {
+        const existente = await ultimoPdfDaRevisao(tx, v.id, e.revisao, v.snapshotHash);
+        if (existente) return { documentoId: existente.id, reutilizado: true as const };
+    }
     rendered.observacoes.push(e.dados_fonte.observacoesDocumentais ?? '');
     rendered.integridade.push('Assinaturas eletrônicas: consulte os comprovantes desta versão.');
     if (modeloEmpresa) rendered.marca = await marcaDaEmpresa(tx, empresaAutorizada);
@@ -484,11 +500,18 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             const snapshot = { ...fonte, documental: { observacoes: input.observacoesDocumentais } };
             return salvarElaboracao(tx,v,e,s,snapshot);
         }
+        // P2 do Astra r1: com a revisão já conferida, outro PDF deixaria a assinatura presa ao documento anterior.
+        if (input.acao === 'gerar_pdf' && input.novo && e.documento_revisado_id)
+            conflito(MENSAGEM_PDF_JA_CONFERIDO);
         if (input.acao === 'gerar_pdf')
-            return gerarDocumentoDaVersao(tx, v, e, s, empresaAutorizada);
+            return gerarDocumentoDaVersao(tx, v, e, s, empresaAutorizada, { novo: input.novo });
         const d = await lerDocumento(input.documentoId, tx);
         if (d.contrato_versao_id !== v.id || d.categoria !== 'CONTRATO' || d.revisao !== e.revisao || d.snapshot_hash !== v.snapshotHash)
             conflito('Documento não corresponde à revisão.');
+        // P2 do Astra r4: "Gerar PDF de novo" grava outro documento da mesma revisão; conferir o anterior deixaria a
+        // assinatura presa a um PDF substituído. A trava do contrato serializa este pedido com a geração.
+        if ((await ultimoPdfDaRevisao(tx, v.id, e.revisao, v.snapshotHash))?.id !== d.id)
+            mudouDesdeATela(MENSAGEM_PDF_SUBSTITUIDO);
         if(preparacao)await aprovarPreparacao(tx,preparacao,rc,context.requestId);
         await tx.query(`UPDATE contrato_edicoes SET documento_revisado_id=$2,revisado_por_usuario_id=$3,revisado_em=clock_timestamp(),revisao_comercial_aprovada=revisao,
    aprovado_comercial_por_usuario_id=$3,aprovado_comercial_em=clock_timestamp(),atualizado_por_usuario_id=$3 WHERE contrato_versao_id=$1`, [v.id, d.id, s.usuario_id]);
@@ -572,7 +595,7 @@ export async function detalheAdministrativo(contratoId: string, tx: DbExecutor =
         conflito('Contrato não encontrado.');
     const versoes = (await tx.query(`SELECT v.*,e.estado AS estado_edicao,e.revisao,e.dados_fonte,e.origem_versao_id,e.alteracoes,e.documento_revisado_id FROM contrato_versoes v LEFT JOIN contrato_edicoes e ON e.contrato_versao_id=v.id WHERE v.contrato_id=$1 ORDER BY numero_versao DESC`, [contratoId])).rows;
     const fluxo = (await tx.query('SELECT * FROM contrato_fluxos WHERE contrato_id=$1', [contratoId])).rows[0] ?? null;
-    const documentos = (await tx.query('SELECT id,contrato_versao_id,categoria,revisao,pdf_hash,tamanho_bytes,criado_em FROM contrato_documentos WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id=$1) ORDER BY criado_em DESC', [contratoId])).rows;
+    const documentos = (await tx.query('SELECT id,contrato_versao_id,categoria,revisao,pdf_hash,tamanho_bytes,criado_em FROM contrato_documentos WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id=$1) ORDER BY criado_em DESC, id DESC', [contratoId])).rows;
     const assinaturas = (await tx.query('SELECT * FROM contrato_assinaturas WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id=$1) ORDER BY assinado_em', [contratoId])).rows;
     const revisoesOperacionais=(await tx.query(`SELECT r.id,r.contrato_versao_id,r.estado,r.revisao,r.data_evento::text,r.horario_inicio,r.horario_fim,r.hold_destino_adquirido_em,f.status AS status_fechamento,public.kidmais019_ocupa(f.id) AS ocupa_vigente,f.data_evento::text AS data_vigente,ROW(r.data_evento,r.horario_inicio,r.horario_fim,r.configuracao_agenda_id) IS DISTINCT FROM ROW(f.data_evento,f.horario_inicio,f.horario_fim,f.configuracao_agenda_id) AS slot_alterado FROM fechamento_revisoes r JOIN fechamentos f ON f.id=r.fechamento_id WHERE r.contrato_id=$1 ORDER BY r.criado_em`,[contratoId])).rows;
     const financeiro=(await tx.query('SELECT p.id,p.contrato_versao_id,p.valor_total_contratado,p.status FROM pagamentos p JOIN contrato_versoes v ON v.id=p.contrato_versao_id WHERE v.contrato_id=$1',[contratoId])).rows;

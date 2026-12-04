@@ -94,7 +94,8 @@ test("Gerar contrato abre o contrato do POST e mantém o resumo", async () => {
   assert.ok(gerar?.onClick);
   await gerar.onClick();
   const resultado = tela.render();
-  assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`);
+  // F3a-2: o contrato recém-gerado abre com o marcador do PDF automático; ao recarregar (teste abaixo), sem ele.
+  assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`);
   assert.equal(encontrar(resultado, "a", "Abrir Resumo da Contratação")?.href, `/api/admin/contratos/resumo?fechamentoId=${fechamentoId}`);
 });
 
@@ -111,4 +112,26 @@ test("usa a lista quando existe contrato, mas o ID não é confiável", async ()
 test("usa a lista se a revisão confirma preparação e a consulta não devolve o ID", async () => {
   const resultado = await montar({ recusa: "COM_PREPARACAO" }).carregar();
   assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, "/admin/contratos");
+});
+
+test("F3a-2 (Astra r7): o atalho com o PDF automático vale uma vez — a segunda abertura usa o endereço comum", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const primeira = encontrar(tela.render(), "a", "Abrir contrato para assinar")!;
+  assert.equal(primeira.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`);
+  (primeira as { onAuxClick?: () => void }).onAuxClick?.();
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto em outra aba: o link perde o marcador");
+});
+
+test("F3a-2 (Astra r8): abrir o menu do botão direito e fechar não gasta o PDF automático — a primeira abertura ainda o pede", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onContextMenu?: () => void; onClick?: () => void; href?: string };
+  link.onContextMenu?.();
+  const depoisDoMenu = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onClick?: () => void; href?: string };
+  assert.equal(depoisDoMenu.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o menu fechado com Esc não abriu o contrato");
+  depoisDoMenu.onClick?.();
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto: a próxima abertura usa o endereço comum");
 });

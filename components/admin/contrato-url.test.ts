@@ -109,3 +109,21 @@ test('O-1: abrir e fechar a consulta de versão nunca levam adiante o termo de l
   assert.equal(urlComVersao('/admin/contratos', antigo, V), `/admin/contratos?filtro=todas&contratoId=${A}&versaoId=${V}#historico`);
   assert.equal(urlSemVersao('/admin/contratos', new URLSearchParams(`versaoId=${V}`)), '/admin/contratos');
 });
+
+test('F3a-2: marcador pdf=auto — só na URL do contrato recém-gerado; sai sem perder os demais parâmetros', async () => {
+  const u = await import('./contrato-url.ts');
+  const C = '00000000-0000-4000-8000-000000000009';
+  assert.equal(u.urlDoContrato(C, { pdfAuto: true }), `/admin/contratos?contratoId=${C}&pdf=auto`);
+  assert.equal(u.urlDoContrato(C), `/admin/contratos?contratoId=${C}`);
+  assert.equal(u.urlDoContrato('nao-e-uuid', { pdfAuto: true }), '/admin/contratos');
+  assert.equal(u.pdfAutoDaUrl(new URLSearchParams('pdf=auto')), true);
+  assert.equal(u.pdfAutoDaUrl(new URLSearchParams('pdf=1')), false);
+  assert.equal(u.urlSemPdfAuto('/admin/contratos', new URLSearchParams(`contratoId=${C}&pdf=auto&returnTo=x&busca=nome`)), `/admin/contratos?contratoId=${C}&returnTo=x`);
+});
+
+test('F3a-2 (Astra r1): trocar de seleção descarta o marcador pdf=auto do contrato recém-gerado', () => {
+  const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+  const atual = new URLSearchParams(`contratoId=${A}&pdf=auto&filtro=todas`);
+  assert.equal(urlDaSelecao('/admin/contratos', atual, ''), '/admin/contratos?filtro=todas');
+  assert.equal(urlDaSelecao('/admin/contratos', atual, B), `/admin/contratos?contratoId=${B}&filtro=todas`);
+});

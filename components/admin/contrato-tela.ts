@@ -79,11 +79,35 @@ export function predicados<V extends VersaoTela>(data: PainelTela<V>, v: V | nul
   };
 }
 
+/**
+ * F3a-2: o PDF da revisão sai sozinho depois de gerar o contrato (marcador `pdf=auto`, só quando ainda não há PDF desta
+ * revisão) e depois de salvar com revisão nova. Abrir um contrato sem PDF, sem o marcador, não gera nada.
+ */
+export const deveGerarPdfAuto = (c: { marcador: boolean; podeGerarPdf: boolean; temPdfDaRevisao: boolean }) => c.marcador && c.podeGerarPdf && !c.temPdfDaRevisao;
+/** Revisão nova devolvida por "salvar"/"editar_festa"; `reutilizado` (nada mudou) ou resposta estranha ⇒ null (não gera). */
+export function revisaoParaPdf(resposta: unknown): number | null {
+  if (!resposta || typeof resposta !== 'object') return null;
+  const r = resposta as { revisao?: unknown; reutilizado?: unknown };
+  return r.reutilizado === true || !Number.isSafeInteger(r.revisao) || (r.revisao as number) <= 0 ? null : r.revisao as number;
+}
+export const PREPARANDO_PDF = 'Preparando o documento…';
+export const mensagemPdfFalhou = (motivo: string | undefined) => `O contrato foi salvo, mas o documento não foi gerado: ${motivo?.trim() || 'falha na operação.'}`;
+/** F3a-2 (Astra r3): o servidor confirmou a operação e só a releitura falhou. As ações do documento ficam suspensas
+ * até a tela ser atualizada; o botão da tela faz isso (e gera o PDF da revisão salva, quando ele ainda falta). */
+export const TELA_DESATUALIZADA = 'A operação foi registrada, mas a tela não foi atualizada. Clique em Atualizar a tela antes de continuar.';
+export const ATUALIZAR_TELA = 'Atualizar a tela';
+/** F3a-2 (Astra r5): o pedido do PDF ficou sem resposta (rede). Não se sabe se o PDF foi gerado. */
+export const PDF_SEM_RESPOSTA = 'O servidor não respondeu ao pedido do PDF. A tela foi atualizada: confira se o PDF aparece antes de pedir de novo.';
+/** F3a-2 (Astra r6): releitura falhou sem dizer se algo foi gravado (a causa já foi dita antes ou vem junto). */
+export const TELA_NAO_ATUALIZADA = 'A tela não foi atualizada. Clique em Atualizar a tela antes de continuar.';
+export const PDF_SEM_RESPOSTA_TELA = 'O servidor não respondeu ao pedido do PDF e a tela não foi atualizada. Clique em Atualizar a tela para saber se o PDF foi gerado.';
+export const salvoSemPdfNemTela = (motivo: string | undefined) => `${mensagemPdfFalhou(motivo)} A tela também não foi atualizada: clique em Gerar PDF para tentar de novo.`;
+
 /** Próximo passo (mesmo texto da tela anterior). F1a: sem versão utilizável, o passo é criar nova versão com os mesmos dados. */
 export function proximoPasso(v: VersaoTela | null, docs: Array<{ categoria: string; revisao: number }>, semVersao = false, temOrigem = true) {
   // P2 do Astra r2: sem versão descartada para copiar, o passo não é retomar (o servidor recusaria).
   if (semVersao) return temOrigem ? PASSO_RETOMAR : PASSO_SEM_ORIGEM;
-  if (v?.estado_edicao === 'EM_ELABORACAO') return v.documento_revisado_id ? 'Assinar pelo buffet' : docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) ? 'Revisar o PDF' : 'Preparar o documento';
+  if (v?.estado_edicao === 'EM_ELABORACAO') return v.documento_revisado_id ? 'Assinar pelo buffet' : docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) ? 'Revisar o PDF' : 'Gerar o PDF';
   if (v?.estado_edicao === 'ASSINADA_KIDMAIS') return 'Liberar para o cliente';
   if (v?.estado_edicao === 'AGUARDANDO_CLIENTE') return 'Acompanhar assinatura do cliente';
   return 'Conferir documentos e assinaturas';
