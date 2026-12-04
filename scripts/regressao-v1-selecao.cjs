@@ -156,6 +156,10 @@ const ESTADO_POSTGRES = {
   "lib/contratos/modelo-empresa/modelo-072.postgres.test.ts": { descartavel: "063" },
   // Modelo de contrato v3 (contratada do perfil, envioId, CONTRATADA_MUDOU): mesmo modelo, 070–072 pela própria suíte.
   "lib/contratos/modelo-empresa/modelo-v3.postgres.test.ts": { descartavel: "063" },
+  // Corrigir o modelo em uso e deixar de usar o modelo próprio (04/12/2026): mesmo modelo, 070–072 pela própria suíte.
+  "lib/contratos/modelo-empresa/modelo-em-uso.postgres.test.ts": { descartavel: "063" },
+  // Leitura da tabela pela IA com o id de um rascunho de correção do modelo: recusa antes do modelo (070–072 pela própria suíte).
+  "lib/inteligencia/documentos/tabela-precos-correcao.postgres.test.ts": { descartavel: "063" },
   // Integração atendimento × painel: empresa ativa × piloto e coexistência 060/063/065/080 (modelo 063, com a 060).
   "lib/whatsapp/atendimento/empresa-ativa.postgres.test.ts": { descartavel: "063" },
   "lib/whatsapp/atendimento/coexistencia-060-065.postgres.test.ts": { descartavel: "063" },

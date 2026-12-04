@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { CAMPOS_CONTRATO, CAMPOS_IDENTIFICACAO, CAMPOS_OBRIGATORIOS } from "@/lib/contratos/modelo-empresa/campos";
+import { semModeloProprioDaEmpresa } from "@/lib/contratos/documento/base-documento";
 import { contratadaEfetiva } from "@/lib/contratos/modelo-empresa/contratada";
-import { painelModeloContrato } from "@/lib/contratos/modelo-empresa/servico";
+import { acaoModeloEmUsoSchema } from "@/lib/contratos/modelo-empresa/rota-schemas";
+import { corrigirModeloEmUso, desativarModeloContrato, painelModeloContrato } from "@/lib/contratos/modelo-empresa/servico";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
@@ -21,7 +24,9 @@ export async function GET(request: NextRequest) {
       const dados = await painelModeloContrato(tx, tenant.empresaComprovada);
       const gestao = tenant.papelAtual === "REPRESENTANTE_AUTORIZADO";
       const atual = gestao && dados.ativo ? await contratadaEfetiva(tx, tenant.empresaComprovada, dados.ativo.conteudo) : null;
-      return { ...dados, perfilVersaoAtual: atual && atual.estado !== "ERRO" ? atual.perfilVersao : null };
+      // Sem modelo próprio: a tela diz a verdade sobre os próximos contratos (mesma regra do gerar_pdf, fonte.ts).
+      const semModelo = await semModeloProprioDaEmpresa(tx, tenant.empresaComprovada);
+      return { ...dados, perfilVersaoAtual: atual && atual.estado !== "ERRO" ? atual.perfilVersao : null, semModeloProprio: semModelo };
     });
     return jsonNoStore({
       ok: true,
@@ -32,6 +37,23 @@ export async function GET(request: NextRequest) {
         identificacao: CAMPOS_IDENTIFICACAO,
       },
     });
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+}
+
+/** Painel "Modelo em uso": corrigir (abre rascunho com o texto ativo) ou deixar de usar. Só Gestão (conferida no serviço). */
+export async function POST(request: NextRequest) {
+  try {
+    const sessao = await exigirApiAdminCrmDisponivel(request);
+    const pedido = acaoModeloEmUsoSchema.parse(await request.json());
+    const data = await withTenantTransaction(sessao, pedido.empresaId ?? null, async (tx, tenant) => {
+      const autor = { usuarioId: sessao.usuario_id, requestId: randomUUID() };
+      return pedido.acao === "corrigir"
+        ? corrigirModeloEmUso(tx, tenant, autor, pedido.modeloId)
+        : desativarModeloContrato(tx, tenant, autor, pedido.modeloId);
+    });
+    return jsonNoStore({ ok: true, data });
   } catch (error) {
     return apiErrorResponse(error);
   }
