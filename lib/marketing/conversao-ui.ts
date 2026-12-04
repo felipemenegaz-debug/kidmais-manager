@@ -57,7 +57,7 @@ export const TAXAS_SAFRA = [
   { taxa: "contatoProposta", rotulo: "Contato → proposta" }, { taxa: "propostaContrato", rotulo: "Proposta → contrato" },
   { taxa: "contatoContrato", rotulo: "Contato → contrato" },
 ] as const;
-/** Única taxa na tabela (só o texto); as outras duas ficam em "Mais detalhes". */
+/** Única taxa na tabela; numerador e denominador abrem as listas. As outras duas ficam em "Mais detalhes". */
 export const TAXA_PRINCIPAL = { taxa: "contatoContrato", rotulo: "Conversão" } as const;
 export const TAXAS_DETALHE = TAXAS_SAFRA.filter((t) => t.taxa !== TAXA_PRINCIPAL.taxa);
 export const COLUNAS_MOVIMENTO: ReadonlyArray<{ indicador: string; rotulo: string; tipo: TipoColuna }> = [

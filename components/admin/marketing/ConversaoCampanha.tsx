@@ -6,7 +6,7 @@ import type { BlocoLeitura, DetalheConversao, Indicador, ItemSemCampanha, LinhaR
 import {
   COLUNAS_MOVIMENTO, COLUNAS_SAFRA, DETALHES_MOVIMENTO, DETALHES_SAFRA, TAXA_PRINCIPAL, TAXAS_DETALHE, autoriaTexto, canaisTexto,
   cliquesDoMesmoPeriodo, consultaDosFiltros, devolverFoco, estadoDaCarga, itemTexto, levarAoDetalhe, linksDaTaxa, motivoTexto, nomeDaLinhaConversao,
-  partesDaTaxa, semOcorrenciasTexto, semValorTexto, separarPorOcorrencia, taxaTexto, unidadeTexto, urlConversao, valorComSubtotalTexto, valorDaCelula, valorTexto,
+  partesDaTaxa, semOcorrenciasTexto, semValorTexto, separarPorOcorrencia, unidadeTexto, urlConversao, valorComSubtotalTexto, valorDaCelula, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import type { TipoColuna } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
@@ -46,7 +46,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   return <>
     <section className={styles.cartao} aria-labelledby="t-conversao">
       <h2 id="t-conversao">Conversão por campanha</h2>
-      {r.medidoDesde && <p className={styles.muted}>Medido desde {dataBr(r.medidoDesde)} · números de hoje</p>}
+      {r.medidoDesde && <p className={styles.muted}>Medido desde {dataBr(r.medidoDesde)} · números de hoje, {dataBr(r.filtros.referencia)}</p>}
       {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado, então não há data de início da medição.</p>}
       <div className={styles.info} role="note">
         <p className={styles.semMargem}>Conta só o que foi registrado no sistema.</p>
@@ -141,7 +141,7 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: strin
             {colunas.map((c) => <td key={c.indicador} className={styles.num}>
               <Celula tipo={c.tipo} ind={l.indicadores[c.indicador]} rotulo={c.rotulo} nome={nome} aoAbrir={pedir(c.indicador, l, c.rotulo)} />
             </td>)}
-            {safra && <td className={styles.num}>{taxaTexto(l.taxas?.[TAXA_PRINCIPAL.taxa])}</td>}
+            {safra && <td className={styles.num}><TaxaClicavel taxa={TAXA_PRINCIPAL.taxa} rotulo={TAXA_PRINCIPAL.rotulo} l={l} nome={nome} pedir={pedir} /></td>}
           </tr>;
         })}</tbody>
       </table></div>
@@ -158,8 +158,31 @@ function ResumoTotal({ total, pedir }: { total: LinhaResultado; pedir: (indicado
     <div className={styles.kpi}><span>Com proposta</span><strong><Numero ind={ind.proposta} rotulo="Com proposta" nome="Total" aoAbrir={pedir('proposta', total, 'Com proposta')} /></strong></div>
     <div className={styles.kpi}><span>Fecharam contrato</span><strong><Numero ind={ind.assinaram} rotulo="Fecharam" nome="Total" aoAbrir={pedir('assinaram', total, 'Fecharam')} /></strong>
       <small><Valor ind={ind.contratos} rotulo="Valor dos contratos" nome="Total" aoAbrir={pedir('contratos', total, 'Valor dos contratos')} abaixo /></small></div>
-    <div className={styles.kpi}><span>Conversão</span><strong>{taxaTexto(total.taxas?.[TAXA_PRINCIPAL.taxa])}</strong><small>de contato a contrato</small></div>
+    <div className={styles.kpi}><span>Conversão</span><strong><TaxaClicavel taxa={TAXA_PRINCIPAL.taxa} rotulo={TAXA_PRINCIPAL.rotulo} l={total} nome="Total" pedir={pedir} /></strong><small>de contato a contrato</small></div>
   </div>;
+}
+
+type Pedir = (indicador: string, l: LinhaResultado, rotulo: string) => AoAbrir;
+
+/** Valor em reais depois da contagem (" · R$ 800,00"), abrindo a mesma lista; oculto ou ausente continua só texto. */
+function ValorEmLinha({ ind, rotulo, nome, aoAbrir }: { ind: Indicador | undefined; rotulo: string; nome: string; aoAbrir: AoAbrir }) {
+  const texto = valorComSubtotalTexto(ind);
+  if (!texto) return null;
+  if (!ind || typeof ind.valorCentavos !== 'number') return <>{` · ${texto}`}</>;
+  const valor = reais(ind.valorCentavos);
+  const sem = semValorTexto(ind.semValor);
+  return <>{` · ${sem ? 'subtotal ' : ''}`}<button type="button" className={styles.numero}
+    aria-label={`Valor de ${rotulo.toLowerCase()} · ${nome}: ${valor}${sem ? ' (subtotal)' : ''}, ${unidadeTexto(ind.unidade, ind.quantidade)}. Ver lista`} onClick={aoAbrir}>{valor}</button>{sem ? ` · ${sem}` : ''}</>;
+}
+
+/** Taxa como "[2] de [3]": o numerador e o denominador abrem a lista de cada um, na mesma linha. Sem base, "sem dados". */
+function TaxaClicavel({ taxa, rotulo, l, nome, pedir }: { taxa: Parameters<typeof linksDaTaxa>[1]; rotulo: string; l: LinhaResultado; nome: string; pedir: Pedir }) {
+  const p = partesDaTaxa(l.taxas?.[taxa]);
+  if (!p) return <>sem dados</>;
+  const [num, den] = linksDaTaxa(l.taxas?.[taxa], taxa, nome);
+  const botao = (k: typeof num, n: number) => <button type="button" className={styles.numero} aria-label={k.rotuloAcessivel}
+    onClick={(e) => pedir(k.indicador, l, `${rotulo} (${k.papel})`)(e)}>{n}</button>;
+  return <>{p.porcentagem ? `${p.porcentagem} (` : ''}{botao(num, p.numerador)} de {botao(den, p.denominador)}{p.porcentagem ? ')' : ''}</>;
 }
 
 /**
@@ -178,21 +201,18 @@ function MaisDetalhes({ bloco, origens, pedir }: { bloco: BlocoLeitura; origens:
       {com.map((it) => <li key={it.indicador}><strong>{it.rotulo}</strong>
         {linhas.filter((l) => l.tipo === 'TOTAL' || (l.indicadores[it.indicador]?.quantidade ?? 0) > 0).map((l) => {
           const nome = nomeDaLinhaConversao(l, origens);
-          const valor = valorComSubtotalTexto(l.indicadores[it.indicador]);
+          const ind = l.indicadores[it.indicador];
+          const aoAbrir = pedir(it.indicador, l, it.rotulo);
           return <span key={l.chave} className={styles.itemDetalhe}>{nome}:{' '}
-            <Numero ind={l.indicadores[it.indicador]} rotulo={it.rotulo} nome={nome} aoAbrir={pedir(it.indicador, l, it.rotulo)} />{valor ? ` · ${valor}` : ''}</span>;
+            <Numero ind={ind} rotulo={it.rotulo} nome={nome} aoAbrir={aoAbrir} /><ValorEmLinha ind={ind} rotulo={it.rotulo} nome={nome} aoAbrir={aoAbrir} /></span>;
         })}
       </li>)}
       {safra && TAXAS_DETALHE.map((t) => <li key={t.taxa}><strong>{t.rotulo}</strong>
         {linhas.map((l) => {
           const nome = nomeDaLinhaConversao(l, origens);
-          const p = partesDaTaxa(l.taxas?.[t.taxa]);
-          if (!p && l.tipo !== 'TOTAL') return null;
-          const [num, den] = linksDaTaxa(l.taxas?.[t.taxa], t.taxa, nome);
-          const botao = (k: typeof num, n: number) => <button type="button" className={styles.numero} aria-label={k.rotuloAcessivel}
-            onClick={(e) => pedir(k.indicador, l, `${t.rotulo} (${k.papel})`)(e)}>{n}</button>;
+          if (!partesDaTaxa(l.taxas?.[t.taxa]) && l.tipo !== 'TOTAL') return null;
           return <span key={l.chave} className={styles.itemDetalhe}>{nome}:{' '}
-            {!p ? 'sem dados' : <>{p.porcentagem ? `${p.porcentagem} (` : ''}{botao(num, p.numerador)} de {botao(den, p.denominador)}{p.porcentagem ? ')' : ''}</>}</span>;
+            <TaxaClicavel taxa={t.taxa} rotulo={t.rotulo} l={l} nome={nome} pedir={pedir} /></span>;
         })}
       </li>)}
     </ul>

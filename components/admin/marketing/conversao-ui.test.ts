@@ -148,8 +148,9 @@ test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta 
     'Contato → proposta · Dezembro: ver os 2 de “Com proposta” (numerador da taxa). Ver lista">2</button> de ',
     'Contato → proposta · Dezembro: ver os 3 de “Contatos” (denominador da taxa). Ver lista">3</button>']) assert.ok(html.includes(t),t);
   assert.ok(!html.includes('aria-label="Cancelaram'),'indicador zerado não vira botão de lista vazia');
-  // Duas taxas em "Mais detalhes" × 2 linhas × numerador e denominador; a da tabela é só texto.
-  assert.equal((html.match(/aria-label="[^"]*\((numerador|denominador) da taxa\)\. Ver lista"/g)??[]).length,8);
+  // Duas taxas em "Mais detalhes" × 2 linhas × numerador e denominador (8), mais a taxa principal na tabela
+  // (2 linhas × 2) e no cartão do Total (2).
+  assert.equal((html.match(/aria-label="[^"]*\((numerador|denominador) da taxa\)\. Ver lista"/g)??[]).length,14);
   assert.ok(!/>ver os? \d/.test(html),'sem os links "ver os N" visíveis');
   assert.ok(!/>numerador<|>denominador</.test(html),'sem as palavras técnicas visíveis');
   assert.ok(!html.includes('Medição ausente'));
@@ -190,9 +191,9 @@ test('números de hoje no cabeçalho e no glossário; trilha com a observação;
   const ini=html.indexOf('<strong>Contratos cancelados</strong>');
   assert.ok(ini>0);
   const bloco=html.slice(ini,html.indexOf('</li>',ini));
-  assert.match(bloco,/Total: <button[^>]*aria-label="Contratos cancelados · Total: 2 contratos\. Ver lista">2<\/button> · subtotal R\$\s?800,00 · 1 item sem valor registrado/);
+  assert.match(bloco,/Total: <button[^>]*aria-label="Contratos cancelados · Total: 2 contratos\. Ver lista">2<\/button> · subtotal <button[^>]*aria-label="Valor de contratos cancelados · Total: R\$\s?800,00 \(subtotal\), 2 contratos\. Ver lista">R\$\s?800,00<\/button> · 1 item sem valor registrado/);
   // Por linha (campanha) e no total: subtotal e contagem sem valor.
-  assert.equal((bloco.match(/subtotal R\$\s?800,00 · 1 item sem valor registrado/g)??[]).length,2,'Total + Dezembro');
+  assert.equal((bloco.match(/subtotal <button[^>]*>R\$\s?800,00<\/button> · 1 item sem valor registrado/g)??[]).length,2,'Total + Dezembro');
   assert.ok(bloco.includes('Dezembro:'));
 });
 
@@ -287,7 +288,7 @@ test('homologação: levarAoDetalhe rola e foca o título (sem animação com pr
  * Dublê mínimo do React para a fiação de foco e rolagem (o projeto não tem DOM de teste): hooks por componente e ordem,
  * efeitos rodados depois de cada renderização, `ref` de elemento ligado a um elemento falso e remontagem pela `key`.
  */
-function montar(dados:unknown,detalhe:unknown,eventos:string[]){
+function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[]){
   const slots=new Map<string,unknown>();const efeitos:Array<()=>void>=[];let atual={nome:'',i:0};
   const chave=()=>`${atual.nome}:${atual.i++}`;
   const react={
@@ -297,7 +298,7 @@ function montar(dados:unknown,detalhe:unknown,eventos:string[]){
       if(!antes||antes.length!==deps.length||deps.some((d,i)=>d!==antes[i])){slots.set(k,deps);efeitos.push(fn);}},
   };
   const modulo=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{react,'marketing.module.css':{srOnly:'srOnly'},OrigemPainel:()=>null,
-    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>({dados:url.includes('/detalhe')?detalhe:dados,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}});
+    comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>(urls.push(url),{dados:url.includes('/detalhe')?detalhe:dados,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}});
   const chaves=new Map<string,unknown>();
   type No={type:unknown;key?:unknown;props:Record<string,unknown>};
   let arvore:unknown=null;
@@ -325,7 +326,7 @@ function montar(dados:unknown,detalhe:unknown,eventos:string[]){
     const no=n as No;if(no.type==='button')out.push(no);andar(no.props?.children);};andar(arvore);return out;};
   const botao=(f:(b:No)=>boolean)=>{const b=botoes().find(f);assert.ok(b,'botão não encontrado');return b!;};
   const texto=(b:No)=>String(Array.isArray(b.props.children)?b.props.children.join(''):b.props.children);
-  return {renderizar,botao,texto,temDetalhe:()=>chaves.has('Detalhe')};
+  return {renderizar,botao,botoes,texto,temDetalhe:()=>chaves.has('Detalhe')};
 }
 
 test('homologação: abrir a lista rola e foca o título; trocar de indicador repete; "Fechar lista" devolve o foco ao número',()=>{
@@ -353,4 +354,46 @@ test('homologação: abrir a lista rola e foca o título; trocar de indicador re
   m.renderizar();
   assert.equal(m.temDetalhe(),false);
   assert.deepEqual(ev,['foco:link-taxa'],'o foco volta ao link que abriu a lista');
+});
+
+test('taxa principal e valores em "Mais detalhes": cada botão abre a lista do seu indicador na sua linha',()=>{
+  const ev:string[]=[];const urls:string[]=[];
+  const det={...resumo(true),leitura:'SAFRA',indicador:'contatos',linha:'total',unidade:'PESSOA',quantidade:3,itens:[]};
+  const m=montar(resumo(true),det,ev,urls);
+  m.renderizar();
+  const destino=(rotulo:string)=>{
+    const achados=m.botoes().filter((b)=>String(b.props['aria-label']).replace(/\s/g,' ')===rotulo);
+    assert.ok(achados.length>0,`botão “${rotulo}”`);
+    return achados.map((b)=>{
+      urls.length=0;
+      (b.props.onClick as (e:unknown)=>void)({currentTarget:elementoFalso(ev,'b')});
+      m.renderizar();
+      const u=urls.find((x)=>x.includes('/detalhe'));
+      assert.ok(u,`“${rotulo}” abre uma lista`);
+      const p=new URL(u!,'http://x').searchParams;
+      return `${p.get('leitura')}|${p.get('indicador')}|${p.get('linha')}`;
+    });
+  };
+  // Tabela (Dezembro e Total) e cartão do Total: "[2] de [3]"; numerador = assinaram, denominador = contatos.
+  assert.deepEqual(destino('Contato → contrato · Dezembro: ver os 2 de “Fecharam” (numerador da taxa). Ver lista'),['SAFRA|assinaram|campanha:c1']);
+  assert.deepEqual(destino('Contato → contrato · Dezembro: ver os 3 de “Contatos” (denominador da taxa). Ver lista'),['SAFRA|contatos|campanha:c1']);
+  assert.deepEqual(destino('Contato → contrato · Total: ver os 2 de “Fecharam” (numerador da taxa). Ver lista'),['SAFRA|assinaram|total','SAFRA|assinaram|total'],'cartão e tabela');
+  assert.deepEqual(destino('Contato → contrato · Total: ver os 3 de “Contatos” (denominador da taxa). Ver lista'),['SAFRA|contatos|total','SAFRA|contatos|total'],'cartão e tabela');
+  // "Mais detalhes": o valor em reais abre a mesma lista que a contagem ao lado.
+  assert.deepEqual(destino('Valor de contratos cancelados · Dezembro: R$ 800,00 (subtotal), 2 contratos. Ver lista'),['SAFRA|cancelamentos|campanha:c1']);
+  assert.deepEqual(destino('Contratos cancelados · Dezembro: 2 contratos. Ver lista'),['SAFRA|cancelamentos|campanha:c1']);
+  assert.deepEqual(destino('Valor de recebimentos · Total: R$ 1.500,00, 3 lançamentos. Ver lista'),['MOVIMENTO|recebimentos|total']);
+  assert.deepEqual(destino('Valor de estornos · Total: R$ 300,00, 1 lançamento. Ver lista'),['MOVIMENTO|estornos|total']);
+});
+
+test('sem Financeiro, o valor em "Mais detalhes" continua texto e não vira botão',()=>{
+  const html=renderToStaticMarkup(createElement(carregar(resumo(false)).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(!html.includes('aria-label="Valor de'),'nenhum botão de valor');
+  assert.ok(!/R\$/.test(html),'nenhum valor em reais');
+});
+
+test('cabeçalho mostra a data dos números: "números de hoje, dd/mm/aaaa" pela referência da leitura',()=>{
+  const base=resumo(true);
+  const html=renderToStaticMarkup(createElement(carregar({...base,filtros:{...base.filtros,referencia:'2026-12-04'}}).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(html.includes('Medido desde 01/10/2026 · números de hoje, 04/12/2026'));
 });
