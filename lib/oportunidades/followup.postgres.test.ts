@@ -88,13 +88,16 @@ test('Follow-up persistente: revisar, recusar versão antiga, adiar e concluir n
     await c.query("INSERT INTO marketing_membership_capacidades(empresa_id,membership_id,capacidade,concedido_por,motivo) VALUES($1,$2,'MARKETING_VISUALIZAR',$3,'Teste de leitura')",[e,leitor.membership,u]);
     const rotaLeitor=carregarComBanco('app/api/admin/marketing/followup/route.ts',c,()=>leitor.sessao) as Rota;
     await post(rotaLeitor,revisar,403);
-    const down=semTransacaoExplicita(readFileSync('database/rollback/20261202_148_mcp_followup_down.sql','utf8'));
+    // Rollback em fases: com rascunho gravado, a validação da fase 2 recusa e nada muda; sem ele, as três fases desfazem a 148.
+    const fase=(n:string)=>semTransacaoExplicita(readFileSync(`database/rollback/20261202_148_mcp_followup_down_${n}.sql`,'utf8'));
     await c.query('SAVEPOINT verificar_down');
-    await assert.rejects(c.query(down),/Há rascunhos comerciais gravados/);
+    await c.query(fase('1_restricoes'));
+    await assert.rejects(c.query(fase('2_validar')),(e)=>(e as {code?:string;constraint?:string}).code==='23514'
+      && (e as {constraint?:string}).constraint==='oportunidades_acoes_rascunho_vazio_check');
     await c.query('ROLLBACK TO verificar_down');
     await c.query('ROLLBACK');
     await c.query('BEGIN');
-    await c.query(down);
+    for (const n of ['1_restricoes','2_validar','3_troca']) await c.query(fase(n));
     assert.equal((await c.query("SELECT count(*) FROM pg_attribute WHERE attrelid='oportunidades_acoes'::regclass AND attname='rascunho_followup' AND NOT attisdropped")).rows[0].count,'0');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });

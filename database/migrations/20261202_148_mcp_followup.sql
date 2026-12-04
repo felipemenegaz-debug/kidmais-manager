@@ -20,8 +20,9 @@
 --   ALTER TABLE public.oportunidades_acoes VALIDATE CONSTRAINT oportunidades_acoes_rascunho_followup_check;
 -- O postcheck aceita os CHECKs validados ou não, desde que com a expressão exata e em vigor.
 --
--- Rollback: database/rollback/20261202_148_mcp_followup_down.sql (recusa se houver linha com escopo de oportunidades
--- ou rascunho gravado; não apaga nada sozinho).
+-- Rollback em 3 fases: database/rollback/20261202_148_mcp_followup_down_{1_restricoes,2_validar,3_troca}.sql, com
+-- desistência em ..._down_desistir.sql (recusa se houver linha com escopo de oportunidades ou rascunho gravado; não
+-- apaga nada sozinho; a validação não bloqueia escrita).
 -- =============================================================================
 
 BEGIN;
