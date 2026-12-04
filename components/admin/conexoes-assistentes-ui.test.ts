@@ -95,7 +95,7 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     // Follow-up concedido: a conexão avisa das listas nominais da conversão; os valores só com o financeiro também.
     const followup = html(estado([conexao({ escopos: ['conhecimento:read', 'oportunidades:read'] })]));
     assert.match(followup, /data-oportunidades-concedidas[^>]*>[^<]*conversão por campanha, com a lista de nomes por trás de cada número, inclusive de quem já assinou o contrato/);
-    assert.match(followup, /data-oportunidades-concedidas[^>]*>[^<]*Telefones, e-mails e documentos reconhecíveis digitados nesses nomes, campanhas e rascunhos saem ocultos/);
+    assert.match(followup, /data-oportunidades-concedidas[^>]*>[^<]*Telefone, e-mail e documento escritos em campos de texto livre são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos/);
     assert.doesNotMatch(followup, /valor de cada contrato/);
     assert.doesNotMatch(followup, /data-nomes-concedidos/);
     const todos = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read', 'oportunidades:read', 'oportunidades:write'] })]));

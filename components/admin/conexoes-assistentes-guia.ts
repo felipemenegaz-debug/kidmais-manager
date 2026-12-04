@@ -85,7 +85,7 @@ export const AVISO_NOMES_CONCEDIDOS = 'Esta conexão vê nomes: o assistente pod
 
 /** Aparece só quando a pessoa concedeu oportunidades:read; a frase dos valores, só se também concedeu o financeiro. */
 export function avisoOportunidadesConcedidas(escopos: readonly string[]) {
-    const base = 'Esta conexão vê nomes de oportunidades: o assistente pode consultar o follow-up comercial e a conversão por campanha, com a lista de nomes por trás de cada número, inclusive de quem já assinou o contrato e não está mais na fila. Telefones, e-mails e documentos reconhecíveis digitados nesses nomes, campanhas e rascunhos saem ocultos.';
+    const base = 'Esta conexão vê nomes de oportunidades: o assistente pode consultar o follow-up comercial e a conversão por campanha, com a lista de nomes por trás de cada número, inclusive de quem já assinou o contrato e não está mais na fila. Telefone, e-mail e documento escritos em campos de texto livre são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos.';
     const valores = escopos.includes('financeiro:read') ? ' Com a permissão do financeiro, também vê o valor de cada contrato, recebimento e estorno dessas listas.' : '';
     return base + valores + ' Se não quiser, desconecte e reconecte sem marcar essa permissão.';
 }

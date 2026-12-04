@@ -14,7 +14,7 @@ export function registrarFollowup(servidor:McpServer, principal:PrincipalMcp|nul
     servidor.registerTool(nome,{
       description:escrita
         ?'Salva revisão, adiamento ou conclusão do cartão usando a versão consultada. Para manter o rascunho, devolva-o como foi lido; um texto novo não pode conter as marcas de dado oculto.'
-        :'Consulta a fila comercial desta empresa. Cada cartão traz a fila (Propostas a retomar ou Follow-up), o motivo, a data e a versão para atualização. Telefone, e-mail e documentos digitados no nome, na campanha e no rascunho saem ocultos.',
+        :'Consulta a fila comercial desta empresa. Cada cartão traz a fila (Propostas a retomar ou Follow-up), o motivo, a data e a versão para atualização. Telefone, e-mail e documento escritos no nome, na campanha e no rascunho são ocultados automaticamente; a ocultação pode não reconhecer todos os formatos.',
       inputSchema:escrita?atualizarSchema:paginaFollowupSchema,
       annotations:{readOnlyHint:!escrita,destructiveHint:false,openWorldHint:false},
       _meta:{securitySchemes:[{type:'oauth2',scopes}]}

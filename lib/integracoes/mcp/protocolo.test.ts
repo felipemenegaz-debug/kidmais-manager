@@ -1039,8 +1039,13 @@ test('follow-up exige escopos próprios e usa usuário e empresa da concessão',
       const token=await conectar(a,{escopos,pedidos:escopos});
       const cliente=await clienteMcp(a,token.acesso);
       try {
-        const nomes=(await cliente.listTools()).tools.map(t=>t.name);
+        const ferramentas=(await cliente.listTools()).tools;
+        const nomes=ferramentas.map(t=>t.name);
         assert.ok(nomes.includes('iafest_listar_followup'));
+        // A descrição não promete ocultação completa: diz que é automática e pode não reconhecer todo formato.
+        const listar=ferramentas.find(t=>t.name==='iafest_listar_followup')?.description??'';
+        assert.match(listar,/são ocultados automaticamente; a ocultação pode não reconhecer todos os formatos/);
+        assert.doesNotMatch(listar,/saem ocultos/);
         assert.equal(nomes.includes('iafest_atualizar_followup'),escopos.length===2);
         assert.ok(!(await cliente.callTool({name:'iafest_listar_followup',arguments:{}})).isError);
         if (escopos.length===2) assert.ok(!(await cliente.callTool({name:'iafest_atualizar_followup',arguments:{
