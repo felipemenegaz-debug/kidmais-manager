@@ -35,10 +35,10 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
   useAtualizarFila(recarregar);
   if (falha?.status === 403 || falha?.status === 402) return null;
   return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
-    <button type="button" className={styles.secundario} onClick={recarregar}>Atualizar fila comercial</button>
+    <div className={styles.cabecalhoCartao}><h2>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
     {aviso && <p role="status">{aviso}</p>}
     <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
-    {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h2>{fila}</h2>
+    {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
       {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}/>)}</section>)}</section>;
 }
@@ -59,7 +59,7 @@ function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atua
       window.dispatchEvent(new Event('iafest:followup'));
     } catch(e) { setErro(e instanceof Error?e.message:'Falha ao salvar.'); setOcupado(false); }
   }
-  return <article className={styles.card}><h3>{item.nome}</h3><p>{item.motivo} {item.data} · {item.responsavel ?? 'Sem responsável'}</p>
+  return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo} {item.data} · {item.responsavel ?? 'Sem responsável'}</p>
     <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
     {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}

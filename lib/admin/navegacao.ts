@@ -28,6 +28,7 @@ const OPERACAO: ItemNavegacao[] = [
  */
 const MARKETING: ItemNavegacao[] = [
     { href: '/admin/marketing', rotulo: 'Resultados', grupo: 'Marketing' },
+    { href: '/admin/marketing/campanhas', rotulo: 'Campanhas', grupo: 'Marketing' },
     { href: '/admin/marketing/origens', rotulo: 'Pedidos e contatos', grupo: 'Marketing' },
     { href: '/admin/marketing/site', rotulo: 'Site do buffet', grupo: 'Marketing' },
     { href: '/admin/marketing/automacoes', rotulo: 'Acompanhamento', grupo: 'Marketing' },
