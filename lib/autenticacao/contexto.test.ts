@@ -65,7 +65,7 @@ test('cada item do menu tem a autorização correspondente na API do servidor; o
         '/admin/configuracoes/catalogo': ['app/api/admin/configuracoes/catalogo/route.ts'],
         '/admin/configuracoes/acessos': ['lib/autenticacao/usuarios.ts'],
         '/admin/configuracoes/perfil-empresa': ['lib/perfil/autorizacao.ts'],
-        '/admin/configuracoes/meta': ['lib/marketing/meta/configuracao.ts', 'lib/whatsapp/onboarding.service.ts', 'lib/whatsapp/onboarding-core.ts'],
+        '/admin/configuracoes/meta': ['lib/marketing/meta/configuracao.ts'],
         '/admin/configuracoes/creditos': ['lib/creditos/compra.ts'],
         '/admin/configuracoes/descontos': ['lib/comercial/regras-pagamento-admin.ts'],
     };
@@ -74,6 +74,9 @@ test('cada item do menu tem a autorização correspondente na API do servidor; o
         const texto = arquivos.map((f) => readFileSync(f, 'utf8')).join('\n');
         assert.match(texto, /exigirGestaoNoTenant|tenant\.papelAtual !== 'REPRESENTANTE_AUTORIZADO'|tenant\.papelAtual !== GESTAO|SELECT u\.id, m\.papel|exigirGestaoDaEmpresa\(tenant\.papelAtual/, `${href}: papel da membership no servidor`);
     }
+    // 04/12/2026: o WhatsApp (083) mora na página Meta, mas a Gestão dele é conferida à parte das conversões (Astra, P3).
+    assert.match(['lib/whatsapp/onboarding.service.ts', 'lib/whatsapp/onboarding-core.ts'].map((f) => readFileSync(f, 'utf8')).join('\n'),
+        /exigirGestaoNoTenant|tenant\.papelAtual !== 'REPRESENTANTE_AUTORIZADO'|tenant\.papelAtual !== GESTAO|SELECT u\.id, m\.papel|exigirGestaoDaEmpresa\(tenant\.papelAtual/, 'WhatsApp dentro da Meta: papel da membership no servidor');
     // 23/11/2026: a Pré-reserva saiu do menu e virou seção da Agenda (item de Gestão); a API dela continua de Gestão.
     assert.equal(autoridadeDaConfiguracao('/admin/configuracoes/pre-reserva'), null);
     assert.match(['app/api/admin/configuracoes/pre-reserva/route.ts', 'lib/pre-reserva/configuracao.ts'].map((f) => readFileSync(f, 'utf8')).join('\n'),
