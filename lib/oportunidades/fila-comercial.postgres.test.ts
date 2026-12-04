@@ -83,7 +83,7 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
       assert.equal(r.status, 200, JSON.stringify(j)); return j.data as unknown as { itens: ItemFila[]; hoje: string };
     };
     const mcp = async (pagina: { inicio?: number; limite?: number }) =>
-      await followupNoTenant(executor(c), tenant, false, pagina) as { total: number; itens: { id: string; campanha: string | null; versao: string }[] };
+      await followupNoTenant(executor(c), tenant, false, pagina) as { total: number; itens: { id: string; nome: string; campanha: string | null; rascunho: string | null; motivo: string; fila: string; versao: string }[] };
     const doAlvo = async (id: string) => (await ler()).itens.find((i) => i.id === id);
     const hoje = (await ler()).hoje;
 
@@ -170,6 +170,42 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.equal((await c.query('SELECT responsavel_id FROM marketing_contatos WHERE id=$1', [kc.id])).rows[0].responsavel_id, u2);
     assert.equal(await doAlvo(kc.id), undefined);
     await post(fila, { operacao: 'concluir', alvo, versao: item.versao, rascunho: 'De novo', responsavelId: u }, 409);
+
+    // MCP: telefone e e-mail digitados no rascunho saem ocultos; devolver o rascunho como foi lido mantém o original
+    // (revisar e adiar), e um texto novo com a marca de dado oculto é recusado.
+    const kd = await post(op, { acao: 'registrar', nome: 'Rascunho com contato', telefone: '11999991005', canal: 'TELEFONE', chave: randomUUID() });
+    const alvoD = { tipo: 'CONTATO', id: kd.id };
+    await post(op, { acao: 'agendar', alvo: alvoD, esperada: null, proxima: { tipo: 'WhatsApp', data: hoje, responsavelId: u } });
+    const original = 'Ligar para (11) 98765-4321 ou escrever para ana.sintetica@exemplo.test amanhã cedo.';
+    await post(fila, { operacao: 'revisar', alvo: alvoD, versao: (await doAlvo(kd.id))!.versao, rascunho: original, responsavelId: u });
+    const doMcp = async (id: string) => (await mcp({ limite: 100 })).itens.find((i) => i.id === id)!;
+    const visto = await doMcp(kd.id);
+    assert.equal(visto.rascunho, 'Ligar para [telefone omitido] ou escrever para [e-mail omitido] amanhã cedo.');
+    assert.doesNotMatch(JSON.stringify(await mcp({ limite: 100 })), /98765|ana.sintetica/, 'nenhum cartão leva o telefone ou o e-mail ao assistente');
+    const rascunhos = async () => (await c.query<{ r: string | null; aberta: boolean }>(`SELECT rascunho_followup AS r, encerrada_em IS NULL AS aberta
+      FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 ORDER BY criada_em, id`, [e, kd.id])).rows;
+    const escreverMcp = (corpo: Record<string, unknown>) => followupNoTenant(executor(c), tenant, true, { alvo: alvoD, responsavelId: u, ...corpo });
+    await escreverMcp({ operacao: 'revisar', versao: visto.versao, rascunho: visto.rascunho });
+    assert.deepEqual(await rascunhos(), [{ r: original, aberta: true }], 'revisar com o rascunho lido mantém o original');
+    await c.query('SAVEPOINT marca');
+    await assert.rejects(escreverMcp({ operacao: 'revisar', versao: (await doMcp(kd.id)).versao, rascunho: 'Ligar para [telefone omitido] hoje.' }),
+      /dados ocultos/, 'texto novo com marca de dado oculto é recusado');
+    await c.query('ROLLBACK TO SAVEPOINT marca');
+    assert.deepEqual(await rascunhos(), [{ r: original, aberta: true }]);
+    const amanha = new Date(Date.parse(hoje + 'T12:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+    await escreverMcp({ operacao: 'adiar', data: amanha, versao: (await doMcp(kd.id)).versao, rascunho: visto.rascunho });
+    assert.deepEqual((await rascunhos()).map((x) => x.r), [original, original], 'adiar com o rascunho lido leva o original à nova ação');
+
+    // MCP: a fila classificada pelo banco separa cartões de mesmo motivo (proposta enviada e retorno agendado para hoje).
+    const kp = await post(op, { acao: 'registrar', nome: 'Proposta com retorno hoje', telefone: '11999991006', canal: 'TELEFONE', chave: randomUUID() });
+    await c.query(`INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por,criada_em,encerrada_em,resultado)
+      VALUES($1,$2,$3,'Enviar proposta',$4::date-3,$3,now()-interval '3 days',now()-interval '3 days','FEITA')`, [e, kp.id, u, hoje]);
+    const kf2 = await post(op, { acao: 'registrar', nome: 'Follow-up com retorno hoje', telefone: '11999991007', canal: 'TELEFONE', chave: randomUUID() });
+    for (const id of [kp.id, kf2.id]) await post(op, { acao: 'agendar', alvo: { tipo: 'CONTATO', id }, esperada: null, proxima: { tipo: 'WhatsApp', data: hoje, responsavelId: u } });
+    const [p1, p2] = [await doMcp(kp.id), await doMcp(kf2.id)];
+    assert.deepEqual([[p1.motivo, p1.fila], [p2.motivo, p2.fila]],
+      [['Retorno para hoje', 'Propostas a retomar'], ['Retorno para hoje', 'Follow-up']], 'mesmo motivo, filas diferentes');
+    assert.deepEqual([p1.fila, p2.fila], [(await doAlvo(kp.id))!.fila, (await doAlvo(kf2.id))!.fila], 'a fila do MCP é a do painel');
 
     // A página do MCP sai do banco com o total de todos; versão igual à do painel para o mesmo item.
     const todos = (await ler()).itens;

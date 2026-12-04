@@ -18,7 +18,7 @@ A atribuição de campanha usa o histórico vigente do Marketing. O botão **Ori
 
 ## Canal MCP e banco
 
-Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`.
+Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`. Cada cartão da listagem traz a fila classificada pelo banco (Propostas a retomar ou Follow-up). Nome, campanha e rascunho passam pelo mesmo ocultador de dados pessoais da conversão por campanha. Na atualização, o rascunho devolvido como foi lido mantém o original; um texto novo com marcas de dado oculto é recusado.
 
 Migration candidata 148 acrescenta o rascunho e amplia os três CHECKs de escopos OAuth. O precheck, o postcheck e o rollback estão no repositório. Para desfazer o código, retornar à revisão anterior. O down só se aplica se todos os dados satisfizerem os CHECKs antigos e se não houver rascunhos gravados. A transação preserva os registros quando o rollback é recusado.
 

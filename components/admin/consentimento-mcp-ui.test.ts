@@ -350,6 +350,12 @@ test('follow-up comercial: diz que a conversão traz listas nominais e, com o fi
     assert.match(mod.avisoDeNomes(['oportunidades:read', 'financeiro:read']), valores);
     assert.doesNotMatch(mod.avisoDeNomes(['clientes:read', 'financeiro:read']), valores, 'valores da conversão só com o follow-up');
     assert.match(mod.avisoDeNomes(['financeiro:read', 'agenda:read']), semNomes);
+    // O aviso diz o que de fato sai: os textos livres do follow-up passam pelo ocultador (telefone, e-mail, documentos).
+    const ocultos = /Telefones, e-mails e documentos reconhecíveis digitados nesses nomes, campanhas e rascunhos saem ocultos/;
+    assert.match(so, ocultos);
+    assert.match(ambos, ocultos);
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:read'], /campanha, fila, motivo, prazo e rascunho do cartão, com telefone, e-mail e documentos digitados nesses textos ocultos/);
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /rascunho devolvido como foi lido mantém os dados ocultos do original/);
     // A tela mostra o rótulo novo e o aviso composto.
     const pedido: PedidoTela = { clienteNome: 'Claude', clientHost: 'claude.ai', redirectHost: 'claude.ai', escopos: ['conhecimento:read', 'clientes:read', 'oportunidades:read'], expiraEm: '2026-12-04T10:00:00Z', empresaNoPiloto: true };
     const html = renderToStaticMarkup(createElement(FormularioConsentimento, { pedido, empresa: { id: 'e1', nome: 'Buffet Sintético' }, ocupado: false, enviar: semRede }));

@@ -12,7 +12,9 @@ export function registrarFollowup(servidor:McpServer, principal:PrincipalMcp|nul
     if (!scopes.every(s=>principal.escopos.includes(s))) continue;
     const nome=escrita?'iafest_atualizar_followup':'iafest_listar_followup';
     servidor.registerTool(nome,{
-      description:escrita?'Salva revisão, adiamento ou conclusão do cartão usando a versão consultada.':'Consulta a fila comercial desta empresa, com versão para atualização.',
+      description:escrita
+        ?'Salva revisão, adiamento ou conclusão do cartão usando a versão consultada. Para manter o rascunho, devolva-o como foi lido; um texto novo não pode conter as marcas de dado oculto.'
+        :'Consulta a fila comercial desta empresa. Cada cartão traz a fila (Propostas a retomar ou Follow-up), o motivo, a data e a versão para atualização. Telefone, e-mail e documentos digitados no nome, na campanha e no rascunho saem ocultos.',
       inputSchema:escrita?atualizarSchema:paginaFollowupSchema,
       annotations:{readOnlyHint:!escrita,destructiveHint:false,openWorldHint:false},
       _meta:{securitySchemes:[{type:'oauth2',scopes}]}
