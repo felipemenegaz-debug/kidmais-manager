@@ -31,6 +31,39 @@ export const conteudoModeloSchema = z.object({
 
 export type ConteudoModelo = z.infer<typeof conteudoModeloSchema>;
 
+/** Razão social e cidade da assinatura no rascunho: vazio (pendência) ou o mínimo do publicado; nunca 1 caractere. */
+export const MENSAGEM_CAMPO_CURTO = "Use pelo menos 2 caracteres ou deixe em branco para preencher antes de publicar.";
+const vazioOuMinimo = (max: number) => z.string().trim().max(max).refine((v) => v === "" || v.length >= 2, { message: MENSAGEM_CAMPO_CURTO });
+
+/**
+ * Conteúdo do RASCUNHO (leitura da IA, gravação da leitura, PATCH/Salvar): igual ao estrito, menos a razão social da
+ * contratada e a cidade da assinatura, que podem vir VAZIAS quando o PDF as deixa em branco (só espaços = vazio); com
+ * valor, valem os mesmos limites do publicado. O conteúdo publicado continua passando pelo `conteudoModeloSchema`
+ * estrito; o que falta é pendência (`pendenciasPublicacao`), nunca valor inventado.
+ */
+export const conteudoRascunhoSchema = conteudoModeloSchema.extend({
+  contratada: conteudoModeloSchema.shape.contratada.extend({ nome: vazioOuMinimo(200) }),
+  cidadeAssinatura: vazioOuMinimo(120),
+});
+
+/**
+ * Conteúdo só CONFERIDO, nunca gravado como rascunho (prévia da edição ainda não salva e leitura do rascunho na
+ * publicação): aceita também 1 caractere nesses dois campos para que a resposta seja a mensagem que nomeia o campo
+ * (`DADOS_DO_MODELO_PENDENTES`) em vez de "Dados inválidos". O publicado continua passando pelo estrito.
+ */
+export const conteudoEdicaoSchema = conteudoModeloSchema.extend({
+  contratada: conteudoModeloSchema.shape.contratada.extend({ nome: z.string().trim().max(200) }),
+  cidadeAssinatura: z.string().trim().max(120),
+});
+
+/** Campos do rascunho com 1 caractere (a tela avisa antes de salvar, em vez do "Dados inválidos" do servidor). */
+export function camposCurtos(c: { contratada: { nome: string }; cidadeAssinatura: string }) {
+  const curtos: string[] = [];
+  if (c.contratada.nome.trim().length === 1) curtos.push("Razão social da contratada");
+  if (c.cidadeAssinatura.trim().length === 1) curtos.push("Cidade da assinatura");
+  return curtos.length ? `${curtos.join(" e ")}: ${MENSAGEM_CAMPO_CURTO}` : null;
+}
+
 /** Todos os textos do modelo que aceitam {{campos}}. */
 export function textosDoConteudo(c: ConteudoModelo) {
   return [c.titulo, ...c.preambulo, ...c.clausulas.flatMap((x) => [x.titulo ?? "", x.texto]), ...c.observacoes];

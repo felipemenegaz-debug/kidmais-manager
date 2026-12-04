@@ -118,6 +118,36 @@ export function aplicarContratada(conteudo: ConteudoModelo, efetiva: ContratadaE
   return { ...conteudo, contratada: { ...efetiva.valores }, contratadaOrigem: { origem: efetiva.origem, perfilVersao: efetiva.perfilVersao } };
 }
 
+/** Dado que falta para publicar. */
+export type PendenciaPublicacao = "razao_social" | "cidade_assinatura";
+const TEXTO_PENDENCIA: Record<PendenciaPublicacao, string> = { razao_social: "a razão social da contratada", cidade_assinatura: "a cidade da assinatura" };
+export const CODIGO_PENDENCIA = "DADOS_DO_MODELO_PENDENTES";
+
+/**
+ * Função pura única das pendências de publicação, pelo valor EFETIVO (servidor: publicar e prévia; tela: aviso e
+ * botão). Razão social: a do perfil quando a origem é PERFIL; senão (modelo, sem perfil, sem Gestão ou erro), a do
+ * bloco do modelo, como em `comporContratada`. Cidade da assinatura: sempre a do modelo (nunca vem da sede). Mínimo
+ * de 2 caracteres, o mesmo do schema estrito do conteúdo publicado.
+ */
+export function pendenciasPublicacao(
+  conteudo: { contratada: { nome: string }; cidadeAssinatura: string }, efetiva: ContratadaEfetiva | null,
+): PendenciaPublicacao[] {
+  const nome = efetiva?.estado === "PERFIL" ? efetiva.valores.nome : conteudo.contratada.nome;
+  const p: PendenciaPublicacao[] = [];
+  if (nome.trim().length < 2) p.push("razao_social");
+  if (conteudo.cidadeAssinatura.trim().length < 2) p.push("cidade_assinatura");
+  return p;
+}
+
+/** "Antes de publicar, preencha a razão social da contratada e a cidade da assinatura." (ou só o que falta); "" sem pendência. */
+/** Prévia sem Gestão (bloco do modelo) com a razão social vazia no modelo: não é pendência confirmada da publicação. */
+export const MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL =
+  "A prévia sem os dados do Perfil da empresa precisa da razão social no modelo; quem gere a empresa confere o valor usado na publicação.";
+
+export function mensagemPendencias(p: readonly PendenciaPublicacao[]) {
+  return p.length ? `Antes de publicar, preencha ${p.map((x) => TEXTO_PENDENCIA[x]).join(" e ")}.` : "";
+}
+
 export function conferidaDe(efetiva: ContratadaEfetiva): ContratadaConferida | null {
   return efetiva.estado === "ERRO" ? null : { origem: efetiva.origem, perfilVersao: efetiva.perfilVersao, sha256: efetiva.sha256 };
 }

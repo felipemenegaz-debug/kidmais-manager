@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { lerBaseDocumentoContrato } from './base-documento.ts';
-import { fonteDoDocumentoContrato, MENSAGEM_SEM_MODELO_EMPRESA, MENSAGEM_SEM_TEMPLATE_OFICIAL, type BaseDocumentoContrato } from './fonte.ts';
+import { fonteDoDocumentoContrato, semModeloProprio, MENSAGEM_SEM_MODELO_EMPRESA, MENSAGEM_SEM_TEMPLATE_OFICIAL, type BaseDocumentoContrato } from './fonte.ts';
 import { MODELOS_OFICIAIS } from './oficial/configuracao.ts';
 
 /** Plano UX achados Frente C (rev. 3): uma regra só para o gerar_pdf e para o aviso da tela. */
@@ -21,6 +21,16 @@ test('fonte: matriz completa da regra do gerar_pdf', () => {
     }
   for (const codigo of Object.keys(MODELOS_OFICIAIS))
     assert.equal(fonteDoDocumentoContrato({ migration072: true, modeloEmpresaAtivo: false, empresaKidmais: true, pacoteCodigo: codigo }), 'OFICIAL_KIDMAIS', codigo);
+});
+
+test('semModeloProprio: deriva da mesma regra (sem modelo ativo) — recusa para outro buffet com a 072; senão modelo oficial', () => {
+  for (const migration072 of [true, false]) for (const modeloEmpresaAtivo of [true, false]) for (const empresaKidmais of [true, false]) {
+    const sem = semModeloProprio({ migration072, modeloEmpresaAtivo, empresaKidmais });
+    assert.equal(sem, migration072 && !empresaKidmais ? 'SEM_CONTRATO' : 'OFICIAL_KIDMAIS', JSON.stringify({ migration072, modeloEmpresaAtivo, empresaKidmais }));
+    // Coerente com o gerar_pdf sem modelo em pacote que TEM modelo oficial.
+    const fonte = fonteDoDocumentoContrato({ migration072, modeloEmpresaAtivo: false, empresaKidmais, pacoteCodigo: 'COMPLETA' });
+    assert.equal(fonte === 'SEM_MODELO_EMPRESA', sem === 'SEM_CONTRATO');
+  }
 });
 
 test('fonte: contrato API → função com as três chaves exatas da projeção do painel', () => {
