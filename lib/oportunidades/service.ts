@@ -57,9 +57,23 @@ export async function situacaoRecusa(tx: DbExecutor, fechamentoId: string, tenan
   return contrato ? 'COM_PREPARACAO' as const : 'SEM_CONTRATO' as const;
 }
 
-async function acaoAberta(tx: DbExecutor, empresaId: string, alvo: Alvo) {
+export async function acaoAberta(tx: DbExecutor, empresaId: string, alvo: Alvo) {
   const coluna = alvo.tipo === 'CONTATO' ? 'contato_id' : 'fechamento_id';
   return (await tx.query<{ id: string }>(`SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND ${coluna}=$2::uuid AND encerrada_em IS NULL FOR UPDATE`, [empresaId,alvo.id])).rows[0];
+}
+
+/** Responsável de ação comercial: membro ativo da empresa com papel de gestão ou capacidade de Marketing vigente. */
+export async function exigirResponsavel(tx: DbExecutor, empresaId: string, responsavelId: string) {
+  const responsavel = await tx.query(`SELECT 1 FROM memberships m JOIN usuarios_administrativos u ON u.id=m.usuario_id
+    WHERE m.empresa_id=$1::uuid AND m.usuario_id=$2::uuid AND m.status='ATIVA' AND u.ativo
+    AND (m.papel='REPRESENTANTE_AUTORIZADO' OR EXISTS(SELECT 1 FROM marketing_membership_capacidades cap WHERE cap.empresa_id=m.empresa_id AND cap.membership_id=m.id AND cap.revogado_em IS NULL))
+    FOR SHARE OF m,u`,[empresaId,responsavelId]);
+  if (!responsavel.rows.length) naoEncontrado('Responsável indisponível nesta empresa.');
+}
+
+/** Responsável do alvo (contato ou negociação), o mesmo que a próxima ação grava. */
+export async function gravarResponsavelDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, responsavelId: string) {
+  await tx.query(`UPDATE ${alvo.tipo === 'CONTATO' ? 'marketing_contatos' : 'fechamentos'} SET ${alvo.tipo === 'CONTATO' ? 'responsavel_id' : 'usuario_responsavel_id'}=$3::uuid WHERE empresa_id=$1::uuid AND id=$2::uuid`,[empresaId,alvo.id,responsavelId]);
 }
 
 async function perder(tx: DbExecutor, empresaId: string, usuarioId: string, cmd: Pick<Extract<Comando, { acao: 'perder' }>, 'alvo' | 'perda' | 'concluir'>,
@@ -110,11 +124,7 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
   if (cmd.acao === 'perder') {
     return perder(tx, empresaId, usuarioId, cmd, atual, aberta, gestao, membershipId);
   }
-  const responsavel = await tx.query(`SELECT 1 FROM memberships m JOIN usuarios_administrativos u ON u.id=m.usuario_id
-    WHERE m.empresa_id=$1::uuid AND m.usuario_id=$2::uuid AND m.status='ATIVA' AND u.ativo
-    AND (m.papel='REPRESENTANTE_AUTORIZADO' OR EXISTS(SELECT 1 FROM marketing_membership_capacidades cap WHERE cap.empresa_id=m.empresa_id AND cap.membership_id=m.id AND cap.revogado_em IS NULL))
-    FOR SHARE OF m,u`,[empresaId,cmd.proxima.responsavelId]);
-  if (!responsavel.rows.length) naoEncontrado('Responsável indisponível nesta empresa.');
+  await exigirResponsavel(tx, empresaId, cmd.proxima.responsavelId);
   if (aberta) {
     if (cmd.acao === 'concluir') await concluirAcao(tx,empresaId,usuarioId,atual.cliente_id,cmd.alvo,aberta.id);
     else await tx.query("UPDATE oportunidades_acoes SET encerrada_em=clock_timestamp(),resultado='SUBSTITUIDA' WHERE empresa_id=$1::uuid AND id=$2::uuid",[empresaId,aberta.id]);
@@ -122,7 +132,7 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
   const coluna = cmd.alvo.tipo === "CONTATO" ? "contato_id" : "fechamento_id";
   const nova = (await tx.query<{ id: string }>(`INSERT INTO oportunidades_acoes(empresa_id,${coluna},responsavel_id,tipo,data,observacao,criada_por)
     VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::date,$6,$7::uuid) RETURNING id::text`,[empresaId,cmd.alvo.id,cmd.proxima.responsavelId,cmd.proxima.tipo,cmd.proxima.data,cmd.proxima.observacao || null,usuarioId])).rows[0];
-  await tx.query(`UPDATE ${cmd.alvo.tipo === 'CONTATO' ? 'marketing_contatos' : 'fechamentos'} SET ${cmd.alvo.tipo === 'CONTATO' ? 'responsavel_id' : 'usuario_responsavel_id'}=$3::uuid WHERE empresa_id=$1::uuid AND id=$2::uuid`,[empresaId,cmd.alvo.id,cmd.proxima.responsavelId]);
+  await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
   await registrarEventoHistorico({clienteId:atual.cliente_id,usuarioId,tipoEvento:'OPORTUNIDADE_PROXIMA_ACAO',origem:'CRM_INTERNO',entidadeTipo:cmd.alvo.tipo,entidadeId:cmd.alvo.id,
     metadata:{anteriorId:aberta?.id ?? null,acaoId:nova.id,...cmd.proxima}},tx);
   return { id: nova.id };

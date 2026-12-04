@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import type { Client } from 'pg';
+import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-descartavel.ts';
+import { empresa, vincular, SENHA_FALSA, carregarComBanco, pedido, executor, cliente, comercial, fechamento, type Resposta } from '../marketing/harness-postgres.ts';
+import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
+import { FRASE_RETORNO, classificar, dataPrometida, filaComercial, filaDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, type Sinal } from './fila-comercial.ts';
+import type { ItemFila } from './gestao-followup.ts';
+
+/**
+ * Fila comercial no PostgreSQL DESCARTÁVEL (modelo 148): a regra em SQL é a mesma da referência em TypeScript (paridade
+ * sobre uma matriz de casos), mensagem sem comprovação de envio não conta como resposta, a campanha vem da atribuição
+ * efetiva da oportunidade, revisar e concluir mantêm a ação aberta validada e a página do MCP sai do banco.
+ */
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+
+test('fila comercial: a regra em SQL é a mesma da referência (datas prometidas, motivo e fila)', { skip: !opt() }, async () => {
+  const c = await conectarDescartavel();
+  try {
+    const frases = ['Te retorno amanhã.', 'TE RETORNO AMANHÃ', 'te retorno amanha', 'Me chame sexta-feira', 'Me chame SÁBADO', 'vou te ligar terça-feira!',
+      '  Eu te retorno hoje.  ', 'Pode me ligar domingo', 'Vou te ligar dia 12/12/2026', 'Vamos retornar no dia 29/02/2028', 'Te retorno 29/02/2027',
+      'Te retorno 31/04/2026', 'Te retorno 00/01/2026', 'Te retorno 12/13/2026', 'Te retorno 01/01/0000', 'Te retorno ١٢/١٢/٢٠٢٦', 'A festa é amanhã',
+      'Não te retorno amanhã', 'Tudo certo. Te retorno segunda', 'Me ligue quarta-feira.', 'lhe retorno quinta', ''];
+    const dias = ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-31', '2028-02-28'];
+    const entradas = frases.flatMap((frase) => dias.map((dia) => ({ frase, dia }))).map((x, i) => ({ ...x, i }));
+    const sqlDatas = (await c.query<{ d: string | null }>(`SELECT ${sqlDataPrometida('x.frase', 'x.dia::date', '$2')} AS d
+      FROM jsonb_to_recordset($1::jsonb) AS x(i int, frase text, dia text) ORDER BY x.i`, [JSON.stringify(entradas), FRASE_RETORNO])).rows;
+    entradas.forEach((e, i) => assert.equal(sqlDatas[i].d, dataPrometida(e.frase, e.dia), JSON.stringify(e)));
+
+    const agora = Date.parse('2026-12-02T15:00:00Z'), hoje = '2026-12-02';
+    const h = (n: number | null) => n === null ? null : new Date(agora - n * 3_600_000).toISOString();
+    const sinais: Sinal[] = [];
+    for (const data of [null, '2026-12-01', hoje, '2026-12-03'])
+      for (const entrada of [null, 0.5, 1, 2, 50])
+        for (const saida of [null, 0.5, 3, 15, 60])
+          for (const envio of [null, 0.5, 2])
+            for (const feita of [null, 20, 50])
+              for (const proposta of [null, 40, 48, 72])
+                for (const prometidaEm of [null, 3, 70])
+                  sinais.push({ data, entrada: h(entrada), saida: h(saida), envio: h(envio), feita: h(feita), proposta: h(proposta), prometidaEm: h(prometidaEm) });
+    const col = { data: 'x.data', entrada: 'x.entrada', saida: 'x.saida', envio: 'x.envio', proposta: 'x.proposta', feita: 'x.feita', prometidaEm: 'x."prometidaEm"' };
+    const motivo = sqlMotivo(col, '$2::text', '$3::timestamptz');
+    const linhas = (await c.query<{ motivo: string | null; fila: string | null }>(`SELECT ${motivo} AS motivo, ${sqlFilaDoItem(col, `(${motivo})`)} AS fila
+      FROM jsonb_to_recordset($1::jsonb) AS x(i int, data text, entrada timestamptz, saida timestamptz, envio timestamptz, proposta timestamptz,
+        feita timestamptz, "prometidaEm" timestamptz) ORDER BY x.i`, [JSON.stringify(sinais.map((s, i) => ({ ...s, i }))), hoje, new Date(agora).toISOString()])).rows;
+    let classificados = 0;
+    sinais.forEach((s, i) => {
+      const esperado = classificar(s, hoje, agora);
+      assert.equal(linhas[i].motivo, esperado, JSON.stringify(s));
+      if (esperado) { classificados++; assert.equal(linhas[i].fila, filaDoItem(s, esperado), JSON.stringify(s)); }
+    });
+    assert.ok(classificados > 1000, `a matriz cobre itens na fila (${classificados} de ${sinais.length})`);
+  } finally { await encerrarDescartavel(c); }
+});
+
+type Rota = { GET: (r: unknown) => Promise<Resposta>; POST: (r: unknown) => Promise<Resposta> };
+test('fila comercial: envio sem comprovação, campanha da oportunidade, ação validada e página do MCP', { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const anterior = process.env.KIDMAIS_DEPLOY_ENV;
+  t.after(() => { if (anterior === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = anterior; });
+  process.env.KIDMAIS_DEPLOY_ENV = 'staging'; // Só o discriminador dos cartões em dados sintéticos.
+  const c: Client = await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e = await empresa(c, 'Buffet fila sintético');
+    const usuario = async (nome: string) => (await c.query(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
+      VALUES($1,$2,$3,'REPRESENTANTE_AUTORIZADO',true) RETURNING id`, [randomUUID() + '@teste.invalid', nome, SENHA_FALSA])).rows[0].id as string;
+    const u = await usuario('Equipe fila'), u2 = await usuario('Outra pessoa');
+    const { sessao, membership } = await vincular(c, e, u, 'REPRESENTANTE_AUTORIZADO');
+    await vincular(c, e, u2, 'REPRESENTANTE_AUTORIZADO');
+    const op = carregarComBanco('app/api/admin/oportunidades/route.ts', c, () => sessao) as Rota;
+    const fila = carregarComBanco('app/api/admin/marketing/followup/route.ts', c, () => sessao) as Rota;
+    const { followupNoTenant } = carregarComBanco('lib/integracoes/mcp/followup-tenant.ts', c, () => sessao) as typeof import('../integracoes/mcp/followup-tenant.ts');
+    const tenant = { empresaComprovada: e, usuarioId: u, membershipId: membership, papelAtual: sessao.papel };
+    const post = async (rota: Rota, body: unknown, status = 200) => {
+      const r = await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste', body)), j = await r.json();
+      assert.equal(r.status, status, JSON.stringify(j)); return j.data as { id: string };
+    };
+    const ler = async () => {
+      const r = await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup')), j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j)); return j.data as unknown as { itens: ItemFila[]; hoje: string };
+    };
+    const mcp = async (pagina: { inicio?: number; limite?: number }) =>
+      await followupNoTenant(executor(c), tenant, false, pagina) as { total: number; itens: { id: string; campanha: string | null; versao: string }[] };
+    const doAlvo = async (id: string) => (await ler()).itens.find((i) => i.id === id);
+    const hoje = (await ler()).hoje;
+
+    // PENDENTE, ENVIANDO e INCERTO não respondem ao cliente; só seguram a janela de 1 hora.
+    const k = await post(op, { acao: 'registrar', nome: 'Envio sem comprovação', telefone: '11999991001', canal: 'WHATSAPP', chave: randomUUID() });
+    const cv = (await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511999991001') RETURNING id", [e])).rows[0].id;
+    await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, k.id, cv]);
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,externa_id,estado,versao_conversa,criada_em)
+      VALUES($1,'staging',$2,'ENTRADA','sintetica-fila','PROCESSADA',0,now()-interval '4 hours')`, [e, cv]);
+    const saida = (estado: string, intervalo: string) => c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+      VALUES($1,'staging',$2,'SAIDA','Olá! Já te respondo.',$3,0,now()-$4::interval,$5) RETURNING id`, [e, cv, estado, intervalo, u]);
+    assert.equal((await doAlvo(k.id))?.motivo, 'Mensagem aguardando resposta');
+    for (const estado of ['PENDENTE', 'ENVIANDO', 'INCERTO']) {
+      await c.query('SAVEPOINT envio');
+      await saida(estado, '2 hours');
+      assert.equal((await doAlvo(k.id))?.motivo, 'Mensagem aguardando resposta', `${estado} de 2 horas atrás não é resposta`);
+      await c.query('ROLLBACK TO SAVEPOINT envio');
+      await saida(estado, '20 minutes');
+      assert.equal(await doAlvo(k.id), undefined, `${estado} recente segura a janela de 1 hora`);
+      await c.query('ROLLBACK TO SAVEPOINT envio');
+    }
+    for (const estado of ['SUBMETIDA', 'ENTREGUE']) {
+      await c.query('SAVEPOINT envio');
+      await saida(estado, '2 hours');
+      assert.equal(await doAlvo(k.id), undefined, `${estado} é resposta comprovada`);
+      await c.query('ROLLBACK TO SAVEPOINT envio');
+    }
+    // Promessa em maiúsculas com acento vale como em minúsculas (o ~* do PostgreSQL não iguala Ã a ã em toda base).
+    await c.query('SAVEPOINT envio');
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+      VALUES($1,'staging',$2,'SAIDA','TE RETORNO AMANHÃ.','ENTREGUE',0,now()-interval '2 days',$3)`, [e, cv, u]);
+    assert.equal((await doAlvo(k.id))?.motivo, 'Retorno vencido', 'a promessa em maiúsculas é reconhecida');
+    await c.query('ROLLBACK TO SAVEPOINT envio');
+
+    // Campanha registrada só no contato vinculado à negociação aparece na fila do painel e no MCP.
+    const campanha = (await c.query(`INSERT INTO marketing_campanhas (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por)
+      VALUES ($1,'camp-fila','Campanha do contato','INSTAGRAM','INSTAGRAM',current_date,'instagram','social',$2,$2) RETURNING id`, [e, u])).rows[0].id;
+    await travarConfiguracaoAgenda(executor(c), e, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+    const cl = await cliente(c, e, 'Cliente da negociação', '11999991002');
+    const f = await fechamento(c, e, await comercial(c, e), cl, { data: '2027-06-01' });
+    const kf = (await c.query(`INSERT INTO marketing_contatos (empresa_id,cliente_id,fechamento_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente,status,recebido_em)
+      VALUES ($1,$2,$3,'TELEFONE','Contato da negociação','11999991002',$4,'MANUAL','CONVERTIDO',now()-interval '3 days') RETURNING id`, [e, cl, f, randomUUID().replace(/-/g, '')])).rows[0].id;
+    await c.query(`INSERT INTO marketing_atribuicoes (empresa_id,alvo_tipo,alvo_id,origem_codigo,canal_atendimento,campanha_id,metodo,contato_id,registrado_em)
+      VALUES ($1,'CONTATO',$2,'INSTAGRAM','TELEFONE',$3,'CAPTURADO',$2,now()-interval '3 days')`, [e, kf, campanha]);
+    await c.query(`INSERT INTO oportunidades_acoes(empresa_id,fechamento_id,responsavel_id,tipo,data,criada_por) VALUES($1,$2,$3,'WhatsApp',$4::date-1,$3)`, [e, f, u, hoje]);
+    const daNegociacao = await doAlvo(f);
+    assert.equal(daNegociacao?.motivo, 'Retorno vencido');
+    assert.equal(daNegociacao?.campanha, 'Campanha do contato', 'painel: campanha do contato vinculado');
+    assert.equal((await mcp({ limite: 100 })).itens.find((i) => i.id === f)?.campanha, 'Campanha do contato', 'MCP: campanha do contato vinculado');
+
+    // Revisar e concluir: a ação aberta validada pela versão é a que recebe rascunho e vira FEITA.
+    const kc = await post(op, { acao: 'registrar', nome: 'Concluir na mesma ação', telefone: '11999991003', canal: 'TELEFONE', chave: randomUUID() });
+    const alvo = { tipo: 'CONTATO', id: kc.id };
+    await post(op, { acao: 'agendar', alvo, esperada: null, proxima: { tipo: 'Ligar', data: hoje, responsavelId: u } });
+    const aberta = (await c.query('SELECT id FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL', [e, kc.id])).rows[0].id;
+    const acoes = async () => (await c.query<{ id: string; resultado: string | null; rascunho: string | null; responsavel: string }>(`SELECT id, resultado,
+      rascunho_followup AS rascunho, responsavel_id AS responsavel FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 ORDER BY criada_em, id`, [e, kc.id])).rows;
+    let item = (await doAlvo(kc.id))!;
+    assert.equal(item.acao, aberta);
+    await post(fila, { operacao: 'revisar', alvo, versao: item.versao, rascunho: 'Rascunho revisado', responsavelId: u });
+    assert.deepEqual(await acoes(), [{ id: aberta, resultado: null, rascunho: 'Rascunho revisado', responsavel: u }], 'revisar: mesma ação, sem substituta');
+    item = (await doAlvo(kc.id))!;
+    await post(fila, { operacao: 'concluir', alvo, versao: item.versao, rascunho: 'Texto final', responsavelId: '00000000-0000-4000-8000-000000000000' }, 404);
+    await post(fila, { operacao: 'concluir', alvo, versao: item.versao, rascunho: 'Texto final', responsavelId: u2 });
+    assert.deepEqual(await acoes(), [{ id: aberta, resultado: 'FEITA', rascunho: 'Texto final', responsavel: u2 }], 'concluir: o ID validado vira FEITA');
+    assert.equal((await c.query('SELECT responsavel_id FROM marketing_contatos WHERE id=$1', [kc.id])).rows[0].responsavel_id, u2);
+    assert.equal(await doAlvo(kc.id), undefined);
+    await post(fila, { operacao: 'concluir', alvo, versao: item.versao, rascunho: 'De novo', responsavelId: u }, 409);
+
+    // A página do MCP sai do banco com o total de todos; versão igual à do painel para o mesmo item.
+    const todos = (await ler()).itens;
+    assert.ok(todos.length >= 2, JSON.stringify(todos.map((i) => i.id)));
+    const pagina = await mcp({ inicio: 1, limite: 1 });
+    assert.equal(pagina.total, todos.length);
+    assert.deepEqual(pagina.itens.map((i) => [i.id, i.versao]), [[todos[1].id, todos[1].versao]]);
+    const depoisDoFim = await mcp({ inicio: todos.length + 5, limite: 10 });
+    assert.deepEqual([depoisDoFim.total, depoisDoFim.itens], [todos.length, []], 'página além do fim: total de todos, nenhum item');
+    const direta = await filaComercial(executor(c), e, hoje, Date.now(), undefined, { inicio: 0, limite: 1 });
+    assert.deepEqual([direta.total, direta.itens.length, direta.itens[0]?.id], [todos.length, 1, todos[0].id]);
+  } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
+});

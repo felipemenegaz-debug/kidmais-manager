@@ -1170,7 +1170,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.deepEqual([detDudaRev.origemCliente?.campanhaId, visClienteRev.vigente?.campanhaId], [VIS, VIS], "revisão de privacidade vê nos dois");
 
       // ---- P1 (demais leitores): fila de follow-up/MCP ----
-      const fila = await filaComercial(tx, G, "2026-12-03", Date.parse("2026-12-03T15:00:00Z"));
+      const { itens: fila } = await filaComercial(tx, G, "2026-12-03", Date.parse("2026-12-03T15:00:00Z"));
       const doHana = fila.find((l) => l.id === fHana), doIvo = fila.find((l) => l.id === fIvo);
       assert.ok(doHana && doIvo, "as duas negociações estão na fila: " + JSON.stringify(fila.map((l) => l.id)));
       assert.equal(doHana!.campanha, null, "fila: a campanha herdada do cartão anonimizado some");

@@ -1,16 +1,24 @@
-import { SQL_ORIGEM_NEGOCIACAO, sqlAtribuicaoOculta } from "../marketing/atribuicao.ts";
+import { sqlAtribuicaoOportunidadeVisivelCom132 } from "../marketing/atribuicao.ts";
 import type { Alvo, TIPOS_ACAO } from './modelo.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
 import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
 
+/*
+ * Regra da fila comercial. `dataPrometida` e `classificar` são a referência legível da regra; a leitura usa a mesma regra
+ * em SQL (sqlDataPrometida, sqlMotivo e sqlFilaDoItem), para classificar, ordenar, contar e paginar no banco. Um teste de
+ * paridade compara as duas sobre uma matriz de casos.
+ */
+
 // Só compromissos afirmativos com data explícita. A data da festa e perguntas sobre disponibilidade não são retornos.
 const fraseRetorno = /(?:^|[.!]\s+)(?:eu (?:te |lhe )?retorno|(?:te |lhe )retorno|(?:vou |vamos )(?:te |lhe )?(?:retornar|ligar|chamar)|(?:pode me (?:chamar|ligar)|me (?:chame|ligue)))\s+(?:no dia |dia |na |no )?(hoje|amanhã|amanha|segunda(?:-feira)?|terça(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sábado|domingo|\d{2}\/\d{2}\/\d{4})[.! ]*$/i;
+export const FRASE_RETORNO = fraseRetorno.source;
 export function dataPrometida(frase:string, dia:string) {
   const termo=fraseRetorno.exec(frase.trim())?.[1]?.toLowerCase();
   if (!termo) return null;
   if (termo.includes('/')) {
     const [d,m,a]=termo.split('/'), iso=`${a}-${m}-${d}`;
+    if (Number(a) < 1) return null;
     const data=new Date(iso+'T12:00:00Z');
     return Number.isFinite(data.getTime()) && data.toISOString().startsWith(iso) ? iso : null;
   }
@@ -21,17 +29,21 @@ export function dataPrometida(frase:string, dia:string) {
   base.setUTCDate(base.getUTCDate()+dias);
   return base.toISOString().slice(0,10);
 }
+/**
+ * `saida`: resposta comprovada da equipe (submetida, entregue ou eco do app do WhatsApp). `envio`: mensagem da equipe
+ * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado.
+ */
 export type Sinal = {
-  data: string | null; entrada: string | null; saida: string | null;
+  data: string | null; entrada: string | null; saida: string | null; envio?: string | null;
   proposta: string | null; feita: string | null; prometidaEm?: string | null;
 };
 export function classificar(s: Sinal, hoje: string, agora: number) {
-  const instante = (v: string | null) => v ? new Date(v).getTime() : -Infinity;
+  const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
   const entrada = instante(s.entrada), saida = instante(s.saida), feita = instante(s.feita);
   if (s.data && s.data > hoje) return null;
-  // Uma interação recente dá tempo à conversa mesmo quando há tarefa agendada.
-  if (agora - Math.max(entrada, saida) < 3_600_000) return null;
-  if (s.data && saida > instante(s.prometidaEm ?? null) && saida >= entrada && saida >= Date.parse(s.data+'T00:00:00-03:00')) return null;
+  // Uma interação recente (inclusive envio ainda em andamento) dá tempo à conversa mesmo quando há tarefa agendada.
+  if (agora - Math.max(entrada, saida, instante(s.envio)) < 3_600_000) return null;
+  if (s.data && saida > instante(s.prometidaEm) && saida >= entrada && saida >= Date.parse(s.data+'T00:00:00-03:00')) return null;
   if (s.data) return s.data < hoje ? 'Retorno vencido' : 'Retorno para hoje';
   if (entrada > Math.max(saida, feita)) return 'Mensagem aguardando resposta';
   const proposta = instante(s.proposta);
@@ -40,11 +52,74 @@ export function classificar(s: Sinal, hoje: string, agora: number) {
   return null;
 }
 
-type Linha = Sinal & { id: string; tipo: 'CONTATO' | 'FECHAMENTO'; nome: string;
-  conversa: string | null; responsavel: string | null; responsavelId: string | null;
-  tipoAcao: (typeof TIPOS_ACAO)[number] | null; acao: string | null; observacao: string | null; rascunho: string | null; campanha: string | null; };
-export async function filaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now(), alvo?:Alvo) {
-  const resultado = await tx.query<Linha & {frase:string|null; diaPromessa:string|null; prometidaEm:string|null}>(`WITH alvos AS (
+/** Fila do item classificado (referência de sqlFilaDoItem). */
+export function filaDoItem(s: Sinal, motivo: string) {
+  const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
+  return motivo === 'Proposta aguardando cliente' || Boolean(s.proposta && s.data && instante(s.proposta) >= instante(s.feita)
+    && (!s.entrada || instante(s.entrada) <= instante(s.proposta))) ? 'Propostas a retomar' : 'Follow-up';
+}
+
+const inf = (c: string) => `coalesce(${c}, '-infinity'::timestamptz)`;
+/**
+ * Texto em minúsculas, inclusive as letras acentuadas: o `~*` do PostgreSQL não iguala "Ã" a "ã" em toda base, e o
+ * JavaScript iguala. Como a expressão só tem letras minúsculas, casar sobre o texto em minúsculas dá o mesmo resultado.
+ */
+const sqlMinusculas = (texto: string) => `translate(lower(${texto}), 'ÃÇÁÂÀÉÊÍÓÔÕÚ', 'ãçáâàéêíóôõú')`;
+
+/** `dataPrometida` em SQL. `frase`, `dia` (date) e `regex` (o parâmetro com FRASE_RETORNO) são expressões SQL. */
+export function sqlDataPrometida(frase: string, dia: string, regex: string) {
+  const termo = `(regexp_match(regexp_replace(${sqlMinusculas(frase)}, '^\\s+|\\s+$', '', 'g'), ${regex}, 'i'))[1]`;
+  return `(SELECT CASE
+      WHEN t.termo IS NULL THEN NULL
+      -- Só dígitos ASCII chegam ao ::int (o \\d do PostgreSQL pode aceitar outros dígitos; o do JavaScript não).
+      WHEN t.termo LIKE '%/%' THEN CASE WHEN t.termo ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}$' THEN (SELECT CASE WHEN x.a >= 1 AND x.m BETWEEN 1 AND 12 THEN CASE
+          WHEN x.d BETWEEN 1 AND extract(day FROM make_date(x.a, x.m, 1) + interval '1 month' - interval '1 day')::int
+          THEN make_date(x.a, x.m, x.d)::text END END
+        FROM (SELECT substr(t.termo, 1, 2)::int AS d, substr(t.termo, 4, 2)::int AS m, substr(t.termo, 7, 4)::int AS a) x) END
+      ELSE ((${dia})::date + CASE WHEN t.termo = 'hoje' THEN 0
+        ELSE coalesce(nullif(((array_position(ARRAY['domingo','segunda','terça','quarta','quinta','sexta','sábado'], split_part(t.termo, '-', 1)) - 1)
+          - extract(dow FROM (${dia})::date)::int + 7) % 7, 0), CASE WHEN array_position(ARRAY['domingo','segunda','terça','quarta','quinta','sexta','sábado'], split_part(t.termo, '-', 1)) IS NULL THEN 1 ELSE 7 END) END)::text
+    END FROM (SELECT ${termo} AS termo) t)`;
+}
+
+type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string };
+/** `classificar` em SQL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
+export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
+  return `CASE
+    WHEN ${s.data} > ${hoje} THEN NULL
+    WHEN greatest(${inf(s.entrada)}, ${inf(s.saida)}, ${inf(s.envio)}) > ${agora} - interval '1 hour' THEN NULL
+    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > ${inf(s.prometidaEm)} AND ${inf(s.saida)} >= ${inf(s.entrada)}
+      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz THEN NULL
+    WHEN ${s.data} IS NOT NULL THEN CASE WHEN ${s.data} < ${hoje} THEN 'Retorno vencido' ELSE 'Retorno para hoje' END
+    WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta'
+    WHEN ${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND ${inf(s.entrada)} <= ${s.proposta}
+      AND greatest(${s.proposta}, ${inf(s.saida)}) <= ${agora} - interval '48 hours' THEN 'Proposta aguardando cliente'
+  END`;
+}
+/** Fila do item já classificado: propostas a retomar ou follow-up. */
+export function sqlFilaDoItem(s: ColunasSinal, motivo: string) {
+  return `CASE WHEN ${motivo} = 'Proposta aguardando cliente' OR (${s.proposta} IS NOT NULL AND ${s.data} IS NOT NULL
+      AND ${s.proposta} >= ${inf(s.feita)} AND (${s.entrada} IS NULL OR ${s.entrada} <= ${s.proposta}))
+    THEN 'Propostas a retomar' ELSE 'Follow-up' END`;
+}
+
+type Item = { id: string; tipo: 'CONTATO' | 'FECHAMENTO'; nome: string;
+  conversa: string | null; responsavel: string | null; responsavelId: string | null; data: string | null;
+  tipoAcao: (typeof TIPOS_ACAO)[number] | null; acao: string | null; observacao: string | null; rascunho: string | null;
+  feita: string | null; proposta: string | null; entrada: string | null; saida: string | null; campanha: string | null;
+  prometidaEm: string | null; motivo: string; fila: 'Propostas a retomar' | 'Follow-up' };
+export type Pagina = { inicio: number; limite: number };
+
+const COLUNAS: ColunasSinal = { data: 'e.data', entrada: 'e.entrada', saida: 'e.saida', envio: 'e.envio', proposta: 'e.proposta', feita: 'e.feita', prometidaEm: 'e."prometidaEm"' };
+const ORDEM = (x: string) => `${x}.ordem_data NULLS LAST, ${x}.id, ${x}.conversa NULLS LAST, ${x}.acao NULLS LAST`;
+
+/**
+ * Fila comercial da empresa: classificada, ordenada e contada no banco. Sem `pagina`, devolve todos os itens; com ela,
+ * só os da página, e `total` conta todos sem trazê-los.
+ */
+export async function filaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now(), alvo?: Alvo, pagina?: Pagina) {
+  const ambiente = ambienteDoDeploy();
+  const resultado = await tx.query<Item & { total: number }>(`WITH alvos AS (
     SELECT k.id, 'CONTATO' AS tipo, k.nome, k.responsavel_id, k.id AS contato
     FROM marketing_contatos k WHERE k.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='CONTATO' AND k.id=$4)) AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')
     UNION ALL
@@ -52,16 +127,21 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
       (SELECT k.id FROM marketing_contatos k WHERE k.empresa_id=$1 AND k.fechamento_id=f.id ORDER BY k.recebido_em DESC,k.id LIMIT 1)
     FROM fechamentos f LEFT JOIN clientes c ON c.id=f.cliente_id AND c.empresa_id=$1
     WHERE f.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='FECHAMENTO' AND f.id=$4)) AND f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO')
-  )
+  ), base AS (
   SELECT a.id,a.tipo,coalesce(a.nome,'Sem cliente') AS nome,cv.id AS conversa,u.nome AS responsavel,
-    u.id AS "responsavelId",p.data::text,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,
-    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,cp.nome AS campanha,
-    promessa.texto AS frase,promessa.criada_em AS "prometidaEm",(promessa.criada_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS "diaPromessa"
+    u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,
+    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,
+    promessa.criada_em AS "prometidaEm",
+    CASE WHEN promessa.criada_em > ${inf('h.feita')}
+      THEN ${sqlDataPrometida('promessa.texto', "(promessa.criada_em AT TIME ZONE 'America/Sao_Paulo')::date", '$3')} END AS prometida
   FROM alvos a LEFT JOIN whatsapp_atendimento_oportunidades w ON w.contato_id=a.contato AND w.empresa_id=$1
   LEFT JOIN whatsapp_atendimento_conversas cv ON cv.id=w.conversa_id AND cv.empresa_id=$1 AND cv.ambiente=$2
   LEFT JOIN LATERAL (SELECT max(criada_em) FILTER (WHERE direcao='ENTRADA') AS entrada,
-    max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE','PENDENTE','ENVIANDO','INCERTO')
+    max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE')
       AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS saida,
+    -- Sem comprovação de envio: não é resposta, só evita um segundo contato na mesma hora.
+    max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('PENDENTE','ENVIANDO','INCERTO')
+      AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS envio,
     max(criada_em) FILTER (WHERE ${SQL_MENSAGEM_PROPOSTA}) AS proposta
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
   LEFT JOIN LATERAL (SELECT texto,criada_em FROM whatsapp_atendimento_mensagens
@@ -69,7 +149,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
       ((direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')
         AND texto !~* '(pode me|me chame|me ligue)') OR
        (direcao='ENTRADA' AND texto ~* '(pode me|me chame|me ligue)'))
-      AND texto ~* $3
+      AND ${sqlMinusculas('texto')} ~* $3
     ORDER BY criada_em DESC,id DESC LIMIT 1) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
@@ -77,23 +157,33 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     FROM oportunidades_acoes WHERE empresa_id=$1 AND resultado='FEITA'
     AND (CASE WHEN a.tipo='CONTATO' THEN contato_id ELSE fechamento_id END)=a.id) h ON true
   LEFT JOIN usuarios_administrativos u ON u.id=coalesce(a.responsavel_id,p.responsavel_id,cv.responsavel_id)
-  LEFT JOIN marketing_atribuicoes at ON at.empresa_id=$1 AND at.vigente AND at.alvo_id=a.id AND at.alvo_tipo=a.tipo
+  -- Campanha pela atribuição EFETIVA da oportunidade (negociação, herdada do cliente ou contato vinculado), com a regra
+  -- única de visibilidade: a mesma da conversão por campanha e do painel de Marketing.
+  LEFT JOIN marketing_contatos k ON k.id=a.contato AND k.empresa_id=$1
   LEFT JOIN fechamentos f ON a.tipo='FECHAMENTO' AND f.id=a.id AND f.empresa_id=$1
-  LEFT JOIN LATERAL (${SQL_ORIGEM_NEGOCIACAO}) herdada ON f.id IS NOT NULL
-  -- Rodada 5 (P1): a campanha some quando a atribuição que a fornece vem de cartão anonimizado (regra única pela origem).
-  LEFT JOIN marketing_campanhas cp ON cp.id=coalesce(at.campanha_id,herdada.campanha_id) AND cp.empresa_id=$1
-    AND NOT ${sqlAtribuicaoOculta("CASE WHEN at.campanha_id IS NOT NULL THEN at.id ELSE herdada.id END")}
+  LEFT JOIN LATERAL (${sqlAtribuicaoOportunidadeVisivelCom132(ambiente)}) at ON true
+  LEFT JOIN marketing_campanhas cp ON cp.id=at.campanha_id AND cp.empresa_id=$1
   WHERE w.anonimizado_em IS NULL AND (w.contato_id IS NULL OR w.ambiente=$2)
     AND NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA'
-  ORDER BY p.data NULLS LAST,a.id`, [empresa, ambienteDoDeploy(), fraseRetorno.source,alvo?.id ?? null,alvo?.tipo ?? null]);
-  return resultado.rows.flatMap(({frase,diaPromessa,...l}) => {
-    if (l.tipoAcao && !['WhatsApp','Ligar','Cobrar'].includes(l.tipoAcao)) return [];
-    const promessa = frase && diaPromessa && new Date(l.prometidaEm!).getTime() > (l.feita ? new Date(l.feita).getTime() : -Infinity)
-      ? dataPrometida(frase,diaPromessa) : null;
-    if (promessa && (!l.data || promessa>l.data)) l.data=promessa;
-    const motivo = classificar(l, hoje, agora);
-    if (!motivo) return [];
-    const proposta = motivo === 'Proposta aguardando cliente' || Boolean(l.proposta && l.data && Number(new Date(l.proposta)) >= (l.feita ? Number(new Date(l.feita)) : -Infinity) && (!l.entrada || Number(new Date(l.entrada))<=Number(new Date(l.proposta))));
-    return [{ ...l, motivo, fila: proposta ? 'Propostas a retomar' : 'Follow-up' }];
+    AND (p.tipo IS NULL OR p.tipo IN ('WhatsApp','Ligar','Cobrar'))
+  ), ef AS (
+    SELECT b.*, CASE WHEN b.prometida IS NOT NULL AND (b.data_acao IS NULL OR b.prometida > b.data_acao) THEN b.prometida ELSE b.data_acao END AS data
+    FROM base b
+  ), cl AS (
+    SELECT e.*, ${sqlMotivo(COLUNAS, '$6::text', '$7::timestamptz')} AS motivo FROM ef e
+  ), fi AS (
+    SELECT e.*, ${sqlFilaDoItem(COLUNAS, 'e.motivo')} AS fila FROM cl e WHERE e.motivo IS NOT NULL
+  )
+  SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",pg.data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
+    pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
+  FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $9::int OFFSET $8::int) pg ON true
+  ORDER BY ${ORDEM('pg')}`, [empresa, ambiente, FRASE_RETORNO, alvo?.id ?? null, alvo?.tipo ?? null,
+    hoje, new Date(agora).toISOString(), pagina?.inicio ?? 0, pagina?.limite ?? null]);
+  const total = resultado.rows[0]?.total ?? 0;
+  const itens: Item[] = resultado.rows.filter((l) => l.id !== null).map((l) => {
+    const item: Item & { total?: number } = { ...l };
+    delete item.total;
+    return item;
   });
+  return { itens, total };
 }

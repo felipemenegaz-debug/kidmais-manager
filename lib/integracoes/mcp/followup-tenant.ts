@@ -13,8 +13,8 @@ export async function followupNoTenant(tx:DbExecutor, tenant:TenantComprovado, e
   await exigirRecursoPlano(tx,tenant.empresaComprovada,'MARKETING');
   await exigirCapacidadeMarketing(tx,tenant,escrita?'MARKETING_CAMPANHAS_EDITAR':'MARKETING_VISUALIZAR');
   if (escrita) return atualizarFollowup(tx,tenant,input);
-  const {hoje,itens}=await lerFila(tx,tenant);
-  const {inicio,limite}=paginaFollowupSchema.parse(input);
-  return {hoje,usuarioId:tenant.usuarioId,total:itens.length,itens:itens.slice(inicio,inicio+limite).map(({id,tipo,nome,conversa,responsavelId,rascunho,motivo,campanha,data,versao})=>
+  const pagina=paginaFollowupSchema.parse(input);
+  const {hoje,total,itens}=await lerFila(tx,tenant,undefined,pagina);
+  return {hoje,usuarioId:tenant.usuarioId,total,itens:itens.map(({id,tipo,nome,conversa,responsavelId,rascunho,motivo,campanha,data,versao})=>
     ({id,tipo,nome,conversa,responsavelId,rascunho,motivo,campanha,data,versao}))};
 }
