@@ -3,9 +3,9 @@ import { dialogo } from '@/components/JanelaConfirmacao';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminFetch } from '@/lib/http/admin-fetch';
-import { diagnosticoModelo, opcionaisNaoUsados, problemasDoConteudo, type ConteudoModelo } from '@/lib/contratos/modelo-empresa/conteudo';
+import { camposCurtos, diagnosticoModelo, opcionaisNaoUsados, problemasDoConteudo, type ConteudoModelo } from '@/lib/contratos/modelo-empresa/conteudo';
 import { trechosIncompativeisPj } from '@/lib/contratos/modelo-empresa/compatibilidade-pj';
-import { conferidaDe, type ContratadaEfetiva } from '@/lib/contratos/modelo-empresa/contratada';
+import { conferidaDe, pendenciasPublicacao, type ContratadaEfetiva } from '@/lib/contratos/modelo-empresa/contratada';
 import {
   adicionarClausula, alterarTexto, comIds, destinoDoInserir, inserirCampo, moverClausula, removerClausula, semIds, trocarPorCampo,
   type ConteudoTela, type Cursor, type Destino, type Resultado,
@@ -13,7 +13,7 @@ import {
 import { detectarValoresFixos, versaoTexto, type ValorFixo } from '@/lib/contratos/modelo-empresa/valores-fixos';
 import { criarControleSalvamento, mensagemEncerrado, MENSAGEM_CONFLITO, type ControleSalvamento, type EstadoSalvamento as EstadoDoSalvamento, type RespostaServidor } from './modelo-contrato/controleSalvamento';
 import { PERGUNTA_SAIDA, PERGUNTA_SAIDA_ENVIO, deveConfirmarSaida, registrarPerguntaDasAbas } from './modelo-contrato/protegerSaida';
-import { BlocoIdentificacao, ClausulaLeitura, ContadorPublicar, EstadoSalvamento, ListaValoresFixos, PainelObrigatorios } from './modelo-contrato/partes';
+import { AvisoPendencias, BlocoIdentificacao, ClausulaLeitura, ContadorPublicar, EstadoSalvamento, ListaValoresFixos, PainelObrigatorios } from './modelo-contrato/partes';
 import styles from './workspace.module.css';
 import imp from './importacao-tabela.module.css';
 import mc from './modelo-contrato.module.css';
@@ -208,6 +208,9 @@ export default function ModeloContrato() {
     if (!controle || !conteudoRef.current) return;
     const abertura = aberturaRef.current;
     setErro(''); setAviso('');
+    // 1 caractere na razão social ou na cidade: o servidor recusaria com "Dados inválidos."; avisa o campo e não envia.
+    const curto = camposCurtos(semIds(conteudoRef.current));
+    if (curto) { setErro(curto); return; }
     const r = await controle.salvar(obter);
     if (abertura !== aberturaRef.current || (!r.ok && r.ignorada)) return;
     if (r.ok) {
@@ -370,6 +373,14 @@ export default function ModeloContrato() {
 
   const servidor = useMemo(() => (conteudo ? semIds(conteudo) : null), [conteudo]);
   const problemas = useMemo(() => (servidor ? problemasDoConteudo(servidor) : []), [servidor]);
+  // Razão social e cidade da assinatura vazias no rascunho: pendência pelo valor efetivo (mesma função do servidor).
+  // Sem a contratada efetiva (quem não gere a empresa não vê o perfil), a razão social não é pendência confirmada: o
+  // perfil pode fornecê-la; a tela só diz que quem gere a empresa confere (revisão Astra r1, P3).
+  // Com erro na leitura do perfil a razão social efetiva também é desconhecida (e o campo do modelo fica oculto): só a
+  // cidade é pendência confirmada; a tela orienta a usar "Atualizar dados da empresa" (revisão Astra r2, P3).
+  const efetivaConhecida = Boolean(contratada && contratada.estado !== 'ERRO');
+  const pendencias = useMemo(() => (servidor ? pendenciasPublicacao(servidor, contratada).filter((p) => efetivaConhecida || p !== 'razao_social') : []), [servidor, contratada, efetivaConhecida]);
+  const razaoSocialAConferir = Boolean(servidor && !efetivaConhecida && servidor.contratada.nome.trim().length < 2);
   // Entrega B (R2-2/R21-2): não impede publicar; avisa que este texto não gera contrato para cliente pessoa jurídica.
   const trechosPj = useMemo(() => (servidor ? trechosIncompativeisPj(servidor) : []), [servidor]);
   const diagnostico = useMemo(() => (conteudo ? diagnosticoModelo(conteudo) : null), [conteudo]);
@@ -382,7 +393,7 @@ export default function ModeloContrato() {
     return [...m.entries()];
   }, [painel]);
   const outrosProblemas = problemas.filter((p) => !p.startsWith('Falta nas cláusulas:')).length;
-  const podePublicar = Boolean(diagnostico && diagnostico.incluidos === diagnostico.total && !problemas.length && contratada && contratada.estado !== 'ERRO' && !bloqueado && !ocupado);
+  const podePublicar = Boolean(diagnostico && diagnostico.incluidos === diagnostico.total && !problemas.length && !pendencias.length && contratada && contratada.estado !== 'ERRO' && !bloqueado && !ocupado);
 
   const perguntaSaida = saida && <div className={imp.overlay} role="dialog" aria-label="Sair sem salvar">
     <div className={imp.dialogo}>
@@ -469,7 +480,7 @@ export default function ModeloContrato() {
     <header className={styles.header}><h1>Revise o modelo de contrato</h1><span className={styles.badge}>{rascunho.arquivoNome}</span></header>
     <div className={styles.content}>
       <div className={mc.topo}>
-        <ContadorPublicar incluidos={diagnostico.incluidos} total={diagnostico.total} outrosProblemas={outrosProblemas} contratadaErro={contratada?.estado === 'ERRO'} semPerfil={!contratada} />
+        <ContadorPublicar incluidos={diagnostico.incluidos} total={diagnostico.total} outrosProblemas={outrosProblemas} contratadaErro={contratada?.estado === 'ERRO'} semPerfil={!contratada} pendencias={pendencias} />
         <div className={styles.actions}>
           <button type="button" disabled={ocupado || publicando} onClick={() => void previa()}>Prévia em PDF</button>
           <AdminPrimaryButton disabled={!podePublicar} onClick={() => setConfirmando(true)}>Publicar modelo</AdminPrimaryButton>
@@ -477,6 +488,7 @@ export default function ModeloContrato() {
       </div>
       <p role="alert">{erro}</p>
       {aviso && <p role="status">{aviso}</p>}
+      <AvisoPendencias pendencias={pendencias} razaoSocialAConferir={razaoSocialAConferir} perfilComErro={contratada?.estado === 'ERRO'} />
       {encerrado && <section className={imp.alerta} role="alert">
         <strong>✕ {mensagemEncerrado(encerrado)}</strong> O texto abaixo fica só para consulta.
         <div className={styles.actions}><button type="button" onClick={() => abrir(null)}>Voltar à lista</button></div>

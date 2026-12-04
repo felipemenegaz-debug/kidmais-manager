@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { CAMPOS_CONTRATO } from "./campos.ts";
-import { conteudoModeloSchema } from "./conteudo.ts";
+import { conteudoRascunhoSchema } from "./conteudo.ts";
 
 /**
  * O que o modelo devolve ao ler o contrato em PDF da loja: o texto do contrato com {{campos}} no lugar dos dados de
- * cada festa, mais avisos do que não conseguiu mapear. É rascunho para revisão humana, nunca contrato publicado.
+ * cada festa, mais avisos do que não conseguiu mapear. É rascunho para revisão humana, nunca contrato publicado:
+ * razão social e cidade da assinatura em branco no PDF chegam vazias e viram pendência na revisão.
  */
 export const leituraContratoSchema = z.object({
-  conteudo: conteudoModeloSchema,
+  conteudo: conteudoRascunhoSchema,
   avisos: z.array(z.string().max(400)).max(40),
 }).strict();
 
