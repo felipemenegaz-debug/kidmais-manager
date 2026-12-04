@@ -45,7 +45,8 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
       {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}/>)}</section>)}</section>;
 }
-function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void}) {
+/** Cartão da fila (exportado para o teste do estado ocupado). */
+export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void}) {
   const [texto,setTexto] = useState(item.rascunho ?? (item.fila==='Propostas a retomar'
     ? 'Olá! Conseguiu avaliar a proposta? Posso esclarecer alguma dúvida?' : 'Olá! Estou retomando nossa conversa. Como posso ajudar?'));
   const [responsavel,setResponsavel] = useState(item.responsavelId ?? dados.usuarioId);
@@ -55,12 +56,15 @@ function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atua
   const [erro,setErro] = useState('');
   async function salvar(operacao:string) {
     setOcupado(true);
+    setErro('');
     try {
       await enviarMarketing(api,{alvo:{id:item.id,tipo:item.tipo},versao:item.versao,operacao,
         ...(operacao==='adiar'?{data}:{}),rascunho:texto,responsavelId:responsavel});
       confirmar(operacao==='adiar'?'Retorno adiado.':operacao==='concluir'?'Ação concluída.':'Revisão salva.');
       window.dispatchEvent(new Event('iafest:followup'));
-    } catch(e) { setErro(e instanceof Error?e.message:'Falha ao salvar.'); setOcupado(false); }
+    } catch(e) { setErro(e instanceof Error?e.message:'Falha ao salvar.'); }
+    // Também no sucesso: salvar sem mudar nada devolve a mesma versão, e o cartão (mesma chave) continua montado.
+    finally { setOcupado(false); }
   }
   return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo} {item.data} · {item.responsavel ?? 'Sem responsável'}</p>
     <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
