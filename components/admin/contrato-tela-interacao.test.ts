@@ -352,7 +352,7 @@ test('Frente C UX: modelo da empresa sem aviso; empresa nova sem modelo com o te
 test('Frente C UX: botões principais da tela de contratos com a classe visual de botão principal', () => comJanela(async () => {
   const { r } = await avisos(dadosFonte('COMPLETA', 'COMPLETA', KIDMAIS_SEM_MODELO));
   const principais = elementos(r).filter(e => e.type === 'button' && e.props['data-km-primario'] !== undefined);
-  assert.ok(principais.some(e => texto(e) === 'Preparar documento'), 'preparação mostra "Preparar documento"');
+  assert.ok(principais.some(e => texto(e) === 'Gerar PDF'), 'preparação mostra "Gerar PDF"');
   for (const b of principais) assert.equal(b.props.className, 'primario', texto(b));
 }));
 
@@ -897,7 +897,7 @@ test('F1b: confirmar não envia nada por 10 s — aviso, contagem e Desfazer na 
   const contagem = achar(faixa, 'p', /^Falta/);
   assert.equal(texto(contagem), 'Faltam 10 segundos'); assert.equal(contagem.props.role, undefined, 'contagem fora da região anunciada');
   assert.equal(achar(faixa, 'button', 'Desfazer').props.disabled, undefined, 'Desfazer não depende da ocupação');
-  for (const rotulo of ['Preparar documento', 'Editar dados desta revisão', 'Revalidar destino', 'Recusar condição comercial', 'Descartar alteração']) assert.equal(achar(r, 'button', rotulo).props.disabled, true, rotulo);
+  for (const rotulo of ['Gerar PDF', 'Editar dados desta revisão', 'Revalidar destino', 'Recusar condição comercial', 'Descartar alteração']) assert.equal(achar(r, 'button', rotulo).props.disabled, true, rotulo);
   t.mock.timers.tick(9_000); r = await c.m.ciclo();
   assert.equal(c.posts.length, 0, 'nada antes dos 10 s');
   assert.equal(texto(achar(r, 'p', /^Falta/)), 'Falta 1 segundo');
@@ -906,12 +906,12 @@ test('F1b: confirmar não envia nada por 10 s — aviso, contagem e Desfazer na 
   assert.deepEqual(c.posts[0], { url: `/api/admin/contratos/versoes/${A3}`, corpo: { acao: 'cancelar_revisao', revisao: 1, motivo: 'Mudou de ideia', esperadoEdicao: { versaoId: A3, revisao: 1, estado: 'EM_ELABORACAO', versaoEmPreparacaoId: A3 } } });
   assert.equal(achar(r, 'p', contratoTela.AVISO_CONFIRMANDO_DESCARTE).props.role, 'status');
   assert.equal(temBotao(r, 'Desfazer'), false, 'sem Desfazer depois do envio'); assert.equal(pendente(r), false);
-  assert.equal(achar(r, 'button', 'Preparar documento').props.disabled, true, 'contrato ocupado até a resposta');
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, true, 'contrato ocupado até a resposta');
   t.mock.timers.tick(60_000); soltar(); await c.m.ciclo(); r = await c.m.ciclo();
   assert.equal(c.posts.length, 1, 'um único pedido');
   assert.equal(c.leituras, 2, 'a tela relê o contrato depois do 200');
   assert.equal(elementos(r).some(e => texto(e) === contratoTela.AVISO_CONFIRMANDO_DESCARTE), false);
-  assert.equal(achar(r, 'button', 'Preparar documento').props.disabled, false, 'livre depois da resposta');
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, false, 'livre depois da resposta');
   assert.equal(alerta(r), '');
 }));
 
@@ -927,7 +927,7 @@ test('F1b: Desfazer — zero pedidos, aviso "Descarte desfeito" e os botões vol
   assert.equal(c.posts.length, 0);
   assert.equal(pendente(r), false); assert.equal(temBotao(r, 'Desfazer'), false);
   assert.equal(achar(r, 'p', contratoTela.AVISO_DESCARTE_DESFEITO).props.role, 'status');
-  for (const rotulo of ['Preparar documento', 'Editar dados desta revisão', 'Descartar alteração']) assert.equal(achar(r, 'button', rotulo).props.disabled, false, rotulo);
+  for (const rotulo of ['Gerar PDF', 'Editar dados desta revisão', 'Descartar alteração']) assert.equal(achar(r, 'button', rotulo).props.disabled, false, rotulo);
   assert.equal(c.leituras, 1, 'nada relido');
 }));
 
@@ -1056,7 +1056,7 @@ test('F1b (P2 do Astra r4): em A, o POST do descarte dá 200 e a releitura falha
   t.mock.timers.tick(contratoTela.ESPERA_DESCARTE_MS); await c.m.ciclo(); const r = await c.m.ciclo();
   assert.equal(c.leituras, 2, 'o 200 disparou a releitura de A');
   assert.equal(alerta(r), contratoTela.DESCARTE_SEM_ATUALIZAR);
-  for (const rotulo of ['Descartar alteração', 'Desfazer', 'Preparar documento', 'Editar dados desta revisão']) assert.equal(temBotao(r, rotulo), false, rotulo);
+  for (const rotulo of ['Descartar alteração', 'Desfazer', 'Gerar PDF', 'Editar dados desta revisão']) assert.equal(temBotao(r, rotulo), false, rotulo);
   assert.equal(c.posts.length, 1, 'um único POST');
 }));
 
@@ -1075,7 +1075,7 @@ test('F1b (P2 do Astra r3): A → B → A, o POST dá 200 e a releitura da volta
   soltarPost(); await c.m.ciclo(); r = await c.m.ciclo();
   assert.equal(c.leituras, 3, 'o 200 disparou a releitura de A');
   assert.equal(alerta(r), contratoTela.DESCARTE_SEM_ATUALIZAR);
-  for (const rotulo of ['Descartar alteração', 'Desfazer', 'Preparar documento', 'Editar dados desta revisão', 'Recusar condição comercial']) assert.equal(temBotao(r, rotulo), false, rotulo);
+  for (const rotulo of ['Descartar alteração', 'Desfazer', 'Gerar PDF', 'Editar dados desta revisão', 'Recusar condição comercial']) assert.equal(temBotao(r, rotulo), false, rotulo);
   assert.equal(c.posts.length, 1);
 }));
 
@@ -1201,4 +1201,475 @@ test('F1b: data da festa já passou — passo "Mais → Cancelar contratação",
     assert.doesNotMatch(texto(f), /já passou/);
     assert.equal(temBotao(f, versaoReferencia.PASSO_RETOMAR), false);
   } finally { hojeFalso.valor = antes; }
+}));
+
+// F3a-2: PDF automático depois de gerar o contrato (`pdf=auto`) e depois de salvar; "Gerar PDF de novo" no Mais.
+const A3_PDF = '00000000-0000-4000-8000-0000000000a3';
+function cenarioPdf(opcoes: { q: string; comPdf?: boolean; conferido?: boolean; falharLeituraDepoisDe?: string | ((corpo: Record<string, unknown>) => boolean); respostas?: Record<string, (corpo: Record<string, unknown>, u: string) => Response> }) {
+  const posts: Array<Record<string, unknown>> = [], urls: string[] = [], navegacoes: string[] = [], url = { q: opcoes.q };
+  let leituras = 0, falharProxima = false, proxima: { espera?: Promise<void>; falhar?: boolean } | null = null;
+  const extras: Array<Record<string, unknown>> = [];
+  let ajusteVersao: Record<string, unknown> | null = null;
+  const painel = () => {
+    const d = dados();
+    if (ajusteVersao) { const a = ajusteVersao; d.versoes = d.versoes.map(v => v.id === A3_PDF ? { ...v, ...a } : v) as typeof d.versoes; }
+    if (opcoes.conferido) d.versoes = d.versoes.map(v => v.id === A3_PDF ? { ...v, documento_revisado_id: 'doc-r1' } : v) as typeof d.versoes;
+    return { ...d, documentos: [...extras, ...(opcoes.comPdf ? [{ id: 'doc-r1', contrato_versao_id: A3_PDF, categoria: 'CONTRATO', revisao: 1, criado_em: '2026-12-04T07:00:00Z' }] : [])] };
+  };
+  const m = montar(url, async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') {
+      if (u.includes(OUTRO)) return Response.json({ ok: true, data: painelOutroPdf() });
+      leituras++;
+      if (proxima) { const p = proxima; proxima = null; if (p.espera) await p.espera; if (p.falhar) return Response.json({ ok: false, erro: 'Leitura indisponível.' }, { status: 503 }); }
+      if (falharProxima) { falharProxima = false; return Response.json({ ok: false, erro: 'Leitura indisponível.' }, { status: 503 }); }
+      return Response.json({ ok: true, data: painel() });
+    }
+    const corpo = JSON.parse(String(init.body)) as Record<string, unknown>;
+    posts.push(corpo); urls.push(u);
+    const falhar = opcoes.falharLeituraDepoisDe;
+    if (typeof falhar === 'function' ? falhar(corpo) : falhar === corpo.acao) falharProxima = true;
+    const resposta = opcoes.respostas?.[String(corpo.acao)];
+    return resposta ? resposta(corpo, u) : Response.json({ ok: true, data: corpo.acao === 'gerar_pdf' ? { documentoId: 'doc-novo' } : {} });
+  }, navegacoes, { '@/components/JanelaConfirmacao': { dialogo: { confirmar: async (_t: string, _m: string, acao?: () => Promise<void>) => { await acao?.(); return true; }, perguntar: async () => '', avisar: async () => undefined } } });
+  return { m, url, posts, urls, navegacoes, leituras: () => leituras,
+    // Próxima leitura de A: segurada até `espera` e/ou com falha.
+    proximaLeitura: (p: { espera?: Promise<void>; falhar?: boolean }) => { proxima = p; },
+    // PDF mais novo da revisão 1 (o painel lista do mais novo para o mais antigo).
+    novoPdf: (id: string) => { extras.unshift({ id, contrato_versao_id: A3_PDF, categoria: 'CONTRATO', revisao: 1, criado_em: '2026-12-04T08:00:00Z' }); },
+    // Próximas leituras de A trazem a versão em preparação com estes campos (ex.: revisão salva por outra pessoa).
+    mudarVersao: (a: Record<string, unknown>) => { ajusteVersao = a; } };
+}
+// Contrato B da troca A → B: mesma forma, versão em preparação com outro id (o pedido do PDF diz de quem é).
+const B3_PDF = '00000000-0000-4000-8000-0000000000b3';
+function painelOutroPdf() {
+  const d = doOutro();
+  return { ...d, documentos: [], fluxo: { ...d.fluxo, versao_em_preparacao_id: B3_PDF },
+    versoes: d.versoes.map(v => v.id === A3_PDF ? { ...v, id: B3_PDF } : v),
+    revisoesOperacionais: d.revisoesOperacionais.map(r => r.contrato_versao_id === A3_PDF ? { ...r, contrato_versao_id: B3_PDF } : r) };
+}
+function adiado() { let soltar: () => void = () => {}; const promessa = new Promise<void>(ok => { soltar = ok; }); return { promessa, soltar: () => soltar() }; }
+const pedidosPdf = (posts: Array<Record<string, unknown>>) => posts.filter(p => p.acao === 'gerar_pdf');
+
+test('F3a-2: contrato recém-gerado (pdf=auto) sem PDF — um gerar_pdf da revisão, o marcador sai do endereço e novas leituras não repetem', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}&pdf=auto` });
+  await c.m.ciclo(); await c.m.ciclo(); await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 1 }]);
+  assert.ok(c.navegacoes.includes(`replace /admin/contratos?contratoId=${ID}`), c.navegacoes.join(' | '));
+  assert.ok(c.leituras() >= 2, 'a tela relê depois do PDF');
+}));
+
+test('F3a-2: pdf=auto com PDF da revisão já gerado não chama de novo; sem o marcador, abrir não gera', () => comJanela(async () => {
+  const comPdf = cenarioPdf({ q: `contratoId=${ID}&pdf=auto`, comPdf: true });
+  await comPdf.m.ciclo(); await comPdf.m.ciclo();
+  assert.deepEqual(comPdf.posts, []);
+  assert.ok(comPdf.navegacoes.includes(`replace /admin/contratos?contratoId=${ID}`), 'o marcador sai mesmo sem gerar');
+  const semMarcador = cenarioPdf({ q: `contratoId=${ID}` });
+  await semMarcador.m.ciclo(); await semMarcador.m.ciclo();
+  assert.deepEqual(semMarcador.posts, []);
+  assert.deepEqual(semMarcador.navegacoes, []);
+}));
+
+test('F3a-2: "Salvar revisão" com revisão nova gera o PDF dessa revisão; sem mudança (reutilizado) não gera', () => comJanela(async () => {
+  const nova = cenarioPdf({ q: `contratoId=${ID}`, respostas: { salvar: () => Response.json({ ok: true, data: { revisao: 2 } }) } });
+  await clicarAsync(await nova.m.ciclo(), 'Salvar revisão'); await nova.m.ciclo();
+  assert.deepEqual(nova.posts.map(p => p.acao), ['salvar', 'gerar_pdf']);
+  assert.deepEqual(pedidosPdf(nova.posts), [{ acao: 'gerar_pdf', revisao: 2 }]);
+  const igual = cenarioPdf({ q: `contratoId=${ID}`, respostas: { salvar: () => Response.json({ ok: true, data: { revisao: 1, reutilizado: true } }) } });
+  await clicarAsync(await igual.m.ciclo(), 'Salvar revisão'); await igual.m.ciclo();
+  assert.deepEqual(igual.posts.map(p => p.acao), ['salvar']);
+}));
+
+test('F3a-2: PDF falhou depois de salvar — o salvo fica, a mensagem traz o motivo do servidor e "Gerar PDF" continua', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    salvar: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => Response.json({ ok: false, erro: 'Cadastro mudou. Salve a revisão e revise o novo documento.', codigo: 'CONFLITO' }, { status: 409 }),
+  } });
+  await clicarAsync(await c.m.ciclo(), 'Salvar revisão'); const r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.mensagemPdfFalhou('Cadastro mudou. Salve a revisão e revise o novo documento.'));
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, false);
+  assert.equal(c.posts.filter(p => p.acao !== 'salvar' && p.acao !== 'gerar_pdf').length, 0, 'nada é desfeito');
+}));
+
+test('F3a-2: "Gerar PDF de novo" só no Mais e só com PDF da revisão; pede documento novo; sai o "Gerar PDF da revisão" duplicado', () => comJanela(async () => {
+  const sem = cenarioPdf({ q: `contratoId=${ID}` });
+  let r = await sem.m.ciclo(); clicar(r, 'Mais'); r = await sem.m.ciclo();
+  assert.equal(temBotao(r, 'Gerar PDF de novo'), false);
+  assert.equal(temBotao(r, 'Gerar PDF da revisão'), false);
+  const com = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true });
+  r = await com.m.ciclo();
+  assert.equal(temBotao(r, 'Gerar PDF'), false, 'com PDF, a faixa não oferece gerar');
+  clicar(r, 'Mais'); r = await com.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); await com.m.ciclo();
+  assert.deepEqual(pedidosPdf(com.posts), [{ acao: 'gerar_pdf', revisao: 1, novo: true }]);
+}));
+
+test('F3a-2 (Astra r1): salvar confirmado e só a releitura falhou — o PDF da revisão confirmada é pedido mesmo assim', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, falharLeituraDepoisDe: 'salvar', respostas: { salvar: () => Response.json({ ok: true, data: { revisao: 2 } }) } });
+  await clicarAsync(await c.m.ciclo(), 'Salvar revisão'); await c.m.ciclo(); await c.m.ciclo();
+  assert.deepEqual(c.posts.map(p => p.acao), ['salvar', 'gerar_pdf']);
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }]);
+}));
+
+test('F3a-2 (Astra r1): revisão do PDF já confirmada — o Mais não oferece "Gerar PDF de novo"', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, conferido: true });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Gerar PDF de novo'), false);
+  assert.deepEqual(c.posts, []);
+}));
+
+const urlVersao = (id: string) => `/api/admin/contratos/versoes/${id}`;
+const temLinkVerPdf = (r: unknown) => elementos(r).some(e => e.type === 'a' && texto(e) === 'Ver PDF');
+
+test('F3a-2 (Astra r2/r3): salvo sem releitura e o PDF também falhou — a tela fica, sem o PDF antigo, com o motivo e "Gerar PDF" para a revisão salva', () => comJanela(async () => {
+  let tentativas = 0, pdfs = 0;
+  // A releitura falha depois do salvamento e depois do 1º pedido do PDF (o 2º relê normalmente).
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: corpo => corpo.acao === 'salvar' || (corpo.acao === 'gerar_pdf' && ++pdfs === 1), respostas: {
+    salvar: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => ++tentativas === 1 ? Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 }) : Response.json({ ok: true, data: { documentoId: 'doc-novo' } }),
+  } });
+  await clicarAsync(await c.m.ciclo(), 'Salvar revisão'); await c.m.ciclo(); let r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }]);
+  assert.equal(alerta(r), contratoTela.salvoSemPdfNemTela('Fora do ar.'));
+  assert.equal(temLinkVerPdf(r), false, 'sem o PDF da revisão anterior');
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  assert.match(texto(r), /Aniversário de Helena/, 'a tela não é apagada');
+  const botao = achar(r, 'button', 'Gerar PDF');
+  assert.equal(botao.props.disabled, false);
+  await clicarAsync(r, 'Gerar PDF'); r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }, { acao: 'gerar_pdf', revisao: 2 }]);
+  assert.deepEqual(c.urls.slice(-1), [urlVersao(A3_PDF)], 'o novo pedido vai à versão do salvamento');
+  assert.equal(elementos(r).some(e => (e.props as Record<string, unknown>)?.['data-testid'] === 'tela-desatualizada'), false, 'tela atualizada');
+  assert.equal(alerta(r), '');
+}));
+
+test('F3a-2 (Astra r3): "Gerar PDF de novo" confirmado e só a releitura falhou — Ver PDF e Confirmar revisão do PDF antigo saem até atualizar a tela', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'gerar_pdf' });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 1, novo: true }]);
+  assert.equal(alerta(r), contratoTela.TELA_DESATUALIZADA);
+  assert.equal(temLinkVerPdf(r), false);
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  assert.equal(temBotao(r, 'Gerar PDF de novo'), false);
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.equal(pedidosPdf(c.posts).length, 1, 'atualizar só relê: nenhum documento a mais');
+  assert.equal(temLinkVerPdf(r), true); assert.equal(temBotao(r, 'Confirmar revisão do PDF'), true);
+  assert.equal(temBotao(r, contratoTela.ATUALIZAR_TELA), false);
+}));
+
+test('F3a-2 (Astra r3): salvar sem mudança (reutilizado) e só a releitura falhou — nenhum PDF pedido, a tela pede só para atualizar', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'salvar', respostas: { salvar: () => Response.json({ ok: true, data: { revisao: 1, reutilizado: true } }) } });
+  await clicarAsync(await c.m.ciclo(), 'Salvar revisão'); let r = await c.m.ciclo();
+  assert.deepEqual(c.posts.map(p => p.acao), ['salvar']);
+  assert.equal(alerta(r), contratoTela.TELA_DESATUALIZADA);
+  assert.doesNotMatch(alerta(r), /não foi gerado/);
+  assert.equal(temLinkVerPdf(r), false);
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.deepEqual(c.posts.map(p => p.acao), ['salvar']);
+  assert.equal(temLinkVerPdf(r), true);
+}));
+
+test('F3a-2 (Astra r3): trocar para B antes da resposta do salvamento — um único PDF para a revisão salva de A, sem efeito em B', () => comJanela(async () => {
+  const salvar = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: { salvar: () => salvar.promessa.then(() => Response.json({ ok: true, data: { revisao: 2 } })) as unknown as Response } });
+  const operacao = clicarAsync(await c.m.ciclo(), 'Salvar revisão');
+  await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; await c.m.ciclo();
+  salvar.soltar(); await operacao; await esperarTiques(); const r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }]);
+  assert.deepEqual(c.urls, [urlVersao(A3_PDF), urlVersao(A3_PDF)], 'salvar e PDF vão à versão de A');
+  assert.equal(alerta(r), ''); assert.match(texto(r), /Aniversário de Helena/);
+  assert.equal(elementos(r).some(e => (e.props as Record<string, unknown>)?.['data-testid'] === 'preparando-pdf'), false, 'B não mostra o preparo de A');
+}));
+
+test('F3a-2 (Astra r3): "Editar festa" de A responde depois da troca para B — o editor aberto de B continua aberto', () => comJanela(async () => {
+  const editar = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: { editar_festa: () => editar.promessa.then(() => Response.json({ ok: true, data: { revisao: 2 } })) as unknown as Response } });
+  let r = await c.m.ciclo(); clicar(r, 'Editar dados desta revisão'); r = await c.m.ciclo();
+  const editorA = elementos(r).find(e => typeof (e.props as Record<string, unknown>)?.onSave === 'function')!;
+  const salvoA = (editorA.props as { onSave: (b: Record<string, unknown>) => Promise<boolean> }).onSave({ acao: 'editar_festa', revisao: 1 });
+  await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  clicar(r, 'Editar dados desta revisão'); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Fechar edição'), true, 'editor de B aberto');
+  editar.soltar(); assert.equal(await salvoA, false, 'o retorno de A não fecha o editor da tela atual');
+  await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Fechar edição'), true, 'editor de B continua aberto');
+  assert.deepEqual(c.urls, [urlVersao(A3_PDF), urlVersao(A3_PDF)], 'o PDF da revisão salva é de A');
+}));
+
+test('F3a-2 (Astra r3): PDFs de A e de B pendentes, volta para A — o indicador de A fica até o pedido de A terminar', () => comJanela(async () => {
+  const pdfA = adiado(), pdfB = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: { gerar_pdf: (_corpo, u) => (u.includes(B3_PDF) ? pdfB : pdfA).promessa.then(() => Response.json({ ok: true, data: { documentoId: 'doc-novo' } })) as unknown as Response } });
+  const indicador = (r: unknown) => elementos(r).some(e => (e.props as Record<string, unknown>)?.['data-testid'] === 'preparando-pdf');
+  void clicarAsync(await c.m.ciclo(), 'Gerar PDF'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; let r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(indicador(r), false, 'B não mostra o preparo de A');
+  void clicarAsync(r, 'Gerar PDF'); await esperarTiques();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.deepEqual(c.urls, [urlVersao(A3_PDF), urlVersao(B3_PDF)]);
+  assert.equal(indicador(r), true, 'de volta em A, o preparo de A aparece');
+  pdfB.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(indicador(r), true, 'o fim do pedido de B não apaga o indicador de A');
+  pdfA.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(indicador(r), false, 'o fim do pedido de A apaga o indicador');
+}));
+
+test('F3a-2 (Astra r2): observações ficam só leitura enquanto o PDF é preparado; liberam ao terminar', () => comJanela(async () => {
+  let soltar: () => void = () => {};
+  const pendente = new Promise<void>(ok => { soltar = ok; });
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    salvar: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => pendente.then(() => Response.json({ ok: true, data: { documentoId: 'doc-novo' } })) as unknown as Response,
+  } });
+  const campo = (r: unknown) => elementos(r).find(e => e.type === 'textarea')!;
+  void clicarAsync(await c.m.ciclo(), 'Salvar revisão');
+  let r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(pedidosPdf(c.posts).length, 1, 'o PDF está pendente');
+  assert.equal((campo(r).props as Record<string, unknown>).readOnly, true);
+  soltar(); await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal((campo(r).props as Record<string, unknown>).readOnly, false);
+}));
+
+test('F3a-2 (Astra r5): "Gerar PDF de novo" sem resposta e a tela relida — avisa que não houve resposta e mostra o estado relido', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => { throw new TypeError('Failed to fetch'); } } });
+  const antes = c.leituras();
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA);
+  assert.ok(c.leituras() > antes + 1, 'a tela foi relida depois do pedido');
+  assert.equal(elementos(r).some(e => (e.props as Record<string, unknown>)?.['data-testid'] === 'tela-desatualizada'), false);
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), true);
+}));
+
+test('F3a-2 (Astra r4/r5): "Gerar PDF de novo" sem resposta e a releitura falha — a tela fica desatualizada, sem conferir nem repetir antes de reler', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'gerar_pdf', respostas: { gerar_pdf: () => { throw new TypeError('Failed to fetch'); } } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 1, novo: true }]);
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA_TELA, 'sem dizer que a operação foi registrada');
+  assert.equal(temLinkVerPdf(r), false);
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  clicar(r, 'Mais'); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Gerar PDF de novo'), false, 'sem repetir antes de reler');
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.equal(pedidosPdf(c.posts).length, 1, 'atualizar só relê');
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), true);
+}));
+
+test('F3a-2 (Astra r4): salvo, troca para B e volta para A antes do PDF responder 503 — A mostra o motivo e "Gerar PDF"', () => comJanela(async () => {
+  const salvar = adiado(), pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    salvar: () => salvar.promessa.then(() => Response.json({ ok: true, data: { revisao: 2 } })) as unknown as Response,
+    gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 })) as unknown as Response,
+  } });
+  const operacao = clicarAsync(await c.m.ciclo(), 'Salvar revisão');
+  await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; await c.m.ciclo(); await c.m.ciclo();
+  salvar.soltar(); await operacao; await esperarTiques();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }]);
+  c.url.q = `contratoId=${ID}`; let r = await c.m.ciclo(); r = await c.m.ciclo();
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.mensagemPdfFalhou('Fora do ar.'));
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, false, 'Gerar PDF disponível');
+  assert.equal(pedidosPdf(c.posts).length, 1, 'nenhum pedido repetido sozinho');
+}));
+
+test('F3a-2 (Astra r4): "Editar festa" de A confirmado, PDF de A pendente e editor de B aberto — o fim do PDF de A não fecha o editor de B', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    editar_festa: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: true, data: { documentoId: 'doc-novo' } })) as unknown as Response,
+  } });
+  let r = await c.m.ciclo(); clicar(r, 'Editar dados desta revisão'); r = await c.m.ciclo();
+  const editorA = elementos(r).find(e => typeof (e.props as Record<string, unknown>)?.onSave === 'function')!;
+  const salvoA = (editorA.props as { onSave: (b: Record<string, unknown>) => Promise<boolean> }).onSave({ acao: 'editar_festa', revisao: 1 });
+  await esperarTiques();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }], 'editar_festa confirmado e o PDF de A pedido');
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  clicar(r, 'Editar dados desta revisão'); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Fechar edição'), true, 'editor de B aberto');
+  pdf.soltar(); assert.equal(await salvoA, false, 'o salvamento de A não volta como sucesso na tela de B');
+  await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Fechar edição'), true, 'editor de B continua aberto');
+}));
+
+test('F3a-2 (Astra r4): A → B → A com "Gerar PDF de novo" pendente — quando o PDF novo sai, a tela de A é relida', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: true, data: { documentoId: 'doc-novo' } })) as unknown as Response } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  void clicarAsync(r, 'Gerar PDF de novo'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  const antes = c.leituras();
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(c.leituras(), antes + 1, 'a volta leu antes do PDF novo; a tela é relida depois dele');
+  assert.equal(alerta(r), '');
+}));
+
+const linkVerPdf = (r: unknown) => elementos(r).find(e => e.type === 'a' && texto(e) === 'Ver PDF');
+const temDesatualizada = (r: unknown) => elementos(r).some(e => (e.props as Record<string, unknown>)?.['data-testid'] === 'tela-desatualizada');
+
+test('F3a-2 (Astra r5): A → B → A com "Gerar PDF de novo" pendente — sem ações do PDF antigo até a releitura posterior; depois, Ver PDF é o mais novo', () => comJanela(async () => {
+  const pdf = adiado(), leitura = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: true, data: { documentoId: 'doc-r1b' } })) as unknown as Response } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  void clicarAsync(r, 'Gerar PDF de novo'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(temLinkVerPdf(r), false, 'na volta, o PDF antigo não é oferecido enquanto o novo está pendente');
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  c.proximaLeitura({ espera: leitura.promessa }); c.novoPdf('doc-r1b');
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(temLinkVerPdf(r), false, 'durante a releitura posterior, ainda sem ações do documento');
+  assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  leitura.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal((linkVerPdf(r)!.props as { href: string }).href, '/api/admin/contratos/documentos/doc-r1b', 'Ver PDF usa o PDF mais novo');
+  await (achar(r, 'button', 'Confirmar revisão do PDF').props.onClick as (e: unknown) => Promise<void>)({ currentTarget: null }); await esperarTiques();
+  assert.deepEqual(c.posts.filter(p => p.acao === 'revisar'), [{ acao: 'revisar', revisao: 1, documentoId: 'doc-r1b' }], 'Confirmar envia o PDF mais novo');
+}));
+
+test('F3a-2 (Astra r5): A → B → A e o "Gerar PDF de novo" fica sem resposta, com a releitura falhando — A fica desatualizada, sem repetir', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => pdf.promessa.then(() => { throw new TypeError('Failed to fetch'); }) as unknown as Response } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  void clicarAsync(r, 'Gerar PDF de novo'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.proximaLeitura({ falhar: true });
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA_TELA);
+  assert.equal(temDesatualizada(r), true);
+  assert.equal(temLinkVerPdf(r), false); assert.equal(temBotao(r, 'Confirmar revisão do PDF'), false);
+  clicar(r, 'Mais'); r = await c.m.ciclo();
+  assert.equal(temBotao(r, 'Gerar PDF de novo'), false, 'sem um terceiro PDF antes de reler');
+  assert.equal(pedidosPdf(c.posts).length, 1);
+}));
+
+test('F3a-2 (Astra r5): PDF automático já pedido, troca para B e volta para A antes do 503 — A mostra o motivo e "Gerar PDF"', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    salvar: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 })) as unknown as Response,
+  } });
+  void clicarAsync(await c.m.ciclo(), 'Salvar revisão'); await esperarTiques();
+  assert.deepEqual(pedidosPdf(c.posts), [{ acao: 'gerar_pdf', revisao: 2 }], 'o PDF já foi pedido antes da troca');
+  c.url.q = `contratoId=${OUTRO}`; let r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.mensagemPdfFalhou('Fora do ar.'));
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, false);
+}));
+
+test('F3a-2 (Astra r5): salvamento em segundo plano, volta para A, PDF 503 e releitura falha — A fica ocupada até o fim e oferece "Gerar PDF" da revisão salva', () => comJanela(async () => {
+  const salvar = adiado(), pdf = adiado(), leitura = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: {
+    salvar: () => salvar.promessa.then(() => Response.json({ ok: true, data: { revisao: 2 } })) as unknown as Response,
+    gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 })) as unknown as Response,
+  } });
+  void clicarAsync(await c.m.ciclo(), 'Salvar revisão'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; let r = await c.m.ciclo(); r = await c.m.ciclo();
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(temLinkVerPdf(r), false, 'com o salvamento pendente, o PDF da revisão anterior não é oferecido');
+  salvar.soltar(); await esperarTiques();
+  c.proximaLeitura({ espera: leitura.promessa, falhar: true });
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(achar(r, 'button', 'Salvar revisão').props.disabled, true, 'A continua ocupada durante a releitura');
+  leitura.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.salvoSemPdfNemTela('Fora do ar.'));
+  assert.equal(temLinkVerPdf(r), false);
+  assert.equal(achar(r, 'button', 'Salvar revisão').props.disabled, false, 'liberada depois da reconciliação');
+  await clicarAsync(r, 'Gerar PDF'); r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts).at(-1), { acao: 'gerar_pdf', revisao: 2 });
+  assert.equal(c.urls.at(-1), urlVersao(A3_PDF));
+}));
+
+test('F3a-2 (Astra r5): PDF de A responde 503 enquanto o operador está em B — ao voltar, A mostra o motivo', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: {
+    salvar: () => Response.json({ ok: true, data: { revisao: 2 } }),
+    gerar_pdf: () => pdf.promessa.then(() => Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 })) as unknown as Response,
+  } });
+  void clicarAsync(await c.m.ciclo(), 'Salvar revisão'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; let r = await c.m.ciclo(); r = await c.m.ciclo();
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), '', 'a falha de A não aparece em B');
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.mensagemPdfFalhou('Fora do ar.'));
+  assert.equal(achar(r, 'button', 'Gerar PDF').props.disabled, false);
+}));
+
+const digitarObservacao = (r: unknown, valor: string) => (elementos(r).find(e => e.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: valor } });
+const valorObservacao = (r: unknown) => (elementos(r).find(e => e.type === 'textarea')!.props as { value: string }).value;
+
+test('F3a-2 (Astra r6): "Gerar PDF de novo" recusado e releitura falha — a tela só relê, e depois "Gerar PDF de novo" continua com novo:true', () => comJanela(async () => {
+  let n = 0;
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'gerar_pdf', respostas: {
+    gerar_pdf: () => ++n === 1 ? Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 }) : Response.json({ ok: true, data: { documentoId: 'doc-r1b' } }),
+  } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.equal(alerta(r), `Fora do ar. ${contratoTela.TELA_NAO_ATUALIZADA}`);
+  assert.equal(temBotao(r, contratoTela.ATUALIZAR_TELA), true, 'a recuperação relê, sem um Gerar PDF que perderia o novo');
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.equal(pedidosPdf(c.posts).length, 1, 'atualizar não pede PDF');
+  clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.deepEqual(pedidosPdf(c.posts).at(-1), { acao: 'gerar_pdf', revisao: 1, novo: true });
+}));
+
+test('F3a-2 (Astra r6): observações digitadas e "Gerar PDF de novo" recusado — a releitura não apaga o texto', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => Response.json({ ok: false, erro: 'Fora do ar.' }, { status: 503 }) } });
+  let r = await c.m.ciclo(); digitarObservacao(r, 'texto ainda não salvo'); r = await c.m.ciclo();
+  clicar(r, 'Mais'); r = await c.m.ciclo();
+  const antes = c.leituras();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.ok(c.leituras() > antes, 'a tela foi relida');
+  assert.equal(alerta(r), 'Fora do ar.');
+  assert.equal(valorObservacao(r), 'texto ainda não salvo');
+}));
+
+test('F3a-2 (Astra r6): PDF de A sem resposta enquanto o operador está em B — ao voltar, A avisa que não houve resposta', () => comJanela(async () => {
+  const pdf = adiado();
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, respostas: { gerar_pdf: () => pdf.promessa.then(() => { throw new TypeError('Failed to fetch'); }) as unknown as Response } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  void clicarAsync(r, 'Gerar PDF de novo'); await esperarTiques();
+  c.url.q = `contratoId=${OUTRO}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  pdf.soltar(); await esperarTiques(); r = await c.m.ciclo();
+  assert.equal(alerta(r), '');
+  c.url.q = `contratoId=${ID}`; r = await c.m.ciclo(); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA);
+}));
+
+test('F3a-2 (Astra r6): sem resposta, releitura falha e "Atualizar a tela" também falha — nenhuma mensagem diz que a operação foi registrada', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'gerar_pdf', respostas: { gerar_pdf: () => { throw new TypeError('Failed to fetch'); } } });
+  let r = await c.m.ciclo(); clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA_TELA);
+  c.proximaLeitura({ falhar: true });
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.doesNotMatch(alerta(r), /registrada/);
+  assert.match(alerta(r), new RegExp(contratoTela.TELA_NAO_ATUALIZADA.replace(/[.]/g, '\.')));
+  assert.equal(temBotao(r, contratoTela.ATUALIZAR_TELA), true);
+}));
+
+test('F3a-2 (Astra r7): rascunho das observações e PDF recusado porque outra pessoa salvou a revisão 2 — a tela mostra as observações da revisão 2', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, respostas: { gerar_pdf: () => Response.json({ ok: false, erro: 'A revisão mudou.' }, { status: 409 }) } });
+  let r = await c.m.ciclo(); digitarObservacao(r, 'rascunho da revisão 1'); r = await c.m.ciclo();
+  c.mudarVersao({ revisao: 2, dados_fonte: { observacoesDocumentais: 'salvo por outra pessoa' } });
+  await clicarAsync(r, 'Gerar PDF'); r = await c.m.ciclo();
+  assert.equal(alerta(r), 'A revisão mudou.');
+  assert.equal(valorObservacao(r), 'salvo por outra pessoa', 'o rascunho da revisão 1 não fica sobre a revisão 2');
+}));
+
+test('F3a-2 (Astra r7): rascunho das observações, PDF sem resposta e releitura falha — "Atualizar a tela" mantém o texto da mesma revisão', () => comJanela(async () => {
+  const c = cenarioPdf({ q: `contratoId=${ID}`, comPdf: true, falharLeituraDepoisDe: 'gerar_pdf', respostas: { gerar_pdf: () => { throw new TypeError('Failed to fetch'); } } });
+  let r = await c.m.ciclo(); digitarObservacao(r, 'texto ainda não salvo'); r = await c.m.ciclo();
+  clicar(r, 'Mais'); r = await c.m.ciclo();
+  await clicarAsync(r, 'Gerar PDF de novo'); r = await c.m.ciclo();
+  assert.equal(alerta(r), contratoTela.PDF_SEM_RESPOSTA_TELA);
+  const antes = c.leituras();
+  await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
+  assert.ok(c.leituras() > antes, 'a tela foi relida');
+  assert.equal(valorObservacao(r), 'texto ainda não salvo');
 }));

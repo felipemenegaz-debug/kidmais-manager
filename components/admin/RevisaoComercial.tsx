@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AprovacaoNegociacaoRecord, FechamentoRecord } from "@/lib/fechamentos/repositories/models";
 import { calcularCondicaoComercial, centavosComerciais } from "@/lib/comercial/condicao-pagamento";
 import { formatarMoeda, formatarCondicaoPix, formatarFormaPagamento } from "@/lib/contratos/documento/formatters";
-import { LISTA_CONTRATOS as listaContratos, urlDoContrato } from "./contrato-url";
+import { LISTA_CONTRATOS as listaContratos, hrefSemPdfAuto, urlDoContrato } from "./contrato-url";
 import { RevisaoPreReserva } from "./RevisaoPreReserva";
 import type { RevisaoPreReserva as DadosPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import styles from "./RevisaoComercial.module.css";
@@ -165,7 +165,7 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
     try {
       const r = await adminFetch("/api/admin/contratos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fechamentoId: f.id }) });
       const body = await r.json(); if (!r.ok) throw new Error(body.erro);
-      const href = urlDoContrato(body.data?.versao?.contratoId);
+      const href = urlDoContrato(body.data?.versao?.contratoId, { pdfAuto: true });
       atalhos.current.set(chave, href);
       if (pedidoVisivel.current?.chave === chave) setAtalhoContrato({ fechamentoId: chave, href });
       await atualizar();
@@ -173,13 +173,23 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
     } catch (e) { setErro(e instanceof Error ? e.message : "Falha ao gerar contrato."); }
     finally { setOcupado(false); }
   }
+  // F3a-2 (Astra r7): o marcador do PDF automático vale para a primeira abertura do atalho (clique, clique do meio ou menu
+  // "abrir em outra aba"); depois o link volta ao endereço comum, e uma segunda abertura não pede outro PDF.
+  function consumirPdfAuto() {
+    const atual = atalhoContrato;
+    if (!atual) return;
+    const comum = hrefSemPdfAuto(atual.href);
+    if (comum === atual.href) return;
+    atalhos.current.set(atual.fechamentoId, comum);
+    setAtalhoContrato({ ...atual, href: comum });
+  }
   return <main className={styles.page}>
     <h1>Revisar condição comercial</h1>
     <p>Confira a proposta e registre a decisão antes de gerar o contrato.</p>
     {erro && <p role="alert" className={styles.error}>{erro}</p>}
     {mensagem && <p role="status">{mensagem}</p>}
     {hrefContrato && <div className={styles.actions}>
-      <a className={styles.atalhoContrato} href={hrefContrato}>Abrir contrato para assinar</a>
+      <a className={styles.atalhoContrato} href={hrefContrato} onClick={consumirPdfAuto} onAuxClick={consumirPdfAuto}>Abrir contrato para assinar</a>
       <a href={`/api/admin/contratos/resumo?fechamentoId=${idNaUrl}`} target="_blank" rel="noreferrer">Abrir Resumo da Contratação</a>
     </div>}
     {!f && !erro && <p>Carregando fechamento…</p>}

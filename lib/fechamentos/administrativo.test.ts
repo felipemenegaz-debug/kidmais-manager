@@ -417,7 +417,7 @@ test('POST público usa pacote e unidade do servidor e ignora empresa/unidade fo
 });
 
 const CONTRATO_GERADO = '44444444-4444-4444-8444-444444444444';
-const URL_CONTRATO = '/admin/contratos?contratoId=' + CONTRATO_GERADO;
+const URL_CONTRATO = '/admin/contratos?contratoId=' + CONTRATO_GERADO + '&pdf=auto';
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Executa os handlers reais do formulário com hooks e HTTP em memória. */
 async function formulario(opcoes: { rascunho?: string } = {}) {

@@ -112,7 +112,7 @@ export async function gerarContrato(buscar: Buscador, fechamentoId: string): Pro
     if (r.status === 401) return { tipo: 'SESSAO' };
     const body = await lerCorpo(r);
     const contratoId = (body?.data as { versao?: { contratoId?: unknown } } | null | undefined)?.versao?.contratoId;
-    if (r.ok && body?.ok === true && ehUuid(contratoId)) return { tipo: 'GERADO', url: urlDoContrato(contratoId) };
+    if (r.ok && body?.ok === true && ehUuid(contratoId)) return { tipo: 'GERADO', url: urlDoContrato(contratoId, { pdfAuto: true }) };
     return { tipo: 'FALHOU', erro: !r.ok && typeof body?.erro === 'string' && body.erro.trim() ? body.erro : MENSAGEM_CONTRATO };
 }
 
