@@ -1,5 +1,6 @@
 import { FechamentoServiceError } from "./errors.ts";
-import { centavosComerciais } from "../../comercial/condicao-pagamento.ts";
+import { calcularCondicaoComercial, centavosComerciais, percentualLegado, type FormaComercial } from "../../comercial/condicao-pagamento.ts";
+import { percentualDaForma, type RegrasPagamento } from "../../comercial/regras-pagamento.ts";
 import type { ResumoComercial } from "../../comercial/services";
 import type { FormaPagamentoPretendida } from "../repositories";
 
@@ -34,6 +35,22 @@ export function contaDeTabela(resumo: ResumoComercial): ContaTabela {
     convidadosFaturados: p.convidadosFaturados,
     minimoFaturavelAplicado: Boolean(p.minimoFaturavelAplicado),
   };
+}
+
+/** F2b: desconto da forma de pagamento e valor que vai no contrato, em centavos, para a revisão do painel. */
+export type PagamentoDaPrevia = { descontoPercentual: number; descontoCentavos: number; valorContratoCentavos: number };
+
+/**
+ * F2b: a MESMA conta do contrato (`calcularCondicaoComercial(valorAprovado ?? valorTabela, forma, descontoPercentual)`),
+ * sobre o valor que a criação grava (combinado ou tabela: o combinado é antes do desconto, decisão de Felipe 04/12/2026).
+ * `regras` null = 077 ausente: a condição nasce sem percentual e o contrato usa o legado, que é o que vale aqui.
+ */
+export function pagamentoDaPrevia(valorGravado: number, forma: FormaComercial, regras: RegrasPagamento | null): PagamentoDaPrevia {
+  const percentual = regras ? percentualDaForma(regras, forma) : percentualLegado(forma);
+  const valores = calcularCondicaoComercial(valorGravado, forma, percentual);
+  return { descontoPercentual: valores.descontoFormaPagamentoPercentual,
+    descontoCentavos: centavosComerciais(valores.valorDescontoFormaPagamento, true),
+    valorContratoCentavos: centavosComerciais(valores.valorFinalContrato, true) };
 }
 
 export type MotivoRevisao = "NEGOCIACAO" | "PIX_PARCELADO";
