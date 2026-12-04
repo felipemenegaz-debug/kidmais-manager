@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Client } from 'pg';
 import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-descartavel.ts';
 import { empresa, vincular, SENHA_FALSA, carregarComBanco, pedido, executor, cliente, comercial, fechamento, type Resposta } from '../marketing/harness-postgres.ts';
+import { ocultarTextoLivreParaAssistente } from '../integracoes/mcp/ocultar-texto-livre.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { FRASE_RETORNO, classificar, dataPrometida, filaComercial, filaDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, type Sinal } from './fila-comercial.ts';
 import type { ItemFila } from './gestao-followup.ts';
@@ -171,17 +172,28 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.equal(await doAlvo(kc.id), undefined);
     await post(fila, { operacao: 'concluir', alvo, versao: item.versao, rascunho: 'De novo', responsavelId: u }, 409);
 
-    // MCP: telefone e e-mail digitados no rascunho saem ocultos; devolver o rascunho como foi lido mantém o original
-    // (revisar e adiar), e um texto novo com a marca de dado oculto é recusado.
-    const kd = await post(op, { acao: 'registrar', nome: 'Rascunho com contato', telefone: '11999991005', canal: 'TELEFONE', chave: randomUUID() });
+    // MCP: telefone, e-mail e RG digitados no nome, na campanha e no rascunho saem ocultos; devolver o rascunho como foi
+    // lido mantém o original (revisar e adiar), e um texto novo com a marca de dado oculto é recusado.
+    const campanhaD = (await c.query(`INSERT INTO marketing_campanhas (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por)
+      VALUES ($1,'camp-dados','Indicação da Bia 3456 7890','INSTAGRAM','INSTAGRAM',current_date,'instagram','social',$2,$2) RETURNING id`, [e, u])).rows[0].id;
+    const kd = await post(op, { acao: 'registrar', nome: 'Bia RG 12.345.678-9', telefone: '11999991005', canal: 'TELEFONE', origemCodigo: 'INSTAGRAM', campanhaId: campanhaD, chave: randomUUID() });
     const alvoD = { tipo: 'CONTATO', id: kd.id };
     await post(op, { acao: 'agendar', alvo: alvoD, esperada: null, proxima: { tipo: 'WhatsApp', data: hoje, responsavelId: u } });
-    const original = 'Ligar para (11) 98765-4321 ou escrever para ana.sintetica@exemplo.test amanhã cedo.';
+    const original = 'Ligar para (11) 98765-4321, fixo 34567890, ou escrever para ana.sintetica@exemplo.test. RG: 12.345.678-9.';
     await post(fila, { operacao: 'revisar', alvo: alvoD, versao: (await doAlvo(kd.id))!.versao, rascunho: original, responsavelId: u });
     const doMcp = async (id: string) => (await mcp({ limite: 100 })).itens.find((i) => i.id === id)!;
     const visto = await doMcp(kd.id);
-    assert.equal(visto.rascunho, 'Ligar para [telefone omitido] ou escrever para [e-mail omitido] amanhã cedo.');
-    assert.doesNotMatch(JSON.stringify(await mcp({ limite: 100 })), /98765|ana.sintetica/, 'nenhum cartão leva o telefone ou o e-mail ao assistente');
+    assert.deepEqual({ nome: visto.nome, campanha: visto.campanha, rascunho: visto.rascunho }, {
+      nome: 'Bia RG [documento omitido]',
+      campanha: 'Indicação da Bia [telefone omitido]',
+      rascunho: 'Ligar para [telefone omitido], fixo [telefone omitido], ou escrever para [e-mail omitido]. RG: [documento omitido].',
+    }, 'os três campos livres do cartão saem ocultos');
+    // Todos os cartões: cada campo livre é o do painel passado pelo ocultador do assistente (ids e versões fora da conta).
+    const painel = new Map((await ler()).itens.map((i) => [i.id, i]));
+    for (const i of (await mcp({ limite: 100 })).itens) {
+      const p = painel.get(i.id)!;
+      assert.deepEqual([i.nome, i.campanha, i.rascunho], [p.nome, p.campanha, p.rascunho].map((t) => t === null ? null : ocultarTextoLivreParaAssistente(t)), i.id);
+    }
     const rascunhos = async () => (await c.query<{ r: string | null; aberta: boolean }>(`SELECT rascunho_followup AS r, encerrada_em IS NULL AS aberta
       FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 ORDER BY criada_em, id`, [e, kd.id])).rows;
     const escreverMcp = (corpo: Record<string, unknown>) => followupNoTenant(executor(c), tenant, true, { alvo: alvoD, responsavelId: u, ...corpo });

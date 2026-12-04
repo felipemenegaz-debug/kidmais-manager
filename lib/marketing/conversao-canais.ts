@@ -5,7 +5,7 @@ import { exigirRecursoPlano } from "../assinatura/recursos-plano.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { exigirCapacidadeMarketing } from "./capacidades.ts";
-import { ocultarDadosPessoais } from "../whatsapp/atendimento/core.ts";
+import { ocultarTextoLivreParaAssistente } from "../integracoes/mcp/ocultar-texto-livre.ts";
 import {
   dataCivil, detalheConversaoCampanha, resumoConversaoCampanha, type DetalheConversao, type Leitura, type ResumoConversao,
 } from "./conversao-campanha.ts";
@@ -81,13 +81,13 @@ function mascararProfundo(valor: unknown, chave: string | null, livre: (t: strin
 }
 
 /**
- * Canal de IA (MCP): TODO texto livre da resposta passa pelo MESMO ocultador de dados pessoais do Wall-e
- * (e-mail, telefone, CPF e afins), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
+ * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (o do Wall-e mais RG e telefone
+ * de 8 dígitos: lib/integracoes/mcp/ocultar-texto-livre.ts), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
  * estão. A TELA recebe o texto completo. Números, ids, datas e níveis são idênticos aos do painel:
  * MCP = mascararConversaoParaIa(painel).
  */
 export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConversao>(r: T): T {
-  return mascararProfundo(r, null, (t) => ocultarDadosPessoais(t)) as T;
+  return mascararProfundo(r, null, (t) => ocultarTextoLivreParaAssistente(t)) as T;
 }
 
 /** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): MCP. */
