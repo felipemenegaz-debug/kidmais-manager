@@ -41,7 +41,6 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
         'Importar documentos',
         'Usuários e acessos',
         'Descontos e formas de pagamento',
-        'WhatsApp',
         'Meta',
         'IA e créditos',
     ]);
@@ -80,7 +79,8 @@ test('o item ativo é o link mais específico', () => {
 test('hub de Configurações: cartões da plataforma só para a plataforma; da empresa só para Gestão (mesma regra do menu)', () => {
     const empresaSemPlataforma = { gestaoEmpresa: true, plataforma: false };
     // 083: o WhatsApp é da empresa — a Gestão de uma contratante vê e conecta o próprio número.
-    assert.equal(configuracaoVisivel('/admin/configuracoes/whatsapp', empresaSemPlataforma), true, 'Gestão da contratante vê o WhatsApp da empresa');
+    // 083: o WhatsApp é da empresa. Desde 04/12/2026 ele fica dentro da página Meta (um botão só no menu).
+    assert.equal(configuracaoVisivel('/admin/configuracoes/meta', empresaSemPlataforma), true, 'Gestão da contratante vê o WhatsApp e a Meta da empresa');
     // 23/10/2026: o PDF de Pacotes saiu do hub e do menu (sem autoridade registrada, a regra genérica vale); Importar documentos é de Gestão.
     assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', empresaSemPlataforma), true);
     assert.equal(configuracaoVisivel('/admin/configuracoes/perfil-empresa', empresaSemPlataforma), true);
@@ -89,19 +89,19 @@ test('hub de Configurações: cartões da plataforma só para a plataforma; da e
     // 093: a tela da agenda é de Gestão (o assistente da primeira entrada é de qualquer usuário, fora do hub).
     assert.equal(configuracaoVisivel('/admin/configuracoes/agenda', equipe), false);
     assert.equal(configuracaoVisivel('/admin/configuracoes/agenda', empresaSemPlataforma), true);
-    assert.equal(configuracaoVisivel('/admin/configuracoes/whatsapp', equipe), false, 'Equipe não configura o WhatsApp');
+    assert.equal(configuracaoVisivel('/admin/configuracoes/meta', equipe), false, 'Equipe não configura o WhatsApp nem a Meta');
     const plataforma = { gestaoEmpresa: false, plataforma: true };
-    assert.equal(configuracaoVisivel('/admin/configuracoes/whatsapp', plataforma), false, 'a plataforma sem Gestão na empresa não configura o WhatsApp dela');
+    assert.equal(configuracaoVisivel('/admin/configuracoes/meta', plataforma), false, 'a plataforma sem Gestão na empresa não configura o WhatsApp dela');
     assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', plataforma), false, 'a plataforma sem Gestão na empresa não importa documentos dela pelo menu');
     assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', equipe), false);
     // Rota sem autoridade registrada continua visível; sem as permissões do shell, nada muda.
     assert.equal(configuracaoVisivel('/admin/configuracoes/importar-tabela', equipe), true);
-    assert.equal(configuracaoVisivel('/admin/configuracoes/whatsapp', null), true);
+    assert.equal(configuracaoVisivel('/admin/configuracoes/meta', null), true);
     // Para toda rota do menu, o cartão segue exatamente o item do menu.
     for (const p of [empresaSemPlataforma, equipe, plataforma, { gestaoEmpresa: true, plataforma: true }]) {
         const menu = new Set(itensNavegacao(p).map((i) => i.href));
         assert.equal(menu.has('/admin/financeiro/devolucoes-pre-reserva'), p.gestaoEmpresa);
-        for (const href of ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/agenda', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/acessos', '/admin/configuracoes/whatsapp', '/admin/configuracoes/importar-documentos'])
+        for (const href of ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/agenda', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/acessos', '/admin/configuracoes/meta', '/admin/configuracoes/importar-documentos'])
             assert.equal(configuracaoVisivel(href, p), menu.has(href), href);
     }
 });
@@ -124,7 +124,7 @@ test('menu e hub (pedido de Felipe, 23/10/2026): Importar documentos em Configur
     assert.equal(gestao.some((item) => item.href.includes('tabela-pacotes')), false);
     const documentos = gestao.find((item) => item.href === '/admin/configuracoes/importar-documentos');
     assert.deepEqual(documentos, { href: '/admin/configuracoes/importar-documentos', rotulo: 'Importar documentos', grupo: 'Configurações' });
-    assert.deepEqual(gestao.filter((item) => item.grupo === 'Configurações').map((item) => item.rotulo), ['Perfil da empresa', 'Opções de origem', 'Agenda', 'Salões', 'Pacotes', 'Itens do Buffet', 'Importar documentos', 'Usuários e acessos', 'Descontos e formas de pagamento', 'WhatsApp', 'Meta', 'IA e créditos']);
+    assert.deepEqual(gestao.filter((item) => item.grupo === 'Configurações').map((item) => item.rotulo), ['Perfil da empresa', 'Opções de origem', 'Agenda', 'Salões', 'Pacotes', 'Itens do Buffet', 'Importar documentos', 'Usuários e acessos', 'Descontos e formas de pagamento', 'Meta', 'IA e créditos']);
     const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
     assert.doesNotMatch(hub, /tabela-pacotes|PDF de Pacotes/);
     assert.match(hub, /route:'importar-documentos'/);
@@ -172,4 +172,17 @@ test('Fechamentos negociados: no grupo Operação logo depois da Agenda, para Eq
         assert.equal(operacao({ gestaoEmpresa, plataforma: false }).includes(href), false, 'ausente = oculto');
     }
     assert.equal(operacao(true).includes(href), false);
+});
+
+test('Configurações (pedido de Felipe, 04/12/2026): um botão só, Meta, com o WhatsApp dentro; o endereço antigo continua', () => {
+    const gestao = itensNavegacao({ gestaoEmpresa: true, plataforma: true }).map((item) => item.href);
+    assert.equal(gestao.includes('/admin/configuracoes/whatsapp'), false, 'WhatsApp saiu do menu');
+    assert.equal(gestao.includes('/admin/configuracoes/meta'), true);
+    const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
+    assert.equal(hub.includes("route:'whatsapp'"), false, 'nem cartão do WhatsApp no hub');
+    assert.ok(hub.includes("route:'meta', title:'Meta'"));
+    const meta = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
+    assert.ok(meta.includes('<WhatsappConfiguracao embutida />'), 'a página Meta traz o WhatsApp');
+    // O endereço registrado na Meta (META_OAUTH_REDIRECT_URI) segue servindo a tela inteira do WhatsApp.
+    assert.ok(readFileSync('app/admin/configuracoes/whatsapp/page.tsx', 'utf8').includes('<WhatsappConfiguracao />'));
 });
