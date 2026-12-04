@@ -21,7 +21,8 @@ export type FechamentoServiceErrorCode =
   | "EMPRESA_INCOMPATIVEL"
   | "PACOTE_FORA_ESCOPO_V1"
   | "SALAO_INDISPONIVEL"
-  | "REGRAS_PAGAMENTO_MUDARAM";
+  | "REGRAS_PAGAMENTO_MUDARAM"
+  | "INTENCAO_JA_USADA";
 
 export class FechamentoServiceError extends Error {
   constructor(

@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { garantirFestaFormalizada } from '../lib/festas/formalizacao.ts';
 import { validarAmbienteFesta } from '../lib/festas/ambiente.ts';
 import { travarConfiguracaoAgenda } from '../lib/agenda/trava-configuracao.ts';
+import { relatorioReconciliacao } from './festa-019-relatorio.mjs';
 
 const args = process.argv.slice(2);
 const value = flag => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
@@ -39,17 +40,9 @@ try {
     await client.query('COMMIT');
     console.log(JSON.stringify({ contratoId: id, status: 'APROVADO', ...result }));
   } else {
-    const report = await client.query(`SELECT c.id AS contrato_id,cf.versao_vigente_id,
-      public.kidmais019_formalizacao(c.id,cf.versao_vigente_id) AS elegivel,
-      EXISTS(SELECT 1 FROM festas ft WHERE ft.contrato_id=c.id AND ft.invalidada_em IS NOT NULL) AS possui_invalidada,
-      EXISTS(SELECT 1 FROM public.kidmais_ocupacoes_operacionais(f.data_evento,f.data_evento) o
-        WHERE o.fechamento_id<>f.id AND o.horario_inicio<f.horario_fim AND o.horario_fim>f.horario_inicio) AS conflito_contrato,
-      EXISTS(SELECT 1 FROM bloqueios_agenda b WHERE b.ativo AND b.data=f.data_evento AND (b.dia_inteiro OR b.horario_inicio IS NULL OR b.horario_fim IS NULL OR (b.horario_inicio<f.horario_fim AND b.horario_fim>f.horario_inicio))) AS conflito_bloqueio
-      FROM contratos c JOIN fechamentos f ON f.id=c.fechamento_id LEFT JOIN contrato_fluxos cf ON cf.contrato_id=c.id
-      WHERE c.status='ASSINADO' AND NOT EXISTS(SELECT 1 FROM festas ft WHERE ft.contrato_id=c.id AND ft.invalidada_em IS NULL)
-      ORDER BY c.id`);
+    const contratos = await relatorioReconciliacao(client);
     await client.query('ROLLBACK');
-    console.log(JSON.stringify({ modo: 'SOMENTE_LEITURA', contratos: report.rows }));
+    console.log(JSON.stringify({ modo: 'SOMENTE_LEITURA', contratos }));
   }
 } catch (error) {
   if (client) await client.query('ROLLBACK').catch(() => {});

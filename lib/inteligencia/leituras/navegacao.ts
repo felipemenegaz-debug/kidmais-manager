@@ -14,7 +14,7 @@ export const TEMAS_NAVEGACAO = {
   pacotes: { tela: "Configurações › Pacotes", destino: "/admin/configuracoes/pacotes", faz: "criar, editar, ativar ou desativar pacotes e seus preços" },
   buffet: { tela: "Configurações › Itens do Buffet", destino: "/admin/configuracoes/catalogo", faz: "ver as categorias e os itens do buffet" },
   acessos: { tela: "Configurações › Usuários e acessos", destino: "/admin/configuracoes/acessos", faz: "adicionar pessoas e ajustar o acesso de cada uma, por quem tem essa autoridade" },
-  whatsapp: { tela: "Configurações › WhatsApp", destino: "/admin/configuracoes/whatsapp", faz: "ver e conectar a conta de WhatsApp da empresa" },
+  whatsapp: { tela: "Configurações › Meta", destino: "/admin/configuracoes/meta", faz: "ver e conectar a conta de WhatsApp da empresa" },
   // 23/10/2026 (parecer do Astra): importar ≠ publicar. Importar documentos (tabela de preços, modelo de contrato,
   // contrato de festa) está no menu; o PDF de Pacotes saiu do menu, mas a tela de publicação continua.
   importar_documentos: { tela: "Configurações › Importar documentos", destino: "/admin/configuracoes/importar-documentos", faz: "enviar em PDF a tabela de preços, o contrato da loja ou o contrato antigo de uma festa para o Kidmais ler e você revisar" },

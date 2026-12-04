@@ -4,6 +4,7 @@ import Link from 'next/link';
 import RelatorioFunil from '../oportunidades/RelatorioFunil';
 import {finsDeSemanaLivres} from '@/lib/marketing/resultados-ui';
 import ConversaoCampanha from './ConversaoCampanha';
+import FunilPaginasPublicas from './FunilPaginasPublicas';
 import { useState } from 'react';
 import type { PainelMarketing, LinhaPainel } from '@/lib/marketing/metricas';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
@@ -53,6 +54,7 @@ export default function MarketingVisao() {
       <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))} />
       <section className={styles.cartao} aria-label="Atribuição"><AtribuicaoExplicada /></section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
+      <FunilPaginasPublicas de={de} ate={ate} comUnidade={Boolean(unidadeId)}/>
       <section className={styles.cartao} aria-labelledby="t-datas">
         <h2 id="t-datas">Datas vagas para divulgar <span className={styles.selo}>sugestão</span></h2>
         <p className={styles.muted}>Lido da agenda atual{dados.sugestoes.escopo === 'EMPRESA' && unidadeId ? ' (agenda da empresa: esta unidade não tem agenda própria)' : ''}. Nada é reservado, bloqueado ou precificado por aqui.</p>

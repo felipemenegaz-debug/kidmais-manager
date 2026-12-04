@@ -25,6 +25,8 @@ import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
+import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
 import { focarPrimeiroErro, mapaErros, propsCampo, type ErroCampo } from "@/lib/ui/erros-formulario";
@@ -287,8 +289,10 @@ async function lerErroApi(resposta: Response, fallback: string) {
 }
 
 
-export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
+export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta }: { empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number } = {}) {
   const marca = useMarcaPublica();
+  // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
+  const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   // Endereço por empresa: regras entregues pela página (servidor). Endereço atual: regras da empresa configurada,
   // lidas em /api/fechamentos/pacotes; até chegarem (ou antes da 077), o legado — o mesmo que o servidor aplica.
   const [regrasDoServidor, setRegrasDoServidor] = useState<RegrasPagamento | null>(null);
@@ -304,6 +308,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   const envioEmCurso = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [concluido, setConcluido] = useState(false);
+  const [consentimentoMeta, setConsentimentoMeta] = useState<number>();
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});
@@ -1409,9 +1414,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
     if (etapa === 0 && preselecaoDisponibilidade) {
       const aindaDisponivel = await revalidarHorarioAtual();
       if (!aindaDisponivel) return;
+      if (!origemInterna && !editandoRevisao) registrarEventoPublico("pacote-escolhido", { empresa: empresaEvento });
       const proxima = origemInterna ? etapaAposPacote : 4;
       setEtapa(editandoRevisao ? 8 : proxima);
     } else {
+      if (etapa === 0 && !origemInterna && !editandoRevisao) registrarEventoPublico("pacote-escolhido", { empresa: empresaEvento });
       setEtapa(origemInterna ? Math.min(etapa + 1, ETAPAS.length - 1) : editandoRevisao ? 8 : indicesEtapasVisiveis[etapaVisualAtual + 1]);
     }
 
@@ -1549,6 +1556,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
           ...(!origemInterna && totalCalculado !== null ? { totalExibidoCentavos: Math.round(totalCalculado * 100) } : {}),
           totalCalculado,
           valorInformado,
+          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta ? { consentimentoMeta } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -1577,6 +1585,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
         );
       }
       setConcluido(true);
+      if (!origemInterna) registrarEventoPublico("pedido-enviado", { empresa: empresaEvento });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       setErro(
@@ -1698,6 +1707,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   return (
     <main className={classePagina} data-site-venda={origemInterna ? undefined : true}>
       {fundo}
+      {!origemInterna && <UmamiPublico rota="/orcamento" empresa={empresaEvento} dados={{ origem: preselecaoDisponibilidade ? "disponibilidade" : "direto" }} />}
 
       <div className={styles.shell}>
         <header className={styles.header}>
@@ -3393,6 +3403,14 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
                 </span>
               </div>
             </section>
+          )}
+
+          {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
+            <label>
+              <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
+                onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
+              {' '}Aceito que os dados deste pedido sejam enviados à Meta para medir anúncios.
+            </label>
           )}
 
           <ResumoErros id="fechamento-publico-erros" erros={errosCampo} titulo="Confira os campos marcados:" />

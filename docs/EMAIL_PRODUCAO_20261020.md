@@ -278,3 +278,35 @@ Branch `codex/email-texto-iafest-20261108`, base staging `35b6c7c3`.
 - O executor continua exigindo `EMAIL_REMETENTE` = `Kidmais Manager <nao-responda@notificacoes.kidmaisfestas.com>`
   (`EMAIL_REMETENTE_DIVERGENTE`). Depois da troca do remetente em production, ele recusa por esse motivo. Atualizar o
   remetente fixado é outra decisão, fora desta revalidação.
+
+## 13. Revalidação de 03/12/2026: novo `lib/acessos/email.ts` (comprovante do aceite no convite)
+
+Entrega do aceite no convite da Gestão (F1/F2, migration 149), branch `codex/aceite-convite-20261203`, PR #640.
+
+**Motivo:** o executor fixa por hash (LF) o `email.ts`; o passo "Prova de entrega de e-mail em produção (V6)" do CI
+falhava com `TRANSPORTE_DIVERGENTE EMAIL` (8 de 20).
+
+**A mudança em `email.ts` não toca no transporte:**
+- entrou a função nova `mensagemComprovanteAceite` (texto do comprovante do aceite);
+- `corpo` ganhou um parâmetro opcional `aviso`, cujo padrão é o texto anterior ("Se você não esperava esta mensagem,
+  ignore-a."), então convite e recuperação geram o mesmo texto e o mesmo HTML;
+- `situacaoEmail`, `criarEnviarEmail` e a chamada ao Resend não mudaram, e o executor usa só essas duas funções;
+- `erros.ts` não mudou e continua com o hash `77ebaaf0…`.
+
+**O que mudou no pacote:**
+
+| Item | Antes | Depois |
+|---|---|---|
+| `email.ts` fixado no executor (LF) | `3df0a128b8951b966a6cf044f37f636d82e079d94449629dff80031de3cbd0ad` | `770094e65380e476c9578d8179f08a2ebc61c7fcb569151b778950f385224db8` |
+| Executor `email-producao-20261020.cjs` (LF) | `1d4ec3d7…` | `5791638b708da68348c20956033671a2828819e5fc18a37c011f0361e584b752` |
+| Bloco CONFERIR | `85033ef1…` (10107 bytes) | `e5c4220eb7c7d09d1bcd2cec92939f674db05392271ba54eb97ef51846aa899d` (10244 bytes) |
+| Bloco ENVIAR | `7c2ecc55…` (10238 bytes) | `36e27bf7183a1c168e8bfb9b001df1efe83829cf18bf9cc9261bf3e9ca5802d6` (10375 bytes) |
+| Bloco LIMPEZA | `c916d191…` (2285 bytes) | `7c9b8fb6fd5bda12bb52e0d3ef8854389787b0c9731612f6755938e25e762590` (2285 bytes) |
+
+- O executor muda só no hash fixado e no comentário de justificativa. O rótulo dos blocos continua `7494087`.
+- Mesmo gerador da §10: Windows, Node 24.20.0, zlib 1.3.2.1-motley-42c2f19.
+
+**Consequência operacional:** a mesma da §12. O pacote novo só confere num deploy que já tenha este `email.ts`; num deploy
+anterior o executor recusa com `TRANSPORTE_DIVERGENTE EMAIL` (código 1), sem gravar nem enviar. Se a pasta
+`.kidmais-email-producao-20261020/` tiver o executor de outro pacote, rode antes o LIMPEZA do pacote que o instalou.
+O envio V6 não foi executado.

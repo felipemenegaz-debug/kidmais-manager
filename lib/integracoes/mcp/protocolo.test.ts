@@ -941,6 +941,16 @@ test("experiência: descrições dizem quando usar e o que não fazem; leitura p
     for (const nome of ["kidmais_consultar_agenda", "kidmais_consultar_agenda_periodo"]) assert.match(tools.find((x) => x.name === nome)?.description ?? "", /primeira assinatura[^.]*kidmais_consultar_contratos_pendentes/, nome);
     assert.match(tools.find((x) => x.name === "kidmais_consultar_contratos_pendentes")?.description ?? "", /não entra na agenda/);
     assert.match(tools.find((x) => x.name === "kidmais_consultar_datas_livres")?.description ?? "", /HORARIO_PASSADO/);
+    // U2r passo 7a (critério 33): a descrição publicada explica os três alcances, o significado de PRINCIPAL e que
+    // AGENDA_NAO_CONFIGURADA cobre a unidade consultada (a empresa ou a unidade principal); o outputSchema tem os três valores.
+    const livres = tools.find((x) => x.name === "kidmais_consultar_datas_livres");
+    const dLivres = livres?.description ?? "";
+    assert.ok(dLivres.length < 1024, `${dLivres.length} caracteres`);
+    assert.match(dLivres, /EMPRESA \(todas as unidades\), UNIDADE_UNICA \(a única unidade com agenda ativa\) ou PRINCIPAL \(a unidade principal, em empresa com várias unidades\)/);
+    assert.match(dLivres, /AGENDA_NAO_CONFIGURADA \(INDISPONIVEL\) significa que faltam horários configurados no iA\.Fest para a unidade consultada \(a empresa ou a unidade principal\)/);
+    assert.doesNotMatch(dLivres, /a empresa ainda não configurou horários/);
+    const escopoSaida = (livres?.outputSchema as { properties?: { escopo?: { enum?: string[] } } } | undefined)?.properties?.escopo?.enum;
+    assert.deepEqual(escopoSaida, ["EMPRESA", "UNIDADE_UNICA", "PRINCIPAL"]);
     // Etapa 0b: as com nomes avisam que nome é dado e listam o que nunca sai.
     for (const nome of ["kidmais_consultar_festa", "kidmais_consultar_recebiveis_familias"]) {
       const d = tools.find((x) => x.name === nome)?.description ?? "";

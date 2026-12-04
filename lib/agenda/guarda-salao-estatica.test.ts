@@ -376,6 +376,8 @@ test("repositório: nenhum .sql escreve salão; .query como valor só em teste",
 // bibliotecas (revisão da #423: sem eles, um tipo local pode virar valor simples e esconder uma escrita), então o pico
 // só cai com redesenho da guarda ou com teto maior. Recalibrar: medir o pico da análise com --trace-gc, dividir por
 // caracteresDoPrograma e ajustar BYTES_DE_HEAP_POR_CARACTERE; ao mudar o teto, rever FRACAO_DE_AVISO.
+// Recalibrado em 03/12/2026 (Node 24, --trace-gc): pico de 2.550 a 2.560 MiB para 46,0 milhões de caracteres, cerca de
+// 58 bytes por caractere, então os 60 continuam valendo. O teto subiu para 4 GB e o aviso agora fica em 3.482 MiB.
 const BYTES_DE_HEAP_POR_CARACTERE = 60;
 const FRACAO_DE_AVISO = 0.85;
 test("memória: o programa da guarda fica abaixo de 85% do heap dos testes", () => {

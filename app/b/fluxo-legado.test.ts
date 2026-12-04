@@ -46,6 +46,7 @@ function carregar(rota: string, status = "ATIVA") {
     "next/headers": { headers: async () => new Headers() },
     "components/pre-reserva/MeuPedido": "MeuPedido",
     "components/pre-reserva/origem-meu-pedido": { destinoMeuPedido: () => ({ tipo: "PASSAR" }) },
+    "lib/marketing/meta/lead-publico": { ativacaoMetaPublica: async () => undefined },
     "lib/db/postgres": { db: () => ({}) },
     "lib/comercial/empresa-publica-legada": {
       modoEmpresaPublicaLegada: (codigo: string) => modoEmpresaPublicaLegada(codigo, {

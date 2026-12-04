@@ -72,6 +72,10 @@ function ambiente() {
             state.recusasLeitura.push(sql);
             throw Object.assign(Error('cannot execute ' + sql.trim().split(/\s+/)[0] + ' in a read-only transaction'), { code: '25006' });
         }
+        // F2b: 077 (regras de pagamento por empresa) só quando o teste liga state.regras; senão ausente (percentual legado).
+        // Depois da proteção READ ONLY (Astra r2, P3): a leitura das regras passa pela mesma recusa de escrita e trava.
+        if (sql.includes("to_regclass('public.empresa_regras_pagamento')")) return { rows: [{ ok: Boolean((state as any).regras) }] };
+        if (sql.includes('FROM public.empresa_regras_pagamento')) return { rows: params[0] === empresaA && (state as any).regras ? [(state as any).regras] : [] };
         if (sql.includes('FROM sessoes_administrativas s JOIN usuarios_administrativos')) {
             // Modela os predicados do SELECT real, sem substituir consultarSessao.
             for (const predicate of ['s.revogado_em IS NULL', 'u.ativo', 's.expira_em>clock_timestamp()', "interval '30 minutes'", 's.autenticado_em>=u.senha_alterada_em']) assert(sql.includes(predicate));
@@ -102,6 +106,14 @@ function ambiente() {
         if (/^(SAVEPOINT|RELEASE SAVEPOINT) marketing_conversao_automatica$/.test(sql)) return { rows: [], rowCount: null };
         const fotografia = responderFotografia(sql);
         if (fotografia) return fotografia;
+        // F3a-1: intenção já usada (auditoria FECHAMENTO_CRIADO do cliente) e o estado ATUAL do fechamento devolvido.
+        if (sql.includes("FROM auditoria WHERE cliente_id=$1 AND acao='FECHAMENTO_CRIADO' AND dados_depois->>'chaveIntencao'=$2")) {
+            return { rows: state.auditoria.filter((v: any) => v.clienteId === params[0] && v.acao === 'FECHAMENTO_CRIADO' && v.dadosDepois?.chaveIntencao === params[1])
+                .map((v: any) => ({ entidade_id: v.entidadeId, usuario_id: v.usuarioId, resumo: v.dadosDepois.resumoPedido ?? null })) };
+        }
+        if (sql === 'SELECT status FROM fechamentos WHERE id=$1 AND empresa_id=$2::uuid AND cliente_id=$3') {
+            return { rows: state.fechamentos.filter((f: any) => f.id === params[0] && params[1] === state.tenant && f.clienteId === params[2]).map((f: any) => ({ status: f.status })) };
+        }
         throw Error('SQL não permitido no mock: ' + sql);
     } };
     const transacao = async (fn: any) => {
@@ -180,7 +192,7 @@ function ambiente() {
             pacote: { pacote: state.pacote, tabelaPreco: { id: 'tabela' }, precoRegra: { id: 'preco' }, desconto: { regraId: state.descontoPercentual ? 'regra-dia' : null, percentual: state.descontoPercentual, titulo: state.descontoPercentual ? 'Desconto do dia' : null, valor: desconto }, convidadosInformados: 20, convidadosFaturados: 20 }, adicionais: { itens: [] } };
     } });
     mock('lib/fechamentos/repositories', {
-        criarFechamento: async (i: any, executor: any) => { assert.equal(executor, tx); const f = { ...i, id: 'fechamento-unitario' }; state.fechamentos.push(f); return f; },
+        criarFechamento: async (i: any, executor: any) => { assert.equal(executor, tx); const f = { ...i, id: '77777777-7777-4777-8777-777777777777' }; state.fechamentos.push(f); return f; },
         criarFechamentoAdicional: async (i: any) => { state.adicionais.push(i); return i; },
         criarAprovacaoNegociacao: async (i: any) => { state.aprovacoes.push(i); return i; },
     });
@@ -217,6 +229,51 @@ test('GET e POST reais: cliente existente, núcleo comercial, origem/ator do ser
     assert(sql.some(s => s.startsWith('INSERT INTO fechamento_pacote_composicao') && s.includes("'INCLUSO'")));
     assert(sql.some(s => s.startsWith('INSERT INTO fechamento_pacote_composicao') && s.includes("'BUFFET'")));
     assert(sql.some(s => s.startsWith('UPDATE fechamentos') && s.includes('pacote_snapshot_vigente_id IS NULL')));
+});
+
+// F3a-1: chave da intenção (idempotência da criação pela auditoria FECHAMENTO_CRIADO).
+const CHAVE = '5f0c2b7e-1d4a-4c3b-9e8f-0a1b2c3d4e5f';
+test('F3a-1 serviço: mesma chave e mesmo pedido ⇒ 201 e depois 200 reutilizado com o status ATUAL; um fechamento só', async () => {
+    const a = ambiente();
+    const r1 = await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE });
+    assert.equal(r1.status, 201); const c1 = await r1.json(); assert.equal(c1.data.reutilizado, undefined);
+    assert.equal(a.state.auditoria[0].dadosDepois.chaveIntencao, CHAVE); assert.match(a.state.auditoria[0].dadosDepois.resumoPedido, /^[0-9a-f]{64}$/);
+    a.state.fechamentos[0].status = 'AGUARDANDO_ASSINATURA'; // andou depois da criação
+    // Repetição com a chave em maiúsculas e outro total visto (o total visto não entra no resumo do pedido).
+    const r2 = await a.chamar({ ...payload, totalTabelaVistoCentavos: 999, chaveIntencao: CHAVE.toUpperCase() });
+    assert.equal(r2.status, 200); const c2 = await r2.json();
+    assert.deepEqual(c2.data, { fechamentoId: '77777777-7777-4777-8777-777777777777', status: 'AGUARDANDO_ASSINATURA', clienteId, reutilizado: true });
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.auditoria.length, 1); assert.equal(a.state.historico.length, 1);
+});
+test('F3a-1 serviço: mesma chave com outro pedido ou outro autor ⇒ 409 INTENCAO_JA_USADA e nada gravado', async () => {
+    const a = ambiente();
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE })).status, 201);
+    const outro = await a.chamar({ ...payload, valorCombinado: '9000', totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE });
+    assert.equal(outro.status, 409); const corpo = await outro.json();
+    assert.equal(corpo.codigo, 'INTENCAO_JA_USADA'); assert.equal(corpo.erro, 'Esta confirmação já foi usada em outro pedido.');
+    a.state.sessao.usuario_id = 'outro-usuario';
+    const autor = await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE });
+    assert.equal(autor.status, 409); assert.equal((await autor.json()).codigo, 'INTENCAO_JA_USADA');
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.auditoria.length, 1);
+});
+test('F3a-1 r2 serviço: cadastro ficou incompleto depois de criar ⇒ a repetição com a chave devolve o criado; sem chave, 409 CADASTRO_INCOMPLETO', async () => {
+    const a = ambiente();
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE })).status, 201);
+    a.state.cliente.email = null; // removido no CRM depois da criação
+    const r2 = await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: CHAVE });
+    assert.equal(r2.status, 200); assert.equal((await r2.json()).data.reutilizado, true);
+    const semChave = await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000 });
+    assert.equal(semChave.status, 409); assert.equal((await semChave.json()).codigo, 'CADASTRO_INCOMPLETO');
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.auditoria.length, 1);
+});
+test('F3a-1 serviço: sem chave, nada muda (dois pedidos iguais criam dois); chave inválida é 400', async () => {
+    const a = ambiente();
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000 })).status, 201);
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000 })).status, 201);
+    assert.equal(a.state.fechamentos.length, 2);
+    assert.equal(a.state.auditoria.every((x: any) => !('chaveIntencao' in x.dadosDepois)), true);
+    assert.equal((await a.chamar({ ...payload, totalTabelaVistoCentavos: 1000000, chaveIntencao: 'nao-e-uuid' })).status, 400);
+    assert.equal(a.state.fechamentos.length, 2);
 });
 
 test('extras unitários: SKUs próprios e quantidades chegam intactos ao cálculo administrativo', async () => {
@@ -359,12 +416,20 @@ test('POST público usa pacote e unidade do servidor e ignora empresa/unidade fo
     }
 });
 
+const CONTRATO_GERADO = '44444444-4444-4444-8444-444444444444';
+const URL_CONTRATO = '/admin/contratos?contratoId=' + CONTRATO_GERADO;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Executa os handlers reais do formulário com hooks e HTTP em memória. */
 async function formulario(opcoes: { rascunho?: string } = {}) {
     const a = ambiente(), states: any[] = [], refs: any[] = [], deps: any[] = [], effects: any[] = [], redirects: string[] = [];
-    const pedidosPrevia: any[] = [], pedidosCriacao: any[] = [], controlePrevia: { falhar: boolean; segurar: Promise<void> | null } = { falhar: false, segurar: null };
+    const pedidosPrevia: any[] = [], pedidosCriacao: any[] = [], controlePrevia: { falhar: boolean; segurar: Promise<void> | null; semPagamento?: boolean } = { falhar: false, segurar: null };
     // Revisão F2: rota da preparação do Kidmais (IA) dublada; cada envio/situação responde pela fila do teste.
     const preparacoes = { pedidos: [] as any[], respostas: [] as Array<(corpo: any) => Response | Promise<Response>> };
+    // F3a-1: geração do contrato logo depois de criar (padrão: gerado); a criação pode perder a resposta depois de gravar.
+    const contratos = { pedidos: [] as any[], respostas: [] as Array<(corpo: any) => Response | Promise<Response>> };
+    // naoEnviar: a confirmação prévia da sessão falha, e o adminFetch real lança `enviado: false` (nada chega ao servidor).
+    // recusar: respostas da criação devolvidas SEM chamar o serviço (recusa antes da busca da chave, ex.: 403 de CSRF).
+    const controleCriacao = { perderResposta: 0, naoEnviar: 0, recusar: [] as Array<() => Response> };
     a.external('next/navigation', { useRouter: () => ({ replace: (url: string) => redirects.push(url) }) });
     let si = 0, ri = 0, ei = 0;
     a.external('react', {
@@ -379,6 +444,7 @@ async function formulario(opcoes: { rascunho?: string } = {}) {
     });
     a.external('__window', { location: { assign: (url: string) => redirects.push(url) } });
     a.external('__fetch', async (url: string, init: any = {}) => {
+        if (url === '/api/admin/autenticacao' && controleCriacao.naoEnviar > 0) { controleCriacao.naoEnviar--; return Response.json({ ok: false, erro: 'fora' }, { status: 503 }); }
         if (url === '/api/admin/autenticacao') return Response.json({ ok: true, data: { sessaoId: a.state.sessao.id, usuarioId: a.state.sessao.expirada ? null : 'usuario-unitario', csrf, contexto: { empresaAtual: { id: empresaA } } } });
         // Admin lê a agenda da empresa comprovada (062); a API pública (sem tenant) não é usada pelo wizard.
         assert(!url.startsWith('/api/disponibilidade'), 'wizard admin não usa a disponibilidade pública');
@@ -393,12 +459,20 @@ async function formulario(opcoes: { rascunho?: string } = {}) {
             return resposta(corpo);
         }
         assert(!url.startsWith('/api/fechamentos/adicionais'), 'wizard admin não usa a rota pública de adicionais');
+        if (url === '/api/admin/contratos') {
+            const corpo = JSON.parse(init.body); contratos.pedidos.push(corpo);
+            const resposta = contratos.respostas.shift();
+            return resposta ? resposta(corpo) : Response.json({ ok: true, data: { reutilizado: false, versao: { contratoId: CONTRATO_GERADO } } }, { status: 201 });
+        }
         // F2: a revisão pede a prévia (só leitura) antes de deixar confirmar; o teste pode atrasar ou derrubar a resposta.
         const previa = url === `/api/admin/clientes/${clienteId}/fechamentos/previa`;
         if (!previa) assert.equal(url, `/api/admin/clientes/${clienteId}/fechamentos`);
         if (previa) { pedidosPrevia.push(JSON.parse(init.body)); if (controlePrevia.falhar) return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); if (controlePrevia.segurar) await controlePrevia.segurar; }
-        else if (init.method === 'POST') pedidosCriacao.push(JSON.parse(init.body));
-        return a.chamar(init.body ? JSON.parse(init.body) : null, { method: init.method ?? 'GET', headers: Object.fromEntries(new Headers(init.headers)), previa });
+        else if (init.method === 'POST') { pedidosCriacao.push(JSON.parse(init.body)); const recusa = controleCriacao.recusar.shift(); if (recusa) return recusa(); }
+        const resposta = await a.chamar(init.body ? JSON.parse(init.body) : null, { method: init.method ?? 'GET', headers: Object.fromEntries(new Headers(init.headers)), previa });
+        if (previa && controlePrevia.semPagamento && resposta.ok) { const b = await resposta.json(); delete b.data.pagamento; return Response.json(b, { status: resposta.status }); }
+        if (!previa && init.method === 'POST' && controleCriacao.perderResposta > 0) { controleCriacao.perderResposta--; throw new TypeError('resposta perdida depois de gravar'); }
+        return resposta;
     });
     const Component = a.load('components/admin/FechamentoAdminWizard.tsx').default;
     function render() { si = ri = ei = 0; const tree = Component({ clienteId, rascunho: opcoes.rascunho });while (effects.length) effects.shift()(); return tree; }
@@ -424,7 +498,7 @@ async function formulario(opcoes: { rascunho?: string } = {}) {
     async function submit() { await nodes(render()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} }); }
     /** Espera a prévia da revisão sair de "Calculando o valor…" (resposta do servidor em memória). */
     async function aguardarPrevia() { for (let i = 0; i < 50 && /Calculando o valor/.test(text(render())); i++) await new Promise(resolve => setImmediate(resolve)); }
-    return { ...a, render, text, nodes, field, preencher, submit, aguardarPrevia, redirects, pedidosPrevia, pedidosCriacao, controlePrevia, preparacoes };
+    return { ...a, render, text, nodes, field, preencher, submit, aguardarPrevia, redirects, pedidosPrevia, pedidosCriacao, controlePrevia, preparacoes, contratos, controleCriacao };
 }
 
 test('fechamento pelo perfil: período Noite consulta os horários do TURNO_2, não só os do almoço', async () => {
@@ -449,9 +523,16 @@ test('CRM → formulário administrativo → conclusão com GET/POST e núcleo r
     const a = await formulario(); await a.preencher(); await a.submit(); await a.aguardarPrevia();
     assert.match(a.text(a.render()), /Revise antes de criar/);
     assert.equal(a.state.fechamentos.length, 0, 'A conferência não cria o fechamento.');
+    // F3a-1: sem aprovação (tabela = combinado), o botão diz que gera o contrato.
+    assert.equal(a.text(a.nodes(a.render()).find((n: any) => n.type === 'button' && n.props.type === 'submit')), 'Confirmar e gerar contrato');
     await a.submit();
-    assert.match(a.text(a.render()), /Fechamento criado/); assert.equal(a.state.fechamentos.length, 1);
-    assert.equal(a.state.fechamentos[0].clienteId, clienteId);
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.fechamentos[0].clienteId, clienteId);
+    // Criou com a chave da intenção (só na auditoria) e gerou o contrato na sequência; a tela vai para o contrato.
+    assert.match(a.pedidosCriacao[0].chaveIntencao, UUID_V4);
+    const criado = a.state.auditoria.find((x: any) => x.acao === 'FECHAMENTO_CRIADO');
+    assert.equal(criado.dadosDepois.chaveIntencao, a.pedidosCriacao[0].chaveIntencao); assert.match(criado.dadosDepois.resumoPedido, /^[0-9a-f]{64}$/);
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '77777777-7777-4777-8777-777777777777' }]);
+    assert.deepEqual(a.redirects, [URL_CONTRATO]); assert.match(a.text(a.render()), /Fechamento criado[\s\S]*Abrindo o contrato/);
 });
 test('sessão expirada durante preenchimento redireciona ao login sem POST de criação', async () => {
     const a = await formulario(); await a.preencher(); await a.submit(); await a.aguardarPrevia(); a.state.sessao.expirada = true; await a.submit();
@@ -679,7 +760,13 @@ test('F2 tela: valor combinado diferente mostra a diferença e o aviso de aprova
     assert.match(texto, /Desconto de\s+10\s*%/); assert.match(texto, /Desconto do dia/); assert.match(texto, /9\.900,00/);
     assert.match(texto, /Valor combinado/); assert.match(texto, /\+\s+R\$\s100,00\s+em relação à tabela/);
     assert.match(texto, /O valor combinado é diferente da tabela: o fechamento vai para aprovação\./);
+    assert.equal(a.text(botaoConfirmar(a)), 'Confirmar e pedir aprovação');
     await a.submit(); assert.equal(a.state.fechamentos[0].status, 'AGUARDANDO_APROVACAO'); assert.equal(a.state.fechamentos[0].valorTabela, 9900);
+    // F3a-1: com aprovação exigida, só cria (uma chamada); nenhum contrato e nenhuma navegação.
+    assert.equal(a.pedidosCriacao.length, 1); assert.deepEqual(a.contratos.pedidos, []); assert.deepEqual(a.redirects, []);
+    const fim = a.text(a.render());
+    assert.match(fim, /Fechamento criado\. Aguardando aprovação\./); assert.match(fim, /Motivo: o valor combinado é diferente da tabela\./);
+    assert(a.nodes(a.render()).some((n: any) => n.props?.href === '/admin/fechamentos/77777777-7777-4777-8777-777777777777/revisao' && /Abrir a revisão do fechamento/.test(a.text(n))));
 });
 test('F2 tela: "O valor mudou" mostra antes × agora, não cria e confirma de novo com o total novo', async () => {
     const a = await revisao(x => { x.state.valorBase = 11000; x.state.descontoPercentual = 10; });
@@ -776,8 +863,10 @@ test('F2 tela revisão P2: formulário muda depois da prévia ⇒ não confirma 
     assert.match(a.text(a.render()), /11\.000,00/);
     await a.submit();
     assert.equal(a.pedidosCriacao.length, 1);
-    const { totalTabelaVistoCentavos, ...enviado } = a.pedidosCriacao[0];
+    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, ...enviado } = a.pedidosCriacao[0];
     assert.equal(totalTabelaVistoCentavos, 1100000); assert.deepEqual(enviado, a.pedidosPrevia.at(-1), 'envia exatamente o pedido calculado');
+    assert.equal(descontoFormaPagamentoExibido, 10, 'F2b: o percentual da forma que a revisão mostrou (legado, sem a 077)');
+    assert.match(chaveIntencao, UUID_V4);
     assert.equal(a.state.fechamentos[0].valorTabela, 11000); assert.equal(a.state.fechamentos[0].valorNegociado, 9000);
 });
 test('F2 tela revisão P2: mudar o formulário na revisão recalcula sozinho, sem esperar o clique em confirmar', async () => {
@@ -807,11 +896,14 @@ test('F2 tela revisão r2 P2: PREPARACAO_PRECO_ALTERADO explica a recusa SEM "an
     await a.submit(); await a.aguardarPrevia();
     assert.equal(a.preparacoes.pedidos.at(-1).acao, 'concluir', 'não troca de modo sozinho');
     botao(a, /Enviar sem a preparação/).props.onClick();
-    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { fechamentoId: 'fech-prep', status: 'AGUARDANDO_CONTRATO' } }, { status: 201 }));
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { fechamentoId: '88888888-8888-4888-8888-888888888888', status: 'AGUARDANDO_CONTRATO' } }, { status: 201 }));
     await a.submit();
     const ultimo = a.preparacoes.pedidos.at(-1);
     assert.equal(ultimo.acao, 'concluir_sem_preparacao'); assert.equal(ultimo.formulario.totalTabelaVistoCentavos, 1100000);
-    assert.match(a.text(a.render()), /Fechamento criado/);
+    // F3a-1: a preparação não leva chave (a operação já é a âncora); criado pronto para contrato ⇒ contrato gerado.
+    assert.equal(ultimo.formulario.chaveIntencao, undefined);
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '88888888-8888-4888-8888-888888888888' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+    assert.match(a.text(a.render()), /Fechamento criado[\s\S]*Abrindo o contrato/);
 });
 test('F2 tela revisão r2 P3: "Agora: calculando…" só durante a requisição; prévia falhou ou horário ocupado ⇒ "valor indisponível"', async () => {
     for (const [nome, depois] of [
@@ -843,7 +935,215 @@ test('F2 tela revisão P2: resultado incerto depois de "Enviar sem a preparaçã
     assert(botao(a, /Verificar de novo/), 'reconciliação visível também sem a preparação');
     assert.equal(botaoConfirmar(a).props.disabled, true);
     const antes = a.preparacoes.pedidos.length; await a.submit(); assert.equal(a.preparacoes.pedidos.length, antes, 'incerto não envia de novo');
-    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: 'fech-prep', status: 'AGUARDANDO_CONTRATO' } } }));
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '88888888-8888-4888-8888-888888888888', status: 'AGUARDANDO_CONTRATO' } } }));
     botao(a, /Verificar de novo/).props.onClick(); for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
-    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao'); assert.match(a.text(a.render()), /Fechamento criado[\s\S]*fech-prep/);
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao');
+    // Reconciliado como criado: segue para o contrato, uma vez só.
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '88888888-8888-4888-8888-888888888888' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+    assert.match(a.text(a.render()), /Fechamento criado[\s\S]*Abrindo o contrato/);
+});
+
+// F3a-1: recuperação na tela (criação sem resposta, contrato recusado, valor mudou, estado inesperado).
+const esperar = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
+test('F3a-1 tela: criação sem resposta trava o formulário; "Tentar de novo" reenvia o MESMO pedido e a MESMA chave e não cria outro', async () => {
+    const a = await revisao();
+    a.controleCriacao.perderResposta = 1;
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1, 'o servidor gravou'); assert.deepEqual(a.contratos.pedidos, []);
+    assert.match(a.text(a.render()), /Não foi possível confirmar a criação do fechamento\./);
+    assert.equal(botaoConfirmar(a).props.disabled, true); assert.equal(botao(a, /Voltar e corrigir/).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 1, 'confirmar de novo não envia');
+    await botao(a, /^Tentar de novo$/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 2); assert.deepEqual(a.pedidosCriacao[1], a.pedidosCriacao[0], 'mesmo pedido, mesma chave');
+    assert.equal(a.state.fechamentos.length, 1, 'reutilizado: nenhum fechamento a mais');
+    assert.equal(a.state.auditoria.filter((x: any) => x.acao === 'FECHAMENTO_CRIADO').length, 1);
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '77777777-7777-4777-8777-777777777777' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 r2 tela: resposta perdida, repetição que NÃO sai (NAO_ENVIADO) mantém a trava; a nova tentativa leva a chave original', async () => {
+    const a = await revisao();
+    a.controleCriacao.perderResposta = 1;
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1, 'o servidor gravou'); assert.equal(a.pedidosCriacao.length, 1);
+    a.controleCriacao.naoEnviar = 1;
+    await botao(a, /^Tentar de novo$/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 1, 'a repetição não saiu');
+    assert.match(a.text(a.render()), /Nada foi enviado/);
+    // Continua travado: nada de editar (outro pedido teria outra chave) nem de confirmar; só "Tentar de novo".
+    assert.equal(botao(a, /Voltar e corrigir/).props.disabled, true); assert.equal(botaoConfirmar(a).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 1, 'confirmar não envia');
+    await botao(a, /^Tentar de novo$/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 2); assert.deepEqual(a.pedidosCriacao[1], a.pedidosCriacao[0], 'mesmo pedido, chave original');
+    assert.equal(a.state.fechamentos.length, 1, 'reutilizado: nenhum fechamento a mais');
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '77777777-7777-4777-8777-777777777777' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 r3 tela: com criação incerta, uma repetição recusada (403) NÃO destrava; a nova tentativa com a chave original devolve o fechamento', async () => {
+    const a = await revisao();
+    a.controleCriacao.perderResposta = 1;
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1, 'o servidor gravou');
+    // Orientação fixa junto do aviso: conferir em Contratos (aba Para gerar) antes de começar outro.
+    const aviso = a.text(a.render());
+    assert.match(aviso, /Se não der para confirmar, confira em\s+Contratos\s*, na aba Para gerar, se o fechamento foi criado antes de começar outro\./);
+    assert(a.nodes(a.render()).some((n: any) => n.props?.href === '/admin/contratos' && a.text(n) === 'Contratos'));
+    // A repetição é recusada antes da busca da chave (403 de CSRF/papel): só esclarece a repetição.
+    a.controleCriacao.recusar.push(() => Response.json({ ok: false, codigo: 'CSRF_INVALIDO', erro: 'Confirmação de segurança inválida. Atualize a página.' }, { status: 403 }));
+    await botao(a, /^Tentar de novo$/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 2);
+    assert.match(a.text(a.render()), /Confirmação de segurança inválida\. Atualize a página\./);
+    assert.equal(botao(a, /Voltar e corrigir/).props.disabled, true, 'continua travado'); assert.equal(botaoConfirmar(a).props.disabled, true);
+    assert(botao(a, /^Tentar de novo$/), '"Tentar de novo" continua');
+    await botao(a, /^Tentar de novo$/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 3); assert.deepEqual(a.pedidosCriacao[2], a.pedidosCriacao[0], 'mesmo corpo, chave original');
+    assert.equal(a.state.fechamentos.length, 1);
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '77777777-7777-4777-8777-777777777777' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 r3 tela: resposta consumida da preparação com id vazio ⇒ incerto, "Verificar de novo", nenhuma chamada de contrato', async () => {
+    const a = await revisao(undefined, true, { rascunho: OPERACAO });
+    a.preparacoes.respostas.push(() => { throw new Error('resposta perdida'); },
+        () => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '', status: 'AGUARDANDO_CONTRATO' } } }));
+    await a.submit(); await esperar();
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao');
+    assert.deepEqual(a.contratos.pedidos, []); assert.deepEqual(a.redirects, []);
+    assert(botao(a, /Verificar de novo/), 'reconciliação disponível');
+    assert.match(a.text(a.render()), /Não foi possível confirmar se o Fechamento foi criado/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    // A própria reconciliação também valida: id vazio de novo continua incerto; id válido segue para o contrato.
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '', status: 'AGUARDANDO_CONTRATO' } } }));
+    await botao(a, /Verificar de novo/).props.onClick(); await esperar();
+    assert.deepEqual(a.contratos.pedidos, []); assert(botao(a, /Verificar de novo/));
+    // r4: o critério é o da tela de contratos; versão/variante fora dele (passaria num regex frouxo) continua incerto.
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '12345678-1234-ffff-ffff-123456789abc', status: 'AGUARDANDO_CONTRATO' } } }));
+    await botao(a, /Verificar de novo/).props.onClick(); await esperar();
+    assert.deepEqual(a.contratos.pedidos, []); assert(botao(a, /Verificar de novo/), 'id fora do critério: continua em "Verificar de novo"');
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '88888888-8888-4888-8888-888888888888', status: 'AGUARDANDO_CONTRATO' } } }));
+    await botao(a, /Verificar de novo/).props.onClick(); await esperar();
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '88888888-8888-4888-8888-888888888888' }]); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 r3 tela: geração com 201 {ok:true} sem contrato ⇒ falhou, sem navegar; "Tentar gerar de novo" continua', async () => {
+    const a = await revisao();
+    a.contratos.respostas.push(() => Response.json({ ok: true }, { status: 201 }));
+    await a.submit(); await esperar();
+    assert.deepEqual(a.redirects, []);
+    assert.match(a.text(a.render()), /Fechamento criado\. O contrato não foi gerado: Não foi possível gerar o contrato agora\./);
+    // r4: contratoId fora do critério da tela de contratos (iria para a lista): também falhou, sem navegar.
+    a.contratos.respostas.push(() => Response.json({ ok: true, data: { versao: { contratoId: '12345678-1234-ffff-ffff-123456789abc' } } }, { status: 201 }));
+    await botao(a, /Tentar gerar de novo/).props.onClick(); await esperar();
+    assert.deepEqual(a.redirects, []); assert(botao(a, /Tentar gerar de novo/), 'id fora do critério: "Tentar gerar de novo" mantido');
+    await botao(a, /Tentar gerar de novo/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 1); assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 r2 tela: "Verificar de novo" depois de "Voltar e corrigir" mostra o motivo do pedido ENVIADO', async () => {
+    // Tabela 11.000,00 × combinado 10.000,00 ⇒ o pedido enviado exige aprovação por NEGOCIACAO.
+    const a = await revisao(x => { x.state.valorBase = 11000; }, true, { rascunho: OPERACAO });
+    a.preparacoes.respostas.push(() => { throw new Error('resposta perdida'); }, () => Response.json({ ok: false, erro: 'fora' }, { status: 503 }));
+    await a.submit();
+    assert.equal(a.preparacoes.pedidos.at(-2).acao, 'concluir'); assert(botao(a, /Verificar de novo/));
+    // Volta à edição durante o incerto: a prévia do pedido enviado some e o formulário muda.
+    botao(a, /Voltar e corrigir/).props.onClick(); a.field('Valor comercial proposto', '11000,00'); a.render();
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { estado: 'CONSUMIDA', resultado: { fechamentoId: '88888888-8888-4888-8888-888888888888', status: 'AGUARDANDO_APROVACAO' } } }));
+    await botao(a, /Verificar de novo/).props.onClick(); await esperar();
+    assert.equal(a.preparacoes.pedidos.at(-1).acao, 'situacao');
+    assert.match(a.text(a.render()), /Motivo: o valor combinado é diferente da tabela\./);
+    assert.deepEqual(a.contratos.pedidos, []);
+});
+test('F3a-1 tela: contrato recusado mostra o motivo do servidor; "Tentar gerar de novo" não recria o fechamento', async () => {
+    const a = await revisao();
+    a.contratos.respostas.push(() => Response.json({ ok: false, codigo: 'MODELO_INDISPONIVEL', erro: 'Configure o modelo de contrato da empresa.' }, { status: 409 }));
+    await a.submit();
+    assert.match(a.text(a.render()), /Fechamento criado\. O contrato não foi gerado: Configure o modelo de contrato da empresa\./);
+    assert.deepEqual(a.redirects, []);
+    assert(a.nodes(a.render()).some((n: any) => n.props?.href === '/admin/fechamentos/77777777-7777-4777-8777-777777777777/revisao' && /Abrir a revisão do fechamento/.test(a.text(n))));
+    await botao(a, /Tentar gerar de novo/).props.onClick(); await esperar();
+    assert.equal(a.pedidosCriacao.length, 1, 'não recria'); assert.equal(a.state.fechamentos.length, 1);
+    assert.deepEqual(a.contratos.pedidos, [{ fechamentoId: '77777777-7777-4777-8777-777777777777' }, { fechamentoId: '77777777-7777-4777-8777-777777777777' }]);
+    assert.deepEqual(a.redirects, [URL_CONTRATO]);
+});
+test('F3a-1 tela: "O valor mudou" na criação não gera contrato; confirmar de novo usa a mesma chave (mesmo pedido)', async () => {
+    const a = await revisao(x => { x.state.valorBase = 11000; x.state.descontoPercentual = 10; });
+    a.state.descontoPercentual = 0;
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.deepEqual(a.contratos.pedidos, []); assert.equal(a.pedidosCriacao.length, 1);
+    assert.match(a.text(a.render()), /O valor mudou/);
+    await a.submit();
+    assert.equal(a.pedidosCriacao.length, 2); assert.equal(a.pedidosCriacao[1].chaveIntencao, a.pedidosCriacao[0].chaveIntencao);
+    assert.equal(a.state.fechamentos.length, 1);
+});
+test('F3a-1 tela: estado inesperado depois de criar fica na tela de criado, sem gerar contrato', async () => {
+    const a = await revisao(undefined, true, { rascunho: OPERACAO });
+    a.preparacoes.respostas.push(() => Response.json({ ok: true, data: { fechamentoId: '88888888-8888-4888-8888-888888888888', status: 'CONTRATO_ASSINADO' } }, { status: 201 }));
+    await a.submit();
+    assert.deepEqual(a.contratos.pedidos, []); assert.deepEqual(a.redirects, []);
+    assert.match(a.text(a.render()), /Fechamento criado[\s\S]*88888888-8888-4888-8888-888888888888/);
+});
+
+// F2b: desconto da forma de pagamento na prévia e conferência do percentual visto na criação.
+const REGRAS_5 = { pix_avista_percentual: 5, pix_parcelado_percentual: 3, cartao_rotulo: 'Cartão', desconto_dia_util: false };
+test('F2b prévia: desconto da forma e valor do contrato pela regra da empresa (077), pelo legado sem a 077 e no cartão', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const p = await previa(a, { ...payload, valorCombinado: '3800,00' });
+    assert.equal(p.status, 200);
+    assert.deepEqual(p.corpo.data.pagamento, { descontoPercentual: 5, descontoCentavos: 19000, valorContratoCentavos: 361000 });
+    nadaGravado(a);
+    const legado = ambiente(); legado.state.valorBase = 3800; legado.state.descontoPercentual = 0;
+    assert.deepEqual((await previa(legado, { ...payload, valorCombinado: '3800,00' })).corpo.data.pagamento, { descontoPercentual: 10, descontoCentavos: 38000, valorContratoCentavos: 342000 });
+    const cartao = ambiente(); cartao.state.valorBase = 3800; cartao.state.descontoPercentual = 0; (cartao.state as any).regras = REGRAS_5;
+    assert.deepEqual((await previa(cartao, { ...payload, valorCombinado: '3800,00', formaPagamento: 'cartao_cielo' })).corpo.data.pagamento, { descontoPercentual: 0, descontoCentavos: 0, valorContratoCentavos: 380000 });
+});
+test('F2b prévia: com valor combinado, o desconto da forma sai do combinado (antes do desconto)', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const p = await previa(a, { ...payload, valorCombinado: '3500,00' });
+    assert.equal(p.corpo.data.revisaoComercial, 'EXIGIDA');
+    assert.deepEqual(p.corpo.data.pagamento, { descontoPercentual: 5, descontoCentavos: 17500, valorContratoCentavos: 332500 });
+});
+test('F2b criação: percentual visto igual ⇒ 201; diferente ⇒ 409 REGRAS_PAGAMENTO_MUDARAM e nada gravado; ausente ⇒ sem conferência', async () => {
+    const base = (regras: any) => { const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = regras; return a; };
+    const corpo = { ...payload, valorCombinado: '3800,00', totalTabelaVistoCentavos: 380000 };
+    assert.equal((await base(REGRAS_5).chamar({ ...corpo, descontoFormaPagamentoExibido: 5 })).status, 201);
+    const errado = base(REGRAS_5); const r = await errado.chamar({ ...corpo, descontoFormaPagamentoExibido: 10 });
+    assert.equal(r.status, 409); const c = await r.json(); assert.equal(c.codigo, 'REGRAS_PAGAMENTO_MUDARAM');
+    assert.equal(errado.state.fechamentos.length, 0); assert.equal(errado.state.auditoria.length, 0);
+    assert.equal((await base(REGRAS_5).chamar(corpo)).status, 201);
+    assert.equal((await base(undefined).chamar({ ...corpo, descontoFormaPagamentoExibido: 10 })).status, 201, 'sem a 077 vale o legado');
+    for (const ruim of [-1, 101, 2.5, '5']) assert.equal((await base(REGRAS_5).chamar({ ...corpo, descontoFormaPagamentoExibido: ruim })).status, 400, String(ruim));
+});
+test('F2b criação: repetir com a mesma chave depois de a regra mudar devolve o fechamento já criado (o percentual visto fica fora do resumo)', async () => {
+    const a = ambiente(); a.state.valorBase = 3800; a.state.descontoPercentual = 0; (a.state as any).regras = REGRAS_5;
+    const corpo = { ...payload, valorCombinado: '3800,00', totalTabelaVistoCentavos: 380000, chaveIntencao: CHAVE };
+    assert.equal((await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 5 })).status, 201);
+    (a.state as any).regras = { ...REGRAS_5, pix_avista_percentual: 8 };
+    const r2 = await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 5 });
+    assert.equal(r2.status, 200); const d2 = (await r2.json()).data; assert.equal(d2.reutilizado, true);
+    // Astra r1 (P3): com o percentual NOVO e a mesma chave, também reutiliza: o percentual visto não entra no resumo do pedido.
+    const r3 = await a.chamar({ ...corpo, descontoFormaPagamentoExibido: 8 });
+    assert.equal(r3.status, 200); const d3 = (await r3.json()).data; assert.equal(d3.reutilizado, true); assert.equal(d3.fechamentoId, d2.fechamentoId);
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.auditoria.length, 1);
+});
+test('F2b tela: mostra o desconto da forma e o valor do contrato; desconto mudou ⇒ aviso, nada criado, confirma de novo com o novo', async () => {
+    const a = await revisao(x => { x.state.regras = REGRAS_5; }); // tabela e combinado 10.000,00; PIX à vista 5%
+    const texto = a.text(a.render());
+    assert.match(texto, /Desconto\s+PIX à vista\s+5\s*%\s*−\s*R\$\s500,00/); assert.match(texto, /Valor do contrato\s*R\$\s9\.500,00/);
+    (a.state as any).regras = { ...REGRAS_5, pix_avista_percentual: 8 }; // a regra muda depois da revisão
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 5);
+    const depois = a.text(a.render());
+    assert.match(depois, /O desconto desta forma de pagamento mudou\. Confira o novo valor e confirme de novo\./); assert.match(depois, /Valor do contrato\s*R\$\s9\.200,00/);
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 8);
+});
+test('F2b tela: cartão sem desconto não mostra a linha do desconto; aprovação exigida avisa "se aprovado como está"', async () => {
+    const c = await revisao(x => { x.state.regras = REGRAS_5; x.field('Forma de pagamento', 'cartao_cielo'); });
+    const t = c.text(c.render()); assert.doesNotMatch(t, /Desconto Cartão/); assert.match(t, /Valor do contrato\s*R\$\s10\.000,00/);
+    const n = await revisao(x => { x.state.regras = REGRAS_5; x.state.valorBase = 11000; });
+    assert.match(n.text(n.render()), /Valor do contrato \(se aprovado como está\)\s*R\$\s9\.500,00/);
+});
+test('F2b tela (Astra r1): prévia LIVRE sem o valor do contrato não deixa confirmar; "Tentar de novo" recupera', async () => {
+    const a = await revisao(x => { x.controlePrevia.semPagamento = true; });
+    const texto = a.text(a.render());
+    assert.match(texto, /Não foi possível calcular o valor\.\s+O valor do contrato não veio completo\./); assert.doesNotMatch(texto, /Valor do contrato\s*R\$/);
+    assert.equal(botaoConfirmar(a).props.disabled, true);
+    await a.submit(); assert.equal(a.pedidosCriacao.length, 0); assert.equal(a.state.fechamentos.length, 0);
+    a.controlePrevia.semPagamento = false;
+    await botao(a, /Tentar de novo/).props.onClick(); await a.aguardarPrevia();
+    assert.match(a.text(a.render()), /Valor do contrato\s*R\$\s9\.000,00/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 10);
 });

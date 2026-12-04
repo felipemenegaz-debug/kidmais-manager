@@ -18,5 +18,15 @@ export const fechamentoAdministrativoSchema = z.object({
      * TOTAL_TABELA_MUDOU; nunca é gravado nem decide a revisão comercial. Opcional: outros chamadores seguem sem ele.
      */
     totalTabelaVistoCentavos: z.number().int().min(1).max(999999999999).optional(),
+    /**
+     * F3a-1: chave da intenção (uuid criado pela tela na revisão). Repetir o mesmo pedido com a mesma chave devolve o
+     * fechamento já criado, sem criar outro. Opcional: quem não manda segue como antes. Fica só na auditoria.
+     */
+    chaveIntencao: z.string().uuid().optional(),
+    /**
+     * F2b: percentual de desconto da forma de pagamento que a revisão mostrou. O servidor confere com a regra vigente da
+     * empresa e, se mudou, recusa com 409 REGRAS_PAGAMENTO_MUDARAM sem gravar. Opcional; fora do resumo da intenção.
+     */
+    descontoFormaPagamentoExibido: z.number().int().min(0).max(100).optional(),
 }).strict().refine(temPeriodoDoPedido, mensagemPeriodoDoPedido);
 export type FechamentoAdministrativoInput = z.infer<typeof fechamentoAdministrativoSchema>;

@@ -18,6 +18,11 @@ const mensagem: Mensagem = {id:'m',conversa_id:'c',empresa_id:'e',ambiente:'stag
 const modoRegras={ativo:false}; const audioLigado={ativo:true}; const com144={ativo:true}; const com082={ativo:false}; const outraOpera={ativo:false}; let limpezas=0; const capturasDoFunil:string[]=[]; const correlacoes:string[]=[];
 type Cfg = {ativo:boolean;nome:string;perguntas:{id:string;pergunta:string;resposta:string}[];limites:{respostasPor24h:number}};
 const RELEITURA_ESTADO = "SELECT m.estado,to_jsonb(m)->>'motivo_cancelamento' AS motivo FROM whatsapp_atendimento_mensagens m WHERE m.id=$1 FOR UPDATE";
+const { existeEntradaPosteriorTratada } = carregarComponente('lib/whatsapp/atendimento/service.ts', {
+  'node:crypto': {}, '../../db/postgres.ts': {}, '../../saas/provar-tenant.ts': {},
+  './configuracao.ts': {}, './teto-mensal.ts': {}, './core.ts': {}, './arquivos.ts': {}, './aviso-equipe.ts': {},
+  './walle/entendimento.ts': {}, '../../satisfacao/supressao.ts': {}, '../../marketing/automacoes/preferencias.ts': {}, './multiempresa.ts': {},
+}).modulo as typeof import('./service.ts');
 function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: unknown[]}>, ativo=true, permitido=true, limite=20, cfg?: (travar:boolean)=>Cfg|null) {
   const query = async (sql: string, args?: unknown[]) => { const r = await consulta(sql, args); return sql === RELEITURA_ESTADO && !r.rows.length ? { rows: [{ estado: 'PROCESSANDO' }] } : r; };
   return carregarComponente('lib/whatsapp/atendimento/worker.ts', {
@@ -34,7 +39,7 @@ function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: un
     './teto-mensal.ts':{tetoDoMes:async()=>null,contaNoTeto:()=>false,reservarConsumo:async()=>true,tetoMensal:()=>1000},
     // Wall-e 1a: a captura do funil ao fim do lote tem prova própria em PG; aqui só se registra que ela roda depois das tarefas.
     './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
-    './service.ts':{encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>com082.ativo,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
+    './service.ts':{existeEntradaPosteriorTratada,encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>com082.ativo,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
     // Funções puras reais (montagem do conteúdo); a rede continua proibida.
     './transporte.ts':{...transporte,enviarMensagem:async()=>{throw Error('rede real proibida no teste');}},
@@ -281,6 +286,44 @@ test('entrada antiga que chega depois de uma mais recente já tratada vira só h
   assert.equal(modelo,0);
   assert.deepEqual(comandos.find(c=>c.sql.includes("criada_em>$3 AND estado IN"))?.args,['c','e',atrasada.criada_em]);
   assert.equal(comandos.some(c=>c.sql.includes('INSERT INTO whatsapp_atendimento_mensagens')),false);
+});
+test('Wall-e A1: nota de voz atrasada após texto já tratado vira só histórico', async () => {
+  for (const atrasoMinutos of [1, 16]) {
+    const entradaAudio: Mensagem = {
+      ...mensagem, direcao: 'ENTRADA', origem_id: null, texto: null, entrada_midia_tipo: 'AUDIO',
+      entrada_midia_id: 'midia-1', criada_em: new Date(agora.getTime() - atrasoMinutos * 60_000).toISOString(),
+    };
+    let estadoMensagem = entradaAudio.estado;
+    const comandos: string[] = [];
+    const chamadas = { download: 0, transcricao: 0 };
+    const worker = carregar(async (sql, args) => {
+      comandos.push(sql);
+      if (sql.includes('SELECT id FROM empresas')) return { rows: [{ id: 'e' }] };
+      if (sql.includes('SELECT m.*')) return { rows: [entradaAudio] };
+      if (sql.includes('SELECT * FROM whatsapp_atendimento_conversas')) return { rows: [conversa] };
+      if (sql.includes("criada_em>$3 AND estado IN ('PROCESSADA','FALHOU')")) {
+        assert.deepEqual(args, [conversa.id, conversa.empresa_id, entradaAudio.criada_em]);
+        return { rows: [{ '?column?': 1 }] };
+      }
+      if (sql.startsWith("UPDATE whatsapp_atendimento_mensagens SET estado='PROCESSADA'")) {
+        assert.deepEqual(args, [entradaAudio.id]);
+        estadoMensagem = 'PROCESSADA';
+      }
+      if (sql.startsWith('SELECT estado,texto IS NULL AS vazia')) return { rows: [{ estado: 'PROCESSANDO', vazia: true }] };
+      return { rows: [] };
+    });
+    const resultado = await worker.processarAtendimento({
+      interpretar: null,
+      enviar: async () => { throw new Error('envio proibido'); },
+      direitoModelo: async () => true,
+      baixarAudio: async () => { chamadas.download++; return { bytes: new Uint8Array([1]), mime: 'audio/ogg' }; },
+      transcrever: async () => { chamadas.transcricao++; return { ok: false, causa: 'SEM_PRECO' }; },
+    });
+    assert.equal(resultado, 'PROCESSADA');
+    assert.equal(estadoMensagem, 'PROCESSADA');
+    assert.deepEqual(chamadas, { download: 0, transcricao: 0 });
+    assert.ok(!comandos.some(sql => sql.startsWith('UPDATE whatsapp_atendimento_conversas')));
+  }
 });
 test('outro worker com tarefa ativa na mesma conversa não encerra o lote como fila vazia',async()=>{
   let reservas=0;

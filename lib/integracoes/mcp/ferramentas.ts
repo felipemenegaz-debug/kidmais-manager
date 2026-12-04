@@ -82,11 +82,12 @@ export type DependenciasFerramentasMcp = {
   agendaPeriodo(tx: DbExecutor, empresaId: string, inicio: string, fim: string, limite: number): Promise<readonly FestaAgenda[]>;
   /**
    * `consultarDisponibilidadePeriodo` com o escopo de `escopoDaEmpresa(tx, empresaComprovada)` (nunca indefinido, que seria
-   * a agenda global). Agenda sem horários configurados (503 AGENDA_NAO_CONFIGURADA) ⇒ `{ configurada: false }`.
+   * a agenda global). Agenda sem horários configurados (503 AGENDA_NAO_CONFIGURADA) ⇒ `{ configurada: false, alcance }`.
    * `alcance` declara o que o escopo cobriu: UNIDADE_UNICA quando a empresa tem exatamente uma unidade com agenda ativa
-   * (o painel faz o mesmo), senão EMPRESA (revisão r1, P2-2).
+   * (o painel faz o mesmo), PRINCIPAL quando a empresa está no regime de várias unidades da 139 e o escopo é a unidade
+   * principal (U2r passo 7a), senão EMPRESA (revisão r1, P2-2).
    */
-  disponibilidade(tx: DbExecutor, empresaId: string, inicio: string, fim: string, convidados: number | null): Promise<{ configurada: false } | { configurada: true; alcance: AlcanceDisponibilidade; dias: readonly DisponibilidadeDataPublica[] }>;
+  disponibilidade(tx: DbExecutor, empresaId: string, inicio: string, fim: string, convidados: number | null): Promise<{ configurada: false; alcance: AlcanceDisponibilidade } | { configurada: true; alcance: AlcanceDisponibilidade; dias: readonly DisponibilidadeDataPublica[] }>;
   /**
    * `contratosAguardandoAssinatura` com `proximasDe = hoje`: total da empresa + até `limite` contratos, festas de hoje em
    * diante primeiro (da mais próxima), depois as já passadas (da mais recente). Ordem aplicada antes do LIMIT (r1, P3).
@@ -137,6 +138,8 @@ const recusa = {
   indisponivel: () => new ErroCanalMcp("INDISPONIVEL", "Não foi possível consultar o iA.Fest agora. Indisponibilidade temporária, não ausência de dados: tente de novo em alguns minutos, sem reconectar.", "INDISPONIVEL"),
   volume: () => new ErroCanalMcp("VOLUME_ACIMA_DO_LIMITE", "Há lançamentos demais para resumir por esta conexão. Consulte o Financeiro no iA.Fest.", "INDISPONIVEL"),
   agendaSemHorarios: () => new ErroCanalMcp("AGENDA_NAO_CONFIGURADA", "A agenda desta empresa ainda não tem horários configurados no iA.Fest, então não é possível dizer quais datas estão livres. Isso não é ausência de festas nem falta de permissão; não pede nova conexão.", "INDISPONIVEL"),
+  // U2r passo 7a: no regime de várias unidades a consulta é só da unidade principal; texto fixo, sem nome nenhum.
+  agendaSemHorariosPrincipal: () => new ErroCanalMcp("AGENDA_NAO_CONFIGURADA", "A unidade principal desta empresa ainda não tem horários configurados que se apliquem a ela no iA.Fest, então não é possível dizer quais datas estão livres. Isso não é ausência de festas nem falta de permissão; não pede nova conexão.", "INDISPONIVEL"),
   periodo: (motivo: string) => new ErroCanalMcp("PERIODO_INVALIDO", motivo, "INVALIDO"),
   // r4: com data, o excesso é do próprio dia (pedir a data de novo não ajuda); sem data, pede a data.
   buscaAmpla: (comData: boolean) => new ErroCanalMcp("BUSCA_AMPLA", comData
@@ -248,7 +251,7 @@ const diaSemana = z.enum(DIAS_SEMANA);
 const situacaoContrato = z.enum(["CONTRATO_ASSINADO", "CONTRATO_PENDENTE"]);
 /** HORARIO_PASSADO: só hoje, quando todos os inícios do dia já passaram na hora de Brasília (homologação de 16/11). */
 const motivo = z.enum(["OK", "OCUPADO", "CAPACIDADE", "HORARIO_PASSADO"]);
-export type AlcanceDisponibilidade = "EMPRESA" | "UNIDADE_UNICA";
+export type AlcanceDisponibilidade = "EMPRESA" | "UNIDADE_UNICA" | "PRINCIPAL";
 
 export const saidaAgendaPeriodo = z.object({
   contrato: z.literal("kidmais.mcp.agenda.periodo.v1"),
@@ -279,8 +282,11 @@ export const saidaDatasLivres = z.object({
   inicio: dataIso,
   fim: dataIso,
   fuso: z.literal("America/Sao_Paulo"),
-  /** EMPRESA = todas as unidades; UNIDADE_UNICA = a única unidade da empresa com agenda ativa (mesmo alcance do painel). */
-  escopo: z.enum(["EMPRESA", "UNIDADE_UNICA"]),
+  /**
+   * EMPRESA = todas as unidades; UNIDADE_UNICA = a única unidade da empresa com agenda ativa (mesmo alcance do painel);
+   * PRINCIPAL = a unidade principal de empresa no regime de várias unidades (139). Só no regime; nenhum nome é mostrado.
+   */
+  escopo: z.enum(["EMPRESA", "UNIDADE_UNICA", "PRINCIPAL"]),
   /** Horário de Brasília da consulta quando o período inclui hoje: inícios de hoje até ele não contam como livres. */
   hojeAPartirDe: hora.nullable(),
   convidados: z.number().int().min(1).max(CONVIDADOS_MAX).nullable(),
@@ -771,14 +777,18 @@ export function dtoDatasLivres(
     return { data: d.data, diaSemana: diaDaSemana(d.data), livre: m === "OK" && algumLivre, motivo: m, periodos, periodosTruncados: d.periodos.length > PERIODOS_POR_DIA_MAX };
   });
   const diasLivres = dias.filter((d) => d.livre).length;
-  const alcanceTexto = alcance === "UNIDADE_UNICA" ? "da única unidade da empresa com agenda ativa" : "empresa inteira";
+  // U2r passo 7a: PRINCIPAL só sai no regime de várias unidades; textos fixos, sem nome nenhum (nem da unidade nem da empresa).
+  const alcanceTexto = alcance === "PRINCIPAL" ? "da unidade principal"
+    : alcance === "UNIDADE_UNICA" ? "da única unidade da empresa com agenda ativa" : "empresa inteira";
   const hojeTexto = incluiHoje ? ` Hoje (${agora.hoje}) só contam inícios depois das ${agora.hora}; sem nenhum, o motivo é HORARIO_PASSADO.` : "";
   const base = `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), ${alcanceTexto}, de ${inicio} a ${fim} (fuso America/Sao_Paulo).${hojeTexto}`;
   const capacidade = convidados === null
     ? " Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO."
     : capacidadeConferida
       ? ` Conferido para ${convidados} convidados: CAPACIDADE = nenhum salão livre comporta esse número.`
-      : ` A empresa não tem capacidade por salão configurada: ${convidados} convidados não foram conferidos, só a ocupação.`;
+      : alcance === "PRINCIPAL"
+        ? ` A capacidade para ${convidados} convidados não foi conferida na unidade consultada (sem capacidade por salão configurada nela): só a ocupação.`
+        : ` A empresa não tem capacidade por salão configurada: ${convidados} convidados não foram conferidos, só a ocupação.`;
   return {
     contrato: "kidmais.mcp.agenda.datas_livres.v1",
     inicio,
@@ -1049,7 +1059,7 @@ export async function executarFerramentaMcp<K extends NomeFerramentaMcp>(
           const fimP = entrada.fim as string;
           const convidados = (entrada.convidados as number | undefined) ?? null;
           const r = await deps.disponibilidade(tx, tenant.empresaComprovada, inicioP, fimP, convidados);
-          if (!r.configurada) throw recusa.agendaSemHorarios();
+          if (!r.configurada) throw r.alcance === "PRINCIPAL" ? recusa.agendaSemHorariosPrincipal() : recusa.agendaSemHorarios();
           return dtoDatasLivres(r.dias, inicioP, fimP, convidados, { hoje, hora: horaBrasilia(agora) }, r.alcance);
         }
         if (nome === "kidmais_consultar_contratos_pendentes") {

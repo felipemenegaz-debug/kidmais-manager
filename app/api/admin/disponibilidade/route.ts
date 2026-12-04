@@ -14,9 +14,10 @@ import {
   type BloqueioAgendaRecord,
 } from "@/lib/disponibilidade/repositories";
 import {
+  capacidadesDaAgenda,
   agendaPorEscopoInstalada,
   escopoEUnidadesDaEmpresa,
-  unidadesDaEmpresa,
+  unidadesComRegime,
   type EscopoAgenda,
   type UnidadeAgenda,
 } from "@/lib/disponibilidade/escopo";
@@ -145,7 +146,43 @@ function horaParaMinutos(hora: string) {
  */
 async function escopoDoPedido(tx: DbExecutor, empresaId: string, unidadeId: string | null | undefined) {
   const lido = await escopoEUnidadesDaEmpresa(tx, empresaId, unidadeSchema.parse(unidadeId || null));
-  return { escopo: lido.escopo, emRegime: lido.emRegime };
+  return { escopo: lido.escopo, emRegime: lido.emRegime, principalId: lido.principalId };
+}
+
+/**
+ * D1 P2 (03/12/2026, critério C6): alcance pedido para um bloqueio novo. O valor chega CRU (fora do esquema zod, que descarta
+ * campos desconhecidos): fora do regime ele é ignorado, como antes, qualquer que seja (inclusive null); no regime, nas duas
+ * operações que criam bloqueio (agenda/bloqueado e criar_bloqueio), só TODAS ou ESTA, e a recusa vem antes de qualquer trava
+ * ou mutação (D-a: a tela sempre pergunta, sem padrão).
+ */
+type AplicarA = "TODAS" | "ESTA";
+function aplicarADoPedido(bruto: unknown, emRegime: boolean, criaBloqueio: boolean): AplicarA | null {
+  if (!emRegime || !criaBloqueio) return null;
+  if (bruto === "TODAS" || bruto === "ESTA") return bruto;
+  throw new AvailabilityServiceError(
+    "ALCANCE_DO_BLOQUEIO_OBRIGATORIO",
+    "Escolha se o bloqueio vale para todas as unidades ou só para esta.",
+    400,
+  );
+}
+
+/**
+ * D1 P2: a unidade gravada num bloqueio novo (tradução única, plano §7.6). Fora do regime, o escopo visto, como hoje (T4). No
+ * regime: TODAS grava a unidade nula (vale para todas); ESTA vendo B grava B; ESTA vendo a principal (unidade nula na vista)
+ * grava o id da principal, que a 150 aceita só em bloqueios_agenda e só no regime. Sem a 150 instalada vale a regra de
+ * origem da 062: com a principal SEM habilitação o gatilho recusa esse id com 23514 (sai como ERRO_INTERNO, 500, sem texto
+ * legível prometido, plano §7.9.4); com a principal já habilitada a gravação passa pela regra anterior (§7.9). A ativação
+ * do regime exige a 150 instalada, então o caminho garantido não depende de nenhum dos dois casos.
+ */
+function alvoDoBloqueio(escopo: EscopoAgenda, aplicarA: AplicarA | null, principalId: string | null): EscopoAgenda {
+  const visto = { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId };
+  if (aplicarA === null) return visto;
+  if (aplicarA === "TODAS") return { empresaId: escopo.empresaId, estabelecimentoId: null };
+  if (escopo.estabelecimentoId !== null) return visto;
+  if (!principalId) {
+    throw new AvailabilityServiceError("UNIDADE_PRINCIPAL_INDISPONIVEL", "Não foi possível identificar a unidade principal desta empresa.", 409);
+  }
+  return { empresaId: escopo.empresaId, estabelecimentoId: principalId };
 }
 
 /**
@@ -200,16 +237,37 @@ async function preReservasDaAgenda(
   return rows;
 }
 
+/**
+ * D1 P2 (plano §7.8): o único campo novo da resposta. No regime, o nome da principal para o seletor da tela (D-c); fora dele,
+ * null. Só acrescenta ao contrato do GET e do POST (config), sem tirar nada.
+ */
+type RegimeDaTela = { principalNome: string } | null;
+function regimeDaTela(lido: { emRegime: boolean; principalNome: string | null }): RegimeDaTela {
+  return lido.emRegime ? { principalNome: lido.principalNome ?? "Unidade principal" } : null;
+}
+
 /** O que o GET já leu na mesma transação (Agenda lenta F2, 23/11/2026); o POST lê de novo depois de gravar. */
-type JaLidoNoPedido = { dona: boolean; porEscopo: boolean; unidades: UnidadeAgenda[] };
+type JaLidoNoPedido = { dona: boolean; porEscopo: boolean; unidades: UnidadeAgenda[]; regime: RegimeDaTela };
 
 async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaComprovada: string, jaLido?: JaLidoNoPedido) {
   // E2: o arquivo é da instalação (agenda pública); só a empresa dona o vê. As demais recebem listas vazias.
   const configuracaoComercial = jaLido ? jaLido.dona : await ehDonaDaConfigLegada(tx, empresaComprovada);
   const comercial: ConfigLegada = configuracaoComercial ? await lerConfigLegada(tx) : { pacoteOverrides: [], descontos: [] };
   const bloqueios = await listarTodosBloqueiosAtivos(tx, escopo);
-  const porEscopo = jaLido ? jaLido.porEscopo : await agendaPorEscopoInstalada(tx);
-  const unidades = jaLido ? jaLido.unidades : porEscopo && escopo.empresaId ? await unidadesDaEmpresa(tx, escopo.empresaId) : [];
+  // D1 P2 (§7.8): sem o que o GET leu, as mesmas duas idas de antes (sondagem + unidades), agora pela leitura que conhece o
+  // regime: o POST devolve a mesma lista do GET (no regime, sem a principal) e o nome dela.
+  let porEscopo: boolean;
+  let unidades: UnidadeAgenda[];
+  let regime: RegimeDaTela;
+  if (jaLido) {
+    ({ porEscopo, unidades, regime } = jaLido);
+  } else {
+    const cap = await capacidadesDaAgenda(tx);
+    porEscopo = cap.porEscopo;
+    const lidas = porEscopo && escopo.empresaId ? await unidadesComRegime(tx, escopo.empresaId, cap) : null;
+    unidades = lidas ? lidas.unidades : [];
+    regime = lidas ? regimeDaTela(lidas) : null;
+  }
   // Status comercial dos pacotes: a dona da agenda pública mantém a regra legada (null, como em /fechamento); as demais
   // empresas, as regras configuradas por ELAS — a mesma leitura da cotação pública em /b/<código> e do servidor.
   // O seletor de pacote dessas empresas lista só os pacotes que elas têm (empresa nova = nenhum, sem catálogo Kidmais),
@@ -231,6 +289,7 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
     agendaPorEscopo: porEscopo,
     unidades,
     unidadeId: escopo.estabelecimentoId,
+    regime,
     // Compatibilidade com DisponibilidadeConfig: a ocupação física não é mais
     // achatada para um turno inteiro. O painel usa os horários calculados pela
     // API pública e os bloqueios brutos abaixo.
@@ -296,7 +355,7 @@ export async function GET(request: NextRequest) {
       const preReservas = primeiroDia && ultimoDia && q.get("preReservas") === "1"
         ? await preReservasDaAgenda(tx, escopo, primeiroDia, ultimoDia)
         : undefined;
-      return { ...(await montarConfigAdmin(tx, escopo, tenant.empresaComprovada, { dona, porEscopo: lido.porEscopo, unidades: lido.unidades })), dias,
+      return { ...(await montarConfigAdmin(tx, escopo, tenant.empresaComprovada, { dona, porEscopo: lido.porEscopo, unidades: lido.unidades, regime: regimeDaTela(lido) })), dias,
         ...(preReservas && { preReservas }), podeResolverLegado: lido.porEscopo && await podeResolverBloqueioLegado(tx, sessao.usuario_id) };
     });
     return NextResponse.json(resposta, {
@@ -312,6 +371,8 @@ export async function POST(request: NextRequest) {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const body = await request.json();
     const alvo = z.object({ empresaId: z.string().optional(), unidadeId: unidadeSchema }).passthrough().safeParse(body);
+    // C6: aplicarA fica fora do esquema da operação e só é interpretado quando o regime é conhecido.
+    const aplicarABruto: unknown = body !== null && typeof body === "object" ? (body as Record<string, unknown>).aplicarA : undefined;
     const parsed = operacaoSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -329,10 +390,12 @@ export async function POST(request: NextRequest) {
     const op = parsed.data;
     const contexto = contextoCrmDaRequest(request);
     return await withTenantTransaction(sessao, alvo.success ? alvo.data.empresaId : null, async (tx, tenant) => {
-      const { escopo, emRegime } = await escopoDoPedido(tx, tenant.empresaComprovada, alvo.success ? alvo.data.unidadeId : null);
+      const { escopo, emRegime, principalId } = await escopoDoPedido(tx, tenant.empresaComprovada, alvo.success ? alvo.data.unidadeId : null);
+      // D1 P2: validado antes da trava e de qualquer gravação (mutante k).
+      const criaBloqueio = op.tipo === "criar_bloqueio" || (op.tipo === "agenda" && op.status === "bloqueado");
+      const doBloqueio = alvoDoBloqueio(escopo, aplicarADoPedido(aplicarABruto, emRegime, criaBloqueio), principalId);
       // Liberar agenda com mais de um salão (rev. 3): empresa (FOR UPDATE do tenant) → configuração → resto como hoje.
       await travarConfiguracaoAgenda(tx, tenant.empresaComprovada, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
-      const comEscopo = { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId };
 
       if (op.tipo === "agenda") {
         const configs = await listarConfiguracoesAgendaAtivas(tx, escopo);
@@ -357,6 +420,8 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        // D1 P2 (§7.6, mutante j): "bloqueado" substitui só o bloqueio exato do alcance que será gravado (o nulo, o da
+        // principal ou o de B), nunca o do escopo visto quando são diferentes; "livre" segue no escopo visto (T5).
         await desativarBloqueiosExatos(
           {
             data: op.data,
@@ -364,7 +429,7 @@ export async function POST(request: NextRequest) {
             horarioFim: config.horarioFimPadrao,
           },
           tx,
-          escopo,
+          op.status === "bloqueado" ? doBloqueio : escopo,
         );
         // Com a 062, "livre" não responde sucesso com o horário ainda bloqueado: sobrando bloqueio conflitante (sem dono,
         // de outro alcance, de dia inteiro ou sobreposto), recusa e nada muda (U2r passo 3, critérios 22 e 23).
@@ -383,7 +448,7 @@ export async function POST(request: NextRequest) {
               motivo: op.motivo || "Bloqueio administrativo.",
               observacoes: "Criado pelo painel de Disponibilidade.",
               usuarioId: contexto.usuarioId,
-              ...comEscopo,
+              ...doBloqueio,
             },
             tx,
           );
@@ -450,7 +515,7 @@ export async function POST(request: NextRequest) {
           diaInteiro,
           horarioInicio,
           horarioFim,
-        }, tx, escopo);
+        }, tx, doBloqueio);
 
         if (duplicado) {
           return NextResponse.json(
@@ -472,7 +537,7 @@ export async function POST(request: NextRequest) {
             motivo: op.motivo,
             observacoes: op.observacoes || null,
             usuarioId: contexto.usuarioId,
-            ...comEscopo,
+            ...doBloqueio,
           },
           tx,
         );

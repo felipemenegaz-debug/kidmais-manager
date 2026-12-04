@@ -7,7 +7,11 @@ import { contraste, luminancia, temaVisual, tintaLegivel } from '@/lib/convites/
 import AvisoPresenca from './AvisoPresenca';
 import ConviteArte, { type PosicaoSobre } from './ConviteArte';
 import styles from './publico.module.css';
-export default function ConvitePublico({ token }: { token: string }) {
+import UmamiPublico from '@/components/analytics/UmamiPublico';
+import { registrarEventoPublico } from '@/lib/analytics/umami-publico';
+/** `empresaEvento`: código público do buffet, só para a medição (Umami); o token e o acesso da família nunca vão a ela. */
+export default function ConvitePublico({ token, empresaEvento = null }: { token: string; empresaEvento?: string | null }) {
+  const [linkFamilia, setLinkFamilia] = useState(false);
   const [conteudo, setConteudo] = useState<Conteudo | null>(null), [erro, setErro] = useState(''), [aviso, setAviso] = useState('');
   const [busy, setBusy] = useState(false), [nome, setNome] = useState(''), [presenca, setPresenca] = useState(true), [adultos, setAdultos] = useState(1), [criancas, setCriancas] = useState(0);
   const [efeitosPausados, setEfeitosPausados] = useState(false), [marcaKidmais, setMarcaKidmais] = useState(false), [logoBuffet, setLogoBuffet] = useState(false);
@@ -28,6 +32,7 @@ export default function ConvitePublico({ token }: { token: string }) {
       if (anterior === acesso) return;
       anterior = acesso; controller?.abort(); const atual = new AbortController(); controller = atual;
       acessoFamilia.current = acesso;
+      setLinkFamilia(acesso != null);
       relendo.current = false;
       setConteudo(null); setLogoSobre(null); setDivergencia(0); setLogoSobreFalhou(false); setFamilia(null); setErro(''); setAviso(''); setNome(''); setPresenca(true); setAdultos(1); setCriancas(0);
       try { const k = `convite-rsvp:${token}`; chave.current = acesso != null ? crypto.randomUUID() : localStorage.getItem(k) || crypto.randomUUID(); if (acesso == null) localStorage.setItem(k, chave.current); }
@@ -62,6 +67,7 @@ export default function ConvitePublico({ token }: { token: string }) {
   return <main className={styles.publico} data-tema={conteudo?.tema} data-cores-proprias={!!conteudo?.visual?.cores} data-efeitos-pausados={efeitosPausados} style={cores}>
     {!conteudo && <div className={styles.estado}>{erro ? <p role="alert" className={styles.erro}>{erro}</p> : <p role="status">Preparando um convite especial…</p>}</div>}
     {conteudo && <>
+      <UmamiPublico rota="/convite" empresa={empresaEvento} dados={{ link: linkFamilia ? 'familia' : 'publico' }} />
       <div className={styles.enfeites} aria-hidden="true">{Array.from({ length: 6 }, (_, i) => <span key={i}>{tema?.simbolo}</span>)}</div>
       <header className={styles.cabecalho}><p className={styles.sobretitulo}>UM CONVITE ESPECIAL</p><h1>Vamos celebrar juntos.</h1><p>Um dia para criar boas memórias.</p>
         {conteudo.confirmarPresenca && <a className={styles.atalho} href="#confirmar-presenca" onClick={e => { if (acessoFamilia.current != null) { e.preventDefault(); document.getElementById('confirmar-presenca')?.scrollIntoView(); } }}>Confirmar presença ↓</a>}
@@ -78,7 +84,9 @@ export default function ConvitePublico({ token }: { token: string }) {
         try {
           const site = new FormData(form).get('site') || '';
           const r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(acessoFamilia.current != null ? { Authorization: `Bearer ${acessoFamilia.current}` } : {}) }, body: JSON.stringify({ chave: chave.current, nome, presenca, adultos, criancas, site }) });
-          const j = await r.json(); if (!r.ok) throw new Error(j.erro); setAviso(familia ? 'Resposta salva! Use este mesmo link para atualizar, inclusive em outro dispositivo.' : 'Resposta salva! Você pode atualizar sua resposta neste dispositivo.');
+          const j = await r.json(); if (!r.ok) throw new Error(j.erro);
+          registrarEventoPublico('presenca-respondida', { empresa: empresaEvento, resposta: presenca ? 'sim' : 'nao', link: acessoFamilia.current != null ? 'familia' : 'publico' });
+          setAviso(familia ? 'Resposta salva! Use este mesmo link para atualizar, inclusive em outro dispositivo.' : 'Resposta salva! Você pode atualizar sua resposta neste dispositivo.');
         } catch (err) { setErro((err as Error).message); } finally { setBusy(false); }
       }}><span className={styles.selo} aria-hidden="true">{tema?.simbolo}</span><p className={styles.sobretitulo}>VAMOS NOS ENCONTRAR?</p><h2 id="titulo-presenca">Confirme sua presença</h2><p>{familia ? `Convite para ${familia.nome}. Este link mantém uma única resposta da sua família, mesmo em outro dispositivo.` : 'Uma resposta por família. Informe o total de pessoas que irão à festa.'}</p><AvisoPresenca buffet={buffet} /><fieldset disabled={busy} className={styles.formulario}><label>Seu nome<input required maxLength={100} minLength={2} readOnly={!!familia} value={nome} onChange={e => setNome(e.target.value)} autoComplete="name" /></label><label>Sua resposta<select value={presenca ? 'sim' : 'nao'} onChange={e => setPresenca(e.target.value === 'sim')}><option value="sim">Sim, vamos comemorar!</option><option value="nao">Não poderemos ir</option></select></label>
         {presenca && <div className={styles.campos}><label>Adultos<input required type="number" min={0} max={20} value={adultos} onChange={e => setAdultos(Number(e.target.value))} /></label><label>Crianças<input required type="number" min={0} max={20} value={criancas} onChange={e => setCriancas(Number(e.target.value))} /></label></div>}

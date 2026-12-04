@@ -81,9 +81,9 @@ const conferir = id => ['--conferir', id];
 const aplicar = id => ['--aplicar-autorizado', id, '--backup', BACKUP];
 const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcadorDe(id)), 'utf8'));
 
-test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
+test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149 e 150 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -135,7 +135,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -203,9 +203,18 @@ test('alvo e identidade de produção iguais aos do molde, com a rigidez dos ada
   assert.ok(!saida.ordem.some(x => /staging/.test(x)) && saida.ordem.some(x => /backup restaurável de production .*PITR/.test(x)));
 });
 
-test('130 a 136, 138 a 140, 143 a 145: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
+test('147: pré e pós exigem todos os resultados booleanos verdadeiros', () => {
+  assert.doesNotThrow(() => g.exigirAprovado({rows: [{sem_relacoes_147: true, registro_145: true}]}, 'precheck 147', '147'));
+  assert.throws(() => g.exigirAprovado({rows: [{sem_relacoes_147: false, registro_145: null}]}, 'precheck 147', '147'),
+    /CHECK_REPROVADO precheck 147: sem_relacoes_147, registro_145/);
+  assert.throws(() => g.exigirAprovado({rows: []}, 'postcheck 147', '147'), /CHECK_REPROVADO postcheck 147/);
+  const resultado = {rows: [{indices_externos_conferidos: false, chave_fechamentos: null}]};
+  assert.deepEqual(g.avaliarCheck147(resultado), {aprovado: false, motivo: 'indices_externos_conferidos, chave_fechamentos'});
+});
+
+test('130 a 136, 138 a 140, 143 a 145, 147, 149 e 150: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -252,7 +261,7 @@ for (const id of g.IDS) {
       const q = C.log.map(l => l.sql), i = q.indexOf('BEGIN'), f = q.indexOf('COMMIT');
       assert.ok(C.log.slice(0, i).every(l => l.ro || l.sql === 'ROLLBACK'), 'antes da transação, tudo em READ ONLY');
       assert.deepEqual(q.slice(i, f + 1), ['BEGIN', "SET LOCAL lock_timeout = '5s'", "SET LOCAL statement_timeout = '60s'", 'SET LOCAL search_path = public, pg_catalog',
-        C.corpos.precheck, C.corpos.migration, C.corpos.postcheck, 'COMMIT']);
+        'SET LOCAL quote_all_identifiers = off', C.corpos.precheck, C.corpos.migration, C.corpos.postcheck, 'COMMIT']);
       assert.equal(q.filter(s => s === 'BEGIN').length, 1); assert.equal(q.filter(s => s === 'COMMIT').length, 1);
       const depois = C.log.slice(f + 1);
       assert.ok(depois.every(l => l.ro || l.sql === 'ROLLBACK') && depois.some(l => l.sql === g.sqlEstado(id)) && depois.some(l => l.sql === C.corpos.postcheck), 'estado e postcheck depois, em READ ONLY');

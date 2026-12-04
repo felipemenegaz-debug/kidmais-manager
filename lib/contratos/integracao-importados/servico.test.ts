@@ -131,7 +131,7 @@ function banco(estado: Estado): DbExecutor & { estado: Estado } {
     }
     if (sql.includes('FROM ia_documento_originais')) throw new Error('original consultado sem a extração da importação');
     if (sql.includes('FROM clientes')) return linhas(v[0] === CLIENTE && v[1] === EMPRESA ? [{ id: CLIENTE, nome_completo: 'Ana Souza', cpf: '52998224725', telefone: '11999990000', whatsapp: null, email: 'ana@example.invalid', cep: '01001000', logradouro: 'Rua Teste', numero: '1', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', status: 'ATIVO' }] : []);
-    if (sql.includes('FROM estabelecimentos')) return linhas(v[0] === EMPRESA ? [{ id: '22222222-2222-4222-8222-222222222222', nome: 'Unidade Centro' }] : []);
+    if (sql.includes('FROM estabelecimentos') || sql.includes('FROM public.estabelecimentos')) return linhas(v[0] === EMPRESA ? [{ id: '22222222-2222-4222-8222-222222222222', nome: 'Unidade Centro' }] : []);
     if (sql.includes('FROM pacotes p')) return linhas([{ id: '33333333-3333-4333-8333-333333333333', codigo: 'COMPLETA', nome: 'Festa Completa', duracao_minutos: 240, ativo: true }]);
     if (sql.includes('FROM pacotes WHERE id')) return linhas(v[0] === '33333333-3333-4333-8333-333333333333' && v[1] === EMPRESA ? [{ id: v[0], codigo: 'COMPLETA', nome: 'Festa Completa', duracao_minutos: 240 }] : []);
     if (sql.includes('FROM precos_pacote pp')) return linhas([{ tabela_preco_id: '44444444-4444-4444-8444-444444444444', preco_pacote_id: '55555555-5555-4555-8555-555555555555', categoria: 'GERAL' }]);

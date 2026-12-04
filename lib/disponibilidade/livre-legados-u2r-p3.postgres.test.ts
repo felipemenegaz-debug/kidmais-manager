@@ -430,8 +430,19 @@ async function compararPar(a: Client, sessao: Sessao, nome: string, preparar: ()
     assert.deepEqual(await retrato(), inicial, `${nome}: o desfazer devolve o estado`);
     const n = await post(a, sessao, corpo, "novo");
     const en = await retrato();
+    // D1 P2: a rota nova acrescenta config.regime (null fora do regime); o resto é o mesmo corpo.
+    const cfgNova = n.corpo.config as (Record<string, unknown> | undefined);
+    if (cfgNova) { assert.equal(cfgNova.regime, null, `${nome}: fora do regime, regime: null`); delete cfgNova.regime; }
     assert.deepEqual([n.status, norm(n.corpo)], [v.status, norm(v.corpo)], `${nome}: resposta`);
-    assert.deepEqual(n.sql, v.sql, `${nome}: mesma lista de SQL`);
+    // D1 P2: a lista de unidades da resposta passa a vir da consulta que também traz a principal do regime (mesma posição,
+    // uma ida por outra). Só essa troca é aceita; qualquer outra diferença na lista de SQL falha.
+    const trocas = n.sql.map((q, i) => (q === v.sql[i] ? null : [q, v.sql[i]])).filter((x) => x !== null);
+    assert.equal(n.sql.length, v.sql.length, `${nome}: mesmo número de idas`);
+    for (const [nova, antiga] of trocas as [string, string][]) {
+      assert.match(nova, /^SELECT r\.empresa_id IS NOT NULL AS em_regime, r\.principal_id::text AS principal_id, p\.nome AS principal_nome,/, `${nome}: troca só da consulta de unidades`);
+      assert.match(antiga, /^SELECT id::text AS id, codigo, nome FROM public\.estabelecimentos\s+WHERE empresa_id = \$1::uuid AND public\.kidmais062_unidade_agendavel\(empresa_id, id\) ORDER BY nome, id$/, `${nome}: a antiga era a de unidades`);
+    }
+    assert.ok(trocas.length <= 1, `${nome}: no máximo uma troca`);
     assert.equal(ev.velhos.length, antes.size, `${nome}: a antiga não apagou nenhum bloqueio`);
     assert.equal(en.velhos.length, antes.size, `${nome}: a nova não apagou nenhum bloqueio`);
     assert.deepEqual(en, ev, `${nome}: mesmo estado por id depois do POST`);

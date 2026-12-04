@@ -28,7 +28,7 @@ export default function Planos({ publicado, aberto, contato, fundador = textoFun
                     : publicado ? <>Fundador: <b>{moeda(valorPlano(plano, ciclo, true))}/mês</b> por {comercial.fundador.meses} meses; depois, <b>{moeda(valorContinuidadeFundador(valorPlano(plano, ciclo)))}/mês</b></> : <>Fundador: <b>Preço a definir</b></>}</p>
             </div>)}
             <ul className={cx('feat')}>{itensVisiveis(plano).map(item => <li key={item.texto} className={cx(item.excluido ? 'no' : item.introducao ? 'lead-in' : '')}>{item.excluido && <span className={cx('srOnly')}>Não incluído: </span>}{item.texto}</li>)}</ul>
-            <Cadastro aberto={aberto} destaque={plano.destaque} contato={contato}>Testar o {plano.nome}{plano.destaque && <span aria-hidden="true">↗</span>}</Cadastro>
+            <Cadastro aberto={aberto} destaque={plano.destaque} contato={contato} local={`plano-${plano.id}`} plano={plano.id}>Testar o {plano.nome}{plano.destaque && <span aria-hidden="true">↗</span>}</Cadastro>
         </article>)}</div>)}
         {extras.length > 0 && <div className={cx('extras')}><div className={cx('panel')} role="group" aria-labelledby="t-add"><h3 id="t-add">Adicionais</h3><div className={cx('addons')}>{extras.map(adicional => <div key={adicional.nome} className={cx('addon')}>
             <b>{adicional.nome}</b><span className={cx('v')}>{moeda(adicional.centavos)}{publicado && adicional.centavos !== null && <small> {adicional.periodo}</small>}</span><p>{adicional.descricao}</p>

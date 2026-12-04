@@ -259,7 +259,9 @@ test("C13/C15/C16: principal fora da lista pela identidade (P habilitada antes d
     // C13 (M5): A no regime → a lista só tem B; omitir = nulo (também na gravação); pedir P ou Z = UNIDADE_INVALIDA.
     const c = contado(a);
     const rA = await novo.escopoEUnidadesDaEmpresa(c.ex, A.empresa);
-    assert.deepEqual(rA, { escopo: { empresaId: A.empresa, estabelecimentoId: null }, porEscopo: true, unidades: rA.unidades, emRegime: true });
+    assert.deepEqual(rA, { escopo: { empresaId: A.empresa, estabelecimentoId: null }, porEscopo: true, unidades: rA.unidades, emRegime: true,
+      principalId: P, principalNome: rA.principalNome });
+    assert.equal(typeof rA.principalNome, "string", "D1 P2: o nome da principal vem na mesma ida");
     assert.deepEqual(rA.unidades.map((u) => u.id), [B], "só B: a principal saiu pela identidade");
     assert.equal(c.sql.length, 2, "sondagem + uma consulta (regime e unidades na mesma ida)");
     assert.equal((await novo.escopoEUnidadesDaEmpresa(ex, A.empresa, null, { exigirUnidade: true })).escopo.estabelecimentoId, null, "gravação sem unidade = principal");
@@ -296,9 +298,11 @@ test("C13/C15/C16: principal fora da lista pela identidade (P habilitada antes d
 
     // C16: X fora do regime, com uma única elegível, escolhe a própria; A2 no regime sem elegível = emRegime e lista vazia.
     assert.deepEqual(await novo.escopoEUnidadesDaEmpresa(ex, X.empresa),
-      { escopo: { empresaId: X.empresa, estabelecimentoId: X1 }, porEscopo: true, unidades: await novo.unidadesDaEmpresa(ex, X.empresa), emRegime: false });
+      { escopo: { empresaId: X.empresa, estabelecimentoId: X1 }, porEscopo: true, unidades: await novo.unidadesDaEmpresa(ex, X.empresa), emRegime: false,
+        principalId: null, principalNome: null });
     const rA2 = await novo.escopoEUnidadesDaEmpresa(ex, A2.empresa, null, { exigirUnidade: true });
-    assert.deepEqual(rA2, { escopo: { empresaId: A2.empresa, estabelecimentoId: null }, porEscopo: true, unidades: [], emRegime: true });
+    assert.deepEqual(rA2, { escopo: { empresaId: A2.empresa, estabelecimentoId: null }, porEscopo: true, unidades: [], emRegime: true,
+      principalId: P2, principalNome: rA2.principalNome });
     assert.equal(await codigo(() => novo.escopoDaEmpresa(ex, A2.empresa, P2)), "UNIDADE_INVALIDA");
   });
 });

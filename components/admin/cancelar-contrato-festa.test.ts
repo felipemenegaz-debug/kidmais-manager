@@ -36,6 +36,30 @@ test('cancelamento na tela do contrato exige permissão, motivo e confirmação;
   }
 });
 
+test('F1b (P2 do Astra r1): bloqueado pela tela (descarte pendente ou em envio) desabilita tudo, inclusive com o formulário aberto, e nada é enviado', async () => {
+  const pedidos: unknown[] = [];
+  const tela = carregarComponente('components/admin/CancelarContratoFesta.tsx', {
+    '@/lib/http/admin-fetch': { adminFetch: async (_url: string, init?: RequestInit) => {
+      if (!init) return Response.json({ ok: true, data: { festa: { revisao: 7 }, contrato: { versao_id: 'vigente' }, capacidades: ['FESTA_CORRIGIR'] } });
+      pedidos.push(init.body); return Response.json({ ok: true });
+    } },
+  });
+  let bloqueado = false;
+  const render = () => tela.render('default', { festaId: 'festa', nome: 'Cliente de teste', bloqueado, onCancelado: async () => {} });
+  const controles = () => elementos(render()).filter(e => ['button', 'textarea', 'input'].includes(e.type as string));
+  (achar(render(), 'button', 'Cancelar contrato').props.onClick as () => void)(); await tique();
+  (elementos(render()).find(e => e.type === 'textarea')!.props.onChange as (e: unknown) => void)({ target: { value: 'Cancelamento solicitado pelo cliente' } });
+  (elementos(render()).find(e => e.type === 'input')!.props.onChange as (e: unknown) => void)({ target: { checked: true } });
+  assert.equal(achar(render(), 'button', 'Confirmar cancelamento').props.disabled, false, 'pronto para confirmar');
+  bloqueado = true;
+  assert.equal(controles().length, 5);
+  for (const e of controles()) assert.equal(e.props.disabled, true, texto(e) || String(e.type));
+  (achar(render(), 'button', 'Confirmar cancelamento').props.onClick as () => void)(); await tique();
+  assert.equal(pedidos.length, 0, 'bloqueado não envia');
+  bloqueado = false;
+  assert.equal(achar(render(), 'button', 'Confirmar cancelamento').props.disabled, false, 'volta depois de liberar');
+});
+
 test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", abre pelo #cancelar-contrato e sobrevive à edição', async () => {
   const id = '00000000-0000-4000-8000-000000000001';
   const snapshot = { contratante: { nomeCompleto: 'Cliente de teste' }, aniversariante: { nome: 'Helena', idadeNoEvento: 6, temaFesta: 'Frozen' }, evento: { data: '2026-10-18', horarioInicio: '10:00:00', horarioFim: '14:00:00', pacote: { nome: 'Histórico', codigo: 'X' }, convidados: 50 }, comercial: { valorFinalContrato: 7811.5 } };
@@ -66,6 +90,8 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
         './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho },
         './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
         './ListaContratos': { default: Lista },
+        // F1b: data da festa passada na faixa "Sem versão para assinar" (dia fixo, só para a montagem).
+        '@/lib/marketing/utm': { hojeSaoPaulo: () => '2026-12-03' },
         './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null },
         './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
         './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },

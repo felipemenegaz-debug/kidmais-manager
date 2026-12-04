@@ -186,6 +186,17 @@ Saíram da lista depois (a tabela acima é o retrato de 01/12/2026; a lista no s
 - `candidata-dormente-b19` [b14-P10, P11, P12 e 3 variações], em 02/12/2026: desde `a924a75d` (tela de assistentes
   conectados) a rota de conexões também usa `leitorDeFalhasDaPessoa`, `ajudaDisponivel` e `transacaoDaIdentidade`, e a
   leitura devolve `falhasDisponiveis`. Sem as três na simulação a rota caía em 500; o teste agora as simula e espera o campo.
+- `comprovante-096` [089] testes 4 e 5, em 02/12/2026: desde os textos legais R-5 (`b4997343`) a identidade da Kidmais é a
+  Demerzel Labs (`IDENTIFICACAO_KIDMAIS`), não mais o marcador `[RAZÃO SOCIAL DO NOVO CNPJ]`. Por decisão de Felipe o teste 4
+  passou a esperar a identidade real; o 5 só falhava porque o 4 parava antes de guardar a empresa e a oferta que ele usa.
+
+Mudou de mensagem (continua na lista):
+
+- `multiempresa-fontes` [112] caso 10, em 03/12/2026: desde "liberar agenda com mais de um salão" (rev. 3), bloqueio de
+  agenda, festa e contrato exigem a trava da configuração da empresa na mesma transação (`lib/agenda/trava-configuracao.ts`).
+  O teste agora a toma como a entrada (nos bloqueios e na ficha de contratação), como `agenda-062` já fazia. Com isso o
+  teste anda e para mais adiante, em "10-P: B lista o próprio pacote": o Wall-e não responde à empresa B (lotes
+  `SEM_TAREFA`). Isso é comportamento do atendimento multiempresa, não do teste; fica para a frente do Wall-e.
 
 As três falhas que o pedido citava, e o que a rodada mostrou sobre cada uma:
 

@@ -1,4 +1,4 @@
-import { versaoDeReferencia, type FluxoBase, type Referencia } from '../../lib/contratos/versao-referencia.ts';
+import { PASSO_RETOMAR, ROTULO_SEM_VERSAO, semVersaoSemFluxo, semVersaoUtilizavel, versaoDeReferencia, type FluxoBase, type Referencia, type VersaoBase } from '../../lib/contratos/versao-referencia.ts';
 
 /**
  * Regras de apresentação da tela de contrato simplificada (plano rev. 3/rev. 4, fase 1). Sem I/O e sem efeito: a tela
@@ -9,6 +9,7 @@ export type VersaoTela = {
   id: string; numero_versao: number; status: string; estado_edicao: string | null; revisao: number;
   documento_revisado_id: string | null; origem_versao_id?: string | null; criado_em?: string; motivo_nova_versao?: string | null;
 };
+export const PASSO_SEM_ORIGEM = 'Cancelar a contratação (menu Mais) ou pedir ajuda ao suporte';
 export type RevisaoOperacionalTela = {
   contrato_versao_id: string; estado: string; hold_destino_adquirido_em: string | null; ocupa_vigente: boolean; slot_alterado: boolean;
   data_evento: string; data_vigente: string; horario_inicio: string; horario_fim: string;
@@ -60,7 +61,9 @@ export function predicados<V extends VersaoTela>(data: PainelTela<V>, v: V | nul
   const revisaoOperacional = v ? data.revisoesOperacionais.find(r => r.contrato_versao_id === v.id) ?? null : null;
   const podeSubstituir = !!v && v.status === 'ATIVA' && status !== 'CANCELADO' && fluxo?.versao_em_preparacao_id === v.id && ['ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(v.estado_edicao ?? '');
   const podeRevisar = !!v && status === 'ASSINADO' && v.status === 'ASSINADA' && (!fluxo || fluxo.versao_vigente_id === v.id);
-  const podeCancelarRevisao = !!v && v.status === 'ATIVA' && status !== 'CANCELADO' && fluxo?.versao_em_preparacao_id === v.id && EDICAO_ABERTA.includes(v.estado_edicao ?? '');
+  // F1a: a V1 nativa (sem origem e sem revisão operacional) não oferece descarte; as saídas são editar ou cancelar a contratação.
+  const podeCancelarRevisao = !!v && v.status === 'ATIVA' && status !== 'CANCELADO' && fluxo?.versao_em_preparacao_id === v.id && EDICAO_ABERTA.includes(v.estado_edicao ?? '')
+    && (!!v.origem_versao_id || !!revisaoOperacional);
   const emElaboracao = v?.estado_edicao === 'EM_ELABORACAO';
   const pdfDaRevisao = !!v && docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao);
   return {
@@ -76,8 +79,10 @@ export function predicados<V extends VersaoTela>(data: PainelTela<V>, v: V | nul
   };
 }
 
-/** Próximo passo (mesmo texto da tela anterior). */
-export function proximoPasso(v: VersaoTela | null, docs: Array<{ categoria: string; revisao: number }>) {
+/** Próximo passo (mesmo texto da tela anterior). F1a: sem versão utilizável, o passo é criar nova versão com os mesmos dados. */
+export function proximoPasso(v: VersaoTela | null, docs: Array<{ categoria: string; revisao: number }>, semVersao = false, temOrigem = true) {
+  // P2 do Astra r2: sem versão descartada para copiar, o passo não é retomar (o servidor recusaria).
+  if (semVersao) return temOrigem ? PASSO_RETOMAR : PASSO_SEM_ORIGEM;
   if (v?.estado_edicao === 'EM_ELABORACAO') return v.documento_revisado_id ? 'Assinar pelo buffet' : docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) ? 'Revisar o PDF' : 'Preparar o documento';
   if (v?.estado_edicao === 'ASSINADA_KIDMAIS') return 'Liberar para o cliente';
   if (v?.estado_edicao === 'AGUARDANDO_CLIENTE') return 'Acompanhar assinatura do cliente';
@@ -88,10 +93,94 @@ const humano = (s: string) => { const t = s.replaceAll('_', ' ').toLowerCase(); 
 const ROTULO_CONTRATO: Record<string, string> = { ASSINADO: 'Assinado', AGUARDANDO_ASSINATURA: 'Aguardando assinatura', CANCELADO: 'Cancelado' };
 const ROTULO_EDICAO: Record<string, string> = { EM_ELABORACAO: 'Em preparação', ASSINADA_KIDMAIS: 'Assinada pelo buffet', AGUARDANDO_CLIENTE: 'Aguardando o cliente', CONCLUIDA: 'Concluída', CANCELADA: 'Descartada' };
 const ROTULO_VERSAO: Record<string, string> = { ASSINADA: 'Assinada', ATIVA: 'Em preparação', SUBSTITUIDA: 'Substituída', CANCELADA: 'Cancelada' };
-export const rotuloContrato = (status: string) => ROTULO_CONTRATO[status] ?? humano(status);
+export const rotuloContrato = (status: string, semVersao = false) => semVersao ? ROTULO_SEM_VERSAO : ROTULO_CONTRATO[status] ?? humano(status);
+
+/** F1a: contrato aguardando assinatura sem versão utilizável (todas as versões descartadas antes da primeira formalização). */
+export const semVersaoParaAssinar = (data: Pick<PainelTela, 'contrato' | 'fluxo'>, referencia: Pick<Referencia<VersaoBase>, 'origem'> | null) =>
+  semVersaoUtilizavel(data.contrato.status, referencia?.origem, !!data.fluxo);
+/** P2-b do Astra r1: contrato antigo sem fluxo no mesmo estado — "Conferir" com orientação própria, sem retomar nem cancelar. */
+export const semVersaoSemFluxoNaTela = (data: Pick<PainelTela, 'contrato' | 'fluxo'>, referencia: Pick<Referencia<VersaoBase>, 'origem'> | null) =>
+  semVersaoSemFluxo(data.contrato.status, referencia?.origem, !!data.fluxo);
+/** F1a: estado que a tela viu, enviado nas ações pelo contrato (o servidor recusa com 409 se mudou). */
+export function esperadoSemVersao(data: Pick<PainelTela, 'versoes'>) {
+  const ultima = [...data.versoes].sort((a, b) => b.numero_versao - a.numero_versao)[0];
+  return ultima ? { ultimaVersaoId: ultima.id, semVersaoUtilizavel: true as const } : null;
+}
+/** F1a: edição e ponteiro da preparação vistos pela tela, enviados no descarte da versão (comparados sob trava). */
+export function esperadoDaEdicao(data: Pick<PainelTela, 'fluxo'>, v: VersaoTela) {
+  return EDICAO_ABERTA.includes(v.estado_edicao ?? '')
+    ? { versaoId: v.id, revisao: v.revisao, estado: v.estado_edicao as 'EM_ELABORACAO' | 'ASSINADA_KIDMAIS' | 'AGUARDANDO_CLIENTE', versaoEmPreparacaoId: data.fluxo?.versao_em_preparacao_id ?? null }
+    : undefined;
+}
+export const CONFIRMAR_RETOMADA = 'A nova versão usa os mesmos dados e o mesmo valor da versão descartada. Ela pede PDF e assinatura novos e não aceita assinatura em papel.';
+/** P3 do Astra r1: códigos de 409 em que a tela recarrega o painel antes de mostrar a mensagem (a do servidor orienta). */
+export const CODIGOS_ATUALIZAR_TELA: readonly unknown[] = ['MUDOU_DESDE_A_TELA', 'CONTRATACAO_MUDOU', 'BASE_DO_FECHAMENTO_MUDOU', 'CONTRATACAO_SEM_FLUXO'];
+/** P3 do Astra r4: recarga depois de uma recusa falhou; vem depois da mensagem do servidor, em frase própria. */
+export const FALHA_ATUALIZAR_TELA = 'Não foi possível atualizar a tela. Recarregue a página.';
+/** P3 do Astra r4: retomada recusada porque o fechamento mudou (só detectada no clique): a saída é cancelar e refazer o fechamento. */
+export const PASSO_BASE_MUDOU = 'Mais → Cancelar contratação';
+export const ORIENTACAO_BASE_MUDOU = 'O fechamento mudou e não dá para criar nova versão com os dados antigos. Abra Mais → Cancelar contratação. Depois, será preciso fazer um novo fechamento para este cliente.';
+/** Recusa por base mudada presa ao contrato e à última versão vistos (outra versão depois disso volta a oferecer a retomada). */
+export const chaveRecusaBase = (contratoId: string, ultimaVersaoId: string) => `${contratoId}|${ultimaVersaoId}`;
+export const AVISO_DESTINO_INDISPONIVEL ='O horário desta proposta não está mais disponível. Edite a festa antes de enviar à cliente.';
+
+/**
+ * F1b (seção 16 do plano): textos do descarte por caso. "Alteração" = há contrato assinado valendo (o descarte só tira a
+ * mudança preparada); "versão" = V2+ antes da primeira assinatura da cliente (o contrato fica sem versão para assinar).
+ */
+export function textosDescarte(v: Pick<VersaoTela, 'numero_versao' | 'estado_edicao'>, alteracao: boolean, vigente: Pick<VersaoTela, 'numero_versao'> | null) {
+  // P2 do Astra r1 da F1b: os avisos dependem do estado da versão descartada, nos dois casos.
+  const extras = v.estado_edicao === 'ASSINADA_KIDMAIS' ? [FRASE_ASSINATURA_BUFFET]
+    : v.estado_edicao === 'AGUARDANDO_CLIENTE' ? [FRASE_ASSINATURA_BUFFET, FRASE_LINK_CLIENTE] : [];
+  if (alteracao) return {
+    botao: 'Descartar alteração',
+    motivo: 'Por que esta alteração será descartada?',
+    confirmacao: [`Descartar a alteração (V${v.numero_versao})? As mudanças preparadas nela se perdem. O contrato assinado (V${vigente?.numero_versao ?? '?'}) continua valendo. Histórico e documentos ficam guardados.`, ...extras].join(' '),
+  };
+  return {
+    botao: 'Descartar versão',
+    motivo: 'Por que esta versão será descartada?',
+    confirmacao: [`Descartar a V${v.numero_versao}? O contrato fica sem versão para assinar. Depois, você pode criar nova versão com os mesmos dados ou cancelar a contratação. Histórico e documentos ficam guardados.`, ...extras].join(' '),
+  };
+}
+export const FRASE_ASSINATURA_BUFFET = 'A assinatura do buffet nesta versão deixa de valer.';
+export const FRASE_LINK_CLIENTE = 'O link enviado à cliente deixa de funcionar.';
+/** F1b (D6): espera antes de gravar o descarte; até lá, "Desfazer" não envia nada. */
+export const ESPERA_DESCARTE_MS = 10_000;
+/** P2 do Astra r1: a espera segue o relógio, não o número de chamadas do intervalo (aba suspensa atrasa as chamadas).
+ * P2 do Astra r3: relógio monotônico (performance.now), que não muda quando o relógio do sistema é ajustado. */
+export const limiteDescarte = () => performance.now() + ESPERA_DESCARTE_MS;
+export const segundosAteLimite = (limite: number) => Math.ceil((limite - performance.now()) / 1000);
+/** P2 do Astra r3: o descarte foi gravado, mas a releitura falhou; a tela fica sem dados (sem ações sobre a versão antiga). */
+export const DESCARTE_SEM_ATUALIZAR = 'O descarte foi enviado, mas não foi possível atualizar a tela. Recarregue a página.';
+/** P2 do Astra r3: o clique num link só cancela o descarte pendente quando sai da tela na aba atual — clique simples (botão
+ * principal, sem Ctrl/Cmd/Shift/Alt) num link sem nova aba nem download, que não seja atalho da própria tela (#...) nem
+ * arquivo baixado pela API (/api/..., como "Baixar PDF"). */
+export function linkSaiDaTela(c: { href: string | null; target: string | null; download: boolean; button: number; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) {
+  if (c.button !== 0 || c.ctrlKey || c.metaKey || c.shiftKey || c.altKey) return false;
+  if (!c.href || c.target === '_blank' || c.download || c.href.startsWith('#')) return false;
+  try { return !new URL(c.href, 'http://tela.local/').pathname.startsWith('/api/'); } catch { return false; }
+}
+export const AVISO_DESCARTE_PENDENTE = 'Descarte pendente: será gravado em 10 segundos. Se você sair desta tela, a versão não é descartada.';
+export const AVISO_DESCARTE_DESFEITO = 'Descarte desfeito. Nada foi alterado.';
+export const AVISO_CONFIRMANDO_DESCARTE = 'Confirmando o descarte…';
+export const FALHA_CONFIRMAR_DESCARTE = 'Não foi possível confirmar o descarte. Confira a situação abaixo.';
+/** Contagem visível da espera (fora da região anunciada pelo leitor de tela). */
+export const contagemDescarte = (segundos: number) => segundos === 1 ? 'Falta 1 segundo' : `Faltam ${segundos} segundos`;
+/** F1b: festa com data anterior a hoje (dia de São Paulo, aaaa-mm-dd); a festa de hoje não conta como passada. */
+export const festaPassada = (dataEvento: string | null | undefined, hoje: string) => /^\d{4}-\d{2}-\d{2}/.test(dataEvento ?? '') && dataEvento!.slice(0, 10) < hoje;
+export const avisoDataPassada = (dataEvento: string) => `A data desta festa já passou (${dataPorExtenso(dataEvento)}). O mais comum é cancelar a contratação.`;
 /** Situação de uma versão em linguagem simples: assinada vale mais que o estado da edição. */
 export const rotuloVersao = (v: Pick<VersaoTela, 'status' | 'estado_edicao'>) =>
   v.status === 'ASSINADA' ? 'Assinada' : v.estado_edicao ? ROTULO_EDICAO[v.estado_edicao] ?? humano(v.estado_edicao) : ROTULO_VERSAO[v.status] ?? humano(v.status);
+/**
+ * P3-D do Astra r3: título da faixa "Sem versão para assinar". O estado da última versão vem do status real (substituída
+ * não é "descartada"); com retomada oferecida, diz de qual versão a nova será copiada.
+ */
+export function tituloSemVersao(ultima: Pick<VersaoTela, 'numero_versao' | 'status' | 'estado_edicao'>, origem: Pick<VersaoTela, 'numero_versao'> | null) {
+  const estado = ultima.status === 'SUBSTITUIDA' ? 'substituída' : ultima.status === 'CANCELADA' ? 'descartada' : rotuloVersao(ultima).toLowerCase();
+  return `${ROTULO_SEM_VERSAO} · V${ultima.numero_versao} ${estado}` + (origem ? ` · a nova versão copia a V${origem.numero_versao}` : '');
+}
 
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'], MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 /** '2027-04-20' → 'ter, 20 abr 2027'. Data inválida volta como veio. */
@@ -117,10 +206,13 @@ export function tituloFesta(s: { contratante: { nomeCompleto: string }; aniversa
   };
 }
 
+export const RESERVA_PROPOSTA = 'Data proposta — ainda não reservada';
+/** P2-f do Astra r1: sem versão para assinar, a pré-reserva do sinal pode seguir ativa; o texto não afirma reserva nem a falta dela. */
+export const RESERVA_SEM_VERSAO = 'Data proposta — a festa só entra na agenda depois das duas assinaturas.';
 /** Matriz da agenda (rev. 2 §1.2): descreve só a RESERVA; nunca afirma disponibilidade. */
 export function situacaoReserva(r: RevisaoOperacionalTela | null) {
   if (!r || !['EM_ELABORACAO', 'CONGELADA'].includes(r.estado)) return null;
-  if (!r.ocupa_vigente) return { tipo: 'PROPOSTA' as const, alerta: false, texto: 'Data proposta — ainda não reservada' };
+  if (!r.ocupa_vigente) return { tipo: 'PROPOSTA' as const, alerta: false, texto: RESERVA_PROPOSTA };
   if (!r.slot_alterado) return { tipo: 'MANTIDA' as const, alerta: false, texto: 'Data e horário mantidos · reserva confirmada' };
   if (r.hold_destino_adquirido_em) return { tipo: 'PROTEGIDA' as const, alerta: false, texto: 'Nova data protegida durante a troca' };
   return { tipo: 'SEM_PROTECAO' as const, alerta: true, texto: 'Nova data sem proteção — revalide' };

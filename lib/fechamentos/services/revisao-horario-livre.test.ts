@@ -72,5 +72,6 @@ test('edição administrativa e proposta inicial também informam a duração do
   const edicao = readFileSync('lib/fechamentos/services/edicao-administrativa.service.ts', 'utf8');
   assert.match(edicao, /consultarDisponibilidadeData\(input\.dataEvento, tx, undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(input\.horarioInicio, input\.horarioFim\), incluirCombinados: true \}\)/);
   const inicial = readFileSync('lib/contratos/services/revisao-inicial.ts', 'utf8');
-  assert.match(inicial, /consultarDisponibilidadeData\(f\.dataEvento, tx, undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(f\.horarioInicio, f\.horarioFim\), incluirCombinados: true \}\)/);
+  // F1a: o 3º argumento exclui a própria contratação só no aviso da retomada (excluirProprio); a aplicação passa undefined.
+  assert.match(inicial, /consultarDisponibilidadeData\(f\.dataEvento, tx, excluirProprio \? f\.id : undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(f\.horarioInicio, f\.horarioFim\), incluirCombinados: true \}\)/);
 });

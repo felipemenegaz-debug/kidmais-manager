@@ -8,6 +8,9 @@
 //     do código novo (regra do próprio aplicador, scripts/migration-092-094-production.cjs);
 //   - 120, 121, 110, 111, 115 e 123 não têm aplicador próprio: passam pelo genérico (scripts/migration-generico-production.cjs);
 //   - a 129 (bootstrap) e a 130+ ficam FORA desta cadeia (PELO_REGISTRO): vão por scripts/registro-migrations-banco.cjs;
+//   - SEM_APLICADOR: migration no inventário sem aplicador de production. Fica fora da cadeia, que
+//     NUNCA termina CONCLUIDA enquanto houver uma: no fim
+//     `proximoPasso` devolve PARAR MIGRATION_SEM_APLICADOR com a lista, e cada EXECUTAR já leva `pendentesSemAplicador`;
 //   - os adaptadores de 102–103, 104–106, 107–108 e 109 são do OUTRO lote da promoção (PENDENTES_DO_OUTRO_LOTE): este arquivo
 //     só aponta o caminho combinado; as flags deles aqui são as do núcleo de cada um.
 // Cada passo tem 3 fases, nesta ordem: CONFERIR (só leitura) → APLICAR → CONFERIR_DEPOIS. Qualquer código de saída
@@ -35,6 +38,8 @@ const generico = (id, escopo) => ({id, situacao: 'APLICAR', migrations: [id], ap
 const REGISTRO = 'scripts/registro-migrations-banco.cjs';
 const pelRegistro = (id, escopo) => ({id, situacao: 'PELO_REGISTRO', migrations: [id], aplicador: null, registro: REGISTRO, escopo});
 const fora = (id, situacao, escopo) => ({id, situacao, migrations: [id], aplicador: null, escopo});
+/** No inventário, sem aplicador de production: bloqueio visível no fim da cadeia (nunca CONCLUIDA), não "já resolvida". */
+const semAplicador = (id, escopo) => fora(id, 'SEM_APLICADOR', escopo);
 const congelar = p => Object.freeze({...p, migrations: Object.freeze(p.migrations)});
 
 const ORDEM = Object.freeze([
@@ -95,10 +100,20 @@ const ORDEM = Object.freeze([
   pelRegistro('143', `agenda H-2: minutos "depois" do ajuste do início (coluna nova nula e dois CHECKs; trava configuracao_agenda até o COMMIT: fora do horário de uso); SEQUÊNCIA: 1) código H-2a LIVE em todas as réplicas (web e worker), nenhuma H-1 viva; 2) a 143; 3) só então a H-2b; PISO DE VOLTA depois da 143 = H-2a, nunca a H-1 (a H-1 lê só o "antes": com 0/60 gravado tiraria o +30 e o +60 da disponibilidade); exige a 005 e, no registro, a 136; aplicar só por ${REGISTRO} --ambiente production --aplicar-143-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('144', `áudio do cliente no WhatsApp vira texto (três colunas novas nulas e um gatilho em whatsapp_atendimento_mensagens; o código funciona sem elas); exige a 060 e, no registro, a 143; aplicar só por ${REGISTRO} --ambiente production --aplicar-144-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
   pelRegistro('145', `comprovante do sinal enviado pela família (duas tabelas novas com gatilhos de guarda; o código funciona sem elas e a função fica desligada sem PRE_RESERVA_COMPROVANTE=on); exige a 130 e a 131 e, no registro, a 136; aplicar só por ${REGISTRO} --ambiente production --aplicar-145-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
+  pelRegistro('147', `Conversions API da Meta por empresa (três tabelas novas: configurações, cursores e eventos; altera fechamentos com UNIQUE (empresa_id, id) e cria índices em pre_reserva_recebimentos, contratos e contrato_versoes; o código funciona sem elas e a função fica desligada sem META_CAPI_EMBUTIDO=on); exige, no registro, a 145; aplicar só por ${REGISTRO} --ambiente production --aplicar-147-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
+  pelRegistro('149', `origem CONVITE_GESTAO no aceite dos textos legais (troca só o CHECK aceites_origem_check da 069, mais largo; o código funciona sem ela e, sem ela, o convite não pede o aceite pela empresa); exige a 069 e, no registro, a 145; aplicar só por ${REGISTRO} --ambiente production --aplicar-149-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
+  pelRegistro('150', `bloqueio só da unidade principal no regime (D1: cria o helper kidmais150_principal_ou_fora e troca o predicado kidmais062_bloqueio_aplica e kidmais062_unidade_ativa(); fora do regime e com o regime vazio nada muda); exige, no registro, a 140; aplicar só por ${REGISTRO} --ambiente production --aplicar-150-autorizado --backup "<registro-do-backup>" (o genérico recusa)`),
 ].map(congelar));
 
 /** Só os passos que rodam (sem a 098 excluída nem a 099/105 já aplicadas). */
-const PASSOS = Object.freeze(ORDEM.filter(p => p.situacao === 'APLICAR'));
+const passosDe = ordem => ordem.filter(p => p.situacao === 'APLICAR');
+const PASSOS = Object.freeze(passosDe(ORDEM));
+/** Migrations do inventário sem aplicador de production: a cadeia termina PARADA enquanto houver alguma. */
+const idsSemAplicador = ordem => ordem.filter(p => p.situacao === 'SEM_APLICADOR').map(p => p.id);
+const PENDENTES_SEM_APLICADOR = Object.freeze(idsSemAplicador(ORDEM));
+/** As que vão pelo registro no banco (129 bootstrap e as 130+ marcadas PELO_REGISTRO); uma SEM_APLICADOR nunca está aqui. */
+const idsPeloRegistro = ordem => ordem.filter(p => p.situacao === 'PELO_REGISTRO').map(p => p.id);
+const IDS_PELO_REGISTRO = Object.freeze(idsPeloRegistro(ORDEM));
 const arquivoDe = p => (p.aplicador === 'generico' ? p.arquivo : p.aplicador);
 /** Linha de comando de um passo numa fase (o registro do backup entra só no APLICAR). */
 function comando(p, fase) {
@@ -106,8 +121,8 @@ function comando(p, fase) {
   return `node ${arquivoDe(p)} ${fase === 'APLICAR' ? `${p.aplicar} --backup "<registro-do-backup>"${p.aposBackup ? ' ' + p.aposBackup : ''}` : p.conferir}`;
 }
 /** Regra de volta do passo: 'DEPLOY_ANTERIOR' antes da 094; a partir dela, 'RESTAURAR_BACKUP_OU_CORRIGIR_PARA_A_FRENTE'. */
-function volta(id) {
-  const i = PASSOS.findIndex(p => p.id === id), corte = PASSOS.findIndex(p => p.id === PONTO_SEM_VOLTA_POR_DEPLOY);
+function volta(id, passos = PASSOS) {
+  const i = passos.findIndex(p => p.id === id), corte = passos.findIndex(p => p.id === PONTO_SEM_VOLTA_POR_DEPLOY);
   assert.ok(i >= 0, 'PASSO_DESCONHECIDO');
   return i < corte ? 'DEPLOY_ANTERIOR' : 'RESTAURAR_BACKUP_OU_CORRIGIR_PARA_A_FRENTE';
 }
@@ -120,25 +135,31 @@ const parar = (motivo, extra = {}) => ({acao: 'PARAR', motivo, ...extra});
  * Para em qualquer código diferente do inteiro 0, em resultado fora da sequência (passo ou fase pulados, repetidos ou
  * desconhecidos) e em entrada ilegível. Nunca "pula" um passo: quem decide retomar é Felipe, fora daqui.
  */
-function proximoPasso(resultados = []) {
+function proximoPasso(resultados = [], ordem = ORDEM) {
   if (!Array.isArray(resultados)) return parar('RESULTADOS_ILEGIVEIS');
-  const sequencia = PASSOS.flatMap(p => FASES.map(fase => ({p, fase})));
+  const passos = passosDe(ordem), pendentes = idsSemAplicador(ordem);
+  const sequencia = passos.flatMap(p => FASES.map(fase => ({p, fase})));
   if (resultados.length > sequencia.length) return parar('RESULTADO_ALEM_DA_CADEIA');
   for (let i = 0; i < resultados.length; i++) {
     const r = resultados[i], {p, fase} = sequencia[i];
     if (r === null || typeof r !== 'object') return parar('RESULTADOS_ILEGIVEIS', {posicao: i});
     if (r.id !== p.id || r.fase !== fase) return parar('FORA_DA_ORDEM', {posicao: i, esperado: {id: p.id, fase}, recebido: {id: r.id, fase: r.fase}});
     if (r.codigo !== 0) return parar('CODIGO_DIFERENTE_DE_ZERO', {id: p.id, fase, codigo: r.codigo, significado: SIGNIFICADO[r.codigo] ?? 'código desconhecido ou ausente: parar e ler a saída',
-      volta: volta(p.id), reconciliar: fase === 'CONFERIR' ? null : comando(p, 'CONFERIR')});
+      volta: volta(p.id, passos), reconciliar: fase === 'CONFERIR' ? null : comando(p, 'CONFERIR')});
   }
-  if (resultados.length === sequencia.length) return {acao: 'CONCLUIDA', passos: PASSOS.length};
+  if (resultados.length === sequencia.length) return pendentes.length
+    ? parar('MIGRATION_SEM_APLICADOR', {passos: passos.length, pendentes,
+      significado: `migration(s) ${pendentes.join(', ')} sem aplicador de production: a promoção NÃO está completa`})
+    : {acao: 'CONCLUIDA', passos: passos.length};
   const {p, fase} = sequencia[resultados.length];
-  return {acao: 'EXECUTAR', id: p.id, fase, comando: comando(p, fase), aplicador: p.aplicador, escopo: p.escopo, volta: volta(p.id),
+  return {acao: 'EXECUTAR', id: p.id, fase, comando: comando(p, fase), aplicador: p.aplicador, escopo: p.escopo, volta: volta(p.id, passos),
+    ...(pendentes.length ? {pendentesSemAplicador: pendentes} : {}),
     ...(p.exigeAntes && fase === 'CONFERIR' ? {exigeAntes: p.exigeAntes} : {}), ...(fase === 'APLICAR' ? {exige: 'autorização de Felipe para este passo e backup restaurável registrado'} : {})};
 }
 
 /** Texto de docs/PROMOCAO_UNICA_PRODUCTION_20261112.md, gerado só destes dados (o teste confere o arquivo contra isto). */
-function roteiro() {
+function roteiro(ordem = ORDEM) {
+  const passos = passosDe(ordem);
   const L = ['# Promoção única staging → production (roteiro de 12/11/2026)', '',
     '> Gerado por `node scripts/promocao-production-ordem.cjs --roteiro`. Não editar à mão: mudar os dados em `scripts/promocao-production-ordem.cjs` e gerar de novo (o teste confere).', '',
     '**Isto é um roteiro, não uma autorização.** Nada aqui foi executado em production nem em staging. Cada passo continua exigindo, na hora: a autorização específica de Felipe, o backup restaurável registrado (dump conferido + PITR; export funcional não substitui) e os pré-requisitos do plano do próprio aplicador (`node <aplicador>`, sem argumentos, imprime o plano sem conectar).', '',
@@ -147,7 +168,8 @@ function roteiro() {
     '- Cada passo tem três fases, nesta ordem: **CONFERIR** (só leitura) → **APLICAR** (uma vez; marcador exclusivo no disco persistente) → **CONFERIR** de novo.',
     '- **Qualquer código de saída diferente de 0 para a cadeia.** Não repetir o passo, não seguir para o próximo: copiar a saída e o marcador e decidir com Felipe. `proximoPasso()` deste script devolve PARAR nesses casos.',
     '- A 098 é histórica e **nunca** entra (a 102 e a 108 recusam se ela existir). A 099 e a 105 já estão em production.',
-    `- A 129 e a 130+ ficam **fora desta cadeia** (PELO_REGISTRO): bootstrap da 129 e cada 130+ só por \`${REGISTRO}\`, com o registro de tentativas no banco no lugar do marcador em disco; o genérico recusa aplicá-las (ID_PELO_REGISTRO).`,
+    `- As PELO_REGISTRO (${idsPeloRegistro(ordem).join(', ')}) ficam **fora desta cadeia**: bootstrap da 129 e cada uma das outras só por \`${REGISTRO}\`, com o registro de tentativas no banco no lugar do marcador em disco; o genérico recusa aplicá-las (ID_PELO_REGISTRO).`,
+    `- **SEM_APLICADOR** (${idsSemAplicador(ordem).join(', ') || 'nenhuma'}): enquanto houver migration sem aplicador de production, a cadeia **não termina CONCLUIDA**. Depois do último passo, \`proximoPasso()\` devolve PARAR MIGRATION_SEM_APLICADOR com a lista, e a promoção fica incompleta até Felipe decidir.`,
     '- O aplicador da 092–094 de production tem dois escopos: 092-093 e 094. O 094 exige antes o deploy do código novo.',
     `- Os adaptadores de ${PENDENTES_DO_OUTRO_LOTE.map(a => '`' + a + '`').join(', ')} são do outro lote desta promoção: os comandos deles abaixo usam as flags do núcleo e precisam ser conferidos contra o adaptador entregue.`, '',
     '## Colagem interrompida de um bloco de Shell', '',
@@ -164,18 +186,18 @@ function roteiro() {
     '| outro ou sem a linha `CODIGO_SAIDA_BLOCO` | linha perdida, sinal ou colagem incompleta | parar e ler |', '',
     'Situação do COMMIT numa FALHA: `NAO_COMMITADA` (o COMMIT nunca foi enviado: nada aplicado), `CONFIRMADO` (aplicado; a falha veio depois), `DESFEITA_PELO_SERVIDOR` (o servidor recusou o COMMIT: nada aplicado) e `INDETERMINADO` (sem resposta do COMMIT: só o CONFERIR diz se aplicou). Em todos os casos o marcador impede a repetição; retomar exige decisão de Felipe e o marcador anterior renomeado, nunca apagado.', '',
     '## Regra de volta', '',
-    `- **Antes da ${PONTO_SEM_VOLTA_POR_DEPLOY}** (passos ${PASSOS.filter(p => volta(p.id) === 'DEPLOY_ANTERIOR').map(p => p.id).join(', ')}): voltar ao deploy anterior basta.`,
+    `- **Antes da ${PONTO_SEM_VOLTA_POR_DEPLOY}** (passos ${passos.filter(p => volta(p.id, passos) === 'DEPLOY_ANTERIOR').map(p => p.id).join(', ')}): voltar ao deploy anterior basta.`,
     `- **Da ${PONTO_SEM_VOLTA_POR_DEPLOY} em diante**: restaurar o backup registrado ou corrigir para a frente. O down de cada migration (\`database/rollback/\`) nunca é executado pelos aplicadores e só vale com autorização própria e nas condições do próprio arquivo.`, '',
     '## Fora da cadeia', '', '| Migration | Situação | Motivo |', '|---|---|---|',
-    ...ORDEM.filter(p => p.situacao !== 'APLICAR').map(p => `| ${p.id} | ${p.situacao} | ${p.escopo} |`), '',
+    ...ordem.filter(p => p.situacao !== 'APLICAR').map(p => `| ${p.id} | ${p.situacao} | ${p.escopo} |`), '',
     '## Ordem e comandos', ''];
-  PASSOS.forEach((p, i) => {
+  passos.forEach((p, i) => {
     L.push(`### ${i + 1}. ${p.id} — ${p.escopo}`, '');
     if (p.exigeAntes) L.push(`**Antes deste passo:** ${p.exigeAntes}.`, '');
     L.push(`- Aplicador: \`${arquivoDe(p)}\`${p.aplicador === 'generico' ? ' (genérico, lista fechada)' : ''}${p.outroLote ? ' — **do outro lote; conferir as flags contra o adaptador entregue**' : ''}`,
       `- CONFERIR: \`${comando(p, 'CONFERIR')}\``, `- APLICAR: \`${comando(p, 'APLICAR')}\``, `- CONFERIR de novo: \`${comando(p, 'CONFERIR_DEPOIS')}\``,
       `- Bloco de Shell: ${p.bloco ? '`' + p.bloco + '`' : 'gerador de production a cargo do outro lote'}`,
-      `- Volta: ${volta(p.id) === 'DEPLOY_ANTERIOR' ? 'deploy anterior basta' : 'restaurar o backup ou corrigir para a frente'}`, '');
+      `- Volta: ${volta(p.id, passos) === 'DEPLOY_ANTERIOR' ? 'deploy anterior basta' : 'restaurar o backup ou corrigir para a frente'}`, '');
   });
   L.push('## Pendências conhecidas deste roteiro', '',
     '- Nenhum passo foi ensaiado em PostgreSQL real por este lote: os adaptadores novos e o genérico têm só testes com cliente simulado.',
@@ -187,4 +209,4 @@ if (require.main === module) {
   if (process.argv[2] === '--roteiro') process.stdout.write(roteiro());
   else console.log(JSON.stringify({ordem: ORDEM, pontoSemVoltaPorDeploy: PONTO_SEM_VOLTA_POR_DEPLOY, pendentesDoOutroLote: PENDENTES_DO_OUTRO_LOTE}, null, 2));
 }
-module.exports = {ORDEM, PASSOS, FASES, GENERICO, REGISTRO, PENDENTES_DO_OUTRO_LOTE, PONTO_SEM_VOLTA_POR_DEPLOY, SIGNIFICADO, comando, volta, proximoPasso, roteiro};
+module.exports = {IDS_PELO_REGISTRO, ORDEM, PASSOS, PENDENTES_SEM_APLICADOR, FASES, GENERICO, REGISTRO, PENDENTES_DO_OUTRO_LOTE, PONTO_SEM_VOLTA_POR_DEPLOY, SIGNIFICADO, comando, volta, proximoPasso, roteiro, semAplicador};

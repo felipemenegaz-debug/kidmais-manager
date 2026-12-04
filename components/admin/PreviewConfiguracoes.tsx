@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import AdminShell from './AdminShell';
 import PerfilEmpresa from './PerfilEmpresa';
 import WhatsappConfiguracao from './WhatsappConfiguracao';
+import { MetaConfiguracao } from './marketing/meta/MetaConfiguracao';
 import TabelaPacotesPdf from './TabelaPacotesPdf';
 import FestaAcessos from '../festas/FestaAcessos';
 import HubConfiguracoes from '@/app/admin/configuracoes/page';
@@ -14,7 +15,7 @@ import { fonteAdmin } from './fonte';
  * renderizam com respostas fictícias: o fetch do navegador é interceptado só dentro desta página, e nenhuma escrita
  * sai do navegador. Dados 100% sintéticos.
  */
-export type TelaConfiguracao = 'hub' | 'perfil' | 'acessos' | 'whatsapp' | 'pdf';
+export type TelaConfiguracao = 'hub' | 'perfil' | 'acessos' | 'whatsapp' | 'meta' | 'pdf';
 
 const endereco = (cep: string, logradouro: string, numero: string, semNumero = false) => ({
   cep, logradouro, numero, semNumero, complemento: '', bairro: 'Asa Sul', cidade: 'Brasília', uf: 'DF', pais: 'Brasil',
@@ -62,6 +63,7 @@ const respostas: Record<string, unknown> = {
   },
   '/api/admin/configuracoes/pix': { ok: true, data: { instalado: true, podeEditar: true, configuracao: { tipoChave: 'CNPJ', chaveMascarada: '**********0181', versao: 1 }, recebedor: { nome: 'Buffet Exemplo', cidade: 'Brasilia' } } },
   '/api/admin/configuracoes/whatsapp': { ok: true, data: { estado: 'NAO_CONFIGURADA', metaConfigurada: true, ambiente: 'STAGING', empresa: 'Buffet Exemplo', conexao: null, tentativa: null } },
+  '/api/admin/configuracoes/meta': { ok: true, data: { empresaId: 'e1', instalada: true, pixelId: null, tokenSalvoEm: null, codigoTeste: null, ligado: false, ligadoEm: null, versao: 0, guardaSegura: true, modo: 'SIMULADO', painel: { erroCredencial: null, ultimoEnviado: null, pendentes: 0, comErro: [], contagem: {} } } },
   '/api/admin/configuracoes/tabela-pacotes': { ok: true, data: { id: 'd1', nome: 'pacotes-2026.pdf', tamanho: 120000, publicadoEm: '2026-09-18T15:00:00Z' } },
 };
 
@@ -86,14 +88,14 @@ function instalarFetchFicticio() {
 
 const caminhos: Record<TelaConfiguracao, string> = {
   hub: '/admin/configuracoes', perfil: '/admin/configuracoes/perfil-empresa', acessos: '/admin/configuracoes/acessos',
-  whatsapp: '/admin/configuracoes/whatsapp', pdf: '/admin/configuracoes/tabela-pacotes',
+  whatsapp: '/admin/configuracoes/whatsapp', meta: '/admin/configuracoes/meta', pdf: '/admin/configuracoes/tabela-pacotes',
 };
 
 export default function PreviewConfiguracoes({ tela }: { tela: TelaConfiguracao }) {
   // Instala antes do primeiro efeito dos componentes filhos.
   useState(() => { instalarFetchFicticio(); return true; });
   const conteudo: Record<TelaConfiguracao, ReactNode> = {
-    hub: <HubConfiguracoes />, perfil: <PerfilEmpresa />, acessos: <FestaAcessos />, whatsapp: <WhatsappConfiguracao />, pdf: <TabelaPacotesPdf />,
+    hub: <HubConfiguracoes />, perfil: <PerfilEmpresa />, acessos: <FestaAcessos />, whatsapp: <WhatsappConfiguracao />, meta: <MetaConfiguracao />, pdf: <TabelaPacotesPdf />,
   };
   return <div className={fonteAdmin.variable}>
     <AdminShell vitrine={{ nome: 'Pessoa Gestora', caminho: caminhos[tela] }}>{conteudo[tela]}</AdminShell>

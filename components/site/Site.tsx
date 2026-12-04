@@ -13,6 +13,8 @@ import FundoFesta from './FundoFesta';
 import Planos from './Planos';
 import { AntesDepois, ComoFunciona, Confianca, Duvidas, Hero, Modulos, Paineis, WallE } from './secoes';
 import { PausaGlobal } from './interativos';
+import UmamiVenda from './UmamiVenda';
+import { atributosEvento, configuracaoUmamiVenda } from '@/lib/analytics/umami';
 import { filtrar, modulos, paineis, RECURSOS_SECAO_WALLE, visivel } from '@/lib/site/catalogo';
 
 /** Frase do bloco "Próximo passo": com o cadastro fechado não manda começar o teste, manda agendar a demonstração. */
@@ -41,13 +43,14 @@ export function Rodape({ config, prefixo = '' }: { config: ConfiguracaoSite; pre
         <div><Marca href={`${prefixo}#topo`} /><p style={{ marginTop: 14, maxWidth: '34ch' }}>Gestão para buffets infantis e espaços de festa.</p></div>
         <div><h4>Produto</h4><ul>{linksSite().map(([id, nome]) => <li key={id}><a href={`${id === 'planos' ? '' : prefixo}#${id}`}>{nome}</a></li>)}<li><a href="/admin/login">Entrar</a></li></ul></div>
         <div><h4>Legal</h4><ul><li><a href="/termos">Termos de uso</a></li><li><a href="/privacidade">Privacidade</a></li><li><a href="/termos#cancelamento">Cancelamento</a></li><li><a href="/privacidade#tratamento-de-dados">Tratamento de dados</a></li></ul></div>
-        <div><h4>Atendimento</h4><ul><li>E-mail: {config.emailHref ? <a href={config.emailHref}>{config.email}</a> : config.email}</li>{config.whatsapp !== 'a definir' && <li>WhatsApp: {config.whatsapp}</li>}{config.horario !== 'a definir' && <li>Horário: {config.horario}</li>}<li>Cancelamento pelos mesmos canais</li></ul></div>
+        <div><h4>Atendimento</h4><ul><li>E-mail: {config.emailHref ? <a href={config.emailHref} {...atributosEvento('email-clique', { local: 'contato', assunto: 'equipe' })}>{config.email}</a> : config.email}</li>{config.whatsapp !== 'a definir' && <li>WhatsApp: {config.whatsapp}</li>}{config.horario !== 'a definir' && <li>Horário: {config.horario}</li>}<li>Cancelamento pelos mesmos canais</li></ul></div>
     </div><div className={cx('legal')}><span>iA.Fest é um produto de {config.razaoSocial} · CNPJ {config.cnpj} · {config.endereco} · {config.encarregado !== 'a definir' ? <>Encarregado de dados: {config.encarregado}</> : <>Privacidade e dados pessoais: {config.email}</>}</span><span>© {new Date().getFullYear()} iA.Fest</span></div></div></footer>;
 }
 export default async function SiteVenda({ somentePlanos = false }: { somentePlanos?: boolean }) {
     const config = configuracaoSite();
     const fundador = textoFundador(await resumoCampanhaSite());
     const aberto = situacaoCadastro().ativo;
+    const umami = configuracaoUmamiVenda();
     const prefixo = somentePlanos ? ROTA_SITE : '';
     return <div className={`${cx('site')} ${fonteTitulo.variable} ${fonteTexto.variable}`} data-site-venda>
         <a href="#topo" className={cx('btn', 'skip')}>Ir para o conteúdo</a>
@@ -56,10 +59,11 @@ export default async function SiteVenda({ somentePlanos = false }: { somentePlan
         <main id="topo" data-planos={somentePlanos || undefined}>
             {somentePlanos ? <div className={cx('wrap')} style={{ paddingTop: 48 }}><h1>Planos iA.Fest</h1></div> : <><SecaoAnimada><Hero aberto={aberto} config={config} /><AntesDepois /></SecaoAnimada><SecaoAnimada><Paineis /></SecaoAnimada><SecaoAnimada><Modulos /></SecaoAnimada>{visivel(RECURSOS_SECAO_WALLE) && <SecaoAnimada><WallE /></SecaoAnimada>}<SecaoAnimada><ComoFunciona /></SecaoAnimada><SecaoAnimada><Confianca /></SecaoAnimada></>}
             {somentePlanos ? <Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /> : <SecaoAnimada><Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /></SecaoAnimada>}
-            {!somentePlanos && <><SecaoAnimada><Duvidas fundador={fundador} /></SecaoAnimada><SecaoAnimada><section className={cx('final')} id="demonstracao" aria-labelledby="t-final"><div className={cx('wrap', 'final-grid')}><div className={cx('final-copy')}><div className={cx('eyebrow')}>Próximo passo</div><h2 id="t-final">A próxima fase<br />do seu espaço começa aqui.</h2><p className={cx('lead')}>{textoProximoPasso(aberto)}</p><div className={cx('actions')}><Cadastro aberto={aberto} contato={config} /></div></div>
-                <div className={cx('panel', 'contactPanel')}><h3>Conheça o iA.Fest</h3><p>Fale com a equipe para conhecer o sistema e tirar suas dúvidas.</p><Contato config={config} /></div>
+            {!somentePlanos && <><SecaoAnimada><Duvidas fundador={fundador} /></SecaoAnimada><SecaoAnimada><section className={cx('final')} id="demonstracao" aria-labelledby="t-final"><div className={cx('wrap', 'final-grid')}><div className={cx('final-copy')}><div className={cx('eyebrow')}>Próximo passo</div><h2 id="t-final">A próxima fase<br />do seu espaço começa aqui.</h2><p className={cx('lead')}>{textoProximoPasso(aberto)}</p><div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="final" /></div></div>
+                <div className={cx('panel', 'contactPanel')}><h3>Conheça o iA.Fest</h3><p>Fale com a equipe para conhecer o sistema e tirar suas dúvidas.</p><Contato config={config} local="final" /></div>
             </div></section></SecaoAnimada></>}
         </main>
         <Rodape config={config} prefixo={prefixo} /><Contato config={config} flutuante /><BarraCelular aberto={aberto} config={config} />
+        {umami && <UmamiVenda config={umami} />}
     </div>;
 }

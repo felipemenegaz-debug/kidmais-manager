@@ -4,7 +4,7 @@ import { decidirPaywall } from "@/lib/assinatura/paywall";
 import { lerEstadoComercial } from "@/lib/assinatura/estado";
 import { carregarCorpusAprovado } from "@/lib/conhecimento/carregar";
 import { contratosAguardandoAssinatura } from "@/lib/contratos/services/leitura-tenant";
-import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
+import { escopoEUnidadesDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { consultarDisponibilidadePeriodo } from "@/lib/disponibilidade/services/availability.service";
 import { AvailabilityServiceError } from "@/lib/disponibilidade/services/errors";
 import type { DbExecutor } from "@/lib/db/contracts";
@@ -14,7 +14,7 @@ import { CanalOcupado, Vagas } from "@/lib/integracoes/mcp/admissao";
 import { agendaDoTenant, festasDoTenant } from "@/lib/festas/leitura-tenant";
 import { contarRecebiveis, listarRecebiveis, listarRecebiveisDoContrato } from "@/lib/financeiro/servico";
 import { festasPorNome, membershipPodeConsultarFestas, resumoOperacionalDaFesta } from "@/lib/festas/resumo-tenant";
-import type { DependenciasFerramentasMcp } from "@/lib/integracoes/mcp/ferramentas";
+import type { AlcanceDisponibilidade, DependenciasFerramentasMcp } from "@/lib/integracoes/mcp/ferramentas";
 import { LimitadorMcp } from "@/lib/integracoes/mcp/limites";
 import { criarTransporteMcp } from "@/lib/integracoes/mcp/servidor";
 import { buscaHttpsFixada } from "@/lib/integracoes/oauth/cimd";
@@ -158,15 +158,20 @@ function dependenciasFerramentas(repo: RepositorioOAuth): DependenciasFerramenta
     agendaPeriodo: (tx, empresaId, inicio, fim, limite) => festasDoTenant(tx, empresaId, { ordem: "ASC", inicio, fim, limite, incluirCanceladas: false }),
     // Etapa 0a: mesma leitura do painel (app/api/admin/disponibilidade): escopo da empresa COMPROVADA (nunca undefined),
     // sem pacote escolhido (duração = a padrão da fonte, como no painel sem `?pacote=`) e salões combinados.
-    // Agenda sem horários ⇒ { configurada: false } (INDISPONIVEL).
+    // Agenda sem horários ⇒ { configurada: false } (INDISPONIVEL), com o alcance consultado.
     async disponibilidade(tx, empresaId, inicio, fim, convidados) {
-      const escopo = await escopoDaEmpresa(tx, empresaId);
+      // U2r passo 7a: as mesmas consultas de escopoDaEmpresa, que já leem o regime (nenhuma ida nova, nem no regime).
+      const { escopo, emRegime } = await escopoEUnidadesDaEmpresa(tx, empresaId);
+      // r1 P2-2: com uma única unidade elegível o escopo é dela; a saída declara isso em vez de dizer "empresa inteira".
+      // No regime da 139, unidade nula é a principal (só ela é lida): PRINCIPAL, sem nome nenhum.
+      const alcance: AlcanceDisponibilidade = emRegime && escopo.estabelecimentoId === null
+        ? "PRINCIPAL"
+        : escopo.estabelecimentoId ? "UNIDADE_UNICA" : "EMPRESA";
       try {
         const dias = await consultarDisponibilidadePeriodo(inicio, fim, tx, undefined, escopo, { duracaoMinutos: null, convidados, incluirCombinados: true });
-        // r1 P2-2: com uma única unidade elegível o escopo é dela; a saída declara isso em vez de dizer "empresa inteira".
-        return { configurada: true as const, alcance: escopo.estabelecimentoId ? "UNIDADE_UNICA" as const : "EMPRESA" as const, dias };
+        return { configurada: true as const, alcance, dias };
       } catch (error) {
-        if (error instanceof AvailabilityServiceError && error.code === "AGENDA_NAO_CONFIGURADA") return { configurada: false as const };
+        if (error instanceof AvailabilityServiceError && error.code === "AGENDA_NAO_CONFIGURADA") return { configurada: false as const, alcance };
         throw error;
       }
     },
