@@ -75,7 +75,8 @@ export type LinhaPainel = {
   /** Contratos assinados no período sem valor legível (não somados como zero). */
   contratosSemValor: number;
   receitaContratadaSituacao: SituacaoReceita;
-  receitaRecebidaCentavos: number;
+  /** null quando o acesso não inclui o Financeiro (painelSemValores). */
+  receitaRecebidaCentavos: number | null;
   conversao: number | null;
 };
 
@@ -268,7 +269,7 @@ export function montarPainel(
     l.contratosSemValor += Number(c.extra ?? 0);
   }
   for (const c of dados.cancelados) linha(c.campanha_id, c.origem_codigo).cancelamentos += Number(c.n);
-  for (const c of dados.recebido) linha(c.campanha_id, c.origem_codigo).receitaRecebidaCentavos += Number(c.valor ?? 0);
+  for (const c of dados.recebido) { const l = linha(c.campanha_id, c.origem_codigo); l.receitaRecebidaCentavos = (l.receitaRecebidaCentavos ?? 0) + Number(c.valor ?? 0); }
   for (const camp of dados.campanhas) {
     const l = linhas.get(`c:${camp.id}`);
     if (!l) continue;
@@ -280,7 +281,8 @@ export function montarPainel(
   for (const l of linhas.values()) {
     l.conversao = l.contatos > 0 ? l.contatosComContrato / l.contatos : null;
     for (const campo of ["cliquesLink", "cliquesWhatsapp", "contatos", "contatosComContrato", "negociacoes", "contratos", "cancelamentos",
-      "contratosSemValor", "receitaRecebidaCentavos"] as const) total[campo] += l[campo];
+      "contratosSemValor"] as const) total[campo] += l[campo];
+    total.receitaRecebidaCentavos = (total.receitaRecebidaCentavos ?? 0) + (l.receitaRecebidaCentavos ?? 0);
     total.receitaContratadaCentavos = (total.receitaContratadaCentavos ?? 0) + (l.receitaContratadaCentavos ?? 0);
     l.receitaContratadaSituacao = situacaoReceita(l.contratos, l.contratosSemValor);
     if (l.receitaContratadaSituacao === "INDISPONIVEL") l.receitaContratadaCentavos = null;
@@ -322,4 +324,15 @@ export function validarPeriodo(de: string, ate: string) {
   if (!dataCivilValida(de) || !dataCivilValida(ate) || de > ate) return false;
   const dias = (Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000;
   return Number.isFinite(dias) && dias <= 731;
+}
+
+/**
+ * Painel sem valores em reais, para quem não passa pela porta financeira (`podeLerFinanceiro`): receita contratada,
+ * receita recebida e orçamento saem como null. As contagens ficam iguais. Sem o orçamento, a tela também não estima
+ * o custo por contrato.
+ */
+export function painelSemValores(p: PainelMarketing): PainelMarketing {
+  const linha = (l: LinhaPainel): LinhaPainel => ({ ...l, orcamentoCentavos: null, receitaContratadaCentavos: null,
+    receitaContratadaSituacao: "INDISPONIVEL", receitaRecebidaCentavos: null });
+  return { ...p, linhas: p.linhas.map(linha), total: linha(p.total) };
 }

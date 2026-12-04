@@ -3,7 +3,8 @@ import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { MarketingError } from "@/lib/marketing/erros";
 import { parametroData, parametroUuid, rotaMarketing } from "@/lib/marketing/http";
 import { exigirUnidadeDaEmpresa, listarCampanhas } from "@/lib/marketing/campanhas";
-import { painelMarketing, periodoPadrao, validarPeriodo } from "@/lib/marketing/metricas";
+import { painelMarketing, painelSemValores, periodoPadrao, validarPeriodo } from "@/lib/marketing/metricas";
+import { podeLerFinanceiro } from "@/lib/financeiro/leitura";
 import { lerOrigens } from "@/lib/marketing/origens";
 import { sugerirDatasVagas } from "@/lib/marketing/sugestoes";
 import { hojeSaoPaulo } from "@/lib/marketing/utm";
@@ -22,7 +23,9 @@ export async function GET(request: NextRequest) {
     const unidadePedida = parametroUuid(request.nextUrl.searchParams.get("unidadeId"));
     const empresaId = tenant.empresaComprovada;
     const unidadeId = await exigirUnidadeDaEmpresa(tx, empresaId, unidadePedida);
-    const painel = await painelMarketing(tx, empresaId, { de, ate, unidadeId });
+    // Valores em reais (receitas e orçamento) só pela porta financeira; as contagens são as mesmas para todos.
+    const bruto = await painelMarketing(tx, empresaId, { de, ate, unidadeId });
+    const painel = podeLerFinanceiro(tenant) ? bruto : painelSemValores(bruto);
     const unidades = (await tx.query<{ id: string; nome: string }>(
       "SELECT id::text, nome FROM estabelecimentos WHERE empresa_id = $1::uuid AND status <> 'DESATIVADO' ORDER BY nome", [empresaId])).rows;
     const origens = await lerOrigens(tx, empresaId);

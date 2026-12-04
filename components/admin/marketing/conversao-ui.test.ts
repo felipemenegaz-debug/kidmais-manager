@@ -397,3 +397,16 @@ test('cabeçalho mostra a data dos números: "números de hoje, dd/mm/aaaa" pela
   const html=renderToStaticMarkup(createElement(carregar({...base,filtros:{...base.filtros,referencia:'2026-12-04'}}).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
   assert.ok(html.includes('Medido desde 01/10/2026 · números de hoje, 04/12/2026'));
 });
+
+test('sem Financeiro, com orçamento, contratos e o mesmo período, não há custo por contrato nem valor em reais',()=>{
+  const props={consulta:'de=2026-12-01&ate=2026-12-31',origens:[],periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null},
+    cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000},
+      {chave:'campanha:c2',campanhaId:'c2',nome:'Só orçamento',cliquesLink:0,cliquesWhatsapp:0,orcamentoCentavos:50000}]};
+  const sem=renderToStaticMarkup(createElement(carregar(resumo(false)).modulo.default as ComponentType<Record<string,unknown>>,props));
+  assert.ok(sem.includes('7 cliques no link'),'os cliques continuam');
+  assert.ok(!sem.includes('custo por contrato')&&!sem.includes('custo estimado')&&!sem.includes('Estimativa'),'sem estimativa');
+  assert.ok(!sem.includes('Só orçamento'),'linha que só teria o orçamento não aparece');
+  assert.ok(!/R\$/.test(sem),'nenhum valor em reais');
+  const com=renderToStaticMarkup(createElement(carregar(resumo(true)).modulo.default as ComponentType<Record<string,unknown>>,props));
+  assert.match(com,/custo por contrato\*: R\$\s?500,00/,'com Financeiro a estimativa segue igual');
+});

@@ -103,3 +103,34 @@ test('apresentação: valor desconhecido é "indisponível"; domínio simulado n
   assert.equal(centavosDeTexto('1.500,50'), 150050);
   assert.equal(centavosDeTexto('abc'), null);
 });
+
+test('painel sem valores: receitas e orçamento saem como null; contagens iguais', async () => {
+  const { painelSemValores } = await import('./metricas.ts');
+  const p = montarPainel(periodo, {
+    cliques: [{ campanha_id: camp, tipo: 'CLIQUE_LINK_CAMPANHA', n: '3' }],
+    contatos: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '2', extra: '1' }],
+    negociacoes: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '1' }],
+    contratos: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '1', valor: '450000' }],
+    cancelados: [],
+    recebido: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '1', valor: '100000' }],
+    campanhas: [{ id: camp, nome: 'Novembro Centro', origem_codigo: 'INSTAGRAM', orcamento_centavos: '80000' }],
+    negociacoesSemOrigem: 0,
+  });
+  assert.equal(p.total.receitaRecebidaCentavos, 100000);
+  const s = painelSemValores(p);
+  for (const l of [...s.linhas, s.total]) {
+    assert.equal(l.orcamentoCentavos, null);
+    assert.equal(l.receitaContratadaCentavos, null);
+    assert.equal(l.receitaRecebidaCentavos, null);
+    assert.equal(l.receitaContratadaSituacao, 'INDISPONIVEL');
+  }
+  const contagem = (x: typeof p) => x.linhas.map((l) => [l.chave, l.cliquesLink, l.contatos, l.negociacoes, l.contratos, l.conversao]);
+  assert.deepEqual(contagem(s), contagem(p));
+  assert.ok(!JSON.stringify(s).includes('450000') && !JSON.stringify(s).includes('80000'));
+});
+
+test('rota do resumo legado passa o painel pela porta financeira', () => {
+  const rota = readFileSync(new URL('../../app/api/admin/marketing/resumo/route.ts', import.meta.url), 'utf8');
+  assert.match(rota, /podeLerFinanceiro\(tenant\) \? bruto : painelSemValores\(bruto\)/);
+  assert.ok(!/painel = await painelMarketing/.test(rota), 'o painel bruto não sai direto');
+});

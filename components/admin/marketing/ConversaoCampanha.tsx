@@ -61,7 +61,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
     <Lacunas resumo={r} aoSalvar={recarregar} />
-    {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} />}
+    {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} valores={r.permissoes.valores} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Origens corrigidas depois do período</h2>
       <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
@@ -267,18 +267,21 @@ function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () =
 }
 
 /** Cliques e custo estimado: o divisor é a MESMA contagem de contratos assinados do bloco "Fechado e recebido no período". */
-function Cliques({ cliques, movimento }: { cliques: CliquesCampanha[]; movimento: BlocoLeitura }) {
-  const linhas = cliques.filter((c) => c.cliquesLink > 0 || c.cliquesWhatsapp > 0 || c.orcamentoCentavos !== null);
+function Cliques({ cliques, movimento, valores }: { cliques: CliquesCampanha[]; movimento: BlocoLeitura; valores: boolean }) {
+  // Sem o Financeiro não há estimativa em reais, mesmo que o orçamento chegue por outra leitura.
+  const orcamento = (c: CliquesCampanha) => (valores ? c.orcamentoCentavos : null);
+  const linhas = cliques.filter((c) => c.cliquesLink > 0 || c.cliquesWhatsapp > 0 || orcamento(c) !== null);
   if (linhas.length === 0) return null;
   const contratos = (c: CliquesCampanha) => (c.campanhaId ? movimento.linhas.find((l) => l.campanhaId === c.campanhaId)?.indicadores.contratos?.quantidade ?? 0 : 0);
   return <section className={styles.cartao} aria-labelledby="t-cliques">
     <details className={styles.definicoes}>
-      <summary id="t-cliques">Cliques e custo estimado</summary>
+      <summary id="t-cliques">{valores ? "Cliques e custo estimado" : "Cliques"}</summary>
       <ul>{linhas.map((c) => {
-        const custo = c.orcamentoCentavos === null ? null : custoEstimadoPorContrato({ orcamentoCentavos: c.orcamentoCentavos, contratos: contratos(c) });
-        return <li key={c.chave}><strong>{c.nome}</strong>: {c.cliquesLink} cliques no link · {c.cliquesWhatsapp} cliques no WhatsApp{c.orcamentoCentavos !== null ? ` · custo por contrato*: ${custo === null ? "—" : reais(custo)}` : ""}</li>;
+        const o = orcamento(c);
+        const custo = o === null ? null : custoEstimadoPorContrato({ orcamentoCentavos: o, contratos: contratos(c) });
+        return <li key={c.chave}><strong>{c.nome}</strong>: {c.cliquesLink} cliques no link · {c.cliquesWhatsapp} cliques no WhatsApp{o !== null ? ` · custo por contrato*: ${custo === null ? "—" : reais(custo)}` : ""}</li>;
       })}</ul>
-      <p>* Estimativa: orçamento total da campanha dividido pelos contratos assinados no período (bloco “Fechado e recebido no período”). Não representa gasto realizado.</p>
+      {valores && <p>* Estimativa: orçamento total da campanha dividido pelos contratos assinados no período (bloco “Fechado e recebido no período”). Não representa gasto realizado.</p>}
     </details>
   </section>;
 }
