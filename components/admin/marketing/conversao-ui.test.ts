@@ -398,6 +398,16 @@ test('cabeçalho mostra a data dos números: "números de hoje, dd/mm/aaaa" pela
   assert.ok(html.includes('Medido desde 01/10/2026 · números de hoje, 04/12/2026'));
 });
 
+test('medição ausente com movimento no período: a data dos números continua no cabeçalho',()=>{
+  const base=resumo(true);
+  const r={...base,medidoDesde:null,filtros:{...base.filtros,referencia:'2026-12-04'}};
+  const html=renderToStaticMarkup(createElement(carregar(r).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  assert.ok(html.includes('Medição ausente.'));
+  assert.ok(html.includes('aria-label="Contratos assinados · Total: 2 contratos. Ver lista"'),'o movimento do período aparece');
+  assert.ok(html.includes('<p>Números de hoje, 04/12/2026</p>'));
+  assert.ok(!html.includes('Medido desde'));
+});
+
 test('sem Financeiro, com orçamento, contratos e o mesmo período, não há custo por contrato nem valor em reais',()=>{
   const props={consulta:'de=2026-12-01&ate=2026-12-31',origens:[],periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null},
     cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000},

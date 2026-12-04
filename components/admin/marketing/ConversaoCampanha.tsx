@@ -49,7 +49,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   return <>
     <section className={styles.cartao} aria-labelledby="t-conversao">
       <h2 id="t-conversao">Conversão por campanha</h2>
-      {r.medidoDesde && <p className={styles.muted}>Medido desde {dataBr(r.medidoDesde)} · números de hoje, {dataBr(r.filtros.referencia)}</p>}
+      <p className={styles.muted}>{r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)} · números de hoje` : 'Números de hoje'}, {dataBr(r.filtros.referencia)}</p>
       {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado, então não há data de início da medição.</p>}
       <div className={styles.info} role="note">
         <p className={styles.semMargem}>Conta só o que foi registrado no sistema.</p>
