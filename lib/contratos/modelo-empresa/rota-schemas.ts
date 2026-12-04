@@ -19,3 +19,12 @@ export const acaoModeloSchema = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("descartar"), empresaId }).strict(),
   z.object({ acao: z.literal("previa"), conteudo: conteudoEdicaoSchema, empresaId }).strict(),
 ]);
+
+/**
+ * POST de app/api/admin/configuracoes/modelo-contrato (painel "Modelo em uso"): corrigir abre rascunho com o texto da
+ * versão ativa; desativar deixa de usar o modelo próprio. modeloId = a versão ativa que a tela mostrou (outra → 409).
+ */
+export const acaoModeloEmUsoSchema = z.discriminatedUnion("acao", [
+  z.object({ acao: z.literal("corrigir"), modeloId: z.string().uuid(), empresaId }).strict(),
+  z.object({ acao: z.literal("desativar"), modeloId: z.string().uuid(), empresaId }).strict(),
+]);

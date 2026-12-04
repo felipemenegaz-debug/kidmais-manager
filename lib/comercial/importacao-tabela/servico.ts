@@ -112,7 +112,7 @@ export async function gravarLeitura(
   const r = await tx.query<Linha>(
     `UPDATE importacoes_comerciais
         SET leitura = $3::jsonb, revisao = $4::jsonb, metodo = $5, provedor = $6, modelo = $7, avisos = $8::jsonb, versao = versao + 1
-      WHERE id = $1::uuid AND empresa_id = $2::uuid AND situacao = 'RASCUNHO'
+      WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS' AND situacao = 'RASCUNHO'
       RETURNING ${COLUNAS}`,
     [id, ctx.empresaId, resultado.ok ? JSON.stringify(resultado.leitura) : null, revisao ? JSON.stringify(revisao) : null,
       resultado.ok ? "VISAO" : null, resultado.ok ? resultado.provedor : null, resultado.ok ? resultado.modelo : null,
@@ -123,7 +123,7 @@ export async function gravarLeitura(
 
 export async function lerImportacao(tx: DbExecutor, empresaId: string, id: string) {
   await exigirMigrations(tx);
-  const r = await tx.query<Linha>(`SELECT ${COLUNAS} FROM importacoes_comerciais WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
+  const r = await tx.query<Linha>(`SELECT ${COLUNAS} FROM importacoes_comerciais WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS'`, [id, empresaId]);
   return resumo(r.rows[0] ?? recusar("NAO_ENCONTRADO", "Importação não encontrada nesta empresa.", 404));
 }
 
@@ -139,7 +139,7 @@ export async function listarImportacoes(tx: DbExecutor, empresaId: string) {
 /** Bytes do PDF da importação (para reler com o modelo). */
 export async function arquivoDaImportacao(tx: DbExecutor, empresaId: string, id: string) {
   const r = await tx.query<{ arquivo_nome: string; arquivo_bytes: Buffer; arquivo_sha256: string; situacao: string }>(
-    `SELECT arquivo_nome, arquivo_bytes, arquivo_sha256, situacao FROM importacoes_comerciais WHERE id = $1::uuid AND empresa_id = $2::uuid`,
+    `SELECT arquivo_nome, arquivo_bytes, arquivo_sha256, situacao FROM importacoes_comerciais WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS'`,
     [id, empresaId],
   );
   const l = r.rows[0] ?? recusar("NAO_ENCONTRADO", "Importação não encontrada nesta empresa.", 404);
@@ -153,7 +153,7 @@ export async function salvarRevisao(tx: DbExecutor, ctx: Contexto, id: string, v
   await exigirMigrations(tx);
   const r = await tx.query<Linha>(
     `UPDATE importacoes_comerciais SET revisao = $4::jsonb, versao = versao + 1
-      WHERE id = $1::uuid AND empresa_id = $2::uuid AND versao = $3 AND situacao = 'RASCUNHO'
+      WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS' AND versao = $3 AND situacao = 'RASCUNHO'
       RETURNING ${COLUNAS}`,
     [id, ctx.empresaId, versao, JSON.stringify(revisao)],
   );
@@ -168,7 +168,7 @@ export async function descartarImportacao(tx: DbExecutor, ctx: Contexto, id: str
   await exigirMigrations(tx);
   const r = await tx.query(
     `UPDATE importacoes_comerciais SET situacao = 'DESCARTADA', descartado_em = clock_timestamp()
-      WHERE id = $1::uuid AND empresa_id = $2::uuid AND situacao = 'RASCUNHO' RETURNING id`,
+      WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS' AND situacao = 'RASCUNHO' RETURNING id`,
     [id, ctx.empresaId],
   );
   if (!r.rowCount) recusar("IMPORTACAO_ENCERRADA", "Esta importação já foi publicada ou descartada.", 409);
@@ -317,7 +317,7 @@ export async function publicarImportacao(emTransacaoDoTenant: EmTransacao, ctx: 
   await emTransacao(async (tx) => {
     await tx.query(
       `UPDATE importacoes_comerciais SET situacao = 'PUBLICADA', publicado_em = clock_timestamp(), publicado_por = $3::uuid, resultado = $4::jsonb
-        WHERE id = $1::uuid AND empresa_id = $2::uuid AND situacao = 'RASCUNHO'`,
+        WHERE id = $1::uuid AND empresa_id = $2::uuid AND tipo = 'TABELA_PRECOS' AND situacao = 'RASCUNHO'`,
       [id, ctx.empresaId, ctx.usuarioId, JSON.stringify(resultado)],
     );
   });

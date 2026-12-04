@@ -18,3 +18,13 @@ export function fonteDoDocumentoContrato(e: BaseDocumentoContrato & { pacoteCodi
   if (e.migration072 && !e.empresaKidmais) return 'SEM_MODELO_EMPRESA';
   return configuracaoModeloOficial(e.pacoteCodigo) ? 'OFICIAL_KIDMAIS' : 'SEM_TEMPLATE_OFICIAL';
 }
+
+/**
+ * Painel do modelo de contrato: o que vale para os próximos contratos SEM modelo próprio ativo, pela mesma regra acima
+ * (não é outra regra). SEM_CONTRATO: o servidor recusa gerar (SEM_MODELO_EMPRESA). OFICIAL_KIDMAIS: modelo fixo nos
+ * pacotes que têm; nos demais, SEM_TEMPLATE_OFICIAL.
+ */
+export type SemModeloProprio = 'SEM_CONTRATO' | 'OFICIAL_KIDMAIS';
+export function semModeloProprio(base: BaseDocumentoContrato): SemModeloProprio {
+  return fonteDoDocumentoContrato({ ...base, modeloEmpresaAtivo: false, pacoteCodigo: '' }) === 'SEM_MODELO_EMPRESA' ? 'SEM_CONTRATO' : 'OFICIAL_KIDMAIS';
+}
