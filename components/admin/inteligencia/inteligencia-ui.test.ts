@@ -183,6 +183,7 @@ test('Drawer: sugestões, envio, capacidade indisponível e fechamento por botã
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: RespostaAtencao }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       ...DEPS_V1,
     });
@@ -438,6 +439,7 @@ test('C4: cancelar rascunho em COLETANDO fecha o rascunho na conversa e no drawe
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: function RespostaAtencao() {} }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       ...DEPS_V1,
     });
@@ -535,6 +537,7 @@ test('V1 drawer: selo em texto, Cancelar na espera, "Tentar de novo" só em erro
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: function RespostaAtencao() {} }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       './CategoriaKidmais': { default: Selo }, './ComplementoKidmais': { default: Complemento }, './RespostaAgente': { default: Agente },
       'next/link': { default: 'a' },

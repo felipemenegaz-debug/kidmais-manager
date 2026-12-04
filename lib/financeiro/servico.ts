@@ -27,6 +27,7 @@ import {
 } from "./calculos.ts";
 import { saldoItemVigente } from "../pagamentos/services/alteracao-financeira-core.ts";
 import { sinaisPreReservaPrevistos } from "./sinais-pre-reserva.ts";
+import { dataBrasiliaSql, sqlDataRecebimento } from "./data-recebimento.ts";
 import {
   pendenciasDaAbertura,
   saldoDoPeriodo,
@@ -530,31 +531,9 @@ export function resumo(recebiveis: Recebivel[], contas: ContaPagar[], recebidoMe
   };
 }
 
-/** Data de Brasília de um horário real (estorno confirmado, devolução concluída). Não depende do timezone da sessão. */
-function dataBrasiliaSql(coluna: string) {
-  return `(${coluna} AT TIME ZONE 'America/Sao_Paulo')::date`;
-}
-
-/**
- * Data civil da baixa. A baixa manual grava a data escolhida à meia-noite UTC; esse instante exato é a própria data.
- * Qualquer outro é um horário real e vale a data de Brasília. Só vale para `recebido_em`: estorno e devolução
- * gravam horário real, e meia-noite UTC neles é 21:00 de Brasília do dia anterior.
- */
-function dataCivilSql(coluna: string) {
-  return `(CASE WHEN ${coluna} = (date_trunc('day', ${coluna} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-    THEN (${coluna} AT TIME ZONE 'UTC')::date
-    ELSE (${coluna} AT TIME ZONE 'America/Sao_Paulo')::date END)`;
-}
-
-// A baixa do sinal da pré-reserva grava o instante real do Pix, nunca uma data escolhida: vale sempre a data de Brasília,
-// mesmo à meia-noite UTC, a mesma do sinal enquanto previsto. Ela é reconhecida pelo que o serviço de pagamento grava ao
-// aplicar o sinal: Pix, origem PRE_RESERVA no metadata e a chave inteira PRE_RESERVA:<contrato do próprio pagamento>.
-// Só a chave não basta, porque a API de recebimentos já aceitou chave enviada pelo cliente. Toda consulta que usa
-// DATA_RECEBIDO_SQL já liga rec → pag → ver.
-const BAIXA_SINAL_PRE_RESERVA_SQL = `(rec.meio_pagamento = 'PIX' AND rec.metadata_provedor->>'origem' = 'PRE_RESERVA'
-  AND rec.chave_idempotencia = 'PRE_RESERVA:' || ver.contrato_id::text)`;
-const DATA_RECEBIDO_SQL = `(CASE WHEN ${BAIXA_SINAL_PRE_RESERVA_SQL} THEN ${dataBrasiliaSql("rec.recebido_em")}
-  ELSE ${dataCivilSql("rec.recebido_em")} END)`;
+// Datas civis compartilhadas (data-recebimento.ts): a conversão por campanha usa a MESMA expressão do recebimento.
+// Toda consulta que usa DATA_RECEBIDO_SQL já liga rec → pag → ver.
+const DATA_RECEBIDO_SQL = sqlDataRecebimento("rec", "ver");
 
 const LIQUIDO_RECEBIDO_SQL = `(rec.valor_bruto - LEAST(rec.valor_bruto, COALESCE((rec.metadata_provedor->>'taxaCentavos')::numeric, 0) / 100))`;
 

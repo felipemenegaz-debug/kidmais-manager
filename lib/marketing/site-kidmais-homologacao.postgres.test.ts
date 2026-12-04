@@ -238,9 +238,10 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
       const depoisB = await evidencia("H3", "DEPOIS", "B");
       assert.deepEqual(depoisB.linhas.filter((l) => l.campanhaId).map((l) => [l.campanhaNome, l.cliquesLink, l.cliquesWhatsapp, l.contatos]), [], "H3: nenhuma linha de campanha com número no painel de B");
       assert.deepEqual([depoisB.total.cliquesLink, depoisB.total.cliquesWhatsapp], [0, 0], "H3: B sem cliques");
-      assert.equal(linhaOrigem(depoisB, "SEM_REGISTRO")?.contatos, 2, "H3: os 2 cartões de B aparecem como origem não registrada");
+      // Decisão de 03/12/2026: contato só de WhatsApp sem atribuição é lido como DESCONHECIDA (canal WhatsApp), não como origem não registrada.
+      assert.equal(linhaOrigem(depoisB, "DESCONHECIDA")?.contatos, 2, "H3: os 2 cartões de B aparecem como origem desconhecida");
       for (const x of TRES) assert.deepEqual(numeros(linhaCampanha(depoisA, x.c.id)), numeros(linhaCampanha(antesA, x.c.id)), `H3 ${x.nome}: painel de A inalterado`);
-      assert.equal((linhaOrigem(depoisA, "SEM_REGISTRO")?.contatos ?? 0) - (linhaOrigem(antesA, "SEM_REGISTRO")?.contatos ?? 0), 1, "H3: o cartão de A com Ref de B entra como origem não registrada");
+      assert.equal((linhaOrigem(depoisA, "DESCONHECIDA")?.contatos ?? 0) - (linhaOrigem(antesA, "DESCONHECIDA")?.contatos ?? 0), 1, "H3: o cartão de A com Ref de B entra como origem desconhecida");
     });
 
     await t.test("H4: referência ausente ou ambígua; rota recusa entradas inválidas", async () => {
@@ -287,8 +288,9 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
         assert.deepEqual(a, [], `H4 ${x.rotulo}: cartão sem atribuição de campanha`);
       }
       const depois = await evidencia("H4", "DEPOIS", "A");
-      const sem = (p: PainelMarketing) => linhaOrigem(p, "SEM_REGISTRO")?.contatos ?? 0;
-      assert.equal(sem(depois) - sem(antes), 7, "H4: os 7 cartões sem atribuição (inclusive o de duas Refs) aparecem em origem não registrada");
+      // Decisão de 03/12/2026: cartão só de WhatsApp sem atribuição é lido como DESCONHECIDA (canal WhatsApp).
+      const sem = (p: PainelMarketing) => linhaOrigem(p, "DESCONHECIDA")?.contatos ?? 0;
+      assert.equal(sem(depois) - sem(antes), 7, "H4: os 7 cartões sem atribuição (inclusive o de duas Refs) aparecem em origem desconhecida");
       assert.equal(linhaCampanha(depois, arquivada.id), undefined, "H4: campanha arquivada sem linha no painel");
       assert.deepEqual(numeros(linhaCampanha(depois, igPago.id)), numeros(linhaCampanha(antes, igPago.id)), "H4: Instagram pago inalterado");
       assert.deepEqual(numeros(linhaCampanha(depois, google.id)), [2, 1, 1], "H4: Google segue 2/1/1 (mensagem com duas Refs não atribui)");

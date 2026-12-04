@@ -189,7 +189,8 @@ test("origem da negociação: empate, sem cliente, primeira cancelada, cancelame
     await t.test("3. cancelamento e campanha seguem a herança; origem própria DESCONHECIDA vence", async () => {
       const p = await painel();
       const facebook = linha(p, "FACEBOOK")!;
-      assert.deepEqual([facebook.negociacoes, facebook.contratos, facebook.cancelamentos], [1, 0, 1]);
+      // Decisão de 03/12/2026: o contrato conta no mês de assinado_em qualquer que seja o status; o cancelamento conta à parte em cancelado_em.
+      assert.deepEqual([facebook.negociacoes, facebook.contratos, facebook.cancelamentos], [1, 1, 1]);
       const daCampanha = p.linhas.find((l) => l.campanhaId === campanha)!;
       assert.equal(daCampanha.negociacoes, 1, "herança leva a campanha do cliente");
       assert.equal(linha(p, "INSTAGRAM"), undefined, "nada vaza de B nem duplica fora da campanha");
