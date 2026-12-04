@@ -70,7 +70,7 @@ export const ROTULO_ESCOPO: Readonly<Record<string, string>> = {
     'conhecimento:read': 'Consultar ajuda e documentação',
     'agenda:read': 'Consultar agenda, datas livres e contratos pendentes (sem nomes)',
     'financeiro:read': 'Consultar resumo dos recebíveis',
-    'oportunidades:read': 'Consultar follow-up comercial',
+    'oportunidades:read': 'Consultar follow-up comercial e conversão por campanha',
     'oportunidades:write': 'Atualizar follow-up comercial',
     'clientes:read': 'Consultar festas e famílias pelo nome',
 };
@@ -82,6 +82,13 @@ export const ROTULO_ESCOPO: Readonly<Record<string, string>> = {
 export const AVISO_AGENDA_AMPLIADA = 'A permissão de agenda foi ampliada e vale também para conexões autorizadas antes: além do resumo do dia, o assistente pode consultar horários, convidados e situação do contrato de cada festa por período (até 62 dias por consulta, de até 1 ano atrás a 2 anos à frente), datas livres e o total de contratos aguardando assinatura, com até 100 deles detalhados em dias desde a criação e dias até a festa ou desde que ela passou. Sem nomes de clientes nem pacotes. Se não quiser, desconecte e reconecte sem marcar a agenda.';
 /** Etapa 0b: aparece só quando a pessoa concedeu clientes:read (nunca concedida por padrão). */
 export const AVISO_NOMES_CONCEDIDOS = 'Esta conexão vê nomes: o assistente pode consultar uma festa pelo nome do aniversariante (a criança) ou do cliente e, com a permissão do financeiro, quanto cada família deve, com atraso e próximo vencimento. Não vê CPF, telefone, e-mail, endereço nem data de nascimento. Se não quiser, desconecte e reconecte sem marcar essa permissão.';
+
+/** Aparece só quando a pessoa concedeu oportunidades:read; a frase dos valores, só se também concedeu o financeiro. */
+export function avisoOportunidadesConcedidas(escopos: readonly string[]) {
+    const base = 'Esta conexão vê nomes de oportunidades: o assistente pode consultar o follow-up comercial e a conversão por campanha, com a lista de nomes por trás de cada número, inclusive de quem já assinou o contrato e não está mais na fila.';
+    const valores = escopos.includes('financeiro:read') ? ' Com a permissão do financeiro, também vê o valor de cada contrato, recebimento e estorno dessas listas.' : '';
+    return base + valores + ' Se não quiser, desconecte e reconecte sem marcar essa permissão.';
+}
 
 export const ORDEM_ESCOPOS: readonly string[] = ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read', 'oportunidades:read', 'oportunidades:write'];
 
@@ -106,7 +113,7 @@ export const EXEMPLOS_POR_ESCOPO: Readonly<Record<string, readonly string[]>> = 
     'financeiro:read': [
         'Qual o resumo de contas a receber no iA.Fest: em aberto, vencido e vencendo em 7 dias? Diga a data de referência.',
     ],
-    'oportunidades:read': ['Quais propostas estão aguardando cliente e têm retomada devida?'],
+    'oportunidades:read': ['Quais propostas estão aguardando cliente e têm retomada devida?', 'Quantos contatos de cada campanha viraram contrato neste mês no iA.Fest?'],
     'oportunidades:write': ['Adie o retorno desta oportunidade para a data combinada.'],
     'clientes:read': [
         'Como está a festa da Alice no iA.Fest: quantos dias faltam e quantas pendências abertas?',

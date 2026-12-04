@@ -324,3 +324,35 @@ test('0b: clientes:read aparece com o que sai, nunca começa marcada; o aviso de
     assert.match(mod.avisoDeNomes(['clientes:read']), /Contatos, documentos, endereço e data de nascimento não são enviados/);
     assert.ok(mod.DADOS_QUE_SAEM['clientes:read'].length > 0);
 });
+
+test('follow-up comercial: diz que a conversão traz listas nominais e, com o financeiro, valores; os avisos das permissões somam', () => {
+    const mod = carregarModulo('components/admin/ConsentimentoAssistente.tsx', css, cache) as {
+        avisoDeNomes: (m: readonly string[]) => string; DADOS_QUE_SAEM: Record<string, string>;
+    };
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:read'], /conversão por campanha/);
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:read'], /listas com o nome de cada contato/);
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:read'], /quem já assinou o contrato e não está mais na fila/);
+    assert.match(mod.DADOS_QUE_SAEM['financeiro:read'], /junto com o follow-up comercial, também o valor de cada contrato, recebimento e estorno/);
+    const clientes = /saem nomes de clientes e de aniversariantes \(crianças\)/;
+    const oportunidades = /listas de nomes da conversão por campanha, inclusive de quem já assinou o contrato/;
+    const valores = /valor de cada contrato, recebimento e estorno/;
+    const semNomes = /Nomes, contatos, documentos e dados de crianças não são enviados/;
+    // Marcar o follow-up junto com a permissão de nomes não apaga o aviso de nomes de clientes e crianças.
+    const ambos = mod.avisoDeNomes(['clientes:read', 'oportunidades:read']);
+    assert.match(ambos, clientes);
+    assert.match(ambos, oportunidades);
+    assert.doesNotMatch(ambos, valores);
+    assert.doesNotMatch(ambos, semNomes);
+    const so = mod.avisoDeNomes(['oportunidades:read']);
+    assert.match(so, oportunidades);
+    assert.doesNotMatch(so, clientes);
+    assert.doesNotMatch(so, semNomes);
+    assert.match(mod.avisoDeNomes(['oportunidades:read', 'financeiro:read']), valores);
+    assert.doesNotMatch(mod.avisoDeNomes(['clientes:read', 'financeiro:read']), valores, 'valores da conversão só com o follow-up');
+    assert.match(mod.avisoDeNomes(['financeiro:read', 'agenda:read']), semNomes);
+    // A tela mostra o rótulo novo e o aviso composto.
+    const pedido: PedidoTela = { clienteNome: 'Claude', clientHost: 'claude.ai', redirectHost: 'claude.ai', escopos: ['conhecimento:read', 'clientes:read', 'oportunidades:read'], expiraEm: '2026-12-04T10:00:00Z', empresaNoPiloto: true };
+    const html = renderToStaticMarkup(createElement(FormularioConsentimento, { pedido, empresa: { id: 'e1', nome: 'Buffet Sintético' }, ocupado: false, enviar: semRede }));
+    assert.match(html, /Consultar follow-up comercial e conversão por campanha/);
+    assert.match(html, /inclusive de quem já assinou o contrato e não está mais na fila/);
+});

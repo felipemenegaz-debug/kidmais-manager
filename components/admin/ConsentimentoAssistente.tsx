@@ -31,19 +31,27 @@ type Empresa = { id: string; nome: string };
 
 export const DADOS_QUE_SAEM: Readonly<Record<string, string>> = {
     'agenda:read': 'horários, convidados e situação do contrato (assinado ou pendente) de cada festa, dia a dia, até 62 dias por consulta, de até 1 ano atrás a 2 anos à frente; datas e horários livres; e o total de contratos aguardando assinatura, com até 100 deles detalhados em dias desde a criação e dias até a festa ou desde que ela passou. Sem nomes de clientes nem pacotes',
-    'financeiro:read': 'totais de contas a receber em aberto, vencidos por faixa de atraso e a vencer',
+    'financeiro:read': 'totais de contas a receber em aberto, vencidos por faixa de atraso e a vencer; junto com o follow-up comercial, também o valor de cada contrato, recebimento e estorno das listas da conversão por campanha',
     'conhecimento:read': 'trechos da documentação aprovada do iA.Fest',
-    'oportunidades:read': 'nome do contato, vínculo da conversa, responsável, campanha, motivo, prazo e rascunho do cartão',
+    'oportunidades:read': 'nome do contato, vínculo da conversa, responsável, campanha, motivo, prazo e rascunho do cartão; e a conversão por campanha, com as contagens e as listas com o nome de cada contato contado, inclusive de quem já assinou o contrato e não está mais na fila',
     'oportunidades:write': 'junto com a consulta de follow-up, permite salvar o rascunho, adiar e concluir a ação comercial',
     'clientes:read': 'nome do aniversariante (a criança) e do cliente de uma festa procurada pelo nome, com data, horário, convidados, situação do contrato e a contagem de pendências, tarefas e itens de buffet a definir (sem o texto delas); e, junto com o resumo dos recebíveis, o nome de cada família com saldo em aberto, vencido, maior atraso e próximo vencimento. Nome cadastrado com contato, documento ou símbolos sai omitido. Sem CPF, telefone, e-mail, endereço nem data de nascimento',
 };
 
-/** Etapa 0b: o aviso de "sem nomes" só vale enquanto `clientes:read` não está marcado. */
+export const AVISO_CLIENTES_MARCADO = 'Com esta permissão saem nomes de clientes e de aniversariantes (crianças) nas consultas de festa e de famílias. Junto com o financeiro, o assistente fica sabendo quanto uma família específica deve, há quantos dias está em atraso e quando vence a próxima parcela. Contatos, documentos, endereço e data de nascimento não são enviados.';
+export const AVISO_OPORTUNIDADES_MARCADO = 'Com o follow-up comercial saem os nomes e rascunhos das oportunidades e as listas de nomes da conversão por campanha, inclusive de quem já assinou o contrato.';
+export const AVISO_OPORTUNIDADES_COM_FINANCEIRO = 'Junto com o financeiro, essas listas mostram o valor de cada contrato, recebimento e estorno.';
+export const AVISO_SEM_NOMES = 'Nomes, contatos, documentos e dados de crianças não são enviados.';
+
+/** Os avisos das permissões marcadas somam: marcar uma não apaga o aviso da outra. "Sem nomes" só sem nenhuma das duas. */
 export function avisoDeNomes(marcados: readonly string[]) {
-    if (marcados.includes('oportunidades:read')) return 'O assistente recebe os nomes e rascunhos das oportunidades da empresa.';
-    return marcados.includes('clientes:read')
-        ? 'Com esta permissão saem nomes de clientes e de aniversariantes (crianças) nas consultas de festa e de famílias. Junto com o financeiro, o assistente fica sabendo quanto uma família específica deve, há quantos dias está em atraso e quando vence a próxima parcela. Contatos, documentos, endereço e data de nascimento não são enviados.'
-        : 'Nomes, contatos, documentos e dados de crianças não são enviados.';
+    const avisos: string[] = [];
+    if (marcados.includes('clientes:read')) avisos.push(AVISO_CLIENTES_MARCADO);
+    if (marcados.includes('oportunidades:read')) {
+        avisos.push(AVISO_OPORTUNIDADES_MARCADO);
+        if (marcados.includes('financeiro:read')) avisos.push(AVISO_OPORTUNIDADES_COM_FINANCEIRO);
+    }
+    return avisos.length > 0 ? avisos.join(' ') : AVISO_SEM_NOMES;
 }
 
 /** Só a ajuda começa marcada, se foi pedida: agenda, financeiro e nomes (clientes:read) dependem de marcação da própria pessoa. */
