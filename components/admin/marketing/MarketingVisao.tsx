@@ -11,6 +11,7 @@ import type { SugestaoDatas } from '@/lib/marketing/sugestoes';
 import { dataBr } from '@/lib/marketing/apresentacao';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
 import { CabecalhoMarketing, EstadoCarga, useMarketing } from './comum';
+import { useRecarregarComAtribuicao } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
 type Dados = {
@@ -34,6 +35,8 @@ export default function MarketingVisao() {
   const consulta = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}), ...(unidadeId ? { unidadeId } : {}) }).toString();
   const urlResumo = `/api/admin/marketing/resumo${consulta ? `?${consulta}` : ''}`;
   const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<Dados>(urlResumo);
+  // Origem ou campanha salva na fila ou na conversão: o resumo (cliques e orçamento por campanha) relê junto.
+  useRecarregarComAtribuicao(recarregar);
   const p = dados?.painel;
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Resultados" descricao="Veja de onde vieram os contatos e o que cada campanha rendeu." acao={<Link className={styles.secundario} href="/admin/marketing/campanhas">Campanhas</Link>} />

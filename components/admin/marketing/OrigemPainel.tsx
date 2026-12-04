@@ -4,6 +4,7 @@ import type { Atribuicao, AlvoAtribuicao } from '@/lib/marketing/atribuicao';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import { dataHoraBr } from '@/lib/marketing/apresentacao';
 import { enviarMarketing, useMarketing } from './comum';
+import { avisarAtribuicaoAlterada } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
 type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }> };
@@ -54,7 +55,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
         alvoTipo, alvoId, origemCodigo: origem, canalAtendimento: canal || null, campanhaId: campanhaId || null, detalhe: detalhe || null,
         ...(v ? { corrigeId: v.id, motivo: pedeMotivo ? motivo : 'Origem informada pela equipe (antes sem evidência).' } : {}),
       });
-      setEditando(false); recarregar(); aoSalvar?.();
+      setEditando(false); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) { setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.'); }
     finally { setEnviando(false); }
   }

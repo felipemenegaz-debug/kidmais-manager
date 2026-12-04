@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { ItemFila } from '@/lib/oportunidades/gestao-followup';
 import { EstadoCarga, enviarMarketing, useMarketing } from './comum';
+import { useRecarregarComAtribuicao } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
 const api = '/api/admin/marketing/followup';
@@ -11,7 +12,9 @@ const ancoras = {'Follow-up':'follow-up','Propostas a retomar':'propostas-a-reto
 const filas = ['Follow-up','Propostas a retomar'] as const;
 type Dados = { itens:ItemFila[]; hoje:string; usuarioId:string; editar:boolean; responsaveis:{id:string;nome:string}[] };
 
+/** Recarrega com a fila alterada e com a origem ou a campanha salva em qualquer painel da página. */
 function useAtualizarFila(recarregar:()=>void) {
+  useRecarregarComAtribuicao(recarregar);
   useEffect(()=>{
     window.addEventListener('iafest:followup',recarregar);
     return ()=>{
@@ -64,7 +67,7 @@ function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atua
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
     {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
     {dados.editar && <><button type="button" className={styles.secundario} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
-      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id} aoSalvar={atualizar}/>}</>}
+      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id}/>}</>}
     {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
       {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>
       <label className={styles.campo}>Rascunho de resposta<textarea maxLength={1000} value={texto} onChange={e=>setTexto(e.target.value)}/></label>

@@ -12,6 +12,7 @@ import type { TipoColuna } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
 import { custoEstimadoPorContrato } from '@/lib/marketing/resultados-ui';
 import { EstadoCarga, useMarketing } from './comum';
+import { useRecarregarComAtribuicao } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
 type Rotulos = Array<{ codigo: string; rotulo: string }>;
@@ -32,6 +33,8 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
 }) {
   const url = urlConversao(consulta);
   const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<ResumoConversao>(url);
+  // Origem corrigida aqui (Para completar os números) ou na fila: a conversão relê a atribuição.
+  useRecarregarComAtribuicao(recarregar);
   // A lista aberta pertence a UMA leitura do resumo (URL + lidoEm): resumo recarregado ⇒ a lista antiga some.
   const [aberto, setAberto] = useState<{ pedido: Pedido; leituraDoResumo: string } | null>(null);
   const origemDaLista = useRef<HTMLElement | null>(null);
@@ -60,7 +63,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     <Bloco titulo="Quem entrou em contato no período" id="t-safra" descricao="E o que aconteceu com essas pessoas até hoje." bloco={r.safra} origens={origens} abrir={abrir} />
     <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
-    <Lacunas resumo={r} aoSalvar={recarregar} />
+    <Lacunas resumo={r} />
     {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} valores={r.permissoes.valores} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Origens corrigidas depois do período</h2>
@@ -240,7 +243,7 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   </section>;
 }
 
-function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () => void }) {
+function Lacunas({ resumo }: { resumo: ResumoConversao }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const { semDataDeAssinatura: semData, semCampanha } = resumo.lacunas;
   if (semData.quantidade === 0 && semCampanha.quantidade === 0) return null;
@@ -259,7 +262,7 @@ function Lacunas({ resumo, aoSalvar }: { resumo: ResumoConversao; aoSalvar: () =
         {/* Cartão anonimizado conta, mas não abre editor nem histórico de origem. */}
         {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small> : <>
           <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
-          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvar} />}
+          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} />}
         </>}
       </li>)}</ul>
     </>}
