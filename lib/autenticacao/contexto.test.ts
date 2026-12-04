@@ -49,10 +49,10 @@ test('sessão escolhida prevalece sobre URL; perda de acesso não seleciona outr
     assert.deepEqual([suspensa.empresaAtual, suspensa.selecaoNecessaria, suspensa.gestaoNaEmpresa], [null, true, false]);
 });
 
-test('menu: Configurações de empresa (inclusive o WhatsApp, 083, e Importar documentos) só com Gestão na empresa; o PDF de Pacotes saiu do menu', () => {
+test('menu: Configurações de empresa (inclusive o WhatsApp, 083, dentro de Meta desde 04/12/2026, e Importar documentos) só com Gestão na empresa; o PDF de Pacotes saiu do menu', () => {
     const conf = (p: { gestaoEmpresa: boolean; plataforma: boolean }) => itensNavegacao(p).filter((i) => i.grupo === 'Configurações').map((i) => i.href);
     assert.deepEqual(conf({ gestaoEmpresa: false, plataforma: false }), []);
-    assert.deepEqual(conf({ gestaoEmpresa: true, plataforma: false }), ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/origens', '/admin/configuracoes/agenda', '/admin/configuracoes/saloes', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/importar-documentos', '/admin/configuracoes/acessos', '/admin/configuracoes/descontos', '/admin/configuracoes/whatsapp', '/admin/configuracoes/meta', '/admin/configuracoes/creditos']);
+    assert.deepEqual(conf({ gestaoEmpresa: true, plataforma: false }), ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/origens', '/admin/configuracoes/agenda', '/admin/configuracoes/saloes', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/importar-documentos', '/admin/configuracoes/acessos', '/admin/configuracoes/descontos', '/admin/configuracoes/meta', '/admin/configuracoes/creditos']);
     // 23/10/2026 (pedido de Felipe): o PDF de Pacotes saiu do menu e do hub; a tela e a API continuam (só plataforma).
     assert.deepEqual(conf({ gestaoEmpresa: false, plataforma: true }), []);
 });
@@ -65,8 +65,7 @@ test('cada item do menu tem a autorização correspondente na API do servidor; o
         '/admin/configuracoes/catalogo': ['app/api/admin/configuracoes/catalogo/route.ts'],
         '/admin/configuracoes/acessos': ['lib/autenticacao/usuarios.ts'],
         '/admin/configuracoes/perfil-empresa': ['lib/perfil/autorizacao.ts'],
-        '/admin/configuracoes/whatsapp': ['lib/whatsapp/onboarding.service.ts', 'lib/whatsapp/onboarding-core.ts'],
-        '/admin/configuracoes/meta': ['lib/marketing/meta/configuracao.ts'],
+        '/admin/configuracoes/meta': ['lib/marketing/meta/configuracao.ts', 'lib/whatsapp/onboarding.service.ts', 'lib/whatsapp/onboarding-core.ts'],
         '/admin/configuracoes/creditos': ['lib/creditos/compra.ts'],
         '/admin/configuracoes/descontos': ['lib/comercial/regras-pagamento-admin.ts'],
     };
