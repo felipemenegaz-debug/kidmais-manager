@@ -95,6 +95,28 @@ test('Follow-up persistente: revisar, recusar versão antiga, adiar e concluir n
     await assert.rejects(c.query(fase('2_validar')),(e)=>(e as {code?:string;constraint?:string}).code==='23514'
       && (e as {constraint?:string}).constraint==='oportunidades_acoes_rascunho_vazio_check');
     await c.query('ROLLBACK TO verificar_down');
+    // Fase 3 com restrição homônima validada de outra expressão (aceita rascunho preenchido): recusa, e a coluna e o
+    // rascunho ficam. O mesmo para a restrição de escopos de uma tabela OAuth.
+    const rascunhoGravado=async()=>(await c.query("SELECT count(*)::int AS n FROM oportunidades_acoes WHERE empresa_id=$1 AND rascunho_followup='Texto revisado'",[e])).rows[0].n;
+    const antesDaTroca=await rascunhoGravado();
+    assert.ok(antesDaTroca>=1);
+    // Só as validações OAuth da fase 2 (a do rascunho recusaria pela linha gravada); a homônima entra já validada.
+    const validarOAuth=fase('2_validar').split('\n').filter(l=>l.startsWith('ALTER TABLE public.mcp_oauth_')).join('\n');
+    for (const [homonima,tabela] of [
+      [`ALTER TABLE oportunidades_acoes DROP CONSTRAINT oportunidades_acoes_rascunho_vazio_check;
+        ALTER TABLE oportunidades_acoes ADD CONSTRAINT oportunidades_acoes_rascunho_vazio_check CHECK (rascunho_followup IS NULL OR rascunho_followup <> '');`,'oportunidades_acoes'],
+      [`ALTER TABLE mcp_oauth_pedidos DROP CONSTRAINT mcp_oauth_pedidos_escopos_126_check;
+        ALTER TABLE mcp_oauth_pedidos ADD CONSTRAINT mcp_oauth_pedidos_escopos_126_check CHECK (cardinality(escopos) >= 1);`,'mcp_oauth_pedidos'],
+    ]) {
+      await c.query('SAVEPOINT homonima');
+      await c.query(fase('1_restricoes'));
+      await c.query(validarOAuth);
+      await c.query(homonima);
+      await assert.rejects(c.query(fase('3_troca')),new RegExp(`148 down: restrição da fase 1 ausente, alterada ou não validada em ${tabela}`),tabela);
+      await c.query('ROLLBACK TO homonima');
+      assert.equal((await c.query("SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid='oportunidades_acoes'::regclass AND attname='rascunho_followup' AND NOT attisdropped")).rows[0].n,1);
+      assert.equal(await rascunhoGravado(),antesDaTroca,'a recusa preserva o rascunho');
+    }
     await c.query('ROLLBACK');
     await c.query('BEGIN');
     for (const n of ['1_restricoes','2_validar','3_troca']) await c.query(fase(n));

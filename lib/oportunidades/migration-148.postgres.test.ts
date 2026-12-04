@@ -28,6 +28,14 @@ const POS_126 = ler("database/checks/20261118_126_postcheck.sql");
 const semTransacao = (sql: string) => sql.replace(/^BEGIN;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
 const TABELAS = ["mcp_oauth_pedidos", "mcp_oauth_concessoes", "mcp_oauth_tokens"];
 /** Os comandos da fase 2, um por um (cada um é a própria transação quando rodado fora de BEGIN). */
+/** O texto da fase 2 diz o que acontece numa recusa no meio: linhas preservadas, validações anteriores confirmadas. */
+test("148 down: a fase 2 explica a recusa no meio (linhas preservadas, validações anteriores confirmadas, repetir ou desistir)", () => {
+  assert.match(F2, /As linhas ficam como estavam/);
+  assert.match(F2, /permanecem confirmadas/);
+  assert.match(F2, /repetir esta fase inteira/);
+  assert.match(F2, /down_desistir.sql/);
+  assert.doesNotMatch(F2, /nada é alterado/);
+});
 const VALIDACOES = F2.split("\n").filter((l) => l.startsWith("ALTER TABLE"));
 
 let a: Client;
@@ -84,7 +92,7 @@ test("148: os CHECKs entram sem varredura (NOT VALID) e o ciclo up/down em fases
     WHERE conname = ANY($1::text[]) AND NOT convalidated`, [[...TABELAS.map((t) => `${t}_escopos_126_check`), "oportunidades_acoes_rascunho_vazio_check"]]);
   assert.equal(comRestricoes.rows[0].n, 4, "fase 1: as 4 restrições entram sem varredura");
   await recusa(F1, /148 down: a fase 1 já foi aplicada/, "fase 1 repetida");
-  await recusa(F3, /restrição da fase 1 ausente ou não validada/, "fase 3 antes da fase 2");
+  await recusa(F3, /restrição da fase 1 ausente, alterada ou não validada/, "fase 3 antes da fase 2");
   // Desistir antes ou depois da validação devolve exatamente a 148.
   await a.query(DESISTIR);
   assert.deepEqual(await catalogo(), original, "desistência após a fase 1");
