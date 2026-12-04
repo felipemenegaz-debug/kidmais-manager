@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { AdminPrimaryButton } from '@/components/admin/AdminPrimaryButton';
+import WhatsappConfiguracao from '@/components/admin/WhatsappConfiguracao';
 import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import type { ConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
 import type { PainelMeta } from '@/lib/marketing/meta/fila';
@@ -39,7 +40,8 @@ async function buscar(): Promise<Dados> {
 }
 
 /**
- * Configurações → Meta (147). Uma seção por empresa: ID do conjunto de dados (pixel), token da Conversions API colado uma
+ * Configurações → Meta (147). Desde 04/12/2026 a página também traz o WhatsApp Business da empresa, no topo (pedido de
+ * Felipe: um botão só no menu). Conversões, uma seção por empresa: ID do conjunto de dados (pixel), token da Conversions API colado uma
  * vez (nunca volta para a tela), código de teste e a chave, desligada por padrão. Embaixo, o painel de status.
  */
 export function MetaConfiguracao() {
@@ -98,10 +100,16 @@ export function MetaConfiguracao() {
 
   const painel = dados?.painel ?? null;
   return <main className={styles.page} data-admin-workspace data-meta-configuracao>
-    <header className={styles.header}><h1>Meta: conversões</h1></header>
+    <header className={styles.header}><h1>Meta</h1></header>
     <div className={styles.content}>
+      <section className={styles.card} aria-labelledby="meta-whatsapp" data-meta-whatsapp>
+        <h2 id="meta-whatsapp">WhatsApp Business</h2>
+        <WhatsappConfiguracao embutida />
+      </section>
+
+      <h2 id="meta-conversoes">Conversões dos anúncios</h2>
       <section className={styles.card} aria-labelledby="meta-titulo">
-        <h2 id="meta-titulo">Conexão com a Meta</h2>
+        <h3 id="meta-titulo">Conexão com a Meta</h3>
         <p className={styles.muted}>A Conversions API pode enviar à Meta a pré-reserva com consentimento, o sinal confirmado e o contrato fechado. Os dados de contato são enviados com hash.</p>
         {erro && <p role="alert">{erro}</p>}
         {mensagem && <p role="status">{mensagem}</p>}
@@ -141,7 +149,7 @@ export function MetaConfiguracao() {
       </section>
 
       {painel && <section className={styles.card} aria-labelledby="meta-status" data-meta-painel>
-        <h2 id="meta-status">Status dos envios</h2>
+        <h3 id="meta-status">Status dos envios</h3>
         {painel.erroCredencial && <p role="alert">A Meta recusou a credencial ou a permissão da integração. Código {painel.erroCredencial}.</p>}
         <p>{painel.ultimoEnviado
           ? <>Último evento: <strong>{NOMES[painel.ultimoEnviado.evento] ?? painel.ultimoEnviado.evento}</strong> em {quando(painel.ultimoEnviado.enviadoEm)}{painel.ultimoEnviado.simulado ? ' (modo de teste)' : ''}.</>

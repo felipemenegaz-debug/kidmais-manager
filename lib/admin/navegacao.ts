@@ -86,7 +86,8 @@ const CONFIGURACAO: Array<ItemNavegacao & { autoridade: 'empresa' | 'plataforma'
     // D1 (16/11/2026): descontos do Pix e nome do cartão da empresa; a API exige Gestão (exigirGestaoNoTenant).
     { href: '/admin/configuracoes/descontos', rotulo: 'Descontos e formas de pagamento', grupo: 'Configurações', autoridade: 'empresa' },
     // 083: o WhatsApp é da EMPRESA (cada uma conecta o próprio número): Gestão na empresa selecionada.
-    { href: '/admin/configuracoes/whatsapp', rotulo: 'WhatsApp', grupo: 'Configurações', autoridade: 'empresa' },
+    // 04/12/2026 (pedido de Felipe): um botão só, Meta, com o WhatsApp Business e as conversões dos anúncios na mesma
+    // página. O endereço /admin/configuracoes/whatsapp continua funcionando (é o registrado na Meta), fora do menu.
     { href: '/admin/configuracoes/meta', rotulo: 'Meta', grupo: 'Configurações', autoridade: 'empresa' },
     // 095: compra e devolução de créditos são da Gestão da empresa (lib/creditos/compra.ts exigirGestao).
     { href: '/admin/configuracoes/creditos', rotulo: 'IA e créditos', grupo: 'Configurações', autoridade: 'empresa' },
