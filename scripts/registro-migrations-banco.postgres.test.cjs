@@ -1205,6 +1205,62 @@ test('147 (Meta CAPI): exige 145 concluída, aplica pelo registro e recusa deriv
   ok(await rodar(b, ['--conferir-147']), /POSTCHECK 147 FALHOU.*indices_externos_conferidos/, 3);
 });
 
+const CHECKS148 = [['mcp_oauth_concessoes', 'mcp_oauth_concessoes_escopos_check'], ['mcp_oauth_pedidos', 'mcp_oauth_pedidos_escopos_check'],
+  ['mcp_oauth_tokens', 'mcp_oauth_tokens_escopos_check'], ['oportunidades_acoes', 'oportunidades_acoes_rascunho_followup_check']];
+const validados148 = async b => (await sql(b, 'SELECT conname, convalidated FROM pg_constraint WHERE conname = ANY($1::text[]) ORDER BY conname',
+  [CHECKS148.map(([, c]) => c)])).rows.map(r => `${r.conname}:${r.convalidated}`);
+const coluna148 = async b => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid = 'public.oportunidades_acoes'::regclass AND attname = 'rascunho_followup' AND NOT attisdropped")).rows[0].n;
+const ROLLBACK148 = fase => fs.readFileSync(path.join(raiz, `database/rollback/20261202_148_mcp_followup_down_${fase}.sql`), 'utf8');
+const ESCOPOS148 = "ARRAY['agenda:read','financeiro:read','conhecimento:read','clientes:read','oportunidades:read','oportunidades:write']";
+
+test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs NOT VALID; conferência aceita validados ou não; VALIDATE fora do registro; deriva = parcial; genérico recusa aplicar; rollback em fases volta ao ausente', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar148 = ['--aplicar-148-autorizado', '--backup', BACKUP];
+  const tentativas = async () => (await sql(b, "SELECT situacao FROM operacao_migration_tentativas WHERE migration = '148' ORDER BY id")).rows.map(r => r.situacao);
+  // Antecessora 150: sem linha = pendente (3), sem DDL nem reserva.
+  ok(await rodar(b, aplicar148), /ANTECESSORA_PENDENTE 150 sem linha/, 3);
+  assert.equal(await coluna148(b), 0, 'antecessora pendente: nenhuma DDL');
+  assert.deepEqual(await tentativas(), []);
+  ok(await rodar(b, ['--conferir-148']), /PRONTA_PARA_APLICAR 148/);
+  await assert.rejects(gen.aplicarNoCliente({query: () => assert.fail('não pode enviar SQL')}, {id: '148', raiz}), /ID_PELO_REGISTRO 148/);
+  ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 150/);
+  // Aplica: os 4 CHECKs ficam NOT VALID (o registro não valida nada) e a migration está presente e conferida.
+  const r148 = await rodar(b, aplicar148);
+  ok(r148, /APLICADA_POSTCHECK_PASS 148/);
+  assert.doesNotMatch(r148.texto, /PRIVILEGIO_INSUFICIENTE/);
+  assert.equal(await coluna148(b), 1);
+  assert.deepEqual(await validados148(b), CHECKS148.map(([, c]) => c + ':false').sort());
+  ok(await rodar(b, aplicar148), /JA_APLICADA_POSTCHECK_PASS 148/);
+  ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  assert.equal((await genConferir(b, '148')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  // O VALIDATE é passo separado e opcional (comandos do cabeçalho da migration), fora do registro: depois dele continua presente e PASS.
+  for (const [t, c] of CHECKS148) await sql(b, `ALTER TABLE public.${t} VALIDATE CONSTRAINT ${c}`);
+  assert.deepEqual(await validados148(b), CHECKS148.map(([, c]) => c + ':true').sort());
+  ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  assert.equal((await genConferir(b, '148')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  assert.deepEqual(await tentativas(), ['CONCLUIDA'], 'o VALIDATE não cria tentativa');
+  // Deriva: um CHECK de escopos com outra expressão = parcial; aplicar recusa antes da reserva.
+  await sql(b, 'ALTER TABLE public.mcp_oauth_tokens DROP CONSTRAINT mcp_oauth_tokens_escopos_check, ADD CONSTRAINT mcp_oauth_tokens_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 7) NOT VALID');
+  ok(await rodar(b, aplicar148), /ESTADO_PARCIAL_REVISAR 148 falta mcp_oauth_tokens_escopos_check/, 1);
+  assert.notEqual((await rodar(b, ['--conferir-registro'])).codigo, 0);
+  await sql(b, `ALTER TABLE public.mcp_oauth_tokens DROP CONSTRAINT mcp_oauth_tokens_escopos_check, ADD CONSTRAINT mcp_oauth_tokens_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 6 AND escopos <@ ${ESCOPOS148}) NOT VALID`);
+  ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  assert.deepEqual(await tentativas(), ['CONCLUIDA']);
+  // Rollback em fases: 1 e 2 mantêm os CHECKs da 148 (presente); a 3 tira a coluna e devolve o estado da 126 (ausente). Com a
+  // tentativa ainda CONCLUIDA, o registro acusa a divergência (3): arquivar a tentativa é decisão registrada no vault.
+  await sql(b, ROLLBACK148('1_restricoes'));
+  ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  await sql(b, ROLLBACK148('2_validar'));
+  await sql(b, ROLLBACK148('3_troca'));
+  assert.equal(await coluna148(b), 0);
+  ok(await rodar(b, ['--conferir-148']), /DIVERGENCIA_REGISTRO_ESTADO/, 3);
+  assert.equal((await genConferir(b, '126')).resultado, 'JA_APLICADA_POSTCHECK_PASS', 'sem a 148, a 126 volta a conferir');
+  assert.equal((await genConferir(b, '148')).resultado, 'PRONTA_PARA_APLICAR');
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);
