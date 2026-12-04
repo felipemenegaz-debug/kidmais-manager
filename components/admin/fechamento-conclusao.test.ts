@@ -35,7 +35,7 @@ test('revisão dispensada (AGUARDANDO_CONTRATO): cria e gera o contrato; duas ch
     const b = buscador(criado('AGUARDANDO_CONTRATO'), gerado());
     const vistos: string[] = [];
     const r = await concluirFechamento(b.buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo, aoGerar: f => vistos.push(f.fechamentoId) });
-    assert.deepEqual(r, { tipo: 'CONTRATO', fechamento: { fechamentoId: F1, status: 'AGUARDANDO_CONTRATO' }, url: '/admin/contratos?contratoId=' + CONTRATO });
+    assert.deepEqual(r, { tipo: 'CONTRATO', fechamento: { fechamentoId: F1, status: 'AGUARDANDO_CONTRATO' }, url: '/admin/contratos?contratoId=' + CONTRATO + '&pdf=auto' });
     assert.deepEqual(b.chamadas, [{ url: ENDPOINT, corpo: CORPO }, { url: ENDPOINT_CONTRATOS, corpo: { fechamentoId: F1 } }]);
     assert.deepEqual(vistos, [F1]);
 });
@@ -124,7 +124,7 @@ test('geração: rede caída ou corpo sem erro ⇒ mensagem padrão; 401 ⇒ SES
         { ok: true, data: { versao: { contratoId: FROUXO } } }, { ok: 'sim', data: { versao: { contratoId: CONTRATO } } }]) {
         assert.deepEqual(await gerarContrato(buscador(json(201, corpo)).buscar, F1), falhou, JSON.stringify(corpo));
     }
-    assert.deepEqual(await gerarContrato(buscador(json(201, { ok: true, data: { versao: { contratoId: CONTRATO } } })).buscar, F1), { tipo: 'GERADO', url: '/admin/contratos?contratoId=' + CONTRATO });
+    assert.deepEqual(await gerarContrato(buscador(json(201, { ok: true, data: { versao: { contratoId: CONTRATO } } })).buscar, F1), { tipo: 'GERADO', url: '/admin/contratos?contratoId=' + CONTRATO + '&pdf=auto' });
     const r = await concluirFechamento(buscador(criado('AGUARDANDO_CONTRATO'), json(401, { ok: false })).buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo });
     assert.equal(r.tipo, 'SESSAO_NO_CONTRATO');
 });
