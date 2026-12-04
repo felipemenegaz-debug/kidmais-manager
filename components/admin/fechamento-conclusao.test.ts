@@ -99,6 +99,13 @@ test('"O valor mudou" (409 TOTAL_TABELA_MUDOU): nenhuma chamada a mais', async (
     const r = await concluirFechamento(b.buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo });
     assert.deepEqual(r, { tipo: 'VALOR_MUDOU' }); assert.equal(b.chamadas.length, 1);
 });
+test('F2b: "O desconto mudou" (409 REGRAS_PAGAMENTO_MUDARAM) ⇒ DESCONTO_MUDOU, nenhuma chamada a mais; 5xx com o mesmo código segue incerto', async () => {
+    const b = buscador(json(409, { ok: false, codigo: 'REGRAS_PAGAMENTO_MUDARAM', erro: 'O desconto mudou.' }));
+    const r = await concluirFechamento(b.buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo });
+    assert.deepEqual(r, { tipo: 'DESCONTO_MUDOU' }); assert.equal(b.chamadas.length, 1);
+    const c = buscador(json(500, { ok: false, codigo: 'REGRAS_PAGAMENTO_MUDARAM', erro: 'x' }));
+    assert.equal((await concluirFechamento(c.buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo })).tipo, 'NAO_CONFIRMADO');
+});
 test('contrato recusado: motivo do servidor; tentar de novo gera sem recriar o fechamento', async () => {
     const b = buscador(criado('AGUARDANDO_CONTRATO'), json(409, { ok: false, erro: 'Configure o modelo de contrato da empresa.' }), gerado());
     const r1 = await concluirFechamento(b.buscar, { endpoint: ENDPOINT, corpo: CORPO, ativo });

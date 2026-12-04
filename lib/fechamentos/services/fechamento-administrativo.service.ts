@@ -17,7 +17,8 @@ import { ehDonaDaConfigLegada } from '../../disponibilidade/config-legada';
 import { fechamentoAdministrativoSchema } from '../administrativo-schema';
 import { periodoDoPedido } from '../comercial-schema';
 import { calcularResumoDoFechamento, criarFechamentoComercial } from './fechamento.service';
-import { contaDeTabela, revisaoComercial, type ContaTabela, type MotivoRevisao } from './conta-tabela';
+import { contaDeTabela, pagamentoDaPrevia, revisaoComercial, type ContaTabela, type MotivoRevisao, type PagamentoDaPrevia } from './conta-tabela';
+import { lerRegrasPagamento } from '../../comercial/regras-pagamento';
 import { valorParaGravar } from './valor-para-gravar';
 import { isAvailabilityServiceError } from '../../disponibilidade/services/errors';
 import { FechamentoServiceError } from './errors';
@@ -187,6 +188,8 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
             buffetBolo: input.buffetBolo, buffetOutros: input.buffetOutros, buffetLembrancinha: input.buffetLembrancinha,
             buffetEmpratado: input.buffetEmpratado, buffetBombom: input.buffetBombom,
             totalTabelaVistoCentavos: input.totalTabelaVistoCentavos,
+            // F2b: o percentual da forma que a revisão mostrou; diferente da regra vigente = 409 REGRAS_PAGAMENTO_MUDARAM.
+            descontoFormaPagamentoExibido: input.descontoFormaPagamentoExibido,
         }, tx);
         const evento = { clienteId: cliente.id, usuarioId: sessao.usuario_id,
             entidadeTipo: 'FECHAMENTO', entidadeId: resultado.fechamento.id, origem: 'ATENDIMENTO_KIDMAIS' };
@@ -213,12 +216,13 @@ function serializacaoEstavel(valor: unknown): string {
 }
 
 /**
- * Resumo (sha256) do pedido validado, sem o total visto e sem a própria chave: repetir depois de mudar a tabela é o
+ * Resumo (sha256) do pedido validado, sem o total visto, sem o percentual visto (F2b) e sem a própria chave: repetir depois de mudar a tabela é o
  * MESMO pedido (devolve o já criado); mudar qualquer campo do pedido é outro.
  */
 export function resumoDoPedido(input: PedidoPainel): string {
     const pedido: Record<string, unknown> = { ...input };
     delete pedido.totalTabelaVistoCentavos;
+    delete pedido.descontoFormaPagamentoExibido;
     delete pedido.chaveIntencao;
     return createHash('sha256').update(serializacaoEstavel(pedido)).digest('hex');
 }
@@ -300,6 +304,8 @@ export type PreviaFechamentoAdministrativo = {
     diferencaCentavos: number | null;
     revisaoComercial: 'DISPENSADA' | 'EXIGIDA' | null;
     motivosRevisao: MotivoRevisao[];
+    /** F2b: desconto da forma de pagamento e valor do contrato (centavos); null quando o horário não está livre. */
+    pagamento: PagamentoDaPrevia | null;
 };
 
 /** Recusas de horário que a revisão mostra como "ocupado"; o resto (agenda sem configuração, pacote inválido...) é erro. */
@@ -327,7 +333,7 @@ export async function previaFechamentoAdministrativo(id: string, raw: unknown, c
             try { horario = await horarioDoPainel(input, codigoPacote, escopo, t); }
             catch (erro) {
                 if (!isAvailabilityServiceError(erro) || !HORARIO_INDISPONIVEL.has(erro.code)) throw erro;
-                return { horario: { situacao: 'OCUPADO', mensagem: erro.message }, conta: null, valorPropostoCentavos: null, diferencaCentavos: null, revisaoComercial: null, motivosRevisao: [] };
+                return { horario: { situacao: 'OCUPADO', mensagem: erro.message }, conta: null, valorPropostoCentavos: null, diferencaCentavos: null, revisaoComercial: null, motivosRevisao: [], pagamento: null };
             }
             const resumo = await calcularResumoDoFechamento({ dataEvento: input.dataFesta, configuracaoAgendaId: horario.periodo.configuracaoId,
                 pacoteId: pacote.id, convidados: input.convidadosPagantes, adicionais: adicionais.itens }, t);
@@ -335,10 +341,13 @@ export async function previaFechamentoAdministrativo(id: string, raw: unknown, c
             const valorTabela = conta.totalTabelaCentavos / 100;
             // Mesma normalização e mesma regra da criação (origem do painel = ATENDIMENTO_KIDMAIS).
             const gravado = valorParaGravar('ATENDIMENTO_KIDMAIS', valorTabela, valorProposto);
-            const revisao = revisaoComercial(valorTabela, gravado, FORMA_PAGAMENTO_BANCO[input.formaPagamento]);
+            const forma = FORMA_PAGAMENTO_BANCO[input.formaPagamento];
+            const revisao = revisaoComercial(valorTabela, gravado, forma);
             const propostoCentavos = Math.round(gravado * 100);
+            // F2b: mesma regra (empresa do pacote) e mesma conta do contrato, sobre o valor que será gravado.
+            const pagamento = pagamentoDaPrevia(gravado, forma, await lerRegrasPagamento(t, resumo.pacote.pacote.empresaId ?? null));
             return { horario: { situacao: 'LIVRE', mensagem: null }, conta, valorPropostoCentavos: propostoCentavos,
-                diferencaCentavos: propostoCentavos - conta.totalTabelaCentavos, revisaoComercial: revisao.exigida ? 'EXIGIDA' : 'DISPENSADA', motivosRevisao: revisao.motivos };
+                diferencaCentavos: propostoCentavos - conta.totalTabelaCentavos, revisaoComercial: revisao.exigida ? 'EXIGIDA' : 'DISPENSADA', motivosRevisao: revisao.motivos, pagamento };
         });
     });
 }
