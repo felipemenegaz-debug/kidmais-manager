@@ -1,0 +1,94 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { CausaIndisponibilidade, OcupantesDoDia } from '@/lib/agenda/ocupantes-do-dia';
+import type { RegraDoImpedimento } from '@/lib/disponibilidade/services/availability.service';
+import { adminFetch } from '@/lib/http/admin-fetch';
+import { formatarInstanteSP } from '@/lib/pre-reserva/apresentacao-admin';
+
+/**
+ * Etapa A do fechamento negociado: por que o horário está indisponível, na Agenda do painel. Os dados vêm de
+ * /api/admin/agenda/ocupantes-do-dia, que só manda nome, tema e link quando a festa é comprovadamente da empresa e da
+ * unidade vista (lib/agenda/ocupantes-do-dia.ts); fora disso, só "Horário ocupado".
+ */
+
+const NAO_INFORMADO = 'não informado';
+
+const TEXTO_REGRA: Record<RegraDoImpedimento, string> = {
+  SOBREPOSICAO: 'no mesmo horário',
+  INTERVALO_MINIMO: 'dentro do intervalo mínimo entre festas',
+  LIMITE_DIARIO: 'limite de festas do dia atingido',
+  CAPACIDADE_HORARIO: 'capacidade do horário atingida',
+};
+
+type Lido = { chave: string; ocupantes: OcupantesDoDia | null };
+
+/** Causas do dia, presas à chave dia/unidade/revisão de que vieram (como SaloesDoDia). */
+export function useCausasDoDia(data: string | null, unidadeId: string, revisao: number) {
+  const chave = `${data}|${unidadeId}|${revisao}`;
+  const [lido, setLido] = useState<Lido | null>(null);
+
+  useEffect(() => {
+    if (!data) return;
+    let ativo = true;
+    const parametros = new URLSearchParams({ data });
+    if (unidadeId) parametros.set('unidadeId', unidadeId);
+    adminFetch(`/api/admin/agenda/ocupantes-do-dia?${parametros}`, { cache: 'no-store' })
+      .then(async (r) => (r.ok ? ((await r.json()).data as OcupantesDoDia) : null))
+      .catch(() => null)
+      .then((ocupantes) => { if (ativo) setLido({ chave: `${data}|${unidadeId}|${revisao}`, ocupantes }); });
+    return () => { ativo = false; };
+  }, [data, unidadeId, revisao]);
+
+  const ocupantes = lido?.chave === chave ? lido.ocupantes : null;
+  return (configuracaoId: string | undefined, inicio: string, fim: string): CausaIndisponibilidade[] | null => {
+    if (!ocupantes?.suportado || !configuracaoId) return null;
+    const periodo = ocupantes.periodos.find((p) => p.configuracaoId === configuracaoId);
+    return periodo?.horarios.find((h) => h.inicio === inicio && h.fim === fim)?.causas ?? null;
+  };
+}
+
+const valor = (v: string | number | null | undefined) => (v === null || v === undefined || v === '' ? NAO_INFORMADO : String(v));
+
+function tituloDaFesta(c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) {
+  const nome = c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa';
+  return `${nome} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
+}
+
+/** Uma linha por causa, para a lista de alternativas. */
+export function resumoDasCausas(causas: CausaIndisponibilidade[]) {
+  return causas.map((c) => {
+    if (c.tipo === 'BLOQUEIO') return `Bloqueio: ${c.motivo}`;
+    // OCUPADO (sem pertencimento): só o texto genérico; o intervalo é o do próprio candidato.
+    if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return c.texto;
+    const quem = c.aniversariante ?? c.contratante;
+    return `${c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa'}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]})`;
+  }).join('; ');
+}
+
+const ALCANCE = { UNIDADE: 'desta unidade', EMPRESA: 'da empresa', GLOBAL: 'geral' } as const;
+
+/** Detalhe de cada causa, dentro do card "Disponibilidade física". */
+export function CausasDetalhadas({ causas }: { causas: CausaIndisponibilidade[] }) {
+  return <>
+    {causas.map((c, i) => {
+      if (c.tipo === 'BLOQUEIO') {
+        return <small key={i} data-causa="BLOQUEIO">
+          Bloqueio {ALCANCE[c.alcance]} ({c.periodo}): {c.motivo}{c.observacoes ? ` · ${c.observacoes}` : ''}
+        </small>;
+      }
+      if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return <small key={i} data-causa={c.tipo}>{c.texto}</small>;
+      return <small key={i} data-causa="FESTA" data-origem={c.origem}>
+        <b>{tituloDaFesta(c)}</b>
+        {c.aviso && <> · {c.aviso}</>}
+        {c.origem === 'PRE_RESERVA' && c.garantidaAte && <> · garantida até {formatarInstanteSP(c.garantidaAte)}</>}
+        <br />
+        Contratante: {valor(c.contratante)} · Aniversariante: {valor(c.aniversariante)}
+        {' '}({c.idade === null ? `idade ${NAO_INFORMADO}` : `${c.idade} ${c.idade === 1 ? 'ano' : 'anos'}`})
+        <br />
+        Tema: {valor(c.tema)} · Pacote: {valor(c.pacote)} · Convidados: {valor(c.convidados)} · Salão: {valor(c.salao)}
+        {c.link && <> · <a href={c.link}>{c.origem === 'PRE_RESERVA' ? 'Abrir pedido' : 'Abrir festa'}</a></>}
+      </small>;
+    })}
+  </>;
+}

@@ -370,6 +370,9 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/bloqueio-so-principal-150.postgres.test.ts": { descartavel: "131" },
   // D1 P2 (LOCAL 03/12/2026): aplicarA TODAS|ESTA na rota, espelho e relatório da 019; modelo 131 + 133, 138, 139, 140 e 150 pela suíte.
   "lib/disponibilidade/bloqueio-alcance-p2.postgres.test.ts": { descartavel: "131" },
+  // Etapa A do fechamento negociado (LOCAL 04/12/2026): motivo da indisponibilidade na Agenda; modelo 131 + 133, 138, 139,
+  // 140 e 150 pela suíte (pertencimento no regime, origens e regra física).
+  "lib/agenda/ocupantes-do-dia.postgres.test.ts": { descartavel: "131" },
   // U2r passo 1 (LOCAL 01/12/2026): resolvedor de unidade no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela própria
   // suíte; inércia do escopo.ts de f1126657 × o novo (idas, saída e textos SQL), principal fora pela identidade, turnos.
   "lib/disponibilidade/unidades-resolvedor-u2r.postgres.test.ts": { descartavel: "131" },
