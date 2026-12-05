@@ -9,12 +9,10 @@ import {
   TEXTO_INDISPONIVEL,
   TEXTO_OCUPADO,
   TEXTO_SEM_SALAO,
-  filtroUnidadeDoFechamento,
   montarCausas,
   ocupantesDoDia,
   ocupacoesComDetalhe,
   pertencimentoComprovado,
-  type ContextoPertencimento,
   type DetalheOcupante,
   type EntradaCausas,
   type OcupacaoDoDia,
@@ -42,10 +40,6 @@ const ocup = (id: string, inicio: string, fim: string, o: Partial<OcupacaoDoDia>
   origem: "CONFIRMADA", revisaoId: null, empresaId: EMPRESA, estabelecimentoId: UNIDADE_B, ...o,
 });
 
-const contexto = (c: Partial<ContextoPertencimento> = {}): ContextoPertencimento => ({
-  empresaId: EMPRESA, unidadeVista: UNIDADE_B, emRegime: false, principalId: null, ...c,
-});
-
 const detalhe = (d: Partial<DetalheOcupante> = {}): DetalheOcupante => ({
   contratante: "Ana Souza", aniversariante: "Bia", idade: 6, tema: "Fundo do mar", pacote: "Completa", convidados: 80,
   link: "/admin/festas/f1", garantidaAte: null, ...d,
@@ -58,7 +52,7 @@ const dia = (horarios: Array<[string, string, "DISPONIVEL" | "INDISPONIVEL"]>, c
 });
 
 const entrada = (e: Partial<EntradaCausas>): EntradaCausas => ({
-  dia: dia([["14:00", "18:00", "INDISPONIVEL"]]), regra: regra(), bloqueios: [], ocupacoes: [], contexto: contexto(),
+  dia: dia([["14:00", "18:00", "INDISPONIVEL"]]), regra: regra(), bloqueios: [], ocupacoes: [], empresaId: EMPRESA,
   detalhes: new Map(), saloes: new Map(), ...e,
 });
 
@@ -169,36 +163,19 @@ test("explicador: as causas bastam (tirá-las libera o horário) fora do limite 
   assert.ok(multiplas.POR_HORARIO > 50 && multiplas.POR_SALAO > 50, JSON.stringify(multiplas));
 });
 
-test("pertencimento: empresa e unidade vista, com a principal no regime da 139", () => {
+test("pertencimento pela empresa (decisão de Felipe, 05/12/2026): a unidade não entra na prova", () => {
   const o = (empresaId: string | null, estabelecimentoId: string | null) => ({ empresaId, estabelecimentoId });
-  // Outra empresa ou sem empresa: nunca.
-  assert.equal(pertencimentoComprovado(o(OUTRA, null), contexto()), false);
-  assert.equal(pertencimentoComprovado(o(null, null), contexto()), false);
-  // Unidade vista: só a própria; legado sem unidade não prova.
-  assert.equal(pertencimentoComprovado(o(EMPRESA, UNIDADE_B), contexto({ unidadeVista: UNIDADE_B })), true);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, null), contexto({ unidadeVista: UNIDADE_B })), false);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, PRINCIPAL), contexto({ unidadeVista: UNIDADE_B })), false);
-  // Regime: vista nula = principal; a nula é a principal; a B não.
-  const regime = contexto({ unidadeVista: null, emRegime: true, principalId: PRINCIPAL });
-  assert.equal(pertencimentoComprovado(o(EMPRESA, null), regime), true);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, PRINCIPAL), regime), false, "principal gravada pelo id não é o modelo da 139");
-  assert.equal(pertencimentoComprovado(o(EMPRESA, UNIDADE_B), regime), false);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, null), contexto({ unidadeVista: null, emRegime: true, principalId: null })), false);
-  // Fora do regime, vista nula (zero ou várias unidades agendáveis): nada prova, nem legado nulo nem unidade histórica
-  // (Etapa A r1, Astra P1-1; R3-11). A unidade única entra pela vista que o resolvedor seleciona.
-  const semVista = contexto({ unidadeVista: null });
-  assert.equal(pertencimentoComprovado(o(EMPRESA, null), semVista), false);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, UNIDADE_B), semVista), false);
-  assert.equal(pertencimentoComprovado(o(EMPRESA, PRINCIPAL), semVista), false);
-});
-
-test("filtro da unidade do fechamento: o SQL dos detalhes exige a mesma prova (Etapa A r1, Astra P1-2)", () => {
-  assert.deepEqual(filtroUnidadeDoFechamento(contexto(), "$3"), { sql: "f.estabelecimento_id = $3::uuid", valor: UNIDADE_B });
-  assert.deepEqual(filtroUnidadeDoFechamento(contexto({ unidadeVista: null, emRegime: true, principalId: PRINCIPAL }), "$3"),
-    { sql: "f.estabelecimento_id IS NULL", valor: null });
-  // Sem prova possível, nenhum detalhe é lido.
-  assert.equal(filtroUnidadeDoFechamento(contexto({ unidadeVista: null }), "$3"), null);
-  assert.equal(filtroUnidadeDoFechamento(contexto({ unidadeVista: null, emRegime: true, principalId: null }), "$3"), null);
+  // Outra empresa ou sem empresa: nunca, qualquer que seja a unidade (isolamento entre EMPRESAS).
+  for (const u of [null, UNIDADE_B, PRINCIPAL]) {
+    assert.equal(pertencimentoComprovado(o(OUTRA, u), EMPRESA), false);
+    assert.equal(pertencimentoComprovado(o(null, u), EMPRESA), false);
+  }
+  // Mesma empresa: prova com unidade nula (legado, principal do regime, empresa sem unidade agendável), com a unidade
+  // vista ou com outra unidade da empresa (antes da decisão, só a unidade vista provava; R3-11 substituída).
+  for (const u of [null, UNIDADE_B, PRINCIPAL]) assert.equal(pertencimentoComprovado(o(EMPRESA, u), EMPRESA), true);
+  // Empresa comprovada vazia nunca prova (dois vazios não bastam).
+  assert.equal(pertencimentoComprovado(o(null, null), ""), false);
+  assert.equal(pertencimentoComprovado({ empresaId: "" }, ""), false);
 });
 
 test("causas: festa comprovada traz os dados; sem pertencimento só 'Horário ocupado'", () => {
@@ -214,14 +191,17 @@ test("causas: festa comprovada traz os dados; sem pertencimento só 'Horário oc
   assert.deepEqual(generica, [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
   // Só o discriminador e o texto: sem início, fim nem regra no JSON (Etapa A r1, Astra P2-1).
   assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(generica))[0]).sort(), ["texto", "tipo"]);
+  // Ocupação sem empresa (legado anterior à 062): também genérica, sem nome, tema, link nem id.
+  const semEmpresa = causasDe(entrada({ ocupacoes: [{ ...festa, empresaId: null }], detalhes, saloes }));
+  assert.deepEqual(semEmpresa, [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
+  assert.ok(!/Ana Souza|Fundo do mar|\/admin\/|f1/.test(JSON.stringify(semEmpresa)));
   // Duas ocupações sem pertencimento no mesmo horário viram uma única causa genérica; a comprovada segue detalhada.
   const duas = causasDe(entrada({ ocupacoes: [{ ...alheia, fechamentoId: "f9" }, { ...alheia, fechamentoId: "f3", horarioInicio: "09:00:00", horarioFim: "15:00:00" }, festa], detalhes, saloes }));
   assert.deepEqual(duas.map((c) => c.tipo).sort(), ["FESTA", "OCUPADO"]);
-  // Fora do regime e sem unidade vista: a mesma festa vira genérica (R3-11).
-  assert.deepEqual(causasDe(entrada({ ocupacoes: [festa], detalhes, saloes, contexto: contexto({ unidadeVista: null }) })),
-    [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
-  assert.deepEqual(causasDe(entrada({ ocupacoes: [{ ...festa, estabelecimentoId: null }], detalhes, saloes, contexto: contexto({ unidadeVista: null }) })),
-    [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
+  // Pela empresa (05/12/2026): festa sem unidade ou de outra unidade da empresa traz os dados.
+  for (const estabelecimentoId of [null, PRINCIPAL]) {
+    assert.deepEqual(causasDe(entrada({ ocupacoes: [{ ...festa, estabelecimentoId }], detalhes, saloes })).map((c) => c.tipo), ["FESTA"]);
+  }
   // A lista de detalhes a ler só tem ocupações comprovadas.
   assert.deepEqual(ocupacoesComDetalhe(entrada({ ocupacoes: [festa, { ...alheia, fechamentoId: "f2" }] })).map((o) => o.fechamentoId), ["f1"]);
   // Campos vazios seguem null (a tela mostra "não informado"), sem link quando não há Festa.
@@ -251,10 +231,10 @@ test("causas: limite diário e intervalo mínimo aparecem mesmo sem sobrepor o h
   const vizinha = ocup("f2", "18:30", "21:00");
   const intervalo = causasDe(entrada({ regra: regra({ intervaloMinimoMinutos: 60 }), ocupacoes: [vizinha], detalhes: new Map([["F:f2", detalhe()]]) }));
   assert.deepEqual(intervalo.map((c) => [c.tipo, (c as { regra?: string }).regra, (c as { inicio?: string }).inicio]), [["FESTA", "INTERVALO_MINIMO", "18:30"]]);
-  // Comprovada mas sem detalhe lido (o SQL dos detalhes recusou a unidade do fechamento): genérico.
+  // Comprovada mas sem detalhe lido (o SQL dos detalhes, preso a f.empresa_id, não devolveu a linha): genérico.
   assert.deepEqual(causasDe(entrada({ regra: regra({ intervaloMinimoMinutos: 60 }), ocupacoes: [vizinha] })), [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
-  // Legado das 09h às 11h esgotando o limite, sem pertencimento: nenhum intervalo vaza na causa genérica (Astra P2-1).
-  const legado = causasDe(entrada({ regra: regra({ limiteFestasDia: 1 }), ocupacoes: [ocup("f3", "09:00", "11:00", { estabelecimentoId: null })] }));
+  // Legado sem empresa das 09h às 11h esgotando o limite, sem pertencimento: nenhum intervalo vaza na causa genérica (Astra P2-1).
+  const legado = causasDe(entrada({ regra: regra({ limiteFestasDia: 1 }), ocupacoes: [ocup("f3", "09:00", "11:00", { empresaId: null, estabelecimentoId: null })] }));
   assert.deepEqual(legado, [{ tipo: "OCUPADO", texto: TEXTO_OCUPADO }]);
   assert.ok(!JSON.stringify(legado).includes("09:00"));
 });
