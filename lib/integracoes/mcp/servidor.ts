@@ -1,4 +1,6 @@
 import { McpServer, createMcpHandler, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
+import { registrarFollowup } from './followup.ts';
+import { registrarConversao } from './conversao.ts';
 import { SchemaMcpAusente } from "../oauth/postgres.ts";
 import { desafioBearer, verificarAcesso, type DependenciasOAuth } from "../oauth/servico.ts";
 import { LIMITES_MCP, mcpAtivo, urlsMcp, type EscopoMcp } from "./config.ts";
@@ -118,6 +120,8 @@ export function fabricaServidor(deps: DependenciasTransporte) {
         }
       }) as never);
     }
+    registrarFollowup(servidor,principalDe(ctx.authInfo),deps.ferramentas);
+    registrarConversao(servidor,principalDe(ctx.authInfo),deps.ferramentas);
     return servidor;
   };
 }

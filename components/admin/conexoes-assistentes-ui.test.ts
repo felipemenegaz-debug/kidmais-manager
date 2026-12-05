@@ -89,11 +89,19 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     const tres = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read'] })]));
     assert.match(tres, /Qual o resumo de contas a receber/);
     assert.match(tres, /Quantas festas tenho hoje/);
-    assert.equal(tres.match(/data-escopo-faltando[^>]*>([^<]*)</)?.[1].match(/Não concedidas: ([^.]*)./)?.[1], 'Consultar festas e famílias pelo nome');
+    assert.equal(tres.match(/data-escopo-faltando[^>]*>([^<]*)</)?.[1].match(/Não concedidas: ([^.]*)./)?.[1], 'Consultar festas e famílias pelo nome; Consultar follow-up comercial e conversão por campanha; Atualizar follow-up comercial');
     assert.doesNotMatch(tres, /data-nomes-concedidos/);
-    const todos = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read'] })]));
+    assert.doesNotMatch(tres, /data-oportunidades-concedidas/);
+    // Follow-up concedido: a conexão avisa das listas nominais da conversão; os valores só com o financeiro também.
+    const followup = html(estado([conexao({ escopos: ['conhecimento:read', 'oportunidades:read'] })]));
+    assert.match(followup, /data-oportunidades-concedidas[^>]*>[^<]*conversão por campanha, com a lista de nomes por trás de cada número, inclusive de quem já assinou o contrato/);
+    assert.match(followup, /data-oportunidades-concedidas[^>]*>[^<]*Telefone, e-mail e documento escritos em campos de texto livre são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos/);
+    assert.doesNotMatch(followup, /valor de cada contrato/);
+    assert.doesNotMatch(followup, /data-nomes-concedidos/);
+    const todos = html(estado([conexao({ escopos: ['conhecimento:read', 'agenda:read', 'financeiro:read', 'clientes:read', 'oportunidades:read', 'oportunidades:write'] })]));
     assert.doesNotMatch(todos, /data-escopo-faltando/);
     assert.match(todos, /data-nomes-concedidos/);
+    assert.match(todos, /data-oportunidades-concedidas[^>]*>[^<]*Com a permissão do financeiro, também vê o valor de cada contrato, recebimento e estorno/);
     assert.match(todos, /Não vê CPF, telefone, e-mail, endereço nem data de nascimento/);
     // r2 (P2 #4): texto de abertura e aviso concordam: nomes só com a permissão; com o financeiro, saldo/atraso/vencimento por família.
     assert.match(todos, /quanto cada família deve, com atraso e próximo vencimento/);
@@ -102,8 +110,9 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     const abertura = fonte.match(/<h1>Assistentes conectados<\/h1>\s*<p[^>]*>([^<]*)<\/p>/)?.[1] ?? '';
     assert.match(abertura, /Só se você marcar a permissão de nomes/);
     assert.match(abertura, /quanto cada família deve \(saldo, atraso e próximo vencimento\)/);
-    assert.match(abertura, /Sem essa permissão, não vê nomes de clientes nem de aniversariantes/);
-    assert.match(abertura, /Em nenhum caso vê CPF, telefone, e-mail, endereço ou data de nascimento/);
+    assert.match(abertura, /consulta de follow-up tem permissão própria e inclui nomes, campanhas e rascunhos/);
+    assert.match(abertura, /conversão por campanha com a lista de nomes de cada número \(com o financeiro, também os valores/);
+    assert.match(abertura, /permitir a edição do follow-up, o assistente poderá revisar, adiar e concluir ações/);
 });
 
 test('causa comprovada fica separada das sugestões; falha temporária não pede reconexão', () => {

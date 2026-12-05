@@ -222,15 +222,24 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   // A 140 (composição das unidades no regime) exige a 139 no registro, sem portão.
   assert.equal(r.ANTECESSORA['140'], '139'); assert.equal(r.PORTOES['140'], undefined);
   // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137, 141 e 142 não estão no registro.
-  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-8, -4), ['138', '139', '140', '143']);
+  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-9, -5), ['138', '139', '140', '143']);
   for (const id of ['137', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
   // A 144 (áudio do Wall-e) segue a 143 só por ordem, vem antes da 145 na ORDEM e não tem portão.
-  assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-4), '144');
+  assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-5), '144');
   // A 145 (comprovante do sinal) segue a 136, sem portão; a 149 (origem CONVITE_GESTAO) segue a 145, sem portão, e vem logo antes da 150 na ORDEM.
-  assert.equal(r.ANTECESSORA['145'], '136'); assert.equal(r.PORTOES['145'], undefined); assert.equal(r.ORDEM.at(-3), '145');
-  assert.equal(r.ANTECESSORA['149'], '145'); assert.equal(r.PORTOES['149'], undefined); assert.equal(r.ORDEM.at(-2), '149');
-  // A 150 (D1: bloqueio só da principal no regime) exige a 140 no registro, sem portão, e é a última da ORDEM.
-  assert.equal(r.ANTECESSORA['150'], '140'); assert.equal(r.PORTOES['150'], undefined); assert.equal(r.ORDEM.at(-1), '150');
+  assert.equal(r.ANTECESSORA['145'], '136'); assert.equal(r.PORTOES['145'], undefined); assert.equal(r.ORDEM.at(-4), '145');
+  assert.equal(r.ANTECESSORA['149'], '145'); assert.equal(r.PORTOES['149'], undefined); assert.equal(r.ORDEM.at(-3), '149');
+  // A 150 (D1: bloqueio só da principal no regime) exige a 140 no registro, sem portão, e vem logo antes da 148 na ORDEM.
+  assert.equal(r.ANTECESSORA['150'], '140'); assert.equal(r.PORTOES['150'], undefined); assert.equal(r.ORDEM.at(-2), '150');
+  // A 148 (follow-up comercial pelo MCP) chega depois da 150 (ordem de chegada do inventário, não a do nome), segue a 150 só por
+  // ordem, sem portão, e é a última da ORDEM; o aplicar dela é o mesmo das outras (--aplicar-148-autorizado com backup).
+  assert.equal(r.ANTECESSORA['148'], '150'); assert.equal(r.PORTOES['148'], undefined); assert.equal(r.ORDEM.at(-1), '148');
+  assert.deepEqual(r.ORDEM.slice(-4), ['145', '149', '150', '148']);
+  // Este recorte de production não traz a 147 (Meta CAPI) nem a 151 (fechamento negociado): o registro não as conhece.
+  for (const id of ['147', '151']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
+  assert.match(recusa(['--ambiente', 'production', '--aplicar-148', ...B]), /BACKUP_OBRIGATORIO/);
+  assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-148-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '148', backup: B[1]});
+  assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-148']), {ambiente: 'staging', modo: 'conferir-id', id: '148'});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {
     assert.equal(r.validarPortao(ruim), null, JSON.stringify(ruim));
