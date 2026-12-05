@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as preReserva from '../../lib/pre-reserva/apresentacao-admin.ts';
+import * as politicaPreReserva from '../../lib/pre-reserva/politica.ts';
 import * as agenda from '../../lib/agenda/disponibilidade.ts';
 import * as periodos from '../fechamento/periodos.ts';
 import { LISTA_CONTRATOS, pedidoDaUrl, urlDoContrato } from './contrato-url.ts';
@@ -13,6 +14,7 @@ const pix = 'E12345678202611201234Ab123456789';
 function MotivoPerda() { return null; }
 const deps = {
   '@/lib/pre-reserva/apresentacao-admin': preReserva,
+  '@/lib/pre-reserva/politica': politicaPreReserva,
   '@/lib/contratos/documento/formatters': { formatarMoeda: (valor: number) => `R$ ${valor.toFixed(2)}` },
   '@/components/admin/AdminPrimaryButton': { AdminPrimaryButton: 'button' },
   '@/components/admin/workspace.module.css': cssFalso,
@@ -31,8 +33,8 @@ function clicar(arvore: unknown, rotulo: string) {
   return (achar(arvore, 'button', rotulo).props.onClick as () => void)();
 }
 
-function digitar(arvore: unknown, rotulo: RegExp, value: string) {
-  const input = achar(achar(arvore, 'label', rotulo), 'input');
+function digitar(arvore: unknown, rotulo: RegExp, value: string, tipo = 'input') {
+  const input = achar(achar(arvore, 'label', rotulo), tipo);
   (input.props.onChange as (evento: { target: { value: string } }) => void)({ target: { value } });
 }
 
@@ -62,6 +64,45 @@ test('configuração explica os dois pré-requisitos e salva com reautenticaçã
   assert.match(texto(tela.render('PreReservaConfiguracao')), /Atualize a configuração/);
 });
 
+test('revisão extrai o código de comprovante multilinha e envia apenas o código', async () => {
+  const dados: preReserva.RevisaoPreReserva = {
+    sequencia: 1, sinalCentavos: 10000, aceitoEm: '2026-11-21T12:00Z',
+    inicio: '2026-12-21T19:00Z', fim: '2026-12-21T22:00Z', unidade: 'Unidade', salao: 'Salão',
+    recebedor: 'Buffet', garantiaAte: null, garantia: null, destinos: [],
+  };
+  const envios: unknown[] = [];
+  const tela = carregarComponente('components/admin/RevisaoPreReserva.tsx', {
+    ...deps,
+    '@/lib/http/admin-fetch': { adminFetch: async (_: string, init: RequestInit) => {
+      envios.push(JSON.parse(String(init.body)));
+      return Response.json({ data: {} });
+    } },
+  });
+  const render = () => tela.render('RevisaoPreReserva', { dados, fechamentoId: pedido, atualizar: async () => dados });
+  const campo = () => achar(achar(render(), 'label', 'Código do Pix (EndToEndId)'), 'textarea');
+  const enviar = () => (achar(render(), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
+  assert.equal(campo().props.rows, 2);
+  assert.equal(campo().props.required, true);
+  const dica = achar(render(), 'small', /Pode colar o texto do comprovante/);
+  assert.equal(campo().props['aria-describedby'], dica.props.id);
+  digitar(render(), /Valor recebido/, '100,00');
+  digitar(render(), /Código do Pix/, 'Comprovante Pix\nSem identificador', 'textarea');
+  enviar();
+  const erro = achar(render(), 'p', 'Não achei o código do Pix. Ele começa com E e tem 32 caracteres.');
+  assert.equal(campo().props['aria-invalid'], true);
+  assert.equal(campo().props['aria-describedby'], `${dica.props.id} ${erro.props.id}`);
+  assert.equal(envios.length, 0);
+
+  digitar(render(), /Código do Pix/, `Comprovante Pix\nID da transação\n${pix}\nValor: R$ 100,00`, 'textarea');
+  (campo().props.onBlur as () => void)();
+  assert.match(texto(render()), new RegExp(`Código encontrado: ${pix}`));
+  assert.equal(campo().props['aria-invalid'], false);
+  assert.equal(envios.length, 0);
+  enviar();
+  await tique();
+  assert.deepEqual(envios, [{ aceiteSequencia: 1, referencia: pix, valorCentavos: 10000, acao: 'CONFIRMAR' }]);
+});
+
 test('revisão recarrega no 409 e pede uma ação separada para confirmar o Pix divergente', async () => {
   const dados: preReserva.RevisaoPreReserva = {
     sequencia: 1, sinalCentavos: 10000, aceitoEm: '2026-11-21T12:00Z',
@@ -81,7 +122,7 @@ test('revisão recarrega no 409 e pede uma ação separada para confirmar o Pix 
   let leituras = 0;
   const render = () => tela.render('RevisaoPreReserva', { dados, fechamentoId: pedido, atualizar: async () => { leituras++; return dados; } });
   digitar(render(), /Valor recebido/, '99,00');
-  digitar(render(), /Identificador da transferência/, pix);
+  digitar(render(), /Código do Pix/, pix, 'textarea');
   const segundoPasso = 'Conferi o crédito no extrato. Registrar para devolução';
   assert.ok(!elementos(render()).some((e) => texto(e) === segundoPasso));
   (achar(render(), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
@@ -96,7 +137,7 @@ test('revisão recarrega no 409 e pede uma ação separada para confirmar o Pix 
 
   dados.destinos = ['DEVOLVIDO'];
   digitar(render(), /Valor recebido/, '99,00');
-  digitar(render(), /Identificador da transferência/, pix);
+  digitar(render(), /Código do Pix/, pix, 'textarea');
   (achar(render(), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
   await tique();
   assert.equal(leituras, 3);
@@ -158,7 +199,7 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   await tique();
   assert.doesNotMatch(texto(renderSinal(render())), /não está mais aguardando contrato/);
   digitar(renderSinal(render()), /Valor recebido/, '100,00');
-  digitar(renderSinal(render()), /Identificador da transferência/, pix);
+  digitar(renderSinal(render()), /Código do Pix/, pix, 'textarea');
   const submeter = (form: ReturnType<typeof achar>) =>
     (form.props.onSubmit as (e: object) => void)({ preventDefault() {} });
   submeter(achar(renderSinal(render()), 'form'));
@@ -312,7 +353,7 @@ for (const { idNaUrl, cenario, recusaInicial } of [
     assert.match(texto(renderSinal()), /Aceito em/);
     async function confirmarMesmoPix() {
       digitar(renderSinal(), /Valor recebido/, '100,00');
-      digitar(renderSinal(), /Identificador da transferência/, pix);
+      digitar(renderSinal(), /Código do Pix/, pix, 'textarea');
       (achar(renderSinal(), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
       await tique();
     }
