@@ -21,6 +21,10 @@ import { carregar, catalogoNativo, cenario, cod, dia, executor, id, poolNaTransa
  *     com o percentual CONGELADO); exclusão e recategorização do que a proposta guarda são recusadas com mensagem;
  *  8. concorrência em duas conexões: duas publicações da mesma proposta; a segunda espera a trava e recebe 409
  *     (chave nova) ou a mesma versão (mesma chave).
+ *  Etapa 3 r2 (Astra r1): criação idempotente pela chave de intenção (auditoria, sem migration), vencidas na Agenda como
+ *  EXPIRADA e lista paginada por (criado_em, id) com `apos` (empate na mesma transação e instantes distintos).
+ *  Etapa 3 r4 (troca de desenho): `estadoEsperado` obrigatório nas cinco gravações, conferido sob a trava (matriz
+ *  ausente/situação/vigente/marca/certo com retrato do banco), casos nomeados e salvar × publicar em duas conexões.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const MODELO_151 = "kidmais_v1_modelo_151";
@@ -30,7 +34,40 @@ type Servico = typeof import("./servico-admin.ts");
 type Buffet = typeof import("../../comercial/catalogo-buffet.ts");
 type PacotesAdmin = typeof import("../../comercial/pacotes-admin.ts");
 type Tenant = typeof import("../../saas/provar-tenant.ts");
-const servico = () => carregar<Servico>("lib/fechamentos/propostas/servico-admin.ts");
+const servicoBruto = () => carregar<Servico>("lib/fechamentos/propostas/servico-admin.ts");
+type EstadoT = { situacao: string; versaoVigenteId: string | null; marcaRascunho: string | null; geracaoLink: string | null };
+const GRAVACOES = new Set(["salvarRascunho", "publicarProposta", "publicarRevisao", "gerarNovoLink", "cancelarProposta"]);
+/**
+ * Etapa 3 r4: `estadoEsperado` é obrigatório nas cinco gravações. Para os cenários que não tratam de conflito, este
+ * envoltório preenche o estado ATUAL (lido antes da chamada, fora da trava) quando o corpo não o traz; um
+ * `versaoBaseEsperada` legado vira `estadoEsperado.versaoVigenteId` (o resto do estado atual). Os testes do estado
+ * esperado usam `servicoBruto()`, sem envoltório. O MESMO corpo reenviado (repetição idempotente) leva o MESMO estado
+ * da primeira vez, como a tela que repete o pedido.
+ */
+const estadoDoCorpo = new WeakMap<object, EstadoT>();
+const semBase = (corpo: object) => { const { versaoBaseEsperada: _x, ...resto } = corpo as Record<string, unknown>; void _x; return resto; };
+const servico = (): Servico => {
+  const s = servicoBruto();
+  return new Proxy(s, { get(alvo, nome, rec) {
+    const original = Reflect.get(alvo, nome, rec);
+    if (typeof nome !== "string" || !GRAVACOES.has(nome)) return original;
+    return async (tx: never, tenant: { empresaComprovada: string }, propostaId: string, raw: Record<string, unknown> | undefined, c: unknown) => {
+      let corpo = raw;
+      if (corpo && typeof corpo === "object" && !("estadoEsperado" in corpo)) {
+        const pedidoOriginal = corpo;
+        const memo = estadoDoCorpo.get(pedidoOriginal);
+        if (memo) return (original as (...x: unknown[]) => unknown)(tx, tenant, propostaId, { ...semBase(pedidoOriginal), estadoEsperado: memo }, c);
+        const pid = /^[0-9a-f-]{36}$/i.test(propostaId ?? "") ? propostaId.toLowerCase() : null;
+        const atual: EstadoT = (pid ? await s.estadoDaProposta(tx, tenant.empresaComprovada, pid) : null) ?? { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null };
+        const { versaoBaseEsperada, ...resto } = corpo as Record<string, unknown> & { versaoBaseEsperada?: string | null };
+        const estadoEsperado = versaoBaseEsperada === undefined ? atual : { ...atual, versaoVigenteId: versaoBaseEsperada };
+        estadoDoCorpo.set(pedidoOriginal, estadoEsperado);
+        corpo = { ...resto, estadoEsperado };
+      }
+      return (original as (...x: unknown[]) => unknown)(tx, tenant, propostaId, corpo, c);
+    };
+  } });
+};
 const ctx = () => ({ requestId: randomUUID(), userAgent: "pg-151-servico" });
 const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
 const validade = (dias = 7) => new Date(Date.now() + dias * 86_400_000).toISOString();
@@ -118,6 +155,10 @@ const entrada = (f: Empresa, extra: Record<string, unknown> = {}) => ({
 });
 const publicacao = (f: Empresa, base: string | null, extra: Record<string, unknown> = {}, chave = `pub-${randomUUID()}`) =>
   ({ ...entrada(f, extra), chavePublicacao: chave, versaoBaseEsperada: base });
+/** Etapa 3 r4: publicação com o estado esperado EXPLÍCITO (sem o envoltório). */
+const pubE = (f: Empresa, estado: unknown, extra: Record<string, unknown> = {}, chave = `pub-${randomUUID()}`) =>
+  ({ ...entrada(f, extra), chavePublicacao: chave, estadoEsperado: estado });
+const E0 = { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null };
 const T = (t: unknown) => t as never;
 
 async function preparar(f: Empresa, extra: Record<string, unknown> = {}, db: Client = a) {
@@ -223,7 +264,7 @@ test("repetir a publicação: mesma chave devolve a mesma versão (também depoi
     const s = servico();
     const r = await preparar(f);
     // Base errada já na primeira publicação (a tela viu uma vigente que não existe).
-    await recusa(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, publicacao(f, randomUUID()), ctx()), "PROPOSTA_REVISADA");
+    await recusa(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, publicacao(f, randomUUID()), ctx()), "PROPOSTA_ALTERADA");
     await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, null), ctx()), "PROPOSTA_NAO_PUBLICADA");
 
     const corpo = publicacao(f, null);
@@ -246,12 +287,12 @@ test("repetir a publicação: mesma chave devolve a mesma versão (também depoi
 
     // Publicar de novo (chave nova) uma proposta já emitida: 409; a revisão com base errada: 409; com a certa: segue.
     await recusa(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, publicacao(f, primeira.versaoId), ctx()), "PROPOSTA_JA_PUBLICADA");
-    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, null), ctx()), "PROPOSTA_REVISADA");
-    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, randomUUID()), ctx()), "PROPOSTA_REVISADA");
+    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, null), ctx()), "PROPOSTA_ALTERADA");
+    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, randomUUID()), ctx()), "PROPOSTA_ALTERADA");
     const revisao = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, primeira.versaoId, { convidados: 40 }), ctx());
     assert.equal(revisao.numero, 2);
     // A tela que ainda vê a versão 1 não publica por cima da 2.
-    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, primeira.versaoId, { convidados: 41 }), ctx()), "PROPOSTA_REVISADA");
+    await recusa(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, primeira.versaoId, { convidados: 41 }), ctx()), "PROPOSTA_ALTERADA");
     const v2 = (await a.query(`SELECT conteudo FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [revisao.versaoId])).rows[0].conteudo;
     assert.equal(v2.pagamento.descontoPercentual, 20, "a revisão usa a regra vigente no momento dela");
     // R1 P3: depois da v2, repetir o corpo e a chave ORIGINAIS devolve a v1, sem token e sem mexer na vigente.
@@ -610,12 +651,14 @@ test("R2 P2-4: UUID em maiúsculas na entrada se comporta como em minúsculas (u
     assert.equal(salvo.propostaId, r.propostaId);
     const chave = `pub-${randomUUID()}`;
     const validaAte = validade();
-    const v1 = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId.toUpperCase(), publicacao(f, null, { ...maiusculas, validaAte }, chave), ctx());
+    const visto = salvo.estado;
+    const v1 = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId.toUpperCase(), pubE(f, visto, { ...maiusculas, validaAte }, chave), ctx());
     // Mesma chave e mesmo pedido com a grafia minúscula: a repetição idempotente reconhece (o resumo usa a forma canônica).
-    const repetida = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, publicacao(f, null, { validaAte }, chave), ctx());
+    const repetida = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, pubE(f, visto, { validaAte }, chave), ctx());
     assert.deepEqual({ repetida: repetida.repetida, versaoId: repetida.versaoId }, { repetida: true, versaoId: v1.versaoId });
-    // Revisão com a versão-base em maiúsculas.
-    const v2 = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, publicacao(f, v1.versaoId.toUpperCase(), { ...maiusculas, convidados: 31 }), ctx());
+    // Revisão com a versão vigente do estado esperado em maiúsculas.
+    const v2 = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId,
+      pubE(f, { ...v1.estado, versaoVigenteId: v1.versaoId.toUpperCase() }, { ...maiusculas, convidados: 31 }), ctx());
     const detalhe = await s.obterProposta(executor(a), T(f.equipe), r.propostaId.toUpperCase());
     assert.equal(detalhe.vigente?.id, v2.versaoId);
     assert.equal(detalhe.vigente?.conteudo.unidade?.id, f.c.unidade);
@@ -657,14 +700,17 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       const url = (caminho: string, consulta = "") => `http://127.0.0.1:3000/api/admin/propostas-fechamento${caminho}?empresaId=${f.c.empresa}${consulta}`;
       const comId = (id: string) => ({ params: Promise.resolve({ id }) });
       const json = async (r: Response) => ({ status: r.status, corpo: await r.json() as { ok: boolean; codigo?: string; data?: Record<string, unknown> } });
+      const adicionais = rota("adicionais/route.ts");
       const todas = (pid: string) => [
+        // Etapa 3 r3: GET válido de adicionais do editor também na matriz (404 desligada, 503 sem a 151).
+        () => adicionais.GET!(pedido(url("/adicionais", `&pacote=completa&data=${DATA}&convidados=20`))),
         () => lista.GET!(pedido(url(""))), () => lista.POST!(pedido(url(""), entrada(f))),
         () => daData.GET!(pedido(url("/da-data", `&data=${DATA}`))), () => previa.POST!(pedido(url("/previa"), entrada(f))),
-        () => detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)), () => detalhe.PUT!(pedido(url(`/${pid}`), entrada(f), "PUT"), comId(pid)),
-        () => publicar.POST!(pedido(url(`/${pid}/publicar`), publicacao(f, null)), comId(pid)),
-        () => revisar.POST!(pedido(url(`/${pid}/revisar`), publicacao(f, null)), comId(pid)),
-        () => novoLink.POST!(pedido(url(`/${pid}/novo-link`), {}), comId(pid)),
-        () => cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Prova" }), comId(pid)),
+        () => detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)), () => detalhe.PUT!(pedido(url(`/${pid}`), { ...entrada(f), estadoEsperado: E0 }, "PUT"), comId(pid)),
+        () => publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, E0)), comId(pid)),
+        () => revisar.POST!(pedido(url(`/${pid}/revisar`), pubE(f, E0)), comId(pid)),
+        () => novoLink.POST!(pedido(url(`/${pid}/novo-link`), { estadoEsperado: E0 }), comId(pid)),
+        () => cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Prova", estadoEsperado: E0 }), comId(pid)),
       ];
 
       // Chave desligada: toda rota responde 404, sem tocar no banco.
@@ -687,7 +733,7 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       }
       sessao = sessaoEquipe;
       // R2 P3-2: no MESMO savepoint sem a 151, a Equipe recebe 403 ao publicar (papel antes da instalação).
-      const equipeSem151 = await json(await publicar.POST!(pedido(url(`/${randomUUID()}/publicar`), publicacao(f, null)), comId(randomUUID())));
+      const equipeSem151 = await json(await publicar.POST!(pedido(url(`/${randomUUID()}/publicar`), pubE(f, E0)), comId(randomUUID())));
       assert.deepEqual({ status: equipeSem151.status, codigo: equipeSem151.corpo.codigo }, { status: 403, codigo: "PAPEL_NAO_AUTORIZADO" });
       await a.query("ROLLBACK TO SAVEPOINT sem151");
 
@@ -695,18 +741,54 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       const preparada = await json(await lista.POST!(pedido(url(""), entrada(f))));
       assert.equal(preparada.status, 201, JSON.stringify(preparada.corpo));
       const pid = String(preparada.corpo.data?.propostaId);
+      // r4: toda resposta de gravação traz o estado; a tela o reenvia na próxima.
+      let estado = preparada.corpo.data?.estado;
+      assert.equal(preparada.corpo.data?.marcaCriacao, (estado as { marcaRascunho: string }).marcaRascunho);
       assert.equal((await json(await previa.POST!(pedido(url("/previa"), entrada(f))))).status, 200);
-      assert.equal((await json(await detalhe.PUT!(pedido(url(`/${pid}`), entrada(f, { convidados: 31 }), "PUT"), comId(pid)))).status, 200);
+      // r4: estado esperado ausente = 400 pela rota em cada uma das cinco gravações, nada gravado.
+      sessao = sessaoGestao;
+      for (const [nome, chamar] of [
+        ["PUT", () => detalhe.PUT!(pedido(url(`/${pid}`), entrada(f, { convidados: 31 }), "PUT"), comId(pid))],
+        ["publicar", () => publicar.POST!(pedido(url(`/${pid}/publicar`), { ...entrada(f), chavePublicacao: `pub-${randomUUID()}` }), comId(pid))],
+        ["revisar", () => revisar.POST!(pedido(url(`/${pid}/revisar`), { ...entrada(f), chavePublicacao: `pub-${randomUUID()}` }), comId(pid))],
+        ["novo link", () => novoLink.POST!(pedido(url(`/${pid}/novo-link`), {}), comId(pid))],
+        ["cancelar", () => cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Prova" }), comId(pid))],
+      ] as const) {
+        const r = await json(await chamar());
+        assert.deepEqual({ status: r.status, codigo: r.corpo.codigo }, { status: 400, codigo: "DADOS_INVALIDOS" }, nome);
+      }
+      assert.equal((await situacao(pid)).situacao, "RASCUNHO");
+      sessao = sessaoEquipe;
+      const put1 = await json(await detalhe.PUT!(pedido(url(`/${pid}`), { ...entrada(f, { convidados: 31 }), estadoEsperado: estado }, "PUT"), comId(pid)));
+      assert.equal(put1.status, 200, JSON.stringify(put1.corpo));
+      estado = put1.corpo.data?.estado;
       // Equipe não publica: 403.
-      const negado = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), publicacao(f, null)), comId(pid)));
+      const negado = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, estado)), comId(pid)));
       assert.equal(negado.status, 403, JSON.stringify(negado.corpo));
       sessao = sessaoGestao;
-      const pub = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), publicacao(f, null)), comId(pid)));
+      const pub = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, estado)), comId(pid)));
       assert.equal(pub.status, 200, JSON.stringify(pub.corpo));
       assert.match(String(pub.corpo.data?.token), /^[A-Za-z0-9_-]{43}$/);
-      const rev = await json(await revisar.POST!(pedido(url(`/${pid}/revisar`), publicacao(f, String(pub.corpo.data?.versaoId), { convidados: 33 })), comId(pid)));
+      // r3: o endereço do buffet vem com o token (a tela mostra o link mesmo se a releitura falhar).
+      assert.ok(pub.corpo.data && "enderecoBuffet" in pub.corpo.data, JSON.stringify(pub.corpo.data));
+      // r4: PUT com o estado de ANTES da publicação = 409 PROPOSTA_ALTERADA (detalhes: situação e número da vigente); o atual = 200.
+      const antesDaPublicacao = estado;
+      estado = pub.corpo.data?.estado;
+      const putVelho = await json(await detalhe.PUT!(pedido(url(`/${pid}`), { ...entrada(f, { convidados: 32 }), estadoEsperado: antesDaPublicacao }, "PUT"), comId(pid)));
+      assert.deepEqual({ status: putVelho.status, codigo: putVelho.corpo.codigo, detalhes: (putVelho.corpo as { detalhes?: unknown }).detalhes },
+        { status: 409, codigo: "PROPOSTA_ALTERADA", detalhes: { situacao: "EMITIDA", numeroVigente: 1 } });
+      const put2 = await json(await detalhe.PUT!(pedido(url(`/${pid}`), { ...entrada(f, { convidados: 32 }), estadoEsperado: estado }, "PUT"), comId(pid)));
+      assert.equal(put2.status, 200, JSON.stringify(put2.corpo));
+      estado = put2.corpo.data?.estado;
+      // O GET devolve o mesmo estado que a última gravação.
+      assert.deepEqual((await json(await detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)))).corpo.data?.estado, estado);
+      const rev = await json(await revisar.POST!(pedido(url(`/${pid}/revisar`), pubE(f, estado, { convidados: 33 })), comId(pid)));
       assert.equal(rev.status, 200, JSON.stringify(rev.corpo));
-      assert.equal((await json(await novoLink.POST!(pedido(url(`/${pid}/novo-link`), {}), comId(pid)))).status, 200);
+      estado = rev.corpo.data?.estado;
+      const link = await json(await novoLink.POST!(pedido(url(`/${pid}/novo-link`), { estadoEsperado: estado }), comId(pid)));
+      assert.equal(link.status, 200);
+      assert.ok(link.corpo.data && "enderecoBuffet" in link.corpo.data && typeof link.corpo.data.token === "string");
+      estado = link.corpo.data?.estado;
       sessao = sessaoEquipe;
       const lido = await json(await detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)));
       assert.equal(lido.status, 200);
@@ -715,6 +797,27 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       assert.deepEqual((listada.corpo.data as unknown as Array<{ id: string }>).map((x) => x.id), [pid]);
       const doDia = await json(await daData.GET!(pedido(url("/da-data", `&data=${DATA}`))));
       assert.deepEqual((doDia.corpo.data as unknown as Array<{ id: string }>).map((x) => x.id), [pid]);
+
+      // Etapa 3 r2: adicionais do editor sem o teto de 1.000 convidados (até o limite do esquema); entrada inválida = 400;
+      // chave desligada = 404. r3: data de calendário inexistente = 400 (não erro interno no cast do banco).
+      const doPacote = async (convidados: string, data = DATA) => json(await adicionais.GET!(pedido(url("/adicionais", `&pacote=completa&data=${data}&convidados=${convidados}`))));
+      for (const data of ["2027-02-30", "2026-13-01", "2026-04-31"]) {
+        const r = await doPacote("20", data);
+        assert.deepEqual({ status: r.status, codigo: r.corpo.codigo }, { status: 400, codigo: "DADOS_INVALIDOS" }, data);
+      }
+      for (const qtd of ["20", "2000"]) {
+        const r = await doPacote(qtd);
+        assert.equal(r.status, 200, `${qtd}: ${JSON.stringify(r.corpo)}`);
+        const nomes = ((r.corpo.data as { adicionais: Array<{ nome: string }> }).adicionais).map((x) => x.nome);
+        assert.ok(nomes.includes("Pula-pula"), `${qtd}: ${nomes.join(", ")}`);
+      }
+      for (const qtd of ["0", "1e3", "20.5", "32768"]) {
+        const r = await doPacote(qtd);
+        assert.deepEqual({ status: r.status, codigo: r.corpo.codigo }, { status: 400, codigo: "DADOS_INVALIDOS" }, qtd);
+      }
+      delete process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+      assert.equal((await doPacote("20")).status, 404);
+      process.env.FECHAMENTO_NEGOCIADO_ENABLED = "true";
 
       // Filtro de nome desconhecido ou repetido: 400 nas duas listas (antes de normalizar).
       for (const r of [
@@ -726,7 +829,7 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       }
 
       sessao = sessaoGestao;
-      assert.equal((await json(await cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Cliente desistiu" }), comId(pid)))).status, 200);
+      assert.equal((await json(await cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Cliente desistiu", estadoEsperado: estado }), comId(pid)))).status, 200);
     });
   } finally {
     if (chaveAntes === undefined) delete process.env.FECHAMENTO_NEGOCIADO_ENABLED;
@@ -800,7 +903,7 @@ test("concorrência em duas conexões: a segunda publicação espera a trava e r
     await x.query("COMMIT");
     const erro = await segunda;
     await y.query("ROLLBACK");
-    assert.equal(erro?.code, "PROPOSTA_REVISADA", `${erro?.code} ${erro?.message}`);
+    assert.equal(erro?.code, "PROPOSTA_ALTERADA", `${erro?.code} ${erro?.message}`);
     assert.equal(await publicadas(), 1);
 
     // Rodada 2: revisão com a MESMA chave e o mesmo corpo nas duas conexões: a segunda devolve a versão da primeira.
@@ -825,14 +928,14 @@ test("concorrência em duas conexões: a segunda publicação espera a trava e r
   });
 });
 
-test("R1 P3: salvar rascunho × publicar em duas conexões reais, nas duas ordens", { skip: !opt(), timeout: 600_000 }, async () => {
+test("R1 P3 / r4: salvar rascunho × publicar em duas conexões reais, nas duas ordens: a tela que não viu a outra gravação recebe 409 e nada grava", { skip: !opt(), timeout: 600_000 }, async () => {
   await comBancoExclusivo(async (x, y) => {
-    const s = servico();
+    const s = servicoBruto();
     const { provarTenant } = carregar<Tenant>("lib/saas/provar-tenant.ts");
     await x.query("BEGIN");
     const f = await montar(x);
     const r = await preparar(f, {}, x);
-    const v1 = await s.publicarProposta(executor(x), T(f.gestao), r.propostaId, publicacao(f, null), ctx());
+    const v1 = await s.publicarProposta(executor(x), T(f.gestao), r.propostaId, pubE(f, r.estado), ctx());
     await x.query("COMMIT");
     const gestao = { usuario_id: f.gestao.usuarioId, papel: "ADMINISTRATIVO" };
     const equipe = { usuario_id: f.c.usuario, papel: "ADMINISTRATIVO" };
@@ -841,41 +944,46 @@ test("R1 P3: salvar rascunho × publicar em duas conexões reais, nas duas orden
       `SELECT numero, publicada, versao_base_id::text AS base, (conteudo->'convidados'->>'reais')::int AS convidados
          FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid ORDER BY numero`, [r.propostaId])).rows;
 
-    // Ordem 1: X salva o rascunho da revisão (v2, 50 convidados) e segura a trava; Y publica a revisão (44) e espera.
-    // Y entra depois do COMMIT de X, encontra o rascunho único e o publica com o conteúdo DELE: nenhuma versão órfã.
+    // Ordem 1: as duas telas viram o mesmo estado (v1, sem rascunho). X salva o rascunho (50) e segura a trava; Y publica a
+    // revisão (44) e espera. Depois do COMMIT de X, a marca do rascunho mudou: Y recebe 409 e o rascunho de X fica intacto.
+    const visto1 = v1.estado;
     await x.query("BEGIN");
-    const rascunho = await s.salvarRascunho(executor(x), await provarTenant(executor(x), equipe, f.c.empresa), r.propostaId, entrada(f, { convidados: 50 }), ctx());
+    const rascunho = await s.salvarRascunho(executor(x), await provarTenant(executor(x), equipe, f.c.empresa), r.propostaId,
+      { ...entrada(f, { convidados: 50 }), estadoEsperado: visto1 }, ctx());
     await y.query("BEGIN");
     const publicacaoY = (async () => s.publicarRevisao(executor(y), await provarTenant(executor(y), gestao, f.c.empresa), r.propostaId,
-      publicacao(f, v1.versaoId, { convidados: 44 }), ctx()))();
+      pubE(f, visto1, { convidados: 44 }), ctx()))().then(() => null, (e: Erro) => e);
     await esperarTrava(pidY);
     await x.query("COMMIT");
-    const v2 = await publicacaoY;
-    await y.query("COMMIT");
-    assert.equal(v2.versaoId, rascunho.versaoId, "a publicação usa o rascunho único salvo antes dela");
+    const erroY = await publicacaoY;
+    await y.query("ROLLBACK");
+    assert.equal(erroY?.code, "PROPOSTA_ALTERADA", `${erroY?.code} ${erroY?.message}`);
     assert.deepEqual(await versoes(), [
       { numero: 1, publicada: true, base: null, convidados: 30 },
-      { numero: 2, publicada: true, base: v1.versaoId, convidados: 44 },
+      { numero: 2, publicada: false, base: v1.versaoId, convidados: 50 },
     ]);
+    assert.deepEqual(await s.estadoDaProposta(executor(x), f.c.empresa, r.propostaId), rascunho.estado, "o rascunho de X fica como X gravou");
 
-    // Ordem 2: X publica a revisão (v3) e segura a trava; Y salva um rascunho e espera. Depois do COMMIT, o rascunho de Y
-    // é a v4 com base na v3 que X publicou (nunca sobre a v2 que Y teria visto antes).
+    // Ordem 2: as duas telas viram o rascunho de X. X publica a revisão (45, v2) e segura a trava; Y salva (47) e espera.
+    // Depois do COMMIT, a vigente e a marca mudaram: Y recebe 409 e não nasce rascunho sobre a vigente que Y não viu.
+    const visto2 = rascunho.estado;
     await x.query("BEGIN");
-    const v3 = await s.publicarRevisao(executor(x), await provarTenant(executor(x), gestao, f.c.empresa), r.propostaId,
-      publicacao(f, v2.versaoId, { convidados: 45 }), ctx());
+    const v2 = await s.publicarRevisao(executor(x), await provarTenant(executor(x), gestao, f.c.empresa), r.propostaId,
+      pubE(f, visto2, { convidados: 45 }), ctx());
     await y.query("BEGIN");
     const salvarY = (async () => s.salvarRascunho(executor(y), await provarTenant(executor(y), equipe, f.c.empresa), r.propostaId,
-      entrada(f, { convidados: 47 }), ctx()))();
+      { ...entrada(f, { convidados: 47 }), estadoEsperado: visto2 }, ctx()))().then(() => null, (e: Erro) => e);
     await esperarTrava(pidY);
     await x.query("COMMIT");
-    const v4 = await salvarY;
-    await y.query("COMMIT");
-    assert.equal(v4.numero, 4);
-    assert.deepEqual((await versoes()).slice(2), [
-      { numero: 3, publicada: true, base: v2.versaoId, convidados: 45 },
-      { numero: 4, publicada: false, base: v3.versaoId, convidados: 47 },
+    const erroSalvar = await salvarY;
+    await y.query("ROLLBACK");
+    assert.equal(erroSalvar?.code, "PROPOSTA_ALTERADA", `${erroSalvar?.code} ${erroSalvar?.message}`);
+    assert.equal(v2.versaoId, rascunho.versaoId, "a publicação de X consumiu o rascunho que X viu");
+    assert.deepEqual(await versoes(), [
+      { numero: 1, publicada: true, base: null, convidados: 30 },
+      { numero: 2, publicada: true, base: v1.versaoId, convidados: 45 },
     ]);
-    assert.equal((await x.query(`SELECT versao_vigente_id::text AS v FROM propostas_fechamento WHERE id = $1::uuid`, [r.propostaId])).rows[0].v, v3.versaoId);
+    assert.equal((await x.query(`SELECT versao_vigente_id::text AS v FROM propostas_fechamento WHERE id = $1::uuid`, [r.propostaId])).rows[0].v, v2.versaoId);
   });
 });
 
@@ -968,6 +1076,297 @@ test("R2 P2-2: proposta que vence durante a espera da trava aparece EXPIRADA nas
     assert.equal(v!.todas.find((i) => i.id === pub.propostaId)?.situacao, "EXPIRADA");
     assert.deepEqual(ids(v!.expiradas), [pub.propostaId]);
     assert.deepEqual(ids(v!.emitidas), []);
-    assert.deepEqual(ids(v!.daData), [], "vencida não está entre as propostas abertas da data");
+    // Etapa 3 r2 (Astra r1 P2): a vencida aparece na Agenda como EXPIRADA, para a revisão com nova validade.
+    assert.deepEqual(v!.daData.map((i) => [i.id, i.situacao]), [[pub.propostaId, "EXPIRADA"]], "vencida aparece na data como EXPIRADA");
+  });
+});
+
+test("Etapa 3 r2: criação idempotente pela chave de intenção (auditoria, sem migration)", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const s = servico();
+    const f = await montar();
+    const base = entrada(f);
+    const chave = `nova-${randomUUID()}`;
+    const contar = () => n(`SELECT count(*)::int AS n FROM propostas_fechamento WHERE empresa_id = $1::uuid`, [f.c.empresa]);
+    const r1 = await s.prepararProposta(executor(a), T(f.equipe), { ...base, chaveIntencao: chave }, ctx());
+    assert.equal(r1.repetida, undefined);
+    // Resposta perdida: a repetição com a mesma chave e a mesma entrada devolve a MESMA proposta, sem gravar nada.
+    const r2 = await s.prepararProposta(executor(a), T(f.equipe), { ...base, chaveIntencao: chave }, ctx());
+    assert.equal(r2.propostaId, r1.propostaId);
+    assert.equal(r2.versaoId, r1.versaoId);
+    assert.equal(r2.repetida, true);
+    assert.equal(await contar(), 1);
+    assert.equal(await n(`SELECT count(*)::int AS n FROM auditoria WHERE entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_PREPARADA'`, [r1.propostaId]), 1, "uma auditoria só");
+    // A auditoria guarda o hash da chave e do pedido, nunca a chave em claro.
+    const aud = (await a.query<{ d: Record<string, unknown>; t: string }>(
+      `SELECT dados_depois AS d, dados_depois::text AS t FROM auditoria WHERE entidade_id = $1::uuid AND acao = 'PROPOSTA_FECHAMENTO_PREPARADA'`, [r1.propostaId])).rows[0];
+    assert.equal(aud.d.chaveIntencao, sha(chave));
+    assert.match(String(aud.d.resumoPedido), /^[0-9a-f]{64}$/);
+    assert.equal(aud.t.includes(chave), false);
+    // Mesma chave com outra entrada: 409, nunca outra proposta.
+    await recusa(() => s.prepararProposta(executor(a), T(f.equipe), { ...base, nomeReferencia: "Outra festa", chaveIntencao: chave }, ctx()), "INTENCAO_JA_USADA");
+    assert.equal(await contar(), 1);
+    // Depois de salvar por cima, a repetição devolve o estado ATUAL da mesma proposta.
+    await s.salvarRascunho(executor(a), T(f.equipe), r1.propostaId, { ...base, nomeReferencia: "Festa da Lia (editada)" }, ctx());
+    const r3 = await s.prepararProposta(executor(a), T(f.equipe), { ...base, chaveIntencao: chave }, ctx());
+    assert.equal(r3.propostaId, r1.propostaId);
+    assert.equal(r3.situacao, "RASCUNHO");
+    assert.equal(await contar(), 1);
+    // A chave vale por autor: outro usuário com a mesma chave cria a própria proposta; sem chave, cada pedido cria uma.
+    const outro = await s.prepararProposta(executor(a), T(f.gestao), { ...base, chaveIntencao: chave }, ctx());
+    assert.notEqual(outro.propostaId, r1.propostaId);
+    await s.prepararProposta(executor(a), T(f.equipe), base, ctx());
+    await s.prepararProposta(executor(a), T(f.equipe), base, ctx());
+    assert.equal(await contar(), 4);
+    // Chave fora do formato: recusada pelo esquema.
+    await a.query("SAVEPOINT chave");
+    await assert.rejects(s.prepararProposta(executor(a), T(f.equipe), { ...base, chaveIntencao: "curta" }, ctx()));
+    await a.query("ROLLBACK TO SAVEPOINT chave");
+  });
+});
+
+test("Etapa 3 r2: lista paginada por (criado_em, id) com 'apos', sem repetir nem pular, mantendo os filtros", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const s = servico();
+    const f = await montar();
+    const criadas: string[] = [];
+    for (let i = 0; i < 7; i += 1) criadas.push((await preparar(f, { nomeReferencia: `Festa ${i}` })).propostaId);
+    const filtros = (extra: Record<string, unknown> = {}) => ({ situacao: null, unidadeId: null, data: null, busca: null, limite: 3, ...extra });
+    const paginar = async (extra: Record<string, unknown> = {}) => {
+      const vistos: string[][] = [];
+      let apos: string | null = null;
+      for (;;) {
+        const pagina: string[] = (await s.listarPropostas(executor(a), T(f.equipe), filtros({ ...extra, apos }))).map((x) => x.id);
+        vistos.push(pagina);
+        if (pagina.length < 3) return vistos;
+        apos = pagina[pagina.length - 1];
+      }
+    };
+    // Mesma transação: criado_em empatado; o desempate é o id (DESC).
+    const empatadas = await paginar();
+    assert.deepEqual(empatadas.map((p) => p.length), [3, 3, 1]);
+    assert.deepEqual(empatadas.flat(), [...criadas].sort().reverse(), "ordem estável, sem repetir nem pular");
+    // Filtros preservados na continuação (busca e situação).
+    assert.deepEqual((await paginar({ busca: "Festa 1" })).flat(), [criadas[1]]);
+    const emitida = await s.publicarProposta(executor(a), T(f.gestao), criadas[3], publicacao(f, null, { nomeReferencia: "Festa 3" }), ctx());
+    assert.equal(emitida.propostaId, criadas[3]);
+    assert.deepEqual((await paginar({ situacao: "RASCUNHO" })).flat(), [...criadas].sort().reverse().filter((x) => x !== criadas[3]));
+    // "apos" de outra empresa ou inexistente não vaza nada.
+    const B = await montar();
+    const deB = (await preparar(B)).propostaId;
+    assert.deepEqual(await s.listarPropostas(executor(a), T(f.equipe), filtros({ apos: deB })), []);
+    await a.query("SAVEPOINT apos");
+    await assert.rejects(s.listarPropostas(executor(a), T(f.equipe), filtros({ apos: "nao-e-uuid" })));
+    await a.query("ROLLBACK TO SAVEPOINT apos");
+  });
+});
+
+test("Etapa 3 r2: paginação com instantes de criação diferentes (cada proposta na própria transação): mais recente primeiro", { skip: !opt(), timeout: 600_000 }, async () => {
+  await comBancoExclusivo(async (x) => {
+    const s = servico();
+    await x.query("BEGIN");
+    const f = await montar(x);
+    await x.query("COMMIT");
+    // criado_em é imutável (gatilho da 151) e vem do instante da transação: uma transação por proposta.
+    const criadas: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      await x.query("BEGIN");
+      criadas.push((await preparar(f, { nomeReferencia: `Festa ${i}` }, x)).propostaId);
+      await x.query("COMMIT");
+    }
+    const instantes = (await x.query<{ id: string }>(`SELECT id::text AS id FROM propostas_fechamento WHERE empresa_id = $1::uuid ORDER BY criado_em DESC`, [f.c.empresa])).rows.map((l) => l.id);
+    assert.deepEqual(instantes, [...criadas].reverse(), "instantes distintos e crescentes");
+    const vistos: string[] = [];
+    let apos: string | null = null;
+    for (let pagina = 0; pagina < 5; pagina += 1) {
+      const lote: string[] = (await s.listarPropostas(executor(x), T(f.equipe), { situacao: null, unidadeId: null, data: null, busca: null, limite: 2, apos })).map((p) => p.id);
+      vistos.push(...lote);
+      if (lote.length < 2) break;
+      apos = lote[lote.length - 1];
+    }
+    assert.deepEqual(vistos, [...criadas].reverse(), "mais recente primeiro, sem repetir nem pular");
+    // Proposta criada DEPOIS do início da leitura não entra no meio da continuação (fica no topo, para a próxima leitura).
+    const primeira = (await s.listarPropostas(executor(x), T(f.equipe), { situacao: null, unidadeId: null, data: null, busca: null, limite: 2, apos: null })).map((p) => p.id);
+    await x.query("BEGIN");
+    const nova = (await preparar(f, { nomeReferencia: "Festa nova" }, x)).propostaId;
+    await x.query("COMMIT");
+    const seguinte = (await s.listarPropostas(executor(x), T(f.equipe), { situacao: null, unidadeId: null, data: null, busca: null, limite: 2, apos: primeira[1] })).map((p) => p.id);
+    assert.deepEqual(seguinte, [criadas[2], criadas[1]]);
+    assert.equal(seguinte.includes(nova), false);
+  });
+});
+
+/** Retrato do que as gravações tocam (proposta, versões, filhos e auditoria), para provar que um 409 não gravou nada. */
+async function retrato(pid: string) {
+  const q = async (sql: string) => (await a.query(sql, [pid])).rows;
+  return {
+    proposta: await q(`SELECT situacao, versao_vigente_id::text AS v, nome_referencia, token_hash, token_emitido_em::text AS t, cancelado_em::text AS c
+      FROM propostas_fechamento WHERE id = $1::uuid`),
+    versoes: await q(`SELECT id::text AS id, numero, publicada, versao_base_id::text AS b, conteudo::text AS conteudo, valida_ate::text AS va, motivo_interno,
+      conteudo_hash, chave_publicacao FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid ORDER BY numero`),
+    filhos: await q(`SELECT (SELECT count(*)::int FROM proposta_fechamento_versao_adicionais WHERE proposta_id = $1::uuid) AS ad,
+      (SELECT count(*)::int FROM proposta_fechamento_versao_buffet WHERE proposta_id = $1::uuid) AS bu`),
+    auditoria: await q(`SELECT count(*)::int AS n FROM auditoria WHERE entidade_id = $1::uuid`),
+  };
+}
+/** Recusa SEM desfazer (sem SAVEPOINT): o retrato tirado depois mostra o que a chamada teria gravado antes de recusar. */
+async function recusaSemDesfazer(p: () => Promise<unknown>, codigo: string): Promise<Erro & { details?: unknown }> {
+  let erro: (Erro & { details?: unknown }) | null = null;
+  try { await p(); } catch (e) { erro = e as Erro; }
+  assert.ok(erro, `${codigo}: passou`);
+  assert.equal(erro.code, codigo, `${codigo}: ${erro.code} ${erro.message}`);
+  return erro;
+}
+
+test("Etapa 3 r4: estadoEsperado nas cinco gravações: ausente = 400 (ZodError); situação, vigente, marca ou geração do link diferente = 409 sem gravar; certo = grava", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const s = servicoBruto();
+    const sw = servico();
+    // Proposta com rascunho (marca não nula): RASCUNHO recém-preparada, ou EMITIDA com o rascunho da próxima versão.
+    const comRascunhoEmitida = async () => {
+      const p = await emitida(f);
+      await sw.salvarRascunho(executor(a), T(f.equipe), p.propostaId, entrada(f, { convidados: 34 }), ctx());
+      return p.propostaId;
+    };
+    const casos: Array<{ nome: string; montar: () => Promise<string>; chamar: (pid: string, estado?: unknown) => Promise<unknown> }> = [
+      { nome: "PUT", montar: comRascunhoEmitida,
+        chamar: (pid, e) => s.salvarRascunho(executor(a), T(f.equipe), pid, e === undefined ? entrada(f, { convidados: 35 }) : { ...entrada(f, { convidados: 35 }), estadoEsperado: e }, ctx()) },
+      { nome: "publicar", montar: async () => (await preparar(f)).propostaId,
+        chamar: (pid, e) => s.publicarProposta(executor(a), T(f.gestao), pid, e === undefined ? { ...entrada(f), chavePublicacao: `pub-${randomUUID()}` } : pubE(f, e), ctx()) },
+      { nome: "revisar", montar: comRascunhoEmitida,
+        chamar: (pid, e) => s.publicarRevisao(executor(a), T(f.gestao), pid, e === undefined ? { ...entrada(f, { convidados: 36 }), chavePublicacao: `pub-${randomUUID()}` } : pubE(f, e, { convidados: 36 }), ctx()) },
+      { nome: "novo link", montar: comRascunhoEmitida,
+        chamar: (pid, e) => s.gerarNovoLink(executor(a), T(f.gestao), pid, e === undefined ? {} : { estadoEsperado: e }, ctx()) },
+      { nome: "cancelar", montar: comRascunhoEmitida,
+        chamar: (pid, e) => s.cancelarProposta(executor(a), T(f.gestao), pid, e === undefined ? { motivo: "Cliente desistiu" } : { motivo: "Cliente desistiu", estadoEsperado: e }, ctx()) },
+    ];
+    for (const caso of casos) {
+      const pid = await caso.montar();
+      const estado = (await s.estadoDaProposta(executor(a), f.c.empresa, pid))!;
+      assert.match(String(estado.marcaRascunho), /^[0-9a-f]{64}$/, `${caso.nome}: há rascunho`);
+      const antes = await retrato(pid);
+      // Ausente: ZodError (a rota responde 400 DADOS_INVALIDOS), antes de qualquer leitura.
+      await assert.rejects(caso.chamar(pid), (e: { name?: string }) => e.name === "ZodError", `${caso.nome}: ausente`);
+      assert.deepEqual(await retrato(pid), antes, `${caso.nome}: ausente não grava`);
+      const outraSituacao = estado.situacao === "RASCUNHO" ? "EMITIDA" : "RASCUNHO";
+      for (const [campo, errado] of [["situacao", outraSituacao], ["versaoVigenteId", randomUUID()], ["versaoVigenteId", estado.versaoVigenteId ? null : randomUUID()],
+        ["marcaRascunho", "0".repeat(64)], ["marcaRascunho", null],
+        // r5 (Astra r4 P1): a geração do link também conta.
+        ["geracaoLink", "0".repeat(64)], ["geracaoLink", estado.geracaoLink ? null : "f".repeat(64)]] as const) {
+        const erro = await recusaSemDesfazer(() => caso.chamar(pid, { ...estado, [campo]: errado }), "PROPOSTA_ALTERADA");
+        assert.equal(erro.httpStatus ?? erro.status, 409);
+        assert.deepEqual(Object.keys(erro.details as object).sort(), ["numeroVigente", "situacao"], `${caso.nome}/${campo}: detalhes resumidos`);
+        assert.equal((erro.details as { situacao: string }).situacao, estado.situacao);
+        assert.deepEqual(await retrato(pid), antes, `${caso.nome}/${campo}=${String(errado)}: nada gravado`);
+      }
+      // Estado certo: grava e devolve o estado novo, igual ao que o GET passa a mostrar.
+      const r = await caso.chamar(pid, estado) as { estado: unknown };
+      assert.notDeepEqual(await retrato(pid), antes, `${caso.nome}: certo grava`);
+      assert.deepEqual(r.estado, await s.estadoDaProposta(executor(a), f.c.empresa, pid), `${caso.nome}: estado devolvido`);
+      assert.deepEqual((await s.obterProposta(executor(a), T(f.equipe), pid)).estado, r.estado, `${caso.nome}: GET devolve o mesmo estado`);
+    }
+  });
+});
+
+test("Etapa 3 r5 (Astra r4 P1): a geração do link entra no estado esperado; duas rotações a partir da mesma leitura: a segunda recebe 409 e o primeiro link continua valendo", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const s = servicoBruto();
+    // RASCUNHO: sem link, geração null explícito.
+    const r = await preparar(f);
+    assert.equal(r.estado.geracaoLink, null, "rascunho sem link");
+    // Publicar emite o primeiro link: a geração passa a existir (opaca, 64 hex, sem relação com o token).
+    const pub = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, pubE(f, r.estado), ctx());
+    assert.match(String(pub.estado.geracaoLink), /^[0-9a-f]{64}$/);
+    assert.notEqual(pub.estado.geracaoLink, sha(pub.token!), "a geração não é o hash do token");
+    assert.notEqual(pub.estado.geracaoLink, pub.token);
+    // Duas telas leram o mesmo estado (o da publicação). A primeira gera um link novo: a geração muda.
+    const leitura = (await s.estadoDaProposta(executor(a), f.c.empresa, r.propostaId))!;
+    assert.deepEqual(leitura, pub.estado);
+    const l1 = await s.gerarNovoLink(executor(a), T(f.gestao), r.propostaId, { estadoEsperado: leitura }, ctx());
+    assert.notEqual(l1.estado!.geracaoLink, leitura.geracaoLink, "a rotação muda a geração");
+    assert.equal(l1.estado!.situacao, leitura.situacao);
+    assert.equal(l1.estado!.versaoVigenteId, leitura.versaoVigenteId);
+    assert.equal(l1.estado!.marcaRascunho, leitura.marcaRascunho);
+    // A segunda, com a mesma leitura (só a geração difere): 409, nada gravado, e o link da primeira continua o vigente.
+    const antes = await retrato(r.propostaId);
+    const erro = await recusaSemDesfazer(() => s.gerarNovoLink(executor(a), T(f.gestao), r.propostaId, { estadoEsperado: leitura }, ctx()), "PROPOSTA_ALTERADA");
+    assert.equal(erro.httpStatus ?? erro.status, 409);
+    assert.deepEqual(erro.details, { situacao: "EMITIDA", numeroVigente: 1 });
+    assert.deepEqual(await retrato(r.propostaId), antes, "a segunda rotação não gravou");
+    assert.equal((await situacao(r.propostaId)).token_hash, sha(l1.token!), "o primeiro link novo continua abrindo a proposta");
+    // Quem não viu a rotação também não publica revisão, não salva rascunho e não cancela com a leitura antiga.
+    await recusaSemDesfazer(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, pubE(f, leitura, { convidados: 41 }), ctx()), "PROPOSTA_ALTERADA");
+    await recusaSemDesfazer(() => s.salvarRascunho(executor(a), T(f.equipe), r.propostaId, { ...entrada(f, { convidados: 41 }), estadoEsperado: leitura }, ctx()), "PROPOSTA_ALTERADA");
+    await recusaSemDesfazer(() => s.cancelarProposta(executor(a), T(f.gestao), r.propostaId, { motivo: "Cliente desistiu", estadoEsperado: leitura }, ctx()), "PROPOSTA_ALTERADA");
+    assert.deepEqual(await retrato(r.propostaId), antes, "nenhuma das três gravou");
+    // Com a leitura nova, a revisão grava e não troca o link (a geração continua a mesma).
+    const rev = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, pubE(f, l1.estado!, { convidados: 41 }), ctx());
+    assert.equal(rev.estado.geracaoLink, l1.estado!.geracaoLink, "revisão não troca o link");
+    assert.equal((await situacao(r.propostaId)).token_hash, sha(l1.token!));
+    // O GET devolve a mesma geração; outra proposta tem geração diferente mesmo emitida no mesmo instante da transação.
+    assert.equal((await s.obterProposta(executor(a), T(f.equipe), r.propostaId)).estado?.geracaoLink, rev.estado.geracaoLink);
+    const outra = await emitida(f);
+    assert.notEqual(outra.estado.geracaoLink, pub.estado.geracaoLink, "a geração inclui o id da proposta");
+  });
+});
+
+test("Etapa 3 r4: casos nomeados (cancelar depois de outra aba publicar, Beto e Ana, rascunho antigo, repetições idempotentes)", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const s = servicoBruto();
+
+    // 1. A tela da Gestão abriu o RASCUNHO; outra aba publica; a primeira cancela: 409, a proposta segue EMITIDA, link válido.
+    const r = await preparar(f);
+    const telaRascunho = r.estado;
+    const pub = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, pubE(f, telaRascunho), ctx());
+    const erroCancelar = await recusaSemDesfazer(() => s.cancelarProposta(executor(a), T(f.gestao), r.propostaId,
+      { motivo: "Cliente desistiu", estadoEsperado: telaRascunho }, ctx()), "PROPOSTA_ALTERADA");
+    assert.deepEqual(erroCancelar.details, { situacao: "EMITIDA", numeroVigente: 1 });
+    const depois = (await a.query(`SELECT situacao, token_hash, cancelado_em FROM propostas_fechamento WHERE id = $1::uuid`, [r.propostaId])).rows[0];
+    assert.deepEqual(depois, { situacao: "EMITIDA", token_hash: sha(pub.token!), cancelado_em: null }, "continua EMITIDA com o mesmo link");
+    // Equipe também não cancela a partir da tela velha (antes: só o papel barrava).
+    await recusaSemDesfazer(() => s.cancelarProposta(executor(a), T(f.equipe), r.propostaId,
+      { motivo: "Cliente desistiu", estadoEsperado: telaRascunho }, ctx()), "PROPOSTA_ALTERADA");
+
+    // 2. Ana e Beto abrem a emitida (sem rascunho). Beto salva um rascunho; Ana publica com a marca antiga (null): 409; o
+    //    rascunho de Beto fica intacto (mesmo estado, mesmo conteúdo).
+    const telaAnaEBeto = pub.estado;
+    const beto = await s.salvarRascunho(executor(a), T(f.equipe), r.propostaId, { ...entrada(f, { convidados: 50 }), estadoEsperado: telaAnaEBeto }, ctx());
+    const conteudoBeto = (await a.query(`SELECT conteudo::text AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [beto.versaoId])).rows[0].c;
+    await recusaSemDesfazer(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, pubE(f, telaAnaEBeto, { convidados: 44 }), ctx()), "PROPOSTA_ALTERADA");
+    assert.deepEqual(await s.estadoDaProposta(executor(a), f.c.empresa, r.propostaId), beto.estado);
+    assert.equal((await a.query(`SELECT conteudo::text AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid AND NOT publicada`, [beto.versaoId])).rows[0].c, conteudoBeto);
+    // Ana também não salva por cima do rascunho de Beto.
+    await recusaSemDesfazer(() => s.salvarRascunho(executor(a), T(f.gestao), r.propostaId, { ...entrada(f, { convidados: 44 }), estadoEsperado: telaAnaEBeto }, ctx()), "PROPOSTA_ALTERADA");
+    assert.deepEqual(await s.estadoDaProposta(executor(a), f.c.empresa, r.propostaId), beto.estado);
+
+    // 3. Rascunho antigo com base diferente da vigente (como o fluxo da etapa 2 podia deixar): a marca o cobre (a tela que o
+    //    viu publica), e a versão publicada fica com base = vigente.
+    await a.query(`UPDATE proposta_fechamento_versoes SET versao_base_id = NULL WHERE id = $1::uuid AND NOT publicada`, [beto.versaoId]);
+    await recusaSemDesfazer(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, pubE(f, beto.estado, { convidados: 51 }), ctx()), "PROPOSTA_ALTERADA");
+    const atual = (await s.estadoDaProposta(executor(a), f.c.empresa, r.propostaId))!;
+    const corpo = pubE(f, atual, { convidados: 51 });
+    const v2 = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, corpo, ctx());
+    assert.equal((await a.query(`SELECT versao_base_id::text AS b FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [v2.versaoId])).rows[0].b, pub.versaoId);
+
+    // 4. Repetições idempotentes continuam ANTES da conferência: o mesmo corpo (com o estado de antes) devolve a mesma versão.
+    const repetida = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, corpo, ctx());
+    assert.deepEqual({ repetida: repetida.repetida, versaoId: repetida.versaoId, estado: repetida.estado }, { repetida: true, versaoId: v2.versaoId, estado: v2.estado });
+    // Mesma chave com o estado diferente = outro pedido: 409 de chave reutilizada, nada gravado.
+    await recusaSemDesfazer(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...corpo, estadoEsperado: { ...atual, marcaRascunho: null } }, ctx()),
+      "CHAVE_PUBLICACAO_REUTILIZADA");
+    // Criação com a mesma chave de intenção: devolve o estado ATUAL e a marca da criação; a tela compara os dois.
+    const chave = `nova-${randomUUID()}`;
+    const baseCriacao = entrada(f);
+    const c1 = await s.prepararProposta(executor(a), T(f.equipe), { ...baseCriacao, chaveIntencao: chave }, ctx());
+    const c2 = await s.prepararProposta(executor(a), T(f.equipe), { ...baseCriacao, chaveIntencao: chave }, ctx());
+    assert.deepEqual({ repetida: c2.repetida, estado: c2.estado, marca: c2.marcaCriacao }, { repetida: true, estado: c1.estado, marca: c1.estado.marcaRascunho });
+    await s.publicarProposta(executor(a), T(f.gestao), c1.propostaId, pubE(f, c1.estado, { convidados: 60 }), ctx());
+    const c3 = await s.prepararProposta(executor(a), T(f.equipe), { ...baseCriacao, chaveIntencao: chave }, ctx());
+    assert.equal(c3.estado.situacao, "EMITIDA", "a repetição mostra que outra aba publicou");
+    assert.equal(c3.marcaCriacao, c1.marcaCriacao);
+    assert.notEqual(c3.estado.marcaRascunho, c3.marcaCriacao);
   });
 });

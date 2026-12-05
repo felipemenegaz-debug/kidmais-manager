@@ -385,6 +385,8 @@ function carregarAgenda(adminFetch: (url: string, init: RequestInit) => Promise<
   return carregarComponente('components/admin/AdminDisponibilidade.tsx', {
     ...deps,
     './SaloesDoDia': { SaloesDoDia: () => null },
+    // Fechamento negociado (etapa 3): testado em components/admin/fechamentos-negociados/telas.test.ts.
+    './fechamentos-negociados/PropostasDaData': { usePropostasDaData: () => null, blocoPropostasDaData: () => null, enderecoNovoNegociado: () => '' },
     // Etapa A (motivo da indisponibilidade): leitura própria, testada em lib/agenda/ocupantes-do-dia*.test.ts.
     './CausasDaIndisponibilidade': { CausasDetalhadas: () => null, resumoDasCausas: () => '', useCausasDoDia: () => () => null },
     './AdminDisponibilidade.module.css': cssFalso,
@@ -427,6 +429,8 @@ function carregarAgendaComCausas(causas: (url: URL) => Promise<Response>) {
   return carregarComponente('components/admin/AdminDisponibilidade.tsx', {
     ...deps,
     './SaloesDoDia': { SaloesDoDia: () => null },
+    // Fechamento negociado (etapa 3): testado em components/admin/fechamentos-negociados/telas.test.ts.
+    './fechamentos-negociados/PropostasDaData': { usePropostasDaData: () => null, blocoPropostasDaData: () => null, enderecoNovoNegociado: () => '' },
     './CausasDaIndisponibilidade': moduloReal('components/admin/CausasDaIndisponibilidade.tsx', {
       '@/lib/http/admin-fetch': { adminFetch },
       '@/lib/pre-reserva/apresentacao-admin': preReserva,

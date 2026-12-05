@@ -174,3 +174,16 @@ test('Configurações (pedido de Felipe, 04/12/2026): um botão só, Meta, com o
     // O endereço registrado na Meta (META_OAUTH_REDIRECT_URI) segue servindo a tela inteira do WhatsApp.
     assert.ok(readFileSync('app/admin/configuracoes/whatsapp/page.tsx', 'utf8').includes('<WhatsappConfiguracao />'));
 });
+
+test('Fechamentos negociados: no grupo Operação logo depois da Agenda, para Equipe e Gestão, só com a chave ligada', () => {
+    const operacao = (p: Parameters<typeof itensNavegacao>[0]) => itensNavegacao(p).filter((item) => item.grupo === 'Operação').map((item) => item.href);
+    const href = '/admin/fechamentos/negociados';
+    for (const gestaoEmpresa of [false, true]) {
+        const ligada = operacao({ gestaoEmpresa, plataforma: false, fechamentoNegociado: true });
+        assert.equal(ligada.indexOf(href), ligada.indexOf('/admin/disponibilidade') + 1);
+        assert.equal(itensNavegacao({ gestaoEmpresa, plataforma: false, fechamentoNegociado: true }).find((item) => item.href === href)?.rotulo, 'Fechamentos negociados');
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false, fechamentoNegociado: false }).includes(href), false);
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false }).includes(href), false, 'ausente = oculto');
+    }
+    assert.equal(operacao(true).includes(href), false);
+});
