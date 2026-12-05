@@ -139,11 +139,32 @@ export function pendenciasPublicacao(
   return p;
 }
 
-/** "Antes de publicar, preencha a razão social da contratada e a cidade da assinatura." (ou só o que falta); "" sem pendência. */
-/** Prévia sem Gestão (bloco do modelo) com a razão social vazia no modelo: não é pendência confirmada da publicação. */
-export const MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL =
-  "A prévia sem os dados do Perfil da empresa precisa da razão social no modelo; quem gere a empresa confere o valor usado na publicação.";
+/**
+ * Prévia com dado pendente (decisão de Felipe, 04/12/2026): o PDF sai com um destaque legível no lugar do campo, em vez
+ * de ser recusado. Só no conteúdo entregue ao renderizador da prévia; nunca no rascunho nem na publicação.
+ */
+export const MARCA_PENDENCIA: Record<PendenciaPublicacao, string> = {
+  razao_social: "[razão social da contratada a preencher]",
+  cidade_assinatura: "[cidade da assinatura a preencher]",
+};
 
+/**
+ * Cópia do conteúdo com a marca no lugar de cada pendência (vazio ou 1 caractere). Pura: não altera a entrada.
+ * Sem pendência, devolve uma cópia igual. `pendencias` diz quais marcas entraram.
+ */
+export function comMarcasDaPrevia<C extends { contratada: { nome: string }; cidadeAssinatura: string }>(conteudo: C): { conteudo: C; pendencias: PendenciaPublicacao[] } {
+  const pendencias = pendenciasPublicacao(conteudo, null);
+  return {
+    conteudo: {
+      ...conteudo,
+      contratada: { ...conteudo.contratada, ...(pendencias.includes("razao_social") ? { nome: MARCA_PENDENCIA.razao_social } : {}) },
+      ...(pendencias.includes("cidade_assinatura") ? { cidadeAssinatura: MARCA_PENDENCIA.cidade_assinatura } : {}),
+    },
+    pendencias,
+  };
+}
+
+/** "Antes de publicar, preencha a razão social da contratada e a cidade da assinatura." (ou só o que falta); "" sem pendência. */
 export function mensagemPendencias(p: readonly PendenciaPublicacao[]) {
   return p.length ? `Antes de publicar, preencha ${p.map((x) => TEXTO_PENDENCIA[x]).join(" e ")}.` : "";
 }

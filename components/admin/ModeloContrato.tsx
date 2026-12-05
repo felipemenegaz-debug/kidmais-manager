@@ -78,6 +78,8 @@ export default function ModeloContrato() {
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
   const [conteudo, setConteudo] = useState<ConteudoTela | null>(null);
   const [contratada, setContratada] = useState<ContratadaEfetiva | null>(null);
+  // O rascunho aberto acabou de ser lido do PDF nesta tela (não reaberto pela lista nem de "Corrigir modelo em uso").
+  const [recemLido, setRecemLido] = useState(false);
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [ocupado, setOcupado] = useState(false);
   // Só a leitura pela IA (ler/reler) mostra "Lendo o contrato com IA…"; as demais operações usam só `ocupado`.
@@ -128,12 +130,14 @@ export default function ModeloContrato() {
     return controle;
   }
 
-  function abrir(r: Rascunho | null) {
+  /** recemLido: o rascunho vem da leitura do PDF agora ("Ler contrato"/"Ler de novo"); só então o aviso diz "Modelo importado.". */
+  function abrir(r: Rascunho | null, recemLidoAgora = false) {
     // Fecha a abertura anterior: respostas em voo dela deixam de valer (o servidor ainda pode gravar um envio já feito).
     controleAtualRef.current?.descartar();
     const abertura = ++aberturaRef.current;
     pedidoAberturaRef.current++;
     setRascunho(r);
+    setRecemLido(Boolean(r) && recemLidoAgora);
     setConteudo(r?.revisao ? comIds(r.revisao.conteudo, novoId) : null);
     setContratada(r?.contratadaEfetiva ?? null);
     const novo = r ? controleDe(r, abertura) : null;
@@ -199,9 +203,9 @@ export default function ModeloContrato() {
    * O desfecho só é escrito se, DEPOIS da recarga, nenhum outro rascunho foi aberto nem pedido (QA Sol r4, P3): o pedido
    * é renovado depois do eventual abrir(null), que já o invalidaria.
    */
-  async function abrirPeloGet(r: Rascunho, vale: () => boolean): Promise<'ABERTO' | 'ENCERRADO' | null> {
+  async function abrirPeloGet(r: Rascunho, vale: () => boolean, recemLidoAgora = false): Promise<'ABERTO' | 'ENCERRADO' | null> {
     if (!vale()) return null;
-    if (r.situacao === 'RASCUNHO') { abrir(r); return 'ABERTO'; }
+    if (r.situacao === 'RASCUNHO') { abrir(r, recemLidoAgora); return 'ABERTO'; }
     if (rascunhoRef.current?.id === r.id) abrir(null);
     const segue = pedirAbertura(capturarAbertura());
     const atualizado = await carregarPainel().then(() => true, () => false);
@@ -211,7 +215,7 @@ export default function ModeloContrato() {
   /** A leitura pela IA não traz a contratada efetiva: abre pelo GET do rascunho, que compõe (Gestão) (revisão Astra P2-2). */
   async function abrirLido(lido: Rascunho, vale: () => boolean) {
     const completo: Rascunho = lido.revisao ? await lerJson(await adminFetch(`${API}/${lido.id}`)) : lido;
-    await abrirPeloGet(completo, vale);
+    await abrirPeloGet(completo, vale, true);
   }
   const abrirRascunho = (id: string) => executar(async (vigente) => {
     const vale = pedirAbertura(vigente);
@@ -551,7 +555,7 @@ export default function ModeloContrato() {
       {aviso && <p role="status">{aviso}</p>}
       {rascunho.correcao && <p className={imp.ajuda}>{AVISO_CORRECAO}</p>}
       {rascunho.correcao && painel && avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo) && <p className={imp.alerta}>{avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo)}</p>}
-      <AvisoPendencias pendencias={pendencias} razaoSocialAConferir={razaoSocialAConferir} perfilComErro={contratada?.estado === 'ERRO'} />
+      <AvisoPendencias pendencias={pendencias} razaoSocialAConferir={razaoSocialAConferir} perfilComErro={contratada?.estado === 'ERRO'} recemLido={recemLido} />
       {encerrado && <section className={imp.alerta} role="alert">
         <strong>✕ {mensagemEncerrado(encerrado)}</strong> O texto abaixo fica só para consulta.
         <div className={styles.actions}><button type="button" onClick={() => abrir(null)}>Voltar à lista</button></div>
