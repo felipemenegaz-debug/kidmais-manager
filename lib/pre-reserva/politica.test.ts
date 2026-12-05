@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { vencimentoDaGarantia, garantiaAte, POLITICA_PRE_RESERVA, referenciaTransferencia, sinalDaOferta } from './politica.ts';
+import { extrairCodigoPix, vencimentoDaGarantia, garantiaAte, POLITICA_PRE_RESERVA, referenciaTransferencia, sinalDaOferta } from './politica.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 
 test('garantia pelos limites exatos de 24 e 48 horas', () => {
@@ -29,6 +29,38 @@ test('EndToEndId obrigatório preserva o sufixo do identificador bancário', () 
   const ref = 'E12345678202611201234aBc34567890';
   assert.equal(referenciaTransferencia(' '+ref+' '),ref);
   for (const v of ['', 'txid', ref.slice(1), ref.replace('a','-'), ref+'0']) assert.throws(()=>referenciaTransferencia(v));
+  assert.throws(() => referenciaTransferencia(`ID da transação: ${ref}`), {
+    message: 'Informe o código do Pix recebido: começa com E e tem 32 caracteres.',
+  });
+});
+
+test('extrai o código do Pix digitado ou colado', () => {
+  const codigo = 'E1234567820261120123412345678901';
+  const misto = 'E12345678202611201234aBc34567890';
+  const casos = [
+    ['código limpo', codigo, codigo],
+    ['com espaços, tabulação, NBSP e quebra de linha', ` ${codigo.slice(0, 10)}\t\n${codigo.slice(10, 20)}\u00a0${codigo.slice(20)} `, codigo],
+    ['comprovante com rótulos', `Comprovante Pix\nValor: R$ 100,00\nID/Transação: ${codigo}\nData: 21/11/2026`, codigo],
+    ['mesmo código duas vezes', `ID: ${codigo}\nIdentificador: ${codigo}`, codigo],
+    ['sufixo com minúsculas', `Identificador: ${misto}`, misto],
+    ['zero-width no meio', `${codigo.slice(0, 15)}\u200b${codigo.slice(15)}`, codigo],
+    ['limite exato de 5.000 caracteres', `${codigo}${' '.repeat(5_000 - codigo.length)}`, codigo],
+  ];
+  for (const [caso, entrada, esperado] of casos) assert.equal(extrairCodigoPix(entrada), esperado, caso);
+});
+
+test('rejeita comprovante sem código isolado, ambíguo ou longo demais', () => {
+  const codigo = 'E12345678202611201234aBc34567890';
+  const semCodigo = 'Não achei o código do Pix. Ele começa com E e tem 32 caracteres.';
+  for (const entrada of ['', `ID: x${codigo}`, `ID: ${codigo}x`, `e${codigo.slice(1)}`]) {
+    assert.throws(() => extrairCodigoPix(entrada), { message: semCodigo });
+  }
+  assert.throws(() => extrairCodigoPix(`ID: ${codigo}\nOutro ID: ${codigo.toUpperCase()}`), {
+    message: 'Achei mais de um código. Cole só o código do Pix recebido.',
+  });
+  assert.throws(() => extrairCodigoPix(`${codigo}${' '.repeat(5_001 - codigo.length)}`), {
+    message: 'Cole só o trecho do comprovante com o código.',
+  });
 });
 
 test('Gestão comprovada, plano e Pix governam alterações e desligamento', async () => {

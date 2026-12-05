@@ -1,4 +1,4 @@
-import { POLITICA_PRE_RESERVA, referenciaTransferencia } from './politica.ts';
+import { extrairCodigoPix, POLITICA_PRE_RESERVA, referenciaTransferencia } from './politica.ts';
 
 export type ConfiguracaoPreReserva = {
   habilitada: boolean; sinalCentavos: number; versao: number;
@@ -106,7 +106,7 @@ export function corpoConfiguracao(habilitada: boolean, valor: string, versao: nu
 export type AcaoSinal = 'CONFIRMAR' | 'REGISTRAR_DIVERGENTE_A_DEVOLVER';
 
 export function corpoSinal(aceiteSequencia: number, referencia: string, valor: string, acao: AcaoSinal) {
-  return { aceiteSequencia, referencia: referenciaTransferencia(referencia), valorCentavos: centavos(valor), acao };
+  return { aceiteSequencia, referencia: referenciaTransferencia(extrairCodigoPix(referencia)), valorCentavos: centavos(valor), acao };
 }
 
 export function corpoBaixa(original: string, referencia: string, valor: string, integral: string, data: string, hora: string, extratoConferido: boolean) {

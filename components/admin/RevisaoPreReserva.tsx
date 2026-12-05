@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { formatarMoeda } from '@/lib/contratos/documento/formatters';
 import { corpoSinal, formatarInstanteSP, rotuloDestino, rotuloMotivo, type AcaoSinal, type RevisaoPreReserva as Dados } from '@/lib/pre-reserva/apresentacao-admin';
+import { extrairCodigoPix } from '@/lib/pre-reserva/politica';
 import styles from './RevisaoComercial.module.css';
 import { ComprovantesDoSinal } from './ComprovantesDoSinal';
 
@@ -14,11 +15,25 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
 }) {
   const [valor, setValor] = useState('');
   const [referencia, setReferencia] = useState('');
+  const [{ codigo, erro: erroPix }, setValidacaoPix] = useState<{ codigo?: string; erro?: string }>({});
+  const dicaPixId = useId();
+  const erroPixId = useId();
   const [divergente, setDivergente] = useState<ReturnType<typeof corpoSinal> | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [desatualizada, setDesatualizada] = useState(false);
   const [erro, setErro] = useState('');
   const [mensagem, setMensagem] = useState('');
+
+  function validarCodigoPix() {
+    try {
+      setValidacaoPix({ codigo: extrairCodigoPix(referencia) });
+      return true;
+    } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      setValidacaoPix({ erro: e.message });
+      return false;
+    }
+  }
 
   async function enviar(acao: AcaoSinal) {
     if (ocupado || desatualizada || (acao !== 'CONFIRMAR' && !divergente)) return;
@@ -27,6 +42,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
     setMensagem('');
     setDivergente(null);
     try {
+      if (acao === 'CONFIRMAR' && !validarCodigoPix()) return;
       const corpo = acao === 'CONFIRMAR'
         ? corpoSinal(dados.sequencia, referencia, valor, acao)
         : { ...divergente!, acao };
@@ -35,7 +51,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
       });
       const json = await resposta.json();
       if (!resposta.ok) {
-        const aviso = json.erro ?? 'Confira o valor e o identificador da transferência no extrato.';
+        const aviso = json.erro ?? 'Confira o valor e o código do Pix no extrato.';
         if (resposta.status === 409) {
           try {
             const atual = await atualizar();
@@ -55,6 +71,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
         : 'Sinal registrado.');
       setValor('');
       setReferencia('');
+      setValidacaoPix({});
       try { await atualizar(); }
       catch {
         setDesatualizada(true);
@@ -98,10 +115,15 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
         <input inputMode="decimal" value={valor} required disabled={ocupado || desatualizada}
           onChange={(e) => { setValor(e.target.value); setDivergente(null); }} />
       </label>
-      <label>Identificador da transferência no extrato (EndToEndId)
-        <input value={referencia} required disabled={ocupado || desatualizada}
-          onChange={(e) => { setReferencia(e.target.value); setDivergente(null); }} />
+      <label>Código do Pix (EndToEndId)
+        <textarea rows={2} value={referencia} required disabled={ocupado || desatualizada}
+          aria-describedby={erroPix ? `${dicaPixId} ${erroPixId}` : dicaPixId} aria-invalid={!!erroPix}
+          onBlur={validarCodigoPix}
+          onChange={(e) => { setReferencia(e.target.value); setDivergente(null); setValidacaoPix({}); }} />
       </label>
+      <small id={dicaPixId}>Começa com E e tem 32 caracteres. No comprovante ou no extrato do banco aparece como &quot;ID da transação&quot;, &quot;Identificador&quot;, &quot;ID/Transação&quot; ou &quot;Código de autenticação&quot;. Pode colar o texto do comprovante: o sistema acha o código.</small>
+      {erroPix && <p id={erroPixId} className={styles.error} role="alert">{erroPix}</p>}
+      {codigo && <p role="status">Código encontrado: {codigo}</p>}
       <div className={styles.actions}>
         <button type="submit" disabled={ocupado || desatualizada}>Confirmar sinal</button>
         {divergente && divergente.aceiteSequencia === dados.sequencia && <button type="button" disabled={ocupado || desatualizada}
