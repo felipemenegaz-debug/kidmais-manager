@@ -5,7 +5,8 @@ import styles from './MotivoPerda.module.css';
 /**
  * Motivo da perda como opções de escolha única (23/11/2026). A lista nativa dentro das janelas não abria com clique na
  * máquina de Felipe (só pelo teclado); seis opções visíveis evitam a lista e mostram tudo de uma vez.
- * Usado pela recusa do pedido (RevisaoComercial) e pela perda no Funil (Oportunidades).
+ * Usado pelo cancelamento do fechamento (CancelarFechamento: revisão, ficha do cliente e Contratos → "Para gerar") e pela
+ * perda no Funil (Oportunidades).
  */
 export function MotivoPerda({ valor, aoMudar, desativado, nome }: { valor: string; aoMudar: (motivo: string) => void; desativado?: boolean; nome: string }) {
   return <fieldset className={styles.motivos} disabled={desativado}>

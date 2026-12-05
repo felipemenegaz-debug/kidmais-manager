@@ -31,6 +31,19 @@ export const cssFalso = { default: new Proxy({}, { get: (_alvo, chave) => String
 
 type Efeito = { indice: number; fn: () => void | (() => void); deps?: readonly unknown[] };
 
+const MODULO_REAL = Symbol('moduloReal');
+type ModuloReal = { [MODULO_REAL]: true; arquivo: string; deps: Record<string, unknown> };
+
+/**
+ * Dependência carregada do arquivo real (TSX), com os mesmos hooks isolados do componente: os hooks dela usam o mesmo
+ * cursor do render do pai. O require fica restrito a react, react/jsx-runtime e às dependências informadas.
+ */
+export function moduloReal(arquivo: string, deps: Record<string, unknown> = {}): ModuloReal {
+  return { [MODULO_REAL]: true, arquivo, deps };
+}
+
+const ehModuloReal = (v: unknown): v is ModuloReal => typeof v === 'object' && v !== null && MODULO_REAL in v;
+
 export function carregarComponente(arquivo: string, deps: Record<string, unknown>) {
   const slots: unknown[] = [];
   const depsAnteriores = new Map<number, readonly unknown[] | undefined>();
@@ -78,6 +91,18 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   new Function('require', 'exports', ts.transpileModule(readFileSync('components/identidade/reserva-email.ts', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText)((id: string) => { assert(id === 'react', `dependência não prevista: ${id}`); return hooks; }, reservaEmail);
+  for (const [id, dep] of Object.entries(deps)) {
+    if (!ehModuloReal(dep)) continue;
+    const exportado: Record<string, unknown> = {};
+    const permitidos: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': jsx, ...dep.deps };
+    new Function('require', 'exports', ts.transpileModule(readFileSync(dep.arquivo, 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText)((pedido: string) => {
+      assert(pedido in permitidos, `dependência não prevista em ${dep.arquivo}: ${pedido}`);
+      return permitidos[pedido];
+    }, exportado);
+    deps = { ...deps, [id]: exportado };
+  }
   const todos: Record<string, unknown> = { '@/components/JanelaConfirmacao': { dialogo }, react: hooks, 'react/jsx-runtime': jsx, '@/lib/enderecos/cliente': { enderecoFinal: () => false }, '@/lib/http/busca-na-aba': { lerBuscaDaAba: () => '', guardarBuscaNaAba: () => undefined }, '@/components/identidade/reserva-email': reservaEmail, './sondagem-visitas': sondagemVisitas, ...deps };
   todos['@/lib/oportunidades/modelo'] ??= modeloOportunidades;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
