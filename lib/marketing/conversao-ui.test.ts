@@ -65,6 +65,8 @@ test("motivos da cobertura em linguagem simples pelo código; código desconheci
   assert.equal(motivoTexto({ codigo: "CONVERSAS_WHATSAPP_SEM_CARTAO", quantidade: 4, descricao: "x" }), "4 conversas do WhatsApp no período que não viraram cartão.");
   assert.equal(motivoTexto({ codigo: "CONVERSAS_WHATSAPP_SEM_CARTAO", quantidade: 1, descricao: "x" }), "1 conversa do WhatsApp no período que não virou cartão.");
   assert.match(motivoTexto({ codigo: "CONVERSAS_WHATSAPP_SEM_CARTAO", quantidade: null, descricao: "x" }), /não dá para contar/);
+  assert.equal(motivoTexto({ codigo: "ANTERIOR_A_MEDICAO", quantidade: 1, descricao: "x" }), "1 negociação começou antes da medição, sem origem: fica na linha “De antes da medição”.");
+  assert.equal(motivoTexto({ codigo: "ANTERIOR_A_MEDICAO", quantidade: 2, descricao: "x" }), "2 negociações começaram antes da medição, sem origem: ficam na linha “De antes da medição”.");
   assert.equal(motivoTexto({ codigo: "SEM_DATA_DE_ASSINATURA", quantidade: 2, descricao: "x" }), "2 contratos importados sem data de assinatura: não entram em nenhum período.");
   for (const codigo of ["ANTERIOR_A_MEDICAO", "SEM_DATA_DE_ASSINATURA", "PROPOSTA_SO_INFERIDA", "PROPOSTA_HISTORICO_SEM_EVIDENCIA", "PERDA_SEM_DATA", "SEM_PRIMEIRO_CONTATO", "CONVERSAS_WHATSAPP_SEM_CARTAO"]) {
     const t = motivoTexto({ codigo, quantidade: 3, descricao: "DESCRICAO DO SERVIDOR" });
