@@ -1,14 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MENSAGEM_CAMPO_CURTO, camposCurtos, conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, type ConteudoModelo } from "./conteudo.ts";
-import { CODIGO_PENDENCIA, MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL, comporContratada, erroContratada, mensagemPendencias, pendenciasPublicacao, type PerfilSede } from "./contratada.ts";
+import { CODIGO_PENDENCIA, MARCA_PENDENCIA, comMarcasDaPrevia, comporContratada, erroContratada, mensagemPendencias, pendenciasPublicacao, type PerfilSede } from "./contratada.ts";
 import { leituraContratoSchema } from "./leitura.ts";
 import { acaoModeloSchema, corpoPatchModeloSchema } from "./rota-schemas.ts";
-import { previaModeloContrato, salvarRevisaoContrato } from "./servico.ts";
+import { AVISO_PREVIA_A_PREENCHER, documentoDaPrevia, previaModeloContrato, publicarModeloContrato, salvarRevisaoContrato } from "./servico.ts";
 
 /**
  * Modelo de contrato importado com a razão social e a cidade da assinatura em branco (staging, 03/12/2026): o rascunho
- * aceita os dois vazios; publicar e prévia recusam com a mensagem que nomeia o campo, pelo valor EFETIVO.
+ * aceita os dois vazios; publicar recusa com a mensagem que nomeia o campo, pelo valor EFETIVO. A prévia gera o PDF
+ * com a marca "[… a preencher]" no lugar do campo pendente (decisão de Felipe, 04/12/2026).
  */
 const D1: ConteudoModelo = {
   titulo: "Contrato de Festa",
@@ -81,12 +82,92 @@ test("mensagens: um, outro e ambos", () => {
   assert.equal(mensagemPendencias([]), "");
 });
 
-test("prévia: rascunho incompleto é recusado com código próprio e a mensagem do campo (não erro genérico)", () => {
-  for (const [c, msg] of [[vazio("", ""), AMBOS], [vazio("", "Goiânia/GO"), SO_NOME], [vazio("Buffet", "  "), SO_CIDADE]] as const) {
-    assert.throws(() => previaModeloContrato(c), (e: { code?: string; httpStatus?: number; message?: string }) => e.code === CODIGO_PENDENCIA && e.httpStatus === 409 && e.message === msg);
+// Decisão de Felipe (04/12/2026): a prévia com campo pendente GERA o PDF, com a marca no lugar do campo.
+const MARCA_NOME = "[razão social da contratada a preencher]";
+const MARCA_CIDADE = "[cidade da assinatura a preencher]";
+const textoDoDocumento = (d: ReturnType<typeof documentoDaPrevia>) => [...d.contratada, ...d.assinatura].join("\n");
+const AVISO = "PRÉVIA COM DADOS FICTÍCIOS — sem valor contratual.";
+const AVISO_SEM_PERFIL = "PRÉVIA COM DADOS FICTÍCIOS E SEM OS DADOS DO PERFIL — sem valor contratual.";
+
+/** Gera PDF e documento; confere marcas, aviso e que a entrada não mudou. */
+function confereMarcas(c: ConteudoModelo, esperado: { nome: boolean; cidade: boolean }, opcoes: { semPerfil?: boolean } = {}) {
+  const antes = structuredClone(c);
+  const pdf = previaModeloContrato(c, opcoes);
+  assert.ok(Buffer.isBuffer(pdf) && pdf.length > 1000, "gera o PDF");
+  const doc = documentoDaPrevia(c, opcoes);
+  const texto = textoDoDocumento(doc);
+  assert.equal(texto.includes(MARCA_NOME), esperado.nome, `marca da razão social: ${texto}`);
+  assert.equal(texto.includes(MARCA_CIDADE), esperado.cidade, `marca da cidade: ${texto}`);
+  if (esperado.nome) {
+    assert.ok(doc.contratada[0].startsWith(`CONTRATADA: ${MARCA_NOME}`));
+    assert.ok(doc.assinatura.includes(`CONTRATADA: ${MARCA_NOME}`));
   }
-  const pdf = previaModeloContrato(D1);
-  assert.ok(pdf.length > 1000, "completo gera o PDF");
+  if (esperado.cidade) assert.ok(doc.assinatura[0].startsWith(`${MARCA_CIDADE}, `));
+  const base = opcoes.semPerfil ? AVISO_SEM_PERFIL : AVISO;
+  assert.equal(doc.avisoHomologacao, esperado.nome || esperado.cidade ? `${base} ${AVISO_PREVIA_A_PREENCHER}` : base);
+  assert.match(String(doc.avisoHomologacao), /sem valor contratual/);
+  assert.deepEqual(c, antes, "o rascunho de entrada não é alterado");
+}
+
+test("prévia: rascunho incompleto gera o PDF com a marca no lugar do campo pendente (não recusa)", () => {
+  assert.equal(MARCA_PENDENCIA.razao_social, MARCA_NOME);
+  assert.equal(MARCA_PENDENCIA.cidade_assinatura, MARCA_CIDADE);
+  confereMarcas(vazio("", "Goiânia/GO"), { nome: true, cidade: false });
+  confereMarcas(vazio("Buffet", "  "), { nome: false, cidade: true });
+  confereMarcas(vazio("", ""), { nome: true, cidade: true });
+  confereMarcas(vazio("Buffet", "G"), { nome: false, cidade: true });
+  confereMarcas(D1, { nome: false, cidade: false });
+  const doc = documentoDaPrevia(D1);
+  assert.ok(doc.contratada[0].startsWith("CONTRATADA: Buffet do Modelo"));
+  assert.ok(doc.assinatura[0].startsWith("Goiânia/GO, "));
+});
+
+test("comMarcasDaPrevia: pura, só nos campos pendentes; sem pendência devolve igual", () => {
+  const entrada = vazio("A", " ");
+  const antes = structuredClone(entrada);
+  const r = comMarcasDaPrevia(entrada);
+  assert.deepEqual(r.pendencias, ["razao_social", "cidade_assinatura"]);
+  assert.equal(r.conteudo.contratada.nome, MARCA_NOME);
+  assert.equal(r.conteudo.cidadeAssinatura, MARCA_CIDADE);
+  assert.equal(r.conteudo.contratada.documento, D1.contratada.documento, "o resto da contratada fica");
+  assert.deepEqual(r.conteudo.clausulas, D1.clausulas);
+  assert.deepEqual(entrada, antes, "entrada intacta");
+  assert.notEqual(r.conteudo, entrada);
+  const sem = comMarcasDaPrevia(D1);
+  assert.deepEqual(sem.pendencias, []);
+  assert.deepEqual(sem.conteudo, D1);
+});
+
+test("prévia: outras recusas iguais (campo desconhecido 409; schema de edição continua estrito)", () => {
+  const desconhecido = { ...vazio("", ""), clausulas: [...D1.clausulas, { titulo: null, texto: "{{campo.inexistente}}" }] };
+  assert.throws(() => previaModeloContrato(desconhecido), (e: { code?: string; httpStatus?: number }) => e.code === "CAMPO_DESCONHECIDO" && e.httpStatus === 409);
+  assert.throws(() => previaModeloContrato({ ...D1, extra: 1 } as ConteudoModelo), (e: { issues?: unknown[] }) => Array.isArray(e.issues));
+  assert.throws(() => previaModeloContrato({ ...D1, clausulas: [] }), (e: { issues?: unknown[] }) => Array.isArray(e.issues));
+});
+
+test("publicar com pendência continua recusando 409 com a mesma mensagem (sem gravar)", async () => {
+  for (const [c, msg] of [[vazio("", ""), AMBOS], [vazio("", "Goiânia/GO"), SO_NOME], [vazio("Buffet", "  "), SO_CIDADE], [vazio("A", "Goiânia/GO"), SO_NOME]] as const) {
+    const sqls: string[] = [];
+    // Empresa sem perfil (perfilDoTenantOuNulo → nenhuma linha): a contratada é a do modelo.
+    const tx = { async query(sql: string) {
+      sqls.push(sql);
+      if (/to_regclass/.test(sql)) return { rows: [{ ok: true }], rowCount: 1 };
+      if (/FROM importacoes_comerciais/.test(sql)) return { rows: [{ revisao: { conteudo: c, avisos: [] }, versao: 3, situacao: "RASCUNHO" }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    } };
+    const efetiva = comporContratada(null, c);
+    const conferida = { origem: efetiva.origem!, perfilVersao: efetiva.perfilVersao, sha256: efetiva.sha256! };
+    await assert.rejects(
+      publicarModeloContrato(tx as never, { empresaId: "00000000-0000-4000-8000-000000000001", usuarioId: "u", requestId: "r" }, "id", 3, { revisadoPorPessoa: true }, conferida),
+      (e: { code?: string; httpStatus?: number; message?: string }) => {
+        assert.equal(e.code, CODIGO_PENDENCIA, String(e.message));
+        assert.equal(e.httpStatus, 409);
+        assert.equal(e.message, msg);
+        return true;
+      },
+    );
+    assert.ok(!sqls.some((s) => /INSERT INTO modelos_contrato_empresa|SET situacao = 'PUBLICADA'/.test(s)), "nada publicado");
+  }
 });
 
 // Revisão Astra r1 (P2): a exceção é só para VAZIO. Com valor, valem os 2 caracteres do publicado.
@@ -110,24 +191,24 @@ test("Salvar com 1 caractere: recusado antes de qualquer gravação", async () =
   assert.ok(!sqls.some((s) => /UPDATE importacoes_comerciais/.test(s)), "nada gravado");
 });
 
-test("prévia (edição não salva): 1 caractere chega ao serviço e volta com a mensagem do campo, não 'Dados inválidos'", () => {
+test("prévia (edição não salva): 1 caractere chega ao serviço e gera o PDF com a marca no lugar, não 'Dados inválidos'", () => {
   assert.equal(acaoModeloSchema.safeParse({ acao: "previa", conteudo: vazio("A", "G") }).success, true);
   assert.equal(conteudoEdicaoSchema.safeParse({ ...vazio("A", "G"), extra: 1 }).success, false, "continua estrito");
-  for (const [c, msg] of [[vazio("A", "Goiânia/GO"), SO_NOME], [vazio("Buffet", "G"), SO_CIDADE], [vazio("A", " G "), AMBOS]] as const) {
-    assert.throws(() => previaModeloContrato(c), (e: { code?: string; message?: string }) => e.code === CODIGO_PENDENCIA && e.message === msg);
-  }
+  confereMarcas(vazio("A", "Goiânia/GO"), { nome: true, cidade: false });
+  confereMarcas(vazio("Buffet", "G"), { nome: false, cidade: true });
+  confereMarcas(vazio("A", " G "), { nome: true, cidade: true });
+  // O 1 caractere não aparece no documento: a marca o substitui.
+  assert.ok(!documentoDaPrevia(vazio("Buffet", "G")).assinatura[0].startsWith("G,"));
 });
 
-// Revisão Astra r2 (P3): prévia sem Gestão usa o bloco do modelo; a razão social vazia não é pendência confirmada.
-test("prévia sem Gestão (semPerfil): razão social vazia explica que a Gestão confere; a cidade continua pendência", () => {
-  const rejeita = (c: ConteudoModelo, msg: string) =>
-    assert.throws(() => previaModeloContrato(c, { semPerfil: true }), (e: { code?: string; httpStatus?: number; message?: string }) => e.code === CODIGO_PENDENCIA && e.httpStatus === 409 && e.message === msg);
-  rejeita(vazio("", "Goiânia/GO"), MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL);
-  rejeita(vazio("A", "Goiânia/GO"), MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL);
-  rejeita(vazio("", " "), `${MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL} ${SO_CIDADE}`);
-  rejeita(vazio("Buffet", ""), SO_CIDADE);
-  assert.ok(!/Antes de publicar, preencha a razão social/.test(MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL));
-  assert.ok(previaModeloContrato(D1, { semPerfil: true }).length > 1000, "completo gera o PDF");
+// Revisão Astra r2 (P3) e decisão de Felipe (04/12/2026): sem Gestão a prévia usa o bloco do modelo; razão social em
+// branco sai com a marca (o perfil pode fornecê-la na publicação), com o aviso "sem os dados do perfil".
+test("prévia sem Gestão (semPerfil): razão social em branco gera com a marca; a cidade também", () => {
+  confereMarcas(vazio("", "Goiânia/GO"), { nome: true, cidade: false }, { semPerfil: true });
+  confereMarcas(vazio("A", "Goiânia/GO"), { nome: true, cidade: false }, { semPerfil: true });
+  confereMarcas(vazio("", " "), { nome: true, cidade: true }, { semPerfil: true });
+  confereMarcas(vazio("Buffet", ""), { nome: false, cidade: true }, { semPerfil: true });
+  confereMarcas(D1, { nome: false, cidade: false }, { semPerfil: true });
 });
 
 test("camposCurtos: mensagem da tela antes de salvar", () => {
