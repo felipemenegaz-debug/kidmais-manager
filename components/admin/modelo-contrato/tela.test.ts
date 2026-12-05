@@ -803,3 +803,59 @@ test('P3b: falha de rede no GET da correção aparece em português, não "Faile
   assert.doesNotMatch(texto(t.arvore), /Failed to fetch/);
   assert.equal(t.badge(), '', 'o editor não abriu');
 });
+
+// Decisão de Felipe (04/12/2026): "Modelo importado." só logo depois da leitura do PDF nesta tela.
+test('recemLido: "Ler contrato" abre com recemLido; reabrir pela lista e "Corrigir modelo em uso" abrem sem', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(PAINEL);
+  await t.atualizar();
+  await escolherArquivo(t);
+  clicar(achar(t.arvore, Botao, 'Ler contrato'));
+  await t.atualizar();
+  t.ultimo('POST', '/api/admin/inteligencia/modelo-contrato').responder(incompleto('C', '', '', undefined));
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/C`).responder(incompleto('C', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  await t.atualizar();
+  assert.equal(t.parte('AvisoPendencias')!.props.recemLido, true, 'acabou de ler o PDF');
+  clicar(t.botao('Voltar à lista'));
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder?.(PAINEL);
+  await t.atualizar();
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[0]);
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/A`).responder(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  await t.atualizar();
+  assert.equal(t.badge(), 'v.pdf');
+  assert.equal(t.parte('AvisoPendencias')!.props.recemLido, false, 'rascunho salvo reaberto pela lista');
+
+  const c = montar();
+  await c.atualizar();
+  c.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await c.atualizar();
+  clicar(c.botao(emUsoMod.BOTAO_CORRIGIR));
+  await c.atualizar();
+  c.ultimo('POST', API_PAINEL).responder({ id: 'K', reaberto: false });
+  await c.atualizar();
+  c.ultimo('GET', `${API_PAINEL}/K`).responder({ ...incompleto('K', '', '', contratadaMod.comporContratada(null, D1('x'))), correcao: true });
+  await c.atualizar();
+  assert.equal(c.parte('AvisoPendencias')!.props.recemLido, false, 'rascunho de correção');
+});
+
+test('recemLido: "Ler de novo" também é leitura do PDF nesta tela', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(PAINEL);
+  await t.atualizar();
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[0]);
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/A`).responder({ ...rascunho('A', 'a.pdf', 4), revisao: null, avisos: ['MODELO_INESPERADO'] });
+  await t.atualizar();
+  clicar(achar(t.arvore, Botao, 'Ler de novo'));
+  await t.atualizar();
+  t.ultimo('POST', '/api/admin/inteligencia/modelo-contrato?id=A').responder(incompleto('A', '', '', undefined));
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/A`).responder(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  await t.atualizar();
+  assert.equal(t.parte('AvisoPendencias')!.props.recemLido, true);
+});

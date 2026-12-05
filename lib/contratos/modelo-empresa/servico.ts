@@ -7,7 +7,7 @@ import { gerarPdfContratoOficial } from "../documento/oficial/pdf.ts";
 import { CAMPOS_OBRIGATORIOS, REGRA_OBRIGATORIOS } from "./campos.ts";
 import { conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
 import { trechosIncompativeisPj, type TrechoIncompativelPj } from "./compatibilidade-pj.ts";
-import { CODIGO_PENDENCIA, MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL, aplicarContratada, contratadaEfetiva, mensagemPendencias, pendenciasPublicacao, type ContratadaConferida } from "./contratada.ts";
+import { CODIGO_PENDENCIA, aplicarContratada, comMarcasDaPrevia, contratadaEfetiva, mensagemPendencias, pendenciasPublicacao, type ContratadaConferida } from "./contratada.ts";
 import { SNAPSHOT_EXEMPLO } from "./exemplo.ts";
 import type { LeituraContrato } from "./leitura.ts";
 import { renderizarModeloEmpresa } from "./renderizar.ts";
@@ -161,33 +161,38 @@ export async function salvarRevisaoContrato(tx: DbExecutor, ctx: Contexto, id: s
   return resumo(r.rows[0]);
 }
 
+type OpcoesPrevia = { semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null } };
+
+/** Acréscimo ao aviso da prévia quando há marca de dado a preencher. */
+export const AVISO_PREVIA_A_PREENCHER = "Há dados a preencher antes de publicar.";
+
 /**
- * PDF de prévia com dados fictícios, no mesmo gerador do contrato real. Não grava nada. Quem chama já compôs a
- * contratada (Gestão) ou usa o bloco do modelo (sem Gestão: aviso "sem os dados do perfil"). Rascunho com razão
- * social ou cidade da assinatura vazia ou com 1 caractere (valor já composto) é recusado com a mesma mensagem da publicação.
+ * Documento da prévia (antes do PDF), puro e testável. Quem chama já compôs a contratada (Gestão) ou usa o bloco do
+ * modelo (sem Gestão: aviso "sem os dados do perfil"). Razão social ou cidade da assinatura vazia ou com 1 caractere
+ * (valor já composto) não recusa mais: sai com a marca "[… a preencher]" no lugar (decisão de Felipe, 04/12/2026), só
+ * neste conteúdo de prévia; o rascunho de entrada não muda e a publicação continua recusando a pendência.
  */
-export function previaModeloContrato(conteudo: ConteudoModelo, opcoes: { semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null } } = {}) {
+export function documentoDaPrevia(conteudo: ConteudoModelo, opcoes: OpcoesPrevia = {}) {
   const rascunho = conteudoEdicaoSchema.parse(conteudo);
-  const pendencias = pendenciasPublicacao(rascunho, null);
-  // Sem Gestão a prévia usa o bloco do modelo; o perfil pode fornecer a razão social na publicação (não é pendência
-  // confirmada). A cidade continua pendência confirmada. Não consulta nem expõe o perfil.
-  if (opcoes.semPerfil && pendencias.includes("razao_social")) {
-    const cidade = mensagemPendencias(pendencias.filter((p) => p !== "razao_social"));
-    recusar(CODIGO_PENDENCIA, `${MENSAGEM_PREVIA_SEM_RAZAO_SOCIAL}${cidade ? ` ${cidade}` : ""}`, 409);
-  }
-  if (pendencias.length) recusar(CODIGO_PENDENCIA, mensagemPendencias(pendencias), 409);
-  const valido = conteudoModeloSchema.parse(rascunho);
+  const marcado = comMarcasDaPrevia(rascunho);
+  const valido = conteudoModeloSchema.parse(marcado.conteudo);
   const problemas = problemasDoConteudo(valido);
   if (problemas.some((p) => p.includes("não existe"))) recusar("CAMPO_DESCONHECIDO", problemas.join(" "), 409);
   const documento = renderizarModeloEmpresa(
     { id: "00000000-0000-4000-8000-000000000000", versao: 1, conteudo: valido },
     { snapshot: SNAPSHOT_EXEMPLO, numeroVersao: 1, snapshotHash: "0".repeat(64), geradoEm: new Date().toISOString() },
   );
-  documento.avisoHomologacao = opcoes.semPerfil
+  const aviso = opcoes.semPerfil
     ? "PRÉVIA COM DADOS FICTÍCIOS E SEM OS DADOS DO PERFIL — sem valor contratual."
     : "PRÉVIA COM DADOS FICTÍCIOS — sem valor contratual.";
+  documento.avisoHomologacao = marcado.pendencias.length ? `${aviso} ${AVISO_PREVIA_A_PREENCHER}` : aviso;
   documento.marca = opcoes.marca;
-  return gerarPdfContratoOficial(documento, { logo: false });
+  return documento;
+}
+
+/** PDF de prévia com dados fictícios, no mesmo gerador do contrato real. Não grava nada. */
+export function previaModeloContrato(conteudo: ConteudoModelo, opcoes: OpcoesPrevia = {}) {
+  return gerarPdfContratoOficial(documentoDaPrevia(conteudo, opcoes), { logo: false });
 }
 
 export async function descartarImportacaoContrato(tx: DbExecutor, ctx: Contexto, id: string) {
