@@ -53,10 +53,13 @@ function montar({ gerado = false, id = contratoId, recusa }: { gerado?: boolean;
         return estados[posicao];
       },
       useCallback: (fn: unknown) => fn,
+      // Janela "Cancelar fechamento" (CancelarFechamento.tsx, 05/12/2026): ids do título e do grupo de motivos.
+      useId: () => ":r0:",
       useLayoutEffect: (executar: () => unknown) => { efeito ??= executar; },
     },
     "react/jsx-runtime": { jsx: createElement, jsxs: createElement },
     "RevisaoComercial.module.css": {},
+    "CancelarFechamento.module.css": {},
     "MotivoPerda.module.css": {},
     "http/admin-fetch": {
       async adminFetch(url: string, init: RequestInit) {
