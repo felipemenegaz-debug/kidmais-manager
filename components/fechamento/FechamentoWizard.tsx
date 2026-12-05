@@ -3402,15 +3402,21 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                     : "A contratação é confirmada após a assinatura das duas partes."}</small>
                 </span>
               </div>
-            </section>
-          )}
 
-          {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
-            <label>
-              <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
-                onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
-              {' '}Aceito que os dados deste pedido sejam enviados à Meta para medir anúncios.
-            </label>
+              {/* Aceite da Meta (147), pedido de Felipe em 04/12/2026: dentro do cartão da última etapa, logo antes do
+                  envio, com texto claro e sempre opcional (desmarcado; o pedido segue igual sem ele). Só no link público. */}
+              {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
+                <label className={styles.metaOptIn} data-aceite-meta="">
+                  <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
+                    onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
+                  <span>
+                    <strong>Aceito que os dados deste pedido sejam enviados à Meta (Facebook e Instagram) para medir os anúncios {marca.da}.</strong>
+                    <small>Opcional. O e-mail e o telefone vão codificados, nunca em texto aberto. Se não marcar, seu pedido segue igual.{' '}
+                      <a href="/privacidade#tratamento-de-dados" target="_blank" rel="noopener">Aviso de privacidade</a></small>
+                  </span>
+                </label>
+              )}
+            </section>
           )}
 
           <ResumoErros id="fechamento-publico-erros" erros={errosCampo} titulo="Confira os campos marcados:" />

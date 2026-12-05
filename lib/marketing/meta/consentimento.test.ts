@@ -60,7 +60,12 @@ test('aceite opcional do formulário dispara Lead somente depois da resposta', (
   assert.match(wizard, /useState<number>\(\)/);
   assert.match(wizard, /e\.target\.checked \? ativacaoMeta : undefined/);
   assert.match(wizard, /ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta \? \{ consentimentoMeta \} : \{\}/);
-  assert.match(wizard, /Aceito que os dados deste pedido sejam enviados à Meta para medir anúncios/);
+  assert.match(wizard, /Aceito que os dados deste pedido sejam enviados à Meta \(Facebook e Instagram\) para medir os anúncios/);
+  // 04/12/2026: a caixa fica dentro do cartão da última etapa (Pagamento), desmarcada e opcional, com o Aviso de privacidade.
+  const ultimaEtapa = wizard.slice(wizard.indexOf('{etapa === 8 && ('), wizard.indexOf('<ResumoErros id="fechamento-publico-erros"'));
+  assert.match(ultimaEtapa, /<label className=\{styles\.metaOptIn\} data-aceite-meta="">[\s\S]*?<\/label>\s*\)\}\s*<\/section>/);
+  assert.match(ultimaEtapa, /Opcional\. O e-mail e o telefone vão codificados, nunca em texto aberto\. Se não marcar, seu pedido segue igual\./);
+  assert.match(ultimaEtapa, /href="\/privacidade#tratamento-de-dados"/);
   const rota = readFileSync('app/api/fechamentos/route.ts', 'utf8');
   assert.match(rota, /if \(consentimentoMeta !== undefined\) \{[\s\S]*?const hashesContato = hashesDoContato\([\s\S]*?after\(\(\) => registrarLeadPublico\(withTransaction, empresaId, fechamento\.id, consentimentoMeta, hashesContato, origem\)\)/);
   assert.doesNotMatch(rota, /headers\.get\("(cookie|referer|host|x-forwarded-host)"\)|metaEventId/);
