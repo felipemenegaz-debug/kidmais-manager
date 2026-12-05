@@ -6,6 +6,7 @@ import type { Filtro, FinanceiroLista, ItemLista } from '@/lib/contratos/service
 import type { Contratacao } from '@/lib/fechamentos/contratacoes';
 import { dataPorExtenso, rotuloContrato, tituloFesta } from './contrato-tela';
 import { PREFIXO_IMPORTADO, type AbaLista } from './contrato-url';
+import { MENSAGEM_CANCELADO, podeCancelarFechamento, useCancelarFechamento } from './CancelarFechamento';
 import styles from './contratos-ux.module.css';
 
 /**
@@ -13,8 +14,8 @@ import styles from './contratos-ux.module.css';
  * para gerar contrato e de importados em conferência.
  */
 type Importado = { id: string; nome: string | null; data_evento: string | null; pacote: string | null; convidados: number | null };
-type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao'> & { acao: Pick<Contratacao['acao'], 'href'> };
-type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[] };
+type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao' | 'clienteId' | 'status' | 'contratoId'> & { acao: Pick<Contratacao['acao'], 'href'> };
+type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean };
 type Aba = AbaLista;
 const ABAS: Array<[Aba, string]> = [['proximas', 'Próximas festas'], ['para-gerar', 'Para gerar'], ['aguardando', 'Aguardando assinatura'], ['alteracao', 'Com alteração'], ['todas', 'Todas'], ['canceladas', 'Canceladas'], ['importados', 'Importados em conferência']];
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -61,6 +62,26 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
   }
   // Só a resposta do último pedido é aplicada (troca rápida de filtro ou busca).
   const pedido = useRef(0);
+  // Cancelar fechamento (05/12/2026), na aba "Para gerar": a linha sai na hora e a lista é relida do servidor. O botão só
+  // aparece com podeCancelarFechamento da rota (a mesma condição por empresa da revisão).
+  const [recarga, setRecarga] = useState(0), [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
+  // Releitura depois do cancelamento: se falhar, a página atual continua na tela e só o erro aparece.
+  const [relendo, setRelendo] = useState(false), [erroReleitura, setErroReleitura] = useState('');
+  const releitura = useRef(false), avisoRef = useRef<HTMLParagraphElement>(null);
+  const cancelamento = useCancelarFechamento({
+    aoIniciar: () => { setAviso(null); setErroReleitura(''); },
+    aoTerminar: (resultado) => {
+      if (resultado.ok) {
+        setPagina((atual) => atual && { ...atual, paraGerar: atual.paraGerar.filter((i) => i.id !== resultado.fechamentoId) });
+        setAviso({ tipo: 'ok', texto: MENSAGEM_CANCELADO });
+      } else setAviso({ tipo: 'erro', texto: resultado.erro });
+      releitura.current = true;
+      setRelendo(true);
+      setRecarga((v) => v + 1);
+    },
+  });
+  // A linha com o botão some; o foco vai para o aviso de confirmação.
+  useEffect(() => { if (aviso?.tipo === 'ok') avisoRef.current?.focus(); }, [aviso]);
   async function ler(filtro: Filtro, termo: string, cursor: string | null) {
     const q = new URLSearchParams({ filtro }); if (termo) q.set('busca', termo); if (cursor) q.set('cursor', cursor);
     const r = await adminFetch(`/api/admin/contratos/lista?${q}`), b = await r.json().catch(() => null);
@@ -70,10 +91,16 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
   const filtroDaAba = (a: Aba): Filtro => (a === 'importados' || a === 'para-gerar' ? 'todas' : a);
   useEffect(() => {
     const n = ++pedido.current;
-    ler(filtroDaAba(aba), busca, null).then((p) => { if (n === pedido.current) { setPagina(p); setEstado('ok'); } })
-      .catch((e: Error) => { if (n === pedido.current) { setErro(e.message); setEstado('erro'); } });
-  }, [aba, busca]);
-  function trocarAba(a: Aba) { if (a !== aba) { setEstado('carregando'); setAba(a); onFiltro?.(a, busca); } }
+    const reler = releitura.current;
+    releitura.current = false;
+    ler(filtroDaAba(aba), busca, null).then((p) => { if (n === pedido.current) { setPagina(p); setEstado('ok'); setErroReleitura(''); setRelendo(false); } })
+      .catch((e: Error) => {
+        if (n !== pedido.current) return;
+        if (reler) setErroReleitura(e.message); else { setErro(e.message); setEstado('erro'); }
+        setRelendo(false);
+      });
+  }, [aba, busca, recarga]);
+  function trocarAba(a: Aba) { if (a !== aba) { setEstado('carregando'); setAviso(null); setErroReleitura(''); setAba(a); onFiltro?.(a, busca); } }
   function aplicarBusca(termo: string) { const t = termo.trim(); if (t !== busca) { setEstado('carregando'); setBusca(t); onFiltro?.(aba, t); } }
   async function carregarMais() {
     if (!pagina?.proximoCursor) return;
@@ -98,13 +125,17 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
       <Link className={styles.importarContrato} href="/clientes?acao=fechamento">Novo contrato</Link>
     </div>
     <div className={styles.chips} role="group" aria-label="Filtrar contratos">{ABAS.map(([id, rotulo]) => { const n = contagem(id); return <button key={id} type="button" aria-pressed={aba === id} onClick={() => trocarAba(id)}>{rotulo}{n != null ? ` · ${n}` : ''}</button>; })}</div>
+    {aviso?.tipo === 'ok' && <p role="status" tabIndex={-1} ref={avisoRef}>{aviso.texto}</p>}
+    {aviso?.tipo === 'erro' && <p role="alert" className={styles.notice}>{aviso.texto}</p>}
+    {erroReleitura && <p role="alert" className={styles.notice}>{erroReleitura}</p>}
     {estado === 'erro' && <p role="alert" className={styles.notice}>{erro}</p>}
     {estado === 'carregando' && <p role="status">Carregando contratos…</p>}
     {estado === 'ok' && pagina && (aba === 'para-gerar'
       ? (pagina.paraGerar.length ? <ul className={styles.listaItens}>{pagina.paraGerar.map((i) => <li key={i.id} className={styles.linhaContrato}>
           <span><strong>{i.cliente}</strong><span className={styles.discreto}>{dataFechamento.format(new Date(i.data))} · {i.inicio.slice(0, 5)}–{i.fim.slice(0, 5)} · {i.pacote} · {i.convidados} convidados</span></span>
           <span className={styles.chip}>{i.situacao}</span>
-          <span><Link className={styles.importarContrato} href={i.acao.href} prefetch={false}>Gerar contrato</Link></span>
+          <span className={styles.actions}><Link className={styles.importarContrato} href={i.acao.href} prefetch={false}>Gerar contrato</Link>
+            {podeCancelarFechamento(i, pagina.podeCancelarFechamento === true) && <button type="button" className={styles.documentButton} disabled={cancelamento.ocupado || relendo} onClick={(e) => cancelamento.abrir(i.id, e.currentTarget)}>Cancelar fechamento</button>}</span>
         </li>)}</ul>
         : <p className={styles.discreto}>{busca ? 'Nenhum fechamento encontrado para esta busca.' : 'Nenhum fechamento esperando contrato.'}</p>)
       : aba === 'importados'
@@ -122,5 +153,6 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
           </button></li>; })}</ul>
         {pagina.proximoCursor && <button type="button" disabled={mais} onClick={() => void carregarMais()}>{mais ? 'Carregando…' : 'Carregar mais'}</button>}
       </> : <p className={styles.discreto}>{busca ? 'Nenhum contrato encontrado para esta busca.' : 'Nenhum contrato neste filtro.'}</p>))}
+    {cancelamento.janela()}
   </section>;
 }

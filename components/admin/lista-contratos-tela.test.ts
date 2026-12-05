@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
+import { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from './teste-componente.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as contratoUrl from './contrato-url.ts';
 
@@ -14,12 +14,20 @@ const item = (n: number, x: Record<string, unknown> = {}) => ({
 });
 const contagens = { proximas: 2, aguardando: 1, alteracao: 1, todas: 3, canceladas: 0 };
 function Link() { return null; }
+function MotivoPerda() { return null; }
+/** Janela "Cancelar fechamento" real, com o adminFetch do teste. */
+const cancelarCom = (adminFetch: unknown) => moduloReal('components/admin/CancelarFechamento.tsx', {
+  '@/lib/http/admin-fetch': { adminFetch }, './oportunidades/MotivoPerda': { MotivoPerda }, './CancelarFechamento.module.css': cssFalso,
+});
+const cancelar = cancelarCom(async () => { throw new Error('rota não usada neste teste'); });
 
-function montar(responder: (url: string) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista) {
+function montar(responder: (url: string, init?: RequestInit) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista) {
   const urls: string[] = [], abertos: string[] = [];
+  const adminFetch = async (u: string, init?: RequestInit) => { urls.push(u); return responder(u, init); };
+  const cancelar = cancelarCom(adminFetch);
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl,
-    '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return responder(u); } },
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    '@/lib/http/admin-fetch': { adminFetch },
   });
   const render = () => tela.render('default', { onAbrir: (s: string) => abertos.push(s), filtroInicial });
   const ciclo = async () => { render(); tela.efeitos(); for (let i = 0; i < 4; i++) await tique(); return render(); };
@@ -104,6 +112,114 @@ test('Para gerar vem antes de Aguardando assinatura e abre a revisão pelo link'
   assert.match(texto(await vazia.ciclo()), /Nenhum fechamento esperando contrato\./);
 });
 
+const fechamento = (n: number, x: Record<string, unknown> = {}) => ({
+  id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, clienteId: 'cl-sintetico', cliente: `Fechamento ${n}`, data: '2027-04-20',
+  inicio: '11:00:00', fim: '15:00:00', pacote: 'Standard', convidados: 40, situacao: 'Aguardando contrato', status: 'AGUARDANDO_CONTRATO',
+  contratoId: null, acao: { href: `/admin/fechamentos/${n}/revisao` }, ...x,
+});
+const botoesCancelar = (arvore: unknown) => elementos(arvore).filter(e => e.type === 'button' && texto(e) === 'Cancelar fechamento');
+/** Preenche e envia a janela; o foco do aviso usa um elemento falso no ref (o teste não tem DOM). */
+function cancelarPelaJanela(m: ReturnType<typeof montar>, motivo: string, observacao?: string) {
+  (achar(m.render(), 'button', 'Cancelar fechamento').props.onClick as (e: object) => void)({ currentTarget: null });
+  (achar(achar(m.render(), 'dialog'), MotivoPerda).props.aoMudar as (v: string) => void)(motivo);
+  if (observacao !== undefined) (achar(achar(m.render(), 'dialog'), 'textarea').props.onChange as (e: object) => void)({ target: { value: observacao } });
+  (achar(achar(m.render(), 'dialog'), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
+}
+
+test('Para gerar: "Cancelar fechamento" só com a permissão do servidor, em AGUARDANDO_CONTRATO, com cliente e sem contrato; cancela, tira a linha, foca o aviso e relê', async () => {
+  const cancelavel = fechamento(1), aprovado = fechamento(2, { status: 'APROVADO', situacao: 'Proposta aprovada' });
+  const comContrato = fechamento(3, { contratoId: 'c-sintetico' }), semCliente = fechamento(4, { clienteId: null });
+  let cancelado = false;
+  const envios: Array<{ url: string; corpo: unknown }> = [];
+  const m = montar(async (u, init) => {
+    if (init?.method === 'POST') {
+      envios.push({ url: u, corpo: JSON.parse(String(init.body)) });
+      cancelado = true;
+      return Response.json({ ok: true, data: {} });
+    }
+    const paraGerar = cancelado ? [aprovado, comContrato, semCliente] : [cancelavel, aprovado, comContrato, semCliente];
+    return ok({ itens: [], proximoCursor: null, contagens, importados: [], paraGerar, podeCancelarFechamento: true });
+  }, 'para-gerar');
+  const r = await m.ciclo();
+  const linhas = elementos(r).filter(e => e.type === 'li').map(texto);
+  assert.equal(linhas.length, 4);
+  assert.match(linhas[0], /Fechamento 1.*Gerar contrato.*Cancelar fechamento/);
+  assert.doesNotMatch(linhas[1], /Cancelar fechamento/, 'APROVADO o servidor recusa');
+  assert.doesNotMatch(linhas[2], /Cancelar fechamento/, 'com contrato: "Mais → Cancelar contratação" na tela do contrato');
+  assert.doesNotMatch(linhas[3], /Cancelar fechamento/, 'sem cliente a revisão também não oferece');
+  assert.equal(botoesCancelar(r).length, 1);
+
+  (achar(r, 'button', 'Cancelar fechamento').props.onClick as (e: object) => void)({ currentTarget: null });
+  assert.match(texto(achar(m.render(), 'dialog')), /Cancelar fechamento\?O cancelamento é definitivo/);
+  cancelarPelaJanela(m, 'Data ocupada', 'Teste do dono');
+  await tique();
+  assert.deepEqual(envios, [{ url: `/api/admin/fechamentos/${cancelavel.id}/recusar`, corpo: { motivo: 'Data ocupada', observacao: 'Teste do dono' } }]);
+  const aviso = achar(m.render(), 'p', 'Fechamento cancelado.');
+  assert.equal(aviso.props.role, 'status');
+  assert.equal(aviso.props.tabIndex, -1);
+  let focos = 0;
+  (aviso.props.ref as { current: unknown }).current = { focus: () => { focos++; } };
+  m.efeitos();
+  assert.equal(focos, 1, 'foco no aviso depois do cancelamento');
+  const depois = await m.ciclo();
+  assert.doesNotMatch(texto(depois), /Fechamento 1/);
+  assert.equal(m.urls.filter(u => u.startsWith('/api/admin/contratos/lista')).length, 2, 'lista relida depois do cancelamento');
+  assert.match(texto(depois), /Para gerar · 3/);
+});
+
+for (const permissao of [false, undefined]) {
+  test(`Para gerar: sem a permissão do servidor (podeCancelarFechamento ${permissao}) não há botão`, async () => {
+    const m = montar(async () => ok({ itens: [], proximoCursor: null, contagens, importados: [], paraGerar: [fechamento(1)],
+      ...(permissao === undefined ? {} : { podeCancelarFechamento: permissao }) }), 'para-gerar');
+    const r = await m.ciclo();
+    assert.match(texto(r), /Fechamento 1.*Gerar contrato/);
+    assert.equal(botoesCancelar(r).length, 0);
+  });
+}
+
+test('Para gerar: botões desligados enquanto envia e relê; releitura que falha mantém a página e mostra só o erro', async () => {
+  let liberarPost: (r: Response) => void = () => {};
+  let falharLeitura = false, liberarLeitura: (r: Response) => void = () => {};
+  const m = montar(async (_u, init) => {
+    if (init?.method === 'POST') return new Promise<Response>((resolve) => { liberarPost = resolve; });
+    const resposta = ok({ itens: [], proximoCursor: null, contagens, importados: [], paraGerar: [fechamento(1), fechamento(2)], podeCancelarFechamento: true });
+    if (!falharLeitura) return resposta;
+    return new Promise<Response>((resolve) => { liberarLeitura = resolve; });
+  }, 'para-gerar');
+  await m.ciclo();
+  cancelarPelaJanela(m, 'Preço');
+  await tique();
+  assert.deepEqual(botoesCancelar(m.render()).map(b => b.props.disabled), [true, true], 'desligados durante o envio');
+  falharLeitura = true;
+  liberarPost(Response.json({ ok: true, data: {} }));
+  for (let i = 0; i < 4; i++) await tique();
+  m.render(); m.efeitos(); await tique();
+  assert.deepEqual(botoesCancelar(m.render()).map(b => b.props.disabled), [true], 'desligado durante a releitura');
+  liberarLeitura(Response.json({ ok: false, erro: 'Falha ao reler os contratos.' }, { status: 500 }));
+  for (let i = 0; i < 4; i++) await tique();
+  const depois = m.render();
+  assert.equal(achar(depois, 'p', 'Falha ao reler os contratos.').props.role, 'alert');
+  assert.equal(achar(depois, 'p', 'Fechamento cancelado.').props.role, 'status');
+  assert.match(texto(depois), /Fechamento 2.*Gerar contrato/, 'a página atual continua na tela');
+  assert.doesNotMatch(texto(depois), /Fechamento 1/);
+  assert.deepEqual(botoesCancelar(depois).map(b => b.props.disabled), [false]);
+});
+
+for (const status of [403, 409, 503]) {
+  test(`Para gerar: cancelamento recusado (HTTP ${status}) mostra a mensagem do servidor como alerta e mantém a linha`, async () => {
+    const m = montar(async (_u, init) => init?.method === 'POST'
+      ? Response.json({ ok: false, erro: `Servidor recusou ${status}.` }, { status })
+      : ok({ itens: [], proximoCursor: null, contagens, importados: [], paraGerar: [fechamento(1)], podeCancelarFechamento: true }), 'para-gerar');
+    await m.ciclo();
+    cancelarPelaJanela(m, 'Preço');
+    await tique();
+    const depois = await m.ciclo();
+    assert.equal(achar(depois, 'p', `Servidor recusou ${status}.`).props.role, 'alert');
+    assert.match(texto(depois), /Fechamento 1/);
+    assert.doesNotMatch(texto(depois), /Fechamento cancelado/);
+  });
+}
+
 test('Aguardando assinatura mostra a etapa de cada contrato e respeita a situação prioritária', async () => {
   const etapas = ['BUFFET', 'LIBERAR', 'CLIENTE'];
   const emAssinatura = { aguardandoCliente: true, status: 'AGUARDANDO_ASSINATURA', etapaAssinatura: 'CLIENTE' };
@@ -148,7 +264,7 @@ test('lista: busca vai ao servidor, 400 vira orientação, filtro trocado descar
 test('O-1: a lista abre com o filtro da URL e a busca da memória e avisa cada troca para gravá-las', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   const render = () => tela.render('default', { onAbrir() {}, filtroInicial: 'todas', buscaInicial: 'lucas', onFiltro: (a: string, b: string) => trocas.push([a, b]) });
@@ -176,7 +292,7 @@ test('O-2: contrato cancelado aparece como "Cancelado", mesmo sem versão de ref
 test('O-1 (revisão): a URL que muda com a lista montada (ex.: menu "Contratos") reaplica filtro e busca, sem laço nem leitura dupla', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   let props = { filtroInicial: 'todas', buscaInicial: 'Helena' };
@@ -204,7 +320,7 @@ test('O-1 (revisão): a URL que muda com a lista montada (ex.: menu "Contratos")
 test('O-1: a primeira busca na lista padrão não se perde enquanto a URL muda, não relê e o menu limpa', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   let props = { filtroInicial: 'proximas', buscaInicial: '' };

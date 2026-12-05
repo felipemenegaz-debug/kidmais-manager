@@ -11,7 +11,7 @@ import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import type { DbExecutor } from "@/lib/db/contracts";
 import type { RevisaoPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 
-import { resumoComercialDaEmpresa } from '@/lib/assinatura/paywall';
+import { cancelamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { situacaoRecusa } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
 
@@ -71,10 +71,11 @@ export async function GET(request: NextRequest, context: Context) {
         const preReserva = tenant.papelAtual === 'REPRESENTANTE_AUTORIZADO'
           ? await lerPreReserva(tx, tenant.empresaComprovada, id) : undefined;
         const dados = preReserva ? { ...revisao, preReserva } : revisao;
-        if (dados.fechamento.status !== 'AGUARDANDO_CONTRATO' || !dados.fechamento.clienteId ||
-            tenant.papelAtual !== 'REPRESENTANTE_AUTORIZADO') return dados;
-        const comercial = await resumoComercialDaEmpresa(tx, tenant.empresaComprovada);
-        if (comercial.nivel !== 'COMPLETO') return dados;
+        if (dados.fechamento.status !== 'AGUARDANDO_CONTRATO' || !dados.fechamento.clienteId) return dados;
+        // Mesma condição por empresa das listas ("Em contratação" e "Para gerar"): Gestão, acesso COMPLETO e Oportunidades.
+        const empresa = await cancelamentoNaEmpresa(tx, tenant);
+        if (!empresa) return dados;
+        if (empresa === 'INDISPONIVEL') return { ...dados, recusa: 'INDISPONIVEL' };
         try {
           return { ...dados, recusa: await situacaoRecusa(tx, id, tenant) };
         } catch (e) {

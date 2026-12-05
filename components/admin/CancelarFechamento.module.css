@@ -1,0 +1,15 @@
+/* Janela "Cancelar fechamento?" (05/12/2026). Autossuficiente: abre na revisão, na ficha do cliente e em Contratos, com
+   o mesmo visual que tinha dentro da revisão (antes vinha de RevisaoComercial.module.css). */
+.dialogo { margin: auto; width: min(30rem, calc(100% - 2rem)); max-height: 90dvh; overflow: auto; padding: 24px; color: var(--main-text); background: var(--main-bg); border: 1px solid var(--input-border); border-radius: 12px; font-family: var(--admin-font); }
+.dialogo::backdrop { background: rgb(0 0 0 / 65%); }
+.dialogo h2 { font-size: 18px; font-weight: 600; }
+.dialogo p { line-height: 1.6; }
+.dialogo label { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; font-weight: 600; }
+.dialogo textarea { width: 100%; min-width: 0; min-height: 80px; resize: vertical; padding: 12px; font: inherit; color: var(--main-text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 8px; }
+.dialogo button { min-height: 44px; padding: 12px 22px; border: 0; border-radius: 10px; font: inherit; cursor: pointer; background: var(--emerald-accent); color: var(--main-bg); transition: filter .2s ease, box-shadow .2s ease; }
+.dialogo button:hover:not(:disabled) { filter: brightness(1.1); box-shadow: 0 0 16px color-mix(in srgb, var(--lilac-accent) 25%, transparent); }
+.dialogo button:disabled { opacity: .5; cursor: wait; }
+.dialogo textarea:focus-visible, .dialogo button:focus-visible { outline: 3px solid #b798e3; outline-offset: 3px; }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.actions button + button { background: var(--input-bg); color: var(--main-text); border: 1px solid var(--input-border); }
+@media (max-width: 800px) { .dialogo textarea { font-size: 16px; } }

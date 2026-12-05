@@ -4,6 +4,7 @@ import * as preReserva from '../../lib/pre-reserva/apresentacao-admin.ts';
 import * as agenda from '../../lib/agenda/disponibilidade.ts';
 import * as periodos from '../fechamento/periodos.ts';
 import { LISTA_CONTRATOS, pedidoDaUrl, urlDoContrato } from './contrato-url.ts';
+import { readFileSync } from 'node:fs';
 import { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from './teste-componente.ts';
 import { carregarModulo, executorFalso } from '../../lib/acessos/teste-carregador.ts';
 
@@ -20,6 +21,11 @@ const deps = {
   // Comprovantes da família (145): busca própria; sem ela o bloco some e a confirmação segue igual.
   './ComprovantesDoSinal': { ComprovantesDoSinal: () => null },
 };
+
+/** Janela "Cancelar fechamento" real (antes "Recusar pedido"), com o mesmo adminFetch da tela. */
+const cancelarFechamento = (http: { adminFetch: unknown }) => moduloReal('components/admin/CancelarFechamento.tsx', {
+  '@/lib/http/admin-fetch': http, './oportunidades/MotivoPerda': { MotivoPerda }, './CancelarFechamento.module.css': cssFalso,
+});
 
 function clicar(arvore: unknown, rotulo: string) {
   return (achar(arvore, 'button', rotulo).props.onClick as () => void)();
@@ -113,9 +119,13 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   const garantiaAte = '2026-11-23T12:00Z';
   const leituraAtrasada = Promise.withResolvers<Response>();
   let leituras = 0;
+  const cancelamentos: Array<{ url: string; corpo: unknown }> = [];
   const http = { async adminFetch(url: string, init: RequestInit) {
     if (url.endsWith('/confirmar-sinal') && init.method === 'POST') return Response.json({ data: { garantiaAte } });
-    if (url.endsWith('/recusar') && init.method === 'POST') return Response.json({ ok: true });
+    if (url.endsWith('/recusar') && init.method === 'POST') {
+      cancelamentos.push({ url, corpo: JSON.parse(String(init.body)) });
+      return Response.json({ ok: true });
+    }
     assert.equal(url, `/api/admin/fechamentos/${pedido}/revisao`);
     assert.equal(init.method, undefined);
     leituras++;
@@ -139,6 +149,7 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
     },
     './contrato-url': { LISTA_CONTRATOS, urlDoContrato },
     './RevisaoPreReserva': { RevisaoPreReserva },
+    './CancelarFechamento': cancelarFechamento(http),
   });
   const render = () => tela.render('default', { fechamentoId: pedido });
   const renderSinal = (revisao: unknown) => sinal.render('RevisaoPreReserva', achar(revisao, RevisaoPreReserva).props);
@@ -154,14 +165,26 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   await tique();
   assert.equal(leituras, 2);
 
-  clicar(render(), 'Recusar pedido');
+  // 05/12/2026: "Recusar pedido" virou "Cancelar fechamento" (mesma rota, mesmo diálogo de motivo).
+  const janela = achar(render(), 'dialog');
+  assert.match(texto(janela), /^Cancelar fechamento\?O cancelamento é definitivo\. O fechamento sairá da fila de contratações\./);
+  assert.match(texto(janela), /Se um contrato entrar em preparação antes da confirmação, ele também poderá ser cancelado\./);
+  assert.doesNotMatch(texto(render()), /Recusar pedido|Confirmar recusa|A recusa é definitiva/);
+  (achar(render(), 'button', 'Cancelar fechamento').props.onClick as (e: object) => void)({ currentTarget: null });
   // Motivo em opções de escolha única (23/11/2026): a janela entrega o componente com o valor e o callback.
   (achar(achar(render(), 'dialog'), MotivoPerda).props.aoMudar as (m: string) => void)('Outro');
+  assert.equal(achar(achar(render(), 'dialog'), 'button', 'Confirmar cancelamento').props.disabled, true, '"Outro" exige explicação');
   const observacao = achar(achar(render(), 'dialog'), 'textarea');
-  (observacao.props.onChange as (e: object) => void)({ target: { value: 'Recusa de teste' } });
-  submeter(achar(achar(render(), 'dialog'), 'form'));
+  (observacao.props.onChange as (e: object) => void)({ target: { value: ' Recusa de teste ' } });
+  assert.equal(achar(achar(render(), 'dialog'), 'button', 'Confirmar cancelamento').props.disabled, false);
+  const formulario = achar(achar(render(), 'dialog'), 'form');
+  submeter(formulario);
+  // Duplo envio: o segundo submit antes da resposta não chama a rota de novo.
+  submeter(formulario);
   await tique();
+  assert.deepEqual(cancelamentos, [{ url: `/api/admin/fechamentos/${pedido}/recusar`, corpo: { motivo: 'Outro', observacao: 'Recusa de teste' } }]);
   assert.equal(leituras, 3);
+  assert.match(texto(render()), /Fechamento cancelado\./);
   assert.match(texto(render()), /Estado: RECUSADO/);
 
   leituraAtrasada.resolve(Response.json({ data: {
@@ -170,11 +193,58 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
   await tique();
   const estado = render();
   assert.match(texto(estado), /Estado: RECUSADO/);
-  assert.doesNotMatch(texto(estado), /Recusar pedido/);
+  assert.doesNotMatch(texto(estado), /Cancelar fechamento/);
   assert.doesNotMatch(texto(renderSinal(estado)), /Pré-reserva garantida até/);
   // Pedido recusado: o formulário continua (a família pode pagar depois), com o aviso de devolução.
   assert.match(texto(renderSinal(estado)), /não está mais aguardando contrato.*fila de devolução, sem garantir o horário/);
   assert.ok(achar(renderSinal(estado), 'form'));
+});
+
+for (const status of [403, 409, 503, 500]) {
+  test(`revisão: cancelar fechamento com HTTP ${status} mostra a mensagem do servidor e ${status === 500 ? 'não relê' : 'relê a revisão'}`, async () => {
+    const fechamento = {
+      id: pedido, status: 'AGUARDANDO_CONTRATO', dataEvento: '2026-12-21',
+      horarioInicio: '16:00', horarioFim: '19:00', valorTabela: 1000, valorNegociado: null,
+    };
+    let leituras = 0, envios = 0;
+    const http = { async adminFetch(url: string, init: RequestInit = {}) {
+      if (url.endsWith('/recusar') && init.method === 'POST') { envios++; return Response.json({ erro: `Recusa do servidor ${status}.` }, { status }); }
+      if (!url.endsWith('/revisao')) return Response.json({ erro: 'sem contrato' }, { status: 404 });
+      leituras++;
+      return Response.json({ data: { fechamento, aprovacoes: [], recusa: 'COM_PREPARACAO' } });
+    } };
+    const tela = carregarComponente('components/admin/RevisaoComercial.tsx', {
+      ...deps,
+      '@/lib/http/admin-fetch': http,
+      '@/lib/comercial/condicao-pagamento': {},
+      '@/lib/contratos/documento/formatters': { ...deps['@/lib/contratos/documento/formatters'], formatarFormaPagamento: () => 'Pix', formatarCondicaoPix: () => 'À vista' },
+      './contrato-url': { LISTA_CONTRATOS, urlDoContrato },
+      './RevisaoPreReserva': { RevisaoPreReserva: () => null },
+      './CancelarFechamento': cancelarFechamento(http),
+    });
+    const render = () => tela.render('default', { fechamentoId: pedido });
+    render();
+    tela.efeitos();
+    await tique();
+    const leiturasAntes = leituras;
+    assert.match(texto(achar(render(), 'dialog')), /O contrato em preparação será cancelado junto com o fechamento\./);
+    (achar(render(), 'button', 'Cancelar fechamento').props.onClick as (e: object) => void)({ currentTarget: null });
+    (achar(achar(render(), 'dialog'), MotivoPerda).props.aoMudar as (m: string) => void)('Preço');
+    (achar(achar(render(), 'dialog'), 'form').props.onSubmit as (e: object) => void)({ preventDefault() {} });
+    await tique();
+    assert.equal(envios, 1);
+    assert.equal(leituras - leiturasAntes, status === 500 ? 0 : 1);
+    assert.equal(texto(achar(render(), 'p', `Recusa do servidor ${status}.`)), `Recusa do servidor ${status}.`);
+    assert.equal(achar(render(), 'p', `Recusa do servidor ${status}.`).props.role, 'alert');
+    assert.doesNotMatch(texto(render()), /Fechamento cancelado/);
+    assert.equal(achar(render(), 'button', 'Cancelar fechamento').props.disabled, false, 'libera a tela depois da resposta');
+  });
+}
+
+test('revisão: o "Recusar" da condição comercial continua com o nome próprio', () => {
+  const fonte = readFileSync('components/admin/RevisaoComercial.tsx', 'utf8');
+  assert.match(fonte, /onClick=\{\(\) => decidir\("RECUSAR"\)\}>Recusar<\/button>/);
+  assert.doesNotMatch(fonte, /Recusar pedido|Confirmar recusa|Pedido recusado/);
 });
 
 const pedidoCanonico = 'abcdef12-abcd-4def-8abc-abcdef123456';
@@ -231,6 +301,7 @@ for (const { idNaUrl, cenario, recusaInicial } of [
       },
       './contrato-url': { pedidoDaUrl, LISTA_CONTRATOS, urlDoContrato },
       './RevisaoPreReserva': { RevisaoPreReserva },
+      './CancelarFechamento': cancelarFechamento(http),
     });
     const render = () => tela.render('default', { fechamentoId: idNaUrl });
     const renderSinal = () => sinal.render('RevisaoPreReserva', achar(render(), RevisaoPreReserva).props);
