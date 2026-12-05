@@ -32,9 +32,11 @@ function recusar(codigo: string, mensagem: string, status: number): never {
 
 export async function adicionaisDoPacoteNoTenant(
   tx: DbExecutor,
-  entrada: { empresaId: string; pacoteCodigo: string; data: string; convidados: number; consultaPizzaKidmais?: boolean },
+  entrada: { empresaId: string; pacoteCodigo: string; data: string; convidados: number; consultaPizzaKidmais?: boolean; convidadosMaximos?: number },
 ): Promise<AdicionalOferecido[]> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(entrada.data) || !Number.isInteger(entrada.convidados) || entrada.convidados < 1 || entrada.convidados > 1000) {
+  // Teto padrão 1.000 (fechamento do painel e público); o fechamento negociado consulta até o teto dele (smallint).
+  const teto = Math.min(entrada.convidadosMaximos ?? 1000, 32_767);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entrada.data) || !Number.isInteger(entrada.convidados) || entrada.convidados < 1 || entrada.convidados > teto) {
     recusar("DADOS_INVALIDOS", "Informe pacote, data e convidados válidos.", 400);
   }
   const pacotes = await tx.query<{ id: string; minimo: number | null; maximo: number | null }>(

@@ -68,9 +68,35 @@ function conferir(valor: { adicionais: Array<{ codigo: string }>; formaPagamento
 export const entradaPropostaSchema = z.object(camposDaProposta).strict().superRefine(conferir);
 export type EntradaProposta = z.infer<typeof entradaPropostaSchema>;
 
-/** Preparar e salvar rascunho: a mesma entrada (rascunho guarda o que veio, validado). */
-export const prepararSchema = entradaPropostaSchema;
-export const salvarRascunhoSchema = entradaPropostaSchema;
+/**
+ * Preparar e salvar rascunho: a mesma entrada (rascunho guarda o que veio, validado). Etapa 3 (r1 Astra P2): preparar
+ * aceita a chave de intenção da tela (texto opaco, o banco guarda só o sha256 na auditoria), para a repetição devolver
+ * a mesma proposta em vez de criar outra.
+ */
+const chaveIntencao = z.string().regex(/^[A-Za-z0-9_.:-]{16,200}$/, "Chave de intenção inválida.");
+export const prepararSchema = z.object({ ...camposDaProposta, chaveIntencao: chaveIntencao.optional() }).strict().superRefine(conferir);
+/**
+ * Etapa 3 r4 (Astra r3, troca de desenho): estado da proposta que a tela viu, OBRIGATÓRIO em toda gravação sobre proposta
+ * existente (salvar, publicar, revisar, novo link, cancelar). O serviço compara os três campos sob a trava da proposta,
+ * antes de qualquer UPDATE; qualquer diferença = 409 PROPOSTA_ALTERADA, nada gravado. A tela reenvia o `estado` do GET.
+ * r5: quatro campos (com a geração do link).
+ */
+const SITUACOES_GRAVADAS = ["RASCUNHO", "EMITIDA", "CONCLUIDA", "CANCELADA"] as const;
+export const estadoEsperadoSchema = z.object({
+  situacao: z.enum(SITUACOES_GRAVADAS),
+  /** Versão vigente que a tela viu; null explícito quando ainda não há publicação. */
+  versaoVigenteId: uuidCanonico.nullable(),
+  /** Marca do rascunho que a tela carregou (sha256 calculado pelo servidor); null explícito quando não havia rascunho. */
+  marcaRascunho: z.string().regex(/^[0-9a-f]{64}$/, "Marca de rascunho inválida.").nullable(),
+  /**
+   * Etapa 3 r5 (Astra r4 P1): geração do link que a tela viu (valor opaco calculado pelo servidor; muda na mesma transação
+   * da primeira emissão e de cada rotação); null explícito quando ainda não há link.
+   */
+  geracaoLink: z.string().regex(/^[0-9a-f]{64}$/, "Geração do link inválida.").nullable(),
+}).strict();
+export type EstadoEsperado = z.infer<typeof estadoEsperadoSchema>;
+
+export const salvarRascunhoSchema = z.object({ ...camposDaProposta, estadoEsperado: estadoEsperadoSchema }).strict().superRefine(conferir);
 export const previaSchema = entradaPropostaSchema;
 
 /** Chave de idempotência da publicação: texto opaco do cliente (o banco guarda só o sha256). */
@@ -79,13 +105,13 @@ const chavePublicacao = z.string().regex(/^[A-Za-z0-9_.:-]{16,200}$/, "Chave de 
 export const publicarSchema = z.object({
   ...camposDaProposta,
   chavePublicacao,
-  /** Versão vigente que a tela viu: null para a primeira publicação; a vigente para a revisão (R2-6). */
-  versaoBaseEsperada: uuidCanonico.nullable(),
+  /** Estado que a tela viu (r4): substitui a versão-base isolada; entra no resumo da repetição idempotente. */
+  estadoEsperado: estadoEsperadoSchema,
 }).strict().superRefine(conferir);
 export type EntradaPublicacao = z.infer<typeof publicarSchema>;
 
-export const cancelarSchema = z.object({ motivo: textoAparado(3, 2000, "Motivo") }).strict();
-export const novoLinkSchema = z.object({}).strict();
+export const cancelarSchema = z.object({ motivo: textoAparado(3, 2000, "Motivo"), estadoEsperado: estadoEsperadoSchema }).strict();
+export const novoLinkSchema = z.object({ estadoEsperado: estadoEsperadoSchema }).strict();
 
 /**
  * Filtro de unidade das leituras (R1 P2-5): null = todas; "PRINCIPAL" = a principal do regime de unidades (versões com
@@ -101,6 +127,8 @@ export const listarSchema = z.object({
   data: z.string().refine(dataIsoValida, "Data inválida.").nullable(),
   busca: z.string().transform((s) => s.trim()).pipe(z.string().max(200)).nullable(),
   limite: z.number().int().min(1).max(200),
+  /** Etapa 3 (r1 Astra P2): continuação ("Ver mais") depois desta proposta, na ordem estável da lista. */
+  apos: uuidCanonico.nullable().optional(),
 }).strict();
 export type FiltrosLista = z.infer<typeof listarSchema>;
 

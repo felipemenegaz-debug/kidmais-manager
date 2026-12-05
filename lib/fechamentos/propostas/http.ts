@@ -5,6 +5,7 @@ import type { DbExecutor } from "../../db/contracts.ts";
 import { exigirApiAdminCrmDisponivel } from "../../http/admin-crm-api.ts";
 import { apiErrorResponse, jsonNoStore } from "../../http/api-response.ts";
 import { withTenantTransaction, type TenantComprovado } from "../../saas/provar-tenant.ts";
+import { enderecoPublicoAbsoluto } from "../rota-publica.ts";
 import { PropostaError } from "./erros.ts";
 import type { ContextoProposta } from "./servico-admin.ts";
 
@@ -100,4 +101,13 @@ export function respostaErroProposta(error: unknown) {
     return jsonNoStore({ ok: false, codigo: "NAO_INSTALADO", erro: "O fechamento negociado ainda não está instalado.", detalhes: null }, { status: 503 });
   }
   return apiErrorResponse(error);
+}
+
+/**
+ * Endereço do buffet (/b/<código>) na origem configurada no servidor, para a tela montar o link da proposta (etapa 3).
+ * Vai junto com o token (publicar e novo link, r3 Astra r2 P2): o link aparece mesmo se a releitura do detalhe falhar.
+ */
+export async function enderecoDoBuffet(tx: DbExecutor, empresaId: string) {
+  const codigo = (await tx.query<{ codigo: string | null }>("SELECT codigo FROM public.empresas WHERE id = $1::uuid", [empresaId])).rows[0]?.codigo ?? null;
+  return codigo ? enderecoPublicoAbsoluto(process.env.SITE_URL || process.env.ADMIN_AUTH_ORIGIN, codigo) : null;
 }
