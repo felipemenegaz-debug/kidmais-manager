@@ -608,7 +608,9 @@ test('isca de usuário fica logo antes da senha, para o Edge não pôr o e-mail 
   assert.equal(componente.match(/autoComplete="username"/g)?.length, 1);
   assert.match(componente, /<input type="text" name="username" autoComplete="username" tabIndex=\{-1\} aria-hidden="true"\s+className=\{styles\.srOnly\} defaultValue="" \/>\s*<label>Sua senha para salvar\s*<input type="password" autoComplete="current-password"/);
   // O código de teste vem antes da isca e continua sem autocompletar.
-  assert.ok(componente.indexOf('name="meta-codigo-teste"') < componente.indexOf('autoComplete="username"'));
+  const posCodigo = componente.indexOf('name="meta-codigo-teste"');
+  const posIsca = componente.indexOf('autoComplete="username"');
+  assert.ok(posCodigo >= 0 && posCodigo < posIsca);
 });
 
 test('painel só promete nova tentativa quando o evento está PENDENTE', () => {
