@@ -45,3 +45,55 @@ test("modelo de contrato: cláusula longa aparada, lista de avisos aparada", () 
   assert.equal(lido.conteudo.clausulas[0].texto.length, 4000);
   assert.equal(lido.avisos.length, 40);
 });
+
+// Staging 03/12/2026: PDF com a razão social (pág. 1) e o local da assinatura (pág. 4) em branco. A IA devolvia JSON
+// bem formado e a validação recusava com too_small em conteudo.contratada.nome e conteudo.cidadeAssinatura.
+const contratoBase = {
+  titulo: "Contrato de Prestação de Serviços de Festa",
+  contratada: { nome: "Buffet Alegria", documento: "", endereco: "", representante: "" },
+  preambulo: ["Pelo presente instrumento particular..."],
+  clausulas: [
+    { titulo: "Objeto", texto: "Festa em {{festa.data}}, das {{festa.inicio}} às {{festa.fim}}." },
+    { titulo: "Preço", texto: "Total de {{valor.total}}, {{pagamento.condicao}}." },
+    { titulo: null, texto: "Foro da comarca." },
+  ],
+  observacoes: [],
+  cidadeAssinatura: "Goiânia/GO",
+};
+const respostaIa = (nome: string, cidade: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ conteudo: { ...contratoBase, contratada: { ...contratoBase.contratada, nome }, cidadeAssinatura: cidade, ...extra }, avisos: ["Razão social em branco no PDF."] });
+
+test("modelo de contrato: razão social e/ou cidade da assinatura em branco no PDF são aceitas como vazias, sem inventar valor", () => {
+  for (const [nome, cidade] of [["", "Goiânia/GO"], ["Buffet Alegria", ""], ["", ""], ["   ", " \t "]]) {
+    avisos.length = 0;
+    const lido = validarLeitura(leituraContratoSchema, respostaIa(nome, cidade), "modelo de contrato");
+    assert.equal(lido.conteudo.contratada.nome, nome.trim());
+    assert.equal(lido.conteudo.cidadeAssinatura, cidade.trim());
+    assert.doesNotMatch(JSON.stringify(lido), /A preencher/);
+    assert.deepEqual(lido.conteudo.clausulas, contratoBase.clausulas, "cláusulas e ordem preservadas");
+    assert.deepEqual(lido.conteudo.preambulo, contratoBase.preambulo);
+    assert.deepEqual(lido.avisos, ["Razão social em branco no PDF."]);
+    assert.doesNotMatch(avisos.join("\n"), /fora do formato/);
+  }
+});
+
+test("modelo de contrato: JSON malformado, tipo errado, campo extra e sem cláusulas continuam recusados", () => {
+  avisos.length = 0;
+  assert.throws(() => validarLeitura(leituraContratoSchema, respostaIa("", "").slice(0, 80), "modelo de contrato"));
+  assert.match(avisos.join("\n"), /"etapa":"json"/);
+  for (const ruim of [
+    JSON.stringify({ conteudo: { ...contratoBase, contratada: { ...contratoBase.contratada, nome: 123 } }, avisos: [] }),
+    JSON.stringify({ conteudo: { ...contratoBase, cidadeAssinatura: null }, avisos: [] }),
+    respostaIa("", "", { inventado: "x" }),
+    JSON.stringify({ conteudo: { ...contratoBase, contratada: { ...contratoBase.contratada, cnpj: "x" } }, avisos: [] }),
+    respostaIa("", "", { clausulas: [] }),
+    // Revisão Astra r1: a exceção é só para vazio; 1 caractere (aparado) continua recusado.
+    respostaIa("A", "Goiânia/GO"),
+    respostaIa("Buffet Alegria", " G "),
+    JSON.stringify({ conteudo: contratoBase }),
+  ]) {
+    avisos.length = 0;
+    assert.throws(() => validarLeitura(leituraContratoSchema, ruim, "modelo de contrato"));
+    assert.match(avisos.join("\n"), /"etapa":"schema"/);
+  }
+});

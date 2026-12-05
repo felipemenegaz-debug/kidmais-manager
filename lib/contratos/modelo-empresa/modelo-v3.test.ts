@@ -196,7 +196,7 @@ test("contratada (leitura): perfil da empresa comprovada; ambíguo ou falha → 
 test("publicação: recompõe depois da trava, recusa ERRO e divergência, valida o conteúdo final e audita origem/sha/regra", () => {
   const fonte = readFileSync("lib/contratos/modelo-empresa/servico.ts", "utf8");
   const pub = fonte.slice(fonte.indexOf("export async function publicarModeloContrato"));
-  const ordem = ["pg_advisory_xact_lock", "contratadaEfetiva(tx, ctx.empresaId, conteudo)", "PERFIL_INDISPONIVEL", "CONTRATADA_MUDOU", "conteudoModeloSchema.parse(aplicarContratada", "previaModeloContrato(final)", "JSON.stringify(final)", "INSERT INTO modelos_contrato_empresa"];
+  const ordem = ["pg_advisory_xact_lock", "contratadaEfetiva(tx, ctx.empresaId, conteudo)", "PERFIL_INDISPONIVEL", "CONTRATADA_MUDOU", "pendenciasPublicacao(conteudo, efetiva)", "problemasDoConteudo(conteudo)", "conteudoModeloSchema.parse(aplicarContratada", "previaModeloContrato(final)", "JSON.stringify(final)", "INSERT INTO modelos_contrato_empresa"];
   let ultimo = -1;
   for (const marca of ordem) { const i = pub.indexOf(marca); assert.ok(i > ultimo, marca); ultimo = i; }
   assert.match(pub, /contratada: \{ origem: efetiva\.origem, perfilVersao: efetiva\.perfilVersao \}, conteudoSha256,/);

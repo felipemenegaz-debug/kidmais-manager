@@ -10,6 +10,7 @@ import { CAMPOS_CONTRATO, CAMPOS_IDENTIFICACAO } from '../../../lib/contratos/mo
 import type { ConteudoModelo } from '../../../lib/contratos/modelo-empresa/conteudo.ts';
 import * as controleMod from './controleSalvamento.ts';
 import * as protegerMod from './protegerSaida.ts';
+import * as emUsoMod from './emUso.ts';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../teste-componente.ts';
 
 /**
@@ -20,7 +21,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elem
 function Botao(props: { children?: unknown }) { return props.children; }
 const Partes = {
   BlocoIdentificacao: function BlocoIdentificacao() {}, ClausulaLeitura: function ClausulaLeitura() {}, ContadorPublicar: function ContadorPublicar() {},
-  EstadoSalvamento: function EstadoSalvamento() {}, ListaValoresFixos: function ListaValoresFixos() {}, PainelObrigatorios: function PainelObrigatorios() {},
+  EstadoSalvamento: function EstadoSalvamento() {}, ListaValoresFixos: function ListaValoresFixos() {}, PainelObrigatorios: function PainelObrigatorios() {}, AvisoPendencias: function AvisoPendencias() {},
 };
 
 const D1 = (titulo: string): ConteudoModelo => ({
@@ -41,23 +42,27 @@ const PAINEL = {
   rascunhos: [{ id: 'A', arquivoNome: 'a.pdf', criadoEm: '2026-10-28T10:00:00Z' }, { id: 'B', arquivoNome: 'b.pdf', criadoEm: '2026-10-28T11:00:00Z' }],
 };
 
-type Pedido = { url: string; metodo: string; corpo: unknown; responder(dados: unknown, status?: number): void; responderCom(r: Response): void };
+type Pedido = { url: string; metodo: string; corpo: unknown; responder(dados: unknown, status?: number): void; responderCom(r: Response): void; falhar(e: unknown): void };
 function montar() {
   const pedidos: Pedido[] = [];
-  const adminFetch = (url: string, init: RequestInit = {}) => new Promise<Response>((resolver) => {
+  const adminFetch = (url: string, init: RequestInit = {}) => new Promise<Response>((resolver, rejeitar) => {
     pedidos.push({
       url, metodo: init.method ?? 'GET', corpo: typeof init.body === 'string' ? JSON.parse(init.body) : init.body,
       responder: (dados, status = 200) => resolver(Response.json(status < 300 ? { ok: true, data: dados } : { ok: false, erro: String(dados) }, { status })),
       responderCom: (r: Response) => resolver(r),
+      // Falha de rede numa leitura: o adminFetch relança o erro nativo com `tipo: 'REDE'` (lib/http/admin-fetch.ts).
+      falhar: (e: unknown) => rejeitar(e),
     });
   });
   const g = globalThis as Record<string, unknown>;
   g.document ??= { addEventListener() {}, removeEventListener() {} };
   const abertos: string[] = [];
+  const dialogos: Array<{ titulo: string; mensagem: string }> = [];
   g.window = { addEventListener() {}, removeEventListener() {}, location: { origin: 'http://x', pathname: '/', search: '' }, open: (u: string) => { abertos.push(u); } };
   const m = carregarComponente('components/admin/ModeloContrato.tsx', {
     'next/navigation': { useRouter: () => ({ push() {} }) },
-    '@/components/JanelaConfirmacao': { dialogo: { confirmar: async (_titulo: string, _mensagem: string, executar: () => Promise<unknown>) => { await executar(); return true; } } },
+    '@/components/JanelaConfirmacao': { dialogo: { confirmar: async (titulo: string, mensagem: string, executar: () => Promise<unknown>) => { dialogos.push({ titulo, mensagem }); await executar(); return true; } } },
+    './modelo-contrato/emUso': emUsoMod,
     '@/lib/http/admin-fetch': { adminFetch },
     '@/lib/contratos/modelo-empresa/conteudo': conteudoMod, '@/lib/contratos/modelo-empresa/contratada': contratadaMod,
     // Entrega B: aviso "Não serve para cliente pessoa jurídica" (função pura, módulo real).
@@ -69,7 +74,7 @@ function montar() {
   });
   let arvore: unknown = m.render();
   const tela = {
-    pedidos, abertos,
+    pedidos, abertos, dialogos,
     get arvore() { return arvore; },
     async atualizar() { for (let i = 0; i < 4; i++) { arvore = m.render(); m.efeitos(); await tique(); } arvore = m.render(); return arvore; },
     ultimo(metodo: string, url?: string) {
@@ -372,4 +377,429 @@ test('A3: leitura sobreposta a abrir rascunho — "Lendo" não fica preso nem so
   t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato/A').responder(rascunho('A', 'a.pdf', 4));
   await t.atualizar();
   assert.doesNotMatch(texto(t.arvore), LENDO, 'nada preso depois das duas respostas');
+});
+
+// Staging 03/12/2026: PDF com razão social e cidade da assinatura em branco abre como rascunho; a tela diz o que falta
+// pelo valor EFETIVO e libera Publicar quando o buffet completa os campos.
+const incompleto = (id: string, nome: string, cidade: string, contratada?: unknown) => ({
+  id, situacao: 'RASCUNHO', arquivoNome: 'v.pdf', versao: 2, avisos: [],
+  revisao: { conteudo: { ...D1('Contrato v.pdf'), contratada: { ...D1('x').contratada, nome }, cidadeAssinatura: cidade }, avisos: [] },
+  contratadaEfetiva: contratada,
+});
+async function abrirIncompleto(resposta: unknown) {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato').responder(PAINEL);
+  await t.atualizar();
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[0]);
+  await t.atualizar();
+  t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato/A').responder(resposta);
+  await t.atualizar();
+  return t;
+}
+const pendenciasDe = (t: ReturnType<typeof montar>) => t.parte('AvisoPendencias')!.props.pendencias;
+
+test('vazios: sem perfil, nome e cidade em branco → as duas pendências e Publicar travado; completar no editor libera', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  assert.deepEqual(pendenciasDe(t), ['razao_social', 'cidade_assinatura']);
+  assert.deepEqual(t.parte('ContadorPublicar')!.props.pendencias, ['razao_social', 'cidade_assinatura']);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'Buffet Alegria');
+  await t.atualizar();
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura'], 'só a cidade falta');
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const cidade = elementos(t.arvore).find((e) => e.type === 'label' && texto(e).startsWith('Cidade da assinatura'))!;
+  (achar(cidade, 'input').props.onChange as (e: unknown) => void)({ target: { value: 'Goiânia/GO' } });
+  await t.atualizar();
+  assert.deepEqual(pendenciasDe(t), []);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, false);
+});
+
+test('vazios: perfil completo fornece a razão social → só a cidade pendente; com a cidade, só a razão social do modelo em branco não trava', async () => {
+  const doPerfil = contratadaMod.comporContratada(PERFIL, D1('x'));
+  const t = await abrirIncompleto(incompleto('A', '', '  ', doPerfil));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const t2 = await abrirIncompleto(incompleto('A', '', 'Goiânia/GO', doPerfil));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(achar(t2.arvore, Botao, 'Publicar modelo').props.disabled, false);
+});
+test('vazios sem Gestão (GET sem contratada efetiva): só a cidade é pendência; a razão social fica "a conferir"', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', undefined));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  assert.equal(t.parte('AvisoPendencias')!.props.razaoSocialAConferir, true);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true, 'sem Gestão não publica (como antes)');
+  const t2 = await abrirIncompleto(incompleto('A', 'Buffet Alegria', 'Goiânia/GO', undefined));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(t2.parte('AvisoPendencias')!.props.razaoSocialAConferir, false);
+});
+
+test('vazios com erro na leitura do perfil: só a cidade é pendência; a razão social fica "a conferir" por "Atualizar dados da empresa"', async () => {
+  const erro = contratadaMod.erroContratada('Não foi possível ler os dados da empresa no perfil.');
+  const t = await abrirIncompleto(incompleto('A', '', '', erro));
+  assert.deepEqual(pendenciasDe(t), ['cidade_assinatura']);
+  const aviso = t.parte('AvisoPendencias')!;
+  assert.equal(aviso.props.razaoSocialAConferir, true);
+  assert.equal(aviso.props.perfilComErro, true);
+  // O botão "Atualizar dados da empresa" é do BlocoIdentificacao (desenhado com contratada não nula, inclusive ERRO).
+  const bloco = t.parte('BlocoIdentificacao')!;
+  assert.equal((bloco.props.contratada as { estado: string }).estado, 'ERRO');
+  assert.equal(typeof bloco.props.onAtualizar, 'function');
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true);
+  const t2 = await abrirIncompleto(incompleto('A', 'Buffet Alegria', 'Goiânia/GO', erro));
+  assert.deepEqual(pendenciasDe(t2), []);
+  assert.equal(t2.parte('AvisoPendencias')!.props.razaoSocialAConferir, false);
+});
+
+test('1 caractere: digitar a 1ª letra não salva sozinho; "Salvar rascunho" avisa o campo, não envia e mantém a edição', async () => {
+  const t = await abrirIncompleto(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
+  const patches = () => t.pedidos.filter((p) => p.metodo === 'PATCH').length;
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'B');
+  await t.atualizar();
+  assert.equal(patches(), 0, 'sem salvamento automático');
+  assert.equal(t.parte('EstadoSalvamento')!.props.alterado, true);
+  clicar(t.botao('Salvar rascunho'));
+  await t.atualizar();
+  assert.equal(patches(), 0, 'não envia 1 caractere');
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert')), /Razão social da contratada: Use pelo menos 2 caracteres ou deixe em branco/);
+  assert.equal(t.parte('EstadoSalvamento')!.props.alterado, true, 'edição preservada');
+  assert.equal((t.parte('BlocoIdentificacao')!.props.modelo as { nome: string }).nome, 'B');
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('nome', 'Bu');
+  await t.atualizar();
+  clicar(t.botao('Salvar rascunho'));
+  await t.atualizar();
+  assert.equal(patches(), 1, 'com 2 caracteres salva');
+});
+// Corrigir o modelo em uso e deixar de usar o modelo próprio (04/12/2026).
+const API_PAINEL = '/api/admin/configuracoes/modelo-contrato';
+const ATIVO = { id: '11111111-1111-4111-8111-111111111111', versao: 2, aprovadoEm: '2026-12-01T10:00:00Z', conteudo: D1('Contrato em uso') };
+const V1_ID = '22222222-2222-4222-8222-222222222222';
+const COM_ATIVO = { ...PAINEL, rascunhos: [], ativo: ATIVO, versoes: [{ id: ATIVO.id, versao: 2, situacao: 'ATIVO', aprovadoEm: ATIVO.aprovadoEm }, { id: V1_ID, versao: 1, situacao: 'SUBSTITUIDO', aprovadoEm: '2026-11-01T10:00:00Z' }] };
+const DESATIVADO = { ...COM_ATIVO, ativo: null, versoes: COM_ATIVO.versoes.map((v) => ({ ...v, situacao: 'SUBSTITUIDO' })) };
+
+test('em uso (puro): versões anteriores incluem a deixada de usar; a confirmação diz as três consequências', () => {
+  assert.deepEqual(emUsoMod.versoesAnteriores(COM_ATIVO.versoes), [1]);
+  assert.deepEqual(emUsoMod.versoesAnteriores(DESATIVADO.versoes), [2, 1]);
+  assert.deepEqual(emUsoMod.versoesAnteriores([]), []);
+  assert.equal(emUsoMod.avisoCorrecaoAberta(false), '');
+  assert.match(emUsoMod.avisoCorrecaoAberta(true), /reaberta/);
+});
+
+// Rodada 4 (QA Sol P1): sem modelo próprio, outro buffet não gera contratos novos; só a Kidmais volta ao modelo oficial.
+const SEM_CONTRATO = /não consegue gerar contratos novos até publicar outro modelo/;
+const OFICIAL = /voltam ao modelo oficial da Kidmais nos pacotes que têm modelo oficial; nos demais pacotes não será possível gerar contrato até publicar outro modelo/;
+test('em uso (puro): textos sem modelo próprio dizem a verdade nos dois casos e nunca prometem "texto padrão"', () => {
+  for (const [sem, efeito, outro] of [['SEM_CONTRATO', SEM_CONTRATO, OFICIAL], ['OFICIAL_KIDMAIS', OFICIAL, SEM_CONTRATO]] as const) {
+    const textos = [emUsoMod.mensagemDesativar(sem), emUsoMod.avisoDesativado(3, sem), emUsoMod.estadoSemModelo(sem)];
+    for (const tx of textos) {
+      assert.match(tx, efeito, sem);
+      assert.doesNotMatch(tx, outro, sem);
+      assert.doesNotMatch(tx, /texto padrão|padrão do iA\.Fest/i, sem);
+      assert.match(tx, /contratos já gerados guardam o próprio PDF e não mudam/, sem);
+    }
+    assert.match(textos[0], /corrigir a última versão ou importar de novo e publicar quando quiser.*Deixar de usar este modelo\?$/, sem);
+    assert.match(textos[1], /versão 3/, sem);
+    assert.match(textos[2], /^A empresa não está usando modelo próprio\..*corrigir a última versão ou importar de novo/, sem);
+  }
+});
+
+test('em uso: sem modelo ativo não há Corrigir nem Deixar de usar', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: [] });
+  await t.atualizar();
+  assert.match(texto(t.arvore), /ainda não tem modelo próprio/);
+  assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && /Corrigir modelo em uso|Deixar de usar/.test(texto(e))), false);
+});
+
+test('em uso: "Corrigir modelo em uso" pede o rascunho da versão mostrada e abre a revisão com o texto em uso e o aviso de correção', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_CORRIGIR));
+  await t.atualizar();
+  const pedido = t.ultimo('POST', API_PAINEL);
+  assert.deepEqual(pedido.corpo, { acao: 'corrigir', modeloId: ATIVO.id });
+  pedido.responder({ id: 'K', reaberto: false });
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/K`).responder({ ...rascunho('K', 'Correção da versão 2', 1), correcao: true, revisao: { conteudo: D1('Contrato em uso'), avisos: [] } });
+  await t.atualizar();
+  assert.equal(t.badge(), 'Correção da versão 2');
+  assert.match(texto(t.arvore), /Correção de um modelo publicado: nada muda nos contratos até você publicar/);
+  assert.deepEqual(elementos(t.arvore).filter((e) => e.type === Partes.ClausulaLeitura).map((e) => (e.props.clausula as { texto: string }).texto), D1('x').clausulas.map((c) => c.texto));
+  t.ultimo('GET', API_PAINEL).responder({ ...COM_ATIVO, rascunhos: [{ id: 'K', arquivoNome: 'Correção da versão 2', criadoEm: '2026-12-04T10:00:00Z' }] });
+  await t.atualizar();
+  assert.equal(t.badge(), 'Correção da versão 2', 'a recarga do painel não fecha a revisão');
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, false, 'mesma revisão e mesma publicação');
+});
+
+for (const [sem, efeito, outro] of [['SEM_CONTRATO', SEM_CONTRATO, OFICIAL], ['OFICIAL_KIDMAIS', OFICIAL, SEM_CONTRATO]] as const) {
+  test(`em uso (${sem}): "Deixar de usar este modelo" confirma o que o servidor diz, envia a versão mostrada e o painel mostra o estado sem modelo`, async () => {
+    const t = montar();
+    await t.atualizar();
+    t.ultimo('GET', API_PAINEL).responder({ ...COM_ATIVO, semModeloProprio: sem });
+    await t.atualizar();
+    clicar(t.botao(emUsoMod.BOTAO_DESATIVAR));
+    await t.atualizar();
+    assert.deepEqual(t.dialogos.at(-1), { titulo: emUsoMod.TITULO_DESATIVAR, mensagem: emUsoMod.mensagemDesativar(sem) });
+    assert.match(t.dialogos.at(-1)!.mensagem, efeito);
+    const pedido = t.ultimo('POST', API_PAINEL);
+    assert.deepEqual(pedido.corpo, { acao: 'desativar', modeloId: ATIVO.id });
+    pedido.responder({ modeloId: ATIVO.id, versao: 2, desativado: true });
+    await t.atualizar();
+    t.ultimo('GET', API_PAINEL).responder({ ...DESATIVADO, semModeloProprio: sem });
+    await t.atualizar();
+    const status = texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status'));
+    assert.match(status, /deixou de usar o modelo próprio \(versão 2\)/);
+    assert.match(status, efeito);
+    // Estado visível no painel (não só na confirmação), em destaque.
+    const estado = elementos(t.arvore).find((e) => e.type === 'p' && e.props.className === 'alerta' && /não está usando modelo próprio/.test(texto(e)));
+    assert.ok(estado, 'estado sem modelo visível no painel');
+    assert.match(texto(estado), efeito);
+    assert.doesNotMatch(texto(t.arvore), outro);
+    assert.doesNotMatch(texto(t.arvore), /texto padrão/);
+    assert.match(texto(t.arvore), /Versões anteriores: 2, 1\./);
+    assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && texto(e) === emUsoMod.BOTAO_DESATIVAR), false);
+    assert.ok(t.botao(emUsoMod.BOTAO_CORRIGIR_ULTIMA), 'a empresa ainda pode corrigir o texto guardado');
+  });
+}
+
+test('em uso: painel sem o campo do servidor assume o caso que recusa (não promete modelo oficial)', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(DESATIVADO);
+  await t.atualizar();
+  assert.match(texto(t.arvore), SEM_CONTRATO);
+  assert.doesNotMatch(texto(t.arvore), OFICIAL);
+});
+
+test('em uso: recusa do servidor (sem Gestão) aparece como erro e o painel continua com o modelo', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_DESATIVAR));
+  await t.atualizar();
+  t.ultimo('POST', API_PAINEL).responder('Apenas o proprietário pode deixar de usar o modelo de contrato.', 403);
+  await t.atualizar();
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert')), /Apenas o proprietário/);
+  assert.match(texto(t.arvore), /Versão 2, aprovada em/);
+});
+
+// Rodada 2 (Astra r1): correção sem ativo, correção encerrada entre o POST e o GET, aviso de origem.
+test('em uso (puro): aviso de origem da correção e desfecho de correção encerrada', () => {
+  const origem = { modeloId: V1_ID, versao: 1 };
+  assert.equal(emUsoMod.avisoOrigemCorrecao(null, ATIVO), '', 'não é correção');
+  assert.equal(emUsoMod.avisoOrigemCorrecao({ modeloId: ATIVO.id, versao: 2 }, ATIVO), '', 'origem ainda é a versão em uso');
+  assert.equal(emUsoMod.avisoOrigemCorrecao(origem, ATIVO), 'Esta correção partiu da versão 1, mas o modelo em uso agora é a versão 2. Publicar substitui a versão 2.');
+  assert.equal(emUsoMod.avisoOrigemCorrecao(origem, null), 'Esta correção partiu da versão 1, mas a empresa não está usando modelo próprio agora. Publicar passa a usar este texto nos próximos contratos.');
+  assert.match(emUsoMod.desfechoRascunhoEncerrado('PUBLICADA', true, true), /^Esta correção já foi publicada em outra tela.*painel foi atualizado/);
+  assert.match(emUsoMod.desfechoRascunhoEncerrado('DESCARTADA', true, true), /^Esta correção foi descartada em outra tela.*painel foi atualizado.*abra uma nova correção/);
+  assert.match(emUsoMod.desfechoRascunhoEncerrado('PUBLICADA', false, true), /^Este rascunho já foi publicado em outra tela.*painel foi atualizado/);
+  assert.match(emUsoMod.desfechoRascunhoEncerrado('DESCARTADA', false, true), /^Este rascunho foi descartado em outra tela.*importe o arquivo de novo/);
+  assert.equal(emUsoMod.desfechoRascunhoEncerrado('RASCUNHO', true, true), '');
+  // P3 (QA Sol): recarga do painel falhou → diz o desfecho sem afirmar a atualização.
+  for (const [situacao, correcao] of [['PUBLICADA', true], ['DESCARTADA', true], ['PUBLICADA', false], ['DESCARTADA', false]] as const) {
+    const d = emUsoMod.desfechoRascunhoEncerrado(situacao, correcao, false);
+    assert.match(d, /em outra tela\./);
+    assert.doesNotMatch(d, /painel foi atualizado/);
+    assert.match(d, /Não foi possível atualizar o painel; recarregue a página\./);
+  }
+  assert.equal(emUsoMod.desfechoRascunhoEncerrado('RASCUNHO', false, false), '');
+  // P3 (QA Sol): falha de rede de leitura em português; os demais erros mantêm a mensagem.
+  assert.equal(emUsoMod.mensagemDoErro(Object.assign(new TypeError('Failed to fetch'), { tipo: 'REDE', enviado: true })), emUsoMod.MENSAGEM_FALHA_REDE);
+  assert.equal(emUsoMod.mensagemDoErro(new Error('Apenas o proprietário.')), 'Apenas o proprietário.');
+});
+
+test('em uso: sem modelo ativo, "Corrigir a última versão" pede a versão 2 do histórico e a revisão avisa que publicar passa a usar o texto', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(DESATIVADO);
+  await t.atualizar();
+  assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && texto(e) === emUsoMod.BOTAO_CORRIGIR), false);
+  clicar(t.botao(emUsoMod.BOTAO_CORRIGIR_ULTIMA));
+  await t.atualizar();
+  const pedido = t.ultimo('POST', API_PAINEL);
+  assert.deepEqual(pedido.corpo, { acao: 'corrigir', modeloId: ATIVO.id }, 'id da última versão (2), conferido no servidor');
+  pedido.responder({ id: 'K', reaberto: false });
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/K`).responder({ ...rascunho('K', 'Correção da versão 2', 1), correcao: true, correcaoDe: { modeloId: ATIVO.id, versao: 2 } });
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(DESATIVADO);
+  await t.atualizar();
+  assert.equal(t.badge(), 'Correção da versão 2');
+  assert.match(texto(t.arvore), /partiu da versão 2, mas a empresa não está usando modelo próprio agora\. Publicar passa a usar este texto nos próximos contratos\./);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, false);
+});
+
+test('em uso: correção de versão que já não é a ativa mostra quem será substituída antes de publicar', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_CORRIGIR));
+  await t.atualizar();
+  t.ultimo('POST', API_PAINEL).responder({ id: 'K', reaberto: true });
+  await t.atualizar();
+  // Rascunho de correção da versão 1 (aberto antes de a versão 2 ser publicada).
+  t.ultimo('GET', `${API_PAINEL}/K`).responder({ ...rascunho('K', 'Correção da versão 1', 3), correcao: true, correcaoDe: { modeloId: V1_ID, versao: 1 } });
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  assert.match(texto(t.arvore), /partiu da versão 1, mas o modelo em uso agora é a versão 2\. Publicar substitui a versão 2\./);
+});
+
+for (const [situacao, desfecho] of [['PUBLICADA', /já foi publicada em outra tela/], ['DESCARTADA', /foi descartada em outra tela/]] as const) {
+  test(`em uso: correção ${situacao} em outra tela entre o POST e o GET → não abre o editor, recarrega o painel e diz o desfecho`, async () => {
+    const t = montar();
+    await t.atualizar();
+    t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+    await t.atualizar();
+    clicar(t.botao(emUsoMod.BOTAO_CORRIGIR));
+    await t.atualizar();
+    t.ultimo('POST', API_PAINEL).responder({ id: 'K', reaberto: true });
+    await t.atualizar();
+    const paineis = t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length;
+    t.ultimo('GET', `${API_PAINEL}/K`).responder({ ...rascunho('K', 'Correção da versão 2', 4), situacao, correcao: true, correcaoDe: { modeloId: ATIVO.id, versao: 2 } });
+    await t.atualizar();
+    assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'painel recarregado');
+    t.ultimo('GET', API_PAINEL).responder({ ...COM_ATIVO, ativo: { ...ATIVO, id: V1_ID, versao: 3 } });
+    await t.atualizar();
+    assert.equal(t.badge(), '', 'o editor não abriu');
+    assert.equal(elementos(t.arvore).some((e) => e.type === Partes.ClausulaLeitura), false);
+    assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status')), desfecho);
+    assert.match(texto(t.arvore), /Versão 3, aprovada em/);
+  });
+}
+
+// Rodada 3 (Astra r2): "Continuar revisão" e "Recarregar" passam pelo mesmo caminho de abertura — rascunho de importação
+// ou de correção já encerrado em outra tela não abre o editor.
+const CORRECAO_NA_LISTA = { id: 'K', arquivoNome: 'Correção da versão 2', criadoEm: '2026-12-04T10:00:00Z', correcao: true };
+for (const correcao of [false, true]) {
+  for (const [situacao, desfecho] of [
+    ['PUBLICADA', correcao ? /^Esta correção já foi publicada em outra tela/ : /^Este rascunho já foi publicado em outra tela/],
+    ['DESCARTADA', correcao ? /^Esta correção foi descartada em outra tela/ : /^Este rascunho foi descartado em outra tela/],
+  ] as const) {
+    test(`continuar revisão: ${correcao ? 'correção' : 'importação'} ${situacao} em outra tela → não abre o editor, recarrega o painel e diz o desfecho`, async () => {
+      const t = montar();
+      await t.atualizar();
+      const lista = { ...COM_ATIVO, rascunhos: [...PAINEL.rascunhos, CORRECAO_NA_LISTA] };
+      t.ultimo('GET', API_PAINEL).responder(lista);
+      await t.atualizar();
+      const id = correcao ? 'K' : 'A';
+      clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[correcao ? 2 : 0]);
+      await t.atualizar();
+      const paineis = t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length;
+      const base = correcao ? { ...rascunho('K', 'Correção da versão 2', 4), correcao: true, correcaoDe: { modeloId: ATIVO.id, versao: 2 } } : rascunho('A', 'a.pdf', 4);
+      t.ultimo('GET', `${API_PAINEL}/${id}`).responder({ ...base, situacao });
+      await t.atualizar();
+      assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'painel recarregado');
+      t.ultimo('GET', API_PAINEL).responder({ ...lista, rascunhos: lista.rascunhos.filter((r) => r.id !== id) });
+      await t.atualizar();
+      assert.equal(t.badge(), '', 'o editor não abriu');
+      assert.equal(elementos(t.arvore).some((e) => e.type === Partes.ClausulaLeitura), false);
+      assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status')), desfecho);
+      assert.equal(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão').length, 2, 'a lista já não mostra o encerrado');
+    });
+  }
+}
+
+test('recarregar: rascunho publicado em outra tela enquanto estava aberto → fecha o editor, recarrega o painel e diz o desfecho', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(PAINEL);
+  await abrirDoPainel(t, 'A', 4);
+  assert.equal(t.badge(), 'a.pdf');
+  // Salvar recusado por versão (409): a tela oferece "Recarregar a versão salva".
+  (t.parte('BlocoIdentificacao')!.props.onCampo as (c: string, v: string) => void)('representante', 'Ana');
+  await t.atualizar();
+  clicar(t.botao('Salvar rascunho'));
+  await t.atualizar();
+  t.ultimo('PATCH').responder('Versão mudou.', 409);
+  await t.atualizar();
+  clicar(t.botao('Recarregar a versão salva'));
+  await t.atualizar();
+  const paineis = t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length;
+  t.ultimo('GET', `${API_PAINEL}/A`).responder({ ...rascunho('A', 'a.pdf', 5), situacao: 'PUBLICADA' });
+  await t.atualizar();
+  assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'painel recarregado');
+  t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: PAINEL.rascunhos.slice(1) });
+  await t.atualizar();
+  assert.equal(t.badge(), '', 'o editor fechou');
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status')), /^Este rascunho já foi publicado em outra tela/);
+});
+
+// Rodada 4 (QA Sol P3).
+for (const caminho of ['corrigir', 'continuar'] as const) {
+  test(`P3a (${caminho}): correção publicada em outra tela e a recarga do painel falha → diz o desfecho sem afirmar que o painel foi atualizado`, async () => {
+    const t = montar();
+    await t.atualizar();
+    t.ultimo('GET', API_PAINEL).responder({ ...COM_ATIVO, rascunhos: [CORRECAO_NA_LISTA] });
+    await t.atualizar();
+    if (caminho === 'corrigir') {
+      clicar(t.botao(emUsoMod.BOTAO_CORRIGIR));
+      await t.atualizar();
+      t.ultimo('POST', API_PAINEL).responder({ id: 'K', reaberto: true });
+    } else {
+      clicar(t.botao('Continuar revisão'));
+    }
+    await t.atualizar();
+    const paineis = t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length;
+    t.ultimo('GET', `${API_PAINEL}/K`).responder({ ...rascunho('K', 'Correção da versão 2', 4), situacao: 'PUBLICADA', correcao: true, correcaoDe: { modeloId: ATIVO.id, versao: 2 } });
+    await t.atualizar();
+    assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'uma recarga só');
+    assert.equal(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status'), undefined, 'o desfecho espera a recarga');
+    t.ultimo('GET', API_PAINEL).responder('Falha no servidor.', 500);
+    await t.atualizar();
+    assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'não recarrega de novo');
+    const status = texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status'));
+    assert.match(status, /^Esta correção já foi publicada em outra tela\./);
+    assert.doesNotMatch(status, /painel foi atualizado/);
+    assert.match(status, /Não foi possível atualizar o painel; recarregue a página\./);
+    assert.equal(t.badge(), '', 'o editor não abriu');
+  });
+}
+
+// Rodada 5 (QA Sol r4, P3): desfecho de A não pode cair no editor de B aberto durante a recarga do painel.
+test('P3 r5: A encerrado, recarga do painel pendente, abre B → quando a recarga termina, o editor de B não mostra o desfecho de A', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(PAINEL);
+  await t.atualizar();
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[0]);
+  await t.atualizar();
+  const paineis = t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length;
+  t.ultimo('GET', `${API_PAINEL}/A`).responder({ ...rascunho('A', 'a.pdf', 4), situacao: 'PUBLICADA' });
+  await t.atualizar();
+  assert.equal(t.pedidos.filter((p) => p.metodo === 'GET' && p.url === API_PAINEL).length, paineis + 1, 'recarga do painel pedida');
+  const recarga = t.ultimo('GET', API_PAINEL);
+  // Recarga pendente: abre B.
+  clicar(elementos(t.arvore).filter((e) => e.type === 'button' && texto(e) === 'Continuar revisão')[1]);
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/B`).responder(rascunho('B', 'b.pdf', 7));
+  await t.atualizar();
+  assert.equal(t.badge(), 'b.pdf');
+  recarga.responder({ ...PAINEL, rascunhos: PAINEL.rascunhos.slice(1) });
+  await t.atualizar();
+  assert.equal(t.badge(), 'b.pdf', 'B continua aberto');
+  assert.doesNotMatch(texto(t.arvore), /em outra tela/, 'o desfecho de A não aparece no editor de B');
+  assert.ok(elementos(t.arvore).some((e) => e.type === Partes.ClausulaLeitura), 'editor de B aberto');
+});
+
+test('P3b: falha de rede no GET da correção aparece em português, não "Failed to fetch"', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_CORRIGIR));
+  await t.atualizar();
+  t.ultimo('POST', API_PAINEL).responder({ id: 'K', reaberto: false });
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/K`).falhar(Object.assign(new TypeError('Failed to fetch'), { tipo: 'REDE', enviado: true }));
+  await t.atualizar();
+  const alerta = texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert'));
+  assert.equal(alerta, emUsoMod.MENSAGEM_FALHA_REDE);
+  assert.doesNotMatch(texto(t.arvore), /Failed to fetch/);
+  assert.equal(t.badge(), '', 'o editor não abriu');
 });

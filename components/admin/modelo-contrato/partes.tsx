@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ContratadaEfetiva, ValoresContratada } from '@/lib/contratos/modelo-empresa/contratada';
+import { mensagemPendencias, type ContratadaEfetiva, type PendenciaPublicacao, type ValoresContratada } from '@/lib/contratos/modelo-empresa/contratada';
 import type { DiagnosticoObrigatorio } from '@/lib/contratos/modelo-empresa/conteudo';
 import type { ClausulaTela, ValorFixo } from '@/lib/contratos/modelo-empresa/valores-fixos';
 import { AJUDA_LIMITE } from './protegerSaida';
@@ -12,19 +12,46 @@ import mc from '../modelo-contrato.module.css';
  */
 type Rotulos = Record<string, string>;
 
-export function ContadorPublicar({ incluidos, total, outrosProblemas, contratadaErro, semPerfil }: {
-  incluidos: number; total: number; outrosProblemas: number; contratadaErro: boolean; semPerfil: boolean;
+export function ContadorPublicar({ incluidos, total, outrosProblemas, contratadaErro, semPerfil, pendencias = [] }: {
+  incluidos: number; total: number; outrosProblemas: number; contratadaErro: boolean; semPerfil: boolean; pendencias?: readonly PendenciaPublicacao[];
 }) {
   const completo = incluidos === total;
-  const pronto = completo && !outrosProblemas && !contratadaErro && !semPerfil;
+  const pronto = completo && !outrosProblemas && !contratadaErro && !semPerfil && !pendencias.length;
   return <div className={mc.contador} role="status" aria-live="polite">
     <strong>{completo ? '✓' : '!'} {incluidos} de {total} dados da festa e do valor</strong>
     <span>{pronto ? '✓ Pronto para publicar.'
       : contratadaErro ? '✕ Não é possível publicar: os dados da empresa não puderam ser lidos.'
       : outrosProblemas ? `! Há ${outrosProblemas} ${outrosProblemas === 1 ? 'outro problema' : 'outros problemas'} no texto.`
+      : pendencias.length ? `! ${mensagemPendencias(pendencias)}`
       : semPerfil ? '! Só quem gere a empresa pode publicar.'
       : `! Faltam ${total - incluidos} para publicar.`}</span>
   </div>;
+}
+
+const ONDE_RESOLVER: Record<PendenciaPublicacao, string> = {
+  razao_social: 'Razão social: em “1. Identificação”, campo “Contratada (nome ou razão social)”, ou no Perfil da empresa.',
+  cidade_assinatura: 'Cidade da assinatura: em “Outros textos”, campo “Cidade da assinatura”.',
+};
+
+const A_CONFERIR = 'Razão social em branco no modelo: quem gere a empresa confere esse dado (Perfil da empresa) antes de publicar.';
+const A_CONFERIR_ERRO = 'Razão social em branco no modelo e os dados da empresa não puderam ser lidos: use “Atualizar dados da empresa” para conferir a razão social.';
+
+/**
+ * Aviso da revisão: o que falta para publicar (valor efetivo) e onde resolver; nada quando não falta.
+ * `razaoSocialAConferir`: a tela não tem a contratada efetiva (sem Gestão, ou erro na leitura do perfil com
+ * `perfilComErro`) e o modelo está sem razão social; não é pendência confirmada, porque o perfil pode fornecê-la.
+ */
+export function AvisoPendencias({ pendencias, razaoSocialAConferir = false, perfilComErro = false }: {
+  pendencias: readonly PendenciaPublicacao[]; razaoSocialAConferir?: boolean; perfilComErro?: boolean;
+}) {
+  if (!pendencias.length && !razaoSocialAConferir) return null;
+  return <section className={mc.secao} role="status" aria-live="polite">
+    <p><strong>! Modelo importado.{pendencias.length ? ` ${mensagemPendencias(pendencias)}` : ''}</strong></p>
+    <ul>
+      {pendencias.map((p) => <li key={p}>{ONDE_RESOLVER[p]}</li>)}
+      {razaoSocialAConferir && <li>{perfilComErro ? A_CONFERIR_ERRO : A_CONFERIR}</li>}
+    </ul>
+  </section>;
 }
 
 const ORIGEM_TEXTO = (c: ContratadaEfetiva) => c.estado === 'ERRO' ? `✕ Erro: ${c.erro}`

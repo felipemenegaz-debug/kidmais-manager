@@ -3,7 +3,7 @@ import test from 'node:test';
 import * as preReserva from '../../lib/pre-reserva/apresentacao-admin.ts';
 import * as agenda from '../../lib/agenda/disponibilidade.ts';
 import * as periodos from '../fechamento/periodos.ts';
-import { pedidoDaUrl } from './contrato-url.ts';
+import { LISTA_CONTRATOS, pedidoDaUrl, urlDoContrato } from './contrato-url.ts';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
 import { carregarModulo, executorFalso } from '../../lib/acessos/teste-carregador.ts';
 
@@ -137,7 +137,7 @@ test('revisão mantém o pedido recusado quando a leitura da confirmação chega
       ...deps['@/lib/contratos/documento/formatters'],
       formatarFormaPagamento: () => 'Pix', formatarCondicaoPix: () => 'À vista',
     },
-    './contrato-url': {},
+    './contrato-url': { LISTA_CONTRATOS, urlDoContrato },
     './RevisaoPreReserva': { RevisaoPreReserva },
   });
   const render = () => tela.render('default', { fechamentoId: pedido });
@@ -229,7 +229,7 @@ for (const { idNaUrl, cenario, recusaInicial } of [
         ...deps['@/lib/contratos/documento/formatters'], formatarFormaPagamento: () => 'Pix',
         formatarCondicaoPix: () => 'À vista',
       },
-      './contrato-url': { pedidoDaUrl },
+      './contrato-url': { pedidoDaUrl, LISTA_CONTRATOS, urlDoContrato },
       './RevisaoPreReserva': { RevisaoPreReserva },
     });
     const render = () => tela.render('default', { fechamentoId: idNaUrl });
