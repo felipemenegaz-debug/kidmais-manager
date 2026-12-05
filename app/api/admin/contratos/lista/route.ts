@@ -4,6 +4,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { FILTROS, decodificarCursor, interpretarBusca, listarContratosPaginados, type Filtro } from '@/lib/contratos/services/lista-contratos';
 import { listarContratosImportados } from '@/lib/contratos/importados';
 import { listarContratacoesParaGerar } from '@/lib/fechamentos/contratacoes';
+import { podeCancelarFechamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
@@ -33,10 +34,14 @@ export async function GET(request: NextRequest) {
       const paraGerar = cursor ? [] : (await listarContratacoesParaGerar(tx, tenant.empresaComprovada))
         .filter((i) => !textoBusca || i.cliente.toLowerCase().includes(textoBusca))
         .filter((i) => !busca.data || i.data === busca.data)
-        .map(({ id, cliente, data, inicio, fim, pacote, convidados, situacao, acao }) => ({
-          id, cliente, data, inicio, fim, pacote, convidados, situacao, acao: { href: acao.href },
+        // clienteId, status e contratoId: a tela mostra "Cancelar fechamento" só no item AGUARDANDO_CONTRATO, com cliente e
+        // sem contrato, e só com podeCancelarFechamento (condição por empresa da revisão, uma leitura por resposta).
+        .map(({ id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao }) => ({
+          id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao: { href: acao.href },
         }));
-      return { ...pagina, importados, paraGerar };
+      const candidato = paraGerar.some((i) => i.status === 'AGUARDANDO_CONTRATO' && i.contratoId === null && i.clienteId);
+      const podeCancelarFechamento = candidato && await podeCancelarFechamentoNaEmpresa(tx, tenant);
+      return { ...pagina, importados, paraGerar, podeCancelarFechamento };
     });
     return NextResponse.json({ ok: true, data }, { headers: semCache });
   } catch (e) {
