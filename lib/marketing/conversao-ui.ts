@@ -147,7 +147,7 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 const TEXTO_MOTIVO: Record<string, (n: number | null) => string> = {
   CONVERSAS_WHATSAPP_SEM_CARTAO: (n) => n === null ? "Conversas do WhatsApp que não viraram cartão: com este filtro, não dá para contar."
     : `${plural(n, "conversa", "conversas")} do WhatsApp no período que não ${n === 1 ? "virou" : "viraram"} cartão.`,
-  ANTERIOR_A_MEDICAO: (n) => `${plural(n ?? 0, "negociação começou", "negociações começaram")} antes da medição, sem origem: fica na linha “De antes da medição”.`,
+  ANTERIOR_A_MEDICAO: (n) => `${plural(n ?? 0, "negociação começou", "negociações começaram")} antes da medição, sem origem: ${(n ?? 0) === 1 ? "fica" : "ficam"} na linha “De antes da medição”.`,
   SEM_DATA_DE_ASSINATURA: (n) => `${plural(n ?? 0, "contrato importado", "contratos importados")} sem data de assinatura: não entram em nenhum período.`,
   PROPOSTA_SO_INFERIDA: (n) => `${plural(n ?? 0, "pessoa", "pessoas")} com proposta sem registro de envio: contam em “Com proposta”, não em “Propostas enviadas”.`,
   PROPOSTA_HISTORICO_SEM_EVIDENCIA: () => "Propostas enviadas sem nenhum registro no sistema não têm como ser contadas.",
