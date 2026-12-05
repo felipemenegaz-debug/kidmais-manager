@@ -18,6 +18,8 @@ function banco(dona: string, uso = 0) {
   const tx: DbExecutor = { async query<Row extends object>(text: string, values: readonly unknown[] = []): Promise<DbQueryResult<Row>> {
     consultas.push({ sql: text, params: values });
     const daEmpresa = values.includes(dona);
+    // 151 (propostas) ausente neste banco falso: a guarda de proposta não se aplica.
+    if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
     if (/^\s*SELECT (1|categoria_id|id) FROM buffet_(categorias|itens) WHERE id = \$1::uuid AND empresa_id = \$2::uuid/.test(text))
       return { rows: daEmpresa ? [{ categoria_id: null, id: values[0] } as Row] : [], rowCount: daEmpresa ? 1 : 0 };
     if (text.includes("count(*)")) return { rows: [{ n: uso } as Row], rowCount: 1 };
