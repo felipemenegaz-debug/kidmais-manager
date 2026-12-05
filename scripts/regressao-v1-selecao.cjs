@@ -529,6 +529,8 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
   // 02/12/2026: F1a retomar/cancelar a contratação sem versão utilizável (banco exclusivo do modelo 145, duas conexões).
   "lib/contratos/services/contrato-retomada.postgres.test.ts": { descartavel: "145" },
+  // F3b (05/12/2026): assinar e liberar num só pedido (falha no meio, repetições, chave, capacidade, senha, revisão operacional).
+  "lib/contratos/services/assinar-e-liberar.postgres.test.ts": { descartavel: "145" },
   // 03/12/2026: F3a-1 chave da intenção na criação do fechamento (banco exclusivo do modelo 145, duas conexões).
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).
