@@ -258,6 +258,7 @@
   overflow-wrap: anywhere;
 }
 
+.physicalStatus a,
 .preReserva a {
   color: inherit;
   text-decoration: underline;

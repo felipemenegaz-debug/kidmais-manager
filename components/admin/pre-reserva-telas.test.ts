@@ -4,7 +4,7 @@ import * as preReserva from '../../lib/pre-reserva/apresentacao-admin.ts';
 import * as agenda from '../../lib/agenda/disponibilidade.ts';
 import * as periodos from '../fechamento/periodos.ts';
 import { LISTA_CONTRATOS, pedidoDaUrl, urlDoContrato } from './contrato-url.ts';
-import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
+import { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from './teste-componente.ts';
 import { carregarModulo, executorFalso } from '../../lib/acessos/teste-carregador.ts';
 
 const pedido = '11111111-1111-4111-8111-111111111111';
@@ -314,6 +314,8 @@ function carregarAgenda(adminFetch: (url: string, init: RequestInit) => Promise<
   return carregarComponente('components/admin/AdminDisponibilidade.tsx', {
     ...deps,
     './SaloesDoDia': { SaloesDoDia: () => null },
+    // Etapa A (motivo da indisponibilidade): leitura própria, testada em lib/agenda/ocupantes-do-dia*.test.ts.
+    './CausasDaIndisponibilidade': { CausasDetalhadas: () => null, resumoDasCausas: () => '', useCausasDoDia: () => () => null },
     './AdminDisponibilidade.module.css': cssFalso,
     '@/components/fechamento/data': { PACOTES: [] },
     '@/components/fechamento/periodos': periodos,
@@ -325,9 +327,130 @@ function carregarAgenda(adminFetch: (url: string, init: RequestInit) => Promise<
 }
 
 function abrirPrimeiroDia(arvore: unknown) {
-  const primeiroDia = elementos(arvore).find((e) => e.type === 'button' && /-01$/.test(String((e as { key?: string }).key)));
-  assert.ok(primeiroDia);
-  (primeiroDia.props.onClick as () => void)();
+  abrirDia(arvore, '-01');
+}
+
+function abrirDia(arvore: unknown, sufixo: string) {
+  const dia = elementos(arvore).find((e) => e.type === 'button' && String((e as { key?: string }).key).endsWith(sufixo));
+  assert.ok(dia);
+  (dia.props.onClick as () => void)();
+}
+
+/**
+ * Etapa A r1 (Astra P3-2): a Agenda com o CausasDaIndisponibilidade real e o adminFetch controlado. O mês tem os dias 01
+ * e 02 indisponíveis no turno (16:00 padrão e 16:30 alternativa); a rota das causas responde pelo `causas` do teste.
+ */
+function carregarAgendaComCausas(causas: (url: URL) => Promise<Response>) {
+  const adminFetch = async (url: string) => {
+    const u = new URL(url, 'http://localhost');
+    if (u.pathname === '/api/admin/agenda/ocupantes-do-dia') return causas(u);
+    const inicio = u.searchParams.get('inicio')!;
+    const horarios = [
+      { ajusteMinutos: 0, inicio: '16:00', fim: '20:00', status: 'INDISPONIVEL' },
+      { ajusteMinutos: 30, inicio: '16:30', fim: '20:30', status: 'INDISPONIVEL' },
+    ];
+    return Response.json({ dias: [inicio, inicio.replace(/-01$/, '-02')].map((data) => ({
+      data, periodos: [{ configuracaoId: 'turno', codigo: 'TURNO_1', horarios }],
+    })) });
+  };
+  return carregarComponente('components/admin/AdminDisponibilidade.tsx', {
+    ...deps,
+    './SaloesDoDia': { SaloesDoDia: () => null },
+    './CausasDaIndisponibilidade': moduloReal('components/admin/CausasDaIndisponibilidade.tsx', {
+      '@/lib/http/admin-fetch': { adminFetch },
+      '@/lib/pre-reserva/apresentacao-admin': preReserva,
+    }),
+    './AdminDisponibilidade.module.css': cssFalso,
+    '@/components/fechamento/data': { PACOTES: [] },
+    '@/components/fechamento/periodos': periodos,
+    '@/lib/agenda/disponibilidade': agenda,
+    '@/lib/comercial/descontos': { descontoPersonalizadoDaData: () => null, avisoDescontoDoPacote: () => null },
+    '@/lib/comercial/descontos-dia': {},
+    '@/lib/http/admin-fetch': { adminFetch },
+  });
+}
+
+const festaDe = (aniversariante: string, inicio: string, fim: string) => ({
+  tipo: 'FESTA', origem: 'CONFIRMADA', regra: 'SOBREPOSICAO', inicio, fim, salao: 'Salão Azul', aviso: null,
+  contratante: 'Ana Souza', aniversariante, idade: 6, tema: 'Fundo do mar', pacote: 'Completa', convidados: 80,
+  link: `/admin/festas/${pedido}`, garantidaAte: null,
+});
+
+const respostaCausas = (aniversariante: string) => Response.json({ ok: true, data: { suportado: true, periodos: [{
+  configuracaoId: 'turno', horarios: [
+    { inicio: '16:00', fim: '20:00', ajusteMinutos: 0, causas: [festaDe(aniversariante, '16:00', '20:00')] },
+    { inicio: '16:30', fim: '20:30', ajusteMinutos: 30, causas: [festaDe(aniversariante, '16:00', '20:00'), { tipo: 'OCUPADO', texto: 'Horário ocupado' }] },
+  ] }] } });
+
+function leituraDasCausas(arvore: unknown) {
+  const card = elementos(arvore).find((e) => String(e.props.className ?? '').includes('physicalStatus'));
+  assert.ok(card);
+  const detalhe = elementos(card).find((e) => typeof e.type === 'function' && (e.type as { name?: string }).name === 'CausasDetalhadas');
+  const alternativa = elementos(arvore).filter((e) => e.type === 'b' && /Indisponível/.test(texto(e))).map(texto);
+  return { detalhe: detalhe ? texto((detalhe.type as (p: object) => unknown)(detalhe.props)) : null, alternativa };
+}
+
+async function selecionarDia(tela: ReturnType<typeof carregarComponente>, sufixo: string) {
+  abrirDia(tela.render(), sufixo);
+  tela.render();
+  tela.efeitos();
+}
+
+test('agenda mostra a causa real: detalhe no card e resumo na alternativa (Etapa A)', async () => {
+  const pedidas: string[] = [];
+  const tela = carregarAgendaComCausas(async (u) => { pedidas.push(u.searchParams.get('data')!); return respostaCausas('Bia'); });
+  tela.render();
+  tela.efeitos();
+  await tique();
+  await selecionarDia(tela, '-01');
+  await tique();
+  const { detalhe, alternativa } = leituraDasCausas(tela.render());
+  assert.equal(pedidas.length, 1);
+  assert.match(pedidas[0], /-01$/);
+  assert.match(detalhe ?? '', /Festa 16:00–20:00 · Salão Azul \(no mesmo horário\)/);
+  assert.match(detalhe ?? '', /Contratante: Ana Souza · Aniversariante: Bia \(6 anos\)/);
+  assert.match(detalhe ?? '', /Tema: Fundo do mar · Pacote: Completa · Convidados: 80/);
+  assert.deepEqual(alternativa, [
+    '× Indisponível: Festa de Bia 16:00–20:00 (no mesmo horário)',
+    '× Indisponível: Festa de Bia 16:00–20:00 (no mesmo horário); Horário ocupado',
+  ]);
+});
+
+test('agenda: troca de data com respostas em ordem inversa mostra só as causas do dia aberto', async () => {
+  const pendentes = new Map<string, (r: Response) => void>();
+  const tela = carregarAgendaComCausas((u) => new Promise((resolver) => { pendentes.set(u.searchParams.get('data')!.slice(-2), resolver); }));
+  tela.render();
+  tela.efeitos();
+  await tique();
+  await selecionarDia(tela, '-01');
+  await selecionarDia(tela, '-02');
+  assert.deepEqual([...pendentes.keys()], ['01', '02']);
+  pendentes.get('02')!(respostaCausas('Dia Dois'));
+  await tique();
+  assert.match(leituraDasCausas(tela.render()).detalhe ?? '', /Aniversariante: Dia Dois/);
+  // A resposta do dia 01 chega depois: não substitui a do dia aberto.
+  pendentes.get('01')!(respostaCausas('Dia Um'));
+  await tique();
+  const depois = leituraDasCausas(tela.render());
+  assert.match(depois.detalhe ?? '', /Aniversariante: Dia Dois/);
+  assert.doesNotMatch(JSON.stringify(depois), /Dia Um/);
+});
+
+for (const [caso, resposta] of [
+  ['erro da rota', () => Response.json({ ok: false }, { status: 500 })],
+  ['suportado=false', () => Response.json({ ok: true, data: { suportado: false, periodos: [] } })],
+] as const) {
+  test(`agenda sem causas (${caso}): só "× Indisponível", sem detalhe`, async () => {
+    const tela = carregarAgendaComCausas(async () => resposta());
+    tela.render();
+    tela.efeitos();
+    await tique();
+    await selecionarDia(tela, '-01');
+    await tique();
+    const { detalhe, alternativa } = leituraDasCausas(tela.render());
+    assert.equal(detalhe, null);
+    assert.deepEqual(alternativa, ['× Indisponível', '× Indisponível']);
+  });
 }
 
 test('agenda marca somente ocupações projetadas e atualiza o dia aberto', async () => {
@@ -445,48 +568,71 @@ test('GET da agenda inclui link comercial para Equipe da empresa comprovada', as
   const empresaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const data = '2026-11-21';
   const ocupacao = { data, inicio: '16:00', fim: '20:00', garantiaAte: `${data}T21:00Z`, salao: 'Salão A', fechamentoId: pedido };
-  const tx = executorFalso([
-    [/to_regprocedure/, () => [{ instalada: true }]],
-    [/FROM kidmais094_ocupacoes/, () => [ocupacao]],
-  ]);
-  const inertes = Object.fromEntries([
-    'agenda/trava-configuracao', 'comercial/pacotes-v1', 'comercial/repositories',
-    'fechamentos/rota-publica', 'comercial/cotacao-publica', 'comercial/descontos-dia',
-    'disponibilidade/bloqueios-legados', 'disponibilidade/config-legada-armazem', 'enderecos/roteamento',
-  ].map((id) => [`lib/${id}`, {}]));
-  const { GET } = carregarModulo('app/api/admin/disponibilidade/route.ts', {
-    ...inertes,
-    'next/server': { NextResponse: { json: Response.json } },
-    'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ papel: 'ADMINISTRATIVO' }) },
-    'lib/http/api-response': { apiErrorResponse: (erro: unknown) => { throw erro; } },
-    'lib/saas/provar-tenant': {
-      withTenantTransaction: (_: unknown, __: unknown, consultar: (db: typeof tx, tenant: object) => unknown) =>
-        consultar(tx, { empresaComprovada: empresaId, papelAtual: 'ADMINISTRATIVO' }),
-    },
-    'lib/disponibilidade/escopo': {
-      escopoDaEmpresa: (_: unknown, empresa: string) => ({ empresaId: empresa, estabelecimentoId: null }),
-      agendaPorEscopoInstalada: async () => false,
-      escopoEUnidadesDaEmpresa: async (_: unknown, empresa: string) => ({ escopo: { empresaId: empresa, estabelecimentoId: null }, porEscopo: false, unidades: [] }),
-    },
-    'lib/disponibilidade/services': {
-      duracaoAceita: () => null, duracaoDoPacoteDaEmpresa: async () => 240, consultarDisponibilidadeData: async () => ({}),
-    },
-    // Sem a 133 (Agenda lenta F6), como em staging e production hoje: a projeção segue na 094.
-    'lib/disponibilidade/repositories': {
-      listarTodosBloqueiosAtivos: async () => [],
-      ocupacoesPorEmpresaInstaladas: async () => false,
-      fonteOcupacoesDoRecurso: (v133: boolean) => (v133 ? 'kidmais133_ocupacoes_escopo($1::date,$2::date,$3::uuid,$4::uuid) o' : 'kidmais094_ocupacoes($1::date,$2::date) o'),
-    },
-    'lib/disponibilidade/config-legada': { ehDonaDaConfigLegada: async () => false },
-    'lib/comercial/disponibilidade-pacote-publica': { pacotesDaAgendaDaEmpresa: async () => null },
-    'lib/comercial/descontos-dia-publico': { descontosPublicosDaEmpresa: async () => null },
-  }) as { GET: (r: { nextUrl: URL }) => Promise<Response> };
-  const resposta = await GET({ nextUrl: new URL(`http://localhost/api/admin/disponibilidade?data=${data}&preReservas=1`) });
+  // Etapa A r2 (Astra P1): a lista identificada só sai com prova de empresa e unidade da
+  // ocupação e do fechamento. Na vista sem unidade a prova existe só no regime com
+  // principal; a linha traz empresa e unidade para a prova, e elas não vão no JSON.
+  const linha = { ...ocupacao, empresaId, estabelecimentoId: null };
+  const carregar = (regime: boolean) => {
+    const tx = executorFalso([
+      [/to_regprocedure/, () => [{ instalada: true }]],
+      [/FROM kidmais094_ocupacoes/, () => [linha]],
+    ]);
+    const inertes = Object.fromEntries([
+      'agenda/trava-configuracao', 'comercial/pacotes-v1', 'comercial/repositories',
+      'fechamentos/rota-publica', 'comercial/cotacao-publica', 'comercial/descontos-dia',
+      'disponibilidade/bloqueios-legados', 'disponibilidade/config-legada-armazem', 'enderecos/roteamento',
+      // A regra de pertencimento (lib/agenda/ocupantes-do-dia) vem real; o banco chega só por import transitivo.
+      'db/postgres',
+    ].map((id) => [`lib/${id}`, {}]));
+    const { GET } = carregarModulo('app/api/admin/disponibilidade/route.ts', {
+      ...inertes,
+      'next/server': { NextResponse: { json: Response.json } },
+      'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ papel: 'ADMINISTRATIVO' }) },
+      'lib/http/api-response': { apiErrorResponse: (erro: unknown) => { throw erro; } },
+      'lib/saas/provar-tenant': {
+        withTenantTransaction: (_: unknown, __: unknown, consultar: (db: typeof tx, tenant: object) => unknown) =>
+          consultar(tx, { empresaComprovada: empresaId, papelAtual: 'ADMINISTRATIVO' }),
+      },
+      'lib/disponibilidade/escopo': {
+        escopoDaEmpresa: (_: unknown, empresa: string) => ({ empresaId: empresa, estabelecimentoId: null }),
+        agendaPorEscopoInstalada: async () => false,
+        escopoEUnidadesDaEmpresa: async (_: unknown, empresa: string) => ({
+          escopo: { empresaId: empresa, estabelecimentoId: null }, porEscopo: false, unidades: [],
+          emRegime: regime, principalId: regime ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : null,
+        }),
+      },
+      'lib/disponibilidade/services': {
+        duracaoAceita: () => null, duracaoDoPacoteDaEmpresa: async () => 240, consultarDisponibilidadeData: async () => ({}),
+      },
+      // Sem a 133 (Agenda lenta F6), como em staging e production hoje: a projeção segue na 094.
+      'lib/disponibilidade/repositories': {
+        listarTodosBloqueiosAtivos: async () => [],
+        ocupacoesPorEmpresaInstaladas: async () => false,
+        fonteOcupacoesDoRecurso: (v133: boolean) => (v133 ? 'kidmais133_ocupacoes_escopo($1::date,$2::date,$3::uuid,$4::uuid) o' : 'kidmais094_ocupacoes($1::date,$2::date) o'),
+      },
+      'lib/disponibilidade/config-legada': { ehDonaDaConfigLegada: async () => false },
+      'lib/comercial/disponibilidade-pacote-publica': { pacotesDaAgendaDaEmpresa: async () => null },
+      'lib/comercial/descontos-dia-publico': { descontosPublicosDaEmpresa: async () => null },
+    }) as { GET: (r: { nextUrl: URL }) => Promise<Response> };
+    return { GET, tx };
+  };
+  const url = new URL(`http://localhost/api/admin/disponibilidade?data=${data}&preReservas=1`);
+
+  const noRegime = carregar(true);
+  const resposta = await noRegime.GET({ nextUrl: url });
   assert.equal(resposta.status, 200);
   assert.deepEqual((await resposta.json()).preReservas, [ocupacao]);
-  const projecao = tx.executados.find(({ sql }) => /FROM kidmais094_ocupacoes/.test(sql));
+  const projecao = noRegime.tx.executados.find(({ sql }) => /FROM kidmais094_ocupacoes/.test(sql));
   assert.ok(projecao);
   assert.match(projecao.sql, /o\.fechamento_id AS "fechamentoId"/);
   assert.match(projecao.sql, /o\.empresa_id=\$3/);
+  assert.match(projecao.sql, /f\.estabelecimento_id IS NULL/);
   assert.deepEqual(projecao.params, [data, data, empresaId, null]);
+
+  // Fora do regime, a vista sem unidade não prova pertencimento: lista identificada vazia.
+  const foraDoRegime = carregar(false);
+  const vazia = await foraDoRegime.GET({ nextUrl: url });
+  assert.equal(vazia.status, 200);
+  assert.deepEqual((await vazia.json()).preReservas, []);
+  assert.equal(foraDoRegime.tx.executados.some(({ sql }) => /FROM kidmais094_ocupacoes/.test(sql)), false);
 });
