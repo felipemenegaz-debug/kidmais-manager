@@ -414,6 +414,7 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
   "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151" },
+  "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "151" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.
@@ -531,6 +532,8 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
   // 02/12/2026: F1a retomar/cancelar a contratação sem versão utilizável (banco exclusivo do modelo 145, duas conexões).
   "lib/contratos/services/contrato-retomada.postgres.test.ts": { descartavel: "145" },
+  // F3b (05/12/2026): assinar e liberar num só pedido (falha no meio, repetições, chave, capacidade, senha, revisão operacional).
+  "lib/contratos/services/assinar-e-liberar.postgres.test.ts": { descartavel: "145" },
   // 03/12/2026: F3a-1 chave da intenção na criação do fechamento (banco exclusivo do modelo 145, duas conexões).
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).

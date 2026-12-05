@@ -195,7 +195,8 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
       <section className={styles.card}>
         <h2>Condições comerciais e pagamento</h2><p>{formatarFormaPagamento(f.formaPagamentoPretendida)}</p>
         <p>Estado: {f.status}</p>
-        <p>Valor de tabela: <strong>{formatarMoeda(f.valorTabela)}</strong></p>
+        {/* 151: o rótulo segue base_preco (negociado não é preço de tabela). */}
+        <p>{f.basePreco === 'NEGOCIADA' ? 'Valor negociado' : 'Valor de tabela'}: <strong>{formatarMoeda(f.valorTabela)}</strong></p>
         {f.valorNegociado !== null && <p>Base negociada proposta: {formatarMoeda(f.valorNegociado)}</p>}
         <h3>Condição pretendida pelo cliente</h3>
         <p>{formatarCondicaoPix(condicao?.pretendida ?? null)}</p>

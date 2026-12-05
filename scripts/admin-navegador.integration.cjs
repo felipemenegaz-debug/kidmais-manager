@@ -70,8 +70,8 @@ async function main() {
         await page.getByRole('button', {name:'Confirmar revisão do PDF',exact:true}).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByLabel('Confirme sua senha').fill(password);
-        await page.getByRole('button', {name:'Aprovar e assinar pelo buffet',exact:true}).click();
-        await page.getByRole('dialog').getByRole('button', { name: 'Aprovar e assinar pelo buffet', exact: true }).click();
+        await page.getByRole('button', {name:'Só assinar',exact:true}).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Só assinar', exact: true }).click();
         await page.getByRole('button', {name:'Liberar para o cliente',exact:true}).click();
         await page.getByRole('link', {name:'Abrir página do cliente ↗',exact:true}).waitFor();
         await page.getByRole('heading', {name:'Contrato que vale hoje · V2',exact:true}).waitFor();

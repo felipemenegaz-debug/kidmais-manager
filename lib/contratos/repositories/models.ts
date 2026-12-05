@@ -160,6 +160,9 @@ bombom?: string | null;
     valorDescontoFormaPagamento?: number;
     condicaoPagamento?: import("../../comercial/condicao-pagamento").CondicaoPagamento;
     formaPagamentoPretendida: string | null;
+    /** 151 (R2-12): só no fechamento negociado. Ausente = tabela (ou importação histórica; ver basePrecoDoSnapshot). */
+    basePreco?: "NEGOCIADA";
+    negociada?: import("../services/negociada-snapshot").ComercialNegociado;
   };
 };
 

@@ -45,6 +45,8 @@ function ambiente(estado='AGUARDANDO_CLIENTE',vigente=false) {
         else if(sql.startsWith('SELECT id FROM usuarios'))rows=[{id:'u'}];
         // 057: capability de assinatura da membership comprovada (m) na empresa comprovada (empresa-a).
         else if(sql.startsWith('SELECT 1 FROM empresa_membership_capacidades')){assert.deepEqual(p,['m','empresa-a']);rows=capacidadeAssinar?[{}]:[];}
+        // F3b: a chave da assinatura é conferida junto com as guardas do assinante (aqui, nunca usada em outra versão).
+        else if(sql.startsWith('SELECT contrato_versao_id FROM contrato_assinaturas'))rows=[];
         else if(sql.startsWith('INSERT INTO contrato_edicoes'))edicoes[String(p[0])]='EM_ELABORACAO';
         else if(sql.startsWith('INSERT INTO contrato_fluxos'))fluxo.versao_em_preparacao_id=String(p[1]);
         else if(!sql.includes('FOR UPDATE'))throw Error('SQL inesperado: '+sql);

@@ -37,6 +37,51 @@ const INTACTOS = [
   "RG", "identidade", "telefone fixo", "RG 1234", "Org 12345678", "ORG 123456789", "Telefone: ", "RG: ",
 ];
 
+/** Frases inteiras: o dado sai, a pontuação e o resto da frase ficam (saída completa fixada). */
+const FRASES: [string, string][] = [
+  // vírgula de pontuação depois do telefone sem DDD (a vírgula decimal continua segurando o número)
+  ["Bia 34567890, prefere manhã", `Bia ${T}, prefere manhã`],
+  ["Bia 3456 7890, prefere manhã", `Bia ${T}, prefere manhã`],
+  ["Bia 3456-7890, prefere manhã", `Bia ${T}, prefere manhã`],
+  ["Bia 3456.7890, prefere manhã", `Bia ${T}, prefere manhã`],
+  ["tel 3456-7890, à tarde", `tel ${T}, à tarde`],
+  ["contato 34567890, ok", `contato ${T}, ok`],
+  ["Bia 34567890 confirmou", `Bia ${T} confirmou`],
+  ["R$ 1.234,56, sinal pago", "R$ 1.234,56, sinal pago"],
+  ["R$ 34567890, à vista", "R$ 34567890, à vista"],
+  ["valor 3456,78, ok", "valor 3456,78, ok"],
+  // RG: indicador de número depois dos dois-pontos e fim da captura no fim do RG
+  ["RG: n° 12.345.678-9", `RG: n° ${D}`],
+  ["RG: nº 12.345.678-9", `RG: no ${D}`],
+  ["RG 12.345.678-9 2 adultos", `RG ${D} 2 adultos`],
+  ["RG nº 12.345.678-9, 3 crianças", `RG no ${D}, 3 crianças`],
+  ["RG 12 345 678 2 adultos", `RG ${D} 2 adultos`],
+  ["RG 123456789 2 adultos", `RG ${D} 2 adultos`],
+  ["identidade 12.345.678-X 4 convidados", `identidade ${D} 4 convidados`],
+  // referência comercial depois de rótulo fica; telefone sem rótulo continua oculto
+  ["pedido 34567890", "pedido 34567890"],
+  ["Pedido 34567890ABC", "Pedido 34567890ABC"],
+  ["pedido nº 34567890", "pedido no 34567890"],
+  ["nº do pedido: 3456 7890", "no do pedido: 3456 7890"],
+  ["protocolo 34567890", "protocolo 34567890"],
+  ["código 34567890", "código 34567890"],
+  ["ref. 34567890", "ref. 34567890"],
+  ["referência 3456.7890", "referência 3456.7890"],
+  ["34567890ABC", "34567890ABC"],
+  ["pedido 1234 e telefone 34567890", `pedido 1234 e telefone ${T}`],
+  ["Bia 34567890 fez o pedido 34567891", `Bia ${T} fez o pedido 34567891`],
+  // data compacta e par de anos depois de rótulo de contato
+  ["contato 20261204", "contato 20261204"],
+  ["contato 2026 2027", "contato 2026 2027"],
+  ["telefone 20261204", "telefone 20261204"],
+  ["contato 2026.2027", "contato 2026.2027"],
+  ["contato 34567890 em 20261204", `contato ${T} em 20261204`],
+];
+
+test("ocultador do assistente: frases com pontuação, RG com limites, referências e datas depois de rótulo", () => {
+  for (const [entrada, esperado] of FRASES) assert.equal(ocultar(entrada), esperado, entrada);
+});
+
 test("ocultador do assistente: formatos brasileiros comuns de telefone, CPF, CNPJ, RG e e-mail saem ocultos", () => {
   for (const [entrada, esperado] of OCULTADOS) assert.equal(ocultar(entrada), esperado, entrada);
 });

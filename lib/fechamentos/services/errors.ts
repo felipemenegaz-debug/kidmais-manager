@@ -22,7 +22,8 @@ export type FechamentoServiceErrorCode =
   | "PACOTE_FORA_ESCOPO_V1"
   | "SALAO_INDISPONIVEL"
   | "REGRAS_PAGAMENTO_MUDARAM"
-  | "INTENCAO_JA_USADA";
+  | "INTENCAO_JA_USADA"
+  | "FECHAMENTO_NEGOCIADO";
 
 export class FechamentoServiceError extends Error {
   constructor(
@@ -35,6 +36,13 @@ export class FechamentoServiceError extends Error {
     this.name = "FechamentoServiceError";
   }
 }
+
+/**
+ * R2-17 (151): edição administrativa, revisão inicial e preparação recalculam pela tabela e apagariam o valor negociado.
+ * As guardas leem a base já carregada (registro ou snapshot), sem consulta nova.
+ */
+export const MENSAGEM_FECHAMENTO_NEGOCIADO =
+  'Este fechamento veio de uma proposta negociada: o valor não é o de tabela. Para mudar pacote, data, convidados ou valores, use "Revisar proposta".';
 
 export function isFechamentoServiceError(
   error: unknown,

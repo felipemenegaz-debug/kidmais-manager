@@ -12,10 +12,16 @@ import {
   criarAprovacaoNegociacao,
   criarFechamento,
   criarFechamentoAdicional,
+  type BuffetStatus,
+  type CategoriaHorario,
+  type CategoriaPrecoAplicada,
+  type CreateFechamentoInput,
   type FechamentoAdicionalRecord,
+  type FormaPagamentoPretendida,
+  type UnidadeCobrancaAdicional,
 } from "../repositories";
 import { FechamentoServiceError } from "./errors";
-import { gravarFotografiaPacoteFechamento } from "./pacote-snapshot";
+import { gravarFotografiaPacoteFechamento, gravarFotografiaPacoteNegociada, type FotografiaNegociada } from "./pacote-snapshot";
 import { vincularContatoAutomaticamente } from "../../marketing/conversao";
 import type {
   CriarFechamentoComercialInput,
@@ -261,4 +267,111 @@ export async function criarFechamentoComercial(
   }
 
   return withTransaction((tx) => criarFechamentoComercialNaTransacao(input, tx));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fechamento negociado por link (151, Etapa 4)
+
+export type AdicionalNegociado = {
+  adicionalId: string; precoAdicionalId: string; nomeAplicado: string; unidadeCobrancaAplicada: string;
+  quantidade: number; valorUnitarioCentavos: number; valorTotalCentavos: number; observacoes: string | null;
+};
+
+export type CriarFechamentoNegociadoInput = {
+  propostaId: string;
+  propostaVersaoId: string;
+  empresaId: string;
+  estabelecimentoId: string | null;
+  dataEvento: string; horarioInicio: string; horarioFim: string; configuracaoAgendaId: string;
+  pacoteId: string;
+  /** Referência estrutural JÁ reancorada na tabela vigente (R2-7): só referência; o preço é o da versão. */
+  referencia: FotografiaNegociada["referencia"] & { categoriaHorario: CategoriaHorario };
+  pacoteFotografia: FotografiaNegociada["pacote"];
+  composicaoPublicada: FotografiaNegociada["composicao"];
+  convidados: number; convidadosFaturados: number;
+  pacoteCentavos: number; adicionaisCentavos: number; totalCentavos: number;
+  adicionais: AdicionalNegociado[];
+  forma: FormaPagamentoPretendida;
+  /** Percentual CONGELADO na versão (nunca o da regra de agora). */
+  descontoPercentual: number;
+  condicaoPix: CondicaoPagamento["pretendida"];
+  clienteId: string; aniversarianteId: string; responsavelAdicionalId: string | null;
+  idadeAniversarianteEvento: number | null; temaFesta: string | null; observacoesCliente: string | null;
+  buffetStatus: BuffetStatus;
+  buffet: Partial<Pick<CreateFechamentoInput, "buffetSalgados" | "buffetBebidas" | "buffetDoces" | "buffetBolo" | "buffetOutros" | "buffetLembrancinha" | "buffetEmpratado" | "buffetBombom">>;
+};
+
+const reais = (centavos: number) => Math.round(centavos) / 100;
+
+/**
+ * Cria o fechamento a partir da VERSÃO publicada da proposta, na transação do chamador (que já fez as travas e as
+ * conferências da conclusão). Não chama calcularResumoComercial: base = aplicado = negociado, desconto do dia 0,
+ * adicionais da versão, valor_tabela = soma, sem valor negociado/aprovado (o preço já é o combinado), condição de
+ * pagamento com o percentual congelado. `criarFechamentoComercialNaTransacao` não muda.
+ */
+export async function criarFechamentoNegociadoNaTransacao(input: CriarFechamentoNegociadoInput, tx: DbExecutor) {
+  const cliente = await buscarClientePorId(input.clienteId, tx);
+  if (!cliente || cliente.empresaId !== input.empresaId) {
+    throw new FechamentoServiceError("EMPRESA_INCOMPATIVEL", "Cliente e proposta não pertencem à mesma empresa.", 409);
+  }
+  const condicaoPix = input.forma === "PIX_PARCELADO" ? input.condicaoPix : null;
+  const condicaoPagamento: CondicaoPagamento = {
+    schemaVersao: 1, forma: input.forma, pretendida: condicaoPix,
+    // A condição do Pix parcelado já foi combinada e conferida na publicação: entra aprovada.
+    aprovada: condicaoPix, revisaoStatus: condicaoPix ? "APROVADA" : "DISPENSADA",
+    descontoPercentual: input.descontoPercentual,
+  };
+  const pacote = reais(input.pacoteCentavos);
+  const fechamento = await criarFechamento({
+    clienteId: input.clienteId,
+    aniversarianteId: input.aniversarianteId,
+    dataEvento: input.dataEvento, horarioInicio: input.horarioInicio, horarioFim: input.horarioFim,
+    configuracaoAgendaId: input.configuracaoAgendaId,
+    estabelecimentoId: input.estabelecimentoId,
+    pacoteId: input.pacoteId,
+    tabelaPrecoId: input.referencia.tabelaPrecoId,
+    precoPacoteId: input.referencia.precoPacoteId,
+    regraDescontoPacoteId: null,
+    categoriaHorario: input.referencia.categoriaHorario,
+    categoriaPrecoAplicada: input.referencia.categoriaLinha as CategoriaPrecoAplicada,
+    convidados: input.convidados, convidadosFaturados: input.convidadosFaturados,
+    valorPacoteBase: pacote, descontoPercentual: 0, valorDescontoPacote: 0, valorPacoteAplicado: pacote,
+    valorAdicionais: reais(input.adicionaisCentavos), valorTabela: reais(input.totalCentavos),
+    valorNegociado: null, valorAprovado: null, motivoNegociacao: null, observacoesNegociacao: null,
+    status: "AGUARDANDO_CONTRATO",
+    origemFechamento: "PROPOSTA_NEGOCIADA",
+    iniciadoPorUsuarioId: null, usuarioResponsavelId: null,
+    responsavelAdicionalId: input.responsavelAdicionalId,
+    idadeAniversarianteEvento: input.idadeAniversarianteEvento,
+    temaFesta: textoOuNull(input.temaFesta),
+    formaPagamentoPretendida: input.forma,
+    condicaoPagamento,
+    alteracoesPacote: null,
+    observacoesCliente: textoOuNull(input.observacoesCliente),
+    observacoesEquipe: null,
+    buffetStatus: input.buffetStatus,
+    buffetSalgados: textoOuNull(input.buffet.buffetSalgados), buffetBebidas: textoOuNull(input.buffet.buffetBebidas),
+    buffetDoces: textoOuNull(input.buffet.buffetDoces), buffetBolo: textoOuNull(input.buffet.buffetBolo),
+    buffetOutros: textoOuNull(input.buffet.buffetOutros), buffetLembrancinha: textoOuNull(input.buffet.buffetLembrancinha),
+    buffetEmpratado: textoOuNull(input.buffet.buffetEmpratado), buffetBombom: textoOuNull(input.buffet.buffetBombom),
+    negociada: { propostaId: input.propostaId, propostaVersaoId: input.propostaVersaoId },
+  }, tx);
+
+  // Mesma conversão automática do Marketing (origem PROPOSTA_NEGOCIADA = CRM_INTERNO, conversao.ts).
+  await vincularContatoAutomaticamente(tx, fechamento.id);
+
+  const adicionais: FechamentoAdicionalRecord[] = [];
+  for (const item of input.adicionais) {
+    adicionais.push(await criarFechamentoAdicional({
+      fechamentoId: fechamento.id, adicionalId: item.adicionalId, precoAdicionalId: item.precoAdicionalId,
+      nomeAplicado: item.nomeAplicado, unidadeCobrancaAplicada: item.unidadeCobrancaAplicada as UnidadeCobrancaAdicional,
+      quantidade: item.quantidade, valorUnitarioAplicado: reais(item.valorUnitarioCentavos), valorTotal: reais(item.valorTotalCentavos),
+      observacoes: item.observacoes,
+    }, tx));
+  }
+
+  await gravarFotografiaPacoteNegociada(tx, fechamento, {
+    pacote: input.pacoteFotografia, referencia: input.referencia, composicao: input.composicaoPublicada,
+  });
+  return { fechamento, adicionais };
 }

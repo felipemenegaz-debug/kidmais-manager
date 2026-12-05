@@ -114,7 +114,8 @@ export type ConteudoProposta = {
   unidade: { id: string; nome: string } | null;
   data: string; inicio: string; fim: string; configuracaoId: string; periodoNome: string | null; ajusteMinutos: number;
   salao: { id: string; nome: string } | null;
-  pacote: { id: string; codigo: string; nome: string; convidadosMaximos: number | null };
+  /** descricao/duracaoMinutos congelados na publicação (Etapa 4, P2-2); versões publicadas antes não os têm (ausentes). */
+  pacote: { id: string; codigo: string; nome: string; convidadosMaximos: number | null; descricao?: string | null; duracaoMinutos?: number | null };
   convidados: { reais: number; minimoFaturavel: number; faturados: number };
   cobranca: { modo: "POR_CONVIDADO" | "VALOR_FECHADO"; centavos: number };
   composicao: Composicao;
@@ -373,7 +374,8 @@ async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: Entr
     data: entrada.data, inicio: entrada.inicio, fim: entrada.fim, configuracaoId: entrada.configuracaoId,
     periodoNome: horario.periodo.nome ?? null, ajusteMinutos: entrada.ajusteMinutos,
     salao,
-    pacote: { id: pacote.id, codigo: pacote.codigo, nome: pacote.nome, convidadosMaximos: pacote.convidadosMaximos },
+    pacote: { id: pacote.id, codigo: pacote.codigo, nome: pacote.nome, convidadosMaximos: pacote.convidadosMaximos,
+      descricao: pacote.descricao ?? null, duracaoMinutos: pacote.duracaoMinutos ?? null },
     convidados: { reais: entrada.convidados, minimoFaturavel: entrada.minimoFaturavel, faturados: composicao.faturados },
     cobranca: entrada.cobranca.modo === "POR_CONVIDADO"
       ? { modo: "POR_CONVIDADO", centavos: entrada.cobranca.valorPorConvidadoCentavos }

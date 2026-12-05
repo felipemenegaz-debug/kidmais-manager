@@ -103,11 +103,19 @@ export const TELA_NAO_ATUALIZADA = 'A tela não foi atualizada. Clique em Atuali
 export const PDF_SEM_RESPOSTA_TELA = 'O servidor não respondeu ao pedido do PDF e a tela não foi atualizada. Clique em Atualizar a tela para saber se o PDF foi gerado.';
 export const salvoSemPdfNemTela = (motivo: string | undefined) => `${mensagemPdfFalhou(motivo)} A tela também não foi atualizada: clique em Gerar PDF para tentar de novo.`;
 
+/** F3b (Felipe 05/12, D-F3b-1/2): assinar e liberar num clique; "Só assinar" fica como saída secundária. */
+export const ASSINAR_E_LIBERAR = 'Assinar e liberar';
+export const SO_ASSINAR = 'Só assinar';
+export const confirmacaoAssinarELiberar = (nome: string) => `O conteúdo será congelado e o contrato fica disponível para ${nome}.`;
+/** Depois da liberação: o sistema não tem prova de que o link chegou ao cliente (D-F3b-2: só texto). */
+export const faltaAssinaturaDe = (nome: string) => `Falta a assinatura de ${nome}.`;
+export const ENVIO_NAO_CONFIRMADO = 'Envio não confirmado.';
+
 /** Próximo passo (mesmo texto da tela anterior). F1a: sem versão utilizável, o passo é criar nova versão com os mesmos dados. */
 export function proximoPasso(v: VersaoTela | null, docs: Array<{ categoria: string; revisao: number }>, semVersao = false, temOrigem = true) {
   // P2 do Astra r2: sem versão descartada para copiar, o passo não é retomar (o servidor recusaria).
   if (semVersao) return temOrigem ? PASSO_RETOMAR : PASSO_SEM_ORIGEM;
-  if (v?.estado_edicao === 'EM_ELABORACAO') return v.documento_revisado_id ? 'Assinar pelo buffet' : docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) ? 'Revisar o PDF' : 'Gerar o PDF';
+  if (v?.estado_edicao === 'EM_ELABORACAO') return v.documento_revisado_id ? 'Assinar e liberar para o cliente' : docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao) ? 'Revisar o PDF' : 'Gerar o PDF';
   if (v?.estado_edicao === 'ASSINADA_KIDMAIS') return 'Liberar para o cliente';
   if (v?.estado_edicao === 'AGUARDANDO_CLIENTE') return 'Acompanhar assinatura do cliente';
   return 'Conferir documentos e assinaturas';

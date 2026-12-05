@@ -29,8 +29,10 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const erroPg = (code, msg = 'erro simulado') => Object.assign(new Error(msg), {code, severity: 'ERROR'});
 const erroNode = (code, syscall = 'write') => Object.assign(new Error(code + ' simulado'), {code, errno: -32, syscall});
 const arquivo = (id, etapa) => g.MIGRATIONS[id].arquivos.find(a => a[0] === etapa)[1];
-const linhaEstado = (id, criados, removidos = false) => Object.fromEntries([...g.MIGRATIONS[id].criados.map((_, i) => ['c' + i, typeof criados === 'function' ? criados(i) : criados]),
-  ...g.MIGRATIONS[id].removidos.map((_, i) => ['r' + i, removidos])]);
+const linhaEstado = (id, criados, removidos = false, {proibidos = () => false, origem = () => true} = {}) => Object.fromEntries([
+  ...g.MIGRATIONS[id].criados.map((_, i) => ['c' + i, typeof criados === 'function' ? criados(i) : criados]),
+  ...g.MIGRATIONS[id].removidos.map((_, i) => ['r' + i, removidos]),
+  ...g.MIGRATIONS[id].proibidos.map((_, i) => ['p' + i, proibidos(i)]), ...g.MIGRATIONS[id].origem.map((_, i) => ['o' + i, origem(i)])]);
 
 /**
  * Cliente simulado transacional. O corpo da migration deixa o estado PENDENTE; 'COMMIT' confirma; 'ROLLBACK' descarta.
@@ -217,10 +219,9 @@ test('148: sentinelas não exigem CHECK validado (entram NOT VALID); conferem a 
   assert.deepEqual(d.criados.map(([nome]) => nome), ['oportunidades_acoes.rascunho_followup', 'oportunidades_acoes_rascunho_followup_check',
     'mcp_oauth_pedidos_escopos_check', 'mcp_oauth_concessoes_escopos_check', 'mcp_oauth_tokens_escopos_check']);
   assert.deepEqual(d.removidos, []);
-  const sql = g.sqlEstado('148');
-  // Nenhuma sentinela da 148 pede convalidated nem compara pg_get_constraintdef (que ganha " NOT VALID" no fim): o VALIDATE é
-  // passo posterior opcional, fora do aplicador; validada ou não, a 148 está presente.
-  assert.doesNotMatch(sql, /convalidated|pg_get_constraintdef/);
+  // Nenhuma sentinela criada da 148 pede convalidated nem compara pg_get_constraintdef (que ganha " NOT VALID" no fim): o VALIDATE é
+  // passo posterior opcional, fora do aplicador; validada ou não, a 148 está presente. (A origem é a definição validada da 126.)
+  for (const [, expr] of [...d.criados, ...d.proibidos]) assert.doesNotMatch(expr, /convalidated|pg_get_constraintdef/);
   for (const [, expr] of d.criados.slice(1)) {
     assert.match(expr, /pg_get_expr\(c\.conbin, c\.conrelid\) = '/);
     assert.match(expr, /coalesce\(\(to_jsonb\(c\) ->> 'conenforced'\)::boolean, true\)/);
@@ -233,6 +234,48 @@ test('148: sentinelas não exigem CHECK validado (entram NOT VALID); conferem a 
   assert.deepEqual(d.privilegios.alteradas, ['mcp_oauth_concessoes', 'mcp_oauth_pedidos', 'mcp_oauth_tokens', 'oportunidades_acoes']);
   assert.equal(d.privilegios.criaNoSchema, false);
   assert.equal(g.lerEstado('148', linhaEstado('148', i => i === 0)).situacao, 'parcial');
+});
+
+test('148: CHECK auxiliar do rollback presente = parcial; origem da 126 ausente ou alterada antes da aplicação = parcial', () => {
+  const d = g.MIGRATIONS['148'];
+  const AUX = ['mcp_oauth_pedidos_escopos_126_check', 'mcp_oauth_concessoes_escopos_126_check', 'mcp_oauth_tokens_escopos_126_check',
+    'oportunidades_acoes_rascunho_vazio_check'];
+  assert.deepEqual(d.proibidos.map(([nome]) => nome), AUX);
+  // Os nomes são os que a fase 1 cria e o _down_desistir tira.
+  const fase1 = lf('database/rollback/20261202_148_mcp_followup_down_1_restricoes.sql');
+  const desistir = lf('database/rollback/20261202_148_mcp_followup_down_desistir.sql');
+  for (const nome of AUX) assert.ok(desistir.includes(nome), nome);
+  for (const nome of ['_escopos_126_check', 'oportunidades_acoes_rascunho_vazio_check']) assert.ok(fase1.includes(nome), nome);
+  for (const [nome, expr] of d.proibidos) assert.match(expr, new RegExp(`conname = '${nome}'`));
+  // Origem: os 3 CHECKs de escopos com a definição validada da 126, a mesma que o precheck da 148 exige.
+  assert.deepEqual(d.origem.map(([nome]) => nome), ['mcp_oauth_pedidos_escopos_check', 'mcp_oauth_concessoes_escopos_check', 'mcp_oauth_tokens_escopos_check']);
+  assert.deepEqual(d.origem, g.MIGRATIONS['126'].criados);
+  const pre = lf(arquivo('148', 'precheck'));
+  for (const [nome] of d.origem) assert.ok(pre.includes(`'${nome}'`), nome);
+  assert.ok(pre.includes(`'${g.MIGRATIONS['126'].criados[0][1].match(/pg_get_constraintdef\(oid\) = '(.*)'\)$/)[1]}'`));
+
+  // Presente normal (CHECKs NOT VALID ou validados: a sentinela não distingue) = presente, com ou sem a origem.
+  assert.equal(g.lerEstado('148', linhaEstado('148', true, false, {origem: () => false})).situacao, 'presente');
+  // Fase 1 do rollback: os 5 criados continuam, os 4 auxiliares existem = parcial.
+  const f1 = g.lerEstado('148', linhaEstado('148', true, false, {proibidos: () => true, origem: () => false}));
+  assert.equal(f1.situacao, 'parcial');
+  assert.deepEqual(f1.divergencias, AUX.map(n => 'sobra ' + n));
+  assert.throws(() => g.planoEtapas('148', f1), /APLICACAO_PARCIAL_148/);
+  // Fase 2 interrompida (só parte dos auxiliares sobrou, um de cada vez): parcial.
+  for (let k = 0; k < AUX.length; k++)
+    assert.deepEqual(g.lerEstado('148', linhaEstado('148', true, false, {proibidos: i => i === k})).divergencias, ['sobra ' + AUX[k]]);
+  // Depois do _down_desistir (auxiliares fora): presente de novo.
+  assert.equal(g.lerEstado('148', linhaEstado('148', true)).situacao, 'presente');
+  // Antes da aplicação: origem íntegra = ausente; um CHECK da 126 ausente ou alterado (sentinela falsa) = parcial.
+  assert.equal(g.lerEstado('148', linhaEstado('148', false)).situacao, 'ausente');
+  for (let k = 0; k < 3; k++) {
+    const s = g.lerEstado('148', linhaEstado('148', false, false, {origem: i => i !== k}));
+    assert.equal(s.situacao, 'parcial');
+    assert.deepEqual(s.divergencias, ['origem fora do formato ' + d.origem[k][0]]);
+    assert.throws(() => g.planoEtapas('148', s), /APLICACAO_PARCIAL_148/);
+  }
+  // Sem proibidos nem origem, as demais seguem como eram.
+  for (const id of g.IDS.filter(i => i !== '148')) { assert.deepEqual(g.MIGRATIONS[id].proibidos, []); assert.deepEqual(g.MIGRATIONS[id].origem, []); }
 });
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148 e 151: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {

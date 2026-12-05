@@ -157,6 +157,12 @@ export function renderizarContratoTemplateV1(
     linha("", "corpo", 5),
 
     linha("5. VALOR E FORMA DE PAGAMENTO", "secao", 5),
+    // 151 (R2-12): proposta negociada mostra o preço combinado (não é o de tabela). Snapshot sem o bloco: linhas de hoje.
+    ...(s.comercial.negociada ? [
+      linha(s.comercial.negociada.modo === "POR_CONVIDADO"
+        ? `Preço negociado: ${formatarMoeda(s.comercial.negociada.valor)} por convidado faturado (${s.comercial.negociada.convidadosFaturados} faturados, ${s.comercial.negociada.convidadosReais} informados)`
+        : `Preço negociado: valor fechado de ${formatarMoeda(s.comercial.negociada.valor)} para o pacote (${s.comercial.negociada.convidadosFaturados} faturados, ${s.comercial.negociada.convidadosReais} informados)`),
+    ] : []),
     linha(`Valor do pacote aplicado: ${formatarMoeda(s.comercial.valorPacoteAplicado)}`),
     linha(`Valor dos adicionais: ${formatarMoeda(s.comercial.valorAdicionais)}`),
     linha(`Valor final desta contratação: ${formatarMoeda(s.comercial.valorFinalContrato)}`, "destaque"),

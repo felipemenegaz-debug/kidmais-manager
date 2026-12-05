@@ -33,7 +33,9 @@ export type ContratoServiceErrorCode =
   | "CONTRATACAO_MUDOU"
   | "MUDOU_DESDE_A_TELA"
   | "BASE_DO_FECHAMENTO_MUDOU"
-  | "CONTRATACAO_SEM_FLUXO";
+  | "CONTRATACAO_SEM_FLUXO"
+  // 151 (R2-17): fechamento negociado não passa pela edição que recalcula pela tabela.
+  | "FECHAMENTO_NEGOCIADO";
 
 export class ContratoServiceError extends Error {
   public readonly code: ContratoServiceErrorCode;
