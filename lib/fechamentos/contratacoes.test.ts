@@ -9,16 +9,21 @@ export const fechamento: ContratacaoRow = {
     data: '2026-09-19', inicio: '11:00:00', fim: '15:00:00', pacote: 'Pacote sintético', convidados: 40,
     criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: 'PIX_AVISTA',
     contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false,
+    prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false,
 };
-const comContrato = { ...fechamento, contratoId: 'contrato-sintetico', contratoStatus: 'AGUARDANDO_ASSINATURA', versaoId: 'versao-sintetica', valorContratual: '5000.00' };
+// F5: entradas do selo comum. Contratação inicial (referência = preparação do fluxo) e contrato assinado (referência vigente).
+const preparacao = (estado: string | null) => ({ prioridadeRef: 3, temFluxo: true, temVigente: false, estadoPreparacao: estado, estadoReferencia: estado });
+const vigente = (estadoPreparacao: string | null) => ({ prioridadeRef: 1, temFluxo: true, temVigente: true, estadoPreparacao, estadoReferencia: 'CONCLUIDA' });
+const comContrato = { ...fechamento, contratoId: 'contrato-sintetico', contratoStatus: 'AGUARDANDO_ASSINATURA', versaoId: 'versao-sintetica', valorContratual: '5000.00', ...preparacao('EM_ELABORACAO') };
 
+// F5 (D-F5-1): com revisão aberta sobre o assinado, o selo é o da lista ("Alteração em andamento"); a ação segue a revisão.
 for (const [edicaoEstado, documentoRevisado, situacao, acao] of [
-    ['EM_ELABORACAO', false, 'Revisão em elaboração', 'Abrir contrato'],
-    ['EM_ELABORACAO', true, 'Aguardando assinatura do buffet', 'Assinar pelo buffet'],
-    ['ASSINADA_KIDMAIS', true, 'Assinado pelo buffet', 'Abrir contrato'],
-    ['AGUARDANDO_CLIENTE', true, 'Aguardando assinatura do cliente', 'Abrir contrato'],
+    ['EM_ELABORACAO', false, 'Alteração em andamento', 'Abrir contrato'],
+    ['EM_ELABORACAO', true, 'Alteração em andamento', 'Assinar pelo buffet'],
+    ['ASSINADA_KIDMAIS', true, 'Alteração em andamento', 'Abrir contrato'],
+    ['AGUARDANDO_CLIENTE', true, 'Alteração em andamento', 'Abrir contrato'],
 ] as const) test(`V2 ${edicaoEstado}/${documentoRevisado} prevalece sobre contrato ASSINADO`, () => {
-    const row = { ...comContrato, contratoStatus: 'ASSINADO', versaoId: 'v2', edicaoEstado, documentoRevisado };
+    const row = { ...comContrato, contratoStatus: 'ASSINADO', versaoId: 'v2', edicaoEstado, documentoRevisado, ...vigente(edicaoEstado) };
     const item = classificarContratacao(row)!;
     assert.equal(item.situacao, situacao);
     assert.equal(item.acao.titulo, acao);
@@ -29,7 +34,9 @@ for (const [edicaoEstado, documentoRevisado, situacao, acao] of [
 });
 
 for (const edicaoEstado of ['CONCLUIDA', 'CANCELADA', null]) test(`sem revisão ativa (${edicaoEstado}) mantém alerta de Festa pendente`, () => {
-    assert.equal(classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado })?.situacao, 'Formalizado — Festa pendente');
+    const item = classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado, ...vigente(null) })!;
+    assert.equal(item.situacao, 'Assinado'); assert.equal(item.tomSituacao, 'ok');
+    assert.match(item.proximoPasso, /verificação operacional da Festa/);
 });
 
 for (const status of estadosEmContratacao) test(`${status} sem Festa permanece visível`, () => {
@@ -43,12 +50,12 @@ test('aprovação e fechamento sem contrato abrem revisão sem UUID manual', () 
     }
 });
 for (const [edicaoEstado, documentoRevisado, situacao] of [
-    ['EM_ELABORACAO', false, 'Contrato em elaboração'],
-    ['EM_ELABORACAO', true, 'Aguardando assinatura do buffet'],
-    ['ASSINADA_KIDMAIS', true, 'Assinado pelo buffet'],
-    ['AGUARDANDO_CLIENTE', true, 'Aguardando assinatura do cliente'],
-] as const) test(`edição ${situacao} abre contrato existente`, () => {
-    const item = classificarContratacao({ ...comContrato, edicaoEstado, documentoRevisado })!;
+    ['EM_ELABORACAO', false, 'Falta o buffet assinar'],
+    ['EM_ELABORACAO', true, 'Falta o buffet assinar'],
+    ['ASSINADA_KIDMAIS', true, 'Falta liberar para a cliente'],
+    ['AGUARDANDO_CLIENTE', true, 'Falta a cliente assinar'],
+] as const) test(`edição ${edicaoEstado}/${documentoRevisado} (${situacao}) abre contrato existente`, () => {
+    const item = classificarContratacao({ ...comContrato, edicaoEstado, documentoRevisado, ...preparacao(edicaoEstado) })!;
     assert.equal(item.situacao, situacao);
     assert.equal(item.acao.href, '/admin/contratos?contratoId=contrato-sintetico&versaoId=versao-sintetica');
     assert.notEqual(item.acao.titulo, 'Gerar contrato');
@@ -58,13 +65,14 @@ test('Festa criada, inclusive invalidada, sai da fila e contrato cancelado nunca
     assert.equal(classificarContratacao({ ...comContrato, temFesta: true }), null);
     assert.equal(classificarContratacao({ ...comContrato, contratoStatus: 'CANCELADO' }), null);
     assert.equal(classificarContratacao({ ...comContrato, edicaoEstado: 'CANCELADA' }), null);
-    assert.equal(classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado: 'CANCELADA' })?.situacao, 'Formalizado — Festa pendente');
+    assert.equal(classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado: 'CANCELADA', ...vigente(null) })?.situacao, 'Assinado');
     for (const status of ['CANCELADO', 'RECUSADO', 'EXPIRADO', 'DESCONHECIDO']) assert.equal(classificarContratacao({ ...fechamento, status }), null);
     assert.doesNotMatch(contratacoesSql, /invalidada_em IS NULL/);
 });
 test('formalização sem Festa é exceção visível, sem criar outro contrato', () => {
-    const item = classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado: 'CONCLUIDA' })!;
-    assert.equal(item.situacao, 'Formalizado — Festa pendente');
+    const item = classificarContratacao({ ...comContrato, contratoStatus: 'ASSINADO', edicaoEstado: 'CONCLUIDA', ...vigente(null) })!;
+    assert.equal(item.situacao, 'Assinado');
+    assert.match(item.proximoPasso, /Não gerar outro contrato/);
     assert.equal(item.acao.titulo, 'Abrir contrato');
 });
 test('consulta única parametrizada compartilha filtro do CRM e aceita contratos ausentes', async () => {
@@ -77,7 +85,8 @@ test('consulta única parametrizada compartilha filtro do CRM e aceita contratos
     assert.equal(itens.length, 2); assert.equal(chamadas.length, 1);
     assert.deepEqual(chamadas[0].values, [estadosEmContratacao, fechamento.clienteId, empresa]);
     assert.match(chamadas[0].sql, /LEFT JOIN public.contratos/);
-    assert.match(chamadas[0].sql, /f.cliente_id=\$2::uuid/);
+    assert.match(chamadas[0].sql, /cl\.id=\$2::uuid/, 'filtro pela cliente cadastrada na empresa (F5 r1)');
+    assert.match(chamadas[0].sql, /LEFT JOIN public\.clientes cl ON cl\.id=f\.cliente_id AND cl\.empresa_id=\$3::uuid/);
     assert.doesNotMatch(chamadas[0].sql, /\b(?:INSERT|UPDATE|DELETE)\b/);
     await listarContratacoes(tx, empresa);
     assert.equal(chamadas[1].values?.[1], null);
@@ -130,10 +139,10 @@ test('CRM mantém cartões; Em contratação da Central aponta para Oportunidade
 test('F1a: fila — sem versão utilizável fica com o próximo passo "retomar" e o link da última versão descartada; mesmos casos da tela e da lista', async () => {
   const { semVersaoUtilizavelSql } = await import('../contratos/versao-referencia.ts');
   const casos = [
-    { nome: 'V1+V2 descartadas', row: { ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoUtilizavel: true, retomavel: true }, situacao: 'Sem versão para assinar' },
+    { nome: 'V1+V2 descartadas', row: { ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoUtilizavel: true, retomavel: true, prioridadeRef: 5, temFluxo: true, temVigente: false, estadoPreparacao: null, estadoReferencia: 'CANCELADA' }, situacao: 'Sem versão para assinar' },
     { nome: 'cancelado de verdade', row: { ...comContrato, contratoStatus: 'CANCELADO', versaoId: 'v1', edicaoEstado: 'CANCELADA', semVersaoUtilizavel: false }, situacao: null },
-    { nome: 'aguardando normal', row: { ...comContrato, versaoId: 'v1', edicaoEstado: 'AGUARDANDO_CLIENTE', documentoRevisado: true, semVersaoUtilizavel: false }, situacao: 'Aguardando assinatura do cliente' },
-    { nome: 'assinado', row: { ...comContrato, contratoStatus: 'ASSINADO', versaoId: 'v1', edicaoEstado: 'CONCLUIDA', semVersaoUtilizavel: false }, situacao: 'Formalizado — Festa pendente' },
+    { nome: 'aguardando normal', row: { ...comContrato, versaoId: 'v1', edicaoEstado: 'AGUARDANDO_CLIENTE', documentoRevisado: true, semVersaoUtilizavel: false, ...preparacao('AGUARDANDO_CLIENTE') }, situacao: 'Falta a cliente assinar' },
+    { nome: 'assinado', row: { ...comContrato, contratoStatus: 'ASSINADO', versaoId: 'v1', edicaoEstado: 'CONCLUIDA', semVersaoUtilizavel: false, ...vigente(null) }, situacao: 'Assinado' },
   ];
   for (const c of casos) assert.equal(classificarContratacao(c.row)?.situacao ?? null, c.situacao, c.nome);
   const retomar = classificarContratacao(casos[0].row)!;
@@ -162,7 +171,7 @@ test('F1a: fila — sem versão utilizável fica com o próximo passo "retomar" 
   assert.match(regra, /cf\.contrato_id IS NOT NULL/);
   const { semVersaoSemFluxoSql, ORIENTACAO_SEM_FLUXO, PASSO_RETOMAR } = await import('../contratos/versao-referencia.ts');
   assert.ok(contratacoesSql.includes('COALESCE(' + semVersaoSemFluxoSql('c', 'cf') + ', false) AS "semVersaoSemFluxo"'));
-  const legado = classificarContratacao({ ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoSemFluxo: true })!;
+  const legado = classificarContratacao({ ...comContrato, versaoId: 'v2', edicaoEstado: 'CANCELADA', semVersaoSemFluxo: true, prioridadeRef: 5, temFluxo: false, temVigente: false, estadoPreparacao: null, estadoReferencia: 'CANCELADA' })!;
   assert.equal(legado.situacao, 'Conferir'); assert.equal(legado.proximoPasso, ORIENTACAO_SEM_FLUXO);
   assert.notEqual(legado.acao.titulo, PASSO_RETOMAR); assert.equal(legado.acao.titulo, 'Abrir contrato'); assert.doesNotMatch(JSON.stringify(legado), /semVersaoSemFluxo|Criar nova versão/);
   // "Para gerar" não muda: contrato existente (inclusive sem versão utilizável) nunca entra.

@@ -150,6 +150,112 @@ test("lista de contratos: paridade da versão de referência, números iguais à
       const p2 = await lista.listarContratosPaginados(tx, A.empresa, { filtro: "proximas", busca: semBusca, cursor: decodificarCursor(p1.proximoCursor, "proximas"), hoje, limite: 1 });
       assert.deepEqual([...p1.itens, ...p2.itens].map((i) => i.id), [a1, a2]); assert.equal(p2.proximoCursor, null);
 
+      // F5 (05/12/2026), dentro de um SAVEPOINT desfeito ao fim: busca sem acento (D-F5-3), filtro por cliente (D-F5-2) e
+      // o mesmo selo na lista e na ficha da cliente (D-F5-1).
+      await a.query("SAVEPOINT f5");
+      const clienteDe = async (contrato: string) => (await a.query<{ c: string }>(
+        "SELECT f.cliente_id AS c FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id WHERE c.id = $1::uuid", [contrato])).rows[0].c;
+      const [ca1, ca2, cb1] = [await clienteDe(a1), await clienteDe(a2), await clienteDe(b1)];
+      assert.ok(ca1 && ca2 && cb1 && ca1 !== ca2, "cada importação tem a sua cliente");
+      await a.query("UPDATE clientes SET nome_completo = 'Conceição Álvares' WHERE id = $1::uuid", [ca1]);
+      const ids = async (busca: string, empresa = A.empresa) => (await lista.listarContratosPaginados(tx, empresa, { filtro: "todas", busca: lista.interpretarBusca(busca), cursor: null, hoje })).itens.map((i) => i.id);
+      for (const termo of ["conceicao", "CONCEIÇÃO", "Alvares", "álvares"]) assert.deepEqual(await ids(termo), [a1], `nome do cadastro sem acento: ${termo}`);
+      assert.deepEqual(await ids("conceicao", B.empresa), [], "o nome do cadastro de A não aparece em B");
+      // r1 do Astra: nome gravado decomposto (NFD) também é achado (normalize NFC antes do translate).
+      await a.query("UPDATE clientes SET nome_completo = normalize('Conceição Álvares', NFD) WHERE id = $1::uuid", [ca1]);
+      assert.notEqual((await a.query<{ n: string }>("SELECT nome_completo AS n FROM clientes WHERE id = $1::uuid", [ca1])).rows[0].n, "Conceição Álvares", "caso montado em NFD");
+      for (const termo of ["conceicao", "CONCEIÇÃO", "álvares"]) assert.deepEqual(await ids(termo), [a1], `nome NFD: ${termo}`);
+      if ((await a.query<{ s: boolean }>("SELECT rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0].s) {
+        // Nome com acento só no snapshot da versão (contrato antigo): modo réplica só para montar o caso.
+        await a.query("SET LOCAL session_replication_role = replica");
+        await a.query(`UPDATE contrato_versoes SET snapshot = jsonb_set(snapshot, '{contratante,nomeCompleto}', to_jsonb('Joaquim Sêneca'::text)) WHERE contrato_id = $1::uuid`, [a2]);
+        await a.query("SET LOCAL session_replication_role = origin");
+        assert.deepEqual(await ids("seneca"), [a2], "nome do snapshot sem acento");
+        assert.deepEqual(await ids("SÊNECA"), [a2]);
+      }
+      const daCliente = async (clienteId: string, empresa = A.empresa, filtro: "todas" | "proximas" = "todas") =>
+        lista.listarContratosPaginados(tx, empresa, { filtro, busca: semBusca, cursor: null, hoje, clienteId });
+      const soA1 = await daCliente(ca1);
+      assert.deepEqual(soA1.itens.map((i) => i.id), [a1], "D-F5-2: só os contratos da cliente");
+      assert.equal(soA1.contagens.todas, 1); assert.equal(soA1.contagens.proximas, 1, "as contagens também seguem a cliente");
+      assert.deepEqual((await daCliente(ca1, A.empresa, "proximas")).itens.map((i) => i.id), [a1]);
+      const outraEmpresa = await daCliente(cb1);
+      assert.deepEqual(outraEmpresa.itens, [], "cliente de B pelo tenant A: nada"); assert.equal(outraEmpresa.contagens.todas, 0);
+      assert.equal((await daCliente(randomUUID())).contagens.todas, 0, "cliente inexistente: nada");
+      // D-F5-1: o selo da ficha (contratações em andamento) é o mesmo da lista, para o mesmo contrato.
+      // Os importados já nascem com festa (a ficha só lista contratação sem festa): em modo réplica, só neste SAVEPOINT, a
+      // festa sai e a2 passa a aguardar a assinatura da cliente — dois selos diferentes comparados nas duas leituras.
+      const { listarContratacoes, listarContratacoesParaGerar } = carregar<typeof import("../../fechamentos/contratacoes.ts")>("lib/fechamentos/contratacoes.ts");
+      if ((await a.query<{ s: boolean }>("SELECT rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0].s) {
+        // P1 da r1 do Astra: fechamento de A apontando (vínculo inválido) para a cliente de B. Nem o nome, nem as linhas,
+        // nem as contagens, nem a ficha, nem "Para gerar" de A podem seguir esse vínculo.
+        await a.query("SAVEPOINT cruzado");
+        await a.query("SET LOCAL session_replication_role = replica");
+        await a.query("UPDATE fechamentos SET cliente_id = $1::uuid WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $2::uuid)", [cb1, a2]);
+        await a.query("UPDATE clientes SET nome_completo = 'Zuleica Bertoldo' WHERE id = $1::uuid", [cb1]);
+        await a.query("SET LOCAL session_replication_role = origin");
+        assert.deepEqual(await ids("zuleica"), [], "nome da cliente de B não vaza na busca de A");
+        const cruz = await daCliente(cb1);
+        assert.deepEqual(cruz.itens, [], "filtro pela cliente de B no tenant A: nenhuma linha"); assert.equal(cruz.contagens.todas, 0);
+        assert.deepEqual(await listarContratacoes(tx, A.empresa, cb1), [], "ficha: nada pela cliente de B");
+        assert.deepEqual(await listarContratacoesParaGerar(tx, A.empresa, cb1), [], "Para gerar: nada pela cliente de B");
+        // r2 do Astra: fechamento de A ELEGÍVEL (sem contrato, aguardando contrato) com a cliente de B. A fila sem filtro mantém
+        // o fechamento de A, mas sem o id nem o nome da cliente de B; filtrada pela cliente de B, fica vazia.
+        await a.query("SET LOCAL session_replication_role = replica");
+        const novo = (await a.query<{ id: string }>(`INSERT INTO fechamentos SELECT (jsonb_populate_record(NULL::fechamentos, to_jsonb(f)
+          || jsonb_build_object('id', gen_random_uuid(), 'cliente_id', $1::uuid, 'status', 'AGUARDANDO_CONTRATO'))).*
+          FROM fechamentos f WHERE f.id = (SELECT fechamento_id FROM contratos WHERE id = $2::uuid) RETURNING id`, [cb1, a1])).rows[0].id;
+        await a.query("SET LOCAL session_replication_role = origin");
+        const fila = (await listarContratacoesParaGerar(tx, A.empresa)).find((c) => c.id === novo);
+        assert.ok(fila, "o fechamento elegível de A continua na fila sem filtro");
+        assert.equal(fila.clienteId, null, "sem o id da cliente de B"); assert.equal(fila.cliente, "Cliente não vinculado");
+        assert.deepEqual(await listarContratacoesParaGerar(tx, A.empresa, cb1), [], "filtrada pela cliente de B: vazia");
+        assert.ok(!(await listarContratacoesParaGerar(tx, B.empresa)).some((c) => c.id === novo), "em B o fechamento de A não aparece");
+        assert.deepEqual(await ids("zuleica", B.empresa), [b1], "em B só o contrato da própria B, nunca o de A");
+        await a.query("ROLLBACK TO SAVEPOINT cruzado");
+      }
+      if ((await a.query<{ s: boolean }>("SELECT rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0].s) {
+        await a.query("SET LOCAL session_replication_role = replica");
+        await a.query("DELETE FROM festas WHERE contrato_id = ANY($1::uuid[])", [[a1, a2]]);
+        await a.query("UPDATE contratos SET status = 'AGUARDANDO_ASSINATURA' WHERE id = $1::uuid", [a2]);
+        await a.query("UPDATE contrato_edicoes SET estado = 'AGUARDANDO_CLIENTE' WHERE contrato_versao_id IN (SELECT id FROM contrato_versoes WHERE contrato_id = $1::uuid)", [a2]);
+        await a.query("SET LOCAL session_replication_role = origin");
+        const agora = await lista.listarContratosPaginados(tx, A.empresa, { filtro: "todas", busca: semBusca, cursor: null, hoje });
+        const selos: Record<string, string> = {};
+        for (const [contrato, cliente] of [[a1, ca1], [a2, ca2]] as const) {
+          const naLista = agora.itens.find((i) => i.id === contrato)!;
+          const naFicha = (await listarContratacoes(tx, A.empresa, cliente)).find((c) => c.contratoId === contrato);
+          assert.ok(naFicha, `contrato ${contrato} na ficha da cliente`);
+          assert.deepEqual({ texto: naFicha.situacao, tom: naFicha.tomSituacao }, naLista.selo, `mesmo selo: ${contrato}`);
+          selos[contrato] = naLista.selo.texto;
+        }
+        assert.deepEqual([selos[a1], selos[a2]], ["Assinado", "Falta a cliente assinar"]);
+        // V1 e V2 descartadas antes da assinatura (a2) e "Cancelar contratação" (a1): contagens e linhas mudam juntas, por
+        // cliente; a busca sem acento continua achando o cancelado.
+        await a.query("SET LOCAL session_replication_role = replica");
+        await a.query("UPDATE contrato_versoes SET status = 'CANCELADA' WHERE contrato_id = $1::uuid", [a2]);
+        await a.query("UPDATE contrato_fluxos SET versao_vigente_id = NULL, versao_em_preparacao_id = NULL WHERE contrato_id = $1::uuid", [a2]);
+        await a.query("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE id = $1::uuid", [a1]);
+        await a.query("SET LOCAL session_replication_role = origin");
+        const porFiltro = async (cliente: string, filtro: "todas" | "aguardando" | "canceladas", busca: ReturnType<ListaMod["interpretarBusca"]> = semBusca) =>
+          lista.listarContratosPaginados(tx, A.empresa, { filtro, busca, cursor: null, hoje, clienteId: cliente });
+        const semVersao = await porFiltro(ca2, "todas");
+        assert.deepEqual(semVersao.itens.map((i) => [i.id, i.selo.texto]), [[a2, "Sem versão para assinar"]]);
+        assert.deepEqual(semVersao.contagens, { ...semVersao.contagens, todas: 1, aguardando: 1, canceladas: 0 }, "sem versão: Todas e Aguardando, não Canceladas");
+        assert.deepEqual((await porFiltro(ca2, "aguardando")).itens.map((i) => i.id), [a2]);
+        const fichaA2 = (await listarContratacoes(tx, A.empresa, ca2)).find((c) => c.contratoId === a2);
+        assert.deepEqual({ texto: fichaA2?.situacao, tom: fichaA2?.tomSituacao }, semVersao.itens[0].selo, "mesmo selo na ficha");
+        const cancelado = await porFiltro(ca1, "canceladas");
+        assert.deepEqual(cancelado.itens.map((i) => [i.id, i.selo.texto]), [[a1, "Cancelado"]]);
+        assert.deepEqual(cancelado.contagens, { ...cancelado.contagens, todas: 1, aguardando: 0, proximas: 0, canceladas: 1 }, "com cliente, Todas inclui o cancelado");
+        assert.deepEqual((await porFiltro(ca1, "todas")).itens.map((i) => [i.id, i.selo.texto]), [[a1, "Cancelado"]], "Todas da cliente mostra o cancelado");
+        const semCliente = await lista.listarContratosPaginados(tx, A.empresa, { filtro: "todas", busca: semBusca, cursor: null, hoje });
+        assert.ok(!semCliente.itens.some((i) => i.id === a1), "sem cliente, Todas continua sem os cancelados");
+        assert.deepEqual((await porFiltro(ca1, "canceladas", lista.interpretarBusca("conceicao"))).itens.map((i) => i.id), [a1], "a busca acha o cancelado");
+        assert.equal((await listarContratacoes(tx, A.empresa, ca1)).some((c) => c.contratoId === a1), false, "cancelado sai das contratações em andamento");
+      } else t.diagnostic("paridade do selo no PG pulada: papel do cluster sem superusuário (coberta pelos testes unitários)");
+      await a.query("ROLLBACK TO SAVEPOINT f5");
+
       // Volume: superusuário do cluster descartável liga o modo réplica só nesta transação (gatilhos e FKs fora) para clonar.
       const superuser = (await a.query<{ s: boolean }>("SELECT rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0].s;
       if (!superuser) { t.diagnostic("volume pulado: papel do cluster sem superusuário"); await a.query("ROLLBACK"); return; }
