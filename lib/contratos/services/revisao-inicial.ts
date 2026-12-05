@@ -18,6 +18,7 @@ import { referenciaParaCaminho } from './salao-contrato.ts';
 import { salaoDoSnapshot, type ContratoSnapshot } from '../repositories/models';
 import { hashSnapshotContrato } from './snapshot-core';
 import { ContratoServiceError } from './errors';
+import { MENSAGEM_FECHAMENTO_NEGOCIADO } from '../../fechamentos/services/errors';
 
 type Fonte = Awaited<ReturnType<typeof fontesEdicao>>;
 export type RevisaoInicial = {
@@ -44,6 +45,8 @@ export function exigirVersaoEditavel(v: Pick<ContratoVersaoRecord, 'id' | 'contr
 
 /** Estado da proposta pertence à edição; não é ocupação nem revisão operacional 014. */
 export async function fonteDaRevisaoInicial(v: ContratoVersaoRecord, fonte: Fonte, tx: DbExecutor = db()): Promise<Fonte> {
+    // R2-17 (151): a prévia e a gravação de "Editar festa" recalculam pela tabela; o negociado muda só por "Revisar proposta".
+    if (fonte.fechamento.basePreco === 'NEGOCIADA') throw new ContratoServiceError('FECHAMENTO_NEGOCIADO', MENSAGEM_FECHAMENTO_NEGOCIADO, 409);
     const e = (await tx.query<{ dados_fonte: { revisaoInicial?: RevisaoInicial } }>(
         'SELECT dados_fonte FROM contrato_edicoes WHERE contrato_versao_id=$1', [v.id])).rows[0];
     const proposta = e?.dados_fonte.revisaoInicial;

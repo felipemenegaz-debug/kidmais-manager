@@ -10,7 +10,7 @@ import { adquirirLockConfirmacaoAgenda } from '../../disponibilidade/repositorie
 import { buscarFechamentoPorIdParaAtualizacao, criarAprovacaoNegociacao, empresaDoFechamentoComTrava, listarAdicionaisDoFechamento } from '../repositories';
 import { persistirEdicaoFechamento } from '../repositories/edicao.repository';
 import { registrarAuditoria } from '../../clientes/repositories';
-import { FechamentoServiceError } from './errors';
+import { FechamentoServiceError, MENSAGEM_FECHAMENTO_NEGOCIADO } from './errors';
 import { edicaoFestaSchema, type EdicaoFestaInput } from './edicao-administrativa-schema';
 import { fotografarEstadoFechamento } from './pacote-snapshot';
 import { listarCodigosInclusos } from '../../comercial/composicao';
@@ -45,6 +45,9 @@ export async function editarFechamentoAdministrativo(id: string, raw: EdicaoFest
 
 /** Calcula uma proposta sem persistir fechamento, itens ou aprovação comercial. */
 export async function calcularEdicaoFechamento(f: FechamentoRecord, raw: EdicaoFestaInput, tx: DbExecutor) {
+    // R2-17 (151): o recálculo pela tabela apagaria o valor negociado; esse caminho é o "Revisar proposta".
+    // O registro vem do repositório, que lê base_preco (fechamento.repository); nenhuma consulta nova.
+    if (f.basePreco === 'NEGOCIADA') throw new FechamentoServiceError('FECHAMENTO_NEGOCIADO', MENSAGEM_FECHAMENTO_NEGOCIADO, 409);
     const input = edicaoFestaSchema.parse(raw);
     if (input.vinculos) recusar('Troca de vínculos exige preparação operacional pós-assinatura.');
     // A empresa vem do fechamento gravado; o pacote do pedido não pode trocá-la.

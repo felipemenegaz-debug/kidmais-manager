@@ -12,7 +12,7 @@ export type FechamentoStatus =
   | "RECUSADO"
   | "EXPIRADO";
 
-export type OrigemFechamento = "CLIENTE" | "ATENDIMENTO_KIDMAIS" | "IMPORTACAO_HISTORICA";
+export type OrigemFechamento = "CLIENTE" | "ATENDIMENTO_KIDMAIS" | "IMPORTACAO_HISTORICA" | "PROPOSTA_NEGOCIADA";
 export type BuffetStatus = "PENDENTE" | "DEFINIDO";
 export type FormaPagamentoPretendida = "PIX_AVISTA" | "PIX_PARCELADO" | "CARTAO_CIELO";
 export type CategoriaHorario = "PADRAO" | "NOBRE";
@@ -46,6 +46,8 @@ export type FechamentoRecord = {
   observacoesNegociacao: string | null;
   status: FechamentoStatus;
   origemFechamento: OrigemFechamento;
+  /** 151: presente só no fechamento negociado (base_preco=NEGOCIADA); ausente = tabela. */
+  basePreco?: "NEGOCIADA";
   iniciadoPorUsuarioId: string | null;
   iniciadoEm: string;
   usuarioResponsavelId: string | null;
@@ -118,6 +120,8 @@ export type CreateFechamentoInput = {
   buffetLembrancinha?: string | null;
   buffetEmpratado?: string | null;
   buffetBombom?: string | null;
+  /** 151: fechamento negociado por link. Grava base_preco='NEGOCIADA' e o vínculo com a versão NO INSERT (imutáveis depois). */
+  negociada?: { propostaId: string; propostaVersaoId: string } | null;
 };
 
 export type UnidadeCobrancaAdicional =

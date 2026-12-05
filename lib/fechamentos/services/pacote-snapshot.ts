@@ -383,3 +383,97 @@ export async function fotografarEstadoFechamento(
   }
   return { id: snapshotId, empresaId };
 }
+
+/** Composição publicada na versão da proposta (151): a fotografia do negociado vem da VERSÃO, nunca do catálogo de agora. */
+export type ComposicaoPublicada = {
+  inclusos: Array<{ adicionalId: string; codigo: string; nome: string }>;
+  buffet: Array<{ categoriaId: string; codigo: string; nome: string; modo: string; escolhasMin: number; escolhasMax: number }>;
+  itensEspecificos: Array<{ itemId: string; categoriaId: string | null; codigo: string; nome: string }>;
+};
+
+export type FotografiaNegociada = {
+  pacote: { id: string; codigo: string; nome: string; descricao: string | null; duracaoMinutos: number | null };
+  referencia: {
+    tabelaPrecoId: string; tabelaCodigo: string; tabelaNome: string; precoPacoteId: string; tipoCalculo: string;
+    convidadosMin: number; convidadosMax: number | null; categoriaLinha: string; valorLinha: number;
+  };
+  composicao: ComposicaoPublicada;
+};
+
+/**
+ * Fotografia do fechamento NEGOCIADO (151): base_preco='NEGOCIADA' (o gatilho kidmais151_fotografia_base_guardar confere
+ * contra o fechamento), valores do próprio fechamento (já os da versão) e composição da versão publicada. Sem regra de
+ * desconto do dia. A referência estrutural (tabela/linha) é só referência; o preço é o negociado.
+ */
+export async function gravarFotografiaPacoteNegociada(
+  tx: DbExecutor,
+  fechamento: FechamentoRecord,
+  dados: FotografiaNegociada,
+): Promise<string> {
+  const { pacote, referencia } = dados;
+  const fotografia = await tx.query<{ id: string }>(
+    `INSERT INTO fechamento_pacote_snapshots (
+       fechamento_id, sequencia, pacote_id, codigo_aplicado, nome_aplicado,
+       descricao_aplicada, duracao_minutos_aplicada,
+       tabela_preco_id, tabela_codigo_aplicado, tabela_nome_aplicado,
+       preco_pacote_id, regra_desconto_pacote_id, codigo_regra_desconto, titulo_regra_desconto,
+       tipo_calculo, convidados_min_faixa, convidados_max_faixa, categoria_preco_linha, valor_linha,
+       categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados,
+       desconto_percentual, valor_pacote_base, valor_desconto_pacote, valor_pacote_aplicado,
+       valor_adicionais, valor_tabela, motivo, ator_usuario_id, snapshot_anterior_id, base_preco
+     ) VALUES (
+       $1::uuid,
+       (SELECT COALESCE(MAX(sequencia), 0) + 1 FROM fechamento_pacote_snapshots WHERE fechamento_id = $1::uuid),
+       $2::uuid, $3, $4, $5, $6,
+       $7::uuid, $8, $9,
+       $10::uuid, NULL, NULL, NULL,
+       $11, $12, $13, $14, $15,
+       $16, $17, $18, $19,
+       0, $20, 0, $21, $22, $23, NULL, NULL, NULL, 'NEGOCIADA'
+     ) RETURNING id`,
+    [
+      fechamento.id, pacote.id, pacote.codigo, pacote.nome, pacote.descricao, pacote.duracaoMinutos,
+      referencia.tabelaPrecoId, referencia.tabelaCodigo, referencia.tabelaNome,
+      referencia.precoPacoteId,
+      referencia.tipoCalculo, referencia.convidadosMin, referencia.convidadosMax, referencia.categoriaLinha, referencia.valorLinha,
+      fechamento.categoriaHorario, fechamento.categoriaPrecoAplicada, fechamento.convidados, fechamento.convidadosFaturados,
+      fechamento.valorPacoteBase, fechamento.valorPacoteAplicado, fechamento.valorAdicionais, fechamento.valorTabela,
+    ],
+  );
+  const snapshotId = fotografia.rows[0]?.id;
+  if (!snapshotId) throw new FechamentoServiceError("DADOS_INVALIDOS", "A fotografia do pacote não foi gravada.", 500);
+
+  for (const item of dados.composicao.inclusos) {
+    await tx.query(
+      `INSERT INTO fechamento_pacote_composicao (snapshot_id, tipo, adicional_id, codigo_aplicado, nome_aplicado)
+       VALUES ($1::uuid, 'INCLUSO', $2::uuid, $3, $4)`,
+      [snapshotId, item.adicionalId, item.codigo, item.nome],
+    );
+  }
+  for (const categoria of dados.composicao.buffet) {
+    await tx.query(
+      `INSERT INTO fechamento_pacote_composicao (snapshot_id, tipo, categoria_id, codigo_aplicado, nome_aplicado, modo_itens, escolhas_min, escolhas_max)
+       VALUES ($1::uuid, 'BUFFET', $2::uuid, $3, $4, $5, $6, $7)`,
+      [snapshotId, categoria.categoriaId, categoria.codigo, categoria.nome, categoria.modo, categoria.escolhasMin, categoria.escolhasMax],
+    );
+  }
+  if (dados.composicao.itensEspecificos.length > 0) {
+    const ok = (await tx.query<{ ok: boolean }>(
+      "SELECT to_regclass('public.fechamento_pacote_itens_especificos') IS NOT NULL AS ok")).rows[0]?.ok;
+    if (!ok) throw new FechamentoServiceError("DADOS_INVALIDOS", "Não foi possível registrar os itens incluídos neste pacote.", 409);
+    for (const item of dados.composicao.itensEspecificos) {
+      await tx.query(
+        `INSERT INTO fechamento_pacote_itens_especificos (snapshot_id, item_id, categoria_id, codigo_aplicado, nome_aplicado)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5)`,
+        [snapshotId, item.itemId, item.categoriaId, item.codigo, item.nome],
+      );
+    }
+  }
+
+  const vigente = await tx.query(
+    `UPDATE fechamentos SET pacote_snapshot_vigente_id = $1::uuid WHERE id = $2::uuid AND pacote_snapshot_vigente_id IS NULL`,
+    [snapshotId, fechamento.id],
+  );
+  if (vigente.rowCount !== 1) throw new FechamentoServiceError("DADOS_INVALIDOS", "O fechamento já possui fotografia vigente.", 409);
+  return snapshotId;
+}
