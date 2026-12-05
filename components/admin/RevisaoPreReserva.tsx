@@ -17,7 +17,7 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
   const [referencia, setReferencia] = useState('');
   const [{ codigo, erro: erroPix }, setValidacaoPix] = useState<{ codigo?: string; erro?: string }>({});
   const dicaPixId = useId();
-  const erroPixId = useId();
+  const retornoPixId = useId();
   const [divergente, setDivergente] = useState<ReturnType<typeof corpoSinal> | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [desatualizada, setDesatualizada] = useState(false);
@@ -117,18 +117,19 @@ export function RevisaoPreReserva({ dados, fechamentoId, atualizar, pedidoAtivo 
       </label>
       <label>Código do Pix (EndToEndId)
         <textarea rows={2} value={referencia} required disabled={ocupado || desatualizada}
-          aria-describedby={erroPix ? `${dicaPixId} ${erroPixId}` : dicaPixId} aria-invalid={!!erroPix}
+          aria-describedby={erroPix || codigo ? `${dicaPixId} ${retornoPixId}` : dicaPixId} aria-invalid={!!erroPix}
           onBlur={validarCodigoPix}
+          onInvalid={(e) => { e.preventDefault(); validarCodigoPix(); }}
           onChange={(e) => { setReferencia(e.target.value); setDivergente(null); setValidacaoPix({}); }} />
       </label>
       <small id={dicaPixId}>Começa com E e tem 32 caracteres. No comprovante ou no extrato do banco aparece como &quot;ID da transação&quot;, &quot;Identificador&quot;, &quot;ID/Transação&quot; ou &quot;Código de autenticação&quot;. Pode colar o texto do comprovante: o sistema acha o código.</small>
-      {erroPix && <p id={erroPixId} className={styles.error} role="alert">{erroPix}</p>}
-      {codigo && <p role="status">Código encontrado: {codigo}</p>}
       <div className={styles.actions}>
         <button type="submit" disabled={ocupado || desatualizada}>Confirmar sinal</button>
         {divergente && divergente.aceiteSequencia === dados.sequencia && <button type="button" disabled={ocupado || desatualizada}
           onClick={() => void enviar('REGISTRAR_DIVERGENTE_A_DEVOLVER')}>Conferi o crédito no extrato. Registrar para devolução</button>}
       </div>
+      {erroPix && <p id={retornoPixId} className={styles.error} role="alert">{erroPix}</p>}
+      {codigo && <p id={retornoPixId} role="status">Código encontrado: {codigo}</p>}
     </form>
   </section>;
 }

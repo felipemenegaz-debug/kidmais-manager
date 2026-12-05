@@ -86,16 +86,36 @@ test('revisão extrai o código de comprovante multilinha e envia apenas o códi
   const dica = achar(render(), 'small', /Pode colar o texto do comprovante/);
   assert.equal(campo().props['aria-describedby'], dica.props.id);
   digitar(render(), /Valor recebido/, '100,00');
-  digitar(render(), /Código do Pix/, 'Comprovante Pix\nSem identificador', 'textarea');
-  enviar();
-  const erro = achar(render(), 'p', 'Não achei o código do Pix. Ele começa com E e tem 32 caracteres.');
+
+  assert.equal(campo().props.value, '');
+  const invalid = new Event('invalid', { cancelable: true });
+  (campo().props.onInvalid as (e: Event) => void)(invalid);
+  assert.equal(invalid.defaultPrevented, true);
+  const mensagemAusente = 'Não achei o código do Pix. Ele começa com E e tem 32 caracteres.';
+  const comErro = render();
+  const erro = achar(comErro, 'p', mensagemAusente);
+  const ordemComErro = elementos(comErro);
+  assert.ok(ordemComErro.indexOf(erro) > ordemComErro.indexOf(achar(comErro, 'button', 'Confirmar sinal')));
+  assert.equal(erro.props.role, 'alert');
   assert.equal(campo().props['aria-invalid'], true);
   assert.equal(campo().props['aria-describedby'], `${dica.props.id} ${erro.props.id}`);
   assert.equal(envios.length, 0);
 
+  digitar(render(), /Código do Pix/, 'Comprovante Pix\nSem identificador', 'textarea');
+  enviar();
+  const erroNoEnvio = achar(render(), 'p', mensagemAusente);
+  assert.equal(campo().props['aria-invalid'], true);
+  assert.equal(campo().props['aria-describedby'], `${dica.props.id} ${erroNoEnvio.props.id}`);
+  assert.equal(envios.length, 0);
+
   digitar(render(), /Código do Pix/, `Comprovante Pix\nID da transação\n${pix}\nValor: R$ 100,00`, 'textarea');
   (campo().props.onBlur as () => void)();
-  assert.match(texto(render()), new RegExp(`Código encontrado: ${pix}`));
+  const comCodigo = render();
+  const codigoEncontrado = achar(comCodigo, 'p', `Código encontrado: ${pix}`);
+  const ordemComCodigo = elementos(comCodigo);
+  assert.ok(ordemComCodigo.indexOf(codigoEncontrado) > ordemComCodigo.indexOf(achar(comCodigo, 'button', 'Confirmar sinal')));
+  assert.equal(codigoEncontrado.props.role, 'status');
+  assert.equal(campo().props['aria-describedby'], `${dica.props.id} ${codigoEncontrado.props.id}`);
   assert.equal(campo().props['aria-invalid'], false);
   assert.equal(envios.length, 0);
   enviar();
