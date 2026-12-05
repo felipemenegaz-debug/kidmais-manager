@@ -69,11 +69,13 @@ export function resultadoValido(d: unknown): ResultadoFechamento | null {
  * Desfecho da criação pelo endpoint do painel.
  * - NAO_CONFIRMADO: sem resposta legível (rede, 5xx, corpo inválido): pode ter sido criado ⇒ tentar de novo com o MESMO
  *   pedido e a MESMA chave;
- * - NAO_ENVIADO: nada saiu (erro antes do envio); RECUSADO: recusa definitiva; VALOR_MUDOU: 409 TOTAL_TABELA_MUDOU.
+ * - NAO_ENVIADO: nada saiu (erro antes do envio); RECUSADO: recusa definitiva; VALOR_MUDOU: 409 TOTAL_TABELA_MUDOU;
+ * DESCONTO_MUDOU: 409 REGRAS_PAGAMENTO_MUDARAM (F2b: o desconto da forma de pagamento mudou desde a revisão).
  */
 export type DesfechoCriacao =
     | { tipo: 'CRIADO'; data: ResultadoFechamento }
     | { tipo: 'VALOR_MUDOU' }
+    | { tipo: 'DESCONTO_MUDOU' }
     | { tipo: 'SESSAO' }
     | { tipo: 'RECUSADO'; erro: string; codigo: string | null }
     | { tipo: 'NAO_ENVIADO'; erro: string }
@@ -94,6 +96,7 @@ export async function criarFechamento(buscar: Buscador, endpoint: string, corpo:
     if (r.status < 400 || r.status >= 500 || body?.ok !== false || typeof body.erro !== 'string' || !body.erro.trim()) return incerto;
     const codigo = typeof body.codigo === 'string' ? body.codigo : null;
     if (r.status === 409 && codigo === 'TOTAL_TABELA_MUDOU') return { tipo: 'VALOR_MUDOU' };
+    if (r.status === 409 && codigo === 'REGRAS_PAGAMENTO_MUDARAM') return { tipo: 'DESCONTO_MUDOU' };
     return { tipo: 'RECUSADO', erro: body.erro, codigo };
 }
 
@@ -109,7 +112,7 @@ export async function gerarContrato(buscar: Buscador, fechamentoId: string): Pro
     if (r.status === 401) return { tipo: 'SESSAO' };
     const body = await lerCorpo(r);
     const contratoId = (body?.data as { versao?: { contratoId?: unknown } } | null | undefined)?.versao?.contratoId;
-    if (r.ok && body?.ok === true && ehUuid(contratoId)) return { tipo: 'GERADO', url: urlDoContrato(contratoId) };
+    if (r.ok && body?.ok === true && ehUuid(contratoId)) return { tipo: 'GERADO', url: urlDoContrato(contratoId, { pdfAuto: true }) };
     return { tipo: 'FALHOU', erro: !r.ok && typeof body?.erro === 'string' && body.erro.trim() ? body.erro : MENSAGEM_CONTRATO };
 }
 

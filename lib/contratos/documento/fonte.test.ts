@@ -86,7 +86,7 @@ test('base: só leituras, na empresa pedida; projeção com exatamente três boo
 test('gerar_pdf e painel: decidem pela mesma função e pela mesma leitura', () => {
   const servico = readFileSync('lib/contratos/services/administrativo.service.ts', 'utf8');
   const gerar = servico.slice(servico.indexOf('export async function gerarDocumentoDaVersao'), servico.indexOf('export async function operarContrato'));
-  assert.match(servico, /if \(input\.acao === 'gerar_pdf'\)\n\s+return gerarDocumentoDaVersao\(tx, v, e, s, empresaAutorizada\);/, 'operarContrato delega à função testada');
+  assert.match(servico, /if \(input\.acao === 'gerar_pdf'\)\n\s+return gerarDocumentoDaVersao\(tx, v, e, s, empresaAutorizada, \{ novo: input\.novo \}\);/, 'operarContrato delega à função testada');
   const ordem = ['lerBaseDocumentoContrato(tx, empresaAutorizada)', "fonteDoDocumentoContrato({ ...base, pacoteCodigo: v.snapshot.evento.pacote.codigo }) === 'SEM_MODELO_EMPRESA'",
     'conflito(MENSAGEM_SEM_MODELO_EMPRESA)', 'renderizarModeloEmpresa(modeloEmpresa', 'renderizarContratoOficial(', 'conflito(MENSAGEM_SEM_TEMPLATE_OFICIAL)'];
   let pos = -1;

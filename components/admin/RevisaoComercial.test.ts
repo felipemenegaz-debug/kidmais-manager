@@ -94,7 +94,8 @@ test("Gerar contrato abre o contrato do POST e mantém o resumo", async () => {
   assert.ok(gerar?.onClick);
   await gerar.onClick();
   const resultado = tela.render();
-  assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`);
+  // F3a-2: o contrato recém-gerado abre com o marcador do PDF automático; ao recarregar (teste abaixo), sem ele.
+  assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`);
   assert.equal(encontrar(resultado, "a", "Abrir Resumo da Contratação")?.href, `/api/admin/contratos/resumo?fechamentoId=${fechamentoId}`);
 });
 
@@ -111,4 +112,42 @@ test("usa a lista quando existe contrato, mas o ID não é confiável", async ()
 test("usa a lista se a revisão confirma preparação e a consulta não devolve o ID", async () => {
   const resultado = await montar({ recusa: "COM_PREPARACAO" }).carregar();
   assert.equal(encontrar(resultado, "a", "Abrir contrato para assinar")?.href, "/admin/contratos");
+});
+
+test("F3a-2 (Astra r7): o atalho com o PDF automático vale uma vez — a segunda abertura usa o endereço comum", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const primeira = encontrar(tela.render(), "a", "Abrir contrato para assinar")!;
+  assert.equal(primeira.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`);
+  (primeira as { onAuxClick?: (e: { button: number }) => void }).onAuxClick?.({ button: 1 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto em outra aba: o link perde o marcador");
+});
+
+test("F3a-2 (Astra r8): abrir o menu do botão direito e fechar não gasta o PDF automático — a primeira abertura ainda o pede", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onContextMenu?: () => void; onAuxClick?: (e: { button: number }) => void; onClick?: () => void; href?: string };
+  link.onContextMenu?.();
+  link.onAuxClick?.({ button: 2 }); // Chrome entrega auxclick também para o botão direito
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const depoisDoMenu = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onClick?: () => void; href?: string };
+  assert.equal(depoisDoMenu.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o menu fechado com Esc não abriu o contrato");
+  depoisDoMenu.onClick?.();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto: a próxima abertura usa o endereço comum");
+});
+
+test("F3a-2 (navegador real 05/12): no momento do clique o link ainda leva o marcador — o navegador segue o endereço com pdf=auto", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onClick?: () => void; href?: string };
+  link.onClick?.();
+  // O React aplica o estado ao fim do evento, antes da navegação: o render logo depois do clique é o endereço que o navegador segue.
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o clique não pode trocar o endereço antes de o navegador seguir o link");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "depois do clique, a próxima abertura usa o endereço comum");
 });

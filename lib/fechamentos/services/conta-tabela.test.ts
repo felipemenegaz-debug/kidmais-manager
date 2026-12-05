@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { carregarModulo } from "../../acessos/teste-carregador.ts";
 const cache = new Map<string, Record<string, unknown>>();
-const { conferirTotalTabelaVisto, contaDeTabela, revisaoComercial } = carregarModulo("lib/fechamentos/services/conta-tabela.ts", {}, cache) as typeof import("./conta-tabela");
+const { conferirTotalTabelaVisto, contaDeTabela, pagamentoDaPrevia, revisaoComercial } = carregarModulo("lib/fechamentos/services/conta-tabela.ts", {}, cache) as typeof import("./conta-tabela");
 const { FechamentoServiceError } = carregarModulo("lib/fechamentos/services/errors.ts", {}, cache) as typeof import("./errors");
 
 // Resumo fictício no formato de calcularResumoComercial (valores em reais, como o cálculo devolve).
@@ -48,4 +48,15 @@ test("total visto: ausente ou igual passa; diferente é 409 TOTAL_TABELA_MUDOU c
       return true;
     });
   }
+});
+
+test("F2b: pagamento da prévia pela regra da empresa, pelo legado (sem a 077) e com arredondamento do contrato", () => {
+  const regras = { pixAvistaPercentual: 5, pixParceladoPercentual: 3, cartaoRotulo: "Cartão", descontoDiaUtil: false };
+  assert.deepEqual(pagamentoDaPrevia(3800, "PIX_AVISTA", regras), { descontoPercentual: 5, descontoCentavos: 19000, valorContratoCentavos: 361000 });
+  assert.deepEqual(pagamentoDaPrevia(3800, "PIX_AVISTA", null), { descontoPercentual: 10, descontoCentavos: 38000, valorContratoCentavos: 342000 });
+  assert.deepEqual(pagamentoDaPrevia(3800, "PIX_PARCELADO", null), { descontoPercentual: 3, descontoCentavos: 11400, valorContratoCentavos: 368600 });
+  assert.deepEqual(pagamentoDaPrevia(3800, "CARTAO_CIELO", null), { descontoPercentual: 0, descontoCentavos: 0, valorContratoCentavos: 380000 });
+  // Centavo ímpar: final = floor((centavos*(100-p)+50)/100), desconto = diferença.
+  const r = pagamentoDaPrevia(1234.57, "PIX_AVISTA", regras);
+  assert.equal(r.valorContratoCentavos, Math.floor((123457 * 95 + 50) / 100)); assert.equal(r.descontoCentavos + r.valorContratoCentavos, 123457);
 });
