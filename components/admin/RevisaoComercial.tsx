@@ -175,13 +175,19 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
   }
   // F3a-2 (Astra r7): o marcador do PDF automático vale para a primeira abertura do atalho (clique, clique do meio ou menu
   // "abrir em outra aba"); depois o link volta ao endereço comum, e uma segunda abertura não pede outro PDF.
+  // Teste em navegador real (05/12): trocar o href dentro do clique faz o React aplicar a mudança antes de o navegador seguir
+  // o link, e ele abria o endereço já sem o marcador. A troca fica para depois do clique, quando a navegação já começou.
+  // Astra (05/12): o auxclick também vem do botão direito em alguns navegadores; só o botão do meio (button 1) abre o link.
   function consumirPdfAuto() {
     const atual = atalhoContrato;
     if (!atual) return;
     const comum = hrefSemPdfAuto(atual.href);
     if (comum === atual.href) return;
-    atalhos.current.set(atual.fechamentoId, comum);
-    setAtalhoContrato({ ...atual, href: comum });
+    setTimeout(() => {
+      if (atalhos.current.get(atual.fechamentoId) !== atual.href) return;
+      atalhos.current.set(atual.fechamentoId, comum);
+      setAtalhoContrato(anterior => anterior?.fechamentoId === atual.fechamentoId && anterior.href === atual.href ? { ...anterior, href: comum } : anterior);
+    }, 0);
   }
   return <main className={styles.page}>
     <h1>Revisar condição comercial</h1>
@@ -189,7 +195,7 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
     {erro && <p role="alert" className={styles.error}>{erro}</p>}
     {mensagem && <p role="status">{mensagem}</p>}
     {hrefContrato && <div className={styles.actions}>
-      <a className={styles.atalhoContrato} href={hrefContrato} onClick={consumirPdfAuto} onAuxClick={consumirPdfAuto}>Abrir contrato para assinar</a>
+      <a className={styles.atalhoContrato} href={hrefContrato} onClick={consumirPdfAuto} onAuxClick={e => { if (e.button === 1) consumirPdfAuto(); }}>Abrir contrato para assinar</a>
       <a href={`/api/admin/contratos/resumo?fechamentoId=${idNaUrl}`} target="_blank" rel="noreferrer">Abrir Resumo da Contratação</a>
     </div>}
     {!f && !erro && <p>Carregando fechamento…</p>}

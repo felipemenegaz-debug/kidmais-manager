@@ -120,7 +120,8 @@ test("F3a-2 (Astra r7): o atalho com o PDF automático vale uma vez — a segund
   await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
   const primeira = encontrar(tela.render(), "a", "Abrir contrato para assinar")!;
   assert.equal(primeira.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`);
-  (primeira as { onAuxClick?: () => void }).onAuxClick?.();
+  (primeira as { onAuxClick?: (e: { button: number }) => void }).onAuxClick?.({ button: 1 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto em outra aba: o link perde o marcador");
 });
 
@@ -128,10 +129,25 @@ test("F3a-2 (Astra r8): abrir o menu do botão direito e fechar não gasta o PDF
   const tela = montar();
   const inicial = await tela.carregar();
   await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
-  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onContextMenu?: () => void; onClick?: () => void; href?: string };
+  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onContextMenu?: () => void; onAuxClick?: (e: { button: number }) => void; onClick?: () => void; href?: string };
   link.onContextMenu?.();
+  link.onAuxClick?.({ button: 2 }); // Chrome entrega auxclick também para o botão direito
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const depoisDoMenu = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onClick?: () => void; href?: string };
   assert.equal(depoisDoMenu.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o menu fechado com Esc não abriu o contrato");
   depoisDoMenu.onClick?.();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "aberto: a próxima abertura usa o endereço comum");
+});
+
+test("F3a-2 (navegador real 05/12): no momento do clique o link ainda leva o marcador — o navegador segue o endereço com pdf=auto", async () => {
+  const tela = montar();
+  const inicial = await tela.carregar();
+  await encontrar(inicial, "button", "Gerar contrato")!.onClick!();
+  const link = encontrar(tela.render(), "a", "Abrir contrato para assinar")! as { onClick?: () => void; href?: string };
+  link.onClick?.();
+  // O React aplica o estado ao fim do evento, antes da navegação: o render logo depois do clique é o endereço que o navegador segue.
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o clique não pode trocar o endereço antes de o navegador seguir o link");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "depois do clique, a próxima abertura usa o endereço comum");
 });
