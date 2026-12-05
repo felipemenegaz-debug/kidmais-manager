@@ -174,9 +174,11 @@ test('blocos do pacote pacote-email-producao-20261020 (árvore 7494087) continua
   // CONFERIR 8f77a397… (9612), ENVIAR 7cdbb59c… (9743), LIMPEZA 9e9967a0… (2285). Ver docs/EMAIL_PRODUCAO_20261020.md.
   // Revalidação de 08/11/2026 (hash fixado de lib/acessos/email.ts; só o texto das mensagens com iA.Fest): pacote anterior
   // CONFERIR dd8ebb2f… (9985), ENVIAR 85218447… (10116), LIMPEZA 03bcae5b… (2285).
-  const pacote = {CONFERIR: ['85033ef143b21eb95e66129ceec44b9d11375fab9c102911274fe924007bf933', 10107],
-    ENVIAR: ['7c2ecc5519a3157edfb2f88305c224936019a618c1c732550738313e3e08fa37', 10238],
-    LIMPEZA: ['c916d19104e2711cf5b803dc6303162175eabb5a32edac730795a745568ec4db', 2285]};
+  // Revalidação de 03/12/2026 (hash fixado de lib/acessos/email.ts; entrou o comprovante do aceite no convite): pacote anterior
+  // CONFERIR 85033ef1… (10107), ENVIAR 7c2ecc55… (10238), LIMPEZA c916d191… (2285).
+  const pacote = {CONFERIR: ['e5c4220eb7c7d09d1bcd2cec92939f674db05392271ba54eb97ef51846aa899d', 10244],
+    ENVIAR: ['36e27bf7183a1c168e8bfb9b001df1efe83829cf18bf9cc9261bf3e9ca5802d6', 10375],
+    LIMPEZA: ['7c9b8fb6fd5bda12bb52e0d3ef8854389787b0c9731612f6755938e25e762590', 2285]};
   for (const [modo, [h, bytes]] of Object.entries(pacote)) {
     const x = b.gerar({modo, rotulo: '7494087'});
     assert.equal(sha(x), h, modo); assert.equal(Buffer.byteLength(x), bytes, modo);

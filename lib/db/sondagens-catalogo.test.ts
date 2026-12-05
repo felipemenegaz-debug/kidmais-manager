@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { comSondagensDeCatalogoReutilizadas, ehSondagemDeCatalogo } from "./sondagens-catalogo.ts";
+import { comSondagensDeCatalogoReutilizadas, ehSondagemDeCatalogo, SONDAGEM_AGENDA_UNIDADES } from "./sondagens-catalogo.ts";
 import type { DbExecutor } from "./contracts.ts";
 
 const S062 = "SELECT to_regprocedure('public.kidmais062_ocupacoes_escopo(date,date)') IS NOT NULL AS instalada";
@@ -33,6 +33,26 @@ test("F1: as sondagens que a Agenda repete são reconhecidas; consulta com dado,
     "SELECT to_regprocedure('x'); DROP TABLE y; --') IS NOT NULL AS ok",
     `${S062} FOR UPDATE`,
   ]) assert.equal(ehSondagemDeCatalogo(sql), false, sql);
+});
+
+test("U2r: a sondagem 062+139 é reconhecida pelo texto exato; variações e parâmetros vão ao banco", async () => {
+  assert.equal(ehSondagemDeCatalogo(SONDAGEM_AGENDA_UNIDADES), true);
+  assert.equal(ehSondagemDeCatalogo(SONDAGEM_AGENDA_UNIDADES, []), true);
+  assert.equal(ehSondagemDeCatalogo(SONDAGEM_AGENDA_UNIDADES, ["x"]), false, "com parâmetro vai ao banco");
+  for (const sql of [
+    `${SONDAGEM_AGENDA_UNIDADES} FOR UPDATE`,
+    ` ${SONDAGEM_AGENDA_UNIDADES}`,
+    SONDAGEM_AGENDA_UNIDADES.replace("kidmais139_em_regime(uuid)", "kidmais139_em_regime(text)"),
+    SONDAGEM_AGENDA_UNIDADES.replace("AS regime,", "AS regime, (SELECT count(*) FROM public.empresas) AS n,"),
+    "SELECT to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL AS regime, to_regclass('public.empresas') IS NOT NULL AS instalada",
+  ]) assert.equal(ehSondagemDeCatalogo(sql), false, sql);
+  // A 062 continua terminando em "AS instalada" (mocks que só procuram a 062 seguem respondendo) e a forma antiga segue valendo.
+  assert.match(SONDAGEM_AGENDA_UNIDADES, /kidmais062_ocupacoes_escopo.*AS instalada$/);
+  assert.equal(ehSondagemDeCatalogo(S062), true);
+  const { banco, idas } = bancoContado();
+  const tx = comSondagensDeCatalogoReutilizadas(banco);
+  for (let i = 0; i < 5; i++) await tx.query(SONDAGEM_AGENDA_UNIDADES);
+  assert.deepEqual(idas, [SONDAGEM_AGENDA_UNIDADES], "uma ida por requisição");
 });
 
 test("F1: na mesma requisição cada sondagem vai ao banco uma vez; o resto sempre vai", async () => {

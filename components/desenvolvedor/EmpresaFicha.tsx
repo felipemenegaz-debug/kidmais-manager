@@ -4,7 +4,7 @@ import Link from 'next/link';
 import admin from '@/components/admin/admin.module.css';
 import workspace from '@/components/admin/workspace.module.css';
 import estilos from './desenvolvedor.module.css';
-import { chamar, formatarData, formatarDocumento, formatarTelefone, rotuloAcao, type Resposta } from './cliente';
+import { chamar, formatarData, formatarDocumento, formatarTelefone, rotuloAcao, textoAceite, type AceiteFicha, type Resposta } from './cliente';
 import { useReautenticacao } from './Reautenticacao';
 import ComercialEmpresa, { type Comercial } from './ComercialEmpresa';
 import RepresentacaoEmpresa, { type Representacao } from './RepresentacaoEmpresa';
@@ -12,6 +12,7 @@ import SincronizarCobranca from './SincronizarCobranca';
 import PendenciasCobranca from './PendenciasCobranca';
 import { tomSituacao } from './Empresas';
 import { rotuloResultado } from './PainelResumo';
+import { MOTIVO_MAX, motivoValido, normalizarMotivo, tamanhoEmPontos } from '@/lib/assinatura/unidades-motivo';
 
 type Cadastro = { nomeEmpresarial: string | null; documentoFiscal: string | null; responsavelNome: string | null; email: string | null; telefone: string | null; observacoes: string | null; interessadaId: string | null; implantacao: string | null; implantacaoConcluidaEm: string | null; revisao: number | null; origem?: 'INTERESSADA' | 'CADASTRO_PUBLICO' | 'DIRETO' | null };
 type Empresa = { id: string; codigo: string; nome: string; status: string; situacao: string; situacaoRotulo: string; criadoEm: string; atualizadoEm: string; implantacaoRotulo: string | null; cadastro: Cadastro | null; uso?: 'CLIENTE' | 'INTERNA' };
@@ -20,7 +21,7 @@ type Convite = { id: string; email: string; nomeSugerido: string | null; nivel: 
 type Atividade = { id: string; acao: string; origem: string; criado_em: string; ator: string | null; resultado: string | null };
 type Pendencia = { codigo: string; titulo: string; atendida: boolean; obrigatoria: boolean; detalhe: string; acao: 'CONVITES' | 'VINCULOS' | 'CADASTRO' | 'PERFIL' | 'PLATAFORMA' | null };
 type Implantacao = { itens: Pendencia[]; podeConcluir: boolean; pendentesObrigatorias: string[] };
-type Ficha = { empresa: Empresa; membros: Membro[]; convites: Convite[]; atividade: Atividade[]; implantacao: Implantacao | null; envioEmail: { configurado: boolean; motivo: string | null }; comercial: Comercial; representacao: Representacao ; whatsapp?: { conectado: boolean; numeroExibicao: string | null; nomeVerificado: string | null; conectadoEm: string | null } | null; usoDisponivel?: boolean };
+type Ficha = { empresa: Empresa; membros: Membro[]; convites: Convite[]; atividade: Atividade[]; implantacao: Implantacao | null; envioEmail: { configurado: boolean; motivo: string | null }; comercial: Comercial; representacao: Representacao ; whatsapp?: { conectado: boolean; numeroExibicao: string | null; nomeVerificado: string | null; conectadoEm: string | null } | null; aceite?: AceiteFicha | null; usoDisponivel?: boolean; unidades?: UnidadesFicha };
 type Envio = { enviado: boolean; destino: string; motivo?: string };
 
 const VINCULO: Record<Membro['statusVinculo'], { rotulo: string; tom?: string }> = {
@@ -90,6 +91,17 @@ export default function EmpresaFicha({ id }: { id: string }) {
         });
     }
 
+    /** U1 (138): conceder/revogar com a revisão exibida; recarrega a ficha depois do sucesso e também do 409 (revisão ou situação mudou). */
+    function operarUnidades(dados: PedidoUnidades, local: (r: RetornoLocal) => void) {
+        setOcupado(true);
+        void executar(() => chamar<{ podeCriar: boolean; unidades: number; revisao: number }>(base, 'POST', { acao: 'unidades', dados }), async (r) => {
+            setOcupado(false);
+            if (!r.ok) { local({ tipo: 'erro', texto: r.erro }); if (r.status === 409) await carregar(); return; }
+            local({ tipo: 'ok', texto: r.data.podeCriar ? `Liberadas ${r.data.unidades} unidade(s) (revisão ${r.data.revisao}).` : `Liberação revogada (revisão ${r.data.revisao}).` });
+            await carregar();
+        });
+    }
+
     return <main className={admin.page}>
         <p><Link href="/desenvolvedor/empresas">← Contratantes</Link></p>
         <div className={estilos.cabecalho}>
@@ -118,6 +130,14 @@ export default function EmpresaFicha({ id }: { id: string }) {
                 <div><dt>Telefone</dt><dd>{formatarTelefone(e.cadastro.telefone)}</dd></div>
                 <div><dt>Origem</dt><dd>{e.cadastro.interessadaId ? <Link href={`/desenvolvedor/interessadas/${e.cadastro.interessadaId}`}>Interessada convertida</Link> : e.cadastro.origem === 'CADASTRO_PUBLICO' ? 'Cadastro público (pela própria empresa)' : 'Cadastro direto'}</dd></div>
                 <div style={{ gridColumn: '1 / -1' }}><dt>Observações administrativas</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{e.cadastro.observacoes ?? '—'}</dd></div>
+            </dl>}
+            {/* Fora do bloco do cadastro: empresa legada sem cadastro administrativo também mostra a situação do aceite. */}
+            {!editando && <dl className={estilos.ficha}>
+                <div><dt>Aceite dos Termos e do Aviso de Privacidade</dt><dd data-aceite-empresa>{textoAceite(ficha.aceite)}
+                    {ficha.aceite?.comprovante && !ficha.aceite.comprovante.enviado && <> · <span className={estilos.textoAlerta} data-comprovante-pendente>comprovante não enviado</span>{' '}
+                        <button type="button" disabled={ocupado} onClick={() => operar(() => chamar<{ envio: Envio }>(`${base}/convites`, 'POST', { acao: 'reenviar-comprovante', conviteId: ficha.aceite!.comprovante!.conviteId }),
+                            (d) => ({ tipo: d.envio.enviado ? 'ok' : 'alerta', texto: textoEnvio(d.envio, 'Comprovante') }))}>Reenviar comprovante</button></>}
+                </dd></div>
             </dl>}
             {!editando && <div className={estilos.acoesLinha} style={{ marginTop: 12 }}><button type="button" onClick={() => setEditando(true)}>{e.cadastro ? 'Editar cadastro' : 'Completar cadastro'}</button></div>}
             {e.cadastro && e.status === 'ATIVA' && <>
@@ -269,6 +289,8 @@ export default function EmpresaFicha({ id }: { id: string }) {
             {retornoUso && <p className={retornoUso.tipo === 'ok' ? estilos.sucesso : estilos.alerta} role={retornoUso.tipo === 'erro' ? 'alert' : 'status'}>{retornoUso.texto}</p>}
         </section>
 
+        {ficha.unidades && <CartaoUnidades unidades={ficha.unidades} ocupado={ocupado} enviar={operarUnidades} />}
+
         <SincronizarCobranca empresaId={e.id} />
         <PendenciasCobranca empresaId={e.id} />
 
@@ -314,4 +336,78 @@ function ConviteForm({ ocupado, aoConvidar }: { ocupado: boolean; aoConvidar: (d
         <label style={{ flex: '0 1 180px', minWidth: 160 }}>Papel<select value={nivel} onChange={(ev) => setNivel(ev.target.value as 'GESTAO' | 'EQUIPE')}><option value="EQUIPE">Equipe</option><option value="GESTAO">Gestão</option></select></label>
         <button type="submit" disabled={ocupado || !email.trim()}>Convidar</button>
     </form>;
+}
+
+type LiberacaoUnidades = { podeCriar: boolean; unidades: number; revisao: number; atualizadoEm: string };
+/** U1 (138): presente só com UNIDADES_MULTIPLAS ligada e a tabela instalada; INDISPONIVEL = leitura falhou (aviso, sem botão). */
+export type UnidadesFicha = { estado: 'INDISPONIVEL' } | {
+    estado: 'SEM_ASSINATURA' | 'ISENTA' | 'CONTRATO' | 'TESTE_VIGENTE' | 'TESTE_VENCIDO' | 'SEM_PLANO_CONFIRMADO';
+    situacaoGravada: string | null; plano: string | null; limitePlano: number | null; liberacao: LiberacaoUnidades | null;
+    uso: number; acimaDoPlano: boolean; permiteCriar: boolean;
+};
+type PedidoUnidades = { operacao: 'conceder'; revisao: number; motivo: string; unidades: number } | { operacao: 'revogar'; revisao: number; motivo: string };
+type RetornoLocal = { tipo: 'ok' | 'alerta' | 'erro'; texto: string };
+const ESTADO_UNIDADES: Record<Exclude<UnidadesFicha['estado'], 'INDISPONIVEL'>, string> = {
+    SEM_ASSINATURA: 'Sem assinatura', ISENTA: 'Isenta', CONTRATO: 'Contrato confirmado', TESTE_VIGENTE: 'Teste grátis vigente',
+    TESTE_VENCIDO: 'Teste grátis vencido', SEM_PLANO_CONFIRMADO: 'Sem plano confirmado',
+};
+const PLANO_UNIDADES: Record<string, string> = { essencial: 'Essencial', profissional: 'Profissional', premium: 'Premium' };
+
+/** Cartão "Unidades" da ficha (U1): estado atual, Liberar/Alterar e Revogar com a revisão exibida; o histórico é a atividade. */
+export function CartaoUnidades({ unidades, ocupado, enviar }: { unidades: UnidadesFicha; ocupado: boolean; enviar: (pedido: PedidoUnidades, retorno: (r: RetornoLocal) => void) => void }) {
+    // A revisão fica guardada junto com os valores quando o formulário abre: é ela que vai no pedido. Se a ficha recarregar
+    // com outra revisão (outra ação, outra aba), o formulário fica desatualizado e não envia até o operador conferir.
+    const [form, setForm] = useState<null | { operacao: 'conceder' | 'revogar'; unidades: string; motivo: string; revisao: number }>(null);
+    const [retorno, setRetorno] = useState<RetornoLocal | null>(null);
+    if (unidades.estado === 'INDISPONIVEL')
+        return <section className={workspace.card} aria-labelledby="t-unidades" data-secao-unidades>
+            <h2 id="t-unidades">Unidades</h2>
+            <p className={estilos.alerta} role="status" data-unidades-indisponivel><strong>Unidades indisponíveis.</strong> Não foi possível ler a liberação de unidades agora. O restante da ficha não muda.</p>
+        </section>;
+    const l = unidades.liberacao;
+    const revisao = l?.revisao ?? 0;
+    const sugestao = l?.unidades ?? 2;
+    const situacao = ESTADO_UNIDADES[unidades.estado] + (unidades.plano ? ` (${PLANO_UNIDADES[unidades.plano] ?? unidades.plano})` : '')
+        + (unidades.situacaoGravada ? ` · situação gravada: ${unidades.situacaoGravada}` : '');
+    const numero = Number(form?.unidades);
+    const numeroValido = Number.isInteger(numero) && numero >= 1 && numero <= 2147483647;
+    const desatualizado = form !== null && form.revisao !== revisao;
+    return <section className={workspace.card} aria-labelledby="t-unidades" data-secao-unidades>
+        <h2 id="t-unidades">Unidades {unidades.acimaDoPlano && <span className={estilos.selo} data-tom="alerta" data-unidades-acima>Acima do plano</span>}</h2>
+        <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, margin: 0 }}>
+            <div><dt className={workspace.muted}>Em uso</dt><dd style={{ margin: 0 }} data-unidades-uso>{unidades.uso}</dd></div>
+            <div><dt className={workspace.muted}>Limite do plano</dt><dd style={{ margin: 0 }}>{unidades.limitePlano === null ? (unidades.estado === 'ISENTA' ? 'Sem limite (isenta)' : 'Sem limite') : unidades.limitePlano}</dd></div>
+            <div><dt className={workspace.muted}>Autorizadas</dt><dd style={{ margin: 0 }}>{l ? l.unidades : 'Sem liberação'}</dd></div>
+            {/* Gravada = o que a plataforma liberou (pode_criar). Agora = o resolvedor (permiteCriar): situação comercial e vagas. */}
+            <div><dt className={workspace.muted}>Liberação gravada</dt><dd style={{ margin: 0 }} data-unidades-gravada>{l ? (l.podeCriar ? 'Liberada' : 'Revogada') : 'Sem liberação'}</dd></div>
+            <div><dt className={workspace.muted}>Pode criar outra agora</dt><dd style={{ margin: 0 }} data-unidades-permite-criar>{unidades.permiteCriar ? 'Sim' : 'Não'}</dd></div>
+            <div><dt className={workspace.muted}>Revisão</dt><dd style={{ margin: 0 }}>{revisao}</dd></div>
+        </dl>
+        <p className={workspace.muted}>Situação comercial: {situacao}.{l ? ` Atualizada em ${formatarData(l.atualizadoEm)}.` : ''}</p>
+        {!form ? <div className={estilos.acoesLinha}>
+            <button type="button" onClick={() => { setRetorno(null); setForm({ operacao: 'conceder', unidades: String(sugestao), motivo: '', revisao }); }} data-unidades-liberar>{l?.podeCriar ? 'Alterar…' : 'Liberar…'}</button>
+            {l?.podeCriar && <button type="button" className="danger" onClick={() => { setRetorno(null); setForm({ operacao: 'revogar', unidades: String(l.unidades), motivo: '', revisao }); }} data-unidades-revogar>Revogar…</button>}
+        </div> : <form onSubmit={(ev) => {
+            ev.preventDefault();
+            if (desatualizado) return;
+            const motivo = normalizarMotivo(form.motivo);
+            const pedido: PedidoUnidades = form.operacao === 'conceder' ? { operacao: 'conceder', revisao: form.revisao, motivo, unidades: numero } : { operacao: 'revogar', revisao: form.revisao, motivo };
+            enviar(pedido, (r) => { setRetorno(r); if (r.tipo === 'ok') setForm(null); });
+        }}>
+            {form.operacao === 'conceder' && <label>Unidades autorizadas *<input type="number" min={1} step={1} value={form.unidades} onChange={(ev) => setForm({ ...form, unidades: ev.target.value })} required /></label>}
+            {form.operacao === 'revogar' && <p className={workspace.muted}>Revogar desliga a criação de unidades e mantém o número autorizado ({l?.unidades}) como referência. As unidades existentes não mudam.</p>}
+            <label>Motivo *<input value={form.motivo} onChange={(ev) => setForm({ ...form, motivo: ev.target.value })} required data-unidades-motivo /></label>
+            {/* Sem maxLength: ele mede unidades UTF-16 e cortaria emojis; o limite é o de pontos de código do CHECK. */}
+            <p className={workspace.muted} data-unidades-contador>{tamanhoEmPontos(normalizarMotivo(form.motivo))} de {MOTIVO_MAX} caracteres</p>
+            {desatualizado && <div className={estilos.alerta} role="alert" data-unidades-desatualizado>
+                <p style={{ margin: 0 }}>A liberação de unidades mudou enquanto este formulário estava aberto (revisão {form.revisao} → {revisao}). Confira o número e o motivo com os dados atuais antes de confirmar.</p>
+                <button type="button" onClick={() => setForm({ ...form, revisao })} disabled={ocupado} data-unidades-conferir>Conferi os valores</button>
+            </div>}
+            <div className={estilos.acoesLinha}>
+                <button type="submit" className={form.operacao === 'revogar' ? 'danger' : undefined} disabled={ocupado || desatualizado || !motivoValido(form.motivo) || (form.operacao === 'conceder' && !numeroValido)}>{ocupado ? 'Processando…' : form.operacao === 'revogar' ? 'Confirmar revogação' : 'Confirmar liberação'}</button>
+                <button type="button" onClick={() => setForm(null)} disabled={ocupado}>Cancelar</button>
+            </div>
+        </form>}
+        {retorno && <p className={retorno.tipo === 'ok' ? estilos.sucesso : estilos.alerta} role={retorno.tipo === 'erro' ? 'alert' : 'status'}>{retorno.texto}</p>}
+    </section>;
 }

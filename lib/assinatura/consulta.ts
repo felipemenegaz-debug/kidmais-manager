@@ -8,6 +8,7 @@ import { consultarRenovacao } from './renovacao-repositorio.ts';
 import { consultarVagas } from './limites-usuarios.ts';
 import { sinteseContratacao } from './comprovante.ts';
 import { consultarBeneficioFundador } from './beneficio-fundador.ts';
+import { resolverUnidades, unidadesLigadas } from './limites-unidades.ts';
 
 /**
  * Tela "Assinatura" da empresa comprovada (E4/E8): situação, datas e exceções vigentes. Qualquer vínculo ativo
@@ -36,7 +37,12 @@ export async function consultarAssinatura(tx: DbExecutor, tenant: TenantComprova
                FROM empresa_assinaturas WHERE empresa_id = $1::uuid`, [tenant.empresaComprovada])).rows[0];
         cobranca = { disponivel: configuracaoAsaas(env).ligado, vinculada: c?.vinculada === true, provedorSituacao: c?.provedor_situacao ?? null, sincronizadoEm: c?.sincronizado_em ?? null };
     }
+    // U1 (138): só com UNIDADES_MULTIPLAS=true e ANTES das outras consultas do objeto (vagas, renovação...), que seguem na mesma
+    // transação mesmo se a leitura falhar (savepoint). Usa o mesmo estado (mesmo instante): nenhuma segunda leitura do relógio.
+    // Sem tabela, sem linha ou INDISPONIVEL = null (tela igual à de hoje); com a chave desligada a chave nem aparece.
+    const unidades = unidadesLigadas(env) ? unidadesDaTela(await resolverUnidades(tx, tenant.empresaComprovada, { estado, soComLinha: true })) : undefined;
     return {
+        ...(unidades !== undefined ? { unidades } : {}),
         vagas: await consultarVagas(tx, tenant.empresaComprovada),
         renovacao: await consultarRenovacao(tx, tenant.empresaComprovada),
         ofertas: await consultarOfertas(tx, tenant.empresaComprovada, env),
@@ -54,4 +60,10 @@ export async function consultarAssinatura(tx: DbExecutor, tenant: TenantComprova
         excecoes: estado.excecoes.filter((e) => e.tipo !== 'EXTENSAO_TESTE').map((e) => ({ tipo: e.tipo, validaAte: e.validaAte })),
         precos: configuracaoValida ? precos : null,
     };
+}
+
+/** "Meu plano" mostra só uso e autorizadas (sem plano, situação ou motivo); INDISPONIVEL vira null. */
+function unidadesDaTela(r: Awaited<ReturnType<typeof resolverUnidades>>) {
+    if (!r || r.estado === 'INDISPONIVEL' || !r.liberacao) return null;
+    return { uso: r.uso, autorizadas: r.liberacao.unidades, podeCriar: r.liberacao.podeCriar, permiteCriar: r.permiteCriar };
 }

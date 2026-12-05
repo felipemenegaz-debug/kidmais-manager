@@ -343,14 +343,56 @@ const ESTADO_POSTGRES = {
   "lib/pre-reserva/comprovante.postgres.test.ts": { descartavel: "145" },
   "lib/pre-reserva/comprovante-avisos.postgres.test.ts": { descartavel: "145" },
   "lib/pre-reserva/comprovante-concorrencia.postgres.test.ts": { descartavel: "145" },
+  // Aceite no convite da Gestão (149, LOCAL 03/12/2026): caixa do primeiro representante, gravação, versão e ficha no modelo 149.
+  "lib/acessos/aceite-convite.postgres.test.ts": { descartavel: "149" },
   // Wall-e 1a (132, LOCAL 23/11/2026): modelo 131 + a 132 aplicada pela própria suíte (pré, migration e pós).
   "lib/whatsapp/atendimento/walle/oportunidade.postgres.test.ts": { descartavel: "131" },
   // Homologação da origem kidmaisfestas.com → WhatsApp → painel (LOCAL 24/11/2026): modelo 131 + a 132 aplicada pela própria suíte.
   "lib/marketing/site-kidmais-homologacao.postgres.test.ts": { descartavel: "131" },
   // Destino externo da campanha (136, LOCAL 24/11/2026): modelo 131 + a 136 aplicada pela própria suíte (pré, migration, pós, reaplicação e down).
   "lib/marketing/migration-136.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U1 (138, LOCAL 30/11/2026): modelo 131 + a 138 aplicada pela própria suíte (pré, migration, pós, postcheck, down,
+  // gatilhos, painel com banco real, concorrência e papel sem SELECT).
+  "lib/assinatura/limites-unidades.postgres.test.ts": { descartavel: "131" },
+  // U1 §6 (prova dinâmica): oferta, webhook, reconciliação, login e convite com SQL registrado nos três estados da 138.
+  "lib/assinatura/limites-unidades-fluxos.postgres.test.ts": { descartavel: "131" },
   // Agenda lenta F3/F6 (133, LOCAL 23/11/2026): modelo 131 + a 133 aplicada pela própria suíte (pré, migration, pós e down).
   "lib/disponibilidade/ocupacoes-133.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U2a (139, LOCAL 30/11/2026, ativação fechada): modelo 131 + 133 e 138 instaladas pela própria suíte e a 139
+  // aplicada por ela (pré, migration, pós, down); inércia antes × depois, regime por fixture (guarda desligada só na transação).
+  "lib/disponibilidade/unidades-regime-139.postgres.test.ts": { descartavel: "131" },
+  // Várias unidades U2b para N (140, LOCAL 01/12/2026): modelo 131 + 133, 138 e 139 instaladas pela própria suíte e a 140 aplicada
+  // por ela (pré, migration, pós, down); inércia com o regime vazio, C2′ com três unidades no regime por fixture (guarda da 139
+  // desligada só na transação).
+  "lib/disponibilidade/unidades-composicao-140.postgres.test.ts": { descartavel: "131" },
+  // D1 P1 (150, LOCAL 03/12/2026): bloqueio só da unidade principal no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela
+  // própria suíte e a 150 aplicada por ela com o regime vazio (pré, migration, pós, down); regime semeado depois (C5).
+  "lib/disponibilidade/bloqueio-so-principal-150.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 1 (LOCAL 01/12/2026): resolvedor de unidade no regime; modelo 131 + 133, 138, 139 e 140 instaladas pela própria
+  // suíte; inércia do escopo.ts de f1126657 × o novo (idas, saída e textos SQL), principal fora pela identidade, turnos.
+  "lib/disponibilidade/unidades-resolvedor-u2r.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 2 (LOCAL 01/12/2026): lista de escopos do painel com a principal; mesmo modelo e base do passo 1; inércia de
+  // configuracao-unidade.ts e da rota da agenda de 73959dc7 × as novas; GET e escritor no regime; Salões do dia; Pacotes.
+  "lib/agenda/escopos-painel-u2r.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 3 (LOCAL 01/12/2026): "marcar livre" recusa com bloqueio conflitante remanescente e os escritores legados
+  // fechados no regime; mesmo modelo e base dos passos 1 e 2; inércia da rota da disponibilidade de cbd60862 × a nova.
+  "lib/disponibilidade/livre-legados-u2r-p3.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 4 (LOCAL 02/12/2026): pré-reserva só na principal no regime (I4) em listagem, aceite, Pix, desistência e
+  // confirmação da Gestão; mesmo modelo e base dos passos 1 a 3; inércia contra as cópias fixas de 6cfcafea, sem e com a 139.
+  "lib/pre-reserva/regime-unidades-u2r-p4.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 5 (LOCAL 02/12/2026): importação de contrato no regime (principal = unidade nula com o nome dela); mesmo modelo
+  // e base dos passos 1 a 4; API comum e Human Gate do rascunho; inércia contra as cópias fixas de 0bd0ed8c, sem e com a 139.
+  "lib/contratos/integracao-importados/regime-unidades-u2r-p5.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 6 (LOCAL 02/12/2026): os dois espelhos TS da 139 (escopo.ts) contra o SQL em toda a matriz, com a
+  // empresa A no regime por fixture (guarda religada e conferida) e C fora; mesmo modelo e base dos passos 1 a 5.
+  "lib/disponibilidade/espelhos-regime-u2r-p6.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 7a (LOCAL 02/12/2026): datas livres do MCP no regime (PRINCIPAL, sem nomes, mesmas idas) pela composição
+  // real e pelo cliente oficial, e inércia contra as cópias fixas de 575a0b26 sem a 139 e fora do regime.
+  "lib/integracoes/mcp/regime-unidades-u2r-p7a.postgres.test.ts": { descartavel: "131" },
+  // U2r passo 7b (LOCAL 03/12/2026, decisão de Felipe): Wall-e no regime só passa à equipe. Catálogo mínimo com as idas
+  // contadas, porta sem ida depois do catálogo, inércia contra 8a222af3 (sem a 062, sem a 139, fora do regime) e worker
+  // real com 132 e 144 (interesse relido sob a trava, aviso do áudio).
+  "lib/whatsapp/atendimento/walle/regime-unidades-u2r-p7b.postgres.test.ts": { descartavel: "131" },
   "lib/pre-reserva/modelo.postgres.test.ts": { descartavel: "128" },
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
@@ -577,6 +619,9 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/audio-multiempresa.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-rollback.postgres.test.ts": { descartavel: "112" },
   "lib/whatsapp/atendimento/multiempresa-fontes.postgres.test.ts": { descartavel: "112" },
+  // 30/11/2026 (P3 do Astra, Wall-e no Profissional): teto mensal pelo worker no MULTI, uma empresa por plano (Essencial,
+  // Profissional, Premium) com contrato CONFIRMADA; aplica a 135 e a 117 sobre o 112.
+  "lib/whatsapp/atendimento/teto-por-plano.postgres.test.ts": { descartavel: "112" },
   // 04/11/2026 (E-ME2, aplicador da 117 em staging): modelo 112 (sem a 117), com empresa e mensagens reais nas 2 tabelas
   // travadas; papel mínimo, preservação, postcheck real, deriva, down, falha de trava real e retomada.
   "lib/whatsapp/atendimento/aplicador-117.postgres.test.ts": { descartavel: "112" },
@@ -620,6 +665,8 @@ function arquivosDoCheckEstatico(raiz) {
     ...listarTestesEstaticos(raiz),
     path.join(raiz, "components", "admin", "WhatsappConfiguracao.popup.test.mjs"),
     path.join(raiz, "scripts", "regressao-v1-estatica.test.cjs"),
+    // Rodada PostgreSQL no CI (01/12/2026): partes, leitura do JUnit e lista de falhas conhecidas (sem banco).
+    path.join(raiz, "scripts", "regressao-v1-postgres-falhas.test.cjs"),
     // Regressão do Wall-e com os casos dos holdouts já analisados (sem rede nem banco; usa a composition root da IA).
     path.join(raiz, "scripts", "walle-avaliacao", "regressao-holdouts.test.mjs"),
     // Livro único de uso de IA do Wall-e: teto do dia entre processos (arquivo temporário próprio; sem rede nem banco).
@@ -690,10 +737,30 @@ function filtrarSuites(planos, env) {
   return planos.filter((p) => pedidas.includes(p.estado.relativo));
 }
 
+/**
+ * Rodada em partes (CI, 01/12/2026): KIDMAIS_POSTGRES_PARTE="k/n" roda só a k-ésima de n partes. As execuções são
+ * ordenadas pelo modelo (descartável e rollback) e cortadas em n blocos contíguos de tamanho quase igual, para que cada
+ * parte construa poucos modelos. As partes são disjuntas e, juntas, cobrem a rodada inteira. Sem a variável: tudo, na
+ * ordem original. Aplica-se depois de KIDMAIS_POSTGRES_SOMENTE. Pura (testada sem processo).
+ */
+function parteDaRodada(planos, env) {
+  const texto = env.KIDMAIS_POSTGRES_PARTE;
+  if (texto === undefined || texto === "") return planos;
+  const m = /^([1-9][0-9]?)\/([1-9][0-9]?)$/.exec(texto);
+  if (!m || Number(m[1]) > Number(m[2])) throw new Error(`KIDMAIS_POSTGRES_PARTE inválida: ${texto} (use k/n, com 1 ≤ k ≤ n ≤ 99)`);
+  const [k, n] = [Number(m[1]), Number(m[2])];
+  const chave = (p) => `${p.estado.descartavel ?? ""}|${p.estado.rollback ?? ""}|${p.estado.relativo}`;
+  const ordenados = planos.map((p, i) => ({ p, i })).sort((a, b) => (chave(a.p) < chave(b.p) ? -1 : chave(a.p) > chave(b.p) ? 1 : a.i - b.i));
+  const inicio = Math.floor(((k - 1) * ordenados.length) / n);
+  const fim = Math.floor((k * ordenados.length) / n);
+  return ordenados.slice(inicio, fim).map((x) => x.p);
+}
+
 module.exports = {
   variavelDeConexaoHerdada,
   ambienteDaSuite,
   filtrarSuites,
+  parteDaRodada,
   OPT_IN,
   BANCO,
   PASTAS,

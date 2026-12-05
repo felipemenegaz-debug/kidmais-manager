@@ -107,6 +107,11 @@ export type Catalogos = {
   /** Nomes dos itens do buffet cadastrado nos pacotes vigentes (para reconhecer "tem coxinha?"). */
   itensBuffet?: string[];
   hoje: string;                   // AAAA-MM-DD na operação (America/Sao_Paulo)
+  /**
+   * U2r 7b (decisão de Felipe, 03/12/2026): empresa no regime de várias unidades (139). Presente SÓ no regime; aí o
+   * catálogo é o mínimo (sem unidades, turnos nem itens do buffet) e o Wall-e passa toda mensagem à equipe.
+   */
+  emRegime?: true;
 };
 
 export type CampoPendente = 'data' | 'turno' | 'convidados' | 'pacote' | 'unidade' | 'tema';
@@ -231,4 +236,6 @@ export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passage
   titulosProntas?: Record<string, string>;
   /** Fatia 10a (conferência em staging): nome de cada pacote vigente, por código. Só no modo sem efeito, para a tela
    * rotular a fonte pelo nome que o dono cadastrou (não pelo código interno). */
-  nomesPacotes?: Record<string, string> };
+  nomesPacotes?: Record<string, string>;
+  /** U2r 7b: passagem do regime de várias unidades; o worker grava o `interesse` da conversa relida, não o recalculado. */
+  manterInteresse?: true };

@@ -17,6 +17,11 @@ import UmamiVenda from './UmamiVenda';
 import { atributosEvento, configuracaoUmamiVenda } from '@/lib/analytics/umami';
 import { filtrar, modulos, paineis, RECURSOS_SECAO_WALLE, visivel } from '@/lib/site/catalogo';
 
+/** Frase do bloco "Próximo passo": com o cadastro fechado não manda começar o teste, manda agendar a demonstração. */
+export function textoProximoPasso(aberto: boolean) {
+    return `${aberto ? 'Comece o teste agora ou converse com a equipe.' : 'Agende a demonstração com a equipe.'} Mostramos o sistema com uma festa do jeito que o seu buffet trabalha.`;
+}
+
 /** Links do menu e do rodapé: só para seções que aparecem na página. */
 export function linksSite(): [string, string][] {
     return [
@@ -54,7 +59,7 @@ export default async function SiteVenda({ somentePlanos = false }: { somentePlan
         <main id="topo" data-planos={somentePlanos || undefined}>
             {somentePlanos ? <div className={cx('wrap')} style={{ paddingTop: 48 }}><h1>Planos iA.Fest</h1></div> : <><SecaoAnimada><Hero aberto={aberto} config={config} /><AntesDepois /></SecaoAnimada><SecaoAnimada><Paineis /></SecaoAnimada><SecaoAnimada><Modulos /></SecaoAnimada>{visivel(RECURSOS_SECAO_WALLE) && <SecaoAnimada><WallE /></SecaoAnimada>}<SecaoAnimada><ComoFunciona /></SecaoAnimada><SecaoAnimada><Confianca /></SecaoAnimada></>}
             {somentePlanos ? <Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /> : <SecaoAnimada><Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /></SecaoAnimada>}
-            {!somentePlanos && <><SecaoAnimada><Duvidas fundador={fundador} /></SecaoAnimada><SecaoAnimada><section className={cx('final')} id="demonstracao" aria-labelledby="t-final"><div className={cx('wrap', 'final-grid')}><div className={cx('final-copy')}><div className={cx('eyebrow')}>Próximo passo</div><h2 id="t-final">A próxima fase<br />do seu espaço começa aqui.</h2><p className={cx('lead')}>Comece o teste agora ou converse com a equipe. Mostramos o sistema com uma festa do jeito que o seu buffet trabalha.</p><div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="final" /></div></div>
+            {!somentePlanos && <><SecaoAnimada><Duvidas fundador={fundador} /></SecaoAnimada><SecaoAnimada><section className={cx('final')} id="demonstracao" aria-labelledby="t-final"><div className={cx('wrap', 'final-grid')}><div className={cx('final-copy')}><div className={cx('eyebrow')}>Próximo passo</div><h2 id="t-final">A próxima fase<br />do seu espaço começa aqui.</h2><p className={cx('lead')}>{textoProximoPasso(aberto)}</p><div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="final" /></div></div>
                 <div className={cx('panel', 'contactPanel')}><h3>Conheça o iA.Fest</h3><p>Fale com a equipe para conhecer o sistema e tirar suas dúvidas.</p><Contato config={config} local="final" /></div>
             </div></section></SecaoAnimada></>}
         </main>

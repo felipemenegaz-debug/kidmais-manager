@@ -3,6 +3,7 @@ import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { escopoPorSalao, salaoServeNoDestino } from '../agenda/salao-festa.ts';
 import { adquirirLockConfirmacaoAgenda, verificarConflitoAgendaParaConfirmacao } from '../disponibilidade/repositories/disponibilidade.repository.ts';
 import type { DbExecutor } from '../db/contracts.ts';
+import { empresaEmRegime } from '../disponibilidade/escopo.ts';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import { exigirGestaoNoTenant, type TenantComprovado } from '../saas/provar-tenant.ts';
 import { garantiaAte as limitePadrao, vencimentoDaGarantia, referenciaTransferencia } from './politica.ts';
@@ -60,6 +61,8 @@ export async function confirmarSinal(tx: DbExecutor, tenant: TenantComprovado, p
   if (divergente && dados.acao !== 'REGISTRAR_DIVERGENTE_A_DEVOLVER') {
     throw new PacoteAdminError('PIX_VALOR_DIVERGENTE', 'Confira o valor recebido no extrato antes de confirmar o sinal. Se o crédito divergente estiver correto, confirme o registro para devolução.', 409, { sinalCentavos: a.sinal, recebidoCentavos: dados.valorCentavos });
   }
+  // U2r I4: regime lido antes das travas de data e de habilitação, só com unidade (no regime, toda unidade não nula é secundária).
+  const secundariaNoRegime = f.unidade !== null && await empresaEmRegime(tx, empresa);
   await adquirirLockConfirmacaoAgenda(f.data,tx);
   if (f.unidade) {
     await tx.query('SELECT kidmais062_travar_habilitacao($1::uuid)', [f.unidade]);
@@ -81,6 +84,7 @@ export async function confirmarSinal(tx: DbExecutor, tenant: TenantComprovado, p
   else if (!vencimento) motivo = 'MENOS_DE_24_HORAS';
   else if (f.status !== 'AGUARDANDO_CONTRATO') motivo = 'PEDIDO_INELEGIVEL';
   else if (!a.corresponde) motivo = 'DESTINO_MUDOU';
+  else if (secundariaNoRegime) motivo = 'PEDIDO_INELEGIVEL';
   else if (!salaOk || !agenda.livre || conflito.bloqueioAgenda || conflito.fechamentoConfirmado) motivo = 'HORARIO_INDISPONIVEL';
   // O horário do aceite pode ter microssegundos. O mínimo exato é calculado pelo PostgreSQL.
   const teto = motivo ? null : limitePadrao(agenda.agora);

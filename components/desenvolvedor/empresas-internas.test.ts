@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
+import * as unidadesMotivo from '../../lib/assinatura/unidades-motivo.ts';
 
 /**
  * Contratantes fase 2 (23/11/2026, D-INT-1 "esconder internas"): "Em uso" deixa de fora as internas e o aviso diz quantas,
@@ -87,11 +88,11 @@ function ficha(empresa: Record<string, unknown>, usoDisponivel: boolean) {
         '@/components/admin/admin.module.css': cssFalso, '@/components/admin/workspace.module.css': cssFalso, './desenvolvedor.module.css': cssFalso,
         './cliente': {
             chamar: async (url: string, metodo?: string, corpo?: unknown) => { chamadas.push({ url, metodo, corpo }); return metodo === 'POST' ? { ok: true, data: { uso: 'INTERNA', alterado: true } } : { ok: true, data: dados }; },
-            formatarData: (s: string) => s, formatarDocumento: (s: string) => s ?? '—', formatarTelefone: (s: string) => s ?? '—', rotuloAcao: (s: string) => s,
+            formatarData: (s: string) => s, formatarDocumento: (s: string) => s ?? '—', formatarTelefone: (s: string) => s ?? '—', rotuloAcao: (s: string) => s, textoAceite: () => 'sem aceite registrado',
         },
         './Reautenticacao': { useReautenticacao: () => ({ executar: async (op: () => Promise<unknown>, depois: (r: unknown) => Promise<void>) => depois(await op()), dialogo: null }) },
         './ComercialEmpresa': { default: nulo }, './RepresentacaoEmpresa': { default: nulo }, './SincronizarCobranca': { default: nulo }, './PendenciasCobranca': { default: nulo },
-        './Empresas': { tomSituacao: () => 'ok' }, './PainelResumo': { rotuloResultado: (s: string) => s },
+        './Empresas': { tomSituacao: () => 'ok' }, './PainelResumo': { rotuloResultado: (s: string) => s }, '@/lib/assinatura/unidades-motivo': unidadesMotivo,
     });
     const p = { id: dados.empresa.id };
     const render = () => t.render('default', p);

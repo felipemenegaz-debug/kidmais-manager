@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import CamposCadastroContratual from '../CamposCadastroContratual';
 import { cadastroContratualDoTipo, CAMPOS_CADASTRO, type CadastroContratual } from '@/lib/clientes/cadastro-contratual';
@@ -9,7 +9,7 @@ import {
   type OpcoesIntegracao, type SinalDuplicidade, type ResultadoIntegracao, type ResumoFinanceiro, type Simulacao, type SimulacaoFinanceira,
 } from './cliente-integracao';
 import {
-  ajustarSalao, camposCorrigidos, conferenciaParcelas, dataBr, decisoesDoForm, errosFestaPorCampo, errosPagamentos, errosPagamentosPorCampo, escopoDoForm, etapaDoCampo, financeiroDoFormulario, formInicial, pedeSalao,
+  ajustarSalao, camposCorrigidos, conferenciaParcelas, dataBr, decisoesDoForm, errosFestaPorCampo, errosPagamentos, errosPagamentosPorCampo, escopoDoForm, etapaDoCampo, financeiroDoFormulario, formInicial, opcoesDeUnidade, pedeSalao,
   FORMAS_ROTULO, ID_INTEGRACAO, idCadastro, idMotivo, idParcela, novaParcela, reais, SITUACAO_CONTRATO_ROTULO, SITUACAO_FINANCEIRA_ROTULO, textoDeCentavos,
   type CampoDoc, type FormIntegracao, type ParcelaForm,
 } from './integracao-form';
@@ -57,6 +57,18 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
   const [senha, setSenha] = useState('');
   /** S-E restante (P2-5): confirmação sem resultado confiável. Nada é repetido nem re-simulado sozinho. */
   const [incerto, setIncerto] = useState(false);
+  /**
+   * Critério 30 (Astra r1): releitura das opções depois que a simulação informou o regime. Enquanto existe, as opções
+   * legadas estão invalidadas: o seletor de unidade e o de salão somem e nada avança até a releitura concluir.
+   */
+  const [releitura, setReleitura] = useState<null | { tipo: 'carregando' } | { tipo: 'erro'; mensagem: string }>(null);
+  /**
+   * Astra r2: cada simulação e cada releitura recebe um número; só a mais recente aplica efeitos. A releitura também
+   * supera as simulações pendentes. O ref de releitura em curso bloqueia a confirmação mesmo num handler antigo.
+   */
+  const simulacoes = useRef(0);
+  const releituras = useRef(0);
+  const releituraEmCurso = useRef(false);
 
   const setPasso = useCallback((p: PassoIntegracao) => { setPassoInterno(p); onPasso?.(p); }, [onPasso]);
 
@@ -78,12 +90,42 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
     setCarga({ tipo: 'carregando' });
     aplicar(await (versaoRascunho !== undefined ? lerOpcoesRascunho(adminFetch, importacaoId, versaoRascunho) : lerOpcoes(adminFetch, importacaoId)));
   }, [importacaoId, aplicar, versaoRascunho]);
+  /**
+   * Critério 30 (U2r passo 5): a simulação já usa o regime de unidades e as opções desta tela ainda são as legadas
+   * (a empresa entrou no regime com a tela aberta). Invalida as opções legadas e limpa unidade e salão na hora, relê as
+   * opções pelo MESMO carregador e volta à festa, sem habilitar a confirmação. As limpezas são funcionais sobre o
+   * formulário vigente: o que o operador editar enquanto a resposta está pendente é preservado. Na falha, os demais
+   * campos ficam, o avanço continua bloqueado e a própria releitura é oferecida de novo.
+   */
+  const recarregarParaRegime = useCallback(async () => {
+    const limparUnidade = (atual: FormIntegracao | null) => atual && { ...atual, estabelecimentoId: '', salaoId: '' };
+    const minha = ++releituras.current;
+    simulacoes.current++; // respostas de simulação ainda pendentes ficam superadas
+    releituraEmCurso.current = true;
+    setRevisao({ tipo: 'nenhuma' });
+    setReleitura({ tipo: 'carregando' });
+    setForm(limparUnidade);
+    setErros([]);
+    const r = await (versaoRascunho !== undefined ? lerOpcoesRascunho(adminFetch, importacaoId, versaoRascunho) : lerOpcoes(adminFetch, importacaoId));
+    if (minha !== releituras.current) return; // uma releitura mais nova já foi pedida
+    if (!r.ok) { setReleitura({ tipo: 'erro', mensagem: r.mensagem }); setErro(r.mensagem); setPasso('festa'); return; }
+    setCarga({ tipo: 'pronto', opcoes: r.dados });
+    setForm(limparUnidade);
+    releituraEmCurso.current = false;
+    setReleitura(null);
+    setErros([]);
+    setErro('A empresa passou a usar várias unidades. Escolha de novo a unidade da festa.');
+    setPasso('festa');
+  }, [importacaoId, versaoRascunho, setPasso]);
 
   if (carga.tipo === 'carregando' || (carga.tipo === 'pronto' && !form)) return <section className={styles.painel} aria-busy="true"><h2 className={styles.titulo}>Preparando a integração</h2><p className={styles.texto}>Carregando unidades, pacotes e os dados do contrato…</p></section>;
   if (carga.tipo === 'erro') return <section className={styles.painel} role="alert"><h2 className={styles.titulo}>Não foi possível abrir a integração</h2><p className={styles.texto}>{carga.mensagem}</p><button type="button" className={styles.primario} onClick={() => void carregar()}>Tentar novamente</button></section>;
   const o = carga.opcoes;
   const f = form!;
-  const atualizar = (mudar: Partial<FormIntegracao>) => { setForm(ajustarSalao(f, { ...f, ...mudar }, o.saloes, o.hoje)); setErros([]); setCadastroInvalido({}); setErro(null); if (revisao.tipo !== 'nenhuma') setRevisao({ tipo: 'nenhuma' }); };
+  const emRegime = o.emRegime === true;
+  /** Opções SELECIONÁVEIS de unidade (no regime, a principal conta): base da tela e da validação nas duas etapas. */
+  const unidadesSelecionaveis = opcoesDeUnidade(o);
+  const atualizar = (mudar: Partial<FormIntegracao>) => { setForm(ajustarSalao(f, { ...f, ...mudar }, o.saloes, o.hoje, emRegime)); setErros([]); setCadastroInvalido({}); setErro(null); if (revisao.tipo !== 'nenhuma') setRevisao({ tipo: 'nenhuma' }); };
   const atualizarParcela = (chave: string, mudar: Partial<ParcelaForm>) => atualizar({ parcelas: f.parcelas.map((p) => p.chave === chave ? { ...p, ...mudar } : p) });
 
   if (!o.disponivel) return <section className={styles.painel} role="status"><h2 className={styles.titulo}>Integração ainda indisponível neste ambiente</h2><p className={styles.texto}>O contrato continua registrado como importado, com o documento original. A integração com festa, agenda e financeiro será liberada quando a atualização do banco for aplicada.</p></section>;
@@ -112,9 +154,9 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
     </div>
   </section>;
 
-  const salaoPedido = pedeSalao(f, o.saloes, o.hoje);
-  const escopoSaloes = escopoDoForm(f, o.saloes);
-  const avancarFesta = () => { const festa = errosFestaPorCampo(f, o.sugestao, o.estabelecimentos.length, salaoPedido);
+  const salaoPedido = pedeSalao(f, o.saloes, o.hoje, emRegime);
+  const escopoSaloes = escopoDoForm(f, o.saloes, emRegime);
+  const avancarFesta = () => { if (releitura) return; const festa =errosFestaPorCampo(f, o.sugestao, unidadesSelecionaveis.length, salaoPedido);
     // Mensagens por campo do schema (a mesma regra do servidor): o operador vê qual campo e por quê, e o input é marcado.
     const cadastro = cadastroContratualDoTipo(o.cliente?.pessoaJuridica ? 'PJ' : 'PF').safeParse(f.cadastro); const invalidos: Partial<Record<keyof CadastroContratual, string>> = {}; const doCadastro: ErroCampo[] = [];
     if (!cadastro.success) for (const issue of cadastro.error.issues) { const k = issue.path[0] as keyof CadastroContratual; const rotulo = CAMPOS_CADASTRO[k]; if (rotulo && !invalidos[k]) invalidos[k] = issue.message; doCadastro.push({ campo: rotulo ? idCadastro(k) : '', mensagem: rotulo ? `${rotulo}: ${issue.message}` : `Dados do contratante: ${issue.message}` }); }
@@ -129,13 +171,17 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
 
   /** `manterErro`: recálculo depois de uma recusa do servidor mantém o motivo visível. */
   async function revisar(formAtual: FormIntegracao = f, manterErro = false) {
-    const e = modo === 'financeiro' ? errosPagamentosPorCampo(formAtual, o.sugestao, o.hoje).filter((x) => !/valor contratado/i.test(x.mensagem)) : [...errosFestaPorCampo(formAtual, o.sugestao, o.estabelecimentos.length, pedeSalao(formAtual, o.saloes, o.hoje)), ...errosPagamentosPorCampo(formAtual, o.sugestao, o.hoje)];
+    if (releitura || releituraEmCurso.current) return; // opções legadas invalidadas: nada é simulado até a releitura concluir
+    const e = modo === 'financeiro' ? errosPagamentosPorCampo(formAtual, o.sugestao, o.hoje).filter((x) => !/valor contratado/i.test(x.mensagem)) : [...errosFestaPorCampo(formAtual, o.sugestao, unidadesSelecionaveis.length, pedeSalao(formAtual, o.saloes, o.hoje, emRegime)), ...errosPagamentosPorCampo(formAtual, o.sugestao, o.hoje)];
     setErros(e);
     // A etapa que contém o primeiro erro é aberta antes do foco (a festa pode estar escondida atrás de Pagamentos).
     if (e.length) { focarPrimeiroErro(e, { abrir: (c) => setPasso(etapaDoCampo(c)), resumoId: `int-erros-${etapaDoCampo(e[0].campo)}` }); return; }
     setRevisao({ tipo: 'calculando' }); if (!manterErro) setErro(null); setPasso('revisao');
+    const minha = ++simulacoes.current;
+    const superada = () => minha !== simulacoes.current;
     if (modo === 'financeiro') {
       const r = await simularFinanceiro(adminFetch, importacaoId, financeiroDoFormulario(formAtual));
+      if (superada()) return;
       if (!r.ok) { setRevisao({ tipo: 'nenhuma' }); setErro(r.mensagem); return; }
       if (r.dados.conferido) { void carregar(); return; }
       setRevisao({ tipo: 'financeiro', sim: r.dados, chave: novaChave() });
@@ -143,13 +189,18 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
     }
     const d = decisoesDoForm(formAtual, o.sugestao);
     const r = versaoRascunho !== undefined ? await simularRascunho(adminFetch, importacaoId, versaoRascunho, d) : await simular(adminFetch, importacaoId, d);
+    if (superada()) return; // resposta superada por outra simulação ou pela releitura: nenhum efeito
     if (!r.ok) { setRevisao({ tipo: 'nenhuma' }); setErro(r.mensagem); return; }
     if (r.dados.integrada) { void carregar(); return; }
+    if (r.dados.emRegime && !emRegime) { await recarregarParaRegime(); return; }
     setRevisao({ tipo: 'integracao', sim: r.dados, chave: novaChave() });
   }
 
   async function confirmarAgora() {
-    if (enviando || incerto || !senha || (revisao.tipo !== 'integracao' && revisao.tipo !== 'financeiro')) return;
+    if (releituraEmCurso.current || enviando || incerto || !senha || (revisao.tipo !== 'integracao' && revisao.tipo !== 'financeiro')) return;
+    // Geração da revisão exibida: outra simulação ou a releitura a superam enquanto a confirmação aguarda (Astra r3).
+    const geracao = simulacoes.current, releituraNoInicio = releituras.current;
+    const superada = () => geracao !== simulacoes.current || releituraEmCurso.current;
     setEnviando(true); onOcupado?.(true); setErro(null);
     try {
       // Autenticação recente primeiro, com a renovação de sessão anunciada pela página: a reautenticação troca a
@@ -157,26 +208,34 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
       const auth = await reautenticarSessao(senha);
       setSenha('');
       if (!auth.ok) { setErro(auth.erro); return; }
+      // A revisão foi superada durante a reautenticação: a decisão e o hash capturados não são enviados.
+      // A releitura, quando houve, já explica o motivo na festa; o aviso só aparece quando outra simulação a superou.
+      if (superada()) { if (releituras.current === releituraNoInicio) setErro('A revisão mudou enquanto a senha era conferida. Confira a revisão e confirme de novo.'); return; }
       if (revisao.tipo === 'financeiro') {
         const r = await conferirFinanceiro(adminFetch, importacaoId, financeiroDoFormulario(f), revisao.sim.resumoHash, revisao.chave);
         if (r.ok) { setFinanceiroConcluido(revisao.sim.resumo); setPasso('concluida'); return; }
-        tratarFalha(r.codigo, r.mensagem, r.detalhes);
+        tratarFalha(r.codigo, r.mensagem, r.detalhes, superada());
         return;
       }
       const r = versaoRascunho !== undefined
         ? await confirmarRascunho(adminFetch, importacaoId, versaoRascunho, decisoesDoForm(f, o.sugestao), revisao.sim.resumoHash, revisao.sim.planoHash ?? "")
         : await confirmar(adminFetch, importacaoId, decisoesDoForm(f, o.sugestao), revisao.sim.resumoHash, revisao.chave);
       if (r.ok) { setResultado(r.dados); setPasso('concluida'); onIntegrado?.(r.dados); return; }
-      tratarFalha(r.codigo, r.mensagem, r.detalhes);
+      tratarFalha(r.codigo, r.mensagem, r.detalhes, superada());
     } finally { setEnviando(false); onOcupado?.(false); }
   }
 
-  function tratarFalha(codigo: string | null, mensagem: string, detalhes: Record<string, unknown> | null) {
+  /**
+   * `superadaNoEnvio`: a revisão enviada foi superada enquanto o servidor respondia. O motivo e o resultado incerto
+   * continuam visíveis, mas nada é simulado de novo com o formulário capturado nem a revisão vigente é tocada.
+   */
+  function tratarFalha(codigo: string | null, mensagem: string, detalhes: Record<string, unknown> | null, superadaNoEnvio = false) {
     setErro(mensagem);
     // Resultado incerto: a confirmação pode ter terminado. Sem nova simulação nem repetição; o operador confere a lista.
     if (codigo === 'RESULTADO_INCERTO') { setIncerto(true); return; }
-    if (codigo === 'RESUMO_DESATUALIZADO' || codigo === 'CONFLITO_AGENDA' || codigo === 'INTEGRACAO_BLOQUEADA' || codigo === 'SALAO_INDISPONIVEL') void revisar(f, true);
     if (codigo === 'IMPORTACAO_JA_INTEGRADA' || codigo === 'FINANCEIRO_JA_CONFERIDO') { void carregar(); setRevisao({ tipo: 'nenhuma' }); }
+    if (superadaNoEnvio) return;
+    if (codigo === 'RESUMO_DESATUALIZADO' || codigo === 'CONFLITO_AGENDA' || codigo === 'INTEGRACAO_BLOQUEADA' || codigo === 'SALAO_INDISPONIVEL') void revisar(f, true);
     if (codigo === 'IDEMPOTENCIA_CONFLITANTE') void revisar(f, true);
     if (Array.isArray(detalhes?.bloqueios)) setErros(detalhes.bloqueios.filter((b): b is string => typeof b === 'string').map((mensagem) => ({ campo: '', mensagem })));
   }
@@ -214,13 +273,18 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
         <label className={ui.campo}><span>Forma contratada</span><select value={f.formaPagamento} onChange={e => atualizar({ formaPagamento: e.target.value as FormIntegracao["formaPagamento"] })}><option value="">Outra / conforme documento original</option><option value="PIX_AVISTA">Pix à vista</option><option value="PIX_PARCELADO">Pix parcelado</option><option value="CARTAO_CIELO">Cartão / Cielo</option></select><small>O valor contratado é mantido. Nenhum desconto atual será aplicado à importação.</small></label>
         <div className={ui.grade}>
           <label className={ui.campo}><span>Unidade</span>
-            {o.estabelecimentos.length ? <select {...campo(ID_INTEGRACAO.estabelecimentoId)} required value={f.estabelecimentoId} onChange={(e) => atualizar({ estabelecimentoId: e.target.value })}>
+            {releitura ? <div role={releitura.tipo === 'erro' ? 'alert' : 'status'} aria-busy={releitura.tipo === 'carregando'}>
+              {releitura.tipo === 'carregando' ? <output>Atualizando as unidades da empresa…</output> : <>
+                <p>Não foi possível carregar as unidades da empresa: {releitura.mensagem}</p>
+                <button type="button" className={styles.fantasma} onClick={() => void recarregarParaRegime()}>Carregar as unidades de novo</button>
+              </>}
+            </div> : unidadesSelecionaveis.length ? <select {...campo(ID_INTEGRACAO.estabelecimentoId)} required value={f.estabelecimentoId} onChange={(e) => atualizar({ estabelecimentoId: e.target.value })}>
               <option value="">Escolha a unidade</option>
-              {o.estabelecimentos.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+              {unidadesSelecionaveis.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
             </select> : <output>Unidade única desta empresa</output>}
             {mensagem(ID_INTEGRACAO.estabelecimentoId)}
           </label>
-          {salaoPedido && <label className={ui.campo}><span>Salão</span>
+          {salaoPedido && !releitura && <label className={ui.campo}><span>Salão</span>
             <select {...campo(ID_INTEGRACAO.salaoId)} required aria-label="Salão da festa" value={f.salaoId} onChange={(e) => atualizar({ salaoId: e.target.value })}>
               <option value="">Escolha o salão</option>
               {escopoSaloes!.saloes.map((s) => <option key={s.id} value={s.id}>{s.nome}</option>)}
@@ -245,7 +309,7 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
         {(o.documento.aniversariante || o.documento.tema) && <p className={styles.discreto}>Do documento: {[o.documento.aniversariante && `aniversariante ${o.documento.aniversariante}`, o.documento.tema && `tema “${o.documento.tema}”`].filter(Boolean).join(' · ')}.</p>}
       </>}
       <ResumoErros id="int-erros-festa" erros={erros} abrir={abrirEtapa} />
-      <div className={styles.acoesFinais}><button type="button" className={styles.primario} disabled={bloqueadoPelaSituacao} onClick={avancarFesta}>{versaoRascunho !== undefined && (f.situacaoFinanceira === 'PAGO' || f.situacaoFinanceira === 'NAO_CONFERIDO') ? 'Revisar e concluir' : 'Continuar para pagamentos'}</button></div>
+      <div className={styles.acoesFinais}><button type="button" className={styles.primario} disabled={bloqueadoPelaSituacao || !!releitura} onClick={avancarFesta}>{versaoRascunho !== undefined && (f.situacaoFinanceira === 'PAGO' || f.situacaoFinanceira === 'NAO_CONFERIDO') ? 'Revisar e concluir' : 'Continuar para pagamentos'}</button></div>
     </section>}
 
     {passo === 'pagamentos' && <section className={styles.painel} aria-labelledby="int-pag">
@@ -297,13 +361,14 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
       <ResumoErros id="int-erros-pagamentos" erros={erros} abrir={abrirEtapa} />
       <div className={styles.acoesFinais}>
         {modo !== 'financeiro' && <button type="button" className={styles.fantasma} onClick={() => setPasso('festa')}>Voltar</button>}
-        <button type="button" className={styles.primario} onClick={() => void revisar()}>Revisar e confirmar</button>
+        <button type="button" className={styles.primario} disabled={!!releitura} onClick={() => void revisar()}>Revisar e confirmar</button>
       </div>
     </section>}
 
     {passo === 'revisao' && <section className={styles.painel} aria-labelledby="int-rev" aria-busy={revisao.tipo === 'calculando'}>
       <h2 id="int-rev" className={styles.titulo}>Revisão final</h2>
       {revisao.tipo === 'calculando' && <p className={styles.texto}>Conferindo agenda, valores e vínculos…</p>}
+      {releitura?.tipo === 'carregando' && <p className={styles.texto} role="status">A empresa passou a usar várias unidades. Atualizando as unidades…</p>}
       {revisao.tipo === 'integracao' && <>
         <p className={styles.texto}>Isto é o que será registrado. Nada foi gravado ainda.</p>
         <dl className={ui.resumo}>
@@ -358,7 +423,7 @@ export default function IntegracaoContrato({ importacaoId, modoInicial = 'comple
         <input type="password" aria-label="Senha para confirmar" autoComplete="current-password" value={senha} onChange={(e) => setSenha(e.target.value)} /></label>}
       <div className={styles.acoesFinais}>
         <button type="button" className={styles.fantasma} disabled={enviando} onClick={() => setPasso('pagamentos')}>Voltar e corrigir</button>
-        <button type="button" className={styles.primario} disabled={enviando || incerto || !senha || !((revisao.tipo === 'integracao' && revisao.sim.pronto && f.conferenciaDeclarada) || (revisao.tipo === 'financeiro' && revisao.sim.pronto))} onClick={() => void confirmarAgora()}>
+        <button type="button" className={styles.primario} disabled={!!releitura || enviando || incerto || !senha || !((revisao.tipo === 'integracao' && revisao.sim.pronto && f.conferenciaDeclarada) || (revisao.tipo === 'financeiro' && revisao.sim.pronto))} onClick={() => void confirmarAgora()}>
           {enviando ? 'Integrando…' : modo === 'financeiro' ? 'Confirmar pagamentos' : 'Confirmar integração'}
         </button>
       </div>

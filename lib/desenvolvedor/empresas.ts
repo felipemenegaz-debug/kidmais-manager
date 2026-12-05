@@ -5,7 +5,7 @@ import type { SessaoAdmin } from '../autenticacao/service.ts';
 import { travarUsuariosNaOrdem } from '../saas/provar-tenant.ts';
 import { marcarAtor } from '../autenticacao/usuarios.ts';
 import { nomePapelSistema } from '../autenticacao/papeis.ts';
-import { erroAcesso, isAcessoServiceError, violacaoUnica } from '../acessos/erros.ts';
+import { erroAcesso, isAcessoServiceError, violacaoUnica, type AcessoErroCodigo } from '../acessos/erros.ts';
 import { CODIGO_EMPRESA, emailObrigatorio, mascararEmail, nomeObrigatorio, normalizarDocumentoFiscal, normalizarTelefone, observacoes, sugerirCodigoEmpresa, textoOpcional } from '../acessos/validacao.ts';
 import { documentoVigente, documentoVinculado, exigirNomeCivil, travarDocumento } from '../assinatura/documento-contratante.ts';
 import { criarConviteNaTransacao, enviarConvite, listarConvitesDaEmpresa, type ResultadoEnvioConvite } from '../acessos/convites.ts';
@@ -16,6 +16,7 @@ import { buscarSemelhantes, painelDepsPadrao, type PainelDeps } from './interess
 import { pendenciasImplantacao } from './implantacao.ts';
 import { comercialDaEmpresa, comercialResumo } from './comercial.ts';
 import { representacaoDaEmpresa } from './representacao.ts';
+import { concede, MOTIVO_MAX, MOTIVO_MIN, motivoValido, normalizarMotivo, resolverUnidades, sondarLiberacao, unidadesLigadas } from '../assinatura/limites-unidades.ts';
 
 /**
  * Contratantes: empresas provisionadas (tabela `empresas`, ciclo no guard) + cadastro administrativo (063).
@@ -208,7 +209,41 @@ async function whatsappDaEmpresa(tx: DbExecutor, empresaId: string) {
     return { conectado: Boolean(c), numeroExibicao: c?.numero_exibicao ?? null, nomeVerificado: c?.nome_verificado ?? null, conectadoEm: c?.meta_validada_em ?? null };
 }
 
-export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: PainelDeps = painelDepsPadrao) {
+/**
+ * Último aceite dos Termos com esta empresa (qualquer origem: cadastro público, nova empresa ou convite da Gestão, 149),
+ * com o Aviso de Privacidade gravado junto e o nome de quem aceitou. `null` = sem aceite registrado.
+ */
+export async function aceiteDaEmpresa(tx: Pick<DbExecutor, 'query'>, empresaId: string) {
+    // Sem a 069 (bancos antigos), não há aceite a mostrar: a ficha segue como antes.
+    if ((await tx.query<{ ok: boolean }>("SELECT to_regclass('public.aceites_documentos_legais') IS NOT NULL AS ok")).rows[0]?.ok !== true)
+        return null;
+    const a =(await tx.query<{ termos: string; privacidade: string | null; aceito_em: string; nome: string | null; origem: string }>(
+        `SELECT t.versao AS termos, p.versao AS privacidade, to_json(t.aceito_em) #>> '{}' AS aceito_em, u.nome, t.origem
+           FROM aceites_documentos_legais t
+           JOIN usuarios_administrativos u ON u.id = t.usuario_id
+           LEFT JOIN LATERAL (SELECT p.versao FROM aceites_documentos_legais p
+                               WHERE p.empresa_id = t.empresa_id AND p.usuario_id = t.usuario_id AND p.origem = t.origem AND p.documento = 'PRIVACIDADE'
+                                 AND p.aceito_em BETWEEN t.aceito_em - interval '1 minute' AND t.aceito_em + interval '1 minute'
+                               ORDER BY abs(extract(epoch FROM p.aceito_em - t.aceito_em)) LIMIT 1) p ON true
+          WHERE t.empresa_id = $1::uuid AND t.documento = 'TERMOS_USO'
+          ORDER BY t.aceito_em DESC LIMIT 1`, [empresaId])).rows[0];
+    if (!a) return null;
+    // Comprovante do aceite pelo convite da Gestão, procurado em qualquer caso (um aceite posterior de outra origem não
+    // esconde a pendência). Pendência aberta mais antiga primeiro; sem nenhuma aberta, o convite enviado por último
+    // (pela data do resultado enviado, não da abertura).
+    const p = (await tx.query<{ convite_id: string; enviado: boolean }>(
+        `SELECT convite_id, enviado_em IS NOT NULL AS enviado FROM (
+            SELECT p.entidade_id::text AS convite_id, p.criado_em AS aberta_em,
+                   (SELECT max(r.criado_em) FROM auditoria r WHERE r.acao = 'ACEITE_EMPRESA_COMPROVANTE' AND r.entidade_tipo = 'CONVITE_ACESSO'
+                      AND r.entidade_id = p.entidade_id AND r.dados_depois ->> 'enviado' = 'true') AS enviado_em
+              FROM convites_acesso c JOIN auditoria p ON p.entidade_tipo = 'CONVITE_ACESSO' AND p.entidade_id = c.id AND p.acao = 'ACEITE_EMPRESA_COMPROVANTE_PENDENTE'
+             WHERE c.empresa_id = $1::uuid) x
+          ORDER BY enviado_em IS NOT NULL, CASE WHEN enviado_em IS NULL THEN aberta_em END ASC NULLS LAST, enviado_em DESC LIMIT 1`, [empresaId])).rows[0];
+    return { termosVersao: a.termos, privacidadeVersao: a.privacidade, aceitoEm: a.aceito_em, nome: a.nome, origem: a.origem,
+        comprovante: p ? { conviteId: p.convite_id, enviado: p.enviado } : null };
+}
+
+export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: PainelDeps = painelDepsPadrao, env: Record<string, string | undefined> = process.env) {
     const uuid = z.string().uuid().parse(id);
     return deps.withTransaction(async (tx) => {
         await exigirDesenvolvedorNaTransacao(tx, sessao);
@@ -220,6 +255,9 @@ export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: Painel
         const empresa = detalhe(l);
         if (empresa.cadastro)
             empresa.cadastro.origem = l.interessada_id ? 'INTERESSADA' : await criadaPeloCadastroPublico(tx, uuid) ? 'CADASTRO_PUBLICO' : 'DIRETO';
+        // U1 (138): só com UNIDADES_MULTIPLAS=true. Tabela ausente = campo omitido (ficha idêntica à de hoje); leitura que falha =
+        // { estado: 'INDISPONIVEL' } (aviso, sem botão), protegida por savepoint: as leituras abaixo seguem na mesma transação.
+        const unidades = unidadesLigadas(env) ? await resolverUnidades(tx, uuid) : null;
         return {
             empresa,
             membros: await membrosDaEmpresa(tx, uuid),
@@ -231,7 +269,9 @@ export async function obterEmpresa(sessao: SessaoAdmin, id: string, deps: Painel
             comercial: await comercialDaEmpresa(tx, uuid),
             representacao: await representacaoDaEmpresa(tx, uuid),
             whatsapp: await whatsappDaEmpresa(tx, uuid),
+            aceite: await aceiteDaEmpresa(tx, uuid),
             usoDisponivel: instalado,
+            ...(unidades ? { unidades } : {}),
         };
     });
 }
@@ -584,3 +624,84 @@ export async function alterarUsoEmpresa(sessao: SessaoAdmin, id: string, raw: un
 }
 
 export { mascararEmail };
+
+/** Motivo: uma normalização só (aparar nas pontas, como o btrim do CHECK), medido em pontos de código (5 a 500); grava o normalizado. */
+// Mesma regra do formulário e do CHECK da 138 (motivoValido): 5 a 250 pontos de código, que cabem inteiros na auditoria.
+const motivoUnidades = z.string().transform(normalizarMotivo).refine(motivoValido, `Informe o motivo (${MOTIVO_MIN} a ${MOTIVO_MAX} caracteres).`);
+const revisaoUnidades = z.number().int().min(0).max(2147483646);
+const unidadesSchema = z.discriminatedUnion('operacao', [
+    z.object({ operacao: z.literal('conceder'), revisao: revisaoUnidades, motivo: motivoUnidades, unidades: z.number().int().min(1).max(2147483647) }).strict(),
+    z.object({ operacao: z.literal('revogar'), revisao: revisaoUnidades, motivo: motivoUnidades }).strict(),
+]);
+/**
+ * Códigos das recusas da U1. Ficam fora de AcessoErroCodigo de propósito, como COBRANCA_TRAVADA (lib/assinatura/trava-cobranca.ts):
+ * lib/acessos/erros.ts tem o hash fixado pelo executor de e-mail de production. Em execução é um AcessoServiceError comum.
+ */
+const codigoUnidades = (c: 'UNIDADES_DESLIGADAS' | 'UNIDADES_NAO_DISPONIVEIS' | 'UNIDADES_REVISAO_ALTERADA' | 'UNIDADES_SITUACAO_NAO_PERMITE' | 'UNIDADES_SEM_LIBERACAO') =>
+    c as unknown as AcessoErroCodigo;
+export const MENSAGEM_UNIDADES_SITUACAO = 'Registre a isenção ou contrate o Premium para liberar unidades.';
+const MENSAGEM_UNIDADES_REVISAO = 'A liberação mudou desde que a ficha foi aberta. Recarregue e confira.';
+const MENSAGEM_UNIDADES_INDISPONIVEIS = 'A liberação de unidades não está disponível neste ambiente agora.';
+type LinhaUnidades = { pode_criar: boolean; unidades_autorizadas: number; revisao: number };
+const estadoUnidades = (l: LinhaUnidades) => ({ podeCriar: l.pode_criar === true, unidades: Number(l.unidades_autorizadas), revisao: Number(l.revisao) });
+
+/**
+ * U1 (138, plano técnico simplificado §4 e §10): concede ou revoga a criação de unidades da contratante. Só o painel grava.
+ * Ordem: desenvolvedor (404) → senha recente (403) → chave UNIDADES_MULTIPLAS → sondagem protegida da 138 ANTES da trava
+ * (409 UNIDADES_NAO_DISPONIVEIS) → trava da empresa (404) → revisão relida depois da trava (409 UNIDADES_REVISAO_ALTERADA) →
+ * conceder: elegibilidade pelo resolvedor no mesmo instante; revogar: precisa haver liberação ativa → grava → auditoria.
+ * Idempotência só por revisão: repetir um POST já aplicado leva a revisão velha e recebe 409. `conceder` só grava
+ * pode_criar = true; desligar é exclusivo de `revogar`, que mantém o número autorizado. A espera curta pela trava da empresa
+ * durante uma alteração válida do painel é aceita (§10.8).
+ */
+export async function alterarUnidadesEmpresa(sessao: SessaoAdmin, id: string, raw: unknown, ctx: ContextoPainel, deps: PainelDeps = painelDepsPadrao,
+    env: Record<string, string | undefined> = process.env) {
+    const empresaId = z.string().uuid().parse(id);
+    const input = unidadesSchema.parse(raw);
+    return deps.withTransaction(async (tx) => {
+        await exigirDesenvolvedorNaTransacao(tx, sessao);
+        exigirReautenticacaoRecente(sessao);
+        if (!unidadesLigadas(env))
+            throw erroAcesso(codigoUnidades('UNIDADES_DESLIGADAS'), 'A liberação de unidades está desligada neste ambiente.', 409);
+        const sondagem = await sondarLiberacao(tx, empresaId);
+        if (sondagem === null || sondagem === 'INDISPONIVEL')
+            throw erroAcesso(codigoUnidades('UNIDADES_NAO_DISPONIVEIS'), MENSAGEM_UNIDADES_INDISPONIVEIS, 409);
+        await empresaTravada(tx, empresaId);
+        const linha = (await tx.query<LinhaUnidades>(
+            'SELECT pode_criar, unidades_autorizadas, revisao FROM empresa_unidades_liberacao WHERE empresa_id = $1::uuid', [empresaId])).rows[0];
+        const antes = linha ? estadoUnidades(linha) : null;
+        if ((antes?.revisao ?? 0) !== input.revisao)
+            throw erroAcesso(codigoUnidades('UNIDADES_REVISAO_ALTERADA'), MENSAGEM_UNIDADES_REVISAO, 409);
+        if (input.operacao === 'conceder') {
+            const r = await resolverUnidades(tx, empresaId);
+            if (r === null || r.estado === 'INDISPONIVEL')
+                throw erroAcesso(codigoUnidades('UNIDADES_NAO_DISPONIVEIS'), MENSAGEM_UNIDADES_INDISPONIVEIS, 409);
+            if (!concede(r))
+                throw erroAcesso(codigoUnidades('UNIDADES_SITUACAO_NAO_PERMITE'), MENSAGEM_UNIDADES_SITUACAO, 409);
+        }
+        else if (!antes || !antes.podeCriar) {
+            throw erroAcesso(codigoUnidades('UNIDADES_SEM_LIBERACAO'), 'Esta empresa não tem liberação de unidades para revogar.', 409);
+        }
+        const podeCriar = input.operacao === 'conceder';
+        const unidades = input.operacao === 'conceder' ? input.unidades : (antes as { unidades: number }).unidades;
+        const gravada = antes
+            ? (await tx.query<LinhaUnidades>(
+                `UPDATE empresa_unidades_liberacao SET pode_criar = $2, unidades_autorizadas = $3, revisao = revisao + 1, atualizado_por = $4::uuid,
+                        atualizado_em = clock_timestamp(), motivo = $5
+                  WHERE empresa_id = $1::uuid AND revisao = $6 RETURNING pode_criar, unidades_autorizadas, revisao`,
+                [empresaId, podeCriar, unidades, sessao.usuario_id, input.motivo, antes.revisao])).rows[0]
+            : (await tx.query<LinhaUnidades>(
+                `INSERT INTO empresa_unidades_liberacao (empresa_id, pode_criar, unidades_autorizadas, revisao, atualizado_por, motivo)
+                 VALUES ($1::uuid, $2, $3, 1, $4::uuid, $5) RETURNING pode_criar, unidades_autorizadas, revisao`,
+                [empresaId, podeCriar, unidades, sessao.usuario_id, input.motivo])).rows[0];
+        if (!gravada)
+            throw erroAcesso(codigoUnidades('UNIDADES_REVISAO_ALTERADA'), MENSAGEM_UNIDADES_REVISAO, 409);
+        const depois = estadoUnidades(gravada);
+        await auditarPainel(deps.registrarAuditoria, tx, {
+            // A ação é escolhida pela transição efetivamente gravada (§10.9).
+            atorId: sessao.usuario_id, acao: depois.podeCriar ? 'EMPRESA_UNIDADES_LIBERADAS' : 'EMPRESA_UNIDADES_REVOGADAS', entidadeTipo: 'EMPRESA',
+            entidadeId: empresaId, empresaId, resultado: 'SUCESSO', antes, depois, justificativa: input.motivo, ctx,
+        });
+        return depois;
+    });
+}

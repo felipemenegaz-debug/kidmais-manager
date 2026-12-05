@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
+import { VISITAS_MARKETING } from '@/lib/admin/navegacao';
+import { usePermissoesAdmin } from '../PermissoesAdmin';
 import styles from './marketing.module.css';
 
 export type RespostaApi<T> = { ok: true; data: T } | { ok: false; erro?: string; codigo?: string; detalhes?: Record<string, unknown> | null };
@@ -55,15 +57,18 @@ const ABAS = [
   { href: '/admin/marketing/campanhas', rotulo: 'Campanhas' },
   { href: '/admin/marketing/origens', rotulo: 'Pedidos e contatos' },
   { href: '/admin/marketing/site', rotulo: 'Site do buffet' },
+  VISITAS_MARKETING,
   { href: '/admin/marketing/automacoes', rotulo: 'Acompanhamento' },
 ];
 
 export function CabecalhoMarketing({ titulo, descricao, acao }: { titulo: string; descricao: string; acao?: ReactNode }) {
   const caminho = usePathname();
+  const permissoes = usePermissoesAdmin();
+  const abas = ABAS.filter((aba) => aba !== VISITAS_MARKETING || permissoes?.marketingVisitas === true);
   return <>
     <header className={styles.topo}><div><h1>{titulo}</h1><p>{descricao}</p></div>{acao}</header>
     <nav className={styles.abas} aria-label="Seções de Marketing">
-      {ABAS.map((a) => <Link key={a.href} href={a.href} aria-current={caminho === a.href ? 'page' : undefined}>{a.rotulo}</Link>)}
+      {abas.map((a) => <Link key={a.href} href={a.href} aria-current={caminho === a.href ? 'page' : undefined}>{a.rotulo}</Link>)}
     </nav>
   </>;
 }

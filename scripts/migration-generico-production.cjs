@@ -47,10 +47,16 @@ const PG_HERDADAS_RECUSADAS = prd.PG_HERDADAS_RECUSADAS;
 
 const tabela = t => [t, `to_regclass('public.${t}') IS NOT NULL`];
 const funcao = f => [f, `to_regprocedure('public.${f}') IS NOT NULL`];
+/** Sentinela de corpo (150, Astra r2 C1): EXISTS sobre pg_proc pelo OID da assinatura e pelo sha256 do pg_get_functiondef sem CR;
+ * assinatura ausente dá falso (to_regprocedure nulo não casa com nenhum OID), nunca NULL. */
+const corpo = (rotulo, f, hash) => [rotulo, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.${f}') AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') = '${hash}')`];
 const restricao = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${c}')`];
 /** Sentinela da 126: o par (tabela, restrição) com a definição EXATA da 126, CHECK e validada (não basta conter clientes:read). */
 const DEF_ESCOPOS_126 = "CHECK ((((cardinality(escopos) >= 1) AND (cardinality(escopos) <= 4)) AND (escopos <@ ARRAY[''agenda:read''::text, ''financeiro:read''::text, ''conhecimento:read''::text, ''clientes:read''::text])))";
 const escopoComClientes = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.${c.replace(/_escopos_check$/, '')}') AND conname = '${c}' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${DEF_ESCOPOS_126}')`];
+/** Sentinela da 149: o CHECK de origem de aceites_documentos_legais com a definição EXATA da 149, validado (o nome existe desde a 069). */
+const DEF_ORIGEM_149 = "CHECK ((origem = ANY (ARRAY[''CADASTRO''::text, ''NOVA_EMPRESA''::text, ''CONVITE_GESTAO''::text])))";
+const origemComConvite = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.aceites_documentos_legais') AND conname = '${c}' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${DEF_ORIGEM_149}')`];
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   privilegios: Object.freeze({criaNoSchema: o.privilegios.criaNoSchema, alteradas: Object.freeze(o.privilegios.alteradas), funcoes: Object.freeze(o.privilegios.funcoes),
@@ -203,6 +209,46 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('marketing_campanhas', 'destino_externo')],
     // ALTER TABLE ADD COLUMN + ADD CONSTRAINT em marketing_campanhas (dono da tabela); sem função nem chave estrangeira nova.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_campanhas'], funcoes: [], referenciadas: []}}),
+  '138': congelar({escopo: 'liberação de unidades por empresa pelo painel (tabela nova com gatilho de guarda; o código funciona sem ela); exige, no registro, a 136',
+    arquivos: [['precheck', 'database/checks/20261130_138_precheck.sql', 'ee91a187fcc6ec7f79291af95a9df2853e456bbe1bebeb9ec92a0de5bf5f00cc'],
+      ['migration', 'database/migrations/20261130_138_unidades_liberacao.sql', '0a0448430a2e47f0eaaf0821becc9dde96690e40255d5c4d78b5cfc2f01aef36'],
+      ['postcheck', 'database/checks/20261130_138_postcheck.sql', '2badffc7915d7d2baf3e0ea37000cb7ab72b2cbf38882721bbd08c672963ea2e']],
+    // Plano U1 §10.4: o nome físico da PK (restrição e índice kidmais_138_pk) é sentinela, para que uma colisão apareça como estado
+    // parcial ANTES da reserva (e não só no precheck, dentro do corpo). Um objeto sem os outros = ESTADO_PARCIAL. A colisão é física e só
+    // em public (to_regclass: índice ou relação homônima); uma PK com o mesmo nome em outro schema não bloqueia.
+    criados: [tabela('empresa_unidades_liberacao'), funcao('kidmais_138_guarda()'),
+      ['kidmais_138_pk', "to_regclass('public.kidmais_138_pk') IS NOT NULL"]],
+    // Só CREATE TABLE (chaves para empresas e usuarios_administrativos), CREATE FUNCTION e CREATE TRIGGER na tabela nova: não altera
+    // tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134 e na 135).
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
+  '139': congelar({escopo: 'regime de várias unidades por empresa, ATIVAÇÃO FECHADA (tabela vazia com guarda por instrução; os predicados da agenda passam a ler o regime e, vazio, devolvem o mesmo); exige, no registro, a 138',
+    arquivos: [['precheck', 'database/checks/20261130_139_precheck.sql', '7c484b9fb43f597827d28c9d1c1d7d26fd0f447902bee819540ee44a80566288'],
+      ['migration', 'database/migrations/20261130_139_unidades_regime.sql', '2a61801ea9e037fce74f7c451a390b0b2d2ca6580d6d0ee64bc015785b5a8539'],
+      ['postcheck', 'database/checks/20261130_139_postcheck.sql', '3a2bb4e6a33e6d30ccd3548f7f3ec73aa7503126f11658ffdbf651aac574205d']],
+    // Como na 138, o nome físico da PK é sentinela (colisão = estado parcial antes da reserva). Os quatro corpos substituídos
+    // (062 x3 e 133) não são sentinela: CREATE OR REPLACE não cria nome novo; o postcheck da 139 fixa os quatro pelo hash.
+    criados: [tabela('empresa_unidades_regime'), funcao('kidmais139_regime_guarda()'), funcao('kidmais139_em_regime(uuid)'),
+      ['kidmais_139_pk', "to_regclass('public.kidmais_139_pk') IS NOT NULL"]],
+    // CREATE TABLE (chaves para empresas, estabelecimentos e usuarios_administrativos), duas funções novas, gatilho na tabela nova
+    // e CREATE OR REPLACE de quatro funções existentes (exige ser dono delas). Sem GRANT, como na 134, 135 e 138.
+    privilegios: {criaNoSchema: true, alteradas: [],
+      funcoes: ['kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_fechamento()',
+        'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
+      referenciadas: ['empresas', 'estabelecimentos', 'usuarios_administrativos']}}),
+  '140': congelar({escopo: 'composição das unidades no regime (U2b para N unidades): C2′, empresa no regime habilita qualquer estabelecimento próprio menos a principal (unidade nula); uma função, um gatilho BEFORE INSERT na habilitação; regime vazio = nada muda; o número de unidades fica com o serviço; exige, no registro, a 139',
+    arquivos: [['precheck', 'database/checks/20261130_140_precheck.sql', 'e0c030fba1a7101824350a682e8340c9c22780ae334948c509acd3b7103603cb'],
+      ['migration', 'database/migrations/20261130_140_unidades_composicao.sql', 'c8256b29ed8fa88390584d25a90162edc1b0bffc0d352bd08c7bce401ad8df55'],
+      ['postcheck', 'database/checks/20261130_140_postcheck.sql', '9e08bbb9be3e7298e87690805a707f4265039ec0b8db2cf3a7e6a8b1eab71a3f']],
+    // Plano U2b-N §4: três sentinelas — a função, o NOME do gatilho C2 ocupado (pg_trigger por tabela e nome) e o VÍNCULO correto
+    // (o mesmo gatilho chamando a função da 140). Uma colisão de nome sozinha dá 1/3 e a função com o nome ligado a outra função dá
+    // 2/3: as duas são ESTADO_PARCIAL antes da reserva. to_regclass/to_regprocedure nulos dão falso, nunca erro.
+    criados: [funcao('kidmais140_composicao_guarda()'),
+      ['nome kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg')"],
+      ['vínculo kidmais_140_habilitacao_regime_trg', "EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.agenda_062_unidades_habilitacao') AND t.tgname = 'kidmais_140_habilitacao_regime_trg' AND t.tgfoid = to_regprocedure('public.kidmais140_composicao_guarda()'))"]],
+    // CREATE TRIGGER na habilitação e LOCK ... SHARE no regime (posse das duas); a função nova chama o helper da 139. Sem trava nem
+    // gatilho em estabelecimentos. Sem GRANT, como na 138 e na 139.
+    privilegios: {criaNoSchema: true, alteradas: ['agenda_062_unidades_habilitacao', 'empresa_unidades_regime'], funcoes: [],
+      executadas: ['kidmais139_em_regime(uuid)'], referenciadas: []}}),
   '143': congelar({escopo: 'agenda H-2: minutos "depois" do ajuste do início (coluna nova nula, sem padrão, e dois CHECKs); só com a H-2a no ar em todas as réplicas e, depois dela, nunca a H-1 de volta; exige a 005 e, no registro, a 136',
     arquivos: [['precheck', 'database/checks/20261130_143_precheck.sql', '190c2ea41a43e6678404db048a062ba145ef5fa52df5ed81a910466307f655c4'],
       ['migration', 'database/migrations/20261130_143_ajuste_inicio_depois.sql', 'a604669fac9fe2acca7fad6fcc0fdb692ef46d795f179f1c1ea3e06cd7b65c92'],
@@ -227,11 +273,54 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('pre_reserva_comprovantes'), tabela('pre_reserva_comprovante_avisos'), funcao('kidmais145_comprovante_guardar()'),
       funcao('kidmais145_aviso_guardar()'), funcao('kidmais145_recusar_truncate()')],
     // Só CREATE TABLE (chaves para fechamentos, pre_reserva_aceites e memberships), CREATE FUNCTION e CREATE TRIGGER nas tabelas
-    // novas: não altera tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134 e 135).
+    // novas: não altera tabela nem função existente; sem GRANT (quem aplica é o dono e o papel do app, como na 134, 135 e 138).
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['fechamentos', 'pre_reserva_aceites', 'memberships']}}),
+  '149': congelar({escopo: 'origem CONVITE_GESTAO no aceite dos textos legais: troca o CHECK aceites_origem_check da 069 (lista mais larga; não cria objeto; o código funciona sem ela); exige a 069 e, no registro, a 145',
+    arquivos: [['precheck', 'database/checks/20261203_149_precheck.sql', '104e13a3d530ea320f870d9df49660f5e06139958f545b058ab329045c36a1a1'],
+      ['migration', 'database/migrations/20261203_149_aceite_convite_gestao.sql', '2eb5dc63039d480bd04926b8818d62af5739f124a6f48bd15df0f2b5c93d8071'],
+      ['postcheck', 'database/checks/20261203_149_postcheck.sql', '38444b9d67cd3b6bedfa7b5bf92fdb2683ef1bddbd936b5bd5a69a1dc2d741c3']],
+    // Como a 126, não cria objeto: a sentinela é o CHECK pela DEFINIÇÃO (com CONVITE_GESTAO = presente).
+    criados: [origemComConvite('aceites_origem_check')],
+    // DROP/ADD CONSTRAINT em aceites_documentos_legais exige a posse dela; nada novo no schema.
+    privilegios: {criaNoSchema: false, alteradas: ['aceites_documentos_legais'], funcoes: [], referenciadas: []}}),
+  '150': congelar({escopo: 'bloqueio só da unidade principal no regime (D1): cria um helper, kidmais150_principal_ou_fora (um NOT EXISTS no regime), e troca dois corpos, o predicado kidmais062_bloqueio_aplica (chama o helper; fora do regime, o mesmo da 139) e kidmais062_unidade_ativa() (aceita o id da principal só em bloqueios_agenda e só no regime); regime vazio = nada muda; exige, no registro, a 140',
+    arquivos: [['precheck', 'database/checks/20261203_150_precheck.sql', 'dbe82321b0514be2e9c7bb00c25bb6d55cf9673d54c3f4939142f3c7cf44ecc7'],
+      ['migration', 'database/migrations/20261203_150_bloqueio_so_principal.sql', '5d3f6d5cf56f9dbe186bc0342e5d2283d474bf3cf5e28bcb1512cc5497938225'],
+      ['postcheck', 'database/checks/20261203_150_postcheck.sql', 'dce4eb3ea807bc23c604900ee8abc313a2ab197ce22187771237a60d1c06e2ac']],
+    // Plano D1 §7.3 + Astra r2 C1 + Astra r1 do código (P2 da expansão): a 150 cria UM nome, o helper, e troca dois corpos. Criados =
+    // o helper (pelo nome, como kidmais139_em_regime na 139) e os dois corpos da 150; removidos = os dois de origem (139 e 062). Os três
+    // novos = presente (só pós); nenhum novo = ausente (o pré confere a origem e o nome livre: deriva, função ausente ou helper já
+    // existente recusa ali); mistura = parcial (recusa antes da reserva). Cada sentinela é booleana mesmo sem a função.
+    criados: [funcao('kidmais150_principal_ou_fora(uuid,uuid)'), corpo('corpo 150 de kidmais062_bloqueio_aplica', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', '353ac410ccb37c12895a48fc0c6661c8b00382dfc22cbfcd49c0d1d965f5153b'),
+      corpo('corpo 150 de kidmais062_unidade_ativa', 'kidmais062_unidade_ativa()', 'af17958e0f925f49ee6d1e63836dfab168da2560a20f591027d2bc4b22261937')],
+    removidos: [corpo('corpo 139 de kidmais062_bloqueio_aplica', 'kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', '496f858dcebdf35f5e91cbaa1dfcb42b885839ad4d5b4eff7471f7cc9af6940a'),
+      corpo('corpo 062 de kidmais062_unidade_ativa', 'kidmais062_unidade_ativa()', 'b054a56b0425215d63b8acdb1789410b135ed90b9eae0a3822fe0a957dd43901')],
+    // CREATE FUNCTION do helper e CREATE OR REPLACE de duas funções existentes (posse delas E CREATE no schema: o PostgreSQL exige
+    // CREATE também para substituir, Astra r2 C2); LOCK ... IN SHARE MODE no regime e IN SHARE UPDATE EXCLUSIVE MODE nas duas tabelas
+    // dos gatilhos da 062 (os dois modos pedem UPDATE, DELETE ou TRUNCATE). Nada referenciado (sem chave nova), sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_ativa()'],
+      referenciadas: [], bloqueadas: ['bloqueios_agenda', 'configuracao_agenda', 'empresa_unidades_regime']}}),
 });
+/**
+ * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
+ * 133 (que fixa o corpo antigo) falharia; a conferência da 133 passa a usar os arquivos da 139, cujo postcheck fixa o corpo novo
+ * da 133 e a 094. A 139 parcial recusa (nada a conferir com segurança). A INSTALAÇÃO da 133 continua com os arquivos dela.
+ * D1 (150, plano §7.2): a 150 troca o predicado que a 139 deixou; a cadeia passa a ser 133 → 139 → 150. O resolvedor segue a cadeia:
+ * enquanto houver sucessora PRESENTE continua dela; parcial = falha; ausente = para no último presente.
+ */
+const SUCESSORA_DE_CORPO = Object.freeze({'133': '139', '139': '150'});
+async function corposVigentes(lerLinha, raiz, id) {
+  let atual = id;
+  for (let suc = SUCESSORA_DE_CORPO[atual]; suc; suc = SUCESSORA_DE_CORPO[atual]) {
+    const e = lerEstado(suc, await lerLinha(sqlEstado(suc)));
+    if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${suc} (${(e.divergencias ?? []).join('; ')}): o corpo vigente da ${id} não pode ser conferido`};
+    if (e.situacao !== 'presente') break;
+    atual = suc;
+  }
+  return atual === id ? {corpos: carregar(raiz, id)} : {corpos: carregar(raiz, atual), via: atual};
+}
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136 e a 143 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 149 e a 150 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -345,6 +434,8 @@ async function somenteLeitura(db, sql) {
     await db.query("SET LOCAL lock_timeout = '5s'");
     await db.query("SET LOCAL statement_timeout = '60s'");
     await db.query('SET LOCAL search_path = public, pg_catalog');
+    // 150: sentinelas e checks hasheiam pg_get_functiondef, que depende de quote_all_identifiers (padrão do Postgres: off).
+    await db.query('SET LOCAL quote_all_identifiers = off');
     const r = await db.query(sql);
     await db.query('ROLLBACK');
     return r;
@@ -366,7 +457,14 @@ async function conferirNoCliente(db, {id, raiz, sqlIdentidade = SQL_IDENTIDADE, 
   }
   const etapa = r.estado.situacao === 'presente' ? 'postcheck' : 'precheck';
   r.checks = {};
-  try { await checkSomenteLeitura(db, corpos, etapa, id); r.checks[etapa] = 'PASS'; }
+  let usar = corpos;
+  if (etapa === 'postcheck') {
+    const v = await corposVigentes(async sql => (await somenteLeitura(db, sql)).rows[0], raiz, id);
+    if (v.falha) { r.checks[etapa] = 'FALHOU'; r.resultado = 'RECUSARIA'; r.motivo = curta(v.falha); return r; }
+    usar = v.corpos;
+    if (v.via) r.checks.vigente = v.via;
+  }
+  try { await checkSomenteLeitura(db, usar, etapa, id); r.checks[etapa] = 'PASS'; }
   catch (e) { r.checks[etapa] = 'FALHOU'; r.resultado = 'RECUSARIA'; r.motivo = curta(e); return r; }
   r.resultado = r.estado.situacao === 'presente' ? 'JA_APLICADA_POSTCHECK_PASS' : 'PRONTA_PARA_APLICAR';
   return r;
@@ -380,6 +478,7 @@ async function migrarNaTransacao(db, corpos, id, passo, registrar) {
     await db.query("SET LOCAL lock_timeout = '5s'");
     await db.query("SET LOCAL statement_timeout = '60s'");
     await db.query('SET LOCAL search_path = public, pg_catalog');
+    await db.query('SET LOCAL quote_all_identifiers = off');
     passo.antesDoCommit = {};
     fase = 'precheck';
     exigirAprovado(await db.query(corpos.precheck), `precheck ${id}`);
@@ -443,7 +542,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '143', '144', '145']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '149', '150']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
@@ -543,6 +642,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, SUCESSORA_DE_CORPO, corposVigentes, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};

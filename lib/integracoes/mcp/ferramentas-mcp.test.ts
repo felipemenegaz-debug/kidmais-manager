@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { DisponibilidadeDataPublica } from "../../disponibilidade/services/models.ts";
 import { reaisDe } from "../../financeiro/calculos.ts";
 import { SEM_PORTAS, type ContextoFerramenta } from "../../inteligencia/ferramentas.ts";
 import { montarAgenda } from "../../inteligencia/leituras/agenda-do-dia.ts";
@@ -8,13 +9,19 @@ import { capacidadeForaDaContratacaoAtiva } from "../../inteligencia/flags.ts";
 import { agendaDoDia } from "../../inteligencia/leituras/agenda-do-dia.ts";
 import { chaveProibida, manifestoLeitura } from "../../inteligencia/registro-ferramentas.ts";
 import {
-  ErroCanalMcp, ITENS_AUDITORIA_MAX, LIMITE_AGENDA_PERIODO, consultaLiberadaNoAmbiente, grupoLiberadoNoCanal, dataBrasiliaDoInstante, dtoRecebiveis, executarFerramentaMcp,
+  ErroCanalMcp, ITENS_AUDITORIA_MAX, LIMITE_AGENDA_PERIODO, consultaLiberadaNoAmbiente, grupoLiberadoNoCanal, dataBrasiliaDoInstante, dtoRecebiveis, executarFerramentaMcp, saidaDatasLivres,
   type DependenciasFerramentasMcp, type EventoFerramenta, type NomeFerramentaMcp, type PrincipalMcp,
 } from "./ferramentas.ts";
 import { A, AGORA, B, DISPONIBILIDADE, ENV_OK, FESTAS, HOJE, PENDENTES, RECEBIVEIS, UA, UB, deps, mundo, principalA, rec, type Mundo } from "./apoio-mcp.test.ts";
 
+/** U2r passo 7a. Textos de 575a0b26 (fora do regime nada muda, byte a byte) e os textos fixos do regime. */
+const MSG_AGENDA_LEGADA = "A agenda desta empresa ainda não tem horários configurados no iA.Fest, então não é possível dizer quais datas estão livres. Isso não é ausência de festas nem falta de permissão; não pede nova conexão.";
+const MSG_AGENDA_PRINCIPAL = "A unidade principal desta empresa ainda não tem horários configurados que se apliquem a ela no iA.Fest, então não é possível dizer quais datas estão livres. Isso não é ausência de festas nem falta de permissão; não pede nova conexão.";
+const CAPACIDADE_PRINCIPAL = (n: number) => ` A capacidade para ${n} convidados não foi conferida na unidade consultada (sem capacidade por salão configurada nela): só a ocupação.`;
+const CAPACIDADE_LEGADA = (n: number) => ` A empresa não tem capacidade por salão configurada: ${n} convidados não foram conferidos, só a ocupação.`;
+
 /** A3, A4, A6, A10 no núcleo (sem HTTP): isolamento, recusas sem retorno parcial, minimização, paridade e auditoria. */
-const PII = /Maria|Aparecida|João|98888|Cancelada|Pacote|Ana Beatriz|123\.456|Secreto|Devedor|f0000000|clienteId|cliente|pacote/;
+const PII =/Maria|Aparecida|João|98888|Cancelada|Pacote|Ana Beatriz|123\.456|Secreto|Devedor|f0000000|clienteId|cliente|pacote/;
 
 test("agenda: só horários, totais e situação; canceladas fora; PII das fontes não sai (A6)", async () => {
   const m = mundo();
@@ -476,8 +483,8 @@ test("0a datas livres com convidados: CAPACIDADE vem da fonte; horário disponí
 test("0a datas livres: agenda sem horários configurados ⇒ INDISPONIVEL próprio, distinto de permissão e de ausência", async () => {
   const eventos: EventoFerramenta[] = [];
   await assert.rejects(
-    executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, eventos, { async disponibilidade() { return { configurada: false }; } })),
-    (e: ErroCanalMcp) => e.codigo === "AGENDA_NAO_CONFIGURADA" && e.resultado === "INDISPONIVEL" && !e.escopo && /não é ausência de festas nem falta de permissão/.test(e.message),
+    executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, eventos, { async disponibilidade() { return { configurada: false, alcance: "EMPRESA" }; } })),
+    (e: ErroCanalMcp) => e.codigo === "AGENDA_NAO_CONFIGURADA" && e.resultado === "INDISPONIVEL" && !e.escopo && e.message === MSG_AGENDA_LEGADA,
   );
   assert.equal(eventos[0].codigo, "AGENDA_NAO_CONFIGURADA");
   // Cabe no CHECK da auditoria (codigo ~ '^[A-Za-z0-9_:,]{1,80}$', resultado ~ '^[A-Z_]{1,24}$').
@@ -610,6 +617,82 @@ test("r1 P2-2 datas livres: alcance da unidade única declarado no escopo e na o
   const empresa = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo()));
   assert.equal(empresa.escopo, "EMPRESA");
   assert.match(empresa.observacao, /empresa inteira/);
+});
+
+// ---------------------------------------------------------------- U2r passo 7a: alcance PRINCIPAL (regime de várias unidades)
+
+function comAlcance(alcance: "EMPRESA" | "UNIDADE_UNICA" | "PRINCIPAL", agora?: Date, ajustar?: (dias: DisponibilidadeDataPublica[]) => void): Partial<DependenciasFerramentasMcp> {
+  return {
+    ...(agora ? { agora: () => agora } : {}),
+    async disponibilidade(_t, e, i) {
+      const dias = DISPONIBILIDADE[e](i);
+      ajustar?.(dias);
+      return { configurada: true, alcance, dias };
+    },
+  };
+}
+
+test("U2r 7a datas livres: PRINCIPAL no escopo e na observação com texto fixo, sem empresa inteira, todas as unidades nem nome", async () => {
+  const r = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, [], comAlcance("PRINCIPAL")));
+  assert.equal(r.escopo, "PRINCIPAL");
+  assert.ok(saidaDatasLivres.safeParse(r).success, "saída validada pelo schema v1");
+  assert.match(r.observacao, /^Fonte: disponibilidade calculada pelo iA\.Fest \(reservas confirmadas e bloqueios\), da unidade principal, de /);
+  assert.doesNotMatch(r.observacao, /empresa inteira|todas as unidades|única unidade/);
+  // Nenhum nome: a observação do regime é exatamente a de EMPRESA com o alcance trocado (nada interpolado além dele).
+  const empresa = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, [], comAlcance("EMPRESA")));
+  assert.equal(r.observacao, empresa.observacao.replace("empresa inteira", "da unidade principal"));
+  assert.deepEqual({ ...r, escopo: null, observacao: null }, { ...empresa, escopo: null, observacao: null }, "dias, contagens e campos iguais: só o rótulo muda");
+});
+
+test("U2r 7a datas livres: capacidade não conferida no regime diz que não foi conferida na unidade consultada; fora dele, o texto de hoje", async () => {
+  const principal = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: "2026-10-29", fim: "2026-10-29", convidados: 80 }, principalA, deps(mundo(), ENV_OK, [], comAlcance("PRINCIPAL")));
+  assert.equal(principal.capacidadeConferida, false);
+  assert.ok(principal.observacao.includes(CAPACIDADE_PRINCIPAL(80)));
+  assert.doesNotMatch(principal.observacao, /A empresa não tem capacidade por salão configurada/);
+  for (const alcance of ["EMPRESA", "UNIDADE_UNICA"] as const) {
+    const fora = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: "2026-10-29", fim: "2026-10-29", convidados: 80 }, principalA, deps(mundo(), ENV_OK, [], comAlcance(alcance)));
+    assert.ok(fora.observacao.includes(CAPACIDADE_LEGADA(80)), alcance);
+    assert.doesNotMatch(fora.observacao, /unidade consultada|unidade principal/, alcance);
+  }
+});
+
+test("U2r 7a datas livres: a observação mais longa do regime (hoje no período, 5000 convidados) cabe em 500 com alcance, corte de hoje e aviso", async () => {
+  const conferida = (dias: DisponibilidadeDataPublica[]) => {
+    for (const d of dias) d.motivoDia = { opcoes: 1, motivo: "OK" };
+  };
+  const casos = [
+    await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: "2026-12-27", convidados: 5000 }, principalA, deps(mundo(), ENV_OK, [], comAlcance("PRINCIPAL", new Date("2026-10-27T16:15:00Z")))),
+    await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: "2026-12-27", convidados: 5000 }, principalA, deps(mundo(), ENV_OK, [], comAlcance("PRINCIPAL", new Date("2026-10-27T16:15:00Z"), conferida))),
+  ];
+  assert.deepEqual(casos.map((c) => c.capacidadeConferida), [false, true]);
+  for (const c of casos) {
+    assert.ok(c.observacao.length <= 500, `${c.observacao.length} caracteres`);
+    assert.ok(saidaDatasLivres.safeParse(c).success);
+    assert.match(c.observacao, /da unidade principal/);
+    assert.match(c.observacao, /Hoje \(2026-10-27\) só contam inícios depois das 13:15/);
+    assert.match(c.observacao, /É uma consulta: não reserva nem segura a data\.$/);
+  }
+  assert.ok(casos[0].observacao.includes(CAPACIDADE_PRINCIPAL(5000)));
+});
+
+test("U2r 7a datas livres: agenda não configurada no regime ⇒ mesmo código e resultado, mensagem da unidade principal; fora dele, a de hoje", async () => {
+  for (const [alcance, mensagem] of [["PRINCIPAL", MSG_AGENDA_PRINCIPAL], ["EMPRESA", MSG_AGENDA_LEGADA], ["UNIDADE_UNICA", MSG_AGENDA_LEGADA]] as const) {
+    const eventos: EventoFerramenta[] = [];
+    await assert.rejects(
+      executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, eventos, { async disponibilidade() { return { configurada: false, alcance }; } })),
+      (e: ErroCanalMcp) => e.codigo === "AGENDA_NAO_CONFIGURADA" && e.resultado === "INDISPONIVEL" && !e.escopo && e.message === mensagem,
+      alcance,
+    );
+    assert.deepEqual([eventos[0].codigo, eventos[0].resultado], ["AGENDA_NAO_CONFIGURADA", "INDISPONIVEL"], alcance);
+  }
+});
+
+test("U2r 7a datas livres: EMPRESA e UNIDADE_UNICA com as frases de 575a0b26", async () => {
+  const hoje = new Date("2026-10-27T16:15:00Z");
+  const empresa = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE, convidados: 80 }, principalA, deps(mundo(), ENV_OK, [], comAlcance("EMPRESA", hoje)));
+  assert.equal(empresa.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), empresa inteira, de ${HOJE} a ${HOJE} (fuso America/Sao_Paulo). Hoje (${HOJE}) só contam inícios depois das 13:15; sem nenhum, o motivo é HORARIO_PASSADO.${CAPACIDADE_LEGADA(80)} É uma consulta: não reserva nem segura a data.`);
+  const unica = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: "2026-10-29", fim: "2026-10-29" }, principalA, deps(mundo(), ENV_OK, [], comAlcance("UNIDADE_UNICA")));
+  assert.equal(unica.observacao, "Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), da única unidade da empresa com agenda ativa, de 2026-10-29 a 2026-10-29 (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.");
 });
 
 test("r1 P2-4 agenda truncada: observação separa dias vazios dos não consultados", async () => {

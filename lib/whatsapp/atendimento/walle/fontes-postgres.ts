@@ -5,7 +5,7 @@ import { listarPacotesAdmin } from '../../../comercial/pacotes-admin.ts';
 import { ARQUIVO_DISPONIVEL_SQL } from '../arquivos.ts';
 import { calcularResumoComercial } from '../../../comercial/services/pricing.service.ts';
 import { lerPrecosCorrentes } from '../../../comercial/pacote-precos.ts';
-import { agendaPorEscopoInstalada, unidadesDaEmpresa, type EscopoAgenda } from '../../../disponibilidade/escopo.ts';
+import { agendaPorEscopoInstalada, capacidadesDaAgenda, unidadesComRegime, unidadesDaEmpresa, type EscopoAgenda } from '../../../disponibilidade/escopo.ts';
 import { lerRegraCapacidadeAgenda, listarConfiguracoesAgendaAtivas } from '../../../disponibilidade/repositories/disponibilidade.repository.ts';
 import { consultarDisponibilidadePeriodo, duracaoDoPacoteDaEmpresa } from '../../../disponibilidade/services/availability.service.ts';
 import { combinadosPublicos } from '../../../agenda/combinados-publicos.ts';
@@ -27,8 +27,15 @@ async function unidades(ex: DbExecutor, empresaId: string) {
   const r = await ex.query<{ id: string; nome: string }>("SELECT id::text AS id, nome FROM estabelecimentos WHERE empresa_id=$1::uuid AND status<>'DESATIVADO' ORDER BY nome, id", [empresaId]);
   return r.rows;
 }
-async function unidadesAgenda(ex: DbExecutor, empresaId: string) {
-  return (await agendaPorEscopoInstalada(ex)) ? (await unidadesDaEmpresa(ex, empresaId)).map((u) => u.id) : [];
+/**
+ * U2r 7b: a mesma sondagem e, com a 062, `unidadesComRegime` (sem a 139 o SQL de antes; com ela uma ida que também lê o
+ * regime). Mesmo número de idas de antes; sem a 062: `[]` e fora do regime.
+ */
+async function unidadesAgenda(ex: DbExecutor, empresaId: string): Promise<{ ids: string[]; emRegime: boolean }> {
+  const cap = await capacidadesDaAgenda(ex);
+  if (!cap.porEscopo) return { ids: [], emRegime: false };
+  const r = await unidadesComRegime(ex, empresaId, cap);
+  return { ids: r.unidades.map((u) => u.id), emRegime: r.emRegime };
 }
 /**
  * Escopo da consulta e o que ele É, para a resposta não atribuir à unidade o que veio de outra agenda:
@@ -75,7 +82,22 @@ async function horariosDoEscopo(ex: DbExecutor, alvo: { empresaId: string | null
 }
 
 export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: ConfiguracaoAtendimento, hoje: string): Promise<Catalogos> {
-  const [pacotes, lista, agenda] = [await pacotesVigentes(ex, empresaId), await unidades(ex, empresaId), await unidadesAgenda(ex, empresaId)];
+  const [pacotes, lista, lidas] = [await pacotesVigentes(ex, empresaId), await unidades(ex, empresaId), await unidadesAgenda(ex, empresaId)];
+  // U2r 7b (31.1): no regime de várias unidades o catálogo é o MÍNIMO (o Wall-e passa tudo à equipe): só reconhece PARAR e
+  // sinais e dá o nome do pacote ao resumo. Sem horários nem itens do buffet (nenhuma ida depois daqui).
+  if (lidas.emRegime) {
+    return {
+      pacotes: pacotes.map((p) => ({ codigo: p.codigo, nome: p.nome })),
+      unidades: [],
+      unidadesAgenda: [],
+      turnos: [],
+      perguntas: config.perguntas.map((p) => ({ id: p.id, pergunta: p.pergunta, resposta: p.resposta })),
+      itensBuffet: [],
+      hoje,
+      emRegime: true,
+    };
+  }
+  const agenda = lidas.ids;
   const turnos = await horariosDoEscopo(ex, { empresaId, estabelecimentoId: agenda.length === 1 ? agenda[0] : null });
   const itens = await itensBuffet(ex, pacotes.map((p) => p.id));
   return {

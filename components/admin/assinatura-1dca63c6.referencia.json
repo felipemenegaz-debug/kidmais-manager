@@ -1,0 +1,638 @@
+{
+ "gestao": {
+  "type": "main",
+  "key": null,
+  "props": {
+   "className": "page",
+   "data-assinatura-page": true,
+   "children": [
+    {
+     "type": "h1",
+     "key": null,
+     "props": {
+      "children": "Assinatura"
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    "",
+    {
+     "type": "section",
+     "key": null,
+     "props": {
+      "className": "card",
+      "aria-labelledby": "t-situacao",
+      "style": {
+       "maxWidth": 720
+      },
+      "children": [
+       {
+        "type": "h2",
+        "key": null,
+        "props": {
+         "id": "t-situacao",
+         "children": "Assinatura ativa"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "dl",
+        "key": null,
+        "props": {
+         "style": {
+          "display": "grid",
+          "gridTemplateColumns": "repeat(auto-fit, minmax(200px, 1fr))",
+          "gap": 12,
+          "margin": 0
+         },
+         "children": [
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Acesso"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": [
+                "Completo",
+                ""
+               ]
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Plano"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": "Mensal"
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Período pago até"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": "2026-12-15T12:00:00Z"
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          }
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "h3",
+        "key": null,
+        "props": {
+         "children": "O que acontece depois"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "ul",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": [
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": [
+             "Quando o acesso completo termina sem assinatura, a empresa entra em ",
+             {
+              "type": "strong",
+              "key": null,
+              "props": {
+               "children": "somente leitura"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             ": dá para consultar e exportar, mas não criar nem alterar."
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": [
+             "Depois do prazo de consulta, o acesso fica suspenso até a assinatura. ",
+             {
+              "type": "strong",
+              "key": null,
+              "props": {
+               "children": "Nenhum dado é apagado por vencimento."
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": "Assinar a qualquer momento devolve o acesso completo, sem perda de dados."
+           },
+           "_owner": null,
+           "_store": {}
+          }
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       }
+      ]
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    {
+     "type": "section",
+     "key": null,
+     "props": {
+      "className": "card",
+      "aria-labelledby": "t-exportar",
+      "style": {
+       "maxWidth": 720
+      },
+      "children": [
+       {
+        "type": "h2",
+        "key": null,
+        "props": {
+         "id": "t-exportar",
+         "children": "Exportar dados"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "fn:ExportacaoDados",
+        "key": null,
+        "props": {},
+        "_owner": null,
+        "_store": {}
+       }
+      ]
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    {
+     "type": "fn:ExportacaoEmpresasSuspensas",
+     "key": null,
+     "props": {
+      "className": "card",
+      "style": {
+       "maxWidth": 720
+      }
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    {
+     "type": "section",
+     "key": null,
+     "props": {
+      "className": "card",
+      "aria-labelledby": "t-contratar",
+      "style": {
+       "maxWidth": 720
+      },
+      "children": [
+       {
+        "type": "h2",
+        "key": null,
+        "props": {
+         "id": "t-contratar",
+         "children": "Contratar"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "p",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": "Os planos ainda não estão publicados neste ambiente."
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "p",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": [
+          "A contratação on-line ainda não está disponível. ",
+          {
+           "type": "fn:default",
+           "key": null,
+           "props": {
+            "href": "/ajuda",
+            "children": "Fale com a equipe iA.Fest"
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          " para assinar."
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       }
+      ]
+     },
+     "_owner": null,
+     "_store": {}
+    }
+   ]
+  },
+  "_owner": null,
+  "_store": {}
+ },
+ "equipe": {
+  "type": "main",
+  "key": null,
+  "props": {
+   "className": "page",
+   "data-assinatura-page": true,
+   "children": [
+    {
+     "type": "h1",
+     "key": null,
+     "props": {
+      "children": "Assinatura"
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    "",
+    {
+     "type": "section",
+     "key": null,
+     "props": {
+      "className": "card",
+      "aria-labelledby": "t-situacao",
+      "style": {
+       "maxWidth": 720
+      },
+      "children": [
+       {
+        "type": "h2",
+        "key": null,
+        "props": {
+         "id": "t-situacao",
+         "children": "Assinatura ativa"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "dl",
+        "key": null,
+        "props": {
+         "style": {
+          "display": "grid",
+          "gridTemplateColumns": "repeat(auto-fit, minmax(200px, 1fr))",
+          "gap": 12,
+          "margin": 0
+         },
+         "children": [
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Acesso"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": [
+                "Completo",
+                ""
+               ]
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Plano"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": "Mensal"
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "div",
+           "key": null,
+           "props": {
+            "children": [
+             {
+              "type": "dt",
+              "key": null,
+              "props": {
+               "className": "muted",
+               "children": "Período pago até"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             {
+              "type": "dd",
+              "key": null,
+              "props": {
+               "style": {
+                "margin": 0
+               },
+               "children": "2026-12-15T12:00:00Z"
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          }
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "h3",
+        "key": null,
+        "props": {
+         "children": "O que acontece depois"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "ul",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": [
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": [
+             "Quando o acesso completo termina sem assinatura, a empresa entra em ",
+             {
+              "type": "strong",
+              "key": null,
+              "props": {
+               "children": "somente leitura"
+              },
+              "_owner": null,
+              "_store": {}
+             },
+             ": dá para consultar e exportar, mas não criar nem alterar."
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": [
+             "Depois do prazo de consulta, o acesso fica suspenso até a assinatura. ",
+             {
+              "type": "strong",
+              "key": null,
+              "props": {
+               "children": "Nenhum dado é apagado por vencimento."
+              },
+              "_owner": null,
+              "_store": {}
+             }
+            ]
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          {
+           "type": "li",
+           "key": null,
+           "props": {
+            "children": "Assinar a qualquer momento devolve o acesso completo, sem perda de dados."
+           },
+           "_owner": null,
+           "_store": {}
+          }
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       }
+      ]
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    {
+     "type": "fn:ExportacaoEmpresasSuspensas",
+     "key": null,
+     "props": {
+      "className": "card",
+      "style": {
+       "maxWidth": 720
+      }
+     },
+     "_owner": null,
+     "_store": {}
+    },
+    {
+     "type": "section",
+     "key": null,
+     "props": {
+      "className": "card",
+      "aria-labelledby": "t-contratar",
+      "style": {
+       "maxWidth": 720
+      },
+      "children": [
+       {
+        "type": "h2",
+        "key": null,
+        "props": {
+         "id": "t-contratar",
+         "children": "Contratar"
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "p",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": "Os planos ainda não estão publicados neste ambiente."
+        },
+        "_owner": null,
+        "_store": {}
+       },
+       {
+        "type": "p",
+        "key": null,
+        "props": {
+         "className": "muted",
+         "children": [
+          "A contratação on-line ainda não está disponível. ",
+          {
+           "type": "fn:default",
+           "key": null,
+           "props": {
+            "href": "/ajuda",
+            "children": "Fale com a equipe iA.Fest"
+           },
+           "_owner": null,
+           "_store": {}
+          },
+          " para assinar."
+         ]
+        },
+        "_owner": null,
+        "_store": {}
+       }
+      ]
+     },
+     "_owner": null,
+     "_store": {}
+    }
+   ]
+  },
+  "_owner": null,
+  "_store": {}
+ }
+}

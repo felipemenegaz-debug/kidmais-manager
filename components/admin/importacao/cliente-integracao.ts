@@ -30,6 +30,12 @@ export type OpcoesIntegracao = {
   documento: { pacote: string | null; aniversariante: string | null; tema: string | null };
   sugestao: Sugestao;
   estabelecimentos: Array<{ id: string; nome: string }>;
+  /**
+   * U2r passo 5: só com a empresa no regime de unidades. A lista acima traz só as secundárias; a principal é a unidade
+   * nula, mostrada com `principalNome` como primeira opção. Fora do regime as chaves não existem.
+   */
+  emRegime?: true;
+  principalNome?: string;
   /** S-E restante: por unidade (e "sem unidade"), se usa salão e os salões ativos. Mesma origem nos dois caminhos. */
   saloes?: EscopoSaloes[];
   pacotes: Array<{ id: string; codigo: string; nome: string; duracaoMinutos: number | null; ativo: boolean }>;
@@ -38,7 +44,7 @@ export type OpcoesIntegracao = {
 };
 export type Simulacao =
   | { integrada: true; contratoId: string }
-  | { integrada: false; pronto: boolean; bloqueios: string[]; avisos: string[]; resumo: ResumoIntegracao; resumoHash: string; planoHash?: string; possiveisVinculos: PossivelVinculo[] };
+  | { integrada: false; pronto: boolean; bloqueios: string[]; avisos: string[]; resumo: ResumoIntegracao; resumoHash: string; planoHash?: string; possiveisVinculos: PossivelVinculo[]; /** Critério 30: só quando a empresa está no regime. */ emRegime?: true };
 export type SinalDuplicidade = 'MESMO_CLIENTE' | 'MESMO_CONTATO' | 'MESMO_ANIVERSARIANTE' | 'MESMO_VALOR' | 'MESMO_DOCUMENTO'
   | 'DATA_DO_DOCUMENTO' | 'DATA_INVERTIDA' | 'DATA_PROXIMA';
 export type PossivelVinculo = { fechamentoId: string; contratoId: string | null; status: string; data: string; alcance: 'MESMO_DIA' | 'OUTRA_DATA'; horario: string;

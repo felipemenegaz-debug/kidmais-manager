@@ -191,14 +191,15 @@ test('135 (Astra r1 P3): sequência real das queries — checagem de privilégio
   class Gravador extends PgClient { query(q, ...resto) { enviados.push(typeof q === 'string' ? q : q?.text); return super.query(q, ...resto); } }
   ok(await rodar(b, ['--aplicar-135-autorizado', '--backup', BACKUP, '--portao-135', PORTAO], {Client: Gravador}), /APLICADA_POSTCHECK_PASS 135/);
   const SET_PORTAO = reg.PORTOES['135'].set, corpos = gen.carregar(raiz, '135');
-  const SETS = (t) => ["SET LOCAL lock_timeout = '5s'", `SET LOCAL statement_timeout = '${t}'`, 'SET LOCAL search_path = public, pg_catalog'];
+  // 150 (D1): o quarto SET LOCAL (quote_all_identifiers = off) entra nas duas transações, porque sentinelas e pré/pós hasheiam pg_get_functiondef.
+  const SETS = (t) => ["SET LOCAL lock_timeout = '5s'", `SET LOCAL statement_timeout = '${t}'`, 'SET LOCAL search_path = public, pg_catalog', 'SET LOCAL quote_all_identifiers = off'];
   const um = q => { const i = enviados.indexOf(q); assert.ok(i >= 0, 'enviada: ' + String(q).slice(0, 60)); assert.equal(enviados.lastIndexOf(q), i, 'uma vez: ' + String(q).slice(0, 60)); return i; };
   const iPriv = um(gen.sqlPrivilegios('135')), iIns = um(reg.SQL.inserir), iSet = um(SET_PORTAO), iPre = um(corpos.precheck), iMig = um(corpos.migration);
   assert.ok(iPriv < iIns, 'privilégios antes da reserva');
-  // Reserva: BEGIN, três SET LOCAL, INSERT, COMMIT — nada mais, e sem o portão.
-  assert.deepEqual(enviados.slice(iIns - 4, iIns + 2), ['BEGIN', ...SETS('60s'), reg.SQL.inserir, 'COMMIT']);
+  // Reserva: BEGIN, quatro SET LOCAL, INSERT, COMMIT — nada mais, e sem o portão.
+  assert.deepEqual(enviados.slice(iIns - 5, iIns + 2), ['BEGIN', ...SETS('60s'), reg.SQL.inserir, 'COMMIT']);
   // Corpo: logo depois do COMMIT da reserva.
-  assert.deepEqual(enviados.slice(iIns + 2, iIns + 2 + 10), ['BEGIN', ...SETS('60s'), "SELECT current_setting('cluster_name') AS cluster, current_database() AS banco",
+  assert.deepEqual(enviados.slice(iIns + 2, iIns + 2 + 11), [reg.SQL.beginCorpo, ...SETS('60s'), "SELECT current_setting('cluster_name') AS cluster, current_database() AS banco",
     SET_PORTAO, corpos.precheck, corpos.migration, corpos.postcheck, reg.SQL.corpo]);
   assert.ok(iIns < iSet && iSet < iPre && iPre < iMig);
   // O texto do portão não sai em nenhuma outra query (fora a própria migration, que o lê com current_setting).
@@ -289,6 +290,855 @@ test('143 (agenda H-2, depois do ajuste do início): sem a 136 = antecessora pen
   ok(await rodar(b, ['--conferir-143']), /JA_APLICADA_POSTCHECK_PASS 143/);
 });
 
+test('138 (liberação de unidades): sem a 136 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa; cada objeto sozinho = estado parcial', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const objetos = async () => (await sql(b, "SELECT to_regclass('public.empresa_unidades_liberacao') IS NOT NULL t, to_regprocedure('public.kidmais_138_guarda()') IS NOT NULL f")).rows[0];
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 136 sem linha/, 3);
+  assert.deepEqual(await objetos(), {t: false, f: false}, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  // Cada objeto da 138 sozinho (tabela, função, nome da PK em outra tabela, índice homônimo em public) = estado parcial, sem reserva nem DDL.
+  for (const [rotulo, cria, desfaz] of [
+    ['tabela', 'CREATE TABLE empresa_unidades_liberacao (x int)', 'DROP TABLE empresa_unidades_liberacao'],
+    ['função', 'CREATE FUNCTION kidmais_138_guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$', 'DROP FUNCTION kidmais_138_guarda()'],
+    ['nome da PK', 'CREATE TABLE outra_138 (x int CONSTRAINT kidmais_138_pk PRIMARY KEY)', 'DROP TABLE outra_138'],
+    ['índice homônimo em public', 'CREATE TABLE outra_138 (x int); CREATE INDEX kidmais_138_pk ON outra_138 (x)', 'DROP TABLE outra_138'],
+  ]) {
+    await sql(b, cria);
+    const r = await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]);
+    assert.match(r.texto, /ESTADO_PARCIAL_REVISAR 138/, rotulo);
+    assert.notEqual(r.codigo, 0, rotulo);
+    await sql(b, desfaz);
+  }
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration='138'")).rows[0].n, 0, 'estado parcial: nenhuma reserva');
+  // PK homônima em OUTRO schema: o nome físico em public está livre, então a 138 segue (sentinela, precheck e migration).
+  await sql(b, 'CREATE SCHEMA outro_138; CREATE TABLE outro_138.t (x int CONSTRAINT kidmais_138_pk PRIMARY KEY)');
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 138/);
+  await sql(b, 'DROP SCHEMA outro_138 CASCADE');
+  assert.deepEqual(await objetos(), {t: true, f: true});
+  ok(await rodar(b, ['--conferir-138']), /JA_APLICADA_POSTCHECK_PASS 138/);
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 138/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 138 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '138:CONCLUIDA']);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261130_138_unidades_liberacao_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_138 = 'descartar-liberacoes';\n" + down), /tentativa ativa no registro/);
+  assert.deepEqual(await objetos(), {t: true, f: true}, 'down recusado não mexe');
+  ok(await rodar(b, ['--conferir-138']), /JA_APLICADA_POSTCHECK_PASS 138/);
+});
+
+// ---------------------------------------------------------------- 139 (U2a: regime de unidades, ativação fechada) — P7 do plano
+const F139 = {
+  mesmo: 'public.kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)', bloqueio: 'public.kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)',
+  fechamento: 'public.kidmais062_unidade_fechamento()', ocup: 'public.kidmais133_ocupacoes_escopo(date,date,uuid,uuid)',
+  ocup094: 'public.kidmais094_ocupacoes(date,date)',
+  regime: 'public.kidmais139_em_regime(uuid)',
+};
+const defDe = async (b, assinatura) => (await sql(b, 'SELECT pg_get_functiondef($1::regprocedure) d', [assinatura])).rows[0].d;
+// Deriva = mesmo corpo com um comentário a mais antes do delimitador final (hash do functiondef muda, comportamento não).
+const comDeriva = def => def.replace(/\$function\$\s*$/, '-- deriva de teste\n$function$\n');
+async function comReplica(b, texto, params) {
+  const c = await apoio.conectar(P, b);
+  try { await c.query('SET session_replication_role = replica'); return await c.query(texto, params); } finally { await c.end(); }
+}
+async function avisos(b, texto) {
+  const c = await apoio.conectar(P, b), lista = [];
+  c.on('notice', n => lista.push(n.message));
+  try { await c.query(texto); return lista; } finally { await c.end(); }
+}
+async function genConferir(b, id) {
+  const c = await apoio.conectar(P, b);
+  try { return await gen.conferirNoCliente(c, {id, raiz, identidade: () => ({banco: b})}); } finally { await c.end(); }
+}
+const DOWN139 = () => fs.readFileSync(path.join(raiz, 'database/rollback/20261130_139_unidades_regime_down.sql'), 'utf8');
+const CONFIRMA139 = "SET kidmais.rollback_139 = 'descartar-regime';\n";
+
+test('139 (regime de unidades, P7): sem a 138 = antecessora pendente; sentinelas parciais; aplica da 138 CONCLUIDA sem PRIVILEGIO_INSUFICIENTE; repetida; 133 vigente pela 139 nos 5 pontos e no genérico; deriva; down', {skip: pular}, async () => {
+  const b = await comRegistro();
+  for (const m of ['130', '131', '133', '134']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  const objetos = async () => (await sql(b, "SELECT to_regclass('public.empresa_unidades_regime') IS NOT NULL t, to_regprocedure('public.kidmais139_regime_guarda()') IS NOT NULL g, to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL r")).rows[0];
+  const pos133 = fs.readFileSync(path.join(raiz, 'database/checks/20261123_133_postcheck.sql'), 'utf8');
+  const def133antigos = {};
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup']) def133antigos[k] = await defDe(b, F139[k]);
+  // Critério 1, antes da 139: o genérico confere a 133 pelo próprio arquivo (sem "vigente").
+  const g0 = await genConferir(b, '133');
+  assert.equal(g0.resultado, 'JA_APLICADA_POSTCHECK_PASS', JSON.stringify(g0)); assert.equal(g0.checks.vigente, undefined);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 138 sem linha/, 3);
+  assert.deepEqual(await objetos(), {t: false, g: false, r: false}, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  ok(await rodar(b, ['--aplicar-138-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 138/);
+  // Cada sentinela sozinha = estado parcial, sem reserva nem DDL; o down confirmado também recusa e preserva o objeto.
+  for (const [rotulo, cria, desfaz, existe] of [
+    ['tabela', 'CREATE TABLE empresa_unidades_regime (x int)', 'DROP TABLE empresa_unidades_regime', "to_regclass('public.empresa_unidades_regime') IS NOT NULL"],
+    ['guarda', 'CREATE FUNCTION kidmais139_regime_guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$', 'DROP FUNCTION kidmais139_regime_guarda()', "to_regprocedure('public.kidmais139_regime_guarda()') IS NOT NULL"],
+    ['helper', 'CREATE FUNCTION kidmais139_em_regime(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$', 'DROP FUNCTION kidmais139_em_regime(uuid)', "to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL"],
+    ['nome da PK', 'CREATE TABLE outra_139 (x int CONSTRAINT kidmais_139_pk PRIMARY KEY)', 'DROP TABLE outra_139', "to_regclass('public.outra_139') IS NOT NULL AND to_regclass('public.kidmais_139_pk') IS NOT NULL"],
+  ]) {
+    await sql(b, cria);
+    const r = await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]);
+    assert.match(r.texto, /ESTADO_PARCIAL_REVISAR 139/, rotulo);
+    assert.notEqual(r.codigo, 0, rotulo);
+    await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /sentinelas parciais da 139/, 'down: ' + rotulo);
+    assert.equal((await sql(b, 'SELECT (' + existe + ') AS v')).rows[0].v, true, 'down preserva: ' + rotulo);
+    await sql(b, desfaz);
+  }
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration='139'")).rows[0].n, 0, 'estado parcial: nenhuma reserva');
+  // Primeira aplicação a partir da 138 CONCLUIDA: privilégios conferidos (as 4 substituídas pertencem ao executor), nada faltando.
+  const r139 = await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]);
+  ok(r139, /APLICADA_POSTCHECK_PASS 139/);
+  assert.doesNotMatch(r139.texto, /PRIVILEGIO_INSUFICIENTE/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true});
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 139/);
+  ok(await rodar(b, ['--conferir-139']), /JA_APLICADA_POSTCHECK_PASS 139/);
+  const def139 = {};
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup', 'regime']) def139[k] = await defDe(b, F139[k]);
+  // O arquivo congelado da 133 sozinho reprova com a 139 presente: sem a evidência vigente, a 133 pareceria derivada.
+  await assert.rejects(sql(b, pos133), /133/);
+  // Ponto 1 (estadoComPostcheck): --conferir-133 e --conferir-registro leem a 133 pela 139.
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*POSTCHECK 139 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Ponto 2 (aplicar, repetição do próprio id).
+  ok(await rodar(b, ['--aplicar-133-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 133/);
+  // Critério 1, depois da 139: o genérico usa a mesma seleção (vigente 139) e o --conferir 139 também passa.
+  const g1 = await genConferir(b, '133');
+  assert.equal(g1.resultado, 'JA_APLICADA_POSTCHECK_PASS', JSON.stringify(g1)); assert.equal(g1.checks.vigente, '139');
+  assert.equal((await genConferir(b, '139')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  // Ponto 3 (aplicar, validação da antecessora): a 134 tem a 133 como antecessora. Tira a 134 (linha e objetos) e aplica de novo.
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '134'");
+  await sql(b, "SET kidmais.rollback_134 = 'descartar-marcas';\n" + fs.readFileSync(path.join(raiz, 'database/rollback/20261123_134_empresas_uso_down.sql'), 'utf8'));
+  ok(await rodar(b, ['--aplicar-134-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 134/);
+  // Ponto 4 (concluirVerificacao): a linha da 133 volta a EM_ANDAMENTO com evidência de corpo e é concluída pela 139.
+  const u133 = (await sql(b, "SELECT tentativa::text t FROM operacao_migration_tentativas WHERE migration='133' AND arquivada_em IS NULL")).rows[0].t;
+  await comReplica(b, "UPDATE operacao_migration_tentativas SET situacao = 'EM_ANDAMENTO' WHERE tentativa = $1::uuid", [u133]);
+  ok(await rodar(b, ['--concluir-verificacao', '133', '--tentativa', u133]), /CONCLUIDA 133/);
+  // Sucessora parcial (sem o helper): a 133 não pode ser conferida, nem pelo registro nem pelo genérico.
+  await sql(b, 'DROP FUNCTION kidmais139_em_regime(uuid)');
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 FALHOU SUCESSORA_PARCIAL 139/, 3);
+  const gp = await genConferir(b, '133');
+  assert.equal(gp.resultado, 'RECUSARIA'); assert.match(gp.motivo, /SUCESSORA_PARCIAL 139/);
+  await sql(b, def139.regime);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Deriva na 094 e na 133 vigente: a 133 e a 139 FALHAM juntas.
+  for (const k of ['ocup094', 'ocup']) {
+    const antes = await defDe(b, F139[k]);
+    await sql(b, comDeriva(antes));
+    const r = await rodar(b, ['--conferir-registro']);
+    assert.match(r.texto, /POSTCHECK 133 FALHOU/, k); assert.match(r.texto, /POSTCHECK 139 FALHOU/, k); assert.notEqual(r.codigo, 0, k);
+    await sql(b, antes);
+  }
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 139 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Down: sem confirmação, com tentativa ativa, com deriva de um corpo — todos recusam sem mexer.
+  await assert.rejects(sql(b, DOWN139()), /confirme com SET kidmais.rollback_139/);
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /tentativa ativa no registro/);
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '139'");
+  await sql(b, comDeriva(def139.mesmo));
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /kidmais062_mesmo_recurso.* não tem o corpo da 139 \(deriva\)/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true}, 'down recusado não mexe');
+  await sql(b, def139.mesmo);
+  // Tabela, guarda e helper presentes, mas sem o nome kidmais_139_pk: sentinela parcial, recusa e preserva.
+  await sql(b, 'ALTER TABLE empresa_unidades_regime RENAME CONSTRAINT kidmais_139_pk TO outra_pk_139');
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /sentinelas parciais da 139 \(tabela t, guarda t, em_regime t, kidmais_139_pk f\)/);
+  assert.deepEqual(await objetos(), {t: true, g: true, r: true}, 'down recusado sem o nome da PK não mexe');
+  await sql(b, 'ALTER TABLE empresa_unidades_regime RENAME CONSTRAINT outra_pk_139 TO kidmais_139_pk');
+  // Down válido: os 4 corpos antigos voltam iguais (functiondef), a 133 volta a passar pelo arquivo congelado.
+  await sql(b, CONFIRMA139 + DOWN139());
+  assert.deepEqual(await objetos(), {t: false, g: false, r: false});
+  // CR fora dos dois lados (Astra r1 U2a P3): o functiondef devolve o corpo como foi gravado, e um checkout CRLF não pode reprovar.
+  for (const k of ['mesmo', 'bloqueio', 'fechamento', 'ocup']) assert.equal((await defDe(b, F139[k])).replace(/\r/g, ''), def133antigos[k].replace(/\r/g, ''), k);
+  await sql(b, pos133);
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS\n[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  assert.equal((await genConferir(b, '133')).checks.vigente, undefined);
+  // Segunda execução depois do down válido: "nada presente" com NOTICE.
+  assert.ok((await avisos(b, CONFIRMA139 + DOWN139())).some(m => /nada da 139 presente/.test(m)));
+  // Critério 3: sem sentinelas e com um corpo da 139 = REVISAR, sem sucesso.
+  // Corpo da 139 sem o helper: só criável sem validação do corpo (como um resto de down manual).
+  await sql(b, 'SET check_function_bodies = off;\n' + def139.bloqueio);
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /REVISAR — sem as sentinelas da 139, mas .*kidmais062_bloqueio_aplica/);
+  await sql(b, def133antigos.bloqueio);
+  assert.ok((await avisos(b, CONFIRMA139 + DOWN139())).some(m => /nada da 139 presente/.test(m)));
+});
+
+// ---------------------------------------------------------------- 140 (U2b para N unidades: só C2 na habilitação, sem C1)
+const F140 = 'public.kidmais140_composicao_guarda()';
+const DOWN140 = () => fs.readFileSync(path.join(raiz, 'database/rollback/20261130_140_unidades_composicao_down.sql'), 'utf8');
+const CONFIRMA140 = "SET kidmais.rollback_140 = 'descartar-composicao';\n";
+const MIG140 = () => fs.readFileSync(path.join(raiz, 'database/migrations/20261130_140_unidades_composicao.sql'), 'utf8');
+const PRE140 = () => fs.readFileSync(path.join(raiz, 'database/checks/20261130_140_precheck.sql'), 'utf8');
+const semTx = t => t.split(/\r?\n/).filter(l => !/^\s*(BEGIN|COMMIT);\s*$/i.test(l)).join('\n');
+const gatilho140 = (tabela, nome, extra = '') => `CREATE TRIGGER ${nome} BEFORE INSERT ON ${tabela} FOR EACH ROW ${extra} EXECUTE FUNCTION kidmais140_composicao_guarda()`;
+const objetos140 = async b => (await sql(b, `SELECT to_regprocedure('${F140}') IS NOT NULL f,
+    (SELECT count(*)::int FROM pg_trigger WHERE tgname = 'kidmais_140_habilitacao_regime_trg') g`)).rows[0];
+async function ate139(b) {
+  for (const m of ['130', '131', '133', '134', '136', '138']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+}
+/** Segura uma trava numa conexão à parte até `soltar()` (ROLLBACK e fim). */
+async function segurar(b, comando) {
+  const c = await apoio.conectar(P, b, 'kidmais-140-trava');
+  await c.query('BEGIN'); await c.query(comando);
+  return {soltar: async () => { await c.query('ROLLBACK').catch(() => {}); await c.end(); }};
+}
+/** Espera a conexão de application_name `app` ficar na fila de uma trava (wait_event_type = Lock). */
+async function esperaNaFila(b, app) {
+  for (let i = 0; i < 50; i++) {
+    const r = (await sql(b, "SELECT coalesce(bool_or(wait_event_type = 'Lock'), false) w FROM pg_stat_activity WHERE application_name = $1", [app])).rows[0];
+    if (r.w === true) return;
+    await new Promise(res => setTimeout(res, 50));
+  }
+  throw new Error('a sessão ' + app + ' não entrou na fila da trava');
+}
+
+// Composição com a staging (01/12/2026): a cadeia inteira do registro com as duas pontas, a 140 (antecessora 139) e a 143
+// (antecessora 136); tabelas diferentes, nenhuma depende da outra. Nas duas ordens possíveis depois da 139.
+for (const ordem of [['140', '143'], ['143', '140']]) {
+  test(`cadeia inteira do registro com a 140 e a 143 (ordem ${ordem.join(' → ')}): todas CONCLUIDA, conferir-registro com diagnóstico 0`, {skip: pular}, async () => {
+    const b = await comRegistro();
+    await ate139(b);
+    ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+    for (const m of ordem) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+    ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 140 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+    ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 143 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+    const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
+    assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`),
+      ['129', '130', '131', '133', '134', '136', '138', '139', ...ordem].map(m => m + ':CONCLUIDA'));
+    assert.deepEqual(await objetos140(b), {f: true, g: 1});
+  });
+}
+
+test('140 (composição das unidades): sem a 139 = antecessora pendente; sentinelas parciais (nome e vínculo); falha depois da reserva (trava) = FALHA, conferir, arquivar, nova; aplica sem PRIVILEGIO_INSUFICIENTE; deriva; down', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 139 sem linha/, 3);
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  // Sentinelas (três): colisão só do nome C2 (gatilho homônimo com outra função) = 1/3; a função e o nome C2 ligado a outra
+  // função = 2/3; a função sozinha = 1/3. Todas = estado parcial, sem reserva nem DDL; o down confirmado também recusa e preserva.
+  const outra = 'CREATE FUNCTION outra_140() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;';
+  const falsa = 'CREATE FUNCTION kidmais140_composicao_guarda() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;';
+  for (const [rotulo, cria, desfaz] of [
+    ['nome de C2 com outra função', outra + 'CREATE TRIGGER kidmais_140_habilitacao_regime_trg BEFORE INSERT ON agenda_062_unidades_habilitacao FOR EACH ROW EXECUTE FUNCTION outra_140()',
+      'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; DROP FUNCTION outra_140()'],
+    ['função e nome C2 com outra função', falsa + outra + 'CREATE TRIGGER kidmais_140_habilitacao_regime_trg BEFORE INSERT ON agenda_062_unidades_habilitacao FOR EACH ROW EXECUTE FUNCTION outra_140()',
+      'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; DROP FUNCTION outra_140(); DROP FUNCTION kidmais140_composicao_guarda()'],
+    ['só a função', falsa, 'DROP FUNCTION kidmais140_composicao_guarda()'],
+  ]) {
+    await sql(b, cria);
+    const antes = await objetos140(b);
+    const r = await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]);
+    assert.match(r.texto, /ESTADO_PARCIAL_REVISAR 140/, rotulo);
+    assert.notEqual(r.codigo, 0, rotulo);
+    await assert.rejects(sql(b, CONFIRMA140 + DOWN140()), /sentinelas parciais da 140/, 'down: ' + rotulo);
+    assert.deepEqual(await objetos140(b), antes, 'down preserva: ' + rotulo);
+    await sql(b, desfaz);
+  }
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration='140'")).rows[0].n, 0, 'estado parcial: nenhuma reserva');
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  // Falha DEPOIS da reserva: o down da 139 (ACCESS EXCLUSIVE no regime, emulado pela mesma trava) chega entre a reserva e o
+  // corpo. O precheck lê o regime com lock_timeout curto: falha em 5 s, a tentativa vira FALHA, nada é criado.
+  let trava;
+  const r1 = await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP],
+    {ganchos: {depoisDaReserva: async () => { trava = await segurar(b, 'LOCK TABLE empresa_unidades_regime IN ACCESS EXCLUSIVE MODE'); }}});
+  await trava.soltar();
+  ok(r1, /CORPO 140 commit=NAO_COMMITADA fase=precheck .*lock timeout[\s\S]*FALHA 140 tentativa=/, 2);
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'falha no precheck: nada criado');
+  const u1 = uuidDe(r1, 'INICIADA');
+  ok(await rodar(b, ['--conferir-140']), /TENTATIVA_ANTERIOR_REVISAR .* FALHA/, 1);
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /TENTATIVA_ANTERIOR_REVISAR/, 1);
+  ok(await rodar(b, ['--arquivar-tentativa', '140', '--tentativa', u1, '--motivo', 'trava simulada no teste (precheck)']), /ARQUIVADA/);
+  // Escrita do app em curso (ROW EXCLUSIVE na habilitação da 062): o precheck passa, a migration falha no LOCK ... NOWAIT.
+  const r2 = await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP],
+    {ganchos: {depoisDaReserva: async () => { trava = await segurar(b, 'LOCK TABLE agenda_062_unidades_habilitacao IN ROW EXCLUSIVE MODE'); }}});
+  await trava.soltar();
+  ok(r2, /CORPO 140 commit=NAO_COMMITADA fase=migration .*could not obtain lock on relation[\s\S]*FALHA 140 tentativa=/, 2);
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'falha na migration: nada criado');
+  ok(await rodar(b, ['--arquivar-tentativa', '140', '--tentativa', uuidDe(r2, 'INICIADA'), '--motivo', 'trava simulada no teste (migration)']), /ARQUIVADA/);
+  // Aplicação a partir da 139 CONCLUIDA: privilégios conferidos, nada faltando.
+  const r140 = await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]);
+  ok(r140, /APLICADA_POSTCHECK_PASS 140/);
+  assert.doesNotMatch(r140.texto, /PRIVILEGIO_INSUFICIENTE/);
+  assert.deepEqual(await objetos140(b), {f: true, g: 1});
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 140/);
+  ok(await rodar(b, ['--conferir-140']), /JA_APLICADA_POSTCHECK_PASS 140/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 139 PASS[\s\S]*POSTCHECK 140 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  assert.equal((await genConferir(b, '140')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  const linhas = (await sql(b, "SELECT situacao, arquivada_em IS NOT NULL a FROM operacao_migration_tentativas WHERE migration = '140' ORDER BY id")).rows;
+  assert.deepEqual(linhas.map(l => `${l.situacao}:${l.a}`), ['FALHA:true', 'FALHA:true', 'CONCLUIDA:false']);
+  // Deriva: WHEN (false), C2 desligado ou também em UPDATE, guarda da 062 desligada, corpo da função = POSTCHECK 140 FALHOU.
+  const def140 = await defDe(b, F140);
+  for (const [rotulo, estraga, conserta] of [
+    ['WHEN (false) em C2', 'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; ' + gatilho140('agenda_062_unidades_habilitacao', 'kidmais_140_habilitacao_regime_trg', 'WHEN (false)'),
+      'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; ' + gatilho140('agenda_062_unidades_habilitacao', 'kidmais_140_habilitacao_regime_trg')],
+    ['C2 desligado', 'ALTER TABLE agenda_062_unidades_habilitacao DISABLE TRIGGER kidmais_140_habilitacao_regime_trg', 'ALTER TABLE agenda_062_unidades_habilitacao ENABLE TRIGGER kidmais_140_habilitacao_regime_trg'],
+    ['C2 também em UPDATE', 'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; CREATE TRIGGER kidmais_140_habilitacao_regime_trg BEFORE INSERT OR UPDATE ON agenda_062_unidades_habilitacao FOR EACH ROW EXECUTE FUNCTION kidmais140_composicao_guarda()',
+      'DROP TRIGGER kidmais_140_habilitacao_regime_trg ON agenda_062_unidades_habilitacao; ' + gatilho140('agenda_062_unidades_habilitacao', 'kidmais_140_habilitacao_regime_trg')],
+    ['guarda da 062 desligada', 'ALTER TABLE agenda_062_unidades_habilitacao DISABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg', 'ALTER TABLE agenda_062_unidades_habilitacao ENABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg'],
+    ['corpo da função', comDeriva(def140), def140],
+  ]) {
+    await sql(b, estraga);
+    const r = await rodar(b, ['--conferir-registro']);
+    assert.match(r.texto, /POSTCHECK 140 FALHOU/, rotulo); assert.notEqual(r.codigo, 0, rotulo);
+    await sql(b, conserta);
+  }
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 140 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Ordem dos downs: o da 139 recusa com a 140 presente (sem a linha ativa da 139, para chegar à conferência depois do LOCK).
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '139'");
+  await assert.rejects(sql(b, CONFIRMA139 + DOWN139()), /139 rollback: a 140 \(composição das unidades\) está presente; rode antes o down da 140/);
+  // Down da 140: sem confirmação, com tentativa ativa, com deriva — recusam sem mexer.
+  await assert.rejects(sql(b, DOWN140()), /confirme com SET kidmais.rollback_140/);
+  await assert.rejects(sql(b, CONFIRMA140 + DOWN140()), /tentativa ativa no registro/);
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '140'");
+  await sql(b, comDeriva(def140));
+  await assert.rejects(sql(b, CONFIRMA140 + DOWN140()), /não tem o corpo da 140 \(deriva\)/);
+  await sql(b, def140);
+  await sql(b, 'ALTER TABLE agenda_062_unidades_habilitacao DISABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg');
+  await assert.rejects(sql(b, CONFIRMA140 + DOWN140()), /guarda da 062 ausente ou divergente antes do down/);
+  await sql(b, 'ALTER TABLE agenda_062_unidades_habilitacao ENABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg');
+  assert.deepEqual(await objetos140(b), {f: true, g: 1}, 'downs recusados não mexem');
+  const guardas = async () => (await sql(b, `SELECT string_agg(tgname || ':' || tgtype || ':' || tgenabled::text, ',' ORDER BY tgname) g FROM pg_trigger
+      WHERE tgname IN ('kidmais_043_estabelecimentos_guard_trg', 'agenda_062_unidades_habilitacao_guard_trg')`)).rows[0].g; // a 043 entra só como testemunha
+  const guardasAntes = await guardas();
+  await sql(b, CONFIRMA140 + DOWN140());
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  assert.equal(await guardas(), guardasAntes, 'guardas da 043 e da 062 intactas');
+  assert.ok((await avisos(b, CONFIRMA140 + DOWN140())).some(m => /nada da 140 presente/.test(m)));
+  // Depois da 140, o down da 139 segue.
+  await sql(b, CONFIRMA139 + DOWN139());
+  assert.equal((await sql(b, "SELECT to_regclass('public.empresa_unidades_regime') IS NULL v")).rows[0].v, true);
+});
+
+test('140 travas: precheck e migration com lock_timeout próprio (mesmo com a sessão em 0); 140 × down da 139 nas duas ordens', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  // Precheck sozinho, sessão sem limite de trava (lock_timeout = 0): o SET LOCAL do arquivo vale e ele desiste em 5 s. O cliente
+  // que espera tem statement_timeout próprio (20 s, Astra r1 do código P3): se o arquivo perder o lock_timeout, a espera termina
+  // por statement timeout e a asserção específica de lock timeout reprova, em vez de o teste ficar preso; a trava sai no finally.
+  let t = await segurar(b, 'LOCK TABLE empresa_unidades_regime IN ACCESS EXCLUSIVE MODE');
+  try {
+    const c = await apoio.conectar(P, b, 'kidmais-140-espera');
+    try {
+      await c.query('SET lock_timeout = 0');
+      await c.query("SET statement_timeout = '20s'");
+      const ini = Date.now();
+      await assert.rejects(c.query('BEGIN;\n' + PRE140() + '\nCOMMIT;'), /lock timeout/);
+      assert.ok(Date.now() - ini < 15000, 'desistiu pelo lock_timeout do arquivo');
+    } finally { await c.query('ROLLBACK').catch(() => {}); await c.end(); }
+  } finally { await t.soltar(); }
+  // Migration sozinha com escrita em curso na habilitação da 062: LOCK ... NOWAIT recusa na hora (escrita em estabelecimentos não trava a 140: sem C1).
+  t = await segurar(b, 'LOCK TABLE agenda_062_unidades_habilitacao IN ROW EXCLUSIVE MODE');
+  try {
+    await assert.rejects(sql(b, "SET lock_timeout = 0;\nSET statement_timeout = '20s';\n" + MIG140()), /could not obtain lock on relation "(public.)?agenda_062_unidades_habilitacao"/);
+  } finally { await t.soltar(); }
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  // Astra r1 do código (P2): outra sessão desliga a guarda da 139 e confirma entre o precheck (que passou) e a migration:
+  // a migration confere de novo depois das travas e recusa sem criar nada.
+  await sql(b, 'BEGIN;\n' + PRE140() + '\nCOMMIT;');
+  await sql(b, 'ALTER TABLE empresa_unidades_regime DISABLE TRIGGER kidmais_139_guarda');
+  try {
+    await assert.rejects(sql(b, MIG140()), /140: depois da trava, o gatilho kidmais_139_guarda de empresa_unidades_regime está ausente, desligado ou com forma divergente/);
+  } finally { await sql(b, 'ALTER TABLE empresa_unidades_regime ENABLE TRIGGER kidmais_139_guarda'); }
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  // Sem a linha ativa da 139 (só assim o down dela chega às travas).
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '139'");
+  // Ordem 1: a 140 está no meio (sem COMMIT) quando o down da 139 começa: o down espera; a 140 confirma; o down recusa.
+  const a = await apoio.conectar(P, b, 'kidmais-140-a');
+  try {
+    await a.query('BEGIN');
+    await a.query(semTx(MIG140()));
+    const down = sql(b, CONFIRMA139 + DOWN139()).then(() => 'passou', e => e.message);
+    // sql() abre conexão com o application_name padrão; espera ela entrar na fila.
+    await esperaNaFila(b, 'kidmais-registro-teste');
+    await a.query('COMMIT');
+    assert.match(await down, /139 rollback: a 140 \(composição das unidades\) está presente/);
+  } finally { await a.end(); }
+  assert.deepEqual(await objetos140(b), {f: true, g: 1});
+  await sql(b, CONFIRMA140 + DOWN140());
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  // Ordem 2: o down da 139 está no meio (sem COMMIT, regime já apagado na transação dele) quando a 140 começa: o LOCK ... NOWAIT
+  // da 140 recusa na hora; o down desfeito deixa a 139 como estava.
+  const d = await apoio.conectar(P, b, 'kidmais-139-down');
+  try {
+    await d.query('BEGIN');
+    await d.query(CONFIRMA139.replace('SET ', 'SET LOCAL '));
+    await d.query(semTx(DOWN139()));
+    await assert.rejects(sql(b, MIG140()), /could not obtain lock on relation "(public.)?empresa_unidades_regime"/);
+    await d.query('ROLLBACK');
+  } finally { await d.end(); }
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+  assert.equal((await sql(b, "SELECT to_regclass('public.empresa_unidades_regime') IS NOT NULL v")).rows[0].v, true, 'a 139 continua');
+});
+
+test('140 isolamento (Astra r2 do código, P2): sessão com default_transaction_isolation = repeatable read; outra sessão desliga a guarda da 139 e confirma entre o precheck e a migration do REGISTRO = a 140 recusa depois da trava', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  // Toda sessão nova do banco nasce em REPEATABLE READ; o corpo do registro tem de declarar READ COMMITTED no BEGIN. Em REPEATABLE
+  // READ o snapshot nasce na identidade (primeira consulta) e a revalidação da 140 depois do LOCK veria a guarda ainda ligada.
+  await sql(b, 'ALTER DATABASE ' + b + " SET default_transaction_isolation = 'repeatable read'");
+  assert.equal((await sql(b, 'SHOW default_transaction_isolation')).rows[0].default_transaction_isolation, 'repeatable read');
+  const vistos = {};
+  let r;
+  try {
+    r = await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP], {ganchos: {entrePrecheckEMigration: async ({id, db}) => {
+      if (id !== '140') return;
+      vistos.padrao = (await db.query('SHOW default_transaction_isolation')).rows[0].default_transaction_isolation;
+      vistos.tx = (await db.query('SHOW transaction_isolation')).rows[0].transaction_isolation;
+      // Outra conexão: SHARE ROW EXCLUSIVE convive com o ACCESS SHARE que o precheck deixou no regime; confirma na hora.
+      await sql(b, 'ALTER TABLE empresa_unidades_regime DISABLE TRIGGER kidmais_139_guarda');
+    }}});
+  } finally { await sql(b, 'ALTER TABLE empresa_unidades_regime ENABLE TRIGGER kidmais_139_guarda'); }
+  assert.deepEqual(vistos, {padrao: 'repeatable read', tx: 'read committed'}, 'corpo em READ COMMITTED apesar do padrão da sessão');
+  ok(r, /CORPO 140 commit=NAO_COMMITADA fase=migration .*140: depois da trava, o gatilho kidmais_139_guarda de empresa_unidades_regime está ausente, desligado ou com forma divergente[\s\S]*FALHA 140 tentativa=/, 2);
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'nada criado');
+  // Guarda religada: arquivada a tentativa, a mesma sessão em REPEATABLE READ aplica a 140 normalmente.
+  ok(await rodar(b, ['--arquivar-tentativa', '140', '--tentativa', uuidDe(r, 'INICIADA'), '--motivo', 'guarda da 139 desligada no teste de isolamento']), /ARQUIVADA/);
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 140/);
+  assert.deepEqual(await objetos140(b), {f: true, g: 1});
+});
+
+// Astra r1 do código da U2b-N (três P2): execução DIRETA dos arquivos (psql, fora do registro) numa sessão cujo padrão é
+// REPEATABLE READ. Os três arquivos declaram READ COMMITTED logo depois do BEGIN; sem isso a conferência depois da espera pela
+// trava leria o catálogo de antes dela.
+const nivelDaSessao = async c => (await c.query('SHOW transaction_isolation')).rows[0].transaction_isolation;
+test('U2b-N isolamento, down da 139 direto em REPEATABLE READ: enquanto ele espera o LOCK do regime, outra sessão instala a 140 e renomeia a função na mesma transação e confirma = o down recusa e o helper da 139 fica', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '139'");
+  await sql(b, 'ALTER DATABASE ' + b + " SET default_transaction_isolation = 'repeatable read'");
+  const a = await apoio.conectar(P, b, 'kidmais-u2bn-140-renomeia');
+  const d = await apoio.conectar(P, b, 'kidmais-u2bn-139-down');
+  try {
+    assert.equal(await nivelDaSessao(d), 'repeatable read', 'padrão da sessão do down');
+    await a.query('BEGIN');
+    await a.query(semTx(MIG140()));
+    await a.query('ALTER FUNCTION kidmais140_composicao_guarda() RENAME TO kidmais140_outro_nome');
+    const down = d.query(CONFIRMA139 + DOWN139()).then(() => 'passou', e => e.message);
+    await esperaNaFila(b, 'kidmais-u2bn-139-down');
+    await a.query('COMMIT');
+    assert.match(await down, /139 rollback: a 140 \(composição das unidades\) está presente/);
+  } finally { await a.query('ROLLBACK').catch(() => {}); await a.end(); await d.query('ROLLBACK').catch(() => {}); await d.end(); }
+  const r = (await sql(b, `SELECT to_regprocedure('public.kidmais139_em_regime(uuid)') IS NOT NULL helper,
+      to_regclass('public.empresa_unidades_regime') IS NOT NULL regime,
+      (SELECT count(*)::int FROM pg_trigger WHERE tgname = 'kidmais_140_habilitacao_regime_trg') c2`)).rows[0];
+  assert.deepEqual(r, {helper: true, regime: true, c2: 1}, 'helper e regime da 139 preservados; C2 confirmado');
+});
+
+test('U2b-N isolamento, down da 140 direto em REPEATABLE READ: outra sessão desliga a guarda da 062 e confirma enquanto o down espera a habilitação = o down recusa e preserva C2', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 140/);
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '140'");
+  await sql(b, 'ALTER DATABASE ' + b + " SET default_transaction_isolation = 'repeatable read'");
+  const a = await apoio.conectar(P, b, 'kidmais-u2bn-062-desliga');
+  const d = await apoio.conectar(P, b, 'kidmais-u2bn-140-down');
+  try {
+    assert.equal(await nivelDaSessao(d), 'repeatable read', 'padrão da sessão do down');
+    await a.query('BEGIN');
+    await a.query('ALTER TABLE agenda_062_unidades_habilitacao DISABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg');
+    const down = d.query(CONFIRMA140 + DOWN140()).then(() => 'passou', e => e.message);
+    await esperaNaFila(b, 'kidmais-u2bn-140-down');
+    await a.query('COMMIT');
+    assert.match(await down, /140 rollback: REVISAR — guarda da 062 ausente ou divergente antes do down/);
+  } finally {
+    await a.query('ROLLBACK').catch(() => {}); await a.end(); await d.query('ROLLBACK').catch(() => {}); await d.end();
+  }
+  assert.deepEqual(await objetos140(b), {f: true, g: 1}, 'C2 e a função preservados');
+  await sql(b, 'ALTER TABLE agenda_062_unidades_habilitacao ENABLE TRIGGER agenda_062_unidades_habilitacao_guard_trg');
+});
+
+test('U2b-N isolamento, migration 140 direta em REPEATABLE READ: outra sessão desliga a guarda da 139 e confirma entre o primeiro DO e o LOCK = a migration recusa depois da trava', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  await sql(b, 'ALTER DATABASE ' + b + " SET default_transaction_isolation = 'repeatable read'");
+  // Como o psql: instrução por instrução. Parte 1 = BEGIN, SETs e o primeiro DO (snapshot já tirado); parte 2 = do LOCK ao COMMIT.
+  const mig = MIG140();
+  const corte = mig.indexOf('LOCK TABLE public.empresa_unidades_regime');
+  assert.ok(corte > 0 && mig.slice(0, corte).includes('DO $$'), 'o primeiro DO vem antes do LOCK');
+  const m = await apoio.conectar(P, b, 'kidmais-u2bn-140-direta');
+  try {
+    assert.equal(await nivelDaSessao(m), 'repeatable read', 'padrão da sessão');
+    await m.query(mig.slice(0, corte));
+    assert.equal(await nivelDaSessao(m), 'read committed', 'o arquivo declarou READ COMMITTED');
+    await sql(b, 'ALTER TABLE empresa_unidades_regime DISABLE TRIGGER kidmais_139_guarda');
+    await assert.rejects(m.query(mig.slice(corte)), /140: depois da trava, o gatilho kidmais_139_guarda de empresa_unidades_regime está ausente, desligado ou com forma divergente/);
+  } finally { await m.query('ROLLBACK').catch(() => {}); await m.end(); await sql(b, 'ALTER TABLE empresa_unidades_regime ENABLE TRIGGER kidmais_139_guarda'); }
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'nada criado');
+});
+
+// Astra r2 do código da U2b-N (P2): a revalidação depois das travas confere também o CORPO da guarda da 062 (mesmo hash do
+// precheck); a forma do gatilho não muda com CREATE OR REPLACE da função.
+test('U2b-N revalidação, migration 140 direta: outra sessão troca o corpo de kidmais062_habilitacao_guard() e confirma entre o precheck e a migration = a migration recusa antes de criar C2', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  await sql(b, PRE140());
+  const def = (await sql(b, "SELECT pg_get_functiondef('public.kidmais062_habilitacao_guard()'::regprocedure) d")).rows[0].d;
+  const marca = '$function$\n';
+  assert.equal(def.split(marca).length, 3, 'corpo delimitado por $function$');
+  await sql(b, def.replace(marca, () => marca + '-- corpo trocado por outra sessão\n'));
+  await assert.rejects(sql(b, MIG140()), /140: depois da trava, a função kidmais062_habilitacao_guard\(\) da 062 está divergente ou ausente/);
+  assert.deepEqual(await objetos140(b), {f: false, g: 0}, 'nada criado');
+  await assert.rejects(sql(b, PRE140()), /140: definição divergente ou ausente da função kidmais062_habilitacao_guard\(\)/, 'o precheck também veria');
+});
+
+// ---------------------------------------------------------------- 150 (D1: bloqueio só da unidade principal no regime)
+// Plano D1 §7.2–7.5 e prova 10 (§7.11), critérios C1, C2, C5 e C7 do Astra r2. Fases da fixture (C5): aplicar e conferir 133, 139,
+// 140 e 150 com o regime VAZIO; semear o regime (réplica, sem a guarda) só depois, para as corridas do down; esvaziar de novo antes
+// de provar a volta ao pós da 139.
+const F150 = {pred: 'public.kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', ativa: 'public.kidmais062_unidade_ativa()', helper: 'public.kidmais150_principal_ou_fora(uuid,uuid)'};
+const H150 = {
+  pred: '353ac410ccb37c12895a48fc0c6661c8b00382dfc22cbfcd49c0d1d965f5153b', ativa: 'af17958e0f925f49ee6d1e63836dfab168da2560a20f591027d2bc4b22261937',
+  pred0: '496f858dcebdf35f5e91cbaa1dfcb42b885839ad4d5b4eff7471f7cc9af6940a', ativa0: 'b054a56b0425215d63b8acdb1789410b135ed90b9eae0a3822fe0a957dd43901',
+  helper: '1c8967698dd0e23fa793800c15b64af60f07b01bb861a098401a2987dbecf968',
+};
+const DOWN150 = () => fs.readFileSync(path.join(raiz, 'database/rollback/20261203_150_bloqueio_so_principal_down.sql'), 'utf8');
+const CONFIRMA150 = "SET kidmais.rollback_150 = 'descartar-so-principal';\n";
+/** Hash (functiondef sem CR, quote_all_identifiers off) e OID dos dois corpos e do helper da 150; nulo quando a assinatura não existe. */
+const corposDe150 = async b => { const c = await apoio.conectar(P, b); try { await c.query('SET quote_all_identifiers = off'); return (await c.query(`SELECT
+    (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') FROM pg_proc p WHERE p.oid = to_regprocedure($1)) pred,
+    (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') FROM pg_proc p WHERE p.oid = to_regprocedure($2)) ativa,
+    (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') FROM pg_proc p WHERE p.oid = to_regprocedure($3)) helper,
+    to_regprocedure($1)::oid::int8 opred, to_regprocedure($2)::oid::int8 oativa, to_regprocedure($3)::oid::int8 ohelper,
+    (SELECT string_agg(t.tgrelid::regclass::text || ':' || t.tgname || ':' || t.tgenabled::text || ':' || t.tgfoid::regprocedure::text, ',' ORDER BY t.tgname)
+       FROM pg_trigger t WHERE t.tgname IN ('bloqueios_agenda_062_unidade_trg', 'configuracao_agenda_062_unidade_trg')) gatilhos`, [F150.pred, F150.ativa, F150.helper])).rows[0]; } finally { await c.end(); } };
+const linhas150 = async b => (await sql(b, "SELECT count(*)::int n FROM operacao_migration_tentativas WHERE migration = '150'")).rows[0].n;
+const estado150Reg = r => (/^ESTADO 150 (\S+)/m.exec(r.texto) ?? [])[1];
+async function ate140(b) {
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 140/);
+}
+
+test('150 (D1) C2: papel dono das duas funções, com TRUNCATE no regime, em bloqueios_agenda e em configuracao_agenda e sem CREATE em public = PRIVILEGIO_INSUFICIENTE CREATE no schema public, antes da reserva (nenhuma linha, corpos intactos)', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const antes = await corposDe150(b);
+  assert.deepEqual([antes.pred, antes.ativa], [H150.pred0, H150.ativa0], 'corpos de origem');
+  const papel = `registro_p150_${process.pid}_${seq}`;
+  const comoPapel = {alvo: app => ({...apoio.ambienteLocal(P, b).alvo(app), user: papel})};
+  await admin.query('CREATE ROLE ' + papel + ' LOGIN');
+  try {
+    // Papel de deploy limitado: dono do registro (o pós da 129 exige), leitura do resto, dono das duas funções que a 150 substitui e
+    // TRUNCATE no regime, em bloqueios_agenda e em configuracao_agenda (os LOCK da migration); USAGE em public, mas o CREATE em
+    // public é retirado (inclusive o de PUBLIC).
+    await sql(b, ['GRANT CONNECT ON DATABASE ' + b + ' TO ' + papel, 'REVOKE CREATE ON SCHEMA public FROM PUBLIC', 'GRANT USAGE ON SCHEMA public TO ' + papel,
+      'GRANT SELECT ON ALL TABLES IN SCHEMA public TO ' + papel, 'REVOKE ALL ON public.operacao_migration_tentativas FROM ' + papel,
+      'ALTER TABLE public.operacao_migration_tentativas OWNER TO ' + papel, 'ALTER FUNCTION public.operacao_migration_tentativas_terminal() OWNER TO ' + papel,
+      'ALTER FUNCTION ' + F150.pred + ' OWNER TO ' + papel, 'ALTER FUNCTION ' + F150.ativa + ' OWNER TO ' + papel, 'ALTER FUNCTION ' + F140 + ' OWNER TO ' + papel,
+      'GRANT TRUNCATE ON public.empresa_unidades_regime, public.bloqueios_agenda, public.configuracao_agenda TO ' + papel].join('; '));
+    assert.equal((await sql(b, `SELECT has_schema_privilege('${papel}', 'public', 'CREATE') c`)).rows[0].c, false, 'sem CREATE em public');
+    ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP], comoPapel), /^PRIVILEGIO_INSUFICIENTE CREATE no schema public$/m, 1);
+    assert.equal(await linhas150(b), 0, 'nenhuma reserva');
+    assert.deepEqual(await corposDe150(b), antes, 'corpos, OIDs e gatilhos intactos');
+    // O genérico (conferência) recusa pelo mesmo motivo, no papel.
+    const c = await apoio.conectar(P, b);
+    try {
+      await c.query('SET ROLE ' + papel);
+      assert.deepEqual(gen.lerPrivilegios('150', (await c.query(gen.sqlPrivilegios('150'))).rows[0]), {ok: false, faltas: ['CREATE no schema public']});
+      await c.query('RESET ROLE');
+      // Fix 4 (r2): sem TRUNCATE (nem UPDATE/DELETE) em bloqueios_agenda, o genérico acusa a trava dessa tabela.
+      await c.query('REVOKE TRUNCATE ON public.bloqueios_agenda FROM ' + papel);
+      await c.query('SET ROLE ' + papel);
+      const sem = gen.lerPrivilegios('150', (await c.query(gen.sqlPrivilegios('150'))).rows[0]);
+      await c.query('RESET ROLE');
+      await c.query('GRANT TRUNCATE ON public.bloqueios_agenda TO ' + papel);
+      assert.equal(sem.ok, false);
+      assert.ok(sem.faltas.includes('LOCK SHARE em bloqueios_agenda (UPDATE, DELETE ou TRUNCATE)'), JSON.stringify(sem));
+      assert.ok(sem.faltas.includes('CREATE no schema public'), JSON.stringify(sem));
+    } finally { await c.end(); }
+  } finally {
+    await sql(b, 'REASSIGN OWNED BY ' + papel + ' TO CURRENT_USER; DROP OWNED BY ' + papel + '; GRANT CREATE ON SCHEMA public TO PUBLIC').catch(() => {});
+    await admin.query('DROP ROLE IF EXISTS ' + papel);
+  }
+});
+
+test('150 (D1) C1 e classificação: assinatura ausente (uma ou as duas) = booleano, sem ESTADO_ILEGIVEL; o diagnóstico não roda o pré, a conferência do genérico e a aplicação rodam; oito combinações de corpos e helper (r2: helper ausente, o da 150 ou homônimo), também com quote_all_identifiers = on herdado', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const def0 = {pred: await defDe(b, F150.pred), ativa: await defDe(b, F150.ativa)};
+  // C1: renomear tira a assinatura (os gatilhos seguem pelo OID). Uma ausente e as duas ausentes.
+  for (const [rotulo, renomeia, volta, falta] of [
+    ['só o predicado ausente', 'ALTER FUNCTION ' + F150.pred + ' RENAME TO t150_pred', 'ALTER FUNCTION public.t150_pred(uuid,uuid,uuid,uuid) RENAME TO kidmais062_bloqueio_aplica',
+      'posse da função kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)'],
+    ['só unidade_ativa ausente', 'ALTER FUNCTION ' + F150.ativa + ' RENAME TO t150_ativa', 'ALTER FUNCTION public.t150_ativa() RENAME TO kidmais062_unidade_ativa',
+      'posse da função kidmais062_unidade_ativa()'],
+    ['as duas ausentes', 'ALTER FUNCTION ' + F150.pred + ' RENAME TO t150_pred; ALTER FUNCTION ' + F150.ativa + ' RENAME TO t150_ativa',
+      'ALTER FUNCTION public.t150_pred(uuid,uuid,uuid,uuid) RENAME TO kidmais062_bloqueio_aplica; ALTER FUNCTION public.t150_ativa() RENAME TO kidmais062_unidade_ativa',
+      'posse da função kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid); posse da função kidmais062_unidade_ativa()'],
+  ]) {
+    await sql(b, renomeia);
+    const d = await rodar(b, ['--conferir-registro', '--ids', '150']);
+    assert.doesNotMatch(d.texto, /ESTADO_ILEGIVEL|ERRO_VERIFICACAO|lerEstado/, rotulo);
+    assert.equal(estado150Reg(d), 'ausente', rotulo + ': ' + d.texto);
+    assert.doesNotMatch(d.texto, /POSTCHECK 150/, rotulo + ': o diagnóstico não roda pré nem pós de um id ausente');
+    // A conferência do genérico e a aplicação leem o estado (ausente, booleano) e recusam já na posse da função ausente, antes do pré
+    // e antes da reserva; o pré também a recusaria (abaixo, com a função presente e derivada, ele roda e recusa).
+    const g = await genConferir(b, '150');
+    assert.equal(g.estado.situacao, 'ausente', rotulo);
+    assert.equal(g.resultado, 'RECUSARIA', rotulo); assert.equal(g.motivo, 'PRIVILEGIO_INSUFICIENTE ' + falta, rotulo);
+    const ra = await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]);
+    assert.equal(ra.codigo, 1, rotulo + ': ' + ra.texto);
+    assert.ok(ra.texto.split(/\r?\n/).includes('PRIVILEGIO_INSUFICIENTE ' + falta), rotulo + ': ' + ra.texto);
+    assert.equal(await linhas150(b), 0, rotulo + ': nenhuma reserva');
+    await sql(b, volta);
+  }
+  // A aplicação roda o pré (depois da reserva, na transação do corpo); o diagnóstico não: com o predicado de origem derivado (estado
+  // ausente, as duas funções presentes e do executor), o --conferir-registro só lê as sentinelas; a aplicação reserva, o pré recusa,
+  // a tentativa vira FALHA e nada muda.
+  await sql(b, comDeriva(def0.pred));
+  const dd = await rodar(b, ['--conferir-registro', '--ids', '150']);
+  assert.equal(estado150Reg(dd), 'ausente'); assert.doesNotMatch(dd.texto, /POSTCHECK 150|precheck|definição divergente/);
+  const rf = await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]);
+  ok(rf, /CORPO 150 commit=NAO_COMMITADA fase=precheck .*150: definição divergente ou ausente da função kidmais062_bloqueio_aplica[\s\S]*FALHA 150 tentativa=/, 2);
+  await sql(b, def0.pred);
+  ok(await rodar(b, ['--arquivar-tentativa', '150', '--tentativa', uuidDe(rf, 'INICIADA'), '--motivo', 'predicado derivado simulado no teste (C1)']), /ARQUIVADA/);
+  assert.deepEqual([(await corposDe150(b)).pred, (await corposDe150(b)).ativa], [H150.pred0, H150.ativa0], 'falha no pré: corpos de origem');
+  // Corpos da 150 (para as combinações): aplicados numa transação desfeita só para ler o functiondef.
+  const c = await apoio.conectar(P, b);
+  const def1 = {};
+  try {
+    await c.query('BEGIN');
+    await c.query(semTx(fs.readFileSync(path.join(raiz, 'database/migrations/20261203_150_bloqueio_so_principal.sql'), 'utf8')));
+    def1.pred = (await c.query('SELECT pg_get_functiondef($1::regprocedure) d', [F150.pred])).rows[0].d;
+    def1.ativa = (await c.query('SELECT pg_get_functiondef($1::regprocedure) d', [F150.ativa])).rows[0].d;
+    def1.helper = (await c.query('SELECT pg_get_functiondef($1::regprocedure) d', [F150.helper])).rows[0].d;
+  } finally { await c.query('ROLLBACK').catch(() => {}); await c.end(); }
+  // Helper (r2): 'sem' = nenhum kidmais150_principal_ou_fora; 'novo' = o da 150; 'homonimo' = mesmo nome com outra assinatura.
+  const HOMONIMO150 = 'CREATE FUNCTION public.kidmais150_principal_ou_fora(x text) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$';
+  const semHelper = "DO $$ DECLARE f regprocedure; BEGIN FOR f IN SELECT p.oid::regprocedure FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'kidmais150_principal_ou_fora' LOOP EXECUTE 'DROP FUNCTION ' || f; END LOOP; END $$";
+  const combos = [
+    ['origem/origem', def0.pred, def0.ativa, 'sem', 'ausente'],
+    ['novo/novo', def1.pred, def1.ativa, 'novo', 'presente'],
+    ['novo/novo sem helper', def1.pred, def1.ativa, 'sem', 'parcial'],
+    ['novo/origem', def1.pred, def0.ativa, 'novo', 'parcial'],
+    ['origem/novo', def0.pred, def1.ativa, 'sem', 'parcial'],
+    ['origem/origem com helper', def0.pred, def0.ativa, 'novo', 'parcial'],
+    ['origem/origem com homônimo', def0.pred, def0.ativa, 'homonimo', 'ausente'],
+    ['derivado/origem', comDeriva(def0.pred), def0.ativa, 'sem', 'ausente'],
+  ];
+  for (const herdado of [false, true]) {
+    if (herdado) await sql(b, `ALTER DATABASE ${b} SET quote_all_identifiers = on`);
+    try {
+      for (const [rotulo, dp, da, helper, esperado] of combos) {
+        const r = herdado ? ' (quote_all_identifiers = on herdado)' : '';
+        // O corpo novo do predicado chama o helper (check_function_bodies): cria o helper antes e acerta o estado dele depois.
+        await sql(b, semHelper); await sql(b, def1.helper);
+        await sql(b, dp); await sql(b, da);
+        await sql(b, semHelper);
+        if (helper === 'novo') await sql(b, def1.helper);
+        if (helper === 'homonimo') await sql(b, HOMONIMO150);
+        if (herdado) assert.equal((await sql(b, 'SHOW quote_all_identifiers')).rows[0].quote_all_identifiers, 'on', 'a sessão herda on');
+        const d = await rodar(b, ['--conferir-registro', '--ids', '150']);
+        assert.equal(estado150Reg(d), esperado, rotulo + r + ': ' + d.texto);
+        const g = await genConferir(b, '150');
+        assert.equal(g.estado.situacao, esperado, rotulo + r);
+        if (esperado === 'parcial') assert.equal(g.resultado, 'RECUSARIA', rotulo + r);
+        if (rotulo === 'derivado/origem') { assert.equal(g.checks.precheck, 'FALHOU', rotulo + r); assert.match(g.motivo, /definição divergente ou ausente da função kidmais062_bloqueio_aplica/); }
+        if (rotulo === 'origem/origem') assert.equal(g.resultado, 'PRONTA_PARA_APLICAR', rotulo + r);
+        if (helper === 'homonimo') {
+          assert.equal(g.checks.precheck, 'FALHOU', rotulo + r); assert.match(g.motivo, /150: o nome kidmais150_principal_ou_fora já existe no schema public/, rotulo + r);
+          assert.equal(g.resultado, 'RECUSARIA', rotulo + r);
+        }
+        // Aplicar: parcial recusa antes da reserva; nenhuma linha nova.
+        if (esperado === 'parcial') { ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /ESTADO_PARCIAL_REVISAR 150/, 1); }
+      }
+    } finally { if (herdado) await sql(b, `ALTER DATABASE ${b} RESET quote_all_identifiers`); }
+  }
+  await sql(b, def0.pred); await sql(b, def0.ativa); await sql(b, semHelper);
+  const fim = await corposDe150(b);
+  assert.deepEqual([fim.pred, fim.ativa, fim.helper], [H150.pred0, H150.ativa0, null], 'origem restaurada, sem helper');
+  assert.equal(await linhas150(b), 1, 'só a tentativa arquivada do C1; nenhuma reserva pelas combinações');
+});
+
+test('150 (D1) registro, evidência vigente e down: sem a 140 = antecessora pendente; 140 divergente; aplica; 133 e 139 vigentes pela 150; 150 parcial = SUCESSORA_PARCIAL; genérico recusa aplicar; down com as duas corridas (B com P sem habilitação = 23514); volta ao pós da 139', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate139(b);
+  ok(await rodar(b, ['--aplicar-139-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 139/);
+  const origem = await corposDe150(b);
+  assert.deepEqual([origem.pred, origem.ativa, origem.helper], [H150.pred0, H150.ativa0, null]);
+  // Antecessora 140: sem linha = pendente (3), sem DDL nem reserva.
+  ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 140 sem linha/, 3);
+  assert.deepEqual(await corposDe150(b), origem, 'antecessora pendente: nada muda');
+  ok(await rodar(b, ['--aplicar-140-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 140/);
+  // 140 concluída mas com C2 desligado = antecessora divergente (3), sem DDL nem reserva.
+  await sql(b, 'ALTER TABLE agenda_062_unidades_habilitacao DISABLE TRIGGER kidmais_140_habilitacao_regime_trg');
+  ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /ANTECESSORA_DIVERGENTE 140 estado=/, 3);
+  await sql(b, 'ALTER TABLE agenda_062_unidades_habilitacao ENABLE TRIGGER kidmais_140_habilitacao_regime_trg');
+  assert.deepEqual(await corposDe150(b), origem, 'antecessora divergente: nada muda');
+  assert.equal(await linhas150(b), 0);
+  // Antes da 150: 133 vigente pela 139; 139 pelo próprio arquivo.
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*POSTCHECK 139 PASS\n[\s\S]*ESTADO 150 ausente[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Aplica (regime vazio, C5): privilégios conferidos, nada faltando; repetida e conferida = já aplicada.
+  const r150 = await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]);
+  ok(r150, /APLICADA_POSTCHECK_PASS 150/);
+  assert.doesNotMatch(r150.texto, /PRIVILEGIO_INSUFICIENTE/);
+  const instalado = await corposDe150(b);
+  assert.deepEqual([instalado.pred, instalado.ativa, instalado.opred, instalado.oativa, instalado.gatilhos], [H150.pred, H150.ativa, origem.opred, origem.oativa, origem.gatilhos], 'corpos novos, mesmos OIDs e gatilhos');
+  assert.equal(instalado.helper, H150.helper, 'helper da 150 criado');
+  ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 150/);
+  ok(await rodar(b, ['--conferir-150']), /JA_APLICADA_POSTCHECK_PASS 150/);
+  // Evidência vigente (§7.2): 133 e 139 conferidas pela 150, no registro e no genérico; a 150 pelo próprio arquivo.
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 133 PASS \(vigente 150\)[\s\S]*POSTCHECK 139 PASS \(vigente 150\)[\s\S]*POSTCHECK 140 PASS[\s\S]*POSTCHECK 150 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS \(vigente 150\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  ok(await rodar(b, ['--conferir-139']), /POSTCHECK 139 PASS \(vigente 150\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 139/);
+  for (const [id, via] of [['133', '150'], ['139', '150'], ['150', undefined]]) {
+    const g = await genConferir(b, id);
+    assert.equal(g.resultado, 'JA_APLICADA_POSTCHECK_PASS', id + ' ' + JSON.stringify(g)); assert.equal(g.checks.vigente, via, id);
+  }
+  // Sem a evidência vigente, o pós congelado da 139 reprovaria com a 150 presente.
+  await assert.rejects(sql(b, fs.readFileSync(path.join(raiz, 'database/checks/20261130_139_postcheck.sql'), 'utf8')), /139/);
+  // 150 parcial (um corpo só derivado): a 133 e a 139 não podem ser conferidas, nem pelo registro nem pelo genérico.
+  const def150 = {pred: await defDe(b, F150.pred), ativa: await defDe(b, F150.ativa)};
+  for (const k of ['pred', 'ativa']) {
+    await sql(b, comDeriva(def150[k]));
+    ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 FALHOU SUCESSORA_PARCIAL 150/, 3);
+    ok(await rodar(b, ['--conferir-139']), /POSTCHECK 139 FALHOU SUCESSORA_PARCIAL 150/, 3);
+    for (const id of ['133', '139']) { const g = await genConferir(b, id); assert.equal(g.resultado, 'RECUSARIA', k + ' ' + id); assert.match(g.motivo, /SUCESSORA_PARCIAL 150/); }
+    const d = await rodar(b, ['--conferir-registro']);
+    assert.match(d.texto, /ESTADO 150 parcial/, k); assert.notEqual(d.codigo, 0, k);
+    await sql(b, def150[k]);
+  }
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 150 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // O genérico recusa aplicar a 150 (só pelo registro), antes de enviar SQL.
+  const cg = await apoio.conectar(P, b);
+  try { await assert.rejects(gen.aplicarNoCliente(cg, {id: '150', raiz}), /ID_PELO_REGISTRO 150/); } finally { await cg.end(); }
+  // Down: sem confirmação e com tentativa ativa recusam sem mexer.
+  await assert.rejects(sql(b, DOWN150()), /150 rollback: confirme com SET kidmais\.rollback_150/);
+  await assert.rejects(sql(b, CONFIRMA150 + DOWN150()), /150 rollback: a 150 tem tentativa ativa no registro/);
+  assert.deepEqual(await corposDe150(b), instalado, 'downs recusados não mexem');
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '150'");
+  // C5: só agora o regime é semeado (réplica: sem a guarda da 139 e sem as FKs). Empresa E com P (principal, SEM habilitação, C7) e B.
+  const ids = (await sql(b, 'SELECT gen_random_uuid()::text e, gen_random_uuid()::text p, gen_random_uuid()::text bb, gen_random_uuid()::text u')).rows[0];
+  const sufixo = String(process.pid) + '-' + seq;
+  await comReplica(b, "INSERT INTO empresas (id, codigo, nome, status) VALUES ($1::uuid, $2, 'Empresa 150', 'ATIVA')", [ids.e, 'e150-' + sufixo]);
+  await comReplica(b, "INSERT INTO estabelecimentos (id, empresa_id, codigo, nome, status) VALUES ($1::uuid, $2::uuid, $3, 'Principal 150', 'ATIVO'), ($4::uuid, $2::uuid, $5, 'B 150', 'ATIVO')",
+    [ids.p, ids.e, 'p150-' + sufixo, ids.bb, 'b150-' + sufixo]);
+  await comReplica(b, "INSERT INTO empresa_unidades_regime (empresa_id, principal_id, b_id, criado_por, motivo) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Prova 150 corridas')",
+    [ids.e, ids.p, ids.bb, ids.u]);
+  assert.equal((await sql(b, 'SELECT count(*)::int n FROM agenda_062_unidades_habilitacao WHERE estabelecimento_id = $1::uuid', [ids.p])).rows[0].n, 0, 'P sem habilitação (C7)');
+  const INSERE_P = "INSERT INTO bloqueios_agenda (empresa_id, estabelecimento_id, data, motivo, dia_inteiro, ativo) VALUES ($1::uuid, $2::uuid, '2028-12-10', $3, true, true) RETURNING id";
+  // Corrida A: INSERT de P aberto antes do down. O down espera no LOCK de bloqueios_agenda; depois do COMMIT do INSERT, vê o P e recusa.
+  const a = await apoio.conectar(P, b, 'kidmais-150-insert');
+  let pId;
+  try {
+    await a.query('BEGIN');
+    pId = (await a.query(INSERE_P, [ids.e, ids.p, 'Prova 150 corrida A'])).rows[0].id;
+    const down = sql(b, CONFIRMA150 + DOWN150()).then(() => 'passou', e => e.message);
+    await esperaNaFila(b, 'kidmais-registro-teste');
+    await a.query('COMMIT');
+    assert.match(await down, /150 rollback: há 1 bloqueio\(s\) ativo\(s\) só da unidade principal no regime/);
+  } finally { await a.query('ROLLBACK').catch(() => {}); await a.end(); }
+  assert.deepEqual(await corposDe150(b), instalado, 'corrida A: o down recusou sem alterar');
+  assert.equal((await sql(b, 'SELECT ativo FROM bloqueios_agenda WHERE id = $1::uuid', [pId])).rows[0].ativo, true, 'o P da corrida A ficou');
+  await sql(b, 'UPDATE bloqueios_agenda SET ativo = false WHERE id = $1::uuid', [pId]);
+  // Corrida B: o down pega o LOCK primeiro (transação aberta, corpos de origem já repostos nela). O INSERT de P (SEM habilitação) espera;
+  // depois do COMMIT do down, o gatilho de origem recusa P com 23514. (Uma P habilitada passaria pelo caminho normal: prova 7.)
+  const d = await apoio.conectar(P, b, 'kidmais-150-down');
+  try {
+    await d.query('BEGIN');
+    await d.query(CONFIRMA150.replace('SET ', 'SET LOCAL '));
+    await d.query(semTx(DOWN150()));
+    const ins = (async () => { const c = await apoio.conectar(P, b, 'kidmais-150-insert-b'); try { await c.query(INSERE_P, [ids.e, ids.p, 'Prova 150 corrida B']); return 'passou'; } catch (e) { return e; } finally { await c.end(); } })();
+    await esperaNaFila(b, 'kidmais-150-insert-b');
+    await d.query('COMMIT');
+    const e = await ins;
+    assert.notEqual(e, 'passou', 'corrida B: o INSERT de P sem habilitação não pode passar depois do down');
+    assert.equal(e.code, '23514'); assert.match(e.message, /062: unidade não elegível para agenda ou de outra empresa/);
+  } finally { await d.query('ROLLBACK').catch(() => {}); await d.end(); }
+  const depois = await corposDe150(b);
+  assert.deepEqual([depois.pred, depois.ativa, depois.opred, depois.oativa, depois.gatilhos], [H150.pred0, H150.ativa0, origem.opred, origem.oativa, origem.gatilhos], 'down: corpos de origem, mesmos OIDs e gatilhos');
+  assert.deepEqual([depois.helper, depois.ohelper], [null, null], 'down: helper apagado');
+  assert.equal((await sql(b, "SELECT count(*)::int n FROM bloqueios_agenda WHERE motivo = 'Prova 150 corrida B'")).rows[0].n, 0, 'corrida B: nada gravado');
+  // C5: estado descartável vazio de novo (o pós da 139 recusa regime com linha); a 133 e a 139 voltam ao pós da 139 e passam.
+  await comReplica(b, 'DELETE FROM empresa_unidades_regime WHERE empresa_id = $1::uuid', [ids.e]);
+  ok(await rodar(b, ['--conferir-133']), /POSTCHECK 133 PASS \(vigente 139\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 133/);
+  ok(await rodar(b, ['--conferir-139']), /POSTCHECK 139 PASS\n[\s\S]*JA_APLICADA_POSTCHECK_PASS 139/);
+  const g139 = await genConferir(b, '139');
+  assert.equal(g139.resultado, 'JA_APLICADA_POSTCHECK_PASS'); assert.equal(g139.checks.vigente, undefined);
+  assert.equal((await genConferir(b, '133')).checks.vigente, '139');
+  ok(await rodar(b, ['--conferir-registro', '--ids', '133,139,140,150']), /ESTADO 150 ausente[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Segunda execução: nada a desfazer.
+  assert.ok((await avisos(b, CONFIRMA150 + DOWN150())).some(m => /os dois corpos já são os de origem/.test(m)));
+  // Ordem dos downs 150 → 140 → 139: com a 150 desfeita, o da 140 segue.
+  await comReplica(b, "DELETE FROM operacao_migration_tentativas WHERE migration = '140'");
+  await sql(b, CONFIRMA140 + DOWN140());
+  assert.deepEqual(await objetos140(b), {f: false, g: 0});
+});
+
+test('150 (D1) r2 fix 4: a transação do registro (pré, migration, pós) segura SHARE UPDATE EXCLUSIVE em bloqueios_agenda e configuracao_agenda e SHARE no regime até o COMMIT; DISABLE TRIGGER de outra sessão espera e, depois do COMMIT, o gatilho segue ligado e o pós passa; se o DISABLE ganhou antes, a 150 recusa sem mudança', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const origem = await corposDe150(b);
+  assert.deepEqual([origem.pred, origem.ativa, origem.helper], [H150.pred0, H150.ativa0, null]);
+  const DESLIGA = 'ALTER TABLE bloqueios_agenda DISABLE TRIGGER bloqueios_agenda_062_unidade_trg';
+  const tgenabled = async () => (await sql(b, "SELECT tgenabled FROM pg_trigger WHERE tgname = 'bloqueios_agenda_062_unidade_trg'")).rows[0].tgenabled;
+  const naFilaPid = async pid => {
+    for (let i = 0; i < 80; i++) {
+      if ((await sql(b, "SELECT coalesce(bool_or(wait_event_type = 'Lock'), false) w FROM pg_stat_activity WHERE pid = $1", [pid])).rows[0].w === true) return;
+      await new Promise(res => setTimeout(res, 25));
+    }
+    throw new Error('o corpo do registro (pid ' + pid + ') não entrou na fila da trava');
+  };
+  // (i) O DISABLE ganhou antes: sessão B desliga o gatilho (SHARE ROW EXCLUSIVE) entre o pré e a migration, sem COMMIT. A migration espera
+  // no LOCK SHARE UPDATE EXCLUSIVE de bloqueios_agenda; com o COMMIT de B, a revalidação depois da trava vê o gatilho desligado e recusa.
+  let bI;
+  const vistosI = {};
+  const rI = await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP], {ganchos: {entrePrecheckEMigration: async ({id, db}) => {
+    if (id !== '150') return;
+    vistosI.pid = (await db.query('SELECT pg_backend_pid() p')).rows[0].p;
+    bI = await apoio.conectar(P, b, 'kidmais-150-disable-antes');
+    await bI.query('BEGIN'); await bI.query(DESLIGA);
+    vistosI.solta = (async () => { await naFilaPid(vistosI.pid); vistosI.esperou = true; await bI.query('COMMIT'); })();
+  }}});
+  await vistosI.solta; await bI.end();
+  assert.equal(vistosI.esperou, true, '(i) a migration esperou na trava de bloqueios_agenda');
+  ok(rI, /CORPO 150 commit=NAO_COMMITADA fase=migration .*150: depois da trava, o gatilho bloqueios_agenda_062_unidade_trg de bloqueios_agenda está ausente, desligado ou com forma divergente[\s\S]*FALHA 150 tentativa=/, 2);
+  const depoisI = await corposDe150(b);
+  assert.deepEqual([depoisI.pred, depoisI.ativa, depoisI.helper, depoisI.opred, depoisI.oativa], [H150.pred0, H150.ativa0, null, origem.opred, origem.oativa], '(i) recusa sem mudança: corpos e OIDs de origem, helper ausente');
+  assert.equal(await tgenabled(), 'D', '(i) o gatilho ficou como B deixou (desligado); a 150 não mexeu');
+  await sql(b, 'ALTER TABLE bloqueios_agenda ENABLE TRIGGER bloqueios_agenda_062_unidade_trg');
+  assert.deepEqual(await corposDe150(b), origem, '(i) gatilho religado: estado de origem completo');
+  ok(await rodar(b, ['--arquivar-tentativa', '150', '--tentativa', uuidDe(rI, 'INICIADA'), '--motivo', 'DISABLE TRIGGER concorrente simulado no teste (fix 4)']), /ARQUIVADA/);
+  // (ii) A 150 trava primeiro: antes do COMMIT do corpo (pós já passou na mesma transação), as travas estão concedidas a ESTE backend; o
+  // DISABLE de B espera bloqueado por ele; depois do COMMIT, B prossegue, mas o gatilho segue ligado para as outras sessões e o pós passa.
+  const vistos = {};
+  let bII, desliga;
+  const rII = await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP], {ganchos: {
+    entrePrecheckEMigration: async ({id, db}) => { if (id === '150') vistos.pidPre = (await db.query('SELECT pg_backend_pid() p')).rows[0].p; },
+    antesDoCommitCorpo: async ({id, db}) => {
+      if (id !== '150') return;
+      vistos.pid = (await db.query('SELECT pg_backend_pid() p')).rows[0].p;
+      vistos.travas = (await db.query(`SELECT c.relname || ':' || l.mode || ':' || l.granted::text t FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+          WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND c.relname IN ('bloqueios_agenda', 'configuracao_agenda', 'empresa_unidades_regime') ORDER BY 1`)).rows.map(r => r.t);
+      vistos.helperNaTx = (await db.query("SELECT to_regprocedure('public.kidmais150_principal_ou_fora(uuid,uuid)') IS NOT NULL h")).rows[0].h;
+      bII = await apoio.conectar(P, b, 'kidmais-150-disable');
+      vistos.pidB = (await bII.query('SELECT pg_backend_pid() p')).rows[0].p;
+      await bII.query('BEGIN');
+      desliga = bII.query(DESLIGA).then(() => 'concedido', e => e.message);
+      await esperaNaFila(b, 'kidmais-150-disable');
+      vistos.bloqueadores = (await sql(b, 'SELECT pg_blocking_pids($1) p', [vistos.pidB])).rows[0].p;
+      vistos.antesDoCommit = await tgenabled();
+    },
+  }});
+  ok(rII, /APLICADA_POSTCHECK_PASS 150/);
+  try {
+    assert.equal(vistos.pid, vistos.pidPre, '(ii) pré, migration, pós e o gancho antes do COMMIT na mesma conexão do registro');
+    for (const t of ['bloqueios_agenda:ShareUpdateExclusiveLock:true', 'configuracao_agenda:ShareUpdateExclusiveLock:true', 'empresa_unidades_regime:ShareLock:true'])
+      assert.ok(vistos.travas.includes(t), '(ii) trava ' + t + ' concedida ao corpo antes do COMMIT: ' + vistos.travas);
+    assert.equal(vistos.helperNaTx, true, '(ii) helper criado na mesma transação');
+    assert.ok(vistos.bloqueadores.map(Number).includes(Number(vistos.pid)), '(ii) o DISABLE de B está bloqueado pelo corpo da 150: ' + vistos.bloqueadores);
+    assert.equal(vistos.antesDoCommit, 'O', '(ii) gatilho ligado enquanto B espera');
+    assert.equal(await desliga, 'concedido', '(ii) depois do COMMIT do corpo, o DISABLE de B prossegue (na transação aberta de B)');
+    assert.equal(await tgenabled(), 'O', '(ii) depois do COMMIT: o gatilho segue ligado para as outras sessões');
+    await sql(b, fs.readFileSync(path.join(raiz, 'database/checks/20261203_150_postcheck.sql'), 'utf8'));
+  } finally { await bII?.query('ROLLBACK').catch(() => {}); await bII?.end().catch(() => {}); }
+  assert.equal(await tgenabled(), 'O', '(ii) B desfeito: gatilho ligado');
+  const inst = await corposDe150(b);
+  assert.deepEqual([inst.pred, inst.ativa, inst.helper, inst.opred, inst.oativa, inst.gatilhos], [H150.pred, H150.ativa, H150.helper, origem.opred, origem.oativa, origem.gatilhos], '(ii) corpos novos, helper e gatilhos de origem');
+  ok(await rodar(b, ['--conferir-150']), /JA_APLICADA_POSTCHECK_PASS 150/);
+});
 
 test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; depois aplica, repetida e conferida = já aplicada; diagnóstico 0; down recusa com tentativa ativa', {skip: pular}, async () => {
   const b = await comRegistro();
@@ -296,7 +1146,8 @@ test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; 
   const colunas = async () => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid='public.whatsapp_atendimento_mensagens'::regclass AND attname IN ('entrada_midia_tipo','entrada_midia_id','texto_origem') AND NOT attisdropped")).rows[0].n;
   ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 143 sem linha/, 3);
   assert.equal(await colunas(), 0, 'antecessora pendente: nenhuma DDL');
-  ok(await rodar(b, ['--aplicar-136-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 136/);
+  for (const m of ['136', '138', '139']) ok(await rodar(b, [`--aplicar-${m}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + m));
+  // Com a 139 e sem a 143 (antecessora da 144 desde o merge da H-2a), ainda pendente e sem DDL.
   ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /ANTECESSORA_PENDENTE 143 sem linha/, 3);
   assert.equal(await colunas(), 0, 'antecessora pendente: nenhuma DDL');
   ok(await rodar(b, ['--aplicar-143-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 143/);
@@ -306,7 +1157,7 @@ test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; 
   ok(await rodar(b, ['--aplicar-144-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 144/);
   ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 144 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   const linhas = (await sql(b, 'SELECT migration, situacao FROM operacao_migration_tentativas ORDER BY id')).rows;
-  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '143:CONCLUIDA', '144:CONCLUIDA']);
+  assert.deepEqual(linhas.map(l => `${l.migration}:${l.situacao}`), ['129:CONCLUIDA', '130:CONCLUIDA', '131:CONCLUIDA', '133:CONCLUIDA', '134:CONCLUIDA', '136:CONCLUIDA', '138:CONCLUIDA', '139:CONCLUIDA', '143:CONCLUIDA', '144:CONCLUIDA']);
   const pos = fs.readFileSync(path.join(raiz, 'database/checks/20261129_144_postcheck.sql'), 'utf8');
   await sql(b, 'SET quote_all_identifiers = on;\n' + pos);
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261129_144_whatsapp_audio_transcrito_down.sql'), 'utf8');
@@ -314,6 +1165,7 @@ test('144 (áudio do Wall-e, A1): sem a 143 = antecessora pendente (3) sem DDL; 
   assert.equal(await colunas(), 3, 'down recusado não mexe');
   ok(await rodar(b, ['--conferir-144']), /JA_APLICADA_POSTCHECK_PASS 144/);
 });
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);
