@@ -85,9 +85,9 @@ async function main() {
         await page.getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByLabel('Confirme sua senha').fill(password);
-        await page.getByRole('button', { name: 'Aprovar e assinar pelo buffet', exact: true }).click();
-        await page.getByRole('dialog').getByRole('button', { name: 'Aprovar e assinar pelo buffet', exact: true }).click();
-        await page.getByRole('button', { name: 'Liberar para o cliente', exact: true }).click();
+        await page.getByRole('button', { name: 'Assinar e liberar', exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Assinar e liberar', exact: true }).click();
+        await page.getByTestId('situacao-cliente').waitFor();
         await page.getByRole('link', { name: 'Abrir página do cliente ↗', exact: true }).waitFor();
         await page.getByRole('heading', { name: 'Contrato que vale hoje · V2', exact: true }).waitFor();
         const acabamento = JSON.parse(fs.readFileSync('.tmp/acabamento-resultados.json'));
