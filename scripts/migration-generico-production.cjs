@@ -57,6 +57,16 @@ const escopoComClientes = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE co
 /** Sentinela da 149: o CHECK de origem de aceites_documentos_legais com a definição EXATA da 149, validado (o nome existe desde a 069). */
 const DEF_ORIGEM_149 = "CHECK ((origem = ANY (ARRAY[''CADASTRO''::text, ''NOVA_EMPRESA''::text, ''CONVITE_GESTAO''::text])))";
 const origemComConvite = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.aceites_documentos_legais') AND conname = '${c}' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${DEF_ORIGEM_149}')`];
+/**
+ * Sentinela da 148: os CHECKs dela entram NOT VALID por desenho (sem varredura sob a trava da migration), e validar é passo posterior
+ * opcional, fora do aplicador. Por isso NÃO pede convalidated nem compara pg_get_constraintdef (que ganha " NOT VALID" no fim): confere
+ * nome, tabela, tipo, a expressão exata (pg_get_expr, a mesma do postcheck da 148) e que o CHECK está em vigor; validado ou não, conta.
+ */
+const DEF_ESCOPOS_148 = "(((cardinality(escopos) >= 1) AND (cardinality(escopos) <= 6)) AND (escopos <@ ARRAY[''agenda:read''::text, ''financeiro:read''::text, ''conhecimento:read''::text, ''clientes:read''::text, ''oportunidades:read''::text, ''oportunidades:write''::text]))";
+const DEF_RASCUNHO_148 = '(length(rascunho_followup) <= 1000)';
+const checkEmVigor = (t, c, expr) => [c, `EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.${t}') AND c.conname = '${c}' AND c.contype = 'c' ` +
+  `AND coalesce((to_jsonb(c) ->> 'conenforced')::boolean, true) AND pg_get_expr(c.conbin, c.conrelid) = '${expr}')`];
+const escopoComOportunidades = t => checkEmVigor(t, `${t}_escopos_check`, DEF_ESCOPOS_148);
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   privilegios: Object.freeze({criaNoSchema: o.privilegios.criaNoSchema, alteradas: Object.freeze(o.privilegios.alteradas), funcoes: Object.freeze(o.privilegios.funcoes),
@@ -310,6 +320,18 @@ const MIGRATIONS = Object.freeze({
     // dos gatilhos da 062 (os dois modos pedem UPDATE, DELETE ou TRUNCATE). Nada referenciado (sem chave nova), sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)', 'kidmais062_unidade_ativa()'],
       referenciadas: [], bloqueadas: ['bloqueios_agenda', 'configuracao_agenda', 'empresa_unidades_regime']}}),
+  '148': congelar({escopo: 'follow-up comercial pelo MCP: troca o CHECK de escopos das 3 tabelas OAuth da 126 (1 a 6 escopos, com oportunidades:read e oportunidades:write; mesmo nome) e cria a coluna oportunidades_acoes.rascunho_followup (até 1000 caracteres); os dois CHECKs entram NOT VALID (sem varredura) e o VALIDATE é passo posterior opcional, fora do aplicador; exige a 122 e a 126 e, no registro, a 150',
+    arquivos: [['precheck', 'database/checks/20261202_148_precheck.sql', 'bae7d15a19868b51549906dda0fe6c0bf551da55c46942a03e57cb58a54fa4c6'],
+      ['migration', 'database/migrations/20261202_148_mcp_followup.sql', '20c593c7a11fa17de18a3ef45fb60d54c83d695e185de16161d8c575be95cf08'],
+      ['postcheck', 'database/checks/20261202_148_postcheck.sql', '2aba0380b8aaedaa996c639e7b1baadc6e741e67bc69eea37ae6137691e72dc9']],
+    // A coluna nova e os 4 CHECKs pela expressão, validados ou não (ver checkEmVigor). Sem a 148 a coluna falta e os CHECKs de escopos
+    // têm a expressão da 126 = ausente. O rollback em fases (database/rollback/20261202_148_*) não entra aqui: as fases 1 e 2 mantêm os
+    // CHECKs da 148 (presente) e a fase 3 tira a coluna e devolve a expressão da 126 (ausente).
+    criados: [coluna('oportunidades_acoes', 'rascunho_followup'), checkEmVigor('oportunidades_acoes', 'oportunidades_acoes_rascunho_followup_check', DEF_RASCUNHO_148),
+      ...['mcp_oauth_pedidos', 'mcp_oauth_concessoes', 'mcp_oauth_tokens'].map(escopoComOportunidades)],
+    // DROP/ADD CONSTRAINT, ADD COLUMN e LOCK ... ACCESS EXCLUSIVE nas 3 tabelas OAuth e em oportunidades_acoes exigem a posse delas;
+    // nada novo no schema (coluna e CHECK não são objetos do schema), sem chave estrangeira, sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['mcp_oauth_concessoes', 'mcp_oauth_pedidos', 'mcp_oauth_tokens', 'oportunidades_acoes'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -330,7 +352,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return atual === id ? {corpos: carregar(raiz, id)} : {corpos: carregar(raiz, atual), via: atual};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149 e a 150 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150 e a 148 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -566,7 +588,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

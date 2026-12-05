@@ -19,7 +19,7 @@ function painel(alvoTipo: string, metodo: string, registradoPorNome: string | nu
   const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
     '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v },
     './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; } },
-    './marketing.module.css': cssFalso,
+    './marketing.module.css': cssFalso, './atribuicao-alterada': { avisarAtribuicaoAlterada: () => undefined },
   });
   const props = { alvoTipo, alvoId: ALVO };
   const render = () => h.render('default', props);

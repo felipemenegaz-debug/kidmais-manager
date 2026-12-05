@@ -82,7 +82,6 @@ async function main() {
         assert.equal(await page.getByLabel('Observações exclusivamente documentais').inputValue(), 'Conferência documental.');
         await page.getByLabel('Observações exclusivamente documentais').fill('Observação documental validada no navegador.');
         await page.getByRole('button', { name: 'Salvar revisão', exact: true }).click();
-        await page.getByRole('button', { name: 'Gerar PDF da revisão', exact: true }).click();
         await page.getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByLabel('Confirme sua senha').fill(password);

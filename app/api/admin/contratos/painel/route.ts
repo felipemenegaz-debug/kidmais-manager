@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
                 )).rows[0]?.id ?? null,
                 // Tela simplificada (fase 1): só leituras (salão e estado da festa), presas à empresa comprovada.
                 // baseDocumento: o que decide a fonte do PDF (três booleanos, sem conteúdo nem versão do modelo); a tela
-                // aplica fonteDoDocumentoContrato ao pacote do alvo de ação para avisar antes do "Preparar documento".
+                // aplica fonteDoDocumentoContrato ao pacote do alvo de ação para avisar antes do "Gerar PDF".
                 tela: { ...await leiturasDaTela(tx, id, tenant.empresaComprovada), baseDocumento: (await lerBaseDocumentoContrato(tx, tenant.empresaComprovada)).base },
                 // 124: assinatura do cliente em papel — data para o painel; detalhes e o direito de registrar só para a Gestão.
                 assinaturaPapel: await assinaturasPapelDoPainel(tx, id, tenant.empresaComprovada, tenant.papelAtual),

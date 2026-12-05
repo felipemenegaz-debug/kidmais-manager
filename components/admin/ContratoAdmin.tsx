@@ -22,8 +22,8 @@ import CriarPlanoFinanceiro from './CriarPlanoFinanceiro';
 import PagamentosResumo from './PagamentosResumo';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
-import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao } from './contrato-url';
-import { AVISO_CONFIRMANDO_DESCARTE, AVISO_DESCARTE_DESFEITO, AVISO_DESCARTE_PENDENTE, AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ESPERA_DESCARTE_MS, ETAPAS, FALHA_ATUALIZAR_TELA, FALHA_CONFIRMAR_DESCARTE, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, avisoDataPassada, chaveRecusaBase, contagemDescarte, DESCARTE_SEM_ATUALIZAR, festaPassada, limiteDescarte, linkSaiDaTela, segundosAteLimite, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, textosDescarte, tituloFesta, tituloSemVersao } from './contrato-tela';
+import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao, pdfAutoDaUrl, urlSemPdfAuto } from './contrato-url';
+import { AVISO_CONFIRMANDO_DESCARTE, AVISO_DESCARTE_DESFEITO, AVISO_DESCARTE_PENDENTE, AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ESPERA_DESCARTE_MS, ETAPAS, FALHA_ATUALIZAR_TELA, FALHA_CONFIRMAR_DESCARTE, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, avisoDataPassada, chaveRecusaBase, contagemDescarte, DESCARTE_SEM_ATUALIZAR, festaPassada, limiteDescarte, linkSaiDaTela, segundosAteLimite, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, textosDescarte, tituloFesta, tituloSemVersao, deveGerarPdfAuto, revisaoParaPdf, PREPARANDO_PDF, TELA_DESATUALIZADA, ATUALIZAR_TELA, salvoSemPdfNemTela, mensagemPdfFalhou, PDF_SEM_RESPOSTA, PDF_SEM_RESPOSTA_TELA, TELA_NAO_ATUALIZADA } from './contrato-tela';
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, ROTULO_SEM_VERSAO, origemDaRetomada, referenciaVigente } from '@/lib/contratos/versao-referencia';
 import { chaveDaAssinatura, type ChaveAssinatura } from '@/lib/contratos/assinatura-repeticao';
@@ -144,6 +144,14 @@ export default function ContratoAdmin() {
     // Voltar/avançar do navegador (popstate) nem sempre dispara hashchange: a aba segue o hash da entrada restaurada (O-3).
     useEffect(()=>{const atualizar=()=>{setDestino(window.location.hash);setRetorno(retornoFestaSeguro(new URLSearchParams(window.location.search).get('returnTo')));};atualizar();window.addEventListener('hashchange',atualizar);window.addEventListener('popstate',atualizar);return()=>{window.removeEventListener('hashchange',atualizar);window.removeEventListener('popstate',atualizar);};},[]);
     const [cid, setCid] = useState(''), [data, setData] = useState<Painel | null>(null);
+    // F3a-2 (Astra r3/r5): por contrato, operação confirmada (ou sem resposta) cuja releitura falhou. `gerar` = a revisão
+    // salva ainda não tem PDF. Sobrevive à troca de contrato; só uma releitura bem-sucedida daquele contrato a apaga.
+    const [desatualizadas, setDesatualizadas] = useState<ReadonlyMap<string, { versaoId: string; revisao: number | null; gerar: boolean }>>(() => new Map());
+    const marcarDesatualizada = (selecao: string, d: { versaoId: string; revisao: number | null; gerar: boolean }) => setDesatualizadas(m => new Map(m).set(selecao, d));
+    // Falha do PDF pedido enquanto o operador estava em outro contrato: aparece quando o contrato é relido.
+    // (declarado aqui porque `load`, abaixo, também usa o rascunho das observações)
+    const rascunhoNota = useRef<{ chave: string; editado: boolean }>({ chave: '', editado: false });
+    const avisosPdf = useRef(new Map<string, string>());
     const [note, setNote] = useState(''), [error, setError] = useState(''), [ocupados, setOcupados] = useState<ReadonlySet<string>>(() => new Set()), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO');
     const chaveAssinatura = useRef<ChaveAssinatura | null>(null);
     // P2 do Astra r4: geração da visita ao contrato. Sobe a cada troca de contrato (inclusive A → B → A); a geração em vigor
@@ -187,7 +195,11 @@ export default function ContratoAdmin() {
         catch (e) { if (!sequencia.current.vigente(pedido)) return false; throw e; }
         if (!sequencia.current.vigente(pedido)) return false;
         if (!b.ok) throw new FalhaContrato(res.status, mensagemFalhaContrato(res.status, b.erro));
-        const p = b.data as Painel; setData(p); const { alvo, referencia } = referenciasDaTela(p); setNote((alvo ?? referencia?.versao)?.dados_fonte?.observacoesDocumentais ?? ''); return true; }, []);
+        const p = b.data as Painel; setData(p); setDesatualizadas(m => { if (!m.has(id)) return m; const n = new Map(m); n.delete(id); return n; }); const avisoPdf = avisosPdf.current.get(id); if (avisoPdf !== undefined) { avisosPdf.current.delete(id); setError(avisoPdf); } const { alvo, referencia } = referenciasDaTela(p), daNota = alvo ?? referencia?.versao, chaveNota = `${id}|${daNota?.id ?? ''}|${daNota?.revisao ?? ''}`;
+        // F3a-2 (Astra r7): o rascunho das observações pertence ao contrato, à versão e à revisão em que foi digitado. Uma
+        // releitura da MESMA referência o mantém; outra referência (revisão salva por alguém, outro contrato) traz o do servidor.
+        if (!(rascunhoNota.current.editado && rascunhoNota.current.chave === chaveNota)) { setNote(daNota?.dados_fonte?.observacoesDocumentais ?? ''); rascunhoNota.current = { chave: chaveNota, editado: false }; }
+        return true; }, []);
     // Novo contrato na URL ⇒ a seleção anterior sai na hora (ajuste de estado no render, sem efeito em cascata).
     // Mudar só `versaoId` (consultar/fechar consulta, voltar/avançar) mantém o detalhe já carregado: não há nova leitura.
     const chaveUrl = urlInvalida ? 'invalida' : `${urlContrato}|${urlImportacao}`;
@@ -305,14 +317,16 @@ export default function ContratoAdmin() {
     // o chamador pode navegar, fechar o editor ou abrir avisos sem conferir de novo.
     // F1b: `incerta` = sem resposta JSON do servidor (rede ou corpo não-JSON); não se sabe se a operação foi gravada.
     // P2 do Astra r4: `semReleitura` = o servidor confirmou (b.ok) e só a recarga seguinte falhou; mensagem e retorno iguais aos de antes.
-    const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string;incerta?:boolean;semReleitura?:boolean}> => {
+    // F3a-2 (Astra r3): `confirmado` = o servidor gravou (b.ok), mesmo que a tela tenha mudado ou a releitura falhado;
+    // `data` vem junto para o chamador continuar o que pertence ao contrato (ex.: o PDF da revisão salva).
+    const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string;incerta?:boolean;semReleitura?:boolean;confirmado?:boolean;erro?:string}> => {
         setError(''); setConferido(null); setAvisoDescarte('');
         let respondeu = false;
         try {
             const r = await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
             const b = await r.json(); respondeu = true;
             // P2 do Astra r2: a visita mudou durante a operação — nada de recarga nem mensagem na tela de outra visita.
-            if (!vale()) return {ok:false};
+            if (!vale()) return b.ok ? {ok:false,data:b.data,confirmado:true} : {ok:false};
             if (!b.ok) {
                 const codigo = b.codigo as string | undefined;
                 // P3 do Astra r1: estado diferente do visto (ou base mudada) atualiza o painel antes de mostrar a mensagem.
@@ -326,22 +340,98 @@ export default function ContratoAdmin() {
             // P2-B do Astra r3: troca durante a recarga (ou recarga superada) não produz efeito nenhum.
             let aplicou: boolean;
             try { aplicou = await load(selecao); }
-            catch (e) { if (!vale()) return {ok:false}; setError(e instanceof Error ? e.message : 'Falha na operação.'); return {ok:false,codigo:(e as {codigo?:string}).codigo,semReleitura:true}; }
-            if (!aplicou || !vale()) return {ok:false};
+            catch (e) { if (!vale()) return {ok:false,data:b.data,confirmado:true}; setError(e instanceof Error ? e.message : 'Falha na operação.'); return {ok:false,data:b.data,codigo:(e as {codigo?:string}).codigo,semReleitura:true,confirmado:true}; }
+            if (!aplicou || !vale()) return {ok:false,data:b.data,confirmado:true};
             return {ok:true,data:b.data};
         }
         catch (e) {
             if (!vale()) return {ok:false};
             setError(e instanceof Error ? e.message : 'Falha na operação.');
-            return {ok:false,codigo:(e as {codigo?:string}).codigo,incerta:!respondeu};
+            return {ok:false,codigo:(e as {codigo?:string}).codigo,incerta:!respondeu,erro:e instanceof Error ? e.message : undefined};
         }
     };
-    const executar = async (body: Record<string, unknown>, url = v ? `/api/admin/contratos/versoes/${v.id}` : ''):Promise<{ok:boolean;data?:unknown;codigo?:string}> => {
+    const executar = async (body: Record<string, unknown>, url = v ? `/api/admin/contratos/versoes/${v.id}` : ''):Promise<{ok:boolean;data?:unknown;codigo?:string;erro?:string;semReleitura?:boolean;confirmado?:boolean;incerta?:boolean}> => {
         const vale = capturarSelecao(), selecao = cid;
         if (!url || !vale() || !ocupar(selecao)) return {ok:false};
         try { return await enviar(vale, selecao, body, url); } finally { desocupar(selecao); }
     };
     const action = async (body: Record<string, unknown>):Promise<boolean> => (await executar(body)).ok;
+    // F3a-2: PDF em chamada própria, depois de gerar o contrato ou salvar. Falha não desfaz nada: a mensagem diz que o
+    // contrato foi salvo e o botão "Gerar PDF" continua na faixa. `novo` = "Gerar PDF de novo" (menu Mais).
+    // P3 do Astra r1/r2: o indicador pertence à visita (contrato) que pediu o PDF; cada contrato com pedido pendente fica
+    // no conjunto até o próprio pedido terminar, e outra visita não o mostra nem o apaga.
+    const [preparandoPdf, setPreparandoPdf] = useState<ReadonlySet<string>>(() => new Set());
+    const tirarPreparo = (selecao: string) => setPreparandoPdf(atual => { const novoConjunto = new Set(atual); novoConjunto.delete(selecao); return novoConjunto; });
+    // F3a-2 (Astra r5): um pedido de PDF por CONTRATO, não por visita. Do clique até a releitura que o reconcilia, o contrato
+    // fica ocupado e "preparando": as ações do documento somem (o PDF anterior não é aberto, conferido nem regenerado).
+    // No fim, se o contrato está na tela, ela é relida; se a releitura falha, a tela do contrato fica desatualizada, com o
+    // botão certo (Gerar PDF quando o servidor recusou; Atualizar a tela quando gravou ou não respondeu). Se o operador
+    // está em outro contrato, a falha com motivo espera a volta (a releitura da volta já mostra o estado verdadeiro).
+    const pedirPdf = async (selecao: string, versaoId: string, revisao: number, automatico: boolean, novo = false) => {
+        if (!selecao || !versaoId || !ocupar(selecao)) return;
+        const visivel = () => cidAtual.current === selecao;
+        if (visivel()) { setError(''); setConferido(null); setAvisoDescarte(''); }
+        setPreparandoPdf(atual => new Set(atual).add(selecao));
+        try {
+            let resultado: 'ok' | 'falha' | 'incerta' = 'incerta', erro: string | undefined;
+            try {
+                const b = await (await adminFetch(`/api/admin/contratos/versoes/${versaoId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'gerar_pdf', revisao, ...(novo ? { novo: true } : {}) }) })).json() as { ok?: boolean; erro?: string };
+                resultado = b.ok ? 'ok' : 'falha'; erro = b.erro;
+            } catch { /* sem resposta: não se sabe se o PDF foi gravado */ }
+            const aviso = resultado === 'falha' ? (automatico ? mensagemPdfFalhou(erro) : erro?.trim() || 'Falha na operação.') : resultado === 'incerta' ? PDF_SEM_RESPOSTA : '';
+            // Astra r6: falha e resposta perdida esperam a volta ao contrato.
+            if (!visivel()) { if (aviso) avisosPdf.current.set(selecao, aviso); return; }
+            let leuTela = true;
+            try { await load(selecao); } catch { leuTela = false; }
+            if (!visivel()) { if (aviso) avisosPdf.current.set(selecao, aviso); return; }
+            if (leuTela) { if (aviso) setError(aviso); return; }
+            // Astra r6: só o PDF automático da revisão salva ganha o botão Gerar PDF; num pedido manual recusado (inclusive
+            // "Gerar PDF de novo", que precisa do `novo`), a tela só relê e o operador repete pelo botão de sempre.
+            marcarDesatualizada(selecao, { versaoId, revisao, gerar: resultado === 'falha' && automatico });
+            setError(resultado === 'ok' ? TELA_DESATUALIZADA : resultado === 'incerta' ? PDF_SEM_RESPOSTA_TELA : automatico ? salvoSemPdfNemTela(erro) : `${aviso} ${TELA_NAO_ATUALIZADA}`);
+        }
+        finally { desocupar(selecao); tirarPreparo(selecao); }
+    };
+    // P2 do Astra r1: o servidor confirmou a revisão e só a releitura falhou ⇒ o PDF dessa revisão é pedido mesmo assim.
+    // P2 do Astra r2/r3: o sucesso só volta ao editor se a visita ainda é a mesma; com a visita trocada, o PDF da revisão
+    // salva é pedido do mesmo jeito, preso ao contrato e à versão do salvamento.
+    const salvarComPdf = async (body: Record<string, unknown>):Promise<boolean> => {
+        const vale = capturarSelecao(), selecao = cid, versaoId = v?.id ?? '';
+        const r = await executar(body);
+        if (!r.ok && !r.confirmado) return false;
+        const revisao = revisaoParaPdf(r.data);
+        if (revisao !== null && versaoId) { const pedido = pedirPdf(selecao, versaoId, revisao, true); if (vale()) await pedido; else void pedido; }
+        else if (!r.ok && vale()) { marcarDesatualizada(selecao, { versaoId, revisao: null, gerar: false }); setError(TELA_DESATUALIZADA); }
+        return vale();
+    };
+    // Botão da tela desatualizada: gera o PDF que falta (o pedido relê o painel) ou só relê.
+    const atualizarTela = async () => {
+        const vale = capturarSelecao(), selecao = cid, d = desatualizadas.get(selecao);
+        if (!d) return;
+        if (d.gerar && d.revisao !== null) { await pedirPdf(selecao, d.versaoId, d.revisao, false); return; }
+        if (!ocupar(selecao)) return;
+        setError('');
+        try { await load(selecao); }
+        catch (e) { if (vale()) setError(`${e instanceof Error ? e.message : 'Falha na operação.'} ${TELA_NAO_ATUALIZADA}`); }
+        finally { desocupar(selecao); }
+    };
+    const desat = desatualizadas.get(cid) ?? null;
+    // As ações do documento (Ver PDF, Confirmar revisão, Gerar PDF de novo) só aparecem com a tela reconciliada. Enquanto o
+    // contrato está ocupado (pedido do PDF até a releitura, salvamento que pode criar a revisão nova) os botões de gerar ficam
+    // desabilitados e o link Ver PDF, que não tem esse estado, some: o PDF mostrado pode já ter ficado velho.
+    const documentoLivre = !desat;
+    const pdfAuto = pdfAutoDaUrl(params), pdfAutoFeito = useRef('');
+    const temPdfDaRevisao = !!v && docs.some(d => d.categoria === 'CONTRATO' && d.revisao === v.revisao);
+    useEffect(() => {
+        if (!pdfAuto || !cid || !data || data.contrato.id !== cid || pdfAutoFeito.current === cid) return;
+        pdfAutoFeito.current = cid;
+        router.replace(urlSemPdfAuto(pathname, params), { scroll: false });
+        if (v && deveGerarPdfAuto({ marcador: true, podeGerarPdf: !!pred?.podeGerarPdf, temPdfDaRevisao })) {
+            // Fora do corpo síncrono do efeito: pedirPdf muda o estado (preparandoPdf) logo no início.
+            const selecao = cid, versaoId = v.id, revisao = v.revisao; queueMicrotask(() => { void pedirPdf(selecao, versaoId, revisao, true); });
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- uma vez por contrato aberto com o marcador; pedirPdf muda a cada render.
+    }, [pdfAuto, cid, data]);
     async function revalidar(){
         if(!v)return;
         const chave=chaveConferencia(cid,v.id,v.revisao),inicio=geracaoAtual.current;
@@ -524,7 +614,7 @@ export default function ContratoAdmin() {
     const deltaValor = alteracao && v && ref ? v.snapshot.comercial.valorFinalContrato - ref.snapshot.comercial.valorFinalContrato : 0;
     const saida = data ? saidaPagamentos(data.financeiro.length, data.origemHistorica?.caminhoFinanceiro) : null;
     // Contrato aberto (carregado pela API do tenant) informa o drawer. É só dica: o servidor revalida no tenant comprovado.
-    return <main className={styles.page}>{cid&&data&&<ContextoKidmais tela="contrato" entidadeId={cid}/>}{retorno&&<Link href={retorno}>Voltar à festa</Link>}<div className={styles.tituloContratos}><h1>Contratos</h1><Link className={styles.importarContrato} href="/admin/contratos/importar">Importar contrato antigo</Link></div>{error && <p role="alert" className={styles.erroFixo}>{error}</p>}{cid && !data && !error && <p role="status">Carregando contrato…</p>}
+    return <main className={styles.page}>{cid&&data&&<ContextoKidmais tela="contrato" entidadeId={cid}/>}{retorno&&<Link href={retorno}>Voltar à festa</Link>}<div className={styles.tituloContratos}><h1>Contratos</h1><Link className={styles.importarContrato} href="/admin/contratos/importar">Importar contrato antigo</Link></div>{error && <p role="alert" className={styles.erroFixo}>{error}</p>}{desat && <div className={styles.actions} data-testid="tela-desatualizada"><button type="button" data-km-primario disabled={busy} onClick={() => void atualizarTela()}>{desat.gerar ? "Gerar PDF" : ATUALIZAR_TELA}</button></div>}{cid && !data && !error && <p role="status">Carregando contrato…</p>}
  {!urlContrato && !urlImportacao ? <ListaContratos filtroInicial={lista.aba} buscaInicial={lista.emUso ? buscaLista : ''} onFiltro={(aba, busca) => { setBuscaLista(busca); setUsoProprio(true); guardarBuscaNaAba(TELA_BUSCA, busca); window.history.replaceState(null, '', urlDaLista(pathname, params, aba, Boolean(busca))); }} onAbrir={selecao => trocarSelecao(selecao)} /> : <button type="button" className={styles.voltarLista} onClick={() => trocarSelecao('')}>← Contratos</button>}
  {urlImportacao && <ContratoImportado key={urlImportacao} importacaoId={urlImportacao} />}
  {data && ref && snap && titulo && pred && <><header className={styles.overview}><div className={styles.hero}><div>
@@ -537,6 +627,7 @@ export default function ContratoAdmin() {
  {menuVisivel && <div id="menu-mais" className={styles.menuMais} role="group" aria-label="Mais ações">
  {data.origemHistorica?.documento && data.origemHistorica.podeVerOriginal && <><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original`} target="_blank" rel="noreferrer">Ver documento original</a><a href={`/api/admin/contratos/importados/${data.origemHistorica.importacaoId}/original?baixar=1`}>Baixar original</a></>}
  {ref.documento_revisado_id && <a target="_blank" rel="noreferrer" href={`/admin/contratos/imprimir?contratoId=${cid}&versaoId=${ref.id}`}>Imprimir contrato completo — V{ref.numero_versao}</a>}
+ {documentoLivre && pred.podeGerarPdf && temPdfDaRevisao && v && !v.documento_revisado_id && <button type="button" disabled={busy} onClick={() => { fecharMenu(); void pedirPdf(cid, v.id, v.revisao, false, true); }}>Gerar PDF de novo</button>}
  <p className={styles.discreto}>Referência interna: {cid.slice(0, 8)}</p>
  <div id="cancelar-contrato" tabIndex={-1} className={`${styles.actions} ${styles.anchor}`}>{pred.cancelamento==='FESTA'&&data.festaId ? <CancelarContratoFesta key={data.festaId} festaId={data.festaId} nome={snap.contratante.nomeCompleto} bloqueado={busy} onCancelado={()=>recarregarSeAtual()}/> : pred.cancelamento==='CONTRATACAO_INICIAL' && (v || semVersao) ? <button type="button" className={styles.perigo} disabled={busy} onClick={cancelarContratacao}>Cancelar contratação</button> : <p className={styles.discreto}>{data.contrato.status==='CANCELADO'?'Contratação cancelada.':'Cancelamento indisponível para este contrato.'}</p>}</div>
  </div>}
@@ -552,8 +643,9 @@ export default function ContratoAdmin() {
  {conferenciaValida && <p role="status" className={styles.discreto}>Destino conferido às {conferenciaValida.em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>}
  <p className={styles.discreto}>Próximo passo: {proximoPasso(v, docs)}</p>
  <div className={styles.actions}>
- {pred.podeGerarPdf && !pdfDaRevisao && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Preparar documento</button>}
- {pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={evento => { const vale = capturarSelecao(); void dialogo.confirmar('Confirmar revisão do PDF', `${resumoRevisao(v)}\n\nConfirmo que revisei o PDF da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`, async () => { if (vale()) await action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }); }, evento.currentTarget); }}>Confirmar revisão do PDF</button></>}
+ {documentoLivre && pred.podeGerarPdf && !pdfDaRevisao && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => void pedirPdf(cid, v.id, v.revisao, false)}>Gerar PDF</button>}
+ {preparandoPdf.has(cid) && <p role="status" className={styles.discreto} data-testid="preparando-pdf">{PREPARANDO_PDF}</p>}
+ {documentoLivre && !busy && pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={evento => { const vale = capturarSelecao(); void dialogo.confirmar('Confirmar revisão do PDF', `${resumoRevisao(v)}\n\nConfirmo que revisei o PDF da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`, async () => { if (vale()) await action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }); }, evento.currentTarget); }}>Confirmar revisão do PDF</button></>}
  {pred.podeAssinar && <><label>Confirme sua senha <input type="password" value={senha} autoComplete="current-password" onChange={e => setSenha(e.target.value)}/></label><button type="button" data-km-primario className={classePrimaria} disabled={busy || !senha} onClick={assinar}>Aprovar e assinar pelo buffet</button></>}
  {pred.podeLiberar && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => action({ acao: 'liberar', revisao: v.revisao })}>Liberar para o cliente</button>}
  {pred.podeAbrirPublico && <a className={styles.documentButton} href={`/contrato/${cid}`} target="_blank" rel="noreferrer">Abrir página do cliente ↗</a>}
@@ -568,7 +660,7 @@ export default function ContratoAdmin() {
  {descarteNaTela?.fase === 'ENVIANDO' && <p className={styles.notice} role="status" data-testid="descarte-enviando">{AVISO_CONFIRMANDO_DESCARTE}</p>}
  {avisoDescarte && <p className={styles.notice} role="status" data-testid="descarte-desfeito">{avisoDescarte}</p>}
  {pred.podeSubstituir && <details><summary>Criar nova revisão</summary><p>Esta versão e a assinatura do buffet serão preservadas. O acesso anterior será encerrado. A nova revisão exigirá novo PDF e nova assinatura do buffet antes da liberação ao cliente.</p><label>Motivo <input value={motivo} maxLength={500} onChange={e => setMotivo(e.target.value)}/></label><button type="button" disabled={busy || motivo.trim().length < 3} onClick={criarRevisao}>Criar nova revisão</button></details>}
- {editando && <EdicaoFesta key={vid} versaoId={vid} revisao={v.revisao} serverError={error} onSave={action} onClose={()=>{invalidarConferencia();setEditando(false);}}/>}
+ {editando && <EdicaoFesta key={vid} versaoId={vid} revisao={v.revisao} serverError={error} onSave={salvarComPdf} onClose={()=>{invalidarConferencia();setEditando(false);}}/>}
  <details><summary>Ver diferenças</summary>{origem&&<p>Versão anterior preservada: V{origem.numero_versao} → nova versão: V{v.numero_versao} · {rotuloVersao(v)} · motivo: {v.motivo_nova_versao} · criada em {instante(v.criado_em)}</p>}{analise&&<><p>{analise.natureza==='MATERIAL'?'Alteração material':analise.natureza==='DOCUMENTAL'?'Alteração documental / não material':'Nenhuma alteração de conteúdo'}. Esta revisão exige nova assinatura do buffet e do cliente para entrar em vigor, inclusive em correções documentais.</p>{analise.alteraAgenda&&<p>A data e o horário vigentes continuam ocupados até a formalização desta revisão. O destino será revalidado; conflitos impedem a troca.</p>}{analise.reclassificacaoHistorica&&<p data-reclassificacao>Reclassificação do contrato histórico: R$ {analise.reclassificacaoHistorica.valor.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})} de adicionais sem itens passam a compor o pacote. O valor do contrato não muda.</p>}{analise.impactoFinanceiro&&<p>Há impacto financeiro. Recebimentos anteriores são preservados. Após formalização, confira as pendências e ajuste as obrigações futuras pelo fluxo financeiro existente; não há quitação ou estorno automático.</p>}</>}{(analise?.campos ?? v.alteracoes?.campos)?.length ? <div className={styles.tableWrap}><table><thead><tr><th>Campo</th><th>Antes</th><th>Depois</th></tr></thead><tbody>{(analise?.campos ?? v.alteracoes?.campos ?? []).map(d=><tr key={d.campo}><td>{rotuloCampo(d.campo)}</td><td>{valorDiferenca(d.antes,d.campo)}</td><td>{valorDiferenca(d.depois,d.campo)}</td></tr>)}</tbody></table></div>:<p>Nenhuma diferença registrada nesta elaboração.</p>}</details>
  </section>}
  {semVersao && <section aria-label={ROTULO_SEM_VERSAO} className={styles.faixa} data-testid="sem-versao">
@@ -614,7 +706,7 @@ export default function ContratoAdmin() {
  <section id="painel-documentos" role="tabpanel" aria-labelledby="aba-documentos" className={styles.panel} hidden={aba !== 'documentos'}>
  <h2 id="documentacao">Documentos</h2>
  {v && avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote.codigo)}
- {v?.estado_edicao === 'EM_ELABORACAO' && <details className={styles.documentDetails} open><summary>Observações do documento</summary><label>Observações exclusivamente documentais<textarea value={note} maxLength={2000} onChange={e => { setNote(e.target.value); invalidarConferencia(); }} style={{ width: '100%', minHeight: 90 }}/></label><p>Não use observações para mudar valores, datas, partes ou obrigações operacionais.</p><button type="button" disabled={busy} onClick={() => action({ acao: 'salvar', revisao: v.revisao, observacoesDocumentais: note })}>Salvar revisão</button>{/* Mesma família (P2 do Astra r2): a aba Documentos não oferece o PDF que o servidor recusaria. */}{pred.podeGerarPdf && <> <button type="button" disabled={busy} onClick={() => action({ acao: 'gerar_pdf', revisao: v.revisao })}>Gerar PDF da revisão</button></>}</details>}
+ {v?.estado_edicao === 'EM_ELABORACAO' && <details className={styles.documentDetails} open><summary>Observações do documento</summary><label>Observações exclusivamente documentais<textarea value={note} maxLength={2000} readOnly={busy} aria-busy={busy} onChange={e => { setNote(e.target.value); rascunhoNota.current.editado = true; invalidarConferencia(); }} style={{ width: '100%', minHeight: 90 }}/></label><p>Não use observações para mudar valores, datas, partes ou obrigações operacionais.</p><button type="button" disabled={busy} onClick={() => void salvarComPdf({ acao: 'salvar', revisao: v.revisao, observacoesDocumentais: note })}>Salvar revisão</button></details>}
  {faixa && v && v.id !== ref.id && <><h3>Da alteração · {rotuloVersao(v)}</h3><ListaDocumentos docs={docs} vazio="Nenhum documento gerado nesta alteração." docUrl={docUrl} /><Comprovantes v={v} assinaturas={signatures} docUrl={docUrl} papel={data.assinaturaPapel?.registros.find(r => r.versaoId === v.id)} /></>}
  <h3>{temVigente ? `Contrato que vale hoje · V${ref.numero_versao}` : `Contrato em preparação · V${ref.numero_versao}`}</h3>
  <ListaDocumentos docs={data.documentos.filter(d => d.contrato_versao_id === ref.id)} vazio={ref.estado_edicao ? 'Nenhum documento gerado.' : 'Documento anterior disponível no arquivo preservado. Ainda não importado para impressão nesta tela.'} docUrl={docUrl} />

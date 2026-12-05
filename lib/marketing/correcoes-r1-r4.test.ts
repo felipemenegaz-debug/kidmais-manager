@@ -117,7 +117,7 @@ test('R1: captura do site — caixa desmarcada não registra autorização; marc
     },
     'clientes/repositories/duplicidade.repository': {}, 'clientes/repositories/auditoria.repository': {},
     'clientes/repositories/historico.repository': { registrarEventoHistorico: async (i: unknown) => { chamadas.push(['historico', i]); } },
-    'marketing/atribuicao': { registrarSeAusente: async () => null, atribuicaoDesconhecida: (alvoTipo: string, alvoId: string) => ({ alvoTipo, alvoId, origemCodigo: 'DESCONHECIDA', metodo: 'DESCONHECIDO' }) },
+    'marketing/atribuicao': { registrarSeAusente: async () => null, sqlAtribuicaoOculta: () => 'false', atribuicaoDesconhecida: (alvoTipo: string, alvoId: string) => ({ alvoTipo, alvoId, origemCodigo: 'DESCONHECIDA', metodo: 'DESCONHECIDO' }) },
     'marketing/automacoes/preferencias': { registrarAutorizacaoDoFormulario: async (...a: unknown[]) => { chamadas.push(['autorizacao', ...a.slice(1)]); return 'PENDENTE'; } },
   }) as unknown as { capturarContatoPublico(tx: unknown, s: unknown, e: unknown, c: unknown): Promise<unknown> };
   const tx = { async query(sql: string) { return sql.includes('INSERT INTO marketing_contatos') ? { rows: [{ id: CONTATO }], rowCount: 1 } : { rows: [], rowCount: 0 }; } };

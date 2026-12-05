@@ -157,6 +157,7 @@ const MODELOS = {
   "136": { banco: "kidmais_v1_modelo_136", ate: "136", sem: ["098"] },
   "143": { banco: "kidmais_v1_modelo_143", ate: "143", sem: ["098"] },
   // Comprovante do sinal (145, LOCAL 01/12/2026): o inventário inteiro até a 145.
+  "148": { banco: "kidmais_v1_modelo_148", ate: "148", sem: ["098"] },
   "145": { banco: "kidmais_v1_modelo_145", ate: "145", sem: ["098"] },
   // Aceite no convite da Gestão (149, LOCAL 03/12/2026): o inventário inteiro até a 149.
   "149": { banco: "kidmais_v1_modelo_149", ate: "149", sem: ["098"] },
