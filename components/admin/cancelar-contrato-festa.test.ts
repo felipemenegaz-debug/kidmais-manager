@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
 import * as contratoUrl from './contrato-url.ts';
+import * as situacaoContrato from '../../lib/contratos/situacao-contrato.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
 import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
@@ -92,7 +93,7 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
         './ListaContratos': { default: Lista },
         // F1b: data da festa passada na faixa "Sem versão para assinar" (dia fixo, só para a montagem).
         '@/lib/marketing/utm': { hojeSaoPaulo: () => '2026-12-03' },
-        './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null },
+        './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
         './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
         './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
       });

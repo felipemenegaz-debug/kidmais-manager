@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import type { Filtro, FinanceiroLista, ItemLista } from '@/lib/contratos/services/lista-contratos';
 import type { Contratacao } from '@/lib/fechamentos/contratacoes';
-import { dataPorExtenso, rotuloContrato, tituloFesta } from './contrato-tela';
+import { dataPorExtenso, tituloFesta } from './contrato-tela';
 import { PREFIXO_IMPORTADO, type AbaLista } from './contrato-url';
 import { MENSAGEM_CANCELADO, podeCancelarFechamento, useCancelarFechamento } from './CancelarFechamento';
 import styles from './contratos-ux.module.css';
@@ -15,29 +15,12 @@ import styles from './contratos-ux.module.css';
  */
 type Importado = { id: string; nome: string | null; data_evento: string | null; pacote: string | null; convidados: number | null };
 type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao' | 'clienteId' | 'status' | 'contratoId'> & { acao: Pick<Contratacao['acao'], 'href'> };
-type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean };
+type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean; cliente?: { id: string; nome: string | null } };
 type Aba = AbaLista;
 const ABAS: Array<[Aba, string]> = [['proximas', 'Próximas festas'], ['para-gerar', 'Para gerar'], ['aguardando', 'Aguardando assinatura'], ['alteracao', 'Com alteração'], ['todas', 'Todas'], ['canceladas', 'Canceladas'], ['importados', 'Importados em conferência']];
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const centavos = (v: string) => reais(Number(BigInt(v)) / 100);
 const dataFechamento = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long', timeZone: 'UTC' });
-const textoEtapaAssinatura = {
-  BUFFET: 'Falta o buffet assinar',
-  LIBERAR: 'Falta liberar para a cliente',
-  CLIENTE: 'Com a cliente',
-};
-
-function situacao(i: ItemLista) {
-  // Cancelado é a situação principal, mesmo sem versão de referência válida (o valor continua oculto).
-  if (i.cancelado) return { texto: 'Cancelado', tom: 'neutro' };
-  // F1a: versões descartadas antes da primeira formalização não são cancelamento; a contratação pode ser retomada.
-  if (i.semVersao) return { texto: rotuloContrato(i.status, true), tom: 'alerta' };
-  if (i.referencia.diagnostico) return { texto: 'Conferir', tom: 'alerta' };
-  if (i.alteracao) return { texto: 'Alteração em andamento', tom: 'alerta' };
-  if (i.etapaAssinatura) return { texto: textoEtapaAssinatura[i.etapaAssinatura], tom: 'info' };
-  if (i.status === 'ASSINADO') return { texto: 'Assinado', tom: 'ok' };
-  return { texto: 'Em preparação', tom: 'neutro' };
-}
 function Pagamento({ f }: { f: FinanceiroLista }) {
   if (f.tipo === 'CONFERIR') return <span className={styles.chipAlerta}>Conferir pagamentos</span>;
   if (f.tipo === 'SEM_ASSINATURA') return <span className={styles.discreto}>—</span>;
@@ -51,14 +34,21 @@ function Pagamento({ f }: { f: FinanceiroLista }) {
  * `filtroInicial` vem da URL e `buscaInicial` da memória de `ContratoAdmin`; `onFiltro` avisa a troca, para voltar à lista
  * como estava. Se esses valores mudarem com a lista montada (ex.: item "Contratos" do menu), são reaplicados durante o render.
  */
-export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', buscaInicial = '', onFiltro }: { onAbrir(selecao: string): void; filtroInicial?: Aba; buscaInicial?: string; onFiltro?(aba: Aba, busca: string): void }) {
+/**
+ * F5: o selo de cada contrato vem pronto do servidor (`situacaoDoContrato`, o mesmo da ficha da cliente e do topo da tela
+ * do contrato). `clienteId` (D-F5-2) prende a lista à cliente vinda da ficha; `onLimparCliente` volta para todos.
+ */
+export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', buscaInicial = '', onFiltro, clienteId = null, onLimparCliente }: { onAbrir(selecao: string): void; filtroInicial?: Aba; buscaInicial?: string; onFiltro?(aba: Aba, busca: string): void; clienteId?: string | null; onLimparCliente?(aba: Aba, busca: string): void }) {
   const [aba, setAba] = useState<Aba>(filtroInicial), [texto, setTexto] = useState(buscaInicial), [busca, setBusca] = useState(buscaInicial);
   const [pagina, setPagina] = useState<Pagina | null>(null), [mais, setMais] = useState(false);
   const [estado, setEstado] = useState<'carregando' | 'ok' | 'erro'>('carregando'), [erro, setErro] = useState('');
-  const [daUrl, setDaUrl] = useState({ aba: filtroInicial, busca: buscaInicial });
-  if (daUrl.aba !== filtroInicial || daUrl.busca !== buscaInicial) {
-    setDaUrl({ aba: filtroInicial, busca: buscaInicial });
-    if (filtroInicial !== aba || buscaInicial !== busca) { setEstado('carregando'); setAba(filtroInicial); setBusca(buscaInicial); setTexto(buscaInicial); }
+  const [daUrl, setDaUrl] = useState({ aba: filtroInicial, busca: buscaInicial, clienteId });
+  if (daUrl.aba !== filtroInicial || daUrl.busca !== buscaInicial || daUrl.clienteId !== clienteId) {
+    setDaUrl({ aba: filtroInicial, busca: buscaInicial, clienteId });
+    // F5 (P3 do Astra): trocar a cliente descarta a página anterior, para as abas não mostrarem contagens de outra cliente
+    // enquanto carrega nem ao lado de um erro.
+    if (daUrl.clienteId !== clienteId) setPagina(null);
+    if (filtroInicial !== aba || buscaInicial !== busca || daUrl.clienteId !== clienteId) { setEstado('carregando'); setAba(filtroInicial); setBusca(buscaInicial); setTexto(buscaInicial); }
   }
   // Só a resposta do último pedido é aplicada (troca rápida de filtro ou busca).
   const pedido = useRef(0);
@@ -82,8 +72,8 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
   });
   // A linha com o botão some; o foco vai para o aviso de confirmação.
   useEffect(() => { if (aviso?.tipo === 'ok') avisoRef.current?.focus(); }, [aviso]);
-  async function ler(filtro: Filtro, termo: string, cursor: string | null) {
-    const q = new URLSearchParams({ filtro }); if (termo) q.set('busca', termo); if (cursor) q.set('cursor', cursor);
+  async function ler(filtro: Filtro, termo: string, cursor: string | null, cliente: string | null) {
+    const q = new URLSearchParams({ filtro }); if (termo) q.set('busca', termo); if (cursor) q.set('cursor', cursor); if (cliente) q.set('clienteId', cliente);
     const r = await adminFetch(`/api/admin/contratos/lista?${q}`), b = await r.json().catch(() => null);
     if (!r.ok || !b?.ok) throw new Error(r.status === 400 ? 'Use de 2 a 80 caracteres, ou uma data como 20/04/2027.' : b?.erro || 'Não foi possível carregar os contratos.');
     return b.data as Pagina;
@@ -93,19 +83,19 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
     const n = ++pedido.current;
     const reler = releitura.current;
     releitura.current = false;
-    ler(filtroDaAba(aba), busca, null).then((p) => { if (n === pedido.current) { setPagina(p); setEstado('ok'); setErroReleitura(''); setRelendo(false); } })
+    ler(filtroDaAba(aba), busca, null, clienteId).then((p) => { if (n === pedido.current) { setPagina(p); setEstado('ok'); setErroReleitura(''); setRelendo(false); } })
       .catch((e: Error) => {
         if (n !== pedido.current) return;
         if (reler) setErroReleitura(e.message); else { setErro(e.message); setEstado('erro'); }
         setRelendo(false);
       });
-  }, [aba, busca, recarga]);
+  }, [aba, busca, recarga, clienteId]);
   function trocarAba(a: Aba) { if (a !== aba) { setEstado('carregando'); setAviso(null); setErroReleitura(''); setAba(a); onFiltro?.(a, busca); } }
   function aplicarBusca(termo: string) { const t = termo.trim(); if (t !== busca) { setEstado('carregando'); setBusca(t); onFiltro?.(aba, t); } }
   async function carregarMais() {
     if (!pagina?.proximoCursor) return;
     const n = ++pedido.current; setMais(true);
-    try { const p = await ler(filtroDaAba(aba), busca, pagina.proximoCursor); if (n === pedido.current) setPagina({ ...pagina, proximoCursor: p.proximoCursor, itens: [...pagina.itens, ...p.itens] }); }
+    try { const p = await ler(filtroDaAba(aba), busca, pagina.proximoCursor, clienteId); if (n === pedido.current) setPagina({ ...pagina, proximoCursor: p.proximoCursor, itens: [...pagina.itens, ...p.itens] }); }
     catch (e) { if (n === pedido.current) { setErro((e as Error).message); setEstado('erro'); } }
     finally { setMais(false); }
   }
@@ -125,6 +115,7 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
       <Link className={styles.importarContrato} href="/clientes?acao=fechamento">Novo contrato</Link>
     </div>
     <div className={styles.chips} role="group" aria-label="Filtrar contratos">{ABAS.map(([id, rotulo]) => { const n = contagem(id); return <button key={id} type="button" aria-pressed={aba === id} onClick={() => trocarAba(id)}>{rotulo}{n != null ? ` · ${n}` : ''}</button>; })}</div>
+    {clienteId && <p role="status" className={styles.notice}>Contratos de {pagina?.cliente?.id === clienteId ? pagina.cliente.nome ?? 'cliente não encontrada nesta empresa' : 'uma cliente'}{onLimparCliente && <> · <button type="button" className={styles.documentButton} onClick={() => onLimparCliente(aba, busca)}>Ver todos os contratos</button></>}</p>}
     {aviso?.tipo === 'ok' && <p role="status" tabIndex={-1} ref={avisoRef}>{aviso.texto}</p>}
     {aviso?.tipo === 'erro' && <p role="alert" className={styles.notice}>{aviso.texto}</p>}
     {erroReleitura && <p role="alert" className={styles.notice}>{erroReleitura}</p>}
@@ -144,7 +135,7 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
           <span className={styles.chip}>Importado — em conferência</span><span className={styles.discreto}>sem valores até a integração</span></button></li>)}</ul>
         : <p className={styles.discreto}>Nenhum contrato importado em conferência.</p>)
       : (pagina.itens.length ? <>
-        <ul className={styles.listaItens}>{pagina.itens.map((i) => { const t = tituloFesta({ contratante: { nomeCompleto: i.contratante ?? 'Contratante não informado' }, aniversariante: { nome: i.aniversariante, idadeNoEvento: i.idade } }), s = situacao(i);
+        <ul className={styles.listaItens}>{pagina.itens.map((i) => { const t = tituloFesta({ contratante: { nomeCompleto: i.contratante ?? 'Contratante não informado' }, aniversariante: { nome: i.aniversariante, idadeNoEvento: i.idade } }), s = i.selo;
           return <li key={i.id}><button type="button" className={styles.linhaContrato} onClick={() => onAbrir(i.id)}>
             <span><strong>{t.titulo}{t.idade ? ` · ${t.idade}` : ''}</strong><span className={styles.discreto}>{[t.aniversariante ? i.contratante : null, i.dataEvento ? dataPorExtenso(i.dataEvento) : i.dataInvalida ? 'Conferir data' : 'Data não informada', i.pacote, i.convidados != null ? `${i.convidados} convidados` : null].filter(Boolean).join(' · ')}</span></span>
             <span className={s.tom === 'alerta' ? styles.chipAlerta : styles.chip}>{s.texto}</span>

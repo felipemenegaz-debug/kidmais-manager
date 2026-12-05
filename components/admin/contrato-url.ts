@@ -91,17 +91,31 @@ export function urlDaSelecao(pathname: string, atual: Pick<URLSearchParams, 'toS
  */
 export const ABAS_LISTA = ['proximas', 'para-gerar', 'aguardando', 'alteracao', 'todas', 'canceladas', 'importados'] as const;
 export type AbaLista = typeof ABAS_LISTA[number];
-export function listaDaUrl(params: Pick<URLSearchParams, 'get'>): { aba: AbaLista; emUso: boolean } {
-  const filtro = params.get('filtro');
-  return { aba: (ABAS_LISTA as readonly string[]).includes(filtro ?? '') ? filtro as AbaLista : 'proximas', emUso: filtro !== null };
+/**
+ * F5 (D-F5-2): `clienteId` prende a lista aos contratos de uma cliente (link "Ver todos os contratos desta cliente" da ficha).
+ * É um id, não um nome: pode ficar na URL. Com ele, a aba padrão é "Todas" (assinados e cancelados à vista pelo filtro), e
+ * o link da ficha vem sem `filtro`, para não reaproveitar um termo de busca antigo guardado na aba. Id inválido é ignorado.
+ */
+export function abaPadrao(params: Pick<URLSearchParams, 'get'>): AbaLista { return ehUuid(params.get('clienteId')) ? 'todas' : 'proximas'; }
+export function listaDaUrl(params: Pick<URLSearchParams, 'get'>): { aba: AbaLista; emUso: boolean; clienteId: string | null } {
+  const filtro = params.get('filtro'), clienteId = params.get('clienteId');
+  return { aba: (ABAS_LISTA as readonly string[]).includes(filtro ?? '') ? filtro as AbaLista : abaPadrao(params), emUso: filtro !== null, clienteId: ehUuid(clienteId) ? clienteId.toLowerCase() : null };
 }
 export function urlDaLista(pathname: string, atual: Pick<URLSearchParams, 'toString'>, aba: AbaLista, comBusca: boolean): string {
   const params = new URLSearchParams(atual.toString());
   params.delete('busca');
-  if (aba === 'proximas' && !comBusca) params.delete('filtro'); else params.set('filtro', aba);
+  if (aba === abaPadrao(params) && !comBusca) params.delete('filtro'); else params.set('filtro', aba);
   const q = params.toString();
   return q ? `${pathname}?${q}` : pathname;
 }
+/** "Ver todos" do aviso do filtro por cliente: tira só a cliente e mantém a aba que estava na tela. */
+export function urlSemCliente(pathname: string, atual: Pick<URLSearchParams, 'toString'>, aba: AbaLista, comBusca: boolean): string {
+  const params = new URLSearchParams(atual.toString());
+  params.delete('clienteId');
+  return urlDaLista(pathname, params, aba, comBusca);
+}
+/** Link da ficha da cliente (D-F5-2). */
+export const urlContratosDaCliente = (clienteId: string) => `/admin/contratos?clienteId=${encodeURIComponent(clienteId)}`;
 /**
  * URL sem o termo de links antigos; `null` quando não há o que tirar. Usada por `proxy.ts`, que redireciona antes de a
  * aplicação ser entregue (nenhum pedido da tela sai com o termo no Referer e a entrada do histórico já nasce sem ele), e por
