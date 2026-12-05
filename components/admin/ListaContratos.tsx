@@ -14,7 +14,7 @@ import styles from './contratos-ux.module.css';
  * para gerar contrato e de importados em conferência.
  */
 type Importado = { id: string; nome: string | null; data_evento: string | null; pacote: string | null; convidados: number | null };
-type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao' | 'clienteId' | 'status' | 'contratoId'> & { acao: Pick<Contratacao['acao'], 'href'> };
+type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao' | 'clienteId' | 'status' | 'contratoId'> & { acao: Pick<Contratacao['acao'], 'href'>; revisarProposta?: Contratacao['revisarProposta'] };
 type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean };
 type Aba = AbaLista;
 const ABAS: Array<[Aba, string]> = [['proximas', 'Próximas festas'], ['para-gerar', 'Para gerar'], ['aguardando', 'Aguardando assinatura'], ['alteracao', 'Com alteração'], ['todas', 'Todas'], ['canceladas', 'Canceladas'], ['importados', 'Importados em conferência']];
@@ -135,6 +135,7 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
           <span><strong>{i.cliente}</strong><span className={styles.discreto}>{dataFechamento.format(new Date(i.data))} · {i.inicio.slice(0, 5)}–{i.fim.slice(0, 5)} · {i.pacote} · {i.convidados} convidados</span></span>
           <span className={styles.chip}>{i.situacao}</span>
           <span className={styles.actions}><Link className={styles.importarContrato} href={i.acao.href} prefetch={false}>Gerar contrato</Link>
+            {i.revisarProposta && <Link className={styles.documentButton} href={i.revisarProposta.href} prefetch={false} data-revisar-proposta="">{i.revisarProposta.titulo}</Link>}
             {podeCancelarFechamento(i, pagina.podeCancelarFechamento === true) && <button type="button" className={styles.documentButton} disabled={cancelamento.ocupado || relendo} onClick={(e) => cancelamento.abrir(i.id, e.currentTarget)}>Cancelar fechamento</button>}</span>
         </li>)}</ul>
         : <p className={styles.discreto}>{busca ? 'Nenhum fechamento encontrado para esta busca.' : 'Nenhum fechamento esperando contrato.'}</p>)

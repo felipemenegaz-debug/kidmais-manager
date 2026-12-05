@@ -194,7 +194,8 @@ export type ConteudoCongelado = {
   pacote: { codigo: string; nome: string }; convidados: { reais: number; minimoFaturavel: number; faturados: number };
   cobranca: { modo: Cobranca; centavos: number };
   composicao: Composicao;
-  adicionais: Array<{ codigo: string; nome: string; quantidade: number; valorTotalCentavos: number; escolhas?: string[] }>;
+  adicionais: Array<{ codigo: string; nome: string; quantidade: number; valorTotalCentavos: number; escolhas?: string[];
+    adicionalId?: string; valorUnitarioCentavos?: number; quantidadeCobrada?: number }>;
   pagamento: { forma: string; descontoPercentual: number; condicaoPix: EntradaSalva['condicaoPix'] };
   referenciaEstrutural?: ReferenciaTabela;
   validaAte: string;
@@ -361,4 +362,46 @@ export function comparacaoComTabela(ref: ReferenciaTabela | undefined, convidado
     frases.push(`Valor negociado por convidado ${dif > 0 ? 'acima' : 'abaixo'} desta linha em ${brl(Math.abs(dif))}.`);
   }
   return frases;
+}
+
+/**
+ * Etapa 5 ("Revisar condições" de uma proposta concluída): o que muda entre as condições em vigor (o pedido atual) e a
+ * prévia. Só os campos que mudaram, cada um "antes → depois"; lista vazia = nada mudou.
+ */
+export function diferencaDasCondicoes(antes: ConteudoCongelado, depois: ConteudoCongelado): string[] {
+  const linhas: string[] = [];
+  const dif = (rotulo: string, a: string, d: string) => { if (a !== d) linhas.push(`${rotulo}: ${a} → ${d}`); };
+  const quando = (c: ConteudoCongelado) => `${dataCurta(c.data)} · ${c.inicio}–${c.fim}`;
+  dif('Data e horário', quando(antes), quando(depois));
+  dif('Salão', antes.salao?.nome ?? 'automático', depois.salao?.nome ?? 'automático');
+  dif('Pacote', antes.pacote.nome, depois.pacote.nome);
+  dif('Convidados', String(antes.convidados.reais), String(depois.convidados.reais));
+  dif('Convidados faturados', String(antes.convidados.faturados), String(depois.convidados.faturados));
+  const cobranca = (c: ConteudoCongelado) => `${brl(c.cobranca.centavos)} ${c.cobranca.modo === 'VALOR_FECHADO' ? 'pelo pacote' : 'por convidado'}`;
+  dif('Cobrança', cobranca(antes), cobranca(depois));
+  // r3 (Astra r2 P3): adicionais pela IDENTIDADE (id do adicional; o código nas versões sem id), com quantidade, preço
+  // unitário e total de cada item que mudou. Variações que se compensam no total aparecem item a item.
+  type Item = ConteudoCongelado['adicionais'][number];
+  const chave = (a: Item) => a.adicionalId ?? `codigo:${a.codigo}`;
+  const item = (a: Item) => `${a.quantidade} × ${a.valorUnitarioCentavos == null ? '-' : brl(a.valorUnitarioCentavos)} = ${brl(a.valorTotalCentavos)}`;
+  const mapa = (c: ConteudoCongelado) => new Map(c.adicionais.map((a) => [chave(a), a]));
+  const [mapaAntes, mapaDepois] = [mapa(antes), mapa(depois)];
+  for (const k of new Set([...mapaAntes.keys(), ...mapaDepois.keys()])) {
+    const a = mapaAntes.get(k);
+    const d = mapaDepois.get(k);
+    const nome = (d ?? a)!.nome;
+    dif(`Adicional ${nome}`, a ? item(a) : 'não incluído', d ? item(d) : 'retirado');
+  }
+  const forma = (c: ConteudoCongelado) => `${FORMAS.find((f) => f.valor === c.pagamento.forma)?.rotulo ?? c.pagamento.forma} (desconto de ${c.pagamento.descontoPercentual}%)`;
+  dif('Forma de pagamento', forma(antes), forma(depois));
+  // r2 (Astra r1 P3): a condição Pix (entrada, parcela e quantidade) vai para o fechamento e o contrato; muda mesmo com o
+  // total igual.
+  const pix = (c: ConteudoCongelado) => {
+    const p = c.pagamento.condicaoPix;
+    if (!p || (p.entradaCentavos == null && p.parcelaCentavos == null && p.quantidadeParcelas == null)) return 'sem condição Pix';
+    return `entrada ${p.entradaCentavos == null ? '-' : brl(p.entradaCentavos)}, ${p.quantidadeParcelas ?? '-'} × ${p.parcelaCentavos == null ? '-' : brl(p.parcelaCentavos)}`;
+  };
+  dif('Condição Pix', pix(antes), pix(depois));
+  dif('Valor do contrato', brl(antes.composicao.valorContratoCentavos), brl(depois.composicao.valorContratoCentavos));
+  return linhas;
 }

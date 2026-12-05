@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { dialogo } from '@/components/JanelaConfirmacao';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { PACOTES_FECHAMENTO_V1 } from '@/components/fechamento/data';
@@ -10,9 +10,10 @@ import { resumoDasCausas, useCausasDoDia } from '../CausasDaIndisponibilidade';
 import { ROTULO_SITUACAO } from './PropostasDaData';
 import { mensagemDoErro } from './mensagens';
 import {
-  FORMAS, brl, comparacaoComTabela, dataCurta, entradaDoFormulario, formularioDaProposta,
-  formularioVazio, horarioDe, instanteCurto, linkDaProposta, partesDoHorario, type ConteudoCongelado, type Formulario,
+  FORMAS, brl, comparacaoComTabela, dataCurta, diferencaDasCondicoes, entradaDoFormulario, formularioDaProposta,
+  formularioVazio, horarioDe, instanteCurto, linkDaProposta, partesDoHorario, validadeIso, validadePadrao, type ConteudoCongelado, type Formulario,
 } from './formulario';
+import { avisoDaRevisaoConcluida, caminhoDoPedido, explicacaoDoPedido, revisavel, rotuloDoPedido, type PedidoDaProposta } from './pos-conclusao';
 import styles from '../revisao-fechamento.module.css';
 
 /**
@@ -41,6 +42,10 @@ type Detalhe = {
   vigente: { id: string; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
   rascunho: { versaoBaseId: string | null; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
   versoes: Versao[];
+  /** Etapa 5: situação do pedido da proposta concluída (null nas demais). */
+  pedido?: PedidoDaProposta | null;
+  /** r3 (Astra r2 P2): salão efetivo do pedido da concluída e a origem (atribuído pela equipe ou o da proposta). */
+  salaoEfetivo?: { id: string; nome: string; origem: 'EQUIPE' | 'PROPOSTA' } | null;
 };
 type Horario = { inicio: string; fim: string; ajusteMinutos: number; status: string };
 type Periodo = { configuracaoId: string; nome: string; codigo: string; horarios: Horario[] };
@@ -50,9 +55,10 @@ type Agenda = {
 };
 type Salao = { id: string; nome: string; elegivel: boolean; ocupacoes: unknown[] };
 type Adicional = { codigo?: string; nome: string; preco: number; unidadeCobranca: string };
-type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null };
+/** r3 (Astra r2 P1): a prévia traz a assinatura das condições resolvidas; publicar/aplicar só com ela, para o formulário atual. */
+type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null; assinaturaCondicoes: string | null };
 type Inicial = { unidadeId: string; data: string; pacote: string; configuracaoId: string };
-type Resultado = { ok: true; data: unknown } | { ok: false; mensagem: string; status: number; codigo: string };
+type Resultado = { ok: true; data: unknown } | { ok: false; mensagem: string; status: number; codigo: string; detalhes?: unknown };
 const API = '/api/admin/propostas-fechamento';
 const json = (corpo: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
 
@@ -61,7 +67,8 @@ async function chamar(url: string, init?: RequestInit): Promise<Resultado> {
     const r = await adminFetch(url, init ?? { cache: 'no-store' });
     const corpo = await r.json().catch(() => null);
     if (r.ok && corpo?.ok !== false) return { ok: true, data: corpo?.data ?? corpo };
-    return { ok: false, mensagem: mensagemDoErro(r.status, corpo), status: r.status, codigo: typeof corpo?.codigo === 'string' ? corpo.codigo : '' };
+    return { ok: false, mensagem: mensagemDoErro(r.status, corpo), status: r.status, codigo: typeof corpo?.codigo === 'string' ? corpo.codigo : '',
+      detalhes: corpo?.detalhes ?? null };
   } catch {
     return { ok: false, mensagem: mensagemDoErro(0, null), status: 0, codigo: '' };
   }
@@ -105,8 +112,20 @@ const RESPOSTA = {
   publicacao: (d: Record<string, unknown>) => texto(d.versaoId) && (d.token === null || typeof d.token === 'string') && estadoValido(d.estado),
   novoLink: (d: Record<string, unknown>) => typeof d.token === 'string' && d.token.length > 0 && estadoValido(d.estado),
   cancelamento: (d: Record<string, unknown>) => d.situacao === 'CANCELADA' && estadoValido(d.estado),
+  // Etapa 5: revisão da proposta concluída (POST .../revisar-concluida); a proposta continua CONCLUIDA.
+  revisaoConcluida: (d: Record<string, unknown>) => texto(d.versaoId) && d.situacao === 'CONCLUIDA' && estadoValido(d.estado),
   detalhe: (d: Record<string, unknown>) => ehUuid(d.id) && typeof d.situacao === 'string' && Array.isArray(d.versoes) && estadoValido(d.estado),
 };
+/** r3: prévia que vale para publicar/aplicar: horário livre, conteúdo e assinatura no formato. */
+const previaValida = (p: Previa | null): p is Previa & { conteudo: ConteudoCongelado; assinaturaCondicoes: string } =>
+  Boolean(p && p.horario.situacao === 'LIVRE' && p.conteudo && typeof p.assinaturaCondicoes === 'string' && MARCA.test(p.assinaturaCondicoes));
+/** r3: prévia nova devolvida no 409 CONDICOES_MUDARAM (detalhes.previa); fora do formato = null. */
+function previaDoConflito(detalhes: unknown): Previa | null {
+  const p = detalhes && typeof detalhes === 'object' ? (detalhes as { previa?: unknown }).previa : null;
+  if (!p || typeof p !== 'object') return null;
+  const c = p as Previa;
+  return previaValida(c) ? c : null;
+}
 /** Conflito de estado (r4) e o código antigo da r1–r3: o mesmo quadro. */
 const CONFLITO = new Set(['PROPOSTA_ALTERADA', 'PROPOSTA_REVISADA']);
 
@@ -146,6 +165,8 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const [carregando, setCarregando] = useState(Boolean(idInicial));
   const [form, setForm] = useState<Formulario>(() => formularioVazio(inicial));
   const [previa, setPrevia] = useState<Previa | null>(null);
+  // r3 (Astra r2 P1): 409 CONDICOES_MUDARAM — a prévia conferida antes e a nova (mostrada); só um novo clique confirma.
+  const [condicoesMudaram, setCondicoesMudaram] = useState<{ antes: ConteudoCongelado } | null>(null);
   const [mensagem, setMensagem] = useState('');
   const [aviso, setAviso] = useState('');
   // 'previa' deixa os campos editáveis (a resposta é descartada se mudarem); 'gravando' trava os campos.
@@ -181,6 +202,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const revisaoForm = useRef(0);
   // O quadro de conflito estava aberto quando a leitura foi pedida (aviso depois de aplicar).
   const conflitoRef = useRef(false);
+  // Etapa 5: modo "Revisar condições" da proposta concluída (só a Gestão, só com o pedido revisável). A unidade e o nome
+  // ficam travados; a publicação vai para .../revisar-concluida; a prévia mostra a diferença para as condições em vigor.
+  const [revisandoConcluida, setRevisandoConcluida] = useState(false);
 
   function definirEstado(valor: Estado | null) {
     estadoRef.current = valor;
@@ -203,7 +227,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     formRef.current = f;
     revisaoForm.current += 1;
     setForm(f);
+    // r3: qualquer edição invalida a prévia e a assinatura (publicar/aplicar voltam a pedir "Ver prévia").
     setPrevia(null);
+    setCondicoesMudaram(null);
   }
 
   // Detalhe da proposta (Revisar proposta).
@@ -230,7 +256,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       setLinkUnico((l) => (l && l.geracao !== d.estado.geracaoLink ? null : l));
       if (!aplicarNaLeitura.current) return;
       // Formulário e estado chegam juntos, da mesma leitura.
-      const gravado = d.rascunho ?? d.vigente;
+      // r2 (Astra r1 P1): a concluída abre e recarrega só da vigente (o que a cliente aceitou). Um rascunho anterior à
+      // conclusão nunca entra no formulário; a marca dele continua no estado esperado (o servidor o descarta ao aplicar).
+      const gravado = d.situacao === 'CONCLUIDA' ? d.vigente : (d.rascunho ?? d.vigente);
       if (gravado) aplicarForm(formularioDaProposta(gravado.conteudo, gravado.motivoInterno, gravado.validaAte, pacotes));
       setHorarioAConferir(false);
       definirEstado(d.estado);
@@ -284,7 +312,9 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   }, [agenda]);
 
   const situacao = detalhe?.situacao ?? null;
-  const editavel = !propostaId || (detalhe !== null && ['RASCUNHO', 'EMITIDA', 'EXPIRADA'].includes(situacao ?? ''));
+  // Etapa 5: a concluída só entra no formulário pelo modo "Revisar condições", com o pedido revisável e a Gestão.
+  const modoConcluida = revisandoConcluida && situacao === 'CONCLUIDA' && gestao && revisavel(detalhe?.pedido);
+  const editavel = !propostaId || (detalhe !== null && (['RASCUNHO', 'EMITIDA', 'EXPIRADA'].includes(situacao ?? '') || modoConcluida));
   const publicada = situacao === 'EMITIDA' || situacao === 'EXPIRADA';
   const periodos = agenda?.periodos ?? null;
   const horarioNaLista = (periodos ?? []).some((p) => p.horarios.some((h) => horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos) === form.horario));
@@ -363,10 +393,13 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     if (!entrada) return;
     const pedida = revisaoForm.current;
     setEnviando('previa'); setMensagem(''); setAviso('');
-    const r = await chamar(`${API}/previa`, json(entrada));
+    // r2 (Astra r1 P3): a prévia da concluída é calculada no contexto da proposta (mesmo critério físico da aplicação).
+    const rotaPrevia = modoConcluida && propostaId ? `${API}/${encodeURIComponent(propostaId)}/previa-revisao-concluida` : `${API}/previa`;
+    const r = await chamar(rotaPrevia, json(entrada));
     setEnviando(null);
     // A resposta vale só para o formulário que a pediu; se algum campo mudou, é descartada.
     if (pedida !== revisaoForm.current) return;
+    setCondicoesMudaram(null);
     if (!r.ok) { setPrevia(null); setMensagem(r.mensagem); return; }
     setPrevia(r.data as Previa);
   }
@@ -410,8 +443,12 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
 
   async function publicar() {
     if (conflito || falhaLeitura) return;
+    // r3 (Astra r2 P1): só com a prévia do formulário atual; a gravação leva a assinatura das condições conferidas.
+    const conferida = previaValida(previa) ? previa : null;
+    if (!conferida) { setMensagem('Use "Ver prévia" e confira os valores antes de publicar.'); return; }
     const entrada = montar();
     if (!entrada) return;
+    const pedida = revisaoForm.current;
     setEnviando('gravando'); setMensagem(''); setAviso('');
     let id = propostaId;
     if (!id) {
@@ -426,16 +463,53 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       }
     }
     const estadoEsperado = estadoRef.current;
+    const concluida = estadoEsperado?.situacao === 'CONCLUIDA';
+    if (concluida && !modoConcluida) { setEnviando(null); return; }
     const revisar = estadoEsperado !== null && estadoEsperado.situacao !== 'RASCUNHO';
     // A mesma chave só para repetir exatamente o mesmo pedido (resposta perdida), com o MESMO estado; qualquer mudança, chave nova.
     const semChave = JSON.stringify({ id, revisar, estadoEsperado, entrada });
     if (publicacao.current?.corpo !== semChave) publicacao.current = { chave: `pub-${crypto.randomUUID()}`, corpo: semChave };
-    const r = await gravar(`${API}/${encodeURIComponent(id)}/${revisar ? 'revisar' : 'publicar'}`,
-      json({ ...entrada, chavePublicacao: publicacao.current.chave, estadoEsperado }), RESPOSTA.publicacao);
+    const rota = concluida ? 'revisar-concluida' : revisar ? 'revisar' : 'publicar';
+    const r = await gravar(`${API}/${encodeURIComponent(id)}/${rota}`,
+      json({ ...entrada, chavePublicacao: publicacao.current.chave, estadoEsperado, assinaturaCondicoes: conferida.assinaturaCondicoes }),
+      concluida ? RESPOSTA.revisaoConcluida : RESPOSTA.publicacao);
     setEnviando(null);
     if (id !== propostaId) assumirProposta(id);
-    if (!r.ok) { aoFalhar(r); return; }
+    if (!r.ok) {
+      // r3 (Astra r2 P1): as condições mudaram entre a prévia e o clique (regra de pagamento, preço, salão na Agenda). Nada foi
+      // gravado: a tela mostra os valores novos e pede para confirmar de novo (o próximo clique leva a assinatura nova).
+      const nova = r.codigo === 'CONDICOES_MUDARAM' ? previaDoConflito(r.detalhes) : null;
+      if (r.codigo === 'CONDICOES_MUDARAM') {
+        if (nova && pedida === revisaoForm.current) {
+          setPrevia(nova);
+          setCondicoesMudaram({ antes: conferida.conteudo });
+          setMensagem('');
+        } else {
+          setPrevia(null);
+          setCondicoesMudaram(null);
+          setMensagem('As condições mudaram desde a prévia. Use "Ver prévia" de novo e confira os valores.');
+        }
+        return;
+      }
+      aoFalhar(r);
+      // Etapa 5: o pedido saiu do estado revisável (contrato, pré-reserva, cancelamento): sai do modo e relê a situação, que
+      // mostra a explicação e o caminho. O que foi digitado não é gravado.
+      // r2: a releitura também reaplica as condições em vigor, para o digitado não voltar se o pedido ficar revisável de novo.
+      if (concluida && r.codigo === 'REVISAO_POS_CONCLUSAO_BLOQUEADA') { setRevisandoConcluida(false); marcarAplicacao(true); setRevisao((n) => n + 1); }
+      return;
+    }
     publicacao.current = null;
+    setCondicoesMudaram(null);
+    if (concluida) {
+      const dados = r.data as { estado: Estado; buffet?: unknown };
+      definirEstado(dados.estado);
+      setRevisandoConcluida(false);
+      setPrevia(null);
+      setAviso(avisoDaRevisaoConcluida(dados.buffet));
+      marcarAplicacao(true);
+      setRevisao((n) => n + 1);
+      return;
+    }
     const dados = r.data as { token?: string | null; enderecoBuffet?: string | null; estado: Estado };
     definirEstado(dados.estado);
     if (dados.token) setLinkUnico({ segredo: dados.token, endereco: dados.enderecoBuffet ?? null, copiado: false, geracao: dados.estado.geracaoLink });
@@ -506,6 +580,29 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
     setRevisao((n) => n + 1);
   }
 
+  /** Etapa 5: entra no modo "Revisar condições" com o formulário das condições em vigor (a última leitura). */
+  function entrarRevisaoConcluida() {
+    const vigente = detalhe?.vigente;
+    if (!vigente) return;
+    setMensagem(''); setAviso('');
+    // A validade da versão nova precisa estar no futuro e antes da festa; a vencida vira a sugestão padrão (editável).
+    const atual = formRef.current;
+    const iso = validadeIso(atual.validaAte);
+    if (!iso || new Date(iso).getTime() <= Date.now()) aplicarForm({ ...atual, validaAte: validadePadrao() });
+    setPrevia(null);
+    setCondicoesMudaram(null);
+    setRevisandoConcluida(true);
+  }
+
+  /** Sai do modo sem gravar: relê e reaplica as condições em vigor (nada digitado é enviado). */
+  function sairRevisaoConcluida() {
+    setRevisandoConcluida(false);
+    setMensagem(''); setAviso('');
+    publicacao.current = null;
+    marcarAplicacao(true);
+    setRevisao((n) => n + 1);
+  }
+
   async function copiar() {
     const link = linkUnico ? linkDaProposta(linkUnico.endereco ?? detalhe?.enderecoBuffet, linkUnico.segredo) : null;
     if (!link || !linkUnico) return;
@@ -570,12 +667,12 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       {voltar}
       <h1>{titulo}</h1>
       <p className={styles.intro}>Situação: {ROTULO_SITUACAO[detalhe.situacao] ?? detalhe.situacao}</p>
+      {/* Etapa 5: a recusa da revisão (pedido bloqueado nesse meio) fica visível ao voltar para a consulta. */}
+      {/* r2 (Astra r1 P2): a releitura falhou depois de sair ou aplicar: "Tentar de novo" relê sem reenviar nada. */}
+      {falhaLeitura ? quadroFalhaLeitura : mensagem && <p className={styles.error} role="alert">{mensagem}</p>}
       {aviso && <p className={styles.pending} role="status">{aviso}</p>}
-      {detalhe.situacao === 'CONCLUIDA' && <section className={styles.card} data-concluida="">
-        <h2>Proposta concluída</h2>
-        <p>A cliente concluiu esta proposta e o fechamento foi criado. Mudanças depois da conclusão são feitas no fechamento, não aqui.</p>
-        {detalhe.fechamentoId && <p><a href={`/admin/fechamentos/${encodeURIComponent(detalhe.fechamentoId)}/revisao`}>Abrir o fechamento</a></p>}
-      </section>}
+      {detalhe.situacao === 'CONCLUIDA' && quadroConcluida(detalhe, gestao,
+        <button type="button" disabled={!detalhe.vigente || estado === null || aplicando || falhaLeitura} onClick={entrarRevisaoConcluida} data-entrar-revisao="">Revisar condições</button>)}
       {detalhe.situacao === 'CANCELADA' && <p className={styles.pending}>Esta proposta foi cancelada. Ela fica só para consulta.</p>}
       {c && resumo(c)}
       {historico}
@@ -593,6 +690,10 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const adicionaisDisponiveis = valorLido(adicionaisLidos);
   const opcoesAdicionais = (adicionaisDisponiveis ?? []).filter((a) => a.codigo && !form.adicionais.some((s) => s.codigo === a.codigo));
   const conteudoPrevia = previa?.conteudo ?? null;
+  // r3 (Astra r2 P2): salão atribuído pela equipe na concluída: nome mostrado, seletor travado, troca pela Agenda.
+  const salaoDaEquipe = modoConcluida && detalhe?.salaoEfetivo?.origem === 'EQUIPE' ? detalhe.salaoEfetivo : null;
+  const podePublicar = previaValida(previa);
+  const rotuloPublicar = modoConcluida ? 'Aplicar a revisão ao pedido' : revisando ? 'Publicar revisão' : 'Publicar proposta';
   const comparacao = conteudoPrevia ? comparacaoComTabela(conteudoPrevia.referenciaEstrutural, conteudoPrevia.convidados.reais,
     conteudoPrevia.cobranca, conteudoPrevia.pacote.nome) : [];
   return <main className={styles.page}>
@@ -602,12 +703,19 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
       {situacao ? `Situação: ${ROTULO_SITUACAO[situacao] ?? situacao}. ` : ''}
       Proposta com condições negociadas para uma cliente. O pacote pode ser qualquer um da empresa, mesmo fora da regra do dia.
     </p>
+    {modoConcluida && <section className={styles.card} data-revisar-condicoes="" role="note">
+      <h2>Revisar condições</h2>
+      <p>A cliente já concluiu esta proposta. A revisão atualiza o pedido (valores, adicionais, pagamento, data e horário); os dados da cliente continuam os mesmos e o link dela continua como concluído.</p>
+      <p>A unidade e o nome de referência não mudam. Se o buffet escolhido pela cliente não valer para as novas condições, ele volta a pendente.</p>
+      {/* r2 (Astra r1 P3): com o quadro de conflito aberto, a única saída é "Abrir a versão atual". */}
+      {!conflito && <div className={styles.actions}><button type="button" disabled={enviando !== null} onClick={sairRevisaoConcluida}>Sair sem revisar</button></div>}
+    </section>}
     {situacao === 'EXPIRADA' && <p className={styles.pending} role="status">Esta proposta venceu. Informe uma nova validade e publique a revisão para a cliente voltar a ver a proposta.</p>}
     {falhaLeitura ? quadroFalhaLeitura : mensagem && <p className={styles.error} role="alert">{mensagem}</p>}
     {aviso && <p className={styles.pending} role="status">{aviso}</p>}
     {conflito && <section className={styles.card} data-conflito="" role="alert">
       <h2>A proposta mudou</h2>
-      <p>Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.</p>
+      <p>Esta proposta mudou desde que você a abriu. Para não gravar por cima, abra a versão atual.</p>
       <div className={styles.actions}><button type="button" onClick={abrirVersaoAtual} disabled={aplicando && !falhaLeitura}>Abrir a versão atual</button></div>
     </section>}
     {quadroLink}
@@ -619,10 +727,11 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
         <fieldset className={styles.card} disabled={bloqueado}>
           <legend>Cliente e festa</legend>
           <label>Nome de referência da cliente
-            <input value={form.nomeReferencia} maxLength={200} onChange={(e) => mudar('nomeReferencia', e.target.value)} />
+            <input value={form.nomeReferencia} maxLength={200} readOnly={modoConcluida} onChange={(e) => mudar('nomeReferencia', e.target.value)} />
           </label>
+          {modoConcluida && opcoesUnidade.length < 2 && detalhe?.vigente?.conteudo.unidade && <p className={styles.intro} data-unidade-travada="">Unidade: {detalhe.vigente.conteudo.unidade.nome} (não muda)</p>}
           {opcoesUnidade.length >= 2 && <label>Unidade
-            <select value={form.unidadeId} onChange={(e) => { mudar('unidadeId', e.target.value); mudar('horario', ''); mudar('salaoId', ''); }}>
+            <select value={form.unidadeId} disabled={modoConcluida} data-unidade-travada={modoConcluida ? '' : undefined} onChange={(e) => { mudar('unidadeId', e.target.value); mudar('horario', ''); mudar('salaoId', ''); }}>
               {!regime && <option value="">Escolha a unidade</option>}
               {opcoesUnidade.map((u) => <option key={u.id || 'principal'} value={u.id}>{u.nome}</option>)}
             </select>
@@ -648,7 +757,13 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
           {horarioSumiu && <p className={styles.pending} role="status" data-horario-sumiu="">
             O horário escolhido não existe no pacote novo ({horario.inicio}–{horario.fim}). Escolha o horário de novo.
           </p>}
-          {saloesDoDia.length > 0 && <label>Salão
+          {salaoDaEquipe && <>
+            <label>Salão
+              <select value={salaoDaEquipe.id} disabled data-salao-travado=""><option value={salaoDaEquipe.id}>{salaoDaEquipe.nome}</option></select>
+            </label>
+            <p className={styles.intro} data-salao-equipe="">Salão {salaoDaEquipe.nome}, atribuído pela equipe. Ele não muda por esta revisão; para trocar o salão, use a Agenda.</p>
+          </>}
+          {!salaoDaEquipe && saloesDoDia.length > 0 && <label>Salão
             <select value={form.salaoId} onChange={(e) => mudar('salaoId', e.target.value)}>
               <option value="">Automático (o primeiro salão livre que comporta os convidados)</option>
               {saloesDoDia.filter((s) => s.elegivel).map((s) => <option key={s.id} value={s.id}>{s.nome}{s.ocupacoes.length ? ' (tem festa neste dia)' : ''}</option>)}
@@ -735,13 +850,25 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
 
         <div className={styles.actions}>
           <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void verPrevia()}>Ver prévia</button>
-          <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void salvarRascunho()}>Salvar rascunho</button>
+          {!modoConcluida && <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void salvarRascunho()}>Salvar rascunho</button>}
           {gestao
-            ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura} onClick={() => void publicar()}>{revisando ? 'Publicar revisão' : 'Publicar proposta'}</button>
+            ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura || !podePublicar} data-publicar="" onClick={() => void publicar()}>
+              {condicoesMudaram ? `Confirmar os valores novos: ${rotuloPublicar.charAt(0).toLowerCase()}${rotuloPublicar.slice(1)}` : rotuloPublicar}</button>
             : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>}
           {gestao && situacao === 'EMITIDA' && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void novoLink(e.currentTarget)}>Gerar novo link</button>}
           {propostaId && (situacao === 'RASCUNHO' || (publicada && gestao)) && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void cancelar(e.currentTarget)}>Cancelar proposta</button>}
         </div>
+        {gestao && !podePublicar && !bloqueado && <p className={styles.intro} data-previa-pendente="">
+          {modoConcluida ? 'Para aplicar' : 'Para publicar'}, use &quot;Ver prévia&quot; e confira os valores. Qualquer mudança no formulário pede uma prévia nova.
+        </p>}
+        {condicoesMudaram && conteudoPrevia && <section className={styles.card} data-condicoes-mudaram="" role="alert">
+          <h2>As condições mudaram desde a prévia</h2>
+          <p>Nada foi gravado. Confira os valores novos abaixo e na prévia ao lado; para seguir, confirme de novo.</p>
+          {(() => {
+            const linhas = diferencaDasCondicoes(condicoesMudaram.antes, conteudoPrevia);
+            return linhas.length ? <ul>{linhas.map((l) => <li key={l}>{l}</li>)}</ul> : <p>Valor do contrato agora: {brl(conteudoPrevia.composicao.valorContratoCentavos)}.</p>;
+          })()}
+        </section>}
         {historico}
       </div>
 
@@ -750,10 +877,40 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
         {!previa && <p>Use &quot;Ver prévia&quot; para conferir o valor antes de salvar ou publicar.</p>}
         {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status">Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'}</p>}
         {conteudoPrevia && composicao(conteudoPrevia)}
+        {modoConcluida && conteudoPrevia && detalhe?.vigente && diferenca(detalhe.vigente.conteudo, conteudoPrevia)}
         {comparacao.length > 0 && <><hr /><h2>Comparação com a tabela</h2>{comparacao.map((f) => <p key={f}>{f}</p>)}</>}
       </aside>
     </div>
   </main>;
+}
+
+/** Etapa 5: diferença entre as condições em vigor e a prévia ("antes → depois"). */
+function diferenca(antes: ConteudoCongelado, depois: ConteudoCongelado) {
+  const linhas = diferencaDasCondicoes(antes, depois);
+  return <div data-diferenca="">
+    <hr />
+    <h2>O que muda no pedido</h2>
+    {linhas.length === 0 ? <p>Nada muda em relação às condições em vigor.</p> : <ul>{linhas.map((l) => <li key={l}>{l}</li>)}</ul>}
+  </div>;
+}
+
+/**
+ * Etapa 5: quadro da proposta concluída. Revisável: a Gestão entra em "Revisar condições"; a Equipe só consulta.
+ * Bloqueada: a explicação e o caminho (pedido, contrato ou festa).
+ */
+function quadroConcluida(d: Detalhe, gestao: boolean, botaoRevisar: ReactNode) {
+  const pedido = d.pedido ?? null;
+  const caminho = pedido ? caminhoDoPedido(pedido) : null;
+  return <section className={styles.card} data-concluida="" data-situacao-pedido={pedido?.situacao ?? ''}>
+    <h2>Proposta concluída</h2>
+    <p>A cliente concluiu esta proposta e o pedido foi criado.{pedido ? ` Situação do pedido: ${rotuloDoPedido(pedido)}.` : ''}</p>
+    {pedido && <p>{explicacaoDoPedido(pedido)}</p>}
+    {d.salaoEfetivo?.origem === 'EQUIPE' && <p data-salao-equipe="">Salão do pedido: {d.salaoEfetivo.nome}, atribuído pela equipe (a troca é feita pela Agenda).</p>}
+    {revisavel(pedido) && (gestao
+      ? <div className={styles.actions}>{botaoRevisar}</div>
+      : <p className={styles.intro} data-revisao-gestao="">A revisão das condições é feita pela Gestão.</p>)}
+    {caminho && <div className={styles.actions}><a className={styles.caminhoBotao} href={caminho.href} data-caminho-pedido="">{caminho.titulo}</a></div>}
+  </section>;
 }
 
 function composicao(c: ConteudoCongelado) {

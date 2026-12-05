@@ -382,3 +382,16 @@ test('F1a: sem versão para assinar aparece com o selo próprio (não "Cancelado
   assert.match(linhas[1], /Cancelado/); assert.doesNotMatch(linhas[1], /Sem versão para assinar/);
   assert.match(linhas[2], /Com a cliente/); assert.match(linhas[3], /Assinado/);
 });
+
+test('Etapa 5: Para gerar de base NEGOCIADA mostra "Revisar proposta" ao lado de "Gerar contrato"; os demais, não', async () => {
+  const proposta = '/admin/fechamentos/negociados/aaaaaaaa-0000-4000-8000-0000000000aa';
+  const aba = contratoUrl.listaDaUrl(new URLSearchParams('filtro=para-gerar')).aba;
+  const m = montar(async () => ok({ itens: [], proximoCursor: null, contagens, importados: [],
+    paraGerar: [fechamento(1, { revisarProposta: { titulo: 'Revisar proposta', href: proposta } }), fechamento(2)] }), aba);
+  const r = await m.ciclo();
+  const links = elementos(r).filter(e => e.type === Link && e.props.href !== '/clientes?acao=fechamento').map(e => [texto(e), e.props.href]);
+  assert.deepEqual(links, [
+    ['Gerar contrato', '/admin/fechamentos/1/revisao'], ['Revisar proposta', proposta],
+    ['Gerar contrato', '/admin/fechamentos/2/revisao'],
+  ]);
+});

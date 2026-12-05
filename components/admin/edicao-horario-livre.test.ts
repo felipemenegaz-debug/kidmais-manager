@@ -8,6 +8,7 @@ import * as errosPreco from '../../lib/comercial/services/errors.ts';
 import { manterDescontoDoDia, preservarPrecoHistorico } from '../../lib/fechamentos/revisao-preco.ts';
 import { duracaoAceita, duracaoDoIntervalo } from '../../lib/disponibilidade/services/horario.utils.ts';
 import { gerarCandidatosLivres } from '../../lib/disponibilidade/services/availability.service.ts';
+import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
 /**
  * Parecer do Astra (P2, 22/10/2026): na tela de edição, o horário livre oferecia só candidatos de 4 horas. Cenário:
@@ -89,7 +90,7 @@ test('tela de edição: envia a duração atual, oferece 15h–18h livre e grava
   const urls: string[] = [];
   const salvos: Record<string, unknown>[] = [];
   const tela = carregarComponente('components/admin/EdicaoFesta.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
     '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }) },
@@ -160,7 +161,7 @@ test('edição: festa em horário antigo fora da lista — período atual visív
   const urls: string[] = [];
   const salvos: Record<string, unknown>[] = [];
   const tela = carregarComponente('components/admin/EdicaoFesta.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
     '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }) },

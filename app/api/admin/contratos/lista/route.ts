@@ -36,8 +36,11 @@ export async function GET(request: NextRequest) {
         .filter((i) => !busca.data || i.data === busca.data)
         // clienteId, status e contratoId: a tela mostra "Cancelar fechamento" só no item AGUARDANDO_CONTRATO, com cliente e
         // sem contrato, e só com podeCancelarFechamento (condição por empresa da revisão, uma leitura por resposta).
-        .map(({ id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao }) => ({
+        .map(({ id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao, revisarProposta }) => ({
           id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao: { href: acao.href },
+          // Etapa 5: pedido negociado sem contrato também oferece "Revisar proposta"; r2: a chave só existe com o link (TABELA
+          // e a chave desligada mantêm o formato anterior).
+          ...(revisarProposta ? { revisarProposta } : {}),
         }));
       const candidato = paraGerar.some((i) => i.status === 'AGUARDANDO_CONTRATO' && i.contratoId === null && i.clienteId);
       const podeCancelarFechamento = candidato && await podeCancelarFechamentoNaEmpresa(tx, tenant);

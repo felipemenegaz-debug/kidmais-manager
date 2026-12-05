@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ContratoSnapshotV1 } from '@/lib/contratos/repositories/models';
 import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
+import { hrefRevisarPropostaDoErro } from '@/lib/fechamentos/propostas/revisar-proposta';
 import { enderecoFinal } from '@/lib/enderecos/cliente';
 import { guardarBuscaNaAba, lerBuscaDaAba } from '@/lib/http/busca-na-aba';
 import { formatarFormaPagamento, formatarMoeda, formatarCondicaoPix } from '@/lib/contratos/documento/formatters';
@@ -152,6 +153,9 @@ export default function ContratoAdmin() {
     // (declarado aqui porque `load`, abaixo, também usa o rascunho das observações)
     const rascunhoNota = useRef<{ chave: string; editado: boolean }>({ chave: '', editado: false });
     const avisosPdf = useRef(new Map<string, string>());
+    /** Etapa 5: endereço de "Revisar proposta" da última recusa FECHAMENTO_NEGOCIADO (null nas demais). Vale só enquanto a
+     *  mensagem na tela for a dessa recusa. */
+    const [revisarPropostaErro, setRevisarPropostaErro] = useState<{ erro: string; href: string } | null>(null);
     const [note, setNote] = useState(''), [error, setError] = useState(''), [ocupados, setOcupados] = useState<ReadonlySet<string>>(() => new Set()), [senha, setSenha] = useState(''), [motivo, setMotivo] = useState(''), [tipo, setTipo] = useState('NOVA_VERSAO');
     const chaveAssinatura = useRef<ChaveAssinatura | null>(null);
     // P2 do Astra r4: geração da visita ao contrato. Sobe a cada troca de contrato (inclusive A → B → A); a geração em vigor
@@ -320,7 +324,7 @@ export default function ContratoAdmin() {
     // F3a-2 (Astra r3): `confirmado` = o servidor gravou (b.ok), mesmo que a tela tenha mudado ou a releitura falhado;
     // `data` vem junto para o chamador continuar o que pertence ao contrato (ex.: o PDF da revisão salva).
     const enviar = async (vale: () => boolean, selecao: string, body: Record<string, unknown>, url: string):Promise<{ok:boolean;data?:unknown;codigo?:string;incerta?:boolean;semReleitura?:boolean;confirmado?:boolean;erro?:string}> => {
-        setError(''); setConferido(null); setAvisoDescarte('');
+        setError(''); setConferido(null); setAvisoDescarte(''); setRevisarPropostaErro(null);
         let respondeu = false;
         try {
             const r = await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -329,6 +333,9 @@ export default function ContratoAdmin() {
             if (!vale()) return b.ok ? {ok:false,data:b.data,confirmado:true} : {ok:false};
             if (!b.ok) {
                 const codigo = b.codigo as string | undefined;
+                // Etapa 5: a guarda FECHAMENTO_NEGOCIADO traz o endereço de "Revisar proposta".
+                const hrefRevisar = hrefRevisarPropostaDoErro(b);
+                setRevisarPropostaErro(hrefRevisar ? { erro: String(b.erro), href: hrefRevisar } : null);
                 // P3 do Astra r1: estado diferente do visto (ou base mudada) atualiza o painel antes de mostrar a mensagem.
                 // P3 do Astra r4: se a recarga falha, a mensagem e o código do servidor ficam; a falha da recarga vem à parte.
                 if (CODIGOS_ATUALIZAR_TELA.includes(codigo)) {
@@ -616,7 +623,7 @@ export default function ContratoAdmin() {
     const deltaValor = alteracao && v && ref ? v.snapshot.comercial.valorFinalContrato - ref.snapshot.comercial.valorFinalContrato : 0;
     const saida = data ? saidaPagamentos(data.financeiro.length, data.origemHistorica?.caminhoFinanceiro) : null;
     // Contrato aberto (carregado pela API do tenant) informa o drawer. É só dica: o servidor revalida no tenant comprovado.
-    return <main className={styles.page}>{cid&&data&&<ContextoKidmais tela="contrato" entidadeId={cid}/>}{retorno&&<Link href={retorno}>Voltar à festa</Link>}<div className={styles.tituloContratos}><h1>Contratos</h1><Link className={styles.importarContrato} href="/admin/contratos/importar">Importar contrato antigo</Link></div>{error && <p role="alert" className={styles.erroFixo}>{error}</p>}{desat && <div className={styles.actions} data-testid="tela-desatualizada"><button type="button" data-km-primario disabled={busy} onClick={() => void atualizarTela()}>{desat.gerar ? "Gerar PDF" : ATUALIZAR_TELA}</button></div>}{cid && !data && !error && <p role="status">Carregando contrato…</p>}
+    return <main className={styles.page}>{cid&&data&&<ContextoKidmais tela="contrato" entidadeId={cid}/>}{retorno&&<Link href={retorno}>Voltar à festa</Link>}<div className={styles.tituloContratos}><h1>Contratos</h1><Link className={styles.importarContrato} href="/admin/contratos/importar">Importar contrato antigo</Link></div>{error && <p role="alert" className={styles.erroFixo}>{error}{revisarPropostaErro?.erro === error && <> <a href={revisarPropostaErro.href} data-revisar-proposta="">Revisar proposta</a></>}</p>}{desat && <div className={styles.actions} data-testid="tela-desatualizada"><button type="button" data-km-primario disabled={busy} onClick={() => void atualizarTela()}>{desat.gerar ? "Gerar PDF" : ATUALIZAR_TELA}</button></div>}{cid && !data && !error && <p role="status">Carregando contrato…</p>}
  {!urlContrato && !urlImportacao ? <ListaContratos filtroInicial={lista.aba} buscaInicial={lista.emUso ? buscaLista : ''} onFiltro={(aba, busca) => { setBuscaLista(busca); setUsoProprio(true); guardarBuscaNaAba(TELA_BUSCA, busca); window.history.replaceState(null, '', urlDaLista(pathname, params, aba, Boolean(busca))); }} onAbrir={selecao => trocarSelecao(selecao)} /> : <button type="button" className={styles.voltarLista} onClick={() => trocarSelecao('')}>← Contratos</button>}
  {urlImportacao && <ContratoImportado key={urlImportacao} importacaoId={urlImportacao} />}
  {data && ref && snap && titulo && pred && <><header className={styles.overview}><div className={styles.hero}><div>

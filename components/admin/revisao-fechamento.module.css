@@ -41,3 +41,5 @@ fieldset.card::before { content:none; }
 .review dd { margin:4px 0 0; overflow-wrap:anywhere; }
 @media(max-width:950px) { .layout { grid-template-columns:1fr; } .summary { position:static; } }
 @media(max-width:800px) { .page.page { padding:80px 16px 24px; } .card { padding:18px; } .page.page input:not([type=checkbox]),.page.page select,.page.page textarea { font-size:16px; } .review dl { grid-template-columns:1fr; } }
+.caminhoBotao { composes: secundario from './visual.module.css'; }
+.page.page .caminhoBotao { color:var(--main-text); font-size:14px; padding:10px 14px; text-decoration:none; }

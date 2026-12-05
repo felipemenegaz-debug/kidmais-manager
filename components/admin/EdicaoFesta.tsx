@@ -2,6 +2,7 @@
 import { dialogo } from '@/components/JanelaConfirmacao';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
+import { hrefRevisarPropostaDoErro } from '@/lib/fechamentos/propostas/revisar-proposta';
 import type { EdicaoFestaInput } from '@/lib/fechamentos/services/edicao-administrativa-schema';
 import type { fontesEdicao } from '@/lib/contratos/services/administrativo.service';
 import type { CatalogoAdicionais, PacoteComercialResumo, ResumoComercial } from '@/lib/comercial/services/models';
@@ -36,6 +37,8 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
     onClose: () => void;
 }) {
     const [ctx, setCtx] = useState<Contexto | null>(null), [form, setForm] = useState<EdicaoFestaInput | null>(null), [erro, setErro] = useState(''), [busy, setBusy] = useState(false), [calculando, setCalculando] = useState(false);
+    /** Etapa 5: a leitura recusou com FECHAMENTO_NEGOCIADO; a tela oferece "Revisar proposta" no lugar da edição. */
+    const [revisarProposta, setRevisarProposta] = useState<string | null>(null);
     /** null = decidir pelo horário gravado (fora das opções do período ⇒ personalizado). */
     const [foraPadrao, setForaPadrao] = useState<boolean | null>(null);
     const [descontoGravado, setDescontoGravado] = useState<{ forma: string; percentual?: number } | null>(null);
@@ -44,8 +47,10 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
     useEffect(() => {
         let alive = true;
         adminFetch(url).then(r => r.json()).then(b => {
-            if (!b.ok)
+            if (!b.ok) {
+                if (alive) setRevisarProposta(hrefRevisarPropostaDoErro(b));
                 throw Error(b.erro);
+            }
             if (!alive)
                 return;
             const c = b.data as Contexto;
@@ -77,7 +82,7 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
         setErro(e.message); }).finally(() => { if (alive)
         setCalculando(false); }); }, 300); return () => { alive = false; clearTimeout(timer); }; }, [consulta, url]);
     if (!form || !ctx)
-        return <section className={styles.card}><p role="alert">{erro || 'Carregando dados para edição…'}</p><button onClick={onClose}>Fechar edição</button></section>;
+        return <section className={styles.card}><p role="alert">{erro || 'Carregando dados para edição…'}</p>{revisarProposta && <p><a href={revisarProposta} data-revisar-proposta="">Revisar proposta</a></p>}<button onClick={onClose}>Fechar edição</button></section>;
     const patch = (p: Partial<EdicaoFestaInput>) => setForm({ ...form, ...p });
     const vinculos=form.vinculos??{clienteId:ctx.fonte.fechamento.clienteId??'',aniversarianteId:ctx.fonte.fechamento.aniversarianteId??'',responsavelAdicionalId:ctx.fonte.fechamento.responsavelAdicionalId};
     const pacote = ctx.pacotes.find(p => p.pacote.id === form.pacoteId)?.pacote;

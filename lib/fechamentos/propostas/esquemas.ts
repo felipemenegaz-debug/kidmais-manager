@@ -107,6 +107,11 @@ export const publicarSchema = z.object({
   chavePublicacao,
   /** Estado que a tela viu (r4): substitui a versão-base isolada; entra no resumo da repetição idempotente. */
   estadoEsperado: estadoEsperadoSchema,
+  /**
+   * r3 (Astra r2 P1): assinatura das condições resolvidas devolvida pela prévia que a Gestão conferiu. A gravação recalcula
+   * sob as travas e compara; diferente = 409 CONDICOES_MUDARAM com a prévia nova. Fica fora do resumo da repetição.
+   */
+  assinaturaCondicoes: z.string().regex(/^[0-9a-f]{64}$/, "Confira a prévia antes de publicar."),
 }).strict().superRefine(conferir);
 export type EntradaPublicacao = z.infer<typeof publicarSchema>;
 

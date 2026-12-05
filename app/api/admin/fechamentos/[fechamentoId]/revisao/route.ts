@@ -14,6 +14,7 @@ import type { RevisaoPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import { cancelamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { situacaoRecusa } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
+import { detalhesFechamentoNegociado } from '@/lib/fechamentos/propostas/revisar-proposta';
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +68,10 @@ export async function GET(request: NextRequest, context: Context) {
     // Tenant provado antes de ler; fechamento de outra empresa responde como inexistente.
     const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"),
       async (tx, tenant) => {
-        const revisao = await obterRevisaoComercial(id, tenant.empresaComprovada, tx);
+        const comercial = await obterRevisaoComercial(id, tenant.empresaComprovada, tx);
+        // Etapa 5 (151): pedido negociado muda pela proposta que o criou ("Revisar proposta"), não pela tabela.
+        const revisao = comercial.fechamento.basePreco === 'NEGOCIADA'
+          ? { ...comercial, revisarPropostaHref: (await detalhesFechamentoNegociado(tx, id)).revisarPropostaHref } : comercial;
         const preReserva = tenant.papelAtual === 'REPRESENTANTE_AUTORIZADO'
           ? await lerPreReserva(tx, tenant.empresaComprovada, id) : undefined;
         const dados = preReserva ? { ...revisao, preReserva } : revisao;
