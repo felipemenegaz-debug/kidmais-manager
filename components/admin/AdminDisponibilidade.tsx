@@ -4,6 +4,7 @@ import { adminFetch } from "@/lib/http/admin-fetch";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SaloesDoDia } from "./SaloesDoDia";
+import { CausasDetalhadas, resumoDasCausas, useCausasDoDia } from "./CausasDaIndisponibilidade";
 import { formatarInstanteSP, type OcupacaoPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import { PACOTES } from "@/components/fechamento/data";
 import { HorarioBase, PacoteId } from "@/components/fechamento/types";
@@ -449,6 +450,12 @@ export default function AdminDisponibilidade() {
     ? horarioPadraoOperacional(selecionada)
     : undefined;
 
+  // Etapa A: o motivo de cada horário indisponível (só o painel; dados pessoais só da própria empresa e unidade).
+  const causasDoHorario = useCausasDoDia(selecionada, unidadeId, revisaoSaloes);
+  const causasDoPadrao = horarioPadraoSelecionado?.status === "INDISPONIVEL"
+    ? causasDoHorario(turnoSelecionado?.configuracaoId, horarioPadraoSelecionado.inicio, horarioPadraoSelecionado.fim)
+    : null;
+
   const bloqueiosSelecionados = selecionada
     ? bloqueiosDoTurno(selecionada)
     : [];
@@ -732,13 +739,18 @@ export default function AdminDisponibilidade() {
                           ? `${periodoEmFoco.horarioInicioPadrao}–${periodoEmFoco.horarioFimPadrao} (não acontece neste dia)`
                           : "-"}
                     </small>
+                    {causasDoPadrao && causasDoPadrao.length > 0 && <CausasDetalhadas causas={causasDoPadrao} />}
                   </div>
 
                   {turnoSelecionado && turnoSelecionado.horarios.length > 1 && (
                     <div className={styles.candidatePanel}>
                       <h3>Alternativas deste período</h3>
                       <div className={styles.candidateList}>
-                        {turnoSelecionado.horarios.map((candidato) => (
+                        {turnoSelecionado.horarios.map((candidato) => {
+                          const causas = candidato.status === "DISPONIVEL"
+                            ? null
+                            : causasDoHorario(turnoSelecionado.configuracaoId, candidato.inicio, candidato.fim);
+                          return (
                           <div
                             key={`${candidato.inicio}-${candidato.fim}`}
                             className={candidato.status === "DISPONIVEL"
@@ -746,9 +758,14 @@ export default function AdminDisponibilidade() {
                               : styles.candidateUnavailable}
                           >
                             <span>{candidato.inicio}–{candidato.fim}</span>
-                            <b>{candidato.status === "DISPONIVEL" ? "✓ Disponível" : "× Indisponível"}</b>
+                            <b>{candidato.status === "DISPONIVEL"
+                              ? "✓ Disponível"
+                              : causas && causas.length > 0
+                                ? `× Indisponível: ${resumoDasCausas(causas)}`
+                                : "× Indisponível"}</b>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
