@@ -1,7 +1,7 @@
 "use client";
 import { adminFetch } from "@/lib/http/admin-fetch";
 
-import { MotivoPerda } from './oportunidades/MotivoPerda';
+import { AVISO_COM_PREPARACAO, AVISO_SEM_CONTRATO, FALHA_CANCELAMENTO, MENSAGEM_CANCELADO, STATUS_RELER, useCancelarFechamento } from './CancelarFechamento';
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { AprovacaoNegociacaoRecord, FechamentoRecord } from "@/lib/fechamentos/repositories/models";
 import { calcularCondicaoComercial, centavosComerciais } from "@/lib/comercial/condicao-pagamento";
@@ -95,39 +95,28 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
   }, [atualizar, chave, fechamentoId]);
   const dados = dadosLidos?.fechamento.id.toLowerCase() === chave ? dadosLidos : null;
   const f = dados?.fechamento;
-  const dialogo = useRef<HTMLDialogElement>(null);
-  const [motivoPerda, setMotivoPerda] = useState('');
-  const [observacao, setObservacao] = useState('');
-  const enviando = useRef(false);
-  async function recusar() {
-    if (!f || enviando.current || !motivoPerda || (motivoPerda === 'Outro' && !observacao.trim())) return;
-    enviando.current = true;
-    setOcupado(true);
-    setErro('');
-    try {
-      const r = await adminFetch(`${urlFechamento(f.id)}/recusar`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ motivo: motivoPerda, observacao: observacao.trim() }),
-      });
-      const body = await r.json();
-      dialogo.current?.close();
-      if (!r.ok) {
-        if ([403, 409, 503].includes(r.status)) await atualizar();
-        throw new Error(body.erro);
+  // Cancelar fechamento (05/12/2026; antes era a "recusa do pedido"): janela compartilhada com a ficha do cliente e Contratos → "Para gerar".
+  const cancelamento = useCancelarFechamento({
+    aoIniciar: () => { setOcupado(true); setErro(''); },
+    aoTerminar: async (resultado) => {
+      try {
+        if (!resultado.ok) {
+          if (resultado.status !== null && STATUS_RELER.includes(resultado.status)) await atualizar();
+          setErro(resultado.erro);
+          return;
+        }
+        if (pedidoVisivel.current?.chave === chave) {
+          setDados(null);
+          setMensagem(MENSAGEM_CANCELADO);
+        }
+        await atualizar();
+      } catch (e) {
+        setErro(e instanceof Error && e.message ? e.message : FALHA_CANCELAMENTO);
+      } finally {
+        setOcupado(false);
       }
-      if (pedidoVisivel.current?.chave === chave) {
-        setDados(null);
-        setMensagem('Pedido recusado.');
-      }
-      await atualizar();
-    } catch (e) {
-      dialogo.current?.close();
-      setErro(e instanceof Error ? e.message : 'Falha ao recusar o pedido.');
-    } finally {
-      setOcupado(false);
-      enviando.current = false;
-    }
-  }
+    },
+  });
   const hrefContrato = atalhoContrato?.fechamentoId === chave && permiteAtalho(dados) ? atalhoContrato.href : null;
   const podeRecusar = dados?.recusa === 'SEM_CONTRATO' || dados?.recusa === 'COM_PREPARACAO';
   const condicao = f?.condicaoPagamento;
@@ -236,29 +225,13 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
       </section>}
       {f.status === "AGUARDANDO_CONTRATO" && (condicao || podeRecusar) && <div className={styles.actions}>
         {condicao && <button disabled={ocupado} onClick={gerarContrato}>Gerar contrato</button>}
-        {podeRecusar && <button className={styles.secundario} type="button" disabled={ocupado} onClick={() => {
-          setMotivoPerda(''); setObservacao(''); dialogo.current?.showModal();
-        }}>Recusar pedido</button>}
+        {podeRecusar && <button className={styles.secundario} type="button" disabled={ocupado} onClick={e => cancelamento.abrir(f.id, e.currentTarget)}>Cancelar fechamento</button>}
       </div>}
-      {podeRecusar &&
-        <dialog ref={dialogo} className={styles.dialogo} aria-labelledby="titulo-recusa" onCancel={e => { if (ocupado) e.preventDefault(); }}>
-          <form onSubmit={e => { e.preventDefault(); void recusar(); }}>
-            <h2 id="titulo-recusa">Recusar pedido?</h2>
-            <p>A recusa é definitiva. O pedido sairá da fila de contratações.</p>
-            <p>{dados.recusa === 'COM_PREPARACAO'
-              ? 'O contrato em preparação será cancelado junto com o pedido.'
-              : 'Se um contrato entrar em preparação antes da confirmação, ele também poderá ser cancelado.'}</p>
-            <MotivoPerda nome="motivo-recusa" valor={motivoPerda} aoMudar={setMotivoPerda} desativado={ocupado} />
-            <label>{motivoPerda === 'Outro' ? 'Explique o motivo' : 'Observação (opcional)'}
-              <textarea maxLength={1000} required={motivoPerda === 'Outro'} value={observacao} disabled={ocupado} onChange={e => setObservacao(e.target.value)} />
-            </label>
-            <div className={styles.actions}>
-              <button type="button" disabled={ocupado} onClick={() => dialogo.current?.close()}>Voltar</button>
-              <button disabled={ocupado || !motivoPerda || (motivoPerda === 'Outro' && !observacao.trim())}>Confirmar recusa</button>
-            </div>
-          </form>
-        </dialog>}
-      {dados.recusa === 'INDISPONIVEL' && <p>Recusa temporariamente indisponível.</p>}
+      {podeRecusar && cancelamento.janela({
+        aviso: dados.recusa === 'COM_PREPARACAO' ? AVISO_COM_PREPARACAO : AVISO_SEM_CONTRATO,
+        desativado: ocupado,
+      })}
+      {dados.recusa === 'INDISPONIVEL' && <p>Cancelamento temporariamente indisponível.</p>}
       {!condicao && <p>Registro anterior ao novo fluxo. Esta revisão não altera condições legadas.</p>}
     </>}
   </main>;

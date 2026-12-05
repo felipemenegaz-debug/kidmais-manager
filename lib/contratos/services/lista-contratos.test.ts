@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as listaContratos from './lista-contratos.ts';
 import { FILTROS, FINANCEIRO_SQL, LIMITE_PAGINA, codificarCursor, decodificarCursor, financeiroDaLinha, interpretarBusca, listarContratosPaginados, dataCalendarioSql } from './lista-contratos.ts';
+import { carregarModulo } from '../../acessos/teste-carregador.ts';
 
 const UUID = '00000000-0000-4000-8000-000000000001', EMPRESA = '00000000-0000-4000-8000-0000000000e1';
 const linha = (x: Partial<Parameters<typeof financeiroDaLinha>[2][number]> = {}) => ({ contrato_id: 'c', n: 1, status: 'PARCIAL', valor_total_contratado: '6000.00', rec: '200000', est: null, dev: null, aj: null, res: null, invalido: false, ...x });
@@ -131,10 +133,52 @@ test('rota da lista: valida busca e cursor antes, lê na transação da empresa 
   assert.match(rota, /listarContratosPaginados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /listarContratosImportados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /const paraGerar = cursor \? \[\] : \(await listarContratacoesParaGerar\(tx, tenant\.empresaComprovada\)\)/);
+  // Cancelar fechamento (05/12/2026): a tela precisa de clienteId, status e contratoId para mostrar o botão só onde o servidor oferece.
+  assert.match(rota, /id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao: \{ href: acao\.href \}/);
   assert.match(rota, /status: 400/); assert.doesNotMatch(rota, /db\(\)/);
   // Busca e cursor são decodificados ANTES da transação: entrada inválida responde 400 sem consulta.
   assert.ok(rota.indexOf('decodificarCursor(') < rota.indexOf('withTenantTransaction('), 'validação antes da transação');
   assert.match(readFileSync('app/api/admin/contratos/painel/route.ts', 'utf8'), /listarContratosDoTenant\(tx, tenant\.empresaComprovada/);
+});
+
+test('rota da lista, "Para gerar": só os campos previstos e podeCancelarFechamento calculado uma vez por resposta', async () => {
+  const completo = (id: string, x: Record<string, unknown> = {}) => ({
+    id, clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2027-04-20', inicio: '11:00:00', fim: '15:00:00',
+    pacote: 'Standard', convidados: 40, criadoEm: '2026-12-01T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: 'PIX_AVISTA',
+    contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, valorContratual: '5000', situacao: 'Aguardando contrato',
+    proximoPasso: 'Gerar contrato', acessoPublico: '/publico/x', acao: { titulo: 'Gerar contrato', href: `/admin/fechamentos/${id}/revisao` }, ...x,
+  });
+  let linhas: unknown[] = [], permitido = true;
+  const consultas: unknown[] = [];
+  const tenant = { empresaComprovada: EMPRESA, papelAtual: 'REPRESENTANTE_AUTORIZADO' };
+  const rota = carregarModulo('app/api/admin/contratos/lista/route.ts', {
+    'next/server': { NextResponse: Response },
+    'http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}) },
+    'contratos/services/lista-contratos': { ...listaContratos, listarContratosPaginados: async () => ({ itens: [], proximoCursor: null, contagens: {} }) },
+    'contratos/importados': { listarContratosImportados: async () => [] },
+    'fechamentos/contratacoes': { listarContratacoesParaGerar: async () => linhas },
+    'financeiro/calculos': { hojeBrasilia: () => '2026-12-05' },
+    'http/api-response': { apiErrorResponse: (e: Error) => Response.json({ erro: e.message }, { status: 500 }) },
+    'saas/provar-tenant': { withTenantTransaction: (_s: unknown, _e: unknown, work: (tx: unknown, t: typeof tenant) => unknown) => work({}, tenant) },
+    'oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async (_tx: unknown, t: unknown) => { consultas.push(t); return permitido; } },
+  });
+  const ler = async (query = '') => (await (rota.GET as (r: { nextUrl: URL }) => Promise<Response>)({ nextUrl: new URL('http://localhost/api/admin/contratos/lista' + query) })).json();
+  linhas = [completo('a'), completo('b'), completo('c', { status: 'APROVADO' })];
+  const body = await ler();
+  assert.deepEqual(body.data.paraGerar.map((i: object) => Object.keys(i).sort()),
+    Array(3).fill(['acao', 'clienteId', 'cliente', 'contratoId', 'convidados', 'data', 'fim', 'id', 'inicio', 'pacote', 'situacao', 'status'].sort()));
+  assert.deepEqual(body.data.paraGerar[0].acao, { href: '/admin/fechamentos/a/revisao' });
+  for (const campo of ['valorContratual', 'formaPagamento', 'acessoPublico', 'clienteStatus', 'proximoPasso']) assert.doesNotMatch(JSON.stringify(body.data.paraGerar), new RegExp(campo));
+  assert.equal(body.data.podeCancelarFechamento, true);
+  assert.deepEqual(consultas, [tenant], 'uma leitura por resposta, não por item');
+  permitido = false;
+  assert.equal((await ler()).data.podeCancelarFechamento, false, 'sem a permissão do servidor');
+  for (const sem of [[completo('a', { status: 'APROVADO' })], [completo('a', { contratoId: 'k' })], [completo('a', { clienteId: null })]]) {
+    linhas = sem;
+    const antes: number = consultas.length;
+    assert.equal((await ler()).data.podeCancelarFechamento, false);
+    assert.equal(consultas.length, antes, 'sem item cancelável não consulta a empresa');
+  }
 });
 
 test('F1a: classificação da lista — sem versão utilizável sai de Canceladas, fica em Todas e Aguardando com o selo; mesmos casos da tela e da fila', async () => {
