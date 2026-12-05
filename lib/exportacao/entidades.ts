@@ -69,6 +69,8 @@ const TECNICO = 'credencial ou segredo técnico';
 const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     convites: { publico_token: TECNICO, editor_hash: TECNICO },
     convite_familias: { token_hash: TECNICO },
+    // 151: hash do link da proposta negociada (credencial de acesso do cliente) e chave de idempotência da conclusão.
+    propostas_fechamento: { token_hash: TECNICO, chave_conclusao: 'trava interna da conclusão' },
     convites_acesso: { token_hash: TECNICO },
     validacoes_identidade_cliente: { codigo_hash: TECNICO, token_prova_hash: TECNICO },
     whatsapp_atendimento_arquivos: { token: 'link de acesso ao arquivo' },
@@ -162,6 +164,11 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'contratos/fechamento_pacote_itens_especificos', tabela: 'fechamento_pacote_itens_especificos', grupo: 'Contratos', descricao: 'Itens específicos do pacote congelado.', onde: em(SNAP_PACOTE, 'snapshot_id') },
     { arquivo: 'contratos/fechamento_buffet_snapshots', tabela: 'fechamento_buffet_snapshots', grupo: 'Contratos', descricao: 'Buffet congelado no fechamento.', onde: em(FECHAMENTOS, 'fechamento_id') },
     { arquivo: 'contratos/fechamento_buffet_escolhas', tabela: 'fechamento_buffet_escolhas', grupo: 'Contratos', descricao: 'Escolhas do buffet congelado.', onde: em(SNAP_BUFFET, 'snapshot_id') },
+    // Fechamento negociado por link (151): proposta, versões publicadas e seus itens congelados. Sem o hash do link.
+    { arquivo: 'contratos/propostas_fechamento', tabela: 'propostas_fechamento', grupo: 'Contratos', descricao: 'Propostas negociadas enviadas por link (situação, validade e versão vigente; sem o link).', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versoes', tabela: 'proposta_fechamento_versoes', grupo: 'Contratos', descricao: 'Versões de cada proposta negociada (condições e valores congelados).', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versao_adicionais', tabela: 'proposta_fechamento_versao_adicionais', grupo: 'Contratos', descricao: 'Adicionais de cada versão da proposta.', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versao_buffet', tabela: 'proposta_fechamento_versao_buffet', grupo: 'Contratos', descricao: 'Itens de buffet de cada versão da proposta.', onde: EMP, migracao: '151' },
     { arquivo: 'contratos/contratos', tabela: 'contratos', grupo: 'Contratos', descricao: 'Contratos.', onde: em(FECHAMENTOS, 'fechamento_id') },
     { arquivo: 'contratos/contrato_versoes', tabela: 'contrato_versoes', grupo: 'Contratos', descricao: 'Versões de cada contrato (com o retrato contratual).', onde: em(CONTRATOS, 'contrato_id') },
     {

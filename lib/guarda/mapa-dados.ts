@@ -4,8 +4,8 @@ import type { Medida } from "./plano-lote.ts";
  * Guarda fase 3 (20/11/2026): mapa FECHADO dos dados por tabela e coluna, para a anonimização (fase 4) saber o que cada
  * medida alcança. Só classificação: nada aqui lê ou altera o banco.
  *
- * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 145, todas
- * as migrations menos a 098; a 131–145 entrou em 01/12/2026). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
+ * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 151, todas
+ * as migrations menos a 098; a 131–145 entrou em 01/12/2026 e a 151 em 05/12/2026). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
  * classificação ou se o mapa citar coluna que não existe. Coluna numérica, data e uuid ficam fora: não guardam texto
  * pessoal (os vínculos por id são resolvidos pela fase 4 a partir das tabelas classificadas).
  *
@@ -120,10 +120,10 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   fechamento_buffet_escolhas: { SEM_DADO_PESSOAL: "categoria_nome_aplicado item_nome_aplicado" },
   fechamento_pacote_composicao: { SEM_DADO_PESSOAL: "codigo_aplicado modo_itens nome_aplicado tipo" },
   fechamento_pacote_itens_especificos: { SEM_DADO_PESSOAL: "codigo_aplicado nome_aplicado" },
-  fechamento_pacote_snapshots: { CONTRATO: "motivo", SEM_DADO_PESSOAL: "categoria_horario categoria_preco_aplicada categoria_preco_linha codigo_aplicado codigo_regra_desconto descricao_aplicada nome_aplicado tabela_codigo_aplicado tabela_nome_aplicado tipo_calculo titulo_regra_desconto" },
+  fechamento_pacote_snapshots: { CONTRATO: "motivo", SEM_DADO_PESSOAL: "categoria_horario categoria_preco_aplicada categoria_preco_linha codigo_aplicado codigo_regra_desconto descricao_aplicada nome_aplicado tabela_codigo_aplicado tabela_nome_aplicado tipo_calculo titulo_regra_desconto base_preco" },
   fechamento_revisao_adicionais: { CONTRATO: "observacoes", SEM_DADO_PESSOAL: "nome_aplicado unidade_cobranca_aplicada" },
   fechamento_revisoes: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo motivo_cancelamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada congelado_snapshot_hash conteudo_hash estado fonte_base_hash forma_pagamento_pretendida origem" },
-  fechamentos: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao perda_motivo perda_observacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada forma_pagamento_pretendida origem_fechamento status" },
+  fechamentos: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao perda_motivo perda_observacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada forma_pagamento_pretendida origem_fechamento status base_preco" },
   festa_areas: { SEM_DADO_PESSOAL: "nome" },
   festa_buffet: { SEM_DADO_PESSOAL: "bebidas bolo bombom doces empratado lembrancinha salgados" },
   festa_contagens_convidados: { CONTRATO: "motivo" },
@@ -200,6 +200,11 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   mcp_oauth_concessoes: { EMPRESA: "client_id cliente_nome escopos motivo_revogacao recurso redirect_uri" },
   mcp_oauth_pedidos: { EMPRESA: "chave_hash client_id cliente_nome code_challenge escopos recurso redirect_uri state" },
   mcp_oauth_tokens: { EMPRESA: "escopos tipo token_hash" },
+  // 147 e 148 (classificadas em 05/12/2026, quando o teste passou ao modelo 151): credenciais e pixel são do buffet; os hashes do
+  // lead e a URL de origem acompanham a campanha; o resto é estado e código.
+  meta_capi_configuracoes: { EMPRESA: "codigo_teste erro_credencial pixel_id token_cifrado token_iv token_tag" },
+  meta_capi_cursores: { SEM_DADO_PESSOAL: "evento revisao_fim_id revisao_id ultimo_id" },
+  meta_capi_eventos: { CAMPANHA: "hashes_lead url_origem", SEM_DADO_PESSOAL: "estado event_id evento ultimo_erro" },
   membership_estabelecimentos: { EMPRESA: "status" },
   memberships: { EMPRESA: "papel status" },
   mesclagens_clientes: { HISTORICO: "motivo resolucao_campos" },
@@ -207,7 +212,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // 129: registro técnico global das tentativas de migration (ambiente, backup, situação); sem dado de cliente nem da empresa.
   operacao_migration_tentativas: { SEM_DADO_PESSOAL: "ambiente arquivada_motivo backup detalhe migration situacao" },
   operacional_parametros_consumo: { SEM_DADO_PESSOAL: "arredondamento base categoria distribuicao origem" },
-  oportunidades_acoes: { CAMPANHA: "observacao resultado", SEM_DADO_PESSOAL: "tipo" },
+  oportunidades_acoes: { CAMPANHA: "observacao rascunho_followup resultado", SEM_DADO_PESSOAL: "tipo" },
   oportunidades_marcos: { SEM_DADO_PESSOAL: "etapa" },
   oportunidades_resumos: { CAMPANHA: "mensagem", SEM_DADO_PESSOAL: "estado" },
   pacote_adicionais: { SEM_DADO_PESSOAL: "modalidade" },
@@ -239,6 +244,11 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   possiveis_duplicidades_cliente: { CLIENTE: "motivos observacoes", SEM_DADO_PESSOAL: "status" },
   precos_adicional: { SEM_DADO_PESSOAL: "observacoes" },
   precos_pacote: { SEM_DADO_PESSOAL: "categoria_horario observacoes tipo_calculo" },
+  // 151: o nome de referência da cliente, as condições congeladas e o motivo interno são da negociação (como observacoes_negociacao).
+  proposta_fechamento_versao_adicionais: { SEM_DADO_PESSOAL: "nome_aplicado unidade_cobranca_aplicada" },
+  proposta_fechamento_versao_buffet: { SEM_DADO_PESSOAL: "categoria_nome_publicado chave item_nome_publicado" },
+  proposta_fechamento_versoes: { CONTRATO: "conteudo motivo_interno", SEM_DADO_PESSOAL: "chave_publicacao conteudo_hash resumo_entradas" },
+  propostas_fechamento: { CONTRATO: "nome_referencia", SEM_DADO_PESSOAL: "chave_conclusao resumo_conclusao situacao token_hash" },
   recuperacoes_senha: { EMPRESA: "origem token_hash" },
   regras_categoria_horario: { SEM_DADO_PESSOAL: "categoria_horario observacoes" },
   regras_desconto_pacote: { SEM_DADO_PESSOAL: "base_calculo codigo observacoes titulo" },
