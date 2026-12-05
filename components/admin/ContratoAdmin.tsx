@@ -23,7 +23,7 @@ import PagamentosResumo from './PagamentosResumo';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemBuscaAntiga, urlComVersao, urlSemVersao, pdfAutoDaUrl, urlSemPdfAuto } from './contrato-url';
-import { AVISO_CONFIRMANDO_DESCARTE, AVISO_DESCARTE_DESFEITO, AVISO_DESCARTE_PENDENTE, AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ESPERA_DESCARTE_MS, ETAPAS, FALHA_ATUALIZAR_TELA, FALHA_CONFIRMAR_DESCARTE, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, avisoDataPassada, chaveRecusaBase, contagemDescarte, DESCARTE_SEM_ATUALIZAR, festaPassada, limiteDescarte, linkSaiDaTela, segundosAteLimite, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, textosDescarte, tituloFesta, tituloSemVersao, deveGerarPdfAuto, revisaoParaPdf, PREPARANDO_PDF, TELA_DESATUALIZADA, ATUALIZAR_TELA, salvoSemPdfNemTela, mensagemPdfFalhou, PDF_SEM_RESPOSTA, PDF_SEM_RESPOSTA_TELA, TELA_NAO_ATUALIZADA } from './contrato-tela';
+import { AVISO_CONFIRMANDO_DESCARTE, AVISO_DESCARTE_DESFEITO, AVISO_DESCARTE_PENDENTE, AVISO_DESTINO_INDISPONIVEL, CODIGOS_ATUALIZAR_TELA, CONFIRMAR_RETOMADA, ESPERA_DESCARTE_MS, ETAPAS, FALHA_ATUALIZAR_TELA, FALHA_CONFIRMAR_DESCARTE, ORIENTACAO_BASE_MUDOU, PASSO_BASE_MUDOU, RESERVA_SEM_VERSAO, avisoDataPassada, chaveRecusaBase, contagemDescarte, DESCARTE_SEM_ATUALIZAR, festaPassada, limiteDescarte, linkSaiDaTela, segundosAteLimite, semVersaoSemFluxoNaTela, chaveConferencia, dataPorExtenso, esperadoDaEdicao, esperadoSemVersao, etapaAtual, faixaHorario, predicados, proximoPasso, referenciasDaTela, rotuloContrato, rotuloVersao, saidaPagamentos, semVersaoParaAssinar, situacaoReserva, textosDescarte, tituloFesta, tituloSemVersao, deveGerarPdfAuto, revisaoParaPdf, ASSINAR_E_LIBERAR, SO_ASSINAR, confirmacaoAssinarELiberar, faltaAssinaturaDe, ENVIO_NAO_CONFIRMADO, PREPARANDO_PDF, TELA_DESATUALIZADA, ATUALIZAR_TELA, salvoSemPdfNemTela, mensagemPdfFalhou, PDF_SEM_RESPOSTA, PDF_SEM_RESPOSTA_TELA, TELA_NAO_ATUALIZADA } from './contrato-tela';
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, ROTULO_SEM_VERSAO, origemDaRetomada, referenciaVigente } from '@/lib/contratos/versao-referencia';
 import { chaveDaAssinatura, type ChaveAssinatura } from '@/lib/contratos/assinatura-repeticao';
@@ -552,10 +552,12 @@ export default function ContratoAdmin() {
         // Mesma família (P3 do Astra r2): a consulta de outra versão não fica ao lado da revisão recém-criada.
         if(urlVersao)router.replace(urlSemVersao(pathname, params)+'#alteracoes',{scroll:false});else window.history.replaceState(window.history.state,'','#alteracoes');setDestino('#alteracoes');
     }
-    async function assinar({ currentTarget: gatilho }: React.MouseEvent<HTMLButtonElement>){
+    // F3b: "Assinar e liberar" faz as duas etapas num só pedido; "Só assinar" deixa a liberação como passo separado.
+    async function assinar(gatilho: HTMLButtonElement | null, liberarJunto: boolean){
         if(!v?.documento_revisado_id)return;
         const vale=capturarSelecao(), selecao=cid, versao=v, documentoId=v.documento_revisado_id;
-        await dialogo.confirmar("Aprovar e assinar pelo buffet", `${resumoRevisao(v)}\n\nO conteúdo será congelado.`, async () => {
+        const aviso = liberarJunto ? confirmacaoAssinarELiberar(v.snapshot.contratante.nomeCompleto) : 'O conteúdo será congelado. A liberação para o cliente fica para depois.';
+        await dialogo.confirmar(liberarJunto ? ASSINAR_E_LIBERAR : SO_ASSINAR, `${resumoRevisao(v)}\n\n${aviso}`, async () => {
           // P2-C do Astra r3: a reautenticação já conta como operação deste contrato (botões de A ocupados, B livre).
           if(!vale()||!ocupar(selecao))return;
           try {
@@ -570,7 +572,7 @@ export default function ContratoAdmin() {
                 throw Error(auth.erro);
             // A chave vale para um documento: nova tentativa repete a chave, outra versão recebe chave nova.
             chaveAssinatura.current = chaveDaAssinatura(chaveAssinatura.current, documentoId, () => crypto.randomUUID());
-            await enviar(vale, selecao, { acao: 'assinar', revisao: versao.revisao, documentoId, chaveIdempotencia: chaveAssinatura.current.chave }, `/api/admin/contratos/versoes/${versao.id}`);
+            await enviar(vale, selecao, { acao: liberarJunto ? 'assinar_e_liberar' : 'assinar', revisao: versao.revisao, documentoId, chaveIdempotencia: chaveAssinatura.current.chave }, `/api/admin/contratos/versoes/${versao.id}`);
           } catch (e) {
             if(vale())setError(String(e));
           } finally {
@@ -646,8 +648,9 @@ export default function ContratoAdmin() {
  {documentoLivre && pred.podeGerarPdf && !pdfDaRevisao && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => void pedirPdf(cid, v.id, v.revisao, false)}>Gerar PDF</button>}
  {preparandoPdf.has(cid) && <p role="status" className={styles.discreto} data-testid="preparando-pdf">{PREPARANDO_PDF}</p>}
  {documentoLivre && !busy && pred.podeRevisarPdf && !v.documento_revisado_id && pdfDaRevisao && <><a className={styles.documentButton} href={docUrl(pdfDaRevisao.id)} target="_blank" rel="noreferrer">Ver PDF</a><button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={evento => { const vale = capturarSelecao(); void dialogo.confirmar('Confirmar revisão do PDF', `${resumoRevisao(v)}\n\nConfirmo que revisei o PDF da versão ${v.numero_versao}, revisão ${v.revisao}, e que seus dados refletem as condições oficiais aprovadas.`, async () => { if (vale()) await action({ acao: 'revisar', revisao: v.revisao, documentoId: pdfDaRevisao.id }); }, evento.currentTarget); }}>Confirmar revisão do PDF</button></>}
- {pred.podeAssinar && <><label>Confirme sua senha <input type="password" value={senha} autoComplete="current-password" onChange={e => setSenha(e.target.value)}/></label><button type="button" data-km-primario className={classePrimaria} disabled={busy || !senha} onClick={assinar}>Aprovar e assinar pelo buffet</button></>}
+ {pred.podeAssinar && <><label>Confirme sua senha <input type="password" value={senha} autoComplete="current-password" onChange={e => setSenha(e.target.value)}/></label><button type="button" data-km-primario className={classePrimaria} disabled={busy || !senha} onClick={evento => void assinar(evento.currentTarget, true)}>{ASSINAR_E_LIBERAR}</button><button type="button" disabled={busy || !senha} onClick={evento => void assinar(evento.currentTarget, false)}>{SO_ASSINAR}</button></>}
  {pred.podeLiberar && <button type="button" data-km-primario className={classePrimaria} disabled={busy} onClick={() => action({ acao: 'liberar', revisao: v.revisao })}>Liberar para o cliente</button>}
+ {pred.podeAbrirPublico && <p className={styles.discreto} data-testid="situacao-cliente">{faltaAssinaturaDe(v.snapshot.contratante.nomeCompleto)} {ENVIO_NAO_CONFIRMADO}</p>}
  {pred.podeAbrirPublico && <a className={styles.documentButton} href={`/contrato/${cid}`} target="_blank" rel="noreferrer">Abrir página do cliente ↗</a>}
  {!alteracao && data.assinaturaPapel?.podeRegistrar && v.numero_versao === 1 && v.estado_edicao === 'AGUARDANDO_CLIENTE' && data.contrato.status !== 'CANCELADO' && <RegistrarPapelCliente key={v.id} versaoId={v.id} onRegistrado={() => recarregarSeAtual()} />}
  {pred.podeEditar && <button type="button" disabled={busy} onClick={() => { invalidarConferencia(); setEditando(!editando); }}>{editando ? 'Fechar edição' : 'Editar dados desta revisão'}</button>}

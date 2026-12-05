@@ -74,7 +74,7 @@ async function main() {
             if (url.pathname === `/api/admin/contratos/versoes/${versaoId}`) {
                 if (body.acao === 'revisar') revisado = true;
                 if (body.acao === 'assinar') estadoContrato = 'ASSINADA_KIDMAIS';
-                if (body.acao === 'liberar') estadoContrato = 'AGUARDANDO_CLIENTE';
+                if (body.acao === 'liberar' || body.acao === 'assinar_e_liberar') estadoContrato = 'AGUARDANDO_CLIENTE';
                 return ok({ versaoId });
             }
             if (url.pathname === `/api/admin/clientes/${clienteId}/fechamentos`) return body ? ok({ fechamentoId: id(5), status: 'AGUARDANDO_CONTRATO' }) : ok({ cliente: { id: clienteId, nomeCompleto: 'Cliente de Exemplo', cpf: '00000000000' }, aniversariantes: [{ id: aniversarioId, nome: 'Catarina Exemplo' }], responsaveis: [], redirecionadoDe: null });
@@ -184,9 +184,9 @@ async function main() {
         await page.getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Confirmar revisão do PDF', exact: true }).click();
         await page.getByLabel('Confirme sua senha').fill('senha-sintetica-sem-credencial-real');
-        await page.getByRole('button', { name: 'Aprovar e assinar pelo buffet', exact: true }).click();
-        await page.getByRole('dialog').getByRole('button', { name: 'Aprovar e assinar pelo buffet', exact: true }).click();
-        await page.getByRole('button', { name: 'Liberar para o cliente', exact: true }).click();
+        await page.getByRole('button', { name: 'Assinar e liberar', exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Assinar e liberar', exact: true }).click();
+        await page.getByTestId('situacao-cliente').waitFor();
         const publico = page.getByRole('link', { name: /^Abrir página do cliente/ });
         await publico.waitFor(); assert.equal(await publico.count(),1);
         assert.equal(await publico.evaluate(el=>!!el.closest('section')?.textContent.includes('Próximo passo')),true);

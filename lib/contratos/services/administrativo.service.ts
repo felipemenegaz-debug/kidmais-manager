@@ -51,6 +51,8 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('revisar'), revisao: z.number().int().positive(), documentoId: uuid }).strict(),
     z.object({ acao: z.literal('assinar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('liberar'), revisao: z.number().int().positive() }).strict(),
+    // F3b: assinar pelo buffet e liberar para o cliente no mesmo pedido (mesma transação); vale como "assinar" e como "liberar".
+    z.object({ acao: z.literal('assinar_e_liberar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('nova_versao'), tipo: z.enum(['NOVA_VERSAO', 'RETIFICACAO', 'ADITIVO']), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid.optional() }).strict(),
     z.object({ acao: z.literal('substituir_preparacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid }).strict(),
 ]);
@@ -264,6 +266,108 @@ export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRe
     return { documentoId: d.id };
 }
 
+type Tenant = Awaited<ReturnType<typeof provarTenant>>;
+type Preparacao = NonNullable<Awaited<ReturnType<typeof buscarRevisaoDaVersao>>>;
+type ContextoRevisao = Parameters<typeof revalidarAgendaRevisao>[2];
+
+/**
+ * F3b (13.2, ponto 4, passos 1 e 2): quem assina pela empresa. Vale para "assinar" e "assinar e liberar", inclusive na repetição.
+ * Na ação composta, a chave já usada em OUTRA versão dá 409 antes de qualquer retorno por repetição (a regra é global por parte).
+ */
+async function exigirAssinantePelaEmpresa(tx: DbExecutor, s: SessaoAdmin, tenant: Tenant, chaveEmOutraVersao?: { versaoId: string; chave: string }) {
+    // 056: representante NESTA empresa (papel da membership comprovada), não o papel global.
+    if (tenant.papelAtual !== 'REPRESENTANTE_AUTORIZADO')
+        throw authError('Somente representante autorizado pode assinar.', 403);
+    // 057: assinar pela empresa é capability EMPRESARIAL da membership comprovada (CONTRATO_ASSINAR_EMPRESA),
+    // nunca o papel global. O banco confere o mesmo no COMMIT (kidmais_057_pode_assinar_pela_empresa).
+    const podeAssinar = await tx.query(
+        "SELECT 1 FROM empresa_membership_capacidades WHERE membership_id=$1::uuid AND empresa_id=$2::uuid AND capacidade='CONTRATO_ASSINAR_EMPRESA' AND revogado_em IS NULL",
+        [tenant.membershipId, tenant.empresaComprovada]);
+    if (!podeAssinar.rows.length)
+        throw authError('Esta conta não tem permissão para assinar contratos por esta empresa.', 403);
+    // Antes da repetição: toda chamada exige senha recente, inclusive a que só devolve a assinatura existente.
+    if (Date.now() - new Date(s.autenticado_em).getTime() > 300000)
+        throw authError('Confirme sua senha novamente antes de assinar.', 403);
+    // Só na ação composta (P2-3 do Astra r1): "assinar" mantém o comportamento anterior, em que a repetição da mesma
+    // pessoa e documento devolve a assinatura existente e a chave gasta só é recusada na inserção.
+    if (!chaveEmOutraVersao) return;
+    const usada = (await tx.query<{ contrato_versao_id: string }>(
+        "SELECT contrato_versao_id FROM contrato_assinaturas WHERE parte='KIDMAIS' AND chave_idempotencia=$1", [chaveEmOutraVersao.chave])).rows[0];
+    // P2 do Astra r3: a rota aceita o UUID em maiúsculas; o PostgreSQL devolve em minúsculas.
+    if (usada && usada.contrato_versao_id.toLowerCase() !== chaveEmOutraVersao.versaoId.toLowerCase()) conflito(MENSAGEM_CHAVE_JA_USADA);
+}
+
+/**
+ * Conferência da revisão operacional antes de gerar, revisar, assinar ou liberar: cadastro igual ao documento (em elaboração)
+ * e destino revalidado sob trava, com o salão escrito no documento.
+ */
+async function conferirPreparacao(tx: DbExecutor, preparacao: Preparacao, v: ContratoVersaoRecord, rc: ContextoRevisao) {
+    if(preparacao.estado==='EM_ELABORACAO'){
+        await tx.query('SELECT id FROM clientes WHERE id=$1 FOR UPDATE',[preparacao.operacao.clienteId]);
+        await tx.query('SELECT id FROM aniversariantes WHERE id=$1 FOR UPDATE',[preparacao.operacao.aniversarianteId]);
+        if(preparacao.operacao.responsavelAdicionalId)await tx.query('SELECT id FROM responsaveis_adicionais WHERE id=$1 FOR UPDATE',[preparacao.operacao.responsavelAdicionalId]);
+        const atual=await snapshotPreparacao(tx,preparacao,v);if(hashSnapshotContrato(atual)!==v.snapshotHash)conflito('Cadastro mudou. Salve a revisão e revise o novo documento.');
+    }
+    // R41-2: se a escolha do salão do destino mudou a revisão (hash v2), o documento conferido acima ficou velho.
+    // P1 do Astra (27/10): com hash v1 (antes da 104 ou revisão antiga) trocar B por C não muda o hash; por isso o
+    // salão do destino, DEPOIS da revalidação, é conferido contra o salão escrito no documento, em qualquer versão.
+    const revalidada=(await revalidarAgendaRevisao(tx,preparacao,rc)).revisao;
+    if(revalidada.conteudo_hash!==preparacao.conteudo_hash||await destinoDifereDoDocumento(tx,revalidada.id,v.snapshot))conflito('O salão do destino mudou. Salve a revisão e revise o novo documento.');
+}
+
+/** Assinatura do buffet (quem assina já conferido por exigirAssinantePelaEmpresa). Mesma pessoa e documento = repetição. */
+async function assinarNoTx(tx: DbExecutor, a: { v: ContratoVersaoRecord; e: Edicao; s: SessaoAdmin; tenant: Tenant; preparacao: Preparacao | null; rc: ContextoRevisao;
+    context: ContextoAcao; empresaAutorizada: string; documentoId: string; chave: string; outraPessoa?: string }): Promise<{ assinaturaId: string; reutilizado?: true }> {
+    const { v, e, s, tenant, preparacao, rc, context } = a;
+    const previous = (await tx.query<{
+        id: string;
+        documento_id: string;
+        usuario_id: string;
+        chave_idempotencia: string;
+    }>('SELECT * FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND parte=$2', [v.id, 'KIDMAIS'])).rows[0];
+    if (previous) {
+        // Mesma pessoa e mesmo documento = repetição (duplo clique, nova tentativa, página recarregada com outra chave).
+        if (repeticaoDaAssinatura(previous, { usuarioId: s.usuario_id, documentoId: a.documentoId }) === 'CONFLITO')
+            conflito(a.outraPessoa ?? 'Versão já assinada por outra operação.');
+        return { assinaturaId: previous.id, reutilizado: true };
+    }
+    if (e.estado !== 'EM_ELABORACAO' || e.documento_revisado_id !== a.documentoId || e.revisao_comercial_aprovada !== e.revisao)
+        conflito('Revise e aprove o documento exato antes de assinar.');
+    const d = await lerDocumento(a.documentoId, tx);
+    if (d.contrato_versao_id !== v.id || d.revisao !== e.revisao || d.snapshot_hash !== v.snapshotHash)
+        conflito('Documento não corresponde à revisão.');
+    const identity = { schemaVersao: 1, usuarioId: s.usuario_id, nome: s.nome, cargo: s.cargo, papel: tenant.papelAtual };
+    const instante = (await tx.query<{
+        t: string;
+    }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
+    const marcaAssinatura = await marcaDaEmpresa(tx, a.empresaAutorizada);
+    const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: s.usuario_id, pdf: comprovantePdf({ versao: v, parte: 'KIDMAIS', identidade: identity, instante, pdfHash: d.pdf_hash, metodo: marcaAssinatura.kidmais ? 'Sessão reautenticada — Kidmais Manager' : 'Sessão reautenticada — iA.Fest', marca: marcaAssinatura }) });
+    const id = randomUUID();
+    try {
+        await tx.query(`INSERT INTO contrato_assinaturas(id,contrato_versao_id,parte,documento_id,usuario_id,sessao_id,autenticacao_metodo,autenticado_em,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
+    VALUES($1,$2,'KIDMAIS',$3,$4,$5,'SENHA',$6,$7,$8,$9,'SESSAO_REAUTENTICADA','INTERNAL',$10,$11,$12,$13,$14,$15)`, [id, v.id, d.id, s.usuario_id, s.id, s.autenticado_em, identity, v.snapshotHash, d.pdf_hash, instante, context.ip, context.userAgent, context.requestId, a.chave, proof.id]);
+    } catch (erro) {
+        // Chave já gasta em outra versão: a transação é desfeita e a pessoa recebe 409 com orientação, não erro interno.
+        if (chaveDeAssinaturaJaUsada(erro)) conflito(MENSAGEM_CHAVE_JA_USADA);
+        throw erro;
+    }
+    await tx.query("UPDATE contrato_edicoes SET estado='ASSINADA_KIDMAIS',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
+    if(preparacao)await congelarPreparacao(tx,preparacao,v,d.id,rc);
+    await evento(tx, v, s, 'CONTRATO_ASSINADO_KIDMAIS', { assinaturaId: id, documentoId: d.id });
+    return { assinaturaId: id };
+}
+
+/** Liberação ao cliente: só depois da assinatura do buffet; já liberada devolve sem evento novo. */
+async function liberarNoTx(tx: DbExecutor, v: ContratoVersaoRecord, e: Edicao, s: SessaoAdmin): Promise<{ liberado?: true; reutilizado?: true }> {
+    if (e.estado === 'AGUARDANDO_CLIENTE')
+        return { reutilizado: true };
+    if (e.estado !== 'ASSINADA_KIDMAIS')
+        conflito('A assinatura do buffet deve existir antes da liberação.');
+    await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
+    await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
+    return { liberado: true };
+}
+
 export async function operarContrato(versaoId: string, input: z.infer<typeof acaoContratoSchema>, token: string, context: {
     requestId: string;
     ip: string | null;
@@ -276,6 +380,9 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         // do fechamento, independente do payload; tentativa A→B é recusada sem travar nada de B.
         const s = await consultarSessao(token, tx, true);
         const { contrato: c, empresaAutorizada, tenant } = await contratoDoTenant(tx, s, versaoId, empresaSolicitada);
+        // F3b (13.2, ponto 4; P2 do Astra r1 e r2): na ação composta, representante, capacidade, senha recente e chave vêm
+        // logo depois de sessão e empresa, antes de contratação cancelada, revisão, conferência, repetição ou escrita.
+        if(input.acao==='assinar_e_liberar')await exigirAssinantePelaEmpresa(tx,s,tenant,{versaoId,chave:input.chaveIdempotencia});
         const f = (await travarContratacao(tx, c, empresaAutorizada))!;
         const v = (await buscarVersaoPorId(versaoId, tx, { forUpdate: true }))!;
         if (!v || v.contratoId !== c.id) conflito('Versão não encontrada.');
@@ -385,20 +492,11 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             // P1 do Astra (27/10): com hash v1 a troca não muda o hash; o salão do destino é comparado com o do documento.
             if(relida.estado==='EM_ELABORACAO'&&(relida.conteudo_hash!==preparacao.conteudo_hash||await destinoDifereDoDocumento(tx,relida.id,v.snapshot))){const salvo=await salvarElaboracao(tx,v,e,s,await snapshotPreparacao(tx,relida,v));return {revalidado:true,revisao:relida.revisao,edicao:salvo.revisao};}
             return {revalidado:true,revisao:relida.revisao};}
-        if(preparacao && ['gerar_pdf','revisar','assinar','liberar'].includes(input.acao) && !(input.acao==='assinar'&&e.estado!=='EM_ELABORACAO')){
-            if(preparacao.estado==='EM_ELABORACAO'){
-                await tx.query('SELECT id FROM clientes WHERE id=$1 FOR UPDATE',[preparacao.operacao.clienteId]);
-                await tx.query('SELECT id FROM aniversariantes WHERE id=$1 FOR UPDATE',[preparacao.operacao.aniversarianteId]);
-                if(preparacao.operacao.responsavelAdicionalId)await tx.query('SELECT id FROM responsaveis_adicionais WHERE id=$1 FOR UPDATE',[preparacao.operacao.responsavelAdicionalId]);
-                const atual=await snapshotPreparacao(tx,preparacao,v);if(hashSnapshotContrato(atual)!==v.snapshotHash)conflito('Cadastro mudou. Salve a revisão e revise o novo documento.');
-            }
-            // R41-2: se a escolha do salão do destino mudou a revisão (hash v2), o documento conferido acima ficou velho.
-            // P1 do Astra (27/10): com hash v1 (antes da 104 ou revisão antiga) trocar B por C não muda o hash; por isso o
-            // salão do destino, DEPOIS da revalidação, é conferido contra o salão escrito no documento, em qualquer versão.
-            const revalidada=(await revalidarAgendaRevisao(tx,preparacao,rc)).revisao;
-            if(revalidada.conteudo_hash!==preparacao.conteudo_hash||await destinoDifereDoDocumento(tx,revalidada.id,v.snapshot))conflito('O salão do destino mudou. Salve a revisão e revise o novo documento.');
-        }
-        if(!f?.versao_vigente_id && !preparacao && !e.dados_fonte?.revisaoInicial && e.estado==='EM_ELABORACAO' && ['gerar_pdf','revisar','assinar'].includes(input.acao)) {
+        // A ação composta confere aqui só como "assinar" (em elaboração). Já assinada, quem assinou é identificado antes
+        // (P2-2 do Astra r1) e a preparação congelada é conferida logo antes da primeira liberação.
+        const conferePreparacao=['gerar_pdf','revisar','liberar'].includes(input.acao)||((input.acao==='assinar'||input.acao==='assinar_e_liberar')&&e.estado==='EM_ELABORACAO');
+        if(preparacao && conferePreparacao)await conferirPreparacao(tx,preparacao,v,rc);
+        if(!f?.versao_vigente_id && !preparacao && !e.dados_fonte?.revisaoInicial && e.estado==='EM_ELABORACAO' && ['gerar_pdf','revisar','assinar','assinar_e_liberar'].includes(input.acao)) {
             await tx.query('SELECT id FROM clientes WHERE id=$1 FOR UPDATE',[v.snapshot.contratante.clienteId]);
             await tx.query('SELECT id FROM aniversariantes WHERE id=$1 FOR UPDATE',[v.snapshot.aniversariante.id]);
             // S-E: a conferência refaz a emissão (o salão do documento fica se ainda serve; se não, o documento está velho).
@@ -434,64 +532,30 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             return salvarElaboracao(tx,v,e,s,{...snapshot,documental:{observacoes:e.dados_fonte.observacoesDocumentais ?? ''}} as unknown as typeof snapshot);
         }
         if (input.acao === 'assinar') {
-            // 056: representante NESTA empresa (papel da membership comprovada), não o papel global.
-            if (tenant.papelAtual !== 'REPRESENTANTE_AUTORIZADO')
-                throw authError('Somente representante autorizado pode assinar.', 403);
-            // 057: assinar pela empresa é capability EMPRESARIAL da membership comprovada (CONTRATO_ASSINAR_EMPRESA),
-            // nunca o papel global. O banco confere o mesmo no COMMIT (kidmais_057_pode_assinar_pela_empresa).
-            const podeAssinar = await tx.query(
-                "SELECT 1 FROM empresa_membership_capacidades WHERE membership_id=$1::uuid AND empresa_id=$2::uuid AND capacidade='CONTRATO_ASSINAR_EMPRESA' AND revogado_em IS NULL",
-                [tenant.membershipId, tenant.empresaComprovada]);
-            if (!podeAssinar.rows.length)
-                throw authError('Esta conta não tem permissão para assinar contratos por esta empresa.', 403);
-            // Antes da repetição: toda chamada de "assinar" exige senha recente, inclusive a que só devolve a assinatura existente.
-            if (Date.now() - new Date(s.autenticado_em).getTime() > 300000)
-                throw authError('Confirme sua senha novamente antes de assinar.', 403);
-            const previous = (await tx.query<{
-                id: string;
-                documento_id: string;
-                usuario_id: string;
-                chave_idempotencia: string;
-            }>('SELECT * FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND parte=$2', [v.id, 'KIDMAIS'])).rows[0];
-            if (previous) {
-                // Mesma pessoa e mesmo documento = repetição (duplo clique, nova tentativa, página recarregada com outra chave).
-                if (repeticaoDaAssinatura(previous, { usuarioId: s.usuario_id, documentoId: input.documentoId }) === 'CONFLITO')
-                    conflito('Versão já assinada por outra operação.');
-                return { assinaturaId: previous.id, reutilizado: true };
-            }
-            if (e.estado !== 'EM_ELABORACAO' || e.documento_revisado_id !== input.documentoId || e.revisao_comercial_aprovada !== e.revisao)
-                conflito('Revise e aprove o documento exato antes de assinar.');
-            const d = await lerDocumento(input.documentoId, tx);
-            if (d.contrato_versao_id !== v.id || d.revisao !== e.revisao || d.snapshot_hash !== v.snapshotHash)
-                conflito('Documento não corresponde à revisão.');
-            const identity = { schemaVersao: 1, usuarioId: s.usuario_id, nome: s.nome, cargo: s.cargo, papel: tenant.papelAtual };
-            const instante = (await tx.query<{
-                t: string;
-            }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
-            const marcaAssinatura = await marcaDaEmpresa(tx, empresaAutorizada);
-            const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: s.usuario_id, pdf: comprovantePdf({ versao: v, parte: 'KIDMAIS', identidade: identity, instante, pdfHash: d.pdf_hash, metodo: marcaAssinatura.kidmais ? 'Sessão reautenticada — Kidmais Manager' : 'Sessão reautenticada — iA.Fest', marca: marcaAssinatura }) });
-            const id = randomUUID();
-            try {
-                await tx.query(`INSERT INTO contrato_assinaturas(id,contrato_versao_id,parte,documento_id,usuario_id,sessao_id,autenticacao_metodo,autenticado_em,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
-    VALUES($1,$2,'KIDMAIS',$3,$4,$5,'SENHA',$6,$7,$8,$9,'SESSAO_REAUTENTICADA','INTERNAL',$10,$11,$12,$13,$14,$15)`, [id, v.id, d.id, s.usuario_id, s.id, s.autenticado_em, identity, v.snapshotHash, d.pdf_hash, instante, context.ip, context.userAgent, context.requestId, input.chaveIdempotencia, proof.id]);
-            } catch (erro) {
-                // Chave já gasta em outra versão: a transação é desfeita e a pessoa recebe 409 com orientação, não erro interno.
-                if (chaveDeAssinaturaJaUsada(erro)) conflito(MENSAGEM_CHAVE_JA_USADA);
-                throw erro;
-            }
-            await tx.query("UPDATE contrato_edicoes SET estado='ASSINADA_KIDMAIS',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
-            if(preparacao)await congelarPreparacao(tx,preparacao,v,d.id,rc);
-            await evento(tx, v, s, 'CONTRATO_ASSINADO_KIDMAIS', { assinaturaId: id, documentoId: d.id });
-            return { assinaturaId: id };
+            // Mesmo lugar e ordem de antes da F3b (critério 4): preparação conferida, depois quem assina, depois repetição.
+            await exigirAssinantePelaEmpresa(tx, s, tenant);
+            return assinarNoTx(tx, { v, e, s, tenant, preparacao, rc, context, empresaAutorizada, documentoId: input.documentoId, chave: input.chaveIdempotencia });
         }
-        if (input.acao === 'liberar') {
-            if (e.estado === 'AGUARDANDO_CLIENTE')
-                return { reutilizado: true };
-            if (e.estado !== 'ASSINADA_KIDMAIS')
-                conflito('A assinatura do buffet deve existir antes da liberação.');
-            await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
-            await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
-            return { liberado: true };
+        if (input.acao === 'liberar')
+            return liberarNoTx(tx, v, e, s);
+        if (input.acao === 'assinar_e_liberar') {
+            // F3b: as duas etapas no mesmo `tx`; erro em qualquer uma desfaz tudo. Mesma pessoa e documento já assinados =
+            // repetição (por exemplo depois de "Só assinar"): libera uma vez; já liberada, devolve o que existe sem evento novo.
+            const assinatura = await assinarNoTx(tx, { v, e, s, tenant, preparacao, rc, context, empresaAutorizada, documentoId: input.documentoId, chave: input.chaveIdempotencia,
+                outraPessoa: 'Esta versão já foi assinada pelo buffet em outra operação. Atualize a tela e use "Liberar para o cliente".' });
+            // A edição em memória ainda diz o estado de antes da assinatura: relê do banco.
+            const relida = (await edicaoDaVersao(v.id, tx))!;
+            const reutilizado = assinatura.reutilizado ? { reutilizado: true as const } : {};
+            if (relida.estado === 'AGUARDANDO_CLIENTE')
+                return { assinaturaId: assinatura.assinaturaId, liberado: true, ...reutilizado };
+            // Primeira liberação: o destino da preparação congelada é revalidado como um "liberar" separado faria,
+            // tanto quando assinou agora quanto quando reconheceu a assinatura da mesma pessoa (depois de "Só assinar").
+            if (preparacao) {
+                const congelada = await buscarRevisaoDaVersao(v.id, tx, true);
+                if (congelada) await conferirPreparacao(tx, congelada, v, rc);
+            }
+            await liberarNoTx(tx, v, relida, s);
+            return { assinaturaId: assinatura.assinaturaId, liberado: true, ...reutilizado };
         }
         if (e.estado !== 'EM_ELABORACAO' || f?.versao_em_preparacao_id !== v.id)
             conflito('Versão congelada. Crie outra versão para alterar conteúdo.');

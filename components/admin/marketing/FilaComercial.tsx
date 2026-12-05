@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { ItemFila } from '@/lib/oportunidades/gestao-followup';
 import { EstadoCarga, enviarMarketing, useMarketing } from './comum';
 import { useRecarregarComAtribuicao } from './atribuicao-alterada';
+import { dataBr } from '@/lib/marketing/apresentacao';
 import styles from './marketing.module.css';
 
 const api = '/api/admin/marketing/followup';
@@ -66,7 +67,7 @@ export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dad
     // Também no sucesso: salvar sem mudar nada devolve a mesma versão, e o cartão (mesma chave) continua montado.
     finally { setOcupado(false); }
   }
-  return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo} {item.data} · {item.responsavel ?? 'Sem responsável'}</p>
+  return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo}{item.data ? ` ${dataBr(item.data)}` : ''} · {item.responsavel ?? 'Sem responsável'}</p>
     <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
     {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
