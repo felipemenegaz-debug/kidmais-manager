@@ -6,7 +6,7 @@ import {carregarModulo} from '../../../lib/acessos/teste-carregador.ts';
 
 for(const editar of [false,true]) test('Fila comercial mostra pendência e controles conforme edição '+editar,()=>{
   const dados={editar,usuarioId:'u',responsaveis:[{id:'u',nome:'Equipe'}],hoje:'2026-12-02',
-    itens:[{id:'k',nome:'Contato de teste',tipo:'CONTATO',fila:'Follow-up',motivo:'Retorno vencido',versao:'v1',
+    itens:[{id:'k',nome:'Contato de teste',tipo:'CONTATO',fila:'Follow-up',motivo:'Retorno vencido',data:'2026-12-04',versao:'v1',
       rascunho:'Confirmar a visita?',campanha:'Dezembro',responsavel:'Equipe',conversa:'cv'}]};
   const modulo=carregarModulo('components/admin/marketing/FilaComercial.tsx',{
     'marketing.module.css':{},OrigemPainel:()=>null, 'next/link':'a',
@@ -15,6 +15,7 @@ for(const editar of [false,true]) test('Fila comercial mostra pendência e contr
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType));
   for(const rotulo of ['Retorno vencido','Contato de teste','Equipe','Dezembro','Propostas a retomar','/admin/atendimento?conversa=cv','/admin/oportunidades#k']) assert.ok(html.includes(rotulo),rotulo);
   for(const rotulo of ['Confirmar a visita?','Salvar revisão','Adiar','Concluir','Origem e campanha']) assert.equal(html.includes(rotulo),editar,rotulo);
+  assert.ok(html.includes('Retorno vencido 04/12/2026')&&!html.includes('2026-12-04'),'data do retorno no formato do Brasil');
   const resumo=renderToStaticMarkup(createElement(modulo.ResumoComercial as ComponentType));
   assert.match(resumo,/Follow-up · 1/); assert.match(resumo,/Propostas a retomar · 0/);
 });
@@ -31,6 +32,7 @@ test('salvar a revisão sem mudar nada libera o mesmo cartão: depois da releitu
     const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
       './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
     });
     const dados = {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: []};
