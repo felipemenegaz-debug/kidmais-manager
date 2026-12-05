@@ -2,6 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
 import * as contratoUrl from './contrato-url.ts';
+import * as situacaoContrato from '../../lib/contratos/situacao-contrato.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
 import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
@@ -44,7 +45,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
     './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho },
     './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
     './ListaContratos': { default: Lista },
-    './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null },
+    './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
     './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
     './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
     '@/lib/marketing/utm': { hojeSaoPaulo: () => hojeFalso.valor },
@@ -1761,4 +1762,48 @@ test('F3b: "Só assinar" mantém a liberação como passo separado; assinada pel
   assert.deepEqual(posts.map(p => p.acao), ['assinar', 'liberar']);
   r = await m.ciclo();
   assert.ok(elementos(r).some(e => (e.props as Record<string, unknown>)['data-testid'] === 'situacao-cliente'));
+}));
+
+// ── F5 r1 (Astra): selo no topo também sem versões, sem "Conferir" duplicado no cancelado, tom aplicado; "Ver todos" limpa a busca ──
+const spans = (r: unknown) => elementos(r).filter(e => e.type === 'span');
+test('F5: contrato sem nenhuma versão mostra o selo "Conferir" no topo, com o tom de alerta', () => comJanela(async () => {
+  const painel = { ...dados(), versoes: [], fluxo: { versao_vigente_id: null, versao_em_preparacao_id: null } };
+  const { r } = await avisos(painel);
+  const caixa = elementos(r).find(e => e.props['data-testid'] === 'selo-contrato');
+  assert.ok(caixa, 'selo aparece mesmo sem cabeçalho');
+  const s = spans(caixa).find(e => e.props['data-tom'] !== undefined)!;
+  assert.equal(texto(s), 'Conferir'); assert.equal(s.props['data-tom'], 'alerta'); assert.equal(s.props.className, 'chipAlerta');
+}));
+
+test('F5: cancelado com referência a conferir mostra só "Cancelado" (sem o chip "Conferir"), no tom neutro', () => comJanela(async () => {
+  const { r } = await avisos(dadosFonte('COMPLETA', 'COMPLETA', undefined, true));
+  const selos = spans(r).filter(e => e.props['data-tom'] !== undefined);
+  assert.equal(selos.length, 1); assert.equal(texto(selos[0]), 'Cancelado'); assert.equal(selos[0].props.className, 'badge');
+  assert.ok(!spans(r).some(e => texto(e) === 'Conferir'), 'sem o chip duplicado');
+}));
+
+test('F5: selo de alerta no cabeçalho usa a classe de alerta; os demais, a neutra', () => comJanela(async () => {
+  const { r } = await avisos(dados());
+  const s = spans(r).find(e => e.props['data-tom'] !== undefined)!;
+  assert.equal(s.props.className, s.props['data-tom'] === 'alerta' ? 'chipAlerta' : 'badge');
+}));
+
+test('F5: "Ver todos os contratos" grava a busca atual na aba e na tela, sem reaparecer a busca antiga', () => comJanela(async () => {
+  const gravacoes: Array<[string, string]> = [], navegacoes: string[] = [];
+  let naAba = 'Helena';
+  const aba = { lerBuscaDaAba: () => naAba, guardarBuscaNaAba: (tela: string, termo: string) => { gravacoes.push([tela, termo]); naAba = termo; } };
+  const url = { q: 'clienteId=00000000-0000-4000-8000-0000000000c1' };
+  const m = montar(url, async () => Response.json({ ok: true, data: [] }), navegacoes, { '@/lib/http/busca-na-aba': aba });
+  await m.ciclo();
+  const lista = () => elementos(m.render()).find(e => e.type === Lista)!;
+  assert.equal(lista().props.clienteId, '00000000-0000-4000-8000-0000000000c1');
+  assert.equal(lista().props.buscaInicial, '', 'o link da ficha não traz a busca guardada');
+  (lista().props.onLimparCliente as (a: string, b: string) => void)('todas', '');
+  assert.deepEqual(gravacoes.splice(0), [['contratos', '']]);
+  url.q = 'filtro=todas'; await m.ciclo();
+  assert.equal(lista().props.clienteId, null);
+  assert.equal(lista().props.buscaInicial, '', 'a busca antiga (Helena) não volta');
+  (lista().props.onLimparCliente as (a: string, b: string) => void)('todas', 'Theo');
+  assert.deepEqual(gravacoes.splice(0), [['contratos', 'Theo']]);
+  assert.ok(navegacoes.every(n => !/Theo|Helena/.test(n)), 'nada do termo vai à URL');
 }));
