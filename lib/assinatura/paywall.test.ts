@@ -82,12 +82,14 @@ test('toda rota /api/admin passa por exigirApiAdminCrmDisponivel (onde o paywall
     };
     varrer('app/api/admin');
     assert.ok(rotas.length >= 60, `${rotas.length} rotas`);
-    const agregadores = [/from "@\/lib\/financeiro\/http"/, /from "\.\.?\/(\.\.\/)?dependencias"/, /from "(\.\/|\.\.\/[a-z]+\/)composicao"/];
+    const agregadores = [/from "@\/lib\/financeiro\/http"/, /from "@\/lib\/fechamentos\/propostas\/http"/,/from "\.\.?\/(\.\.\/)?dependencias"/, /from "(\.\/|\.\.\/[a-z]+\/)composicao"/];
     for (const r of rotas) {
         const texto = readFileSync(r, 'utf8');
         assert.ok(texto.includes('exigirApiAdminCrmDisponivel') || agregadores.some((a) => a.test(texto)), `${r} não passa pela guarda administrativa`);
     }
     assert.match(readFileSync('lib/financeiro/http.ts', 'utf8'), /await exigirApiAdminCrmDisponivel\(request\)/);
+    // Fechamento negociado (Etapa 2): rotaNoTenant e a prévia passam pela mesma guarda.
+    assert.match(readFileSync('lib/fechamentos/propostas/http.ts', 'utf8'), /const sessao = await exigirApiAdminCrmDisponivel\(request\);/);
     assert.match(readFileSync('app/api/admin/inteligencia/dependencias.ts', 'utf8'), /exigirApiAdminCrmDisponivel\(request\)/);
     for (const c of ['documentos', 'importacoes', 'operacoes'])
         assert.match(readFileSync(`app/api/admin/inteligencia/${c}/composicao.ts`, 'utf8'), /import \{ dependenciasGateway[^}]*\} from "\.\.\/dependencias"/, c);

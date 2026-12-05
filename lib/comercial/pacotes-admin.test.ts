@@ -209,6 +209,8 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
     if (text.includes("pg_constraint")) return { rows: [{ tabela: "fechamentos", coluna: "pacote_id", composto: false } as Row, { tabela: "pacote_adicionais", coluna: "pacote_id", composto: false } as Row], rowCount: 2 };
     if (text.includes("count(*)")) return { rows: [{ n: 0 } as Row], rowCount: 1 };
     if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
+    // 151 (propostas) ausente neste banco falso: a guarda de proposta não se aplica.
+    if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
     if (text.startsWith("DELETE")) { apagados.push(text); return { rows: [], rowCount: 1 }; }
     if (text.startsWith("INSERT INTO auditoria")) return { rows: [], rowCount: 1 };
     throw new Error(text);

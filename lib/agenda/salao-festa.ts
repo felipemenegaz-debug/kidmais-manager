@@ -132,6 +132,21 @@ export async function salaoServeNoDestino(
   return servem.some((s) => s.id === salaoId);
 }
 
+/**
+ * Fechamento negociado (Etapa 2): salões que SERVEM a um destino ainda sem festa, pela MESMA regra estrita da emissão
+ * (saloesQueServem), opcionalmente só `somente`. Sem a 094 ou fora de POR_SALAO: null (o escopo não escolhe salão).
+ * Só lê; não trava data.
+ */
+export async function saloesQueServemNoDestino(
+  tx: DbExecutor,
+  destino: { data: string; inicio: string; fim: string; configuracaoId: string; pacoteId: string;
+    empresaId: string; estabelecimentoId: string | null; convidados: number | null },
+  somente: string | null,
+): Promise<Array<{ id: string; nome: string }> | null> {
+  if (!(await escopoPorSalao(tx, destino.empresaId, destino.estabelecimentoId))) return null;
+  return saloesQueServem(tx, { ...destino, fechamentoId: SEM_FESTA }, somente);
+}
+
 /** Por que um salão não serve ao destino (primeiro motivo, na ordem da regra estrita da emissão). */
 export type MotivoSalaoNaoServe = 'SALAO_INATIVO_OU_OUTRO_ESCOPO' | 'INELEGIVEL' | 'HORARIO_NAO_PERMITE' | 'PACOTE_NAO_PERMITE'
   | 'ABAIXO_DO_MINIMO' | 'ACIMA_DA_CAPACIDADE' | 'OCUPADO_OU_LIMITE';
