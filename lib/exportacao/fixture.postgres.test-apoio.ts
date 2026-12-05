@@ -38,6 +38,9 @@ export const RETRATO_111 = "lib/exportacao/colunas-esperadas-111.json";
 // não é segredo). Modelo 143 = cadeia até a 136 + 143, reconhecido pela coluna nova; o retrato inclui as tabelas da 112
 // à 136 (gerado do banco com KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO=1, segredos conferidos pela própria suíte).
 export const RETRATO_143 = "lib/exportacao/colunas-esperadas-143.json";
+// Fechamento negociado (151): modelo 151 = cadeia até a 151 sem a 098, reconhecido pela tabela propostas_fechamento; o
+// retrato traz as 4 tabelas da proposta (sem token_hash nem chave_conclusao) e base_preco/proposta_* em fechamentos.
+export const RETRATO_151 = "lib/exportacao/colunas-esperadas-151.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {

@@ -408,7 +408,10 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
   // 01/12/2026: modelo 130 -> 145 para cobrir a 144 (áudio do atendimento) e as colunas 131-145.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "145" },
+  // 05/12/2026: modelo 145 -> 151 para cobrir as colunas da 147 a 151 (fechamento negociado: propostas e base_preco).
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "151" },
+  // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
+  "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.
@@ -472,7 +475,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

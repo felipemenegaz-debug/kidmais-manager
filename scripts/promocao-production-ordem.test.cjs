@@ -31,12 +31,12 @@ test('a ordem bate com approvedFiles do inventário: mesma ordem relativa a part
   // Fora da cadeia: só a 098 (excluída) e a 099/105 (já aplicadas), marcadas explicitamente e sem aplicador.
   const fora = o.ORDEM.filter(p => p.situacao !== 'APLICAR');
   assert.deepEqual(fora.map(p => [p.id, p.situacao, p.aplicador]), [['098', 'EXCLUIDA', null], ['099', 'JA_APLICADA', null], ['105', 'JA_APLICADA', null],
-    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null]]);
+    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null], ['151', 'PELO_REGISTRO', null]]);
   for (const p of fora.filter(x => x.situacao === 'PELO_REGISTRO')) { assert.equal(p.registro, o.REGISTRO); assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-' + (p.id === '129' ? '129-bootstrap' : p.id) + '-autorizado'), p.id); }
   assert.match(fora[0].escopo, /nunca entra/); assert.match(fora[0].escopo, /a 102 e a 108 recusam/);
   // Os passos que rodam, achatados, são o inventário sem 098, 099 e 105, NA MESMA ORDEM.
   const executadas = o.PASSOS.flatMap(p => p.migrations);
-  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148'].includes(id)));
+  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151'].includes(id)));
   assert.ok(!executadas.includes('098') && !o.PASSOS.some(p => /098/.test(p.id) || /098/.test(arquivoDe(p))));
   // A cadeia pedida, passo a passo.
   assert.deepEqual(o.PASSOS.map(p => p.id), ['089', '090', '091', '092-093', '094', '095', '096', '097', '100', '102-103', '104-106', '107-108', '109',
@@ -170,21 +170,32 @@ test('147 vai pelo registro e mantém o escopo, a antecessora e a autorização 
   assert.match(p147.escopo, /exige, no registro, a 145/);
   assert.ok(p147.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-147-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('147')));
-  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-5), ['145', '147', '149', '150', '148']);
+  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-6), ['145', '147', '149', '150', '148', '151']);
   assert.ok(o.roteiro().includes('| 147 | PELO_REGISTRO | Conversions API da Meta'));
 });
 
 test('148 vai pelo registro depois da 150, com os CHECKs NOT VALID e a validação como passo separado de Felipe', () => {
   const p148 = o.ORDEM.find(p => p.id === '148');
   assert.deepEqual([p148.situacao, p148.aplicador, p148.registro, p148.migrations], ['PELO_REGISTRO', null, o.REGISTRO, ['148']]);
-  // Ordem de chegada do inventário: a 148 é a última, depois da 150, embora o nome a ponha entre a 147 e a 149.
-  assert.equal(o.ORDEM.at(-1), p148);
+  // Ordem de chegada do inventário: a 148 vem depois da 150, embora o nome a ponha entre a 147 e a 149; a 151 vem depois dela.
+  assert.equal(o.ORDEM.at(-2), p148);
   assert.match(p148.escopo, /exige a 122 e a 126 e, no registro, a 150/);
   assert.match(p148.escopo, /NOT VALID/);
   assert.match(p148.escopo, /VALIDATE CONSTRAINT/); assert.match(p148.escopo, /decisão de Felipe/); assert.match(p148.escopo, /nenhum aplicador/);
   assert.ok(p148.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-148-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('148')));
   assert.ok(o.roteiro().includes('| 148 | PELO_REGISTRO | follow-up comercial pelo MCP'));
+});
+
+test('151 vai pelo registro depois da 148, com as exigências e a trava de fechamentos no escopo', () => {
+  const p151 = o.ORDEM.find(p => p.id === '151');
+  assert.deepEqual([p151.situacao, p151.aplicador, p151.registro, p151.migrations], ['PELO_REGISTRO', null, o.REGISTRO, ['151']]);
+  assert.equal(o.ORDEM.at(-1), p151);
+  assert.match(p151.escopo, /exige a 043, a 053, a 061, a 078 e a 147 e, no registro, a 148/);
+  assert.match(p151.escopo, /ACCESS EXCLUSIVE/); assert.match(p151.escopo, /padrão TABELA/);
+  assert.ok(p151.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-151-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
+  assert.ok(!o.PASSOS.some(p => p.migrations.includes('151')));
+  assert.ok(o.roteiro().includes('| 151 | PELO_REGISTRO | fechamento negociado por link'));
 });
 
 test('SEM_APLICADOR sintética: bloqueio visível em cada EXECUTAR, no roteiro e ao fim da cadeia', () => {
