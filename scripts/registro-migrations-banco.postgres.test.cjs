@@ -1211,6 +1211,8 @@ const validados148 = async b => (await sql(b, 'SELECT conname, convalidated FROM
   [CHECKS148.map(([, c]) => c)])).rows.map(r => `${r.conname}:${r.convalidated}`);
 const coluna148 = async b => (await sql(b, "SELECT count(*)::int n FROM pg_attribute WHERE attrelid = 'public.oportunidades_acoes'::regclass AND attname = 'rascunho_followup' AND NOT attisdropped")).rows[0].n;
 const ROLLBACK148 = fase => fs.readFileSync(path.join(raiz, `database/rollback/20261202_148_mcp_followup_down_${fase}.sql`), 'utf8');
+// --conferir-<id> com estado parcial: ESTADO_PARCIAL_REVISAR (código 1, revisar antes de qualquer passo).
+const CODIGO_PARCIAL_CONFERIR = 1;
 const ESCOPOS148 = "ARRAY['agenda:read','financeiro:read','conhecimento:read','clientes:read','oportunidades:read','oportunidades:write']";
 
 test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs NOT VALID; conferência aceita validados ou não; VALIDATE fora do registro; deriva = parcial; genérico recusa aplicar; rollback em fases volta ao ausente', {skip: pular}, async () => {
@@ -1225,6 +1227,22 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   ok(await rodar(b, ['--conferir-148']), /PRONTA_PARA_APLICAR 148/);
   await assert.rejects(gen.aplicarNoCliente({query: () => assert.fail('não pode enviar SQL')}, {id: '148', raiz}), /ID_PELO_REGISTRO 148/);
   ok(await rodar(b, ['--aplicar-150-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 150/);
+  // Prontidão: um CHECK de escopos da 126 ausente ou alterado (os outros dois corretos) não é PRONTA_PARA_APLICAR; aplicar recusa
+  // antes da reserva e sem DDL. Devolvida a definição da 126, volta a ficar pronta.
+  const DEF126 = "CHECK (cardinality(escopos) BETWEEN 1 AND 4 AND escopos <@ ARRAY['agenda:read','financeiro:read','conhecimento:read','clientes:read'])";
+  for (const deriva of ['DROP CONSTRAINT mcp_oauth_pedidos_escopos_check',
+    "DROP CONSTRAINT mcp_oauth_pedidos_escopos_check, ADD CONSTRAINT mcp_oauth_pedidos_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 5)"]) {
+    await sql(b, 'ALTER TABLE public.mcp_oauth_pedidos ' + deriva);
+    const c = await rodar(b, ['--conferir-148']);
+    ok(c, /ESTADO_PARCIAL_REVISAR 148 origem fora do formato mcp_oauth_pedidos_escopos_check/, CODIGO_PARCIAL_CONFERIR);
+    assert.doesNotMatch(c.texto, /PRONTA_PARA_APLICAR/);
+    ok(await rodar(b, aplicar148), /ESTADO_PARCIAL_REVISAR 148 origem fora do formato mcp_oauth_pedidos_escopos_check/, 1);
+    assert.equal(await coluna148(b), 0);
+    assert.deepEqual(await tentativas(), []);
+    assert.equal((await genConferir(b, '148')).resultado, 'RECUSARIA');
+    await sql(b, `ALTER TABLE public.mcp_oauth_pedidos DROP CONSTRAINT IF EXISTS mcp_oauth_pedidos_escopos_check, ADD CONSTRAINT mcp_oauth_pedidos_escopos_check ${DEF126}`);
+    ok(await rodar(b, ['--conferir-148']), /PRONTA_PARA_APLICAR 148/);
+  }
   // Aplica: os 4 CHECKs ficam NOT VALID (o registro não valida nada) e a migration está presente e conferida.
   const r148 = await rodar(b, aplicar148);
   ok(r148, /APLICADA_POSTCHECK_PASS 148/);
@@ -1249,11 +1267,28 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   await sql(b, `ALTER TABLE public.mcp_oauth_tokens DROP CONSTRAINT mcp_oauth_tokens_escopos_check, ADD CONSTRAINT mcp_oauth_tokens_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 6 AND escopos <@ ${ESCOPOS148}) NOT VALID`);
   ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
   assert.deepEqual(await tentativas(), ['CONCLUIDA']);
-  // Rollback em fases: 1 e 2 mantêm os CHECKs da 148 (presente); a 3 tira a coluna e devolve o estado da 126 (ausente). Com a
-  // tentativa ainda CONCLUIDA, o registro acusa a divergência (3): arquivar a tentativa é decisão registrada no vault.
+  // Rollback em fases. Depois da fase 1 os CHECKs da 148 continuam, mas os auxiliares já barram rascunho e escopos novos: parcial,
+  // nunca PASS. A fase 2 interrompida (só parte validada) segue parcial. O _down_desistir tira os auxiliares e devolve o PASS.
+  const parcialRollback = /ESTADO_PARCIAL_REVISAR 148 sobra mcp_oauth_pedidos_escopos_126_check, sobra mcp_oauth_concessoes_escopos_126_check, sobra mcp_oauth_tokens_escopos_126_check, sobra oportunidades_acoes_rascunho_vazio_check/;
   await sql(b, ROLLBACK148('1_restricoes'));
+  const f1 = await rodar(b, ['--conferir-148']);
+  ok(f1, parcialRollback, CODIGO_PARCIAL_CONFERIR);
+  assert.doesNotMatch(f1.texto, /JA_APLICADA_POSTCHECK_PASS 148/);
+  assert.notEqual((await rodar(b, ['--conferir-registro'])).codigo, 0);
+  assert.equal((await genConferir(b, '148')).resultado, 'RECUSARIA');
+  const validar = ROLLBACK148('2_validar').split('\n').filter(l => /^ALTER TABLE/.test(l));
+  assert.equal(validar.length, 4);
+  await sql(b, validar[0]);
+  ok(await rodar(b, ['--conferir-148']), parcialRollback, CODIGO_PARCIAL_CONFERIR);
+  await sql(b, ROLLBACK148('desistir'));
   ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  assert.equal(await coluna148(b), 1);
+  // Rollback inteiro: a 3 tira a coluna e devolve o estado da 126 (ausente). Com a tentativa ainda CONCLUIDA, o registro acusa a
+  // divergência (3): arquivar a tentativa é decisão registrada no vault.
+  await sql(b, ROLLBACK148('1_restricoes'));
   await sql(b, ROLLBACK148('2_validar'));
+  ok(await rodar(b, ['--conferir-148']), parcialRollback, CODIGO_PARCIAL_CONFERIR);
   await sql(b, ROLLBACK148('3_troca'));
   assert.equal(await coluna148(b), 0);
   ok(await rodar(b, ['--conferir-148']), /DIVERGENCIA_REGISTRO_ESTADO/, 3);
