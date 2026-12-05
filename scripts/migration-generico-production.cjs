@@ -332,6 +332,28 @@ const MIGRATIONS = Object.freeze({
     // DROP/ADD CONSTRAINT, ADD COLUMN e LOCK ... ACCESS EXCLUSIVE nas 3 tabelas OAuth e em oportunidades_acoes exigem a posse delas;
     // nada novo no schema (coluna e CHECK não são objetos do schema), sem chave estrangeira, sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['mcp_oauth_concessoes', 'mcp_oauth_pedidos', 'mcp_oauth_tokens', 'oportunidades_acoes'], funcoes: [], referenciadas: []}}),
+  '151': congelar({escopo: 'fechamento negociado por link (dados): quatro tabelas novas (proposta, versões, adicionais e opções de buffet da versão) com gatilhos de guarda, versão publicada imutável e unidade oferecida congelada na versão; em fechamentos, base_preco (padrão TABELA), proposta_id e proposta_versao_id com CHECK, FK composta para a versão e índice único parcial em proposta_id, origem PROPOSTA_NEGOCIADA coerente com a base e gatilho do vínculo (só a versão vigente publicada; base e proposta imutáveis; a revisão não troca a unidade); estado final adiado (proposta CONCLUIDA ⇔ um fechamento negociado na vigente); FK do trio preço/pacote/tabela da versão (índice único novo em precos_pacote); base_preco também na fotografia, conferida contra a do fechamento; o código funciona sem ela; exige a 043, a 053, a 061, a 078 e a 147 e, no registro, a 148',
+    arquivos: [['precheck', 'database/checks/20261205_151_precheck.sql', '0914df4460001e275c06879cff4ca3f86cb926fab8af4423f6a5412a6ddcc7de'],
+      ['migration', 'database/migrations/20261205_151_fechamento_negociado.sql', '8d842a2ecb34007e1799c8f362f6ba436dbae56de0b1a722b2c53e19afa53b69'],
+      ['postcheck', 'database/checks/20261205_151_postcheck.sql', 'a516713e3873d38bcfdcbfffb2f42f8544a1d595672a80e246c5eebc489f3be6']],
+    // Tudo numa transação: as quatro tabelas, as sete funções, os índices únicos novos em precos_adicional e precos_pacote, as três colunas de fechamentos e a da fotografia nascem juntas.
+    // O pré protege o prefixo kidmais151_ e as colunas; o pós confere colunas (com padrão), restrições, gatilhos (definição inteira), índices e corpos.
+    criados: [tabela('propostas_fechamento'), tabela('proposta_fechamento_versoes'), tabela('proposta_fechamento_versao_adicionais'),
+      tabela('proposta_fechamento_versao_buffet'), funcao('kidmais151_proposta_guardar()'), funcao('kidmais151_versao_guardar()'),
+      funcao('kidmais151_filho_versao_guardar()'), funcao('kidmais151_recusar_truncate()'),
+      funcao('kidmais151_fechamento_vinculo_guardar()'), funcao('kidmais151_vinculo_final_conferir()'), funcao('kidmais151_fotografia_base_guardar()'),
+      tabela('kidmais151_precos_adicional_par_uk') /* índice: to_regclass também o acha */, tabela('kidmais151_precos_pacote_trio_uk'), coluna('fechamentos', 'base_preco'),
+      coluna('fechamentos', 'proposta_id'), coluna('fechamentos', 'proposta_versao_id'), coluna('fechamento_pacote_snapshots', 'base_preco'),
+      restricao('kidmais151_fechamento_versao_fk'), restricao('kidmais151_fechamento_origem_base'), restricao('kidmais151_fotografia_base_preco')],
+    // ALTER TABLE em fechamentos (colunas, CHECKs, FK e troca do fechamentos_origem_check; ACCESS EXCLUSIVE até o commit, com varredura
+    // de validação; gatilhos de vínculo e de estado final), em fechamento_pacote_snapshots (coluna com padrão, CHECK e gatilho de base), em
+    // precos_adicional (CREATE UNIQUE INDEX do trio id/adicional/tabela) e em precos_pacote (CREATE UNIQUE INDEX do trio id/pacote/tabela)
+    // exige a posse delas; os dois índices tomam SHARE e seguram escritas nessas tabelas de preço até o COMMIT. As tabelas novas têm chaves para
+    // empresas, estabelecimentos, memberships, pacotes, tabelas_preco, precos_pacote, adicionais, precos_adicional, buffet_categorias e
+    // buffet_itens (REFERENCES). Os gatilhos chamam as funções da 053 só em gravação futura (nenhuma linha nas tabelas novas aqui). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['fechamentos', 'fechamento_pacote_snapshots', 'precos_adicional', 'precos_pacote'], funcoes: [],
+      referenciadas: ['empresas', 'estabelecimentos', 'memberships', 'pacotes', 'tabelas_preco', 'precos_pacote', 'adicionais', 'precos_adicional',
+        'buffet_categorias', 'buffet_itens']}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -352,7 +374,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return atual === id ? {corpos: carregar(raiz, id)} : {corpos: carregar(raiz, atual), via: atual};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150 e a 148 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148 e a 151 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -588,7 +610,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
