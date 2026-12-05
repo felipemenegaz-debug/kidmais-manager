@@ -23,16 +23,16 @@ function encontrar(no: ReactNode, tag: string, texto: string): Elemento | undefi
   return encontrar(no.props.children, tag, texto);
 }
 
-function montar({ gerado = false, id = contratoId, recusa }: { gerado?: boolean; id?: string; recusa?: string } = {}) {
+function montar({ gerado = false, id = contratoId, recusa, fechamentoExtra, revisarPropostaHref }: { gerado?: boolean; id?: string; recusa?: string; fechamentoExtra?: Record<string, unknown>; revisarPropostaHref?: string } = {}) {
   const estados: unknown[] = [];
   let indice = 0;
   let efeito: (() => unknown) | undefined;
   const dados = {
     fechamento: {
       id: fechamentoId, status: "AGUARDANDO_CONTRATO", dataEvento: "2027-01-01",
-      horarioInicio: "14:00", horarioFim: "18:00", condicaoPagamento: { forma: "PIX_AVISTA" },
+      horarioInicio: "14:00", horarioFim: "18:00", condicaoPagamento: { forma: "PIX_AVISTA" }, ...fechamentoExtra,
     },
-    aprovacoes: [], recusa,
+    aprovacoes: [], recusa, revisarPropostaHref,
   };
   const resposta = {
     ok: true,
@@ -153,4 +153,23 @@ test("F3a-2 (navegador real 05/12): no momento do clique o link ainda leva o mar
   assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}&pdf=auto`, "o clique não pode trocar o endereço antes de o navegador seguir o link");
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.equal(encontrar(tela.render(), "a", "Abrir contrato para assinar")?.href, `/admin/contratos?contratoId=${contratoId}`, "depois do clique, a próxima abertura usa o endereço comum");
+});
+
+test("Etapa 5: pedido NEGOCIADA mostra \"Revisar proposta\" para a proposta; TABELA, não", async () => {
+  const href = "/admin/fechamentos/negociados/aaaaaaaa-0000-4000-8000-0000000000aa";
+  const negociado = await montar({ fechamentoExtra: { basePreco: "NEGOCIADA" }, revisarPropostaHref: href }).carregar();
+  assert.equal(encontrar(negociado, "a", "Revisar proposta")?.href, href);
+  assert.ok(encontrar(negociado, "button", "Gerar contrato"), "a ação principal continua");
+  const tabela = await montar({ fechamentoExtra: { basePreco: "TABELA" }, revisarPropostaHref: href }).carregar();
+  assert.equal(encontrar(tabela, "a", "Revisar proposta"), undefined);
+});
+
+test("r2 (Astra r1 P2): chave desligada (sem endereço): NEGOCIADA não tem link e diz que o fechamento negociado está desligado", async () => {
+  const negociado = await montar({ fechamentoExtra: { basePreco: "NEGOCIADA" } }).carregar();
+  assert.equal(encontrar(negociado, "a", "Revisar proposta"), undefined);
+  const aviso = encontrar(negociado, "p", "As condições negociadas deste pedido só mudam pelo fechamento negociado, que está desligado no momento.");
+  assert.ok(aviso, "aviso da chave desligada");
+  assert.ok(encontrar(negociado, "button", "Gerar contrato"), "a ação principal continua");
+  const tabela = await montar({ fechamentoExtra: { basePreco: "TABELA" } }).carregar();
+  assert.equal(encontrar(tabela, "p", "As condições negociadas deste pedido só mudam pelo fechamento negociado, que está desligado no momento."), undefined);
 });

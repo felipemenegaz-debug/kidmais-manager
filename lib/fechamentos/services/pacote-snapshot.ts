@@ -409,8 +409,16 @@ export async function gravarFotografiaPacoteNegociada(
   tx: DbExecutor,
   fechamento: FechamentoRecord,
   dados: FotografiaNegociada,
+  /** Etapa 5: revisão pós-conclusão. Sem isto, é a 1ª fotografia (comportamento da conclusão, inalterado). */
+  substituicao: { motivo: string; atorUsuarioId: string } | null = null,
 ): Promise<string> {
   const { pacote, referencia } = dados;
+  let anteriorId: string | null = null;
+  if (substituicao) {
+    anteriorId = (await tx.query<{ id: string | null }>(
+      "SELECT pacote_snapshot_vigente_id AS id FROM fechamentos WHERE id = $1::uuid FOR UPDATE", [fechamento.id])).rows[0]?.id ?? null;
+    if (!anteriorId) throw new FechamentoServiceError("DADOS_INVALIDOS", "O fechamento negociado não tem fotografia vigente.", 409);
+  }
   const fotografia = await tx.query<{ id: string }>(
     `INSERT INTO fechamento_pacote_snapshots (
        fechamento_id, sequencia, pacote_id, codigo_aplicado, nome_aplicado,
@@ -429,7 +437,7 @@ export async function gravarFotografiaPacoteNegociada(
        $10::uuid, NULL, NULL, NULL,
        $11, $12, $13, $14, $15,
        $16, $17, $18, $19,
-       0, $20, 0, $21, $22, $23, NULL, NULL, NULL, 'NEGOCIADA'
+       0, $20, 0, $21, $22, $23, $24, $25::uuid, $26::uuid, 'NEGOCIADA'
      ) RETURNING id`,
     [
       fechamento.id, pacote.id, pacote.codigo, pacote.nome, pacote.descricao, pacote.duracaoMinutos,
@@ -438,6 +446,7 @@ export async function gravarFotografiaPacoteNegociada(
       referencia.tipoCalculo, referencia.convidadosMin, referencia.convidadosMax, referencia.categoriaLinha, referencia.valorLinha,
       fechamento.categoriaHorario, fechamento.categoriaPrecoAplicada, fechamento.convidados, fechamento.convidadosFaturados,
       fechamento.valorPacoteBase, fechamento.valorPacoteAplicado, fechamento.valorAdicionais, fechamento.valorTabela,
+      substituicao?.motivo ?? null, substituicao?.atorUsuarioId ?? null, anteriorId,
     ],
   );
   const snapshotId = fotografia.rows[0]?.id;
@@ -471,8 +480,8 @@ export async function gravarFotografiaPacoteNegociada(
   }
 
   const vigente = await tx.query(
-    `UPDATE fechamentos SET pacote_snapshot_vigente_id = $1::uuid WHERE id = $2::uuid AND pacote_snapshot_vigente_id IS NULL`,
-    [snapshotId, fechamento.id],
+    `UPDATE fechamentos SET pacote_snapshot_vigente_id = $1::uuid WHERE id = $2::uuid AND pacote_snapshot_vigente_id IS NOT DISTINCT FROM $3::uuid`,
+    [snapshotId, fechamento.id, anteriorId],
   );
   if (vigente.rowCount !== 1) throw new FechamentoServiceError("DADOS_INVALIDOS", "O fechamento já possui fotografia vigente.", 409);
   return snapshotId;

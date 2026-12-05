@@ -6,6 +6,7 @@ import * as periodos from '../../fechamento/periodos.ts';
 import * as preReserva from '../../../lib/pre-reserva/apresentacao-admin.ts';
 import * as formulario from './formulario.ts';
 import * as mensagens from './mensagens.ts';
+import * as posConclusao from './pos-conclusao.ts';
 import { achar, carregarComponente, cssFalso, elementos, moduloReal, talvez, texto, tique, type Elemento } from '../teste-componente.ts';
 
 /**
@@ -225,6 +226,8 @@ function carregarEditor(rotas: (u: URL, init?: RequestInit) => Promise<Response>
     if (u.pathname === '/api/admin/disponibilidade') return agendaDoEditor();
     if (u.pathname === '/api/admin/agenda/saloes-do-dia') return ok({ saloes: [] });
     if (u.pathname === '/api/admin/propostas-fechamento/adicionais') return ok({ adicionais: [] });
+    // r3 (Astra r2 P1): prévia livre com a assinatura das condições (a publicação/aplicação exige a prévia do formulário atual).
+    if (u.pathname === '/api/admin/propostas-fechamento/previa' || u.pathname.endsWith('/previa-revisao-concluida')) return previaLivre();
     return Response.json({ ok: false }, { status: 500 });
   };
   const tela = carregarComponente('components/admin/fechamentos-negociados/EditorNegociado.tsx', {
@@ -237,9 +240,30 @@ function carregarEditor(rotas: (u: URL, init?: RequestInit) => Promise<Response>
     './PropostasDaData': propostasDaData(adminFetch),
     './mensagens': mensagens,
     './formulario': formulario,
+    './pos-conclusao': posConclusao,
     '../revisao-fechamento.module.css': cssFalso,
   });
   return { tela, pedidas };
+}
+
+/** r3 (Astra r2 P1): assinatura que as prévias dos servidores de teste devolvem. */
+const ASSINATURA = marca(0xa55);
+const previaLivre = (extra: Record<string, unknown> = {}, assinatura = ASSINATURA) =>
+  ok({ horario: { situacao: 'LIVRE', mensagem: null }, conteudo: conteudo(extra), assinaturaCondicoes: assinatura });
+
+/** r3: depois da releitura que aplica o formulário, publicar/aplicar volta a pedir a prévia; com ela, libera. */
+async function liberadaComPrevia(tela: Tela, props: object, rotulo: string) {
+  let arvore = await assentar(tela, props);
+  assert.equal(achar(arvore, 'button', rotulo).props.disabled, true, `${rotulo}: sem prévia do formulário atual, desabilitado`);
+  arvore = await conferir(tela, props);
+  assert.equal(achar(arvore, 'button', rotulo).props.disabled, false, `${rotulo}: com a prévia, habilitado`);
+  return arvore;
+}
+
+/** r3: "Ver prévia" no formulário atual e a árvore nova (publicar/aplicar habilitado pela assinatura). */
+async function conferir(tela: Tela, props: object) {
+  await clicar(await assentar(tela, props, 1), 'Ver prévia');
+  return assentar(tela, props);
 }
 
 async function assentar(tela: Tela, props: object, voltas = 4) {
@@ -323,6 +347,7 @@ test('Editor: Gestão publica; o link aparece UMA vez e some ao reabrir a propos
   const props = { propostaId: ID, inicial: null };
   let arvore = await assentar(tela, props);
   assert.equal(talvez(arvore, 'button', 'Publicar revisão'), undefined);
+  arvore = await conferir(tela, props);
   await clicar(arvore, 'Publicar proposta');
   arvore = await assentar(tela, props);
   const publicacao = pedidas.find((p) => p.url.endsWith('/publicar'));
@@ -376,10 +401,13 @@ test('Editor: "Gerar novo link" pede confirmação ("o link anterior deixa de fu
 });
 
 test('Editor: erro do serviço vira frase simples, sem código técnico, e o que foi digitado fica', async () => {
+  let previas = 0;
   const rotas = (u: URL) => {
     if (u.pathname === `/api/admin/propostas-fechamento/${ID}`) return Promise.resolve(ok(detalhe('EMITIDA')));
     if (u.pathname === `/api/admin/propostas-fechamento/${ID}/revisar`) return Promise.resolve(falha(409, 'HORARIO_NAO_DISPONIVEL', 'texto técnico do serviço'));
-    if (u.pathname === '/api/admin/propostas-fechamento/previa') return Promise.resolve(ok({ horario: { situacao: 'OCUPADO', mensagem: 'Horário já reservado.' }, conteudo: null }));
+    if (u.pathname === '/api/admin/propostas-fechamento/previa') {
+      return Promise.resolve(++previas === 1 ? previaLivre() : ok({ horario: { situacao: 'OCUPADO', mensagem: 'Horário já reservado.' }, conteudo: null, assinaturaCondicoes: null }));
+    }
     return undefined;
   };
   const { tela } = carregarEditor(rotas, { gestao: true });
@@ -388,6 +416,7 @@ test('Editor: erro do serviço vira frase simples, sem código técnico, e o que
   const nome = elementos(arvore).find((e) => e.type === 'input' && e.props.value === 'Festa da Bia') as Elemento;
   (nome.props.onChange as (e: unknown) => void)({ target: { value: 'Festa da Bia (editada)' } });
   arvore = await assentar(tela, props);
+  arvore = await conferir(tela, props);
   await clicar(arvore, 'Publicar revisão');
   arvore = await assentar(tela, props);
   const alerta = elementos(arvore).find((e) => e.props.role === 'alert');
@@ -405,8 +434,8 @@ test('Editor: erro do serviço vira frase simples, sem código técnico, e o que
 test('mensagens: códigos do serviço em português simples; desconhecido vira frase genérica', () => {
   const { mensagemDoErro, MENSAGEM_GENERICA } = mensagens;
   const casos: Array<[number, string, RegExp]> = [
-    [409, 'PROPOSTA_ALTERADA', /alterada por outra pessoa enquanto você editava\. Para não gravar por cima, abra a versão atual\./],
-    [409, 'PROPOSTA_REVISADA', /alterada por outra pessoa/],
+    [409, 'PROPOSTA_ALTERADA', /mudou desde que você a abriu\. Para não gravar por cima, abra a versão atual\./],
+    [409, 'PROPOSTA_REVISADA', /mudou desde que você a abriu/],
     [400, 'VALIDADE_NO_PASSADO', /validade da proposta precisa estar no futuro/],
     [400, 'VALIDADE_APOS_EVENTO', /antes do início da festa/],
     [409, 'HORARIO_NAO_DISPONIVEL', /horário está ocupado/],
@@ -562,6 +591,7 @@ test('Editor: publicar trava os campos até a releitura aplicar o resultado', as
   assert.deepEqual(travados(arvore), [false, false, false, false]);
   campo(arvore, 'Nome de referência').onChange({ target: { value: 'Festa da Bia (editada)' } });
   arvore = await assentar(tela, PROPS_ID);
+  arvore = await conferir(tela, PROPS_ID);
   const pedido = clicar(arvore, 'Publicar proposta');
   arvore = await assentar(tela, PROPS_ID);
   assert.deepEqual(travados(arvore), [true, true, true, true], 'enviando: campos travados');
@@ -776,6 +806,7 @@ test('Lista: filtro de unidade no regime (Todas, principal pelo nome, filiais) e
     './PropostasDaData': propostasDaData(adminFetch),
     './mensagens': mensagens,
     './formulario': formulario,
+    './pos-conclusao': posConclusao,
     '../revisao-fechamento.module.css': cssFalso,
   });
   const cartoes = (arvore: unknown) => elementos(elementos(arvore).find((e) => 'data-lista-negociados' in e.props)).filter((e) => e.type === 'section').length;
@@ -997,6 +1028,7 @@ test('r3 P2: falha do GET depois de publicar: link na memória e visível, "Tent
   };
   const { tela } = carregarEditor(rotas, { gestao: true });
   let arvore = await preencherNova(tela);
+  arvore = await conferir(tela, PROPS_NOVA);
   await clicar(arvore, 'Publicar proposta');
   arvore = await assentar(tela, PROPS_ID);
   const link = () => elementos(elementos(arvore).find((e) => 'data-link-unico' in e.props)).find((e) => e.type === 'input')?.props.value;
@@ -1008,7 +1040,7 @@ test('r3 P2: falha do GET depois de publicar: link na memória e visível, "Tent
   arvore = await assentar(tela, PROPS_ID);
   assert.equal(link(), `${ENDERECO}/proposta#T-NOVO`, 'o link continua na tela');
   assert.equal(talvez(arvore, 'button', 'Tentar de novo'), undefined);
-  assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+  arvore = await liberadaComPrevia(tela, PROPS_ID, 'Publicar revisão');
 });
 
 test('r3 P2: releitura com corpo ilegível depois de publicar a revisão: campos e publicação travados, "Tentar de novo" libera', async () => {
@@ -1024,6 +1056,7 @@ test('r3 P2: releitura com corpo ilegível depois de publicar a revisão: campos
   };
   const { tela } = carregarEditor(rotas, { gestao: true });
   let arvore = await assentar(tela, PROPS_ID);
+  arvore = await conferir(tela, PROPS_ID);
   await clicar(arvore, 'Publicar revisão');
   arvore = await assentar(tela, PROPS_ID);
   assert.ok(achar(arvore, 'button', 'Tentar de novo'));
@@ -1032,7 +1065,7 @@ test('r3 P2: releitura com corpo ilegível depois de publicar a revisão: campos
   await clicar(arvore, 'Tentar de novo');
   arvore = await assentar(tela, PROPS_ID);
   assert.equal(talvez(arvore, 'button', 'Tentar de novo'), undefined);
-  assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+  arvore = await liberadaComPrevia(tela, PROPS_ID, 'Publicar revisão');
   assert.deepEqual(travados(arvore), [false, false, false, false]);
 });
 
@@ -1213,7 +1246,7 @@ function servidorR4(inicio: 'RASCUNHO' | 'EMITIDA' | 'VAZIO' = 'EMITIDA') {
 }
 
 const conflitoDe = (arvore: unknown) => elementos(arvore).find((e) => 'data-conflito' in e.props);
-const TEXTO_CONFLITO = 'Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.';
+const TEXTO_CONFLITO = 'Esta proposta mudou desde que você a abriu. Para não gravar por cima, abra a versão atual.';
 const linkNaTela = (arvore: unknown) => elementos(elementos(arvore).find((e) => 'data-link-unico' in e.props)).find((e) => e.type === 'input')?.props.value;
 
 /** Quadro do conflito (r4): um botão só, o digitado visível e travado, nenhuma gravação disponível, nenhuma outra mensagem. */
@@ -1253,9 +1286,10 @@ test('r4: conflito em cada uma das cinco gravações: quadro único, digitado vi
     c.outra(srv);
     const antes = srv.retrato();
     const aceitas = srv.s.aceitas;
+    if (c.botao.startsWith('Publicar')) arvore = await conferir(beto.tela, PROPS_ID);
     await clicar(arvore, c.botao);
     arvore = await assentar(beto.tela, PROPS_ID);
-    const escritas = beto.pedidas.filter((p) => p.metodo !== 'GET' && p.url.startsWith(API));
+    const escritas = beto.pedidas.filter((p) => p.metodo !== 'GET' && p.url.startsWith(API) && !p.url.endsWith('/previa'));
     assert.deepEqual(escritas.map((p) => p.url), [`${API}/${ID}${c.caminho}`], c.acao);
     assert.deepEqual((escritas[0].corpo as Record<string, unknown>).estadoEsperado, lido, `${c.acao}: leva o estado que a tela leu`);
     assert.equal(srv.s.recusadas, 1, `${c.acao}: 409`);
@@ -1286,6 +1320,7 @@ test('r4 P1: Novo com resposta perdida; outra aba publica; a repetição abre o 
     srv.s.perderCriacao = 1;
     const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
     let arvore = await preencherNova(tela, 'Bia');
+    if (botao.startsWith('Publicar')) arvore = await conferir(tela, PROPS_NOVA);
     await clicar(arvore, botao);
     arvore = await assentar(tela, PROPS_NOVA);
     assert.match(texto(arvore), /Não foi possível concluir agora/, `${botao}: criação incerta`);
@@ -1295,7 +1330,7 @@ test('r4 P1: Novo com resposta perdida; outra aba publica; a repetição abre o 
     arvore = await assentar(tela, PROPS_NOVA);
     conferirQuadro(arvore, 'Bia', botao);
     assert.equal(campo(arvore, 'Valor por convidado').valor, '150,00', `${botao}: o preço digitado continua visível`);
-    const escritas = pedidas.filter((p) => p.metodo !== 'GET' && p.url.startsWith(API));
+    const escritas = pedidas.filter((p) => p.metodo !== 'GET' && p.url.startsWith(API) && !p.url.endsWith('/previa'));
     assert.deepEqual(escritas.map((p) => `${p.metodo} ${p.url}`), [`POST ${API}`, `POST ${API}`], `${botao}: só as duas criações, sem PUT nem publicação`);
     assert.equal(srv.s.versoes.length, 1);
     assert.equal(srv.vigente()?.valor, 20000, `${botao}: o preço da outra aba fica`);
@@ -1304,7 +1339,7 @@ test('r4 P1: Novo com resposta perdida; outra aba publica; a repetição abre o 
     assert.equal(conflitoDe(arvore), undefined);
     assert.equal(campo(arvore, 'Nome de referência').valor, 'Bia (outra aba)');
     assert.equal(campo(arvore, 'Valor por convidado').valor, formulario.reaisDe(20000));
-    assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+    arvore = await liberadaComPrevia(tela, PROPS_NOVA, 'Publicar revisão');
   }
 
   // O PUT complementar (entrada mudou entre as tentativas) recebe 409 porque a outra aba salvou nesse meio: mesmo quadro.
@@ -1338,6 +1373,7 @@ test('r4 P2: 404 na releitura depois de gravação confirmada mantém o link e o
     };
     const { tela } = carregarEditor(rotas, { gestao: true });
     let arvore = await preencherNova(tela);
+    arvore = await conferir(tela, PROPS_NOVA);
     await clicar(arvore, 'Publicar proposta');
     arvore = await assentar(tela, PROPS_NOVA);
     assert.equal(linkNaTela(arvore), `${ENDERECO}/proposta#T-1`, 'o link continua visível');
@@ -1348,7 +1384,7 @@ test('r4 P2: 404 na releitura depois de gravação confirmada mantém o link e o
     arvore = await assentar(tela, PROPS_NOVA);
     assert.equal(linkNaTela(arvore), `${ENDERECO}/proposta#T-1`);
     assert.equal(talvez(arvore, 'button', 'Tentar de novo'), undefined);
-    assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+    arvore = await liberadaComPrevia(tela, PROPS_NOVA, 'Publicar revisão');
     assert.deepEqual(travados(arvore), [false, false, false, false]);
   }
   // b) Proposta aberta pela lista → revisar → GET 404 → GET 200.
@@ -1363,6 +1399,7 @@ test('r4 P2: 404 na releitura depois de gravação confirmada mantém o link e o
     let arvore = await assentar(tela, PROPS_ID);
     campo(arvore, 'Nome de referência').onChange({ target: { value: 'Festa v2' } });
     arvore = await assentar(tela, PROPS_ID);
+    arvore = await conferir(tela, PROPS_ID);
     await clicar(arvore, 'Publicar revisão');
     arvore = await assentar(tela, PROPS_ID);
     assert.ok(achar(arvore, 'button', 'Tentar de novo'));
@@ -1370,7 +1407,7 @@ test('r4 P2: 404 na releitura depois de gravação confirmada mantém o link e o
     await clicar(arvore, 'Tentar de novo');
     arvore = await assentar(tela, PROPS_ID);
     assert.equal(campo(arvore, 'Nome de referência').valor, 'Festa v2');
-    assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+    arvore = await liberadaComPrevia(tela, PROPS_ID, 'Publicar revisão');
   }
   // c) 404 na abertura: inexistente, sem "Tentar de novo".
   {
@@ -1434,6 +1471,7 @@ test('r5 P1: a rotação muda a geração do link; quem não viu a rotação rec
     assert.notEqual(srv.estado().geracaoLink, lido.geracaoLink, 'a rotação muda só a geração');
     assert.deepEqual({ ...srv.estado(), geracaoLink: null }, { ...lido, geracaoLink: null });
     const antes = srv.retrato();
+    if (botao.startsWith('Publicar')) arvore = await conferir(ana.tela, PROPS_ID);
     await clicar(arvore, botao);
     arvore = await assentar(ana.tela, PROPS_ID);
     assert.equal(srv.s.recusadas, 1, `${botao}: 409`);
@@ -1508,4 +1546,570 @@ test('r5 P3: Novo com o quadro aberto; a leitura seguinte acha a proposta CANCEL
   assert.equal(conflitoDe(arvore), undefined);
   assert.match(texto(arvore), /Esta proposta foi cancelada\. Ela fica só para consulta\./);
   assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false, 'sem formulário');
+});
+
+// ------------------------------------------------------------------------------------------------------------------
+// Etapa 5: proposta concluída — "Revisar condições" (Gestão), Equipe só consulta, estados bloqueados com caminho,
+// conflito e recusa no meio, e a situação do pedido na lista.
+
+const FECH = 'dddddddd-0000-4000-8000-000000000001';
+const CONTRATO = 'eeeeeeee-0000-4000-8000-000000000001';
+const FESTA = 'abababab-0000-4000-8000-000000000001';
+const pedidoDe = (situacao: string, extra: Record<string, unknown> = {}) => ({ situacao, fechamentoId: FECH, fechamentoStatus: 'AGUARDANDO_CONTRATO', contratoId: null, festaId: null, ...extra });
+
+/** Servidor da concluída: GET do detalhe, prévia e revisar-concluida (com a situação do pedido mutável). */
+function servidorConcluida(opcoes: { unidades?: boolean; pedido?: Record<string, unknown>; rascunho?: Record<string, unknown>;
+  salaoEfetivo?: Record<string, unknown>; salaoVigente?: Record<string, unknown> } = {}) {
+  const s = {
+    pedido: opcoes.pedido ?? pedidoDe('REVISAVEL'),
+    vigente: { id: V1, conteudo: conteudo({ ...(opcoes.unidades ? { unidade: { id: F1, nome: 'Filial Norte' } } : {}), ...(opcoes.salaoVigente ? { salao: opcoes.salaoVigente } : {}) }) },
+    numero: 1, revisoes: [] as Array<Record<string, unknown>>, recusa: null as Response | null, buffet: 'LIMPO',
+    // r2: leituras do detalhe que falham (contador) e as rotas de prévia pedidas.
+    falharLeituras: 0, leituras: 0, previas: [] as string[],
+    // r3: assinatura da prévia e a resposta de CONDICOES_MUDARAM (uma vez) no próximo POST.
+    assinatura: ASSINATURA, condicoesMudaram: null as Record<string, unknown> | null,
+  };
+  const estado = () => estadoDe('CONCLUIDA', { versaoVigenteId: s.vigente.id, geracaoLink: GERACAO_FIXA });
+  const rotas = (u: URL, init?: RequestInit) => {
+    if (u.pathname === `${API}/${ID}` && (init?.method ?? 'GET') === 'GET') {
+      s.leituras += 1;
+      if (s.falharLeituras > 0) { s.falharLeituras -= 1; return Promise.resolve(falha(500, 'ERRO_INTERNO', 'Falha temporária.')); }
+      return Promise.resolve(ok(detalhe('CONCLUIDA', { fechamentoId: FECH, pedido: s.pedido, estado: estado(), ...(opcoes.rascunho ? { rascunho: opcoes.rascunho } : {}),
+        ...(opcoes.salaoEfetivo ? { salaoEfetivo: opcoes.salaoEfetivo } : {}),
+        vigente: { id: s.vigente.id, numero: s.numero, validaAte: s.vigente.conteudo.validaAte, motivoInterno: 'Cliente antiga', conteudo: s.vigente.conteudo } })));
+    }
+    if (u.pathname === `${API}/previa` || u.pathname === `${API}/${ID}/previa-revisao-concluida`) {
+      s.previas.push(u.pathname);
+      const corpo = JSON.parse(String(init?.body));
+      return Promise.resolve(ok({ horario: { situacao: 'LIVRE', mensagem: null }, assinaturaCondicoes: s.assinatura, conteudo: conteudo({
+        unidade: s.vigente.conteudo.unidade, convidados: { reais: Number(corpo.convidados), minimoFaturavel: Number(corpo.convidados), faturados: Number(corpo.convidados) },
+        composicao: { ...conteudo().composicao, faturados: Number(corpo.convidados), valorContratoCentavos: 400000 },
+      }) }));
+    }
+    if (u.pathname === `${API}/${ID}/revisar-concluida`) {
+      const corpo = JSON.parse(String(init?.body));
+      s.revisoes.push(corpo);
+      if (s.recusa) return Promise.resolve(s.recusa);
+      if (JSON.stringify(corpo.estadoEsperado) !== JSON.stringify(estado())) return Promise.resolve(falha(409, 'PROPOSTA_ALTERADA', 'A proposta mudou.'));
+      if (s.condicoesMudaram) {
+        const previa = s.condicoesMudaram;
+        s.condicoesMudaram = null;
+        s.assinatura = String(previa.assinaturaCondicoes);
+        return Promise.resolve(Response.json({ ok: false, codigo: 'CONDICOES_MUDARAM', erro: 'As condições mudaram desde a prévia.', detalhes: { previa } }, { status: 409 }));
+      }
+      if (corpo.assinaturaCondicoes !== s.assinatura) return Promise.resolve(falha(409, 'CONDICOES_MUDARAM', 'assinatura antiga'));
+      s.numero += 1;
+      s.vigente = { id: V2, conteudo: conteudo({ unidade: s.vigente.conteudo.unidade, convidados: { reais: Number(corpo.convidados), minimoFaturavel: Number(corpo.convidados), faturados: Number(corpo.convidados) } }) };
+      return Promise.resolve(ok({ propostaId: ID, versaoId: V2, numero: s.numero, conteudoHash: 'h', situacao: 'CONCLUIDA', fechamentoId: FECH, buffet: s.buffet, repetida: false, estado: estado() }));
+    }
+    if (opcoes.unidades && u.pathname === '/api/admin/disponibilidade') {
+      return Promise.resolve(Response.json({
+        regime: null, unidades: [{ id: F1, nome: 'Filial Norte' }, { id: 'ffffffff-0000-4000-8000-000000000002', nome: 'Filial Sul' }], pacotes: [{ id: 'POCKET', nome: 'Pocket' }],
+        dias: [{ data: '2026-12-20', periodos: [{ configuracaoId: 'cfg', nome: 'Tarde', codigo: 'TURNO_1', horarios: [{ inicio: '14:00', fim: '18:00', ajusteMinutos: 0, status: 'DISPONIVEL' }] }] }],
+      }));
+    }
+    return undefined;
+  };
+  return { s, rotas, estado };
+}
+
+const quadroConcluidaDe = (arvore: unknown) => elementos(arvore).find((e) => 'data-concluida' in e.props);
+const escritasDe = (pedidas: Array<{ url: string; metodo: string; corpo: unknown }>) => pedidas.filter((p) => p.metodo !== 'GET' && p.url.startsWith(API) && !p.url.endsWith('/previa') && !p.url.endsWith('/previa-revisao-concluida'));
+
+test('Etapa 5: Gestão entra em "Revisar condições": aviso, unidade e nome travados, diferença na prévia, POST revisar-concluida e aviso do buffet', async () => {
+  const srv = servidorConcluida({ unidades: true });
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  // Consulta: sem formulário, com a situação do pedido e o botão.
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false, 'concluída abre em consulta');
+  const quadro = quadroConcluidaDe(arvore);
+  assert.ok(quadro);
+  assert.equal(quadro.props['data-situacao-pedido'], 'REVISAVEL');
+  assert.match(texto(quadro), /Situação do pedido: Aguardando contrato\./);
+  assert.equal(elementos(quadro).find((e) => 'data-caminho-pedido' in e.props)?.props.href, `/admin/fechamentos/${FECH}/revisao`);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  const aviso = elementos(arvore).find((e) => 'data-revisar-condicoes' in e.props);
+  assert.ok(aviso, 'aviso do modo');
+  assert.match(texto(aviso), /link dela continua como concluído/);
+  assert.match(texto(aviso), /unidade e o nome de referência não mudam/);
+  assert.equal(campo(arvore, 'Nome de referência').elemento.props.readOnly, true, 'nome travado');
+  const unidade = campo(arvore, 'Unidade');
+  assert.equal(unidade.elemento.props.disabled, true, 'unidade travada');
+  assert.equal(unidade.valor, F1);
+  assert.equal(talvez(arvore, 'button', 'Salvar rascunho'), undefined, 'sem rascunho no modo');
+  assert.equal(talvez(arvore, 'button', 'Cancelar proposta'), undefined);
+  assert.equal(talvez(arvore, 'button', 'Gerar novo link'), undefined);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Ver prévia');
+  arvore = await assentar(tela, PROPS_ID);
+  const dif = elementos(arvore).find((e) => 'data-diferenca' in e.props);
+  assert.deepEqual(srv.s.previas, [`${API}/${ID}/previa-revisao-concluida`], 'r2: a prévia da concluída usa a rota de contexto');
+  assert.ok(dif, 'diferença na prévia');
+  assert.match(texto(dif), /O que muda no pedido/);
+  assert.match(texto(dif), /Convidados: 20 → 30/);
+  assert.match(texto(dif), /Valor do contrato: R\$\s?2\.850,00 → R\$\s?4\.000,00/);
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  const escritas = escritasDe(pedidas);
+  assert.deepEqual(escritas.map((p) => p.url), [`${API}/${ID}/revisar-concluida`]);
+  const corpo = escritas[0].corpo as Record<string, unknown>;
+  assert.deepEqual(corpo.estadoEsperado, estadoDe('CONCLUIDA', { versaoVigenteId: V1, geracaoLink: GERACAO_FIXA }));
+  assert.equal(corpo.unidadeId, F1, 'a unidade vai igual');
+  assert.equal(corpo.nomeReferencia, 'Festa da Bia');
+  assert.match(String(corpo.chavePublicacao), /^pub-/);
+  assert.equal(corpo.convidados, 30);
+  assert.match(texto(arvore), /Condições revisadas\. O pedido foi atualizado e o link da cliente continua como concluído\. As escolhas do buffet não valem para as novas condições e voltaram a pendente\./);
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false, 'volta à consulta');
+  assert.match(texto(arvore), /Situação: Concluída/);
+});
+
+test('Etapa 5: buffet preservado e "Sair sem revisar" não grava nada', async () => {
+  const srv = servidorConcluida();
+  srv.s.buffet = 'PRESERVADO';
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '99' } });
+  arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Sair sem revisar');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false);
+  assert.equal(escritasDe(pedidas).length, 0, 'sair não grava');
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(campo(arvore, 'Convidados reais').valor, '20', 'o digitado antes de sair foi descartado');
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.match(texto(arvore), /As escolhas do buffet da cliente continuam valendo\./);
+});
+
+test('Etapa 5: Equipe só consulta a concluída revisável ("feita pela Gestão"), sem botão nem formulário', async () => {
+  const srv = servidorConcluida();
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: false });
+  const arvore = await assentar(tela, PROPS_ID);
+  assert.equal(talvez(arvore, 'button', 'Revisar condições'), undefined);
+  assert.ok(elementos(arvore).some((e) => 'data-revisao-gestao' in e.props));
+  assert.match(texto(arvore), /A revisão das condições é feita pela Gestão\./);
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false);
+  assert.equal(escritasDe(pedidas).length, 0);
+});
+
+test('Etapa 5: estados bloqueados explicam e levam ao caminho (pedido, contrato, festa); sem "Revisar condições"', async () => {
+  const casos: Array<{ pedido: Record<string, unknown>; rotulo: RegExp; explica: RegExp; caminho: [string, string] | null }> = [
+    { pedido: pedidoDe('PRE_RESERVA_EM_CURSO'), rotulo: /Pré-reserva em andamento/, explica: /trate pelo pedido/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
+    { pedido: pedidoDe('CONTRATO_EMITIDO', { contratoId: CONTRATO }), rotulo: /Contrato gerado/, explica: /tela do contrato/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
+    { pedido: pedidoDe('CONTRATO_EM_ASSINATURA', { contratoId: CONTRATO }), rotulo: /Contrato em assinatura/, explica: /está em assinatura/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
+    { pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO, festaId: FESTA }), rotulo: /Contrato assinado/, explica: /seguem pela festa/, caminho: ['Abrir a festa', `/admin/festas/${FESTA}`] },
+    { pedido: pedidoDe('CANCELADO', { fechamentoStatus: 'CANCELADO' }), rotulo: /Pedido cancelado/, explica: /foi cancelado/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
+  ];
+  for (const c of casos) {
+    for (const gestao of [true, false]) {
+      const srv = servidorConcluida({ pedido: c.pedido });
+      const { tela } = carregarEditor(srv.rotas, { gestao });
+      const arvore = await assentar(tela, PROPS_ID);
+      const quadro = quadroConcluidaDe(arvore);
+      assert.ok(quadro, `${c.pedido.situacao}`);
+      assert.match(texto(quadro), c.rotulo);
+      assert.match(texto(quadro), c.explica);
+      assert.equal(talvez(arvore, 'button', 'Revisar condições'), undefined, `${c.pedido.situacao}: sem revisão`);
+      assert.equal(elementos(arvore).some((e) => 'data-revisao-gestao' in e.props), false);
+      const link = elementos(quadro).find((e) => 'data-caminho-pedido' in e.props);
+      assert.deepEqual(link ? [texto(link), link.props.href] : null, c.caminho, `${c.pedido.situacao}: caminho`);
+    }
+  }
+});
+
+test('Etapa 5: pedido bloqueado no meio (REVISAO_POS_CONCLUSAO_BLOQUEADA) sai do modo, mostra o motivo e o caminho do contrato', async () => {
+  const srv = servidorConcluida();
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  // Outra pessoa gera o contrato.
+  srv.s.pedido = pedidoDe('CONTRATO_EMITIDO', { contratoId: CONTRATO });
+  srv.s.recusa = Response.json({ ok: false, codigo: 'REVISAO_POS_CONCLUSAO_BLOQUEADA', erro: 'O contrato deste pedido já foi gerado.', detalhes: { situacaoFechamento: 'CONTRATO_EMITIDO', fechamentoId: FECH, contratoId: CONTRATO, festaId: null } }, { status: 409 });
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(srv.s.revisoes.length, 1);
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false, 'saiu do modo');
+  assert.match(texto(arvore), /O contrato deste pedido já foi gerado\./);
+  assert.equal(elementos(arvore).find((e) => 'data-caminho-pedido' in e.props)?.props.href, `/admin/contratos?contratoId=${CONTRATO}`);
+  assert.equal(talvez(arvore, 'button', 'Revisar condições'), undefined);
+  assert.equal(srv.s.numero, 1, 'nada gravado');
+});
+
+test('Etapa 5: conflito na revisão da concluída abre "Abrir a versão atual"; depois, a revisão parte da versão nova', async () => {
+  const srv = servidorConcluida();
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '25' } });
+  arvore = await assentar(tela, PROPS_ID);
+  // Outra aba revisou: versão vigente nova.
+  srv.s.vigente = { id: V2, conteudo: conteudo({ convidados: { reais: 40, minimoFaturavel: 40, faturados: 40 } }) };
+  srv.s.numero = 2;
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  const quadro = conflitoDe(arvore);
+  assert.ok(quadro, 'quadro do conflito');
+  assert.deepEqual(elementos(quadro).filter((e) => e.type === 'button').map((b) => texto(b)), ['Abrir a versão atual']);
+  assert.equal(campo(arvore, 'Convidados reais').valor, '25', 'o digitado continua visível');
+  assert.equal(srv.s.numero, 2, 'nada gravado por cima');
+  await clicar(arvore, 'Abrir a versão atual');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(conflitoDe(arvore), undefined);
+  // Continua no modo, com a versão atual aplicada; a revisão seguinte leva o estado novo.
+  assert.ok(elementos(arvore).some((e) => 'data-revisar-condicoes' in e.props), 'continua em "Revisar condições"');
+  assert.equal(campo(arvore, 'Convidados reais').valor, '40', 'formulário da versão atual');
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  const ultima = escritasDe(pedidas).at(-1)!;
+  assert.equal((ultima.corpo as { estadoEsperado: { versaoVigenteId: string } }).estadoEsperado.versaoVigenteId, V2);
+  assert.match(texto(arvore), /Condições revisadas\./);
+});
+
+test('Etapa 5: lista mostra a situação do pedido só nas concluídas', async () => {
+  const itens = [
+    { id: 'cccccccc-0000-4000-8000-000000000101', situacao: 'CONCLUIDA', pedido: pedidoDe('REVISAVEL') },
+    { id: 'cccccccc-0000-4000-8000-000000000102', situacao: 'CONCLUIDA', pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO }) },
+    { id: 'cccccccc-0000-4000-8000-000000000103', situacao: 'EMITIDA', pedido: null },
+  ].map((p, i) => ({ ...p, nomeReferencia: `Festa ${i}`, data: '2026-12-20', inicio: '14:00', fim: '18:00', unidade: null, salao: null,
+    pacote: { nome: 'Pocket' }, convidados: 20, valorContratoCentavos: 100000, validaAte: '2026-12-15T12:00:00.000Z' }));
+  const adminFetch: Fetch = async (url) => (new URL(url, 'http://localhost').pathname === '/api/admin/disponibilidade' ? Response.json({ unidades: [] }) : ok(itens));
+  const tela = carregarComponente('components/admin/fechamentos-negociados/ListaNegociados.tsx', {
+    'next/link': { default: (p: { children?: unknown }) => p.children ?? null },
+    '@/lib/http/admin-fetch': { adminFetch },
+    './PropostasDaData': propostasDaData(adminFetch),
+    './mensagens': mensagens,
+    './formulario': formulario,
+    './pos-conclusao': posConclusao,
+    '../revisao-fechamento.module.css': cssFalso,
+  });
+  const arvore = await assentar(tela, {});
+  const situacoes = elementos(arvore).filter((e) => 'data-situacao-pedido' in e.props).map((e) => [e.props['data-situacao-pedido'], texto(e)]);
+  assert.deepEqual(situacoes, [['REVISAVEL', 'PedidoAguardando contrato'], ['CONTRATO_ASSINADO', 'PedidoContrato assinado']]);
+});
+
+// ------------------------------------------------------------------------------------------------------------------
+// Etapa 5 r2 (Astra r1): rascunho anterior à conclusão, falha de leitura depois de sair/aplicar, conflito com uma só
+// saída na tela inteira, bloqueio que some antes da releitura e a condição Pix na diferença.
+
+/** Botões habilitados na tela inteira: sem `disabled` e fora de fieldset travado. */
+function acoesHabilitadas(node: unknown, travado = false): string[] {
+  if (Array.isArray(node)) return node.flatMap((n) => acoesHabilitadas(n, travado));
+  if (!node || typeof node !== 'object') return [];
+  const e = node as Elemento;
+  const trava = travado || (e.type === 'fieldset' && e.props.disabled === true);
+  const proprio = e.type === 'button' && !trava && e.props.disabled !== true ? [texto(e)] : [];
+  return [...proprio, ...acoesHabilitadas(e.props?.children, trava)];
+}
+
+const RASCUNHO_ANTIGO = {
+  id: 'cccccccc-0000-4000-8000-000000000009', numero: 2, versaoBaseId: V1, validaAte: '2026-12-15T12:00:00.000Z', motivoInterno: 'Rascunho de outra pessoa',
+  conteudo: conteudo({ nomeReferencia: 'Nome do rascunho', convidados: { reais: 77, minimoFaturavel: 77, faturados: 77 }, cobranca: { modo: 'POR_CONVIDADO', centavos: 9900 } }),
+};
+
+test('r2 P1: concluída com rascunho anterior abre e revisa só a vigente; o rascunho não entra no formulário nem no POST', async () => {
+  const srv = servidorConcluida({ rascunho: RASCUNHO_ANTIGO });
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(campo(arvore, 'Nome de referência').valor, 'Festa da Bia', 'nome da vigente');
+  assert.equal(campo(arvore, 'Convidados reais').valor, '20', 'convidados da vigente');
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await assentar(tela, PROPS_ID);
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  const escritas = escritasDe(pedidas);
+  assert.deepEqual(escritas.map((p) => p.url), [`${API}/${ID}/revisar-concluida`]);
+  const corpo = escritas[0].corpo as Record<string, unknown>;
+  assert.equal(corpo.nomeReferencia, 'Festa da Bia');
+  assert.equal(corpo.convidados, 30);
+  assert.deepEqual(corpo.cobranca, { modo: 'POR_CONVIDADO', valorPorConvidadoCentavos: 15000 }, 'preço da vigente, não o do rascunho');
+  assert.equal(corpo.motivoInterno, 'Cliente antiga');
+  assert.match(texto(arvore), /Condições revisadas\./);
+});
+
+test('r2 P2: a releitura falha depois de aplicar; "Tentar de novo" relê sem reenviar o POST', async () => {
+  const srv = servidorConcluida();
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await assentar(tela, PROPS_ID);
+  srv.s.falharLeituras = 1;
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(srv.s.revisoes.length, 1);
+  const quadro = elementos(arvore).find((e) => 'data-falha-leitura' in e.props);
+  assert.ok(quadro, 'falha de leitura visível na consulta');
+  assert.match(texto(quadro), /Não foi possível carregar a proposta\./);
+  assert.equal(achar(arvore, 'button', 'Revisar condições').props.disabled, true, 'revisar travado enquanto a leitura falha');
+  assert.deepEqual(acoesHabilitadas(arvore), ['Tentar de novo']);
+  const leituras = srv.s.leituras;
+  await clicar(arvore, 'Tentar de novo');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(srv.s.leituras, leituras + 1, 'releu');
+  assert.equal(escritasDe(pedidas).length, 1, 'sem novo POST');
+  assert.equal(elementos(arvore).some((e) => 'data-falha-leitura' in e.props), false);
+  assert.equal(achar(arvore, 'button', 'Revisar condições').props.disabled, false);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(campo(arvore, 'Convidados reais').valor, '30', 'formulário da versão aplicada');
+});
+
+test('r2 P2: a releitura falha depois de "Sair sem revisar"; "Tentar de novo" relê e nada é gravado', async () => {
+  const srv = servidorConcluida();
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '99' } });
+  arvore = await assentar(tela, PROPS_ID);
+  srv.s.falharLeituras = 1;
+  await clicar(arvore, 'Sair sem revisar');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.ok(elementos(arvore).some((e) => 'data-falha-leitura' in e.props), 'falha de leitura visível');
+  assert.equal(achar(arvore, 'button', 'Revisar condições').props.disabled, true);
+  await clicar(arvore, 'Tentar de novo');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => 'data-falha-leitura' in e.props), false);
+  assert.equal(escritasDe(pedidas).length, 0, 'nada gravado');
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(campo(arvore, 'Convidados reais').valor, '20', 'o digitado foi descartado');
+});
+
+test('r2 P3: com o conflito aberto, a única ação habilitada da tela inteira é "Abrir a versão atual"', async () => {
+  const srv = servidorConcluida();
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  srv.s.vigente = { id: V2, conteudo: conteudo({ convidados: { reais: 40, minimoFaturavel: 40, faturados: 40 } }) };
+  srv.s.numero = 2;
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.ok(conflitoDe(arvore));
+  assert.equal(talvez(arvore, 'button', 'Sair sem revisar'), undefined, 'sem "Sair sem revisar" durante o conflito');
+  assert.deepEqual(acoesHabilitadas(arvore), ['Abrir a versão atual']);
+});
+
+test('r2 P3: recusa REVISAO_POS_CONCLUSAO_BLOQUEADA com o pedido revisável de novo na releitura: sai do modo e o digitado não volta', async () => {
+  const srv = servidorConcluida();
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '33' } });
+  arvore = await assentar(tela, PROPS_ID);
+  // O comprovante em análise bloqueou a revisão; antes da releitura, a equipe o recusou e o pedido voltou a revisável.
+  srv.s.recusa = Response.json({ ok: false, codigo: 'REVISAO_POS_CONCLUSAO_BLOQUEADA', erro: 'Há uma pré-reserva em andamento neste pedido.', detalhes: { situacaoFechamento: 'PRE_RESERVA_EM_CURSO', fechamentoId: FECH } }, { status: 409 });
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), false, 'saiu do modo');
+  assert.match(texto(arvore), /Há uma pré-reserva em andamento neste pedido\./);
+  assert.equal(achar(arvore, 'button', 'Revisar condições').props.disabled, false, 'pode revisar de novo');
+  srv.s.recusa = null;
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(campo(arvore, 'Convidados reais').valor, '20', 'condições em vigor, não o digitado recusado');
+});
+
+test('r2 P3: a diferença mostra a condição Pix (entrada, parcelas) mesmo com o total igual', () => {
+  const pixDe = (entrada: number, qtd: number, parcela: number) => ({ forma: 'PIX_PARCELADO', descontoPercentual: 0, condicaoPix: { entradaCentavos: entrada, quantidadeParcelas: qtd, parcelaCentavos: parcela } });
+  const antes = conteudo({ pagamento: pixDe(100000, 2, 92500) }) as unknown as formulario.ConteudoCongelado;
+  const depois = conteudo({ pagamento: pixDe(50000, 3, 78333) }) as unknown as formulario.ConteudoCongelado;
+  const linhas = formulario.diferencaDasCondicoes(antes, depois);
+  assert.equal(linhas.length, 1);
+  assert.match(linhas[0], /^Condição Pix: entrada R\$\s?1\.000,00, 2 × R\$\s?925,00 → entrada R\$\s?500,00, 3 × R\$\s?783,33$/);
+  const semPix = conteudo() as unknown as formulario.ConteudoCongelado;
+  assert.match(formulario.diferencaDasCondicoes(semPix, antes).find((l) => l.startsWith('Condição Pix')) ?? '', /^Condição Pix: sem condição Pix → entrada/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// r3 (Astra r2): publicar/aplicar só com a prévia do formulário atual; 409 CONDICOES_MUDARAM; salão da equipe; adicionais.
+
+test('r3 P1: Publicar proposta só com a prévia do formulário atual; editar depois da prévia desabilita; a publicação leva a assinatura', async () => {
+  const rotas = (u: URL, init?: RequestInit) => {
+    if (u.pathname === API && init?.method === 'POST') return Promise.resolve(criadaOk(201));
+    if (u.pathname === `${API}/${ID}/publicar`) return Promise.resolve(ok({ propostaId: ID, versaoId: V1, numero: 1, token: 'T-1', repetida: false, enderecoBuffet: ENDERECO, estado: estadoDe('EMITIDA') }));
+    if (u.pathname === `${API}/${ID}`) return Promise.resolve(ok(detalhe('EMITIDA')));
+    return undefined;
+  };
+  const { tela, pedidas } = carregarEditor(rotas, { gestao: true });
+  let arvore = await preencherNova(tela);
+  assert.equal(achar(arvore, 'button', 'Publicar proposta').props.disabled, true, 'sem prévia, desabilitado');
+  assert.ok(elementos(arvore).some((e) => 'data-previa-pendente' in e.props), 'a tela diz que falta a prévia');
+  arvore = await conferir(tela, PROPS_NOVA);
+  assert.equal(achar(arvore, 'button', 'Publicar proposta').props.disabled, false, 'com a prévia, habilitado');
+  assert.equal(elementos(arvore).some((e) => 'data-previa-pendente' in e.props), false);
+  // Editar depois da prévia invalida a prévia e a assinatura.
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '25' } });
+  arvore = await assentar(tela, PROPS_NOVA);
+  assert.equal(achar(arvore, 'button', 'Publicar proposta').props.disabled, true, 'editar depois da prévia desabilita');
+  assert.ok(elementos(arvore).some((e) => 'data-previa-pendente' in e.props));
+  // Mesmo que o clique chegue (o teste chama onClick direto), nada é publicado sem a prévia.
+  await clicar(arvore, 'Publicar proposta');
+  arvore = await assentar(tela, PROPS_NOVA);
+  assert.equal(pedidas.some((p) => p.url.endsWith('/publicar')), false, 'nenhum POST de publicação sem prévia');
+  assert.match(texto(arvore), /Use "Ver prévia" e confira os valores antes de publicar./);
+  arvore = await conferir(tela, PROPS_NOVA);
+  await clicar(arvore, 'Publicar proposta');
+  arvore = await assentar(tela, PROPS_ID);
+  const pub = pedidas.filter((p) => p.url.endsWith('/publicar'));
+  assert.equal(pub.length, 1);
+  assert.equal((pub[0].corpo as Record<string, unknown>).assinaturaCondicoes, ASSINATURA, 'a publicação leva a assinatura da prévia');
+  assert.equal((pub[0].corpo as Record<string, unknown>).convidados, 25, 'com o formulário conferido');
+});
+
+test('r3 P1: Publicar revisão (emitida): editar depois da prévia desabilita; a revisão leva a assinatura', async () => {
+  const rotas = (u: URL) => {
+    if (u.pathname === `${API}/${ID}/revisar`) return Promise.resolve(ok({ propostaId: ID, versaoId: V2, numero: 2, token: null, estado: estadoDe('EMITIDA', { versaoVigenteId: V2 }) }));
+    if (u.pathname === `${API}/${ID}`) return Promise.resolve(ok(detalhe('EMITIDA')));
+    return undefined;
+  };
+  const { tela, pedidas } = carregarEditor(rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, true);
+  arvore = await conferir(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, false);
+  campo(arvore, 'Motivo interno').onChange({ target: { value: 'Outro motivo' } });
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Publicar revisão').props.disabled, true, 'editar depois da prévia desabilita');
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Publicar revisão');
+  await assentar(tela, PROPS_ID);
+  const rev = pedidas.filter((p) => p.url.endsWith('/revisar'));
+  assert.equal(rev.length, 1);
+  assert.equal((rev[0].corpo as Record<string, unknown>).assinaturaCondicoes, ASSINATURA);
+});
+
+test('r3 P1: concluída — 409 CONDICOES_MUDARAM mostra os valores novos, nada aplicado; só o novo clique confirma, com a assinatura nova', async () => {
+  const srv = servidorConcluida();
+  const NOVA = marca(0xb0b);
+  srv.s.condicoesMudaram = {
+    horario: { situacao: 'LIVRE', mensagem: null }, assinaturaCondicoes: NOVA,
+    conteudo: conteudo({ convidados: { reais: 30, minimoFaturavel: 30, faturados: 30 },
+      composicao: { ...conteudo().composicao, faturados: 30, descontoPercentual: 10, valorContratoCentavos: 360000 },
+      pagamento: { forma: 'PIX_AVISTA', descontoPercentual: 10, condicaoPix: null } }),
+  };
+  const { tela, pedidas } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Aplicar a revisão ao pedido').props.disabled, true, 'sem prévia, aplicar desabilitado');
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await conferir(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Aplicar a revisão ao pedido').props.disabled, false);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '31' } });
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(achar(arvore, 'button', 'Aplicar a revisão ao pedido').props.disabled, true, 'editar depois da prévia desabilita aplicar');
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(srv.s.numero, 1, 'nada aplicado');
+  assert.equal(srv.s.revisoes.length, 1);
+  assert.equal(srv.s.revisoes[0].assinaturaCondicoes, ASSINATURA, 'o 1º POST levou a assinatura da prévia conferida');
+  const quadro = elementos(arvore).find((e) => 'data-condicoes-mudaram' in e.props);
+  assert.ok(quadro, 'quadro das condições que mudaram');
+  assert.match(texto(quadro), /As condições mudaram desde a prévia/);
+  assert.match(texto(quadro), /Nada foi gravado/);
+  assert.match(texto(quadro), /Valor do contrato: R\$\s?4\.000,00 → R\$\s?3\.600,00/, 'os valores novos');
+  assert.match(texto(quadro), /Forma de pagamento|Desconto/, 'o desconto que mudou');
+  assert.equal(elementos(arvore).some((e) => e.type === 'fieldset'), true, 'continua no modo de revisão');
+  const confirmar = achar(arvore, 'button', 'Confirmar os valores novos: aplicar a revisão ao pedido');
+  assert.equal(confirmar.props.disabled, false, 'pede a confirmação nova');
+  await clicar(arvore, 'Confirmar os valores novos: aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(srv.s.revisoes.length, 2);
+  assert.equal(srv.s.revisoes[1].assinaturaCondicoes, NOVA, 'a confirmação leva a assinatura nova');
+  assert.equal(srv.s.numero, 2, 'aplicada depois da confirmação');
+  assert.equal(elementos(arvore).some((e) => 'data-condicoes-mudaram' in e.props), false);
+  assert.equal(escritasDe(pedidas).length, 2);
+});
+
+test('r3 P1: concluída — editar depois do 409 descarta os valores novos e volta a pedir a prévia', async () => {
+  const srv = servidorConcluida();
+  srv.s.condicoesMudaram = { horario: { situacao: 'LIVRE', mensagem: null }, assinaturaCondicoes: marca(0xc0c),
+    conteudo: conteudo({ composicao: { ...conteudo().composicao, valorContratoCentavos: 390000 } }) };
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '30' } });
+  arvore = await conferir(tela, PROPS_ID);
+  await clicar(arvore, 'Aplicar a revisão ao pedido');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.ok(elementos(arvore).some((e) => 'data-condicoes-mudaram' in e.props));
+  campo(arvore, 'Convidados reais').onChange({ target: { value: '32' } });
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => 'data-condicoes-mudaram' in e.props), false, 'a edição descarta o quadro');
+  assert.equal(achar(arvore, 'button', 'Aplicar a revisão ao pedido').props.disabled, true, 'e volta a pedir a prévia');
+  assert.equal(srv.s.numero, 1);
+});
+
+test('r3 P2: salão atribuído pela equipe — mostrado na consulta e no editor, seletor travado, troca pela Agenda', async () => {
+  const PEQUENO = { id: 'eeeeeeee-0000-4000-8000-00000000000a', nome: 'Pequeno' };
+  const srv = servidorConcluida({ salaoVigente: PEQUENO, salaoEfetivo: { id: 'eeeeeeee-0000-4000-8000-00000000000b', nome: 'Médio', origem: 'EQUIPE' } });
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  const consulta = elementos(quadroConcluidaDe(arvore)).find((e) => 'data-salao-equipe' in e.props);
+  assert.ok(consulta, 'salão do pedido na consulta');
+  assert.match(texto(consulta), /Salão do pedido: Médio, atribuído pela equipe \(a troca é feita pela Agenda\)\./);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  const travado = elementos(arvore).find((e) => 'data-salao-travado' in e.props);
+  assert.ok(travado, 'seletor do salão travado');
+  assert.equal(travado.props.disabled, true);
+  assert.equal(travado.props.value, 'eeeeeeee-0000-4000-8000-00000000000b', 'mostra o salão efetivo, não a preferência da proposta');
+  assert.doesNotMatch(texto(travado), /Pequeno/);
+  const nota = elementos(arvore).filter((e) => 'data-salao-equipe' in e.props).map(texto).join(' ');
+  assert.match(nota, /Salão Médio, atribuído pela equipe\. Ele não muda por esta revisão; para trocar o salão, use a Agenda\./);
+  const outros = elementos(arvore).filter((e) => e.type === 'select' && !('data-salao-travado' in e.props) && elementos(e).some((o) => o.type === 'option' && texto(o) === 'Pequeno'));
+  assert.equal(outros.length, 0, 'sem seletor livre do salão');
+});
+
+test('r3 P2: salão da proposta (sem atribuição da equipe) não trava nada', async () => {
+  const srv = servidorConcluida({ salaoEfetivo: { id: 'eeeeeeee-0000-4000-8000-00000000000a', nome: 'Pequeno', origem: 'PROPOSTA' } });
+  const { tela } = carregarEditor(srv.rotas, { gestao: true });
+  let arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => 'data-salao-equipe' in e.props), false);
+  await clicar(arvore, 'Revisar condições');
+  arvore = await assentar(tela, PROPS_ID);
+  assert.equal(elementos(arvore).some((e) => 'data-salao-travado' in e.props || 'data-salao-equipe' in e.props), false);
+});
+
+test('r3 P3: a diferença compara adicionais pela identidade e mostra preço unitário e total, mesmo com o total igual', () => {
+  const ad = (adicionalId: string, nome: string, quantidade: number, unit: number) =>
+    ({ adicionalId, codigo: nome.toUpperCase(), nome, quantidade, quantidadeCobrada: quantidade, valorUnitarioCentavos: unit, valorTotalCentavos: quantidade * unit });
+  const antes = conteudo({ adicionais: [ad('a1', 'Balões', 2, 10000), ad('a2', 'Mágico', 1, 30000)] }) as unknown as formulario.ConteudoCongelado;
+  const depois = conteudo({ adicionais: [ad('a1', 'Balões', 2, 15000), ad('a2', 'Mágico', 1, 20000)] }) as unknown as formulario.ConteudoCongelado;
+  const linhas = formulario.diferencaDasCondicoes(antes, depois);
+  assert.equal(linhas.length, 2, 'os dois itens mudaram, embora o total (R$ 500,00) seja o mesmo');
+  assert.match(linhas[0], /^Adicional Balões: 2 × R\$\s?100,00 = R\$\s?200,00 → 2 × R\$\s?150,00 = R\$\s?300,00$/);
+  assert.match(linhas[1], /^Adicional Mágico: 1 × R\$\s?300,00 = R\$\s?300,00 → 1 × R\$\s?200,00 = R\$\s?200,00$/);
+  // Mesmo nome e quantidade, outro adicional (identidade diferente): retirado e incluído.
+  const outro = conteudo({ adicionais: [ad('a9', 'Balões', 2, 10000), ad('a2', 'Mágico', 1, 30000)] }) as unknown as formulario.ConteudoCongelado;
+  const troca = formulario.diferencaDasCondicoes(antes, outro);
+  assert.equal(troca.length, 2);
+  assert.match(troca.join('\n'), /Adicional Balões: 2 × R\$\s?100,00 = R\$\s?200,00 → retirado/);
+  assert.match(troca.join('\n'), /Adicional Balões: não incluído → 2 × R\$\s?100,00 = R\$\s?200,00/);
+  assert.deepEqual(formulario.diferencaDasCondicoes(antes, antes), [], 'sem mudança, nada');
 });

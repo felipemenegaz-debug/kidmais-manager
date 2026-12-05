@@ -41,8 +41,8 @@ export class FechamentoServiceError extends Error {
  * R2-17 (151): edição administrativa, revisão inicial e preparação recalculam pela tabela e apagariam o valor negociado.
  * As guardas leem a base já carregada (registro ou snapshot), sem consulta nova.
  */
-export const MENSAGEM_FECHAMENTO_NEGOCIADO =
-  'Este fechamento veio de uma proposta negociada: o valor não é o de tabela. Para mudar pacote, data, convidados ou valores, use "Revisar proposta".';
+// r2: o texto mora em revisar-proposta.ts (módulo sem sintaxe de parâmetro-propriedade, lido pelos testes de tela).
+export { MENSAGEM_NEGOCIADO_REVISAR as MENSAGEM_FECHAMENTO_NEGOCIADO } from "../propostas/revisar-proposta.ts";
 
 export function isFechamentoServiceError(
   error: unknown,

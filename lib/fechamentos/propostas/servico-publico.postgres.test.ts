@@ -24,7 +24,41 @@ let a: Client;
 type Admin = typeof import("./servico-admin.ts");
 type Publico = typeof import("./servico-publico.ts");
 type Tenant = typeof import("../../saas/provar-tenant.ts");
-const admin = () => carregar<Admin>("lib/fechamentos/propostas/servico-admin.ts");
+/**
+ * r3 (Astra r2 P1): a publicação exige a `assinaturaCondicoes` que a prévia devolve. Este auxiliar faz o que a tela faz:
+ * pede a prévia com a MESMA entrada (sem os campos da gravação) no mesmo tenant e envia a assinatura. A prévia roda num
+ * SAVEPOINT (é só leitura; se ela recusar — papel, situação, horário —, nada da transação do teste se perde) e, sem
+ * prévia válida, vai uma assinatura que não confere: a recusa esperada pelo teste vem antes da comparação. Corpo que já
+ * traz `assinaturaCondicoes` passa como está (os testes da assinatura mandam a sua).
+ */
+const CAMPOS_DA_GRAVACAO = new Set(["chavePublicacao", "estadoEsperado", "versaoBaseEsperada", "assinaturaCondicoes"]);
+const SEM_PREVIA = "0".repeat(64);
+let savepointsDaPrevia = 0;
+async function comAssinaturaDaPrevia(tx: { query: (sql: string) => Promise<unknown> }, corpo: unknown,
+  previa: (entrada: Record<string, unknown>) => Promise<{ assinaturaCondicoes: string | null }>) {
+  if (!corpo || typeof corpo !== "object" || "assinaturaCondicoes" in corpo) return corpo;
+  const entradaDaPrevia = Object.fromEntries(Object.entries(corpo).filter(([k]) => !CAMPOS_DA_GRAVACAO.has(k)));
+  const nome = `previa_assinatura_${++savepointsDaPrevia}`;
+  let emTransacao = true;
+  try { await tx.query(`SAVEPOINT ${nome}`); } catch { emTransacao = false; }
+  let assinatura = SEM_PREVIA;
+  try {
+    assinatura = (await previa(entradaDaPrevia)).assinaturaCondicoes ?? SEM_PREVIA;
+    if (emTransacao) await tx.query(`RELEASE SAVEPOINT ${nome}`);
+  } catch {
+    if (emTransacao) await tx.query(`ROLLBACK TO SAVEPOINT ${nome}`);
+  }
+  return { ...corpo, assinaturaCondicoes: assinatura };
+}
+const admin = (): Admin => {
+  const s = carregar<Admin>("lib/fechamentos/propostas/servico-admin.ts");
+  return new Proxy(s, { get(alvo, nome, rec) {
+    const original = Reflect.get(alvo, nome, rec);
+    if (nome !== "publicarProposta" && nome !== "publicarRevisao") return original;
+    return async (tx: never, tenant: never, propostaId: string, raw: unknown, c: never) =>
+      (original as (...x: unknown[]) => unknown)(tx, tenant, propostaId, await comAssinaturaDaPrevia(tx, raw, (e) => alvo.previaNoTenant(tx, tenant, e)), c);
+  } });
+};
 const publico = () => carregar<Publico>("lib/fechamentos/propostas/servico-publico.ts");
 const ctx = () => ({ requestId: randomUUID(), userAgent: "pg-151-publico" });
 const ctxPublico = () => ({ requestId: randomUUID(), ip: null, userAgent: "pg-151-cliente" });
@@ -101,7 +135,10 @@ const publicacao = (f: Empresa, estado: Estado, extra: Record<string, unknown> =
 async function emitida(f: Empresa, extra: Record<string, unknown> = {}, db: Client = a) {
   const s = admin();
   const r = await s.prepararProposta(executor(db), T(f.equipe), entrada(f, extra), ctx());
-  const p = await s.publicarProposta(executor(db), T(f.gestao), r.propostaId, publicacao(f, r.estado, extra), ctx());
+  // r3 (Astra r2 P1): a Gestão confere a prévia e publica com a assinatura das condições.
+  const previa = await s.previaNoTenant(executor(db), T(f.gestao), entrada(f, extra));
+  const p = await s.publicarProposta(executor(db), T(f.gestao), r.propostaId,
+    { ...publicacao(f, r.estado, extra), assinaturaCondicoes: previa.assinaturaCondicoes }, ctx());
   return { ...p, token: p.token!, propostaId: r.propostaId };
 }
 
@@ -413,7 +450,10 @@ test("convivência com o cancelamento (#669): cancelar o fechamento negociado ma
 });
 
 test("guardas recusam o fechamento negociado (edição, preparação pós-assinatura) e o contrato leva a base negociada; o de tabela fica sem a marca", { skip: !opt(), timeout: 300_000 }, async () => {
-  await emTx(async () => {
+  // r2 (Astra r1 P2): o endereço só existe com a chave ligada; desligada, a recusa fica e o texto diz por quê.
+  const chaveAntes = process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+  process.env.FECHAMENTO_NEGOCIADO_ENABLED = "true";
+  try { await emTx(async () => {
     const f = await montar();
     const pub = await emitida(f);
     await concluir(f, conclusao(pub.token, await abrir(f, pub.token)));
@@ -422,7 +462,16 @@ test("guardas recusam o fechamento negociado (edição, preparação pós-assina
     const registro = await repo.buscarFechamentoPorId(String(fe.id), executor(a));
     assert.equal(registro?.basePreco, "NEGOCIADA");
     const edicao = carregar<typeof import("../services/edicao-administrativa.service.ts")>("lib/fechamentos/services/edicao-administrativa.service.ts");
-    await recusa(() => edicao.calcularEdicaoFechamento(registro!, {} as never, executor(a)), "FECHAMENTO_NEGOCIADO");
+    // Etapa 5: a recusa leva o caminho "Revisar proposta" (a proposta que criou o pedido).
+    const revisarHref = { propostaId: pub.propostaId, revisarPropostaHref: `/admin/fechamentos/negociados/${pub.propostaId}` };
+    const ligada = await recusa(() => edicao.calcularEdicaoFechamento(registro!, {} as never, executor(a)), "FECHAMENTO_NEGOCIADO");
+    assert.deepEqual(ligada.details, revisarHref);
+    assert.match(String(ligada.message), /use "Revisar proposta"/);
+    delete process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+    const desligada = await recusa(() => edicao.calcularEdicaoFechamento(registro!, {} as never, executor(a)), "FECHAMENTO_NEGOCIADO");
+    assert.deepEqual(desligada.details, { propostaId: pub.propostaId, revisarPropostaHref: null }, "desligada: sem endereço");
+    assert.equal(desligada.message, "Este fechamento veio de uma proposta negociada: o valor não é o de tabela. As condições negociadas só mudam pelo fechamento negociado, que está desligado no momento.");
+    process.env.FECHAMENTO_NEGOCIADO_ENABLED = "true";
 
     const contratos = carregar<typeof import("../../contratos/services/contrato.service.ts")>("lib/contratos/services/contrato.service.ts");
     const gerado = await contratos.gerarContrato({ fechamentoId: String(fe.id) }, { usuarioId: f.c.usuario, origem: "SISTEMA", executor: executor(a) } as never);
@@ -433,11 +482,11 @@ test("guardas recusam o fechamento negociado (edição, preparação pós-assina
       valorContrato: comercial.valorFinalContrato });
     assert.equal(comercial.descontoFormaPagamentoPercentual, 10);
     const rev = carregar<typeof import("../services/revisao-operacional.service.ts")>("lib/fechamentos/services/revisao-operacional.service.ts");
-    await recusa(() => rev.iniciarPreparacao(executor(a), versao, versao, "Troca", randomUUID(), { usuarioId: f.c.usuario } as never), "FECHAMENTO_NEGOCIADO");
+    assert.deepEqual((await recusa(() => rev.iniciarPreparacao(executor(a), versao, versao, "Troca", randomUUID(), { usuarioId: f.c.usuario } as never), "FECHAMENTO_NEGOCIADO")).details, revisarHref);
     // Prévia e gravação de "Editar festa" (rota de edição e administrativo.service) passam por fonteDaRevisaoInicial.
     const adm = carregar<typeof import("../../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
     const ri = carregar<typeof import("../../contratos/services/revisao-inicial.ts")>("lib/contratos/services/revisao-inicial.ts");
-    await recusa(async () => ri.fonteDaRevisaoInicial(versao, await adm.fontesEdicao(String(fe.id), executor(a)) as never, executor(a)), "FECHAMENTO_NEGOCIADO");
+    assert.deepEqual((await recusa(async () => ri.fonteDaRevisaoInicial(versao, await adm.fontesEdicao(String(fe.id), executor(a)) as never, executor(a)), "FECHAMENTO_NEGOCIADO")).details, revisarHref);
     const doc = carregar<typeof import("../../contratos/documento/template-v1.ts")>("lib/contratos/documento/template-v1.ts")
       .renderizarContratoTemplateV1({ snapshot: versao.snapshot, numeroVersao: 1, snapshotHash: versao.snapshotHash } as never);
     assert.ok(doc.linhas.some((l) => l.texto.startsWith("Preço negociado: R$") && l.texto.includes("por convidado faturado")));
@@ -457,7 +506,9 @@ test("guardas recusam o fechamento negociado (edição, preparação pós-assina
     assert.equal("basePreco" in contratoTabela.versao.snapshot.comercial, false);
     assert.equal("negociada" in contratoTabela.versao.snapshot.comercial, false);
     assert.equal(rotulos.rotuloValorReferencia(rotulos.basePrecoDoSnapshot(contratoTabela.versao.snapshot)), "Valor de tabela");
-  });
+  }); } finally {
+    if (chaveAntes === undefined) delete process.env.FECHAMENTO_NEGOCIADO_ENABLED; else process.env.FECHAMENTO_NEGOCIADO_ENABLED = chaveAntes;
+  }
 });
 
 test("PJ: empresa nova com modelo compatível conclui; modelo que qualifica como PF recusa sem gravar", { skip: !opt(), timeout: 300_000 }, async (t) => {

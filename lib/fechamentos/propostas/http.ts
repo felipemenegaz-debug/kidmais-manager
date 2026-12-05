@@ -7,6 +7,7 @@ import { apiErrorResponse, jsonNoStore } from "../../http/api-response.ts";
 import { withTenantTransaction, type TenantComprovado } from "../../saas/provar-tenant.ts";
 import { enderecoPublicoAbsoluto } from "../rota-publica.ts";
 import { PropostaError } from "./erros.ts";
+import { fechamentoNegociadoNoAmbiente } from "./revisar-proposta.ts";
 import type { ContextoProposta } from "./servico-admin.ts";
 
 /**
@@ -16,7 +17,8 @@ import type { ContextoProposta } from "./servico-admin.ts";
  * - Erros no formato { ok:false, codigo, erro, detalhes }.
  */
 export function fechamentoNegociadoLigado(env: Record<string, string | undefined> = process.env) {
-  return env.FECHAMENTO_NEGOCIADO_ENABLED === "true";
+  // r2: a mesma função das listas e das guardas ("Revisar proposta" só existe com a chave ligada).
+  return fechamentoNegociadoNoAmbiente(env);
 }
 
 export function respostaDesligada() {

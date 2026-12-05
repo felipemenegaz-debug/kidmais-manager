@@ -83,6 +83,7 @@ export function ContratacoesLista({ itens, mostrarOrigem = false, aoCancelar, ca
             <p>Criado em {new Date(item.criadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
             <p>Próximo passo: {item.proximoPasso}</p>
             <div className={styles.actions}><Link className={styles.button} href={item.acao.href}>{item.acao.titulo}</Link>
+                {item.revisarProposta && <Link href={item.revisarProposta.href} data-revisar-proposta="">{item.revisarProposta.titulo}</Link>}
                 {aoCancelar && podeCancelarFechamento(item, true) && <button type="button" disabled={cancelando} onClick={e => aoCancelar(item.id, e.currentTarget)}>Cancelar fechamento</button>}
                 {item.acessoPublico && <Link href={item.acessoPublico}>Abrir acesso público do cliente</Link>}</div>
             {mostrarOrigem && <OrigemPainel alvoTipo="FECHAMENTO" alvoId={item.id} />}

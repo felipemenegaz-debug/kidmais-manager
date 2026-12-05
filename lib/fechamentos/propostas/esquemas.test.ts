@@ -52,23 +52,35 @@ test("esquemas: estritos (chave desconhecida, empresa ou usuário vindos do corp
   recusa(entradaPropostaSchema, entrada({ formaPagamento: "BOLETO" }), "forma");
 });
 
+/** r3 (Astra r2 P1): assinatura das condições devolvida pela prévia (sha256 em hexadecimal). */
+const ASS = "d".repeat(64);
+
+test("esquemas r3: publicação exige a assinatura das condições da prévia, no formato sha256", () => {
+  const base = { ...entrada(), chavePublicacao: "pub-2027-03-10-abcdef", estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null } };
+  assert.equal(publicarSchema.safeParse({ ...base, assinaturaCondicoes: ASS }).success, true);
+  recusa(publicarSchema, base, "sem assinatura");
+  recusa(publicarSchema, { ...base, assinaturaCondicoes: null }, "assinatura nula");
+  recusa(publicarSchema, { ...base, assinaturaCondicoes: "D".repeat(64) }, "assinatura em maiúsculas");
+  recusa(publicarSchema, { ...base, assinaturaCondicoes: "d".repeat(63) }, "assinatura curta");
+});
+
 test("esquemas: publicação, cancelamento, novo link, lista e data", () => {
   const chave = "pub-2027-03-10-abcdef";
   const estado = { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: "a".repeat(64), geracaoLink: null };
-  assert.equal(publicarSchema.safeParse({ ...entrada(), chavePublicacao: chave, estadoEsperado: estado }).success, true);
+  assert.equal(publicarSchema.safeParse({ ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: estado }).success, true);
   // r4 (troca de desenho): estado esperado OBRIGATÓRIO e estrito em toda gravação; sem ramo legado.
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave }, "estado esperado obrigatório");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, versaoBaseEsperada: null }, "versaoBaseEsperada não existe mais");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, geracaoLink: null } }, "marca ausente (null explícito)");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS }, "estado esperado obrigatório");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, versaoBaseEsperada: null }, "versaoBaseEsperada não existe mais");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, geracaoLink: null } }, "marca ausente (null explícito)");
   // r5 (Astra r4 P1): a geração do link é o quarto campo, obrigatório (null explícito sem link) e no formato da marca.
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null } }, "geração ausente (null explícito)");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, geracaoLink: "2026-12-05T10:00:00Z" } }, "geração fora do formato");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null } }, "geração ausente (null explícito)");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { ...estado, geracaoLink: "2026-12-05T10:00:00Z" } }, "geração fora do formato");
   assert.equal(novoLinkSchema.safeParse({ estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: randomUUID(), marcaRascunho: null, geracaoLink: "b".repeat(64) } }).success, true);
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, marcaRascunho: "xyz" } }, "marca fora do formato");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, situacao: "EXPIRADA" } }, "situação só de leitura");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, extra: 1 } }, "estado com chave desconhecida");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: "curta", estadoEsperado: estado }, "chave curta");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: estado, token: "x" }, "chave desconhecida");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { ...estado, marcaRascunho: "xyz" } }, "marca fora do formato");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { ...estado, situacao: "EXPIRADA" } }, "situação só de leitura");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: { ...estado, extra: 1 } }, "estado com chave desconhecida");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: "curta", assinaturaCondicoes: ASS, estadoEsperado: estado }, "chave curta");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, assinaturaCondicoes: ASS, estadoEsperado: estado, token: "x" }, "chave desconhecida");
   assert.equal(salvarRascunhoSchema.safeParse({ ...entrada(), estadoEsperado: estado }).success, true);
   recusa(salvarRascunhoSchema, entrada(), "salvar sem estado");
   assert.equal(cancelarSchema.safeParse({ motivo: "Cliente desistiu", estadoEsperado: estado }).success, true);
@@ -89,7 +101,7 @@ test("esquemas: convidados até 32767 e filtro de unidade (todas, PRINCIPAL ou U
   assert.equal(entradaPropostaSchema.safeParse(entrada({ convidados: 2, minimoFaturavel: 32_767, cobranca: { modo: "VALOR_FECHADO", valorCentavos: 500_000 } })).success, true);
   recusa(entradaPropostaSchema, entrada({ convidados: 32_768, minimoFaturavel: 1 }), "convidados 32768");
   recusa(entradaPropostaSchema, entrada({ convidados: 2, minimoFaturavel: 32_768 }), "mínimo 32768");
-  recusa(publicarSchema, { ...entrada({ minimoFaturavel: 32_768 }), chavePublicacao: "pub-2027-03-10-abcdef", estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null } }, "publicar mínimo 32768");
+  recusa(publicarSchema, { ...entrada({ minimoFaturavel: 32_768 }), chavePublicacao: "pub-2027-03-10-abcdef", assinaturaCondicoes: ASS, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null } }, "publicar mínimo 32768");
   const lista = { situacao: null, data: null, busca: null, limite: 50 };
   for (const unidadeId of [null, "PRINCIPAL", randomUUID()]) {
     assert.equal(listarSchema.safeParse({ ...lista, unidadeId }).success, true, String(unidadeId));
@@ -106,7 +118,7 @@ test("esquemas: UUID em qualquer grafia sai canônico em minúsculas; PRINCIPAL 
   const r = publicarSchema.parse({
     ...entrada({ unidadeId: u.toUpperCase(), configuracaoId: c.toUpperCase(), salaoId: s.toUpperCase(),
       adicionais: [{ codigo: "PULA_PULA", quantidade: 1, escolhas: [e.toUpperCase()] }] }),
-    chavePublicacao: "pub-2027-03-10-abcdef", estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: v.toUpperCase(), marcaRascunho: null, geracaoLink: null },
+    chavePublicacao: "pub-2027-03-10-abcdef", assinaturaCondicoes: ASS, estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: v.toUpperCase(), marcaRascunho: null, geracaoLink: null },
   });
   assert.deepEqual([r.unidadeId, r.configuracaoId, r.salaoId, r.adicionais[0].escolhas?.[0], r.estadoEsperado.versaoVigenteId], [u, c, s, e, v]);
   const lista = { situacao: null, data: null, busca: null, limite: 50 };

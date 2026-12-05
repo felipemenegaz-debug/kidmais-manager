@@ -21,6 +21,7 @@ import { sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.t
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
 import { comporProposta, type Composicao } from "./composicao.ts";
 import { PropostaError } from "./erros.ts";
+import { situacaoPosConclusao, type EstadoPosConclusao } from "./situacao-pos-conclusao.ts";
 import {
   cancelarSchema, daDataSchema, FILTRO_PRINCIPAL, entradaPropostaSchema, listarSchema, novoLinkSchema, prepararSchema, publicarSchema, salvarRascunhoSchema,
   type EntradaProposta, type EntradaPublicacao, type EstadoEsperado, type FiltrosLista,
@@ -42,7 +43,7 @@ type Tenant = TenantComprovado | TenantLido;
 
 const FORMATO_CONTEUDO = 1;
 const ORIGEM_AUDITORIA = "PROPOSTA_FECHAMENTO";
-const HORARIO_INDISPONIVEL = new Set(["HORARIO_NAO_DISPONIVEL", "SEM_SALAO_PARA_CONVIDADOS"]);
+export const HORARIO_INDISPONIVEL = new Set(["HORARIO_NAO_DISPONIVEL", "SEM_SALAO_PARA_CONVIDADOS"]);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Utilidades
@@ -65,6 +66,40 @@ export function serializacaoEstavel(valor: unknown): string {
   return JSON.stringify(normalizar(valor));
 }
 
+/**
+ * Etapa 5 r3 (Astra r2 P1): assinatura das condições RESOLVIDAS que a Gestão conferiu na prévia e que a gravação congela:
+ * horário, unidade, salão efetivo, pacote, convidados, cobrança, composição em centavos, forma com percentual e condição
+ * Pix, adicionais (identidade, preço unitário e total) e referência estrutural. Calculada só pelo servidor, com o mesmo
+ * `serializacaoEstavel` do hash da versão; o conteúdo resolvido não depende do relógio (a validade vem da entrada).
+ */
+export function assinaturaCondicoes(c: ConteudoProposta): string {
+  return sha256Hex(serializacaoEstavel({
+    horario: { data: c.data, inicio: c.inicio, fim: c.fim, configuracaoId: c.configuracaoId, periodoNome: c.periodoNome, ajusteMinutos: c.ajusteMinutos },
+    unidade: c.unidade?.id ?? null,
+    salao: c.salao?.id ?? null,
+    pacote: c.pacote.id,
+    convidados: c.convidados,
+    cobranca: c.cobranca,
+    composicao: c.composicao,
+    pagamento: c.pagamento,
+    adicionais: c.adicionais.map((a) => ({ adicionalId: a.adicionalId, precoAdicionalId: a.precoAdicionalId, quantidade: a.quantidade,
+      quantidadeCobrada: a.quantidadeCobrada, valorUnitarioCentavos: a.valorUnitarioCentavos, valorTotalCentavos: a.valorTotalCentavos })),
+    referenciaEstrutural: c.referenciaEstrutural,
+  }));
+}
+
+/**
+ * Gravação presa à prévia (r3): as condições recalculadas sob as travas precisam ter a assinatura que a tela conferiu.
+ * Diferente = 409 CONDICOES_MUDARAM com a prévia nova (para a tela mostrar e pedir nova confirmação), antes de qualquer
+ * escrita.
+ */
+export function conferirAssinaturaCondicoes(conteudo: ConteudoProposta, conferida: string) {
+  const atual = assinaturaCondicoes(conteudo);
+  if (atual === conferida) return;
+  recusar("CONDICOES_MUDARAM", "As condições mudaram desde a prévia. Confira os valores novos e confirme de novo.", 409,
+    { previa: { horario: { situacao: "LIVRE", mensagem: null }, conteudo, assinaturaCondicoes: atual } });
+}
+
 const centavosDe = (reais: number | string) => Math.round(Number(reais) * 100);
 const reaisTexto = (centavos: number) => (centavos / 100).toFixed(2);
 
@@ -83,7 +118,7 @@ export async function exigirPropostasInstaladas(tx: DbExecutor) {
   if (r.rows[0]?.ok !== true) recusar("NAO_INSTALADO", "O fechamento negociado ainda não está instalado.", 503);
 }
 
-async function auditar(tx: DbExecutor, tenant: TenantComprovado, ctx: ContextoProposta, acao: string, propostaId: string,
+export async function auditar(tx: DbExecutor, tenant: TenantComprovado, ctx: ContextoProposta, acao: string, propostaId: string,
   antes: Record<string, unknown> | null, depois: Record<string, unknown> | null, justificativa: string | null = null) {
   // Nunca o token nem o hash dele. A empresa entra nos dois lados (molde auditarMutacaoComercial).
   await tx.query(
@@ -143,7 +178,7 @@ export type ReferenciaEstrutural = {
   categoriaHorario: string;
 };
 
-type Resolvido = {
+export type Resolvido = {
   conteudo: ConteudoProposta;
   estabelecimentoId: string | null;
   pacoteId: string;
@@ -221,7 +256,20 @@ function conferirCondicaoPix(condicao: CondicaoPix, valorContratoCentavos: numbe
  * Resolve e valida a entrada contra a empresa comprovada: unidade, pacote, horário (físico), salão, adicionais (vínculo
  * EXTRA e tabela comum), referência estrutural, composição do pacote, conta e validade. Não grava nada.
  */
-async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: EntradaProposta): Promise<Resolvido> {
+/**
+ * Etapa 5: `fisicoMantido` (só a revisão da proposta CONCLUIDA, quando data, horário, período, ajuste, salão, pacote e
+ * convidados NÃO mudam) pula a revalidação física e a escolha do salão e reaproveita o período e o salão da vigente.
+ * Ausente (todos os chamadores das etapas 2 e 3): comportamento de sempre.
+ */
+export type FisicoMantido = { periodoNome: string | null; salao: { id: string; nome: string } | null };
+
+/** Etapa 5 r2: id do pacote vigente da empresa para o código da tela (a mesma tradução de resolverProposta), ou null. */
+export async function pacoteIdDaEntrada(tx: DbExecutor, empresaId: string, pacoteTela: string): Promise<string | null> {
+  const dona = await ehDonaDaConfigLegada(tx, empresaId);
+  const codigo = codigoDoPacoteDaTela(pacoteTela, !dona);
+  return codigo ? (await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, tx))?.id ?? null : null;
+}
+export async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: EntradaProposta, fisicoMantido: FisicoMantido | null = null): Promise<Resolvido> {
   // Unidade (R4-2): a decidida pela regra da agenda da empresa; com mais de uma, a escolha é obrigatória.
   const unidades = await escopoEUnidadesDaEmpresa(tx, empresaId, entrada.unidadeId, { exigirUnidade: true });
   const estabelecimentoId = unidades.escopo.estabelecimentoId;
@@ -241,18 +289,20 @@ async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: Entr
   }
 
   // Disponibilidade FÍSICA do horário na unidade, com os convidados reais (capacidade do salão).
-  const horario = await revalidarHorarioSelecionado({
+  const horario = fisicoMantido ? { periodo: { nome: fisicoMantido.periodoNome } } : await revalidarHorarioSelecionado({
     data: entrada.data, configuracaoId: entrada.configuracaoId, inicio: entrada.inicio, fim: entrada.fim,
     ajusteMinutos: entrada.ajusteMinutos, pacoteCodigo: codigo, incluirCombinados: true, convidados: entrada.convidados,
   }, tx, unidades.escopo);
 
   // Salão (R2-13): só no escopo POR_SALAO; o pedido precisa servir; sem pedido, o primeiro que serve.
-  const servem = await saloesQueServemNoDestino(tx, {
+  const servem = fisicoMantido ? null : await saloesQueServemNoDestino(tx, {
     data: entrada.data, inicio: entrada.inicio, fim: entrada.fim, configuracaoId: entrada.configuracaoId, pacoteId: pacote.id,
     empresaId, estabelecimentoId, convidados: entrada.convidados,
   }, entrada.salaoId ?? null);
   let salao: { id: string; nome: string } | null = null;
-  if (servem === null) {
+  if (fisicoMantido) {
+    salao = fisicoMantido.salao;
+  } else if (servem === null) {
     if (entrada.salaoId) recusar("SALAO_NAO_SE_APLICA", "Esta unidade não escolhe salão por festa.", 409);
   } else if (servem.length === 0) {
     if (entrada.salaoId) recusar("SALAO_NAO_SERVE", "O salão escolhido não serve a este horário e a estes convidados.", 409);
@@ -399,12 +449,12 @@ type LinhaProposta = { id: string; situacao: string; versao_vigente_id: string |
  * Id da proposta canônico (R2 P2-4): UUID em qualquer grafia vira minúsculas antes de qualquer uso (SQL, resumo da
  * publicação idempotente, auditoria); fora do formato, inexistente (404), como na rota.
  */
-function idCanonico(propostaId: string) {
+export function idCanonico(propostaId: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propostaId ?? "")) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   return propostaId.toLowerCase();
 }
 
-async function travarProposta(tx: DbExecutor, empresaId: string, propostaId: string): Promise<LinhaProposta> {
+export async function travarProposta(tx: DbExecutor, empresaId: string, propostaId: string): Promise<LinhaProposta> {
   const linha = (await tx.query<LinhaProposta>(
     `SELECT id::text AS id, situacao, versao_vigente_id::text AS versao_vigente_id, nome_referencia, token_emitido_em::text AS token_emitido_em
        FROM propostas_fechamento WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [propostaId, empresaId])).rows[0];
@@ -413,7 +463,7 @@ async function travarProposta(tx: DbExecutor, empresaId: string, propostaId: str
 }
 
 /** Ordem de travas: empresa (já travada pela prova do tenant) → configuração da agenda compartilhada → proposta. */
-async function entrar(tx: DbExecutor, tenant: TenantComprovado) {
+export async function entrar(tx: DbExecutor, tenant: TenantComprovado) {
   await exigirPropostasInstaladas(tx);
   await travarConfiguracaoAgenda(tx, tenant.empresaComprovada, { modo: "COMPARTILHADA", linha: "JA_TRAVADA" });
 }
@@ -454,7 +504,7 @@ export async function estadoDaProposta(tx: DbExecutor, empresaId: string, propos
  * Conferência sob a trava da proposta, ANTES de qualquer UPDATE: o estado que a tela viu tem de ser o real nos quatro campos.
  * Diferença = 409 PROPOSTA_ALTERADA, nada gravado; os detalhes trazem só a situação e o número da vigente.
  */
-async function conferirEstado(tx: DbExecutor, empresaId: string, propostaId: string, esperado: EstadoEsperado) {
+export async function conferirEstado(tx: DbExecutor, empresaId: string, propostaId: string, esperado: EstadoEsperado) {
   const real = await estadoDaProposta(tx, empresaId, propostaId);
   if (!real) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
   if (real.situacao === esperado.situacao && real.versaoVigenteId === esperado.versaoVigenteId && real.marcaRascunho === esperado.marcaRascunho
@@ -463,7 +513,7 @@ async function conferirEstado(tx: DbExecutor, empresaId: string, propostaId: str
     ? (await tx.query<{ numero: number }>(`SELECT numero FROM proposta_fechamento_versoes WHERE id = $1::uuid AND empresa_id = $2::uuid`,
       [real.versaoVigenteId, empresaId])).rows[0]?.numero ?? null
     : null;
-  recusar("PROPOSTA_ALTERADA", "Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.", 409,
+  recusar("PROPOSTA_ALTERADA", "Esta proposta mudou desde que você a abriu. Para não gravar por cima, abra a versão atual.", 409,
     { situacao: real.situacao, numeroVigente });
 }
 
@@ -600,7 +650,8 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
   exigirGestaoNoTenant(tenant, operacao === "PUBLICAR" ? "Só a Gestão publica a proposta." : "Só a Gestão publica a revisão da proposta.");
   await entrar(tx, tenant);
   const proposta = await travarProposta(tx, tenant.empresaComprovada, propostaId);
-  const { chavePublicacao, estadoEsperado, ...entrada } = entradaPub;
+  // r3: a assinatura das condições conferidas fica fora do resumo da repetição (a repetição pela chave continua vindo antes).
+  const { chavePublicacao, estadoEsperado, assinaturaCondicoes: conferida, ...entrada } = entradaPub;
 
   // Idempotência (R3-8, R4-4): pela chave e pelo resumo estável das ENTRADAS (com o estado que a tela viu), antes da
   // conferência do estado (r4: a repetição encontra o estado já mudado pela própria publicação), de catálogo, agenda e validade.
@@ -633,8 +684,42 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
   }
 
   const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
+  // r3 (Astra r2 P1): o que é publicado é o que a Gestão conferiu na prévia (regra de pagamento, preços, salão), antes de gravar.
+  conferirAssinaturaCondicoes(r.conteudo, conferida);
+  const { versao, conteudoHash } = await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, r, chaveHash, resumo);
+
+  let token: string | null = null;
+  if (operacao === "PUBLICAR") {
+    token = randomBytes(32).toString("base64url");
+    await tx.query(
+      `UPDATE propostas_fechamento SET situacao = 'EMITIDA', versao_vigente_id = $3::uuid, nome_referencia = $4,
+              token_hash = $5, token_emitido_em = now()
+        WHERE id = $1::uuid AND empresa_id = $2::uuid`,
+      [propostaId, tenant.empresaComprovada, versao.id, entrada.nomeReferencia, sha256Hex(token)]);
+  } else {
+    // Revisão (R1 P2-6): o nome de referência da proposta acompanha a vigente (detalhe, lista e busca).
+    await tx.query(`UPDATE propostas_fechamento SET versao_vigente_id = $3::uuid, nome_referencia = $4 WHERE id = $1::uuid AND empresa_id = $2::uuid`,
+      [propostaId, tenant.empresaComprovada, versao.id, entrada.nomeReferencia]);
+  }
+  await auditar(tx, tenant, ctx, operacao === "PUBLICAR" ? "PROPOSTA_FECHAMENTO_PUBLICADA" : "PROPOSTA_FECHAMENTO_REVISADA", propostaId,
+    { situacao: proposta.situacao, versaoVigenteId: proposta.versao_vigente_id },
+    { situacao: "EMITIDA", versaoVigenteId: versao.id, numero: versao.numero, conteudoHash, validaAte: r.validaAte,
+      valorContratoCentavos: r.conteudo.composicao.valorContratoCentavos });
+  const estado = await estadoDaProposta(tx, tenant.empresaComprovada, propostaId);
+  if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
+  return { propostaId, versaoId: versao.id, numero: versao.numero, conteudoHash, situacao: "EMITIDA", token, repetida: false, estado };
+}
+
+/**
+ * Etapa 5: gravação da VERSÃO publicada, comum à publicação, à revisão da emitida e à revisão da concluída
+ * (`servico-pos-conclusao.ts`). Extraída de `publicar` sem mudar a ordem nem o SQL: rascunho existente (ou versão nova
+ * com base = vigente) → conteúdo, unidade, validade, trio e base → filhos (adicionais e buffet) → validade pelo relógio
+ * atual → publicada (hash, autor, chave e resumo). A proposta NÃO é atualizada aqui: cada chamador troca a vigente.
+ */
+export async function gravarVersaoPublicada(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, vigenteId: string | null, r: Resolvido,
+  chaveHash: string, resumo: string) {
   const rascunhos = await rascunhoDaProposta(tx, tenant.empresaComprovada, propostaId);
-  const versao = rascunhos[0] ?? await novaVersao(tx, tenant, propostaId, proposta.versao_vigente_id);
+  const versao = rascunhos[0] ?? await novaVersao(tx, tenant, propostaId, vigenteId);
   const conteudoHash = sha256Hex(serializacaoEstavel(r.conteudo));
 
   // Ordem da 151: versão (ainda não publicada) com trio, unidade, conteúdo e validade → filhos → publicada → proposta.
@@ -645,7 +730,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
             motivo_interno = $6, pacote_id = $7::uuid, tabela_preco_id = $8::uuid, preco_pacote_id = $9::uuid, versao_base_id = $10::uuid
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT publicada`,
     [versao.id, tenant.empresaComprovada, JSON.stringify(r.conteudo), r.estabelecimentoId, r.validaAte, r.motivo, r.pacoteId, r.tabelaPrecoId, r.precoPacoteId,
-      proposta.versao_vigente_id]);
+      vigenteId]);
   for (const a of r.conteudo.adicionais) {
     await tx.query(
       `INSERT INTO proposta_fechamento_versao_adicionais (empresa_id, proposta_id, versao_id, tabela_preco_id, adicional_id, preco_adicional_id,
@@ -673,27 +758,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
         SET publicada = true, conteudo_hash = $3, publicado_por = $4::uuid, publicado_em = now(), chave_publicacao = $5, resumo_entradas = $6
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND NOT publicada`,
     [versao.id, tenant.empresaComprovada, conteudoHash, tenant.usuarioId, chaveHash, resumo]);
-
-  let token: string | null = null;
-  if (operacao === "PUBLICAR") {
-    token = randomBytes(32).toString("base64url");
-    await tx.query(
-      `UPDATE propostas_fechamento SET situacao = 'EMITIDA', versao_vigente_id = $3::uuid, nome_referencia = $4,
-              token_hash = $5, token_emitido_em = now()
-        WHERE id = $1::uuid AND empresa_id = $2::uuid`,
-      [propostaId, tenant.empresaComprovada, versao.id, entrada.nomeReferencia, sha256Hex(token)]);
-  } else {
-    // Revisão (R1 P2-6): o nome de referência da proposta acompanha a vigente (detalhe, lista e busca).
-    await tx.query(`UPDATE propostas_fechamento SET versao_vigente_id = $3::uuid, nome_referencia = $4 WHERE id = $1::uuid AND empresa_id = $2::uuid`,
-      [propostaId, tenant.empresaComprovada, versao.id, entrada.nomeReferencia]);
-  }
-  await auditar(tx, tenant, ctx, operacao === "PUBLICAR" ? "PROPOSTA_FECHAMENTO_PUBLICADA" : "PROPOSTA_FECHAMENTO_REVISADA", propostaId,
-    { situacao: proposta.situacao, versaoVigenteId: proposta.versao_vigente_id },
-    { situacao: "EMITIDA", versaoVigenteId: versao.id, numero: versao.numero, conteudoHash, validaAte: r.validaAte,
-      valorContratoCentavos: r.conteudo.composicao.valorContratoCentavos });
-  const estado = await estadoDaProposta(tx, tenant.empresaComprovada, propostaId);
-  if (!estado) recusar("PROPOSTA_NAO_ENCONTRADA", "Proposta não encontrada.", 404);
-  return { propostaId, versaoId: versao.id, numero: versao.numero, conteudoHash, situacao: "EMITIDA", token, repetida: false, estado };
+  return { versao, conteudoHash };
 }
 
 export function publicarProposta(tx: DbExecutor, tenant: TenantComprovado, propostaId: string, raw: unknown, ctx: ContextoProposta) {
@@ -752,11 +817,11 @@ export async function previaNoTenant(tx: DbExecutor, tenant: Tenant, raw: unknow
   await exigirPropostasInstaladas(tx);
   try {
     const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
-    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo };
+    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo) };
   } catch (erro) {
     if (!isAvailabilityServiceError(erro) && !(erro instanceof PropostaError)) throw erro;
     if (!HORARIO_INDISPONIVEL.has(erro.code)) throw erro;
-    return { horario: { situacao: "OCUPADO" as const, mensagem: erro.message }, conteudo: null };
+    return { horario: { situacao: "OCUPADO" as const, mensagem: erro.message }, conteudo: null, assinaturaCondicoes: null };
   }
 }
 
@@ -853,7 +918,14 @@ export async function listarPropostas(tx: DbExecutor, tenant: Tenant, filtros: u
       ORDER BY p.criado_em DESC, p.id DESC
       LIMIT $6`,
     [tenant.empresaComprovada, f.situacao, unidade.modo, f.data, busca, f.limite, unidade.unidadeId, f.apos ?? null])).rows;
-  return linhas.map(itemDaLista);
+  // Etapa 5: para as concluídas, a situação do pedido (aguardando contrato, contrato emitido, em assinatura, assinado, cancelado).
+  const itens = [];
+  for (const l of linhas) {
+    const item = itemDaLista(l);
+    const pedido: EstadoPosConclusao | null = l.situacao === "CONCLUIDA" ? await situacaoPosConclusao(tx, tenant.empresaComprovada, l.id) : null;
+    itens.push({ ...item, pedido });
+  }
+  return itens;
 }
 
 /**
@@ -919,15 +991,28 @@ export async function obterProposta(tx: DbExecutor, tenant: Tenant, propostaId: 
   }
   const expirada = p.situacao === "EMITIDA" && vigente?.valida_ate != null && Date.parse(vigente.valida_ate) <= Date.now();
   // Etapa 3 (tela): o fechamento criado pela conclusão, pelo índice único fechamentos(proposta_id), para o caminho da revisão.
-  const fechamentoId = p.situacao === "CONCLUIDA"
-    ? (await tx.query<{ id: string }>("SELECT id::text AS id FROM fechamentos WHERE empresa_id = $2::uuid AND proposta_id = $1::uuid",
-      [propostaId, tenant.empresaComprovada])).rows[0]?.id ?? null
+  const doPedido = p.situacao === "CONCLUIDA"
+    ? (await tx.query<{ id: string; salao_id: string | null; salao_nome: string | null }>(
+      `SELECT f.id::text AS id, f.salao_id::text AS salao_id, s.nome AS salao_nome
+         FROM fechamentos f LEFT JOIN agenda_saloes s ON s.id = f.salao_id AND s.empresa_id = f.empresa_id
+        WHERE f.empresa_id = $2::uuid AND f.proposta_id = $1::uuid`,
+      [propostaId, tenant.empresaComprovada])).rows[0] ?? null
     : null;
+  const fechamentoId = doPedido?.id ?? null;
+  // r3 (Astra r2 P2): salão EFETIVO do pedido da concluída, com a origem. Atribuído pela equipe (fechamentos.salao_id) vem
+  // antes da preferência (o salão da proposta), como na emissão e na revisão; a tela mostra este e trava o seletor.
+  const salaoEfetivo: { id: string; nome: string; origem: "EQUIPE" | "PROPOSTA" } | null = doPedido?.salao_id
+    ? { id: doPedido.salao_id, nome: doPedido.salao_nome ?? "atribuído pela equipe", origem: "EQUIPE" }
+    : doPedido && vigente?.conteudo.salao ? { id: vigente.conteudo.salao.id, nome: vigente.conteudo.salao.nome, origem: "PROPOSTA" } : null;
   // Etapa 3 r4: estado pronto para a tela reenviar em toda gravação (situação gravada, vigente e marca do rascunho).
   const estado = await estadoDaProposta(tx, tenant.empresaComprovada, propostaId);
+  // Etapa 5: situação do pedido da concluída (revisável ou bloqueada, com o caminho: contrato, festa ou pedido).
+  const pedido = p.situacao === "CONCLUIDA" ? await situacaoPosConclusao(tx, tenant.empresaComprovada, propostaId) : null;
   return {
     id: p.id,
     estado,
+    pedido,
+    salaoEfetivo,
     situacao: expirada ? "EXPIRADA" : p.situacao,
     nomeReferencia: p.nome_referencia,
     criadoEm: p.criado_em,

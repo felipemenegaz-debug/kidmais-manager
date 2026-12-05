@@ -1,4 +1,5 @@
 import type { DbExecutor } from '../db/contracts';
+import { TITULO_REVISAR_PROPOSTA, enderecoRevisarPropostaSeLigado, fechamentoNegociadoNoAmbiente } from './propostas/revisar-proposta.ts';
 import { ORIENTACAO_SEM_FLUXO, ORIENTACAO_SEM_ORIGEM, PASSO_RETOMAR, existeOrigemDaRetomadaSql, semVersaoSemFluxoSql, semVersaoUtilizavelSql } from '../contratos/versao-referencia.ts';
 import { ORIGEM_POR_PRIORIDADE, PRIORIDADE_REFERENCIA_SQL } from '../contratos/services/lista-contratos.ts';
 import { situacaoDoContrato, type Selo } from '../contratos/situacao-contrato.ts';
@@ -20,15 +21,23 @@ export type ContratacaoRow = {
      * versões; `estadoReferencia` = edição da versão de referência; `estadoPreparacao` = edição da preparação do fluxo.
      */
     prioridadeRef: number | null; estadoReferencia: string | null; estadoPreparacao: string | null; temFluxo: boolean; temVigente: boolean;
+    /** Etapa 5 (151): base de preço do pedido e a proposta que o criou; só o NEGOCIADA tem proposta. */
+    basePreco?: string | null;
+    propostaId?: string | null;
 };
-type SoDaConsulta = 'temFesta' | 'documentoRevisado' | 'semVersaoUtilizavel' | 'semVersaoSemFluxo' | 'retomavel' | 'prioridadeRef' | 'estadoReferencia' | 'estadoPreparacao' | 'temFluxo' | 'temVigente';
+type SoDaConsulta = 'temFesta' | 'documentoRevisado' | 'semVersaoUtilizavel' | 'semVersaoSemFluxo' | 'retomavel' | 'prioridadeRef' | 'estadoReferencia' | 'estadoPreparacao' | 'temFluxo' | 'temVigente' | 'basePreco' | 'propostaId';
 /** `tomSituacao`: com contrato, o tom do selo comum; sem contrato, nulo (regra própria do fechamento). */
 export type Contratacao = Omit<ContratacaoRow, SoDaConsulta> & {
     situacao: string; tomSituacao: Selo['tom'] | null; proximoPasso: string; acao: { titulo: string; href: string }; acessoPublico: string | null;
+    /**
+     * Etapa 5: pedido NEGOCIADO sem contrato, com a chave ligada. Pacote, data, convidados e valores mudam pela proposta.
+     * r2 (Astra r1 P2): a chave só existe quando há link; TABELA (e a chave desligada) mantêm o formato anterior.
+     */
+    revisarProposta?: { titulo: string; href: string };
 };
 
 /** Presentation only. Never advances a contract, creates Festa or reserves an interval. */
-export function classificarContratacao(row: ContratacaoRow): Contratacao | null {
+export function classificarContratacao(row: ContratacaoRow, negociadoLigado = fechamentoNegociadoNoAmbiente()): Contratacao | null {
     if (row.temFesta || row.contratoStatus === 'CANCELADO' || (row.edicaoEstado === 'CANCELADA' && row.contratoStatus !== 'ASSINADO' && !row.semVersaoUtilizavel && !row.semVersaoSemFluxo) || !estadosEmContratacao.includes(row.status)) return null;
     let situacao = 'Fechamento em preparação', titulo = 'Abrir revisão', proximoPasso = 'Conferir os dados do fechamento.';
     const href = row.contratoId
@@ -82,12 +91,22 @@ export function classificarContratacao(row: ContratacaoRow): Contratacao | null 
         situacao = 'Vínculo contratual pendente de verificação';
         proximoPasso = 'Conferir o fechamento; não criar uma contratação duplicada.';
     }
+    // Etapa 5: o pedido negociado muda pela proposta (a edição e a revisão inicial recalculam pela tabela e recusam com
+    // FECHAMENTO_NEGOCIADO). Com contrato, a revisão da proposta está bloqueada e o caminho é o contrato.
+    // r2: com a chave FECHAMENTO_NEGOCIADO_ENABLED desligada, nenhum link (a página responderia 404) e o aviso diz por quê.
+    const negociadoSemContrato = row.basePreco === 'NEGOCIADA' && !row.contratoId;
+    const hrefRevisar = negociadoSemContrato ? enderecoRevisarPropostaSeLigado(row.propostaId ?? null, negociadoLigado) : null;
+    if (negociadoSemContrato && row.status === 'AGUARDANDO_CONTRATO')
+        proximoPasso = hrefRevisar
+            ? 'Gerar o contrato com o valor negociado. Para mudar pacote, data, convidados ou valores, use "Revisar proposta".'
+            : 'Gerar o contrato com o valor negociado. As condições negociadas só mudam pelo fechamento negociado, que está desligado no momento.';
     // Explicit DTO: no CPF, tokens, signatures, full snapshot or document payload.
     return { id: row.id, clienteId: row.clienteId, cliente: row.cliente, clienteStatus: row.clienteStatus, data: row.data, inicio: row.inicio, fim: row.fim,
         pacote: row.pacote, convidados: row.convidados, criadoEm: row.criadoEm, status: row.status,
         formaPagamento: row.formaPagamento, contratoId: row.contratoId, contratoStatus: row.contratoStatus,
         versaoId: row.versaoId, edicaoEstado: row.edicaoEstado, valorContratual: row.valorContratual,
-        situacao, tomSituacao, proximoPasso, acao: { titulo, href }, acessoPublico };
+        situacao, tomSituacao, proximoPasso, acao: { titulo, href }, acessoPublico,
+        ...(hrefRevisar ? { revisarProposta: { titulo: TITULO_REVISAR_PROPOSTA, href: hrefRevisar } } : {}) };
 }
 
 /** Sem versão utilizável: a fila aponta para a última versão (a descartada), não para versao_atual. */
@@ -105,7 +124,8 @@ export const contratacoesSql = `WITH fila AS (
  COALESCE(${semVersaoSemFluxoSql('c', 'cf')}, false) AS "semVersaoSemFluxo",
  COALESCE(${existeOrigemDaRetomadaSql('c')}, false) AS "retomavel",
  ref.prioridade AS "prioridadeRef", ref.estado AS "estadoReferencia", prep.estado AS "estadoPreparacao",
- (cf.contrato_id IS NOT NULL) AS "temFluxo", (cf.versao_vigente_id IS NOT NULL) AS "temVigente"
+ (cf.contrato_id IS NOT NULL) AS "temFluxo", (cf.versao_vigente_id IS NOT NULL) AS "temVigente",
+ to_jsonb(f)->>'base_preco' AS "basePreco", to_jsonb(f)->>'proposta_id' AS "propostaId"
  FROM public.fechamentos f
  LEFT JOIN public.clientes cl ON cl.id=f.cliente_id AND cl.empresa_id=$3::uuid
  LEFT JOIN public.pacotes p ON p.id=f.pacote_id
@@ -131,7 +151,7 @@ export const contratacoesSql = `WITH fila AS (
 export async function listarContratacoes(tx: DbExecutor, empresaId: string, clienteId?: string): Promise<Contratacao[]> {
     if (typeof empresaId !== 'string' || empresaId === '') throw new Error('Empresa administrativa não comprovada.');
     const result = await tx.query<ContratacaoRow>(contratacoesSql, [estadosEmContratacao, clienteId ?? null, empresaId]);
-    return result.rows.map(classificarContratacao).filter((r): r is Contratacao => r !== null);
+    return result.rows.map((r) => classificarContratacao(r)).filter((r): r is Contratacao => r !== null);
 }
 
 export async function listarContratacoesParaGerar(tx: DbExecutor, empresaId: string, clienteId?: string): Promise<Contratacao[]> {

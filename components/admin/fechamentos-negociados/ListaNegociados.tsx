@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { ROTULO_SITUACAO, enderecoDaProposta } from './PropostasDaData';
 import { mensagemDoErro } from './mensagens';
+import { rotuloDoPedido, type PedidoDaProposta } from './pos-conclusao';
 import { brl, dataCurta, instanteCurto } from './formulario';
 import styles from '../revisao-fechamento.module.css';
 
@@ -21,6 +22,8 @@ type Item = {
   id: string; situacao: string; nomeReferencia: string; data: string | null; inicio: string | null; fim: string | null;
   unidade: { nome: string } | null; salao: { nome: string } | null; pacote: { nome: string } | null; convidados: number | null;
   valorContratoCentavos: number | null; validaAte: string | null;
+  /** Etapa 5: situação do pedido (só nas concluídas). */
+  pedido?: PedidoDaProposta | null;
 };
 type Lido = { chave: string; itens: Item[] | null; mensagem: string; temMais: boolean; mensagemMais: string };
 
@@ -141,6 +144,8 @@ export default function ListaNegociados() {
           <div><dt>Convidados</dt><dd>{p.convidados ?? '-'}</dd></div>
           <div><dt>Valor do contrato</dt><dd>{p.valorContratoCentavos == null ? '-' : brl(p.valorContratoCentavos)}</dd></div>
           <div><dt>Situação</dt><dd>{ROTULO_SITUACAO[p.situacao] ?? p.situacao}</dd></div>
+          {/* Etapa 5: para as concluídas, a situação do pedido (aguardando contrato, contrato, assinado, cancelado). */}
+          {p.situacao === 'CONCLUIDA' && p.pedido && <div data-situacao-pedido={p.pedido.situacao}><dt>Pedido</dt><dd>{rotuloDoPedido(p.pedido)}</dd></div>}
           <div><dt>Validade</dt><dd>{p.validaAte ? instanteCurto(p.validaAte) : '-'}</dd></div>
         </dl>
         <div className={styles.actions}><a href={enderecoDaProposta(p.id)}>Revisar proposta</a></div>

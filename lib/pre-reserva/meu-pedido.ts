@@ -134,12 +134,12 @@ function precoAceitoDoPedido(pedido: Pedido) {
   }
 }
 
-function sinaisConferidos(sinais: SituacaoDoSinal[], sequencia: number) {
+export function sinaisConferidos(sinais: SituacaoDoSinal[], sequencia: number) {
   // Receber um valor divergente não encerra o Pix do valor aceito.
   return sinais.filter(s => s.aceiteSequencia === sequencia && s.motivoSemGarantia !== 'VALOR_DIVERGENTE');
 }
 
-function podeRenovarOferta(conferidos: SituacaoDoSinal[]) {
+export function podeRenovarOferta(conferidos: SituacaoDoSinal[]) {
   return conferidos.length > 0 && conferidos.every(s => s.garantiaAte === null && s.dinheiro === 'DEVOLVIDO');
 }
 
