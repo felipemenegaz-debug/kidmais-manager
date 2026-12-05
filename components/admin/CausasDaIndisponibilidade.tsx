@@ -8,8 +8,8 @@ import { formatarInstanteSP } from '@/lib/pre-reserva/apresentacao-admin';
 
 /**
  * Etapa A do fechamento negociado: por que o horário está indisponível, na Agenda do painel. Os dados vêm de
- * /api/admin/agenda/ocupantes-do-dia, que só manda nome, tema e link quando a festa é comprovadamente da empresa e da
- * unidade vista (lib/agenda/ocupantes-do-dia.ts); fora disso, só "Horário ocupado".
+ * /api/admin/agenda/ocupantes-do-dia, que só manda nome, tema e link quando a festa é comprovadamente da empresa do
+ * tenant (lib/agenda/ocupantes-do-dia.ts; pela empresa desde 05/12/2026); fora disso, só "Horário ocupado".
  */
 
 const NAO_INFORMADO = 'não informado';

@@ -15,12 +15,13 @@ import type { CausaIndisponibilidade, OcupantesDoDia } from "./ocupantes-do-dia.
  * Etapa A do fechamento negociado (LOCAL 04/12/2026) no PostgreSQL DESCARTÁVEL (postgres-descartavel, modelo 131; a suíte
  * instala 133, 138, 139, 140 e 150 numa transação desfeita no fim). Prova, com as funções reais (kidmais094_ocupacoes,
  * kidmais062_mesmo_recurso, kidmais062_bloqueio_aplica):
- *  - pertencimento: principal e secundária no regime da 139, legado sem unidade fora do regime, outra empresa (B não vê
- *    nada de A, nem pela rota); fora do regime e sem unidade vista, nada prova (zero unidades agendáveis, inclusive a
- *    ocupação histórica com unidade preenchida: Etapa A r1, Astra P1-1); unidade de outra empresa recusada (P3-3);
+ *  - pertencimento PELA EMPRESA (decisão de Felipe, 05/12/2026; substitui a prova de unidade da R3-11): principal e
+ *    secundária no regime da 139; empresa sem unidade agendável, fora do regime, com festa sem unidade ou com unidade
+ *    histórica: dados aparecem; legado sem unidade visto de uma unidade: aparece; outra empresa (O não vê nada de A,
+ *    nem pela rota) e ocupação sem empresa: só "Horário ocupado"; unidade de outra empresa recusada (P3-3);
  *  - origens: festa confirmada (com e sem Festa/link), remarcação (revisão + aviso) e pré-reserva garantida (garantia),
- *    na principal do regime; pré-reserva com aceite e fechamento em unidades divergentes fica genérica (Astra P1-2) e
- *    fora da lista mensal de pré-reservas da Agenda (/api/admin/disponibilidade?preReservas=1, Etapa A r2);
+ *    na principal do regime; pré-reserva com aceite em U1 e fechamento em U2 da mesma empresa aparece no card e na lista
+ *    mensal de pré-reservas da Agenda (/api/admin/disponibilidade?preReservas=1), que segue a mesma regra;
  *  - regra física: bloqueio, limite diário sem sobreposição, intervalo mínimo e salão independente (não é causa), na
  *    principal do regime;
  *  - "Horário ocupado" só com o discriminador e o texto (sem início, fim nem regra: Astra P2-1).
@@ -165,11 +166,14 @@ test("pertencimento: principal e secundária no regime; outra empresa não vê n
     // A principal não é unidade escolhível no regime (decidirUnidade): pedido com P é recusado.
     await assert.rejects(s.ocupantesDoDia(executor(a), A.empresa, P, "2028-05-10"), /unidade/i);
 
-    // Outra empresa (O, sem unidade agendável, vista nula fora do regime) no mesmo dia: a festa dela ocupa, mas sem prova
-    // de unidade fica genérica (P1-1); nada de A aparece (nem como "Horário ocupado").
+    // Outra empresa (O, sem unidade agendável, vista nula fora do regime) no mesmo dia: pela empresa (05/12/2026), a festa
+    // dela (sem unidade) aparece com os dados (caso a); nada de A aparece (nem como "Horário ocupado").
     const o10r = await s.ocupantesDoDia(executor(a), O.empresa, null, "2028-05-10");
-    assert.deepEqual(causas(o10r, baseO.agenda), [OCUPADO]);
-    assert.ok(!/Otto|Pietra|Dinossauros|Princesas/.test(JSON.stringify(o10r)));
+    assert.deepEqual(festas(causas(o10r, baseO.agenda)).map((c) => [c.contratante, c.aniversariante, c.tema, c.origem]),
+      [["Titular de O", "Otto", "Dinossauros", "CONFIRMADA"]]);
+    assert.deepEqual(tipos(causas(o10r, baseO.agenda)), ["FESTA"], "só a festa de O; a de A não conflita com O");
+    assert.ok(!/Pietra|Princesas|Titular da principal/.test(JSON.stringify(o10r)));
+    assert.ok(!JSON.stringify(o10r).includes(fP), "nenhum id da festa de A no JSON de O");
     assert.equal(causas(await s.ocupantesDoDia(executor(a), O.empresa, null, "2028-05-11"), baseO.agenda), undefined, "festa de B (empresa A) não ocupa O");
     // Validação antes da sondagem (P3-3): unidade de outra empresa e data fora do calendário.
     await assert.rejects(s.ocupantesDoDia(executor(a), O.empresa, B, "2028-05-10"), /unidade/i);
@@ -196,7 +200,7 @@ test("pertencimento: principal e secundária no regime; outra empresa não vê n
   });
 });
 
-test("legado sem unidade fora do regime: conflita, mas sem pertencimento = 'Horário ocupado'", { timeout: 300_000 }, async () => {
+test("legado sem unidade fora do regime: pela empresa, aparece; ocupação sem empresa continua 'Horário ocupado'", { timeout: 300_000 }, async () => {
   await comTransacao(async (a, s) => {
     const A = await cenario(a, 2);
     const [U1, U2] = A.unidades as [string, string];
@@ -213,26 +217,39 @@ test("legado sem unidade fora do regime: conflita, mas sem pertencimento = 'Hor�
     await a.query(`INSERT INTO fechamentos SELECT * FROM legado_etapa_a`);
     await a.query("SET LOCAL session_replication_role = origin");
 
-    // Vista U1: a própria festa com dados; a sem unidade ocupa (mesmo_recurso), mas é genérica e sem afirmar unidade.
+    // Vista U1: a própria festa com dados; a sem unidade (mesma empresa) também, pela empresa (caso b).
     assert.equal(festas(causas(await s.ocupantesDoDia(executor(a), A.empresa, U1, "2028-06-10"), base.agenda))[0]?.aniversariante, "Ulisses");
     const u1Legado = causas(await s.ocupantesDoDia(executor(a), A.empresa, U1, "2028-06-11"), base.agenda);
-    assert.deepEqual(u1Legado, [OCUPADO], "só o discriminador e o texto (P2-1)");
-    // Vista U2: a festa de U1 não conflita; a sem unidade sim, genérica.
+    assert.deepEqual(festas(u1Legado).map((c) => [c.contratante, c.aniversariante, c.tema]), [["Titular U1", "Ulisses", "Espaço"]]);
+    // Vista U2: a festa de U1 não conflita (o conjunto de ocupações não muda); a sem unidade sim, com os dados.
     assert.equal(causas(await s.ocupantesDoDia(executor(a), A.empresa, U2, "2028-06-10"), base.agenda), undefined);
-    assert.deepEqual(tipos(causas(await s.ocupantesDoDia(executor(a), A.empresa, U2, "2028-06-11"), base.agenda)), ["OCUPADO"]);
-    // Empresa inteira (vista nula, duas unidades agendáveis): os dois nulos não provam; nenhuma festa com dados.
+    assert.deepEqual(tipos(causas(await s.ocupantesDoDia(executor(a), A.empresa, U2, "2028-06-11"), base.agenda)), ["FESTA"]);
+    // Empresa inteira (vista nula, duas unidades agendáveis): a empresa basta.
     const inteira = await s.ocupantesDoDia(executor(a), A.empresa, null, "2028-06-11");
-    assert.deepEqual(tipos(causas(inteira, base.agenda)), ["OCUPADO"]);
-    assert.ok(!JSON.stringify(inteira).includes("Ulisses"));
-    semExtrasNoGenerico(inteira);
-    // Vista nula no dia da festa de U1 (unidade preenchida, duas agendáveis): conflita e é genérica.
+    assert.deepEqual(festas(causas(inteira, base.agenda)).map((c) => c.aniversariante), ["Ulisses"]);
     const inteira10 = await s.ocupantesDoDia(executor(a), A.empresa, null, "2028-06-10");
-    assert.deepEqual(causas(inteira10, base.agenda), [OCUPADO]);
-    assert.ok(!JSON.stringify(inteira10).includes("Ulisses"));
+    assert.deepEqual(festas(causas(inteira10, base.agenda)).map((c) => c.aniversariante), ["Ulisses"]);
+
+    // Caso d: ocupação SEM EMPRESA (anterior à 054) conflita com todos pelo mesmo_recurso, mas nunca prova: só
+    // "Horário ocupado", sem nome, tema, link nem id no JSON, de qualquer vista.
+    const semEmpresa = randomUUID();
+    await a.query("SET LOCAL session_replication_role = replica");
+    await a.query(`CREATE TEMP TABLE sem_empresa_etapa_a ON COMMIT DROP AS SELECT * FROM fechamentos WHERE id = $1::uuid`, [fU1]);
+    await a.query(`UPDATE sem_empresa_etapa_a SET id = $1::uuid, empresa_id = NULL, estabelecimento_id = NULL, data_evento = '2028-06-12',
+      tema_festa = 'Tema sem empresa'`, [semEmpresa]);
+    await a.query(`INSERT INTO fechamentos SELECT * FROM sem_empresa_etapa_a`);
+    await a.query("SET LOCAL session_replication_role = origin");
+    for (const vista of [U1, U2, null]) {
+      const r = await s.ocupantesDoDia(executor(a), A.empresa, vista, "2028-06-12");
+      assert.deepEqual(causas(r, base.agenda), [OCUPADO], `sem empresa, vista ${vista}`);
+      assert.ok(!/Ulisses|Titular U1|Tema sem empresa|\/admin\//.test(JSON.stringify(r)));
+      assert.ok(!JSON.stringify(r).includes(semEmpresa), "sem o id da ocupação sem empresa");
+      semExtrasNoGenerico(r);
+    }
   });
 });
 
-test("zero unidades agendáveis (R3-11, Astra P1-1): legado nulo e ocupação histórica com unidade só como 'Horário ocupado'", { timeout: 300_000 }, async () => {
+test("zero unidades agendáveis: pela empresa, legado nulo e ocupação histórica com unidade aparecem (caso a)", { timeout: 300_000 }, async () => {
   await comTransacao(async (a, s) => {
     const Z = await cenario(a, 1);
     const suspensa = Z.unidade!;
@@ -244,16 +261,15 @@ test("zero unidades agendáveis (R3-11, Astra P1-1): legado nulo e ocupação hi
     await a.query("SET LOCAL session_replication_role = replica");
     await a.query("UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid", [historica, suspensa]);
     await a.query("SET LOCAL session_replication_role = origin");
-    for (const [d, nomes] of [["2028-06-20", /Lia|Fadas|Titular legado/], ["2028-06-21", /Hugo|Piratas|Titular histórica/]] as const) {
+    for (const [d, esperado] of [["2028-06-20", ["Titular legado", "Lia", "Fadas"]], ["2028-06-21", ["Titular histórica", "Hugo", "Piratas"]]] as const) {
       const r = await s.ocupantesDoDia(executor(a), Z.empresa, null, d);
-      assert.deepEqual(causas(r, base.agenda), [OCUPADO], d);
-      assert.ok(!nomes.test(JSON.stringify(r)), d);
-      assert.ok(!JSON.stringify(r).includes("/admin/"), `${d}: sem link`);
+      assert.deepEqual(tipos(causas(r, base.agenda)), ["FESTA"], d);
+      assert.deepEqual(festas(causas(r, base.agenda)).map((c) => [c.contratante, c.aniversariante, c.tema, c.link]), [[...esperado, null]], d);
     }
   });
 });
 
-test("pré-reserva com aceite e fechamento em unidades divergentes: conflita, mas genérica (Astra P1-2)", { timeout: 300_000 }, async () => {
+test("pré-reserva com aceite em U1 e fechamento em U2 da mesma empresa: pela empresa, aparece no card e na lista (caso c/e)", { timeout: 300_000 }, async () => {
   await comTransacao(async (a, s) => {
     const A = await cenario(a, 2);
     const [U1, U2] = A.unidades as [string, string];
@@ -278,25 +294,31 @@ test("pré-reserva com aceite e fechamento em unidades divergentes: conflita, ma
     const igual = await garantir("2028-07-24", U1, U1, "Titular coerente");
     const ok = festas(causas(await s.ocupantesDoDia(executor(a), A.empresa, U1, "2028-07-24"), base.agenda));
     assert.deepEqual(ok.map((c) => [c.origem, c.contratante, c.link]), [["PRE_RESERVA", "Titular coerente", `/admin/fechamentos/${igual}/revisao`]]);
-    // Divergente: aceite em U1, fechamento gravado em U2. A vista U1 vê o conflito (pelo aceite), sem dados nem link.
+    // Aceite em U1, fechamento gravado em U2 (mesma empresa): a vista U1 vê o conflito (pelo aceite) e, pela empresa
+    // (05/12/2026), os dados do fechamento e o link da revisão (antes, genérico pela unidade divergente; Astra P1-2).
     const divergente = await garantir("2028-07-25", U2, U1, "Titular divergente");
     const r = await s.ocupantesDoDia(executor(a), A.empresa, U1, "2028-07-25");
-    assert.deepEqual(causas(r, base.agenda), [OCUPADO]);
-    assert.ok(!/Titular divergente|Tema secreto/.test(JSON.stringify(r)));
-    assert.ok(!JSON.stringify(r).includes(divergente), "sem link do pedido de U2");
-    semExtrasNoGenerico(r);
+    assert.deepEqual(festas(causas(r, base.agenda)).map((c) => [c.origem, c.contratante, c.tema, c.link]),
+      [["PRE_RESERVA", "Titular divergente", "Tema secreto", `/admin/fechamentos/${divergente}/revisao`]]);
+    // O conjunto de ocupações não muda: a vista U2 não vê o aceite de U1 no card.
+    assert.equal(causas(await s.ocupantesDoDia(executor(a), A.empresa, U2, "2028-07-25"), base.agenda), undefined);
 
-    // Lista mensal de pré-reservas (Etapa A r2, Astra P1): a mesma prova da ocupação E do fechamento.
-    // Vista U1: só o controle, com o id (link da revisão); o pedido de U2 não aparece em parte alguma do JSON mensal.
+    // Lista mensal de pré-reservas: a mesma regra do card (empresa basta), sobre o mesmo conjunto de ocupações.
     const u1 = await preReservasDoMes(a, A.usuario, A.empresa, U1, "2028-07-01", "2028-07-31");
-    assert.deepEqual(u1.lista.map((i) => [i.data, i.fechamentoId]), [["2028-07-24", igual]]);
-    assert.ok(!u1.json.includes(divergente), "o id do pedido de U2 não chega no JSON mensal de U1");
-    // Vista U2: o aceite divergente está em U1 (não ocupa U2) e o controle é de U1: nada.
+    assert.deepEqual(u1.lista.map((i) => [i.data, i.fechamentoId]), [["2028-07-24", igual], ["2028-07-25", divergente]]);
+    // Vista U2: os dois aceites estão em U1 (não ocupam U2): nada.
     assert.deepEqual((await preReservasDoMes(a, A.usuario, A.empresa, U2, "2028-07-01", "2028-07-31")).lista, []);
-    // Vista sem unidade fora do regime (duas agendáveis): sem prova possível, a lista identificada fica vazia (P1-1 da r1).
+    // Vista sem unidade fora do regime (duas agendáveis): a empresa basta; os dois pedidos aparecem.
     const inteira = await preReservasDoMes(a, A.usuario, A.empresa, null, "2028-07-01", "2028-07-31");
-    assert.deepEqual(inteira.lista, []);
-    assert.ok(!inteira.json.includes(divergente) && !inteira.json.includes(igual));
+    assert.deepEqual(inteira.lista.map((i) => i.fechamentoId), [igual, divergente]);
+
+    // Isolamento entre EMPRESAS na lista mensal: outra empresa (sem pré-reservas) não vê os pedidos de A, nem pelo id.
+    const O = await cenario(a, 0);
+    await comercial(a, O.empresa);
+    await travar(a, O.empresa);
+    const deO = await preReservasDoMes(a, O.usuario, O.empresa, null, "2028-07-01", "2028-07-31");
+    assert.deepEqual(deO.lista, []);
+    assert.ok(!deO.json.includes(igual) && !deO.json.includes(divergente) && !deO.json.includes("Titular"));
   });
 });
 

@@ -21,8 +21,11 @@ import type { DisponibilidadeDataPublica } from "../disponibilidade/services/mod
  * Dois critérios separados (R2-21):
  *  - CONFLITO: a ocupação vem de kidmais094_ocupacoes (ou da 133) filtrada por kidmais062_mesmo_recurso, exatamente o
  *    conjunto da disponibilidade, e a causa sai da mesma regra do candidato (explicarImpedimentoCandidato, R2-22);
- *  - PERTENCIMENTO COMPROVADO (pertencimentoComprovado): mesma empresa do tenant e mesma unidade vista, resolvida pelo
- *    tenant e com a principal no regime da 139. Só ele libera nomes, tema e link. Sem ele: "Horário ocupado" (R3-11).
+ *  - PERTENCIMENTO COMPROVADO (pertencimentoComprovado): a ocupação é da MESMA EMPRESA comprovada do tenant. Só ele
+ *    libera nomes, tema e link. Sem ele (outra empresa ou empresa nula): "Horário ocupado", sem intervalo nem regra.
+ *    Decisão de Felipe em 05/12/2026 ("Sim, pela empresa"): a fronteira de privacidade é a empresa; a prova de unidade
+ *    da R3-11 (unidade vista, principal no regime da 139, unidade do fechamento) foi retirada, porque empresa sem unidade
+ *    agendável ou festa gravada sem unidade nunca provava e a Agenda mostrava só "Horário ocupado" para a própria festa.
  * Bloqueios: os de kidmais062_bloqueio_aplica (150), com o motivo, como a lista de bloqueios da Agenda já mostra.
  */
 
@@ -55,7 +58,7 @@ export type CausaIndisponibilidade =
   | { tipo: "BLOQUEIO"; motivo: string; observacoes: string | null; periodo: string; alcance: AlcanceDoBloqueio }
   | ({ tipo: "FESTA"; origem: OrigemOcupacao; regra: RegraDoImpedimento; inicio: string; fim: string; salao: string | null;
       aviso: string | null } & DetalheOcupante)
-  /** Sem pertencimento comprovado: só o texto genérico (nem intervalo nem regra da ocupação alheia; R3-11). */
+  /** Sem pertencimento comprovado (outra empresa ou sem empresa): só o texto genérico (nem intervalo nem regra). */
   | { tipo: "OCUPADO"; texto: string }
   | { tipo: "MOTIVO"; texto: string };
 
@@ -70,47 +73,13 @@ export const TEXTO_INDISPONIVEL = "Horário indisponível";
 export const AVISO_REMARCACAO = "Remarcação em andamento";
 
 /**
- * Contexto do pertencimento, todo resolvido pelo tenant (nunca pelo pedido): empresa comprovada, unidade vista depois de
- * decidirUnidade (inclusive a única, que o resolvedor seleciona) e o regime da 139 com a principal.
+ * R2-21, pela empresa (decisão de Felipe, 05/12/2026): a ocupação é comprovadamente da empresa do tenant?
+ * `empresaComprovada` vem sempre do tenant (withTenantTransaction), nunca do pedido. Empresa da ocupação nula nunca
+ * prova. A unidade (vista, gravada na ocupação ou no fechamento, regime da 139) não entra mais na prova; o conflito
+ * continua decidido só pelo mesmo_recurso.
  */
-export type ContextoPertencimento = {
-  empresaId: string;
-  unidadeVista: string | null;
-  emRegime: boolean;
-  principalId: string | null;
-};
-
-/**
- * R2-21/R3-11: a ocupação é comprovadamente da empresa e da unidade vista?
- *  - empresa da ocupação = empresa comprovada (nula nunca prova);
- *  - unidade vista X: a ocupação é de X (legado sem unidade não prova, mesmo ocupando pelo mesmo_recurso);
- *  - no regime, vista nula = principal, gravada como unidade nula (139): só a ocupação sem unidade prova (o id da
- *    principal gravado não é o modelo e o mesmo_recurso nem o faz conflitar com a vista nula);
- *  - fora do regime, vista nula (empresa inteira ou sem unidade agendável): nunca prova. Dois nulos não bastam (R3-11),
- *    nem uma unidade gravada que deixou de ser agendável (Etapa A r1, Astra P1-1).
- */
-export function pertencimentoComprovado(o: Pick<OcupacaoDoDia, "empresaId" | "estabelecimentoId">, c: ContextoPertencimento) {
-  if (!o.empresaId || o.empresaId !== c.empresaId) return false;
-  if (c.unidadeVista) return o.estabelecimentoId === c.unidadeVista;
-  return c.emRegime && Boolean(c.principalId) && o.estabelecimentoId === null;
-}
-
-/**
- * A mesma prova para a unidade GRAVADA NO FECHAMENTO, no SQL que libera os detalhes: a pré-reserva ocupa pela unidade do
- * aceite, mas os dados pessoais são do fechamento (Etapa A r1, Astra P1-2). Divergência = sem detalhe = "Horário ocupado".
- * Vale para todas as origens, por defesa. null = nenhuma unidade de fechamento prova (vista sem pertencimento possível).
- */
-export function filtroUnidadeDoFechamento(c: ContextoPertencimento, parametro: string): { sql: string; valor: string | null } | null {
-  if (c.unidadeVista) return { sql: `f.estabelecimento_id = ${parametro}::uuid`, valor: c.unidadeVista };
-  if (c.emRegime && c.principalId) return { sql: "f.estabelecimento_id IS NULL", valor: null };
-  return null;
-}
-
-/** Contexto do pertencimento a partir do que escopoEUnidadesDaEmpresa resolveu (a rota nova e a lista mensal de pré-reservas). */
-export function contextoDoEscopo(
-  empresaId: string, lido: { escopo: EscopoAgenda; emRegime: boolean; principalId: string | null },
-): ContextoPertencimento {
-  return { empresaId, unidadeVista: lido.escopo.estabelecimentoId ?? null, emRegime: lido.emRegime, principalId: lido.principalId };
+export function pertencimentoComprovado(o: Pick<OcupacaoDoDia, "empresaId">, empresaComprovada: string) {
+  return Boolean(o.empresaId) && Boolean(empresaComprovada) && o.empresaId === empresaComprovada;
 }
 
 const hora = (texto: string) => texto.slice(0, 5);
@@ -128,7 +97,8 @@ export type EntradaCausas = {
   regra: RegraCapacidadeAgenda | null;
   bloqueios: BloqueioAgendaRecord[];
   ocupacoes: OcupacaoDoDia[];
-  contexto: ContextoPertencimento;
+  /** Empresa comprovada do tenant: a única cujas ocupações mostram detalhes. */
+  empresaId: string;
   /** Detalhes já lidos (chaveDetalhe), só das ocupações com pertencimento comprovado. */
   detalhes: Map<string, DetalheOcupante>;
   /** Nome dos salões do tenant (id → nome). */
@@ -143,7 +113,7 @@ export function ocupacoesComDetalhe(e: Omit<EntradaCausas, "detalhes" | "saloes"
       if (h.status !== "INDISPONIVEL") continue;
       const candidato = { inicioMinutos: horaParaMinutos(h.inicio), fimMinutos: horaParaMinutos(h.fim) };
       for (const { ocupacao } of explicarImpedimentoCandidato(e.regra, periodo.configuracaoId, candidato, e.ocupacoes).ocupacoes) {
-        if (pertencimentoComprovado(ocupacao, e.contexto)) lista.set(chaveDetalhe(ocupacao), ocupacao);
+        if (pertencimentoComprovado(ocupacao, e.empresaId)) lista.set(chaveDetalhe(ocupacao), ocupacao);
       }
     }
   }
@@ -172,7 +142,7 @@ export function montarCausas(e: EntradaCausas): PeriodoComCausas[] {
         const chave = `${o.origem}|${o.fechamentoId}|${o.revisaoId ?? ""}|${o.horarioInicio}|${o.horarioFim}`;
         if (vistas.has(chave)) continue;
         vistas.add(chave);
-        const detalhe = pertencimentoComprovado(o, e.contexto) ? e.detalhes.get(chaveDetalhe(o)) : undefined;
+        const detalhe = pertencimentoComprovado(o, e.empresaId) ? e.detalhes.get(chaveDetalhe(o)) : undefined;
         if (!detalhe) {
           // Uma linha genérica por horário: sem intervalo, regra nem quantidade das ocupações alheias.
           if (!ocupadoGenerico) causas.push({ tipo: "OCUPADO", texto: TEXTO_OCUPADO });
@@ -239,12 +209,10 @@ const texto = (v: string | null) => (v && v.trim() ? v.trim() : null);
 /**
  * Detalhes presos à empresa comprovada no próprio SQL (fechamento, cliente, pacote e salão da empresa; aniversariante do
  * cliente; Festa pelo contrato do fechamento da empresa). Junções opcionais: o que faltar volta null ("não informado").
+ * Sem filtro de unidade do fechamento desde 05/12/2026 (decisão de Felipe: a fronteira é a empresa).
  */
-async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: OcupacaoDoDia[], s: Sondagem, contexto: ContextoPertencimento) {
+async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: OcupacaoDoDia[], s: Sondagem) {
   const detalhes = new Map<string, DetalheOcupante>();
-  const unidade = filtroUnidadeDoFechamento(contexto, "$3");
-  if (!unidade) return detalhes;
-  const extra = unidade.valor === null ? [] : [unidade.valor];
   const fechamentos = [...new Set(ocupacoes.filter((o) => o.origem !== "REVISAO_DESTINO" || !o.revisaoId).map((o) => o.fechamentoId))];
   const revisoes = [...new Set(ocupacoes.filter((o) => o.origem === "REVISAO_DESTINO" && o.revisaoId).map((o) => o.revisaoId!))];
   const festa = s.festas
@@ -268,8 +236,8 @@ async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: Ocupaca
       `SELECT f.id::text AS chave, ${campos("f")}, ${garantia} AS garantida_ate
          FROM fechamentos f
          ${juncoes("f")}
-        WHERE f.empresa_id = $1::uuid AND f.id = ANY($2::uuid[]) AND ${unidade.sql}`,
-      [empresaId, fechamentos, ...extra],
+        WHERE f.empresa_id = $1::uuid AND f.id = ANY($2::uuid[])`,
+      [empresaId, fechamentos],
     )).rows.map((l) => ({ ...l, chave: `F:${l.chave}` })));
   }
   if (revisoes.length) {
@@ -278,8 +246,8 @@ async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: Ocupaca
          FROM fechamento_revisoes r
          JOIN fechamentos f ON f.id = r.fechamento_id AND f.empresa_id = $1::uuid
          ${juncoes("r")}
-        WHERE r.id = ANY($2::uuid[]) AND ${unidade.sql}`,
-      [empresaId, revisoes, ...extra],
+        WHERE r.id = ANY($2::uuid[])`,
+      [empresaId, revisoes],
     )).rows.map((l) => ({ ...l, chave: `R:${l.chave}` })));
   }
   for (const l of linhas) {
@@ -329,12 +297,11 @@ export async function ocupantesDoDia(db: DbExecutor, empresaId: string, unidadeI
   const regra = await lerRegraCapacidadeAgenda(db, lido.escopo, { incluirCombinados: true });
   const bloqueios = await listarBloqueiosAtivosPorPeriodo(data, data, db, lido.escopo);
   const ocupacoes = await lerOcupacoes(db, lido.escopo, data);
-  const contexto = contextoDoEscopo(empresaId, lido);
-  const comDetalhe = ocupacoesComDetalhe({ dia, regra, bloqueios, ocupacoes, contexto });
-  const detalhes = comDetalhe.length ? await lerDetalhes(db, empresaId, comDetalhe, sondagem, contexto) : new Map<string, DetalheOcupante>();
+  const comDetalhe = ocupacoesComDetalhe({ dia, regra, bloqueios, ocupacoes, empresaId });
+  const detalhes = comDetalhe.length ? await lerDetalhes(db, empresaId, comDetalhe, sondagem) : new Map<string, DetalheOcupante>();
   const saloes = comDetalhe.length ? await lerSaloes(db, empresaId, comDetalhe) : new Map<string, string>();
   return {
     suportado: true,
-    periodos: montarCausas({ dia, regra, bloqueios, ocupacoes, contexto, detalhes, saloes }).filter((p) => p.horarios.length > 0),
+    periodos: montarCausas({ dia, regra, bloqueios, ocupacoes, empresaId, detalhes, saloes }).filter((p) => p.horarios.length > 0),
   };
 }
