@@ -34,19 +34,27 @@ const ONDE_RESOLVER: Record<PendenciaPublicacao, string> = {
 };
 
 const A_CONFERIR = 'Razão social em branco no modelo: quem gere a empresa confere esse dado (Perfil da empresa) antes de publicar.';
-const A_CONFERIR_ERRO = 'Razão social em branco no modelo e os dados da empresa não puderam ser lidos: use “Atualizar dados da empresa” para conferir a razão social.';
+function tituloAvisoPendencias(pendencias: readonly PendenciaPublicacao[], recemLido: boolean) {
+  const falta = pendencias.length ? mensagemPendencias(pendencias) : '';
+  if (recemLido) return `! Modelo importado.${falta ? ` ${falta}` : ''}`;
+  return `! ${falta || 'Antes de publicar, confira a razão social da contratada.'}`;
+}
+
+const A_CONFERIR_ERRO ='Razão social em branco no modelo e os dados da empresa não puderam ser lidos: use “Atualizar dados da empresa” para conferir a razão social.';
 
 /**
  * Aviso da revisão: o que falta para publicar (valor efetivo) e onde resolver; nada quando não falta.
  * `razaoSocialAConferir`: a tela não tem a contratada efetiva (sem Gestão, ou erro na leitura do perfil com
  * `perfilComErro`) e o modelo está sem razão social; não é pendência confirmada, porque o perfil pode fornecê-la.
+ * `recemLido`: o rascunho acabou de ser lido do PDF nesta tela ("Ler contrato" ou "Ler de novo"); só então o aviso
+ * começa com "Modelo importado." (reabrir pela lista ou corrigir o modelo em uso não é importação).
  */
-export function AvisoPendencias({ pendencias, razaoSocialAConferir = false, perfilComErro = false }: {
-  pendencias: readonly PendenciaPublicacao[]; razaoSocialAConferir?: boolean; perfilComErro?: boolean;
+export function AvisoPendencias({ pendencias, razaoSocialAConferir = false, perfilComErro = false, recemLido = false }: {
+  pendencias: readonly PendenciaPublicacao[]; razaoSocialAConferir?: boolean; perfilComErro?: boolean; recemLido?: boolean;
 }) {
   if (!pendencias.length && !razaoSocialAConferir) return null;
   return <section className={mc.secao} role="status" aria-live="polite">
-    <p><strong>! Modelo importado.{pendencias.length ? ` ${mensagemPendencias(pendencias)}` : ''}</strong></p>
+    <p><strong>{tituloAvisoPendencias(pendencias, recemLido)}</strong></p>
     <ul>
       {pendencias.map((p) => <li key={p}>{ONDE_RESOLVER[p]}</li>)}
       {razaoSocialAConferir && <li>{perfilComErro ? A_CONFERIR_ERRO : A_CONFERIR}</li>}
