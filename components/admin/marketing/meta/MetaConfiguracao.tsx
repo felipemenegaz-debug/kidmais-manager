@@ -5,6 +5,7 @@ import { AdminPrimaryButton } from '@/components/admin/AdminPrimaryButton';
 import WhatsappConfiguracao from '@/components/admin/WhatsappConfiguracao';
 import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import type { ConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
+import { erroDosCamposMeta } from '@/lib/marketing/meta/campos';
 import type { PainelMeta } from '@/lib/marketing/meta/fila';
 import styles from '@/components/admin/workspace.module.css';
 
@@ -74,7 +75,15 @@ export function MetaConfiguracao() {
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (!dados || salvando) return;
-    setSalvando(true); setErro(''); setMensagem('');
+    const formulario = evento.currentTarget;
+    setErro(''); setMensagem('');
+    // Confere antes de pedir a senha: o navegador pode ter preenchido um campo sozinho (já pôs o e-mail no código de teste).
+    // O formulário é noValidate para este erro aparecer no primeiro clique; a tentativa recusada limpa senha e token
+    // como qualquer outra. Com os campos certos, a validação nativa (senha obrigatória) volta a valer.
+    const errado = erroDosCamposMeta(pixelId, codigoTeste);
+    if (errado) { setErro(errado); setSenha(''); setToken(''); return; }
+    if (!formulario.reportValidity()) return;
+    setSalvando(true);
     try {
       const corpo: Record<string, unknown> = {
         empresaId: dados.empresaId,
@@ -118,9 +127,9 @@ export function MetaConfiguracao() {
         {dados?.instalada && <>
           {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API são simulados.</p>}
           {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
-          <form onSubmit={salvar}>
+          <form onSubmit={salvar} noValidate>
             <label>ID do conjunto de dados (pixel)
-              <input inputMode="numeric" value={pixelId} maxLength={20} disabled={salvando || dados.ligado} placeholder="ex.: 123456789012345"
+              <input name="meta-pixel-id" inputMode="numeric" autoComplete="off" value={pixelId} maxLength={20} disabled={salvando || dados.ligado} placeholder="ex.: 123456789012345"
                 onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ''))} />
             </label>
             <label>Token da Conversions API
@@ -133,7 +142,9 @@ export function MetaConfiguracao() {
             <p className={styles.muted}>O token fica guardado cifrado e não aparece de novo nesta tela.</p>
             {dados.ligado && <p className={styles.muted}>Desligue a integração e salve para editar o ID ou o token.</p>}
             <label>Código de teste (opcional)
-              <input value={codigoTeste} maxLength={40} disabled={salvando} placeholder="ex.: TEST12345"
+              {/* Sem name/autoComplete o Edge tratava este campo, logo antes da senha, como o usuário do login e punha o e-mail. */}
+              <input name="meta-codigo-teste" autoComplete="off" autoCapitalize="characters" spellCheck={false} data-lpignore="true"
+                value={codigoTeste} maxLength={40} disabled={salvando} placeholder="ex.: TEST12345"
                 onChange={(e) => setCodigoTeste(e.target.value)} />
             </label>
             <p className={styles.muted}>Com o código, os eventos aparecem em Eventos de teste no Gerenciador de Eventos da Meta. Apague quando terminar o teste.</p>

@@ -8,6 +8,7 @@ import { registrarAuditoria } from '../../clientes/repositories/auditoria.reposi
 import { chaveMetaDisponivel, cifrarTokenMeta, CredencialMetaError } from './credencial.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 import { modoEnvio } from './graph.ts';
+import { CODIGO_TESTE_META, MENSAGEM_CODIGO_TESTE, MENSAGEM_PIXEL_ID, PIXEL_ID_META } from './campos.ts';
 
 /**
  * Configurações → Meta, por empresa (147). Só a Gestão lê e grava. O token entra uma vez, sai cifrado para o banco e
@@ -60,10 +61,10 @@ export async function lerConfiguracaoMeta(tx: DbExecutor, tenant: TenantComprova
 
 const entrada = z.object({
   empresaId: z.string(),
-  pixelId: z.string().trim().regex(/^[0-9]{5,20}$/, 'O ID do conjunto de dados tem só números.').nullable(),
+  pixelId: z.string().trim().regex(PIXEL_ID_META, MENSAGEM_PIXEL_ID).nullable(),
   // undefined = manter o token guardado; null = apagar; texto = trocar.
   token: z.string().trim().min(1).max(1024).nullable().optional(),
-  codigoTeste: z.string().trim().regex(/^[A-Za-z0-9_-]{4,40}$/, 'Código de teste inválido.').nullable(),
+  codigoTeste: z.string().trim().regex(CODIGO_TESTE_META, MENSAGEM_CODIGO_TESTE).nullable(),
   ligado: z.boolean(),
   versao: z.number().int().nonnegative(),
 }).strict();
@@ -72,7 +73,15 @@ export async function salvarConfiguracaoMeta(
   tx: DbExecutor, tenant: TenantComprovado, sessao: SessaoAdmin, raw: unknown, env: Record<string, string | undefined> = process.env,
 ) {
   exigirGestaoNoTenant(tenant, 'Somente a Gestão grava a integração com a Meta.');
-  const dados = entrada.parse(raw);
+  // 05/12/2026: o "Dados inválidos." genérico não dizia qual campo estava errado (o navegador tinha posto o e-mail no
+  // código de teste). Os campos que a pessoa digita devolvem a própria mensagem; o resto continua genérico.
+  const lido = entrada.safeParse(raw);
+  if (!lido.success) {
+    // Só as mensagens nossas (formato do campo); tipo errado ou campo a mais mantém o genérico, sem texto do zod em inglês.
+    const campo = lido.error.issues.find((i) => i.message === MENSAGEM_CODIGO_TESTE || i.message === MENSAGEM_PIXEL_ID);
+    throw new PacoteAdminError('META_DADOS_INVALIDOS', campo?.message ?? 'Dados inválidos.', 400);
+  }
+  const dados = lido.data;
   const empresa = tenant.empresaComprovada;
   if (dados.empresaId !== empresa) {
     throw new PacoteAdminError('META_EMPRESA', 'A empresa ativa mudou. Confira a configuração antes de salvar.', 409);
