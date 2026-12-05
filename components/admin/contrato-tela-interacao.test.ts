@@ -417,7 +417,7 @@ test('assinatura: nova tentativa no mesmo documento repete a chave; outra versã
     }
     return Response.json({ ok: true, data: { assinaturaId: 'x' } });
   }, [], { '@/components/JanelaConfirmacao': { dialogo: dialogoFalso } });
-  const assinar = async () => { const r = await m.ciclo(); await (achar(r, 'button', 'Aprovar e assinar pelo buffet').props.onClick as (e: unknown) => Promise<void>)({ currentTarget: null }); };
+  const assinar = async () => { const r = await m.ciclo(); await (achar(r, 'button', 'Só assinar').props.onClick as (e: unknown) => Promise<void>)({ currentTarget: null }); };
   await assinar(); await assinar();
   assert.equal(enviados.length, 2);
   assert.equal(enviados[0].documentoId, DOC3);
@@ -660,13 +660,13 @@ test('P2-C r3: troca de contrato durante a reautenticação — sem POST da assi
   });
   const digitar = (r: unknown, valor: string) => (elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.onChange as (e: unknown) => void)({ target: { value: valor } });
   digitar(await m.ciclo(), 'senha-de-A');
-  const operacao = clicarAsync(await m.ciclo(), 'Aprovar e assinar pelo buffet');
+  const operacao = clicarAsync(await m.ciclo(), 'Só assinar');
   await esperarTiques();
   assert.deepEqual(senhas, ['senha-de-A']);
   url.q = `contratoId=${OUTRO}`; let r = await m.ciclo();
   assert.equal(elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.value, '', 'a senha de A não segue para B');
   digitar(r, 'senha-de-B'); r = await m.ciclo();
-  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, false, 'a reautenticação de A não ocupa B');
+  assert.equal(achar(r, 'button', 'Só assinar').props.disabled, false, 'a reautenticação de A não ocupa B');
   soltar(); await operacao; r = await m.ciclo();
   assert.deepEqual(posts, [], 'a assinatura de A não é enviada');
   assert.equal(elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.value, 'senha-de-B', 'a senha de B não é apagada');
@@ -696,7 +696,7 @@ function comReautenticacaoPresa() {
 test('P2 r4: A → B → A durante a reautenticação — zero POSTs de assinatura, a senha da volta fica e A só é liberado pela operação pendente', () => comJanela(async () => {
   const c = comReautenticacaoPresa();
   c.digitar(await c.m.ciclo(), 'senha-de-A');
-  const operacao = clicarAsync(await c.m.ciclo(), 'Aprovar e assinar pelo buffet');
+  const operacao = clicarAsync(await c.m.ciclo(), 'Só assinar');
   await esperarTiques();
   assert.deepEqual(c.senhas, ['senha-de-A']);
   c.url.q = `contratoId=${OUTRO}`; await c.m.ciclo();
@@ -704,18 +704,18 @@ test('P2 r4: A → B → A durante a reautenticação — zero POSTs de assinatu
   assert.equal(c.senha(r).value, '', 'a volta a A começa sem senha');
   c.digitar(r, 'senha-da-volta'); r = await c.m.ciclo();
   // Escolha documentada: a ocupação é do contrato. A operação da primeira visita ainda segura A até terminar.
-  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, true, 'A segue ocupado enquanto a operação anterior não termina');
+  assert.equal(achar(r, 'button', 'Só assinar').props.disabled, true, 'A segue ocupado enquanto a operação anterior não termina');
   c.soltar(); await operacao; r = await c.m.ciclo();
   assert.deepEqual(c.posts, [], 'a assinatura da primeira visita não é enviada');
   assert.equal(c.senha(r).value, 'senha-da-volta', 'a senha da visita atual não é apagada');
   assert.equal(alerta(r), '');
-  assert.equal(achar(r, 'button', 'Aprovar e assinar pelo buffet').props.disabled, false, 'terminada a operação anterior, A fica livre');
+  assert.equal(achar(r, 'button', 'Só assinar').props.disabled, false, 'terminada a operação anterior, A fica livre');
 }));
 
 test('P2 r4: sair da tela durante a reautenticação — zero POSTs de assinatura', () => comJanela(async () => {
   const c = comReautenticacaoPresa();
   c.digitar(await c.m.ciclo(), 'senha-de-A');
-  const operacao = clicarAsync(await c.m.ciclo(), 'Aprovar e assinar pelo buffet');
+  const operacao = clicarAsync(await c.m.ciclo(), 'Só assinar');
   await esperarTiques();
   assert.deepEqual(c.senhas, ['senha-de-A']);
   c.m.tela.desmontar();
@@ -1672,4 +1672,93 @@ test('F3a-2 (Astra r7): rascunho das observações, PDF sem resposta e releitura
   await clicarAsync(r, contratoTela.ATUALIZAR_TELA); r = await c.m.ciclo();
   assert.ok(c.leituras() > antes, 'a tela foi relida');
   assert.equal(valorObservacao(r), 'texto ainda não salvo');
+}));
+
+test('F3b: "Assinar e liberar" envia UM pedido assinar_e_liberar; o diálogo cita o contratante; liberada, a faixa diz que falta a assinatura e que o envio não foi confirmado', () => comJanela(async () => {
+  const DOC3 = '00000000-0000-4000-8000-0000000000d3';
+  const atual = dados(); atual.versoes[0].documento_revisado_id = DOC3 as never;
+  const posts: { url: string; corpo: Record<string, unknown> }[] = [], senhas: string[] = []; let falhar = true;
+  // P3 do Astra r1: o 1º POST fica pendente para provar que os dois botões ficam desabilitados durante a operação.
+  let soltar!: () => void; const pendente = new Promise<void>(ok => { soltar = ok; });
+  const d = dialogoGravado([]);
+  const adminFetch = async (u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: atual });
+    posts.push({ url: u, corpo: JSON.parse(String(init.body)) });
+    if (falhar) { falhar = false; await pendente; return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 }); }
+    Object.assign(atual.versoes[0], { estado_edicao: 'AGUARDANDO_CLIENTE' });
+    return Response.json({ ok: true, data: { assinaturaId: 'x', liberado: true } });
+  };
+  const m = montar({ q: `contratoId=${ID}` }, adminFetch, [], {
+    '@/components/JanelaConfirmacao': { dialogo: d.dialogo },
+    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return { ok: true }; } },
+  });
+  const campoSenha = (r: unknown) => elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props;
+  const digitar = (r: unknown, valor: string) => (campoSenha(r).onChange as (e: unknown) => void)({ target: { value: valor } });
+  const desabilitado = (r: unknown, rotulo: string) => achar(r, 'button', rotulo).props.disabled === true;
+  let r = await m.ciclo();
+  assert.ok(achar(r, 'button', 'Assinar e liberar'), 'ação principal');
+  assert.ok(achar(r, 'button', 'Só assinar'), 'ação secundária');
+  assert.equal(achar(r, 'button', 'Assinar e liberar').props['data-km-primario'], true);
+  assert.equal(achar(r, 'button', 'Só assinar').props['data-km-primario'], undefined);
+  assert.deepEqual([desabilitado(r, 'Assinar e liberar'), desabilitado(r, 'Só assinar')], [true, true], 'sem senha, os dois ficam desabilitados');
+  digitar(r, 'senha-1'); r = await m.ciclo();
+  assert.deepEqual([desabilitado(r, 'Assinar e liberar'), desabilitado(r, 'Só assinar')], [false, false], 'com a senha, os dois habilitam');
+  const primeira = clicarAsync(r, 'Assinar e liberar');
+  for (let i = 0; i < 20 && posts.length === 0; i++) await new Promise(ok => setTimeout(ok, 0));
+  assert.equal(posts.length, 1, 'o pedido está pendente');
+  r = await m.ciclo();
+  // P3 do Astra r2: com a senha preenchida de novo, o que desabilita é a operação em curso, não o campo vazio.
+  digitar(r, 'senha-durante'); r = await m.ciclo();
+  assert.equal(campoSenha(r).value, 'senha-durante');
+  assert.deepEqual([desabilitado(r, 'Assinar e liberar'), desabilitado(r, 'Só assinar')], [true, true], 'durante a operação, os dois ficam desabilitados');
+  soltar(); await primeira; r = await m.ciclo();
+  assert.equal(posts.length, 1, 'a falha não dispara outro pedido');
+  digitar(r, 'senha-2'); r = await m.ciclo();
+  assert.equal(desabilitado(r, 'Assinar e liberar'), false, 'nova tentativa habilitada depois de digitar a senha');
+  await clicarAsync(r, 'Assinar e liberar');
+  assert.deepEqual(senhas, ['senha-1', 'senha-2']);
+  assert.deepEqual(d.visto.titulos, ['Assinar e liberar', 'Assinar e liberar']);
+  assert.ok(d.visto.confirmacoes[0].includes('O conteúdo será congelado e o contrato fica disponível para Cliente de teste.'));
+  assert.equal(posts.length, 2, 'um pedido por clique, sem um segundo pedido de liberação');
+  assert.ok(posts.every(p => p.corpo.acao === 'assinar_e_liberar' && p.corpo.documentoId === DOC3 && p.url.endsWith(`/versoes/${atual.versoes[0].id}`)));
+  assert.match(String(posts[0].corpo.chaveIdempotencia), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'o pedido leva uma chave UUID');
+  assert.equal(posts[1].corpo.chaveIdempotencia, posts[0].corpo.chaveIdempotencia, 'nova tentativa repete a chave');
+  r = await m.ciclo();
+  assert.equal(elementos(r).some(e => e.type === 'button' && ['Assinar e liberar', 'Só assinar', 'Liberar para o cliente'].includes(texto(e))), false);
+  assert.equal(texto(elementos(r).find(e => (e.props as Record<string, unknown>)['data-testid'] === 'situacao-cliente')!), 'Falta a assinatura de Cliente de teste. Envio não confirmado.');
+}));
+
+test('F3b: "Só assinar" mantém a liberação como passo separado; assinada pelo buffet, só "Liberar para o cliente"', () => comJanela(async () => {
+  const DOC3 = '00000000-0000-4000-8000-0000000000d3';
+  const atual = dados(); atual.versoes[0].documento_revisado_id = DOC3 as never;
+  const posts: Record<string, unknown>[] = [], senhas: string[] = [];
+  const d = dialogoGravado([]);
+  const adminFetch = async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: atual });
+    const corpo = JSON.parse(String(init.body)); posts.push(corpo);
+    Object.assign(atual.versoes[0], { estado_edicao: corpo.acao === 'liberar' ? 'AGUARDANDO_CLIENTE' : 'ASSINADA_KIDMAIS' });
+    return Response.json({ ok: true, data: {} });
+  };
+  // P3 do Astra r3: a reautenticação recebe a senha digitada (vazia seria recusada) e o botão habilita antes do clique.
+  const m = montar({ q: `contratoId=${ID}` }, adminFetch, [], {
+    '@/components/JanelaConfirmacao': { dialogo: d.dialogo },
+    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return senha ? { ok: true } : { ok: false, erro: 'Senha vazia.' }; } },
+  });
+  let r0 = await m.ciclo();
+  assert.equal(achar(r0, 'button', 'Só assinar').props.disabled, true, 'sem senha, desabilitado');
+  (elementos(r0).find(e => e.type === 'input' && e.props.type === 'password')!.props.onChange as (e: unknown) => void)({ target: { value: 'senha-so' } });
+  r0 = await m.ciclo();
+  assert.equal(achar(r0, 'button', 'Só assinar').props.disabled, false, 'com a senha, habilitado');
+  await clicarAsync(r0, 'Só assinar');
+  assert.deepEqual(senhas, ['senha-so']);
+  assert.equal(d.visto.titulos[0], 'Só assinar');
+  assert.ok(d.visto.confirmacoes[0].includes('A liberação para o cliente fica para depois.'));
+  assert.deepEqual(posts.map(p => p.acao), ['assinar']);
+  let r = await m.ciclo();
+  assert.equal(elementos(r).some(e => e.type === 'button' && ['Assinar e liberar', 'Só assinar'].includes(texto(e))), false);
+  assert.equal(elementos(r).some(e => (e.props as Record<string, unknown>)['data-testid'] === 'situacao-cliente'), false, 'sem o texto antes da liberação');
+  await clicarAsync(r, 'Liberar para o cliente');
+  assert.deepEqual(posts.map(p => p.acao), ['assinar', 'liberar']);
+  r = await m.ciclo();
+  assert.ok(elementos(r).some(e => (e.props as Record<string, unknown>)['data-testid'] === 'situacao-cliente'));
 }));
