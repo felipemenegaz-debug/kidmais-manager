@@ -1,7 +1,8 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { posicaoEconomica, reaisCentavos } from '../../pagamentos/services/alteracao-financeira-core.ts';
 import { situacaoCobranca } from '../../pagamentos/services/cancelamento-core.ts';
-import { contratoCancelado, contratoCanceladoSql, semVersaoUtilizavel, type OrigemReferencia } from '../versao-referencia.ts';
+import { contratoCanceladoSql, type OrigemReferencia } from '../versao-referencia.ts';
+import { semAcento, semAcentoSql, situacaoDoContrato, type EtapaAssinatura, type Selo } from '../situacao-contrato.ts';
 
 /**
  * Lista de contratos da empresa comprovada (plano "Contratos: tela simplificada", fase 2 — rev. 3 §N8 + rev. 4).
@@ -36,7 +37,8 @@ const CONDICAO: Record<Filtro, string> = {
   proximas: `NOT ${CANCELADO} AND b.futura`,
   aguardando: `NOT ${CANCELADO} AND (b.status = 'AGUARDANDO_ASSINATURA' OR b.estado_preparacao = 'AGUARDANDO_CLIENTE')`,
   alteracao: `NOT ${CANCELADO} AND b.versao_vigente_id IS NOT NULL AND b.estado_preparacao IN ${EDICAO_ABERTA}`,
-  todas: `NOT ${CANCELADO}`,
+  // D-F5-2 (r1 do Astra): filtrada por cliente, "Todas" mostra também os cancelados (o link da ficha promete todos).
+  todas: `($8::uuid IS NOT NULL OR NOT ${CANCELADO})`,
   canceladas: CANCELADO,
 };
 const ASCENDENTE: Record<Filtro, boolean> = { proximas: true, aguardando: false, alteracao: false, todas: false, canceladas: false };
@@ -64,7 +66,7 @@ export function dataCalendarioSql(t: string) {
     WHEN ${dia} BETWEEN 1 AND extract(day FROM make_date(${ano}, ${mes}, 1) + interval '1 month' - interval '1 day')::int THEN ${t}::date END`;
 }
 
-/** Busca de 2 a 80 caracteres: dd/mm/aaaa vira data exata; o resto, texto (sem curingas do usuário). */
+/** Busca de 2 a 80 caracteres: dd/mm/aaaa vira data exata; o resto, texto sem acento (D-F5-3), sem curingas do usuário. */
 export function interpretarBusca(bruta: string | null | undefined): Busca {
   const t = (bruta ?? '').trim();
   if (!t) return { texto: null, data: null };
@@ -74,7 +76,7 @@ export function interpretarBusca(bruta: string | null | undefined): Busca {
     if (dataDeCalendario(iso)) return { texto: null, data: iso };
   }
   if (t.length < 2 || t.length > 80) throw new Error('BUSCA_INVALIDA');
-  return { texto: t.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase(), data: null };
+  return { texto: semAcento(t).replace(/[\\%_]/g, (c) => `\\${c}`), data: null };
 }
 
 export function codificarCursor(c: Cursor) { return Buffer.from(JSON.stringify(c)).toString('base64url'); }
@@ -104,6 +106,7 @@ const BASE_SQL = `WITH base AS (
     FROM contratos c
     JOIN fechamentos fech ON fech.id = c.fechamento_id AND fech.empresa_id = $1::uuid
     JOIN pacotes pac ON pac.id = fech.pacote_id AND pac.empresa_id = $1::uuid
+    LEFT JOIN clientes cl ON cl.id = fech.cliente_id AND cl.empresa_id = $1::uuid
     LEFT JOIN contrato_fluxos cf ON cf.contrato_id = c.id
     LEFT JOIN LATERAL (
       SELECT v.id, v.snapshot, ${PRIORIDADE_REFERENCIA_SQL} AS prioridade
@@ -112,9 +115,12 @@ const BASE_SQL = `WITH base AS (
     LEFT JOIN LATERAL (SELECT ${dataCalendarioSql("(ref.snapshot->'evento'->>'data')")} AS data) de ON true
     LEFT JOIN contrato_edicoes ref_e ON ref_e.contrato_versao_id = ref.id
     LEFT JOIN contrato_edicoes prep ON prep.contrato_versao_id = cf.versao_em_preparacao_id
-   WHERE ($2::text IS NULL OR lower(ref.snapshot->'contratante'->>'nomeCompleto') LIKE '%' || $2::text || '%' ESCAPE '\\'
-                           OR lower(ref.snapshot->'aniversariante'->>'nome') LIKE '%' || $2::text || '%' ESCAPE '\\')
+   WHERE ($2::text IS NULL OR ${semAcentoSql("ref.snapshot->'contratante'->>'nomeCompleto'")} LIKE '%' || $2::text || '%' ESCAPE '\\'
+                           OR ${semAcentoSql("ref.snapshot->'aniversariante'->>'nome'")} LIKE '%' || $2::text || '%' ESCAPE '\\'
+                           OR ${semAcentoSql('cl.nome_completo')} LIKE '%' || $2::text || '%' ESCAPE '\\')
      AND ($7::date IS NULL OR ref.snapshot->'evento'->>'data' = $7::text)
+     -- D-F5-2: o filtro usa a cliente que passou pelo JOIN preso à empresa (vínculo cruzado com outra empresa não entra).
+     AND ($8::uuid IS NULL OR cl.id = $8::uuid)
 )`;
 
 type SnapshotLista = { contratante?: { nomeCompleto?: unknown }; aniversariante?: { nome?: unknown; idadeNoEvento?: unknown }; evento?: { pacote?: { nome?: unknown }; convidados?: unknown }; comercial?: { valorFinalContrato?: unknown } };
@@ -141,7 +147,7 @@ export function financeiroDaLinha(statusContrato: string, origem: OrigemReferenc
 
 export type ItemLista = {
   id: string; origem: 'CORE'; status: string; cancelado: boolean; semVersao: boolean; alteracao: boolean; aguardandoCliente: boolean;
-  etapaAssinatura: 'BUFFET' | 'LIBERAR' | 'CLIENTE' | null;
+  etapaAssinatura: EtapaAssinatura | null; selo: Selo;
   contratante: string | null; aniversariante: string | null; idade: number | null; dataEvento: string | null; dataInvalida: boolean; pacote: string | null; convidados: number | null;
   valor: number | null; referencia: { origem: OrigemReferencia; diagnostico: boolean }; financeiro: FinanceiroLista;
 };
@@ -149,13 +155,13 @@ export type ItemLista = {
 const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const inteiro = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : null);
 
-export async function listarContratosPaginados(tx: DbExecutor, empresaId: string, entrada: { filtro: Filtro; busca: Busca; cursor: Cursor | null; hoje: string; limite?: number }) {
+export async function listarContratosPaginados(tx: DbExecutor, empresaId: string, entrada: { filtro: Filtro; busca: Busca; cursor: Cursor | null; hoje: string; limite?: number; clienteId?: string | null }) {
   const limite = Math.min(Math.max(entrada.limite ?? LIMITE_PAGINA, 1), LIMITE_PAGINA);
   const asc = ASCENDENTE[entrada.filtro];
   const ordem = asc ? '(b.data_evento IS NULL), b.data_evento ASC, b.id ASC' : '(b.data_evento IS NULL), b.data_evento DESC, b.id DESC';
-  const params = [empresaId, entrada.busca.texto, entrada.hoje, entrada.cursor?.n ?? null, entrada.cursor?.d ?? null, entrada.cursor?.i ?? null, entrada.busca.data];
-  // Contagens sobre o conjunto da busca, antes de qualquer cursor (os parâmetros do cursor vão nulos).
-  const semCursor = [empresaId, entrada.busca.texto, entrada.hoje, null, null, null, entrada.busca.data];
+  const params = [empresaId, entrada.busca.texto, entrada.hoje, entrada.cursor?.n ?? null, entrada.cursor?.d ?? null, entrada.cursor?.i ?? null, entrada.busca.data, entrada.clienteId ?? null];
+  // Contagens sobre o conjunto da busca (e da cliente, D-F5-2), antes de qualquer cursor (os parâmetros do cursor vão nulos).
+  const semCursor = [empresaId, entrada.busca.texto, entrada.hoje, null, null, null, entrada.busca.data, entrada.clienteId ?? null];
   const contagens = (await tx.query<Record<Filtro, number>>(
     `${BASE_SQL} SELECT ${FILTROS.map(f => `count(*) FILTER (WHERE ${CONDICAO[f]})::int AS ${f}`).join(', ')} FROM base b
       WHERE $4::int IS NULL AND $5::date IS NULL AND $6::uuid IS NULL`, semCursor)).rows[0] ?? Object.fromEntries(FILTROS.map(f => [f, 0])) as Record<Filtro, number>;
@@ -167,24 +173,17 @@ export async function listarContratosPaginados(tx: DbExecutor, empresaId: string
   const fin = pagina.length ? (await tx.query<LinhaFinanceira>(FINANCEIRO_SQL, [pagina.map(l => l.id), empresaId])).rows : [];
   const itens: ItemLista[] = pagina.map((l) => {
     const s: SnapshotLista = l.snapshot ?? {}, origem = ORIGEM_POR_PRIORIDADE[l.prioridade ?? 5];
-    // Sem versões (prioridade nula) não é "sem versão utilizável": mesma regra de semVersaoUtilizavelSql (exige versão).
-    const cancelado = contratoCancelado(l.status), semVersao = l.prioridade != null && semVersaoUtilizavel(l.status, origem, l.tem_fluxo === true);
-    const aguardandoCliente = !cancelado && (l.status === 'AGUARDANDO_ASSINATURA' || l.estado_preparacao === 'AGUARDANDO_CLIENTE');
-    let etapaAssinatura: ItemLista['etapaAssinatura'] = null;
-    if (aguardandoCliente && !semVersao) {
-      const estado = l.estado_preparacao ?? l.estado_referencia;
-      if (estado === 'AGUARDANDO_CLIENTE') etapaAssinatura = 'CLIENTE';
-      else if (estado === 'ASSINADA_KIDMAIS') etapaAssinatura = 'LIBERAR';
-      else etapaAssinatura = 'BUFFET';
-    }
+    // F5: a mesma função da ficha da cliente e do topo da tela do contrato (lib/contratos/situacao-contrato.ts).
+    // Sem versões (prioridade nula) não é "sem versão utilizável": a regra exige versão (semVersaoUtilizavelSql).
+    const sit = situacaoDoContrato({ status: l.status, origem, temVersao: l.prioridade != null, temFluxo: l.tem_fluxo === true,
+      temVigente: !!l.versao_vigente_id, estadoPreparacao: l.estado_preparacao, estadoReferencia: l.estado_referencia });
     return {
-      id: l.id, origem: 'CORE', status: l.status, cancelado, semVersao,
-      alteracao: !cancelado && !!l.versao_vigente_id && ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'].includes(l.estado_preparacao ?? ''),
-      aguardandoCliente, etapaAssinatura,
+      id: l.id, origem: 'CORE', status: l.status, cancelado: sit.cancelado, semVersao: sit.semVersao, alteracao: sit.alteracao,
+      aguardandoCliente: sit.aguardandoCliente, etapaAssinatura: sit.etapaAssinatura, selo: sit.selo,
       contratante: texto(s.contratante?.nomeCompleto), aniversariante: texto(s.aniversariante?.nome), idade: inteiro(s.aniversariante?.idadeNoEvento),
       dataEvento: l.data_evento, dataInvalida: l.data_invalida, pacote: texto(s.evento?.pacote?.nome), convidados: inteiro(s.evento?.convidados),
       valor: typeof s.comercial?.valorFinalContrato === 'number' ? s.comercial.valorFinalContrato : null,
-      referencia: { origem, diagnostico: origem === 'SEM_VERSAO_VALIDA' },
+      referencia: { origem, diagnostico: sit.diagnostico },
       financeiro: financeiroDaLinha(l.status, origem, fin.filter(f => f.contrato_id === l.id)),
     };
   });
