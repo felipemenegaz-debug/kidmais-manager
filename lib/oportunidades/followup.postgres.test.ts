@@ -123,3 +123,70 @@ test('Follow-up persistente: revisar, recusar versão antiga, adiar e concluir n
     assert.equal((await c.query("SELECT count(*) FROM pg_attribute WHERE attrelid='oportunidades_acoes'::regclass AND attname='rascunho_followup' AND NOT attisdropped")).rows[0].count,'0');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });
+
+test('Follow-up: remarcar pela tela leva o rascunho para a nova ação; concluir não leva; adiar pela fila grava o que a fila mandou; sem a coluna remarca como antes',async t=>{
+  if (!process.env.KIDMAIS_POSTGRES_DESCARTAVEL) return t.skip('Somente em cluster descartável.');
+  const c=await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e=await empresa(c,'Buffet sintético remarcar');
+    const u=(await c.query("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,'Equipe teste',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id",[randomUUID()+'@teste.invalid',SENHA_FALSA])).rows[0].id;
+    const {sessao}=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
+    type Rota={GET:(r:unknown)=>Promise<Resposta>;POST:(r:unknown)=>Promise<Resposta>};
+    const carregar=(nome:string)=>carregarComBanco('app/api/admin/'+nome+'/route.ts',c,()=>sessao) as Rota;
+    const op=carregar('oportunidades'), fila=carregar('marketing/followup');
+    async function post(rota:Rota,body:unknown,status=200) {
+      const r=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste',body)), j=await r.json();
+      assert.equal(r.status,status,JSON.stringify(j));return j.data;
+    }
+    async function ler(){
+      const r=await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup'));
+      const j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j.data as {itens:ItemFila[];hoje:string};
+    }
+    const contato=await post(op,{acao:'registrar',nome:'Contato remarcado',telefone:'11999990011',canal:'TELEFONE',chave:randomUUID()});
+    const alvo={tipo:'CONTATO',id:contato!.id};
+    const hoje=(await ler()).hoje;
+    const aberta=async()=>(await c.query<{id:string;r:string|null}>('SELECT id::text,rascunho_followup AS r FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0];
+    const resultado=async(id:string)=>(await c.query<{resultado:string;r:string|null}>('SELECT resultado,rascunho_followup AS r FROM oportunidades_acoes WHERE id=$1',[id])).rows[0];
+    const tela=async(acao:'agendar'|'concluir',esperada:string,data=hoje)=>post(op,{acao,alvo,esperada,proxima:{tipo:'WhatsApp',data,responsavelId:u}});
+    const pelaFila=async(operacao:'revisar'|'adiar',rascunho:string)=>{
+      const item=(await ler()).itens.find(i=>i.id===alvo.id)!;
+      await post(fila,{operacao,alvo,rascunho,responsavelId:u,versao:item.versao,...(operacao==='adiar'?{data:'2099-01-01'}:{})});
+    };
+    await post(op,{acao:'agendar',alvo,esperada:null,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u}});
+    await pelaFila('revisar','Rascunho da equipe');
+    // Remarcar pela tela: a ação aberta vira SUBSTITUIDA (com o rascunho dela) e a nova nasce com o mesmo rascunho.
+    const a1=await aberta();assert.equal(a1.r,'Rascunho da equipe');
+    await tela('agendar',a1.id);
+    const a2=await aberta();
+    assert.notEqual(a2.id,a1.id);
+    assert.equal(a2.r,'Rascunho da equipe','o rascunho segue a ação remarcada');
+    assert.deepEqual(await resultado(a1.id),{resultado:'SUBSTITUIDA',r:'Rascunho da equipe'});
+    // Adiar pela fila: vale o rascunho que a fila mandou, não o copiado da ação substituída.
+    await pelaFila('adiar','Texto do adiar');
+    const a3=await aberta();
+    assert.equal(a3.r,'Texto do adiar');
+    assert.equal((await resultado(a2.id)).resultado,'SUBSTITUIDA');
+    await tela('agendar',a3.id);
+    const a4=await aberta();assert.equal(a4.r,'Texto do adiar');
+    // Rascunho vazio de propósito pela fila: fica vazio, não volta o anterior.
+    await pelaFila('adiar','');
+    const a5=await aberta();assert.equal(a5.r,'');
+    await tela('agendar',a5.id);
+    const a6=await aberta();assert.equal(a6.r,'');
+    await pelaFila('revisar','Rascunho antes de concluir');
+    // Concluir pela tela: a ação feita guarda o rascunho dela e a próxima nasce sem rascunho.
+    await tela('concluir',a6.id);
+    const a7=await aberta();
+    assert.equal(a7.r,null,'concluir não leva o rascunho');
+    assert.deepEqual(await resultado(a6.id),{resultado:'FEITA',r:'Rascunho antes de concluir'});
+    // Banco sem a 148 (sem a coluna): remarcar pela tela funciona como antes.
+    await c.query('SAVEPOINT sem_coluna');
+    await c.query('ALTER TABLE oportunidades_acoes DROP COLUMN rascunho_followup');
+    await tela('agendar',a7.id);
+    const a8=(await c.query<{id:string}>('SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0];
+    assert.ok(a8 && a8.id!==a7.id);
+    assert.equal((await c.query('SELECT resultado FROM oportunidades_acoes WHERE id=$1',[a7.id])).rows[0].resultado,'SUBSTITUIDA');
+    await c.query('ROLLBACK TO sem_coluna');
+  } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});

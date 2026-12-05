@@ -7,13 +7,11 @@ import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { conflito, MarketingError } from '../marketing/erros.ts';
 
 import { filaComercial, type Pagina } from './fila-comercial.ts';
-import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo } from './service.ts';
+import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, temRascunhoFollowup } from './service.ts';
 
 /** Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos. */
 export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Alvo, pagina?:Pagina) {
-  const schema=await tx.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute
-    WHERE attrelid=to_regclass('public.oportunidades_acoes') AND attname='rascunho_followup' AND NOT attisdropped) AS ok`);
-  if (!schema.rows[0]?.ok) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
+  if (!(await temRascunhoFollowup(tx))) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
   const hoje = hojeSaoPaulo();
   const { itens, total } = await filaComercial(tx, tenant.empresaComprovada, hoje, Date.now(), alvo, pagina);
   return { hoje, total, itens: itens.map(item => ({ ...item,

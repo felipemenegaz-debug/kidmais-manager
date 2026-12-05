@@ -1,4 +1,5 @@
 import { PASSO_RETOMAR, ROTULO_SEM_VERSAO, semVersaoSemFluxo, semVersaoUtilizavel, versaoDeReferencia, type FluxoBase, type Referencia, type VersaoBase } from '../../lib/contratos/versao-referencia.ts';
+import { situacaoDoContrato, type Selo } from '../../lib/contratos/situacao-contrato.ts';
 
 /**
  * Regras de apresentação da tela de contrato simplificada (plano rev. 3/rev. 4, fase 1). Sem I/O e sem efeito: a tela
@@ -128,6 +129,19 @@ const ROTULO_VERSAO: Record<string, string> = { ASSINADA: 'Assinada', ATIVA: 'Em
 export const rotuloContrato = (status: string, semVersao = false) => semVersao ? ROTULO_SEM_VERSAO : ROTULO_CONTRATO[status] ?? humano(status);
 
 /** F1a: contrato aguardando assinatura sem versão utilizável (todas as versões descartadas antes da primeira formalização). */
+/**
+ * F5 (D-F5-1): selo do topo da tela pela MESMA função da lista e da ficha da cliente (`situacaoDoContrato`), com as mesmas
+ * entradas: origem da referência, fluxo, vigente e o estado da edição da preparação do fluxo e da referência.
+ */
+export function seloDaTela(data: Pick<PainelTela, 'contrato' | 'fluxo' | 'versoes'>, referencia: Pick<Referencia<VersaoTela>, 'origem' | 'versao'> | null): Selo {
+  const prepId = data.fluxo?.versao_em_preparacao_id ?? null;
+  const preparacao = prepId ? data.versoes.find((v) => v.id === prepId) ?? null : null;
+  return situacaoDoContrato({
+    status: data.contrato.status, origem: referencia?.origem ?? 'SEM_VERSAO_VALIDA', temVersao: data.versoes.length > 0,
+    temFluxo: !!data.fluxo, temVigente: !!data.fluxo?.versao_vigente_id,
+    estadoPreparacao: preparacao?.estado_edicao ?? null, estadoReferencia: referencia?.versao.estado_edicao ?? null,
+  }).selo;
+}
 export const semVersaoParaAssinar = (data: Pick<PainelTela, 'contrato' | 'fluxo'>, referencia: Pick<Referencia<VersaoBase>, 'origem'> | null) =>
   semVersaoUtilizavel(data.contrato.status, referencia?.origem, !!data.fluxo);
 /** P2-b do Astra r1: contrato antigo sem fluxo no mesmo estado — "Conferir" com orientação própria, sem retomar nem cancelar. */

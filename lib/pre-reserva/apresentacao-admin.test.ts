@@ -28,6 +28,9 @@ test('corpos usam centavos exatos, versão e sequência, sem misturar senha ou d
   assert.deepEqual(corpoSinal(2, ` ${referencia} `, '99.10', 'CONFIRMAR'), {
     aceiteSequencia: 2, referencia, valorCentavos: 9910, acao: 'CONFIRMAR',
   });
+  assert.deepEqual(corpoSinal(2, `Comprovante Pix\nID da transação\n${referencia}`, '99.10', 'CONFIRMAR'), {
+    aceiteSequencia: 2, referencia, valorCentavos: 9910, acao: 'CONFIRMAR',
+  });
   assert.throws(() => corpoSinal(2, referencia, '9.999', 'CONFIRMAR'), /duas casas/);
   const baixa = (valor: string, conferido: boolean) =>
     corpoBaixa(referencia, ' Saída ', valor, '9910', '2026-11-21', '16:42:15', conferido);

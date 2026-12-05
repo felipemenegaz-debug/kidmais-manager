@@ -69,9 +69,9 @@ test('opcaoForaDaLista: só para o contrato aberto que a lista não contém, com
 });
 
 test('O-1: só o filtro da lista vai à URL — leitura validada, gravação mínima e preservação ao abrir/fechar contrato', () => {
-  assert.deepEqual(listaDaUrl(new URLSearchParams('filtro=todas')), { aba: 'todas', emUso: true });
-  assert.deepEqual(listaDaUrl(new URLSearchParams('filtro=qualquer')), { aba: 'proximas', emUso: true }, 'filtro desconhecido cai no padrão');
-  assert.deepEqual(listaDaUrl(new URLSearchParams('')), { aba: 'proximas', emUso: false }, 'sem filtro é a lista limpa');
+  assert.deepEqual(listaDaUrl(new URLSearchParams('filtro=todas')), { aba: 'todas', emUso: true, clienteId: null });
+  assert.deepEqual(listaDaUrl(new URLSearchParams('filtro=qualquer')), { aba: 'proximas', emUso: true, clienteId: null }, 'filtro desconhecido cai no padrão');
+  assert.deepEqual(listaDaUrl(new URLSearchParams('')), { aba: 'proximas', emUso: false, clienteId: null }, 'sem filtro é a lista limpa');
   for (const aba of ABAS_LISTA) assert.equal(listaDaUrl(new URLSearchParams(`filtro=${aba}`)).aba, aba);
   assert.equal(urlDaLista('/admin/contratos', new URLSearchParams('returnTo=%2Ffestas'), 'importados', true), '/admin/contratos?returnTo=%2Ffestas&filtro=importados');
   assert.equal(urlDaLista('/admin/contratos', new URLSearchParams('filtro=todas'), 'proximas', false), '/admin/contratos');
@@ -82,8 +82,8 @@ test('O-1: só o filtro da lista vai à URL — leitura validada, gravação mí
 
 test('O-1: o termo de busca de links antigos é ignorado e nunca regravado', () => {
   const antigo = new URLSearchParams(`filtro=todas&busca=lucas&contratoId=${A}`);
-  assert.deepEqual(listaDaUrl(antigo), { aba: 'todas', emUso: true }, 'a leitura não devolve o termo');
-  assert.deepEqual(listaDaUrl(new URLSearchParams('busca=lucas')), { aba: 'proximas', emUso: false });
+  assert.deepEqual(listaDaUrl(antigo), { aba: 'todas', emUso: true, clienteId: null }, 'a leitura não devolve o termo');
+  assert.deepEqual(listaDaUrl(new URLSearchParams('busca=lucas')), { aba: 'proximas', emUso: false, clienteId: null });
   assert.equal(urlDaLista('/admin/contratos', new URLSearchParams('filtro=todas&busca=lucas'), 'canceladas', true), '/admin/contratos?filtro=canceladas');
   assert.equal(urlDaLista('/admin/contratos', new URLSearchParams('busca=lucas'), 'proximas', false), '/admin/contratos');
   assert.equal(urlDaSelecao('/admin/contratos', antigo, ''), '/admin/contratos?filtro=todas');

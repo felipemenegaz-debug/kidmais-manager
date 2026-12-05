@@ -4,14 +4,24 @@ import { readFileSync } from 'node:fs';
 import { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from './teste-componente.ts';
 import * as contratoTela from './contrato-tela.ts';
 import * as contratoUrl from './contrato-url.ts';
+import { SELO } from '../../lib/contratos/situacao-contrato.ts';
 
 /** Lista de contratos (fase 2): filtros, busca, páginas, importados, recusas e resposta atrasada. */
-const item = (n: number, x: Record<string, unknown> = {}) => ({
+/** F5: o selo vem pronto do servidor; a fixture o monta pela mesma ordem de situacaoDoContrato. */
+function seloDe(b: Record<string, unknown>) {
+  const ref = b.referencia as { diagnostico?: boolean } | undefined;
+  return b.cancelado ? { texto: SELO.CANCELADO, tom: 'neutro' } : b.semVersao ? { texto: SELO.SEM_VERSAO, tom: 'alerta' }
+    : ref?.diagnostico ? { texto: SELO.CONFERIR, tom: 'alerta' } : b.alteracao ? { texto: SELO.ALTERACAO, tom: 'alerta' }
+    : b.etapaAssinatura ? { texto: SELO[b.etapaAssinatura as 'BUFFET' | 'LIBERAR' | 'CLIENTE'], tom: 'info' }
+    : b.status === 'ASSINADO' ? { texto: SELO.ASSINADO, tom: 'ok' } : { texto: SELO.EM_PREPARACAO, tom: 'neutro' };
+}
+const item = (n: number, x: Record<string, unknown> = {}) => comSelo({
   id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, origem: 'CORE', status: 'ASSINADO', cancelado: false, alteracao: false, aguardandoCliente: false,
   etapaAssinatura: null,
   contratante: `Cliente ${n}`, aniversariante: 'Helena', idade: 6, dataEvento: '2027-04-20', pacote: 'Standard', convidados: 50, valor: 6000,
   referencia: { origem: 'VIGENTE_FLUXO', diagnostico: false }, financeiro: { tipo: 'OK', recebido: '200000', aCobrar: '400000', obrigacao: '600000', encerrada: false }, ...x,
 });
+function comSelo(b: Record<string, unknown>) { return { ...b, selo: b.selo ?? seloDe(b) }; }
 const contagens = { proximas: 2, aguardando: 1, alteracao: 1, todas: 3, canceladas: 0 };
 function Link() { return null; }
 function MotivoPerda() { return null; }
@@ -233,10 +243,10 @@ test('Aguardando assinatura mostra a etapa de cada contrato e respeita a situaç
   }), 'aguardando');
   const linhas = elementos(await m.ciclo()).filter(e => e.type === 'button' && /Cliente \d/.test(texto(e))).map(texto);
   assert.equal(linhas.length, 6);
-  for (const [i, rotulo] of ['Falta o buffet assinar', 'Falta liberar para a cliente', 'Com a cliente', 'Cancelado', 'Conferir', 'Alteração em andamento'].entries()) {
+  for (const [i, rotulo] of ['Falta o buffet assinar', 'Falta liberar para a cliente', 'Falta a cliente assinar', 'Cancelado', 'Conferir', 'Alteração em andamento'].entries()) {
     assert.ok(linhas[i].includes(rotulo), linhas[i]);
   }
-  for (const linha of linhas.slice(3)) assert.doesNotMatch(linha, /Com a cliente/);
+  for (const linha of linhas.slice(3)) assert.doesNotMatch(linha, /Falta a cliente assinar/);
 });
 
 test('lista: busca vai ao servidor, 400 vira orientação, filtro trocado descarta resposta atrasada', async () => {
@@ -359,7 +369,8 @@ test('O-1: o termo da busca não vai para a URL da página nem para o histórico
   assert.match(contrato, /if \(listaComBusca && !usoProprio\) setBuscaLista\(lerBuscaDaAba\(TELA_BUSCA\)\);/, 'relido a cada retorno à lista em uso');
   assert.equal((contrato.match(/lerBuscaDaAba\(/g) ?? []).length, 2, 'só esses dois pontos de leitura');
   assert.match(contrato, /setBuscaLista\(busca\); setUsoProprio\(true\); guardarBuscaNaAba\(TELA_BUSCA, busca\); window\.history\.replaceState\(null, /, 'gravado junto com a memória; o estado do histórico fica nulo');
-  assert.equal((contrato.match(/guardarBuscaNaAba\(/g) ?? []).length, 1, 'um único ponto de gravação');
+  assert.equal((contrato.match(/guardarBuscaNaAba\(/g) ?? []).length, 2, 'dois pontos de gravação: a busca da lista e o "Ver todos os contratos" (F5)');
+  assert.match(contrato, /onLimparCliente=\{\(aba, busca\) => \{ setBuscaLista\(busca\); setUsoProprio\(true\); guardarBuscaNaAba\(TELA_BUSCA, busca\);/, 'Ver todos grava a busca atual');
 });
 
 test('O-1: a recarga do bfcache fica só na tela de contratos', () => {
@@ -378,9 +389,35 @@ test('F1a: sem versão para assinar aparece com o selo próprio (não "Cancelado
     item(4, { semVersao: false }),
   ], proximoCursor: null, contagens, importados: [] }), 'aguardando');
   const linhas = elementos(await m.ciclo()).filter(e => e.type === 'button' && /Cliente \d/.test(texto(e))).map(texto);
-  assert.match(linhas[0], /Sem versão para assinar/); assert.doesNotMatch(linhas[0], /Cancelado|Conferir|Com a cliente/);
+  assert.match(linhas[0], /Sem versão para assinar/); assert.doesNotMatch(linhas[0], /Cancelado|Conferir|Falta a cliente assinar/);
   assert.match(linhas[1], /Cancelado/); assert.doesNotMatch(linhas[1], /Sem versão para assinar/);
-  assert.match(linhas[2], /Com a cliente/); assert.match(linhas[3], /Assinado/);
+  assert.match(linhas[2], /Falta a cliente assinar/); assert.match(linhas[3], /Assinado/);
+});
+
+test('F5 (P3 do Astra): trocar a cliente apaga as contagens da cliente anterior, durante o carregamento e no erro', async () => {
+  const C1 = '00000000-0000-4000-8000-0000000000c1', C2 = '00000000-0000-4000-8000-0000000000c2';
+  let resposta: 'ok' | 'pendente' | 'falha' = 'ok';
+  const adminFetch = async (u: string) => {
+    if (resposta === 'pendente') return new Promise<Response>(() => {});
+    if (resposta === 'falha') return Response.json({ ok: false, erro: 'Falha simulada.' }, { status: 500 });
+    return ok({ itens: [item(1)], proximoCursor: null, contagens: { proximas: 7, aguardando: 7, alteracao: 7, todas: 7, canceladas: 7 }, importados: [], cliente: { id: u.includes(C1) ? C1 : C2, nome: 'Cliente 1' } });
+  };
+  const tela = carregarComponente('components/admin/ListaContratos.tsx', {
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    '@/lib/http/admin-fetch': { adminFetch },
+  });
+  let clienteId = C1;
+  const render = () => tela.render('default', { onAbrir() {}, filtroInicial: 'todas', clienteId, onLimparCliente() {} });
+  const ciclo = async () => { render(); tela.efeitos(); for (let i = 0; i < 4; i++) await tique(); return render(); };
+  const abas = (r: unknown) => texto(achar(r, 'div', /Próximas/));
+  assert.match(abas(await ciclo()), /7/, 'contagens da cliente 1');
+  resposta = 'pendente'; clienteId = C2;
+  assert.doesNotMatch(abas(await ciclo()), /7/, 'carregando a cliente 2: sem as contagens da 1');
+  clienteId = C1; resposta = 'ok'; await ciclo();
+  resposta = 'falha'; clienteId = C2;
+  const r = await ciclo();
+  assert.match(texto(r), /Falha simulada|Não foi possível/);
+  assert.doesNotMatch(abas(r), /7/, 'erro na cliente 2: sem as contagens da 1');
 });
 
 test('Etapa 5: Para gerar de base NEGOCIADA mostra "Revisar proposta" ao lado de "Gerar contrato"; os demais, não', async () => {

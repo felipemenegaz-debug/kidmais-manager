@@ -6,6 +6,7 @@ import type { Contratacao } from '@/lib/fechamentos/contratacoes';
 import { formatarFormaPagamento, formatarMoeda } from '@/lib/contratos/documento/formatters';
 import OrigemPainel from '@/components/admin/marketing/OrigemPainel';
 import { MENSAGEM_CANCELADO, podeCancelarFechamento, useCancelarFechamento } from '@/components/admin/CancelarFechamento';
+import { urlContratosDaCliente } from '@/components/admin/contrato-url';
 import styles from './festa.module.css';
 
 /** `mostrarOrigem`: no perfil do cliente, cada negociação mostra e permite informar a própria origem (Marketing, básico do CRM). */
@@ -54,6 +55,8 @@ export default function Contratacoes({ clienteId, onTotal, mostrarOrigem = false
         return () => { ativo = false; window.clearInterval(timer); window.removeEventListener('focus', atualizar); };
     }, [clienteId, onTotal, tentativa]);
     return <section className={styles.contratacoes} aria-label="Contratações em andamento">
+        {/* F5 (D-F5-2): todos os contratos da cliente, inclusive assinados e cancelados, na lista de Contratos. */}
+        {clienteId && <p><Link href={urlContratosDaCliente(clienteId)}>Ver todos os contratos desta cliente</Link></p>}
         {aviso?.tipo === 'ok' && <p role="status" tabIndex={-1} ref={avisoRef}>{aviso.texto}</p>}
         {aviso?.tipo === 'erro' && <p role="alert" className={styles.warning}>{aviso.texto}</p>}
         {erro && <div role="alert" className={styles.warning}>{erro} <button type="button" onClick={() => setTentativa(v => v + 1)}>Atualizar contratações</button></div>}
@@ -74,7 +77,7 @@ export function ContratacoesLista({ itens, mostrarOrigem = false, aoCancelar, ca
             {item.clienteStatus === 'INATIVO' && <small>Cliente arquivado/inativo</small>}
             <p>{new Date(item.data + 'T12:00:00Z').toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })} • {item.inicio.slice(0, 5)}–{item.fim.slice(0, 5)}</p>
             <p>{item.pacote} • {item.convidados} convidados</p>
-            <p><strong>{item.situacao}</strong></p>
+            <p><strong data-tom={item.tomSituacao} className={item.tomSituacao === 'alerta' ? styles.situacaoAlerta : undefined}>{item.situacao}</strong></p>
             {item.valorContratual !== null && <p>Valor contratual: {formatarMoeda(Number(item.valorContratual))}</p>}
             {item.formaPagamento && <p>{formatarFormaPagamento(item.formaPagamento)}</p>}
             <p>Criado em {new Date(item.criadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>

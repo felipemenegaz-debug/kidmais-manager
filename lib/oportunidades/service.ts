@@ -57,6 +57,12 @@ export async function situacaoRecusa(tx: DbExecutor, fechamentoId: string, tenan
   return contrato ? 'COM_PREPARACAO' as const : 'SEM_CONTRATO' as const;
 }
 
+/** A coluna do rascunho do follow-up (148) existe neste banco. */
+export async function temRascunhoFollowup(tx: DbExecutor) {
+  return !!(await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_attribute
+    WHERE attrelid=to_regclass('public.oportunidades_acoes') AND attname='rascunho_followup' AND NOT attisdropped) AS ok`)).rows[0]?.ok;
+}
+
 export async function acaoAberta(tx: DbExecutor, empresaId: string, alvo: Alvo) {
   const coluna = alvo.tipo === 'CONTATO' ? 'contato_id' : 'fechamento_id';
   return (await tx.query<{ id: string }>(`SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND ${coluna}=$2::uuid AND encerrada_em IS NULL FOR UPDATE`, [empresaId,alvo.id])).rows[0];
@@ -125,13 +131,22 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
     return perder(tx, empresaId, usuarioId, cmd, atual, aberta, gestao, membershipId);
   }
   await exigirResponsavel(tx, empresaId, cmd.proxima.responsavelId);
+  // Remarcar substitui a ação aberta: o rascunho do follow-up segue para a nova (concluir não leva nada). A coluna vem
+  // com a 148; sem ela, nada muda.
+  let rascunhoDe: string | null = null;
   if (aberta) {
     if (cmd.acao === 'concluir') await concluirAcao(tx,empresaId,usuarioId,atual.cliente_id,cmd.alvo,aberta.id);
-    else await tx.query("UPDATE oportunidades_acoes SET encerrada_em=clock_timestamp(),resultado='SUBSTITUIDA' WHERE empresa_id=$1::uuid AND id=$2::uuid",[empresaId,aberta.id]);
+    else {
+      await tx.query("UPDATE oportunidades_acoes SET encerrada_em=clock_timestamp(),resultado='SUBSTITUIDA' WHERE empresa_id=$1::uuid AND id=$2::uuid",[empresaId,aberta.id]);
+      if (await temRascunhoFollowup(tx)) rascunhoDe = aberta.id;
+    }
   }
   const coluna = cmd.alvo.tipo === "CONTATO" ? "contato_id" : "fechamento_id";
-  const nova = (await tx.query<{ id: string }>(`INSERT INTO oportunidades_acoes(empresa_id,${coluna},responsavel_id,tipo,data,observacao,criada_por)
-    VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::date,$6,$7::uuid) RETURNING id::text`,[empresaId,cmd.alvo.id,cmd.proxima.responsavelId,cmd.proxima.tipo,cmd.proxima.data,cmd.proxima.observacao || null,usuarioId])).rows[0];
+  const colunaCopia = rascunhoDe ? ',rascunho_followup' : '';
+  const valorCopia = rascunhoDe ? ',(SELECT rascunho_followup FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND id=$8::uuid)' : '';
+  const nova = (await tx.query<{ id: string }>(`INSERT INTO oportunidades_acoes(empresa_id,${coluna},responsavel_id,tipo,data,observacao,criada_por${colunaCopia})
+    VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::date,$6,$7::uuid${valorCopia}) RETURNING id::text`,
+    [empresaId,cmd.alvo.id,cmd.proxima.responsavelId,cmd.proxima.tipo,cmd.proxima.data,cmd.proxima.observacao || null,usuarioId,...(rascunhoDe ? [rascunhoDe] : [])])).rows[0];
   await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
   await registrarEventoHistorico({clienteId:atual.cliente_id,usuarioId,tipoEvento:'OPORTUNIDADE_PROXIMA_ACAO',origem:'CRM_INTERNO',entidadeTipo:cmd.alvo.tipo,entidadeId:cmd.alvo.id,
     metadata:{anteriorId:aberta?.id ?? null,acaoId:nova.id,...cmd.proxima}},tx);

@@ -30,10 +30,11 @@ const mocksLista = {
     // Origem da negociação (Marketing): só aparece com mostrarOrigem (perfil do cliente); aqui fica desligada.
     '@/components/admin/marketing/OrigemPainel': { default: () => React.createElement('div', { 'data-origem': 'sim' }), __esModule: true },
     '@/components/admin/CancelarFechamento': cancelarFechamento,
+    '@/components/admin/contrato-url': { urlContratosDaCliente: (id: string) => `/admin/contratos?clienteId=${id}` },
 };
 test('cards renderizam identificação, pagamento e links reais de revisão/contrato', () => {
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
-    const base = { id: 'f-sintetico', clienteId: 'cl-sintetico', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote sintético', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: 'PIX_AVISTA', contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false };
+    const base = { id: 'f-sintetico', clienteId: 'cl-sintetico', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote sintético', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: 'PIX_AVISTA', contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
     const itens = [classificarContratacao({ ...base, clienteStatus: 'INATIVO' })!, classificarContratacao({ ...base, id: 'f2', contratoId: 'c-sintetico', edicaoEstado: 'AGUARDANDO_CLIENTE', valorContratual: '5000' })!];
     const html = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<{ itens: typeof itens }>, { itens }));
     for (const texto of ['Cliente sintético', '19/09/2026', '11:00–15:00', 'Pacote sintético', '40', 'PIX à vista', 'Criado em', 'Próximo passo', 'R$ 5000']) assert(html.includes(texto), texto);
@@ -45,7 +46,7 @@ test('cards renderizam identificação, pagamento e links reais de revisão/cont
 
 test('Em contratação: "Cancelar fechamento" só no item AGUARDANDO_CONTRATO, com cliente e sem contrato', () => {
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
-    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false };
+    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
     const casos = [
         { row: base, botao: true },
         { row: { ...base, id: 'f2', status: 'APROVADO' }, botao: false },
@@ -69,7 +70,7 @@ test('Em contratação: "Cancelar fechamento" só no item AGUARDANDO_CONTRATO, c
 for (const permissao of [true, false]) test(`Em contratação: ${permissao ? 'cancelar chama a rota com motivo e observação, tira o cartão, foca o aviso e relê a lista' : 'sem a permissão do servidor não há botão'}`, async () => {
     const { achar, carregarComponente, cssFalso, elementos, moduloReal, texto, tique } = await import('../admin/teste-componente.ts');
     const id = '33333333-3333-4333-8333-333333333333';
-    const item = (status: string, contratoId: string | null = null) => ({ id: contratoId ? '44444444-4444-4444-8444-444444444444' : id, clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status, formaPagamento: null, contratoId, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false });
+    const item = (status: string, contratoId: string | null = null) => ({ id: contratoId ? '44444444-4444-4444-8444-444444444444' : id, clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status, formaPagamento: null, contratoId, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false });
     let cancelado = false, leituras = 0;
     const envios: Array<{ url: string; corpo: unknown }> = [];
     const adminFetch = async (url: string, init?: RequestInit) => {
@@ -83,6 +84,7 @@ for (const permissao of [true, false]) test(`Em contratação: ${permissao ? 'ca
         'next/link': { default: 'a' }, '@/lib/http/admin-fetch': { adminFetch }, './festa.module.css': cssFalso,
         '@/lib/contratos/documento/formatters': { formatarMoeda: String, formatarFormaPagamento: String },
         '@/components/admin/marketing/OrigemPainel': { default: () => null },
+        '@/components/admin/contrato-url': { urlContratosDaCliente: (id: string) => `/admin/contratos?clienteId=${id}` },
         '@/components/admin/CancelarFechamento': moduloReal('components/admin/CancelarFechamento.tsx', {
             '@/lib/http/admin-fetch': { adminFetch }, './oportunidades/MotivoPerda': { MotivoPerda }, './CancelarFechamento.module.css': cssFalso,
         }),
@@ -208,16 +210,16 @@ test('API exige autorização antes da consulta, valida clienteId e usa no-store
 test('Etapa 5: pedido NEGOCIADA sem contrato oferece "Revisar proposta" para a proposta; com contrato ou TABELA, não', () => {
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
     const proposta = 'aaaaaaaa-0000-4000-8000-0000000000aa';
-    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false };
+    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
     const negociada = classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: proposta }, true)!;
     assert.deepEqual(negociada.revisarProposta, { titulo: 'Revisar proposta', href: `/admin/fechamentos/negociados/${proposta}` });
     assert.match(negociada.proximoPasso, /use "Revisar proposta"/);
     assert.equal('propostaId' in negociada || 'basePreco' in negociada, false, 'campos internos não saem na resposta');
-    // r2 (Astra r1 P2): TABELA não leva a chave; o objeto inteiro é o de antes da etapa 5.
+    // r2 (Astra r1 P2): TABELA não leva a chave; o objeto inteiro é o de staging (com o tomSituacao da F5, nulo sem contrato).
     assert.deepEqual(classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, true), {
         id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40,
         criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null,
-        valorContratual: null, situacao: 'Aguardando contrato', proximoPasso: 'Abrir a revisão e conferir os dados antes de gerar o contrato.',
+        valorContratual: null, situacao: 'Aguardando contrato', tomSituacao: null, proximoPasso: 'Abrir a revisão e conferir os dados antes de gerar o contrato.',
         acao: { titulo: 'Gerar contrato', href: '/admin/fechamentos/f1/revisao' }, acessoPublico: null,
     });
     assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: proposta, contratoId: 'c1', edicaoEstado: 'EM_ELABORACAO' }, true)!, false, 'com contrato: segue pelo contrato');
@@ -231,7 +233,7 @@ test('Etapa 5: pedido NEGOCIADA sem contrato oferece "Revisar proposta" para a p
 
 test('r2 (Astra r1 P2): chave FECHAMENTO_NEGOCIADO_ENABLED desligada: NEGOCIADA sem link e com o motivo; TABELA igual', () => {
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
-    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false };
+    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
     const negociada = classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'aaaaaaaa-0000-4000-8000-0000000000aa' }, false)!;
     assert.equal('revisarProposta' in negociada, false, 'sem endereço para uma página desligada');
     assert.equal(negociada.proximoPasso, 'Gerar o contrato com o valor negociado. As condições negociadas só mudam pelo fechamento negociado, que está desligado no momento.');
@@ -242,4 +244,16 @@ test('r2 (Astra r1 P2): chave FECHAMENTO_NEGOCIADO_ENABLED desligada: NEGOCIADA 
     // Sem argumento, vale o ambiente (desligada aqui, sem a variável).
     assert.equal(process.env.FECHAMENTO_NEGOCIADO_ENABLED, undefined);
     assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'p' })!, false);
+});
+
+test('F5 r1: a ficha aplica o tom do selo comum (alerta destacado; assinado neutro)', () => {
+    const css = { __esModule: true, default: new Proxy({}, { get: (_a, chave) => String(chave) }) };
+    const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', { ...mocksLista, './festa.module.css': css });
+    const base = { id: 'f-t', clienteId: 'cl-t', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'P', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: 'PIX_AVISTA', contratoId: 'c-t', contratoStatus: 'EM_ELABORACAO', versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
+    const conferir = classificarContratacao(base)!;
+    const assinado = classificarContratacao({ ...base, id: 'f-u', contratoId: 'c-u', contratoStatus: 'ASSINADO', versaoId: 'v', edicaoEstado: 'CONCLUIDA', prioridadeRef: 1, estadoReferencia: 'CONCLUIDA', temFluxo: true, temVigente: true })!;
+    assert.equal(conferir.tomSituacao, 'alerta', conferir.situacao); assert.equal(assinado.tomSituacao, 'ok', assinado.situacao);
+    const html = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<{ itens: unknown[] }>, { itens: [conferir, assinado] }));
+    assert.match(html, new RegExp(`<strong data-tom="alerta" class="situacaoAlerta">${conferir.situacao}</strong>`));
+    assert.match(html, /<strong data-tom="ok">Assinado<\/strong>/);
 });

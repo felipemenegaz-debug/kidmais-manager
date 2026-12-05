@@ -132,7 +132,7 @@ test('rota da lista: valida busca e cursor antes, lê na transação da empresa 
   assert.match(rota, /withTenantTransaction\(sessao, q\.get\('empresaId'\), async \(tx, tenant\) =>/);
   assert.match(rota, /listarContratosPaginados\(tx, tenant\.empresaComprovada,/);
   assert.match(rota, /listarContratosImportados\(tx, tenant\.empresaComprovada,/);
-  assert.match(rota, /const paraGerar = cursor \? \[\] : \(await listarContratacoesParaGerar\(tx, tenant\.empresaComprovada\)\)/);
+  assert.match(rota, /const paraGerar = cursor \? \[\] : \(await listarContratacoesParaGerar\(tx, tenant\.empresaComprovada, clienteId \?\? undefined\)\)/);
   // Cancelar fechamento (05/12/2026): a tela precisa de clienteId, status e contratoId para mostrar o botão só onde o servidor oferece.
   assert.match(rota, /id, clienteId, cliente, data, inicio, fim, pacote, convidados, situacao, status, contratoId, acao: \{ href: acao\.href \}/);
   assert.match(rota, /status: 400/); assert.doesNotMatch(rota, /db\(\)/);
