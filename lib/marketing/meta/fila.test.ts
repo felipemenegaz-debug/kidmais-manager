@@ -603,6 +603,14 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
   assert.ok(b.chamadas.slice(1).every((c) => c.valores[0] === EMP && /empresa_id=\$1/.test(c.sql)));
 });
 
+test('isca de usuário fica logo antes da senha, para o Edge não pôr o e-mail no código de teste', () => {
+  const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
+  assert.equal(componente.match(/autoComplete="username"/g)?.length, 1);
+  assert.match(componente, /<input type="text" name="username" autoComplete="username" tabIndex=\{-1\} aria-hidden="true"\s+className=\{styles\.srOnly\} defaultValue="" \/>\s*<label>Sua senha para salvar\s*<input type="password" autoComplete="current-password"/);
+  // O código de teste vem antes da isca e continua sem autocompletar.
+  assert.ok(componente.indexOf('name="meta-codigo-teste"') < componente.indexOf('autoComplete="username"'));
+});
+
 test('painel só promete nova tentativa quando o evento está PENDENTE', () => {
   const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
   assert.match(componente, /painel\.comErro\.map\(\(e, i\) =>[\s\S]*?textoDoErro\(e\.erro\)[\s\S]*?e\.estado === 'PENDENTE' \? 'Vamos tentar de novo\.' : 'As tentativas se esgotaram\. Não haverá nova tentativa\.'/);

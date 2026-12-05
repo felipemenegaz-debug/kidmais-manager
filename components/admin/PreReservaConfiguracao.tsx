@@ -103,6 +103,10 @@ export function PreReservaConfiguracao() {
             onChange={(e) => setValor(e.target.value)} />
         </label>
         <p className={styles.muted}>De R$ 10 a R$ 500. Valor padrão de R$ 100, limitado ao preço aceito.</p>
+        {/* Isca de usuário: o Edge preenche o e-mail salvo no campo de texto antes da senha, mesmo com
+            autocomplete="off". Assim ele vai para cá e não para o valor do sinal. Não é lido nem enviado. */}
+        <input type="text" name="username" autoComplete="username" tabIndex={-1} aria-hidden="true"
+          className={styles.srOnly} defaultValue="" />
         <label>Sua senha para salvar
           <input type="password" autoComplete="current-password" value={senha} required disabled={salvando}
             onChange={(e) => setSenha(e.target.value)} />

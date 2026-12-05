@@ -150,6 +150,10 @@ export function MetaConfiguracao() {
             <p className={styles.muted}>Com o código, os eventos aparecem em Eventos de teste no Gerenciador de Eventos da Meta. Apague quando terminar o teste.</p>
             <label><input type="checkbox" checked={ligado} disabled={salvando || apagarToken}
               onChange={(e) => setLigado(e.target.checked)} /> Integração ligada</label>
+            {/* Isca de usuário: o Edge preenche o e-mail salvo no campo de texto antes da senha, mesmo com
+                autocomplete="off". Assim ele vai para cá e não para o código de teste. Não é lido nem enviado. */}
+            <input type="text" name="username" autoComplete="username" tabIndex={-1} aria-hidden="true"
+              className={styles.srOnly} defaultValue="" />
             <label>Sua senha para salvar
               <input type="password" autoComplete="current-password" value={senha} required disabled={salvando}
                 onChange={(e) => setSenha(e.target.value)} />
