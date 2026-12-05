@@ -136,15 +136,21 @@ test('ListaValoresFixos: todos os valores que continuam nas cláusulas, inclusiv
 
 test('AvisoPendencias: o que falta (um, outro, ambos) e onde resolver; nada sem pendência', () => {
   const vazio = (nome: string, cidade: string) => ({ ...MODELO, contratada: { ...MODELO.contratada, nome }, cidadeAssinatura: cidade });
-  const ambos = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', ''), null) });
+  const ambos = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', ''), null), recemLido: true });
   assert.match(ambos, /! Modelo importado\. Antes de publicar, preencha a razão social da contratada e a cidade da assinatura\./);
   assert.match(ambos, /Razão social: em “1\. Identificação”.*Cidade da assinatura: em “Outros textos”/);
-  const nome = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio(' ', 'Goiânia/GO'), null) });
+  const nome = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio(' ', 'Goiânia/GO'), null), recemLido: true });
   assert.match(nome, /Modelo importado\. Antes de publicar, preencha a razão social da contratada\.<\/strong>/);
   assert.doesNotMatch(nome, /cidade da assinatura/i);
-  const cidade = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('Buffet', ''), null) });
+  const cidade = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('Buffet', ''), null), recemLido: true });
   assert.match(cidade, /Modelo importado\. Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
   assert.doesNotMatch(cidade, /razão social/i);
+  // Sem recemLido (rascunho reaberto pela lista ou de "Corrigir modelo em uso"): o mesmo aviso, sem "Modelo importado.".
+  const reaberto = html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', ''), null) });
+  assert.match(reaberto, /<strong>! Antes de publicar, preencha a razão social da contratada e a cidade da assinatura\.<\/strong>/);
+  assert.match(reaberto, /Razão social: em “1\. Identificação”.*Cidade da assinatura: em “Outros textos”/);
+  assert.doesNotMatch(reaberto, /Modelo importado/);
+  assert.match(html('AvisoPendencias', { pendencias: ['cidade_assinatura'], recemLido: false }), /<strong>! Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
   // Perfil completo fornece a razão social: não é pendência.
   assert.equal(html('AvisoPendencias', { pendencias: pendenciasPublicacao(vazio('', 'Goiânia/GO'), comporContratada(PERFIL, vazio('', ''))) }), '');
   assert.equal(html('AvisoPendencias', { pendencias: [] }), '');
@@ -157,13 +163,21 @@ test('ContadorPublicar: com pendência não diz "Pronto para publicar"', () => {
   assert.doesNotMatch(h, /Pronto para publicar/);
 });
 test('AvisoPendencias sem a contratada efetiva (sem Gestão): razão social "a conferir", nunca pendência afirmada', () => {
-  const so = html('AvisoPendencias', { pendencias: [], razaoSocialAConferir: true });
+  const so = html('AvisoPendencias', { pendencias: [], razaoSocialAConferir: true, recemLido: true });
   assert.match(so, /<strong>! Modelo importado\.<\/strong>/);
   assert.match(so, /Razão social em branco no modelo: quem gere a empresa confere esse dado \(Perfil da empresa\) antes de publicar\./);
   assert.doesNotMatch(so, /preencha a razão social/);
-  const comCidade = html('AvisoPendencias', { pendencias: ['cidade_assinatura'], razaoSocialAConferir: true });
+  const comCidade = html('AvisoPendencias', { pendencias: ['cidade_assinatura'], razaoSocialAConferir: true, recemLido: true });
   assert.match(comCidade, /Modelo importado\. Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
   assert.match(comCidade, /Cidade da assinatura: em “Outros textos”.*quem gere a empresa confere/);
+  // Reaberto (sem recemLido), só "a conferir": título equivalente sem "Modelo importado.".
+  const soReaberto = html('AvisoPendencias', { pendencias: [], razaoSocialAConferir: true });
+  assert.match(soReaberto, /<strong>! Antes de publicar, confira a razão social da contratada\.<\/strong>/);
+  assert.doesNotMatch(soReaberto, /Modelo importado|preencha a razão social/);
+  assert.match(soReaberto, /quem gere a empresa confere esse dado/);
+  const comCidadeReaberto = html('AvisoPendencias', { pendencias: ['cidade_assinatura'], razaoSocialAConferir: true });
+  assert.match(comCidadeReaberto, /<strong>! Antes de publicar, preencha a cidade da assinatura\.<\/strong>/);
+  assert.doesNotMatch(comCidadeReaberto, /Modelo importado/);
 });
 
 test('AvisoPendencias com erro na leitura do perfil: orienta "Atualizar dados da empresa", sem apontar o campo oculto', () => {
