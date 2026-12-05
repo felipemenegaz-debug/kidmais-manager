@@ -93,12 +93,15 @@ const entrada = (f: Empresa, extra: Record<string, unknown> = {}) => ({
   adicionais: [{ codigo: f.adicionalCodigo, quantidade: 1 }], formaPagamento: "PIX_AVISTA", validaAte: validade(),
   motivoInterno: "Motivo interno sigiloso", ...extra,
 });
-const publicacao = (f: Empresa, base: string | null, extra: Record<string, unknown> = {}) =>
-  ({ ...entrada(f, extra), chavePublicacao: `pub-${randomUUID()}`, versaoBaseEsperada: base });
+// Integração com a etapa 3: as gravações do painel exigem `estadoEsperado`; os auxiliares reenviam o `estado` que o
+// próprio serviço devolveu na gravação anterior (como a tela).
+type Estado = Awaited<ReturnType<Admin["prepararProposta"]>>["estado"];
+const publicacao = (f: Empresa, estado: Estado, extra: Record<string, unknown> = {}) =>
+  ({ ...entrada(f, extra), chavePublicacao: `pub-${randomUUID()}`, estadoEsperado: estado });
 async function emitida(f: Empresa, extra: Record<string, unknown> = {}, db: Client = a) {
   const s = admin();
   const r = await s.prepararProposta(executor(db), T(f.equipe), entrada(f, extra), ctx());
-  const p = await s.publicarProposta(executor(db), T(f.gestao), r.propostaId, publicacao(f, null, extra), ctx());
+  const p = await s.publicarProposta(executor(db), T(f.gestao), r.propostaId, publicacao(f, r.estado, extra), ctx());
   return { ...p, token: p.token!, propostaId: r.propostaId };
 }
 
@@ -228,9 +231,9 @@ test("mesma recusa para token inexistente, de outra empresa, substituído e prop
     const g = await montar();
     const daOutra = await emitida(g);
     const substituida = await emitida(f, { data: dia(171) });
-    const novo = await s.gerarNovoLink(executor(a), T(f.gestao), substituida.propostaId, {}, ctx());
+    const novo = await s.gerarNovoLink(executor(a), T(f.gestao), substituida.propostaId, { estadoEsperado: substituida.estado }, ctx());
     const cancelada = await emitida(f, { data: dia(172) });
-    await s.cancelarProposta(executor(a), T(f.gestao), cancelada.propostaId, { motivo: "Desistiu" }, ctx());
+    await s.cancelarProposta(executor(a), T(f.gestao), cancelada.propostaId, { motivo: "Desistiu", estadoEsperado: cancelada.estado }, ctx());
     const inexistente = randomBytes(32).toString("base64url");
     const erros: Erro[] = [];
     for (const token of [inexistente, daOutra.token, substituida.token, cancelada.token]) {
@@ -263,8 +266,8 @@ test("revisão publicada com a cliente na tela: a versão antiga recebe PROPOSTA
     const f = await montar();
     const pub = await emitida(f);
     const antiga = await abrir(f, pub.token);
-    await s.salvarRascunho(executor(a), T(f.equipe), pub.propostaId, entrada(f, { convidados: 40 }), ctx());
-    await s.publicarRevisao(executor(a), T(f.gestao), pub.propostaId, publicacao(f, pub.versaoId, { convidados: 40 }), ctx());
+    const rascunho = await s.salvarRascunho(executor(a), T(f.equipe), pub.propostaId, { ...entrada(f, { convidados: 40 }), estadoEsperado: pub.estado }, ctx());
+    await s.publicarRevisao(executor(a), T(f.gestao), pub.propostaId, publicacao(f, rascunho.estado, { convidados: 40 }), ctx());
     await recusa(() => concluir(f, conclusao(pub.token, antiga)), "PROPOSTA_REVISADA");
     // Mesmo id de versão com hash adulterado também é revisão (a página não pode inventar o conteúdo).
     const nova = await abrir(f, pub.token);
@@ -634,8 +637,8 @@ test("revisão × conclusão nas duas ordens: quem chega depois espera a trava d
     const f = await montar(x);
     const p1 = await emitida(f, {}, x);
     const p2 = await emitida(f, { data: dia(178) }, x);
-    await s.salvarRascunho(executor(x), T(f.equipe), p1.propostaId, entrada(f, { convidados: 41 }), ctx());
-    await s.salvarRascunho(executor(x), T(f.equipe), p2.propostaId, entrada(f, { convidados: 41, data: dia(178) }), ctx());
+    const rasc1 = await s.salvarRascunho(executor(x), T(f.equipe), p1.propostaId, { ...entrada(f, { convidados: 41 }), estadoEsperado: p1.estado }, ctx());
+    const rasc2 = await s.salvarRascunho(executor(x), T(f.equipe), p2.propostaId, { ...entrada(f, { convidados: 41, data: dia(178) }), estadoEsperado: p2.estado }, ctx());
     await x.query("COMMIT");
     const gestao = { usuario_id: f.gestao.usuarioId, papel: "ADMINISTRATIVO" };
     const pidY = await pidDe(y);
@@ -644,7 +647,7 @@ test("revisão × conclusão nas duas ordens: quem chega depois espera a trava d
     const v1 = await abrir(f, p1.token, x);
     await x.query("BEGIN");
     const tx1 = await provarTenant(executor(x), gestao, f.c.empresa);
-    await s.publicarRevisao(executor(x), tx1, p1.propostaId, publicacao(f, p1.versaoId, { convidados: 41 }), ctx());
+    await s.publicarRevisao(executor(x), tx1, p1.propostaId, publicacao(f, rasc1.estado, { convidados: 41 }), ctx());
     await y.query("BEGIN");
     const conclusaoY = resultado(concluir(f, conclusao(p1.token, v1), y));
     await esperarTrava(pidY);
@@ -660,13 +663,16 @@ test("revisão × conclusão nas duas ordens: quem chega depois espera a trava d
     await y.query("BEGIN");
     const revisaoY = resultado((async () => {
       const ty = await provarTenant(executor(y), gestao, f.c.empresa);
-      return s.publicarRevisao(executor(y), ty, p2.propostaId, publicacao(f, p2.versaoId, { convidados: 41, data: dia(178) }), ctx());
+      return s.publicarRevisao(executor(y), ty, p2.propostaId, publicacao(f, rasc2.estado, { convidados: 41, data: dia(178) }), ctx());
     })());
     await esperarTrava(pidY);
     await x.query("COMMIT");
     const r2 = await revisaoY;
     await y.query("ROLLBACK");
-    assert.equal(r2.erro?.code, "PROPOSTA_SITUACAO_INVALIDA", `${r2.erro?.code} ${r2.erro?.message}`);
+    // Etapa 3: a tela viu EMITIDA; sob a trava a proposta já é CONCLUIDA = 409 PROPOSTA_ALTERADA (estadoEsperado é
+    // conferido antes da situação), com a situação real nos detalhes.
+    assert.equal(r2.erro?.code, "PROPOSTA_ALTERADA", `${r2.erro?.code} ${r2.erro?.message}`);
+    assert.equal((r2.erro?.details as { situacao?: string } | null)?.situacao, "CONCLUIDA");
     assert.equal((await x.query(`SELECT situacao FROM propostas_fechamento WHERE id = $1::uuid`, [p2.propostaId])).rows[0].situacao, "CONCLUIDA");
   });
 });
@@ -782,7 +788,7 @@ test("P1-1: rotas de identidade com ?fluxo=proposta só atendem com contexto vá
     const contextoG = (await abrir(g, daOutra.token) as unknown as { contextoIdentificacao: string }).contextoIdentificacao;
     const cancelada = await emitida(f, { data: dia(181) });
     const contextoCancelada = (await abrir(f, cancelada.token) as unknown as { contextoIdentificacao: string }).contextoIdentificacao;
-    await s.cancelarProposta(executor(a), T(f.gestao), cancelada.propostaId, { motivo: "Desistiu" }, ctx());
+    await s.cancelarProposta(executor(a), T(f.gestao), cancelada.propostaId, { motivo: "Desistiu", estadoEsperado: cancelada.estado }, ctx());
     const vence = await emitida(f, { data: dia(182), validaAte: new Date(Date.now() + 2_000).toISOString() });
     const contextoVencida = (await abrir(f, vence.token) as unknown as { contextoIdentificacao: string }).contextoIdentificacao;
     await new Promise((fim) => setTimeout(fim, 2_500));
@@ -1327,7 +1333,7 @@ test("r2 P1: gerar novo link com a página antiga aberta — o selo da abertura 
     assert.notEqual(hoje.status, 200, "cotação pública desligada: sem selo, recusa de hoje");
     assert.equal((await consultar(seloAntigo)).status, 200, "antes da rotação o selo vale");
 
-    const novo = await s.gerarNovoLink(executor(a), T(f.gestao), pub.propostaId, {}, ctx());
+    const novo = await s.gerarNovoLink(executor(a), T(f.gestao), pub.propostaId, { estadoEsperado: pub.estado }, ctx());
     assert.deepEqual(await consultar(seloAntigo), hoje, "selo do link antigo = a mesma recusa de hoje");
     const cp = carregar<typeof import("./contexto-identificacao.ts")>("lib/fechamentos/propostas/contexto-identificacao.ts");
     assert.equal(await cp.contextoPropostaValido(executor(a), f.c.empresa, seloAntigo), false);
