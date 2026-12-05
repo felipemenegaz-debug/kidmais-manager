@@ -122,3 +122,27 @@ test('configuração ligada exige um desligamento salvo antes de trocar o destin
   assert.equal(religada.ligadoEm, '2026-12-03T12:30:00.000Z');
   assert.equal(linha.ativacao, 2);
 });
+
+test('campo errado devolve a mensagem do próprio campo, sem tocar no banco (05/12: e-mail no código de teste)', async () => {
+  let consultas = 0;
+  const tx = { async query() { consultas++; return { rows: [] }; } } as unknown as DbExecutor;
+  const config = carregarModulo('lib/marketing/meta/configuracao.ts', {
+    'lib/saas/provar-tenant': { exigirGestaoNoTenant: () => {} },
+    'lib/comercial/pacotes-admin': { PacoteAdminError: ErroApi },
+    'lib/perfil/reautenticacao': { exigirReautenticacaoPerfil: () => {} },
+    'lib/clientes/repositories/auditoria.repository': { registrarAuditoria: async () => {} },
+  }) as typeof import('./configuracao.ts');
+  const { MENSAGEM_CODIGO_TESTE, MENSAGEM_PIXEL_ID } = await import('./campos.ts');
+  const tenant = { empresaComprovada: A, usuarioId: B } as Parameters<typeof config.salvarConfiguracaoMeta>[1];
+  const sessao = {} as Parameters<typeof config.salvarConfiguracaoMeta>[2];
+  const salvar = (mudancas: object) => config.salvarConfiguracaoMeta(tx, tenant, sessao,
+    { empresaId: A, versao: 0, pixelId: PIXEL, codigoTeste: null, ligado: false, ...mudancas }, {});
+
+  await assert.rejects(salvar({ codigoTeste: 'gestao@exemplo.test' }), { code: 'META_DADOS_INVALIDOS', httpStatus: 400, message: MENSAGEM_CODIGO_TESTE });
+  await assert.rejects(salvar({ pixelId: 'abc' }), { code: 'META_DADOS_INVALIDOS', httpStatus: 400, message: MENSAGEM_PIXEL_ID });
+  // Campos que a pessoa não digita continuam com a mensagem genérica.
+  await assert.rejects(salvar({ versao: -1 }), { code: 'META_DADOS_INVALIDOS', httpStatus: 400, message: 'Dados inválidos.' });
+  await assert.rejects(salvar({ codigoTeste: 12345 }), { code: 'META_DADOS_INVALIDOS', httpStatus: 400, message: 'Dados inválidos.' });
+  await assert.rejects(salvar({ extra: 1 }), { code: 'META_DADOS_INVALIDOS', httpStatus: 400, message: 'Dados inválidos.' });
+  assert.equal(consultas, 0);
+});
