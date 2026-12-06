@@ -37,6 +37,9 @@ function clienteFalso({situacao = 'ausente', identidade = ID_STG, falharEm} = {}
       if (sql === 'COMMIT') { if (pendente) atual.linha = linha(true); emTransacao = false; pendente = false; return {rows: [], command: 'COMMIT'}; }
       if (sql === stg.SQL_IDENTIDADE) return {rows: [identidade]};
       if (sql === g.sqlEstado('126')) return {rows: [{...atual.linha}]};
+      // Sucessora de estado (148) intocada: origem como a 126 está (sem a 126, os CHECKs da 105 = origem fora).
+      if (sql === g.sqlEstado('148')) return {rows: [Object.fromEntries([...g.MIGRATIONS['148'].criados.map((_, i) => ['c' + i, false]),
+        ...g.MIGRATIONS['148'].proibidos.map((_, i) => ['p' + i, false]), ...g.MIGRATIONS['148'].origem.map((_, i) => ['o' + i, atual.linha.c0 === true])])]};
       if (sql === g.sqlPrivilegios('126')) return {rows: [{...PRIV_OK}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'CREATE'}]; }
       if (sql === corpos.precheck || sql === corpos.postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];

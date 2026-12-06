@@ -403,7 +403,8 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
   // 01/12/2026: modelo 130 -> 145 para cobrir a 144 (áudio do atendimento) e as colunas 131-145.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "145" },
+  // 05/12/2026: modelo 145 -> 148 para cobrir oportunidades_acoes.rascunho_followup (148).
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "148" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.

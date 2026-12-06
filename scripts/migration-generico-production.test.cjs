@@ -42,7 +42,8 @@ const linhaEstado = (id, criados, removidos = false, {proibidos = () => false, o
 const PRIV_OK = Object.freeze({schema_create: true, sem_posse: [], sem_references: [], sem_posse_funcoes: [], sem_execute: [], sem_lock: [], sem_select: []});
 /** A consulta de privilégios cita os nomes dos privilégios entre aspas ('UPDATE', 'DELETE', 'TRUNCATE'); fora disso, nenhum comando de escrita. */
 const semPrivilegioCitado = q => q.replace(/'(UPDATE|DELETE|TRUNCATE|SELECT|REFERENCES|EXECUTE|CREATE|USAGE)'/g, "''");
-function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK} = {}) {
+// Sucessora de estado (126 → 148): por padrão intocada, com a origem como a 126 está (ausente = CHECKs da 105 = origem fora).
+function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK, sucessora} = {}) {
   const corpos = g.carregar(raiz, id);
   const log = []; let ro = false, emTransacao = false, pendente = false, commits = 0;
   const presente = () => linhaEstado(id, true, false);
@@ -64,8 +65,11 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       }
       if (sql === prd.SQL_IDENTIDADE) return {rows: [identidade]};
       if (sql === g.sqlEstado(id)) return {rows: [{...atual.linha}]};
+      const suc = g.SUCESSORA_DE_ESTADO[id];
+      if (suc && sql === g.sqlEstado(suc)) return {rows: [sucessora ?? linhaEstado(suc, false, false, {origem: () => atual.linha.c0 === true})]};
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
+      if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
       if (sql === corpos.precheck || sql === corpos.postcheck) {
         // 120, 121 e 123 terminam com SELECT … true AS aprovado (consulta de várias instruções = lista de resultados).
         return aprovado === undefined ? [{rows: [], command: 'DO'}] : [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado}], command: 'SELECT'}];
@@ -267,6 +271,61 @@ test('148: CHECK auxiliar do rollback presente = parcial; origem da 126 ausente 
   }
   // Sem proibidos nem origem, as demais seguem como eram.
   for (const id of g.IDS.filter(i => i !== '148')) { assert.deepEqual(g.MIGRATIONS[id].proibidos, []); assert.deepEqual(g.MIGRATIONS[id].origem, []); }
+});
+
+test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {
+  assert.deepEqual({...g.SUCESSORA_DE_ESTADO}, {'126': '148'});
+  // As sentinelas da 148 nos escopos têm o MESMO nome das da 126 (é por isso que a 126 lê ausente com a 148 presente).
+  assert.deepEqual(g.MIGRATIONS['148'].criados.slice(2).map(([n]) => n), g.MIGRATIONS['126'].criados.map(([n]) => n));
+  const c148 = g.carregar(raiz, '148');
+  const AUSENTE126 = linhaEstado('126', false), PRESENTE148 = linhaEstado('148', true, false, {origem: () => false});
+  // 148 presente (CHECKs validados ou não: a sentinela não distingue): conferir = JA_APLICADA pelo postcheck da 148, sem precheck nem privilégios.
+  const P = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, aprovado: true});
+  const x = await g.principal(conferir('126'), ENV_PROD, {Client: P});
+  assert.equal(x.codigo, 0, JSON.stringify(x.saida)); assert.equal(x.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  assert.deepEqual(x.saida.checks, {vigente: '148', postcheck: 'PASS'});
+  assert.equal(x.saida.estado.situacao, 'presente'); assert.equal(x.saida.estado.propria, 'ausente'); assert.equal(x.saida.estado.vigente, '148');
+  assert.ok(P.log.some(l => l.sql === c148.postcheck) && !P.log.some(l => [P.corpos.precheck, P.corpos.postcheck, P.corpos.migration, g.sqlPrivilegios('126')].includes(l.sql)));
+  assert.ok(P.log.every(l => l.ro || l.sql === 'ROLLBACK'), 'tudo em READ ONLY');
+  // Aplicar com a 148 presente: nada aplicado, só o postcheck da 148 (READ ONLY), JA_APLICADA.
+  const dir = tmp();
+  try {
+    const A = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, aprovado: true});
+    const a = await g.principal(aplicar('126'), ENV_PROD, {Client: A, dir, disco: semDisco});
+    assert.equal(a.codigo, 0, JSON.stringify(a.saida)); assert.equal(a.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS'); assert.deepEqual(a.saida.commits, {});
+    assert.ok(!A.log.some(l => ['BEGIN', 'COMMIT', A.corpos.migration, A.corpos.precheck].includes(l.sql)) && A.log.some(l => l.sql === c148.postcheck));
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  // Postcheck da 148 reprovado = RECUSARIA (a sucessora é a evidência, não um atalho).
+  const R = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, falharEm: c148.postcheck, erro: erroPg('P0001', '148 postcheck: coluna ausente')});
+  const r = await g.principal(conferir('126'), ENV_PROD, {Client: R});
+  assert.equal(r.codigo, 3); assert.match(r.saida.motivo, /148 postcheck: coluna ausente/);
+  // 148 tocada e não presente: deriva num CHECK, fase 1 do rollback (auxiliares), só a coluna = RECUSARIA SUCESSORA_PARCIAL, sem precheck.
+  for (const [nome, linha148, re] of [
+    ['deriva', linhaEstado('148', i => i !== 4, false, {origem: () => false}), /^SUCESSORA_PARCIAL 148 \(falta mcp_oauth_tokens_escopos_check\)/],
+    ['fase 1', linhaEstado('148', true, false, {proibidos: () => true, origem: () => false}), /^SUCESSORA_PARCIAL 148 \(sobra mcp_oauth_pedidos_escopos_126_check/],
+    ['só a coluna', linhaEstado('148', i => i === 0, false, {origem: () => false}), /^SUCESSORA_PARCIAL 148 /]]) {
+    const C = clienteFalso('126', {situacao: AUSENTE126, sucessora: linha148, aprovado: true});
+    const c = await g.principal(conferir('126'), ENV_PROD, {Client: C});
+    assert.equal(c.codigo, 3, nome); assert.equal(c.saida.resultado, 'RECUSARIA', nome); assert.match(c.saida.motivo, re, nome);
+    assert.ok(!C.log.some(l => [C.corpos.precheck, C.corpos.postcheck, c148.postcheck].includes(l.sql)), nome);
+    const d = tmp();
+    try {
+      await assert.rejects(g.principal(aplicar('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: AUSENTE126, sucessora: linha148}), dir: d, disco: semDisco}), /SUCESSORA_PARCIAL 148/, nome);
+      assert.ok(!fs.existsSync(path.join(d, g.marcadorDe('126'))), nome + ': sem marcador');
+    } finally { fs.rmSync(d, {recursive: true, force: true}); }
+  }
+  // 148 intocada: com a origem fora (antes da 126) = PRONTA_PARA_APLICAR; com a origem íntegra (126 presente) = postcheck da própria 126.
+  const pronta = await g.principal(conferir('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: AUSENTE126, sucessora: linhaEstado('148', false, false, {origem: () => false}), aprovado: true})});
+  assert.equal(pronta.saida.resultado, 'PRONTA_PARA_APLICAR');
+  const propria = clienteFalso('126', {situacao: 'presente', aprovado: true});
+  const j = await g.principal(conferir('126'), ENV_PROD, {Client: propria});
+  assert.equal(j.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS'); assert.deepEqual(j.saida.checks, {postcheck: 'PASS'});
+  assert.ok(propria.log.some(l => l.sql === propria.corpos.postcheck) && !propria.log.some(l => l.sql === c148.postcheck));
+  // Parcial da própria 126 (sucessora intocada) continua recusando como antes.
+  const parcial = await g.principal(conferir('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: linhaEstado('126', i => i === 0)})});
+  assert.match(parcial.saida.motivo, /^APLICACAO_PARCIAL_126/);
+  // Só a 126 tem sucessora de estado.
+  for (const id of g.IDS.filter(i => i !== '126')) assert.equal(g.SUCESSORA_DE_ESTADO[id], undefined);
 });
 
 test('130 a 136, 138 a 140, 143 a 145, 149, 150 e 148: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {

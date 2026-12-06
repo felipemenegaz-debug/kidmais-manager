@@ -4,8 +4,8 @@ import type { Medida } from "./plano-lote.ts";
  * Guarda fase 3 (20/11/2026): mapa FECHADO dos dados por tabela e coluna, para a anonimização (fase 4) saber o que cada
  * medida alcança. Só classificação: nada aqui lê ou altera o banco.
  *
- * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 145, todas
- * as migrations menos a 098; a 131–145 entrou em 01/12/2026). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
+ * Toda coluna de texto, binária, JSON, enum ou endereço IP do schema public está aqui (inventário do modelo 148, todas
+ * as migrations menos a 098; a 131–145 entrou em 01/12/2026 e a 148 em 05/12/2026). O teste lib/guarda/mapa-dados.postgres.test.ts FALHA se aparecer coluna nova sem
  * classificação ou se o mapa citar coluna que não existe. Coluna numérica, data e uuid ficam fora: não guardam texto
  * pessoal (os vínculos por id são resolvidos pela fase 4 a partir das tabelas classificadas).
  *
@@ -207,7 +207,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // 129: registro técnico global das tentativas de migration (ambiente, backup, situação); sem dado de cliente nem da empresa.
   operacao_migration_tentativas: { SEM_DADO_PESSOAL: "ambiente arquivada_motivo backup detalhe migration situacao" },
   operacional_parametros_consumo: { SEM_DADO_PESSOAL: "arredondamento base categoria distribuicao origem" },
-  oportunidades_acoes: { CAMPANHA: "observacao resultado", SEM_DADO_PESSOAL: "tipo" },
+  oportunidades_acoes: { CAMPANHA: "observacao rascunho_followup resultado", SEM_DADO_PESSOAL: "tipo" },
   oportunidades_marcos: { SEM_DADO_PESSOAL: "etapa" },
   oportunidades_resumos: { CAMPANHA: "mensagem", SEM_DADO_PESSOAL: "estado" },
   pacote_adicionais: { SEM_DADO_PESSOAL: "modalidade" },
