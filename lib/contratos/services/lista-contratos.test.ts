@@ -179,6 +179,15 @@ test('rota da lista, "Para gerar": só os campos previstos e podeCancelarFechame
     assert.equal((await ler()).data.podeCancelarFechamento, false);
     assert.equal(consultas.length, antes, 'sem item cancelável não consulta a empresa');
   }
+  // r2 (Astra r1 P2): objeto inteiro do item TABELA (sem a chave revisarProposta, nem nula) e do NEGOCIADA com o link.
+  assert.deepEqual(body.data.paraGerar[0], { id: 'a', clienteId: 'cl', cliente: 'Cliente sintético', data: '2027-04-20', inicio: '11:00:00', fim: '15:00:00',
+    pacote: 'Standard', convidados: 40, situacao: 'Aguardando contrato', status: 'AGUARDANDO_CONTRATO', contratoId: null, acao: { href: '/admin/fechamentos/a/revisao' } });
+  const negociado = { titulo: 'Revisar proposta', href: '/admin/fechamentos/negociados/p1' };
+  linhas = [completo('n', { revisarProposta: negociado }), completo('t', { revisarProposta: null })];
+  const comNegociado = (await ler()).data.paraGerar;
+  assert.deepEqual(comNegociado[0], { id: 'n', clienteId: 'cl', cliente: 'Cliente sintético', data: '2027-04-20', inicio: '11:00:00', fim: '15:00:00',
+    pacote: 'Standard', convidados: 40, situacao: 'Aguardando contrato', status: 'AGUARDANDO_CONTRATO', contratoId: null, acao: { href: '/admin/fechamentos/n/revisao' }, revisarProposta: negociado });
+  assert.equal('revisarProposta' in comNegociado[1], false, 'nulo não vira chave');
 });
 
 test('F1a: classificação da lista — sem versão utilizável sai de Canceladas, fica em Todas e Aguardando com o selo; mesmos casos da tela e da fila', async () => {

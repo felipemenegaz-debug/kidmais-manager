@@ -126,6 +126,8 @@ async function converterNaTransacao(tx: DbExecutor, fechamentoId: string) {
   );
   if (contato.rows[0]) {
     // Mesmo vínculo, herança e histórico do botão manual.
+    // 151 (R2-16): PROPOSTA_NEGOCIADA é CRM_INTERNO de propósito — a proposta foi emitida pela equipe, mesmo concluída
+    // pelo cliente no link; só a origem CLIENTE (fluxo público de tabela) conta como FECHAMENTO_PUBLICO.
     const publico = f.origem_fechamento === 'CLIENTE';
     await vincularContatoNegociacao(tx, f.empresa_id, publico ? null : f.usuario_id, { id: contato.rows[0].id, fechamentoId },
       { origemVinculo: publico ? 'FECHAMENTO_PUBLICO' : 'CRM_INTERNO' });

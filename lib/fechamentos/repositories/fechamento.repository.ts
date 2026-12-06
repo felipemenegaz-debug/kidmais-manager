@@ -43,6 +43,7 @@ type FechamentoRow = {
   observacoes_negociacao: string | null;
   status: FechamentoRecord["status"];
   origem_fechamento: FechamentoRecord["origemFechamento"];
+  base_preco?: string | null;
   iniciado_por_usuario_id: string | null;
   iniciado_em: string;
   usuario_responsavel_id: string | null;
@@ -142,6 +143,7 @@ const fechamentoColumns = `
   to_jsonb(fechamentos)->>'buffet_lembrancinha' AS buffet_lembrancinha,
   to_jsonb(fechamentos)->>'buffet_empratado' AS buffet_empratado,
   to_jsonb(fechamentos)->>'buffet_bombom' AS buffet_bombom,
+  to_jsonb(fechamentos)->>'base_preco' AS base_preco,
   criado_em::text AS criado_em,
   atualizado_em::text AS atualizado_em
 `;
@@ -228,6 +230,8 @@ buffetEmpratado: row.buffet_empratado ?? null,
 buffetBombom: row.buffet_bombom ?? null,
     criadoEm: row.criado_em,
     atualizadoEm: row.atualizado_em,
+    // 151: a chave só existe no NEGOCIADO; o registro de tabela fica idêntico ao de antes (hashes da base não mudam).
+    ...(row.base_preco === "NEGOCIADA" ? { basePreco: "NEGOCIADA" as const } : {}),
   };
 }
 
@@ -319,7 +323,7 @@ export async function criarFechamento(
        buffet_doces,
        buffet_bolo,
        buffet_outros,
-       condicao_pagamento ${escolhas ? ",buffet_lembrancinha,buffet_empratado,buffet_bombom" : ""}${input.estabelecimentoId ? ",estabelecimento_id" : ""}
+       condicao_pagamento ${escolhas ? ",buffet_lembrancinha,buffet_empratado,buffet_bombom" : ""}${input.estabelecimentoId ? ",estabelecimento_id" : ""}${input.negociada ? ",base_preco,proposta_id,proposta_versao_id" : ""}
      ) VALUES (
        (SELECT empresa_id FROM public.pacotes WHERE id = $7::uuid),
        $1::uuid,
@@ -363,7 +367,7 @@ export async function criarFechamento(
        $39,
        $40,
        $41,
-       $42::jsonb ${escolhas ? ",$43,$44,$45" : ""}${input.estabelecimentoId ? `,$${escolhas ? 46 : 43}::uuid` : ""}
+       $42::jsonb ${escolhas ? ",$43,$44,$45" : ""}${input.estabelecimentoId ? `,$${escolhas ? 46 : 43}::uuid` : ""}${input.negociada ? `,'NEGOCIADA',$${42 + (escolhas ? 3 : 0) + (input.estabelecimentoId ? 1 : 0) + 1}::uuid,$${42 + (escolhas ? 3 : 0) + (input.estabelecimentoId ? 1 : 0) + 2}::uuid` : ""}
      )
      RETURNING ${fechamentoColumns}`,
     [
@@ -411,6 +415,7 @@ export async function criarFechamento(
       input.condicaoPagamento ? JSON.stringify(input.condicaoPagamento) : null,
       ...(escolhas ? [input.buffetLembrancinha ?? null,input.buffetEmpratado ?? null,input.buffetBombom ?? null] : []),
       ...(input.estabelecimentoId ? [input.estabelecimentoId] : []),
+      ...(input.negociada ? [input.negociada.propostaId, input.negociada.propostaVersaoId] : []),
     ],
   );
 

@@ -310,22 +310,65 @@ export function ocupacaoImpedeCandidato(
   saloesDoPacote?: string[] | null,
   convidados?: number | null,
 ) {
+  return explicarImpedimentoCandidato(regra, configId, candidato, ocupacoes, saloesDoPacote, convidados).impedido;
+}
+
+/**
+ * Etapa A (fechamento negociado, 04/12/2026): regra que fez a ocupação impedir o candidato. SOBREPOSICAO = cruza o
+ * horário; INTERVALO_MINIMO = só cruza com a folga entre festas; LIMITE_DIARIO = o dia atingiu o limite de festas (toda
+ * ocupação do dia conta, mesmo sem cruzar o horário); CAPACIDADE_HORARIO = o horário atingiu a capacidade (> 1).
+ */
+export type RegraDoImpedimento = "SOBREPOSICAO" | "INTERVALO_MINIMO" | "LIMITE_DIARIO" | "CAPACIDADE_HORARIO";
+
+/**
+ * Etapa A: a mesma decisão de `ocupacaoImpedeCandidato` (que só devolve `impedido`), com as ocupações que a causaram,
+ * ramo a ramo. Por salão, só a ocupação que cruza (pelos conjuntos da 098) um salão candidato que comporta é causa:
+ * festa em salão independente não aparece. `semSalao` = impedido sem nenhuma ocupação (nenhum salão candidato).
+ */
+export function explicarImpedimentoCandidato<O extends OcupacaoConfirmadaRecord>(
+  regra: RegraCapacidadeAgenda | null,
+  configId: string,
+  candidato: { inicioMinutos: number; fimMinutos: number },
+  ocupacoes: O[],
+  saloesDoPacote?: string[] | null,
+  convidados?: number | null,
+): { impedido: boolean; semSalao: boolean; ocupacoes: Array<{ ocupacao: O; regra: RegraDoImpedimento }> } {
   const sobrepoe = (o: OcupacaoConfirmadaRecord, folga: number) => ocupacaoSobrepoe(o, candidato, folga);
-  if (!regra) return ocupacoes.some((o) => sobrepoe(o, 0));
-  if (limiteDoDiaAtingido(regra, ocupacoes)) return true;
+  const pelaFolga = (o: O): { ocupacao: O; regra: RegraDoImpedimento } => ({ ocupacao: o, regra: sobrepoe(o, 0) ? "SOBREPOSICAO" : "INTERVALO_MINIMO" });
+  const resultado = (lista: Array<{ ocupacao: O; regra: RegraDoImpedimento }>) => ({ impedido: lista.length > 0, semSalao: false, ocupacoes: lista });
+  const semSalao = { impedido: true, semSalao: true, ocupacoes: [] };
+  if (!regra) return resultado(ocupacoes.filter((o) => sobrepoe(o, 0)).map((o) => ({ ocupacao: o, regra: "SOBREPOSICAO" as const })));
+  if (limiteDoDiaAtingido(regra, ocupacoes)) {
+    return { impedido: true, semSalao: false, ocupacoes: ocupacoes.map((o) => ({ ocupacao: o, regra: "LIMITE_DIARIO" as const })) };
+  }
   const folga = regra.intervaloMinimoMinutos;
   if (regra.capacidadeTipo === "POR_SALAO") {
     const saloes = saloesCandidatos(regra, configId, saloesDoPacote);
-    if (saloesDoPacote?.length && saloes.length === 0) return true;
-    if (saloes.length === 0) return regra.conjuntos ? true : ocupacoes.some((o) => sobrepoe(o, folga));
+    if (saloesDoPacote?.length && saloes.length === 0) return semSalao;
+    if (saloes.length === 0) return regra.conjuntos ? semSalao : resultado(ocupacoes.filter((o) => sobrepoe(o, folga)).map(pelaFolga));
     // S-C: com convidados, só salão que comporta é candidato; nenhum que comporte = impedido (motivo CAPACIDADE).
     const comportam = convidados ? saloes.filter((salao) => salaoComporta(regra, salao, convidados)) : saloes;
-    return !comportam.some((salao) => salaoLivre(regra, salao, candidato, ocupacoes));
+    if (comportam.some((salao) => salaoLivre(regra, salao, candidato, ocupacoes))) return { impedido: false, semSalao: false, ocupacoes: [] };
+    if (comportam.length === 0) return semSalao;
+    return { impedido: true, semSalao: false, ocupacoes: ocupacoes
+      .filter((o) => sobrepoe(o, folga) && comportam.some((salao) => saloesCruzam(o.salaoId, salao, regra.conjuntos)))
+      .map(pelaFolga) };
   }
-  if (ocupacoes.some((o) => (o.configuracaoAgendaId ?? null) !== configId && sobrepoe(o, 0))) return true;
+  const outrosHorarios = ocupacoes.filter((o) => (o.configuracaoAgendaId ?? null) !== configId && sobrepoe(o, 0));
   const capacidade = regra.capacidadePorHorario[configId] ?? 1;
   // Fechamentos distintos: a remarcação em hold ocupa a origem e o destino, mas é UMA festa (parecer do Astra, P2).
-  return new Set(ocupacoes.filter((o) => o.configuracaoAgendaId === configId && sobrepoe(o, folga)).map((o) => o.fechamentoId)).size >= capacidade;
+  const noHorario = ocupacoes.filter((o) => o.configuracaoAgendaId === configId && sobrepoe(o, folga));
+  const capacidadeAtingida = new Set(noHorario.map((o) => o.fechamentoId)).size >= capacidade;
+  // Decisão inalterada (sobreposição com outro horário OU capacidade do próprio); a lista reúne as duas condições
+  // quando ambas impedem, para que nenhuma causa independente fique de fora (Etapa A r1, Astra P2-2).
+  return {
+    impedido: outrosHorarios.length > 0 || capacidadeAtingida,
+    semSalao: false,
+    ocupacoes: [
+      ...outrosHorarios.map((o) => ({ ocupacao: o, regra: "SOBREPOSICAO" as const })),
+      ...(capacidadeAtingida ? noHorario.map((o) => capacidade > 1 ? { ocupacao: o, regra: "CAPACIDADE_HORARIO" as const } : pelaFolga(o)) : []),
+    ],
+  };
 }
 
 const ocupacaoSobrepoe = (o: OcupacaoConfirmadaRecord, candidato: { inicioMinutos: number; fimMinutos: number }, folga: number) =>

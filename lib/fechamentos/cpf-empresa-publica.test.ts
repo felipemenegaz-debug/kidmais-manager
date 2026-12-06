@@ -111,7 +111,8 @@ test('rotas: identidade pública resolvida pelo endereço; cotação aceita clie
     for (const r of ['consultar-cpf', 'iniciar-desafio', 'solicitar-recuperacao']) {
         const fonte = ler(`app/api/identidade/${r}/route.ts`);
         assert.match(fonte, /limitarPublico\(request, "IDENTIDADE"\)/, r);
-        assert.match(fonte, /escopo = await escopoIdentidadePublica\(db, request\.nextUrl\)/, r);
+        // Fechamento negociado r1 (P2-3): os cabeçalhos levam a credencial da aba do link da proposta.
+        assert.match(fonte, /escopo = await escopoIdentidadePublica\(db, request\.nextUrl, request\.headers\)/, r);
     }
     const post = ler('app/api/fechamentos/route.ts');
     assert.doesNotMatch(post, /IDENTIDADE_NAO_DISPONIVEL/);

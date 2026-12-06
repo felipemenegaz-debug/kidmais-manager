@@ -37,6 +37,7 @@ import { listarPacotesContrataveisDaEmpresa } from "@/lib/comercial/repositories
 import { paginaPublica } from "@/lib/fechamentos/rota-publica";
 import { escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponibilidade-pacote-publica";
+import { pertencimentoComprovado } from "@/lib/agenda/ocupantes-do-dia";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
 import {
@@ -175,29 +176,37 @@ function recusaDoLivre(restantes: BloqueioAgendaRecord[], inicio: string, fim: s
   );
 }
 
-async function preReservasDaAgenda(
-  tx: DbExecutor, escopo: EscopoAgenda, inicio: string, fim: string,
-) {
+async function preReservasDaAgenda(tx: DbExecutor, escopo: EscopoAgenda, empresaComprovada: string, inicio: string, fim: string) {
   const { rows: [schema] } = await tx.query<{ instalada: boolean }>(
     "SELECT to_regprocedure('public.pre_reserva_exigir_configuracao()') IS NOT NULL AS instalada",
   );
-  if (!schema?.instalada) return [];
+  if (!schema?.instalada || !escopo.empresaId) return [];
+  // Etapa A r2 (Astra P1): a lista identifica o pedido (intervalo, garantia e link da revisão), então exige a mesma prova
+  // da rota de ocupantes do dia (pertencimentoComprovado): desde 05/12/2026, por decisão de Felipe, a ocupação E o
+  // fechamento são da empresa comprovada do tenant; a unidade (vista, do aceite ou do fechamento) não entra na prova.
+  // Sem prova, o item sai da lista; o conflito continua no card, como "Horário ocupado".
   // A revisão comercial usa a mesma autorização da agenda: sessão administrativa
   // com acesso comercial e pedido da empresa comprovada, inclusive para a Equipe.
   // Com a 133, a segunda leitura das ocupações fica restrita à empresa (F3/F6 da Agenda lenta, 23/11/2026).
   const fonte = fonteOcupacoesDoRecurso(await ocupacoesPorEmpresaInstaladas(tx));
-  const { rows } = await tx.query<OcupacaoPreReserva>(`
+  const { rows } = await tx.query<OcupacaoPreReserva & { empresaId: string | null; estabelecimentoId: string | null }>(`
     SELECT o.data::text, left(o.horario_inicio::text, 5) AS inicio,
            left(o.horario_fim::text, 5) AS fim, s.nome AS salao,
-           p.garantia_ate AS "garantiaAte", o.fechamento_id AS "fechamentoId"
+           p.garantia_ate AS "garantiaAte", o.fechamento_id AS "fechamentoId",
+           o.empresa_id::text AS "empresaId", o.estabelecimento_id::text AS "estabelecimentoId"
     FROM ${fonte}
     JOIN pre_reserva_recebimentos p ON (p.empresa_id,p.fechamento_id)=(o.empresa_id,o.fechamento_id)
+    JOIN fechamentos f ON (f.empresa_id,f.id)=(o.empresa_id,o.fechamento_id)
     LEFT JOIN agenda_saloes s ON (s.empresa_id,s.id)=(o.empresa_id,o.salao_id)
     WHERE o.origem='PRE_RESERVA' AND o.empresa_id=$3 AND p.garantia_ate > statement_timestamp()
       AND kidmais062_mesmo_recurso($3::uuid,$4::uuid,o.empresa_id,o.estabelecimento_id)
     ORDER BY o.data,o.horario_inicio,o.fechamento_id
   `, [inicio, fim, escopo.empresaId, escopo.estabelecimentoId]);
-  return rows;
+  return rows
+    .filter((linha) => pertencimentoComprovado(linha, empresaComprovada))
+    .map(({ data, inicio: hInicio, fim: hFim, salao, garantiaAte, fechamentoId }): OcupacaoPreReserva => ({
+      data, inicio: hInicio, fim: hFim, salao, garantiaAte, fechamentoId,
+    }));
 }
 
 /** O que o GET já leu na mesma transação (Agenda lenta F2, 23/11/2026); o POST lê de novo depois de gravar. */
@@ -294,7 +303,7 @@ export async function GET(request: NextRequest) {
       const primeiroDia = data || inicio;
       const ultimoDia = data || fim;
       const preReservas = primeiroDia && ultimoDia && q.get("preReservas") === "1"
-        ? await preReservasDaAgenda(tx, escopo, primeiroDia, ultimoDia)
+        ? await preReservasDaAgenda(tx, escopo, tenant.empresaComprovada, primeiroDia, ultimoDia)
         : undefined;
       return { ...(await montarConfigAdmin(tx, escopo, tenant.empresaComprovada, { dona, porEscopo: lido.porEscopo, unidades: lido.unidades })), dias,
         ...(preReservas && { preReservas }), podeResolverLegado: lido.porEscopo && await podeResolverBloqueioLegado(tx, sessao.usuario_id) };

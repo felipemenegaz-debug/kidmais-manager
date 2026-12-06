@@ -17,6 +17,7 @@ import { listarCodigosInclusos } from '../../comercial/composicao';
 import type { EdicaoFestaInput } from './edicao-administrativa-schema';
 import { consultarDisponibilidadeData, duracaoDoIntervalo, intervaloSemConflito } from '../../disponibilidade/services';
 import { FechamentoServiceError } from './errors';
+import { recusaFechamentoNegociado } from '../propostas/revisar-proposta';
 import { exigirModeloCompativelNoFechamento } from './modelo-pj';
 import { carregarSnapshot } from '../../contratos/services/contrato.service';
 import { hashSnapshotContrato } from '../../contratos/services/snapshot-core';
@@ -97,6 +98,13 @@ export async function revisaoAbertaDoFechamento(fid: string, tx: DbExecutor, loc
 export async function iniciarPreparacao(tx: DbExecutor, base: ContratoVersaoRecord, v: ContratoVersaoRecord, motivo: string, chave: string, c: Contexto) {
     if (!c.usuarioId)
         recusar('A preparação exige usuário administrativo real.');
+    // R2-17 (151): a preparação recalcula pela tabela; o fechamento negociado muda só por "Revisar proposta".
+    // Lido do snapshot da versão base (contrato.service grava comercial.basePreco), sem consulta nova. Sem preparação aberta,
+    // editarPreparacao não alcança o fechamento negociado.
+    if (base.snapshot.comercial.basePreco === 'NEGOCIADA') {
+        const r = await recusaFechamentoNegociado(tx, base.snapshot.fechamento.id);
+        throw new FechamentoServiceError('FECHAMENTO_NEGOCIADO', r.mensagem, 409, r.detalhes);
+    }
     // Plano "importados com adicionais" (R2-1): caso misto ou diferença negativa num contrato histórico não é reclassificado.
     if (await adicionaisImportadoInconsistentes(tx, base.snapshot.fechamento.id))
         throw new FechamentoServiceError('REVISAO_IMPORTADO_INCONSISTENTE', 'Os adicionais deste contrato histórico não correspondem aos itens lançados. Corrija pelo suporte antes de abrir uma nova versão.', 409);

@@ -8,6 +8,7 @@ import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
 import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
 import * as fonteDocumento from '../../lib/contratos/documento/fonte.ts';
 import * as futuroOrdem from '../../lib/pagamentos/futuro-ordem.ts';
+import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
 /** Regressões da revisão do código da fase 1 (C-1 a C-4): navegação por versão, confirmação de agenda e recusa financeira. */
 const ID = '00000000-0000-4000-8000-000000000001', OUTRO = '00000000-0000-4000-8000-000000000002';
@@ -32,7 +33,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
   const tela = carregarComponente('components/admin/ContratoAdmin.tsx', {
     'next/navigation': { useSearchParams: () => new URLSearchParams(url.q), usePathname: () => '/admin/contratos', useRouter: () => ({ push(u: string) { navegacoes.push(`push ${u}`); }, replace(u: string) { navegacoes.push(`replace ${u}`); } }) },
     'next/link': { default: Filho }, './contratos-ux.module.css': cssFalso,
-    '@/lib/http/admin-fetch': { adminFetch: fetchFalso, reautenticarSessao: async () => ({ ok: true }) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: fetchFalso, reautenticarSessao: async () => ({ ok: true }) },
     '@/lib/contratos/services/alteracoes': { analisarRevisao: (a: { evento: { pacote: { nome: string } } }, b: { evento: { pacote: { nome: string } } }) => ({ natureza: 'MATERIAL', campos: [{ campo: 'evento.pacote.nome', antes: a.evento.pacote.nome, depois: b.evento.pacote.nome }] }) },
     '@/lib/contratos/assinatura-papel': { versaoConferenciaImportada: () => false, TEXTO_ASSINADO_EM_PAPEL: '' },
     // Aviso da fonte do PDF (plano UX achados Frente C): função real; o botão principal recebe a classe visual.
@@ -123,7 +124,7 @@ test('C-3: recusa numa leitura posterior do painel financeiro tira os números d
   function Fin(p: Record<string, unknown>) { props.push(p); return null; }
   const painel = { valorVigente: '600000', posicao: { obrigacao: '600000', liquido: '200000', saldo: '400000', credito: '0', reservado: '0' }, cobranca: { encerrada: false, saldoACobrar: '400000', acertoAdministrativoPendente: false }, futuro: [] };
   const tela = carregarComponente('components/admin/PagamentosResumo.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel } }) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel } }) },
     './FinanceiroContrato': { default: Fin }, './contrato-tela': contratoTela, './contratos-ux.module.css': cssFalso, '@/lib/pagamentos/futuro-ordem': futuroOrdem,
   });
   const render = () => tela.render('default', { contratoId: ID, temVigente: true });
@@ -139,7 +140,7 @@ test('C-3: recusa numa leitura posterior do painel financeiro tira os números d
 test('C-3: o painel financeiro existente comunica a recusa 409 da primeira leitura', async () => {
   const falhas: Array<[number, string]> = [];
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: false, erro: 'Posição financeira inconsistente.', codigo: 'POSICAO_INCONSISTENTE' }, { status: 409 }) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: false, erro: 'Posição financeira inconsistente.', codigo: 'POSICAO_INCONSISTENTE' }, { status: 409 }) },
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': { propostaDeParcelas: () => [], origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
     '@/lib/pagamentos/services/projecao-tratamento': { projetarTratamento: () => null, serializarEscolhaCredito: String },
@@ -156,7 +157,7 @@ test('C-3: falha de rede, resposta não-JSON (502 HTML) e falha em "Atualizar po
   const montarFin = (respostas: Array<'ok' | 'rede' | 'html'>) => {
     const falhas: Array<[number, string | undefined]> = [];
     const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
-      '@/lib/http/admin-fetch': { adminFetch: async () => {
+      '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => {
         const r = respostas.shift() ?? 'ok';
         if (r === 'rede') throw new TypeError('Failed to fetch');
         if (r === 'html') return new Response('<html>Bad gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } });
@@ -366,7 +367,7 @@ test('Próxima parcela (Theo): mesmo com o futuro fora de ordem, o topo mostra 2
   const painel = { valorVigente: '631500', posicao: { obrigacao: '631500', liquido: '311500', saldo: '320000', credito: '0', reservado: '0' }, cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false },
     futuro: [THEO.entrada, THEO.jan, THEO.dez] };
   const tela = carregarComponente('components/admin/PagamentosResumo.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel } }) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel } }) },
     './FinanceiroContrato': { default: Fin }, './contrato-tela': contratoTela, './contratos-ux.module.css': cssFalso, '@/lib/pagamentos/futuro-ordem': futuroOrdem,
   });
   tela.render('default', { contratoId: ID, temVigente: true }); tela.efeitos(); await tique(); await tique();
@@ -383,7 +384,7 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: consolidado ? [THEO.dez, THEO.jan] : [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
     original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: consolidado ? { id: 'cr', estado: 'ATIVO' } : null, forma: 'PIX_PARCELADO' };
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': { propostaDeParcelas: () => [], origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
     '@/lib/pagamentos/services/projecao-tratamento': { projetarTratamento: () => ({ delta: '0', saldo: '0', credito: '0' }), serializarEscolhaCredito: String },
@@ -656,7 +657,7 @@ test('P2-C r3: troca de contrato durante a reautenticação — sem POST da assi
     return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) });
   }, [], {
     '@/components/JanelaConfirmacao': { dialogo: dialogoFalso },
-    '@/lib/http/admin-fetch': { adminFetch: async (u: string, init?: RequestInit) => { if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ ok: true, data: {} }); } return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) }); },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (u: string, init?: RequestInit) => { if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({ ok: true, data: {} }); } return Response.json({ ok: true, data: comDoc(u.includes(OUTRO) ? OUTRO : ID) }); },
       reautenticarSessao: async (s: string) => { senhas.push(s); await presa; return { ok: true }; } },
   });
   const digitar = (r: unknown, valor: string) => (elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props.onChange as (e: unknown) => void)({ target: { value: valor } });
@@ -687,7 +688,7 @@ function comReautenticacaoPresa() {
   };
   const m = montar(url, adminFetch, [], {
     '@/components/JanelaConfirmacao': { dialogo: dialogoFalso },
-    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (s: string) => { senhas.push(s); await presa; return { ok: true }; } },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (s: string) => { senhas.push(s); await presa; return { ok: true }; } },
   });
   const senha = (r: unknown) => elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props;
   const digitar = (r: unknown, valor: string) => (senha(r).onChange as (e: unknown) => void)({ target: { value: valor } });
@@ -1691,7 +1692,7 @@ test('F3b: "Assinar e liberar" envia UM pedido assinar_e_liberar; o diálogo cit
   };
   const m = montar({ q: `contratoId=${ID}` }, adminFetch, [], {
     '@/components/JanelaConfirmacao': { dialogo: d.dialogo },
-    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return { ok: true }; } },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return { ok: true }; } },
   });
   const campoSenha = (r: unknown) => elementos(r).find(e => e.type === 'input' && e.props.type === 'password')!.props;
   const digitar = (r: unknown, valor: string) => (campoSenha(r).onChange as (e: unknown) => void)({ target: { value: valor } });
@@ -1743,7 +1744,7 @@ test('F3b: "Só assinar" mantém a liberação como passo separado; assinada pel
   // P3 do Astra r3: a reautenticação recebe a senha digitada (vazia seria recusada) e o botão habilita antes do clique.
   const m = montar({ q: `contratoId=${ID}` }, adminFetch, [], {
     '@/components/JanelaConfirmacao': { dialogo: d.dialogo },
-    '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return senha ? { ok: true } : { ok: false, erro: 'Senha vazia.' }; } },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch, reautenticarSessao: async (senha: string) => { senhas.push(senha); return senha ? { ok: true } : { ok: false, erro: 'Senha vazia.' }; } },
   });
   let r0 = await m.ciclo();
   assert.equal(achar(r0, 'button', 'Só assinar').props.disabled, true, 'sem senha, desabilitado');
@@ -1762,6 +1763,28 @@ test('F3b: "Só assinar" mantém a liberação como passo separado; assinada pel
   assert.deepEqual(posts.map(p => p.acao), ['assinar', 'liberar']);
   r = await m.ciclo();
   assert.ok(elementos(r).some(e => (e.props as Record<string, unknown>)['data-testid'] === 'situacao-cliente'));
+}));
+
+test('Etapa 5: recusa FECHAMENTO_NEGOCIADO mostra "Revisar proposta" junto do erro; o erro seguinte, sem o link', () => comJanela(async () => {
+  const href = '/admin/fechamentos/negociados/aaaaaaaa-0000-4000-8000-0000000000aa';
+  let negociado = true;
+  const d = dialogoGravado(['Cliente voltou', 'Cliente voltou']);
+  const m = montar({ q: `contratoId=${ID}` }, async (_u: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({ ok: true, data: semVersao() });
+    return negociado
+      ? Response.json({ ok: false, erro: 'Este pedido foi negociado por proposta.', codigo: 'FECHAMENTO_NEGOCIADO', detalhes: { propostaId: 'aaaaaaaa-0000-4000-8000-0000000000aa', revisarPropostaHref: href } }, { status: 409 })
+      : Response.json({ ok: false, erro: 'Recusa simulada.', codigo: 'DADOS_CONTRATUAIS_INCONSISTENTES' }, { status: 409 });
+  }, [], { '@/components/JanelaConfirmacao': { dialogo: d.dialogo } });
+  await clicarAsync(await m.ciclo(), 'Criar nova versão com estes dados');
+  let r = await m.ciclo();
+  const link = elementos(r).find(e => e.type === 'a' && 'data-revisar-proposta' in e.props);
+  assert.equal(link?.props.href, href);
+  assert.match(alerta(r), /Este pedido foi negociado por proposta\. Revisar proposta/);
+  negociado = false;
+  await clicarAsync(r, 'Criar nova versão com estes dados');
+  r = await m.ciclo();
+  assert.match(alerta(r), /Recusa simulada\./);
+  assert.equal(elementos(r).some(e => e.type === 'a' && 'data-revisar-proposta' in e.props), false, 'outro erro: sem o link');
 }));
 
 // ── F5 r1 (Astra): selo no topo também sem versões, sem "Conferir" duplicado no cancelado, tom aplicado; "Ver todos" limpa a busca ──

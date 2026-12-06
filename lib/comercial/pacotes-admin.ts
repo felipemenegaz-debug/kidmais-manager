@@ -626,7 +626,17 @@ function identificadorSql(nome: string) {
   return nome;
 }
 
+/** 151 instalada (propostas do fechamento negociado). Sem ela, as consultas abaixo nem são montadas. */
+export async function propostasInstaladas(tx: DbExecutor) {
+  const r = await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.proposta_fechamento_versoes') IS NOT NULL AS ok`);
+  return r.rows[0]?.ok === true;
+}
+
+const MENSAGEM_PROPOSTA_PACOTE ="Este pacote está numa proposta de fechamento negociado já publicada. A proposta guarda o pacote e o preço que mostrou ao cliente, então ele não pode ser apagado.";
+
 function mensagemDeUso(tabela: string) {
+  // 151: versão publicada de proposta (fechamento negociado por link) guarda pacote e linha de preço de referência.
+  if (tabela.startsWith("proposta_fechamento")) return MENSAGEM_PROPOSTA_PACOTE;
   if (tabela.includes("fechamento") || tabela.includes("snapshot") || tabela.includes("festa") || tabela.includes("contrato")) {
     return "Este pacote já foi usado em uma festa ou contrato. Apagar removeria esse histórico, então ele continua guardado.";
   }
@@ -905,6 +915,18 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   );
   if (precoProtegido.rows[0]) {
     recusar("EM_USO", "Este pacote já tem preço protegido de festas e contratos. Ele não pode ser apagado.", 409);
+  }
+  // 151 (tolerante a schema): linha de preço usada como referência de proposta publicada.
+  if (await propostasInstaladas(tx)) {
+    const precoEmProposta = await tx.query(
+      `SELECT 1
+         FROM precos_pacote pp
+        WHERE pp.pacote_id = $1::uuid
+          AND EXISTS (SELECT 1 FROM proposta_fechamento_versoes v WHERE v.preco_pacote_id = pp.id)
+        LIMIT 1`,
+      [id],
+    );
+    if (precoEmProposta.rows[0]) recusar("EM_USO", MENSAGEM_PROPOSTA_PACOTE, 409);
   }
   const escopoPublicado = await tx.query(
     `SELECT 1

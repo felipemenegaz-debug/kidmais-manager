@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   // Empresa pelo endereço (servidor): CPF só é procurado nela; nunca em cadastro de outra empresa.
   let escopo: Awaited<ReturnType<typeof escopoIdentidadePublica>>;
   try {
-    escopo = await escopoIdentidadePublica(db, request.nextUrl);
+    escopo = await escopoIdentidadePublica(db, request.nextUrl, request.headers);
   } catch (error) {
     return respostaRecusaPublica(error);
   }

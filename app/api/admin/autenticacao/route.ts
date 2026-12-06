@@ -19,6 +19,7 @@ import { situacaoCadastro } from '@/lib/cadastro/publico';
 import { seloAguardandoEquipe, PAPEIS_AVISO } from '@/lib/whatsapp/atendimento/aviso-equipe';
 import { ambienteAtendimento } from '@/lib/whatsapp/atendimento/configuracao';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
+import { fechamentoNegociadoLigado } from '@/lib/fechamentos/propostas/http';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const schema = z.discriminatedUnion('acao', [
@@ -68,6 +69,8 @@ export async function GET(request: NextRequest) {
                     marketing: marketingVisivel, pedidosNovos, atendimentoAguardando,
                     // PS-4: menu Satisfação relido numa instrução (membership, vigência, papel e concessões); erro → null (oculto).
                     satisfacao: await menuSatisfacao(db(), contexto.empresaAtual.id, session.usuario_id),
+                    // Fechamento negociado (etapa 3): só o booleano da chave; nada do ambiente vai ao navegador.
+                    fechamentoNegociado: fechamentoNegociadoLigado(),
                 }
                 : null;
             return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto, comercial, recursos, cadastroAberto: situacaoCadastro().ativo } });

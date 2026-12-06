@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
-import { PacoteAdminError } from "./pacotes-admin.ts";
+import { PacoteAdminError, propostasInstaladas } from "./pacotes-admin.ts";
 
 /**
  * Catálogo do buffet POR EMPRESA (078): toda operação recebe a empresa comprovada pelo servidor (sessão ou endereço
@@ -12,8 +12,33 @@ import { PacoteAdminError } from "./pacotes-admin.ts";
 const ITEM_EM_USO = "Este item está sendo usado por um ou mais pacotes e não pode ser excluído ainda.";
 const CATEGORIA_EM_USO = "Esta categoria está sendo usada por um ou mais pacotes e não pode ser excluída ainda.";
 
+const ITEM_EM_PROPOSTA = "Este item aparece numa proposta de fechamento negociado já publicada, que guarda o buffet mostrado ao cliente. Ele não pode ser excluído nem mudar de categoria; se quiser, desative-o.";
+const CATEGORIA_EM_PROPOSTA = "Esta categoria aparece numa proposta de fechamento negociado já publicada, que guarda o buffet mostrado ao cliente. Ela não pode ser excluída; se quiser, desative-a.";
+
 function recusar(code: string, message: string, status: number): never {
   throw new PacoteAdminError(code, message, status);
+}
+
+/**
+ * 151 (tolerante a schema): o que uma versão PUBLICADA de proposta guarda do catálogo. As opções de buffet têm linha
+ * relacional (`proposta_fechamento_versao_buffet`); os itens específicos do pacote e as categorias sem opção só existem
+ * no conteúdo congelado (`conteudo.pacoteComposicao`), conferido por consulta ao JSON (R1 P2-3), sem coluna nova.
+ * R2 P2-1: o id é canonicalizado pelo PostgreSQL (`$1::uuid::text`, minúsculas) antes da contenção, porque o editor
+ * aceita UUID em maiúsculas e o conteúdo congelado guarda `id::text`. R2 P3-1: EXISTS para na primeira versão encontrada
+ * (índice GIN parcial nas versões publicadas fica pendente, a decidir com medição).
+ */
+async function usadoEmProposta(tx: DbExecutor, empresaId: string, coluna: "item_id" | "categoria_id", id: string) {
+  if (!(await propostasInstaladas(tx))) return false;
+  if ((await referencias(tx, `SELECT count(*)::int AS n FROM proposta_fechamento_versao_buffet WHERE ${coluna} = $1::uuid`, id)) > 0) return true;
+  const chave = coluna === "item_id" ? "itemId" : "categoriaId";
+  const r = await tx.query<{ usado: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM proposta_fechamento_versoes v
+      WHERE v.empresa_id = $2::uuid AND v.publicada
+        AND (v.conteudo @> jsonb_build_object('pacoteComposicao', jsonb_build_object('itensEspecificos', jsonb_build_array(jsonb_build_object($3::text, $1::uuid::text))))
+             OR ($3::text = 'categoriaId'
+                 AND v.conteudo @> jsonb_build_object('pacoteComposicao', jsonb_build_object('buffet', jsonb_build_array(jsonb_build_object('categoriaId', $1::uuid::text))))))) AS usado`,
+    [id, empresaId, chave]);
+  return r.rows[0]?.usado === true;
 }
 
 function exigirEmpresa(empresaId: string) {
@@ -85,6 +110,7 @@ export async function excluirCategoriaBuffet(tx: DbExecutor, empresaId: string, 
       (SELECT count(*) FROM fechamento_buffet_escolhas WHERE categoria_id = $1::uuid) +
       (SELECT count(*) FROM adicionais WHERE origem_buffet_categoria_id = $1::uuid)
     )::int AS n`, id);
+  if (await usadoEmProposta(tx, empresaId, "categoria_id", id)) recusar("EM_USO", CATEGORIA_EM_PROPOSTA, 409);
   if (uso > 0) recusar("EM_USO", CATEGORIA_EM_USO, 409);
   await tx.query(`DELETE FROM buffet_categorias WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
 }
@@ -121,6 +147,7 @@ export async function editarItemBuffet(
         (SELECT count(*) FROM pacote_buffet_itens WHERE item_id = $1::uuid) +
         (SELECT count(*) FROM fechamento_buffet_escolhas WHERE item_id = $1::uuid)
       )::int AS n`, id);
+    if (await usadoEmProposta(tx, empresaId, "item_id", id)) recusar("EM_USO", ITEM_EM_PROPOSTA, 409);
     if (preso > 0) recusar("EM_USO", ITEM_EM_USO, 409);
   }
   if (proxima) await categoriaDaEmpresa(tx, empresaId, proxima);
@@ -149,6 +176,7 @@ export async function excluirItemBuffet(tx: DbExecutor, empresaId: string, id: s
          JOIN pacotes p ON p.id = r.pacote_id
         WHERE i.id = $1::uuid)
     )::int AS n`, id);
+  if (await usadoEmProposta(tx, empresaId, "item_id", id)) recusar("EM_USO", ITEM_EM_PROPOSTA, 409);
   if (uso > 0) recusar("EM_USO", ITEM_EM_USO, 409);
   await tx.query(`DELETE FROM buffet_itens WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
 }

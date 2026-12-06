@@ -11,7 +11,7 @@ import { RevisaoPreReserva } from "./RevisaoPreReserva";
 import type { RevisaoPreReserva as DadosPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import styles from "./RevisaoComercial.module.css";
 
-type Dados = { recusa?: 'SEM_CONTRATO' | 'COM_PREPARACAO' | 'INDISPONIVEL'; fechamento: FechamentoRecord; aprovacoes: AprovacaoNegociacaoRecord[]; preReserva?: DadosPreReserva };
+type Dados = { recusa?: 'SEM_CONTRATO' | 'COM_PREPARACAO' | 'INDISPONIVEL'; fechamento: FechamentoRecord; aprovacoes: AprovacaoNegociacaoRecord[]; preReserva?: DadosPreReserva; revisarPropostaHref?: string | null };
 const urlFechamento = (id: string) => `/api/admin/fechamentos/${encodeURIComponent(id)}`;
 
 function permiteAtalho(dados: Dados | null) {
@@ -195,7 +195,13 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
       <section className={styles.card}>
         <h2>Condições comerciais e pagamento</h2><p>{formatarFormaPagamento(f.formaPagamentoPretendida)}</p>
         <p>Estado: {f.status}</p>
-        <p>Valor de tabela: <strong>{formatarMoeda(f.valorTabela)}</strong></p>
+        {/* 151: o rótulo segue base_preco (negociado não é preço de tabela). */}
+        <p>{f.basePreco === 'NEGOCIADA' ? 'Valor negociado' : 'Valor de tabela'}: <strong>{formatarMoeda(f.valorTabela)}</strong></p>
+        {/* Etapa 5: o negociado muda pela proposta que o criou, não pelo recálculo de tabela. */}
+        {/* r2: sem endereço (chave FECHAMENTO_NEGOCIADO_ENABLED desligada), o aviso diz por quê, sem link para uma página 404. */}
+        {f.basePreco === 'NEGOCIADA' && (dados.revisarPropostaHref
+          ? <p data-revisar-proposta="">Para mudar pacote, data, convidados ou valores deste pedido, <a href={dados.revisarPropostaHref}>Revisar proposta</a>.</p>
+          : <p data-negociado-desligado="">As condições negociadas deste pedido só mudam pelo fechamento negociado, que está desligado no momento.</p>)}
         {f.valorNegociado !== null && <p>Base negociada proposta: {formatarMoeda(f.valorNegociado)}</p>}
         <h3>Condição pretendida pelo cliente</h3>
         <p>{formatarCondicaoPix(condicao?.pretendida ?? null)}</p>

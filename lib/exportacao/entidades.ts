@@ -69,6 +69,8 @@ const TECNICO = 'credencial ou segredo técnico';
 const EXCLUSOES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     convites: { publico_token: TECNICO, editor_hash: TECNICO },
     convite_familias: { token_hash: TECNICO },
+    // 151: hash do link da proposta negociada (credencial de acesso do cliente) e chave de idempotência da conclusão.
+    propostas_fechamento: { token_hash: TECNICO, chave_conclusao: 'trava interna da conclusão' },
     convites_acesso: { token_hash: TECNICO },
     validacoes_identidade_cliente: { codigo_hash: TECNICO, token_prova_hash: TECNICO },
     whatsapp_atendimento_arquivos: { token: 'link de acesso ao arquivo' },
@@ -162,6 +164,11 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'contratos/fechamento_pacote_itens_especificos', tabela: 'fechamento_pacote_itens_especificos', grupo: 'Contratos', descricao: 'Itens específicos do pacote congelado.', onde: em(SNAP_PACOTE, 'snapshot_id') },
     { arquivo: 'contratos/fechamento_buffet_snapshots', tabela: 'fechamento_buffet_snapshots', grupo: 'Contratos', descricao: 'Buffet congelado no fechamento.', onde: em(FECHAMENTOS, 'fechamento_id') },
     { arquivo: 'contratos/fechamento_buffet_escolhas', tabela: 'fechamento_buffet_escolhas', grupo: 'Contratos', descricao: 'Escolhas do buffet congelado.', onde: em(SNAP_BUFFET, 'snapshot_id') },
+    // Fechamento negociado por link (151): proposta, versões publicadas e seus itens congelados. Sem o hash do link.
+    { arquivo: 'contratos/propostas_fechamento', tabela: 'propostas_fechamento', grupo: 'Contratos', descricao: 'Propostas negociadas enviadas por link (situação, validade e versão vigente; sem o link).', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versoes', tabela: 'proposta_fechamento_versoes', grupo: 'Contratos', descricao: 'Versões de cada proposta negociada (condições e valores congelados).', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versao_adicionais', tabela: 'proposta_fechamento_versao_adicionais', grupo: 'Contratos', descricao: 'Adicionais de cada versão da proposta.', onde: EMP, migracao: '151' },
+    { arquivo: 'contratos/proposta_fechamento_versao_buffet', tabela: 'proposta_fechamento_versao_buffet', grupo: 'Contratos', descricao: 'Itens de buffet de cada versão da proposta.', onde: EMP, migracao: '151' },
     { arquivo: 'contratos/contratos', tabela: 'contratos', grupo: 'Contratos', descricao: 'Contratos.', onde: em(FECHAMENTOS, 'fechamento_id') },
     { arquivo: 'contratos/contrato_versoes', tabela: 'contrato_versoes', grupo: 'Contratos', descricao: 'Versões de cada contrato (com o retrato contratual).', onde: em(CONTRATOS, 'contrato_id') },
     {
@@ -373,6 +380,10 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     // 107 (reparo da deriva da agenda): registro técnico global da migration, sem dado de empresa.
     // 110: caixa de saída simulada do e-mail (só ambiente local/teste; o texto contém o link da pesquisa).
     satisfacao_email_simulado: 'Simulação técnica local de envio de e-mail da pesquisa (contém o link); não existe envio real.',
+    // 147: credencial da Conversions API e histórico técnico da fila. A negociação de origem já entra no pacote.
+    meta_capi_configuracoes: 'Meta: ID do pixel e token da Conversions API cifrado por empresa; credencial de integração, não dado da festa.',
+    meta_capi_eventos: 'Meta: fila técnica da Conversions API, com hashes de contato dos Leads, estado e código de erro.',
+    meta_capi_cursores: 'Meta: posição técnica da varredura da Conversions API por empresa e tipo de evento.',
     kidmais107_reparos: 'Registro técnico da migration 107 (nomes de índices, CHECKs e gatilhos reparados); não é dado da empresa.',
     // 129 (registro de migrations no banco, 21/11/2026): tentativas de aplicação de migration, global e sem empresa.
     operacao_migration_tentativas: 'Registro técnico global das tentativas de aplicar migration (ambiente, backup, situação); não é dado da empresa.',

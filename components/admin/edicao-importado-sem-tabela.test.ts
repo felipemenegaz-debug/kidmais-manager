@@ -5,6 +5,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './
 import * as errosPreco from '../../lib/comercial/services/errors.ts';
 import { manterDescontoDoDia, preservarPrecoHistorico } from '../../lib/fechamentos/revisao-preco.ts';
 import { duracaoDoIntervalo } from '../../lib/disponibilidade/services/horario.utils.ts';
+import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const fonte = {
@@ -61,7 +62,7 @@ test('editor abre sem catálogo, salva cadastro preservando adicionais e bloquei
   const { r } = await consultar(); const resposta = await r.json();
   const salvos: Record<string, unknown>[] = [];
   const tela = carregarComponente('components/admin/EdicaoFesta.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(resposta) },
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(resposta) },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
     '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 7811.5 }) },
@@ -88,4 +89,28 @@ test('editor abre sem catálogo, salva cadastro preservando adicionais e bloquei
   const com = elementos(render()).find(e => e.type === 'input' && e.props.type === 'checkbox')!;
   (com.props.onChange as (e: unknown) => void)({ target: { checked: true } });
   assert.equal(achar(render(), 'button', 'Salvar alteração da festa').props.disabled, true);
+});
+
+test('Etapa 5: edição de pedido NEGOCIADA recusada (FECHAMENTO_NEGOCIADO) mostra o erro e "Revisar proposta"; outra recusa, sem link', async () => {
+  const href = '/admin/fechamentos/negociados/aaaaaaaa-0000-4000-8000-0000000000aa';
+  for (const [corpo, link] of [
+    [{ ok: false, erro: 'Este pedido foi negociado por proposta.', codigo: 'FECHAMENTO_NEGOCIADO', detalhes: { propostaId: 'aaaaaaaa-0000-4000-8000-0000000000aa', revisarPropostaHref: href } }, href],
+    [{ ok: false, erro: 'Outra recusa.', codigo: 'OUTRA', detalhes: { revisarPropostaHref: href } }, undefined],
+    [{ ok: false, erro: 'Endereço estranho.', codigo: 'FECHAMENTO_NEGOCIADO', detalhes: { revisarPropostaHref: 'https://fora.exemplo/x' } }, undefined],
+  ] as const) {
+    const tela = carregarComponente('components/admin/EdicaoFesta.tsx', {
+      '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(corpo, { status: 409 }) },
+      '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
+      '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
+      '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 0 }) },
+      '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0 },
+      '@/lib/contratos/documento/formatters': { formatarMoeda: String },
+      '@/lib/fechamentos/revisao-preco': { manterDescontoDoDia, preservarPrecoHistorico }, './admin.module.css': cssFalso,
+    });
+    const props = { versaoId: id, revisao: 1, serverError: '', onClose: () => {}, onSave: async () => true };
+    tela.render('default', props); tela.efeitos(); for (let i = 0; i < 4; i++) await tique();
+    const r = tela.render('default', props);
+    assert.match(texto(r), new RegExp(corpo.erro.replace('.', '\.')));
+    assert.equal(elementos(r).find(e => e.type === 'a' && 'data-revisar-proposta' in e.props)?.props.href, link, corpo.erro);
+  }
 });
