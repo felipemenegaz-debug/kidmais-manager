@@ -241,9 +241,19 @@ test('r2 (Astra r1 P2): chave FECHAMENTO_NEGOCIADO_ENABLED desligada: NEGOCIADA 
     assert.doesNotMatch(html, /fechamentos\/negociados/);
     assert.match(html, /desligado no momento/);
     assert.deepEqual(classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, false), classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, true));
-    // Sem argumento, vale o ambiente (desligada aqui, sem a variável).
-    assert.equal(process.env.FECHAMENTO_NEGOCIADO_ENABLED, undefined);
-    assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'p' })!, false);
+    // Sem argumento, vale o ambiente lido na chamada. O teste controla a variável: o build do Render roda esta suíte com
+    // FECHAMENTO_NEGOCIADO_ENABLED=true no serviço de staging (05/12/2026), e o resultado não pode depender disso.
+    const chaveAntes = process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+    try {
+        delete process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+        assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'p' })!, false, 'sem a variável: desligada');
+        process.env.FECHAMENTO_NEGOCIADO_ENABLED = 'true';
+        const ligada = classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'p' })!;
+        assert.equal('revisarProposta' in ligada, true, 'com a variável "true": ligada');
+    } finally {
+        if (chaveAntes === undefined) delete process.env.FECHAMENTO_NEGOCIADO_ENABLED;
+        else process.env.FECHAMENTO_NEGOCIADO_ENABLED = chaveAntes;
+    }
 });
 
 test('F5 r1: a ficha aplica o tom do selo comum (alerta destacado; assinado neutro)', () => {
