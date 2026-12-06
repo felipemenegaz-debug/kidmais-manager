@@ -643,14 +643,15 @@ test('GET da agenda inclui link comercial para Equipe da empresa comprovada', as
   const empresaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const data = '2026-11-21';
   const ocupacao = { data, inicio: '16:00', fim: '20:00', garantiaAte: `${data}T21:00Z`, salao: 'Salão A', fechamentoId: pedido };
-  // Etapa A r2 (Astra P1): a lista identificada só sai com prova de empresa e unidade da
-  // ocupação e do fechamento. Na vista sem unidade a prova existe só no regime com
-  // principal; a linha traz empresa e unidade para a prova, e elas não vão no JSON.
+  // Etapa A r2 (Astra P1), pela empresa desde 05/12/2026 (decisão de Felipe): a lista
+  // identificada sai quando a ocupação e o fechamento são da empresa comprovada, com ou
+  // sem unidade e dentro ou fora do regime; a linha traz a empresa para a prova (a unidade só entra no filtro de conflito por recurso),
+  // e elas não vão no JSON. Linha de outra empresa ou sem empresa não sai (defesa além do SQL).
   const linha = { ...ocupacao, empresaId, estabelecimentoId: null };
-  const carregar = (regime: boolean) => {
+  const carregar = (regime: boolean, linhas: object[] = [linha]) => {
     const tx = executorFalso([
       [/to_regprocedure/, () => [{ instalada: true }]],
-      [/FROM kidmais094_ocupacoes/, () => [linha]],
+      [/FROM kidmais094_ocupacoes/, () => linhas],
     ]);
     const inertes = Object.fromEntries([
       'agenda/trava-configuracao', 'comercial/pacotes-v1', 'comercial/repositories',
@@ -701,13 +702,22 @@ test('GET da agenda inclui link comercial para Equipe da empresa comprovada', as
   assert.ok(projecao);
   assert.match(projecao.sql, /o\.fechamento_id AS "fechamentoId"/);
   assert.match(projecao.sql, /o\.empresa_id=\$3/);
-  assert.match(projecao.sql, /f\.estabelecimento_id IS NULL/);
+  assert.match(projecao.sql, /JOIN fechamentos f ON \(f\.empresa_id,f\.id\)=\(o\.empresa_id,o\.fechamento_id\)/);
+  assert.doesNotMatch(projecao.sql, /f\.estabelecimento_id/, 'a unidade do fechamento não entra mais na prova');
   assert.deepEqual(projecao.params, [data, data, empresaId, null]);
 
-  // Fora do regime, a vista sem unidade não prova pertencimento: lista identificada vazia.
+  // Fora do regime, vista sem unidade (empresa sem unidade agendável): a empresa basta.
   const foraDoRegime = carregar(false);
-  const vazia = await foraDoRegime.GET({ nextUrl: url });
-  assert.equal(vazia.status, 200);
-  assert.deepEqual((await vazia.json()).preReservas, []);
-  assert.equal(foraDoRegime.tx.executados.some(({ sql }) => /FROM kidmais094_ocupacoes/.test(sql)), false);
+  const tambem = await foraDoRegime.GET({ nextUrl: url });
+  assert.equal(tambem.status, 200);
+  assert.deepEqual((await tambem.json()).preReservas, [ocupacao]);
+
+  // Linha de outra empresa ou sem empresa (se o SQL deixasse passar): fora da lista, sem id.
+  const alheias = carregar(false, [
+    { ...linha, empresaId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', fechamentoId: 'f-alheio' },
+    { ...linha, empresaId: null, fechamentoId: 'f-sem-empresa' },
+  ]);
+  const corpo = await (await alheias.GET({ nextUrl: url })).json();
+  assert.deepEqual(corpo.preReservas, []);
+  assert.ok(!/f-alheio|f-sem-empresa/.test(JSON.stringify(corpo)));
 });
