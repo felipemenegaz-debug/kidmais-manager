@@ -7,12 +7,13 @@ import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
 import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
 import * as fonteDocumento from '../../lib/contratos/documento/fonte.ts';
+import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
 test('cancelamento na tela do contrato exige permissão, motivo e confirmação; retry usa mesma chave', async () => {
   for (const permitido of [false, true]) {
     const pedidos: Record<string, unknown>[] = []; let concluido = 0;
     const tela = carregarComponente('components/admin/CancelarContratoFesta.tsx', {
-      '@/lib/http/admin-fetch': { adminFetch: async (_url: string, init?: RequestInit) => {
+      '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (_url: string, init?: RequestInit) => {
         if (!init) return Response.json({ ok: true, data: { festa: { revisao: 7 }, contrato: { versao_id: 'vigente' }, capacidades: permitido ? ['FESTA_CORRIGIR'] : [] } });
         pedidos.push(JSON.parse(String(init.body)));
         return Response.json(pedidos.length === 1 ? { ok: false, erro: 'Tente novamente' } : { ok: true });
@@ -40,7 +41,7 @@ test('cancelamento na tela do contrato exige permissão, motivo e confirmação;
 test('F1b (P2 do Astra r1): bloqueado pela tela (descarte pendente ou em envio) desabilita tudo, inclusive com o formulário aberto, e nada é enviado', async () => {
   const pedidos: unknown[] = [];
   const tela = carregarComponente('components/admin/CancelarContratoFesta.tsx', {
-    '@/lib/http/admin-fetch': { adminFetch: async (_url: string, init?: RequestInit) => {
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (_url: string, init?: RequestInit) => {
       if (!init) return Response.json({ ok: true, data: { festa: { revisao: 7 }, contrato: { versao_id: 'vigente' }, capacidades: ['FESTA_CORRIGIR'] } });
       pedidos.push(init.body); return Response.json({ ok: true });
     } },
@@ -78,7 +79,7 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
       const tela = carregarComponente('components/admin/ContratoAdmin.tsx', {
         'next/navigation': { useSearchParams: () => new URLSearchParams('contratoId=' + id), usePathname: () => '/admin/contratos', useRouter: () => ({}) },
         'next/link': { default: Filho }, './contratos-ux.module.css': cssFalso,
-        '@/lib/http/admin-fetch': { adminFetch: async (url: string) => Response.json({ ok: true, data: url.includes('contratoId=') ? dados : [] }) },
+        '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (url: string) => Response.json({ ok: true, data: url.includes('contratoId=') ? dados : [] }) },
         '@/lib/contratos/services/alteracoes': { analisarRevisao: () => null },
         '@/lib/contratos/assinatura-papel': { versaoConferenciaImportada: () => true },
         // Aviso da fonte do PDF (plano UX achados Frente C): função real; o botão principal recebe a classe visual.

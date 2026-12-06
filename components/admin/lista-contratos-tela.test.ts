@@ -419,3 +419,16 @@ test('F5 (P3 do Astra): trocar a cliente apaga as contagens da cliente anterior,
   assert.match(texto(r), /Falha simulada|Não foi possível/);
   assert.doesNotMatch(abas(r), /7/, 'erro na cliente 2: sem as contagens da 1');
 });
+
+test('Etapa 5: Para gerar de base NEGOCIADA mostra "Revisar proposta" ao lado de "Gerar contrato"; os demais, não', async () => {
+  const proposta = '/admin/fechamentos/negociados/aaaaaaaa-0000-4000-8000-0000000000aa';
+  const aba = contratoUrl.listaDaUrl(new URLSearchParams('filtro=para-gerar')).aba;
+  const m = montar(async () => ok({ itens: [], proximoCursor: null, contagens, importados: [],
+    paraGerar: [fechamento(1, { revisarProposta: { titulo: 'Revisar proposta', href: proposta } }), fechamento(2)] }), aba);
+  const r = await m.ciclo();
+  const links = elementos(r).filter(e => e.type === Link && e.props.href !== '/clientes?acao=fechamento').map(e => [texto(e), e.props.href]);
+  assert.deepEqual(links, [
+    ['Gerar contrato', '/admin/fechamentos/1/revisao'], ['Revisar proposta', proposta],
+    ['Gerar contrato', '/admin/fechamentos/2/revisao'],
+  ]);
+});

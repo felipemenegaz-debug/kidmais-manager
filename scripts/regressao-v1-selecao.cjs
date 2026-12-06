@@ -407,6 +407,8 @@ const ESTADO_POSTGRES = {
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
   "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151" },
   "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "151" },
+  // 05/12/2026 (LOCAL): Etapa 5: revisão da proposta concluída (travas, situação do pedido, corridas).
+  "lib/fechamentos/propostas/servico-pos-conclusao.postgres.test.ts": { descartavel: "151" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.

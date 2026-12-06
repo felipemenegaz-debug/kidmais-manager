@@ -207,6 +207,45 @@ test('API exige autorização antes da consulta, valida clienteId e usa no-store
     assert.deepEqual(empresas, ['empresa-comprovada', 'empresa-comprovada']);
 });
 
+test('Etapa 5: pedido NEGOCIADA sem contrato oferece "Revisar proposta" para a proposta; com contrato ou TABELA, não', () => {
+    const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
+    const proposta = 'aaaaaaaa-0000-4000-8000-0000000000aa';
+    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
+    const negociada = classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: proposta }, true)!;
+    assert.deepEqual(negociada.revisarProposta, { titulo: 'Revisar proposta', href: `/admin/fechamentos/negociados/${proposta}` });
+    assert.match(negociada.proximoPasso, /use "Revisar proposta"/);
+    assert.equal('propostaId' in negociada || 'basePreco' in negociada, false, 'campos internos não saem na resposta');
+    // r2 (Astra r1 P2): TABELA não leva a chave; o objeto inteiro é o de staging (com o tomSituacao da F5, nulo sem contrato).
+    assert.deepEqual(classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, true), {
+        id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40,
+        criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null,
+        valorContratual: null, situacao: 'Aguardando contrato', tomSituacao: null, proximoPasso: 'Abrir a revisão e conferir os dados antes de gerar o contrato.',
+        acao: { titulo: 'Gerar contrato', href: '/admin/fechamentos/f1/revisao' }, acessoPublico: null,
+    });
+    assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: proposta, contratoId: 'c1', edicaoEstado: 'EM_ELABORACAO' }, true)!, false, 'com contrato: segue pelo contrato');
+    const html = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<Record<string, unknown>>, { itens: [negociada] }));
+    assert.ok(html.includes(`href="/admin/fechamentos/negociados/${proposta}"`), 'link para a proposta');
+    assert.match(html, /data-revisar-proposta/);
+    assert.equal((html.match(/Gerar contrato/g) ?? []).length, 1, 'a ação principal continua');
+    const tabela = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<Record<string, unknown>>, { itens: [classificarContratacao(base)!] }));
+    assert.doesNotMatch(tabela, /Revisar proposta/);
+});
+
+test('r2 (Astra r1 P2): chave FECHAMENTO_NEGOCIADO_ENABLED desligada: NEGOCIADA sem link e com o motivo; TABELA igual', () => {
+    const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
+    const base = { id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', formaPagamento: null, contratoId: null, contratoStatus: null, versaoId: null, edicaoEstado: null, documentoRevisado: false, valorContratual: null, temFesta: false, prioridadeRef: null, estadoReferencia: null, estadoPreparacao: null, temFluxo: false, temVigente: false };
+    const negociada = classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'aaaaaaaa-0000-4000-8000-0000000000aa' }, false)!;
+    assert.equal('revisarProposta' in negociada, false, 'sem endereço para uma página desligada');
+    assert.equal(negociada.proximoPasso, 'Gerar o contrato com o valor negociado. As condições negociadas só mudam pelo fechamento negociado, que está desligado no momento.');
+    const html = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<Record<string, unknown>>, { itens: [negociada] }));
+    assert.doesNotMatch(html, /fechamentos\/negociados/);
+    assert.match(html, /desligado no momento/);
+    assert.deepEqual(classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, false), classificarContratacao({ ...base, basePreco: 'TABELA', propostaId: null }, true));
+    // Sem argumento, vale o ambiente (desligada aqui, sem a variável).
+    assert.equal(process.env.FECHAMENTO_NEGOCIADO_ENABLED, undefined);
+    assert.equal('revisarProposta' in classificarContratacao({ ...base, basePreco: 'NEGOCIADA', propostaId: 'p' })!, false);
+});
+
 test('F5 r1: a ficha aplica o tom do selo comum (alerta destacado; assinado neutro)', () => {
     const css = { __esModule: true, default: new Proxy({}, { get: (_a, chave) => String(chave) }) };
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', { ...mocksLista, './festa.module.css': css });

@@ -6,8 +6,8 @@
 export type CorpoDeErro = { codigo?: unknown; erro?: unknown } | null | undefined;
 
 const FIXAS: Record<string, string> = {
-  PROPOSTA_ALTERADA: 'Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.',
-  PROPOSTA_REVISADA: 'Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.',
+  PROPOSTA_ALTERADA: 'Esta proposta mudou desde que você a abriu. Para não gravar por cima, abra a versão atual.',
+  PROPOSTA_REVISADA: 'Esta proposta mudou desde que você a abriu. Para não gravar por cima, abra a versão atual.',
   VALIDADE_NO_PASSADO: 'A validade da proposta precisa estar no futuro.',
   VALIDADE_APOS_EVENTO: 'A validade da proposta precisa terminar antes do início da festa.',
   HORARIO_NAO_DISPONIVEL: 'Este horário está ocupado na agenda. Escolha outro horário ou outra data.',
@@ -31,11 +31,17 @@ const FIXAS: Record<string, string> = {
   DADOS_INVALIDOS: 'Confira os campos: há algum valor faltando ou fora do formato.',
   NAO_INSTALADO: 'O fechamento negociado ainda não está disponível nesta instalação.',
   NAO_ENCONTRADO: 'Página não encontrada.',
+  // Etapa 5: revisão de proposta concluída.
+  UNIDADE_INVARIANTE: 'A unidade de um pedido concluído não muda. Para outra unidade, cancele o pedido e faça uma nova proposta.',
+  NOME_REFERENCIA_FIXO: 'O nome de referência de uma proposta concluída não muda.',
+  PROPOSTA_NAO_CONCLUIDA: 'Esta proposta não está concluída. Recarregue a página para ver a situação atual.',
 };
 
 /** Códigos cujo texto do servidor já é uma frase simples para a pessoa (com nome do pacote, convidados etc.). */
 const COM_TEXTO_DO_SERVIDOR = new Set([
   'PACOTE_SEM_LINHA_NA_TABELA', 'CONVIDADOS_ACIMA_DO_PACOTE', 'SEM_SALAO_PARA_CONVIDADOS', 'CONDICAO_PIX_INVALIDA',
+  // Etapa 5: o servidor diz por que o pedido não aceita mais revisão (pré-reserva, contrato, assinado, cancelado).
+  'REVISAO_POS_CONCLUSAO_BLOQUEADA',
 ]);
 
 export const MENSAGEM_GENERICA = 'Não foi possível concluir agora. Tente de novo em instantes.';

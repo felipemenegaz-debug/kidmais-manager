@@ -291,7 +291,8 @@ type Referencia = {
  * Os valores cobrados são sempre os PUBLICADOS na versão: só as referências mudam. Revisão = 409 PROPOSTA_PRECISA_REVISAO.
  */
 type AdicionalDaVersao = { adicional_id: string; preco_adicional_id: string };
-async function reancorar(tx: DbExecutor, empresaId: string, c: ConteudoProposta, v: LinhaPublica, adicionaisVersao: AdicionalDaVersao[]) {
+type VersaoReferencia = Pick<LinhaPublica, "pacote_id" | "tabela_preco_id" | "preco_pacote_id">;
+async function reancorar(tx: DbExecutor, empresaId: string, c: ConteudoProposta, v: VersaoReferencia, adicionaisVersao: AdicionalDaVersao[]) {
   let tabelaId: string; let categoriaHorario: string;
   try {
     const ctx = await obterContextoComercial({ data: c.data, configuracaoAgendaId: c.configuracaoId, empresaId }, tx);
@@ -343,6 +344,50 @@ async function reancorar(tx: DbExecutor, empresaId: string, c: ConteudoProposta,
     precoDoAdicional.set(a.adicional_id, preco.id);
   }
   return { referencia, precoDoAdicional };
+}
+
+/**
+ * Campos comerciais e físicos de uma versão PUBLICADA para o fechamento negociado: referência reancorada (R2-7), itens com
+ * os valores publicados, fotografia do pacote (descrição e duração congeladas, P2-2), composição publicada, convidados,
+ * totais e pagamento. Extraído da conclusão (etapa 4) sem mudar o resultado, para a revisão pós-conclusão (etapa 5) aplicar
+ * exatamente a mesma regra ao fechamento existente.
+ */
+export async function camposComerciaisDaVersao(
+  tx: DbExecutor, empresaId: string, versao: VersaoReferencia & { id: string }, c: ConteudoProposta,
+) {
+  const adicionaisVersao = (await tx.query<{ adicional_id: string; preco_adicional_id: string; nome_aplicado: string; unidade_cobranca_aplicada: string;
+    quantidade: number; valor_unitario_aplicado: string; valor_total: string }>(
+    `SELECT adicional_id::text AS adicional_id, preco_adicional_id::text AS preco_adicional_id, nome_aplicado, unidade_cobranca_aplicada,
+            quantidade, valor_unitario_aplicado::text AS valor_unitario_aplicado, valor_total::text AS valor_total
+       FROM proposta_fechamento_versao_adicionais WHERE versao_id = $1::uuid ORDER BY nome_aplicado, adicional_id`, [versao.id])).rows;
+  const { referencia, precoDoAdicional } = await reancorar(tx, empresaId, c, versao, adicionaisVersao);
+  const observacoesPorAdicional = new Map(c.adicionais.map((a) => [a.adicionalId, a.observacao]));
+  const adicionais: AdicionalNegociado[] = adicionaisVersao.map((a) => ({
+    adicionalId: a.adicional_id, precoAdicionalId: precoDoAdicional.get(a.adicional_id) ?? precisaRevisao("ADICIONAL_SEM_PRECO_NA_TABELA"), nomeAplicado: a.nome_aplicado,
+    unidadeCobrancaAplicada: a.unidade_cobranca_aplicada, quantidade: Number(a.quantidade),
+    valorUnitarioCentavos: Math.round(Number(a.valor_unitario_aplicado) * 100), valorTotalCentavos: Math.round(Number(a.valor_total) * 100),
+    observacoes: observacoesPorAdicional.get(a.adicional_id) ?? null,
+  }));
+  return {
+    propostaVersaoId: versao.id,
+    dataEvento: c.data, horarioInicio: c.inicio, horarioFim: c.fim, configuracaoAgendaId: c.configuracaoId,
+    pacoteId: versao.pacote_id!,
+    referencia,
+    // Descrição e duração CONGELADAS na versão (P2-2); versão publicada antes disso não as tem: campo opcional ausente (null).
+    pacoteFotografia: { id: c.pacote.id, codigo: c.pacote.codigo, nome: c.pacote.nome,
+      descricao: c.pacote.descricao ?? null, duracaoMinutos: c.pacote.duracaoMinutos ?? null },
+    composicaoPublicada: {
+      inclusos: c.pacoteComposicao.inclusos,
+      buffet: c.pacoteComposicao.buffet.map(({ categoriaId, codigo, nome, modo, escolhasMin, escolhasMax }) => ({ categoriaId, codigo, nome, modo, escolhasMin, escolhasMax })),
+      itensEspecificos: c.pacoteComposicao.itensEspecificos,
+    },
+    convidados: c.convidados.reais, convidadosFaturados: c.convidados.faturados,
+    pacoteCentavos: c.composicao.pacoteCentavos, adicionaisCentavos: c.composicao.adicionaisCentavos, totalCentavos: c.composicao.totalCentavos,
+    adicionais,
+    forma: c.pagamento.forma as FormaPagamentoPretendida,
+    descontoPercentual: c.pagamento.descontoPercentual,
+    condicaoPix: c.pagamento.condicaoPix,
+  };
 }
 
 /**
@@ -461,47 +506,18 @@ export async function concluirProposta(tx: DbExecutor, empresaId: string, raw: u
   }
   if (c.salao && !(await preferidoInstalado(tx))) precisaRevisao("SALAO_SEM_106");
 
-  // 10.
-  const adicionaisVersao = (await tx.query<{ adicional_id: string; preco_adicional_id: string; nome_aplicado: string; unidade_cobranca_aplicada: string;
-    quantidade: number; valor_unitario_aplicado: string; valor_total: string }>(
-    `SELECT adicional_id::text AS adicional_id, preco_adicional_id::text AS preco_adicional_id, nome_aplicado, unidade_cobranca_aplicada,
-            quantidade, valor_unitario_aplicado::text AS valor_unitario_aplicado, valor_total::text AS valor_total
-       FROM proposta_fechamento_versao_adicionais WHERE versao_id = $1::uuid ORDER BY nome_aplicado, adicional_id`, [p.versao_id])).rows;
-  const { referencia, precoDoAdicional } = await reancorar(tx, empresaId, c, p, adicionaisVersao);
+  // 10. Referência reancorada e itens da versão (o mesmo montador da revisão pós-conclusão, etapa 5).
+  const comerciais = await camposComerciaisDaVersao(tx, empresaId, { id: p.versao_id, pacote_id: p.pacote_id, tabela_preco_id: p.tabela_preco_id, preco_pacote_id: p.preco_pacote_id }, c);
 
   // 11. Unidade publicada × a que o Core gravaria (R4-2), antes do INSERT (e conferida de novo depois).
   const decidida = await escopoDaEmpresa(tx, empresaId, p.estabelecimento_id, { exigirUnidade: true });
   if ((decidida.estabelecimentoId ?? null) !== (p.estabelecimento_id ?? null)) precisaRevisao("UNIDADE_DIVERGENTE");
 
   const buffet = await escolhasDaVersao(tx, p.versao_id, c, entrada.buffet);
-  const observacoesPorAdicional = new Map(c.adicionais.map((a) => [a.adicionalId, a.observacao]));
-  const adicionais: AdicionalNegociado[] = adicionaisVersao.map((a) => ({
-    adicionalId: a.adicional_id, precoAdicionalId: precoDoAdicional.get(a.adicional_id) ?? precisaRevisao("ADICIONAL_SEM_PRECO_NA_TABELA"), nomeAplicado: a.nome_aplicado,
-    unidadeCobrancaAplicada: a.unidade_cobranca_aplicada, quantidade: Number(a.quantidade),
-    valorUnitarioCentavos: Math.round(Number(a.valor_unitario_aplicado) * 100), valorTotalCentavos: Math.round(Number(a.valor_total) * 100),
-    observacoes: observacoesPorAdicional.get(a.adicional_id) ?? null,
-  }));
-
   // 12.
   const { fechamento } = await criarFechamentoNegociadoNaTransacao({
-    propostaId: p.id, propostaVersaoId: p.versao_id, empresaId, estabelecimentoId: p.estabelecimento_id,
-    dataEvento: c.data, horarioInicio: c.inicio, horarioFim: c.fim, configuracaoAgendaId: c.configuracaoId,
-    pacoteId: p.pacote_id!,
-    referencia,
-    // Descrição e duração CONGELADAS na versão (P2-2); versão publicada antes disso não as tem: campo opcional ausente (null).
-    pacoteFotografia: { id: c.pacote.id, codigo: c.pacote.codigo, nome: c.pacote.nome,
-      descricao: c.pacote.descricao ?? null, duracaoMinutos: c.pacote.duracaoMinutos ?? null },
-    composicaoPublicada: {
-      inclusos: c.pacoteComposicao.inclusos,
-      buffet: c.pacoteComposicao.buffet.map(({ categoriaId, codigo, nome, modo, escolhasMin, escolhasMax }) => ({ categoriaId, codigo, nome, modo, escolhasMin, escolhasMax })),
-      itensEspecificos: c.pacoteComposicao.itensEspecificos,
-    },
-    convidados: c.convidados.reais, convidadosFaturados: c.convidados.faturados,
-    pacoteCentavos: c.composicao.pacoteCentavos, adicionaisCentavos: c.composicao.adicionaisCentavos, totalCentavos: c.composicao.totalCentavos,
-    adicionais,
-    forma: c.pagamento.forma as FormaPagamentoPretendida,
-    descontoPercentual: c.pagamento.descontoPercentual,
-    condicaoPix: c.pagamento.condicaoPix,
+    propostaId: p.id, empresaId, estabelecimentoId: p.estabelecimento_id,
+    ...comerciais,
     clienteId: cliente.id, aniversarianteId: aniversariante.aniversariante.id, responsavelAdicionalId: responsavel?.id ?? null,
     idadeAniversarianteEvento: entrada.aniversariante.idade ?? null, temaFesta: entrada.temaFesta ?? null,
     observacoesCliente: entrada.observacoesCliente ?? null,

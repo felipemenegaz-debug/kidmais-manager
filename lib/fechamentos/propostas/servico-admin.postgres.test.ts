@@ -34,7 +34,41 @@ type Servico = typeof import("./servico-admin.ts");
 type Buffet = typeof import("../../comercial/catalogo-buffet.ts");
 type PacotesAdmin = typeof import("../../comercial/pacotes-admin.ts");
 type Tenant = typeof import("../../saas/provar-tenant.ts");
-const servicoBruto = () => carregar<Servico>("lib/fechamentos/propostas/servico-admin.ts");
+/**
+ * r3 (Astra r2 P1): a publicação exige a `assinaturaCondicoes` que a prévia devolve. Este auxiliar faz o que a tela faz:
+ * pede a prévia com a MESMA entrada (sem os campos da gravação) no mesmo tenant e envia a assinatura. A prévia roda num
+ * SAVEPOINT (é só leitura; se ela recusar — papel, situação, horário —, nada da transação do teste se perde) e, sem
+ * prévia válida, vai uma assinatura que não confere: a recusa esperada pelo teste vem antes da comparação. Corpo que já
+ * traz `assinaturaCondicoes` passa como está (os testes da assinatura mandam a sua).
+ */
+const CAMPOS_DA_GRAVACAO = new Set(["chavePublicacao", "estadoEsperado", "versaoBaseEsperada", "assinaturaCondicoes"]);
+const SEM_PREVIA = "0".repeat(64);
+let savepointsDaPrevia = 0;
+async function comAssinaturaDaPrevia(tx: { query: (sql: string) => Promise<unknown> }, corpo: unknown,
+  previa: (entrada: Record<string, unknown>) => Promise<{ assinaturaCondicoes: string | null }>) {
+  if (!corpo || typeof corpo !== "object" || "assinaturaCondicoes" in corpo) return corpo;
+  const entradaDaPrevia = Object.fromEntries(Object.entries(corpo).filter(([k]) => !CAMPOS_DA_GRAVACAO.has(k)));
+  const nome = `previa_assinatura_${++savepointsDaPrevia}`;
+  let emTransacao = true;
+  try { await tx.query(`SAVEPOINT ${nome}`); } catch { emTransacao = false; }
+  let assinatura = SEM_PREVIA;
+  try {
+    assinatura = (await previa(entradaDaPrevia)).assinaturaCondicoes ?? SEM_PREVIA;
+    if (emTransacao) await tx.query(`RELEASE SAVEPOINT ${nome}`);
+  } catch {
+    if (emTransacao) await tx.query(`ROLLBACK TO SAVEPOINT ${nome}`);
+  }
+  return { ...corpo, assinaturaCondicoes: assinatura };
+}
+const servicoBruto = (): Servico => {
+  const s = carregar<Servico>("lib/fechamentos/propostas/servico-admin.ts");
+  return new Proxy(s, { get(alvo, nome, rec) {
+    const original = Reflect.get(alvo, nome, rec);
+    if (nome !== "publicarProposta" && nome !== "publicarRevisao") return original;
+    return async (tx: never, tenant: never, propostaId: string, raw: unknown, c: never) =>
+      (original as (...x: unknown[]) => unknown)(tx, tenant, propostaId, await comAssinaturaDaPrevia(tx, raw, (e) => alvo.previaNoTenant(tx, tenant, e)), c);
+  } });
+};
 type EstadoT = { situacao: string; versaoVigenteId: string | null; marcaRascunho: string | null; geracaoLink: string | null };
 const GRAVACOES = new Set(["salvarRascunho", "publicarProposta", "publicarRevisao", "gerarNovoLink", "cancelarProposta"]);
 /**
@@ -710,8 +744,9 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
         () => lista.GET!(pedido(url(""))), () => lista.POST!(pedido(url(""), entrada(f))),
         () => daData.GET!(pedido(url("/da-data", `&data=${DATA}`))), () => previa.POST!(pedido(url("/previa"), entrada(f))),
         () => detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)), () => detalhe.PUT!(pedido(url(`/${pid}`), { ...entrada(f), estadoEsperado: E0 }, "PUT"), comId(pid)),
-        () => publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, E0)), comId(pid)),
-        () => revisar.POST!(pedido(url(`/${pid}/revisar`), pubE(f, E0)), comId(pid)),
+        // r3: assinatura no formato (a chave desligada e a falta da 151 respondem antes de conferir as condições).
+        () => publicar.POST!(pedido(url(`/${pid}/publicar`), { ...pubE(f, E0), assinaturaCondicoes: "0".repeat(64) }), comId(pid)),
+        () => revisar.POST!(pedido(url(`/${pid}/revisar`), { ...pubE(f, E0), assinaturaCondicoes: "0".repeat(64) }), comId(pid)),
         () => novoLink.POST!(pedido(url(`/${pid}/novo-link`), { estadoEsperado: E0 }), comId(pid)),
         () => cancelar.POST!(pedido(url(`/${pid}/cancelar`), { motivo: "Prova", estadoEsperado: E0 }), comId(pid)),
       ];
@@ -736,7 +771,7 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       }
       sessao = sessaoEquipe;
       // R2 P3-2: no MESMO savepoint sem a 151, a Equipe recebe 403 ao publicar (papel antes da instalação).
-      const equipeSem151 = await json(await publicar.POST!(pedido(url(`/${randomUUID()}/publicar`), pubE(f, E0)), comId(randomUUID())));
+      const equipeSem151 = await json(await publicar.POST!(pedido(url(`/${randomUUID()}/publicar`), { ...pubE(f, E0), assinaturaCondicoes: "0".repeat(64) }), comId(randomUUID())));
       assert.deepEqual({ status: equipeSem151.status, codigo: equipeSem151.corpo.codigo }, { status: 403, codigo: "PAPEL_NAO_AUTORIZADO" });
       await a.query("ROLLBACK TO SAVEPOINT sem151");
 
@@ -748,6 +783,14 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       let estado = preparada.corpo.data?.estado;
       assert.equal(preparada.corpo.data?.marcaCriacao, (estado as { marcaRascunho: string }).marcaRascunho);
       assert.equal((await json(await previa.POST!(pedido(url("/previa"), entrada(f))))).status, 200);
+      // r3 (Astra r2 P1): como a tela, a publicação pela rota leva a assinatura que a rota da prévia devolveu.
+      const assinada = async (corpo: Record<string, unknown>) => {
+        const { chavePublicacao: _c, estadoEsperado: _e, ...semGravacao } = corpo;
+        void _c; void _e;
+        const p = await json(await previa.POST!(pedido(url("/previa"), semGravacao)));
+        assert.equal(p.status, 200, JSON.stringify(p.corpo));
+        return { ...corpo, assinaturaCondicoes: String((p.corpo.data as { assinaturaCondicoes?: string } | undefined)?.assinaturaCondicoes) };
+      };
       // r4: estado esperado ausente = 400 pela rota em cada uma das cinco gravações, nada gravado.
       sessao = sessaoGestao;
       for (const [nome, chamar] of [
@@ -766,10 +809,20 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       assert.equal(put1.status, 200, JSON.stringify(put1.corpo));
       estado = put1.corpo.data?.estado;
       // Equipe não publica: 403.
-      const negado = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, estado)), comId(pid)));
+      const negado = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), await assinada(pubE(f, estado))), comId(pid)));
       assert.equal(negado.status, 403, JSON.stringify(negado.corpo));
       sessao = sessaoGestao;
-      const pub = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, estado)), comId(pid)));
+      // r3 (Astra r2 P1): sem a assinatura = 400; assinatura que não confere = 409 CONDICOES_MUDARAM com a prévia nova
+      // em `detalhes.previa` (conteúdo e assinatura) para a tela mostrar; nada publicado.
+      const semAssinatura = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), pubE(f, estado)), comId(pid)));
+      assert.deepEqual({ status: semAssinatura.status, codigo: semAssinatura.corpo.codigo }, { status: 400, codigo: "DADOS_INVALIDOS" });
+      const mudou = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), { ...pubE(f, estado), assinaturaCondicoes: "0".repeat(64) }), comId(pid)));
+      assert.deepEqual({ status: mudou.status, codigo: mudou.corpo.codigo }, { status: 409, codigo: "CONDICOES_MUDARAM" }, JSON.stringify(mudou.corpo));
+      const previaMudou = (mudou.corpo as { detalhes?: { previa?: { assinaturaCondicoes?: string; conteudo?: { composicao?: unknown } } } }).detalhes?.previa;
+      assert.match(String(previaMudou?.assinaturaCondicoes), /^[0-9a-f]{64}$/);
+      assert.ok(previaMudou?.conteudo?.composicao, "a prévia nova vem com o conteúdo");
+      assert.equal((await situacao(pid)).situacao, "RASCUNHO", "nada publicado");
+      const pub = await json(await publicar.POST!(pedido(url(`/${pid}/publicar`), await assinada(pubE(f, estado))), comId(pid)));
       assert.equal(pub.status, 200, JSON.stringify(pub.corpo));
       assert.match(String(pub.corpo.data?.token), /^[A-Za-z0-9_-]{43}$/);
       // r3: o endereço do buffet vem com o token (a tela mostra o link mesmo se a releitura falhar).
@@ -785,7 +838,7 @@ test("rotas HTTP com Request real: chave desligada 404, sem a 151 503, caminho f
       estado = put2.corpo.data?.estado;
       // O GET devolve o mesmo estado que a última gravação.
       assert.deepEqual((await json(await detalhe.GET!(pedido(url(`/${pid}`)), comId(pid)))).corpo.data?.estado, estado);
-      const rev = await json(await revisar.POST!(pedido(url(`/${pid}/revisar`), pubE(f, estado, { convidados: 33 })), comId(pid)));
+      const rev = await json(await revisar.POST!(pedido(url(`/${pid}/revisar`), await assinada(pubE(f, estado, { convidados: 33 }))), comId(pid)));
       assert.equal(rev.status, 200, JSON.stringify(rev.corpo));
       estado = rev.corpo.data?.estado;
       const link = await json(await novoLink.POST!(pedido(url(`/${pid}/novo-link`), { estadoEsperado: estado }), comId(pid)));
@@ -1371,5 +1424,109 @@ test("Etapa 3 r4: casos nomeados (cancelar depois de outra aba publicar, Beto e 
     assert.equal(c3.estado.situacao, "EMITIDA", "a repetição mostra que outra aba publicou");
     assert.equal(c3.marcaCriacao, c1.marcaCriacao);
     assert.notEqual(c3.estado.marcaRascunho, c3.marcaCriacao);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// r3 (Astra r2 P1): a gravação fica presa às condições RESOLVIDAS que a Gestão conferiu na prévia.
+
+/**
+ * r3: o preço do adicional muda na tabela (o gatilho 030 protege o preço já usado; a prova força a mudança como réplica,
+ * só nesta transação, que é desfeita no fim do cenário).
+ */
+async function mudarPrecoAdicional(valor: number, onde: string, args: unknown[]) {
+  await a.query("SET LOCAL session_replication_role = replica");
+  await a.query(`UPDATE precos_adicional SET valor = ${valor} WHERE ${onde}`, args);
+  await a.query("SET LOCAL session_replication_role = origin");
+}
+/**
+ * r3 (Astra r2 P1): recusa conferida DENTRO da transação, antes de desfazer: `verificar` roda com o que o serviço deixou
+ * no banco no instante da recusa (prova que nada foi gravado antes do erro, não só depois do ROLLBACK).
+ */
+async function recusaVendo(p: () => Promise<unknown>, codigo: string, verificar: () => Promise<void>, db: Client = a) {
+  await db.query("SAVEPOINT recusa_vendo");
+  type ErroVisto = Erro & { detalhes?: Record<string, unknown>; details?: Record<string, unknown> };
+  let erro = null as ErroVisto | null;
+  try { await p(); } catch (e) { erro = e as ErroVisto; }
+  try {
+    assert.ok(erro, `${codigo}: passou`);
+    assert.equal(erro.code, codigo, `${codigo}: ${erro.code} ${erro.message}`);
+    await verificar();
+  } finally { await db.query("ROLLBACK TO SAVEPOINT recusa_vendo"); }
+  return erro!;
+}
+type PreviaDoErro = { horario: { situacao: string }; assinaturaCondicoes: string;
+  conteudo: { pagamento: { descontoPercentual: number }; composicao: { totalCentavos: number; valorContratoCentavos: number; descontoPercentual: number };
+    adicionais: Array<{ valorUnitarioCentavos: number; valorTotalCentavos: number }>; salao: { id: string; nome: string } | null } };
+const previaDoErro = (e: { detalhes?: Record<string, unknown>; details?: Record<string, unknown> }) =>
+  ((e.detalhes ?? e.details ?? {}) as { previa: PreviaDoErro }).previa;
+
+test("r3 P1: publicar e revisar — regra de pagamento e preço do adicional mudam entre a prévia e o POST: 409 CONDICOES_MUDARAM com a prévia nova, nada gravado; com a assinatura atual, grava; a repetição pela chave vem antes", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const f = await montar();
+    const s = servicoBruto();
+    const r = await preparar(f);
+    const versoesPublicadas = (pid: string) => n(`SELECT count(*)::int AS n FROM proposta_fechamento_versoes WHERE proposta_id = $1::uuid AND publicada`, [pid]);
+
+    // ---- publicarProposta
+    const e1 = entrada(f);
+    const p1 = await s.previaNoTenant(executor(a), T(f.gestao), e1);
+    assert.equal(p1.conteudo?.pagamento.descontoPercentual, 10);
+    assert.match(String(p1.assinaturaCondicoes), /^[0-9a-f]{64}$/);
+    assert.equal((await s.previaNoTenant(executor(a), T(f.gestao), entrada(f))).assinaturaCondicoes, p1.assinaturaCondicoes, "assinatura determinística (validade fora)");
+    const corpo1 = { ...e1, chavePublicacao: `pub-${randomUUID()}`, estadoEsperado: r.estado };
+    // A regra da empresa passa de 10% para 5% depois da prévia.
+    await a.query(`UPDATE empresa_regras_pagamento SET pix_avista_percentual = 5 WHERE empresa_id = $1::uuid`, [f.c.empresa]);
+    const nada = async () => {
+      const sit = await situacao(r.propostaId);
+      assert.deepEqual([sit.situacao, sit.token_hash, sit.versao_vigente_id], ["RASCUNHO", null, null], "nada publicado no instante da recusa");
+      assert.equal(await versoesPublicadas(r.propostaId), 0);
+    };
+    const m1 = previaDoErro(await recusaVendo(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo1, assinaturaCondicoes: p1.assinaturaCondicoes }, ctx()),
+      "CONDICOES_MUDARAM", nada));
+    assert.equal(m1.horario.situacao, "LIVRE");
+    assert.equal(m1.conteudo.pagamento.descontoPercentual, 5, "a prévia nova traz o percentual novo");
+    assert.notEqual(m1.conteudo.composicao.valorContratoCentavos, p1.conteudo?.composicao.valorContratoCentavos);
+    assert.notEqual(m1.assinaturaCondicoes, p1.assinaturaCondicoes);
+    // O preço do adicional muda depois da prévia nova: a assinatura da prévia nova também não vale mais.
+    await mudarPrecoAdicional(40, `adicional_id = $1::uuid`, [f.adicional]);
+    const m2 = previaDoErro(await recusaVendo(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo1, assinaturaCondicoes: m1.assinaturaCondicoes }, ctx()),
+      "CONDICOES_MUDARAM", nada));
+    assert.equal(m2.conteudo.adicionais[0].valorUnitarioCentavos, 4_000, "preço novo do adicional na prévia nova");
+    assert.notEqual(m2.assinaturaCondicoes, m1.assinaturaCondicoes);
+    // Com a assinatura atual (a que a tela mostrou no 409), grava o que foi mostrado.
+    const pub = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo1, assinaturaCondicoes: m2.assinaturaCondicoes }, ctx());
+    const v1 = (await a.query<{ c: { composicao: unknown; pagamento: { descontoPercentual: number } } }>(`SELECT conteudo AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [pub.versaoId])).rows[0].c;
+    assert.deepEqual(v1.composicao, m2.conteudo.composicao, "grava a composição que a Gestão conferiu");
+    assert.equal(v1.pagamento.descontoPercentual, 5);
+    // Repetição idempotente pela chave: vem antes da assinatura (mesmo com a assinatura antiga).
+    await a.query(`UPDATE empresa_regras_pagamento SET pix_avista_percentual = 7 WHERE empresa_id = $1::uuid`, [f.c.empresa]);
+    const repetida = await s.publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...corpo1, assinaturaCondicoes: p1.assinaturaCondicoes }, ctx());
+    assert.equal(repetida.repetida, true);
+    assert.equal(repetida.versaoId, pub.versaoId);
+    await a.query(`UPDATE empresa_regras_pagamento SET pix_avista_percentual = 10 WHERE empresa_id = $1::uuid`, [f.c.empresa]);
+
+    // ---- publicarRevisao
+    const estado = (await s.estadoDaProposta(executor(a), f.c.empresa, r.propostaId))!;
+    const e2 = entrada(f, { convidados: 40, minimoFaturavel: 40 });
+    const p2 = await s.previaNoTenant(executor(a), T(f.gestao), e2);
+    const corpo2 = { ...e2, chavePublicacao: `pub-${randomUUID()}`, estadoEsperado: estado };
+    await a.query(`UPDATE empresa_regras_pagamento SET pix_avista_percentual = 5 WHERE empresa_id = $1::uuid`, [f.c.empresa]);
+    const intacta = async () => {
+      const sit = await situacao(r.propostaId);
+      assert.equal(sit.versao_vigente_id, pub.versaoId, "a vigente não mudou no instante da recusa");
+      assert.equal(await versoesPublicadas(r.propostaId), 1);
+    };
+    const m3 = previaDoErro(await recusaVendo(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...corpo2, assinaturaCondicoes: p2.assinaturaCondicoes }, ctx()),
+      "CONDICOES_MUDARAM", intacta));
+    assert.equal(m3.conteudo.pagamento.descontoPercentual, 5);
+    await mudarPrecoAdicional(45, `adicional_id = $1::uuid`, [f.adicional]);
+    const m4 = previaDoErro(await recusaVendo(() => s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...corpo2, assinaturaCondicoes: m3.assinaturaCondicoes }, ctx()),
+      "CONDICOES_MUDARAM", intacta));
+    assert.equal(m4.conteudo.adicionais[0].valorUnitarioCentavos, 4_500);
+    const rev = await s.publicarRevisao(executor(a), T(f.gestao), r.propostaId, { ...corpo2, assinaturaCondicoes: m4.assinaturaCondicoes }, ctx());
+    const v2 = (await a.query<{ c: { composicao: unknown } }>(`SELECT conteudo AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [rev.versaoId])).rows[0].c;
+    assert.deepEqual(v2.composicao, m4.conteudo.composicao);
+    assert.equal((await situacao(r.propostaId)).versao_vigente_id, rev.versaoId);
   });
 });
