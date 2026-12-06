@@ -5,6 +5,8 @@ import { agendaPorEscopoInstalada, escopoDaEmpresa } from "../disponibilidade/es
 import { AvailabilityServiceError } from "../disponibilidade/services/errors.ts";
 import { escopoCatalogoPublico } from "./catalogo-publico.ts";
 import { CODIGO_EMPRESA_PUBLICA, confirmarEmpresaPublica } from "../http/empresas-publicas.ts";
+import { empresaDaPropostaPublica } from "../fechamentos/propostas/empresa-publica.ts";
+import { CABECALHO_CONTEXTO_PROPOSTA, contextoPropostaValido } from "../fechamentos/propostas/contexto-identificacao.ts";
 
 /**
  * Cotação/fechamento públicos por empresa (Etapa 3). Dois caminhos:
@@ -44,7 +46,21 @@ export function codigoEmpresaDoPedido(url: string | URL): string | null {
  * Escopo da identidade pública (CPF/OTP) pelo mesmo endereço da cotação: endereço atual = empresa configurada
  * no servidor + legado sem empresa (anterior à 054, nascido na instalação); endereço por código = só a empresa.
  */
-export async function escopoIdentidadePublica(conexao: () => DbExecutor, url: string | URL) {
+export async function escopoIdentidadePublica(conexao: () => DbExecutor, url: string | URL, cabecalhos?: { get(nome: string): string | null }) {
+  // Fechamento negociado por link (151, Etapa 4): a página da proposta identifica a cliente na MESMA empresa das rotas da
+  // proposta (sem exigir a cotação pública) SOMENTE com o contexto selado emitido numa abertura válida e a proposta ainda
+  // aberta (P1-1 do Astra r1). Sem contexto válido, nada muda: segue a regra de hoje da cotação pública, abaixo.
+  const selo = cabecalhos?.get(CABECALHO_CONTEXTO_PROPOSTA);
+  if (selo && new URL(url).searchParams.get("fluxo") === "proposta" && process.env.FECHAMENTO_NEGOCIADO_ENABLED === "true") {
+    const db = conexao();
+    let empresaId: string | null = null;
+    try {
+      empresaId = await empresaDaPropostaPublica(db, new URL(url).searchParams.get("empresa"));
+    } catch {
+      empresaId = null;
+    }
+    if (empresaId && await contextoPropostaValido(db, empresaId, selo)) return { empresaId, incluirLegadoSemEmpresa: false };
+  }
   const escopo = await escopoCotacaoPublica(conexao, codigoEmpresaDoPedido(url));
   return { empresaId: escopo.empresaId, incluirLegadoSemEmpresa: !escopo.porCodigo };
 }

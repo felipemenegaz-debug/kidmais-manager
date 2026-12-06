@@ -40,6 +40,7 @@ import {
   type ReferenciasComerciaisContrato,
 } from "../repositories";
 import { lerFotografiaPacoteVigente } from "./fotografia-pacote";
+import { lerComercialNegociado, type ComercialNegociado } from "./negociada-snapshot";
 import { ContratoServiceError } from "./errors";
 import type {
   ContratoServiceContext,
@@ -60,8 +61,10 @@ export function montarSnapshotContratoV1(input: {
   referencias: ReferenciasComerciaisContrato;
   /** false só na conferência de contrato histórico (importação), cujo contratante vem do próprio cadastro conferido. */
   exigirCadastroCompleto?: boolean;
+  /** 151 (R2-12): dados negociados do fechamento NEGOCIADA; null/ausente = snapshot de hoje, sem o bloco. */
+  negociada?: ComercialNegociado | null;
 }): ContratoSnapshotV1 {
-  const { fechamento, cliente, aniversariante, responsavelAdicional, adicionais, referencias, exigirCadastroCompleto = true } = input;
+  const { fechamento, cliente, aniversariante, responsavelAdicional, adicionais, referencias, exigirCadastroCompleto = true, negociada = null } = input;
   if (fechamento.condicaoPagamento && (
     fechamento.condicaoPagamento.forma !== fechamento.formaPagamentoPretendida ||
     !["APROVADA", "DISPENSADA"].includes(fechamento.condicaoPagamento.revisaoStatus) ||
@@ -166,6 +169,7 @@ bombom: fechamento.buffetBombom ?? null,
         ...calcularCondicaoComercial(fechamento.valorAprovado ?? fechamento.valorTabela, fechamento.condicaoPagamento.forma, fechamento.condicaoPagamento.descontoPercentual),
         condicaoPagamento: fechamento.condicaoPagamento,
       } : {}),
+      ...(negociada ? { basePreco: "NEGOCIADA" as const, negociada } : {}),
     },
   };
 }
@@ -297,6 +301,7 @@ export async function carregarSnapshot(
     adicionais,
     referencias,
     exigirCadastroCompleto,
+    negociada: preparacao ? null : await lerComercialNegociado(tx, fechamento.id),
   });
   const snapshot = aplicada ? comFotografia(base, aplicada) : base;
   if (opcoes.salao === undefined) return { cliente, snapshot };

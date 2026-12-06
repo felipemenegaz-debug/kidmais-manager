@@ -140,6 +140,9 @@ test("preparar, salvar (rascunho único), prévia, publicar, revisar e detalhe; 
     assert.equal(r.numero, 1);
     assert.equal(r.conteudo.formato, 1);
     assert.equal(r.conteudo.pacote.codigo, "COMPLETA");
+    // Etapa 4 (P2-2): descrição e duração do pacote congeladas na versão, como estavam no catálogo na preparação.
+    const cat = (await a.query<{ descricao: string | null; duracao_minutos: number | null }>(`SELECT descricao, duracao_minutos FROM pacotes WHERE id = $1::uuid`, [f.c.pacote])).rows[0];
+    assert.deepEqual({ d: r.conteudo.pacote.descricao, m: r.conteudo.pacote.duracaoMinutos }, { d: cat.descricao, m: cat.duracao_minutos === null ? null : Number(cat.duracao_minutos) });
     assert.equal(r.conteudo.pagamento.descontoPercentual, 10);
     assert.equal(r.conteudo.adicionais[0].valorTotalCentavos, 2_550);
     assert.deepEqual(r.conteudo.pacoteComposicao.buffet.map((c) => c.opcoes.map((o) => o.itemNome)), [["Coxinha", "Empada"]]);

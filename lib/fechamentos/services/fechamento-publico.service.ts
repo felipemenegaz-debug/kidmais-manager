@@ -123,6 +123,9 @@ export type CriarFechamentoPublicoInput = Omit<
   cpfSemRevelarCadastro?: boolean;
 };
 
+/** Dados do pedido público que os auxiliares de cadastro usam (fluxo comum e conclusão da proposta negociada). */
+export type ContextoCadastroPublico = Pick<CriarFechamentoPublicoInput, "identidade" | "requestId" | "ip" | "userAgent" | "cpfSemRevelarCadastro">;
+
 export type CriarFechamentoPublicoResult = CriarFechamentoComercialResult & {
   cliente: {
     novo: boolean;
@@ -175,7 +178,7 @@ function diffCliente(before: ClienteRecord, after: ClienteRecord) {
 
 const ehPj = (dados: DadosClienteFechamentoPublico) => Boolean(dados.cnpj?.trim());
 
-function validarDadosClientePublico(dados: DadosClienteFechamentoPublico) {
+export function validarDadosClientePublico(dados: DadosClienteFechamentoPublico) {
   const pj = ehPj(dados);
   validarCadastroBasicoCliente({
     empresaId: null,
@@ -274,7 +277,7 @@ async function registrarDuplicidadesNovoCliente(
 /** Exportada para os testes de isolamento do CPF (lib/fechamentos/cpf-empresa-publica.test.ts). */
 export async function criarNovoCliente(
   dados: DadosClienteFechamentoPublico,
-  input: CriarFechamentoPublicoInput,
+  input: ContextoCadastroPublico,
   empresaId: string,
   tx: DbExecutor,
 ) {
@@ -381,7 +384,7 @@ const CNPJ_EXISTENTE = () => new FechamentoServiceError(
  */
 async function criarNovoClientePj(
   dados: DadosClienteFechamentoPublico,
-  input: CriarFechamentoPublicoInput,
+  input: ContextoCadastroPublico,
   empresaId: string,
   tx: DbExecutor,
 ) {
@@ -450,10 +453,10 @@ async function criarNovoClientePj(
   return cliente;
 }
 
-async function atualizarClienteConfirmado(
+export async function atualizarClienteConfirmado(
   cliente: ClienteRecord,
   dados: DadosClienteFechamentoPublico,
-  input: CriarFechamentoPublicoInput,
+  input: ContextoCadastroPublico,
   tx: DbExecutor,
 ) {
   // Documento do contratante: CPF para PF, CNPJ para PJ. O tipo vem do cadastro comprovado, nunca do formulário.
@@ -555,7 +558,7 @@ async function atualizarClienteConfirmado(
   return { cliente: atualizado, atualizado: diff.camposAlterados.length > 0 };
 }
 
-async function resolverAniversariante(
+export async function resolverAniversariante(
   cliente: ClienteRecord,
   dados: AniversarianteFechamentoPublico,
   tx: DbExecutor,
@@ -622,10 +625,10 @@ async function resolverAniversariante(
   return { aniversariante: criado, novo: true };
 }
 
-async function resolverResponsavelAdicional(
+export async function resolverResponsavelAdicional(
   cliente: ClienteRecord,
   nome: string | null | undefined,
-  input: CriarFechamentoPublicoInput,
+  input: ContextoCadastroPublico,
   tx: DbExecutor,
 ) {
   const nomeNormalizado = nome?.trim();
@@ -677,6 +680,14 @@ async function resolverResponsavelAdicional(
   );
 
   return criado;
+}
+
+/**
+ * R3-3: trava da cliente no modo que o vínculo de Marketing pede depois (FOR NO KEY UPDATE, conversao.ts:114), tomada
+ * antes da trava da data pelos dois criadores públicos (comum e proposta negociada).
+ */
+export async function travarClienteParaVinculo(tx: DbExecutor, clienteId: string) {
+  await tx.query(`SELECT 1 FROM clientes WHERE id = $1::uuid FOR NO KEY UPDATE`, [clienteId]);
 }
 
 const salaoIndisponivel = () => new FechamentoServiceError(
@@ -815,6 +826,10 @@ export async function criarFechamentoPublicoComIdentidade(
       clienteNovo = true;
     }
     await exigirModeloCompativelNoFechamento(tx, cliente);
+    // R3-3 (fechamento negociado): a trava da cliente, no modo do vínculo de Marketing (conversao.ts), vem ANTES da trava
+    // da data, como na conclusão da proposta negociada. Sem isso, as duas conclusões da mesma cliente na mesma data podiam
+    // travar em ordem inversa (40P01). Não muda resultado, só a ordem das travas.
+    await travarClienteParaVinculo(tx, cliente.id);
 
     const aniversariante = await resolverAniversariante(
       cliente,
