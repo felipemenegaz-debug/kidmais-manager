@@ -269,13 +269,27 @@ export async function pacoteIdDaEntrada(tx: DbExecutor, empresaId: string, pacot
   const codigo = codigoDoPacoteDaTela(pacoteTela, !dona);
   return codigo ? (await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, tx))?.id ?? null : null;
 }
+/**
+ * Recorte de production (06/12/2026): o nome da principal do regime vinha de `principalId`/`principalNome` de
+ * escopoEUnidadesDaEmpresa, que chegaram em staging com a D1 P2 (#650), fora deste recorte. Mesma leitura (linha do
+ * regime + estabelecimento da empresa), feita aqui só quando a empresa está no regime.
+ */
+async function nomeDaPrincipalNoRegime(tx: DbExecutor, empresaId: string, estabelecimentoId: string): Promise<string | null> {
+  const r = await tx.query<{ nome: string }>(
+    `SELECT p.nome FROM public.empresa_unidades_regime r
+       JOIN public.estabelecimentos p ON p.empresa_id = r.empresa_id AND p.id = r.principal_id
+      WHERE r.empresa_id = $1::uuid AND r.principal_id = $2::uuid`,
+    [empresaId, estabelecimentoId],
+  );
+  return r.rows[0]?.nome ?? null;
+}
 export async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: EntradaProposta, fisicoMantido: FisicoMantido | null = null): Promise<Resolvido> {
   // Unidade (R4-2): a decidida pela regra da agenda da empresa; com mais de uma, a escolha é obrigatória.
   const unidades = await escopoEUnidadesDaEmpresa(tx, empresaId, entrada.unidadeId, { exigirUnidade: true });
   const estabelecimentoId = unidades.escopo.estabelecimentoId;
   const unidade = estabelecimentoId
     ? { id: estabelecimentoId, nome: unidades.unidades.find((u) => u.id === estabelecimentoId)?.nome
-        ?? (unidades.principalId === estabelecimentoId ? unidades.principalNome : null) ?? "Unidade" }
+        ?? (unidades.emRegime ? await nomeDaPrincipalNoRegime(tx, empresaId, estabelecimentoId) : null) ?? "Unidade" }
     : null;
 
   // Pacote vigente da empresa comprovada (mesma tradução da tela do fechamento do painel).
