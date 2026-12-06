@@ -1,0 +1,784 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { dialogo } from '@/components/JanelaConfirmacao';
+import { adminFetch } from '@/lib/http/admin-fetch';
+import { PACOTES_FECHAMENTO_V1 } from '@/components/fechamento/data';
+import { usePermissoesAdmin } from '../PermissoesAdmin';
+import { resumoDasCausas, useCausasDoDia } from '../CausasDaIndisponibilidade';
+import { ROTULO_SITUACAO } from './PropostasDaData';
+import { mensagemDoErro } from './mensagens';
+import {
+  FORMAS, brl, comparacaoComTabela, dataCurta, entradaDoFormulario, formularioDaProposta,
+  formularioVazio, horarioDe, instanteCurto, linkDaProposta, partesDoHorario, type ConteudoCongelado, type Formulario,
+} from './formulario';
+import styles from '../revisao-fechamento.module.css';
+
+/**
+ * Fechamento negociado (etapa 3): editor da proposta (nova ou "Revisar proposta"). Usa as rotas da etapa 2
+ * (app/api/admin/propostas-fechamento/**); quem decide papel, horário, pacote e conta é o servidor. A tela só monta a
+ * entrada, mostra a prévia e traduz os erros. O link aparece UMA vez (publicação ou novo link) e não é guardado.
+ *
+ * r4 (Astra r3, troca de desenho): a tela guarda o `estado` da proposta (situação, versão vigente e marca do rascunho)
+ *   que corresponde ao formulário na tela e o reenvia em TODA gravação (salvar, publicar, revisar, novo link, cancelar).
+ *   O servidor confere sob a trava; qualquer diferença = 409 PROPOSTA_ALTERADA, nada gravado. A tela então mostra um
+ *   único quadro ("Abrir a versão atual"), com o formulário digitado visível e travado até o clique. Não há mais tabela de
+ *   diferenças, "Manter o que eu digitei" nem formulário pendente sobre outra base.
+ * - O `estado` só muda junto com o formulário: pela resposta de uma gravação desta tela ou por uma leitura que aplica o
+ *   formulário (abertura, depois da publicação, "Abrir a versão atual"). Leituras de acompanhamento não o mudam.
+ * - Prévia presa à revisão do formulário que a pediu; salvar/publicar travam os campos até o resultado.
+ * - Criação com chave de intenção gerada uma vez: repetir depois de resposta perdida devolve a mesma proposta; se o
+ *   estado devolvido não for o rascunho criado por esta tela, abre o quadro sem reaplicar o formulário.
+ */
+
+type Versao = { numero: number; publicada: boolean; publicadoEm: string | null; publicadoPor: string | null; validaAte: string | null; valorContratoCentavos: number | null };
+// r5 (Astra r4 P1): `geracaoLink` = geração do link (valor opaco do servidor; null sem link). Muda a cada novo link.
+type Estado = { situacao: string; versaoVigenteId: string | null; marcaRascunho: string | null; geracaoLink: string | null };
+type Detalhe = {
+  id: string; situacao: string; estado: Estado; nomeReferencia: string; linkEmitidoEm: string | null; fechamentoId: string | null;
+  enderecoBuffet: string | null;
+  vigente: { id: string; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
+  rascunho: { versaoBaseId: string | null; validaAte: string | null; motivoInterno: string | null; conteudo: ConteudoCongelado } | null;
+  versoes: Versao[];
+};
+type Horario = { inicio: string; fim: string; ajusteMinutos: number; status: string };
+type Periodo = { configuracaoId: string; nome: string; codigo: string; horarios: Horario[] };
+type Agenda = {
+  unidades: Array<{ id: string; nome: string }>; regime: { principalNome: string } | null;
+  pacotes: Array<{ id: string; nome: string }>; periodos: Periodo[] | null;
+};
+type Salao = { id: string; nome: string; elegivel: boolean; ocupacoes: unknown[] };
+type Adicional = { codigo?: string; nome: string; preco: number; unidadeCobranca: string };
+type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null };
+type Inicial = { unidadeId: string; data: string; pacote: string; configuracaoId: string };
+type Resultado = { ok: true; data: unknown } | { ok: false; mensagem: string; status: number; codigo: string };
+const API = '/api/admin/propostas-fechamento';
+const json = (corpo: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+
+async function chamar(url: string, init?: RequestInit): Promise<Resultado> {
+  try {
+    const r = await adminFetch(url, init ?? { cache: 'no-store' });
+    const corpo = await r.json().catch(() => null);
+    if (r.ok && corpo?.ok !== false) return { ok: true, data: corpo?.data ?? corpo };
+    return { ok: false, mensagem: mensagemDoErro(r.status, corpo), status: r.status, codigo: typeof corpo?.codigo === 'string' ? corpo.codigo : '' };
+  } catch {
+    return { ok: false, mensagem: mensagemDoErro(0, null), status: 0, codigo: '' };
+  }
+}
+
+/** Resposta perdida ou falha do servidor: o pedido pode ter sido gravado, então a repetição usa a mesma identidade. */
+const resultadoIncerto = (r: Resultado) => !r.ok && (r.status === 0 || r.status >= 500);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MENSAGEM_INCERTA = 'Não foi possível confirmar o resultado no servidor. O que você digitou foi mantido; tente de novo (repetir o mesmo pedido não duplica a proposta).';
+
+/**
+ * Gravação do editor (r3, Astra r2 P2): 2xx com corpo ilegível ou sem os campos esperados é resultado INCERTO (status 0),
+ * nunca sucesso; a tela libera os controles e a repetição usa a mesma identidade (chave de criação ou de publicação).
+ */
+async function gravar(url: string, init: RequestInit, valido: (d: Record<string, unknown>) => boolean): Promise<Resultado> {
+  const r = await chamar(url, init);
+  if (!r.ok) return r;
+  if (r.data && typeof r.data === 'object' && valido(r.data as Record<string, unknown>)) return r;
+  return { ok: false, mensagem: MENSAGEM_INCERTA, status: 0, codigo: 'RESPOSTA_INCERTA' };
+}
+const ehUuid = (v: unknown) => typeof v === 'string' && UUID.test(v);
+const texto = (v: unknown) => typeof v === 'string' && v.length > 0;
+const MARCA = /^[0-9a-f]{64}$/;
+/** Estado devolvido pelo servidor (r4; r5 com a geração do link): sem os quatro campos no formato, a resposta é incerta. */
+const estadoValido = (v: unknown): v is Estado => {
+  if (!v || typeof v !== 'object') return false;
+  const e = v as Record<string, unknown>;
+  return ['RASCUNHO', 'EMITIDA', 'CONCLUIDA', 'CANCELADA'].includes(e.situacao as string)
+    && (e.versaoVigenteId === null || ehUuid(e.versaoVigenteId))
+    && (e.marcaRascunho === null || (typeof e.marcaRascunho === 'string' && MARCA.test(e.marcaRascunho)))
+    && (e.geracaoLink === null || (typeof e.geracaoLink === 'string' && MARCA.test(e.geracaoLink)));
+};
+const mesmoEstado = (a: Estado | null, b: Estado | null) => Boolean(a && b)
+  && a!.situacao === b!.situacao && a!.versaoVigenteId === b!.versaoVigenteId && a!.marcaRascunho === b!.marcaRascunho
+  && a!.geracaoLink === b!.geracaoLink;
+const RESPOSTA = {
+  criacao: (d: Record<string, unknown>) => ehUuid(d.propostaId) && estadoValido(d.estado)
+    && (d.marcaCriacao === null || (typeof d.marcaCriacao === 'string' && MARCA.test(d.marcaCriacao))),
+  rascunho: (d: Record<string, unknown>) => ehUuid(d.propostaId) && texto(d.versaoId) && estadoValido(d.estado),
+  publicacao: (d: Record<string, unknown>) => texto(d.versaoId) && (d.token === null || typeof d.token === 'string') && estadoValido(d.estado),
+  novoLink: (d: Record<string, unknown>) => typeof d.token === 'string' && d.token.length > 0 && estadoValido(d.estado),
+  cancelamento: (d: Record<string, unknown>) => d.situacao === 'CANCELADA' && estadoValido(d.estado),
+  detalhe: (d: Record<string, unknown>) => ehUuid(d.id) && typeof d.situacao === 'string' && Array.isArray(d.versoes) && estadoValido(d.estado),
+};
+/** Conflito de estado (r4) e o código antigo da r1–r3: o mesmo quadro. */
+const CONFLITO = new Set(['PROPOSTA_ALTERADA', 'PROPOSTA_REVISADA']);
+
+/** Pacotes contratáveis da empresa (os mesmos da Agenda); a empresa dona do catálogo antigo usa a lista V1. */
+async function lerPacotes(): Promise<Array<{ id: string }>> {
+  const r = await chamar('/api/admin/disponibilidade');
+  const pacotes = r.ok && r.data && typeof r.data === 'object' ? (r.data as { pacotes?: unknown }).pacotes : null;
+  return Array.isArray(pacotes) ? pacotes as Array<{ id: string }> : PACOTES_FECHAMENTO_V1.map((p) => ({ id: p.id }));
+}
+
+/**
+ * Leitura presa à chave (endereço): a resposta de um endereço antigo nunca aparece no lugar da nova. Devolve null
+ * enquanto carrega, `{ erro: true }` quando a leitura falhou (ou veio fora do formato) e `{ valor }` quando leu.
+ */
+function useLeitura<T>(url: string | null, extrair: (corpo: Record<string, unknown>) => T | null) {
+  const [lido, setLido] = useState<{ url: string; valor: T | null } | null>(null);
+  const extrairRef = useRef(extrair);
+  useEffect(() => {
+    if (!url) return;
+    let ativo = true;
+    adminFetch(url, { cache: 'no-store' })
+      .then(async (r) => (r.ok ? extrairRef.current(await r.json()) : null))
+      .catch(() => null)
+      .then((valor) => { if (ativo) setLido({ url, valor }); });
+    return () => { ativo = false; };
+  }, [url]);
+  if (!url || lido?.url !== url) return null;
+  return lido.valor === null ? { erro: true as const } : { valor: lido.valor };
+}
+const valorLido = <T,>(l: { valor: T } | { erro: true } | null): T | null => (l && 'valor' in l ? l.valor : null);
+
+export default function EditorNegociado({ propostaId: idInicial, inicial }: { propostaId: string | null; inicial: Inicial | null }) {
+  const permissoes = usePermissoesAdmin();
+  const gestao = permissoes?.gestaoEmpresa === true;
+  const [propostaId, setPropostaId] = useState(idInicial);
+  const [detalhe, setDetalhe] = useState<Detalhe | null>(null);
+  const [carregando, setCarregando] = useState(Boolean(idInicial));
+  const [form, setForm] = useState<Formulario>(() => formularioVazio(inicial));
+  const [previa, setPrevia] = useState<Previa | null>(null);
+  const [mensagem, setMensagem] = useState('');
+  const [aviso, setAviso] = useState('');
+  // 'previa' deixa os campos editáveis (a resposta é descartada se mudarem); 'gravando' trava os campos.
+  const [enviando, setEnviando] = useState<'previa' | 'gravando' | null>(null);
+  // O link do momento (publicação ou novo link): só na memória desta tela, mostrado uma vez.
+  // r3: o endereço do buffet vem junto com o token (publicar/novo link), para o link ficar visível mesmo se a releitura falhar.
+  // r5 (Astra r4 P3): o link fica preso à geração que o emitiu; um detalhe com outra geração (alguém gerou outro link) o tira
+  // da área de cópia. Falha de leitura ou a mesma geração: o link continua.
+  const [linkUnico, setLinkUnico] = useState<{ segredo: string; endereco: string | null; copiado: boolean; geracao: string | null } | null>(null);
+  const [revisao, setRevisao] = useState(0);
+  // r3 (Astra r2 P2): a releitura do detalhe falhou; a tela oferece "Tentar de novo" e a publicação fica bloqueada.
+  const [falhaLeitura, setFalhaLeitura] = useState(false);
+  // r4: estado da proposta que corresponde ao formulário na tela (null = ainda não veio de leitura nem de gravação).
+  const [estado, setEstadoTela] = useState<Estado | null>(null);
+  const estadoRef = useRef<Estado | null>(null);
+  // r4: a próxima leitura aplica o formulário gravado e o estado juntos (abertura, depois de publicar, "Abrir a versão atual").
+  const [aplicando, setAplicando] = useState(Boolean(idInicial));
+  const aplicarNaLeitura = useRef(Boolean(idInicial));
+  // r4: 409 PROPOSTA_ALTERADA: quadro único; formulário visível e travado até "Abrir a versão atual".
+  const [conflito, setConflito] = useState(false);
+  // r4 (Astra r3 P2): a proposta existe com certeza (leitura ou gravação confirmada); um 404 depois disso é falha de
+  // leitura (mantém o link e oferece "Tentar de novo"), nunca "proposta inexistente".
+  const existe = useRef(false);
+  // A proposta foi criada (ou recuperada) por esta tela: o formulário continua na tela enquanto o detalhe carrega.
+  const [assumida, setAssumida] = useState(false);
+  // Troca de pacote: o horário escolhido precisa existir na disponibilidade do pacote novo.
+  const [horarioAConferir, setHorarioAConferir] = useState(false);
+  const publicacao = useRef<{ chave: string; corpo: string } | null>(null);
+  // Criação (r1 Astra P2): chave de intenção gerada uma vez e a MESMA entrada, reenviadas enquanto o resultado é incerto.
+  const criacao = useRef<{ chave: string; entrada: Record<string, unknown> } | null>(null);
+  const horarioInicial = useRef(inicial?.configuracaoId ?? '');
+  const formRef = useRef(form);
+  const revisaoForm = useRef(0);
+  // O quadro de conflito estava aberto quando a leitura foi pedida (aviso depois de aplicar).
+  const conflitoRef = useRef(false);
+
+  function definirEstado(valor: Estado | null) {
+    estadoRef.current = valor;
+    setEstadoTela(valor);
+  }
+
+  function marcarAplicacao(valor: boolean) {
+    aplicarNaLeitura.current = valor;
+    setAplicando(valor);
+  }
+
+  /** 409 de estado: o quadro substitui qualquer mensagem (inclusive "Recarregue a página"); nada foi gravado. */
+  function abrirConflito() {
+    setConflito(true);
+    setMensagem('');
+    setAviso('');
+  }
+
+  function aplicarForm(f: Formulario) {
+    formRef.current = f;
+    revisaoForm.current += 1;
+    setForm(f);
+    setPrevia(null);
+  }
+
+  // Detalhe da proposta (Revisar proposta).
+  useEffect(() => {
+    if (!propostaId) return;
+    let ativo = true;
+    void gravar(`${API}/${encodeURIComponent(propostaId)}`, { cache: 'no-store' }, RESPOSTA.detalhe).then(async (r) => {
+      // O pacote gravado é um código; a lista da tela (empresa dona: ids V1) diz qual id selecionar.
+      const pacotes = r.ok ? await lerPacotes() : [];
+      if (!ativo) return;
+      setCarregando(false);
+      if (!r.ok) {
+        // r4 (Astra r3 P2): só o 404 de uma proposta que esta tela nunca viu é "inexistente"; depois de leitura ou gravação
+        // confirmada, é falha de leitura: o link do momento continua e a tela oferece "Tentar de novo".
+        const inexistente = r.status === 404 && !existe.current;
+        setFalhaLeitura(!inexistente);
+        setMensagem(inexistente ? r.mensagem : `Não foi possível carregar a proposta. ${r.mensagem}`);
+        return;
+      }
+      existe.current = true;
+      setFalhaLeitura(false);
+      const d = r.data as Detalhe;
+      setDetalhe(d);
+      setLinkUnico((l) => (l && l.geracao !== d.estado.geracaoLink ? null : l));
+      if (!aplicarNaLeitura.current) return;
+      // Formulário e estado chegam juntos, da mesma leitura.
+      const gravado = d.rascunho ?? d.vigente;
+      if (gravado) aplicarForm(formularioDaProposta(gravado.conteudo, gravado.motivoInterno, gravado.validaAte, pacotes));
+      setHorarioAConferir(false);
+      definirEstado(d.estado);
+      marcarAplicacao(false);
+      if (conflitoRef.current) setAviso('Formulário recarregado com a versão atual.');
+      conflitoRef.current = false;
+      setConflito(false);
+    });
+    return () => { ativo = false; };
+  }, [propostaId, revisao]);
+
+  const horario = partesDoHorario(form.horario);
+  const parametrosAgenda = new URLSearchParams();
+  if (form.data) parametrosAgenda.set('data', form.data);
+  if (form.unidadeId) parametrosAgenda.set('unidadeId', form.unidadeId);
+  if (form.pacote && form.data) parametrosAgenda.set('pacote', form.pacote);
+  const agenda = valorLido(useLeitura<Agenda>(`/api/admin/disponibilidade?${parametrosAgenda}`, (b) => ({
+    unidades: Array.isArray(b.unidades) ? b.unidades as Agenda['unidades'] : [],
+    regime: b.regime && typeof (b.regime as { principalNome?: unknown }).principalNome === 'string' ? b.regime as Agenda['regime'] : null,
+    pacotes: Array.isArray(b.pacotes) ? b.pacotes as Agenda['pacotes'] : PACOTES_FECHAMENTO_V1.map((p) => ({ id: p.id, nome: p.nome })),
+    periodos: Array.isArray(b.dias) && b.dias[0] ? (b.dias[0] as { periodos: Periodo[] }).periodos : null,
+  })));
+  const parametrosSaloes = new URLSearchParams({ data: form.data });
+  if (form.unidadeId) parametrosSaloes.set('unidadeId', form.unidadeId);
+  const saloes = valorLido(useLeitura<Salao[]>(form.data ? `/api/admin/agenda/saloes-do-dia?${parametrosSaloes}` : null,
+    (b) => ((b.data as { saloes?: Salao[] } | undefined)?.saloes ?? [])));
+  const convidadosNum = Number(form.convidados);
+  const consultaAdicionais = form.pacote && form.data && Number.isInteger(convidadosNum) && convidadosNum > 0
+    ? `${API}/adicionais?${new URLSearchParams({ pacote: form.pacote, data: form.data, convidados: String(convidadosNum) })}`
+    : null;
+  const adicionaisLidos = useLeitura<Adicional[]>(consultaAdicionais, (b) => {
+    const lista = (b.data as { adicionais?: unknown } | undefined)?.adicionais;
+    return Array.isArray(lista) ? lista as Adicional[] : null;
+  });
+  const causasDe = useCausasDoDia(form.data || null, form.unidadeId, 0);
+
+  // Horário em foco vindo da Agenda: o padrão (sem ajuste) daquele horário configurado, quando a data o tiver.
+  useEffect(() => {
+    if (!horarioInicial.current || !agenda?.periodos) return;
+    const periodo = agenda.periodos.find((p) => p.configuracaoId === horarioInicial.current);
+    horarioInicial.current = '';
+    const padrao = periodo?.horarios.find((h) => h.ajusteMinutos === 0) ?? periodo?.horarios[0];
+    if (periodo && padrao) {
+      setForm((f) => {
+        if (f.horario) return f;
+        const novo = { ...f, horario: horarioDe(periodo.configuracaoId, padrao.inicio, padrao.fim, padrao.ajusteMinutos) };
+        formRef.current = novo;
+        return novo;
+      });
+    }
+  }, [agenda]);
+
+  const situacao = detalhe?.situacao ?? null;
+  const editavel = !propostaId || (detalhe !== null && ['RASCUNHO', 'EMITIDA', 'EXPIRADA'].includes(situacao ?? ''));
+  const publicada = situacao === 'EMITIDA' || situacao === 'EXPIRADA';
+  const periodos = agenda?.periodos ?? null;
+  const horarioNaLista = (periodos ?? []).some((p) => p.horarios.some((h) => horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos) === form.horario));
+  // Depois da troca de pacote: horários do pacote novo ainda carregando, ou o horário escolhido deixou de existir nele.
+  const horarioPendente = horarioAConferir && Boolean(form.horario) && (periodos === null || !horarioNaLista);
+  const horarioSumiu = horarioPendente && periodos !== null;
+  // Salvar/publicar e a releitura que reaplica o formulário: campos travados (nada digitado nesse meio é apagado).
+  // r4: também com o quadro de conflito aberto, enquanto a leitura aplica o formulário e enquanto não há estado.
+  const bloqueado = enviando === 'gravando' || conflito || aplicando || (propostaId !== null && estado === null);
+  // Revisar ou publicar a primeira vez: decidido pelo estado do formulário na tela, não pela última leitura.
+  const revisando = estado !== null && estado.situacao !== 'RASCUNHO';
+
+  function mudar<K extends keyof Formulario>(campo: K, valor: Formulario[K]) {
+    const novo = { ...formRef.current, [campo]: valor };
+    if (campo === 'horario') setHorarioAConferir(false);
+    if (campo === 'pacote' && valor !== formRef.current.pacote) setHorarioAConferir(true);
+    aplicarForm(novo);
+  }
+
+  function montar() {
+    if (horarioPendente) {
+      setMensagem(horarioSumiu
+        ? 'Confira: o horário escolhido não existe no pacote novo. Escolha o horário de novo.'
+        : 'Confira: aguarde os horários do pacote novo e confirme o horário.');
+      return null;
+    }
+    const r = entradaDoFormulario(formRef.current);
+    if ('faltando' in r) { setMensagem(`Confira: ${r.faltando.join(', ')}.`); return null; }
+    return r.entrada;
+  }
+
+  /**
+   * Proposta recém-criada (ou recuperada): grava o endereço sem recarregar a tela (o link do momento continua na memória)
+   * e lê o detalhe só para acompanhar; o formulário digitado continua na tela.
+   */
+  function assumirProposta(id: string) {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState(window.history.state, '', `/admin/fechamentos/negociados/${encodeURIComponent(id)}`);
+    }
+    existe.current = true;
+    setAssumida(true);
+    setPropostaId(id);
+  }
+
+  /**
+   * Cria o rascunho com a chave de intenção da tela. Enquanto o resultado for incerto (rede, 5xx, corpo ilegível ou sem
+   * `propostaId`/`estado` válidos), a repetição reenvia a MESMA chave e a MESMA entrada (o servidor devolve a proposta já
+   * criada); recusa definitiva zera a intenção.
+   *
+   * r4 (Astra r3 P1): o estado devolvido precisa ser o rascunho criado por esta tela (RASCUNHO, sem vigente, marca da
+   * criação). Se outra aba já salvou ou publicou, `conflito` = true: a tela assume o id e abre o quadro, sem reaplicar o
+   * formulário e sem gravar nada por cima.
+   */
+  async function criar(entrada: Record<string, unknown>): Promise<{ r: Resultado; conflito: boolean }> {
+    if (!criacao.current) criacao.current = { chave: `nova-${crypto.randomUUID()}`, entrada };
+    const r = await gravar(API, json({ ...criacao.current.entrada, chaveIntencao: criacao.current.chave }), RESPOSTA.criacao);
+    if (r.ok || !resultadoIncerto(r)) criacao.current = null;
+    if (!r.ok) return { r, conflito: false };
+    const d = r.data as { estado: Estado; marcaCriacao: string | null };
+    const esperado: Estado = { situacao: 'RASCUNHO', versaoVigenteId: null, marcaRascunho: d.marcaCriacao, geracaoLink: null };
+    if (!d.marcaCriacao || !mesmoEstado(d.estado, esperado)) return { r, conflito: true };
+    definirEstado(d.estado);
+    return { r, conflito: false };
+  }
+
+  /** PUT do rascunho com o estado que a tela viu (r4): o servidor confere sob a trava e devolve o estado novo. */
+  async function gravarRascunho(id: string, entrada: Record<string, unknown>) {
+    const r = await gravar(`${API}/${encodeURIComponent(id)}`, { ...json({ ...entrada, estadoEsperado: estadoRef.current }), method: 'PUT' },
+      RESPOSTA.rascunho);
+    if (r.ok) definirEstado((r.data as { estado: Estado }).estado);
+    return r;
+  }
+
+  async function verPrevia() {
+    const entrada = montar();
+    if (!entrada) return;
+    const pedida = revisaoForm.current;
+    setEnviando('previa'); setMensagem(''); setAviso('');
+    const r = await chamar(`${API}/previa`, json(entrada));
+    setEnviando(null);
+    // A resposta vale só para o formulário que a pediu; se algum campo mudou, é descartada.
+    if (pedida !== revisaoForm.current) return;
+    if (!r.ok) { setPrevia(null); setMensagem(r.mensagem); return; }
+    setPrevia(r.data as Previa);
+  }
+
+  function aoFalhar(r: Extract<Resultado, { ok: false }>) {
+    if (CONFLITO.has(r.codigo)) { abrirConflito(); return; }
+    setMensagem(r.mensagem);
+  }
+
+  async function salvarRascunho() {
+    const entrada = montar();
+    if (!entrada) return;
+    setEnviando('gravando'); setMensagem(''); setAviso('');
+    let id = propostaId;
+    let r: Resultado;
+    if (id) {
+      r = await gravarRascunho(id, entrada);
+    } else {
+      const pedido = criacao.current?.entrada ?? entrada;
+      const criada = await criar(entrada);
+      r = criada.r;
+      if (r.ok) {
+        id = (r.data as { propostaId: string }).propostaId;
+        if (criada.conflito) {
+          setEnviando(null);
+          assumirProposta(id);
+          abrirConflito();
+          return;
+        }
+        // Repetição de uma criação incerta: a proposta tem a entrada da primeira tentativa; grava a atual por cima, com o
+        // estado do rascunho criado (se outra aba mexeu nesse meio, 409 e o quadro).
+        if (JSON.stringify(pedido) !== JSON.stringify(entrada)) r = await gravarRascunho(id, entrada);
+      }
+    }
+    setEnviando(null);
+    if (id && id !== propostaId) assumirProposta(id);
+    if (!r.ok) { aoFalhar(r); return; }
+    if (id === propostaId) setRevisao((n) => n + 1);
+    setAviso('Rascunho salvo.');
+  }
+
+  async function publicar() {
+    if (conflito || falhaLeitura) return;
+    const entrada = montar();
+    if (!entrada) return;
+    setEnviando('gravando'); setMensagem(''); setAviso('');
+    let id = propostaId;
+    if (!id) {
+      const criada = await criar(entrada);
+      if (!criada.r.ok) { setEnviando(null); aoFalhar(criada.r); return; }
+      id = (criada.r.data as { propostaId: string }).propostaId;
+      if (criada.conflito) {
+        setEnviando(null);
+        assumirProposta(id);
+        abrirConflito();
+        return;
+      }
+    }
+    const estadoEsperado = estadoRef.current;
+    const revisar = estadoEsperado !== null && estadoEsperado.situacao !== 'RASCUNHO';
+    // A mesma chave só para repetir exatamente o mesmo pedido (resposta perdida), com o MESMO estado; qualquer mudança, chave nova.
+    const semChave = JSON.stringify({ id, revisar, estadoEsperado, entrada });
+    if (publicacao.current?.corpo !== semChave) publicacao.current = { chave: `pub-${crypto.randomUUID()}`, corpo: semChave };
+    const r = await gravar(`${API}/${encodeURIComponent(id)}/${revisar ? 'revisar' : 'publicar'}`,
+      json({ ...entrada, chavePublicacao: publicacao.current.chave, estadoEsperado }), RESPOSTA.publicacao);
+    setEnviando(null);
+    if (id !== propostaId) assumirProposta(id);
+    if (!r.ok) { aoFalhar(r); return; }
+    publicacao.current = null;
+    const dados = r.data as { token?: string | null; enderecoBuffet?: string | null; estado: Estado };
+    definirEstado(dados.estado);
+    if (dados.token) setLinkUnico({ segredo: dados.token, endereco: dados.enderecoBuffet ?? null, copiado: false, geracao: dados.estado.geracaoLink });
+    setAviso(revisar
+      ? 'Revisão publicada. O link já enviado continua o mesmo.'
+      : dados.token
+        ? 'Proposta publicada.'
+        : 'Proposta publicada. O link foi entregue na primeira resposta e não é mostrado de novo; se ele não chegou, use "Gerar novo link".');
+    // A releitura aplica o formulário publicado e o estado juntos.
+    marcarAplicacao(true);
+    setRevisao((n) => n + 1);
+  }
+
+  /** Único caminho de saída do quadro de conflito: relê e aplica a versão do servidor (formulário e estado juntos). */
+  function abrirVersaoAtual() {
+    conflitoRef.current = true;
+    marcarAplicacao(true);
+    setFalhaLeitura(false);
+    setMensagem('');
+    setRevisao((n) => n + 1);
+  }
+
+  function tentarLerDeNovo() {
+    setFalhaLeitura(false);
+    setMensagem('');
+    setRevisao((n) => n + 1);
+  }
+
+  async function novoLink(gatilho: HTMLElement | null) {
+    if (!propostaId) return;
+    if (!await dialogo.confirmar('Gerar novo link', 'Gerar um novo link para esta proposta? O link anterior deixa de funcionar.', undefined, gatilho)) return;
+    setEnviando('gravando'); setMensagem(''); setAviso('');
+    const r = await gravar(`${API}/${encodeURIComponent(propostaId)}/novo-link`, json({ estadoEsperado: estadoRef.current }), RESPOSTA.novoLink);
+    setEnviando(null);
+    if (!r.ok) {
+      aoFalhar(r);
+      if (resultadoIncerto(r)) {
+        // r4 (Astra r3 P3): o servidor pode ter trocado o link; o anterior sai da área de cópia.
+        setLinkUnico(null);
+        setMensagem('Não foi possível confirmar se o novo link foi gerado. O link anterior pode ter deixado de funcionar: gere de novo para receber um link válido.');
+      }
+      return;
+    }
+    const dados = r.data as { token: string; enderecoBuffet?: string | null; estado: Estado };
+    definirEstado(dados.estado);
+    setLinkUnico({ segredo: dados.token, endereco: dados.enderecoBuffet ?? null, copiado: false, geracao: dados.estado.geracaoLink });
+    setRevisao((n) => n + 1);
+  }
+
+  async function cancelar(gatilho: HTMLElement | null) {
+    if (!propostaId) return;
+    const motivo = await dialogo.perguntar('Cancelar proposta',
+      'Informe o motivo do cancelamento (mínimo de 3 caracteres). A proposta cancelada não pode ser reaberta e o link deixa de funcionar.', '', gatilho);
+    if (motivo === null) return;
+    if (motivo.trim().length < 3) { setMensagem('Informe o motivo do cancelamento (mínimo de 3 caracteres).'); return; }
+    setEnviando('gravando'); setMensagem(''); setAviso('');
+    const r = await gravar(`${API}/${encodeURIComponent(propostaId)}/cancelar`, json({ motivo: motivo.trim(), estadoEsperado: estadoRef.current }), RESPOSTA.cancelamento);
+    setEnviando(null);
+    if (!r.ok) {
+      aoFalhar(r);
+      // Incerto: a releitura mostra a situação real (cancelada ou não).
+      if (resultadoIncerto(r)) setRevisao((n) => n + 1);
+      return;
+    }
+    definirEstado((r.data as { estado: Estado }).estado);
+    setLinkUnico(null);
+    setAviso('Proposta cancelada.');
+    setRevisao((n) => n + 1);
+  }
+
+  async function copiar() {
+    const link = linkUnico ? linkDaProposta(linkUnico.endereco ?? detalhe?.enderecoBuffet, linkUnico.segredo) : null;
+    if (!link || !linkUnico) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setLinkUnico({ ...linkUnico, copiado: true });
+    } catch {
+      setMensagem('Não foi possível copiar. Selecione o link e copie manualmente.');
+    }
+  }
+
+  const titulo = !propostaId ? 'Novo fechamento negociado' : detalhe ? detalhe.nomeReferencia : 'Fechamento negociado';
+  const voltar = <Link href="/admin/fechamentos/negociados">← Fechamentos negociados</Link>;
+
+  const link = linkUnico ? linkDaProposta(linkUnico.endereco ?? detalhe?.enderecoBuffet, linkUnico.segredo) : null;
+  const quadroLink = linkUnico && <section className={styles.card} data-link-unico="" aria-live="polite">
+    <h2>Link da proposta</h2>
+    {link
+      ? <>
+        <p><input readOnly value={link} aria-label="Link da proposta" onFocus={(e) => e.currentTarget.select()} /></p>
+        <div className={styles.actions}><button type="button" onClick={() => void copiar()}>Copiar link</button></div>
+        {linkUnico.copiado && <p role="status">Link copiado.</p>}
+      </>
+      : <p className={styles.pending}>O endereço do buffet não está configurado; não foi possível montar o link.</p>}
+    <p className={styles.pending}>Este link não será mostrado de novo. Copie e envie agora. Se perder, a Gestão pode gerar um novo link (o anterior deixa de funcionar).</p>
+  </section>;
+  // r3 (Astra r2 P2): leitura do detalhe falhou; o link do momento continua visível e a pessoa pode tentar de novo.
+  const quadroFalhaLeitura = falhaLeitura && <section className={styles.card} data-falha-leitura="" role="alert">
+    <p>{mensagem || 'Não foi possível carregar a proposta.'} Enquanto a proposta não carregar, a publicação fica bloqueada.</p>
+    <div className={styles.actions}><button type="button" onClick={tentarLerDeNovo}>Tentar de novo</button></div>
+  </section>;
+
+  if (propostaId && carregando && !assumida) {
+    return <main className={styles.page}>{voltar}<h1>{titulo}</h1>{aviso && <p className={styles.pending} role="status">{aviso}</p>}{quadroLink}<p className={styles.intro}>Carregando a proposta…</p></main>;
+  }
+  if (propostaId && !detalhe && !assumida) {
+    return <main className={styles.page}>{voltar}<h1>{titulo}</h1>
+      {aviso && <p className={styles.pending} role="status">{aviso}</p>}
+      {quadroLink}
+      {quadroFalhaLeitura || <p className={styles.pending} role="alert">{mensagem || 'Proposta não encontrada.'}</p>}
+    </main>;
+  }
+
+  const historico = detalhe && detalhe.versoes.some((v) => v.publicada) && <section className={styles.card} data-historico="">
+    <h2>Histórico de versões</h2>
+    <div className={styles.review}>
+      {detalhe.versoes.filter((v) => v.publicada).map((v) => <dl key={v.numero}>
+        <div><dt>Versão</dt><dd>{v.numero}</dd></div>
+        <div><dt>Publicada por</dt><dd>{v.publicadoPor ?? 'Não informado'}</dd></div>
+        <div><dt>Quando</dt><dd>{instanteCurto(v.publicadoEm)}</dd></div>
+        <div><dt>Validade</dt><dd>{instanteCurto(v.validaAte)}</dd></div>
+        <div><dt>Valor do contrato</dt><dd>{v.valorContratoCentavos == null ? '-' : brl(v.valorContratoCentavos)}</dd></div>
+      </dl>)}
+    </div>
+  </section>;
+
+  // r5 (Astra r4 P3): com o quadro de conflito aberto, o formulário (travado) e o quadro ficam até o clique; o resumo de
+  // uma proposta terminal só aparece depois da leitura pedida por "Abrir a versão atual".
+  if (detalhe && !editavel && !conflito) {
+    const c = (detalhe.vigente ?? detalhe.rascunho)?.conteudo;
+    return <main className={styles.page}>
+      {voltar}
+      <h1>{titulo}</h1>
+      <p className={styles.intro}>Situação: {ROTULO_SITUACAO[detalhe.situacao] ?? detalhe.situacao}</p>
+      {aviso && <p className={styles.pending} role="status">{aviso}</p>}
+      {detalhe.situacao === 'CONCLUIDA' && <section className={styles.card} data-concluida="">
+        <h2>Proposta concluída</h2>
+        <p>A cliente concluiu esta proposta e o fechamento foi criado. Mudanças depois da conclusão são feitas no fechamento, não aqui.</p>
+        {detalhe.fechamentoId && <p><a href={`/admin/fechamentos/${encodeURIComponent(detalhe.fechamentoId)}/revisao`}>Abrir o fechamento</a></p>}
+      </section>}
+      {detalhe.situacao === 'CANCELADA' && <p className={styles.pending}>Esta proposta foi cancelada. Ela fica só para consulta.</p>}
+      {c && resumo(c)}
+      {historico}
+    </main>;
+  }
+
+  // Unidades: no regime de várias unidades, a principal pelo nome (valor "" = unidade nula na escrita) e as filiais pelo
+  // id; fora dele, as unidades da empresa. O seletor aparece sempre que houver ao menos duas opções efetivas.
+  const regime = agenda?.regime ?? null;
+  const opcoesUnidade = regime
+    ? [{ id: '', nome: regime.principalNome }, ...(agenda?.unidades ?? [])]
+    : (agenda?.unidades ?? []);
+  const pacotes = agenda?.pacotes ?? [];
+  const saloesDoDia = saloes ?? [];
+  const adicionaisDisponiveis = valorLido(adicionaisLidos);
+  const opcoesAdicionais = (adicionaisDisponiveis ?? []).filter((a) => a.codigo && !form.adicionais.some((s) => s.codigo === a.codigo));
+  const conteudoPrevia = previa?.conteudo ?? null;
+  const comparacao = conteudoPrevia ? comparacaoComTabela(conteudoPrevia.referenciaEstrutural, conteudoPrevia.convidados.reais,
+    conteudoPrevia.cobranca, conteudoPrevia.pacote.nome) : [];
+  return <main className={styles.page}>
+    {voltar}
+    <h1>{titulo}</h1>
+    <p className={styles.intro}>
+      {situacao ? `Situação: ${ROTULO_SITUACAO[situacao] ?? situacao}. ` : ''}
+      Proposta com condições negociadas para uma cliente. O pacote pode ser qualquer um da empresa, mesmo fora da regra do dia.
+    </p>
+    {situacao === 'EXPIRADA' && <p className={styles.pending} role="status">Esta proposta venceu. Informe uma nova validade e publique a revisão para a cliente voltar a ver a proposta.</p>}
+    {falhaLeitura ? quadroFalhaLeitura : mensagem && <p className={styles.error} role="alert">{mensagem}</p>}
+    {aviso && <p className={styles.pending} role="status">{aviso}</p>}
+    {conflito && <section className={styles.card} data-conflito="" role="alert">
+      <h2>A proposta mudou</h2>
+      <p>Esta proposta foi alterada por outra pessoa enquanto você editava. Para não gravar por cima, abra a versão atual.</p>
+      <div className={styles.actions}><button type="button" onClick={abrirVersaoAtual} disabled={aplicando && !falhaLeitura}>Abrir a versão atual</button></div>
+    </section>}
+    {quadroLink}
+    {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status" data-horario-ocupado="">
+      Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'} O que você digitou foi mantido.
+    </p>}
+    <div className={styles.layout}>
+      <div>
+        <fieldset className={styles.card} disabled={bloqueado}>
+          <legend>Cliente e festa</legend>
+          <label>Nome de referência da cliente
+            <input value={form.nomeReferencia} maxLength={200} onChange={(e) => mudar('nomeReferencia', e.target.value)} />
+          </label>
+          {opcoesUnidade.length >= 2 && <label>Unidade
+            <select value={form.unidadeId} onChange={(e) => { mudar('unidadeId', e.target.value); mudar('horario', ''); mudar('salaoId', ''); }}>
+              {!regime && <option value="">Escolha a unidade</option>}
+              {opcoesUnidade.map((u) => <option key={u.id || 'principal'} value={u.id}>{u.nome}</option>)}
+            </select>
+          </label>}
+          <label>Data da festa
+            <input type="date" value={form.data} onChange={(e) => { mudar('data', e.target.value); mudar('horario', ''); mudar('salaoId', ''); }} />
+          </label>
+          <label>Horário
+            <select value={horarioSumiu ? '' : form.horario} onChange={(e) => mudar('horario', e.target.value)} disabled={!form.data}>
+              <option value="">{!form.data ? 'Escolha a data primeiro' : periodos === null ? 'Carregando os horários…' : 'Escolha o horário'}</option>
+              {form.horario && !horarioAConferir && !horarioNaLista && <option value={form.horario}>{horario.inicio}–{horario.fim}</option>}
+              {(periodos ?? []).map((p) => <optgroup key={p.configuracaoId} label={p.nome}>
+                {p.horarios.map((h) => {
+                  const causas = h.status === 'DISPONIVEL' ? null : causasDe(p.configuracaoId, h.inicio, h.fim);
+                  const situacaoHorario = h.status === 'DISPONIVEL' ? 'disponível' : causas && causas.length ? `ocupado: ${resumoDasCausas(causas)}` : 'ocupado';
+                  return <option key={`${h.inicio}-${h.fim}-${h.ajusteMinutos}`} value={horarioDe(p.configuracaoId, h.inicio, h.fim, h.ajusteMinutos)}>
+                    {h.inicio}–{h.fim} ({situacaoHorario})
+                  </option>;
+                })}
+              </optgroup>)}
+            </select>
+          </label>
+          {horarioSumiu && <p className={styles.pending} role="status" data-horario-sumiu="">
+            O horário escolhido não existe no pacote novo ({horario.inicio}–{horario.fim}). Escolha o horário de novo.
+          </p>}
+          {saloesDoDia.length > 0 && <label>Salão
+            <select value={form.salaoId} onChange={(e) => mudar('salaoId', e.target.value)}>
+              <option value="">Automático (o primeiro salão livre que comporta os convidados)</option>
+              {saloesDoDia.filter((s) => s.elegivel).map((s) => <option key={s.id} value={s.id}>{s.nome}{s.ocupacoes.length ? ' (tem festa neste dia)' : ''}</option>)}
+            </select>
+          </label>}
+        </fieldset>
+
+        <fieldset className={styles.card} disabled={bloqueado}>
+          <legend>Pacote e valores</legend>
+          <label>Pacote
+            <select value={form.pacote} onChange={(e) => { mudar('pacote', e.target.value); mudar('adicionais', []); }}>
+              <option value="">Escolha o pacote</option>
+              {form.pacote && !pacotes.some((p) => p.id === form.pacote) && <option value={form.pacote}>{form.pacote}</option>}
+              {pacotes.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+            </select>
+          </label>
+          <label>Convidados reais
+            <input type="number" min={1} inputMode="numeric" value={form.convidados} onChange={(e) => mudar('convidados', e.target.value)} />
+          </label>
+          <label>Mínimo faturável (convidados cobrados no mínimo)
+            <input type="number" min={1} inputMode="numeric" value={form.minimoFaturavel} placeholder={form.convidados || ''} onChange={(e) => mudar('minimoFaturavel', e.target.value)} />
+          </label>
+          <label>Cobrança
+            <select value={form.cobranca} onChange={(e) => mudar('cobranca', e.target.value as Formulario['cobranca'])}>
+              <option value="POR_CONVIDADO">Por convidado</option>
+              <option value="VALOR_FECHADO">Valor fechado do pacote</option>
+            </select>
+          </label>
+          <label>{form.cobranca === 'VALOR_FECHADO' ? 'Valor fechado (R$)' : 'Valor por convidado (R$)'}
+            <input inputMode="decimal" value={form.valor} placeholder="0,00" onChange={(e) => mudar('valor', e.target.value)} />
+          </label>
+        </fieldset>
+
+        <fieldset className={styles.card} disabled={bloqueado}>
+          <legend>Adicionais</legend>
+          {form.adicionais.length === 0 && <p className={styles.intro}>Nenhum adicional.</p>}
+          {form.adicionais.map((a, i) => <div key={a.codigo} className={styles.actions}>
+            <label>{a.nome}
+              <input type="number" min={1} inputMode="numeric" value={a.quantidade} aria-label={`Quantidade de ${a.nome}`}
+                onChange={(e) => mudar('adicionais', form.adicionais.map((x, k) => (k === i ? { ...x, quantidade: e.target.value } : x)))} />
+            </label>
+            <button type="button" onClick={() => mudar('adicionais', form.adicionais.filter((_, k) => k !== i))}>Retirar</button>
+          </div>)}
+          {opcoesAdicionais.length > 0 && <label>Incluir adicional
+            <select value="" onChange={(e) => {
+              const escolhido = opcoesAdicionais.find((a) => a.codigo === e.target.value);
+              if (escolhido?.codigo) mudar('adicionais', [...form.adicionais, { codigo: escolhido.codigo, nome: escolhido.nome, quantidade: '1' }]);
+            }}>
+              <option value="">Escolha um adicional</option>
+              {opcoesAdicionais.map((a) => <option key={a.codigo} value={a.codigo}>{a.nome} ({brl(Math.round(a.preco * 100))})</option>)}
+            </select>
+          </label>}
+          {!consultaAdicionais
+            ? <p className={styles.intro}>Escolha data, pacote e convidados para ver os adicionais.</p>
+            : adicionaisLidos === null
+              ? <p className={styles.intro}>Carregando os adicionais…</p>
+              : 'erro' in adicionaisLidos
+                ? <p className={styles.error} role="alert" data-adicionais-erro="">Não foi possível carregar os adicionais deste pacote. Os já incluídos continuam na proposta; tente de novo mudando um campo ou recarregando a página.</p>
+                : adicionaisLidos.valor.length === 0
+                  ? <p className={styles.intro} data-adicionais-vazio="">Este pacote não tem adicionais oferecidos para esta data e estes convidados.</p>
+                  : null}
+        </fieldset>
+
+        <fieldset className={styles.card} disabled={bloqueado}>
+          <legend>Pagamento e validade</legend>
+          <label>Forma de pagamento
+            <select value={form.formaPagamento} onChange={(e) => mudar('formaPagamento', e.target.value as Formulario['formaPagamento'])}>
+              {FORMAS.map((f) => <option key={f.valor} value={f.valor}>{f.rotulo}</option>)}
+            </select>
+          </label>
+          {form.formaPagamento === 'PIX_PARCELADO' && <fieldset>
+            <legend>Condição do Pix parcelado (opcional)</legend>
+            <label>Entrada (R$)<input inputMode="decimal" value={form.pixEntrada} onChange={(e) => mudar('pixEntrada', e.target.value)} /></label>
+            <label>Valor da parcela (R$)<input inputMode="decimal" value={form.pixParcela} onChange={(e) => mudar('pixParcela', e.target.value)} /></label>
+            <label>Quantidade de parcelas<input type="number" min={1} max={60} inputMode="numeric" value={form.pixParcelas} onChange={(e) => mudar('pixParcelas', e.target.value)} /></label>
+          </fieldset>}
+          <label>Validade da proposta (horário de Brasília)
+            <input type="datetime-local" value={form.validaAte} onChange={(e) => mudar('validaAte', e.target.value)} />
+          </label>
+          <label>Motivo interno da exceção (só a equipe vê)
+            <textarea value={form.motivoInterno} maxLength={2000} onChange={(e) => mudar('motivoInterno', e.target.value)} />
+          </label>
+        </fieldset>
+
+        <div className={styles.actions}>
+          <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void verPrevia()}>Ver prévia</button>
+          <button type="button" disabled={enviando !== null || bloqueado} onClick={() => void salvarRascunho()}>Salvar rascunho</button>
+          {gestao
+            ? <button type="button" disabled={enviando !== null || bloqueado || falhaLeitura} onClick={() => void publicar()}>{revisando ? 'Publicar revisão' : 'Publicar proposta'}</button>
+            : <p className={styles.intro} data-publicacao-gestao="">A publicação é feita pela Gestão.</p>}
+          {gestao && situacao === 'EMITIDA' && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void novoLink(e.currentTarget)}>Gerar novo link</button>}
+          {propostaId && (situacao === 'RASCUNHO' || (publicada && gestao)) && <button type="button" disabled={enviando !== null || bloqueado} onClick={(e) => void cancelar(e.currentTarget)}>Cancelar proposta</button>}
+        </div>
+        {historico}
+      </div>
+
+      <aside className={styles.summary} data-previa="">
+        <h2>Prévia</h2>
+        {!previa && <p>Use &quot;Ver prévia&quot; para conferir o valor antes de salvar ou publicar.</p>}
+        {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status">Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'}</p>}
+        {conteudoPrevia && composicao(conteudoPrevia)}
+        {comparacao.length > 0 && <><hr /><h2>Comparação com a tabela</h2>{comparacao.map((f) => <p key={f}>{f}</p>)}</>}
+      </aside>
+    </div>
+  </main>;
+}
+
+function composicao(c: ConteudoCongelado) {
+  const k = c.composicao;
+  return <dl>
+    <div><dt>Pacote negociado ({k.faturados} convidados faturados)</dt><dd>{brl(k.pacoteCentavos)}</dd></div>
+    <div><dt>Adicionais</dt><dd>{brl(k.adicionaisCentavos)}</dd></div>
+    <div><dt>Total</dt><dd>{brl(k.totalCentavos)}</dd></div>
+    <div><dt>Desconto da forma de pagamento ({k.descontoPercentual}%)</dt><dd>{brl(k.descontoCentavos)}</dd></div>
+    <div><dt>Valor do contrato</dt><dd><strong>{brl(k.valorContratoCentavos)}</strong></dd></div>
+  </dl>;
+}
+
+function resumo(c: ConteudoCongelado) {
+  return <section className={styles.card}>
+    <h2>Resumo</h2>
+    <div className={styles.review}>
+      <dl>
+        <div><dt>Data e horário</dt><dd>{dataCurta(c.data)} · {c.inicio}–{c.fim}{c.salao ? ` · ${c.salao.nome}` : ''}</dd></div>
+        {c.unidade && <div><dt>Unidade</dt><dd>{c.unidade.nome}</dd></div>}
+        <div><dt>Pacote</dt><dd>{c.pacote.nome}</dd></div>
+        <div><dt>Convidados</dt><dd>{c.convidados.reais}</dd></div>
+        <div><dt>Valor do contrato</dt><dd>{brl(c.composicao.valorContratoCentavos)}</dd></div>
+        <div><dt>Validade</dt><dd>{instanteCurto(c.validaAte)}</dd></div>
+      </dl>
+    </div>
+  </section>;
+}

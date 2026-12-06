@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { cancelarSchema, daDataSchema, entradaPropostaSchema, listarSchema, novoLinkSchema, publicarSchema } from "./esquemas.ts";
+import { cancelarSchema, daDataSchema, entradaPropostaSchema, listarSchema, novoLinkSchema, publicarSchema, salvarRascunhoSchema } from "./esquemas.ts";
 
 const entrada = (extra: Record<string, unknown> = {}) => ({
   nomeReferencia: "  Festa da Lia  ",
@@ -54,14 +54,29 @@ test("esquemas: estritos (chave desconhecida, empresa ou usuário vindos do corp
 
 test("esquemas: publicação, cancelamento, novo link, lista e data", () => {
   const chave = "pub-2027-03-10-abcdef";
-  assert.equal(publicarSchema.safeParse({ ...entrada(), chavePublicacao: chave, versaoBaseEsperada: null }).success, true);
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave }, "base esperada obrigatória (pode ser null)");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: "curta", versaoBaseEsperada: null }, "chave curta");
-  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, versaoBaseEsperada: null, token: "x" }, "chave desconhecida");
-  assert.equal(cancelarSchema.safeParse({ motivo: "Cliente desistiu" }).success, true);
-  recusa(cancelarSchema, { motivo: "no" }, "motivo curto");
-  assert.equal(novoLinkSchema.safeParse({}).success, true);
-  recusa(novoLinkSchema, { token: "x" }, "novo link sem campos");
+  const estado = { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: "a".repeat(64), geracaoLink: null };
+  assert.equal(publicarSchema.safeParse({ ...entrada(), chavePublicacao: chave, estadoEsperado: estado }).success, true);
+  // r4 (troca de desenho): estado esperado OBRIGATÓRIO e estrito em toda gravação; sem ramo legado.
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave }, "estado esperado obrigatório");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, versaoBaseEsperada: null }, "versaoBaseEsperada não existe mais");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, geracaoLink: null } }, "marca ausente (null explícito)");
+  // r5 (Astra r4 P1): a geração do link é o quarto campo, obrigatório (null explícito sem link) e no formato da marca.
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null } }, "geração ausente (null explícito)");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, geracaoLink: "2026-12-05T10:00:00Z" } }, "geração fora do formato");
+  assert.equal(novoLinkSchema.safeParse({ estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: randomUUID(), marcaRascunho: null, geracaoLink: "b".repeat(64) } }).success, true);
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, marcaRascunho: "xyz" } }, "marca fora do formato");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, situacao: "EXPIRADA" } }, "situação só de leitura");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: { ...estado, extra: 1 } }, "estado com chave desconhecida");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: "curta", estadoEsperado: estado }, "chave curta");
+  recusa(publicarSchema, { ...entrada(), chavePublicacao: chave, estadoEsperado: estado, token: "x" }, "chave desconhecida");
+  assert.equal(salvarRascunhoSchema.safeParse({ ...entrada(), estadoEsperado: estado }).success, true);
+  recusa(salvarRascunhoSchema, entrada(), "salvar sem estado");
+  assert.equal(cancelarSchema.safeParse({ motivo: "Cliente desistiu", estadoEsperado: estado }).success, true);
+  recusa(cancelarSchema, { motivo: "Cliente desistiu" }, "cancelar sem estado");
+  recusa(cancelarSchema, { motivo: "no", estadoEsperado: estado }, "motivo curto");
+  assert.equal(novoLinkSchema.safeParse({ estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: randomUUID(), marcaRascunho: null, geracaoLink: "c".repeat(64) } }).success, true);
+  recusa(novoLinkSchema, {}, "novo link sem estado");
+  recusa(novoLinkSchema, { estadoEsperado: estado, token: "x" }, "novo link com chave desconhecida");
   assert.equal(listarSchema.safeParse({ situacao: "EXPIRADA", unidadeId: null, data: null, busca: " lia ", limite: 50 }).success, true);
   recusa(listarSchema, { situacao: "PERDIDA", unidadeId: null, data: null, busca: null, limite: 50 }, "situação");
   recusa(listarSchema, { situacao: null, unidadeId: null, data: null, busca: null, limite: 500 }, "limite");
@@ -74,7 +89,7 @@ test("esquemas: convidados até 32767 e filtro de unidade (todas, PRINCIPAL ou U
   assert.equal(entradaPropostaSchema.safeParse(entrada({ convidados: 2, minimoFaturavel: 32_767, cobranca: { modo: "VALOR_FECHADO", valorCentavos: 500_000 } })).success, true);
   recusa(entradaPropostaSchema, entrada({ convidados: 32_768, minimoFaturavel: 1 }), "convidados 32768");
   recusa(entradaPropostaSchema, entrada({ convidados: 2, minimoFaturavel: 32_768 }), "mínimo 32768");
-  recusa(publicarSchema, { ...entrada({ minimoFaturavel: 32_768 }), chavePublicacao: "pub-2027-03-10-abcdef", versaoBaseEsperada: null }, "publicar mínimo 32768");
+  recusa(publicarSchema, { ...entrada({ minimoFaturavel: 32_768 }), chavePublicacao: "pub-2027-03-10-abcdef", estadoEsperado: { situacao: "RASCUNHO", versaoVigenteId: null, marcaRascunho: null, geracaoLink: null } }, "publicar mínimo 32768");
   const lista = { situacao: null, data: null, busca: null, limite: 50 };
   for (const unidadeId of [null, "PRINCIPAL", randomUUID()]) {
     assert.equal(listarSchema.safeParse({ ...lista, unidadeId }).success, true, String(unidadeId));
@@ -91,9 +106,9 @@ test("esquemas: UUID em qualquer grafia sai canônico em minúsculas; PRINCIPAL 
   const r = publicarSchema.parse({
     ...entrada({ unidadeId: u.toUpperCase(), configuracaoId: c.toUpperCase(), salaoId: s.toUpperCase(),
       adicionais: [{ codigo: "PULA_PULA", quantidade: 1, escolhas: [e.toUpperCase()] }] }),
-    chavePublicacao: "pub-2027-03-10-abcdef", versaoBaseEsperada: v.toUpperCase(),
+    chavePublicacao: "pub-2027-03-10-abcdef", estadoEsperado: { situacao: "EMITIDA", versaoVigenteId: v.toUpperCase(), marcaRascunho: null, geracaoLink: null },
   });
-  assert.deepEqual([r.unidadeId, r.configuracaoId, r.salaoId, r.adicionais[0].escolhas?.[0], r.versaoBaseEsperada], [u, c, s, e, v]);
+  assert.deepEqual([r.unidadeId, r.configuracaoId, r.salaoId, r.adicionais[0].escolhas?.[0], r.estadoEsperado.versaoVigenteId], [u, c, s, e, v]);
   const lista = { situacao: null, data: null, busca: null, limite: 50 };
   assert.equal(listarSchema.parse({ ...lista, unidadeId: u.toUpperCase() }).unidadeId, u);
   assert.equal(daDataSchema.parse({ data: "2027-03-10", unidadeId: u.toUpperCase() }).unidadeId, u);

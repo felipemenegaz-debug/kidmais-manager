@@ -5,6 +5,7 @@ import { adminFetch } from "@/lib/http/admin-fetch";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SaloesDoDia } from "./SaloesDoDia";
 import { CausasDetalhadas, resumoDasCausas, useCausasDoDia } from "./CausasDaIndisponibilidade";
+import { blocoPropostasDaData, enderecoNovoNegociado, usePropostasDaData } from "./fechamentos-negociados/PropostasDaData";
 import { formatarInstanteSP, type OcupacaoPreReserva } from "@/lib/pre-reserva/apresentacao-admin";
 import { PACOTES } from "@/components/fechamento/data";
 import { HorarioBase, PacoteId } from "@/components/fechamento/types";
@@ -78,13 +79,15 @@ type AdminPayload = DisponibilidadeConfig & {
   telaDoCliente?: string | null;
   unidades?: Array<{ id: string; nome: string }>;
   unidadeId?: string | null;
+  /** D1 P2: no regime de várias unidades, o nome da principal; fora dele, null. */
+  regime?: { principalNome: string } | null;
 };
 
 function chaveConsulta({ ano, mes, unidadeId }: { ano: number; mes: number; unidadeId: string }) {
   return `${iso(ano, mes, 1)}:${unidadeId}`;
 }
 
-export default function AdminDisponibilidade() {
+export default function AdminDisponibilidade({ fechamentoNegociado = false }: { fechamentoNegociado?: boolean } = {}) {
   const [preReservas, setPreReservas] = useState<{ unidade: string; ocupacoes: OcupacaoPreReserva[] } | null>(null);
   const [revisaoSaloes, setRevisaoSaloes] = useState(0);
   const hoje = new Date();
@@ -129,6 +132,12 @@ export default function AdminDisponibilidade() {
   const [gestaoUnidades, setGestaoUnidades] = useState<UnidadeAgendaGestao[]>([]);
   const [motivoUnidade, setMotivoUnidade] = useState("");
   const [mensagemUnidade, setMensagemUnidade] = useState("");
+  // Regime de várias unidades (undefined = ainda não lido): decide o escopo das propostas da data.
+  const [regime, setRegime] = useState<{ principalNome: string } | null | undefined>(undefined);
+  // Fechamento negociado (etapa 3): propostas da data vista, qualquer pacote; só com a chave ligada. No regime, a vista
+  // sem unidade é a da principal: consulta PRINCIPAL (omitir seria "todas", trazendo as filiais). r2, Astra r1 P2.
+  const escopoPropostas = regime && unidadeId === "" ? "PRINCIPAL" : unidadeId;
+  const propostasDaData = usePropostasDaData(fechamentoNegociado && regime !== undefined, selecionada || null, escopoPropostas);
 
   // Horários configurados que aparecem na agenda carregada (qualquer quantidade), sem repetir.
   const periodosDoMes = useMemo(() => {
@@ -210,6 +219,7 @@ export default function AdminDisponibilidade() {
     return {
       preReservas: { unidade: unidadeAlvo, ocupacoes: admin.preReservas ?? [] },
       unidades: admin.unidades ?? [],
+      regime: admin.regime && typeof admin.regime.principalNome === "string" ? admin.regime : null,
       agendaPorEscopo: admin.agendaPorEscopo === true,
       podeResolverLegado: admin.podeResolverLegado === true,
       configuracaoComercial: admin.configuracaoComercial !== false,
@@ -274,6 +284,7 @@ export default function AdminDisponibilidade() {
       setBloqueios(dados.bloqueios);
       setOperacionalPorData(dados.operacionalPorData);
       setUnidades(dados.unidades);
+      setRegime(dados.regime);
       setAgendaPorEscopo(dados.agendaPorEscopo);
       setPodeResolverLegado(dados.podeResolverLegado);
       setConfiguracaoComercial(dados.configuracaoComercial);
@@ -717,7 +728,19 @@ export default function AdminDisponibilidade() {
               <>
                 <p className={styles.kicker}>Data selecionada</p>
                 <h2>{new Date(`${selecionada}T12:00:00`).toLocaleDateString("pt-BR")}</h2>
-
+              </>
+            )}
+            {/* Fechamento negociado (etapa 3): o MESMO lugar antes e depois de escolher a data (logo abaixo do card ou do
+                cabeçalho da data, acima de "Disponibilidade física"). Com a chave desligada, nada aparece. */}
+            {fechamentoNegociado && (
+              <div className={styles.acaoNegociado}>
+                <a className={styles.clientView} href={enderecoNovoNegociado({ unidadeId, data: selecionada, pacote, configuracaoId: idHorario })} data-criar-negociado="">
+                  Criar fechamento negociado
+                </a>
+              </div>
+            )}
+            {selecionada && (
+              <>
                 <section className={styles.physicalSection}>
                   <div className={`${styles.physicalStatus} ${
                     horarioPadraoSelecionado?.status === "DISPONIVEL"
@@ -781,6 +804,10 @@ export default function AdminDisponibilidade() {
                       </div>;
                     })}
                   </div>}
+
+                  {blocoPropostasDaData(propostasDaData, {
+                    painel: styles.candidatePanel, lista: styles.candidateList, linha: styles.preReserva,
+                  })}
 
                   <SaloesDoDia key={revisaoSaloes} data={selecionada} unidadeId={unidadeId} classes={{
                     painel: styles.candidatePanel, lista: styles.candidateList,
