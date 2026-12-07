@@ -119,7 +119,9 @@ function valorPorConvidadoUnico(linhas: LinhaPreco[], limites?: Limites) {
   const valores = new Set(linhas.map((linha) => Number(linha.valor).toFixed(2)));
   const cobre = linhas.every((linha) => Number(linha.convidados_min) <= limites.minimo
     && (linha.convidados_max == null || Number(linha.convidados_max) >= limites.maximo));
-  return cobre && categorias.size === linhas.length && valores.size === 1 ? [...valores][0]! : null;
+  // A proposta grava pontos GERAL: só converte se o preço já valia em todo horário (uma linha GERAL, ou PADRAO e NOBRE).
+  const todoHorario = [...categorias].sort().join(",") === "GERAL" || [...categorias].sort().join(",") === "NOBRE,PADRAO";
+  return cobre && todoHorario && categorias.size === linhas.length && valores.size === 1 ? [...valores][0]! : null;
 }
 
 export function classificar(linhas: LinhaPreco[], limites?: Limites): LeituraFaixas {
@@ -549,15 +551,18 @@ export async function gravarFaixasPacote(
   ctx: Contexto,
 ) {
   if (precos == null) return { aplicado: true, aviso: null as string | null };
-  const leitura = await lerFaixasPacote(tx, empresaId, pacoteId, limites);
+  // Trava e lê a mesma tabela corrente: a confirmação, a comparação, a cópia e a auditoria usam o mesmo preço.
+  await travarEmpresa(tx, empresaId);
+  const origemId = await travarCorrente(tx, empresaId);
+  const leitura = origemId
+    ? classificar(await linhasDaTabela(tx, empresaId, pacoteId, origemId), limites)
+    : { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null } satisfies LeituraFaixas;
   if (!leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
   const prontos = prontosDe(precos, limites);
   if (iguais(prontos, leitura) || (vazio(prontos) && leitura.faixas.length === 0 && leitura.pontos.length === 0)) {
     return { aplicado: true, aviso: null };
   }
   exigirConfirmacaoPorConvidado(leitura, prontos);
-  await travarEmpresa(tx, empresaId);
-  const origemId = await travarCorrente(tx, empresaId);
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemId);
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   await substituirPrecos(tx, tabelaId, pacoteId, prontos, limites);
