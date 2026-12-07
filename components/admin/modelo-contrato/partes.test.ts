@@ -93,8 +93,8 @@ test('tela: captura no document, beforeunload, abas por callback, nada no navega
   assert.match(tela, /document\.addEventListener\('click', aoClicar, true\)/, 'captura antes do Link');
   assert.match(tela, /window\.addEventListener\('beforeunload', aoSair\)/);
   assert.match(tela, /registrarPerguntaDasAbas\(alterado \?/);
-  assert.match(tela, /<button type="button" data-sem-protecao onClick=\{voltarLista\}>Voltar à lista<\/button>/);
-  assert.match(tela, /if \(alterado\) \{ setSaida\(\{ lista: true \}\); return; \}/, '"Voltar à lista" pergunta antes');
+  assert.match(tela, /<button type="button" data-sem-protecao onClick=\{voltarLista\}>Voltar a Documentos<\/button>/);
+  assert.match(tela, /if \(alterado\) \{ setSaida\(\{ lista: true \}\); return; \}/, '"Voltar a Documentos" pergunta antes');
   assert.doesNotMatch(tela, /localStorage|sessionStorage|indexedDB/, 'nada guardado no navegador');
   assert.match(tela, /contratadaConferida: vista/);
   assert.match(tela, /const bloqueado = publicando \|\| conflito \|\| Boolean\(encerrado\);/);
@@ -102,8 +102,9 @@ test('tela: captura no document, beforeunload, abas por callback, nada no navega
   // Inventário: as únicas navegações da tela são a pergunta (router.push) e o link do perfil em nova aba.
   assert.deepEqual(tela.match(/router\.\w+/g), ['router.push']);
   assert.deepEqual(tela.match(/<Link\b/g), null);
-  const abas = readFileSync('components/admin/ImportarDocumentos.tsx', 'utf8');
-  assert.match(abas, /<AbaDocumento key=\{aba\.documento\}/);
+  const abas = readFileSync('components/admin/Documentos.tsx', 'utf8');
+  assert.match(abas, /<AbaDocumento key=\{i\.documento\}/);
+  assert.match(abas, /<AbaDocumento href=\{ROTA_DOCUMENTOS\}>← Documentos<\/AbaDocumento>/);
   assert.doesNotMatch(abas, /<Link\b/);
   const aba = readFileSync('components/admin/modelo-contrato/AbaDocumento.tsx', 'utf8');
   assert.match(aba, /<Link href=\{href\} data-sem-protecao onClick=\{aoClicar\}/);

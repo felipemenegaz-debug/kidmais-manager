@@ -27,4 +27,7 @@ export const acaoModeloSchema = z.discriminatedUnion("acao", [
 export const acaoModeloEmUsoSchema = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("corrigir"), modeloId: z.string().uuid(), empresaId }).strict(),
   z.object({ acao: z.literal("desativar"), modeloId: z.string().uuid(), empresaId }).strict(),
+  // Área Documentos (07/12/2026): "Criar do zero" abre o rascunho do esqueleto; "Ver em PDF" mostra a versão em uso.
+  z.object({ acao: z.literal("criar"), empresaId }).strict(),
+  z.object({ acao: z.literal("ver"), modeloId: z.string().uuid(), empresaId }).strict(),
 ]);

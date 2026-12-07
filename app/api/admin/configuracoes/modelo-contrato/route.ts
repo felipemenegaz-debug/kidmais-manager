@@ -4,7 +4,8 @@ import { CAMPOS_CONTRATO, CAMPOS_IDENTIFICACAO, CAMPOS_OBRIGATORIOS } from "@/li
 import { semModeloProprioDaEmpresa } from "@/lib/contratos/documento/base-documento";
 import { contratadaEfetiva } from "@/lib/contratos/modelo-empresa/contratada";
 import { acaoModeloEmUsoSchema } from "@/lib/contratos/modelo-empresa/rota-schemas";
-import { corrigirModeloEmUso, desativarModeloContrato, painelModeloContrato } from "@/lib/contratos/modelo-empresa/servico";
+import { corrigirModeloEmUso, criarModeloDoZero, desativarModeloContrato, painelModeloContrato, pdfDoModeloEmUso } from "@/lib/contratos/modelo-empresa/servico";
+import { marcaDaEmpresa } from "@/lib/contratos/marca-contrato";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
@@ -42,13 +43,25 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** Painel "Modelo em uso": corrigir (abre rascunho com o texto ativo) ou deixar de usar. Só Gestão (conferida no serviço). */
+/**
+ * Área Documentos, contrato do buffet: editar (abre rascunho com o texto ativo), deixar de usar e criar do zero (abre
+ * rascunho com o esqueleto) são só Gestão (conferida no serviço); "ver" devolve o PDF da versão em uso com dados
+ * fictícios, só leitura, para quem já lê o painel.
+ */
 export async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const pedido = acaoModeloEmUsoSchema.parse(await request.json());
+    if (pedido.acao === "ver") {
+      const visto = await withTenantTransaction(sessao, pedido.empresaId ?? null, async (tx, tenant) =>
+        pdfDoModeloEmUso(tx, tenant.empresaComprovada, pedido.modeloId, await marcaDaEmpresa(tx, tenant.empresaComprovada)));
+      return new Response(new Uint8Array(visto.pdf), {
+        headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="contrato-versao-${visto.versao}.pdf"`, "Cache-Control": "no-store" },
+      });
+    }
     const data = await withTenantTransaction(sessao, pedido.empresaId ?? null, async (tx, tenant) => {
       const autor = { usuarioId: sessao.usuario_id, requestId: randomUUID() };
+      if (pedido.acao === "criar") return criarModeloDoZero(tx, tenant, autor);
       return pedido.acao === "corrigir"
         ? corrigirModeloEmUso(tx, tenant, autor, pedido.modeloId)
         : desativarModeloContrato(tx, tenant, autor, pedido.modeloId);

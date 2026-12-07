@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CAMPOS_CONTRATO, CAMPOS_OBRIGATORIOS, campoConhecido, camposUsados, rotuloDoCampo } from "./campos.ts";
+import { mensagemMarcas, trechosAEscrever } from "./esqueleto.ts";
 
 /**
  * Conteúdo do modelo de contrato de uma empresa: o texto jurídico DA EMPRESA, com {{campos}} da lista fechada no
@@ -99,11 +100,17 @@ export function opcionaisNaoUsados(c: Pick<ConteudoModelo, "clausulas">) {
 /**
  * Problemas que impedem publicar: campo fora da lista ou mal fechado em QUALQUER texto, e obrigatório ausente nas
  * cláusulas. 7 de 7 é necessário, não suficiente.
+ * `contratada`: a EFETIVA (Perfil ou modelo), para a marca "[escreva aqui" num campo que o Perfil substitui não bloquear
+ * (revisão Astra r2, P2). Omitida, a contratada não é examinada: a publicação confere a efetiva antes, sob a trava.
  */
-export function problemasDoConteudo(c: ConteudoModelo): string[] {
+export function problemasDoConteudo(c: ConteudoModelo, contratada?: ConteudoModelo["contratada"] | null): string[] {
   const usados = new Set(textosDoConteudo(c).flatMap(camposUsados));
   const nasClausulas = usadosNasClausulas(c);
   const problemas: string[] = [];
+  // Contrato criado do zero: a marca "[escreva aqui …]" do esqueleto não pode ser publicada (D-DOC-2, 07/12/2026).
+  // Primeira da lista, para nunca ser cortada pelo limite de mensagens da recusa (revisão Astra r1).
+  const aEscrever = trechosAEscrever({ titulo: c.titulo, preambulo: c.preambulo, clausulas: c.clausulas, observacoes: c.observacoes, cidadeAssinatura: c.cidadeAssinatura, contratada: contratada ?? undefined });
+  if (aEscrever.length) problemas.push(mensagemMarcas(aEscrever));
   for (const campo of usados) if (!campoConhecido(campo)) problemas.push(`O campo {{${campo}}} não existe. Use um campo da lista.`);
   for (const campo of CAMPOS_OBRIGATORIOS) if (!nasClausulas.has(campo)) problemas.push(`Falta nas cláusulas: ${rotuloDoCampo(campo)}.`);
   if (/\{\{(?![a-z_.\s]+\}\})/.test(textosDoConteudo(c).join("\n"))) problemas.push("Há um {{ sem fechamento ou com caracteres inválidos.");

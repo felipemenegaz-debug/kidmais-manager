@@ -2,8 +2,14 @@
  * Textos e regras puras do painel "Modelo em uso" (corrigir o modelo em uso e deixar de usar o modelo próprio).
  * Sem React: testados direto e pela tela.
  */
-export const BOTAO_CORRIGIR = 'Corrigir modelo em uso';
-export const BOTAO_DESATIVAR = 'Deixar de usar este modelo';
+// Área Documentos (07/12/2026): "Corrigir modelo em uso" passou a se chamar "Editar contrato" (mesmo rascunho de correção).
+export const BOTAO_CORRIGIR = 'Editar contrato';
+export const BOTAO_DESATIVAR = 'Deixar de usar';
+export const BOTAO_VER_PDF = 'Ver em PDF';
+export const BOTAO_DO_ZERO = 'Criar do zero';
+export const BOTAO_IMPORTAR_PDF = 'Importar de um PDF';
+export const AVISO_DO_ZERO =
+  'Contrato criado do zero: escreva o texto do buffet no lugar de cada "[escreva aqui …]". Nada muda nos contratos até você publicar. A revisão jurídica do texto é responsabilidade da empresa.';
 export const TITULO_DESATIVAR = 'Deixar de usar o modelo próprio';
 export const AVISO_CORRECAO =
   'Correção de um modelo publicado: nada muda nos contratos até você publicar. Descartar este rascunho não altera o modelo em uso.';
@@ -21,7 +27,7 @@ export function efeitoSemModelo(sem: SemModeloProprio) {
     : 'Sem modelo próprio, a empresa não consegue gerar contratos novos até publicar outro modelo.';
 }
 const JA_GERADOS = 'Os contratos já gerados guardam o próprio PDF e não mudam.';
-const COMO_VOLTAR = 'Dá para corrigir a última versão ou importar de novo e publicar quando quiser.';
+const COMO_VOLTAR = 'Dá para corrigir a última versão, criar do zero ou importar um PDF e publicar quando quiser.';
 
 export function mensagemDesativar(sem: SemModeloProprio) {
   return `${efeitoSemModelo(sem)} ${JA_GERADOS} ${COMO_VOLTAR} Deixar de usar este modelo?`;
@@ -38,6 +44,21 @@ export function estadoSemModelo(sem: SemModeloProprio) {
 
 export function avisoCorrecaoAberta(reaberto: boolean) {
   return reaberto ? 'Já havia uma correção deste modelo em andamento; ela foi reaberta.' : '';
+}
+
+export function avisoDoZeroAberto(reaberto: boolean) {
+  return reaberto ? 'Já havia um contrato criado do zero em andamento; ele foi reaberto.' : '';
+}
+
+/**
+ * Empresa que nunca publicou modelo próprio (área Documentos): a verdade sobre os contratos de hoje e os dois caminhos.
+ * Buffet que não é a Kidmais não tem texto padrão: sem modelo, a geração recusa (SEM_MODELO_EMPRESA).
+ */
+export function estadoNuncaTeveModelo(sem: SemModeloProprio) {
+  const hoje = sem === 'OFICIAL_KIDMAIS'
+    ? 'Os contratos usam o modelo oficial da Kidmais nos pacotes que têm modelo oficial; nos demais pacotes não é possível gerar contrato até publicar um.'
+    : 'Sem ele, não é possível gerar contratos no admin.';
+  return `Esta empresa ainda não tem contrato próprio. ${hoje} Crie o contrato do zero ou importe o PDF que o buffet já usa; nada vale até você revisar e publicar.`;
 }
 
 /** Sem modelo em uso: a correção parte da última versão do histórico; nada muda nos contratos até publicar. */
@@ -61,10 +82,10 @@ export function avisoOrigemCorrecao(
  * Rascunho (importação ou correção) encerrado por outra pessoa antes de abrir, continuar ou recarregar: o editor não
  * abre; o painel é recarregado. Só diz que o painel foi atualizado se a recarga deu certo.
  */
-export function desfechoRascunhoEncerrado(situacao: string, correcao: boolean, painelAtualizado: boolean) {
+export function desfechoRascunhoEncerrado(situacao: string, correcao: boolean, painelAtualizado: boolean, doZero = false) {
   const qual = correcao ? 'Esta correção' : 'Este rascunho';
   const painel = painelAtualizado ? '' : ' Não foi possível atualizar o painel; recarregue a página.';
-  const novo = correcao ? 'abra uma nova correção' : 'importe o arquivo de novo';
+  const novo = correcao ? 'abra uma nova correção' : doZero ? 'crie de novo do zero' : 'importe o arquivo de novo';
   if (situacao === 'PUBLICADA') return `${qual} já foi publicad${correcao ? 'a' : 'o'} em outra tela.${painelAtualizado ? ' O painel foi atualizado com a versão em uso.' : painel}`;
   if (situacao === 'DESCARTADA') return `${qual} foi descartad${correcao ? 'a' : 'o'} em outra tela.${painelAtualizado ? ` O painel foi atualizado; ${novo} se precisar.` : `${painel} Depois, ${novo} se precisar.`}`;
   return '';

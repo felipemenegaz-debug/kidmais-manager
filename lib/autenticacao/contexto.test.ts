@@ -52,7 +52,7 @@ test('sessão escolhida prevalece sobre URL; perda de acesso não seleciona outr
 test('menu: Configurações de empresa (inclusive o WhatsApp, 083, dentro de Meta desde 04/12/2026, e Importar documentos) só com Gestão na empresa; o PDF de Pacotes saiu do menu', () => {
     const conf = (p: { gestaoEmpresa: boolean; plataforma: boolean }) => itensNavegacao(p).filter((i) => i.grupo === 'Configurações').map((i) => i.href);
     assert.deepEqual(conf({ gestaoEmpresa: false, plataforma: false }), []);
-    assert.deepEqual(conf({ gestaoEmpresa: true, plataforma: false }), ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/origens', '/admin/configuracoes/agenda', '/admin/configuracoes/saloes', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/importar-documentos', '/admin/configuracoes/acessos', '/admin/configuracoes/descontos', '/admin/configuracoes/meta', '/admin/configuracoes/creditos']);
+    assert.deepEqual(conf({ gestaoEmpresa: true, plataforma: false }), ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/origens', '/admin/configuracoes/agenda', '/admin/configuracoes/saloes', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/documentos', '/admin/configuracoes/acessos', '/admin/configuracoes/descontos', '/admin/configuracoes/meta', '/admin/configuracoes/creditos']);
     // 23/10/2026 (pedido de Felipe): o PDF de Pacotes saiu do menu e do hub; a tela e a API continuam (só plataforma).
     assert.deepEqual(conf({ gestaoEmpresa: false, plataforma: true }), []);
 });
@@ -85,7 +85,7 @@ test('cada item do menu tem a autorização correspondente na API do servidor; o
     assert.equal(autoridadeDaConfiguracao('/admin/configuracoes/tabela-pacotes'), null);
     assert.match(readFileSync('app/api/admin/configuracoes/tabela-pacotes/route.ts', 'utf8'), /temAutoridadeDePlataforma\(sessao\)/);
     // Importar documentos: o item do menu é de Gestão — mais restrito que as APIs de importação, nunca mais aberto.
-    assert.equal(autoridadeDaConfiguracao('/admin/configuracoes/importar-documentos'), 'empresa');
+    assert.equal(autoridadeDaConfiguracao('/admin/configuracoes/documentos'), 'empresa');
     const shell = readFileSync('components/admin/AdminShell.tsx', 'utf8');
     assert.match(shell, /gestaoEmpresa: Boolean\(c\?\.gestaoNaEmpresa\)/);
     assert.doesNotMatch(shell, /data\.papel === 'REPRESENTANTE_AUTORIZADO'/);

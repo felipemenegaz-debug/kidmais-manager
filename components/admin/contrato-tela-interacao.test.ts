@@ -343,7 +343,7 @@ test('Frente C UX: modelo da empresa sem aviso; empresa nova sem modelo com o te
   for (const e of nova.avisos) {
     assert.equal(e.props['data-fonte-documento'], 'SEM_MODELO_EMPRESA');
     assert.ok(texto(e).startsWith(fonteDocumento.MENSAGEM_SEM_MODELO_EMPRESA), 'mesmo texto da recusa do servidor');
-    assert.ok(elementos(e).some(x => x.type === Filho && x.props.href === '/admin/configuracoes/importar-documentos?documento=contrato'), 'link para o modelo');
+    assert.ok(elementos(e).some(x => x.type === Filho && x.props.href === '/admin/configuracoes/documentos'), 'link para o contrato do buffet');
   }
   assert.equal((await avisos(dadosFonte('P_X', 'P_X', undefined))).avisos.length, 0, 'resposta sem baseDocumento: não afirma nada');
   const semTela = dadosFonte('P_X', 'P_X', undefined) as Record<string, unknown>; delete semTela.tela;
