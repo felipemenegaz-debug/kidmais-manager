@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../../db/contracts';
 import { registrarAuditoria } from '../../clientes/repositories';
 import { buscarContratoPorFechamentoId, buscarVersaoCorrente } from '../../contratos/repositories';
-import { buscarFechamentoPorId } from '../../fechamentos/repositories';
+import { buscarFechamentoPorId, buscarFechamentoPorIdParaAtualizacao } from '../../fechamentos/repositories';
 import { buscarPagamentoPorFechamentoId } from '../repositories';
 import { dinheiroParaCentavos } from './financeiro-core';
 import { criarPagamentoAutomaticoNaTransacao } from './pagamento.service';
@@ -38,6 +38,7 @@ export type AvaliacaoPlanoAutomatico =
   | {
     elegivel: true;
     contratoId: string;
+    versaoId: string;
     clienteId: string | null;
     forma: unknown;
     totalCentavos: number;
@@ -58,12 +59,7 @@ export async function avaliarPlanoAutomatico(tx: DbExecutor, fechamentoId: strin
     ({ elegivel: false, motivo, mensagem, contratoId: contrato?.id ?? null, clienteId });
   if (fechamento.origemFechamento === 'IMPORTACAO_HISTORICA') return naoElegivel('CONTRATO_IMPORTADO', 'Contrato histórico importado: o caminho é "Conferir pagamentos".');
   if (!contrato || contrato.status !== 'ASSINADO') return naoElegivel('CONTRATO_NAO_ASSINADO', 'Contrato não está assinado.');
-  const importado = (await tx.query<{ importado: boolean }>(
-    `SELECT CASE WHEN to_regclass('public.contrato_importacoes') IS NULL THEN false
-             ELSE EXISTS (SELECT 1 FROM public.contrato_importacoes WHERE contrato_id = $1::uuid) END AS importado`,
-    [contrato.id],
-  )).rows[0]?.importado === true;
-  if (importado) return naoElegivel('CONTRATO_IMPORTADO', 'Contrato importado: o caminho é "Conferir pagamentos".');
+  if (await contratoImportado(tx, contrato.id)) return naoElegivel('CONTRATO_IMPORTADO', 'Contrato importado: o caminho é "Conferir pagamentos".');
   if (await buscarPagamentoPorFechamentoId(fechamentoId, tx)) return naoElegivel('PAGAMENTO_EXISTENTE', 'O contrato já tem plano financeiro.');
   if (fechamento.status !== 'CONTRATO_ASSINADO') return naoElegivel('STATUS_FECHAMENTO', `Fechamento em ${fechamento.status}.`);
   const versao = await buscarVersaoCorrente(contrato.id, tx);
@@ -76,19 +72,76 @@ export async function avaliarPlanoAutomatico(tx: DbExecutor, fechamentoId: strin
   let totalCentavos = Number.NaN;
   try { totalCentavos = dinheiroParaCentavos(Number(comercial.valorFinalContrato), 'valorFinalContrato'); } catch { /* a derivação recusa com VALOR_INVALIDO */ }
   const derivacao = derivarPlanoAutomatico({ forma, aprovada: comercial.condicaoPagamento?.aprovada ?? null, totalCentavos, dataReferencia, dataFesta });
-  return { elegivel: true, contratoId: contrato.id, clienteId, forma, totalCentavos, dataFesta, derivacao };
+  return { elegivel: true, contratoId: contrato.id, versaoId: versao.id, clienteId, forma, totalCentavos, dataFesta, derivacao };
+}
+
+/**
+ * Vínculo da integração de importados (061). Dois comandos: o PostgreSQL resolve a tabela ao analisar o comando, antes de
+ * avaliar qualquer CASE, então num esquema sem a 061 um único SELECT com o EXISTS falharia com 42P01.
+ */
+export async function contratoImportado(tx: DbExecutor, contratoId: string) {
+  const tabela = (await tx.query<{ existe: boolean }>(`SELECT to_regclass('public.contrato_importacoes') IS NOT NULL AS existe`)).rows[0]?.existe === true;
+  if (!tabela) return false;
+  return (await tx.query<{ importado: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM public.contrato_importacoes WHERE contrato_id = $1::uuid) AS importado`, [contratoId],
+  )).rows[0]?.importado === true;
+}
+
+/**
+ * Rotina do legado (D-FA-4): trava, na ordem da criação manual (criarPagamentoComTravas): fechamento → contrato → versão
+ * corrente, todos FOR UPDATE. Quem chama já segura empresa (FOR KEY SHARE) → configuração da agenda. A avaliação e a
+ * derivação que vêm depois leem a mesma versão travada; devolve o id dela para a criação conferir até a gravação.
+ */
+export async function travarFechamentoContratoVersao(tx: DbExecutor, fechamentoId: string): Promise<{ versaoId: string | null }> {
+  const fechamento = await buscarFechamentoPorIdParaAtualizacao(fechamentoId, tx);
+  if (!fechamento) return { versaoId: null };
+  const contrato = await buscarContratoPorFechamentoId(fechamento.id, tx, { forUpdate: true });
+  if (!contrato) return { versaoId: null };
+  const versao = await buscarVersaoCorrente(contrato.id, tx, { forUpdate: true });
+  return { versaoId: versao?.id ?? null };
 }
 
 export type ResultadoPlanoAutomaticoNaAssinatura =
   | { criado: true; pagamentoId: string; regra: string }
-  | { criado: false; motivo: string; mensagem: string };
+  | { criado: false; motivo: string; mensagem: string; auditada: boolean };
 
-/** `autorizacao`: só a rotina do legado (registro da autorização de dados), gravada na marca do PAGAMENTO_CRIADO. */
-export type PedidoPlanoAutomatico = { fechamentoId: string; dataReferencia: string; gatilho: GatilhoPlanoAutomatico; autorizacao?: string };
+/**
+ * `autorizacao`: só a rotina do legado (registro da autorização de dados), gravada na marca do PAGAMENTO_CRIADO.
+ * `versaoId`: só a rotina do legado, a versão corrente que ela travou (travarFechamentoContratoVersao); a avaliação e o
+ * pagamento criado têm de estar nela.
+ */
+export type PedidoPlanoAutomatico = {
+  fechamentoId: string; dataReferencia: string; gatilho: GatilhoPlanoAutomatico; autorizacao?: string; versaoId?: string;
+};
 type ContextoPlanoAutomatico = { requestId?: string | null; ip?: string | null; userAgent?: string | null };
 
 const SAVEPOINT = 'kidmais_plano_financeiro_automatico';
 const SAVEPOINT_AUDITORIA = 'kidmais_plano_financeiro_automatico_auditoria';
+const SAVEPOINT_DIFERIDAS = 'kidmais_plano_financeiro_automatico_diferidas';
+
+/**
+ * Restrições diferidas (P1 do Astra r1): várias validações financeiras são DEFERRABLE INITIALLY DEFERRED (p015_validar e
+ * p015_validar_movimento sobre pagamentos, parcelas, recebimentos e alocações; fr_confirmacao_agenda_trg,
+ * fr_fechamento_proteger_trg e festa019_fechamento sobre o fechamento que a criação move). Sem isto, uma recusa delas só
+ * apareceria no COMMIT e desfaria também a assinatura. Aqui elas rodam AGORA, ainda dentro do SAVEPOINT do plano: erro →
+ * ROLLBACK TO SAVEPOINT e recusa auditada.
+ *
+ * Por que ALL e não uma lista: os dois ganchos (OTP e papel) e a rotina do legado chamam a criação depois da ÚLTIMA escrita
+ * da transação deles (assinatura, festa, histórico e auditoria já gravados; o legado só trava), então nenhuma validação da
+ * assinatura "fecha depois do gancho": o que ALL antecipa é exatamente o que o COMMIT avaliaria. ALL cobre também validação
+ * diferida financeira que venha a existir, sem manter lista de nomes.
+ *
+ * Modo da transação chamadora preservado: o SET CONSTRAINTS roda num savepoint interno que é DESFEITO em seguida. O
+ * PostgreSQL restaura no ROLLBACK TO SAVEPOINT o estado do SET CONSTRAINTS de antes do savepoint e devolve à fila os
+ * eventos disparados dentro dele; assim o modo de cada restrição volta a ser o da chamadora e as mesmas validações rodam
+ * de novo no COMMIT (inclusive sobre o que a chamadora ainda escrever). Nada além das validações roda nesse savepoint.
+ */
+export async function conferirRestricoesDiferidas(tx: DbExecutor) {
+  await tx.query(`SAVEPOINT ${SAVEPOINT_DIFERIDAS}`);
+  await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
+  await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT_DIFERIDAS}`);
+  await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_DIFERIDAS}`);
+}
 
 function codigoDoErro(erro: unknown) {
   const code = (erro as { code?: unknown } | null)?.code;
@@ -99,7 +152,8 @@ function codigoDoErro(erro: unknown) {
  * Cria o plano dentro da transação de quem chama, isolado num SAVEPOINT: qualquer recusa ou erro (inclusive erro do
  * PostgreSQL, que abortaria a transação) volta ao savepoint e a assinatura segue sem plano, como antes. Tudo o que pode
  * falhar acontece DEPOIS do SAVEPOINT: criação do pagamento, fechamento → AGUARDANDO_PAGAMENTO, baixa do sinal da
- * pré-reserva e eventual fechamento → CONFIRMADO; o ROLLBACK TO SAVEPOINT desfaz tudo isso junto.
+ * pré-reserva e eventual fechamento → CONFIRMADO; o ROLLBACK TO SAVEPOINT desfaz tudo isso junto. As validações diferidas
+ * rodam antes de liberar o SAVEPOINT (conferirRestricoesDiferidas), para nenhuma recusa financeira chegar ao COMMIT.
  *
  * Pré-condição (KD114): quem chama já segura empresa → configuração da agenda → fechamento → contrato → versão.
  * A criação exige a trava da configuração (fail-closed) e não toma nenhuma em ordem inversa.
@@ -122,6 +176,9 @@ export async function criarPlanoFinanceiroAutomatico(
     if (!avaliacao.elegivel) {
       // Fora do escopo (importado, já tem plano, outro status): nada a registrar.
       falha = { motivo: avaliacao.motivo, mensagem: avaliacao.mensagem, auditar: false };
+    } else if (pedido.versaoId && avaliacao.versaoId !== pedido.versaoId) {
+      // Legado: a versão corrente não é a que a rotina travou (não acontece sob as travas; recusa sem gravar).
+      falha = { motivo: 'VERSAO_DIVERGENTE', mensagem: 'A versão corrente não é a versão travada.', auditar: false };
     } else if (!avaliacao.derivacao.ok) {
       falha = { motivo: avaliacao.derivacao.motivo, mensagem: avaliacao.derivacao.mensagem, auditar: true };
     } else {
@@ -137,6 +194,11 @@ export async function criarPlanoFinanceiroAutomatico(
       if (criado.reutilizado) {
         falha = { motivo: 'PAGAMENTO_EXISTENTE', mensagem: 'O contrato já tinha plano financeiro.', auditar: false };
       } else {
+        if (criado.detalhe.pagamento.contratoVersaoId !== avaliacao.versaoId) {
+          throw Object.assign(new Error('O plano foi criado em outra versão contratual.'), { code: 'VERSAO_DIVERGENTE' });
+        }
+        // Dentro do try: recusa de validação diferida volta ao SAVEPOINT e fica auditada como as demais.
+        await conferirRestricoesDiferidas(tx);
         await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);
         return { criado: true, pagamentoId: criado.detalhe.pagamento.id, regra: avaliacao.derivacao.regra };
       }
@@ -147,8 +209,8 @@ export async function criarPlanoFinanceiroAutomatico(
   // Recusa ou erro: desfaz tudo o que a criação fez (pagamento, parcelas, status do fechamento, sinal, reserva).
   await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`);
   await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);
-  if (falha.auditar) await registrarFalha(tx, pedido, clienteId, falha, contexto);
-  return { criado: false, motivo: falha.motivo, mensagem: falha.mensagem };
+  const auditada = falha.auditar ? await registrarFalha(tx, pedido, clienteId, falha, contexto) : false;
+  return { criado: false, motivo: falha.motivo, mensagem: falha.mensagem, auditada };
 }
 
 async function registrarFalha(
@@ -157,10 +219,19 @@ async function registrarFalha(
   clienteId: string | null,
   falha: { motivo: string; mensagem: string },
   contexto: ContextoPlanoAutomatico,
-) {
+): Promise<boolean> {
   console.warn(`[plano-financeiro-automatico] não criado: fechamento=${pedido.fechamentoId} gatilho=${pedido.gatilho} motivo=${falha.motivo}`);
   await tx.query(`SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
   try {
+    // Rotina do legado reexecutada: a mesma recusa (mesmo fechamento, gatilho e motivo) fica registrada uma vez só.
+    if (pedido.gatilho === 'ROTINA_LEGADO' && (await tx.query(
+      `SELECT 1 FROM auditoria WHERE acao = 'PLANO_FINANCEIRO_AUTOMATICO_NAO_CRIADO' AND entidade_tipo = 'FECHAMENTO'
+          AND entidade_id = $1::uuid AND dados_depois->>'gatilho' = 'ROTINA_LEGADO' AND dados_depois->>'motivo' = $2 LIMIT 1`,
+      [pedido.fechamentoId, falha.motivo],
+    )).rows.length > 0) {
+      await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
+      return false;
+    }
     await registrarAuditoria({
       clienteId,
       atorTipo: 'SISTEMA',
@@ -175,9 +246,11 @@ async function registrarFalha(
       userAgent: contexto.userAgent ?? null,
     }, tx);
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
+    return true;
   } catch {
     // A auditoria da recusa nunca derruba a assinatura: o log acima já tem o código.
     await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
+    return false;
   }
 }

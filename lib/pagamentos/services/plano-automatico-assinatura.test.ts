@@ -44,7 +44,7 @@ test('erro do banco dentro da criação volta ao SAVEPOINT, audita em savepoint 
   const warn = console.warn; console.warn = (m: string) => { avisos.push(m); };
   try {
     const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, pedido);
-    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada' });
+    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: true });
   } finally { console.warn = warn; }
   assert.deepEqual(f.controle(), [
     'SAVEPOINT kidmais_plano_financeiro_automatico',
@@ -76,6 +76,75 @@ test('falha também na auditoria da recusa: volta ao savepoint da auditoria e a 
     'ROLLBACK TO SAVEPOINT kidmais_plano_financeiro_automatico_auditoria',
     'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_auditoria',
   ]);
+});
+
+test('legado: a mesma recusa (fechamento, gatilho ROTINA_LEGADO e motivo) não se repete na reexecução', async () => {
+  const erroPg = Object.assign(new Error('falha simulada'), { code: 'XX000' });
+  const legado = { ...pedido, gatilho: 'ROTINA_LEGADO' as const };
+  for (const jaRegistrada of [true, false]) {
+    const f = executorFalso((sql) => {
+      if (/FROM auditoria WHERE acao = 'PLANO_FINANCEIRO_AUTOMATICO_NAO_CRIADO'/.test(sql)) return { rows: jaRegistrada ? [{}] : [] };
+      if (/INSERT INTO auditoria/.test(sql)) return { rows: [{}] };
+      return erroPg;
+    });
+    const warn = console.warn; console.warn = () => undefined;
+    let r;
+    try { r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, legado); } finally { console.warn = warn; }
+    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: !jaRegistrada });
+    const busca = f.consultas.find((c) => /FROM auditoria WHERE acao/.test(c.sql))!;
+    assert.deepEqual(busca.params, [pedido.fechamentoId, 'XX000']);
+    assert.match(busca.sql, /dados_depois->>'gatilho' = 'ROTINA_LEGADO'/);
+    assert.deepEqual(f.controle().slice(3), jaRegistrada
+      ? ['SAVEPOINT kidmais_plano_financeiro_automatico_auditoria', 'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_auditoria']
+      : ['SAVEPOINT kidmais_plano_financeiro_automatico_auditoria', 'INSERT INTO auditoria', 'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_auditoria']);
+  }
+});
+
+test('assinatura (OTP/papel): a recusa não consulta duplicidade, sempre registra', async () => {
+  const erroPg = Object.assign(new Error('falha simulada'), { code: 'XX000' });
+  const f = executorFalso((sql) => (/INSERT INTO auditoria/.test(sql) ? { rows: [{}] } : erroPg));
+  const warn = console.warn; console.warn = () => undefined;
+  try { await plano.criarPlanoFinanceiroAutomatico(f.tx as never, { ...pedido, gatilho: 'ASSINATURA_PAPEL_CLIENTE' }); } finally { console.warn = warn; }
+  assert.equal(f.consultas.some((c) => /FROM auditoria WHERE acao/.test(c.sql)), false);
+});
+
+test('validações diferidas: savepoint interno, SET CONSTRAINTS ALL IMMEDIATE e desfaz o savepoint (modo da chamadora volta)', async () => {
+  const f = executorFalso(() => ({ rows: [] }));
+  await plano.conferirRestricoesDiferidas(f.tx as never);
+  assert.deepEqual(f.consultas.map((c) => c.sql), [
+    'SAVEPOINT kidmais_plano_financeiro_automatico_diferidas',
+    'SET CONSTRAINTS ALL IMMEDIATE',
+    'ROLLBACK TO SAVEPOINT kidmais_plano_financeiro_automatico_diferidas',
+    'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_diferidas',
+  ]);
+  // Recusa de uma restrição diferida: o erro sobe (para o catch da criação, que volta ao SAVEPOINT do plano e audita).
+  const recusa = Object.assign(new Error('recusa diferida'), { code: '23514' });
+  const g = executorFalso((sql) => (/^SET CONSTRAINTS/.test(sql.trim()) ? recusa : { rows: [] }));
+  await assert.rejects(plano.conferirRestricoesDiferidas(g.tx as never), /recusa diferida/);
+});
+
+test('criação: as validações diferidas rodam dentro do try, depois de criar e antes de liberar o SAVEPOINT do plano', () => {
+  const src = readFileSync('lib/pagamentos/services/plano-automatico-assinatura.ts', 'utf8').replace(/\r\n/g, '\n');
+  const corpo = src.slice(src.indexOf('export async function criarPlanoFinanceiroAutomatico('), src.indexOf('async function registrarFalha('));
+  const criar = corpo.indexOf('await criarPagamentoAutomaticoNaTransacao(');
+  const diferidas = corpo.indexOf('await conferirRestricoesDiferidas(tx);');
+  const liberar = corpo.indexOf('await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);');
+  const captura = corpo.indexOf('} catch (erro) {');
+  assert.ok(criar > 0 && criar < diferidas && diferidas < liberar && liberar < captura);
+});
+
+test('importado: to_regclass em comando próprio; sem a tabela, não consulta contrato_importacoes', async () => {
+  const contrato = '22222222-2222-4222-8222-222222222222';
+  const sem = executorFalso(() => ({ rows: [{ existe: false }] }));
+  assert.equal(await plano.contratoImportado(sem.tx as never, contrato), false);
+  assert.equal(sem.consultas.length, 1);
+  assert.match(sem.consultas[0].sql, /^SELECT to_regclass\('public\.contrato_importacoes'\) IS NOT NULL AS existe$/);
+
+  const com = executorFalso((sql) => (/to_regclass/.test(sql) ? { rows: [{ existe: true }] } : { rows: [{ importado: true }] }));
+  assert.equal(await plano.contratoImportado(com.tx as never, contrato), true);
+  assert.equal(com.consultas.length, 2);
+  assert.doesNotMatch(com.consultas[1].sql, /to_regclass|CASE/);
+  assert.deepEqual(com.consultas[1].params, [contrato]);
 });
 
 test('fora do escopo (fechamento ausente) não audita nem cria', async () => {
