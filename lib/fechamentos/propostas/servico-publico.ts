@@ -387,6 +387,8 @@ export async function camposComerciaisDaVersao(
     forma: c.pagamento.forma as FormaPagamentoPretendida,
     descontoPercentual: c.pagamento.descontoPercentual,
     condicaoPix: c.pagamento.condicaoPix,
+    // 153 (Astra r1 P2-2): a promoção congelada na versão vai para a condição junto com o percentual.
+    promocao: c.pagamento.promocao ?? null,
   };
 }
 

@@ -165,6 +165,7 @@ const MODELOS = {
   "151": { banco: "kidmais_v1_modelo_151", ate: "151", sem: ["098"] },
   // fbc da Meta CAPI: modelo para conferir a classificação da nova coluna.
   "152": { banco: "kidmais_v1_modelo_152", ate: "152", sem: ["098"] },
+  "153": { banco: "kidmais_v1_modelo_153", ate: "153", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

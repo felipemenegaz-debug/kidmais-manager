@@ -296,6 +296,8 @@ export type CriarFechamentoNegociadoInput = {
   /** Percentual CONGELADO na versão (nunca o da regra de agora). */
   descontoPercentual: number;
   condicaoPix: CondicaoPagamento["pretendida"];
+  /** Promoção (153) congelada na versão com o percentual; null fora de promoção e nas versões anteriores. */
+  promocao?: CondicaoPagamento["promocao"] | null;
   clienteId: string; aniversarianteId: string; responsavelAdicionalId: string | null;
   idadeAniversarianteEvento: number | null; temaFesta: string | null; observacoesCliente: string | null;
   buffetStatus: BuffetStatus;
@@ -367,12 +369,13 @@ export async function criarFechamentoNegociadoNaTransacao(input: CriarFechamento
  * Etapa 5 (extraído de criarFechamentoNegociadoNaTransacao, mesmo resultado): condição de pagamento do negociado. A condição
  * do Pix parcelado já foi combinada e conferida na publicação: entra aprovada; o percentual é o CONGELADO na versão.
  */
-function condicaoNegociada(input: Pick<CriarFechamentoNegociadoInput, "forma" | "condicaoPix" | "descontoPercentual">): CondicaoPagamento {
+function condicaoNegociada(input: Pick<CriarFechamentoNegociadoInput, "forma" | "condicaoPix" | "descontoPercentual" | "promocao">): CondicaoPagamento {
   const condicaoPix = input.forma === "PIX_PARCELADO" ? input.condicaoPix : null;
   return {
     schemaVersao: 1, forma: input.forma, pretendida: condicaoPix,
     aprovada: condicaoPix, revisaoStatus: condicaoPix ? "APROVADA" : "DISPENSADA",
     descontoPercentual: input.descontoPercentual,
+    ...(input.promocao ? { promocao: { id: input.promocao.id, nome: input.promocao.nome } } : {}),
   };
 }
 
@@ -394,7 +397,7 @@ async function gravarAdicionaisNegociados(tx: DbExecutor, fechamentoId: string, 
 export type AplicarRevisaoNegociadaInput = Pick<CriarFechamentoNegociadoInput,
   "propostaVersaoId" | "dataEvento" | "horarioInicio" | "horarioFim" | "configuracaoAgendaId" | "pacoteId" | "referencia" | "pacoteFotografia"
   | "composicaoPublicada" | "convidados" | "convidadosFaturados" | "pacoteCentavos" | "adicionaisCentavos" | "totalCentavos" | "adicionais"
-  | "forma" | "descontoPercentual" | "condicaoPix"> & {
+  | "forma" | "descontoPercentual" | "condicaoPix" | "promocao"> & {
   fechamentoId: string;
   /** true = o buffet escolhido não vale para a versão nova: volta a PENDENTE e os textos do buffet ficam vazios. */
   limparBuffet: boolean;

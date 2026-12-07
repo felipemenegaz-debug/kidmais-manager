@@ -6,6 +6,7 @@ import { REGRAS_NEUTRAS, type RegrasPagamento } from '@/lib/comercial/regras-pag
 import { rotuloDescontoPix } from '@/lib/fechamentos/marca-publica';
 import type { CamposDescontos, EstadoDescontos } from '@/lib/comercial/regras-pagamento-admin';
 import DescontoDiaSemana from './DescontoDiaSemana';
+import PromocoesPagamento from './PromocoesPagamento';
 import { rotuloDias } from '@/lib/comercial/descontos-dia';
 import styles from './descontos-pagamento.module.css';
 
@@ -48,7 +49,7 @@ export default function DescontosPagamentoConfiguracao() {
   return <main className={styles.pagina} data-admin-workspace>
     <header className={styles.topo}>
       <h1>Descontos e formas de pagamento</h1>
-      <p>O que o cliente vê ao escolher como pagar e ao escolher a data: o desconto do Pix, o nome do cartão e o desconto por dia da semana.</p>
+      <p>O que o cliente vê ao escolher como pagar e ao escolher a data: o desconto do Pix, o nome do cartão, o desconto por dia da semana e as promoções com data.</p>
     </header>
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
     {dados && !dados.instalada && <section className={styles.cartao} role="status">
@@ -57,18 +58,23 @@ export default function DescontosPagamentoConfiguracao() {
     </section>}
     {dados && !dados.instalada && <DescontoDiaSemana numero={1} aoMudarPrevia={aoMudarPrevia} />}
     {dados && dados.instalada && <Formulario key={dados.versao ?? 'sem-linha'} estado={dados} aoSalvar={setDados} aviso={aviso} setAviso={setAviso} dia={dia}
-      secaoDia={<DescontoDiaSemana numero={3} aoMudarPrevia={aoMudarPrevia} />} />}
+      secaoDia={<DescontoDiaSemana numero={3} aoMudarPrevia={aoMudarPrevia} />}
+      // Salvar ou desativar promoção recarrega o "valendo hoje" (Fable r2, P3); a chave do formulário é a versão das formas, então o rascunho fica.
+      secaoPromo={<PromocoesPagamento numero={5} aoMudar={recarregar} />} />}
   </main>;
 }
 
 type Aviso = { tipo: 'ok' | 'erro'; texto: string };
 type PreviaDia = { pct: number; dias: number[] };
 
-function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { estado: Extract<EstadoDescontos, { instalada: true }>; aoSalvar: (e: EstadoDescontos) => void; aviso: Aviso | null; setAviso: (a: Aviso | null) => void; dia: PreviaDia; secaoDia: ReactNode }) {
+function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPromo }: { estado: Extract<EstadoDescontos, { instalada: true }>; aoSalvar: (e: EstadoDescontos) => void; aviso: Aviso | null; setAviso: (a: Aviso | null) => void; dia: PreviaDia; secaoDia: ReactNode; secaoPromo: ReactNode }) {
   const [rascunho, setRascunho] = useState<Rascunho>(() => rascunhoDe(estado.formulario));
   const [enviando, setEnviando] = useState(false);
   const { campos, erros } = conferir(rascunho);
   const previa: RegrasPagamento = campos ? { ...REGRAS_NEUTRAS, ...campos } : estado.vigente;
+  // Com promoção vigente, o cliente vê os percentuais dela, não os do formulário (Astra r1, P3).
+  const promo = estado.vigente.promocao;
+  const textoPromo = promo ? <>Hoje está valendo a promoção <b>{promo.nome}</b>: o cliente vê {estado.vigente.pixAvistaPercentual}% no Pix à vista, {estado.vigente.pixParceladoPercentual}% no Pix parcelado e {estado.vigente.cartaoPercentual ?? 0}% no cartão.</> : null;
 
   async function salvar() {
     if (!campos || enviando) return;
@@ -96,7 +102,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
 
   return <>
     {!estado.configurada && <p className={styles.alerta} role="note">
-      <b>Ainda não salvo.</b> Hoje seus clientes veem <b>0% de desconto</b> no Pix. Os campos já trazem uma sugestão (5% no Pix à vista e 2% no Pix parcelado), mas ela só passa a valer depois de você salvar.
+      <b>Ainda não salvo.</b> {promo ? textoPromo : <>Hoje seus clientes veem <b>0% de desconto</b> no Pix.</>} Os campos já trazem uma sugestão (5% no Pix à vista e 2% no Pix parcelado), mas ela só passa a valer depois de você salvar.
     </p>}
     <div className={styles.dois}>
       <section className={styles.cartao} aria-labelledby="desc-t1">
@@ -107,7 +113,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
             {campo('pixParcelado', 'Pix parcelado (%)', 'pct')}
             {campo('cartao', 'Nome do cartão para o cliente', 'texto')}
           </div>
-          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão não tem desconto automático.</p>
+          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão só tem desconto durante uma promoção (seção 5).</p>
           <div className={styles.acoes}>
             <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : 'Salvar formas de pagamento'}</button>
             <small>Vale para fechamentos novos. Os já feitos não mudam.</small>
@@ -117,7 +123,8 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
       </section>
       <section className={styles.cartao} aria-labelledby="desc-t2">
         <h2 id="desc-t2">2. Como o cliente vê</h2>
-        <p className={styles.muted}>Exemplo com uma festa de <b>{numeroParaMoeda(EXEMPLO)}</b>{campos ? '' : ' (com o que está valendo hoje, até corrigir os campos)'}.</p>
+        <p className={styles.muted}>Exemplo com uma festa de <b>{numeroParaMoeda(EXEMPLO)}</b>{campos ? (promo ? ', com os percentuais normais, sem a promoção' : '') : ' (com o que está valendo hoje, até corrigir os campos)'}.</p>
+        {promo && <p className={styles.muted} role="note">{textoPromo}</p>}
         <ul className={styles.formas}>
           <Forma titulo="Pix à vista" sub={rotuloDescontoPix(previa.pixAvistaPercentual)} total={calcularTotalPagamento(EXEMPLO, 'pix_avista', previa).total} />
           <Forma titulo="Pix parcelado" sub={rotuloDescontoPix(previa.pixParceladoPercentual)} total={calcularTotalPagamento(EXEMPLO, 'pix_parcelado', previa).total} />
@@ -127,8 +134,9 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
     </div>
     {secaoDia}
     <SomaDescontos regras={previa} dia={dia} />
+    {secaoPromo}
     <section className={styles.cartao} aria-labelledby="desc-t4">
-      <h2 id="desc-t4">5. Histórico das formas de pagamento</h2>
+      <h2 id="desc-t4">6. Histórico das formas de pagamento</h2>
       {estado.historico.length === 0 ? <p className={styles.muted}>Nenhuma alteração feita por esta tela ainda.</p>
         : <ul className={styles.lista}>{estado.historico.map((h, i) => <li key={`${h.em}-${i}`}>
             <span>{dataHora(h.em)} · {h.por ?? 'Sistema'}</span>

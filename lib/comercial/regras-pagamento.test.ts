@@ -83,7 +83,8 @@ test('tela pública: Kidmais com o texto e os rótulos de hoje; outra empresa co
     assert.equal(descontoEfetivo(config, 'completa', '2026-11-03', 'noite', false).ativo, false);
     const wizard = ler('components/fechamento/FechamentoWizard.tsx');
     assert.match(wizard, /calcularTotalPagamento\(valorInformado, "pix_avista", pagamento\)/);
-    assert.match(wizard, /subtitle=\{pagamento\.cartaoRotulo\}/);
+    // 153 (07/12/2026): o rótulo do cartão passa por rotuloCartao (rótulo da empresa e, na promoção, o desconto).
+    assert.match(wizard, /subtitle=\{rotuloCartao\(pagamento\)\}/);
     // D4 (18/11/2026): o aviso sai de avisoDescontoDoPacote; sem regras da empresa (Kidmais), a mesma condição de antes.
     assert.match(wizard, /avisoDescontoDoPacote\(configDisponibilidade, form\.pacote, pagamento\.descontoDiaUtil, hojeIsoLocal\(\)\)/);
     assert.match(wizard, /\{avisoEconomizeTela && \(/);

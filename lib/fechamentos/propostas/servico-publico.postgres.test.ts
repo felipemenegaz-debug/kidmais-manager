@@ -1617,3 +1617,26 @@ test("r2 P2: prova vencida no meio do preenchimento — a conclusão recusa com 
     assert.equal((await fechamentoDa(pub.propostaId)).length, 1);
   });
 });
+
+test("153 (Astra r1 P2-2): proposta publicada na promoção congela percentual e nome; a conclusão depois do fim grava os dois na condição", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const com153 = (await a.query("SELECT to_regclass('public.empresa_promocoes_pagamento') IS NOT NULL AS ok")).rows[0].ok === true;
+  if (!com153) return t.skip("modelo sem a 153");
+  await emTx(async () => {
+    const f = await montar();
+    const promo = await id(a, `INSERT INTO empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual)
+       VALUES ($1::uuid, 'Black Friday', (now() AT TIME ZONE 'America/Sao_Paulo')::date, (now() AT TIME ZONE 'America/Sao_Paulo')::date + 3, 15, 0, 5) RETURNING id`, [f.c.empresa]);
+    const pub = await emitida(f);
+    const conteudo = (await a.query<{ c: { pagamento: { descontoPercentual: number; promocao?: { id: string; nome: string } } } }>(
+      `SELECT conteudo AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [pub.versaoId])).rows[0].c;
+    assert.equal(conteudo.pagamento.descontoPercentual, 15);
+    assert.deepEqual(conteudo.pagamento.promocao, { id: promo, nome: "Black Friday" });
+    // A promoção termina (desativada) antes do aceite: vale o congelado, com o nome.
+    await a.query(`UPDATE empresa_promocoes_pagamento SET ativa = false WHERE id = $1::uuid`, [promo]);
+    const v = await abrir(f, pub.token);
+    const r = await concluir(f, conclusao(pub.token, v));
+    assert.equal(r.repetida, false);
+    const [fe] = await fechamentoDa(pub.propostaId);
+    assert.deepEqual(fe.condicao_pagamento && { d: (fe.condicao_pagamento as { descontoPercentual: number }).descontoPercentual, p: (fe.condicao_pagamento as { promocao?: unknown }).promocao },
+      { d: 15, p: { id: promo, nome: "Black Friday" } });
+  });
+});

@@ -41,6 +41,9 @@ export const RETRATO_143 = "lib/exportacao/colunas-esperadas-143.json";
 // Fechamento negociado (151): modelo 151 = cadeia até a 151 sem a 098, reconhecido pela tabela propostas_fechamento; o
 // retrato traz as 4 tabelas da proposta (sem token_hash nem chave_conclusao) e base_preco/proposta_* em fechamentos.
 export const RETRATO_151 = "lib/exportacao/colunas-esperadas-151.json";
+// Promoções de pagamento (153): modelo 153 = modelo 151 + 152 + 153, reconhecido pela tabela empresa_promocoes_pagamento;
+// o retrato é o da 151 com a tabela nova (sem segredo: nome, período, percentuais e situação).
+export const RETRATO_153 = "lib/exportacao/colunas-esperadas-153.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {

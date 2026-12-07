@@ -27,6 +27,11 @@ export type CondicaoPagamento = {
    * Ausente = condição anterior à 077 ou sem ela instalada: vale o legado (PIX à vista 10%, parcelado 3%, cartão 0%).
    */
   descontoPercentual?: number;
+  /**
+   * Promoção (migration 153) que definiu `descontoPercentual` quando a condição foi criada. Fica gravada: revisão e
+   * contrato continuam com o percentual dela depois que a promoção termina. Ausente = regras normais da empresa.
+   */
+  promocao?: { id: string; nome: string };
 };
 export type DecisaoCondicaoPagamento = CondicaoPagamento & {
   solicitacaoId?: string;
