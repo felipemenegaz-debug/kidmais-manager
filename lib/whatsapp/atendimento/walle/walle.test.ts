@@ -4568,6 +4568,38 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     assert.doesNotMatch(texto(r), /As formas de pagamento são/, t);
     assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
   }
+  // Astra r1, P1: ocorrência com um pagamento (cobrança em dobro, recusa, estorno, quitação) vai à equipe, sem as formas.
+  for (const t of ['debitaram duas vezes no cartão', 'o pagamento no cartão foi recusado', 'quero quitar as parcelas', 'quero o estorno do cartão']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.doesNotMatch(texto(r), /As formas de pagamento são/, t);
+    assert.ok(r.passagem && ['PAGAMENTO', 'RECLAMACAO'].includes(r.passagem.motivo), `${t}: ${r.passagem?.motivo}`);
+  }
+  // Astra r1, P2: "pode pagar com pix?" e "como fica o pagamento?" são dúvidas de pré-venda.
+  for (const t of ['Pode pagar com Pix?', 'Como fica o pagamento?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(!r.passagem, t);
+  }
+  // Astra r1, P2: "quantas vezes" de outra coisa não é parcelamento.
+  assert.doesNotMatch(texto((await conversaCom(catReg, config, ['Quantas vezes posso visitar antes de pagar?'])).ultima), /As formas de pagamento são/);
+  // Astra r1, P2: alergia junto mantém a passagem e nenhuma condição comercial sai.
+  const alergia = (await conversaCom(catReg, config, ['Tenho alergia a leite. Aceitam cartão?'])).ultima;
+  assert.ok(alergia.passagem, 'alergia passa');
+  assert.ok(!alergia.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(alergia));
+  // Astra r1, P2: a resposta aprovada de outro meio ("aceitam dinheiro?") sai sozinha.
+  const cfgDinheiro: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'dinheiro', pergunta: 'Aceitam dinheiro?', resposta: 'Sim, aceitamos dinheiro na assinatura.' }] };
+  const dinheiro = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'dinheiro', pergunta: 'Aceitam dinheiro?' }] }, cfgDinheiro, ['Aceitam dinheiro?'])).ultima;
+  assert.match(texto(dinheiro), /Sim, aceitamos dinheiro na assinatura\./);
+  assert.ok(!dinheiro.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(dinheiro));
+  // Astra r1, P2: no ramo de contrato (tema PAGAMENTO), a resposta aprovada de pagamento também vence as regras.
+  const { fontes } = fontesFake();
+  const perguntaContrato = 'Como funciona o pagamento do contrato?';
+  const catContrato: Catalogos = { ...catReg, perguntas: [...catReg.perguntas, { id: 'pagcontrato', pergunta: perguntaContrato }] };
+  const cfgContrato: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'pagcontrato', pergunta: perguntaContrato, resposta: 'Sinal na assinatura e o restante até a festa.' }] };
+  const base = entenderPorRegras(perguntaContrato, catContrato);
+  const ent = { ...base, intencoes: [{ tipo: 'CONTRATO', trecho: perguntaContrato, tema: 'PAGAMENTO' }, { tipo: 'DUVIDA', trecho: perguntaContrato, perguntaId: 'pagcontrato' }] } as typeof base;
+  const contrato = await resolverWallE({ texto: perguntaContrato, entendimento: ent, contexto: {}, config: cfgContrato, catalogos: catContrato, agora: `${HOJE}T15:00:00.000Z` }, fontes);
+  assert.ok(!contrato.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(contrato));
 });
 
 test('fatia 8 — passagem fora do horário da equipe: frase fixa de retorno por código; dentro do horário ou sem horário, texto de sempre', async () => {

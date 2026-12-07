@@ -201,7 +201,17 @@ function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, re
   const semContador = (l: string[]) => l.map((s) => s.replace(/\bmk_sp_\d+\b/g, 'mk_sp_N'));
   // Formas de pagamento (07/12/2026): fora do regime, a versão nova lê as regras da tela Descontos e formas de pagamento
   // (empresa_regras_pagamento) para o Wall-e responder; é a única ida acrescentada desde as cópias fixas de 8a222af3.
-  const [nova, antiga] = [semContador(novaBruta).filter((s) => !/empresa_regras_pagamento/.test(s)), semContador(antigaBruta)];
+  // Astra r1: aceita só um bloco contíguo — a sondagem da 077 e, com a tabela, uma leitura das colunas previstas
+  // filtrada por empresa_id. Qualquer outra ida com a tabela (sem filtro, duplicada, fora de ordem) entra na comparação.
+  const normal = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const SONDA = "SELECT to_regclass('public.empresa_regras_pagamento') IS NOT NULL AS ok";
+  const LEITURA = 'SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util FROM public.empresa_regras_pagamento WHERE empresa_id = $1::uuid';
+  const brutaNova = semContador(novaBruta);
+  const iSonda = brutaNova.findIndex((s) => normal(s) === SONDA);
+  const bloco = iSonda < 0 ? 0 : normal(brutaNova[iSonda + 1] ?? '') === LEITURA ? 2 : 1;
+  const nova = iSonda < 0 ? brutaNova : [...brutaNova.slice(0, iSonda), ...brutaNova.slice(iSonda + bloco)];
+  const antiga = semContador(antigaBruta);
+  assert.ok(!nova.some((s) => /empresa_regras_pagamento/.test(s)), `${caso}: só a sondagem e uma leitura por empresa_id das regras de pagamento`);
   assert.equal(nova.length, antiga.length, `${caso}: mesmo número de idas`);
   let trocas = 0;
   for (const [i, s] of nova.entries()) {
