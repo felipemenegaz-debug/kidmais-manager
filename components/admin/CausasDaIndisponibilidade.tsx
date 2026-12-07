@@ -55,15 +55,20 @@ function tituloDaFesta(c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) {
   return `${nome} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
 }
 
-/** Uma linha por causa, para a lista de alternativas. */
+/**
+ * Uma linha por causa, para a lista de alternativas. A festa com remarcação para o mesmo horário entra duas vezes nas
+ * causas (a festa e a remarcação): o aviso diferencia as duas, e linhas iguais aparecem uma vez só.
+ */
 export function resumoDasCausas(causas: CausaIndisponibilidade[]) {
-  return causas.map((c) => {
+  const linhas = causas.map((c) => {
     if (c.tipo === 'BLOQUEIO') return `Bloqueio: ${c.motivo}`;
     // OCUPADO (sem pertencimento): só o texto genérico; o intervalo é o do próprio candidato.
     if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return c.texto;
     const quem = c.aniversariante ?? c.contratante;
-    return `${c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa'}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]})`;
-  }).join('; ');
+    const aviso = c.aviso ? `, ${c.aviso.toLowerCase()}` : '';
+    return `${c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa'}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
+  });
+  return [...new Set(linhas)].join('; ');
 }
 
 const ALCANCE = { UNIDADE: 'desta unidade', EMPRESA: 'da empresa', GLOBAL: 'geral' } as const;
