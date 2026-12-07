@@ -18,7 +18,7 @@ A atribuição de campanha usa o histórico vigente do Marketing. O botão **Ori
 
 ## Canal MCP e banco
 
-Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`. Cada cartão da listagem traz a fila classificada pelo banco (Propostas a retomar ou Follow-up). Nome, campanha e rascunho passam pelo mesmo ocultador de dados pessoais da conversão por campanha (`lib/integracoes/mcp/ocultar-texto-livre.ts`): e-mails e números de 8 dígitos ou mais escritos nesses textos são ocultados automaticamente, nas regras e limites da seção seguinte. Na atualização, o rascunho devolvido como foi lido mantém o original; um texto novo com marcas de dado oculto é recusado.
+Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`. Cada cartão da listagem traz a fila classificada pelo banco (Propostas a retomar ou Follow-up). Nome, campanha e rascunho passam pelo mesmo ocultador de dados pessoais da conversão por campanha (`lib/integracoes/mcp/ocultar-texto-livre.ts`): e-mails e números de 8 dígitos ou mais escritos nesses textos são ocultados automaticamente, e por último a camada do Wall-e oculta o que reconhecer de nomes, endereço e nascimento, nas regras e limites da seção seguinte. Na atualização, o rascunho devolvido como foi lido mantém o original; um texto novo com marcas de dado oculto é recusado.
 
 ### Limite do ocultador (decisão de 07/12/2026, simplificada após o Astra r8)
 
@@ -26,6 +26,8 @@ O ocultador é proteção de melhor esforço sobre texto livre digitado pela pr�
 1. E-mail: o token inteiro em volta de cada `@`, isto é, tudo o que não é espaço em branco dos dois lados, vira um só `[e-mail omitido]`. Nenhum `@` sai.
 2. Números: toda sequência de grupos de dígitos (`\p{Nd}`, qualquer sistema de algarismos, misto inclusive) que some 8 dígitos ou mais vira um só `[número omitido]`. Dois grupos se unem quando entre eles há de 1 a 4 caracteres que não são letra (`\p{L}`) nem dígito (`\p{Nd}`). Qualquer outro caractere conta, inclusive espaço de qualquer tipo, quebra de linha, traço, pontuação, símbolo, `_` e `#`.
 3. Única exceção: data civil completa e válida dd/mm/aaaa, ou com `-` ou `.` no lugar das duas barras, isolada, isto é, quando a sequência da regra 2 é exatamente a data. Data inexistente (31/11, 29/02 fora de ano bissexto) ou unida a outro grupo de dígitos é ocultada com a sequência inteira.
+
+Camada adicional: o ocultador do Wall-e (nomes, endereço, nascimento) roda por último, como melhor esforço e sem garantia própria; o que ele deixar passar é limitação aceita. A camada adicional é repetida até estabilizar, com teto de 5 passadas. Ela só oculta a mais: uma data com rótulo de nascimento sai mesmo isolada, e um endereço pode levar junto um marcador vizinho.
 
 Não há regra própria para telefone, CPF, CNPJ, RG, CEP, valor em reais, hora ou e-mail por extenso. Hora, dd/mm, quantidades e valores pequenos ficam à vista só porque têm menos de 8 dígitos. As regras são conferidas por um verificador independente da expressão de produção (`ocultar-texto-livre-bateria.test.ts`), sobre entradas aleatórias com semente fixa e sobre os casos das revisões.
 
@@ -41,7 +43,7 @@ Limitações conhecidas e aceitas, que não são defeito:
 - ofuscação deliberada;
 - e-mail sem `@`, inclusive por extenso ("ana arroba ...");
 - dados em imagem ou áudio;
-- nomes próprios, que não são ocultados; a descrição de `oportunidades:read` já diz isso.
+- nomes próprios que essa camada não reconhecer; a descrição de `oportunidades:read` já diz isso.
 
 Migration candidata 148 acrescenta o rascunho e amplia os três CHECKs de escopos OAuth. O precheck, o postcheck e o rollback estão no repositório. Para desfazer o código, retornar à revisão anterior. O rollback do banco tem três fases, aplicadas uma depois da outra: a fase 1 instala as restrições do estado anterior sem varrer tabela; a fase 2 as valida sem bloquear escrita (emissão e renovação de token seguem); a fase 3 troca os CHECKs e remove a coluna, só no catálogo. Se houver linha com escopo de oportunidades ou rascunho gravado, a fase 2 recusa no comando que encontra a linha: as linhas são preservadas, as validações dos comandos anteriores permanecem confirmadas e é possível repetir a fase depois de decidir sobre essas linhas ou aplicar o arquivo de desistência, que devolve o estado da 148. A fase 3 confere, sob a trava, a expressão exata de cada restrição da fase 1 e recusa se alguma tiver sido trocada.
 

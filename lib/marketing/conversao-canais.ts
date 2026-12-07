@@ -82,7 +82,8 @@ function mascararProfundo(valor: unknown, chave: string | null, livre: (t: strin
 
 /**
  * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (e-mail inteiro e toda
- * sequência de 8 dígitos ou mais, salvo data civil válida isolada: lib/integracoes/mcp/ocultar-texto-livre.ts),
+ * sequência de 8 dígitos ou mais, salvo data civil válida isolada, depois o do Wall-e até estabilizar:
+ * lib/integracoes/mcp/ocultar-texto-livre.ts),
  * em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
  * estão. A TELA recebe o texto completo. Quem corrigiu e o motivo das correções de atribuição não saem para a IA
  * (semAutoriaDasCorrecoes). Números, ids, datas e níveis são idênticos aos do painel:

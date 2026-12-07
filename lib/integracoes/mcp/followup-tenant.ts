@@ -9,7 +9,7 @@ import { ocultarTextoLivreParaAssistente } from './ocultar-texto-livre.ts';
 
 import type { DbExecutor } from '../../db/contracts.ts';
 import type { TenantComprovado } from '../../saas/provar-tenant.ts';
-/** Texto livre visto pelo assistente: o mesmo ocultador da conversão por campanha (e-mail e números de 8 dígitos ou mais). */
+/** Texto livre visto pelo assistente: o mesmo ocultador da conversão por campanha (e-mail, números de 8 dígitos ou mais e, por último, a camada do Wall-e). */
 const livre = (t: string | null) => t === null ? null : ocultarTextoLivreParaAssistente(t);
 
 /**
