@@ -5,6 +5,7 @@ import { configuracaoModeloOficialV3, renderizarContratoOficialFestasV3 } from '
 import { configuracaoModeloOficialV4, renderizarContratoOficialFestasV4 } from './festas-v4.ts';
 import { configuracaoModeloOficialV5, renderizarContratoOficialFestasV5 } from './festas-v5.ts';
 import { configuracaoModeloOficialV6, renderizarContratoOficialFestasV6 } from './festas-v6.ts';
+import { configuracaoModeloOficialV7, renderizarContratoOficialFestasV7 } from './festas-v7.ts';
 import { configuracaoModeloOficial } from './configuracao.ts';
 import { CONTRATO_OFICIAL_TEMPLATE_ATUAL, type GerarContratoOficialInput, type ModeloContratoOficial } from "./models.ts";
 
@@ -23,11 +24,12 @@ const MODELOS = {
   4: [configuracaoModeloOficialV4, renderizarContratoOficialFestasV4],
   5: [configuracaoModeloOficialV5, renderizarContratoOficialFestasV5],
   6: [configuracaoModeloOficialV6, renderizarContratoOficialFestasV6],
+  7: [configuracaoModeloOficialV7, renderizarContratoOficialFestasV7],
 } as const;
 
 export function resolverModeloContratoOficial(snapshot: ContratoSnapshot, templateVersao?: number): ModeloContratoOficial | null {
   if (templateVersao === 1) return snapshot.evento.pacote.codigo === 'COMPLETA' ? FESTA_COMPLETA : null;
-  // Documento novo usa a versão atual (V6); assinado re-renderiza na versão registrada (1–5 intactas).
+  // Documento novo usa a versão atual (V7); assinado re-renderiza na versão registrada (1–6 intactas).
   const versao = templateVersao ?? CONTRATO_OFICIAL_TEMPLATE_ATUAL;
   const modelo = Object.hasOwn(MODELOS, versao) ? MODELOS[versao as keyof typeof MODELOS] : null;
   if (!modelo) return null;

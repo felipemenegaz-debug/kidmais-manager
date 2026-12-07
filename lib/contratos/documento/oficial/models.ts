@@ -3,10 +3,11 @@ import type { ContratoSnapshot } from "../../repositories/index.ts";
 /**
  * S-E (plano S-E/S-D rev. 4.1): V5 = V4 + salão fixado (snapshot V3); sem salão, texto igual ao da V4.
  * V6 (01/12/2026): V5 + adicionais na Cláusula 2, sem testemunhas, sem o tema repetido e com o layout compacto.
+ * V7 (07/12/2026): V6 + Cláusula 5 sem as 18 lembrancinhas nos pacotes que não incluem lembrancinha.
  */
-export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 6 as const;
+export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 7 as const;
 
-export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5 | 6;
+export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export type ContratoOficialClausula = {
   numero: number;
@@ -15,7 +16,7 @@ export type ContratoOficialClausula = {
 };
 
 export type ContratoOficialRenderizado = {
-  /** Modelos oficiais Kidmais: 1 a 6. Modelo da empresa (072): a versão do modelo publicado. */
+  /** Modelos oficiais Kidmais: 1 a 7. Modelo da empresa (072): a versão do modelo publicado. */
   templateVersao: number;
   modeloCodigo: string;
   pacoteCodigo: string;

@@ -182,7 +182,7 @@ test('decoração: frase aprovada, pergunta o tema, registra e diz o que é adic
 test('contrato: cita a cláusula do modelo vigente com versão e hash', async () => {
   const { ultima } = await conversa(['Qual a multa se eu cancelar a festa?']);
   const t = texto(ultima);
-  assert.match(t, /Pelo modelo de contrato vigente \(versão 6\):\nCláusula 9: “No caso de desistência/);
+  assert.match(t, /Pelo modelo de contrato vigente \(versão 7\):\nCláusula 9: “No caso de desistência/);
   assert.match(t, /um contrato já assinado pode ter outra versão/);
   const fonte = ultima.saidas[0].fontes.find((f) => f.tipo === 'CONTRATO_MODELO');
   assert.ok(fonte && fonte.tipo === 'CONTRATO_MODELO' && fonte.clausula === 9 && /^[0-9a-f]{64}$/.test(fonte.sha256));
@@ -266,13 +266,17 @@ test('memória: correção registrada e vários pacotes citados não trocam o es
 
 test('modelo de contrato: mapa de temas confere com o texto da versão vigente', () => {
   const m = modeloVigente(null)!;
-  assert.equal(m.templateVersao, 6); // V6 (cláusulas citadas iguais às da V4; sem adicionais no modelo neutro)
+  assert.equal(m.templateVersao, 7); // V7 (cláusulas citadas iguais às da V4, salvo a 5 nos pacotes sem lembrancinha)
   assert.match(m.clausulas.find((c) => c.numero === 9)!.texto, /desistência/);
   assert.match(m.clausulas.find((c) => c.numero === 4)!.texto, /não contarão como convidados/);
   assert.deepEqual(CLAUSULAS_POR_TEMA.SINAL, []);
   assert.equal(modeloVigente('INEXISTENTE'), null);
   assert.deepEqual(clausulasDoTema('CONVIDADOS', null).map((c) => c.clausula.numero), [4]);
   assert.deepEqual(clausulasDoTema('CONVIDADOS', 'ESSENCIAL').map((c) => c.clausula.numero), [3, 4]);
+  // Lembrancinhas: só com o pacote conhecido, e o Pocket não promete as 18.
+  assert.deepEqual(clausulasDoTema('LEMBRANCINHAS', null), []);
+  assert.match(clausulasDoTema('LEMBRANCINHAS', 'POCKET')[0].clausula.texto, /não inclui lembrancinhas/);
+  assert.match(clausulasDoTema('LEMBRANCINHAS', 'COMPLETA')[0].clausula.texto, /até 18 lembrancinhas/);
 });
 
 test('conversa real (ensaio no banco da demonstração): complemento entre parênteses, correção confirmada, pendência sem insistir', async () => {
