@@ -190,3 +190,105 @@ test('Follow-up: remarcar pela tela leva o rascunho para a nova ação; concluir
     await c.query('ROLLBACK TO sem_coluna');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });
+
+test('Follow-up: revisar a ação aberta registra a troca de responsável e a mudança do rascunho no histórico; o MCP devolve a cópia oculta de um rascunho no limite',async t=>{
+  if (!process.env.KIDMAIS_POSTGRES_DESCARTAVEL) return t.skip('Somente em cluster descartável.');
+  const c=await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e=await empresa(c,'Buffet sintético histórico');
+    const novoUsuario=async(nome:string)=>(await c.query("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,$2,$3,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@teste.invalid',nome,SENHA_FALSA])).rows[0].id as string;
+    const u=await novoUsuario('Equipe A'), u2=await novoUsuario('Equipe B');
+    const {sessao,membership}=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
+    await vincular(c,e,u2,'REPRESENTANTE_AUTORIZADO');
+    type Rota={GET:(r:unknown)=>Promise<Resposta>;POST:(r:unknown)=>Promise<Resposta>};
+    const carregar=(nome:string)=>carregarComBanco('app/api/admin/'+nome+'/route.ts',c,()=>sessao) as Rota;
+    const op=carregar('oportunidades'), fila=carregar('marketing/followup');
+    async function post(rota:Rota,body:unknown,status=200) {
+      const r=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste',body)), j=await r.json();
+      assert.equal(r.status,status,JSON.stringify(j));return j.data;
+    }
+    async function ler(){
+      const r=await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup'));
+      const j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j.data as {itens:ItemFila[];hoje:string};
+    }
+    const contato=await post(op,{acao:'registrar',nome:'Contato do histórico',telefone:'11999990021',canal:'TELEFONE',chave:randomUUID()});
+    const alvo={tipo:'CONTATO' as const,id:contato!.id as string};
+    const hoje=(await ler()).hoje;
+    await post(op,{acao:'agendar',alvo,esperada:null,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u}});
+    const acao=(await c.query<{id:string}>('SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0].id;
+    const revisoes=async()=>(await c.query<{usuario_id:string;metadata:Record<string,unknown>;detalhe:string|null}>(
+      "SELECT usuario_id::text,metadata,detalhe FROM eventos_historico_cliente WHERE entidade_id=$1 AND tipo_evento='OPORTUNIDADE_ACAO_REVISADA' ORDER BY criado_em,id",[alvo.id])).rows;
+    const pelaFila=async(operacao:'revisar'|'adiar'|'concluir',rascunho:string,responsavelId:string)=>{
+      const item=(await ler()).itens.find(i=>i.id===alvo.id)!;
+      await post(fila,{operacao,alvo,rascunho,responsavelId,versao:item.versao,...(operacao==='adiar'?{data:'2099-01-01'}:{})});
+    };
+    // Troca de responsável (A → B) e rascunho novo pela fila: um registro, com autor, ação e troca; sem o texto do rascunho.
+    await pelaFila('revisar','Texto sigiloso da equipe',u2);
+    let r=await revisoes();
+    assert.equal(r.length,1);
+    assert.equal(r[0].usuario_id,u);
+    assert.deepEqual(r[0].metadata,{acaoId:acao,responsavelAnteriorId:u,responsavelAlvoAnteriorId:u,responsavelId:u2,rascunhoAlterado:true});
+    assert.equal(r[0].detalhe,null);
+    assert.doesNotMatch(JSON.stringify(r[0]),/sigiloso/,'o texto do rascunho fica só no campo próprio');
+    assert.equal((await c.query('SELECT responsavel_id::text AS r FROM marketing_contatos WHERE id=$1',[alvo.id])).rows[0].r,u2);
+    // Salvar de novo sem mudar nada não cria registro; só o rascunho mudando cria, sem troca de responsável.
+    await pelaFila('revisar','Texto sigiloso da equipe',u2);
+    assert.equal((await revisoes()).length,1,'sem mudança, sem registro');
+    await pelaFila('revisar','Outro texto',u2);
+    r=await revisoes();
+    assert.equal(r.length,2);
+    // Tudo roda numa transação só: criado_em (now()) empata e o id é aleatório, então a ordem não serve; acha pelo conteúdo.
+    const segunda=r.find(x=>x.metadata.responsavelAnteriorId===u2);
+    assert.ok(segunda,JSON.stringify(r));
+    assert.deepEqual(segunda.metadata,{acaoId:acao,responsavelAnteriorId:u2,responsavelAlvoAnteriorId:u2,responsavelId:u2,rascunhoAlterado:true});
+
+    // MCP: original no limite (1000) com um telefone; a cópia oculta que o assistente lê passa de 1000.
+    const {followupNoTenant}=carregarComBanco('lib/integracoes/mcp/followup-tenant.ts',c,()=>sessao) as typeof import('../integracoes/mcp/followup-tenant.ts');
+    const {atualizarSchema,atualizarMcpSchema}=await import('./modelo.ts');
+    const tenant={empresaComprovada:e,usuarioId:u,membershipId:membership,papelAtual:sessao.papel};
+    const original='a'.repeat(991)+' 34567890';
+    assert.equal(original.length,1000);
+    await pelaFila('revisar',original,u2);
+    const antesMcp=(await revisoes()).length;
+    const lerMcp=async()=>{
+      const lido=await followupNoTenant(executor(c),tenant,false,{}) as {itens:Array<{id:string;rascunho:string|null;versao:string}>};
+      return lido.itens.find(i=>i.id===alvo.id)!;
+    };
+    const visto=await lerMcp();
+    assert.match(visto.rascunho!,/\[telefone omitido\]$/);
+    assert.ok(visto.rascunho!.length>1000,'a cópia oculta passa do limite');
+    const entrada=(operacao:'revisar'|'adiar'|'concluir',versao:string)=>({operacao,alvo,rascunho:visto.rascunho,responsavelId:u2,versao,...(operacao==='adiar'?{data:'2099-01-01'}:{})});
+    assert.equal(atualizarSchema.safeParse(entrada('revisar',visto.versao)).success,false,'o painel continua com 1000');
+    assert.equal(atualizarMcpSchema.safeParse(entrada('revisar',visto.versao)).success,true,'o MCP aceita a cópia que leu');
+    assert.equal(atualizarMcpSchema.safeParse({...entrada('revisar',visto.versao),extra:1}).success,false,'entrada estrita');
+    const rascunhoAberto=async()=>(await c.query<{id:string;r:string|null}>('SELECT id::text,rascunho_followup AS r FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0];
+    // Revisar devolvendo a cópia: mantém o original, nada muda, sem registro.
+    await followupNoTenant(executor(c),tenant,true,entrada('revisar',visto.versao));
+    assert.equal((await rascunhoAberto()).r,original);
+    assert.equal((await revisoes()).length,antesMcp);
+    // Texto novo acima de 1000 (sem marca): recusado, nada muda.
+    await c.query('SAVEPOINT longo');
+    await assert.rejects(followupNoTenant(executor(c),tenant,true,{...entrada('revisar',(await lerMcp()).versao),rascunho:'b'.repeat(1001)}),
+      (x:unknown)=>(x as {code?:string}).code==='RASCUNHO_LONGO');
+    await c.query('ROLLBACK TO longo');
+    assert.equal((await rascunhoAberto()).r,original);
+    // Texto novo com marca de dado oculto: recusado.
+    await c.query('SAVEPOINT marca');
+    await assert.rejects(followupNoTenant(executor(c),tenant,true,{...entrada('revisar',(await lerMcp()).versao),rascunho:'Ligar no [telefone omitido]'}),/dados ocultos/);
+    await c.query('ROLLBACK TO marca');
+    // Adiar devolvendo a cópia: a nova ação nasce com o original.
+    const antesAdiar=(await rascunhoAberto()).id;
+    await followupNoTenant(executor(c),tenant,true,entrada('adiar',(await lerMcp()).versao));
+    const adiada=await rascunhoAberto();
+    assert.notEqual(adiada.id,antesAdiar);
+    assert.equal(adiada.r,original);
+    // Concluir devolvendo a cópia (a ação adiada saiu da fila de hoje: volta para hoje pela tela, que leva o rascunho).
+    await post(op,{acao:'agendar',alvo,esperada:adiada.id,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u2}});
+    const reaberta=await rascunhoAberto();
+    assert.equal(reaberta.r,original);
+    await followupNoTenant(executor(c),tenant,true,entrada('concluir',(await lerMcp()).versao));
+    const feita=(await c.query<{resultado:string;r:string}>('SELECT resultado,rascunho_followup AS r FROM oportunidades_acoes WHERE id=$1',[reaberta.id])).rows[0];
+    assert.deepEqual(feita,{resultado:'FEITA',r:original});
+  } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});

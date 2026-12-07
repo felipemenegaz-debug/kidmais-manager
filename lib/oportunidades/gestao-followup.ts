@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { atualizarSchema, type Alvo } from './modelo.ts';
+import { atualizarMcpSchema, atualizarSchema, LIMITE_RASCUNHO, type Alvo } from './modelo.ts';
+import { registrarEventoHistorico } from '../clientes/repositories/historico.repository.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
@@ -7,7 +8,7 @@ import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { conflito, MarketingError } from '../marketing/erros.ts';
 
 import { filaComercial, type Pagina } from './fila-comercial.ts';
-import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, temRascunhoFollowup } from './service.ts';
+import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, responsavelDoAlvo, temRascunhoFollowup } from './service.ts';
 
 /** Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos. */
 export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Alvo, pagina?:Pagina) {
@@ -33,7 +34,9 @@ export function rascunhoParaGravar(enviado: string, original: string | null, ras
 
 export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado, entrada: unknown,
   opcoes: { rascunhoVisto?: (t: string) => string } = {}) {
-  const cmd = atualizarSchema.parse(entrada);
+  // Quem viu o rascunho com dados ocultos (o MCP) pode devolver a cópia que leu, maior que o original; o limite vale
+  // para o texto gravado, conferido depois de reconhecer a cópia.
+  const cmd = (opcoes.rascunhoVisto ? atualizarMcpSchema : atualizarSchema).parse(entrada);
   const empresa = tenant.empresaComprovada;
   if (cmd.alvo.tipo === 'FECHAMENTO') await travarConfiguracaoAgenda(tx, empresa, { modo:'COMPARTILHADA', linha:'JA_TRAVADA' });
   const cliente = await clienteDoAlvo(tx, empresa, cmd.alvo);
@@ -43,14 +46,26 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
   if (cmd.operacao === 'adiar' && (!cmd.data || cmd.data <= hoje)) return conflito('Escolha uma data futura.');
   const rascunho = rascunhoParaGravar(cmd.rascunho, item.rascunho, opcoes.rascunhoVisto);
   if (rascunho === null) return conflito('O rascunho tem dados ocultos. Revise-o no painel.');
+  if (rascunho.length > LIMITE_RASCUNHO) throw new MarketingError('RASCUNHO_LONGO','O rascunho passa de 1000 caracteres.',400);
   if (cmd.operacao !== 'adiar' && item.acao) {
     // Revisar ou concluir a ação aberta que a versão validou: o rascunho e o responsável ficam nela e, ao concluir, é
     // ela que vira FEITA. Nenhuma ação substituta é criada.
     if ((await acaoAberta(tx, empresa, cmd.alvo))?.id !== item.acao) return conflito('A oportunidade mudou. Reabra a fila.');
     await exigirResponsavel(tx, empresa, cmd.responsavelId);
+    const antes = (await tx.query<{ responsavel: string | null; rascunho: string | null }>(
+      'SELECT responsavel_id::text AS responsavel,rascunho_followup AS rascunho FROM oportunidades_acoes WHERE empresa_id=$1 AND id=$2',[empresa,item.acao])).rows[0];
+    const responsavelAlvoAnterior = await responsavelDoAlvo(tx, empresa, cmd.alvo);
     await tx.query('UPDATE oportunidades_acoes SET rascunho_followup=$3,responsavel_id=$4 WHERE empresa_id=$1 AND id=$2 AND encerrada_em IS NULL',
       [empresa,item.acao,rascunho,cmd.responsavelId]);
     await gravarResponsavelDoAlvo(tx, empresa, cmd.alvo, cmd.responsavelId);
+    // A revisão entra no histórico de Oportunidades quando muda algo: quem revisou, a ação, a troca de responsável (da ação
+    // e do alvo) e se o rascunho mudou. O texto do rascunho fica só no campo próprio.
+    const trocouResponsavel = antes?.responsavel !== cmd.responsavelId || responsavelAlvoAnterior !== cmd.responsavelId;
+    const rascunhoAlterado = (antes?.rascunho ?? null) !== rascunho;
+    if (trocouResponsavel || rascunhoAlterado)
+      await registrarEventoHistorico({clienteId:cliente.cliente_id,usuarioId:tenant.usuarioId,tipoEvento:'OPORTUNIDADE_ACAO_REVISADA',origem:'CRM_INTERNO',
+        entidadeTipo:cmd.alvo.tipo,entidadeId:cmd.alvo.id,metadata:{acaoId:item.acao,responsavelAnteriorId:antes?.responsavel ?? null,
+          responsavelAlvoAnteriorId:responsavelAlvoAnterior,responsavelId:cmd.responsavelId,rascunhoAlterado}},tx);
     if (cmd.operacao === 'concluir') await concluirAcao(tx, empresa, tenant.usuarioId, cliente.cliente_id, cmd.alvo, item.acao);
     return { registrada:true };
   }
