@@ -52,17 +52,17 @@ export function urlOrigemCanonica(url: string | null | undefined) {
 
 /** Enfileira um Lead da empresa quando o pedido e o aceite pertencem à ativação vigente. */
 export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, fechamentoId: string,
-  consentimento: number | undefined, hashesContato: HashesContato, urlOrigem: string | null = null) {
+  consentimento: number | undefined, hashesContato: HashesContato, urlOrigem: string | null = null, fbc?: string) {
   if (consentimento === undefined) return null;
   await escopoDaEmpresaMeta(tx, empresaId);
   const eventId = eventIdDe('Lead', fechamentoId);
   const { rowCount } = await tx.query(
-    `INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, ocorrido_em, url_origem, ativacao, hashes_lead)
-     SELECT f.empresa_id, $3, 'Lead', f.id, f.criado_em, $4, c.ativacao, $6
+    `INSERT INTO meta_capi_eventos (empresa_id, event_id, evento, fechamento_id, ocorrido_em, url_origem, ativacao, hashes_lead, fbc)
+     SELECT f.empresa_id, $3, 'Lead', f.id, f.criado_em, $4, c.ativacao, $6, $7
        FROM fechamentos f JOIN meta_capi_configuracoes c ON c.empresa_id=f.empresa_id AND c.ligado
       WHERE f.empresa_id=$1 AND f.id=$2 AND c.ativacao=$5 AND f.criado_em >= c.ligado_em
      ON CONFLICT (empresa_id, event_id) DO NOTHING`,
-    [empresaId, fechamentoId, eventId, urlOrigemCanonica(urlOrigem), consentimento, hashesContato]);
+    [empresaId, fechamentoId, eventId, urlOrigemCanonica(urlOrigem), consentimento, hashesContato, fbc ?? null]);
   return rowCount ? eventId : null;
 }
 
@@ -199,7 +199,7 @@ export async function varrer(tx: DbExecutor) {
 
 type Reservado = { id: string; empresa_id: string; ativacao: number; event_id: string; evento: 'Lead' | 'SinalConfirmado' | 'Purchase';
   fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null;
-  hashes_lead: HashesContato | null };
+  hashes_lead: HashesContato | null; fbc: string | null };
 
 const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= statement_timestamp() AND (posse_ate IS NULL OR posse_ate < statement_timestamp())`;
 
@@ -224,7 +224,12 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
                      WHERE empresa_id = $1 AND ${ELEGIVEL}
                      ORDER BY proxima_tentativa_em, id LIMIT $4 FOR UPDATE SKIP LOCKED)
     RETURNING e.id::text, e.empresa_id::text, e.event_id, e.evento, e.fechamento_id::text, e.valor_centavos::text,
-              e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao, e.hashes_lead`, [empresaId, posseId, POSSE_MINUTOS, limite]);
+              e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao, e.hashes_lead,
+              CASE WHEN e.evento = 'Lead' THEN e.fbc ELSE (
+                SELECT l.fbc FROM meta_capi_eventos l
+                 WHERE l.empresa_id = e.empresa_id AND l.fechamento_id = e.fechamento_id
+                   AND l.event_id = 'lead-' || e.fechamento_id::text AND l.evento = 'Lead'
+              ) END AS fbc`, [empresaId, posseId, POSSE_MINUTOS, limite]);
   return rows;
 }
 
@@ -332,7 +337,7 @@ export async function processarCiclo(deps: DependenciasFila) {
         }
         const evento = montarEvento({
           evento: r.evento, eventId: r.event_id, ocorridoEm: new Date(r.ocorrido_em),
-          hashesContato,
+          hashesContato, fbc: r.fbc,
           valorCentavos: r.valor_centavos === null ? null : Number(r.valor_centavos), urlOrigem: r.url_origem,
         });
         if (!eventoTemIdentificador(evento)) {

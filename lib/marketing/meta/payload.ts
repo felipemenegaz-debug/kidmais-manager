@@ -14,6 +14,7 @@ export type EntradaEvento = {
   eventId: string;
   ocorridoEm: Date;
   hashesContato: HashesContato;
+  fbc?: string | null;
   valorCentavos: number | null;
   urlOrigem: string | null;
 };
@@ -24,7 +25,7 @@ export type EventoCapi = {
   event_id: string;
   action_source: 'website' | 'system_generated';
   event_source_url?: string;
-  user_data: HashesContato;
+  user_data: HashesContato & { fbc?: string };
   custom_data?: { currency: 'BRL'; value: number };
 };
 
@@ -45,7 +46,7 @@ export function montarEvento(e: EntradaEvento): EventoCapi {
     event_time: Math.floor(e.ocorridoEm.getTime() / 1000),
     event_id: e.eventId,
     action_source: website ? 'website' : 'system_generated',
-    user_data: e.hashesContato,
+    user_data: e.fbc ? { ...e.hashesContato, fbc: e.fbc } : e.hashesContato,
   };
   if (website && e.urlOrigem) evento.event_source_url = e.urlOrigem;
   if (e.valorCentavos !== null && (e.evento === 'Purchase' || e.evento === 'SinalConfirmado')) {

@@ -6,6 +6,7 @@ import { dadosEstruturados, jsonLdSeguro, metadataSite } from '@/lib/marketing/s
 import { sugerirDatasVagas } from '@/lib/marketing/sugestoes';
 import { capturarCampanha, hojeSaoPaulo } from '@/lib/marketing/utm';
 import SitePublicoPagina from './SitePublicoPagina';
+import CapturarCliqueMeta from '../meta/CapturarCliqueMeta';
 import type { CapturaFormulario } from './FormularioOrcamento';
 
 const NAO_ENCONTRADO: Metadata = { title: 'Página não encontrada', robots: { index: false, follow: false } };
@@ -37,6 +38,7 @@ export default async function PaginaPublica({ via, parametros, hostOriginal = nu
   const imagens = [c.identidade.logoImagemId, ...c.galeria.map((g) => g.imagemId)].filter((v): v is string => Boolean(v))
     .map((id) => `${pagina.origem}${pagina.base}/imagens/${id}`);
   return <>
+    <CapturarCliqueMeta />
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdSeguro(dadosEstruturados(c, pagina.canonical, imagens)) }} />
     <SitePublicoPagina conteudo={c} base={pagina.base} urlImagem={(id) => `${pagina.base}/imagens/${id}`}
       acaoFormulario={`/api/publico/marketing/${pagina.site.slug}/contato`} captura={formulario} datasLivres={datasLivres} />

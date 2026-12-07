@@ -26,6 +26,7 @@ import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/ma
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
+import CapturarCliqueMeta, { fbcDoNavegador } from "@/components/marketing/meta/CapturarCliqueMeta";
 import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
@@ -1556,7 +1557,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           ...(!origemInterna && totalCalculado !== null ? { totalExibidoCentavos: Math.round(totalCalculado * 100) } : {}),
           totalCalculado,
           valorInformado,
-          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta ? { consentimentoMeta } : {}),
+          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta
+            ? { consentimentoMeta, fbc: fbcDoNavegador() } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -1707,6 +1709,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   return (
     <main className={classePagina} data-site-venda={origemInterna ? undefined : true}>
       {fundo}
+      {!origemInterna && <CapturarCliqueMeta />}
       {!origemInterna && <UmamiPublico rota="/orcamento" empresa={empresaEvento} dados={{ origem: preselecaoDisponibilidade ? "disponibilidade" : "direto" }} />}
 
       <div className={styles.shell}>
@@ -3411,7 +3414,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                     onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
                   <span>
                     <strong>Aceito que os dados deste pedido sejam enviados à Meta (Facebook e Instagram) para medir os anúncios {marca.da}.</strong>
-                    <small>Opcional. O e-mail e o telefone vão codificados, nunca em texto aberto. Se não marcar, seu pedido segue igual.{' '}
+                    <small>Opcional. O e-mail e o telefone vão codificados, nunca em texto aberto. Se não marcar, seu pedido segue igual. Se você chegou por um anúncio, vai também o código do clique no anúncio.{' '}
                       <a href="/privacidade#tratamento-de-dados" target="_blank" rel="noopener">Aviso de privacidade</a></small>
                   </span>
                 </label>

@@ -204,7 +204,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // lead e a URL de origem acompanham a campanha; o resto é estado e código.
   meta_capi_configuracoes: { EMPRESA: "codigo_teste erro_credencial pixel_id token_cifrado token_iv token_tag" },
   meta_capi_cursores: { SEM_DADO_PESSOAL: "evento revisao_fim_id revisao_id ultimo_id" },
-  meta_capi_eventos: { CAMPANHA: "hashes_lead url_origem", SEM_DADO_PESSOAL: "estado event_id evento ultimo_erro" },
+  meta_capi_eventos: { CAMPANHA: "fbc hashes_lead url_origem", SEM_DADO_PESSOAL: "estado event_id evento ultimo_erro" },
   membership_estabelecimentos: { EMPRESA: "status" },
   memberships: { EMPRESA: "papel status" },
   mesclagens_clientes: { HISTORICO: "motivo resolucao_campos" },
