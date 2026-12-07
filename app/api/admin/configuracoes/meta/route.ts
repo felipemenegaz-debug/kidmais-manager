@@ -2,8 +2,10 @@ import type { NextRequest } from 'next/server';
 import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
-import { lerConfiguracaoMeta, salvarConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
+import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
+import { lerConfiguracaoMeta, prepararConfiguracaoMeta, salvarConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
 import { painelMeta } from '@/lib/marketing/meta/fila';
+import { conferirConjuntoDeDados, dependenciasGraph } from '@/lib/marketing/meta/graph';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,10 +27,22 @@ export async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const entrada: unknown = await request.json();
+    const { gravacao, conferencia } = await withTenantTransaction(sessao, null, (tx, tenant) =>
+      prepararConfiguracaoMeta(tx, tenant, sessao, entrada));
+    const resultado = conferencia && await conferirConjuntoDeDados(dependenciasGraph(), conferencia.pixelId, conferencia.token);
+    let recusa: PacoteAdminError | undefined;
+    if (resultado?.ok === false && resultado.definitivo) {
+      recusa = /^PIXEL_|:META_(?:100|803)$/.test(resultado.erro)
+        ? new PacoteAdminError('META_PIXEL_INVALIDO', 'Esse ID não é de um conjunto de dados que este token consiga acessar. Confira o ID em Gerenciador de Eventos → Conjuntos de dados (não use o ID do portfólio).', 422)
+        : new PacoteAdminError('META_TOKEN_RECUSADO', 'A Meta recusou o token. Gere outro no Gerenciador de Eventos.', 422);
+    }
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
-      const config = await salvarConfiguracaoMeta(tx, tenant, sessao, entrada);
+      const config = await salvarConfiguracaoMeta(tx, tenant, gravacao, process.env, recusa);
       return { ...config, empresaId: tenant.empresaComprovada, painel: await painelMeta(tx, tenant.empresaComprovada) };
     });
-    return jsonNoStore({ ok: true, data });
+    const retorno = resultado === null ? {} : resultado.ok
+      ? { conjuntoDeDados: { nome: resultado.nome } }
+      : { aviso: 'Não foi possível conferir com a Meta agora; a configuração foi salva.' };
+    return jsonNoStore({ ok: true, data: { ...data, ...retorno } });
   } catch (erro) { return apiErrorResponse(erro); }
 }

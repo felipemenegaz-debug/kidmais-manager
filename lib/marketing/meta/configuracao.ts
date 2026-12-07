@@ -5,15 +5,15 @@ import { exigirGestaoNoTenant, type TenantComprovado } from '../../saas/provar-t
 import { exigirReautenticacaoPerfil } from '../../perfil/reautenticacao.ts';
 import { PacoteAdminError } from '../../comercial/pacotes-admin.ts';
 import { registrarAuditoria } from '../../clientes/repositories/auditoria.repository';
-import { chaveMetaDisponivel, cifrarTokenMeta, CredencialMetaError } from './credencial.ts';
+import { chaveMetaDisponivel, cifrarTokenMeta, CredencialMetaError, decifrarTokenMeta } from './credencial.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 import { modoEnvio } from './graph.ts';
 import { CODIGO_TESTE_META, MENSAGEM_CODIGO_TESTE, MENSAGEM_PIXEL_ID, PIXEL_ID_META } from './campos.ts';
 
 /**
  * Configurações → Meta, por empresa (147). Só a Gestão lê e grava. O token entra uma vez, sai cifrado para o banco e
- * nunca volta: a leitura devolve só `tokenSalvoEm`. Para trocar o pixel ou o token, é preciso desligar e salvar primeiro.
- * Ligar exige pixel e token; `ligado_em` marca desde quando a varredura do sinal e do contrato vale.
+ * nunca volta: a leitura devolve só `tokenSalvoEm`. Ligar ou trocar o pixel/token com a integração ligada abre
+ * uma nova ativação. `ligado_em` marca desde quando a varredura do sinal e do contrato vale.
  *
  * Concorrência: a linha existente só muda com UPDATE condicionado à versão lida (0 linhas = 409); a primeira gravação é
  * INSERT … ON CONFLICT DO NOTHING (outra aba criou antes = 409). Nunca INSERT … ON CONFLICT DO UPDATE: o CHECK de ligar
@@ -69,7 +69,7 @@ const entrada = z.object({
   versao: z.number().int().nonnegative(),
 }).strict();
 
-export async function salvarConfiguracaoMeta(
+export async function prepararConfiguracaoMeta(
   tx: DbExecutor, tenant: TenantComprovado, sessao: SessaoAdmin, raw: unknown, env: Record<string, string | undefined> = process.env,
 ) {
   exigirGestaoNoTenant(tenant, 'Somente a Gestão grava a integração com a Meta.');
@@ -91,27 +91,53 @@ export async function salvarConfiguracaoMeta(
   exigirReautenticacaoPerfil(sessao);
   if (dados.versao !== antes.versao) throw new PacoteAdminError('META_VERSAO', 'Atualize a tela antes de salvar.', 409);
 
-  if (antes.ligado && (dados.pixelId !== antes.pixelId || dados.token !== undefined)) {
-    throw new PacoteAdminError('META_DESLIGUE_PARA_ALTERAR', 'Desligue a integração e salve antes de alterar o ID do conjunto de dados ou o token.', 409);
-  }
+  try {
+    const token = typeof dados.token === 'string' ? cifrarTokenMeta(dados.token, empresa, env) : dados.token;
+    const gravacao: Gravacao = {
+      empresa, versaoLida: antes.versao, pixelId: dados.pixelId, token, manter: token === undefined,
+      codigoTeste: dados.codigoTeste, ligado: dados.ligado, usuarioId: tenant.usuarioId,
+    };
+    if (!dados.ligado) return { gravacao, conferencia: null };
 
-  let token: { cifrado: Buffer; iv: Buffer; tag: Buffer; versao: number } | null | undefined;
-  if (typeof dados.token === 'string') {
-    try { token = cifrarTokenMeta(dados.token, empresa, env); } catch (erro) {
-      if (erro instanceof CredencialMetaError) throw new PacoteAdminError(`META_${erro.code}`, erro.message, erro.httpStatus);
-      throw erro;
+    const pixelId = dados.pixelId;
+    const tokenParaConferir = pixelId && (dados.token === undefined
+      ? antes.tokenSalvoEm && await lerTokenGuardado(tx, empresa, antes.versao, env)
+      : dados.token);
+    if (!pixelId || !tokenParaConferir) {
+      throw new PacoteAdminError('META_INCOMPLETA', 'Para ligar, informe o ID do conjunto de dados e cole o token.', 409);
     }
-  } else token = dados.token; // undefined (mantém) ou null (apaga)
-
-  const terToken = token === undefined ? antes.tokenSalvoEm !== null : token !== null;
-  if (dados.ligado && (!dados.pixelId || !terToken)) {
-    throw new PacoteAdminError('META_INCOMPLETA', 'Para ligar, informe o ID do conjunto de dados e cole o token.', 409);
+    return { gravacao, conferencia: { pixelId, token: tokenParaConferir } };
+  } catch (erro) {
+    if (erro instanceof CredencialMetaError) throw new PacoteAdminError(`META_${erro.code}`, erro.message, erro.httpStatus);
+    throw erro;
   }
+}
 
-  const manter = token === undefined;
-  const { rows } = await gravarConfiguracao(tx, {
-    empresa, versaoLida: antes.versao, pixelId: dados.pixelId, token, manter, codigoTeste: dados.codigoTeste, ligado: dados.ligado, usuarioId: tenant.usuarioId,
-  });
+type TokenCifrado = ReturnType<typeof cifrarTokenMeta>;
+
+// Lê o token na mesma versão já conferida: se outra aba gravou entre as duas leituras, é META_VERSAO (não META_INCOMPLETA).
+async function lerTokenGuardado(tx: DbExecutor, empresa: string, versao: number, env: Record<string, string | undefined>) {
+  const { rows: [token] } = await tx.query<TokenCifrado>(
+    `SELECT token_cifrado AS cifrado, token_iv AS iv, token_tag AS tag, token_chave_versao AS versao
+       FROM meta_capi_configuracoes WHERE empresa_id=$1 AND versao=$2 AND token_cifrado IS NOT NULL`, [empresa, versao]);
+  if (!token) throw new PacoteAdminError('META_VERSAO', 'Outra pessoa salvou a integração agora. Atualize a tela antes de salvar.', 409);
+  return decifrarTokenMeta(token, empresa, env);
+}
+
+export async function salvarConfiguracaoMeta(
+  tx: DbExecutor, tenant: TenantComprovado, gravacao: Gravacao, env: Record<string, string | undefined> = process.env,
+  recusaDaMeta?: Error,
+) {
+  exigirGestaoNoTenant(tenant, 'Somente a Gestão grava a integração com a Meta.');
+  const { empresa, versaoLida, manter, token } = gravacao;
+  if (empresa !== tenant.empresaComprovada) {
+    throw new PacoteAdminError('META_EMPRESA', 'A empresa ativa mudou. Confira a configuração antes de salvar.', 409);
+  }
+  const antes = await lerConfiguracaoMeta(tx, tenant, env);
+  if (versaoLida !== antes.versao) throw new PacoteAdminError('META_VERSAO', 'Atualize a tela antes de salvar.', 409);
+  // A recusa definitiva da Meta só vale depois de a versão conferir: outra aba que salvou primeiro ganha o META_VERSAO.
+  if (recusaDaMeta) throw recusaDaMeta;
+  const { rows } = await gravarConfiguracao(tx, gravacao);
   if (!rows.length) throw new PacoteAdminError('META_VERSAO', 'Outra pessoa salvou a integração agora. Atualize a tela antes de salvar.', 409);
 
   const depois = await lerConfiguracaoMeta(tx, tenant, env);
@@ -125,7 +151,7 @@ export async function salvarConfiguracaoMeta(
 
 type Gravacao = {
   empresa: string; versaoLida: number; pixelId: string | null; manter: boolean;
-  token: { cifrado: Buffer; iv: Buffer; tag: Buffer; versao: number } | null | undefined;
+  token: TokenCifrado | null | undefined;
   codigoTeste: string | null; ligado: boolean; usuarioId: string;
 };
 
@@ -142,7 +168,8 @@ export async function gravarConfiguracao(tx: DbExecutor, g: Gravacao) {
       RETURNING versao`,
     [g.empresa, g.pixelId, t?.cifrado ?? null, t?.iv ?? null, t?.tag ?? null, t?.versao ?? null, g.codigoTeste, g.ligado, g.usuarioId]);
   }
-  // Linha existente: os valores à direita do SET são os da linha atual (token mantido continua satisfazendo o CHECK de ligar).
+  // O SET compara com os valores da linha atual. A troca de destino ou token segue o mesmo reinício de religar.
+  const reinicia = '($10 AND (NOT ligado OR pixel_id IS DISTINCT FROM $3 OR NOT $4))';
   return tx.query<{ versao: number }>(`
     UPDATE meta_capi_configuracoes SET
       pixel_id = $3,
@@ -153,11 +180,10 @@ export async function gravarConfiguracao(tx: DbExecutor, g: Gravacao) {
       token_salvo_em = CASE WHEN $4 THEN token_salvo_em WHEN $5::bytea IS NULL THEN NULL ELSE clock_timestamp() END,
       codigo_teste = $9,
       ligado = $10,
-      -- Religar marca um novo início: nada do período desligado é enviado depois.
-      ligado_em = CASE WHEN NOT $10 THEN NULL WHEN ligado THEN ligado_em ELSE clock_timestamp() END,
-      ativacao = CASE WHEN $10 AND NOT ligado THEN ativacao + 1 ELSE ativacao END,
-      varrido_em = CASE WHEN $10 AND NOT ligado THEN '-infinity'::timestamptz ELSE varrido_em END,
-      erro_credencial = CASE WHEN $10 AND ligado THEN erro_credencial END,
+      ligado_em = CASE WHEN NOT $10 THEN NULL WHEN ${reinicia} THEN clock_timestamp() ELSE ligado_em END,
+      ativacao = CASE WHEN ${reinicia} THEN ativacao + 1 ELSE ativacao END,
+      varrido_em = CASE WHEN ${reinicia} THEN '-infinity'::timestamptz ELSE varrido_em END,
+      erro_credencial = CASE WHEN $10 AND NOT ${reinicia} THEN erro_credencial END,
       atualizado_por = $11, atualizado_em = clock_timestamp(), versao = versao + 1
      WHERE empresa_id = $1 AND versao = $2
     RETURNING versao`,
