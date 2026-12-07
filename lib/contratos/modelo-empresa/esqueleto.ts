@@ -1,0 +1,38 @@
+import type { ConteudoModelo } from "./conteudo.ts";
+
+/**
+ * "Criar do zero" (área Documentos, decisão D-DOC-2 de Felipe, 07/12/2026: esqueleto B). O rascunho começa com
+ * cláusulas de títulos comuns e os 7 campos obrigatórios já inseridos, SEM texto jurídico pronto: onde o buffet precisa
+ * escrever, fica a marca abaixo. Publicar recusa enquanto houver marca (problemasDoConteudo), para o esqueleto nunca
+ * virar contrato como está. Razão social (do Perfil) e cidade da assinatura começam vazias: pendências de hoje.
+ */
+export const MARCA_ESCREVER = "[escreva aqui";
+
+export const ESQUELETO_CONTRATO: ConteudoModelo = {
+  titulo: "Contrato de prestação de serviços de festa",
+  contratada: { nome: "", documento: "", endereco: "", representante: "" },
+  preambulo: [],
+  clausulas: [
+    { titulo: "Objeto", texto: "Pacote contratado: {{festa.pacote}}. [escreva aqui o que o buffet entrega neste pacote]" },
+    { titulo: "Data, horário e convidados", texto: "Data da festa: {{festa.data}}, das {{festa.inicio}} às {{festa.fim}}. Convidados contratados: {{festa.convidados}}. [escreva aqui as regras de horário e de convidados a mais]" },
+    { titulo: "Valor e pagamento", texto: "Valor total: {{valor.total}}. Condição de pagamento: {{pagamento.condicao}}. [escreva aqui as regras de pagamento e de atraso]" },
+    { titulo: "Cancelamento e remarcação", texto: "[escreva aqui as regras de cancelamento e de remarcação]" },
+    { titulo: "Disposições finais", texto: "[escreva aqui o foro e as demais condições]" },
+  ],
+  observacoes: [],
+  cidadeAssinatura: "",
+};
+
+/** Nome do rascunho na lista (coluna arquivo_nome, 1 a 200 caracteres). */
+export const NOME_RASCUNHO_DO_ZERO = "Contrato criado do zero";
+
+/** Onde ainda há marca do esqueleto: "Cláusula N", "o título", "o preâmbulo" ou "as observações". */
+export function trechosAEscrever(c: Pick<ConteudoModelo, "titulo" | "preambulo" | "clausulas" | "observacoes">): string[] {
+  const tem = (t: string | null | undefined) => (t ?? "").toLowerCase().includes(MARCA_ESCREVER);
+  const onde: string[] = [];
+  if (tem(c.titulo)) onde.push("o título");
+  if (c.preambulo.some(tem)) onde.push("o preâmbulo");
+  c.clausulas.forEach((x, i) => { if (tem(x.titulo) || tem(x.texto)) onde.push(`Cláusula ${i + 1}`); });
+  if (c.observacoes.some(tem)) onde.push("as observações");
+  return onde;
+}

@@ -106,7 +106,7 @@ function avisoFonteDocumento(base: BaseDocumentoContrato | undefined, pacoteCodi
   if (!base) return null;
   const fonte = fonteDoDocumentoContrato({ ...base, pacoteCodigo });
   if (fonte === 'SEM_MODELO_EMPRESA')
-    return <p className={styles.notice} data-fonte-documento={fonte}>{MENSAGEM_SEM_MODELO_EMPRESA} <Link href="/admin/configuracoes/importar-documentos?documento=contrato">Abrir Modelo de contrato</Link></p>;
+    return <p className={styles.notice} data-fonte-documento={fonte}>{MENSAGEM_SEM_MODELO_EMPRESA} <Link href="/admin/configuracoes/documentos">Abrir Documentos</Link></p>;
   if (fonte === 'SEM_TEMPLATE_OFICIAL')
     return <p className={styles.notice} data-fonte-documento={fonte}>Este pacote ainda não possui modelo oficial de contrato cadastrado. A preparação pode ser salva; geração do PDF e assinatura dependem da aprovação do modelo correspondente.</p>;
   return null;

@@ -11,6 +11,7 @@ import type { ConteudoModelo } from '../../../lib/contratos/modelo-empresa/conte
 import * as controleMod from './controleSalvamento.ts';
 import * as protegerMod from './protegerSaida.ts';
 import * as emUsoMod from './emUso.ts';
+import * as esqueletoMod from '../../../lib/contratos/modelo-empresa/esqueleto.ts';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../teste-componente.ts';
 
 /**
@@ -43,7 +44,7 @@ const PAINEL = {
 };
 
 type Pedido = { url: string; metodo: string; corpo: unknown; responder(dados: unknown, status?: number): void; responderCom(r: Response): void; falhar(e: unknown): void };
-function montar() {
+function montar(props: object = {}) {
   const pedidos: Pedido[] = [];
   const adminFetch = (url: string, init: RequestInit = {}) => new Promise<Response>((resolver, rejeitar) => {
     pedidos.push({
@@ -72,11 +73,11 @@ function montar() {
     './workspace.module.css': cssFalso, './importacao-tabela.module.css': cssFalso, './modelo-contrato.module.css': cssFalso,
     './AdminPrimaryButton': { AdminPrimaryButton: Botao }, './importacao-tabela': { mensagemAviso: (a: string) => a },
   });
-  let arvore: unknown = m.render();
+  let arvore: unknown = m.render('default', props);
   const tela = {
     pedidos, abertos, dialogos,
     get arvore() { return arvore; },
-    async atualizar() { for (let i = 0; i < 4; i++) { arvore = m.render(); m.efeitos(); await tique(); } arvore = m.render(); return arvore; },
+    async atualizar() { for (let i = 0; i < 4; i++) { arvore = m.render('default', props); m.efeitos(); await tique(); } arvore = m.render('default', props); return arvore; },
     ultimo(metodo: string, url?: string) {
       const p = [...pedidos].reverse().find((x) => x.metodo === metodo && (url === undefined || x.url === url));
       assert(p, `pedido ${metodo} ${url ?? ''} não feito`);
@@ -111,7 +112,7 @@ test('P2-1: resposta do Salvar de A chega depois de abrir B → não muda B (nom
   await t.atualizar();
   const patchA = t.ultimo('PATCH');
   assert.equal(patchA.url, '/api/admin/configuracoes/modelo-contrato/A');
-  clicar(t.botao('Voltar à lista'));
+  clicar(t.botao('Voltar a Documentos'));
   await t.atualizar();
   clicar(t.botao(/^Sair sem salvar/));
   await t.atualizar();
@@ -194,7 +195,7 @@ const editarB = async (t: ReturnType<typeof montar>) => {
   assert.equal(t.parte('EstadoSalvamento')!.props.alterado, true);
 };
 async function irParaB(t: ReturnType<typeof montar>) {
-  clicar(t.botao('Voltar à lista'));
+  clicar(t.botao('Voltar a Documentos'));
   await t.atualizar();
   await abrirDoPainel(t, 'B', 7);
   assert.equal(t.badge(), 'b.pdf');
@@ -322,7 +323,7 @@ test('A3: abrir rascunho, prévia e descartar não mostram "Lendo"; ler mostra e
   assert.doesNotMatch(texto(t.arvore), LENDO, 'prévia pendente: sem "Lendo"');
   t.ultimo('POST', '/api/admin/configuracoes/modelo-contrato/A').responder('falhou', 500);
   await t.atualizar();
-  clicar(t.botao('Voltar à lista'));
+  clicar(t.botao('Voltar a Documentos'));
   await t.atualizar();
   t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato').responder?.(PAINEL);
   await t.atualizar();
@@ -372,7 +373,7 @@ test('A3: leitura sobreposta a abrir rascunho — "Lendo" não fica preso nem so
   // "Lendo" some já aqui, porque só a leitura o liga. Na versão antiga ele ficava enquanto houvesse qualquer operação.
   leitura.responder('falhou', 500);
   await t.atualizar();
-  assert.match(texto(t.arvore), /Importar o contrato da loja/, 'ainda no painel, com a abertura pendente');
+  assert.match(texto(t.arvore), /Importar o contrato do buffet \(PDF\)/, 'ainda no painel, com a abertura pendente');
   assert.doesNotMatch(texto(t.arvore), LENDO, 'leitura encerrada: sem "Lendo", mesmo com a abertura pendente');
   t.ultimo('GET', '/api/admin/configuracoes/modelo-contrato/A').responder(rascunho('A', 'a.pdf', 4));
   await t.atualizar();
@@ -508,8 +509,8 @@ test('em uso: sem modelo ativo não há Corrigir nem Deixar de usar', async () =
   await t.atualizar();
   t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: [] });
   await t.atualizar();
-  assert.match(texto(t.arvore), /ainda não tem modelo próprio/);
-  assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && /Corrigir modelo em uso|Deixar de usar/.test(texto(e))), false);
+  assert.match(texto(t.arvore), /ainda não tem contrato próprio/);
+  assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && /Editar contrato|Deixar de usar/.test(texto(e))), false);
 });
 
 test('em uso: "Corrigir modelo em uso" pede o rascunho da versão mostrada e abre a revisão com o texto em uso e o aviso de correção', async () => {
@@ -584,7 +585,7 @@ test('em uso: recusa do servidor (sem Gestão) aparece como erro e o painel cont
   t.ultimo('POST', API_PAINEL).responder('Apenas o proprietário pode deixar de usar o modelo de contrato.', 403);
   await t.atualizar();
   assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert')), /Apenas o proprietário/);
-  assert.match(texto(t.arvore), /Versão 2, aprovada em/);
+  assert.match(texto(t.arvore), /Versão 2, publicada em/);
 });
 
 // Rodada 2 (Astra r1): correção sem ativo, correção encerrada entre o POST e o GET, aviso de origem.
@@ -669,7 +670,7 @@ for (const [situacao, desfecho] of [['PUBLICADA', /já foi publicada em outra te
     assert.equal(t.badge(), '', 'o editor não abriu');
     assert.equal(elementos(t.arvore).some((e) => e.type === Partes.ClausulaLeitura), false);
     assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status')), desfecho);
-    assert.match(texto(t.arvore), /Versão 3, aprovada em/);
+    assert.match(texto(t.arvore), /Versão 3, publicada em/);
   });
 }
 
@@ -818,7 +819,7 @@ test('recemLido: "Ler contrato" abre com recemLido; reabrir pela lista e "Corrig
   t.ultimo('GET', `${API_PAINEL}/C`).responder(incompleto('C', '', '', contratadaMod.comporContratada(null, D1('x'))));
   await t.atualizar();
   assert.equal(t.parte('AvisoPendencias')!.props.recemLido, true, 'acabou de ler o PDF');
-  clicar(t.botao('Voltar à lista'));
+  clicar(t.botao('Voltar a Documentos'));
   await t.atualizar();
   t.ultimo('GET', API_PAINEL).responder?.(PAINEL);
   await t.atualizar();
@@ -858,4 +859,94 @@ test('recemLido: "Ler de novo" também é leitura do PDF nesta tela', async () =
   t.ultimo('GET', `${API_PAINEL}/A`).responder(incompleto('A', '', '', contratadaMod.comporContratada(null, D1('x'))));
   await t.atualizar();
   assert.equal(t.parte('AvisoPendencias')!.props.recemLido, true);
+});
+
+// ── Área Documentos (pedido de Felipe, 07/12/2026; D-DOC-1..5) ─────────────────────────────────────────────────────
+test('Documentos: sem contrato, "Criar do zero" e "Importar de um PDF"; criar abre o esqueleto com o aviso e Publicar fica bloqueado', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: [] });
+  await t.atualizar();
+  assert.match(texto(t.arvore), /^Documentos/);
+  assert.match(texto(t.arvore), /Contrato do buffet.*ainda não tem contrato próprio\. Sem ele, não é possível gerar contratos no admin\./);
+  assert.doesNotMatch(texto(t.arvore), /texto padrão/i, 'buffet que não é a Kidmais não tem texto padrão');
+  const importar = elementos(t.arvore).find((e) => e.type === 'a' && texto(e) === emUsoMod.BOTAO_IMPORTAR_PDF);
+  assert.equal(importar?.props.href, '#importar-contrato');
+  assert.ok(elementos(t.arvore).some((e) => e.props?.id === 'importar-contrato'), 'a âncora leva ao card de importar o PDF');
+  clicar(t.botao(emUsoMod.BOTAO_DO_ZERO));
+  await t.atualizar();
+  const pedido = t.ultimo('POST', API_PAINEL);
+  assert.deepEqual(pedido.corpo, { acao: 'criar' });
+  pedido.responder({ id: 'Z', reaberto: false });
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/Z`).responder({
+    id: 'Z', situacao: 'RASCUNHO', arquivoNome: 'Contrato criado do zero', versao: 1, avisos: [], correcao: false, doZero: true, correcaoDe: null,
+    revisao: { conteudo: esqueletoMod.ESQUELETO_CONTRATO, avisos: [] }, contratadaEfetiva: contratadaMod.comporContratada(PERFIL, esqueletoMod.ESQUELETO_CONTRATO),
+  });
+  await t.atualizar();
+  assert.equal(t.badge(), 'Contrato criado do zero');
+  assert.match(texto(t.arvore), /^Contrato do buffet/);
+  assert.match(texto(t.arvore), /Contrato criado do zero: escreva o texto do buffet no lugar de cada "\[escreva aqui …\]"/);
+  assert.match(texto(t.arvore), /Escreva o texto no lugar de "\[escreva aqui …\]" em: Cláusula 1, Cláusula 2, Cláusula 3, Cláusula 4, Cláusula 5\./);
+  assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true, 'o esqueleto nunca é publicado como está');
+  const itens = t.parte('PainelObrigatorios')!.props.itens as Array<{ clausulas: number[] }>;
+  assert.equal(itens.filter((i) => i.clausulas.length).length, 7, 'os 7 obrigatórios já estão no esqueleto');
+  assert.ok(t.botao('Voltar a Documentos'));
+});
+
+test('Documentos: "Criar do zero" com rascunho do zero já aberto reabre o mesmo e diz isso', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: [] });
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_DO_ZERO));
+  await t.atualizar();
+  t.ultimo('POST', API_PAINEL).responder({ id: 'Z', reaberto: true });
+  await t.atualizar();
+  t.ultimo('GET', `${API_PAINEL}/Z`).responder({ ...rascunho('Z', 'Contrato criado do zero', 3), doZero: true });
+  await t.atualizar();
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'status')), /Já havia um contrato criado do zero em andamento; ele foi reaberto\./);
+});
+
+test('Documentos: com contrato em uso, "Ver em PDF" pede a versão mostrada e abre o PDF; "Editar contrato" e "Deixar de usar" seguem lá', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  assert.match(texto(t.arvore), /Versão 2, publicada em .*Editar abre um rascunho: nada muda nos contratos até você publicar\./);
+  assert.ok(t.botao(emUsoMod.BOTAO_CORRIGIR) && t.botao(emUsoMod.BOTAO_DESATIVAR));
+  assert.equal(elementos(t.arvore).some((e) => e.type === 'button' && texto(e) === emUsoMod.BOTAO_DO_ZERO), false, 'com contrato em uso, edita-se o que está em uso');
+  clicar(t.botao(emUsoMod.BOTAO_VER_PDF));
+  await t.atualizar();
+  const pedido = t.ultimo('POST', API_PAINEL);
+  assert.deepEqual(pedido.corpo, { acao: 'ver', modeloId: ATIVO.id });
+  pedido.responderCom(new Response(new Uint8Array([37, 80, 68, 70]), { headers: { 'Content-Type': 'application/pdf' } }));
+  await t.atualizar();
+  assert.equal(t.abertos.length, 1, 'abriu o PDF numa aba');
+  assert.equal(t.pedidos.filter((p) => p.metodo !== 'GET').length, 1, 'ver não grava nada');
+});
+
+test('Documentos: "Ver em PDF" recusado (o modelo em uso mudou) mostra a mensagem do servidor e não abre nada', async () => {
+  const t = montar();
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(COM_ATIVO);
+  await t.atualizar();
+  clicar(t.botao(emUsoMod.BOTAO_VER_PDF));
+  await t.atualizar();
+  t.ultimo('POST', API_PAINEL).responder('O modelo em uso mudou desde que a tela abriu. Recarregue e confira.', 409);
+  await t.atualizar();
+  assert.match(texto(elementos(t.arvore).find((e) => e.type === 'p' && e.props.role === 'alert')), /O modelo em uso mudou/);
+  assert.equal(t.abertos.length, 0);
+});
+
+test('Documentos: o rodapé (botões de importar) só aparece no painel, nunca no editor', async () => {
+  const Rodape = function Rodape() {};
+  const t = montar({ rodape: { type: Rodape, props: {} } });
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder(PAINEL);
+  await abrirDoPainel(t, 'A', 4);
+  assert.equal(elementos(t.arvore).some((e) => e.type === Rodape), false);
+  clicar(t.botao('Voltar a Documentos'));
+  await t.atualizar();
+  assert.equal(elementos(t.arvore).some((e) => e.type === Rodape), true);
 });

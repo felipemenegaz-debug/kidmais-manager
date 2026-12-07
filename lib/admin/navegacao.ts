@@ -82,11 +82,11 @@ const CONFIGURACAO: Array<ItemNavegacao & { autoridade: 'empresa' | 'plataforma'
     { href: '/admin/configuracoes/saloes', rotulo: 'Salões', grupo: 'Configurações', autoridade: 'empresa' },
     { href: '/admin/configuracoes/pacotes', rotulo: 'Pacotes', grupo: 'Configurações', autoridade: 'empresa' },
     { href: '/admin/configuracoes/catalogo', rotulo: 'Itens do Buffet', grupo: 'Configurações', autoridade: 'empresa' },
-    // Importar documentos (tabela de preços, modelo de contrato, contrato de festa; pedido de Felipe, 23/10/2026): no menu
+    // Documentos (antes "Importar documentos", 23/10/2026; área do contrato do buffet, pedido de Felipe de 07/12/2026): no menu
     // de Configurações, como os demais itens da empresa, só para Gestão. É só visibilidade do atalho: quem decide são as
     // APIs de cada documento — enviar e ler o PDF pede sessão admin no Tenant Context; revisar e publicar a tabela ou
     // aprovar o modelo de contrato já exige Gestão; o contrato de festa segue a regra da importação de contratos.
-    { href: '/admin/configuracoes/importar-documentos', rotulo: 'Importar documentos', grupo: 'Configurações', autoridade: 'empresa' },
+    { href: '/admin/configuracoes/documentos', rotulo: 'Documentos', grupo: 'Configurações', autoridade: 'empresa' },
     { href: '/admin/configuracoes/acessos', rotulo: 'Usuários e acessos', grupo: 'Configurações', autoridade: 'empresa' },
     // D1 (16/11/2026): descontos do Pix e nome do cartão da empresa; a API exige Gestão (exigirGestaoNoTenant).
     { href: '/admin/configuracoes/descontos', rotulo: 'Descontos e formas de pagamento', grupo: 'Configurações', autoridade: 'empresa' },
