@@ -142,6 +142,8 @@
 .paymentCard { min-height: 215px; padding: 20px; display: flex; flex-direction: column; gap: 8px; }
 .paymentCard > strong { margin-top: 12px; font-size: 17px; }
 .paymentSubtitle { color: var(--blue); font-size: 12px; font-weight: 850; }
+.promoBadge { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; font-size: 13px; color: var(--ink); background: linear-gradient(135deg, rgba(149, 91, 225, .12), rgba(55, 103, 203, .10)); border: 1px solid rgba(149, 91, 225, .35); }
+.promoBadge strong { color: var(--lilac); }
 .paymentCard b { margin-top: 5px; font-size: 20px; }
 .paymentCard small { margin-top: auto; color: var(--muted); line-height: 1.45; }
 

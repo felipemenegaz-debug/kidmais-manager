@@ -1371,6 +1371,22 @@ test('152: exige a 151, aceita fbc somente para Lead e recusa deriva do CHECK', 
   ok(await rodar(b, aplicar152), /ESTADO_PARCIAL_REVISAR 152 falta kidmais152_fbc_lead/, 1);
 });
 
+test('153: exige a 152, instala a tabela de promoções e o down recusa com a tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar153 = ['--aplicar-153-autorizado', '--backup', BACKUP];
+  ok(await rodar(b, aplicar153), /ANTECESSORA_PENDENTE 152 sem linha/, 3);
+  for (const id of ['145', '147', '150', '148', '151', '152', '153']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  ok(await rodar(b, aplicar153), /JA_APLICADA_POSTCHECK_PASS 153/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '152,153']), /POSTCHECK 152 PASS[\s\S]*POSTCHECK 153 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261207_153_promocoes_pagamento_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_153 = 'remover-promocoes-vazias';\n" + down), /tentativa ativa no registro/);
+  await sql(b, 'ALTER TABLE public.empresa_promocoes_pagamento DISABLE TRIGGER kidmais153_sem_sobreposicao');
+  ok(await rodar(b, ['--conferir-153']), /153/, 1);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);
