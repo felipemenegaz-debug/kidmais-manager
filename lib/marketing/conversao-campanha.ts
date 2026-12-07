@@ -212,7 +212,12 @@ export function cargaDoDetalhe(leitura: Leitura, indicador: string): CargaLancam
   return MOVIMENTO_DE_LANCAMENTOS.has(indicador) ? "SO_PERIODO" : "SO_EXISTENCIA";
 }
 
-export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao, carga: CargaLancamentos = "RESUMO"): Promise<BaseConversao> {
+/**
+ * `correcoes`: lê as correções de atribuição posteriores ao período (a trilha `correcoesDepoisDoPeriodo`), que só o resumo
+ * mostra. O detalhe não as lê (Astra r5, P3): nenhum dado de correção (motivo, autor, campanha anterior) é consultado.
+ */
+export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao, carga: CargaLancamentos = "RESUMO",
+  opcoes: { correcoes?: boolean } = {}): Promise<BaseConversao> {
   validarFiltro(filtro);
   const empresa = filtro.empresaId;
   const hoje = referenciaDaLeitura(filtro);
@@ -345,8 +350,8 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         AND ${sqlSinalSemBaixaNoInstante("$5::timestamptz")} ORDER BY 1`,
     [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, fim, instante]) : { rows: [] };
 
-  // Só as correções registradas depois do fim do período (as únicas que a leitura mostra).
-  const correcoes = await tx.query<Record<string, string | boolean | null>>(
+  // Só as correções registradas depois do fim do período (as únicas que a leitura mostra), e só para o resumo.
+  const correcoes = opcoes.correcoes === false ? { rows: [] as Record<string, string | boolean | null>[] } : await tx.query<Record<string, string | boolean | null>>(
     `SELECT a.id::text, a.alvo_tipo, a.alvo_id::text, ${dia("a.registrado_em")} AS data, a.registrado_em::text AS registrado_em, a.motivo,
             u.nome AS autor, ant.campanha_id::text AS ant_campanha_id, cpa.nome AS ant_campanha_nome, ant.origem_codigo AS ant_origem,
             a.campanha_id::text AS nova_campanha_id, cpn.nome AS nova_campanha_nome, a.origem_codigo AS nova_origem,
@@ -966,5 +971,5 @@ export async function resumoConversaoCampanha(tx: DbExecutor, filtro: FiltroConv
 
 export async function detalheConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao & { leitura: Leitura; indicador: string; linha: string }): Promise<DetalheConversao> {
   const f = comRelogio(filtro);
-  return montarDetalheConversao(await carregarBaseConversao(tx, f, cargaDoDetalhe(f.leitura, f.indicador)), f, f);
+  return montarDetalheConversao(await carregarBaseConversao(tx, f, cargaDoDetalhe(f.leitura, f.indicador), { correcoes: false }), f, f);
 }
