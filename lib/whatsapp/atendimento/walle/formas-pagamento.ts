@@ -49,11 +49,12 @@ export const textoDePagamento = (texto: string) => {
  * convite, conversei ontem) mantém o comportamento de antes: a equipe. Algumas perguntas válidas ficam sem resposta
  * automática; nenhum relato de pagamento feito recebe resposta de venda.
  */
-const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|(?:tudo (?:bem|bom|certo|tranquilo|joia)|como (?:vai|vao|estao|esta))(?: (?:com )?(?:voces|voce|vcs|vc|o senhor|a senhora))?|como (?:voces|voce|vcs|vc|o senhor|a senhora) (?:estao|esta|vao|vai)|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
+const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|(?:tudo (?:bem|bom|certo|tranquilo|joia)|como (?:vai|vao|estao|esta))(?: (?:com )?(?:voces|voce|vcs|vc|o senhor|a senhora))?|como (?:voces|voce|vcs|vc|o senhor|a senhora) (?:estao|esta|vao|vai)|(?:muito )?obrigad[oa]s?(?: (?:pela|pelo) (?:atencao|ajuda|retorno|informacao))?|(?:desde ja )?agradec\w*(?: (?:a|pela|pelo) (?:atencao|ajuda|retorno))?|desde ja|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
 const MEIO = '(?:pix|cartao(?: de (?:credito|debito))?|cartoes(?: de (?:credito|debito))?|credito|debito|boletos?|cheques?|transferencias?(?: bancarias?)?|depositos?|dinheiro|especie)';
-const ART = '(?:(?:no|na|com|em|via|pelo|pela|por) )?(?:o |a |um |uma )?';
+// Astra r10: artigo no plural também ("aceitam os cartões de crédito?").
+const ART = '(?:(?:no|na|nos|nas|com|em|via|pelo|pela|pelos|pelas|por) )?(?:o |a |os |as |um |uma )?';
 // Astra r9: sem "ou"/"e", o meio seguinte vem sem preposição ("pix cartao", da vírgula tirada); "boleto com pix" não é lista.
-const MEIOS = ART + MEIO + '(?:(?: ou | e )' + ART + MEIO + '| (?:o |a |um |uma )?' + MEIO + ')*';
+const MEIOS = ART + MEIO + '(?:(?: ou | e )' + ART + MEIO + '| (?:o |a |os |as |um |uma )?' + MEIO + ')*';
 // Astra r6: depois de parcelar, dividir ou parcelamento, o meio só com preposição ("no cartão"); "o boleto" seria o objeto.
 const PREP = '(?:no|na|com|em|via|pelo|pela|por) (?:o |a |um |uma )?';
 const MEIOS_COM_PREPOSICAO = PREP + MEIO + '(?:(?: ou | e )' + ART + MEIO + ')*';
@@ -89,7 +90,10 @@ const PERGUNTA_FECHADA = new RegExp('^(?:' + [
  */
 const COBRANCA_COMO_OBJETO = new RegExp('\\b(?:pagar|parcelar|dividir|pago|parcelo|divido|pagamos|parcelamos|dividimos) '
   + '(?:o|a|os|as|um|uma|esse|essa|esses|essas|este|esta|meu|minha|meus|minhas|nosso|nossa|seu|sua) '
-  + '(?:' + MEIO + '|parcelas?|cobrancas?|faturas?|contas?|mensalidades?|sinal|saldo|restante|boletos)\\b');
+  + '(?:' + MEIO + '|parcelas?|cobrancas?|faturas?|contas?|mensalidades?|sinal|saldo|restante|boletos)\\b'
+  // Astra r10: boleto, parcela ou cobrança logo depois do verbo, mesmo sem artigo ("pode pagar boletos"), é a cobrança.
+  // "Pagar pix" e "pagar com boleto" continuam consulta; "aceitam boletos?" não tem o verbo.
+  + '|\\b(?:pagar|parcelar|dividir|pago|parcelo|divido|pagamos|parcelamos|dividimos) (?:boletos?|parcelas?|cobrancas?|faturas?|contas?|mensalidades?)\\b');
 /**
  * Pergunta de pré-venda conhecida sobre formas de pagamento: a MENSAGEM INTEIRA, sem saudação nem cortesia, é uma das
  * perguntas fechadas. Astra r5 (decisão de Felipe): mensagem mista ("Aceitam Pix? Me manda os dados bancários.",

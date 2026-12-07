@@ -4633,7 +4633,9 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
   // Frase com fala de pagamento fora do modelo ("Paguei ontem.") bloqueia a resposta, mesmo com uma pergunta conhecida.
   for (const t of ['Aceitam cartão de convite?', 'Paguei ontem. Aceitam cartão?', 'Fiz o pix. Aceitam cartão?', 'Aceitam cartão, já paguei metade',
     // Astra r5: nenhuma frase é ignorada; "quantas vezes" solto não é parcelamento.
-    'Conversei com vocês ontem. Aceitam cartão?', 'Posso visitar o local? Quantas vezes?', 'Onde fica a entrada? Aceitam Pix?']) {
+    'Conversei com vocês ontem. Aceitam cartão?', 'Posso visitar o local? Quantas vezes?', 'Onde fica a entrada? Aceitam Pix?',
+    // Astra r10: o agradecimento não esconde uma segunda pergunta de conteúdo.
+    'Aceitam Pix? Obrigado. Onde fica a entrada?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
   }
@@ -4697,7 +4699,9 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
   // Astra r8 (regra única): a cobrança como objeto de pagar, parcelar ou dividir vale em todos os caminhos, "aceita pagar" incluído.
   for (const t of ['Pode pagar o boleto com Pix, por favor.', 'Aceita pagar o boleto com Pix, por favor?', 'Aceitam pagar a parcela no cartão?', 'Posso pagar minha fatura no pix?',
     // Astra r9, P1: sem artigo, "aceita pagar boleto com Pix" segue a regra de pagar.
-    'Aceita pagar boleto com Pix, por favor?']) {
+    'Aceita pagar boleto com Pix, por favor?',
+    // Astra r10, P1: boleto logo depois de pagar, sem artigo.
+    'Pode pagar boletos, por favor.']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
     assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
@@ -4707,7 +4711,9 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
   for (const t of ['Boa  tarde! Aceitam Pix?', 'Oi! Aceitam Pix? Por  favor.', 'Posso pagar com Pix ou cartão?', 'Posso pagar pix?',
     'Oi, tudo bem com vocês? Aceitam Pix?', 'Posso dividir o pagamento no cartão?',
     // Astra r9, P2: plural do meio (sem resposta aprovada) e "como vocês estão?".
-    'Aceitam cheques?', 'Oi, como vocês estão? Aceitam Pix?', 'Aceitam pagamento no cartão?', 'Aceitam Pix ou cartão?']) {
+    'Aceitam cheques?', 'Oi, como vocês estão? Aceitam Pix?', 'Aceitam pagamento no cartão?', 'Aceitam Pix ou cartão?',
+    // Astra r10, P2: agradecimento completo e artigo no plural; "aceitam boletos?" continua consulta.
+    'Aceitam Pix? Obrigado pela atenção!', 'Aceitam os cartões de crédito?', 'Aceitam boletos?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), FORMAS, t);
     assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
