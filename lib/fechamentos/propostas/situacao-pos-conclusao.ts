@@ -1,6 +1,8 @@
 import type { DbExecutor } from "../../db/contracts.ts";
 import type { SituacaoDoSinal } from "../../pre-reserva/apresentacao-familia.ts";
 import { podeRenovarOferta, sinaisConferidos } from "../../pre-reserva/meu-pedido.ts";
+import { ORIGEM_POR_PRIORIDADE, PRIORIDADE_REFERENCIA_SQL } from "../../contratos/services/lista-contratos.ts";
+import { situacaoDoContrato, type Selo } from "../../contratos/situacao-contrato.ts";
 
 /**
  * Etapa 5: situação do pedido (fechamento) criado por uma proposta concluída. Módulo só de leitura, sem dependência do
@@ -17,12 +19,26 @@ export type EstadoPosConclusao = {
   fechamentoStatus: string | null;
   contratoId: string | null;
   festaId: string | null;
+  /** Selo do contrato do pedido, o mesmo da lista de contratos (só apresentação; null sem contrato). */
+  seloContrato: Selo | null;
 };
 
 type LinhaSituacao = {
   fechamento_id: string | null; fechamento_status: string | null; contrato_id: string | null; contrato_status: string | null;
   em_assinatura: boolean | null; festa_id: string | null; tem_pre_reserva: boolean | null;
+  prioridade_ref: number | null; estado_referencia: string | null; estado_preparacao: string | null; tem_fluxo: boolean | null; tem_vigente: boolean | null;
 };
+
+/**
+ * Selo do contrato do pedido pela função comum (`situacaoDoContrato`, F5/PR #678), com as mesmas entradas da lista de
+ * contratos e da ficha da cliente: a lista de negociados mostra o mesmo texto que essas telas. Sem contrato: null.
+ */
+function seloDoContrato(l: LinhaSituacao): Selo | null {
+  if (!l.contrato_id) return null;
+  return situacaoDoContrato({ status: l.contrato_status ?? "", origem: ORIGEM_POR_PRIORIDADE[l.prioridade_ref ?? 5],
+    temVersao: l.prioridade_ref != null, temFluxo: l.tem_fluxo === true, temVigente: l.tem_vigente === true,
+    estadoPreparacao: l.estado_preparacao, estadoReferencia: l.estado_referencia }).selo;
+}
 
 /**
  * Contrato: qualquer contrato do pedido bloqueia; o mais avançado decide a situação (assinado > em assinatura > emitido;
@@ -37,6 +53,8 @@ const SITUACAO_SQL = `
             OR EXISTS (SELECT 1 FROM contrato_edicoes e JOIN contrato_versoes cv ON cv.id = e.contrato_versao_id
                         WHERE cv.contrato_id = c.id AND e.estado IN ('ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE')))) AS em_assinatura,
          (SELECT ft.id::text FROM festas ft WHERE ft.contrato_id = c.id ORDER BY ft.id LIMIT 1) AS festa_id,
+         ref.prioridade AS prioridade_ref, ref.estado AS estado_referencia, prep.estado AS estado_preparacao,
+         (cf.contrato_id IS NOT NULL) AS tem_fluxo, (cf.versao_vigente_id IS NOT NULL) AS tem_vigente,
          (EXISTS (SELECT 1 FROM pre_reserva_aceites pa WHERE pa.empresa_id = f.empresa_id AND pa.fechamento_id = f.id)
           OR EXISTS (SELECT 1 FROM pre_reserva_comprovantes pc WHERE pc.empresa_id = f.empresa_id AND pc.fechamento_id = f.id)
           OR EXISTS (SELECT 1 FROM pre_reserva_recebimentos pr WHERE pr.empresa_id = f.empresa_id AND pr.fechamento_id = f.id)) AS tem_pre_reserva
@@ -44,6 +62,12 @@ const SITUACAO_SQL = `
     LEFT JOIN LATERAL (
       SELECT x.id, x.status FROM contratos x WHERE x.fechamento_id = f.id
        ORDER BY CASE x.status WHEN 'ASSINADO' THEN 0 WHEN 'AGUARDANDO_ASSINATURA' THEN 1 ELSE 2 END, x.id LIMIT 1) c ON true
+    LEFT JOIN contrato_fluxos cf ON cf.contrato_id = c.id
+    -- Selo do contrato: versão de referência pela MESMA ordem da lista de contratos e da ficha da cliente (F5, PR #678).
+    LEFT JOIN LATERAL (SELECT ${PRIORIDADE_REFERENCIA_SQL} AS prioridade, re.estado
+      FROM contrato_versoes v LEFT JOIN contrato_edicoes re ON re.contrato_versao_id = v.id
+     WHERE v.contrato_id = c.id ORDER BY prioridade, v.numero_versao DESC LIMIT 1) ref ON true
+    LEFT JOIN contrato_edicoes prep ON prep.contrato_versao_id = cf.versao_em_preparacao_id
    WHERE f.empresa_id = $1::uuid AND f.proposta_id = $2::uuid`;
 
 /**
@@ -74,8 +98,9 @@ async function cicloPreReservaEmCurso(tx: DbExecutor, empresaId: string, fechame
 }
 
 function classificar(l: LinhaSituacao | undefined, preReservaEmCurso: boolean): EstadoPosConclusao {
-  if (!l?.fechamento_id) return { situacao: "SEM_FECHAMENTO", fechamentoId: null, fechamentoStatus: null, contratoId: null, festaId: null };
-  const base = { fechamentoId: l.fechamento_id, fechamentoStatus: l.fechamento_status, contratoId: l.contrato_id, festaId: l.festa_id };
+  if (!l?.fechamento_id) return { situacao: "SEM_FECHAMENTO", fechamentoId: null, fechamentoStatus: null, contratoId: null, festaId: null, seloContrato: null };
+  const base = { fechamentoId: l.fechamento_id, fechamentoStatus: l.fechamento_status, contratoId: l.contrato_id, festaId: l.festa_id,
+    seloContrato: seloDoContrato(l) };
   let situacao: SituacaoPosConclusao;
   if (l.fechamento_status === "CANCELADO") situacao = "CANCELADO";
   else if (l.contrato_status === "ASSINADO") situacao = "CONTRATO_ASSINADO";
