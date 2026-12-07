@@ -4532,6 +4532,215 @@ test('formas de pagamento na pré-venda: resposta cadastrada sem passar; sem ela
   }
 });
 
+// 07/12/2026 (decisão de Felipe): com as regras de pagamento da empresa no catálogo, a dúvida de condição é respondida por
+// elas e o Wall-e segue o atendimento (sem passar). Resposta cadastrada continua antes; pedido ou aviso, com a equipe.
+test('formas de pagamento pelas regras da empresa: responde sem passar; cadastrada antes; pedido ou aviso com a equipe', async () => {
+  const regras = { pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: 'Cielo', descontoDiaUtil: true };
+  const catReg: Catalogos = { ...catalogos, pagamento: regras };
+  const FORMAS = /As formas de pagamento são: Pix à vista \(10% de desconto\), Pix parcelado \(3% de desconto\) e cartão de crédito \(Cielo\)\. O número de parcelas e as demais condições ficam definidos na contratação\./;
+  for (const t of ['Formas de pagamento', 'quais as formas de pagamento?', 'aceitam cartão?', 'vcs parcelam?', 'em quantas vezes posso pagar?', 'quais as condições de pagamento?',
+    'quantas parcelas?', 'como funciona o pagamento?', 'vocês aceitam pix?', 'dá pra pagar no pix?', 'posso pagar no cartão?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.doesNotMatch(texto(r), /combinadas com a equipe|de uma festa|Vou passar/, t);
+    assert.ok(!r.passagem, t);
+    assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+  }
+  // Astra r5 (decisão de Felipe, modelo fechado de mensagem inteira): mensagem mista não recebe as regras; a outra
+  // pergunta continua respondida e o pagamento fica com a equipe.
+  const misto = (await conversaCom(catReg, config, ['aceitam cartão? Vocês têm estacionamento próprio?'])).ultima;
+  assert.match(texto(misto), /Sim, estacionamento gratuito no local\./);
+  assert.doesNotMatch(texto(misto), /As formas de pagamento são/);
+  assert.equal(misto.passagem?.motivo, 'PAGAMENTO');
+  // Empresa sem desconto e sem marca de cartão: nada de desconto prometido, sem parênteses repetidos.
+  const neutra = (await conversaCom({ ...catalogos, pagamento: { pixAvistaPercentual: 0, pixParceladoPercentual: 0, cartaoRotulo: 'Cartão de crédito', descontoDiaUtil: false } }, config, ['formas de pagamento?'])).ultima;
+  assert.match(texto(neutra), /As formas de pagamento são: Pix à vista, Pix parcelado e cartão de crédito\./);
+  assert.doesNotMatch(texto(neutra), /desconto|\(Cartão/);
+  // Resposta cadastrada pela empresa vale antes das regras.
+  const cfgPag: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'pagamento', pergunta: 'Quais as formas de pagamento?', resposta: 'Pix, cartão em até 10x ou boleto.' }] };
+  const cadastrada = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'pagamento', pergunta: 'Quais as formas de pagamento?' }] }, cfgPag, ['Quais as formas de pagamento?'])).ultima;
+  assert.match(texto(cadastrada), /Pix, cartão em até 10x ou boleto\./);
+  assert.doesNotMatch(texto(cadastrada), /As formas de pagamento são/);
+  // Pedido ou aviso do próprio pagamento: sempre a equipe, sem as formas.
+  for (const t of ['me passa a chave pix', 'paguei o sinal', 'quais as formas de pagamento? me manda a chave pix', 'receberam o pix?', 'fiz o pix agora',
+    'aceitam pix? me passa a chave']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), /Pagamentos e cobranças de uma festa são conferidos pela equipe\./, t);
+    assert.doesNotMatch(texto(r), /As formas de pagamento são/, t);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Astra r1, P1: ocorrência com um pagamento (cobrança em dobro, recusa, estorno, quitação) vai à equipe, sem as formas.
+  for (const t of ['debitaram duas vezes no cartão', 'o pagamento no cartão foi recusado', 'quero quitar as parcelas', 'quero o estorno do cartão']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.doesNotMatch(texto(r), /As formas de pagamento são/, t);
+    assert.ok(r.passagem && ['PAGAMENTO', 'RECLAMACAO'].includes(r.passagem.motivo), `${t}: ${r.passagem?.motivo}`);
+  }
+  // Astra r1, P2: "pode pagar com pix?" e "como fica o pagamento?" são dúvidas de pré-venda.
+  for (const t of ['Pode pagar com Pix?', 'Como fica o pagamento?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(!r.passagem, t);
+  }
+  // Astra r1, P2: "quantas vezes" de outra coisa não é parcelamento.
+  assert.doesNotMatch(texto((await conversaCom(catReg, config, ['Quantas vezes posso visitar antes de pagar?'])).ultima), /As formas de pagamento são/);
+  // Astra r1, P2: alergia junto mantém a passagem e nenhuma condição comercial sai.
+  const alergia = (await conversaCom(catReg, config, ['Tenho alergia a leite. Aceitam cartão?'])).ultima;
+  assert.ok(alergia.passagem, 'alergia passa');
+  assert.ok(!alergia.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(alergia));
+  // Astra r1, P2: a resposta aprovada de outro meio ("aceitam dinheiro?") sai sozinha.
+  const cfgDinheiro: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'dinheiro', pergunta: 'Aceitam dinheiro?', resposta: 'Sim, aceitamos dinheiro na assinatura.' }] };
+  const dinheiro = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'dinheiro', pergunta: 'Aceitam dinheiro?' }] }, cfgDinheiro, ['Aceitam dinheiro?'])).ultima;
+  assert.match(texto(dinheiro), /Sim, aceitamos dinheiro na assinatura\./);
+  assert.ok(!dinheiro.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(dinheiro));
+  // Astra r1, P2: no ramo de contrato (tema PAGAMENTO), a resposta aprovada de pagamento também vence as regras.
+  const { fontes } = fontesFake();
+  const perguntaContrato = 'Como funciona o pagamento do contrato?';
+  const catContrato: Catalogos = { ...catReg, perguntas: [...catReg.perguntas, { id: 'pagcontrato', pergunta: perguntaContrato }] };
+  const cfgContrato: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'pagcontrato', pergunta: perguntaContrato, resposta: 'Sinal na assinatura e o restante até a festa.' }] };
+  const base = entenderPorRegras(perguntaContrato, catContrato);
+  const ent = { ...base, intencoes: [{ tipo: 'CONTRATO', trecho: perguntaContrato, tema: 'PAGAMENTO' }, { tipo: 'DUVIDA', trecho: perguntaContrato, perguntaId: 'pagcontrato' }] } as typeof base;
+  const contrato = await resolverWallE({ texto: perguntaContrato, entendimento: ent, contexto: {}, config: cfgContrato, catalogos: catContrato, agora: `${HOJE}T15:00:00.000Z` }, fontes);
+  assert.ok(!contrato.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(contrato));
+  // Astra r2: só o texto aprovado; a frase genérica do contrato não entra.
+  assert.match(texto(contrato), /Sinal na assinatura e o restante até a festa\./);
+  assert.doesNotMatch(texto(contrato), /a equipe ajuda|Resumo da Contratação/);
+  // Astra r3, P2: a precedência vale sem modelo de contrato e com modelo próprio da empresa (cláusula de pagamento).
+  for (const modelo of [null, { id: 'empresa-pag', versao: 1, clausulas: [{ titulo: 'Pagamento', texto: 'Cláusula própria: pagamento em 3 vezes.' }] }]) {
+    fontes.contratoDaEmpresa = async () => modelo as never;
+    const r = await resolverWallE({ texto: perguntaContrato, entendimento: ent, contexto: {}, config: cfgContrato, catalogos: catContrato, agora: `${HOJE}T15:00:00.000Z` }, fontes);
+    const rotulo = modelo ? 'modelo próprio' : 'sem modelo';
+    assert.match(texto(r), /Sinal na assinatura e o restante até a festa\./, rotulo);
+    assert.doesNotMatch(texto(r), /Cláusula própria|Vou pedir à equipe/, rotulo);
+    assert.ok(!r.passagem, `${rotulo}: ${r.passagem?.motivo}`);
+  }
+  fontes.contratoDaEmpresa = async () => 'OFICIAL_KIDMAIS';
+
+  // Astra r3, P1 (filtro estreito): fato já acontecido (passado, erro, saldo que falta, Pix enviado) vai à equipe.
+  for (const t of ['Vocês parcelaram errado no cartão', 'Quantas parcelas ainda faltam?', 'Recebem o Pix que enviei ontem?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.doesNotMatch(texto(r), /As formas de pagamento são|combinadas com a equipe/, t);
+    assert.ok(r.passagem && ['PAGAMENTO', 'RECLAMACAO'].includes(r.passagem.motivo), `${t}: ${r.passagem?.motivo}`);
+  }
+  // Astra r3, P2: a mesma regra de pré-venda no entendimento e no resolvedor, pelo fluxo completo.
+  // Astra r4 (modelo fechado): mensagem que não é inteira uma pergunta de pré-venda conhecida não recebe as regras.
+  // Astra r5, P1: pedido de dados bancários ou segunda via junto da pergunta também vai à equipe.
+  for (const t of ['Quantas parcelas estão pendentes?', 'Recebem o Pix que acabei de fazer?', 'Aceitam Pix? Me manda os dados bancários.', 'Aceitam Pix? Preciso da segunda via.']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Frase com fala de pagamento fora do modelo ("Paguei ontem.") bloqueia a resposta, mesmo com uma pergunta conhecida.
+  for (const t of ['Aceitam cartão de convite?', 'Paguei ontem. Aceitam cartão?', 'Fiz o pix. Aceitam cartão?', 'Aceitam cartão, já paguei metade',
+    // Astra r5: nenhuma frase é ignorada; "quantas vezes" solto não é parcelamento.
+    'Conversei com vocês ontem. Aceitam cartão?', 'Posso visitar o local? Quantas vezes?', 'Onde fica a entrada? Aceitam Pix?',
+    // Astra r10: o agradecimento não esconde uma segunda pergunta de conteúdo.
+    'Aceitam Pix? Obrigado. Onde fica a entrada?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+  }
+  for (const t of ['Posso pagar com dinheiro?', 'Quais as opções de pagamento?', 'Aceitam pagamento no cartão?', 'Aceitam Pix?',
+    'Aceitam cartão ou Pix?', 'Aceitam Pix ou cartão?', 'Aceitam cartão de crédito?', 'Oi, boa tarde! Quais as formas de pagamento?',
+    // Astra r5: pergunta indireta.
+    'Oi, gostaria de saber se aceitam Pix?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+
+  // Astra r2, P1 (lista positiva): menção a uma parcela ou lançamento não é pergunta de pré-venda; vai à equipe.
+  for (const t of ['Caiu a primeira parcela?', 'Foram lançadas duas parcelas indevidas', 'quantas parcelas faltam?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.doesNotMatch(texto(r), /As formas de pagamento são|combinadas com a equipe/, t);
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+    if (r.passagem) assert.ok(['PAGAMENTO', 'RECLAMACAO'].includes(r.passagem.motivo), `${t}: ${r.passagem.motivo}`);
+  }
+  assert.ok((await conversaCom(catReg, config, ['Caiu a primeira parcela?'])).ultima.passagem, 'confirmação de parcela vai à equipe');
+  // Astra r2, P2: "pagar com cartão" e "aceitam depósito?" são pré-venda; a conta para depósito continua com a equipe.
+  for (const t of ['Posso pagar com cartão?', 'Aceitam depósito?', 'vcs parcelam?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(!r.passagem, t);
+  }
+  const conta = (await conversaCom(catReg, config, ['qual a conta para depósito?'])).ultima;
+  assert.doesNotMatch(texto(conta), /As formas de pagamento são/);
+  assert.equal(conta.passagem?.motivo, 'PAGAMENTO');
+  // Astra r2, P2: "aceitam depósito?" com resposta aprovada: só ela.
+  const cfgDep: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'deposito', pergunta: 'Aceitam depósito?', resposta: 'Sim, depósito na conta da empresa.' }] };
+  const dep = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'deposito', pergunta: 'Aceitam depósito?' }] }, cfgDep, ['Aceitam depósito?'])).ultima;
+  assert.match(texto(dep), /Sim, depósito na conta da empresa\./);
+  assert.ok(!dep.passagem && !dep.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(dep));
+  // Astra r5, P2: pergunta cadastrada idêntica à mensagem ("Em quantas vezes?"): só a resposta aprovada.
+  const cfgVezes: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'vezes', pergunta: 'Em quantas vezes?', resposta: 'Em até dez vezes.' }] };
+  const vezes = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'vezes', pergunta: 'Em quantas vezes?' }] }, cfgVezes, ['Em quantas vezes?'])).ultima;
+  assert.match(texto(vezes), /Em até dez vezes\./);
+  assert.ok(!vezes.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(vezes));
+  assert.doesNotMatch(texto(vezes), /definidos na contratação/);
+  // Astra r2, P2: "Em quantas vezes posso dividir?" com resposta aprovada: só ela.
+  const cfgDiv: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'dividir', pergunta: 'Em quantas vezes posso dividir?', resposta: 'Em até 10 vezes no cartão.' }] };
+  const div = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'dividir', pergunta: 'Em quantas vezes posso dividir?' }] }, cfgDiv, ['Em quantas vezes posso dividir?'])).ultima;
+  assert.match(texto(div), /Em até 10 vezes no cartão\./);
+  assert.ok(!div.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(div));
+
+  // Astra r6, P1: o boleto como objeto de parcelar ou dividir é pedido sobre a cobrança: equipe, sem as regras.
+  for (const t of ['Pode parcelar o boleto, por favor.', 'Pode dividir o boleto, por favor.']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Astra r6, P2: "a gente" é sujeito, não vocativo. A pergunta com meio por preposição continua respondida.
+  for (const t of ['Em quantas vezes a gente pode pagar?', 'Dá pra parcelar?', 'Posso pagar com boleto?', 'Dá pra parcelar no cartão?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+  // Astra r7, P1: o boleto como a cobrança a pagar ("pagar o boleto com Pix") vai à equipe, sem as regras.
+  // Astra r8 (regra única): a cobrança como objeto de pagar, parcelar ou dividir vale em todos os caminhos, "aceita pagar" incluído.
+  for (const t of ['Pode pagar o boleto com Pix, por favor.', 'Aceita pagar o boleto com Pix, por favor?', 'Aceitam pagar a parcela no cartão?', 'Posso pagar minha fatura no pix?',
+    // Astra r9, P1: sem artigo, "aceita pagar boleto com Pix" segue a regra de pagar.
+    'Aceita pagar boleto com Pix, por favor?',
+    // Astra r10, P1: boleto logo depois de pagar, sem artigo.
+    'Pode pagar boletos, por favor.',
+    // Astra r11, P1: o boleto em qualquer posição da lista sem preposição, nas duas ordens.
+    'Pode pagar cheques e boletos, por favor.', 'Pode pagar boletos e cheques, por favor.']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Astra r7, P2: espaço duplicado na saudação ou na cortesia; o meio com preposição ou sozinho continua consulta.
+  // Astra r8, P2: a saudação completa ("tudo bem com vocês?") sai antes da pergunta.
+  for (const t of ['Boa  tarde! Aceitam Pix?', 'Oi! Aceitam Pix? Por  favor.', 'Posso pagar com Pix ou cartão?', 'Posso pagar pix?',
+    'Oi, tudo bem com vocês? Aceitam Pix?', 'Posso dividir o pagamento no cartão?',
+    // Astra r9, P2: plural do meio (sem resposta aprovada) e "como vocês estão?".
+    'Aceitam cheques?', 'Oi, como vocês estão? Aceitam Pix?', 'Aceitam pagamento no cartão?', 'Aceitam Pix ou cartão?',
+    // Astra r10, P2: agradecimento completo e artigo no plural; "aceitam boletos?" continua consulta.
+    'Aceitam Pix? Obrigado pela atenção!', 'Aceitam os cartões de crédito?', 'Aceitam boletos?',
+    // Astra r11: com preposição, a lista é de meios.
+    'Pode pagar com cheque ou boleto?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+  // A pergunta cadastrada igual à mensagem vale com espaços e letras "s" ("Aceitam  cheques?"): só a resposta aprovada.
+  const cfgCheque: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'cheques', pergunta: 'Aceitam cheques?', resposta: 'Não trabalhamos com cheques.' }] };
+  const cheque = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'cheques', pergunta: 'Aceitam cheques?' }] }, cfgCheque, ['Aceitam  cheques?'])).ultima;
+  assert.match(texto(cheque), /Não trabalhamos com cheques\./);
+  assert.ok(!cheque.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(cheque));
+  // Astra r6, P1: com a classificação do modelo (DUVIDA sem pergunta cadastrada; CONTRATO de pagamento sem modelo de
+  // contrato), a resposta pelas regras encerra o assunto: nada de "não tenho cadastrada" e nenhuma passagem.
+  const { fontes: fontesR6 } = fontesFake();
+  fontesR6.contratoDaEmpresa = async () => null as never;
+  for (const [t, tipo, tema] of [['Aceitam Pix?', 'DUVIDA', null], ['Como funciona o pagamento?', 'CONTRATO', 'PAGAMENTO']] as const) {
+    const ent = revalidarEntendimento(saidaModelo([{ tipo, trecho: t, perguntaId: null, tema }]), t, catReg);
+    const r = await resolverWallE({ texto: t, entendimento: ent, contexto: {}, config, catalogos: catReg, agora: `${HOJE}T15:00:00.000Z` }, fontesR6);
+    assert.match(texto(r), FORMAS, t);
+    assert.doesNotMatch(texto(r), /não tenho cadastrada|Vou pedir à equipe|a equipe ajuda/, t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+});
+
 test('fatia 8 — passagem fora do horário da equipe: frase fixa de retorno por código; dentro do horário ou sem horário, texto de sempre', async () => {
   const { fontes } = fontesFake();
   const semana = { inicio: '09:00', fim: '18:00' };

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { comandoDireto, dataValida, ocultarDadosPessoais, textoDoModeloSeguro, trechoParaRegistro } from '../core.ts';
 import { ALERGIA } from './alergia.ts';
+import { consultaDeFormas } from './formas-pagamento.ts';
 import { desabafoSobreInsistencia, pedidoDeParar, trechoDeOptOutAmplo, trechoFalaDeContato, type PedidoParar } from '../opt-out.ts';
 import { INTENCOES, TEMAS_CONTRATO, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Entidades, type Intencao, type Passagem, type SinaisMensagem, type TemaContrato, type TipoIntencao } from './tipos.ts';
 
@@ -1155,13 +1156,18 @@ const PAGAMENTO_ACAO = new RegExp([
   // resto", "transferência feita"), na frase (entre pontuações) sem cláusula: "se atrasar a parcela tem multa?" não vale.
   // Rodada 28 (h28 aa17): "caso o boleto vença…" também é condição (todas as formas de vencer, como na r27).
   String.raw`(^|[.?!\n])(?![^.?!\n]*\b(multas?|inadimpl\w*|clausulas?|reembols\w*|devoluc\w*|devolve|devolvem|em caso de atraso|(juros|multa) (por|de|pelo|em caso de) atraso|atraso (no|do|de|da) (pagamento|parcela|boleto)|(se|caso|quando)( [a-z]+){0,2} (nao )?(atras\w*|cancel\w*|desist\w*|remarc\w*|(?:ficar |estiver |estar |for )?venc(?:er|e|a|am|erem|endo|eu|id[oa]s?))|(se|caso)( eu| a gente| nos)? nao (pagar|pague|pagarmos|quitar))\b)[^.?!\n]*?\b(pix|boletos?|cartao(?! de (convite|visita|aniversario|natal|agradecimento|lembranca))|cartoes|debito (em conta|automatico)|maquininha|qr ?code|qrcode|codigo de barras|linha digitavel|estorn\w*|parcel\w*|(formas?|meios?|condic\w*) de pagamento|aceit\w* (pagamento )?(no |em |com )?(debito|credito|cheque|transferencia|deposito|dinheiro|especie)|(pagar|pagamos|pago|acertar|quitar|adiantar|antecipar) (o |a |os |as )(meu |minha |nosso |nossa )?(sinal|entrada|parcelas?|restante|resto|saldo|que falta|valor restante|boleto)|(?<!\b(quanto|qto|qnto|valor|preco)\b[^.?!]*)(quero|vou|posso|preciso|queria|gostaria de) (ja )?pagar (tudo|a festa|o contrato|o pacote)\b(?! (quanto|mais|menos|a mais))|(pagar|pago|pagamos|pagaria|pagando|pagamento|acertar|depositar)\b[^.?!,]{0,12}?\b(em dinheiro|em especie|no dinheiro|por transferencia|via transferencia|transferencia bancaria|por deposito|via deposito|a vista|no debito|no credito)|(pagamento|transferencia|deposito)( d[oa] [a-z]+)?( ja)?( foi| esta| ta| tah)? (feit[oa]|realizad[oa]|efetuad[oa]|enviad[oa]|mandad[oa]|agendad[oa]|concluid[oa]|confirmad[oa]|compensad[oa]|identificad[oa]|caiu|entrou|chegou|ok))\b`,
+  // 07/12/2026: dúvida de condição sem citar o meio ("em quantas vezes posso pagar?", "quantas parcelas?", "como funciona
+  // o pagamento?"). O resolvedor separa a dúvida de pré-venda (respondida pelas regras) do pedido do próprio pagamento.
+  String.raw`\bquantas parcelas\b|\bquantas vezes ((eu |a gente )?(posso|podemos|consigo|pode|da pra|daria pra|e possivel) )?(pagar|dividir|parcelar)\b|\b(pag\w*|divid\w*|parcel\w*) em quantas (vezes|parcelas)\b|\bcomo (funciona|funcionam|e|sao|fica|ficam) (o |a |os |as )?(pagamento|pagamentos|formas? de pagamento|condic\w* de pagamento)\b`,
 ].join('|'));
 /** "Fui numa festa em outro buffet e foi um desastre": a reclamação é de outro lugar (a frase sai da conta). */
 const OUTRO_LUGAR = /\b(?:outr[oa]s?|ultim[oa]|antig[oa]|anterior|concorrente)\s+(?:buffet|bufe|lugar|espaco|salao|empresa|casa de festas?)\b|\b(?:em|no|num) outro\b/;
 const semOutroLugar = (t: string) => t.split(/(?<=[.!?\n])/).filter((f) => !OUTRO_LUGAR.test(f)).join(' ');
 export function sinaisLocais(texto: string): SinaisMensagem {
   const t = semAcento(texto);
-  return { reclamacao: RECLAMACAO.test(semOutroLugar(t)), pagamento: false, instrucao: INSTRUCAO.test(t), pagamentoAcao: PAGAMENTO_ACAO.test(t) };
+  return { reclamacao: RECLAMACAO.test(semOutroLugar(t)), pagamento: false, instrucao: INSTRUCAO.test(t),
+    // Astra r3: a mesma regra de pré-venda do resolvedor ativa o sinal ("posso pagar com dinheiro?", "quais as opções de pagamento?").
+    pagamentoAcao: PAGAMENTO_ACAO.test(t) || consultaDeFormas(texto) };
 }
 /**
  * Rodada 18 — pedido de parar com reclamação ("não quero mais propaganda… a festa foi péssima, salgado frio"): o bloqueio
