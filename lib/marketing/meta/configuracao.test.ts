@@ -307,6 +307,18 @@ test('versão alterada durante a conferência impede a gravação e a auditoria'
   assert.deepEqual(c.auditorias, []);
 });
 
+test('versão alterada durante uma conferência recusada devolve META_VERSAO, não a recusa da Meta', async () => {
+  const c = cenarioConfiguracao(async () => Response.json({ error: { code: 100, message: TOKEN } }, { status: 400 }));
+  c.simularGravacaoConcorrente();
+  const resposta = await c.post({ pixelId: '1989559187960126' });
+  assert.equal(resposta.status, 409);
+  assert.equal((await resposta.json()).codigo, 'META_VERSAO');
+  assert.deepEqual(c.chamadas, ['senha', 'conferir']);
+  assert.equal(c.gravacoes(), 0);
+  assert.deepEqual(c.auditorias, []);
+  assert.equal(c.linha.pixel_id, PIXEL);
+});
+
 test('campo errado devolve a mensagem do próprio campo, sem tocar no banco (05/12: e-mail no código de teste)', async () => {
   let consultas = 0;
   const tx = { async query() { consultas++; return { rows: [] }; } } as unknown as DbExecutor;

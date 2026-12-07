@@ -48,9 +48,11 @@ test('conferência exige o ID exato e não devolve um nome que ecoe o token', as
     assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token),
       { ok: false, definitivo: true, erro: 'PIXEL_DIVERGENTE' });
   }
-  const deps = real(async () => Response.json({ id: pixel, name: `Nome: ${token}` }));
-  assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token),
-    { ok: false, definitivo: false, erro: 'CONFIRMACAO_INCONCLUSIVA' });
+  for (const name of [`Nome: ${token}`, '   ', ' 	']) {
+    const deps = real(async () => Response.json({ id: pixel, name }));
+    assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token),
+      { ok: false, definitivo: false, erro: 'CONFIRMACAO_INCONCLUSIVA' });
+  }
 });
 
 test('modo padrão é SIMULADO; só META_CAPI_ENVIO=real liga a rede', () => {

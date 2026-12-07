@@ -58,6 +58,11 @@ export function MetaConfiguracao() {
   const [mensagem, setMensagem] = useState('');
   const [confirmarTroca, setConfirmarTroca] = useState(false);
 
+  // O nome conferido e o aviso valem só para a gravação que os produziu.
+  function limparResultado() {
+    setDados((d) => d && (d.conjuntoDeDados || d.aviso) ? { ...d, conjuntoDeDados: undefined, aviso: undefined } : d);
+  }
+
   function aplicar(d: Dados) {
     setDados(d);
     setPixelId(d.pixelId ?? '');
@@ -77,7 +82,7 @@ export function MetaConfiguracao() {
     evento.preventDefault();
     if (!dados || salvando) return;
     const formulario = evento.currentTarget;
-    setErro(''); setMensagem('');
+    setErro(''); setMensagem(''); limparResultado();
     // Confere antes de pedir a senha: o navegador pode ter preenchido um campo sozinho (já pôs o e-mail no código de teste).
     // O formulário é noValidate para este erro aparecer no primeiro clique; a tentativa recusada limpa senha e token
     // como qualquer outra. Com os campos certos, a validação nativa (senha obrigatória) volta a valer.
@@ -133,7 +138,11 @@ export function MetaConfiguracao() {
         {dados?.instalada && <>
           {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API são simulados.</p>}
           {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
-          <form onSubmit={salvar} onChange={() => setConfirmarTroca(false)} noValidate>
+          <form onSubmit={salvar} noValidate onChange={(e) => {
+            // Senha e isca de usuário não mudam a configuração: não desfazem a confirmação da troca.
+            if ((e.target as HTMLElement).hasAttribute('data-meta-fora-da-config')) return;
+            setConfirmarTroca(false); limparResultado();
+          }}>
             <label>ID do conjunto de dados (pixel)
               <input name="meta-pixel-id" inputMode="numeric" autoComplete="off" value={pixelId} maxLength={20} disabled={salvando} placeholder="ex.: 123456789012345"
                 onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ''))} />
@@ -158,9 +167,9 @@ export function MetaConfiguracao() {
             {/* Isca de usuário: o Edge preenche o e-mail salvo no campo de texto antes da senha, mesmo com
                 autocomplete="off". Assim ele vai para cá e não para o código de teste. Não é lido nem enviado. */}
             <input type="text" name="username" autoComplete="username" tabIndex={-1} aria-hidden="true"
-              className={styles.srOnly} defaultValue="" />
+              className={styles.srOnly} defaultValue="" data-meta-fora-da-config />
             <label>Sua senha para salvar
-              <input type="password" autoComplete="current-password" value={senha} required disabled={salvando}
+              <input type="password" autoComplete="current-password" value={senha} required disabled={salvando} data-meta-fora-da-config
                 onChange={(e) => setSenha(e.target.value)} />
             </label>
             {confirmarTroca && <p role="status">Trocar o conjunto de dados? Os próximos eventos vão para o novo ID; os pendentes do anterior não serão enviados.</p>}

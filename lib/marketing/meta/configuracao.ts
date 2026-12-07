@@ -124,6 +124,7 @@ async function lerTokenGuardado(tx: DbExecutor, empresa: string, env: Record<str
 
 export async function salvarConfiguracaoMeta(
   tx: DbExecutor, tenant: TenantComprovado, gravacao: Gravacao, env: Record<string, string | undefined> = process.env,
+  recusaDaMeta?: Error,
 ) {
   exigirGestaoNoTenant(tenant, 'Somente a Gestão grava a integração com a Meta.');
   const { empresa, versaoLida, manter, token } = gravacao;
@@ -132,6 +133,8 @@ export async function salvarConfiguracaoMeta(
   }
   const antes = await lerConfiguracaoMeta(tx, tenant, env);
   if (versaoLida !== antes.versao) throw new PacoteAdminError('META_VERSAO', 'Atualize a tela antes de salvar.', 409);
+  // A recusa definitiva da Meta só vale depois de a versão conferir: outra aba que salvou primeiro ganha o META_VERSAO.
+  if (recusaDaMeta) throw recusaDaMeta;
   const { rows } = await gravarConfiguracao(tx, gravacao);
   if (!rows.length) throw new PacoteAdminError('META_VERSAO', 'Outra pessoa salvou a integração agora. Atualize a tela antes de salvar.', 409);
 

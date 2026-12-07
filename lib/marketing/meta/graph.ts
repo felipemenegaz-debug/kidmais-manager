@@ -102,7 +102,8 @@ export async function conferirConjuntoDeDados(
       return { ok: false, definitivo: true, erro: 'PIXEL_DIVERGENTE' };
     }
     if (objeto && 'id' in objeto && 'name' in objeto && typeof objeto.name === 'string' && !objeto.name.includes(token)) {
-      return { ok: true, nome: [...objeto.name.trim()].slice(0, 120).join('') };
+      const nome = [...objeto.name.trim()].slice(0, 120).join('').trim();
+      if (nome) return { ok: true, nome };
     }
     return { ok: false, definitivo: false, erro: 'CONFIRMACAO_INCONCLUSIVA' };
   } catch (erro) {

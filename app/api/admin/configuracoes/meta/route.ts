@@ -30,14 +30,14 @@ export async function POST(request: NextRequest) {
     const { gravacao, conferencia } = await withTenantTransaction(sessao, null, (tx, tenant) =>
       prepararConfiguracaoMeta(tx, tenant, sessao, entrada));
     const resultado = conferencia && await conferirConjuntoDeDados(dependenciasGraph(), conferencia.pixelId, conferencia.token);
+    let recusa: PacoteAdminError | undefined;
     if (resultado?.ok === false && resultado.definitivo) {
-      if (/^PIXEL_|:META_(?:100|803)$/.test(resultado.erro)) {
-        throw new PacoteAdminError('META_PIXEL_INVALIDO', 'Esse ID não é de um conjunto de dados que este token consiga acessar. Confira o ID em Gerenciador de Eventos → Conjuntos de dados (não use o ID do portfólio).', 422);
-      }
-      throw new PacoteAdminError('META_TOKEN_RECUSADO', 'A Meta recusou o token. Gere outro no Gerenciador de Eventos.', 422);
+      recusa = /^PIXEL_|:META_(?:100|803)$/.test(resultado.erro)
+        ? new PacoteAdminError('META_PIXEL_INVALIDO', 'Esse ID não é de um conjunto de dados que este token consiga acessar. Confira o ID em Gerenciador de Eventos → Conjuntos de dados (não use o ID do portfólio).', 422)
+        : new PacoteAdminError('META_TOKEN_RECUSADO', 'A Meta recusou o token. Gere outro no Gerenciador de Eventos.', 422);
     }
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
-      const config = await salvarConfiguracaoMeta(tx, tenant, gravacao);
+      const config = await salvarConfiguracaoMeta(tx, tenant, gravacao, process.env, recusa);
       return { ...config, empresaId: tenant.empresaComprovada, painel: await painelMeta(tx, tenant.empresaComprovada) };
     });
     const retorno = resultado === null ? {} : resultado.ok
