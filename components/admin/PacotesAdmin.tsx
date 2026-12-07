@@ -8,7 +8,7 @@ import styles from './workspace.module.css';
 import visual from './visual.module.css';
 import overlay from './catalogo-editor.module.css';
 import { DurationField } from './DurationField';
-import { formatarDuracao, juntarDuracao, separarDuracao } from '@/lib/comercial/duracao';
+import { erroDuracaoObrigatoria, formatarDuracao, juntarDuracao, separarDuracao } from '@/lib/comercial/duracao';
 import { AjudaCampo } from './AjudaCampo';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
 import { ConfirmarPrecosPacote } from './ConfirmarPrecosPacote';
@@ -54,6 +54,8 @@ type Painel = {
     /** Faixas antigas: o pacote cobra por elas até o buffet confirmar a conversão (proposta). */
     aConfirmar?: boolean;
     proposta?: PontoPreco[];
+    /** Preço por convidado a converter (valor × convidados). */
+    porConvidado?: { valor: string };
     aviso: string | null;
     grades?: GradeLeitura[];
   };
@@ -146,8 +148,8 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
   })) : [{ convidadosMin: '', convidadosMax: '', valor: '' }]);
   const [faixasEditaveis, setFaixasEditaveis] = useState(edicao?.faixas.editavel ?? true);
   const [pontos, setPontos] = useState<PontoForm[]>(pontosDoPainel(edicao?.faixas.pontos));
-  const [conversao, setConversao] = useState<{ faixas: Painel['faixas']['faixas']; proposta: PontoPreco[] } | null>(
-    edicao?.faixas.aConfirmar ? { faixas: edicao.faixas.faixas, proposta: edicao.faixas.proposta ?? [] } : null,
+  const [conversao, setConversao] = useState<{ faixas: Painel['faixas']['faixas']; proposta: PontoPreco[]; porConvidado?: { valor: string } } | null>(
+    edicao?.faixas.aConfirmar ? { faixas: edicao.faixas.faixas, proposta: edicao.faixas.proposta ?? [], porConvidado: edicao.faixas.porConvidado } : null,
   );
   const [confirmando, setConfirmando] = useState(false);
   const [aConfirmar, setAConfirmar] = useState<string[]>(vitrine?.precosAConfirmar ?? []);
@@ -248,7 +250,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
       setSaloesEscolhidos(painel.saloes ?? []);
       setFaixasEditaveis(painel.faixas.editavel);
       setPontos(pontosDoPainel(painel.faixas.pontos));
-      setConversao(painel.faixas.aConfirmar ? { faixas: painel.faixas.faixas, proposta: painel.faixas.proposta ?? [] } : null);
+      setConversao(painel.faixas.aConfirmar ? { faixas: painel.faixas.faixas, proposta: painel.faixas.proposta ?? [], porConvidado: painel.faixas.porConvidado } : null);
       setConfirmando(false);
       setAvisoFaixas(painel.faixas.aviso ?? '');
       setGradesLeitura(painel.faixas.grades ?? []);
@@ -286,6 +288,11 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
     const categoriasParaEnvio = categorias.filter(c => inclusos[c.id]?.incluso).map(c => ({
       categoriaId: c.id, ...limitesForm(inclusos[c.id]),
     }));
+    const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos);
+    if (erroDuracao) {
+      setErro(erroDuracao);
+      return;
+    }
     if (pares.some((par) => !par.horarioId)) {
       setErro('Escolha o horário de cada dia marcado.');
       return;
@@ -454,6 +461,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
           <ConfirmarPrecosPacote
             nome={form.nome}
             faixas={conversao.faixas}
+            porConvidado={conversao.porConvidado}
             proposta={conversao.proposta}
             minimo={Number(form.minimo)}
             maximo={Number(form.maximo)}
@@ -512,7 +520,9 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
             {faixasEditaveis && conversao && <div className={styles.notice} data-precos-a-confirmar>
               <div>
                 <h2>Preços a confirmar</h2>
-                <p>Este pacote ainda cobra pelas faixas antigas ({faixas.map((f) => f.convidadosMax.trim() ? `${f.convidadosMin} a ${f.convidadosMax}` : `a partir de ${f.convidadosMin}`).join(', ')}). Agora o preço é informado só nas quantidades cheias. Revise a proposta e confirme; até lá nada muda.</p>
+                <p>{conversao.porConvidado
+                  ? `Este pacote ainda cobra ${reais(conversao.porConvidado.valor)} por convidado. A proposta já vem preenchida com esse valor nas quantidades cheias; depois de confirmar, os preços ficam editáveis aqui. Até lá nada muda.`
+                  : <>Este pacote ainda cobra pelas faixas antigas ({faixas.map((f) => f.convidadosMax.trim() ? `${f.convidadosMin} a ${f.convidadosMax}` : `a partir de ${f.convidadosMin}`).join(', ')}). Agora o preço é informado só nas quantidades cheias. Revise a proposta e confirme; até lá nada muda.</>}</p>
               </div>
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
               <AdminPrimaryButton type="button" onClick={() => { if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>

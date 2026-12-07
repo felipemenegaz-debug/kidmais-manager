@@ -9,6 +9,7 @@ import ws from './workspace.module.css';
 
 const reais = (centavos: number) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const centavosDe = (valor: string) => Math.round(Number(normalizarValorInformado(valor)) * 100);
+const diferenca = (centavos: number) => centavos >= 0 ? `+${reais(centavos)}` : `−${reais(-centavos)}`;
 
 function precoAntigo(faixas: FaixaFixa[], convidados: number) {
   const faixa = faixas.find((f) => f.convidadosMin <= convidados && (f.convidadosMax == null || f.convidadosMax >= convidados));
@@ -18,10 +19,12 @@ function precoAntigo(faixas: FaixaFixa[], convidados: number) {
 /**
  * Conversão das faixas antigas para quantidades cheias (decisão de Felipe em 22/10/2026): o sistema propõe, o buffet
  * revisa e só então confirma. Até confirmar, o pacote continua cobrando pelas faixas.
+ * Preço por convidado (Felipe, 07/12/2026) entra no mesmo fluxo: "antes" é valor × convidados.
  */
-export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, posicao, carregando, onVoltar, onConfirmar }: {
+export function ConfirmarPrecosPacote({ nome, faixas, porConvidado, proposta, minimo, maximo, posicao, carregando, onVoltar, onConfirmar }: {
   nome: string;
   faixas: FaixaFixa[];
+  porConvidado?: { valor: string };
   proposta: PontoPreco[];
   minimo: number;
   maximo: number;
@@ -42,23 +45,28 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
   const ordenados = [...prontos].sort((a, b) => a.convidados - b.convidados);
   const cheias = new Set(ordenados.map((p) => p.convidados));
 
-  const grupos: Array<{ de: number; ate: number; antes: number; menor: number; maior: number; difMenor: number; difMaior: number }> = [];
+  const porConvidadoCentavos = porConvidado ? centavosDe(porConvidado.valor) : null;
+  const antesEm = (faixa: FaixaFixa, n: number) => porConvidadoCentavos != null ? porConvidadoCentavos * n : centavosDe(faixa.valor);
+  const faixasAntes: FaixaFixa[] = porConvidado ? [{ convidadosMin: minimo, convidadosMax: maximo, valor: porConvidado.valor }] : faixas;
+  const grupos: Array<{ de: number; ate: number; antes: number; antesMaior: number; menor: number; maior: number; difMenor: number; difMaior: number }> = [];
   let mudam = 0;
   let maiorAumento = 0;
   let maiorEm = 0;
   if (!erro) {
-    for (const faixa of [...faixas].sort((a, b) => a.convidadosMin - b.convidadosMin)) {
-      const antes = centavosDe(faixa.valor);
+    for (const faixa of [...faixasAntes].sort((a, b) => a.convidadosMin - b.convidadosMin)) {
       let grupo: (typeof grupos)[number] | null = null;
       for (let n = Math.max(faixa.convidadosMin, minimo); n <= Math.min(faixa.convidadosMax ?? maximo, maximo); n += 1) {
         if (cheias.has(n)) continue;
+        const antes = antesEm(faixa, n);
         const depois = centavosPorPontos(ordenados, n)?.centavos;
         if (depois == null || depois === antes) continue;
         const dif = depois - antes;
-        mudam += 1;
+        if (dif > 0) mudam += 1;
         if (dif > maiorAumento) { maiorAumento = dif; maiorEm = n; }
-        if (!grupo) { grupo = { de: n, ate: n, antes, menor: depois, maior: depois, difMenor: dif, difMaior: dif }; grupos.push(grupo); }
+        if (!grupo) { grupo = { de: n, ate: n, antes, antesMaior: antes, menor: depois, maior: depois, difMenor: dif, difMaior: dif }; grupos.push(grupo); }
         grupo.ate = n;
+        grupo.antes = Math.min(grupo.antes, antes);
+        grupo.antesMaior = Math.max(grupo.antesMaior, antes);
         grupo.menor = Math.min(grupo.menor, depois);
         grupo.maior = Math.max(grupo.maior, depois);
         grupo.difMenor = Math.min(grupo.difMenor, dif);
@@ -71,7 +79,9 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
     return anterior && p.convidados - anterior.convidados > 1 && centavosDe(p.valor) === centavosDe(anterior.valor);
   });
   const n = Math.round(Number(consulta));
-  const antesConsulta = precoAntigo(faixas, n);
+  const antesConsulta = porConvidadoCentavos != null
+    ? (n >= minimo && n <= maximo ? porConvidadoCentavos * n : null)
+    : precoAntigo(faixas, n);
   const depoisConsulta = erro ? null : centavosPorPontos(ordenados, n);
 
   function alterar(indice: number, valor: string) {
@@ -84,7 +94,7 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
       {posicao && <span className={`${styles.selo} ${styles.seloAviso}`} style={{ marginLeft: 'auto' }}>{posicao}</span>}
     </div>
     <h2 id="confirmar-precos-titulo" style={{ fontSize: 21, color: 'var(--main-text)', margin: '12px 0 4px' }}>Confirmar novos preços · {nome}</h2>
-    <p className={ws.intro}>Agora o preço é informado só nas quantidades cheias. Para quantidades quebradas, cada convidado custa a diferença até a próxima quantidade. Até você confirmar, este pacote continua cobrando pelas faixas antigas.</p>
+    <p className={ws.intro}>Agora o preço é informado só nas quantidades cheias. Para quantidades quebradas, cada convidado custa a diferença até a próxima quantidade. Até você confirmar, este pacote continua cobrando {porConvidado ? `${reais(porConvidadoCentavos ?? 0)} por convidado` : 'pelas faixas antigas'}.</p>
 
     <div className={styles.metricas}>
       <div className={styles.metrica}><span>Quantidades cheias</span><strong>{ordenados.length}</strong><span className={styles.fraco}>preço não muda</span></div>
@@ -94,14 +104,15 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
 
     <div className={styles.lado}>
       <div className={ws.card}>
-        <h2>Antes · faixas atuais</h2>
+        <h2>Antes · {porConvidado ? 'preço por convidado' : 'faixas atuais'}</h2>
         <div className={styles.lista}>
           <div className={`${styles.comparacao} ${styles.cabecalho}`} style={{ gridTemplateColumns: '1fr auto' }}><span>Convidados</span><span>Preço</span></div>
-          {faixas.map((f) => <div key={f.convidadosMin} className={styles.comparacao} style={{ gridTemplateColumns: '1fr auto' }}>
+          {porConvidado && <div className={styles.comparacao} style={{ gridTemplateColumns: '1fr auto' }}><span>cada convidado</span><span>{reais(porConvidadoCentavos ?? 0)}</span></div>}
+          {!porConvidado && faixas.map((f) => <div key={f.convidadosMin} className={styles.comparacao} style={{ gridTemplateColumns: '1fr auto' }}>
             <span>{f.convidadosMax == null ? `a partir de ${f.convidadosMin}` : `${f.convidadosMin} a ${f.convidadosMax}`}</span><span>{reais(centavosDe(f.valor))}</span>
           </div>)}
         </div>
-        <p className={styles.fraco} style={{ marginTop: 10 }}>O preço é o mesmo dentro de cada faixa.</p>
+        <p className={styles.fraco} style={{ marginTop: 10 }}>{porConvidado ? 'O total é o valor por convidado vezes a quantidade de convidados.' : 'O preço é o mesmo dentro de cada faixa.'}</p>
       </div>
       <div className={ws.card}>
         <h2>Depois · quantidades cheias (pode ajustar)</h2>
@@ -140,7 +151,7 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
       </div>
       <div className={styles.simulador} style={{ marginTop: 0, marginBottom: 12 }}>
         {antesConsulta != null && depoisConsulta
-          ? <span>{n} convidados: antes <span className={styles.fraco}>{reais(antesConsulta)}</span> → depois <strong className={styles.porConvidado}>{reais(depoisConsulta.centavos)}</strong>{depoisConsulta.centavos !== antesConsulta ? <span className={styles.mais}> (+{reais(depoisConsulta.centavos - antesConsulta)})</span> : <span className={styles.selo} style={{ marginLeft: 8 }}>sem mudança</span>}</span>
+          ? <span>{n} convidados: antes <span className={styles.fraco}>{reais(antesConsulta)}</span> → depois <strong className={styles.porConvidado}>{reais(depoisConsulta.centavos)}</strong>{depoisConsulta.centavos !== antesConsulta ? <span className={styles.mais}> ({diferenca(depoisConsulta.centavos - antesConsulta)})</span> : <span className={styles.selo} style={{ marginLeft: 8 }}>sem mudança</span>}</span>
           : <span className={styles.fraco}>{semLimites ? 'Este pacote ainda não tem mínimo e máximo de convidados.' : `Este pacote vai de ${minimo} a ${maximo} convidados.`}</span>}
       </div>
       <div className={styles.lista}>
@@ -148,9 +159,9 @@ export function ConfirmarPrecosPacote({ nome, faixas, proposta, minimo, maximo, 
         {grupos.length === 0 && <div className={styles.comparacao}><span className={styles.fraco}>{erro ? 'Corrija os preços para ver a comparação.' : 'Nenhuma quantidade muda de preço.'}</span></div>}
         {grupos.map((g) => <div key={g.de} className={styles.comparacao}>
           <span>{g.de === g.ate ? g.de : `${g.de} a ${g.ate}`}</span>
-          <span className={styles.fraco}>{reais(g.antes)}</span>
+          <span className={styles.fraco}>{g.antes === g.antesMaior ? reais(g.antes) : `${reais(g.antes)} a ${reais(g.antesMaior)}`}</span>
           <span>{g.menor === g.maior ? reais(g.menor) : `${reais(g.menor)} a ${reais(g.maior)}`}</span>
-          <span className={styles.mais}>{g.difMenor === g.difMaior ? `+${reais(g.difMenor)}` : `+${reais(g.difMenor)} a +${reais(g.difMaior)}`}</span>
+          <span className={styles.mais}>{g.difMenor === g.difMaior ? diferenca(g.difMenor) : `${diferenca(g.difMenor)} a ${diferenca(g.difMaior)}`}</span>
         </div>)}
       </div>
       <p className={styles.fraco} style={{ marginTop: 10 }}>Festas e orçamentos já fechados mantêm o valor contratado. Os novos preços valem para orçamentos criados depois da confirmação.</p>
