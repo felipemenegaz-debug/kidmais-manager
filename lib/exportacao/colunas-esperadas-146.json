@@ -1811,6 +1811,19 @@
     "criado_em",
     "atualizado_em"
   ],
+  "empresa_promocoes_pagamento": [
+    "id",
+    "empresa_id",
+    "nome",
+    "inicio",
+    "fim",
+    "pix_avista_percentual",
+    "pix_parcelado_percentual",
+    "cartao_percentual",
+    "ativa",
+    "criado_em",
+    "atualizado_em"
+  ],
   "pre_reserva_configuracoes": [
     "empresa_id",
     "habilitada",

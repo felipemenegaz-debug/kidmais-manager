@@ -86,8 +86,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   contrato_assinaturas_papel: { CONTRATO: "arquivo observacao", SEM_DADO_PESSOAL: "arquivo_sha256 arquivo_tipo payload_hash" },
   contrato_documentos: { CONTRATO: "conteudo_pdf", SEM_DADO_PESSOAL: "categoria pdf_hash snapshot_hash template_codigo" },
   contrato_edicoes: { CONTRATO: "alteracoes dados_fonte", SEM_DADO_PESSOAL: "estado tipo" },
-  // 146 (F4a): motivo do encerramento da reserva do horário (código fixo).
-  contrato_reservas_horario: { SEM_DADO_PESSOAL: "encerramento" },
+  // 146 (F4a): motivo do encerramento da reserva do horário (código fixo) e chave de idempotência da gravação.
+  contrato_reservas_horario: { SEM_DADO_PESSOAL: "chave_idempotencia encerramento" },
   contrato_importacao_financeiro: { CONTRATO: "decisoes", SEM_DADO_PESSOAL: "conferido_papel payload_hash situacao" },
   contrato_importacoes: { CONTRATO: "decisoes declaracao financeiro_declarado", SEM_DADO_PESSOAL: "conferido_papel documento_sha256 payload_hash situacao_contrato" },
   contrato_pendencias_financeiras: { CONTRATO: "diferencas motivo" },
@@ -110,6 +110,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   empresa_excecoes_comerciais: { EMPRESA: "motivo motivo_revogacao tipo" },
   empresa_membership_capacidades: { EMPRESA: "capacidade motivo motivo_revogacao" },
   empresa_pix_recebimento: { EMPRESA: "chave cidade_recebedor nome_recebedor tipo_chave" },
+  // 153: nome da promoção de pagamento, escrito pelo buffet (modelo 146 inclui a 153).
+  empresa_promocoes_pagamento: { EMPRESA: "nome" },
   empresa_regras_pagamento: { EMPRESA: "cartao_rotulo motivo" },
   empresa_representacoes: { EMPRESA: "descricao_evidencia motivo_decisao qualificacao situacao" },
   empresa_socios: { EMPRESA: "fonte nome qualificacao" },
