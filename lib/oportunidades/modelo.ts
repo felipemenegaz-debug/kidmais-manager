@@ -30,7 +30,7 @@ export const paginaFollowupSchema = z.object({ inicio:z.number().int().min(0).de
 /** Limite do rascunho gravado (o mesmo CHECK da 148). */
 export const LIMITE_RASCUNHO = 1000;
 /**
- * Teto de entrada do rascunho no MCP. O assistente lê o rascunho com os dados ocultos, e cada marca ('[telefone omitido]')
+ * Teto de entrada do rascunho no MCP. O assistente lê o rascunho com os dados ocultos, e cada marca ('[número omitido]')
  * é maior que o dado que substitui: devolver como foi lido um original de 1000 caracteres pode passar de 1000. A entrada
  * aceita essa cópia; o limite de 1000 vale para o texto que de fato é gravado (atualizarFollowup).
  */

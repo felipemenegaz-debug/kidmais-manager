@@ -4,7 +4,7 @@ Implementação e validação locais em 02/12/2026. Branch `codex/followup-comer
 
 ## Uso
 
-O Dashboard mostra a quantidade de mensagens aguardando resposta, retornos vencidos, retornos para hoje e propostas a retomar, contadas no banco com a mesma classificação da fila, sem carregar os cartões. Os links abrem as filas em Marketing. A mesma fila pode ser aberta em **Revisar follow-up comercial**, no Copiloto. A pessoa pode abrir a conversa ou o cartão, editar responsável e rascunho, salvar revisão, escolher a data do adiamento ou concluir. A ação atualiza o registro de Oportunidades e seu histórico: salvar a revisão de uma ação aberta registra, quando algo muda, quem revisou, a ação, a troca de responsável (pelo painel, da ação e do contato ou negociação; pelo MCP, só da ação, e o responsável do contato ou negociação não muda) e se o rascunho mudou, sem o texto. O rascunho fica em campo próprio e a equipe continua responsável pelo atendimento.
+O Dashboard mostra a quantidade de mensagens aguardando resposta, retornos vencidos, retornos para hoje e propostas a retomar, contadas no banco com a mesma classificação da fila, sem carregar os cartões. Os links abrem as filas em Marketing. A mesma fila pode ser aberta em **Revisar follow-up comercial**, no Copiloto. A pessoa pode abrir a conversa ou o cartão, editar responsável e rascunho, salvar revisão, escolher a data do adiamento ou concluir. A ação atualiza o registro de Oportunidades e seu histórico: salvar a revisão de uma ação aberta registra, quando algo muda, quem revisou, a ação, a troca de responsável (pelo painel, da ação e do contato ou negociação; pelo MCP, só da ação, e o responsável do contato ou negociação não muda) e se o rascunho mudou, sem o texto. Com ação aberta, a fila mostra o responsável da ação, no painel (campo exibido e valor inicial do seletor) e no MCP; sem ação aberta, o do contato ou negociação. Esse responsável entra na versão do cartão: uma troca só da ação pelo MCP faz o painel aberto antes receber conflito ao salvar. O rascunho fica em campo próprio e a equipe continua responsável pelo atendimento.
 
 A atribuição de campanha usa o histórico vigente do Marketing. O botão **Origem e campanha** abre o editor existente, inclusive a correção de atribuição com histórico. A consulta de negociação considera a herança da primeira origem do cliente segundo a regra do relatório.
 
@@ -18,25 +18,29 @@ A atribuição de campanha usa o histórico vigente do Marketing. O botão **Ori
 
 ## Canal MCP e banco
 
-Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`. Cada cartão da listagem traz a fila classificada pelo banco (Propostas a retomar ou Follow-up). Nome, campanha e rascunho passam pelo mesmo ocultador de dados pessoais da conversão por campanha (`lib/integracoes/mcp/ocultar-texto-livre.ts`): telefone, e-mail, CPF, CNPJ e RG escritos nesses textos são ocultados automaticamente, nos limites da seção seguinte. Na atualização, o rascunho devolvido como foi lido mantém o original; um texto novo com marcas de dado oculto é recusado.
+Os escopos opcionais `oportunidades:read` e `oportunidades:write` precisam de consentimento explícito. Atualizar exige ambos, com a capacidade atual da membership, concessão vigente e assinatura. A listagem é paginada. A escrita usa a versão lida e rejeita uma oportunidade alterada. Concessões existentes mantêm seus escopos. Os dois comandos são `iafest_listar_followup` e `iafest_atualizar_followup`. Cada cartão da listagem traz a fila classificada pelo banco (Propostas a retomar ou Follow-up). Nome, campanha e rascunho passam pelo mesmo ocultador de dados pessoais da conversão por campanha (`lib/integracoes/mcp/ocultar-texto-livre.ts`): e-mails e números de 8 dígitos ou mais escritos nesses textos são ocultados automaticamente, nas regras e limites da seção seguinte. Na atualização, o rascunho devolvido como foi lido mantém o original; um texto novo com marcas de dado oculto é recusado.
 
-### Limite do ocultador (decisão de 07/12/2026)
+### Limite do ocultador (decisão de 07/12/2026, simplificada após o Astra r8)
 
-O ocultador é proteção de melhor esforço sobre texto livre digitado pela própria equipe. Não é garantia de anonimização. Ocultar a mais é custo aceito.
+O ocultador é proteção de melhor esforço sobre texto livre digitado pela própria equipe. Não é garantia de anonimização. Ocultar a mais é custo aceito. Depois de normalizar o texto (NFKC e remoção de caracteres invisíveis), valem só duas regras e uma exceção, nesta ordem:
+1. E-mail: o token inteiro em volta de cada `@`, isto é, tudo o que não é espaço em branco dos dois lados, vira um só `[e-mail omitido]`. Nenhum `@` sai.
+2. Números: toda sequência de grupos de dígitos (`\p{Nd}`, qualquer sistema de algarismos, misto inclusive) que some 8 dígitos ou mais vira um só `[número omitido]`. Dois grupos se unem quando entre eles há de 1 a 4 caracteres que não são letra (`\p{L}`) nem dígito (`\p{Nd}`). Qualquer outro caractere conta, inclusive espaço de qualquer tipo, quebra de linha, traço, pontuação, símbolo, `_` e `#`.
+3. Única exceção: data civil completa e válida dd/mm/aaaa, ou com `-` ou `.` no lugar das duas barras, isolada, isto é, quando a sequência da regra 2 é exatamente a data. Data inexistente (31/11, 29/02 fora de ano bissexto) ou unida a outro grupo de dígitos é ocultada com a sequência inteira.
 
-Garantido e coberto por teste (`ocultar-texto-livre-bateria.test.ts`):
-- e-mail: o token inteiro em volta do `@`, sem espaço, vira um só marcador, com apóstrofo e parte local entre aspas; a pontuação de borda fica fora e separadores de lista (`,` `;` `:` `/` `<` `>` `(` `)` `[` `]`) cortam o token;
-- CPF e CNPJ, com marcador de documento, e RG com rótulo;
-- toda sequência de 8 ou mais dígitos decimais Unicode (`\p{Nd}`, qualquer sistema de algarismos, misto inclusive) cujos grupos se unem por até 4 caracteres de junção: traços Unicode, espaços horizontais de qualquer tipo e repetidos, ponto, barra, parênteses e `+`. Ponto colado ao número e seguido de espaço é fim de frase e separa;
-- ficam à vista só as exceções: data, hora, valor em reais e números com menos de 8 dígitos.
+Não há regra própria para telefone, CPF, CNPJ, RG, CEP, valor em reais, hora ou e-mail por extenso. Hora, dd/mm, quantidades e valores pequenos ficam à vista só porque têm menos de 8 dígitos. As regras são conferidas por um verificador independente da expressão de produção (`ocultar-texto-livre-bateria.test.ts`), sobre entradas aleatórias com semente fixa e sobre os casos das revisões.
+
+Custos aceitos:
+- valores a partir de R$ 100.000,00 são ocultados;
+- um número curto vizinho de um número longo, a até 4 caracteres dele, é ocultado junto ("34567890 2 adultos" vira "[número omitido] adultos");
+- o marcador não informa o tipo do dado;
+- data inválida, unida a outro número ou em outro formato com 8 dígitos (aaaa-mm-dd) é ocultada.
 
 Limitações conhecidas e aceitas, que não são defeito:
 - número por extenso ou com letras no meio ("nove nove um dois...");
-- dígitos separados por palavras, vírgula, dois-pontos, quebra de linha, fim de frase ou por mais de 4 caracteres;
-- dados em imagem ou áudio;
+- grupos de dígitos separados por mais de 4 caracteres;
 - ofuscação deliberada;
-- e-mail sem `@` fora da grafia "arroba ... ponto com";
-- trecho da parte local antes de um separador de lista (só o trecho depois dele sai);
+- e-mail sem `@`, inclusive por extenso ("ana arroba ...");
+- dados em imagem ou áudio;
 - nomes próprios, que não são ocultados; a descrição de `oportunidades:read` já diz isso.
 
 Migration candidata 148 acrescenta o rascunho e amplia os três CHECKs de escopos OAuth. O precheck, o postcheck e o rollback estão no repositório. Para desfazer o código, retornar à revisão anterior. O rollback do banco tem três fases, aplicadas uma depois da outra: a fase 1 instala as restrições do estado anterior sem varrer tabela; a fase 2 as valida sem bloquear escrita (emissão e renovação de token seguem); a fase 3 troca os CHECKs e remove a coluna, só no catálogo. Se houver linha com escopo de oportunidades ou rascunho gravado, a fase 2 recusa no comando que encontra a linha: as linhas são preservadas, as validações dos comandos anteriores permanecem confirmadas e é possível repetir a fase depois de decidir sobre essas linhas ou aplicar o arquivo de desistência, que devolve o estado da 148. A fase 3 confere, sob a trava, a expressão exata de cada restrição da fase 1 e recusa se alguma tiver sido trocada.

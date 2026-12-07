@@ -349,9 +349,9 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     const doMcp = async (id: string) => (await mcp({ limite: 100 })).itens.find((i) => i.id === id)!;
     const visto = await doMcp(kd.id);
     assert.deepEqual({ nome: visto.nome, campanha: visto.campanha, rascunho: visto.rascunho }, {
-      nome: 'Bia RG [documento omitido]',
-      campanha: 'Indicação da Bia [telefone omitido]',
-      rascunho: 'Ligar para [telefone omitido], fixo [telefone omitido], ou escrever para [e-mail omitido]. RG: [documento omitido].',
+      nome: 'Bia RG [número omitido]',
+      campanha: 'Indicação da Bia [número omitido]',
+      rascunho: 'Ligar para ([número omitido], fixo [número omitido], ou escrever para [e-mail omitido] RG: [número omitido].',
     }, 'os três campos livres do cartão saem ocultos');
     // Todos os cartões: cada campo livre é o do painel passado pelo ocultador do assistente (ids e versões fora da conta).
     const painel = new Map((await ler()).itens.map((i) => [i.id, i]));
@@ -365,7 +365,7 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     await escreverMcp({ operacao: 'revisar', versao: visto.versao, rascunho: visto.rascunho });
     assert.deepEqual(await rascunhos(), [{ r: original, aberta: true }], 'revisar com o rascunho lido mantém o original');
     await c.query('SAVEPOINT marca');
-    await assert.rejects(escreverMcp({ operacao: 'revisar', versao: (await doMcp(kd.id)).versao, rascunho: 'Ligar para [telefone omitido] hoje.' }),
+    await assert.rejects(escreverMcp({ operacao: 'revisar', versao: (await doMcp(kd.id)).versao, rascunho: 'Ligar para [número omitido] hoje.' }),
       /dados ocultos/, 'texto novo com marca de dado oculto é recusado');
     await c.query('ROLLBACK TO SAVEPOINT marca');
     assert.deepEqual(await rascunhos(), [{ r: original, aberta: true }]);

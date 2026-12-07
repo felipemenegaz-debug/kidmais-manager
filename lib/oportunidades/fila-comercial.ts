@@ -256,7 +256,9 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
   LEFT JOIN LATERAL (SELECT max(encerrada_em) AS feita, max(encerrada_em) FILTER (WHERE tipo='Enviar proposta') AS proposta
     FROM oportunidades_acoes WHERE empresa_id=$1 AND resultado='FEITA'
     AND (CASE WHEN a.tipo='CONTATO' THEN contato_id ELSE fechamento_id END)=a.id) h ON true
-  LEFT JOIN usuarios_administrativos u ON u.id=coalesce(a.responsavel_id,p.responsavel_id,cv.responsavel_id)
+  -- Responsável exibido (decisão de Felipe, Astra r8): com ação aberta, o da AÇÃO; sem ela (ou ação sem responsável),
+  -- o do cartão e, por último, o da conversa. É o mesmo valor do seletor do painel, do responsavelId do MCP e da versão.
+  LEFT JOIN usuarios_administrativos u ON u.id=coalesce(p.responsavel_id,a.responsavel_id,cv.responsavel_id)
   -- Campanha pela atribuição EFETIVA da oportunidade (negociação, herdada do cliente ou contato vinculado), com a regra
   -- única de visibilidade: a mesma da conversão por campanha e do painel de Marketing.
   LEFT JOIN marketing_contatos k ON k.id=a.contato AND k.empresa_id=$1
