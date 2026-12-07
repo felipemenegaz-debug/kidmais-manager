@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { DependenciasFerramentasMcp, EventoFerramenta, PrincipalMcp } from './ferramentas.ts';
+import { ITENS_AUDITORIA_MAX, type DependenciasFerramentasMcp, type EventoFerramenta, type PrincipalMcp } from './ferramentas.ts';
 import { mcpAtivo, empresaNoPilotoMcp } from './config.ts';
 import { inteligenciaAtiva } from '../../inteligencia/flags.ts';
 import { podeLerFinanceiro } from '../../financeiro/leitura.ts';
@@ -40,7 +40,9 @@ export function registrarConversao(servidor:McpServer, principal:PrincipalMcp|nu
           const valores=principal.escopos.includes('financeiro:read') && podeLerFinanceiro(tenant);
           return deps.conversao(tx,tenant,detalhe,input,{valores,agora:deps.agora()});
         });
-        evento.itens='itens' in resultado ? resultado.itens.length : resultado.safra.linhas.length + resultado.movimento.linhas.length;
+        // Teto do CHECK da auditoria (itens <= 10000), como nas outras ferramentas (Astra r10): a contagem auditada nunca
+        // impede a gravação do evento nem a marca de último uso da concessão; a resposta segue completa.
+        evento.itens=Math.min('itens' in resultado ? resultado.itens.length : resultado.safra.linhas.length + resultado.movimento.linhas.length, ITENS_AUDITORIA_MAX);
         evento.resultado=evento.itens?'OK':'SEM_DADOS';
         evento.codigo=evento.resultado;
         return {content:[{type:'text' as const,text:JSON.stringify(resultado)}]};

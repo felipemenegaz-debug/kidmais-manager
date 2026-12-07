@@ -89,6 +89,41 @@ test('responsável antigo que perdeu o acesso: o cartão pede a escolha e só gr
   }
 });
 
+test('Astra r10: cartão sem responsável pede a escolha, mesmo com quem usa o painel elegível, e não grava ninguém sem ela', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    });
+    // A conversa foi assumida por 'atendente', mas o cartão não tem responsável: a leitura traz null.
+    const dados = {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}, {id: 'atendente', nome: 'Atendente'}], hoje: '2026-12-02', itens: []};
+    const item = {id: '00000000-0000-4000-8000-000000000003', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Mensagem aguardando resposta',
+      versao: 'v1', rascunho: null, responsavelId: null, campanha: null, responsavel: null, conversa: 'cv'};
+    const props = {item, dados, atualizar: () => undefined, confirmar: () => undefined};
+    const arvore = () => elementos(h.render('Cartao', props));
+    const botao = (rotulo: string) => arvore().find((e) => e.type === 'button' && texto(e) === rotulo)!;
+    const seletor = () => arvore().find((e) => e.type === 'select')!;
+    assert.ok(arvore().some((e) => e.type === 'p' && texto(e).includes('Sem responsável')), 'o cartão mostra sem responsável');
+    assert.equal(seletor().props.value, '', 'não começa com quem usa o painel nem com quem assumiu a conversa');
+    assert.ok(arvore().some((e) => e.type === 'option' && e.props.value === '' && texto(e) === 'Escolha o responsável'));
+    for (const rotulo of ['Salvar revisão', 'Adiar', 'Concluir']) {
+      assert.equal(botao(rotulo).props.disabled, true, rotulo);
+    }
+    assert.equal(enviados.length, 0, 'nada gravado sem escolha');
+    (seletor().props.onChange as (e: {target: {value: string}}) => void)({target: {value: 'u'}});
+    await (botao('Salvar revisão').props.onClick as () => Promise<void>)();
+    assert.deepEqual(enviados.map((e) => [e.operacao, e.responsavelId]), [['revisar', 'u']], 'só grava quem foi escolhido');
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});
+
 test('Fable r9: o modelo é só placeholder; sem edição o cartão devolve o rascunho salvo (null continua null)', async () => {
   const {carregarComponente, elementos} = await import('../teste-componente.ts');
   const enviados: Array<Record<string, unknown>> = [];

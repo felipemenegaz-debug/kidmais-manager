@@ -2,7 +2,7 @@ import { sqlAtribuicaoOportunidadeVisivelCom132 } from "../marketing/atribuicao.
 import type { Alvo, TIPOS_ACAO } from './modelo.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
-import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
+import { SQL_MENSAGEM_PROPOSTA, SQL_SAIDA_DA_EQUIPE } from './mensagem-proposta.ts';
 
 /*
  * Regra da fila comercial. `dataPrometida`, `promessaVigente` e `classificar` são a referência legível da regra; a leitura
@@ -63,7 +63,8 @@ export function promessaVigente(mensagens: readonly MensagemPromessa[]): { data:
 }
 /**
  * `saida`: resposta comprovada da equipe (submetida, entregue ou eco do app do WhatsApp). `envio`: mensagem da equipe
- * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado.
+ * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado. "Da
+ * equipe" é a autoria da mensagem (saidaDaEquipe): a do Wall-e não entra em nenhum dos dois, em qualquer estado da conversa.
  * `prometidaEm` e `acaoCriadaEm`: quando nasceram a promessa e a ação aberta. Só uma saída posterior a esses compromissos
  * cumpre o retorno: o que a equipe disse antes de agendar não responde ao agendamento.
  */
@@ -239,17 +240,19 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
     CASE WHEN promessa.criada_em > ${inf('h.feita')} THEN promessa.data END AS prometida
   FROM alvos a LEFT JOIN whatsapp_atendimento_oportunidades w ON w.contato_id=a.contato AND w.empresa_id=$1
   LEFT JOIN whatsapp_atendimento_conversas cv ON cv.id=w.conversa_id AND cv.empresa_id=$1 AND cv.ambiente=$2
+  -- Saída e envio são só da EQUIPE (autor registrado ou eco do app do WhatsApp; Astra r10): a resposta automática do
+  -- Wall-e não responde ao cliente, e a autoria é da mensagem, nunca do estado atual da conversa.
   LEFT JOIN LATERAL (SELECT max(criada_em) FILTER (WHERE direcao='ENTRADA') AS entrada,
     max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE')
-      AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS saida,
+      AND ${SQL_SAIDA_DA_EQUIPE}) AS saida,
     -- Sem comprovação de envio: não é resposta, só evita um segundo contato na mesma hora.
     max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('PENDENTE','ENVIANDO','INCERTO')
-      AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS envio,
+      AND ${SQL_SAIDA_DA_EQUIPE}) AS envio,
     max(criada_em) FILTER (WHERE ${SQL_MENSAGEM_PROPOSTA}) AS proposta
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
   LEFT JOIN LATERAL (${sqlPromessaVigente(`SELECT id,direcao,texto,criada_em FROM whatsapp_atendimento_mensagens
     WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2 AND
-      (direcao='ENTRADA' OR (direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')))`,
+      (direcao='ENTRADA' OR (direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND ${SQL_SAIDA_DA_EQUIPE}))`,
     '$3', '$8', '$9')}) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
@@ -258,9 +261,10 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
   LEFT JOIN LATERAL (SELECT max(encerrada_em) AS feita, max(encerrada_em) FILTER (WHERE tipo='Enviar proposta') AS proposta
     FROM oportunidades_acoes WHERE empresa_id=$1 AND resultado='FEITA'
     AND (contato_id=a.contato OR (a.tipo='FECHAMENTO' AND fechamento_id=a.id))) h ON true
-  -- Responsável exibido (decisão de Felipe, Astra r8): com ação aberta, o da AÇÃO; sem ela (ou ação sem responsável),
-  -- o do cartão e, por último, o da conversa. É o mesmo valor do seletor do painel, do responsavelId do MCP e da versão.
-  LEFT JOIN usuarios_administrativos u ON u.id=coalesce(p.responsavel_id,a.responsavel_id,cv.responsavel_id)
+  -- Responsável exibido (decisão de Felipe, Astra r8 e r10): com ação aberta, o da AÇÃO; sem ela (ou ação sem
+  -- responsável), o do CARTÃO; cartão sem responsável fica sem responsável. Nunca o da conversa: quem assume o WhatsApp
+  -- não vira responsável comercial. É o mesmo valor do seletor do painel, do responsavelId do MCP e da versão.
+  LEFT JOIN usuarios_administrativos u ON u.id=coalesce(p.responsavel_id,a.responsavel_id)
   -- Campanha pela atribuição EFETIVA da oportunidade (negociação, herdada do cliente ou contato vinculado), com a regra
   -- única de visibilidade: a mesma da conversão por campanha e do painel de Marketing.
   LEFT JOIN marketing_contatos k ON k.id=a.contato AND k.empresa_id=$1

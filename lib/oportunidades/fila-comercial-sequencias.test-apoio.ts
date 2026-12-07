@@ -9,6 +9,8 @@ import { dataDoItem, type Sinal } from './fila-comercial.ts';
  *    derivado da ESPEC, uma especificação curta escrita sobre os fatos, sem passar pelo código da fila.
  * 3. ciclo(): o efeito de revisar, adiar e concluir sobre os fatos, para reler a fila depois da escrita.
  * 4. PROMESSAS_EM_MENSAGENS (Astra r7): qual mensagem é a promessa vigente quando há datas inválidas.
+ * 5. AUTORIA_X_ESTADO e TRANSICAO_AO_ASSUMIR (Astra r10): autoria da saída (equipe × Wall-e) × estado da conversa, e a
+ *    sequência de assumir o atendimento; o estado atual da conversa nunca decide a autoria.
  */
 type Motivo = 'Retorno vencido' | 'Retorno para hoje' | 'Mensagem aguardando resposta' | 'Proposta aguardando cliente' | null;
 type Fila = 'Follow-up' | 'Propostas a retomar' | null;
@@ -211,3 +213,62 @@ export function contadoresEsperados(linhas: { motivo: string | null; fila: strin
     propostas: n((l) => l.fila === 'Propostas a retomar'),
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 5. Autoria da saída × estado da conversa (Astra r10). O fato novo é QUEM escreveu a saída: a equipe (autor registrado
+// ou eco do app do WhatsApp) ou o Wall-e (sem autor; fonte WALLE ou nula). O estado da conversa é o atual, que muda
+// quando alguém assume o atendimento, e não entra no sinal: só a saída da equipe responde ao cliente (`saida`) ou segura
+// a janela de 1 hora (`envio`). Cada linha é uma conversa: o cliente escreveu há 4 h e a saída é de 2 h atrás
+// (comprovada) ou de 20 min atrás (sem comprovação). Relógio: o da leitura (agora).
+export type Autoria = 'equipe (autor)' | 'equipe (app do WhatsApp)' | 'Wall-e' | 'sem autor nem fonte';
+export type EstadoConversa = 'IA' | 'AGUARDANDO_HUMANO' | 'HUMANO';
+export type Comprovacao = 'comprovada' | 'sem comprovação';
+/** Como cada autoria aparece na mensagem gravada (autor e fonte), igual ao que o worker, o painel e o eco gravam. */
+export const GRAVACAO_DA_AUTORIA: Record<Autoria, { autor: boolean; fonte: Record<string, unknown> | null }> = {
+  'equipe (autor)': { autor: true, fonte: null },
+  'equipe (app do WhatsApp)': { autor: false, fonte: { tipo: 'APP_WHATSAPP', id: 'wamid.sintetico' } },
+  'Wall-e': { autor: false, fonte: { tipo: 'WALLE', fontes: [] } },
+  'sem autor nem fonte': { autor: false, fonte: null },
+};
+/** Mensagem relativa ao relógio: `minutos` antes de agora. */
+export type MensagemAutoria = { direcao: 'ENTRADA' | 'SAIDA'; autoria: Autoria | null; estado: 'PROCESSADA' | 'ENTREGUE' | 'PENDENTE'; minutos: number };
+/**
+ * O sinal das mensagens com a regra de autoria (saidaDaEquipe): entrada, saída comprovada e envio sem comprovação. Não
+ * recebe o estado da conversa: ele não decide nada.
+ */
+export function sinalDasSaidas(mensagens: MensagemAutoria[], agora: number, equipe: (m: { autorUsuarioId: string | null; fonte: { tipo?: unknown } | null }) => boolean): Sinal {
+  const quando = (m: MensagemAutoria) => new Date(agora - m.minutos * 60_000).toISOString();
+  const daEquipe = (m: MensagemAutoria) => m.autoria !== null
+    && equipe({ autorUsuarioId: GRAVACAO_DA_AUTORIA[m.autoria].autor ? 'autor' : null, fonte: GRAVACAO_DA_AUTORIA[m.autoria].fonte as { tipo?: unknown } | null });
+  const ultima = (f: (m: MensagemAutoria) => boolean) => mensagens.filter(f).map(quando).sort().at(-1) ?? null;
+  return { ...VAZIO, entrada: ultima((m) => m.direcao === 'ENTRADA'),
+    saida: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'ENTREGUE' && daEquipe(m)),
+    envio: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'PENDENTE' && daEquipe(m)) };
+}
+const AUTORIAS: Autoria[] = ['equipe (autor)', 'equipe (app do WhatsApp)', 'Wall-e', 'sem autor nem fonte'];
+const ESTADOS_CONVERSA: EstadoConversa[] = ['IA', 'AGUARDANDO_HUMANO', 'HUMANO'];
+/**
+ * ESPEC da autoria, sem passar pelo código: saída da equipe comprovada responde; envio da equipe sem comprovação há
+ * 20 min segura a janela; a do Wall-e não faz nenhum dos dois, e a entrada de 4 h continua aguardando resposta. O estado
+ * da conversa não muda o esperado.
+ */
+export const AUTORIA_X_ESTADO: { nome: string; autoria: Autoria; estado: EstadoConversa; comprovacao: Comprovacao; mensagens: MensagemAutoria[]; motivo: Motivo; fila: Fila }[] =
+  AUTORIAS.flatMap((autoria) => ESTADOS_CONVERSA.flatMap((estado) => (['comprovada', 'sem comprovação'] as Comprovacao[]).map((comprovacao) => {
+    const daEquipe = autoria.startsWith('equipe');
+    return { nome: `saída ${comprovacao} de ${autoria}; conversa em ${estado}`, autoria, estado, comprovacao,
+      mensagens: [{ direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos: 240 },
+        { direcao: 'SAIDA', autoria, estado: comprovacao === 'comprovada' ? 'ENTREGUE' : 'PENDENTE', minutos: comprovacao === 'comprovada' ? 120 : 20 }],
+      motivo: daEquipe ? null : 'Mensagem aguardando resposta', fila: daEquipe ? null : 'Follow-up' } as const;
+  })));
+/**
+ * Sequência da transição (Astra r10): cliente escreve há 4 h, Wall-e responde há 2 h, a conversa passa a
+ * AGUARDANDO_HUMANO e alguém assume (HUMANO). Em todos esses passos o cartão continua "Mensagem aguardando resposta"
+ * (listagem e contador); só a resposta real da equipe, há 90 min, o tira da fila.
+ */
+export const TRANSICAO_AO_ASSUMIR: { passo: string; estado: EstadoConversa; nova: MensagemAutoria | null; motivo: Motivo }[] = [
+  { passo: 'cliente escreve há 4 h', estado: 'IA', nova: { direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos: 240 }, motivo: 'Mensagem aguardando resposta' },
+  { passo: 'Wall-e responde há 2 h', estado: 'IA', nova: { direcao: 'SAIDA', autoria: 'Wall-e', estado: 'ENTREGUE', minutos: 120 }, motivo: 'Mensagem aguardando resposta' },
+  { passo: 'conversa em AGUARDANDO_HUMANO', estado: 'AGUARDANDO_HUMANO', nova: null, motivo: 'Mensagem aguardando resposta' },
+  { passo: 'atendente assume (HUMANO)', estado: 'HUMANO', nova: null, motivo: 'Mensagem aguardando resposta' },
+  { passo: 'resposta real da equipe há 90 min', estado: 'HUMANO', nova: { direcao: 'SAIDA', autoria: 'equipe (autor)', estado: 'ENTREGUE', minutos: 90 }, motivo: null },
+];

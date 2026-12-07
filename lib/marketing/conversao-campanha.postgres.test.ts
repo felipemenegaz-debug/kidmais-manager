@@ -1676,3 +1676,67 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
     await encerrarDescartavel(c);
   }
 });
+
+test("conversão no MCP (Astra r10): 10.001 itens devolvem a resposta completa, auditam 10.000 e marcam o último uso", { timeout: 120_000 }, async (t) => {
+  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c: Client = await conectarDescartavel();
+  try {
+    await c.query("BEGIN");
+    const { criarRepositorioOAuthPostgres } = await import("../integracoes/oauth/postgres.ts");
+    const { hashSegredo, novoSegredo } = await import("../integracoes/oauth/repositorio.ts");
+    const { registrarConversao } = await import("../integracoes/mcp/conversao.ts");
+    const { ITENS_AUDITORIA_MAX } = await import("../integracoes/mcp/ferramentas.ts");
+    const e = await empresa(c, "Buffet auditoria MCP sintético");
+    const u = (await c.query<{ id: string }>(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
+      VALUES($1,'Gestão MCP',$2,'ADMINISTRATIVO',true) RETURNING id::text AS id`, [randomUUID() + "@teste.invalid", SENHA_FALSA])).rows[0].id;
+    const { membership } = await vincular(c, e, u, "ADMINISTRATIVO");
+    // Repositório OAuth REAL sobre a transação do teste (desfeita no fim).
+    const repo = criarRepositorioOAuthPostgres(() => executor(c), (w) => w(executor(c)));
+    const CLIENTE = { clientId: "https://cliente.example.test/oauth/client.json", nome: "Cliente sintético", redirectUris: ["https://cliente.example.test/retorno"], validoAte: new Date(Date.now() + 3_600_000) };
+    await repo.guardarCliente(CLIENTE);
+    const concessao = await repo.criarConcessaoComCodigo({ usuarioId: u, empresaId: e, clientId: CLIENTE.clientId, clienteNome: CLIENTE.nome, redirectUri: CLIENTE.redirectUris[0],
+      escopos: ["oportunidades:read"], recurso: "https://manager.example.test/api/mcp" }, hashSegredo(novoSegredo("kmc")), new Date(Date.now() + 60_000), "A".repeat(43));
+    const tenant: TenantComprovado = { empresaComprovada: e, membershipId: membership, usuarioId: u, papelAtual: "ADMINISTRATIVO" };
+    const N = ITENS_AUDITORIA_MAX + 1;
+    const ferramentas: Record<string, (input: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>> = {};
+    const pendentes: Promise<unknown>[] = [];
+    registrarConversao({ registerTool: (nome: string, _d: unknown, h: never) => { ferramentas[nome] = h; } } as never,
+      { concessaoId: concessao, usuarioId: u, empresaId: e, clientId: CLIENTE.clientId, escopos: ["oportunidades:read"], papel: "ADMINISTRATIVO" } as never, {
+        env: { MCP_ENABLED: "true", INTELIGENCIA_ENABLED: "true", MCP_TENANT_ALLOWLIST: e },
+        withTenantTransaction: (_s: unknown, _e: string, fn: (tx: unknown, t: TenantComprovado) => Promise<unknown>) => fn(executor(c), tenant),
+        concessaoVigente: async () => true, leituraComercialPermitida: async () => true, agora: () => new Date(),
+        // Leitura com 10.001 itens (detalhe) ou linhas (resumo: safra + movimento); o volume é o que importa para a auditoria.
+        conversao: async (_tx: unknown, _t: unknown, detalhe: boolean) => detalhe
+          ? { itens: Array.from({ length: N }, (_, i) => ({ id: "item-" + i })) }
+          : { safra: { linhas: Array.from({ length: 5_000 }, (_, i) => ({ linha: "s" + i })) }, movimento: { linhas: Array.from({ length: 5_001 }, (_, i) => ({ linha: "m" + i })) } },
+        // A mesma composição do registrador de produção (app/api/mcp/dependencias.ts): auditar e, com OK ou SEM_DADOS,
+        // marcar o uso da concessão; aqui com a promessa guardada para o teste esperar.
+        registrar: (evento: { concessaoId: string; resultado: string }) => {
+          pendentes.push(repo.auditar({ evento: "FERRAMENTA", ...evento } as never)
+            .then(() => (evento.resultado === "OK" || evento.resultado === "SEM_DADOS" ? repo.marcarUso(evento.concessaoId, true) : undefined)));
+        },
+      } as never);
+    const auditoria = async () => (await c.query<{ capacidade: string; itens: number; resultado: string }>(`SELECT capacidade, itens, resultado FROM mcp_auditoria
+      WHERE concessao_id=$1 ORDER BY id`, [concessao])).rows;
+    const uso = async () => (await c.query<{ u: Date | null; f: Date | null }>("SELECT ultimo_uso_em AS u, ultima_ferramenta_em AS f FROM mcp_oauth_concessoes WHERE id=$1", [concessao])).rows[0];
+    assert.equal((await uso()).f, null, "antes: nenhuma ferramenta usada");
+
+    const detalhe = await ferramentas.iafest_detalhar_conversao_campanhas({});
+    assert.equal(detalhe.isError, undefined);
+    assert.equal(JSON.parse(detalhe.content[0].text).itens.length, N, "a resposta continua completa");
+    await Promise.all(pendentes);
+    assert.deepEqual(await auditoria(), [{ capacidade: "iafest_detalhar_conversao_campanhas", itens: ITENS_AUDITORIA_MAX, resultado: "OK" }], "auditoria com 10.000");
+    const depois = await uso();
+    assert.ok(depois.u !== null && depois.f !== null, "último uso da concessão atualizado");
+
+    const resumo = await ferramentas.iafest_consultar_conversao_campanhas({});
+    const lido = JSON.parse(resumo.content[0].text);
+    assert.equal(lido.safra.linhas.length + lido.movimento.linhas.length, N, "resumo completo");
+    await Promise.all(pendentes);
+    assert.deepEqual((await auditoria()).map((a) => [a.capacidade, a.itens]), [["iafest_detalhar_conversao_campanhas", ITENS_AUDITORIA_MAX],
+      ["iafest_consultar_conversao_campanhas", ITENS_AUDITORIA_MAX]], "resumo também auditado com o teto");
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});
