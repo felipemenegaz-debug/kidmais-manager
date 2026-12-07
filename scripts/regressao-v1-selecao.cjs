@@ -127,6 +127,8 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts": { descartavel: "063", tambem: ["094"] },
   "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "094"] },
   "lib/pagamentos/gates-c2.postgres.test.ts": { descartavel: "atual" },
+  // Plano financeiro automático na assinatura (07/12/2026, LOCAL): OTP e papel (124), como a suíte do papel; também no 131 (pré-reserva).
+  "lib/pagamentos/plano-automatico.postgres.test.ts": { descartavel: "124", tambem: ["131"] },
   "lib/saas/hg6-kidmais.postgres.test.ts": { descartavel: "045-sem-040" },
   "lib/saas/hg8-catalogo.postgres.test.ts": { descartavel: "atual" },
   "lib/saas/migration-056.postgres.test.ts": { descartavel: "atual" },

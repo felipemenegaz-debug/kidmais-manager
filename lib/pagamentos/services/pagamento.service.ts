@@ -94,7 +94,7 @@ import type {
   RegistrarRecebimentoInput,
   RegistrarRecebimentoResult,
 } from "./models";
-import { empresaDoFechamento, empresaDoPagamento, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
+import { empresaDoFechamento, empresaDoPagamento, exigirTravaConfiguracao, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
 
 function hojeBrasilia() {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -268,6 +268,50 @@ export async function criarPagamentoDoFechamento(
     // configuração. KEY_SHARE: sob o FOR UPDATE do tenant é no-op (modo mais fraco), fora dele protege a empresa.
     const empresa = await empresaDoFechamento(tx, input.fechamentoId);
     if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    return criarPagamentoComTravas(tx, input, context, empresa ?? null);
+  });
+}
+
+/** Marca gravada no histórico e na auditoria quando o plano foi criado sem pessoa (plano financeiro automático). */
+export type MarcaPlanoAutomatico = { gatilho: string; regra: string; dataReferencia: string; autorizacao?: string };
+
+/**
+ * Plano financeiro automático (D-FA): a MESMA criação da rota manual, dentro da transação de quem chama (a assinatura
+ * ou a rotina do legado). Não abre transação, não prova tenant por HTTP e não exige usuário: quem chama já segura
+ * empresa → configuração da agenda → fechamento → contrato → versão. Por isso NÃO toma a trava da configuração aqui
+ * (seria a mesma; a ordem KD114 é de quem chama) e exige que ela já esteja segura (fail-closed). Plano sempre explícito:
+ * a sugestão PIX com confirmação é só da tela. Validações, histórico PAGAMENTO_CRIADO, auditoria (ator SISTEMA, origem
+ * do chamador e marca `planoAutomatico`) e a baixa do sinal da pré-reserva são as da criação manual.
+ */
+export async function criarPagamentoAutomaticoNaTransacao(
+  tx: DbExecutor,
+  input: CriarPagamentoInput,
+  context: { origem: string; requestId?: string | null; ip?: string | null; userAgent?: string | null },
+  marca: MarcaPlanoAutomatico,
+): Promise<PagamentoCriado> {
+  if (!('parcelas' in input.plano)) {
+    throw new PagamentoServiceError('PLANO_PAGAMENTO_INVALIDO', 'O plano automático exige parcelas explícitas.', 422);
+  }
+  const empresa = await empresaDoFechamento(tx, input.fechamentoId);
+  if (!empresa) throw new PagamentoServiceError("FECHAMENTO_NAO_ENCONTRADO", "Fechamento não encontrado.", 404);
+  await exigirTravaConfiguracao(tx, empresa);
+  const resultado = await criarPagamentoComTravas(tx, input, {
+    origem: context.origem, usuarioId: null, requestId: context.requestId ?? null, ip: context.ip ?? null,
+    userAgent: context.userAgent ?? null, executor: tx,
+  }, empresa, marca);
+  if (!('detalhe' in resultado)) {
+    throw new PagamentoServiceError('PLANO_PAGAMENTO_INVALIDO', 'O plano automático exige parcelas explícitas.', 422);
+  }
+  return resultado;
+}
+
+async function criarPagamentoComTravas(
+  tx: DbExecutor,
+  input: PedidoPagamentoInicial,
+  context: PagamentoServiceContext,
+  empresa: string | null,
+  marca?: MarcaPlanoAutomatico,
+): Promise<PagamentoCriado | SugestaoPagamentoResult> {
     // Assinatura trava Contrato antes de Fechamento. Rejeita o contrato ainda
     // não assinado antes de segurar Fechamento, evitando disputar esses locks
     // em ordem inversa com uma assinatura em andamento. Revalida abaixo.
@@ -410,6 +454,7 @@ export async function criarPagamentoDoFechamento(
             contratoVersaoId: versao.id,
             valorTotalContratado: valorTotal,
             ...(aprovacaoSugestao ? { aprovacaoSugestao } : {}),
+            ...(marca ? { planoAutomatico: marca } : {}),
           },
           critico: true,
         },
@@ -432,6 +477,7 @@ export async function criarPagamentoDoFechamento(
           ...(fluxo === "HISTORICO_REVISADO" ? { origem: "CONTRATO_HISTORICO_REVISADO", versaoConferidaId } : {}),
           valorTotalContratado: valorTotal,
           ...(aprovacaoSugestao ? { aprovacaoSugestao } : {}),
+          ...(marca ? { planoAutomatico: marca } : {}),
         },
         origem: context.origem,
         requestId: context.requestId ?? null,
@@ -459,7 +505,6 @@ export async function criarPagamentoDoFechamento(
       return { detalhe: baixa.detalhe, reutilizado: false };
     }
     return { detalhe: await detalhePagamento(pagamento, tx), reutilizado: false };
-  });
 }
 
 /** `tx`: transação do tenant já provado pela rota (a leitura acontece depois da prova, na mesma transação). */
