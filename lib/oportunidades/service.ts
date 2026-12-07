@@ -77,6 +77,12 @@ export async function exigirResponsavel(tx: DbExecutor, empresaId: string, respo
   if (!responsavel.rows.length) naoEncontrado('Responsável indisponível nesta empresa.');
 }
 
+/** Responsável atual do alvo (contato ou negociação), lido com a linha travada. */
+export async function responsavelDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo) {
+  const contato = alvo.tipo === 'CONTATO';
+  return (await tx.query<{ r: string | null }>(`SELECT ${contato ? 'responsavel_id' : 'usuario_responsavel_id'}::text AS r FROM ${contato ? 'marketing_contatos' : 'fechamentos'} WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE`,[empresaId,alvo.id])).rows[0]?.r ?? null;
+}
+
 /** Responsável do alvo (contato ou negociação), o mesmo que a próxima ação grava. */
 export async function gravarResponsavelDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, responsavelId: string) {
   await tx.query(`UPDATE ${alvo.tipo === 'CONTATO' ? 'marketing_contatos' : 'fechamentos'} SET ${alvo.tipo === 'CONTATO' ? 'responsavel_id' : 'usuario_responsavel_id'}=$3::uuid WHERE empresa_id=$1::uuid AND id=$2::uuid`,[empresaId,alvo.id,responsavelId]);
