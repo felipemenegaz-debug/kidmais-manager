@@ -64,23 +64,21 @@ const PERGUNTA_FECHADA = new RegExp('^(?:' + [
   VOCES + 'parcelam' + NO_MEIO,
   '(?:da pra|da para|daria pra|e possivel|posso|podemos|pode|consigo) parcelar' + NO_MEIO,
   VOCES + '(?:tem|fazem|faz) parcelamento' + NO_MEIO,
-  '(?:em )?quantas (?:vezes|parcelas)(?: (?:eu |a gente )?(?:posso|podemos|da pra|e possivel|consigo|pode) (?:pagar|parcelar|dividir))?' + NO_MEIO,
+  // Astra r5: "quantas vezes" só ligado a pagar, parcelar ou dividir; "quantas parcelas" pode vir só.
+  '(?:em )?quantas parcelas(?: (?:eu |a gente )?(?:posso|podemos|da pra|e possivel|consigo|pode) (?:pagar|parcelar|dividir))?' + NO_MEIO,
+  '(?:em )?quantas vezes (?:(?:eu |a gente )?(?:posso|podemos|da pra|e possivel|consigo|pode) )?(?:pagar|parcelar|dividir)' + NO_MEIO,
   '(?:eu )?(?:posso |podemos |da pra |consigo )?(?:pagar|parcelar|dividir) em quantas (?:vezes|parcelas)' + NO_MEIO,
 ].join('|') + ')(?: (?:ai|ai voces|voces|com voces|de voces))?$');
 /**
- * Vocabulário de pagamento ou de transação. Frase sem nenhuma dessas palavras ("Vocês têm estacionamento?", "Conversei
- * com vocês ontem.") não entra na conferência; frase com qualquer uma precisa ser inteira uma pergunta conhecida.
- */
-const FALA_DE_PAGAMENTO = /\b(?:pag\w*|parcel\w*|divid\w*|pix|cart(?:ao|oes)|boletos?|deposit\w*|transfer\w*|dinheiro|especie|cheques?|debit\w*|credito|cobr\w*|sinal|entrada|estorn\w*|reembols\w*|quit\w*|comprovante|chave|conta|agencia|fatura\w*|recibos?|nota fiscal|venc\w*|atras\w*|caiu|cairam|receb\w*|envi\w*|mandei|mandamos|mandou|fiz|fizemos|fez|saldo|restante|resto|falta\w*|resta\w*|pendente\w*|errad\w*|indevid\w*|duplicad\w*|lanc\w*|valor\w*|forma|formas|meios?|condic\w*|opcao|opcoes|aceit\w*|quantas|vezes)\b/;
-const fraseLimpa = (f: string) => f.replace(/[^a-z0-9 ]+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
-  .replace(/^(?:e ai |e |ai |entao )+/, '');
-/**
- * Pergunta de pré-venda conhecida sobre formas de pagamento: há ao menos uma frase de pagamento e TODA frase que fala de
- * pagamento (sem saudação nem cortesia) é inteira uma das perguntas fechadas. Frases separadas por . ? ! ou quebra de linha.
+ * Pergunta de pré-venda conhecida sobre formas de pagamento: a MENSAGEM INTEIRA, sem saudação nem cortesia, é uma das
+ * perguntas fechadas. Astra r5 (decisão de Felipe): mensagem mista ("Aceitam Pix? Me manda os dados bancários.",
+ * "Aceitam cartão? Vocês têm estacionamento?") mantém o comportamento de antes, com a equipe; nenhuma frase é ignorada.
+ * Pergunta indireta ("gostaria de saber se aceitam pix?") perde o "se" de introdução depois da cortesia.
  */
 export const consultaDeFormas = (texto: string) => {
-  const frases = semAcento(texto).split(/[.?!;\n]+/).map(fraseLimpa).filter((f) => FALA_DE_PAGAMENTO.test(f));
-  return frases.length > 0 && frases.every((f) => PERGUNTA_FECHADA.test(f));
+  const t = semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:e ai |e |ai |entao |se )+/, '');
+  return PERGUNTA_FECHADA.test(t);
 };
 /**
  * 07/12/2026: meio como FORMA aceita ("aceitam pix?", "aceitam depósito?", "posso pagar com cartão?", "dá pra pagar no

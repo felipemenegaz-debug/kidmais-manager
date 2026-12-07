@@ -87,13 +87,17 @@ const dizer = (e: Estado, texto: string, fontes: Fonte[] = []) => { e.paragrafos
  * 07/12/2026: formas de pagamento pelas regras da empresa (Descontos e formas de pagamento), uma vez por mensagem.
  * false: a empresa não tem as regras no catálogo (o chamador mantém a frase de antes).
  */
+/** Astra r5: a mensagem é exatamente uma pergunta cadastrada que respondeu ("Em quantas vezes?"): só a resposta aprovada. */
+const textoComparavel = (t: string) => semAcento(t).replace(/[^a-z0-9 ]+/g, ' ').replace(/s+/g, ' ').trim();
+const perguntaCadastradaIgual = (e: Estado) => e.entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId
+  && textoComparavel(e.catalogos.perguntas.find((p) => p.id === i.perguntaId)?.pergunta ?? '') === textoComparavel(e.texto));
 const dizerFormasPagamento = (e: Estado) => {
   if (!e.catalogos.pagamento) return false;
   // Astra r1 (07/12/2026): a resposta aprovada de pagamento vence também no ramo de contrato; alergia e reclamação
   // mantêm a passagem sem condição comercial; ocorrência (cobrança em dobro, recusa, estorno, quitação) é da equipe.
   // Astra r2: lista positiva — só pergunta de pré-venda sobre meios ou condições (consultaDeFormas).
   if (respostaAprovadaDePagamento(e.entendimento, e.catalogos) || e.entendimento.alergia || e.entendimento.sinais?.reclamacao
-    || !consultaDeFormas(e.texto)) return false;
+    || !consultaDeFormas(e.texto) || perguntaCadastradaIgual(e)) return false;
   if (!e.paragrafos.some((p) => p.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO'))) dizer(e, textoFormasPagamento(e.catalogos.pagamento), [{ tipo: 'REGRAS_PAGAMENTO' }]);
   return true;
 };
@@ -1219,7 +1223,7 @@ function respostaAprovadaDePagamento(ent: Entendimento, catalogos: Catalogos) {
     if (i.tipo !== 'DUVIDA' || !i.perguntaId) return false;
     // Astra r2: o mesmo reconhecimento usado na mensagem do cliente vale para a pergunta cadastrada.
     const q = textoDePagamento(catalogos.perguntas.find((p) => p.id === i.perguntaId)?.pergunta ?? '');
-    return PERGUNTA_DE_PAGAMENTO.test(q) || CONSULTA_DE_FORMAS.test(q) || CONDICAO_DE_PAGAMENTO.test(q);
+    return PERGUNTA_DE_PAGAMENTO.test(q) || CONSULTA_DE_FORMAS.test(q) || CONDICAO_DE_PAGAMENTO.test(q) || consultaDeFormas(q) || /quantas vezes/.test(q);
   });
 }
 /** Produção 19/11: dúvida de CONDIÇÃO de pagamento, típica de pré-venda ("formas de pagamento", "parcelam?", "aceitam cartão?"). */
