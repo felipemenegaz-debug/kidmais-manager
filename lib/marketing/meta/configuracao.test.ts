@@ -338,11 +338,13 @@ test('token apagado por outra aba entre as leituras devolve META_VERSAO, não ME
 
 test('token colado com quebra de linha interna é recusado antes de consultar a Meta, sem gravar nem reiniciar', async () => {
   const c = cenarioConfiguracao();
-  const resposta = await c.post({ token: `${NOVO_TOKEN.slice(0, 10)}
-${NOVO_TOKEN.slice(10)}` });
+  const tokenInvalido = `${NOVO_TOKEN.slice(0, 10)}
+${NOVO_TOKEN.slice(10)}`;
+  const resposta = await c.post({ token: tokenInvalido });
   assert.equal(resposta.status, 400);
   const json = await resposta.json();
   assert.equal(json.codigo, 'META_TOKEN_INVALIDO');
+  assert.ok(!JSON.stringify(json).includes(JSON.stringify(tokenInvalido).slice(1, -1)));
   assert.doesNotMatch(JSON.stringify(json), /token-sintetico/);
   assert.deepEqual(c.chamadas, ['senha']);
   assert.equal(c.pedidos.length, 0);
