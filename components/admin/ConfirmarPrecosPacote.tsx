@@ -151,7 +151,7 @@ export function ConfirmarPrecosPacote({ nome, faixas, porConvidado, proposta, mi
       </div>
       <div className={styles.simulador} style={{ marginTop: 0, marginBottom: 12 }}>
         {antesConsulta != null && depoisConsulta
-          ? <span>{n} convidados: antes <span className={styles.fraco}>{reais(antesConsulta)}</span> → depois <strong className={styles.porConvidado}>{reais(depoisConsulta.centavos)}</strong>{depoisConsulta.centavos !== antesConsulta ? <span className={styles.mais}> ({diferenca(depoisConsulta.centavos - antesConsulta)})</span> : <span className={styles.selo} style={{ marginLeft: 8 }}>sem mudança</span>}</span>
+          ? <span>{n} convidados: antes <span className={styles.fraco}>{reais(antesConsulta)}</span> → depois <strong className={styles.porConvidado}>{reais(depoisConsulta.centavos)}</strong>{depoisConsulta.centavos !== antesConsulta ? <span className={depoisConsulta.centavos > antesConsulta ? styles.mais : styles.fraco}> ({diferenca(depoisConsulta.centavos - antesConsulta)})</span> : <span className={styles.selo} style={{ marginLeft: 8 }}>sem mudança</span>}</span>
           : <span className={styles.fraco}>{semLimites ? 'Este pacote ainda não tem mínimo e máximo de convidados.' : `Este pacote vai de ${minimo} a ${maximo} convidados.`}</span>}
       </div>
       <div className={styles.lista}>
@@ -161,7 +161,7 @@ export function ConfirmarPrecosPacote({ nome, faixas, porConvidado, proposta, mi
           <span>{g.de === g.ate ? g.de : `${g.de} a ${g.ate}`}</span>
           <span className={styles.fraco}>{g.antes === g.antesMaior ? reais(g.antes) : `${reais(g.antes)} a ${reais(g.antesMaior)}`}</span>
           <span>{g.menor === g.maior ? reais(g.menor) : `${reais(g.menor)} a ${reais(g.maior)}`}</span>
-          <span className={styles.mais}>{g.difMenor === g.difMaior ? diferenca(g.difMenor) : `${diferenca(g.difMenor)} a ${diferenca(g.difMaior)}`}</span>
+          <span className={g.difMaior > 0 ? styles.mais : styles.fraco}>{g.difMenor === g.difMaior ? diferenca(g.difMenor) : `${diferenca(g.difMenor)} a ${diferenca(g.difMaior)}`}</span>
         </div>)}
       </div>
       <p className={styles.fraco} style={{ marginTop: 10 }}>Festas e orçamentos já fechados mantêm o valor contratado. Os novos preços valem para orçamentos criados depois da confirmação.</p>
