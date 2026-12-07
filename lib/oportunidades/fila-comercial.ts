@@ -11,8 +11,25 @@ import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
  */
 
 // Só compromissos afirmativos com data explícita. A data da festa e perguntas sobre disponibilidade não são retornos.
-const fraseRetorno = /(?:^|[.!]\s+)(?:eu (?:te |lhe )?retorno|(?:te |lhe )retorno|(?:vou |vamos )(?:te |lhe )?(?:retornar|ligar|chamar)|(?:pode me (?:chamar|ligar)|me (?:chame|ligue)))\s+(?:no dia |dia |na |no )?(hoje|amanhã|amanha|segunda(?:-feira)?|terça(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sábado|domingo|\d{2}\/\d{2}\/\d{4})[.! ]*$/i;
+// A frase do compromisso é a última oração (ancorada no fim). Quem a diz decide se vale: a equipe promete ("te retorno",
+// "vou te ligar") numa saída; o cliente pede ("pode me ligar", "me chame") numa entrada.
+const VERBO_EQUIPE = String.raw`eu (?:te |lhe )?retorno|(?:te |lhe )retorno|(?:vou |vamos )(?:te |lhe )?(?:retornar|ligar|chamar)`;
+const VERBO_CLIENTE = String.raw`pode me (?:chamar|ligar)|me (?:chame|ligue)`;
+const DATA_RETORNO = String.raw`\s+(?:no dia |dia |na |no )?(hoje|amanhã|amanha|segunda(?:-feira)?|terça(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sábado|domingo|\d{2}\/\d{2}\/\d{4})[.! ]*$`;
+const INICIO_ORACAO = String.raw`(?:^|[.!]\s+)`;
+const fraseRetorno = new RegExp(`${INICIO_ORACAO}(?:${VERBO_EQUIPE}|(?:${VERBO_CLIENTE}))${DATA_RETORNO}`, 'i');
 export const FRASE_RETORNO = fraseRetorno.source;
+/** Compromisso dito pela equipe (vale numa saída) e pedido do cliente (vale numa entrada), só na frase do compromisso. */
+export const FRASE_RETORNO_EQUIPE = `${INICIO_ORACAO}(?:${VERBO_EQUIPE})${DATA_RETORNO}`;
+export const FRASE_RETORNO_CLIENTE = `${INICIO_ORACAO}(?:${VERBO_CLIENTE})${DATA_RETORNO}`;
+/**
+ * Regra de autoria da promessa (referência de `sqlAutoriaPromessa`): a saída vale quando a frase do compromisso é da
+ * equipe; a entrada, quando é o pedido do cliente. Outra frase da mesma mensagem não decide ("Você pode me mandar os
+ * detalhes. Eu te retorno amanhã." é promessa da equipe).
+ */
+export function autoriaDaPromessa(direcao: 'ENTRADA' | 'SAIDA', texto: string) {
+  return new RegExp(direcao === 'SAIDA' ? FRASE_RETORNO_EQUIPE : FRASE_RETORNO_CLIENTE, 'i').test(texto.trim());
+}
 export function dataPrometida(frase:string, dia:string) {
   const termo=fraseRetorno.exec(frase.trim())?.[1]?.toLowerCase();
   if (!termo) return null;
@@ -86,6 +103,11 @@ export function sqlDataPrometida(frase: string, dia: string, regex: string) {
     END FROM (SELECT ${termo} AS termo) t)`;
 }
 
+/** `autoriaDaPromessa` em SQL. `regexEquipe` e `regexCliente`: os parâmetros com FRASE_RETORNO_EQUIPE e _CLIENTE. */
+export function sqlAutoriaPromessa(direcao: string, texto: string, regexEquipe: string, regexCliente: string) {
+  return `((${direcao}='SAIDA' AND ${sqlNormalizado(texto)} ~* ${regexEquipe}) OR (${direcao}='ENTRADA' AND ${sqlNormalizado(texto)} ~* ${regexCliente}))`;
+}
+
 type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string; acaoCriadaEm: string };
 /** `classificar` em SQL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
 export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
@@ -116,14 +138,11 @@ export type Pagina = { inicio: number; limite: number };
 
 const COLUNAS: ColunasSinal = { data: 'e.data', entrada: 'e.entrada', saida: 'e.saida', envio: 'e.envio', proposta: 'e.proposta', feita: 'e.feita', prometidaEm: 'e."prometidaEm"', acaoCriadaEm: 'e."acaoCriadaEm"' };
 const ORDEM = (x: string) => `${x}.ordem_data NULLS LAST, ${x}.id, ${x}.conversa NULLS LAST, ${x}.acao NULLS LAST`;
-
 /**
- * Fila comercial da empresa: classificada, ordenada e contada no banco. Sem `pagina`, devolve todos os itens; com ela,
- * só os da página, e `total` conta todos sem trazê-los.
+ * A fila classificada (CTE `fi`), a mesma para a listagem e para o resumo. Parâmetros: $1 empresa, $2 ambiente,
+ * $3 FRASE_RETORNO, $4/$5 alvo, $6 hoje, $7 agora, $8 FRASE_RETORNO_EQUIPE, $9 FRASE_RETORNO_CLIENTE.
  */
-export async function filaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now(), alvo?: Alvo, pagina?: Pagina) {
-  const ambiente = ambienteDoDeploy();
-  const resultado = await tx.query<Item & { total: number }>(`WITH alvos AS (
+const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `WITH alvos AS (
     SELECT k.id, 'CONTATO' AS tipo, k.nome, k.responsavel_id, k.id AS contato
     FROM marketing_contatos k WHERE k.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='CONTATO' AND k.id=$4)) AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')
     UNION ALL
@@ -150,10 +169,8 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
   LEFT JOIN LATERAL (SELECT texto,criada_em FROM whatsapp_atendimento_mensagens
     WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2 AND
-      ((direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')
-        AND texto !~* '(pode me|me chame|me ligue)') OR
-       (direcao='ENTRADA' AND texto ~* '(pode me|me chame|me ligue)'))
-      AND ${sqlNormalizado('texto')} ~* $3
+      (direcao='ENTRADA' OR (direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')))
+      AND ${sqlAutoriaPromessa('direcao', 'texto', '$8', '$9')}
     ORDER BY criada_em DESC,id DESC LIMIT 1) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
@@ -177,12 +194,20 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     SELECT e.*, ${sqlMotivo(COLUNAS, '$6::text', '$7::timestamptz')} AS motivo FROM ef e
   ), fi AS (
     SELECT e.*, ${sqlFilaDoItem(COLUNAS, 'e.motivo')} AS fila FROM cl e WHERE e.motivo IS NOT NULL
-  )
+  )`;
+
+/**
+ * Fila comercial da empresa: classificada, ordenada e contada no banco. Sem `pagina`, devolve todos os itens; com ela,
+ * só os da página, e `total` conta todos sem trazê-los.
+ */
+export async function filaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now(), alvo?: Alvo, pagina?: Pagina) {
+  const ambiente = ambienteDoDeploy();
+  const resultado = await tx.query<Item & { total: number }>(`${sqlFilaClassificada(ambiente)}
   SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",pg.data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
     pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg."acaoCriadaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
-  FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $9::int OFFSET $8::int) pg ON true
+  FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $11::int OFFSET $10::int) pg ON true
   ORDER BY ${ORDEM('pg')}`, [empresa, ambiente, FRASE_RETORNO, alvo?.id ?? null, alvo?.tipo ?? null,
-    hoje, new Date(agora).toISOString(), pagina?.inicio ?? 0, pagina?.limite ?? null]);
+    hoje, new Date(agora).toISOString(), FRASE_RETORNO_EQUIPE, FRASE_RETORNO_CLIENTE, pagina?.inicio ?? 0, pagina?.limite ?? null]);
   const total = resultado.rows[0]?.total ?? 0;
   const itens: Item[] = resultado.rows.filter((l) => l.id !== null).map((l) => {
     const item: Item & { total?: number } = { ...l };
@@ -190,4 +215,21 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
     return item;
   });
   return { itens, total };
+}
+
+/**
+ * Os cinco contadores do Dashboard, contados no banco sobre a mesma fila classificada da listagem, sem trazer cartões
+ * (nome, observação, rascunho) para a aplicação.
+ */
+export async function resumoFilaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now()) {
+  const ambiente = ambienteDoDeploy();
+  const r = (await tx.query<{ mensagens: number; vencidos: number; paraHoje: number; followup: number; propostas: number }>(`${sqlFilaClassificada(ambiente)}
+  SELECT count(*) FILTER (WHERE motivo='Mensagem aguardando resposta')::int AS mensagens,
+    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno vencido')::int AS vencidos,
+    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno para hoje')::int AS "paraHoje",
+    count(*) FILTER (WHERE fila='Follow-up')::int AS followup,
+    count(*) FILTER (WHERE fila='Propostas a retomar')::int AS propostas
+  FROM fi`, [empresa, ambiente, FRASE_RETORNO, null, null, hoje, new Date(agora).toISOString(), FRASE_RETORNO_EQUIPE, FRASE_RETORNO_CLIENTE])).rows[0];
+  return { mensagens: r.mensagens, vencidos: r.vencidos, paraHoje: r.paraHoje,
+    contagens: { 'Follow-up': r.followup, 'Propostas a retomar': r.propostas } };
 }

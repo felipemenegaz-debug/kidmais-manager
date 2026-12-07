@@ -38,5 +38,8 @@ export const LIMITE_RASCUNHO_VISTO = 16 * LIMITE_RASCUNHO;
 export const atualizarSchema = z.object({ alvo: alvoSchema, versao: z.string().regex(/^[0-9a-f]{64}$/),
   operacao: z.enum(['revisar','adiar','concluir']), data: z.iso.date().optional(),
   rascunho: z.string().trim().max(LIMITE_RASCUNHO), responsavelId: z.string().uuid() }).strict();
-/** Entrada do MCP: a mesma, com o rascunho até o teto da cópia com dados ocultos. */
-export const atualizarMcpSchema = atualizarSchema.extend({ rascunho: z.string().trim().max(LIMITE_RASCUNHO_VISTO) }).strict();
+/**
+ * Entrada do MCP: a mesma, com o rascunho até o teto da cópia com dados ocultos, ou null para manter o rascunho como está
+ * (inclusive sem rascunho: a listagem devolve null para o cartão sem rascunho, e devolver esse null não o muda).
+ */
+export const atualizarMcpSchema = atualizarSchema.extend({ rascunho: z.string().trim().max(LIMITE_RASCUNHO_VISTO).nullable() }).strict();

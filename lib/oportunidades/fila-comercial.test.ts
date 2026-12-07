@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classificar,dataPrometida,type Sinal} from './fila-comercial.ts';
+import {autoriaDaPromessa,classificar,dataPrometida,type Sinal} from './fila-comercial.ts';
+
+test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
+  // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
+  assert.equal(autoriaDaPromessa('SAIDA','Você pode me mandar os detalhes. Eu te retorno amanhã.'),true);
+  assert.equal(autoriaDaPromessa('SAIDA','Eu te retorno amanhã.'),true);
+  // Pedido na frase do compromisso: numa saída é a equipe pedindo para ser chamada, não promessa da equipe.
+  assert.equal(autoriaDaPromessa('SAIDA','Pode me ligar amanhã.'),false);
+  assert.equal(autoriaDaPromessa('SAIDA','Tudo certo. Me chame sexta-feira'),false);
+  // Entrada: só o pedido do cliente na frase do compromisso; a promessa do próprio cliente não vira retorno da equipe.
+  assert.equal(autoriaDaPromessa('ENTRADA','Obrigado. Pode me ligar amanhã.'),true);
+  assert.equal(autoriaDaPromessa('ENTRADA','Pode me mandar o preço. Eu te retorno amanhã.'),false);
+  assert.equal(autoriaDaPromessa('ENTRADA','Eu te retorno amanhã.'),false);
+  // Sem data explícita no fim, nenhuma das duas.
+  assert.equal(autoriaDaPromessa('SAIDA','Eu te retorno amanhã. Pode me mandar os detalhes?'),false);
+  assert.equal(autoriaDaPromessa('ENTRADA','Pode me ligar?'),false);
+});
 
 const agora=Date.parse('2026-12-02T15:00:00Z'), hoje='2026-12-02';
 const horas=(n:number)=>new Date(agora-n*3600000).toISOString();
