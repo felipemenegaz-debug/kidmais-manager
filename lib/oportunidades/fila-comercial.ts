@@ -62,7 +62,11 @@ export function classificar(s: Sinal, hoje: string, agora: number) {
   if (s.data && s.data > hoje) return null;
   // Uma interação recente (inclusive envio ainda em andamento) dá tempo à conversa mesmo quando há tarefa agendada.
   if (agora - Math.max(entrada, saida, instante(s.envio)) < 3_600_000) return null;
-  if (s.data && saida > Math.max(instante(s.prometidaEm), instante(s.acaoCriadaEm)) && saida >= entrada && saida >= Date.parse(s.data+'T00:00:00-03:00')) return null;
+  // O retorno está cumprido quando a equipe respondeu depois da promessa (e da ação) e no dia prometido ou depois. Uma
+  // entrada do cliente depois disso não o reabre: é mensagem nova, classificada como tal (Astra r5).
+  if (s.data && saida > Math.max(instante(s.prometidaEm), instante(s.acaoCriadaEm)) && saida >= Date.parse(s.data+'T00:00:00-03:00')) {
+    return entrada > Math.max(saida, feita) ? 'Mensagem aguardando resposta' : null;
+  }
   if (s.data) return s.data < hoje ? 'Retorno vencido' : 'Retorno para hoje';
   if (entrada > Math.max(saida, feita)) return 'Mensagem aguardando resposta';
   const proposta = instante(s.proposta);
@@ -114,8 +118,9 @@ export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
   return `CASE
     WHEN ${s.data} > ${hoje} THEN NULL
     WHEN greatest(${inf(s.entrada)}, ${inf(s.saida)}, ${inf(s.envio)}) > ${agora} - interval '1 hour' THEN NULL
-    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)}) AND ${inf(s.saida)} >= ${inf(s.entrada)}
-      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz THEN NULL
+    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)})
+      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz
+      THEN CASE WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta' END
     WHEN ${s.data} IS NOT NULL THEN CASE WHEN ${s.data} < ${hoje} THEN 'Retorno vencido' ELSE 'Retorno para hoje' END
     WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta'
     WHEN ${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND ${inf(s.entrada)} <= ${s.proposta}
@@ -217,6 +222,13 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
   return { itens, total };
 }
 
+/** Os cinco contadores do Dashboard sobre linhas com `motivo` e `fila` (a fila classificada `fi`). */
+export const SQL_CONTADORES_FILA = `count(*) FILTER (WHERE motivo='Mensagem aguardando resposta')::int AS mensagens,
+    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno vencido')::int AS vencidos,
+    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno para hoje')::int AS "paraHoje",
+    count(*) FILTER (WHERE fila='Follow-up')::int AS followup,
+    count(*) FILTER (WHERE fila='Propostas a retomar')::int AS propostas`;
+
 /**
  * Os cinco contadores do Dashboard, contados no banco sobre a mesma fila classificada da listagem, sem trazer cartões
  * (nome, observação, rascunho) para a aplicação.
@@ -224,11 +236,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
 export async function resumoFilaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now()) {
   const ambiente = ambienteDoDeploy();
   const r = (await tx.query<{ mensagens: number; vencidos: number; paraHoje: number; followup: number; propostas: number }>(`${sqlFilaClassificada(ambiente)}
-  SELECT count(*) FILTER (WHERE motivo='Mensagem aguardando resposta')::int AS mensagens,
-    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno vencido')::int AS vencidos,
-    count(*) FILTER (WHERE fila='Follow-up' AND motivo='Retorno para hoje')::int AS "paraHoje",
-    count(*) FILTER (WHERE fila='Follow-up')::int AS followup,
-    count(*) FILTER (WHERE fila='Propostas a retomar')::int AS propostas
+  SELECT ${SQL_CONTADORES_FILA}
   FROM fi`, [empresa, ambiente, FRASE_RETORNO, null, null, hoje, new Date(agora).toISOString(), FRASE_RETORNO_EQUIPE, FRASE_RETORNO_CLIENTE])).rows[0];
   return { mensagens: r.mensagens, vencidos: r.vencidos, paraHoje: r.paraHoje,
     contagens: { 'Follow-up': r.followup, 'Propostas a retomar': r.propostas } };

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {autoriaDaPromessa,classificar,dataPrometida,type Sinal} from './fila-comercial.ts';
+import {autoriaDaPromessa,classificar,dataPrometida,filaDoItem,type Sinal} from './fila-comercial.ts';
+import {AGORA_SEQUENCIAS,HOJE_SEQUENCIAS,SEQUENCIAS} from './fila-comercial-sequencias.ts';
 
 test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
   // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
@@ -44,3 +45,12 @@ const casos:[string,Partial<Sinal>,string|null][]=[
   ['cliente respondeu à proposta',{proposta:horas(50),entrada:horas(3)},'Mensagem aguardando resposta'],
 ];
 for(const [nome,sinal,esperado] of casos) test(nome,()=>assert.equal(classificar({...vazio,...sinal},hoje,agora),esperado));
+
+test('tabela de sequências: promessa, saída e entrada em ordens e datas diferentes dão o motivo e a fila esperados',()=>{
+  const erradas=SEQUENCIAS.flatMap(([nome,s,motivo,fila])=>{
+    const m=classificar(s,HOJE_SEQUENCIAS,AGORA_SEQUENCIAS), f=m?filaDoItem(s,m):null;
+    return m===motivo&&f===fila?[]:[`${nome}: ${m}/${f} (esperado ${motivo}/${fila})`];
+  });
+  assert.deepEqual(erradas,[]);
+  assert.ok(new Set(SEQUENCIAS.map(([,,m])=>m)).size===5,'a tabela cobre os quatro motivos e o fora da fila');
+});

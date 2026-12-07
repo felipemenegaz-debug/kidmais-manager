@@ -765,6 +765,19 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.equal(porMotivo.get("CLIENTE")!.autor, "Gestão Delta");
       assert.equal(porMotivo.get("FECHAMENTO")!.autor, null);
       assert.ok(nov.correcoesDepoisDoPeriodo.itens.every((x) => x.registradoEm.startsWith("2027-01-10")));
+      // Astra r5 (P3): só o resumo consulta as correções de atribuição; nenhum detalhe as lê, e a trilha do resumo continua.
+      const consultas: string[] = [];
+      const espiao = { query: ((texto: string, valores?: readonly unknown[]) => { consultas.push(texto); return tx.query(texto, valores); }) as typeof tx.query };
+      const ehCorrecoes = (t: string) => /ant\.id\s*=\s*a\.substitui_id/.test(t);
+      const resumoEspiado = await resumoConversaoCampanha(espiao, filtro(D, ...NOV));
+      assert.equal(consultas.filter(ehCorrecoes).length, 1, "o resumo consulta as correções uma vez");
+      assert.deepEqual(resumoEspiado.correcoesDepoisDoPeriodo, nov.correcoesDepoisDoPeriodo, "a trilha do resumo continua inteira");
+      assert.ok(resumoEspiado.correcoesDepoisDoPeriodo.quantidade >= 3, "a trilha tem as correções do cenário");
+      for (const b of [nov.safra, nov.movimento]) for (const l of [b.total, ...b.linhas]) for (const indicador of Object.keys(l.indicadores)) {
+        consultas.length = 0;
+        await detalheConversaoCampanha(espiao, { ...filtro(D, ...NOV), leitura: b.leitura, indicador, linha: l.chave });
+        assert.ok(consultas.length > 0 && !consultas.some(ehCorrecoes), `detalhe ${b.leitura}/${l.chave}/${indicador} sem a consulta de correções`);
+      }
       await conferirDetalhe(nov, D, ...NOV);
       await conferirDetalhe(dez, D, ...DEZ);
 
