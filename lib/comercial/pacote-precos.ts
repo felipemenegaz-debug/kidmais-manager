@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
-import { faixasContiguas, pontosDeFaixas, validarFaixas, validarPontos, type FaixaFixa, type PontoPreco } from "./modelo-preco.ts";
+import { faixasContiguas, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarPontos, type FaixaFixa, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
@@ -15,6 +15,8 @@ export type LeituraFaixas = {
   aConfirmar: boolean;
   /** Proposta de conversão, quando aConfirmar e os limites do pacote são conhecidos. */
   proposta?: PontoPreco[];
+  /** Preço por convidado único (o mesmo em todo horário): a conversão parte de valor × convidados. */
+  porConvidado?: { valor: string };
   aviso: string | null;
   /** Quando não editável: as grades como estão na tabela (promocional, nobre, por convidado), só para mostrar. */
   grades?: Array<{ categoria: string; porConvidado: boolean; faixas: FaixaFixa[] }>;
@@ -105,8 +107,21 @@ function naoEditavel(aviso: string, linhas: LinhaPreco[]): LeituraFaixas {
   return { editavel: false, faixas: [], pontos: [], aConfirmar: false, aviso, grades: gradesDe(linhas) };
 }
 
-function classificar(linhas: LinhaPreco[]): LeituraFaixas {
+/** Um valor por convidado, igual em todo horário: uma linha por categoria e todas com o mesmo valor. */
+function valorPorConvidadoUnico(linhas: LinhaPreco[]) {
+  const categorias = new Set(linhas.map((linha) => linha.categoria_horario));
+  const valores = new Set(linhas.map((linha) => Number(linha.valor).toFixed(2)));
+  return categorias.size === linhas.length && valores.size === 1 ? [...valores][0]! : null;
+}
+
+export function classificar(linhas: LinhaPreco[]): LeituraFaixas {
   if (linhas.length === 0) return { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null };
+  if (linhas.every((linha) => linha.tipo_calculo === "POR_CONVIDADO")) {
+    // Felipe, 07/12/2026: por convidado entra na mesma conversão das faixas antigas (proposta preenchida, a confirmar).
+    const valor = valorPorConvidadoUnico(linhas);
+    if (valor) return { editavel: true, faixas: [], pontos: [], aConfirmar: true, porConvidado: { valor }, aviso: null };
+    return naoEditavel(AVISO_POR_CONVIDADO, linhas);
+  }
   if (linhas.some((linha) => linha.tipo_calculo === "POR_CONVIDADO")) return naoEditavel(AVISO_POR_CONVIDADO, linhas);
   if (linhas.every((linha) => linha.tipo_calculo === "PONTO")) {
     if (new Set(linhas.map((linha) => linha.categoria_horario)).size > 1) return naoEditavel(AVISO_HORARIO, linhas);
@@ -163,11 +178,15 @@ export async function lerFaixasPacote(
   const tabela = await tabelaDeHoje(tx, empresaId);
   if (!tabela) return { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null };
   const leitura = classificar(await linhasDaTabela(tx, empresaId, pacoteId, tabela.id));
-  if (leitura.aConfirmar && limites) leitura.proposta = pontosDeFaixas(leitura.faixas, limites);
+  if (leitura.aConfirmar && limites) {
+    leitura.proposta = leitura.porConvidado
+      ? pontosDePorConvidado(leitura.porConvidado.valor, limites)
+      : pontosDeFaixas(leitura.faixas, limites);
+  }
   return leitura;
 }
 
-/** Pacotes da empresa cujo preço corrente ainda é por faixas editáveis (a conversão espera a confirmação do buffet). */
+/** Pacotes cujo preço corrente ainda é por faixas ou por convidado (a conversão espera a confirmação do buffet). */
 export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: string): Promise<Set<string>> {
   const tabela = await tabelaDeHoje(tx, empresaId);
   if (!tabela) return new Set();
@@ -177,7 +196,7 @@ export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: strin
       WHERE pp.tabela_preco_id = $1::uuid
         AND pp.ativo
       GROUP BY pp.pacote_id
-     HAVING bool_and(pp.tipo_calculo = 'FIXO')`,
+     HAVING bool_and(pp.tipo_calculo IN ('FIXO', 'POR_CONVIDADO'))`,
     [tabela.id],
   );
   const ids = new Set<string>();
