@@ -1,4 +1,4 @@
-// Meta CAPI (147): fila — Lead só com consentimento, deduplicação, varredura, posse da reserva, envio, confirmação pela
+// Meta CAPI (147): fila — consentimento por pedido, deduplicação, varredura, posse da reserva, envio, confirmação pela
 // contagem, nova tentativa do lote, rotação da chave e erro só em código.
 // Banco FALSO (DbExecutor em memória por padrão de SQL); a Graph API é um fetch injetado. Nada toca Postgres nem a Meta.
 import assert from 'node:assert/strict';
@@ -44,6 +44,11 @@ function bancoFalso(responder: (sql: string, v: unknown[]) => { rows?: unknown[]
   return { tx, chamadas, transacao: async <T>(fn: (t: DbExecutor) => Promise<T>) => fn(tx) };
 }
 const ehEscopo = (c: Chamada) => c.sql.includes('set_config');
+type LeadGravado = { empresa_id: string; event_id: string; ativacao: number };
+
+function temLead(leads: LeadGravado[], empresaId: string, fechamentoId: string, ativacao: number) {
+  return leads.some((l) => l.empresa_id === empresaId && l.event_id === 'lead-' + fechamentoId && l.ativacao === ativacao);
+}
 
 test('URL de origem: sem consulta nem fragmento; só http(s)', () => {
   assert.equal(urlOrigemCanonica('https://iafest.com.br/b/kidmais/disponibilidade?email=a@b.c#x'), 'https://iafest.com.br/b/kidmais/disponibilidade');
@@ -91,18 +96,37 @@ test('varredura lê páginas por chave antes da deduplicação e salva o último
     assert.match(leitura, /\) <= \(faixa\.fim, faixa\.fim_id/);
     assert.match(leitura, select);
     assert.match(leitura, ordenacao);
-    assert.doesNotMatch(leitura, /NOT EXISTS|DISTINCT|GROUP BY|ROW_NUMBER/);
+    assert.doesNotMatch(leitura, /EXISTS|DISTINCT|GROUP BY|ROW_NUMBER/);
     assert.match(restante, /FROM candidatos WHERE NOT revisao ORDER BY data DESC, chave DESC LIMIT 1/);
     assert.match(restante, /FROM candidatos WHERE revisao ORDER BY data DESC, chave DESC LIMIT 1/);
     assert.match(restante, /revisao ON \(revisao\.data, revisao\.chave\) < \(p\.revisao_fim_data, p\.revisao_fim_id/);
     assert.match(restante, /INSERT INTO meta_capi_cursores[\s\S]*CASE WHEN revisao\.data IS NOT NULL THEN p\.revisao_fim_data END,[\s\S]*CASE WHEN revisao\.data IS NOT NULL THEN p\.revisao_fim_id END/);
     assert.match(restante, /ON CONFLICT \(empresa_id, evento\) DO UPDATE SET ativacao = EXCLUDED.ativacao[\s\S]*revisao_fim_data = EXCLUDED\.revisao_fim_data, revisao_fim_id = EXCLUDED\.revisao_fim_id/);
     assert.match(restante, /NOT EXISTS \(\s*SELECT 1 FROM meta_capi_eventos e\s*WHERE e\.empresa_id = p\.empresa_id AND e\.event_id = '[^']+' \|\| c\.\w+::text\s*OFFSET 0/);
+    assert.match(restante, /INSERT INTO meta_capi_eventos[\s\S]*FROM candidatos c CROSS JOIN progresso p\s+WHERE EXISTS \(\s*SELECT 1 FROM meta_capi_eventos lead\s+WHERE lead\.empresa_id = p\.empresa_id AND lead\.event_id = 'lead-' \|\| c\.fechamento_id::text\s+AND lead\.evento = 'Lead' AND lead\.ativacao = p\.ativacao\s+OFFSET 0\s*\)/);
     assert.match(restante, /ON CONFLICT \(empresa_id, event_id\) DO NOTHING/);
   }
   assert.match(SQL_VARRER_SINAL, /anterior\.confirmado_em >= p\.ligado_em[\s\S]*< \(c\.data, c\.chave\)/);
   assert.match(SQL_VARRER_CONTRATO, /NOT EXISTS \(SELECT 1 FROM contrato_importacoes/);
   assert.match(SQL_VARRER_CONTRATO, /valorFinalContrato[\s\S]*status = 'ASSINADA' ORDER BY v\.numero_versao LIMIT 1/);
+});
+
+test('varredura enfileira sinal e contrato somente com o Lead da empresa e ativação do pedido', async () => {
+  for (const [leads, inseridos] of [
+    [[], 0],
+    [[{ empresa_id: EMP_A, event_id: `lead-${PED}`, ativacao: 2 }], 0],
+    [[{ empresa_id: EMP, event_id: `lead-${PED}`, ativacao: 1 }], 0],
+    [[{ empresa_id: EMP, event_id: `lead-${PED2}`, ativacao: 2 }], 0],
+    [[{ empresa_id: EMP, event_id: `lead-${PED}`, ativacao: 2 }], 1],
+  ] satisfies [LeadGravado[], number][]) {
+    const b = bancoFalso((sql, v) => {
+      if (sql.includes('ORDER BY varrido_em, empresa_id')) return { rows: [{ empresa_id: EMP }] };
+      if (sql === SQL_VARRER_SINAL || sql === SQL_VARRER_CONTRATO) {
+        return { rowCount: Number(temLead(leads, String(v[0]), PED, 2)) };
+      }
+    });
+    assert.deepEqual(await varrer(b.tx), { sinais: inseridos, contratos: inseridos });
+  }
 });
 
 test('reconciliação alcança tardio atrás da página revista mesmo com avanço principal em todo ciclo', async () => {
@@ -185,7 +209,7 @@ test('Purchase: o cursor visível à empresa A só avança por contratos da pró
       const ultimo = assinados.filter((c) => c.empresa === empresa && (!cursor || c.data > cursor.ultima_data))
         .slice(0, limite).at(-1);
       if (ultimo) cursores.set(empresa, { ultima_data: ultimo.data, ultimo_id: ultimo.id });
-      return { rowCount: Number(Boolean(ultimo)) };
+      return { rowCount: 0 }; // Os contratos da origem ainda não têm Lead.
     }
     if (sql.includes('SELECT ultima_data, ultimo_id FROM meta_capi_cursores')) {
       const cursor = cursores.get(String(escopo));
@@ -197,11 +221,11 @@ test('Purchase: o cursor visível à empresa A só avança por contratos da pró
     await escopoDaEmpresaMeta(b.tx, EMP);
     return (await b.tx.query("SELECT ultima_data, ultimo_id FROM meta_capi_cursores WHERE evento = 'Purchase'")).rows;
   };
-  assert.equal((await varrer(b.tx)).contratos, 1);
+  assert.equal((await varrer(b.tx)).contratos, 0);
   assert.deepEqual(await lerCursorDeA(), []);
 
   assinados.unshift(contratoA);
-  assert.equal((await varrer(b.tx)).contratos, 1);
+  assert.equal((await varrer(b.tx)).contratos, 0);
   assert.deepEqual(await lerCursorDeA(), [{ ultima_data: contratoA.data, ultimo_id: contratoA.id }]);
 });
 
@@ -212,12 +236,16 @@ test('espera cresce e para em 6 horas', () => {
 type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean;
   perderPosseNaRenovacao?: number; ativacaoAtual?: () => number;
   configAtual?: () => { ligado: boolean; ativacao: number; versao: number; codigo_teste: string | null };
-  leadDoFormulario?: boolean; emailAtual?: () => string; conversoesDoFormulario?: boolean; fbcInicial?: string; ativacaoConversoes?: number };
+  leadDoFormulario?: boolean; emailAtual?: () => string; conversoesDoFormulario?: boolean; fbcInicial?: string;
+  ativacaoConversoes?: number; outroLead?: LeadGravado };
 const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
   let renovacoes = 0;
   let hashesLeadGravados: HashesContato = opcoes.doisComContato ? { em: [sha256Hex('ana@ex.com')] } : {};
-  let leadGravado = !opcoes.leadDoFormulario;
+  const leads: LeadGravado[] = opcoes.leadDoFormulario ? [] : [PED, PED2].map((pedido) => ({
+    empresa_id: EMP, event_id: 'lead-' + pedido, ativacao: 1,
+  }));
+  if (opcoes.outroLead) leads.push(opcoes.outroLead);
   let fbcGravado = opcoes.fbcInicial ?? null;
   const cif = opcoes.cifrado ?? cifrarTokenMeta(TOKEN, EMP, env);
   const reservados = [
@@ -232,7 +260,7 @@ function cenario(opcoes: Opcoes = {}) {
       assert.deepEqual(v.slice(0, 5), [EMP, PED2, 'lead-' + PED2, 'https://iafest.com.br/b/buffet-b/fechamento', 1]);
       hashesLeadGravados = structuredClone(v[5] as HashesContato);
       fbcGravado = v[6] as string | null;
-      leadGravado = true;
+      leads.push({ empresa_id: EMP, event_id: 'lead-' + PED2, ativacao: 1 });
       return { rowCount: 1 };
     }
     if (sql.includes('ORDER BY varrido_em, empresa_id')) return { rows: [] };
@@ -242,7 +270,9 @@ function cenario(opcoes: Opcoes = {}) {
     if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) {
       assert.match(sql, /RETURNING[\s\S]*e\.ativacao/);
       assert.match(sql, /RETURNING[\s\S]*e\.hashes_lead/);
+      assert.match(sql, /\(e\.evento = 'Lead' OR EXISTS \(\s*SELECT 1 FROM meta_capi_eventos lead\s+WHERE lead\.empresa_id = e\.empresa_id AND lead\.event_id = 'lead-' \|\| e\.fechamento_id::text\s+AND lead\.evento = 'Lead' AND lead\.ativacao = e\.ativacao\s+OFFSET 0\s*\)\) AS tem_consentimento/);
       assert.match(sql, /CASE WHEN e\.evento = 'Lead' THEN e\.fbc ELSE \(\s*SELECT l\.fbc FROM meta_capi_eventos l\s*WHERE l\.empresa_id = e\.empresa_id AND l\.fechamento_id = e\.fechamento_id\s*AND l\.ativacao = e\.ativacao\s*AND l\.event_id = 'lead-' \|\| e\.fechamento_id::text AND l\.evento = 'Lead'/);
+      const leadGravado = temLead(leads, EMP, PED2, 1);
       const lote = opcoes.leadDoFormulario ? (leadGravado ? [reservados[1]] : []) : reservados;
       const conversoes = opcoes.conversoesDoFormulario ? [PED, PED2].flatMap((pedido) => [
         { ...reservados[0], id: `s-${pedido}`, event_id: `sinal-${pedido}`, evento: 'SinalConfirmado', fechamento_id: pedido },
@@ -252,6 +282,7 @@ function cenario(opcoes: Opcoes = {}) {
         const ativacao = r.evento === 'Lead' ? 1 : (opcoes.ativacaoConversoes ?? 1);
         return {
           ...r, ativacao, hashes_lead: r.evento === 'Lead' ? hashesLeadGravados : null,
+          tem_consentimento: r.evento === 'Lead' || temLead(leads, r.empresa_id, r.fechamento_id, ativacao),
           fbc: leadGravado && r.fechamento_id === PED2 && ativacao === 1 ? fbcGravado : null,
         };
       }) };
@@ -460,34 +491,40 @@ test(`Lead mantém o contato do pedido nas tentativas: ${nome}`, async () => {
   assert.doesNotMatch(JSON.stringify(corpo), /fbp|fbclid|client_ip_address|client_user_agent/);
 });
 
-test('Sinal e Purchase só enviam o fbc do Lead do mesmo pedido e empresa', async () => {
+test('Sinal e Purchase com consentimento enviam o fbc do Lead do pedido', async () => {
   const banco = cenario({ leadDoFormulario: true, conversoesDoFormulario: true });
   const g = graphFalso();
-  await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
-  assert.equal(g.enviados[0].corpo.data.length, 4);
-  assert.ok(g.enviados[0].corpo.data.every((e) => !('fbc' in e.user_data)));
-
   await registrarLeadDoPedido(banco.tx, EMP, PED2, 1, { em: [sha256Hex('cliente@ex.com')] },
     'https://iafest.com.br/b/buffet-b/fechamento', FBC);
-  await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
-  const eventos = g.enviados[1].corpo.data;
-  assert.deepEqual(eventos.filter((e) => e.user_data.fbc === FBC).map((e) => e.event_id),
+  const resumo = await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
+  const eventos = g.enviados[0].corpo.data;
+  assert.deepEqual(eventos.map((e) => e.event_id),
     [`lead-${PED2}`, `sinal-${PED2}`, `purchase-${PED2}`]);
-  assert.ok(eventos.filter((e) => e.event_id.endsWith(PED)).every((e) => !('fbc' in e.user_data)));
+  assert.ok(eventos.every((e) => e.user_data.fbc === FBC));
+  assert.equal(resumo.enviados, 3);
+  assert.equal(resumo.descartados, 2);
 });
 
-test('Sinal e Purchase de uma nova ativação seguem sem o fbc do Lead anterior', async () => {
-  const banco = cenario({
-    leadDoFormulario: true, conversoesDoFormulario: true, ativacaoConversoes: 2, ativacaoAtual: () => 2,
-    configAtual: () => ({ ligado: true, ativacao: 2, versao: 1, codigo_teste: null }),
-  });
-  await registrarLeadDoPedido(banco.tx, EMP, PED2, 1, { em: [sha256Hex('cliente@ex.com')] },
-    'https://iafest.com.br/b/buffet-b/fechamento', FBC);
-  const g = graphFalso();
-  await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
-  const eventos = g.enviados[0].corpo.data.filter((e) => e.event_id.endsWith(PED2));
-  assert.deepEqual(eventos.map((e) => e.event_name), ['SinalConfirmado', 'Purchase']);
-  assert.ok(eventos.every((e) => !('fbc' in e.user_data)));
+test('Sinal e Purchase antigos na fila são descartados sem Lead da empresa e ativação vigentes', async () => {
+  for (const outroLead of [
+    undefined,
+    { empresa_id: EMP_A, event_id: `lead-${PED2}`, ativacao: 2 },
+    { empresa_id: EMP, event_id: `lead-${PED2}`, ativacao: 1 },
+  ]) {
+    const banco = cenario({
+      leadDoFormulario: true, conversoesDoFormulario: true, ativacaoConversoes: 2, ativacaoAtual: () => 2, outroLead,
+    });
+    const g = graphFalso();
+    const resumo = await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
+    assert.equal(g.enviados.length, 0);
+    assert.equal(resumo.enviados, 0);
+    assert.equal(resumo.descartados, 4 + Number(outroLead?.empresa_id === EMP));
+    assert.ok(!banco.chamadas.some((c) => c.sql.includes('LEFT JOIN clientes')));
+    const descartes = banco.chamadas.filter((c) => c.sql.includes("estado='DESCARTADO'") && c.valores[2] === 'SEM_CONSENTIMENTO');
+    assert.deepEqual(descartes.map((c) => c.valores), [PED, PED2].flatMap((pedido) => [
+      [`s-${pedido}`, posseDa(banco), 'SEM_CONSENTIMENTO'], [`p-${pedido}`, posseDa(banco), 'SEM_CONSENTIMENTO'],
+    ]));
+  }
 });
 
 test('posse: conclusão de uma reserva vencida (posse_id trocado) não altera a linha', async () => {
