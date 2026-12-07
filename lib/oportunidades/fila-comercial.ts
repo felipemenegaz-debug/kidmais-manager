@@ -6,8 +6,8 @@ import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
 
 /*
  * Regra da fila comercial. `dataPrometida` e `classificar` são a referência legível da regra; a leitura usa a mesma regra
- * em SQL (sqlDataPrometida, sqlMotivo e sqlFilaDoItem), para classificar, ordenar, contar e paginar no banco. Um teste de
- * paridade compara as duas sobre uma matriz de casos.
+ * em SQL (sqlDataPrometida, sqlSituacoes/sqlMotivo, sqlFilaDoItem e sqlDataDoItem), para classificar, ordenar, contar e
+ * paginar no banco. Um teste de paridade compara as duas sobre uma matriz de casos (fila-comercial-sequencias.test-apoio.ts).
  */
 
 // Só compromissos afirmativos com data explícita. A data da festa e perguntas sobre disponibilidade não são retornos.
@@ -56,30 +56,68 @@ export type Sinal = {
   data: string | null; entrada: string | null; saida: string | null; envio?: string | null;
   proposta: string | null; feita: string | null; prometidaEm?: string | null; acaoCriadaEm?: string | null;
 };
-export function classificar(s: Sinal, hoje: string, agora: number) {
-  const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
-  const entrada = instante(s.entrada), saida = instante(s.saida), feita = instante(s.feita);
-  if (s.data && s.data > hoje) return null;
-  // Uma interação recente (inclusive envio ainda em andamento) dá tempo à conversa mesmo quando há tarefa agendada.
-  if (agora - Math.max(entrada, saida, instante(s.envio)) < 3_600_000) return null;
-  // O retorno está cumprido quando a equipe respondeu depois da promessa (e da ação) e no dia prometido ou depois. Uma
-  // entrada do cliente depois disso não o reabre: é mensagem nova, classificada como tal (Astra r5).
-  if (s.data && saida > Math.max(instante(s.prometidaEm), instante(s.acaoCriadaEm)) && saida >= Date.parse(s.data+'T00:00:00-03:00')) {
-    return entrada > Math.max(saida, feita) ? 'Mensagem aguardando resposta' : null;
-  }
-  if (s.data) return s.data < hoje ? 'Retorno vencido' : 'Retorno para hoje';
-  if (entrada > Math.max(saida, feita)) return 'Mensagem aguardando resposta';
-  const proposta = instante(s.proposta);
-  if (s.proposta && proposta >= feita && entrada <= proposta
-      && agora - Math.max(proposta, saida) >= 48 * 3_600_000) return 'Proposta aguardando cliente';
-  return null;
+/*
+ * Redesenho após o Astra r6: situações independentes, calculadas dos mesmos fatos, e uma ordem única de prioridade, sem
+ * retorno antecipado. Um compromisso cumprido só deixa de ser candidato; o resto da avaliação segue.
+ * - compromisso: a promessa e a ação aberta formam um compromisso só, com a data mais tarde das duas (a ação reagenda a
+ *   promessa; é o `data` da CTE ef). Está cumprido quando a equipe respondeu depois da promessa e da ação e no dia do
+ *   compromisso ou depois; uma entrada do cliente depois disso não o reabre.
+ * - compromissoFuturo: data depois de hoje. Tira o alvo da fila (tem dia marcado).
+ * - janela: interação (entrada, saída ou envio sem comprovação) há menos de 1 h. Tira o alvo da fila.
+ * - retornoVencido / retornoHoje: compromisso pendente (não cumprido) com data antes de hoje / hoje.
+ * - mensagem: entrada do cliente depois da última saída e da última ação concluída.
+ * - proposta: proposta enviada depois da última ação concluída, sem entrada depois dela, e 48 h sem saída.
+ */
+const H = 3_600_000;
+const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
+type Situacao = 'compromissoFuturo' | 'janela' | 'retornoVencido' | 'retornoHoje' | 'mensagem' | 'proposta';
+export type Motivo = 'Retorno vencido' | 'Retorno para hoje' | 'Mensagem aguardando resposta' | 'Proposta aguardando cliente';
+/** A ordem única de prioridade: a primeira situação presente decide o motivo (null = fora da fila). TS, SQL e ?resumo. */
+export const PRIORIDADE_FILA: readonly (readonly [Situacao, Motivo | null])[] = [
+  ['compromissoFuturo', null],
+  ['janela', null],
+  ['retornoVencido', 'Retorno vencido'],
+  ['retornoHoje', 'Retorno para hoje'],
+  ['mensagem', 'Mensagem aguardando resposta'],
+  ['proposta', 'Proposta aguardando cliente'],
+];
+const MOTIVOS_RETORNO: readonly string[] = ['Retorno vencido', 'Retorno para hoje'];
+
+/** As situações do alvo, cada uma calculada sozinha (referência de sqlSituacoes). */
+export function situacoes(s: Sinal, hoje: string, agora: number): Record<Situacao, boolean> {
+  const entrada = instante(s.entrada), saida = instante(s.saida), feita = instante(s.feita), proposta = instante(s.proposta);
+  const cumprido = Boolean(s.data) && saida > Math.max(instante(s.prometidaEm), instante(s.acaoCriadaEm))
+    && saida >= Date.parse(s.data + 'T00:00:00-03:00');
+  const pendente = Boolean(s.data) && !cumprido;
+  return {
+    compromissoFuturo: Boolean(s.data) && s.data! > hoje,
+    janela: agora - Math.max(entrada, saida, instante(s.envio)) < H,
+    retornoVencido: pendente && s.data! < hoje,
+    retornoHoje: pendente && s.data === hoje,
+    mensagem: entrada > Math.max(saida, feita),
+    proposta: Boolean(s.proposta) && proposta >= feita && entrada <= proposta && agora - Math.max(proposta, saida) >= 48 * H,
+  };
 }
 
-/** Fila do item classificado (referência de sqlFilaDoItem). */
+export function classificar(s: Sinal, hoje: string, agora: number): Motivo | null {
+  const sit = situacoes(s, hoje, agora);
+  return PRIORIDADE_FILA.find(([situacao]) => sit[situacao])?.[1] ?? null;
+}
+
+/** Proposta ainda em aberto: enviada depois da última ação concluída e sem entrada do cliente depois dela. */
+function propostaAtiva(s: Sinal) {
+  return Boolean(s.proposta) && instante(s.proposta) >= instante(s.feita) && (!s.entrada || instante(s.entrada) <= instante(s.proposta));
+}
+/**
+ * Fila do item classificado (referência de sqlFilaDoItem): "Propostas a retomar" quando o motivo é a proposta ou um
+ * retorno (vencido ou de hoje) sobre proposta em aberto; "Follow-up" no resto (mensagem nova inclusive).
+ */
 export function filaDoItem(s: Sinal, motivo: string) {
-  const instante = (v: string | null | undefined) => v ? new Date(v).getTime() : -Infinity;
-  return motivo === 'Proposta aguardando cliente' || Boolean(s.proposta && s.data && instante(s.proposta) >= instante(s.feita)
-    && (!s.entrada || instante(s.entrada) <= instante(s.proposta))) ? 'Propostas a retomar' : 'Follow-up';
+  return motivo === 'Proposta aguardando cliente' || (MOTIVOS_RETORNO.includes(motivo) && propostaAtiva(s)) ? 'Propostas a retomar' : 'Follow-up';
+}
+/** Data do item: a do compromisso só quando ele é o motivo (retorno vencido ou de hoje); nos outros motivos, nenhuma. */
+export function dataDoItem(motivo: string | null, data: string | null) {
+  return motivo !== null && MOTIVOS_RETORNO.includes(motivo) ? data : null;
 }
 
 const inf = (c: string) => `coalesce(${c}, '-infinity'::timestamptz)`;
@@ -113,25 +151,36 @@ export function sqlAutoriaPromessa(direcao: string, texto: string, regexEquipe: 
 }
 
 type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string; acaoCriadaEm: string };
-/** `classificar` em SQL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
-export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
-  return `CASE
-    WHEN ${s.data} > ${hoje} THEN NULL
-    WHEN greatest(${inf(s.entrada)}, ${inf(s.saida)}, ${inf(s.envio)}) > ${agora} - interval '1 hour' THEN NULL
-    WHEN ${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)})
-      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz
-      THEN CASE WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta' END
-    WHEN ${s.data} IS NOT NULL THEN CASE WHEN ${s.data} < ${hoje} THEN 'Retorno vencido' ELSE 'Retorno para hoje' END
-    WHEN ${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}) THEN 'Mensagem aguardando resposta'
-    WHEN ${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND ${inf(s.entrada)} <= ${s.proposta}
-      AND greatest(${s.proposta}, ${inf(s.saida)}) <= ${agora} - interval '48 hours' THEN 'Proposta aguardando cliente'
-  END`;
+/** `situacoes` em SQL: cada situação é uma expressão booleana que nunca dá NULL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
+export function sqlSituacoes(s: ColunasSinal, hoje: string, agora: string): Record<Situacao, string> {
+  const cumprido = `coalesce(${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)})
+      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz, false)`;
+  const pendente = `(${s.data} IS NOT NULL AND NOT ${cumprido})`;
+  return {
+    compromissoFuturo: `coalesce(${s.data} > ${hoje}, false)`,
+    janela: `(greatest(${inf(s.entrada)}, ${inf(s.saida)}, ${inf(s.envio)}) > ${agora} - interval '1 hour')`,
+    retornoVencido: `coalesce(${pendente} AND ${s.data} < ${hoje}, false)`,
+    retornoHoje: `coalesce(${pendente} AND ${s.data} = ${hoje}, false)`,
+    mensagem: `(${inf(s.entrada)} > greatest(${inf(s.saida)}, ${inf(s.feita)}))`,
+    proposta: `coalesce(${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND ${inf(s.entrada)} <= ${s.proposta}
+      AND greatest(${s.proposta}, ${inf(s.saida)}) <= ${agora} - interval '48 hours', false)`,
+  };
 }
-/** Fila do item já classificado: propostas a retomar ou follow-up. */
+const literal = (m: string | null) => m === null ? 'NULL' : `'${m}'`;
+/** `classificar` em SQL: a mesma PRIORIDADE_FILA sobre sqlSituacoes. */
+export function sqlMotivo(s: ColunasSinal, hoje: string, agora: string) {
+  const sit = sqlSituacoes(s, hoje, agora);
+  return `CASE ${PRIORIDADE_FILA.map(([situacao, motivo]) => `WHEN ${sit[situacao]} THEN ${literal(motivo)}`).join('\n    ')} END`;
+}
+/** `filaDoItem` em SQL, sobre o item já classificado. */
 export function sqlFilaDoItem(s: ColunasSinal, motivo: string) {
-  return `CASE WHEN ${motivo} = 'Proposta aguardando cliente' OR (${s.proposta} IS NOT NULL AND ${s.data} IS NOT NULL
-      AND ${s.proposta} >= ${inf(s.feita)} AND (${s.entrada} IS NULL OR ${s.entrada} <= ${s.proposta}))
+  return `CASE WHEN ${motivo} = 'Proposta aguardando cliente' OR (${motivo} IN (${MOTIVOS_RETORNO.map(literal).join(',')})
+      AND ${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND (${s.entrada} IS NULL OR ${s.entrada} <= ${s.proposta}))
     THEN 'Propostas a retomar' ELSE 'Follow-up' END`;
+}
+/** `dataDoItem` em SQL. */
+export function sqlDataDoItem(motivo: string, data: string) {
+  return `CASE WHEN ${motivo} IN (${MOTIVOS_RETORNO.map(literal).join(',')}) THEN ${data} END`;
 }
 
 type Item = { id: string; tipo: 'CONTATO' | 'FECHAMENTO'; nome: string;
@@ -208,7 +257,7 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
 export async function filaComercial(tx: DbExecutor, empresa: string, hoje: string, agora = Date.now(), alvo?: Alvo, pagina?: Pagina) {
   const ambiente = ambienteDoDeploy();
   const resultado = await tx.query<Item & { total: number }>(`${sqlFilaClassificada(ambiente)}
-  SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",pg.data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
+  SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",${sqlDataDoItem('pg.motivo', 'pg.data')} AS data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
     pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg."acaoCriadaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
   FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $11::int OFFSET $10::int) pg ON true
   ORDER BY ${ORDEM('pg')}`, [empresa, ambiente, FRASE_RETORNO, alvo?.id ?? null, alvo?.tipo ?? null,

@@ -81,8 +81,9 @@ function mascararProfundo(valor: unknown, chave: string | null, livre: (t: strin
 }
 
 /**
- * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (o do Wall-e mais RG e telefone
- * de 8 dígitos: lib/integracoes/mcp/ocultar-texto-livre.ts), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
+ * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (e-mail inteiro, RG e toda
+ * sequência de 8 dígitos ou mais fora de data, hora e valor, depois o do Wall-e: lib/integracoes/mcp/ocultar-texto-livre.ts),
+ * em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
  * estão. A TELA recebe o texto completo. Quem corrigiu e o motivo das correções de atribuição não saem para a IA
  * (semAutoriaDasCorrecoes). Números, ids, datas e níveis são idênticos aos do painel:
  * MCP = mascararConversaoParaIa(painel).

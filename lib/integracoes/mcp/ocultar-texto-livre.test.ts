@@ -29,13 +29,31 @@ const OCULTADOS: [string, string][] = [
   ["Telefone fixo: 34567890. RG: 12.345.678-9.", `Telefone fixo: ${T}. RG: ${D}.`],
 ];
 
-/** Não são dado pessoal: ficam iguais (valores em reais, datas, quantidades, rótulos sem número). */
+/** Exceções e números curtos: ficam iguais (valores em reais, datas, horas, quantidades, rótulos sem número). */
 const INTACTOS = [
-  "R$ 1.234,56", "R$ 12.345.678,00", "R$ 34567890", "R$ 3456 7890", "R$ 2.500,00", "04/12/2026", "2026-12-04", "20261204",
-  "2026-12-04T10:00:00.000Z", "12 contratos", "1.234 pedidos", "35,5%", "Campanha Dia das Mães 2026", "2026 2027",
-  "contato 2026-12-04", "contato 04/12/2026", "fone 12 convidados", "ref 12345678", "pedido 1234-5678", "10:30",
-  "RG", "identidade", "telefone fixo", "RG 1234", "Org 12345678", "ORG 123456789", "Telefone: ", "RG: ",
+  "R$ 1.234,56", "R$ 12.345.678,00", "R$ 34567890", "R$ 2.500,00", "04/12/2026", "2026-12-04",
+  "2026-12-04T10:00:00.000Z", "12 contratos", "1.234 pedidos", "35,5%", "Campanha Dia das Mães 2026",
+  "contato 2026-12-04", "contato 04/12/2026", "fone 12 convidados", "pedido 1234567", "10:30",
+  "RG", "identidade", "telefone fixo", "RG 1234", "Telefone: ", "RG: ",
 ];
+
+/**
+ * Custo aceito do redesenho (Astra r6): número longo que não é contato também sai, porque a regra não tenta adivinhar
+ * o que é telefone (pedido, protocolo, referência, data compacta, par de anos colado por espaço).
+ */
+const CUSTO_ACEITO: [string, string][] = [
+  ["20261204", T], ["2026 2027", T], ["ref 12345678", `ref ${T}`], ["pedido 1234-5678", `pedido ${T}`],
+  ["Org 12345678", `Org ${T}`], ["ORG 123456789", `ORG ${T}`], ["R$ 3456 7890", `R$ ${T}`],
+  ["pedido 34567890", `pedido ${T}`], ["Pedido 34567890ABC", `Pedido ${T}ABC`], ["pedido nº 34567890", `pedido no ${T}`],
+  ["nº do pedido: 3456 7890", `no do pedido: ${T}`], ["protocolo 34567890", `protocolo ${T}`], ["código 34567890", `código ${T}`],
+  ["ref. 34567890", `ref. ${T}`], ["referência 3456.7890", `referência ${T}`], ["34567890ABC", `${T}ABC`],
+  ["contato 20261204", `contato ${T}`], ["contato 2026 2027", `contato ${T}`], ["telefone 20261204", `telefone ${T}`],
+  ["contato 2026.2027", `contato ${T}`],
+];
+
+test("ocultador do assistente: número longo que não é contato também sai (custo aceito)", () => {
+  for (const [entrada, esperado] of CUSTO_ACEITO) assert.equal(ocultar(entrada), esperado, entrada);
+});
 
 /** Frases inteiras: o dado sai, a pontuação e o resto da frase ficam (saída completa fixada). */
 const FRASES: [string, string][] = [
@@ -58,24 +76,11 @@ const FRASES: [string, string][] = [
   ["RG 12 345 678 2 adultos", `RG ${D} 2 adultos`],
   ["RG 123456789 2 adultos", `RG ${D} 2 adultos`],
   ["identidade 12.345.678-X 4 convidados", `identidade ${D} 4 convidados`],
-  // referência comercial depois de rótulo fica; telefone sem rótulo continua oculto
-  ["pedido 34567890", "pedido 34567890"],
-  ["Pedido 34567890ABC", "Pedido 34567890ABC"],
-  ["pedido nº 34567890", "pedido no 34567890"],
-  ["nº do pedido: 3456 7890", "no do pedido: 3456 7890"],
-  ["protocolo 34567890", "protocolo 34567890"],
-  ["código 34567890", "código 34567890"],
-  ["ref. 34567890", "ref. 34567890"],
-  ["referência 3456.7890", "referência 3456.7890"],
-  ["34567890ABC", "34567890ABC"],
+  // número curto fica; todo número de 8 dígitos ou mais sai, com ou sem rótulo
   ["pedido 1234 e telefone 34567890", `pedido 1234 e telefone ${T}`],
-  ["Bia 34567890 fez o pedido 34567891", `Bia ${T} fez o pedido 34567891`],
-  // data compacta e par de anos depois de rótulo de contato
-  ["contato 20261204", "contato 20261204"],
-  ["contato 2026 2027", "contato 2026 2027"],
-  ["telefone 20261204", "telefone 20261204"],
-  ["contato 2026.2027", "contato 2026.2027"],
-  ["contato 34567890 em 20261204", `contato ${T} em 20261204`],
+  ["Bia 34567890 fez o pedido 34567891", `Bia ${T} fez o pedido ${T}`],
+  ["contato 34567890 em 20261204", `contato ${T} em ${T}`],
+  ["contato 34567890 em 04/12/2026", `contato ${T} em 04/12/2026`],
 ];
 
 test("ocultador do assistente: frases com pontuação, RG com limites, referências e datas depois de rótulo", () => {
