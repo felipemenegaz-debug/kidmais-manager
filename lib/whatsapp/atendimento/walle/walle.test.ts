@@ -4701,7 +4701,9 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     // Astra r9, P1: sem artigo, "aceita pagar boleto com Pix" segue a regra de pagar.
     'Aceita pagar boleto com Pix, por favor?',
     // Astra r10, P1: boleto logo depois de pagar, sem artigo.
-    'Pode pagar boletos, por favor.']) {
+    'Pode pagar boletos, por favor.',
+    // Astra r11, P1: o boleto em qualquer posição da lista sem preposição, nas duas ordens.
+    'Pode pagar cheques e boletos, por favor.', 'Pode pagar boletos e cheques, por favor.']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
     assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
@@ -4713,7 +4715,9 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     // Astra r9, P2: plural do meio (sem resposta aprovada) e "como vocês estão?".
     'Aceitam cheques?', 'Oi, como vocês estão? Aceitam Pix?', 'Aceitam pagamento no cartão?', 'Aceitam Pix ou cartão?',
     // Astra r10, P2: agradecimento completo e artigo no plural; "aceitam boletos?" continua consulta.
-    'Aceitam Pix? Obrigado pela atenção!', 'Aceitam os cartões de crédito?', 'Aceitam boletos?']) {
+    'Aceitam Pix? Obrigado pela atenção!', 'Aceitam os cartões de crédito?', 'Aceitam boletos?',
+    // Astra r11: com preposição, a lista é de meios.
+    'Pode pagar com cheque ou boleto?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), FORMAS, t);
     assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);

@@ -117,7 +117,7 @@ export default function ConfiguracaoAtendimento() {
         {dados.wallE?.disponivel && mostrarSugestaoParcelamento(config.perguntas, LIMITE_PERGUNTAS_APROVADAS) && <div className={styles.semFonte} role="note" aria-labelledby="sugestao-parcelamento">
           <h4 id="sugestao-parcelamento">Sugestão: parcelamento</h4>
           <p className={styles.nota}>O Wall-e já informa as formas de pagamento e os descontos cadastrados em <Link href="/admin/configuracoes/descontos">Descontos e formas de pagamento</Link>. Em quantas vezes o cliente pode parcelar (e se aceita boleto ou dinheiro) não fica lá: sem uma resposta aprovada, ele diz que isso é definido na contratação.</p>
-          <p className={styles.nota}>A resposta aprovada vale para a pergunta escrita exatamente assim. As outras formas de perguntar continuam recebendo as formas de pagamento cadastradas.</p>
+          <p className={styles.nota}>A resposta aprovada vale para a pergunta escrita exatamente assim. As demais perguntas de pré-venda que o Wall-e reconhece recebem as formas de pagamento cadastradas; outras redações podem seguir para a equipe.</p>
           <div><button type="button" onClick={usarSugestaoParcelamento}>Responder “{PERGUNTA_SUGERIDA_PARCELAMENTO}”</button></div>
         </div>}
         {esgotado && <p className={styles.limiteEsgotado} role="status">Limite de {LIMITE_PERGUNTAS_APROVADAS} respostas aprovadas atingido: remova uma resposta para criar outra.</p>}

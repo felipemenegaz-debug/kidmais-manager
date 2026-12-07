@@ -93,7 +93,10 @@ const COBRANCA_COMO_OBJETO = new RegExp('\\b(?:pagar|parcelar|dividir|pago|parce
   + '(?:' + MEIO + '|parcelas?|cobrancas?|faturas?|contas?|mensalidades?|sinal|saldo|restante|boletos)\\b'
   // Astra r10: boleto, parcela ou cobrança logo depois do verbo, mesmo sem artigo ("pode pagar boletos"), é a cobrança.
   // "Pagar pix" e "pagar com boleto" continuam consulta; "aceitam boletos?" não tem o verbo.
-  + '|\\b(?:pagar|parcelar|dividir|pago|parcelo|divido|pagamos|parcelamos|dividimos) (?:boletos?|parcelas?|cobrancas?|faturas?|contas?|mensalidades?)\\b');
+  // Astra r11: em qualquer posição de uma lista sem preposição ("pagar cheques e boletos" como "pagar boletos e cheques").
+  + '|\\b(?:pagar|parcelar|dividir|pago|parcelo|divido|pagamos|parcelamos|dividimos) '
+  + '(?:(?:o |a |os |as |um |uma )?' + MEIO + ' (?:e|ou) )*(?:o |a |os |as |um |uma )?'
+  + '(?:boletos?|parcelas?|cobrancas?|faturas?|contas?|mensalidades?)\\b');
 /**
  * Pergunta de pré-venda conhecida sobre formas de pagamento: a MENSAGEM INTEIRA, sem saudação nem cortesia, é uma das
  * perguntas fechadas. Astra r5 (decisão de Felipe): mensagem mista ("Aceitam Pix? Me manda os dados bancários.",

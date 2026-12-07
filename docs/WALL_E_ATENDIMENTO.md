@@ -3039,7 +3039,8 @@ Decisão de Felipe (abordagem híbrida, sem migration):
 - Pagamento de uma festa (chave Pix, comprovante, "paguei o sinal", "receberam o pix?") continua indo para a equipe.
 
 Limite conhecido: a resposta aprovada sobre parcelamento vale só para a pergunta igual (regra "só igualdade" de 27/11).
-Outras formas de perguntar recebem a resposta pelas regras.
+As demais perguntas de pré-venda reconhecidas (lista fechada, mensagem inteira) recebem a resposta pelas regras; outras
+redações podem seguir para a equipe.
 
 Arquivos: `walle/formas-pagamento.ts` (texto), `walle/resolver.ts` (`dizerFormasPagamento`, `PIX_COMO_FORMA`),
 `walle/entendimento.ts` (sinal "quantas vezes/como funciona o pagamento"), `walle/fontes-postgres.ts`
