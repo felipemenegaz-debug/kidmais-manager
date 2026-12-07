@@ -4,6 +4,7 @@ import { CAMPOS_OBRIGATORIOS } from "./campos.ts";
 import { conteudoRascunhoSchema, diagnosticoModelo, problemasDoConteudo } from "./conteudo.ts";
 import { ESQUELETO_CONTRATO, MARCA_ESCREVER, NOME_RASCUNHO_DO_ZERO, trechosAEscrever } from "./esqueleto.ts";
 import { acaoModeloEmUsoSchema } from "./rota-schemas.ts";
+import { documentoDaPrevia } from "./servico.ts";
 import { avisoDoZeroAberto, desfechoRascunhoEncerrado, estadoNuncaTeveModelo } from "../../../components/admin/modelo-contrato/emUso.ts";
 
 /** Área Documentos (D-DOC-2 de Felipe, 07/12/2026): "Criar do zero" com o esqueleto B, sem texto jurídico pronto. */
@@ -29,6 +30,24 @@ test("publicar: a marca do esqueleto bloqueia e diz onde; sem marca, o bloqueio 
   const marcado = { ...escrito, titulo: "[Escreva aqui o título]", preambulo: [`${MARCA_ESCREVER}]`], observacoes: ["ok", `${MARCA_ESCREVER} algo]`] };
   marcado.clausulas = [{ titulo: "[ESCREVA AQUI]", texto: marcado.clausulas[0].texto }, ...marcado.clausulas.slice(1)];
   assert.deepEqual(trechosAEscrever(marcado), ["o título", "o preâmbulo", "Cláusula 1", "as observações"]);
+  // Contratada e cidade da assinatura também vão ao documento (revisão Astra r1).
+  const naCidade = { ...escrito, cidadeAssinatura: "[escreva aqui a cidade]", contratada: { ...escrito.contratada, representante: "[Escreva aqui o nome]" } };
+  assert.deepEqual(problemasDoConteudo(naCidade), ['Escreva o texto no lugar de "[escreva aqui …]" em: os dados da contratada, a cidade da assinatura.']);
+  // A mensagem das marcas vem primeiro: o limite de 4 mensagens da recusa nunca a corta.
+  const muitos = { ...ESQUELETO_CONTRATO, clausulas: ESQUELETO_CONTRATO.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\{\{[^}]+\}\}/g, "") })) };
+  const p = problemasDoConteudo(muitos);
+  assert.ok(p.length > 4);
+  assert.match(p[0], /^Escreva o texto no lugar de "\[escreva aqui …\]" em: Cláusula 1/);
+});
+
+test("Ver em PDF: com o modelo em uso, a prévia identifica a versão e o modelo dele; sem, segue a prévia do rascunho", () => {
+  const escrito = { ...ESQUELETO_CONTRATO, contratada: { nome: "Buffet Teste Ltda", documento: "", endereco: "", representante: "" }, cidadeAssinatura: "Goiânia/GO",
+    clausulas: ESQUELETO_CONTRATO.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\[escreva aqui[^\]]*\]/g, "Texto do buffet.") })) };
+  const emUso = documentoDaPrevia(escrito, { modelo: { id: ID, versao: 2 } });
+  assert.equal(emUso.templateVersao, 2);
+  assert.equal(emUso.modeloCodigo, "EMPRESA_6F1C2B8E3D4A_V2");
+  assert.match(JSON.stringify(emUso), /Modelo de contrato da empresa, versão 2\./);
+  assert.equal(documentoDaPrevia(escrito).templateVersao, 1);
 });
 
 test("corpo do POST: criar sem modeloId; ver com modeloId; nada a mais", () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CAMPOS_CONTRATO, CAMPOS_OBRIGATORIOS, campoConhecido, camposUsados, rotuloDoCampo } from "./campos.ts";
-import { trechosAEscrever } from "./esqueleto.ts";
+import { mensagemMarcas, trechosAEscrever } from "./esqueleto.ts";
 
 /**
  * Conteúdo do modelo de contrato de uma empresa: o texto jurídico DA EMPRESA, com {{campos}} da lista fechada no
@@ -105,11 +105,12 @@ export function problemasDoConteudo(c: ConteudoModelo): string[] {
   const usados = new Set(textosDoConteudo(c).flatMap(camposUsados));
   const nasClausulas = usadosNasClausulas(c);
   const problemas: string[] = [];
+  // Contrato criado do zero: a marca "[escreva aqui …]" do esqueleto não pode ser publicada (D-DOC-2, 07/12/2026).
+  // Primeira da lista, para nunca ser cortada pelo limite de mensagens da recusa (revisão Astra r1).
+  const aEscrever = trechosAEscrever(c);
+  if (aEscrever.length) problemas.push(mensagemMarcas(aEscrever));
   for (const campo of usados) if (!campoConhecido(campo)) problemas.push(`O campo {{${campo}}} não existe. Use um campo da lista.`);
   for (const campo of CAMPOS_OBRIGATORIOS) if (!nasClausulas.has(campo)) problemas.push(`Falta nas cláusulas: ${rotuloDoCampo(campo)}.`);
   if (/\{\{(?![a-z_.\s]+\}\})/.test(textosDoConteudo(c).join("\n"))) problemas.push("Há um {{ sem fechamento ou com caracteres inválidos.");
-  // Contrato criado do zero: a marca "[escreva aqui …]" do esqueleto não pode ser publicada (D-DOC-2, 07/12/2026).
-  const aEscrever = trechosAEscrever(c);
-  if (aEscrever.length) problemas.push(`Escreva o texto no lugar de "[escreva aqui …]" em: ${aEscrever.join(", ")}.`);
   return problemas;
 }
