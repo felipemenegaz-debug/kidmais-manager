@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {autoriaDaPromessa,classificar,dataDoItem,dataPrometida,filaDoItem,PRIORIDADE_FILA,promessaVigente,type Sinal} from './fila-comercial.ts';
-import {saidaDaEquipe} from './mensagem-proposta.ts';
-import {AGORA_MENSAGENS,AGORA_SEQUENCIAS,AGORA_TABELA,AUTORIA_X_ESTADO,ciclo,esperadoDoCiclo,HOJE_MENSAGENS,HOJE_SEQUENCIAS,HOJE_TABELA,PROMESSAS_EM_MENSAGENS,SEQUENCIAS,sinalDasMensagens,sinalDasSaidas,TABELA,TRANSICAO_AO_ASSUMIR,type MensagemAutoria,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
+import {saidaDaEquipe,saidaResponde} from './mensagem-proposta.ts';
+import {AGORA_MENSAGENS,AGORA_SEQUENCIAS,AGORA_TABELA,AUTORIA_X_ESTADO,ciclo,esperadoDoCiclo,HOJE_MENSAGENS,HOJE_SEQUENCIAS,HOJE_TABELA,PROMESSAS_EM_MENSAGENS,SEQUENCIAS,SEQUENCIAS_DA_PASSAGEM,sinalDasMensagens,sinalDasSaidas,TABELA,type MensagemAutoria,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
 
 test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
   // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
@@ -109,21 +109,26 @@ test('ciclos de escrita: revisar, adiar e concluir seguidos de releitura',()=>{
   assert.ok(ciclos>100,`${ciclos} ciclos`);
 });
 
-test('autoria da saída (Astra r10): só a equipe responde ou segura a janela, em qualquer estado da conversa',()=>{
+test('autoria da saída (Astra r10, opção A): a equipe sempre responde; o Wall-e só com a conversa em IA',()=>{
   assert.deepEqual([saidaDaEquipe({autorUsuarioId:'u',fonte:null}),saidaDaEquipe({autorUsuarioId:null,fonte:{tipo:'APP_WHATSAPP'}}),
     saidaDaEquipe({autorUsuarioId:null,fonte:{tipo:'WALLE'}}),saidaDaEquipe({autorUsuarioId:null,fonte:null}),saidaDaEquipe({autorUsuarioId:null,fonte:{}})],
     [true,true,false,false,false]);
+  const walle={autorUsuarioId:null,fonte:{tipo:'WALLE'}}, eco={autorUsuarioId:null,fonte:{tipo:'APP_WHATSAPP'}};
+  assert.deepEqual(['IA','AGUARDANDO_HUMANO','HUMANO'].map((e)=>[saidaResponde(walle,e),saidaResponde(eco,e)]),[[true,true],[false,true],[false,true]]);
   const agora=Date.now(), hoje='2026-12-02';
   const erradas=AUTORIA_X_ESTADO.flatMap((l)=>{
-    const s=sinalDasSaidas(l.mensagens,agora,saidaDaEquipe), m=classificar(s,hoje,agora), f=m?filaDoItem(s,m):null;
+    const s=sinalDasSaidas(l.mensagens,agora,l.estado,saidaResponde), m=classificar(s,hoje,agora), f=m?filaDoItem(s,m):null;
     return m===l.motivo&&f===l.fila?[]:[`${l.nome}: ${m}/${f}`];
   });
   assert.deepEqual(erradas,[]);
+  assert.equal(AUTORIA_X_ESTADO.length,40);
   assert.ok(AUTORIA_X_ESTADO.some((l)=>l.motivo===null)&&AUTORIA_X_ESTADO.some((l)=>l.motivo!==null),'a tabela tem os dois lados');
-  // A transição ao assumir: o sinal não depende do estado, e o cartão só sai com a resposta real da equipe.
-  const mensagens:MensagemAutoria[]=[];
-  for(const passo of TRANSICAO_AO_ASSUMIR){
-    if(passo.nova) mensagens.push(passo.nova);
-    assert.equal(classificar(sinalDasSaidas(mensagens,agora,saidaDaEquipe),hoje,agora),passo.motivo,passo.passo);
+  // As sequências (i) a (iv): passar para humano, assumir, responder e devolver ao robô, passo a passo.
+  for(const [nome,passos] of Object.entries(SEQUENCIAS_DA_PASSAGEM)){
+    const mensagens:MensagemAutoria[]=[];
+    for(const passo of passos){
+      if(passo.nova) mensagens.push(passo.nova);
+      assert.equal(classificar(sinalDasSaidas(mensagens,agora,passo.estado,saidaResponde),hoje,agora),passo.motivo,`${nome}: ${passo.passo}`);
+    }
   }
 });

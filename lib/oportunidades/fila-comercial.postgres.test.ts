@@ -10,9 +10,9 @@ import { FRASE_RETORNO, FRASE_RETORNO_CLIENTE, FRASE_RETORNO_EQUIPE, autoriaDaPr
   promessaVigente, resumoFilaComercial, sqlAutoriaPromessa, sqlDataDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, sqlPromessaVigente, SQL_CONTADORES_FILA,
   type Sinal } from './fila-comercial.ts';
 import { AGORA_MENSAGENS, AGORA_SEQUENCIAS, AGORA_TABELA, HOJE_MENSAGENS, HOJE_SEQUENCIAS, HOJE_TABELA, PROMESSAS_EM_MENSAGENS, SEQUENCIAS, TABELA, ciclo,
-  contadoresEsperados, esperadoDoCiclo, sinalDasMensagens, AUTORIA_X_ESTADO, GRAVACAO_DA_AUTORIA, TRANSICAO_AO_ASSUMIR, type EstadoConversa, type MensagemAutoria,
+  contadoresEsperados, esperadoDoCiclo, sinalDasMensagens, AUTORIA_X_ESTADO, GRAVACAO_DA_AUTORIA, SEQUENCIAS_DA_PASSAGEM, type EstadoConversa, type MensagemAutoria,
   type Operacao } from './fila-comercial-sequencias.test-apoio.ts';
-import { SQL_SAIDA_DA_EQUIPE, saidaDaEquipe } from './mensagem-proposta.ts';
+import { SQL_SAIDA_DA_EQUIPE, saidaDaEquipe, saidaResponde, sqlSaidaResponde } from './mensagem-proposta.ts';
 import type { ItemFila } from './gestao-followup.ts';
 
 /**
@@ -533,7 +533,7 @@ test('fila comercial (Astra r9): ações concluídas no contato continuam valend
   } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
 });
 
-test('fila comercial (Astra r10): autoria da saída × estado da conversa, assumir o atendimento e responsável exibido', { skip: !opt(), timeout: 300_000 }, async (t) => {
+test('fila comercial (Astra r10, opção A): autoria da saída × passagem para humano, sequências (i) a (iv) e responsável exibido', { skip: !opt(), timeout: 300_000 }, async (t) => {
   const anterior = process.env.KIDMAIS_DEPLOY_ENV;
   t.after(() => { if (anterior === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = anterior; });
   process.env.KIDMAIS_DEPLOY_ENV = 'staging'; // Só o discriminador das conversas sintéticas.
@@ -547,6 +547,12 @@ test('fila comercial (Astra r10): autoria da saída × estado da conversa, assum
     const sqlEquipe = (await c.query<{ e: boolean | null }>(`SELECT ${SQL_SAIDA_DA_EQUIPE} AS e FROM jsonb_to_recordset($1::jsonb) AS x(i int, a boolean, f jsonb)
       CROSS JOIN LATERAL (SELECT CASE WHEN x.a THEN $2::uuid END AS autor_usuario_id, x.f AS fonte) m ORDER BY x.i`, [JSON.stringify(casos), autor])).rows;
     casos.forEach((x, i) => assert.equal(sqlEquipe[i].e, saidaDaEquipe({ autorUsuarioId: x.a ? autor : null, fonte: x.f }), JSON.stringify(x)));
+    // Paridade da regra de resposta (opção A): sqlSaidaResponde(estado) = saidaResponde, nos mesmos casos × todos os estados.
+    const estados = ['IA', 'AGUARDANDO_HUMANO', 'HUMANO', 'ENCERRADA', null];
+    const pares = casos.flatMap((x) => estados.map((s) => ({ ...x, s }))).map((x, j) => ({ ...x, j }));
+    const sqlResponde = (await c.query<{ r: boolean | null }>(`SELECT ${sqlSaidaResponde('x.s')} AS r FROM jsonb_to_recordset($1::jsonb) AS x(j int, a boolean, f jsonb, s text)
+      CROSS JOIN LATERAL (SELECT CASE WHEN x.a THEN $2::uuid END AS autor_usuario_id, x.f AS fonte) m ORDER BY x.j`, [JSON.stringify(pares), autor])).rows;
+    pares.forEach((x, j) => assert.equal(sqlResponde[j].r, saidaResponde({ autorUsuarioId: x.a ? autor : null, fonte: x.f }, x.s), JSON.stringify(x)));
 
     const e = await empresa(c, 'Buffet autoria da fila sintético');
     const usuario = async (nome: string) => (await c.query(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
@@ -590,7 +596,7 @@ test('fila comercial (Astra r10): autoria da saída × estado da conversa, assum
         m.direcao === 'ENTRADA' ? 'sintetica-r10-' + randomUUID() : null, m.estado, m.minutos, g.autor ? u : null, g.fonte === null ? null : JSON.stringify(g.fonte)]);
     };
 
-    // 1. Produto cartesiano autoria × estado × comprovação: listagem (motivo e fila) e contadores do ?resumo = ESPEC.
+    // 1. Produto cartesiano autoria × passagem (estado atual) × comprovação: listagem (motivo e fila) e contadores do ?resumo = ESPEC.
     const linhas: { k: string; motivo: string | null; fila: string | null; nome: string }[] = [];
     for (const l of AUTORIA_X_ESTADO) {
       const { k, cv } = await cartao(l.estado);
@@ -609,17 +615,22 @@ test('fila comercial (Astra r10): autoria da saída × estado da conversa, assum
       contagens: { 'Follow-up': esperadoCartesiano.followup, 'Propostas a retomar': esperadoCartesiano.propostas } }, 'contadores = ESPEC');
     assert.ok(esperadoCartesiano.mensagens > 0 && linhas.some((l) => l.motivo === null), JSON.stringify(esperadoCartesiano));
 
-    // 2. A transição ao assumir (sequência do Astra r10), passo a passo: listagem, alvo único, ?resumo do banco e da rota.
-    const { k, cv } = await cartao('IA');
-    for (const passo of TRANSICAO_AO_ASSUMIR) {
-      if (passo.estado === 'HUMANO') await c.query(`UPDATE whatsapp_atendimento_conversas SET estado='HUMANO', responsavel_id=$2 WHERE id=$1`, [cv, atendente]);
-      else await c.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2 WHERE id=$1`, [cv, passo.estado]);
-      if (passo.nova) await mensagem(cv, passo.nova);
-      assert.equal((await doAlvo(k))?.motivo ?? null, passo.motivo, `listagem: ${passo.passo}`);
-      assert.equal((await filaComercial(executor(c), e, hoje, Date.now(), { tipo: 'CONTATO', id: k })).total, passo.motivo === null ? 0 : 1, `alvo único: ${passo.passo}`);
-      const resumo = await resumoFilaComercial(executor(c), e, hoje);
-      assert.equal(resumo.mensagens, resumoCartesiano.mensagens + (passo.motivo === 'Mensagem aguardando resposta' ? 1 : 0), `contador: ${passo.passo}`);
-      assert.deepEqual(await resumoRota(), resumo, `rota ?resumo: ${passo.passo}`);
+    // 2. Sequências (i) a (iv) da passagem, cada uma numa conversa própria, passo a passo com o estado gravado como o
+    // atendimento grava (assumir: HUMANO com responsável; devolver: IA sem responsável): listagem, alvo único, ?resumo do
+    // banco e da rota. Uma sequência termina fora da fila, então o contador de base não muda entre elas.
+    for (const [nome, passos] of Object.entries(SEQUENCIAS_DA_PASSAGEM)) {
+      const { k, cv } = await cartao('IA');
+      for (const passo of passos) {
+        await c.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2, responsavel_id=$3 WHERE id=$1`, [cv, passo.estado, passo.estado === 'HUMANO' ? atendente : null]);
+        if (passo.nova) await mensagem(cv, passo.nova);
+        const rotulo = `${nome}: ${passo.passo}`;
+        assert.equal((await doAlvo(k))?.motivo ?? null, passo.motivo, `listagem: ${rotulo}`);
+        assert.equal((await filaComercial(executor(c), e, hoje, Date.now(), { tipo: 'CONTATO', id: k })).total, passo.motivo === null ? 0 : 1, `alvo único: ${rotulo}`);
+        const resumo = await resumoFilaComercial(executor(c), e, hoje);
+        assert.equal(resumo.mensagens, resumoCartesiano.mensagens + (passo.motivo === 'Mensagem aguardando resposta' ? 1 : 0), `contador: ${rotulo}`);
+        assert.deepEqual(await resumoRota(), resumo, `rota ?resumo: ${rotulo}`);
+      }
+      assert.equal(passos.at(-1)!.motivo, null, `${nome} termina fora da fila`);
     }
 
     // 3. Responsável exibido: contato sem responsável cuja conversa foi assumida por outro usuário. Painel e MCP mostram

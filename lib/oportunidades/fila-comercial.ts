@@ -2,7 +2,7 @@ import { sqlAtribuicaoOportunidadeVisivelCom132 } from "../marketing/atribuicao.
 import type { Alvo, TIPOS_ACAO } from './modelo.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
-import { SQL_MENSAGEM_PROPOSTA, SQL_SAIDA_DA_EQUIPE } from './mensagem-proposta.ts';
+import { SQL_MENSAGEM_PROPOSTA, SQL_SAIDA_DA_EQUIPE, sqlSaidaResponde } from './mensagem-proposta.ts';
 
 /*
  * Regra da fila comercial. `dataPrometida`, `promessaVigente` e `classificar` são a referência legível da regra; a leitura
@@ -63,8 +63,9 @@ export function promessaVigente(mensagens: readonly MensagemPromessa[]): { data:
 }
 /**
  * `saida`: resposta comprovada da equipe (submetida, entregue ou eco do app do WhatsApp). `envio`: mensagem da equipe
- * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado. "Da
- * equipe" é a autoria da mensagem (saidaDaEquipe): a do Wall-e não entra em nenhum dos dois, em qualquer estado da conversa.
+ * ainda sem comprovação (pendente, enviando ou incerta); só segura a janela de 1 hora contra contato duplicado. Entram
+ * nos dois as saídas que respondem (saidaResponde, opção A de Felipe): as da equipe sempre; as do Wall-e só com a
+ * conversa em IA, nunca em AGUARDANDO_HUMANO nem HUMANO. Promessa e proposta exigem autoria da equipe em qualquer estado.
  * `prometidaEm` e `acaoCriadaEm`: quando nasceram a promessa e a ação aberta. Só uma saída posterior a esses compromissos
  * cumpre o retorno: o que a equipe disse antes de agendar não responde ao agendamento.
  */
@@ -240,14 +241,14 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
     CASE WHEN promessa.criada_em > ${inf('h.feita')} THEN promessa.data END AS prometida
   FROM alvos a LEFT JOIN whatsapp_atendimento_oportunidades w ON w.contato_id=a.contato AND w.empresa_id=$1
   LEFT JOIN whatsapp_atendimento_conversas cv ON cv.id=w.conversa_id AND cv.empresa_id=$1 AND cv.ambiente=$2
-  -- Saída e envio são só da EQUIPE (autor registrado ou eco do app do WhatsApp; Astra r10): a resposta automática do
-  -- Wall-e não responde ao cliente, e a autoria é da mensagem, nunca do estado atual da conversa.
+  -- Saída e envio (opção A de Felipe, 07/12/2026): a da equipe (autor registrado ou eco do app do WhatsApp) sempre; a
+  -- automática do Wall-e só com a conversa em IA. Em AGUARDANDO_HUMANO e HUMANO só a equipe fecha a pendência.
   LEFT JOIN LATERAL (SELECT max(criada_em) FILTER (WHERE direcao='ENTRADA') AS entrada,
     max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE')
-      AND ${SQL_SAIDA_DA_EQUIPE}) AS saida,
+      AND ${sqlSaidaResponde('cv.estado')}) AS saida,
     -- Sem comprovação de envio: não é resposta, só evita um segundo contato na mesma hora.
     max(criada_em) FILTER (WHERE direcao='SAIDA' AND estado IN ('PENDENTE','ENVIANDO','INCERTO')
-      AND ${SQL_SAIDA_DA_EQUIPE}) AS envio,
+      AND ${sqlSaidaResponde('cv.estado')}) AS envio,
     max(criada_em) FILTER (WHERE ${SQL_MENSAGEM_PROPOSTA}) AS proposta
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
   LEFT JOIN LATERAL (${sqlPromessaVigente(`SELECT id,direcao,texto,criada_em FROM whatsapp_atendimento_mensagens
