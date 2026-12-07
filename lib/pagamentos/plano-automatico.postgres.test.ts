@@ -241,8 +241,28 @@ test("validação DIFERIDA recusa a baixa do sinal: assinatura confirmada, recus
       BEGIN RAISE EXCEPTION 'falha diferida sintetica' USING ERRCODE = '23514'; END $f$`);
     await a.query(`CREATE CONSTRAINT TRIGGER plano_auto_falha_diferida_pg AFTER INSERT ON public.pagamento_recebimentos
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.chave_idempotencia LIKE 'PRE_RESERVA:%') EXECUTE FUNCTION public.plano_auto_falha_diferida_pg()`);
-    await papel().registrarAssinaturaPapelCliente(x.versaoId, { chaveIdempotencia: randomUUID(), dataDeclarada: await hojeSp() }, null, x.nativo.tokenRepresentante,
-      { requestId: randomUUID(), ip: null, userAgent: "pg-plano" }, x.c.empresa);
+    const dataDeclarada = await hojeSp();
+    // Sequência real dos comandos (critério 2, P2 da r2): registra o texto de cada consulta da assinatura.
+    const sqls: string[] = [];
+    const original = a.query;
+    (a as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) => {
+      const texto = typeof args[0] === "string" ? args[0] : (args[0] as { text?: unknown } | null)?.text;
+      if (typeof texto === "string") sqls.push(texto);
+      return (original as unknown as (...x: unknown[]) => unknown).apply(a, args);
+    };
+    try {
+      await papel().registrarAssinaturaPapelCliente(x.versaoId, { chaveIdempotencia: randomUUID(), dataDeclarada }, null, x.nativo.tokenRepresentante,
+        { requestId: randomUUID(), ip: null, userAgent: "pg-plano" }, x.c.empresa);
+    } finally { a.query = original; }
+    // A entrada toma a configuração da agenda; dentro do plano (criação e baixa do sinal) ela só é EXIGIDA (pg_locks).
+    const tomaConfiguracao = /pg_advisory_xact_lock(_shared)?\(hashtextextended\('kidmais:agenda-config:'/;
+    const inicioPlano = sqls.findIndex((s) => s.trim() === "SAVEPOINT kidmais_plano_financeiro_automatico");
+    assert.ok(inicioPlano > 0, "o plano automático rodou");
+    assert.ok(sqls.slice(0, inicioPlano).some((s) => tomaConfiguracao.test(s)), "a entrada toma a trava da configuração antes do plano");
+    const doPlano = sqls.slice(inicioPlano);
+    assert.equal(doPlano.filter((s) => tomaConfiguracao.test(s)).length, 0, "o plano (inclusive a baixa do sinal) não toma a trava de novo");
+    assert.ok(doPlano.some((s) => s.includes("INSERT INTO pagamento_recebimentos")), "a baixa do sinal aconteceu");
+    assert.ok(doPlano.filter((s) => /FROM pg_locks/.test(s)).length >= 2, "criação e baixa do sinal exigem a trava");
     // O que o COMMIT avaliaria: nada pendente (a restrição de teste não tem mais linha a validar).
     await validarAgora(a);
     const e = await estado(x);

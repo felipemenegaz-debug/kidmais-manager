@@ -31,7 +31,7 @@ export function dataCivilBrasilia(instante: Date | string) {
   return `${parte('year')}-${parte('month')}-${parte('day')}`;
 }
 
-export type MotivoNaoElegivel = 'FECHAMENTO_NAO_ENCONTRADO' | 'CONTRATO_IMPORTADO' | 'CONTRATO_NAO_ASSINADO' | 'PAGAMENTO_EXISTENTE' | 'STATUS_FECHAMENTO';
+export type MotivoNaoElegivel = 'FECHAMENTO_NAO_ENCONTRADO' | 'CONTRATO_IMPORTADO' | 'CONTRATO_NAO_ASSINADO' | 'PAGAMENTO_EXISTENTE' | 'STATUS_FECHAMENTO' | 'FESTA_PASSADA';
 
 export type AvaliacaoPlanoAutomatico =
   | { elegivel: false; motivo: MotivoNaoElegivel; mensagem: string; contratoId: string | null; clienteId: string | null }
@@ -49,8 +49,15 @@ export type AvaliacaoPlanoAutomatico =
 /**
  * Só LEITURA, sem trava (serve também para a listagem do legado em transação READ ONLY). Elegível = contrato nativo
  * assinado, versão corrente ASSINADA, fechamento em CONTRATO_ASSINADO e NENHUM pagamento em nenhuma versão.
+ * `festaPassadaForaDoEscopo`: só a rotina do legado (D-FA-4). Festa com data anterior à referência fica fora ANTES de
+ * derivar (inclusive forma sem regra): nada a auditar. Os ganchos da assinatura não passam a opção.
  */
-export async function avaliarPlanoAutomatico(tx: DbExecutor, fechamentoId: string, dataReferencia: string): Promise<AvaliacaoPlanoAutomatico> {
+export async function avaliarPlanoAutomatico(
+  tx: DbExecutor,
+  fechamentoId: string,
+  dataReferencia: string,
+  opcoes: { festaPassadaForaDoEscopo?: boolean } = {},
+): Promise<AvaliacaoPlanoAutomatico> {
   const fechamento = await buscarFechamentoPorId(fechamentoId, tx);
   if (!fechamento) return { elegivel: false, motivo: 'FECHAMENTO_NAO_ENCONTRADO', mensagem: 'Fechamento não encontrado.', contratoId: null, clienteId: null };
   const clienteId = fechamento.clienteId ?? null;
@@ -69,6 +76,9 @@ export async function avaliarPlanoAutomatico(tx: DbExecutor, fechamentoId: strin
   const comercial = versao.snapshot.comercial;
   const forma = comercial.condicaoPagamento?.forma ?? comercial.formaPagamentoPretendida;
   const dataFesta = versao.snapshot.evento.data;
+  if (opcoes.festaPassadaForaDoEscopo && typeof dataFesta === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dataFesta) && dataFesta < dataReferencia) {
+    return naoElegivel('FESTA_PASSADA', 'A festa é anterior à data de referência.');
+  }
   let totalCentavos = Number.NaN;
   try { totalCentavos = dinheiroParaCentavos(Number(comercial.valorFinalContrato), 'valorFinalContrato'); } catch { /* a derivação recusa com VALOR_INVALIDO */ }
   const derivacao = derivarPlanoAutomatico({ forma, aprovada: comercial.condicaoPagamento?.aprovada ?? null, totalCentavos, dataReferencia, dataFesta });
@@ -101,9 +111,15 @@ export async function travarFechamentoContratoVersao(tx: DbExecutor, fechamentoI
   return { versaoId: versao?.id ?? null };
 }
 
+/**
+ * Auditoria da recusa: CRIADA (registro novo), JA_REGISTRADA (legado reexecutado, a mesma recusa já existe), FALHOU (erro
+ * ao gravar; os ganchos seguem com a assinatura, o legado sai com 3) e NAO_SE_APLICA (fora do escopo, nada a registrar).
+ * `auditada` = CRIADA.
+ */
+export type AuditoriaDaRecusa = 'CRIADA' | 'JA_REGISTRADA' | 'FALHOU' | 'NAO_SE_APLICA';
 export type ResultadoPlanoAutomaticoNaAssinatura =
   | { criado: true; pagamentoId: string; regra: string }
-  | { criado: false; motivo: string; mensagem: string; auditada: boolean };
+  | { criado: false; motivo: string; mensagem: string; auditada: boolean; auditoria: AuditoriaDaRecusa };
 
 /**
  * `autorizacao`: só a rotina do legado (registro da autorização de dados), gravada na marca do PAGAMENTO_CRIADO.
@@ -171,7 +187,9 @@ export async function criarPlanoFinanceiroAutomatico(
   let falha: { motivo: string; mensagem: string; auditar: boolean };
   await tx.query(`SAVEPOINT ${SAVEPOINT}`);
   try {
-    const avaliacao = await avaliarPlanoAutomatico(tx, pedido.fechamentoId, pedido.dataReferencia);
+    const avaliacao = await avaliarPlanoAutomatico(tx, pedido.fechamentoId, pedido.dataReferencia, {
+      festaPassadaForaDoEscopo: pedido.gatilho === 'ROTINA_LEGADO',
+    });
     clienteId = avaliacao.clienteId;
     if (!avaliacao.elegivel) {
       // Fora do escopo (importado, já tem plano, outro status): nada a registrar.
@@ -209,8 +227,8 @@ export async function criarPlanoFinanceiroAutomatico(
   // Recusa ou erro: desfaz tudo o que a criação fez (pagamento, parcelas, status do fechamento, sinal, reserva).
   await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`);
   await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);
-  const auditada = falha.auditar ? await registrarFalha(tx, pedido, clienteId, falha, contexto) : false;
-  return { criado: false, motivo: falha.motivo, mensagem: falha.mensagem, auditada };
+  const auditoria = falha.auditar ? await registrarFalha(tx, pedido, clienteId, falha, contexto) : 'NAO_SE_APLICA';
+  return { criado: false, motivo: falha.motivo, mensagem: falha.mensagem, auditada: auditoria === 'CRIADA', auditoria };
 }
 
 async function registrarFalha(
@@ -219,7 +237,7 @@ async function registrarFalha(
   clienteId: string | null,
   falha: { motivo: string; mensagem: string },
   contexto: ContextoPlanoAutomatico,
-): Promise<boolean> {
+): Promise<AuditoriaDaRecusa> {
   console.warn(`[plano-financeiro-automatico] não criado: fechamento=${pedido.fechamentoId} gatilho=${pedido.gatilho} motivo=${falha.motivo}`);
   await tx.query(`SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
   try {
@@ -230,7 +248,7 @@ async function registrarFalha(
       [pedido.fechamentoId, falha.motivo],
     )).rows.length > 0) {
       await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
-      return false;
+      return 'JA_REGISTRADA';
     }
     await registrarAuditoria({
       clienteId,
@@ -246,11 +264,11 @@ async function registrarFalha(
       userAgent: contexto.userAgent ?? null,
     }, tx);
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
-    return true;
+    return 'CRIADA';
   } catch {
-    // A auditoria da recusa nunca derruba a assinatura: o log acima já tem o código.
+    // A auditoria da recusa nunca derruba a assinatura: o log acima já tem o código. O legado trata FALHOU (saída 3).
     await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
-    return false;
+    return 'FALHOU';
   }
 }

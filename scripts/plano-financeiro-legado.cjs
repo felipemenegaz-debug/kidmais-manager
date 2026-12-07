@@ -5,8 +5,8 @@
  *
  *   node scripts/plano-financeiro-legado.cjs --empresa <uuid>                                       listagem (somente leitura)
  *   node scripts/plano-financeiro-legado.cjs --empresa <uuid> --aplicar --autorizacao "<registro>"   cria os planos listados
- *   Saída: 0 listagem feita / todos os PROPOSTO criados; 3 algum PROPOSTO não foi criado ou algum item falhou (motivo na
- *          saída); 2 falha; 1 configuração inválida. A saída não traz o texto de --autorizacao: correlação pelo requestId.
+ *   Saída: 0 listagem feita / todos os PROPOSTO criados; 3 algum PROPOSTO não foi criado, algum item falhou ou a auditoria
+ *          de uma recusa não foi gravada (motivo na saída); 2 falha; 1 configuração inválida. A saída não traz o texto de --autorizacao: correlação pelo requestId.
  *
  * Regras: mesma derivação (lib/pagamentos/services/plano-automatico.ts) e mesma criação da assinatura
  * (criarPlanoFinanceiroAutomatico → criarPagamentoAutomaticoNaTransacao), com data de referência = dia da execução em
@@ -47,8 +47,14 @@ function argumentos(argv) {
     const a = argv[i];
     if (a === '--empresa') r.empresa = argv[++i] ?? null;
     else if (a === '--aplicar') r.aplicar = true;
-    else if (a === '--autorizacao') r.autorizacao = argv[++i] ?? null;
-    else throw new Error(`Argumento desconhecido: ${a}`);
+    else if (a === '--autorizacao') {
+      // O valor é o próximo termo: ausente ou outra opção ("--aplicar") não vale como registro da autorização.
+      const valor = argv[++i];
+      if (typeof valor !== 'string' || valor.startsWith('--')) throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
+      r.autorizacao = valor;
+    }
+    // Mensagem fixa: o termo recebido pode ser parte de um nome (ex.: --autorizacao sem aspas) e não vai para a saída.
+    else throw new Error('Argumento inválido. Use --empresa <uuid> [--aplicar --autorizacao "<registro>"].');
   }
   r.empresa = empresaCanonica(r.empresa);
   if (!r.aplicar && r.autorizacao !== null) throw new Error('--autorizacao só vale com --aplicar.');
@@ -108,7 +114,8 @@ async function listar(client, servicos, empresa, dataReferencia) {
   const candidatos = (await client.query(SQL_CANDIDATOS, [empresa])).rows;
   const linhas = [];
   for (const candidato of candidatos) {
-    linhas.push(linhaDaAvaliacao(candidato, await servicos.plano.avaliarPlanoAutomatico(client, candidato.fechamento_id, dataReferencia)));
+    // Festa passada fica FORA antes de derivar (D-FA-4), a mesma regra da reavaliação sob as travas (gatilho ROTINA_LEGADO).
+    linhas.push(linhaDaAvaliacao(candidato, await servicos.plano.avaliarPlanoAutomatico(client, candidato.fechamento_id, dataReferencia, { festaPassadaForaDoEscopo: true })));
   }
   return linhas;
 }
@@ -140,7 +147,7 @@ async function aplicar(client, servicos, args, dataReferencia, listagem, request
       await client.query(r.criado || r.auditada ? 'COMMIT' : 'ROLLBACK');
       resultados.push(r.criado
         ? { ...base, criado: true, pagamentoId: r.pagamentoId, regra: r.regra }
-        : { ...base, criado: false, motivo: r.motivo, recusaRegistrada: r.auditada });
+        : { ...base, criado: false, motivo: r.motivo, recusaRegistrada: r.auditada, ...(r.auditoria === 'FALHOU' ? { falhaAuditoria: true } : {}) });
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       resultados.push({ ...base, criado: false, motivo: motivoDoErro(error), erro: true });
@@ -149,9 +156,12 @@ async function aplicar(client, servicos, args, dataReferencia, listagem, request
   return resultados;
 }
 
-/** 0: todo PROPOSTO foi criado e nenhum item falhou (RECUSA que segue recusada é o resultado esperado); 3: o contrário. */
+/**
+ * 0: todo PROPOSTO foi criado e nenhum item falhou (RECUSA registrada agora ou já registrada antes é o resultado esperado);
+ * 3: o contrário, inclusive recusa cuja auditoria não pôde ser gravada (falhaAuditoria).
+ */
 function codigoDeSaida(resultados) {
-  return resultados.some((r) => r.erro || (r.situacaoListada === 'PROPOSTO' && !r.criado)) ? 3 : 0;
+  return resultados.some((r) => r.erro || r.falhaAuditoria || (r.situacaoListada === 'PROPOSTO' && !r.criado)) ? 3 : 0;
 }
 
 /** Relatório da aplicação: sem o texto livre de --autorizacao; o requestId correlaciona com a auditoria. */
@@ -209,4 +219,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { argumentos, aplicar, carregarServicos, codigoDeSaida, linhaDaAvaliacao, relatorioAplicado, SQL_CANDIDATOS };
+module.exports = { argumentos, aplicar, carregarServicos, codigoDeSaida, linhaDaAvaliacao, listar, relatorioAplicado, SQL_CANDIDATOS };
