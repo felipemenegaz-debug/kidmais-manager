@@ -96,10 +96,15 @@ function cenarioConfiguracao(responder?: typeof fetch) {
   const pendente = { id: '1', ativacao: linha.ativacao, tem_consentimento: true };
   const descartes: unknown[][] = [];
   let posse: unknown;
+  let apagarTokenConcorrente = false;
   const tx = { async query(sql: string, valores: unknown[] = []) {
     assert.equal(transacaoAberta, true);
     if (sql.includes('to_regclass')) return { rows: [{ ok: true }] };
-    if (sql.includes('SELECT token_cifrado AS cifrado')) return { rows: [cifrado] };
+    if (sql.includes('SELECT token_cifrado AS cifrado')) {
+      // Outra aba desliga e apaga o token entre a leitura da versão e a do token.
+      if (apagarTokenConcorrente) { linha.versao++; linha.ligado = false; }
+      return { rows: valores[1] === linha.versao ? [cifrado] : [] };
+    }
     if (sql.includes('SELECT pixel_id, token_cifrado')) {
       return { rows: [{ ...linha, token_cifrado: cifrado.cifrado }] };
     }
@@ -203,6 +208,7 @@ function cenarioConfiguracao(responder?: typeof fetch) {
     linha, inicio, reinicio, pedidos, chamadas, descartes, auditorias, transacao, deps, post,
     get: () => rota.GET(new Request(url)), gravacoes: () => gravacoes,
     simularGravacaoConcorrente: () => { versaoConcorrente = true; },
+    simularApagarTokenConcorrente: () => { apagarTokenConcorrente = true; },
   };
 }
 
@@ -317,6 +323,32 @@ test('versão alterada durante uma conferência recusada devolve META_VERSAO, n�
   assert.equal(c.gravacoes(), 0);
   assert.deepEqual(c.auditorias, []);
   assert.equal(c.linha.pixel_id, PIXEL);
+});
+
+test('token apagado por outra aba entre as leituras devolve META_VERSAO, não META_INCOMPLETA', async () => {
+  const c = cenarioConfiguracao();
+  c.simularApagarTokenConcorrente();
+  const resposta = await c.post({ codigoTeste: 'TEST02' });
+  assert.equal(resposta.status, 409);
+  assert.equal((await resposta.json()).codigo, 'META_VERSAO');
+  assert.deepEqual(c.chamadas, ['senha']);
+  assert.equal(c.gravacoes(), 0);
+  assert.deepEqual(c.auditorias, []);
+});
+
+test('token colado com quebra de linha interna é recusado antes de consultar a Meta, sem gravar nem reiniciar', async () => {
+  const c = cenarioConfiguracao();
+  const resposta = await c.post({ token: `${NOVO_TOKEN.slice(0, 10)}
+${NOVO_TOKEN.slice(10)}` });
+  assert.equal(resposta.status, 400);
+  const json = await resposta.json();
+  assert.equal(json.codigo, 'META_TOKEN_INVALIDO');
+  assert.doesNotMatch(JSON.stringify(json), /token-sintetico/);
+  assert.deepEqual(c.chamadas, ['senha']);
+  assert.equal(c.pedidos.length, 0);
+  assert.equal(c.gravacoes(), 0);
+  assert.equal(c.linha.ativacao, 1);
+  assert.deepEqual(c.auditorias, []);
 });
 
 test('campo errado devolve a mensagem do próprio campo, sem tocar no banco (05/12: e-mail no código de teste)', async () => {

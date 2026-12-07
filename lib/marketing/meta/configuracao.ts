@@ -101,7 +101,7 @@ export async function prepararConfiguracaoMeta(
 
     const pixelId = dados.pixelId;
     const tokenParaConferir = pixelId && (dados.token === undefined
-      ? antes.tokenSalvoEm && await lerTokenGuardado(tx, empresa, env)
+      ? antes.tokenSalvoEm && await lerTokenGuardado(tx, empresa, antes.versao, env)
       : dados.token);
     if (!pixelId || !tokenParaConferir) {
       throw new PacoteAdminError('META_INCOMPLETA', 'Para ligar, informe o ID do conjunto de dados e cole o token.', 409);
@@ -115,11 +115,13 @@ export async function prepararConfiguracaoMeta(
 
 type TokenCifrado = ReturnType<typeof cifrarTokenMeta>;
 
-async function lerTokenGuardado(tx: DbExecutor, empresa: string, env: Record<string, string | undefined>) {
+// Lê o token na mesma versão já conferida: se outra aba gravou entre as duas leituras, é META_VERSAO (não META_INCOMPLETA).
+async function lerTokenGuardado(tx: DbExecutor, empresa: string, versao: number, env: Record<string, string | undefined>) {
   const { rows: [token] } = await tx.query<TokenCifrado>(
     `SELECT token_cifrado AS cifrado, token_iv AS iv, token_tag AS tag, token_chave_versao AS versao
-       FROM meta_capi_configuracoes WHERE empresa_id=$1 AND token_cifrado IS NOT NULL`, [empresa]);
-  return token ? decifrarTokenMeta(token, empresa, env) : null;
+       FROM meta_capi_configuracoes WHERE empresa_id=$1 AND versao=$2 AND token_cifrado IS NOT NULL`, [empresa, versao]);
+  if (!token) throw new PacoteAdminError('META_VERSAO', 'Outra pessoa salvou a integração agora. Atualize a tela antes de salvar.', 409);
+  return decifrarTokenMeta(token, empresa, env);
 }
 
 export async function salvarConfiguracaoMeta(
