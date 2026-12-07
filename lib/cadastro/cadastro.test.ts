@@ -53,7 +53,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-02-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-02-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-07-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-02-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -502,4 +502,36 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
             'O desconto Fundador não é cobrado de volta em nenhuma hipótese, inclusive em cancelamento.',
         ]) assert.ok(t.includes(trecho), trecho);
     }
+});
+
+test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-07-privacidade');
+    const titulos = p.secoes.map((s) => s.titulo);
+    const area = p.secoes.find((s) => s.id === 'area-familia');
+    assert.ok(area, 'seção própria com âncora');
+    assert.equal(area.titulo, 'Área da família');
+    assert.equal(titulos.indexOf('Área da família') + 1, titulos.indexOf('Guarda dos dados dos clientes do buffet e campanhas'), 'logo antes da guarda, que ela cita como seção seguinte');
+    const texto = area.paragrafos.join('\n');
+    for (const trecho of [
+        'O buffet é o controlador desses dados e a Demerzel Labs atua como operadora.',
+        'Da criança, a área mostra o primeiro nome e a idade, nunca a data de nascimento.',
+        'A área não exibe CPF nem o telefone completo.',
+        'código de uso único, válido por 10 minutos',
+        'O código é enviado pela Meta/WhatsApp.',
+        'sem endereço IP',
+        'até 280 caracteres',
+        'O aviso não registra o pagamento: quem confere é a equipe do buffet.',
+        'A área fecha 30 dias depois da festa',
+        'o segundo responsável só informa o CPF se ele tiver sido cadastrado',
+        'sem guardar o IP',
+        'de todos os seus aparelhos',
+    ]) assert.ok(texto.includes(trecho), trecho);
+    const linhas = p.secoes.flatMap((s) => s.tabela?.linhas ?? []);
+    const cookie = linhas.find((l) => l[0] === '__Secure-kmaf-<código do buffet>');
+    assert.ok(cookie, 'cookie da sessão da família na tabela');
+    assert.match(cookie.join(' | '), /no máximo 12 horas; com “lembrar”, até 30 dias/);
+    assert.ok(linhas.some((l) => l[0].startsWith('Área da família (') && l[1].includes('30 dias depois da festa')), 'linha na tabela de retenção');
+    assert.ok(textoCanonico(p).includes('Na área da família, usamos o cookie __Secure-kmaf-<código do buffet>'), 'parágrafo dos cookies cita o cookie');
+    assert.ok(DOCUMENTOS_COM_ACEITE.includes('PRIVACIDADE'), 'mudança exige nova ciência/aceite');
 });
