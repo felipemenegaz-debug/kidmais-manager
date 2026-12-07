@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ReactElement } from 'react';
+import { isValidElement, type ReactElement } from 'react';
 import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import { guardarClique, lerFbc } from './clique.ts';
 
@@ -92,3 +92,81 @@ test('site público preserva o clique válido no redirecionamento e entrega a em
   guardarClique(storage, captura.props.empresaId, destino.searchParams, AGORA);
   assert.equal(lerFbc(storage, EMPRESA, AGORA), `fb.1.${AGORA}.A_a-1`);
 });
+
+const EMPRESA_LEGADA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ROTAS = 'app/b/[empresa]';
+const CENARIOS_DISPONIBILIDADE = [
+  { nome: 'empresa da rota nova', legado: false, ambiente: undefined, fbclid: 'A_a-1', empresaId: EMPRESA, guarda: true },
+  { nome: 'empresa legada com ID normalizado', legado: true, ambiente: `  ${EMPRESA_LEGADA.toUpperCase()}  `, fbclid: 'A_a-1', empresaId: EMPRESA_LEGADA, guarda: true },
+  { nome: 'empresa legada sem ID', legado: true, ambiente: undefined, fbclid: 'A_a-1', empresaId: undefined, guarda: false },
+  { nome: 'fbclid inválido', legado: false, ambiente: undefined, fbclid: 'a.b', empresaId: EMPRESA, guarda: false },
+];
+
+for (const cenario of CENARIOS_DISPONIBILIDADE) {
+  test(`disponibilidade → orçamento: ${cenario.nome}`, async (t) => {
+    const chave = 'AGENDA_PUBLICA_EMPRESA_ID';
+    const valorOriginal = process.env[chave];
+    const janelaOriginal = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    t.after(() => {
+      if (valorOriginal === undefined) delete process.env[chave];
+      else process.env[chave] = valorOriginal;
+      if (janelaOriginal) Object.defineProperty(globalThis, 'window', janelaOriginal);
+      else Reflect.deleteProperty(globalThis, 'window');
+    });
+    if (cenario.ambiente === undefined) delete process.env[chave];
+    else process.env[chave] = cenario.ambiente;
+
+    const codigo = 'buffet-teste';
+    const entrada = new URL(`https://buffet.test/b/${codigo}/disponibilidade`);
+    entrada.searchParams.set('fbclid', cenario.fbclid);
+    const storage = armazenamento();
+    const gravacao = t.mock.method(storage, 'setItem');
+    const navegador = { localStorage: storage, location: entrada };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: navegador });
+    t.mock.method(Date, 'now', () => AGORA);
+
+    const { default: CapturarCliqueMeta, fbcDoNavegador } = carregarModulo('components/marketing/meta/CapturarCliqueMeta.tsx', {
+      react: { useEffect: (efeito: () => void) => efeito() },
+    }) as unknown as {
+      default: (props: { empresaId: string }) => null;
+      fbcDoNavegador: (empresaId?: string) => string | undefined;
+    };
+    const dubles = {
+      [`${ROTAS}/empresa-publica`]: {
+        codigoDaEmpresaLegada: async () => cenario.legado ? codigo : null,
+        exigirEmpresaPublica: async () => ({ id: EMPRESA, codigo }),
+        logoDoAssistente: async () => null,
+        redirecionarAtalhoDoPainel: async () => {},
+      },
+      'components/disponibilidade/DisponibilidadePublica': 'DisponibilidadePublica',
+      'components/fechamento/MarcaPublica': 'MarcaPublicaProvider',
+      'components/marketing/meta/CapturarCliqueMeta': CapturarCliqueMeta,
+      'components/fechamento/FechamentoWizard': 'FechamentoWizard',
+      'lib/db/postgres': {},
+      'lib/marketing/meta/lead-publico': { ativacaoMetaPublica: async () => undefined },
+    };
+    const props = { params: Promise.resolve({ empresa: codigo }) };
+    const disponibilidade = carregarModulo(`${ROTAS}/disponibilidade/page.tsx`, dubles).default as
+      (props: { params: Promise<{ empresa: string }> }) => Promise<ReactElement<{ children: unknown[] }>>;
+    const pagina = await disponibilidade(props);
+    const captura = pagina.props.children.find(
+      (filho): filho is ReactElement<{ empresaId: string }> => isValidElement(filho) && filho.type === CapturarCliqueMeta,
+    );
+    assert.equal(captura?.props.empresaId, cenario.empresaId);
+    if (captura) CapturarCliqueMeta(captura.props);
+    assert.equal(gravacao.mock.callCount(), cenario.guarda ? 1 : 0);
+
+    // Simula a navegação com a nova query da escolha de data, sem levar o fbclid.
+    navegador.location = new URL(`/b/${codigo}/orcamento?origem=DISPONIBILIDADE`, entrada);
+    const propsOrcamento = { ...props, searchParams: Promise.resolve(Object.fromEntries(navegador.location.searchParams)) };
+    type Wizard = ReactElement<{ empresaIdMeta?: string }>;
+    const orcamento = carregarModulo(`${ROTAS}/orcamento/page.tsx`, dubles).default as
+      (props: typeof propsOrcamento) => Promise<Wizard | ReactElement<{ children: Wizard }>>;
+    const destino = await orcamento(propsOrcamento);
+    const wizard = 'children' in destino.props ? destino.props.children : destino as Wizard;
+    assert.equal(wizard.type, 'FechamentoWizard');
+    assert.equal(wizard.props.empresaIdMeta, cenario.empresaId);
+    assert.equal(fbcDoNavegador(wizard.props.empresaIdMeta), cenario.guarda ? `fb.1.${AGORA}.${cenario.fbclid}` : undefined);
+    assert.equal(fbcDoNavegador(cenario.legado ? EMPRESA : EMPRESA_LEGADA), undefined);
+  });
+}
