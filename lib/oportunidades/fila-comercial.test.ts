@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {autoriaDaPromessa,classificar,dataPrometida,filaDoItem,type Sinal} from './fila-comercial.ts';
-import {AGORA_SEQUENCIAS,HOJE_SEQUENCIAS,SEQUENCIAS} from './fila-comercial-sequencias.ts';
+import {autoriaDaPromessa,classificar,dataDoItem,dataPrometida,filaDoItem,PRIORIDADE_FILA,type Sinal} from './fila-comercial.ts';
+import {AGORA_SEQUENCIAS,AGORA_TABELA,ciclo,esperadoDoCiclo,HOJE_SEQUENCIAS,HOJE_TABELA,SEQUENCIAS,TABELA,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
 
 test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
   // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
@@ -53,4 +53,46 @@ test('tabela de sequências: promessa, saída e entrada em ordens e datas difere
   });
   assert.deepEqual(erradas,[]);
   assert.ok(new Set(SEQUENCIAS.map(([,,m])=>m)).size===5,'a tabela cobre os quatro motivos e o fora da fila');
+});
+
+test('produto cartesiano (Astra r6): promessa × proposta × entrada × ação dão o motivo e a fila da ESPEC',()=>{
+  assert.equal(TABELA.length,5*4*3*4);
+  const erradas=TABELA.flatMap(({nome,sinal,motivo,fila})=>{
+    const m=classificar(sinal,HOJE_TABELA,AGORA_TABELA), f=m?filaDoItem(sinal,m):null;
+    return m===motivo&&f===fila?[]:[`${nome}: ${m}/${f} (ESPEC ${motivo}/${fila})`];
+  });
+  assert.deepEqual(erradas,[]);
+  const combinacoes=new Set(TABELA.map(({motivo,fila})=>`${motivo}/${fila}`));
+  for (const c of ['Retorno vencido/Follow-up','Retorno vencido/Propostas a retomar','Retorno para hoje/Follow-up','Retorno para hoje/Propostas a retomar',
+    'Mensagem aguardando resposta/Follow-up','Proposta aguardando cliente/Propostas a retomar','null/null']) assert.ok(combinacoes.has(c),c);
+});
+
+test('promessa cumprida não encerra a avaliação: a proposta posterior continua candidata (Astra r6)',()=>{
+  const linha=TABELA.find(({fatos:f})=>f.promessa==='cumprida'&&f.proposta==='depois, mais de 48 h'&&f.entrada==='nenhuma'&&f.acao==='nenhuma')!;
+  assert.deepEqual([classificar(linha.sinal,HOJE_TABELA,AGORA_TABELA),linha.fila],['Proposta aguardando cliente','Propostas a retomar']);
+});
+
+test('a data do item vem da situação escolhida: só retorno pendente leva a data do compromisso',()=>{
+  for (const {sinal} of TABELA) {
+    const m=classificar(sinal,HOJE_TABELA,AGORA_TABELA);
+    assert.equal(dataDoItem(m,sinal.data),m==='Retorno vencido'||m==='Retorno para hoje'?sinal.data:null);
+  }
+  assert.deepEqual(PRIORIDADE_FILA.map(([,m])=>m),[null,null,'Retorno vencido','Retorno para hoje','Mensagem aguardando resposta','Proposta aguardando cliente']);
+});
+
+test('ciclos de escrita: revisar, adiar e concluir seguidos de releitura',()=>{
+  const erradas:string[]=[];
+  let ciclos=0;
+  for (const {nome,fatos,motivo} of TABELA) {
+    if (motivo===null) continue;
+    for (const op of ['revisar','adiar','concluir'] as Operacao[]) {
+      ciclos++;
+      const depois=classificar(ciclo(fatos,motivo,op),HOJE_TABELA,AGORA_TABELA), esperado=esperadoDoCiclo(motivo,op,fatos.acao!=='nenhuma');
+      if (depois!==esperado) erradas.push(`${nome} → ${op}: ${depois} (esperado ${esperado})`);
+      // Revisar mensagem nova nunca a transforma em retorno vencido.
+      if (op==='revisar'&&motivo==='Mensagem aguardando resposta'&&depois==='Retorno vencido') erradas.push(`${nome}: mensagem virou retorno vencido`);
+    }
+  }
+  assert.deepEqual(erradas,[]);
+  assert.ok(ciclos>100,`${ciclos} ciclos`);
 });

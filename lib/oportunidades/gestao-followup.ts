@@ -7,7 +7,7 @@ import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { conflito, MarketingError } from '../marketing/erros.ts';
 
-import { filaComercial, resumoFilaComercial, type Pagina } from './fila-comercial.ts';
+import { dataDoItem, filaComercial, resumoFilaComercial, type Pagina } from './fila-comercial.ts';
 import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, responsavelDoAlvo, temRascunhoFollowup } from './service.ts';
 
 /** Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos. */
@@ -81,9 +81,13 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
     if (cmd.operacao === 'concluir') await concluirAcao(tx, empresa, tenant.usuarioId, cliente.cliente_id, cmd.alvo, item.acao);
     return { registrada:true };
   }
+  // Data da ação criada: a escolhida no adiar; senão a do compromisso pendente quando ele é o motivo; para mensagem nova
+  // ou proposta, o dia da revisão. Uma promessa já cumprida não volta como data da ação (o cartão viraria "Retorno
+  // vencido"; Astra r6).
+  const dataDaAcao = cmd.operacao === 'adiar' ? cmd.data! : dataDoItem(item.motivo, item.data) ?? hoje;
   const criada = await executarOportunidade(tx, empresa, tenant.usuarioId, {
     acao:'agendar', alvo:cmd.alvo, esperada:item.acao, proxima:{ tipo:item.tipoAcao ?? 'WhatsApp',
-      data:cmd.operacao === 'adiar' ? cmd.data! : item.data ?? hoje, observacao:item.observacao ?? undefined, responsavelId:cmd.responsavelId }
+      data:dataDaAcao, observacao:item.observacao ?? undefined, responsavelId:cmd.responsavelId }
   }, tenant.papelAtual === 'REPRESENTANTE_AUTORIZADO', tenant.membershipId);
   if (!('id' in criada) || !criada.id) throw new Error('Ação comercial indisponível.');
   await tx.query('UPDATE oportunidades_acoes SET rascunho_followup=$3 WHERE empresa_id=$1 AND id=$2',[empresa,criada.id,rascunho]);

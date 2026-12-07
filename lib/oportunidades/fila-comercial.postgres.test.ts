@@ -6,9 +6,9 @@ import { conectarDescartavel, encerrarDescartavel } from '../comercial/postgres-
 import { empresa, vincular, SENHA_FALSA, carregarComBanco, pedido, executor, cliente, comercial, fechamento, type Resposta } from '../marketing/harness-postgres.ts';
 import { ocultarTextoLivreParaAssistente } from '../integracoes/mcp/ocultar-texto-livre.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
-import { FRASE_RETORNO, FRASE_RETORNO_CLIENTE, FRASE_RETORNO_EQUIPE, autoriaDaPromessa, classificar, dataPrometida, filaComercial, filaDoItem,
-  resumoFilaComercial, sqlAutoriaPromessa, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, SQL_CONTADORES_FILA, type Sinal } from './fila-comercial.ts';
-import { AGORA_SEQUENCIAS, HOJE_SEQUENCIAS, SEQUENCIAS, contadoresEsperados } from './fila-comercial-sequencias.ts';
+import { FRASE_RETORNO, FRASE_RETORNO_CLIENTE, FRASE_RETORNO_EQUIPE, autoriaDaPromessa, classificar, dataDoItem, dataPrometida, filaComercial, filaDoItem,
+  resumoFilaComercial, sqlAutoriaPromessa, sqlDataDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, SQL_CONTADORES_FILA, type Sinal } from './fila-comercial.ts';
+import { AGORA_SEQUENCIAS, AGORA_TABELA, HOJE_SEQUENCIAS, HOJE_TABELA, SEQUENCIAS, TABELA, ciclo, contadoresEsperados, esperadoDoCiclo, type Operacao } from './fila-comercial-sequencias.test-apoio.ts';
 import type { ItemFila } from './gestao-followup.ts';
 
 /**
@@ -85,6 +85,29 @@ test('fila comercial: a regra em SQL é a mesma da referência (datas prometidas
     const contadores = (await c.query(`${sqlSeq}, fi AS (SELECT * FROM cl WHERE motivo IS NOT NULL) SELECT ${SQL_CONTADORES_FILA} FROM fi`, params)).rows[0];
     assert.deepEqual(contadores, contadoresEsperados(SEQUENCIAS.map(([, , motivo, fila]) => ({ motivo, fila }))), 'contadores do ?resumo');
     assert.ok(contadores.mensagens > 0 && contadores.vencidos > 0 && contadores.paraHoje > 0 && contadores.propostas > 0, JSON.stringify(contadores));
+
+    // Astra r6: produto cartesiano (ESPEC) e os ciclos revisar/adiar/concluir relidos, com TS × SQL × contadores e a data
+    // do item (dataDoItem × sqlDataDoItem) em cada linha.
+    const posCiclo = TABELA.filter((l) => l.motivo !== null).flatMap((l) => (['revisar', 'adiar', 'concluir'] as Operacao[]).map((op) => ({
+      nome: `${l.nome} → ${op}`, sinal: ciclo(l.fatos, l.motivo, op), motivo: esperadoDoCiclo(l.motivo, op, l.fatos.acao !== 'nenhuma') })));
+    const linhasR6 = [...TABELA.map((l) => ({ nome: l.nome, sinal: l.sinal, motivo: l.motivo, fila: l.fila as string | null | undefined })),
+      ...posCiclo.map((l) => ({ ...l, fila: undefined }))];
+    const paramsR6 = [JSON.stringify(linhasR6.map((l, i) => ({ ...l.sinal, i }))), HOJE_TABELA, new Date(AGORA_TABELA).toISOString()];
+    const sqlR6 = `WITH cl AS (SELECT x.i, x.data, ${motivo} AS motivo, ${sqlFilaDoItem(col, `(${motivo})`)} AS fila
+      FROM jsonb_to_recordset($1::jsonb) AS x(i int, data text, entrada timestamptz, saida timestamptz, envio timestamptz, proposta timestamptz,
+        feita timestamptz, "prometidaEm" timestamptz, "acaoCriadaEm" timestamptz))`;
+    const porLinhaR6 = (await c.query<{ motivo: string | null; fila: string | null; data: string | null }>(`${sqlR6}
+      SELECT motivo, CASE WHEN motivo IS NOT NULL THEN fila END AS fila, ${sqlDataDoItem('motivo', 'data')} AS data FROM cl ORDER BY i`, paramsR6)).rows;
+    const divergentesR6 = linhasR6.flatMap((l, i) => {
+      const ts = classificar(l.sinal, HOJE_TABELA, AGORA_TABELA), tsFila = ts ? filaDoItem(l.sinal, ts) : null, sql = porLinhaR6[i];
+      const ok = ts === l.motivo && sql.motivo === ts && sql.fila === tsFila && (l.fila === undefined || tsFila === l.fila)
+        && sql.data === dataDoItem(ts, l.sinal.data);
+      return ok ? [] : [`${l.nome}: TS ${ts}/${tsFila}, SQL ${sql.motivo}/${sql.fila}/${sql.data}, esperado ${l.motivo}/${l.fila}`];
+    });
+    assert.deepEqual(divergentesR6, []);
+    const paramsTabela = [JSON.stringify(TABELA.map((l, i) => ({ ...l.sinal, i }))), HOJE_TABELA, new Date(AGORA_TABELA).toISOString()];
+    const contadoresR6 = (await c.query(`${sqlR6}, fi AS (SELECT * FROM cl WHERE motivo IS NOT NULL) SELECT ${SQL_CONTADORES_FILA} FROM fi`, paramsTabela)).rows[0];
+    assert.deepEqual(contadoresR6, contadoresEsperados(TABELA.map(({ motivo, fila }) => ({ motivo, fila }))), 'contadores do ?resumo sobre o produto cartesiano');
   } finally { await encerrarDescartavel(c); }
 });
 
@@ -203,6 +226,37 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     await mensagemA('ENTRADA', 'Oi, mais uma dúvida sobre o cardápio', '2 hours');
     assert.deepEqual([(await doAlvo(ka.id))?.motivo, (await doAlvo(ka.id))?.fila], ['Mensagem aguardando resposta', 'Follow-up'],
       'a entrada nova não reabre a promessa cumprida');
+    // Astra r6: listar → revisar (salvar rascunho) → reler. A ação criada leva o dia da revisão, não a data da promessa
+    // cumprida: o cartão vira retorno para hoje (nunca "Retorno vencido"); adiar para amanhã o tira da fila.
+    const amanhaA = new Date(Date.parse(hoje + 'T12:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+    await post(fila, { operacao: 'revisar', alvo: { tipo: 'CONTATO', id: ka.id }, versao: (await doAlvo(ka.id))!.versao, rascunho: 'Respondo a dúvida do cardápio', responsavelId: u });
+    const revisadoA = (await doAlvo(ka.id))!;
+    assert.deepEqual([revisadoA.motivo, revisadoA.data, revisadoA.fila], ['Retorno para hoje', hoje, 'Follow-up'], 'revisar mensagem nova não vira retorno vencido');
+    await post(fila, { operacao: 'adiar', alvo: { tipo: 'CONTATO', id: ka.id }, data: amanhaA, versao: revisadoA.versao, rascunho: 'Respondo a dúvida do cardápio', responsavelId: u });
+    assert.equal(await doAlvo(ka.id), undefined, 'adiada para amanhã, sai da fila');
+    // Concluir a mensagem nova depois da promessa cumprida: sai da fila.
+    const kb = await post(op, { acao: 'registrar', nome: 'Promessa cumprida e concluir', telefone: '11999992010', canal: 'WHATSAPP', chave: randomUUID() });
+    const cvb = (await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511999992010') RETURNING id", [e])).rows[0].id;
+    await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, kb.id, cvb]);
+    const mensagemB = (direcao: 'ENTRADA' | 'SAIDA', texto: string, intervalo: string) => c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,externa_id,estado,versao_conversa,criada_em,autor_usuario_id)
+      VALUES($1,'staging',$2,$3,$4,$5,$6,0,now()-$7::interval,$8)`, [e, cvb, direcao, texto, direcao === 'ENTRADA' ? 'sintetica-b-' + randomUUID() : null,
+      direcao === 'ENTRADA' ? 'PROCESSADA' : 'ENTREGUE', intervalo, direcao === 'SAIDA' ? u : null]);
+    await mensagemB('SAIDA', 'Te retorno hoje.', '26 hours');
+    await mensagemB('SAIDA', 'Liguei e conversamos, obrigado!', '25 hours');
+    await mensagemB('ENTRADA', 'Oi, mais uma dúvida', '2 hours');
+    const lidoB = (await doAlvo(kb.id))!;
+    assert.deepEqual([lidoB.motivo, lidoB.data], ['Mensagem aguardando resposta', null], 'a data do item vem da situação escolhida');
+    await post(fila, { operacao: 'concluir', alvo: { tipo: 'CONTATO', id: kb.id }, versao: lidoB.versao, rascunho: 'Respondido', responsavelId: u });
+    assert.equal(await doAlvo(kb.id), undefined, 'concluída, sai da fila');
+    // Astra r6: promessa cumprida pela própria mensagem da proposta, sem entrada depois: proposta aguardando cliente.
+    const kq = await post(op, { acao: 'registrar', nome: 'Promessa cumprida e proposta', telefone: '11999992011', canal: 'WHATSAPP', chave: randomUUID() });
+    const cvq = (await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511999992011') RETURNING id", [e])).rows[0].id;
+    await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, kq.id, cvq]);
+    for (const [texto, intervalo] of [['Te retorno hoje.', '4 days'], ['Segue a proposta do buffet.', '3 days']])
+      await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+        VALUES($1,'staging',$2,'SAIDA',$3,'ENTREGUE',0,now()-$4::interval,$5)`, [e, cvq, texto, intervalo, u]);
+    const lidoQ = (await doAlvo(kq.id))!;
+    assert.deepEqual([lidoQ?.motivo, lidoQ?.fila, lidoQ?.data], ['Proposta aguardando cliente', 'Propostas a retomar', null], 'a promessa cumprida não encerra a avaliação');
 
     // Campanha registrada só no contato vinculado à negociação aparece na fila do painel e no MCP.
     const campanha = (await c.query(`INSERT INTO marketing_campanhas (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por)

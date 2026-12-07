@@ -1,0 +1,178 @@
+import { dataDoItem, type Sinal } from './fila-comercial.ts';
+
+/**
+ * Apoio de teste da fila comercial (só testes importam este arquivo). Usado pelo teste da referência em TypeScript
+ * (fila-comercial.test.ts) e pelo de paridade com o SQL e os contadores do ?resumo (fila-comercial.postgres.test.ts).
+ *
+ * 1. SEQUENCIAS (Astra r5): linhas nomeadas, com o motivo e a fila esperados escritos à mão.
+ * 2. TABELA (Astra r6): produto cartesiano dos fatos (promessa × proposta × entrada × ação aberta), com o esperado
+ *    derivado da ESPEC, uma especificação curta escrita sobre os fatos, sem passar pelo código da fila.
+ * 3. ciclo(): o efeito de revisar, adiar e concluir sobre os fatos, para reler a fila depois da escrita.
+ */
+type Motivo = 'Retorno vencido' | 'Retorno para hoje' | 'Mensagem aguardando resposta' | 'Proposta aguardando cliente' | null;
+type Fila = 'Follow-up' | 'Propostas a retomar' | null;
+const z = (iso: string) => `${iso}Z`;
+const VAZIO: Sinal = { data: null, entrada: null, saida: null, envio: null, proposta: null, feita: null, prometidaEm: null, acaoCriadaEm: null };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 1. Sequências nomeadas. Relógio: agora = 02/12/2026 12:00 em Brasília (15:00Z); "ontem" é 01/12.
+export const AGORA_SEQUENCIAS = Date.parse('2026-12-02T15:00:00Z');
+export const HOJE_SEQUENCIAS = '2026-12-02';
+const ONTEM = '2026-12-01', HOJE = HOJE_SEQUENCIAS;
+// Promessa ontem 10:00 e saída ontem 15:00 (Brasília); a entrada típica é hoje 10:00, 2 h antes de agora.
+const PROMESSA_ONTEM = z('2026-12-01T13:00:00'), SAIDA_ONTEM = z('2026-12-01T18:00:00'), ENTRADA_2H = z('2026-12-02T13:00:00');
+const base = { prometidaEm: PROMESSA_ONTEM, saida: SAIDA_ONTEM };
+
+export const SEQUENCIAS: [string, Sinal, Motivo, Fila][] = ([
+  // Promessa de ontem para ontem, cumprida ontem: a entrada de hoje é mensagem nova, não reabre o retorno.
+  ['Astra r5: promessa de ontem cumprida ontem, cliente escreve hoje há 2 h', { data: ONTEM, ...base, entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['cumprida, entrada há 30 min (janela de 1 h)', { data: ONTEM, ...base, entrada: z('2026-12-02T14:30:00') }, null, null],
+  ['cumprida, entrada há exatamente 1 h', { data: ONTEM, ...base, entrada: z('2026-12-02T14:00:00') }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['cumprida, entrada há 59 min', { data: ONTEM, ...base, entrada: z('2026-12-02T14:01:00') }, null, null],
+  ['cumprida, envio sem comprovação há 30 min', { data: ONTEM, ...base, entrada: ENTRADA_2H, envio: z('2026-12-02T14:30:00') }, null, null],
+  ['cumprida, sem entrada nova', { data: ONTEM, ...base }, null, null],
+  ['cumprida, entrada antes da saída', { data: ONTEM, ...base, entrada: z('2026-12-01T16:00:00') }, null, null],
+  ['cumprida, entrada no mesmo instante da saída', { data: ONTEM, ...base, entrada: SAIDA_ONTEM }, null, null],
+  ['cumprida, ação concluída depois da entrada', { data: ONTEM, ...base, entrada: ENTRADA_2H, feita: z('2026-12-02T13:30:00') }, null, null],
+  // Data prometida para hoje: a saída de ontem é anterior à data e não cumpre.
+  ['promessa de ontem para hoje, saída ontem, entrada hoje', { data: HOJE, ...base, entrada: ENTRADA_2H }, 'Retorno para hoje', 'Follow-up'],
+  ['promessa de ontem para hoje, saída ontem, sem entrada', { data: HOJE, ...base }, 'Retorno para hoje', 'Follow-up'],
+  ['promessa de ontem para hoje, saída hoje cedo, sem entrada', { data: HOJE, prometidaEm: PROMESSA_ONTEM, saida: z('2026-12-02T11:00:00') }, null, null],
+  ['promessa de ontem para hoje, saída hoje cedo, entrada depois', { data: HOJE, prometidaEm: PROMESSA_ONTEM, saida: z('2026-12-02T11:00:00'), entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['promessa de hoje para hoje, saída depois, entrada depois', { data: HOJE, prometidaEm: z('2026-12-02T10:00:00'), saida: z('2026-12-02T11:00:00'), entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['promessa de hoje para hoje, saída antes da promessa, entrada', { data: HOJE, prometidaEm: z('2026-12-02T10:00:00'), saida: z('2026-12-02T09:00:00'), entrada: ENTRADA_2H }, 'Retorno para hoje', 'Follow-up'],
+  // Saída anterior à promessa ou à ação não cumpre.
+  ['saída anterior à promessa, entrada hoje', { data: ONTEM, prometidaEm: PROMESSA_ONTEM, saida: z('2026-12-01T12:00:00'), entrada: ENTRADA_2H }, 'Retorno vencido', 'Follow-up'],
+  ['sem saída, entrada hoje', { data: ONTEM, prometidaEm: PROMESSA_ONTEM, entrada: ENTRADA_2H }, 'Retorno vencido', 'Follow-up'],
+  ['ação criada depois da saída, entrada hoje', { data: ONTEM, ...base, acaoCriadaEm: z('2026-12-01T20:00:00'), entrada: ENTRADA_2H }, 'Retorno vencido', 'Follow-up'],
+  ['ação criada antes da saída, sem promessa, entrada hoje', { data: ONTEM, saida: SAIDA_ONTEM, acaoCriadaEm: z('2026-12-01T12:00:00'), entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['ação para amanhã, entrada hoje', { data: '2026-12-03', acaoCriadaEm: z('2026-12-01T12:00:00'), entrada: ENTRADA_2H }, null, null],
+  // Com proposta.
+  ['cumprida com proposta anterior, entrada hoje', { data: ONTEM, ...base, proposta: z('2026-12-01T12:00:00'), entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['cumprida com proposta de 72 h, sem entrada', { data: ONTEM, ...base, proposta: z('2026-11-29T15:00:00') }, null, null],
+  ['não cumprida com proposta, sem entrada', { data: ONTEM, proposta: z('2026-11-29T15:00:00') }, 'Retorno vencido', 'Propostas a retomar'],
+  ['não cumprida com proposta, entrada depois da proposta', { data: ONTEM, proposta: z('2026-11-29T15:00:00'), entrada: ENTRADA_2H }, 'Retorno vencido', 'Follow-up'],
+  ['proposta há exatamente 48 h', { proposta: z('2026-11-30T15:00:00') }, 'Proposta aguardando cliente', 'Propostas a retomar'],
+  ['proposta há 47 h 59 min', { proposta: z('2026-11-30T15:01:00') }, null, null],
+  ['proposta antiga e saída há 47 h', { proposta: z('2026-11-29T15:00:00'), saida: z('2026-11-30T16:00:00') }, null, null],
+  ['proposta antiga e saída há 48 h', { proposta: z('2026-11-29T15:00:00'), saida: z('2026-11-30T15:00:00') }, 'Proposta aguardando cliente', 'Propostas a retomar'],
+  ['proposta seguida de entrada do cliente', { proposta: z('2026-11-29T15:00:00'), entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  // Astra r6: promessa cumprida e proposta depois dela (há mais de 48 h), sem entrada: a proposta volta à fila.
+  ['Astra r6: promessa cumprida, proposta depois, sem entrada', { data: '2026-11-28', prometidaEm: z('2026-11-28T13:00:00'), saida: z('2026-11-29T15:00:00'), proposta: z('2026-11-29T15:00:00') }, 'Proposta aguardando cliente', 'Propostas a retomar'],
+  // Sem promessa nem ação.
+  ['entrada sem resposta', { entrada: ENTRADA_2H }, 'Mensagem aguardando resposta', 'Follow-up'],
+  ['entrada respondida', { entrada: z('2026-12-02T10:00:00'), saida: ENTRADA_2H }, null, null],
+] as [string, Partial<Sinal>, Motivo, Fila][]).map(([nome, s, motivo, fila]) => [nome, { ...VAZIO, ...s }, motivo, fila]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 2. Produto cartesiano. Relógio: agora = 05/12/2026 12:00 em Brasília (15:00Z).
+export const AGORA_TABELA = Date.parse('2026-12-05T15:00:00Z');
+export const HOJE_TABELA = '2026-12-05';
+const AMANHA_TABELA = '2026-12-06';
+
+export type Fatos = {
+  promessa: 'nenhuma' | 'pendente futura' | 'pendente hoje' | 'vencida' | 'cumprida';
+  proposta: 'nenhuma' | 'antes da promessa' | 'depois, menos de 48 h' | 'depois, mais de 48 h';
+  entrada: 'nenhuma' | 'menos de 1 h' | 'mais de 1 h';
+  acao: 'nenhuma' | 'futura' | 'hoje' | 'vencida';
+};
+/** Toda promessa nasce numa saída da equipe em 01/12 10:00 (Brasília); a cumprida é para 01/12 e respondida às 15:00. */
+const PROMETIDA_EM = z('2026-12-01T13:00:00'), CUMPRIDA_EM = z('2026-12-01T18:00:00');
+const DATA_PROMESSA = { 'pendente futura': '2026-12-07', 'pendente hoje': HOJE_TABELA, vencida: '2026-12-02', cumprida: '2026-12-01' } as const;
+// "antes da promessa" é anterior a 01/12; as outras são saídas da equipe depois dela (72 h e 24 h antes de agora).
+const PROPOSTA_EM = { 'antes da promessa': z('2026-11-30T15:00:00'), 'depois, mais de 48 h': z('2026-12-02T15:00:00'), 'depois, menos de 48 h': z('2026-12-04T15:00:00') } as const;
+// As entradas são posteriores à última saída da equipe.
+const ENTRADA_EM = { 'menos de 1 h': z('2026-12-05T14:30:00'), 'mais de 1 h': z('2026-12-05T13:00:00') } as const;
+const ACAO = { futura: { data: '2026-12-07', criada: z('2026-12-03T15:00:00') }, hoje: { data: HOJE_TABELA, criada: z('2026-12-03T15:00:00') },
+  vencida: { data: '2026-12-03', criada: z('2026-12-02T15:00:00') } } as const;
+
+const maior = <T extends string>(...v: (T | null)[]) => v.filter((x): x is T => x !== null).sort().at(-1) ?? null;
+/** As saídas comprovadas da equipe que os fatos produzem (mensagem da promessa, resposta que cumpre e proposta). */
+function saidasDe(f: Fatos) {
+  return [f.promessa !== 'nenhuma' ? PROMETIDA_EM : null, f.promessa === 'cumprida' ? CUMPRIDA_EM : null,
+    f.proposta !== 'nenhuma' ? PROPOSTA_EM[f.proposta] : null].filter((x): x is string => x !== null);
+}
+/** O sinal que a leitura monta para os fatos: a data é a mais tarde entre promessa e ação (a CTE ef). */
+export function sinalDe(f: Fatos): Sinal {
+  const acao = f.acao === 'nenhuma' ? null : ACAO[f.acao];
+  return { ...VAZIO,
+    data: maior(f.promessa === 'nenhuma' ? null : DATA_PROMESSA[f.promessa], acao?.data ?? null),
+    prometidaEm: f.promessa === 'nenhuma' ? null : PROMETIDA_EM, acaoCriadaEm: acao?.criada ?? null,
+    saida: maior(...saidasDe(f)), proposta: f.proposta === 'nenhuma' ? null : PROPOSTA_EM[f.proposta],
+    entrada: f.entrada === 'nenhuma' ? null : ENTRADA_EM[f.entrada] };
+}
+
+/**
+ * ESPEC: a regra da fila em linguagem de negócio, sobre os fatos. A primeira linha que vale decide; nenhuma = fora.
+ * - O compromisso é a promessa e a ação aberta, com a data mais tarde das duas. Ele está cumprido quando alguma saída da
+ *   equipe veio depois da promessa e da ação e no dia do compromisso ou depois.
+ * - Proposta em aberto: existe e o cliente não escreveu depois dela.
+ */
+const compromisso = (f: Fatos) => maior(f.promessa === 'nenhuma' ? null : DATA_PROMESSA[f.promessa], f.acao === 'nenhuma' ? null : ACAO[f.acao].data);
+const cumprido = (f: Fatos) => {
+  const desde = maior(f.promessa === 'nenhuma' ? null : PROMETIDA_EM, f.acao === 'nenhuma' ? null : ACAO[f.acao].criada);
+  const dia = Date.parse(`${compromisso(f)}T00:00:00-03:00`);
+  return saidasDe(f).some((s) => (desde === null || s > desde) && Date.parse(s) >= dia);
+};
+const pendente = (f: Fatos) => compromisso(f) !== null && !cumprido(f);
+const propostaEmAberto = (f: Fatos) => f.proposta !== 'nenhuma' && f.entrada === 'nenhuma';
+const H48 = AGORA_TABELA - 48 * 3_600_000;
+export const ESPEC: [string, Motivo, (f: Fatos) => boolean][] = [
+  ['compromisso com data futura: fora da fila', null, (f) => (compromisso(f) ?? '') > HOJE_TABELA],
+  ['cliente escreveu há menos de 1 h: fora da fila', null, (f) => f.entrada === 'menos de 1 h'],
+  ['compromisso pendente com data passada', 'Retorno vencido', (f) => pendente(f) && compromisso(f)! < HOJE_TABELA],
+  ['compromisso pendente para hoje', 'Retorno para hoje', (f) => pendente(f) && compromisso(f) === HOJE_TABELA],
+  ['cliente escreveu depois da última saída', 'Mensagem aguardando resposta', (f) => f.entrada === 'mais de 1 h'],
+  ['proposta em aberto e 48 h sem saída', 'Proposta aguardando cliente',
+    (f) => propostaEmAberto(f) && Date.parse(maior(...saidasDe(f))!) <= H48],
+];
+export function esperadoDaEspec(f: Fatos): [Motivo, Fila] {
+  const motivo = ESPEC.find(([, , vale]) => vale(f))?.[1] ?? null;
+  if (motivo === null) return [null, null];
+  const naProposta = motivo === 'Proposta aguardando cliente' || ((motivo === 'Retorno vencido' || motivo === 'Retorno para hoje') && propostaEmAberto(f));
+  return [motivo, naProposta ? 'Propostas a retomar' : 'Follow-up'];
+}
+
+const PROMESSAS: Fatos['promessa'][] = ['nenhuma', 'pendente futura', 'pendente hoje', 'vencida', 'cumprida'];
+const PROPOSTAS: Fatos['proposta'][] = ['nenhuma', 'antes da promessa', 'depois, menos de 48 h', 'depois, mais de 48 h'];
+const ENTRADAS: Fatos['entrada'][] = ['nenhuma', 'menos de 1 h', 'mais de 1 h'];
+const ACOES: Fatos['acao'][] = ['nenhuma', 'futura', 'hoje', 'vencida'];
+export const TABELA: { nome: string; fatos: Fatos; sinal: Sinal; motivo: Motivo; fila: Fila }[] =
+  PROMESSAS.flatMap((promessa) => PROPOSTAS.flatMap((proposta) => ENTRADAS.flatMap((entrada) => ACOES.map((acao) => {
+    const fatos: Fatos = { promessa, proposta, entrada, acao };
+    const [motivo, fila] = esperadoDaEspec(fatos);
+    return { nome: `promessa ${promessa}; proposta ${proposta}; entrada ${entrada}; ação ${acao}`, fatos, sinal: sinalDe(fatos), motivo, fila };
+  }))));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 3. Ciclos de escrita (gestao-followup.ts), sobre os fatos de uma linha da TABELA já na fila, no mesmo relógio.
+// revisar: com ação aberta, só o rascunho muda; sem ela, nasce uma ação com a data do item (dataDoItem) ou a de hoje.
+// adiar: a ação passa para amanhã. concluir: a ação (a aberta ou a criada) vira FEITA agora, e a promessa anterior à
+// ação concluída deixa de contar (a leitura só lê promessa posterior à última ação FEITA).
+export type Operacao = 'revisar' | 'adiar' | 'concluir';
+export function ciclo(f: Fatos, motivo: Motivo, operacao: Operacao): Sinal {
+  const s = sinalDe(f), agora = new Date(AGORA_TABELA).toISOString();
+  const dataPromessa = f.promessa === 'nenhuma' ? null : DATA_PROMESSA[f.promessa];
+  if (operacao === 'concluir') return { ...s, data: null, acaoCriadaEm: null, feita: agora };
+  if (operacao === 'revisar' && f.acao !== 'nenhuma') return s;
+  const dataAcao = operacao === 'adiar' ? AMANHA_TABELA : dataDoItem(motivo, s.data) ?? HOJE_TABELA;
+  return { ...s, data: maior(dataPromessa, dataAcao), acaoCriadaEm: agora };
+}
+/** Esperado depois do ciclo: revisar mantém o motivo ou, sem ação, vira retorno do dia da ação criada; adiar e concluir tiram da fila. */
+export function esperadoDoCiclo(motivo: Motivo, operacao: Operacao, tinhaAcao: boolean): Motivo {
+  if (operacao !== 'revisar') return null;
+  if (tinhaAcao) return motivo;
+  return motivo === 'Retorno vencido' ? 'Retorno vencido' : 'Retorno para hoje';
+}
+
+/** Contadores do ?resumo esperados para um conjunto de linhas classificadas. */
+export function contadoresEsperados(linhas: { motivo: string | null; fila: string | null }[]) {
+  const n = (f: (l: { motivo: string | null; fila: string | null }) => boolean) => linhas.filter((l) => l.motivo !== null && f(l)).length;
+  return {
+    mensagens: n((l) => l.motivo === 'Mensagem aguardando resposta'),
+    vencidos: n((l) => l.fila === 'Follow-up' && l.motivo === 'Retorno vencido'),
+    paraHoje: n((l) => l.fila === 'Follow-up' && l.motivo === 'Retorno para hoje'),
+    followup: n((l) => l.fila === 'Follow-up'),
+    propostas: n((l) => l.fila === 'Propostas a retomar'),
+  };
+}
