@@ -18,7 +18,9 @@ export default async function OrcamentoDaEmpresaPage({ params, searchParams }: {
   const codigo = await codigoDaEmpresaLegada(params);
   if (codigo) {
     await redirecionarAtalhoDoPainel(searchParams);
-    return <FechamentoWizard base={codigo} />;
+    const empresaIdMeta = process.env.AGENDA_PUBLICA_EMPRESA_ID?.trim().toLowerCase();
+    const ativacaoMeta = await ativacaoMetaPublica(withTransaction, empresaIdMeta);
+    return <FechamentoWizard base={codigo} {...(empresaIdMeta ? { empresaIdMeta } : {})} {...(ativacaoMeta === undefined ? {} : { ativacaoMeta })} />;
   }
 
   const empresa = await exigirEmpresaPublica(params);

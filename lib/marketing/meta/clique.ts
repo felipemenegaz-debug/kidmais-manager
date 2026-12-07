@@ -30,9 +30,10 @@ export function guardarClique(storage: StorageClique, empresaId: string, busca: 
   try {
     const fbclid = busca.get('fbclid');
     const anterior = lerClique(storage.getItem(chave));
-    if (fbclidValido(fbclid) && anterior?.fbclid !== fbclid) {
+    const expirou = anterior !== undefined && agora - anterior.primeiroEm > DURACAO_MS;
+    if (fbclidValido(fbclid) && (expirou || anterior?.fbclid !== fbclid)) {
       storage.setItem(chave, JSON.stringify({ fbclid, primeiroEm: agora }));
-    } else if (anterior && agora - anterior.primeiroEm > DURACAO_MS) {
+    } else if (expirou) {
       storage.removeItem(chave);
     }
   } catch {

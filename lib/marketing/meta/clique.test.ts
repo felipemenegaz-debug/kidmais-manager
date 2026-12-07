@@ -49,6 +49,20 @@ test('storage indisponível falha em silêncio', () => {
   assert.equal(lerFbc({ ...storage, getItem: bloqueado }, EMPRESA, AGORA), undefined);
 });
 
+test('recaptura o mesmo clique na primeira visita após 90 dias e preserva o novo horário', () => {
+  const storage = armazenamento();
+  const busca = new URLSearchParams('fbclid=A_a-1');
+  const limite = AGORA + DIAS_90;
+  const recaptura = limite + 1;
+  guardarClique(storage, EMPRESA, busca, AGORA);
+  guardarClique(storage, EMPRESA, busca, limite);
+  assert.equal(lerFbc(storage, EMPRESA, limite), `fb.1.${AGORA}.A_a-1`);
+  guardarClique(storage, EMPRESA, busca, recaptura);
+  assert.equal(lerFbc(storage, EMPRESA, recaptura), `fb.1.${recaptura}.A_a-1`);
+  guardarClique(storage, EMPRESA, busca, recaptura + 1);
+  assert.equal(lerFbc(storage, EMPRESA, recaptura + 1), `fb.1.${recaptura}.A_a-1`);
+});
+
 test('site público preserva o clique válido no redirecionamento e entrega a empresa à captura na página canônica', async () => {
   const canonica = 'https://buffet.test/';
   const site = { empresaId: EMPRESA, conteudo: { galeria: [], identidade: {}, formulario: { ativo: false } } };

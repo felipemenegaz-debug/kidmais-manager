@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import type { ReactElement } from 'react';
 import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { guardarClique, lerFbc } from './clique.ts';
@@ -321,8 +322,9 @@ test('Lead da fila leva a URL pública guardada como event_source_url', async ()
   assert.equal(lead.event_source_url, 'https://iafest.com.br/b/kidmais/disponibilidade');
 });
 
-for (const [nome, empresaClique, fbcEsperado] of [
+for (const [nome, empresaClique, fbcEsperado, legado] of [
   ['entrada direta em fechamento e retorno pelo orçamento do mesmo buffet', EMP, FBC],
+  ['entrada direta no orçamento legado e retorno ao fechamento com consentimento', EMP, FBC, true],
   ['clique em outro buffet na mesma origem', EMP_A, null],
   ['fbc inválido na API', null, null],
 ] as const)
@@ -333,11 +335,57 @@ test(`Lead mantém o contato do pedido nas tentativas: ${nome}`, async () => {
     setItem: (chave: string, valor: string) => { dados.set(chave, valor); },
     removeItem: (chave: string) => { dados.delete(chave); },
   };
-  const inicial = new URL(`https://iafest.com.br/b/${empresaClique === EMP ? 'buffet-b' : 'buffet-a'}/fechamento?fbclid=clique-de-A`);
-  if (empresaClique) guardarClique(storage, empresaClique, inicial.searchParams, AGORA);
-  const retorno = new URL('https://iafest.com.br/b/buffet-b/orcamento?origem=DISPONIBILIDADE');
-  guardarClique(storage, EMP, retorno.searchParams, AGORA + 1);
-  const entradaFbc = empresaClique ? lerFbc(storage, EMP, AGORA + 1) : 'fb.1.1764633600000.invalido!';
+  const inicial = new URL(legado ? 'https://iafest.com.br/b/buffet-b/orcamento?fbclid=clique-de-A'
+    : `https://iafest.com.br/b/${empresaClique === EMP ? 'buffet-b' : 'buffet-a'}/fechamento?fbclid=clique-de-A`);
+  const retorno = new URL(`https://iafest.com.br/b/buffet-b/${legado ? 'fechamento' : 'orcamento'}?origem=DISPONIBILIDADE`);
+  let empresaInicial: string | undefined = empresaClique ?? undefined;
+  let empresaRetorno: string | undefined = EMP;
+  let ativacao = 1;
+  if (legado) {
+    const dubles = {
+      'lib/db/postgres': { withTransaction: () => assert.fail('banco fora do teste') },
+      'lib/marketing/meta/lead-publico': { ativacaoMetaPublica: async (_tx: unknown, empresaId: string) => {
+        assert.equal(empresaId, EMP);
+        return 1;
+      } },
+      'components/fechamento/FechamentoWizard': 'FechamentoWizard',
+      'components/fechamento/MarcaPublica': {},
+      'app/b/[empresa]/empresa-publica': {
+        codigoDaEmpresaLegada: async (params: Promise<{ empresa: string }>) => (await params).empresa,
+        redirecionarAtalhoDoPainel: async () => undefined,
+      },
+    };
+    type PropsWizard = { base: string; empresaIdMeta?: string; ativacaoMeta?: number };
+    const abrirPagina = (url: URL) => {
+      const [, , empresa, pagina] = url.pathname.split('/');
+      const abrir = carregarModulo(`app/b/[empresa]/${pagina}/page.tsx`, dubles).default as (props: {
+        params: Promise<{ empresa: string }>; searchParams: Promise<Record<string, string>>;
+      }) => Promise<ReactElement<PropsWizard>>;
+      return abrir({ params: Promise.resolve({ empresa }), searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) });
+    };
+    const empresaConfigurada = process.env.AGENDA_PUBLICA_EMPRESA_ID;
+    process.env.AGENDA_PUBLICA_EMPRESA_ID = ` ${EMP} `;
+    try {
+      const orcamento = await abrirPagina(inicial);
+      const fechamento = await abrirPagina(retorno);
+      for (const pagina of [orcamento, fechamento]) {
+        assert.equal(pagina.type, 'FechamentoWizard');
+        assert.equal(pagina.props.base, 'buffet-b');
+        assert.equal(pagina.props.ativacaoMeta, 1);
+      }
+      empresaInicial = orcamento.props.empresaIdMeta;
+      empresaRetorno = fechamento.props.empresaIdMeta;
+      ativacao = fechamento.props.ativacaoMeta!;
+    } finally {
+      if (empresaConfigurada === undefined) delete process.env.AGENDA_PUBLICA_EMPRESA_ID;
+      else process.env.AGENDA_PUBLICA_EMPRESA_ID = empresaConfigurada;
+    }
+  }
+  if (empresaInicial) guardarClique(storage, empresaInicial, inicial.searchParams, AGORA);
+  if (empresaRetorno) guardarClique(storage, empresaRetorno, retorno.searchParams, AGORA + 1);
+  const entradaFbc = empresaClique
+    ? (empresaRetorno && lerFbc(storage, empresaRetorno, AGORA + 1))
+    : 'fb.1.1764633600000.invalido!';
   let emailAtual = 'cadastro@buffet.test';
   const clienteId = 'ad969525-9422-4de0-b18e-d488adf062bd';
   const banco = cenario({ leadDoFormulario: true, emailAtual: () => emailAtual });
@@ -364,10 +412,12 @@ test(`Lead mantém o contato do pedido nas tentativas: ${nome}`, async () => {
   }) as { POST: (r: Request & { nextUrl: URL }) => Promise<Response> };
 
   const enviarPedido = (consentimentoMeta?: number) => {
-    const nextUrl = new URL('https://iafest.com.br/api/fechamentos?empresa=buffet-b&fbclid=clique-de-A');
+    const nextUrl = new URL(legado ? 'https://iafest.com.br/api/fechamentos'
+      : 'https://iafest.com.br/api/fechamentos?empresa=buffet-b&fbclid=clique-de-A');
     const req = new Request(nextUrl, { method: 'POST',
       headers: { cookie: 'iafest_consentimento=aceito; _fbp=fb.1.1764633600000.987; _fbc=fb.1.1764633600000.clique-de-A; iafest_fbclid=clique-de-A' },
-      body: JSON.stringify({ consentimentoMeta, fbc: entradaFbc, identidadeTipo: 'NOVO_CLIENTE', dataFesta: '2026-11-14', horarioBase: 'almoco',
+      body: JSON.stringify({ consentimentoMeta, fbc: !legado || consentimentoMeta === ativacao ? entradaFbc : undefined,
+        identidadeTipo: 'NOVO_CLIENTE', dataFesta: '2026-11-14', horarioBase: 'almoco',
         ajusteHorario: '0', horarioInicio: '12:00', horarioFim: '16:00', statusDisponibilidade: 'disponivel', convidadosPagantes: 40,
         buffetDefinicao: 'depois', adicionaisSelecionados: [], pacote: 'pocket', formaPagamento: 'pix_avista', nomeCliente: 'Cliente Sintético',
         cpf: '00000000191', email: 'Cliente@Buffet.test', telefone: '+1 (202) 555-0147', whatsapp: '(61) 99876-5432',
@@ -384,7 +434,7 @@ test(`Lead mantém o contato do pedido nas tentativas: ${nome}`, async () => {
   await processarCiclo({ transacao: banco.transacao, graph: graph.deps, env });
   assert.equal(graph.enviados.length, 0);
 
-  const resposta = await enviarPedido(1);
+  const resposta = await enviarPedido(ativacao);
   assert.equal(resposta.status, 201);
   assert.equal((await resposta.json()).metaEventId, undefined);
   assert.equal(tarefas.length, 1);
