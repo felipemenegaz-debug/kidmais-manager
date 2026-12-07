@@ -5,8 +5,8 @@ import { ambienteDoDeploy } from './ambiente.ts';
 import { SQL_MENSAGEM_PROPOSTA } from './mensagem-proposta.ts';
 
 /*
- * Regra da fila comercial. `dataPrometida` e `classificar` são a referência legível da regra; a leitura usa a mesma regra
- * em SQL (sqlDataPrometida, sqlSituacoes/sqlMotivo, sqlFilaDoItem e sqlDataDoItem), para classificar, ordenar, contar e
+ * Regra da fila comercial. `dataPrometida`, `promessaVigente` e `classificar` são a referência legível da regra; a leitura
+ * usa a mesma regra em SQL (sqlDataPrometida, sqlPromessaVigente, sqlSituacoes/sqlMotivo, sqlFilaDoItem e sqlDataDoItem), para classificar, ordenar, contar e
  * paginar no banco. Um teste de paridade compara as duas sobre uma matriz de casos (fila-comercial-sequencias.test-apoio.ts).
  */
 
@@ -45,6 +45,21 @@ export function dataPrometida(frase:string, dia:string) {
   const dias=termo==='hoje'?0:indice<0?1:((indice-base.getUTCDay()+7)%7 || 7);
   base.setUTCDate(base.getUTCDate()+dias);
   return base.toISOString().slice(0,10);
+}
+/** Mensagem elegível como promessa (entrada do cliente ou saída comprovada da equipe), como a subconsulta a lê. */
+export type MensagemPromessa = { id: string; direcao: 'ENTRADA' | 'SAIDA'; texto: string; criadaEm: string };
+const DIA_SAO_PAULO = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
+/**
+ * A promessa vigente (referência de `sqlPromessaVigente`), Astra r7: entre as mensagens com autoria de promessa, só as
+ * que dão data válida são candidatas; a mais recente delas vale, com a data e o instante dela. Uma data impossível
+ * ("31/11/2026") não ocupa o lugar de uma promessa válida anterior.
+ */
+export function promessaVigente(mensagens: readonly MensagemPromessa[]): { data: string | null; prometidaEm: string | null } {
+  const vigente = mensagens.filter((m) => autoriaDaPromessa(m.direcao, m.texto))
+    .map((m) => ({ m, data: dataPrometida(m.texto, DIA_SAO_PAULO.format(new Date(m.criadaEm))) }))
+    .filter((c) => c.data !== null)
+    .sort((a, b) => Date.parse(b.m.criadaEm) - Date.parse(a.m.criadaEm) || (a.m.id < b.m.id ? 1 : a.m.id > b.m.id ? -1 : 0))[0];
+  return vigente ? { data: vigente.data, prometidaEm: vigente.m.criadaEm } : { data: null, prometidaEm: null };
 }
 /**
  * `saida`: resposta comprovada da equipe (submetida, entregue ou eco do app do WhatsApp). `envio`: mensagem da equipe
@@ -150,6 +165,18 @@ export function sqlAutoriaPromessa(direcao: string, texto: string, regexEquipe: 
   return `((${direcao}='SAIDA' AND ${sqlNormalizado(texto)} ~* ${regexEquipe}) OR (${direcao}='ENTRADA' AND ${sqlNormalizado(texto)} ~* ${regexCliente}))`;
 }
 
+/**
+ * `promessaVigente` em SQL: `mensagens` é um SELECT com id, direcao, texto e criada_em das mensagens elegíveis. A data
+ * civil é calculada em cada candidata e as de data nula saem ANTES do ORDER BY e do LIMIT 1; devolve texto, criada_em e
+ * data da mesma candidata válida.
+ */
+export function sqlPromessaVigente(mensagens: string, regex: string, regexEquipe: string, regexCliente: string) {
+  return `SELECT c.texto, c.criada_em, c.data FROM (SELECT m.id, m.texto, m.criada_em,
+      ${sqlDataPrometida('m.texto', "(m.criada_em AT TIME ZONE 'America/Sao_Paulo')::date", regex)} AS data
+      FROM (${mensagens}) m WHERE ${sqlAutoriaPromessa('m.direcao', 'm.texto', regexEquipe, regexCliente)}) c
+    WHERE c.data IS NOT NULL ORDER BY c.criada_em DESC, c.id DESC LIMIT 1`;
+}
+
 type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string; acaoCriadaEm: string };
 /** `situacoes` em SQL: cada situação é uma expressão booleana que nunca dá NULL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
 export function sqlSituacoes(s: ColunasSinal, hoje: string, agora: string): Record<Situacao, string> {
@@ -209,8 +236,7 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
     u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,p.criada_em AS "acaoCriadaEm",
     h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,
     promessa.criada_em AS "prometidaEm",
-    CASE WHEN promessa.criada_em > ${inf('h.feita')}
-      THEN ${sqlDataPrometida('promessa.texto', "(promessa.criada_em AT TIME ZONE 'America/Sao_Paulo')::date", '$3')} END AS prometida
+    CASE WHEN promessa.criada_em > ${inf('h.feita')} THEN promessa.data END AS prometida
   FROM alvos a LEFT JOIN whatsapp_atendimento_oportunidades w ON w.contato_id=a.contato AND w.empresa_id=$1
   LEFT JOIN whatsapp_atendimento_conversas cv ON cv.id=w.conversa_id AND cv.empresa_id=$1 AND cv.ambiente=$2
   LEFT JOIN LATERAL (SELECT max(criada_em) FILTER (WHERE direcao='ENTRADA') AS entrada,
@@ -221,11 +247,10 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
       AND (cv.estado <> 'AGUARDANDO_HUMANO' OR autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')) AS envio,
     max(criada_em) FILTER (WHERE ${SQL_MENSAGEM_PROPOSTA}) AS proposta
     FROM whatsapp_atendimento_mensagens WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2) m ON true
-  LEFT JOIN LATERAL (SELECT texto,criada_em FROM whatsapp_atendimento_mensagens
+  LEFT JOIN LATERAL (${sqlPromessaVigente(`SELECT id,direcao,texto,criada_em FROM whatsapp_atendimento_mensagens
     WHERE conversa_id=cv.id AND empresa_id=$1 AND ambiente=$2 AND
-      (direcao='ENTRADA' OR (direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')))
-      AND ${sqlAutoriaPromessa('direcao', 'texto', '$8', '$9')}
-    ORDER BY criada_em DESC,id DESC LIMIT 1) promessa ON true
+      (direcao='ENTRADA' OR (direcao='SAIDA' AND estado IN ('SUBMETIDA','ENTREGUE') AND (autor_usuario_id IS NOT NULL OR fonte->>'tipo'='APP_WHATSAPP')))`,
+    '$3', '$8', '$9')}) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
   LEFT JOIN LATERAL (SELECT max(encerrada_em) AS feita, max(encerrada_em) FILTER (WHERE tipo='Enviar proposta') AS proposta

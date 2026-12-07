@@ -320,8 +320,29 @@ test('Follow-up: revisar a ação aberta registra a troca de responsável e a mu
     assert.equal(semAcesso.responsavelId,null,'o ex-membro não sai como responsável');
     await assert.rejects(followupNoTenant(executor(c),tenant,true,entrada('revisar',semAcesso.versao)),/Responsável indisponível/);
     await followupNoTenant(executor(c),tenant,true,{...entrada('revisar',semAcesso.versao),responsavelId:lidoSemAcesso.usuarioId});
-    assert.equal((await c.query('SELECT responsavel_id::text AS r FROM marketing_contatos WHERE id=$1',[alvo.id])).rows[0].r,u,'gravou com quem tem acesso');
+    assert.equal((await c.query('SELECT responsavel_id::text AS r FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0].r,u,'gravou na ação com quem tem acesso');
+    assert.equal((await c.query('SELECT responsavel_id::text AS r FROM marketing_contatos WHERE id=$1',[alvo.id])).rows[0].r,u2,'Astra r7: pelo MCP, o responsável do contato não muda');
     await c.query('ROLLBACK TO exmembro');
+    // Astra r7: revisar pelo MCP com outro responsável elegível troca só o da ação; o do contato fica. O histórico registra
+    // a troca da ação. Depois, pelo painel, a mesma troca continua levando o contato junto.
+    await c.query('SAVEPOINT soacao');
+    const responsaveis=async()=>(await c.query<{acao:string;contato:string}>(`SELECT a.responsavel_id::text AS acao,k.responsavel_id::text AS contato
+      FROM oportunidades_acoes a JOIN marketing_contatos k ON k.id=a.contato_id WHERE a.empresa_id=$1 AND a.contato_id=$2 AND a.encerrada_em IS NULL`,[e,alvo.id])).rows[0];
+    assert.deepEqual(await responsaveis(),{acao:u2,contato:u2});
+    const revisoesAntes=(await revisoes()).length;
+    await followupNoTenant(executor(c),tenant,true,{...entrada('revisar',(await lerMcp()).versao),responsavelId:u});
+    assert.deepEqual(await responsaveis(),{acao:u,contato:u2},'MCP: só a ação muda de responsável');
+    const pelaMcp=(await revisoes()).find(x=>x.metadata.responsavelAnteriorId===u2&&x.metadata.responsavelId===u);
+    assert.deepEqual(pelaMcp?.metadata,{acaoId:(await rascunhoAberto()).id,responsavelAnteriorId:u2,responsavelAlvoAnteriorId:u2,responsavelId:u,rascunhoAlterado:false});
+    assert.equal((await revisoes()).length,revisoesAntes+1);
+    // Adiar pelo MCP com outro responsável: a ação nova nasce com ele, o contato fica.
+    await followupNoTenant(executor(c),tenant,true,{...entrada('adiar',(await lerMcp()).versao),responsavelId:u});
+    assert.deepEqual(await responsaveis(),{acao:u,contato:u2},'MCP adiar: a nova ação com o informado, o contato igual');
+    await c.query('ROLLBACK TO soacao');
+    await c.query('SAVEPOINT painel');
+    await pelaFila('revisar',original,u);
+    assert.deepEqual(await responsaveis(),{acao:u,contato:u},'painel: a ação e o contato mudam juntos, como antes');
+    await c.query('ROLLBACK TO painel');
     // Adiar devolvendo a cópia: a nova ação nasce com o original.
     const antesAdiar=(await rascunhoAberto()).id;
     await followupNoTenant(executor(c),tenant,true,entrada('adiar',(await lerMcp()).versao));

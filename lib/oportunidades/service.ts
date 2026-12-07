@@ -131,7 +131,12 @@ export async function recusarPedido(tx: DbExecutor, tenant: TenantComprovado, id
   return perder(tx, empresaId, tenant.usuarioId, { alvo, perda }, atual, aberta, true, tenant.membershipId);
 }
 
-export async function executarOportunidade(tx: DbExecutor, empresaId: string, usuarioId: string, entrada: Comando, gestao: boolean, membershipId?: string) {
+/**
+ * `manterResponsavelDoAlvo` (escrita pelo MCP, Astra r7): o responsável informado vale só para a ação criada; o do contato
+ * ou da negociação não muda. O painel não passa a opção e continua transferindo os dois.
+ */
+export async function executarOportunidade(tx: DbExecutor, empresaId: string, usuarioId: string, entrada: Comando, gestao: boolean, membershipId?: string,
+  opcoes: { manterResponsavelDoAlvo?: boolean } = {}) {
   const cmd = comandoSchema.parse(entrada);
   await exigirSchema(tx);
   // Toda ação numa negociação grava em fechamentos (perda, responsável do próximo passo): a 114 exige a configuração
@@ -164,7 +169,7 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
   const nova = (await tx.query<{ id: string }>(`INSERT INTO oportunidades_acoes(empresa_id,${coluna},responsavel_id,tipo,data,observacao,criada_por${colunaCopia})
     VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::date,$6,$7::uuid${valorCopia}) RETURNING id::text`,
     [empresaId,cmd.alvo.id,cmd.proxima.responsavelId,cmd.proxima.tipo,cmd.proxima.data,cmd.proxima.observacao || null,usuarioId,...(rascunhoDe ? [rascunhoDe] : [])])).rows[0];
-  await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
+  if (!opcoes.manterResponsavelDoAlvo) await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
   await registrarEventoHistorico({clienteId:atual.cliente_id,usuarioId,tipoEvento:'OPORTUNIDADE_PROXIMA_ACAO',origem:'CRM_INTERNO',entidadeTipo:cmd.alvo.tipo,entidadeId:cmd.alvo.id,
     metadata:{anteriorId:aberta?.id ?? null,acaoId:nova.id,...cmd.proxima}},tx);
   return { id: nova.id };

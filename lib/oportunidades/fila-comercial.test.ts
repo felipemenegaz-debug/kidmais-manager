@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {autoriaDaPromessa,classificar,dataDoItem,dataPrometida,filaDoItem,PRIORIDADE_FILA,type Sinal} from './fila-comercial.ts';
-import {AGORA_SEQUENCIAS,AGORA_TABELA,ciclo,esperadoDoCiclo,HOJE_SEQUENCIAS,HOJE_TABELA,SEQUENCIAS,TABELA,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
+import {autoriaDaPromessa,classificar,dataDoItem,dataPrometida,filaDoItem,PRIORIDADE_FILA,promessaVigente,type Sinal} from './fila-comercial.ts';
+import {AGORA_MENSAGENS,AGORA_SEQUENCIAS,AGORA_TABELA,ciclo,esperadoDoCiclo,HOJE_MENSAGENS,HOJE_SEQUENCIAS,HOJE_TABELA,PROMESSAS_EM_MENSAGENS,SEQUENCIAS,sinalDasMensagens,TABELA,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
 
 test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
   // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
@@ -53,6 +53,17 @@ test('tabela de sequências: promessa, saída e entrada em ordens e datas difere
   });
   assert.deepEqual(erradas,[]);
   assert.ok(new Set(SEQUENCIAS.map(([,,m])=>m)).size===5,'a tabela cobre os quatro motivos e o fora da fila');
+});
+
+test('promessa nas mensagens (Astra r7): data inválida não ocupa o lugar da promessa válida anterior',()=>{
+  const erradas=PROMESSAS_EM_MENSAGENS.flatMap(({nome,mensagens,data,prometidaEm,motivo,fila})=>{
+    const p=promessaVigente(mensagens), s=sinalDasMensagens(mensagens,p);
+    const m=classificar(s,HOJE_MENSAGENS,AGORA_MENSAGENS), f=m?filaDoItem(s,m):null;
+    return p.data===data&&p.prometidaEm===prometidaEm&&m===motivo&&f===fila?[]:[`${nome}: ${JSON.stringify(p)} ${m}/${f}`];
+  });
+  assert.deepEqual(erradas,[]);
+  // A ordem das mensagens na entrada não muda a escolha.
+  for (const {mensagens,data} of PROMESSAS_EM_MENSAGENS) assert.equal(promessaVigente([...mensagens].reverse()).data,data);
 });
 
 test('produto cartesiano (Astra r6): promessa × proposta × entrada × ação dão o motivo e a fila da ESPEC',()=>{

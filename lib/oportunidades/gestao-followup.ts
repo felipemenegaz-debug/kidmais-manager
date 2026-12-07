@@ -42,7 +42,9 @@ export function rascunhoParaGravar(enviado: string | null, original: string | nu
 }
 
 export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado, entrada: unknown,
-  opcoes: { rascunhoVisto?: (t: string) => string; semCadastro?: boolean } = {}) {
+  opcoes: { rascunhoVisto?: (t: string) => string; semCadastro?: boolean; responsavelSoDaAcao?: boolean } = {}) {
+  // MCP (responsavelSoDaAcao, Astra r7): o responsável informado troca só o da ação; o do contato ou da negociação fica.
+  const soAcao = opcoes.responsavelSoDaAcao === true;
   // Quem viu o rascunho com dados ocultos (o MCP) pode devolver a cópia que leu, maior que o original; o limite vale
   // para o texto gravado, conferido depois de reconhecer a cópia.
   const cmd = (opcoes.rascunhoVisto ? atualizarMcpSchema : atualizarSchema).parse(entrada);
@@ -69,10 +71,10 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
     const responsavelAlvoAnterior = await responsavelDoAlvo(tx, empresa, cmd.alvo);
     await tx.query('UPDATE oportunidades_acoes SET rascunho_followup=$3,responsavel_id=$4 WHERE empresa_id=$1 AND id=$2 AND encerrada_em IS NULL',
       [empresa,item.acao,rascunho,cmd.responsavelId]);
-    await gravarResponsavelDoAlvo(tx, empresa, cmd.alvo, cmd.responsavelId);
+    if (!soAcao) await gravarResponsavelDoAlvo(tx, empresa, cmd.alvo, cmd.responsavelId);
     // A revisão entra no histórico de Oportunidades quando muda algo: quem revisou, a ação, a troca de responsável (da ação
-    // e do alvo) e se o rascunho mudou. O texto do rascunho fica só no campo próprio.
-    const trocouResponsavel = antes?.responsavel !== cmd.responsavelId || responsavelAlvoAnterior !== cmd.responsavelId;
+    // e, pelo painel, do alvo) e se o rascunho mudou. O texto do rascunho fica só no campo próprio.
+    const trocouResponsavel = antes?.responsavel !== cmd.responsavelId || (!soAcao && responsavelAlvoAnterior !== cmd.responsavelId);
     const rascunhoAlterado = (antes?.rascunho ?? null) !== rascunho;
     if (trocouResponsavel || rascunhoAlterado)
       await registrarEventoHistorico({clienteId:cliente.cliente_id,usuarioId:tenant.usuarioId,tipoEvento:'OPORTUNIDADE_ACAO_REVISADA',origem:'CRM_INTERNO',
@@ -88,7 +90,7 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
   const criada = await executarOportunidade(tx, empresa, tenant.usuarioId, {
     acao:'agendar', alvo:cmd.alvo, esperada:item.acao, proxima:{ tipo:item.tipoAcao ?? 'WhatsApp',
       data:dataDaAcao, observacao:item.observacao ?? undefined, responsavelId:cmd.responsavelId }
-  }, tenant.papelAtual === 'REPRESENTANTE_AUTORIZADO', tenant.membershipId);
+  }, tenant.papelAtual === 'REPRESENTANTE_AUTORIZADO', tenant.membershipId, { manterResponsavelDoAlvo: soAcao });
   if (!('id' in criada) || !criada.id) throw new Error('Ação comercial indisponível.');
   await tx.query('UPDATE oportunidades_acoes SET rascunho_followup=$3 WHERE empresa_id=$1 AND id=$2',[empresa,criada.id,rascunho]);
   if (cmd.operacao === 'concluir')
