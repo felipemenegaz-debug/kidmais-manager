@@ -129,11 +129,13 @@ test('057 revalidação: nenhum fluxo empresarial decide pelo papel global; assi
   assert.match(financeiro, /if\(!context\.papelNoTenant\)recusarFinanceiro\('OPERACAO_NAO_AUTORIZADA'/, 'financeiro sem papel da membership recusa');
   assert.match(financeiro, /papel:context\.papelNoTenant as SessaoAdmin\['papel'\]/, 'o papel é sempre o da membership');
   // Pré-checagens que ainda leem o papel da sessão aceitam OS DOIS papéis: não distinguem autoridade.
-  for (const [f, constante] of [['lib/inteligencia/leituras/comum.ts', 'PAPEIS_ADMIN'], ['lib/inteligencia/documentos/upload.ts', 'PAPEIS_DOCUMENTO'], ['lib/inteligencia/importacao/acao.ts', 'PAPEIS_IMPORTACAO'], ['lib/inteligencia/atencao-hoje.ts', 'PAPEIS_FINANCEIRO']]) {
+  for (const [f, constante] of [['lib/inteligencia/leituras/comum.ts', 'PAPEIS_ADMIN'], ['lib/inteligencia/documentos/upload.ts', 'PAPEIS_DOCUMENTO'], ['lib/inteligencia/importacao/acao.ts', 'PAPEIS_IMPORTACAO'], ['lib/financeiro/leitura.ts', 'PAPEIS_LEITURA_FINANCEIRA']]) {
     if (!existsSync(f)) continue; // arquivo de um PR ausente neste estágio do check:ia:prs
     const linha = readFileSync(f, 'utf8').split(/\r?\n/).find((l) => l.includes(`${constante}`) && l.includes('='))!;
     assert.match(linha, /"ADMINISTRATIVO", "REPRESENTANTE_AUTORIZADO"/, `${f}: ${constante}`);
   }
+  // atencao_hoje usa a porta financeira única (conversão por campanha F2), conferida acima.
+  if (existsSync('lib/inteligencia/atencao-hoje.ts')) assert.match(readFileSync('lib/inteligencia/atencao-hoje.ts', 'utf8'), /const PAPEIS_FINANCEIRO = PAPEIS_LEITURA_FINANCEIRA;/);
   // Assinatura empresarial: capability da membership; nada de plataforma no caminho, nada de capability na plataforma.
   const contrato = readFileSync('lib/contratos/services/administrativo.service.ts', 'utf8');
   assert.match(contrato, /capacidade='CONTRATO_ASSINAR_EMPRESA' AND revogado_em IS NULL/);

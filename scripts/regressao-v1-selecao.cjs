@@ -52,8 +52,12 @@ const RETRATO_COM_GATILHOS = "retrato do catálogo (funções/gatilhos de fecham
 // 114 (gatilhos da 019 com a verificação da trava da configuração); o classificador dos combinados quebrava só lá.
 const ESTADO_POSTGRES = {
   "lib/oportunidades/recusar-pedido.postgres.test.ts": { descartavel: "122" },
+  "lib/oportunidades/followup.postgres.test.ts": { descartavel: "148" },
   // 148 (04/12/2026, LOCAL): CHECKs sem varredura sob a trava, down que confere sem bloquear leitura, ciclo up/down/up.
   "lib/oportunidades/migration-148.postgres.test.ts": { descartavel: "148" },
+  "lib/oportunidades/fila-comercial.postgres.test.ts": { descartavel: "148" },
+  // Conversão por campanha (F1, 03/12/2026): lê 122 (ações/marcos/perdas), 130 (pré-reserva) e o WhatsApp — modelo 148.
+  "lib/marketing/conversao-campanha.postgres.test.ts": { descartavel: "148" },
   "lib/oportunidades/funil.postgres.test.ts": { descartavel: "122" },
     "lib/oportunidades/atribuicao.postgres.test.ts": { descartavel: "122" },
   // Postcheck da 122 reprova os CHECKs de perda ausentes, NOT VALID ou trocados (Astra, 15/11/2026, P2).

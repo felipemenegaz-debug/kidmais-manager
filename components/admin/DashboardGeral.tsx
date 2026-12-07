@@ -1,4 +1,5 @@
 'use client';
+import { ResumoComercial } from './marketing/FilaComercial';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
@@ -103,6 +104,7 @@ export default function DashboardGeral({ inicial }: { inicial?: PainelDashboard 
         </div>
       </div>
     </header>
+    <ResumoComercial />
     <div className={styles.grade}>
       <section className={styles.kpis} aria-label="Indicadores">
         <article className={styles.kpi}><strong>{painel.festasProximas}</strong><span>Festas próximas</span></article>

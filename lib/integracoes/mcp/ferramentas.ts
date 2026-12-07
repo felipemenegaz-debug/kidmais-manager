@@ -51,7 +51,7 @@ export type EventoFerramenta = {
   usuarioId: string;
   empresaId: string;
   clientId: string;
-  capacidade: NomeFerramentaMcp;
+  capacidade: NomeFerramentaMcp | 'iafest_atualizar_followup' | 'iafest_listar_followup' | typeof import('./conversao.ts').FERRAMENTAS_CONVERSAO[number];
   resultado: ResultadoCanal;
   codigo: string;
   itens: number;
@@ -59,6 +59,9 @@ export type EventoFerramenta = {
 };
 
 export type DependenciasFerramentasMcp = {
+  followup?: typeof import('./followup-tenant.ts').followupNoTenant;
+  /** Conversão por campanha (F2): a mesma leitura do painel. */
+  conversao?: typeof import('./conversao-tenant.ts').conversaoNoTenant;
   env: AmbienteMcp;
   agora(): Date;
   withTenantTransaction<T>(sessao: SessaoParaTenant, empresaSolicitada: string, work: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>): Promise<T>;

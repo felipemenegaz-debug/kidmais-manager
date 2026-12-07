@@ -119,7 +119,8 @@ test('captura só usa a integração de atribuição do site e mantém a exclus�
 test('r4: reuso do site/manual recortado; Origens corta por ambiente; travas do down e das conversas irmãs; revisar com id', () => {
   const fonte = readFileSync('lib/marketing/contatos.ts', 'utf8');
   assert.equal(fonte.includes('cartaoWalleAberto'), false, 'sem reuso do cartão do Wall-e pelo site ou registro manual');
-  assert.ok(fonte.includes("com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE) : sqlListaContatos('')"), 'lista por ambiente');
+  // Rodada 5 da conversão por campanha: a lista recebe também a regra única pela origem (ocultaPelaOrigem, com o ambiente).
+  assert.ok(fonte.includes("com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente))"), 'lista por ambiente');
   const op = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const anon = op.slice(op.indexOf('export async function anonimizarOportunidadesDaConversa('));
   const trava = anon.indexOf('ORDER BY id FOR UPDATE');
@@ -195,7 +196,11 @@ test('r7: guarda de ambiente nas escritas, atribuições cortadas no anonimizado
   assert.ok(conv.includes("if (v?.outro) naoEncontrado('Contato não encontrado nesta empresa.');"), 'outro ambiente = 404');
   assert.equal(conv.includes('exigirContatoNaoAnonimizado'), false, 'guarda única');
   const contatos = readFileSync('lib/marketing/contatos.ts', 'utf8');
-  assert.ok(contatos.includes('const atribuicoes = base.anonimizado && !revisar ? historico.map((a) => ({ ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null })) : historico;'), 'atribuições sem texto livre fora da Gestão');
+  // Rodada 5 da conversão por campanha: o corte é o cortarAtribuicao (motivo, detalhe, utm e campanha), pelo cartão OU pela origem.
+  // Foco r2 (P1): a revisão abre só o motivo (a); outro ambiente e procedência não comprovada (inacessiveis) ficam cortados.
+  assert.ok(contatos.includes('const cortar = (a: Atribuicao) => (inacessiveis.has(a.id) || (base.anonimizado && !revisar) || (ocultas.has(a.id) && opcoes.revisarPrivacidade !== true) ? cortarAtribuicao(a) : a);'), 'atribuições sem texto livre fora da Gestão');
+  assert.ok(contatos.includes('const atribuicoes = historico.map(cortar);'));
+  assert.ok(readFileSync('lib/marketing/atribuicao.ts', 'utf8').includes('export const cortarAtribuicao = (a: Atribuicao): Atribuicao => ({ ...a, motivo: null, detalhe: null, utm: {}, campanhaId: null, campanhaNome: null });'));
   const op = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   assert.ok(op.includes('AND ($3::timestamptz IS NULL OR (oportunidade_pendente_em, id) > ($3::timestamptz, $4::uuid))'), 'lote começa depois do cursor');
   assert.ok(op.includes('cursorDoLote.set(ambiente, { ...ciclo, marca: candidata.marca, id: candidata.id });'), 'cursor avança');
@@ -206,9 +211,9 @@ test('r7: guarda de ambiente nas escritas, atribuições cortadas no anonimizado
 
 test('r8: campanha cortada no anonimizado, UTM conta como resíduo e o ciclo do lote tem teto', () => {
   const contatos = readFileSync('lib/marketing/contatos.ts', 'utf8');
-  assert.ok(contatos.includes('const cortarCampanha = l.anonimizado === true && filtros.revisarPrivacidade !== true;'), 'campanha cortada fora da Gestão em revisão');
+  assert.ok(contatos.includes('const cortarCampanha = l.atribuicao_inacessivel === true || ((l.anonimizado === true || l.atribuicao_oculta === true) && filtros.revisarPrivacidade !== true);'), 'campanha cortada fora da Gestão em revisão');
   assert.ok(contatos.includes('campanhaId: cortarCampanha ? null : l.campanha_id, campanhaNome: cortarCampanha ? null : l.campanha_nome,'));
-  assert.ok(contatos.includes('AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado}))'), 'filtro por campanha não devolve o anonimizado');
+  assert.ok(contatos.includes('AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado} AND NOT ${oculta}))'), 'filtro por campanha não devolve o anonimizado');
   assert.ok(contatos.includes("OR COALESCE(a.utm, '{}'::jsonb) <> '{}'::jsonb OR a.campanha_id IS NOT NULL OR a.alvo_tipo <> 'CONTATO')"), 'UTM e campanha no registro para revisar (r8/r9)');
   assert.ok(contatos.includes("'Campanha ' || cp.nome"), 'nome da campanha no texto do registro (r9)');
   // A rota da lista nunca pede a visão da Gestão.

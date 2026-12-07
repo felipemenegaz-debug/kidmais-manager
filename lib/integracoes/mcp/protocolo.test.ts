@@ -116,8 +116,8 @@ async function autorizar(a: Ambiente, extra: Record<string, string> = {}, omitir
   return { r, p, location: r.headers.get("location") };
 }
 
-async function conectar(a: Ambiente, opcoes: { usuario?: string; empresa?: string; escopos?: string[] } = {}) {
-  const { location, p } = await autorizar(a);
+async function conectar(a: Ambiente, opcoes: { usuario?: string; empresa?: string; escopos?: string[]; pedidos?: string[] } = {}) {
+  const { location, p } = await autorizar(a, opcoes.pedidos ? {scope:opcoes.pedidos.join(' ')} : {});
   assert.ok(location?.includes("/admin/conexoes-ia/autorizar?pedido="), String(location));
   const pedido = new URL(location!).searchParams.get("pedido")!;
   const usuario = opcoes.usuario ?? UA;
@@ -1036,4 +1036,68 @@ test("experiência: leitura normal das falhas informa disponibilidade", async ()
   } finally {
     await descer(a);
   }
+});
+
+test('follow-up exige escopos próprios e usa usuário e empresa da concessão', async()=>{
+  const escritas:boolean[]=[];
+  const a=await subir({agendaExtra:{followup:async(_tx,tenant,escrita)=>{
+    assert.equal(tenant.usuarioId,UA);assert.equal(tenant.empresaComprovada,A);
+    escritas.push(escrita);return {registrada:true};
+  }}});
+  try {
+    for (const escopos of [['oportunidades:read'],['oportunidades:read','oportunidades:write']]) {
+      const token=await conectar(a,{escopos,pedidos:escopos});
+      const cliente=await clienteMcp(a,token.acesso);
+      try {
+        const ferramentas=(await cliente.listTools()).tools;
+        const nomes=ferramentas.map(t=>t.name);
+        assert.ok(nomes.includes('iafest_listar_followup'));
+        // A descrição não promete ocultação completa: diz que é automática e pode não reconhecer todo formato.
+        const listar=ferramentas.find(t=>t.name==='iafest_listar_followup')?.description??'';
+        assert.match(listar,/são ocultados automaticamente; a ocultação pode não reconhecer todos os formatos/);
+        assert.doesNotMatch(listar,/saem ocultos/);
+        assert.equal(nomes.includes('iafest_atualizar_followup'),escopos.length===2);
+        assert.ok(!(await cliente.callTool({name:'iafest_listar_followup',arguments:{}})).isError);
+        if (escopos.length===2) assert.ok(!(await cliente.callTool({name:'iafest_atualizar_followup',arguments:{
+          operacao:'concluir',alvo:{tipo:'CONTATO',id:UA},versao:'a'.repeat(64),rascunho:'Teste',responsavelId:UA
+        }})).isError);
+      } finally {await cliente.close();}
+    }
+    assert.deepEqual(escritas,[false,false,true]);
+  } finally {await descer(a);}
+});
+
+test('conversão por campanha: só com oportunidades:read; valores só com financeiro:read; entrada estrita; evento auditado', async()=>{
+  const chamadas:Array<{detalhe:boolean;valores:boolean;input:unknown}>=[];
+  const eventos:Array<{capacidade:string;resultado:string}>=[];
+  const vazio={leitura:'SAFRA',unidades:{},linhas:[],total:{}};
+  const a=await subir({agendaExtra:{
+    registrar(e){eventos.push({capacidade:e.capacidade,resultado:e.resultado});},
+    conversao:async(_tx,tenant,detalhe,input,opcoes)=>{
+      assert.equal(tenant.usuarioId,UA);assert.equal(tenant.empresaComprovada,A);
+      assert.ok(opcoes.agora instanceof Date);
+      chamadas.push({detalhe,valores:opcoes.valores,input});
+      return (detalhe?{itens:[]}:{safra:vazio,movimento:{...vazio,leitura:'MOVIMENTO'}}) as never;
+    },
+  }});
+  try {
+    for (const escopos of [['agenda:read'],['oportunidades:read'],['oportunidades:read','financeiro:read']]) {
+      const token=await conectar(a,{escopos,pedidos:escopos});
+      const cliente=await clienteMcp(a,token.acesso);
+      try {
+        const nomes=(await cliente.listTools()).tools.map(t=>t.name);
+        const visivel=escopos.includes('oportunidades:read');
+        assert.equal(nomes.includes('iafest_consultar_conversao_campanhas'),visivel,escopos.join());
+        assert.equal(nomes.includes('iafest_detalhar_conversao_campanhas'),visivel,escopos.join());
+        if (!visivel) continue;
+        assert.ok(!(await cliente.callTool({name:'iafest_consultar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31'}})).isError);
+        assert.ok(!(await cliente.callTool({name:'iafest_detalhar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31',leitura:'SAFRA',indicador:'contratos',linha:'total'}})).isError);
+        // Schema estrito: empresa ou campo desconhecido no pedido são recusados antes de qualquer leitura.
+        assert.ok((await cliente.callTool({name:'iafest_consultar_conversao_campanhas',arguments:{de:'2026-12-01',ate:'2026-12-31',empresaId:B}})).isError);
+      } finally {await cliente.close();}
+    }
+    assert.deepEqual(chamadas.map(c=>[c.detalhe,c.valores]),[[false,false],[true,false],[false,true],[true,true]]);
+    assert.ok(eventos.some(e=>e.capacidade==='iafest_consultar_conversao_campanhas'&&e.resultado==='SEM_DADOS'));
+    assert.ok(eventos.some(e=>e.capacidade==='iafest_detalhar_conversao_campanhas'));
+  } finally {await descer(a);}
 });

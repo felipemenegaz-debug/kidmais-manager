@@ -43,6 +43,22 @@
 .tabela td { padding: 12px 12px 12px 0; border-top: 1px solid rgba(255,255,255,.05); vertical-align: top; }
 .tabela td.num, .tabela th.num { text-align: right; white-space: nowrap; }
 .tabela tbody tr:hover td { background: rgba(255,255,255,.02); }
+/* Conversão por campanha: número que abre a lista que o reproduz. */
+.numero { background: none; border: 0; padding: 0; color: var(--km-lilac); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.numero.zero { color: var(--secondary-text); font-weight: 400; }
+.tabelaConversao th, .tabelaConversao th.num, .tabelaConversao td.num { white-space: normal; }
+.tabelaConversao .numero { white-space: nowrap; }
+.tabelaConversao td:first-child { overflow-wrap: anywhere; }
+.tabela tr.linhaTotal td { border-top: 1px solid var(--km-border); background: rgba(255,255,255,.03); }
+.maisDetalhes { margin-top: 16px; }
+.maisDetalhes ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.maisDetalhes li strong { display: block; color: var(--km-text); }
+.itemDetalhe { display: inline-block; margin-right: 16px; }
+.tituloDetalhe { scroll-margin-top: 16px; }
+.semMargem { margin: 0; }
+.rodape { margin-top: 12px; font-size: 12px; }
+.rodape ul { margin: 0 0 4px; padding-left: 18px; }
+.rodape p { margin: 0; }
 .selo { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(255,255,255,.06); color: var(--km-text-2); white-space: nowrap; }
 .seloAtivo { composes: selo; background: color-mix(in srgb, var(--km-teal) 16%, transparent); color: var(--km-teal); }
 .seloAlerta { composes: selo; background: color-mix(in srgb, var(--km-orange) 16%, transparent); color: var(--km-orange); }
@@ -119,6 +135,11 @@
   .historico .tarefa, .cabecalhoCampanha { grid-template-columns: minmax(0, 1fr); }
   .tarefaAcoes, .acoesCampanha { justify-content: flex-end; }
 }
+
+.acoesFollowup { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; border: 0; min-width: 0; }
+.acoesFollowup label:has(textarea) { flex: 1 1 20rem; }
+.cabecalhoCartao { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.cabecalhoCartao h2 { margin: 0; }
 
 /* Funil das páginas públicas: barras violeta → verde-água (site) e lilás (sistema). Lista sem fundo branco. */
 .funilPublico { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }

@@ -1,0 +1,84 @@
+'use client';
+import OrigemPainel from './OrigemPainel';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import type { ItemFila } from '@/lib/oportunidades/gestao-followup';
+import { EstadoCarga, enviarMarketing, useMarketing } from './comum';
+import { useRecarregarComAtribuicao } from './atribuicao-alterada';
+import { dataBr } from '@/lib/marketing/apresentacao';
+import styles from './marketing.module.css';
+
+const api = '/api/admin/marketing/followup';
+const ancoras = {'Follow-up':'follow-up','Propostas a retomar':'propostas-a-retomar'} as const;
+const filas = ['Follow-up','Propostas a retomar'] as const;
+type Dados = { itens:ItemFila[]; hoje:string; usuarioId:string; editar:boolean; responsaveis:{id:string;nome:string}[] };
+
+/** Recarrega com a fila alterada e com a origem ou a campanha salva em qualquer painel da página. */
+function useAtualizarFila(recarregar:()=>void) {
+  useRecarregarComAtribuicao(recarregar);
+  useEffect(()=>{
+    window.addEventListener('iafest:followup',recarregar);
+    return ()=>{
+      window.removeEventListener('iafest:followup',recarregar);
+    };
+  },[recarregar]);
+}
+
+export function ResumoComercial() {
+  const {dados,falha,recarregar} = useMarketing<{contagens:Record<string,number>;mensagens:number;vencidos:number;paraHoje:number}>(api+'?resumo');
+  useAtualizarFila(recarregar);
+  if (falha && falha.status!==402 && falha.status!==403) return <p role="status">Follow-up comercial indisponível.</p>;
+  if (!dados || falha) return null;
+  return <section className={styles.kpis} aria-label="Pendências comerciais">{filas.map(fila =>
+    <Link className={styles.cartao} key={fila} href={`/admin/marketing#${ancoras[fila]}`}><strong>{fila} · {dados.contagens[fila]}</strong>
+      <small>{fila==='Follow-up'?`${dados.mensagens} aguardando resposta · ${dados.vencidos} vencidos · ${dados.paraHoje} para hoje`:'Aguardando cliente, com retomada devida'}</small></Link>)}</section>;
+}
+export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} = {}) {
+  const [aviso,setAviso] = useState('');
+  const {dados,falha,carregando,recarregar} = useMarketing<Dados>(api);
+  useAtualizarFila(recarregar);
+  if (falha?.status === 403 || falha?.status === 402) return null;
+  return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
+    <div className={styles.cabecalhoCartao}><h2>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
+    {aviso && <p role="status">{aviso}</p>}
+    <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
+    {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3>{fila}</h3>
+      {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
+      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}/>)}</section>)}</section>;
+}
+/** Cartão da fila (exportado para o teste do estado ocupado). */
+export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void}) {
+  const [texto,setTexto] = useState(item.rascunho ?? (item.fila==='Propostas a retomar'
+    ? 'Olá! Conseguiu avaliar a proposta? Posso esclarecer alguma dúvida?' : 'Olá! Estou retomando nossa conversa. Como posso ajudar?'));
+  const [responsavel,setResponsavel] = useState(item.responsavelId ?? dados.usuarioId);
+  const [data,setData] = useState('');
+  const [ocupado,setOcupado] = useState(false);
+  const [origem,setOrigem] = useState(false);
+  const [erro,setErro] = useState('');
+  async function salvar(operacao:string) {
+    setOcupado(true);
+    setErro('');
+    try {
+      await enviarMarketing(api,{alvo:{id:item.id,tipo:item.tipo},versao:item.versao,operacao,
+        ...(operacao==='adiar'?{data}:{}),rascunho:texto,responsavelId:responsavel});
+      confirmar(operacao==='adiar'?'Retorno adiado.':operacao==='concluir'?'Ação concluída.':'Revisão salva.');
+      window.dispatchEvent(new Event('iafest:followup'));
+    } catch(e) { setErro(e instanceof Error?e.message:'Falha ao salvar.'); }
+    // Também no sucesso: salvar sem mudar nada devolve a mesma versão, e o cartão (mesma chave) continua montado.
+    finally { setOcupado(false); }
+  }
+  return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo}{item.data ? ` ${dataBr(item.data)}` : ''} · {item.responsavel ?? 'Sem responsável'}</p>
+    <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
+    <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
+    {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
+    {dados.editar && <><button type="button" className={styles.secundario} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
+      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id}/>}</>}
+    {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
+      {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>
+      <label className={styles.campo}>Rascunho de resposta<textarea maxLength={1000} value={texto} onChange={e=>setTexto(e.target.value)}/></label>
+      <button type="button" className={styles.secundario} onClick={()=>salvar('revisar')}>Salvar revisão</button>
+      <label className={styles.campo}>Retomar em<input type="date" value={data} onChange={e=>setData(e.target.value)}/></label>
+      <button type="button" className={styles.secundario} disabled={data<=dados.hoje} onClick={()=>salvar('adiar')}>Adiar</button>
+      <button type="button" className={styles.secundario} onClick={()=>salvar('concluir')}>Concluir</button></fieldset>}
+    {erro && <p role="alert">{erro} <button type="button" className={styles.secundario} onClick={atualizar}>Atualizar fila</button></p>}</article>;
+}
