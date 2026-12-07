@@ -253,9 +253,11 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
     '$3', '$8', '$9')}) promessa ON true
   LEFT JOIN oportunidades_acoes p ON p.empresa_id=$1 AND p.encerrada_em IS NULL
     AND (CASE WHEN a.tipo='CONTATO' THEN p.contato_id ELSE p.fechamento_id END)=a.id
+  -- Ações concluídas da OPORTUNIDADE (Astra r9): a negociação e o contato vinculado a ela. Na conversão só a ação aberta
+  -- passa para a negociação (herdarAcoesDoContato); as concluídas ficam com o contato_id e continuam valendo.
   LEFT JOIN LATERAL (SELECT max(encerrada_em) AS feita, max(encerrada_em) FILTER (WHERE tipo='Enviar proposta') AS proposta
     FROM oportunidades_acoes WHERE empresa_id=$1 AND resultado='FEITA'
-    AND (CASE WHEN a.tipo='CONTATO' THEN contato_id ELSE fechamento_id END)=a.id) h ON true
+    AND (contato_id=a.contato OR (a.tipo='FECHAMENTO' AND fechamento_id=a.id))) h ON true
   -- Responsável exibido (decisão de Felipe, Astra r8): com ação aberta, o da AÇÃO; sem ela (ou ação sem responsável),
   -- o do cartão e, por último, o da conversa. É o mesmo valor do seletor do painel, do responsavelId do MCP e da versão.
   LEFT JOIN usuarios_administrativos u ON u.id=coalesce(p.responsavel_id,a.responsavel_id,cv.responsavel_id)

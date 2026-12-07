@@ -376,7 +376,8 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.deepEqual((await rascunhos()).map((x) => x.r), [original, original], 'adiar com o rascunho lido leva o original à nova ação');
 
     // Ação agendada antes da 148 (sem rascunho): a listagem do MCP traz null, e devolver null em revisar, adiar e concluir
-    // passa no schema e mantém a coluna NULL (o painel nunca manda null: ele pré-preenche um texto e grava o que mostra).
+    // passa no schema e mantém a coluna NULL. O painel também manda null enquanto o campo não foi editado (Fable r9: o
+    // modelo é só placeholder); esse caso está logo abaixo.
     const kn = await post(op, { acao: 'registrar', nome: 'Ação anterior à 148', telefone: '11999991008', canal: 'TELEFONE', chave: randomUUID() });
     const alvoN = { tipo: 'CONTATO', id: kn.id };
     await c.query(`INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por,criada_em)
@@ -398,6 +399,22 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     await escreverN({ operacao: 'concluir' });
     assert.deepEqual((await nulos()).map((x) => x.r), [null, null], 'concluir com null: nenhum rascunho gravado');
     assert.equal((await nulos())[1].resultado, 'FEITA');
+
+    // Fable r9: o painel com o campo de rascunho não editado manda null. Cartão sem rascunho: a coluna continua NULL e
+    // nada entra no histórico como mudança; só a edição real grava e registra.
+    const kpn = await post(op, { acao: 'registrar', nome: 'Painel sem edição', telefone: '11999991011', canal: 'TELEFONE', chave: randomUUID() });
+    const alvoPn = { tipo: 'CONTATO', id: kpn.id };
+    await post(op, { acao: 'agendar', alvo: alvoPn, esperada: null, proxima: { tipo: 'WhatsApp', data: hoje, responsavelId: u } });
+    const doPainelPn = async () => (await c.query<{ r: string | null }>(`SELECT rascunho_followup AS r FROM oportunidades_acoes
+      WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL`, [e, kpn.id])).rows[0].r;
+    const revisoesPn = async () => (await c.query<{ metadata: Record<string, unknown> }>(`SELECT metadata FROM eventos_historico_cliente
+      WHERE entidade_id=$1 AND tipo_evento='OPORTUNIDADE_ACAO_REVISADA' ORDER BY criado_em,id`, [kpn.id])).rows;
+    await post(fila, { operacao: 'revisar', alvo: alvoPn, versao: (await doAlvo(kpn.id))!.versao, rascunho: null, responsavelId: u });
+    assert.deepEqual([await doPainelPn(), await revisoesPn()], [null, []], 'painel sem edição: continua sem rascunho e sem registro de mudança');
+    await post(fila, { operacao: 'revisar', alvo: alvoPn, versao: (await doAlvo(kpn.id))!.versao, rascunho: 'Texto editado', responsavelId: u });
+    assert.deepEqual([await doPainelPn(), (await revisoesPn()).map((x) => x.metadata.rascunhoAlterado)], ['Texto editado', [true]], 'edição real: grava e registra');
+    await post(fila, { operacao: 'revisar', alvo: alvoPn, versao: (await doAlvo(kpn.id))!.versao, rascunho: 'Texto editado', responsavelId: u });
+    assert.equal((await revisoesPn()).length, 1, 'o mesmo texto de novo não registra mudança');
 
     // MCP: a fila classificada pelo banco separa cartões de mesmo motivo (proposta enviada e retorno agendado para hoje).
     const kp = await post(op, { acao: 'registrar', nome: 'Proposta com retorno hoje', telefone: '11999991006', canal: 'TELEFONE', chave: randomUUID() });
@@ -432,5 +449,84 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.equal(r.status, 200, JSON.stringify(j));
     assert.deepEqual(j.data, esperado, 'resumo pela rota = contagem da fila completa');
     assert.deepEqual(await resumoFilaComercial(executor(c), e, hoje), esperado);
+  } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
+});
+
+test('fila comercial (Astra r9): ações concluídas no contato continuam valendo depois da conversão', { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const anterior = process.env.KIDMAIS_DEPLOY_ENV;
+  t.after(() => { if (anterior === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = anterior; });
+  process.env.KIDMAIS_DEPLOY_ENV = 'staging'; // Só o discriminador das conversas sintéticas.
+  const c: Client = await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e = await empresa(c, 'Buffet conversão da fila sintético');
+    const u = (await c.query(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
+      VALUES($1,'Equipe conversão',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id`, [randomUUID() + '@teste.invalid', SENHA_FALSA])).rows[0].id as string;
+    const { sessao } = await vincular(c, e, u, 'REPRESENTANTE_AUTORIZADO');
+    const fila = carregarComBanco('app/api/admin/marketing/followup/route.ts', c, () => sessao) as Rota;
+    const ler = async () => {
+      const r = await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup')), j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j)); return j.data as unknown as { itens: ItemFila[]; hoje: string };
+    };
+    const resumoRota = async () => {
+      const r = await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup?resumo=1')), j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j)); return j.data;
+    };
+    const doAlvo = async (id: string) => (await ler()).itens.find((i) => i.id === id);
+    const hoje = (await ler()).hoje;
+    await travarConfiguracaoAgenda(executor(c), e, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+    const base = await comercial(c, e);
+    /** Contato aberto com cliente e uma negociação em etapa de proposta (RASCUNHO) do mesmo cliente, ainda sem vínculo. */
+    const par = async (nome: string, telefone: string, data: string) => {
+      const cl = await cliente(c, e, nome, telefone);
+      const f = await fechamento(c, e, base, cl, { data });
+      const k = (await c.query(`INSERT INTO marketing_contatos (empresa_id,cliente_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente,status,recebido_em)
+        VALUES ($1,$2,'WHATSAPP',$3,$4,$5,'MANUAL','EM_ATENDIMENTO',now()-interval '5 days') RETURNING id`, [e, cl, nome, telefone, randomUUID().replace(/-/g, '')])).rows[0].id as string;
+      return { f, k };
+    };
+    const vincularPar = (p: { f: string; k: string }) =>
+      c.query(`UPDATE marketing_contatos SET fechamento_id=$3, status='CONVERTIDO' WHERE empresa_id=$1 AND id=$2`, [e, p.k, p.f]);
+    const feita = (k: string, tipo: string, intervalo: string) => c.query(`INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por,criada_em,encerrada_em,resultado)
+      VALUES($1,$2,$3,$4,current_date-5,$3,now()-$5::interval,now()-$5::interval,'FEITA')`, [e, k, u, tipo, intervalo]);
+
+    // 1. "Enviar proposta" concluída no contato há 3 dias; depois o contato é vinculado à negociação em etapa de proposta.
+    const p = await par('Proposta no contato', '11977771001', '2027-07-01');
+    await feita(p.k, 'Enviar proposta', '3 days');
+    const noContato = await doAlvo(p.k);
+    assert.deepEqual([noContato?.motivo, noContato?.fila], ['Proposta aguardando cliente', 'Propostas a retomar'], 'antes: o contato está em Propostas a retomar');
+    assert.equal(await doAlvo(p.f), undefined, 'antes: a negociação sem vínculo não tem sinal');
+    // 2. Mensagem do cliente já tratada no contato: ação concluída depois da entrada.
+    const m = await par('Mensagem tratada no contato', '11977771002', '2027-07-02');
+    const cv = (await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511977771002') RETURNING id", [e])).rows[0].id;
+    await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, m.k, cv]);
+    await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,externa_id,estado,versao_conversa,criada_em)
+      VALUES($1,'staging',$2,'ENTRADA','Oi, quero saber do pacote',$3,'PROCESSADA',0,now()-interval '4 hours')`, [e, cv, 'sintetica-r9-' + randomUUID()]);
+    assert.equal((await doAlvo(m.k))?.motivo, 'Mensagem aguardando resposta', 'controle: a entrada sem tratamento aparece');
+    await feita(m.k, 'WhatsApp', '2 hours');
+    assert.equal(await doAlvo(m.k), undefined, 'antes: a mensagem tratada no contato não está na fila');
+
+    const resumoAntes = await resumoFilaComercial(executor(c), e, hoje);
+    await vincularPar(p);
+    await vincularPar(m);
+    const naNegociacao = await doAlvo(p.f);
+    assert.deepEqual([naNegociacao?.motivo, naNegociacao?.fila], ['Proposta aguardando cliente', 'Propostas a retomar'],
+      'depois: a proposta concluída no contato leva a negociação a Propostas a retomar');
+    assert.equal(await doAlvo(p.k), undefined, 'o contato convertido sai da fila');
+    assert.equal(await doAlvo(m.f), undefined, 'depois: a mensagem tratada no contato não reaparece na negociação');
+    assert.equal((await filaComercial(executor(c), e, hoje, Date.now(), { tipo: 'FECHAMENTO', id: m.f })).total, 0, 'alvo único: idem');
+    // Listagem e contadores consistentes: o resumo não muda com a conversão e bate com a listagem completa.
+    const resumoDepois = await resumoFilaComercial(executor(c), e, hoje);
+    assert.deepEqual(resumoDepois, resumoAntes, 'a conversão não muda os contadores');
+    const itens = (await ler()).itens;
+    assert.deepEqual(resumoDepois.contagens, { 'Follow-up': itens.filter((i) => i.fila === 'Follow-up').length,
+      'Propostas a retomar': itens.filter((i) => i.fila === 'Propostas a retomar').length }, 'contadores = listagem');
+    assert.deepEqual(await resumoRota(), resumoDepois, 'rota ?resumo = contagem no banco');
+
+    // Antes de 48 horas a proposta concluída no contato ainda não é devida, nem depois da conversão.
+    await c.query('SAVEPOINT recente');
+    await c.query(`UPDATE oportunidades_acoes SET criada_em=now()-interval '20 hours', encerrada_em=now()-interval '20 hours'
+      WHERE empresa_id=$1 AND contato_id=$2 AND tipo='Enviar proposta'`, [e, p.k]);
+    assert.equal(await doAlvo(p.f), undefined, 'proposta concluída há 20 horas: ainda fora da fila');
+    await c.query('ROLLBACK TO SAVEPOINT recente');
   } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
 });

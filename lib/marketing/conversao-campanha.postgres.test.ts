@@ -1631,6 +1631,46 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.ok(comMovimento > 0, "a existência de movimento foi exercitada: " + comMovimento);
       assert.ok(recortados < completos, `a carga recortada lê menos lançamentos (${recortados} < ${completos})`);
     });
+
+    await t.test("Astra r9 (P2): unidade efetiva da oportunidade igual no resumo de Marketing e na conversão", async () => {
+      const M = await empresa(c, "Buffet Mike sintético");
+      const gM = await usuario("Gestão Mike");
+      await vincular(c, M, gM, "REPRESENTANTE_AUTORIZADO", "Gestão Mike");
+      await travarConfiguracaoAgenda(tx, M, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bM = await comercial(c, M);
+      const IGM = await campanha(M, gM, "ig-mike", "Instagram Mike", "INSTAGRAM");
+      const unidade = (codigo: string) => id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, $3, 'SUSPENSO') RETURNING id::text AS id`,
+        [M, codigo, `Sintético ${codigo}`]);
+      const UA = await unidade("mike-a"), UB = await unidade("mike-b");
+      /** Negociação (unidade da negociação) com o contato vinculado (unidade do cartão), ambos em dezembro, pela IG. */
+      const caso = async (nome: string, telefone: string, unidadeNegociacao: string | null, unidadeContato: string | null) => {
+        const cl = await cliente(c, M, nome, telefone);
+        const f = await negociacao(M, bM, cl, "2026-12-05");
+        const k = await contato(M, nome, telefone, "2026-12-05", { clienteId: cl, fechamentoId: f });
+        // Unidades sintéticas (SUSPENSO, sem habilitação de agenda): como no filtro de unidade real acima, sem os gatilhos.
+        await replica(async () => {
+          await c.query(`UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [f, unidadeNegociacao]);
+          await c.query(`UPDATE marketing_contatos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [k, unidadeContato]);
+        });
+        await atribuir(M, "CONTATO", k, "INSTAGRAM", IGM, "FORMULARIO_SITE", k, "2026-12-05");
+        return { f, k };
+      };
+      await caso("Contato sem unidade, negociação na B", "11966660001", UB, null);
+      await caso("Contato na A, negociação na B", "11966660002", UB, UA);
+      await caso("Contato na A, negociação sem unidade", "11966660003", null, UA);
+      // Unidade efetiva = a da negociação; sem ela, a do contato: A tem 1 (o 3º caso), B tem 2; todas, 3.
+      for (const [unidadeId, esperado] of [[null, 3], [UA, 1], [UB, 2]] as const) {
+        const rotulo = unidadeId === null ? "todas" : unidadeId === UA ? "A" : "B";
+        const painel = await painelMarketing(tx, M, { de: DEZ[0], ate: DEZ[1], unidadeId, agora: em(REF) });
+        const conv = await ler(M, ...DEZ, { unidadeId });
+        assert.equal(painel.total.contatos, esperado, `${rotulo}: contatos no resumo de Marketing`);
+        assert.equal(conv.safra.total.indicadores.contatos.quantidade, esperado, `${rotulo}: contatos na conversão`);
+        assert.equal(painel.total.negociacoes, esperado, `${rotulo}: negociações no resumo de Marketing`);
+        assert.equal(painel.linhas.find((l) => l.campanhaId === IGM)?.contatos ?? 0, linha(conv, "SAFRA", `campanha:${IGM}`)?.indicadores.contatos.quantidade ?? 0,
+          `${rotulo}: a linha da campanha é igual nas duas leituras`);
+        await conferirDetalhe(conv, M, ...DEZ, { unidadeId });
+      }
+    });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(c);

@@ -56,7 +56,8 @@ function valor(grupo: string) {
 
 /** Data civil válida no calendário gregoriano. */
 export function dataCivilValida(dia: number, mes: number, ano: number) {
-  if (mes < 1 || mes > 12 || dia < 1) return false;
+  // Calendário civil do projeto: anos 0001–9999; o ano 0000 não existe (Astra r9: "29/02/0000" é número, não data).
+  if (ano < 1 || ano > 9999 || mes < 1 || mes > 12 || dia < 1) return false;
   const bissexto = (ano % 4 === 0 && ano % 100 !== 0) || ano % 400 === 0;
   return dia <= [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1];
 }

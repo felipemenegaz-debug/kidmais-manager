@@ -88,3 +88,44 @@ test('responsável antigo que perdeu o acesso: o cartão pede a escolha e só gr
     (globalThis as {window?: unknown}).window = anterior;
   }
 });
+
+test('Fable r9: o modelo é só placeholder; sem edição o cartão devolve o rascunho salvo (null continua null)', async () => {
+  const {carregarComponente, elementos} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const deps = {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    };
+    const dados = {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: []};
+    const base = {id: '00000000-0000-4000-8000-000000000001', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno para hoje',
+      versao: 'v1', responsavelId: 'u', campanha: null, responsavel: 'Equipe', conversa: null};
+    const cenario = (rascunho: string | null) => {
+      const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', deps);
+      const props = {item: {...base, rascunho}, dados, atualizar: () => undefined, confirmar: () => undefined};
+      const campo = () => elementos(h.render('Cartao', props)).find((e) => e.type === 'textarea')!;
+      const salvar = () => (elementos(h.render('Cartao', props)).find((e) => e.type === 'button' && e.props.children === 'Salvar revisão')!.props.onClick as () => Promise<void>)();
+      return {campo, salvar};
+    };
+    const vazio = cenario(null);
+    assert.equal(vazio.campo().props.value, '');
+    assert.equal(vazio.campo().props.placeholder, 'Olá! Estou retomando nossa conversa. Como posso ajudar?');
+    await vazio.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, null, 'sem edição: null, o servidor mantém NULL');
+    (vazio.campo().props.onChange as (e: object) => void)({target: {value: 'Texto novo'}});
+    await vazio.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, 'Texto novo');
+
+    const salvo = cenario('Oi');
+    assert.equal(salvo.campo().props.value, 'Oi');
+    (salvo.campo().props.onChange as (e: object) => void)({target: {value: 'Oi  '}});
+    await salvo.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, 'Oi', 'só espaço a mais não conta como edição');
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});

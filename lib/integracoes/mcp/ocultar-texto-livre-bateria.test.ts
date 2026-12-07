@@ -37,7 +37,8 @@ function ehDataValida(cs: string[]) {
   if (d.length < 1 || d.length > 2 || m.length < 1 || m.length > 2 || a.length !== 4) return false;
   const num = (g: string[]) => g.reduce((n, c) => n * 10 + valorDoDigito(c), 0);
   const dia = num(d), mes = num(m), ano = num(a);
-  if (Number.isNaN(dia + mes + ano) || mes < 1 || mes > 12 || dia < 1) return false;
+  // Calendário civil do projeto: anos 0001–9999 (o ano 0000 não existe; Astra r9).
+  if (Number.isNaN(dia + mes + ano) || ano < 1 || ano > 9999 || mes < 1 || mes > 12 || dia < 1) return false;
   const bissexto = ano % 400 === 0 || (ano % 4 === 0 && ano % 100 !== 0);
   const diasNoMes = mes === 2 ? (bissexto ? 29 : 28) : [4, 6, 9, 11].includes(mes) ? 30 : 31;
   return dia <= diasNoMes;
@@ -84,6 +85,8 @@ test("verificador independente: reconhece o que deveria ter saído", () => {
   assert.deepEqual(violacoes("95123_4567"), ["95123_4567"]);
   assert.deepEqual(violacoes("31/11/2026"), ["31/11/2026"]);
   assert.deepEqual(violacoes("30/11/2026"), []);
+  assert.deepEqual(violacoes("29/02/0000"), ["29/02/0000"], "o ano 0000 não existe");
+  assert.deepEqual(violacoes("01/01/0001"), []);
   assert.deepEqual(violacoes("29/02/2028 1"), ["29/02/2028 1"]);
   assert.deepEqual(violacoes("1234 ____5678"), []);
   assert.deepEqual(violacoes("1234 ___5678"), ["1234 ___5678"]);
@@ -115,7 +118,7 @@ const JUNCOES = [
 const PALAVRAS = ["a", "x", "Ç", "ñ", "R$", " reais", " adultos", " anos", "h", "@", "＠", " arroba ", " ponto com", "nº ", "RG ", "CEP ", "ana@x.com",
   // gatilhos da camada do Wall-e (nome, endereço, nascimento), que roda por último e não pode desfazer as garantias
   "Rua das Flores ", "rua ", "Av. ", "SQN ", " bloco B ", "nascimento ", "nasc ", "meu filho ", "sou a mãe da ", " Ana", " Pedro Souza"];
-const DATAS = ["04/12/2026", "31/11/2026", "30/11/2026", "29/02/2027", "29/02/2028", "04-12-2026", "04.12.2026", "4/1/2026", "29/02/1900"];
+const DATAS = ["04/12/2026", "31/11/2026", "30/11/2026", "29/02/2027", "29/02/2028", "04-12-2026", "04.12.2026", "4/1/2026", "29/02/1900", "29/02/0000", "01/01/0001"];
 
 test("invariantes sobre a saída: 40.000 entradas aleatórias (semente fixa) com todo o alfabeto de junção", () => {
   const sorteio = gerador(20261207);
@@ -157,8 +160,11 @@ test("invariantes sobre a saída: cada junção, repetida de 1 a 6 vezes, entre 
   assert.deepEqual(falhas.slice(0, 20), [], `${falhas.length} falhas`);
 });
 
-test("bateria: casos do Astra r5 a r8 e fronteiras decididas, com a saída inteira", () => {
+test("bateria: casos do Astra r5 a r9 e fronteiras decididas, com a saída inteira", () => {
   const casos: [string, string][] = [
+    // r9: o ano 0000 não existe no calendário civil do projeto (anos 0001–9999)
+    ["29/02/0000", N],
+    ["01/01/0001", "01/01/0001"],
     // r8: "_" e "#" são junção; RG e CEP sem regra própria; valor com milhar que continua por hífen; data inexistente;
     // e-mail com a palavra "arroba" no meio do endereço
     ["95123_4567", N],

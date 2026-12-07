@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createElement,type ComponentType} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {carregarModulo} from '../../../lib/acessos/teste-carregador.ts';
-import {autoriaTexto,canaisTexto,celulaTexto,devolverFoco,itemTexto,levarAoDetalhe,linksDaTaxa,prefereMenosMovimento,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
+import {autoriaTexto,canaisTexto,celulaTexto,devolverFoco,itemTexto,levarAoDetalhe,linksDaTaxa,prefereMenosMovimento,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,nomeDaOrigemCorrigida,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
 
 const SEM={indisponivel:'SEM_PERMISSAO_FINANCEIRO'} as const;
 const taxa=(n:number,d:number)=>({numerador:n,denominador:d,valor:d>=10&&d>0?n/d:null,semDados:d===0,basePequena:d>0&&d<10});
@@ -129,6 +129,10 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
   assert.equal(nomeDaLinhaConversao({tipo:'NAO_REGISTRADA',campanhaNome:null,comoConheceu:null},[]),'Sem origem informada');
   assert.equal(nomeDaLinhaConversao({tipo:'DESCONHECIDA',campanhaNome:null,comoConheceu:null},[]),'Origem desconhecida');
   assert.equal(nomeDaLinhaConversao({tipo:'ANTERIOR_A_MEDICAO',campanhaNome:null,comoConheceu:null},[]),'De antes da medição');
+  // Fable r9: correções depois do período mostram o nome, não o código.
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'INSTAGRAM'},[{codigo:'INSTAGRAM',rotulo:'Instagram'}]),'Instagram');
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'DESCONHECIDA'},[]),'Origem desconhecida');
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'},[]),'Dezembro');
 });
 
 test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta separados, zeros numa linha, taxas que abrem as listas',()=>{
