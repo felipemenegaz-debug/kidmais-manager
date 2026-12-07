@@ -364,7 +364,7 @@ test("estados bloqueados (409 com a situação e o caminho): contrato emitido, e
     await modeloAtivo(f);
     let d = 180;
     const nova = () => concluida(f, { extra: { data: dia(++d) } });
-    const bloqueado = async (x: Awaited<ReturnType<typeof nova>>, situacao: string) => {
+    const bloqueado = async (x: Awaited<ReturnType<typeof nova>>, situacao: string, selo: string | null = null) => {
       const e = await recusa(() => revisar(f, x.pub.propostaId, corpoRevisao(f, x.estado, { data: String(x.fe.data_evento), convidados: 31, minimoFaturavel: 31 })),
         "REVISAO_POS_CONCLUSAO_BLOQUEADA");
       assert.equal(e.status ?? e.httpStatus, 409);
@@ -372,26 +372,30 @@ test("estados bloqueados (409 com a situação e o caminho): contrato emitido, e
       assert.equal(detalhes(e).fechamentoId, x.fe.id);
       assert.equal(await versoes(x.pub.propostaId), 1, `${situacao}: nada gravado`);
       // A leitura da tela devolve a mesma situação.
-      const lido = await admin().obterProposta(executor(a), T(f.gestao), x.pub.propostaId) as { pedido: { situacao: string } | null };
+      const lido = await admin().obterProposta(executor(a), T(f.gestao), x.pub.propostaId) as { pedido: { situacao: string; seloContrato: { texto: string } | null } | null };
       assert.equal(lido.pedido?.situacao, situacao);
+      // Rótulo do contrato igual ao da lista de contratos (situacaoDoContrato, PR #678); sem contrato, nenhum selo.
+      // Sem contrato o campo vem explicitamente null (Astra r1 P3), não ausente nem vazio.
+      if (selo === null) assert.strictEqual(lido.pedido?.seloContrato, null, `${situacao}: sem selo`);
+      else assert.equal(lido.pedido?.seloContrato?.texto, selo, `${situacao}: selo do contrato`);
       return detalhes(e);
     };
 
     const emitido = await nova();
     const g1 = await gerar(f, String(emitido.fe.id));
-    assert.equal((await bloqueado(emitido, "CONTRATO_EMITIDO")).contratoId, g1.contrato.id);
+    assert.equal((await bloqueado(emitido, "CONTRATO_EMITIDO", "Falta o buffet assinar")).contratoId, g1.contrato.id);
 
     const emAssinatura = await nova();
     const g2 = await gerar(f, String(emAssinatura.fe.id));
     const adm = carregar<typeof import("../../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
     await congelarEAssinarKidmais(a, adm.operarContrato as never, g2.versao.id, f.c.empresa, f.c.token, f.nativo.tokenRepresentante);
-    assert.equal((await bloqueado(emAssinatura, "CONTRATO_EM_ASSINATURA")).contratoId, g2.contrato.id);
+    assert.equal((await bloqueado(emAssinatura, "CONTRATO_EM_ASSINATURA", "Falta a cliente assinar")).contratoId, g2.contrato.id);
 
     const assinado = await nova();
     const g3 = await gerar(f, String(assinado.fe.id));
     await congelarEAssinarKidmais(a, adm.operarContrato as never, g3.versao.id, f.c.empresa, f.c.token, f.nativo.tokenRepresentante);
     await assinarComoCliente(g3.contrato.id, assinado.cpf);
-    const det3 = await bloqueado(assinado, "CONTRATO_ASSINADO");
+    const det3 = await bloqueado(assinado, "CONTRATO_ASSINADO", "Assinado");
     assert.equal(det3.contratoId, g3.contrato.id);
     assert.ok(det3.festaId, "assinado leva à festa");
 

@@ -1702,10 +1702,15 @@ test('Etapa 5: Equipe só consulta a concluída revisável ("feita pela Gestão"
 test('Etapa 5: estados bloqueados explicam e levam ao caminho (pedido, contrato, festa); sem "Revisar condições"', async () => {
   const casos: Array<{ pedido: Record<string, unknown>; rotulo: RegExp; explica: RegExp; caminho: [string, string] | null }> = [
     { pedido: pedidoDe('PRE_RESERVA_EM_CURSO'), rotulo: /Pré-reserva em andamento/, explica: /trate pelo pedido/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
-    { pedido: pedidoDe('CONTRATO_EMITIDO', { contratoId: CONTRATO }), rotulo: /Contrato gerado/, explica: /tela do contrato/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
-    { pedido: pedidoDe('CONTRATO_EM_ASSINATURA', { contratoId: CONTRATO }), rotulo: /Contrato em assinatura/, explica: /está em assinatura/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
-    { pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO, festaId: FESTA }), rotulo: /Contrato assinado/, explica: /seguem pela festa/, caminho: ['Abrir a festa', `/admin/festas/${FESTA}`] },
+    { pedido: pedidoDe('CONTRATO_EMITIDO', { contratoId: CONTRATO, seloContrato: { texto: 'Falta o buffet assinar', tom: 'info' } }), rotulo: /Situação do pedido: Falta o buffet assinar./, explica: /tela do contrato/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
+    { pedido: pedidoDe('CONTRATO_EM_ASSINATURA', { contratoId: CONTRATO, seloContrato: { texto: 'Falta a cliente assinar', tom: 'info' } }), rotulo: /Situação do pedido: Falta a cliente assinar./, explica: /está em assinatura/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
+    { pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO, festaId: FESTA, seloContrato: { texto: 'Assinado', tom: 'ok' } }), rotulo: /Situação do pedido: Assinado./, explica: /seguem pela festa/, caminho: ['Abrir a festa', `/admin/festas/${FESTA}`] },
+    // Resposta sem o selo (servidor anterior): o texto próprio da situação continua.
+    { pedido: pedidoDe('CONTRATO_EM_ASSINATURA', { contratoId: CONTRATO }), rotulo: /Situação do pedido: Contrato em assinatura./, explica: /está em assinatura/, caminho: ['Abrir o contrato', `/admin/contratos?contratoId=${CONTRATO}`] },
     { pedido: pedidoDe('CANCELADO', { fechamentoStatus: 'CANCELADO' }), rotulo: /Pedido cancelado/, explica: /foi cancelado/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
+    // Astra r1 P2: contrato cancelado mostra o selo da lista de contratos; pedido cancelado com contrato ativo não mostra "Assinado".
+    { pedido: pedidoDe('CANCELADO', { contratoId: CONTRATO, seloContrato: { texto: 'Cancelado', tom: 'neutro' } }), rotulo: /Situação do pedido: Cancelado\./, explica: /foi cancelado/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
+    { pedido: pedidoDe('CANCELADO', { fechamentoStatus: 'CANCELADO', contratoId: CONTRATO, seloContrato: { texto: 'Assinado', tom: 'ok' } }), rotulo: /Situação do pedido: Pedido cancelado\./, explica: /foi cancelado/, caminho: ['Abrir o pedido', `/admin/fechamentos/${FECH}/revisao`] },
   ];
   for (const c of casos) {
     for (const gestao of [true, false]) {
@@ -1780,7 +1785,8 @@ test('Etapa 5: conflito na revisão da concluída abre "Abrir a versão atual"; 
 test('Etapa 5: lista mostra a situação do pedido só nas concluídas', async () => {
   const itens = [
     { id: 'cccccccc-0000-4000-8000-000000000101', situacao: 'CONCLUIDA', pedido: pedidoDe('REVISAVEL') },
-    { id: 'cccccccc-0000-4000-8000-000000000102', situacao: 'CONCLUIDA', pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO }) },
+    { id: 'cccccccc-0000-4000-8000-000000000102', situacao: 'CONCLUIDA', pedido: pedidoDe('CONTRATO_ASSINADO', { contratoId: CONTRATO, seloContrato: { texto: 'Assinado', tom: 'ok' } }) },
+    { id: 'cccccccc-0000-4000-8000-000000000104', situacao: 'CONCLUIDA', pedido: pedidoDe('CONTRATO_EM_ASSINATURA', { contratoId: CONTRATO, seloContrato: { texto: 'Falta liberar para a cliente', tom: 'info' } }) },
     { id: 'cccccccc-0000-4000-8000-000000000103', situacao: 'EMITIDA', pedido: null },
   ].map((p, i) => ({ ...p, nomeReferencia: `Festa ${i}`, data: '2026-12-20', inicio: '14:00', fim: '18:00', unidade: null, salao: null,
     pacote: { nome: 'Pocket' }, convidados: 20, valorContratoCentavos: 100000, validaAte: '2026-12-15T12:00:00.000Z' }));
@@ -1796,7 +1802,7 @@ test('Etapa 5: lista mostra a situação do pedido só nas concluídas', async (
   });
   const arvore = await assentar(tela, {});
   const situacoes = elementos(arvore).filter((e) => 'data-situacao-pedido' in e.props).map((e) => [e.props['data-situacao-pedido'], texto(e)]);
-  assert.deepEqual(situacoes, [['REVISAVEL', 'PedidoAguardando contrato'], ['CONTRATO_ASSINADO', 'PedidoContrato assinado']]);
+  assert.deepEqual(situacoes, [['REVISAVEL', 'PedidoAguardando contrato'], ['CONTRATO_ASSINADO', 'PedidoAssinado'], ['CONTRATO_EM_ASSINATURA', 'PedidoFalta liberar para a cliente']]);
 });
 
 // ------------------------------------------------------------------------------------------------------------------

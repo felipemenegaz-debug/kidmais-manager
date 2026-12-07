@@ -9,7 +9,12 @@ export type PedidoDaProposta = {
   fechamentoStatus?: string | null;
   contratoId: string | null;
   festaId: string | null;
+  /** Selo do contrato pela função comum (situacaoDoContrato), o mesmo da lista de contratos e da ficha da cliente. */
+  seloContrato?: { texto: string; tom: string } | null;
 };
+
+/** Situações em que o pedido já tem contrato: o rótulo é o selo do contrato (F5/PR #678), não um texto próprio. */
+const COM_CONTRATO = new Set(['CONTRATO_EMITIDO', 'CONTRATO_EM_ASSINATURA', 'CONTRATO_ASSINADO']);
 
 export const ROTULO_PEDIDO: Record<string, string> = {
   REVISAVEL: 'Aguardando contrato',
@@ -57,7 +62,20 @@ export function explicacaoDoPedido(p: PedidoDaProposta): string {
   return EXPLICACAO[p.situacao] ?? 'Situação do pedido desconhecida. Recarregue a página.';
 }
 
-export const rotuloDoPedido = (p: PedidoDaProposta | null | undefined) => (p ? ROTULO_PEDIDO[p.situacao] ?? p.situacao : null);
+/**
+ * Rótulo do pedido. Com contrato, o selo do contrato (o mesmo texto da lista de contratos: "Falta o buffet assinar",
+ * "Falta liberar para a cliente", "Falta a cliente assinar", "Assinado", "Alteração em andamento"...); sem o selo (resposta
+ * antiga), o texto próprio da situação.
+ */
+export const rotuloDoPedido = (p: PedidoDaProposta | null | undefined) => {
+  if (!p) return null;
+  const selo = p.seloContrato?.texto;
+  if (selo && COM_CONTRATO.has(p.situacao)) return selo;
+  // Contrato cancelado: o mesmo selo da lista de contratos. Pedido cancelado com contrato ainda ativo fica com o texto
+  // próprio, para nunca mostrar "Assinado" num pedido cancelado.
+  if (selo && p.situacao === 'CANCELADO' && p.contratoId && selo === 'Cancelado') return selo;
+  return ROTULO_PEDIDO[p.situacao] ?? p.situacao;
+};
 
 export const revisavel = (p: PedidoDaProposta | null | undefined) => p?.situacao === 'REVISAVEL';
 
