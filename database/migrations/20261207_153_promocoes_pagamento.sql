@@ -39,9 +39,9 @@ CREATE TABLE public.empresa_promocoes_pagamento (
 CREATE INDEX kidmais153_ativas_idx ON public.empresa_promocoes_pagamento (empresa_id, inicio, fim) WHERE ativa;
 
 -- A trava é tomada antes da conferência: em READ COMMITTED a consulta seguinte já vê a promoção que outra transação
--- gravou e confirmou enquanto esta esperava. Em REPEATABLE READ não veria (o snapshot é o do início da transação), então
--- escrita de promoção ativa nesse isolamento é recusada (Astra r1 P2-1); SERIALIZABLE é coberto pela detecção de
--- conflito do próprio PostgreSQL. A empresa da promoção não muda.
+-- gravou e confirmou enquanto esta esperava. Em REPEATABLE READ e SERIALIZABLE não veria (o snapshot é o do início da
+-- transação, e a detecção do SERIALIZABLE não cobre um escritor em READ COMMITTED), então escrita de promoção ativa só é
+-- aceita em READ COMMITTED (Astra r1 P2-1 e r2 P2). A empresa da promoção não muda.
 CREATE FUNCTION public.kidmais153_promocao_sem_sobreposicao() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
 BEGIN
@@ -49,8 +49,8 @@ BEGIN
     RAISE EXCEPTION 'A empresa da promoção não muda.' USING ERRCODE = '23514', CONSTRAINT = 'kidmais153_empresa_fixa';
   END IF;
   IF NEW.ativa THEN
-    IF current_setting('transaction_isolation') = 'repeatable read' THEN
-      RAISE EXCEPTION 'Promoção ativa só é gravada em READ COMMITTED ou SERIALIZABLE.' USING ERRCODE = '55000', CONSTRAINT = 'kidmais153_isolamento';
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION 'Promoção ativa só é gravada em READ COMMITTED.' USING ERRCODE = '55000', CONSTRAINT = 'kidmais153_isolamento';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('promocoes-pagamento:' || NEW.empresa_id::text, 0));
     IF EXISTS (SELECT 1 FROM public.empresa_promocoes_pagamento p

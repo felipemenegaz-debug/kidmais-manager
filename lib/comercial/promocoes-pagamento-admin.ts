@@ -78,6 +78,8 @@ export const tamanhoDoNome = (nome: string) => [...nome].length;
 function campos(r: Record<string, unknown>): CamposPromocao {
   if (typeof r.nome !== "string") erro("NOME_INVALIDO", "Dê um nome para a promoção (3 a 80 letras).", 400);
   const nome = r.nome.replace(/\s+/g, " ").trim();
+  // Caractere de controle (U+0000 o PostgreSQL nem aceita em text) é erro de formulário, não de servidor (Astra r2 P3).
+  if (/[\u0000-\u001f\u007f]/.test(nome)) erro("NOME_INVALIDO", "O nome da promoção tem um caractere inválido.", 400);
   if (tamanhoDoNome(nome) < 3 || tamanhoDoNome(nome) > 80) erro("NOME_INVALIDO", "O nome da promoção precisa ter de 3 a 80 letras.", 400);
   const inicio = data(r.inicio, "início");
   const fim = data(r.fim, "fim");

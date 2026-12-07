@@ -117,6 +117,9 @@ test('admin: validação fechada (nome, datas, 0 a 50%, pelo menos um desconto, 
         // Astra r1 P3: conta pontos de código, como o char_length do CHECK ("🎉A" tem 2, não 3).
         [{ ...ok, nome: '🎉A' }, 'NOME_INVALIDO'],
         [{ ...ok, nome: '🎉'.repeat(81) }, 'NOME_INVALIDO'],
+        // Astra r2 P3: controle (U+0000 o PostgreSQL recusa em text) é 400, não erro de servidor.
+        [{ ...ok, nome: 'AB\u0000C' }, 'NOME_INVALIDO'],
+        [{ ...ok, nome: 'Black\u0007Friday' }, 'NOME_INVALIDO'],
         [{ ...ok, inicio: '2026-02-30' }, 'DATA_INVALIDA'],
         [{ ...ok, fim: '2026-11-26' }, 'PERIODO_INVALIDO'],
         [{ ...ok, fim: '2027-11-28' }, 'PERIODO_INVALIDO'],
@@ -134,8 +137,9 @@ test('admin: validação fechada (nome, datas, 0 a 50%, pelo menos um desconto, 
     assert.equal(m.validarPedidoPromocao({ ...ok, nome: '🎉'.repeat(80) }).nome, '🎉'.repeat(80), '80 emojis cabem');
     // A tela conta igual ao servidor e o campo HTML não corta antes (maxLength conta unidades UTF-16).
     const tela = codigo('components/admin/PromocoesPagamento.tsx');
-    assert.match(tela, /[...nome].length < 3 || [...nome].length > 80/);
-    assert.match(tela, /maxLength: 160/);
+    // Comparação literal (Astra r2 P3: a regex anterior tinha `||` sem escape e casava qualquer texto).
+    assert.ok(tela.includes('if ([...nome].length < 3 || [...nome].length > 80) erros.nome ='), 'a tela valida o nome por pontos de código');
+    assert.ok(tela.includes("{ type: 'text', maxLength: 160 }"), 'o campo HTML não corta antes de 80 pontos de código');
     assert.equal((await codigoDe(() => m.validarPedidoPromocao({ acao: 'desativar', id: 'nao-uuid', versao: 'v' })))?.status, 404);
     assert.deepEqual(m.validarPedidoPromocao({ acao: 'desativar', id: ID.toUpperCase(), versao: 'v' }), { acao: 'desativar', id: ID, versao: 'v' });
 });
@@ -172,6 +176,8 @@ test('limites do que o admin toca: só a tabela da 153 da empresa da sessão; se
     assert.match(tela, /<b>substitui<\/b> o desconto normal/);
     assert.match(tela, /Vale a data em que o cliente fecha, não a data da festa\./);
     assert.doesNotMatch(tela, /empresaId/);
-    assert.match(codigo('components/admin/DescontosPagamentoConfiguracao.tsx'), /<PromocoesPagamento numero=\{5\} \/>/);
+    const pai = codigo('components/admin/DescontosPagamentoConfiguracao.tsx');
+    assert.ok(pai.includes('secaoPromo={<PromocoesPagamento numero={5} aoMudar={recarregar} />}'), 'a seção 5 recarrega o "valendo hoje" ao mudar (Fable r2)');
+    assert.equal(codigo('components/admin/PromocoesPagamento.tsx').split('aoMudar?.();').length - 1, 2, 'salvar e desativar avisam a tela de cima');
     assert.match(codigo('components/admin/RevisaoComercial.tsx'), /condicao\?\.promocao \? ` \(promoção \$\{condicao\.promocao\.nome\}\)`/);
 });

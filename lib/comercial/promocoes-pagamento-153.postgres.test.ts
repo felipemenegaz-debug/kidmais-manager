@@ -234,23 +234,33 @@ test("fechamento público ponta a ponta: 10% exibido na promoção → 409 com a
   }
 });
 
-test("Astra r1: ativa em REPEATABLE READ recusada (55000); encerrada não desativa (409); lista traz a vigente antes de 50+ do histórico", async (t) => {
+test("Astra r1/r2: ativa fora de READ COMMITTED recusada (55000), inclusive o caso misto SERIALIZABLE × RC; encerrada não desativa (409); lista traz a vigente antes de 50+ do histórico", async (t) => {
   if (!(await regrasPagamentoInstaladas(tx)) || !(await instalada153())) return t.skip("modelo sem a 077 ou a 153");
   const A = await cenario(a);
   const gestaoA = await representante(a, A) as TenantComprovado;
   const hoje = await hojeSp();
   const d50 = await somar(hoje, 50), d60 = await somar(hoje, 60);
 
-  // RR: o retrato da transação é anterior à trava; o gatilho recusa a ativa e aceita a desativada. SERIALIZABLE e RC passam.
-  await a.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+  // RR e SERIALIZABLE: o retrato da transação é anterior à trava; o gatilho recusa a ativa e aceita a desativada.
+  for (const nivel of ["REPEATABLE READ", "SERIALIZABLE"]) {
+    await a.query(`BEGIN ISOLATION LEVEL ${nivel}`);
+    try {
+      await assert.rejects(inserir(a, A.empresa, "Ativa " + nivel, d50, d60, [10, 0, 0]),
+        (e: { code?: string; constraint?: string }) => e.code === "55000" && e.constraint === "kidmais153_isolamento", nivel);
+    } finally { await a.query("ROLLBACK"); }
+    await a.query(`BEGIN ISOLATION LEVEL ${nivel}`);
+    try { await inserir(a, A.empresa, "Desativada " + nivel, d50, d60, [10, 0, 0], false); } finally { await a.query("ROLLBACK"); }
+  }
+  // Caso misto do Astra r2: a SERIALIZABLE tira o retrato antes de outra conexão (READ COMMITTED) gravar e confirmar.
+  await b.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
   try {
-    await assert.rejects(inserir(a, A.empresa, "Em RR", d50, d60, [10, 0, 0]),
-      (e: { code?: string; constraint?: string }) => e.code === "55000" && e.constraint === "kidmais153_isolamento");
-  } finally { await a.query("ROLLBACK"); }
-  await a.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-  try { await inserir(a, A.empresa, "Desativada em RR", d50, d60, [10, 0, 0], false); } finally { await a.query("ROLLBACK"); }
-  await a.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-  try { await inserir(a, A.empresa, "Em SERIALIZABLE", d50, d60, [10, 0, 0]); } finally { await a.query("ROLLBACK"); }
+    await b.query("SELECT count(*) FROM empresa_promocoes_pagamento WHERE empresa_id = $1::uuid", [A.empresa]);
+    await inserir(a, A.empresa, "Gravada em RC", d50, d60, [10, 0, 0]);
+    await assert.rejects(inserir(b, A.empresa, "Sobreposta em SERIALIZABLE", d50, d50, [10, 0, 0]),
+      (e: { code?: string }) => e.code === "55000", "a serializável é recusada antes de conferir com retrato velho");
+  } finally { await b.query("ROLLBACK"); }
+  assert.equal(Number((await a.query("SELECT count(*)::int AS n FROM empresa_promocoes_pagamento WHERE empresa_id = $1::uuid AND ativa AND inicio <= $2::date AND $2::date <= fim", [A.empresa, d50])).rows[0].n), 1);
+  await a.query("UPDATE empresa_promocoes_pagamento SET ativa = false WHERE empresa_id = $1::uuid AND nome = 'Gravada em RC'", [A.empresa]);
 
   // Histórico com 55 desativadas e 1 encerrada ainda ativa, mais a vigente criada por último.
   for (let i = 0; i < 55; i++) {

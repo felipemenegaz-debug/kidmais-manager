@@ -39,7 +39,7 @@ BEGIN
   -- Corpo (sha256 do pg_get_functiondef sem CR): fixa texto, linguagem e search_path.
   IF (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex')
         FROM pg_proc p WHERE p.oid = to_regprocedure('public.kidmais153_promocao_sem_sobreposicao()'))
-     IS DISTINCT FROM '3a256623f54b0adafdf433baf627651e0953f25818737eed74f31d729c54e4ab' THEN
+     IS DISTINCT FROM '6c1f0934580f800f73c5cd7288bb101bf41b0bc4f1407f54ea71fd0358c01afd' THEN
     RAISE EXCEPTION '153: definição divergente de kidmais153_promocao_sem_sobreposicao()';
   END IF;
 END $$;

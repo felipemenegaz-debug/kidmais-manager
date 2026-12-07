@@ -58,14 +58,16 @@ export default function DescontosPagamentoConfiguracao() {
     </section>}
     {dados && !dados.instalada && <DescontoDiaSemana numero={1} aoMudarPrevia={aoMudarPrevia} />}
     {dados && dados.instalada && <Formulario key={dados.versao ?? 'sem-linha'} estado={dados} aoSalvar={setDados} aviso={aviso} setAviso={setAviso} dia={dia}
-      secaoDia={<DescontoDiaSemana numero={3} aoMudarPrevia={aoMudarPrevia} />} />}
+      secaoDia={<DescontoDiaSemana numero={3} aoMudarPrevia={aoMudarPrevia} />}
+      // Salvar ou desativar promoção recarrega o "valendo hoje" (Fable r2, P3); a chave do formulário é a versão das formas, então o rascunho fica.
+      secaoPromo={<PromocoesPagamento numero={5} aoMudar={recarregar} />} />}
   </main>;
 }
 
 type Aviso = { tipo: 'ok' | 'erro'; texto: string };
 type PreviaDia = { pct: number; dias: number[] };
 
-function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { estado: Extract<EstadoDescontos, { instalada: true }>; aoSalvar: (e: EstadoDescontos) => void; aviso: Aviso | null; setAviso: (a: Aviso | null) => void; dia: PreviaDia; secaoDia: ReactNode }) {
+function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPromo }: { estado: Extract<EstadoDescontos, { instalada: true }>; aoSalvar: (e: EstadoDescontos) => void; aviso: Aviso | null; setAviso: (a: Aviso | null) => void; dia: PreviaDia; secaoDia: ReactNode; secaoPromo: ReactNode }) {
   const [rascunho, setRascunho] = useState<Rascunho>(() => rascunhoDe(estado.formulario));
   const [enviando, setEnviando] = useState(false);
   const { campos, erros } = conferir(rascunho);
@@ -132,7 +134,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
     </div>
     {secaoDia}
     <SomaDescontos regras={previa} dia={dia} />
-    <PromocoesPagamento numero={5} />
+    {secaoPromo}
     <section className={styles.cartao} aria-labelledby="desc-t4">
       <h2 id="desc-t4">6. Histórico das formas de pagamento</h2>
       {estado.historico.length === 0 ? <p className={styles.muted}>Nenhuma alteração feita por esta tela ainda.</p>

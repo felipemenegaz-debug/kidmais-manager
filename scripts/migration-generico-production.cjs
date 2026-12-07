@@ -371,8 +371,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: ['meta_capi_eventos'], funcoes: [], referenciadas: []}}),
   '153': congelar({escopo: 'promoções de pagamento por empresa: tabela nova com gatilho sem sobreposição; exige a 031 e, no registro, a 152',
     arquivos: [['precheck', 'database/checks/20261207_153_precheck.sql', 'f1ef3d39e9aaab7dfb4be6801f85d45b7b4fa768835270bdfb5c9e601b37af21'],
-      ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', '9e93823fe27a060a7a337b923eb242b69cce62b9a648af8c1db9e29f87844d99'],
-      ['postcheck', 'database/checks/20261207_153_postcheck.sql', '2d053704eef7f3145135d24eff2c18d334f08ceb2dc13d00b8ae5bb9771f28b3']],
+      ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', 'bba63eac11c05defd560cd50bda152acbf5524f53e0c54c7e9e2da63d6be152d'],
+      ['postcheck', 'database/checks/20261207_153_postcheck.sql', 'a6736731ed7732f4c2199dacf7e108770e4f186b984474e34bbf6562614db9e0']],
     criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx'), funcao('kidmais153_promocao_sem_sobreposicao()')],
     // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
