@@ -507,14 +507,22 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
               </div>
               <p className={imp.ajuda}>Editar abre um rascunho: nada muda nos contratos até você publicar.</p>
             </>
-            : painel && <>
+            : painel ? <>
               <p className={imp.alerta}>{painel.versoes.length > 0 ? estadoSemModelo(painel.semModeloProprio ?? 'SEM_CONTRATO') : estadoNuncaTeveModelo(painel.semModeloProprio ?? 'SEM_CONTRATO')}</p>
               <div className={styles.actions}>
                 {painel.versoes.length > 0 && <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR_ULTIMA}</button>}
                 <button type="button" disabled={ocupado} onClick={() => void criarDoZero()}>{BOTAO_DO_ZERO}</button>
                 <a href="#importar-contrato" className={mc.botaoLink}>{BOTAO_IMPORTAR_PDF}</a>
               </div>
-            </>}
+            </>
+            : erro
+              ? <>
+                <p className={imp.alerta}>Não foi possível carregar o contrato do buffet.</p>
+                <div className={styles.actions}>
+                  <button type="button" onClick={() => { setErro(''); carregarPainel().catch((e) => setErro(mensagemDoErro(e))); }}>Tentar de novo</button>
+                </div>
+              </>
+              : <p className={imp.ajuda} role="status">Carregando o contrato do buffet…</p>}
           {painel && versoesAnteriores(painel.versoes).length > 0 && <p className={imp.ajuda}>Versões anteriores: {versoesAnteriores(painel.versoes).join(', ')}. Contratos já gerados guardam o próprio PDF e não mudam.</p>}
         </section>
         {(painel?.rascunhos.length ?? 0) > 0 && <section className={imp.card}>

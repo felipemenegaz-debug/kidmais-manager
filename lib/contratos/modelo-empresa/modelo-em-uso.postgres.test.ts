@@ -386,15 +386,24 @@ test("Documentos, criar do zero: rascunho com o esqueleto, sem PDF nem IA; reabr
   // Pedir de novo reabre o mesmo rascunho.
   assert.deepEqual(await emTransacao(() => criarModeloDoZero(tx, gestao(e), autor())), { id: aberto.id, reaberto: true });
   assert.deepEqual((await emTransacao(() => painelModeloContrato(tx, e))).rascunhos.map((r) => [r.id, r.doZero]), [[aberto.id, true]]);
+  // Esqueleto recém-criado (razão social e cidade vazias, marcas nas cláusulas): a recusa diz onde estão as marcas (Astra r1).
+  await assert.rejects(publicar(e, aberto.id, lido.versao, ESQUELETO_CONTRATO), (err: { code?: string; message?: string }) =>
+    err.code === "MODELO_INCOMPLETO" && /em: Cláusula 1, Cláusula 2, Cláusula 3, Cláusula 4, Cláusula 5\.$/.test(err.message ?? ""));
   // Contratada e cidade preenchidas, marca ainda no texto: publicar recusa e não grava versão.
   const comMarca: ConteudoModelo = { ...ESQUELETO_CONTRATO, contratada: D1.contratada, cidadeAssinatura: "Goiânia/GO" };
   const salvo = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, lido.versao, { conteudo: comMarca, avisos: [] }));
   await assert.rejects(publicar(e, aberto.id, salvo.versao, comMarca), (err: { code?: string; message?: string }) =>
     err.code === "MODELO_INCOMPLETO" && /escreva aqui/.test(err.message ?? ""));
   assert.deepEqual(await linhas(e), []);
+  // Cláusulas escritas, mas a marca na cidade da assinatura: recusa e diz onde (revisão Astra r1).
+  const escritoSemCidade: ConteudoModelo = { ...comMarca, cidadeAssinatura: "[escreva aqui a cidade]", clausulas: comMarca.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\[escreva aqui[^\]]*\]/g, "Texto do buffet.") })) };
+  const salvoC = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, salvo.versao, { conteudo: escritoSemCidade, avisos: [] }));
+  await assert.rejects(publicar(e, aberto.id, salvoC.versao, escritoSemCidade), (err: { code?: string; message?: string }) =>
+    err.code === "MODELO_INCOMPLETO" && /em: a cidade da assinatura\.$/.test(err.message ?? ""));
+  assert.deepEqual(await linhas(e), []);
   // Escrito: publica a versão 1.
   const escrito: ConteudoModelo = { ...comMarca, clausulas: comMarca.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\[escreva aqui[^\]]*\]/g, "Texto do buffet.") })) };
-  const salvo2 = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, salvo.versao, { conteudo: escrito, avisos: [] }));
+  const salvo2 = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, salvoC.versao, { conteudo: escrito, avisos: [] }));
   const pub = await publicar(e, aberto.id, salvo2.versao, escrito);
   assert.equal(pub.versao, 1);
   assert.deepEqual((await modeloContratoAtivo(tx, e))?.conteudo.clausulas, escrito.clausulas);
@@ -415,6 +424,18 @@ test("Documentos, ver em PDF: a versão em uso vira PDF; outra versão ou sem mo
   const visto = await emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId.toUpperCase()));
   assert.equal(visto.versao, 1);
   assert.equal(Buffer.from(visto.pdf).subarray(0, 5).toString("latin1"), "%PDF-");
+  assert.match(visto.modeloCodigo, /_V1$/);
+  // Versão 2 em uso: o PDF se identifica como a versão 2 e o modelo dela, não como a prévia "V1" (revisão Astra r1).
+  const aberto = await emTransacao(() => corrigirModeloEmUso(tx, gestao(m.empresa), autor(), m.modeloId));
+  const lido = await emTransacao(() => lerImportacaoContrato(tx, m.empresa, aberto.id));
+  const v2 = await publicar(m.empresa, aberto.id, lido.versao, lido.revisao!.conteudo);
+  assert.equal(v2.versao, 2);
+  const visto2 = await emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, v2.modeloId));
+  assert.equal(visto2.versao, 2);
+  assert.equal(visto2.modeloCodigo, `EMPRESA_${v2.modeloId.replaceAll("-", "").slice(0, 12).toUpperCase()}_V2`);
+  assert.ok(Buffer.from(visto2.pdf).length > 1000);
+  await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId)), codigo("MODELO_EM_USO_MUDOU", 409));
+  m.modeloId = v2.modeloId;
   await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, randomUUID())), codigo("MODELO_EM_USO_MUDOU", 409));
   await emTransacao(() => desativarModeloContrato(tx, gestao(m.empresa), autor(), m.modeloId));
   await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId)), codigo("SEM_MODELO_ATIVO", 409));

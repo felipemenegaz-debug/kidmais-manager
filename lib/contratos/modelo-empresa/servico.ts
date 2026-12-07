@@ -8,7 +8,7 @@ import { CAMPOS_OBRIGATORIOS, REGRA_OBRIGATORIOS } from "./campos.ts";
 import { conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
 import { trechosIncompativeisPj, type TrechoIncompativelPj } from "./compatibilidade-pj.ts";
 import { CODIGO_PENDENCIA, aplicarContratada, comMarcasDaPrevia, contratadaEfetiva, mensagemPendencias, pendenciasPublicacao, type ContratadaConferida } from "./contratada.ts";
-import { ESQUELETO_CONTRATO, NOME_RASCUNHO_DO_ZERO } from "./esqueleto.ts";
+import { ESQUELETO_CONTRATO, NOME_RASCUNHO_DO_ZERO, mensagemMarcas, trechosAEscrever } from "./esqueleto.ts";
 import { SNAPSHOT_EXEMPLO } from "./exemplo.ts";
 import type { LeituraContrato } from "./leitura.ts";
 import { renderizarModeloEmpresa } from "./renderizar.ts";
@@ -166,7 +166,11 @@ export async function salvarRevisaoContrato(tx: DbExecutor, ctx: Contexto, id: s
   return resumo(r.rows[0]);
 }
 
-type OpcoesPrevia = { semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null } };
+type OpcoesPrevia = {
+  semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null };
+  /** "Ver em PDF" do contrato em uso: identifica no PDF a versão ATIVA mostrada (revisão Astra r1). Sem isto, prévia de rascunho. */
+  modelo?: { id: string; versao: number };
+};
 
 /** Acréscimo ao aviso da prévia quando há marca de dado a preencher. */
 export const AVISO_PREVIA_A_PREENCHER = "Há dados a preencher antes de publicar.";
@@ -184,7 +188,7 @@ export function documentoDaPrevia(conteudo: ConteudoModelo, opcoes: OpcoesPrevia
   const problemas = problemasDoConteudo(valido);
   if (problemas.some((p) => p.includes("não existe"))) recusar("CAMPO_DESCONHECIDO", problemas.join(" "), 409);
   const documento = renderizarModeloEmpresa(
-    { id: "00000000-0000-4000-8000-000000000000", versao: 1, conteudo: valido },
+    { id: opcoes.modelo?.id ?? "00000000-0000-4000-8000-000000000000", versao: opcoes.modelo?.versao ?? 1, conteudo: valido },
     { snapshot: SNAPSHOT_EXEMPLO, numeroVersao: 1, snapshotHash: "0".repeat(64), geradoEm: new Date().toISOString() },
   );
   const aviso = opcoes.semPerfil
@@ -236,6 +240,10 @@ export async function publicarModeloContrato(
   if (efetiva.estado === "ERRO") recusar("PERFIL_INDISPONIVEL", efetiva.erro, 409);
   if (efetiva.origem !== conferida.origem || efetiva.perfilVersao !== conferida.perfilVersao || efetiva.sha256 !== conferida.sha256)
     recusar("CONTRATADA_MUDOU", "Os dados da empresa mudaram desde a prévia. Confira e publique de novo.", 409);
+  // Marca "[escreva aqui …]" do esqueleto em qualquer texto que vai ao documento (contratada EFETIVA e cidade incluídas)
+  // vem antes das pendências e do limite de mensagens: a resposta sempre diz onde ainda falta escrever (revisão Astra r1).
+  const marcas = trechosAEscrever(aplicarContratada(conteudo, efetiva));
+  if (marcas.length) recusar("MODELO_INCOMPLETO", mensagemMarcas(marcas), 409);
   // Valores EFETIVOS (razão social do perfil quando ele é a origem; cidade da assinatura sempre do modelo).
   const pendencias = pendenciasPublicacao(conteudo, efetiva);
   if (pendencias.length) recusar(CODIGO_PENDENCIA, mensagemPendencias(pendencias), 409);
@@ -368,7 +376,8 @@ export async function pdfDoModeloEmUso(tx: DbExecutor, empresaId: string, modelo
   const ativo = await modeloContratoAtivo(tx, empresaId);
   if (!ativo) recusar("SEM_MODELO_ATIVO", "Esta empresa não está usando modelo próprio agora. Recarregue a tela.", 409);
   if (ativo.id !== modeloId.toLowerCase()) recusar("MODELO_EM_USO_MUDOU", "O modelo em uso mudou desde que a tela abriu. Recarregue e confira.", 409);
-  return { pdf: previaModeloContrato(ativo.conteudo, { marca }), versao: ativo.versao };
+  const documento = documentoDaPrevia(ativo.conteudo, { marca, modelo: { id: ativo.id, versao: ativo.versao } });
+  return { pdf: gerarPdfContratoOficial(documento, { logo: false }), versao: ativo.versao, modeloCodigo: documento.modeloCodigo };
 }
 
 /**

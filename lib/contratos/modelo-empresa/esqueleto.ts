@@ -26,13 +26,25 @@ export const ESQUELETO_CONTRATO: ConteudoModelo = {
 /** Nome do rascunho na lista (coluna arquivo_nome, 1 a 200 caracteres). */
 export const NOME_RASCUNHO_DO_ZERO = "Contrato criado do zero";
 
-/** Onde ainda há marca do esqueleto: "Cláusula N", "o título", "o preâmbulo" ou "as observações". */
-export function trechosAEscrever(c: Pick<ConteudoModelo, "titulo" | "preambulo" | "clausulas" | "observacoes">): string[] {
+/**
+ * Onde ainda há marca do esqueleto, em tudo que vai ao documento: "o título", "os dados da contratada", "o preâmbulo",
+ * "Cláusula N", "as observações" ou "a cidade da assinatura" (contratada e cidade: revisão Astra r1).
+ */
+export function trechosAEscrever(
+  c: Pick<ConteudoModelo, "titulo" | "preambulo" | "clausulas" | "observacoes"> & Partial<Pick<ConteudoModelo, "contratada" | "cidadeAssinatura">>,
+): string[] {
   const tem = (t: string | null | undefined) => (t ?? "").toLowerCase().includes(MARCA_ESCREVER);
   const onde: string[] = [];
   if (tem(c.titulo)) onde.push("o título");
+  if (c.contratada && Object.values(c.contratada).some((v) => typeof v === "string" && tem(v))) onde.push("os dados da contratada");
   if (c.preambulo.some(tem)) onde.push("o preâmbulo");
   c.clausulas.forEach((x, i) => { if (tem(x.titulo) || tem(x.texto)) onde.push(`Cláusula ${i + 1}`); });
   if (c.observacoes.some(tem)) onde.push("as observações");
+  if (tem(c.cidadeAssinatura)) onde.push("a cidade da assinatura");
   return onde;
+}
+
+/** Mensagem única das marcas, a mesma na tela (problemasDoConteudo) e na recusa da publicação. */
+export function mensagemMarcas(onde: string[]): string {
+  return `Escreva o texto no lugar de "[escreva aqui …]" em: ${onde.join(", ")}.`;
 }

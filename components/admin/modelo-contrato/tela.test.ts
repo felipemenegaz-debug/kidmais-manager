@@ -498,9 +498,9 @@ test('em uso (puro): textos sem modelo próprio dizem a verdade nos dois casos e
       assert.doesNotMatch(tx, /texto padrão|padrão do iA\.Fest/i, sem);
       assert.match(tx, /contratos já gerados guardam o próprio PDF e não mudam/, sem);
     }
-    assert.match(textos[0], /corrigir a última versão ou importar de novo e publicar quando quiser.*Deixar de usar este modelo\?$/, sem);
+    assert.match(textos[0], /corrigir a última versão, criar do zero ou importar um PDF e publicar quando quiser.*Deixar de usar este modelo\?$/, sem);
     assert.match(textos[1], /versão 3/, sem);
-    assert.match(textos[2], /^A empresa não está usando modelo próprio\..*corrigir a última versão ou importar de novo/, sem);
+    assert.match(textos[2], /^A empresa não está usando modelo próprio\..*corrigir a última versão, criar do zero ou importar um PDF/, sem);
   }
 });
 
@@ -892,6 +892,21 @@ test('Documentos: sem contrato, "Criar do zero" e "Importar de um PDF"; criar ab
   const itens = t.parte('PainelObrigatorios')!.props.itens as Array<{ clausulas: number[] }>;
   assert.equal(itens.filter((i) => i.clausulas.length).length, 7, 'os 7 obrigatórios já estão no esqueleto');
   assert.ok(t.botao('Voltar a Documentos'));
+});
+
+test('Documentos: enquanto o painel carrega o cartão diz isso; se falhar, "Tentar de novo" lê de novo', async () => {
+  const t = montar();
+  await t.atualizar();
+  assert.match(texto(t.arvore), /Contrato do buffet\s*Carregando o contrato do buffet…/);
+  t.ultimo('GET', API_PAINEL).falhar(new Error('sem rede'));
+  await t.atualizar();
+  assert.match(texto(t.arvore), /Não foi possível carregar o contrato do buffet\./);
+  clicar(t.botao('Tentar de novo'));
+  await t.atualizar();
+  t.ultimo('GET', API_PAINEL).responder({ ...PAINEL, rascunhos: [] });
+  await t.atualizar();
+  assert.ok(t.botao(emUsoMod.BOTAO_DO_ZERO), 'carregou: mostra as ações');
+  assert.doesNotMatch(texto(t.arvore), /Não foi possível carregar o contrato do buffet/);
 });
 
 test('Documentos: "Criar do zero" com rascunho do zero já aberto reabre o mesmo e diz isso', async () => {

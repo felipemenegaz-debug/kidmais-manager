@@ -27,7 +27,7 @@ export function efeitoSemModelo(sem: SemModeloProprio) {
     : 'Sem modelo próprio, a empresa não consegue gerar contratos novos até publicar outro modelo.';
 }
 const JA_GERADOS = 'Os contratos já gerados guardam o próprio PDF e não mudam.';
-const COMO_VOLTAR = 'Dá para corrigir a última versão ou importar de novo e publicar quando quiser.';
+const COMO_VOLTAR = 'Dá para corrigir a última versão, criar do zero ou importar um PDF e publicar quando quiser.';
 
 export function mensagemDesativar(sem: SemModeloProprio) {
   return `${efeitoSemModelo(sem)} ${JA_GERADOS} ${COMO_VOLTAR} Deixar de usar este modelo?`;
