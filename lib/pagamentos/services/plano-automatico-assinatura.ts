@@ -1,26 +1,25 @@
 import type { DbExecutor } from '../../db/contracts';
 import { registrarAuditoria } from '../../clientes/repositories';
 import { buscarContratoPorFechamentoId, buscarVersaoCorrente } from '../../contratos/repositories';
-import { buscarFechamentoPorId, buscarFechamentoPorIdParaAtualizacao } from '../../fechamentos/repositories';
+import { buscarFechamentoPorId } from '../../fechamentos/repositories';
 import { buscarPagamentoPorFechamentoId } from '../repositories';
 import { dinheiroParaCentavos } from './financeiro-core';
 import { criarPagamentoAutomaticoNaTransacao } from './pagamento.service';
 import { derivarPlanoAutomatico, type ResultadoPlanoAutomatico } from './plano-automatico';
 
 /**
- * Plano financeiro automático na assinatura (D-FA-1..4, 07/12/2026).
+ * Plano financeiro automático na assinatura (D-FA-1..3, 07/12/2026).
  *
  * Chave PLANO_FINANCEIRO_AUTOMATICO_ENABLED: só o valor exato "true" liga (mesmo padrão de FECHAMENTO_NEGOCIADO_ENABLED;
  * documentada em ENV_PRODUCAO_EXEMPLO.txt). Desligada, a assinatura fica como antes: o plano só nasce no botão
- * "Criar plano financeiro". A rotina do legado (scripts/plano-financeiro-legado.cjs) não depende da chave: ela só grava
- * com a autorização explícita do comando.
+ * "Criar plano financeiro".
  */
 export function planoFinanceiroAutomaticoLigado(env: Record<string, string | undefined> = process.env) {
   return env.PLANO_FINANCEIRO_AUTOMATICO_ENABLED === 'true';
 }
 
 export const ORIGEM_PLANO_AUTOMATICO = 'PLANO_FINANCEIRO_AUTOMATICO';
-export type GatilhoPlanoAutomatico = 'ASSINATURA_OTP' | 'ASSINATURA_PAPEL_CLIENTE' | 'ROTINA_LEGADO';
+export type GatilhoPlanoAutomatico = 'ASSINATURA_OTP' | 'ASSINATURA_PAPEL_CLIENTE';
 
 /** Data civil (AAAA-MM-DD) de um instante em Brasília. */
 export function dataCivilBrasilia(instante: Date | string) {
@@ -31,7 +30,7 @@ export function dataCivilBrasilia(instante: Date | string) {
   return `${parte('year')}-${parte('month')}-${parte('day')}`;
 }
 
-export type MotivoNaoElegivel = 'FECHAMENTO_NAO_ENCONTRADO' | 'CONTRATO_IMPORTADO' | 'CONTRATO_NAO_ASSINADO' | 'PAGAMENTO_EXISTENTE' | 'STATUS_FECHAMENTO' | 'FESTA_PASSADA';
+export type MotivoNaoElegivel = 'FECHAMENTO_NAO_ENCONTRADO' | 'CONTRATO_IMPORTADO' | 'CONTRATO_NAO_ASSINADO' | 'PAGAMENTO_EXISTENTE' | 'STATUS_FECHAMENTO';
 
 export type AvaliacaoPlanoAutomatico =
   | { elegivel: false; motivo: MotivoNaoElegivel; mensagem: string; contratoId: string | null; clienteId: string | null }
@@ -47,16 +46,13 @@ export type AvaliacaoPlanoAutomatico =
   };
 
 /**
- * Só LEITURA, sem trava (serve também para a listagem do legado em transação READ ONLY). Elegível = contrato nativo
- * assinado, versão corrente ASSINADA, fechamento em CONTRATO_ASSINADO e NENHUM pagamento em nenhuma versão.
- * `festaPassadaForaDoEscopo`: só a rotina do legado (D-FA-4). Festa com data anterior à referência fica fora ANTES de
- * derivar (inclusive forma sem regra): nada a auditar. Os ganchos da assinatura não passam a opção.
+ * Só LEITURA, sem trava. Elegível = contrato nativo assinado, versão corrente ASSINADA, fechamento em CONTRATO_ASSINADO
+ * e NENHUM pagamento em nenhuma versão.
  */
 export async function avaliarPlanoAutomatico(
   tx: DbExecutor,
   fechamentoId: string,
   dataReferencia: string,
-  opcoes: { festaPassadaForaDoEscopo?: boolean } = {},
 ): Promise<AvaliacaoPlanoAutomatico> {
   const fechamento = await buscarFechamentoPorId(fechamentoId, tx);
   if (!fechamento) return { elegivel: false, motivo: 'FECHAMENTO_NAO_ENCONTRADO', mensagem: 'Fechamento não encontrado.', contratoId: null, clienteId: null };
@@ -76,9 +72,6 @@ export async function avaliarPlanoAutomatico(
   const comercial = versao.snapshot.comercial;
   const forma = comercial.condicaoPagamento?.forma ?? comercial.formaPagamentoPretendida;
   const dataFesta = versao.snapshot.evento.data;
-  if (opcoes.festaPassadaForaDoEscopo && typeof dataFesta === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dataFesta) && dataFesta < dataReferencia) {
-    return naoElegivel('FESTA_PASSADA', 'A festa é anterior à data de referência.');
-  }
   let totalCentavos = Number.NaN;
   try { totalCentavos = dinheiroParaCentavos(Number(comercial.valorFinalContrato), 'valorFinalContrato'); } catch { /* a derivação recusa com VALOR_INVALIDO */ }
   const derivacao = derivarPlanoAutomatico({ forma, aprovada: comercial.condicaoPagamento?.aprovada ?? null, totalCentavos, dataReferencia, dataFesta });
@@ -98,37 +91,15 @@ export async function contratoImportado(tx: DbExecutor, contratoId: string) {
 }
 
 /**
- * Rotina do legado (D-FA-4): trava, na ordem da criação manual (criarPagamentoComTravas): fechamento → contrato → versão
- * corrente, todos FOR UPDATE. Quem chama já segura empresa (FOR KEY SHARE) → configuração da agenda. A avaliação e a
- * derivação que vêm depois leem a mesma versão travada; devolve o id dela para a criação conferir até a gravação.
+ * Auditoria da recusa: CRIADA (registro novo), FALHOU (erro ao gravar; os ganchos seguem com a assinatura) e
+ * NAO_SE_APLICA (fora do escopo, nada a registrar). `auditada` = CRIADA.
  */
-export async function travarFechamentoContratoVersao(tx: DbExecutor, fechamentoId: string): Promise<{ versaoId: string | null }> {
-  const fechamento = await buscarFechamentoPorIdParaAtualizacao(fechamentoId, tx);
-  if (!fechamento) return { versaoId: null };
-  const contrato = await buscarContratoPorFechamentoId(fechamento.id, tx, { forUpdate: true });
-  if (!contrato) return { versaoId: null };
-  const versao = await buscarVersaoCorrente(contrato.id, tx, { forUpdate: true });
-  return { versaoId: versao?.id ?? null };
-}
-
-/**
- * Auditoria da recusa: CRIADA (registro novo), JA_REGISTRADA (legado reexecutado, a mesma recusa já existe), FALHOU (erro
- * ao gravar; os ganchos seguem com a assinatura, o legado sai com 3) e NAO_SE_APLICA (fora do escopo, nada a registrar).
- * `auditada` = CRIADA.
- */
-export type AuditoriaDaRecusa = 'CRIADA' | 'JA_REGISTRADA' | 'FALHOU' | 'NAO_SE_APLICA';
+export type AuditoriaDaRecusa = 'CRIADA' | 'FALHOU' | 'NAO_SE_APLICA';
 export type ResultadoPlanoAutomaticoNaAssinatura =
   | { criado: true; pagamentoId: string; regra: string }
   | { criado: false; motivo: string; mensagem: string; auditada: boolean; auditoria: AuditoriaDaRecusa };
 
-/**
- * `autorizacao`: só a rotina do legado (registro da autorização de dados), gravada na marca do PAGAMENTO_CRIADO.
- * `versaoId`: só a rotina do legado, a versão corrente que ela travou (travarFechamentoContratoVersao); a avaliação e o
- * pagamento criado têm de estar nela.
- */
-export type PedidoPlanoAutomatico = {
-  fechamentoId: string; dataReferencia: string; gatilho: GatilhoPlanoAutomatico; autorizacao?: string; versaoId?: string;
-};
+export type PedidoPlanoAutomatico = { fechamentoId: string; dataReferencia: string; gatilho: GatilhoPlanoAutomatico };
 type ContextoPlanoAutomatico = { requestId?: string | null; ip?: string | null; userAgent?: string | null };
 
 const SAVEPOINT = 'kidmais_plano_financeiro_automatico';
@@ -142,8 +113,8 @@ const SAVEPOINT_DIFERIDAS = 'kidmais_plano_financeiro_automatico_diferidas';
  * apareceria no COMMIT e desfaria também a assinatura. Aqui elas rodam AGORA, ainda dentro do SAVEPOINT do plano: erro →
  * ROLLBACK TO SAVEPOINT e recusa auditada.
  *
- * Por que ALL e não uma lista: os dois ganchos (OTP e papel) e a rotina do legado chamam a criação depois da ÚLTIMA escrita
- * da transação deles (assinatura, festa, histórico e auditoria já gravados; o legado só trava), então nenhuma validação da
+ * Por que ALL e não uma lista: os dois ganchos (OTP e papel) chamam a criação depois da ÚLTIMA escrita da transação
+ * deles (assinatura, festa, histórico e auditoria já gravados), então nenhuma validação da
  * assinatura "fecha depois do gancho": o que ALL antecipa é exatamente o que o COMMIT avaliaria. ALL cobre também validação
  * diferida financeira que venha a existir, sem manter lista de nomes.
  *
@@ -187,16 +158,11 @@ export async function criarPlanoFinanceiroAutomatico(
   let falha: { motivo: string; mensagem: string; auditar: boolean };
   await tx.query(`SAVEPOINT ${SAVEPOINT}`);
   try {
-    const avaliacao = await avaliarPlanoAutomatico(tx, pedido.fechamentoId, pedido.dataReferencia, {
-      festaPassadaForaDoEscopo: pedido.gatilho === 'ROTINA_LEGADO',
-    });
+    const avaliacao = await avaliarPlanoAutomatico(tx, pedido.fechamentoId, pedido.dataReferencia);
     clienteId = avaliacao.clienteId;
     if (!avaliacao.elegivel) {
       // Fora do escopo (importado, já tem plano, outro status): nada a registrar.
       falha = { motivo: avaliacao.motivo, mensagem: avaliacao.mensagem, auditar: false };
-    } else if (pedido.versaoId && avaliacao.versaoId !== pedido.versaoId) {
-      // Legado: a versão corrente não é a que a rotina travou (não acontece sob as travas; recusa sem gravar).
-      falha = { motivo: 'VERSAO_DIVERGENTE', mensagem: 'A versão corrente não é a versão travada.', auditar: false };
     } else if (!avaliacao.derivacao.ok) {
       falha = { motivo: avaliacao.derivacao.motivo, mensagem: avaliacao.derivacao.mensagem, auditar: true };
     } else {
@@ -204,10 +170,7 @@ export async function criarPlanoFinanceiroAutomatico(
         tx,
         { fechamentoId: pedido.fechamentoId, plano: avaliacao.derivacao.plano },
         { origem: ORIGEM_PLANO_AUTOMATICO, ...contexto },
-        {
-          gatilho: pedido.gatilho, regra: avaliacao.derivacao.regra, dataReferencia: pedido.dataReferencia,
-          ...(pedido.autorizacao ? { autorizacao: pedido.autorizacao } : {}),
-        },
+        { gatilho: pedido.gatilho, regra: avaliacao.derivacao.regra, dataReferencia: pedido.dataReferencia },
       );
       if (criado.reutilizado) {
         falha = { motivo: 'PAGAMENTO_EXISTENTE', mensagem: 'O contrato já tinha plano financeiro.', auditar: false };
@@ -241,15 +204,6 @@ async function registrarFalha(
   console.warn(`[plano-financeiro-automatico] não criado: fechamento=${pedido.fechamentoId} gatilho=${pedido.gatilho} motivo=${falha.motivo}`);
   await tx.query(`SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
   try {
-    // Rotina do legado reexecutada: a mesma recusa (mesmo fechamento, gatilho e motivo) fica registrada uma vez só.
-    if (pedido.gatilho === 'ROTINA_LEGADO' && (await tx.query(
-      `SELECT 1 FROM auditoria WHERE acao = 'PLANO_FINANCEIRO_AUTOMATICO_NAO_CRIADO' AND entidade_tipo = 'FECHAMENTO'
-          AND entidade_id = $1::uuid AND dados_depois->>'gatilho' = 'ROTINA_LEGADO' AND dados_depois->>'motivo' = $2 LIMIT 1`,
-      [pedido.fechamentoId, falha.motivo],
-    )).rows.length > 0) {
-      await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
-      return 'JA_REGISTRADA';
-    }
     await registrarAuditoria({
       clienteId,
       atorTipo: 'SISTEMA',
@@ -266,7 +220,7 @@ async function registrarFalha(
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
     return 'CRIADA';
   } catch {
-    // A auditoria da recusa nunca derruba a assinatura: o log acima já tem o código. O legado trata FALHOU (saída 3).
+    // A auditoria da recusa nunca derruba a assinatura: o log acima já tem o código.
     await tx.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
     await tx.query(`RELEASE SAVEPOINT ${SAVEPOINT_AUDITORIA}`);
     return 'FALHOU';
