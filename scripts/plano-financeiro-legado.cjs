@@ -5,15 +5,16 @@
  *
  *   node scripts/plano-financeiro-legado.cjs --empresa <uuid>                                       listagem (somente leitura)
  *   node scripts/plano-financeiro-legado.cjs --empresa <uuid> --aplicar --autorizacao "<registro>"   cria os planos listados
- *   Saída: 0 listagem feita / todos os elegíveis criados; 3 algum elegível não foi criado (motivo na saída);
- *          2 falha; 1 configuração inválida.
+ *   Saída: 0 listagem feita / todos os PROPOSTO criados; 3 algum PROPOSTO não foi criado ou algum item falhou (motivo na
+ *          saída); 2 falha; 1 configuração inválida. A saída não traz o texto de --autorizacao: correlação pelo requestId.
  *
  * Regras: mesma derivação (lib/pagamentos/services/plano-automatico.ts) e mesma criação da assinatura
  * (criarPlanoFinanceiroAutomatico → criarPagamentoAutomaticoNaTransacao), com data de referência = dia da execução em
  * Brasília. Fora: contrato histórico importado (IMPORTACAO_HISTORICA ou contrato_importacoes), contrato com pagamento em
  * qualquer versão, fechamento fora de CONTRATO_ASSINADO e festa já passada (motivo FESTA_PASSADA na listagem).
  * Aplicação: uma transação por contrato, na ordem empresa (FOR KEY SHARE) → configuração da agenda → fechamento →
- * contrato → versão; COMMIT só se o plano foi criado. A avaliação é refeita sob as travas (listagem velha não grava).
+ * contrato → versão; COMMIT se o plano foi criado ou se a recusa foi registrada na auditoria (RECUSA da listagem).
+ * A avaliação é refeita sob as travas (listagem velha não grava).
  * Saída sem dado pessoal: ids, forma, valores em centavos, datas e motivo. Mesmas regras de alvo da reconciliação
  * (validarAlvo: KIDMAIS_RECONCILIAR_DATABASE_URL + KIDMAIS_RECONCILIAR_ALVO; nunca o banco kidmais_manager).
  */
@@ -22,7 +23,23 @@ const { resolve } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { validarAlvo, opcoesConexao } = require('./assinatura-reconciliar.cjs');
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** UUID canônico (minúsculas, como o PostgreSQL devolve em ::text): o mesmo valor na listagem, nas travas e na comparação. */
+function empresaCanonica(valor) {
+  const texto = typeof valor === 'string' ? valor.trim().toLowerCase() : '';
+  if (!UUID.test(texto)) throw new Error('Informe --empresa <uuid>.');
+  return texto;
+}
+
+/** Registro da autorização sem espaços nas pontas, com conteúdo alfanumérico; o valor validado é o que vai à auditoria. */
+function autorizacaoValida(valor) {
+  const texto = typeof valor === 'string' ? valor.trim() : '';
+  if (!/^[A-Za-z0-9:._/ -]{6,120}$/.test(texto) || !/[A-Za-z0-9]/.test(texto)) {
+    throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
+  }
+  return texto;
+}
 
 function argumentos(argv) {
   const r = { empresa: null, aplicar: false, autorizacao: null };
@@ -33,9 +50,9 @@ function argumentos(argv) {
     else if (a === '--autorizacao') r.autorizacao = argv[++i] ?? null;
     else throw new Error(`Argumento desconhecido: ${a}`);
   }
-  if (!r.empresa || !UUID.test(r.empresa)) throw new Error('Informe --empresa <uuid>.');
-  if (r.aplicar && !/^[A-Za-z0-9:._/ -]{6,120}$/.test(r.autorizacao ?? '')) throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
-  if (!r.aplicar && r.autorizacao) throw new Error('--autorizacao só vale com --aplicar.');
+  r.empresa = empresaCanonica(r.empresa);
+  if (!r.aplicar && r.autorizacao !== null) throw new Error('--autorizacao só vale com --aplicar.');
+  if (r.aplicar) r.autorizacao = autorizacaoValida(r.autorizacao);
   return r;
 }
 
@@ -66,14 +83,19 @@ const SQL_CANDIDATOS = `
      AND NOT EXISTS (SELECT 1 FROM pagamentos p JOIN contrato_versoes cv ON cv.id = p.contrato_versao_id WHERE cv.contrato_id = c.id)
    ORDER BY f.data_evento, f.id`;
 
-/** Linha da listagem: só ids, forma, centavos, datas e motivo (nenhum nome, documento ou contato). */
+/**
+ * Linha da listagem: só ids, forma, centavos, datas e motivo (nenhum nome, documento ou contato).
+ * PROPOSTO: o plano será criado. RECUSA: contrato no escopo cuja derivação recusa (ex.: PIX parcelado sem duas datas
+ * mensais, D-FA-2); com --aplicar a recusa é reavaliada sob as travas e registrada na auditoria. FORA: fora do escopo
+ * (importado, com plano, outro status) ou festa passada (D-FA-4); nunca grava nada.
+ */
 function linhaDaAvaliacao(candidato, avaliacao) {
   const base = { fechamentoId: candidato.fechamento_id, contratoId: candidato.contrato_id };
   if (!avaliacao.elegivel) return { ...base, situacao: 'FORA', motivo: avaliacao.motivo };
   const dados = { ...base, forma: typeof avaliacao.forma === 'string' ? avaliacao.forma : null, totalCentavos: avaliacao.totalCentavos, dataFesta: avaliacao.dataFesta };
   if (!avaliacao.derivacao.ok) {
-    const motivo = avaliacao.derivacao.motivo === 'FESTA_ANTES_DA_REFERENCIA' ? 'FESTA_PASSADA' : avaliacao.derivacao.motivo;
-    return { ...dados, situacao: 'FORA', motivo, detalhe: avaliacao.derivacao.mensagem };
+    if (avaliacao.derivacao.motivo === 'FESTA_ANTES_DA_REFERENCIA') return { ...dados, situacao: 'FORA', motivo: 'FESTA_PASSADA', detalhe: avaliacao.derivacao.mensagem };
+    return { ...dados, situacao: 'RECUSA', motivo: avaliacao.derivacao.motivo, detalhe: avaliacao.derivacao.mensagem };
   }
   return {
     ...dados, situacao: 'PROPOSTO', regra: avaliacao.derivacao.regra,
@@ -89,6 +111,52 @@ async function listar(client, servicos, empresa, dataReferencia) {
     linhas.push(linhaDaAvaliacao(candidato, await servicos.plano.avaliarPlanoAutomatico(client, candidato.fechamento_id, dataReferencia)));
   }
   return linhas;
+}
+
+const motivoDoErro = (error) => ((error && typeof error.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code)) ? error.code : 'ERRO');
+
+/**
+ * Aplicação (só com --aplicar --autorizacao): uma transação por contrato PROPOSTO ou RECUSA da listagem, na ordem
+ * empresa (FOR KEY SHARE) → configuração da agenda → fechamento → contrato → versão corrente (FOR UPDATE, a mesma ordem
+ * de criarPagamentoComTravas). Só então a avaliação e a derivação são refeitas, sobre a versão travada, e a criação confere
+ * que o pagamento nasceu nela. COMMIT quando o plano foi criado ou quando o serviço desfez o plano e gravou só a recusa na
+ * auditoria (a mesma recusa não se repete em reexecuções); ROLLBACK nos demais casos.
+ */
+async function aplicar(client, servicos, args, dataReferencia, listagem, requestId) {
+  const resultados = [];
+  for (const item of listagem.filter((l) => l.situacao === 'PROPOSTO' || l.situacao === 'RECUSA')) {
+    const base = { fechamentoId: item.fechamentoId, contratoId: item.contratoId, situacaoListada: item.situacao };
+    // Uma transação por contrato: falha de um não desfaz os outros.
+    await client.query('BEGIN');
+    try {
+      await servicos.trava.travarConfiguracaoAgenda(client, args.empresa, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+      const empresaDoFechamento = await servicos.trava.empresaDoFechamento(client, item.fechamentoId);
+      if (empresaDoFechamento !== args.empresa) throw Object.assign(new Error('Fechamento fora da empresa informada.'), { code: 'EMPRESA_DIVERGENTE' });
+      const { versaoId } = await servicos.plano.travarFechamentoContratoVersao(client, item.fechamentoId);
+      if (!versaoId) throw Object.assign(new Error('Versão corrente ausente.'), { code: 'VERSAO_AUSENTE' });
+      const r = await servicos.plano.criarPlanoFinanceiroAutomatico(client, {
+        fechamentoId: item.fechamentoId, dataReferencia, gatilho: 'ROTINA_LEGADO', autorizacao: args.autorizacao, versaoId,
+      }, { requestId });
+      await client.query(r.criado || r.auditada ? 'COMMIT' : 'ROLLBACK');
+      resultados.push(r.criado
+        ? { ...base, criado: true, pagamentoId: r.pagamentoId, regra: r.regra }
+        : { ...base, criado: false, motivo: r.motivo, recusaRegistrada: r.auditada });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      resultados.push({ ...base, criado: false, motivo: motivoDoErro(error), erro: true });
+    }
+  }
+  return resultados;
+}
+
+/** 0: todo PROPOSTO foi criado e nenhum item falhou (RECUSA que segue recusada é o resultado esperado); 3: o contrário. */
+function codigoDeSaida(resultados) {
+  return resultados.some((r) => r.erro || (r.situacaoListada === 'PROPOSTO' && !r.criado)) ? 3 : 0;
+}
+
+/** Relatório da aplicação: sem o texto livre de --autorizacao; o requestId correlaciona com a auditoria. */
+function relatorioAplicado(args, dataReferencia, requestId, listagem, resultados) {
+  return { modo: 'APLICADO', empresa: args.empresa, dataReferencia, requestId, listagem, resultados };
 }
 
 async function main() {
@@ -115,39 +183,17 @@ async function main() {
     } finally {
       await client.query('ROLLBACK').catch(() => undefined);
     }
-    const propostos = listagem.filter((l) => l.situacao === 'PROPOSTO');
     if (!args.aplicar) {
-      console.log(JSON.stringify({ modo: 'LISTAGEM', empresa: args.empresa, dataReferencia, propostos: propostos.length, fora: listagem.length - propostos.length, contratos: listagem }, null, 2));
+      const conta = (situacao) => listagem.filter((l) => l.situacao === situacao).length;
+      console.log(JSON.stringify({ modo: 'LISTAGEM', empresa: args.empresa, dataReferencia, propostos: conta('PROPOSTO'), recusas: conta('RECUSA'), fora: conta('FORA'), contratos: listagem }, null, 2));
       process.exitCode = 0;
       return;
     }
 
     const requestId = randomUUID();
-    const resultados = [];
-    for (const item of propostos) {
-      // Uma transação por contrato: falha de um não desfaz os outros.
-      await client.query('BEGIN');
-      try {
-        await servicos.trava.travarConfiguracaoAgenda(client, args.empresa, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
-        const empresaDoFechamento = await servicos.trava.empresaDoFechamento(client, item.fechamentoId);
-        if (empresaDoFechamento !== args.empresa) throw new Error('Fechamento fora da empresa informada.');
-        const r = await servicos.plano.criarPlanoFinanceiroAutomatico(client, {
-          fechamentoId: item.fechamentoId, dataReferencia, gatilho: 'ROTINA_LEGADO', autorizacao: args.autorizacao,
-        }, { requestId });
-        if (r.criado) {
-          await client.query('COMMIT');
-          resultados.push({ fechamentoId: item.fechamentoId, contratoId: item.contratoId, criado: true, pagamentoId: r.pagamentoId, regra: r.regra });
-        } else {
-          await client.query('ROLLBACK');
-          resultados.push({ fechamentoId: item.fechamentoId, contratoId: item.contratoId, criado: false, motivo: r.motivo });
-        }
-      } catch (error) {
-        await client.query('ROLLBACK').catch(() => undefined);
-        resultados.push({ fechamentoId: item.fechamentoId, contratoId: item.contratoId, criado: false, motivo: (error && typeof error.code === 'string') ? error.code : 'ERRO' });
-      }
-    }
-    console.log(JSON.stringify({ modo: 'APLICADO', empresa: args.empresa, dataReferencia, requestId, autorizacao: args.autorizacao, listagem, resultados }, null, 2));
-    process.exitCode = resultados.every((r) => r.criado) ? 0 : 3;
+    const resultados = await aplicar(client, servicos, args, dataReferencia, listagem, requestId);
+    console.log(JSON.stringify(relatorioAplicado(args, dataReferencia, requestId, listagem, resultados), null, 2));
+    process.exitCode = codigoDeSaida(resultados);
   } catch (error) {
     console.error(`Rotina não concluída: ${error instanceof Error ? error.message.slice(0, 120) : 'erro'}`);
     process.exitCode = 2;
@@ -163,4 +209,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { argumentos, carregarServicos, linhaDaAvaliacao, SQL_CANDIDATOS };
+module.exports = { argumentos, aplicar, carregarServicos, codigoDeSaida, linhaDaAvaliacao, relatorioAplicado, SQL_CANDIDATOS };
