@@ -28,6 +28,10 @@ CONTRATO_ACEITE_DEV_ENABLED=false
 # O health check exige esta flag e confere a assinatura física da Migration 016.
 FESTA_ENABLED=true
 
+# Plano financeiro automático na assinatura do contrato (D-FA-1..3). Liga só com o valor exato true.
+# Desligado = o plano só nasce no botão "Criar plano financeiro", como antes.
+PLANO_FINANCEIRO_AUTOMATICO_ENABLED=false
+
 # Kidmais Intelligence. Todas as flags ligam só com o valor exato true (fail closed).
 # Guia completo: docs/INTELIGENCIA_PRODUCAO_V1.md
 INTELIGENCIA_ENABLED=false

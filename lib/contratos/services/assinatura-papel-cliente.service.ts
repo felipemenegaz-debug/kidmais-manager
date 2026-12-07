@@ -17,6 +17,7 @@ import { ContratoServiceError } from './errors';
 import { promoverVigencia } from './fluxo-publico';
 import { hashSnapshotContrato } from './snapshot-core';
 import { papelClienteInstalado } from '../papel-cliente-instalado';
+import { criarPlanoFinanceiroAutomatico, planoFinanceiroAutomaticoLigado } from '../../pagamentos/services/plano-automatico-assinatura';
 
 /**
  * 124 — Contrato nativo em que o CLIENTE assinou o papel (plano r3 + r3.1). A Gestão da empresa registra a data civil
@@ -173,6 +174,12 @@ export async function registrarAssinaturaPapelCliente(
         dadosDepois: { ...metadata, contratoStatus: 'ASSINADO', versaoStatus: 'ASSINADA', fechamentoStatus: fechamentoAssinado.status, empresaId: empresaAutorizada },
         origem: 'CONTRATO_ADMIN', requestId: context.requestId, ip: context.ip, userAgent: context.userAgent,
       }, tx);
+      // Plano financeiro automático (D-FA): V1 nativa, fechamento que estava em AGUARDANDO_CONTRATO (conferido acima), sob as
+      // travas já seguras. Referência = data civil declarada da assinatura. Isolado em SAVEPOINT: não impede o registro.
+      if (planoFinanceiroAutomaticoLigado()) {
+        await criarPlanoFinanceiroAutomatico(tx, { fechamentoId: fechamento.id, dataReferencia: papel.data_declarada, gatilho: 'ASSINATURA_PAPEL_CLIENTE' },
+          { requestId: context.requestId, ip: context.ip, userAgent: context.userAgent });
+      }
       return { reutilizado: false, assinaturaPapelId: papel.id, dataDeclarada: papel.data_declarada, registradoEm: papel.registrado_em, contratoId: c.id, versaoId: v.id };
     });
   } catch (falha) {

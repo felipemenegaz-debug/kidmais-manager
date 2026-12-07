@@ -94,7 +94,7 @@ import type {
   RegistrarRecebimentoInput,
   RegistrarRecebimentoResult,
 } from "./models";
-import { empresaDoFechamento, empresaDoPagamento, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
+import { empresaDoFechamento, empresaDoPagamento, exigirTravaConfiguracao, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
 
 function hojeBrasilia() {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -268,6 +268,50 @@ export async function criarPagamentoDoFechamento(
     // configuração. KEY_SHARE: sob o FOR UPDATE do tenant é no-op (modo mais fraco), fora dele protege a empresa.
     const empresa = await empresaDoFechamento(tx, input.fechamentoId);
     if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    return criarPagamentoComTravas(tx, input, context, empresa ?? null);
+  });
+}
+
+/** Marca gravada no histórico e na auditoria quando o plano foi criado sem pessoa (plano financeiro automático). */
+export type MarcaPlanoAutomatico = { gatilho: string; regra: string; dataReferencia: string; autorizacao?: string };
+
+/**
+ * Plano financeiro automático (D-FA): a MESMA criação da rota manual, dentro da transação de quem chama (a assinatura
+ * ou a rotina do legado). Não abre transação, não prova tenant por HTTP e não exige usuário: quem chama já segura
+ * empresa → configuração da agenda → fechamento → contrato → versão. Por isso NÃO toma a trava da configuração aqui
+ * (seria a mesma; a ordem KD114 é de quem chama) e exige que ela já esteja segura (fail-closed). Plano sempre explícito:
+ * a sugestão PIX com confirmação é só da tela. Validações, histórico PAGAMENTO_CRIADO, auditoria (ator SISTEMA, origem
+ * do chamador e marca `planoAutomatico`) e a baixa do sinal da pré-reserva são as da criação manual.
+ */
+export async function criarPagamentoAutomaticoNaTransacao(
+  tx: DbExecutor,
+  input: CriarPagamentoInput,
+  context: { origem: string; requestId?: string | null; ip?: string | null; userAgent?: string | null },
+  marca: MarcaPlanoAutomatico,
+): Promise<PagamentoCriado> {
+  if (!('parcelas' in input.plano)) {
+    throw new PagamentoServiceError('PLANO_PAGAMENTO_INVALIDO', 'O plano automático exige parcelas explícitas.', 422);
+  }
+  const empresa = await empresaDoFechamento(tx, input.fechamentoId);
+  if (!empresa) throw new PagamentoServiceError("FECHAMENTO_NAO_ENCONTRADO", "Fechamento não encontrado.", 404);
+  await exigirTravaConfiguracao(tx, empresa);
+  const resultado = await criarPagamentoComTravas(tx, input, {
+    origem: context.origem, usuarioId: null, requestId: context.requestId ?? null, ip: context.ip ?? null,
+    userAgent: context.userAgent ?? null, executor: tx,
+  }, empresa, marca);
+  if (!('detalhe' in resultado)) {
+    throw new PagamentoServiceError('PLANO_PAGAMENTO_INVALIDO', 'O plano automático exige parcelas explícitas.', 422);
+  }
+  return resultado;
+}
+
+async function criarPagamentoComTravas(
+  tx: DbExecutor,
+  input: PedidoPagamentoInicial,
+  context: PagamentoServiceContext,
+  empresa: string | null,
+  marca?: MarcaPlanoAutomatico,
+): Promise<PagamentoCriado | SugestaoPagamentoResult> {
     // Assinatura trava Contrato antes de Fechamento. Rejeita o contrato ainda
     // não assinado antes de segurar Fechamento, evitando disputar esses locks
     // em ordem inversa com uma assinatura em andamento. Revalida abaixo.
@@ -410,6 +454,7 @@ export async function criarPagamentoDoFechamento(
             contratoVersaoId: versao.id,
             valorTotalContratado: valorTotal,
             ...(aprovacaoSugestao ? { aprovacaoSugestao } : {}),
+            ...(marca ? { planoAutomatico: marca } : {}),
           },
           critico: true,
         },
@@ -432,6 +477,7 @@ export async function criarPagamentoDoFechamento(
           ...(fluxo === "HISTORICO_REVISADO" ? { origem: "CONTRATO_HISTORICO_REVISADO", versaoConferidaId } : {}),
           valorTotalContratado: valorTotal,
           ...(aprovacaoSugestao ? { aprovacaoSugestao } : {}),
+          ...(marca ? { planoAutomatico: marca } : {}),
         },
         origem: context.origem,
         requestId: context.requestId ?? null,
@@ -451,15 +497,16 @@ export async function criarPagamentoDoFechamento(
         restante -= centavos;
       }
       if (restante !== 0) throw new PagamentoServiceError('VALOR_EXCEDE_SALDO', 'O sinal excede o plano de pagamento.', 409);
-      const baixa = await registrarRecebimentoPagamento({
+      // Plano automático (critério 2): a trava da configuração já está segura desde a entrada; a baixa do sinal só a
+      // EXIGE, sem tomá-la de novo depois de fechamento/contrato/versão. A criação manual segue tomando, como antes.
+      const baixa = await registrarRecebimentoComTrava({
         pagamentoId: pagamento.id, meioPagamento: 'PIX', valorBruto: credito.valor / 100,
         recebidoEm: credito.recebido.toISOString(), chaveIdempotencia: 'PRE_RESERVA:' + contrato.id,
         metadataProvedor: { origem: 'PRE_RESERVA', endToEndId: credito.referencia }, alocacoes,
-      }, { ...context, executor: tx });
+      }, { ...context, executor: tx }, marca ? "EXIGIR" : "TOMAR");
       return { detalhe: baixa.detalhe, reutilizado: false };
     }
     return { detalhe: await detalhePagamento(pagamento, tx), reutilizado: false };
-  });
 }
 
 /** `tx`: transação do tenant já provado pela rota (a leitura acontece depois da prova, na mesma transação). */
@@ -485,10 +532,14 @@ async function contextoDoPagamento(pagamento: PagamentoRecord, tx: DbExecutor) {
   return { versao, contrato, fechamento };
 }
 
-async function bloquearPagamento(pagamentoId: string, tx: DbExecutor) {
+/** TOMAR: entradas de recebimento (como antes). EXIGIR: só a baixa do sinal no plano automático, que já segura a trava. */
+type TravaConfiguracaoRecebimento = "TOMAR" | "EXIGIR";
+
+async function bloquearPagamento(pagamentoId: string, tx: DbExecutor, trava: TravaConfiguracaoRecebimento = "TOMAR") {
   // Liberar agenda com mais de um salão (rev. 3): empresa → configuração da agenda → resto como hoje. Antes de pagamento, parcela, contrato e versão.
   const empresa = await empresaDoPagamento(tx, pagamentoId);
-  if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+  if (empresa && trava === "EXIGIR") await exigirTravaConfiguracao(tx, empresa);
+  else if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
   const origem = await buscarPagamentoPorId(pagamentoId, tx);
   if (!origem) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
   // Compartilha a ordem usada por criação de pagamento/contrato: Fechamento → Pagamento.
@@ -741,12 +792,20 @@ export async function registrarRecebimentoPagamento(
   input: RegistrarRecebimentoInput,
   context: PagamentoServiceContext,
 ): Promise<RegistrarRecebimentoResult> {
+  return registrarRecebimentoComTrava(input, context, "TOMAR");
+}
+
+async function registrarRecebimentoComTrava(
+  input: RegistrarRecebimentoInput,
+  context: PagamentoServiceContext,
+  trava: TravaConfiguracaoRecebimento,
+): Promise<RegistrarRecebimentoResult> {
   if (input.recebidoEm && (Number.isNaN(Date.parse(input.recebidoEm)) || Date.parse(input.recebidoEm) > Date.now())) throw new PagamentoServiceError('RECEBIMENTO_INVALIDO', 'Informe a data real do recebimento, sem data futura.', 400);
   if (input.referenciaExterna?.trim() && !input.provedorCodigo?.trim()) {
     throw new PagamentoServiceError("RECEBIMENTO_INVALIDO", "Informe o provedor da referência externa.", 400);
   }
   const executar = async (tx: DbExecutor) => {
-    const pagamento = await bloquearPagamento(input.pagamentoId, tx);
+    const pagamento = await bloquearPagamento(input.pagamentoId, tx, trava);
     if (!pagamento) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
     if (pagamento.status === "CANCELADO") throw new PagamentoServiceError("PAGAMENTO_CANCELADO", "Pagamento cancelado não aceita recebimentos.", 409);
 

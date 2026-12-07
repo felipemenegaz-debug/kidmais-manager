@@ -4,6 +4,7 @@ import { lerMarcaComPrazo } from '../marca-com-prazo';
 import { papelClienteInstalado } from '../papel-cliente-instalado';
 import { bloquearAgendaFormalizacao, garantirFestaFormalizada } from '../../festas/formalizacao';
 import { validarAmbienteFesta } from '../../festas/ambiente';
+import { criarPlanoFinanceiroAutomatico, dataCivilBrasilia, planoFinanceiroAutomaticoLigado } from '../../pagamentos/services/plano-automatico-assinatura';
 import { normalizarCpf } from "../../clientes/repositories/normalizers";
 import { normalizarCnpj } from "../../cadastro/cnpj";
 import { classificarDocumentoIdentidade, documentoDoSnapshot, mesmoDocumento } from "../../identidade/documento";
@@ -745,6 +746,17 @@ export async function assinarContratoPublico(
       },
       tx,
     );
+
+    // Plano financeiro automático (D-FA): só na primeira formalização (o fechamento estava em AGUARDANDO_CONTRATO), depois
+    // do histórico e da auditoria da assinatura, sob as travas já seguras (empresa → configuração → fechamento → contrato →
+    // versão). Isolado em SAVEPOINT: recusa ou erro não impede a assinatura. A resposta mantém o status da assinatura.
+    if (fechamento.status === 'AGUARDANDO_CONTRATO' && planoFinanceiroAutomaticoLigado()) {
+      await criarPlanoFinanceiroAutomatico(tx, {
+        fechamentoId: fechamento.id,
+        dataReferencia: dataCivilBrasilia(versaoAssinada.assinadoEm ?? new Date()),
+        gatilho: 'ASSINATURA_OTP',
+      }, context);
+    }
 
     return {
       contrato: contratoAssinado,
