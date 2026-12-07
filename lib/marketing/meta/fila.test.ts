@@ -756,7 +756,7 @@ test('painel: declara o alcance da empresa e filtra sempre pela empresa', async 
 test('isca de usuário fica logo antes da senha, para o Edge não pôr o e-mail no código de teste', () => {
   const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
   assert.equal(componente.match(/autoComplete="username"/g)?.length, 1);
-  assert.match(componente, /<input type="text" name="username" autoComplete="username" tabIndex=\{-1\} aria-hidden="true"\s+className=\{styles\.srOnly\} defaultValue="" \/>\s*<label>Sua senha para salvar\s*<input type="password" autoComplete="current-password"/);
+  assert.match(componente, /<input type="text" name="username" autoComplete="username" tabIndex=\{-1\} aria-hidden="true"\s+className=\{styles\.srOnly\} defaultValue="" data-meta-fora-da-config \/>\s*<label>Sua senha para salvar\s*<input type="password" autoComplete="current-password" value=\{senha\} required disabled=\{salvando\} data-meta-fora-da-config/);
   // O código de teste vem antes da isca e continua sem autocompletar.
   const posCodigo = componente.indexOf('name="meta-codigo-teste"');
   const posIsca = componente.indexOf('autoComplete="username"');
