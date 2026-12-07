@@ -1,12 +1,57 @@
 // Meta CAPI (147): cliente da Graph API com fetch injetado, sem abrir conexões.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dependenciasGraph, enviarEventos, modoEnvio, type DependenciasGraph } from './graph.ts';
+import { conferirConjuntoDeDados, dependenciasGraph, enviarEventos, modoEnvio, type DependenciasGraph } from './graph.ts';
 import { hashesDoContato, montarCorpo, montarEvento } from './payload.ts';
 
 const corpo = { data: [{ event_name: 'Lead', event_id: 'lead-1' }], test_event_code: 'TEST1' };
 const falhaDeRede = async () => { throw new TypeError('rede'); };
 const real = (fetch: typeof globalThis.fetch = falhaDeRede): DependenciasGraph => ({ modo: 'REAL', fetch, base: 'http://graph.falso', versao: 'v23.0' });
+
+test('conferência consulta campos de pixel mesmo em modo simulado, com token só no cabeçalho e nome aparado', async () => {
+  const pixel = '123456789';
+  const token = 'token-sintetico-de-leitura';
+  const nome = '<b>' + 'x'.repeat(117);
+  const pedidos: Request[] = [];
+  const deps = { ...real(async (url, init) => {
+    pedidos.push(new Request(url, init));
+    return Response.json({ id: pixel, name: `  ${nome}EXCEDENTE  `, last_fired_time: null });
+  }), modo: 'SIMULADO' as const };
+  assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token), { ok: true, nome });
+  assert.equal(pedidos.length, 1);
+  assert.equal(pedidos[0].url, 'http://graph.falso/v23.0/123456789?fields=id,name,last_fired_time');
+  assert.equal(pedidos[0].method, 'GET');
+  assert.equal(pedidos[0].redirect, 'manual');
+  assert.equal(pedidos[0].cache, 'no-store');
+  assert.equal(pedidos[0].headers.get('authorization'), `Bearer ${token}`);
+  assert.equal(pedidos[0].body, null);
+});
+
+test('conferência classifica recusas e limites pelo código, sem retornar o corpo da Meta', async () => {
+  for (const [status, code, definitivo, subcode] of [
+    [400, 100, true], [404, 803, true], [400, 190, true], [400, 10, true], [400, 102, true],
+    [400, 200, true], [400, 299, true], [401, null, true], [403, null, true],
+    [503, 100, false], [503, 190, false], [429, 100, false], [403, 190, false, 2446079],
+    ...[4, 17, 32, 613, 80004].map((code) => [403, code, false] as const),
+  ] as const) {
+    const deps = real(async () => Response.json({ error: { code, error_subcode: subcode, message: 'token-sintetico' } }, { status }));
+    const erro = code === null ? `HTTP_${status}` : `HTTP_${status}:META_${code}`;
+    assert.deepEqual(await conferirConjuntoDeDados(deps, '123456789', 'token-sintetico'), { ok: false, definitivo, erro });
+  }
+});
+
+test('conferência exige o ID exato e não devolve um nome que ecoe o token', async () => {
+  const pixel = '123456789';
+  const token = 'token-sintetico';
+  for (const id of ['999999', 123456789, undefined]) {
+    const deps = real(async () => Response.json({ id, name: 'Conjunto alheio' }));
+    assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token),
+      { ok: false, definitivo: true, erro: 'PIXEL_DIVERGENTE' });
+  }
+  const deps = real(async () => Response.json({ id: pixel, name: `Nome: ${token}` }));
+  assert.deepEqual(await conferirConjuntoDeDados(deps, pixel, token),
+    { ok: false, definitivo: false, erro: 'CONFIRMACAO_INCONCLUSIVA' });
+});
 
 test('modo padrão é SIMULADO; só META_CAPI_ENVIO=real liga a rede', () => {
   assert.equal(modoEnvio({}), 'SIMULADO');

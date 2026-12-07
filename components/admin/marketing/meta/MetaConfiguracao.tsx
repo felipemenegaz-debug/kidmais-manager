@@ -10,7 +10,7 @@ import type { PainelMeta } from '@/lib/marketing/meta/fila';
 import styles from '@/components/admin/workspace.module.css';
 
 const url = '/api/admin/configuracoes/meta';
-type Dados = ConfiguracaoMeta & { empresaId: string; painel: PainelMeta | null };
+type Dados = ConfiguracaoMeta & { empresaId: string; painel: PainelMeta | null; conjuntoDeDados?: { nome: string }; aviso?: string };
 
 const NOMES: Record<string, string> = { Lead: 'Pré-reserva enviada', SinalConfirmado: 'Sinal confirmado', Purchase: 'Contrato fechado' };
 const ERROS: Record<string, string> = {
@@ -56,6 +56,7 @@ export function MetaConfiguracao() {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [mensagem, setMensagem] = useState('');
+  const [confirmarTroca, setConfirmarTroca] = useState(false);
 
   function aplicar(d: Dados) {
     setDados(d);
@@ -81,8 +82,11 @@ export function MetaConfiguracao() {
     // O formulário é noValidate para este erro aparecer no primeiro clique; a tentativa recusada limpa senha e token
     // como qualquer outra. Com os campos certos, a validação nativa (senha obrigatória) volta a valer.
     const errado = erroDosCamposMeta(pixelId, codigoTeste);
-    if (errado) { setErro(errado); setSenha(''); setToken(''); return; }
+    if (errado) { setErro(errado); setSenha(''); setToken(''); setConfirmarTroca(false); return; }
+    const troca = dados.ligado && ligado && ((pixelId.trim() || null) !== dados.pixelId || Boolean(token.trim()));
+    if (troca && !confirmarTroca) { setConfirmarTroca(true); return; }
     if (!formulario.reportValidity()) return;
+    setConfirmarTroca(false);
     setSalvando(true);
     try {
       const corpo: Record<string, unknown> = {
@@ -99,7 +103,7 @@ export function MetaConfiguracao() {
         throw new Error(json.erro ?? 'Não foi possível salvar.');
       }
       aplicar(json.data);
-      setMensagem(json.data.ligado ? 'Integração com a Meta ligada.' : 'Configuração salva. A integração está desligada.');
+      if (!json.data.ligado) setMensagem('Configuração salva. A integração está desligada.');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível salvar.');
     } finally {
@@ -122,25 +126,26 @@ export function MetaConfiguracao() {
         <p className={styles.muted}>A Conversions API pode enviar à Meta a pré-reserva com consentimento, o sinal confirmado e o contrato fechado. Os dados de contato são enviados com hash.</p>
         {erro && <p role="alert">{erro}</p>}
         {mensagem && <p role="status">{mensagem}</p>}
+        {dados?.conjuntoDeDados && <p role="status">Conectado ao conjunto de dados <strong>{dados.conjuntoDeDados.nome}</strong></p>}
+        {dados?.aviso && <p role="status">{dados.aviso}</p>}
         {!dados && !erro && <p role="status">Carregando…</p>}
         {dados && !dados.instalada && <p role="alert">A integração com a Meta ainda não está disponível neste ambiente.</p>}
         {dados?.instalada && <>
           {dados.modo === 'SIMULADO' && <p className={styles.muted} data-meta-simulado>Os envios da Conversions API são simulados.</p>}
           {!dados.guardaSegura && <p role="alert">A guarda segura do token não está configurada neste ambiente; não é possível salvar o token.</p>}
-          <form onSubmit={salvar} noValidate>
+          <form onSubmit={salvar} onChange={() => setConfirmarTroca(false)} noValidate>
             <label>ID do conjunto de dados (pixel)
-              <input name="meta-pixel-id" inputMode="numeric" autoComplete="off" value={pixelId} maxLength={20} disabled={salvando || dados.ligado} placeholder="ex.: 123456789012345"
+              <input name="meta-pixel-id" inputMode="numeric" autoComplete="off" value={pixelId} maxLength={20} disabled={salvando} placeholder="ex.: 123456789012345"
                 onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ''))} />
             </label>
             <label>Token da Conversions API
-              <input type="password" autoComplete="off" value={token} disabled={salvando || dados.ligado || apagarToken || !dados.guardaSegura}
+              <input type="password" autoComplete="off" value={token} disabled={salvando || apagarToken || !dados.guardaSegura}
                 placeholder={dados.tokenSalvoEm ? `Token guardado em ${quando(dados.tokenSalvoEm)}. Cole outro para trocar.` : 'Cole o token gerado no Gerenciador de Eventos'}
                 onChange={(e) => setToken(e.target.value)} />
             </label>
             {dados.tokenSalvoEm && <label><input type="checkbox" checked={apagarToken} disabled={salvando || dados.ligado}
               onChange={(e) => { setApagarToken(e.target.checked); if (e.target.checked) setLigado(false); }} /> Apagar o token guardado</label>}
             <p className={styles.muted}>O token fica guardado cifrado e não aparece de novo nesta tela.</p>
-            {dados.ligado && <p className={styles.muted}>Desligue a integração e salve para editar o ID ou o token.</p>}
             <label>Código de teste (opcional)
               {/* Sem name/autoComplete o Edge tratava este campo, logo antes da senha, como o usuário do login e punha o e-mail. */}
               <input name="meta-codigo-teste" autoComplete="off" autoCapitalize="characters" spellCheck={false} data-lpignore="true"
@@ -158,7 +163,8 @@ export function MetaConfiguracao() {
               <input type="password" autoComplete="current-password" value={senha} required disabled={salvando}
                 onChange={(e) => setSenha(e.target.value)} />
             </label>
-            <AdminPrimaryButton type="submit" carregando={salvando}>Salvar</AdminPrimaryButton>
+            {confirmarTroca && <p role="status">Trocar o conjunto de dados? Os próximos eventos vão para o novo ID; os pendentes do anterior não serão enviados.</p>}
+            <AdminPrimaryButton type="submit" carregando={salvando}>{confirmarTroca ? 'Confirmar troca' : 'Salvar'}</AdminPrimaryButton>
           </form>
         </>}
       </section>
