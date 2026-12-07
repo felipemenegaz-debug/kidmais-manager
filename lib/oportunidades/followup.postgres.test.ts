@@ -277,6 +277,18 @@ test('Follow-up: revisar a ação aberta registra a troca de responsável e a mu
     await c.query('SAVEPOINT marca');
     await assert.rejects(followupNoTenant(executor(c),tenant,true,{...entrada('revisar',(await lerMcp()).versao),rascunho:'Ligar no [telefone omitido]'}),/dados ocultos/);
     await c.query('ROLLBACK TO marca');
+    // Rodada 3 do Astra (varredura): o responsável que perdeu o acesso não volta ao assistente como se valesse; com ele a
+    // escrita seria recusada. O cartão sai com null e a gravação com quem tem acesso (o usuarioId da consulta) funciona.
+    await c.query('SAVEPOINT exmembro');
+    assert.equal((await followupNoTenant(executor(c),tenant,false,{}) as {itens:Array<{id:string;responsavelId:string|null}>}).itens.find(i=>i.id===alvo.id)!.responsavelId,u2,'controle: com acesso, sai');
+    await c.query('UPDATE usuarios_administrativos SET ativo=false WHERE id=$1',[u2]);
+    const lidoSemAcesso=await followupNoTenant(executor(c),tenant,false,{}) as {usuarioId:string;itens:Array<{id:string;responsavelId:string|null;versao:string}>};
+    const semAcesso=lidoSemAcesso.itens.find(i=>i.id===alvo.id)!;
+    assert.equal(semAcesso.responsavelId,null,'o ex-membro não sai como responsável');
+    await assert.rejects(followupNoTenant(executor(c),tenant,true,entrada('revisar',semAcesso.versao)),/Responsável indisponível/);
+    await followupNoTenant(executor(c),tenant,true,{...entrada('revisar',semAcesso.versao),responsavelId:lidoSemAcesso.usuarioId});
+    assert.equal((await c.query('SELECT responsavel_id::text AS r FROM marketing_contatos WHERE id=$1',[alvo.id])).rows[0].r,u,'gravou com quem tem acesso');
+    await c.query('ROLLBACK TO exmembro');
     // Adiar devolvendo a cópia: a nova ação nasce com o original.
     const antesAdiar=(await rascunhoAberto()).id;
     await followupNoTenant(executor(c),tenant,true,entrada('adiar',(await lerMcp()).versao));

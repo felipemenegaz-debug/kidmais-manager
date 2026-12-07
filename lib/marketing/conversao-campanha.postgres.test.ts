@@ -786,6 +786,20 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       }
       const perdidaIa = j(await conversaoNoTenant(tx, tenantD, true, pedidosD[1], { valores: true, agora: new Date() })) as { itens: Array<{ nome: string; motivo: string | null }> };
       assert.ok(perdidaIa.itens.some((i) => i.nome.startsWith("Rui") && String(i.motivo).includes("Preço")), "nome e motivo seguem para a IA, sem o dado pessoal");
+      // Rodada 3 do Astra (P2): com só oportunidades:read (sem valores), o resumo da IA traz as correções depois do período
+      // sem quem corrigiu e sem o motivo digitado; a tela continua com os dois.
+      for (const valores of [false, true]) {
+        const resumoIa = j(await conversaoNoTenant(tx, tenantD, false, pedidosD[0], { valores, agora: new Date() })) as ResumoConversao;
+        const itensIa = resumoIa.correcoesDepoisDoPeriodo.itens as Array<Record<string, unknown>>;
+        assert.equal(itensIa.length, nov.correcoesDepoisDoPeriodo.itens.length, "as mesmas correções, valores=" + valores);
+        assert.ok(itensIa.length >= 3, "há correções depois do período");
+        for (const item of itensIa) assert.deepEqual(["autor", "motivo"].filter((k) => k in item), [], "sem autor nem motivo: " + JSON.stringify(item));
+        assert.ok(itensIa.some((x) => x.alvoTipo === "CLIENTE" && (x.nova as { origemCodigo: string }).origemCodigo === "GOOGLE"), "a trilha segue com alvo e origem");
+        const textoIa = JSON.stringify(resumoIa);
+        for (const dado of ["Gestão Delta", "Cliente veio pelo Google", "Pediu correção"]) assert.ok(!textoIa.includes(dado), "IA sem " + dado);
+      }
+      const resumoTela = j(await conversaoDoPainel(tx, tenantD, new URLSearchParams(pedidosD[0]), false)) as ResumoConversao;
+      assert.ok(resumoTela.correcoesDepoisDoPeriodo.itens.some((x) => x.autor === "Gestão Delta" && x.motivo === "Cliente veio pelo Google"), "a tela mantém autor e motivo");
     });
 
     // ---------- Empresa E: rodada 2 do Astra (datas civis, perda sem data, trilha da herança, anonimizado, texto livre) ----------
@@ -1501,6 +1515,96 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       } finally {
         await c.query("ROLLBACK TO SAVEPOINT sem_132");
       }
+    });
+
+    // ---------- Rodada 3 do Astra no recorte: id opaco do sinal (P1) e lançamentos recortados sem mudar número (P3) ----------
+    await t.test("rodada 3 do Astra (recorte): sinal sem EndToEndId no painel e no MCP; lançamentos recortados com paridade", async () => {
+      const AGORA = new Date("2027-01-31T20:00:00Z");
+      const L = await empresa(c, "Buffet Lima sintético");
+      const gestorL = await usuario("Gestão Lima");
+      const vinculoL = await vincular(c, L, gestorL, "REPRESENTANTE_AUTORIZADO", "Gestão Lima");
+      await travarConfiguracaoAgenda(tx, L, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bL = await comercial(c, L);
+      // Dois sinais Pix de negociações diferentes, em janeiro, em garantia até 20/02 (sem contrato).
+      const E2E = ["E12345678202701100000Lm123456789", "E12345678202701120000Ln123456789"];
+      const fechamentos: string[] = [];
+      for (const [i, nome] of ["Lara Sinal", "Leo Sinal"].entries()) {
+        const cl = await cliente(c, L, nome, "1194444000" + i);
+        const fL = await negociacao(L, bL, cl, "2027-01-0" + (5 + i));
+        await contato(L, nome, "1194444000" + i, "2027-01-0" + (5 + i), { clienteId: cl, fechamentoId: fL });
+        const evento = (await c.query<{ d: string }>(`SELECT data_evento::text AS d FROM fechamentos WHERE id = $1::uuid`, [fL])).rows[0].d;
+        await c.query(`INSERT INTO pre_reserva_aceites (empresa_id, fechamento_id, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+          VALUES ($1::uuid, $2::uuid, $3::uuid, ($4::date + time '18:00') AT TIME ZONE 'UTC', ($4::date + time '21:00') AT TIME ZONE 'UTC', 300000, 10000, 'Teste', 'pix@example.test', '1', 'Teste')`,
+        [L, fL, cl, evento]);
+        await c.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, confirmado_em, sinal_garantido_centavos, garantia_ate)
+          VALUES ($1::uuid, $2::uuid, $3, 10000, $4::uuid, $5::timestamptz, 10000, $6::timestamptz)`,
+        [L, fL, E2E[i], gestorL, dia(i === 0 ? "2027-01-10" : "2027-01-12"), dia("2027-02-20")]);
+        fechamentos.push(fL);
+      }
+      await fixarRelogio();
+
+      // P1: o detalhe do sinal no painel (corpo da rota) e no MCP (dependência real do handler), com e sem financeiro:read.
+      const tenantL: TenantComprovado = { empresaComprovada: L, membershipId: vinculoL.membership, usuarioId: gestorL, papelAtual: "REPRESENTANTE_AUTORIZADO" };
+      const { conversaoNoTenant } = carregarComBanco("lib/integracoes/mcp/conversao-tenant.ts", c, () => null, {}, new Map()) as typeof import("../integracoes/mcp/conversao-tenant.ts");
+      const j = (v: unknown) => JSON.parse(JSON.stringify(v));
+      const pedidoSinal = { de: JAN[0], ate: JAN[1], leitura: "MOVIMENTO", indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL };
+      const daTela = j(await conversaoDoPainel(tx, tenantL, new URLSearchParams(pedidoSinal), true, AGORA)) as { quantidade: number; itens: Array<{ id: string; oportunidadeIds: string[] }> };
+      const respostas: Array<[string, typeof daTela]> = [["painel", daTela]];
+      for (const valores of [true, false]) {
+        respostas.push(["MCP valores=" + valores, j(await conversaoNoTenant(tx, tenantL, true, pedidoSinal, { valores, agora: AGORA }))]);
+        respostas.push(["MCP resumo valores=" + valores, j(await conversaoNoTenant(tx, tenantL, false, { de: JAN[0], ate: JAN[1] }, { valores, agora: AGORA }))]);
+      }
+      respostas.push(["painel resumo", j(await conversaoDoPainel(tx, tenantL, new URLSearchParams({ de: JAN[0], ate: JAN[1] }), false, AGORA))]);
+      for (const [canal, r] of respostas) {
+        const texto = JSON.stringify(r);
+        for (const e2e of E2E) assert.ok(!texto.includes(e2e), canal + ": o EndToEndId do Pix não sai");
+        assert.ok(!/E\d{20}[A-Za-z0-9]{11}/.test(texto), canal + ": nenhum identificador no formato EndToEndId");
+      }
+      for (const [canal, r] of respostas.filter(([n]) => !n.includes("resumo"))) {
+        assert.equal(r.quantidade, 2, canal + ": os dois sinais");
+        const ids = r.itens.map((i) => i.id);
+        assert.equal(new Set(ids).size, 2, canal + ": dois sinais distinguíveis");
+        for (const [k, fL] of fechamentos.entries()) {
+          const item = r.itens.find((i) => i.oportunidadeIds.includes(fL));
+          assert.equal(item?.id, "sinal:" + fL + ":1", canal + ": id opaco e estável do sinal " + k);
+        }
+      }
+      // Estável entre leituras: o mesmo sinal tem o mesmo id com outro período e outra referência.
+      const outraLeitura = await detalheConversaoCampanha(tx, { ...filtro(L, "2026-12-01", JAN[1], { agora: new Date("2027-01-20T20:00:00Z") }),
+        leitura: "MOVIMENTO", indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL });
+      assert.deepEqual(outraLeitura.itens.map((i) => i.id).sort(), daTela.itens.map((i) => i.id).sort());
+
+      // P3: o recorte dos lançamentos não muda número nenhum. Para toda empresa sintética, período e unidade: resumo e cada
+      // detalhe (toda leitura, linha e indicador) com a carga recortada = com a carga completa antiga.
+      const { carregarBaseConversao, cargaDoDetalhe, montarResumoConversao, montarDetalheConversao } = await import("./conversao-campanha.ts");
+      const empresas = (await c.query<{ id: string }>(`SELECT DISTINCT empresa_id::text AS id FROM fechamentos ORDER BY 1`)).rows.map((r) => r.id);
+      assert.ok(empresas.length >= 8, "várias empresas sintéticas: " + empresas.length);
+      let completos = 0, recortados = 0, comparados = 0;
+      for (const e of empresas) {
+        const unidades = (await c.query<{ id: string }>(`SELECT DISTINCT estabelecimento_id::text AS id FROM fechamentos WHERE empresa_id = $1::uuid AND estabelecimento_id IS NOT NULL ORDER BY 1`, [e])).rows.map((r) => r.id);
+        for (const unidadeId of [null, ...unidades]) {
+          for (const [de, ate] of [NOV, DEZ, JAN, ["2026-11-15", "2026-12-20"], ["2026-01-01", "2027-12-31"]] as ReadonlyArray<readonly [string, string]>) {
+            for (const agora of [AGORA, new Date("2026-12-10T20:00:00Z")]) {
+              const f = filtro(e, de, ate, { unidadeId, agora });
+              const completa = await carregarBaseConversao(tx, f, "COMPLETO");
+              const resumo = await carregarBaseConversao(tx, f, "RESUMO");
+              const soPeriodo = await carregarBaseConversao(tx, f, "SO_PERIODO");
+              completos += completa.lancamentos.length; recortados += soPeriodo.lancamentos.length;
+              const rotulo = `${e} ${unidadeId ?? "todas"} ${de}..${ate} ${agora.toISOString()}`;
+              const esperado = montarResumoConversao(completa, f);
+              assert.deepEqual(montarResumoConversao(resumo, f), esperado, rotulo + ": resumo");
+              for (const b of [esperado.safra, esperado.movimento]) for (const l of [...b.linhas, b.total]) for (const indicador of Object.keys(l.indicadores)) {
+                const p = { leitura: b.leitura, indicador, linha: l.chave };
+                const carga = cargaDoDetalhe(b.leitura, indicador);
+                assert.deepEqual(montarDetalheConversao(carga === "RESUMO" ? resumo : soPeriodo, f, p), montarDetalheConversao(completa, f, p), `${rotulo}: ${b.leitura}/${l.chave}/${indicador}`);
+                comparados++;
+              }
+            }
+          }
+        }
+      }
+      assert.ok(comparados > 1000, "detalhes comparados: " + comparados);
+      assert.ok(recortados < completos, `a carga recortada lê menos lançamentos (${recortados} < ${completos})`);
     });
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);

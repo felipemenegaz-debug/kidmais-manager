@@ -50,7 +50,12 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
 export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void}) {
   const [texto,setTexto] = useState(item.rascunho ?? (item.fila==='Propostas a retomar'
     ? 'Olá! Conseguiu avaliar a proposta? Posso esclarecer alguma dúvida?' : 'Olá! Estou retomando nossa conversa. Como posso ajudar?'));
-  const [responsavel,setResponsavel] = useState(item.responsavelId ?? dados.usuarioId);
+  // O seletor só começa com quem o servidor aceita (dados.responsaveis). Sem responsável, vale quem está usando (se for
+  // elegível). Um responsável que perdeu o acesso não fica escondido no estado nem é trocado sem aviso: a opção vazia pede
+  // a escolha e a gravação espera.
+  const elegivel = (id:string|null|undefined) => Boolean(id && dados.responsaveis.some(r=>r.id===id));
+  const [responsavel,setResponsavel] = useState(item.responsavelId ? (elegivel(item.responsavelId) ? item.responsavelId : '') : elegivel(dados.usuarioId) ? dados.usuarioId : '');
+  const podeGravar = elegivel(responsavel);
   const [data,setData] = useState('');
   const [ocupado,setOcupado] = useState(false);
   const [origem,setOrigem] = useState(false);
@@ -74,11 +79,12 @@ export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dad
     {dados.editar && <><button type="button" className={styles.secundario} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
       {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id}/>}</>}
     {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
+      {!podeGravar && <option value='' disabled>Escolha o responsável</option>}
       {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>
       <label className={styles.campo}>Rascunho de resposta<textarea maxLength={1000} value={texto} onChange={e=>setTexto(e.target.value)}/></label>
-      <button type="button" className={styles.secundario} onClick={()=>salvar('revisar')}>Salvar revisão</button>
+      <button type="button" className={styles.secundario} disabled={!podeGravar} onClick={()=>salvar('revisar')}>Salvar revisão</button>
       <label className={styles.campo}>Retomar em<input type="date" value={data} onChange={e=>setData(e.target.value)}/></label>
-      <button type="button" className={styles.secundario} disabled={data<=dados.hoje} onClick={()=>salvar('adiar')}>Adiar</button>
-      <button type="button" className={styles.secundario} onClick={()=>salvar('concluir')}>Concluir</button></fieldset>}
+      <button type="button" className={styles.secundario} disabled={!podeGravar || data<=dados.hoje} onClick={()=>salvar('adiar')}>Adiar</button>
+      <button type="button" className={styles.secundario} disabled={!podeGravar} onClick={()=>salvar('concluir')}>Concluir</button></fieldset>}
     {erro && <p role="alert">{erro} <button type="button" className={styles.secundario} onClick={atualizar}>Atualizar fila</button></p>}</article>;
 }

@@ -48,7 +48,7 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
   const {modulo}=carregar(resumo(true),urls);
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'de=2026-12-01&ate=2026-12-31',origens:[],
     cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}],
-    periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null}}));
+    periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null},editarOrigemContato:true}));
   assert.deepEqual(urls,['/api/admin/marketing/conversao?de=2026-12-01&ate=2026-12-31']);
   for(const t of ['Quem entrou em contato no período','Fechado e recebido no período','Medido desde 01/10/2026 · números de hoje',
     'Conta só o que foi registrado no sistema.','O que fica de fora','4 conversas do WhatsApp no período que não viraram cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WhatsApp',
@@ -419,4 +419,22 @@ test('sem Financeiro, com orçamento, contratos e o mesmo período, não há cus
   assert.ok(!/R\$/.test(sem),'nenhum valor em reais');
   const com=renderToStaticMarkup(createElement(carregar(resumo(true)).modulo.default as ComponentType<Record<string,unknown>>,props));
   assert.match(com,/custo por contrato\*: R\$\s?500,00/,'com Financeiro a estimativa segue igual');
+});
+
+test('rodada 3 do Astra (P3): só MARKETING_VISUALIZAR não abre o editor de origem do CONTATO; o da negociação continua',()=>{
+  const r=resumo(true) as ReturnType<typeof resumo>&{lacunas:{semCampanha:{quantidade:number;itens:unknown[]}}};
+  r.lacunas.semCampanha={quantidade:2,itens:[{id:'k5',alvoTipo:'CONTATO',nome:'Contato sem origem',data:'2026-12-05',linha:'NAO_REGISTRADA',anonimizado:false},
+    {id:'f6',alvoTipo:'FECHAMENTO',nome:'Negociação sem origem',data:'2026-12-06',linha:'NAO_REGISTRADA',anonimizado:false}]};
+  const {modulo}=carregar(r);
+  const tela=(editarOrigemContato?:boolean)=>renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'de=2026-12-01&ate=2026-12-31',origens:[],
+    ...(editarOrigemContato===undefined?{}:{editarOrigemContato})}));
+  const botoes=(html:string)=>(html.match(/Informar origem e campanha/g)??[]).length;
+  for(const so of [tela(),tela(false)]){
+    assert.equal(botoes(so),1,'só o botão da negociação');
+    const contato=so.slice(so.indexOf('Contato sem origem'),so.indexOf('Negociação sem origem'));
+    assert.ok(contato.includes('a origem do contato é informada por quem edita campanhas')&&!contato.includes('<button'),'contato sem botão');
+    assert.ok(so.slice(so.indexOf('Negociação sem origem')).includes('Informar origem e campanha'),'negociação com botão');
+  }
+  assert.equal(botoes(tela(true)),2,'com MARKETING_CAMPANHAS_EDITAR, os dois');
+  assert.ok(!tela(true).includes('informada por quem edita campanhas'));
 });
