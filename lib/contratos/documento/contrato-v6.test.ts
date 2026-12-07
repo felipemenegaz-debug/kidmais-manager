@@ -7,7 +7,7 @@ import { SNAP_V1, SNAP_V3_COM_SALAO } from "./salao-snapshots.test-apoio.ts";
 
 /** Contrato V6 (01/12/2026): adicionais na Cláusula 2, sem testemunhas, sem o tema repetido, em 2 páginas. */
 const hash = "b".repeat(64);
-const oficial = (snapshot: ContratoSnapshot, templateVersao?: ContratoOficialTemplateVersao) => {
+const oficial = (snapshot: ContratoSnapshot, templateVersao: ContratoOficialTemplateVersao = 6) => {
   const d = renderizarContratoOficial({ snapshot, numeroVersao: 1, snapshotHash: hash, geradoEm: "2026-12-01T12:00:00Z", templateVersao });
   assert.ok(d);
   return d;
@@ -33,7 +33,7 @@ function snapshotPesado(codigo: string): ContratoSnapshot {
   return s;
 }
 
-test("V6 é o padrão para documento novo e as versões registradas continuam valendo", () => {
+test("V6 registrada continua valendo (a V7 é o padrão desde 07/12/2026)", () => {
   const atual = oficial(SNAP_V1);
   assert.equal(atual.templateVersao, 6);
   assert.equal(atual.modeloCodigo, "FESTA_COMPLETA_V6");
