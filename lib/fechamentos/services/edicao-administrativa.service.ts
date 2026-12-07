@@ -15,6 +15,7 @@ import { recusaFechamentoNegociado } from '../propostas/revisar-proposta';
 import { edicaoFestaSchema, type EdicaoFestaInput } from './edicao-administrativa-schema';
 import { fotografarEstadoFechamento } from './pacote-snapshot';
 import { listarCodigosInclusos } from '../../comercial/composicao';
+import { excluirPropriasDaConsulta } from '../../contratos/reservas/proprias';
 /**
  * Horário fora do padrão (correção de contrato): período configurado na data, fim depois do início e o intervalo EXATO sem
  * conflito com reservas e bloqueios do recurso da contratação (excluída ela mesma).
@@ -67,8 +68,11 @@ export async function calcularEdicaoFechamento(f: FechamentoRecord, raw: EdicaoF
         for (const dia of [...new Set([f.dataEvento, input.dataEvento])].sort())
             await adquirirLockConfirmacaoAgenda(dia, tx);
         // Horário livre: duração do próprio intervalo pedido (parecer do Astra, P2).
+        // F4a (21.14.5): a reserva aberta do próprio contrato não conta contra a edição; o sinal próprio conta como hoje
+        // (a edição não tem versão em operação que tenha participado).
         const disponivel = await consultarDisponibilidadeData(input.dataEvento, tx, undefined, { fechamentoId: f.id },
-            { duracaoMinutos: duracaoDoIntervalo(input.horarioInicio, input.horarioFim), incluirCombinados: true });
+            { duracaoMinutos: duracaoDoIntervalo(input.horarioInicio, input.horarioFim), incluirCombinados: true,
+              excluirProprias: await excluirPropriasDaConsulta(tx, f.id, null) });
         const periodo = disponivel.periodos.find(p => p.configuracaoId === input.configuracaoAgendaId);
         const oficial = periodo?.horarios.some(h => h.status === 'DISPONIVEL' && h.inicio === input.horarioInicio.slice(0, 5) && h.fim === input.horarioFim.slice(0, 5)) === true;
         if (!oficial && input.horarioPersonalizado) {

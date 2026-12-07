@@ -59,6 +59,11 @@ export async function consultarDisponibilidadeData(
 
 /** 2c-2: duração da festa para o modo livre (o fim de cada início); sem ela, 4 horas. */
 export type OpcoesDisponibilidade = {
+  /**
+   * F4a (21.14.5, 21.12.4): exclui só as ocupações desta contratação com estas origens (ex.: RESERVA_CONTRATO sempre;
+   * PRE_RESERVA só se a versão em operação participou). Aplicada antes de agrupar; `excluirFechamentoId` continua igual.
+   */
+  excluirProprias?: { fechamentoId: string; origens: readonly string[] } | null;
   duracaoMinutos?: number | null;
   /** Parecer do Astra (P1): salões permitidos pelo pacote; o candidato precisa de um salão livre na interseção. */
   saloesDoPacote?: string[] | null;
@@ -557,8 +562,10 @@ export async function consultarDisponibilidadePeriodo(
   }
 
   const ocupacoesPorData = new Map<string, OcupacaoConfirmadaRecord[]>();
+  const proprias = opcoes?.excluirProprias ?? null;
   for (const ocupacao of ocupacoesConfirmadas) {
     if (ocupacao.fechamentoId === excluirFechamentoId) continue;
+    if (proprias && ocupacao.fechamentoId === proprias.fechamentoId && ocupacao.origem !== undefined && proprias.origens.includes(ocupacao.origem)) continue;
     const lista = ocupacoesPorData.get(ocupacao.data) ?? [];
     lista.push(ocupacao);
     ocupacoesPorData.set(ocupacao.data, lista);

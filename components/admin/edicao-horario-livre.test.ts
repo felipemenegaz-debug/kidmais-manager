@@ -9,6 +9,7 @@ import { manterDescontoDoDia, preservarPrecoHistorico } from '../../lib/fechamen
 import { duracaoAceita, duracaoDoIntervalo } from '../../lib/disponibilidade/services/horario.utils.ts';
 import { gerarCandidatosLivres } from '../../lib/disponibilidade/services/availability.service.ts';
 import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
+import { RESERVAS_SEM_TABELA } from '../../lib/contratos/reservas/simulacros-sem-tabela.ts';
 
 /**
  * Parecer do Astra (P2, 22/10/2026): na tela de edição, o horário livre oferecia só candidatos de 4 horas. Cenário:
@@ -138,7 +139,7 @@ function servicoEdicao() {
   };
   const exports: Record<string, unknown> = {};
   const code = ts.transpileModule(readFileSync('lib/fechamentos/services/edicao-administrativa.service.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  new Function('require', 'exports', code)((n: string) => mocks[n] ?? {}, exports);
+  new Function('require', 'exports', code)((n: string) => mocks[n] ?? RESERVAS_SEM_TABELA[n] ?? {}, exports);
   const calcular = exports.calcularEdicaoFechamento as (f: unknown, raw: unknown, tx: unknown) => Promise<unknown>;
   const pedido = (inicio: string, fim: string) => ({ ...fonte.fechamento, horarioInicio: inicio, horarioFim: fim, adicionais: [] });
   return { calcular: (inicio: string, fim: string) => calcular(fonte.fechamento, pedido(inicio, fim), {}), consultas };
@@ -148,9 +149,9 @@ test('gravação: 15h–18h passa pela agenda com 180 min; 15h–19h (cruza o bl
   const { calcular, consultas } = servicoEdicao();
   // Depois da agenda o cálculo segue com dependências não simuladas; basta não ser a recusa de horário.
   await calcular('15:00', '18:00').catch((e: Error) => assert.doesNotMatch(e.message, /indisponível/));
-  assert.deepEqual(consultas[0], { duracaoMinutos: 180, incluirCombinados: true });
+  assert.deepEqual(consultas[0], { duracaoMinutos: 180, incluirCombinados: true, excluirProprias: null });
   await assert.rejects(calcular('15:00', '19:00'), /indisponível/);
-  assert.deepEqual(consultas[1], { duracaoMinutos: 240, incluirCombinados: true });
+  assert.deepEqual(consultas[1], { duracaoMinutos: 240, incluirCombinados: true, excluirProprias: null });
 });
 
 // Navegador de 22/10 (P2-N2): festa marcada num horário fixo que o modo livre não oferece mais — o horário atual aparece

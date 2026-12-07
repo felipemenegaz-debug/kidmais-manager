@@ -8,6 +8,7 @@ import * as travaConfiguracao from '../../agenda/trava-configuracao.ts';
 import * as destinacao from '../../pre-reserva/destinacao.ts';
 import { perdaSchema } from '../../oportunidades/modelo.ts';
 import * as versaoReferencia from '../versao-referencia.ts';
+import { RESERVAS_SEM_TABELA } from '../reservas/simulacros-sem-tabela.ts';
 
 /** F1a sem banco: retomar e cancelar pelo contrato (sem versão utilizável) e descarte da V2+ com o estado visto pela tela. */
 const require = createRequire(import.meta.url);
@@ -47,6 +48,7 @@ function carregar(c: Cenario) {
         return { rows };
     } };
     const mocks: Record<string, unknown> = {
+        ...RESERVAS_SEM_TABELA,
         '../../pre-reserva/destinacao.ts': destinacao, '../../oportunidades/modelo': { perdaSchema }, '../../oportunidades/perda': { gravarPerda: async () => {} },
         '../../db/postgres': { withTransaction: async (fn: (tx: unknown) => unknown) => fn(tx) },
         '../../agenda/trava-configuracao': travaConfiguracao,
