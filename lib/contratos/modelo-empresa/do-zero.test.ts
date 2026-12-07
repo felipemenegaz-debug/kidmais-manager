@@ -32,7 +32,12 @@ test("publicar: a marca do esqueleto bloqueia e diz onde; sem marca, o bloqueio 
   assert.deepEqual(trechosAEscrever(marcado), ["o título", "o preâmbulo", "Cláusula 1", "as observações"]);
   // Contratada e cidade da assinatura também vão ao documento (revisão Astra r1).
   const naCidade = { ...escrito, cidadeAssinatura: "[escreva aqui a cidade]", contratada: { ...escrito.contratada, representante: "[Escreva aqui o nome]" } };
-  assert.deepEqual(problemasDoConteudo(naCidade), ['Escreva o texto no lugar de "[escreva aqui …]" em: os dados da contratada, a cidade da assinatura.']);
+  assert.deepEqual(problemasDoConteudo(naCidade, naCidade.contratada), ['Escreva o texto no lugar de "[escreva aqui …]" em: o representante da contratada, a cidade da assinatura.']);
+  // Contratada do Perfil (efetiva) sem marca: a marca do bloco do modelo, que o Perfil substitui, não bloqueia (revisão Astra r2).
+  const comEndereco = { ...escrito, cidadeAssinatura: "Goiânia/GO", contratada: { ...escrito.contratada, endereco: "[escreva aqui o endereço]" } };
+  assert.deepEqual(problemasDoConteudo(comEndereco, { ...comEndereco.contratada, endereco: "Rua do Perfil, 10" }), []);
+  assert.deepEqual(problemasDoConteudo(comEndereco), [], "sem a contratada, ela não é examinada");
+  assert.deepEqual(problemasDoConteudo(comEndereco, comEndereco.contratada), ['Escreva o texto no lugar de "[escreva aqui …]" em: o endereço da contratada.']);
   // A mensagem das marcas vem primeiro: o limite de 4 mensagens da recusa nunca a corta.
   const muitos = { ...ESQUELETO_CONTRATO, clausulas: ESQUELETO_CONTRATO.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\{\{[^}]+\}\}/g, "") })) };
   const p = problemasDoConteudo(muitos);

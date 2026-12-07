@@ -345,3 +345,18 @@ test("vazios: Salvar com 1 caractere na razão social ou na cidade é recusado e
   }
   assert.deepEqual(await estadoDo(r.id), antes);
 });
+test("Documentos: marca \"[escreva aqui\" no endereço do modelo que o Perfil substitui não bloqueia; sem Perfil, bloqueia e diz o campo (revisão Astra r2)", async () => {
+  const comMarca: ConteudoModelo = { ...D1, contratada: { ...D1.contratada, endereco: "[escreva aqui o endereço]" } };
+  const m = await empresaComPerfil("M", { razao_social: "Buffet M Festas Ltda", cnpj: "11444777000161", ...SEDE });
+  const r = await rascunho(m, comMarca);
+  const conferida = await vista(m, comMarca);
+  const pub = await emTransacao(() => publicarModeloContrato(tx, ctx(m), r.id, r.versao, { revisadoPorPessoa: true }, conferida));
+  assert.equal(pub.versao, 1);
+  const ativo = (await client.query<{ conteudo: ConteudoModelo }>(`SELECT conteudo FROM modelos_contrato_empresa WHERE id = $1::uuid`, [pub.modeloId])).rows[0].conteudo;
+  assert.equal(ativo.contratada.endereco, "Rua A, 10, Centro, Goiânia/GO, CEP 74000-000", "publica o endereço do Perfil, nunca a marca");
+  const s = await empresaComPerfil("S", null);
+  const r2 = await rascunho(s, comMarca);
+  const conferidaS = await vista(s, comMarca);
+  await assert.rejects(emTransacao(() => publicarModeloContrato(tx, ctx(s), r2.id, r2.versao, { revisadoPorPessoa: true }, conferidaS)),
+    (e: { code?: string; message?: string }) => e.code === "MODELO_INCOMPLETO" && /em: o endereço da contratada\.$/.test(e.message ?? ""));
+});

@@ -433,7 +433,11 @@ test("Documentos, ver em PDF: a versão em uso vira PDF; outra versão ou sem mo
   const visto2 = await emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, v2.modeloId));
   assert.equal(visto2.versao, 2);
   assert.equal(visto2.modeloCodigo, `EMPRESA_${v2.modeloId.replaceAll("-", "").slice(0, 12).toUpperCase()}_V2`);
-  assert.ok(Buffer.from(visto2.pdf).length > 1000);
+  // O rodapé do PDF (texto sem compressão) identifica o modelo ativo e a versão 2, nunca a prévia "V1" (revisão Astra r2).
+  const textoPdf = Buffer.from(visto2.pdf).toString("latin1");
+  assert.ok(textoPdf.includes(`${visto2.modeloCodigo} `), "código do modelo ativo no rodapé");
+  assert.ok(textoPdf.includes("Template V2"), "rodapé com a versão 2");
+  assert.ok(!textoPdf.includes("Template V1"), "nunca o rodapé da prévia");
   await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId)), codigo("MODELO_EM_USO_MUDOU", 409));
   m.modeloId = v2.modeloId;
   await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, randomUUID())), codigo("MODELO_EM_USO_MUDOU", 409));

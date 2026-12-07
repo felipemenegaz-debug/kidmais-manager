@@ -34,7 +34,7 @@ export async function GET(request: NextRequest, contexto: Contexto) {
       const lido = await lerImportacaoContrato(tx, tenant.empresaComprovada, id);
       return { ...lido, contratadaEfetiva: await contratadaPara(tx, tenant, lido) };
     });
-    return jsonNoStore({ ok: true, data: { ...data, problemas: data.revisao ? problemasDoConteudo(data.revisao.conteudo) : [] } });
+    return jsonNoStore({ ok: true, data: { ...data, problemas: data.revisao ? problemasDoConteudo(data.revisao.conteudo, data.contratadaEfetiva?.valores ?? data.revisao.conteudo.contratada) : [] } });
   } catch (error) {
     return apiErrorResponse(error);
   }
@@ -50,7 +50,7 @@ export async function PATCH(request: NextRequest, contexto: Contexto) {
       const salvo = await salvarRevisaoContrato(tx, { empresaId: tenant.empresaComprovada, usuarioId: sessao.usuario_id, requestId: randomUUID() }, id, dados.versao, dados.revisao);
       return { ...salvo, contratadaEfetiva: await contratadaPara(tx, tenant, salvo) };
     });
-    return jsonNoStore({ ok: true, data: { ...data, problemas: data.revisao ? problemasDoConteudo(data.revisao.conteudo) : [] } });
+    return jsonNoStore({ ok: true, data: { ...data, problemas: data.revisao ? problemasDoConteudo(data.revisao.conteudo, data.contratadaEfetiva?.valores ?? data.revisao.conteudo.contratada) : [] } });
   } catch (error) {
     return apiErrorResponse(error);
   }
