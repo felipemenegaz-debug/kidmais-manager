@@ -87,10 +87,13 @@ test('regexes SQL da 147 respeitam o limite de repetição do PostgreSQL', () =>
   assert.match(sql, /char_length\(url_origem\) <= 500/);
 });
 
-test('a 147, a exportação e a fila dispensam armazenamento de identificadores do navegador', () => {
+test('a 147 e a exportação dispensam identificadores do navegador; a fila só admite fbc', () => {
   for (const arquivo of [migration, 'database/checks/20261202_147_precheck.sql', 'database/checks/20261202_147_postcheck.sql',
-    'database/rollback/20261202_147_meta_capi_down.sql', 'lib/exportacao/entidades.ts', 'lib/marketing/meta/fila.ts']) {
-    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /meta_capi_sinais|\b_?(?:fbp|fbc|fbclid)\b/, arquivo);
+    'database/rollback/20261202_147_meta_capi_down.sql', 'lib/exportacao/entidades.ts']) {
+    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /meta_capi_sinais|\b_?(?:fbp|fbc|fbclid|client_ip_address|client_user_agent)\b/, arquivo);
+  }
+  for (const arquivo of ['lib/marketing/meta/fila.ts', 'lib/marketing/meta/payload.ts', 'database/migrations/20261206_152_meta_capi_fbc.sql']) {
+    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /\b_?(?:fbp|fbclid|client_ip_address|client_user_agent)\b/, arquivo);
   }
   assert.match(readFileSync(migration, 'utf8'), /ativacao integer NOT NULL CONSTRAINT kidmais147_eventos_ativacao/);
 });

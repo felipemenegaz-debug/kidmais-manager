@@ -31,6 +31,7 @@ export function urlDoPedidoPublico(origem: string | null, codigoEmpresa: string 
 export async function registrarLeadPublico(
   transacao: Transacao,
   empresaId: string, fechamentoId: string, consentimento: number | undefined, hashesContato: HashesContato, origem: string | null,
+  fbc?: string,
   log: (m: string) => void = (m) => console.warn(m),
 ) {
   if (consentimento === undefined) return null;
@@ -41,7 +42,7 @@ export async function registrarLeadPublico(
       const empresa = (await tx.query<{ codigo: string }>('SELECT codigo FROM public.empresas WHERE id=$1', [empresaId])).rows[0];
       const urlOrigem = urlDoPedidoPublico(origem, empresa?.codigo ?? null);
       if (!urlOrigem) return null;
-      return registrarLeadDoPedido(tx, empresaId, fechamentoId, consentimento, hashesContato, urlOrigem);
+      return registrarLeadDoPedido(tx, empresaId, fechamentoId, consentimento, hashesContato, urlOrigem, fbc);
     });
   } catch {
     // Sem detalhe: o erro pode carregar dados do pedido.

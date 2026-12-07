@@ -11,6 +11,7 @@ import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica, type EscopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { registrarLeadPublico } from "@/lib/marketing/meta/lead-publico";
+import { FORMATO_FBC } from "@/lib/marketing/meta/clique";
 import { hashesDoContato } from "@/lib/marketing/meta/payload";
 import { configuracaoSite } from "@/lib/site/configuracao";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
@@ -37,6 +38,7 @@ const fechamentoSchema = z.object({
   identidadeTipo: z.enum(["NOVO_CLIENTE", "CLIENTE_EXISTENTE"]),
   provaIdentidade: z.string().trim().min(32).max(512).nullable().optional(),
   consentimentoMeta: z.number().int().positive().max(2147483647).optional(),
+  fbc: z.string().regex(FORMATO_FBC).optional().catch(undefined),
   solicitarAtualizacaoCadastro: z.boolean().default(false),
   aniversarianteIdExistente: z.string().uuid().nullable().optional(),
 
@@ -330,7 +332,8 @@ export async function POST(request: NextRequest) {
         telefone: dados.data.telefone,
         whatsapp: dados.data.whatsapp,
       });
-      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, hashesContato, origem));
+      const fbc = dados.data.fbc;
+      after(() => registrarLeadPublico(withTransaction, empresaId, fechamento.id, consentimentoMeta, hashesContato, origem, fbc));
     }
 
     return NextResponse.json(
