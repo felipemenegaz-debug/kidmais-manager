@@ -4694,13 +4694,16 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
   }
   // Astra r7, P1: o boleto como a cobrança a pagar ("pagar o boleto com Pix") vai à equipe, sem as regras.
-  for (const t of ['Pode pagar o boleto com Pix, por favor.']) {
+  // Astra r8 (regra única): a cobrança como objeto de pagar, parcelar ou dividir vale em todos os caminhos, "aceita pagar" incluído.
+  for (const t of ['Pode pagar o boleto com Pix, por favor.', 'Aceita pagar o boleto com Pix, por favor?', 'Aceitam pagar a parcela no cartão?', 'Posso pagar minha fatura no pix?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
     assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
   }
   // Astra r7, P2: espaço duplicado na saudação ou na cortesia; o meio com preposição ou sozinho continua consulta.
-  for (const t of ['Boa  tarde! Aceitam Pix?', 'Oi! Aceitam Pix? Por  favor.', 'Posso pagar com Pix ou cartão?', 'Posso pagar pix?']) {
+  // Astra r8, P2: a saudação completa ("tudo bem com vocês?") sai antes da pergunta.
+  for (const t of ['Boa  tarde! Aceitam Pix?', 'Oi! Aceitam Pix? Por  favor.', 'Posso pagar com Pix ou cartão?', 'Posso pagar pix?',
+    'Oi, tudo bem com vocês? Aceitam Pix?', 'Posso dividir o pagamento no cartão?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), FORMAS, t);
     assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);

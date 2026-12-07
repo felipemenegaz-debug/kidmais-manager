@@ -49,7 +49,7 @@ export const textoDePagamento = (texto: string) => {
  * convite, conversei ontem) mantém o comportamento de antes: a equipe. Algumas perguntas válidas ficam sem resposta
  * automática; nenhum relato de pagamento feito recebe resposta de venda.
  */
-const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
+const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|(?:tudo (?:bem|bom|certo|tranquilo|joia)|como (?:vai|vao|estao|esta))(?: com (?:voces|voce|vcs|vc|o senhor|a senhora))?|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
 const MEIO = '(?:pix|cartao(?: de (?:credito|debito))?|cartoes(?: de (?:credito|debito))?|credito|debito|boleto|cheque|transferencia(?: bancaria)?|deposito|dinheiro|especie)';
 const ART = '(?:(?:no|na|com|em|via|pelo|pela|por) )?(?:o |a |um |uma )?';
 const MEIOS = ART + MEIO + '(?:(?: ou | e | )' + ART + MEIO + ')*';
@@ -79,6 +79,15 @@ const PERGUNTA_FECHADA = new RegExp('^(?:' + [
   '(?:eu )?(?:posso |podemos |da pra |consigo )?(?:pagar|parcelar|dividir) em quantas (?:vezes|parcelas)' + NO_MEIO,
 ].join('|') + ')(?: (?:ai|ai voces|voces|com voces|de voces))?$');
 /**
+ * Astra r8 (regra única, depois de parcelar na r6, pagar na r7 e aceitar pagar na r8): depois de pagar, parcelar ou dividir,
+ * um meio ou uma cobrança com artigo ou possessivo e sem preposição ("o boleto", "a parcela", "minha fatura") é a cobrança
+ * que o cliente quer pagar, nunca a forma de pagamento. Vale para todos os caminhos da pergunta fechada: a mensagem vai à
+ * equipe. "Pagar com boleto", "dividir o pagamento no cartão" e "aceitam Pix ou cartão?" não são afetados.
+ */
+const COBRANCA_COMO_OBJETO = new RegExp('\\b(?:pagar|parcelar|dividir|pago|parcelo|divido|pagamos|parcelamos|dividimos) '
+  + '(?:o|a|os|as|um|uma|esse|essa|esses|essas|este|esta|meu|minha|meus|minhas|nosso|nossa|seu|sua) '
+  + '(?:' + MEIO + '|parcelas?|cobrancas?|faturas?|contas?|mensalidades?|sinal|saldo|restante|boletos)\\b');
+/**
  * Pergunta de pré-venda conhecida sobre formas de pagamento: a MENSAGEM INTEIRA, sem saudação nem cortesia, é uma das
  * perguntas fechadas. Astra r5 (decisão de Felipe): mensagem mista ("Aceitam Pix? Me manda os dados bancários.",
  * "Aceitam cartão? Vocês têm estacionamento?") mantém o comportamento de antes, com a equipe; nenhuma frase é ignorada.
@@ -88,7 +97,7 @@ export const consultaDeFormas = (texto: string) => {
   // Astra r7: espaços juntados antes da cortesia ("boa  tarde") e de novo depois.
   const t = semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
     .replace(/^(?:e ai |e |ai |entao |se )+/, '');
-  return PERGUNTA_FECHADA.test(t);
+  return !COBRANCA_COMO_OBJETO.test(t) && PERGUNTA_FECHADA.test(t);
 };
 /**
  * 07/12/2026: meio como FORMA aceita ("aceitam pix?", "aceitam depósito?", "posso pagar com cartão?", "dá pra pagar no
