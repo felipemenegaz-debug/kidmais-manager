@@ -161,14 +161,14 @@
       "arquivo": "fechamento-de-festa.md",
       "id": "fechamento-de-festa",
       "titulo": "Fechamento de festa",
-      "versao": 4,
+      "versao": 5,
       "vigenteDesde": "2026-11-01",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "69a45c552d3c5ca0e8b1460acc43adbb99a1d55a7f10f805f7310bcf2d154231"
+      "sha256": "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec"
     },
     {
       "arquivo": "festas.md",
@@ -187,14 +187,14 @@
       "arquivo": "financeiro-recebimentos.md",
       "id": "financeiro-recebimentos",
       "titulo": "Recebimentos e parcelas",
-      "versao": 3,
+      "versao": 4,
       "vigenteDesde": "2026-11-09",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "f7500f5c4f9e687141894c4c650e42f64cda9224595f10504fb2b20923ca4d72"
+      "sha256": "deb1469e7538945e1af9e5c174de940ac4686edb9d3b8819f6b3b7fc7c622cb3"
     },
     {
       "arquivo": "importar-documentos.md",

@@ -165,7 +165,7 @@ test("repetição: segunda chamada devolve PAGAMENTO_EXISTENTE e não duplica", 
     await assinarComoCliente(x.contratoId, x.cpf);
     await validarAgora(a);
     await travarConfiguracaoAgenda(executor(a), x.c.empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
-    const r = await plano().criarPlanoFinanceiroAutomatico(executor(a) as never, { fechamentoId: x.fechamentoId, dataReferencia: await hojeSp(), gatilho: "ROTINA_LEGADO", autorizacao: "teste-pg" });
+    const r = await plano().criarPlanoFinanceiroAutomatico(executor(a) as never, { fechamentoId: x.fechamentoId, dataReferencia: await hojeSp(), gatilho: "ASSINATURA_OTP" });
     assert.equal(r.criado, false);
     if (!r.criado) assert.equal(r.motivo, "PAGAMENTO_EXISTENTE");
     assert.equal((await estado(x)).planos.length, 1);
@@ -182,7 +182,7 @@ test("contrato importado de verdade (integração 061, pagamento não conferido)
   try {
     await emTx("true", async () => {
       // Fixture da suíte da 061 (lib/contratos/integracao-importados/integracao.postgres.test.ts): importação real, sem
-      // pagamento conferido, então o contrato importado fica ASSINADO e SEM pagamento (o caso que a rotina listaria).
+      // pagamento conferido, então o contrato importado fica ASSINADO e SEM pagamento.
       const s = carregar<Servico>("lib/contratos/integracao-importados/servico.ts");
       const { coreNativo } = carregar<typeof import("../contratos/integracao-importados/composicao.ts")>("lib/contratos/integracao-importados/composicao.ts");
       const c = await cenario(a, 0);
@@ -203,7 +203,7 @@ test("contrato importado de verdade (integração 061, pagamento não conferido)
       if (!avaliacao.elegivel) assert.equal(avaliacao.motivo, "CONTRATO_IMPORTADO");
 
       await travarConfiguracaoAgenda(executor(a), c.empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
-      const criado = await plano().criarPlanoFinanceiroAutomatico(executor(a) as never, { fechamentoId: linha.fechamento, dataReferencia: await hojeSp(), gatilho: "ROTINA_LEGADO", autorizacao: "teste-pg" });
+      const criado = await plano().criarPlanoFinanceiroAutomatico(executor(a) as never, { fechamentoId: linha.fechamento, dataReferencia: await hojeSp(), gatilho: "ASSINATURA_OTP" });
       assert.deepEqual(criado.criado ? criado : { motivo: criado.motivo, auditada: criado.auditada }, { motivo: "CONTRATO_IMPORTADO", auditada: false });
       await validarAgora(a);
       assert.equal(await pagamentos(), 0);
