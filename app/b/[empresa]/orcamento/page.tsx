@@ -1,3 +1,5 @@
+import { withTransaction } from "@/lib/db/postgres";
+import { ativacaoMetaPublica } from "@/lib/marketing/meta/lead-publico";
 import FechamentoWizard from "@/components/fechamento/FechamentoWizard";
 import { MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
 import { codigoDaEmpresaLegada, exigirEmpresaPublica, logoDoAssistente, redirecionarAtalhoDoPainel, type BuscaFechamento } from "../empresa-publica";
@@ -21,5 +23,6 @@ export default async function OrcamentoDaEmpresaPage({ params, searchParams }: {
 
   const empresa = await exigirEmpresaPublica(params);
   const logo = await logoDoAssistente(empresa.id);
-  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><FechamentoWizard empresa={empresa.codigo} logo={logo} /></MarcaPublicaProvider>;
+  const ativacaoMeta = await ativacaoMetaPublica(withTransaction, empresa.id);
+  return <MarcaPublicaProvider nome={empresa.nome} pagamento={empresa.pagamento} contato={empresa.contato}><FechamentoWizard empresa={empresa.codigo} logo={logo} empresaIdMeta={empresa.id} {...(ativacaoMeta === undefined ? {} : { ativacaoMeta })} /></MarcaPublicaProvider>;
 }

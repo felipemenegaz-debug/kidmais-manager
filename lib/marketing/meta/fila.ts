@@ -228,6 +228,7 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
               CASE WHEN e.evento = 'Lead' THEN e.fbc ELSE (
                 SELECT l.fbc FROM meta_capi_eventos l
                  WHERE l.empresa_id = e.empresa_id AND l.fechamento_id = e.fechamento_id
+                   AND l.ativacao = e.ativacao
                    AND l.event_id = 'lead-' || e.fechamento_id::text AND l.evento = 'Lead'
               ) END AS fbc`, [empresaId, posseId, POSSE_MINUTOS, limite]);
   return rows;

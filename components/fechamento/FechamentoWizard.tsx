@@ -26,7 +26,7 @@ import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/ma
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
-import CapturarCliqueMeta, { fbcDoNavegador } from "@/components/marketing/meta/CapturarCliqueMeta";
+import { capturarCliqueNoNavegador, fbcDoNavegador } from "@/components/marketing/meta/CapturarCliqueMeta";
 import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
@@ -290,7 +290,9 @@ async function lerErroApi(resposta: Response, fallback: string) {
 }
 
 
-export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta }: { empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number } = {}) {
+export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta, empresaIdMeta }: {
+  empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number; empresaIdMeta?: string;
+} = {}) {
   const marca = useMarcaPublica();
   // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
   const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
@@ -489,6 +491,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         params.get("contexto") === "ADMIN" ||
         params.get("origem") === "ATENDIMENTO_KIDMAIS";
       setOrigemInterna(interna);
+      if (!interna && empresaIdMeta) capturarCliqueNoNavegador(empresaIdMeta, params);
 
       const origemDisponibilidade = params.get("origem") === "DISPONIBILIDADE";
       const dataPreselecionada = params.get("data") ?? "";
@@ -618,7 +621,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     return () => {
       cancelado = true;
     };
-  }, [router, empresa, base]);
+  }, [router, empresa, base, empresaIdMeta]);
 
   // Início e fim do candidato escolhido (a agenda é a fonte; nada é recalculado na tela).
   const intervaloSelecionado = useMemo(
@@ -1558,7 +1561,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           totalCalculado,
           valorInformado,
           ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta
-            ? { consentimentoMeta, fbc: fbcDoNavegador() } : {}),
+            ? { consentimentoMeta, fbc: fbcDoNavegador(empresaIdMeta) } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -1709,7 +1712,6 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   return (
     <main className={classePagina} data-site-venda={origemInterna ? undefined : true}>
       {fundo}
-      {!origemInterna && <CapturarCliqueMeta />}
       {!origemInterna && <UmamiPublico rota="/orcamento" empresa={empresaEvento} dados={{ origem: preselecaoDisponibilidade ? "disponibilidade" : "direto" }} />}
 
       <div className={styles.shell}>

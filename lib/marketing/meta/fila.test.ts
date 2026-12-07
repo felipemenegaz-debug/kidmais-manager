@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarModulo } from '../../acessos/teste-carregador.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
+import { guardarClique, lerFbc } from './clique.ts';
 import { cifrarTokenMeta } from './credencial.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 import { registrarLeadPublico } from './lead-publico.ts';
@@ -20,6 +21,8 @@ import { sha256Hex } from './normalizacao.ts';
 import type { EventoCapi, HashesContato } from './payload.ts';
 
 const EMP = '11111111-1111-4111-8111-111111111111';
+const EMP_A = '22222222-2222-4222-8222-222222222222';
+const AGORA = 1764633600000;
 const PIXEL = '123456789012';
 const PED = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 const PED2 = '4f2504e0-4f89-41d3-9a0c-0305e82c3302';
@@ -208,7 +211,7 @@ test('espera cresce e para em 6 horas', () => {
 type Opcoes = { ligado?: boolean; tentativas?: number; cifrado?: ReturnType<typeof cifrarTokenMeta>; doisComContato?: boolean;
   perderPosseNaRenovacao?: number; ativacaoAtual?: () => number;
   configAtual?: () => { ligado: boolean; ativacao: number; versao: number; codigo_teste: string | null };
-  leadDoFormulario?: boolean; emailAtual?: () => string; conversoesDoFormulario?: boolean; fbcInicial?: string };
+  leadDoFormulario?: boolean; emailAtual?: () => string; conversoesDoFormulario?: boolean; fbcInicial?: string; ativacaoConversoes?: number };
 const ehRenovacao = (sql: string) => sql.includes('WITH reservados AS');
 function cenario(opcoes: Opcoes = {}) {
   let renovacoes = 0;
@@ -238,16 +241,19 @@ function cenario(opcoes: Opcoes = {}) {
     if (sql.includes('UPDATE meta_capi_eventos e SET posse_ate')) {
       assert.match(sql, /RETURNING[\s\S]*e\.ativacao/);
       assert.match(sql, /RETURNING[\s\S]*e\.hashes_lead/);
-      assert.match(sql, /CASE WHEN e\.evento = 'Lead' THEN e\.fbc ELSE \(\s*SELECT l\.fbc FROM meta_capi_eventos l\s*WHERE l\.empresa_id = e\.empresa_id AND l\.fechamento_id = e\.fechamento_id\s*AND l\.event_id = 'lead-' \|\| e\.fechamento_id::text AND l\.evento = 'Lead'/);
+      assert.match(sql, /CASE WHEN e\.evento = 'Lead' THEN e\.fbc ELSE \(\s*SELECT l\.fbc FROM meta_capi_eventos l\s*WHERE l\.empresa_id = e\.empresa_id AND l\.fechamento_id = e\.fechamento_id\s*AND l\.ativacao = e\.ativacao\s*AND l\.event_id = 'lead-' \|\| e\.fechamento_id::text AND l\.evento = 'Lead'/);
       const lote = opcoes.leadDoFormulario ? (leadGravado ? [reservados[1]] : []) : reservados;
       const conversoes = opcoes.conversoesDoFormulario ? [PED, PED2].flatMap((pedido) => [
         { ...reservados[0], id: `s-${pedido}`, event_id: `sinal-${pedido}`, evento: 'SinalConfirmado', fechamento_id: pedido },
         { ...reservados[0], id: `p-${pedido}`, event_id: `purchase-${pedido}`, fechamento_id: pedido },
       ]) : [];
-      return { rows: [...lote, ...conversoes].map((r) => ({
-        ...r, ativacao: 1, hashes_lead: r.evento === 'Lead' ? hashesLeadGravados : null,
-        fbc: leadGravado && r.fechamento_id === PED2 ? fbcGravado : null,
-      })) };
+      return { rows: [...lote, ...conversoes].map((r) => {
+        const ativacao = r.evento === 'Lead' ? 1 : (opcoes.ativacaoConversoes ?? 1);
+        return {
+          ...r, ativacao, hashes_lead: r.evento === 'Lead' ? hashesLeadGravados : null,
+          fbc: leadGravado && r.fechamento_id === PED2 && ativacao === 1 ? fbcGravado : null,
+        };
+      }) };
     }
     if (sql.includes('FOR SHARE')) {
       return { rows: [opcoes.configAtual?.() ?? { ligado: true, ativacao: 1, versao: 1, codigo_teste: 'TEST77' }] };
@@ -315,8 +321,23 @@ test('Lead da fila leva a URL pública guardada como event_source_url', async ()
   assert.equal(lead.event_source_url, 'https://iafest.com.br/b/kidmais/disponibilidade');
 });
 
-for (const [entradaFbc, fbcEsperado] of [[FBC, FBC], ['fb.1.1764633600000.invalido!', null]] as const)
-test(`Lead mantém o contato do pedido nas tentativas com fbc ${fbcEsperado ? 'válido' : 'inválido'}`, async () => {
+for (const [nome, empresaClique, fbcEsperado] of [
+  ['entrada direta em fechamento e retorno pelo orçamento do mesmo buffet', EMP, FBC],
+  ['clique em outro buffet na mesma origem', EMP_A, null],
+  ['fbc inválido na API', null, null],
+] as const)
+test(`Lead mantém o contato do pedido nas tentativas: ${nome}`, async () => {
+  const dados = new Map<string, string>();
+  const storage = {
+    getItem: (chave: string) => dados.get(chave) ?? null,
+    setItem: (chave: string, valor: string) => { dados.set(chave, valor); },
+    removeItem: (chave: string) => { dados.delete(chave); },
+  };
+  const inicial = new URL(`https://iafest.com.br/b/${empresaClique === EMP ? 'buffet-b' : 'buffet-a'}/fechamento?fbclid=clique-de-A`);
+  if (empresaClique) guardarClique(storage, empresaClique, inicial.searchParams, AGORA);
+  const retorno = new URL('https://iafest.com.br/b/buffet-b/orcamento?origem=DISPONIBILIDADE');
+  guardarClique(storage, EMP, retorno.searchParams, AGORA + 1);
+  const entradaFbc = empresaClique ? lerFbc(storage, EMP, AGORA + 1) : 'fb.1.1764633600000.invalido!';
   let emailAtual = 'cadastro@buffet.test';
   const clienteId = 'ad969525-9422-4de0-b18e-d488adf062bd';
   const banco = cenario({ leadDoFormulario: true, emailAtual: () => emailAtual });
@@ -403,6 +424,20 @@ test('Sinal e Purchase só enviam o fbc do Lead do mesmo pedido e empresa', asyn
   assert.deepEqual(eventos.filter((e) => e.user_data.fbc === FBC).map((e) => e.event_id),
     [`lead-${PED2}`, `sinal-${PED2}`, `purchase-${PED2}`]);
   assert.ok(eventos.filter((e) => e.event_id.endsWith(PED)).every((e) => !('fbc' in e.user_data)));
+});
+
+test('Sinal e Purchase de uma nova ativação seguem sem o fbc do Lead anterior', async () => {
+  const banco = cenario({
+    leadDoFormulario: true, conversoesDoFormulario: true, ativacaoConversoes: 2, ativacaoAtual: () => 2,
+    configAtual: () => ({ ligado: true, ativacao: 2, versao: 1, codigo_teste: null }),
+  });
+  await registrarLeadDoPedido(banco.tx, EMP, PED2, 1, { em: [sha256Hex('cliente@ex.com')] },
+    'https://iafest.com.br/b/buffet-b/fechamento', FBC);
+  const g = graphFalso();
+  await processarCiclo({ transacao: banco.transacao, graph: g.deps, env });
+  const eventos = g.enviados[0].corpo.data.filter((e) => e.event_id.endsWith(PED2));
+  assert.deepEqual(eventos.map((e) => e.event_name), ['SinalConfirmado', 'Purchase']);
+  assert.ok(eventos.every((e) => !('fbc' in e.user_data)));
 });
 
 test('posse: conclusão de uma reserva vencida (posse_id trocado) não altera a linha', async () => {

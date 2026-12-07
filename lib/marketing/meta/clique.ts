@@ -1,6 +1,6 @@
 const FBCLID = /^[A-Za-z0-9_-]{1,500}$/;
 export const FORMATO_FBC = /^fb\.1\.\d{10,16}\.[A-Za-z0-9_-]{1,500}$/;
-const CHAVE = 'kidmais.meta.clique';
+const PREFIXO_CHAVE = 'kidmais.meta.clique.';
 const DURACAO_MS = 90 * 24 * 60 * 60 * 1000;
 
 type Clique = { fbclid: string; primeiroEm: number };
@@ -21,26 +21,32 @@ function montarFbc({ fbclid, primeiroEm }: Clique): string {
   return `fb.1.${primeiroEm}.${fbclid}`;
 }
 
-export function guardarClique(storage: StorageClique, busca: string, agora: number) {
+export function fbclidValido(valor: string | null | undefined): valor is string {
+  return Boolean(valor && FBCLID.test(valor));
+}
+
+export function guardarClique(storage: StorageClique, empresaId: string, busca: URLSearchParams, agora: number) {
+  const chave = PREFIXO_CHAVE + empresaId;
   try {
-    const fbclid = new URLSearchParams(busca).get('fbclid');
-    const anterior = lerClique(storage.getItem(CHAVE));
-    if (fbclid && FBCLID.test(fbclid) && anterior?.fbclid !== fbclid) {
-      storage.setItem(CHAVE, JSON.stringify({ fbclid, primeiroEm: agora }));
+    const fbclid = busca.get('fbclid');
+    const anterior = lerClique(storage.getItem(chave));
+    if (fbclidValido(fbclid) && anterior?.fbclid !== fbclid) {
+      storage.setItem(chave, JSON.stringify({ fbclid, primeiroEm: agora }));
     } else if (anterior && agora - anterior.primeiroEm > DURACAO_MS) {
-      storage.removeItem(CHAVE);
+      storage.removeItem(chave);
     }
   } catch {
     // O navegador pode bloquear o armazenamento.
   }
 }
 
-export function lerFbc(storage: StorageClique, agora: number): string | undefined {
+export function lerFbc(storage: StorageClique, empresaId: string, agora: number): string | undefined {
+  const chave = PREFIXO_CHAVE + empresaId;
   try {
-    const clique = lerClique(storage.getItem(CHAVE));
+    const clique = lerClique(storage.getItem(chave));
     if (!clique) return;
     const idade = agora - clique.primeiroEm;
-    if (idade > DURACAO_MS) storage.removeItem(CHAVE);
+    if (idade > DURACAO_MS) storage.removeItem(chave);
     if (idade >= 0 && idade <= DURACAO_MS) return montarFbc(clique);
   } catch {
     // O navegador pode bloquear o armazenamento.

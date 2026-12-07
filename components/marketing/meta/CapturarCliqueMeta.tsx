@@ -3,21 +3,26 @@
 import { useEffect } from 'react';
 import { guardarClique, lerFbc } from '@/lib/marketing/meta/clique';
 
-export function fbcDoNavegador() {
+export function fbcDoNavegador(empresaId?: string) {
+  if (!empresaId) return;
   try {
-    return lerFbc(window.localStorage, Date.now());
+    return lerFbc(window.localStorage, empresaId, Date.now());
   } catch {
     // O próprio acesso a localStorage pode falhar.
   }
 }
 
-export default function CapturarCliqueMeta() {
+export function capturarCliqueNoNavegador(empresaId: string, busca: URLSearchParams) {
+  try {
+    guardarClique(window.localStorage, empresaId, busca, Date.now());
+  } catch {
+    // O próprio acesso a localStorage pode falhar.
+  }
+}
+
+export default function CapturarCliqueMeta({ empresaId }: { empresaId: string }) {
   useEffect(() => {
-    try {
-      guardarClique(window.localStorage, window.location.search, Date.now());
-    } catch {
-      // O próprio acesso a localStorage pode falhar.
-    }
-  }, []);
+    capturarCliqueNoNavegador(empresaId, new URLSearchParams(window.location.search));
+  }, [empresaId]);
   return null;
 }
