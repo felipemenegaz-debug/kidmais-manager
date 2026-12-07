@@ -763,6 +763,13 @@ test('isca de usuário fica logo antes da senha, para o Edge não pôr o e-mail 
   assert.ok(posCodigo >= 0 && posCodigo < posIsca);
 });
 
+test('confirmação fala em novo ID só quando o ID muda; trocar só o token mantém o conjunto de dados', () => {
+  const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
+  assert.match(componente, /confirmarTroca && <p role="status">\{\(pixelId\.trim\(\) \|\| null\) !== dados\.pixelId\s*\? 'Trocar o conjunto de dados\? Os próximos eventos vão para o novo ID; os pendentes do anterior não serão enviados\.'\s*: 'Trocar o token\? O conjunto de dados continua o mesmo; os eventos pendentes da ativação anterior não serão enviados\.'\}<\/p>\}/);
+  // A mesma regra de "mudou o ID" decide se há troca ao salvar.
+  assert.match(componente, /const troca = dados\.ligado && ligado && \(\(pixelId\.trim\(\) \|\| null\) !== dados\.pixelId \|\| Boolean\(token\.trim\(\)\)\);/);
+});
+
 test('painel só promete nova tentativa quando o evento está PENDENTE', () => {
   const componente = readFileSync('components/admin/marketing/meta/MetaConfiguracao.tsx', 'utf8');
   assert.match(componente, /painel\.comErro\.map\(\(e, i\) =>[\s\S]*?textoDoErro\(e\.erro\)[\s\S]*?e\.estado === 'PENDENTE' \? 'Vamos tentar de novo\.' : 'As tentativas se esgotaram\. Não haverá nova tentativa\.'/);
