@@ -7,7 +7,7 @@ import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { conflito, MarketingError } from '../marketing/erros.ts';
 
-import { filaComercial, type Pagina } from './fila-comercial.ts';
+import { filaComercial, resumoFilaComercial, type Pagina } from './fila-comercial.ts';
 import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, responsavelDoAlvo, temRascunhoFollowup } from './service.ts';
 
 /** Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos. */
@@ -20,16 +20,25 @@ export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Al
 }
 export type ItemFila = Awaited<ReturnType<typeof lerFila>>['itens'][number];
 
+/** Os contadores do Dashboard, contados no banco sobre a mesma classificação da fila (sem carregar os cartões). */
+export async function resumoFila(tx: DbExecutor, tenant: TenantComprovado) {
+  if (!(await temRascunhoFollowup(tx))) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
+  return resumoFilaComercial(tx, tenant.empresaComprovada, hojeSaoPaulo(), Date.now());
+}
+
 /** Marca que o ocultador de dados pessoais deixa no lugar do dado ("[telefone omitido]", "[e-mail omitido]"...). */
 const MARCA_OCULTA = /\[[^\]\n]{1,40} omitid[oa]s?\]/u;
 /**
- * Rascunho a gravar quando quem escreve viu o rascunho por `rascunhoVisto` (o assistente vê a versão com dados ocultos):
- * devolver o que viu mantém o original; um texto novo com marca de dado oculto apagaria o dado e é recusado (null).
+ * Rascunho a gravar (`valor`) ou recusa (null). `enviado` null (só no MCP) mantém o rascunho validado pela versão como
+ * está, inclusive sem rascunho (NULL): é o que a listagem devolve para um cartão sem rascunho. Quem viu o rascunho por
+ * `rascunhoVisto` (o assistente vê a versão com dados ocultos): devolver o que viu mantém o original; um texto novo com
+ * marca de dado oculto apagaria o dado e é recusado.
  */
-export function rascunhoParaGravar(enviado: string, original: string | null, rascunhoVisto?: (t: string) => string) {
-  if (!rascunhoVisto) return enviado;
-  if (original !== null && enviado === rascunhoVisto(original).trim()) return original;
-  return MARCA_OCULTA.test(enviado) ? null : enviado;
+export function rascunhoParaGravar(enviado: string | null, original: string | null, rascunhoVisto?: (t: string) => string): { valor: string | null } | null {
+  if (enviado === null) return { valor: original };
+  if (!rascunhoVisto) return { valor: enviado };
+  if (original !== null && enviado === rascunhoVisto(original).trim()) return { valor: original };
+  return MARCA_OCULTA.test(enviado) ? null : { valor: enviado };
 }
 
 export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado, entrada: unknown,
@@ -44,9 +53,10 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
   const item = itens.find(i => i.id === cmd.alvo.id && i.tipo === cmd.alvo.tipo);
   if (!item || item.versao !== cmd.versao) return conflito('A oportunidade mudou. Reabra a fila.');
   if (cmd.operacao === 'adiar' && (!cmd.data || cmd.data <= hoje)) return conflito('Escolha uma data futura.');
-  const rascunho = rascunhoParaGravar(cmd.rascunho, item.rascunho, opcoes.rascunhoVisto);
-  if (rascunho === null) return conflito('O rascunho tem dados ocultos. Revise-o no painel.');
-  if (rascunho.length > LIMITE_RASCUNHO) throw new MarketingError('RASCUNHO_LONGO','O rascunho passa de 1000 caracteres.',400);
+  const gravar = rascunhoParaGravar(cmd.rascunho, item.rascunho, opcoes.rascunhoVisto);
+  if (gravar === null) return conflito('O rascunho tem dados ocultos. Revise-o no painel.');
+  const rascunho = gravar.valor;
+  if (rascunho !== null && rascunho.length > LIMITE_RASCUNHO) throw new MarketingError('RASCUNHO_LONGO','O rascunho passa de 1000 caracteres.',400);
   if (cmd.operacao !== 'adiar' && item.acao) {
     // Revisar ou concluir a ação aberta que a versão validou: o rascunho e o responsável ficam nela e, ao concluir, é
     // ela que vira FEITA. Nenhuma ação substituta é criada.
