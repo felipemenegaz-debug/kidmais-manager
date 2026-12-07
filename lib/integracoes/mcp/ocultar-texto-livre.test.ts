@@ -42,6 +42,30 @@ const CUSTO_ACEITO: [string, string][] = [
   ["nº do pedido: 3456 7890", `no do pedido: ${N}`], ["ana arroba 34567890 ponto com", `ana arroba ${N} ponto com`],
 ];
 
+/**
+ * Camada adicional do Wall-e (nomes, endereço, nascimento), por último. Só oculta a mais; a data com rótulo de
+ * nascimento sai mesmo isolada, e um endereço pode engolir um marcador vizinho (troca por outro marcador).
+ */
+const CAMADA_WALLE: [string, string][] = [
+  ["Meu filho Pedro Henrique faz 5 anos", "Meu filho [nome omitido] faz 5 anos"],
+  ["sou a mãe da Ana Souza, fone 61 99876-5432", `sou a mãe da [nome omitido], fone ${N}`],
+  ["meu nome é Carla, ana@x.com", `meu nome é [nome omitido], ${E}`],
+  ["Rua das Flores, 123, apto 4", "[endereço omitido], apto 4"], ["Avenida Brasil 1500", "[endereço omitido]"],
+  ["SQN 210 bloco B apto 101", "[endereço omitido]"], ["Ligar para (61) 3456-7890, Rua X 12", `Ligar para (${N}, [endereço omitido]`],
+  ["Rua das Flores 34567890 12", `Rua das Flores ${N}`],
+  ["nascimento: 04/12/2020", "nascimento: [data de nascimento omitida]"],
+  ["nasc 12/03/2019 e 34567890", `nasc [data de nascimento omitida] e ${N}`],
+  // sem rótulo de nascimento, a camada não muda a data isolada nem a data com hora
+  ["04/12/2026", "04/12/2026"], ["04/12/2026 10:30", N],
+];
+
+test("ocultador do assistente: a camada do Wall-e oculta nome, endereço e nascimento por último", () => {
+  for (const [entrada, esperado] of CAMADA_WALLE) {
+    assert.equal(ocultar(entrada), esperado, entrada);
+    assert.equal(ocultar(esperado), esperado, `idempotente: ${entrada}`);
+  }
+});
+
 test("ocultador do assistente: formatos comuns de telefone, documento, CEP e e-mail saem ocultos", () => {
   for (const [entrada, esperado] of OCULTADOS) assert.equal(ocultar(entrada), esperado, entrada);
 });

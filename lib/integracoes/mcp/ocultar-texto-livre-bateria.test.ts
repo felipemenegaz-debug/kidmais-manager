@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ocultarTextoLivreParaAssistente as ocultar } from "./ocultar-texto-livre.ts";
+import { MAX_PASSADAS_CAMADA, ocultarComPassadas, ocultarTextoLivreParaAssistente as ocultar } from "./ocultar-texto-livre.ts";
 
 /**
  * Bateria do ocultador do assistente (regra única, Astra r8). O VERIFICADOR abaixo é independente da expressão de
@@ -8,7 +8,8 @@ import { ocultarTextoLivreParaAssistente as ocultar } from "./ocultar-texto-livr
  * (1) nenhum "@" sobra;
  * (2) nenhuma sequência de grupos de dígitos (\p{Nd}) unidos por 1 a 4 caracteres que não são letra nem dígito soma
  *     8 dígitos ou mais, salvo quando a sequência é exatamente uma data civil válida dd/mm/aaaa (ou com "-" ou ".");
- * (3) ocultar é idempotente: ocultar(ocultar(x)) = ocultar(x).
+ * (3) ocultar é idempotente: ocultar(ocultar(x)) = ocultar(x). A camada do Wall-e, por último, é repetida até
+ *     estabilizar; as três afirmações valem sobre a saída final.
  */
 const N = "[número omitido]";
 const E = "[e-mail omitido]";
@@ -67,8 +68,12 @@ export function violacoes(saida: string): string[] {
   return falhas;
 }
 
+/** Maior número de passadas da camada do Wall-e visto nas entradas conferidas (a passada sem mudança conta). */
+let maxPassadas = 0;
 function conferir(entrada: string, falhas: string[]) {
-  const saida = ocultar(entrada);
+  const { texto: saida, passadas } = ocultarComPassadas(entrada);
+  maxPassadas = Math.max(maxPassadas, passadas);
+  if (passadas >= MAX_PASSADAS_CAMADA) falhas.push(`teto de passadas atingido: ${JSON.stringify(entrada)}`);
   const v = violacoes(saida);
   if (v.length) falhas.push(`${JSON.stringify(entrada)} => ${JSON.stringify(saida)} sobras ${JSON.stringify(v)}`);
   if (ocultar(saida) !== saida) falhas.push(`não idempotente: ${JSON.stringify(entrada)} => ${JSON.stringify(saida)} => ${JSON.stringify(ocultar(saida))}`);
@@ -107,7 +112,9 @@ const JUNCOES = [
   "'", '"', "“", "”", "«", "»", "|", "~", "^", "=", "<", ">", "°", "©", "®", "™", "§", "¶", "•", "…", "·", "́",
   "​", "⁠", "­", "😀", "✓", "→", "½", "²",
 ];
-const PALAVRAS = ["a", "x", "Ç", "ñ", "R$", " reais", " adultos", " anos", "h", "@", "＠", " arroba ", " ponto com", "nº ", "RG ", "CEP ", "ana@x.com"];
+const PALAVRAS = ["a", "x", "Ç", "ñ", "R$", " reais", " adultos", " anos", "h", "@", "＠", " arroba ", " ponto com", "nº ", "RG ", "CEP ", "ana@x.com",
+  // gatilhos da camada do Wall-e (nome, endereço, nascimento), que roda por último e não pode desfazer as garantias
+  "Rua das Flores ", "rua ", "Av. ", "SQN ", " bloco B ", "nascimento ", "nasc ", "meu filho ", "sou a mãe da ", " Ana", " Pedro Souza"];
 const DATAS = ["04/12/2026", "31/11/2026", "30/11/2026", "29/02/2027", "29/02/2028", "04-12-2026", "04.12.2026", "4/1/2026", "29/02/1900"];
 
 test("invariantes sobre a saída: 40.000 entradas aleatórias (semente fixa) com todo o alfabeto de junção", () => {
@@ -130,6 +137,9 @@ test("invariantes sobre a saída: 40.000 entradas aleatórias (semente fixa) com
     conferir(entrada, falhas);
   }
   assert.deepEqual(falhas.slice(0, 20), [], `${falhas.length} falhas`);
+  // A camada estabiliza bem abaixo do teto: no máximo 3 passadas (a última sem mudança) nas 40.000 entradas.
+  assert.ok(maxPassadas <= 3, `máximo de passadas observado: ${maxPassadas}`);
+  console.log(`máximo de passadas da camada do Wall-e nas 40.000 entradas: ${maxPassadas}`);
   assert.ok(Date.now() - inicio < 30000, "sem retrocesso catastrófico nas expressões");
 });
 
