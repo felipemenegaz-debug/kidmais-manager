@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { comandoDireto, dataValida, ocultarDadosPessoais, textoDoModeloSeguro, trechoParaRegistro } from '../core.ts';
 import { ALERGIA } from './alergia.ts';
+import { consultaDeFormas } from './formas-pagamento.ts';
 import { desabafoSobreInsistencia, pedidoDeParar, trechoDeOptOutAmplo, trechoFalaDeContato, type PedidoParar } from '../opt-out.ts';
 import { INTENCOES, TEMAS_CONTRATO, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Entidades, type Intencao, type Passagem, type SinaisMensagem, type TemaContrato, type TipoIntencao } from './tipos.ts';
 
@@ -1164,7 +1165,9 @@ const OUTRO_LUGAR = /\b(?:outr[oa]s?|ultim[oa]|antig[oa]|anterior|concorrente)\s
 const semOutroLugar = (t: string) => t.split(/(?<=[.!?\n])/).filter((f) => !OUTRO_LUGAR.test(f)).join(' ');
 export function sinaisLocais(texto: string): SinaisMensagem {
   const t = semAcento(texto);
-  return { reclamacao: RECLAMACAO.test(semOutroLugar(t)), pagamento: false, instrucao: INSTRUCAO.test(t), pagamentoAcao: PAGAMENTO_ACAO.test(t) };
+  return { reclamacao: RECLAMACAO.test(semOutroLugar(t)), pagamento: false, instrucao: INSTRUCAO.test(t),
+    // Astra r3: a mesma regra de pré-venda do resolvedor ativa o sinal ("posso pagar com dinheiro?", "quais as opções de pagamento?").
+    pagamentoAcao: PAGAMENTO_ACAO.test(t) || consultaDeFormas(texto) };
 }
 /**
  * Rodada 18 — pedido de parar com reclamação ("não quero mais propaganda… a festa foi péssima, salgado frio"): o bloqueio

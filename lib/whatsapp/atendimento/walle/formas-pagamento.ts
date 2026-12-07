@@ -18,3 +18,40 @@ export function textoFormasPagamento(regras: RegrasPagamento): string {
   return `As formas de pagamento são: Pix à vista${desconto(regras.pixAvistaPercentual)}, Pix parcelado${desconto(regras.pixParceladoPercentual)} e ${cartao(regras.cartaoRotulo)}. `
     + 'O número de parcelas e as demais condições ficam definidos na contratação.';
 }
+
+// ---- Reconhecimento da pergunta de pagamento (Astra r3, 07/12/2026): uma regra só, usada pelo entendimento e pelo resolvedor.
+const semAcento = (t: string) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Rodada 34: pedido ou aviso sobre o PRÓPRIO pagamento (vai à equipe). */
+export const PAGAMENTO_PESSOAL = /\b(?:me (?:manda|mande|envia|envie|passa|passe|gera|gere)|segunda via|boleto novo|outro boleto|novo boleto|(?:ja )?paguei|pagamos|pix|chave|comprovante|como (?:eu )?(?:pago|faco pra pagar)|onde (?:eu )?pago|(?:meu|minha|o meu|a minha) (?:boleto|parcela|pagamento|mensalidade)\b[^.?!]{0,25}\b(?:venceu|vencid\w*|atrasad\w*|vence (?:hoje|amanha))|(?:venceu|vencid\w*) (?:ontem|hoje|semana passada|mes passado|faz)|nao consegui pagar|nao paguei|vou atrasar|ja atrasei|(?:estou|to|tou) atrasad\w*|atrasei)\b/;
+/** 07/12/2026 (Astra r1, P1): ocorrência com um pagamento já feito ou em curso; nunca recebe as formas de pagamento. */
+export const OCORRENCIA_DE_PAGAMENTO = /\b(?:debitar\w*|debitad\w*|debitou|cobr(?:ad\w*|aram|ou) (?:duas vezes|em dobro|a mais|errad\w*)|cobranca (?:indevida|duplicada|em dobro)|duas vezes no cartao|recusad\w*|negad\w*|nao (?:passou|aprovou|foi aprovad\w*)|estorn\w*|reembols\w*|chargeback|quit\w*|(?:antecipar|adiantar) (?:as |a )?parcelas?)\b/;
+/**
+ * 07/12/2026 (Astra r2, lista positiva decidida por Felipe): só uma PERGUNTA de pré-venda sobre meios aceitos ou
+ * condições recebe as regras da empresa. Lida depois de MEIO_COMO_FORMA ("aceitam cartão?" → "forma de pagamento").
+ * Qualquer outra menção a pagamento ("caiu a primeira parcela?", "lançaram duas parcelas") segue com a equipe.
+ */
+export const CONSULTA_DE_FORMAS = /\b(?:formas? de pagamento|forma pagamento|(?:meios?|condic\w*|opcoes|opcao) de pagamento|(?:voces|vcs|vc|voce) parcel\w*|parcelam|(?:da|daria) (?:pra|para) parcelar|(?:e possivel|posso|podemos|pode|consigo) parcelar|(?:tem|fazem|faz|existe) parcelamento|(?:em )?quantas parcelas\b(?! (?:falta|faltam|resta|restam|ja|eu tenho|tenho|pagas|paguei|vencid\w*|atrasad\w*|em aberto|abert\w*))|quantas vezes (?:(?:eu |a gente )?(?:posso|podemos|consigo|pode|da pra|daria pra|e possivel) )?(?:pagar|dividir|parcelar)|(?:pag\w*|divid\w*|parcel\w*) em quantas vezes|como (?:funciona|funcionam|e|sao|fica|ficam) (?:o |a |os |as )?(?:pagamentos?|formas? de pagamento|condic\w* de pagamento))\b/;
+/**
+ * Astra r3 (filtro estreito decidido por Felipe): sinal de algo que já aconteceu — verbo no passado, tempo passado,
+ * erro, lançamento, saldo que falta. Com ele, a mensagem nunca é pergunta de pré-venda e vai à equipe ("Vocês
+ * parcelaram errado no cartão", "Quantas parcelas ainda faltam?", "Recebem o Pix que enviei ontem?"). Lido no texto
+ * original, antes de o meio virar "forma de pagamento".
+ */
+export const FATO_DE_PAGAMENTO = /\b(?:ontem|anteontem|semana passada|mes passado|hoje cedo|enviei|enviamos|mandei|mandamos|fiz|fizemos|transferi|transferimos|depositei|depositamos|paguei|pagou|pagaram|parcelaram|parcelou|parcelei|parcelamos|dividiram|dividiu|lancad\w*|lancaram|lancou|cobrad\w*|cobraram|cobrou|caiu|cairam|entrou|entraram|compensou|errad\w*|indevid\w*|duplicad\w*|falta|faltam|resta|restam|faltando|restando|vencid\w*|venceu|atrasad\w*)\b/;
+/** Texto sem acento com os meios aceitos já como "forma de pagamento" (MEIO_COMO_FORMA); com fato passado, sem troca. */
+export const textoDePagamento = (texto: string) => {
+  const t = semAcento(texto);
+  return FATO_DE_PAGAMENTO.test(t) ? t : t.replace(MEIO_COMO_FORMA, 'forma de pagamento');
+};
+/** Pergunta de pré-venda sobre formas (lista positiva), sem fato passado, ocorrência nem pedido do próprio pagamento. */
+export const consultaDeFormas = (texto: string) => {
+  const t = textoDePagamento(texto);
+  return CONSULTA_DE_FORMAS.test(t) && !FATO_DE_PAGAMENTO.test(t) && !OCORRENCIA_DE_PAGAMENTO.test(t) && !PAGAMENTO_PESSOAL.test(t);
+};
+/**
+ * 07/12/2026: meio como FORMA aceita ("aceitam pix?", "aceitam depósito?", "posso pagar com cartão?", "dá pra pagar no
+ * pix?") é dúvida de pré-venda, não pedido de pagamento: a frase vira "forma de pagamento" antes das conferências de
+ * pedido e de pagamento próprio. Passado ("receberam o pix?", "fiz o depósito") e chave, comprovante, conta, dados ou
+ * "me manda" continuam pedido ("qual a conta para depósito?" vai à equipe).
+ */
+export const MEIO_COMO_FORMA = /\b(?:aceit(?:a|am|ariam?)(?: (?:pagamento|pagar))?(?: (?:no|na|com|via|por|em|pelo|pela))?|receb(?:e|em)|trabalh(?:a|am) com|(?:da|daria) (?:pra|para) (?:pagar|parcelar|dividir|fazer)(?: (?:no|na|com|via|por|em|pelo|pela))?|pode (?:ser|pagar|parcelar) (?:no|na|com|via|por|em|pelo|pela)|(?:posso|podemos|consigo|conseguimos|e possivel) (?:pagar|parcelar|dividir) (?:no|na|com|via|por|em|pelo|pela))\s+(?:o |a |um |uma )?(?:pix|cartao|cartoes|credito|debito|boleto|cheque|transferencia|deposito|dinheiro|especie)\b(?![^.?!]{0,30}\b(?:chave|comprovante|qr ?code|codigo|conta|agencia|dados|me (?:manda|passa|envia)))/g;
