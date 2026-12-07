@@ -402,8 +402,8 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
   // 01/12/2026: modelo 130 -> 145 para cobrir a 144 (áudio do atendimento) e as colunas 131-145.
-  // 05/12/2026: modelo 145 -> 151 para cobrir as colunas da 147 a 151 (fechamento negociado: propostas e base_preco).
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "151" },
+  // 06/12/2026: modelo 152 para cobrir o fbc em meta_capi_eventos.
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "152" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).

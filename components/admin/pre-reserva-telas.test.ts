@@ -56,6 +56,15 @@ test('configuração explica os dois pré-requisitos e salva com reautenticaçã
   const estado = tela.render('PreReservaConfiguracao');
   assert.match(texto(estado), /orçamento online.*recebedor Pix/);
   assert.equal(achar(achar(estado, 'label', /Piloto ligado/), 'input').props.disabled, true);
+  // 05/12/2026: o Edge punha o e-mail salvo no campo de texto antes da senha. A isca de usuário fica logo antes
+  // da senha, escondida e fora do Tab; não é controlada e não entra no corpo enviado (conferido abaixo).
+  const ordem = elementos(achar(estado, 'form'));
+  const isca = ordem.findIndex((e) => e.props.autoComplete === 'username');
+  assert.ok(isca >= 0);
+  assert.equal(ordem.filter((e) => e.props.autoComplete === 'username').length, 1);
+  assert.match(texto(ordem[isca + 1]), /^Sua senha para salvar/);
+  assert.deepEqual([ordem[isca].props.tabIndex, ordem[isca].props['aria-hidden'], ordem[isca].props.className, ordem[isca].props.onChange],
+    [-1, 'true', 'srOnly', undefined]);
   digitar(estado, /Sua senha/, 'senha sintética');
   await (achar(tela.render('PreReservaConfiguracao'), 'form').props.onSubmit as (e: object) => Promise<void>)({ preventDefault() {} });
   assert.deepEqual(chamadas, ['senha sintética', { habilitada: false, sinalCentavos: 10000, versao: 3 }]);

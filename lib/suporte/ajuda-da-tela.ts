@@ -33,6 +33,7 @@ export const ARTIGO_DA_ROTA: Readonly<Record<string, string>> = {
     '/admin/configuracoes/importar-documentos': 'importar-documentos',
     '/admin/configuracoes/acessos': 'usuarios-e-acessos',
     '/admin/configuracoes/whatsapp': 'conectar-whatsapp',
+    '/admin/configuracoes/meta': 'conectar-whatsapp',
     '/admin/configuracoes/creditos': 'creditos-de-ia',
 };
 

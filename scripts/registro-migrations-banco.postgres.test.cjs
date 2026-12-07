@@ -1330,6 +1330,47 @@ test('151 (fechamento negociado, dados): segue a 148; aplica pelo registro; repe
   ok(await rodar(b, ['--conferir-151']), /JA_APLICADA_POSTCHECK_PASS 151/);
 });
 
+test('152: exige a 151, aceita fbc somente para Lead e recusa deriva do CHECK', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar152 = ['--aplicar-152-autorizado', '--backup', BACKUP];
+  ok(await rodar(b, aplicar152), /ANTECESSORA_PENDENTE 151 sem linha/, 3);
+  for (const id of ['145', '147', '150', '148', '151', '152']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  await sql(b, lerMig('152'));
+  ok(await rodar(b, aplicar152), /JA_APLICADA_POSTCHECK_PASS 152/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '147,151,152']), /POSTCHECK 147 PASS[\s\S]*POSTCHECK 151 PASS[\s\S]*POSTCHECK 152 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+
+  const c = await apoio.conectar(P, b);
+  try {
+    // Copia os CHECKs sem as FKs para testar só o formato e o tipo do evento.
+    await c.query('CREATE TEMP TABLE eventos_teste (LIKE public.meta_capi_eventos INCLUDING CONSTRAINTS INCLUDING DEFAULTS)');
+    const id = '11111111-1111-4111-8111-111111111111';
+    const inserir = (evento, prefixo, fbc) => c.query(`
+      INSERT INTO eventos_teste (empresa_id, fechamento_id, ativacao, evento, event_id, ocorrido_em, hashes_lead, fbc)
+      VALUES ($1, $1, 1, $2, $3, now(), $4, $5)`,
+    [id, evento, prefixo + '-' + id, evento === 'Lead' ? {} : null, fbc]);
+    const fbc = 'fb.1.1764633600000.' + 'a'.repeat(500);
+    for (const [evento, prefixo, valor] of [
+      ['SinalConfirmado', 'sinal', fbc], ['Purchase', 'purchase', fbc],
+      ['Lead', 'lead', 'fb.1.1764633600000.a!'], ['Lead', 'lead', fbc + 'a'],
+      ['Lead', 'lead', fbc + '\n'], ['Lead', 'lead', 'fb.1.123456789.clique'],
+    ]) {
+      await assert.rejects(inserir(evento, prefixo, valor), {code: '23514', constraint: 'kidmais152_fbc_lead'});
+    }
+    await inserir('Lead', 'lead', fbc);
+    await inserir('SinalConfirmado', 'sinal', null);
+    await inserir('Purchase', 'purchase', null);
+  } finally {
+    await c.end();
+  }
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261206_152_meta_capi_fbc_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_152 = 'remover-fbc-vazio';\n" + down), /tentativa ativa no registro/);
+  await sql(b, 'ALTER TABLE public.meta_capi_eventos DROP CONSTRAINT kidmais152_fbc_lead');
+  ok(await rodar(b, aplicar152), /ESTADO_PARCIAL_REVISAR 152 falta kidmais152_fbc_lead/, 1);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

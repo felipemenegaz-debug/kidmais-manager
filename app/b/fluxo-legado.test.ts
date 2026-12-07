@@ -46,6 +46,7 @@ function carregar(rota: string, status = "ATIVA") {
     "next/headers": { headers: async () => new Headers() },
     "components/pre-reserva/MeuPedido": "MeuPedido",
     "components/pre-reserva/origem-meu-pedido": { destinoMeuPedido: () => ({ tipo: "PASSAR" }) },
+    "lib/marketing/meta/lead-publico": { ativacaoMetaPublica: async () => undefined },
     "lib/db/postgres": { db: () => ({}) },
     "lib/comercial/empresa-publica-legada": {
       modoEmpresaPublicaLegada: (codigo: string) => modoEmpresaPublicaLegada(codigo, {
@@ -66,7 +67,13 @@ function carregar(rota: string, status = "ATIVA") {
   return { pagina, consultasNormais };
 }
 
-test("o legado abre as telas globais só com a base, herda os metadados e recusa salões", async () => {
+test("o legado abre as telas globais com a base, herda os metadados e recusa salões", async (t) => {
+  const empresaConfigurada = process.env.AGENDA_PUBLICA_EMPRESA_ID;
+  process.env.AGENDA_PUBLICA_EMPRESA_ID = ID;
+  t.after(() => {
+    if (empresaConfigurada === undefined) delete process.env.AGENDA_PUBLICA_EMPRESA_ID;
+    else process.env.AGENDA_PUBLICA_EMPRESA_ID = empresaConfigurada;
+  });
   for (const rota of ROTAS) {
     const { pagina, consultasNormais } = carregar(rota);
     const entrada = props(CODIGO);
@@ -78,7 +85,7 @@ test("o legado abre as telas globais só com a base, herda os metadados e recusa
     } else {
       const tela = await pagina.default(entrada);
       assert.equal(tela.type, rota === "disponibilidade" ? "DisponibilidadePublica" : "FechamentoWizard");
-      assert.deepEqual(tela.props, { base: CODIGO });
+      assert.deepEqual(tela.props, rota === "disponibilidade" ? { base: CODIGO } : { base: CODIGO, empresaIdMeta: ID });
     }
     assert.deepEqual(consultasNormais, []);
   }

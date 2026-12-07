@@ -363,6 +363,12 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: ['fechamentos', 'fechamento_pacote_snapshots', 'precos_adicional', 'precos_pacote'], funcoes: [],
       referenciadas: ['empresas', 'estabelecimentos', 'memberships', 'pacotes', 'tabelas_preco', 'precos_pacote', 'adicionais', 'precos_adicional',
         'buffet_categorias', 'buffet_itens']}}),
+  '152': congelar({escopo: 'fbc da Meta CAPI: coluna opcional com CHECK somente para Lead; exige a 147 e, no registro, a 151',
+    arquivos: [['precheck', 'database/checks/20261206_152_precheck.sql', '5970f72878402111dffeab316fd4c3f7b70fc117f2edaa282c9b6c64a28c1203'],
+      ['migration', 'database/migrations/20261206_152_meta_capi_fbc.sql', '727c1813b0f80c20fcbce146b48907853cd4efced261443e5bcab3f76f4139b2'],
+      ['postcheck', 'database/checks/20261206_152_postcheck.sql', '84f86b3e69812878dbef31503ecacac8f02e96835f861c2afd7e3426c42c5355']],
+    criados: [coluna('meta_capi_eventos', 'fbc'), restricaoNaTabela('meta_capi_eventos', 'kidmais152_fbc_lead')],
+    privilegios: {criaNoSchema: false, alteradas: ['meta_capi_eventos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -383,7 +389,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return atual === id ? {corpos: carregar(raiz, id)} : {corpos: carregar(raiz, atual), via: atual};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148 e a 151 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151 e a 152 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -629,7 +635,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

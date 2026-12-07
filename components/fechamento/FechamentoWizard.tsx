@@ -26,6 +26,7 @@ import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/ma
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
+import { capturarCliqueNoNavegador, fbcDoNavegador } from "@/components/marketing/meta/CapturarCliqueMeta";
 import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
 import { AvisoGlobal, MensagemCampo, ResumoErros } from "@/components/ui/ErrosFormulario";
@@ -289,7 +290,9 @@ async function lerErroApi(resposta: Response, fallback: string) {
 }
 
 
-export default function FechamentoWizard({ empresa = null, logo = null, base }: { empresa?: string | null; logo?: string | null; base?: string | null } = {}) {
+export default function FechamentoWizard({ empresa = null, logo = null, base, ativacaoMeta, empresaIdMeta }: {
+  empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number; empresaIdMeta?: string;
+} = {}) {
   const marca = useMarcaPublica();
   // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
   const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
@@ -308,6 +311,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
   const envioEmCurso = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [concluido, setConcluido] = useState(false);
+  const [consentimentoMeta, setConsentimentoMeta] = useState<number>();
   const [consultaBuffet, setConsultaBuffet] = useState<{ chave: string; categorias: CategoriaBuffet[] | null } | null>(null);
   const [tentativaBuffet, setTentativaBuffet] = useState(0);
   const [escolhasBuffet,setEscolhasBuffet]=useState<Record<string,string[]>>({});
@@ -487,6 +491,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
         params.get("contexto") === "ADMIN" ||
         params.get("origem") === "ATENDIMENTO_KIDMAIS";
       setOrigemInterna(interna);
+      if (!interna && empresaIdMeta) capturarCliqueNoNavegador(empresaIdMeta, params);
 
       const origemDisponibilidade = params.get("origem") === "DISPONIBILIDADE";
       const dataPreselecionada = params.get("data") ?? "";
@@ -616,7 +621,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
     return () => {
       cancelado = true;
     };
-  }, [router, empresa, base]);
+  }, [router, empresa, base, empresaIdMeta]);
 
   // Início e fim do candidato escolhido (a agenda é a fonte; nada é recalculado na tela).
   const intervaloSelecionado = useMemo(
@@ -1555,6 +1560,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
           ...(!origemInterna && totalCalculado !== null ? { totalExibidoCentavos: Math.round(totalCalculado * 100) } : {}),
           totalCalculado,
           valorInformado,
+          ...(!origemInterna && ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta
+            ? { consentimentoMeta, fbc: fbcDoNavegador(empresaIdMeta) } : {}),
           status: "AGUARDANDO_APROVACAO",
         }),
       });
@@ -3400,6 +3407,20 @@ export default function FechamentoWizard({ empresa = null, logo = null, base }: 
                     : "A contratação é confirmada após a assinatura das duas partes."}</small>
                 </span>
               </div>
+
+              {/* Aceite da Meta (147), pedido de Felipe em 04/12/2026: dentro do cartão da última etapa, logo antes do
+                  envio, com texto claro e sempre opcional (desmarcado; o pedido segue igual sem ele). Só no link público. */}
+              {etapa === ETAPAS.length - 1 && !origemInterna && ativacaoMeta !== undefined && (
+                <label className={styles.metaOptIn} data-aceite-meta="">
+                  <input type="checkbox" checked={consentimentoMeta === ativacaoMeta}
+                    onChange={(e) => setConsentimentoMeta(e.target.checked ? ativacaoMeta : undefined)} />
+                  <span>
+                    <strong>Aceito que os dados deste pedido sejam enviados à Meta (Facebook e Instagram) para medir os anúncios {marca.da}.</strong>
+                    <small>Opcional. O e-mail e o telefone vão codificados, nunca em texto aberto. Se não marcar, seu pedido segue igual. Se você chegou por um anúncio, vai também o código do clique no anúncio.{' '}
+                      <a href="/privacidade#tratamento-de-dados" target="_blank" rel="noopener">Aviso de privacidade</a></small>
+                  </span>
+                </label>
+              )}
             </section>
           )}
 
