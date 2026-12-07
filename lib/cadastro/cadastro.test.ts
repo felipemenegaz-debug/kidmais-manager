@@ -517,6 +517,7 @@ test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da fam�
         'O buffet é o controlador desses dados e a Demerzel Labs atua como operadora.',
         'a criança aparece pelo primeiro nome e pela idade, sem a data de nascimento, e não exibimos CPF nem o telefone completo',
         'com os dados completos que constam deles',
+        'O contrato, o resumo da contratação e os comprovantes que podem ser abertos na área',
         'código de uso único, válido por 10 minutos',
         'pelo prestador de mensageria contratado para os códigos de verificação',
         'sem endereço IP',
