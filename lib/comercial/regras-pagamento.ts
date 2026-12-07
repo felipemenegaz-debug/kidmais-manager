@@ -63,10 +63,16 @@ export function aplicarPromocao(base: RegrasPagamento, promocao: PromocaoPagamen
   };
 }
 
+/** O que identifica a promoção vigente nas regras (null fora dela). A promoção substitui as três formas. */
+export function promocaoDaCondicao(regras: RegrasPagamento): PromocaoNaCondicao | null {
+  return regras.promocao ? { id: regras.promocao.id, nome: regras.promocao.nome } : null;
+}
+
 /** Campos a gravar na condição: o percentual da forma e, se veio de promoção, o id e o nome dela. */
 function campoDaCondicao(regras: RegrasPagamento, forma: FormaComercial): { descontoPercentual: number; promocao?: PromocaoNaCondicao } {
   const descontoPercentual = percentualDaForma(regras, forma);
-  return regras.promocao ? { descontoPercentual, promocao: { id: regras.promocao.id, nome: regras.promocao.nome } } : { descontoPercentual };
+  const promocao = promocaoDaCondicao(regras);
+  return promocao ? { descontoPercentual, promocao } : { descontoPercentual };
 }
 
 /**

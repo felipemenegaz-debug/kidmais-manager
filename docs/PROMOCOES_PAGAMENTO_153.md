@@ -14,10 +14,11 @@ A Gestão de cada buffet cadastra promoções com data em *Configurações › D
 - **Uma promoção por vez.** Duas promoções ativas da mesma empresa não podem ter períodos que se cruzam. Duas camadas impedem isso:
   - o serviço confere antes e responde 409 com o nome da outra promoção;
   - o gatilho `kidmais153_sem_sobreposicao` recusa com 23P01, sob a mesma trava consultiva por empresa.
+  - Gravar promoção ativa em REPEATABLE READ é recusado (55000, `kidmais153_isolamento`): nesse nível a leitura do gatilho usaria um retrato anterior à trava. Os caminhos de escrita do sistema usam READ COMMITTED.
 - **Sem exclusão.** Promoção sai por desativação.
   - Promoção encerrada ou desativada não muda.
   - Promoção que já começou mantém a data de início.
-- **Registro na condição.** A condição do fechamento grava `descontoPercentual` e `promocao: {id, nome}`.
+- **Registro na condição.** A condição do fechamento grava `descontoPercentual` e `promocao: {id, nome}`. A proposta congela a promoção na versão (`pagamento.promocao`) e o aceite a copia para a condição.
   - Revisão e contrato continuam com esse percentual depois que a promoção termina.
   - Na mesma forma de pagamento, `regraNaRevisao` mantém o percentual e a promoção gravados.
 - **Conferência no servidor.** Se o cliente viu 10% e a promoção diz 15% (ela começou ou terminou com ele na tela), a resposta é 409 `REGRAS_PAGAMENTO_MUDARAM` com as regras atuais, inclusive a promoção, e nada é gravado.
@@ -97,4 +98,4 @@ Aplicação:
 ## Rollback
 
 - **Código.** Reverter o commit faz o sistema ignorar a tabela. As condições já gravadas guardam percentual e nome e seguem corretas.
-- **Banco.** O down da 153 recusa enquanto houver promoções. Para forçar, usar `SET kidmais.rollback_153 = 'remover-promocoes-vazias'`, conforme o próprio arquivo de rollback.
+- **Banco.** O down da 153 exige sempre a confirmação `SET kidmais.rollback_153 = 'remover-promocoes-vazias'`, mesmo com a tabela vazia. A confirmação não força nada: o down continua recusando se houver qualquer promoção gravada ou uma tentativa ativa da 153 no registro.

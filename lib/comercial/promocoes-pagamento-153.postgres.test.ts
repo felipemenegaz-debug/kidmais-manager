@@ -233,3 +233,42 @@ test("fechamento público ponta a ponta: 10% exibido na promoção → 409 com a
     restaurarPool();
   }
 });
+
+test("Astra r1: ativa em REPEATABLE READ recusada (55000); encerrada não desativa (409); lista traz a vigente antes de 50+ do histórico", async (t) => {
+  if (!(await regrasPagamentoInstaladas(tx)) || !(await instalada153())) return t.skip("modelo sem a 077 ou a 153");
+  const A = await cenario(a);
+  const gestaoA = await representante(a, A) as TenantComprovado;
+  const hoje = await hojeSp();
+  const d50 = await somar(hoje, 50), d60 = await somar(hoje, 60);
+
+  // RR: o retrato da transação é anterior à trava; o gatilho recusa a ativa e aceita a desativada. SERIALIZABLE e RC passam.
+  await a.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+  try {
+    await assert.rejects(inserir(a, A.empresa, "Em RR", d50, d60, [10, 0, 0]),
+      (e: { code?: string; constraint?: string }) => e.code === "55000" && e.constraint === "kidmais153_isolamento");
+  } finally { await a.query("ROLLBACK"); }
+  await a.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+  try { await inserir(a, A.empresa, "Desativada em RR", d50, d60, [10, 0, 0], false); } finally { await a.query("ROLLBACK"); }
+  await a.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+  try { await inserir(a, A.empresa, "Em SERIALIZABLE", d50, d60, [10, 0, 0]); } finally { await a.query("ROLLBACK"); }
+
+  // Histórico com 55 desativadas e 1 encerrada ainda ativa, mais a vigente criada por último.
+  for (let i = 0; i < 55; i++) {
+    const ini = await somar(hoje, -200 - i * 2);
+    await inserir(a, A.empresa, `Antiga ${i}`, ini, ini, [5, 0, 0], false);
+  }
+  const ontem = await somar(hoje, -1), semanaPassada = await somar(hoje, -7);
+  await inserir(a, A.empresa, "Encerrada", semanaPassada, ontem, [10, 0, 0]);
+  await inserir(a, A.empresa, "Vigente", hoje, await somar(hoje, 2), [15, 0, 5]);
+  const lista = await emTransacao(() => lerPromocoesAdmin(tx, gestaoA));
+  assert.ok(lista.instalada);
+  assert.equal(lista.promocoes[0]!.nome, "Vigente");
+  assert.equal(lista.promocoes[0]!.situacao, "VIGENTE");
+  assert.equal(lista.promocoes.length, 51, "abertas sem limite + 50 do histórico");
+  const encerrada = lista.promocoes.find((p) => p.nome === "Encerrada");
+  assert.ok(encerrada, "a encerrada mais recente está no histórico");
+  assert.equal(encerrada.situacao, "ENCERRADA");
+
+  await rejeita(emTransacao(() => salvarPromocaoAdmin(tx, gestaoA, { acao: "desativar", id: encerrada.id, versao: encerrada.versao }, { requestId: null })), "PROMOCAO_ENCERRADA", 409);
+  assert.equal((await a.query("SELECT ativa FROM empresa_promocoes_pagamento WHERE id = $1::uuid", [encerrada.id])).rows[0].ativa, true, "nada mudou");
+});
