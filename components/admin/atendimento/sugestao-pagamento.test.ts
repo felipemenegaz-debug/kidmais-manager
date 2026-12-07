@@ -9,5 +9,8 @@ test('sugestão de parcelamento: aparece sem resposta de parcelas; some com ela 
   assert.equal(mostrarSugestaoParcelamento([{ pergunta: PERGUNTA_SUGERIDA_PARCELAMENTO }], 30), false);
   assert.equal(mostrarSugestaoParcelamento([{ pergunta: 'Dá pra PARCELAR no cartão?' }], 30), false);
   assert.equal(mostrarSugestaoParcelamento([{ pergunta: 'Pago em quantas vezes?' }], 30), false);
+  assert.equal(mostrarSugestaoParcelamento([{ pergunta: 'Em quantas vezes posso dividir?' }], 30), false);
+  // Astra r2 (P3): "quantas vezes" de outra coisa não esconde a sugestão.
+  assert.equal(mostrarSugestaoParcelamento([{ pergunta: 'Quantas vezes posso visitar antes de pagar?' }], 30), true);
   assert.equal(mostrarSugestaoParcelamento([{ pergunta: 'Tem estacionamento?' }], 1), false);
 });

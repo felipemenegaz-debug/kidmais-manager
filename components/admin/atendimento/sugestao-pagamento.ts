@@ -12,5 +12,6 @@ const semAcento = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLo
 /** Mostra a sugestão enquanto nenhuma resposta (salva ou no formulário) fala de parcelas e ainda cabe uma resposta nova. */
 export function mostrarSugestaoParcelamento(perguntas: { pergunta: string }[], limite: number): boolean {
   if (perguntas.length >= limite) return false;
-  return !perguntas.some((p) => /\b(?:parcel\w*|quantas vezes)\b/.test(semAcento(p.pergunta)));
+  // Astra r2 (P3): "quantas vezes" só conta ligado a pagar, dividir ou parcelar ("quantas vezes posso visitar?" não).
+  return !perguntas.some((p) => /\b(?:parcel\w*|quantas vezes (?:(?:eu |a gente )?(?:posso|podemos|consigo|pode|da pra|daria pra|e possivel) )?(?:pagar|dividir)|(?:pag\w*|divid\w*) em quantas vezes)\b/.test(semAcento(p.pergunta)));
 }

@@ -129,7 +129,8 @@ const textoDe = (t: unknown) => (typeof t === 'string' ? t : (t as { text: strin
 const conexao = {
   query(t: unknown, v?: unknown[]) {
     const s = textoDe(t);
-    if (vez.registro) vez.registro.push(s);
+    // Astra r2: a leitura das regras de pagamento é registrada com o parâmetro, para conferir a empresa lida.
+    if (vez.registro) vez.registro.push(/empresa_regras_pagamento/.test(s) && v?.length ? `${s} -- $1=${String(v[0])}` : s);
     if (vez.falhar?.test(s)) return Promise.reject(new Error('FALHA_SIMULADA_P7B'));
     return vez.cliente!.query(t as string, v);
   },
@@ -196,22 +197,32 @@ async function chamar(v: Versao, empresaId: string, texto: string, contexto: unk
  * Idas da versão nova = as da antiga. `regime`: o texto da consulta que lê o regime; quando dado, a única troca aceita é
  * a consulta de unidades elegíveis de antes por ela (mesma posição). Devolve quantas posições trocaram.
  */
-function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, regime: string | null = null) {
+type PagamentoEsperado = { com077: boolean; empresa: string } | null;
+function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, regime: string | null, pagamento: PagamentoEsperado) {
   // O nome do savepoint do harness é um contador global (mk_sp_N): só o número muda entre as versões.
   const semContador = (l: string[]) => l.map((s) => s.replace(/\bmk_sp_\d+\b/g, 'mk_sp_N'));
   // Formas de pagamento (07/12/2026): fora do regime, a versão nova lê as regras da tela Descontos e formas de pagamento
   // (empresa_regras_pagamento) para o Wall-e responder; é a única ida acrescentada desde as cópias fixas de 8a222af3.
-  // Astra r1: aceita só um bloco contíguo — a sondagem da 077 e, com a tabela, uma leitura das colunas previstas
-  // filtrada por empresa_id. Qualquer outra ida com a tabela (sem filtro, duplicada, fora de ordem) entra na comparação.
+  // Astra r1/r2: contagem exata por caminho. Com `pagamento`, exatamente um bloco contíguo: a sondagem da 077 e, se a
+  // tabela existe no banco do teste, uma leitura das colunas previstas com o empresa_id da empresa testada; sem a tabela,
+  // só a sondagem. Sem `pagamento` (caminho que falha antes), nenhuma ida com a tabela.
   const normal = (s: string) => s.replace(/\s+/g, ' ').trim();
   const SONDA = "SELECT to_regclass('public.empresa_regras_pagamento') IS NOT NULL AS ok";
   const LEITURA = 'SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util FROM public.empresa_regras_pagamento WHERE empresa_id = $1::uuid';
   const brutaNova = semContador(novaBruta);
-  const iSonda = brutaNova.findIndex((s) => normal(s) === SONDA);
-  const bloco = iSonda < 0 ? 0 : normal(brutaNova[iSonda + 1] ?? '') === LEITURA ? 2 : 1;
-  const nova = iSonda < 0 ? brutaNova : [...brutaNova.slice(0, iSonda), ...brutaNova.slice(iSonda + bloco)];
+  const comTabela = brutaNova.filter((s) => /empresa_regras_pagamento/.test(s));
+  let nova = brutaNova;
+  if (!pagamento) {
+    assert.deepEqual(comTabela, [], `${caso}: nenhuma ida às regras de pagamento neste caminho`);
+  } else {
+    const iSonda = brutaNova.findIndex((s) => normal(s) === SONDA);
+    assert.ok(iSonda >= 0, `${caso}: sondagem da 077`);
+    const esperado = pagamento.com077 ? [SONDA, `${LEITURA} -- $1=${pagamento.empresa}`] : [SONDA];
+    assert.deepEqual(brutaNova.slice(iSonda, iSonda + esperado.length).map(normal), esperado, `${caso}: bloco das regras de pagamento`);
+    assert.equal(comTabela.length, esperado.length, `${caso}: ${esperado.length} ida(s) às regras de pagamento`);
+    nova = [...brutaNova.slice(0, iSonda), ...brutaNova.slice(iSonda + esperado.length)];
+  }
   const antiga = semContador(antigaBruta);
-  assert.ok(!nova.some((s) => /empresa_regras_pagamento/.test(s)), `${caso}: só a sondagem e uma leitura por empresa_id das regras de pagamento`);
   assert.equal(nova.length, antiga.length, `${caso}: mesmo número de idas`);
   let trocas = 0;
   for (const [i, s] of nova.entries()) {
@@ -316,8 +327,10 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
         // V5: inércia contra as cópias fixas (C com duas elegíveis e D com uma).
         process.env.AGENDA_PUBLICA_EMPRESA_ID = '00000000-0000-4000-8000-0000000000aa';
         const regime = caso === 'com a 139 fora do regime' ? consultaRegime : null;
+        const com077 = (await a.query("SELECT to_regclass('public.empresa_regras_pagamento') IS NOT NULL AS ok")).rows[0].ok as boolean;
         let comparacoes = 0, trocas = 0;
         for (const E of [C, D]) {
+          const pag: PagamentoEsperado = { com077, empresa: E.empresa };
           const n = await catalogo(nova, E.empresa);
           const o = await catalogo(antiga, E.empresa);
           assert.ok(n.saida.ok, `${caso}: catálogo ${n.saida.erro}`);
@@ -326,7 +339,7 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
           const { pagamento: _pagamento, ...semPagamento } = n.saida.ok as Record<string, unknown>;
           assert.ok(_pagamento, `${caso}: fora do regime o catálogo traz as regras de pagamento`);
           assert.deepEqual({ ok: semPagamento }, o.saida, `${caso}: catálogo igual`);
-          trocas += mesmasIdas(n.sql, o.sql, `${caso}: catálogo`, regime);
+          trocas += mesmasIdas(n.sql, o.sql, `${caso}: catálogo`, regime, pag);
           for (const semEfeito of [false, true]) for (const texto of MENSAGENS) for (const ctx of [{}, contextoDe(E)]) {
             const rn = await chamar(nova, E.empresa, texto, ctx, semEfeito);
             const ro = await chamar(antiga, E.empresa, texto, ctx, semEfeito);
@@ -334,7 +347,7 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
             assert.deepEqual(rn.saida, ro.saida, `${rotulo}: saídas, fontes e contexto iguais`);
             assert.deepEqual(rn.pedidos, ro.pedidos, `${rotulo}: pedido ao modelo igual`);
             assert.equal(rn.modelo, ro.modelo, `${rotulo}: chamadas do modelo iguais`);
-            trocas += mesmasIdas(rn.sql, ro.sql, rotulo, regime);
+            trocas += mesmasIdas(rn.sql, ro.sql, rotulo, regime, pag);
             comparacoes++;
           }
           // Erros: a leitura dos itens do buffet falha (antes da resposta) nas duas versões.
@@ -344,11 +357,11 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
             const eo = await chamar(antiga, E.empresa, MENSAGENS[0], {});
             assert.deepEqual(en.saida, { erro: 'FALHA_SIMULADA_P7B' }, `${caso}: erro propagado`);
             assert.deepEqual(en.saida, eo.saida, `${caso}: mesmo erro`);
-            trocas += mesmasIdas(en.sql, eo.sql, `${caso}: erro`, regime);
+            trocas += mesmasIdas(en.sql, eo.sql, `${caso}: erro`, regime, null);
           } finally { vez.falhar = null; }
         }
         if (regime) assert.ok(trocas > 0, `${caso}: a consulta do regime substituiu a das unidades`);
-        medidas[`V5 ${caso}`] = { comparacoes, trocasDeConsulta: trocas };
+        medidas[`V5 ${caso}`] = { comparacoes, trocasDeConsulta: trocas, com077 };
         if (caso === 'sem a 062') await a.query('ROLLBACK TO SAVEPOINT sem062');
       });
     }
