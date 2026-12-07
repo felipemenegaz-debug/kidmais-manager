@@ -4680,6 +4680,30 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
   const div = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'dividir', pergunta: 'Em quantas vezes posso dividir?' }] }, cfgDiv, ['Em quantas vezes posso dividir?'])).ultima;
   assert.match(texto(div), /Em até 10 vezes no cartão\./);
   assert.ok(!div.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(div));
+
+  // Astra r6, P1: o boleto como objeto de parcelar ou dividir é pedido sobre a cobrança: equipe, sem as regras.
+  for (const t of ['Pode parcelar o boleto, por favor.', 'Pode dividir o boleto, por favor.']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Astra r6, P2: "a gente" é sujeito, não vocativo. A pergunta com meio por preposição continua respondida.
+  for (const t of ['Em quantas vezes a gente pode pagar?', 'Dá pra parcelar?', 'Posso pagar com boleto?', 'Dá pra parcelar no cartão?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+  // Astra r6, P1: com a classificação do modelo (DUVIDA sem pergunta cadastrada; CONTRATO de pagamento sem modelo de
+  // contrato), a resposta pelas regras encerra o assunto: nada de "não tenho cadastrada" e nenhuma passagem.
+  const { fontes: fontesR6 } = fontesFake();
+  fontesR6.contratoDaEmpresa = async () => null as never;
+  for (const [t, tipo, tema] of [['Aceitam Pix?', 'DUVIDA', null], ['Como funciona o pagamento?', 'CONTRATO', 'PAGAMENTO']] as const) {
+    const ent = revalidarEntendimento(saidaModelo([{ tipo, trecho: t, perguntaId: null, tema }]), t, catReg);
+    const r = await resolverWallE({ texto: t, entendimento: ent, contexto: {}, config, catalogos: catReg, agora: `${HOJE}T15:00:00.000Z` }, fontesR6);
+    assert.match(texto(r), FORMAS, t);
+    assert.doesNotMatch(texto(r), /não tenho cadastrada|Vou pedir à equipe|a equipe ajuda/, t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
 });
 
 test('fatia 8 — passagem fora do horário da equipe: frase fixa de retorno por código; dentro do horário ou sem horário, texto de sempre', async () => {

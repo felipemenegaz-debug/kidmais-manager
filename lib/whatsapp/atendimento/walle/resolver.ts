@@ -1528,6 +1528,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
     if (intencoes.some((i) => i.tipo === 'CONTRATAR') && !intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) passar(e, 'CONTRATACAO');
     intencoes = intencoes.filter((i) => ['CONTRATO_PROPRIO', 'HUMANO', 'NEGOCIACAO'].includes(i.tipo));
   }
+  // Astra r6 (P1): as regras já responderam a mensagem inteira, que é uma pergunta fechada de pré-venda. A classificação
+  // do modelo (DUVIDA sem pergunta cadastrada, CONTRATO de pagamento sem modelo, saudação) não acrescenta resposta nem passagem.
+  if (formasPelasRegras) intencoes = [];
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
   for (const i of intencoes) {
@@ -1579,7 +1582,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Rodada 19: com a festa já contratada, a equipe responde a mensagem inteira (sem a frase de "parte não cadastrada").
   // Rodada 19: idem quando a mensagem já vai para a equipe por alergia, reclamação, pedido de pessoa, pagamento ou
   // negociação — a frase de "parte não cadastrada" só serve quando o resto foi respondido pelo Wall-e.
-  if (!minimoGeralPedido && entendimento.semFonte?.length && !intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO') && !e.encaminhar.some((m) => ['RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PEDIDO_CLIENTE', 'PAGAMENTO', 'NEGOCIACAO'].includes(m))) { dizer(e, entendimento.semFonte.length > 1 ? 'Algumas perguntas da sua mensagem eu não tenho cadastradas para responder por aqui.' : 'Uma parte da sua mensagem eu não tenho cadastrada para responder por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); }
+  if (!minimoGeralPedido && !formasPelasRegras && entendimento.semFonte?.length && !intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO') && !e.encaminhar.some((m) => ['RESTRICAO_ALIMENTAR', 'RECLAMACAO', 'PEDIDO_CLIENTE', 'PAGAMENTO', 'NEGOCIACAO'].includes(m))) { dizer(e, entendimento.semFonte.length > 1 ? 'Algumas perguntas da sua mensagem eu não tenho cadastradas para responder por aqui.' : 'Uma parte da sua mensagem eu não tenho cadastrada para responder por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); }
 
   // Rodada 40: "tem essa data?", "quero reservar", "quero fechar": o link PÚBLICO de disponibilidade/fechamento da empresa
   // (o mesmo para todos; diferente do link individual de contrato). Não sai com proteção, pedido de pessoa, reclamação ou

@@ -49,18 +49,24 @@ export const textoDePagamento = (texto: string) => {
  * convite, conversei ontem) mantém o comportamento de antes: a equipe. Algumas perguntas válidas ficam sem resposta
  * automática; nenhum relato de pagamento feito recebe resposta de venda.
  */
-const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|gente|moca|moco|amigo|amiga)\b/g;
+const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
 const MEIO = '(?:pix|cartao(?: de (?:credito|debito))?|cartoes(?: de (?:credito|debito))?|credito|debito|boleto|cheque|transferencia(?: bancaria)?|deposito|dinheiro|especie)';
 const ART = '(?:(?:no|na|com|em|via|pelo|pela|por) )?(?:o |a |um |uma )?';
 const MEIOS = ART + MEIO + '(?:(?: ou | e | )' + ART + MEIO + ')*';
-const NO_MEIO = '(?: ' + ART + MEIO + ')?';
+// Astra r6: depois de parcelar, dividir ou parcelamento, o meio só com preposição ("no cartão"); "o boleto" seria o objeto.
+const PREP = '(?:no|na|com|em|via|pelo|pela|por) (?:o |a |um |uma )?';
+const MEIOS_COM_PREPOSICAO = PREP + MEIO + '(?:(?: ou | e )' + ART + MEIO + ')*';
+const NO_MEIO = '(?: ' + MEIOS_COM_PREPOSICAO + ')?';
 const VOCES = '(?:voces |vcs |vc |voce )?';
 const PERGUNTA_FECHADA = new RegExp('^(?:' + [
   '(?:quais|qual) (?:sao |seriam |e |seria )?(?:as |a |os |o )?(?:formas?|opcoes|opcao|meios?|condicoes|condicao) de pagamento',
   '(?:as |a )?(?:formas?|opcoes|meios?|condicoes) de pagamento',
   'como (?:funciona|funcionam|e|sao|fica|ficam) (?:o |a |os |as )?(?:pagamento|pagamentos|formas? de pagamento|condicoes de pagamento)',
   VOCES + '(?:aceitam|aceita|recebem|recebe|trabalham com|trabalha com) (?:pagamento |pagar )?' + MEIOS,
-  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:pagar|parcelar|dividir|ser)(?: o pagamento)? ' + MEIOS,
+  // Astra r6: com parcelar ou dividir, o meio só entra com preposição ("parcelar no cartão"); "parcelar o boleto" é pedido sobre
+  // a cobrança e vai à equipe. Pagar ou ser aceitam o meio direto ("posso pagar pix?").
+  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:pagar|ser)(?: o pagamento)? ' + MEIOS,
+  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:parcelar|dividir)(?: o pagamento)? ' + MEIOS_COM_PREPOSICAO,
   VOCES + 'parcelam' + NO_MEIO,
   '(?:da pra|da para|daria pra|e possivel|posso|podemos|pode|consigo) parcelar' + NO_MEIO,
   VOCES + '(?:tem|fazem|faz) parcelamento' + NO_MEIO,
