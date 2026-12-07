@@ -16,7 +16,7 @@ export const CLAUSULAS_POR_TEMA: Record<TemaContrato, number[]> = {
   CANCELAMENTO: [9], REMARCACAO: [9], INADIMPLENCIA: [7], CONVIDADOS: [3, 4], CORTESIA: [4], HORARIOS: [8], DANOS: [15],
   BEBIDAS: [11], LIMPEZA: [14], BALOES: [17], LEMBRANCINHAS: [5], GERAL: [], PAGAMENTO: [], SINAL: [],
 };
-/** Modelo de referência para as cláusulas que não variam entre pacotes (só a 3 traz o valor do excedente do pacote). */
+/** Modelo de referência para as cláusulas que não variam entre pacotes (a 3 e a 5 variam por pacote e vêm do modelo do pacote em clausulasDoTema). */
 const PACOTE_REFERENCIA = 'COMPLETA';
 
 export type ClausulaVigente = { numero: number; texto: string; sha256: string };
