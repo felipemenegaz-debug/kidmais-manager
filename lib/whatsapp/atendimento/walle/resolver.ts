@@ -1369,7 +1369,10 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // PRÓPRIO pagamento (segunda via, boleto novo, "o meu venceu ontem", "já paguei atrasado", pix) continua com a equipe.
   const tPag = textoDePagamento(entrada.texto);
   const duvidaDeAtraso = entendimento.intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'INADIMPLENCIA') && DUVIDA_GERAL_ATRASO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag);
-  const pedidoDePagamento = !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(tPag);
+  // Astra r4 (modelo fechado): a mensagem inteira é pergunta de pré-venda conhecida ("aceitam cartão ou pix?"): o meio
+  // citado não é pedido nem aviso de pagamento.
+  const preVenda = !!catalogos.pagamento && consultaDeFormas(entrada.texto);
+  const pedidoDePagamento = !preVenda && !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(tPag);
   const protecao = !!entendimento.alergia || !!s?.reclamacao || pedidoDePagamento || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
@@ -1379,8 +1382,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // meios ou condições de pagamento, parcelamento, "aceitam cartão?"), sem pedido ou aviso do próprio pagamento e sem festa
   // já contratada: com pergunta cadastrada respondida, fica na resposta do buffet (sem passar); sem ela, a equipe combina,
   // com frase de pré-venda. Pedido ou aviso (pix, comprovante, segunda via, "paguei") continua igual.
-  const duvidaDeCondicao = !!s?.pagamentoAcao && !pedidoDePagamento && CONDICAO_DE_PAGAMENTO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag)
-    && !OCORRENCIA_DE_PAGAMENTO.test(tPag) && !FATO_DE_PAGAMENTO.test(tPag) && !entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
+  const duvidaDeCondicao = (preVenda || (!!s?.pagamentoAcao && !pedidoDePagamento && CONDICAO_DE_PAGAMENTO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag)
+    && !OCORRENCIA_DE_PAGAMENTO.test(tPag) && !FATO_DE_PAGAMENTO.test(tPag))) && !entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   // A pergunta cadastrada que respondeu precisa ser de pagamento ("aceitam cartão? tem estacionamento?" não fica só no estacionamento).
   const condicaoCadastrada = duvidaDeCondicao && respostaAprovadaDePagamento(entendimento, catalogos);
   // 07/12/2026 (decisão de Felipe): sem resposta cadastrada, a dúvida de condição é respondida pelas regras da empresa

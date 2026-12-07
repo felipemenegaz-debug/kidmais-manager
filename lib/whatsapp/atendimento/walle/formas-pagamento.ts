@@ -43,10 +43,44 @@ export const textoDePagamento = (texto: string) => {
   const t = semAcento(texto);
   return FATO_DE_PAGAMENTO.test(t) ? t : t.replace(MEIO_COMO_FORMA, 'forma de pagamento');
 };
-/** Pergunta de pré-venda sobre formas (lista positiva), sem fato passado, ocorrência nem pedido do próprio pagamento. */
+/**
+ * Astra r4 (modelo fechado decidido por Felipe): a resposta pelas regras só sai quando a MENSAGEM INTEIRA, sem saudação
+ * e cortesia, é uma das perguntas de pré-venda conhecidas. Qualquer outra palavra (pendentes, que acabei de fazer, de
+ * convite, conversei ontem) mantém o comportamento de antes: a equipe. Algumas perguntas válidas ficam sem resposta
+ * automática; nenhum relato de pagamento feito recebe resposta de venda.
+ */
+const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|obrigad[oa]s?|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|gente|moca|moco|amigo|amiga)\b/g;
+const MEIO = '(?:pix|cartao(?: de (?:credito|debito))?|cartoes(?: de (?:credito|debito))?|credito|debito|boleto|cheque|transferencia(?: bancaria)?|deposito|dinheiro|especie)';
+const ART = '(?:(?:no|na|com|em|via|pelo|pela|por) )?(?:o |a |um |uma )?';
+const MEIOS = ART + MEIO + '(?:(?: ou | e | )' + ART + MEIO + ')*';
+const NO_MEIO = '(?: ' + ART + MEIO + ')?';
+const VOCES = '(?:voces |vcs |vc |voce )?';
+const PERGUNTA_FECHADA = new RegExp('^(?:' + [
+  '(?:quais|qual) (?:sao |seriam |e |seria )?(?:as |a |os |o )?(?:formas?|opcoes|opcao|meios?|condicoes|condicao) de pagamento',
+  '(?:as |a )?(?:formas?|opcoes|meios?|condicoes) de pagamento',
+  'como (?:funciona|funcionam|e|sao|fica|ficam) (?:o |a |os |as )?(?:pagamento|pagamentos|formas? de pagamento|condicoes de pagamento)',
+  VOCES + '(?:aceitam|aceita|recebem|recebe|trabalham com|trabalha com) (?:pagamento |pagar )?' + MEIOS,
+  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:pagar|parcelar|dividir|ser)(?: o pagamento)? ' + MEIOS,
+  VOCES + 'parcelam' + NO_MEIO,
+  '(?:da pra|da para|daria pra|e possivel|posso|podemos|pode|consigo) parcelar' + NO_MEIO,
+  VOCES + '(?:tem|fazem|faz) parcelamento' + NO_MEIO,
+  '(?:em )?quantas (?:vezes|parcelas)(?: (?:eu |a gente )?(?:posso|podemos|da pra|e possivel|consigo|pode) (?:pagar|parcelar|dividir))?' + NO_MEIO,
+  '(?:eu )?(?:posso |podemos |da pra |consigo )?(?:pagar|parcelar|dividir) em quantas (?:vezes|parcelas)' + NO_MEIO,
+].join('|') + ')(?: (?:ai|ai voces|voces|com voces|de voces))?$');
+/**
+ * Vocabulário de pagamento ou de transação. Frase sem nenhuma dessas palavras ("Vocês têm estacionamento?", "Conversei
+ * com vocês ontem.") não entra na conferência; frase com qualquer uma precisa ser inteira uma pergunta conhecida.
+ */
+const FALA_DE_PAGAMENTO = /\b(?:pag\w*|parcel\w*|divid\w*|pix|cart(?:ao|oes)|boletos?|deposit\w*|transfer\w*|dinheiro|especie|cheques?|debit\w*|credito|cobr\w*|sinal|entrada|estorn\w*|reembols\w*|quit\w*|comprovante|chave|conta|agencia|fatura\w*|recibos?|nota fiscal|venc\w*|atras\w*|caiu|cairam|receb\w*|envi\w*|mandei|mandamos|mandou|fiz|fizemos|fez|saldo|restante|resto|falta\w*|resta\w*|pendente\w*|errad\w*|indevid\w*|duplicad\w*|lanc\w*|valor\w*|forma|formas|meios?|condic\w*|opcao|opcoes|aceit\w*|quantas|vezes)\b/;
+const fraseLimpa = (f: string) => f.replace(/[^a-z0-9 ]+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
+  .replace(/^(?:e ai |e |ai |entao )+/, '');
+/**
+ * Pergunta de pré-venda conhecida sobre formas de pagamento: há ao menos uma frase de pagamento e TODA frase que fala de
+ * pagamento (sem saudação nem cortesia) é inteira uma das perguntas fechadas. Frases separadas por . ? ! ou quebra de linha.
+ */
 export const consultaDeFormas = (texto: string) => {
-  const t = textoDePagamento(texto);
-  return CONSULTA_DE_FORMAS.test(t) && !FATO_DE_PAGAMENTO.test(t) && !OCORRENCIA_DE_PAGAMENTO.test(t) && !PAGAMENTO_PESSOAL.test(t);
+  const frases = semAcento(texto).split(/[.?!;\n]+/).map(fraseLimpa).filter((f) => FALA_DE_PAGAMENTO.test(f));
+  return frases.length > 0 && frases.every((f) => PERGUNTA_FECHADA.test(f));
 };
 /**
  * 07/12/2026: meio como FORMA aceita ("aceitam pix?", "aceitam depósito?", "posso pagar com cartão?", "dá pra pagar no
@@ -54,4 +88,4 @@ export const consultaDeFormas = (texto: string) => {
  * pedido e de pagamento próprio. Passado ("receberam o pix?", "fiz o depósito") e chave, comprovante, conta, dados ou
  * "me manda" continuam pedido ("qual a conta para depósito?" vai à equipe).
  */
-export const MEIO_COMO_FORMA = /\b(?:aceit(?:a|am|ariam?)(?: (?:pagamento|pagar))?(?: (?:no|na|com|via|por|em|pelo|pela))?|receb(?:e|em)|trabalh(?:a|am) com|(?:da|daria) (?:pra|para) (?:pagar|parcelar|dividir|fazer)(?: (?:no|na|com|via|por|em|pelo|pela))?|pode (?:ser|pagar|parcelar) (?:no|na|com|via|por|em|pelo|pela)|(?:posso|podemos|consigo|conseguimos|e possivel) (?:pagar|parcelar|dividir) (?:no|na|com|via|por|em|pelo|pela))\s+(?:o |a |um |uma )?(?:pix|cartao|cartoes|credito|debito|boleto|cheque|transferencia|deposito|dinheiro|especie)\b(?![^.?!]{0,30}\b(?:chave|comprovante|qr ?code|codigo|conta|agencia|dados|me (?:manda|passa|envia)))/g;
+export const MEIO_COMO_FORMA = /\b(?:aceit(?:a|am|ariam?)(?: (?:pagamento|pagar))?(?: (?:no|na|com|via|por|em|pelo|pela))?|receb(?:e|em)|trabalh(?:a|am) com|(?:da|daria) (?:pra|para) (?:pagar|parcelar|dividir|fazer)(?: (?:no|na|com|via|por|em|pelo|pela))?|pode (?:ser|pagar|parcelar) (?:no|na|com|via|por|em|pelo|pela)|(?:posso|podemos|consigo|conseguimos|e possivel) (?:pagar|parcelar|dividir) (?:no|na|com|via|por|em|pelo|pela))\s+(?:o |a |um |uma )?(?:pix|cartao(?! de (?:convite|visita|aniversario|natal|agradecimento|lembranca))|cartoes|credito|debito|boleto|cheque|transferencia|deposito|dinheiro|especie)\b(?![^.?!]{0,30}\b(?:chave|comprovante|qr ?code|codigo|conta|agencia|dados|me (?:manda|passa|envia)|que|acab\w* de))/g;

@@ -4622,7 +4622,21 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     assert.ok(r.passagem && ['PAGAMENTO', 'RECLAMACAO'].includes(r.passagem.motivo), `${t}: ${r.passagem?.motivo}`);
   }
   // Astra r3, P2: a mesma regra de pré-venda no entendimento e no resolvedor, pelo fluxo completo.
-  for (const t of ['Posso pagar com dinheiro?', 'Quais as opções de pagamento?', 'Aceitam pagamento no cartão?', 'Aceitam Pix?']) {
+  // Astra r4 (modelo fechado): mensagem que não é inteira uma pergunta de pré-venda conhecida não recebe as regras.
+  for (const t of ['Quantas parcelas estão pendentes?', 'Recebem o Pix que acabei de fazer?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Frase com fala de pagamento fora do modelo ("Paguei ontem.") bloqueia a resposta, mesmo com uma pergunta conhecida.
+  for (const t of ['Aceitam cartão de convite?', 'Paguei ontem. Aceitam cartão?', 'Fiz o pix. Aceitam cartão?', 'Aceitam cartão, já paguei metade']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+  }
+  for (const t of ['Posso pagar com dinheiro?', 'Quais as opções de pagamento?', 'Aceitam pagamento no cartão?', 'Aceitam Pix?',
+    'Aceitam cartão ou Pix?', 'Aceitam Pix ou cartão?', 'Aceitam cartão de crédito?', 'Oi, boa tarde! Quais as formas de pagamento?',
+    // Frase sem fala de pagamento não entra na conferência (Astra r4).
+    'Conversei com vocês ontem. Aceitam cartão?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), FORMAS, t);
     assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
