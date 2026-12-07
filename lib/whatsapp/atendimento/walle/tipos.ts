@@ -1,3 +1,4 @@
+import type { RegrasPagamento } from '../../../comercial/regras-pagamento.ts';
 import type { PedidoParar } from '../opt-out.ts';
 
 /**
@@ -108,6 +109,11 @@ export type Catalogos = {
   itensBuffet?: string[];
   hoje: string;                   // AAAA-MM-DD na operação (America/Sao_Paulo)
   /**
+   * Regras de pagamento da empresa (Configurações → Descontos e formas de pagamento; 077). Ausente: o Wall-e não fala das
+   * formas e a dúvida de condição segue com a equipe, como antes. Nunca vai ao modelo de entendimento.
+   */
+  pagamento?: RegrasPagamento;
+  /**
    * U2r 7b (decisão de Felipe, 03/12/2026): empresa no regime de várias unidades (139). Presente SÓ no regime; aí o
    * catálogo é o mínimo (sem unidades, turnos nem itens do buffet) e o Wall-e passa toda mensagem à equipe.
    */
@@ -163,6 +169,8 @@ export type Fonte =
   | { tipo: 'CONFIGURACAO'; perguntaId: string }
   /** Rodada 34: os períodos cadastrados na configuração da agenda (início e fim de cada horário). */
   | { tipo: 'PERIODOS_AGENDA' }
+  /** Formas de pagamento e descontos da tela Descontos e formas de pagamento (077). */
+  | { tipo: 'REGRAS_PAGAMENTO' }
   | { tipo: 'LINK_CONTRATO' }
   /** Rodada 40: link público da página de disponibilidade/fechamento (o mesmo para todos; não reserva nada). */
   | { tipo: 'LINK_DISPONIBILIDADE' }

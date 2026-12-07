@@ -3019,3 +3019,35 @@ Validação local: 262 testes passaram, TypeScript e ESLint passaram; revisão i
 Felipe autorizou seguir e finalizar integração/publicação no staging. PR #335 confirmada merged (3d024547); a correção incremental foi transportada sem conflito para branch codex/walle-respostas-diretas-20261106, base staging 3c7ba59a. Os três arquivos de implementação/teste não tinham mudanças concorrentes entre as bases. Os 262 testes pertinentes passaram novamente. Não há migration ou alteração de configuração neste delta. Revisão independente anterior aprovada; conferência sobre base atual solicitada. Publicação depende da conclusão das validações e do deploy de documentação já em andamento no staging. Produção permanece na branch production, auto-deploy desligado; web staging manual e worker staging automático.
 
 **Base 3c7ba59a validada:** 262 testes pertinentes, build webpack completo (inclui TypeScript) e diff-check passaram. ESLint do mesmo delta aprovado. review_respostas aprovou novamente contra essa base; código pronto para PR de staging.
+
+### Formas de pagamento pelas regras da empresa — 07/12/2026 (local, sem commit)
+
+Problema: perguntas como "quais as formas de pagamento?", "aceitam cartão?" ou "vocês parcelam?" iam para a equipe como
+pergunta sem fonte, embora a empresa já tenha as regras na tela **Descontos e formas de pagamento**.
+
+Decisão de Felipe (abordagem híbrida, sem migration):
+
+- O Wall-e responde pelas regras estruturadas da empresa (`empresa_regras_pagamento`, migration 077): Pix à vista,
+  Pix parcelado e cartão de crédito, com os percentuais de desconto e o rótulo do cartão. Sem a 077, usa as mesmas
+  regras públicas de antes da 077 que a página pública já usa (`REGRAS_PUBLICAS_ANTES_DA_077`). A fonte da resposta é
+  `REGRAS_PAGAMENTO` ("Descontos e formas de pagamento" no Testar).
+- Depois de responder, o Wall-e continua o atendimento sozinho (como numa pergunta frequente).
+- O que as regras não guardam (número de parcelas, boleto, dinheiro): a resposta diz que fica definido na contratação.
+  A tela de configuração do Wall-e sugere a pergunta "Em quantas vezes posso parcelar?" com resposta vazia, para a
+  empresa escrever a própria resposta aprovada. A sugestão some quando já existe pergunta sobre parcelas.
+- Uma resposta aprovada idêntica à pergunta continua vencendo as regras.
+- Pagamento de uma festa (chave Pix, comprovante, "paguei o sinal", "receberam o pix?") continua indo para a equipe.
+
+Limite conhecido: a resposta aprovada sobre parcelamento vale só para a pergunta igual (regra "só igualdade" de 27/11).
+Outras formas de perguntar recebem a resposta pelas regras.
+
+Arquivos: `walle/formas-pagamento.ts` (texto), `walle/resolver.ts` (`dizerFormasPagamento`, `PIX_COMO_FORMA`),
+`walle/entendimento.ts` (sinal "quantas vezes/como funciona o pagamento"), `walle/fontes-postgres.ts`
+(`catalogosWallE` lê as regras fora do regime de várias unidades), `walle/tipos.ts` (`Catalogos.pagamento`, fonte
+`REGRAS_PAGAMENTO`), `components/admin/atendimento/sugestao-pagamento.ts` e `ConfiguracaoAtendimento.tsx` (sugestão).
+O teste de inércia V5 de `regime-unidades-u2r-p7b.postgres.test.ts` passa a aceitar, só fora do regime, a leitura de
+`empresa_regras_pagamento` e o campo `pagamento` do catálogo.
+
+Testes: suítes sem banco do Wall-e e do atendimento, 1.068 passam. A única falha (`interpretacoes-gravadas` r31 × h32)
+é anterior e igual no staging limpo. tsc e ESLint estão limpos nos arquivos alterados. As suítes PostgreSQL não rodaram
+localmente: ficam puladas sem o opt-in do cluster descartável e precisam da rodada `check:v1:postgres` ou do CI.

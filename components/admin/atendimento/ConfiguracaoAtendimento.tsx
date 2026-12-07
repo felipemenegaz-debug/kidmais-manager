@@ -5,6 +5,7 @@ import { adminFetch } from '@/lib/http/admin-fetch';
 import { LIMITE_PERGUNTAS_APROVADAS, type ConfiguracaoAtendimento as Configuracao } from '@/lib/whatsapp/atendimento/core';
 import { perguntaComDadoPessoal } from '@/lib/whatsapp/atendimento/sem-fonte-texto';
 import PerguntasSemFonte from './PerguntasSemFonte';
+import { mostrarSugestaoParcelamento, PERGUNTA_SUGERIDA_PARCELAMENTO } from './sugestao-pagamento';
 import TestarWallE from './TestarWallE';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
 import { DIAS_SEMANA, LIMITE_EMAILS_AVISO, NOME_DIA, type DiaSemana, type HorarioEquipe } from '@/lib/whatsapp/atendimento/horario';
@@ -72,6 +73,13 @@ export default function ConfiguracaoAtendimento() {
     setConfig({ ...config, perguntas: [...config.perguntas, { id, pergunta: '', resposta: '' }] });
     if (grupoId) { setVinculos(v => ({ ...v, [id]: grupoId })); window.setTimeout(() => document.getElementById('pergunta-' + id)?.focus(), 0); }
   }
+  /** Sugestão de parcelamento: a pergunta vem escrita; a resposta começa vazia e recebe o foco (a empresa escreve). */
+  function usarSugestaoParcelamento() {
+    if (!config || config.perguntas.length >= LIMITE_PERGUNTAS_APROVADAS) return;
+    const id = 'faq_' + crypto.randomUUID().slice(0, 8);
+    setConfig({ ...config, perguntas: [...config.perguntas, { id, pergunta: PERGUNTA_SUGERIDA_PARCELAMENTO, resposta: '' }] });
+    window.setTimeout(() => document.getElementById('resposta-' + id)?.focus(), 0);
+  }
   /** Pergunta salva com o mesmo id e o mesmo texto: o servidor aceita (exceção das antigas); a tela só aponta as novas ou alteradas. */
   const salvasPorId = new Map((dados?.configuracao?.perguntas ?? []).map(p => [p.id, p.pergunta]));
   const perguntaInvalida = (p: { id: string; pergunta: string }) => salvasPorId.get(p.id)?.trim() !== p.pergunta.trim() && perguntaComDadoPessoal(p.pergunta);
@@ -106,6 +114,12 @@ export default function ConfiguracaoAtendimento() {
         <p className={styles.nota}>Perguntas frequentes com a resposta exata da empresa. São usadas como estão; nada de preço, desconto, disponibilidade ou condição é criado.</p>
         {config.perguntas.map((p, index) => <fieldset key={p.id}><legend>Resposta {index + 1}</legend><label>Pergunta do cliente<input id={'pergunta-' + p.id} value={p.pergunta} placeholder="Escreva de forma geral, sem nome nem contato" required minLength={3} maxLength={250} aria-invalid={perguntaInvalida(p) || undefined} aria-describedby={perguntaInvalida(p) ? 'pergunta-dado-' + p.id : undefined} onChange={e => setConfig({ ...config, perguntas: config.perguntas.map((x, i) => i === index ? { ...x, pergunta: e.target.value } : x) })} /></label>{perguntaInvalida(p) && <p id={'pergunta-dado-' + p.id} className={styles.erro}>Esta pergunta tem dado pessoal ou um trecho omitido. Reescreva de forma geral, sem dados do cliente.</p>}<label>Resposta aprovada<textarea id={'resposta-' + p.id} value={p.resposta} required minLength={3} maxLength={1500} onChange={e => setConfig({ ...config, perguntas: config.perguntas.map((x, i) => i === index ? { ...x, resposta: e.target.value } : x) })} /></label><button type="button" onClick={() => setConfig({ ...config, perguntas: config.perguntas.filter((_, i) => i !== index) })}>Remover resposta<span className={styles.oculto}> {index + 1}</span></button></fieldset>)}
         <button type="button" disabled={esgotado} onClick={() => criarResposta()}>Adicionar resposta</button>
+        {dados.wallE?.disponivel && mostrarSugestaoParcelamento(config.perguntas, LIMITE_PERGUNTAS_APROVADAS) && <div className={styles.semFonte} role="note" aria-labelledby="sugestao-parcelamento">
+          <h4 id="sugestao-parcelamento">Sugestão: parcelamento</h4>
+          <p className={styles.nota}>O Wall-e já informa as formas de pagamento e os descontos cadastrados em <Link href="/admin/configuracoes/descontos">Descontos e formas de pagamento</Link>. Em quantas vezes o cliente pode parcelar (e se aceita boleto ou dinheiro) não fica lá: sem uma resposta aprovada, ele diz que isso é definido na contratação.</p>
+          <p className={styles.nota}>A resposta aprovada vale para a pergunta escrita exatamente assim. As outras formas de perguntar continuam recebendo as formas de pagamento cadastradas.</p>
+          <div><button type="button" onClick={usarSugestaoParcelamento}>Responder “{PERGUNTA_SUGERIDA_PARCELAMENTO}”</button></div>
+        </div>}
         {esgotado && <p className={styles.limiteEsgotado} role="status">Limite de {LIMITE_PERGUNTAS_APROVADAS} respostas aprovadas atingido: remova uma resposta para criar outra.</p>}
         {dados.wallE?.disponivel && <PerguntasSemFonte salvas={dados.configuracao?.perguntas ?? []} formulario={config.perguntas} vinculos={vinculos} limite={LIMITE_PERGUNTAS_APROVADAS} onCriar={criarResposta} />}
       </section>

@@ -4532,6 +4532,44 @@ test('formas de pagamento na pré-venda: resposta cadastrada sem passar; sem ela
   }
 });
 
+// 07/12/2026 (decisão de Felipe): com as regras de pagamento da empresa no catálogo, a dúvida de condição é respondida por
+// elas e o Wall-e segue o atendimento (sem passar). Resposta cadastrada continua antes; pedido ou aviso, com a equipe.
+test('formas de pagamento pelas regras da empresa: responde sem passar; cadastrada antes; pedido ou aviso com a equipe', async () => {
+  const regras = { pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: 'Cielo', descontoDiaUtil: true };
+  const catReg: Catalogos = { ...catalogos, pagamento: regras };
+  const FORMAS = /As formas de pagamento são: Pix à vista \(10% de desconto\), Pix parcelado \(3% de desconto\) e cartão de crédito \(Cielo\)\. O número de parcelas e as demais condições ficam definidos na contratação\./;
+  for (const t of ['Formas de pagamento', 'quais as formas de pagamento?', 'aceitam cartão?', 'vcs parcelam?', 'em quantas vezes posso pagar?', 'quais as condições de pagamento?',
+    'quantas parcelas?', 'como funciona o pagamento?', 'vocês aceitam pix?', 'dá pra pagar no pix?', 'posso pagar no cartão?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.doesNotMatch(texto(r), /combinadas com a equipe|de uma festa|Vou passar/, t);
+    assert.ok(!r.passagem, t);
+    assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+  }
+  // Uma vez só, mesmo com outra pergunta na mensagem.
+  const misto = (await conversaCom(catReg, config, ['aceitam cartão? Vocês têm estacionamento próprio?'])).ultima;
+  assert.match(texto(misto), /Sim, estacionamento gratuito no local\./);
+  assert.equal(texto(misto).match(/As formas de pagamento são/g)?.length, 1);
+  assert.ok(!misto.passagem);
+  // Empresa sem desconto e sem marca de cartão: nada de desconto prometido, sem parênteses repetidos.
+  const neutra = (await conversaCom({ ...catalogos, pagamento: { pixAvistaPercentual: 0, pixParceladoPercentual: 0, cartaoRotulo: 'Cartão de crédito', descontoDiaUtil: false } }, config, ['formas de pagamento?'])).ultima;
+  assert.match(texto(neutra), /As formas de pagamento são: Pix à vista, Pix parcelado e cartão de crédito\./);
+  assert.doesNotMatch(texto(neutra), /desconto|\(Cartão/);
+  // Resposta cadastrada pela empresa vale antes das regras.
+  const cfgPag: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'pagamento', pergunta: 'Quais as formas de pagamento?', resposta: 'Pix, cartão em até 10x ou boleto.' }] };
+  const cadastrada = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'pagamento', pergunta: 'Quais as formas de pagamento?' }] }, cfgPag, ['Quais as formas de pagamento?'])).ultima;
+  assert.match(texto(cadastrada), /Pix, cartão em até 10x ou boleto\./);
+  assert.doesNotMatch(texto(cadastrada), /As formas de pagamento são/);
+  // Pedido ou aviso do próprio pagamento: sempre a equipe, sem as formas.
+  for (const t of ['me passa a chave pix', 'paguei o sinal', 'quais as formas de pagamento? me manda a chave pix', 'receberam o pix?', 'fiz o pix agora',
+    'aceitam pix? me passa a chave']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), /Pagamentos e cobranças de uma festa são conferidos pela equipe\./, t);
+    assert.doesNotMatch(texto(r), /As formas de pagamento são/, t);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+});
+
 test('fatia 8 — passagem fora do horário da equipe: frase fixa de retorno por código; dentro do horário ou sem horário, texto de sempre', async () => {
   const { fontes } = fontesFake();
   const semana = { inicio: '09:00', fim: '18:00' };

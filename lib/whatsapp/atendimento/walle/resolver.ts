@@ -4,6 +4,7 @@ import { retornoForaDoHorario } from '../horario.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
+import { textoFormasPagamento } from './formas-pagamento.ts';
 import { CONTRATO_PARA_ASSINAR, DESISTE_CONTRATAR, ENTRADA_CONVIDADOS, cardapioDispensado, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
@@ -82,6 +83,15 @@ type Estado = {
   posContratacao?: number;
 };
 const dizer = (e: Estado, texto: string, fontes: Fonte[] = []) => { e.paragrafos.push({ texto, fontes }); };
+/**
+ * 07/12/2026: formas de pagamento pelas regras da empresa (Descontos e formas de pagamento), uma vez por mensagem.
+ * false: a empresa não tem as regras no catálogo (o chamador mantém a frase de antes).
+ */
+const dizerFormasPagamento = (e: Estado) => {
+  if (!e.catalogos.pagamento) return false;
+  if (!e.paragrafos.some((p) => p.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO'))) dizer(e, textoFormasPagamento(e.catalogos.pagamento), [{ tipo: 'REGRAS_PAGAMENTO' }]);
+  return true;
+};
 /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não um dado que falta. */
 // Rodada 45 (IA × h44 aa60–aa62): o mesmo campo pedido pelo preço e pela contratação fica pendente para a contratação,
 // qualquer que seja a ordem das intenções (o modelo mandou PRECOS antes de CONTRATAR e a data ficou pendente para o preço:
@@ -1021,6 +1031,7 @@ async function contrato(e: Estado, intencao: Intencao) {
   // cláusula de desistência. Sem cláusula do assunto no modelo, nenhuma de outro assunto é citada: a equipe responde.
   if (tema === 'CANCELAMENTO' && MULTA_SEM_CLAUSULA(e.texto)) { dizer(e, 'Não encontrei essa condição no modelo de contrato cadastrado.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
   if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); contratoPorAssunto(e); return; }
+  if (tema === 'PAGAMENTO' && dizerFormasPagamento(e)) { contratoPorAssunto(e); return; }
   if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); contratoPorAssunto(e); return; }
   if (tema === 'GERAL') { if (!contratoPorAssunto(e)) dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
   // Rodada 16: aumento de convidados e excedente SEM pacote ("pago o excedente?", "cada convidado a mais sai quanto?",
@@ -1195,7 +1206,13 @@ const DUVIDA_GERAL_ATRASO = /\b(?:se|caso|e se|quando|o que acontece|acontece o 
 /** Rodada 34: pedido ou aviso sobre o PRÓPRIO pagamento (vai à equipe). */
 const PAGAMENTO_PESSOAL = /\b(?:me (?:manda|mande|envia|envie|passa|passe|gera|gere)|segunda via|boleto novo|outro boleto|novo boleto|(?:ja )?paguei|pagamos|pix|chave|comprovante|como (?:eu )?(?:pago|faco pra pagar)|onde (?:eu )?pago|(?:meu|minha|o meu|a minha) (?:boleto|parcela|pagamento|mensalidade)\b[^.?!]{0,25}\b(?:venceu|vencid\w*|atrasad\w*|vence (?:hoje|amanha))|(?:venceu|vencid\w*) (?:ontem|hoje|semana passada|mes passado|faz)|nao consegui pagar|nao paguei|vou atrasar|ja atrasei|(?:estou|to|tou) atrasad\w*|atrasei)\b/;
 /** Produção 19/11: dúvida de CONDIÇÃO de pagamento, típica de pré-venda ("formas de pagamento", "parcelam?", "aceitam cartão?"). */
-const CONDICAO_DE_PAGAMENTO = /\b(?:(?:formas?|meios?|condic\w*|opcoes|opcao) de pagamento|aceit\w* (?:pix|cartao|cartoes|boleto|debito|credito|cheque|transferencia|deposito|dinheiro|especie)|parcel\w*|em quantas vezes|(?:no|em) (?:cartao|boleto))\b/;
+const CONDICAO_DE_PAGAMENTO = /\b(?:(?:formas?|meios?|condic\w*|opcoes|opcao) de pagamento|quantas (?:vezes|parcelas)|como (?:funciona|funcionam|e|sao) (?:o |os )?pagamentos?|forma pagamento|aceit\w* (?:pix|cartao|cartoes|boleto|debito|credito|cheque|transferencia|deposito|dinheiro|especie)|parcel\w*|em quantas vezes|(?:no|em) (?:cartao|boleto))\b/;
+/**
+ * 07/12/2026: Pix como FORMA aceita ("aceitam pix?", "dá pra pagar no pix?", "posso pagar via pix?") é dúvida de
+ * pré-venda, não pedido de pagamento: a frase vira "forma de pagamento" antes das conferências de pedido e de pagamento
+ * próprio. Passado ("receberam o pix?", "fiz o pix") e chave, comprovante ou "me manda" continuam pedido.
+ */
+const PIX_COMO_FORMA = /\b(?:aceit(?:a|am|ariam?)|receb(?:e|em)|trabalh(?:a|am) com|(?:da|daria) (?:pra|para) (?:pagar |fazer )?(?:no|com|via|por|em)|pode ser (?:no|via|por|em)|(?:posso|podemos|consigo) pagar (?:no|com|via|por|em))\s+(?:o )?pix\b(?![^.?!]{0,30}\b(?:chave|comprovante|qr ?code|codigo|me (?:manda|passa|envia)))/g;
 /** Frase de proteção de cada consulta comum (sai junto da resposta pelas fontes; nada é prometido nem confirmado). */
 const PROTECAO_CONSULTA_COMUM: Record<CriterioConsultaComum, string> = {
   ORCAMENTO_INFORMADO: 'Os valores aqui são os de tabela; descontos e condições especiais são decididos pela equipe.',
@@ -1339,9 +1356,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // acontece?", "e se o boleto já tiver vencido quando eu for pagar, tem juros?") é a condição do contrato (cláusula 7),
   // não atendimento de pagamento pessoal: o sinal de pagamento não manda a mensagem à equipe. Pedido ou aviso sobre o
   // PRÓPRIO pagamento (segunda via, boleto novo, "o meu venceu ontem", "já paguei atrasado", pix) continua com a equipe.
-  const tPag = semAcento(entrada.texto);
+  const tPag = semAcento(entrada.texto).replace(PIX_COMO_FORMA, 'forma de pagamento');
   const duvidaDeAtraso = entendimento.intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'INADIMPLENCIA') && DUVIDA_GERAL_ATRASO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag);
-  const pedidoDePagamento = !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(semAcento(entrada.texto));
+  const pedidoDePagamento = !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(tPag);
   const protecao = !!entendimento.alergia || !!s?.reclamacao || pedidoDePagamento || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
   // Pedido ou aviso de pagamento ("chave pix", "segue o comprovante", "paguei") vai sempre: o Wall-e nunca passa dado de
@@ -1356,7 +1373,11 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // A pergunta cadastrada que respondeu precisa ser de pagamento ("aceitam cartão? tem estacionamento?" não fica só no estacionamento).
   const condicaoCadastrada = duvidaDeCondicao && entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId
     && /\b(?:pagamento|pagar|pago|parcel\w*|cartao|cartoes|pix|boleto|debito|credito)\b/.test(semAcento(catalogos.perguntas.find((p) => p.id === i.perguntaId)?.pergunta ?? '')));
-  if (!excecaoPaga && !duvidaDeAtraso && !condicaoCadastrada && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) {
+  // 07/12/2026 (decisão de Felipe): sem resposta cadastrada, a dúvida de condição é respondida pelas regras da empresa
+  // (Descontos e formas de pagamento) e o Wall-e segue o atendimento, sem passar à equipe. A resposta cadastrada continua
+  // valendo antes; pedido ou aviso do próprio pagamento continua com a equipe.
+  const formasPelasRegras = !excecaoPaga && duvidaDeCondicao && !condicaoCadastrada && dizerFormasPagamento(e);
+  if (!excecaoPaga && !duvidaDeAtraso && !condicaoCadastrada && !formasPelasRegras && (s?.pagamentoAcao || (s?.pagamento && soOutro && !entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId)))) {
     dizer(e, duvidaDeCondicao ? 'As formas e condições de pagamento são combinadas com a equipe na contratação.' : 'Pagamentos e cobranças de uma festa são conferidos pela equipe.');
     passar(e, 'PAGAMENTO');
   }

@@ -199,7 +199,9 @@ async function chamar(v: Versao, empresaId: string, texto: string, contexto: unk
 function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, regime: string | null = null) {
   // O nome do savepoint do harness é um contador global (mk_sp_N): só o número muda entre as versões.
   const semContador = (l: string[]) => l.map((s) => s.replace(/\bmk_sp_\d+\b/g, 'mk_sp_N'));
-  const [nova, antiga] = [semContador(novaBruta), semContador(antigaBruta)];
+  // Formas de pagamento (07/12/2026): fora do regime, a versão nova lê as regras da tela Descontos e formas de pagamento
+  // (empresa_regras_pagamento) para o Wall-e responder; é a única ida acrescentada desde as cópias fixas de 8a222af3.
+  const [nova, antiga] = [semContador(novaBruta).filter((s) => !/empresa_regras_pagamento/.test(s)), semContador(antigaBruta)];
   assert.equal(nova.length, antiga.length, `${caso}: mesmo número de idas`);
   let trocas = 0;
   for (const [i, s] of nova.entries()) {
@@ -310,7 +312,10 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
           const o = await catalogo(antiga, E.empresa);
           assert.ok(n.saida.ok, `${caso}: catálogo ${n.saida.erro}`);
           assert.equal('emRegime' in n.saida.ok!, false, `${caso}: fora do regime sem a marca`);
-          assert.deepEqual(n.saida, o.saida, `${caso}: catálogo igual`);
+          // Formas de pagamento (07/12/2026): o catálogo novo ganha `pagamento` (regras da empresa); o resto é igual.
+          const { pagamento: _pagamento, ...semPagamento } = n.saida.ok as Record<string, unknown>;
+          assert.ok(_pagamento, `${caso}: fora do regime o catálogo traz as regras de pagamento`);
+          assert.deepEqual({ ok: semPagamento }, o.saida, `${caso}: catálogo igual`);
           trocas += mesmasIdas(n.sql, o.sql, `${caso}: catálogo`, regime);
           for (const semEfeito of [false, true]) for (const texto of MENSAGENS) for (const ctx of [{}, contextoDe(E)]) {
             const rn = await chamar(nova, E.empresa, texto, ctx, semEfeito);
