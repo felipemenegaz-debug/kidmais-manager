@@ -519,7 +519,7 @@ test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da fam�
         'com os dados completos que constam deles',
         'O contrato, o resumo da contratação e os comprovantes que podem ser abertos na área',
         'código de uso único, válido por 10 minutos',
-        'pelo prestador de mensageria contratado para os códigos de verificação',
+        'enviado por mensagem de WhatsApp ao número que consta do cadastro, pela Meta/WhatsApp',
         'sem endereço IP',
         'até 280 caracteres',
         'O aviso não registra o pagamento: quem confere é a equipe do buffet.',
