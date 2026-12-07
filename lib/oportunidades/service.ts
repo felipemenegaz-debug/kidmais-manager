@@ -18,7 +18,14 @@ export async function exigirSchema(tx: DbExecutor) {
     throw new MarketingError('OPORTUNIDADES_INDISPONIVEIS', 'Oportunidades indisponíveis neste ambiente.', 503);
 }
 
-export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, estadoExigido?: 'AGUARDANDO_CONTRATO') {
+export const MENSAGEM_SEM_CLIENTE_MCP = 'Este cartão ainda não tem cliente vinculado. Vincule o cliente no painel do iA.Fest antes de atualizar pelo assistente; o assistente não cria nem vincula cadastros.';
+
+/**
+ * Cliente da oportunidade. No painel, o cartão sem cliente ganha um (o cadastro existente pelo telefone ou um novo) e fica
+ * vinculado. Com `semCadastro` (a escrita pelo MCP, limitada à ação comercial por decisão de Felipe na rodada 4 do Astra),
+ * nada é criado nem vinculado: o cartão sem cliente é recusado e a equipe vincula o cliente antes, no painel.
+ */
+export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, estadoExigido?: 'AGUARDANDO_CONTRATO', opcoes: { semCadastro?: boolean } = {}) {
   const contato = alvo.tipo === 'CONTATO';
   const r = (await tx.query<{ cliente_id: string | null; status: string; nome?: string; telefone?: string | null; email?: string | null }>(
     `SELECT cliente_id::text,status${contato ? ',nome,telefone,email' : ''} FROM ${contato ? 'marketing_contatos' : 'fechamentos'} WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE`, [empresaId, alvo.id])).rows[0];
@@ -27,6 +34,7 @@ export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alv
   // Wall-e 1a r6 (P1-1)/r7 (P1-B): com o cartão travado e ANTES de resolver ou criar cliente, o anonimizado a pedido do
   // titular é recusado (409) e o cartão do Wall-e de outro ambiente não existe (404) em todo comando de Oportunidades.
   if (contato) await exigirContatoEditavel(tx, alvo.id);
+  if (!r.cliente_id && opcoes.semCadastro) throw new MarketingError('OPORTUNIDADE_SEM_CLIENTE', MENSAGEM_SEM_CLIENTE_MCP, 409);
   if (!r.cliente_id && contato) {
     const cliente = await clienteDoContato(tx, empresaId, { nome: r.nome!, telefone: r.telefone ?? null, email: r.email ?? null });
     r.cliente_id = cliente.clienteId;

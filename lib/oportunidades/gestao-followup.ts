@@ -42,13 +42,15 @@ export function rascunhoParaGravar(enviado: string | null, original: string | nu
 }
 
 export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado, entrada: unknown,
-  opcoes: { rascunhoVisto?: (t: string) => string } = {}) {
+  opcoes: { rascunhoVisto?: (t: string) => string; semCadastro?: boolean } = {}) {
   // Quem viu o rascunho com dados ocultos (o MCP) pode devolver a cópia que leu, maior que o original; o limite vale
   // para o texto gravado, conferido depois de reconhecer a cópia.
   const cmd = (opcoes.rascunhoVisto ? atualizarMcpSchema : atualizarSchema).parse(entrada);
   const empresa = tenant.empresaComprovada;
   if (cmd.alvo.tipo === 'FECHAMENTO') await travarConfiguracaoAgenda(tx, empresa, { modo:'COMPARTILHADA', linha:'JA_TRAVADA' });
-  const cliente = await clienteDoAlvo(tx, empresa, cmd.alvo);
+  // MCP (semCadastro): a escrita se limita à ação; o cartão sem cliente é recusado antes de qualquer gravação, e o adiar
+  // abaixo (executarOportunidade) já encontra o cliente vinculado, sem criar nem vincular nada.
+  const cliente = await clienteDoAlvo(tx, empresa, cmd.alvo, undefined, { semCadastro: opcoes.semCadastro });
   const { hoje, itens } = await lerFila(tx, tenant, cmd.alvo);
   const item = itens.find(i => i.id === cmd.alvo.id && i.tipo === cmd.alvo.tipo);
   if (!item || item.versao !== cmd.versao) return conflito('A oportunidade mudou. Reabra a fila.');

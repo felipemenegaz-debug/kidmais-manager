@@ -338,9 +338,9 @@ export const RESUMO_ANONIMIZADO = 'Resumo removido: um contato deste resumo foi 
  *   captura trava a conversa e depois o telefone; aqui a ordem é a mesma (conversa, depois telefone), sem impasse. Uma
  *   captura já em curso termina primeiro e o cartão que ela gravar é alcançado logo abaixo.
  * - Cartão sem negociação é anonimizado: nome e telefone neutros, demais dados pessoais nulos, cliente desvinculado (o
- *   cadastro do cliente não muda), observações das ações do funil apagadas, resumos diários guardados que o citam
- *   substituídos (e não enviados, se pendentes) e o vínculo solto da conversa (r3: conversa_id nulo, nada aponta mais
- *   para o número). Fica só como número na estatística (DELETE segue proibido pela 085).
+ *   cadastro do cliente não muda), observações e rascunhos do follow-up (148) de todas as ações do funil apagados
+ *   (abertas e encerradas), resumos diários guardados que o citam substituídos (e não enviados, se pendentes) e o vínculo
+ *   solto da conversa (r3: conversa_id nulo, nada aponta mais para o número). Fica só como número na estatística (DELETE segue proibido pela 085).
  * - A atribuição de origem é append-only pela 085 (sem UPDATE nem DELETE) e o histórico do cliente não é apagado: se a
  *   equipe escreveu texto livre na atribuição, ligou o cartão a outro alvo (ex.: CLIENTE) ou o histórico cita o cartão,
  *   ele é anonimizado igual, mas vai em `revisar`/`revisarIds` (id interno para abrir nas Origens), nunca em `anonimizados` (r3/r4).
@@ -371,6 +371,9 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // perda_observacao e as ações chegam com a 122; sem ela, o resto da anonimização vale igual.
   const comPerda = (await tx.query<{ ok: boolean }>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.marketing_contatos') AND attname='perda_observacao' AND NOT attisdropped) AS ok")).rows[0]?.ok;
   const comAcoes = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.oportunidades_acoes') IS NOT NULL AND to_regclass('public.oportunidades_resumos') IS NOT NULL AS ok")).rows[0]?.ok;
+  // O rascunho do follow-up (texto livre da equipe, até 1000 caracteres) chega com a 148; adiar copia o rascunho para a ação
+  // nova e a substituída guarda o seu. Sem a coluna, só a observação.
+  const comRascunho = comAcoes && (await tx.query<{ ok: boolean }>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.oportunidades_acoes') AND attname='rascunho_followup' AND NOT attisdropped) AS ok")).rows[0]?.ok;
   let anonimizados = 0;
   const revisarIds: string[] = [];
   for (const v of vinculos) {
@@ -381,7 +384,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
       : `UPDATE marketing_contatos SET nome=$3,telefone=$4,email=NULL,mensagem=NULL,data_desejada=NULL,convidados=NULL,cliente_id=NULL,vinculo_cliente='SEM_CLIENTE',atualizado_em=clock_timestamp()
         WHERE id=$1 AND empresa_id=$2 AND fechamento_id IS NULL`, [v.contato_id, empresa, NOME_ANONIMIZADO, TELEFONE_ANONIMIZADO]);
     if (comAcoes) {
-      const acoes = (await tx.query<{ id: string }>('UPDATE oportunidades_acoes SET observacao=NULL WHERE empresa_id=$1 AND contato_id=$2 RETURNING id::text', [empresa, v.contato_id])).rows.map(a => a.id);
+      const acoes = (await tx.query<{ id: string }>(`UPDATE oportunidades_acoes SET observacao=NULL${comRascunho ? ',rascunho_followup=NULL' : ''} WHERE empresa_id=$1 AND contato_id=$2 RETURNING id::text`, [empresa, v.contato_id])).rows.map(a => a.id);
       // O resumo diário guardado cita o nome do cartão pelo id da ação: o texto sai e o pendente não é mais enviado.
       if (acoes.length) await tx.query(`UPDATE oportunidades_resumos SET mensagem=jsonb_set(jsonb_set(mensagem,'{mensagem,texto}',to_jsonb($3::text)),'{mensagem,html}',to_jsonb($3::text)),
           estado=CASE WHEN estado='PENDENTE' THEN 'OBSOLETO' ELSE estado END WHERE empresa_id=$1 AND mensagem->'acoes' ?| $2::text[]`, [empresa, acoes, RESUMO_ANONIMIZADO]);
