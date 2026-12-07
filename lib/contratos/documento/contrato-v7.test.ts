@@ -51,5 +51,5 @@ test("V7: pacotes com lembrancinha ficam com o texto da V6", () => {
 test("V7: PDF do Pocket sai sem a cláusula das lembrancinhas", () => {
   const pdf = gerarPdfContratoOficial(oficial("POCKET")).toString("latin1");
   assert.doesNotMatch(pdf, /18 lembrancinhas/);
-  assert.match(pdf, /não inclui lembrancinhas|n\\343o inclui lembrancinhas|inclui lembrancinhas/);
+  assert.ok(pdf.includes("O pacote contratado não inclui lembrancinhas."), "a frase sai com a negação");
 });
