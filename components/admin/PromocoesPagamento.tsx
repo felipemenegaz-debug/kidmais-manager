@@ -44,7 +44,8 @@ export function conferirPromocao(r: RascunhoPromocao, hoje: string, inicioTravad
     return n;
   };
   const nome = r.nome.replace(/\s+/g, ' ').trim();
-  if (nome.length < 3 || nome.length > 80) erros.nome = 'Dê um nome de 3 a 80 letras (ex.: Black Friday).';
+  // Pontos de código, como o servidor e o char_length do banco (Astra r1 P3: "🎉A" tem 2 caracteres, não 3).
+  if ([...nome].length < 3 || [...nome].length > 80) erros.nome = 'Dê um nome de 3 a 80 letras (ex.: Black Friday).';
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   if (!iso.test(r.inicio)) erros.inicio = 'Informe a data de início.';
   else if (inicioTravado !== null && r.inicio !== inicioTravado) erros.inicio = 'A promoção já começou: a data de início não muda.';
@@ -158,7 +159,7 @@ function FormularioPromocao({ estado, promocao, aoCancelar, aoSalvar, aoFalhar, 
   const campo = (chave: Chave, rotulo: string, tipo: 'pct' | 'data' | 'texto', extra: { min?: string; readOnly?: boolean } = {}) => <label className={styles.campo} htmlFor={`promo-${chave}`}>
     {rotulo}
     <input id={`promo-${chave}`}
-      {...(tipo === 'pct' ? { type: 'number', inputMode: 'numeric' as const, min: 0, max: TETO_PROMOCAO, step: 1 } : tipo === 'data' ? { type: 'date', min: extra.min } : { type: 'text', maxLength: 80 })}
+      {...(tipo === 'pct' ? { type: 'number', inputMode: 'numeric' as const, min: 0, max: TETO_PROMOCAO, step: 1 } : tipo === 'data' ? { type: 'date', min: extra.min } : { type: 'text', maxLength: 160 })}
       readOnly={enviando || extra.readOnly} value={r[chave]} aria-invalid={erros[chave] ? true : undefined} aria-describedby={erros[chave] ? `promo-${chave}-erro` : undefined}
       onChange={(e) => { setR((a) => ({ ...a, [chave]: e.target.value })); limparAviso(); }} />
     {erros[chave] && <span className={styles.erroCampo} id={`promo-${chave}-erro`}>{erros[chave]}</span>}

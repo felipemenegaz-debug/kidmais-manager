@@ -72,10 +72,13 @@ function data(valor: unknown, nome: string): string {
 
 const diasEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 
+/** Tamanho do nome em caracteres (pontos de código), como o char_length do PostgreSQL (Astra r1 P3). */
+export const tamanhoDoNome = (nome: string) => [...nome].length;
+
 function campos(r: Record<string, unknown>): CamposPromocao {
   if (typeof r.nome !== "string") erro("NOME_INVALIDO", "Dê um nome para a promoção (3 a 80 letras).", 400);
   const nome = r.nome.replace(/\s+/g, " ").trim();
-  if (nome.length < 3 || nome.length > 80) erro("NOME_INVALIDO", "O nome da promoção precisa ter de 3 a 80 letras.", 400);
+  if (tamanhoDoNome(nome) < 3 || tamanhoDoNome(nome) > 80) erro("NOME_INVALIDO", "O nome da promoção precisa ter de 3 a 80 letras.", 400);
   const inicio = data(r.inicio, "início");
   const fim = data(r.fim, "fim");
   if (fim < inicio) erro("PERIODO_INVALIDO", "O fim da promoção não pode ser antes do início.", 400);
@@ -147,7 +150,13 @@ export async function lerPromocoesAdmin(tx: DbExecutor, tenant: TenantComprovado
   if (!await instalada(tx)) return { instalada: false };
   const empresaId = tenant.empresaComprovada;
   const hoje = await hojeSaoPaulo(tx);
-  const linhas = (await tx.query<Linha>(`${SELECT_LINHA} WHERE empresa_id = $1::uuid ORDER BY inicio DESC, criado_em DESC LIMIT 50`, [empresaId])).rows;
+  // Astra r1 P2-3: vigente e agendadas aparecem SEMPRE (sem limite; não se sobrepõem), na ordem do calendário; o
+  // histórico (encerradas e desativadas) vem depois, das mais recentes, até 50.
+  const abertas = (await tx.query<Linha>(
+    `${SELECT_LINHA} WHERE empresa_id = $1::uuid AND ativa AND fim >= $2::date ORDER BY inicio, criado_em`, [empresaId, hoje])).rows;
+  const historico = (await tx.query<Linha>(
+    `${SELECT_LINHA} WHERE empresa_id = $1::uuid AND NOT (ativa AND fim >= $2::date) ORDER BY fim DESC, criado_em DESC LIMIT 50`, [empresaId, hoje])).rows;
+  const linhas = [...abertas, ...historico];
   return {
     instalada: true,
     hoje,
@@ -214,6 +223,8 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
 
   if (pedido.acao === "desativar") {
     if (!atual.ativa) return lerPromocoesAdmin(tx, tenant);
+    // Astra r1 P2-4: encerrada não muda, nem para desativada (a tela aberta desde o último dia não reescreve o histórico).
+    if (atual.fim < hoje) erro("PROMOCAO_ENCERRADA", "Esta promoção já terminou e não muda mais. Atualize a página.", 409);
     await tx.query(
       `UPDATE public.empresa_promocoes_pagamento
           SET ativa = false, atualizado_em = GREATEST(clock_timestamp(), atualizado_em + interval '1 microsecond')

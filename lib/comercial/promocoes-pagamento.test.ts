@@ -114,6 +114,9 @@ test('admin: validação fechada (nome, datas, 0 a 50%, pelo menos um desconto, 
         [{ ...ok, id: ID }, 'DADOS_INVALIDOS'],
         [{ ...ok, nome: 'BF' }, 'NOME_INVALIDO'],
         [{ ...ok, nome: 'x'.repeat(81) }, 'NOME_INVALIDO'],
+        // Astra r1 P3: conta pontos de código, como o char_length do CHECK ("🎉A" tem 2, não 3).
+        [{ ...ok, nome: '🎉A' }, 'NOME_INVALIDO'],
+        [{ ...ok, nome: '🎉'.repeat(81) }, 'NOME_INVALIDO'],
         [{ ...ok, inicio: '2026-02-30' }, 'DATA_INVALIDA'],
         [{ ...ok, fim: '2026-11-26' }, 'PERIODO_INVALIDO'],
         [{ ...ok, fim: '2027-11-28' }, 'PERIODO_INVALIDO'],
@@ -127,6 +130,12 @@ test('admin: validação fechada (nome, datas, 0 a 50%, pelo menos um desconto, 
     ];
     for (const [pedido, esperado] of casos) assert.equal((await codigoDe(() => m.validarPedidoPromocao(pedido)))?.code, esperado, JSON.stringify(pedido));
     assert.equal(m.validarPedidoPromocao({ ...ok, fim: '2027-11-27' }).fim, '2027-11-27', '366 dias cabem');
+    assert.equal(m.tamanhoDoNome('🎉A'), 2);
+    assert.equal(m.validarPedidoPromocao({ ...ok, nome: '🎉'.repeat(80) }).nome, '🎉'.repeat(80), '80 emojis cabem');
+    // A tela conta igual ao servidor e o campo HTML não corta antes (maxLength conta unidades UTF-16).
+    const tela = codigo('components/admin/PromocoesPagamento.tsx');
+    assert.match(tela, /[...nome].length < 3 || [...nome].length > 80/);
+    assert.match(tela, /maxLength: 160/);
     assert.equal((await codigoDe(() => m.validarPedidoPromocao({ acao: 'desativar', id: 'nao-uuid', versao: 'v' })))?.status, 404);
     assert.deepEqual(m.validarPedidoPromocao({ acao: 'desativar', id: ID.toUpperCase(), versao: 'v' }), { acao: 'desativar', id: ID, versao: 'v' });
 });

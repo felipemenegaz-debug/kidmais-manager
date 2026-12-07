@@ -1384,7 +1384,8 @@ test('153: exige a 152, instala a tabela de promoções e o down recusa com a te
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261207_153_promocoes_pagamento_down.sql'), 'utf8');
   await assert.rejects(sql(b, "SET kidmais.rollback_153 = 'remover-promocoes-vazias';\n" + down), /tentativa ativa no registro/);
   await sql(b, 'ALTER TABLE public.empresa_promocoes_pagamento DISABLE TRIGGER kidmais153_sem_sobreposicao');
-  ok(await rodar(b, ['--conferir-153']), /153/, 1);
+  // Gatilho desligado com a linha CONCLUIDA: postcheck falha e o registro diverge do estado (3, como as demais divergências).
+  ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 FALHOU 153: gatilho kidmais153_sem_sobreposicao[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
 });
 
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
