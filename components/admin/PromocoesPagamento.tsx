@@ -69,7 +69,7 @@ const resumo = (p: { pixAvistaPercentual: number; pixParceladoPercentual: number
   `Pix à vista ${p.pixAvistaPercentual}% · Pix parcelado ${p.pixParceladoPercentual}% · cartão ${p.cartaoPercentual}%`;
 
 /** Seção "Promoções" (migration 153): cadastro com período; no período, o percentual da promoção substitui o normal. */
-export default function PromocoesPagamento({ numero }: { numero: number }) {
+export default function PromocoesPagamento({ numero, aoMudar }: { numero: number; aoMudar?: () => void }) {
   const { dados, falha, carregando, recarregar, setDados } = useMarketing<EstadoPromocoes>(URL_API);
   const [aviso, setAviso] = useState<Aviso | null>(null);
   // null = criando; id = editando essa promoção. A chave do formulário recria o rascunho ao trocar.
@@ -93,6 +93,7 @@ export default function PromocoesPagamento({ numero }: { numero: number }) {
           try {
             setDados(await enviarMarketing<EstadoPromocoes>(URL_API, { acao: 'desativar', id: p.id, versao: p.versao }));
             if (editando === p.id) setEditando(null);
+            aoMudar?.();
             setAviso({ tipo: 'ok', texto: `“${p.nome}” desativada. Fechamentos novos voltam ao desconto normal; os já feitos não mudam.` });
           } catch (e) {
             setAviso({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível desativar.' });
@@ -103,7 +104,7 @@ export default function PromocoesPagamento({ numero }: { numero: number }) {
       <FormularioPromocao key={`${editando ?? 'nova'}-${dados.promocoes.find((p) => p.id === editando)?.versao ?? ''}`} estado={dados}
         promocao={dados.promocoes.find((p) => p.id === editando) ?? null}
         aoCancelar={() => { setEditando(null); setAviso(null); }}
-        aoSalvar={(novo, texto) => { setDados(novo); setEditando(null); setAviso({ tipo: 'ok', texto }); }}
+        aoSalvar={(novo, texto) => { setDados(novo); setEditando(null); setAviso({ tipo: 'ok', texto }); aoMudar?.(); }}
         aoFalhar={(texto) => setAviso({ tipo: 'erro', texto })} limparAviso={() => setAviso(null)} />
       <div aria-live="polite">{aviso && <p className={aviso.tipo === 'ok' ? styles.ok : styles.erro} role={aviso.tipo === 'erro' ? 'alert' : undefined}>{aviso.texto}</p>}</div>
     </>}

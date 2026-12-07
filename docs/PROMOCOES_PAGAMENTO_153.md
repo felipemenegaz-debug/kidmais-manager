@@ -14,7 +14,7 @@ A Gestão de cada buffet cadastra promoções com data em *Configurações › D
 - **Uma promoção por vez.** Duas promoções ativas da mesma empresa não podem ter períodos que se cruzam. Duas camadas impedem isso:
   - o serviço confere antes e responde 409 com o nome da outra promoção;
   - o gatilho `kidmais153_sem_sobreposicao` recusa com 23P01, sob a mesma trava consultiva por empresa.
-  - Gravar promoção ativa em REPEATABLE READ é recusado (55000, `kidmais153_isolamento`): nesse nível a leitura do gatilho usaria um retrato anterior à trava. Os caminhos de escrita do sistema usam READ COMMITTED.
+  - Gravar promoção ativa fora de READ COMMITTED (REPEATABLE READ ou SERIALIZABLE) é recusado (55000, `kidmais153_isolamento`). Nesses níveis a leitura do gatilho usaria um retrato anterior à trava, e a detecção do SERIALIZABLE não cobre um escritor em READ COMMITTED. Os caminhos de escrita do sistema usam READ COMMITTED.
 - **Sem exclusão.** Promoção sai por desativação.
   - Promoção encerrada ou desativada não muda.
   - Promoção que já começou mantém a data de início.
