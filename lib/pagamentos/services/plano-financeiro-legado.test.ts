@@ -29,6 +29,8 @@ test('argumentos: autorização aparada, com conteúdo alfanumérico, e o valor 
 
 test('argumentos: --autorizacao sem valor ou seguida de outra opção não habilita a aplicação', () => {
   for (const argv of [
+    ['--empresa', EMPRESA, '--aplicar', '--autorizacao', ' --aplicar '],
+    ['--empresa', EMPRESA, '--aplicar', '--autorizacao', ' -x aprovado '],
     ['--empresa', EMPRESA, '--aplicar', '--autorizacao', '--aplicar'],
     ['--empresa', EMPRESA, '--autorizacao', '--aplicar'],
     ['--empresa', EMPRESA, '--aplicar', '--autorizacao', '--empresa', EMPRESA],
