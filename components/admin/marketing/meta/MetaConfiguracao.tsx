@@ -172,7 +172,9 @@ export function MetaConfiguracao() {
               <input type="password" autoComplete="current-password" value={senha} required disabled={salvando} data-meta-fora-da-config
                 onChange={(e) => setSenha(e.target.value)} />
             </label>
-            {confirmarTroca && <p role="status">Trocar o conjunto de dados? Os próximos eventos vão para o novo ID; os pendentes do anterior não serão enviados.</p>}
+            {confirmarTroca && <p role="status">{(pixelId.trim() || null) !== dados.pixelId
+              ? 'Trocar o conjunto de dados? Os próximos eventos vão para o novo ID; os pendentes do anterior não serão enviados.'
+              : 'Trocar o token? O conjunto de dados continua o mesmo; os eventos pendentes da ativação anterior não serão enviados.'}</p>}
             <AdminPrimaryButton type="submit" carregando={salvando}>{confirmarTroca ? 'Confirmar troca' : 'Salvar'}</AdminPrimaryButton>
           </form>
         </>}
