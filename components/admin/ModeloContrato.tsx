@@ -1,6 +1,6 @@
 'use client';
 import { dialogo } from '@/components/JanelaConfirmacao';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { camposCurtos, diagnosticoModelo, opcionaisNaoUsados, problemasDoConteudo, type ConteudoModelo } from '@/lib/contratos/modelo-empresa/conteudo';
@@ -14,8 +14,8 @@ import { detectarValoresFixos, versaoTexto, type ValorFixo } from '@/lib/contrat
 import { criarControleSalvamento, mensagemEncerrado, MENSAGEM_CONFLITO, type ControleSalvamento, type EstadoSalvamento as EstadoDoSalvamento, type RespostaServidor } from './modelo-contrato/controleSalvamento';
 import { PERGUNTA_SAIDA, PERGUNTA_SAIDA_ENVIO, deveConfirmarSaida, registrarPerguntaDasAbas } from './modelo-contrato/protegerSaida';
 import {
-  AVISO_CORRECAO, BOTAO_CORRIGIR, BOTAO_CORRIGIR_ULTIMA, BOTAO_DESATIVAR, TITULO_DESATIVAR,
-  avisoCorrecaoAberta, avisoDesativado, avisoOrigemCorrecao, desfechoRascunhoEncerrado, estadoSemModelo, mensagemDesativar, mensagemDoErro,
+  AVISO_CORRECAO, AVISO_DO_ZERO, BOTAO_CORRIGIR, BOTAO_CORRIGIR_ULTIMA, BOTAO_DESATIVAR, BOTAO_DO_ZERO, BOTAO_IMPORTAR_PDF, BOTAO_VER_PDF, TITULO_DESATIVAR,
+  avisoCorrecaoAberta, avisoDesativado, avisoDoZeroAberto, avisoOrigemCorrecao, desfechoRascunhoEncerrado, estadoNuncaTeveModelo, estadoSemModelo, mensagemDesativar, mensagemDoErro,
   versoesAnteriores, type SemModeloProprio,
 } from './modelo-contrato/emUso';
 import { AvisoPendencias, BlocoIdentificacao, ClausulaLeitura, ContadorPublicar, EstadoSalvamento, ListaValoresFixos, PainelObrigatorios } from './modelo-contrato/partes';
@@ -39,11 +39,11 @@ type Painel = {
   semModeloProprio?: SemModeloProprio;
 };
 type Rascunho = {
-  id: string; situacao: string; arquivoNome: string; versao: number; avisos: string[]; correcao?: boolean; correcaoDe?: { modeloId: string; versao: number } | null;
+  id: string; situacao: string; arquivoNome: string; versao: number; avisos: string[]; correcao?: boolean; doZero?: boolean; correcaoDe?: { modeloId: string; versao: number } | null;
   revisao: { conteudo: ConteudoModelo; avisos: string[]; envioId?: string } | null;
   contratadaEfetiva: ContratadaEfetiva | null;
 };
-/** Saída pedida enquanto há alteração não salva: um link/aba interno ou "Voltar à lista". */
+/** Saída pedida enquanto há alteração não salva: um link/aba interno ou "Voltar a Documentos". */
 type Saida = { destino: string } | { lista: true };
 
 const API = '/api/admin/configuracoes/modelo-contrato';
@@ -72,7 +72,11 @@ export function origemPublicada(o: Origem | undefined) {
   return 'Dados da empresa do modelo (a empresa não tinha Perfil).';
 }
 
-export default function ModeloContrato() {
+/**
+ * Contrato do buffet na área Documentos (07/12/2026): o painel (contrato em uso, criar do zero, importar o PDF,
+ * rascunhos) e o editor. `rodape` (os botões de importar cada documento) aparece só no painel, nunca no editor.
+ */
+export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) {
   const router = useRouter();
   const [painel, setPainel] = useState<Painel | null>(null);
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
@@ -209,7 +213,7 @@ export default function ModeloContrato() {
     if (rascunhoRef.current?.id === r.id) abrir(null);
     const segue = pedirAbertura(capturarAbertura());
     const atualizado = await carregarPainel().then(() => true, () => false);
-    if (segue()) setAviso(desfechoRascunhoEncerrado(r.situacao, Boolean(r.correcao), atualizado));
+    if (segue()) setAviso(desfechoRascunhoEncerrado(r.situacao, Boolean(r.correcao), atualizado, Boolean(r.doZero)));
     return 'ENCERRADO';
   }
   /** A leitura pela IA não traz a contratada efetiva: abre pelo GET do rascunho, que compõe (Gestão) (revisão Astra P2-2). */
@@ -237,6 +241,25 @@ export default function ModeloContrato() {
     if (desfecho === 'ENCERRADO') return;
     if (desfecho === 'ABERTO') setAviso(avisoCorrecaoAberta(aberto.reaberto));
     await carregarPainel();
+  });
+  /** "Criar do zero" (D-DOC-2): abre o rascunho do esqueleto (ou o que já estava aberto), pelo mesmo caminho da correção. */
+  const criarDoZero = () => executar(async (vigente) => {
+    const vale = pedirAbertura(vigente);
+    const aberto: { id: string; reaberto: boolean } = await lerJson(await adminFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'criar' }) }));
+    const r: Rascunho = await lerJson(await adminFetch(`${API}/${aberto.id}`));
+    const desfecho = await abrirPeloGet(r, vale);
+    if (desfecho === 'ENCERRADO') return;
+    if (desfecho === 'ABERTO') setAviso(avisoDoZeroAberto(aberto.reaberto));
+    await carregarPainel();
+  });
+  /** "Ver em PDF": o texto publicado da versão em uso com dados fictícios; nada é gravado. */
+  const verPdf = () => executar(async (vigente) => {
+    const ativo = painel?.ativo;
+    if (!ativo) return;
+    const r = await adminFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'ver', modeloId: ativo.id }) });
+    if (!r.ok) { const b = await r.json().catch(() => ({})); throw Error(b.erro || 'Não foi possível abrir o PDF.'); }
+    const pdf = await r.blob();
+    if (vigente()) window.open(URL.createObjectURL(pdf), '_blank', 'noopener');
   });
   const deixarDeUsar = (gatilho: HTMLButtonElement) => {
     const ativo = painel?.ativo;
@@ -465,36 +488,45 @@ export default function ModeloContrato() {
     const origem = painel?.ativo?.conteudo.contratadaOrigem;
     const perfilMudou = painel?.perfilVersaoAtual != null && origem && painel.perfilVersaoAtual !== origem.perfilVersao;
     return <main className={styles.page} data-admin-workspace aria-busy={ocupado}>
-      <header className={styles.header}><h1>Modelo de contrato</h1></header>
+      <header className={styles.header}><h1>Documentos</h1></header>
       <div className={styles.content}>
         <p role="alert">{erro}</p>
         {aviso && <p role="status">{aviso}</p>}
         {painel?.migracaoPendente && <section className={imp.alerta}>A atualização do banco para modelos de contrato (071 e 072) ainda não foi aplicada.</section>}
-        <section className={imp.card}>
-          <h2>Modelo em uso</h2>
+        <section className={imp.card} data-contrato-do-buffet>
+          <h2>Contrato do buffet</h2>
           {painel?.ativo
             ? <>
-              <p>Versão {painel.ativo.versao}, aprovada em {new Date(painel.ativo.aprovadoEm).toLocaleString('pt-BR')}. Os contratos gerados no admin desta empresa usam este texto, com os dados de cada festa.</p>
+              <p>Versão {painel.ativo.versao}, publicada em {new Date(painel.ativo.aprovadoEm).toLocaleString('pt-BR')}. Os contratos gerados no admin desta empresa usam este texto, com os dados de cada festa.</p>
               <p className={imp.ajuda}>{origemPublicada(origem)}{!origem && ' Publicado pela regra anterior: para republicar, o texto precisa dos 7 dados da festa e do valor.'}</p>
               {perfilMudou && <p className={imp.alerta}>! O Perfil da empresa mudou depois da publicação. Publique de novo para atualizar os dados da empresa nos próximos contratos.</p>}
               <div className={styles.actions}>
+                <button type="button" disabled={ocupado} onClick={() => void verPdf()}>{BOTAO_VER_PDF}</button>
                 <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR}</button>
                 <button type="button" disabled={ocupado} onClick={(evento) => void deixarDeUsar(evento.currentTarget)}>{BOTAO_DESATIVAR}</button>
               </div>
+              <p className={imp.ajuda}>Editar abre um rascunho: nada muda nos contratos até você publicar.</p>
             </>
-            : painel && painel.versoes.length > 0
-              ? <>
-                <p className={imp.alerta}>{estadoSemModelo(painel.semModeloProprio ?? 'SEM_CONTRATO')}</p>
-                <div className={styles.actions}>
-                  <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR_ULTIMA}</button>
-                </div>
-              </>
-              : <p>Esta empresa ainda não tem modelo próprio. Envie o contrato que a loja já usa para gerar os contratos no padrão dela.</p>}
+            : painel && <>
+              <p className={imp.alerta}>{painel.versoes.length > 0 ? estadoSemModelo(painel.semModeloProprio ?? 'SEM_CONTRATO') : estadoNuncaTeveModelo(painel.semModeloProprio ?? 'SEM_CONTRATO')}</p>
+              <div className={styles.actions}>
+                {painel.versoes.length > 0 && <button type="button" disabled={ocupado} onClick={() => void corrigir()}>{BOTAO_CORRIGIR_ULTIMA}</button>}
+                <button type="button" disabled={ocupado} onClick={() => void criarDoZero()}>{BOTAO_DO_ZERO}</button>
+                <a href="#importar-contrato" className={mc.botaoLink}>{BOTAO_IMPORTAR_PDF}</a>
+              </div>
+            </>}
           {painel && versoesAnteriores(painel.versoes).length > 0 && <p className={imp.ajuda}>Versões anteriores: {versoesAnteriores(painel.versoes).join(', ')}. Contratos já gerados guardam o próprio PDF e não mudam.</p>}
         </section>
+        {(painel?.rascunhos.length ?? 0) > 0 && <section className={imp.card}>
+          <h2>Rascunhos em revisão</h2>
+          {painel!.rascunhos.map((r) => <div key={r.id} className={imp.linhaLista}>
+            <span>{r.arquivoNome} · {new Date(r.criadoEm).toLocaleString('pt-BR')}</span>
+            <button type="button" onClick={() => void abrirRascunho(r.id)}>Continuar revisão</button>
+          </div>)}
+        </section>}
         <div className={imp.colunas}>
-          <section className={imp.card}>
-            <h2>Importar o contrato da loja</h2>
+          <section className={imp.card} id="importar-contrato">
+            <h2>Importar o contrato do buffet (PDF)</h2>
             <label className={imp.envio}>
               <span>Escolha o contrato em PDF (até 15 MB). Pode ser um contrato já preenchido: os dados do cliente viram campos automáticos.</span>
               <input type="file" accept="application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
@@ -508,17 +540,12 @@ export default function ModeloContrato() {
               <li>A IA copia as cláusulas e troca os dados de cada festa por campos (data, horário, convidados, valor…).</li>
               <li>Você confere os 7 dados da festa e do valor, revisa o texto, vê a prévia em PDF e aprova.</li>
               <li>Só depois da aprovação o modelo passa a valer para os contratos novos.</li>
+              <li>Criar do zero começa com as cláusulas comuns e os 7 dados já no lugar; o texto de cada cláusula é do buffet.</li>
             </ul>
             <p className={imp.ajuda}>O PDF vai ao provedor de IA (OpenAI) só para leitura. A revisão jurídica do texto é responsabilidade da empresa.</p>
           </section>
         </div>
-        {(painel?.rascunhos.length ?? 0) > 0 && <section className={imp.card}>
-          <h2>Rascunhos em revisão</h2>
-          {painel!.rascunhos.map((r) => <div key={r.id} className={imp.linhaLista}>
-            <span>{r.arquivoNome} · {new Date(r.criadoEm).toLocaleString('pt-BR')}</span>
-            <button type="button" onClick={() => void abrirRascunho(r.id)}>Continuar revisão</button>
-          </div>)}
-        </section>}
+        {rodape}
       </div>
     </main>;
   }
@@ -542,7 +569,7 @@ export default function ModeloContrato() {
 
   // ── Revisão ───────────────────────────────────────────────────────────────
   return <main className={styles.page} data-admin-workspace aria-busy={ocupado || publicando}>
-    <header className={styles.header}><h1>Revise o modelo de contrato</h1><span className={styles.badge}>{rascunho.arquivoNome}</span></header>
+    <header className={styles.header}><h1>Contrato do buffet</h1><span className={styles.badge}>{rascunho.arquivoNome}</span></header>
     <div className={styles.content}>
       <div className={mc.topo}>
         <ContadorPublicar incluidos={diagnostico.incluidos} total={diagnostico.total} outrosProblemas={outrosProblemas} contratadaErro={contratada?.estado === 'ERRO'} semPerfil={!contratada} pendencias={pendencias} />
@@ -554,11 +581,12 @@ export default function ModeloContrato() {
       <p role="alert">{erro}</p>
       {aviso && <p role="status">{aviso}</p>}
       {rascunho.correcao && <p className={imp.ajuda}>{AVISO_CORRECAO}</p>}
+      {rascunho.doZero && <p className={imp.ajuda}>{AVISO_DO_ZERO}</p>}
       {rascunho.correcao && painel && avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo) && <p className={imp.alerta}>{avisoOrigemCorrecao(rascunho.correcaoDe, painel.ativo)}</p>}
       <AvisoPendencias pendencias={pendencias} razaoSocialAConferir={razaoSocialAConferir} perfilComErro={contratada?.estado === 'ERRO'} recemLido={recemLido} />
       {encerrado && <section className={imp.alerta} role="alert">
         <strong>✕ {mensagemEncerrado(encerrado)}</strong> O texto abaixo fica só para consulta.
-        <div className={styles.actions}><button type="button" onClick={() => abrir(null)}>Voltar à lista</button></div>
+        <div className={styles.actions}><button type="button" onClick={() => abrir(null)}>Voltar a Documentos</button></div>
       </section>}
       {conflito && !encerrado && <section className={imp.alerta} role="alert">
         <strong>✕ {MENSAGEM_CONFLITO}</strong> Nada foi sobrescrito.
@@ -630,7 +658,7 @@ export default function ModeloContrato() {
         <EstadoSalvamento alterado={alterado} enviando={est.enviando || est.conferindo} incerto={est.pendentes.length > 0 && !est.naoConfirmado}
           naoConfirmado={est.naoConfirmado} falhaConferir={est.falhaConferir} salvoEm={hora(est.salvoEm)} onConferir={() => void conferir()} />
         <div className={styles.actions}>
-          <button type="button" data-sem-protecao onClick={voltarLista}>Voltar à lista</button>
+          <button type="button" data-sem-protecao onClick={voltarLista}>Voltar a Documentos</button>
           <button type="button" disabled={bloqueado || ocupado} onClick={(evento) => void descartar(evento.currentTarget)}>Descartar rascunho</button>
           <button type="button" disabled={!alterado || est.enviando || est.conferindo || bloqueado} aria-busy={est.enviando || undefined} onClick={() => void salvar()}>Salvar rascunho</button>
         </div>

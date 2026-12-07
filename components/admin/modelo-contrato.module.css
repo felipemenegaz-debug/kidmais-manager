@@ -28,3 +28,7 @@
 .obrigatorios li[data-estado="falta"] strong { text-decoration: underline wavy rgba(251, 191, 36, .8); }
 .ajuda { font-size: 12px; color: var(--secondary-text); }
 .estado { display: grid; gap: 4px; max-width: 640px; font-size: 13px; }
+/* "Importar de um PDF" no contrato do buffet (área Documentos): âncora com a aparência dos botões do painel. */
+.botaoLink { display:inline-flex; align-items:center; border:1px solid color-mix(in srgb,var(--secondary-text) 45%,var(--input-border)); border-radius:10px; padding:10px 16px; min-height:44px; background:linear-gradient(var(--input-bg),var(--card-bg)); color:var(--main-text); font:600 13px/1.5 var(--admin-font); text-decoration:none; transition:filter .2s,box-shadow .2s,border-color .2s; }
+.botaoLink:hover { border-color:var(--emerald-accent); filter:brightness(1.1); box-shadow:0 0 15px color-mix(in srgb,var(--emerald-accent) 22%,transparent); }
+.botaoLink:focus-visible { outline:2px solid var(--lilac-accent); outline-offset:3px; }

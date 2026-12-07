@@ -363,7 +363,7 @@ test('AdminShell renderizado: chip "Ajuda desta tela" só com artigo publicado d
         assert.equal(provedor?.props.value, EMPRESA, 'código de suporte da empresa ativa');
         // Prefixo mais longo e subtelas: /admin/fechamentos não é tela, mas cobre a revisão.
         assert.equal((await montar('/admin/fechamentos/abc/revisao', publicado('fechamento-de-festa'))).chips[0]?.props.href, '/admin/ajuda/fechamento-de-festa');
-        assert.equal((await montar('/admin/configuracoes/importar-documentos', publicado('importar-documentos'))).chips[0]?.props.href, '/admin/ajuda/importar-documentos');
+        assert.equal((await montar('/admin/configuracoes/documentos', publicado('importar-documentos'))).chips[0]?.props.href, '/admin/ajuda/importar-documentos');
         // Sem chip: artigo não publicado, vencido, tela sem artigo e vitrine.
         for (const [rota, artigos, vitrine] of [
             ['/admin/contratos', [], false], ['/admin/contratos', [{ id: 'contratos', ate: '2026-10-31' }], false],

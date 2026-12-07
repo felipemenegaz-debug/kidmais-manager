@@ -59,7 +59,7 @@ test("navegação (parecer do Astra, 23/10): importar documentos ≠ publicar o 
   }
   for (const t of ["Onde publico o PDF de pacotes?", "Como publico a tabela de pacotes para as famílias?"]) assert.equal(tema(t), "pdf_pacotes", t);
   assert.equal(tema("Como importo um contrato antigo?"), "importar_contrato");
-  assert.equal(TEMAS_NAVEGACAO.importar_documentos.destino, "/admin/configuracoes/importar-documentos");
+  assert.equal(TEMAS_NAVEGACAO.importar_documentos.destino, "/admin/configuracoes/documentos");
   assert.equal(TEMAS_NAVEGACAO.pdf_pacotes.destino, "/admin/configuracoes/tabela-pacotes");
 });
 

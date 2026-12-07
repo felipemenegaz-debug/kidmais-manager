@@ -1,6 +1,7 @@
-import ImportarDocumentos, { documentoDaUrl } from '@/components/admin/ImportarDocumentos';
+import { redirect } from 'next/navigation';
 
+/** "Importar documentos" passou a ser a área Documentos (07/12/2026): o endereço antigo leva ao mesmo documento. */
 export default async function Page({ searchParams }: { searchParams: Promise<{ documento?: string | string[] }> }) {
   const { documento } = await searchParams;
-  return <ImportarDocumentos documento={documentoDaUrl(documento)} />;
+  redirect(documento === 'tabela' || documento === 'festa' ? `/admin/configuracoes/documentos?documento=${documento}` : '/admin/configuracoes/documentos');
 }
