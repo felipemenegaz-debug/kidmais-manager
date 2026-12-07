@@ -449,7 +449,8 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
   }, [alterado]);
 
   const servidor = useMemo(() => (conteudo ? semIds(conteudo) : null), [conteudo]);
-  const problemas = useMemo(() => (servidor ? problemasDoConteudo(servidor) : []), [servidor]);
+  // Marca "[escreva aqui" na contratada: pela EFETIVA quando conhecida (o Perfil substitui a do modelo; revisão Astra r2).
+  const problemas = useMemo(() => (servidor ? problemasDoConteudo(servidor, contratada?.valores ?? servidor.contratada) : []), [servidor, contratada]);
   // Razão social e cidade da assinatura vazias no rascunho: pendência pelo valor efetivo (mesma função do servidor).
   // Sem a contratada efetiva (quem não gere a empresa não vê o perfil), a razão social não é pendência confirmada: o
   // perfil pode fornecê-la; a tela só diz que quem gere a empresa confere (revisão Astra r1, P3).

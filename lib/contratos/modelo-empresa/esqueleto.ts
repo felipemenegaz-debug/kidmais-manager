@@ -26,9 +26,14 @@ export const ESQUELETO_CONTRATO: ConteudoModelo = {
 /** Nome do rascunho na lista (coluna arquivo_nome, 1 a 200 caracteres). */
 export const NOME_RASCUNHO_DO_ZERO = "Contrato criado do zero";
 
+const ROTULO_CONTRATADA = {
+  nome: "a razão social da contratada", documento: "o documento da contratada", endereco: "o endereço da contratada", representante: "o representante da contratada",
+} as const;
+
 /**
- * Onde ainda há marca do esqueleto, em tudo que vai ao documento: "o título", "os dados da contratada", "o preâmbulo",
- * "Cláusula N", "as observações" ou "a cidade da assinatura" (contratada e cidade: revisão Astra r1).
+ * Onde ainda há marca do esqueleto, em tudo que vai ao documento: "o título", cada campo da contratada pelo nome, "o
+ * preâmbulo", "Cláusula N", "as observações" ou "a cidade da assinatura" (contratada e cidade: revisão Astra r1/r2).
+ * A contratada só entra quando é passada: deve ser a EFETIVA (a do Perfil substitui a do modelo; revisão Astra r2, P2).
  */
 export function trechosAEscrever(
   c: Pick<ConteudoModelo, "titulo" | "preambulo" | "clausulas" | "observacoes"> & Partial<Pick<ConteudoModelo, "contratada" | "cidadeAssinatura">>,
@@ -36,7 +41,7 @@ export function trechosAEscrever(
   const tem = (t: string | null | undefined) => (t ?? "").toLowerCase().includes(MARCA_ESCREVER);
   const onde: string[] = [];
   if (tem(c.titulo)) onde.push("o título");
-  if (c.contratada && Object.values(c.contratada).some((v) => typeof v === "string" && tem(v))) onde.push("os dados da contratada");
+  if (c.contratada) for (const [campo, rotulo] of Object.entries(ROTULO_CONTRATADA)) if (tem(c.contratada[campo as keyof typeof ROTULO_CONTRATADA])) onde.push(rotulo);
   if (c.preambulo.some(tem)) onde.push("o preâmbulo");
   c.clausulas.forEach((x, i) => { if (tem(x.titulo) || tem(x.texto)) onde.push(`Cláusula ${i + 1}`); });
   if (c.observacoes.some(tem)) onde.push("as observações");
