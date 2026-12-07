@@ -68,11 +68,11 @@ export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dad
     ? 'Olá! Conseguiu avaliar a proposta? Posso esclarecer alguma dúvida?' : 'Olá! Estou retomando nossa conversa. Como posso ajudar?';
   const [texto,setTexto] = useState(item.rascunho ?? '');
   const rascunhoEnviado = texto.trim()===(item.rascunho ?? '').trim() ? item.rascunho : texto;
-  // O seletor só começa com quem o servidor aceita (dados.responsaveis). Sem responsável, vale quem está usando (se for
-  // elegível). Um responsável que perdeu o acesso não fica escondido no estado nem é trocado sem aviso: a opção vazia pede
-  // a escolha e a gravação espera.
+  // O seletor só começa com o responsável exibido no cartão, se o servidor o aceita (dados.responsaveis). Cartão sem
+  // responsável (Astra r10) ou com quem perdeu o acesso: a opção vazia pede a escolha e a gravação espera; ninguém é
+  // gravado sem escolha, nem quem está usando o painel.
   const elegivel = (id:string|null|undefined) => Boolean(id && dados.responsaveis.some(r=>r.id===id));
-  const [responsavel,setResponsavel] = useState(item.responsavelId ? (elegivel(item.responsavelId) ? item.responsavelId : '') : elegivel(dados.usuarioId) ? dados.usuarioId : '');
+  const [responsavel,setResponsavel] = useState(elegivel(item.responsavelId) ? item.responsavelId! : '');
   const podeGravar = elegivel(responsavel);
   const [data,setData] = useState('');
   const [ocupado,setOcupado] = useState(false);

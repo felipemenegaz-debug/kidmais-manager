@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {autoriaDaPromessa,classificar,dataDoItem,dataPrometida,filaDoItem,PRIORIDADE_FILA,promessaVigente,type Sinal} from './fila-comercial.ts';
-import {AGORA_MENSAGENS,AGORA_SEQUENCIAS,AGORA_TABELA,ciclo,esperadoDoCiclo,HOJE_MENSAGENS,HOJE_SEQUENCIAS,HOJE_TABELA,PROMESSAS_EM_MENSAGENS,SEQUENCIAS,sinalDasMensagens,TABELA,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
+import {saidaDaEquipe} from './mensagem-proposta.ts';
+import {AGORA_MENSAGENS,AGORA_SEQUENCIAS,AGORA_TABELA,AUTORIA_X_ESTADO,ciclo,esperadoDoCiclo,HOJE_MENSAGENS,HOJE_SEQUENCIAS,HOJE_TABELA,PROMESSAS_EM_MENSAGENS,SEQUENCIAS,sinalDasMensagens,sinalDasSaidas,TABELA,TRANSICAO_AO_ASSUMIR,type MensagemAutoria,type Operacao} from './fila-comercial-sequencias.test-apoio.ts';
 
 test('autoria da promessa: decide a frase do compromisso, não outra frase da mesma mensagem',()=>{
   // Saída da equipe: a promessa vale mesmo com "pode me" em outra frase.
@@ -106,4 +107,23 @@ test('ciclos de escrita: revisar, adiar e concluir seguidos de releitura',()=>{
   }
   assert.deepEqual(erradas,[]);
   assert.ok(ciclos>100,`${ciclos} ciclos`);
+});
+
+test('autoria da saída (Astra r10): só a equipe responde ou segura a janela, em qualquer estado da conversa',()=>{
+  assert.deepEqual([saidaDaEquipe({autorUsuarioId:'u',fonte:null}),saidaDaEquipe({autorUsuarioId:null,fonte:{tipo:'APP_WHATSAPP'}}),
+    saidaDaEquipe({autorUsuarioId:null,fonte:{tipo:'WALLE'}}),saidaDaEquipe({autorUsuarioId:null,fonte:null}),saidaDaEquipe({autorUsuarioId:null,fonte:{}})],
+    [true,true,false,false,false]);
+  const agora=Date.now(), hoje='2026-12-02';
+  const erradas=AUTORIA_X_ESTADO.flatMap((l)=>{
+    const s=sinalDasSaidas(l.mensagens,agora,saidaDaEquipe), m=classificar(s,hoje,agora), f=m?filaDoItem(s,m):null;
+    return m===l.motivo&&f===l.fila?[]:[`${l.nome}: ${m}/${f}`];
+  });
+  assert.deepEqual(erradas,[]);
+  assert.ok(AUTORIA_X_ESTADO.some((l)=>l.motivo===null)&&AUTORIA_X_ESTADO.some((l)=>l.motivo!==null),'a tabela tem os dois lados');
+  // A transição ao assumir: o sinal não depende do estado, e o cartão só sai com a resposta real da equipe.
+  const mensagens:MensagemAutoria[]=[];
+  for(const passo of TRANSICAO_AO_ASSUMIR){
+    if(passo.nova) mensagens.push(passo.nova);
+    assert.equal(classificar(sinalDasSaidas(mensagens,agora,saidaDaEquipe),hoje,agora),passo.motivo,passo.passo);
+  }
 });

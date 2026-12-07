@@ -10,7 +10,9 @@ import { FRASE_RETORNO, FRASE_RETORNO_CLIENTE, FRASE_RETORNO_EQUIPE, autoriaDaPr
   promessaVigente, resumoFilaComercial, sqlAutoriaPromessa, sqlDataDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, sqlPromessaVigente, SQL_CONTADORES_FILA,
   type Sinal } from './fila-comercial.ts';
 import { AGORA_MENSAGENS, AGORA_SEQUENCIAS, AGORA_TABELA, HOJE_MENSAGENS, HOJE_SEQUENCIAS, HOJE_TABELA, PROMESSAS_EM_MENSAGENS, SEQUENCIAS, TABELA, ciclo,
-  contadoresEsperados, esperadoDoCiclo, sinalDasMensagens, type Operacao } from './fila-comercial-sequencias.test-apoio.ts';
+  contadoresEsperados, esperadoDoCiclo, sinalDasMensagens, AUTORIA_X_ESTADO, GRAVACAO_DA_AUTORIA, TRANSICAO_AO_ASSUMIR, type EstadoConversa, type MensagemAutoria,
+  type Operacao } from './fila-comercial-sequencias.test-apoio.ts';
+import { SQL_SAIDA_DA_EQUIPE, saidaDaEquipe } from './mensagem-proposta.ts';
 import type { ItemFila } from './gestao-followup.ts';
 
 /**
@@ -528,5 +530,117 @@ test('fila comercial (Astra r9): ações concluídas no contato continuam valend
       WHERE empresa_id=$1 AND contato_id=$2 AND tipo='Enviar proposta'`, [e, p.k]);
     assert.equal(await doAlvo(p.f), undefined, 'proposta concluída há 20 horas: ainda fora da fila');
     await c.query('ROLLBACK TO SAVEPOINT recente');
+  } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
+});
+
+test('fila comercial (Astra r10): autoria da saída × estado da conversa, assumir o atendimento e responsável exibido', { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const anterior = process.env.KIDMAIS_DEPLOY_ENV;
+  t.after(() => { if (anterior === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = anterior; });
+  process.env.KIDMAIS_DEPLOY_ENV = 'staging'; // Só o discriminador das conversas sintéticas.
+  const c: Client = await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    // Paridade da regra de autoria: SQL_SAIDA_DA_EQUIPE (sem alias, nunca NULL) = saidaDaEquipe.
+    const casos = [{ a: true, f: null }, { a: false, f: { tipo: 'APP_WHATSAPP', id: 'x' } }, { a: false, f: { tipo: 'WALLE', fontes: [] } }, { a: false, f: null },
+      { a: false, f: { avisoTranscricao: true } }, { a: true, f: { tipo: 'WALLE', fontes: [] } }, { a: false, f: { tipo: null } }].map((x, i) => ({ ...x, i }));
+    const autor = randomUUID();
+    const sqlEquipe = (await c.query<{ e: boolean | null }>(`SELECT ${SQL_SAIDA_DA_EQUIPE} AS e FROM jsonb_to_recordset($1::jsonb) AS x(i int, a boolean, f jsonb)
+      CROSS JOIN LATERAL (SELECT CASE WHEN x.a THEN $2::uuid END AS autor_usuario_id, x.f AS fonte) m ORDER BY x.i`, [JSON.stringify(casos), autor])).rows;
+    casos.forEach((x, i) => assert.equal(sqlEquipe[i].e, saidaDaEquipe({ autorUsuarioId: x.a ? autor : null, fonte: x.f }), JSON.stringify(x)));
+
+    const e = await empresa(c, 'Buffet autoria da fila sintético');
+    const usuario = async (nome: string) => (await c.query(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
+      VALUES($1,$2,$3,'REPRESENTANTE_AUTORIZADO',true) RETURNING id`, [randomUUID() + '@teste.invalid', nome, SENHA_FALSA])).rows[0].id as string;
+    const u = await usuario('Equipe r10'), atendente = await usuario('Atendente r10');
+    const { sessao, membership } = await vincular(c, e, u, 'REPRESENTANTE_AUTORIZADO');
+    await vincular(c, e, atendente, 'REPRESENTANTE_AUTORIZADO');
+    const op = carregarComBanco('app/api/admin/oportunidades/route.ts', c, () => sessao) as Rota;
+    const fila = carregarComBanco('app/api/admin/marketing/followup/route.ts', c, () => sessao) as Rota;
+    const { followupNoTenant } = carregarComBanco('lib/integracoes/mcp/followup-tenant.ts', c, () => sessao) as typeof import('../integracoes/mcp/followup-tenant.ts');
+    const tenant = { empresaComprovada: e, usuarioId: u, membershipId: membership, papelAtual: sessao.papel };
+    const post = async (rota: Rota, body: unknown, status = 200) => {
+      const r = await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste', body)), j = await r.json();
+      assert.equal(r.status, status, JSON.stringify(j)); return j.data as { id: string };
+    };
+    const ler = async () => {
+      const r = await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup')), j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j)); return j.data as unknown as { itens: ItemFila[]; hoje: string };
+    };
+    const resumoRota = async () => {
+      const r = await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup?resumo=1')), j = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(j)); return j.data as { mensagens: number; contagens: Record<string, number> };
+    };
+    const doAlvo = async (id: string) => (await ler()).itens.find((i) => i.id === id);
+    const doMcp = async (id: string) => ((await followupNoTenant(executor(c), tenant, false, { limite: 100 })) as { itens: { id: string; responsavelId: string | null; versao: string; motivo: string }[] }).itens.find((i) => i.id === id);
+    const hoje = (await ler()).hoje;
+    let tel = 3000;
+    /** Contato com conversa vinculada no estado pedido (HUMANO exige responsável da conversa: o atendente). */
+    const cartao = async (estado: EstadoConversa) => {
+      tel++;
+      const k = await post(op, { acao: 'registrar', nome: 'Autoria ' + tel, telefone: '1197777' + tel, canal: 'WHATSAPP', chave: randomUUID() });
+      const cv = (await c.query(`INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato,estado,responsavel_id) VALUES ($1,'staging',$2,$3,$4) RETURNING id`,
+        [e, '551197777' + tel, estado, estado === 'HUMANO' ? atendente : null])).rows[0].id as string;
+      await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)", [e, k.id, cv]);
+      return { k: k.id, cv };
+    };
+    const mensagem = (cv: string, m: MensagemAutoria) => {
+      const g = m.autoria === null ? { autor: false, fonte: null } : GRAVACAO_DA_AUTORIA[m.autoria];
+      return c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,externa_id,estado,versao_conversa,criada_em,autor_usuario_id,fonte)
+        VALUES($1,'staging',$2,$3,$4,$5,$6,0,now()-make_interval(mins=>$7::int),$8,$9::jsonb)`, [e, cv, m.direcao, m.direcao === 'ENTRADA' ? 'Oi, tenho uma dúvida' : 'Olá! Já te respondo.',
+        m.direcao === 'ENTRADA' ? 'sintetica-r10-' + randomUUID() : null, m.estado, m.minutos, g.autor ? u : null, g.fonte === null ? null : JSON.stringify(g.fonte)]);
+    };
+
+    // 1. Produto cartesiano autoria × estado × comprovação: listagem (motivo e fila) e contadores do ?resumo = ESPEC.
+    const linhas: { k: string; motivo: string | null; fila: string | null; nome: string }[] = [];
+    for (const l of AUTORIA_X_ESTADO) {
+      const { k, cv } = await cartao(l.estado);
+      for (const m of l.mensagens) await mensagem(cv, m);
+      linhas.push({ k, motivo: l.motivo, fila: l.fila, nome: l.nome });
+    }
+    const lidos = new Map((await ler()).itens.map((i) => [i.id, i]));
+    const divergentes = linhas.flatMap((l) => {
+      const i = lidos.get(l.k);
+      return (i?.motivo ?? null) === l.motivo && (i?.fila ?? null) === l.fila ? [] : [`${l.nome}: ${i?.motivo ?? null}/${i?.fila ?? null}, esperado ${l.motivo}/${l.fila}`];
+    });
+    assert.deepEqual(divergentes, []);
+    const esperadoCartesiano = contadoresEsperados(linhas);
+    const resumoCartesiano = await resumoFilaComercial(executor(c), e, hoje);
+    assert.deepEqual(resumoCartesiano, { mensagens: esperadoCartesiano.mensagens, vencidos: esperadoCartesiano.vencidos, paraHoje: esperadoCartesiano.paraHoje,
+      contagens: { 'Follow-up': esperadoCartesiano.followup, 'Propostas a retomar': esperadoCartesiano.propostas } }, 'contadores = ESPEC');
+    assert.ok(esperadoCartesiano.mensagens > 0 && linhas.some((l) => l.motivo === null), JSON.stringify(esperadoCartesiano));
+
+    // 2. A transição ao assumir (sequência do Astra r10), passo a passo: listagem, alvo único, ?resumo do banco e da rota.
+    const { k, cv } = await cartao('IA');
+    for (const passo of TRANSICAO_AO_ASSUMIR) {
+      if (passo.estado === 'HUMANO') await c.query(`UPDATE whatsapp_atendimento_conversas SET estado='HUMANO', responsavel_id=$2 WHERE id=$1`, [cv, atendente]);
+      else await c.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2 WHERE id=$1`, [cv, passo.estado]);
+      if (passo.nova) await mensagem(cv, passo.nova);
+      assert.equal((await doAlvo(k))?.motivo ?? null, passo.motivo, `listagem: ${passo.passo}`);
+      assert.equal((await filaComercial(executor(c), e, hoje, Date.now(), { tipo: 'CONTATO', id: k })).total, passo.motivo === null ? 0 : 1, `alvo único: ${passo.passo}`);
+      const resumo = await resumoFilaComercial(executor(c), e, hoje);
+      assert.equal(resumo.mensagens, resumoCartesiano.mensagens + (passo.motivo === 'Mensagem aguardando resposta' ? 1 : 0), `contador: ${passo.passo}`);
+      assert.deepEqual(await resumoRota(), resumo, `rota ?resumo: ${passo.passo}`);
+    }
+
+    // 3. Responsável exibido: contato sem responsável cuja conversa foi assumida por outro usuário. Painel e MCP mostram
+    // sem responsável; a versão não muda quando só a conversa troca de atendente; gravar sem escolha é recusado.
+    const sem = await cartao('IA');
+    await c.query('UPDATE marketing_contatos SET responsavel_id=NULL WHERE empresa_id=$1 AND id=$2', [e, sem.k]);
+    await mensagem(sem.cv, { direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos: 240 });
+    await c.query(`UPDATE whatsapp_atendimento_conversas SET estado='HUMANO', responsavel_id=$2 WHERE id=$1`, [sem.cv, atendente]);
+    const painelSem = (await doAlvo(sem.k))!;
+    assert.deepEqual([painelSem.motivo, painelSem.responsavel, painelSem.responsavelId], ['Mensagem aguardando resposta', null, null], 'painel: sem responsável');
+    const mcpSem = (await doMcp(sem.k))!;
+    assert.deepEqual([mcpSem.responsavelId, mcpSem.versao], [null, painelSem.versao], 'MCP: sem responsável e a mesma versão do painel');
+    await c.query(`UPDATE whatsapp_atendimento_conversas SET responsavel_id=$2 WHERE id=$1`, [sem.cv, u]);
+    assert.equal((await doAlvo(sem.k))!.versao, painelSem.versao, 'outro atendente na conversa não muda o que o cartão mostra nem a versão');
+    const acoesSem = async () => (await c.query('SELECT count(*)::int AS n FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2', [e, sem.k])).rows[0].n;
+    const responsavelSem = async () => (await c.query('SELECT responsavel_id FROM marketing_contatos WHERE id=$1', [sem.k])).rows[0].responsavel_id;
+    await post(fila, { operacao: 'revisar', alvo: { tipo: 'CONTATO', id: sem.k }, versao: painelSem.versao, rascunho: null, responsavelId: '' }, 400);
+    assert.deepEqual([await acoesSem(), await responsavelSem()], [0, null], 'sem escolha, nada gravado');
+    await post(fila, { operacao: 'revisar', alvo: { tipo: 'CONTATO', id: sem.k }, versao: painelSem.versao, rascunho: null, responsavelId: u });
+    const escolhido = (await doAlvo(sem.k))!;
+    assert.deepEqual([await responsavelSem(), escolhido.responsavelId, escolhido.responsavel], [u, u, 'Equipe r10'], 'com a escolha, grava e mostra quem foi escolhido');
+    assert.notEqual(escolhido.versao, painelSem.versao, 'a versão acompanha o responsável exibido');
   } finally { await c.query('ROLLBACK'); await encerrarDescartavel(c); }
 });
