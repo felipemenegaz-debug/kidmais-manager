@@ -11,7 +11,7 @@ import type { TemaContrato } from './tipos.ts';
  * contratação (objeto, valor, pagamento) nunca são citadas: a resposta explica onde a condição fica.
  */
 export const CLAUSULAS_FIXAS = [3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] as const;
-/** Tema → cláusulas do modelo vigente (V5; S-E só muda a Cláusula 1, nunca citada). Mapa revisado contra o texto (ver contrato-modelo.test.ts). */
+/** Tema → cláusulas do modelo vigente (V7; S-E só muda a Cláusula 1, nunca citada; a 3 e a 5 variam por pacote). Mapa revisado contra o texto (ver contrato-modelo.test.ts). */
 export const CLAUSULAS_POR_TEMA: Record<TemaContrato, number[]> = {
   CANCELAMENTO: [9], REMARCACAO: [9], INADIMPLENCIA: [7], CONVIDADOS: [3, 4], CORTESIA: [4], HORARIOS: [8], DANOS: [15],
   BEBIDAS: [11], LIMPEZA: [14], BALOES: [17], LEMBRANCINHAS: [5], GERAL: [], PAGAMENTO: [], SINAL: [],
@@ -54,7 +54,8 @@ export function modeloVigente(pacoteCodigo?: string | null): ModeloVigente | nul
 
 /**
  * Cláusulas para um tema. A cláusula 3 (aumento de convidados) traz o valor do excedente do pacote: só é citada com o
- * pacote conhecido e com modelo oficial; sem ele, cita-se só a 4 (cortesia), que não varia.
+ * pacote conhecido e com modelo oficial; sem ele, cita-se só a 4 (cortesia), que não varia. A cláusula 5 (lembrancinhas)
+ * também varia por pacote desde a V7: só é citada com o pacote conhecido.
  */
 export function clausulasDoTema(tema: TemaContrato, pacoteCodigo: string | null) {
   const numeros = CLAUSULAS_POR_TEMA[tema];
@@ -62,7 +63,7 @@ export function clausulasDoTema(tema: TemaContrato, pacoteCodigo: string | null)
   const doPacote = pacoteCodigo ? modeloVigente(pacoteCodigo) : null;
   const itens: { modelo: ModeloVigente; clausula: ClausulaVigente }[] = [];
   for (const n of numeros) {
-    const fonte = n === 3 ? doPacote : geral;
+    const fonte = n === 3 || n === 5 ? doPacote : geral;
     const c = fonte?.clausulas.find((x) => x.numero === n);
     if (fonte && c) itens.push({ modelo: fonte, clausula: c });
   }
