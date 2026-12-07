@@ -515,22 +515,22 @@ test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da fam�
     const texto = area.paragrafos.join('\n');
     for (const trecho of [
         'O buffet é o controlador desses dados e a Demerzel Labs atua como operadora.',
-        'Da criança, a área mostra o primeiro nome e a idade, nunca a data de nascimento.',
-        'A área não exibe CPF nem o telefone completo.',
+        'a criança aparece pelo primeiro nome e pela idade, sem a data de nascimento, e não exibimos CPF nem o telefone completo',
+        'com os dados completos que constam deles',
         'código de uso único, válido por 10 minutos',
-        'O código é enviado pela Meta/WhatsApp.',
+        'pelo prestador de mensageria contratado para os códigos de verificação',
         'sem endereço IP',
         'até 280 caracteres',
         'O aviso não registra o pagamento: quem confere é a equipe do buffet.',
         'A área fecha 30 dias depois da festa',
         'o segundo responsável só informa o CPF se ele tiver sido cadastrado',
-        'sem guardar o IP',
+        'nunca o IP',
         'de todos os seus aparelhos',
     ]) assert.ok(texto.includes(trecho), trecho);
     const linhas = p.secoes.flatMap((s) => s.tabela?.linhas ?? []);
     const cookie = linhas.find((l) => l[0] === '__Secure-kmaf-<código do buffet>');
     assert.ok(cookie, 'cookie da sessão da família na tabela');
-    assert.match(cookie.join(' | '), /no máximo 12 horas; com “lembrar”, até 30 dias/);
+    assert.match(cookie.join(' | '), /cookie de sessão do navegador, com acesso válido por no máximo 12 horas; com “lembrar”, até 30 dias/);
     assert.ok(linhas.some((l) => l[0].startsWith('Área da família (') && l[1].includes('30 dias depois da festa')), 'linha na tabela de retenção');
     assert.ok(textoCanonico(p).includes('Na área da família, usamos o cookie __Secure-kmaf-<código do buffet>'), 'parágrafo dos cookies cita o cookie');
     assert.ok(DOCUMENTOS_COM_ACEITE.includes('PRIVACIDADE'), 'mudança exige nova ciência/aceite');
