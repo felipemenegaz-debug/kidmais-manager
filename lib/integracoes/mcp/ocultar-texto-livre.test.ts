@@ -37,6 +37,7 @@ const CUSTO_ACEITO: [string, string][] = [
   ["R$ 100.000,00", `R$ ${N}`], ["R$ 12.345.678,00", `R$ ${N}`], ["R$ 34567890", `R$ ${N}`],
   ["34567890 2 adultos", `${N} adultos`], ["RG 12.345.678-9 2 adultos", `RG ${N} adultos`],
   ["31/11/2026", N], ["29/02/2027", N], ["00/12/2026", N], ["04/13/2026", N], ["2026-12-04", N],
+  ["29/02/0000", N], ["01/01/0000", N],
   ["04/12/2026 10:30", N], ["dia 04/12/2026, 3456-7890", `dia ${N}`], ["04/12/2026/1", N],
   ["20261204", N], ["pedido 1234-5678", `pedido ${N}`], ["Pedido 34567890ABC", `Pedido ${N}ABC`],
   ["nº do pedido: 3456 7890", `no do pedido: ${N}`], ["ana arroba 34567890 ponto com", `ana arroba ${N} ponto com`],
@@ -89,6 +90,12 @@ test("data civil: meses de 30 e 31 dias e fevereiro com e sem ano bissexto", () 
   assert.equal(dataCivilValida(29, 2, 2000), true);
   assert.equal(dataCivilValida(0, 1, 2026), false);
   assert.equal(dataCivilValida(1, 13, 2026), false);
+  // Anos 0001–9999 (Astra r9): o ano 0000 não existe no calendário civil do projeto.
+  assert.equal(dataCivilValida(29, 2, 0), false);
+  assert.equal(dataCivilValida(1, 1, 0), false);
+  assert.equal(dataCivilValida(1, 1, 1), true);
+  assert.equal(dataCivilValida(31, 12, 9999), true);
+  assert.equal(dataCivilValida(1, 1, 10000), false);
 });
 // A ida e volta do rascunho (ocultado na leitura, original preservado na escrita) é coberta ponta a ponta pela
 // listagem do MCP em lib/oportunidades/fila-comercial.postgres.test.ts.

@@ -3,7 +3,7 @@ import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
-import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao } from "./atribuicao.ts";
+import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade } from "./atribuicao.ts";
 import { MarketingError } from "./erros.ts";
 import { dataCivilValida, fimEfetivoDosFatos, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
@@ -280,7 +280,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
             AND conversa_id IN (SELECT w.conversa_id FROM whatsapp_atendimento_oportunidades w
                                  WHERE w.empresa_id = $1::uuid AND w.ambiente = $3::text AND w.contato_id = k.id)
             AND ${SQL_MENSAGEM_PROPOSTA}) pc ON true
-      WHERE ($2::uuid IS NULL OR coalesce(f.estabelecimento_id, k.estabelecimento_id) = $2::uuid)
+      WHERE ${sqlFiltroUnidadeOportunidade("$2")}
       ORDER BY 1`, [empresa, filtro.unidadeId ?? null, ambiente]);
 
   const contratos = await tx.query<Record<string, string | boolean | null>>(

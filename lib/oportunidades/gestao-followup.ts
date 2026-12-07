@@ -33,7 +33,7 @@ export async function resumoFila(tx: DbExecutor, tenant: TenantComprovado) {
 /** Marca que o ocultador de dados pessoais deixa no lugar do dado ("[número omitido]", "[e-mail omitido]"...). */
 const MARCA_OCULTA = /\[[^\]\n]{1,40} omitid[oa]s?\]/u;
 /**
- * Rascunho a gravar (`valor`) ou recusa (null). `enviado` null (só no MCP) mantém o rascunho validado pela versão como
+ * Rascunho a gravar (`valor`) ou recusa (null). `enviado` null (MCP, ou painel com o campo não editado) mantém o rascunho validado pela versão como
  * está, inclusive sem rascunho (NULL): é o que a listagem devolve para um cartão sem rascunho. Quem viu o rascunho por
  * `rascunhoVisto` (o assistente vê a versão com dados ocultos): devolver o que viu mantém o original; um texto novo com
  * marca de dado oculto apagaria o dado e é recusado.

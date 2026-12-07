@@ -328,6 +328,16 @@ export const SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132 = `SELECT v.atribuicao_id, CASE
 export const sqlAtribuicaoOportunidadeVisivel = (com132: boolean, ambiente: string | null = ambienteDoDeploy()) =>
   (com132 ? sqlAtribuicaoOportunidadeVisivelCom132(ambiente) : SQL_ATRIBUICAO_OPORTUNIDADE_SEM_132);
 
+/**
+ * Unidade EFETIVA da oportunidade (Astra r9), a mesma em todo relatório da frente que filtra por unidade (painel de
+ * Marketing e conversão por campanha, com o detalhe e o MCP que leem a conversão): a da negociação `f`; sem negociação ou
+ * com a negociação sem unidade (NULL = toda a empresa), a do contato `k` vinculado. Mesmos aliases da atribuição efetiva.
+ */
+export const sqlUnidadeEfetivaOportunidade = (f = "f", k = "k") => `coalesce(${f}.estabelecimento_id, ${k}.estabelecimento_id)`;
+/** Filtro de unidade sobre a unidade efetiva (`parametro` NULL = todas as unidades). */
+export const sqlFiltroUnidadeOportunidade = (parametro: string, f = "f", k = "k") =>
+  `(${parametro}::uuid IS NULL OR ${sqlUnidadeEfetivaOportunidade(f, k)} = ${parametro}::uuid)`;
+
 /** Origem do cliente que a negociação herda no painel (sem origem própria e primeira do cliente); senão `null`. */
 export async function origemHerdadaDoCliente(tx: DbExecutor, empresaId: string, fechamentoId: string) {
   const r = await tx.query<{ id: string; herdada: boolean }>(

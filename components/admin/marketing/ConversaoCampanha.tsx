@@ -5,7 +5,7 @@ import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, Indicador, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
   COLUNAS_MOVIMENTO, COLUNAS_SAFRA, DETALHES_MOVIMENTO, DETALHES_SAFRA, TAXA_PRINCIPAL, TAXAS_DETALHE, autoriaTexto, canaisTexto,
-  cliquesDoMesmoPeriodo, consultaDosFiltros, devolverFoco, estadoDaCarga, itemTexto, levarAoDetalhe, linksDaTaxa, motivoTexto, nomeDaLinhaConversao,
+  cliquesDoMesmoPeriodo, consultaDosFiltros, devolverFoco, estadoDaCarga, itemTexto, levarAoDetalhe, linksDaTaxa, motivoTexto, nomeDaLinhaConversao, nomeDaOrigemCorrigida,
   partesDaTaxa, semOcorrenciasTexto, semValorTexto, separarPorOcorrencia, unidadeTexto, urlConversao, valorComSubtotalTexto, valorDaCelula, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import type { TipoColuna } from '@/lib/marketing/conversao-ui';
@@ -40,7 +40,20 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   // A lista aberta pertence a UMA leitura do resumo (URL + lidoEm): resumo recarregado ⇒ a lista antiga some.
   const [aberto, setAberto] = useState<{ pedido: Pedido; leituraDoResumo: string } | null>(null);
   const origemDaLista = useRef<HTMLElement | null>(null);
-  const estado = estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
+  // Fable r9: releitura da MESMA consulta (origem salva, Atualizar) mantém os números na tela, marcados como ocupados;
+  // a tela de carregamento fica só para a primeira carga e a troca de filtro (outra URL).
+  const recarregando = carregando && !falha && dados !== null && dadosDe === url;
+  const estado = recarregando ? 'PRONTO' : estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
+  // Origem salva em "Para completar os números": anúncio em role="status" e, terminada a releitura, o foco volta ao
+  // título da seção (o item corrigido costuma sair da lista e o botão focado some com ele).
+  const [origemSalva, setOrigemSalva] = useState(false);
+  const focarLacunas = useRef(false);
+  const aoSalvarOrigem = () => { focarLacunas.current = true; setOrigemSalva(true); };
+  useEffect(() => {
+    if (!focarLacunas.current || carregando || dadosDe !== url) return;
+    focarLacunas.current = false;
+    (document.getElementById('t-lacunas') ?? document.getElementById('t-conversao'))?.focus();
+  }, [carregando, dadosDe, url]);
   if (estado !== 'PRONTO' || !dados) return <EstadoCarga carregando={estado === 'CARREGANDO'} falha={falha} aoTentar={recarregar} />;
   const r = dados;
   const leituraDoResumo = `${dadosDe}|${r.lidoEm}`;
@@ -48,9 +61,11 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   const fechar = () => { setAberto(null); devolverFoco(origemDaLista.current); };
   const pedido = aberto && aberto.leituraDoResumo === leituraDoResumo ? aberto.pedido : null;
   const motivos = r.cobertura.motivos.filter((m) => m.quantidade === null || m.quantidade > 0);
+  const ocupado = recarregando || undefined;
   return <>
-    <section className={styles.cartao} aria-labelledby="t-conversao">
-      <h2 id="t-conversao">Conversão por campanha</h2>
+    <p className={styles.srOnly} role="status">{recarregando ? 'Atualizando os números…' : origemSalva ? 'Origem salva.' : ''}</p>
+    <section className={styles.cartao} aria-labelledby="t-conversao" aria-busy={ocupado}>
+      <h2 id="t-conversao" tabIndex={-1}>Conversão por campanha</h2>
       <p className={styles.muted}>{r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)} · números de hoje` : 'Números de hoje'}, {dataBr(r.filtros.referencia)}</p>
       {!r.medidoDesde && <p className={styles.aviso} role="note"><strong>Medição ausente.</strong> Ainda não há contato registrado, então não há data de início da medição.</p>}
       <div className={styles.info} role="note">
@@ -62,16 +77,16 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
       </div>
       {!r.permissoes.valores && <p className={styles.aviso} role="note">Valores em reais ocultos: seu acesso nesta empresa não inclui o Financeiro. As contagens continuam completas.</p>}
     </section>
-    <Bloco titulo="Quem entrou em contato no período" id="t-safra" descricao="E o que aconteceu com essas pessoas até hoje." bloco={r.safra} origens={origens} abrir={abrir} />
-    <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
+    <Bloco titulo="Quem entrou em contato no período" id="t-safra" descricao="E o que aconteceu com essas pessoas até hoje." bloco={r.safra} origens={origens} abrir={abrir} ocupado={ocupado} />
+    <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} ocupado={ocupado} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
-    <Lacunas resumo={r} editarOrigemContato={editarOrigemContato} />
+    <Lacunas resumo={r} editarOrigemContato={editarOrigemContato} ocupado={ocupado} aoSalvarOrigem={aoSalvarOrigem} />
     {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} valores={r.permissoes.valores} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Origens corrigidas depois do período</h2>
       <p className={styles.aviso} role="note">{r.correcoesDepoisDoPeriodo.quantidade} correção(ões) registrada(s) depois de {dataBr(r.filtros.ate)}. Os números acima já usam a atribuição corrigida.</p>
       <p className={styles.muted}>{r.correcoesDepoisDoPeriodo.observacao}</p>
-      <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {c.anterior.campanhaNome ?? c.anterior.origemCodigo} → {c.nova.campanhaNome ?? c.nova.origemCodigo}{c.motivo ? ` (${c.motivo})` : ''} · por {autoriaTexto(c)}</li>)}</ul>
+      <ul>{r.correcoesDepoisDoPeriodo.itens.map((c) => <li key={c.id}>{dataBr(c.data)}: {nomeDaOrigemCorrigida(c.anterior, origens)} → {nomeDaOrigemCorrigida(c.nova, origens)}{c.motivo ? ` (${c.motivo})` : ''} · por {autoriaTexto(c)}</li>)}</ul>
     </section>}
     <section className={styles.cartao} aria-labelledby="t-contagem">
       <details className={styles.definicoes}>
@@ -124,13 +139,13 @@ function Celula({ tipo, ind, rotulo, nome, aoAbrir }: { tipo: TipoColuna; ind: I
   </>;
 }
 
-function Bloco({ titulo, id, descricao, bloco, origens, abrir }: { titulo: string; id: string; descricao: string; bloco: BlocoLeitura; origens: Rotulos; abrir: Abrir }) {
+function Bloco({ titulo, id, descricao, bloco, origens, abrir, ocupado }: { titulo: string; id: string; descricao: string; bloco: BlocoLeitura; origens: Rotulos; abrir: Abrir; ocupado?: true }) {
   const safra = bloco.leitura === 'SAFRA';
   const colunas = safra ? COLUNAS_SAFRA : COLUNAS_MOVIMENTO;
   const linhas: LinhaResultado[] = [...bloco.linhas, bloco.total];
   const pedir = (indicador: string, l: LinhaResultado, rotulo: string): AoAbrir => (e) =>
     abrir({ leitura: bloco.leitura, indicador, linha: l.chave, titulo: `${rotulo} · ${nomeDaLinhaConversao(l, origens)}` }, e.currentTarget);
-  return <section className={styles.cartao} aria-labelledby={id}>
+  return <section className={styles.cartao} aria-labelledby={id} aria-busy={ocupado}>
     <h2 id={id}>{titulo}</h2>
     <p className={styles.muted}>{descricao}</p>
     {bloco.linhas.length === 0 ? <p className={styles.vazio}>Sem dados no período.</p> : <>
@@ -245,12 +260,12 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   </section>;
 }
 
-function Lacunas({ resumo, editarOrigemContato }: { resumo: ResumoConversao; editarOrigemContato: boolean }) {
+function Lacunas({ resumo, editarOrigemContato, ocupado, aoSalvarOrigem }: { resumo: ResumoConversao; editarOrigemContato: boolean; ocupado?: true; aoSalvarOrigem: () => void }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const { semDataDeAssinatura: semData, semCampanha } = resumo.lacunas;
   if (semData.quantidade === 0 && semCampanha.quantidade === 0) return null;
-  return <section className={styles.cartao} aria-labelledby="t-lacunas">
-    <h2 id="t-lacunas">Para completar os números</h2>
+  return <section className={styles.cartao} aria-labelledby="t-lacunas" aria-busy={ocupado}>
+    <h2 id="t-lacunas" tabIndex={-1}>Para completar os números</h2>
     {semData.quantidade > 0 && <>
       <h3>Sem data de assinatura ({unidadeTexto('CONTRATO', semData.quantidade)}{semData.valorCentavos !== undefined ? ` · ${valorTexto(semData.valorCentavos)}` : ''}{semValorTexto(semData.semValor) ? ` · ${semValorTexto(semData.semValor)}` : ''})</h3>
       <p className={styles.muted}>Contratos importados sem data de assinatura não entram em nenhum período.</p>
@@ -267,7 +282,7 @@ function Lacunas({ resumo, editarOrigemContato }: { resumo: ResumoConversao; edi
         {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small>
           : i.alvoTipo === 'CONTATO' && !editarOrigemContato ? <small className={styles.muted}>a origem do contato é informada por quem edita campanhas</small> : <>
           <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
-          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} />}
+          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvarOrigem} />}
         </>}
       </li>)}</ul>
     </>}

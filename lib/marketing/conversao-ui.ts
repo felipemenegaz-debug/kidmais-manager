@@ -45,6 +45,16 @@ export function nomeDaLinhaConversao(l: Pick<LinhaRef, "tipo" | "campanhaNome" |
 }
 
 /**
+ * Um lado de uma correção de origem ("Origens corrigidas depois do período", Fable r9): o nome da campanha ou o rótulo
+ * da origem, com o mesmo texto das linhas da tabela (DESCONHECIDA → "Origem desconhecida"); nunca o código cru.
+ */
+export function nomeDaOrigemCorrigida(lado: Pick<Correcao["anterior"], "campanhaNome" | "origemCodigo">, rotulos: Array<{ codigo: string; rotulo: string }>) {
+  if (lado.campanhaNome) return lado.campanhaNome;
+  if (lado.origemCodigo === "DESCONHECIDA") return nomeDaLinhaConversao({ tipo: "DESCONHECIDA", campanhaNome: null, comoConheceu: null }, rotulos);
+  return nomeDaLinhaConversao({ tipo: "ORIGEM", campanhaNome: null, comoConheceu: lado.origemCodigo }, rotulos);
+}
+
+/**
  * Colunas da tabela de cada bloco (os indicadores vêm do módulo; a tela escolhe só quais mostrar). `tipo`: só a
  * contagem, só o valor (contagem embaixo) ou contagem com o valor embaixo.
  */

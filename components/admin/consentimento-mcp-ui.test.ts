@@ -358,6 +358,8 @@ test('follow-up comercial: diz que a conversão traz listas nominais e, com o fi
     // Sem promessa de que nada passa: nenhum texto diz que esses dados "saem ocultos" ou "não são enviados".
     for (const t of [so, mod.DADOS_QUE_SAEM['oportunidades:read']]) assert.doesNotMatch(t, /saem ocultos|não são enviados/);
     assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /rascunho devolvido como foi lido mantém os dados ocultos do original/);
+    // Fable r9: a tela promete o que a permissão concede, inclusive a troca do responsável da ação pelo MCP.
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /salvar o rascunho, trocar o responsável da ação, adiar e concluir a ação comercial/);
     // A tela mostra o rótulo novo e o aviso composto.
     const pedido: PedidoTela = { clienteNome: 'Claude', clientHost: 'claude.ai', redirectHost: 'claude.ai', escopos: ['conhecimento:read', 'clientes:read', 'oportunidades:read'], expiraEm: '2026-12-04T10:00:00Z', empresaNoPiloto: true };
     const html = renderToStaticMarkup(createElement(FormularioConsentimento, { pedido, empresa: { id: 'e1', nome: 'Buffet Sintético' }, ocupado: false, enviar: semRede }));

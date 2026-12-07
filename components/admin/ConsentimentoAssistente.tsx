@@ -35,7 +35,7 @@ export const DADOS_QUE_SAEM: Readonly<Record<string, string>> = {
     'financeiro:read': 'totais de contas a receber em aberto, vencidos por faixa de atraso e a vencer; junto com o follow-up comercial, também o valor de cada contrato, recebimento e estorno das listas da conversão por campanha',
     'conhecimento:read': 'trechos da documentação aprovada do iA.Fest',
     'oportunidades:read': 'nome do contato, vínculo da conversa, responsável, campanha, fila, motivo, prazo e rascunho do cartão (telefone, e-mail e documento escritos nesses textos livres são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos); e a conversão por campanha, com as contagens e as listas com o nome de cada contato contado, inclusive de quem já assinou o contrato e não está mais na fila',
-    'oportunidades:write': 'só funciona junto com a consulta do follow-up comercial; permite salvar o rascunho, adiar e concluir a ação comercial; o rascunho devolvido como foi lido mantém os dados ocultos do original',
+    'oportunidades:write': 'só funciona junto com a consulta do follow-up comercial; permite salvar o rascunho, trocar o responsável da ação, adiar e concluir a ação comercial; o rascunho devolvido como foi lido mantém os dados ocultos do original',
     'clientes:read': 'nome do aniversariante (a criança) e do cliente de uma festa procurada pelo nome, com data, horário, convidados, situação do contrato e a contagem de pendências, tarefas e itens de buffet a definir (sem o texto delas); e, junto com o resumo dos recebíveis, o nome de cada família com saldo em aberto, vencido, maior atraso e próximo vencimento. Nome cadastrado com contato, documento ou símbolos sai omitido. Sem CPF, telefone, e-mail, endereço nem data de nascimento',
 };
 
