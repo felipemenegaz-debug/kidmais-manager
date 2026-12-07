@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { carregarComponente, cssFalso, elementos, tique, type Elemento } from './teste-componente.ts';
 import * as calculos from '../../lib/financeiro/calculos.ts';
 import * as submissao from '../../lib/financeiro/submissao.ts';
+import * as apresentacao from './financeiro-apresentacao.ts';
 
 /** P2 fase B na tela: com as flags desligadas nada muda; ligadas, aparecem só as ações previstas. */
 function telas() {
@@ -13,6 +14,7 @@ function telas() {
     '@/lib/financeiro/submissao': submissao,
     './AdminPrimaryButton': { AdminPrimaryButton: 'button' },
     './financeiro.module.css': cssFalso,
+    './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
   });
 }
@@ -80,6 +82,7 @@ function comRede() {
     '@/lib/financeiro/submissao': submissao,
     './AdminPrimaryButton': { AdminPrimaryButton: 'button' },
     './financeiro.module.css': cssFalso,
+    './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
   });
   return { t, pedidos };

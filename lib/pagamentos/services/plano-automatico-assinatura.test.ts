@@ -2,11 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// O orquestrador usa imports sem extensão: carrega pelo mesmo hook TypeScript da rotina do legado (sem banco).
+// O orquestrador usa imports sem extensão e o alias @/: carrega pelo hook TypeScript dos testes de pagamentos (sem banco).
 const require = createRequire(import.meta.url);
-const { carregarServicos } = require('../../../scripts/plano-financeiro-legado.cjs');
-const { plano } = carregarServicos() as { plano: typeof import('./plano-automatico-assinatura') };
+function carregarPlano() {
+  const ts = require('typescript') as typeof import('typescript');
+  const raiz = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  const extensoes = require.extensions as unknown as Record<string, (module: { _compile(codigo: string, arquivo: string): void }, arquivo: string) => void>;
+  if (!extensoes['.ts']) {
+    extensoes['.ts'] = (module, arquivo) => {
+      const saida = ts.transpileModule(readFileSync(arquivo, 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: arquivo,
+      }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_, caminho: string) => 'require(' + JSON.stringify(resolve(raiz, caminho)) + ')');
+      module._compile(saida, arquivo);
+    };
+  }
+  return require('./plano-automatico-assinatura.ts') as typeof import('./plano-automatico-assinatura');
+}
+const plano = carregarPlano();
 
 type Consulta = { sql: string; params?: unknown[] };
 function executorFalso(responder: (sql: string) => { rows: unknown[] } | Error) {
@@ -69,7 +84,7 @@ test('falha também na auditoria da recusa: volta ao savepoint da auditoria e a 
   const warn = console.warn; console.warn = () => undefined;
   try {
     const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, pedido);
-    // A assinatura segue (nada propaga); o resultado distingue a falha da auditoria (o legado sai com 3).
+    // A assinatura segue (nada propaga); o resultado distingue a falha da auditoria.
     assert.deepEqual(r.criado ? r : [r.auditada, r.auditoria], [false, 'FALHOU']);
   } finally { console.warn = warn; }
   assert.deepEqual(f.controle().slice(-3), [
@@ -79,34 +94,17 @@ test('falha também na auditoria da recusa: volta ao savepoint da auditoria e a 
   ]);
 });
 
-test('legado: a mesma recusa (fechamento, gatilho ROTINA_LEGADO e motivo) não se repete na reexecução', async () => {
-  const erroPg = Object.assign(new Error('falha simulada'), { code: 'XX000' });
-  const legado = { ...pedido, gatilho: 'ROTINA_LEGADO' as const };
-  for (const jaRegistrada of [true, false]) {
-    const f = executorFalso((sql) => {
-      if (/FROM auditoria WHERE acao = 'PLANO_FINANCEIRO_AUTOMATICO_NAO_CRIADO'/.test(sql)) return { rows: jaRegistrada ? [{}] : [] };
-      if (/INSERT INTO auditoria/.test(sql)) return { rows: [{}] };
-      return erroPg;
-    });
-    const warn = console.warn; console.warn = () => undefined;
-    let r;
-    try { r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, legado); } finally { console.warn = warn; }
-    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: !jaRegistrada, auditoria: jaRegistrada ? 'JA_REGISTRADA' : 'CRIADA' });
-    const busca = f.consultas.find((c) => /FROM auditoria WHERE acao/.test(c.sql))!;
-    assert.deepEqual(busca.params, [pedido.fechamentoId, 'XX000']);
-    assert.match(busca.sql, /dados_depois->>'gatilho' = 'ROTINA_LEGADO'/);
-    assert.deepEqual(f.controle().slice(3), jaRegistrada
-      ? ['SAVEPOINT kidmais_plano_financeiro_automatico_auditoria', 'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_auditoria']
-      : ['SAVEPOINT kidmais_plano_financeiro_automatico_auditoria', 'INSERT INTO auditoria', 'RELEASE SAVEPOINT kidmais_plano_financeiro_automatico_auditoria']);
-  }
-});
-
 test('assinatura (OTP/papel): a recusa não consulta duplicidade, sempre registra', async () => {
   const erroPg = Object.assign(new Error('falha simulada'), { code: 'XX000' });
-  const f = executorFalso((sql) => (/INSERT INTO auditoria/.test(sql) ? { rows: [{}] } : erroPg));
-  const warn = console.warn; console.warn = () => undefined;
-  try { await plano.criarPlanoFinanceiroAutomatico(f.tx as never, { ...pedido, gatilho: 'ASSINATURA_PAPEL_CLIENTE' }); } finally { console.warn = warn; }
-  assert.equal(f.consultas.some((c) => /FROM auditoria WHERE acao/.test(c.sql)), false);
+  for (const gatilho of ['ASSINATURA_OTP', 'ASSINATURA_PAPEL_CLIENTE'] as const) {
+    const f = executorFalso((sql) => (/INSERT INTO auditoria/.test(sql) ? { rows: [{}] } : erroPg));
+    const warn = console.warn; console.warn = () => undefined;
+    let r;
+    try { r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, { ...pedido, gatilho }); } finally { console.warn = warn; }
+    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: true, auditoria: 'CRIADA' }, gatilho);
+    assert.equal(f.consultas.some((c) => /FROM auditoria WHERE acao/.test(c.sql)), false, gatilho);
+    assert.equal(f.consultas.filter((c) => c.sql.startsWith('INSERT INTO auditoria')).length, 1, gatilho);
+  }
 });
 
 test('validações diferidas: savepoint interno, SET CONSTRAINTS ALL IMMEDIATE e desfaz o savepoint (modo da chamadora volta)', async () => {
@@ -222,26 +220,18 @@ function executorElegivel(snapshot: unknown) {
   });
 }
 
-test('legado: festa anterior à referência fica FORA antes de derivar (forma sem regra), na listagem e sob a trava, sem escrita', async () => {
+test('ganchos: festa anterior à referência com forma sem regra segue para a derivação e a recusa é auditada', async () => {
   const passada = { comercial: { valorFinalContrato: 100, formaPagamentoPretendida: null }, evento: { data: '2026-12-01' } };
-  const lista = await plano.avaliarPlanoAutomatico(executorElegivel(passada).tx as never, pedido.fechamentoId, '2026-12-07', { festaPassadaForaDoEscopo: true });
-  assert.deepEqual(lista.elegivel ? lista : [lista.elegivel, lista.motivo], [false, 'FESTA_PASSADA']);
-
-  const f = executorElegivel(passada);
-  const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, { ...pedido, gatilho: 'ROTINA_LEGADO', autorizacao: 'registro-1', versaoId: 'v1' });
-  assert.deepEqual(r.criado ? r : [r.motivo, r.auditada, r.auditoria], ['FESTA_PASSADA', false, 'NAO_SE_APLICA']);
-  assert.equal(f.consultas.some((c) => /auditoria/.test(c.sql)), false, 'nenhuma escrita nem busca de auditoria');
-
-  // Ganchos da assinatura não mudam: sem a opção, a mesma versão segue para a derivação e a recusa é auditada.
   const g = executorElegivel(passada);
   const warn = console.warn; console.warn = () => undefined;
   let gancho;
   try { gancho = await plano.criarPlanoFinanceiroAutomatico(g.tx as never, pedido); } finally { console.warn = warn; }
   assert.equal(gancho.criado, false);
   if (!gancho.criado) {
-    assert.notEqual(gancho.motivo, 'FESTA_PASSADA');
     assert.equal(gancho.auditoria, 'CRIADA');
+    assert.equal(gancho.auditada, true);
   }
-  const semOpcao = await plano.avaliarPlanoAutomatico(executorElegivel(passada).tx as never, pedido.fechamentoId, '2026-12-07');
-  assert.equal(semOpcao.elegivel, true);
+  assert.equal(g.consultas.filter((c) => c.sql.startsWith('INSERT INTO auditoria')).length, 1);
+  const avaliacao = await plano.avaliarPlanoAutomatico(executorElegivel(passada).tx as never, pedido.fechamentoId, '2026-12-07');
+  assert.equal(avaliacao.elegivel, true, 'a data da festa não tira o contrato do escopo antes da derivação');
 });

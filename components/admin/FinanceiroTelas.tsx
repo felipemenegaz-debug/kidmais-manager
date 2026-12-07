@@ -6,6 +6,7 @@ import { FORMAS, cabecalhoVersaoFinanceira, respostaFinanceiraDesatualizada, hoj
 import { abrirAcao, acaoInicial, confirmarAcao, finalizarAcao, recusarAcao, type AcaoFinanceira } from '@/lib/financeiro/submissao';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
 import styles from './financeiro.module.css';
+import { dataApresentacao } from './financeiro-apresentacao';
 import { PixParcela } from './PixParcela';
 
 type Resumo = { recebidoMesCentavos: number; aReceberCentavos: number; aPagarCentavos: number; aPagar30DiasCentavos: number; emAtrasoReceberCentavos: number; emAtrasoPagarCentavos: number; movimentoPeriodoCentavos: number | null; pagoMesCentavos: number; versao?: number };
@@ -237,8 +238,8 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
         <section className={styles.cartao}><h2>Alertas</h2>{alertas.length === 0 && <p className={styles.vazio}>Tudo em dia.</p>}{alertas.map((item) => <p key={item}>{item}</p>)}</section>
       </div>
       <div className={styles.meio}>
-        <Lista titulo="Próximos recebimentos" vazio="Nenhum recebimento em aberto." itens={recebiveis.map((item) => ({ id: item.id, titulo: item.cliente, detalhe: item.vencimento, valor: item.saldoCentavos }))} />
-        {financeiroCompleto && <Lista titulo="Próximos pagamentos" vazio="Você ainda não tem contas a pagar." itens={contas.map((item) => ({ id: item.id, titulo: item.descricao, detalhe: item.vencimento, valor: item.saldoCentavos }))} />}
+        <Lista titulo="Próximos recebimentos" vazio="Nenhum recebimento em aberto." itens={recebiveis.map((item) => ({ id: item.id, titulo: item.cliente, detalhe: dataApresentacao(item.vencimento), valor: item.saldoCentavos }))} />
+        {financeiroCompleto && <Lista titulo="Próximos pagamentos" vazio="Você ainda não tem contas a pagar." itens={contas.map((item) => ({ id: item.id, titulo: item.descricao, detalhe: dataApresentacao(item.vencimento), valor: item.saldoCentavos }))} />}
       </div>
     </>}
     {tela === 'receber' && <>
@@ -249,7 +250,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       {listaReceber.length === 0 && <p className={styles.vazio}>{filtro === 'Vencidos' ? 'Tudo em dia. Nenhum recebimento vencido.' : 'Nenhum recebimento neste filtro.'}</p>}
       <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => ({
         id: item.id,
-        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, item.vencimento, reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
+        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
         status: item.status,
         acao: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
           // P2 fase B: baixa parcial ou total de entrada avulsa, só com a flag de liquidação ligada.
@@ -265,7 +266,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       {contas.length === 0 && <p className={styles.vazio}>Você ainda não tem contas a pagar.</p>}
       <Tabela colunas={['Descrição', 'Favorecido', 'Categoria', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={contas.map((item) => ({
         id: item.id,
-        celulas: [item.descricao, item.favorecido || '—', item.categoria, item.vencimento, reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
+        celulas: [item.descricao, item.favorecido || '—', item.categoria, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
         status: item.status,
         acao: item.status !== 'Pago' && item.status !== 'Cancelado' ? () => abrirDialogo('pagar', item) : undefined,
         extra: operacoes.reversao && item.pagoCentavos > 0 ? { rotulo: 'Reverter', aoClicar: () => void abrirReversao(item) } : undefined,
@@ -280,7 +281,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       {!amostra && <PainelAbertura aoMudar={carregar} />}
       {fluxo.saldoFinalCentavos != null && <section className={styles.cartao}><h2>Saldo ao longo do período</h2><Grafico linhas={fluxo.linhas} /></section>}
       {fluxo.linhas.length === 0 && <p className={styles.vazio}>Nenhuma movimentação neste período.</p>}
-      <Tabela colunas={['Data', 'Descrição', 'Entrada', 'Saída', 'Saldo', '']} linhas={fluxo.linhas.map((item, indice) => ({ id: String(indice), celulas: [item.data, `${item.descricao} (${item.tipo})`, item.entrada ? reaisDe(item.entrada) : '—', item.saida ? reaisDe(item.saida) : '—', item.saldo == null ? '—' : reaisDe(item.saldo)], status: item.tipo }))} />
+      <Tabela colunas={['Data', 'Descrição', 'Entrada', 'Saída', 'Saldo', '']} linhas={fluxo.linhas.map((item, indice) => ({ id: String(indice), celulas: [dataApresentacao(item.data), `${item.descricao} (${item.tipo})`, item.entrada ? reaisDe(item.entrada) : '—', item.saida ? reaisDe(item.saida) : '—', item.saldo == null ? '—' : reaisDe(item.saldo)], status: item.tipo }))} />
     </>}
     {tela === 'relatorios' && relatorio && <>
       <header className={styles.topo}><div><h1>Relatórios</h1><p>Leitura do período para decidir o que fazer.</p></div></header>
@@ -361,7 +362,7 @@ function textoMargem(item: { margemEstimadaCentavos: number | null; noEscopo?: b
 }
 function AvisoSaldo({ fluxo }: { fluxo: Fluxo }) {
   const pend = fluxo.pendencias;
-  const dataBase = fluxo.abertura?.dataBase;
+  const dataBase = dataApresentacao(fluxo.abertura?.dataBase);
   const motivo = fluxo.motivoSaldo === 'SEM_ABERTURA' ? 'O saldo aparece depois que o saldo de abertura for informado. Até lá, mostramos só as entradas e saídas do período.'
     : fluxo.motivoSaldo === 'ANTERIOR_A_ABERTURA' ? `Este período é anterior ao saldo de abertura (${dataBase}). Mostramos só as entradas e saídas.`
     : fluxo.motivoSaldo === 'ATRAVESSA_ABERTURA' ? `O saldo começa em ${dataBase}, data do saldo de abertura.`
@@ -464,7 +465,7 @@ function ReversaoCampos({ saidas }: { saidas: Saida[] }) {
   if (abertas.length === 0) return <p className={styles.vazio}>Nenhum pagamento desta conta pode ser revertido.</p>;
   return <>
     <label>Pagamento<select name="saidaId" aria-label="Pagamento a reverter" value={saidaId} onChange={(evento) => setSaidaId(evento.target.value)} required>
-      {abertas.map((item) => <option key={item.id} value={item.id}>{item.data} · {ROTULOS[item.forma as FormaFinanceira] ?? item.forma} · {reaisDe(item.valorCentavos)}{item.revertidoCentavos > 0 ? ` (já revertido ${reaisDe(item.revertidoCentavos)})` : ''}</option>)}
+      {abertas.map((item) => <option key={item.id} value={item.id}>{dataApresentacao(item.data)} · {ROTULOS[item.forma as FormaFinanceira] ?? item.forma} · {reaisDe(item.valorCentavos)}{item.revertidoCentavos > 0 ? ` (já revertido ${reaisDe(item.revertidoCentavos)})` : ''}</option>)}
     </select></label>
     <Campo key={saidaId} nome="valor" rotulo="Valor a reverter" tipo="number" padrao={((escolhida?.restanteCentavos ?? 0) / 100).toFixed(2)} obrigatorio />
     <Campo nome="data" rotulo="Data da reversão" tipo="date" padrao={hojeBrasilia()} obrigatorio />
@@ -575,7 +576,7 @@ export function PainelAbertura({ aoMudar }: { aoMudar: () => Promise<void> | voi
   return <section className={styles.cartao} aria-label="Saldo de abertura">
     <h2>Saldo de abertura</h2>
     {vigente
-      ? <div className={styles.linha}><p>Saldo em {vigente.dataBase} (revisão {vigente.versao})</p><strong>{reaisDe(vigente.saldoCentavos)}</strong></div>
+      ? <div className={styles.linha}><p>Saldo em {dataApresentacao(vigente.dataBase)} (revisão {vigente.versao})</p><strong>{reaisDe(vigente.saldoCentavos)}</strong></div>
       : <p className={styles.vazio}>Informe o saldo do caixa numa data para o fluxo mostrar saldo.</p>}
     {!podeGerir && <p className={styles.vazio}>Só a gestão da empresa confirma a abertura e confere movimentos.</p>}
     {podeGerir && vigente && !editando && <button className={styles.acao} type="button" onClick={() => { setEditando(true); setAviso(''); }}>Corrigir abertura</button>}
@@ -596,11 +597,11 @@ export function PainelAbertura({ aoMudar }: { aoMudar: () => Promise<void> | voi
       <label>Saldo no início do dia<input name="saldo" type="number" step="0.01" aria-label="Saldo no início do dia" defaultValue={vigente && vigente.dataBase === previa.dataBase ? (vigente.saldoCentavos / 100).toFixed(2) : undefined} required disabled={ocupado} /></label>
       <label>Justificativa<input name="justificativa" aria-label="Justificativa" minLength={3} maxLength={1000} required disabled={ocupado} /></label>
       <p className={styles.vazio}>
-        {previa.janela ? `De ${previa.janela.de} a ${previa.janela.ate}: ${previa.movimentos.length === 1 ? '1 movimento lançado' : `${previa.movimentos.length} movimentos lançados`}, que ficam como já conferidos ao confirmar.` : 'Sem movimentos anteriores a hoje nesta data.'}
-        {' '}Movimento de {previa.dataBase} até hoje: {reaisDe(previa.movimentoDesdeD0Centavos)}, somado ao saldo informado.
+        {previa.janela ? `De ${dataApresentacao(previa.janela.de)} a ${dataApresentacao(previa.janela.ate)}: ${previa.movimentos.length === 1 ? '1 movimento lançado' : `${previa.movimentos.length} movimentos lançados`}, que ficam como já conferidos ao confirmar.` : 'Sem movimentos anteriores a hoje nesta data.'}
+        {' '}Movimento de {dataApresentacao(previa.dataBase)} até hoje: {reaisDe(previa.movimentoDesdeD0Centavos)}, somado ao saldo informado.
       </p>
       {!previaDaData && <p className={styles.vazio} role="status">{lendo ? 'Carregando a prévia da data escolhida…' : 'A prévia mostrada não é da data escolhida. Escolha a data de novo para recarregar.'}</p>}
-      {previa.movimentos.length > 0 && <details><summary>Ver movimentos da prévia</summary>{previa.movimentos.map((item) => <div className={styles.linha} key={chaveMovimento(item)}><p>{item.data} · {item.descricao}</p><strong>{reaisDe(item.centavos)}</strong></div>)}</details>}
+      {previa.movimentos.length > 0 && <details><summary>Ver movimentos da prévia</summary>{previa.movimentos.map((item) => <div className={styles.linha} key={chaveMovimento(item)}><p>{dataApresentacao(item.data)} · {item.descricao}</p><strong>{reaisDe(item.centavos)}</strong></div>)}</details>}
       {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
       <div className={styles.acoes}>
         {vigente && <button className={styles.voltar} type="button" disabled={ocupado} onClick={() => { setEditando(false); setAviso(''); }}>Voltar</button>}
@@ -614,7 +615,7 @@ export function PainelAbertura({ aoMudar }: { aoMudar: () => Promise<void> | voi
         const id = chaveMovimento(item);
         return <label className={styles.linha} key={id}>
           {podeGerir && <input type="checkbox" aria-label={`Conferido: ${item.descricao}`} checked={marcados.includes(id)} disabled={ocupado || (!marcados.includes(id) && marcados.length >= LIMITE_CONFERENCIA)} onChange={(evento) => setMarcados((atual) => evento.target.checked ? [...atual, id] : atual.filter((x) => x !== id))} />}
-          <p>{item.data} · {item.descricao}</p><strong>{reaisDe(item.centavos)}</strong>
+          <p>{dataApresentacao(item.data)} · {item.descricao}</p><strong>{reaisDe(item.centavos)}</strong>
         </label>;
       })}
       {podeGerir && <div className={styles.acoes}>

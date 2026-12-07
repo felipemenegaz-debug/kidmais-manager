@@ -18,7 +18,7 @@ Abaixo ficam os **Alertas** (por exemplo, "cliente está em atraso"), os **Próx
 
 ## Onde ficam as parcelas da festa
 
-Em [Contas a receber](/admin/financeiro/contas-receber) aparecem as parcelas de contrato e as entradas avulsas, com cliente, festa, vencimento, valor, saldo e status. As parcelas de uma festa são criadas no contrato, na parte **Financeiro da contratação**.
+Em [Contas a receber](/admin/financeiro/contas-receber) aparecem as parcelas de contrato e as entradas avulsas, com cliente, festa, vencimento, valor, saldo e status. As parcelas de uma festa são criadas sozinhas quando o contrato é assinado pelo buffet e pelo cliente. O botão **Criar plano financeiro**, no contrato, na parte **Financeiro da contratação**, só aparece quando o sistema não conseguiu criar as parcelas sozinho ou em contratos assinados antes de o sistema passar a fazer isso.
 
 Use os botões **Todos**, **A receber**, **Vencidos** e **Pagos** para filtrar, e o campo **Buscar cliente ou festa** para achar alguém.
 
