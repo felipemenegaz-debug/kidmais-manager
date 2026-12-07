@@ -35,7 +35,8 @@ function empresaCanonica(valor) {
 /** Registro da autorização sem espaços nas pontas, com conteúdo alfanumérico; o valor validado é o que vai à auditoria. */
 function autorizacaoValida(valor) {
   const texto = typeof valor === 'string' ? valor.trim() : '';
-  if (!/^[A-Za-z0-9:._/ -]{6,120}$/.test(texto) || !/[A-Za-z0-9]/.test(texto)) {
+  // Começa por letra ou número: depois de aparar, uma opção (" --aplicar ") nunca vale como registro.
+  if (!/^[A-Za-z0-9][A-Za-z0-9:._/ -]{5,119}$/.test(texto)) {
     throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
   }
   return texto;
@@ -50,7 +51,7 @@ function argumentos(argv) {
     else if (a === '--autorizacao') {
       // O valor é o próximo termo: ausente ou outra opção ("--aplicar") não vale como registro da autorização.
       const valor = argv[++i];
-      if (typeof valor !== 'string' || valor.startsWith('--')) throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
+      if (typeof valor !== 'string' || valor.trim().startsWith('-')) throw new Error('--aplicar exige --autorizacao "<registro da autorização>".');
       r.autorizacao = valor;
     }
     // Mensagem fixa: o termo recebido pode ser parte de um nome (ex.: --autorizacao sem aspas) e não vai para a saída.
