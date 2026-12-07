@@ -165,12 +165,26 @@ test('código de suporte: curto, estável, igual à fórmula SQL e sem dado da e
     assert.equal(decodeURIComponent(linkWhatsApp('+55 61 99999-0000', mensagemSuporte(codigo))!.split('text=')[1]).endsWith(codigo), true);
 });
 
+/**
+ * Dublê de `@/lib/suporte/codigo` que guarda as promessas do cálculo. Esperar por elas, em vez de um tempo fixo, garante
+ * que o `.then` do efeito já rodou: ele foi registrado antes, e os retornos da mesma promessa saem na ordem de registro.
+ */
+function codigoComEspera() {
+    const pendentes: Array<Promise<unknown>> = [];
+    const modulo = {
+        codigoSuporte: (empresaId: string) => { const p = codigoSuporte(empresaId); pendentes.push(p); return p; },
+        mensagemSuporte,
+    };
+    return { modulo, calculado: async () => { await Promise.allSettled(pendentes); await tique(); } };
+}
+
 test('botão do suporte: sem empresa abre a mensagem padrão; com empresa, o link ganha só o código', async () => {
     const SEM = 'https://wa.me/5561999990000?text=padrao';
     for (const empresaId of [null, EMPRESA]) {
+        const calculo = codigoComEspera();
         const tela = carregarComponente('components/admin/ajuda/CodigoSuporte.tsx', {
             '@/lib/site/configuracao': { linkWhatsApp },
-            '@/lib/suporte/codigo': { codigoSuporte, mensagemSuporte },
+            '@/lib/suporte/codigo': calculo.modulo,
         });
         // O contexto do dublê devolve o valor padrão; aqui ele vira a empresa da sessão.
         (tela.modulo.EmpresaSuporteContext as { padrao: unknown }).padrao = empresaId;
@@ -179,7 +193,7 @@ test('botão do suporte: sem empresa abre a mensagem padrão; com empresa, o lin
         assert.equal(antes.props.href, SEM, 'antes do cálculo, link sem código');
         assert.equal(tela.render('default', { mostrarCodigo: true }), null);
         tela.efeitos();
-        await new Promise((r) => setTimeout(r, 20));
+        await calculo.calculado();
         const depois = tela.render('default', props) as { props: { href: string } };
         const codigoTela = tela.render('default', { mostrarCodigo: true });
         if (empresaId === null) {
@@ -195,15 +209,16 @@ test('botão do suporte: sem empresa abre a mensagem padrão; com empresa, o lin
 });
 
 test('botão do suporte: depois de trocar de empresa, o código da anterior nunca aparece', async () => {
+    const calculo = codigoComEspera();
     const tela = carregarComponente('components/admin/ajuda/CodigoSuporte.tsx', {
         '@/lib/site/configuracao': { linkWhatsApp },
-        '@/lib/suporte/codigo': { codigoSuporte, mensagemSuporte },
+        '@/lib/suporte/codigo': calculo.modulo,
     });
     const contexto = tela.modulo.EmpresaSuporteContext as { padrao: unknown };
     contexto.padrao = EMPRESA;
     tela.render('default', { mostrarCodigo: true });
     tela.efeitos();
-    await new Promise((r) => setTimeout(r, 20));
+    await calculo.calculado();
     assert.match(texto(tela.render('default', { mostrarCodigo: true })), new RegExp(await codigoSuporte(EMPRESA)));
     contexto.padrao = '22222222-2222-4222-8222-222222222222';
     assert.equal(tela.render('default', { mostrarCodigo: true }), null, 'antes do novo cálculo, nenhum código');
