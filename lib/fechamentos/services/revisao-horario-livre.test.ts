@@ -70,8 +70,8 @@ for (const [rotulo, inicio, fim, duracao] of [['3 horas', '15:00', '18:00', 180]
 
 test('edição administrativa e proposta inicial também informam a duração do intervalo', () => {
   const edicao = readFileSync('lib/fechamentos/services/edicao-administrativa.service.ts', 'utf8');
-  assert.match(edicao, /consultarDisponibilidadeData\(input\.dataEvento, tx, undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(input\.horarioInicio, input\.horarioFim\), incluirCombinados: true \}\)/);
+  assert.match(edicao, /consultarDisponibilidadeData\(input\.dataEvento, tx, undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(input\.horarioInicio, input\.horarioFim\), incluirCombinados: true,\s*excluirProprias: await excluirPropriasDaConsulta\(tx, f\.id, null\) \}\)/);
   const inicial = readFileSync('lib/contratos/services/revisao-inicial.ts', 'utf8');
   // F1a: o 3º argumento exclui a própria contratação só no aviso da retomada (excluirProprio); a aplicação passa undefined.
-  assert.match(inicial, /consultarDisponibilidadeData\(f\.dataEvento, tx, excluirProprio \? f\.id : undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(f\.horarioInicio, f\.horarioFim\), incluirCombinados: true \}\)/);
+  assert.match(inicial, /consultarDisponibilidadeData\(f\.dataEvento, tx, excluirProprio \? f\.id : undefined, \{ fechamentoId: f\.id \},\s*\{ duracaoMinutos: duracaoDoIntervalo\(f\.horarioInicio, f\.horarioFim\), incluirCombinados: true, excluirProprias \}\)/);
 });

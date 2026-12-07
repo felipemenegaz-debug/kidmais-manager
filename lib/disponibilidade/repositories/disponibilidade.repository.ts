@@ -490,8 +490,8 @@ export async function listarFechamentosConfirmadosPorPeriodo(
   if (v062 && (await capacidadeAgendaInstalada(ex))) {
     // A 133 já aplica o mesmo filtro de recurso por dentro; repeti-lo aqui é inócuo e mantém a 094 como alternativa.
     const fonte = fonteOcupacoesDoRecurso(await ocupacoesPorEmpresaInstaladas(ex));
-    const r = await ex.query<{ fechamento_id: string; data: string; horario_inicio: string; horario_fim: string; configuracao_agenda_id: string | null; salao_id: string | null }>(
-      `SELECT fechamento_id, data::text AS data, horario_inicio::text AS horario_inicio, horario_fim::text AS horario_fim,
+    const r = await ex.query<{ fechamento_id: string; origem: string; data: string; horario_inicio: string; horario_fim: string; configuracao_agenda_id: string | null; salao_id: string | null }>(
+      `SELECT fechamento_id, origem, data::text AS data, horario_inicio::text AS horario_inicio, horario_fim::text AS horario_fim,
               configuracao_agenda_id::text AS configuracao_agenda_id, salao_id::text AS salao_id
          FROM ${fonte}
         WHERE kidmais062_mesmo_recurso($3::uuid, $4::uuid, o.empresa_id, o.estabelecimento_id)
@@ -500,6 +500,7 @@ export async function listarFechamentosConfirmadosPorPeriodo(
     );
     return r.rows.map((row) => ({
       fechamentoId: row.fechamento_id,
+      origem: row.origem,
       data: row.data,
       horarioInicio: row.horario_inicio,
       horarioFim: row.horario_fim,
@@ -509,6 +510,7 @@ export async function listarFechamentosConfirmadosPorPeriodo(
   }
   const result = await ex.query<{
     fechamento_id: string;
+    origem: string;
     data: string;
     horario_inicio: string;
     horario_fim: string;
@@ -516,6 +518,7 @@ export async function listarFechamentosConfirmadosPorPeriodo(
     v062
       ? `SELECT
        fechamento_id,
+       origem,
        data::text AS data,
        horario_inicio::text AS horario_inicio,
        horario_fim::text AS horario_fim
@@ -524,6 +527,7 @@ export async function listarFechamentosConfirmadosPorPeriodo(
      ORDER BY data ASC, horario_inicio ASC`
       : `SELECT
        fechamento_id,
+       origem,
        data::text AS data,
        horario_inicio::text AS horario_inicio,
        horario_fim::text AS horario_fim
@@ -534,6 +538,7 @@ export async function listarFechamentosConfirmadosPorPeriodo(
 
   return result.rows.map((row) => ({
     fechamentoId: row.fechamento_id,
+    origem: row.origem,
     data: row.data,
     horarioInicio: row.horario_inicio,
     horarioFim: row.horario_fim,

@@ -80,6 +80,11 @@ export type OcupacaoConfirmadaRecord = {
   data: string;
   horarioInicio: string;
   horarioFim: string;
+  /**
+   * F4a (21.14.5): origem da ocupação, como a função de ocupações devolve (CONFIRMADA, PRE_RESERVA, REVISAO_DESTINO,
+   * RESERVA_CONTRATO...). O repositório sempre preenche; ausente (fixtures antigos), nada é excluído por origem.
+   */
+  origem?: string;
   /** 094: horário e salão da ocupação. */
   configuracaoAgendaId?: string | null;
   salaoId?: string | null;

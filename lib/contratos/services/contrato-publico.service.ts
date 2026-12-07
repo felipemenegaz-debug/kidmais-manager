@@ -55,6 +55,7 @@ import type {
   ContratoPublicoRequestContext,
 } from "./models";
 import { empresaDoContrato, travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
+import { conferirDestinoDoAceite, lerFontesDoAceite, resolverReservaNoAceite } from "../reservas/aceite";
 
 function acessoNegado(): never {
   throw new ContratoServiceError(
@@ -627,7 +628,13 @@ export async function assinarContratoPublico(
     );
 
     if (!edicao) throw new ContratoServiceError('STATUS_CONTRATO_NAO_PERMITE_ASSINATURA', 'Fluxo legado exige revisão antes da formalização automática.', 409);
+    // F4a (21.30.4, 21.34.3), só para a versão com linha própria na 146 (chave ligada ou desligada): A1 antes da 019,
+    // sem C e sem data; A2 sob D(X), E* = R. Divergência = 409 antes de consumir a prova (a prova continua válida).
+    const versaoDoAceite = { id: versao.id, contratoId: contrato.id, fechamentoId: contrato.fechamentoId, snapshot: versao.snapshot,
+      proposta: edicao.dados_fonte.revisaoInicial ?? null };
+    const aceiteDaReserva = await lerFontesDoAceite(tx, versaoDoAceite);
     await validarAmbienteFesta(tx);
+    await conferirDestinoDoAceite(tx, aceiteDaReserva, versaoDoAceite);
     if (edicao.dados_fonte.revisaoInicial) {
       // A proposta inicial ainda não ocupa o fechamento. Seu destino é revalidado
       // ao aplicar os dados assinados, sob o mesmo lock da formalização 019.
@@ -683,6 +690,9 @@ export async function assinarContratoPublico(
     }
 
     await garantirFestaFormalizada(tx, contrato.id, versaoAssinada.id, context);
+    // F4a (21.30.4, 21.32.3): destino já gravado (concluirFluxoCliente e festa), antes do COMMIT: converte ou solta a
+    // reserva aberta; destino diferente do da própria linha = erro interno e a transação volta, inclusive a prova.
+    await resolverReservaNoAceite(tx, versaoDoAceite);
     // Canal do código que provou a identidade: o aceite com código pelo e-mail (reserva) fica explícito na trilha.
     const aceiteCanal = prova.canal ?? null;
     const reservaEmail = aceiteCanal === "EMAIL";
