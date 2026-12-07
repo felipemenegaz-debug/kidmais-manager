@@ -9,8 +9,8 @@ import { dataDoItem, type Sinal } from './fila-comercial.ts';
  *    derivado da ESPEC, uma especificação curta escrita sobre os fatos, sem passar pelo código da fila.
  * 3. ciclo(): o efeito de revisar, adiar e concluir sobre os fatos, para reler a fila depois da escrita.
  * 4. PROMESSAS_EM_MENSAGENS (Astra r7): qual mensagem é a promessa vigente quando há datas inválidas.
- * 5. AUTORIA_X_ESTADO e TRANSICAO_AO_ASSUMIR (Astra r10): autoria da saída (equipe × Wall-e) × estado da conversa, e a
- *    sequência de assumir o atendimento; o estado atual da conversa nunca decide a autoria.
+ * 5. AUTORIA_X_ESTADO e SEQUENCIAS_DA_PASSAGEM (Astra r10; opção A de Felipe): autoria da saída (equipe × Wall-e) ×
+ *    passagem para humano (e o estado atual que ela deixa), e as sequências (i) a (iv) de passar, assumir e devolver.
  */
 type Motivo = 'Retorno vencido' | 'Retorno para hoje' | 'Mensagem aguardando resposta' | 'Proposta aguardando cliente' | null;
 type Fila = 'Follow-up' | 'Propostas a retomar' | null;
@@ -215,14 +215,25 @@ export function contadoresEsperados(linhas: { motivo: string | null; fila: strin
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 5. Autoria da saída × estado da conversa (Astra r10). O fato novo é QUEM escreveu a saída: a equipe (autor registrado
-// ou eco do app do WhatsApp) ou o Wall-e (sem autor; fonte WALLE ou nula). O estado da conversa é o atual, que muda
-// quando alguém assume o atendimento, e não entra no sinal: só a saída da equipe responde ao cliente (`saida`) ou segura
-// a janela de 1 hora (`envio`). Cada linha é uma conversa: o cliente escreveu há 4 h e a saída é de 2 h atrás
-// (comprovada) ou de 20 min atrás (sem comprovação). Relógio: o da leitura (agora).
+// 5. Autoria da saída × estado da conversa × passagem para humano (Astra r10; opção A de Felipe, 07/12/2026). Fatos: QUEM
+// escreveu a saída (a equipe, com autor registrado ou eco do app do WhatsApp, ou o Wall-e, sem autor; fonte WALLE ou
+// nula) e o estado ATUAL da conversa, que resulta da passagem (robô, espera, assumida, devolvida). Regra: a saída da
+// equipe sempre responde (`saida`) ou segura a janela de 1 hora (`envio`); a do Wall-e só com a conversa em IA. Em
+// AGUARDANDO_HUMANO e HUMANO só a equipe fecha a pendência. Não há registro histórico da passagem: decide o estado atual,
+// e por isso, ao devolver a conversa ao robô, uma resposta antiga do Wall-e volta a contar (limitação conhecida, fixada
+// em SEQUENCIAS_DA_PASSAGEM). Relógio: o da leitura (agora).
 export type Autoria = 'equipe (autor)' | 'equipe (app do WhatsApp)' | 'Wall-e' | 'sem autor nem fonte';
 export type EstadoConversa = 'IA' | 'AGUARDANDO_HUMANO' | 'HUMANO';
 export type Comprovacao = 'comprovada' | 'sem comprovação';
+export type Passagem = 'só com o robô' | 'passada para humano, em espera' | 'passada e assumida' | 'assumida direto do robô' | 'devolvida ao robô';
+/** Estado atual da conversa depois de cada passagem (o que o atendimento grava: controlarAtendimento e o worker). */
+export const ESTADO_DA_PASSAGEM: Record<Passagem, EstadoConversa> = {
+  'só com o robô': 'IA',
+  'passada para humano, em espera': 'AGUARDANDO_HUMANO',
+  'passada e assumida': 'HUMANO',
+  'assumida direto do robô': 'HUMANO',
+  'devolvida ao robô': 'IA',
+};
 /** Como cada autoria aparece na mensagem gravada (autor e fonte), igual ao que o worker, o painel e o eco gravam. */
 export const GRAVACAO_DA_AUTORIA: Record<Autoria, { autor: boolean; fonte: Record<string, unknown> | null }> = {
   'equipe (autor)': { autor: true, fonte: null },
@@ -232,43 +243,73 @@ export const GRAVACAO_DA_AUTORIA: Record<Autoria, { autor: boolean; fonte: Recor
 };
 /** Mensagem relativa ao relógio: `minutos` antes de agora. */
 export type MensagemAutoria = { direcao: 'ENTRADA' | 'SAIDA'; autoria: Autoria | null; estado: 'PROCESSADA' | 'ENTREGUE' | 'PENDENTE'; minutos: number };
+type Responde = (m: { autorUsuarioId: string | null; fonte: { tipo?: unknown } | null }, estado: string | null) => boolean;
 /**
- * O sinal das mensagens com a regra de autoria (saidaDaEquipe): entrada, saída comprovada e envio sem comprovação. Não
- * recebe o estado da conversa: ele não decide nada.
+ * O sinal das mensagens com a regra de resposta (saidaResponde) sobre o estado atual da conversa: entrada, saída
+ * comprovada e envio sem comprovação.
  */
-export function sinalDasSaidas(mensagens: MensagemAutoria[], agora: number, equipe: (m: { autorUsuarioId: string | null; fonte: { tipo?: unknown } | null }) => boolean): Sinal {
+export function sinalDasSaidas(mensagens: MensagemAutoria[], agora: number, estado: EstadoConversa, responde: Responde): Sinal {
   const quando = (m: MensagemAutoria) => new Date(agora - m.minutos * 60_000).toISOString();
-  const daEquipe = (m: MensagemAutoria) => m.autoria !== null
-    && equipe({ autorUsuarioId: GRAVACAO_DA_AUTORIA[m.autoria].autor ? 'autor' : null, fonte: GRAVACAO_DA_AUTORIA[m.autoria].fonte as { tipo?: unknown } | null });
+  const conta = (m: MensagemAutoria) => {
+    const g = m.autoria === null ? { autor: false, fonte: null } : GRAVACAO_DA_AUTORIA[m.autoria];
+    return responde({ autorUsuarioId: g.autor ? 'autor' : null, fonte: g.fonte as { tipo?: unknown } | null }, estado);
+  };
   const ultima = (f: (m: MensagemAutoria) => boolean) => mensagens.filter(f).map(quando).sort().at(-1) ?? null;
   return { ...VAZIO, entrada: ultima((m) => m.direcao === 'ENTRADA'),
-    saida: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'ENTREGUE' && daEquipe(m)),
-    envio: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'PENDENTE' && daEquipe(m)) };
+    saida: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'ENTREGUE' && conta(m)),
+    envio: ultima((m) => m.direcao === 'SAIDA' && m.estado === 'PENDENTE' && conta(m)) };
 }
 const AUTORIAS: Autoria[] = ['equipe (autor)', 'equipe (app do WhatsApp)', 'Wall-e', 'sem autor nem fonte'];
-const ESTADOS_CONVERSA: EstadoConversa[] = ['IA', 'AGUARDANDO_HUMANO', 'HUMANO'];
+const PASSAGENS = Object.keys(ESTADO_DA_PASSAGEM) as Passagem[];
 /**
- * ESPEC da autoria, sem passar pelo código: saída da equipe comprovada responde; envio da equipe sem comprovação há
- * 20 min segura a janela; a do Wall-e não faz nenhum dos dois, e a entrada de 4 h continua aguardando resposta. O estado
- * da conversa não muda o esperado.
+ * ESPEC, sem passar pelo código: o cliente escreveu há 4 h e a saída é de 2 h atrás (comprovada) ou de 20 min atrás
+ * (sem comprovação, segura a janela). Responde a saída da equipe em qualquer passagem, e a do Wall-e ou sem autor só se
+ * a conversa está com o robô (IA); nos outros casos a entrada continua "Mensagem aguardando resposta" no Follow-up.
  */
-export const AUTORIA_X_ESTADO: { nome: string; autoria: Autoria; estado: EstadoConversa; comprovacao: Comprovacao; mensagens: MensagemAutoria[]; motivo: Motivo; fila: Fila }[] =
-  AUTORIAS.flatMap((autoria) => ESTADOS_CONVERSA.flatMap((estado) => (['comprovada', 'sem comprovação'] as Comprovacao[]).map((comprovacao) => {
-    const daEquipe = autoria.startsWith('equipe');
-    return { nome: `saída ${comprovacao} de ${autoria}; conversa em ${estado}`, autoria, estado, comprovacao,
+export const AUTORIA_X_ESTADO: { nome: string; autoria: Autoria; passagem: Passagem; estado: EstadoConversa; comprovacao: Comprovacao; mensagens: MensagemAutoria[]; motivo: Motivo; fila: Fila }[] =
+  AUTORIAS.flatMap((autoria) => PASSAGENS.flatMap((passagem) => (['comprovada', 'sem comprovação'] as Comprovacao[]).map((comprovacao) => {
+    const estado = ESTADO_DA_PASSAGEM[passagem];
+    const responde = autoria.startsWith('equipe') || estado === 'IA';
+    return { nome: `saída ${comprovacao} de ${autoria}; conversa ${passagem} (${estado})`, autoria, passagem, estado, comprovacao,
       mensagens: [{ direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos: 240 },
         { direcao: 'SAIDA', autoria, estado: comprovacao === 'comprovada' ? 'ENTREGUE' : 'PENDENTE', minutos: comprovacao === 'comprovada' ? 120 : 20 }],
-      motivo: daEquipe ? null : 'Mensagem aguardando resposta', fila: daEquipe ? null : 'Follow-up' } as const;
+      motivo: responde ? null : 'Mensagem aguardando resposta', fila: responde ? null : 'Follow-up' } as const;
   })));
+/** Um passo: a conversa vai para `estado` (HUMANO = alguém assume; IA depois de humano = devolvida) e chega `nova`. */
+export type PassoDaPassagem = { passo: string; estado: EstadoConversa; nova: MensagemAutoria | null; motivo: Motivo };
+const entrada = (minutos: number): MensagemAutoria => ({ direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos });
+const walle = (minutos: number): MensagemAutoria => ({ direcao: 'SAIDA', autoria: 'Wall-e', estado: 'ENTREGUE', minutos });
+const equipe = (minutos: number): MensagemAutoria => ({ direcao: 'SAIDA', autoria: 'equipe (autor)', estado: 'ENTREGUE', minutos });
+const AGUARDA = 'Mensagem aguardando resposta' as const;
 /**
- * Sequência da transição (Astra r10): cliente escreve há 4 h, Wall-e responde há 2 h, a conversa passa a
- * AGUARDANDO_HUMANO e alguém assume (HUMANO). Em todos esses passos o cartão continua "Mensagem aguardando resposta"
- * (listagem e contador); só a resposta real da equipe, há 90 min, o tira da fila.
+ * Sequências da passagem (pedido de Felipe na opção A), passo a passo, com o motivo esperado escrito à mão. As marcadas
+ * como diferentes do comportamento anterior à r10 estão listadas em docs/FOLLOWUP_COMERCIAL_20261202.md.
  */
-export const TRANSICAO_AO_ASSUMIR: { passo: string; estado: EstadoConversa; nova: MensagemAutoria | null; motivo: Motivo }[] = [
-  { passo: 'cliente escreve há 4 h', estado: 'IA', nova: { direcao: 'ENTRADA', autoria: null, estado: 'PROCESSADA', minutos: 240 }, motivo: 'Mensagem aguardando resposta' },
-  { passo: 'Wall-e responde há 2 h', estado: 'IA', nova: { direcao: 'SAIDA', autoria: 'Wall-e', estado: 'ENTREGUE', minutos: 120 }, motivo: 'Mensagem aguardando resposta' },
-  { passo: 'conversa em AGUARDANDO_HUMANO', estado: 'AGUARDANDO_HUMANO', nova: null, motivo: 'Mensagem aguardando resposta' },
-  { passo: 'atendente assume (HUMANO)', estado: 'HUMANO', nova: null, motivo: 'Mensagem aguardando resposta' },
-  { passo: 'resposta real da equipe há 90 min', estado: 'HUMANO', nova: { direcao: 'SAIDA', autoria: 'equipe (autor)', estado: 'ENTREGUE', minutos: 90 }, motivo: null },
-];
+export const SEQUENCIAS_DA_PASSAGEM: Record<string, PassoDaPassagem[]> = {
+  '(i) só com o robô: o Wall-e responde e a conversa não entra na fila': [
+    { passo: 'cliente escreve há 4 h', estado: 'IA', nova: entrada(240), motivo: AGUARDA },
+    { passo: 'Wall-e responde há 2 h', estado: 'IA', nova: walle(120), motivo: null },
+  ],
+  '(ii) passada para humano: pendente na espera e ao assumir, sai com a resposta da equipe': [
+    { passo: 'cliente escreve há 4 h', estado: 'IA', nova: entrada(240), motivo: AGUARDA },
+    { passo: 'Wall-e responde há 2 h', estado: 'IA', nova: walle(120), motivo: null },
+    { passo: 'conversa passa para AGUARDANDO_HUMANO', estado: 'AGUARDANDO_HUMANO', nova: null, motivo: AGUARDA },
+    { passo: 'atendente assume (HUMANO)', estado: 'HUMANO', nova: null, motivo: AGUARDA },
+    { passo: 'resposta da equipe há 90 min', estado: 'HUMANO', nova: equipe(90), motivo: null },
+  ],
+  '(iii) devolvida ao robô: a resposta antiga do Wall-e volta a contar (limitação conhecida) e a nova responde': [
+    { passo: 'cliente escreve há 5 h', estado: 'IA', nova: entrada(300), motivo: AGUARDA },
+    { passo: 'Wall-e responde há 4 h 40', estado: 'IA', nova: walle(280), motivo: null },
+    { passo: 'conversa passa para AGUARDANDO_HUMANO', estado: 'AGUARDANDO_HUMANO', nova: null, motivo: AGUARDA },
+    { passo: 'atendente assume (HUMANO)', estado: 'HUMANO', nova: null, motivo: AGUARDA },
+    { passo: 'devolvida ao robô sem resposta da equipe: a resposta antiga do Wall-e volta a contar', estado: 'IA', nova: null, motivo: null },
+    { passo: 'cliente escreve de novo há 200 min', estado: 'IA', nova: entrada(200), motivo: AGUARDA },
+    { passo: 'Wall-e responde há 3 h', estado: 'IA', nova: walle(180), motivo: null },
+  ],
+  '(iv) assumida direto do robô depois de o Wall-e responder: pendente até a resposta da equipe': [
+    { passo: 'cliente escreve há 4 h', estado: 'IA', nova: entrada(240), motivo: AGUARDA },
+    { passo: 'Wall-e responde há 2 h', estado: 'IA', nova: walle(120), motivo: null },
+    { passo: 'atendente assume direto do IA (HUMANO)', estado: 'HUMANO', nova: null, motivo: AGUARDA },
+    { passo: 'resposta da equipe há 90 min', estado: 'HUMANO', nova: equipe(90), motivo: null },
+  ],
+};
