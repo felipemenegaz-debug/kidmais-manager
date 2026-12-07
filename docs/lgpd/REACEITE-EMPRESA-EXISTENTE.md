@@ -11,12 +11,12 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 | Documento | Versão | Endereço |
 |---|---|---|
 | Termos de uso do iA.Fest | `2026-12-02-termos` | `/termos` |
-| Aviso de privacidade do iA.Fest | `2026-12-02-privacidade` | `/privacidade` |
+| Aviso de privacidade do iA.Fest | `2026-12-07-privacidade` | `/privacidade` |
 | Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-02-dpa` | `/acordo-de-tratamento` |
 
 As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/textos-legais/manifesto.json`. **Não copiar os hashes para este documento**: eles ainda podem mudar até a publicação. No dia do reaceite, ler os valores do manifesto **no commit que estiver em produção** (seção 4).
 
-Antes delas vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de desconto do 13º mês em diante, sem interrupção; variante 9.2), com o DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` inalterados. Os Termos 2026-12-02 são os 2026-12-01 com a frase da transcrição de voz no parágrafo do atendimento com IA e o DPA 2026-12-02 incorporado.
+Antes delas vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de desconto do 13º mês em diante, sem interrupção; variante 9.2), com o DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` inalterados. Os Termos 2026-12-02 são os 2026-12-01 com a frase da transcrição de voz no parágrafo do atendimento com IA e o DPA 2026-12-02 incorporado. O Aviso 2026-12-07 é o 2026-12-02 com a área da família “Minha festa” (seção própria, cookie da sessão da família, até 12 h ou 30 dias com “lembrar”, e linha na tabela de retenção); Termos e DPA não mudaram.
 
 As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
@@ -103,7 +103,7 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 | Empresa | id da empresa em produção |
 | Termos | `2026-12-02-termos` · SHA-256 do manifesto |
 | DPA | `2026-12-02-dpa` · SHA-256 do manifesto |
-| Aviso (ciência) | `2026-12-02-privacidade` · SHA-256 do manifesto |
+| Aviso (ciência) | `2026-12-07-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
 | PDF assinado | SHA-256 · local da guarda |
 | Assinaturas | empresa: cargo, data, método · Demerzel Labs: cargo, data, método |
@@ -144,7 +144,7 @@ Fora desta entrega:
 >
 > **3. Papéis.** Para os dados pessoais que a Empresa insere ou recebe no iA.Fest, a Empresa é controladora e a Demerzel Labs é operadora, nos termos do Acordo de Tratamento de Dados. Para dados de conta, assinatura, cobrança, suporte e segurança da plataforma, a Demerzel Labs é controladora.
 >
-> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-02-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
+> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-07-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
 >
 > **5. Exportação e acesso.** Este aceite não condiciona o acesso aos dados nem a exportação, que permanecem disponíveis nos termos dos documentos.
 >
@@ -168,7 +168,7 @@ Fora desta entrega:
 >
 > - **Termos de uso**, versão 2026-12-02-termos — [link]
 > - **Acordo de Tratamento de Dados**, versão 2026-12-02-dpa — [link]
-> - **Aviso de privacidade**, versão 2026-12-02-privacidade — [link]
+> - **Aviso de privacidade**, versão 2026-12-07-privacidade — [link]
 >
 > Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**[*, e nunca antes de [data de início comunicada]* (só quando o termo usa a variante da cláusula 1; ver abaixo)]. Até lá, continuam valendo os documentos que você já aceitou.
 >
@@ -187,7 +187,7 @@ Fora desta entrega:
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-02-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-07-privacidade".
 >
 > Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
