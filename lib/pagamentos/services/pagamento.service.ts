@@ -497,11 +497,13 @@ async function criarPagamentoComTravas(
         restante -= centavos;
       }
       if (restante !== 0) throw new PagamentoServiceError('VALOR_EXCEDE_SALDO', 'O sinal excede o plano de pagamento.', 409);
-      const baixa = await registrarRecebimentoPagamento({
+      // Plano automático (critério 2): a trava da configuração já está segura desde a entrada; a baixa do sinal só a
+      // EXIGE, sem tomá-la de novo depois de fechamento/contrato/versão. A criação manual segue tomando, como antes.
+      const baixa = await registrarRecebimentoComTrava({
         pagamentoId: pagamento.id, meioPagamento: 'PIX', valorBruto: credito.valor / 100,
         recebidoEm: credito.recebido.toISOString(), chaveIdempotencia: 'PRE_RESERVA:' + contrato.id,
         metadataProvedor: { origem: 'PRE_RESERVA', endToEndId: credito.referencia }, alocacoes,
-      }, { ...context, executor: tx });
+      }, { ...context, executor: tx }, marca ? "EXIGIR" : "TOMAR");
       return { detalhe: baixa.detalhe, reutilizado: false };
     }
     return { detalhe: await detalhePagamento(pagamento, tx), reutilizado: false };
@@ -530,10 +532,14 @@ async function contextoDoPagamento(pagamento: PagamentoRecord, tx: DbExecutor) {
   return { versao, contrato, fechamento };
 }
 
-async function bloquearPagamento(pagamentoId: string, tx: DbExecutor) {
+/** TOMAR: entradas de recebimento (como antes). EXIGIR: só a baixa do sinal no plano automático, que já segura a trava. */
+type TravaConfiguracaoRecebimento = "TOMAR" | "EXIGIR";
+
+async function bloquearPagamento(pagamentoId: string, tx: DbExecutor, trava: TravaConfiguracaoRecebimento = "TOMAR") {
   // Liberar agenda com mais de um salão (rev. 3): empresa → configuração da agenda → resto como hoje. Antes de pagamento, parcela, contrato e versão.
   const empresa = await empresaDoPagamento(tx, pagamentoId);
-  if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+  if (empresa && trava === "EXIGIR") await exigirTravaConfiguracao(tx, empresa);
+  else if (empresa) await travarConfiguracaoAgenda(tx, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
   const origem = await buscarPagamentoPorId(pagamentoId, tx);
   if (!origem) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
   // Compartilha a ordem usada por criação de pagamento/contrato: Fechamento → Pagamento.
@@ -786,12 +792,20 @@ export async function registrarRecebimentoPagamento(
   input: RegistrarRecebimentoInput,
   context: PagamentoServiceContext,
 ): Promise<RegistrarRecebimentoResult> {
+  return registrarRecebimentoComTrava(input, context, "TOMAR");
+}
+
+async function registrarRecebimentoComTrava(
+  input: RegistrarRecebimentoInput,
+  context: PagamentoServiceContext,
+  trava: TravaConfiguracaoRecebimento,
+): Promise<RegistrarRecebimentoResult> {
   if (input.recebidoEm && (Number.isNaN(Date.parse(input.recebidoEm)) || Date.parse(input.recebidoEm) > Date.now())) throw new PagamentoServiceError('RECEBIMENTO_INVALIDO', 'Informe a data real do recebimento, sem data futura.', 400);
   if (input.referenciaExterna?.trim() && !input.provedorCodigo?.trim()) {
     throw new PagamentoServiceError("RECEBIMENTO_INVALIDO", "Informe o provedor da referência externa.", 400);
   }
   const executar = async (tx: DbExecutor) => {
-    const pagamento = await bloquearPagamento(input.pagamentoId, tx);
+    const pagamento = await bloquearPagamento(input.pagamentoId, tx, trava);
     if (!pagamento) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
     if (pagamento.status === "CANCELADO") throw new PagamentoServiceError("PAGAMENTO_CANCELADO", "Pagamento cancelado não aceita recebimentos.", 409);
 

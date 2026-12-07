@@ -44,7 +44,7 @@ test('erro do banco dentro da criação volta ao SAVEPOINT, audita em savepoint 
   const warn = console.warn; console.warn = (m: string) => { avisos.push(m); };
   try {
     const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, pedido);
-    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: true });
+    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: true, auditoria: 'CRIADA' });
   } finally { console.warn = warn; }
   assert.deepEqual(f.controle(), [
     'SAVEPOINT kidmais_plano_financeiro_automatico',
@@ -69,7 +69,8 @@ test('falha também na auditoria da recusa: volta ao savepoint da auditoria e a 
   const warn = console.warn; console.warn = () => undefined;
   try {
     const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, pedido);
-    assert.equal(r.criado, false);
+    // A assinatura segue (nada propaga); o resultado distingue a falha da auditoria (o legado sai com 3).
+    assert.deepEqual(r.criado ? r : [r.auditada, r.auditoria], [false, 'FALHOU']);
   } finally { console.warn = warn; }
   assert.deepEqual(f.controle().slice(-3), [
     'INSERT INTO auditoria',
@@ -90,7 +91,7 @@ test('legado: a mesma recusa (fechamento, gatilho ROTINA_LEGADO e motivo) não s
     const warn = console.warn; console.warn = () => undefined;
     let r;
     try { r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, legado); } finally { console.warn = warn; }
-    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: !jaRegistrada });
+    assert.deepEqual(r, { criado: false, motivo: 'XX000', mensagem: 'falha simulada', auditada: !jaRegistrada, auditoria: jaRegistrada ? 'JA_REGISTRADA' : 'CRIADA' });
     const busca = f.consultas.find((c) => /FROM auditoria WHERE acao/.test(c.sql))!;
     assert.deepEqual(busca.params, [pedido.fechamentoId, 'XX000']);
     assert.match(busca.sql, /dados_depois->>'gatilho' = 'ROTINA_LEGADO'/);
@@ -187,4 +188,60 @@ test('criação manual intacta: trava da configuração antes; a variante autom�
   assert.match(auto, /await exigirTravaConfiguracao\(tx, empresa\);/);
   assert.doesNotMatch(auto, /travarConfiguracaoAgenda\(/);
   assert.match(auto, /usuarioId: null/);
+});
+
+test('baixa do sinal no plano automático: exige a trava da configuração; recebimentos manuais seguem tomando', () => {
+  const svc = readFileSync('lib/pagamentos/services/pagamento.service.ts', 'utf8').replace(/\r\n/g, '\n');
+  // Criação (manual e automática): a baixa do sinal passa o modo pela marca do plano automático.
+  const criacao = svc.slice(svc.indexOf('async function criarPagamentoComTravas('), svc.indexOf('export async function obterPagamentoPorFechamento('));
+  assert.match(criacao, /await registrarRecebimentoComTrava\(\{[\s\S]+?\}, \{ \.\.\.context, executor: tx \}, marca \? "EXIGIR" : "TOMAR"\);/);
+  assert.doesNotMatch(criacao, /registrarRecebimentoPagamento\(/);
+  // Entrada exportada (rotas de recebimento): sempre TOMAR, como antes.
+  assert.match(svc, /export async function registrarRecebimentoPagamento\([^)]*\): Promise<RegistrarRecebimentoResult> \{\n\s+return registrarRecebimentoComTrava\(input, context, "TOMAR"\);\n\}/);
+  // Sequência interna: registrarRecebimentoComTrava → bloquearPagamento(…, trava) → exigir OU tomar, nunca os dois.
+  const registrar = svc.slice(svc.indexOf('async function registrarRecebimentoComTrava('), svc.indexOf('export type ContextoPagamentoNoTenant'));
+  assert.match(registrar, /await bloquearPagamento\(input\.pagamentoId, tx, trava\);/);
+  const bloquear = svc.slice(svc.indexOf('async function bloquearPagamento('), svc.indexOf('async function validarContextoRecebimento('));
+  assert.match(bloquear, /trava: TravaConfiguracaoRecebimento = "TOMAR"/);
+  assert.match(bloquear, /if \(empresa && trava === "EXIGIR"\) await exigirTravaConfiguracao\(tx, empresa\);\n\s+else if \(empresa\) await travarConfiguracaoAgenda\(tx, empresa, \{ modo: "COMPARTILHADA", linha: "KEY_SHARE" \}\);/);
+  // As demais entradas que bloqueiam o pagamento não mudam (modo padrão TOMAR).
+  for (const chamada of ['bloquearPagamento(pagamentoId, tx);', 'bloquearPagamento(input.pagamentoId, tx);']) assert.ok(svc.includes(chamada), chamada);
+});
+
+/** Executor falso com um contrato assinado elegível; a versão traz `snapshot` (forma ausente = sem regra). */
+function executorElegivel(snapshot: unknown) {
+  return executorFalso((sql) => {
+    if (/to_regclass/.test(sql)) return { rows: [{ existe: false }] };
+    if (/FROM contrato_versoes/.test(sql)) return { rows: [{ id: 'v1', contrato_id: 'c1', numero_versao: 1, status: 'ASSINADA', snapshot }] };
+    if (/FROM contratos/.test(sql)) return { rows: [{ id: 'c1', fechamento_id: pedido.fechamentoId, status: 'ASSINADO', versao_atual: 1 }] };
+    if (/FROM pagamentos/.test(sql)) return { rows: [] };
+    if (/FROM fechamentos/.test(sql)) return { rows: [{ id: pedido.fechamentoId, cliente_id: null, status: 'CONTRATO_ASSINADO', origem_fechamento: 'ATENDIMENTO_KIDMAIS' }] };
+    if (/FROM auditoria WHERE acao/.test(sql)) return { rows: [] };
+    if (/INSERT INTO auditoria/.test(sql)) return { rows: [{}] };
+    return new Error('consulta inesperada: ' + sql.slice(0, 60));
+  });
+}
+
+test('legado: festa anterior à referência fica FORA antes de derivar (forma sem regra), na listagem e sob a trava, sem escrita', async () => {
+  const passada = { comercial: { valorFinalContrato: 100, formaPagamentoPretendida: null }, evento: { data: '2026-12-01' } };
+  const lista = await plano.avaliarPlanoAutomatico(executorElegivel(passada).tx as never, pedido.fechamentoId, '2026-12-07', { festaPassadaForaDoEscopo: true });
+  assert.deepEqual(lista.elegivel ? lista : [lista.elegivel, lista.motivo], [false, 'FESTA_PASSADA']);
+
+  const f = executorElegivel(passada);
+  const r = await plano.criarPlanoFinanceiroAutomatico(f.tx as never, { ...pedido, gatilho: 'ROTINA_LEGADO', autorizacao: 'registro-1', versaoId: 'v1' });
+  assert.deepEqual(r.criado ? r : [r.motivo, r.auditada, r.auditoria], ['FESTA_PASSADA', false, 'NAO_SE_APLICA']);
+  assert.equal(f.consultas.some((c) => /auditoria/.test(c.sql)), false, 'nenhuma escrita nem busca de auditoria');
+
+  // Ganchos da assinatura não mudam: sem a opção, a mesma versão segue para a derivação e a recusa é auditada.
+  const g = executorElegivel(passada);
+  const warn = console.warn; console.warn = () => undefined;
+  let gancho;
+  try { gancho = await plano.criarPlanoFinanceiroAutomatico(g.tx as never, pedido); } finally { console.warn = warn; }
+  assert.equal(gancho.criado, false);
+  if (!gancho.criado) {
+    assert.notEqual(gancho.motivo, 'FESTA_PASSADA');
+    assert.equal(gancho.auditoria, 'CRIADA');
+  }
+  const semOpcao = await plano.avaliarPlanoAutomatico(executorElegivel(passada).tx as never, pedido.fechamentoId, '2026-12-07');
+  assert.equal(semOpcao.elegivel, true);
 });
