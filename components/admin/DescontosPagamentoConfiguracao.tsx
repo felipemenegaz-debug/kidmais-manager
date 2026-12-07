@@ -6,6 +6,7 @@ import { REGRAS_NEUTRAS, type RegrasPagamento } from '@/lib/comercial/regras-pag
 import { rotuloDescontoPix } from '@/lib/fechamentos/marca-publica';
 import type { CamposDescontos, EstadoDescontos } from '@/lib/comercial/regras-pagamento-admin';
 import DescontoDiaSemana from './DescontoDiaSemana';
+import PromocoesPagamento from './PromocoesPagamento';
 import { rotuloDias } from '@/lib/comercial/descontos-dia';
 import styles from './descontos-pagamento.module.css';
 
@@ -48,7 +49,7 @@ export default function DescontosPagamentoConfiguracao() {
   return <main className={styles.pagina} data-admin-workspace>
     <header className={styles.topo}>
       <h1>Descontos e formas de pagamento</h1>
-      <p>O que o cliente vê ao escolher como pagar e ao escolher a data: o desconto do Pix, o nome do cartão e o desconto por dia da semana.</p>
+      <p>O que o cliente vê ao escolher como pagar e ao escolher a data: o desconto do Pix, o nome do cartão, o desconto por dia da semana e as promoções com data.</p>
     </header>
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
     {dados && !dados.instalada && <section className={styles.cartao} role="status">
@@ -107,7 +108,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
             {campo('pixParcelado', 'Pix parcelado (%)', 'pct')}
             {campo('cartao', 'Nome do cartão para o cliente', 'texto')}
           </div>
-          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão não tem desconto automático.</p>
+          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão só tem desconto durante uma promoção (seção 5).</p>
           <div className={styles.acoes}>
             <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : 'Salvar formas de pagamento'}</button>
             <small>Vale para fechamentos novos. Os já feitos não mudam.</small>
@@ -127,8 +128,9 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia }: { esta
     </div>
     {secaoDia}
     <SomaDescontos regras={previa} dia={dia} />
+    <PromocoesPagamento numero={5} />
     <section className={styles.cartao} aria-labelledby="desc-t4">
-      <h2 id="desc-t4">5. Histórico das formas de pagamento</h2>
+      <h2 id="desc-t4">6. Histórico das formas de pagamento</h2>
       {estado.historico.length === 0 ? <p className={styles.muted}>Nenhuma alteração feita por esta tela ainda.</p>
         : <ul className={styles.lista}>{estado.historico.map((h, i) => <li key={`${h.em}-${i}`}>
             <span>{dataHora(h.em)} · {h.por ?? 'Sistema'}</span>
