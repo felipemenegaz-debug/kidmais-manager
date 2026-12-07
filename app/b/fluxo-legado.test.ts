@@ -35,6 +35,7 @@ function carregar(rota: string, status = "ATIVA") {
     "components/disponibilidade/DisponibilidadePublica": "DisponibilidadePublica",
     "components/disponibilidade/DisponibilidadePublica.module.css": {},
     "components/fechamento/FechamentoWizard": "FechamentoWizard",
+    "components/marketing/meta/CapturarCliqueMeta": "CapturarCliqueMeta",
     "components/fechamento/FestaDecoracao": "FestaDecoracao",
     "components/fechamento/ContatoEmpresa": "ContatoEmpresa",
     "components/fechamento/MarcaPublica": {
@@ -84,8 +85,16 @@ test("o legado abre as telas globais com a base, herda os metadados e recusa sal
       await assert.rejects(pagina.default(entrada), { message: "404" });
     } else {
       const tela = await pagina.default(entrada);
-      assert.equal(tela.type, rota === "disponibilidade" ? "DisponibilidadePublica" : "FechamentoWizard");
-      assert.deepEqual(tela.props, rota === "disponibilidade" ? { base: CODIGO } : { base: CODIGO, empresaIdMeta: ID });
+      if (rota === "disponibilidade") {
+        const { children: [captura, disponibilidade] } = tela.props as { children: [ReactElement, ReactElement] };
+        assert.equal(captura.type, "CapturarCliqueMeta");
+        assert.deepEqual(captura.props, { empresaId: ID });
+        assert.equal(disponibilidade.type, "DisponibilidadePublica");
+        assert.deepEqual(disponibilidade.props, { base: CODIGO });
+      } else {
+        assert.equal(tela.type, "FechamentoWizard");
+        assert.deepEqual(tela.props, { base: CODIGO, empresaIdMeta: ID });
+      }
     }
     assert.deepEqual(consultasNormais, []);
   }
