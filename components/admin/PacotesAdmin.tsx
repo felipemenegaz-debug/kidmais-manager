@@ -525,7 +525,7 @@ export default function PacotesAdmin({ vitrine }: { vitrine?: VitrinePacotes }) 
                   : <>Este pacote ainda cobra pelas faixas antigas ({faixas.map((f) => f.convidadosMax.trim() ? `${f.convidadosMin} a ${f.convidadosMax}` : `a partir de ${f.convidadosMin}`).join(', ')}). Agora o preço é informado só nas quantidades cheias. Revise a proposta e confirme; até lá nada muda.</>}</p>
               </div>
               {/* Parecer do Astra (25/10/2026, P3): o salão é escolhido aqui, antes da confirmação (que esconde o formulário). */}
-              <AdminPrimaryButton type="button" onClick={() => { if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
+              <AdminPrimaryButton type="button" onClick={() => { const erroDuracao = erroDuracaoObrigatoria(form.horas, form.minutos); if (erroDuracao) { setErro(erroDuracao); return; } if (salaoFaltando) { setErro(AVISO_SALAO_DO_PACOTE); return; } setErro(''); setConfirmando(true); }}>Revisar e confirmar</AdminPrimaryButton>
             </div>}
             {faixasEditaveis && !conversao && <PrecosPorQuantidade pontos={pontos} onChange={setPontos} minimo={Number(form.minimo)} maximo={Number(form.maximo)} />}
           </section>
