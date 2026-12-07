@@ -1579,7 +1579,7 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       const { carregarBaseConversao, cargaDoDetalhe, montarResumoConversao, montarDetalheConversao } = await import("./conversao-campanha.ts");
       const empresas = (await c.query<{ id: string }>(`SELECT DISTINCT empresa_id::text AS id FROM fechamentos ORDER BY 1`)).rows.map((r) => r.id);
       assert.ok(empresas.length >= 8, "várias empresas sintéticas: " + empresas.length);
-      let completos = 0, recortados = 0, comparados = 0;
+      let completos = 0, recortados = 0, comparados = 0, semLancamentos = 0, comMovimento = 0;
       for (const e of empresas) {
         const unidades = (await c.query<{ id: string }>(`SELECT DISTINCT estabelecimento_id::text AS id FROM fechamentos WHERE empresa_id = $1::uuid AND estabelecimento_id IS NOT NULL ORDER BY 1`, [e])).rows.map((r) => r.id);
         for (const unidadeId of [null, ...unidades]) {
@@ -1589,6 +1589,12 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
               const completa = await carregarBaseConversao(tx, f, "COMPLETO");
               const resumo = await carregarBaseConversao(tx, f, "RESUMO");
               const soPeriodo = await carregarBaseConversao(tx, f, "SO_PERIODO");
+              // Rodada 4 do Astra (P3): detalhe que não soma lançamentos não carrega nenhum lançamento individual, só a
+              // existência de movimento no período por contrato.
+              const soExistencia = await carregarBaseConversao(tx, f, "SO_EXISTENCIA");
+              assert.equal(soExistencia.lancamentos.length, 0, "sem lançamentos individuais");
+              assert.ok(Array.isArray(soExistencia.contratosComMovimento));
+              comMovimento += soExistencia.contratosComMovimento!.length;
               completos += completa.lancamentos.length; recortados += soPeriodo.lancamentos.length;
               const rotulo = `${e} ${unidadeId ?? "todas"} ${de}..${ate} ${agora.toISOString()}`;
               const esperado = montarResumoConversao(completa, f);
@@ -1596,14 +1602,20 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
               for (const b of [esperado.safra, esperado.movimento]) for (const l of [...b.linhas, b.total]) for (const indicador of Object.keys(l.indicadores)) {
                 const p = { leitura: b.leitura, indicador, linha: l.chave };
                 const carga = cargaDoDetalhe(b.leitura, indicador);
-                assert.deepEqual(montarDetalheConversao(carga === "RESUMO" ? resumo : soPeriodo, f, p), montarDetalheConversao(completa, f, p), `${rotulo}: ${b.leitura}/${l.chave}/${indicador}`);
+                const recortada = carga === "RESUMO" ? resumo : carga === "SO_PERIODO" ? soPeriodo : soExistencia;
+                assert.deepEqual(montarDetalheConversao(recortada, f, p), montarDetalheConversao(completa, f, p), `${rotulo}: ${b.leitura}/${l.chave}/${indicador}`);
                 comparados++;
+                if (carga === "SO_EXISTENCIA") semLancamentos++;
+                // Os indicadores que somam lançamentos são os únicos com carga de lançamentos.
+                assert.equal(carga === "SO_EXISTENCIA", !["recebimentos", "estornos", "devolucoes", "recebidoLiquido"].includes(indicador), `${b.leitura}/${indicador}: carga ${carga}`);
               }
             }
           }
         }
       }
       assert.ok(comparados > 1000, "detalhes comparados: " + comparados);
+      assert.ok(semLancamentos > 500, "detalhes sem lançamentos comparados: " + semLancamentos);
+      assert.ok(comMovimento > 0, "a existência de movimento foi exercitada: " + comMovimento);
       assert.ok(recortados < completos, `a carga recortada lê menos lançamentos (${recortados} < ${completos})`);
     });
   } finally {

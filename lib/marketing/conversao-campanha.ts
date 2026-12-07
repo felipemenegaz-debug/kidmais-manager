@@ -161,6 +161,11 @@ export type BaseConversao = {
   oportunidades: OportunidadeBase[];
   contratos: ContratoBase[];
   lancamentos: LancamentoBase[];
+  /**
+   * Contratos com lançamento no período (carga "SO_EXISTENCIA", em que `lancamentos` vem vazio). Ausente: derivado dos
+   * lançamentos carregados.
+   */
+  contratosComMovimento?: string[];
   sinais: SinalBase[];
   correcoes: CorrecaoBase[];
   /** Conversas do WhatsApp com mensagem recebida no período e sem cartão; null quando não mensurável. */
@@ -193,12 +198,18 @@ export function validarFiltro(f: FiltroConversao) {
  * e até hoje; dentro delas, os do período (movimento: linhas, validação da linha e indicadores) e, quando pedido, todos os
  * da safra (contato no período), que o recebido líquido da safra soma até hoje. "COMPLETO" = a carga antiga (todos os
  * lançamentos da empresa até hoje), só para o teste de paridade provar que o recorte não muda número nenhum.
+ * "SO_EXISTENCIA" (rodada 4 do Astra, P3): nenhum lançamento individual; só os contratos com movimento no período, que
+ * decidem as linhas do movimento, a validação da linha e o cabeçalho (detalhes cujo indicador não soma lançamentos).
  */
-export type CargaLancamentos = "RESUMO" | "SO_PERIODO" | "COMPLETO";
+export type CargaLancamentos = "RESUMO" | "SO_PERIODO" | "SO_EXISTENCIA" | "COMPLETO";
 
-/** Detalhe: só o recebido líquido da safra lê lançamentos fora do período. */
+/** Indicadores do movimento feitos de lançamentos (os únicos, com o recebido líquido da safra, que os carregam). */
+const MOVIMENTO_DE_LANCAMENTOS: ReadonlySet<string> = new Set(["recebimentos", "estornos", "devolucoes", "recebidoLiquido"]);
+
+/** Detalhe: só o recebido líquido da safra lê lançamentos fora do período; quem não soma lançamento não lê nenhum. */
 export function cargaDoDetalhe(leitura: Leitura, indicador: string): CargaLancamentos {
-  return leitura === "SAFRA" && indicador === "recebidoLiquido" ? "RESUMO" : "SO_PERIODO";
+  if (leitura === "SAFRA") return indicador === "recebidoLiquido" ? "RESUMO" : "SO_EXISTENCIA";
+  return MOVIMENTO_DE_LANCAMENTOS.has(indicador) ? "SO_PERIODO" : "SO_EXISTENCIA";
 }
 
 export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao, carga: CargaLancamentos = "RESUMO"): Promise<BaseConversao> {
@@ -284,11 +295,10 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   const negociacoes = ops.rows.map((r) => r.fechamento_id).filter((v): v is string => typeof v === "string");
   const safra = ops.rows.filter((r) => typeof r.fechamento_id === "string" && noPeriodo(r.contato_em as string | null, filtro.de, fim))
     .map((r) => r.fechamento_id as string);
-  const lancamentos = await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
-    // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
-    // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
-    // instante real. O corte de fatos futuros (depois de hoje) usa essa mesma data civil.
-    `SELECT m.id::text, m.contrato_id::text, m.tipo, m.dia::text AS em, round(m.centavos)::text AS centavos FROM (
+  // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
+  // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
+  // instante real. O corte de fatos futuros (depois de hoje) usa essa mesma data civil.
+  const fonteLancamentos = `(
        SELECT r.id, v.contrato_id, 'RECEBIMENTO' AS tipo, ${sqlDataRecebimento("r", "v")} AS dia, r.valor_bruto * 100 AS centavos
          FROM pagamento_recebimentos r JOIN pagamentos pg ON pg.id = r.pagamento_id JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
         WHERE r.status = 'CONFIRMADO' AND r.recebido_em IS NOT NULL
@@ -301,10 +311,18 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        SELECT d.id, g.contrato_id, 'DEVOLUCAO', ${dataBrasiliaSql("d.devolvido_em")}, d.valor_centavos
          FROM pagamento_devolucoes d JOIN pagamento_gestoes g ON g.pagamento_id = d.pagamento_id
         WHERE d.estado = 'CONCLUIDA' AND d.devolvido_em IS NOT NULL
-     ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id
+     ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id`;
+  const lancamentos = carga === "SO_EXISTENCIA" ? { rows: [] } : await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
+    `SELECT m.id::text, m.contrato_id::text, m.tipo, m.dia::text AS em, round(m.centavos)::text AS centavos FROM ${fonteLancamentos}
       WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date
         AND ($3::boolean OR (f.id = ANY($4::uuid[]) AND ((m.dia >= $5::date AND m.dia <= $6::date) OR f.id = ANY($7::uuid[]))))
       ORDER BY 1`, [empresa, hoje, carga === "COMPLETO", negociacoes, filtro.de, fim, carga === "RESUMO" ? safra : []]);
+  // Rodada 4 do Astra (P3): no detalhe que não soma lançamentos, só a existência de movimento no período por contrato
+  // (o que decide as linhas do movimento, a validação da linha e o cabeçalho), sem ler valor nem lançamento individual.
+  const comMovimento = carga === "SO_EXISTENCIA" ? await tx.query<{ contrato_id: string }>(
+    `SELECT DISTINCT m.contrato_id::text FROM ${fonteLancamentos}
+      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date AND f.id = ANY($3::uuid[]) AND m.dia >= $4::date AND m.dia <= $5::date
+      ORDER BY 1`, [empresa, hoje, negociacoes, filtro.de, fim]) : null;
 
   // Sinal da pré-reserva: parte da confirmação do Pix (data de Brasília do instante real) e é classificado pela situação
   // ATUAL no INSTANTE da leitura (`lidoEm`, rodada 5): a garantia que vence hoje às 18h ainda vale numa leitura às 10h.
@@ -379,6 +397,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
       canceladoEm: txt(r.cancelado_em), valorCentavos: r.valor === null ? null : Number(r.valor), importado: r.importado === true,
     })),
     lancamentos: lancamentos.rows.map((r) => ({ id: r.id, contratoId: r.contrato_id, tipo: r.tipo, em: r.em, centavos: Number(r.centavos) })),
+    ...(comMovimento ? { contratosComMovimento: comMovimento.rows.map((r) => r.contrato_id) } : {}),
     sinais: sinais.rows.map((r) => ({ id: r.id, oportunidadeId: r.oportunidade_id, nome: nomeAnonimizado.get(r.oportunidade_id) ?? r.nome, em: r.em, centavos: Number(r.centavos) })),
     correcoes: correcoes.rows.map((r) => {
       const oculta = r.anonimizada === true;
@@ -543,6 +562,8 @@ export function indicadorValido(leitura: Leitura, indicador: string) {
 type Contexto = {
   base: BaseConversao; filtro: FiltroConversao; pessoa: Map<string, string>; linha: Map<string, LinhaRef>;
   contratosDa: Map<string, ContratoBase[]>; lancamentosDo: Map<string, LancamentoBase[]>;
+  /** Contratos com lançamento no período (existência; não depende de os lançamentos individuais estarem carregados). */
+  comMovimento: Set<string>;
   /** Sinais da pré-reserva por oportunidade (índice feito uma vez: nenhuma linha percorre todos os sinais). */
   sinaisDa: Map<string, SinalBase[]>;
   /** Hoje em São Paulo pelo relógio da leitura: a data de referência (fatos depois dela não entram). */
@@ -577,6 +598,8 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
   const de = filtro.de;
   const referencia = referenciaDaLeitura(filtro);
   const fim = fimDosFatos(filtro);
+  // Contratos com lançamento no período: da consulta de existência (carga sem lançamentos) ou dos lançamentos carregados.
+  const comMovimento = new Set(base.contratosComMovimento ?? base.lancamentos.filter((l) => noPeriodo(l.em, de, fim)).map((l) => l.contratoId));
   // Movimento: só oportunidades com ALGUM fato no período (proposta datada, assinatura, cancelamento, lançamento ou sinal).
   // As linhas do movimento nascem desses fatos; nenhuma campanha histórica sem fato vira linha candidata.
   const temFatoNoPeriodo = (o: OportunidadeBase) => {
@@ -584,7 +607,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     if (e?.data && noPeriodo(e.data, de, fim)) return true;
     for (const c of contratosDa.get(o.id) ?? []) {
       if ((!c.importado && noPeriodo(c.assinadoEm, de, fim)) || noPeriodo(c.canceladoEm, de, fim)) return true;
-      if ((lancamentosDo.get(c.id) ?? []).some((l) => noPeriodo(l.em, de, fim))) return true;
+      if (comMovimento.has(c.id)) return true;
     }
     return (sinaisDa.get(o.id) ?? []).some((s) => noPeriodo(s.em, de, fim));
   };
@@ -595,7 +618,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     if (temFatoNoPeriodo(o)) { pôr("MOVIMENTO", chave, o); pôr("MOVIMENTO", LINHA_TOTAL, o); }
   }
   return {
-    base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, sinaisDa,
+    base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, comMovimento, sinaisDa,
     hoje: referencia, fim, porLinha, oportunidade, itens: new Map(),
   };
 }
@@ -813,6 +836,11 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
     ...Object.keys(INDICADORES_SAFRA).flatMap((c) => itensComContexto(ctx, "SAFRA", c, "anterior")),
     ...Object.keys(INDICADORES_MOVIMENTO).flatMap((c) => itensComContexto(ctx, "MOVIMENTO", c, "anterior")),
   ].flatMap((i) => i.oportunidadeIds).filter((id) => anteriores.has(id)));
+  // Os itens de lançamento do movimento dessa linha = as oportunidades com contrato com lançamento no período; vale também
+  // quando os lançamentos individuais não foram carregados (rodada 4 do Astra, P3). O recebido líquido da safra não
+  // acrescenta ninguém: toda oportunidade da safra já está em `pedidos`.
+  for (const o of ctx.porLinha.MOVIMENTO.get("anterior") ?? [])
+    if (anteriores.has(o.id) && (ctx.contratosDa.get(o.id) ?? []).some((c) => ctx.comMovimento.has(c.id))) anterioresNoPeriodo.add(o.id);
   const semData = base.contratos.filter((c) => c.importado && ctx.oportunidade.has(c.oportunidadeId)).length;
   const soInferidas = itensComContexto(ctx, "SAFRA", "propostaInferidaPelaEtapa", LINHA_TOTAL).length;
   const motivos: Cabecalho["cobertura"]["motivos"] = [

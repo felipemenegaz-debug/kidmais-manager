@@ -143,7 +143,8 @@ test('Follow-up: remarcar pela tela leva o rascunho para a nova ação; concluir
       const r=await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup'));
       const j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j.data as {itens:ItemFila[];hoje:string};
     }
-    const contato=await post(op,{acao:'registrar',nome:'Contato remarcado',telefone:'11999990011',canal:'TELEFONE',chave:randomUUID()});
+    // Canal WhatsApp: o vínculo do Wall-e (132) da anonimização abaixo exige cartão de conversa (o canal é imutável pela 085).
+    const contato=await post(op,{acao:'registrar',nome:'Contato remarcado',telefone:'11999990011',canal:'WHATSAPP',chave:randomUUID()});
     const alvo={tipo:'CONTATO',id:contato!.id};
     const hoje=(await ler()).hoje;
     const aberta=async()=>(await c.query<{id:string;r:string|null}>('SELECT id::text,rascunho_followup AS r FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0];
@@ -180,6 +181,33 @@ test('Follow-up: remarcar pela tela leva o rascunho para a nova ação; concluir
     const a7=await aberta();
     assert.equal(a7.r,null,'concluir não leva o rascunho');
     assert.deepEqual(await resultado(a6.id),{resultado:'FEITA',r:'Rascunho antes de concluir'});
+    // Rodada 4 do Astra (P1): a exclusão a pedido do titular pelo Wall-e apaga o rascunho de TODAS as ações do cartão:
+    // a aberta, as SUBSTITUIDAS pelo adiar/remarcar (que guardam o seu) e a FEITA. Rascunho com telefone e observação.
+    const {anonimizarOportunidadesDaConversa}=await import('../whatsapp/atendimento/walle/oportunidade.ts');
+    const textos=async()=>(await c.query<{resultado:string|null;r:string|null;o:string|null}>(
+      'SELECT resultado,rascunho_followup AS r,observacao AS o FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 ORDER BY criada_em,id',[e,alvo.id])).rows;
+    const conversaDoTitular=async()=>{
+      const cv=(await c.query<{id:string}>("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato) VALUES ($1,'staging','5511999990011') RETURNING id::text",[e])).rows[0].id;
+      await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES ($1,'staging',$2,$3)",[e,alvo.id,cv]);
+      return cv;
+    };
+    await c.query('SAVEPOINT anonimizar');
+    await pelaFila('revisar','Ligar para a Carla no 11 98888-7777');
+    const comTelefone=await aberta();
+    await pelaFila('adiar','Ligar para a Carla no 11 98888-7777');
+    assert.deepEqual(await resultado(comTelefone.id),{resultado:'SUBSTITUIDA',r:'Ligar para a Carla no 11 98888-7777'},'a substituída guarda o rascunho');
+    assert.equal((await aberta()).r,'Ligar para a Carla no 11 98888-7777','a nova nasce com ele');
+    await c.query("UPDATE oportunidades_acoes SET observacao='Observação com o nome da Carla' WHERE empresa_id=$1 AND contato_id=$2",[e,alvo.id]);
+    const antes=await textos();
+    assert.ok(antes.length>=8 && antes.filter(x=>x.r!==null && x.r!=='').length>=4,'controle: várias ações com rascunho, abertas e encerradas');
+    const cvTitular=await conversaDoTitular();
+    const anon=await anonimizarOportunidadesDaConversa(executor(c),e,'staging',cvTitular,'5511999990011');
+    assert.equal(anon.anonimizados+anon.revisar,1,JSON.stringify(anon));
+    const depois=await textos();
+    assert.equal(depois.length,antes.length);
+    assert.deepEqual(depois.map(x=>[x.r,x.o]),depois.map(()=>[null,null]),'rascunho e observação apagados em todas as ações');
+    assert.doesNotMatch(JSON.stringify((await c.query('SELECT * FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2',[e,alvo.id])).rows),/Carla|98888/);
+    await c.query('ROLLBACK TO anonimizar');
     // Banco sem a 148 (sem a coluna): remarcar pela tela funciona como antes.
     await c.query('SAVEPOINT sem_coluna');
     await c.query('ALTER TABLE oportunidades_acoes DROP COLUMN rascunho_followup');
@@ -187,6 +215,11 @@ test('Follow-up: remarcar pela tela leva o rascunho para a nova ação; concluir
     const a8=(await c.query<{id:string}>('SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,alvo.id])).rows[0];
     assert.ok(a8 && a8.id!==a7.id);
     assert.equal((await c.query('SELECT resultado FROM oportunidades_acoes WHERE id=$1',[a7.id])).rows[0].resultado,'SUBSTITUIDA');
+    // Rodada 4 do Astra (P1): sem a coluna, a anonimização do Wall-e segue apagando só a observação, sem erro.
+    await c.query("UPDATE oportunidades_acoes SET observacao='Observação antes da 148' WHERE empresa_id=$1 AND contato_id=$2",[e,alvo.id]);
+    const anon147=await anonimizarOportunidadesDaConversa(executor(c),e,'staging',await conversaDoTitular(),'5511999990011');
+    assert.equal(anon147.anonimizados+anon147.revisar,1,JSON.stringify(anon147));
+    assert.equal((await c.query("SELECT count(*)::int AS n FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND observacao IS NOT NULL",[e,alvo.id])).rows[0].n,0);
     await c.query('ROLLBACK TO sem_coluna');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });
@@ -302,5 +335,56 @@ test('Follow-up: revisar a ação aberta registra a troca de responsável e a mu
     await followupNoTenant(executor(c),tenant,true,entrada('concluir',(await lerMcp()).versao));
     const feita=(await c.query<{resultado:string;r:string}>('SELECT resultado,rascunho_followup AS r FROM oportunidades_acoes WHERE id=$1',[reaberta.id])).rows[0];
     assert.deepEqual(feita,{resultado:'FEITA',r:original});
+  } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});
+
+test('Follow-up: o MCP não cria nem vincula cliente; cartão sem cliente é recusado no revisar, adiar e concluir e o painel continua vinculando',async t=>{
+  if (!process.env.KIDMAIS_POSTGRES_DESCARTAVEL) return t.skip('Somente em cluster descartável.');
+  const c=await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e=await empresa(c,'Buffet sintético sem cliente');
+    const u=(await c.query("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,'Equipe teste',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@teste.invalid',SENHA_FALSA])).rows[0].id as string;
+    const {sessao,membership}=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
+    type Rota={GET:(r:unknown)=>Promise<Resposta>;POST:(r:unknown)=>Promise<Resposta>};
+    const op=carregarComBanco('app/api/admin/oportunidades/route.ts',c,()=>sessao) as Rota;
+    const r=await op.POST(pedido('http://127.0.0.1:3000/api/admin/teste',{acao:'registrar',nome:'Contato sem cliente',telefone:'11999990031',canal:'TELEFONE',chave:randomUUID()}));
+    const contato=(await r.json()).data as {id:string};
+    assert.equal(r.status,200);
+    // Ação de hoje gravada direto (como a do Wall-e): o cartão entra na fila sem cliente vinculado.
+    await c.query("UPDATE marketing_contatos SET cliente_id=NULL,vinculo_cliente='SEM_CLIENTE' WHERE id=$1",[contato.id]);
+    await c.query("INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por) VALUES($1,$2,$3,'WhatsApp',(now() AT TIME ZONE 'America/Sao_Paulo')::date,$3)",[e,contato.id,u]);
+    const alvo={tipo:'CONTATO' as const,id:contato.id};
+    const {followupNoTenant}=carregarComBanco('lib/integracoes/mcp/followup-tenant.ts',c,()=>sessao) as typeof import('../integracoes/mcp/followup-tenant.ts');
+    const tenant={empresaComprovada:e,usuarioId:u,membershipId:membership,papelAtual:sessao.papel};
+    type ItemMcp={id:string;rascunho:string|null;versao:string;semCliente:boolean};
+    const lerMcp=async()=>((await followupNoTenant(executor(c),tenant,false,{}) as {itens:ItemMcp[]}).itens.find(i=>i.id===alvo.id)!);
+    const contagem=async()=>(await c.query<{cl:number;vinculo:string|null}>(
+      'SELECT (SELECT count(*)::int FROM clientes WHERE empresa_id=$1) AS cl,(SELECT cliente_id::text FROM marketing_contatos WHERE id=$2) AS vinculo',[e,alvo.id])).rows[0];
+    const acoes=async()=>(await c.query<{id:string;resultado:string|null;r:string|null}>('SELECT id::text,resultado,rascunho_followup AS r FROM oportunidades_acoes WHERE contato_id=$1 ORDER BY id',[alvo.id])).rows;
+    const visto=await lerMcp();
+    assert.equal(visto.semCliente,true,'a listagem indica o cartão sem cliente');
+    const antes=await contagem(), acoesAntes=await acoes();
+    assert.equal(antes.vinculo,null);
+    for (const operacao of ['revisar','adiar','concluir'] as const) {
+      await c.query('SAVEPOINT sem_cliente');
+      await assert.rejects(followupNoTenant(executor(c),tenant,true,{operacao,alvo,rascunho:'Rascunho pelo assistente',responsavelId:u,versao:visto.versao,...(operacao==='adiar'?{data:'2099-01-01'}:{})}),
+        (x:unknown)=>(x as {code?:string;status?:number}).code==='OPORTUNIDADE_SEM_CLIENTE' && /Vincule o cliente no painel/.test(String((x as Error).message)),operacao);
+      await c.query('RELEASE SAVEPOINT sem_cliente');
+      assert.deepEqual(await contagem(),antes,operacao+': nenhum cliente criado nem vinculado');
+      assert.deepEqual(await acoes(),acoesAntes,operacao+': nenhuma ação alterada');
+    }
+    // O painel continua vinculando (comportamento atual) e, com o cliente vinculado, o MCP volta a gravar.
+    const hoje=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+    const painel=await op.POST(pedido('http://127.0.0.1:3000/api/admin/teste',{acao:'agendar',alvo,esperada:acoesAntes[0].id,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u}}));
+    const corpoPainel=await painel.json();
+    assert.equal(painel.status,200,JSON.stringify(corpoPainel));
+    const vinculado=await contagem();
+    assert.notEqual(vinculado.vinculo,null,'o painel vinculou o cliente');
+    const comCliente=await lerMcp();
+    assert.equal(comCliente.semCliente,false);
+    await followupNoTenant(executor(c),tenant,true,{operacao:'revisar',alvo,rascunho:'Rascunho pelo assistente',responsavelId:u,versao:comCliente.versao});
+    assert.equal((await c.query<{r:string}>('SELECT rascunho_followup AS r FROM oportunidades_acoes WHERE contato_id=$1 AND encerrada_em IS NULL',[alvo.id])).rows[0].r,'Rascunho pelo assistente');
+    assert.deepEqual(await contagem(),vinculado,'o MCP não mexe no cadastro');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });
