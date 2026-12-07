@@ -18,6 +18,7 @@ import { promoverVigencia } from './fluxo-publico';
 import { hashSnapshotContrato } from './snapshot-core';
 import { papelClienteInstalado } from '../papel-cliente-instalado';
 import { criarPlanoFinanceiroAutomatico, planoFinanceiroAutomaticoLigado } from '../../pagamentos/services/plano-automatico-assinatura';
+import { conferirDestinoDoAceite, lerFontesDoAceite, resolverReservaNoAceite } from '../reservas/aceite';
 
 /**
  * 124 — Contrato nativo em que o CLIENTE assinou o papel (plano r3 + r3.1). A Gestão da empresa registra a data civil
@@ -134,7 +135,12 @@ export async function registrarAssinaturaPapelCliente(
       const d = await lerDocumento(e.documento_revisado_id, tx);
       if (d.contrato_versao_id !== v.id || d.snapshot_hash !== v.snapshotHash) throw erro('DOCUMENTO_CONTRATO_DIVERGENTE', 'Documento ou snapshot divergente.');
 
+      // F4a (21.30.4, 21.34.3): só a V1 com linha própria na 146. A1 antes da 019 (sem C e sem data); A2 sob D(X) com
+      // E* = R; divergência = 409 antes do INSERT da prova. O papel não tem proposta (revisaoInicial recusada acima).
+      const versaoDoAceite = { id: v.id, contratoId: c.id, fechamentoId: c.fechamento_id, snapshot: v.snapshot, proposta: null };
+      const aceiteDaReserva = await lerFontesDoAceite(tx, versaoDoAceite);
       await validarAmbienteFesta(tx);
+      await conferirDestinoDoAceite(tx, aceiteDaReserva, versaoDoAceite, { fisica: true });
       const papel = (await tx.query<LinhaPapel>(
         `INSERT INTO contrato_assinaturas_papel(empresa_id,contrato_id,contrato_versao_id,data_declarada,registrado_por_usuario_id,membership_id,
            observacao,arquivo,arquivo_tipo,arquivo_tamanho,arquivo_sha256,chave_idempotencia,payload_hash)
@@ -157,6 +163,8 @@ export async function registrarAssinaturaPapelCliente(
       } catch (falha) {
         throw agendaRecusada(falha);
       }
+      // F4a: destino gravado conferido com a linha da própria versão e reserva aberta convertida, antes do COMMIT.
+      await resolverReservaNoAceite(tx, versaoDoAceite);
       const clienteId = v.snapshot.contratante.clienteId;
       const metadata = {
         contratoId: c.id, contratoVersaoId: v.id, numeroVersao: v.numeroVersao, assinaturaPapelId: papel.id, dataDeclarada: papel.data_declarada,

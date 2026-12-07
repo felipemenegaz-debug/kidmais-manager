@@ -7,9 +7,11 @@ import { hashSnapshotContrato } from './snapshot-core.ts';
 import * as travaConfiguracao from '../../agenda/trava-configuracao.ts';
 import * as destinacao from '../../pre-reserva/destinacao.ts';
 import { perdaSchema } from '../../oportunidades/modelo.ts';
+import { RESERVAS_SEM_TABELA } from '../reservas/simulacros-sem-tabela.ts';
 
 const require = createRequire(import.meta.url);
-function carregar(mocks: Record<string, unknown>) {
+function carregar(proprios: Record<string, unknown>) {
+    const mocks = { ...RESERVAS_SEM_TABELA, ...proprios };
     const exports: Record<string, unknown> = {};
     const source = readFileSync('lib/contratos/services/administrativo.service.ts', 'utf8');
     const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;

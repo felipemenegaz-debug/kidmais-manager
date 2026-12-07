@@ -29,7 +29,8 @@ import type { DisponibilidadeDataPublica } from "../disponibilidade/services/mod
  * Bloqueios: os de kidmais062_bloqueio_aplica (150), com o motivo, como a lista de bloqueios da Agenda já mostra.
  */
 
-export type OrigemOcupacao = "CONFIRMADA" | "REVISAO_DESTINO" | "PRE_RESERVA";
+/** F4a (21.8.2): RESERVA_CONTRATO = horário reservado ao liberar o contrato (146); conta como ocupado. */
+export type OrigemOcupacao = "CONFIRMADA" | "REVISAO_DESTINO" | "PRE_RESERVA" | "RESERVA_CONTRATO";
 
 export type OcupacaoDoDia = OcupacaoConfirmadaRecord & {
   origem: OrigemOcupacao;
@@ -48,7 +49,10 @@ export type DetalheOcupante = {
   convidados: number | null;
   /** Link interno do painel: a festa (só quando existe Festa do tenant) ou a revisão da pré-reserva. */
   link: string | null;
-  /** Pré-reserva: fim da garantia do recebimento ativo ligado ao aceite (ISO). */
+  /**
+   * Pré-reserva: fim da garantia do recebimento ativo ligado ao aceite (ISO). Reserva do contrato (F4a): o prazo
+   * (`valida_ate`) da reserva aberta. Só com pertencimento comprovado.
+   */
   garantidaAte: string | null;
 };
 
@@ -88,9 +92,15 @@ function periodoDoBloqueio(b: BloqueioAgendaRecord) {
   return b.diaInteiro || !b.horarioInicio || !b.horarioFim ? "Dia inteiro" : `${hora(b.horarioInicio)}–${hora(b.horarioFim)}`;
 }
 
-/** Chave da ocupação para os detalhes: a remarcação lê a revisão; as outras, o fechamento. */
+const PREFIXO_DETALHE: Record<OrigemOcupacao, string> = { CONFIRMADA: "F", REVISAO_DESTINO: "F", PRE_RESERVA: "P", RESERVA_CONTRATO: "C" };
+
+/**
+ * Chave da ocupação para os detalhes: a remarcação lê a revisão; as outras, o fechamento. F4a: a reserva do contrato tem
+ * chave própria `C:{fechamentoId}` (prazo e link do contrato). Origem desconhecida (função mais nova que este código)
+ * cai em `F:` como antes: o detalhe da festa nunca mostra prazo nem pedido.
+ */
 export const chaveDetalhe = (o: Pick<OcupacaoDoDia, "origem" | "fechamentoId" | "revisaoId">) =>
-  o.origem === "REVISAO_DESTINO" && o.revisaoId ? `R:${o.revisaoId}` : `${o.origem === "PRE_RESERVA" ? "P" : "F"}:${o.fechamentoId}`;
+  o.origem === "REVISAO_DESTINO" && o.revisaoId ? `R:${o.revisaoId}` : `${PREFIXO_DETALHE[o.origem] ?? "F"}:${o.fechamentoId}`;
 
 export type EntradaCausas = {
   dia: DisponibilidadeDataPublica;
@@ -163,7 +173,7 @@ export function montarCausas(e: EntradaCausas): PeriodoComCausas[] {
   }));
 }
 
-type Sondagem = { ocupacoes: boolean; mesmo_recurso: boolean; pre_reserva: boolean; festas: boolean };
+type Sondagem = { ocupacoes: boolean; mesmo_recurso: boolean; pre_reserva: boolean; festas: boolean; reservas: boolean };
 
 async function sondar(db: DbExecutor): Promise<Sondagem | null> {
   // Tolerância a schema: as funções usadas são conferidas antes (to_regprocedure); sem elas, nenhuma causa é inventada.
@@ -171,7 +181,8 @@ async function sondar(db: DbExecutor): Promise<Sondagem | null> {
     `SELECT to_regprocedure('public.kidmais094_ocupacoes(date,date)') IS NOT NULL AS ocupacoes,
             to_regprocedure('public.kidmais062_mesmo_recurso(uuid,uuid,uuid,uuid)') IS NOT NULL AS mesmo_recurso,
             to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AND to_regclass('public.pre_reserva_aceites') IS NOT NULL AS pre_reserva,
-            to_regclass('public.festas') IS NOT NULL AS festas`,
+            to_regclass('public.festas') IS NOT NULL AS festas,
+            to_regclass('public.contrato_reservas_horario') IS NOT NULL AS reservas`,
   );
   const s = r.rows[0];
   if (!s?.ocupacoes || !s.mesmo_recurso) return null;
@@ -201,7 +212,8 @@ async function lerOcupacoes(db: DbExecutor, escopo: EscopoAgenda, data: string):
 }
 
 type LinhaDetalhe = { chave: string; contratante: string | null; aniversariante: string | null; idade: number | string | null; tema: string | null;
-  pacote: string | null; convidados: number | string | null; festa_id: string | null; garantida_ate: string | null; fechamento_id: string };
+  pacote: string | null; convidados: number | string | null; festa_id: string | null; garantida_ate: string | null; fechamento_id: string;
+  reservada_ate: string | null; reserva_contrato_id: string | null };
 
 const numero = (v: number | string | null) => (v == null ? null : Number(v));
 const texto = (v: string | null) => (v && v.trim() ? v.trim() : null);
@@ -230,10 +242,19 @@ async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: Ocupaca
   const juncoes = (x: string) => `LEFT JOIN clientes cli ON cli.id = ${x}.cliente_id AND cli.empresa_id = f.empresa_id
        LEFT JOIN aniversariantes aniv ON aniv.id = ${x}.aniversariante_id AND aniv.cliente_id = cli.id
        LEFT JOIN pacotes pac ON pac.id = ${x}.pacote_id AND pac.empresa_id = f.empresa_id`;
+  // F4a: prazo e contrato da reserva aberta do fechamento (146). Sem a tabela, nenhuma consulta a ela.
+  const reserva = (coluna: "valida_ate" | "contrato_id") => s.reservas
+    ? coluna === "valida_ate"
+      ? `(SELECT to_char(rh.valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM contrato_reservas_horario rh
+           JOIN contratos rk ON rk.id = rh.contrato_id AND rk.fechamento_id = f.id WHERE rh.encerramento IS NULL LIMIT 1)`
+      : `(SELECT rh.contrato_id::text FROM contrato_reservas_horario rh
+           JOIN contratos rk ON rk.id = rh.contrato_id AND rk.fechamento_id = f.id WHERE rh.encerramento IS NULL LIMIT 1)`
+    : "NULL::text";
   const linhas: LinhaDetalhe[] = [];
   if (fechamentos.length) {
     linhas.push(...(await db.query<LinhaDetalhe>(
-      `SELECT f.id::text AS chave, ${campos("f")}, ${garantia} AS garantida_ate
+      `SELECT f.id::text AS chave, ${campos("f")}, ${garantia} AS garantida_ate,
+              ${reserva("valida_ate")} AS reservada_ate, ${reserva("contrato_id")} AS reserva_contrato_id
          FROM fechamentos f
          ${juncoes("f")}
         WHERE f.empresa_id = $1::uuid AND f.id = ANY($2::uuid[])`,
@@ -242,7 +263,7 @@ async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: Ocupaca
   }
   if (revisoes.length) {
     linhas.push(...(await db.query<LinhaDetalhe>(
-      `SELECT r.id::text AS chave, ${campos("r")}, NULL::text AS garantida_ate
+      `SELECT r.id::text AS chave, ${campos("r")}, NULL::text AS garantida_ate, NULL::text AS reservada_ate, NULL::text AS reserva_contrato_id
          FROM fechamento_revisoes r
          JOIN fechamentos f ON f.id = r.fechamento_id AND f.empresa_id = $1::uuid
          ${juncoes("r")}
@@ -260,6 +281,9 @@ async function lerDetalhes(db: DbExecutor, empresaId: string, ocupacoes: Ocupaca
     // A pré-reserva usa os dados do mesmo pedido, com a garantia e o link da revisão comercial (como a Agenda já faz).
     if (l.chave.startsWith("F:")) {
       detalhes.set(`P:${l.fechamento_id}`, { ...base, link: `/admin/fechamentos/${encodeURIComponent(l.fechamento_id)}/revisao`, garantidaAte: l.garantida_ate });
+      // F4a: a reserva do contrato usa os dados do mesmo pedido, com o prazo e o link do contrato.
+      detalhes.set(`C:${l.fechamento_id}`, { ...base,
+        link: l.reserva_contrato_id ? `/admin/contratos?contratoId=${encodeURIComponent(l.reserva_contrato_id)}` : null, garantidaAte: l.reservada_ate });
     }
   }
   return detalhes;

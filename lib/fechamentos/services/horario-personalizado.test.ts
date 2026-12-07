@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { manterDescontoDoDia } from '../revisao-preco.ts';
+import { RESERVAS_SEM_TABELA } from '../../contratos/reservas/simulacros-sem-tabela.ts';
 
 /**
  * Correção de contrato com horário fora do padrão (08/11/2026): só com `horarioPersonalizado`, período configurado na data,
@@ -16,7 +17,7 @@ const TURNO = [{ inicio: '17:00', fim: '21:00', ajusteMinutos: 0, status: 'DISPO
 function carregar(arquivo: string, mocks: Record<string, unknown>) {
   const exports: Record<string, unknown> = {};
   const js = ts.transpileModule(readFileSync(arquivo, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function('require', 'exports', js)((id: string) => mocks[id] ?? {}, exports);
+  new Function('require', 'exports', js)((id: string) => mocks[id] ?? RESERVAS_SEM_TABELA[id] ?? {}, exports);
   return exports;
 }
 class Recusa extends Error { constructor(_code: string, message: string) { super(message); } }

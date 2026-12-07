@@ -9,6 +9,21 @@ export async function salaoDaFestaInstalado(tx: DbExecutor) {
     const r = await tx.query<{ ok: boolean }>("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='fechamentos' AND column_name='salao_id') ok");
     return r.rows[0]?.ok === true;
 }
+/** Data e hora no formato do PostgreSQL (`YYYY-MM-DD`, `HH:MM:SS`), para comparar valores do TypeScript com os do banco. */
+export function horaCanonica(h: string) { return h.length === 5 ? `${h}:00` : h.slice(0, 8); }
+/**
+ * F4a (21.34.1): a mesma condição do CASE de `salao_id` em persistirEdicaoFechamento (abaixo), para quem precisa PREVER
+ * a edição sem gravar (destino previsto do aceite). Muda data, início, fim ou configuração da agenda → o salão é solto.
+ * Os dois lados são conferidos pelo teste estático da F4a (mesmos quatro campos).
+ */
+export function edicaoSoltaSalao(
+    atual: { dataEvento: string; horarioInicio: string; horarioFim: string; configuracaoAgendaId: string | null },
+    novo: { dataEvento: string; horarioInicio: string; horarioFim: string; configuracaoAgendaId: string | null }) {
+    return atual.dataEvento.slice(0, 10) !== novo.dataEvento.slice(0, 10)
+        || horaCanonica(atual.horarioInicio) !== horaCanonica(novo.horarioInicio)
+        || horaCanonica(atual.horarioFim) !== horaCanonica(novo.horarioFim)
+        || (atual.configuracaoAgendaId ?? null) !== (novo.configuracaoAgendaId ?? null);
+}
 /** Persistência interna do resultado validado pelo serviço de Fechamento. */
 export async function persistirEdicaoFechamento(tx: DbExecutor, f: FechamentoRecord, resumo: ResumoComercial, marca: { caminho: 'EDICAO_LIMPA_SALAO'; origem: OrigemSalao }) {
     const campos = ['dataEvento', 'horarioInicio', 'horarioFim', 'configuracaoAgendaId', 'pacoteId', 'tabelaPrecoId', 'precoPacoteId', 'regraDescontoPacoteId', 'categoriaHorario', 'categoriaPrecoAplicada', 'convidados', 'convidadosFaturados', 'valorPacoteBase', 'descontoPercentual', 'valorDescontoPacote', 'valorPacoteAplicado', 'valorAdicionais', 'valorTabela', 'valorNegociado', 'valorAprovado', 'status', 'formaPagamentoPretendida', 'condicaoPagamento', 'idadeAniversarianteEvento', 'temaFesta', 'buffetStatus', 'buffetSalgados', 'buffetBebidas', 'buffetDoces', 'buffetBolo', 'buffetOutros', 'buffetLembrancinha', 'buffetEmpratado', 'buffetBombom', 'observacoesEquipe'] as const;

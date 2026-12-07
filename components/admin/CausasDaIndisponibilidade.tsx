@@ -50,8 +50,12 @@ export function useCausasDoDia(data: string | null, unidadeId: string, revisao: 
 
 const valor = (v: string | number | null | undefined) => (v === null || v === undefined || v === '' ? NAO_INFORMADO : String(v));
 
+// F4a: a reserva do contrato aparece como "Ocupado" (rótulo genérico; os textos finais ficam na F4b), nunca como "Festa".
+const NOME_ORIGEM = (o: string) => (o === 'PRE_RESERVA' ? 'Pré-reserva' : o === 'RESERVA_CONTRATO' ? 'Ocupado' : 'Festa');
+const LINK_ORIGEM = (o: string) => (o === 'PRE_RESERVA' ? 'Abrir pedido' : o === 'RESERVA_CONTRATO' ? 'Abrir contrato' : 'Abrir festa');
+
 function tituloDaFesta(c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) {
-  const nome = c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa';
+  const nome = NOME_ORIGEM(c.origem);
   return `${nome} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
 }
 
@@ -66,7 +70,7 @@ export function resumoDasCausas(causas: CausaIndisponibilidade[]) {
     if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return c.texto;
     const quem = c.aniversariante ?? c.contratante;
     const aviso = c.aviso ? `, ${c.aviso.toLowerCase()}` : '';
-    return `${c.origem === 'PRE_RESERVA' ? 'Pré-reserva' : 'Festa'}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
+    return `${NOME_ORIGEM(c.origem)}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
   });
   return [...new Set(linhas)].join('; ');
 }
@@ -92,7 +96,7 @@ export function CausasDetalhadas({ causas }: { causas: CausaIndisponibilidade[] 
         {' '}({c.idade === null ? `idade ${NAO_INFORMADO}` : `${c.idade} ${c.idade === 1 ? 'ano' : 'anos'}`})
         <br />
         Tema: {valor(c.tema)} · Pacote: {valor(c.pacote)} · Convidados: {valor(c.convidados)} · Salão: {valor(c.salao)}
-        {c.link && <> · <a href={c.link}>{c.origem === 'PRE_RESERVA' ? 'Abrir pedido' : 'Abrir festa'}</a></>}
+        {c.link && <> · <a href={c.link}>{LINK_ORIGEM(c.origem)}</a></>}
       </small>;
     })}
   </>;

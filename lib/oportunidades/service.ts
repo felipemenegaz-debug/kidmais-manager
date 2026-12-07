@@ -10,6 +10,7 @@ import { clienteDoContato } from '../marketing/contatos.ts';
 import { exigirContatoEditavel } from '../marketing/conversao.ts';
 import { conflito, MarketingError, naoEncontrado } from '../marketing/erros.ts';
 import { gravarPerda } from './perda.ts';
+import { encerrarReservaPorCancelamento } from '../contratos/reservas/encerrar.ts';
 import { comandoSchema, etapaDoEstado, type Alvo, type Comando } from './modelo.ts';
 
 export async function exigirSchema(tx: DbExecutor) {
@@ -107,6 +108,8 @@ async function perder(tx: DbExecutor, empresaId: string, usuarioId: string, cmd:
       const preparacao = contrato.preparacaoId ? await buscarRevisaoDaVersao(contrato.preparacaoId,tx,true) : null;
       if (preparacao && ['EM_ELABORACAO','CONGELADA'].includes(preparacao.estado)) await cancelarPreparacao(tx,preparacao,{usuarioId,requestId:null,ip:null,userAgent:null},cmd.perda.motivo);
       await tx.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1::uuid",[contrato.id]);
+      // F4a (21.32.7): mesma regra do cancelamento administrativo; reserva aberta sai como SOLTA_CANCELAMENTO, sem data.
+      await encerrarReservaPorCancelamento(tx, contrato.id, usuarioId);
       await registrarAuditoria({clienteId:atual.cliente_id,usuarioId,atorTipo:'USUARIO',acao:'CONTRATO_CANCELADO_ANTES_DA_FORMALIZACAO',entidadeTipo:'CONTRATO',entidadeId:contrato.id,dadosDepois:{motivo:cmd.perda.motivo},origem:'CRM_INTERNO'},tx);
     }
   }

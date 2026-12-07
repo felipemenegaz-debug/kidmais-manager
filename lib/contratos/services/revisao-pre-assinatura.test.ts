@@ -6,8 +6,10 @@ import ts from 'typescript';
 import { hashSnapshotContrato } from './snapshot-core.ts';
 import { diferencasContratuais } from './alteracoes.ts';
 import * as travaConfiguracao from '../../agenda/trava-configuracao.ts';
+import { RESERVAS_SEM_TABELA } from '../reservas/simulacros-sem-tabela.ts';
 const req=createRequire(import.meta.url);
-function carregar(path:string,mocks:Record<string,unknown>,extra='') {
+function carregar(path:string,proprios:Record<string,unknown>,extra='') {
+    const mocks:Record<string,unknown>={...RESERVAS_SEM_TABELA,...proprios};
     const exports:Record<string,unknown>={};
     const code=ts.transpileModule(readFileSync(path,'utf8')+extra,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
     new Function('require','exports',code)((n:string)=>n in mocks?mocks[n]:['zod','node:crypto'].includes(n)?req(n):{},exports);
