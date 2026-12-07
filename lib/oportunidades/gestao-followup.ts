@@ -10,7 +10,11 @@ import { conflito, MarketingError } from '../marketing/erros.ts';
 import { dataDoItem, filaComercial, resumoFilaComercial, type Pagina } from './fila-comercial.ts';
 import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirResponsavel, gravarResponsavelDoAlvo, responsavelDoAlvo, temRascunhoFollowup } from './service.ts';
 
-/** Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos. */
+/**
+ * Fila comercial com a versão de cada item devolvido. Com `pagina`, só a página é lida e versionada; `total` conta todos.
+ * A versão é o hash do item inteiro, e `responsavelId` é o responsável efetivo da ação aberta (fila-comercial.ts): uma
+ * troca só da ação pelo MCP muda a versão, e o painel aberto antes recebe o conflito ao salvar (Astra r8).
+ */
 export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Alvo, pagina?:Pagina) {
   if (!(await temRascunhoFollowup(tx))) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
   const hoje = hojeSaoPaulo();
@@ -26,7 +30,7 @@ export async function resumoFila(tx: DbExecutor, tenant: TenantComprovado) {
   return resumoFilaComercial(tx, tenant.empresaComprovada, hojeSaoPaulo(), Date.now());
 }
 
-/** Marca que o ocultador de dados pessoais deixa no lugar do dado ("[telefone omitido]", "[e-mail omitido]"...). */
+/** Marca que o ocultador de dados pessoais deixa no lugar do dado ("[número omitido]", "[e-mail omitido]"...). */
 const MARCA_OCULTA = /\[[^\]\n]{1,40} omitid[oa]s?\]/u;
 /**
  * Rascunho a gravar (`valor`) ou recusa (null). `enviado` null (só no MCP) mantém o rascunho validado pela versão como
