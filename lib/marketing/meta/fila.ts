@@ -14,6 +14,7 @@ import { eventoTemIdentificador, hashesDoContato, montarCorpo, montarEvento, typ
  *   SinalConfirmado — varredura: recebimento com garantia (pre_reserva_recebimentos) depois de `ligado_em`.
  *   Purchase        — varredura: contrato ASSINADO depois de `ligado_em`, por qualquer caminho (site, papel, negociação
  *                     fechada fora do site). Contrato importado (festa antiga) fica de fora.
+ *                     SinalConfirmado e Purchase só com o Lead do pedido na mesma empresa e ativação.
  *
  * Deduplicação: UNIQUE (empresa_id, event_id) + ON CONFLICT DO NOTHING; o event_id é determinístico.
  * Envio: a reserva é feita por empresa, logo antes do envio dela, com um `posse_id` novo; concluir ou descartar exige
@@ -68,8 +69,17 @@ export async function registrarLeadDoPedido(tx: DbExecutor, empresaId: string, f
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Varredura do sinal e do contrato. Os cursores ficam no SQL para preservar a precisão do timestamptz.
-// Cada faixa lê uma página da origem antes de testar deduplicação, importação ou valor.
+// Cada faixa lê uma página da origem antes de testar consentimento, deduplicação, importação ou valor.
 // A revisão mantém o mesmo fim entre páginas. Ao alcançá-lo ou ler uma página vazia, libera a próxima janela.
+function sqlExisteLead(empresaAtivacao: string, pedido: string) {
+  return `EXISTS (
+     SELECT 1 FROM meta_capi_eventos lead
+      WHERE lead.empresa_id = ${empresaAtivacao}.empresa_id AND lead.event_id = 'lead-' || ${pedido}.fechamento_id::text
+        AND lead.evento = 'Lead' AND lead.ativacao = ${empresaAtivacao}.ativacao
+     OFFSET 0
+   )`;
+}
+
 function sqlVarredura(
   evento: 'SinalConfirmado' | 'Purchase', data: string, id: string, idMinimo: string, tipoId: string,
   origem: string, insercao: string,
@@ -136,7 +146,7 @@ export const SQL_VARRER_SINAL = sqlVarredura(
   SELECT p.empresa_id, 'sinal-' || c.fechamento_id::text, 'SinalConfirmado',
          c.fechamento_id, c.valor_centavos, c.data, p.ativacao
     FROM candidatos c CROSS JOIN progresso p
-   WHERE NOT EXISTS (
+   WHERE ${sqlExisteLead('p', 'c')} AND NOT EXISTS (
      SELECT 1 FROM meta_capi_eventos e
       WHERE e.empresa_id = p.empresa_id AND e.event_id = 'sinal-' || c.fechamento_id::text
      OFFSET 0
@@ -171,7 +181,8 @@ export const SQL_VARRER_CONTRATO = sqlVarredura(
            c.valor_aprovado, c.valor_negociado, 0) * 100)::bigint, 0),
          c.data, p.ativacao
     FROM candidatos c CROSS JOIN progresso p
-   WHERE NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = c.fechamento_id OFFSET 0)
+   WHERE ${sqlExisteLead('p', 'c')}
+     AND NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.fechamento_id = c.fechamento_id OFFSET 0)
      AND NOT EXISTS (
        SELECT 1 FROM meta_capi_eventos e
         WHERE e.empresa_id = p.empresa_id AND e.event_id = 'purchase-' || c.chave::text
@@ -199,7 +210,7 @@ export async function varrer(tx: DbExecutor) {
 
 type Reservado = { id: string; empresa_id: string; ativacao: number; event_id: string; evento: 'Lead' | 'SinalConfirmado' | 'Purchase';
   fechamento_id: string; valor_centavos: string | null; ocorrido_em: Date; tentativas: number; url_origem: string | null;
-  hashes_lead: HashesContato | null; fbc: string | null };
+  hashes_lead: HashesContato | null; fbc: string | null; tem_consentimento: boolean };
 
 const ELEGIVEL = `estado = 'PENDENTE' AND proxima_tentativa_em <= statement_timestamp() AND (posse_ate IS NULL OR posse_ate < statement_timestamp())`;
 
@@ -225,6 +236,7 @@ export async function reservar(tx: DbExecutor, empresaId: string, posseId: strin
                      ORDER BY proxima_tentativa_em, id LIMIT $4 FOR UPDATE SKIP LOCKED)
     RETURNING e.id::text, e.empresa_id::text, e.event_id, e.evento, e.fechamento_id::text, e.valor_centavos::text,
               e.ocorrido_em, e.tentativas, e.url_origem, e.ativacao, e.hashes_lead,
+              (e.evento = 'Lead' OR ${sqlExisteLead('e', 'e')}) AS tem_consentimento,
               CASE WHEN e.evento = 'Lead' THEN e.fbc ELSE (
                 SELECT l.fbc FROM meta_capi_eventos l
                  WHERE l.empresa_id = e.empresa_id AND l.fechamento_id = e.fechamento_id
@@ -311,8 +323,10 @@ export async function processarCiclo(deps: DependenciasFila) {
       const vigentes: Reservado[] = [];
       let descartados = 0;
       for (const r of lote) {
-        if (r.ativacao === c.ativacao) vigentes.push(r);
-        else if (await concluir(tx, r.id, posseId, { descartar: 'ATIVACAO_ENCERRADA' })) descartados++;
+        const descarte = r.ativacao !== c.ativacao ? 'ATIVACAO_ENCERRADA'
+          : !r.tem_consentimento ? 'SEM_CONSENTIMENTO' : null;
+        if (!descarte) vigentes.push(r);
+        else if (await concluir(tx, r.id, posseId, { descartar: descarte })) descartados++;
       }
       if (!vigentes.length) return { tipo: 'descartar', n: descartados } as const;
       let token: string;
