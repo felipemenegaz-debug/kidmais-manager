@@ -4693,6 +4693,24 @@ test('formas de pagamento pelas regras da empresa: responde sem passar; cadastra
     assert.match(texto(r), FORMAS, t);
     assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
   }
+  // Astra r7, P1: o boleto como a cobrança a pagar ("pagar o boleto com Pix") vai à equipe, sem as regras.
+  for (const t of ['Pode pagar o boleto com Pix, por favor.']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), `${t}: ${texto(r)}`);
+    assert.equal(r.passagem?.motivo, 'PAGAMENTO', t);
+  }
+  // Astra r7, P2: espaço duplicado na saudação ou na cortesia; o meio com preposição ou sozinho continua consulta.
+  for (const t of ['Boa  tarde! Aceitam Pix?', 'Oi! Aceitam Pix? Por  favor.', 'Posso pagar com Pix ou cartão?', 'Posso pagar pix?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), FORMAS, t);
+    assert.ok(r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+  }
+  // A pergunta cadastrada igual à mensagem vale com espaços e letras "s" ("Aceitam  cheques?"): só a resposta aprovada.
+  const cfgCheque: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'cheques', pergunta: 'Aceitam cheques?', resposta: 'Não trabalhamos com cheques.' }] };
+  const cheque = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'cheques', pergunta: 'Aceitam cheques?' }] }, cfgCheque, ['Aceitam  cheques?'])).ultima;
+  assert.match(texto(cheque), /Não trabalhamos com cheques\./);
+  assert.ok(!cheque.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO')), texto(cheque));
   // Astra r6, P1: com a classificação do modelo (DUVIDA sem pergunta cadastrada; CONTRATO de pagamento sem modelo de
   // contrato), a resposta pelas regras encerra o assunto: nada de "não tenho cadastrada" e nenhuma passagem.
   const { fontes: fontesR6 } = fontesFake();

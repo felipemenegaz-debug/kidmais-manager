@@ -88,7 +88,7 @@ const dizer = (e: Estado, texto: string, fontes: Fonte[] = []) => { e.paragrafos
  * false: a empresa não tem as regras no catálogo (o chamador mantém a frase de antes).
  */
 /** Astra r5: a mensagem é exatamente uma pergunta cadastrada que respondeu ("Em quantas vezes?"): só a resposta aprovada. */
-const textoComparavel = (t: string) => semAcento(t).replace(/[^a-z0-9 ]+/g, ' ').replace(/s+/g, ' ').trim();
+const textoComparavel = (t: string) => semAcento(t).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const perguntaCadastradaIgual = (e: Estado) => e.entendimento.intencoes.some((i) => i.tipo === 'DUVIDA' && i.perguntaId
   && textoComparavel(e.catalogos.perguntas.find((p) => p.id === i.perguntaId)?.pergunta ?? '') === textoComparavel(e.texto));
 const dizerFormasPagamento = (e: Estado) => {

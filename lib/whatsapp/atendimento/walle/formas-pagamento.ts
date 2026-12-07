@@ -57,6 +57,9 @@ const MEIOS = ART + MEIO + '(?:(?: ou | e | )' + ART + MEIO + ')*';
 const PREP = '(?:no|na|com|em|via|pelo|pela|por) (?:o |a |um |uma )?';
 const MEIOS_COM_PREPOSICAO = PREP + MEIO + '(?:(?: ou | e )' + ART + MEIO + ')*';
 const NO_MEIO = '(?: ' + MEIOS_COM_PREPOSICAO + ')?';
+// Astra r7: depois de pagar ou ser, o meio vem com preposição ("pagar com Pix ou cartão") ou sozinho, sem artigo ("pagar pix");
+// "pagar o boleto com Pix" tem o boleto como a cobrança a pagar e vai à equipe.
+const MEIO_DE_PAGAR = '(?:' + MEIOS_COM_PREPOSICAO + '|' + MEIO + '(?:(?: ou | e )(?:' + PREP + ')?' + MEIO + ')*)';
 const VOCES = '(?:voces |vcs |vc |voce )?';
 const PERGUNTA_FECHADA = new RegExp('^(?:' + [
   '(?:quais|qual) (?:sao |seriam |e |seria )?(?:as |a |os |o )?(?:formas?|opcoes|opcao|meios?|condicoes|condicao) de pagamento',
@@ -64,8 +67,8 @@ const PERGUNTA_FECHADA = new RegExp('^(?:' + [
   'como (?:funciona|funcionam|e|sao|fica|ficam) (?:o |a |os |as )?(?:pagamento|pagamentos|formas? de pagamento|condicoes de pagamento)',
   VOCES + '(?:aceitam|aceita|recebem|recebe|trabalham com|trabalha com) (?:pagamento |pagar )?' + MEIOS,
   // Astra r6: com parcelar ou dividir, o meio só entra com preposição ("parcelar no cartão"); "parcelar o boleto" é pedido sobre
-  // a cobrança e vai à equipe. Pagar ou ser aceitam o meio direto ("posso pagar pix?").
-  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:pagar|ser)(?: o pagamento)? ' + MEIOS,
+  // a cobrança e vai à equipe. Pagar ou ser: ver MEIO_DE_PAGAR.
+  '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:pagar|ser)(?: o pagamento)? ' + MEIO_DE_PAGAR,
   '(?:eu )?(?:posso|podemos|consigo|da pra|daria pra|da para|e possivel|pode) (?:parcelar|dividir)(?: o pagamento)? ' + MEIOS_COM_PREPOSICAO,
   VOCES + 'parcelam' + NO_MEIO,
   '(?:da pra|da para|daria pra|e possivel|posso|podemos|pode|consigo) parcelar' + NO_MEIO,
@@ -82,7 +85,8 @@ const PERGUNTA_FECHADA = new RegExp('^(?:' + [
  * Pergunta indireta ("gostaria de saber se aceitam pix?") perde o "se" de introdução depois da cortesia.
  */
 export const consultaDeFormas = (texto: string) => {
-  const t = semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
+  // Astra r7: espaços juntados antes da cortesia ("boa  tarde") e de novo depois.
+  const t = semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
     .replace(/^(?:e ai |e |ai |entao |se )+/, '');
   return PERGUNTA_FECHADA.test(t);
 };
