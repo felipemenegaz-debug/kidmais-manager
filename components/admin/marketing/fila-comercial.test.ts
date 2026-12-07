@@ -53,3 +53,38 @@ test('salvar a revisão sem mudar nada libera o mesmo cartão: depois da releitu
     (globalThis as {window?: unknown}).window = anterior;
   }
 });
+
+test('responsável antigo que perdeu o acesso: o cartão pede a escolha e só grava com quem o servidor aceita', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    });
+    // Quem usa o painel ('gestor') não é elegível; o único disponível é o substituto 's'.
+    const dados = {editar: true, usuarioId: 'gestor', responsaveis: [{id: 's', nome: 'Substituto'}], hoje: '2026-12-02', itens: []};
+    const item = {id: '00000000-0000-4000-8000-000000000002', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno vencido',
+      versao: 'v1', rascunho: 'Oi', responsavelId: 'ex-membro', campanha: null, responsavel: 'Ex-membro', conversa: null};
+    const props = {item, dados, atualizar: () => undefined, confirmar: () => undefined};
+    const arvore = () => elementos(h.render('Cartao', props));
+    const botao = (rotulo: string) => arvore().find((e) => e.type === 'button' && texto(e) === rotulo)!;
+    const seletor = () => arvore().find((e) => e.type === 'select')!;
+    assert.equal(seletor().props.value, '', 'não começa com o ex-membro escondido no estado nem troca sem aviso');
+    assert.ok(arvore().some((e) => e.type === 'option' && e.props.value === '' && texto(e) === 'Escolha o responsável'));
+    for (const rotulo of ['Salvar revisão', 'Adiar', 'Concluir']) assert.equal(botao(rotulo).props.disabled, true, rotulo);
+    (seletor().props.onChange as (e: {target: {value: string}}) => void)({target: {value: 's'}});
+    assert.equal(seletor().props.value, 's');
+    assert.ok(!arvore().some((e) => e.type === 'option' && e.props.value === ''), 'a opção vazia some depois da escolha');
+    assert.equal(botao('Salvar revisão').props.disabled, false);
+    assert.equal(botao('Concluir').props.disabled, false);
+    await (botao('Concluir').props.onClick as () => Promise<void>)();
+    assert.deepEqual(enviados.map((e) => [e.operacao, e.responsavelId]), [['concluir', 's']]);
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});

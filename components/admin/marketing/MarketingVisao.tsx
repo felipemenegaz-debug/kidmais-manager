@@ -51,7 +51,8 @@ export default function MarketingVisao() {
     </form>
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
     {dados && p && <>
-      <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))} />
+      <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))}
+        editarOrigemContato={dados.capacidades.includes('MARKETING_CAMPANHAS_EDITAR')} />
       <section className={styles.cartao} aria-label="Atribuição"><AtribuicaoExplicada /></section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
       <FunilPaginasPublicas de={de} ate={ate} comUnidade={Boolean(unidadeId)}/>

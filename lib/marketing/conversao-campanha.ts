@@ -188,7 +188,20 @@ export function validarFiltro(f: FiltroConversao) {
   if (!dataCivil(f.de) || !dataCivil(f.ate) || !validarPeriodo(f.de, f.ate)) throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
 }
 
-export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao): Promise<BaseConversao> {
+/**
+ * Lançamentos que a leitura usa (rodada 3 do Astra, P3): só de negociações presentes na leitura (já com o filtro de unidade)
+ * e até hoje; dentro delas, os do período (movimento: linhas, validação da linha e indicadores) e, quando pedido, todos os
+ * da safra (contato no período), que o recebido líquido da safra soma até hoje. "COMPLETO" = a carga antiga (todos os
+ * lançamentos da empresa até hoje), só para o teste de paridade provar que o recorte não muda número nenhum.
+ */
+export type CargaLancamentos = "RESUMO" | "SO_PERIODO" | "COMPLETO";
+
+/** Detalhe: só o recebido líquido da safra lê lançamentos fora do período. */
+export function cargaDoDetalhe(leitura: Leitura, indicador: string): CargaLancamentos {
+  return leitura === "SAFRA" && indicador === "recebidoLiquido" ? "RESUMO" : "SO_PERIODO";
+}
+
+export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao, carga: CargaLancamentos = "RESUMO"): Promise<BaseConversao> {
   validarFiltro(filtro);
   const empresa = filtro.empresaId;
   const hoje = referenciaDaLeitura(filtro);
@@ -267,6 +280,10 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
                  ELSE (ct.assinado_em < ${fimDoDia("$2")} OR ct.cancelado_em < ${fimDoDia("$2")}) END
       ORDER BY 1`, [empresa, hoje]);
 
+  // Negociações da leitura (as linhas de ops já respeitam a unidade) e as da safra (contato no período, como em contexto()).
+  const negociacoes = ops.rows.map((r) => r.fechamento_id).filter((v): v is string => typeof v === "string");
+  const safra = ops.rows.filter((r) => typeof r.fechamento_id === "string" && noPeriodo(r.contato_em as string | null, filtro.de, fim))
+    .map((r) => r.fechamento_id as string);
   const lancamentos = await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
     // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
     // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
@@ -285,7 +302,9 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
          FROM pagamento_devolucoes d JOIN pagamento_gestoes g ON g.pagamento_id = d.pagamento_id
         WHERE d.estado = 'CONCLUIDA' AND d.devolvido_em IS NOT NULL
      ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id
-      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date ORDER BY 1`, [empresa, hoje]);
+      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date
+        AND ($3::boolean OR (f.id = ANY($4::uuid[]) AND ((m.dia >= $5::date AND m.dia <= $6::date) OR f.id = ANY($7::uuid[]))))
+      ORDER BY 1`, [empresa, hoje, carga === "COMPLETO", negociacoes, filtro.de, fim, carga === "RESUMO" ? safra : []]);
 
   // Sinal da pré-reserva: parte da confirmação do Pix (data de Brasília do instante real) e é classificado pela situação
   // ATUAL no INSTANTE da leitura (`lidoEm`, rodada 5): a garantia que vence hoje às 18h ainda vale numa leitura às 10h.
@@ -293,9 +312,13 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   // recebimentos, pela data do Pix (sqlDataRecebimento): o sinal de novembro baixado em dezembro aparece uma vez, em novembro.
   const instalada = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS ok")).rows[0]?.ok;
   const sinais = instalada ? await tx.query<{ id: string; oportunidade_id: string; nome: string; em: string; centavos: string }>(
-    `SELECT r.end_to_end_id AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
+    // Rodada 3 do Astra (P1): o EndToEndId do Pix é identificador bancário e nunca sai desta leitura (nem no painel nem no
+    // MCP, com ou sem financeiro:read). O id do item é opaco e estável: a ordem do Pix dentro da negociação, contada sobre
+    // TODOS os Pix dela (antes dos filtros de período e situação), então o mesmo sinal tem o mesmo id em qualquer leitura.
+    `SELECT 'sinal:' || r.fechamento_id::text || ':' || r.ordem::text AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
             ${dia("r.confirmado_em")} AS em, r.valor_centavos::text AS centavos
-       FROM pre_reserva_recebimentos r
+       FROM (SELECT p.*, row_number() OVER (PARTITION BY p.fechamento_id ORDER BY p.confirmado_em, p.end_to_end_id) AS ordem
+               FROM pre_reserva_recebimentos p WHERE p.empresa_id = $1::uuid) r
        JOIN fechamentos f ON f.empresa_id = r.empresa_id AND f.id = r.fechamento_id
        LEFT JOIN clientes cl ON cl.id = f.cliente_id AND cl.empresa_id = $1::uuid
       WHERE r.empresa_id = $1::uuid AND r.confirmado_em IS NOT NULL
@@ -915,5 +938,5 @@ export async function resumoConversaoCampanha(tx: DbExecutor, filtro: FiltroConv
 
 export async function detalheConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao & { leitura: Leitura; indicador: string; linha: string }): Promise<DetalheConversao> {
   const f = comRelogio(filtro);
-  return montarDetalheConversao(await carregarBaseConversao(tx, f), f, f);
+  return montarDetalheConversao(await carregarBaseConversao(tx, f, cargaDoDetalhe(f.leitura, f.indicador)), f, f);
 }

@@ -28,8 +28,10 @@ type AoAbrir = (e: MouseEvent<HTMLButtonElement>) => void;
  * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do MCP). A tela não soma nem
  * divide nada; cada número abre a lista que o reproduz.
  */
-export default function ConversaoCampanha({ consulta, origens, cliques = [], periodoDosCliques = null }: {
+export default function ConversaoCampanha({ consulta, origens, cliques = [], periodoDosCliques = null, editarOrigemContato = false }: {
   consulta: string; origens: Rotulos; cliques?: CliquesCampanha[]; periodoDosCliques?: { de: string; ate: string; unidadeId: string | null } | null;
+  /** MARKETING_CAMPANHAS_EDITAR: a origem de CONTATO captado só é gravada com ela (a de negociação é recurso básico do CRM). */
+  editarOrigemContato?: boolean;
 }) {
   const url = urlConversao(consulta);
   const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<ResumoConversao>(url);
@@ -63,7 +65,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     <Bloco titulo="Quem entrou em contato no período" id="t-safra" descricao="E o que aconteceu com essas pessoas até hoje." bloco={r.safra} origens={origens} abrir={abrir} />
     <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
-    <Lacunas resumo={r} />
+    <Lacunas resumo={r} editarOrigemContato={editarOrigemContato} />
     {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} valores={r.permissoes.valores} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Origens corrigidas depois do período</h2>
@@ -243,7 +245,7 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   </section>;
 }
 
-function Lacunas({ resumo }: { resumo: ResumoConversao }) {
+function Lacunas({ resumo, editarOrigemContato }: { resumo: ResumoConversao; editarOrigemContato: boolean }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const { semDataDeAssinatura: semData, semCampanha } = resumo.lacunas;
   if (semData.quantidade === 0 && semCampanha.quantidade === 0) return null;
@@ -260,7 +262,10 @@ function Lacunas({ resumo }: { resumo: ResumoConversao }) {
       <ul>{semCampanha.itens.map((i: ItemSemCampanha) => <li key={i.id}>
         {i.nome} · {dataBr(i.data)}{' '}
         {/* Cartão anonimizado conta, mas não abre editor nem histórico de origem. */}
-        {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small> : <>
+        {/* Rodada 3 do Astra (P3): o botão segue o que o servidor aceita. Origem de CONTATO pede MARKETING_CAMPANHAS_EDITAR;
+            a de negociação (FECHAMENTO) é recurso básico do CRM e continua aberta a qualquer membership. */}
+        {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small>
+          : i.alvoTipo === 'CONTATO' && !editarOrigemContato ? <small className={styles.muted}>a origem do contato é informada por quem edita campanhas</small> : <>
           <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
           {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} />}
         </>}
