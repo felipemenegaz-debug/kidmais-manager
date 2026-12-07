@@ -8,6 +8,7 @@ import { dataDoItem, type Sinal } from './fila-comercial.ts';
  * 2. TABELA (Astra r6): produto cartesiano dos fatos (promessa × proposta × entrada × ação aberta), com o esperado
  *    derivado da ESPEC, uma especificação curta escrita sobre os fatos, sem passar pelo código da fila.
  * 3. ciclo(): o efeito de revisar, adiar e concluir sobre os fatos, para reler a fila depois da escrita.
+ * 4. PROMESSAS_EM_MENSAGENS (Astra r7): qual mensagem é a promessa vigente quando há datas inválidas.
  */
 type Motivo = 'Retorno vencido' | 'Retorno para hoje' | 'Mensagem aguardando resposta' | 'Proposta aguardando cliente' | null;
 type Fila = 'Follow-up' | 'Propostas a retomar' | null;
@@ -163,6 +164,40 @@ export function esperadoDoCiclo(motivo: Motivo, operacao: Operacao, tinhaAcao: b
   if (operacao !== 'revisar') return null;
   if (tinhaAcao) return motivo;
   return motivo === 'Retorno vencido' ? 'Retorno vencido' : 'Retorno para hoje';
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 4. Promessa nas mensagens (Astra r7): a candidata com data inválida não ocupa o lugar da promessa válida anterior.
+// Relógio: agora = 06/12/2026 12:00 em Brasília (15:00Z). Cada linha traz as mensagens elegíveis da conversa, a promessa
+// vigente esperada (data e instante) e o motivo e a fila do cartão sem ação aberta (entrada e saída tiradas das mensagens).
+export const AGORA_MENSAGENS = Date.parse('2026-12-06T15:00:00Z');
+export const HOJE_MENSAGENS = '2026-12-06';
+type Mensagem = { id: string; direcao: 'ENTRADA' | 'SAIDA'; texto: string; criadaEm: string };
+const msg = (n: number, direcao: Mensagem['direcao'], texto: string, criadaEm: string): Mensagem =>
+  ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, direcao, texto, criadaEm: z(criadaEm) });
+const EQUIPE_0512 = (n: number) => msg(n, 'SAIDA', 'Te retorno dia 07/12/2026', '2026-12-05T13:00:00');
+export const PROMESSAS_EM_MENSAGENS: { nome: string; mensagens: Mensagem[]; data: string | null; prometidaEm: string | null; motivo: Motivo; fila: Fila }[] = [
+  ...['31/11/2026', '30/02/2027', '00/13/2026'].map((invalida, i) => ({
+    nome: `Astra r7: equipe "te retorno dia 07/12" em 05/12, cliente "me ligue dia ${invalida}" depois`,
+    mensagens: [EQUIPE_0512(10 * i + 1), msg(10 * i + 2, 'ENTRADA', `Me ligue dia ${invalida}`, '2026-12-05T18:00:00')],
+    data: '2026-12-07', prometidaEm: z('2026-12-05T13:00:00'), motivo: null, fila: null })),
+  { nome: 'só a promessa com data inválida: nenhuma promessa, a entrada é mensagem',
+    mensagens: [msg(31, 'ENTRADA', 'Me ligue dia 31/11/2026', '2026-12-05T18:00:00')],
+    data: null, prometidaEm: null, motivo: 'Mensagem aguardando resposta', fila: 'Follow-up' },
+  { nome: 'inválida antes, válida depois: vale a válida mais recente',
+    mensagens: [msg(41, 'SAIDA', 'Te retorno 31/11/2026', '2026-12-04T13:00:00'), msg(42, 'ENTRADA', 'Me ligue amanhã', '2026-12-05T13:00:00')],
+    data: '2026-12-06', prometidaEm: z('2026-12-05T13:00:00'), motivo: 'Retorno para hoje', fila: 'Follow-up' },
+  { nome: 'frase sem autoria (pedido numa saída) não ocupa o lugar',
+    mensagens: [EQUIPE_0512(51), msg(52, 'SAIDA', 'Me ligue dia 08/12/2026', '2026-12-05T14:00:00')],
+    data: '2026-12-07', prometidaEm: z('2026-12-05T13:00:00'), motivo: null, fila: null },
+  { nome: 'duas válidas: vale a mais recente, mesmo com data anterior',
+    mensagens: [EQUIPE_0512(61), msg(62, 'ENTRADA', 'Me ligue hoje', '2026-12-05T18:00:00')],
+    data: '2026-12-05', prometidaEm: z('2026-12-05T18:00:00'), motivo: 'Retorno vencido', fila: 'Follow-up' },
+];
+/** O sinal do cartão sem ação aberta para a promessa vigente e as mensagens (última entrada e última saída). */
+export function sinalDasMensagens(mensagens: Mensagem[], promessa: { data: string | null; prometidaEm: string | null }): Sinal {
+  const ultima = (d: Mensagem['direcao']) => mensagens.filter((m) => m.direcao === d).map((m) => m.criadaEm).sort().at(-1) ?? null;
+  return { ...VAZIO, ...promessa, entrada: ultima('ENTRADA'), saida: ultima('SAIDA') };
 }
 
 /** Contadores do ?resumo esperados para um conjunto de linhas classificadas. */

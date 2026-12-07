@@ -13,10 +13,11 @@ import { EXCECOES_VISIVEIS, ocultarTextoLivreParaAssistente as ocultar } from ".
  * sobre dígitos, separadores, letras e palavras de contexto.
  */
 const MARCA = /\[[^\]\n]{1,40} omitid[oa]s?\]/gu;
-// Mesma junção da regra: hífen, barra, parênteses ou "+" (até dois, com um espaço de cada lado), ponto colado ou um
-// espaço. Escrita aqui de novo, de propósito, para o teste não depender da expressão do ocultador.
-const SEQUENCIA = /\d+(?:(?:[ \t]?[-/+()]{1,2}[ \t]?|[-./+()]{1,2}|[ \t](?:\.[ \t]?)?)\d+)*/gu;
-const digitos = (t: string) => t.replace(/\D/g, "").length;
+// Mesma junção da regra (Astra r7): de 1 a 4 caracteres entre traços Unicode, espaços horizontais de qualquer tipo,
+// ponto, barra, parênteses e "+", menos ponto colado seguido de espaço (fim de frase); dígito é qualquer \p{Nd}.
+// Escrita aqui de novo, de propósito, para o teste não depender da expressão do ocultador.
+const SEQUENCIA = /\p{Nd}+(?:(?!\.[\p{Zs}\t])[\p{Pd}\p{Zs}\t./+()]{1,4}\p{Nd}+)*/gu;
+const digitos = (t: string) => t.replace(/\P{Nd}/gu, "").length;
 
 /** Sequências com 8+ dígitos que sobraram na saída fora das exceções (vazio = invariante cumprida). */
 function sobras(saida: string) {
@@ -65,7 +66,7 @@ function conferirContexto(antes: string, miolo: string, depois: string, falhas: 
   const entrada = antes + miolo + depois;
   const saida = conferirInvariantes(entrada, falhas);
   const meio = saida.startsWith(antes) && saida.endsWith(depois) ? saida.slice(antes.length, saida.length - depois.length) : null;
-  if (meio === null || /\d/.test(meio.replace(MARCA, ""))) falhas.push(`contexto: ${JSON.stringify(entrada)} => ${JSON.stringify(saida)}`);
+  if (meio === null || /\p{Nd}/u.test(meio.replace(MARCA, ""))) falhas.push(`contexto: ${JSON.stringify(entrada)} => ${JSON.stringify(saida)}`);
 }
 
 test("bateria: cada dado sozinho no meio de texto com quantidades, valores, datas e horas", () => {
@@ -141,6 +142,64 @@ const EXCECOES = [
 ];
 const CURTOS = ["1", "12", "123", "1234", "12345", "123456", "1234567", "12-34", "1.234", "35,5%", "3456 7", "99876-54"];
 
+// Astra r7: junções e dígitos fora do ASCII. Traços Unicode (hífen, não separável, figura, meia-risca, travessão, menos
+// largo), espaços exóticos (NBSP, fino, ideográfico, tab) e repetidos; algarismos arábico-índicos, persas, devanágari e
+// de largura total (a normalização NFKC já os leva ao ASCII), sozinhos e misturados.
+const TRACOS = ["-", "‐", "‑", "‒", "–", "—", "―", "﹣", "－"];
+const ESPACOS = [" ", "  ", "   ", "\t", " ", " ", "　", " ", "  "];
+const SISTEMAS = ["0123456789", "٠١٢٣٤٥٦٧٨٩",
+  "۰۱۲۳۴۵۶۷۸۹", "०१२३४५६७८९",
+  "０１２３４５６７８９"];
+
+test("invariante sobre a saída: 20.000 entradas aleatórias com traços, espaços e algarismos Unicode (Astra r7)", () => {
+  const sorteio = gerador(20261207 + 7);
+  const um = <T,>(lista: T[]) => lista[Math.floor(sorteio() * lista.length)];
+  const falhas: string[] = [];
+  for (let i = 0; i < 20000; i++) {
+    const n = 4 + Math.floor(sorteio() * 30);
+    const misto = sorteio() < 0.3, sistema = um(SISTEMAS);
+    let entrada = sorteio() < 0.3 ? "Fone: " : "";
+    for (let j = 0; j < n; j++) {
+      const r = sorteio();
+      if (r < 0.6) entrada += (misto ? um(SISTEMAS) : sistema)[Math.floor(sorteio() * 10)];
+      else if (r < 0.75) entrada += um(TRACOS);
+      else if (r < 0.9) entrada += um(ESPACOS);
+      else entrada += um([".", "/", "(", ")", "+", " (", ") ", " - ", " / ", " e ", ", "]);
+    }
+    conferirInvariantes(entrada, falhas);
+  }
+  assert.deepEqual(falhas.slice(0, 20), [], `${falhas.length} falhas`);
+});
+
+test("bateria: cada dado com traços e espaços Unicode e em outros sistemas de algarismos", () => {
+  const falhas: string[] = [];
+  const telefones = ["3456-7890", "99876-5432", "61 3456-7890", "(61) 99876-5432", "+55 61 99876-5432", "123.456.789-09"];
+  const ascii = SISTEMAS[0];
+  for (const tel of telefones) for (const sistema of SISTEMAS) for (const traco of TRACOS) for (const espaco of ESPACOS) {
+    const dado = tel.replace(/[0-9]/g, (d) => sistema[ascii.indexOf(d)]).replace(/-/g, traco).replace(/ /g, espaco);
+    for (const a of ANTES) for (const b of DEPOIS) conferirContexto(a, dado, b, falhas);
+  }
+  assert.deepEqual(falhas.slice(0, 20), [], `${falhas.length} falhas`);
+});
+
+test("bateria: e-mail é o token inteiro em volta do @, com apóstrofo, aspas e pontuação de borda", () => {
+  const E = "[e-mail omitido]";
+  const casos: [string, string][] = [
+    ["ana.souza'silva@example.invalid", E],
+    ["escreva para ana.souza'silva@example.invalid hoje", `escreva para ${E} hoje`],
+    ['"ana.silva"@example.invalid', E],
+    ["o'brien+festa=1&x@example.invalid", E],
+    ["(ana@example.invalid)", `(${E})`],
+    ['"ana@example.invalid".', `"${E}".`],
+    ["ana@example.invalid, bia@example.invalid; caio@x.invalid", `${E}, ${E}; ${E}`],
+    ["Contato:ana@example.invalid", `Contato:${E}`],
+    ["3456-7890/ana@example.invalid", `[telefone omitido]/${E}`],
+    ["@", E],
+    ["a@b@c", E],
+  ];
+  for (const [entrada, esperado] of casos) assert.equal(ocultar(entrada), esperado, entrada);
+});
+
 test("exceções e números curtos saem intactos, sozinhos e entre palavras", () => {
   const falhas: string[] = [];
   for (const t of [...EXCECOES, ...CURTOS]) if (ocultar(t) !== t) falhas.push(`${t} => ${ocultar(t)}`);
@@ -158,7 +217,7 @@ test("exceções e números curtos saem intactos, sozinhos e entre palavras", ()
   assert.deepEqual(falhas.slice(0, 20), [], `${falhas.length} falhas`);
 });
 
-test("bateria: casos do Astra r5 e r6 e fronteiras decididas, com a saída inteira", () => {
+test("bateria: casos do Astra r5, r6 e r7 e fronteiras decididas, com a saída inteira", () => {
   const T = "[telefone omitido]", E = "[e-mail omitido]";
   const casos: [string, string][] = [
     // r6 P1: dois celulares unidos por barra viram um marcador só (nenhum dígito sobra)
@@ -171,6 +230,16 @@ test("bateria: casos do Astra r5 e r6 e fronteiras decididas, com a saída intei
     ["às 10h. 3456-7890", `às 10h. ${T}`],
     ["Festa 04/12/2026, fone 3456-7890/99876-5432", `Festa 04/12/2026, fone ${T}`],
     ["04/12 e 05/12", "04/12 e 05/12"],
+    // r7 P1: hífen não separável (U+2011) e dois espaços entre os grupos
+    ["Fone: 95123‑4567", `Fone: ${T}`],
+    ["Fone: 95123  4567", `Fone: ${T}`],
+    ["Fone: 95123 – 4567, até amanhã", `Fone: ${T}, até amanhã`],
+    // r7 P2: algarismos arábico-índicos, sozinhos e misturados com ASCII
+    ["Telefone: ٩٥١٢٣٤٥٦٧", `Telefone: ${T}`],
+    ["Telefone: 951٢٣-45٦٧", `Telefone: ${T}`],
+    ["Telefone: ३५१२३ ४५६७ 2 adultos", `Telefone: ${T} 2 adultos`],
+    // r7 P2: apóstrofo na parte local do e-mail
+    ["ana.souza'silva@example.invalid", E],
     // r6 P2: o e-mail inteiro sai, com dígitos antes ou depois do @
     ["ana.souza@buffet.34567890.com.br", E],
     ["escreva para ana.souza@buffet.34567890.com.br hoje", `escreva para ${E} hoje`],

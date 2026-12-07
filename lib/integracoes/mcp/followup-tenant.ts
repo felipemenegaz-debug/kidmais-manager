@@ -26,7 +26,7 @@ export async function followupNoTenant(tx:DbExecutor, tenant:TenantComprovado, e
   await exigirRecursoPlano(tx,tenant.empresaComprovada,'MARKETING');
   await exigirCapacidadeMarketing(tx,tenant,escrita?'MARKETING_CAMPANHAS_EDITAR':'MARKETING_VISUALIZAR');
   // A escrita pelo MCP se limita à ação comercial (rodada 4 do Astra, decisão de Felipe): não cria nem vincula cliente.
-  if (escrita) return atualizarFollowup(tx,tenant,input,{rascunhoVisto:ocultarTextoLivreParaAssistente,semCadastro:true});
+  if (escrita) return atualizarFollowup(tx,tenant,input,{rascunhoVisto:ocultarTextoLivreParaAssistente,semCadastro:true,responsavelSoDaAcao:true});
   const pagina=paginaFollowupSchema.parse(input);
   const {hoje,total,itens}=await lerFila(tx,tenant,undefined,pagina);
   const elegiveis=new Set((await responsaveis(tx,tenant.empresaComprovada)).map(r=>r.id));
