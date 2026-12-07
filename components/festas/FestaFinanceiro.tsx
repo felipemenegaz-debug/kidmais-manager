@@ -121,7 +121,7 @@ export default function FestaFinanceiro({ festaId, amostra }: { festaId: string;
     {dados.resultadoCaixaCentavos !== null && <p className={dados.resultadoCaixaCentavos >= 0 ? styles.caixaPositivo : undefined}>Resultado de caixa {reaisDe(dados.resultadoCaixaCentavos)}</p>}
     <h3>Recebimentos</h3>
     {dados.recebimentos.length === 0 && <p>Nenhuma parcela nesta festa.</p>}
-    {dados.recebimentos.map((item) => <p key={item.id}>Parcela {item.parcela} · {dataApresentacao(item.vencimento)} ·{reaisDe(item.valorCentavos)} · {item.status}{!['Pago', 'Cancelado', 'Reembolsado'].includes(item.status) && <> <button type="button" aria-label={'Pix da parcela ' + item.parcela} onClick={() => setPixParcela(item.id)}>Pix</button></>}</p>)}
+    {dados.recebimentos.map((item) => <p key={item.id}>Parcela {item.parcela} · {dataApresentacao(item.vencimento)} · {reaisDe(item.valorCentavos)} · {item.status}{!['Pago', 'Cancelado', 'Reembolsado'].includes(item.status) && <> <button type="button" aria-label={'Pix da parcela ' + item.parcela} onClick={() => setPixParcela(item.id)}>Pix</button></>}</p>)}
     {pixParcela && <PixParcela parcelaId={pixParcela} aoFechar={() => setPixParcela(null)} />}
     {dados.despesasIncluidas !== false && <>
       <h3>Despesas da festa</h3>

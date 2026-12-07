@@ -465,7 +465,7 @@ function ReversaoCampos({ saidas }: { saidas: Saida[] }) {
   if (abertas.length === 0) return <p className={styles.vazio}>Nenhum pagamento desta conta pode ser revertido.</p>;
   return <>
     <label>Pagamento<select name="saidaId" aria-label="Pagamento a reverter" value={saidaId} onChange={(evento) => setSaidaId(evento.target.value)} required>
-      {abertas.map((item) => <option key={item.id} value={item.id}>{dataApresentacao(item.data)} ·{ROTULOS[item.forma as FormaFinanceira] ?? item.forma} · {reaisDe(item.valorCentavos)}{item.revertidoCentavos > 0 ? ` (já revertido ${reaisDe(item.revertidoCentavos)})` : ''}</option>)}
+      {abertas.map((item) => <option key={item.id} value={item.id}>{dataApresentacao(item.data)} · {ROTULOS[item.forma as FormaFinanceira] ?? item.forma} · {reaisDe(item.valorCentavos)}{item.revertidoCentavos > 0 ? ` (já revertido ${reaisDe(item.revertidoCentavos)})` : ''}</option>)}
     </select></label>
     <Campo key={saidaId} nome="valor" rotulo="Valor a reverter" tipo="number" padrao={((escolhida?.restanteCentavos ?? 0) / 100).toFixed(2)} obrigatorio />
     <Campo nome="data" rotulo="Data da reversão" tipo="date" padrao={hojeBrasilia()} obrigatorio />
@@ -597,7 +597,7 @@ export function PainelAbertura({ aoMudar }: { aoMudar: () => Promise<void> | voi
       <label>Saldo no início do dia<input name="saldo" type="number" step="0.01" aria-label="Saldo no início do dia" defaultValue={vigente && vigente.dataBase === previa.dataBase ? (vigente.saldoCentavos / 100).toFixed(2) : undefined} required disabled={ocupado} /></label>
       <label>Justificativa<input name="justificativa" aria-label="Justificativa" minLength={3} maxLength={1000} required disabled={ocupado} /></label>
       <p className={styles.vazio}>
-        {previa.janela ? `De ${dataApresentacao(previa.janela.de)} a ${dataApresentacao(previa.janela.ate)}:${previa.movimentos.length === 1 ? '1 movimento lançado' : `${previa.movimentos.length} movimentos lançados`}, que ficam como já conferidos ao confirmar.` : 'Sem movimentos anteriores a hoje nesta data.'}
+        {previa.janela ? `De ${dataApresentacao(previa.janela.de)} a ${dataApresentacao(previa.janela.ate)}: ${previa.movimentos.length === 1 ? '1 movimento lançado' : `${previa.movimentos.length} movimentos lançados`}, que ficam como já conferidos ao confirmar.` : 'Sem movimentos anteriores a hoje nesta data.'}
         {' '}Movimento de {dataApresentacao(previa.dataBase)} até hoje: {reaisDe(previa.movimentoDesdeD0Centavos)}, somado ao saldo informado.
       </p>
       {!previaDaData && <p className={styles.vazio} role="status">{lendo ? 'Carregando a prévia da data escolhida…' : 'A prévia mostrada não é da data escolhida. Escolha a data de novo para recarregar.'}</p>}
