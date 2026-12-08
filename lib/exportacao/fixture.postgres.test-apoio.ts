@@ -50,6 +50,8 @@ export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
 // Página embutida (155): modelo 155 = modelo 146 + 155, reconhecido pela tabela pagina_embutida_origens; o retrato é o da 146
 // com a tabela nova (sem segredo: posição, origem e data).
 export const RETRATO_155 = "lib/exportacao/colunas-esperadas-155.json";
+// Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
+export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151, 152 e 153; reconhecido pela tabela das reservas SEM
 // propostas_fechamento. Retrato próprio: sem as tabelas da 147/151 e sem as colunas que elas põem em tabelas antigas.
 export const RETRATO_146_RECORTE = "lib/exportacao/colunas-esperadas-146-recorte.json";

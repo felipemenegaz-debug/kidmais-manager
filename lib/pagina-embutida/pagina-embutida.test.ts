@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
-import { POOL_ORIGENS } from "../db/postgres.ts";
+import { POOL_ORIGENS, observarErrosDoPool } from "../db/postgres.ts";
 import { conexaoDescartavelDoPoolPg } from "../db/transacao-com-prazo.ts";
 import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
 import { paginaEmbutida, paginaPublica } from "../fechamentos/rota-publica.ts";
@@ -56,6 +56,8 @@ test("política: só origens válidas, sem repetição, no máximo 3; vazia = ni
   assert.equal(politicaDaMoldura(["https://a.com.br:65535"]), "frame-ancestors https://a.com.br:65535");
   assert.equal(politicaDaMoldura(["https://a.com.br:65536"]), POLITICA_FECHADA, "porta acima de 65535");
   assert.equal(politicaDaMoldura(["https://buffet.123", "https://10.0.0.1"]), POLITICA_FECHADA, "último rótulo numérico (IP) não vale");
+  assert.equal(politicaDaMoldura(["https://a.com.br:443", "http://localhost:80"]), POLITICA_FECHADA, "porta padrão escrita duplicaria a mesma origem");
+  assert.ok(ORIGEM_PERMITIDA.test(`https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`) && !ORIGEM_PERMITIDA.test(`https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(58)}.com`), "hostname até 253 caracteres");
 });
 
 test("a validação da origem é a mesma do CHECK kidmais155_origem da migration 155", () => {
@@ -65,7 +67,8 @@ test("a validação da origem é a mesma do CHECK kidmais155_origem da migration
   const banco = (o: string) => o.length <= 270 && alternativas.some((r) => r.test(o));
   const casos = ["https://a.com.br", "https://www.buffet-x.com.br", "https://a.b.c.d.com:65535", "https://a.com.br:99999", "http://localhost", "http://localhost:3000",
     "https://localhost", "http://a.com.br", "https://a.com.br/", "https://a", "https://-a.com", "https://a-.com", "https://a..com", "https://a.com:0", "https://a.com:01", "https://a.com:65536", "https://a.com:70000", "https://a.com:1", "https://a.com:9999", "https://a.com:10000", "https://a.com:59999", "https://a.com:64999", "https://a.com:65499", "https://a.com:65529", "http://localhost:65535", "http://localhost:65536",
-    `https://${"a".repeat(63)}.com`, `https://${"a".repeat(64)}.com`, `https://${"a.".repeat(140)}com`, "HTTPS://a.com", "https://a.com\n", "https://a_b.com", "https://xn--bfet-0ra.com.br", "https://buffet.123", "https://1.2.3.4", "https://a.b2c", "https://a.1com", "https://123.com", "https://a.xn--p1ai"];
+    `https://${"a".repeat(63)}.com`, `https://${"a".repeat(64)}.com`, `https://${"a.".repeat(140)}com`, "HTTPS://a.com", "https://a.com\n", "https://a_b.com", "https://xn--bfet-0ra.com.br", "https://buffet.123", "https://1.2.3.4", "https://a.b2c", "https://a.1com", "https://123.com", "https://a.xn--p1ai", "https://a.com:443", "https://a.com:4430", "https://a.com:8443", "http://localhost:80", "http://localhost:8080", "http://localhost:800",
+    `https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com`, `https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(58)}.com`, `https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(57)}.com:8443`, `https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(58)}.com:8443`];
   for (const o of casos) assert.equal(ORIGEM_PERMITIDA.test(o) && o.length <= 270, banco(o), o);
 });
 
@@ -184,6 +187,31 @@ test("pool das origens cheio: o pedido sai da fila antes do prazo e não toma ne
   } finally {
     await pool.end();
   }
+});
+
+test("pool das origens: conexão parada que cai não derruba o processo e a próxima leitura abre outra", async (t) => {
+  const avisos = t.mock.method(console, "warn", () => undefined);
+  const pool = observarErrosDoPool(new Pool({ max: 1, connectionTimeoutMillis: 150, idleTimeoutMillis: 0, Client: ClienteFalso as never }));
+  try {
+    const ler = lerOrigensDoBanco((registrar) => conexaoDescartavelDoPoolPg(pool as never, registrar), 1_000);
+    limparCacheDasOrigens();
+    assert.deepEqual(await origensDaPaginaEmbutida("buffet-q", ler, 0), []);
+    assert.equal(pool.idleCount, 1);
+    const parada = (pool as unknown as { _idle: Array<{ client: ClienteFalso }> })._idle[0].client;
+    const erro = Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
+    parada.emit("error", erro);
+    await new Promise((ok) => setImmediate(ok));
+    assert.equal(pool.totalCount, 0, "o pg-pool tirou a conexão caída");
+    assert.equal(avisos.mock.callCount(), 1);
+    assert.match(String(avisos.mock.calls[0].arguments[0]), /\(57P01\)$/, "só o código do erro no log");
+    limparCacheDasOrigens();
+    assert.deepEqual(await origensDaPaginaEmbutida("buffet-q", ler, 0), [], "a próxima leitura abre outra conexão");
+    assert.equal(pool.idleCount, 1);
+  } finally {
+    await pool.end();
+  }
+  assert.match(readFileSync("lib/db/postgres.ts", "utf8"), /__kidmaisPgPoolOrigens = observarErrosDoPool\(new Pool\(/, "o pool das origens nasce com o ouvinte");
+  assert.equal(new Pool().listenerCount("error"), 0, "sem observarErrosDoPool o pool não tem ouvinte (o evento derrubaria o processo)");
 });
 
 test("pedidos simultâneos do mesmo código esperam a mesma leitura", async () => {

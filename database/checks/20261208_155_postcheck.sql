@@ -24,7 +24,7 @@ BEGIN
       ('pagina_embutida_origens_pkey', 'PRIMARY KEY (id)'),
       ('pagina_embutida_origens_empresa_id_fkey', 'FOREIGN KEY (empresa_id) REFERENCES empresas(id) ON UPDATE RESTRICT ON DELETE RESTRICT'),
       ('kidmais155_posicao', 'CHECK (((posicao >= 1) AND (posicao <= 3)))'),
-      ('kidmais155_origem', 'CHECK (((char_length(origem) <= 270) AND ((origem ~ ''^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]([a-z0-9-]{0,61}[a-z0-9])?(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$''::text) OR (origem ~ ''^http://localhost(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$''::text))))'),
+      ('kidmais155_origem', 'CHECK (((char_length(origem) <= 270) AND ((origem ~ ''^https://(?=[a-z0-9.-]{1,253}(:[0-9]+)?$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]([a-z0-9-]{0,61}[a-z0-9])?(:(?!443$)(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$''::text) OR (origem ~ ''^http://localhost(:(?!80$)(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$''::text))))'),
       ('kidmais155_empresa_posicao', 'UNIQUE (empresa_id, posicao)'),
       ('kidmais155_empresa_origem', 'UNIQUE (empresa_id, origem)')
     ) AS esperado(nome, def) LOOP

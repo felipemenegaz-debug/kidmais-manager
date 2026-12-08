@@ -45,8 +45,9 @@ const nextConfig: NextConfig = {
         source: "/:path((?!e/|e$).*)",
         headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
       },
-      // Padrão fechado para /e: respostas que não passam pelo proxy (o 308 da barra final, por exemplo) saem com
-      // frame-ancestors 'none'; na página canônica o proxy troca pela lista do buffet.
+      // Padrão fechado para /e: toda resposta que chega à etapa de cabeçalhos sai com frame-ancestors 'none', e na página
+      // canônica o proxy troca pela lista do buffet (sai um cabeçalho só). O 308 da barra final é emitido pelo Next antes
+      // desta etapa, em qualquer rota, e sai sem cabeçalhos; é vazio, e o navegador aplica a CSP da página de destino.
       {
         source: "/:path(e/.*|e)",
         headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],

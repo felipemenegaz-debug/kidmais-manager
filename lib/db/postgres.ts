@@ -65,7 +65,17 @@ function getPoolDasOrigens(): Pool {
   if (globalRef.__kidmaisPgPoolOrigens) return globalRef.__kidmaisPgPoolOrigens;
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL não configurada.");
-  return (globalRef.__kidmaisPgPoolOrigens = new Pool({ connectionString, ssl: sslConfig(), application_name: NOME_APLICACAO_WEB, ...POOL_ORIGENS }));
+  return (globalRef.__kidmaisPgPoolOrigens = observarErrosDoPool(new Pool({ connectionString, ssl: sslConfig(), application_name: NOME_APLICACAO_WEB, ...POOL_ORIGENS })));
+}
+/**
+ * Conexão parada que o PostgreSQL derruba vira evento `error` no pool (o pg-pool já a tira do pool). Sem quem escute,
+ * o Node trata como exceção não capturada e derruba o processo web inteiro. Só o código do erro vai para o log.
+ */
+export function observarErrosDoPool<T extends { on(evento: "error", ouvinte: (erro: Error) => void): unknown }>(pool: T): T {
+  pool.on("error", (erro) => {
+    console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${(erro as { code?: string }).code ?? "sem código"})`);
+  });
+  return pool;
 }
 export async function conexaoDescartavelDoPoolDasOrigens(registrar?: (conexao: ConexaoDescartavel) => void): Promise<ConexaoDescartavel> {
   return conexaoDescartavelDoPoolPg(getPoolDasOrigens() as unknown as Parameters<typeof conexaoDescartavelDoPoolPg>[0], registrar);
