@@ -1,15 +1,18 @@
 'use client';
+import FilaComercial from './FilaComercial';
 import Link from 'next/link';
 import RelatorioFunil from '../oportunidades/RelatorioFunil';
+import {finsDeSemanaLivres} from '@/lib/marketing/resultados-ui';
+import ConversaoCampanha from './ConversaoCampanha';
 import FunilPaginasPublicas from './FunilPaginasPublicas';
-import {finsDeSemanaLivres,custoEstimadoPorContrato} from '@/lib/marketing/resultados-ui';
 import { useState } from 'react';
 import type { PainelMarketing, LinhaPainel } from '@/lib/marketing/metricas';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import type { SugestaoDatas } from '@/lib/marketing/sugestoes';
-import { dataBr, percentual, reais, receitaContratadaTexto } from '@/lib/marketing/apresentacao';
+import { dataBr } from '@/lib/marketing/apresentacao';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
 import { CabecalhoMarketing, EstadoCarga, useMarketing } from './comum';
+import { useRecarregarComAtribuicao } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
 type Dados = {
@@ -31,10 +34,14 @@ export default function MarketingVisao() {
   const [ate, setAte] = useState('');
   const [unidadeId, setUnidadeId] = useState('');
   const consulta = new URLSearchParams({ ...(de ? { de } : {}), ...(ate ? { ate } : {}), ...(unidadeId ? { unidadeId } : {}) }).toString();
-  const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/resumo${consulta ? `?${consulta}` : ''}`);
+  const urlResumo = `/api/admin/marketing/resumo${consulta ? `?${consulta}` : ''}`;
+  const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<Dados>(urlResumo);
+  // Origem ou campanha salva na fila ou na conversão: o resumo (cliques e orçamento por campanha) relê junto.
+  useRecarregarComAtribuicao(recarregar);
   const p = dados?.painel;
   return <main className={styles.pagina}>
-    <CabecalhoMarketing titulo="Resultados" descricao="Veja de onde vieram os pedidos e quais divulgações renderam contratos." acao={<Link className={styles.secundario} href="/admin/marketing/campanhas">Campanhas</Link>} />
+    <CabecalhoMarketing titulo="Resultados" descricao="Veja de onde vieram os contatos e o que cada campanha rendeu." acao={<Link className={styles.secundario} href="/admin/marketing/campanhas">Campanhas</Link>} />
+    <FilaComercial />
     <form className={styles.filtros} onSubmit={(e) => e.preventDefault()} aria-label="Filtros do período">
       <label>De<input type="date" value={de || p?.periodo.de || ''} onChange={(e) => setDe(e.target.value)} /></label>
       <label>Até<input type="date" value={ate || p?.periodo.ate || ''} onChange={(e) => setAte(e.target.value)} /></label>
@@ -44,45 +51,9 @@ export default function MarketingVisao() {
     </form>
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
     {dados && p && <>
-      <div className={styles.kpis}>
-        <Kpi rotulo="Pedidos" valor={String(p.total.contatos)} detalhe="pelo site e registrados" />
-        <Kpi rotulo="Negociações" valor={String(p.total.negociacoes)} detalhe="iniciadas no período" />
-        <Kpi rotulo="Contratos assinados" valor={String(p.total.contratos)} detalhe={p.total.cancelamentos ? `${p.total.cancelamentos} cancelado(s) no período` : 'no período'} />
-        <Kpi rotulo="Receita contratada" valor={p.total.receitaContratadaSituacao === 'INDISPONIVEL' ? 'indisponível' : reais(p.total.receitaContratadaCentavos)}
-          detalhe={p.total.contratosSemValor ? `${p.total.receitaContratadaSituacao === 'PARCIAL' ? 'subtotal conhecido; ' : ''}${p.total.contratosSemValor} contrato(s) sem valor` : 'contratos assinados no período'} />
-      </div>
-      <section className={styles.cartao} aria-labelledby="t-campanhas">
-        <h2 id="t-campanhas">Por campanha e origem</h2>
-        {p.linhas.length === 0 ? <p className={styles.vazio}>Nada registrado no período. Crie uma campanha ou informe a origem nas negociações.</p> : <>
-          <div className={`${styles.tabelaWrap} ${styles.responsiva}`}><table className={styles.tabela}>
-            <thead><tr><th>Origem</th><th className={styles.num}>Pedidos</th><th className={styles.num}>Contratos</th><th className={styles.num}>Receita</th><th className={styles.num}>Custo por contrato*</th></tr></thead>
-            <tbody>{p.linhas.map(l=><tr key={l.chave}><td>{nomeDaLinha(l,dados.origens)}</td><td className={styles.num}>{l.contatos}</td><td className={styles.num}>{l.contratos}</td><td className={styles.num}>{receitaContratadaTexto(l)}</td><td className={styles.num}>{custoEstimadoPorContrato(l)===null?'—':reais(custoEstimadoPorContrato(l))}</td></tr>)}</tbody>
-          </table></div>
-          <div className={styles.cards}>{p.linhas.map((l) => <article key={l.chave} className={styles.card}>
-            <strong>{nomeDaLinha(l, dados.origens)}</strong>
-            <p className={styles.muted}>{l.contatos} contato(s) · {l.negociacoes} negociação(ões) · {l.contratos} contrato(s)</p>
-            <p>Receita contratada: {receitaContratadaTexto(l)}</p><p>Custo por contrato*: {custoEstimadoPorContrato(l)===null?"—":reais(custoEstimadoPorContrato(l))}</p>
-
-          </article>)}</div>
-        </>}
-        <p className={styles.muted}>* Estimativa: orçamento total da campanha dividido pelos contratos do período. Não representa gasto realizado.</p>
-        <details className={styles.definicoes}><summary>Ver mais</summary><p>Conversão pedido → contrato: {percentual(p.total.conversao)} ({p.total.contatosComContrato} de {p.total.contatos})</p><p>Receita recebida: {reais(p.total.receitaRecebidaCentavos)}</p>{p.linhas.map(l=><p key={l.chave}><strong>{nomeDaLinha(l,dados.origens)}</strong>: {l.cliquesLink} cliques no link · {l.cliquesWhatsapp} cliques no WhatsApp · Receita recebida {reais(l.receitaRecebidaCentavos)}</p>)}</details>
-        <details className={styles.definicoes}>
-          <summary>Como estes números são contados</summary>
-          <p>Negociações sem origem própria contam pela origem do cliente quando são a primeira negociação dele. {p.negociacoesHerdadas} neste período. {p.negociacoesSemOrigem} sem origem registrada.</p><dl>
-            <dt>Atribuição</dt><dd>Toque único: cada negociação (e o contrato dela) conta para uma só campanha ou origem — a vigente na negociação. Sem origem própria, a primeira negociação cadastrada do cliente (qualquer situação, inclusive cancelada) conta pela origem vigente do cliente — exceto “desconhecida”; as seguintes ficam em “Origem não registrada”. Essa herança é recalculada a cada consulta: corrigir a origem do cliente reclassifica também os números de períodos passados. Receita nunca é repetida entre campanhas. Atribuição registra de onde o contato veio; não prova que a campanha causou a venda.</dd>
-            <dt>Cliques</dt><dd>Clique no link da campanha e no botão de WhatsApp são eventos separados. Clique não é contato nem conversa.</dd>
-            <dt>Contatos</dt><dd>Pedidos recebidos pelo site e registros manuais com data de recebimento no período.</dd>
-            <dt>Negociações</dt><dd>Negociações iniciadas no período, pela origem registrada nelas.</dd>
-            <dt>Contratos</dt><dd>Contratos assinados no período (cancelados aparecem à parte).</dd>
-            <dt>Receita contratada</dt><dd>Valor vigente dos contratos assinados no período. Contrato sem valor legível não conta como zero: a receita aparece como subtotal conhecido (com a quantidade sem valor) ou indisponível quando nenhum valor é conhecido.</dd>
-            <dt>Receita recebida</dt><dd>Recebimentos confirmados no período menos estornos e devoluções do período.</dd>
-            <dt>Conversão</dt><dd>Contatos do período que já têm contrato assinado ÷ contatos do período. Sem contato no período: indisponível.</dd>
-            <dt>Sem evidência</dt><dd>Contato sem link de campanha fica como “desconhecida”; nada é estimado.</dd>
-          </dl>
-        </details>
-        <AtribuicaoExplicada />
-      </section>
+      <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))}
+        editarOrigemContato={dados.capacidades.includes('MARKETING_CAMPANHAS_EDITAR')} />
+      <section className={styles.cartao} aria-label="Atribuição"><AtribuicaoExplicada /></section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
       <FunilPaginasPublicas de={de} ate={ate} comUnidade={Boolean(unidadeId)}/>
       <section className={styles.cartao} aria-labelledby="t-datas">
@@ -97,6 +68,3 @@ export default function MarketingVisao() {
   </main>;
 }
 
-function Kpi({ rotulo, valor, detalhe }: { rotulo: string; valor: string; detalhe: string }) {
-  return <div className={styles.kpi}><span>{rotulo}</span><strong className={valor === 'indisponível' ? styles.indisponivel : undefined}>{valor}</strong><small>{detalhe}</small></div>;
-}

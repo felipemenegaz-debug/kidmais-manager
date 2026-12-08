@@ -1,3 +1,5 @@
+import { followupNoTenant } from '@/lib/integracoes/mcp/followup-tenant';
+import { conversaoNoTenant } from '@/lib/integracoes/mcp/conversao-tenant';
 import { decidirPaywall } from "@/lib/assinatura/paywall";
 import { lerEstadoComercial } from "@/lib/assinatura/estado";
 import { carregarCorpusAprovado } from "@/lib/conhecimento/carregar";
@@ -145,6 +147,8 @@ function dependenciasFerramentas(repo: RepositorioOAuth): DependenciasFerramenta
     env: process.env,
     agora: () => new Date(),
     withTenantTransaction: tenantComPrazo,
+    followup: followupNoTenant,
+    conversao: conversaoNoTenant,
     concessaoVigente: concessaoVigentePostgres,
     leituraComercialPermitida,
     agenda: (tx, empresaId, dia, limite) => agendaDoTenant(tx, empresaId, dia, dia, limite),

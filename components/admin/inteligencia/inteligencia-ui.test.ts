@@ -180,9 +180,12 @@ test('Drawer: sugestões, envio, capacidade indisponível e fechamento por botã
   const navegador = navegadorFalso();
   try {
     const RespostaAtencao = function RespostaAtencao() {};
+    let permissoes: { marketing: boolean } | null = { marketing: true };
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: RespostaAtencao }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
+      '../PermissoesAdmin': { usePermissoesAdmin: () => permissoes },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       ...DEPS_V1,
     });
@@ -197,6 +200,18 @@ test('Drawer: sugestões, envio, capacidade indisponível e fechamento por botã
     assert.equal(dialogo.props['aria-modal'], 'true');
     assert.match(texto(inicial), /Copiloto/);
     assert.equal(document.body.style.overflow, 'hidden');
+
+    // Fable r9: a fila comercial fica fora da região aria-live e só aparece com Marketing.
+    const vivo = elementos(inicial).filter((e) => e.props['aria-live']);
+    assert.equal(vivo.length, 1);
+    assert.match(texto(vivo[0]), /O que vamos preparar\?/);
+    assert.doesNotMatch(texto(vivo[0]), /Revisar follow-up comercial/);
+    assert.equal(elementos(inicial).filter((e) => e.type === 'details' && /Revisar follow-up comercial/.test(texto(e))).length, 1);
+    permissoes = { marketing: false };
+    assert.doesNotMatch(texto(tela.render('default', props)), /Revisar follow-up comercial/);
+    permissoes = null;
+    assert.match(texto(tela.render('default', props)), /Revisar follow-up comercial/, 'antes de carregar as permissões o menu também mostra');
+    permissoes = { marketing: true };
 
     (achar(inicial, 'button', /O que precisa da minha atenção hoje\?/).props.onClick as () => void)();
     assert.deepEqual(enviadas, ['O que precisa da minha atenção hoje?']);
@@ -438,6 +453,8 @@ test('C4: cancelar rascunho em COLETANDO fecha o rascunho na conversa e no drawe
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: function RespostaAtencao() {} }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
+      '../PermissoesAdmin': { usePermissoesAdmin: () => ({ marketing: true }) },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       ...DEPS_V1,
     });
@@ -535,6 +552,8 @@ test('V1 drawer: selo em texto, Cancelar na espera, "Tentar de novo" só em erro
     const tela = carregarComponente('components/admin/inteligencia/DrawerKidmais.tsx', {
       './perguntas': perguntas, './RespostaAtencao': { default: function RespostaAtencao() {} }, './inteligencia.module.css': cssFalso,
       './conversa': conversa, './RespostaLeitura': { default: function RespostaLeitura() {} },
+      '../marketing/FilaComercial': { default: function FilaComercial() {} },
+      '../PermissoesAdmin': { usePermissoesAdmin: () => ({ marketing: true }) },
       './AcaoKidmais': { PreviewAcao: function PreviewAcao() {}, RascunhoAcao: function RascunhoAcao() {}, ResultadoAcao: function ResultadoAcao() {} },
       './CategoriaKidmais': { default: Selo }, './ComplementoKidmais': { default: Complemento }, './RespostaAgente': { default: Agente },
       'next/link': { default: 'a' },

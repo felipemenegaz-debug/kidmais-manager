@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import * as calculos from './calculos.ts';
 import * as idempotencia from './idempotencia.ts';
+import * as leitura from './leitura.ts';
 import * as servico from './servico.ts';
 
 /**
@@ -137,6 +138,7 @@ function carregarCadeiaReal() {
     '../http/api-response.ts': apiResponse,
     '../assinatura/recursos-plano.ts': { exigirRecursoPlano: async () => undefined },
     '../saas/provar-tenant.ts': tenant,
+    './leitura.ts': leitura,
   });
   const baixa = transpilar('lib/financeiro/baixa.ts', {
     '../comercial/pacotes-admin.ts': { PacoteAdminError },

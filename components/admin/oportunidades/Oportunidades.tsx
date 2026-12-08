@@ -24,6 +24,17 @@ export default function Oportunidades() {
   // filtro (dados de outra consulta) bloqueiam; a gravação confere a próxima ação esperada no servidor.
   const pronta=!!dados && dadosDe===url && !falha;
   useEffect(()=>{const atualizar=()=>recarregar();window.addEventListener('focus',atualizar);return()=>window.removeEventListener('focus',atualizar);},[recarregar]);
+  // Âncora vinda da fila comercial (#id da oportunidade): o cartão só existe quando os dados chegam; então rola até ele e
+  // o foca, uma vez por montagem (como o RelatorioFunil faz com #funil).
+  const ancorada=useRef(false);
+  useEffect(()=>{
+    if(!dados||ancorada.current||window.location.hash.length<2)return;
+    const cartao=document.getElementById(window.location.hash.slice(1));
+    if(!cartao||cartao.tagName!=='ARTICLE')return;
+    ancorada.current=true;
+    cartao.scrollIntoView({block:'start'});
+    cartao.focus();
+  },[dados]);
   const podeEditar=!!dados?.podeEditar;
   const hoje=dados?.itens.filter(i=>i.proxima && i.proxima.data<=dados.hoje)??[];
   return <main className={styles.pagina}>
@@ -37,7 +48,7 @@ export default function Oportunidades() {
       <div className={styles.funil}>{ETAPAS.map(etapa=>{
         const itens=dados.itens.filter(i=>i.etapa===etapa),conhecidos=itens.filter(i=>i.valor!==null);
         return <section className={styles.coluna} key={etapa} aria-label={etapa}><header><h2>{etapa} <span>{itens.length}</span></h2><p>{moeda(conhecidos.reduce((s,i)=>s+Number(i.valor),0).toFixed(2))}{conhecidos.length<itens.length?' + valores a definir':''}</p></header>
-          {!itens.length&&<p className={styles.vazio}>Nenhuma oportunidade aqui.</p>}{itens.map(i=><article key={i.tipo+i.id} className={styles.cartao}><h3>{i.nome}</h3>{i.canal==='WHATSAPP'&&<p className={styles.origem}>WhatsApp{i.origemWalle?' · nome não verificado':''}</p>}<p>{i.dataEvento?dia(i.dataEvento):'Data a combinar'}</p><strong>{moeda(i.valor)}</strong>{i.tipo!=='CONTATO'&&sinais.has(i.id)&&<p className={styles.alerta}>{ROTULO_SINAL_AGUARDANDO}</p>}
+          {!itens.length&&<p className={styles.vazio}>Nenhuma oportunidade aqui.</p>}{itens.map(i=><article id={i.id} key={i.tipo+i.id} tabIndex={-1} className={styles.cartao}><h3>{i.nome}</h3>{i.canal==='WHATSAPP'&&<p className={styles.origem}>WhatsApp{i.origemWalle?' · nome não verificado':''}</p>}<p>{i.dataEvento?dia(i.dataEvento):'Data a combinar'}</p><strong>{moeda(i.valor)}</strong>{i.tipo!=='CONTATO'&&sinais.has(i.id)&&<p className={styles.alerta}>{ROTULO_SINAL_AGUARDANDO}</p>}
             <p>{dados.responsaveis.find(r=>r.id===i.responsavelId)?.nome??'Sem responsável'}</p>
             {i.proxima?<div className={styles.proxima}><strong>{i.proxima.tipo}</strong><p>{dia(i.proxima.data)}</p>{i.proxima.observacao&&<p>{i.proxima.observacao}</p>}</div>:<p className={styles.alerta}>Sem próxima ação</p>}
             {i.sugerirPerda&&<p className={styles.sugestao}>14 dias sem ação concluída. Sugestão: “Parou de responder”. Confirme antes de encerrar.</p>}

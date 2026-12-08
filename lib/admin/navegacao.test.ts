@@ -15,6 +15,7 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
         '/admin/disponibilidade',
         '/admin/atendimento',
         '/admin/marketing',
+        '/admin/marketing/campanhas',
         '/admin/marketing/origens',
         '/admin/marketing/site',
         '/admin/marketing/automacoes',
@@ -63,7 +64,7 @@ test('plano sem financeiro completo esconde contas a pagar, fluxo e relatórios;
 test('Marketing: some sem o recurso/capacidade (marketing: false); aparece no menu principal quando liberado', () => {
     const marketing = (valor?: boolean) => itensNavegacao({ gestaoEmpresa: false, plataforma: false, marketing: valor }).filter((i) => i.grupo === 'Marketing').map((i) => i.rotulo);
     assert.deepEqual(marketing(false), []);
-    assert.deepEqual(marketing(true), ['Resultados', 'Pedidos e contatos', 'Site do buffet', 'Acompanhamento']);
+    assert.deepEqual(marketing(true), ['Resultados', 'Campanhas', 'Pedidos e contatos', 'Site do buffet', 'Acompanhamento']);
     assert.equal(itemAtivo('/admin/marketing/site/previa', '/admin/marketing/site', itensNavegacao(true)), true);
     assert.equal(itemAtivo('/admin/marketing/site', '/admin/marketing', itensNavegacao(true)), false);
 });

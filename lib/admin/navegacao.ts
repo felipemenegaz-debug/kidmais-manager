@@ -34,6 +34,7 @@ export const FECHAMENTOS_NEGOCIADOS: ItemNavegacao = { href: '/admin/fechamentos
 export const VISITAS_MARKETING = { href: '/admin/marketing/visitas', rotulo: 'Site e visitas', grupo: 'Marketing' } as const;
 const MARKETING: ItemNavegacao[] = [
     { href: '/admin/marketing', rotulo: 'Resultados', grupo: 'Marketing' },
+    { href: '/admin/marketing/campanhas', rotulo: 'Campanhas', grupo: 'Marketing' },
     { href: '/admin/marketing/origens', rotulo: 'Pedidos e contatos', grupo: 'Marketing' },
     { href: '/admin/marketing/site', rotulo: 'Site do buffet', grupo: 'Marketing' },
     VISITAS_MARKETING,

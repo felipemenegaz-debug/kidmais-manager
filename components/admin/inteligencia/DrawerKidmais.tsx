@@ -1,4 +1,6 @@
 'use client';
+import FilaComercial from '../marketing/FilaComercial';
+import { usePermissoesAdmin } from '../PermissoesAdmin';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { CAPACIDADES_DISPONIVEIS, LIMITE_PERGUNTA, sugestoesPara } from './perguntas';
@@ -27,10 +29,12 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
   onFechar(): void;
 }) {
   const [texto, setTexto] = useState('');
+  const [verFila,setVerFila] = useState(false);
   const painelRef = useRef<HTMLElement>(null);
   const campoRef = useRef<HTMLInputElement>(null);
   const fimRef = useRef<HTMLDivElement>(null);
   const rascunho = rascunhoAberto(mensagens);
+  const permissoes = usePermissoesAdmin();
 
   useEffect(() => {
     campoRef.current?.focus();
@@ -85,8 +89,14 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
         <button type="button" className={styles.fechar} aria-label="Fechar" onClick={onFechar}>×</button>
       </header>
 
-      <div className={styles.historico} aria-live="polite">
+      <div className={styles.historico}>
+        {/* Fable r9: só para quem tem Marketing (o menu usa o mesmo sinal) e fora da região aria-live, para a fila não
+            ser anunciada como resposta do Copiloto. A rolagem continua a do histórico. */}
+        {permissoes?.marketing !== false && <details onToggle={e=>setVerFila(e.currentTarget.open)}><summary>Revisar follow-up comercial</summary>
+          {verFila && <FilaComercial noCopiloto />}</details>}
+        <div className={styles.conversa} aria-live="polite">
         {mensagens.length === 0 && <div className={styles.inicio}>
+
           <p>O que vamos preparar?</p>
           {sugestoes.map((pergunta) => <button key={pergunta} type="button" className={styles.sugestao} onClick={() => enviar(pergunta)}>
             <strong>{pergunta}</strong>
@@ -132,6 +142,7 @@ export default function DrawerKidmais({ mensagens, aguardando, contexto = null, 
             {CAPACIDADES_DISPONIVEIS.map((item) => <button key={item.capacidade} type="button" className={styles.sugestaoCurta} onClick={() => enviar(item.pergunta)}>{item.pergunta}</button>)}
           </div>}
         </article>)}
+        </div>
         <div ref={fimRef} />
       </div>
 
