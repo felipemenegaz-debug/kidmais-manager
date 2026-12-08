@@ -492,6 +492,10 @@ function Entrada({ base }: { base: string }) {
           <span className={styles.ajuda}>Quem contratou a festa informa o documento do contrato. Se o buffet não cadastrou seu CPF, deixe em branco.</span>
         </label>
         <button className={styles.botao} type="submit" disabled={ocupado}>Receber código</button>
+        <p className={styles.aviso}>
+          Como usamos seus dados nesta área: veja o{" "}
+          <a href="/privacidade#area-familia" target="_blank" rel="noopener">Aviso de privacidade<span className={styles.srOnly}> (abre em nova aba)</span></a>.
+        </p>
       </form>
     );
   }
