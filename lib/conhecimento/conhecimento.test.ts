@@ -196,7 +196,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
   "financeiro-recebimentos": { versao: 4, sha256: "deb1469e7538945e1af9e5c174de940ac4686edb9d3b8819f6b3b7fc7c622cb3", em: "2026-12-07" },
   // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.
-  "importar-documentos": { versao: 3, sha256: "2c4091344bb23362ad46077383986ecc61ebdfea470afbe1a39face814b49001", em: "2026-12-08" },
+  // 08/12/2026 (Felipe: "Sim, ajustar o texto"): consequência de Deixar de usar e o botão Corrigir a última versão.
+  "importar-documentos": { versao: 4, sha256: "4d9abb6e65619a56c382f4617c312cfd670887e2d049d245d1a700a3b8ef8873", em: "2026-12-08" },
   marketing: { versao: 1, sha256: "2e3d5885d48b805181afc4a5e7982d4eeaae6e326b6017b5361f4ad39a9eece5", em: "2026-11-02" },
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo do lote 2 e os dois
   // trechos da v3 de production (assumir a administração; telefone ou WhatsApp em Contatos).

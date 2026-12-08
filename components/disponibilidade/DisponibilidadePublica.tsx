@@ -18,7 +18,8 @@ import type {
   PeriodoDisponibilidadePublica,
 } from "@/lib/disponibilidade/services/models";
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
-import { avisoDescontoAgenda, descontoDoDia } from "./desconto-tela";
+import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela";
+import { promocoesPublicasDoJson, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
 import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import styles from "./DisponibilidadePublica.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
@@ -84,6 +85,8 @@ async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: strin
     dias: (Array.isArray(json.data) ? json.data : []) as DisponibilidadeDataPublica[],
     // Desconto por dia da semana (23/11): as mesmas regras que a cotação cobra; sem o campo, nenhum selo.
     descontos: descontos && typeof descontos === "object" && !Array.isArray(descontos) ? (descontos as DescontosEmpresaPublicos) : null,
+    // Promoções de pacote (154): somadas ao desconto do dia; sem o campo, nenhuma.
+    promocoes: promocoesPublicasDoJson(json?.comercial?.promocoes),
   };
 }
 
@@ -103,6 +106,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const [ano, setAno] = useState(agora.getFullYear());
   const [porData, setPorData] = useState<Record<string, DisponibilidadeDataPublica>>({});
   const [descontos, setDescontos] = useState<DescontosEmpresaPublicos | null>(null);
+  const [promocoes, setPromocoes] = useState<PromocoesPublicas | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [dataSelecionada, setDataSelecionada] = useState("");
@@ -139,9 +143,10 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
     ultimaConsulta.current = atual;
     return agendarConsulta((signal) => buscarDisponibilidadeMes(ano, mes, empresa, convidados, signal), {
       esperaMs,
-      aoResultado: ({ dias, descontos: regras }) => {
+      aoResultado: ({ dias, descontos: regras, promocoes: promos }) => {
         setPorData(Object.fromEntries(dias.map((item) => [item.data, item])));
         setDescontos(regras);
+        setPromocoes(promos);
         setErro("");
       },
       aoErro: (falha) => {
@@ -209,10 +214,11 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const legendaCobranca = legendaMinimo(doMes(porData, ano, mes).filter(d => d.data >= hojeIso()), convidados);
   const alternativasSemMinimo = minimoSelecionado ? datasProximas(porData, dataSelecionada, hojeIso(), 3, undefined, true) : [];
   const algumSemSalao = doMes(porData, ano, mes).some((d) => estadoDoDia(d) === "SEM_SALAO");
-  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso());
-  const descontoSelecionado = dataSelecionada ? descontoDoDia(descontos, dataInfo) : null;
-  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map((d) => descontoDoDia(descontos, d)).filter((d) => d !== null);
+  const avisoDesconto = avisoDescontoAgenda(descontos, hojeIso(), promocoes);
+  const descontoSelecionado = dataSelecionada ? descontoDoDia(descontos, dataInfo, promocoes) : null;
+  const descontosDoMes = doMes(porData, ano, mes).filter((d) => d.data >= hojeIso()).map((d) => descontoDoDia(descontos, d, promocoes)).filter((d) => d !== null);
   const seloLegenda = (descontosDoMes.find((d) => !d.ate) ?? descontosDoMes[0])?.selo ?? null;
+  const promocoesDoMes = promocoesNaLegenda(descontosDoMes);
   const classeDoDia: Record<EstadoDia, string> = {
     MINIMO: styles.dayMinimum,
     NEUTRO: styles.dayNeutral,
@@ -371,6 +377,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
             <div className={styles.legend}>
               <span><i className={styles.legendAvailable} /> Disponível</span>
               {seloLegenda ? <span><b aria-hidden="true" className={styles.discountChip}>{seloLegenda}</b> Desconto no pacote</span> : null}
+              {promocoesDoMes.length ? <span><b aria-hidden="true" className={styles.promoLegend}>★</b> Com promoção: {promocoesDoMes.join(", ")}</span> : null}
               {legendaCobranca && <span><b aria-hidden="true" className={styles.minimumSymbol}>≥</b> {legendaCobranca}</span>}
               <span><i className={styles.legendPartial} /> Parcial</span>
               <span><i className={styles.legendUnavailable} /> Sem horários</span>
@@ -395,20 +402,21 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 const passado = data < hojeIso();
                 const estado = estadoDoDia(info);
                 const classeStatus = classeDoDia[estado];
-                const desconto = passado ? null : descontoDoDia(descontos, info);
+                const desconto = passado ? null : descontoDoDia(descontos, info, promocoes);
                 const rotulo = !passado && estado === "MINIMO" ? `${formatarData(data)}, mínimo de ${minimoDoDia(info)} convidados` : undefined;
 
                 return (
                   <button
                     key={data}
                     type="button"
-                    aria-label={desconto ? `${rotulo ?? formatarData(data)}, ${desconto.titulo.toLowerCase()}` : rotulo}
+                    aria-label={desconto ? `${rotulo ?? formatarData(data)}, ${desconto.titulo.toLowerCase()}${desconto.promocao ? `, promoção ${desconto.promocao.nome}` : ""}` : rotulo}
                     disabled={passado || carregando || !info}
                     onClick={() => selecionarData(data)}
                     className={`${styles.day} ${classeStatus} ${passado ? styles.dayPast : ""} ${desconto ? styles.dayDiscount : ""} ${dataSelecionada === data ? styles.daySelected : ""}`}
                   >
                     <strong>{dia}</strong>
                     {desconto ? <em className={styles.discountBadge} aria-hidden="true">{desconto.selo}</em> : null}
+                    {desconto?.promocao ? <i className={styles.promoStar} aria-hidden="true">★</i> : null}
                     {!passado && info ? (
                       <small aria-label={estado === "PARCIAL" ? "Disponibilidade parcial" : estado === "SEM_PACOTE" ? `Sem pacote para ${convidados} convidados` : estado === "SEM_SALAO" ? `Sem salão para ${convidados}` : undefined}>
                         {estado === "MINIMO" ? "≥" : estado === "SEM_PACOTE" ? "◇" : estado === "SEM_SALAO" ? "↔" : estado === "INDISPONIVEL" ? "×" : estado === "PARCIAL" ? "◐" : "✓"}
@@ -450,7 +458,10 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                     <div>
                       <span>Desconto nesta data</span>
                       <strong>{descontoSelecionado.titulo}</strong>
-                      <small>{descontoSelecionado.regra ? `${descontoSelecionado.regra}. ` : ""}O valor final aparece na escolha do pacote.</small>
+                      {descontoSelecionado.origens.length > 1
+                        ? <ul className={styles.discountOrigins}>{descontoSelecionado.origens.map((o) => <li key={o}>{o}</li>)}</ul>
+                        : null}
+                      <small>{descontoSelecionado.origens.length === 1 ? `${descontoSelecionado.origens[0]}. ` : ""}O valor final aparece na escolha do pacote.</small>
                     </div>
                   </div>
                 ) : avisoDesconto && !semEncaixe ? (

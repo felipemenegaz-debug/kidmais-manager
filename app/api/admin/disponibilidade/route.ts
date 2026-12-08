@@ -40,6 +40,7 @@ import { escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponibilidade-pacote-publica";
 import { pertencimentoComprovado } from "@/lib/agenda/ocupantes-do-dia";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
+import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
 import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
 import {
   bloqueioLegadoSemDono,
@@ -293,6 +294,8 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
   const codigo = (await tx.query<{ codigo: string }>("SELECT codigo FROM public.empresas WHERE id = $1::uuid", [empresaComprovada])).rows[0]?.codigo ?? null;
   const regrasDia = await descontosPublicosDaEmpresa(tx, empresaComprovada, codigo);
   const descontosEmpresa = regrasDia ? (configuracaoComercial ? descontosPorIdV1(regrasDia) : regrasDia) : null;
+  // Fase 2 (154): as promoções de pacote, como em /api/disponibilidade, para o painel somar ao desconto do dia.
+  const promocoes = await promocoesPublicasDaEmpresa(tx, empresaComprovada);
 
   return {
     agendaPorEscopo: porEscopo,
@@ -312,6 +315,7 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
     // "Ver tela do cliente": a dona continua no endereço atual; as demais, no endereço público delas (/b/<código>).
     telaDoCliente: configuracaoComercial ? telaDoClienteGlobal(process.env) : await telaDoClienteDaEmpresa(tx, empresaComprovada, codigo),
     bloqueios,
+    ...(promocoes ? { promocoes } : {}),
   };
 }
 

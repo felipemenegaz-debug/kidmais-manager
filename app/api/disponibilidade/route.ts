@@ -17,6 +17,7 @@ import { convidadosDaConsulta } from "@/lib/fechamentos/convidados-consulta";
 import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
+import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
 import { consultaCancelada, limiteDaDisponibilidade, type PedidoLimitado } from "@/lib/disponibilidade/limite-consultas";
 
@@ -193,12 +194,17 @@ export async function GET(request: NextRequest) {
       // Endereço atual (Kidmais, 18/11/2026): também as regras da empresa dona da agenda, com a chave no id V1 que a tela
       // usa. Com o campo, a tela ignora o 15% fixo e os descontos de data do arquivo (que a cotação não cobra); sem
       // empresa no escopo, sem o campo, e a tela segue pelo caminho antigo.
-      codigo === null
-        ? Promise.all([lerComercialPublico(db()), escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)])
-            .then(([legado, descontosEmpresa]) => ({ ...legado, ...(descontosEmpresa ? { descontosEmpresa: descontosPorIdV1(descontosEmpresa) } : {}) }))
-        : (escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)).then((descontosEmpresa) => ({
-            pacoteOverrides: [], descontos: [], ...(descontosEmpresa ? { descontosEmpresa } : {}),
-          })),
+      // Fase 2 (154): as promoções de pacote da empresa vão junto (`promocoes`, só quando há alguma), nos dois endereços;
+      // a tela soma ao desconto do dia como a cotação faz.
+      Promise.all([
+        codigo === null
+          ? Promise.all([lerComercialPublico(db()), escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)])
+              .then(([legado, descontosEmpresa]) => ({ ...legado, ...(descontosEmpresa ? { descontosEmpresa: descontosPorIdV1(descontosEmpresa) } : {}) }))
+          : (escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)).then((descontosEmpresa) => ({
+              pacoteOverrides: [], descontos: [], ...(descontosEmpresa ? { descontosEmpresa } : {}),
+            })),
+        promocoesPublicasDaEmpresa(db(), escopo.empresaId),
+      ]).then(([base, promocoes]) => ({ ...base, ...(promocoes ? { promocoes } : {}) })),
     ]);
 
     const ofertas = convidados && escopo.empresaId && (data || (inicio && fim))
