@@ -261,9 +261,10 @@ export async function editarPreparacao(tx: DbExecutor, r: RevisaoOperacional, in
     const itens = resumo ? resumo.adicionais.itens.map(a => ({ adicionalId: a.adicionalId, precoAdicionalId: a.precoRegraId, nomeAplicado: a.nome, unidadeCobrancaAplicada: a.unidadeCobranca, quantidade: a.quantidade, valorUnitarioAplicado: a.valorUnitarioAplicado, valorTotal: a.valorTotal, observacoes: previousItems.find(x => x.adicionalId === a.adicionalId)?.observacoes ?? null } as FechamentoAdicionalRecord)) : previousItems;
     const mudouDestino = f.dataEvento !== r.operacao.dataEvento || f.horarioInicio.slice(0, 5) !== r.operacao.horarioInicio.slice(0, 5) || f.horarioFim.slice(0, 5) !== r.operacao.horarioFim.slice(0, 5);
     await bloquearDatasRevisao(tx, r, f.dataEvento);
-    // 154: só a cotação nova tem título próprio; desconto mantido da festa fechada (origemGravada) fica com o da fotografia vigente.
-    // Sem recotação (preço histórico preservado), o desconto é o da preparação: o título dela fica.
-    const tituloDesconto = resumo ? (resumo.pacote.desconto.origemGravada ? null : resumo.pacote.desconto.titulo ?? null) : (r.desconto_titulo ?? null);
+    // 154: só a cotação nova tem título próprio. O desconto mantido (origemGravada) e o preço histórico preservado (sem recotação)
+    // vêm da própria preparação (f = r.operacao): o título dela fica. Nulo nela = desconto da festa fechada, e a aplicação
+    // reaproveita o da fotografia vigente (Astra r5 P2: um segundo salvamento não apaga o título da cotação do primeiro).
+    const tituloDesconto = resumo && !resumo.pacote.desconto.origemGravada ? resumo.pacote.desconto.titulo ?? null : r.desconto_titulo ?? null;
     const salvo = (await salvarOperacaoPreparada(tx, r, f, itens, c.usuarioId, input.motivo, tituloDesconto))!;
     // R41-2: aprovação e auditoria usam a revisão depois da escolha do salão do destino (hash final).
     const novo = (await revalidarAgendaRevisao(tx, salvo, c, { mudouDestino })).revisao;
