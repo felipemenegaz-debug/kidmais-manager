@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
@@ -20,6 +20,7 @@ import type {
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela";
 import { promocoesPublicasDoJson, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
+import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import styles from "./DisponibilidadePublica.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";
@@ -63,7 +64,7 @@ function formatarData(dataIso: string) {
 
 
 
-async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: string | null, convidados: number) {
+async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: string | null, convidados: number, signal?: AbortSignal) {
   const inicio = iso(ano, mes, 1);
   // P3-R2 (Astra): até o fim do mês SEGUINTE (no máximo 62 dias, o limite da API), só para as datas próximas sugeridas
   // quando o dia escolhido não tem encaixe; o calendário continua mostrando só o mês visível.
@@ -72,11 +73,13 @@ async function buscarDisponibilidadeMes(ano: number, mes: number, empresa: strin
   // S-C: com os convidados, o servidor só conta salão que comporta e diz o motivo (só contagens, nunca salões).
   const resposta = await fetch(apiPublica(`/api/disponibilidade?inicio=${inicio}&fim=${fim}&convidados=${convidados}`, empresa), {
     cache: "no-store",
+    signal,
   });
 
   const json = await resposta.json().catch(() => null);
   // Agenda pública sem contexto configurado no servidor (062): mensagem do servidor, sem horário de ninguém.
-  if (!resposta.ok) throw new AgendaPublicaIndisponivel(String(json?.codigo ?? "").startsWith("AGENDA_PUBLICA_") ? String(json.erro) : null);
+  // Agenda ocupada (503 do limite de consultas, 08/12/2026): a mensagem do servidor pede para tentar de novo.
+  if (!resposta.ok) throw new AgendaPublicaIndisponivel(mensagemDoServidor(json?.codigo, json?.erro));
   const descontos = json?.comercial?.descontosEmpresa;
   return {
     dias: (Array.isArray(json.data) ? json.data : []) as DisponibilidadeDataPublica[],
@@ -113,6 +116,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const [convidados, setConvidados] = useState<number | null>(null);
   const [convidadosTexto, setConvidadosTexto] = useState("");
   const [erroConvidados, setErroConvidados] = useState("");
+  const ultimaConsulta = useRef<ChaveConsulta | null>(null);
   // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
   const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   const whats = marca.kidmais ? CONTATO_KIDMAIS.whatsappUrl : marca.contato?.whatsapp?.url;
@@ -132,28 +136,25 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
 
   useEffect(() => {
     if (!convidados) return;
-    let cancelado = false;
-
-    void (async () => {
-      try {
-        const { dias, descontos: regras, promocoes: promos } = await buscarDisponibilidadeMes(ano, mes, empresa, convidados);
-        if (cancelado) return;
+    // Troca de mês (setas, "voltar ao mês atual", datas próximas) espera 300 ms: cliques seguidos viram uma consulta só.
+    // A primeira carga sai na hora. A troca seguinte (ou sair da tela) cancela o pedido anterior.
+    const atual: ChaveConsulta = { ano, mes, empresa, convidados };
+    const esperaMs = esperaDaConsulta(ultimaConsulta.current, atual);
+    ultimaConsulta.current = atual;
+    return agendarConsulta((signal) => buscarDisponibilidadeMes(ano, mes, empresa, convidados, signal), {
+      esperaMs,
+      aoResultado: ({ dias, descontos: regras, promocoes: promos }) => {
         setPorData(Object.fromEntries(dias.map((item) => [item.data, item])));
         setDescontos(regras);
         setPromocoes(promos);
         setErro("");
-      } catch (falha) {
-        if (cancelado) return;
+      },
+      aoErro: (falha) => {
         setPorData({});
         setErro((falha instanceof AgendaPublicaIndisponivel && falha.mensagem) || "Não foi possível consultar a disponibilidade agora. Tente novamente.");
-      } finally {
-        if (!cancelado) setCarregando(false);
-      }
-    })();
-
-    return () => {
-      cancelado = true;
-    };
+      },
+      aoFim: () => setCarregando(false),
+    });
   }, [ano, mes, empresa, convidados]);
 
   function confirmarConvidados(quantidade: number) {
@@ -347,9 +348,12 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
               <strong>{MESES[mes]} de {ano}</strong>
               <div className={styles.toolbarActions}>
                 <button type="button" onClick={() => {
-                  setCarregando(true);
-                  setErro("");
                   const hoje = new Date();
+                  // Já no mês atual não há consulta nova: ligar o "carregando" aqui prendia a tela.
+                  if (mudaDeMes({ ano, mes }, { ano: hoje.getFullYear(), mes: hoje.getMonth() })) {
+                    setCarregando(true);
+                    setErro("");
+                  }
                   setAno(hoje.getFullYear());
                   setMes(hoje.getMonth());
                   setDataSelecionada("");
