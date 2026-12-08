@@ -5,7 +5,7 @@
 - o produto **iA.Fest**;
 - o canal oficial **contato@demerzellabs.com.br**;
 - o encarregado **Felipe Menegaz**;
-- os textos `2026-12-02-termos`, `2026-12-02-privacidade` e `2026-12-02-dpa` (as versões 2026-12-02 acrescentam a transcrição das mensagens de voz do atendimento pelo WhatsApp; antes, os Termos 2026-11-25 só mudaram as tarifas da Meta e os Termos 2026-12-01 só mudaram a condição Fundador: 20% do 13º mês em diante, sem interrupção).
+- os textos `2026-12-02-termos`, `2026-12-07-privacidade` e `2026-12-02-dpa` (o Aviso 2026-12-07 acrescenta a área da família “Minha festa”: seção própria, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”) e linha na tabela de retenção; as versões 2026-12-02 acrescentam a transcrição das mensagens de voz do atendimento pelo WhatsApp; antes, os Termos 2026-11-25 só mudaram as tarifas da Meta e os Termos 2026-12-01 só mudaram a condição Fundador: 20% do 13º mês em diante, sem interrupção).
 
 O buffet **Kidmais Festas** é uma empresa cliente da plataforma. Pessoas ligadas à Demerzel Labs atuam nele.
 
