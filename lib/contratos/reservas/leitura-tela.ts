@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../../db/contracts';
 import type { ContratoSnapshot } from '../repositories/models';
 import { recebimentosInstalados } from '../../pre-reserva/destinacao';
-import { destino, destinoConfere, destinoDocumentado, lerFechamentoDaReserva, type Destino } from './fontes';
+import { datasDasRevisoesAbertas, destino, destinoConfere, destinoDocumentado, lerFechamentoDaReserva, type Destino } from './fontes';
 import { reservaAoLiberarLigada, reservasInstaladas } from './instaladas';
 import { resumoDaReserva, situacaoHorario, valeAgora, type ResumoReserva, type EntradaHorario, type ReservaDaTela, type SinalDaTela, type SituacaoHorario } from './situacao';
 
@@ -104,7 +104,8 @@ export async function horarioDoContrato(tx: DbExecutor, contratoId: string, empr
     const sinal = await lerSinalValido(tx, empresaId, f.id, f.configuracaoId);
     const vencida = reserva && !valeAgora(reserva.validaAte, l.agora);
     return situacaoHorario({
-        agora: l.agora, momento, cliente: l.snapshot!.contratante.nomeCompleto, d, dataDaContratacao: f.data, versaoId: l.preparacao,
+        agora: l.agora, momento, cliente: l.snapshot!.contratante.nomeCompleto, d, dataDaContratacao: f.data,
+        revisoes: await datasDasRevisoesAbertas(tx, f.id), versaoId: l.preparacao,
         reserva, ultimaReservaId: hist?.ultima ?? null, versaoParticipou: hist?.participou ?? false, sinal,
         ocupanteDepoisDoPrazo: vencida ? await ocupanteDoDestino(tx, empresaId, f.id, reserva.destino) : null,
         chaveLigada: tabela && await criacaoAtiva(tx), tabela,

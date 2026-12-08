@@ -1953,10 +1953,30 @@ test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; R
         const h8 = await lt.horarioDoContrato(tx, l.contrato, c.empresa);
         assert.equal(h8?.tipo, "RESERVA_OUTRO_DESTINO");
         assert.equal(h8?.acoes.soltar?.versaoId, l.v1);
+        // r2 (Astra P3): só os convidados mudaram: mesmo lugar, frase da versão anterior (sem "não é o destino").
+        assert.match(String(h8?.frase), /^Reserva da versão anterior, no mesmo horário, até \d\d\/\d\d \d\d:\d\d\. A versão atual ainda não tem reserva própria\.$/);
+        // r2 (Astra P3): página da cliente presa à versão: o prazo da V1 não aparece para a V2.
+        assert.ok((await lt.prazosParaCliente(tx, l.contrato, l.v1)).reservaValidaAte);
+        assert.equal((await lt.prazosParaCliente(tx, l.contrato, l2.v1)).reservaValidaAte, null);
         await falha(operar(l2.v1, { acao: "soltar_reserva", reservaId: feita.reservaId, versaoId: l.v1 }, c.token, ctx(), c.empresa), 409, /A reserva mudou/);
         assert.equal((await lt.reservasDaLista(tx, c.empresa, [l.contrato])).size, 1, "a divergência preserva a reserva");
         assert.deepEqual(await operar(l.v1, { acao: "soltar_reserva", reservaId: feita.reservaId, versaoId: l.v1 }, c.token, ctx(), c.empresa), { soltaId: feita.reservaId });
         assert.equal((await lt.reservasDaLista(tx, c.empresa, [l.contrato])).size, 0);
+
+        // r2 (Astra P3): página da cliente só soma o sinal no mesmo lugar da reserva (documento 10:00–22:00).
+        const s9 = await emitido(a, c);
+        await assinado(a, c, operar, s9);
+        await liberar(a, c, operar, s9);
+        await sinal(a, c, s9, "14:00", "18:00", "clock_timestamp() + interval '5 days'");
+        const p9 = await lt.prazosParaCliente(tx, s9.contrato, s9.v1);
+        assert.ok(p9.reservaValidaAte);
+        assert.equal(p9.sinalAte, null, "sinal em outro horário não soma");
+        const s10 = await emitido(a, c);
+        await assinado(a, c, operar, s10);
+        await liberar(a, c, operar, s10);
+        await sinal(a, c, s10, "10:00", "22:00", "clock_timestamp() + interval '5 days'");
+        const p10 = await lt.prazosParaCliente(tx, s10.contrato, s10.v1);
+        assert.ok(p10.sinalAte && Date.parse(p10.sinalAte) > Date.parse(String(p10.reservaValidaAte)), "sinal no mesmo lugar soma");
       } finally { volta(); }
     })();
   });

@@ -8,7 +8,7 @@ const OUTRO = { ...D, data: '2026-12-27' };
 const AGORA = '2026-12-08T15:00:00.000Z'; // 08/12 12:00 em Brasília
 const R = '2026-12-11T15:00:00.000Z'; // 11/12 12:00
 const base: EntradaHorario = {
-    agora: AGORA, momento: 'LIBERADO', cliente: 'Ana', d: D, dataDaContratacao: D.data, versaoId: 'v2', reserva: { id: 'r1', versaoId: 'v2', destino: D, validaAte: R },
+    agora: AGORA, momento: 'LIBERADO', cliente: 'Ana', d: D, dataDaContratacao: D.data, revisoes: [], versaoId: 'v2', reserva: { id: 'r1', versaoId: 'v2', destino: D, validaAte: R },
     ultimaReservaId: 'r1', versaoParticipou: true, sinal: null, ocupanteDepoisDoPrazo: null, chaveLigada: true, tabela: true,
 };
 const com = (p: Partial<EntradaHorario>) => situacaoHorario({ ...base, ...p })!;
@@ -104,6 +104,62 @@ test('reserva de outro destino ou de outra versão', () => {
     assert.match(s.frase, /não é o destino da versão liberada/);
     assert.equal(s.acoes.renovar, undefined);
     assert.ok(s.acoes.soltar);
+    // r2 (Astra P3): mesmo lugar, outra versão (só os convidados mudaram): frase própria, sem "não é o destino".
+    const anterior = com({ reserva: { id: 'r1', versaoId: 'v1', destino: D, validaAte: R } });
+    assert.equal(anterior.tipo, 'RESERVA_OUTRO_DESTINO');
+    assert.equal(anterior.frase, 'Reserva da versão anterior, no mesmo horário, até 11/12 12:00. A versão atual ainda não tem reserva própria.');
+    assert.equal(com({ agora: '2026-12-12T15:00:00.000Z', reserva: { id: 'r1', versaoId: 'v1', destino: D, validaAte: R } }).frase,
+        'Reserva da versão anterior, no mesmo horário, vencida em 11/12 12:00. A versão atual ainda não tem reserva própria.');
+});
+
+test('r2 (Astra P2): Soltar compara o sinal com a reserva, não com o documento atual', () => {
+    // Reserva da V1 e sinal em X; a V2 documenta Y: soltar não libera X, porque o sinal continua garantindo.
+    const g = '2026-12-14T15:00:00.000Z';
+    const s = com({ d: OUTRO, reserva: { id: 'r1', versaoId: 'v1', destino: D, validaAte: R }, sinal: { destino: D, ate: g } });
+    assert.equal(s.acoes.soltar?.aviso, `O horário continua garantido pelo sinal até ${prazoCurto(g)}.`);
+    // Sinal em outro lugar que a reserva: aviso comum.
+    const fora = com({ d: OUTRO, reserva: { id: 'r1', versaoId: 'v1', destino: D, validaAte: R }, sinal: { destino: OUTRO, ate: g } });
+    assert.equal(fora.acoes.soltar?.aviso, TEXTOS_HORARIO.soltar);
+});
+
+test('r2 (Astra P2): sinal em outro destino com a reserva vencida diz o vencimento e quem ocupa', () => {
+    const vencida = { agora: '2026-12-12T15:00:00.000Z', sinal: { destino: OUTRO, ate: '2026-12-14T15:00:00.000Z' } };
+    const livre = com(vencida);
+    assert.equal(livre.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(livre.alerta, true);
+    assert.equal(livre.frase, 'O sinal garante 27/12/2026, 14:00 às 18:00 até 14/12 12:00; a reserva de 20/12/2026, 14:00 às 18:00 venceu em 11/12 12:00 e o horário ainda está livre.');
+    assert.equal(livre.prazo, null);
+    const tomada = com({ ...vencida, ocupanteDepoisDoPrazo: 'outra festa ou reserva' });
+    assert.match(tomada.frase, /venceu em 11\/12 12:00 e o horário está ocupado por outra festa ou reserva\.$/);
+    assert.equal(tomada.acoes.soltar?.aviso, TEXTOS_HORARIO.soltarTomada);
+    assert.match(com({ sinal: vencida.sinal }).frase, /a versão liberada reserva 20\/12\/2026, 14:00 às 18:00 até 11\/12 12:00\.$/);
+});
+
+test('r2 (Astra P2): caso 5, revisão aberta em outra data, não oferece Reservar horário', () => {
+    const e = { reserva: null, ultimaReservaId: null, versaoParticipou: false, revisoes: [D.data, OUTRO.data] };
+    const s = com(e);
+    assert.equal(s.tipo, 'TROCA_DE_DATA');
+    assert.equal(s.frase, TEXTOS_HORARIO.revisaoEmOutraData);
+    assert.deepEqual(s.acoes, {});
+    // Revisão aberta em X: segue o legado com o botão.
+    assert.ok(com({ ...e, revisoes: [D.data] }).acoes.reservar);
+    // Em preparação, sem a promessa dos 3 dias.
+    assert.equal(com({ ...e, momento: 'PREPARACAO' }).frase, TEXTOS_HORARIO.revisaoEmOutraData);
+});
+
+test('r2 (Astra P2): caso 4, versão que muda a data não promete reserva ao liberar', () => {
+    const prep = { momento: 'PREPARACAO' as const, d: OUTRO, reserva: null, ultimaReservaId: null, versaoParticipou: false };
+    const antes = com(prep);
+    assert.equal(antes.tipo, 'TROCA_DE_DATA');
+    assert.equal(antes.frase, TEXTOS_HORARIO.trocaDeData);
+    const depois = com({ ...prep, momento: 'LIBERADO' });
+    assert.equal(depois.frase, TEXTOS_HORARIO.trocaDeData);
+    assert.deepEqual(depois.acoes, {});
+    // Chave desligada: frase comum, sem promessa.
+    assert.equal(com({ ...prep, chaveLigada: false }).frase, TEXTOS_HORARIO.naoReservadoSemChave);
+    // Sinal em outro destino recusa a liberação (caso 1): sem a promessa.
+    assert.equal(com({ momento: 'PREPARACAO', reserva: null, versaoParticipou: false, sinal: { destino: OUTRO, ate: R } }).frase,
+        TEXTOS_HORARIO.naoReservadoSemChave);
 });
 
 test('legado (D-F4-11): sem sinal mostra Reservar horário só com a chave e a tabela', () => {
