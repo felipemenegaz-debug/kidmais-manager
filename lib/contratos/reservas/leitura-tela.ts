@@ -24,30 +24,34 @@ function momentoDe(l: LinhaContrato): EntradaHorario['momento'] {
     return l.edicao === 'AGUARDANDO_CLIENTE' && l.liberada ? 'LIBERADO' : 'PREPARACAO';
 }
 
-async function lerReservaAberta(tx: DbExecutor, contratoId: string): Promise<ReservaDaTela | null> {
-    const r = (await tx.query<{ id: string; versao: string; data: string; inicio: string; fim: string; cfg: string | null; unidade: string | null; salao: string | null; valida: string }>(
+/** Exportada também para a prova PG (nome do salão preso à empresa). */
+export async function lerReservaAberta(tx: DbExecutor, contratoId: string): Promise<ReservaDaTela | null> {
+    const r = (await tx.query<{ id: string; versao: string; data: string; inicio: string; fim: string; cfg: string | null; unidade: string | null; salao: string | null; salao_nome: string | null; valida: string }>(
         `SELECT r.id::text AS id, r.contrato_versao_id::text AS versao, r.data_evento::text AS data, r.horario_inicio::text AS inicio,
                 r.horario_fim::text AS fim, r.configuracao_agenda_id::text AS cfg, r.estabelecimento_id::text AS unidade,
-                r.salao_id::text AS salao, ${ISO('r.valida_ate')} AS valida
-           FROM contrato_reservas_horario r WHERE r.contrato_id = $1::uuid AND r.encerramento IS NULL`, [contratoId])).rows[0];
-    return r ? { id: r.id, versaoId: r.versao, validaAte: r.valida,
+                r.salao_id::text AS salao, sa.nome AS salao_nome, ${ISO('r.valida_ate')} AS valida
+           FROM contrato_reservas_horario r
+           LEFT JOIN agenda_saloes sa ON sa.id = r.salao_id AND sa.empresa_id = r.empresa_id
+          WHERE r.contrato_id = $1::uuid AND r.encerramento IS NULL`, [contratoId])).rows[0];
+    return r ? { id: r.id, versaoId: r.versao, validaAte: r.valida, salaoNome: r.salao_nome,
         destino: destino({ data: r.data, inicio: r.inicio, fim: r.fim, configuracaoId: r.cfg, unidadeId: r.unidade, salaoId: r.salao }) } : null;
 }
 
 /** S sem trava: o mesmo filtro e a mesma configuração (a do fechamento) de `travarSinal` (fontes.ts), só a garantia válida agora. */
-async function lerSinalValido(tx: DbExecutor, empresaId: string, fechamentoId: string, configuracaoId: string): Promise<SinalDaTela | null> {
+export async function lerSinalValido(tx: DbExecutor, empresaId: string, fechamentoId: string, configuracaoId: string): Promise<SinalDaTela | null> {
     if (!(await recebimentosInstalados(tx))) return null;
-    const a = (await tx.query<{ data: string; inicio: string; fim: string; unidade: string | null; salao: string | null; ate: string }>(
+    const a = (await tx.query<{ data: string; inicio: string; fim: string; unidade: string | null; salao: string | null; salao_nome: string | null; ate: string }>(
         `SELECT (ac.inicio_evento AT TIME ZONE 'America/Sao_Paulo')::date::text AS data,
                 (ac.inicio_evento AT TIME ZONE 'America/Sao_Paulo')::time::text AS inicio,
                 (ac.fim_evento AT TIME ZONE 'America/Sao_Paulo')::time::text AS fim,
-                ac.estabelecimento_id::text AS unidade, ac.salao_id::text AS salao, ${ISO('r.garantia_ate')} AS ate
+                ac.estabelecimento_id::text AS unidade, ac.salao_id::text AS salao, sa.nome AS salao_nome, ${ISO('r.garantia_ate')} AS ate
            FROM pre_reserva_recebimentos r
            JOIN pre_reserva_aceites ac ON ac.empresa_id = r.empresa_id AND ac.fechamento_id = r.fechamento_id AND ac.sequencia = r.aceite_sequencia
+           LEFT JOIN agenda_saloes sa ON sa.id = ac.salao_id AND sa.empresa_id = r.empresa_id
           WHERE r.empresa_id = $1::uuid AND r.fechamento_id = $2::uuid AND r.sinal_garantido_centavos IS NOT NULL
             AND r.encerramento IS NULL AND r.devolucao_assumida_em IS NULL AND r.garantia_ate > clock_timestamp()
           LIMIT 1`, [empresaId, fechamentoId])).rows[0];
-    return a ? { ate: a.ate, destino: destino({ data: a.data, inicio: a.inicio, fim: a.fim, configuracaoId, unidadeId: a.unidade, salaoId: a.salao }) } : null;
+    return a ? { ate: a.ate, salaoNome: a.salao_nome, destino: destino({ data: a.data, inicio: a.inicio, fim: a.fim, configuracaoId, unidadeId: a.unidade, salaoId: a.salao }) } : null;
 }
 
 /**

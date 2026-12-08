@@ -2046,6 +2046,11 @@ test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; R
         const p12 = await lt.prazosParaCliente(tx, s12.contrato, s12.v1);
         assert.ok(p12.reservaValidaAte);
         assert.equal(p12.sinalAte, null, "sinal no salão B não soma à reserva no salão A");
+        // r7 (Astra P2): a tela diz qual salão pelo nome, lido na empresa do sinal e da reserva (sem id na frase).
+        const nomeA = (await a.query<{ n: string }>("SELECT nome n FROM agenda_saloes WHERE id = $1::uuid", [salaoA])).rows[0].n;
+        assert.notEqual(nomeA, "Salão B");
+        assert.equal((await lt.lerSinalValido(tx, c.empresa, s12.fechamento, c.nativo.turno))?.salaoNome, "Salão B");
+        assert.equal((await lt.lerReservaAberta(tx, s12.contrato))?.salaoNome, nomeA);
       } finally { volta(); }
     })();
   });

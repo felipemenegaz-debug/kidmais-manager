@@ -74,7 +74,7 @@ const ENV = (empresas: string[]) => ({ ...ENV_OK, MCP_TENANT_ALLOWLIST: empresas
 
 type Ferramentas = typeof import('./ferramentas.ts');
 type Disponibilidade = DependenciasFerramentasMcp['disponibilidade'];
-type Versao = { disponibilidade: Disponibilidade; f: Ferramentas };
+type Versao = { disponibilidade: Disponibilidade; f: Ferramentas; antigo: boolean };
 
 /** Blob do git sobre o texto em LF (o mesmo hash com core.autocrlf ligado ou não). */
 function blob(arquivo: string) {
@@ -91,7 +91,7 @@ function carregarVersao(a: Client, antigo: boolean): Versao {
   const mod = carregarComBanco(antigo ? ANTERIOR.dependencias : 'app/api/mcp/dependencias.ts', a, () => null, { 'integracoes/mcp/servidor': capturar }, new Map()) as
     { transporteMcp(): { ferramentas: DependenciasFerramentasMcp } };
   const f = carregarComBanco(antigo ? ANTERIOR.ferramentas : 'lib/integracoes/mcp/ferramentas.ts', a, () => null, {}, new Map()) as Ferramentas;
-  return { disponibilidade: mod.transporteMcp().ferramentas.disponibilidade, f };
+  return { disponibilidade: mod.transporteMcp().ferramentas.disponibilidade, f, antigo };
 }
 
 async function instalarBase(a: Client) {
@@ -216,8 +216,10 @@ async function executar(a: Client, v: Versao, empresaId: string, args: Args, emp
   }
   await a.query('ROLLBACK TO SAVEPOINT p7a');
   await a.query('RELEASE SAVEPOINT p7a');
-  // F4b: só a frase da fonte mudou (a cópia fixa de 575a0b26 dizia "reservas confirmadas"); o resto segue comparado igual.
-  return { saida: JSON.parse(JSON.stringify(saida).split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)')) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
+  // F4b: só a frase da fonte mudou (a cópia fixa de 575a0b26 dizia "reservas confirmadas"); r7 (Astra P3): a troca vale só
+  // para a referência, e a saída atual é comparada sem transformar.
+  const texto = JSON.stringify(saida);
+  return { saida: JSON.parse(v.antigo ? texto.split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)') : texto) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
 }
 type Saida = ReturnType<Ferramentas['dtoDatasLivres']>;
 
