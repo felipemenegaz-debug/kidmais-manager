@@ -222,12 +222,14 @@ test('Astra r2: origem da cotação, cartão da data pela cotação, percentual 
   assert.equal(origemDoDescontoCotado('PROMO_NATAL', 10), 'personalizado');
   assert.equal(origemDoDescontoCotado('DIA_UTIL_15', 0), 'nenhum');
   assert.equal(origemDoDescontoCotado(null, 0), 'nenhum');
+  assert.equal(origemDoDescontoCotado(null, 10, true), 'promocao', 'só a promoção de pacote (154)');
+  assert.equal(origemDoDescontoCotado('DIA_UTIL_15', 10, true), 'dia_util', 'dia + promoção: a origem segue a do dia');
   assert.equal(textoPercentual(16.15), '16,15');
   assert.equal(textoPercentual(0.1615 * 100), '16,15');
   assert.equal(textoPercentual(20), '20');
   // A rota devolve a origem pela regra aplicada; o wizard a usa no payload (nunca o calendário).
   const rota = codigo('app/api/fechamentos/cotacao/route.ts');
-  assert.match(rota, /origem: origemDoDescontoCotado\(p\.desconto\.codigo, p\.desconto\.valor\)/);
+  assert.match(rota, /origem: origemDoDescontoCotado\(p\.desconto\.codigo, p\.desconto\.valor, Boolean\(p\.desconto\.promocao\)\)/);
   const w = codigo('components/fechamento/FechamentoWizard.tsx');
   assert.match(w, /origem: cotacaoAtual\.dados\.desconto\.valor > 0 \? cotacaoAtual\.dados\.desconto\.origem :/);
   assert.match(w, /descontoDiaUtilAtivo:\s*descontoTela\.origem === "dia_util"/);

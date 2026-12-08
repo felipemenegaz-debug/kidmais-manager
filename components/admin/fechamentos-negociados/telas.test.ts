@@ -59,6 +59,7 @@ function carregarAgenda(daData: (u: URL) => Promise<Response>, pedidas: string[]
     '@/lib/agenda/disponibilidade': agenda,
     '@/lib/comercial/descontos': { descontoPersonalizadoDaData: () => null, avisoDescontoDoPacote: () => null },
     '@/lib/comercial/descontos-dia': {},
+    '@/lib/comercial/promocoes-pacote': { promocoesPublicasDoJson: () => null },
     '@/lib/http/admin-fetch': { adminFetch },
   });
 }

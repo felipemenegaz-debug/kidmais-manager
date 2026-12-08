@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
           percentual: p.desconto.percentual,
           valor: p.desconto.valor,
           titulo: p.desconto.titulo,
-          origem: origemDoDescontoCotado(p.desconto.codigo, p.desconto.valor),
+          origem: origemDoDescontoCotado(p.desconto.codigo, p.desconto.valor, Boolean(p.desconto.promocao)),
         },
         valor: p.valorTabelaAplicado,
         categoria: p.precoRegra.categoriaHorario,

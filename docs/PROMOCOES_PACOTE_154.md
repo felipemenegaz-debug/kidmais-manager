@@ -1,0 +1,51 @@
+# Promoções de pacote por data (migration 154), 07/12/2026
+
+**Estado:** preparada e testada só no PostgreSQL descartável. **Não foi aplicada em nenhum ambiente.** Quem aplica é Felipe, depois da 153.
+
+Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os percentuais de Pix e cartão (fase 1, ver `PROMOCOES_PAGAMENTO_153.md`). Agora ela é um **desconto no pacote**, somado ao desconto do dia da semana.
+
+## Regras
+
+- **Soma com teto.** O desconto do dia e o da promoção se somam (15% + 10% = 25%). A soma tem teto de 50%.
+- **Cascata.** O desconto da forma de pagamento (Pix, cartão) continua sendo aplicado depois, sobre o valor já com o desconto do pacote, com os percentuais normais da empresa.
+- **Base.** Cada promoção escolhe a base:
+  - `festa`: vale para festas com data dentro do período;
+  - `fechamento`: vale para fechamentos feitos hoje (data do banco em `America/Sao_Paulo`) dentro do período.
+- **Dias da semana.** Os dias marcados sempre se referem à data da festa, nas duas bases. Nenhum dia marcado quer dizer todos.
+- **Só a maior.** Se uma promoção de festa e uma de fechamento valem para o mesmo negócio, entra só a de maior percentual. No empate, vale a de início mais antigo, depois a de menor id.
+- **Sobreposição.** Duas promoções de pacote ativas da mesma empresa conflitam quando têm a mesma base, períodos cruzados e algum dia em comum (lista vazia cruza com tudo). Duas camadas impedem o conflito:
+  - o serviço confere antes e responde 409 `PROMOCAO_SOBREPOSTA`;
+  - o gatilho `kidmais154_sem_sobreposicao` recusa com 23P01, sob a trava consultiva por empresa da 153, também só em READ COMMITTED.
+- **Modelo antigo.** As colunas de Pix e cartão da 153 ficam no banco, sem uso. Linhas antigas (só Pix/cartão, pacote 0):
+  - não valem;
+  - aparecem na tela como "Modelo antigo: sem efeito";
+  - só podem ser desativadas (editar responde 409 `PROMOCAO_MODELO_ANTIGO`).
+  - Linha nova grava Pix e cartão em zero; o CHECK `kidmais154_percentuais` impede misturar os dois modelos.
+
+## Pontos únicos
+
+- **Regra pura:** `lib/comercial/promocoes-pacote.ts` (`promocaoDoDia`, `somarDescontos`, `tituloComPromocao`, `promocoesPublicas`).
+- **Leitura no banco:** `lib/comercial/promocoes-pacote-db.ts`. Sem a 154 instalada, a lista é vazia e a cotação fica exatamente como antes.
+- **Cotação:** `precificarPacote` (`lib/comercial/services/pricing.service.ts`). `desconto.percentual` guarda a soma; `percentualDia` e `promocao {id, nome, percentual}` dizem a origem; o título cita a promoção.
+- **Fechamento:** grava a soma em `desconto_percentual` e o título com o nome da promoção no snapshot. A revisão na mesma festa mantém o percentual gravado (`manterDescontoDoDia`).
+- **Calendários:** a API pública `/api/disponibilidade` e a agenda do painel devolvem `comercial.promocoes {hoje, lista}` só quando há promoção que ainda pode valer. `descontoDoDia`/`descontoEfetivo` somam a promoção do mesmo jeito que a cotação. O preço final é sempre o da cotação.
+- **Cadastro:** `lib/comercial/promocoes-pagamento-admin.ts` e `components/admin/PromocoesPagamento.tsx`.
+
+## Desvio do plano aprovado
+
+O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em `fechamentos`. Elas **não** foram criadas. O caminho de revisão por hash deixaria essas colunas desatualizadas, enquanto `desconto_percentual` já é mantido pela revisão. A origem fica no título gravado no snapshot ("… + Black Friday (10%)").
+
+## Fora do escopo
+
+- O MCP/Wall-e (`kidmais_consultar_datas_livres`) não expõe desconto, então não há o que somar ali.
+
+## Aplicar e desfazer
+
+- Migration: `database/migrations/20261208_154_promocoes_pacote.sql` (exige a 153 íntegra e recusa reaplicação).
+- Conferências: `database/checks/20261208_154_precheck.sql` e `database/checks/20261208_154_postcheck.sql`.
+- Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa se houver linha com pacote > 0.
+
+## Testes
+
+- Puros: `promocoes-pacote.test.ts`, `desconto-tela.test.ts`, `descontos-dia.test.ts`, `promocoes-pagamento.test.ts`.
+- PostgreSQL descartável: `lib/comercial/promocoes-pacote-154.postgres.test.ts` (CHECKs, gatilho concorrente, cotação somada com teto, base fechamento vencida, só a maior, admin entre empresas, calendário público, fechamento público gravando 25%).

@@ -487,6 +487,19 @@
 }
 
 .day { position: relative; }
+/* Promoção de pacote (154): estrela no canto do dia e na legenda. */
+.promoStar {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--sky);
+  text-shadow: 0 0 8px #7dd3fc66;
+}
+.promoLegend { font-style: normal; color: var(--sky); }
+.discountOrigins { margin: 4px 0 2px; padding-left: 16px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .dayDiscount { background-image: radial-gradient(ellipse at 100% 0%, #3b1d7a66, transparent 65%); }
 .discountBadge {
   position: absolute;

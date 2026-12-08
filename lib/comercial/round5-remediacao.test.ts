@@ -68,6 +68,8 @@ test("id explícito só passa quando é a corrente, e o fluxo sem id usa essa co
       return { rows: [{ id: agenda, tabela_preco_id: tabelaA, pacote_id: pacote, convidados_min: 20, convidados_max: 30, tipo_calculo: "FIXO", valor: "10000.00", categoria_horario: "GERAL", observacoes: null } as Row], rowCount: 1 };
     }
     if (text.includes("regras_desconto")) return { rows: [], rowCount: 0 };
+    // 154 ausente neste modelo: a cotação não lê promoções de pacote.
+    if (text.includes("kidmais154_promocao_sem_sobreposicao")) return { rows: [{ instalada: false } as Row], rowCount: 1 };
     throw new Error(text);
   } };
   const semId = await precificarAdicionais({

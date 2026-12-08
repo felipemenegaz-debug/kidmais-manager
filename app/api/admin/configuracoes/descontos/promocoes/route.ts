@@ -8,7 +8,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Promoções de pagamento (migration 153) da PRÓPRIA empresa. Só a Gestão lê e grava (revalidado no serviço). */
+/** Promoções no pacote (migrations 153 e 154) da PRÓPRIA empresa. Só a Gestão lê e grava (revalidado no serviço). */
 // GET e POST: empresa ativa da sessão; nenhum parâmetro do pedido escolhe empresa.
 export async function GET(request: NextRequest) {
   try {
