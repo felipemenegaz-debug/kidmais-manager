@@ -7,7 +7,7 @@ Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os
 ## Regras
 
 - **Soma com teto.** O desconto do dia e o da promoção se somam (15% + 10% = 25%). A soma tem teto de 50%.
-  - O teto só vale quando há promoção. Uma regra de dia antiga acima de 50%, sem promoção, continua cobrando o próprio percentual. Com promoção, o total nunca fica abaixo do desconto do dia sozinho.
+  - O teto só vale quando há promoção. Uma regra de dia antiga acima de 50%, sem promoção, continua cobrando o próprio percentual. Com promoção, o total nunca fica abaixo do desconto do dia sozinho. Decisão de Felipe (08/12/2026): uma regra do dia de 60% somada a uma promoção de 10% fica em 60%, não em 50%; o teto não reduz o desconto do dia que já passa dele.
 - **Cascata.** O desconto da forma de pagamento (Pix, cartão) continua sendo aplicado depois, sobre o valor já com o desconto do pacote, com os percentuais normais da empresa.
 - **Base.** Cada promoção escolhe a base:
   - `festa`: vale para festas com data dentro do período;

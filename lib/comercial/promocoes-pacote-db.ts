@@ -20,18 +20,21 @@ export async function hojeSaoPaulo(tx: DbExecutor): Promise<string> {
 }
 
 /**
- * Promoções de pacote ATIVAS da empresa que ainda podem valer (fim >= hoje), com a data de hoje, numa consulta só.
+ * Promoções de pacote ATIVAS da empresa que ainda podem valer (fim >= hoje), com a data de hoje, numa consulta só. Na cotação,
+ * `dataFesta` também traz as de base festa já encerradas cujo período cobre a festa (Astra r2 P2: recotar festa passada);
+ * `promocaoDoDia` decide pela base de cada uma.
  * Sem a 154 ou sem empresa: `{ hoje: null, promocoes: [] }` (sem promoção, a data de hoje não é usada).
  */
-export async function lerPromocoesPacote(tx: DbExecutor, empresaId: string | null | undefined): Promise<{ hoje: string | null; promocoes: PromocaoPacotePublica[] }> {
+export async function lerPromocoesPacote(tx: DbExecutor, empresaId: string | null | undefined, dataFesta?: string | null): Promise<{ hoje: string | null; promocoes: PromocaoPacotePublica[] }> {
   if (!empresaId || !await promocoesPacoteInstaladas(tx)) return { hoje: null, promocoes: [] };
   const linhas = (await tx.query<{ hoje: string; id: string | null; nome: string; inicio: string; fim: string; pacote_percentual: number; dias_semana: number[]; base: string }>(
     `WITH h AS (SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date AS d)
      SELECT h.d::text AS hoje, p.id::text AS id, p.nome, p.inicio::text AS inicio, p.fim::text AS fim, p.pacote_percentual,
             p.dias_semana::int[] AS dias_semana, p.base
        FROM h LEFT JOIN public.empresa_promocoes_pagamento p
-         ON p.empresa_id = $1::uuid AND p.ativa AND p.pacote_percentual > 0 AND p.fim >= h.d
-      ORDER BY p.inicio, p.id`, [empresaId])).rows;
+         ON p.empresa_id = $1::uuid AND p.ativa AND p.pacote_percentual > 0
+        AND p.fim >= LEAST(h.d, coalesce($2::date, h.d))
+      ORDER BY p.inicio, p.id`, [empresaId, dataFesta ?? null])).rows;
   const hoje = linhas[0]?.hoje ?? null;
   return { hoje, promocoes: hoje ? linhas.filter((l) => l.id).map((l) => promocaoPublicaDaLinha({ ...l, id: l.id! })) : [] };
 }
