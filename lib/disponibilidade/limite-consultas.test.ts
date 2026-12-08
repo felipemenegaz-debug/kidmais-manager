@@ -27,11 +27,18 @@ function executorFalso() {
   return { base, abertas, estado: () => ({ emVoo, maximo, feitas }) };
 }
 
-test("no máximo 4 consultas em voo; as demais esperam em fila e todas terminam", async () => {
+type Limite = ReturnType<typeof criarLimiteConsultas>;
+function pedidoDe(limite: Limite) {
+  const pedido = limite.entrarPedido();
+  assert.ok(pedido, "pedido admitido");
+  return pedido;
+}
+
+test("no máximo 4 consultas em voo, somando pedidos; as demais esperam em fila e todas terminam", async () => {
   const limite = criarLimiteConsultas({ consultas: 4, pedidos: 20 });
   const falso = executorFalso();
-  const ex = limite.executor(falso.base);
-  const consultas = Array.from({ length: 10 }, (_, i) => ex.query(`SELECT ${i}`));
+  const pedidos = [pedidoDe(limite), pedidoDe(limite)];
+  const consultas = Array.from({ length: 10 }, (_, i) => pedidos[i % 2].executor(falso.base).query(`SELECT ${i}`));
   await setImmediate();
   assert.equal(falso.estado().emVoo, 4);
   assert.equal(limite.estado().naFila, 6);
@@ -41,6 +48,7 @@ test("no máximo 4 consultas em voo; as demais esperam em fila e todas terminam"
     assert.ok(falso.estado().emVoo <= 4);
   }
   await Promise.all(consultas);
+  for (const pedido of pedidos) pedido.encerrar();
   assert.equal(falso.estado().maximo, 4);
   assert.equal(falso.estado().feitas, 10);
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
@@ -49,7 +57,8 @@ test("no máximo 4 consultas em voo; as demais esperam em fila e todas terminam"
 test("erro numa consulta libera a vaga para a próxima da fila", async () => {
   const limite = criarLimiteConsultas({ consultas: 1, pedidos: 20 });
   const falso = executorFalso();
-  const ex = limite.executor(falso.base);
+  const pedido = pedidoDe(limite);
+  const ex = pedido.executor(falso.base);
   const primeira = ex.query("SELECT 1");
   const segunda = ex.query("SELECT 2");
   await setImmediate();
@@ -60,16 +69,18 @@ test("erro numa consulta libera a vaga para a próxima da fila", async () => {
   assert.deepEqual(falso.abertas.map((c) => c.sql), ["SELECT 2"]);
   falso.abertas.shift()!.terminar();
   await segunda;
+  pedido.encerrar();
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
 test("pedido abortado: nem a consulta nova nem a que esperava na fila chegam ao banco", async () => {
   const limite = criarLimiteConsultas({ consultas: 1, pedidos: 20 });
   const falso = executorFalso();
-  const outro = limite.executor(falso.base);
+  const outro = pedidoDe(limite);
+  const pedido = pedidoDe(limite);
   const controle = new AbortController();
-  const ex = limite.executor(falso.base, controle.signal);
-  const ocupando = outro.query("SELECT outro");
+  const ex = pedido.executor(falso.base, controle.signal);
+  const ocupando = outro.executor(falso.base).query("SELECT outro");
   const naFila = ex.query("SELECT na fila");
   await setImmediate();
   controle.abort();
@@ -77,18 +88,35 @@ test("pedido abortado: nem a consulta nova nem a que esperava na fila chegam ao 
   falso.abertas.shift()!.terminar();
   await ocupando;
   await assert.rejects(naFila, ConsultaCancelada);
+  outro.encerrar();
+  pedido.encerrar();
   assert.equal(falso.estado().feitas, 1);
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
-test("teto de pedidos pendentes: acima dele, entrarPedido recusa; sair é idempotente", () => {
+test("encerrar: recusa consultas novas e só devolve a vaga do pedido quando as já iniciadas terminam", async () => {
+  const limite = criarLimiteConsultas({ consultas: 4, pedidos: 20 });
+  const falso = executorFalso();
+  const pedido = pedidoDe(limite);
+  const ex = pedido.executor(falso.base);
+  const emAndamento = ex.query("SELECT lenta");
+  await setImmediate();
+  pedido.encerrar();
+  assert.equal(limite.estado().pedidos, 1, "a consulta iniciada ainda segura o pedido");
+  await assert.rejects(ex.query("SELECT nova"), ConsultaCancelada);
+  falso.abertas.shift()!.terminar();
+  await emAndamento;
+  assert.equal(falso.estado().feitas, 1);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("teto de pedidos: acima dele, entrarPedido recusa; encerrar é idempotente", () => {
   const limite = criarLimiteConsultas({ consultas: 4, pedidos: 2 });
-  const a = limite.entrarPedido();
-  const b = limite.entrarPedido();
-  assert.ok(a && b);
+  const a = pedidoDe(limite);
+  pedidoDe(limite);
   assert.equal(limite.entrarPedido(), null);
-  a();
-  a();
+  a.encerrar();
+  a.encerrar();
   assert.equal(limite.estado().pedidos, 1);
   assert.ok(limite.entrarPedido());
 });

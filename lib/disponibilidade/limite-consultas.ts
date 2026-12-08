@@ -4,15 +4,15 @@ import type { DbExecutor } from "../db/contracts.ts";
  * Limite de conexões da disponibilidade pública (08/12/2026: o Postgres de production, 256 MB, morreu por memória com
  * 10 conexões ativas). Um GET faz leituras em paralelo; o limite é por CONSULTA e compartilhado por todos os pedidos do
  * processo: no máximo `consultas` em voo ao mesmo tempo, as demais esperam em fila. Acima de `pedidos` pedidos
- * pendentes, a rota responde 503 sem tocar o banco. Cada consulta é um `query` avulso do pool (sem transação nem
+ * admitidos, a rota responde 503 sem tocar o banco. Cada consulta é um `query` avulso do pool (sem transação nem
  * conexão segurada), então esperar na fila nunca prende uma conexão: não há impasse.
  */
 export const LIMITE_CONSULTAS_DISPONIBILIDADE = { consultas: 4, pedidos: 20 } as const;
 
-/** Pedido abortado pelo cliente: a consulta seguinte não chega ao banco. Não é falha do servidor. */
+/** Pedido abortado pelo cliente ou já encerrado: a consulta não chega ao banco. Não é falha do servidor. */
 export class ConsultaCancelada extends Error {
   constructor() {
-    super("Pedido cancelado pelo cliente.");
+    super("Pedido cancelado ou encerrado: consulta não feita.");
     this.name = "ConsultaCancelada";
   }
 }
@@ -20,6 +20,16 @@ export class ConsultaCancelada extends Error {
 export function consultaCancelada(erro: unknown): erro is ConsultaCancelada {
   return erro instanceof ConsultaCancelada;
 }
+
+/** Um pedido admitido: as consultas dele passam pelo limite; encerrar() recusa consultas novas. */
+export type PedidoLimitado = {
+  executor(base: DbExecutor, signal?: AbortSignal): DbExecutor;
+  /**
+   * Encerra o pedido (idempotente): consultas novas são recusadas e a vaga de pedido volta só quando as consultas já
+   * iniciadas por ele terminarem (um ramo do Promise.all que ainda esteja consultando continua contando).
+   */
+  encerrar(): void;
+};
 
 export function criarLimiteConsultas(limites: { consultas: number; pedidos: number } = LIMITE_CONSULTAS_DISPONIBILIDADE) {
   let emVoo = 0;
@@ -42,29 +52,42 @@ export function criarLimiteConsultas(limites: { consultas: number; pedidos: numb
   }
 
   return {
-    /** Registra um pedido pendente; null = fila cheia (responder 503). A função devolvida encerra o pedido (idempotente). */
-    entrarPedido(): (() => void) | null {
+    /** Admite um pedido; null = fila cheia (responder 503 sem consultar). */
+    entrarPedido(): PedidoLimitado | null {
       if (pedidos >= limites.pedidos) return null;
       pedidos += 1;
-      let saiu = false;
-      return () => {
-        if (saiu) return;
-        saiu = true;
+      let encerrado = false;
+      let liberado = false;
+      let ativas = 0;
+      const devolverPedido = () => {
+        if (liberado || !encerrado || ativas > 0) return;
+        liberado = true;
         pedidos -= 1;
       };
-    },
-    /** Executor que passa pelo limite. Com o pedido já abortado, a consulta não é feita. */
-    executor(base: DbExecutor, signal?: AbortSignal): DbExecutor {
       return {
-        async query<Row extends object>(sql: string, params?: readonly unknown[]) {
-          if (signal?.aborted) throw new ConsultaCancelada();
-          await ocuparVaga();
-          try {
-            if (signal?.aborted) throw new ConsultaCancelada();
-            return await base.query<Row>(sql, params);
-          } finally {
-            liberarVaga();
-          }
+        executor(base, signal) {
+          return {
+            async query<Row extends object>(sql: string, params?: readonly unknown[]) {
+              if (encerrado || signal?.aborted) throw new ConsultaCancelada();
+              ativas += 1;
+              try {
+                await ocuparVaga();
+                try {
+                  if (encerrado || signal?.aborted) throw new ConsultaCancelada();
+                  return await base.query<Row>(sql, params);
+                } finally {
+                  liberarVaga();
+                }
+              } finally {
+                ativas -= 1;
+                devolverPedido();
+              }
+            },
+          };
+        },
+        encerrar() {
+          encerrado = true;
+          devolverPedido();
         },
       };
     },

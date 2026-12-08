@@ -52,6 +52,8 @@ function executorInstrumentado(comCapacidade: boolean, antesDeResponder?: (sql: 
     [/to_regclass\('public\.disponibilidade_config_legada'\)/, [{ ok: true }]],
     [/FROM disponibilidade_config_legada WHERE/, [{ conteudo: { pacoteOverrides: [{ ...override, motivo: "interno" }], descontos: [desconto] } }]],
     [/SELECT codigo FROM public\.empresas/, [{ codigo: "buffet-a" }]],
+    // Carga das empresas ativas do limite público (registro frio).
+    [/^SELECT codigo, id::text AS id FROM public\.empresas WHERE status = 'ATIVA'/, [{ codigo: "buffet-a", id: empresaId }]],
     [/FROM public\.regras_desconto_pacote/, [{ pacote: "POCKET", dia_semana: 6, percentual: "15", titulo: "Sábado",
       vigencia_inicio: inicio, vigencia_fim: null, configuracao_agenda_id: null, prioridade: 1 }]],
     [/LEFT JOIN regras_disponibilidade_pacote/, [{ pacote: "POCKET", minimo: 35, maximo: 50, codigo: "TURNO_2",
@@ -294,4 +296,108 @@ test("erro numa consulta libera a vaga; pedido abortado não faz mais consultas"
   assert.equal(resposta.status, 500);
   assert.equal(atual.consultas.length, antes, "pedido já abortado não chega ao banco");
   assert.equal(limite.estado().pedidos, 0);
+});
+
+// Rodada 2 (Astra r1): admissão antes do limite público, cancelamento até o legado e vaga presa até o fim das consultas.
+function rotaComLimitadorReal(db: () => DbExecutor) {
+  const dubles = { "lib/db/postgres": { db }, "next/server": { NextResponse: Response } };
+  const cache = new Map();
+  const modulo = (arquivo: string) => carregarModulo(arquivo, dubles, cache);
+  const { GET } = modulo("app/api/disponibilidade/route.ts") as unknown as { GET(req: object): Promise<Response> };
+  const { limiteDaDisponibilidade } = modulo("lib/disponibilidade/limite-consultas.ts") as { limiteDaDisponibilidade: Limite };
+  const pedir = (empresa?: string) => {
+    const url = urlPublica();
+    if (empresa) url.searchParams.set("empresa", empresa);
+    return GET({ url: url.href, nextUrl: url, headers: new Headers() });
+  };
+  return { pedir, limite: limiteDaDisponibilidade };
+}
+const ehCargaDeEmpresas = (sql: string) => /^SELECT codigo, id::text AS id FROM public\.empresas WHERE status = 'ATIVA'/.test(sql);
+
+test("limite público real, registro frio: a carga das empresas espera vaga (nunca a 5ª consulta em voo)", async t => {
+  ambientePublico(t);
+  const liberar = Promise.withResolvers<void>();
+  let emVoo = 0;
+  let maximo = 0;
+  const atual = executorInstrumentado(true, async () => {
+    emVoo += 1;
+    maximo = Math.max(maximo, emVoo);
+    await liberar.promise;
+    emVoo -= 1;
+  });
+  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  const semEmpresa = Array.from({ length: 6 }, () => pedir());
+  for (let i = 0; i < 5; i++) await setImmediate();
+  assert.equal(emVoo, 4);
+  const comEmpresa = pedir("buffet-a");
+  for (let i = 0; i < 5; i++) await setImmediate();
+  assert.equal(emVoo, 4, "a carga do registro frio não abre a 5ª conexão");
+  assert.equal(atual.consultas.filter(c => ehCargaDeEmpresas(c.sql)).length, 0, "a carga espera na fila");
+  liberar.resolve();
+  for (const resposta of await Promise.all([...semEmpresa, comEmpresa])) assert.equal(resposta.status, 200);
+  assert.equal(atual.consultas.filter(c => ehCargaDeEmpresas(c.sql)).length, 1, "a carga sai depois, pelo limite");
+  assert.equal(maximo, 4);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("limite público real, registro frio e fila cheia: 503 antes de carregar as empresas", async t => {
+  ambientePublico(t);
+  const liberar = Promise.withResolvers<void>();
+  const atual = executorInstrumentado(true, () => liberar.promise);
+  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  const pendentes = Array.from({ length: 20 }, () => pedir());
+  for (let i = 0; i < 5; i++) await setImmediate();
+  const antes = atual.consultas.length;
+  const cheia = await pedir("buffet-a");
+  assert.equal(cheia.status, 503);
+  assert.equal(cheia.headers.get("Retry-After"), "5");
+  assert.equal(atual.consultas.length, antes, "nenhuma consulta, nem a carga das empresas");
+  liberar.resolve();
+  for (const resposta of await Promise.all(pendentes)) assert.equal(resposta.status, 200);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("cancelado entre a sondagem e a leitura do legado: o SELECT do conteúdo não sai", async t => {
+  ambientePublico(t);
+  const cancelar = new AbortController();
+  const atual = executorInstrumentado(true, async sql => {
+    if (/to_regclass\('public\.disponibilidade_config_legada'\)/.test(sql)) cancelar.abort();
+  });
+  const { GET, limite } = rotaComLimite(atual.db);
+  const url = urlPublica();
+  const resposta = await GET({ url: url.href, nextUrl: url, signal: cancelar.signal });
+  assert.equal(resposta.status, 500);
+  for (let i = 0; i < 5; i++) await setImmediate();
+  assert.ok(atual.consultas.some(c => /to_regclass\('public\.disponibilidade_config_legada'\)/.test(c.sql)), "a sondagem saiu");
+  assert.equal(atual.consultas.filter(c => /FROM disponibilidade_config_legada WHERE/.test(c.sql)).length, 0);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("um ramo falha e outro segue consultando: a vaga do pedido só volta quando ele termina, sem consultas novas", async t => {
+  ambientePublico(t);
+  const iniciouDesconto = Promise.withResolvers<void>();
+  const liberarDesconto = Promise.withResolvers<void>();
+  const falhar = Promise.withResolvers<void>();
+  const atual = executorInstrumentado(true, sql => {
+    if (/FROM public\.regras_desconto_pacote/.test(sql)) {
+      iniciouDesconto.resolve();
+      return liberarDesconto.promise;
+    }
+    if (/FROM bloqueios_agenda/.test(sql)) return falhar.promise.then(() => { throw new Error("falha simulada"); });
+  });
+  const { GET, limite } = rotaComLimite(atual.db);
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  const url = urlPublica();
+  const resposta = GET({ url: url.href, nextUrl: url });
+  await iniciouDesconto.promise;
+  falhar.resolve();
+  assert.equal((await resposta).status, 500);
+  assert.equal(limite.estado().pedidos, 1, "o ramo bloqueado ainda segura o pedido");
+  const feitas = atual.consultas.length;
+  liberarDesconto.resolve();
+  for (let i = 0; i < 10; i++) await setImmediate();
+  assert.equal(atual.consultas.length, feitas, "depois da falha, os ramos pendentes não iniciam consultas novas");
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });

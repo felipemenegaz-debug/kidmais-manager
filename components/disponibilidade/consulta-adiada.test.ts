@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
-import { agendarConsulta, ESPERA_TROCA_DE_MES_MS } from "./consulta-adiada.ts";
+import { readFileSync } from "node:fs";
+import { agendarConsulta, esperaDaConsulta, ESPERA_TROCA_DE_MES_MS, mensagemDoServidor, mudaDeMes } from "./consulta-adiada.ts";
 
 /** Relógio manual: as esperas só disparam quando o teste avança o tempo. */
 function relogioManual() {
@@ -98,4 +99,40 @@ test("erro real do último pedido aparece normalmente", async () => {
   relogio.avancar(0);
   await setImmediate();
   assert.deepEqual(eventos, ["erro:Error: falhou", "fim"]);
+});
+
+test("espera derivada no efeito: qualquer troca só de mês espera 300 ms; primeira carga, empresa ou convidados, na hora", () => {
+  const base = { ano: 2026, mes: 11, empresa: null, convidados: 30 };
+  assert.equal(esperaDaConsulta(null, base), 0, "primeira carga");
+  assert.equal(esperaDaConsulta(base, base), 0, "efeito repetido sem troca (StrictMode)");
+  // Setas, "voltar ao mês atual" e datas próximas mudam só ano/mês: todas esperam.
+  assert.equal(esperaDaConsulta(base, { ...base, mes: 0, ano: 2027 }), ESPERA_TROCA_DE_MES_MS);
+  assert.equal(esperaDaConsulta(base, { ...base, mes: 5 }), ESPERA_TROCA_DE_MES_MS);
+  assert.equal(esperaDaConsulta(base, { ...base, convidados: 40 }), 0);
+  assert.equal(esperaDaConsulta(base, { ...base, empresa: "buffet-a", mes: 5 }), 0);
+});
+
+test("tela: a espera é derivada no efeito (cobre setas, voltar ao mês atual e datas próximas), sem marcador só nas setas", () => {
+  const tela = readFileSync("components/disponibilidade/DisponibilidadePublica.tsx", "utf8");
+  assert.match(tela, /const esperaMs = esperaDaConsulta\(ultimaConsulta\.current, atual\);/);
+  assert.doesNotMatch(tela, /trocouDeMes/);
+});
+
+test("503 da agenda ocupada mostra a mensagem do servidor; códigos AGENDA_PUBLICA_ continuam; outros, a genérica", () => {
+  const ocupada = "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.";
+  assert.equal(mensagemDoServidor("DISPONIBILIDADE_OCUPADA", ocupada), ocupada);
+  assert.equal(mensagemDoServidor("AGENDA_PUBLICA_SEM_CONTEXTO", "Agenda indisponível."), "Agenda indisponível.");
+  assert.equal(mensagemDoServidor("ERRO_CONSULTA_DISPONIBILIDADE", "x"), null);
+  assert.equal(mensagemDoServidor(undefined, undefined), null);
+  const tela = readFileSync("components/disponibilidade/DisponibilidadePublica.tsx", "utf8");
+  assert.match(tela, /throw new AgendaPublicaIndisponivel\(mensagemDoServidor\(json\?\.codigo, json\?\.erro\)\)/);
+});
+
+test("voltar ao mês atual já no mês atual não liga o carregando (não haveria consulta para desligá-lo)", () => {
+  assert.equal(mudaDeMes({ ano: 2026, mes: 11 }, { ano: 2026, mes: 11 }), false);
+  assert.equal(mudaDeMes({ ano: 2026, mes: 11 }, { ano: 2027, mes: 11 }), true);
+  const tela = readFileSync("components/disponibilidade/DisponibilidadePublica.tsx", "utf8");
+  const voltar = tela.slice(tela.lastIndexOf("<button", tela.indexOf('aria-label="Voltar ao mês atual"')), tela.indexOf('aria-label="Voltar ao mês atual"'));
+  assert.match(voltar, /if \(mudaDeMes\(\{ ano, mes \}, \{ ano: hoje\.getFullYear\(\), mes: hoje\.getMonth\(\) \}\)\) \{\s*setCarregando\(true\);/);
+  assert.equal((voltar.match(/setCarregando\(true\)/g) ?? []).length, 1);
 });

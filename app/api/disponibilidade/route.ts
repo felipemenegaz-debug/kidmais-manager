@@ -10,15 +10,15 @@ import {
 import { escopoPublico } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import type { DbExecutor, DbQueryResult } from "@/lib/db/contracts";
-import { db as dbDoPool } from "@/lib/db/postgres";
+import { db } from "@/lib/db/postgres";
 import { SONDAGEM_AGENDA_UNIDADES } from "@/lib/db/sondagens-catalogo";
-import { limitarPublico } from "@/lib/http/limite-publico";
+import { carregarEmpresasAtivasPor, limitarPublico as limitarPublicoGeral } from "@/lib/http/limite-publico";
 import { convidadosDaConsulta } from "@/lib/fechamentos/convidados-consulta";
 import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
-import { consultaCancelada, limiteDaDisponibilidade } from "@/lib/disponibilidade/limite-consultas";
+import { consultaCancelada, limiteDaDisponibilidade, type PedidoLimitado } from "@/lib/disponibilidade/limite-consultas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,11 +32,38 @@ const consultasDeCatalogo = [
 ];
 
 // Toda consulta do GET passa pelo limite compartilhado do processo (lib/disponibilidade/limite-consultas.ts): no
-// máximo 4 em voo somando todos os pedidos. Neste arquivo, `db()` já é o executor limitado (inclui lerComercialPublico).
-const db = (): DbExecutor => limiteDaDisponibilidade.executor(dbDoPool());
+// máximo 4 em voo somando todos os pedidos, inclusive a carga de empresas do limite público.
+const pedidosAdmitidos = new WeakMap<object, PedidoLimitado>();
 
-function conexaoDaConsulta(signal?: AbortSignal): () => DbExecutor {
-  const executor = limiteDaDisponibilidade.executor(dbDoPool(), signal);
+function disponibilidadeOcupada() {
+  return NextResponse.json(
+    { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" },
+    { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * Limite público com a admissão ANTES dele: com o registro de empresas frio, o limite público carrega as empresas
+ * ativas pelo banco; aqui essa carga sai pelo executor limitado do pedido. Fila cheia = 503 sem consultar nada. A
+ * reserva fica para o GET; em 429 ou erro, é devolvida aqui.
+ */
+async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
+  const pedido = limiteDaDisponibilidade.entrarPedido();
+  if (!pedido) return disponibilidadeOcupada();
+  try {
+    const carga = pedido.executor(db());
+    const resposta = await limitarPublicoGeral(request, grupo, (limite) => carregarEmpresasAtivasPor(carga, limite));
+    if (resposta) pedido.encerrar();
+    else pedidosAdmitidos.set(request, pedido);
+    return resposta;
+  } catch (erro) {
+    pedido.encerrar();
+    throw erro;
+  }
+}
+
+function conexaoDaConsulta(pedido: PedidoLimitado, signal?: AbortSignal): () => DbExecutor {
+  const executor = pedido.executor(db(), signal);
   const catalogo = new Map<string, Promise<DbQueryResult<object>>>();
   const leitura: DbExecutor = {
     query<Row extends object>(sql: string, params?: readonly unknown[]) {
@@ -70,11 +97,11 @@ type ComercialLegado = {
   }>;
 };
 
-async function lerComercialPublico() {
+async function lerComercialPublico(conexao: DbExecutor) {
   // 128: banco quando a linha existe; senão o arquivo do disco (até a cópia). Arquivo ausente ou ilegível já vira listas
   // vazias dentro de lerConfigLegada; erro do banco NÃO vira vazio: sobe para o GET, que responde erro em vez de uma
   // agenda sem as regras comerciais.
-  const parsed = (await lerConfigLegada(db())) as ComercialLegado;
+  const parsed = (await lerConfigLegada(conexao)) as ComercialLegado;
 
   return {
     // Motivos/observações internas não saem pela API pública.
@@ -97,14 +124,10 @@ async function lerComercialPublico() {
 export async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
-  // Fila cheia: 503 sem consultar o banco (pedidos esperando não podem virar conexões novas).
-  const sairDoLimite = limiteDaDisponibilidade.entrarPedido();
-  if (!sairDoLimite) {
-    return NextResponse.json(
-      { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" },
-      { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
-    );
-  }
+  // Reservado no limitarPublico local acima. Sem reserva (não deveria acontecer), recusa como fila cheia.
+  const pedido = pedidosAdmitidos.get(request);
+  pedidosAdmitidos.delete(request);
+  if (!pedido) return disponibilidadeOcupada();
   try {
     const { searchParams } = new URL(request.url);
     const data = searchParams.get("data")?.trim();
@@ -118,7 +141,7 @@ export async function GET(request: NextRequest) {
         { status: 400 },
       );
     }
-    const db = conexaoDaConsulta(request.signal);
+    const db = conexaoDaConsulta(pedido, request.signal);
     // 2c-2: duração da festa (minutos) para os inícios do horário livre; sem ela, 4 horas.
     // E2b: o combinado conta como opção só com combinadosPublicos; desligado, as opções de antes (sem o campo).
     const saloesLivres = new Map<HorarioCandidatoPublico, string[]>();
@@ -149,7 +172,7 @@ export async function GET(request: NextRequest) {
       // usa. Com o campo, a tela ignora o 15% fixo e os descontos de data do arquivo (que a cotação não cobra); sem
       // empresa no escopo, sem o campo, e a tela segue pelo caminho antigo.
       codigo === null
-        ? Promise.all([lerComercialPublico(), escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)])
+        ? Promise.all([lerComercialPublico(db()), escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)])
             .then(([legado, descontosEmpresa]) => ({ ...legado, ...(descontosEmpresa ? { descontosEmpresa: descontosPorIdV1(descontosEmpresa) } : {}) }))
         : (escopo.empresaId ? descontosPublicosDaEmpresa(db(), escopo.empresaId) : Promise.resolve(null)).then((descontosEmpresa) => ({
             pacoteOverrides: [], descontos: [], ...(descontosEmpresa ? { descontosEmpresa } : {}),
@@ -203,6 +226,8 @@ export async function GET(request: NextRequest) {
       { status: 500 },
     );
   } finally {
-    sairDoLimite();
+    // Depois da 1ª falha do Promise.all, os ramos pendentes não iniciam consultas novas; a vaga do pedido volta quando
+    // as consultas já iniciadas terminarem.
+    pedido.encerrar();
   }
 }

@@ -5,6 +5,33 @@
  */
 export const ESPERA_TROCA_DE_MES_MS = 300;
 
+/** O que define a consulta do mês na tela. */
+export type ChaveConsulta = { ano: number; mes: number; empresa: string | null; convidados: number };
+
+export function mudaDeMes(antes: { ano: number; mes: number }, depois: { ano: number; mes: number }) {
+  return antes.ano !== depois.ano || antes.mes !== depois.mes;
+}
+
+/**
+ * Espera antes de consultar, derivada no efeito (vale para qualquer origem da troca: setas, "voltar ao mês atual",
+ * datas próximas): só ano/mês mudaram desde a última consulta = troca de mês (300 ms); primeira carga, outra empresa
+ * ou outro número de convidados = na hora.
+ */
+export function esperaDaConsulta(anterior: ChaveConsulta | null, atual: ChaveConsulta) {
+  const trocaDeMes = anterior !== null && anterior.empresa === atual.empresa && anterior.convidados === atual.convidados
+    && mudaDeMes(anterior, atual);
+  return trocaDeMes ? ESPERA_TROCA_DE_MES_MS : 0;
+}
+
+/**
+ * Mensagem do servidor que a tela mostra como veio: agenda pública sem contexto (AGENDA_PUBLICA_*) e agenda ocupada
+ * (DISPONIBILIDADE_OCUPADA, 503 do limite de consultas). Outras falhas: null (a tela usa a mensagem genérica).
+ */
+export function mensagemDoServidor(codigo: unknown, erro: unknown): string | null {
+  const c = String(codigo ?? "");
+  return (c.startsWith("AGENDA_PUBLICA_") || c === "DISPONIBILIDADE_OCUPADA") && typeof erro === "string" && erro ? erro : null;
+}
+
 type Relogio = {
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(id: unknown): void;
