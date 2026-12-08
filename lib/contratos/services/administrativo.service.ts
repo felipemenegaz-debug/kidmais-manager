@@ -401,6 +401,8 @@ type AcaoReserva = Extract<z.infer<typeof acaoContratoSchema>, { acao: 'renovar_
 async function operarReserva(tx: DbExecutor, a: { c: { id: string; fechamento_id: string }; v: ContratoVersaoRecord; s: SessaoAdmin; input: AcaoReserva }) {
     const { c, v, s, input } = a;
     if (input.acao === 'soltar_reserva') {
+        // r1 (Astra P2): a versão da URL é a da reserva (a tela manda as duas iguais); a auditoria e o histórico ficam nela.
+        if (input.versaoId !== v.id) conflito(MENSAGENS_RESERVA.reservaMudou);
         const solta = await soltarReservaPeloOperador(tx, c.id, { reservaId: input.reservaId, versaoId: input.versaoId }, s.usuario_id);
         await evento(tx, v, s, 'CONTRATO_RESERVA_SOLTA', { reservaId: solta.soltaId, versaoDaReserva: input.versaoId });
         return { soltaId: solta.soltaId };

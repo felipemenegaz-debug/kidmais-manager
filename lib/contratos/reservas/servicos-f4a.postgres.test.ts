@@ -1149,6 +1149,10 @@ test("F4a f4a-r3b nº 11: casos 1, 2, 4 e 7 pela liberação real (sucessão V1�
         assert.equal(lq.liberado, true); assert.equal(lq.reservaId, undefined);
         assert.deepEqual((await linhas(a, q.contrato)).map((r) => [r.id, r.encerramento]), [[rq, "TROCA_DE_DATA"]]);
         assert.deepEqual(await ocupa(a, q), [], "X não fica ocupada pela R encerrada");
+        // r1 (Astra P2): a tela não oferece "Reservar horário" à V2 que muda a data (o núcleo recusaria).
+        const h4 = await carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts").horarioDoContrato(executor(a), q.contrato, c.empresa);
+        assert.equal(h4?.tipo, "TROCA_DE_DATA");
+        assert.deepEqual(h4?.acoes, {});
 
         // Caso 4 sem R: V1 liberada com a chave desligada; a V2 para Y libera sem reserva e sem linha.
         const n = await emitido(a, c);
@@ -1573,12 +1577,12 @@ async function comFila<T>(a: Client, fila: Client[], corpo: (f: Falha) => Promis
   const f: Falha = { soltar: (x) => { barreiras.push(x); }, desfazer: (c) => { transacoes.push(c); }, esperar: (p) => { iniciadas.push(p); return p; } };
   g.__kidmaisPgPool = { query: original.query, connect: async () => { const cl = fila.shift() ?? a; return { query: (sql: string, v?: unknown[]) => cl.query(sql, v), release() {} }; } };
   try { return await corpo(f); } catch (erro) {
-    // 21.47 P3: no caminho de falha, solta as barreiras, desfaz a transação que segura o recurso e espera as operações
-    // iniciadas (com prazo) antes de devolver o pool; erros da limpeza não escondem o erro original, que sobe.
+    // 21.47 P3: no caminho de falha, solta as barreiras, desfaz a transação que segura o recurso e espera TODAS as operações
+    // iniciadas antes de devolver o pool (r1, Astra P3: sem prazo que devolva o pool com uma delas em curso; o teto é o
+    // timeout do próprio teste). Erros da limpeza não escondem o erro original, que sobe.
     for (const x of barreiras) x();
     for (const c of transacoes) await c.query("ROLLBACK").catch(() => undefined);
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([Promise.allSettled(iniciadas), new Promise((r) => { timer = setTimeout(r, 30_000); })]).finally(() => clearTimeout(timer));
+    await Promise.allSettled(iniciadas);
     throw erro;
   } finally { g.__kidmaisPgPool = original; }
 }
@@ -1843,7 +1847,7 @@ async function prazoDaReserva(a: Client, reservaId: string, expr: string) {
 test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; Renovar, Soltar e Reservar horário pela ação do contrato",
   { skip: !opt(), timeout: 900_000 }, async (t) => {
     if (!(await no146())) return t.skip("rodada do modelo 151: só o teste da tabela ausente");
-    await f4a(MODELO_146, async ({ a, c, operar }) => {
+    await f4a(MODELO_146, async ({ a, c, operar, adm }) => {
       const lt = carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts");
       const tx = executor(a);
       const volta = chave("on");
@@ -1942,6 +1946,17 @@ test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; R
           assert.equal(h7?.acoes.renovar, undefined);
           assert.equal(h7?.acoes.soltar?.reservaId, feita.reservaId);
         });
+
+        // r1 (Astra P2): V2 em preparação com a reserva da V1 aberta. Soltar pela URL da V2 com a versão V1 no corpo é 409 e
+        // não mexe na reserva; pela URL da V1 (a que a tela usa) solta e registra na V1.
+        const l2 = await propostaV2(a, c, operar, adm, l, { convidados: 31 });
+        const h8 = await lt.horarioDoContrato(tx, l.contrato, c.empresa);
+        assert.equal(h8?.tipo, "RESERVA_OUTRO_DESTINO");
+        assert.equal(h8?.acoes.soltar?.versaoId, l.v1);
+        await falha(operar(l2.v1, { acao: "soltar_reserva", reservaId: feita.reservaId, versaoId: l.v1 }, c.token, ctx(), c.empresa), 409, /A reserva mudou/);
+        assert.equal((await lt.reservasDaLista(tx, c.empresa, [l.contrato])).size, 1, "a divergência preserva a reserva");
+        assert.deepEqual(await operar(l.v1, { acao: "soltar_reserva", reservaId: feita.reservaId, versaoId: l.v1 }, c.token, ctx(), c.empresa), { soltaId: feita.reservaId });
+        assert.equal((await lt.reservasDaLista(tx, c.empresa, [l.contrato])).size, 0);
       } finally { volta(); }
     })();
   });

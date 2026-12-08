@@ -104,7 +104,7 @@ export async function horarioDoContrato(tx: DbExecutor, contratoId: string, empr
     const sinal = await lerSinalValido(tx, empresaId, f.id, f.configuracaoId);
     const vencida = reserva && !valeAgora(reserva.validaAte, l.agora);
     return situacaoHorario({
-        agora: l.agora, momento, cliente: l.snapshot!.contratante.nomeCompleto, d, versaoId: l.preparacao,
+        agora: l.agora, momento, cliente: l.snapshot!.contratante.nomeCompleto, d, dataDaContratacao: f.data, versaoId: l.preparacao,
         reserva, ultimaReservaId: hist?.ultima ?? null, versaoParticipou: hist?.participou ?? false, sinal,
         ocupanteDepoisDoPrazo: vencida ? await ocupanteDoDestino(tx, empresaId, f.id, reserva.destino) : null,
         chaveLigada: tabela && await criacaoAtiva(tx), tabela,
@@ -136,13 +136,18 @@ export async function reservasQueVencemEm24h(tx: DbExecutor, empresaId: string):
 export async function prazosParaCliente(tx: DbExecutor, contratoId: string, versaoId: string): Promise<{ reservaValidaAte: string | null; sinalAte: string | null; agora: string }> {
     const agora = (await tx.query<{ agora: string }>(`SELECT ${ISO('clock_timestamp()')} AS agora`)).rows[0]!.agora;
     if (!(await reservasInstaladas(tx))) return { reservaValidaAte: null, sinalAte: null, agora };
-    const r = (await tx.query<{ empresa: string; fechamento: string; cfg: string }>(
-        `SELECT r.empresa_id::text AS empresa, r.fechamento_id::text AS fechamento, f.configuracao_agenda_id::text AS cfg
+    // r1 (Astra P2): prazo, destino e fechamento num SELECT só, preso à versão (sem reler a reserva só pelo contrato).
+    const r = (await tx.query<{ empresa: string; fechamento: string; cfg: string; data: string; inicio: string; fim: string;
+        rcfg: string | null; unidade: string | null; salao: string | null; valida: string }>(
+        `SELECT r.empresa_id::text AS empresa, r.fechamento_id::text AS fechamento, f.configuracao_agenda_id::text AS cfg,
+                r.data_evento::text AS data, r.horario_inicio::text AS inicio, r.horario_fim::text AS fim,
+                r.configuracao_agenda_id::text AS rcfg, r.estabelecimento_id::text AS unidade, r.salao_id::text AS salao,
+                ${ISO('r.valida_ate')} AS valida
            FROM contrato_reservas_horario r JOIN fechamentos f ON f.id = r.fechamento_id AND f.empresa_id = r.empresa_id
           WHERE r.contrato_id = $1::uuid AND r.contrato_versao_id = $2::uuid AND r.encerramento IS NULL`, [contratoId, versaoId])).rows[0];
-    const aberta = r ? await lerReservaAberta(tx, contratoId) : null;
-    if (!r || !aberta) return { reservaValidaAte: null, sinalAte: null, agora };
+    if (!r) return { reservaValidaAte: null, sinalAte: null, agora };
+    const lugar = destino({ data: r.data, inicio: r.inicio, fim: r.fim, configuracaoId: r.rcfg, unidadeId: r.unidade, salaoId: r.salao });
     // Só a garantia no mesmo destino estende o prazo (21.2, linha 2); em outro destino a assinatura é recusada.
     const s = await lerSinalValido(tx, r.empresa, r.fechamento, r.cfg);
-    return { reservaValidaAte: aberta.validaAte, sinalAte: s && destinoConfere(aberta.destino, s.destino) ? s.ate : null, agora };
+    return { reservaValidaAte: r.valida, sinalAte: s && destinoConfere(lugar, s.destino) ? s.ate : null, agora };
 }

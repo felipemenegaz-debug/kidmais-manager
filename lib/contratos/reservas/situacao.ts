@@ -21,6 +21,8 @@ export type EntradaHorario = {
     cliente: string;
     /** D: destino documentado da versão em preparação ou liberada. */
     d: Destino | null;
+    /** X: data da contratação (fechamento). "Reservar horário" exige o documento e o sinal em X, como o núcleo (fontesEmX). */
+    dataDaContratacao: string;
     /** Versão em preparação ou liberada (a dos botões). */
     versaoId: string | null;
     /** R: reserva aberta do contrato (vencida também; o banco não fecha por prazo). */
@@ -44,7 +46,7 @@ export type AcoesHorario = {
 };
 
 export type TipoHorario = 'RESERVADO' | 'RESERVADO_COM_SINAL' | 'SINAL_OUTRO_DESTINO' | 'VENCIDA_LIVRE' | 'VENCIDA_TOMADA'
-    | 'RESERVA_OUTRO_DESTINO' | 'SINAL' | 'LEGADO' | 'NAO_RESERVADO';
+    | 'RESERVA_OUTRO_DESTINO' | 'SINAL' | 'LEGADO' | 'TROCA_DE_DATA' | 'NAO_RESERVADO';
 
 export type SituacaoHorario = {
     tipo: TipoHorario;
@@ -99,6 +101,8 @@ export const TEXTOS_HORARIO = {
     vencidaLivreSemChave: 'A reserva venceu, mas o horário ainda está livre.',
     vencidaTomada: 'Edite a festa e libere nova versão.',
     soltar: 'O horário volta a ficar livre na agenda. O link da cliente continua valendo, mas a assinatura depende de o horário ainda estar livre.',
+    soltarTomada: 'Encerra a reserva vencida. O horário continua ocupado na agenda.',
+    trocaDeData: 'Horário não reservado: esta versão muda a data da festa. A nova data fica garantida quando a cliente assinar, se ainda estiver livre.',
 } as const;
 
 /** F4b: resumo da reserva aberta na lista de contratos e na ficha da cliente (só o prazo da reserva; o sinal fica na tela do contrato). */
@@ -118,7 +122,10 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
     if (r) {
         const doDestino = destinoConfere(d, r.destino, 'DOCUMENTO') && r.versaoId === e.versaoId;
         const valida = valeAgora(r.validaAte, e.agora);
-        const avisoSoltar = sinalNoDestino ? `O horário continua garantido pelo sinal até ${prazoCurto(sinalNoDestino.ate)}.` : TEXTOS_HORARIO.soltar;
+        // F4b r1 (Astra P2): com o documento sem salão, o sinal só soma prazo se garantir o mesmo lugar que a reserva ocupa.
+        const sinalNaReserva = sinalNoDestino && destinoConfere(r.destino, sinalNoDestino.destino) ? sinalNoDestino : null;
+        const avisoSoltar = sinalNaReserva ? `O horário continua garantido pelo sinal até ${prazoCurto(sinalNaReserva.ate)}.`
+            : !valida && e.ocupanteDepoisDoPrazo ? TEXTOS_HORARIO.soltarTomada : TEXTOS_HORARIO.soltar;
         const soltar = { reservaId: r.id, versaoId: r.versaoId, aviso: avisoSoltar };
         const renovar = e.chaveLigada && e.tabela && e.momento === 'LIBERADO' && doDestino ? { renovar: { reservaId: r.id, versaoId: r.versaoId } } : {};
         if (!doDestino) {
@@ -133,18 +140,19 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
             return { ...base, tipo: 'SINAL_OUTRO_DESTINO', alerta: true,
                 frase: `O sinal garante ${rotuloDestino(s.destino)} até ${prazoCurto(s.ate)}; a versão liberada reserva ${rotuloDestino(r.destino)}${valida ? ` até ${prazoCurto(r.validaAte)}` : ''}.`,
                 detalhe: 'A assinatura da cliente será recusada enquanto os dois destinos forem diferentes. Libere uma versão no destino do sinal ou espere a garantia vencer.',
-                prazo: valida ? r.validaAte : null, acoes: { soltar, ...renovar } };
+                // Renovar é recusado pelo núcleo enquanto o sinal garante outro destino: só Soltar.
+                prazo: valida ? r.validaAte : null, acoes: { soltar } };
         }
         if (valida) {
-            const prazo = sinalNoDestino ? maior(sinalNoDestino.ate, r.validaAte) : r.validaAte;
-            return { ...base, tipo: sinalNoDestino ? 'RESERVADO_COM_SINAL' : 'RESERVADO', prazo, selo: seloVespera(prazo, e.agora),
-                frase: sinalNoDestino ? `Horário reservado até ${prazoCurto(prazo)}` : `Horário reservado para ${e.cliente} até ${prazoCurto(prazo)}`,
-                detalhe: sinalNoDestino ? `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}` : null, acoes: { soltar, ...renovar } };
+            const prazo = sinalNaReserva ? maior(sinalNaReserva.ate, r.validaAte) : r.validaAte;
+            return { ...base, tipo: sinalNaReserva ? 'RESERVADO_COM_SINAL' : 'RESERVADO', prazo, selo: seloVespera(prazo, e.agora),
+                frase: sinalNaReserva ? `Horário reservado até ${prazoCurto(prazo)}` : `Horário reservado para ${e.cliente} até ${prazoCurto(prazo)}`,
+                detalhe: sinalNaReserva ? `Sinal garante até ${prazoCurto(sinalNaReserva.ate)}` : null, acoes: { soltar, ...renovar } };
         }
-        if (sinalNoDestino) {
+        if (sinalNaReserva) {
             // Reserva vencida com o sinal ainda garantindo: sem "Renovar" como urgência (21.8.2).
-            return { ...base, tipo: 'RESERVADO_COM_SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
-                frase: `Reserva vencida em ${prazoCurto(r.validaAte)}`, detalhe: `O sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, acoes: { soltar } };
+            return { ...base, tipo: 'RESERVADO_COM_SINAL', prazo: sinalNaReserva.ate, selo: seloVespera(sinalNaReserva.ate, e.agora),
+                frase: `Reserva vencida em ${prazoCurto(r.validaAte)}`, detalhe: `O sinal garante até ${prazoCurto(sinalNaReserva.ate)}`, acoes: { soltar } };
         }
         if (e.ocupanteDepoisDoPrazo)
             return { ...base, tipo: 'VENCIDA_TOMADA', alerta: true,
@@ -155,12 +163,16 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
 
     const ativa = e.chaveLigada && e.tabela;
     if (e.momento === 'LIBERADO' && ativa && !e.versaoParticipou && e.versaoId) {
-        // D-F4-11 e 21.10.10: liberado antes da reserva automática.
-        const reservar = { reservar: { ultimaReservaId: e.ultimaReservaId, versaoId: e.versaoId } };
-        if (sinalNoDestino)
-            return { ...base, tipo: 'SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
-                frase: `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, detalhe: TEXTOS_HORARIO.legadoComSinal, acoes: reservar };
-        return { ...base, tipo: 'LEGADO', alerta: true, frase: TEXTOS_HORARIO.legado, acoes: reservar };
+        // F4b r1 (Astra P2): versão liberada sem linha porque muda a data (casos 4 a 6): o núcleo recusa "Reservar horário".
+        if (d.data !== e.dataDaContratacao) return { ...base, tipo: 'TROCA_DE_DATA', frase: TEXTOS_HORARIO.trocaDeData };
+        // D-F4-11 e 21.10.10: liberado antes da reserva automática. Com sinal em outro destino o núcleo recusa: sem botão.
+        if (!s || (sinalNoDestino && sinalNoDestino.destino.data === e.dataDaContratacao)) {
+            const reservar = { reservar: { ultimaReservaId: e.ultimaReservaId, versaoId: e.versaoId } };
+            if (sinalNoDestino)
+                return { ...base, tipo: 'SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
+                    frase: `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, detalhe: TEXTOS_HORARIO.legadoComSinal, acoes: reservar };
+            return { ...base, tipo: 'LEGADO', alerta: true, frase: TEXTOS_HORARIO.legado, acoes: reservar };
+        }
     }
     if (sinalNoDestino)
         return { ...base, tipo: 'SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),

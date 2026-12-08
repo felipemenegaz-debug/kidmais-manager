@@ -31,12 +31,13 @@ const cancelarCom = (adminFetch: unknown) => moduloReal('components/admin/Cancel
 });
 const cancelar = cancelarCom(async () => { throw new Error('rota não usada neste teste'); });
 
-function montar(responder: (url: string, init?: RequestInit) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista) {
+function montar(responder: (url: string, init?: RequestInit) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista, linhaReal = false) {
   const urls: string[] = [], abertos: string[] = [];
   const adminFetch = async (u: string, init?: RequestInit) => { urls.push(u); return responder(u, init); };
   const cancelar = cancelarCom(adminFetch);
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar, './LinhaReserva': { LinhaReserva: () => null },
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    './LinhaReserva': linhaReal ? moduloReal('components/admin/LinhaReserva.tsx', { './contratos-ux.module.css': cssFalso }) : { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch },
   });
   const render = () => tela.render('default', { onAbrir: (s: string) => abertos.push(s), filtroInicial });
@@ -431,4 +432,19 @@ test('Etapa 5: Para gerar de base NEGOCIADA mostra "Revisar proposta" ao lado de
     ['Gerar contrato', '/admin/fechamentos/1/revisao'], ['Revisar proposta', proposta],
     ['Gerar contrato', '/admin/fechamentos/2/revisao'],
   ]);
+});
+
+test('F4b (r1, Fable P2): a linha mostra o prazo da reserva com o selo de véspera; vencida em alerta; sem reserva, nada', async () => {
+  const m = montar(async () => ok({ itens: [
+    item(1, { reserva: { texto: 'Horário reservado até 11/12 12:00', selo: 'Vence amanhã', vencida: false } }),
+    item(2, { reserva: { texto: 'Reserva vencida em 08/12 10:00', selo: null, vencida: true } }),
+    item(3),
+  ], proximoCursor: null, contagens, importados: [] }), undefined, true);
+  const r = await m.ciclo();
+  const linhas = elementos(r).filter(e => typeof e.type === 'function' && (e.type as { name: string }).name === 'LinhaReserva')
+    .map(e => (e.type as (p: unknown) => { props: Record<string, unknown> })(e.props));
+  assert.equal(linhas.length, 2, 'só os contratos com reserva');
+  assert.deepEqual(linhas.map(l => texto(l)), ['Horário reservado até 11/12 12:00 Vence amanhã', 'Reserva vencida em 08/12 10:00']);
+  assert.deepEqual(linhas.map(l => l.props['data-vencida']), [undefined, true]);
+  assert.deepEqual(linhas.map(l => l.props.className), ['discreto', 'alertaTexto']);
 });

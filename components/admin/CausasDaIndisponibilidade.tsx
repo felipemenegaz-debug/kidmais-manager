@@ -55,13 +55,17 @@ const NOMES_ORIGEM: Record<OrigemOcupacao, string> = { CONFIRMADA: 'Festa', REVI
 const LINKS_ORIGEM: Record<OrigemOcupacao, string> = { CONFIRMADA: 'Abrir festa', REVISAO_DESTINO: 'Abrir festa', PRE_RESERVA: 'Abrir pedido', RESERVA_CONTRATO: 'Abrir contrato' };
 const NOME_ORIGEM = (o: OrigemOcupacao) => NOMES_ORIGEM[o];
 const LINK_ORIGEM = (o: OrigemOcupacao) => LINKS_ORIGEM[o];
-/** Prazo da reserva do contrato (" até dd/mm/aaaa hh:mm"), só para RESERVA_CONTRATO com o prazo lido. */
-const prazoDaReserva = (c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) =>
-  (c.origem === 'RESERVA_CONTRATO' && c.garantidaAte ? ` até ${formatarInstanteSP(c.garantidaAte)}` : '');
+// r1 (Fable P3): prazo curto, sem segundos nem fuso, no horário de São Paulo.
+const PRAZO = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Prazo da reserva do contrato (", até dd/mm/aaaa hh:mm"), só para RESERVA_CONTRATO com um instante válido. */
+const prazoDaReserva = (c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) => {
+  const t = c.origem === 'RESERVA_CONTRATO' && c.garantidaAte ? Date.parse(c.garantidaAte) : NaN;
+  return Number.isFinite(t) ? `, até ${PRAZO.format(new Date(t)).replace(', ', ' ')}` : '';
+};
 
 function tituloDaFesta(c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) {
   const nome = NOME_ORIGEM(c.origem);
-  return `${nome}${prazoDaReserva(c)} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
+  return `${nome} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''}${prazoDaReserva(c)} (${TEXTO_REGRA[c.regra]})`;
 }
 
 /**
@@ -75,7 +79,7 @@ export function resumoDasCausas(causas: CausaIndisponibilidade[]) {
     if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return c.texto;
     const quem = c.aniversariante ?? c.contratante;
     const aviso = c.aviso ? `, ${c.aviso.toLowerCase()}` : '';
-    return `${NOME_ORIGEM(c.origem)}${quem ? ` de ${quem}` : ''}${prazoDaReserva(c)} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
+    return `${NOME_ORIGEM(c.origem)}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim}${prazoDaReserva(c)} (${TEXTO_REGRA[c.regra]}${aviso})`;
   });
   return [...new Set(linhas)].join('; ');
 }
