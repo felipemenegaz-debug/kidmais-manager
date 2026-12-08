@@ -296,10 +296,12 @@ type EstadoFotografavel = {
 export function tituloDescontoDaFotografia(
   atual: Pick<EstadoFotografavel, "regra_desconto_pacote_id" | "regra_titulo" | "regra_percentual" | "desconto_percentual" | "anterior_regra_id" | "anterior_percentual" | "anterior_titulo">,
   informado?: string | null,
+  /** false quando a data da festa mudou sem cotação: o título vigente pode citar a promoção da data antiga (Astra r2 P2). */
+  reusarAnterior = true,
 ): string | null {
   if (informado !== undefined) return informado;
   const percentual = Number(atual.desconto_percentual);
-  if (atual.anterior_titulo != null && (atual.anterior_regra_id ?? null) === (atual.regra_desconto_pacote_id ?? null)
+  if (reusarAnterior && atual.anterior_titulo != null && (atual.anterior_regra_id ?? null) === (atual.regra_desconto_pacote_id ?? null)
     && Number(atual.anterior_percentual) === percentual) return atual.anterior_titulo;
   if (atual.regra_desconto_pacote_id && (atual.regra_percentual == null || Number(atual.regra_percentual) === percentual)) return atual.regra_titulo;
   if (percentual > 0) return `Desconto de ${textoPercentual(percentual)}% no pacote`;
@@ -314,7 +316,7 @@ export async function fotografarEstadoFechamento(
   tx: DbExecutor,
   fechamentoId: string,
   /** tituloDesconto: o título da cotação que gerou este estado (com a promoção da 154, quando houver). */
-  contexto: { motivo: string; atorUsuarioId: string | null; tituloDesconto?: string | null },
+  contexto: { motivo: string; atorUsuarioId: string | null; tituloDesconto?: string | null; reusarTituloAnterior?: boolean },
 ): Promise<{ id: string; empresaId: string | null } | null> {
   const motivo = contexto.motivo.trim();
   if (motivo.length < 3) {
@@ -388,7 +390,7 @@ export async function fotografarEstadoFechamento(
     [
       fechamentoId, atual.pacote_id, atual.codigo, atual.nome, atual.descricao, atual.duracao_minutos,
       atual.tabela_preco_id, atual.tabela_codigo, atual.tabela_nome, atual.preco_pacote_id, atual.regra_desconto_pacote_id,
-      atual.regra_desconto_pacote_id ? atual.regra_codigo : null, tituloDescontoDaFotografia(atual, contexto.tituloDesconto),
+      atual.regra_desconto_pacote_id ? atual.regra_codigo : null, tituloDescontoDaFotografia(atual, contexto.tituloDesconto, contexto.reusarTituloAnterior ?? true),
       atual.tipo_calculo, atual.convidados_min, atual.convidados_max, atual.categoria_preco_linha, atual.valor_linha,
       atual.categoria_horario, atual.categoria_preco_aplicada, atual.convidados, atual.convidados_faturados,
       atual.desconto_percentual, atual.valor_pacote_base, atual.valor_desconto_pacote, atual.valor_pacote_aplicado,

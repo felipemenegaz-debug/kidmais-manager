@@ -167,6 +167,8 @@ test('revisões: mesma festa mantém o desconto do dia gravado; trocar pacote, d
   assert.deepEqual([zero.pacote.desconto.percentual, zero.pacote.desconto.regraId, zero.pacote.desconto.aplicado, zero.valorDescontoPacote, zero.valorTotalTabela], [0, null, false, 0, 1434.56]);
   // Mesma regra e percentual: devolve o cálculo do catálogo sem tocar.
   assert.equal(manterDescontoDoDia(resumo(10, 'r10'), gravado, gravado).pacote.desconto.titulo, '10%');
+  // Astra r2 P2: mesmo devolvendo a cotação, a origem é a gravada (a fotografia vigente pode citar a promoção somada).
+  assert.equal(manterDescontoDoDia(resumo(10, 'r10'), gravado, gravado).pacote.desconto.origemGravada, true);
   // Horário livre (Astra r1 P1): mesma configuração, intervalo 14h–18h → 15h–19h (ou só o fim) recalcula.
   for (const troca of [{ pacoteId: P2 }, { dataEvento: '2026-12-04' }, { configuracaoAgendaId: 'c2' }, { horarioInicio: '15:00', horarioFim: '19:00' }, { horarioFim: '19:00' }]) {
     const destino = { pacoteId: P1, dataEvento: '2026-12-03', configuracaoAgendaId: 'c1', ...H, ...troca };

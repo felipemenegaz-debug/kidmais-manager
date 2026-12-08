@@ -35,7 +35,10 @@ export function manterDescontoDoDia<R extends ResumoComercial>(resumo: R, gravad
   if (!atual) return resumo;
   // 154 (Astra r1 P2): com promoção na cotação de agora, os mesmos percentuais não provam a mesma origem (a promoção gravada
   // pode ter acabado e outra, de mesmo percentual, começado). Só sem promoção a cotação atual é devolvida como está.
-  if (atual.regraId === gravado.regraDescontoPacoteId && atual.percentual === percentual && !atual.promocao) return resumo;
+  // Astra r2 P2: mesmo assim a origem é a gravada (a fotografia vigente pode citar uma promoção que já acabou e cujo percentual
+  // a regra do dia passou a cobrir); o título da nova fotografia vem da vigente, não desta cotação.
+  if (atual.regraId === gravado.regraDescontoPacoteId && atual.percentual === percentual && !atual.promocao)
+    return { ...resumo, pacote: { ...resumo.pacote, desconto: { ...atual, origemGravada: true } } };
   const base = resumo.valorTabelaPacoteBase;
   const { valor, aplicado } = descontoSobreBase(base, percentual);
   const mesmaRegra = atual.regraId !== null && atual.regraId === gravado.regraDescontoPacoteId;
