@@ -291,6 +291,33 @@ Se houver reaceite (por exemplo, de empresa que aceitou os Termos 2026-11-25 e q
 
 Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTES.md`. A publicação e o envio são operações remotas.
 
+### 9.3 Variante para quem já aceitou as versões 2026-12-02 (só o Aviso muda)
+
+Decisão de Felipe em 08/12/2026: a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **recebe só a comunicação** do Aviso `2026-12-07-privacidade`. Não há termo novo nem assinatura, porque Termos e DPA não mudaram. Ciência não é consentimento e a resposta não é condição para ligar a área da família.
+
+- **Passos 1, 2 e 4 (preencher o termo, gerar o PDF, assinar):** omitir.
+- **Passo 3 (comunicar):** aos mesmos destinatários, de contato@demerzellabs.com.br, com a comunicação abaixo e sem anexo.
+- **Passo 8 (sem assinatura):** não se aplica; não há termo a assinar.
+- **Passo 5 (ciência do Aviso):** pedir aos usuários a resposta "Li e estou ciente" e guardá-la com data e hora, se vier. Sem resposta, nada muda no uso.
+- **Passo 6 (guarda):** o e-mail de envio da comunicação e as ciências recebidas, em `.eml`.
+- **Registro (seção 6):** "Termos" e "DPA" com as versões 2026-12-02 e a anotação "mantido, aceito em [data]"; "Aviso (ciência)" com `2026-12-07-privacidade` e o SHA-256 do manifesto; "PDF assinado" e "Assinaturas" com "não aplicável"; "Comunicação" com a data de envio, o n.º de usuários e as ciências recebidas.
+
+Comunicação:
+
+> **Assunto:** Atualizamos o Aviso de privacidade do iA.Fest
+>
+> Publicamos o **Aviso de privacidade versão 2026-12-07-privacidade** — [link]/privacidade#area-familia. Os **Termos de uso** e o **Acordo de Tratamento de Dados** (versões 2026-12-02) **continuam os mesmos** e não precisam de nova assinatura.
+>
+> **O que muda: área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa.
+>
+> **O que você precisa fazer:** nada para continuar usando o sistema. Se puder, responda “Li e estou ciente” para registrarmos a ciência. Ciência não é consentimento.
+>
+> Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
+>
+> Dúvidas e pedidos sobre seus dados: contato@demerzellabs.com.br (encarregado: Felipe Menegaz).
+
+O envio é mensagem real a cliente: quem envia é Felipe.
+
 ## 10. Ativação da transcrição de voz (WHATSAPP_ATENDIMENTO_AUDIO)
 
 A chave `WHATSAPP_ATENDIMENTO_AUDIO` é **global do ambiente**: ligada, vale para toda empresa com direito ao atendimento com IA e assistente ligado. O worker **não** confere as evidências do passo 2 por empresa. A conferência pré-publicação (`whatsapp-audio-transcricao`) só confere provedor e origem da transcrição (OpenAI na origem oficial `https://api.openai.com`).
