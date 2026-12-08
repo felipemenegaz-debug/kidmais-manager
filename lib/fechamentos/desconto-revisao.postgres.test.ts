@@ -335,13 +335,35 @@ test("D3: revisões mantêm o desconto do dia gravado; trocar a data recalcula p
     if (await promocoesPacoteInstaladas(executor(a))) {
       const tituloDe = async () => (await a.query<{ t: string | null }>(`SELECT to_jsonb(r)->>'desconto_titulo' t FROM fechamento_revisoes r WHERE contrato_versao_id = $1::uuid`, [v2])).rows[0].t;
       assert.equal(await tituloDe(), null, "revisão operacional, mesma festa: sem título próprio");
+      // Promoção de pacote (5%, base festa) só na nova data: a cotação da troca soma 25% + 5% e o título cita a promoção.
       const D5 = dia(190);
-      const fonte2 = (await rs.fontesPreparacao(v2, executor(a)))!;
-      const revisao2 = (await a.query<{ revisao: number }>(`SELECT revisao FROM contrato_edicoes WHERE contrato_versao_id = $1`, [v2])).rows[0].revisao;
-      await operar(v2, { ...edicao(c, nativo, D5, AVISTA_4000), convidados: 31, revisao: revisao2, fonteHash: fonte2.fonteHash, adicionais: fonte2.adicionais }, c.token, ctxOp(), c.empresa);
-      const op2 = (await repo.buscarRevisaoDaVersao(v2, executor(a)))!.operacao;
-      assert.equal(op2.descontoPercentual, 25, "revisão operacional, trocou a data: regra vigente");
-      assert.equal(await tituloDe(), "25% de desconto todos os dias", "revisão operacional, trocou a data: título da cotação nova");
+      await a.query(`INSERT INTO empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual, pacote_percentual, dias_semana, base, ativa)
+          VALUES ($1::uuid, 'Promo Revisão', $2::date, $2::date, 0, 0, 0, 5, '{}'::smallint[], 'festa', true)`, [c.empresa, D5]);
+      // Cada salvamento é uma transação na tela: confere as decisões pendentes (validador diferido) antes e depois, senão a
+      // aprovação de um salvamento seria conferida só no fim, contra a revisão do seguinte.
+      const salvar = async (convidados: number) => {
+        await validarAgora(a);
+        const fonteN = (await rs.fontesPreparacao(v2, executor(a)))!;
+        const revisaoN = (await a.query<{ revisao: number }>(`SELECT revisao FROM contrato_edicoes WHERE contrato_versao_id = $1`, [v2])).rows[0].revisao;
+        await operar(v2, { ...edicao(c, nativo, D5, AVISTA_4000), convidados, revisao: revisaoN, fonteHash: fonteN.fonteHash, adicionais: fonteN.adicionais }, c.token, ctxOp(), c.empresa);
+        await validarAgora(a);
+        return (await repo.buscarRevisaoDaVersao(v2, executor(a)))!.operacao;
+      };
+      const op2 = await salvar(31);
+      assert.equal(op2.descontoPercentual, 30, "revisão operacional, trocou a data: dia 25% + promoção 5%");
+      const titulo = await tituloDe();
+      assert.match(titulo ?? "", /Promo Revisão/, "revisão operacional, trocou a data: título da cotação nova, com a promoção");
+      // Astra r5 P2: um segundo salvamento só com convidados mantém o desconto da preparação e não apaga o título dela.
+      const op3 = await salvar(32);
+      assert.equal(op3.descontoPercentual, 30, "segundo salvamento: desconto da preparação mantido");
+      assert.equal(await tituloDe(), titulo, "segundo salvamento: título da cotação mantido");
+      // Aplicar (assinar a nova versão): a nova fotografia cita a promoção pelo título guardado na revisão.
+      await congelarEAssinarKidmais(a, operar, v2, c.empresa, c.token, nativo.tokenRepresentante);
+      await assinarComoCliente(gerado.contrato.id, assinada.cpf);
+      await validarAgora(a);
+      const foto = (await a.query<{ t: string | null; pct: string }>(`SELECT titulo_regra_desconto t, desconto_percentual::text pct FROM fechamento_pacote_snapshots WHERE fechamento_id = $1::uuid ORDER BY sequencia DESC LIMIT 1`, [assinada.fechamento])).rows[0];
+      assert.equal(Number(foto.pct), 30, "fotografia aplicada: 30%");
+      assert.equal(foto.t, titulo, "fotografia aplicada: título da cotação da revisão");
     }
   });
 });
