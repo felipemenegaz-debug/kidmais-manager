@@ -1,5 +1,5 @@
 -- Somente leitura. Confere a tabela de promoções inteira como a 154 a deixa (colunas, padrões das novas, restrições com definição
--- integral, índice, gatilho e corpo da função da 154) e a ausência do gatilho, da função e do CHECK de percentuais da 153. Com a 154
+-- integral, índice, gatilho e corpo da função da 154), a coluna fechamento_revisoes.desconto_titulo (texto, nula, sem padrão) e a ausência do gatilho, da função e do CHECK de percentuais da 153. Com a 154
 -- presente, é também a evidência vigente da 153 (gen.SUCESSORA_DE_CORPO).
 DO $$
 DECLARE
@@ -59,5 +59,10 @@ BEGIN
         FROM pg_proc p WHERE p.oid = to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()'))
      IS DISTINCT FROM '48d6e530a8c17ecdf647d4692437d70239f707f2bc1484017e13cedc4696539c' THEN
     RAISE EXCEPTION '154: definição divergente de kidmais154_promocao_sem_sobreposicao()';
+  END IF;
+  IF (SELECT format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':' || a.atthasdef FROM pg_attribute a
+       WHERE a.attrelid = to_regclass('public.fechamento_revisoes') AND a.attname = 'desconto_titulo' AND NOT a.attisdropped)
+     IS DISTINCT FROM 'text:false:false' THEN
+    RAISE EXCEPTION '154: coluna fechamento_revisoes.desconto_titulo ausente ou divergente';
   END IF;
 END $$;

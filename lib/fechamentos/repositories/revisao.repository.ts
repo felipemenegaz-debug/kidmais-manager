@@ -1,5 +1,6 @@
 import {escolhasDisponiveis,colunasEscolhas} from './escolhas-buffet';
 import { fotografarEstadoFechamento } from '../services/pacote-snapshot';
+import { promocoesPacoteInstaladas } from '../../comercial/promocoes-pacote-db.ts';
 import type { DbExecutor } from '../../db/contracts';
 import { db } from '../../db/postgres';
 import { aplicarSalaoDaRevisao, hashVersaoInstalada, recalcularHashRevisao } from '../../agenda/salao-festa';
@@ -22,6 +23,8 @@ export type RevisaoOperacional = {
     hold_destino_adquirido_em: string | null;
     revisao_comercial_aprovada: number | null;
     congelado_documento_id: string | null;
+    /** 154: título do desconto da cotação desta preparação (nulo sem cotação nova ou sem a 154). */
+    desconto_titulo?: string | null;
     operacao: FechamentoRecord;
 };
 const camel = (key: string) => key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -104,9 +107,12 @@ export async function criarRevisaoOperacionalRegistro(tx: DbExecutor, input: {
     await tx.query(`INSERT INTO fechamento_revisao_adicionais(fechamento_revisao_id,${camposItens.join(',')}) SELECT $1,${camposItens.join(',')} FROM fechamento_adicionais WHERE fechamento_id=$2`, [input.id, input.fechamentoId]);
     await recalcularHashRevisao(tx, input.id);
 }
-export async function salvarOperacaoPreparada(tx: DbExecutor, r: RevisaoOperacional, f: FechamentoRecord, itens: FechamentoAdicionalRecord[], usuarioId: string, motivo: string) {
+export async function salvarOperacaoPreparada(tx: DbExecutor, r: RevisaoOperacional, f: FechamentoRecord, itens: FechamentoAdicionalRecord[], usuarioId: string, motivo: string, tituloDesconto: string | null = null) {
     const camposOperacao=await camposDisponiveis(tx);
     await tx.query(`UPDATE fechamento_revisoes SET ${camposOperacao.map((k, i) => k + '=$' + (i + 2)).join(',')},motivo=$${camposOperacao.length + 2},atualizado_por_usuario_id=$${camposOperacao.length + 3} WHERE id=$1`, [r.id, ...camposOperacao.map(k => f[camel(k) as keyof FechamentoRecord] ?? null), motivo, usuarioId]);
+    // 154 (Astra r4 P2): o título da cotação desta preparação chega à fotografia aplicada; sem a 154 não há onde guardar.
+    if (await promocoesPacoteInstaladas(tx))
+        await tx.query('UPDATE fechamento_revisoes SET desconto_titulo=$2 WHERE id=$1', [r.id, tituloDesconto]);
     await tx.query('DELETE FROM fechamento_revisao_adicionais WHERE fechamento_revisao_id=$1', [r.id]);
     for (const a of itens)
         await tx.query(`INSERT INTO fechamento_revisao_adicionais(fechamento_revisao_id,${camposItens.join(',')}) VALUES(${Array.from({ length: camposItens.length + 1 }, (_, i) => '$' + (i + 1)).join(',')})`, [r.id, ...camposItens.map(k => a[camel(k) as keyof FechamentoAdicionalRecord] ?? null)]);
@@ -119,9 +125,11 @@ export async function salvarOperacaoPreparada(tx: DbExecutor, r: RevisaoOperacio
 }
 export async function aplicarOperacaoPreparada(tx: DbExecutor, r: RevisaoOperacional, atorUsuarioId: string | null = null) {
     const camposOperacao=await camposDisponiveis(tx);
-    // Astra r2 P2 (154): a revisão operacional não guarda o título da cotação; se a data muda, a fotografia não reaproveita
-    // o título vigente (poderia atribuir o desconto à promoção da data antiga) e cai no da regra ou no texto neutro.
-    const mesmaData = (await tx.query<{ mesma: boolean }>("SELECT f.data_evento IS NOT DISTINCT FROM r.data_evento AS mesma FROM fechamento_revisoes r JOIN fechamentos f ON f.id=r.fechamento_id WHERE r.id=$1", [r.id])).rows[0]?.mesma !== false;
+    // 154: com a cotação desta preparação, o título dela (com a promoção) vai à fotografia (Astra r4 P2). Sem ele (preço histórico,
+    // desconto mantido da festa fechada ou banco sem a 154), se a data muda a fotografia não reaproveita o título vigente, que
+    // poderia citar a promoção da data antiga (Astra r2 P2): cai no da regra ou no texto neutro.
+    const origem = (await tx.query<{ mesma: boolean; titulo: string | null }>("SELECT f.data_evento IS NOT DISTINCT FROM r.data_evento AS mesma, to_jsonb(r)->>'desconto_titulo' AS titulo FROM fechamento_revisoes r JOIN fechamentos f ON f.id=r.fechamento_id WHERE r.id=$1", [r.id])).rows[0];
+    const contextoTitulo = origem?.titulo != null ? { tituloDesconto: origem.titulo } : { reusarTituloAnterior: origem?.mesma !== false };
     await tx.query(`UPDATE fechamentos f SET ${camposOperacao.map(k => `${k}=r.${k}`).join(',')} FROM fechamento_revisoes r WHERE r.id=$1 AND f.id=r.fechamento_id`, [r.id]);
     await tx.query('DELETE FROM fechamento_adicionais WHERE fechamento_id=$1', [r.fechamento_id]);
     await tx.query(`INSERT INTO fechamento_adicionais(fechamento_id,${camposItens.join(',')}) SELECT $2,${camposItens.join(',')} FROM fechamento_revisao_adicionais WHERE fechamento_revisao_id=$1`, [r.id, r.fechamento_id]);
@@ -131,6 +139,6 @@ export async function aplicarOperacaoPreparada(tx: DbExecutor, r: RevisaoOperaci
     if (referencia.recusa) recusarEstadoDocumental(referencia.recusa, 'APLICACAO_REVISAO_OPERACIONAL');
     await aplicarSalaoDaRevisao(tx, r.id, 'APLICACAO_REVISAO_OPERACIONAL', 'ACEITE_PUBLICO');
     await tx.query("UPDATE fechamento_revisoes SET estado='APLICADA',aplicado_em=clock_timestamp() WHERE id=$1", [r.id]);
-    const fotografia = await fotografarEstadoFechamento(tx, r.fechamento_id, { motivo: r.motivo, atorUsuarioId, reusarTituloAnterior: mesmaData });
+    const fotografia = await fotografarEstadoFechamento(tx, r.fechamento_id, { motivo: r.motivo, atorUsuarioId, ...contextoTitulo });
     return fotografia?.id ?? null;
 }
