@@ -510,3 +510,31 @@ test("rodada 2 (P1 privacidade): lacuna sem campanha marca o cartão anonimizado
   assert.ok(item, "o cartão anonimizado conta na lacuna");
   assert.equal(item!.anonimizado, true);
 });
+
+test("detalhe do movimento: a referência da linha vem das oportunidades do movimento, como no resumo (origens diferentes na mesma campanha)", () => {
+  // Mesma campanha: o contato do período (safra) chegou pelo Instagram; o contrato assinado no período (movimento) é de
+  // um contato de outubro, que chegou pelo Google. A primeira oportunidade da safra não pode dar a origem do movimento.
+  const b: BaseConversao = { medidoDesde: "2026-10-01", conversasSemCartao: 0, lancamentos: [], sinais: [], correcoes: [],
+    oportunidades: [
+      op("s1", { nome: "Safra" }),
+      op("m1", { nome: "Movimento", tipo: "FECHAMENTO", fechamentoId: "fm1", contatoEm: "2026-10-05", inicioEm: "2026-10-05", origemCodigo: "GOOGLE" }),
+    ],
+    contratos: [{ id: "cm1", oportunidadeId: "m1", nome: "Movimento", assinadoEm: "2026-11-20", canceladoEm: null, valorCentavos: 300000, importado: false }] };
+  const r = montarResumoConversao(b, filtro());
+  const ref = (l: { chave: string; tipo: string; campanhaId: string | null; campanhaNome: string | null; comoConheceu: string | null }) =>
+    ({ chave: l.chave, tipo: l.tipo, campanhaId: l.campanhaId, campanhaNome: l.campanhaNome, comoConheceu: l.comoConheceu });
+  const safra = r.safra.linhas.find((l) => l.chave === "campanha:ig")!;
+  const movimento = r.movimento.linhas.find((l) => l.chave === "campanha:ig")!;
+  assert.equal(safra.comoConheceu, "INSTAGRAM");
+  assert.equal(movimento.comoConheceu, "GOOGLE");
+  const dm = montarDetalheConversao(b, filtro(), { leitura: "MOVIMENTO", indicador: "contratos", linha: "campanha:ig" });
+  assert.equal(dm.quantidade, 1);
+  assert.deepEqual(dm.linhaRef, ref(movimento), "o detalhe do movimento repete a linha do resumo do movimento");
+  const ds = montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador: "contatos", linha: "campanha:ig" });
+  assert.deepEqual(ds.linhaRef, ref(safra), "o detalhe da safra continua com a linha da safra");
+  // Linha que só existe na safra, pedida no movimento: lista vazia (0), com a referência da única leitura que a tem.
+  const soSafra: BaseConversao = { ...b, oportunidades: [b.oportunidades[0]], contratos: [] };
+  const vazio = montarDetalheConversao(soSafra, filtro(), { leitura: "MOVIMENTO", indicador: "contratos", linha: "campanha:ig" });
+  assert.equal(vazio.quantidade, 0);
+  assert.equal(vazio.linhaRef.comoConheceu, "INSTAGRAM");
+});

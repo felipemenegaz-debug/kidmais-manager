@@ -4,9 +4,9 @@ import type { MouseEvent } from 'react';
 import OrigemPainel from './OrigemPainel';
 import type { BlocoLeitura, DetalheConversao, Indicador, ItemSemCampanha, LinhaResultado, ResumoConversao } from '@/lib/marketing/conversao-campanha';
 import {
-  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, DETALHES_MOVIMENTO, DETALHES_SAFRA, TAXA_PRINCIPAL, TAXAS_DETALHE, autoriaTexto, canaisTexto,
+  COLUNAS_MOVIMENTO, COLUNAS_SAFRA, DETALHES_MOVIMENTO, DETALHES_SAFRA, NOTA_SOMA_DAS_LINHAS, TAXA_PRINCIPAL, TAXAS_DETALHE, autoriaTexto, canaisTexto,
   cliquesDoMesmoPeriodo, consultaDosFiltros, devolverFoco, estadoDaCarga, itemTexto, levarAoDetalhe, linksDaTaxa, motivoTexto, nomeDaLinhaConversao, nomeDaOrigemCorrigida,
-  partesDaTaxa, semOcorrenciasTexto, semValorTexto, separarPorOcorrencia, unidadeTexto, urlConversao, valorComSubtotalTexto, valorDaCelula, valorTexto,
+  partesDaTaxa, semOcorrenciasTexto, semValorTexto, separarPorOcorrencia, somaDasLinhasPassaDoTotal, unidadeTexto, urlConversao, valorComSubtotalTexto, valorDaCelula, valorTexto,
 } from '@/lib/marketing/conversao-ui';
 import type { TipoColuna } from '@/lib/marketing/conversao-ui';
 import { dataBr, reais } from '@/lib/marketing/apresentacao';
@@ -165,6 +165,7 @@ function Bloco({ titulo, id, descricao, bloco, origens, abrir, ocupado }: { titu
           </tr>;
         })}</tbody>
       </table></div>
+      {somaDasLinhasPassaDoTotal(bloco, colunas) && <p className={styles.muted}>{NOTA_SOMA_DAS_LINHAS}</p>}
       <MaisDetalhes bloco={bloco} origens={origens} pedir={pedir} />
     </>}
   </section>;

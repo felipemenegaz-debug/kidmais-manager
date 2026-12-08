@@ -954,9 +954,13 @@ export function montarDetalheConversao(base: BaseConversao, filtro: FiltroConver
   const opsDaLinha = [...(ctx.porLinha.SAFRA.get(pedido.linha) ?? []), ...(ctx.porLinha.MOVIMENTO.get(pedido.linha) ?? [])];
   if (pedido.linha !== LINHA_TOTAL && !opsDaLinha.length) throw new MarketingError("MARKETING_LINHA_INVALIDA", "Linha desconhecida.", 400);
   const { ind, itens } = indicador(ctx, pedido.leitura, pedido.indicador, pedido.linha);
+  // A referência vem da leitura pedida, como no resumo (bloco): na mesma campanha, a primeira oportunidade da safra e a
+  // do movimento podem ter origens diferentes, e o `comoConheceu` do detalhe tem de ser o da linha que o resumo mostrou.
+  // Linha sem oportunidade na leitura pedida (lista vazia) não aparece no resumo dela: vale a da outra leitura.
+  const opsDaLeitura = ctx.porLinha[pedido.leitura].get(pedido.linha) ?? [];
   const linhaRef: LinhaRef = pedido.linha === LINHA_TOTAL
     ? { chave: LINHA_TOTAL, tipo: "TOTAL", campanhaId: null, campanhaNome: null, comoConheceu: null }
-    : ctx.linha.get(opsDaLinha[0].id)!;
+    : ctx.linha.get((opsDaLeitura[0] ?? opsDaLinha[0]).id)!;
   return {
     ...cabecalho(base, filtro, ctx), leitura: pedido.leitura, indicador: pedido.indicador, linha: pedido.linha, linhaRef,
     unidade: ind.unidade, quantidade: ind.quantidade, valorCentavos: ind.valorCentavos, ...(ind.semValor !== undefined ? { semValor: ind.semValor } : {}),
