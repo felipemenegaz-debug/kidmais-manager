@@ -14,9 +14,11 @@ import { fonteDoDocumentoContrato } from "../documento/fonte.ts";
 import type { ConteudoModelo } from "./conteudo.ts";
 import { conferidaDe, contratadaEfetiva } from "./contratada.ts";
 import {
-  METODO_CORRECAO, arquivoDaImportacaoContrato, corrigirModeloEmUso, descartarImportacaoContrato, desativarModeloContrato, gravarLeituraContrato,
-  lerImportacaoContrato, modeloContratoAtivo, painelModeloContrato, publicarModeloContrato, registrarImportacaoContrato, salvarRevisaoContrato,
+  METODO_CORRECAO, METODO_DO_ZERO, arquivoDaImportacaoContrato, corrigirModeloEmUso, criarModeloDoZero, descartarImportacaoContrato, desativarModeloContrato,
+  gravarLeituraContrato, lerImportacaoContrato, modeloContratoAtivo, painelModeloContrato, pdfDoModeloEmUso, publicarModeloContrato, registrarImportacaoContrato,
+  salvarRevisaoContrato,
 } from "./servico.ts";
+import { ESQUELETO_CONTRATO, NOME_RASCUNHO_DO_ZERO } from "./esqueleto.ts";
 
 /**
  * Corrigir o modelo em uso e deixar de usar o modelo próprio (04/12/2026), no PostgreSQL DESCARTÁVEL, sem migration:
@@ -361,4 +363,86 @@ test("sem modelo próprio: outro buffet → SEM_CONTRATO (a geração recusa); K
   } finally {
     await client.query("ROLLBACK");
   }
+});
+
+test("Documentos, criar do zero: rascunho com o esqueleto, sem PDF nem IA; reabre o mesmo; publicar recusa com a marca e aceita depois de escrito", async () => {
+  const e = await empresa("Z1");
+  const aberto = await emTransacao(() => criarModeloDoZero(tx, gestao(e), autor()));
+  assert.equal(aberto.reaberto, false);
+  const lido = await emTransacao(() => lerImportacaoContrato(tx, e, aberto.id));
+  assert.equal(lido.situacao, "RASCUNHO");
+  assert.equal(lido.doZero, true);
+  assert.equal(lido.correcao, false);
+  assert.equal(lido.correcaoDe, null);
+  assert.equal(lido.arquivoNome, NOME_RASCUNHO_DO_ZERO);
+  assert.deepEqual(lido.revisao, { conteudo: ESQUELETO_CONTRATO, avisos: [] });
+  const bruto = (await client.query<{ metodo: string; leitura: unknown; provedor: string | null; arquivo_bytes: Buffer; arquivo_sha256: string }>(
+    `SELECT metodo, leitura, provedor, arquivo_bytes, arquivo_sha256 FROM importacoes_comerciais WHERE id = $1::uuid`, [aberto.id])).rows[0];
+  assert.equal(bruto.metodo, METODO_DO_ZERO);
+  assert.equal(bruto.leitura, null);
+  assert.equal(bruto.provedor, null, "sem IA");
+  assert.equal(bruto.arquivo_sha256, createHash("sha256").update(bruto.arquivo_bytes).digest("hex"));
+  await assert.rejects(emTransacao(() => arquivoDaImportacaoContrato(tx, e, aberto.id)), codigo("DO_ZERO_SEM_PDF", 409));
+  // Pedir de novo reabre o mesmo rascunho.
+  assert.deepEqual(await emTransacao(() => criarModeloDoZero(tx, gestao(e), autor())), { id: aberto.id, reaberto: true });
+  assert.deepEqual((await emTransacao(() => painelModeloContrato(tx, e))).rascunhos.map((r) => [r.id, r.doZero]), [[aberto.id, true]]);
+  // Esqueleto recém-criado (razão social e cidade vazias, marcas nas cláusulas): a recusa diz onde estão as marcas (Astra r1).
+  await assert.rejects(publicar(e, aberto.id, lido.versao, ESQUELETO_CONTRATO), (err: { code?: string; message?: string }) =>
+    err.code === "MODELO_INCOMPLETO" && /em: Cláusula 1, Cláusula 2, Cláusula 3, Cláusula 4, Cláusula 5\.$/.test(err.message ?? ""));
+  // Contratada e cidade preenchidas, marca ainda no texto: publicar recusa e não grava versão.
+  const comMarca: ConteudoModelo = { ...ESQUELETO_CONTRATO, contratada: D1.contratada, cidadeAssinatura: "Goiânia/GO" };
+  const salvo = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, lido.versao, { conteudo: comMarca, avisos: [] }));
+  await assert.rejects(publicar(e, aberto.id, salvo.versao, comMarca), (err: { code?: string; message?: string }) =>
+    err.code === "MODELO_INCOMPLETO" && /escreva aqui/.test(err.message ?? ""));
+  assert.deepEqual(await linhas(e), []);
+  // Cláusulas escritas, mas a marca na cidade da assinatura: recusa e diz onde (revisão Astra r1).
+  const escritoSemCidade: ConteudoModelo = { ...comMarca, cidadeAssinatura: "[escreva aqui a cidade]", clausulas: comMarca.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\[escreva aqui[^\]]*\]/g, "Texto do buffet.") })) };
+  const salvoC = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, salvo.versao, { conteudo: escritoSemCidade, avisos: [] }));
+  await assert.rejects(publicar(e, aberto.id, salvoC.versao, escritoSemCidade), (err: { code?: string; message?: string }) =>
+    err.code === "MODELO_INCOMPLETO" && /em: a cidade da assinatura\.$/.test(err.message ?? ""));
+  assert.deepEqual(await linhas(e), []);
+  // Escrito: publica a versão 1.
+  const escrito: ConteudoModelo = { ...comMarca, clausulas: comMarca.clausulas.map((c) => ({ ...c, texto: c.texto.replace(/\[escreva aqui[^\]]*\]/g, "Texto do buffet.") })) };
+  const salvo2 = await emTransacao(() => salvarRevisaoContrato(tx, ctx(e), aberto.id, salvoC.versao, { conteudo: escrito, avisos: [] }));
+  const pub = await publicar(e, aberto.id, salvo2.versao, escrito);
+  assert.equal(pub.versao, 1);
+  assert.deepEqual((await modeloContratoAtivo(tx, e))?.conteudo.clausulas, escrito.clausulas);
+  // Publicado, um novo "criar do zero" abre OUTRO rascunho (o anterior não é mais rascunho).
+  const outro = await emTransacao(() => criarModeloDoZero(tx, gestao(e), autor()));
+  assert.equal(outro.reaberto, false);
+  assert.notEqual(outro.id, aberto.id);
+});
+
+test("Documentos, criar do zero: sem Gestão → 403 sem gravar nada", async () => {
+  const e = await empresa("Z2");
+  await assert.rejects(emTransacao(() => criarModeloDoZero(tx, equipe(e), autor())), codigo("PAPEL_NAO_AUTORIZADO", 403));
+  assert.equal((await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM importacoes_comerciais WHERE empresa_id = $1::uuid`, [e])).rows[0].n, 0);
+});
+
+test("Documentos, ver em PDF: a versão em uso vira PDF; outra versão ou sem modelo → 409; nada gravado", async () => {
+  const m = await comModeloPublicado("Z3");
+  const visto = await emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId.toUpperCase()));
+  assert.equal(visto.versao, 1);
+  assert.equal(Buffer.from(visto.pdf).subarray(0, 5).toString("latin1"), "%PDF-");
+  assert.match(visto.modeloCodigo, /_V1$/);
+  // Versão 2 em uso: o PDF se identifica como a versão 2 e o modelo dela, não como a prévia "V1" (revisão Astra r1).
+  const aberto = await emTransacao(() => corrigirModeloEmUso(tx, gestao(m.empresa), autor(), m.modeloId));
+  const lido = await emTransacao(() => lerImportacaoContrato(tx, m.empresa, aberto.id));
+  const v2 = await publicar(m.empresa, aberto.id, lido.versao, lido.revisao!.conteudo);
+  assert.equal(v2.versao, 2);
+  const visto2 = await emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, v2.modeloId));
+  assert.equal(visto2.versao, 2);
+  assert.equal(visto2.modeloCodigo, `EMPRESA_${v2.modeloId.replaceAll("-", "").slice(0, 12).toUpperCase()}_V2`);
+  // O rodapé do PDF (texto sem compressão) identifica o modelo ativo e a versão 2, nunca a prévia "V1" (revisão Astra r2).
+  const textoPdf = Buffer.from(visto2.pdf).toString("latin1");
+  assert.ok(textoPdf.includes(`${visto2.modeloCodigo} `), "código do modelo ativo no rodapé");
+  assert.ok(textoPdf.includes("Template V2"), "rodapé com a versão 2");
+  assert.ok(!textoPdf.includes("Template V1"), "nunca o rodapé da prévia");
+  await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId)), codigo("MODELO_EM_USO_MUDOU", 409));
+  m.modeloId = v2.modeloId;
+  await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, randomUUID())), codigo("MODELO_EM_USO_MUDOU", 409));
+  await emTransacao(() => desativarModeloContrato(tx, gestao(m.empresa), autor(), m.modeloId));
+  await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, m.empresa, m.modeloId)), codigo("SEM_MODELO_ATIVO", 409));
+  const vazia = await empresa("Z4");
+  await assert.rejects(emTransacao(() => pdfDoModeloEmUso(tx, vazia, m.modeloId)), codigo("SEM_MODELO_ATIVO", 409));
 });

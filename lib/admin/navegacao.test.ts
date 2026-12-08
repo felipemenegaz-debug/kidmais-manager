@@ -38,7 +38,7 @@ test('a navegação só lista páginas existentes e esconde configuração sem G
         'Salões',
         'Pacotes',
         'Itens do Buffet',
-        'Importar documentos',
+        'Documentos',
         'Usuários e acessos',
         'Descontos e formas de pagamento',
         'Meta',
@@ -81,8 +81,8 @@ test('hub de Configurações: cartões da plataforma só para a plataforma; da e
     // 083: o WhatsApp é da empresa — a Gestão de uma contratante vê e conecta o próprio número.
     // 083: o WhatsApp é da empresa. Desde 04/12/2026 ele fica dentro da página Meta (um botão só no menu).
     assert.equal(configuracaoVisivel('/admin/configuracoes/meta', empresaSemPlataforma), true, 'Gestão da contratante vê o WhatsApp e a Meta da empresa');
-    // 23/10/2026: o PDF de Pacotes saiu do hub e do menu (sem autoridade registrada, a regra genérica vale); Importar documentos é de Gestão.
-    assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', empresaSemPlataforma), true);
+    // 23/10/2026: o PDF de Pacotes saiu do hub e do menu (sem autoridade registrada, a regra genérica vale); Documentos é de Gestão.
+    assert.equal(configuracaoVisivel('/admin/configuracoes/documentos', empresaSemPlataforma), true);
     assert.equal(configuracaoVisivel('/admin/configuracoes/perfil-empresa', empresaSemPlataforma), true);
     const equipe = { gestaoEmpresa: false, plataforma: false };
     assert.equal(configuracaoVisivel('/admin/configuracoes/acessos', equipe), false);
@@ -92,8 +92,8 @@ test('hub de Configurações: cartões da plataforma só para a plataforma; da e
     assert.equal(configuracaoVisivel('/admin/configuracoes/meta', equipe), false, 'Equipe não configura o WhatsApp nem a Meta');
     const plataforma = { gestaoEmpresa: false, plataforma: true };
     assert.equal(configuracaoVisivel('/admin/configuracoes/meta', plataforma), false, 'a plataforma sem Gestão na empresa não configura o WhatsApp dela');
-    assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', plataforma), false, 'a plataforma sem Gestão na empresa não importa documentos dela pelo menu');
-    assert.equal(configuracaoVisivel('/admin/configuracoes/importar-documentos', equipe), false);
+    assert.equal(configuracaoVisivel('/admin/configuracoes/documentos', plataforma), false, 'a plataforma sem Gestão na empresa não importa documentos dela pelo menu');
+    assert.equal(configuracaoVisivel('/admin/configuracoes/documentos', equipe), false);
     // Rota sem autoridade registrada continua visível; sem as permissões do shell, nada muda.
     assert.equal(configuracaoVisivel('/admin/configuracoes/importar-tabela', equipe), true);
     assert.equal(configuracaoVisivel('/admin/configuracoes/meta', null), true);
@@ -101,7 +101,7 @@ test('hub de Configurações: cartões da plataforma só para a plataforma; da e
     for (const p of [empresaSemPlataforma, equipe, plataforma, { gestaoEmpresa: true, plataforma: true }]) {
         const menu = new Set(itensNavegacao(p).map((i) => i.href));
         assert.equal(menu.has('/admin/financeiro/devolucoes-pre-reserva'), p.gestaoEmpresa);
-        for (const href of ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/agenda', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/acessos', '/admin/configuracoes/meta', '/admin/configuracoes/importar-documentos'])
+        for (const href of ['/admin/configuracoes/perfil-empresa', '/admin/configuracoes/agenda', '/admin/configuracoes/pacotes', '/admin/configuracoes/catalogo', '/admin/configuracoes/acessos', '/admin/configuracoes/meta', '/admin/configuracoes/documentos'])
             assert.equal(configuracaoVisivel(href, p), menu.has(href), href);
     }
 });
@@ -118,18 +118,18 @@ test('o hub filtra os cartões pelas permissões do shell, e a tela do WhatsApp 
     assert.ok(whatsapp.includes('falhaCarga ? null : <p>Carregando…</p>'), 'sem "Carregando…" depois da falha');
 });
 
-test('menu e hub (pedido de Felipe, 23/10/2026): Importar documentos em Configurações; sem Importar contratos em Operação; sem PDF de Pacotes', () => {
+test('menu e hub (pedido de Felipe, 23/10/2026): Documentos em Configurações (07/12/2026); sem Importar contratos em Operação; sem PDF de Pacotes', () => {
     const gestao = itensNavegacao({ gestaoEmpresa: true, plataforma: true });
-    assert.equal(gestao.some((item) => item.href === '/admin/contratos/importar'), false, 'o atalho de importar contratos fica em Contratos, Festas e Importar documentos');
+    assert.equal(gestao.some((item) => item.href === '/admin/contratos/importar'), false, 'o atalho de importar contratos fica em Contratos, Festas e Documentos');
     assert.equal(gestao.some((item) => item.href.includes('tabela-pacotes')), false);
-    const documentos = gestao.find((item) => item.href === '/admin/configuracoes/importar-documentos');
-    assert.deepEqual(documentos, { href: '/admin/configuracoes/importar-documentos', rotulo: 'Importar documentos', grupo: 'Configurações' });
-    assert.deepEqual(gestao.filter((item) => item.grupo === 'Configurações').map((item) => item.rotulo), ['Perfil da empresa', 'Opções de origem', 'Agenda', 'Salões', 'Pacotes', 'Itens do Buffet', 'Importar documentos', 'Usuários e acessos', 'Descontos e formas de pagamento', 'Meta', 'IA e créditos']);
+    const documentos = gestao.find((item) => item.href === '/admin/configuracoes/documentos');
+    assert.deepEqual(documentos, { href: '/admin/configuracoes/documentos', rotulo: 'Documentos', grupo: 'Configurações' });
+    assert.deepEqual(gestao.filter((item) => item.grupo === 'Configurações').map((item) => item.rotulo), ['Perfil da empresa', 'Opções de origem', 'Agenda', 'Salões', 'Pacotes', 'Itens do Buffet', 'Documentos', 'Usuários e acessos', 'Descontos e formas de pagamento', 'Meta', 'IA e créditos']);
     const hub = readFileSync('app/admin/configuracoes/page.tsx', 'utf8');
     assert.doesNotMatch(hub, /tabela-pacotes|PDF de Pacotes/);
-    assert.match(hub, /route:'importar-documentos'/);
+    assert.match(hub, /route:'documentos'/);
     const shell = readFileSync('components/admin/AdminShell.tsx', 'utf8');
-    assert.match(shell, /href\.includes\('importar-documentos'\)\) return 'pdf'/);
+    assert.match(shell, /href\.includes\('configuracoes\/documentos'\)\) return 'pdf'/);
     assert.doesNotMatch(shell, /contratos\/importar/);
 });
 

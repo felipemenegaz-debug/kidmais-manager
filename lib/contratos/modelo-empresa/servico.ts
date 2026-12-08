@@ -8,6 +8,7 @@ import { CAMPOS_OBRIGATORIOS, REGRA_OBRIGATORIOS } from "./campos.ts";
 import { conteudoModeloSchema, conteudoEdicaoSchema, conteudoRascunhoSchema, problemasDoConteudo, type ConteudoModelo } from "./conteudo.ts";
 import { trechosIncompativeisPj, type TrechoIncompativelPj } from "./compatibilidade-pj.ts";
 import { CODIGO_PENDENCIA, aplicarContratada, comMarcasDaPrevia, contratadaEfetiva, mensagemPendencias, pendenciasPublicacao, type ContratadaConferida } from "./contratada.ts";
+import { ESQUELETO_CONTRATO, NOME_RASCUNHO_DO_ZERO, mensagemMarcas, trechosAEscrever } from "./esqueleto.ts";
 import { SNAPSHOT_EXEMPLO } from "./exemplo.ts";
 import type { LeituraContrato } from "./leitura.ts";
 import { renderizarModeloEmpresa } from "./renderizar.ts";
@@ -71,12 +72,15 @@ const COLUNAS = `id::text AS id, situacao, arquivo_nome, versao, modelo, metodo,
  * SHA-256), e `leitura` guarda de qual versão ele partiu. Nunca vai à IA (ver arquivoDaImportacaoContrato).
  */
 export const METODO_CORRECAO = "CORRECAO";
+/** Rascunho "Criar do zero" (área Documentos, 07/12/2026): mesmo caminho da correção, sem PDF e sem IA, a partir do esqueleto. */
+export const METODO_DO_ZERO = "DO_ZERO";
 
 function resumo(l: LinhaImp) {
   return {
     id: l.id, situacao: l.situacao, arquivoNome: l.arquivo_nome, versao: Number(l.versao), modelo: l.modelo, avisos: l.avisos ?? [],
     revisao: l.revisao, resultado: l.resultado, criadoEm: new Date(l.criado_em).toISOString(), publicadoEm: l.publicado_em ? new Date(l.publicado_em).toISOString() : null,
     correcao: l.metodo === METODO_CORRECAO,
+    doZero: l.metodo === METODO_DO_ZERO,
     correcaoDe: l.metodo === METODO_CORRECAO && l.origem ? { modeloId: String(l.origem.modeloId), versao: Number(l.origem.versao) } : null,
   };
 }
@@ -102,6 +106,7 @@ export async function arquivoDaImportacaoContrato(tx: DbExecutor, empresaId: str
   if (l.situacao !== "RASCUNHO") recusar("IMPORTACAO_ENCERRADA", "Esta importação já foi publicada ou descartada.", 409);
   // Rascunho de correção não tem PDF: o arquivo guardado é o texto da versão corrigida, nunca vai à IA.
   if (l.metodo === METODO_CORRECAO) recusar("CORRECAO_SEM_PDF", "Este rascunho corrige o modelo em uso e não tem PDF para ler de novo.", 409);
+  if (l.metodo === METODO_DO_ZERO) recusar("DO_ZERO_SEM_PDF", "Este rascunho foi criado do zero e não tem PDF para ler.", 409);
   const bytes = new Uint8Array(l.arquivo_bytes);
   return { contentType: "application/pdf", nomeSeguro: l.arquivo_nome, tamanhoBytes: bytes.length, sha256: l.arquivo_sha256, bytes };
 }
@@ -161,7 +166,11 @@ export async function salvarRevisaoContrato(tx: DbExecutor, ctx: Contexto, id: s
   return resumo(r.rows[0]);
 }
 
-type OpcoesPrevia = { semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null } };
+type OpcoesPrevia = {
+  semPerfil?: boolean; marca?: { kidmais: boolean; nome: string | null };
+  /** "Ver em PDF" do contrato em uso: identifica no PDF a versão ATIVA mostrada (revisão Astra r1). Sem isto, prévia de rascunho. */
+  modelo?: { id: string; versao: number };
+};
 
 /** Acréscimo ao aviso da prévia quando há marca de dado a preencher. */
 export const AVISO_PREVIA_A_PREENCHER = "Há dados a preencher antes de publicar.";
@@ -179,7 +188,7 @@ export function documentoDaPrevia(conteudo: ConteudoModelo, opcoes: OpcoesPrevia
   const problemas = problemasDoConteudo(valido);
   if (problemas.some((p) => p.includes("não existe"))) recusar("CAMPO_DESCONHECIDO", problemas.join(" "), 409);
   const documento = renderizarModeloEmpresa(
-    { id: "00000000-0000-4000-8000-000000000000", versao: 1, conteudo: valido },
+    { id: opcoes.modelo?.id ?? "00000000-0000-4000-8000-000000000000", versao: opcoes.modelo?.versao ?? 1, conteudo: valido },
     { snapshot: SNAPSHOT_EXEMPLO, numeroVersao: 1, snapshotHash: "0".repeat(64), geradoEm: new Date().toISOString() },
   );
   const aviso = opcoes.semPerfil
@@ -231,6 +240,10 @@ export async function publicarModeloContrato(
   if (efetiva.estado === "ERRO") recusar("PERFIL_INDISPONIVEL", efetiva.erro, 409);
   if (efetiva.origem !== conferida.origem || efetiva.perfilVersao !== conferida.perfilVersao || efetiva.sha256 !== conferida.sha256)
     recusar("CONTRATADA_MUDOU", "Os dados da empresa mudaram desde a prévia. Confira e publique de novo.", 409);
+  // Marca "[escreva aqui …]" do esqueleto em qualquer texto que vai ao documento (contratada EFETIVA e cidade incluídas)
+  // vem antes das pendências e do limite de mensagens: a resposta sempre diz onde ainda falta escrever (revisão Astra r1).
+  const marcas = trechosAEscrever(aplicarContratada(conteudo, efetiva));
+  if (marcas.length) recusar("MODELO_INCOMPLETO", mensagemMarcas(marcas), 409);
   // Valores EFETIVOS (razão social do perfil quando ele é a origem; cidade da assinatura sempre do modelo).
   const pendencias = pendenciasPublicacao(conteudo, efetiva);
   if (pendencias.length) recusar(CODIGO_PENDENCIA, mensagemPendencias(pendencias), 409);
@@ -323,6 +336,48 @@ export async function corrigirModeloEmUso(tx: DbExecutor, tenant: TenantComprova
       JSON.stringify({ modeloId: ativo.id, versao: ativo.versao }), JSON.stringify({ conteudo, avisos: [] })],
   );
   return { id: r.rows[0].id, reaberto: false };
+}
+
+/**
+ * "Criar do zero" (área Documentos, D-DOC-2 de Felipe, 07/12/2026): abre um RASCUNHO com o esqueleto (títulos comuns e
+ * os 7 campos obrigatórios, sem texto jurídico pronto), para a mesma revisão e a mesma `publicarModeloContrato`. Nada
+ * muda nos contratos até publicar. Sem IA e sem PDF: as colunas obrigatórias do arquivo guardam o JSON do esqueleto,
+ * como na correção. Já havendo rascunho do zero aberto, devolve o mesmo (não duplica). Mesma trava da publicação.
+ */
+export async function criarModeloDoZero(tx: DbExecutor, tenant: TenantComprovado, autor: Autor) {
+  exigirGestaoNoTenant(tenant, "Apenas o proprietário pode criar o modelo de contrato.");
+  await exigir072(tx);
+  const empresaId = tenant.empresaComprovada;
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext('kidmais-072-modelo-contrato'), hashtext($1))`, [empresaId]);
+  const aberto = await tx.query<{ id: string }>(
+    `SELECT id::text AS id FROM importacoes_comerciais
+      WHERE empresa_id = $1::uuid AND tipo = 'MODELO_CONTRATO' AND situacao = 'RASCUNHO' AND metodo = $2
+      ORDER BY criado_em DESC LIMIT 1`,
+    [empresaId, METODO_DO_ZERO]);
+  if (aberto.rows[0]) return { id: aberto.rows[0].id, reaberto: true };
+  const conteudo = conteudoRascunhoSchema.parse(ESQUELETO_CONTRATO);
+  const bytes = Buffer.from(JSON.stringify(conteudo), "utf8");
+  const r = await tx.query<{ id: string }>(
+    `INSERT INTO importacoes_comerciais (empresa_id, tipo, arquivo_nome, arquivo_sha256, arquivo_bytes, criado_por, metodo, revisao)
+     VALUES ($1::uuid, 'MODELO_CONTRATO', $2, $3, $4, $5::uuid, $6, $7::jsonb) RETURNING id::text AS id`,
+    [empresaId, NOME_RASCUNHO_DO_ZERO, createHash("sha256").update(bytes).digest("hex"), bytes, autor.usuarioId, METODO_DO_ZERO,
+      JSON.stringify({ conteudo, avisos: [] })],
+  );
+  return { id: r.rows[0].id, reaberto: false };
+}
+
+/**
+ * "Ver em PDF" do contrato em uso (área Documentos): o texto publicado da versão ATIVA com os dados fictícios da prévia.
+ * Só leitura, nada gravado; qualquer pessoa da empresa (o painel já mostra o conteúdo publicado a todo o tenant).
+ * modeloId = a versão que a tela mostrou; outra → 409, para nunca mostrar um texto diferente do que a pessoa pediu.
+ */
+export async function pdfDoModeloEmUso(tx: DbExecutor, empresaId: string, modeloId: string, marca?: OpcoesPrevia["marca"]) {
+  await exigir072(tx);
+  const ativo = await modeloContratoAtivo(tx, empresaId);
+  if (!ativo) recusar("SEM_MODELO_ATIVO", "Esta empresa não está usando modelo próprio agora. Recarregue a tela.", 409);
+  if (ativo.id !== modeloId.toLowerCase()) recusar("MODELO_EM_USO_MUDOU", "O modelo em uso mudou desde que a tela abriu. Recarregue e confira.", 409);
+  const documento = documentoDaPrevia(ativo.conteudo, { marca, modelo: { id: ativo.id, versao: ativo.versao } });
+  return { pdf: gerarPdfContratoOficial(documento, { logo: false }), versao: ativo.versao, modeloCodigo: documento.modeloCodigo };
 }
 
 /**

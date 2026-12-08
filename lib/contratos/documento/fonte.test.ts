@@ -40,7 +40,7 @@ test('fonte: contrato API → função com as três chaves exatas da projeção 
   assert.equal(fonteDoDocumentoContrato({ ...projecaoKidmais, pacoteCodigo: 'COMPLETA' }), 'OFICIAL_KIDMAIS', 'Kidmais sem modelo e pacote fixo: igual ao servidor');
   assert.equal(fonteDoDocumentoContrato({ ...projecaoKidmais, pacoteCodigo: PACOTE_P }), 'SEM_TEMPLATE_OFICIAL');
   assert.equal(fonteDoDocumentoContrato({ ...projecaoKidmais, empresaKidmais: false, pacoteCodigo: 'COMPLETA' }), 'SEM_MODELO_EMPRESA', 'empresa nova sem modelo');
-  assert.equal(MENSAGEM_SEM_MODELO_EMPRESA, 'Esta empresa ainda não tem modelo de contrato. Cadastre em Configurações › Importar documentos › Modelo de contrato.');
+  assert.equal(MENSAGEM_SEM_MODELO_EMPRESA, 'Esta empresa ainda não tem contrato próprio. Crie ou importe em Configurações › Documentos › Contrato do buffet.');
   assert.equal(MENSAGEM_SEM_TEMPLATE_OFICIAL, 'Pacote sem template oficial disponível.');
 });
 

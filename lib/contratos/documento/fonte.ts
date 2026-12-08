@@ -10,7 +10,7 @@ import { configuracaoModeloOficial } from './oficial/configuracao.ts';
 export type FonteDocumentoContrato = 'EMPRESA' | 'OFICIAL_KIDMAIS' | 'SEM_MODELO_EMPRESA' | 'SEM_TEMPLATE_OFICIAL';
 export type BaseDocumentoContrato = { migration072: boolean; modeloEmpresaAtivo: boolean; empresaKidmais: boolean };
 
-export const MENSAGEM_SEM_MODELO_EMPRESA = 'Esta empresa ainda não tem modelo de contrato. Cadastre em Configurações › Importar documentos › Modelo de contrato.';
+export const MENSAGEM_SEM_MODELO_EMPRESA = 'Esta empresa ainda não tem contrato próprio. Crie ou importe em Configurações › Documentos › Contrato do buffet.';
 export const MENSAGEM_SEM_TEMPLATE_OFICIAL = 'Pacote sem template oficial disponível.';
 
 export function fonteDoDocumentoContrato(e: BaseDocumentoContrato & { pacoteCodigo: string }): FonteDocumentoContrato {
