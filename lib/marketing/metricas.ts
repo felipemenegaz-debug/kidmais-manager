@@ -1,6 +1,6 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
-import { sqlAtribuicaoOportunidadeVisivel, sqlCorteAmbienteCartao, tabelaAnonimizacaoExiste } from "./atribuicao.ts";
+import { sqlAtribuicaoOportunidadeVisivel, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade, tabelaAnonimizacaoExiste } from "./atribuicao.ts";
 import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
 import { hojeSaoPaulo } from "./utm.ts";
@@ -17,6 +17,9 @@ import { hojeSaoPaulo } from "./utm.ts";
  * atribuicao.ts; decisão de 30/10/2026). Contrato sem origem de negociação (nem herdada) vai para
  * "Origem não registrada"; origem DESCONHECIDA fica em linha própria. Atribuição é associação registrada, não prova de
  * causa: o painel não mostra retorno sobre investimento.
+ *
+ * Unidade (filtro): a unidade EFETIVA da oportunidade (sqlUnidadeEfetivaOportunidade em atribuicao.ts): a da negociação;
+ * sem negociação, ou com a negociação sem unidade, a do contato vinculado. É a mesma da conversão por campanha.
  *
  * Período (datas em America/Sao_Paulo, inclusivas):
  *   cliques             eventos de clique no período (link de campanha e botão de WhatsApp contados separadamente);
@@ -134,6 +137,9 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
   // Atribuição efetiva da oportunidade (negociação + contato vinculado), a MESMA para contato, negociação e contrato.
   const atribFechamento = `LEFT JOIN marketing_contatos k ON k.empresa_id = f.empresa_id AND k.fechamento_id = f.id${corte}
        LEFT JOIN LATERAL (${ATRIB}) a ON true`;
+  // Astra r9 (P2): o filtro de unidade é o da unidade EFETIVA da oportunidade (negociação; sem ela, o contato vinculado),
+  // o MESMO da conversão por campanha. Contato, negociação e contrato da mesma oportunidade caem na mesma unidade.
+  const unidade = sqlFiltroUnidadeOportunidade("$4");
 
   const cliques = await tx.query<{ campanha_id: string | null; tipo: string; n: string }>(
     `SELECT e.campanha_id::text, e.tipo, count(*)::text AS n
@@ -155,14 +161,14 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
        LEFT JOIN fechamentos f ON f.id = k.fechamento_id AND f.empresa_id = k.empresa_id
        LEFT JOIN LATERAL (${ATRIB}) a ON true
       WHERE k.empresa_id = $1::uuid AND ${periodo("k.recebido_em", "$2", "$3")}${corte}
-        AND ($4::uuid IS NULL OR k.estabelecimento_id = $4::uuid)
+        AND ${unidade}
       GROUP BY a.campanha_id, a.origem_codigo`, [...pa, hoje]);
 
   const negociacoes = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n
        FROM fechamentos f ${atribFechamento}
       WHERE f.empresa_id = $1::uuid AND ${periodo("f.iniciado_em", "$2", "$3")}
-        AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
+        AND ${unidade}
       GROUP BY a.campanha_id, a.origem_codigo`, pa);
 
   const contratos = await tx.query<Agregado>(
@@ -170,14 +176,14 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
             count(*) FILTER (WHERE ${SQL_VALOR_CONTRATADO} IS NULL)::text AS extra
        FROM contratos ct JOIN fechamentos f ON f.id = ct.fechamento_id ${atribFechamento}
       WHERE f.empresa_id = $1::uuid AND ct.assinado_em IS NOT NULL AND NOT ${SQL_CONTRATO_IMPORTADO} AND ${periodo("ct.assinado_em", "$2", "$3")}
-        AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
+        AND ${unidade}
       GROUP BY a.campanha_id, a.origem_codigo`, pa);
 
   const cancelados = await tx.query<Agregado>(
     `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n
        FROM contratos ct JOIN fechamentos f ON f.id = ct.fechamento_id ${atribFechamento}
       WHERE f.empresa_id = $1::uuid AND ct.cancelado_em IS NOT NULL AND ${periodo("ct.cancelado_em", "$2", "$3")}
-        AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
+        AND ${unidade}
       GROUP BY a.campanha_id, a.origem_codigo`, pa);
 
   const recebido = await tx.query<Agregado>(
@@ -199,18 +205,18 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
      )
      SELECT a.campanha_id::text, a.origem_codigo, count(DISTINCT ct.id)::text AS n, round(sum(m.centavos))::text AS valor
        FROM movimentos m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id ${atribFechamento}
-      WHERE f.empresa_id = $1::uuid AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)
+      WHERE f.empresa_id = $1::uuid AND ${unidade}
       GROUP BY a.campanha_id, a.origem_codigo`, pa);
 
   const semOrigem = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM fechamentos f ${atribFechamento}
       WHERE f.empresa_id = $1::uuid AND a.fonte IS NULL AND ${periodo("f.iniciado_em", "$2", "$3")}
-        AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)`, pa);
+        AND ${unidade}`, pa);
 
   const herdadas = await tx.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM fechamentos f ${atribFechamento}
       WHERE f.empresa_id = $1::uuid AND a.fonte = 'CLIENTE_HERDADA' AND ${periodo("f.iniciado_em", "$2", "$3")}
-        AND ($4::uuid IS NULL OR f.estabelecimento_id = $4::uuid)`, pa);
+        AND ${unidade}`, pa);
 
   const campanhas = await tx.query<{ id: string; nome: string; origem_codigo: string; orcamento_centavos: string | null }>(
     `SELECT id::text, nome, origem_codigo, orcamento_centavos::text FROM marketing_campanhas WHERE empresa_id = $1::uuid`, [empresaId]);

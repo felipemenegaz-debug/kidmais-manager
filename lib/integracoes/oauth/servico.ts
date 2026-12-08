@@ -4,7 +4,7 @@ import { agendaDoDia } from "../../inteligencia/leituras/agenda-do-dia.ts";
 import { decidirPolitica } from "../../inteligencia/politica-v1.ts";
 import { manifestoLeitura } from "../../inteligencia/registro-ferramentas.ts";
 import type { SessaoParaTenant, TenantComprovado } from "../../saas/provar-tenant.ts";
-import { ESCOPOS_MCP, ESCOPOS_PADRAO_MCP, PRAZOS_MCP, empresaNoPilotoMcp, escopoValido, hostsCimd, mcpAtivo, urlsMcp, type AmbienteMcp, type EscopoMcp, type UrlsMcp } from "../mcp/config.ts";
+import { ESCOPOS_MCP, ESCOPOS_PADRAO_MCP, PRAZOS_MCP, empresaNoPilotoMcp, escopoValido, escritaSemLeitura, hostsCimd, mcpAtivo, urlsMcp, type AmbienteMcp, type EscopoMcp, type UrlsMcp } from "../mcp/config.ts";
 import { CimdRecusado, carregarClienteCimd, type BuscaDocumento } from "./cimd.ts";
 import { RETENCAO_OAUTH, hashSegredo, novoSegredo, type AcessoVerificado, type ClienteOAuth, type RepositorioOAuth } from "./repositorio.ts";
 
@@ -343,6 +343,9 @@ export async function concluirConsentimento(entrada: DecisaoConsentimento, sessa
   const escopos = [...new Set(entrada.escopos)];
   if (escopos.length === 0 || escopos.some((e) => !escopoValido(e) || !pendente.escopos.includes(e))) {
     throw new ErroOAuth(400, "invalid_scope", "Escolha ao menos uma permissão entre as solicitadas pelo aplicativo.");
+  }
+  if (escritaSemLeitura(escopos)) {
+    throw new ErroOAuth(400, "invalid_scope", "Para atualizar o follow-up comercial, marque também a permissão de consultar o follow-up.");
   }
   const manifesto = manifestoLeitura(agendaDoDia);
   const tenant = await deps.withTenantTransaction(sessao, entrada.empresaId, async (tx, comprovado) => {

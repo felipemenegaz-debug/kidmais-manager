@@ -64,6 +64,14 @@ export function escopoValido(valor: string): valor is EscopoMcp {
   return (ESCOPOS_MCP as readonly string[]).includes(valor);
 }
 
+/**
+ * `oportunidades:write` só funciona junto com `oportunidades:read` (registrarFollowup exige as duas). A escrita sozinha
+ * criaria uma conexão com uma permissão que não serve para nada: a tela e o servidor recusam essa combinação.
+ */
+export function escritaSemLeitura(escopos: readonly string[]) {
+  return escopos.includes("oportunidades:write") && !escopos.includes("oportunidades:read");
+}
+
 export function mcpAtivo(env: AmbienteMcp) {
   return env.MCP_ENABLED === "true";
 }

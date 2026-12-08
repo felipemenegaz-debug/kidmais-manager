@@ -74,7 +74,10 @@ test("rodada 1 (P1-4): mascarador da IA no resumo — nome das lacunas e motivo 
   const ia = mascararConversaoParaIa(painel);
   const json = JSON.stringify(ia);
   for (const v of ["bia@exemplo.com", "99876-5432", "987.654.321-00"]) assert.ok(!json.includes(v), "vazou " + v);
-  assert.ok(ia.correcoesDepoisDoPeriodo.itens[0].motivo?.startsWith("pediu"));
+  // Rodada 3 do Astra no recorte: o motivo da correção (texto livre interno) não sai mais para a IA, nem mascarado.
+  assert.ok(painel.correcoesDepoisDoPeriodo.itens[0].motivo?.startsWith("pediu"));
+  assert.equal(ia.correcoesDepoisDoPeriodo.itens.length, 1);
+  assert.ok(!("motivo" in ia.correcoesDepoisDoPeriodo.itens[0]) && !json.includes("pediu"));
   assert.deepEqual(ia.safra, painel.safra);
   assert.deepEqual(ia.movimento, painel.movimento);
   assert.equal(ia.lacunas.semDataDeAssinatura.quantidade, painel.lacunas.semDataDeAssinatura.quantidade);
@@ -128,7 +131,11 @@ test("rodada 2 (classe 2): mascarador profundo — JSON completo do resumo e de 
   const linha = ia.safra.linhas.find((l) => l.campanhaId === "c-k1");
   assert.ok(linha?.campanhaNome?.startsWith("Promo "), "nome de campanha mascarado, não apagado");
   assert.equal(linha?.chave, "campanha:c-k1");
-  assert.equal(ia.correcoesDepoisDoPeriodo.itens[0].autor?.startsWith("Gestora "), true);
+  // Rodada 3 do Astra no recorte: autor e motivo das correções ficam no painel e não saem para a IA (oportunidades:read
+  // não os descreve no consentimento); a quantidade e o resto do item continuam.
+  assert.equal(painel.correcoesDepoisDoPeriodo.itens[0].autor?.startsWith("Gestora "), true);
+  assert.equal(ia.correcoesDepoisDoPeriodo.itens.length, painel.correcoesDepoisDoPeriodo.itens.length);
+  for (const item of ia.correcoesDepoisDoPeriodo.itens) assert.ok(!("autor" in item) && !("motivo" in item), JSON.stringify(item));
   assert.equal(ia.filtros.de, "2026-11-01");
   // Campo futuro (descrição, nota) nasce mascarado: lista de permissão, não de bloqueio.
   const futuro = mascararConversaoParaIa({ ...painel, descricao: "campanha " + DADOS_PESSOAIS_FICTICIOS.join(" "), notas: ["ligar " + DADOS_PESSOAIS_FICTICIOS[1]] } as typeof painel);
