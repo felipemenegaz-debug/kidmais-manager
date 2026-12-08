@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { auditarMutacaoComercial } from "./auditoria-comercial.ts";
-import { faixasContiguas, pontosDeFaixas, validarFaixas, validarPontos, type FaixaFixa, type PontoPreco } from "./modelo-preco.ts";
+import { faixasContiguas, pontosDeFaixas, pontosDePorConvidado, validarFaixas, validarPontos, type FaixaFixa, type PontoPreco } from "./modelo-preco.ts";
 import { PacoteAdminError } from "./pacotes-admin.ts";
 
 type Contexto = { empresaId: string; usuarioId: string; requestId: string; motivo?: string };
@@ -15,6 +15,8 @@ export type LeituraFaixas = {
   aConfirmar: boolean;
   /** Proposta de conversão, quando aConfirmar e os limites do pacote são conhecidos. */
   proposta?: PontoPreco[];
+  /** Preço por convidado único (o mesmo em todo horário): a conversão parte de valor × convidados. */
+  porConvidado?: { valor: string };
   aviso: string | null;
   /** Quando não editável: as grades como estão na tabela (promocional, nobre, por convidado), só para mostrar. */
   grades?: Array<{ categoria: string; porConvidado: boolean; faixas: FaixaFixa[] }>;
@@ -105,8 +107,31 @@ function naoEditavel(aviso: string, linhas: LinhaPreco[]): LeituraFaixas {
   return { editavel: false, faixas: [], pontos: [], aConfirmar: false, aviso, grades: gradesDe(linhas) };
 }
 
-function classificar(linhas: LinhaPreco[]): LeituraFaixas {
+type Limites = { minimo: number; maximo: number };
+
+/**
+ * Um valor por convidado, igual em todo horário: uma linha por categoria, todas com o mesmo valor
+ * e cobrindo do mínimo ao máximo do pacote (sem isso a proposta inventaria preço para quantidades que a linha não cobria).
+ */
+function valorPorConvidadoUnico(linhas: LinhaPreco[], limites?: Limites) {
+  if (!limites) return null;
+  const categorias = new Set(linhas.map((linha) => linha.categoria_horario));
+  const valores = new Set(linhas.map((linha) => Number(linha.valor).toFixed(2)));
+  const cobre = linhas.every((linha) => Number(linha.convidados_min) <= limites.minimo
+    && (linha.convidados_max == null || Number(linha.convidados_max) >= limites.maximo));
+  // A proposta grava pontos GERAL: só converte se o preço já valia em todo horário (há linha GERAL, ou PADRAO e NOBRE).
+  const todoHorario = categorias.has("GERAL") || (categorias.has("PADRAO") && categorias.has("NOBRE"));
+  return cobre && todoHorario && categorias.size === linhas.length && valores.size === 1 ? [...valores][0]! : null;
+}
+
+export function classificar(linhas: LinhaPreco[], limites?: Limites): LeituraFaixas {
   if (linhas.length === 0) return { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null };
+  if (linhas.every((linha) => linha.tipo_calculo === "POR_CONVIDADO")) {
+    // Felipe, 07/12/2026: por convidado entra na mesma conversão das faixas antigas (proposta preenchida, a confirmar).
+    const valor = valorPorConvidadoUnico(linhas, limites);
+    if (valor) return { editavel: true, faixas: [], pontos: [], aConfirmar: true, porConvidado: { valor }, aviso: null };
+    return naoEditavel(AVISO_POR_CONVIDADO, linhas);
+  }
   if (linhas.some((linha) => linha.tipo_calculo === "POR_CONVIDADO")) return naoEditavel(AVISO_POR_CONVIDADO, linhas);
   if (linhas.every((linha) => linha.tipo_calculo === "PONTO")) {
     if (new Set(linhas.map((linha) => linha.categoria_horario)).size > 1) return naoEditavel(AVISO_HORARIO, linhas);
@@ -162,27 +187,33 @@ export async function lerFaixasPacote(
 ): Promise<LeituraFaixas> {
   const tabela = await tabelaDeHoje(tx, empresaId);
   if (!tabela) return { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null };
-  const leitura = classificar(await linhasDaTabela(tx, empresaId, pacoteId, tabela.id));
-  if (leitura.aConfirmar && limites) leitura.proposta = pontosDeFaixas(leitura.faixas, limites);
+  const leitura = classificar(await linhasDaTabela(tx, empresaId, pacoteId, tabela.id), limites);
+  if (leitura.aConfirmar && limites) {
+    leitura.proposta = leitura.porConvidado
+      ? pontosDePorConvidado(leitura.porConvidado.valor, limites)
+      : pontosDeFaixas(leitura.faixas, limites);
+  }
   return leitura;
 }
 
-/** Pacotes da empresa cujo preço corrente ainda é por faixas editáveis (a conversão espera a confirmação do buffet). */
+/** Pacotes cujo preço corrente ainda é por faixas ou por convidado (a conversão espera a confirmação do buffet). */
 export async function pacotesComPrecoAConfirmar(tx: DbExecutor, empresaId: string): Promise<Set<string>> {
   const tabela = await tabelaDeHoje(tx, empresaId);
   if (!tabela) return new Set();
-  const linhas = await tx.query<{ pacote_id: string }>(
-    `SELECT pp.pacote_id::text AS pacote_id
+  const linhas = await tx.query<{ pacote_id: string; minimo: number | null; maximo: number | null }>(
+    `SELECT pp.pacote_id::text AS pacote_id, p.convidados_minimos AS minimo, p.convidados_maximos AS maximo
        FROM precos_pacote pp
+       JOIN pacotes p ON p.id = pp.pacote_id
       WHERE pp.tabela_preco_id = $1::uuid
         AND pp.ativo
-      GROUP BY pp.pacote_id
-     HAVING bool_and(pp.tipo_calculo = 'FIXO')`,
+      GROUP BY pp.pacote_id, p.convidados_minimos, p.convidados_maximos
+     HAVING bool_and(pp.tipo_calculo IN ('FIXO', 'POR_CONVIDADO'))`,
     [tabela.id],
   );
   const ids = new Set<string>();
   for (const linha of linhas.rows) {
-    const leitura = classificar(await linhasDaTabela(tx, empresaId, linha.pacote_id, tabela.id));
+    const limites = linha.minimo != null && linha.maximo != null ? { minimo: Number(linha.minimo), maximo: Number(linha.maximo) } : undefined;
+    const leitura = classificar(await linhasDaTabela(tx, empresaId, linha.pacote_id, tabela.id), limites);
     if (leitura.aConfirmar) ids.add(linha.pacote_id);
   }
   return ids;
@@ -498,6 +529,19 @@ async function concluirTabela(
   });
 }
 
+const PRECO_A_CONFIRMAR = "Este pacote ainda cobra por convidado. Confirme a conversão para quantidades cheias antes de mudar os preços. Nada foi salvo.";
+
+/** Preço por convidado só sai pela confirmação da conversão (pontos com conversao: true). */
+function exigirConfirmacaoPorConvidado(leitura: LeituraFaixas, prontos: Prontos) {
+  if (leitura.porConvidado && !(prontos.tipo === "PONTOS" && prontos.conversao)) {
+    recusar("PRECO_A_CONFIRMAR", PRECO_A_CONFIRMAR, 409);
+  }
+}
+
+function porConvidadoDe(leitura: LeituraFaixas) {
+  return leitura.porConvidado ? { porConvidado: leitura.porConvidado } : {};
+}
+
 export async function gravarFaixasPacote(
   tx: DbExecutor,
   empresaId: string,
@@ -507,19 +551,23 @@ export async function gravarFaixasPacote(
   ctx: Contexto,
 ) {
   if (precos == null) return { aplicado: true, aviso: null as string | null };
-  const leitura = await lerFaixasPacote(tx, empresaId, pacoteId);
+  // Trava e lê a mesma tabela corrente: a confirmação, a comparação, a cópia e a auditoria usam o mesmo preço.
+  await travarEmpresa(tx, empresaId);
+  const origemId = await travarCorrente(tx, empresaId);
+  const leitura = origemId
+    ? classificar(await linhasDaTabela(tx, empresaId, pacoteId, origemId), limites)
+    : { editavel: true, faixas: [], pontos: [], aConfirmar: false, aviso: null } satisfies LeituraFaixas;
   if (!leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
   const prontos = prontosDe(precos, limites);
   if (iguais(prontos, leitura) || (vazio(prontos) && leitura.faixas.length === 0 && leitura.pontos.length === 0)) {
     return { aplicado: true, aviso: null };
   }
-  await travarEmpresa(tx, empresaId);
-  const origemId = await travarCorrente(tx, empresaId);
+  exigirConfirmacaoPorConvidado(leitura, prontos);
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemId);
   if (origemId) await copiarAgregado(tx, empresaId, origemId, tabelaId);
   await substituirPrecos(tx, tabelaId, pacoteId, prontos, limites);
   await concluirTabela(tx, empresaId, origemId, tabelaId, ctx, {
-    antes: { faixas: leitura.faixas, pontos: leitura.pontos, tabelaCorrenteId: origemId },
+    antes: { faixas: leitura.faixas, pontos: leitura.pontos, ...porConvidadoDe(leitura), tabelaCorrenteId: origemId },
     depois: { pacoteId, ...depoisDe(prontos), sucessoraDe: origemId },
   }, acaoDe(prontos));
   return { aplicado: true, aviso: null as string | null };
@@ -600,15 +648,16 @@ export async function aplicarPrecoDaRevisao(
     }, acaoDe(prontos));
     return { aplicado: true, aviso: null as string | null };
   }
-  const leitura = classificar(linhas);
+  const leitura = classificar(linhas, limites);
   const manter = leitura.editavel && iguais(prontos, leitura);
   if (!manter && !leitura.editavel) recusar("PRECO_NAO_EDITAVEL", leitura.aviso ?? PRECO_BLOQUEADO, 409);
+  if (!manter) exigirConfirmacaoPorConvidado(leitura, prontos);
   const tabelaId = await criarNaoPublicada(tx, empresaId, origemTabelaId);
   await copiarAgregado(tx, empresaId, origemTabelaId, tabelaId);
   await copiarPacoteNaTabela(tx, origemTabelaId, origemPacoteId, tabelaId, destinoPacoteId);
   if (!manter) await substituirPrecos(tx, tabelaId, destinoPacoteId, prontos, limites);
   await concluirTabela(tx, empresaId, origemTabelaId, tabelaId, ctx, {
-    antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId, faixas: leitura.faixas, pontos: leitura.pontos },
+    antes: { pacoteOrigemId: origemPacoteId, tabelaCorrenteId: origemTabelaId, faixas: leitura.faixas, pontos: leitura.pontos, ...porConvidadoDe(leitura) },
     depois: { pacoteId: destinoPacoteId, ...(manter ? { faixas: leitura.faixas, pontos: leitura.pontos } : depoisDe(prontos)), sucessoraDe: origemTabelaId },
   }, manter ? undefined : acaoDe(prontos));
   return { aplicado: true, aviso: null as string | null };

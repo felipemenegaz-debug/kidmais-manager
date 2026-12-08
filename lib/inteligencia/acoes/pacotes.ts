@@ -52,7 +52,7 @@ export type PainelPacoteDominio = {
   pacote: PacoteDominio;
   disponibilidade: Array<{ dia: number; horarioId: string }>;
   categorias: Array<{ categoriaId: string; escolhas: number; ativo: boolean }>;
-  faixas: { editavel: boolean; faixas: FaixaDominio[]; aviso: string | null };
+  faixas: { editavel: boolean; faixas: FaixaDominio[]; aviso: string | null; porConvidado?: { valor: string } };
   itens: string[];
 };
 export type DadosBasicos = { nome: string; descricao: string | null; duracaoMinutos: number; convidadosMinimos: number; convidadosMaximos: number };
@@ -357,6 +357,8 @@ export function planejarEdicao(painel: PainelPacoteDominio, pedido: PayloadEdita
   let faixas: FaixaDominio[] | null = null;
   if (precoPedido || (limitesMudaram && painel.faixas.faixas.length > 0)) {
     if (!painel.faixas.editavel) throw new InteligenciaError("PRECO_NAO_EDITAVEL", painel.faixas.aviso ?? "O preço deste pacote não pode ser alterado agora.", 409);
+    // 07/12/2026: preço por convidado só muda pela confirmação da conversão na tela Pacotes.
+    if (painel.faixas.porConvidado) throw new InteligenciaError("PRECO_A_CONFIRMAR", "Este pacote ainda cobra por convidado. Confirme a conversão para quantidades cheias na tela Pacotes antes de mudar o preço.", 409);
     if (painel.faixas.faixas.length > 1) throw new InteligenciaError("PRECO_COM_FAIXAS", "Este pacote tem mais de uma faixa de preço. Altere preço e convidados na tela Pacotes.", 409);
     const centavosAtuais = painel.faixas.faixas[0] ? Math.round(Number(painel.faixas.faixas[0].valor) * 100) : null;
     const centavos = pedido.precoCentavos ?? centavosAtuais;
