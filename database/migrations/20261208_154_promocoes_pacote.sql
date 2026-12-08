@@ -1,4 +1,5 @@
 -- 154 — Promoção como desconto no pacote por data (fase 2, modelo A de Felipe, 07/12/2026). PREPARADA, NÃO APLICADA.
+-- Também: fechamento_revisoes.desconto_titulo (texto, nulo), o título da cotação da revisão operacional preparada.
 -- A promoção passa a ter só o percentual no PACOTE (1 a 50), somado ao desconto do dia da semana (teto de 50% na soma, no código),
 -- os dias da semana em que vale (vazio = todos; o dia é sempre o da FESTA) e a base do período: 'festa' (a data da festa cai em
 -- [inicio, fim]) ou 'fechamento' (o dia de hoje em America/Sao_Paulo cai em [inicio, fim]). As colunas de Pix e cartão da 153 ficam,
@@ -21,7 +22,9 @@ DO $$ BEGIN
   END IF;
   IF to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'empresa_promocoes_pagamento'
-                 AND column_name IN ('pacote_percentual', 'dias_semana', 'base')) THEN
+                 AND column_name IN ('pacote_percentual', 'dias_semana', 'base'))
+     OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'fechamento_revisoes'
+                 AND column_name = 'desconto_titulo') THEN
     RAISE EXCEPTION '154 já aplicada.';
   END IF;
 END $$;
@@ -67,5 +70,10 @@ END $f$;
 
 CREATE TRIGGER kidmais154_sem_sobreposicao BEFORE INSERT OR UPDATE ON public.empresa_promocoes_pagamento
   FOR EACH ROW EXECUTE FUNCTION public.kidmais154_promocao_sem_sobreposicao();
+
+-- Astra r4 P2: o título do desconto da cotação feita ao preparar a revisão operacional (com o nome da promoção somada). Ao aplicar,
+-- vira o título da nova fotografia do pacote. Nulo = sem cotação nova (preço histórico preservado ou desconto mantido da festa
+-- fechada): a fotografia segue as regras de antes. Fora do hash da revisão (descreve a origem; percentual e valores já estão nele).
+ALTER TABLE public.fechamento_revisoes ADD COLUMN desconto_titulo text;
 
 COMMIT;

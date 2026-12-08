@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import { regrasPagamentoInstaladas } from "../comercial/regras-pagamento.ts";
+import { promocoesPacoteInstaladas } from "../comercial/promocoes-pacote-db.ts";
 import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
 import {
   ambienteAssinatura, assinarComoCliente, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, dia, executor, id,
@@ -330,5 +331,17 @@ test("D3: revisões mantêm o desconto do dia gravado; trocar a data recalcula p
     assert.deepEqual([op.descontoPercentual, op.regraDescontoPacoteId], [10, regraAssinada], "revisão operacional, mesma festa: 10% gravado");
     assert.equal(op.valorDescontoPacote, Math.round(op.valorPacoteBase * 10) / 100);
     assert.equal(op.valorPacoteAplicado, Math.round((op.valorPacoteBase - op.valorDescontoPacote) * 100) / 100);
+    // 154 (Astra r4 P2): a revisão guarda o título só da cotação nova; o desconto mantido da festa fechada não tem título próprio.
+    if (await promocoesPacoteInstaladas(executor(a))) {
+      const tituloDe = async () => (await a.query<{ t: string | null }>(`SELECT to_jsonb(r)->>'desconto_titulo' t FROM fechamento_revisoes r WHERE contrato_versao_id = $1::uuid`, [v2])).rows[0].t;
+      assert.equal(await tituloDe(), null, "revisão operacional, mesma festa: sem título próprio");
+      const D5 = dia(190);
+      const fonte2 = (await rs.fontesPreparacao(v2, executor(a)))!;
+      const revisao2 = (await a.query<{ revisao: number }>(`SELECT revisao FROM contrato_edicoes WHERE contrato_versao_id = $1`, [v2])).rows[0].revisao;
+      await operar(v2, { ...edicao(c, nativo, D5, AVISTA_4000), convidados: 31, revisao: revisao2, fonteHash: fonte2.fonteHash, adicionais: fonte2.adicionais }, c.token, ctxOp(), c.empresa);
+      const op2 = (await repo.buscarRevisaoDaVersao(v2, executor(a)))!.operacao;
+      assert.equal(op2.descontoPercentual, 25, "revisão operacional, trocou a data: regra vigente");
+      assert.equal(await tituloDe(), "25% de desconto todos os dias", "revisão operacional, trocou a data: título da cotação nova");
+    }
   });
 });

@@ -30,12 +30,13 @@ Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os
 - **Cotação:** `precificarPacote` (`lib/comercial/services/pricing.service.ts`). `desconto.percentual` guarda a soma; `percentualDia` e `promocao {id, nome, percentual}` dizem a origem; o título cita a promoção.
 - **Fechamento:** grava a soma em `desconto_percentual` e o título com o nome da promoção no snapshot. A revisão na mesma festa mantém o percentual gravado (`manterDescontoDoDia`).
   - Título da nova fotografia: o da cotação, quando há cotação nova. Quando a revisão mantém o percentual gravado, a origem é a da fotografia vigente: o título dela é reaproveitado se a regra e o percentual não mudaram. Se mudaram, o texto fica neutro ("Desconto de 25% no pacote" ou "… mantido da festa fechada") e não atribui o desconto a outra promoção.
+  - Revisão operacional (contrato assinado → nova versão): a preparação grava o título da cotação nova em `fechamento_revisoes.desconto_titulo` (coluna da 154, nula, fora do hash da revisão) e a aplicação o leva para a fotografia. Sem título gravado, vale a regra acima; com a data trocada, o título anterior não é reaproveitado. Copiar a preparação para outra versão leva o título junto (decisão de Felipe em 08/12/2026, "Add column, run r5").
 - **Calendários:** a API pública `/api/disponibilidade` e a agenda do painel devolvem `comercial.promocoes {hoje, lista}` só quando há promoção que ainda pode valer. `descontoDoDia`/`descontoEfetivo` somam a promoção do mesmo jeito que a cotação. O preço final é sempre o da cotação.
 - **Cadastro:** `lib/comercial/promocoes-pagamento-admin.ts` e `components/admin/PromocoesPagamento.tsx`.
 
 ## Desvio do plano aprovado
 
-O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em `fechamentos`. Elas **não** foram criadas. O caminho de revisão por hash deixaria essas colunas desatualizadas, enquanto `desconto_percentual` já é mantido pela revisão. A origem fica no título gravado no snapshot ("… + Black Friday (10%)").
+O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em `fechamentos`. Elas **não** foram criadas (a única coluna nova fora de `empresa_promocoes_pagamento` é `fechamento_revisoes.desconto_titulo`, só texto). O caminho de revisão por hash deixaria essas colunas desatualizadas, enquanto `desconto_percentual` já é mantido pela revisão. A origem fica no título gravado no snapshot ("… + Black Friday (10%)").
 
 ## Fora do escopo
 
@@ -48,10 +49,12 @@ O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em
 - Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa:
   - se houver linha com pacote > 0;
   - se duas promoções antigas ativas da mesma empresa cruzarem o período (a 154 permite, a 153 não). Desative uma delas antes;
-  - se a 154 tiver tentativa ativa no registro.
-- Privilégios: o registro confere, antes de reservar, a posse da tabela e da função `kidmais153_promocao_sem_sobreposicao()`, que a migration remove.
+  - se a 154 tiver tentativa ativa no registro;
+  - se houver revisão operacional pendente (`EM_ELABORACAO` ou `CONGELADA`) com `desconto_titulo` preenchido. Aplique ou descarte a revisão antes. Em revisão já aplicada ou descartada, a coluna sai sem perda: o título já está na fotografia.
+- Privilégios: o registro confere, antes de reservar, a posse das tabelas `empresa_promocoes_pagamento` e `fechamento_revisoes` e da função `kidmais153_promocao_sem_sobreposicao()`, que a migration remove.
 
 ## Testes
 
 - Puros: `promocoes-pacote.test.ts`, `desconto-tela.test.ts`, `descontos-dia.test.ts`, `promocoes-pagamento.test.ts`.
 - PostgreSQL descartável: `lib/comercial/promocoes-pacote-154.postgres.test.ts` (CHECKs, gatilho concorrente, cotação somada com teto, base fechamento vencida, só a maior, admin entre empresas, calendário público, fechamento público gravando 25%).
+- Título na revisão operacional: `lib/fechamentos/desconto-revisao.postgres.test.ts`, teste D3 (mesma festa sem título próprio; data trocada grava o título da cotação nova).

@@ -568,6 +568,11 @@
   .promoStar { bottom: auto; left: auto; top: 4px; right: 4px; font-size: 9px; }
 }
 
+/* Telas de ~320px (Fable r4 P3): a ★ menor e no canto, longe do segundo dígito. */
+@media (max-width: 350px) {
+  .promoStar { top: 3px; right: 2px; font-size: 8px; }
+}
+
 /* Botão de pausa da página e "reduzir movimento" do sistema param os efeitos do desconto. */
 .page[data-pausado=true] .discountBanner::before,
 .page[data-pausado=true] .discountBanner strong,

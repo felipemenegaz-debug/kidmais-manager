@@ -629,7 +629,8 @@
     "buffet_empratado",
     "buffet_bombom",
     "salao_id",
-    "hash_versao"
+    "hash_versao",
+    "desconto_titulo"
   ],
   "fechamento_revisao_adicionais": [
     "id",

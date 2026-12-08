@@ -379,22 +379,23 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx')],
     // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
-  '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154; nenhuma linha muda de valor; exige, no registro, a 153',
-    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', '45a67069902b453ef98b72b65853ec6d69aef439242458dcb1856fb593e3eb72'],
-      ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'f8cd7bfcd0c105e7c9a4a55156a2106e35cdb5c935e2812c17551f3644922937'],
-      ['postcheck', 'database/checks/20261208_154_postcheck.sql', '6fc0d04ac8fd2c908409131d387249e19eb42b157da246f9df88fc041e2c5ac3']],
+  '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154 e uma coluna nova nula em fechamento_revisoes (desconto_titulo); nenhuma linha muda de valor; exige, no registro, a 153',
+    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', 'a6414789e82fd7a6609a7f38d3fafa1f784a8d00de4de0674dfe235159aa3822'],
+      ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'a9370055b0345596a3347fb565457c458634ef8e5990f53df3730b7fc9b75f97'],
+      ['postcheck', 'database/checks/20261208_154_postcheck.sql', 'e937f3529654b9853e3213dc7fd96e949c18b0b5b80f144fe49fafd2ec7a23e4']],
     // Como a 150: criados = as três colunas, a função nova e os três CHECKs novos (pelo nome, na tabela); removidos = a função da 153 e
     // o CHECK de percentuais dela (o gatilho da 153 cai junto com a função; o postcheck da 154 confere a ausência dos dois). Todos
     // presentes e nenhum removido = presente; nenhum criado = ausente (o pré confere a 153 íntegra); mistura = parcial.
     criados: [coluna('empresa_promocoes_pagamento', 'pacote_percentual'), coluna('empresa_promocoes_pagamento', 'dias_semana'),
       coluna('empresa_promocoes_pagamento', 'base'), funcao('kidmais154_promocao_sem_sobreposicao()'),
       restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_percentuais'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_dias'),
-      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_base')],
+      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_base'), coluna('fechamento_revisoes', 'desconto_titulo')],
     removidos: [funcao('kidmais153_promocao_sem_sobreposicao()'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais153_percentuais')],
     // ALTER TABLE (colunas e CHECKs) e DROP/CREATE TRIGGER em empresa_promocoes_pagamento (posse da tabela), CREATE FUNCTION da nova
     // (CREATE no schema). O DROP FUNCTION da 153 exige a posse dela (Astra r1 P2): declarada em `funcoes`, para a falta de posse
-    // recusar antes da reserva, não no meio da transação. Sem chave nova, sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
+    // recusar antes da reserva, não no meio da transação. ALTER TABLE ADD COLUMN em fechamento_revisoes (Astra r4 P2): posse dela.
+    // Sem chave nova, sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento', 'fechamento_revisoes'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da

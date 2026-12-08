@@ -58,7 +58,7 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // não lê as tabelas novas e as colunas novas de fechamentos e da fotografia têm padrão (TABELA, sem proposta).
 // A 153 (promoções de pagamento) segue a 152 só por ordem da promoção: usa só empresas (031, conferida pelo precheck). Sem portão: o
 // código confere o catálogo (to_regclass) antes de ler a tabela nova.
-// A 154 (promoção como desconto no pacote, fase 2) segue a 153: acrescenta três colunas com padrão em empresa_promocoes_pagamento e
+// A 154 (promoção como desconto no pacote, fase 2) segue a 153: acrescenta três colunas com padrão em empresa_promocoes_pagamento (e fechamento_revisoes.desconto_titulo, nula) e
 // troca o CHECK de percentuais, o gatilho e a função da 153 pelos dela. Com a 154 presente, a evidência VIGENTE da 153 é o postcheck da
 // 154 (gen.SUCESSORA_DE_CORPO 153 → 154). Sem portão: o código confere o catálogo (as colunas novas) antes de usá-las.
 const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '154': '153'});

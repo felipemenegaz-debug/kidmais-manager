@@ -21,7 +21,7 @@ BEGIN
   END IF;
 END $$;
 
-LOCK TABLE public.empresa_promocoes_pagamento IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.empresa_promocoes_pagamento, public.fechamento_revisoes IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
@@ -31,6 +31,10 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM public.empresa_promocoes_pagamento WHERE pacote_percentual > 0) THEN
     RAISE EXCEPTION '154 rollback: há promoções de pacote gravadas';
+  END IF;
+  -- O título da cotação guardado numa revisão ainda não aplicada sairia com a coluna: recusar em vez de perder a origem.
+  IF EXISTS (SELECT 1 FROM public.fechamento_revisoes WHERE desconto_titulo IS NOT NULL AND estado IN ('EM_ELABORACAO', 'CONGELADA')) THEN
+    RAISE EXCEPTION '154 rollback: há revisão operacional pendente com título de desconto da 154';
   END IF;
   -- A regra da 153 (uma ativa por período, por empresa) não vale sob a 154: recusar se a volta deixaria duas cruzando.
   IF EXISTS (SELECT 1 FROM public.empresa_promocoes_pagamento a JOIN public.empresa_promocoes_pagamento b
@@ -51,6 +55,7 @@ ALTER TABLE public.empresa_promocoes_pagamento
   DROP COLUMN base,
   ADD CONSTRAINT kidmais153_percentuais CHECK (pix_avista_percentual BETWEEN 0 AND 100 AND pix_parcelado_percentual BETWEEN 0 AND 100
     AND cartao_percentual BETWEEN 0 AND 100 AND pix_avista_percentual + pix_parcelado_percentual + cartao_percentual > 0);
+ALTER TABLE public.fechamento_revisoes DROP COLUMN desconto_titulo;
 
 CREATE FUNCTION public.kidmais153_promocao_sem_sobreposicao() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
