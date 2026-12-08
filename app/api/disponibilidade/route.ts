@@ -10,7 +10,7 @@ import {
 import { escopoPublico } from "@/lib/disponibilidade/escopo";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import type { DbExecutor, DbQueryResult } from "@/lib/db/contracts";
-import { db } from "@/lib/db/postgres";
+import { db as dbDoPool } from "@/lib/db/postgres";
 import { SONDAGEM_AGENDA_UNIDADES } from "@/lib/db/sondagens-catalogo";
 import { limitarPublico } from "@/lib/http/limite-publico";
 import { convidadosDaConsulta } from "@/lib/fechamentos/convidados-consulta";
@@ -18,6 +18,7 @@ import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
+import { consultaCancelada, limiteDaDisponibilidade } from "@/lib/disponibilidade/limite-consultas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,8 +31,12 @@ const consultasDeCatalogo = [
   /^SELECT to_regclass\('public\.assinatura_contratacoes'\) IS NOT NULL\s+AND to_regclass\('public\.assinatura_isencoes'\) IS NOT NULL\s+AND to_regclass\('public\.assinatura_fundadores'\) IS NOT NULL AS instalado074$/,
 ];
 
-function conexaoDaConsulta(): () => DbExecutor {
-  const executor = db();
+// Toda consulta do GET passa pelo limite compartilhado do processo (lib/disponibilidade/limite-consultas.ts): no
+// máximo 4 em voo somando todos os pedidos. Neste arquivo, `db()` já é o executor limitado (inclui lerComercialPublico).
+const db = (): DbExecutor => limiteDaDisponibilidade.executor(dbDoPool());
+
+function conexaoDaConsulta(signal?: AbortSignal): () => DbExecutor {
+  const executor = limiteDaDisponibilidade.executor(dbDoPool(), signal);
   const catalogo = new Map<string, Promise<DbQueryResult<object>>>();
   const leitura: DbExecutor = {
     query<Row extends object>(sql: string, params?: readonly unknown[]) {
@@ -92,6 +97,14 @@ async function lerComercialPublico() {
 export async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
+  // Fila cheia: 503 sem consultar o banco (pedidos esperando não podem virar conexões novas).
+  const sairDoLimite = limiteDaDisponibilidade.entrarPedido();
+  if (!sairDoLimite) {
+    return NextResponse.json(
+      { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" },
+      { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const data = searchParams.get("data")?.trim();
@@ -105,7 +118,7 @@ export async function GET(request: NextRequest) {
         { status: 400 },
       );
     }
-    const db = conexaoDaConsulta();
+    const db = conexaoDaConsulta(request.signal);
     // 2c-2: duração da festa (minutos) para os inícios do horário livre; sem ela, 4 horas.
     // E2b: o combinado conta como opção só com combinadosPublicos; desligado, as opções de antes (sem o campo).
     const saloesLivres = new Map<HorarioCandidatoPublico, string[]>();
@@ -179,7 +192,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Disponibilidade API] erro não tratado", error);
+    // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro a registrar.
+    if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", error);
     return NextResponse.json(
       {
         ok: false,
@@ -188,5 +202,7 @@ export async function GET(request: NextRequest) {
       },
       { status: 500 },
     );
+  } finally {
+    sairDoLimite();
   }
 }

@@ -197,3 +197,101 @@ for (const { codigo, comCapacidade, antes, depois } of [
     assert.equal(atual.consultas.length, depois * 3);
   });
 }
+
+// Disponibilidade sem derrubar o banco (08/12/2026): limite de 4 consultas em voo somando todos os pedidos do processo.
+function ambientePublico(t: { after(fn: () => void): void }) {
+  for (const [chave, valor] of Object.entries({
+    AGENDA_PUBLICA_EMPRESA_ID: empresaId, AGENDA_PUBLICA_UNIDADE_ID: unidadeId,
+    SALOES_PUBLICOS: "true", SALOES_COMBINADOS_PUBLICOS: "true", COTACAO_PUBLICA_POR_EMPRESA: "true",
+  })) {
+    const anterior = process.env[chave];
+    process.env[chave] = valor;
+    t.after(() => {
+      if (anterior === undefined) delete process.env[chave];
+      else process.env[chave] = anterior;
+    });
+  }
+}
+type Rota = { GET(req: { url: string; nextUrl: URL; signal?: AbortSignal }): Promise<Response> };
+type Limite = { estado(): { emVoo: number; naFila: number; pedidos: number } };
+function rotaComLimite(db: () => DbExecutor) {
+  const modulo = carregar(db);
+  const { GET } = modulo("app/api/disponibilidade/route.ts") as Rota;
+  const { limiteDaDisponibilidade } = modulo("lib/disponibilidade/limite-consultas.ts") as { limiteDaDisponibilidade: Limite };
+  return { GET, limite: limiteDaDisponibilidade };
+}
+const urlPublica = () => new URL(`http://localhost/api/disponibilidade?inicio=${inicio}&fim=${fim}&convidados=${convidados}`);
+
+test("12 pedidos simultâneos: nunca mais de 4 consultas em voo e todos respondem igual a um pedido sozinho", async t => {
+  ambientePublico(t);
+  const sozinho = executorInstrumentado(true);
+  const url = urlPublica();
+  const esperado = await (await rotaComLimite(sozinho.db).GET({ url: url.href, nextUrl: url })).json();
+
+  let emVoo = 0;
+  let maximo = 0;
+  const atual = executorInstrumentado(true, async () => {
+    emVoo += 1;
+    maximo = Math.max(maximo, emVoo);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    emVoo -= 1;
+  });
+  const { GET, limite } = rotaComLimite(atual.db);
+  const respostas = await Promise.all(Array.from({ length: 12 }, () => GET({ url: url.href, nextUrl: url })));
+  for (const resposta of respostas) {
+    assert.equal(resposta.status, 200);
+    assert.deepEqual(await resposta.json(), esperado);
+  }
+  assert.ok(maximo <= 4, `consultas em voo: ${maximo}`);
+  assert.equal(maximo, 4, "o limite é compartilhado, não serializa tudo");
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("fila cheia: o 21º pedido pendente recebe 503 com Retry-After, sem consultar o banco", async t => {
+  ambientePublico(t);
+  const liberar = Promise.withResolvers<void>();
+  const atual = executorInstrumentado(true, () => liberar.promise);
+  const { GET, limite } = rotaComLimite(atual.db);
+  const url = urlPublica();
+  const pendentes = Array.from({ length: 20 }, () => GET({ url: url.href, nextUrl: url }));
+  await setImmediate();
+  const consultasAntes = atual.consultas.length;
+  const cheia = await GET({ url: url.href, nextUrl: url });
+  assert.equal(cheia.status, 503);
+  assert.equal(cheia.headers.get("Retry-After"), "5");
+  assert.equal(cheia.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await cheia.json(), { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" });
+  assert.equal(atual.consultas.length, consultasAntes, "a recusa não consulta o banco");
+  assert.ok(limite.estado().emVoo <= 4);
+  liberar.resolve();
+  for (const resposta of await Promise.all(pendentes)) assert.equal(resposta.status, 200);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+  assert.equal((await GET({ url: url.href, nextUrl: url })).status, 200, "depois da fila, volta a atender");
+});
+
+test("erro numa consulta libera a vaga; pedido abortado não faz mais consultas", async t => {
+  ambientePublico(t);
+  let falhar = true;
+  const atual = executorInstrumentado(true, async sql => {
+    if (falhar && /FROM bloqueios_agenda/.test(sql)) throw new Error("falha simulada");
+  });
+  const { GET, limite } = rotaComLimite(atual.db);
+  const url = urlPublica();
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  const comErro = await Promise.all(Array.from({ length: 6 }, () => GET({ url: url.href, nextUrl: url })));
+  for (const resposta of comErro) assert.equal(resposta.status, 500);
+  await setImmediate();
+  assert.equal(limite.estado().naFila, 0);
+  falhar = false;
+  assert.equal((await GET({ url: url.href, nextUrl: url })).status, 200);
+
+  const cancelado = new AbortController();
+  cancelado.abort();
+  const antes = atual.consultas.length;
+  const resposta = await GET({ url: url.href, nextUrl: url, signal: cancelado.signal });
+  assert.equal(resposta.status, 500);
+  assert.equal(atual.consultas.length, antes, "pedido já abortado não chega ao banco");
+  assert.equal(limite.estado().pedidos, 0);
+});
