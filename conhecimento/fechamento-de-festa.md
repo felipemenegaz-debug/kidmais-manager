@@ -37,7 +37,7 @@ Depois de criar, clique em **Revisar condição e gerar contrato**.
 4. Com a condição aprovada, clique em **Gerar contrato**.
 5. Siga para [Contratos](/admin/contratos) para revisar e assinar.
 
-Aprovar a condição não cria nenhum pagamento. As parcelas são definidas no contrato.
+Aprovar a condição não cria nenhum pagamento. As parcelas são criadas sozinhas quando o contrato é assinado.
 
 ![Revisão da condição comercial com o botão Gerar contrato](/ajuda/imagens/condicao-gerar.jpg)
 
