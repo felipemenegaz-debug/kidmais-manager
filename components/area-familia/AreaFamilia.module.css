@@ -253,6 +253,25 @@
   color: var(--muted);
 }
 
+.aviso {
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.aviso a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.aviso a:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; border-radius: 2px; }
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .lembrar {
   display: flex;
   align-items: center;
