@@ -411,7 +411,7 @@ test("F4a 11.I/11.D: soltar, Reservar horário e renovar pelo núcleo; cancelame
         // r8 (Astra P2): antes de liberar, a tela avisa a recusa (sem proposta não é troca de data).
         const h3 = await carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts").horarioDoContrato(executor(a), x3.contrato, c.empresa);
         assert.equal(h3?.tipo, "DATA_DIVERGENTE");
-        assert.match(h3?.detalhe ?? "", /A liberação será recusada: o documento tem outra data que a festa/);
+        assert.match(h3?.detalhe ?? "", /A liberação será recusada: a data do documento é diferente da data da festa/);
         await falha(liberar(a, c, operar, x3), 409, /O documento tem outra data/);
         assert.equal((await edicao(a, x3.v1)).estado, "ASSINADA_KIDMAIS");
         assert.deepEqual(await linhas(a, x3.contrato), []);
