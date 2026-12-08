@@ -36,12 +36,25 @@ export function criarLimiteConsultas(limites: { consultas: number; pedidos: numb
   let pedidos = 0;
   const fila: Array<() => void> = [];
 
-  async function ocuparVaga() {
+  /** Vaga livre ou lugar na fila; abortado enquanto espera, sai da fila na hora (ConsultaCancelada, sem vaga a devolver). */
+  function ocuparVaga(signal?: AbortSignal): Promise<void> {
     if (emVoo < limites.consultas) {
       emVoo += 1;
-      return;
+      return Promise.resolve();
     }
-    await new Promise<void>((resolve) => fila.push(resolve));
+    return new Promise<void>((resolve, reject) => {
+      const entrar = () => {
+        signal?.removeEventListener("abort", sair);
+        resolve();
+      };
+      const sair = () => {
+        const posicao = fila.indexOf(entrar);
+        if (posicao >= 0) fila.splice(posicao, 1);
+        reject(new ConsultaCancelada());
+      };
+      fila.push(entrar);
+      signal?.addEventListener("abort", sair, { once: true });
+    });
   }
 
   function liberarVaga() {
@@ -71,7 +84,7 @@ export function criarLimiteConsultas(limites: { consultas: number; pedidos: numb
               if (encerrado || signal?.aborted) throw new ConsultaCancelada();
               ativas += 1;
               try {
-                await ocuparVaga();
+                await ocuparVaga(signal);
                 try {
                   if (encerrado || signal?.aborted) throw new ConsultaCancelada();
                   return await base.query<Row>(sql, params);

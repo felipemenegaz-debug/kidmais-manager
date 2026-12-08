@@ -305,10 +305,11 @@ function rotaComLimitadorReal(db: () => DbExecutor) {
   const modulo = (arquivo: string) => carregarModulo(arquivo, dubles, cache);
   const { GET } = modulo("app/api/disponibilidade/route.ts") as unknown as { GET(req: object): Promise<Response> };
   const { limiteDaDisponibilidade } = modulo("lib/disponibilidade/limite-consultas.ts") as { limiteDaDisponibilidade: Limite };
-  const pedir = (empresa?: string) => {
+  const pedir = (empresa?: string, signal?: AbortSignal, convidadosDoPedido = String(convidados)) => {
     const url = urlPublica();
+    url.searchParams.set("convidados", convidadosDoPedido);
     if (empresa) url.searchParams.set("empresa", empresa);
-    return GET({ url: url.href, nextUrl: url, headers: new Headers() });
+    return GET({ url: url.href, nextUrl: url, headers: new Headers(), ...(signal ? { signal } : {}) });
   };
   return { pedir, limite: limiteDaDisponibilidade };
 }
@@ -400,4 +401,94 @@ test("um ramo falha e outro segue consultando: a vaga do pedido só volta quando
   for (let i = 0; i < 10; i++) await setImmediate();
   assert.equal(atual.consultas.length, feitas, "depois da falha, os ramos pendentes não iniciam consultas novas");
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+// Rodada 3 (Astra r2): a carga de empresas do registro frio respeita o cancelamento sem derrubar quem a compartilha, e o
+// executor só é criado dentro da carga (sem DATABASE_URL, as respostas de antes).
+const cargasDeEmpresas = (consultas: Array<{ sql: string }>) => consultas.filter(c => ehCargaDeEmpresas(c.sql)).length;
+
+test("registro frio, pedido já abortado com ?empresa: nenhuma consulta, nem a carga das empresas", async t => {
+  ambientePublico(t);
+  const atual = executorInstrumentado(true);
+  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  const cancelado = new AbortController();
+  cancelado.abort();
+  const resposta = await pedir("buffet-a", cancelado.signal);
+  assert.equal(resposta.status, 500);
+  assert.equal(atual.consultas.length, 0);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("registro frio, abortado enquanto a carga espera vaga: ela sai da fila e o SELECT das empresas não sai", async t => {
+  ambientePublico(t);
+  const liberar = Promise.withResolvers<void>();
+  const atual = executorInstrumentado(true, () => liberar.promise);
+  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  const semEmpresa = Array.from({ length: 6 }, () => pedir());
+  for (let i = 0; i < 5; i++) await setImmediate();
+  const naFila = limite.estado().naFila;
+  const cancelar = new AbortController();
+  const comEmpresa = pedir("buffet-a", cancelar.signal);
+  for (let i = 0; i < 5; i++) await setImmediate();
+  assert.equal(limite.estado().naFila, naFila + 1, "a carga espera vaga");
+  cancelar.abort();
+  await setImmediate();
+  assert.equal(limite.estado().naFila, naFila, "abortado, sai da fila na hora");
+  assert.equal((await comEmpresa).status, 500);
+  liberar.resolve();
+  for (const resposta of await Promise.all(semEmpresa)) assert.equal(resposta.status, 200);
+  assert.equal(cargasDeEmpresas(atual.consultas), 0);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("registro frio, carga compartilhada: A cancela, B ativo recebe a resposta normal pela mesma carga", async t => {
+  ambientePublico(t);
+  const sozinho = executorInstrumentado(true);
+  const esperado = await (await rotaComLimitadorReal(sozinho.db).pedir("buffet-a")).json();
+  const liberar = Promise.withResolvers<void>();
+  const atual = executorInstrumentado(true, () => liberar.promise);
+  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  const semEmpresa = Array.from({ length: 6 }, () => pedir());
+  for (let i = 0; i < 5; i++) await setImmediate();
+  const naFila = limite.estado().naFila;
+  const cancelarA = new AbortController();
+  const a = pedir("buffet-a", cancelarA.signal);
+  const b = pedir("buffet-a");
+  for (let i = 0; i < 5; i++) await setImmediate();
+  assert.equal(limite.estado().naFila, naFila + 1, "uma carga só, disparada por A, esperada também por B");
+  cancelarA.abort();
+  await setImmediate();
+  assert.equal(limite.estado().naFila, naFila + 1, "B ainda espera: a carga segue na fila");
+  liberar.resolve();
+  for (const resposta of await Promise.all(semEmpresa)) assert.equal(resposta.status, 200);
+  assert.equal((await a).status, 500);
+  const respostaB = await b;
+  assert.equal(respostaB.status, 200);
+  assert.deepEqual(await respostaB.json(), esperado);
+  assert.equal(cargasDeEmpresas(atual.consultas), 1);
+  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+});
+
+test("sem DATABASE_URL (db() lança): 400 no parâmetro inválido e JSON de 500 no pedido válido, com e sem ?empresa", async t => {
+  ambientePublico(t);
+  let criacoes = 0;
+  const { pedir, limite } = rotaComLimitadorReal(() => {
+    criacoes += 1;
+    throw new Error("DATABASE_URL ausente");
+  });
+  const original = console.error;
+  console.error = () => {};
+  t.after(() => { console.error = original; });
+  for (const empresa of [undefined, "buffet-a"]) {
+    const invalido = await pedir(empresa, undefined, "0");
+    assert.equal(invalido.status, 400);
+    assert.equal((await invalido.json()).codigo, "PARAMETROS_INVALIDOS");
+    const valido = await pedir(empresa);
+    assert.equal(valido.status, 500);
+    assert.deepEqual(await valido.json(), {
+      ok: false, erro: "Não foi possível consultar a disponibilidade agora. Tente novamente.", codigo: "ERRO_CONSULTA_DISPONIBILIDADE",
+    });
+    assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
+  }
+  assert.ok(criacoes > 0, "o db() falso foi chamado");
 });

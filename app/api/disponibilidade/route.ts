@@ -42,23 +42,63 @@ function disponibilidadeOcupada() {
   );
 }
 
+function erroDaConsulta() {
+  return NextResponse.json(
+    {
+      ok: false,
+      erro: "Não foi possível consultar a disponibilidade agora. Tente novamente.",
+      codigo: "ERRO_CONSULTA_DISPONIBILIDADE",
+    },
+    { status: 500 },
+  );
+}
+
+// A carga de empresas do registro frio é UMA para todos os pedidos que a esperam (lib/http/empresas-publicas.ts): ela
+// só é cancelada quando todos os pedidos da disponibilidade que estão no limite público agora foram abortados. Assim o
+// cancelamento de um nunca derruba a carga que outro pedido ativo espera.
+const esperandoLimite = new Set<AbortSignal>();
+let cancelarCarga: (() => void) | null = null;
+
+function revisarCarga() {
+  if (cancelarCarga && ![...esperandoLimite].some((signal) => !signal.aborted)) cancelarCarga();
+}
+
 /**
  * Limite público com a admissão ANTES dele: com o registro de empresas frio, o limite público carrega as empresas
- * ativas pelo banco; aqui essa carga sai pelo executor limitado do pedido. Fila cheia = 503 sem consultar nada. A
- * reserva fica para o GET; em 429 ou erro, é devolvida aqui.
+ * ativas pelo banco; aqui essa carga sai pelo limite de consultas, na reserva do pedido que a disparou. Pedido já
+ * abortado = nenhuma consulta; fila cheia = 503 sem consultar nada. O executor só é criado quando a carga é pedida e
+ * dentro dela (sem DATABASE_URL, a carga falha como antes e o código segue desconhecido). A reserva fica para o GET;
+ * em 429 ou erro, é devolvida aqui.
  */
 async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
+  const signal = request.signal ?? new AbortController().signal;
+  if (signal.aborted) return erroDaConsulta();
   const pedido = limiteDaDisponibilidade.entrarPedido();
   if (!pedido) return disponibilidadeOcupada();
+  esperandoLimite.add(signal);
+  signal.addEventListener("abort", revisarCarga);
   try {
-    const carga = pedido.executor(db());
-    const resposta = await limitarPublicoGeral(request, grupo, (limite) => carregarEmpresasAtivasPor(carga, limite));
+    const resposta = await limitarPublicoGeral(request, grupo, async (limite) => {
+      const controle = new AbortController();
+      const cancelar = () => controle.abort();
+      cancelarCarga = cancelar;
+      try {
+        revisarCarga();
+        return await carregarEmpresasAtivasPor(pedido.executor(db(), controle.signal), limite);
+      } finally {
+        if (cancelarCarga === cancelar) cancelarCarga = null;
+      }
+    });
     if (resposta) pedido.encerrar();
     else pedidosAdmitidos.set(request, pedido);
     return resposta;
   } catch (erro) {
     pedido.encerrar();
     throw erro;
+  } finally {
+    esperandoLimite.delete(signal);
+    signal.removeEventListener("abort", revisarCarga);
+    revisarCarga();
   }
 }
 
@@ -217,14 +257,7 @@ export async function GET(request: NextRequest) {
 
     // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro a registrar.
     if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", error);
-    return NextResponse.json(
-      {
-        ok: false,
-        erro: "Não foi possível consultar a disponibilidade agora. Tente novamente.",
-        codigo: "ERRO_CONSULTA_DISPONIBILIDADE",
-      },
-      { status: 500 },
-    );
+    return erroDaConsulta();
   } finally {
     // Depois da 1ª falha do Promise.all, os ramos pendentes não iniciam consultas novas; a vaga do pedido volta quando
     // as consultas já iniciadas terminarem.
