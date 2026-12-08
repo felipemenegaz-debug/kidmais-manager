@@ -52,9 +52,9 @@ No contrato, clique em **Mais** e use a opção de cancelamento. Informe o motiv
 
 ## Modelo de contrato da empresa
 
-O texto do contrato vem do modelo da sua empresa. Para cadastrar:
+O texto do contrato vem do modelo da sua empresa, o **Contrato do buffet** em [Documentos](/admin/configuracoes/documentos). Dá para criar do zero (**Criar do zero**, escrevendo o texto do buffet nas cláusulas) ou importar o PDF que o buffet já usa. Para importar:
 
-1. Abra [Importar documentos](/admin/configuracoes/importar-documentos) e a aba **Modelo de contrato**.
+1. Abra [Documentos](/admin/configuracoes/documentos) e, em **Importar documentos**, clique em **Contrato do buffet**.
 2. Envie em PDF o contrato que o buffet já usa (até 15 MB) e clique em **Ler contrato**. A leitura pode levar até 2 minutos.
 3. Confira os dados da festa e do valor, revise as cláusulas e veja a **Prévia em PDF**.
 4. Clique em **Publicar modelo** e confirme.
