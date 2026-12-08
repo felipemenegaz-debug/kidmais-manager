@@ -80,6 +80,7 @@
 .faixa { margin-top:16px; padding:18px 20px; border-radius:14px; border:1px solid color-mix(in srgb,#fbbf24 40%,transparent); background:color-mix(in srgb,#fbbf24 7%,transparent); }
 .page.page .faixa h2 { margin-top:0; color:#fcd34d; }
 .alertaAgenda { padding:10px 12px; border-radius:8px; color:#fcd34d; background:color-mix(in srgb,#fbbf24 12%,transparent); }
+.alertaTexto { color:#fcd34d; font-size:12px; }
 .leitura { composes: card from './admin.module.css'; border-radius:12px; margin-top:16px; border-style:dashed; }
 .linhaTempo { list-style:none; padding:0; margin:12px 0 0; display:flex; flex-direction:column; gap:12px; }
 .linhaTempo li { padding-left:16px; border-left:2px solid var(--input-border); display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }

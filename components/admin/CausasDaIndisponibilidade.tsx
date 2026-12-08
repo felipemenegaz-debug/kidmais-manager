@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { CausaIndisponibilidade, OcupantesDoDia } from '@/lib/agenda/ocupantes-do-dia';
+import type { CausaIndisponibilidade, OcupantesDoDia, OrigemOcupacao } from '@/lib/agenda/ocupantes-do-dia';
 import type { RegraDoImpedimento } from '@/lib/disponibilidade/services/availability.service';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { formatarInstanteSP } from '@/lib/pre-reserva/apresentacao-admin';
@@ -50,13 +50,18 @@ export function useCausasDoDia(data: string | null, unidadeId: string, revisao: 
 
 const valor = (v: string | number | null | undefined) => (v === null || v === undefined || v === '' ? NAO_INFORMADO : String(v));
 
-// F4a: a reserva do contrato aparece como "Ocupado" (rótulo genérico; os textos finais ficam na F4b), nunca como "Festa".
-const NOME_ORIGEM = (o: string) => (o === 'PRE_RESERVA' ? 'Pré-reserva' : o === 'RESERVA_CONTRATO' ? 'Ocupado' : 'Festa');
-const LINK_ORIGEM = (o: string) => (o === 'PRE_RESERVA' ? 'Abrir pedido' : o === 'RESERVA_CONTRATO' ? 'Abrir contrato' : 'Abrir festa');
+// F4b (21.5): a reserva do contrato aparece como "Reservado (contrato)" com o prazo, nunca como "Festa" nem "Ocupado".
+const NOMES_ORIGEM: Record<OrigemOcupacao, string> = { CONFIRMADA: 'Festa', REVISAO_DESTINO: 'Festa', PRE_RESERVA: 'Pré-reserva', RESERVA_CONTRATO: 'Reservado (contrato)' };
+const LINKS_ORIGEM: Record<OrigemOcupacao, string> = { CONFIRMADA: 'Abrir festa', REVISAO_DESTINO: 'Abrir festa', PRE_RESERVA: 'Abrir pedido', RESERVA_CONTRATO: 'Abrir contrato' };
+const NOME_ORIGEM = (o: OrigemOcupacao) => NOMES_ORIGEM[o];
+const LINK_ORIGEM = (o: OrigemOcupacao) => LINKS_ORIGEM[o];
+/** Prazo da reserva do contrato (" até dd/mm/aaaa hh:mm"), só para RESERVA_CONTRATO com o prazo lido. */
+const prazoDaReserva = (c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) =>
+  (c.origem === 'RESERVA_CONTRATO' && c.garantidaAte ? ` até ${formatarInstanteSP(c.garantidaAte)}` : '');
 
 function tituloDaFesta(c: Extract<CausaIndisponibilidade, { tipo: 'FESTA' }>) {
   const nome = NOME_ORIGEM(c.origem);
-  return `${nome} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
+  return `${nome}${prazoDaReserva(c)} ${c.inicio}–${c.fim}${c.salao ? ` · ${c.salao}` : ''} (${TEXTO_REGRA[c.regra]})`;
 }
 
 /**
@@ -70,7 +75,7 @@ export function resumoDasCausas(causas: CausaIndisponibilidade[]) {
     if (c.tipo === 'MOTIVO' || c.tipo === 'OCUPADO') return c.texto;
     const quem = c.aniversariante ?? c.contratante;
     const aviso = c.aviso ? `, ${c.aviso.toLowerCase()}` : '';
-    return `${NOME_ORIGEM(c.origem)}${quem ? ` de ${quem}` : ''} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
+    return `${NOME_ORIGEM(c.origem)}${quem ? ` de ${quem}` : ''}${prazoDaReserva(c)} ${c.inicio}–${c.fim} (${TEXTO_REGRA[c.regra]}${aviso})`;
   });
   return [...new Set(linhas)].join('; ');
 }

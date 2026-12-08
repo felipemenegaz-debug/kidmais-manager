@@ -14,6 +14,8 @@ import { enderecoFinal } from '@/lib/enderecos/cliente';
 import { guardarBuscaNaAba, lerBuscaDaAba } from '@/lib/http/busca-na-aba';
 import { formatarFormaPagamento, formatarMoeda, formatarCondicaoPix } from '@/lib/contratos/documento/formatters';
 import styles from './contratos-ux.module.css';
+import { HorarioDoContrato } from './HorarioDoContrato';
+import type { SituacaoHorario } from '@/lib/contratos/reservas/situacao';
 import Link from 'next/link';
 import { retornoFestaSeguro } from '@/lib/festas/apresentacao';
 import EdicaoFesta from './EdicaoFesta';
@@ -64,6 +66,8 @@ type Painel = {
     /** Leituras da tela simplificada: salão (093/094) e estado derivado da festa. */
     tela?: { salao: string | null; salaoAlteracao: string | null; estadoFesta: string | null; salaoContrato?: string | null;
       estadoVersao?: { estado: 'atual' | 'desatualizada' | 'troca_em_andamento'; motivo?: 'salao' | 'data' } | null;
+      /** F4b (21.5): horário reservado da contratação em preparação ou liberada. Null quando não se aplica. */
+      horario?: SituacaoHorario | null;
       /** O que decide a fonte do PDF (plano UX achados Frente C): aplicado ao pacote do ALVO de ação. Ausente = sem aviso. */
       baseDocumento?: BaseDocumentoContrato };
     revisoesOperacionais:Array<{id:string;contrato_versao_id:string;estado:string;hold_destino_adquirido_em:string|null;status_fechamento:string;ocupa_vigente:boolean;data_evento:string;data_vigente:string;horario_inicio:string;horario_fim:string;slot_alterado:boolean}>;
@@ -631,7 +635,7 @@ export default function ContratoAdmin() {
  {urlImportacao && <ContratoImportado key={urlImportacao} importacaoId={urlImportacao} />}
  {data && selo.texto && !(ref && snap && titulo && pred) && <div className={styles.chips} data-testid="selo-contrato"><span className={selo.tom === 'alerta' ? styles.chipAlerta : styles.badge} data-tom={selo.tom}>{selo.texto}</span></div>}
  {data && ref && snap && titulo && pred && <><header className={styles.overview}><div className={styles.hero}><div>
- <div className={styles.chips}><span className={selo.tom === 'alerta' ? styles.chipAlerta : styles.badge} data-tom={selo.tom}>{selo.texto}</span>{data.origemHistorica && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{!data.origemHistorica && data.assinaturaPapel?.registros.some(r => r.versaoId === ref.id) && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{referencia?.diagnostico && !semVersao && selo.texto !== SELO.CONFERIR && selo.texto !== SELO.CANCELADO && <span className={styles.chipAlerta}>Conferir</span>}</div>
+ <div className={styles.chips}><span className={selo.tom === 'alerta' ? styles.chipAlerta : styles.badge} data-tom={selo.tom}>{selo.texto}</span>{data.tela?.horario?.selo && <a className={styles.chipAlerta} href="#alteracoes" data-testid="selo-horario">Reserva: {data.tela.horario.selo.toLowerCase()}</a>}{data.origemHistorica && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{!data.origemHistorica && data.assinaturaPapel?.registros.some(r => r.versaoId === ref.id) && <a className={styles.chip} href="#historico" onClick={e=>{e.preventDefault();abrirAba('#historico');}}>Assinado em papel</a>}{referencia?.diagnostico && !semVersao && selo.texto !== SELO.CONFERIR && selo.texto !== SELO.CANCELADO && <span className={styles.chipAlerta}>Conferir</span>}</div>
  <h2>{titulo.titulo}{titulo.idade ? ` · ${titulo.idade}` : ''}</h2>
  <p>{[titulo.aniversariante ? snap.contratante.nomeCompleto : null, dataPorExtenso(snap.evento.data), faixaHorario(snap.evento.horarioInicio, snap.evento.horarioFim), titulo.tema ? `Tema ${titulo.tema}` : null].filter(Boolean).join(' · ')}</p></div>
  <div className={styles.total}><span>{temVigente ? 'Valor do contrato' : 'Valor proposto'}</span><strong>{formatarMoeda(snap.comercial.valorFinalContrato)}</strong>
@@ -653,6 +657,7 @@ export default function ContratoAdmin() {
  <p className={styles.discreto} data-testid="aviso-preparacao">{alteracao ? `O contrato assinado (V${ref.numero_versao}) continua valendo. As mudanças só entram em vigor depois das assinaturas da nova versão.` : 'A contratação passa a valer depois das assinaturas.'}</p>
  {avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote.codigo)}
  {reserva && pred.revisaoOperacional && <p className={reserva.alerta ? styles.alertaAgenda : styles.discreto} data-reserva={reserva.tipo}>{reserva.texto}{pred.revisaoOperacional.slot_alterado ? ` · nova data: ${dataPorExtenso(pred.revisaoOperacional.data_evento)}, ${faixaHorario(pred.revisaoOperacional.horario_inicio, pred.revisaoOperacional.horario_fim)}` : ''}{data.tela?.salaoAlteracao ? ` · salão na alteração: ${data.tela.salaoAlteracao}` : ''}</p>}
+ {data.tela?.horario && <HorarioDoContrato horario={data.tela.horario} busy={busy} enviar={executar}/>}
  {conferenciaValida && <p role="status" className={styles.discreto}>Destino conferido às {conferenciaValida.em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>}
  <p className={styles.discreto}>Próximo passo: {proximoPasso(v, docs)}</p>
  <div className={styles.actions}>

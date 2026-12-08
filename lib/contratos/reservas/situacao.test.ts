@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { horarioParaCliente, prazoCurto, resumoDaReserva, seloVespera, situacaoHorario, TEXTOS_HORARIO, type EntradaHorario } from './situacao.ts';
+
+/** F4b: as cinco linhas da 21.2, os casos da 21.8.2/21.10.10/21.12.7 e o limite `valida_ate = agora`. */
+const D = { data: '2026-12-20', inicio: '14:00:00', fim: '18:00:00', configuracaoId: 'cfg', unidadeId: 'uni', salaoId: 'sal' };
+const OUTRO = { ...D, data: '2026-12-27' };
+const AGORA = '2026-12-08T15:00:00.000Z'; // 08/12 12:00 em Brasília
+const R = '2026-12-11T15:00:00.000Z'; // 11/12 12:00
+const base: EntradaHorario = {
+    agora: AGORA, momento: 'LIBERADO', cliente: 'Ana', d: D, versaoId: 'v2', reserva: { id: 'r1', versaoId: 'v2', destino: D, validaAte: R },
+    ultimaReservaId: 'r1', versaoParticipou: true, sinal: null, ocupanteDepoisDoPrazo: null, chaveLigada: true, tabela: true,
+};
+const com = (p: Partial<EntradaHorario>) => situacaoHorario({ ...base, ...p })!;
+
+test('prazoCurto usa o horário de Brasília', () => {
+    assert.equal(prazoCurto(R), '11/12 12:00');
+    assert.equal(prazoCurto('2026-12-09T02:30:00.000Z'), '08/12 23:30');
+});
+
+test('linha 1: só a reserva', () => {
+    const s = com({});
+    assert.equal(s.tipo, 'RESERVADO');
+    assert.equal(s.frase, 'Horário reservado para Ana até 11/12 12:00');
+    assert.equal(s.prazo, R);
+    assert.deepEqual(s.acoes.renovar, { reservaId: 'r1', versaoId: 'v2' });
+    assert.equal(s.acoes.soltar?.aviso, TEXTOS_HORARIO.soltar);
+});
+
+test('linha 2: sinal no mesmo destino usa o maior prazo (G<R, G=R, G>R)', () => {
+    const g1 = '2026-12-10T15:00:00.000Z', g3 = '2026-12-14T15:00:00.000Z';
+    for (const [g, esperado] of [[g1, R], [R, R], [g3, g3]] as const) {
+        const s = com({ sinal: { destino: D, ate: g } });
+        assert.equal(s.tipo, 'RESERVADO_COM_SINAL');
+        assert.equal(s.prazo, esperado);
+        assert.equal(s.frase, `Horário reservado até ${prazoCurto(esperado)}`);
+        assert.equal(s.detalhe, `Sinal garante até ${prazoCurto(g)}`);
+        assert.equal(s.acoes.soltar?.aviso, `O horário continua garantido pelo sinal até ${prazoCurto(g)}.`);
+    }
+});
+
+test('linha 3: sinal em outro destino é conflito', () => {
+    const s = com({ sinal: { destino: OUTRO, ate: R } });
+    assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(s.alerta, true);
+    assert.match(s.frase, /27\/12\/2026/);
+    assert.match(s.detalhe ?? '', /recusada/);
+});
+
+test('linha 4: vencida com horário livre mostra Renovar; com a chave desligada não', () => {
+    const s = com({ agora: '2026-12-12T15:00:00.000Z' });
+    assert.equal(s.tipo, 'VENCIDA_LIVRE');
+    assert.equal(s.frase, 'Reserva vencida em 11/12 12:00');
+    assert.ok(s.acoes.renovar && s.acoes.soltar);
+    const sem = com({ agora: '2026-12-12T15:00:00.000Z', chaveLigada: false });
+    assert.equal(sem.tipo, 'VENCIDA_LIVRE');
+    assert.equal(sem.acoes.renovar, undefined);
+    assert.ok(sem.acoes.soltar, 'Soltar aparece sempre');
+    assert.equal(sem.detalhe, TEXTOS_HORARIO.vencidaLivreSemChave);
+});
+
+test('linha 5: vencida com horário tomado', () => {
+    const s = com({ agora: '2026-12-12T15:00:00.000Z', ocupanteDepoisDoPrazo: 'Bia (pré-reserva)' });
+    assert.equal(s.tipo, 'VENCIDA_TOMADA');
+    assert.equal(s.frase, 'Reserva vencida; horário ocupado por Bia (pré-reserva).');
+    assert.equal(s.detalhe, TEXTOS_HORARIO.vencidaTomada);
+    assert.equal(s.acoes.renovar, undefined);
+});
+
+test('limite: valida_ate = agora já não ocupa', () => {
+    assert.equal(com({ agora: R }).tipo, 'VENCIDA_LIVRE');
+});
+
+test('vencida com o sinal ainda garantindo não pede Renovar', () => {
+    const g = '2026-12-14T15:00:00.000Z';
+    const s = com({ agora: '2026-12-12T15:00:00.000Z', sinal: { destino: D, ate: g } });
+    assert.equal(s.tipo, 'RESERVADO_COM_SINAL');
+    assert.equal(s.detalhe, `O sinal garante até ${prazoCurto(g)}`);
+    assert.equal(s.acoes.renovar, undefined);
+});
+
+test('reserva de outro destino ou de outra versão', () => {
+    const s = com({ reserva: { id: 'r1', versaoId: 'v1', destino: OUTRO, validaAte: R } });
+    assert.equal(s.tipo, 'RESERVA_OUTRO_DESTINO');
+    assert.match(s.frase, /não é o destino da versão liberada/);
+    assert.equal(s.acoes.renovar, undefined);
+    assert.ok(s.acoes.soltar);
+});
+
+test('legado (D-F4-11): sem sinal mostra Reservar horário só com a chave e a tabela', () => {
+    const e = { reserva: null, ultimaReservaId: null, versaoParticipou: false };
+    const s = com(e);
+    assert.equal(s.tipo, 'LEGADO');
+    assert.equal(s.frase, TEXTOS_HORARIO.legado);
+    assert.deepEqual(s.acoes.reservar, { ultimaReservaId: null, versaoId: 'v2' });
+    assert.equal(com({ ...e, chaveLigada: false }).acoes.reservar, undefined);
+    assert.equal(com({ ...e, tabela: false }).acoes.reservar, undefined);
+});
+
+test('legado com sinal no destino', () => {
+    const s = com({ reserva: null, ultimaReservaId: null, versaoParticipou: false, sinal: { destino: D, ate: R } });
+    assert.equal(s.tipo, 'SINAL');
+    assert.equal(s.frase, 'Sinal garante até 11/12 12:00');
+    assert.equal(s.detalhe, TEXTOS_HORARIO.legadoComSinal);
+    assert.ok(s.acoes.reservar);
+});
+
+test('sem reserva (D-F5-4): sinal ou ainda não reservado', () => {
+    const prep = { momento: 'PREPARACAO' as const, reserva: null, ultimaReservaId: null, versaoParticipou: false };
+    assert.equal(com({ ...prep, sinal: { destino: D, ate: R } }).frase, 'Horário garantido pelo sinal até 11/12 12:00');
+    assert.equal(com({ ...prep, chaveLigada: false }).frase, TEXTOS_HORARIO.naoReservadoSemChave);
+    assert.equal(com(prep).frase, TEXTOS_HORARIO.naoReservadoComChave);
+    // Reserva já encerrada (soltar/descartar) e versão já participou: sem botão Reservar.
+    const solta = com({ reserva: null, versaoParticipou: true });
+    assert.equal(solta.tipo, 'NAO_RESERVADO');
+    assert.equal(solta.acoes.reservar, undefined);
+});
+
+test('assinado, cancelado ou sem destino não mostra frase', () => {
+    assert.equal(situacaoHorario({ ...base, momento: 'OUTRO' }), null);
+    assert.equal(situacaoHorario({ ...base, d: null }), null);
+});
+
+test('selo de véspera: hoje, amanhã ou nada', () => {
+    assert.equal(seloVespera('2026-12-08T22:00:00.000Z', AGORA), 'Vence hoje');
+    assert.equal(seloVespera('2026-12-09T14:00:00.000Z', AGORA), 'Vence amanhã');
+    assert.equal(seloVespera('2026-12-09T15:00:01.000Z', AGORA), null);
+    assert.equal(seloVespera(AGORA, AGORA), null);
+    assert.equal(com({ reserva: { ...base.reserva!, validaAte: '2026-12-09T14:00:00.000Z' } }).selo, 'Vence amanhã');
+});
+
+test('lista e ficha: resumo da reserva com selo ou vencida', () => {
+    assert.deepEqual(resumoDaReserva(R, AGORA), { texto: 'Horário reservado até 11/12 12:00', selo: null, vencida: false });
+    assert.equal(resumoDaReserva('2026-12-09T14:00:00.000Z', AGORA).selo, 'Vence amanhã');
+    assert.deepEqual(resumoDaReserva(R, R), { texto: 'Reserva vencida em 11/12 12:00', selo: null, vencida: true });
+});
+
+test('página da cliente: prazo com hora de Brasília, ou aviso de vencida', () => {
+    assert.equal(horarioParaCliente({ agora: AGORA, reservaValidaAte: null, sinalAte: null }), null);
+    assert.deepEqual(horarioParaCliente({ agora: AGORA, reservaValidaAte: R, sinalAte: null }),
+        { vencida: false, texto: 'Seu horário está reservado até 11/12 às 12:00 (horário de Brasília). Assine até lá.' });
+    assert.equal(horarioParaCliente({ agora: AGORA, reservaValidaAte: R, sinalAte: '2026-12-14T15:00:00.000Z' })?.texto,
+        'Seu horário está reservado até 14/12 às 12:00 (horário de Brasília). Assine até lá.');
+    assert.equal(horarioParaCliente({ agora: '2026-12-12T15:00:00.000Z', reservaValidaAte: R, sinalAte: null })?.vencida, true);
+});

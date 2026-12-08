@@ -161,6 +161,7 @@ test('rota da lista, "Para gerar": só os campos previstos e podeCancelarFechame
     'http/api-response': { apiErrorResponse: (e: Error) => Response.json({ erro: e.message }, { status: 500 }) },
     'saas/provar-tenant': { withTenantTransaction: (_s: unknown, _e: unknown, work: (tx: unknown, t: typeof tenant) => unknown) => work({}, tenant) },
     'oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async (_tx: unknown, t: unknown) => { consultas.push(t); return permitido; } },
+    'contratos/reservas/leitura-tela': { reservasDaLista: async () => new Map() },
   });
   const ler = async (query = '') => (await (rota.GET as (r: { nextUrl: URL }) => Promise<Response>)({ nextUrl: new URL('http://localhost/api/admin/contratos/lista' + query) })).json();
   linhas = [completo('a'), completo('b'), completo('c', { status: 'APROVADO' })];

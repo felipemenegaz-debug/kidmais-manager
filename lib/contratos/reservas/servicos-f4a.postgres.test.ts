@@ -340,12 +340,12 @@ test("F4a 11.I/11.D: soltar, Reservar horário e renovar pelo núcleo; cancelame
         assert.deepEqual(await noNucleo(a, c, e, (tx) => enc.soltarReservaPeloOperador(tx, e.contrato, { reservaId: r.reservaId, versaoId: e.v1 }, c.usuario)), { soltaId: r.reservaId });
         assert.deepEqual((await linhas(a, e.contrato)).map((l) => l.encerramento), ["SOLTA_OPERADOR"]);
         assert.deepEqual(await ocupa(a, e), [], "solta não ocupa");
-        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "k-velha" }, c.usuario)), 409, /A reserva mudou/);
+        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "00000000-0000-4000-8000-000000000001" }, c.usuario)), 409, /A reserva mudou/);
         const auditorias = async (acao: string) => (await a.query<{ n: number }>("SELECT count(*)::int n FROM auditoria WHERE acao = $1 AND dados_depois->>'contratoId' = $2", [acao, e.contrato])).rows[0].n;
         // Rollback depois da criação (falha simulada no fim da transação): nenhuma linha nem auditoria fica (P2-6).
-        await falha(noNucleo(a, c, e, async (tx, v) => { await nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "k-1" }, c.usuario); throw Object.assign(new Error("falha depois"), { httpStatus: 599 }); }), 599, /falha depois/);
+        await falha(noNucleo(a, c, e, async (tx, v) => { await nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "00000000-0000-4000-8000-000000000002" }, c.usuario); throw Object.assign(new Error("falha depois"), { httpStatus: 599 }); }), 599, /falha depois/);
         assert.equal((await linhas(a, e.contrato)).length, 1); assert.equal(await auditorias("CONTRATO_RESERVA_CRIADA_MANUAL"), 0);
-        const primeira = await noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "k-1" }, c.usuario));
+        const primeira = await noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "00000000-0000-4000-8000-000000000002" }, c.usuario));
         assert.equal(primeira.reutilizado, false);
         let l = await linhas(a, e.contrato);
         assert.equal(l.length, 2); assert.equal(l[1].encerramento, null); assert.equal(l[1].prazo_ok, true); assert.equal(l[1].anterior, null);
@@ -355,11 +355,11 @@ test("F4a 11.I/11.D: soltar, Reservar horário e renovar pelo núcleo; cancelame
         assert.equal(await auditorias("CONTRATO_RESERVA_CRIADA_MANUAL"), 1);
         // P2-4: a MESMA chave repetida depois do commit (resposta perdida) devolve o resultado gravado, sem linha nem evento novo,
         // mesmo com a tela agora defasada; outra chave com a mesma tela antiga é 409.
-        assert.deepEqual(await noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "k-1" }, c.usuario)),
+        assert.deepEqual(await noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "00000000-0000-4000-8000-000000000002" }, c.usuario)),
           { reservaId: novaId, reutilizado: true });
         assert.equal((await linhas(a, e.contrato)).length, 2); assert.equal(await auditorias("CONTRATO_RESERVA_CRIADA_MANUAL"), 1);
-        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "k-2" }, c.usuario)), 409, /A reserva mudou/);
-        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: novaId, chave: "k-3" }, c.usuario)), 409, /A reserva mudou/);
+        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: r.reservaId, chave: "00000000-0000-4000-8000-000000000003" }, c.usuario)), 409, /A reserva mudou/);
+        await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: novaId, chave: "00000000-0000-4000-8000-000000000004" }, c.usuario)), 409, /A reserva mudou/);
         await falha(noNucleo(a, c, e, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: novaId, chave: " " }, c.usuario)), 422, /chave/);
         // Renovar: chave desligada e suspensa recusam; habilitada sucede (RENOVADA, prazo novo, anterior_id).
         await comChave(null, () => falha(noNucleo(a, c, e, (tx, v) => nucleo.renovarReservaNoTx(tx, v, { reservaId: novaId, versaoId: e.v1 }, c.usuario)), 409, /não está ativa/));
@@ -471,7 +471,7 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
       try {
         // P2-5: versão emitida e ainda em elaboração (nunca liberada) não recebe reserva manual.
         const el = await emitido(a, c);
-        await falha(noNucleo(a, c, el, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "el-1" }, c.usuario)), 409, /não é a liberada/);
+        await falha(noNucleo(a, c, el, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "00000000-0000-4000-8000-000000000005" }, c.usuario)), 409, /não é a liberada/);
         assert.deepEqual(await linhas(a, el.contrato), []);
 
         // P2-3: papel com a própria reserva solta e o horário tomado por outra contratação: 409 sob D(X), antes do INSERT da prova.
@@ -520,7 +520,7 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
         await assinado(a, c, operar, k);
         const rk = await liberar(a, c, operar, k) as { reservaId: string };
         await operar(k.v1, { acao: "cancelar_contratacao", motivo: "Cliente desistiu", perda: { motivo: "Preço" } }, c.token, ctx(), c.empresa);
-        await falha(noNucleo(a, c, k, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: rk.reservaId, chave: "k-cancelado" }, c.usuario)), 409, /não é a liberada/);
+        await falha(noNucleo(a, c, k, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: rk.reservaId, chave: "00000000-0000-4000-8000-000000000006" }, c.usuario)), 409, /não é a liberada/);
         assert.deepEqual((await linhas(a, k.contrato)).map((x) => x.encerramento), ["SOLTA_CANCELAMENTO"]);
 
         // f4a-r2 nº 5 (positivo): contrato liberado com a chave DESLIGADA (sem reserva, histórico vazio); a chave liga e a
@@ -533,7 +533,7 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
           return e0;
         });
         assert.deepEqual(await linhas(a, pre.contrato), [], "liberado antes da ativação: histórico vazio");
-        const manual0 = await noNucleo(a, c, pre, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "pre-1" }, c.usuario));
+        const manual0 = await noNucleo(a, c, pre, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "00000000-0000-4000-8000-000000000007" }, c.usuario));
         assert.equal(manual0.reutilizado, false);
         const lpre = await linhas(a, pre.contrato);
         assert.deepEqual(lpre.map((x) => [x.id, x.versao, x.encerramento, x.anterior, x.prazo_ok]), [[manual0.reservaId, pre.v1, null, null, true]]);
@@ -566,7 +566,7 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
         const sb2Nova = await operar(sb2.v1, { acao: "substituir_preparacao", motivo: "Mudança F4a nº 5 sem reserva", chaveCriacao: randomUUID() }, c.token, ctx(), c.empresa) as { versaoId: string };
         assert.equal((await a.query<{ p: string }>("SELECT versao_em_preparacao_id::text p FROM contrato_fluxos WHERE contrato_id = $1::uuid", [sb2.contrato])).rows[0].p, sb2Nova.versaoId);
         assert.deepEqual(await linhas(a, sb2.contrato), []);
-        await falha(noNucleo(a, c, sb2, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "sb2-1" }, c.usuario)), 409, /não é a liberada/);
+        await falha(noNucleo(a, c, sb2, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: null, chave: "00000000-0000-4000-8000-000000000008" }, c.usuario)), 409, /não é a liberada/);
         assert.deepEqual(await linhas(a, sb2.contrato), [], "nada gravado na versão substituída");
 
         // P2-6: linha aberta de OUTRA versão com destino diferente do formalizado vira SOLTA_DESTINO_DIFERENTE com auditoria
@@ -1427,7 +1427,7 @@ test("F4a f4a-r3b nº 9: gabaritos da classificação (casos 1, 2, 3, 4, 6 e 7 c
         assert.deepEqual(fr.F3, [C, G, D(n.data)].sort(), "renovar F3");
         const aberta = (await linhas(a, n.contrato)).find((l) => l.encerramento === null)!.id;
         await noNucleo(a, c, n, (tx) => enc.soltarReservaPeloOperador(tx, n.contrato, { reservaId: aberta, versaoId: n.v1 }, c.usuario));
-        const { fases: fm } = await observar(a, c.empresa, [n.data], () => noNucleo(a, c, n, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: aberta, chave: "r3b-1" }, c.usuario)));
+        const { fases: fm } = await observar(a, c.empresa, [n.data], () => noNucleo(a, c, n, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: aberta, chave: "00000000-0000-4000-8000-000000000009" }, c.usuario)));
         gabarito("reservar", fm);
         assert.deepEqual(fm.F1, [C, G].sort(), "reservar F1");
         assert.deepEqual(fm.F2, [C, G, D(n.data)].sort(), "reservar F2");
@@ -1562,11 +1562,25 @@ async function esperaOuFim(o: Client, pid: number, servico: Promise<unknown>, ms
   return fim ? "terminou" as const : "espera" as const;
 }
 /** Pool cujas transações saem, em ordem, das conexões de `fila` (depois, `a`). */
-async function comFila<T>(a: Client, fila: Client[], corpo: () => Promise<T>) {
+/** Registro do caminho de falha de uma corrida: barreiras a soltar, transação a desfazer e operações iniciadas. */
+type Falha = { soltar: (s: () => void) => void; desfazer: (c: Client) => void; esperar: <P>(p: Promise<P>) => Promise<P> };
+async function comFila<T>(a: Client, fila: Client[], corpo: (f: Falha) => Promise<T>) {
   const g = globalThis as { __kidmaisPgPool?: { query: unknown; connect: () => Promise<unknown> } };
   const original = g.__kidmaisPgPool!;
+  const barreiras: Array<() => void> = [];
+  const transacoes: Client[] = [];
+  const iniciadas: Array<Promise<unknown>> = [];
+  const f: Falha = { soltar: (x) => { barreiras.push(x); }, desfazer: (c) => { transacoes.push(c); }, esperar: (p) => { iniciadas.push(p); return p; } };
   g.__kidmaisPgPool = { query: original.query, connect: async () => { const cl = fila.shift() ?? a; return { query: (sql: string, v?: unknown[]) => cl.query(sql, v), release() {} }; } };
-  try { return await corpo(); } finally { g.__kidmaisPgPool = original; }
+  try { return await corpo(f); } catch (erro) {
+    // 21.47 P3: no caminho de falha, solta as barreiras, desfaz a transação que segura o recurso e espera as operações
+    // iniciadas (com prazo) antes de devolver o pool; erros da limpeza não escondem o erro original, que sobe.
+    for (const x of barreiras) x();
+    for (const c of transacoes) await c.query("ROLLBACK").catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.allSettled(iniciadas), new Promise((r) => { timer = setTimeout(r, 30_000); })]).finally(() => clearTimeout(timer));
+    throw erro;
+  } finally { g.__kidmaisPgPool = original; }
 }
 /**
  * f4a-r3c (achado 5): a espera é na linha de `empresas` (como no teste 11.C): o pid espera um transactionid e já tem a trava
@@ -1606,8 +1620,9 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         await u.query("BEGIN");
         await rotaBloqueio();
         await disp.criarBloqueioAgenda({ data: b1.data, diaInteiro: true, motivo: "Corrida F4a", usuarioId: c.usuario, empresaId: c.empresa } as never, executor(u));
-        const lib1 = await comFila(a, [s1], async () => {
-          const p = resolvido(liberar(a, c, operar, b1));
+        const lib1 = await comFila(a, [s1], async (f) => {
+          f.desfazer(u);
+          const p = f.esperar(resolvido(liberar(a, c, operar, b1)));
           assert.equal(await esperaOuFim(u, p1, p, "bloqueio → liberação"), "espera");
           assert.deepEqual(await bloqueadores(u, p1), [pu], "bloqueador = o bloqueio");
           assert.ok(await esperaNaEmpresa(u, p1), "a liberação espera na linha de empresas");
@@ -1627,16 +1642,17 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         const b2 = await emitido(a, c);
         await assinado(a, c, operar, b2);
         const pl = pausavel(s2, (sql) => /^\s*INSERT INTO\s+(public\.)?contrato_reservas_horario/i.test(sql));
-        const [lib2, bloq2] = await comFila(a, [pl.cliente], async () => {
+        const [lib2, bloq2] = await comFila(a, [pl.cliente], async (f) => {
+          f.soltar(pl.soltar); f.desfazer(u);
           // f4a-r3c P3: a chegada recebe a promessa ORIGINAL (a rejeição sobe com o erro dela); as barreiras soltam no finally.
           const bruta = liberar(a, c, operar, b2);
-          const p = resolvido(bruta);
+          const p = f.esperar(resolvido(bruta));
           let bloq: ReturnType<typeof resolvido<unknown>> | undefined;
           try {
             await chegada(pl.parada, bruta, "liberação → bloqueio");
             assert.ok(await advisory(u, pidDe(s2), chaveData(b2.data)), "a liberação parada tem D(X)");
             await u.query("BEGIN");
-            bloq = resolvido(rotaBloqueio().then(() => disp.criarBloqueioAgenda({ data: b2.data, diaInteiro: true, motivo: "Corrida F4a 2", usuarioId: c.usuario, empresaId: c.empresa } as never, executor(u))));
+            bloq = f.esperar(resolvido(rotaBloqueio().then(() => disp.criarBloqueioAgenda({ data: b2.data, diaInteiro: true, motivo: "Corrida F4a 2", usuarioId: c.usuario, empresaId: c.empresa } as never, executor(u)))));
             await ate(a, () => esperando(a, pu), "o bloqueio espera");
             assert.ok(await esperaNaEmpresa(a, pu), "o bloqueio espera na linha de empresas");
             assert.equal(await advisory(a, pu, chaveData(b2.data)), false, "o bloqueio não tem D(X) na espera");
@@ -1663,8 +1679,9 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         await assinado(a, c, operar, r1);
         await u.query("BEGIN");
         await unid.revogarUnidadeAgenda(executor(u), rep, un1, "Corrida F4a", ctx(), auditar);
-        const libR1 = await comFila(a, [s1], async () => {
-          const p = resolvido(liberar(a, c, operar, r1));
+        const libR1 = await comFila(a, [s1], async (f) => {
+          f.desfazer(u);
+          const p = f.esperar(resolvido(liberar(a, c, operar, r1)));
           assert.equal(await esperaOuFim(u, p1, p, "revogar → liberação"), "espera");
           assert.deepEqual(await bloqueadores(u, p1), [pu], "bloqueador = a revogação");
           assert.ok(await esperaNaEmpresa(u, p1), "a liberação espera na linha de empresas (FOR SHARE da revogação)");
@@ -1684,14 +1701,15 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         const r2 = await emitidoNaUnidade(a, c, un2);
         await assinado(a, c, operar, r2);
         const pr = pausavel(s2, (sql) => /^\s*INSERT INTO\s+(public\.)?contrato_reservas_horario/i.test(sql));
-        const [libR2, rev2] = await comFila(a, [pr.cliente], async () => {
+        const [libR2, rev2] = await comFila(a, [pr.cliente], async (f) => {
+          f.soltar(pr.soltar); f.desfazer(u);
           const bruta = liberar(a, c, operar, r2);
-          const p = resolvido(bruta);
+          const p = f.esperar(resolvido(bruta));
           let rv: ReturnType<typeof resolvido<unknown>> | undefined;
           try {
             await chegada(pr.parada, bruta, "liberação → revogar");
             await u.query("BEGIN");
-            rv = resolvido(unid.revogarUnidadeAgenda(executor(u), rep, un2, "Corrida F4a 2", ctx(), auditar));
+            rv = f.esperar(resolvido(unid.revogarUnidadeAgenda(executor(u), rep, un2, "Corrida F4a 2", ctx(), auditar)));
             await ate(a, () => esperando(a, pu), "a revogação espera");
             assert.ok(await esperaNaEmpresa(a, pu), "a revogação espera na linha de empresas");
             assert.deepEqual(await bloqueadores(a, pu), [pidDe(s2)], "bloqueador da revogação = a liberação");
@@ -1715,8 +1733,9 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         await assinado(a, c2, operar, Q);
         await u.query("BEGIN");
         await u.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [chaveData(P.data)]);
-        const [rP, rQ] = await comFila(a, [s1, s2], async () => {
-          const pP = resolvido(liberar(a, c, operar, P));
+        const [rP, rQ] = await comFila(a, [s1, s2], async (f) => {
+          f.desfazer(u);
+          const pP = f.esperar(resolvido(liberar(a, c, operar, P)));
           assert.equal(await esperaOuFim(u, p1, pP, "P em X"), "espera");
           assert.ok(await advisory(u, p1, chaveData(P.data), false), "P espera D(X)");
           const q = await resolvido(liberar(a, c2, operar, Q));
@@ -1748,9 +1767,10 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
           // f4a-r3c (achado 4): a espera é obrigatória, com u como único bloqueador e o conjunto completo de advisory = {G, C};
           // depois, parada no INSERT da reserva, exatamente {G, C, D(X)}.
           const pc = pausavel(s1, (sql) => /^\s*INSERT INTO\s+(public\.)?contrato_reservas_horario/i.test(sql));
-          const r = await comFila(a, [pc.cliente], async () => {
+          const r = await comFila(a, [pc.cliente], async (f) => {
+            f.soltar(pc.soltar); f.desfazer(u);
             const bruta = composta(a, c, operar, e, doc);
-            const p = resolvido(bruta);
+            const p = f.esperar(resolvido(bruta));
             try {
               const estado = await esperaOuFim(u, p1, bruta, `composta × ${nome}`);
               console.log(`CORRIDA composta×${nome} ${estado}`);
@@ -1773,8 +1793,9 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
         await sinal(a, c, sx, "14:00", "18:00", "clock_timestamp() + interval '4 seconds'");
         await u.query("BEGIN");
         await u.query("SELECT 1 FROM pre_reserva_recebimentos WHERE fechamento_id = $1::uuid FOR UPDATE", [sx.fechamento]);
-        const rs = await comFila(a, [s1], async () => {
-          const p = resolvido(liberar(a, c, operar, sx));
+        const rs = await comFila(a, [s1], async (f) => {
+          f.desfazer(u);
+          const p = f.esperar(resolvido(liberar(a, c, operar, sx)));
           assert.equal(await esperaOuFim(u, p1, p, "sinal segurado"), "espera");
           assert.deepEqual(await bloqueadores(u, p1), [pu]);
           await ate(u, async () => (await u.query<{ v: boolean }>("SELECT garantia_ate < clock_timestamp() v FROM pre_reserva_recebimentos WHERE fechamento_id = $1::uuid", [sx.fechamento])).rows[0].v,
@@ -1804,5 +1825,123 @@ test("F4a 11.D: tabela ausente (modelo 151) com a chave ligada libera como hoje"
         assert.equal(fases.F1, undefined, "não lê o controle");
         await confirmado(a, async () => { await assinarComoCliente(e.contrato, e.cpf); await validarAgora(a); });
       });
+    })();
+  });
+
+type LeituraTela = typeof import("./leitura-tela.ts");
+/** F4b: prazo gravado direto (sem dormir), com o gatilho de gravação desligado só nesta transação, como no teste da 146. */
+async function prazoDaReserva(a: Client, reservaId: string, expr: string) {
+  await confirmado(a, async () => {
+    await a.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await a.query("ALTER TABLE contrato_reservas_horario DISABLE TRIGGER kidmais146_reserva_gravar");
+    await a.query(`UPDATE contrato_reservas_horario SET valida_ate = ${expr}, reservada_em = (${expr}) - interval '3 days' WHERE id = $1::uuid`, [reservaId]);
+    await a.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await a.query("ALTER TABLE contrato_reservas_horario ENABLE TRIGGER kidmais146_reserva_gravar");
+  });
+}
+
+test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; Renovar, Soltar e Reservar horário pela ação do contrato",
+  { skip: !opt(), timeout: 900_000 }, async (t) => {
+    if (!(await no146())) return t.skip("rodada do modelo 151: só o teste da tabela ausente");
+    await f4a(MODELO_146, async ({ a, c, operar }) => {
+      const lt = carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts");
+      const tx = executor(a);
+      const volta = chave("on");
+      try {
+        const outra = await base(a);
+        const e = await emitido(a, c);
+        await assinado(a, c, operar, e);
+        // Em preparação, com a chave ligada: ainda sem reserva e sem botões.
+        const antes = await lt.horarioDoContrato(tx, e.contrato, c.empresa);
+        assert.equal(antes?.tipo, "NAO_RESERVADO");
+        assert.match(String(antes?.frase), /Fica reservado por 3 dias ao liberar/);
+        assert.deepEqual(antes?.acoes, {});
+        assert.equal(await lt.horarioDoContrato(tx, e.contrato, outra.empresa), null, "outra empresa não vê o contrato");
+
+        const r = (await liberar(a, c, operar, e) as { reservaId: string }).reservaId;
+        const h1 = await lt.horarioDoContrato(tx, e.contrato, c.empresa);
+        assert.equal(h1?.tipo, "RESERVADO");
+        assert.match(String(h1?.frase), /^Horário reservado para Cliente F4a até \d\d\/\d\d \d\d:\d\d$/);
+        assert.equal(h1?.selo, null, "3 dias: sem selo de véspera");
+        assert.deepEqual(h1?.acoes.renovar, { reservaId: r, versaoId: e.v1 });
+        assert.equal(h1?.acoes.soltar?.reservaId, r);
+        assert.equal(h1?.acoes.reservar, undefined);
+
+        // Lista e ficha: só o contrato da empresa; outra empresa e id inexistente não aparecem.
+        const lista = await lt.reservasDaLista(tx, c.empresa, [e.contrato, e.contrato, randomUUID()]);
+        assert.deepEqual([...lista.keys()], [e.contrato]);
+        assert.match(String(lista.get(e.contrato)?.texto), /^Horário reservado até \d\d\/\d\d \d\d:\d\d$/);
+        assert.equal(lista.get(e.contrato)?.vencida, false);
+        assert.equal((await lt.reservasDaLista(tx, outra.empresa, [e.contrato])).size, 0, "lista presa à empresa");
+        assert.equal((await lt.reservasDaLista(tx, c.empresa, [])).size, 0);
+
+        // Página da cliente: só a versão da reserva.
+        const pc = await lt.prazosParaCliente(tx, e.contrato, e.v1);
+        assert.ok(pc.reservaValidaAte);
+        assert.equal(pc.sinalAte, null);
+        assert.equal((await lt.prazosParaCliente(tx, e.contrato, randomUUID())).reservaValidaAte, null);
+
+        // Contagem do início: fora das 24 h, dentro, e vencida.
+        assert.equal(await lt.reservasQueVencemEm24h(tx, c.empresa), 0);
+        await prazoDaReserva(a, r, "clock_timestamp() + interval '12 hours'");
+        assert.equal(await lt.reservasQueVencemEm24h(tx, c.empresa), 1);
+        assert.equal(await lt.reservasQueVencemEm24h(tx, outra.empresa), 0, "contagem presa à empresa");
+        assert.match(String((await lt.horarioDoContrato(tx, e.contrato, c.empresa))?.selo), /^Vence (hoje|amanhã)$/);
+        assert.match(String((await lt.reservasDaLista(tx, c.empresa, [e.contrato])).get(e.contrato)?.selo), /^Vence (hoje|amanhã)$/);
+        await prazoDaReserva(a, r, "clock_timestamp() - interval '1 minute'");
+        assert.equal(await lt.reservasQueVencemEm24h(tx, c.empresa), 0, "vencida não conta");
+        const vencida = (await lt.reservasDaLista(tx, c.empresa, [e.contrato])).get(e.contrato);
+        assert.equal(vencida?.vencida, true);
+        assert.match(String(vencida?.texto), /^Reserva vencida em /);
+        const h2 = await lt.horarioDoContrato(tx, e.contrato, c.empresa);
+        assert.equal(h2?.tipo, "VENCIDA_LIVRE");
+        assert.equal(h2?.alerta, true);
+        assert.deepEqual(h2?.acoes.renovar, { reservaId: r, versaoId: e.v1 });
+
+        // Renovar pela ação do contrato (a mesma rota da tela): nova linha valendo 3 dias a partir de agora.
+        await falha(operar(e.v1, { acao: "renovar_reserva", reservaId: randomUUID(), versaoId: e.v1 }, c.token, ctx(), c.empresa), 409, /A reserva mudou/);
+        const renovada = (await operar(e.v1, { acao: "renovar_reserva", reservaId: r, versaoId: e.v1 }, c.token, ctx(), c.empresa)).reservaId as string;
+        assert.notEqual(renovada, r);
+        const h3 = await lt.horarioDoContrato(tx, e.contrato, c.empresa);
+        assert.equal(h3?.tipo, "RESERVADO");
+        assert.equal(h3?.acoes.renovar?.reservaId, renovada);
+        assert.ok(Date.parse(String(h3?.prazo)) - Date.now() > 70 * 3600_000, "prazo novo de 3 dias");
+
+        // Soltar pela ação do contrato: a reserva some da lista, da contagem e da página da cliente.
+        await falha(operar(e.v1, { acao: "soltar_reserva", reservaId: r, versaoId: e.v1 }, c.token, ctx(), c.empresa), 409, /A reserva mudou/);
+        assert.deepEqual(await operar(e.v1, { acao: "soltar_reserva", reservaId: renovada, versaoId: e.v1 }, c.token, ctx(), c.empresa), { soltaId: renovada });
+        const h4 = await lt.horarioDoContrato(tx, e.contrato, c.empresa);
+        assert.equal(h4?.tipo, "NAO_RESERVADO");
+        assert.deepEqual(h4?.acoes, {}, "solta: sem Reservar horário para a versão que já participou");
+        assert.equal((await lt.reservasDaLista(tx, c.empresa, [e.contrato])).size, 0);
+        assert.equal((await lt.prazosParaCliente(tx, e.contrato, e.v1)).reservaValidaAte, null);
+
+        // Liberado com a chave desligada (antes da reserva automática): "Reservar horário" pela ação do contrato.
+        const l = await emitido(a, c);
+        await assinado(a, c, operar, l);
+        await comChave(null, () => liberar(a, c, operar, l));
+        const h5 = await lt.horarioDoContrato(tx, l.contrato, c.empresa);
+        assert.equal(h5?.tipo, "LEGADO");
+        assert.deepEqual(h5?.acoes.reservar, { ultimaReservaId: null, versaoId: l.v1 });
+        const chaveIdem = randomUUID();
+        const feita = await operar(l.v1, { acao: "reservar_horario", ultimaReservaId: null, chaveIdempotencia: chaveIdem }, c.token, ctx(), c.empresa) as { reservaId: string };
+        assert.ok(feita.reservaId);
+        assert.deepEqual(await operar(l.v1, { acao: "reservar_horario", ultimaReservaId: null, chaveIdempotencia: chaveIdem }, c.token, ctx(), c.empresa), { ...feita, reutilizado: true }, "a mesma chave devolve a mesma reserva");
+        // Chave de formato fechado (UUID): o serviço recusa na validação (a rota responde 400 "Dados inválidos" pelo apiErrorResponse).
+        await assert.rejects(operar(l.v1, { acao: "reservar_horario", ultimaReservaId: null, chaveIdempotencia: "nao-e-uuid" }, c.token, ctx(), c.empresa),
+          (erro: { name?: string; issues?: Array<{ path: unknown[] }> }) => erro.name === "ZodError" && erro.issues?.[0]?.path.join() === "chaveIdempotencia");
+        const h6 = await lt.horarioDoContrato(tx, l.contrato, c.empresa);
+        assert.equal(h6?.tipo, "RESERVADO");
+        assert.equal(h6?.acoes.soltar?.reservaId, feita.reservaId);
+        assert.equal((await lt.reservasDaLista(tx, c.empresa, [e.contrato, l.contrato])).size, 1);
+
+        // Chave desligada: a frase continua, Renovar some e Soltar fica.
+        await comChave(null, async () => {
+          const h7 = await lt.horarioDoContrato(tx, l.contrato, c.empresa);
+          assert.equal(h7?.tipo, "RESERVADO");
+          assert.equal(h7?.acoes.renovar, undefined);
+          assert.equal(h7?.acoes.soltar?.reservaId, feita.reservaId);
+        });
+      } finally { volta(); }
     })();
   });

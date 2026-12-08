@@ -216,7 +216,8 @@ async function executar(a: Client, v: Versao, empresaId: string, args: Args, emp
   }
   await a.query('ROLLBACK TO SAVEPOINT p7a');
   await a.query('RELEASE SAVEPOINT p7a');
-  return { saida: JSON.parse(JSON.stringify(saida)) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
+  // F4b: só a frase da fonte mudou (a cópia fixa de 575a0b26 dizia "reservas confirmadas"); o resto segue comparado igual.
+  return { saida: JSON.parse(JSON.stringify(saida).split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)')) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
 }
 type Saida = ReturnType<Ferramentas['dtoDatasLivres']>;
 
@@ -314,7 +315,7 @@ test('U2r passo 7a: datas livres do MCP no regime de várias unidades', { timeou
       const s = r.structuredContent as unknown as Saida;
       assert.equal(s.escopo, 'PRINCIPAL');
       assert.deepEqual(datas(s.dias), DATAS_PRINCIPAL, 'datas e horários da principal: X livre (bloqueio só de B), Y ocupada (B livre)');
-      assert.equal(s.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), da unidade principal, de ${X} a ${Z} (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.`);
+      assert.equal(s.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (festas, horários reservados e bloqueios), da unidade principal, de ${X} a ${Z} (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.`);
       // Critério 33: a descrição publicada por tools/list.
       const ferramenta = tools.find((x) => x.name === 'kidmais_consultar_datas_livres');
       assert.ok(ferramenta?.description, 'datas_livres listada com descrição');

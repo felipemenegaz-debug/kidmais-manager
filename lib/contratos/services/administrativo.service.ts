@@ -34,9 +34,10 @@ import { perdaSchema } from '../../oportunidades/modelo';
 import { encerrarGarantia } from '../../pre-reserva/destinacao.ts';
 import { gravarPerda } from '../../oportunidades/perda';
 import { MENSAGEM_CHAVE_JA_USADA, chaveDeAssinaturaJaUsada, repeticaoDaAssinatura } from '../assinatura-repeticao';
-import { concluirReservaDaLiberacao, planejarReservaDaLiberacao, type VersaoDaReserva } from '../reservas/liberacao';
+import { concluirReservaDaLiberacao, planejarReservaDaLiberacao, renovarReservaNoTx, reservarHorarioNoTx, type VersaoDaReserva } from '../reservas/liberacao';
 import { preTravasDaReserva, type ContextoReserva } from '../reservas/pre-travas';
-import { encerrarReservaPorCancelamento, encerrarReservaPorDescarte } from '../reservas/encerrar';
+import { encerrarReservaPorCancelamento, encerrarReservaPorDescarte, soltarReservaPeloOperador } from '../reservas/encerrar';
+import { MENSAGENS_RESERVA } from '../reservas/classificar';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 const perdaInformada=z.object({motivo:z.enum(['Preço','Data ocupada','Fechou com outro buffet','Desistiu da festa','Parou de responder','Outro']),observacao:z.string().trim().max(1000).optional()}).strict();
 export const acaoContratoSchema = z.discriminatedUnion('acao', [
@@ -58,6 +59,11 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('assinar_e_liberar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('nova_versao'), tipo: z.enum(['NOVA_VERSAO', 'RETIFICACAO', 'ADITIVO']), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid.optional() }).strict(),
     z.object({ acao: z.literal('substituir_preparacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid }).strict(),
+    // F4b: reserva do horário vista na tela (linha aberta e a versão dela); "Reservar horário" com a última linha do histórico
+    // vista (null = nunca houve) e chave UUID por clique (P3 do Astra: formato fechado).
+    z.object({ acao: z.literal('renovar_reserva'), reservaId: uuid, versaoId: uuid }).strict(),
+    z.object({ acao: z.literal('soltar_reserva'), reservaId: uuid, versaoId: uuid }).strict(),
+    z.object({ acao: z.literal('reservar_horario'), ultimaReservaId: uuid.nullable(), chaveIdempotencia: uuid }).strict(),
 ]);
 /** F1a: ações pelo contrato quando não há versão utilizável; esperado = o que a tela viu (última versão e estado "sem versão"). */
 const esperadoSemVersao = z.object({ ultimaVersaoId: uuid, semVersaoUtilizavel: z.literal(true) }).strict();
@@ -385,6 +391,28 @@ async function liberarNoTx(tx: DbExecutor, v: ContratoVersaoRecord, e: Edicao, s
     return criada ? { liberado: true, reservaId: criada } : { liberado: true };
 }
 
+/**
+ * F4b (21.2, 21.8.2, 21.10.9): Renovar, Soltar e "Reservar horário", depois de sessão → tenant → empresa → configuração →
+ * fechamento → contrato → fluxo (travarContratacao) e da versão travada. Os serviços da F4a conferem a linha vista na tela
+ * (RESERVA_MUDOU) e, para criar, pegam C, recebimento, catálogo, habilitação e a data. Soltar roda com a chave ligada ou
+ * desligada (só precisa da tabela) e fica auditado como as outras duas (D-F4-7).
+ */
+type AcaoReserva = Extract<z.infer<typeof acaoContratoSchema>, { acao: 'renovar_reserva' | 'soltar_reserva' | 'reservar_horario' }>;
+async function operarReserva(tx: DbExecutor, a: { c: { id: string; fechamento_id: string }; v: ContratoVersaoRecord; s: SessaoAdmin; input: AcaoReserva }) {
+    const { c, v, s, input } = a;
+    if (input.acao === 'soltar_reserva') {
+        const solta = await soltarReservaPeloOperador(tx, c.id, { reservaId: input.reservaId, versaoId: input.versaoId }, s.usuario_id);
+        await evento(tx, v, s, 'CONTRATO_RESERVA_SOLTA', { reservaId: solta.soltaId, versaoDaReserva: input.versaoId });
+        return { soltaId: solta.soltaId };
+    }
+    const e = await edicaoDaVersao(v.id, tx);
+    if (!e) conflito(MENSAGENS_RESERVA.versaoNaoLiberada);
+    const alvo = versaoDaReserva(v, e, c.fechamento_id);
+    if (input.acao === 'renovar_reserva')
+        return { reservaId: await renovarReservaNoTx(tx, alvo, { reservaId: input.reservaId, versaoId: input.versaoId }, s.usuario_id) };
+    return reservarHorarioNoTx(tx, alvo, { ultimaReservaId: input.ultimaReservaId, chave: input.chaveIdempotencia }, s.usuario_id);
+}
+
 export async function operarContrato(versaoId: string, input: z.infer<typeof acaoContratoSchema>, token: string, context: {
     requestId: string;
     ip: string | null;
@@ -411,6 +439,8 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             conflito('O snapshot da versão não corresponde ao hash preservado.');
         if(input.acao==='cancelar_contratacao')
             return cancelarContratacaoInicial(tx,{c,f,v,s,tenant,empresaAutorizada,statusAtual,rc,context,motivo:input.motivo,perda:input.perda});
+        if(input.acao==='renovar_reserva'||input.acao==='reservar_horario'||input.acao==='soltar_reserva')
+            return operarReserva(tx,{c,v,s,input});
         if(input.acao==='substituir_preparacao') {
             const anterior=(await tx.query<{usuario_id:string;dados_depois:{origem:string;motivo:string;versaoId:string}}>(
                 "SELECT usuario_id,dados_depois FROM auditoria WHERE acao='CONTRATO_PREPARACAO_SUBSTITUIDA' AND entidade_id=$1 AND dados_depois->>'chaveCriacao'=$2",[v.id,input.chaveCriacao])).rows[0];

@@ -1,0 +1,179 @@
+import { destinoConfere, rotuloDestino, type Destino } from './destino.ts';
+
+/**
+ * F4b: frase do horário do contrato (21.2, cinco casos; 21.8.2 "Mensagens pelo estado real"; 21.10.10; 21.12.7; D-F5-4).
+ * Função pura: o servidor lê as fontes (reserva aberta, sinal válido, ocupante quando vencida) e a tela só mostra.
+ * Regras:
+ * - O prazo efetivo do destino documentado é o maior entre a garantia válida do sinal no mesmo destino e a reserva válida.
+ * - Mensagens de uma reserva existente dependem só da linha (chave ligada ou desligada). A chave e a tabela condicionam
+ *   só "Reservar horário", o aviso "liberado antes da reserva automática" e "Renovar" (21.12.7).
+ * - `valida_ate = agora` já não ocupa (a comparação no banco é `>`).
+ */
+
+export type ReservaDaTela = { id: string; versaoId: string; destino: Destino; validaAte: string };
+export type SinalDaTela = { destino: Destino; ate: string };
+
+export type EntradaHorario = {
+    /** Instante da leitura (ISO). */
+    agora: string;
+    /** Momento do contrato: PREPARACAO (antes de liberar), LIBERADO (aguardando a cliente) ou OUTRO (assinado, cancelado, sem versão). */
+    momento: 'PREPARACAO' | 'LIBERADO' | 'OUTRO';
+    cliente: string;
+    /** D: destino documentado da versão em preparação ou liberada. */
+    d: Destino | null;
+    /** Versão em preparação ou liberada (a dos botões). */
+    versaoId: string | null;
+    /** R: reserva aberta do contrato (vencida também; o banco não fecha por prazo). */
+    reserva: ReservaDaTela | null;
+    /** Id da última linha do histórico do contrato (aberta ou encerrada); null se nunca houve. */
+    ultimaReservaId: string | null;
+    /** A versão liberada já teve alguma linha (aberta ou encerrada). */
+    versaoParticipou: boolean;
+    /** S: garantia válida do sinal. */
+    sinal: SinalDaTela | null;
+    /** Reserva vencida: quem ocupa agora o destino dela (rótulo já filtrado pela empresa) ou null se livre. */
+    ocupanteDepoisDoPrazo: string | null;
+    chaveLigada: boolean;
+    tabela: boolean;
+};
+
+export type AcoesHorario = {
+    renovar?: { reservaId: string; versaoId: string };
+    soltar?: { reservaId: string; versaoId: string; aviso: string };
+    reservar?: { ultimaReservaId: string | null; versaoId: string };
+};
+
+export type TipoHorario = 'RESERVADO' | 'RESERVADO_COM_SINAL' | 'SINAL_OUTRO_DESTINO' | 'VENCIDA_LIVRE' | 'VENCIDA_TOMADA'
+    | 'RESERVA_OUTRO_DESTINO' | 'SINAL' | 'LEGADO' | 'NAO_RESERVADO';
+
+export type SituacaoHorario = {
+    tipo: TipoHorario;
+    frase: string;
+    detalhe: string | null;
+    alerta: boolean;
+    /** Selo de véspera: "Vence hoje" / "Vence amanhã" quando o prazo efetivo cai nas próximas 24 h. */
+    selo: string | null;
+    /** Prazo efetivo (ISO) quando há garantia valendo. */
+    prazo: string | null;
+    acoes: AcoesHorario;
+};
+
+const FUSO = 'America/Sao_Paulo';
+const VINTE_QUATRO_H = 24 * 60 * 60 * 1000;
+
+function partes(iso: string) {
+    const p = new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(iso));
+    const v = (t: string) => p.find(x => x.type === t)?.value ?? '';
+    return { dia: v('day'), mes: v('month'), ano: v('year'), hora: v('hour'), min: v('minute') };
+}
+/** '2026-12-11T17:30:00.000Z' → '11/12 14:30' (horário de Brasília). */
+export function prazoCurto(iso: string) {
+    const p = partes(iso);
+    return `${p.dia}/${p.mes} ${p.hora}:${p.min}`;
+}
+/** '2026-12-11T17:30:00.000Z' → '11/12' (horário de Brasília). */
+export function diaCurto(iso: string) {
+    const p = partes(iso);
+    return `${p.dia}/${p.mes}`;
+}
+const diaSp = (iso: string) => { const p = partes(iso); return `${p.ano}-${p.mes}-${p.dia}`; };
+
+/** Selo de véspera pelo prazo efetivo: só quando vence nas próximas 24 h. */
+export function seloVespera(prazo: string | null, agora: string) {
+    if (!prazo) return null;
+    const falta = Date.parse(prazo) - Date.parse(agora);
+    if (!(falta > 0) || falta > VINTE_QUATRO_H) return null;
+    return diaSp(prazo) === diaSp(agora) ? 'Vence hoje' : 'Vence amanhã';
+}
+
+const maior = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
+export const valeAgora = (iso: string, agora: string) => Date.parse(iso) > Date.parse(agora);
+
+export const TEXTOS_HORARIO = {
+    naoReservadoSemChave: 'Horário ainda não reservado. Fica garantido quando a cliente assinar.',
+    naoReservadoComChave: 'Horário ainda não reservado. Fica reservado por 3 dias ao liberar para a cliente.',
+    legado: 'Horário não reservado (liberado antes da reserva automática).',
+    legadoComSinal: 'Sem reserva automática (liberado antes da reserva).',
+    vencidaLivre: 'A reserva venceu, mas o horário ainda está livre. Renove para segurar de novo.',
+    vencidaLivreSemChave: 'A reserva venceu, mas o horário ainda está livre.',
+    vencidaTomada: 'Edite a festa e libere nova versão.',
+    soltar: 'O horário volta a ficar livre na agenda. O link da cliente continua valendo, mas a assinatura depende de o horário ainda estar livre.',
+} as const;
+
+/** F4b: resumo da reserva aberta na lista de contratos e na ficha da cliente (só o prazo da reserva; o sinal fica na tela do contrato). */
+export type ResumoReserva = { texto: string; selo: string | null; vencida: boolean };
+export function resumoDaReserva(validaAte: string, agora: string): ResumoReserva {
+    if (!valeAgora(validaAte, agora)) return { texto: `Reserva vencida em ${prazoCurto(validaAte)}`, selo: null, vencida: true };
+    return { texto: `Horário reservado até ${prazoCurto(validaAte)}`, selo: seloVespera(validaAte, agora), vencida: false };
+}
+
+/** Frase do horário para o topo do contrato, a lista e a ficha da cliente. Null quando não se aplica (assinado, cancelado). */
+export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
+    if (e.momento === 'OUTRO' || !e.d) return null;
+    const r = e.reserva, s = e.sinal, d = e.d;
+    const sinalNoDestino = s && destinoConfere(d, s.destino) ? s : null;
+    const base = { detalhe: null, alerta: false, selo: null, prazo: null, acoes: {} as AcoesHorario };
+
+    if (r) {
+        const doDestino = destinoConfere(d, r.destino, 'DOCUMENTO') && r.versaoId === e.versaoId;
+        const valida = valeAgora(r.validaAte, e.agora);
+        const avisoSoltar = sinalNoDestino ? `O horário continua garantido pelo sinal até ${prazoCurto(sinalNoDestino.ate)}.` : TEXTOS_HORARIO.soltar;
+        const soltar = { reservaId: r.id, versaoId: r.versaoId, aviso: avisoSoltar };
+        const renovar = e.chaveLigada && e.tabela && e.momento === 'LIBERADO' && doDestino ? { renovar: { reservaId: r.id, versaoId: r.versaoId } } : {};
+        if (!doDestino) {
+            // 21.12.7: reserva de outra versão ou outro destino (por ex. chave desligada com V2 liberada).
+            return { ...base, tipo: 'RESERVA_OUTRO_DESTINO', alerta: true,
+                frase: valida ? `Reserva de ${rotuloDestino(r.destino)} até ${prazoCurto(r.validaAte)} (não é o destino da versão liberada).`
+                    : `Reserva de ${rotuloDestino(r.destino)} vencida em ${prazoCurto(r.validaAte)} (não é o destino da versão liberada).`,
+                acoes: { soltar } };
+        }
+        if (s && !sinalNoDestino) {
+            // Linha 3 da 21.2 (D-F4-3 revista): sinal confirmado depois da liberação, em outro destino.
+            return { ...base, tipo: 'SINAL_OUTRO_DESTINO', alerta: true,
+                frase: `O sinal garante ${rotuloDestino(s.destino)} até ${prazoCurto(s.ate)}; a versão liberada reserva ${rotuloDestino(r.destino)}${valida ? ` até ${prazoCurto(r.validaAte)}` : ''}.`,
+                detalhe: 'A assinatura da cliente será recusada enquanto os dois destinos forem diferentes. Libere uma versão no destino do sinal ou espere a garantia vencer.',
+                prazo: valida ? r.validaAte : null, acoes: { soltar, ...renovar } };
+        }
+        if (valida) {
+            const prazo = sinalNoDestino ? maior(sinalNoDestino.ate, r.validaAte) : r.validaAte;
+            return { ...base, tipo: sinalNoDestino ? 'RESERVADO_COM_SINAL' : 'RESERVADO', prazo, selo: seloVespera(prazo, e.agora),
+                frase: sinalNoDestino ? `Horário reservado até ${prazoCurto(prazo)}` : `Horário reservado para ${e.cliente} até ${prazoCurto(prazo)}`,
+                detalhe: sinalNoDestino ? `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}` : null, acoes: { soltar, ...renovar } };
+        }
+        if (sinalNoDestino) {
+            // Reserva vencida com o sinal ainda garantindo: sem "Renovar" como urgência (21.8.2).
+            return { ...base, tipo: 'RESERVADO_COM_SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
+                frase: `Reserva vencida em ${prazoCurto(r.validaAte)}`, detalhe: `O sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, acoes: { soltar } };
+        }
+        if (e.ocupanteDepoisDoPrazo)
+            return { ...base, tipo: 'VENCIDA_TOMADA', alerta: true,
+                frase: `Reserva vencida; horário ocupado por ${e.ocupanteDepoisDoPrazo}.`, detalhe: TEXTOS_HORARIO.vencidaTomada, acoes: { soltar } };
+        return { ...base, tipo: 'VENCIDA_LIVRE', alerta: true, frase: `Reserva vencida em ${prazoCurto(r.validaAte)}`,
+            detalhe: renovar.renovar ? TEXTOS_HORARIO.vencidaLivre : TEXTOS_HORARIO.vencidaLivreSemChave, acoes: { soltar, ...renovar } };
+    }
+
+    const ativa = e.chaveLigada && e.tabela;
+    if (e.momento === 'LIBERADO' && ativa && !e.versaoParticipou && e.versaoId) {
+        // D-F4-11 e 21.10.10: liberado antes da reserva automática.
+        const reservar = { reservar: { ultimaReservaId: e.ultimaReservaId, versaoId: e.versaoId } };
+        if (sinalNoDestino)
+            return { ...base, tipo: 'SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
+                frase: `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, detalhe: TEXTOS_HORARIO.legadoComSinal, acoes: reservar };
+        return { ...base, tipo: 'LEGADO', alerta: true, frase: TEXTOS_HORARIO.legado, acoes: reservar };
+    }
+    if (sinalNoDestino)
+        return { ...base, tipo: 'SINAL', prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora),
+            frase: `Horário garantido pelo sinal até ${prazoCurto(sinalNoDestino.ate)}` };
+    return { ...base, tipo: 'NAO_RESERVADO',
+        frase: ativa && e.momento === 'PREPARACAO' ? TEXTOS_HORARIO.naoReservadoComChave : TEXTOS_HORARIO.naoReservadoSemChave };
+}
+
+/** O que a cliente vê na página do contrato (D-F4-5): só com reserva da versão dela; data, hora e "horário de Brasília". */
+export function horarioParaCliente(e: { agora: string; reservaValidaAte: string | null; sinalAte: string | null }) {
+    if (!e.reservaValidaAte) return null;
+    const prazo = e.sinalAte && valeAgora(e.sinalAte, e.agora) ? maior(e.sinalAte, e.reservaValidaAte) : e.reservaValidaAte;
+    if (!valeAgora(prazo, e.agora)) return { vencida: true, texto: 'O prazo de reserva venceu. A assinatura depende de o horário ainda estar livre.' };
+    const p = partes(prazo);
+    return { vencida: false, texto: `Seu horário está reservado até ${p.dia}/${p.mes} às ${p.hora}:${p.min} (horário de Brasília). Assine até lá.` };
+}
