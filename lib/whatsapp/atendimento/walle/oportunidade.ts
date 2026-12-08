@@ -360,14 +360,19 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // A atribuição pode vir do site ou da equipe. O histórico e os dados associados podem citar o titular:
   // texto livre na atribuição, atribuição que liga o cartão a outro alvo (ex.: CLIENTE) ou evento no histórico do cliente.
   // r8/r9 (P2): UTM não vazia e campanha (nome livre da equipe, o vínculo persiste) também são resíduo.
-  const vinculos = (await tx.query<{ contato_id: string; convertido: boolean; residuo: boolean }>(`SELECT o.contato_id::text, k.fechamento_id IS NOT NULL AS convertido,
-       (EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id=k.empresa_id AND (a.contato_id=k.id OR (a.alvo_tipo='CONTATO' AND a.alvo_id=k.id))
-          AND (a.detalhe IS NOT NULL OR a.motivo IS NOT NULL OR COALESCE(a.utm,'{}'::jsonb)<>'{}'::jsonb OR a.campanha_id IS NOT NULL OR a.alvo_tipo<>'CONTATO'))
-        OR EXISTS (SELECT 1 FROM eventos_historico_cliente h JOIN clientes cl ON cl.id=h.cliente_id AND cl.empresa_id=k.empresa_id
-          WHERE h.entidade_tipo='MARKETING_CONTATO' AND h.entidade_id=k.id)) AS residuo
+  // Astra r11 (P2): primeiro trava os cartões; os resíduos são contados DEPOIS, em nova consulta. Uma escrita que travou o
+  // cartão antes (origem manual, follow-up, vínculo) termina primeiro e o que ela gravou entra na conta; contados na mesma
+  // instrução da trava, sairiam da foto anterior à espera.
+  const travados = (await tx.query<{ contato_id: string; convertido: boolean }>(`SELECT o.contato_id::text, k.fechamento_id IS NOT NULL AS convertido
      FROM whatsapp_atendimento_oportunidades o JOIN marketing_contatos k ON k.id=o.contato_id AND k.empresa_id=o.empresa_id
      WHERE o.empresa_id=$1 AND o.ambiente=$2 AND o.anonimizado_em IS NULL AND (o.conversa_id=$3 OR k.telefone = ANY($4::text[]))
      ORDER BY o.contato_id FOR UPDATE OF o, k`, [empresa, ambiente, conversaId, variantes])).rows;
+  const comResiduo = new Set(travados.length ? (await tx.query<{ id: string }>(`SELECT k.id::text FROM marketing_contatos k WHERE k.empresa_id=$1 AND k.id = ANY($2::uuid[])
+     AND (EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id=k.empresa_id AND (a.contato_id=k.id OR (a.alvo_tipo='CONTATO' AND a.alvo_id=k.id))
+          AND (a.detalhe IS NOT NULL OR a.motivo IS NOT NULL OR COALESCE(a.utm,'{}'::jsonb)<>'{}'::jsonb OR a.campanha_id IS NOT NULL OR a.alvo_tipo<>'CONTATO'))
+        OR EXISTS (SELECT 1 FROM eventos_historico_cliente h JOIN clientes cl ON cl.id=h.cliente_id AND cl.empresa_id=k.empresa_id
+          WHERE h.entidade_tipo='MARKETING_CONTATO' AND h.entidade_id=k.id))`, [empresa, travados.map(v => v.contato_id)])).rows.map(r => r.id) : []);
+  const vinculos = travados.map(v => ({ ...v, residuo: comResiduo.has(v.contato_id) }));
   // perda_observacao e as ações chegam com a 122; sem ela, o resto da anonimização vale igual.
   const comPerda = (await tx.query<{ ok: boolean }>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.marketing_contatos') AND attname='perda_observacao' AND NOT attisdropped) AS ok")).rows[0]?.ok;
   const comAcoes = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.oportunidades_acoes') IS NOT NULL AND to_regclass('public.oportunidades_resumos') IS NOT NULL AS ok")).rows[0]?.ok;

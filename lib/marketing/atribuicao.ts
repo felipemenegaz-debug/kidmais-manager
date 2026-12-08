@@ -247,9 +247,17 @@ export async function tabelaAnonimizacaoExiste(tx: DbExecutor) {
   return r.rows[0]?.ok === true;
 }
 
-/** Trava de escrita: contato anonimizado a pedido do titular é só leitura (409), a mesma de `exigirContatoEditavel`. */
-export async function exigirAlvoEditavel(tx: DbExecutor, alvoTipo: AlvoAtribuicao, alvoId: string) {
-  if (alvoTipo !== "CONTATO" || !(await tabelaAnonimizacaoExiste(tx))) return;
+/**
+ * Trava de escrita: contato anonimizado a pedido do titular é só leitura (409), a mesma de `exigirContatoEditavel`.
+ * Astra r11 (P2): o cartão é travado (FOR UPDATE) ANTES de ler anonimizado_em, como em clienteDoAlvo, contatos.ts e
+ * vincularContatoNegociacao. Ordem das travas: cartão do contato primeiro, depois atribuição/ação; a anonimização trava
+ * conversa → telefone → cartão e só então conta os resíduos. Uma espera a outra: a escrita depois da anonimização é
+ * recusada; a anterior entra nos resíduos.
+ */
+export async function exigirAlvoEditavel(tx: DbExecutor, empresaId: string, alvoTipo: AlvoAtribuicao, alvoId: string) {
+  if (alvoTipo !== "CONTATO") return;
+  await tx.query("SELECT 1 FROM marketing_contatos WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE", [alvoId, empresaId]);
+  if (!(await tabelaAnonimizacaoExiste(tx))) return;
   const r = await tx.query<{ ok: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades WHERE contato_id = $1::uuid AND anonimizado_em IS NOT NULL) AS ok", [alvoId]);
   if (r.rows[0]?.ok) throw new MarketingError("MARKETING_CONTATO_ANONIMIZADO", "Este contato foi anonimizado a pedido do titular e não pode ser alterado.", 409);
@@ -413,7 +421,7 @@ async function exigirCampanhaDaEmpresa(tx: DbExecutor, empresaId: string, campan
 
 export async function registrarOrigemManual(tx: DbExecutor, empresaId: string, usuarioId: string, input: OrigemManual) {
   await exigirAlvoDaEmpresa(tx, empresaId, input.alvoTipo, input.alvoId);
-  await exigirAlvoEditavel(tx, input.alvoTipo, input.alvoId);
+  await exigirAlvoEditavel(tx, empresaId, input.alvoTipo, input.alvoId);
   const corrigindo = Boolean(input.corrigeId);
   await exigirOrigemValida(tx, empresaId, input.origemCodigo, { permitirInativa: corrigindo });
   const campanhaId = await exigirCampanhaDaEmpresa(tx, empresaId, input.campanhaId);

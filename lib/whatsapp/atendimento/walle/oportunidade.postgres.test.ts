@@ -10,7 +10,7 @@ import * as modeloOportunidades from "../../../oportunidades/modelo.ts";
 import { carregarAtendimento, cod, observarTransacoes, withTransaction } from "../harness-postgres.ts";
 import type { ConteudoSaida } from "../transporte.ts";
 import type { PortaWallE } from "../worker.ts";
-import { NOME_ANONIMIZADO, RESUMO_ANONIMIZADO, TELEFONE_ANONIMIZADO, capturarOportunidade, capturarOportunidadesPendentes, reiniciarCursorOportunidades } from "./oportunidade.ts";
+import { NOME_ANONIMIZADO, RESUMO_ANONIMIZADO, TELEFONE_ANONIMIZADO, anonimizarOportunidadesDaConversa, capturarOportunidade, capturarOportunidadesPendentes, reiniciarCursorOportunidades } from "./oportunidade.ts";
 import * as ambienteOportunidades from "../../../oportunidades/ambiente.ts";
 import type { Entendimento, ResultadoWallE, TipoIntencao } from "./tipos.ts";
 
@@ -49,6 +49,7 @@ import type { Entendimento, ResultadoWallE, TipoIntencao } from "./tipos.ts";
  *  r9 (revisão Astra r8): F35 campanha como ÚNICO resíduo = revisar, com o nome da campanha no registro da Gestão; F36
  *  pendência remarcada entre a escolha e a trava = SEM_PENDENCIA (não fura o teto do ciclo); F37 a ROTA de Contatos com
  *  sessão de Marketing e ?revisarPrivacidade=true não devolve a campanha do anonimizado (a Gestão, pela rota, recebe).
+ *  Astra r11 (recorte de conversão): F39 origem manual × anonimização pela mesma linha do cartão, nas duas ordens.
  */
 const DOWN = "database/rollback/20261123_132_walle_oportunidades_down.sql";
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -1042,6 +1043,89 @@ test("Wall-e 1a: pedido de festa vira cartão no funil, sem duplicar, isolado, r
         await q("UPDATE empresa_assinaturas SET teste_fim = clock_timestamp() + interval '30 days' WHERE empresa_id=$1", [A.empresa]);
         delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID;
       }
+
+      // F39 (Astra r11, P2) — origem manual × anonimização, duas transações nas duas ordens, pela mesma linha do cartão.
+      // A espera é lida no banco (pg_blocking_pids pelo PID da transação que segura o cartão), sem espera fixa.
+      const origem39 = async (tx: ReturnType<typeof executor>, k: string, detalhe: string) => {
+        const vig = (await tx.query<{ id: string }>("SELECT id::text FROM marketing_atribuicoes WHERE empresa_id=$1 AND alvo_tipo='CONTATO' AND alvo_id=$2 AND vigente", [A.empresa, k])).rows[0];
+        return atribuicao.registrarOrigemManual(tx as never, A.empresa, A.usuario, vig
+          ? { alvoTipo: "CONTATO", alvoId: k, origemCodigo: "INDICACAO", detalhe, corrigeId: vig.id, motivo: "Correção sintética F39" }
+          : { alvoTipo: "CONTATO", alvoId: k, origemCodigo: "INDICACAO", detalhe });
+      };
+      const atribuicoes39 = async (k: string) => (await q<{ n: number }>("SELECT count(*)::int AS n FROM marketing_atribuicoes WHERE empresa_id=$1 AND alvo_tipo='CONTATO' AND alvo_id=$2", [A.empresa, k])).rows[0].n;
+      const pidDe = async (x: Awaited<ReturnType<typeof conectarDescartavel>>) => Number((await x.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+      // (a) A escrita trava o cartão primeiro e grava; a exclusão espera e, depois do COMMIT, conta a atribuição nos resíduos.
+      const f39a = "5561900008391";
+      await receber(aStg, f39a, FESTA, "Lia WhatsApp");
+      await processar(aStg);
+      const [k39a] = await cartoes(A.empresa, [f39a]);
+      // A anonimização é chamada direto (a mesma função da exclusão a pedido), numa transação própria: a espera cai na
+      // instrução que trava o cartão, e não numa anterior da exclusão (o que esconderia a foto antiga dos resíduos).
+      const cv39a = (await conversa(A.empresa, "staging", f39a)).id;
+      assert.equal((await q(`SELECT 1 FROM marketing_atribuicoes WHERE empresa_id=$1 AND (contato_id=$2 OR alvo_id=$2)
+        AND (detalhe IS NOT NULL OR motivo IS NOT NULL OR COALESCE(utm,'{}'::jsonb)<>'{}'::jsonb OR campanha_id IS NOT NULL OR alvo_tipo<>'CONTATO')`, [A.empresa, k39a.id])).rows.length, 0, "F39a: sem resíduo antes da escrita");
+      const escrita39a = await conectarDescartavel({ travar: false });
+      const anonimiza39a = await conectarDescartavel({ travar: false });
+      let anonimizacao39a: Promise<unknown> | null = null;
+      try {
+        await escrita39a.query("BEGIN");
+        await escrita39a.query("SET LOCAL lock_timeout = '10s'");
+        await origem39(executor(escrita39a), k39a.id, "Sentinela39a, indicação da vizinha");
+        const pidEscrita = await pidDe(escrita39a);
+        await anonimiza39a.query("BEGIN");
+        await anonimiza39a.query("SET LOCAL lock_timeout = '10s'");
+        const pidAnonimiza = await pidDe(anonimiza39a);
+        anonimizacao39a = anonimizarOportunidadesDaConversa(executor(anonimiza39a), A.empresa, "staging", cv39a, f39a);
+        anonimizacao39a.catch(() => undefined);
+        const esperou = await esperarAte(q, `SELECT 1 FROM pg_stat_activity WHERE pid=${pidAnonimiza} AND ${pidEscrita} = ANY(pg_blocking_pids(pid))`);
+        const travaPedida = (await q<{ t: string }>("SELECT l.relation::regclass::text AS t FROM pg_locks l WHERE l.pid=$1 AND NOT l.granted AND l.locktype IN ('transactionid','tuple') LIMIT 1", [pidAnonimiza])).rows.length;
+        await escrita39a.query("COMMIT");
+        assert.equal(esperou, true, "F39a: a anonimização esperou a escrita que travou o cartão");
+        assert.equal(travaPedida, 1, "F39a: a espera é numa linha (o cartão), não numa trava de conversa ou telefone");
+        assert.deepEqual(await anonimizacao39a, { anonimizados: 0, preservados: 0, revisar: 1, revisarIds: [k39a.id] }, "F39a: a atribuição gravada antes entra nos resíduos (revisar)");
+        await anonimiza39a.query("COMMIT");
+      } finally {
+        await escrita39a.query("ROLLBACK").catch(() => undefined);
+        await anonimiza39a.query("ROLLBACK").catch(() => undefined);
+        if (anonimizacao39a) await anonimizacao39a.catch(() => undefined);
+        await escrita39a.end();
+        await anonimiza39a.end();
+      }
+      assert.equal((await cartoes(A.empresa, [f39a])).length, 0, "F39a: o cartão foi anonimizado (o telefone saiu)");
+      // (b) A anonimização trava primeiro; a escrita espera e, depois do COMMIT, é recusada (cartão só leitura), nada gravado.
+      const f39b = "5561900008392";
+      await receber(aStg, f39b, FESTA, "Teo WhatsApp");
+      await processar(aStg);
+      const [k39b] = await cartoes(A.empresa, [f39b]);
+      const cv39b = (await conversa(A.empresa, "staging", f39b)).id;
+      const antes39b = await atribuicoes39(k39b.id);
+      const anonimiza39b = await conectarDescartavel({ travar: false });
+      const escrita39b = await conectarDescartavel({ travar: false });
+      let gravacao39b: Promise<unknown> | null = null;
+      try {
+        await anonimiza39b.query("BEGIN");
+        assert.deepEqual(await anonimizarOportunidadesDaConversa(executor(anonimiza39b), A.empresa, "staging", cv39b, f39b), { anonimizados: 1, preservados: 0, revisar: 0, revisarIds: [] }, "F39b: anonimizado sem resíduo");
+        const pidAnonimiza = await pidDe(anonimiza39b);
+        await escrita39b.query("BEGIN");
+        await escrita39b.query("SET LOCAL lock_timeout = '10s'");
+        const pidEscrita = await pidDe(escrita39b);
+        gravacao39b = origem39(executor(escrita39b), k39b.id, "Sentinela39b, indicação da vizinha");
+        gravacao39b.catch(() => undefined);
+        const esperou = await esperarAte(q, `SELECT 1 FROM pg_stat_activity WHERE pid=${pidEscrita} AND ${pidAnonimiza} = ANY(pg_blocking_pids(pid))`);
+        await anonimiza39b.query("COMMIT");
+        assert.equal(esperou, true, "F39b: a escrita esperou a anonimização que travou o cartão");
+        const erro = await gravacao39b.then(() => null, (e: unknown) => e as { code?: string; httpStatus?: number });
+        assert.deepEqual([erro?.code, erro?.httpStatus], ["MARKETING_CONTATO_ANONIMIZADO", 409], "F39b: escrita recusada (cartão só leitura)");
+        await escrita39b.query("ROLLBACK");
+      } finally {
+        await anonimiza39b.query("ROLLBACK").catch(() => undefined);
+        await escrita39b.query("ROLLBACK").catch(() => undefined);
+        if (gravacao39b) await gravacao39b.catch(() => undefined);
+        await anonimiza39b.end();
+        await escrita39b.end();
+      }
+      assert.equal(await atribuicoes39(k39b.id), antes39b, "F39b: nenhuma atribuição gravada");
+      assert.equal((await q("SELECT 1 FROM marketing_atribuicoes WHERE empresa_id=$1 AND detalhe LIKE 'Sentinela39b%'", [A.empresa])).rows.length, 0, "F39b: o texto livre não entrou");
     } finally {
       if (ambienteAntes === undefined) delete process.env.KIDMAIS_DEPLOY_ENV; else process.env.KIDMAIS_DEPLOY_ENV = ambienteAntes;
     }

@@ -437,6 +437,11 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.deepEqual(pagina.itens.map((i) => [i.id, i.versao]), [[todos[1].id, todos[1].versao]]);
     const depoisDoFim = await mcp({ inicio: todos.length + 5, limite: 10 });
     assert.deepEqual([depoisDoFim.total, depoisDoFim.itens], [todos.length, []], 'página além do fim: total de todos, nenhum item');
+    // Astra r11 (P3): o schema aceita inteiros até 2^53-1; o deslocamento vai ao SQL como bigint, não int de 32 bits.
+    for (const inicio of [2147483648, Number.MAX_SAFE_INTEGER]) {
+      const longe = await mcp({ inicio, limite: 100 });
+      assert.deepEqual([longe.total, longe.itens], [todos.length, []], `inicio=${inicio}: total preservado, nenhum item`);
+    }
     const direta = await filaComercial(executor(c), e, hoje, Date.now(), undefined, { inicio: 0, limite: 1 });
     assert.deepEqual([direta.total, direta.itens.length, direta.itens[0]?.id], [todos.length, 1, todos[0].id]);
 

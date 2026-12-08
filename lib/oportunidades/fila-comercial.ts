@@ -293,7 +293,7 @@ export async function filaComercial(tx: DbExecutor, empresa: string, hoje: strin
   const resultado = await tx.query<Item & { total: number }>(`${sqlFilaClassificada(ambiente)}
   SELECT pg.id,pg.tipo,pg.nome,pg.conversa,pg.responsavel,pg."responsavelId",${sqlDataDoItem('pg.motivo', 'pg.data')} AS data,pg."tipoAcao",pg.acao,pg.observacao,pg.rascunho,
     pg.feita,pg.proposta,pg.entrada,pg.saida,pg.campanha,pg."prometidaEm",pg."acaoCriadaEm",pg.motivo,pg.fila,(SELECT count(*)::int FROM fi) AS total
-  FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $11::int OFFSET $10::int) pg ON true
+  FROM (SELECT 1) um LEFT JOIN LATERAL (SELECT * FROM fi ORDER BY ${ORDEM('fi')} LIMIT $11::int OFFSET $10::bigint) pg ON true
   ORDER BY ${ORDEM('pg')}`, [empresa, ambiente, FRASE_RETORNO, alvo?.id ?? null, alvo?.tipo ?? null,
     hoje, new Date(agora).toISOString(), FRASE_RETORNO_EQUIPE, FRASE_RETORNO_CLIENTE, pagina?.inicio ?? 0, pagina?.limite ?? null]);
   const total = resultado.rows[0]?.total ?? 0;
