@@ -408,6 +408,10 @@ test("F4a 11.I/11.D: soltar, Reservar horário e renovar pelo núcleo; cancelame
         const x3 = await emitido(a, c);
         await assinado(a, c, operar, x3);
         await comConfig(a, c, () => a.query("UPDATE fechamentos SET data_evento = $2::date WHERE id = $1::uuid", [x3.fechamento, dia(proximoDia++)]));
+        // r8 (Astra P2): antes de liberar, a tela avisa a recusa (sem proposta não é troca de data).
+        const h3 = await carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts").horarioDoContrato(executor(a), x3.contrato, c.empresa);
+        assert.equal(h3?.tipo, "DATA_DIVERGENTE");
+        assert.match(h3?.detalhe ?? "", /A liberação será recusada: o documento tem outra data que a festa/);
         await falha(liberar(a, c, operar, x3), 409, /O documento tem outra data/);
         assert.equal((await edicao(a, x3.v1)).estado, "ASSINADA_KIDMAIS");
         assert.deepEqual(await linhas(a, x3.contrato), []);
@@ -1145,6 +1149,10 @@ test("F4a f4a-r3b nº 11: casos 1, 2, 4 e 7 pela liberação real (sucessão V1�
         const rq = (await liberar(a, c, operar, q) as { reservaId: string }).reservaId;
         const q2 = await propostaV2(a, c, operar, adm, q, { data: y });
         await assinado(a, c, operar, q2);
+        // r8 (Astra P2): com a proposta na data do documento (caso 4), a tela mostra a reserva da V1 sem o aviso de recusa.
+        const hq2 = await carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts").horarioDoContrato(executor(a), q.contrato, c.empresa);
+        assert.equal(hq2?.tipo, "RESERVA_OUTRO_DESTINO");
+        assert.equal(hq2?.detalhe, null);
         const lq = await liberar(a, c, operar, q2) as { liberado: boolean; reservaId?: string };
         assert.equal(lq.liberado, true); assert.equal(lq.reservaId, undefined);
         assert.deepEqual((await linhas(a, q.contrato)).map((r) => [r.id, r.encerramento]), [[rq, "TROCA_DE_DATA"]]);

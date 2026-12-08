@@ -15,6 +15,7 @@ const ISO = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"H
 type LinhaContrato = {
     agora: string; contrato: string; fechamento_status: string; fechamento_id: string; preparacao: string | null;
     versao_status: string | null; snapshot: ContratoSnapshot | null; edicao: string | null; liberada: boolean;
+    data_proposta: string | null;
 };
 
 /** Momento do contrato para a frase: o mesmo critério de `exigirPreparacaoLiberada` (liberacao.ts), sem trava. */
@@ -87,7 +88,10 @@ export async function horarioDoContrato(tx: DbExecutor, contratoId: string, empr
     const l = (await tx.query<LinhaContrato>(
         `SELECT ${ISO('clock_timestamp()')} AS agora, c.status AS contrato, f.status AS fechamento_status, f.id::text AS fechamento_id,
                 cf.versao_em_preparacao_id::text AS preparacao, cv.status AS versao_status, cv.snapshot, e.estado AS edicao,
-                (e.liberado_em IS NOT NULL) AS liberada
+                (e.liberado_em IS NOT NULL) AS liberada,
+                -- F4b r8 (Astra P2): data da proposta como dataDaProposta (D-F4-12); null sem proposta.
+                CASE WHEN e.dados_fonte->'revisaoInicial' IS NOT NULL
+                     THEN left(e.dados_fonte->'revisaoInicial'->'fechamento'->>'dataEvento', 10) END AS data_proposta
            FROM contratos c
            JOIN fechamentos f ON f.id = c.fechamento_id AND f.empresa_id = $2::uuid
            LEFT JOIN contrato_fluxos cf ON cf.contrato_id = c.id
@@ -112,7 +116,7 @@ export async function horarioDoContrato(tx: DbExecutor, contratoId: string, empr
         revisoes: await datasDasRevisoesAbertas(tx, f.id), versaoId: l.preparacao,
         reserva, ultimaReservaId: hist?.ultima ?? null, versaoParticipou: hist?.participou ?? false, sinal,
         ocupanteDepoisDoPrazo: vencida ? await ocupanteDoDestino(tx, empresaId, f.id, reserva.destino) : null,
-        chaveLigada: tabela && await criacaoAtiva(tx), tabela,
+        chaveLigada: tabela && await criacaoAtiva(tx), tabela, dataProposta: l.data_proposta,
     });
 }
 

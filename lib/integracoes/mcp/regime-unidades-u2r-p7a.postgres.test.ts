@@ -217,9 +217,12 @@ async function executar(a: Client, v: Versao, empresaId: string, args: Args, emp
   await a.query('ROLLBACK TO SAVEPOINT p7a');
   await a.query('RELEASE SAVEPOINT p7a');
   // F4b: só a frase da fonte mudou (a cópia fixa de 575a0b26 dizia "reservas confirmadas"); r7 (Astra P3): a troca vale só
-  // para a referência, e a saída atual é comparada sem transformar.
-  const texto = JSON.stringify(saida);
-  return { saida: JSON.parse(v.antigo ? texto.split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)') : texto) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
+  // para a referência, e a saída atual é comparada sem transformar; r8 (Astra P3): só na observação, sem tocar os demais
+  // campos nem os erros.
+  const s = JSON.parse(JSON.stringify(saida)) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } };
+  if (v.antigo && s.ok && typeof s.ok.observacao === 'string')
+    s.ok = { ...s.ok, observacao: s.ok.observacao.split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)') };
+  return { saida: s, sql };
 }
 type Saida = ReturnType<Ferramentas['dtoDatasLivres']>;
 

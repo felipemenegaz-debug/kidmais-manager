@@ -9,6 +9,8 @@ import { join } from 'node:path';
  * Este teste prende essa fronteira no código-fonte das duas pastas.
  */
 const PASTAS = ['lib/integracoes/mcp', 'lib/whatsapp/atendimento'];
+// F4b r8 (Astra P3): as dependências reais do MCP (rota) também ficam presas à fronteira.
+const ARQUIVOS = ['app/api/mcp/dependencias.ts'];
 const PROIBIDOS = [/agenda\/ocupantes-do-dia/, /contrato_reservas_horario/, /contratos\/reservas\//, /garantidaAte/, /valida_ate/];
 
 function arquivos(pasta: string): string[] {
@@ -20,7 +22,7 @@ function arquivos(pasta: string): string[] {
 }
 
 test('Wall-e e MCP não leem ocupantes do dia nem a reserva do contrato (sem titular nem prazo)', () => {
-    const lidos = PASTAS.flatMap(arquivos);
+    const lidos = [...PASTAS.flatMap(arquivos), ...ARQUIVOS];
     assert.ok(lidos.length > 10, 'as pastas existem e têm código');
     for (const arquivo of lidos) {
         const fonte = readFileSync(arquivo, 'utf8');

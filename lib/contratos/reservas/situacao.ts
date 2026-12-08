@@ -40,6 +40,11 @@ export type EntradaHorario = {
     ocupanteDepoisDoPrazo: string | null;
     chaveLigada: boolean;
     tabela: boolean;
+    /**
+     * F4b r8 (Astra P2): data da proposta da versão (revisão inicial); null ou ausente sem proposta. Como a classificação
+     * da liberação: com proposta, o documento precisa ter a data dela (caso 2); sem proposta, a data da festa (caso 3).
+     */
+    dataProposta?: string | null;
 };
 
 export type AcoesHorario = {
@@ -49,7 +54,7 @@ export type AcoesHorario = {
 };
 
 export type TipoHorario = 'RESERVADO' | 'RESERVADO_COM_SINAL' | 'SINAL_OUTRO_DESTINO' | 'VENCIDA_LIVRE' | 'VENCIDA_TOMADA'
-    | 'RESERVA_OUTRO_DESTINO' | 'SINAL' | 'LEGADO' | 'TROCA_DE_DATA' | 'NAO_RESERVADO';
+    | 'RESERVA_OUTRO_DESTINO' | 'SINAL' | 'LEGADO' | 'TROCA_DE_DATA' | 'DATA_DIVERGENTE' | 'NAO_RESERVADO';
 
 export type SituacaoHorario = {
     tipo: TipoHorario;
@@ -111,6 +116,9 @@ export const TEXTOS_HORARIO = {
     renovarComTrocaDeData: 'Esta versão muda a data da festa. Para reservar de novo, libere uma nova versão com a data atual da festa.',
     sinalForaPreparacao: 'A liberação será recusada enquanto o sinal garantir outro horário ou salão. Ajuste a festa para o horário e o salão do sinal ou espere a garantia vencer.',
     sinalForaLiberado: 'A assinatura da cliente será recusada enquanto o sinal garantir outro horário ou salão. Libere uma versão no horário e no salão do sinal ou espere a garantia vencer.',
+    dataSemProposta: 'A liberação será recusada: o documento tem outra data que a festa. Revise a data antes de liberar.',
+    dataForaDaProposta: 'A liberação será recusada: o documento não tem a data da proposta. Revise a data antes de liberar.',
+    aceiteForaDeX: 'A assinatura da cliente será recusada enquanto a data da festa não for a deste documento. Libere uma nova versão com a data atual da festa.',
 } as const;
 
 /**
@@ -155,14 +163,22 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
     // F4b r5 (Astra P2): sinal válido em outro horário ou salão que o da versão: com a criação habilitada o núcleo recusa a
     // liberação (caso 1) e a assinatura; a tela avisa antes.
     const sinalFora = s && !sinalNoDestino ? s : null;
-    const avisoSinalFora = sinalFora && ativa ? (e.momento === 'PREPARACAO' ? TEXTOS_HORARIO.sinalForaPreparacao : TEXTOS_HORARIO.sinalForaLiberado) : null;
+    // F4b r8 (Astra P2): a versão liberada que já teve reserva passa pela conferência da assinatura (todas as fontes na
+    // data da festa), com a chave ligada, desligada ou suspensa; os avisos dela não dependem da criação habilitada.
+    const conferidaNoAceite = e.momento === 'LIBERADO' && e.versaoParticipou && e.tabela;
+    const avisoAceite = conferidaNoAceite && foraDeX ? TEXTOS_HORARIO.aceiteForaDeX : null;
+    // F4b r8 (Astra P2): em preparação, a data que a liberação recusa (casos 2 e 3), antes de prometer a troca de data.
+    const recusaDaData = !ativa || e.momento !== 'PREPARACAO' ? null
+        : e.dataProposta != null ? (d.data !== e.dataProposta ? TEXTOS_HORARIO.dataForaDaProposta : null)
+        : d.data !== e.dataDaContratacao ? TEXTOS_HORARIO.dataSemProposta : null;
+    const avisoSinalFora = sinalFora && (ativa || conferidaNoAceite) ? (e.momento === 'PREPARACAO' ? TEXTOS_HORARIO.sinalForaPreparacao : TEXTOS_HORARIO.sinalForaLiberado) : null;
     // F4b r5 (Astra P2): o sinal que garante o horário desta versão, dito junto da reserva de outra versão.
     const fraseSinalAqui = sinalNoDestino ? ` O sinal garante o horário desta versão até ${prazoCurto(sinalNoDestino.ate)}.` : '';
     // F4b r7 (Fable P3 e Astra P2): o que o sinal fora garante, com o nome do salão quando só ele difere.
     const lugarSinalFora = sinalFora ? mesmoRotulo(sinalFora.destino, d) : null;
     const garantiaSinalFora = !sinalFora ? '' : lugarSinalFora
         ? `O sinal garante ${lugarNaFrase(lugarSinalFora, 1, sinalFora.salaoNome)} no mesmo horário (${rotuloDestino(d)}) até ${prazoCurto(sinalFora.ate)}`
-        : `O sinal garante o horário de ${rotuloDestino(sinalFora.destino)} até ${prazoCurto(sinalFora.ate)}`;
+        : `O sinal garante o horário de ${rotuloDestino(sinalFora.destino)}, até ${prazoCurto(sinalFora.ate)}`;
     const retornoSinalFora = sinalFora && avisoSinalFora ? { ...base, tipo: 'SINAL_OUTRO_DESTINO' as const, alerta: true, detalhe: avisoSinalFora,
         frase: `${garantiaSinalFora}, e não ${lugarSinalFora ? LUGARES[lugarSinalFora][2] : 'o horário'} da ${qualVersao}.` } : null;
 
@@ -180,7 +196,8 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
         const renovar = podeRenovar && !foraDeX ? { renovar: { reservaId: r.id, versaoId: r.versaoId } } : {};
         // F4b r4 (Fable P3): quando o Renovar some pela data fora de X, o detalhe diz por quê.
         const semRenovar = podeRenovar && foraDeX
-            ? (foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.renovarComRevisao : TEXTOS_HORARIO.renovarComTrocaDeData) : null;
+            ? (foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.renovarComRevisao : TEXTOS_HORARIO.renovarComTrocaDeData)
+            : doDestino ? avisoAceite : null;
         if (!doDestino) {
             // 21.12.7: reserva de outra versão ou outro destino (por ex. chave desligada com V2 liberada).
             // F4b r2 (Astra P3): mesmo lugar e outra versão (por ex. só os convidados mudaram) tem frase própria.
@@ -196,7 +213,7 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
                 const fraseSinal = sinalDaFrase ? ` O sinal garante o horário até ${prazoCurto(sinalDaFrase.ate)}.`
                     : sinalNoDestino && lugarSinal ? ` O sinal garante ${lugarNaFrase(lugarSinal, 1, sinalNoDestino.salaoNome)} no mesmo horário até ${prazoCurto(sinalNoDestino.ate)}.`
                     : sinalNoDestino ? ` O sinal garante o horário até ${prazoCurto(sinalNoDestino.ate)}.` : '';
-                return { ...base, tipo: 'RESERVA_OUTRO_DESTINO', alerta: true, prazo, selo: seloVespera(prazo, e.agora), detalhe: avisoSinalFora,
+                return { ...base, tipo: 'RESERVA_OUTRO_DESTINO', alerta: true, prazo, selo: seloVespera(prazo, e.agora), detalhe: avisoSinalFora ?? recusaDaData,
                     frase: `Reserva da versão anterior, no mesmo horário, ${quando}.${fraseSinal}${garantiaSinalFora ? ` ${garantiaSinalFora}.` : ''} A versão atual ainda não tem reserva própria.`,
                     acoes: { soltar } };
             }
@@ -205,7 +222,7 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
                 // F4b r4 (Astra P2): a reserva que vence nas próximas 24 h mantém o selo, como na lista e no início.
                 // F4b r5 (Astra P2): com o sinal garantindo o horário desta versão, prazo e selo são os dele.
                 prazo: sinalNoDestino ? sinalNoDestino.ate : valida ? r.validaAte : null,
-                selo: seloVespera(sinalNoDestino ? sinalNoDestino.ate : valida ? r.validaAte : null, e.agora), detalhe: avisoSinalFora,
+                selo: seloVespera(sinalNoDestino ? sinalNoDestino.ate : valida ? r.validaAte : null, e.agora), detalhe: avisoSinalFora ?? recusaDaData,
                 frase: (lugar ? `Reserva de ${rotuloDestino(r.destino)} ${lugarNaFrase(lugar, 1, r.salaoNome, true)} ${quando} (não é ${LUGARES[lugar][2]} da ${qualVersao}).`
                     : `Reserva de ${rotuloDestino(r.destino)} ${quando} (não é o destino da ${qualVersao}).`) + fraseSinalAqui
                     + (garantiaSinalFora ? ` ${garantiaSinalFora}.` : ''),
@@ -223,8 +240,8 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
                 prazo: valida ? r.validaAte : null, selo: valida ? seloVespera(r.validaAte, e.agora) : null, acoes: { soltar } };
             return { ...base, tipo: 'SINAL_OUTRO_DESTINO', alerta: true,
                 // F4b r2 (Astra P2): com a reserva vencida, diz o vencimento e se o horário dela está livre ou ocupado.
-                frase: valida ? `O sinal garante o horário de ${rotuloDestino(s.destino)} até ${prazoCurto(s.ate)}; a ${qualVersao} reserva ${rotuloDestino(r.destino)} até ${prazoCurto(r.validaAte)}.`
-                    : `O sinal garante o horário de ${rotuloDestino(s.destino)} até ${prazoCurto(s.ate)}; a reserva de ${rotuloDestino(r.destino)} venceu em ${prazoCurto(r.validaAte)} e ${ocupacao}.`,
+                frase: valida ? `O sinal garante o horário de ${rotuloDestino(s.destino)}, até ${prazoCurto(s.ate)}; a ${qualVersao} reserva ${rotuloDestino(r.destino)}, até ${prazoCurto(r.validaAte)}.`
+                    : `O sinal garante o horário de ${rotuloDestino(s.destino)}, até ${prazoCurto(s.ate)}; a reserva de ${rotuloDestino(r.destino)} venceu em ${prazoCurto(r.validaAte)} e ${ocupacao}.`,
                 detalhe: 'A assinatura da cliente será recusada enquanto os dois destinos forem diferentes. Libere uma versão no destino do sinal ou espere a garantia vencer.',
                 // Renovar é recusado pelo núcleo enquanto o sinal garante outro destino: só Soltar.
                 // F4b r3 (Astra P3): o selo de véspera segue o prazo da reserva válida, como na lista e no início.
@@ -253,6 +270,11 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
     // F4b r7 (Astra P2): o sinal em outro horário ou salão vem antes da troca de data: com ele o núcleo recusa a liberação
     // (409) e a assinatura, mesmo quando a versão muda a data.
     if (retornoSinalFora) return retornoSinalFora;
+    if (recusaDaData) return { ...base, tipo: 'DATA_DIVERGENTE', alerta: true, detalhe: recusaDaData,
+        frase: e.dataProposta != null ? 'Horário não reservado: a data do documento não é a da proposta.' : 'Horário não reservado: o documento tem outra data que a festa.' };
+    if (avisoAceite) return { ...base, tipo: 'TROCA_DE_DATA', alerta: true, detalhe: avisoAceite,
+        frase: foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? 'Horário não reservado: há uma revisão da festa em aberto com outra data.'
+            : 'Horário não reservado: a festa tem outra data que a desta versão.' };
     if (e.momento === 'LIBERADO' && ativa && !e.versaoParticipou && e.versaoId) {
         // F4b r1 (Astra P2): versão liberada sem linha porque muda a data (casos 4 a 6): o núcleo recusa "Reservar horário".
         // F4b r3 (Astra P2): com o sinal garantindo o destino documentado, a frase e o prazo do sinal ficam (abaixo), sem botão.
