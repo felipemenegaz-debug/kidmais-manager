@@ -494,7 +494,7 @@ function Entrada({ base }: { base: string }) {
         <button className={styles.botao} type="submit" disabled={ocupado}>Receber código</button>
         <p className={styles.aviso}>
           Como usamos seus dados nesta área: veja o{" "}
-          <a href="/privacidade#area-familia" target="_blank" rel="noopener">Aviso de privacidade<span className={styles.oculto}> (abre em nova aba)</span></a>.
+          <a href="/privacidade#area-familia" target="_blank" rel="noopener">Aviso de privacidade<span className={styles.srOnly}> (abre em nova aba)</span></a>.
         </p>
       </form>
     );

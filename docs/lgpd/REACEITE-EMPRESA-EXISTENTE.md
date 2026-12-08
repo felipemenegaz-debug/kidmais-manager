@@ -20,6 +20,8 @@ Antes delas vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de de
 
 As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
+O Aviso `2026-12-07-privacidade` (área da família “Minha festa”) muda só o Aviso. Para a empresa que já aceitou os Termos e o DPA 2026-12-02, vale a variante 9.3: só a comunicação, sem termo nem assinatura.
+
 **A transcrição depende da conferência da seção 10:** a chave `WHATSAPP_ATENDIMENTO_AUDIO` é global do ambiente e o worker não consulta o aceite da empresa. Depois de ligada, a própria empresa pode passar a ter transcrição sem nenhuma etapa do operador (ligando o assistente no painel ou mudando de plano). Por isso a chave só é ligada quando **toda empresa `ATIVA` alcançada** tem a evidência exigida pelo passo 2 da seção 10 para as versões 2026-12-02, qualquer que seja o plano ou o estado do assistente.
 
 ## 2. O que é e o que não é
@@ -295,16 +297,19 @@ Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTE
 
 Decisão de Felipe em 08/12/2026: a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **recebe só a comunicação** do Aviso `2026-12-07-privacidade`. Não há termo novo nem assinatura, porque Termos e DPA não mudaram. Ciência não é consentimento e a resposta não é condição para ligar a área da família.
 
+- **Pré-condições (seção 4):** valem só o Aviso `2026-12-07-privacidade` no ar em production e o SHA-256 conferido no manifesto do commit no ar. Representante com poderes e método de assinatura não se aplicam.
 - **Passos 1, 2 e 4 (preencher o termo, gerar o PDF, assinar):** omitir.
 - **Passo 3 (comunicar):** aos mesmos destinatários, de contato@demerzellabs.com.br, com a comunicação abaixo e sem anexo.
-- **Passo 8 (sem assinatura):** não se aplica; não há termo a assinar.
-- **Passo 5 (ciência do Aviso):** pedir aos usuários a resposta "Li e estou ciente" e guardá-la com data e hora, se vier. Sem resposta, nada muda no uso.
+- **Passo 5 (ciência do Aviso):** pedir a todos os destinatários, inclusive o representante, a resposta "Li e estou ciente" e guardá-la com data e hora, se vier. Reenviar uma vez depois de 7 dias, como no passo 5. Sem resposta, nada muda no uso.
 - **Passo 6 (guarda):** o e-mail de envio da comunicação e as ciências recebidas, em `.eml`.
-- **Registro (seção 6):** "Termos" e "DPA" com as versões 2026-12-02 e a anotação "mantido, aceito em [data]"; "Aviso (ciência)" com `2026-12-07-privacidade` e o SHA-256 do manifesto; "PDF assinado" e "Assinaturas" com "não aplicável"; "Comunicação" com a data de envio, o n.º de usuários e as ciências recebidas.
+- **Passo 7 (registro no vault, seção 6):** "Termos" e "DPA" com as versões 2026-12-02 e a anotação "mantido, aceito em [data]"; "Aviso (ciência)" com `2026-12-07-privacidade` e o SHA-256 do manifesto; "PDF assinado" e "Assinaturas" com "não aplicável"; "Comunicação" com a data de envio, o n.º de usuários e as ciências recebidas.
+- **Passo 8 (sem assinatura):** não se aplica; não há termo a assinar.
 
 Comunicação:
 
 > **Assunto:** Atualizamos o Aviso de privacidade do iA.Fest
+>
+> Olá, [nome].
 >
 > Publicamos o **Aviso de privacidade versão 2026-12-07-privacidade** — [link]/privacidade#area-familia. Os **Termos de uso** e o **Acordo de Tratamento de Dados** (versões 2026-12-02) **continuam os mesmos** e não precisam de nova assinatura.
 >
