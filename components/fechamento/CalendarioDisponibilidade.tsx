@@ -22,6 +22,7 @@ import {
   avisoDescontoDoPacote,
 } from "@/lib/comercial/descontos";
 import { textoPercentual } from "@/lib/comercial/descontos-dia";
+import { promocoesPublicasDoJson } from "@/lib/comercial/promocoes-pacote";
 import type {
   DisponibilidadeDataPublica,
   HorarioCandidatoPublico,
@@ -47,7 +48,7 @@ function hojeIso() {
 /** Fonte do mês. Padrão: API pública. O painel administrativo passa a agenda da empresa/unidade comprovadas. */
 export type ConsultaAgendaMes = (inicio: string, fim: string) => Promise<{
   dias: DisponibilidadeDataPublica[];
-  comercial?: Pick<DisponibilidadeConfig, "pacoteOverrides" | "descontos" | "descontosEmpresa">;
+  comercial?: Pick<DisponibilidadeConfig, "pacoteOverrides" | "descontos" | "descontosEmpresa"> & { promocoes?: unknown };
 }>;
 
 /** Parecer do Astra (P2-1): com pacote escolhido, o horário livre usa a duração dele (a mesma da revalidação). */
@@ -137,6 +138,7 @@ export default function CalendarioDisponibilidade({
         descontos: json.comercial?.descontos ?? [],
         // D4: regras de desconto da empresa (/b/<código>); ausente = caminho atual.
         ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
+        ...(promocoesPublicasDoJson(json.comercial?.promocoes) ? { promocoes: promocoesPublicasDoJson(json.comercial?.promocoes)! } : {}),
       };
       setConfig(novaConfig);
       onConfigChange?.(novaConfig);

@@ -17,6 +17,8 @@ import {
 } from "../repositories/index.ts";
 import { PricingServiceError } from "./errors.ts";
 import { descontoSobreBase } from "../descontos-dia.ts";
+import { promocaoDoDia, somarDescontos, tituloComPromocao } from "../promocoes-pacote.ts";
+import { lerPromocoesPacote } from "../promocoes-pacote-db.ts";
 import type {
   AdicionalPrecificado,
   AdicionalSelecionadoInput,
@@ -416,7 +418,13 @@ export async function precificarPacote(
   );
 
   const regraDesconto = selecionarDesconto(regrasDesconto);
-  const percentual = regraDesconto?.percentual ?? 0;
+  const percentualDia = regraDesconto?.percentual ?? 0;
+  // Promoção de pacote (154): a maior que vale para a data da festa, somada ao desconto do dia, com teto de 50%.
+  // Sem a 154 ou sem empresa: nenhuma, e o resultado é o de antes.
+  const { hoje, promocoes } = await lerPromocoesPacote(customDb ?? db(), pacote.empresaId);
+  const promo = hoje ? promocaoDoDia(promocoes, input.data, hoje) : null;
+  const promocao = promo ? { id: promo.id, nome: promo.nome, percentual: promo.percentual } : null;
+  const percentual = somarDescontos(percentualDia, promocao?.percentual ?? 0);
   // Em centavos inteiros, a mesma rotina da revisão de festa fechada (manterDescontoDoDia).
   const { valor: valorDesconto, aplicado: valorTabelaAplicado } = descontoSobreBase(valorTabelaBase, percentual);
 
@@ -431,12 +439,14 @@ export async function precificarPacote(
     precoRegra,
     valorTabelaBase,
     desconto: {
-      aplicado: Boolean(regraDesconto && percentual > 0),
+      aplicado: percentual > 0,
       regraId: regraDesconto?.id ?? null,
       codigo: regraDesconto?.codigo ?? null,
-      titulo: regraDesconto?.titulo ?? null,
+      titulo: tituloComPromocao(regraDesconto?.titulo ?? null, percentualDia, promocao),
       percentual,
       valor: valorDesconto,
+      percentualDia,
+      promocao,
     },
     valorTabelaAplicado,
   };

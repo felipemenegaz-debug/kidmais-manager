@@ -44,6 +44,9 @@ export const RETRATO_151 = "lib/exportacao/colunas-esperadas-151.json";
 // Promoções de pagamento (153): modelo 153 = modelo 151 + 152 + 153, reconhecido pela tabela empresa_promocoes_pagamento;
 // o retrato é o da 151 com a tabela nova (sem segredo: nome, período, percentuais e situação).
 export const RETRATO_153 = "lib/exportacao/colunas-esperadas-153.json";
+// Promoção no pacote (154): modelo 154 = modelo 153 + 154, reconhecido pela coluna empresa_promocoes_pagamento.pacote_percentual (a
+// 154 não cria tabela); o retrato é o da 153 com pacote_percentual, dias_semana e base no fim da tabela de promoções (sem segredo).
+export const RETRATO_154 = "lib/exportacao/colunas-esperadas-154.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {

@@ -31,8 +31,13 @@ export type DescontoAplicado = {
   regraId: string | null;
   codigo: string | null;
   titulo: string | null;
+  /** Soma do desconto do dia com o da promoção (154), com teto de 50%. */
   percentual: number;
   valor: number;
+  /** Só o desconto do dia da semana (regra de `regras_desconto_pacote`); ausente = cotação anterior à 154. */
+  percentualDia?: number;
+  /** Promoção de pacote somada (154); null/ausente = nenhuma. */
+  promocao?: { id: string; nome: string; percentual: number } | null;
 };
 
 export type ResultadoPrecoPacote = {

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avisoDescontoAgenda, descontoDoDia } from "./desconto-tela.ts";
+import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela.ts";
+import type { PromocoesPublicas } from "../../lib/comercial/promocoes-pacote.ts";
 import type { RegraDescontoDiaPublica } from "../../lib/comercial/descontos-dia.ts";
 import type { DisponibilidadeDataPublica } from "../../lib/disponibilidade/services/models.ts";
 
@@ -64,4 +65,43 @@ test("faixa da agenda junta as regras de todos os pacotes", () => {
   assert.equal(avisoDescontoAgenda(undefined, "2026-11-23"), null);
   assert.equal(avisoDescontoAgenda({ a: [] }, "2026-11-23"), null);
   assert.equal(avisoDescontoAgenda({ a: [regra(2, 15, { vigenciaFim: "2026-11-01" })] }, "2026-11-23"), null);
+});
+
+// Fase 2 (154): promoção de pacote somada ao desconto do dia. 2026-12-08 é terça; 2026-12-11 é sexta.
+const natal: PromocoesPublicas = {
+  hoje: "2026-12-07",
+  lista: [{ id: "n", nome: "Natal Kids", inicio: "2026-12-01", fim: "2026-12-31", percentual: 10, dias: [], base: "festa" }],
+};
+
+test("promoção soma ao dia (15% + 10% = 25%) e aparece como origem própria", () => {
+  const r = descontoDoDia({ a: kidmais }, dia("2026-12-08", [{}]), natal);
+  assert.equal(r?.selo, "-25%");
+  assert.equal(r?.titulo, "25% de desconto no pacote nesta data");
+  assert.equal(r?.promocao?.nome, "Natal Kids");
+  assert.deepEqual(r?.origens, ["15% de desconto de segunda a quinta", "Natal Kids: 10% para festas de 01/12 a 31/12"]);
+  assert.deepEqual(promocoesNaLegenda([r, null]), ["Natal Kids"]);
+});
+
+test("promoção sozinha (sexta sem regra do dia, ou empresa sem regras) e fora do período", () => {
+  const sexta = descontoDoDia({ a: kidmais }, dia("2026-12-11", [{}]), natal);
+  assert.equal(sexta?.selo, "-10%");
+  assert.deepEqual(sexta?.origens, ["Natal Kids: 10% para festas de 01/12 a 31/12"]);
+  assert.equal(descontoDoDia({}, dia("2026-12-11", [{}]), natal)?.selo, "-10%");
+  assert.equal(descontoDoDia(null, dia("2026-12-11", [{}]), natal)?.selo, "-10%");
+  assert.equal(descontoDoDia({ a: kidmais }, dia("2027-01-08", [{}]), natal), null, "sexta fora do período: nada");
+  assert.equal(descontoDoDia(null, dia("2026-12-11", [{ status: "OCUPADO" }]), natal), null, "sem período livre: nada");
+});
+
+test("promoção com dias da semana só vale nesses dias; teto de 50% na soma", () => {
+  const soSexta: PromocoesPublicas = { ...natal, lista: [{ ...natal.lista[0]!, dias: [5] }] };
+  assert.equal(descontoDoDia({ a: kidmais }, dia("2026-12-08", [{}]), soSexta)?.selo, "-15%");
+  assert.equal(descontoDoDia({ a: kidmais }, dia("2026-12-11", [{}]), soSexta)?.selo, "-10%");
+  const grande: PromocoesPublicas = { ...natal, lista: [{ ...natal.lista[0]!, percentual: 45 }] };
+  assert.equal(descontoDoDia({ a: kidmais }, dia("2026-12-08", [{}]), grande)?.selo, "-50%");
+});
+
+test("faixa: frase do dia e da promoção juntas; só a promoção também aparece", () => {
+  assert.match(avisoDescontoAgenda({ a: kidmais }, "2026-12-07", natal) ?? "", /segunda a quinta.*Promoção Natal Kids: 10% para festas de 01\/12 a 31\/12\./);
+  assert.equal(avisoDescontoAgenda(null, "2026-12-07", natal), "Promoção Natal Kids: 10% para festas de 01/12 a 31/12.");
+  assert.equal(avisoDescontoAgenda(null, "2026-12-07", null), null);
 });

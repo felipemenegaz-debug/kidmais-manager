@@ -1388,6 +1388,42 @@ test('153: exige a 152, instala a tabela de promoções e o down recusa com a te
   ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 FALHOU 153: gatilho kidmais153_sem_sobreposicao[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
 });
 
+test('154: exige a 153; aplica e repete; 153 vigente pela 154 no registro e no genérico; 154 parcial = SUCESSORA_PARCIAL; down recusa com a tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar154 = ['--aplicar-154-autorizado', '--backup', BACKUP];
+  for (const id of ['145', '147', '150', '148', '151', '152']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  ok(await rodar(b, aplicar154), /ANTECESSORA_PENDENTE 153 sem linha/, 3);
+  ok(await rodar(b, ['--aplicar-153-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 153/);
+  // Antes da 154: a 153 pelo próprio arquivo.
+  ok(await rodar(b, ['--conferir-registro', '--ids', '153,154']), /POSTCHECK 153 PASS\n[\s\S]*ESTADO 154 ausente[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const r154 = await rodar(b, aplicar154);
+  ok(r154, /APLICADA_POSTCHECK_PASS 154/);
+  assert.doesNotMatch(r154.texto, /PRIVILEGIO_INSUFICIENTE/);
+  // Repetida: a antecessora 153 continua presente (a função dela, removida pela 154, não é sentinela) e é conferida pela 154.
+  ok(await rodar(b, aplicar154), /JA_APLICADA_POSTCHECK_PASS 154/);
+  ok(await rodar(b, ['--conferir-154']), /JA_APLICADA_POSTCHECK_PASS 154/);
+  ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 PASS \(vigente 154\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 153/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '153,154']), /POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  for (const [id, via] of [['153', '154'], ['154', undefined]]) {
+    const g = await genConferir(b, id);
+    assert.equal(g.resultado, 'JA_APLICADA_POSTCHECK_PASS', id + ' ' + JSON.stringify(g)); assert.equal(g.checks.vigente, via, id);
+  }
+  // Sem a evidência vigente, o pós congelado da 153 reprovaria com a 154 presente.
+  await assert.rejects(sql(b, fs.readFileSync(path.join(raiz, 'database/checks/20261207_153_postcheck.sql'), 'utf8')), /153/);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_154_promocoes_pacote_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_154 = 'remover-promocoes-pacote-vazias';\n" + down), /tentativa ativa no registro/);
+  // 154 parcial (um CHECK novo removido): a 153 não pode ser conferida, nem pelo registro nem pelo genérico.
+  await sql(b, 'ALTER TABLE public.empresa_promocoes_pagamento DROP CONSTRAINT kidmais154_dias');
+  ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 FALHOU SUCESSORA_PARCIAL 154/, 3);
+  const g = await genConferir(b, '153');
+  assert.equal(g.resultado, 'RECUSARIA'); assert.match(g.motivo, /SUCESSORA_PARCIAL 154/);
+  const d = await rodar(b, ['--conferir-registro', '--ids', '153,154']);
+  assert.match(d.texto, /ESTADO 154 parcial falta kidmais154_dias/); assert.notEqual(d.codigo, 0);
+});
+
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {
   const b = await comRegistro();
   ok(await rodar(b, ['--aplicar-129-bootstrap-autorizado', '--backup', BACKUP]), /JA_APLICADA_POSTCHECK_PASS 129/);

@@ -373,9 +373,28 @@ const MIGRATIONS = Object.freeze({
     arquivos: [['precheck', 'database/checks/20261207_153_precheck.sql', 'f1ef3d39e9aaab7dfb4be6801f85d45b7b4fa768835270bdfb5c9e601b37af21'],
       ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', 'bba63eac11c05defd560cd50bda152acbf5524f53e0c54c7e9e2da63d6be152d'],
       ['postcheck', 'database/checks/20261207_153_postcheck.sql', 'a6736731ed7732f4c2199dacf7e108770e4f186b984474e34bbf6562614db9e0']],
-    criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx'), funcao('kidmais153_promocao_sem_sobreposicao()')],
+    // Como os corpos substituídos na 139, a função do gatilho NÃO é sentinela: a 154 a remove (e o gatilho dela). Com ela como
+    // sentinela, a 153 ficaria parcial depois da 154 e a evidência vigente nunca seria lida. A função continua conferida pelo postcheck
+    // (o da 153 ou, com a 154 presente, o da 154, que exige a ausência dela); o precheck da 153 continua recusando-a já presente.
+    criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx')],
     // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
+  '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154; nenhuma linha muda de valor; exige, no registro, a 153',
+    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', '8d5801ecfc7202a6dc142a68c009ba011046f0fade478df1a9da84beaeba65a6'],
+      ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'f8cd7bfcd0c105e7c9a4a55156a2106e35cdb5c935e2812c17551f3644922937'],
+      ['postcheck', 'database/checks/20261208_154_postcheck.sql', '6fc0d04ac8fd2c908409131d387249e19eb42b157da246f9df88fc041e2c5ac3']],
+    // Como a 150: criados = as três colunas, a função nova e os três CHECKs novos (pelo nome, na tabela); removidos = a função da 153 e
+    // o CHECK de percentuais dela (o gatilho da 153 cai junto com a função; o postcheck da 154 confere a ausência dos dois). Todos
+    // presentes e nenhum removido = presente; nenhum criado = ausente (o pré confere a 153 íntegra); mistura = parcial.
+    criados: [coluna('empresa_promocoes_pagamento', 'pacote_percentual'), coluna('empresa_promocoes_pagamento', 'dias_semana'),
+      coluna('empresa_promocoes_pagamento', 'base'), funcao('kidmais154_promocao_sem_sobreposicao()'),
+      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_percentuais'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_dias'),
+      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_base')],
+    removidos: [funcao('kidmais153_promocao_sem_sobreposicao()'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais153_percentuais')],
+    // ALTER TABLE (colunas e CHECKs) e DROP/CREATE TRIGGER em empresa_promocoes_pagamento (posse da tabela), CREATE FUNCTION da nova
+    // (CREATE no schema). O DROP FUNCTION da 153 exige a posse dela; pelo critério da 150, `funcoes` declara só as funções substituídas
+    // (CREATE OR REPLACE), e a 153 foi criada pelo mesmo dono da tabela. Sem chave nova, sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da
@@ -383,8 +402,11 @@ const MIGRATIONS = Object.freeze({
  * da 133 e a 094. A 139 parcial recusa (nada a conferir com segurança). A INSTALAÇÃO da 133 continua com os arquivos dela.
  * D1 (150, plano §7.2): a 150 troca o predicado que a 139 deixou; a cadeia passa a ser 133 → 139 → 150. O resolvedor segue a cadeia:
  * enquanto houver sucessora PRESENTE continua dela; parcial = falha; ausente = para no último presente.
+ * Promoções (154, 08/12/2026): a 154 troca o gatilho, a função e o CHECK de percentuais que a 153 deixou; com a 154 PRESENTE, o
+ * postcheck da 153 falharia e a evidência vigente da 153 é o postcheck da 154 (cadeia 153 → 154). Por isso a função da 153 não é
+ * sentinela dela (ver MIGRATIONS['153']).
  */
-const SUCESSORA_DE_CORPO = Object.freeze({'133': '139', '139': '150'});
+const SUCESSORA_DE_CORPO = Object.freeze({'133': '139', '139': '150', '153': '154'});
 async function corposVigentes(lerLinha, raiz, id) {
   let atual = id;
   for (let suc = SUCESSORA_DE_CORPO[atual]; suc; suc = SUCESSORA_DE_CORPO[atual]) {
@@ -396,7 +418,7 @@ async function corposVigentes(lerLinha, raiz, id) {
   return atual === id ? {corpos: carregar(raiz, id)} : {corpos: carregar(raiz, atual), via: atual};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152 e a 153 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153 e a 154 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -642,7 +664,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

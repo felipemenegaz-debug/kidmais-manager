@@ -83,9 +83,9 @@ const conferir = id => ['--conferir', id];
 const aplicar = id => ['--aplicar-autorizado', id, '--backup', BACKUP];
 const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcadorDe(id)), 'utf8'));
 
-test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152 e 153 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
+test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 154 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -137,7 +137,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -278,9 +278,43 @@ test('148: CHECK auxiliar do rollback presente = parcial; origem da 126 ausente 
   for (const id of g.IDS.filter(i => i !== '148')) { assert.deepEqual(g.MIGRATIONS[id].proibidos, []); assert.deepEqual(g.MIGRATIONS[id].origem, []); }
 });
 
-test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152 e 153: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
+test('154: sucessora de corpo da 153 (cadeias 133 → 139 → 150 e 153 → 154); sentinelas da 153 sobrevivem à 154; criados e removidos da 154 pelos pré e pós', async () => {
+  assert.deepEqual({...g.SUCESSORA_DE_CORPO}, {'133': '139', '139': '150', '153': '154'});
+  const d153 = g.MIGRATIONS['153'], d154 = g.MIGRATIONS['154'];
+  // Nada que a 154 remove é sentinela da 153 (senão a 153 ficaria parcial com a 154 presente e a evidência vigente nunca seria lida).
+  const removidos154 = new Set(d154.removidos.map(([nome]) => nome));
+  assert.deepEqual(d153.criados.map(([nome]) => nome), ['empresa_promocoes_pagamento', 'kidmais153_ativas_idx']);
+  for (const [nome] of d153.criados) assert.ok(!removidos154.has(nome), nome);
+  assert.deepEqual(d154.criados.map(([nome]) => nome), ['empresa_promocoes_pagamento.pacote_percentual', 'empresa_promocoes_pagamento.dias_semana',
+    'empresa_promocoes_pagamento.base', 'kidmais154_promocao_sem_sobreposicao()', 'kidmais154_percentuais', 'kidmais154_dias', 'kidmais154_base']);
+  assert.deepEqual([...removidos154], ['kidmais153_promocao_sem_sobreposicao()', 'kidmais153_percentuais']);
+  // Nomes das sentinelas: todos no precheck da própria migration; o postcheck da 154 confere a ausência dos removidos.
+  for (const id of ['153', '154']) {
+    const pre = lf(arquivo(id, 'precheck'));
+    for (const [nome] of [...g.MIGRATIONS[id].criados, ...g.MIGRATIONS[id].removidos]) for (const parte of nome.split('.')) assert.ok(pre.includes(`'${parte}'`) || pre.includes(`'public.${parte}'`), `${id}: ${nome}`);
+    assert.equal(g.lerEstado(id, linhaEstado(id, false)).situacao, 'ausente', id);
+    assert.equal(g.lerEstado(id, linhaEstado(id, true)).situacao, 'presente', id);
+  }
+  const pos154 = lf(arquivo('154', 'postcheck'));
+  for (const nome of ['kidmais153_promocao_sem_sobreposicao()', 'kidmais153_sem_sobreposicao']) assert.ok(pos154.includes(nome), nome);
+  // Removido ainda presente com os criados = parcial; um criado só = parcial.
+  assert.equal(g.lerEstado('154', linhaEstado('154', true, true)).situacao, 'parcial');
+  assert.equal(g.lerEstado('154', linhaEstado('154', i => i === 0)).situacao, 'parcial');
+  assert.deepEqual(d154.privilegios, {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: [], referenciadas: [], executadas: [], bloqueadas: [], lidas: []});
+  // Resolvedor: com a 154 presente, a 153 é conferida pelos arquivos da 154; 154 ausente = os da própria 153; parcial = falha.
+  const raiz = path.resolve(__dirname, '..');
+  const linhaDe = situacao => async sql => { assert.match(sql, /^\/\* estado-154 \*\//); return linhaEstado('154', situacao === 'presente'); };
+  const viaPres = await g.corposVigentes(linhaDe('presente'), raiz, '153');
+  assert.equal(viaPres.via, '154'); assert.equal(viaPres.corpos.postcheck, g.carregar(raiz, '154').postcheck);
+  const semVia = await g.corposVigentes(linhaDe('ausente'), raiz, '153');
+  assert.equal(semVia.via, undefined); assert.equal(semVia.corpos.postcheck, g.carregar(raiz, '153').postcheck);
+  const parcial = await g.corposVigentes(async () => linhaEstado('154', i => i === 0), raiz, '153');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 154 /);
+});
+
+test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 154: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
