@@ -103,6 +103,8 @@ test('reserva de outro destino ou de outra versão', () => {
     assert.equal(s.tipo, 'RESERVA_OUTRO_DESTINO');
     assert.match(s.frase, /não é o destino da versão liberada/);
     assert.equal(s.acoes.renovar, undefined);
+    // r3 (Astra P3): com a V2 em preparação, a frase fala da versão em preparação.
+    assert.match(com({ momento: 'PREPARACAO', reserva: { id: 'r1', versaoId: 'v1', destino: OUTRO, validaAte: R } }).frase, /não é o destino da versão em preparação\)\.$/);
     assert.ok(s.acoes.soltar);
     // r2 (Astra P3): mesmo lugar, outra versão (só os convidados mudaram): frase própria, sem "não é o destino".
     const anterior = com({ reserva: { id: 'r1', versaoId: 'v1', destino: D, validaAte: R } });
@@ -133,6 +135,37 @@ test('r2 (Astra P2): sinal em outro destino com a reserva vencida diz o vencimen
     assert.match(tomada.frase, /venceu em 11\/12 12:00 e o horário está ocupado por outra festa ou reserva\.$/);
     assert.equal(tomada.acoes.soltar?.aviso, TEXTOS_HORARIO.soltarTomada);
     assert.match(com({ sinal: vencida.sinal }).frase, /a versão liberada reserva 20\/12\/2026, 14:00 às 18:00 até 11\/12 12:00\.$/);
+});
+
+test('r3 (Astra P2): caso 5 com o sinal garantindo X mantém a frase, o prazo e o selo do sinal, sem Reservar horário', () => {
+    const g = '2026-12-09T12:00:00.000Z'; // dentro das próximas 24 h
+    const s = com({ reserva: null, ultimaReservaId: null, versaoParticipou: false, revisoes: [OUTRO.data], sinal: { destino: D, ate: g } });
+    assert.equal(s.tipo, 'SINAL');
+    assert.equal(s.frase, `Horário garantido pelo sinal até ${prazoCurto(g)}`);
+    assert.equal(s.prazo, g);
+    assert.equal(s.selo, 'Vence amanhã');
+    assert.deepEqual(s.acoes, {});
+});
+
+test('r3 (Astra P2): reserva aberta com revisão em outra data não oferece Renovar (o núcleo recusa); Soltar fica', () => {
+    const s = com({ revisoes: [OUTRO.data] });
+    assert.equal(s.tipo, 'RESERVADO');
+    assert.equal(s.acoes.renovar, undefined);
+    assert.ok(s.acoes.soltar);
+    const vencida = com({ revisoes: [OUTRO.data], agora: '2026-12-12T15:00:00.000Z' });
+    assert.equal(vencida.tipo, 'VENCIDA_LIVRE');
+    assert.equal(vencida.acoes.renovar, undefined);
+    assert.equal(vencida.detalhe, TEXTOS_HORARIO.vencidaLivreSemChave, 'sem orientar a renovar');
+    assert.ok(vencida.acoes.soltar);
+    // Revisão aberta em X: Renovar volta.
+    assert.ok(com({ revisoes: [D.data] }).acoes.renovar);
+});
+
+test('r3 (Astra P3): sinal em outro destino com a reserva vencendo nas próximas 24 h mostra o selo', () => {
+    const s = com({ sinal: { destino: OUTRO, ate: '2026-12-14T15:00:00.000Z' }, reserva: { id: 'r1', versaoId: 'v2', destino: D, validaAte: '2026-12-09T12:00:00.000Z' } });
+    assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(s.selo, 'Vence amanhã');
+    assert.equal(com({ sinal: { destino: OUTRO, ate: '2026-12-14T15:00:00.000Z' } }).selo, null, 'fora das 24 h: sem selo');
 });
 
 test('r2 (Astra P2): caso 5, revisão aberta em outra data, não oferece Reservar horário', () => {

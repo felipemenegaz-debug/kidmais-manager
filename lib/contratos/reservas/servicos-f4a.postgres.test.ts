@@ -1008,12 +1008,12 @@ async function propostaV2(a: Client, c: Base, operar: Operar, adm: Adm, e: Emiti
   return { ...e, v1: v2 };
 }
 /** Garantia do sinal (130) gravada direto, no padrão de migration-146: aceite em `data` de `inicio` a `fim` e recebimento com `garantia` (SQL). */
-async function sinal(a: Client, c: Base, e: Emitido, inicio: string, fim: string, garantia: string, data = e.data, unidade: string | null = null) {
+async function sinal(a: Client, c: Base, e: Emitido, inicio: string, fim: string, garantia: string, data = e.data, unidade: string | null = null, salao: string | null = null) {
   return comConfig(a, c, async () => {
     const cliente = (await a.query<{ c: string }>("SELECT cliente_id::text c FROM fechamentos WHERE id = $1::uuid", [e.fechamento])).rows[0].c;
-    await a.query(`INSERT INTO pre_reserva_aceites(empresa_id,fechamento_id,cliente_id,inicio_evento,fim_evento,preco_aceito_centavos,sinal_centavos,recebedor,chave_pix,termos_versao,termos_aceitos,estabelecimento_id)
-      VALUES($1,$2,$3,($4::date + $5::time) AT TIME ZONE 'America/Sao_Paulo',($4::date + $6::time) AT TIME ZONE 'America/Sao_Paulo',25000,10000,'Teste','pix@example.test','1','Teste',$7::uuid)`,
-    [c.empresa, e.fechamento, cliente, data, inicio, fim, unidade]);
+    await a.query(`INSERT INTO pre_reserva_aceites(empresa_id,fechamento_id,cliente_id,inicio_evento,fim_evento,preco_aceito_centavos,sinal_centavos,recebedor,chave_pix,termos_versao,termos_aceitos,estabelecimento_id,salao_id)
+      VALUES($1,$2,$3,($4::date + $5::time) AT TIME ZONE 'America/Sao_Paulo',($4::date + $6::time) AT TIME ZONE 'America/Sao_Paulo',25000,10000,'Teste','pix@example.test','1','Teste',$7::uuid,$8::uuid)`,
+    [c.empresa, e.fechamento, cliente, data, inicio, fim, unidade, salao]);
     const e2e = `E${String(Date.now()).padStart(20, "0").slice(-20)}${randomUUID().replace(/-/g, "").slice(0, 11)}`;
     await a.query(`INSERT INTO pre_reserva_recebimentos(empresa_id,fechamento_id,end_to_end_id,valor_centavos,confirmado_por,sinal_garantido_centavos,confirmado_em,garantia_ate)
       VALUES($1,$2,$3,10000,$4,10000,now(),${garantia})`, [c.empresa, e.fechamento, e2e, c.usuario]);
@@ -1160,9 +1160,20 @@ test("F4a f4a-r3b nº 11: casos 1, 2, 4 e 7 pela liberação real (sucessão V1�
         await comChave(null, () => liberar(a, c, operar, n));
         const n2 = await propostaV2(a, c, operar, adm, n, { data: dia(proximoDia++) });
         await assinado(a, c, operar, n2);
+        // r3 (Astra P3): a leitura real da tela, antes e depois de liberar a V2 que muda a data: frase de troca de data, sem ações.
+        const ltn = carregar<LeituraTela>("lib/contratos/reservas/leitura-tela.ts");
+        const textos = carregar<typeof import("./situacao.ts")>("lib/contratos/reservas/situacao.ts").TEXTOS_HORARIO;
+        const antesN = await ltn.horarioDoContrato(executor(a), n.contrato, c.empresa);
+        assert.equal(antesN?.tipo, "TROCA_DE_DATA");
+        assert.equal(antesN?.frase, textos.trocaDeData);
+        assert.deepEqual(antesN?.acoes, {});
         const ln = await liberar(a, c, operar, n2) as { liberado: boolean; reservaId?: string };
         assert.equal(ln.liberado, true); assert.equal(ln.reservaId, undefined);
         assert.deepEqual(await linhas(a, n.contrato), []);
+        const depoisN = await ltn.horarioDoContrato(executor(a), n.contrato, c.empresa);
+        assert.equal(depoisN?.tipo, "TROCA_DE_DATA");
+        assert.equal(depoisN?.frase, textos.trocaDeData);
+        assert.deepEqual(depoisN?.acoes, {});
 
         // Composta desfeita: sinal válido em X e a proposta da V2 em Y (caso 1) -> 409; sem assinatura, edição como estava, nada de reserva.
         const k = await emitido(a, c);
@@ -1977,6 +1988,41 @@ test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; R
         await sinal(a, c, s10, "10:00", "22:00", "clock_timestamp() + interval '5 days'");
         const p10 = await lt.prazosParaCliente(tx, s10.contrato, s10.v1);
         assert.ok(p10.sinalAte && Date.parse(p10.sinalAte) > Date.parse(String(p10.reservaValidaAte)), "sinal no mesmo lugar soma");
+
+        // r3 (Astra P3): substituição V1 -> V2 (só convidados; a liberação da V2 sucede a reserva). O prazo é lido num SELECT só,
+        // preso à versão: a V1 deixa de ter prazo e a V2 recebe o da linha nova (nunca o da V1).
+        const s11 = await emitido(a, c);
+        await assinado(a, c, operar, s11);
+        const r11 = (await liberar(a, c, operar, s11) as { reservaId: string }).reservaId;
+        // Prazo da V1 já vencido: a sucessão não mantém o prazo (liberacao.ts, manterPrazo) e a V2 ganha 3 dias novos.
+        await prazoDaReserva(a, r11, "clock_timestamp() - interval '1 minute'");
+        const p11v1 = await lt.prazosParaCliente(tx, s11.contrato, s11.v1);
+        const s11b = await propostaV2(a, c, operar, adm, s11, { convidados: 32 });
+        assert.equal((await lt.prazosParaCliente(tx, s11.contrato, s11b.v1)).reservaValidaAte, null, "V2 em preparação: sem o prazo da V1");
+        await assinado(a, c, operar, s11b);
+        const r11b = (await liberar(a, c, operar, s11b) as { reservaId: string }).reservaId;
+        assert.ok(r11b && r11b !== r11);
+        assert.equal((await lt.prazosParaCliente(tx, s11.contrato, s11.v1)).reservaValidaAte, null, "V1 substituída: sem prazo");
+        const p11v2 = await lt.prazosParaCliente(tx, s11.contrato, s11b.v1);
+        assert.equal(p11v2.reservaValidaAte, (await a.query<{ v: string }>(`SELECT to_char(valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') v FROM contrato_reservas_horario WHERE id = $1::uuid`, [r11b])).rows[0].v);
+        assert.notEqual(p11v2.reservaValidaAte, p11v1.reservaValidaAte, "a V2 não herda o prazo da V1");
+
+        // r3 (Astra P3): documento sem salão, reserva no salão A e sinal mais longo no salão B, mesma data e horário:
+        // a cliente recebe só o prazo da reserva.
+        const { unidade: u12, salao: salaoA } = await unidadeHabilitada(a, c, true);
+        const salaoB = await comConfig(a, c, async () => (await a.query<{ id: string }>(
+          "INSERT INTO agenda_saloes (empresa_id, estabelecimento_id, nome, ordem, ativo) VALUES ($1::uuid, $2::uuid, 'Salão B', 2, true) RETURNING id::text", [c.empresa, u12])).rows[0].id);
+        const s12 = await emitidoNaUnidade(a, c, u12);
+        await assinado(a, c, operar, s12);
+        const cli12 = (await a.query<{ c: string }>("SELECT cliente_id::text c FROM fechamentos WHERE id = $1::uuid", [s12.fechamento])).rows[0].c;
+        await comConfig(a, c, () => a.query(`INSERT INTO contrato_reservas_horario (empresa_id, fechamento_id, cliente_id, contrato_id, contrato_versao_id, data_evento, horario_inicio, horario_fim,
+            estabelecimento_id, configuracao_agenda_id, salao_id, reservada_em, valida_ate, autor_id)
+          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::date, '10:00', '22:00', $7::uuid, $8::uuid, $9::uuid, now(), now() + interval '3 days', $10::uuid)`,
+          [c.empresa, s12.fechamento, cli12, s12.contrato, s12.v1, s12.data, u12, c.nativo.turno, salaoA, c.usuario]));
+        await sinal(a, c, s12, "10:00", "22:00", "clock_timestamp() + interval '6 days'", s12.data, u12, salaoB);
+        const p12 = await lt.prazosParaCliente(tx, s12.contrato, s12.v1);
+        assert.ok(p12.reservaValidaAte);
+        assert.equal(p12.sinalAte, null, "sinal no salão B não soma à reserva no salão A");
       } finally { volta(); }
     })();
   });
