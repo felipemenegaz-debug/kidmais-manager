@@ -489,9 +489,10 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       if (cancelado) return;
 
       const params = new URLSearchParams(window.location.search);
-      const interna =
+      // Na página embutida (site do buffet) é sempre o cliente final: o modo interno do atendimento não liga por parâmetro.
+      const interna = !embutida && (
         params.get("contexto") === "ADMIN" ||
-        params.get("origem") === "ATENDIMENTO_KIDMAIS";
+        params.get("origem") === "ATENDIMENTO_KIDMAIS");
       setOrigemInterna(interna);
       if (!interna && empresaIdMeta) capturarCliqueNoNavegador(empresaIdMeta, params);
 

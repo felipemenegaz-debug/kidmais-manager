@@ -14,13 +14,20 @@ export const MAXIMO_ORIGENS = 3;
 
 /** Mesmo formato do CHECK kidmais155_origem da migration 155 (conferido por teste). */
 export const ORIGEM_PERMITIDA =
-  /^(?:https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:[1-9][0-9]{0,4})?|http:\/\/localhost(:[1-9][0-9]{0,4})?)$/;
+  /^(?:https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?|http:\/\/localhost(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?)$/;
 
 export const POLITICA_FECHADA = "frame-ancestors 'none'";
 
-/** É uma página embutida? Vale para /e e qualquer coisa abaixo (inclusive caminhos que não abrem nada). */
+/**
+ * É uma página embutida? Vale para /e e qualquer coisa abaixo (inclusive caminhos que não abrem nada). Sem diferença de
+ * maiúsculas e também com o caminho codificado (/E/..., /%65/...): o matcher de cabeçalhos do Next ignora maiúsculas e
+ * tira o X-Frame-Options desses caminhos também, então todos eles precisam receber a política. Só o /e/ literal tem
+ * código (codigoDoCaminhoEmbutido); as variantes ficam com 'none'.
+ */
 export function caminhoEmbutido(pathname: string) {
-  return pathname === "/e" || pathname.startsWith("/e/");
+  let caminho = pathname;
+  try { caminho = decodeURIComponent(pathname); } catch { /* fica o original */ }
+  return /^\/e(?:\/|$)/i.test(caminho) || /^\/e(?:\/|$)/i.test(pathname);
 }
 
 /** Código do buffet em /e/<código>/...; null se o caminho não for de página embutida ou o código estiver fora do formato. */

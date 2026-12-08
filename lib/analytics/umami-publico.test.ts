@@ -445,7 +445,8 @@ test("página embutida (/e/<código>/...): mesmos nomes de rota, sem página ini
     ["/e/buffet-a/orcamento", "/orcamento"],
     ["/E/BUFFET-A/ORCAMENTO", "/orcamento"],
   ] as const) assert.equal(rotaPublicaDoCaminho(entrada), esperado, entrada);
-  for (const entrada of ["/e", "/e/buffet-a", "/e/buffet-a/", `/e/buffet-a/orcamento/${TOKEN}`, "/e/buffet-a/constructor", `/e/${TOKEN}/x`]) {
+  for (const entrada of ["/e", "/e/buffet-a", "/e/buffet-a/", `/e/buffet-a/orcamento/${TOKEN}`, "/e/buffet-a/constructor", `/e/${TOKEN}/x`,
+    "/e/buffet-a/meu-pedido", "/e/buffet-a/minha-festa", "/e/buffet-a/fechamento"]) {
     assert.equal(rotaPublicaDoCaminho(entrada), ROTA_DESCONHECIDA, entrada);
   }
 });

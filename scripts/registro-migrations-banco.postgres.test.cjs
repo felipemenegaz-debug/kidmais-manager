@@ -1702,11 +1702,17 @@ test('155: exige a 146, instala a tabela dos sites da página embutida e o down 
   await assert.rejects(inserir(1, 'https://outro.com.br'), /kidmais155_empresa_posicao/);
   await sql(b, 'DELETE FROM public.pagina_embutida_origens WHERE posicao = 3');
   await assert.rejects(inserir(3, 'https://buffet.com.br'), /kidmais155_empresa_origem/);
-  for (const ruim of ['http://buffet.com.br', 'https://buffet.com.br/', 'https://Buffet.com.br', 'https://localhost', '*', "https://a.com 'unsafe-inline'"]) {
+  for (const ruim of ['http://buffet.com.br', 'https://buffet.com.br/', 'https://Buffet.com.br', 'https://localhost', '*', "https://a.com 'unsafe-inline'", 'https://buffet.com.br:65536', 'https://buffet.com.br:0']) {
     await assert.rejects(inserir(3, ruim), /kidmais155_origem/, ruim);
   }
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_155_pagina_embutida_origens_down.sql'), 'utf8');
   await assert.rejects(sql(b, "SET kidmais.rollback_155 = 'remover-origens-vazias';\n" + down), /tentativa ativa no registro/);
+  await inserir(3, 'https://buffet.com.br:65535');
+  // Sem o default de criado_em, a gravação do cadastro (só empresa_id, posicao e origem) falharia: o pós-check recusa.
+  await sql(b, 'ALTER TABLE public.pagina_embutida_origens ALTER COLUMN criado_em DROP DEFAULT');
+  ok(await rodar(b, ['--conferir-155']), /POSTCHECK 155 FALHOU 155: defaults de pagina_embutida_origens divergentes[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
+  await sql(b, 'ALTER TABLE public.pagina_embutida_origens ALTER COLUMN criado_em SET DEFAULT clock_timestamp()');
+  ok(await rodar(b, ['--conferir-registro', '--ids', '146,155']), /POSTCHECK 155 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   await sql(b, 'ALTER TABLE public.pagina_embutida_origens DROP CONSTRAINT kidmais155_posicao');
   ok(await rodar(b, ['--conferir-155']), /POSTCHECK 155 FALHOU 155: restrição kidmais155_posicao[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
 });

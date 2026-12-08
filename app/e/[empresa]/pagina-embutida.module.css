@@ -1,18 +1,21 @@
+/* Cores fixas: o fundo do body muda com prefers-color-scheme e as telas têm temas próprios; o rodapé não herda nada. */
 .rodape {
   display: flex;
   justify-content: center;
   padding: 12px 16px 18px;
   font-size: 12px;
+  background: #ffffff;
+  color: #5b5670;
+  color-scheme: light;
 }
 
 .rodape a {
-  color: inherit;
-  opacity: .62;
+  color: #5b5670;
   text-decoration: none;
 }
 
 .rodape a:hover,
 .rodape a:focus-visible {
-  opacity: .9;
+  color: #2f2a45;
   text-decoration: underline;
 }

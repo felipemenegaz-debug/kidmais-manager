@@ -22,15 +22,20 @@ const { NextRequest } = servidor;
 /** Banco falso da página embutida: o que a consulta das origens devolve (ou lança) em cada teste. */
 const bancoFalso: { existe: boolean; origens: Record<string, string[]>; falha: boolean; consultas: number } = { existe: true, origens: {}, falha: false, consultas: 0 };
 const dbFalso = {
-  db: () => ({
-    query: async (sql: string, valores?: unknown[]) => {
-      bancoFalso.consultas++;
-      if (bancoFalso.falha) throw new Error('banco fora');
-      if (sql.includes('to_regclass')) return { rows: [{ existe: bancoFalso.existe }], rowCount: 1 };
-      const lista = bancoFalso.origens[String(valores?.[0])] ?? [];
-      return { rows: lista.map((origem) => ({ origem })), rowCount: lista.length };
-    },
-  }),
+  conexaoDescartavelDoPool: async () => {
+    if (bancoFalso.falha) throw new Error('banco fora');
+    return {
+      liberar: () => undefined,
+      descartar: () => undefined,
+      query: async (sql: string, valores?: unknown[]) => {
+        if (!/^SELECT/.test(sql.trim())) return { rows: [], rowCount: 0 };
+        bancoFalso.consultas++;
+        if (sql.includes('to_regclass')) return { rows: [{ existe: bancoFalso.existe }], rowCount: 1 };
+        const lista = bancoFalso.origens[String(valores?.[0])] ?? [];
+        return { rows: lista.map((origem) => ({ origem })), rowCount: lista.length };
+      },
+    };
+  },
 };
 
 function carregarProxy(): (pedido: unknown) => Promise<Response> {
@@ -184,7 +189,9 @@ test('proxy, página embutida: falha fechada (banco fora, 155 ausente, código i
     assert.equal((await pedir(`${A}/e/buffet-a/disponibilidade`)).headers.get('content-security-policy'), "frame-ancestors 'none'");
     prepararBanco({ origens: { 'buffet-a': ['https://ok.com.br', "* 'unsafe-inline'", 'http://site.com.br', 'https://x.com.br; script-src *'] } });
     assert.equal((await pedir(`${A}/e/buffet-a/disponibilidade`)).headers.get('content-security-policy'), 'frame-ancestors https://ok.com.br');
-    for (const caminho of ['/e', '/e/', '/e/Buffet-A/disponibilidade', '/e/%20/x', '/e/ab/x', '/e/buffet-a%2Fx/disponibilidade']) {
+    for (const caminho of ['/e', '/e/', '/e/Buffet-A/disponibilidade', '/e/%20/x', '/e/ab/x', '/e/buffet-a%2Fx/disponibilidade',
+      // O matcher de cabeçalhos do Next ignora maiúsculas (tira o X-Frame-Options de /E/...): estas variantes também levam 'none'.
+      '/E', '/E/buffet-a/saloes', '/E/BUFFET-A/disponibilidade', '/%65/buffet-a/saloes']) {
       const r = await pedir(`${A}${caminho}`);
       assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'", caminho);
     }
