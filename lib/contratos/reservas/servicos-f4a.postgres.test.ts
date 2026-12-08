@@ -1578,20 +1578,28 @@ async function esperaOuFim(o: Client, pid: number, servico: Promise<unknown>, ms
 }
 /** Pool cujas transações saem, em ordem, das conexões de `fila` (depois, `a`). */
 /** Registro do caminho de falha de uma corrida: barreiras a soltar, transação a desfazer e operações iniciadas. */
-type Falha = { soltar: (s: () => void) => void; desfazer: (c: Client) => void; esperar: <P>(p: Promise<P>) => Promise<P> };
+/**
+ * r4 (Astra P3): `naTransacao` registra a operação que roda DENTRO da transação a desfazer (por ex. o bloqueio ou a revogação
+ * em `u` que espera a liberação parada). Na falha ela termina antes do ROLLBACK: um ROLLBACK enfileirado antes dela deixaria as
+ * consultas seguintes da operação rodarem em autocommit, depois do rollback.
+ */
+type Falha = { soltar: (s: () => void) => void; desfazer: (c: Client) => void; esperar: <P>(p: Promise<P>) => Promise<P>; naTransacao: <P>(p: Promise<P>) => Promise<P> };
 async function comFila<T>(a: Client, fila: Client[], corpo: (f: Falha) => Promise<T>) {
   const g = globalThis as { __kidmaisPgPool?: { query: unknown; connect: () => Promise<unknown> } };
   const original = g.__kidmaisPgPool!;
   const barreiras: Array<() => void> = [];
   const transacoes: Client[] = [];
   const iniciadas: Array<Promise<unknown>> = [];
-  const f: Falha = { soltar: (x) => { barreiras.push(x); }, desfazer: (c) => { transacoes.push(c); }, esperar: (p) => { iniciadas.push(p); return p; } };
+  const dentro: Array<Promise<unknown>> = [];
+  const f: Falha = { soltar: (x) => { barreiras.push(x); }, desfazer: (c) => { transacoes.push(c); }, esperar: (p) => { iniciadas.push(p); return p; },
+    naTransacao: (p) => { dentro.push(p); iniciadas.push(p); return p; } };
   g.__kidmaisPgPool = { query: original.query, connect: async () => { const cl = fila.shift() ?? a; return { query: (sql: string, v?: unknown[]) => cl.query(sql, v), release() {} }; } };
   try { return await corpo(f); } catch (erro) {
     // 21.47 P3: no caminho de falha, solta as barreiras, desfaz a transação que segura o recurso e espera TODAS as operações
     // iniciadas antes de devolver o pool (r1, Astra P3: sem prazo que devolva o pool com uma delas em curso; o teto é o
     // timeout do próprio teste). Erros da limpeza não escondem o erro original, que sobe.
     for (const x of barreiras) x();
+    await Promise.allSettled(dentro);
     for (const c of transacoes) await c.query("ROLLBACK").catch(() => undefined);
     await Promise.allSettled(iniciadas);
     throw erro;
@@ -1667,7 +1675,7 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
             await chegada(pl.parada, bruta, "liberação → bloqueio");
             assert.ok(await advisory(u, pidDe(s2), chaveData(b2.data)), "a liberação parada tem D(X)");
             await u.query("BEGIN");
-            bloq = f.esperar(resolvido(rotaBloqueio().then(() => disp.criarBloqueioAgenda({ data: b2.data, diaInteiro: true, motivo: "Corrida F4a 2", usuarioId: c.usuario, empresaId: c.empresa } as never, executor(u)))));
+            bloq = f.naTransacao(resolvido(rotaBloqueio().then(() => disp.criarBloqueioAgenda({ data: b2.data, diaInteiro: true, motivo: "Corrida F4a 2", usuarioId: c.usuario, empresaId: c.empresa } as never, executor(u)))));
             await ate(a, () => esperando(a, pu), "o bloqueio espera");
             assert.ok(await esperaNaEmpresa(a, pu), "o bloqueio espera na linha de empresas");
             assert.equal(await advisory(a, pu, chaveData(b2.data)), false, "o bloqueio não tem D(X) na espera");
@@ -1724,7 +1732,7 @@ test("F4a f4a-r3b nº 10: corridas reais (bloqueio, revogar unidade, outra empre
           try {
             await chegada(pr.parada, bruta, "liberação → revogar");
             await u.query("BEGIN");
-            rv = f.esperar(resolvido(unid.revogarUnidadeAgenda(executor(u), rep, un2, "Corrida F4a 2", ctx(), auditar)));
+            rv = f.naTransacao(resolvido(unid.revogarUnidadeAgenda(executor(u), rep, un2, "Corrida F4a 2", ctx(), auditar)));
             await ate(a, () => esperando(a, pu), "a revogação espera");
             assert.ok(await esperaNaEmpresa(a, pu), "a revogação espera na linha de empresas");
             assert.deepEqual(await bloqueadores(a, pu), [pidDe(s2)], "bloqueador da revogação = a liberação");
@@ -2000,12 +2008,27 @@ test("F4b 21.5: frase do horário, lista, contagem de 24 h e prazo da cliente; R
         const s11b = await propostaV2(a, c, operar, adm, s11, { convidados: 32 });
         assert.equal((await lt.prazosParaCliente(tx, s11.contrato, s11b.v1)).reservaValidaAte, null, "V2 em preparação: sem o prazo da V1");
         await assinado(a, c, operar, s11b);
-        const r11b = (await liberar(a, c, operar, s11b) as { reservaId: string }).reservaId;
+        // r4 (Astra P3): a substituição V1 -> V2 acontece DURANTE a leitura da V1, logo depois da primeira consulta à tabela de
+        // reservas. Uma leitura que validasse a V1 e depois relesse a reserva aberta só pelo contrato devolveria o prazo da V2.
+        let r11b = "";
+        let trocou = false;
+        const txTroca = { ...tx, query: async (sql: string, v?: unknown[]) => {
+          const res = await tx.query(sql, v as never);
+          if (!trocou && /FROM\s+contrato_reservas_horario/.test(sql)) {
+            trocou = true;
+            r11b = (await liberar(a, c, operar, s11b) as { reservaId: string }).reservaId;
+          }
+          return res;
+        } } as typeof tx;
+        const p11durante = await lt.prazosParaCliente(txTroca, s11.contrato, s11.v1);
+        assert.ok(trocou, "a substituição aconteceu durante a leitura da V1");
         assert.ok(r11b && r11b !== r11);
+        assert.equal(p11durante.reservaValidaAte, p11v1.reservaValidaAte, "a leitura da V1 durante a troca devolve só o prazo da V1");
         assert.equal((await lt.prazosParaCliente(tx, s11.contrato, s11.v1)).reservaValidaAte, null, "V1 substituída: sem prazo");
         const p11v2 = await lt.prazosParaCliente(tx, s11.contrato, s11b.v1);
         assert.equal(p11v2.reservaValidaAte, (await a.query<{ v: string }>(`SELECT to_char(valida_ate AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') v FROM contrato_reservas_horario WHERE id = $1::uuid`, [r11b])).rows[0].v);
         assert.notEqual(p11v2.reservaValidaAte, p11v1.reservaValidaAte, "a V2 não herda o prazo da V1");
+        assert.notEqual(p11durante.reservaValidaAte, p11v2.reservaValidaAte, "a leitura da V1 nunca devolve o prazo da V2");
 
         // r3 (Astra P3): documento sem salão, reserva no salão A e sinal mais longo no salão B, mesma data e horário:
         // a cliente recebe só o prazo da reserva.

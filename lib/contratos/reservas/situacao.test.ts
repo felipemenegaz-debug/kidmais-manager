@@ -155,7 +155,9 @@ test('r3 (Astra P2): reserva aberta com revisão em outra data não oferece Reno
     const vencida = com({ revisoes: [OUTRO.data], agora: '2026-12-12T15:00:00.000Z' });
     assert.equal(vencida.tipo, 'VENCIDA_LIVRE');
     assert.equal(vencida.acoes.renovar, undefined);
-    assert.equal(vencida.detalhe, TEXTOS_HORARIO.vencidaLivreSemChave, 'sem orientar a renovar');
+    // r4 (Fable P3): o detalhe diz por que não há Renovar.
+    assert.equal(vencida.detalhe, `${TEXTOS_HORARIO.vencidaLivreSemChave} ${TEXTOS_HORARIO.renovarComRevisao}`, 'sem orientar a renovar');
+    assert.equal(s.detalhe, TEXTOS_HORARIO.renovarComRevisao);
     assert.ok(vencida.acoes.soltar);
     // Revisão aberta em X: Renovar volta.
     assert.ok(com({ revisoes: [D.data] }).acoes.renovar);
@@ -260,4 +262,46 @@ test('página da cliente: prazo com hora de Brasília, ou aviso de vencida', () 
     assert.equal(horarioParaCliente({ agora: AGORA, reservaValidaAte: R, sinalAte: '2026-12-14T15:00:00.000Z' })?.texto,
         'Seu horário está reservado até 14/12 às 12:00 (horário de Brasília). Assine até lá.');
     assert.equal(horarioParaCliente({ agora: '2026-12-12T15:00:00.000Z', reservaValidaAte: R, sinalAte: null })?.vencida, true);
+});
+
+test('r4 (Astra P2): reserva da versão anterior no mesmo horário mostra prazo e selo pelas garantias válidas', () => {
+    const v1 = (validaAte: string) => ({ id: 'r1', versaoId: 'v1', destino: D, validaAte });
+    // V1 vencida e sinal válido no mesmo lugar: diz que o horário continua garantido, com o prazo e o selo do sinal.
+    const g = '2026-12-13T12:00:00.000Z';
+    const comSinal = com({ agora: '2026-12-12T15:00:00.000Z', reserva: v1(R), sinal: { destino: D, ate: g } });
+    assert.equal(comSinal.tipo, 'RESERVA_OUTRO_DESTINO');
+    assert.equal(comSinal.frase, `Reserva da versão anterior, no mesmo horário, vencida em 11/12 12:00. O sinal garante o horário até ${prazoCurto(g)}. A versão atual ainda não tem reserva própria.`);
+    assert.equal(comSinal.prazo, g);
+    assert.equal(comSinal.selo, 'Vence amanhã');
+    assert.deepEqual(Object.keys(comSinal.acoes), ['soltar']);
+    // V1 vencendo hoje, sem sinal: o selo fica, como na lista e no início.
+    const hoje = '2026-12-08T22:00:00.000Z'; // 08/12 19:00
+    const semSinal = com({ reserva: v1(hoje) });
+    assert.equal(semSinal.prazo, hoje);
+    assert.equal(semSinal.selo, 'Vence hoje');
+    assert.equal(semSinal.frase, 'Reserva da versão anterior, no mesmo horário, até 08/12 19:00. A versão atual ainda não tem reserva própria.');
+    // Reserva e sinal válidos: o maior prazo.
+    const ambos = com({ reserva: v1(R), sinal: { destino: D, ate: '2026-12-14T15:00:00.000Z' } });
+    assert.equal(ambos.prazo, '2026-12-14T15:00:00.000Z');
+    // Sem garantia válida: sem prazo e sem selo.
+    const nada = com({ agora: '2026-12-12T15:00:00.000Z', reserva: v1(R) });
+    assert.equal(nada.prazo, null);
+    assert.equal(nada.selo, null);
+    // Outro lugar: a reserva válida que vence hoje mantém o selo.
+    assert.equal(com({ reserva: { id: 'r1', versaoId: 'v1', destino: OUTRO, validaAte: hoje } }).selo, 'Vence hoje');
+});
+
+test('r4 (Astra P3): outro salão no mesmo horário é dito na frase', () => {
+    const salaoB = { ...D, salaoId: 'salB' };
+    const g = '2026-12-14T15:00:00.000Z';
+    const s = com({ sinal: { destino: salaoB, ate: g } });
+    assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(s.frase, 'O sinal garante um salão e a versão liberada reserva outro salão, no mesmo horário (20/12/2026, 14:00 às 18:00): sinal até 14/12 12:00, reserva até 11/12 12:00.');
+    const vencida = com({ agora: '2026-12-12T15:00:00.000Z', sinal: { destino: salaoB, ate: g } });
+    assert.equal(vencida.frase, 'O sinal garante um salão e a reserva era de outro salão, no mesmo horário (20/12/2026, 14:00 às 18:00): sinal até 14/12 12:00; a reserva venceu em 11/12 12:00 e o horário ainda está livre.');
+    // Outra unidade com o mesmo rótulo.
+    assert.match(com({ sinal: { destino: { ...D, unidadeId: 'uniB' }, ate: g } }).frase, /^O sinal garante uma unidade e a versão liberada reserva outra unidade, no mesmo horário/);
+    // Reserva de outra versão em outro salão do mesmo horário.
+    const r = com({ reserva: { id: 'r1', versaoId: 'v1', destino: salaoB, validaAte: R } });
+    assert.equal(r.frase, 'Reserva de 20/12/2026, 14:00 às 18:00 em outro salão até 11/12 12:00 (não é o salão da versão liberada).');
 });
