@@ -119,8 +119,8 @@ function valorPorConvidadoUnico(linhas: LinhaPreco[], limites?: Limites) {
   const valores = new Set(linhas.map((linha) => Number(linha.valor).toFixed(2)));
   const cobre = linhas.every((linha) => Number(linha.convidados_min) <= limites.minimo
     && (linha.convidados_max == null || Number(linha.convidados_max) >= limites.maximo));
-  // A proposta grava pontos GERAL: só converte se o preço já valia em todo horário (uma linha GERAL, ou PADRAO e NOBRE).
-  const todoHorario = [...categorias].sort().join(",") === "GERAL" || [...categorias].sort().join(",") === "NOBRE,PADRAO";
+  // A proposta grava pontos GERAL: só converte se o preço já valia em todo horário (há linha GERAL, ou PADRAO e NOBRE).
+  const todoHorario = categorias.has("GERAL") || (categorias.has("PADRAO") && categorias.has("NOBRE"));
   return cobre && todoHorario && categorias.size === linhas.length && valores.size === 1 ? [...valores][0]! : null;
 }
 

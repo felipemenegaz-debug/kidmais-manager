@@ -50,18 +50,20 @@ export function ConfirmarPrecosPacote({ nome, faixas, porConvidado, proposta, mi
   const faixasAntes: FaixaFixa[] = porConvidado ? [{ convidadosMin: minimo, convidadosMax: maximo, valor: porConvidado.valor }] : faixas;
   const grupos: Array<{ de: number; ate: number; antes: number; antesMaior: number; menor: number; maior: number; difMenor: number; difMaior: number }> = [];
   let mudam = 0;
+  let cheiasMudam = 0;
   let maiorAumento = 0;
   let maiorEm = 0;
   if (!erro) {
     for (const faixa of [...faixasAntes].sort((a, b) => a.convidadosMin - b.convidadosMin)) {
       let grupo: (typeof grupos)[number] | null = null;
       for (let n = Math.max(faixa.convidadosMin, minimo); n <= Math.min(faixa.convidadosMax ?? maximo, maximo); n += 1) {
-        if (cheias.has(n)) continue;
+        // Quantidade cheia editada pelo buffet também entra na comparação (Astra r3); a contagem de quebradas fica só nas quebradas.
         const antes = antesEm(faixa, n);
         const depois = centavosPorPontos(ordenados, n)?.centavos;
         if (depois == null || depois === antes) continue;
         const dif = depois - antes;
-        if (dif > 0) mudam += 1;
+        if (cheias.has(n)) cheiasMudam += 1;
+        else if (dif > 0) mudam += 1;
         if (dif > maiorAumento) { maiorAumento = dif; maiorEm = n; }
         if (!grupo) { grupo = { de: n, ate: n, antes, antesMaior: antes, menor: depois, maior: depois, difMenor: dif, difMaior: dif }; grupos.push(grupo); }
         grupo.ate = n;
@@ -97,7 +99,7 @@ export function ConfirmarPrecosPacote({ nome, faixas, porConvidado, proposta, mi
     <p className={ws.intro}>Agora o preço é informado só nas quantidades cheias. Para quantidades quebradas, cada convidado custa a diferença até a próxima quantidade. Até você confirmar, este pacote continua cobrando {porConvidado ? `${reais(porConvidadoCentavos ?? 0)} por convidado` : 'pelas faixas antigas'}.</p>
 
     <div className={styles.metricas}>
-      <div className={styles.metrica}><span>Quantidades cheias</span><strong>{ordenados.length}</strong><span className={styles.fraco}>preço não muda</span></div>
+      <div className={styles.metrica}><span>Quantidades cheias</span><strong>{ordenados.length}</strong><span className={styles.fraco}>{cheiasMudam === 0 ? 'preço não muda' : cheiasMudam === 1 ? '1 com preço novo' : `${cheiasMudam} com preço novo`}</span></div>
       <div className={styles.metrica}><span>Ficam mais caras</span><strong className={styles.mais}>{mudam}</strong><span className={styles.fraco}>quantidades quebradas</span></div>
       <div className={styles.metrica}><span>Maior aumento</span><strong className={styles.mais}>{reais(maiorAumento)}</strong><span className={styles.fraco}>{maiorEm ? `em ${maiorEm} convidados` : ''}</span></div>
     </div>

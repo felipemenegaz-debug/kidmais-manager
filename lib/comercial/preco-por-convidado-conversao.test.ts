@@ -153,3 +153,56 @@ test("uma linha só de um horário (PADRAO) não vira preço GERAL", () => {
   assert.equal(classificar([linha("190.00", "NOBRE", "POR_CONVIDADO", 1, null)], POCKET).editavel, false);
   assert.equal(classificar([linha("190.00", "PADRAO", "POR_CONVIDADO", 1, null), linha("190.00", "NOBRE", "POR_CONVIDADO", 1, null)], POCKET).aConfirmar, true);
 });
+
+// Astra r3 (P2): GERAL já cobre todo horário, mesmo com uma linha PADRAO de mesmo valor.
+test("GERAL junto de PADRAO, mesmo valor e limites, também fica a confirmar", () => {
+  const leitura = classificar([linha("190.00", "GERAL", "POR_CONVIDADO", 1, null), linha("190.00", "PADRAO", "POR_CONVIDADO", 1, null)], POCKET);
+  assert.equal(leitura.aConfirmar, true);
+  assert.deepEqual(leitura.porConvidado, { valor: "190.00" });
+  assert.equal(classificar([linha("190.00", "GERAL", "POR_CONVIDADO", 1, null), linha("200.00", "PADRAO", "POR_CONVIDADO", 1, null)], POCKET).editavel, false);
+});
+
+// Astra r3 (P3): os dois ramos da revisão do pacote com comportamento, não só a recusa.
+test("revisão do pacote: preço omitido copia a linha por convidado para o pacote novo", async () => {
+  const { aplicarPrecoDaRevisao } = await import("./pacote-precos.ts");
+  const banco = bancoFalso(POCKET_LINHA());
+  assert.deepEqual(await aplicarPrecoDaRevisao(banco.tx, "e", "p", "p2", null, POCKET, CTX), { aplicado: true, aviso: null });
+  const copia = banco.escritas().filter((c) => /INSERT INTO precos_pacote/.test(c.sql));
+  assert.ok(copia.some((c) => c.params.includes("p") && c.params.includes("p2")), "copia o preço do pacote de origem para o novo");
+  assert.match(JSON.stringify(banco.consultas.map((c) => c.params)), /precoPreservado/);
+});
+
+test("revisão do pacote: conversão confirmada grava os pontos no pacote novo e audita os R$ 190 por convidado", async () => {
+  const { aplicarPrecoDaRevisao } = await import("./pacote-precos.ts");
+  const banco = bancoFalso(POCKET_LINHA());
+  await aplicarPrecoDaRevisao(banco.tx, "e", "p", "p2", { pontos: [{ convidados: 20, valor: "3800.00" }], conversao: true }, POCKET, CTX);
+  const params = JSON.stringify(banco.escritas().map((c) => c.params));
+  assert.match(params, /3800/);
+  assert.match(params, /"p2"/);
+  const auditoria = JSON.stringify(banco.consultas.map((c) => c.params));
+  assert.match(auditoria, /porConvidado[^}]*190\.00/);
+  assert.match(auditoria, /PRECO_PACOTE_CONVERTIDO/);
+});
+
+// Astra r3 (P2) / Fable r2 (P3): editar a quantidade cheia aparece na comparação antes de confirmar.
+test("confirmação do Pocket: 20 convidados de R$ 3.800 para R$ 4.000 mostra o aumento", async () => {
+  const modeloPreco = await import("./modelo-preco.ts");
+  const { achar, carregarComponente, cssFalso, texto } = await import("../../components/admin/teste-componente.ts");
+  const precos = carregarComponente("components/admin/PrecosPorQuantidade.tsx", {
+    "@/lib/comercial/modelo-preco": modeloPreco, "./precos-quantidade.module.css": cssFalso, "./workspace.module.css": cssFalso,
+  }).modulo;
+  const nova = () => carregarComponente("components/admin/ConfirmarPrecosPacote.tsx", {
+    "@/lib/comercial/modelo-preco": modeloPreco, "./AdminPrimaryButton": { AdminPrimaryButton: "button" }, "./PrecosPorQuantidade": precos,
+    "./precos-quantidade.module.css": cssFalso, "./workspace.module.css": cssFalso,
+  });
+  const props = { nome: "Kidmais Pocket", faixas: [], porConvidado: { valor: "190.00" }, minimo: 20, maximo: 20,
+    carregando: false, onVoltar: () => {}, onConfirmar: () => {} };
+  const editado = texto(nova().render("ConfirmarPrecosPacote", { ...props, proposta: [{ convidados: 20, valor: "4000.00" }] }));
+  assert.match(editado, /1 com preço novo/);
+  assert.match(editado, /\+\s?R\$\s?200,00/);
+  assert.doesNotMatch(editado, /Nenhuma quantidade muda de preço/);
+  const igual = texto(nova().render("ConfirmarPrecosPacote", { ...props, proposta: [{ convidados: 20, valor: "3800.00" }] }));
+  assert.match(igual, /preço não muda/);
+  assert.match(igual, /Nenhuma quantidade muda de preço/);
+  assert.ok(achar(nova().render("ConfirmarPrecosPacote", { ...props, proposta: [{ convidados: 20, valor: "3800.00" }] }), "button", "Confirmar novos preços"));
+});
