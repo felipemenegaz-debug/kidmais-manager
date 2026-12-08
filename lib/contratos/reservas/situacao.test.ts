@@ -192,9 +192,12 @@ test('r2 (Astra P2): caso 4, versão que muda a data não promete reserva ao lib
     assert.deepEqual(depois.acoes, {});
     // Chave desligada: frase comum, sem promessa.
     assert.equal(com({ ...prep, chaveLigada: false }).frase, TEXTOS_HORARIO.naoReservadoSemChave);
-    // Sinal em outro destino recusa a liberação (caso 1): sem a promessa.
-    assert.equal(com({ momento: 'PREPARACAO', reserva: null, versaoParticipou: false, sinal: { destino: OUTRO, ate: R } }).frase,
-        TEXTOS_HORARIO.naoReservadoSemChave);
+    // Sinal em outro destino recusa a liberação (caso 1): sem a promessa e com o aviso (r5, Astra P2).
+    const sinalFora = com({ momento: 'PREPARACAO', reserva: null, versaoParticipou: false, sinal: { destino: OUTRO, ate: R } });
+    assert.equal(sinalFora.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(sinalFora.alerta, true);
+    assert.equal(sinalFora.frase, 'O sinal garante 27/12/2026, 14:00 às 18:00 até 11/12 12:00, e não o horário da versão em preparação.');
+    assert.equal(sinalFora.detalhe, TEXTOS_HORARIO.sinalForaPreparacao);
 });
 
 test('legado (D-F4-11): sem sinal mostra Reservar horário só com a chave e a tabela', () => {
@@ -304,4 +307,35 @@ test('r4 (Astra P3): outro salão no mesmo horário é dito na frase', () => {
     // Reserva de outra versão em outro salão do mesmo horário.
     const r = com({ reserva: { id: 'r1', versaoId: 'v1', destino: salaoB, validaAte: R } });
     assert.equal(r.frase, 'Reserva de 20/12/2026, 14:00 às 18:00 em outro salão até 11/12 12:00 (não é o salão da versão liberada).');
+});
+
+test('r5 (Astra P2): preparação sem reserva com sinal válido em outro salão avisa que a liberação será recusada', () => {
+    const salaoB = { ...D, salaoId: 'salB' };
+    const prep = { momento: 'PREPARACAO' as const, reserva: null, ultimaReservaId: null, versaoParticipou: false, sinal: { destino: salaoB, ate: R } };
+    const s = com(prep);
+    assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(s.alerta, true);
+    assert.equal(s.frase, 'O sinal garante outro salão no mesmo horário (20/12/2026, 14:00 às 18:00) até 11/12 12:00, e não o salão da versão em preparação.');
+    assert.equal(s.detalhe, TEXTOS_HORARIO.sinalForaPreparacao);
+    assert.deepEqual(s.acoes, {});
+    assert.doesNotMatch(s.frase, /Fica (garantido|reservado)/);
+    // Liberada sem linha: a assinatura será recusada.
+    assert.equal(com({ ...prep, momento: 'LIBERADO', versaoId: 'v2' }).detalhe, TEXTOS_HORARIO.sinalForaLiberado);
+    // Chave desligada: como antes (sem a regra da liberação).
+    assert.equal(com({ ...prep, chaveLigada: false }).frase, TEXTOS_HORARIO.naoReservadoSemChave);
+});
+
+test('r5 (Astra P2): reserva vencida da V1 no salão A, V2 e sinal no salão B: prazo e selo pelo sinal, Soltar na reserva da V1', () => {
+    const salaoA = { ...D, salaoId: 'salA' };
+    const g = '2026-12-13T12:00:00.000Z';
+    const s = com({ agora: '2026-12-12T15:00:00.000Z', momento: 'PREPARACAO', reserva: { id: 'r1', versaoId: 'v1', destino: salaoA, validaAte: R }, sinal: { destino: D, ate: g } });
+    assert.equal(s.tipo, 'RESERVA_OUTRO_DESTINO');
+    assert.equal(s.frase, `Reserva de 20/12/2026, 14:00 às 18:00 em outro salão vencida em 11/12 12:00 (não é o salão da versão em preparação). O sinal garante o horário desta versão até ${prazoCurto(g)}.`);
+    assert.equal(s.prazo, g);
+    assert.equal(s.selo, 'Vence amanhã');
+    assert.deepEqual(s.acoes.soltar && { id: s.acoes.soltar.reservaId, v: s.acoes.soltar.versaoId }, { id: 'r1', v: 'v1' });
+    assert.equal(s.detalhe, null);
+    // Reserva da V1 em A com sinal em A e V2 em B: o aviso da recusa vai no detalhe.
+    const fora = com({ momento: 'PREPARACAO', reserva: { id: 'r1', versaoId: 'v1', destino: salaoA, validaAte: R }, sinal: { destino: salaoA, ate: g } });
+    assert.equal(fora.detalhe, TEXTOS_HORARIO.sinalForaPreparacao);
 });
