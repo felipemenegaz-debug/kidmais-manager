@@ -10,6 +10,7 @@ import { clienteDoContato } from '../marketing/contatos.ts';
 import { exigirContatoEditavel } from '../marketing/conversao.ts';
 import { conflito, MarketingError, naoEncontrado } from '../marketing/erros.ts';
 import { gravarPerda } from './perda.ts';
+import { encerrarReservaPorCancelamento } from '../contratos/reservas/encerrar.ts';
 import { comandoSchema, etapaDoEstado, type Alvo, type Comando } from './modelo.ts';
 
 export async function exigirSchema(tx: DbExecutor) {
@@ -17,7 +18,14 @@ export async function exigirSchema(tx: DbExecutor) {
     throw new MarketingError('OPORTUNIDADES_INDISPONIVEIS', 'Oportunidades indisponíveis neste ambiente.', 503);
 }
 
-export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, estadoExigido?: 'AGUARDANDO_CONTRATO') {
+export const MENSAGEM_SEM_CLIENTE_MCP = 'Este cartão ainda não tem cliente vinculado. Vincule o cliente no painel do iA.Fest antes de atualizar pelo assistente; o assistente não cria nem vincula cadastros.';
+
+/**
+ * Cliente da oportunidade. No painel, o cartão sem cliente ganha um (o cadastro existente pelo telefone ou um novo) e fica
+ * vinculado. Com `semCadastro` (a escrita pelo MCP, limitada à ação comercial por decisão de Felipe na rodada 4 do Astra),
+ * nada é criado nem vinculado: o cartão sem cliente é recusado e a equipe vincula o cliente antes, no painel.
+ */
+export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, estadoExigido?: 'AGUARDANDO_CONTRATO', opcoes: { semCadastro?: boolean } = {}) {
   const contato = alvo.tipo === 'CONTATO';
   const r = (await tx.query<{ cliente_id: string | null; status: string; nome?: string; telefone?: string | null; email?: string | null }>(
     `SELECT cliente_id::text,status${contato ? ',nome,telefone,email' : ''} FROM ${contato ? 'marketing_contatos' : 'fechamentos'} WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE`, [empresaId, alvo.id])).rows[0];
@@ -26,6 +34,7 @@ export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alv
   // Wall-e 1a r6 (P1-1)/r7 (P1-B): com o cartão travado e ANTES de resolver ou criar cliente, o anonimizado a pedido do
   // titular é recusado (409) e o cartão do Wall-e de outro ambiente não existe (404) em todo comando de Oportunidades.
   if (contato) await exigirContatoEditavel(tx, alvo.id);
+  if (!r.cliente_id && opcoes.semCadastro) throw new MarketingError('OPORTUNIDADE_SEM_CLIENTE', MENSAGEM_SEM_CLIENTE_MCP, 409);
   if (!r.cliente_id && contato) {
     const cliente = await clienteDoContato(tx, empresaId, { nome: r.nome!, telefone: r.telefone ?? null, email: r.email ?? null });
     r.cliente_id = cliente.clienteId;
@@ -77,6 +86,12 @@ export async function exigirResponsavel(tx: DbExecutor, empresaId: string, respo
   if (!responsavel.rows.length) naoEncontrado('Responsável indisponível nesta empresa.');
 }
 
+/** Responsável atual do alvo (contato ou negociação), lido com a linha travada. */
+export async function responsavelDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo) {
+  const contato = alvo.tipo === 'CONTATO';
+  return (await tx.query<{ r: string | null }>(`SELECT ${contato ? 'responsavel_id' : 'usuario_responsavel_id'}::text AS r FROM ${contato ? 'marketing_contatos' : 'fechamentos'} WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE`,[empresaId,alvo.id])).rows[0]?.r ?? null;
+}
+
 /** Responsável do alvo (contato ou negociação), o mesmo que a próxima ação grava. */
 export async function gravarResponsavelDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alvo, responsavelId: string) {
   await tx.query(`UPDATE ${alvo.tipo === 'CONTATO' ? 'marketing_contatos' : 'fechamentos'} SET ${alvo.tipo === 'CONTATO' ? 'responsavel_id' : 'usuario_responsavel_id'}=$3::uuid WHERE empresa_id=$1::uuid AND id=$2::uuid`,[empresaId,alvo.id,responsavelId]);
@@ -93,6 +108,8 @@ async function perder(tx: DbExecutor, empresaId: string, usuarioId: string, cmd:
       const preparacao = contrato.preparacaoId ? await buscarRevisaoDaVersao(contrato.preparacaoId,tx,true) : null;
       if (preparacao && ['EM_ELABORACAO','CONGELADA'].includes(preparacao.estado)) await cancelarPreparacao(tx,preparacao,{usuarioId,requestId:null,ip:null,userAgent:null},cmd.perda.motivo);
       await tx.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1::uuid",[contrato.id]);
+      // F4a (21.32.7): mesma regra do cancelamento administrativo; reserva aberta sai como SOLTA_CANCELAMENTO, sem data.
+      await encerrarReservaPorCancelamento(tx, contrato.id, usuarioId);
       await registrarAuditoria({clienteId:atual.cliente_id,usuarioId,atorTipo:'USUARIO',acao:'CONTRATO_CANCELADO_ANTES_DA_FORMALIZACAO',entidadeTipo:'CONTRATO',entidadeId:contrato.id,dadosDepois:{motivo:cmd.perda.motivo},origem:'CRM_INTERNO'},tx);
     }
   }
@@ -114,7 +131,12 @@ export async function recusarPedido(tx: DbExecutor, tenant: TenantComprovado, id
   return perder(tx, empresaId, tenant.usuarioId, { alvo, perda }, atual, aberta, true, tenant.membershipId);
 }
 
-export async function executarOportunidade(tx: DbExecutor, empresaId: string, usuarioId: string, entrada: Comando, gestao: boolean, membershipId?: string) {
+/**
+ * `manterResponsavelDoAlvo` (escrita pelo MCP, Astra r7): o responsável informado vale só para a ação criada; o do contato
+ * ou da negociação não muda. O painel não passa a opção e continua transferindo os dois.
+ */
+export async function executarOportunidade(tx: DbExecutor, empresaId: string, usuarioId: string, entrada: Comando, gestao: boolean, membershipId?: string,
+  opcoes: { manterResponsavelDoAlvo?: boolean } = {}) {
   const cmd = comandoSchema.parse(entrada);
   await exigirSchema(tx);
   // Toda ação numa negociação grava em fechamentos (perda, responsável do próximo passo): a 114 exige a configuração
@@ -147,7 +169,7 @@ export async function executarOportunidade(tx: DbExecutor, empresaId: string, us
   const nova = (await tx.query<{ id: string }>(`INSERT INTO oportunidades_acoes(empresa_id,${coluna},responsavel_id,tipo,data,observacao,criada_por${colunaCopia})
     VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::date,$6,$7::uuid${valorCopia}) RETURNING id::text`,
     [empresaId,cmd.alvo.id,cmd.proxima.responsavelId,cmd.proxima.tipo,cmd.proxima.data,cmd.proxima.observacao || null,usuarioId,...(rascunhoDe ? [rascunhoDe] : [])])).rows[0];
-  await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
+  if (!opcoes.manterResponsavelDoAlvo) await gravarResponsavelDoAlvo(tx, empresaId, cmd.alvo, cmd.proxima.responsavelId);
   await registrarEventoHistorico({clienteId:atual.cliente_id,usuarioId,tipoEvento:'OPORTUNIDADE_PROXIMA_ACAO',origem:'CRM_INTERNO',entidadeTipo:cmd.alvo.tipo,entidadeId:cmd.alvo.id,
     metadata:{anteriorId:aberta?.id ?? null,acaoId:nova.id,...cmd.proxima}},tx);
   return { id: nova.id };

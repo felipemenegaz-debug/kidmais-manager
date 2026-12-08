@@ -152,6 +152,16 @@ export function centavosPorPontos(pontos: PontoPreco[], convidados: number) {
 }
 
 /**
+ * Proposta de conversão do preço por convidado (Felipe, 07/12/2026): o mínimo e o máximo do pacote valem
+ * valor × convidados. Entre eles a conta das quantidades cheias é linear, então nenhum preço muda até o buffet editar.
+ */
+export function pontosDePorConvidado(valor: string, limites: { minimo: number; maximo: number }): PontoPreco[] {
+  const centavos = Math.round(Number(valor) * 100);
+  const quantidades = [...new Set([limites.minimo, limites.maximo])].filter((n) => Number.isInteger(n) && n > 0);
+  return quantidades.map((n) => ({ convidados: n, valor: ((centavos * n) / 100).toFixed(2) }));
+}
+
+/**
  * Proposta de conversão das faixas antigas (preço fixo dentro da faixa): o começo de cada faixa vira um ponto com o
  * preço dela, e o máximo do pacote recebe o preço da faixa que o contém. Não valida: a tela mostra e o buffet confirma.
  */

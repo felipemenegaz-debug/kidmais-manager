@@ -190,10 +190,13 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   dashboard: { versao: 1, sha256: "f1d5b9ad60e45e5f54d5a62beb1b36b4824f765c223ff94c38537be1256d80cb", em: "2026-11-02" },
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo novo do lote 2 no topo;
   // o vídeo do piloto continua no meio do artigo.
-  "fechamento-de-festa": { versao: 4, sha256: "69a45c552d3c5ca0e8b1460acc43adbb99a1d55a7f10f805f7310bcf2d154231", em: "2026-11-11" },
+  // 07/12/2026 (Felipe: "Aprovo as duas"): parcelas criadas sozinhas na assinatura; botão só quando o sistema não conseguiu.
+  "fechamento-de-festa": { versao: 5, sha256: "d1fd27dca0923564c49bfbd80685efc08ed6f31f57f107227e93008f25b8b5ec", em: "2026-12-07" },
   festas: { versao: 4, sha256: "14a96be857a47b179723a3c256e4d07478ce136511560bced41162c197674ee3", em: "2026-11-09" },
-  "financeiro-recebimentos": { versao: 3, sha256: "f7500f5c4f9e687141894c4c650e42f64cda9224595f10504fb2b20923ca4d72", em: "2026-11-09" },
-  "importar-documentos": { versao: 2, sha256: "4592a58b91da57a600c5acdb50fc979e47fe3ba14016eda29b6e776298f2fffe", em: "2026-11-07" },
+  // 07/12/2026 (Felipe: "Aprovo as duas"): mesmo texto do plano automático na assinatura.
+  "financeiro-recebimentos": { versao: 4, sha256: "deb1469e7538945e1af9e5c174de940ac4686edb9d3b8819f6b3b7fc7c622cb3", em: "2026-12-07" },
+  // 08/12/2026 (Felipe: "Sim, aprovar artigos"): a tela virou Documentos, com o contrato do buffet no topo.
+  "importar-documentos": { versao: 3, sha256: "2c4091344bb23362ad46077383986ecc61ebdfea470afbe1a39face814b49001", em: "2026-12-08" },
   marketing: { versao: 1, sha256: "2e3d5885d48b805181afc4a5e7982d4eeaae6e326b6017b5361f4ad39a9eece5", em: "2026-11-02" },
   // 11/11/2026 (Felipe: "Aprovo os dois"): back-merge de production — texto de staging com o vídeo do lote 2 e os dois
   // trechos da v3 de production (assumir a administração; telefone ou WhatsApp em Contatos).
@@ -203,7 +206,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   "privacidade-e-exportacao": { versao: 1, sha256: "0a830cf0c2d5695b6060e2d7d3fc81f8d634b72424ead9e9f16f3eb43ba0934c", em: "2026-11-02" },
   "usuarios-e-acessos": { versao: 2, sha256: "959bd87ed706170f99f60a546149370ed91c6f00dc199917eb3ba59df0515852", em: "2026-11-07" },
   // 07/11/2026: rótulo do botão "Aprovar e assinar pelo buffet"; Felipe: "pode fazer todos."
-  contratos: { versao: 2, sha256: "d18daca33b9796d143d0dab971bbb1bd5a7f3e1c014e64669401016acfebca03", em: "2026-11-07" },
+  // 08/12/2026 (Felipe: "Sim, aprovar artigos"): modelo de contrato em Configurações › Documentos, com Criar do zero.
+  contratos: { versao: 3, sha256: "09a19a1c98a4a18b3ef104faae2bd1d837024fb95b89b400d0fe39ece72092e5", em: "2026-12-08" },
   "saloes-pacotes-e-itens": { versao: 1, sha256: "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797", em: "2026-11-02" },
 };
 

@@ -13,6 +13,15 @@ export function juntarDuracao(horas: string, minutos: string): number | null {
   return total;
 }
 
+/** Salvar pacote exige duração (a rota recusa nula). Devolve a mensagem para mostrar junto do Salvar, ou null. */
+export function erroDuracaoObrigatoria(horas: string, minutos: string): string | null {
+  try {
+    return juntarDuracao(horas, minutos) == null ? 'Informe a duração da festa.' : null;
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Informe a duração da festa.';
+  }
+}
+
 export function formatarDuracao(valor: number | null) {
   if (valor == null) return 'Não definida';
   const { horas, minutos } = separarDuracao(valor);

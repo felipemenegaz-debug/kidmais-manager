@@ -42,7 +42,8 @@ const linhaEstado = (id, criados, removidos = false, {proibidos = () => false, o
 const PRIV_OK = Object.freeze({schema_create: true, sem_posse: [], sem_references: [], sem_posse_funcoes: [], sem_execute: [], sem_lock: [], sem_select: []});
 /** A consulta de privilégios cita os nomes dos privilégios entre aspas ('UPDATE', 'DELETE', 'TRUNCATE'); fora disso, nenhum comando de escrita. */
 const semPrivilegioCitado = q => q.replace(/'(UPDATE|DELETE|TRUNCATE|SELECT|REFERENCES|EXECUTE|CREATE|USAGE)'/g, "''");
-function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK} = {}) {
+// Sucessora de estado (126 → 148): por padrão intocada, com a origem como a 126 está (ausente = CHECKs da 105 = origem fora).
+function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK, sucessora} = {}) {
   const corpos = g.carregar(raiz, id);
   const log = []; let ro = false, emTransacao = false, pendente = false, commits = 0;
   const presente = () => linhaEstado(id, true, false);
@@ -64,8 +65,11 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       }
       if (sql === prd.SQL_IDENTIDADE) return {rows: [identidade]};
       if (sql === g.sqlEstado(id)) return {rows: [{...atual.linha}]};
+      const suc = g.SUCESSORA_DE_ESTADO[id];
+      if (suc && sql === g.sqlEstado(suc)) return {rows: [sucessora ?? linhaEstado(suc, false, false, {origem: () => atual.linha.c0 === true})]};
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
+      if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
       if (sql === corpos.precheck || sql === corpos.postcheck) {
         // 120, 121 e 123 terminam com SELECT … true AS aprovado (consulta de várias instruções = lista de resultados).
         return aprovado === undefined ? [{rows: [], command: 'DO'}] : [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado}], command: 'SELECT'}];
@@ -83,9 +87,9 @@ const conferir = id => ['--conferir', id];
 const aplicar = id => ['--aplicar-autorizado', id, '--backup', BACKUP];
 const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcadorDe(id)), 'utf8'));
 
-test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 154 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
+test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146 e 154 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -137,7 +141,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -278,8 +282,9 @@ test('148: CHECK auxiliar do rollback presente = parcial; origem da 126 ausente 
   for (const id of g.IDS.filter(i => i !== '148')) { assert.deepEqual(g.MIGRATIONS[id].proibidos, []); assert.deepEqual(g.MIGRATIONS[id].origem, []); }
 });
 
-test('154: sucessora de corpo da 153 (cadeias 133 → 139 → 150 e 153 → 154); sentinelas da 153 sobrevivem à 154; criados e removidos da 154 pelos pré e pós', async () => {
-  assert.deepEqual({...g.SUCESSORA_DE_CORPO}, {'133': '139', '139': '150', '153': '154'});
+test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por objeto seguem à parte); sentinelas da 153 sobrevivem à 154; criados e removidos da 154 pelos pré e pós', async () => {
+  assert.deepEqual({...g.SUCESSORA_DE_POSTCHECK}, {'153': '154'});
+  assert.equal(g.EVIDENCIA_POR_OBJETO['153'], undefined); assert.equal(g.EVIDENCIA_POR_OBJETO['154'], undefined);
   const d153 = g.MIGRATIONS['153'], d154 = g.MIGRATIONS['154'];
   // Nada que a 154 remove é sentinela da 153 (senão a 153 ficaria parcial com a 154 presente e a evidência vigente nunca seria lida).
   const removidos154 = new Set(d154.removidos.map(([nome]) => nome));
@@ -319,9 +324,64 @@ test('154: sucessora de corpo da 153 (cadeias 133 → 139 → 150 e 153 → 154)
   assert.match(parcial.falha, /^SUCESSORA_PARCIAL 154 /);
 });
 
-test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 154: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
+test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {
+  assert.deepEqual({...g.SUCESSORA_DE_ESTADO}, {'126': '148'});
+  // As sentinelas da 148 nos escopos têm o MESMO nome das da 126 (é por isso que a 126 lê ausente com a 148 presente).
+  assert.deepEqual(g.MIGRATIONS['148'].criados.slice(2).map(([n]) => n), g.MIGRATIONS['126'].criados.map(([n]) => n));
+  const c148 = g.carregar(raiz, '148');
+  const AUSENTE126 = linhaEstado('126', false), PRESENTE148 = linhaEstado('148', true, false, {origem: () => false});
+  // 148 presente (CHECKs validados ou não: a sentinela não distingue): conferir = JA_APLICADA pelo postcheck da 148, sem precheck nem privilégios.
+  const P = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, aprovado: true});
+  const x = await g.principal(conferir('126'), ENV_PROD, {Client: P});
+  assert.equal(x.codigo, 0, JSON.stringify(x.saida)); assert.equal(x.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  assert.deepEqual(x.saida.checks, {vigente: '148', postcheck: 'PASS'});
+  assert.equal(x.saida.estado.situacao, 'presente'); assert.equal(x.saida.estado.propria, 'ausente'); assert.equal(x.saida.estado.vigente, '148');
+  assert.ok(P.log.some(l => l.sql === c148.postcheck) && !P.log.some(l => [P.corpos.precheck, P.corpos.postcheck, P.corpos.migration, g.sqlPrivilegios('126')].includes(l.sql)));
+  assert.ok(P.log.every(l => l.ro || l.sql === 'ROLLBACK'), 'tudo em READ ONLY');
+  // Aplicar com a 148 presente: nada aplicado, só o postcheck da 148 (READ ONLY), JA_APLICADA.
+  const dir = tmp();
+  try {
+    const A = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, aprovado: true});
+    const a = await g.principal(aplicar('126'), ENV_PROD, {Client: A, dir, disco: semDisco});
+    assert.equal(a.codigo, 0, JSON.stringify(a.saida)); assert.equal(a.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS'); assert.deepEqual(a.saida.commits, {});
+    assert.ok(!A.log.some(l => ['BEGIN', 'COMMIT', A.corpos.migration, A.corpos.precheck].includes(l.sql)) && A.log.some(l => l.sql === c148.postcheck));
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  // Postcheck da 148 reprovado = RECUSARIA (a sucessora é a evidência, não um atalho).
+  const R = clienteFalso('126', {situacao: AUSENTE126, sucessora: PRESENTE148, falharEm: c148.postcheck, erro: erroPg('P0001', '148 postcheck: coluna ausente')});
+  const r = await g.principal(conferir('126'), ENV_PROD, {Client: R});
+  assert.equal(r.codigo, 3); assert.match(r.saida.motivo, /148 postcheck: coluna ausente/);
+  // 148 tocada e não presente: deriva num CHECK, fase 1 do rollback (auxiliares), só a coluna = RECUSARIA SUCESSORA_PARCIAL, sem precheck.
+  for (const [nome, linha148, re] of [
+    ['deriva', linhaEstado('148', i => i !== 4, false, {origem: () => false}), /^SUCESSORA_PARCIAL 148 \(falta mcp_oauth_tokens_escopos_check\)/],
+    ['fase 1', linhaEstado('148', true, false, {proibidos: () => true, origem: () => false}), /^SUCESSORA_PARCIAL 148 \(sobra mcp_oauth_pedidos_escopos_126_check/],
+    ['só a coluna', linhaEstado('148', i => i === 0, false, {origem: () => false}), /^SUCESSORA_PARCIAL 148 /]]) {
+    const C = clienteFalso('126', {situacao: AUSENTE126, sucessora: linha148, aprovado: true});
+    const c = await g.principal(conferir('126'), ENV_PROD, {Client: C});
+    assert.equal(c.codigo, 3, nome); assert.equal(c.saida.resultado, 'RECUSARIA', nome); assert.match(c.saida.motivo, re, nome);
+    assert.ok(!C.log.some(l => [C.corpos.precheck, C.corpos.postcheck, c148.postcheck].includes(l.sql)), nome);
+    const d = tmp();
+    try {
+      await assert.rejects(g.principal(aplicar('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: AUSENTE126, sucessora: linha148}), dir: d, disco: semDisco}), /SUCESSORA_PARCIAL 148/, nome);
+      assert.ok(!fs.existsSync(path.join(d, g.marcadorDe('126'))), nome + ': sem marcador');
+    } finally { fs.rmSync(d, {recursive: true, force: true}); }
+  }
+  // 148 intocada: com a origem fora (antes da 126) = PRONTA_PARA_APLICAR; com a origem íntegra (126 presente) = postcheck da própria 126.
+  const pronta = await g.principal(conferir('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: AUSENTE126, sucessora: linhaEstado('148', false, false, {origem: () => false}), aprovado: true})});
+  assert.equal(pronta.saida.resultado, 'PRONTA_PARA_APLICAR');
+  const propria = clienteFalso('126', {situacao: 'presente', aprovado: true});
+  const j = await g.principal(conferir('126'), ENV_PROD, {Client: propria});
+  assert.equal(j.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS'); assert.deepEqual(j.saida.checks, {postcheck: 'PASS'});
+  assert.ok(propria.log.some(l => l.sql === propria.corpos.postcheck) && !propria.log.some(l => l.sql === c148.postcheck));
+  // Parcial da própria 126 (sucessora intocada) continua recusando como antes.
+  const parcial = await g.principal(conferir('126'), ENV_PROD, {Client: clienteFalso('126', {situacao: linhaEstado('126', i => i === 0)})});
+  assert.match(parcial.saida.motivo, /^APLICACAO_PARCIAL_126/);
+  // Só a 126 tem sucessora de estado.
+  for (const id of g.IDS.filter(i => i !== '126')) assert.equal(g.SUCESSORA_DE_ESTADO[id], undefined);
+});
+
+test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -685,4 +745,76 @@ test('sem privilégio (falta CREATE no schema; falta posse de tabela alterada; f
   // Já aplicada: não exige privilégio de criação (só o postcheck em READ ONLY).
   const J = clienteFalso('120', {situacao: 'presente', aprovado: true, privilegios: {...PRIV_OK, schema_create: false, sem_posse: ['financeiro_saidas']}});
   assert.equal((await g.principal(conferir('120'), ENV_PROD, {Client: J})).saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
+});
+
+// ---------------------------------------------------------------- evidência vigente por objeto (F4a, plano 21.10.7 e 21.12.8)
+const HISTORICO_DE = {'131': '20261120_131', '133': '20261123_133', '139': '20261130_139', '150': '20261203_150', '146': '20261207_146'};
+test('evidência por objeto: arquivo com o hash fixado; resto = postcheck histórico menos as linhas encadeadas (letra a letra); hashes tirados e blocos = CADEIA_DE_CORPO', () => {
+  assert.deepEqual(Object.keys(g.EVIDENCIA_POR_OBJETO).sort(), Object.keys(HISTORICO_DE).sort());
+  for (const [id, ev] of Object.entries(g.EVIDENCIA_POR_OBJETO)) {
+    const sec = g.carregarEvidencia(raiz, id); // confere o sha256 LF do arquivo (lerRevisado)
+    const historico = fs.readFileSync(path.join(raiz, `database/checks/${HISTORICO_DE[id]}_postcheck.sql`), 'utf8').replace(/\r\n/g, '\n');
+    const {resto, tirados} = g.derivarResto(historico, ev.objetos.map(([a]) => a));
+    assert.equal(sec.resto, resto, id + ' resto');
+    for (const [a, origem] of ev.objetos) assert.equal(tirados[a], g.CADEIA_DE_CORPO[a].find(([m]) => m === origem)[1], `${id} ${a} origem ${origem}`);
+    assert.equal(Object.keys(tirados).length, ev.objetos.length, id + ': cada função encadeada sai uma vez');
+    const membros = Object.entries(g.CADEIA_DE_CORPO).filter(([, c]) => c.some(([m]) => m === id));
+    assert.deepEqual(Object.keys(sec.objetos).sort(), membros.map(([a]) => a).sort(), id + ' blocos');
+    for (const [a, c] of membros) assert.equal(sec.objetos[a], g.blocoObjeto(id, a, c.find(([m]) => m === id)[1]), `${id} bloco ${a}`);
+    // O resto não fixa mais nenhum hash encadeado (nem o antigo nem o novo).
+    for (const c of Object.values(g.CADEIA_DE_CORPO)) for (const [, h] of c) assert.ok(!sec.resto.includes(h), `${id}: resto ainda fixa ${h}`);
+  }
+  // A 146 fixa os corpos novos no próprio postcheck (instalação), os mesmos da cadeia e das sentinelas.
+  const pc146 = fs.readFileSync(path.join(raiz, 'database/checks/20261207_146_postcheck.sql'), 'utf8');
+  for (const a of ['kidmais094_ocupacoes(date,date)', 'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'])
+    assert.ok(pc146.includes(`('${a}', '${g.CADEIA_DE_CORPO[a].find(([m]) => m === '146')[1]}')`), '146 fixa ' + a);
+  assert.match(pc146, /SELECT 'CONTROLE_146 criacao=' \|\| CASE/);
+});
+
+/** lerLinha simulada: cada id da cadeia em 'presente', 'ausente' ou 'parcial' (só o primeiro criado). */
+function lerLinhaCom(situacoes) {
+  return async sql => {
+    const m = sql.match(/^\/\* estado-(\d+) \*\//);
+    assert.ok(m, 'só sentinelas');
+    const s = situacoes[m[1]];
+    assert.ok(s, 'leitura inesperada da ' + m[1]);
+    const d = g.MIGRATIONS[m[1]];
+    const linha = {};
+    d.criados.forEach((_, i) => { linha['c' + i] = s === 'presente' || (s === 'parcial' && i === 0); });
+    d.removidos.forEach((_, i) => { linha['r' + i] = s === 'ausente'; });
+    d.proibidos.forEach((_, i) => { linha['p' + i] = false; });
+    d.origem.forEach((_, i) => { linha['o' + i] = true; });
+    return linha;
+  };
+}
+test('resolvedor por objeto: via por cenário (146 e 150 ausentes, só a 150, as duas), parcial = SUCESSORA_PARCIAL, sem dona = SEM_DONA, sem evidência = histórico sem leitura', async () => {
+  const via = async (id, sit) => { const v = await g.corposVigentes(lerLinhaCom(sit), raiz, id); return v.falha ?? v.via; };
+  const P = 'presente', A = 'ausente';
+  // Antes da 150 e da 146: a 133 vale pela 139 (como no U2a); as demais pelo histórico.
+  const antes = {'131': P, '133': P, '139': P, '146': A, '150': A};
+  assert.deepEqual([await via('131', antes), await via('133', antes), await via('139', antes)], [undefined, '139', undefined]);
+  // Só a 150: a 133 continua pela 139 (a 150 não toca a função dela); a 139 vale pela 150 no predicado.
+  const so150 = {...antes, '150': P};
+  assert.deepEqual([await via('131', so150), await via('133', so150), await via('139', so150), await via('150', so150)], [undefined, '139', '150', undefined]);
+  // Com a 146: 131, 133 e 150 → 146; 139 → 146 e 150; a 146 pelo próprio arquivo.
+  const com146 = {...so150, '146': P};
+  assert.deepEqual([await via('131', com146), await via('133', com146), await via('139', com146), await via('150', com146), await via('146', com146)],
+    ['146', '146', '146,150', '146', undefined]);
+  // Postcheck vigente da 139 com as duas: resto da 139 + bloco do predicado da 150 + os dois blocos da 146, na ordem dos objetos.
+  const v139 = await g.corposVigentes(lerLinhaCom(com146), raiz, '139');
+  const ev = id => g.carregarEvidencia(raiz, id);
+  assert.equal(v139.corpos.postcheck, ev('139').resto + ev('150').objetos['kidmais062_bloqueio_aplica(uuid,uuid,uuid,uuid)']
+    + ev('146').objetos['kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'] + ev('146').objetos['kidmais094_ocupacoes(date,date)']);
+  assert.equal(v139.corpos.migration, g.carregar(raiz, '139').migration, 'só o postcheck muda');
+  // Sem sucessora presente: o postcheck histórico, idêntico.
+  assert.equal((await g.corposVigentes(lerLinhaCom(antes), raiz, '131')).corpos.postcheck, g.carregar(raiz, '131').postcheck);
+  // Parcial: a 146 pela metade impede conferir 131, 133, 139 e 150; a 150 pela metade impede só a 139 (a 133 não a lê).
+  for (const id of ['131', '133', '139', '150']) assert.match(await via(id, {...com146, '146': 'parcial'}), /^SUCESSORA_PARCIAL 146/, id);
+  assert.match(await via('139', {...so150, '150': 'parcial'}), /^SUCESSORA_PARCIAL 150/);
+  assert.equal(await via('133', {...so150, '150': 'parcial'}), '139');
+  // Sem dona: a 150 com a 139 e a 146 ausentes (o corpo da 133 que ela fixa não tem dona).
+  assert.match(await via('150', {...antes, '139': A, '150': P}), /^SEM_DONA kidmais133_ocupacoes_escopo/);
+  // Fora da evidência por objeto: corpos próprios, nenhuma leitura.
+  const v = await g.corposVigentes(async () => assert.fail('não lê'), raiz, '151');
+  assert.equal(v.via, undefined); assert.equal(v.corpos.postcheck, g.carregar(raiz, '151').postcheck);
 });

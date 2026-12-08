@@ -6,9 +6,9 @@ import type { PlanoPagamentoInput } from './models';
 import { sugerirParcelamentoPix } from './sugestao-pix.ts';
 
 /**
- * Plano financeiro automático (decisões do dono D-FA-1..4, 07/12/2026). Função PURA: não lê banco nem relógio; a data de
- * referência vem de quem chama (na assinatura, a data civil da assinatura em Brasília; na rotina do legado, o dia da
- * execução). Devolve um plano explícito já aceito por validarPlanoPagamento e pela condição contratual, ou uma recusa
+ * Plano financeiro automático (decisões do dono D-FA-1..3, 07/12/2026). Função PURA: não lê banco nem relógio; a data de
+ * referência vem de quem chama (a data civil da assinatura em Brasília; no papel do cliente, a data declarada).
+ * Devolve um plano explícito já aceito por validarPlanoPagamento e pela condição contratual, ou uma recusa
  * com motivo (o contrato fica com o botão manual "Criar plano financeiro", como antes).
  *
  * - D-FA-1 PIX à vista: 1 parcela, vencimento = referência + 3 dias, limitado à data da festa.

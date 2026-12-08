@@ -358,9 +358,30 @@ test('follow-up comercial: diz que a conversão traz listas nominais e, com o fi
     // Sem promessa de que nada passa: nenhum texto diz que esses dados "saem ocultos" ou "não são enviados".
     for (const t of [so, mod.DADOS_QUE_SAEM['oportunidades:read']]) assert.doesNotMatch(t, /saem ocultos|não são enviados/);
     assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /rascunho devolvido como foi lido mantém os dados ocultos do original/);
+    // Fable r9: a tela promete o que a permissão concede, inclusive a troca do responsável da ação pelo MCP.
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /salvar o rascunho, trocar o responsável da ação, adiar e concluir a ação comercial/);
     // A tela mostra o rótulo novo e o aviso composto.
     const pedido: PedidoTela = { clienteNome: 'Claude', clientHost: 'claude.ai', redirectHost: 'claude.ai', escopos: ['conhecimento:read', 'clientes:read', 'oportunidades:read'], expiraEm: '2026-12-04T10:00:00Z', empresaNoPiloto: true };
     const html = renderToStaticMarkup(createElement(FormularioConsentimento, { pedido, empresa: { id: 'e1', nome: 'Buffet Sintético' }, ocupado: false, enviar: semRede }));
     assert.match(html, /Consultar follow-up comercial e conversão por campanha/);
     assert.match(html, /inclusive de quem já assinou o contrato e não está mais na fila/);
+});
+
+test('follow-up comercial: atualizar sem consultar não pode ser confirmado; a tela explica a dependência', () => {
+    const mod = carregarModulo('components/admin/ConsentimentoAssistente.tsx', css, cache) as {
+        podePermitir: (m: readonly string[]) => boolean; DADOS_QUE_SAEM: Record<string, string>; AVISO_ESCRITA_SEM_LEITURA: string;
+    };
+    assert.equal(mod.podePermitir(['oportunidades:write']), false, 'escrita sozinha');
+    assert.equal(mod.podePermitir(['conhecimento:read', 'oportunidades:write']), false, 'escrita sem a consulta, com outra permissão');
+    assert.equal(mod.podePermitir(['oportunidades:read', 'oportunidades:write']), true);
+    assert.equal(mod.podePermitir(['oportunidades:read']), true);
+    assert.equal(mod.podePermitir([]), false);
+    assert.match(mod.DADOS_QUE_SAEM['oportunidades:write'], /^só funciona junto com a consulta do follow-up comercial/);
+    assert.match(mod.AVISO_ESCRITA_SEM_LEITURA, /marque também a permissão de consultar o follow-up/);
+    assert.doesNotMatch(mod.AVISO_ESCRITA_SEM_LEITURA, /escopo|oportunidades:|scope|OAuth/i, 'sem termos técnicos');
+    // A consulta nunca começa marcada: a escolha de leitura continua sendo da pessoa.
+    const pedido: PedidoTela = { clienteNome: 'Claude', clientHost: 'claude.ai', redirectHost: 'claude.ai', escopos: ['oportunidades:read', 'oportunidades:write'], expiraEm: '2026-12-06T10:00:00Z', empresaNoPiloto: true };
+    const html = renderToStaticMarkup(createElement(FormularioConsentimento, { pedido, empresa: { id: 'e1', nome: 'Buffet Sintético' }, ocupado: false, enviar: semRede }));
+    assert.doesNotMatch(html, /checked=""[^>]*data-escopo="oportunidades:read"/);
+    assert.doesNotMatch(html, /data-escrita-sem-leitura/, 'sem a escrita marcada, sem aviso');
 });

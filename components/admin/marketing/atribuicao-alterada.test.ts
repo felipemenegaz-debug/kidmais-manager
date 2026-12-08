@@ -89,7 +89,11 @@ test('os dois pontos de edição usam o painel de origem sem recarga própria: o
   const fila = readFileSync('components/admin/marketing/FilaComercial.tsx', 'utf8');
   const conversao = readFileSync('components/admin/marketing/ConversaoCampanha.tsx', 'utf8');
   assert.match(fila, /<OrigemPainel alvoTipo=\{item\.tipo\} alvoId=\{item\.id\}\/>/);
-  assert.match(conversao, /<OrigemPainel alvoTipo=\{i\.alvoTipo\} alvoId=\{i\.id\} \/>/);
+  // Fable r9: a conversão passa só o anúncio "Origem salva" e a volta do foco; a recarga continua sendo a do aviso.
+  assert.match(conversao, /<OrigemPainel alvoTipo=\{i\.alvoTipo\} alvoId=\{i\.id\} aoSalvar=\{aoSalvarOrigem\} \/>/);
+  const aoSalvar = conversao.match(/const aoSalvarOrigem = \(\) => \{([^}]*)\};/);
+  assert(aoSalvar, 'aoSalvarOrigem definido em uma linha');
+  assert.doesNotMatch(aoSalvar[1], /recarregar/);
 });
 
 test('sem janela (servidor), avisar e ouvir não fazem nada', () => {

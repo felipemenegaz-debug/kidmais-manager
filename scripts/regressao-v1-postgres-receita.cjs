@@ -166,7 +166,11 @@ const MODELOS = {
   // fbc da Meta CAPI: modelo para conferir a classificação da nova coluna.
   "152": { banco: "kidmais_v1_modelo_152", ate: "152", sem: ["098"] },
   "153": { banco: "kidmais_v1_modelo_153", ate: "153", sem: ["098"] },
-  // Promoção no pacote (fase 2): modelo para o retrato da exportação com as 3 colunas novas.
+  // Reserva do horário ao liberar o contrato (146, F4a, LOCAL 07/12/2026): o inventário inteiro até a 146 (depois da 153).
+  "146": { banco: "kidmais_v1_modelo_146", ate: "146", sem: ["098"] },
+  // Recorte de production da 146 (f4a-r1 P2-14): a 150 e a 146 sem a 147, a 148, a 151, a 152 e a 153 (a 146 só exige a 150 no registro).
+  "146-recorte": { banco: "kidmais_v1_modelo_146_recorte", ate: "146", sem: ["098", "147", "148", "151", "152", "153"] },
+  // Promoção no pacote (fase 2): modelo para o retrato da exportação com as colunas novas (o inventário inteiro até a 154, depois da 146).
   "154": { banco: "kidmais_v1_modelo_154", ate: "154", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations

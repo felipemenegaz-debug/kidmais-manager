@@ -29,13 +29,14 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '154']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
 // A 138 (liberação de unidades por empresa) segue a 136 só por ordem: não usa nenhum objeto da 136.
 // A 139 (regime de várias unidades, ativação fechada) segue a 138 só por ordem e substitui o corpo da 133: com a 139 presente, a
-// evidência VIGENTE da 133 é o postcheck da 139 (gen.SUCESSORA_DE_CORPO; ver corposVigentes abaixo).
+// evidência VIGENTE daquela função no postcheck da 133 é o bloco da 139 (resolvedor por objeto, gen.CADEIA_DE_CORPO e
+// gen.EVIDENCIA_POR_OBJETO; ver corposVigentes abaixo).
 // A 140 (composição das unidades no regime) segue a 139: a função dela chama kidmais139_em_regime e trava o regime.
 // A 143 (H-2, minutos "depois" do ajuste do início) segue a 136 só por ordem: é independente da 138 e da 139 (outra tabela);
 // a 137, a 141 e a 142 ficam fora do registro.
@@ -47,7 +48,7 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 149 (origem CONVITE_GESTAO no aceite) segue a 145 só por ordem: usa só a tabela da 069 (conferida pelo precheck).
 // A 150 (bloqueio só da unidade principal no regime, D1) segue a 140: cria o helper kidmais150_principal_ou_fora, troca o corpo do
 // predicado que a 139 deixou e o da kidmais062_unidade_ativa() da 062, e lê empresa_unidades_regime; com a 140 concluída, a 139 está pela cadeia. Com a 150 presente,
-// a evidência VIGENTE da 133 e da 139 é o postcheck da 150 (gen.SUCESSORA_DE_CORPO 133 → 139 → 150); sem portão.
+// a evidência VIGENTE do predicado de bloqueio no postcheck da 139 é o bloco da 150 (por objeto; a 133 segue com a 139); sem portão.
 // A 148 (follow-up comercial pelo MCP: escopos de oportunidades nas 3 tabelas OAuth e a coluna do rascunho) chega DEPOIS da 150 no
 // inventário (ordem de chegada; pelo nome ficaria entre a 147 e a 149) e segue a 150 só por ordem, como a 138 segue a 136 e a 144 a 143:
 // depende só da 122 e da 126 (legadas, conferidas pelo precheck) e não usa nenhum objeto da 130+. Com a 150 como antecessora, o
@@ -58,10 +59,14 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // não lê as tabelas novas e as colunas novas de fechamentos e da fotografia têm padrão (TABELA, sem proposta).
 // A 153 (promoções de pagamento) segue a 152 só por ordem da promoção: usa só empresas (031, conferida pelo precheck). Sem portão: o
 // código confere o catálogo (to_regclass) antes de ler a tabela nova.
-// A 154 (promoção como desconto no pacote, fase 2) segue a 153: acrescenta três colunas com padrão em empresa_promocoes_pagamento (e fechamento_revisoes.desconto_titulo, nula) e
+// A 146 (reserva do horário ao liberar o contrato, F4a) segue a 153 só por ordem e tem a 150 como antecessora no registro: troca o
+// corpo da kidmais094_ocupacoes (da 131) e o da kidmais133_ocupacoes_escopo (da 139). Com a 146 presente, a evidência VIGENTE dessas
+// duas funções no postcheck da 131, 133, 139 e 150 é o bloco da 146 (por objeto). Só pelo registro (fora dos IDS do genérico).
+// O postcheck da 146 devolve a linha de fato CONTROLE_146 criacao=LIGADA|SUSPENSA desde ... (suspensa não é falha, plano 21.16.4).
+// A 154 (promoção como desconto no pacote, fase 2) vem depois da 146 e tem a 153 como antecessora: acrescenta três colunas com padrão em empresa_promocoes_pagamento (e fechamento_revisoes.desconto_titulo, nula) e
 // troca o CHECK de percentuais, o gatilho e a função da 153 pelos dela. Com a 154 presente, a evidência VIGENTE da 153 é o postcheck da
-// 154 (gen.SUCESSORA_DE_CORPO 153 → 154). Sem portão: o código confere o catálogo (as colunas novas) antes de usá-las.
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '154': '153'});
+// 154 (gen.SUCESSORA_DE_POSTCHECK 153 → 154: o postcheck inteiro, não por objeto). Sem portão: o código confere o catálogo (as colunas novas) antes de usá-las.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -162,10 +167,14 @@ function lerDivergencias(r) {
 /** Postcheck concluído → {aprovado, motivo}; nunca lança por reprovação (o exigirAprovado que lança fica no APLICAR e nos legados). */
 function avaliarPostcheck(r, id) {
   if (id === '147') return gen.avaliarCheck147(r);
-  for (const x of [].concat(r ?? [])) for (const linha of x?.rows ?? [])
+  const fatos = [];
+  for (const x of [].concat(r ?? [])) for (const linha of x?.rows ?? []) {
     if (linha && Object.hasOwn(linha, 'aprovado') && linha.aprovado !== true)
       return {aprovado: false, motivo: Array.isArray(linha.divergencias) && linha.divergencias.length ? linha.divergencias.join('; ') : 'aprovado=false'};
-  return {aprovado: true, motivo: null};
+    // Linha de fato (146: CONTROLE_146 criacao=...): informativa, sai como fato depois do PASS; não aprova nem reprova.
+    if (linha && Object.hasOwn(linha, 'fato') && typeof linha.fato === 'string') fatos.push(linha.fato);
+  }
+  return {aprovado: true, motivo: null, ...(fatos.length ? {fatos} : {})};
 }
 function lerEstado129(linha) {
   const v = ['c0', 'c1', 'c2', 'c3'].map(c => linha?.[c]);
@@ -394,7 +403,8 @@ async function estadoComPostcheck(ctx, s, id, corpos) {
   s.fato(`ESTADO ${id} ${e.situacao}${e.divergencias ? ' ' + e.divergencias.join(', ') : ''}`, e.situacao === 'parcial' ? 3 : 0);
   s.responder('ESTADO ' + id);
   if (e.situacao !== 'presente') { s.responder('POSTCHECK ' + id); return e; }
-  // Evidência vigente: só um id com sucessora de corpo (133 → 139) lê as sentinelas da sucessora; os demais não mudam a sequência.
+  // Evidência vigente por objeto: só um id com evidência por objeto (131, 133, 139, 150, 146) lê as sentinelas das outras donas da
+  // cadeia; os demais não mudam a sequência.
   let v;
   try { v = await corposVigentes(async sql => (await s.instrucao('SENTINELAS_SUCESSORA', sql)).rows?.[0], ctx.raiz, id, corpos); }
   catch (x) { if (x?.code === 'ERR_ASSERTION') throw new ErroLocal('lerEstado', x); throw x; }
@@ -411,6 +421,7 @@ async function estadoComPostcheck(ctx, s, id, corpos) {
   if (p?.falhou) av = {aprovado: false, motivo: p.falhou};
   else { try { av = (g.avaliar ?? avaliarPostcheck)(p, id); } catch (x) { throw new ErroLocal('avaliarPostcheck', x); } }
   s.fato(av.aprovado ? `POSTCHECK ${id} PASS${v.via ? ` (vigente ${v.via})` : ''}` : `POSTCHECK ${id} FALHOU ${av.motivo}`, av.aprovado ? 0 : 3);
+  if (av.aprovado) for (const f of av.fatos ?? []) s.fato(f, 0);
   s.responder('POSTCHECK ' + id);
   e.postcheck = av;
   return e;
@@ -525,18 +536,19 @@ async function postcheckEmC(db, corpos, id) {
   catch (e) { if (sqlstateDe(e) === 'P0001') return {aprovado: false, motivo: curta(e)}; throw e; }
 }
 /**
- * Evidência vigente (U2a, Astra r2 critério 1): com a sucessora de corpo PRESENTE (133 → 139), o postcheck que vale para o id é o da
- * sucessora; sucessora parcial = falha. Sem sucessora declarada, devolve os corpos próprios sem nenhuma leitura extra.
+ * Evidência vigente por objeto (F4a, plano 21.10.7; antes U2a, Astra r2 critério 1): para cada função encadeada do postcheck do id,
+ * vale o bloco da dona vigente (a última PRESENTE na cadeia); dona parcial = falha. Sem evidência por objeto declarada, devolve os
+ * corpos próprios sem nenhuma leitura extra.
  */
 async function corposVigentes(lerLinha, raiz, id, proprios) {
-  if (!gen.SUCESSORA_DE_CORPO[id]) return {corpos: proprios};
+  if (!gen.EVIDENCIA_POR_OBJETO[id] && !gen.SUCESSORA_DE_POSTCHECK[id]) return {corpos: proprios};
   return gen.corposVigentes(lerLinha, raiz, id);
 }
 /** postcheckEmC pela evidência vigente do id (ver corposVigentes). */
 async function postcheckVigenteEmC(db, raiz, id, proprios) {
   const v = await corposVigentes(async sql => (await lerEmC(db, sql)).rows?.[0], raiz, id, proprios);
   if (v.falha) return {aprovado: false, motivo: v.falha};
-  const pc = await postcheckEmC(db, v.corpos, v.via ?? id);
+  const pc = await postcheckEmC(db, v.corpos, id);
   return v.via && pc.aprovado ? {...pc, vigente: v.via} : pc;
 }
 async function estadoEmC(db, id) { return lerEstadoDe(id, (await lerEmC(db, sqlEstadoDe(id))).rows?.[0]); }
@@ -679,6 +691,8 @@ async function aplicar(ctx, {id, backup, portao}) {
     if (pf.aprovado) {
       const w = await escreverPosCommit(ctx, db, o, id, atual, 'CONCLUIDA', {conclusao: {postcheck: 'PASS'}});
       if (w) o.linha('APLICADA_POSTCHECK_PASS ' + id, 0);
+      // Fatos do postcheck (ex.: CONTROLE_146 criacao=LIGADA|SUSPENSA), informativos.
+      if (w) for (const f of pf.fatos ?? []) o.linha(f, 0);
     } else {
       const w = await escreverPosCommit(ctx, db, o, id, atual, 'FALHA', {falha: {fase: 'postcheck_final', motivo: pf.motivo}});
       if (w) o.linha(`FALHA ${id} tentativa=${u} postcheck=${pf.motivo} (corpo preservado; ver --concluir-verificacao)`, 2);

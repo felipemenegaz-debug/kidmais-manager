@@ -410,8 +410,10 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/migration-128.postgres.test.ts": { descartavel: "128" },
   // 20/11/2026 (LOCAL): guarda fase 3, mapa dos dados pessoais (toda coluna de texto/bytea/JSON/inet classificada).
   // 01/12/2026: modelo 130 -> 145 para cobrir a 144 (áudio do atendimento) e as colunas 131-145.
+  // 05/12/2026: modelo 145 -> 151 para cobrir as colunas da 147 a 151 (fechamento negociado: propostas e base_preco).
   // 06/12/2026: modelo 152 para cobrir o fbc em meta_capi_eventos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "152" },
+  // 07/12/2026 (F4a): modelo 152 -> 146 (a 146 vem depois da 153) para cobrir contrato_reservas_horario.encerramento.
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "146" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
@@ -482,7 +484,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "154"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },
@@ -541,6 +543,10 @@ const ESTADO_POSTGRES = {
   "lib/contratos/services/contrato-retomada.postgres.test.ts": { descartavel: "145" },
   // F3b (05/12/2026): assinar e liberar num só pedido (falha no meio, repetições, chave, capacidade, senha, revisão operacional).
   "lib/contratos/services/assinar-e-liberar.postgres.test.ts": { descartavel: "145" },
+  // F4a (07/12/2026): forma da 146 (anterior_id, sucessão adiada, nascimento, prazo, garantia × reserva, FKs depois de X, 019 × destino, multiplicidade da 094/133).
+  "lib/contratos/reservas/migration-146.postgres.test.ts": { descartavel: "146" },
+  "lib/contratos/reservas/soltar-reservas.postgres.test.ts": { descartavel: "146" },
+  "lib/contratos/reservas/servicos-f4a.postgres.test.ts": { descartavel: "146", tambem: ["151"] },
   // 03/12/2026: F3a-1 chave da intenção na criação do fechamento (banco exclusivo do modelo 145, duas conexões).
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).

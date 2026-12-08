@@ -19,6 +19,7 @@ import { salaoDoSnapshot, type ContratoSnapshot } from '../repositories/models';
 import { hashSnapshotContrato } from './snapshot-core';
 import { ContratoServiceError } from './errors';
 import { recusaFechamentoNegociado } from '../../fechamentos/propostas/revisar-proposta';
+import { excluirPropriasDaConsulta } from '../reservas/proprias';
 
 type Fonte = Awaited<ReturnType<typeof fontesEdicao>>;
 export type RevisaoInicial = {
@@ -103,10 +104,12 @@ export async function prepararEdicaoInicial(tx: DbExecutor, v: ContratoVersaoRec
  * da própria contratação (ex.: PRE_RESERVA da garantia ativa, na kidmais094_ocupacoes) não conta contra ela mesma; a
  * aplicação após a segunda assinatura chama sem ele e segue exatamente como antes.
  */
-export async function horarioDaPropostaLivre(tx: DbExecutor, f: Fonte['fechamento'], horarioPersonalizado: boolean | 'FORA_DA_GRADE', excluirProprio = false) {
+export async function horarioDaPropostaLivre(tx: DbExecutor, f: Fonte['fechamento'], horarioPersonalizado: boolean | 'FORA_DA_GRADE', excluirProprio = false,
+    excluirProprias: { fechamentoId: string; origens: readonly string[] } | null = null) {
     // Horário livre: duração do próprio intervalo da proposta (parecer do Astra, P2).
+    // F4a (21.14.5): o aceite com proposta exclui só as próprias por origem (RESERVA_CONTRATO; PRE_RESERVA se participou).
     const disponibilidade = await consultarDisponibilidadeData(f.dataEvento, tx, excluirProprio ? f.id : undefined, { fechamentoId: f.id },
-        { duracaoMinutos: duracaoDoIntervalo(f.horarioInicio, f.horarioFim), incluirCombinados: true });
+        { duracaoMinutos: duracaoDoIntervalo(f.horarioInicio, f.horarioFim), incluirCombinados: true, excluirProprias });
     const periodo = disponibilidade.periodos.find(p => p.configuracaoId === f.configuracaoAgendaId);
     const mesmoIntervalo = (h: { inicio: string; fim: string }) => h.inicio === f.horarioInicio.slice(0, 5) && h.fim === f.horarioFim.slice(0, 5);
     const oficial = periodo?.horarios.some(h => h.status === 'DISPONIVEL' && mesmoIntervalo(h)) === true;
@@ -152,6 +155,23 @@ export async function hashDaBaseDoFechamento(tx: DbExecutor, fechamentoId: strin
     return hashSnapshotContrato({ fechamento: await buscarFechamentoPorId(fechamentoId, tx), adicionais: await listarAdicionaisDoFechamento(fechamentoId, tx) });
 }
 
+/**
+ * F4a (21.14.4, 21.30.3): vínculos e `baseHash` da proposta contra o fechamento travado. Comum ao aceite real, à liberação,
+ * à renovação e a "Reservar horário" com proposta. As condições só do aceite (fluxo, assinaturas, dupla prova, sem
+ * vigência) ficam em aplicarRevisaoInicial. `mensagens` muda só o texto (a liberação usa o da F4).
+ */
+export async function conferirBaseDaProposta(tx: DbExecutor, fechamentoId: string, proposta: RevisaoInicial,
+    mensagens: { vinculos: string; base: string } = {
+        vinculos: 'Vínculos da proposta divergentes.',
+        base: 'O fechamento mudou durante a preparação. Revise a proposta antes de formalizar.' }) {
+    const atual = await buscarFechamentoPorId(fechamentoId, tx);
+    if (!atual || proposta.fechamento.id !== atual.id || atual.clienteId !== proposta.fechamento.clienteId
+        || atual.aniversarianteId !== proposta.fechamento.aniversarianteId) recusar(mensagens.vinculos);
+    if (hashSnapshotContrato({ fechamento: atual, adicionais: await listarAdicionaisDoFechamento(atual.id, tx) }) !== proposta.baseHash)
+        recusar(mensagens.base);
+    return atual;
+}
+
 /** Executada após a segunda assinatura, dentro da transação que cria a Festa. */
 export async function aplicarRevisaoInicial(tx: DbExecutor, v: ContratoVersaoRecord, proposta: RevisaoInicial) {
     const fluxo = (await tx.query<{ versao_vigente_id: string | null; versao_em_preparacao_id: string | null }>(
@@ -160,14 +180,10 @@ export async function aplicarRevisaoInicial(tx: DbExecutor, v: ContratoVersaoRec
     if (fluxo?.versao_vigente_id || fluxo?.versao_em_preparacao_id !== v.id || v.status !== 'ASSINADA'
         || provas.length !== 2 || !provas.some(p => p.parte === 'KIDMAIS') || !provas.some(p => p.parte === 'CLIENTE'))
         recusar('A proposta inicial exige dupla assinatura e nenhuma vigência anterior.');
-    const atual = await buscarFechamentoPorId(v.snapshot.fechamento.id, tx);
-    if (!atual || proposta.fechamento.id !== atual.id || atual.clienteId !== proposta.fechamento.clienteId
-        || atual.aniversarianteId !== proposta.fechamento.aniversarianteId) recusar('Vínculos da proposta divergentes.');
-    if (hashSnapshotContrato({ fechamento: atual, adicionais: await listarAdicionaisDoFechamento(atual.id, tx) }) !== proposta.baseHash)
-        recusar('O fechamento mudou durante a preparação. Revise a proposta antes de formalizar.');
+    const atual = await conferirBaseDaProposta(tx, v.snapshot.fechamento.id, proposta);
     for (const dia of [...new Set([atual.dataEvento, proposta.fechamento.dataEvento])].sort()) await adquirirLockConfirmacaoAgenda(dia, tx);
     const f = proposta.fechamento;
-    if (!(await horarioDaPropostaLivre(tx, f, Boolean(proposta.horarioPersonalizado))))
+    if (!(await horarioDaPropostaLivre(tx, f, Boolean(proposta.horarioPersonalizado), false, await excluirPropriasDaConsulta(tx, f.id, v.id))))
         recusar('Data/horário da proposta indisponível. Nenhuma alteração foi aplicada.');
     // D-LIB-4 (entrada 3): estado documental exigido antes de qualquer escrita (dupla prova nativa, sem vigente).
     const referencia = await referenciaParaCaminho(tx, { fechamentoId: f.id, versaoId: v.id }, 'APLICACAO_REVISAO_INICIAL');

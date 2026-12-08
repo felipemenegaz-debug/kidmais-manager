@@ -15,6 +15,7 @@ WITH conhecidos(documento, versao, hash) AS (VALUES
   ('PRIVACIDADE', '2026-10-22-minuta7', '56bb53751aad6ee1d87f54c6c7c5e6e26748858e8e6e5c824938433a3db1d6fe'),
   ('PRIVACIDADE', '2026-11-15-privacidade', '73912002038a4e1e5573203c7392ee84c747fc2ea35c33ee2cd145bcf96ee9a3'),
   ('PRIVACIDADE', '2026-11-17-privacidade', 'a2b4994f3272e88f20ee695c949cae5532dc243ee1d69d4e9da2afae3da20e43'),
+  ('PRIVACIDADE', '2026-12-02-privacidade', '715289ae57fbc2f964415f6db93c7e50adb7948c1511d5108aef647ad45c5adb'),
   ('TERMOS_USO', '2026-10-07-minuta', 'a87f57c1171e03930cf0b0d10f846d571370264372791d27efa20fa7c02f5918'),
   ('TERMOS_USO', '2026-10-13-minuta', 'b79f469969a540bd7a644565745756bf3ccc62e0c470be1a3b6a398805d3b37d'),
   ('TERMOS_USO', '2026-10-20-minuta', '8568c1afe40d681e7b32de5b093c6e015cea791b482df188d7433fe9487dfb6b'),
@@ -24,7 +25,7 @@ WITH conhecidos(documento, versao, hash) AS (VALUES
   ('TERMOS_USO', '2026-11-25-termos', 'aaf1725fd0475a73bf4717fb551e8d54d271811556105be73cce669fcf1f33bc'),
   ('TERMOS_USO', '2026-12-01-termos', 'a67c15e1e24956ec9e10208e9e0f7e2f206bebf6f3616192695835c95bb27077'),
   ('TERMOS_USO', '2026-12-02-termos', '524847fa7e3c44968ed7b089a31f0cec57b35d9a2a752225ec32c1737c46cc31'),
-  ('PRIVACIDADE', '2026-12-02-privacidade', '715289ae57fbc2f964415f6db93c7e50adb7948c1511d5108aef647ad45c5adb'),
+  ('PRIVACIDADE', '2026-12-07-privacidade', '9d2433d74a2dae38d90dc39745e1d182ef8c999a441745fa2b7ca565a23c37c4'),
   ('DPA', '2026-12-02-dpa', 'dbd2faf35d612fe1e20ac3f46d016b62cf2bc373178d5bfb0387be69dba5cbcb')
 ), usados AS (
   SELECT 'ACEITE'::text AS origem, documento, versao, hash_conteudo::text AS hash FROM aceites_documentos_legais

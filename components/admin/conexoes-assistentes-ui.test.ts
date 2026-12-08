@@ -112,7 +112,7 @@ test('exemplos só das permissões concedidas; financeiro não aparece sem a per
     assert.match(abertura, /quanto cada família deve \(saldo, atraso e próximo vencimento\)/);
     assert.match(abertura, /consulta de follow-up tem permissão própria e inclui nomes, campanhas e rascunhos/);
     assert.match(abertura, /conversão por campanha com a lista de nomes de cada número \(com o financeiro, também os valores/);
-    assert.match(abertura, /permitir a edição do follow-up, o assistente poderá revisar, adiar e concluir ações/);
+    assert.match(abertura, /permitir a edição do follow-up, o assistente poderá revisar, trocar o responsável, adiar e concluir ações/);
 });
 
 test('causa comprovada fica separada das sugestões; falha temporária não pede reconexão', () => {

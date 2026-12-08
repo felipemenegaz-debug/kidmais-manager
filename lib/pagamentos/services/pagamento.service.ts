@@ -273,11 +273,11 @@ export async function criarPagamentoDoFechamento(
 }
 
 /** Marca gravada no histórico e na auditoria quando o plano foi criado sem pessoa (plano financeiro automático). */
-export type MarcaPlanoAutomatico = { gatilho: string; regra: string; dataReferencia: string; autorizacao?: string };
+export type MarcaPlanoAutomatico = { gatilho: string; regra: string; dataReferencia: string };
 
 /**
- * Plano financeiro automático (D-FA): a MESMA criação da rota manual, dentro da transação de quem chama (a assinatura
- * ou a rotina do legado). Não abre transação, não prova tenant por HTTP e não exige usuário: quem chama já segura
+ * Plano financeiro automático (D-FA): a MESMA criação da rota manual, dentro da transação de quem chama (a assinatura).
+ * Não abre transação, não prova tenant por HTTP e não exige usuário: quem chama já segura
  * empresa → configuração da agenda → fechamento → contrato → versão. Por isso NÃO toma a trava da configuração aqui
  * (seria a mesma; a ordem KD114 é de quem chama) e exige que ela já esteja segura (fail-closed). Plano sempre explícito:
  * a sugestão PIX com confirmação é só da tela. Validações, histórico PAGAMENTO_CRIADO, auditoria (ator SISTEMA, origem
