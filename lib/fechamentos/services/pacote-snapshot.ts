@@ -2,6 +2,7 @@ import type { ResumoComercial } from "../../comercial/services";
 import type { DbExecutor } from "../../db/contracts";
 import type { FechamentoRecord } from "../repositories";
 import { FechamentoServiceError } from "./errors.ts";
+import { textoPercentual } from "../../comercial/descontos-dia.ts";
 
 type InclusoRow = { id: string; codigo: string; nome: string };
 type BuffetRow = {
@@ -129,7 +130,8 @@ export async function gravarFotografiaPacoteFechamento(
       preco.id,
       desconto.regraId,
       desconto.regraId ? desconto.codigo : null,
-      desconto.regraId ? desconto.titulo : null,
+      // 154 (Astra r1 P2): o título leva a origem da promoção, mesmo sem a regra do dia (só promoção).
+      desconto.titulo ?? null,
       preco.tipoCalculo,
       preco.convidadosMin,
       preco.convidadosMax,
@@ -225,7 +227,7 @@ export async function gravarCorrecaoFotografiaPacote(
     [
       fechamento.id, pacote.id, pacote.codigo, pacote.nome, pacote.descricao, pacote.duracaoMinutos,
       tabela.id, tabela.codigo, tabela.nome, preco.id, desconto.regraId,
-      desconto.regraId ? desconto.codigo : null, desconto.regraId ? desconto.titulo : null,
+      desconto.regraId ? desconto.codigo : null, desconto.titulo ?? null,
       preco.tipoCalculo, preco.convidadosMin, preco.convidadosMax, preco.categoriaHorario, preco.valor,
       fechamento.categoriaHorario, fechamento.categoriaPrecoAplicada, fechamento.convidados, fechamento.convidadosFaturados,
       fechamento.descontoPercentual, fechamento.valorPacoteBase, fechamento.valorDescontoPacote, fechamento.valorPacoteAplicado,
@@ -269,6 +271,10 @@ type EstadoFotografavel = {
   regra_desconto_pacote_id: string | null;
   regra_codigo: string | null;
   regra_titulo: string | null;
+  regra_percentual?: string | number | null;
+  anterior_regra_id?: string | null;
+  anterior_percentual?: string | number | null;
+  anterior_titulo?: string | null;
   categoria_horario: string;
   categoria_preco_aplicada: string;
   convidados: number;
@@ -282,13 +288,33 @@ type EstadoFotografavel = {
 };
 
 /**
+ * Título do desconto da nova fotografia (Astra r1 P2, 154). O título é o único registro da origem da promoção somada:
+ *   1. o título da cotação, quando o chamador o tem;
+ *   2. sem ele, o da fotografia vigente se a regra e o percentual não mudaram (a revisão da mesma festa mantém o gravado);
+ *   3. o da regra do dia, se o percentual for só o dele; senão, um texto neutro com o percentual (sem atribuir promoção).
+ */
+export function tituloDescontoDaFotografia(
+  atual: Pick<EstadoFotografavel, "regra_desconto_pacote_id" | "regra_titulo" | "regra_percentual" | "desconto_percentual" | "anterior_regra_id" | "anterior_percentual" | "anterior_titulo">,
+  informado?: string | null,
+): string | null {
+  if (informado !== undefined) return informado;
+  const percentual = Number(atual.desconto_percentual);
+  if (atual.anterior_titulo != null && (atual.anterior_regra_id ?? null) === (atual.regra_desconto_pacote_id ?? null)
+    && Number(atual.anterior_percentual) === percentual) return atual.anterior_titulo;
+  if (atual.regra_desconto_pacote_id && (atual.regra_percentual == null || Number(atual.regra_percentual) === percentual)) return atual.regra_titulo;
+  if (percentual > 0) return `Desconto de ${textoPercentual(percentual)}% no pacote`;
+  return atual.regra_desconto_pacote_id ? atual.regra_titulo : null;
+}
+
+/**
  * Depois de persistir o fechamento, grava outra fotografia e troca o ponteiro.
  * A anterior permanece. Sem a tabela 029, não há ponteiro para atualizar.
  */
 export async function fotografarEstadoFechamento(
   tx: DbExecutor,
   fechamentoId: string,
-  contexto: { motivo: string; atorUsuarioId: string | null },
+  /** tituloDesconto: o título da cotação que gerou este estado (com a promoção da 154, quando houver). */
+  contexto: { motivo: string; atorUsuarioId: string | null; tituloDesconto?: string | null },
 ): Promise<{ id: string; empresaId: string | null } | null> {
   const motivo = contexto.motivo.trim();
   if (motivo.length < 3) {
@@ -305,7 +331,9 @@ export async function fotografarEstadoFechamento(
             f.tabela_preco_id, t.codigo AS tabela_codigo, t.nome AS tabela_nome,
             f.preco_pacote_id, pp.tipo_calculo, pp.convidados_min, pp.convidados_max,
             pp.categoria_horario AS categoria_preco_linha, pp.valor AS valor_linha,
-            f.regra_desconto_pacote_id, r.codigo AS regra_codigo, r.titulo AS regra_titulo,
+            f.regra_desconto_pacote_id, r.codigo AS regra_codigo, r.titulo AS regra_titulo, r.percentual AS regra_percentual,
+            s.regra_desconto_pacote_id AS anterior_regra_id, s.desconto_percentual AS anterior_percentual,
+            s.titulo_regra_desconto AS anterior_titulo,
             f.categoria_horario, f.categoria_preco_aplicada, f.convidados, f.convidados_faturados,
             f.desconto_percentual, f.valor_pacote_base, f.valor_desconto_pacote, f.valor_pacote_aplicado,
             f.valor_adicionais, f.valor_tabela
@@ -314,6 +342,7 @@ export async function fotografarEstadoFechamento(
        JOIN tabelas_preco t ON t.id = f.tabela_preco_id
        JOIN precos_pacote pp ON pp.id = f.preco_pacote_id
        LEFT JOIN regras_desconto_pacote r ON r.id = f.regra_desconto_pacote_id
+       LEFT JOIN fechamento_pacote_snapshots s ON s.id = f.pacote_snapshot_vigente_id
       WHERE f.id = $1::uuid
       FOR UPDATE OF f`,
     [fechamentoId],
@@ -359,7 +388,7 @@ export async function fotografarEstadoFechamento(
     [
       fechamentoId, atual.pacote_id, atual.codigo, atual.nome, atual.descricao, atual.duracao_minutos,
       atual.tabela_preco_id, atual.tabela_codigo, atual.tabela_nome, atual.preco_pacote_id, atual.regra_desconto_pacote_id,
-      atual.regra_desconto_pacote_id ? atual.regra_codigo : null, atual.regra_desconto_pacote_id ? atual.regra_titulo : null,
+      atual.regra_desconto_pacote_id ? atual.regra_codigo : null, tituloDescontoDaFotografia(atual, contexto.tituloDesconto),
       atual.tipo_calculo, atual.convidados_min, atual.convidados_max, atual.categoria_preco_linha, atual.valor_linha,
       atual.categoria_horario, atual.categoria_preco_aplicada, atual.convidados, atual.convidados_faturados,
       atual.desconto_percentual, atual.valor_pacote_base, atual.valor_desconto_pacote, atual.valor_pacote_aplicado,

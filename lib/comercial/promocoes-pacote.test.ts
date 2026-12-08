@@ -60,6 +60,10 @@ test("soma com teto de 50%", () => {
   assert.equal(somarDescontos(45, 10), 50);
   assert.equal(somarDescontos(16.15, 0), 16.15);
   assert.equal(somarDescontos(-1, 5), 5);
+  // Astra r1 P1: regra do dia antiga acima de 50% (a tabela aceita até 100%) fica exatamente como antes; a promoção não reduz.
+  assert.equal(somarDescontos(60, 0), 60);
+  assert.equal(somarDescontos(60, 10), 60);
+  assert.equal(somarDescontos(50, 10), 50);
 });
 
 test("frases para o cliente e título gravado", () => {
@@ -71,6 +75,9 @@ test("frases para o cliente e título gravado", () => {
   const aplicada = { id: "a", nome: "Natal Kids", percentual: 10 };
   assert.equal(tituloComPromocao("15% de desconto de segunda a quinta", 15, aplicada), "15% de desconto de segunda a quinta + Natal Kids (10%)");
   assert.equal(tituloComPromocao(null, 0, aplicada), "Natal Kids (10%)");
+  // Astra r1 P3: regra do dia sem título ainda aparece no título gravado.
+  assert.equal(tituloComPromocao(null, 15, aplicada), "15% do dia + Natal Kids (10%)");
+  assert.equal(tituloComPromocao("  ", 15, aplicada), "15% do dia + Natal Kids (10%)");
   assert.equal(tituloComPromocao("15% de desconto de segunda a quinta", 15, null), "15% de desconto de segunda a quinta");
 });
 

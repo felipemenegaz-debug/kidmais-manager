@@ -56,10 +56,16 @@ export function promocaoDoDia(promocoes: readonly PromocaoPacotePublica[], dataF
   return validas[0] ?? null;
 }
 
-/** Soma do desconto do dia com o da promoção, com teto de 50%. */
+/**
+ * Soma do desconto do dia com o da promoção, com teto de 50% na soma. A promoção nunca REDUZ o desconto: sem promoção, ou
+ * com uma regra do dia antiga acima de 50% (a tabela de regras aceita até 100%), vale o desconto do dia como antes.
+ */
 export function somarDescontos(percentualDia: number, percentualPromocao: number): number {
-  const soma = Math.max(0, percentualDia) + Math.max(0, percentualPromocao);
-  return Math.min(TETO_DESCONTO_DIA, Math.round(soma * 100) / 100);
+  const dia = Math.max(0, percentualDia);
+  const promocao = Math.max(0, percentualPromocao);
+  if (promocao === 0) return dia;
+  const soma = Math.min(TETO_DESCONTO_DIA, Math.round((dia + promocao) * 100) / 100);
+  return Math.max(dia, soma);
 }
 
 /** "01/12" de "2026-12-01". */
@@ -91,7 +97,9 @@ export function descricaoPromocao(p: PromocaoPacotePublica): string {
 export function tituloComPromocao(tituloDia: string | null, percentualDia: number, promocao: PromocaoAplicadaPacote | null): string | null {
   if (!promocao) return tituloDia;
   const parte = `${promocao.nome} (${textoPercentual(promocao.percentual)}%)`;
-  return percentualDia > 0 && tituloDia ? `${tituloDia} + ${parte}` : parte;
+  if (!(percentualDia > 0)) return parte;
+  // Regra do dia sem título: ainda assim a origem dos dois percentuais fica escrita ("15% do dia + Natal Kids (10%)").
+  return `${tituloDia?.trim() || `${textoPercentual(percentualDia)}% do dia`} + ${parte}`;
 }
 
 /** Linha do banco (date/smallint[] em texto ou array) → formato público. */
@@ -121,6 +129,12 @@ export function promocoesPublicasDoJson(valor: unknown): PromocoesPublicas | nul
   if (typeof o.hoje !== "string" || !DATA.test(o.hoje)) return null;
   const lista = promocoesDoJson(o.lista);
   return lista.length ? { hoje: o.hoje, lista } : null;
+}
+
+/** Para espalhar na config da tela: `{ promocoes }` só quando há promoção válida (valida o JSON uma vez). */
+export function campoPromocoes(valor: unknown): { promocoes?: PromocoesPublicas } {
+  const promocoes = promocoesPublicasDoJson(valor);
+  return promocoes ? { promocoes } : {};
 }
 
 /** Validação do formato público (a tela não confia no JSON). */

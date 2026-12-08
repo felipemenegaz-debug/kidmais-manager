@@ -62,7 +62,7 @@ import {
   avisoDescontoDoPacote,
 } from "@/lib/comercial/descontos";
 import { descontoSobreBase, textoPercentual, type OrigemDesconto } from "@/lib/comercial/descontos-dia";
-import { promocoesPublicasDoJson } from "@/lib/comercial/promocoes-pacote";
+import { campoPromocoes } from "@/lib/comercial/promocoes-pacote";
 import {
   CONFIG_SEM_RESPOSTA,
   DisponibilidadeConfig,
@@ -565,8 +565,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             pacoteOverrides: [],
             descontos: json.comercial?.descontos ?? [],
             ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
-        ...(promocoesPublicasDoJson(json.comercial?.promocoes) ? { promocoes: promocoesPublicasDoJson(json.comercial?.promocoes)! } : {}),
-            ...(promocoesPublicasDoJson(json.comercial?.promocoes) ? { promocoes: promocoesPublicasDoJson(json.comercial?.promocoes)! } : {}),
+            ...campoPromocoes(json.comercial?.promocoes),
           });
           setCandidatosHorario(candidatosDisponiveis(periodo));
           setPeriodosDoDia(periodos);
@@ -1210,7 +1209,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         pacoteOverrides: origemInterna ? json.comercial?.pacoteOverrides ?? [] : [],
         descontos: json.comercial?.descontos ?? [],
         ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
-        ...(promocoesPublicasDoJson(json.comercial?.promocoes) ? { promocoes: promocoesPublicasDoJson(json.comercial?.promocoes)! } : {}),
+        ...campoPromocoes(json.comercial?.promocoes),
       });
       setHorarioRecusado(null);
       return true;

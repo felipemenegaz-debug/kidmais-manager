@@ -7,6 +7,7 @@ Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os
 ## Regras
 
 - **Soma com teto.** O desconto do dia e o da promoção se somam (15% + 10% = 25%). A soma tem teto de 50%.
+  - O teto só vale quando há promoção. Uma regra de dia antiga acima de 50%, sem promoção, continua cobrando o próprio percentual. Com promoção, o total nunca fica abaixo do desconto do dia sozinho.
 - **Cascata.** O desconto da forma de pagamento (Pix, cartão) continua sendo aplicado depois, sobre o valor já com o desconto do pacote, com os percentuais normais da empresa.
 - **Base.** Cada promoção escolhe a base:
   - `festa`: vale para festas com data dentro do período;
@@ -28,6 +29,7 @@ Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os
 - **Leitura no banco:** `lib/comercial/promocoes-pacote-db.ts`. Sem a 154 instalada, a lista é vazia e a cotação fica exatamente como antes.
 - **Cotação:** `precificarPacote` (`lib/comercial/services/pricing.service.ts`). `desconto.percentual` guarda a soma; `percentualDia` e `promocao {id, nome, percentual}` dizem a origem; o título cita a promoção.
 - **Fechamento:** grava a soma em `desconto_percentual` e o título com o nome da promoção no snapshot. A revisão na mesma festa mantém o percentual gravado (`manterDescontoDoDia`).
+  - Título da nova fotografia: o da cotação, quando há cotação nova. Quando a revisão mantém o percentual gravado, a origem é a da fotografia vigente: o título dela é reaproveitado se a regra e o percentual não mudaram. Se mudaram, o texto fica neutro ("Desconto de 25% no pacote" ou "… mantido da festa fechada") e não atribui o desconto a outra promoção.
 - **Calendários:** a API pública `/api/disponibilidade` e a agenda do painel devolvem `comercial.promocoes {hoje, lista}` só quando há promoção que ainda pode valer. `descontoDoDia`/`descontoEfetivo` somam a promoção do mesmo jeito que a cotação. O preço final é sempre o da cotação.
 - **Cadastro:** `lib/comercial/promocoes-pagamento-admin.ts` e `components/admin/PromocoesPagamento.tsx`.
 
@@ -43,7 +45,11 @@ O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em
 
 - Migration: `database/migrations/20261208_154_promocoes_pacote.sql` (exige a 153 íntegra e recusa reaplicação).
 - Conferências: `database/checks/20261208_154_precheck.sql` e `database/checks/20261208_154_postcheck.sql`.
-- Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa se houver linha com pacote > 0.
+- Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa:
+  - se houver linha com pacote > 0;
+  - se duas promoções antigas ativas da mesma empresa cruzarem o período (a 154 permite, a 153 não). Desative uma delas antes;
+  - se a 154 tiver tentativa ativa no registro.
+- Privilégios: o registro confere, antes de reservar, a posse da tabela e da função `kidmais153_promocao_sem_sobreposicao()`, que a migration remove.
 
 ## Testes
 
