@@ -45,6 +45,12 @@ const nextConfig: NextConfig = {
         source: "/:path((?!e/|e$).*)",
         headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
       },
+      // Padrão fechado para /e: respostas que não passam pelo proxy (o 308 da barra final, por exemplo) saem com
+      // frame-ancestors 'none'; na página canônica o proxy troca pela lista do buffet.
+      {
+        source: "/:path(e/.*|e)",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
+      },
       ...["/admin/:path*", "/desenvolvedor/:path*", "/acesso/:path*", "/clientes/:path*", "/contrato/:path*", "/convite/:path*", "/convites/:path*", "/api/:path*"].map(
         (source) => ({
           source,

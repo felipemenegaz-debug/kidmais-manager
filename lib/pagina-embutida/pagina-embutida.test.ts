@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import pg from "pg";
+import { POOL_ORIGENS } from "../db/postgres.ts";
+import { conexaoDescartavelDoPoolPg } from "../db/transacao-com-prazo.ts";
 import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
 import { paginaEmbutida, paginaPublica } from "../fechamentos/rota-publica.ts";
 import { MAXIMO_ORIGENS, ORIGEM_PERMITIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura } from "./moldura.ts";
 import { CACHE_ERRO_MS, CACHE_MS, PRAZO_MS, limparCacheDasOrigens, lerOrigensDoBanco, origensDaPaginaEmbutida } from "./origens.ts";
+
+const { Pool } = pg;
 
 test("navegação embutida: as três telas ficam em /e/<código>; o resto do fluxo não muda", () => {
   assert.equal(paginaEmbutida("buffet-a"), "/e/buffet-a");
@@ -49,6 +55,7 @@ test("política: só origens válidas, sem repetição, no máximo 3; vazia = ni
   assert.equal(politicaDaMoldura(["http://localhost:3000"]), "frame-ancestors http://localhost:3000");
   assert.equal(politicaDaMoldura(["https://a.com.br:65535"]), "frame-ancestors https://a.com.br:65535");
   assert.equal(politicaDaMoldura(["https://a.com.br:65536"]), POLITICA_FECHADA, "porta acima de 65535");
+  assert.equal(politicaDaMoldura(["https://buffet.123", "https://10.0.0.1"]), POLITICA_FECHADA, "último rótulo numérico (IP) não vale");
 });
 
 test("a validação da origem é a mesma do CHECK kidmais155_origem da migration 155", () => {
@@ -58,7 +65,7 @@ test("a validação da origem é a mesma do CHECK kidmais155_origem da migration
   const banco = (o: string) => o.length <= 270 && alternativas.some((r) => r.test(o));
   const casos = ["https://a.com.br", "https://www.buffet-x.com.br", "https://a.b.c.d.com:65535", "https://a.com.br:99999", "http://localhost", "http://localhost:3000",
     "https://localhost", "http://a.com.br", "https://a.com.br/", "https://a", "https://-a.com", "https://a-.com", "https://a..com", "https://a.com:0", "https://a.com:01", "https://a.com:65536", "https://a.com:70000", "https://a.com:1", "https://a.com:9999", "https://a.com:10000", "https://a.com:59999", "https://a.com:64999", "https://a.com:65499", "https://a.com:65529", "http://localhost:65535", "http://localhost:65536",
-    `https://${"a".repeat(63)}.com`, `https://${"a".repeat(64)}.com`, `https://${"a.".repeat(140)}com`, "HTTPS://a.com", "https://a.com\n", "https://a_b.com", "https://xn--bfet-0ra.com.br"];
+    `https://${"a".repeat(63)}.com`, `https://${"a".repeat(64)}.com`, `https://${"a.".repeat(140)}com`, "HTTPS://a.com", "https://a.com\n", "https://a_b.com", "https://xn--bfet-0ra.com.br", "https://buffet.123", "https://1.2.3.4", "https://a.b2c", "https://a.1com", "https://123.com", "https://a.xn--p1ai"];
   for (const o of casos) assert.equal(ORIGEM_PERMITIDA.test(o) && o.length <= 270, banco(o), o);
 });
 
@@ -147,6 +154,38 @@ test("consulta ao banco sem resposta: no prazo a conexão é descartada (não vo
   assert.deepEqual(fim, { liberada: 0, descartada: 1 });
 });
 
+/** Cliente falso do pg para um Pool real: conecta na hora; a consulta do to_regclass responde que a tabela não existe. */
+class ClienteFalso extends EventEmitter {
+  _queryable = true;
+  _ending = false;
+  connect(cb: (err?: Error) => void) { setImmediate(() => cb()); }
+  query(sql: string) { return Promise.resolve(sql.includes("to_regclass") ? { rows: [{ existe: false }], rowCount: 1 } : { rows: [], rowCount: 0 }); }
+  end(cb?: () => void) { this._ending = true; this.emit("end"); if (cb) setImmediate(cb); return Promise.resolve(); }
+}
+
+test("pool das origens cheio: o pedido sai da fila antes do prazo e não toma nem destrói conexão de ninguém", async () => {
+  assert.ok(POOL_ORIGENS.connectionTimeoutMillis < PRAZO_MS, "a obtenção desiste antes do prazo da leitura");
+  assert.ok(POOL_ORIGENS.max <= 2);
+  limparCacheDasOrigens();
+  const pool = new Pool({ max: 1, connectionTimeoutMillis: 150, idleTimeoutMillis: 0, Client: ClienteFalso as never });
+  try {
+    const presa = await pool.connect();
+    const inicio = Date.now();
+    const ler = lerOrigensDoBanco((registrar) => conexaoDescartavelDoPoolPg(pool as never, registrar), 1_000);
+    assert.deepEqual(await origensDaPaginaEmbutida("buffet-f", ler, 0), []);
+    assert.ok(Date.now() - inicio < 1_000, "desistiu pela obtenção, antes do prazo");
+    assert.equal(pool.waitingCount, 0, "ninguém ficou na fila");
+    presa.release();
+    assert.equal(pool.totalCount, 1);
+    assert.equal(pool.idleCount, 1, "a conexão presa volta ao pool, sem ser destruída");
+    limparCacheDasOrigens();
+    assert.deepEqual(await origensDaPaginaEmbutida("buffet-f", ler, 0), [], "com o pool livre, a leitura passa (tabela ausente)");
+    assert.equal(pool.idleCount, 1);
+  } finally {
+    await pool.end();
+  }
+});
+
 test("pedidos simultâneos do mesmo código esperam a mesma leitura", async () => {
   limparCacheDasOrigens();
   let chamadas = 0;
@@ -177,4 +216,6 @@ test("páginas /e: só as três telas, cada uma pela guarda que exige a polític
   const config = readFileSync("next.config.ts", "utf8");
   assert.match(config, /source: "\/:path\(\(\?!e\/\|e\$\)\.\*\)",\s*headers: \[\{ key: "X-Frame-Options", value: "SAMEORIGIN" \}\]/);
   assert.equal((config.match(/X-Frame-Options/g) ?? []).length, 1, "XFO só na regra que exclui /e");
+  assert.match(config, /source: "\/:path\(e\/\.\*\|e\)",\s*headers: \[\{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" \}\]/,
+    "padrão fechado em /e, trocado pelo proxy na página canônica");
 });

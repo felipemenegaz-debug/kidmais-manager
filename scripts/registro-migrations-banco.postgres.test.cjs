@@ -1702,7 +1702,7 @@ test('155: exige a 146, instala a tabela dos sites da página embutida e o down 
   await assert.rejects(inserir(1, 'https://outro.com.br'), /kidmais155_empresa_posicao/);
   await sql(b, 'DELETE FROM public.pagina_embutida_origens WHERE posicao = 3');
   await assert.rejects(inserir(3, 'https://buffet.com.br'), /kidmais155_empresa_origem/);
-  for (const ruim of ['http://buffet.com.br', 'https://buffet.com.br/', 'https://Buffet.com.br', 'https://localhost', '*', "https://a.com 'unsafe-inline'", 'https://buffet.com.br:65536', 'https://buffet.com.br:0']) {
+  for (const ruim of ['http://buffet.com.br', 'https://buffet.com.br/', 'https://Buffet.com.br', 'https://localhost', '*', "https://a.com 'unsafe-inline'", 'https://buffet.com.br:65536', 'https://buffet.com.br:0', 'https://buffet.123', 'https://10.0.0.1']) {
     await assert.rejects(inserir(3, ruim), /kidmais155_origem/, ruim);
   }
   const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_155_pagina_embutida_origens_down.sql'), 'utf8');

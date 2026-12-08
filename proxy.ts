@@ -38,11 +38,11 @@ async function politicaDaPaginaEmbutida(pathname: string) {
   const codigo = codigoDoCaminhoEmbutido(pathname);
   if (!codigo) return POLITICA_FECHADA;
   try {
-    const [{ origensDaPaginaEmbutida, lerOrigensDoBanco }, { conexaoDescartavelDoPool }] = await Promise.all([
+    const [{ origensDaPaginaEmbutida, lerOrigensDoBanco }, { conexaoDescartavelDoPoolDasOrigens }] = await Promise.all([
       import("./lib/pagina-embutida/origens"),
       import("./lib/db/postgres"),
     ]);
-    return politicaDaMoldura(await origensDaPaginaEmbutida(codigo, lerOrigensDoBanco(conexaoDescartavelDoPool)));
+    return politicaDaMoldura(await origensDaPaginaEmbutida(codigo, lerOrigensDoBanco(conexaoDescartavelDoPoolDasOrigens)));
   } catch {
     return POLITICA_FECHADA;
   }

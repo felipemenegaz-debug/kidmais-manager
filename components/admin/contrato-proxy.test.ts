@@ -22,7 +22,7 @@ const { NextRequest } = servidor;
 /** Banco falso da página embutida: o que a consulta das origens devolve (ou lança) em cada teste. */
 const bancoFalso: { existe: boolean; origens: Record<string, string[]>; falha: boolean; consultas: number } = { existe: true, origens: {}, falha: false, consultas: 0 };
 const dbFalso = {
-  conexaoDescartavelDoPool: async () => {
+  conexaoDescartavelDoPoolDasOrigens: async () => {
     if (bancoFalso.falha) throw new Error('banco fora');
     return {
       liberar: () => undefined,

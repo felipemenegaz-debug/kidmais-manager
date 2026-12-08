@@ -25,7 +25,7 @@ CREATE TABLE public.pagina_embutida_origens (
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais155_posicao CHECK (posicao BETWEEN 1 AND 3),
   CONSTRAINT kidmais155_origem CHECK (char_length(origem) <= 270 AND (
-    origem ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$'
+    origem ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]([a-z0-9-]{0,61}[a-z0-9])?(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$'
     OR origem ~ '^http://localhost(:(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$')),
   CONSTRAINT kidmais155_empresa_posicao UNIQUE (empresa_id, posicao),
   CONSTRAINT kidmais155_empresa_origem UNIQUE (empresa_id, origem)

@@ -400,8 +400,8 @@ const MIGRATIONS = Object.freeze({
       bloqueadas: ['pre_reserva_recebimentos', 'fechamentos', 'configuracao_agenda']}}),
   '155': congelar({escopo: 'sites onde o buffet embute a página pública (iframe): tabela nova pagina_embutida_origens, até 3 origens por empresa; exige a 031 e, no registro, a 146',
     arquivos: [['precheck', 'database/checks/20261208_155_precheck.sql', '2f777e29be3797c951e44a09bc43f266d9db53307e5c65cfd6b1d8131a293a88'],
-      ['migration', 'database/migrations/20261208_155_pagina_embutida_origens.sql', '59784a453cd6c2779756b28e078090cca0d0c54e4e7371414c5524bd4f5309c0'],
-      ['postcheck', 'database/checks/20261208_155_postcheck.sql', '1638bf501a0e176b1b6f44cec2ff66aca5c92904b0465022b9d0ad3561203775']],
+      ['migration', 'database/migrations/20261208_155_pagina_embutida_origens.sql', '28bfb1e0cc3521e110e564c74d27289f74b2053fe4acc97da64bc33641d6b392'],
+      ['postcheck', 'database/checks/20261208_155_postcheck.sql', '741ccd3f01dacf6ef13ec24836bb218420ffea5fb59caa03935f73f4e3cdfb21']],
     criados: [tabela('pagina_embutida_origens'), tabela('kidmais155_empresa_posicao'), tabela('kidmais155_empresa_origem')],
     // Só cria: tabela nova com FK para empresas (REFERENCES) e dois índices únicos nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
