@@ -197,7 +197,7 @@ export async function aplicarRevisaoInicial(tx: DbExecutor, v: ContratoVersaoRec
     const salao = v.snapshot.schemaVersao === 3 ? salaoDoSnapshot(v.snapshot) : null;
     if (salao && !(await escolherSalao(tx, f.id, { caminho: 'APLICACAO_REVISAO_INICIAL', origem: 'ACEITE_PUBLICO', exigido: salao.id })).salao)
         recusar('O salão deste contrato não está mais disponível; o buffet vai enviar uma nova versão.');
-    const fotografia = await fotografarEstadoFechamento(tx, f.id, { motivo: proposta.motivo, atorUsuarioId: null });
+    const fotografia = await fotografarEstadoFechamento(tx, f.id, { motivo: proposta.motivo, atorUsuarioId: null, ...(proposta.resumo?.pacote?.desconto && !proposta.resumo.pacote.desconto.origemGravada ? { tituloDesconto: proposta.resumo.pacote.desconto.titulo ?? null } : {}) });
     await registrarAuditoria({ clienteId: f.clienteId, atorTipo: 'SISTEMA', acao: 'CONTRATO_REVISAO_INICIAL_APLICADA',
         entidadeTipo: 'CONTRATO_VERSAO', entidadeId: v.id, origem: 'CONTRATO_PUBLICO', dadosAntes: atual,
         dadosDepois: { fechamento: f, snapshotHash: v.snapshotHash, pacoteSnapshotId: fotografia?.id ?? null, empresaId: fotografia?.empresaId ?? null }, justificativa: proposta.motivo }, tx);
