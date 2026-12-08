@@ -104,4 +104,10 @@ test("faixa: frase do dia e da promoção juntas; só a promoção também apare
   assert.match(avisoDescontoAgenda({ a: kidmais }, "2026-12-07", natal) ?? "", /segunda a quinta.*Promoção Natal Kids: 10% para festas de 01\/12 a 31\/12\./);
   assert.equal(avisoDescontoAgenda(null, "2026-12-07", natal), "Promoção Natal Kids: 10% para festas de 01/12 a 31/12.");
   assert.equal(avisoDescontoAgenda(null, "2026-12-07", null), null);
+  // Fable r1 P3: no máximo 2 promoções na faixa; o resto vira "e mais N".
+  const varias = (n: number): PromocoesPublicas => ({ ...natal, lista: Array.from({ length: n }, (_, i) => ({ ...natal.lista[0]!, nome: `Promo ${i + 1}` })) });
+  assert.equal((avisoDescontoAgenda(null, "2026-12-07", varias(3))?.match(/Promoção /g) ?? []).length, 2);
+  assert.match(avisoDescontoAgenda(null, "2026-12-07", varias(3)) ?? "", /E mais 1 promoção\.$/);
+  assert.match(avisoDescontoAgenda(null, "2026-12-07", varias(5)) ?? "", /E mais 3 promoções\.$/);
+  assert.doesNotMatch(avisoDescontoAgenda(null, "2026-12-07", varias(2)) ?? "", /E mais/);
 });

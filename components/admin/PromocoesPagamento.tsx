@@ -115,7 +115,7 @@ function Lista({ estado, editando, desativando, aoEditar, aoDesativar }: {
       return <li key={p.id}>
         <span><b>{p.nome}</b> · <small>{p.modeloAntigo && aberta ? 'Modelo antigo: sem efeito' : ROTULO_SITUACAO[p.situacao]}</small></span>
         <span>
-          {p.modeloAntigo ? `Pix e cartão, ${dataBr(p.inicio)} a ${dataBr(p.fim)} (não vale mais; desative e crie uma nova)` : resumoPromocao(p)}
+          {p.modeloAntigo ? `Pix e cartão, ${dataBr(p.inicio)} a ${dataBr(p.fim)}${aberta ? ' (não vale mais; desative e crie uma nova)' : ''}` : resumoPromocao(p)}
           {aberta && <>
             {!p.modeloAntigo && <>{' '}<button type="button" className={styles.chip} disabled={editando === p.id || desativando !== null} onClick={() => aoEditar(p.id)}>Editar</button></>}
             {' '}<button type="button" className={styles.chip} disabled={desativando !== null} onClick={() => aoDesativar(p)}>{desativando === p.id ? 'Desativando…' : 'Desativar'}</button>

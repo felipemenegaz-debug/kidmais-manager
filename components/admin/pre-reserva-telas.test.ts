@@ -465,7 +465,7 @@ function carregarAgenda(adminFetch: (url: string, init: RequestInit) => Promise<
     '@/lib/agenda/disponibilidade': agenda,
     '@/lib/comercial/descontos': { descontoPersonalizadoDaData: () => null, avisoDescontoDoPacote: () => null },
     '@/lib/comercial/descontos-dia': {},
-    '@/lib/comercial/promocoes-pacote': { promocoesPublicasDoJson: () => null },
+    '@/lib/comercial/promocoes-pacote': { campoPromocoes: () => ({}) },
     '@/lib/http/admin-fetch': { adminFetch },
   });
 }
@@ -512,7 +512,7 @@ function carregarAgendaComCausas(causas: (url: URL) => Promise<Response>) {
     '@/lib/agenda/disponibilidade': agenda,
     '@/lib/comercial/descontos': { descontoPersonalizadoDaData: () => null, avisoDescontoDoPacote: () => null },
     '@/lib/comercial/descontos-dia': {},
-    '@/lib/comercial/promocoes-pacote': { promocoesPublicasDoJson: () => null },
+    '@/lib/comercial/promocoes-pacote': { campoPromocoes: () => ({}) },
     '@/lib/http/admin-fetch': { adminFetch },
   });
 }

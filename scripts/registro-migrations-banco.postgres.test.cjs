@@ -1422,6 +1422,17 @@ test('154: exige a 153; aplica e repete; 153 vigente pela 154 no registro e no g
   assert.equal(g.resultado, 'RECUSARIA'); assert.match(g.motivo, /SUCESSORA_PARCIAL 154/);
   const d = await rodar(b, ['--conferir-registro', '--ids', '153,154']);
   assert.match(d.texto, /ESTADO 154 parcial falta kidmais154_dias/); assert.notEqual(d.codigo, 0);
+  // Astra r1 P2: sob a 154, duas promoções antigas (só Pix/cartão) ativas da mesma empresa podem cruzar o período; a 153 proíbe.
+  // O down recusa sob o ACCESS EXCLUSIVE, antes de trocar o gatilho. Sem o registro (banco descartável) para chegar à conferência.
+  await sql(b, 'DROP TABLE public.operacao_migration_tentativas CASCADE');
+  const e = require('node:crypto').randomUUID();
+  await sql(b, "INSERT INTO empresas (id, codigo, nome, status) VALUES ($1::uuid, 'e154-down', 'Empresa 154', 'PROVISIONAMENTO')", [e]);
+  for (const nome of ['Pix Natal', 'Pix Ano Novo']) {
+    await sql(b, `INSERT INTO public.empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual)
+      VALUES ($1::uuid, $2, DATE '2026-12-20', DATE '2027-01-05', 5, 0, 0)`, [e, nome]);
+  }
+  await assert.rejects(sql(b, "SET kidmais.rollback_154 = 'remover-promocoes-pacote-vazias';\n" + down), /cruzando o período/);
+  assert.equal((await sql(b, "SELECT to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL f")).rows[0].f, true, 'nada mudou');
 });
 
 test('bootstrap: repetido = 0; identidade recusada = 1 sem DDL; antecessoras pendentes = 3 sem DDL', {skip: pular}, async () => {

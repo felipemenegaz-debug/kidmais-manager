@@ -56,7 +56,7 @@ export function descontoEfetivo(
   horario: "almoco" | "noite" | "",
   automatico = true,
   configuracaoId?: string | null,
-): { ativo: boolean; percentual: number; origem: "empresa" | "personalizado" | "dia_util" | "promocao" | "nenhum"; titulo: string } {
+): { ativo: boolean; percentual: number; origem: "empresa" | "personalizado" | "dia_util" | "promocao" | "nenhum"; titulo: string; comPromocao?: boolean } {
   const doDia = descontoSemPromocao(config, pacote, dataIso, horario, automatico, configuracaoId);
   // Fase 2 (154): a promoção de pacote soma ao desconto do dia, como a cotação do servidor (teto de 50%; só a maior).
   const promocao = config.promocoes && pacote && dataIso ? promocaoDoDia(config.promocoes.lista, dataIso, config.promocoes.hoje) : null;
@@ -67,6 +67,7 @@ export function descontoEfetivo(
     ativo: pontos > 0,
     percentual: pontos / 100,
     origem: doDia.ativo ? doDia.origem : "promocao",
+    comPromocao: true,
     titulo: tituloComPromocao(doDia.ativo ? doDia.titulo || null : null, pontosDia, promocao) ?? "",
   };
 }

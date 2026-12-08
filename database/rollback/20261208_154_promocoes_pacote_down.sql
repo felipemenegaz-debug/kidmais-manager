@@ -32,6 +32,12 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.empresa_promocoes_pagamento WHERE pacote_percentual > 0) THEN
     RAISE EXCEPTION '154 rollback: há promoções de pacote gravadas';
   END IF;
+  -- A regra da 153 (uma ativa por período, por empresa) não vale sob a 154: recusar se a volta deixaria duas cruzando.
+  IF EXISTS (SELECT 1 FROM public.empresa_promocoes_pagamento a JOIN public.empresa_promocoes_pagamento b
+               ON b.empresa_id = a.empresa_id AND b.id > a.id AND b.ativa AND b.inicio <= a.fim AND a.inicio <= b.fim
+              WHERE a.ativa) THEN
+    RAISE EXCEPTION '154 rollback: há promoções ativas da mesma empresa cruzando o período (proibido na 153)';
+  END IF;
 END $$;
 
 DROP TRIGGER kidmais154_sem_sobreposicao ON public.empresa_promocoes_pagamento;

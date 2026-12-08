@@ -22,7 +22,7 @@ import {
   avisoDescontoDoPacote,
 } from "@/lib/comercial/descontos";
 import { textoPercentual } from "@/lib/comercial/descontos-dia";
-import { promocoesPublicasDoJson } from "@/lib/comercial/promocoes-pacote";
+import { campoPromocoes } from "@/lib/comercial/promocoes-pacote";
 import type {
   DisponibilidadeDataPublica,
   HorarioCandidatoPublico,
@@ -138,7 +138,7 @@ export default function CalendarioDisponibilidade({
         descontos: json.comercial?.descontos ?? [],
         // D4: regras de desconto da empresa (/b/<código>); ausente = caminho atual.
         ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
-        ...(promocoesPublicasDoJson(json.comercial?.promocoes) ? { promocoes: promocoesPublicasDoJson(json.comercial?.promocoes)! } : {}),
+        ...campoPromocoes(json.comercial?.promocoes),
       };
       setConfig(novaConfig);
       onConfigChange?.(novaConfig);

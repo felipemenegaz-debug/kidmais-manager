@@ -300,7 +300,13 @@ test('154: sucessora de corpo da 153 (cadeias 133 → 139 → 150 e 153 → 154)
   // Removido ainda presente com os criados = parcial; um criado só = parcial.
   assert.equal(g.lerEstado('154', linhaEstado('154', true, true)).situacao, 'parcial');
   assert.equal(g.lerEstado('154', linhaEstado('154', i => i === 0)).situacao, 'parcial');
-  assert.deepEqual(d154.privilegios, {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: [], referenciadas: [], executadas: [], bloqueadas: [], lidas: []});
+  // Astra r1 P2: o DROP FUNCTION da 153 exige a posse dela; declarada, a falta de posse recusa antes da reserva (o registro confere
+  // os privilégios logo antes de RESERVANDO), não no meio da transação da migration.
+  assert.deepEqual(d154.privilegios, {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: [], executadas: [], bloqueadas: [], lidas: []});
+  assert.ok(g.sqlPrivilegios('154').includes("ARRAY['kidmais153_promocao_sem_sobreposicao()']::text[]"));
+  assert.match(g.lerPrivilegios('154', {...PRIV_OK, sem_posse_funcoes: ['kidmais153_promocao_sem_sobreposicao()']}).faltas.join('; '), /^posse da função kidmais153_promocao_sem_sobreposicao\(\)$/);
+  const registro = fs.readFileSync(path.resolve(__dirname, 'registro-migrations-banco.cjs'), 'utf8');
+  assert.ok(registro.indexOf('gen.sqlPrivilegios(id)') > 0 && registro.indexOf('gen.sqlPrivilegios(id)') < registro.indexOf("'RESERVANDO'"), 'privilégios antes da reserva');
   // Resolvedor: com a 154 presente, a 153 é conferida pelos arquivos da 154; 154 ausente = os da própria 153; parcial = falha.
   const raiz = path.resolve(__dirname, '..');
   const linhaDe = situacao => async sql => { assert.match(sql, /^\/\* estado-154 \*\//); return linhaEstado('154', situacao === 'presente'); };

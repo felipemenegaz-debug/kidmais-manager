@@ -38,6 +38,8 @@ export type DescontoAplicado = {
   percentualDia?: number;
   /** Promoção de pacote somada (154); null/ausente = nenhuma. */
   promocao?: { id: string; nome: string; percentual: number } | null;
+  /** Revisão da mesma festa manteve o percentual gravado (manterDescontoDoDia): a origem é a da fotografia vigente. */
+  origemGravada?: boolean;
 };
 
 export type ResultadoPrecoPacote = {

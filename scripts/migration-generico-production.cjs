@@ -380,7 +380,7 @@ const MIGRATIONS = Object.freeze({
     // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
   '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154; nenhuma linha muda de valor; exige, no registro, a 153',
-    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', '8d5801ecfc7202a6dc142a68c009ba011046f0fade478df1a9da84beaeba65a6'],
+    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', '45a67069902b453ef98b72b65853ec6d69aef439242458dcb1856fb593e3eb72'],
       ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'f8cd7bfcd0c105e7c9a4a55156a2106e35cdb5c935e2812c17551f3644922937'],
       ['postcheck', 'database/checks/20261208_154_postcheck.sql', '6fc0d04ac8fd2c908409131d387249e19eb42b157da246f9df88fc041e2c5ac3']],
     // Como a 150: criados = as três colunas, a função nova e os três CHECKs novos (pelo nome, na tabela); removidos = a função da 153 e
@@ -392,9 +392,9 @@ const MIGRATIONS = Object.freeze({
       restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_base')],
     removidos: [funcao('kidmais153_promocao_sem_sobreposicao()'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais153_percentuais')],
     // ALTER TABLE (colunas e CHECKs) e DROP/CREATE TRIGGER em empresa_promocoes_pagamento (posse da tabela), CREATE FUNCTION da nova
-    // (CREATE no schema). O DROP FUNCTION da 153 exige a posse dela; pelo critério da 150, `funcoes` declara só as funções substituídas
-    // (CREATE OR REPLACE), e a 153 foi criada pelo mesmo dono da tabela. Sem chave nova, sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: [], referenciadas: []}}),
+    // (CREATE no schema). O DROP FUNCTION da 153 exige a posse dela (Astra r1 P2): declarada em `funcoes`, para a falta de posse
+    // recusar antes da reserva, não no meio da transação. Sem chave nova, sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
 });
 /**
  * Evidência vigente (U2a, Astra r2 critério 1): a 139 substitui o corpo da 133 (pós-filtro). Com a 139 PRESENTE, o postcheck da

@@ -151,7 +151,17 @@ test('revisões: mesma festa mantém o desconto do dia gravado; trocar pacote, d
   const atual = resumo(25, 'r25');
   const mantido = manterDescontoDoDia(atual, gravado, { pacoteId: P1, dataEvento: '2026-12-03', configuracaoAgendaId: 'c1', horarioInicio: '14:00', horarioFim: '18:00' });
   assert.deepEqual([mantido.pacote.desconto.percentual, mantido.pacote.desconto.regraId, mantido.pacote.desconto.titulo, mantido.valorDescontoPacote, mantido.valorTabelaPacoteAplicado, mantido.pacote.valorTabelaAplicado, mantido.valorTotalTabela],
-    [10, 'r10', null, 123.46, 1111.1, 1111.1, 1311.1]);
+    [10, 'r10', 'Desconto de 10% mantido da festa fechada', 123.46, 1111.1, 1111.1, 1311.1]);
+  assert.equal(mantido.pacote.desconto.origemGravada, true, 'a nova fotografia reaproveita a origem da vigente');
+  // 154 (Astra r1 P2): fechada com 15% do dia + promoção A (10%); hoje vale a promoção B, também de 10%. Os percentuais
+  // coincidem, mas a origem não pode virar B: o percentual gravado fica e o título não cita promoção de agora.
+  const comB = { ...resumo(25, 'r10'), pacote: { ...resumo(25, 'r10').pacote, desconto: { ...resumo(25, 'r10').pacote.desconto, titulo: '15% + B (10%)', percentualDia: 15, promocao: { id: 'b', nome: 'B', percentual: 10 } } } };
+  const g25 = { ...gravado, descontoPercentual: 25 };
+  const revB = manterDescontoDoDia(comB, g25, g25);
+  assert.deepEqual([revB.pacote.desconto.percentual, revB.pacote.desconto.titulo, revB.pacote.desconto.origemGravada], [25, 'Desconto de 25% mantido da festa fechada', true]);
+  // A acabou e não há promoção: a cotação de agora dá 15%; fica 25% sem título só do dia.
+  const semA = manterDescontoDoDia({ ...resumo(15, 'r10'), pacote: { ...resumo(15, 'r10').pacote, desconto: { ...resumo(15, 'r10').pacote.desconto, titulo: '15% do dia' } } }, g25, g25);
+  assert.deepEqual([semA.pacote.desconto.percentual, semA.pacote.desconto.titulo], [25, 'Desconto de 25% mantido da festa fechada']);
   // Gravado sem desconto: continua sem (a regra criada depois não entra).
   const zero = manterDescontoDoDia(atual, { ...gravado, regraDescontoPacoteId: null, descontoPercentual: 0 }, gravado);
   assert.deepEqual([zero.pacote.desconto.percentual, zero.pacote.desconto.regraId, zero.pacote.desconto.aplicado, zero.valorDescontoPacote, zero.valorTotalTabela], [0, null, false, 0, 1434.56]);

@@ -9,7 +9,8 @@ BEGIN
     RAISE EXCEPTION '154 requer a 153';
   END IF;
   IF to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL
-     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('kidmais154_percentuais', 'kidmais154_dias', 'kidmais154_base'))
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.empresa_promocoes_pagamento'::regclass
+                 AND conname IN ('kidmais154_percentuais', 'kidmais154_dias', 'kidmais154_base'))
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'empresa_promocoes_pagamento'
                  AND column_name IN ('pacote_percentual', 'dias_semana', 'base')) THEN
     RAISE EXCEPTION '154 já presente ou divergente';

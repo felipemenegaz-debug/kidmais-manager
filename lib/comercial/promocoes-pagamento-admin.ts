@@ -166,6 +166,11 @@ async function maiorDescontoDia(tx: DbExecutor, empresaId: string): Promise<numb
 export async function lerPromocoesAdmin(tx: DbExecutor, tenant: TenantComprovado): Promise<EstadoPromocoes> {
   exigirGestaoNoTenant(tenant, GESTAO);
   if (!await instalada(tx)) return { instalada: false };
+  return lerInstaladas(tx, tenant);
+}
+
+/** Leitura com a 154 já conferida (o POST sonda uma vez só; Astra r1 P3). */
+async function lerInstaladas(tx: DbExecutor, tenant: TenantComprovado): Promise<EstadoPromocoes> {
   const empresaId = tenant.empresaComprovada;
   const hoje = await hojeSaoPaulo(tx);
   // Astra r1 P2-3: vigente e agendadas aparecem SEMPRE (sem limite; não se sobrepõem), na ordem do calendário; o
@@ -235,7 +240,7 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
        VALUES ($1::uuid, $2, $3::date, $4::date, 0, 0, 0, $5, $6::smallint[], $7) RETURNING id::text AS id`,
       [empresaId, novo.nome, novo.inicio, novo.fim, novo.pacotePercentual, novo.diasSemana, novo.base]))).rows[0]!.id;
     await auditar("PROMOCAO_PAGAMENTO_CRIADA", id, null, { ...novo, ativa: true });
-    return lerPromocoesAdmin(tx, tenant);
+    return lerInstaladas(tx, tenant);
   }
 
   // Editar e desativar: a linha tem de ser da empresa da sessão (senão 404, sem revelar que existe) e da versão vista.
@@ -245,7 +250,7 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
   const antes = { ...camposDa(atual), ativa: atual.ativa };
 
   if (pedido.acao === "desativar") {
-    if (!atual.ativa) return lerPromocoesAdmin(tx, tenant);
+    if (!atual.ativa) return lerInstaladas(tx, tenant);
     // Astra r1 P2-4: encerrada não muda, nem para desativada (a tela aberta desde o último dia não reescreve o histórico).
     if (atual.fim < hoje) erro("PROMOCAO_ENCERRADA", "Esta promoção já terminou e não muda mais. Atualize a página.", 409);
     await tx.query(
@@ -253,7 +258,7 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
           SET ativa = false, atualizado_em = GREATEST(clock_timestamp(), atualizado_em + interval '1 microsecond')
         WHERE id = $1::uuid AND empresa_id = $2::uuid`, [atual.id, empresaId]);
     await auditar("PROMOCAO_PAGAMENTO_DESATIVADA", atual.id, antes, { ...camposDa(atual), ativa: false });
-    return lerPromocoesAdmin(tx, tenant);
+    return lerInstaladas(tx, tenant);
   }
 
   const novo = soCampos(pedido);
@@ -264,7 +269,7 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
   if (atual.inicio <= hoje ? novo.inicio !== atual.inicio : novo.inicio < hoje)
     erro("INICIO_NO_PASSADO", atual.inicio <= hoje ? "A promoção já começou: a data de início não muda." : "A promoção não pode começar antes de hoje.", 400);
   if (novo.fim < hoje) erro("PERIODO_INVALIDO", "O fim da promoção não pode ser antes de hoje. Para encerrar agora, desative.", 400);
-  if (JSON.stringify(camposDa(atual)) === JSON.stringify(novo)) return lerPromocoesAdmin(tx, tenant);
+  if (JSON.stringify(camposDa(atual)) === JSON.stringify(novo)) return lerInstaladas(tx, tenant);
   const outra = await sobreposta(tx, empresaId, novo, atual.id);
   if (outra) recusarSobreposicao(outra);
   await comGatilho(() => tx.query(
@@ -274,5 +279,5 @@ export async function salvarPromocaoAdmin(tx: DbExecutor, tenant: TenantComprova
       WHERE id = $1::uuid AND empresa_id = $2::uuid`,
     [atual.id, empresaId, novo.nome, novo.inicio, novo.fim, novo.pacotePercentual, novo.diasSemana, novo.base]));
   await auditar("PROMOCAO_PAGAMENTO_ALTERADA", atual.id, antes, { ...novo, ativa: true });
-  return lerPromocoesAdmin(tx, tenant);
+  return lerInstaladas(tx, tenant);
 }

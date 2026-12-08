@@ -70,10 +70,16 @@ export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefine
   };
 }
 
+const MAX_PROMOCOES_NO_AVISO = 2;
+
 /** Frase da faixa acima do calendário ("Economize 15% escolhendo de segunda a quinta."); null sem desconto à frente. */
 export function avisoDescontoAgenda(regras: DescontosEmpresaPublicos | null | undefined, hojeIso: string, promocoes?: PromocoesPublicas | null): string | null {
   const dia = regras ? avisoEconomize(Object.values(regras).flat(), hojeIso) : null;
-  const promos = (promocoes?.lista ?? []).map((p) => `Promoção ${descricaoPromocao(p)}.`);
+  // Fable r1 P3: a faixa mostra até 2 promoções; as demais viram "e mais N" (a legenda e cada dia mostram todas).
+  const lista = promocoes?.lista ?? [];
+  const promos = lista.slice(0, MAX_PROMOCOES_NO_AVISO).map((p) => `Promoção ${descricaoPromocao(p)}.`);
+  const resto = lista.length - MAX_PROMOCOES_NO_AVISO;
+  if (resto > 0) promos.push(resto === 1 ? "E mais 1 promoção." : `E mais ${resto} promoções.`);
   const frases = [...(dia ? [dia] : []), ...promos];
   return frases.length ? frases.join(" ") : null;
 }

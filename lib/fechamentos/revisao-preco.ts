@@ -1,5 +1,5 @@
 import type { ResumoComercial } from "../comercial/services/models";
-import { descontoSobreBase } from "../comercial/descontos-dia.ts";
+import { descontoSobreBase, textoPercentual } from "../comercial/descontos-dia.ts";
 type Destino = { pacoteId: string; convidados: number; dataEvento: string; horarioInicio: string; horarioFim: string; configuracaoAgendaId: string };
 type Adicional = { codigo: string; quantidade: number };
 /** Correções cadastrais e de buffet não renegociam os preços de um documento histórico. */
@@ -33,15 +33,21 @@ export function manterDescontoDoDia<R extends ResumoComercial>(resumo: R, gravad
   if (!mesmaFesta || !Number.isFinite(percentual)) return resumo;
   const atual = resumo.pacote?.desconto;
   if (!atual) return resumo;
-  if (atual.regraId === gravado.regraDescontoPacoteId && atual.percentual === percentual) return resumo;
+  // 154 (Astra r1 P2): com promoção na cotação de agora, os mesmos percentuais não provam a mesma origem (a promoção gravada
+  // pode ter acabado e outra, de mesmo percentual, começado). Só sem promoção a cotação atual é devolvida como está.
+  if (atual.regraId === gravado.regraDescontoPacoteId && atual.percentual === percentual && !atual.promocao) return resumo;
   const base = resumo.valorTabelaPacoteBase;
   const { valor, aplicado } = descontoSobreBase(base, percentual);
   const mesmaRegra = atual.regraId !== null && atual.regraId === gravado.regraDescontoPacoteId;
+  // A origem gravada fica na fotografia vigente; a nova fotografia a reaproveita (origemGravada, ver
+  // tituloDescontoDaFotografia). Aqui o título só não pode atribuir o desconto mantido a uma promoção de agora.
+  const titulo = mesmaRegra && !atual.promocao && atual.percentual === percentual ? atual.titulo
+    : percentual > 0 ? `Desconto de ${textoPercentual(percentual)}% mantido da festa fechada` : null;
   return {
     ...resumo,
     pacote: { ...resumo.pacote, valorTabelaAplicado: aplicado, desconto: {
       aplicado: percentual > 0, regraId: gravado.regraDescontoPacoteId,
-      codigo: mesmaRegra ? atual.codigo : null, titulo: mesmaRegra ? atual.titulo : null, percentual, valor } },
+      codigo: mesmaRegra ? atual.codigo : null, titulo, percentual, valor, origemGravada: true } },
     valorDescontoPacote: valor,
     valorTabelaPacoteAplicado: aplicado,
     valorTotalTabela: dinheiro(aplicado + resumo.valorAdicionais),
