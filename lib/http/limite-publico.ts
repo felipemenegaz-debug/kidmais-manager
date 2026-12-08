@@ -136,22 +136,21 @@ export async function carregarEmpresasAtivasPor(executor: DbExecutor, limite: nu
 }
 
 /** Chave canônica da empresa do endereço: null = endereço padrão; empresa ATIVA = id; o resto, um balde comum. */
-export async function chaveDaEmpresaPublica(codigo: string | null, carregar: CarregarEmpresasAtivas = carregarEmpresasAtivas, signal?: AbortSignal) {
+export async function chaveDaEmpresaPublica(codigo: string | null, carregar: CarregarEmpresasAtivas = carregarEmpresasAtivas) {
   if (!codigo) return null;
-  const empresaId = await idDaEmpresaPublica(codigo, carregar, undefined, signal);
+  const empresaId = await idDaEmpresaPublica(codigo, carregar);
   return empresaId ? `empresa:${empresaId}` : "empresa-nao-confirmada";
 }
 
 /** null = segue; senão a resposta 429 pronta (no-store, Retry-After). */
 export async function limitarPublico(
-  request: { headers: { get(nome: string): string | null }; nextUrl?: URL; url?: string; signal?: AbortSignal },
+  request: { headers: { get(nome: string): string | null }; nextUrl?: URL; url?: string },
   grupo: GrupoLimite,
   carregar: CarregarEmpresasAtivas = carregarEmpresasAtivas,
 ) {
   const origem = ipDaRequisicao(request);
   const url = request.nextUrl ?? (request.url ? new URL(request.url) : null);
-  // O sinal do pedido o conta como consumidor da carga de empresas (empresas-publicas.ts): de qualquer rota.
-  const espera = limitador.verificar(origem, grupo, await chaveDaEmpresaPublica(url?.searchParams.get("empresa") || null, carregar, request.signal));
+  const espera = limitador.verificar(origem, grupo, await chaveDaEmpresaPublica(url?.searchParams.get("empresa") || null, carregar));
   return espera === null ? null : respostaDoLimite(espera);
 }
 

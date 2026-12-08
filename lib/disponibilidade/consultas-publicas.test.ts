@@ -428,11 +428,18 @@ test("registro frio, pedido já abortado com ?empresa: nenhuma consulta, nem a c
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
-test("registro frio, abortado enquanto a carga espera vaga: ela sai da fila e o SELECT das empresas não sai", async t => {
+test("registro frio, abortado enquanto a carga espera vaga: a carga não é cancelável, roda uma vez pelo limite e o pedido responde 500", async t => {
   ambientePublico(t);
   const liberar = Promise.withResolvers<void>();
-  const atual = executorInstrumentado(true, () => liberar.promise);
-  const { pedir, limite } = rotaComLimitadorReal(atual.db);
+  let emVoo = 0;
+  let maximo = 0;
+  const atual = executorInstrumentado(true, async () => {
+    emVoo += 1;
+    maximo = Math.max(maximo, emVoo);
+    await liberar.promise;
+    emVoo -= 1;
+  });
+  const { pedir, limite, empresaPublicaConfirmada } = rotaComLimitadorReal(atual.db);
   const semEmpresa = Array.from({ length: 6 }, () => pedir());
   for (let i = 0; i < 5; i++) await setImmediate();
   const naFila = limite.estado().naFila;
@@ -442,11 +449,16 @@ test("registro frio, abortado enquanto a carga espera vaga: ela sai da fila e o 
   assert.equal(limite.estado().naFila, naFila + 1, "a carga espera vaga");
   cancelar.abort();
   await setImmediate();
-  assert.equal(limite.estado().naFila, naFila, "abortado, sai da fila na hora");
-  assert.equal((await comEmpresa).status, 500);
+  assert.equal(limite.estado().naFila, naFila + 1, "abortado, a carga continua na fila");
   liberar.resolve();
   for (const resposta of await Promise.all(semEmpresa)) assert.equal(resposta.status, 200);
-  assert.equal(cargasDeEmpresas(atual.consultas), 0);
+  assert.equal((await comEmpresa).status, 500);
+  assert.equal(cargasDeEmpresas(atual.consultas), 1, "uma carga só");
+  assert.equal(maximo, 4, "nunca a 5ª consulta em voo");
+  assert.equal(empresaPublicaConfirmada("buffet-a"), empresaId, "a carga serve aos próximos pedidos");
+  const seguinte = await pedir("buffet-a");
+  assert.equal(seguinte.status, 200);
+  assert.equal(cargasDeEmpresas(atual.consultas), 1, "o seguinte usa o registro, sem nova carga");
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
@@ -478,8 +490,7 @@ test("registro frio, carga compartilhada: A cancela, B ativo recebe a resposta n
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
-// Rodada 4 (Astra r3): quem conta os consumidores da carga é o registro, de qualquer rota; carga cancelada antes do
-// SELECT não gasta o intervalo de recarga.
+// Rodada 5 (Felipe, 08/12/2026): a carga de empresas não é cancelável; quem a espera de outra rota nunca fica sem ela.
 test("registro frio: disponibilidade dispara a carga, outra rota da mesma empresa a espera, a 1ª cancela: a outra recebe a empresa canônica", async t => {
   ambientePublico(t);
   const liberar = Promise.withResolvers<void>();
@@ -509,28 +520,6 @@ test("registro frio: disponibilidade dispara a carga, outra rota da mesma empres
   assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
 });
 
-test("registro frio: carga cancelada antes do SELECT não gasta o intervalo; o próximo pedido carrega já", async t => {
-  ambientePublico(t);
-  const liberar = Promise.withResolvers<void>();
-  const atual = executorInstrumentado(true, () => liberar.promise);
-  const { pedir, limite, empresaPublicaConfirmada } = rotaComLimitadorReal(atual.db);
-  const semEmpresa = Array.from({ length: 6 }, () => pedir());
-  for (let i = 0; i < 5; i++) await setImmediate();
-  const cancelar = new AbortController();
-  const a = pedir("buffet-a", cancelar.signal);
-  for (let i = 0; i < 5; i++) await setImmediate();
-  cancelar.abort();
-  assert.equal((await a).status, 500);
-  assert.equal(empresaPublicaConfirmada("buffet-a"), null, "nada carregado ainda");
-  liberar.resolve();
-  for (const resposta of await Promise.all(semEmpresa)) assert.equal(resposta.status, 200);
-  assert.equal(cargasDeEmpresas(atual.consultas), 0, "o SELECT da carga cancelada não saiu");
-  const b = await pedir("buffet-a");
-  assert.equal(b.status, 200);
-  assert.equal(cargasDeEmpresas(atual.consultas), 1, "dentro dos 30 s, mesmo assim a carga sai para o pedido seguinte");
-  assert.equal(empresaPublicaConfirmada("buffet-a"), empresaId, "resolvida pela chave canônica");
-  assert.deepEqual(limite.estado(), { emVoo: 0, naFila: 0, pedidos: 0 });
-});
 
 test("sem DATABASE_URL (db() lança): 400 no parâmetro inválido e JSON de 500 no pedido válido, com e sem ?empresa", async t => {
   ambientePublico(t);

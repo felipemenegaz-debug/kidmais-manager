@@ -60,17 +60,20 @@ function erroDaConsulta() {
  * dentro dela (sem DATABASE_URL, a carga falha como antes e o código segue desconhecido). A reserva fica para o GET;
  * em 429 ou erro, é devolvida aqui.
  *
- * A carga é UMA para todos os pedidos que a esperam, de qualquer rota pública. Quem conta os consumidores e só a cancela
- * quando o último desiste é o registro (lib/http/empresas-publicas.ts), pelo sinal que ele passa aqui. O pedido que a
- * disparou segue esperando o fim dela mesmo abortado, então a reserva dele (que a carga usa) só volta depois.
+ * A carga NÃO é cancelável (decisão de Felipe, 08/12/2026, r5): é UMA para todos os pedidos que a esperam, de qualquer
+ * rota pública (lib/http/empresas-publicas.ts), um SELECT pequeno no máximo a cada 30 s e sempre pelo limite de 4. Se o
+ * cliente que a disparou desistir, ela roda mesmo assim e serve aos outros e aos próximos. O pedido que a disparou espera
+ * o fim dela antes de seguir para o GET, então a reserva dele (que a carga usa) só é encerrada depois. Cada tentativa de
+ * cancelar parte da carga abria um caso novo (r2 a r4 do Astra); o custo aceito é essa consulta única.
  */
 async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
   if (request.signal?.aborted) return erroDaConsulta();
   const pedido = limiteDaDisponibilidade.entrarPedido();
   if (!pedido) return disponibilidadeOcupada();
   try {
-    const resposta = await limitarPublicoGeral(request, grupo, (limite, signal) =>
-      carregarEmpresasAtivasPor(pedido.executor(db(), signal), limite),
+    // async: db() que lança (sem DATABASE_URL) vira carga falha no registro, nunca exceção fora do try.
+    const resposta = await limitarPublicoGeral(request, grupo, async (limite) =>
+      carregarEmpresasAtivasPor(pedido.executor(db()), limite),
     );
     if (resposta) pedido.encerrar();
     else pedidosAdmitidos.set(request, pedido);

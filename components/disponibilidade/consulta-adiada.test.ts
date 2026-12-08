@@ -92,6 +92,26 @@ test("pedido em andamento é abortado; a resposta dele não atualiza nem encerra
   cancelarSegundo();
 });
 
+test("busca que ignora o aborto e responde DEPOIS da nova: só a nova chama aoResultado e aoFim", async () => {
+  const relogio = relogioManual();
+  const { eventos, retornos } = tela();
+  const respostas: Array<(v: string) => void> = [];
+  // Recebe o sinal mas resolve mesmo abortada (como um fetch que já tinha a resposta em mãos).
+  const buscar = () => new Promise<string>((resolve) => { respostas.push(resolve); });
+  const cancelarPrimeiro = agendarConsulta(buscar, retornos(0), relogio);
+  relogio.avancar(0);
+  cancelarPrimeiro();
+  const cancelarSegundo = agendarConsulta(buscar, retornos(ESPERA_TROCA_DE_MES_MS), relogio);
+  relogio.avancar(ESPERA_TROCA_DE_MES_MS);
+  assert.equal(respostas.length, 2);
+  respostas[1]("nova");
+  await setImmediate();
+  respostas[0]("antiga");
+  await setImmediate();
+  assert.deepEqual(eventos, ["resultado:nova", "fim"], "a resposta antiga, mesmo resolvida, não chega à tela");
+  cancelarSegundo();
+});
+
 test("erro real do último pedido aparece normalmente", async () => {
   const relogio = relogioManual();
   const { eventos, retornos } = tela();

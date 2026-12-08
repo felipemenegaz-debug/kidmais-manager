@@ -16,19 +16,9 @@ const CAPACIDADE = 20_000;
 export const INTERVALO_CARGA_MS = 30_000;
 const confirmadas = new Map<string, string>();
 let ultimaCarga = Number.NEGATIVE_INFINITY;
-/**
- * Carga em curso, compartilhada por todos os pedidos que a esperam, de qualquer rota (08/12/2026, Astra r3). `ativos`
- * conta quem ainda a espera: um pedido sem sinal conta até o fim; um com sinal deixa de contar quando é abortado. A carga
- * só é cancelada (o sinal passado a `carregarAtivas`) quando o ÚLTIMO consumidor desiste.
- */
-let cargaEmCurso: { promessa: Promise<void>; controle: AbortController; ativos: number } | null = null;
+let cargaEmCurso: Promise<void> | null = null;
 
-/**
- * `signal` (opcional) é o cancelamento da carga: dado ao executor da disponibilidade pública, que só o respeita ANTES
- * de a consulta chegar ao banco (lib/disponibilidade/limite-consultas.ts). Uma carga que falha depois de cancelada não
- * consultou nada e não gasta o intervalo de recarga.
- */
-export type CarregarEmpresasAtivas = (limite: number, signal?: AbortSignal) => Promise<Array<{ codigo: string; id: string }>>;
+export type CarregarEmpresasAtivas = (limite: number) => Promise<Array<{ codigo: string; id: string }>>;
 
 export function confirmarEmpresaPublica(codigo: string, empresaId: string) {
   confirmadas.delete(codigo);
@@ -51,15 +41,10 @@ export function estadoDaCarga() {
   return { noTeto: cargaNoTeto, capacidade: CAPACIDADE };
 }
 
-function iniciarCarga(carregarAtivas: CarregarEmpresasAtivas, agora: number) {
-  const anterior = ultimaCarga;
-  ultimaCarga = agora;
-  const controle = new AbortController();
-  const carga = {
-    controle,
-    ativos: 0,
-    promessa: Promise.resolve()
-      .then(() => carregarAtivas(CAPACIDADE, controle.signal))
+function carregar(carregarAtivas: CarregarEmpresasAtivas, agora: number) {
+  if (!cargaEmCurso && agora - ultimaCarga >= INTERVALO_CARGA_MS) {
+    ultimaCarga = agora;
+    cargaEmCurso = carregarAtivas(CAPACIDADE)
       .then((linhas) => {
         if (linhas.length >= CAPACIDADE && !cargaNoTeto) {
           cargaNoTeto = true;
@@ -67,55 +52,21 @@ function iniciarCarga(carregarAtivas: CarregarEmpresasAtivas, agora: number) {
         }
         for (const { codigo, id } of linhas) if (CODIGO_EMPRESA_PUBLICA.test(codigo)) confirmarEmpresaPublica(codigo, id);
       })
-      .catch(() => {
-        // Banco indisponível: o código segue desconhecido; a rota recusa do mesmo jeito. Cancelada por todos os
-        // consumidores: nada chegou ao banco, então o próximo pedido pode carregar já (o intervalo não foi gasto).
-        if (controle.signal.aborted) ultimaCarga = anterior;
-      })
-      .finally(() => { if (cargaEmCurso === carga) cargaEmCurso = null; }),
-  };
-  cargaEmCurso = carga;
-  return carga;
-}
-
-/** Espera a carga em curso (ou dispara uma, se o intervalo permitir) como consumidor; sem carga possível, volta já. */
-async function esperarCarga(carregarAtivas: CarregarEmpresasAtivas, agora: number, signal?: AbortSignal) {
-  if (signal?.aborted) return; // quem já desistiu nem dispara nem segura carga
-  // Carga já cancelada por todos (ainda terminando): não pega carona nela; espera o fim e decide de novo.
-  while (cargaEmCurso?.controle.signal.aborted) await cargaEmCurso.promessa;
-  if (signal?.aborted) return;
-  const carga = cargaEmCurso ?? (agora - ultimaCarga >= INTERVALO_CARGA_MS ? iniciarCarga(carregarAtivas, agora) : null);
-  if (!carga) return;
-  carga.ativos += 1;
-  let saiu = false;
-  const desistir = () => {
-    if (saiu) return;
-    saiu = true;
-    carga.ativos -= 1;
-    if (carga.ativos === 0) carga.controle.abort();
-  };
-  signal?.addEventListener("abort", desistir, { once: true });
-  try {
-    await carga.promessa;
-  } finally {
-    signal?.removeEventListener("abort", desistir);
-    if (!saiu) {
-      saiu = true;
-      carga.ativos -= 1;
-    }
+      .catch(() => undefined) // banco indisponível: o código segue desconhecido; a rota recusa do mesmo jeito
+      .finally(() => { cargaEmCurso = null; });
   }
+  return cargaEmCurso;
 }
 
 /**
  * Id da empresa ATIVA dona do código, ou null. Formato inválido: null sem consulta. Fora do registro: espera a carga
  * em curso ou dispara uma, se o intervalo permitir; senão, null (o código conta como desconhecido até a próxima carga).
- * `signal` = o pedido que espera; abortado, deixa de segurar a carga (ver cargaEmCurso), mas segue esperando o fim dela.
  */
-export async function idDaEmpresaPublica(codigo: string, carregarAtivas: CarregarEmpresasAtivas, agora = Date.now(), signal?: AbortSignal): Promise<string | null> {
+export async function idDaEmpresaPublica(codigo: string, carregarAtivas: CarregarEmpresasAtivas, agora = Date.now()): Promise<string | null> {
   if (!CODIGO_EMPRESA_PUBLICA.test(codigo)) return null;
   const conhecido = confirmadas.get(codigo);
   if (conhecido) return conhecido;
-  await esperarCarga(carregarAtivas, agora, signal);
+  await carregar(carregarAtivas, agora);
   return confirmadas.get(codigo) ?? null;
 }
 
