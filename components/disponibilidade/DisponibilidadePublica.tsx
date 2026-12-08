@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "@/components/fechamento/MarcaPublica";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import FundoFesta from "@/components/site/FundoFesta";
@@ -94,6 +94,7 @@ class AgendaPublicaIndisponivel extends Error {
 
 export default function DisponibilidadePublica({ empresa = null, base }: { empresa?: string | null; base?: string | null } = {}) {
   const marca = useMarcaPublica();
+  const embutida = usePaginaEmbutida();
   const router = useRouter();
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
@@ -254,12 +255,12 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
         .then((r) => r.ok).catch(() => false);
       if (temSaloes) {
         registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "saloes" });
-        router.push(`${paginaPublica("/saloes", empresa, base)}?${params.toString()}`);
+        router.push(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
         return;
       }
     }
     registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "orcamento" });
-    router.push(`${paginaPublica("/orcamento", empresa, base)}?${params.toString()}`);
+    router.push(`${paginaPublica("/orcamento", empresa, base, embutida)}?${params.toString()}`);
   }
 
   return (

@@ -16,7 +16,9 @@ export function apiPublica(caminho: string, empresa?: string | null) {
  */
 export type PaginaPublica = "/fechamento" | "/orcamento" | "/disponibilidade" | "/saloes";
 
-export function paginaPublica(caminho: PaginaPublica, empresa?: string | null, base?: string | null) {
+export function paginaPublica(caminho: PaginaPublica, empresa?: string | null, base?: string | null, embutida = false) {
+  // Página embutida (E1, /e/<código>): só buffets com código próprio; o pedido de orçamento é sempre /orcamento.
+  if (embutida && empresa && base == null) return `${paginaEmbutida(empresa)}${caminho === "/fechamento" ? "/orcamento" : caminho}`;
   const codigo = base ?? empresa;
   const destino = caminho === "/orcamento" && (base != null || !empresa) ? "/fechamento" : caminho;
   return codigo ? `${paginaInicialPublica(codigo)}${destino}` : destino;
@@ -25,6 +27,14 @@ export function paginaPublica(caminho: PaginaPublica, empresa?: string | null, b
 /** Página inicial do buffet: /b/<código>. */
 export function paginaInicialPublica(empresa: string) {
   return `/b/${encodeURIComponent(empresa)}`;
+}
+
+/**
+ * Raiz das páginas que o buffet pode embutir no site dele (iframe): /e/<código>. Só Disponibilidade, Salões e o pedido
+ * de orçamento existem ali; o resto (Meu pedido, Minha festa, proposta, contrato...) abre em aba própria, em /b/.
+ */
+export function paginaEmbutida(empresa: string) {
+  return `/e/${encodeURIComponent(empresa)}`;
 }
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);

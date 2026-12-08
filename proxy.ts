@@ -3,6 +3,7 @@ import { classificarHost, criarContagem, grupoDaRota, type ResultadoProxy } from
 import { decidirEndereco } from "./lib/enderecos/roteamento";
 import { rotear } from "./lib/marketing/dominios/hosts";
 import { pareceListaDeContratos, urlSemBuscaAntiga } from "./components/admin/contrato-url";
+import { CABECALHO_MOLDURA, MOLDURA_CONFERIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura } from "./lib/pagina-embutida/moldura";
 
 const PAGINA_NEUTRA = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endereço em ajuste</title></head><body style="font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#090D1B;color:#F4F4F8;padding:24px;text-align:center"><p>Estamos ajustando o endereço. Tente de novo em alguns minutos.</p></body></html>';
 
@@ -28,7 +29,32 @@ function comIndexacao<T extends NextResponse>(resposta: T): T {
 }
 
 /**
- * Proxy (Next 16, antigo middleware). Três funções:
+ * Página embutida (/e/<código>/...): next.config.ts tira o X-Frame-Options desses caminhos e quem diz que sites podem
+ * mostrá-la num iframe é esta CSP, posta em toda resposta de /e (redirecionamento, 404 e página; a limpeza de
+ * /admin/contratos nunca é /e). A lista vem do banco
+ * só aqui (import dinâmico: os demais caminhos seguem sem banco), com cache curto e falha fechada ('none').
+ */
+async function politicaDaPaginaEmbutida(pathname: string) {
+  const codigo = codigoDoCaminhoEmbutido(pathname);
+  if (!codigo) return POLITICA_FECHADA;
+  try {
+    const [{ origensDaPaginaEmbutida, lerOrigensDoBanco }, { db }] = await Promise.all([
+      import("./lib/pagina-embutida/origens"),
+      import("./lib/db/postgres"),
+    ]);
+    return politicaDaMoldura(await origensDaPaginaEmbutida(codigo, lerOrigensDoBanco(db)));
+  } catch {
+    return POLITICA_FECHADA;
+  }
+}
+
+function comMoldura<T extends NextResponse>(resposta: T, politica: string | null): T {
+  if (politica) resposta.headers.set("Content-Security-Policy", politica);
+  return resposta;
+}
+
+/**
+ * Proxy (Next 16, antigo middleware). Quatro funções (a quarta, a política da página embutida, logo acima):
  *   - Em /admin/contratos, tirar o termo `busca=` de links antigos. Vem primeiro: o termo nunca entra num Location
  *     para outro host. Vale também para o caminho codificado ou com barras a mais, que o Next resolve para a mesma página.
  *   - Troca de host do iA.Fest (lib/enderecos/roteamento.ts): páginas em GET/HEAD recebem 307 sem cache, conforme
@@ -39,10 +65,16 @@ function comIndexacao<T extends NextResponse>(resposta: T): T {
  *     - Ligado: Host da plataforma segue igual; outro Host é reescrito para /sd/<host>/..., que só responde se o domínio
  *       estiver ATIVO no banco e o Host recebido for o mesmo do caminho (painel e APIs internas nunca abrem por domínio
  *       de cliente).
- * Sem banco aqui: a decisão é só pelo Host e pelo caminho (testada sem rede).
+ * Sem banco aqui, salvo a lista de origens da página embutida (só em /e/...): o resto decide pelo Host e pelo caminho
+ * (testado sem rede).
  */
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const host = request.headers.get("host");
+  const embutida = caminhoEmbutido(request.nextUrl.pathname);
+  // O aviso "política posta" só pode vir daqui: o do cliente sai sempre, em qualquer caminho.
+  const cabecalhos = embutida || request.headers.has(CABECALHO_MOLDURA) ? new Headers(request.headers) : null;
+  cabecalhos?.delete(CABECALHO_MOLDURA);
+  const politica = embutida ? await politicaDaPaginaEmbutida(request.nextUrl.pathname) : null;
   // Link antigo da lista de contratos: o termo pode ser o nome de uma pessoa. Sai antes de a aplicação ser entregue, porque
   // a página não consegue responder 307: o AdminShell só monta a tela depois da sessão, e a resposta já saiu como 200.
   // O destino é sempre o caminho canônico: uma variante como `//admin/contratos` nunca vira Location para outro host.
@@ -52,21 +84,27 @@ export function proxy(request: NextRequest) {
   }
   const endereco = decidirEndereco({ metodo: request.method, host, pathname: request.nextUrl.pathname, search: request.nextUrl.search }, process.env);
   if (endereco.tipo === "REDIRECIONAR") {
-    return comContagem(comIndexacao(new NextResponse(null, { status: 307, headers: { Location: endereco.destino, "Cache-Control": "no-store" } })), request, host, "redirecionar");
+    return comContagem(comMoldura(comIndexacao(new NextResponse(null, { status: 307, headers: { Location: endereco.destino, "Cache-Control": "no-store" } })), politica), request, host, "redirecionar");
   }
   if (endereco.tipo === "NEUTRA") {
     const resposta = new NextResponse(PAGINA_NEUTRA, {
       status: 503,
       headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "300", "X-Robots-Tag": "noindex" },
     });
-    return comContagem(resposta, request, host, "neutra");
+    return comContagem(comMoldura(resposta, politica), request, host, "neutra");
   }
   const rota = rotear(host, request.nextUrl.pathname, process.env);
-  if (rota.tipo !== "DOMINIO") return comContagem(comIndexacao(NextResponse.next()), request, host, "passar");
+  if (rota.tipo !== "DOMINIO") {
+    // Só aqui a página /e/ chega a ser montada: o aviso vai junto com a política já posta na resposta.
+    if (embutida && cabecalhos && politica) cabecalhos.set(CABECALHO_MOLDURA, MOLDURA_CONFERIDA);
+    const passar = cabecalhos ? NextResponse.next({ request: { headers: cabecalhos } }) : NextResponse.next();
+    return comContagem(comMoldura(comIndexacao(passar), politica), request, host, "passar");
+  }
   // Reescrita interna (mesma origem do servidor). Atenção local: com `next dev --hostname 127.0.0.1` o Next troca
   // 127.0.0.1 por localhost na URL e passa a tratar toda reescrita do proxy como externa; use --hostname localhost.
   const destino = new URL(`${rota.destino}${request.nextUrl.search}`, request.url);
-  return comContagem(comIndexacao(NextResponse.rewrite(destino)), request, host, "dominio");
+  const reescrita = cabecalhos ? NextResponse.rewrite(destino, { request: { headers: cabecalhos } }) : NextResponse.rewrite(destino);
+  return comContagem(comMoldura(comIndexacao(reescrita), politica), request, host, "dominio");
 }
 
 export const config = {

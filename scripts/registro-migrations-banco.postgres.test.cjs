@@ -1682,3 +1682,31 @@ test('isolamento: BEGIN trocado por REPEATABLE READ = LEITURA_ISOLAMENTO_INVALID
   ok(r, /LEITURA_ISOLAMENTO_INVALIDO/, 1);
   assert.ok(!consultas.includes('SONDAGEM') && !consultas.includes('SENTINELAS'), consultas.join(','));
 });
+
+test('155: exige a 146, instala a tabela dos sites da página embutida e o down recusa com a tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar155 = ['--aplicar-155-autorizado', '--backup', BACKUP];
+  ok(await rodar(b, aplicar155), /ANTECESSORA_PENDENTE 146 sem linha/, 3);
+  assert.equal((await sql(b, "SELECT to_regclass('public.pagina_embutida_origens')::text t")).rows[0].t, null, 'antecessora pendente: nenhuma DDL');
+  for (const id of ['145', '147', '150', '148', '151', '152', '153', '146', '155']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  ok(await rodar(b, aplicar155), /JA_APLICADA_POSTCHECK_PASS 155/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '146,155']), /POSTCHECK 146 PASS[\s\S]*POSTCHECK 155 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  // Até 3 por empresa e a mesma origem uma vez; só https (http só localhost) e sem caminho.
+  const e = (await sql(b, "INSERT INTO public.empresas (codigo, nome, status) VALUES ('buffet-155', 'Buffet 155', 'PROVISIONAMENTO') RETURNING id")).rows[0].id;
+  const inserir = (pos, origem) => sql(b, 'INSERT INTO public.pagina_embutida_origens (empresa_id, posicao, origem) VALUES ($1, $2, $3)', [e, pos, origem]);
+  await inserir(1, 'https://www.buffet.com.br'); await inserir(2, 'https://buffet.com.br'); await inserir(3, 'http://localhost:5555');
+  await assert.rejects(inserir(4, 'https://outro.com.br'), /kidmais155_posicao/);
+  await assert.rejects(inserir(1, 'https://outro.com.br'), /kidmais155_empresa_posicao/);
+  await sql(b, 'DELETE FROM public.pagina_embutida_origens WHERE posicao = 3');
+  await assert.rejects(inserir(3, 'https://buffet.com.br'), /kidmais155_empresa_origem/);
+  for (const ruim of ['http://buffet.com.br', 'https://buffet.com.br/', 'https://Buffet.com.br', 'https://localhost', '*', "https://a.com 'unsafe-inline'"]) {
+    await assert.rejects(inserir(3, ruim), /kidmais155_origem/, ruim);
+  }
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_155_pagina_embutida_origens_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_155 = 'remover-origens-vazias';\n" + down), /tentativa ativa no registro/);
+  await sql(b, 'ALTER TABLE public.pagina_embutida_origens DROP CONSTRAINT kidmais155_posicao');
+  ok(await rodar(b, ['--conferir-155']), /POSTCHECK 155 FALHOU 155: restrição kidmais155_posicao[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
+});

@@ -1,0 +1,43 @@
+/**
+ * Página embutida (E1, D-IF-1..4 de 08/12/2026): quem pode mostrar /e/<código>/... dentro de um iframe.
+ *
+ * Só funções puras, sem banco e sem rede: o proxy usa daqui o código do caminho e a política; a lista de origens vem de
+ * lib/pagina-embutida/origens.ts. Qualquer dúvida vira `frame-ancestors 'none'` (nenhum site pode embutir).
+ */
+import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
+
+/** Cabeçalho que o proxy manda à página para dizer que a política da moldura já foi posta na resposta. */
+export const CABECALHO_MOLDURA = "x-kidmais-pagina-embutida";
+export const MOLDURA_CONFERIDA = "1";
+
+export const MAXIMO_ORIGENS = 3;
+
+/** Mesmo formato do CHECK kidmais155_origem da migration 155 (conferido por teste). */
+export const ORIGEM_PERMITIDA =
+  /^(?:https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+(:[1-9][0-9]{0,4})?|http:\/\/localhost(:[1-9][0-9]{0,4})?)$/;
+
+export const POLITICA_FECHADA = "frame-ancestors 'none'";
+
+/** É uma página embutida? Vale para /e e qualquer coisa abaixo (inclusive caminhos que não abrem nada). */
+export function caminhoEmbutido(pathname: string) {
+  return pathname === "/e" || pathname.startsWith("/e/");
+}
+
+/** Código do buffet em /e/<código>/...; null se o caminho não for de página embutida ou o código estiver fora do formato. */
+export function codigoDoCaminhoEmbutido(pathname: string): string | null {
+  const m = /^\/e\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (!m) return null;
+  let codigo: string;
+  try { codigo = decodeURIComponent(m[1]); } catch { return null; }
+  return CODIGO_EMPRESA_PUBLICA.test(codigo) ? codigo : null;
+}
+
+/**
+ * Política da moldura para a lista guardada pelo buffet. Cada origem é conferida de novo (o banco já confere; isto só
+ * impede que um valor estranho vire diretiva). Lista vazia ou sem nenhuma origem válida: ninguém pode embutir.
+ */
+export function politicaDaMoldura(origens: readonly unknown[]): string {
+  const validas = [...new Set(origens.filter((o): o is string => typeof o === "string" && o.length <= 270 && ORIGEM_PERMITIDA.test(o)))]
+    .slice(0, MAXIMO_ORIGENS);
+  return validas.length ? `frame-ancestors ${validas.join(" ")}` : POLITICA_FECHADA;
+}

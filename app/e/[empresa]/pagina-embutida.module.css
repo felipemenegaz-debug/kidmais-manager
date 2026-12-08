@@ -1,0 +1,18 @@
+.rodape {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px 18px;
+  font-size: 12px;
+}
+
+.rodape a {
+  color: inherit;
+  opacity: .62;
+  text-decoration: none;
+}
+
+.rodape a:hover,
+.rodape a:focus-visible {
+  opacity: .9;
+  text-decoration: underline;
+}

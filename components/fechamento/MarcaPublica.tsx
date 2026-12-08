@@ -7,6 +7,16 @@ import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./MarcaPublica.module.css";
 
 const Contexto = createContext<MarcaPublica>(MARCA_KIDMAIS);
+const Embutida = createContext(false);
+
+/** Páginas /e/<código>: a navegação entre as telas fica dentro do iframe (/e/...); o resto abre em aba própria. */
+export function PaginaEmbutidaProvider({ children }: { children: ReactNode }) {
+  return <Embutida.Provider value={true}>{children}</Embutida.Provider>;
+}
+
+export function usePaginaEmbutida() {
+  return useContext(Embutida);
+}
 
 /** Só os endereços /b/<código> usam o provedor; sem ele, as telas continuam com a marca Kidmais. */
 export function MarcaPublicaProvider({ nome, pagamento, contato = null, children }: { nome: string; pagamento: RegrasPagamento; contato?: ContatoPublico | null; children: ReactNode }) {

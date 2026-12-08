@@ -8,6 +8,8 @@ import * as roteamento from '../../lib/enderecos/roteamento.ts';
 import * as hosts from '../../lib/marketing/dominios/hosts.ts';
 import * as contratoUrl from './contrato-url.ts';
 import { pareceListaDeContratos } from './contrato-url.ts';
+import * as moldura from '../../lib/pagina-embutida/moldura.ts';
+import * as origens from '../../lib/pagina-embutida/origens.ts';
 
 /**
  * Sonda do proxy real com o `NextRequest` do Next: o link antigo da lista de contratos nunca leva o termo a outro host,
@@ -17,7 +19,21 @@ const exigir = createRequire(import.meta.url);
 const servidor = exigir('next/server');
 const { NextRequest } = servidor;
 
-function carregarProxy(): (pedido: unknown) => Response {
+/** Banco falso da página embutida: o que a consulta das origens devolve (ou lança) em cada teste. */
+const bancoFalso: { existe: boolean; origens: Record<string, string[]>; falha: boolean; consultas: number } = { existe: true, origens: {}, falha: false, consultas: 0 };
+const dbFalso = {
+  db: () => ({
+    query: async (sql: string, valores?: unknown[]) => {
+      bancoFalso.consultas++;
+      if (bancoFalso.falha) throw new Error('banco fora');
+      if (sql.includes('to_regclass')) return { rows: [{ existe: bancoFalso.existe }], rowCount: 1 };
+      const lista = bancoFalso.origens[String(valores?.[0])] ?? [];
+      return { rows: lista.map((origem) => ({ origem })), rowCount: lista.length };
+    },
+  }),
+};
+
+function carregarProxy(): (pedido: unknown) => Promise<Response> {
   const fonte = ts.transpileModule(readFileSync('proxy.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -27,13 +43,16 @@ function carregarProxy(): (pedido: unknown) => Response {
     './lib/enderecos/roteamento': roteamento,
     './lib/marketing/dominios/hosts': hosts,
     './components/admin/contrato-url': contratoUrl,
+    './lib/pagina-embutida/moldura': moldura,
+    './lib/pagina-embutida/origens': origens,
+    './lib/db/postgres': dbFalso,
   };
   const modulo = { exports: {} as Record<string, unknown> };
   new Function('require', 'module', 'exports', fonte)((nome: string) => {
     if (!(nome in deps)) throw new Error(`dependência inesperada do proxy: ${nome}`);
     return deps[nome];
   }, modulo, modulo.exports);
-  return modulo.exports.proxy as (pedido: unknown) => Response;
+  return modulo.exports.proxy as (pedido: unknown) => Promise<Response>;
 }
 const proxy = carregarProxy();
 
@@ -48,23 +67,23 @@ const MODOS: Array<[string, Record<string, string>, string]> = [
 ];
 const CHAVES = ['ENDERECOS_MODO', 'ENDERECOS_ORIGEM_ANTIGA', 'ENDERECOS_ORIGEM_NOVA', 'ADMIN_AUTH_ORIGIN', 'MARKETING_DOMINIOS_PERSONALIZADOS', 'KIDMAIS_DEPLOY_ENV'];
 
-function comAmbiente<T>(env: Record<string, string>, fn: () => T): T {
+async function comAmbiente<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
   const antes = Object.fromEntries(CHAVES.map((k) => [k, process.env[k]]));
   for (const k of CHAVES) delete process.env[k];
   Object.assign(process.env, env);
-  try { return fn(); } finally {
+  try { return await fn(); } finally {
     for (const k of CHAVES) { if (antes[k] === undefined) delete process.env[k]; else process.env[k] = antes[k]; }
   }
 }
 
 type Salto = { url: string; status: number; location: string | null; cache: string | null };
 /** Segue os redirecionamentos do proxy, como o navegador, até a resposta que entrega a aplicação (ou 5 saltos). */
-function seguir(inicio: string, metodo = 'GET'): Salto[] {
+async function seguir(inicio: string, metodo = 'GET'): Promise<Salto[]> {
   const saltos: Salto[] = [];
   let url = inicio;
   for (let i = 0; i < 5; i++) {
     const alvo = new URL(url);
-    const resposta = proxy(new NextRequest(url, { method: metodo, headers: { host: alvo.host } }));
+    const resposta = await proxy(new NextRequest(url, { method: metodo, headers: { host: alvo.host } }));
     const location = resposta.headers.get('location');
     saltos.push({ url, status: resposta.status, location, cache: resposta.headers.get('cache-control') });
     if (!location || resposta.status < 300 || resposta.status >= 400) return saltos;
@@ -89,11 +108,11 @@ test('pareceListaDeContratos reconhece as variantes que o Next resolve para a li
 
 for (const [nome, env, origem] of MODOS) {
   for (const metodo of ['GET', 'HEAD']) {
-    test(`proxy, ${nome}, ${metodo}: o termo do link antigo nunca chega a outro host, em nenhuma variante do caminho`, () => {
-      comAmbiente(env, () => {
+    test(`proxy, ${nome}, ${metodo}: o termo do link antigo nunca chega a outro host, em nenhuma variante do caminho`, async () => {
+      await comAmbiente(env, async () => {
         for (const caminho of VARIANTES) {
           const inicio = `${origem}${caminho}?filtro=todas&busca=${TERMO}&b%75sca=outro&contratoId=x`;
-          const saltos = seguir(inicio, metodo);
+          const saltos = await seguir(inicio, metodo);
           const ctx = `${caminho}: ${JSON.stringify(saltos)}`;
           for (const s of saltos) {
             if (!s.location) continue;
@@ -120,10 +139,79 @@ for (const [nome, env, origem] of MODOS) {
   }
 }
 
-test('proxy: sem o termo, a lista segue a troca de host de sempre (nenhum salto a mais)', () => {
-  comAmbiente(MODOS[0][1], () => {
-    const saltos = seguir(`${A}/admin/contratos?filtro=todas`);
+test('proxy: sem o termo, a lista segue a troca de host de sempre (nenhum salto a mais)', async () => {
+  await comAmbiente(MODOS[0][1], async () => {
+    const saltos = await seguir(`${A}/admin/contratos?filtro=todas`);
     assert.equal(saltos.length, 2);
     assert.equal(saltos[0].location, `${N}/admin/contratos?filtro=todas`);
+  });
+});
+
+// Página embutida (E1): a CSP frame-ancestors de /e/<código>/... vem da lista do próprio buffet; o aviso à página só sai daqui.
+const AVISO = `x-middleware-request-${moldura.CABECALHO_MOLDURA}`;
+async function pedir(url: string, cabecalhos: Record<string, string> = {}) {
+  const alvo = new URL(url);
+  return proxy(new NextRequest(url, { headers: { host: alvo.host, ...cabecalhos } }));
+}
+function prepararBanco(estado: Partial<typeof bancoFalso>) {
+  Object.assign(bancoFalso, { existe: true, origens: {}, falha: false, consultas: 0 }, estado);
+  origens.limparCacheDasOrigens();
+}
+
+test('proxy, página embutida: cada buffet só libera as próprias origens; sem lista, ninguém embute', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br', 'https://datas.buffet-a.com.br'], 'buffet-b': [] } });
+  await comAmbiente(MODOS[3][1], async () => {
+    for (const pagina of ['disponibilidade', 'saloes', 'orcamento']) {
+      const a = await pedir(`${A}/e/buffet-a/${pagina}?convidados=40`);
+      assert.equal(a.headers.get('content-security-policy'), 'frame-ancestors https://www.buffet-a.com.br https://datas.buffet-a.com.br', pagina);
+      assert.equal(a.headers.get(AVISO), '1', pagina);
+      const b = await pedir(`${A}/e/buffet-b/${pagina}`);
+      assert.equal(b.headers.get('content-security-policy'), "frame-ancestors 'none'", pagina);
+      assert.ok(!(b.headers.get('content-security-policy') ?? '').includes('buffet-a'), 'nada de outro buffet');
+    }
+    // Cache curto: a mesma página não volta ao banco a cada clique.
+    const antes = bancoFalso.consultas;
+    await pedir(`${A}/e/buffet-a/saloes`);
+    assert.equal(bancoFalso.consultas, antes);
+  });
+});
+
+test('proxy, página embutida: falha fechada (banco fora, 155 ausente, código inválido, valor estranho no banco)', async () => {
+  await comAmbiente(MODOS[3][1], async () => {
+    prepararBanco({ falha: true, origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+    assert.equal((await pedir(`${A}/e/buffet-a/disponibilidade`)).headers.get('content-security-policy'), "frame-ancestors 'none'");
+    prepararBanco({ existe: false, origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+    assert.equal((await pedir(`${A}/e/buffet-a/disponibilidade`)).headers.get('content-security-policy'), "frame-ancestors 'none'");
+    prepararBanco({ origens: { 'buffet-a': ['https://ok.com.br', "* 'unsafe-inline'", 'http://site.com.br', 'https://x.com.br; script-src *'] } });
+    assert.equal((await pedir(`${A}/e/buffet-a/disponibilidade`)).headers.get('content-security-policy'), 'frame-ancestors https://ok.com.br');
+    for (const caminho of ['/e', '/e/', '/e/Buffet-A/disponibilidade', '/e/%20/x', '/e/ab/x', '/e/buffet-a%2Fx/disponibilidade']) {
+      const r = await pedir(`${A}${caminho}`);
+      assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'", caminho);
+    }
+  });
+});
+
+test('proxy, página embutida: o aviso do cliente nunca passa; fora de /e o proxy não põe CSP', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+  await comAmbiente(MODOS[3][1], async () => {
+    for (const caminho of ['/b/buffet-a/disponibilidade', '/admin', '/api/publico/saloes']) {
+      const r = await pedir(`${A}${caminho}`, { [moldura.CABECALHO_MOLDURA]: '1' });
+      assert.equal(r.headers.get(AVISO), null, caminho);
+      assert.ok((r.headers.get('x-middleware-override-headers') ?? '').length > 0, `${caminho}: cabeçalhos refeitos sem o aviso`);
+      assert.equal(r.headers.get('content-security-policy'), null, caminho);
+    }
+    const semAviso = await pedir(`${A}/b/buffet-a/disponibilidade`);
+    assert.equal(semAviso.headers.get('x-middleware-override-headers'), null, 'pedido comum segue sem mexer nos cabeçalhos');
+  });
+});
+
+test('proxy, página embutida: o 307 da troca de host também leva a política', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+  await comAmbiente(MODOS[0][1], async () => {
+    const r = await pedir(`${A}/e/buffet-a/disponibilidade`);
+    assert.equal(r.status, 307);
+    assert.equal(r.headers.get('location'), `${N}/e/buffet-a/disponibilidade`);
+    assert.equal(r.headers.get('content-security-policy'), 'frame-ancestors https://www.buffet-a.com.br');
+    assert.equal(r.headers.get(AVISO), null, 'o redirecionamento não monta página');
   });
 });

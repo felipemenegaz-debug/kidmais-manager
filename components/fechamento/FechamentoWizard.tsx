@@ -21,7 +21,7 @@ import { ATALHOS_CONVIDADOS, erroConvidadosEmpresa, erroConvidadosFechamento } f
 import { apiPublica, paginaPublica } from '@/lib/fechamentos/rota-publica';
 import { centavosComerciais, validarPretensaoPix } from "@/lib/comercial/condicao-pagamento";
 import CalendarioDisponibilidade from "./CalendarioDisponibilidade";
-import { MarcaPublicaCabecalho, useMarcaPublica } from "./MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "./MarcaPublica";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
@@ -295,6 +295,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   empresa?: string | null; logo?: string | null; base?: string | null; ativacaoMeta?: number; empresaIdMeta?: string;
 } = {}) {
   const marca = useMarcaPublica();
+  const embutida = usePaginaEmbutida();
   // Código público do buffet para o Umami; no endereço global, o rótulo EMPRESA_GLOBAL.
   const empresaEvento = empresa ?? base ?? (marca.kidmais ? EMPRESA_GLOBAL : null);
   // Endereço por empresa: regras entregues pela página (servidor). Endereço atual: regras da empresa configurada,
@@ -516,12 +517,12 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
 
       // O fluxo público oficial sempre começa em Disponibilidade.
       if (!interna && (!origemDisponibilidade || !convidadosParam)) {
-        router.replace(paginaPublica("/disponibilidade", empresa, base) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
+        router.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
         return;
       }
 
       if (origemDisponibilidade && !parametrosDisponibilidadeValidos) {
-        router.replace(paginaPublica("/disponibilidade", empresa, base) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
+        router.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
         return;
       }
 
@@ -589,7 +590,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             if (situacao.tipo !== "livre") {
               // R-D1: salão que deixou de servir → aviso e volta à escolha (nunca segue com outro em silêncio).
               params.set("aviso", "salao");
-              router.replace(`${paginaPublica("/saloes", empresa, base)}?${params.toString()}`);
+              router.replace(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
               return;
             }
             setSalaoPreferido(situacao.salao);
@@ -622,7 +623,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     return () => {
       cancelado = true;
     };
-  }, [router, empresa, base, empresaIdMeta]);
+  }, [router, empresa, base, embutida, empresaIdMeta]);
 
   // Início e fim do candidato escolhido (a agenda é a fonte; nada é recalculado na tela).
   const intervaloSelecionado = useMemo(
@@ -1448,7 +1449,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     const p = new URLSearchParams(window.location.search);
     p.set("convidados", String(convidados));
     p.delete("aviso");
-    return `${paginaPublica("/saloes", empresa, base)}?${p.toString()}`;
+    return `${paginaPublica("/saloes", empresa, base, embutida)}?${p.toString()}`;
   };
 
   // S-C: novo número no chip: a cotação é refeita (a chave inclui os convidados) e o horário é revalidado; se o pacote
@@ -1570,7 +1571,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       if (!resposta.ok) {
         const falha = await resposta.json().catch(() => null);
         // E2b: salão recusado no envio (genérico ou com motivo) → volta à escolha de salões, sem pré-selecionar nada.
-        const volta = destinoDaRecusaDoSalao(base ?? empresa, new URLSearchParams(window.location.search), enviado, falha);
+        const volta = destinoDaRecusaDoSalao(base ?? empresa, new URLSearchParams(window.location.search), enviado, falha, embutida && base == null);
         if (volta) {
           router.replace(volta);
           return;
@@ -1633,7 +1634,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           <p className={styles.successText}>
             {erro || "O horário selecionado não está mais disponível."}
           </p>
-          <a className={styles.primaryButton} href={paginaPublica("/disponibilidade", empresa, base) + (convidados ? `?convidados=${convidados}` : "")}>
+          <a className={styles.primaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
             Voltar para disponibilidade
           </a>
         </section>
@@ -1704,7 +1705,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           </p>
           </>}
           {!marca.kidmais && <ContatoEmpresa nome={marca.nome} contato={marca.contato} titulo={`Fale com ${marca.nome}`} />}
-          {!origemInterna && <a className={`${styles.secondaryButton} ${styles.smallMuted}`} href={base == null && empresa ? `/b/${encodeURIComponent(empresa)}/meu-pedido` : "/meu-pedido"}>Meu pedido</a>}
+          {!origemInterna && <a className={`${styles.secondaryButton} ${styles.smallMuted}`} href={base == null && empresa ? `/b/${encodeURIComponent(empresa)}/meu-pedido` : "/meu-pedido"}{...(embutida ? { target: "_blank", rel: "noreferrer" } : {})}>Meu pedido</a>}
         </section>
       </main>
     );
@@ -1768,7 +1769,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
               <div className={styles.packageIntro}>
               {preselecaoDisponibilidade && form.dataFesta && intervaloSelecionado ? (
                 <div className={styles.infoBox}>
-                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base) + (convidados ? `?convidados=${convidados}` : "")}>
+                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
                     Alterar data ou horário
                   </a>
                 </div>
@@ -1888,7 +1889,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                     {form.dataFesta.split("-").reverse().join("/")} · {horario}.
                     A consulta não reservou a data e o horário será revalidado novamente antes da confirmação.
                   </p>
-                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base) + (convidados ? `?convidados=${convidados}` : "")}>
+                  <a className={styles.secondaryButton} href={paginaPublica("/disponibilidade", empresa, base, embutida) + (convidados ? `?convidados=${convidados}` : "")}>
                     Alterar data ou horário
                   </a>
                 </div>

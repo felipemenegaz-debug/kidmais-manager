@@ -79,6 +79,11 @@ export function rotaPublicaDoCaminho(entrada: unknown): RotaPublica | typeof ROT
     if (!terceira) return "/buffet";
     return Object.hasOwn(PAGINAS, terceira) ? PAGINAS[terceira] : ROTA_DESCONHECIDA;
   }
+  // Página embutida no site do buffet (/e/<código>/...): mesmas telas, sem página inicial.
+  if (primeira === "e") {
+    if (!segunda || !terceira || partes.length > 3) return ROTA_DESCONHECIDA;
+    return Object.hasOwn(PAGINAS, terceira) ? PAGINAS[terceira] : ROTA_DESCONHECIDA;
+  }
   if (primeira === "convite") return partes.length <= 2 ? "/convite" : ROTA_DESCONHECIDA;
   if (partes.length !== 1) return ROTA_DESCONHECIDA;
   if (primeira === "buffet") return "/buffet";

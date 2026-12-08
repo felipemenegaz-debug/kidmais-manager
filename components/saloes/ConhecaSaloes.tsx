@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
-import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "@/components/fechamento/MarcaPublica";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import type { SalaoPublico } from "@/lib/agenda/salao-publico";
 import { linkContatoBuffet } from "@/components/disponibilidade/convidados-tela";
@@ -87,6 +87,7 @@ function Cartao({ salao, empresa, recomendado, motivo, selecionado, onEscolher, 
 
 export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const marca = useMarcaPublica();
+  const embutida = usePaginaEmbutida();
   const router = useRouter();
   const [params, setParams] = useState<URLSearchParams | null>(null);
   const [lista, setLista] = useState<ListaPublica | null>(null);
@@ -108,7 +109,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       const seguir = () => {
         const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
         for (const k of PARAMETROS) { const v = atuais.get(k); if (v) p.set(k, v); }
-        router.replace(`${paginaPublica("/orcamento", empresa)}?${p}`);
+        router.replace(`${paginaPublica("/orcamento", empresa, null, embutida)}?${p}`);
       };
       try {
         const r = await fetch(apiPublica(`/api/publico/saloes?${consulta}`, empresa), { cache: "no-store" });
@@ -135,7 +136,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       }
     })();
     return () => { cancelado = true; };
-  }, [empresa, router]);
+  }, [empresa, embutida, router]);
 
   const organizados = useMemo(() => (lista ? organizar(lista) : null), [lista]);
   const comparacao = useMemo(() => (organizados && organizados.principais.length > 1 ? diferencas(organizados.principais) : []), [organizados]);
@@ -147,10 +148,10 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
     const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
     for (const k of PARAMETROS) { const v = params.get(k); if (v) p.set(k, v); }
     p.set("salao", escolhido.id);
-    router.push(`${paginaPublica("/orcamento", empresa)}?${p}`);
+    router.push(`${paginaPublica("/orcamento", empresa, null, embutida)}?${p}`);
   }
 
-  const voltar = paginaPublica("/disponibilidade", empresa) + (convidados > 0 ? `?convidados=${convidados}` : "");
+  const voltar = paginaPublica("/disponibilidade", empresa, null, embutida) + (convidados > 0 ? `?convidados=${convidados}` : "");
 
   return (
     <main className={styles.page}>

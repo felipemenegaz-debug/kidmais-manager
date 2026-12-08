@@ -437,3 +437,15 @@ test("com o script carregado, envia já limpo e nunca lança erro", () => {
   assert.equal(registrarEventoPublico("inventado" as never, {}, janela), false);
   assert.equal(registrarPaginaPublica("/buffet", undefined), false);
 });
+
+test("página embutida (/e/<código>/...): mesmos nomes de rota, sem página inicial e sem copiar o código", () => {
+  for (const [entrada, esperado] of [
+    ["/e/buffet-a/disponibilidade?convidados=40", "/disponibilidade"],
+    ["/e/buffet-a/saloes", "/saloes"],
+    ["/e/buffet-a/orcamento", "/orcamento"],
+    ["/E/BUFFET-A/ORCAMENTO", "/orcamento"],
+  ] as const) assert.equal(rotaPublicaDoCaminho(entrada), esperado, entrada);
+  for (const entrada of ["/e", "/e/buffet-a", "/e/buffet-a/", `/e/buffet-a/orcamento/${TOKEN}`, "/e/buffet-a/constructor", `/e/${TOKEN}/x`]) {
+    assert.equal(rotaPublicaDoCaminho(entrada), ROTA_DESCONHECIDA, entrada);
+  }
+});
