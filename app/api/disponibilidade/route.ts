@@ -53,52 +53,31 @@ function erroDaConsulta() {
   );
 }
 
-// A carga de empresas do registro frio é UMA para todos os pedidos que a esperam (lib/http/empresas-publicas.ts): ela
-// só é cancelada quando todos os pedidos da disponibilidade que estão no limite público agora foram abortados. Assim o
-// cancelamento de um nunca derruba a carga que outro pedido ativo espera.
-const esperandoLimite = new Set<AbortSignal>();
-let cancelarCarga: (() => void) | null = null;
-
-function revisarCarga() {
-  if (cancelarCarga && ![...esperandoLimite].some((signal) => !signal.aborted)) cancelarCarga();
-}
-
 /**
  * Limite público com a admissão ANTES dele: com o registro de empresas frio, o limite público carrega as empresas
  * ativas pelo banco; aqui essa carga sai pelo limite de consultas, na reserva do pedido que a disparou. Pedido já
  * abortado = nenhuma consulta; fila cheia = 503 sem consultar nada. O executor só é criado quando a carga é pedida e
  * dentro dela (sem DATABASE_URL, a carga falha como antes e o código segue desconhecido). A reserva fica para o GET;
  * em 429 ou erro, é devolvida aqui.
+ *
+ * A carga é UMA para todos os pedidos que a esperam, de qualquer rota pública. Quem conta os consumidores e só a cancela
+ * quando o último desiste é o registro (lib/http/empresas-publicas.ts), pelo sinal que ele passa aqui. O pedido que a
+ * disparou segue esperando o fim dela mesmo abortado, então a reserva dele (que a carga usa) só volta depois.
  */
 async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
-  const signal = request.signal ?? new AbortController().signal;
-  if (signal.aborted) return erroDaConsulta();
+  if (request.signal?.aborted) return erroDaConsulta();
   const pedido = limiteDaDisponibilidade.entrarPedido();
   if (!pedido) return disponibilidadeOcupada();
-  esperandoLimite.add(signal);
-  signal.addEventListener("abort", revisarCarga);
   try {
-    const resposta = await limitarPublicoGeral(request, grupo, async (limite) => {
-      const controle = new AbortController();
-      const cancelar = () => controle.abort();
-      cancelarCarga = cancelar;
-      try {
-        revisarCarga();
-        return await carregarEmpresasAtivasPor(pedido.executor(db(), controle.signal), limite);
-      } finally {
-        if (cancelarCarga === cancelar) cancelarCarga = null;
-      }
-    });
+    const resposta = await limitarPublicoGeral(request, grupo, (limite, signal) =>
+      carregarEmpresasAtivasPor(pedido.executor(db(), signal), limite),
+    );
     if (resposta) pedido.encerrar();
     else pedidosAdmitidos.set(request, pedido);
     return resposta;
   } catch (erro) {
     pedido.encerrar();
     throw erro;
-  } finally {
-    esperandoLimite.delete(signal);
-    signal.removeEventListener("abort", revisarCarga);
-    revisarCarga();
   }
 }
 
