@@ -51,7 +51,10 @@ export async function atualizarFollowup(tx: DbExecutor, tenant: TenantComprovado
   const soAcao = opcoes.responsavelSoDaAcao === true;
   // Quem viu o rascunho com dados ocultos (o MCP) pode devolver a cópia que leu, maior que o original; o limite vale
   // para o texto gravado, conferido depois de reconhecer a cópia.
-  const cmd = (opcoes.rascunhoVisto ? atualizarMcpSchema : atualizarSchema).parse(entrada);
+  const lido = (opcoes.rascunhoVisto ? atualizarMcpSchema : atualizarSchema).parse(entrada);
+  // O banco devolve UUID em minúsculas (id::text). Um UUID válido em maiúsculas (o assistente pode mandar assim) não
+  // acharia o cartão na fila (conflito falso) e pareceria troca de responsável no histórico: compara-se em minúsculas.
+  const cmd = { ...lido, alvo: { ...lido.alvo, id: lido.alvo.id.toLowerCase() }, responsavelId: lido.responsavelId.toLowerCase() };
   const empresa = tenant.empresaComprovada;
   if (cmd.alvo.tipo === 'FECHAMENTO') await travarConfiguracaoAgenda(tx, empresa, { modo:'COMPARTILHADA', linha:'JA_TRAVADA' });
   // MCP (semCadastro): a escrita se limita à ação; o cartão sem cliente é recusado antes de qualquer gravação, e o adiar

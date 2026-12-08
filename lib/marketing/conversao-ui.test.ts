@@ -108,3 +108,28 @@ test("partes da taxa: numerador e denominador separados; porcentagem só com bas
   assert.equal(partesDaTaxa({ numerador: 0, denominador: 0, valor: null, semDados: true, basePequena: false }), null);
   assert.equal(partesDaTaxa(undefined), null);
 });
+
+test("soma das linhas × Total: só colunas que contam pessoas, e só quando a soma passa (resumo real com a mesma pessoa em duas origens)", async () => {
+  const { somaDasLinhasPassaDoTotal, NOTA_SOMA_DAS_LINHAS } = await import("./conversao-ui.ts");
+  const { montarResumoConversao } = await import("./conversao-campanha.ts");
+  const op = (id: string, extra: Record<string, unknown>) => ({
+    id, tipo: "CONTATO" as const, contatoId: id, fechamentoId: null, clienteId: null, nome: id, clienteChave: null, telefone: null, clienteTelefone: null,
+    contatoEm: "2026-11-10", inicioEm: "2026-11-10", canal: "FORMULARIO_SITE", campanhaId: null, campanhaNome: null, origemCodigo: "INSTAGRAM",
+    fonteAtribuicao: "CONTATO" as const, atribuicaoAlvo: null, propostaRegistradaEm: null, propostaConversaEm: null, propostaInferidaEm: null,
+    perdida: false, perdidaEm: null, perdaMotivo: null, anonimizado: false, atribuicaoOculta: false, ...extra,
+  });
+  const filtro = { empresaId: "e", de: "2026-11-01", ate: "2026-11-30", permissoes: { valores: true }, agora: new Date("2027-01-31T15:00:00Z") };
+  const base = (ops: ReturnType<typeof op>[]) => ({ medidoDesde: "2026-11-01", oportunidades: ops, contratos: [], lancamentos: [], sinais: [], correcoes: [], conversasSemCartao: 0 });
+  // Ana tem dois cartões, um por origem: 1 + 1 nas linhas, 1 pessoa no Total.
+  const repetida = montarResumoConversao(base([op("a1", { clienteChave: "ana" }), op("a2", { clienteChave: "ana", origemCodigo: "INDICACAO" })]), filtro);
+  assert.deepEqual([repetida.safra.linhas.map((l) => l.indicadores.contatos.quantidade), repetida.safra.total.indicadores.contatos.quantidade], [[1, 1], 1]);
+  assert.equal(somaDasLinhasPassaDoTotal(repetida.safra, COLUNAS_SAFRA), true);
+  assert.equal(somaDasLinhasPassaDoTotal(repetida.movimento, COLUNAS_MOVIMENTO), false);
+  // Pessoas diferentes: a soma fecha com o Total, sem explicação.
+  const distintas = montarResumoConversao(base([op("a1", { clienteChave: "ana" }), op("b1", { clienteChave: "bia", origemCodigo: "INDICACAO" })]), filtro);
+  assert.equal(somaDasLinhasPassaDoTotal(distintas.safra, COLUNAS_SAFRA), false);
+  // Coluna que não conta pessoas (pedidos, contratos) nunca dispara, mesmo com soma maior.
+  const naoPessoa = { linhas: [{ indicadores: { x: { unidade: "CONTRATO", quantidade: 5 } } }], total: { indicadores: { x: { unidade: "CONTRATO", quantidade: 1 } } } };
+  assert.equal(somaDasLinhasPassaDoTotal(naoPessoa as never, [{ indicador: "x" }, { indicador: "ausente" }]), false);
+  assert.doesNotMatch(NOTA_SOMA_DAS_LINHAS, /safra|dedup|indicador/i, "linguagem humana");
+});
