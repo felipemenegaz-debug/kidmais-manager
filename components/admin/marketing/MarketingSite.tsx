@@ -215,6 +215,11 @@ export default function MarketingSite() {
         <AdminPrimaryButton type="button" carregando={ocupado} onClick={() => void acao({ acao: 'criar', unidadeId: unidadeId || null, ...(slug ? { slug } : {}) }, 'Site criado como rascunho.', { aoConcluir: () => { setSlugEditado(null); } })}>Criar rascunho</AdminPrimaryButton>
       </div> : <p className={styles.muted}>Seu acesso não inclui editar o site.</p>}
     </section>}
+    {/* Agenda no site próprio do buffet (E2): vale para a empresa inteira e não depende de existir o site do iA.Fest. */}
+    {dados && !dados.site && <section aria-labelledby="titulo-no-seu-site">
+      <h2 id="titulo-no-seu-site" className={styles.tituloSecao}>Já tem site próprio? Mostre a sua agenda nele</h2>
+      <AbaNoSeuSite podeEditar={podeEditar} />
+    </section>}
 
     {dados?.site && conteudo && previaConteudo && <>
       <div className={styles.barraFixa} style={{ position: 'sticky', top: 0, bottom: 'auto', marginBottom: 16 }}>

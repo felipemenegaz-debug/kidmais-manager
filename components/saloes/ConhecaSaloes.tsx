@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
@@ -144,6 +144,12 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const organizados = useMemo(() => (lista ? organizar(lista) : null), [lista]);
   const comparacao = useMemo(() => (organizados && organizados.principais.length > 1 ? diferencas(organizados.principais) : []), [organizados]);
   const escolhido = organizados?.principais.find((s) => s.id === selecionado) ?? null;
+  // Página embutida: a barra não é fixa (o iframe tem a altura do conteúdo); ao escolher, leva o visitante até ela.
+  const barra = useRef<HTMLDivElement>(null);
+  const escolhidoId = escolhido?.id ?? null;
+  useEffect(() => {
+    if (embutida && escolhidoId) barra.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [embutida, escolhidoId]);
   const mesFotos = mesPorExtenso(lista?.saloes.find((s) => s.mesDasFotos)?.mesDasFotos ?? null);
 
   function continuar() {
@@ -229,7 +235,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       </div>
 
       {escolhido ? (
-        <div className={styles.barra}>
+        <div ref={barra} className={styles.barra}>
           <span>Salão de preferência: <strong>{escolhido.nome}</strong></span>
           <button type="button" onClick={continuar} disabled={indo} aria-busy={indo || undefined}>{indo ? "Abrindo…" : <>Continuar com {escolhido.nome} →</>}</button>
         </div>

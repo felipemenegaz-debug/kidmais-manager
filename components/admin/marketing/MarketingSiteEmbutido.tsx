@@ -19,7 +19,7 @@ const ROTULO_TELA: Record<TelaDoCodigo, string> = { disponibilidade: 'Datas livr
 export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
   const { dados, falha, carregando, recarregar, setDados } = useMarketing<Cadastro>(URL_API);
   const [digitado, setDigitado] = useState('');
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<{ texto: string; doCampo: boolean } | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [tela, setTela] = useState<TelaDoCodigo>('disponibilidade');
@@ -32,16 +32,17 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
       <p className={styles.muted}>Esta função ainda não está disponível. Tente de novo mais tarde.</p></section>;
   }
 
-  async function salvar(origens: string[], sucesso: string) {
+  async function salvar(origens: string[], sucesso: string, doCampo = false) {
     if (!dados) return false;
     setOcupado(true); setErro(null); setAviso(null);
     try {
+      const antes = dados.origens.join(" ");
       const novo = await enviarMarketing<Cadastro>(URL_API, { anteriores: dados.origens, origens });
       setDados(novo);
-      setAviso(sucesso);
+      setAviso(novo.origens.join(" ") === antes ? 'Esse site já estava liberado.' : sucesso);
       return true;
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não foi possível salvar.');
+      setErro({ texto: e instanceof Error ? e.message : 'Não foi possível salvar.', doCampo });
       if ((e as { codigo?: string }).codigo === 'MARKETING_CONFLITO') recarregar();
       return false;
     } finally {
@@ -52,8 +53,8 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
   async function adicionar(evento: FormEvent) {
     evento.preventDefault();
     if (!dados) return;
-    if (!digitado.trim()) { setErro('Escreva o endereço do site.'); return; }
-    if (await salvar([...dados.origens, digitado], 'Site liberado. Vale em até 1 minuto.')) setDigitado('');
+    if (!digitado.trim()) { setErro({ texto: 'Escreva o endereço do site.', doCampo: true }); return; }
+    if (await salvar([...dados.origens, digitado], 'Site liberado. Vale em até 1 minuto.', true)) setDigitado('');
   }
 
   async function remover(origem: string, botao: HTMLElement) {
@@ -92,13 +93,13 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
       {podeEditar && !cheia && <form className={styles.filtros} onSubmit={(e) => void adicionar(e)} noValidate>
         <label htmlFor={idCampo}>Endereço do site
           <input id={idCampo} value={digitado} placeholder="www.seusite.com.br" inputMode="url" autoComplete="url" maxLength={300}
-            aria-invalid={erro ? true : undefined} aria-describedby={erro ? idErro : undefined}
+            aria-invalid={erro?.doCampo ? true : undefined} aria-describedby={erro?.doCampo ? idErro : undefined}
             onChange={(e) => { setDigitado(e.target.value); setErro(null); }} />
         </label>
         <AdminPrimaryButton type="submit" carregando={ocupado}>Liberar site</AdminPrimaryButton>
       </form>}
       {podeEditar && cheia && <p className={styles.muted}>Você já liberou {MAXIMO_ORIGENS} sites. Para trocar um, remova antes.</p>}
-      {erro && <p id={idErro} role="alert" className={styles.erro}>{erro}</p>}
+      {erro && <p id={idErro} role="alert" className={styles.erro}>{erro.texto}</p>}
       {aviso && <p role="status" className={styles.muted}>{aviso}</p>}
       {!podeEditar && <p className={styles.muted}>Seu acesso permite só ver esta lista. Quem pode editar o site do buffet consegue liberar ou remover sites.</p>}
       <p className={styles.muted}>Escreva só o endereço, sem página. Uma mudança vale em até 1 minuto.</p>

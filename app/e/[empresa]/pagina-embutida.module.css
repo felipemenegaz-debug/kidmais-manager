@@ -52,3 +52,11 @@
   color: #5b5670;
   font-size: 14px;
 }
+
+/* Iframe de altura fixa (colado à mão, ou os primeiros 720px do embed.js) maior que o conteúdo: o fundo do documento
+   fica claro, sem o tom escuro do prefers-color-scheme abaixo da tela. Não estica o bloco medido. */
+:global(html:has(.iafest-embutida)),
+:global(body:has(.iafest-embutida)) {
+  background: #ffffff;
+  color-scheme: light;
+}
