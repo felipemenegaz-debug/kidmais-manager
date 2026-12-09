@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation';
 import { CabecalhoMarketing, EstadoCarga, enviarMarketing, useMarketing } from './comum';
 import { useProtecaoDeSaida } from './protecao-saida';
 import { conteudoDialogoAlteracoes, type EstadoSalvar } from './dialogo-alteracoes';
+import AbaNoSeuSite from './MarketingSiteEmbutido';
 import styles from './marketing.module.css';
 import ed from './site-editor.module.css';
 
@@ -24,7 +25,7 @@ type Dados = {
   dominios?: Dominio[]; pacotesDisponiveis?: PacoteDisponivel[]; enderecos?: { plataforma: string; canonical: string; sitemap: string };
   previa?: { conteudo: ConteudoPublicado; avisos: string[] }; ambiente: { sitesPublicos: boolean; dominiosPersonalizados: boolean; dominioSimuladoServido: boolean }; capacidades: string[]; avisos?: string[];
 };
-const ABAS = [['identidade', 'Identidade'], ['fotos', 'Fotos'], ['conteudo', 'Conteúdo'], ['pacotes', 'Pacotes'], ['publicacao', 'Publicação']] as const;
+const ABAS = [['identidade', 'Identidade'], ['fotos', 'Fotos'], ['conteudo', 'Conteúdo'], ['pacotes', 'Pacotes'], ['publicacao', 'Publicação'], ['nosite', 'No seu site']] as const;
 type Aba = (typeof ABAS)[number][0];
 const urlImagemAdmin = (id: string) => `/api/admin/marketing/site/imagens/${id}`;
 
@@ -241,7 +242,7 @@ export default function MarketingSite() {
       <div className={ed.layout} data-modo={modo}>
         <div className={ed.painelEdicao}>
           <Abas aba={aba} setAba={setAba} />
-          <fieldset disabled={!podeEditar} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+          {aba !== 'publicacao' && aba !== 'nosite' && <fieldset disabled={!podeEditar} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div role="tabpanel" id={`painel-${aba}`} aria-labelledby={`aba-${aba}`}>
               {aba === 'identidade' && <AbaIdentidade conteudo={conteudo} editar={editar} imagens={dados.imagens ?? []} />}
               {aba === 'fotos' && <AbaFotos siteId={dados.site.id} imagens={dados.imagens ?? []} conteudo={conteudo} editar={editar} podeEditar={podeEditar} rastrear={rastrear}
@@ -249,11 +250,14 @@ export default function MarketingSite() {
               {aba === 'conteudo' && <AbaConteudo conteudo={conteudo} editar={editar} />}
               {aba === 'pacotes' && <AbaPacotes conteudo={conteudo} editar={editar} disponiveis={dados.pacotesDisponiveis ?? []} imagens={dados.imagens ?? []} />}
             </div>
-          </fieldset>
+          </fieldset>}
           {aba === 'publicacao' && <div role="tabpanel" id="painel-publicacao" aria-labelledby="aba-publicacao">
             <AbaPublicacao dados={dados} conteudo={conteudo} editar={editar} podeEditar={podeEditar} slug={slug} setSlug={setSlug} versaoRascunho={versaoRascunho}
               ocupado={ocupado} sujo={sujo} acao={(corpo, texto) => acao(corpo, texto, corpo.acao === 'endereco' ? { aoConcluir: () => { setSlugEditado(null); } } : {})} unidadeId={unidadeId} nomeUnidade={nomeUnidade}
               rastrear={rastrear} aoMudarDominios={(siteId, dominios) => atualizarDoSite(siteId, (d) => ({ ...d, dominios }))} />
+          </div>}
+          {aba === 'nosite' && <div role="tabpanel" id="painel-nosite" aria-labelledby="aba-nosite">
+            <AbaNoSeuSite podeEditar={podeEditar} />
           </div>}
         </div>
 

@@ -153,3 +153,11 @@
 .funilNumeros { display: flex; gap: 14px; color: var(--km-text-2); font-size: 13px; white-space: nowrap; }
 .funilNumeros strong { color: var(--km-text); font-size: 15px; margin-left: 4px; }
 @media (max-width: 800px) { .funilPublico li { grid-template-columns: 1fr; gap: 6px; } }
+
+/* Aba "No seu site" (E2): sites liberados, código para colar e link simples. */
+.listaSites { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 0; }
+.listaSites li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.05); }
+.listaSites li .link { flex: 1 1 220px; background: transparent; padding: 0; }
+.codigoColar { margin: 12px 0; padding: 12px; border-radius: 10px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.08); white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--km-teal); }
+.acoesLinha { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.somenteLeitor { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

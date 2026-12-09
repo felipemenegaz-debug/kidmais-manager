@@ -1,3 +1,8 @@
+/* Bloco medido para a altura do iframe (E2): não estica até o fim da janela e segura as margens dos filhos. */
+.conteudo {
+  display: flow-root;
+}
+
 /* Cores fixas: o fundo do body muda com prefers-color-scheme e as telas têm temas próprios; o rodapé não herda nada. */
 .rodape {
   display: flex;
@@ -26,9 +31,9 @@
   gap: 8px;
   justify-items: center;
   align-content: start;
-  /* Cobre o iframe inteiro (o body, flex em coluna com altura toda, fica escuro em prefers-color-scheme: dark): cresce
-     até o rodapé, sem depender da altura dele. */
-  flex: 1 0 auto;
+  /* Com o embed.js o iframe tem a altura do conteúdo (E2) e o fundo branco cobre tudo; a altura mínima cobre o iframe
+     de altura fixa de quem cola o iframe à mão. */
+  min-height: 320px;
   box-sizing: border-box;
   padding: 48px 16px;
   text-align: center;

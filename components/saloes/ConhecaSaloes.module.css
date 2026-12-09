@@ -92,3 +92,8 @@
   .barra { flex-direction: column; align-items: stretch; }
   .barra button { width: 100%; }
 }
+
+/* Página embutida (E2): a altura acompanha o conteúdo, porque o site do buffet ajusta o iframe a ela (app/e/[empresa]/layout.tsx). */
+:global(.iafest-embutida) .page {
+  min-height: 0;
+}
