@@ -66,6 +66,7 @@
   background: linear-gradient(135deg, #316bdc, #7943cf); color: #fff; font: inherit; font-weight: 850; cursor: pointer;
 }
 .escolher[aria-pressed="true"] { background: #1f7a4d; }
+.barra button:disabled { opacity: .6; cursor: progress; }
 .visita { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; border: 1px solid #dfe5f0; border-radius: 14px; background: #fff; color: #111a3a; font-weight: 800; text-decoration: none; }
 .comparar, .indisponiveis { margin-top: 18px; padding: 14px 16px; border: 1px solid #dfe5f0; border-radius: 16px; background: rgba(255, 255, 255, .9); }
 .comparar summary, .indisponiveis summary { cursor: pointer; font-weight: 850; }

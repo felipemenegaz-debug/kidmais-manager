@@ -59,6 +59,8 @@ const PAGINAS: Record<string, RotaPublica> = {
   "meu-pedido": "/meu-pedido",
   "minha-festa": "/minha-festa",
 };
+/** Telas que existem em /e/<código>/... (app/e/[empresa]); o resto de /e não é tela. */
+const TELAS_EMBUTIDAS = new Set(["disponibilidade", "saloes", "orcamento"]);
 
 /**
  * Caminho real (ou URL inteira) → nome de rota genérico. Nunca devolve trecho do caminho recebido: só um valor de
@@ -78,6 +80,11 @@ export function rotaPublicaDoCaminho(entrada: unknown): RotaPublica | typeof ROT
     if (!segunda || partes.length > 3) return ROTA_DESCONHECIDA;
     if (!terceira) return "/buffet";
     return Object.hasOwn(PAGINAS, terceira) ? PAGINAS[terceira] : ROTA_DESCONHECIDA;
+  }
+  // Página embutida no site do buffet (/e/<código>/...): só as três telas que existem lá, sem página inicial.
+  if (primeira === "e") {
+    if (!segunda || !terceira || partes.length > 3) return ROTA_DESCONHECIDA;
+    return TELAS_EMBUTIDAS.has(terceira) ? PAGINAS[terceira] : ROTA_DESCONHECIDA;
   }
   if (primeira === "convite") return partes.length <= 2 ? "/convite" : ROTA_DESCONHECIDA;
   if (partes.length !== 1) return ROTA_DESCONHECIDA;

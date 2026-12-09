@@ -37,6 +37,7 @@ export type DestinoEnviado = { data: string; configuracaoId: string; ajuste: str
  */
 export function destinoDaRecusaDoSalao(
   empresa: string | null | undefined, atuais: URLSearchParams, enviado: DestinoEnviado, falha: { codigo?: string; detalhes?: { voltarParaSaloes?: boolean; motivo?: string } } | null,
+  embutida = false,
 ) {
   if (falha?.codigo !== "SALAO_INDISPONIVEL" || falha.detalhes?.voltarParaSaloes !== true) return null;
   const p = new URLSearchParams(atuais);
@@ -46,7 +47,7 @@ export function destinoDaRecusaDoSalao(
   p.set("aviso", "salao-recusado");
   if (falha.detalhes.motivo && /^[A-Z_]{1,40}$/.test(falha.detalhes.motivo)) p.set("motivo", falha.detalhes.motivo);
   else p.delete("motivo");
-  return `${paginaPublica("/saloes", empresa)}?${p.toString()}`;
+  return `${paginaPublica("/saloes", empresa, null, embutida)}?${p.toString()}`;
 }
 
 /**
