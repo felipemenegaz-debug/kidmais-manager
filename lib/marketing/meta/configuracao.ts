@@ -98,6 +98,10 @@ export async function prepararConfiguracaoMeta(
       codigoTeste: dados.codigoTeste, ligado: dados.ligado, usuarioId: tenant.usuarioId,
     };
     if (!dados.ligado) return { gravacao, conferencia: null };
+    // 09/12/2026 (production): o token da Kidmais envia eventos (/events) mas a Meta nega a leitura do conjunto
+    // (erro 100), e reconferir a cada salvamento travava até apagar o código de teste. Só confere o que mudou:
+    // ligar agora, ID novo ou token novo. Com o mesmo ID e o token guardado, não há credencial nova para conferir.
+    if (antes.ligado && dados.pixelId === antes.pixelId && dados.token === undefined) return { gravacao, conferencia: null };
 
     const pixelId = dados.pixelId;
     const tokenParaConferir = pixelId && (dados.token === undefined
